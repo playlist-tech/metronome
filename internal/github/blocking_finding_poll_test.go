@@ -233,6 +233,10 @@ func TestFindingSeverityOf(t *testing.T) {
 		{"1 CRITICAL", github.SeverityCritical},
 		{"3 LOW", github.SeverityLow},
 		{"- **0** HIGH, **2** MEDIUM", github.SeverityMedium},
+		{"0 CRITICAL issues, 1 HIGH issue", github.SeverityHigh},
+		{"0 CRITICAL and 3 HIGH", github.SeverityHigh},
+		{"0 HIGH found, 2 MEDIUM remaining", github.SeverityMedium},
+		{"0 CRITICAL issues, 0 HIGH issues", github.SeverityNone},
 		{"1. HIGH: unbounded loop", github.SeverityHigh},
 	} {
 		if got := github.FindingSeverityOf(tc.body); got != tc.want {

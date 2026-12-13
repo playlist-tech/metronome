@@ -28,7 +28,8 @@ var (
 	nonZeroCount = regexp.MustCompile(`^0*[1-9][0-9]*[^\pL\pN]*$`)
 	// A count directly before the leading label, as in "0 CRITICAL, 3 HIGH", marks a count-first tally.
 	countFirstPrefix = regexp.MustCompile(`[0-9]+[\s*_]+$`)
-	precedingCount   = regexp.MustCompile(`^[^\pL\pN]*([0-9]+)[\s*_]+$`)
+	// The last number since the previous label is the count, so "0 CRITICAL issues, 1 HIGH" gives HIGH 1.
+	precedingCount = regexp.MustCompile(`([0-9]+)[^0-9]*$`)
 )
 
 func parseSeverity(word string) FindingSeverity {
