@@ -26,6 +26,9 @@ var (
 	// issues: none", share its count.
 	joinedLabels = regexp.MustCompile(`^(?:\s*(?:[/&,]|\band\b|\bor\b)\s*(?:CRITICAL|HIGH|MEDIUM|LOW)\b)+`)
 	nonZeroCount = regexp.MustCompile(`^0*[1-9][0-9]*[^\pL\pN]*$`)
+	// A count directly before the leading label, as in "0 CRITICAL, 3 HIGH", marks a count-first tally.
+	countFirstPrefix = regexp.MustCompile(`[0-9]+[\s*_]+$`)
+	precedingCount   = regexp.MustCompile(`^[^\pL\pN]*([0-9]+)[\s*_]+$`)
 )
 
 func parseSeverity(word string) FindingSeverity {
@@ -51,6 +54,10 @@ func FindingSeverityOf(body string) FindingSeverity {
 		highest = max(highest, parseSeverity(body[match[2]:match[3]]))
 	}
 	for _, match := range leadingSeverity.FindAllStringSubmatchIndex(body, -1) {
+		if countFirstPrefix.MatchString(body[match[0]:match[2]]) {
+			highest = max(highest, countFirstSeverity(restOfLine(body, match[0])))
+			continue
+		}
 		rest := restOfLine(body, match[1])
 		count := countAfter(joinedLabels.ReplaceAllString(rest, ""))
 		// A bare heading such as "### CRITICAL" takes its count from the next non-blank line, so a
@@ -67,6 +74,20 @@ func FindingSeverityOf(body string) FindingSeverity {
 				highest = max(highest, parseSeverity(rest[next[2]:next[3]]))
 			}
 		}
+	}
+	return highest
+}
+
+// countFirstSeverity reads a tally such as "0 CRITICAL, 0 HIGH, 3 LOW", where each label's count is
+// the number before it; a label counts only when that number is non-zero.
+func countFirstSeverity(line string) FindingSeverity {
+	highest := SeverityNone
+	from := 0
+	for _, label := range severityWord.FindAllStringSubmatchIndex(line, -1) {
+		if count := precedingCount.FindStringSubmatch(line[from:label[0]]); count != nil && strings.Trim(count[1], "0") != "" {
+			highest = max(highest, parseSeverity(line[label[2]:label[3]]))
+		}
+		from = label[1]
 	}
 	return highest
 }
