@@ -6,6 +6,9 @@ import { ClockContext } from './clock';
 import { CapacityChip, Columns, RelativeTime } from './Columns';
 import { active, groupStreams, groupWorkstreams, lookupBoard, mineItems, planGateText, scopedBoard, sessionMine, type Lookup } from './derive';
 import { eventSentence, type BoardEvent } from './events';
+import { DoneView } from './DoneView';
+import { FullBoard } from './FullBoard';
+import { syntheticBoard } from './syntheticBoard';
 import { HeaderAccess, NewWorkstream, PeopleSummary } from './WorkstreamControls';
 import { useToast } from './Toast';
 import { ActionScope } from './BoardActions';
@@ -108,7 +111,11 @@ export function App() {
   const previousItem = useRef<{ id: string; card?: string }>(null);
   const board = snapshot?.board;
   const lookup = board && lookupBoard(board, snapshot.events);
-  const candidateItem = lookup?.items.get(route.item);
+  const synthetic = useMemo(() => board && route.stages === 'full' && route.fill ? syntheticBoard(board, route.workstream ?? 'default') : undefined,
+    [board, route.stages, route.fill, route.workstream]);
+  const syntheticLookup = synthetic && snapshot && lookupBoard(synthetic.board, snapshot.events);
+  const syntheticSelected = !!route.item && !!syntheticLookup?.items.has(route.item);
+  const candidateItem = syntheticSelected ? syntheticLookup!.items.get(route.item) : lookup?.items.get(route.item);
   const candidate = !route.workstream || route.workstream === candidateItem?.workstream ? candidateItem : undefined;
   const archiveKey = `${route.item}\0${route.workstream ?? ''}\0${auth.state}\0${auth.state === 'session' ? auth.actor : ''}`;
   const [archiveRead, setArchiveRead] = useState<{ key: string; board?: Board; error?: string; pending?: boolean }>();
@@ -135,7 +142,7 @@ export function App() {
   }, [archiveKey, candidate?.id, hasBoard]);
   const archiveLookup = archiveRead?.key === archiveKey && archiveRead.board && snapshot ? lookupBoard(archiveRead.board, snapshot.events) : undefined;
   const archivedItem = archiveLookup?.items.get(route.item);
-  const dialogLookup = candidate ? lookup : archiveLookup;
+  const dialogLookup = candidate ? (syntheticSelected ? syntheticLookup : lookup) : archiveLookup;
   const dialogItem = candidate ?? ((!route.workstream || route.workstream === archivedItem?.workstream) ? archivedItem : undefined);
   const item = !route.workstream || route.workstream === candidate?.workstream ? candidate : undefined;
   const workstream = route.workstream ?? (route.group !== undefined ? undefined : item?.workstream);
@@ -500,7 +507,8 @@ export function App() {
               {selected ? <Stack key={selected.name} spacing={1.5} sx={lanesFill ? { flex: 1, minHeight: 0 } : undefined}>
                 {route.filter === 'mine' && !hasIdentity(identity) && <EmptyFinder {...empty} surface="board" />}
                 <WorkstreamHealth board={board} name={selected.name} />
-                <Columns board={scoped} workstream={selected} framed={lanesFill} {...{ full, lookup, selection, changes }} />
+                {selection.stages === 'full' ? route.view === 'done' ? <DoneView synthetic={synthetic} lookup={syntheticLookup ?? lookup} selection={selection} /> : <FullBoard board={scoped} framed={lanesFill} synthetic={synthetic} lookup={syntheticLookup ?? lookup} {...{ selection, changes }} /> :
+                  <Columns board={scoped} workstream={selected} framed={lanesFill} {...{ full, lookup, selection, changes }} />}
               </Stack> : workstream ? <Alert severity="warning">No workstream named {workstream}. <BoardLink
                 selection={{ ...selection, workstream: undefined, item: undefined }}>Show workstreams</BoardLink></Alert> : <Stack spacing={2}>
                 {myWork.length > 0 && <MyWork items={myWork} {...{ lookup, selection }} />}
@@ -552,7 +560,7 @@ export function App() {
     {route.proposal === undefined && !signedOut && <ItemDialog {...{ selection, close, restoreFocus }} item={dialogItem} lookup={dialogLookup}
       readError={archiveRead?.key === archiveKey ? archiveRead.error : undefined}
       pending={(!board && !error) || (!!route.item && !candidate && !!board && (archiveRead?.key !== archiveKey || !!archiveRead.pending))}
-      events={snapshot?.events.recent ?? []} actions={actor === undefined || signingOut || !candidate ? undefined : {
+      events={snapshot?.events.recent ?? []} actions={actor === undefined || signingOut || !candidate || syntheticSelected ? undefined : {
         actor, operator: auth.state === 'session' && auth.operator, proposal: item && board?.proposals?.[item.id], refresh: () => { void controls.current?.refresh(true); },
         expired: () => controls.current?.requireSignIn('expired', true), checkSession: async () => { await controls.current?.checkSession(); },
       }} />}
@@ -570,7 +578,7 @@ function ViewSwitch({ selection, overview }: { selection: Selection; overview: b
       '&[aria-current="page"]': { bgcolor: 'var(--accent)', color: 'var(--accent-text)' },
     }}>{label}</BoardLink>;
   return <Stack direction="row" role="group" aria-label="View" sx={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-s)', overflow: 'hidden' }}>
-    {link(undefined, overview ? 'Overview' : 'Board')}{link('flow', 'Flow')}
+    {link(undefined, overview ? 'Overview' : 'Board')}{link('flow', 'Flow')}{!overview && selection.stages === 'full' && link('done', 'Done')}
   </Stack>;
 }
 

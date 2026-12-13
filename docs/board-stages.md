@@ -1,0 +1,128 @@
+# Full-stage board
+
+Status: preview. The board shows the full line of stages when its URL has `stages=full`. Without it, the board
+is unchanged. The stage model this board shows is proposed in [stages-design.md](stages-design.md).
+
+This page is the contract for the board's look and behaviour. Work that makes the preview real replaces
+synthetic data with real reads. It does not change the layout, wording or interactions described here. The
+browser tests in `internal/api/board_stages_browser_test.go` pin this behaviour and must pass unchanged. A
+change to the experience is a question for the maintainer, raised as an ask, not part of a slice.
+
+## Opening it
+
+| URL | Shows |
+|---|---|
+| `/?workstream=NAME&stages=full` | The full-stage board from the workstream's real data |
+| `/?workstream=NAME&stages=full&fill=1` | The same board filled with synthetic cards, generated in the browser, for reviewing layout |
+| `/?workstream=NAME&stages=full&view=done` | The Done page |
+| `/?workstream=NAME&stages=full&off=refine,test` | The board with those stages turned off, standing in for the workstream's stage list until stage presets exist |
+
+Synthetic cards carry a "Synthetic data" chip, use `acme/*` repositories and link to `runner.example`. Nothing
+on a synthetic board writes: every action ends in a "Prototype: … Nothing changed." notice.
+
+## Layout
+
+- Columns in order: Backlog, Refine, Plan, Execute, Test, Review, Deploy, Release, Done.
+- Columns are grouped under phase labels: Prepare (Backlog, Refine, Plan), Build (Execute, Test, Review), Ship
+  (Deploy, Release) and Finished (Done).
+- A stage the workstream turns off is left out, and a line under the toolbar names the stages turned off.
+  Backlog and Done cannot be turned off.
+- The toolbar holds the synthetic-data chip, the Monitors button and strip, the Columns menu and the density
+  toggle (Compact or Comfortable).
+- Below 768 pixels wide, each column takes 84% of the viewport, columns snap while scrolling, a row of stage
+  chips jumps between them, and columns cannot collapse.
+
+## Column header
+
+- The first row never wraps. It holds one button made of a chevron, the stage name and the count, with "See all"
+  at the right on Done. Clicking the button collapses the column. The name truncates with an ellipsis before
+  anything wraps.
+- Badges, such as the monitor badge ("3 watching · 7"), sit on a second row, which is absent when there are
+  none.
+
+## Collapsing
+
+- A collapsed column is a 44-pixel strip: a chevron pointing right, the count, a warning badge (`!N`) when
+  cards in it need a person or have failed, and the stage name written vertically. The whole strip is a button
+  that expands the column.
+- On load, every stage with no cards is collapsed, and so is Done.
+- A person's choice overrides the rule for that stage. Choices are kept in the URL as `collapsed=` and `open=`
+  lists of stage names. Setting a stage back to what the rule would do removes it from the lists. The older
+  `backlog=collapsed` still collapses Backlog.
+- A phase label is a button with a chevron and the phase's total. When any stage in the phase is open, it
+  collapses them all; otherwise it expands them all.
+- The Columns menu has Expand all, Collapse all and Reset. Reset clears every choice and is disabled when
+  there is none.
+- A collapsed Refine still accepts a dropped Backlog card, and a collapsed Done still accepts a finish drop.
+
+## Cards by column
+
+| Column | Today's data | Card |
+|---|---|---|
+| Backlog | Items `ready`, front of queue first, then rank | Item card; draggable to Refine |
+| Refine | Items in a refine status (none until Refine exists) | Item card |
+| Plan | Items `planning` | Item card |
+| Execute | Slices queued or running | Slice card |
+| Test | Slices `submitted` or `pr_open` | Slice card |
+| Review | Slices `in_review` or `approved` | Slice card |
+| Deploy | Items `awaiting_release` that do not hold Release | Card with the deploy status; "Finishes when deployed" unless in a release; "Mark deployed" when a person runs the deploy |
+| Release | Items holding Release; with planned releases, one card per release | Release card: items, a bar of deployed items, hypothesis and where it came from, status, "Sign off" when it waits on a person |
+| Done | Recently finished items (synthetic until a read exists) | Ref, when it finished, title, how it finished |
+
+Deploy and Release statuses use one vocabulary: in progress, queued, needs a person, failed and done, with a
+line of text, who acts, and an "Open ↗" link to the pipeline or rollout run when there is one.
+
+## Done
+
+- The Done column shows the 20 most recent finishes, newest first, with "Show N more" adding up to 20 at a time,
+  and "Search all done items" once everything loaded is shown.
+- The Done page is a third view, next to Board and Flow. It shows a table of when each item finished, the item,
+  how it finished and the owner, with search, a filter for All, Deployed, Released and Dropped, and "Load N more".
+  Times under a day are relative; older ones are dates. A row opens the item dialog.
+
+## Finishing from the board
+
+Dropping a card on Done is a shortcut for a sign-off that is already waiting on a person. It never moves a card
+on its own.
+
+| Dragged card | Accepted when | Confirmation |
+|---|---|---|
+| A release | Its status needs a person and it names who signs off | "Sign off NAME?": the items that finish with it, the hypothesis, the latest status, an optional note |
+| A deploy | Its status needs a person and it is in no release | "Record that REF is deployed?": the status line and an optional link or note |
+
+Every other drag is refused. Done shows a dashed grey border and the reason:
+
+- a release still rolling out: the release runner finishes it, and ending early is a separate action;
+- a failed rollout: fix forward or roll back first;
+- a release waiting for its items to deploy;
+- a deploy run by CI/CD: it finishes when the pipeline reports;
+- a failed or queued deploy;
+- a deploy of an item in a release: it finishes with the release.
+
+The confirmation says the action is recorded with the person's name and cannot be undone. The Sign off and Mark
+deployed buttons open the same confirmation.
+
+## Choosing who refines
+
+Dropping a Backlog card on Refine opens "Who refines REF?" with:
+
+- First free refine runner, which leaves the item unassigned;
+- Cloud: the cloud dispatchers for the stage, each with its free slots;
+- Your runners: local runners owned by the signed-in person, with when each last checked in. A runner that is
+  away can still be chosen and starts the work the next time it runs.
+
+Other people's runners are not listed; the dialog says to hand the item off instead.
+
+## Data the board expects
+
+The synthetic generator in `ui/src/syntheticBoard.ts` defines the shapes the board reads. Real reads return
+the same shapes so the components do not change.
+
+| Type | Used by | Comes from |
+|---|---|---|
+| `StageStatus` | Deploy and Release cards | deploy and rollout runners |
+| `DeployEntry` | Deploy column | the Deploy stage |
+| `PlannedRelease`, `ReleaseMember` | Release column, release tags on cards | planned releases |
+| `Finished` | Done column and page | a paged read of recently finished items |
+| `RefineRunner` | Runner picker | cloud dispatchers and runner check-ins |
+| `Monitor` | Monitors strip and column badges | intake sources and watchers |

@@ -4,18 +4,20 @@ const boardPath = '/';
 const itemPath = '/items/';
 
 export type Filter = 'all' | 'favorites' | 'mine';
-export type View = 'flow';
-export type Selection = { workstream?: string; group?: string; item?: string; label?: string; filter?: Filter; view?: View; attention?: boolean };
+export type View = 'flow' | 'done';
+export type Selection = { workstream?: string; group?: string; item?: string; label?: string; filter?: Filter; view?: View; attention?: boolean; stages?: 'full'; fill?: boolean };
 
-export function boardURL({ workstream, group, item, label, filter, view, attention }: Selection = {}) {
+export function boardURL({ workstream, group, item, label, filter, view, attention, stages, fill }: Selection = {}) {
   const path = item ? itemPath + encodeURIComponent(item) : boardPath;
   const params = new URLSearchParams();
   if (workstream) params.set('workstream', workstream);
   else if (group !== undefined) params.set('group', group);
   if (label) params.set('label', label);
   if (filter && filter !== 'all') params.set('filter', filter);
-  if (view === 'flow') params.set('view', 'flow');
+  if (view) params.set('view', view);
   if (attention) params.set('attention', '1');
+  if (stages === 'full') params.set('stages', 'full');
+  if (fill) params.set('fill', '1');
   return params.size ? `${path}?${params}` : path;
 }
 
@@ -32,8 +34,10 @@ function readRoute() {
   return {
     item, workstream, group,
     proposal: params.get('proposal') ?? undefined,
-    view: (params.get('view') === 'flow' ? 'flow' : undefined) as View | undefined,
+    view: (['flow', 'done'].includes(params.get('view') ?? '') ? params.get('view') : undefined) as View | undefined,
     attention: params.get('attention') === '1' ? true : undefined,
+    stages: (params.get('stages') === 'full' ? 'full' : undefined) as 'full' | undefined,
+    fill: params.get('fill') === '1' ? true : undefined,
     label: params.get('label')?.trim().replace(/\s+/g, ' ').toLowerCase(),
     filter: (filter === 'favorites' || filter === 'mine' ? filter : 'all') as Filter,
     fromCard: history.state?.fromCard as string | undefined,

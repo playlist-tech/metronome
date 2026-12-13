@@ -1,0 +1,148 @@
+package api_test
+
+import (
+	"testing"
+
+	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/flow"
+)
+
+func boardStagesPage(t *testing.T) *boardBrowser {
+	t.Helper()
+	boardBrowserPath(t)
+	eng, storage := boardEngine(t)
+	boardRequireResult(t)(eng.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "EX-1", Title: "Example work", Owner: "pat"}}))
+	svc := api.NewService()
+	svc.Ready(eng, storage)
+	return openBoardBrowser(t, svc)
+}
+
+const boardStagesDrag = `(id, target) => {
+	const source = document.querySelector('[data-draggable-finish="' + id + '"], [data-draggable-backlog="' + id + '"]');
+	const transfer = new DataTransfer();
+	source.dispatchEvent(new DragEvent('dragstart', {bubbles: true, dataTransfer: transfer}));
+	return new Promise(resolve => setTimeout(() => {
+		const column = document.querySelector('[data-stage="' + target + '"]');
+		const state = {drop: column.dataset.drop || '', title: column.title, hint: column.querySelector('[data-drop-hint]')?.textContent || ''};
+		const accepted = !column.dispatchEvent(new DragEvent('dragover', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+		if (accepted) column.dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+		else source.dispatchEvent(new DragEvent('dragend', {bubbles: true, dataTransfer: transfer}));
+		setTimeout(() => resolve({...state, accepted}), 100);
+	}, 100));
+}`
+
+func TestBoardPageStagesDefaultBoardUnchanged(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default")
+	page.waitFor(`document.querySelector('[data-id="I1"]')`)
+	page.check(`!document.querySelector('[data-stage="deploy"]') && !document.querySelector('[data-key="view:done"]')`)
+}
+
+func TestBoardPageStagesCollapseEmpty(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&stages=full")
+	page.waitFor(`document.querySelector('[data-stage="done"]')`)
+	page.check(`[...document.querySelectorAll('[data-stage]')].map(node => node.dataset.stage).join() === 'backlog,refine,plan,execute,test,review,deploy,release,done'`)
+	page.check(`[...document.querySelectorAll('[data-collapsed]')].map(node => node.dataset.stage).join() === 'refine,plan,execute,test,review,deploy,release,done'`)
+	page.click(`[data-stage="refine"]`)
+	page.waitFor(`!document.querySelector('[data-stage="refine"]').hasAttribute('data-collapsed') && new URLSearchParams(location.search).get('open') === 'refine'`)
+	page.click(`[data-key="collapse-backlog"]`)
+	page.waitFor(`document.querySelector('[data-stage="backlog"]').hasAttribute('data-collapsed') && new URLSearchParams(location.search).get('collapsed') === 'backlog'`)
+	page.check(`document.querySelector('[data-key="view:done"]')`)
+}
+
+func TestBoardPageStagesHeaderAndToggles(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&stages=full&fill=1")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-stage="backlog"] [data-stage-header]')`)
+	page.check(`[...document.querySelectorAll('[data-collapsed]')].map(node => node.dataset.stage).join() === 'done'`)
+	page.check(`[...document.querySelectorAll('[data-stage-header]')].every(header => {
+		const toggle = header.querySelector('[data-key^="collapse-"]');
+		const top = header.getBoundingClientRect().top;
+		const badge = header.querySelector('[data-monitor-badge]');
+		return toggle && Math.round(toggle.getBoundingClientRect().top - top) === 0 && toggle.getAttribute('aria-expanded') === 'true' &&
+			(!badge || badge.getBoundingClientRect().top >= toggle.getBoundingClientRect().bottom);
+	})`)
+	page.check(`document.querySelector('[data-stage="backlog"] [data-monitor-badge]')`)
+	page.click(`[data-key="collapse-review"]`)
+	page.waitFor(`document.querySelector('[data-stage="review"][data-collapsed]')?.getAttribute('aria-label').includes('need attention')`)
+	page.click(`[data-key="phase:build"]`)
+	page.waitFor(`['execute', 'test', 'review'].every(stage => document.querySelector('[data-stage="' + stage + '"][data-collapsed]')) && document.querySelector('[data-key="phase:build"]').getAttribute('aria-expanded') === 'false'`)
+	page.click(`[data-key="phase:build"]`)
+	page.waitFor(`['execute', 'test', 'review'].every(stage => !document.querySelector('[data-stage="' + stage + '"][data-collapsed]'))`)
+	page.click(`[data-key="columns-menu"]`)
+	page.click(`[data-key="columns:collapse"]`)
+	page.waitFor(`document.querySelectorAll('[data-collapsed]').length === 9`)
+	page.click(`[data-key="columns-menu"]`)
+	page.click(`[data-key="columns:expand"]`)
+	page.waitFor(`document.querySelectorAll('[data-collapsed]').length === 0`)
+	page.click(`[data-key="columns-menu"]`)
+	page.click(`[data-key="columns:reset"]`)
+	page.waitFor(`[...document.querySelectorAll('[data-collapsed]')].map(node => node.dataset.stage).join() === 'done' && !location.search.includes('collapsed') && !location.search.includes('open=')`)
+	page.click(`[data-key="columns-menu"]`)
+	page.waitFor(`document.querySelector('[data-key="columns:reset"]')?.getAttribute('aria-disabled') === 'true'`)
+}
+
+func TestBoardPageStagesDone(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&stages=full&fill=1")
+	page.waitFor(`document.querySelector('[data-stage="done"][data-collapsed]')?.getAttribute('aria-label').startsWith('Done: 57')`)
+	page.click(`[data-stage="done"]`)
+	page.waitFor(`document.querySelectorAll('[data-done-card]').length === 20`)
+	page.click(`[data-key="done-more-column"]`)
+	page.waitFor(`document.querySelectorAll('[data-done-card]').length === 40 && document.querySelector('[data-key="done-more-column"]').textContent === 'Show 17 more'`)
+	page.click(`[data-key="done-all"]`)
+	page.waitFor(`document.querySelector('[data-done-view]') && document.querySelectorAll('[data-done-row]').length === 20 && new URLSearchParams(location.search).get('view') === 'done'`)
+	page.click(`[data-key="done-more"]`)
+	page.waitFor(`document.querySelectorAll('[data-done-row]').length === 40`)
+	page.click(`[data-key="done-filter:released"]`)
+	page.waitFor(`document.querySelectorAll('[data-done-row]').length === 13 && document.querySelector('[data-done-view] [role="status"]').textContent === 'Showing 13 of 13'`)
+	page.click(`[data-done-row] a`)
+	page.waitFor(`document.querySelector('[role="dialog"]')?.textContent.includes('done')`)
+}
+
+func TestBoardPageStagesFinishByDrag(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&stages=full&fill=1")
+	page.waitFor(`document.querySelector('[data-draggable-finish="R5"]')`)
+	page.check(`(async () => {
+		const drag = ` + boardStagesDrag + `;
+		const refused = await drag('R2', 'done');
+		return refused.drop === 'refused' && !refused.accepted && refused.title.includes('still rolling out') && !document.querySelector('[role="dialog"]');
+	})()`)
+	page.check(`(async () => {
+		const drag = ` + boardStagesDrag + `;
+		const member = await drag('syn-30', 'done');
+		return member.drop === 'refused' && member.title.includes('finishes with New checkout totals');
+	})()`)
+	page.check(`(async () => {
+		const drag = ` + boardStagesDrag + `;
+		const accepted = await drag('R5', 'done');
+		return accepted.drop === 'ok' && accepted.accepted && document.querySelector('#finish-title')?.textContent === 'Sign off Usage report export?';
+	})()`)
+	page.click(`[data-key="finish-confirm"]`)
+	page.waitFor(`[...document.querySelectorAll('[role="status"]')].some(node => node.textContent.includes('you would sign off Usage report export') && node.textContent.includes('Nothing changed'))`)
+	page.click(`[data-key="mark-deployed:syn-33"]`)
+	page.waitFor(`document.querySelector('#finish-title')?.textContent === 'Record that SYN-133 is deployed?'`)
+}
+
+func TestBoardPageStagesRunnerPicker(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&stages=full&fill=1")
+	page.waitFor(`document.querySelector('[data-draggable-backlog]')`)
+	page.check(`(async () => {
+		const drag = ` + boardStagesDrag + `;
+		const id = document.querySelector('[data-draggable-backlog]').dataset.draggableBacklog;
+		const result = await drag(id, 'refine');
+		return result.accepted && result.hint === 'Drop, then choose a cloud or local runner';
+	})()`)
+	page.waitFor(`document.querySelector('#runner-picker-title')`)
+	page.check(`(() => {
+		const dialog = document.querySelector('[role="dialog"]');
+		const keys = [...dialog.querySelectorAll('[data-key^="runner:"]')].map(node => node.dataset.key).join();
+		return keys === 'runner:any,runner:cloud-runner,runner:cloud-runner-large,runner:laptop-runner,runner:desktop-runner' &&
+			dialog.textContent.includes('Your runners') && dialog.textContent.includes("Other people's runners are not listed");
+	})()`)
+	page.click(`[data-key="runner:cloud-runner"]`)
+	page.waitFor(`[...document.querySelectorAll('[role="status"]')].some(node => node.textContent.includes('would be assigned to cloud-runner') && node.textContent.includes('Nothing changed'))`)
+}
