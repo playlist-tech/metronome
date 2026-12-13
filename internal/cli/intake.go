@@ -28,6 +28,7 @@ type intakeItem struct {
 	Ref    string          `json:"ref"`
 	ID     string          `json:"id"`
 	Status flow.ItemStatus `json:"status"`
+	Watch  *flow.ItemWatch `json:"watch,omitempty"`
 }
 
 type intakeSnapshot struct {
@@ -129,7 +130,7 @@ func (a *app) readIntake(ctx context.Context, ws, owner, permissions string, arg
 		if it.Source != options.source || it.SourceTargetID != targetID {
 			continue
 		}
-		snapshot.Items = append(snapshot.Items, intakeItem{Ref: it.Ref, ID: it.ID, Status: it.Status})
+		snapshot.Items = append(snapshot.Items, intakeItem{Ref: it.Ref, ID: it.ID, Status: it.Status, Watch: it.Watch})
 	}
 	file, err := os.CreateTemp("", "metronome-items-*.json")
 	if err != nil {
@@ -232,6 +233,7 @@ func intakeSummary(res flow.Result) string {
 		parts = append(parts, fmt.Sprintf("added %d items", n))
 	}
 	for _, change := range []struct{ event, verb string }{
+		{flow.EvFindingRecorded, "recorded findings:"}, {flow.EvFindingsDropped, "dropped findings:"},
 		{flow.EvItemUpdated, "updated"}, {flow.EvItemUnlisted, "unlisted"}, {flow.EvItemRestored, "restored"},
 		{flow.EvItemShelved, "shelved"}, {flow.EvItemOwnerChanged, "changed owner of"},
 		{flow.EvItemSourceOwnerNormalised, "normalized source owner of"},
@@ -256,14 +258,20 @@ func decodeIntake(reader io.Reader, ws string) (api.IntakeRequest, error) {
 	if err := dec.Decode(new(any)); err != io.EOF {
 		return req, fmt.Errorf("expected exactly one JSON value")
 	}
-	if req.Items == nil {
+	if req.Findings != nil {
+		if req.Items != nil || len(req.Ignored) > 0 {
+			return req, fmt.Errorf("a watcher reports findings without items")
+		}
+	} else if req.Items == nil {
 		return req, fmt.Errorf("intake needs an items array")
 	}
 	if req.Workstream != "" && req.Workstream != ws {
 		return req, fmt.Errorf("workstream flag and command output disagree")
 	}
-	if err := flow.ValidateIgnoredRefs(*req.Items, req.Ignored); err != nil {
-		return req, err
+	if req.Items != nil {
+		if err := flow.ValidateIgnoredRefs(*req.Items, req.Ignored); err != nil {
+			return req, err
+		}
 	}
 	req.Workstream = ws
 	return req, nil

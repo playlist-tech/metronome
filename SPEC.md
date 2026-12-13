@@ -25,6 +25,13 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
 - Skills: /discover mines feedback, incidents, and metrics. /capture writes intent.md. /prioritize scores and ranks.
 - Context: roadmap and strategy, support and sales signals, Monitor findings, past decisions.
 - Exit gate: the item has intent, a value score, and an owner. A human sets the top of the ranked list.
+- Watchers and the prioritizer (2026-12-13): a stored source marked as a watcher reports findings for one
+  component; findings with the same dedupe key within the watcher's window cluster into one item that keeps
+  each finding as evidence, and a per-workstream rate limit drops the excess and records the drop count on
+  the item. People's reactions to findings (useful, not useful, mute) are recorded and given back to the
+  watcher. Every rank carries a reason; a person, a rule script or a model-backed runner sets it through one
+  adapter result (verdict, evidence, reason), and an automated rank above the workstream's confirm tier
+  waits for a person. See [intake](docs/intake.md#watcher-sources) and [runners](docs/runners.md#backlog).
 - Source metadata (2026-12-03): `started` records the source state of work already in progress, separately
   from intent and criteria. Ready intake can change or clear it. For started items without PRs, Plan gives the
   runner any authored slices rather than proposing them automatically. Items with PRs go to adoption unless

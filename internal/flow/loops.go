@@ -62,12 +62,14 @@ type SourceSpec struct {
 	Command string            `json:"command"`
 	Params  map[string]string `json:"params"`
 	Every   string            `json:"every"`
+	Watch   *WatchSpec        `json:"watch,omitempty"`
 }
 
 type SourcePatch struct {
 	Command *string            `json:"command,omitempty"`
 	Params  *map[string]string `json:"params,omitempty"`
 	Every   *string            `json:"every,omitempty"`
+	Watch   *WatchSpec         `json:"watch,omitempty"`
 }
 
 type DispatcherSettings struct {
@@ -166,6 +168,10 @@ func (p SourcePatch) apply(s *SourceSpec) {
 	assign(&s.Command, p.Command)
 	assign(&s.Params, p.Params)
 	assign(&s.Every, p.Every)
+	if p.Watch != nil {
+		watch := *p.Watch
+		s.Watch = &watch
+	}
 }
 
 func (p DispatcherPatch) Apply(d *DispatcherSpec) {
@@ -194,6 +200,7 @@ type StoredSource struct {
 	PublishTarget    string `json:"publish_target,omitempty"`
 	Paired           bool   `json:"paired,omitempty"`
 	SliceMirrorSince int64  `json:"slice_mirror_since,omitempty"`
+	Dropped          int    `json:"dropped,omitempty"`
 }
 
 type StoredDispatcher struct {
@@ -291,7 +298,7 @@ func managementWorkstream(ev Event) string {
 	switch ev.Type {
 	case EvWorkstreamArchived, EvWorkstreamUnarchived, EvOwnerAdded, EvOwnerRemoved, EvOwnersSeeded, EvMemberAdded, EvMemberRemoved, EvCollaboratorAdded, EvCollaboratorRemoved, EvCollaboratorsSeeded, EvSourceSet, EvSourceRemoved, EvDispatcherSet, EvDispatcherTuned, EvDispatcherUpdatePending, EvDispatcherCancelRecorded, EvDispatcherRemoved,
 		EvDispatcherPaused, EvDispatcherResumed, EvPublisherSet, EvPublisherRemoved, EvPublisherPaused, EvPublisherResumed, EvWorkstreamPlanGateSet,
-		EvWorkstreamLimitsSet, EvWorkstreamAdoptLabelSet, EvWorkstreamRunAsSet, EvWorkstreamOwnerOnClaimSet, EvWorkstreamPlanAutoStartSet, EvWorkstreamMergeSet, EvWorkstreamReposSet, EvWorkstreamGroupsSet,
+		EvWorkstreamLimitsSet, EvWorkstreamAdoptLabelSet, EvWorkstreamRunAsSet, EvWorkstreamOwnerOnClaimSet, EvWorkstreamPlanAutoStartSet, EvWorkstreamRankConfirmSet, EvWorkstreamMergeSet, EvWorkstreamReposSet, EvWorkstreamGroupsSet,
 		EvWorkstreamReleaseSet, EvWorkstreamReviewSet, EvWorkstreamSettingsInherited, EvItemSourceAdopted:
 		var ref loopRef
 		// Replay has already validated the payload.
@@ -375,7 +382,11 @@ func (s *State) applyManagement(ev Event) error {
 				mirrorSince = prior.SliceMirrorSince
 			}
 		}
-		ws.Sources[p.Name] = &StoredSource{SourceSpec: p.SourceSpec, Revision: ev.Seq, Target: p.Target, PublishTarget: p.PublishTarget, Paired: p.Paired, SliceMirrorSince: mirrorSince}
+		var dropped int
+		if prior := ws.Sources[p.Name]; prior != nil {
+			dropped = prior.Dropped
+		}
+		ws.Sources[p.Name] = &StoredSource{SourceSpec: p.SourceSpec, Revision: ev.Seq, Target: p.Target, PublishTarget: p.PublishTarget, Paired: p.Paired, SliceMirrorSince: mirrorSince, Dropped: dropped}
 	case EvDispatcherSet, EvDispatcherTuned:
 		var p dispatcherSet
 		if err := json.Unmarshal(ev.Data, &p); err != nil {
@@ -633,6 +644,11 @@ func (d *decider) saveSource(ws string, spec SourceSpec, old *StoredSource) erro
 	if err := d.validateLoop(ws, "intake", &spec); err != nil {
 		return err
 	}
+	if spec.Watch != nil {
+		if err := spec.Watch.Validate(); err != nil {
+			return err
+		}
+	}
 	setting := sourceSet{Workstream: ws, SourceSpec: spec}
 	if policy, ok := d.cfg.Loops.(SourceTargeter); ok {
 		var err error
@@ -645,6 +661,9 @@ func (d *decider) saveSource(ws string, spec SourceSpec, old *StoredSource) erro
 		setting.Paired = setting.PublishTarget != ""
 		if setting.Paired && setting.Target == "" {
 			return fail(CodeInvalid, "paired source needs a target")
+		}
+		if setting.Paired && spec.Watch != nil {
+			return fail(CodeInvalid, "a watcher cannot be a paired source")
 		}
 	}
 	if old == nil || !sameSource(old.SourceSpec, spec) || old.Target != setting.Target || old.PublishTarget != setting.PublishTarget || old.Paired != setting.Paired {
@@ -669,7 +688,7 @@ func (s *State) sourceTarget(ws, name string) string {
 }
 
 func sameSource(a, b SourceSpec) bool {
-	return a.Name == b.Name && a.Command == b.Command && a.Every == b.Every && maps.Equal(a.Params, b.Params)
+	return a.Name == b.Name && a.Command == b.Command && a.Every == b.Every && maps.Equal(a.Params, b.Params) && (a.Watch == nil) == (b.Watch == nil) && (a.Watch == nil || *a.Watch == *b.Watch)
 }
 
 func (e *Engine) AddDispatcher(ctx context.Context, actor, requestID, ws string, spec DispatcherSpec) (Result, error) {
@@ -737,6 +756,9 @@ func (d *decider) saveDispatcher(ws string, spec DispatcherSpec, old *StoredDisp
 	}
 	if err := spec.DispatcherSettings.Validate(spec.Every, spec.Command != ""); err != nil {
 		return fail(CodeInvalid, "%s", err)
+	}
+	if spec.Watch != nil {
+		return fail(CodeInvalid, "only a source can be a watcher")
 	}
 	if err := d.validateLoop(ws, "dispatch", &spec.SourceSpec); err != nil {
 		return err

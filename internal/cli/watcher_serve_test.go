@@ -1,0 +1,40 @@
+package cli_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/cli"
+)
+
+func TestServeRunsAStoredWatcherIntoBacklog(t *testing.T) {
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	dir := t.TempDir()
+	db, config := filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json")
+	report := `{"findings":[{"summary":"timeouts rose","attributes":{"fingerprint":"E1"},"evidence":["https://example.com/graphs/1"]}]}`
+	data := map[string]any{
+		"version": 1, "actor": "owner", "operators": []string{"owner"},
+		"commands":    []any{map[string]any{"name": "watch", "kind": "intake", "command": []string{"printf", "%s", report}}},
+		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
+	}
+	client, log, _ := startStoredLoopService(t, db, config, data, cli.Deps{Self: []string{os.Args[0], "metronome"}})
+	runLoopCLI(t, client, 2, "source", "add", "default", "checkout-watch", "--command", "watch", "--watch-component", "checkout")
+	runLoopCLI(t, client, 0, "source", "add", "default", "checkout-watch", "--command", "watch", "--every", "50ms",
+		"--watch-component", "checkout", "--watch-dedupe-key", "fingerprint", "--watch-owner", "owner", "--watch-window", "1h", "--watch-rate-limit", "2")
+	waitFor(t, func() bool {
+		var board api.Board
+		if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
+			t.Fatal(err)
+		}
+		if len(board.Items) > 1 {
+			t.Fatalf("findings with one dedupe key opened %d items: %s", len(board.Items), log.String())
+		}
+		if len(board.Items) == 0 || board.Items[0].Watch == nil {
+			return false
+		}
+		w := board.Items[0].Watch
+		return w.Key == "E1" && len(w.Findings) == 2 && w.Dropped > 0 && w.Findings[0].Evidence[0] == "https://example.com/graphs/1"
+	})
+}

@@ -272,7 +272,35 @@ func (a *app) manageLoop(ctx context.Context, kind string, args []string) error 
 			}
 		}
 	}
+	watch := func() (*flow.WatchSpec, error) { return nil, nil }
+	if kind == "source" {
+		component := loopFlag(fs, fs.String, "watch-component")
+		dedupeKey := loopFlag(fs, fs.String, "watch-dedupe-key")
+		owner := loopFlag(fs, fs.String, "watch-owner")
+		window := loopFlag(fs, fs.String, "watch-window")
+		rateLimit := loopFlag(fs, fs.Int, "watch-rate-limit")
+		watch = func() (*flow.WatchSpec, error) {
+			if component() == nil && dedupeKey() == nil && owner() == nil && window() == nil && rateLimit() == nil {
+				return nil, nil
+			}
+			if component() == nil || dedupeKey() == nil || owner() == nil {
+				return nil, usagef("a watcher needs --watch-component, --watch-dedupe-key and --watch-owner")
+			}
+			spec := &flow.WatchSpec{Component: *component(), DedupeKey: *dedupeKey(), Owner: *owner()}
+			if window() != nil {
+				spec.Window = *window()
+			}
+			if rateLimit() != nil {
+				spec.RateLimit = *rateLimit()
+			}
+			return spec, spec.Validate()
+		}
+	}
 	if err := parse(fs, args, 2); err != nil {
+		return err
+	}
+	watchSpec, err := watch()
+	if err != nil {
 		return err
 	}
 	if *noParams && len(params) != 0 {
@@ -284,7 +312,7 @@ func (a *app) manageLoop(ctx context.Context, kind string, args []string) error 
 	}
 	path := workstreamPath(ws) + "/" + collection
 	patch := dispatchPatch()
-	patch.Command, patch.Every = command(), every()
+	patch.Command, patch.Every, patch.Watch = command(), every(), watchSpec
 	if *noParams || len(params) != 0 {
 		patch.Params = &params
 	}
