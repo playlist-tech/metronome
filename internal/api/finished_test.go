@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -410,5 +411,47 @@ func TestFinishedRefusesRunTokens(t *testing.T) {
 		if rec.Code != http.StatusForbidden {
 			t.Errorf("%s with a run token: %d %s", path, rec.Code, rec.Body)
 		}
+	}
+}
+
+func TestFinishedWatcherItemCarriesAFindingsSummary(t *testing.T) {
+	cfg := operatedConfig()
+	cfg.Loops = managementTestPolicy{}
+	storage := store.NewMemory()
+	eng, err := flow.NewEngine(t.Context(), cfg, storage, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	watch := flow.WatchSpec{Component: "checkout", DedupeKey: "fingerprint", Window: "1h", Owner: "pat"}
+	if _, err := eng.AddSource(ctx, "operator", "", "default", flow.SourceSpec{Name: "checkout-watch", Command: "watch", Watch: &watch}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.RecordFindings(ctx, "operator", "", "default", "checkout-watch", []flow.Finding{
+		{Summary: "timeouts rose", Details: "stack frame", Attributes: map[string]string{"fingerprint": "E1", "region": "eu"}, Evidence: []string{"https://example.com/graphs/1"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.StartPlan(ctx, "pat", "", "", "I1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.DropPlan(ctx, "pat", "", "I1"); err != nil {
+		t.Fatal(err)
+	}
+	svc := api.NewService()
+	svc.Ready(eng, storage)
+	code, page, body := getFinished(t, svc, url.Values{"workstream": {"default"}}, nil)
+	if code != http.StatusOK || len(page.Finished) != 1 || page.Finished[0].Item.Watch == nil {
+		t.Fatalf("%d %s", code, body)
+	}
+	w := page.Finished[0].Item.Watch
+	if w.Count != 1 || len(w.Findings) != 1 || w.Findings[0].Summary != "timeouts rose" {
+		t.Fatalf("finished watch summary = %+v", w)
+	}
+	if f := w.Findings[0]; f.Details != "" || len(f.Evidence) != 0 || len(f.Attributes) != 0 {
+		t.Fatalf("finished entry carried finding evidence: %+v", f)
+	}
+	if strings.Contains(body, "example.com/graphs") || strings.Contains(body, `"region"`) {
+		t.Fatalf("finished body carried finding evidence: %s", body)
 	}
 }

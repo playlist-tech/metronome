@@ -171,7 +171,9 @@ func (s *server) finishedPage(query boardQueryKey, how, needle string, limit int
 			if it.Finish == nil || (it.Status != flow.ItemDone && it.Status != flow.ItemDropped) || it.Finish.At.Before(since) {
 				continue
 			}
-			entries = append(entries, finishedEntry(st.ItemView(it.ID)))
+			view := st.ItemView(it.ID)
+			view.Watch = view.Watch.Summary()
+			entries = append(entries, finishedEntry(view))
 		}
 	})
 	if !found {

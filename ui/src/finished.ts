@@ -30,6 +30,7 @@ export function useFinished(workstream: string | undefined, label: string | unde
   const [state, setState] = useState<State>({ key: '', entries: [], total: 0, matching: 0 });
   const wanted = useRef(pageSize);
   const loading = useRef<AbortController>(null);
+  const failed = useRef('');
   const current = useRef(state);
   current.current = state;
 
@@ -60,9 +61,12 @@ export function useFinished(workstream: string | undefined, label: string | unde
           entries = [...entries, ...(page.finished ?? [])];
           next = page.next;
         } while (next && entries.length < wanted.current && !controller.signal.aborted);
-        if (!controller.signal.aborted) setState({ key, entries, total: page.total, matching: page.matching, next });
+        if (!controller.signal.aborted) {
+          failed.current = '';
+          setState({ key, entries, total: page.total, matching: page.matching, next });
+        }
       } catch {
-        return;
+        if (!controller.signal.aborted) failed.current = key;
       } finally {
         if (loading.current === controller) loading.current = null;
       }
@@ -77,7 +81,7 @@ export function useFinished(workstream: string | undefined, label: string | unde
   }, [key]);
 
   useEffect(() => {
-    if (key && current.current.key === key) load(true);
+    if (key && (current.current.key === key || failed.current === key)) load(true);
   }, [revision]);
 
   const shown: State = key && state.key === key ? state : { key, entries: [], total: 0, matching: 0 };
