@@ -98,7 +98,7 @@ func (a *app) runPrioritizer(ctx context.Context, item string, command []string)
 	env := withoutMetronomeCredentials(githubapp.WithoutAppSettings(a.secretFileEnv(a.withAmbientGitHub(a.inheritedEnviron()))))
 	env = slices.DeleteFunc(env, func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
-		return strings.HasPrefix(key, "METRONOME_") && key != "METRONOME_URL" && key != "METRONOME_ACTOR"
+		return strings.HasPrefix(key, "METRONOME_") && key != "METRONOME_URL" && key != "METRONOME_ACTOR" && key != "METRONOME_CREDENTIALS"
 	})
 	env = append(env,
 		"METRONOME_STAGE="+flow.RankStage,

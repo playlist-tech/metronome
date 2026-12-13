@@ -67,6 +67,18 @@ func TestRuleScriptRanksThroughTheRunnerContract(t *testing.T) {
 	}
 }
 
+func TestPrioritizerKeepsTheNoCredentialsMarker(t *testing.T) {
+	t.Setenv("METRONOME_CREDENTIALS", "inherited")
+	e := newEnv(t)
+	rankBacklog(e, 1)
+	script := `test "${METRONOME_TOKEN-unset}:${METRONOME_CREDENTIALS-}" = unset:none || exit 9
+printf '{"verdict":"done","rank":1,"reason":"rule: marker kept"}' > "$METRONOME_RANK_FILE"`
+	e.ok("pat", "backlog", "rank", "I1", "--by", "rule", "--", "sh", "-c", script)
+	if it := itemByID(e, "I1"); it.Ranking.Reason != "rule: marker kept" {
+		t.Fatalf("ranking = %+v", it.Ranking)
+	}
+}
+
 func TestRunnerRankAboveTheTierWaitsForAPerson(t *testing.T) {
 	e := newEnv(t)
 	rankBacklog(e, 3, 1)
