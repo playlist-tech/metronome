@@ -124,8 +124,8 @@ export function FlowView({ board, lookup, scopeNames, title, refreshKey, selecti
   const [sort, setSort] = useState<{ key: SortKey; descending: boolean }>({ key: 'week', descending: true });
   const rows = useMemo(() => streams.map(stream => {
     const metrics = compute(byWorkstream.get(stream.name) ?? [], Date.now());
-    const wip = stream.usage.plan + stream.usage.execute + stream.usage.review + stream.usage.release;
-    const limit = stream.limits.plan + stream.limits.execute + stream.limits.review + stream.limits.release;
+    const wip = stream.usage.plan + stream.usage.execute + stream.usage.review + (stream.usage.release ?? 0);
+    const limit = stream.limits.plan + stream.limits.execute + stream.limits.review + (stream.limits.release ?? 0);
     return { name: stream.name, metrics, wip, limit, week: metrics.throughput[3], month: metrics.throughput.reduce((sum, count) => sum + count, 0) };
   }), [streams.map(stream => stream.name).join('\n'), byWorkstream, board]);
   const sorted = rows.slice().sort((left, right) => {
@@ -137,8 +137,8 @@ export function FlowView({ board, lookup, scopeNames, title, refreshKey, selecti
     const order = typeof a === 'string' ? a.localeCompare(String(b)) : Number(a) - Number(b);
     return (sort.descending ? -order : order) || left.name.localeCompare(right.name);
   });
-  const wip = streams.reduce((sum, stream) => sum + stream.usage.plan + stream.usage.execute + stream.usage.review + stream.usage.release, 0);
-  const capacity = streams.reduce((sum, stream) => sum + stream.limits.plan + stream.limits.execute + stream.limits.review + stream.limits.release, 0);
+  const wip = streams.reduce((sum, stream) => sum + stream.usage.plan + stream.usage.execute + stream.usage.review + (stream.usage.release ?? 0), 0);
+  const capacity = streams.reduce((sum, stream) => sum + stream.limits.plan + stream.limits.execute + stream.limits.review + (stream.limits.release ?? 0), 0);
   const hours = (value?: number) => value === undefined ? 'no data' : value < 1 ? `${Math.round(value * 60)}m` : value < 48 ? `${value.toFixed(1)}h` : `${(value / 24).toFixed(1)}d`;
   const maxHours = Math.max(1, ...phases.slice(0, 5).map(phase => flow.stageMedian[phase] ?? 0));
   const maxWeek = Math.max(1, ...flow.throughput);

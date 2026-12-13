@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'rea
 import type { Board, Item, Slice } from './api';
 import { ItemCard } from './Columns';
 import { donePage, Finished as FinishedAt } from './DoneView';
-import { sliceColumn, type Lookup } from './derive';
+import { useFinished } from './finished';
+import { chosenStages, sliceColumn, type Lookup } from './derive';
 import { rememberParam as remember, type Selection } from './route';
 import { BoardLink } from './Rail';
 import { useNarrow } from './viewport';
@@ -263,22 +264,29 @@ function BoardToolbar({ narrow, compact, toggleCompact, monitors, synthetic, mon
   </Stack>;
 }
 
+function stagesOffFromList(stages: string[]): StageName[] {
+  return allStages.filter(stage => !['Backlog', 'Done'].includes(stage) && !stages.includes(stage.toLowerCase()));
+}
+
 function stagesOffFromURL(): StageName[] {
   const off = (params().get('off') ?? '').split(',').map(name => name.trim().toLowerCase());
   return allStages.filter(stage => !['Backlog', 'Done'].includes(stage) && off.includes(stage.toLowerCase()));
 }
 
-export function FullBoard({ board, lookup, selection, changes, framed, synthetic }: {
-  board: Board; lookup: Lookup; selection: Selection; changes?: Set<string>; framed?: boolean; synthetic?: SyntheticBoard;
+export function FullBoard({ board, lookup, selection, changes, framed, synthetic, revision }: {
+  board: Board; lookup: Lookup; selection: Selection; changes?: Set<string>; framed?: boolean; synthetic?: SyntheticBoard; revision?: unknown;
 }) {
   const narrow = useNarrow();
   const fill = !!synthetic;
   const shown = synthetic?.board ?? board;
-  const [stagesOff, setStagesOff] = useState(stagesOffFromURL);
+  const [urlStagesOff, setStagesOff] = useState(stagesOffFromURL);
+  const chosen = chosenStages(board.workstreams.find(stream => stream.name === selection.workstream));
+  const stagesOff = chosen ? stagesOffFromList(chosen) : urlStagesOff;
   const [notice, setNotice] = useState<string>();
   const monitors = synthetic?.monitors ?? monitorsFromWatchers(board, selection.workstream);
   const [choices, setChoices] = useState(choicesFromURL);
   const [doneShown, setDoneShown] = useState(donePage);
+  const finishedRead = useFinished(synthetic ? undefined : selection.workstream, selection.label, 'all', '', revision);
   const [carrying, setCarrying] = useState<Carry>();
   const [confirming, setConfirming] = useState<Carry>();
   const [compactChosen, setCompactChosen] = useState(params().get('density') === 'compact');
@@ -356,7 +364,9 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   const deployEntries: Entry[] = synthetic ? synthetic.deploys.map(deploy => deploy.entry) : shown.items.filter(item => item.status === 'awaiting_release' && !item.holds_release);
   const needsAttention = (entries: Entry[]) => entries.filter(entry => ['warn', 'danger'].includes(signal(entry, lookup)?.tone ?? '')).length;
   const statusAttention = (states: StageState[]) => states.filter(state => state === 'needs-person' || state === 'failed').length;
-  const finished = (synthetic?.finished ?? []).filter(entry => lookup.items.has(entry.itemId));
+  const finished = synthetic ? synthetic.finished.filter(entry => lookup.items.has(entry.itemId)) : finishedRead.entries;
+  const finishedTotal = synthetic ? finished.length : finishedRead.matching;
+  const finishedItem = (id: string) => lookup.items.get(id) ?? finishedRead.items.get(id)!;
   const attention: Partial<Record<StageName, number>> = {
     Refine: needsAttention(shown.items.filter(item => item.status === 'refining')),
     Plan: needsAttention(shown.items.filter(item => item.status === 'planning')),
@@ -377,8 +387,8 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     Review: { cards: sliceIn(['in_review', 'approved']).map(render), empty: 'Nothing in review.' },
     Deploy: { cards: deployEntries.map((entry, index) => { const deploy = deployOf.get(entry.id); return deploy ? carrier(deployCarry(entry, deploy.status), entry.id, render(entry, index)) : render(entry, index); }), empty: 'Nothing merged and waiting to deploy.' },
     Release: { cards: releaseCards, empty: 'No planned releases. Refine or Plan can plan one; until an item joins a release, it finishes at Deploy.' },
-    Done: { cards: finished.slice(0, doneShown).map(entry => <DoneCard key={entry.itemId} entry={entry} item={lookup.items.get(entry.itemId)!} selection={selection} compact={compact} />),
-      empty: synthetic ? 'Nothing finished in the last 30 days.' : 'Prototype: done cards need a new read of recent finished work. Turn on synthetic cards to see them.', count: finished.length },
+    Done: { cards: finished.slice(0, doneShown).map(entry => <DoneCard key={entry.itemId} entry={entry} item={finishedItem(entry.itemId)} selection={selection} compact={compact} />),
+      empty: 'Nothing finished in the last 30 days.', count: finishedTotal },
   };
   const count = (stage: StageName) => columns[stage].count ?? columns[stage].cards.length;
   const collapsedByDefault = (stage: StageName) => stage === 'Done' || count(stage) === 0;
@@ -438,7 +448,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     }
     const dropTarget = dropState(stage);
     const populated = cards.length > 0;
-    const doneMore = stage === 'Done' && finished.length > doneShown;
+    const doneMore = stage === 'Done' && finishedTotal > doneShown;
     const basis = compact ? (populated ? compactBasis : compactEmptyBasis) : !populated ? emptyBasis : stage === 'Release' && fill ? releaseBasis : populatedBasis;
     return <Paper key={stage} data-stage={stage.toLowerCase()} data-drop={dropTarget} role="group" aria-label={`${stage}: ${total}`} elevation={0}
       {...dropProps(stage)}
@@ -467,8 +477,8 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
       {dropTarget && <Typography variant="body2" data-drop-hint sx={{ mt: 1, color: dropTarget === 'ok' ? 'var(--focus)' : 'var(--muted)' }}>{dropHint(stage)}</Typography>}
       <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', pr: 0.5, mr: -0.5, mt: compact ? 0.75 : 1.25, scrollbarWidth: 'thin' }}>
         <Stack spacing={compact ? 0.75 : 1}>{populated ? cards : <Typography color="text.secondary" variant="body2">{empty}</Typography>}
-          {doneMore && <Button size="small" variant="outlined" data-key="done-more-column" onClick={() => setDoneShown(doneShown + donePage)}>
-            Show {Math.min(donePage, finished.length - doneShown)} more</Button>}
+          {doneMore && <Button size="small" variant="outlined" data-key="done-more-column" onClick={() => { setDoneShown(doneShown + donePage); finishedRead.more(doneShown + donePage); }}>
+            Show {Math.min(donePage, finishedTotal - doneShown)} more</Button>}
           {stage === 'Done' && populated && !doneMore && <BoardLink selection={{ ...selection, view: 'done', item: undefined }} data-key="done-all-footer" variant="body2">Search all done items</BoardLink>}
         </Stack>
       </Box>

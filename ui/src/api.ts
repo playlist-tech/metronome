@@ -9,7 +9,9 @@ export { stages } from './derive';
 type Counts = Record<Lowercase<Stage>, number>;
 export type Gate = { approval?: string; human_from_tier?: number };
 export type Member = { actor: string; file: boolean; runtime: boolean; active: boolean; reason: string };
-export type Workstream = { owners?: string[]; collaborators?: string[]; review?: { command?: string; approval_checks?: string[] }; archived?: boolean; archived_at?: string; name: string; groups?: string[]; usage: Counts; limits: Counts; plan_gate?: Gate; plan_auto_start?: boolean; members?: Member[]; access_requesters?: string[]; access_pending?: number };
+export type Workstream = { owners?: string[]; collaborators?: string[]; review?: { command?: string; approval_checks?: string[] }; archived?: boolean; archived_at?: string; name: string; groups?: string[]; usage: Counts; limits: Counts; plan_gate?: Gate; plan_auto_start?: boolean; members?: Member[]; access_requesters?: string[]; access_pending?: number;
+  stages?: string[]; stage_skips?: StageSkipRule[]; sources?: Record<string, string> };
+export type StageSkipRule = { stage: string; max_tier?: number; label?: string; criteria?: 'present' | 'none' };
 export type AccessRequest = { id: string; workstream: string; requester: string; message?: string; addressees: string[];
   status: 'pending' | 'approved' | 'declined' | 'withdrawn'; requested_at: string; decided_by?: string; decided_at?: string; reason?: string };
 export type AccessRequests = { requests: AccessRequest[]; can_decide: boolean };
@@ -70,6 +72,7 @@ export type Item = CriteriaMetadata & {
   pr_observed?: { ref: string; state: string; updated_at: string }[];
   release_signoff?: string; criteria?: string[]; last_plan_run_id?: string; release_attempts?: number;
   dropped_slices?: string[];
+  skipped_stages?: { stage: string; rule: StageSkipRule }[];
   release_wait?: ReleaseWait;
   last_release?: { outcome: string; reason?: string; summary?: string; evidence?: string };
 };

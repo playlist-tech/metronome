@@ -136,6 +136,8 @@ func (s *State) ItemView(id string) Item {
 	it := *s.Items[id]
 	it.DroppedSlices = s.droppedSlices(&it, "")
 	it.Criteria = slices.Clone(it.Criteria)
+	it.SkippedStages = slices.Clone(it.SkippedStages)
+	it.CriteriaEvidence = slices.Clone(it.CriteriaEvidence)
 	it.CriteriaMetadata = it.CriteriaMetadata.Clone()
 	it.RetiredCriteria = cloneRetiredCriteria(it.RetiredCriteria)
 	if it.Amend != nil {
@@ -143,6 +145,10 @@ func (s *State) ItemView(id string) Item {
 		it.Amend = &amend
 	}
 	it.SourceTargetID = SourceTargetID(it.SourceTarget)
+	if it.Finish != nil {
+		finish := *it.Finish
+		it.Finish = &finish
+	}
 	if it.Watch != nil {
 		watch := *it.Watch
 		watch.Count = len(watch.Findings)

@@ -137,21 +137,24 @@ type Item struct {
 	ConfirmedTier       int                        `json:"confirmed_tier"`
 	tierConfirmed       bool
 	sourceRank          int
-	Rank                int         `json:"rank"`
-	Ranking             *Ranking    `json:"ranking,omitempty"`
-	PendingRank         *Ranking    `json:"pending_rank,omitempty"`
-	Watch               *ItemWatch  `json:"watch,omitempty"`
-	Status              ItemStatus  `json:"status"`
-	ShelvedReason       string      `json:"shelved_reason,omitempty"`
-	ClaimedBy           string      `json:"claimed_by,omitempty"`
-	HoldsPlan           bool        `json:"holds_plan"`
-	HoldsRelease        bool        `json:"holds_release"`
-	SliceReleaseSlot    bool        `json:"slice_release_slot,omitempty"`
-	Front               bool        `json:"front"`
-	Proposal            []SliceSpec `json:"proposal,omitempty"`
-	Approver            string      `json:"approver,omitempty"`
-	Slices              []string    `json:"slices"`
-	AddedAt             time.Time   `json:"added_at"`
+	Rank                int                 `json:"rank"`
+	Ranking             *Ranking            `json:"ranking,omitempty"`
+	PendingRank         *Ranking            `json:"pending_rank,omitempty"`
+	Watch               *ItemWatch          `json:"watch,omitempty"`
+	Status              ItemStatus          `json:"status"`
+	ShelvedReason       string              `json:"shelved_reason,omitempty"`
+	ClaimedBy           string              `json:"claimed_by,omitempty"`
+	HoldsPlan           bool                `json:"holds_plan"`
+	HoldsRelease        bool                `json:"holds_release"`
+	SkippedStages       []StageSkip         `json:"skipped_stages,omitempty"`
+	CriteriaEvidence    []CriterionEvidence `json:"criteria_evidence,omitempty"`
+	SliceReleaseSlot    bool                `json:"slice_release_slot,omitempty"`
+	Front               bool                `json:"front"`
+	Proposal            []SliceSpec         `json:"proposal,omitempty"`
+	Approver            string              `json:"approver,omitempty"`
+	Slices              []string            `json:"slices"`
+	AddedAt             time.Time           `json:"added_at"`
+	Finish              *ItemFinish         `json:"-"`
 
 	ProposalRevision int64 `json:"proposal_revision,omitempty"`
 	ApprovedRevision int64 `json:"-"`
@@ -171,6 +174,21 @@ type Item struct {
 	takeoverSeq      int64
 	planGen          int
 	importOffered    []SliceSpec
+}
+
+const (
+	FinishDeployed = "deployed"
+	FinishReleased = "released"
+	FinishDropped  = "dropped"
+)
+
+type ItemFinish struct {
+	At          time.Time `json:"at"`
+	How         string    `json:"how"`
+	By          string    `json:"by,omitempty"`
+	Release     string    `json:"release,omitempty"`
+	SignedOffBy string    `json:"signed_off_by,omitempty"`
+	Reason      string    `json:"reason,omitempty"`
 }
 
 func (it *Item) backlogAuthored() bool {
@@ -1160,6 +1178,8 @@ type Workstream struct {
 	OwnMerge            PartialMergeSettings         `json:"-"`
 	OwnReview           PartialReviewSettings        `json:"-"`
 	OwnLimits           PartialLimits                `json:"-"`
+	OwnStages           []string                     `json:"-"`
+	StageSkips          []StageSkipRule              `json:"-"`
 	Owners              []string                     `json:"owners,omitempty"`
 	OwnersSeeded        bool                         `json:"-"`
 	RuntimeMembers      []string                     `json:"-"`
@@ -1212,12 +1232,14 @@ type WorkstreamView struct {
 	Name             string            `json:"name"`
 	Limits           StageLimits       `json:"limits"`
 	Usage            StageUsage        `json:"usage"`
+	Stages           []string          `json:"stages"`
+	StageSkips       []StageSkipRule   `json:"stage_skips,omitempty"`
 }
 
 func (s *State) WorkstreamViews() []WorkstreamView {
 	out := make([]WorkstreamView, 0, len(s.Workstreams))
 	for name, ws := range s.Workstreams {
-		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings()})
+		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings(), Stages: ws.Stages(), StageSkips: slices.Clone(ws.StageSkips)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

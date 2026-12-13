@@ -15,7 +15,7 @@ change to the experience is a question for the maintainer, raised as an ask, not
 | `/?workstream=NAME&stages=full` | The full-stage board from the workstream's real data |
 | `/?workstream=NAME&stages=full&fill=1` | The same board filled with synthetic cards, generated in the browser, for reviewing layout |
 | `/?workstream=NAME&stages=full&view=done` | The Done page |
-| `/?workstream=NAME&stages=full&off=refine,test` | The board with those stages turned off, standing in for the workstream's stage list until stage presets exist |
+| `/?workstream=NAME&stages=full&off=refine,test` | The board with those stages turned off, for a workstream that has not chosen a stage list. Once it chooses one, the list decides and `off=` is ignored |
 
 Synthetic cards carry a "Synthetic data" chip, use `acme/*` repositories and link to `runner.example`. Nothing
 on a synthetic board writes: every action ends in a "Prototype: … Nothing changed." notice.
@@ -26,7 +26,9 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
 - Columns are grouped under phase labels: Prepare (Backlog, Refine, Plan), Build (Execute, Test, Review), Ship
   (Deploy, Release) and Finished (Done).
 - A stage the workstream turns off is left out, and a line under the toolbar names the stages turned off.
-  Backlog and Done cannot be turned off.
+  Backlog and Done cannot be turned off. A workstream's stages are the ones it lists with `stages` (see
+  [configuration](configuration.md)). A workstream still on the built-in list shows the full line, as a
+  preview, with `off=` turning stages off.
 - The toolbar holds the synthetic-data chip, the Monitors button and strip, the Columns menu and the density
   toggle (Compact or Comfortable).
 - The Monitors strip lists the workstream's own watcher sources, which add findings to Backlog. A plain intake
@@ -72,7 +74,7 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
 | Review | Slices `in_review` or `approved` | Slice card |
 | Deploy | Items `awaiting_release` that do not hold Release | Card with the deploy status; "Finishes when deployed" unless in a release; "Mark deployed" when a person runs the deploy |
 | Release | Items holding Release; with planned releases, one card per release | Release card: items, a bar of deployed items, hypothesis and where it came from, status, "Sign off" when it waits on a person |
-| Done | Recently finished items (synthetic until a read exists) | Ref, when it finished, title, how it finished |
+| Done | Items finished in the last 30 days, from `GET /v1/board/finished` | Ref, when it finished, title, how it finished |
 
 Deploy and Release statuses use one vocabulary: in progress, queued, needs a person, failed and done, with a
 line of text, who acts, and an "Open ↗" link to the pipeline or rollout run when there is one.
@@ -80,10 +82,16 @@ line of text, who acts, and an "Open ↗" link to the pipeline or rollout run wh
 ## Done
 
 - The Done column shows the 20 most recent finishes, newest first, with "Show N more" adding up to 20 at a time,
-  and "Search all done items" once everything loaded is shown.
+  and "Search all done items" once everything loaded is shown. On real data the count is every finish in the last
+  30 days, and "Show N more" fetches the next page of `GET /v1/board/finished`.
 - The Done page is a third view, next to Board and Flow. It shows a table of when each item finished, the item,
   how it finished and the owner, with search, a filter for All, Deployed, Released and Dropped, and "Load N more".
   Times under a day are relative; older ones are dates. A row opens the item dialog.
+- On real data the search and filter are sent to the read, so they cover every finish in the window rather than the
+  rows already loaded, and "Load N more" fetches the next page. How it finished reads "Deployed"; "Released with
+  RUN · signed off by NAME", "Released with RUN" when the run's report finished it without a sign-off, or
+  "Released · signed off by NAME" when no release run finished it; or "Dropped by NAME
+  · REASON", without the reason when none was given. With `fill=1` both use the synthetic finishes instead.
 
 ## Finishing from the board
 
@@ -128,6 +136,6 @@ the same shapes so the components do not change.
 | `StageStatus` | Deploy and Release cards | deploy and rollout runners |
 | `DeployEntry` | Deploy column | the Deploy stage |
 | `PlannedRelease`, `ReleaseMember` | Release column, release tags on cards | planned releases |
-| `Finished` | Done column and page | a paged read of recently finished items |
+| `Finished` | Done column and page | `GET /v1/board/finished`, a paged read of recently finished items |
 | `RefineRunner` | Runner picker | cloud dispatchers and runner check-ins |
 | `Monitor` | Monitors strip and column badges | the workstream's watcher sources |

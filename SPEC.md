@@ -19,6 +19,52 @@ One shared tracker where agents, local or cloud, pick up work and people set the
 
 Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to the backlog. Each stage has skills, context, and an exit gate.
 
+Stage presets (Decided): each workstream lists the stages it uses from the fixed vocabulary `backlog`,
+`refine`, `plan`, `execute`, `test`, `review`, `deploy` and `release`, proposed in
+[docs/stages-design.md](docs/stages-design.md). Plan, Execute and Review must be listed; Backlog is always on
+and is dropped from the stored list. The built-in list is today's preset `plan, execute, review, release`, so a
+workstream that sets nothing does not change. Set it with `workstream set NAME --stages STAGE,...`,
+`POST /v1/workstreams/{name}/stages` (`{"stages":[...],"stage_skips":[...]}`) or the instance file's
+`stages` and `stage_skips`; `--inherit stages` returns to the built-in list and clears the skip rules.
+A stage that is not listed does not exist for the workstream: it has no limit in `/v1/workstreams`, the
+board or `workstream list`, takes no claims and creates no runs. Without Release, every tier finishes at its
+last merge, a release claim naming the workstream or one of its items is refused, and the board shows no
+Release column. Release cannot be turned off while an item in the workstream is in or waiting for
+Release; at runtime that is a 409, and from the instance file the workstream keeps its stages with a
+`config:` note until a restart after the item finishes. Refine, Test and Deploy have no runs yet, so listing them changes only what the full-stage board
+shows.
+
+Stage skip rules (Decided): `stage_skips` lets an item skip an optional stage (`refine`, `test` or
+`release`) that the workstream uses. A rule names the stage and one or more conditions, all of which must
+hold: `max_tier` (the item's tier is at most N), `label` (the item has the label, case-insensitive) and
+`criteria` (`present` or `none` for the item's acceptance criteria). On the CLI a rule is written
+`STAGE:max_tier=N,label=NAME,criteria=present|none`, with rules separated by `;`. Refine rules are checked,
+with the predicted tier, when planning starts, and a `max_tier` condition never matches a tier that was
+defaulted because the item was not sized; Test and Release rules are checked, with the confirmed tier,
+when the plan is approved. The first matching rule for a stage records a `stage_skipped` event with the
+stage, the rule and its text, attributed to the command that reached the stage (`metronome` under the plan
+gate). The item keeps `skipped_stages`, and its timeline shows
+"skipped Test by the workstream rule: test when tier at most 1". A skip is recorded once and is not
+withdrawn when the item or the rule changes later. A skipped Release behaves as Release turned off for that
+item.
+
+Known exception (Decided): an item that enters Executing through PR adoption is not matched against the
+workstream's `stage_skips` rules. Skips are evaluated only on the planning path (plan start for Refine, plan
+approval for Test and Release), and adoption confirms a tier and takes a Review slot without entering
+through planning. An adopted item therefore follows its confirmed tier for Release, whatever a matching
+release skip rule says.
+
+Review evidence (Decided): Review needs evidence for each of the item's acceptance criteria, whether or
+not the workstream uses Test and whether or not the item skipped it. Evidence is recorded per criterion with
+`criteria evidence ITEM (--criterion TEXT | --number N) --evidence TEXT --source test|ci|builder|reviewer`
+or `POST /v1/criteria/evidence`, which writes a `criterion_evidence_recorded` event. See
+[Review evidence](docs/review.md#evidence-for-each-acceptance-criterion). Until every current criterion of
+the item has evidence, no slice of the item can be approved: the approval is refused with a 409 that names
+the criteria still missing, and a kept or standing approval is not restored. An item without acceptance
+criteria needs no evidence, so its Review is unchanged. The check reads only the item's criteria and evidence,
+never the workstream's stages, so turning Test on, off or skipping it by rule changes no review, approval or
+merge requirement.
+
 ### 2.1 Backlog
 
 - Purpose: discover, create, and prioritize work.
@@ -129,7 +175,7 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
 - Verdict-only blockers: when the latest verdict of a required AI reviewer (a bot account) on the current head lists blockers that no covering thread matches (a covering thread carries a comment Metronome acts on, so an untrusted comment cannot suppress a blocker, and is either unresolved or resolved by a Metronome no-code-change answer posted after the verdict; matched by path and current, original or ranged line where given, otherwise by finding text; placeholder items such as "None" are not blockers), a MEDIUM or higher blocker starts rework like a trusted thread, with the verdict summary as the feedback, and a LOW blocker is shown in the review status comment without starting rework. Verdicts on an older head are ignored. See [blockers listed only in a verdict summary](docs/runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up).
 - Blocking findings after approval: a comment, review body or review thread from a bot named in `review.trusted_bots`, posted after the slice's approval on an unmerged slice, whose body carries a MEDIUM, HIGH or CRITICAL severity (see [blocking findings](docs/runners.md#blocking-findings-after-approval)) skips the quiet period. With `review.quiet_period` above `0` it starts a rework at once, which drops the approval; with `0` it raises the triage ask to the item owner, worded as a blocking finding after approval. Lower severities, untrusted authors and merged PRs keep the existing behaviour.
 - Review status: on each PR whose slice is in review, approved or queued for rework, the poller keeps one viewer-marked conversation comment, edited in place, that lists the feedback it is acting on and the feedback it is not acting on with the reason its own decision applied. It is written only from a complete activity read at the recorded head, never repeats comment text, never counts as feedback, adds no flow event, and a failed write is a poll note reported once without holding rework. See [the review status comment](docs/runners.md#the-review-status-comment).
-- Exit gate: the verdict is approve, or a human approves per tier, and the PR has merged. An evidence link is attached to the item. Merging is the last step of Review: when every PR of an item is approved, the item takes a Release slot and its PRs merge. If no Release slot is free, the last approved PR keeps its Review slot until one frees, so a full Release stage backs up into Review and the wait is counted.
+- Exit gate: every acceptance criterion of the item has recorded evidence, the verdict is approve, or a human approves per tier, and the PR has merged. An evidence link is attached to the item. Approval waits for the evidence, and an approved slice is not ready to merge while a criterion added after approval has none (see [Review evidence](docs/review.md#evidence-for-each-acceptance-criterion)). Merging is the last step of Review: when every PR of an item is approved, the item takes a Release slot and its PRs merge. If no Release slot is free, the last approved PR keeps its Review slot until one frees, so a full Release stage backs up into Review and the wait is counted.
 
 ### 2.6 Release
 
@@ -140,7 +186,9 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
   actor and reason. MCP sign-off displays and pins this criteria context; source intake cannot overwrite it.
   Items already awaiting release or releasing cannot receive an item criteria revision.
 - Exit gate: UAT signed off at tiers 2 and 3, the rollout approved per tier (a human for tiers 2 and 3, notify and veto for tiers 0 and 1), and cleanup scheduled.
-- Current implementation: final PR approval decides the release path. The default `2_and_3` policy
+- Current implementation: final PR approval decides the release path. A workstream whose stage list leaves
+  out `release`, or an item whose `stage_skips` rule skipped Release, finishes at its last merge whatever the
+  claim tiers say. The default `2_and_3` policy
   reserves Release capacity for tiers 2 and 3, `all` covers all tiers, and `none` skips Release so every
   tier finishes at its last merge. Switching to `none` leaves items in or waiting for Release on their
   existing path. An open release run can still report and raise its sign-off ask.
@@ -224,7 +272,8 @@ at restart. Startup application holds
 Release admission until the first tick after startup completes, whether scheduled, explicit, or implicit
 before a command.
 The `sources` object on `/v1/workstreams` and `/v1/board` reports `workstream`, `defaults`, or `built_in`
-for each field using configuration names. `workstream list --json` is the complete CLI view; the text list
+for each field using configuration names. `stages` has no instance-wide default, so it reports `workstream`
+or `built_in`. `workstream list --json` is the complete CLI view; the text list
 summarizes inherited instance fields on a `NAME from defaults:` line.
 
 Workstreams may belong to zero or more named `groups` (many-to-many, lowercase workstream-name format,
@@ -256,6 +305,21 @@ The web and CLI boards also show a recorded review-entry hold on a `pr_open` sli
 Execute slot and does not put the slice in the Held lane or the `hold_asks` field. An eligible thread hold
 queues review triage after the quiet period, or raises one tracked owner decision ask when triage is off.
 The board turns off transitions and animations when the browser prefers reduced motion.
+
+`GET /v1/board/finished` returns the items that finished in the last 30 days, newest first, a page at a time.
+It takes the same `workstream`, `group`, `label` and `archived` parameters as `GET /v1/board`, returns 404 for an
+unknown workstream, and is open to exactly the readers of `/v1/board`: bearer readers, board sessions and anonymous
+readers when `anonymous_reads` is enabled. Run tokens cannot read it. A page holds 20 entries unless `limit` (1 to
+100) says otherwise, and `next`, when present, is the `cursor` for the following page. `how` (`all`, `deployed`,
+`released` or `dropped`) and `q` (case-insensitive text matched against the item's ID, ref, title and owner and
+the finish's actor, release run and drop reason) filter before paging, so they apply across pages. `total` counts
+every finish in the window and `matching` counts those that pass the filters. Each entry carries the item as
+`/v1/board` shows it, `at`, `how`, `by`, and either `released` (`run`, the release run when there is one, and
+`signed_off_by`, the person who signed it off or finished it by hand, absent when the run's report finished it with
+no sign-off asked) or `dropped` (`by` and `reason`). An item is deployed when it finishes without a release, released
+when its release finishes by sign-off, report or by hand, and dropped when its last slice, its plan, its failed
+release or its archived workstream drops it. The finish is recorded from the event that finished the item, so
+replaying the log rebuilds it. Drops recorded before drop events carried a reason show no reason.
 Without a saved choice, the board follows `prefers-color-scheme` and leaves `data-theme` unset on the document root.
 The Light/Dark switch stores `light` or `dark` in `localStorage` under `metronome.theme` and sets `data-theme` to
 that choice, including on reload. The switch labels the mode it will select.
@@ -879,6 +943,15 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   and intake targets remain unchanged. Paired explicit last-holder drops deliver `claim_released`;
   legacy drops and lease expiry remain `stalled`. Removing sources needs external cleanup. The
   snapshot race between instances remains unchanged. See [claim comments](docs/intake.md#github-claim-comments).
+- GitHub project add (2026-12-13): GitHub connector `project_add=true` (requires `project`, refused with
+  `comment_claims=write`) passes `--project-add` to the paired label-claim publisher. Off by default.
+  On a mapped transition for an issue not on the project, the publisher adds it with
+  `addProjectV2ItemById`, sets no rank, and sets Status from the map. It reads `ProjectV2.public` and the
+  issue's `Repository.visibility` from GitHub and never adds a `PRIVATE` or `INTERNAL` repository's issue to a
+  public project (or to a project whose visibility it could not read); it notes the issue and reason instead.
+  Failed visibility reads or adds are noted and do not fail the round. Publisher state records that an issue
+  has been on the project (also implied by a stored Status), so an issue is added at most once per item and
+  one a person removes is not re-added; it gets the "not on project" note.
 - GitHub issue planning intake (2026-12-03): `github issues --plan` opts into item-level acceptance criteria
   and omits pre-planned slices. More than 50 criteria on any issue fails the command without backlog JSON.
   Default output still carries all criteria in the authored slice. Ready intake preserves existing authored
@@ -1872,7 +1945,7 @@ trusted local requests first, then disabled board mode and public reads. Enabled
 configured Origin and the board marker, never forwarded identity, and reject mixed bearer/session
 credentials. Unmarked bearers keep their usual behavior; a cookie without a bearer is checked on
 protected GET/HEAD requests, not on unmarked POSTs. Stale cookies cannot fall back to anonymous reads.
-Verified people admitted by `auth.board_sign_in` can use sessions to read whoami, board, events and workstreams,
+Verified people admitted by `auth.board_sign_in` can use sessions to read whoami, board, finished items, events and workstreams,
 and to approve or send back plans, assign or unassign items, answer flags, and revise criteria as the item
 owner across workstreams under the existing command rules. Sessions can also read individual proposals subject to proposal visibility;
 only the addressee can confirm or decline a pending proposal from the board. Plan approval requires the

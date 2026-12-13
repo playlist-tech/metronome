@@ -635,6 +635,17 @@ func contractCriteriaReplay(t *testing.T, factory storeFactory) {
 	must(eng.CriteriaPRSynced(ctx, "github", "", flow.CriteriaPRSyncedRequest{SliceID: "I1.1", Repo: "acme/app", Number: 7, Revision: 4, CommentID: "Q0", BodySynced: true}))
 	must(eng.ChecksCompleted(ctx, "github", "", "I1.1", "abc", true))
 	must(eng.ReadyForReview(ctx, "github", "", "I1.1"))
+	var itemCriteria []string
+	eng.View(func(s *flow.State) { itemCriteria = slices.Clone(s.Items["I1"].Criteria) })
+	for _, criterion := range itemCriteria {
+		must(eng.RecordCriterionEvidence(ctx, "pat", "", flow.CriterionEvidenceRequest{ItemID: "I1", Criterion: criterion, Evidence: "https://example.com/ci/1", Source: flow.EvidenceSourceCI}))
+	}
+	checkpoint()
+	eng.View(func(s *flow.State) {
+		if it := s.Items["I1"]; len(itemCriteria) == 0 || len(it.MissingEvidence()) != 0 || len(it.CriteriaEvidence) != len(itemCriteria) {
+			t.Fatal("replay lost criterion evidence", it.Criteria, it.CriteriaEvidence)
+		}
+	})
 	must(eng.PRApproved(ctx, "github", "", "I1.1", "abc", "reviewer"))
 	must(eng.MergeReadiness(ctx, "github", "", "I1.1", "acme/app", 7, "abc", "", true, ""))
 	revise("I1.1", 4, "review revision")

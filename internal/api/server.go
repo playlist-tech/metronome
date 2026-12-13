@@ -161,6 +161,11 @@ type GroupsRequest struct {
 	Groups []string `json:"groups"`
 }
 
+type StagesRequest struct {
+	Stages     []string             `json:"stages"`
+	StageSkips []flow.StageSkipRule `json:"stage_skips"`
+}
+
 type ProposeRequest struct {
 	Slices    []flow.SliceSpec    `json:"slices"`
 	Decisions []flow.PlanDecision `json:"decisions,omitempty"`
@@ -403,6 +408,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("GET /favicon.svg", asset("favicon.svg", "image/svg+xml"))
 	mux.HandleFunc("GET /v1/whoami", s.whoami)
 	mux.HandleFunc("GET /v1/board", s.board)
+	mux.HandleFunc("GET /v1/board/finished", s.finished)
 	mux.HandleFunc("POST /v1/slices/{id}/drop", command(func(r *http.Request, c call, req SliceDropRequest) (flow.Result, error) {
 		if flow.HoldsRunToken(req.Reason) || githubapp.Redact(req.Reason) != req.Reason {
 			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "drop reason must not contain credentials"}
@@ -430,6 +436,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/groups", command(func(r *http.Request, c call, req GroupsRequest) (flow.Result, error) {
 		return eng.SetWorkstreamGroups(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.Groups)
+	}))
+	mux.HandleFunc("POST /v1/workstreams/{name}/stages", command(func(r *http.Request, c call, req StagesRequest) (flow.Result, error) {
+		return eng.SetWorkstreamStages(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.Stages, req.StageSkips)
 	}))
 	mux.HandleFunc("GET /v1/runs/{id}/plan-history", s.planHistory)
 	mux.HandleFunc("GET /v1/workstreams", func(w http.ResponseWriter, r *http.Request) {
@@ -707,6 +716,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	}))
 	mux.HandleFunc("POST /v1/criteria/revise", command(func(r *http.Request, c call, req reviseCriteriaRequest) (flow.Result, error) {
 		return eng.ReviseCriteria(r.Context(), c.actor, c.requestID, flow.ReviseCriteriaRequest(req))
+	}))
+	mux.HandleFunc("POST /v1/criteria/evidence", command(func(r *http.Request, c call, req flow.CriterionEvidenceRequest) (flow.Result, error) {
+		return eng.RecordCriterionEvidence(r.Context(), c.actor, c.requestID, req)
 	}))
 	mux.HandleFunc("POST /v1/github/criteria-synced", command(func(r *http.Request, c call, req flow.CriteriaPRSyncedRequest) (flow.Result, error) {
 		return eng.CriteriaPRSynced(r.Context(), c.actor, c.requestID, req)
