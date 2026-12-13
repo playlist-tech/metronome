@@ -168,6 +168,9 @@ func (e *Engine) RecordFindings(ctx context.Context, actor, requestID, workstrea
 		for _, f := range findings {
 			batch.record(f)
 		}
+		if batch.readyFull > 0 {
+			d.note("%d findings from watcher %s would have opened items while Ready is full; dropped", batch.readyFull, source)
+		}
 		return nil
 	})
 }
@@ -178,6 +181,8 @@ type findingBatch struct {
 	source     string
 	spec       WatchSpec
 	budget     watchBudget
+	readyRoom  int
+	readyFull  int
 	opened     map[clusterKey]string
 	added      map[string]int
 	nextRank   int
@@ -186,10 +191,11 @@ type findingBatch struct {
 func newFindingBatch(d *decider, workstream, source string, spec WatchSpec) *findingBatch {
 	return &findingBatch{
 		d: d, workstream: workstream, source: source, spec: spec,
-		budget:   d.s.watchBudget(workstream, source, spec, d.now),
-		opened:   map[clusterKey]string{},
-		added:    map[string]int{},
-		nextRank: d.s.nextBacklogRank(workstream),
+		budget:    d.s.watchBudget(workstream, source, spec, d.now),
+		readyRoom: d.s.Workstreams[workstream].Limits().Ready - d.s.StageUsage(workstream).Ready,
+		opened:    map[clusterKey]string{},
+		added:     map[string]int{},
+		nextRank:  d.s.nextBacklogRank(workstream),
 	}
 }
 
@@ -206,7 +212,11 @@ func (b *findingBatch) record(f Finding) {
 			itemID = it.ID
 		}
 	}
-	if (itemID != "" && b.stored(itemID) >= maxFindingsPerItem) || !b.budget.take() {
+	readyFull := itemID == "" && b.readyRoom <= 0
+	if readyFull {
+		b.readyFull++
+	}
+	if (itemID != "" && b.stored(itemID) >= maxFindingsPerItem) || readyFull || !b.budget.take() {
 		b.d.emit(EvFindingsDropped, findingsDropped{Workstream: b.workstream, Source: b.source, ItemID: itemID, Component: key.component, Key: key.key, Count: 1})
 		return
 	}
@@ -233,6 +243,7 @@ func (b *findingBatch) open(key clusterKey, f Finding) string {
 	}
 	rank := b.nextRank
 	b.nextRank++
+	b.readyRoom--
 	b.d.emit(EvItemAdded, itemAdded{
 		Workstream:    b.workstream,
 		Source:        b.source,
@@ -308,5 +319,8 @@ func (s *State) applyFinding(e Event) error {
 	f.RecordedAt = e.At
 	it.Watch.Findings = append(it.Watch.Findings, f)
 	it.Watch.LastFindingAt = e.At
+	if f.Tier != nil && *f.Tier > it.PredictedTier && (it.Status == ItemReady || it.Status == ItemShelved) {
+		it.PredictedTier, it.TierDefaulted = *f.Tier, false
+	}
 	return nil
 }

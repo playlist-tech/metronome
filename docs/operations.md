@@ -160,6 +160,14 @@ binary fails replay with an "unknown event type" error once any of them is recor
 while `release.slice_gate` is on. To roll back across that event boundary, stop the upgraded service and
 restore a pre-upgrade backup before starting the older binary.
 
+`finding_recorded`, `findings_dropped`, `finding_reacted`, `item_ranked`, `item_rank_proposed` and
+`workstream_rank_confirm_set` are also forward-only: an older binary fails replay with an "unknown event
+type" error once a watcher records or drops a finding, a person reacts to one, an item is ranked or a rank is
+proposed, or a workstream's `rank_confirm_above` is set, and an older standby reader cannot take over a log
+containing any of them. Take a backup and upgrade standby readers before adding a watcher or ranking items.
+To roll back across that event boundary, stop the upgraded service and restore a pre-upgrade backup before
+starting the older binary, losing subsequent writes.
+
 Dropping a slice records `slice_dropped` and, when no non-dropped slices remain, `item_dropped`.
 An active slice lease is closed first in the same transaction. These events are forward-only: an
 older standby reader that does not recognize either event cannot take over a log containing it.

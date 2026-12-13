@@ -138,3 +138,78 @@ func TestFindingReactionsAreRecordedPerPerson(t *testing.T) {
 	_, err = h.eng.ReactToFinding(ctx(), "pat", "", "I1", "I1.F1", "love")
 	wantCode(t, err, flow.CodeInvalid)
 }
+
+func TestWatcherClusterTierRisesWithLaterFindingsAndGatesTheRank(t *testing.T) {
+	h := watcherHarness(t, flow.WatchSpec{Component: "checkout", DedupeKey: "fingerprint", Owner: "pat"})
+	opening := finding("E1", "timeouts rose")
+	opening.Tier = intp(0)
+	h.findings(opening)
+	escalated := finding("E1", "checkout down")
+	escalated.Tier = intp(3)
+	calmer := finding("E1", "partly recovered")
+	calmer.Tier = intp(2)
+	h.findings(escalated, calmer)
+	if it := h.item("I1"); it.PredictedTier != 3 || it.TierDefaulted {
+		t.Fatalf("escalated cluster tier = %d defaulted %v", it.PredictedTier, it.TierDefaulted)
+	}
+	wantEventTypes(t, h.ok(h.eng.RankItem(ctx(), "pat", "", "I1", flow.RankByRule, rankResult(flow.VerdictDone, 1, "rule: outage"))), flow.EvItemRankProposed)
+	h.reload().View(func(s *flow.State) {
+		if got := s.Items["I1"].PredictedTier; got != 3 {
+			t.Fatalf("replayed tier = %d", got)
+		}
+	})
+}
+
+func TestWatcherDoesNotOpenItemsPastTheReadyLimit(t *testing.T) {
+	h := watcherHarness(t, flow.WatchSpec{Component: "checkout", DedupeKey: "fingerprint", Owner: "pat"})
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Ready: intp(2)}))
+	result := h.findings(finding("E1", "one"), finding("E2", "two"), finding("E3", "three"), finding("E1", "one again"))
+	wantEventTypes(t, result, flow.EvItemAdded, flow.EvFindingRecorded, flow.EvItemAdded, flow.EvFindingRecorded, flow.EvFindingsDropped, flow.EvFindingRecorded)
+	wantNote(t, result, "while Ready is full")
+	h.eng.View(func(s *flow.State) {
+		if len(s.Items) != 2 || s.StageUsage("default").Ready != 2 || s.Workstreams["default"].Sources["checkout-watch"].Dropped != 1 {
+			t.Fatalf("items = %d, ready = %d, source drops = %d", len(s.Items), s.StageUsage("default").Ready, s.Workstreams["default"].Sources["checkout-watch"].Dropped)
+		}
+	})
+}
+
+func TestWatcherSettingsArePatchedAndCleared(t *testing.T) {
+	h := watcherHarness(t, flow.WatchSpec{Component: "checkout", DedupeKey: "fingerprint", Window: "1h", Owner: "pat"})
+	h.ok(h.eng.SetSource(ctx(), "operator", "", "default", "checkout-watch", flow.SourcePatch{Watch: &flow.WatchPatch{RateLimit: intp(5)}}))
+	h.eng.View(func(s *flow.State) {
+		if w := s.Workstreams["default"].Sources["checkout-watch"].Watch; w == nil || *w != (flow.WatchSpec{Component: "checkout", DedupeKey: "fingerprint", Window: "1h", RateLimit: 5, Owner: "pat"}) {
+			t.Fatalf("patched watch = %+v", w)
+		}
+	})
+	_, err := h.eng.SetSource(ctx(), "operator", "", "default", "checkout-watch", flow.SourcePatch{NoWatch: true, Watch: &flow.WatchPatch{RateLimit: intp(1)}})
+	wantCode(t, err, flow.CodeInvalid)
+	h.findings(finding("E1", "timeouts rose"))
+	h.ok(h.eng.SetSource(ctx(), "operator", "", "default", "checkout-watch", flow.SourcePatch{NoWatch: true}))
+	h.eng.View(func(s *flow.State) {
+		if w := s.Workstreams["default"].Sources["checkout-watch"].Watch; w != nil {
+			t.Fatalf("cleared watch = %+v", w)
+		}
+	})
+	h.ok(h.eng.IntakeSource(ctx(), "operator", "", "default", "checkout-watch", sourceItems(1)))
+	if it := h.item("I1"); it.Status != flow.ItemReady || it.Watch == nil {
+		t.Fatalf("watcher item after the source stopped watching = %+v", it)
+	}
+	_, err = h.eng.SetSource(ctx(), "operator", "", "default", "checkout-watch", flow.SourcePatch{Watch: &flow.WatchPatch{RateLimit: intp(1)}})
+	wantCode(t, err, flow.CodeInvalid)
+}
+
+func TestSnapshotSourceWithAWatchersNameKeepsItsFindingItems(t *testing.T) {
+	h := watcherHarness(t, flow.WatchSpec{Component: "checkout", DedupeKey: "fingerprint", Owner: "pat"})
+	h.findings(finding("E1", "timeouts rose"))
+	h.ok(h.eng.RemoveSource(ctx(), "operator", "", "default", "checkout-watch"))
+	h.ok(h.eng.AddSource(ctx(), "operator", "", "default", flow.SourceSpec{Name: "checkout-watch", Command: "backlog"}))
+	result := h.ok(h.eng.IntakeSource(ctx(), "operator", "", "default", "checkout-watch", sourceItems(1)))
+	for _, ev := range result.Events {
+		if ev.Type == flow.EvItemShelved {
+			t.Fatalf("snapshot reconcile shelved a watcher item: %s", ev.Data)
+		}
+	}
+	if it := h.item("I1"); it.Status != flow.ItemReady || it.Watch == nil || len(it.Watch.Findings) != 1 {
+		t.Fatalf("watcher item after snapshot intake = %+v", it)
+	}
+}

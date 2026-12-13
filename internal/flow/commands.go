@@ -378,7 +378,7 @@ func (e *Engine) IntakeSourceWithIgnored(ctx context.Context, actor, requestID, 
 				continue
 			}
 			known[it.Ref] = it
-			if it.Workstream == workstream && it.Source == source && it.SourceTarget == target {
+			if it.Workstream == workstream && it.Source == source && it.SourceTarget == target && it.Watch == nil {
 				existing = append(existing, it)
 			}
 		}

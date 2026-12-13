@@ -69,7 +69,16 @@ type SourcePatch struct {
 	Command *string            `json:"command,omitempty"`
 	Params  *map[string]string `json:"params,omitempty"`
 	Every   *string            `json:"every,omitempty"`
-	Watch   *WatchSpec         `json:"watch,omitempty"`
+	Watch   *WatchPatch        `json:"watch,omitempty"`
+	NoWatch bool               `json:"no_watch,omitempty"`
+}
+
+type WatchPatch struct {
+	Component *string `json:"component,omitempty"`
+	DedupeKey *string `json:"dedupe_key,omitempty"`
+	Window    *string `json:"window,omitempty"`
+	RateLimit *int    `json:"rate_limit,omitempty"`
+	Owner     *string `json:"owner,omitempty"`
 }
 
 type DispatcherSettings struct {
@@ -168,8 +177,19 @@ func (p SourcePatch) apply(s *SourceSpec) {
 	assign(&s.Command, p.Command)
 	assign(&s.Params, p.Params)
 	assign(&s.Every, p.Every)
+	if p.NoWatch {
+		s.Watch = nil
+	}
 	if p.Watch != nil {
-		watch := *p.Watch
+		var watch WatchSpec
+		if s.Watch != nil {
+			watch = *s.Watch
+		}
+		assign(&watch.Component, p.Watch.Component)
+		assign(&watch.DedupeKey, p.Watch.DedupeKey)
+		assign(&watch.Window, p.Watch.Window)
+		assign(&watch.RateLimit, p.Watch.RateLimit)
+		assign(&watch.Owner, p.Watch.Owner)
 		s.Watch = &watch
 	}
 }
@@ -630,6 +650,9 @@ func (e *Engine) SetSource(ctx context.Context, actor, requestID, ws, name strin
 		if old == nil {
 			return errUnknown("source", name)
 		}
+		if patch.NoWatch && patch.Watch != nil {
+			return fail(CodeInvalid, "no_watch and watch cannot be used together")
+		}
 		spec := old.SourceSpec
 		patch.apply(&spec)
 		return d.saveSource(ws, spec, old)
@@ -670,7 +693,7 @@ func (d *decider) saveSource(ws string, spec SourceSpec, old *StoredSource) erro
 		d.emit(EvSourceSet, setting)
 		for _, id := range slices.Sorted(maps.Keys(d.s.Items)) {
 			it := d.s.Items[id]
-			if it.Workstream == ws && it.Source == spec.Name && it.SourceTarget != setting.Target && it.Status == ItemReady {
+			if it.Workstream == ws && it.Source == spec.Name && it.Watch == nil && it.SourceTarget != setting.Target && it.Status == ItemReady {
 				d.emit(EvItemShelved, itemShelved{ItemID: id, Reason: "missing"})
 			}
 		}

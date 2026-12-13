@@ -272,28 +272,28 @@ func (a *app) manageLoop(ctx context.Context, kind string, args []string) error 
 			}
 		}
 	}
-	watch := func() (*flow.WatchSpec, error) { return nil, nil }
+	watch := func() (*flow.WatchPatch, error) { return nil, nil }
+	noWatch := new(bool)
 	if kind == "source" {
 		component := loopFlag(fs, fs.String, "watch-component")
 		dedupeKey := loopFlag(fs, fs.String, "watch-dedupe-key")
 		owner := loopFlag(fs, fs.String, "watch-owner")
 		window := loopFlag(fs, fs.String, "watch-window")
 		rateLimit := loopFlag(fs, fs.Int, "watch-rate-limit")
-		watch = func() (*flow.WatchSpec, error) {
+		if action == "set" {
+			noWatch = fs.Bool("no-watch", false, "")
+		}
+		watch = func() (*flow.WatchPatch, error) {
 			if component() == nil && dedupeKey() == nil && owner() == nil && window() == nil && rateLimit() == nil {
 				return nil, nil
 			}
-			if component() == nil || dedupeKey() == nil || owner() == nil {
+			if *noWatch {
+				return nil, usagef("--no-watch cannot be used with --watch-* flags")
+			}
+			if action == "add" && (component() == nil || dedupeKey() == nil || owner() == nil) {
 				return nil, usagef("a watcher needs --watch-component, --watch-dedupe-key and --watch-owner")
 			}
-			spec := &flow.WatchSpec{Component: *component(), DedupeKey: *dedupeKey(), Owner: *owner()}
-			if window() != nil {
-				spec.Window = *window()
-			}
-			if rateLimit() != nil {
-				spec.RateLimit = *rateLimit()
-			}
-			return spec, spec.Validate()
+			return &flow.WatchPatch{Component: component(), DedupeKey: dedupeKey(), Owner: owner(), Window: window(), RateLimit: rateLimit()}, nil
 		}
 	}
 	if err := parse(fs, args, 2); err != nil {
@@ -312,7 +312,7 @@ func (a *app) manageLoop(ctx context.Context, kind string, args []string) error 
 	}
 	path := workstreamPath(ws) + "/" + collection
 	patch := dispatchPatch()
-	patch.Command, patch.Every, patch.Watch = command(), every(), watchSpec
+	patch.Command, patch.Every, patch.Watch, patch.NoWatch = command(), every(), watchSpec, *noWatch
 	if *noParams || len(params) != 0 {
 		patch.Params = &params
 	}

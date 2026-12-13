@@ -146,6 +146,7 @@ Workstreams:
         Legacy file and runtime members grant no permissions or driver eligibility; use collaborators.
   source add|set WORKSTREAM NAME [--command REG] [--param KEY=VALUE ... | --no-params] [--every D]
         [--watch-component NAME --watch-dedupe-key KEY --watch-owner ID [--watch-window D] [--watch-rate-limit N]]
+        set takes any --watch-* flag alone to change that watcher setting, or --no-watch to stop watching
         a watcher's command prints {"findings":[…]}; findings with the same dedupe key within the window share one item
   source list WORKSTREAM [--json] | source remove WORKSTREAM NAME
   source adopt WORKSTREAM NAME [--dry-run] [--json] REF...
