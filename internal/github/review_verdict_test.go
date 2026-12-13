@@ -301,6 +301,45 @@ func TestVerdictPlaceholderBlockersAreNotFindings(t *testing.T) {
 	}
 }
 
+func TestVerdictPlaceholderPhrasingsByShape(t *testing.T) {
+	for _, item := range []string{
+		"- None found", "- None identified", "- No blockers found", "- No blocking issues",
+		"- **No blockers found.**", "- (none identified)", "- [LOW] No blockers found", "- `none`", "- n/a",
+	} {
+		t.Run(item, func(t *testing.T) {
+			if got, _ := parseVerdictBlockers(verdictBody(item)); len(got) != 0 {
+				t.Fatalf("%+v", got)
+			}
+			sl, settings, snap, activity, now := verdictFixture(verdictBody(item), verdictHead)
+			if feedback := mustVerdictFeedbacks(t, activity, settings, sl); len(feedback) != 0 {
+				t.Fatal(feedback)
+			}
+			action, _, _, err := reviewTrigger(sl, settings, activity, snap, now, func(string) (bool, error) { return true, nil }, "pat", approvalCover{})
+			if err != nil || action != nil {
+				t.Fatal(action, err)
+			}
+		})
+	}
+}
+
+func TestVerdictNoPrefixedBlockersNamingCodeStayBlockers(t *testing.T) {
+	for _, test := range []struct{ item, path, text string }{
+		{"- No nil check in internal/a.go:12", "", "No nil check in internal/a.go:12"},
+		{"- [MEDIUM] No nil check in `internal/a.go:12`", "", "No nil check in `internal/a.go:12`"},
+		{"- No validation in `loader.go`", "", "No validation in `loader.go`"},
+		{"- None of the handlers in `api.go` check the token", "", "None of the handlers in `api.go` check the token"},
+		{"- [HIGH] `internal/a.go:12` No nil check", "internal/a.go", "No nil check"},
+		{"- Nothing is validated before use", "", "Nothing is validated before use"},
+	} {
+		t.Run(test.item, func(t *testing.T) {
+			got, _ := parseVerdictBlockers(verdictBody(test.item))
+			if len(got) != 1 || got[0].Path != test.path || got[0].Text != test.text {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}
+
 func TestParseVerdictBlockerSeverityMarkers(t *testing.T) {
 	for _, test := range []struct{ item, severity, text string }{
 		{"[LOW] foo", "LOW", "foo"},

@@ -121,11 +121,23 @@ func parseVerdictBlocker(item string) (verdictBlocker, bool) {
 	return blocker, blocker.Text != "" || blocker.Path != ""
 }
 
-var placeholderItems = []string{"none", "n/a", "na", "no blocker", "no blockers", "nothing"}
+var placeholderPathPattern = regexp.MustCompile(`\S+\.[A-Za-z0-9]+:\d+`)
 
+// isPlaceholderItem reports whether a blockers-list item means "nothing to fix"
+// rather than naming a finding. It matches by shape: a bare none/n/a/na/nothing,
+// or a short "no ..."/"none ..." phrase ("No blockers found", "None identified")
+// that names no file, code span or severity label.
 func isPlaceholderItem(text string) bool {
+	raw := text
 	text = strings.ToLower(strings.Trim(text, " \t*_`()[]<>.!,;:-~\u2013\u2014"))
-	return slices.Contains(placeholderItems, text)
+	switch text {
+	case "none", "n/a", "na", "nothing":
+		return true
+	}
+	if !strings.HasPrefix(text, "no ") && !strings.HasPrefix(text, "none ") {
+		return false
+	}
+	return !strings.Contains(raw, "`") && !placeholderPathPattern.MatchString(raw) && !severityPattern.MatchString(strings.TrimSpace(raw))
 }
 
 func normalizeFindingText(text string) string {
