@@ -187,7 +187,11 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
     `POST /v1/runs/{id}/propose`. `POST /v1/items/{id}/planned-release` and `POST /v1/runs/{id}/planned-release`
     tag it on its own before the plan is proposed, and are refused once a plan is proposed. The plan approval
     ask describes the release, so it is reviewed with the plan, and the release is created or joined only when
-    that plan is approved, by a person or by the plan gate. Amends cannot tag a release.
+    that plan is approved, by a person or by the plan gate. The plan gate approves a plan that tags a release only
+    when the actor proposing it could add the item to a release directly (with sign-in on, the item owner or an
+    instance operator); otherwise the plan waits for a person, so a planner cannot create a release with an owner
+    it picks, or join one, unreviewed. The gate's notice to the item owner names the release it created or joined.
+    Amends cannot tag a release.
   - Items and slices record their release as `planned_release`. `POST /v1/releases/{id}/join` adds an item to
     a release that is not done. With sign-in on, only an item's owner or an instance operator can add it with
     `POST /v1/releases` or `join`; a planner adds it through the plan, which its approver reviews. Before the release starts any item that is not dropped can join; after it
@@ -198,7 +202,11 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
   - Until the Deploy stage exists, an item counts as deployed once every slice that is not dropped has
     merged (a slice member once it has merged; if none of its tagged slices remain, the whole item counts), and a
     done item always counts as deployed. A tagged release choice that has not been approved is discarded when its
-    plan is declined, the item is parked or dropped. A release starts
+    plan is declined, the item is parked or dropped. Approving the plan always settles the choice: if the named
+    release has started or is gone, the approval records a note, the item joins nothing, and it can then be added
+    to a release directly. A member records `via_plan` when its plan's approval added it; sending that plan back
+    withdraws the membership while the release has not started, so the same plan, with the same release, can be
+    proposed again. A release left with no members stays planned and can be joined. A release starts
     on the first tick after every member that is not dropped is deployed. Without a rollout plan it waits
     for sign-off at once.
   - Release runs the rollout steps in order. Each step observes for its window without holding a Release
@@ -217,6 +225,10 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
     with the same step number, which observes it again. A step with no report within `stall_timeout` (two hours
     by default) of taking its slot is paused the same way, with a `failed` result by `metronome`, so an absent
     runner cannot hold the slot.
+  - A started release whose members are all dropped (for example through a failed item-level release's `drop`
+    choice) is abandoned on the next tick with `planned_release_abandoned`: its status becomes `abandoned`, it
+    frees any Release slot it holds, wakes no further step, is never paused as stalled, files no flag cleanup, and
+    can no longer be joined or signed off. `GET /v1/releases` still lists it with that status.
   - When the rollout completes the release waits for its owner, or an instance operator, to
     `POST /v1/releases/{id}/signoff` with an optional note. Sign-off finishes every deployed member that is
     not yet done with a `release_done` event naming the release, superseding any open item-level release run
@@ -234,12 +246,12 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
   - When a rollout has completed and `release.cleanup_soak` (default `168h`) has passed, a tick files one
     Backlog item, `REL1-flag-cleanup`, owned by the release owner at tier 1 and labelled `flag-cleanup`, whose
     title names the flag and the old path. It records source `release:REL1`, so no intake source reconciles it.
-  - `/v1/board` lists the releases that have a member on the board and are not done under `releases`, in the
+  - `/v1/board` lists the releases that have a member on the board and are not done or abandoned under `releases`, in the
     `PlannedRelease` shape of `ui/src/syntheticBoard.ts`.
   - Every planned-release event is forward-only: older binaries and standby readers cannot replay
     `planned_release_created`, `planned_release_joined`, `release_proposed`, `planned_release_started`,
     `rollout_step_woken`, `rollout_slot_taken`, `rollout_step_reported`, `rollout_advanced`,
-    `rollout_resumed`, `planned_release_signed_off` or `flag_cleanup_filed`. Back up before the first planned
+    `rollout_resumed`, `planned_release_signed_off`, `planned_release_abandoned` or `flag_cleanup_filed`. Back up before the first planned
     release; rolling back means restoring a backup taken before it.
 - `/healthz` reports the answering process's version, commit and modified state; a null modified state
   is unknown, not clean. `metronome version` reports the CLI and server builds without sending Metronome

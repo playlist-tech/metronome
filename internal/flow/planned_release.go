@@ -24,6 +24,7 @@ const (
 	EvRolloutAdvanced         = "rollout_advanced"
 	EvRolloutResumed          = "rollout_resumed"
 	EvPlannedReleaseSignedOff = "planned_release_signed_off"
+	EvPlannedReleaseAbandoned = "planned_release_abandoned"
 	EvFlagCleanupFiled        = "flag_cleanup_filed"
 )
 
@@ -32,6 +33,7 @@ const (
 	PlannedReleaseRolling   = "rolling_out"
 	PlannedReleaseRolledOut = "rolled_out"
 	PlannedReleaseDone      = "done"
+	PlannedReleaseAbandoned = "abandoned"
 )
 
 const (
@@ -88,6 +90,7 @@ type ReleaseMember struct {
 	SliceIDs   []string  `json:"slice_ids,omitempty"`
 	JoinedAt   time.Time `json:"joined_at"`
 	AfterStart bool      `json:"after_start,omitempty"`
+	ViaPlan    bool      `json:"via_plan,omitempty"`
 }
 
 type RolloutStepResult struct {
@@ -145,6 +148,10 @@ func (r *PlannedRelease) step() RolloutStep {
 
 func (r *PlannedRelease) started() bool { return r.Status != PlannedReleasePlanned }
 
+func (r *PlannedRelease) closed() bool {
+	return r.Status == PlannedReleaseDone || r.Status == PlannedReleaseAbandoned
+}
+
 type plannedReleaseCreated struct {
 	ReleaseID  string `json:"release_id"`
 	Workstream string `json:"workstream"`
@@ -156,6 +163,7 @@ type plannedReleaseJoined struct {
 	ReleaseID string   `json:"release_id"`
 	ItemID    string   `json:"item_id"`
 	SliceIDs  []string `json:"slice_ids,omitempty"`
+	ViaPlan   bool     `json:"via_plan,omitempty"`
 }
 
 type releaseProposed struct {
@@ -296,7 +304,7 @@ func (s *State) finishesWithRelease(it *Item) bool {
 	}
 	release := s.PlannedReleases[it.PlannedRelease]
 	ws := s.Workstreams[it.Workstream]
-	return release != nil && release.Status != PlannedReleaseDone && ws != nil && ws.ReleaseSettings().Finish == ReleaseFinishRelease
+	return release != nil && !release.closed() && ws != nil && ws.ReleaseSettings().Finish == ReleaseFinishRelease
 }
 
 func (s *State) memberDeployed(it *Item, sliceIDs []string) bool {
@@ -445,8 +453,8 @@ func (d *decider) joinable(r *PlannedRelease, it *Item) error {
 	if it.PlannedRelease != "" {
 		return fail(CodeConflict, "item %s is already in release %s", it.ID, it.PlannedRelease)
 	}
-	if r.Status == PlannedReleaseDone {
-		return fail(CodeConflict, "release %s is done", r.ID)
+	if r.closed() {
+		return fail(CodeConflict, "release %s is %s", r.ID, r.Status)
 	}
 	if r.started() && !d.s.memberDeployed(it, nil) {
 		return fail(CodeConflict, "release %s has started; only an item that is already deployed or done can join it", r.ID)
@@ -656,6 +664,10 @@ func (d *decider) checkProposedRelease(it *Item, specs []SliceSpec) error {
 }
 
 func (d *decider) proposedReleaseText(it *Item) string {
+	return d.releaseChoiceText(it, "Approving it adds", "Approving it creates")
+}
+
+func (d *decider) releaseChoiceText(it *Item, adds, creates string) string {
 	s := d.s
 	choice := d.releaseChoice(it)
 	if choice == nil {
@@ -674,9 +686,9 @@ func (d *decider) proposedReleaseText(it *Item) string {
 		if r := s.PlannedReleases[choice.Release]; r != nil {
 			name = fmt.Sprintf("%s (%s)", r.ID, r.Name)
 		}
-		return fmt.Sprintf(" Approving it adds %s to release %s.", tagged, name)
+		return fmt.Sprintf(" %s %s to release %s.", adds, tagged, name)
 	}
-	text := fmt.Sprintf(" Approving it creates release %q owned by %s with %s; hypothesis: %s.", choice.New.Name, choice.New.Owner, tagged, choice.New.Hypothesis)
+	text := fmt.Sprintf(" %s release %q owned by %s with %s; hypothesis: %s.", creates, choice.New.Name, choice.New.Owner, tagged, choice.New.Hypothesis)
 	if rollout := choice.New.Rollout; rollout != nil {
 		audiences := make([]string, len(rollout.Steps))
 		for i, st := range rollout.Steps {
@@ -700,7 +712,7 @@ func (d *decider) approveProposedRelease(it *Item, sliceIDs []string) {
 	}
 	if choice.Release != "" {
 		if r := d.s.PlannedReleases[choice.Release]; r != nil && !r.started() {
-			d.emit(EvPlannedReleaseJoined, plannedReleaseJoined{ReleaseID: r.ID, ItemID: it.ID, SliceIDs: tagged})
+			d.emit(EvPlannedReleaseJoined, plannedReleaseJoined{ReleaseID: r.ID, ItemID: it.ID, SliceIDs: tagged, ViaPlan: true})
 		} else {
 			d.note("release %s started or is gone; %s was not added to it", choice.Release, it.ID)
 		}
@@ -708,7 +720,7 @@ func (d *decider) approveProposedRelease(it *Item, sliceIDs []string) {
 	}
 	spec := *choice.New
 	spec.HypothesisFrom = it.ID
-	if _, err := d.createRelease(it.Workstream, spec, []ReleaseMember{{ItemID: it.ID, SliceIDs: tagged}}); err != nil {
+	if _, err := d.createRelease(it.Workstream, spec, []ReleaseMember{{ItemID: it.ID, SliceIDs: tagged, ViaPlan: true}}); err != nil {
 		d.note("release for %s was not created: %v", it.ID, err)
 	}
 }
@@ -930,7 +942,7 @@ func (d *decider) takeQueuedRolloutSlots(ws string, free int) int {
 		if free <= 0 {
 			break
 		}
-		if r.Workstream == ws && r.Status == PlannedReleaseRolling && r.Phase == RolloutQueued && !d.rolloutSlotTaken[r.ID] {
+		if r.Workstream == ws && r.Status == PlannedReleaseRolling && r.Phase == RolloutQueued && !d.rolloutSlotTaken[r.ID] && len(d.s.liveMembers(r)) > 0 {
 			d.takeRolloutSlot(r)
 			free--
 		}
@@ -959,6 +971,13 @@ func (d *decider) tickPlannedReleases() {
 		return !d.holdRelease && d.s.Workstreams[ws].Limits().Release-d.s.StageUsage(ws).Release-d.releaseSlotsTakenNow(ws) > 0
 	}
 	for _, r := range d.s.sortedPlannedReleases() {
+		if r.started() && !r.closed() && len(d.s.liveMembers(r)) == 0 {
+			d.emit(EvPlannedReleaseAbandoned, releaseRef{ReleaseID: r.ID})
+			if r.HoldsRelease {
+				d.fillReleaseSlot(r.Workstream)
+			}
+			continue
+		}
 		switch {
 		case r.Status == PlannedReleasePlanned && d.s.releaseReady(r):
 			d.emit(EvPlannedReleaseStarted, releaseRef{ReleaseID: r.ID})
@@ -976,7 +995,7 @@ func (d *decider) tickPlannedReleases() {
 			}})
 			d.fillReleaseSlot(r.Workstream)
 		}
-		if r.Rollout != nil && r.CleanupItem == "" && !r.RolledOutAt.IsZero() &&
+		if r.Rollout != nil && r.CleanupItem == "" && !r.RolledOutAt.IsZero() && r.Status != PlannedReleaseAbandoned &&
 			!d.now.Before(r.RolledOutAt.Add(d.s.Workstreams[r.Workstream].ReleaseSettings().cleanupSoak())) {
 			d.fileFlagCleanup(r)
 		}
@@ -1027,7 +1046,7 @@ func (s *State) applyPlannedRelease(e Event) error {
 			HypothesisFrom: p.HypothesisFrom, PlannedIn: p.PlannedIn, Rollout: p.Rollout, Status: PlannedReleasePlanned, CreatedAt: e.At, Members: []ReleaseMember{}}
 		s.PlannedReleases[r.ID] = r
 		for _, m := range p.Members {
-			if err := s.addReleaseMember(r, m.ItemID, m.SliceIDs, e.At); err != nil {
+			if err := s.addReleaseMember(r, m.ItemID, m.SliceIDs, m.ViaPlan, e.At); err != nil {
 				return err
 			}
 		}
@@ -1040,7 +1059,7 @@ func (s *State) applyPlannedRelease(e Event) error {
 		if r == nil {
 			return errUnknown("release", p.ReleaseID)
 		}
-		return s.addReleaseMember(r, p.ItemID, p.SliceIDs, e.At)
+		return s.addReleaseMember(r, p.ItemID, p.SliceIDs, p.ViaPlan, e.At)
 	case EvReleaseProposed:
 		var p releaseProposed
 		if err := json.Unmarshal(e.Data, &p); err != nil {
@@ -1066,7 +1085,7 @@ func (s *State) applyPlannedRelease(e Event) error {
 	return nil
 }
 
-func (s *State) addReleaseMember(r *PlannedRelease, itemID string, sliceIDs []string, at time.Time) error {
+func (s *State) addReleaseMember(r *PlannedRelease, itemID string, sliceIDs []string, viaPlan bool, at time.Time) error {
 	it := s.Items[itemID]
 	if it == nil {
 		return errUnknown("item", itemID)
@@ -1074,7 +1093,7 @@ func (s *State) addReleaseMember(r *PlannedRelease, itemID string, sliceIDs []st
 	if r.member(itemID) != nil {
 		return fmt.Errorf("item %s is already in release %s", itemID, r.ID)
 	}
-	r.Members = append(r.Members, ReleaseMember{ItemID: itemID, SliceIDs: slices.Clone(sliceIDs), JoinedAt: at, AfterStart: r.started()})
+	r.Members = append(r.Members, ReleaseMember{ItemID: itemID, SliceIDs: slices.Clone(sliceIDs), JoinedAt: at, AfterStart: r.started(), ViaPlan: viaPlan})
 	it.PlannedRelease, it.ProposedRelease = r.ID, nil
 	ids := sliceIDs
 	if len(ids) == 0 {
@@ -1086,6 +1105,19 @@ func (s *State) addReleaseMember(r *PlannedRelease, itemID string, sliceIDs []st
 		}
 	}
 	return nil
+}
+
+func (s *State) withdrawPlannedMembership(it *Item) {
+	it.ProposedRelease = nil
+	r := s.PlannedReleases[it.PlannedRelease]
+	if r == nil || r.started() {
+		return
+	}
+	if m := r.member(it.ID); m == nil || !m.ViaPlan {
+		return
+	}
+	r.Members = slices.DeleteFunc(r.Members, func(m ReleaseMember) bool { return m.ItemID == it.ID })
+	it.PlannedRelease = ""
 }
 
 func (s *State) applyRollout(e Event, r *PlannedRelease, p rolloutStepReported) error {
@@ -1134,6 +1166,8 @@ func (s *State) applyRollout(e Event, r *PlannedRelease, p rolloutStepReported) 
 			return err
 		}
 		r.Status, r.SignedOffAt, r.SignedOffBy, r.SignoffNote = PlannedReleaseDone, e.At, e.Actor, signed.Note
+	case EvPlannedReleaseAbandoned:
+		r.Status, r.Phase, r.WakeAt, r.HoldsRelease, r.CheckingSince = PlannedReleaseAbandoned, "", time.Time{}, false, time.Time{}
 	case EvFlagCleanupFiled:
 		var filed flagCleanupFiled
 		if err := json.Unmarshal(e.Data, &filed); err != nil {
@@ -1248,7 +1282,7 @@ func (s *State) BoardRelease(r *PlannedRelease) (BoardRelease, bool) {
 			view.Members = append(view.Members, BoardReleaseMember{ID: sl.ID, ItemID: it.ID, Ref: it.Ref, Title: sl.Title, Stage: s.memberStage(it, []string{id}, deployed), Deployed: deployed, Joined: joined})
 		}
 	}
-	if len(view.Members) == 0 || r.Status == PlannedReleaseDone {
+	if len(view.Members) == 0 || r.closed() {
 		return view, false
 	}
 	view.Status = s.releaseStatus(r)

@@ -911,6 +911,7 @@ func (s *State) apply(e Event) error {
 			return errUnknown("item", p.ItemID)
 		}
 		it.Status, it.HoldsPlan, it.PredictedTier = ItemExecuting, false, p.ConfirmedTier
+		it.ProposedRelease = nil
 		it.planGen++
 		it.PlanApprovedBy = e.Actor
 		it.PlanConfirmedTier = true
@@ -1035,6 +1036,7 @@ func (s *State) apply(e Event) error {
 			it.RetiredCriteria[id] = RetiredCriteria{Criteria: slices.Clone(sl.Criteria), CriteriaMetadata: sl.CriteriaMetadata.Clone()}
 			delete(s.Slices, id)
 		}
+		s.withdrawPlannedMembership(it)
 		it.Slices = []string{}
 		it.Status, it.HoldsPlan, it.ConfirmedTier = ItemPlanning, true, 0
 		it.tierConfirmed = false
@@ -2013,7 +2015,8 @@ func (s *State) apply(e Event) error {
 	case EvReleaseReported:
 		return s.applyReleaseReported(e)
 	case EvPlannedReleaseCreated, EvPlannedReleaseJoined, EvReleaseProposed, EvPlannedReleaseStarted, EvRolloutStepWoken, EvRolloutSlotTaken,
-		EvRolloutStepReported, EvRolloutAdvanced, EvRolloutResumed, EvPlannedReleaseSignedOff, EvFlagCleanupFiled:
+		EvRolloutStepReported, EvRolloutAdvanced, EvRolloutResumed, EvPlannedReleaseSignedOff, EvFlagCleanupFiled,
+		EvPlannedReleaseAbandoned:
 		return s.applyPlannedRelease(e)
 	case EvReleaseFixForward:
 		return s.applyReleaseFixForward(e)

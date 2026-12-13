@@ -369,7 +369,9 @@ setting. Only plans submitted with their planning run's own token can be approve
 their predicted tier. Use `METRONOME_RUN_TOKEN` with `metronome plan propose --run`, or use MCP `propose_plan`
 over HTTPS or loopback. `metronome run --stage plan` sends the run token over HTTPS or loopback HTTP;
 over non-loopback HTTP, proposals wait for a person. A plan also needs a person if its tier was defaulted, if
-the item has an unanswered question, or if a previous plan was declined or withdrawn. Timed-out questions,
+the item has an unanswered question, if a previous plan was declined or withdrawn, or, in sign-in mode, if it
+tags a planned release and the proposing actor is not the item owner or an instance operator. When the gate
+approves a plan that tags a release, its notice names the release it created or joined. Timed-out questions,
 questions closed without an answer, and questions answered by the proposer or any planner of the item do not
 count as answered.
 
@@ -2244,7 +2246,8 @@ Write a nonempty slices JSON array or a `{"slices":[…],"decisions":[…]}` obj
 and exit zero to propose it to the plan gate. The object can also carry `"release"`, either
 `{"new":{"name":…,"owner":…,"hypothesis":…,"rollout":{…}}}` or `{"release":"REL1"}`, with an optional
 `"slices"` list of plan positions, to tag the plan to a [planned release](#rollout-runners); the release is
-created or joined only when the plan is approved. If `history.reason` is `amend`, write only the patch, with
+created or joined only when the plan is approved. With sign-in on, the plan gate does not approve a release
+choice for a planner that could not add the item to a release itself; such a plan waits for the item owner. If `history.reason` is `amend`, write only the patch, with
 `replaces` on every replacement and no new decisions.
 If blocked, use `metronome ask --run` and exit zero after the ask succeeds; the run closes as flagged.
 Without an ask or a proposal, empty output or a nonzero exit drops the run.

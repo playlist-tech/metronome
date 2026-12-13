@@ -79,6 +79,8 @@ are tagged to it as they are created.
   An item in its own item-level Release finishes only if the signer could finish it by hand; otherwise the sign-off is
   refused and names it.
 - An item whose proposed release awaits plan approval cannot be added to a release directly.
+- A started release whose items are all dropped is abandoned: it stops rolling out, holds no Release slot and
+  files no flag cleanup.
 
 When an item is done depends on the workstream: when it is deployed, or when its release completes. An item that
 is in no release is done when it is deployed. The workstream's `release.finish` setting chooses `deploy` or

@@ -147,6 +147,9 @@ func (d *decider) planGateAllows(it *Item, source string) (PlanGate, bool) {
 	if (source != proposalRun && source != proposalBacklog) || gate.needsHuman(it.PredictedTier) || it.TierDefaulted || it.PlanSentBack {
 		return gate, false
 	}
+	if d.releaseChoice(it) != nil && d.mayEnroll(it) != nil {
+		return gate, false
+	}
 	claimants := d.planningClaimants(it.ID)
 	subject := Subject{Kind: SubjectItem, ID: it.ID}
 	for _, flag := range d.s.Flags {
@@ -186,6 +189,11 @@ func (d *decider) applyPlanGate(it *Item, owner string, sliceCount int, decision
 	if source == proposalRun {
 		notice = fmt.Sprintf("The plan for %s (%d slices) was %s; runner %s proposed it under run %s. Answer to acknowledge, or send it back before any slice is claimed or has a PR: metronome plan send-back %s --reason TEXT.",
 			it.Title, sliceCount, evidence, d.s.Runs[runID].RunnerID, runID, it.ID)
+	}
+	if choice := d.releaseChoice(it); choice != nil && choice.Release != "" && (d.s.PlannedReleases[choice.Release] == nil || d.s.PlannedReleases[choice.Release].started()) {
+		notice += fmt.Sprintf(" Release %s started or is gone, so the plan was not added to it.", choice.Release)
+	} else {
+		notice += d.releaseChoiceText(it, "The approval added", "The approval created")
 	}
 	d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskVerify, owner, notice+planDecisionText(decisions, true))
 	d.emit(EvPlanAutoApproved, planAutoApproved{ItemID: it.ID, RunID: runID, Gate: gate, Tier: tier, NoticeID: d.lastFlagID()})

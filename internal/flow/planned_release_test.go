@@ -736,3 +736,154 @@ func TestSwitchingToFinishAtReleaseDoesNotWedgeAMemberInItsOwnRelease(t *testing
 	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""))
 	h.wantDone("I2")
 }
+
+func (h *harness) itemCount() int {
+	n := 0
+	h.eng.View(func(s *flow.State) { n = len(s.Items) })
+	return n
+}
+
+func (h *harness) openFlagQuestion(itemID string, ask flow.AskType) string {
+	h.t.Helper()
+	var question string
+	h.eng.View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if f.Subject.ID == itemID && f.Ask == ask && !f.Closed {
+				question = f.Question
+			}
+		}
+	})
+	return question
+}
+
+func TestSentBackPlanCanBeReproposedWithItsRelease(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(2)
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+	specs := []flow.SliceSpec{{Title: "API", Repo: "acme/app", Approvers: []string{"rev"}}}
+	choice := flow.ReleaseChoice{New: &flow.ReleaseSpec{Name: "Bulk archive", Owner: "linus", Hypothesis: "Admins archive without tickets."}}
+	h.ok(h.eng.ProposePlanWithRelease(ctx(), "planner", "", "I1", specs, nil, "", &choice))
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+	if r := h.release("REL1"); len(r.Members) != 1 || !r.Members[0].ViaPlan {
+		t.Fatalf("release = %+v; want I1 joined through its plan", r)
+	}
+	h.ok(h.eng.SendBackPlan(ctx(), "pat", "", "I1", "rethink it"))
+	if it, r := h.item("I1"), h.release("REL1"); it.PlannedRelease != "" || it.ProposedRelease != nil || len(r.Members) != 0 {
+		t.Fatalf("after send-back item in %q (proposed %+v), release members %+v; want the plan's membership withdrawn", it.PlannedRelease, it.ProposedRelease, r.Members)
+	}
+	h.ok(h.eng.ProposePlanWithRelease(ctx(), "planner", "", "I1", specs, nil, "", &flow.ReleaseChoice{Release: "REL1"}))
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+	if it, r := h.item("I1"), h.release("REL1"); it.PlannedRelease != "REL1" || len(r.Members) != 1 || h.slice("I1.1").PlannedRelease != "REL1" {
+		t.Fatalf("re-proposed plan: item in %q, members %+v", it.PlannedRelease, r.Members)
+	}
+
+	h.sharedRelease(nil, "I2")
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I2"))
+	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I2", specs, ""))
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I2", intp(1)))
+	h.ok(h.eng.SendBackPlan(ctx(), "pat", "", "I2", "rethink it"))
+	if it := h.item("I2"); it.PlannedRelease != "REL2" {
+		t.Fatalf("a send-back removed a direct membership: I2 in %q", it.PlannedRelease)
+	}
+}
+
+func TestPlanApprovedAfterItsReleaseStartedCanJoinAnother(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(2)
+	h.approvedItemAt("I1", 1, 1)
+	h.sharedRelease(nil, "I1")
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I2"))
+	h.ok(h.eng.ProposeRelease(ctx(), "planner", "", "I2", flow.ReleaseChoice{Release: "REL1"}))
+	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I2", []flow.SliceSpec{{Title: "API", Repo: "acme/app", Approvers: []string{"rev"}}}, ""))
+	h.mergeItem("I1", 40)
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Status != flow.PlannedReleaseRolledOut {
+		t.Fatalf("REL1 = %s, want it started", r.Status)
+	}
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I2", intp(1)))
+	if it := h.item("I2"); it.Status != flow.ItemExecuting || it.PlannedRelease != "" || it.ProposedRelease != nil {
+		t.Fatalf("I2 = %s in %q (proposed %+v); want approved, outside REL1, with no proposed release left", it.Status, it.PlannedRelease, it.ProposedRelease)
+	}
+	h.ok(h.eng.CreatePlannedRelease(ctx(), "pat", "", flow.CreateReleaseRequest{Workstream: "default", Items: []string{"I2"},
+		ReleaseSpec: flow.ReleaseSpec{Name: "Later", Owner: "grace", Hypothesis: "h"}}))
+	if it := h.item("I2"); it.PlannedRelease != "REL2" {
+		t.Fatalf("I2 is in %q; want it added to REL2", it.PlannedRelease)
+	}
+}
+
+func TestPlanGateLeavesAReleaseItsProposerCannotEnrollToTheOwner(t *testing.T) {
+	h := permissionHarness(t)
+	h.ok(h.eng.SetPlanGate(ctx(), "operator", "", "team", flow.PlanGate{Approval: "never"}))
+	claimed := h.ok(h.eng.ClaimPlan(ctx(), "sam", "", "planner", "team", "I2"))
+	claim, _ := flow.PlanClaimFrom(claimed)
+	grant, err := h.eng.RunGrant(claimed.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	specs := []flow.SliceSpec{{Title: "API", Repo: "acme/app", Approvers: []string{"rev"}}}
+	choice := flow.ReleaseChoice{New: &flow.ReleaseSpec{Name: "Sam's release", Owner: "sam", Hypothesis: "It helps."}}
+	h.ok(h.eng.ProposeRunPlanWithRelease(flow.WithRunGrant(ctx(), grant), "sam", "", claim.RunID, "I2", specs, nil, &choice, false))
+	if it := h.item("I2"); it.Status != flow.ItemPlanning || it.AutoApproval != nil || it.PlannedRelease != "" || it.ProposedRelease == nil {
+		t.Fatalf("I2 = %s auto=%+v in %q; want the plan waiting for its owner with the release still proposed", it.Status, it.AutoApproval, it.PlannedRelease)
+	}
+	if question := h.openFlagQuestion("I2", flow.AskApprove); !strings.Contains(question, `creates release "Sam's release" owned by sam`) {
+		t.Fatalf("the approval ask does not show the release: %q", question)
+	}
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I2", nil))
+	if r := h.release("REL1"); r.Owner != "sam" || h.item("I2").PlannedRelease != "REL1" {
+		t.Fatalf("release = %+v after the owner approved", r)
+	}
+}
+
+func TestPlanGateNoticeDescribesTheRelease(t *testing.T) {
+	h := newHarness(t, nil)
+	h.ok(h.eng.SetPlanGate(ctx(), "operator", "", "default", flow.PlanGate{Approval: "never"}))
+	h.backlog(1)
+	claimed := h.ok(h.eng.ClaimPlan(ctx(), "planner", "", "planner-1", "", "I1"))
+	claim, _ := flow.PlanClaimFrom(claimed)
+	grant, err := h.eng.RunGrant(claimed.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	choice := flow.ReleaseChoice{New: &flow.ReleaseSpec{Name: "Smart replies", Owner: "margaret", Hypothesis: "Replies are faster."}}
+	h.ok(h.eng.ProposeRunPlanWithRelease(flow.WithRunGrant(ctx(), grant), "planner", "", claim.RunID, "I1",
+		[]flow.SliceSpec{{Title: "API", Repo: "acme/app", Approvers: []string{"rev"}}}, nil, &choice, false))
+	if notice := h.openFlagQuestion("I1", flow.AskVerify); !strings.Contains(notice, `The approval created release "Smart replies" owned by margaret with every slice`) {
+		t.Fatalf("the plan gate notice does not show the release: %q", notice)
+	}
+}
+
+func TestStartedReleaseWithEveryMemberDroppedIsAbandoned(t *testing.T) {
+	h := newHarness(t, nil)
+	flag, _ := h.failedRelease("")
+	h.sharedRelease(checkoutRollout, "I1")
+	h.ok(h.eng.Tick(ctx()))
+	h.clock.advance(time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Phase != flow.RolloutChecking || !r.HoldsRelease {
+		t.Fatalf("REL1 = %s %s holds=%t; want it checking with a slot", r.Status, r.Phase, r.HoldsRelease)
+	}
+	h.ok(h.eng.ResolveReleaseFailure(ctx(), "pat", "", flag, flow.ReleaseChoiceDrop, "not needed"))
+	h.ok(h.eng.Tick(ctx()))
+	r := h.release("REL1")
+	if r.Status != flow.PlannedReleaseAbandoned || r.HoldsRelease || r.Phase != "" || h.usage().Release != 0 {
+		t.Fatalf("REL1 = %s %s holds=%t, release usage %d; want it abandoned without a slot", r.Status, r.Phase, r.HoldsRelease, h.usage().Release)
+	}
+	items := h.itemCount()
+	for range 3 {
+		h.clock.advance(8 * 24 * time.Hour)
+		h.ok(h.eng.Tick(ctx()))
+	}
+	if after := h.release("REL1"); after.Status != flow.PlannedReleaseAbandoned || len(after.Results) != 0 || after.CleanupItem != "" || h.itemCount() != items {
+		t.Fatalf("an abandoned release kept running: %+v", after)
+	}
+	h.backlog(2)
+	h.approvedItemAt("I2", 1, 1)
+	h.mergeItem("I2", 41)
+	if _, err := h.eng.JoinPlannedRelease(ctx(), "pat", "", "REL1", "I2"); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatalf("joining an abandoned release: %v", err)
+	}
+	if _, shown := h.boardRelease("REL1"); shown {
+		t.Fatal("an abandoned release is on the board")
+	}
+}
