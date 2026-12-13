@@ -31,9 +31,9 @@ func TestParseVerdictBlockers(t *testing.T) {
 	body := "**Verdict:** HUMAN_REVIEW\n\n## Blockers\n\n- **[HIGH]** `internal/a.go:12` Missing nil check\n- LOW: Naming is inconsistent\n1. (medium) cmd/b.go:3-9 — Wrong flag\n- Unlabelled finding\n\nNext steps\n- not a blocker\n"
 	got, isVerdict := parseVerdictBlockers(body)
 	want := []verdictBlocker{
-		{Severity: "HIGH", Path: "internal/a.go", Line: 12, Text: "Missing nil check"},
+		{Severity: "HIGH", Path: "internal/a.go", Line: 12, EndLine: 12, Text: "Missing nil check"},
 		{Severity: "LOW", Text: "Naming is inconsistent"},
-		{Severity: "MEDIUM", Path: "cmd/b.go", Line: 3, Text: "Wrong flag"},
+		{Severity: "MEDIUM", Path: "cmd/b.go", Line: 3, EndLine: 9, Text: "Wrong flag"},
 		{Severity: "MEDIUM", Text: "Unlabelled finding"},
 	}
 	if !isVerdict || !reflect.DeepEqual(got, want) {
@@ -100,6 +100,11 @@ func TestVerdictBlockerOnUnresolvedThreadIsNotHandledTwice(t *testing.T) {
 	}{
 		{"path and line", "- [HIGH] `internal/a.go:12` Missing nil check", verdictThread("T1", "internal/a.go", 12, false, "different wording"), false},
 		{"text without a location", "- [HIGH] Missing nil check", verdictThread("T1", "internal/z.go", 99, false, "Missing `nil` check\nin the loader"), false},
+		{"outdated thread at the original line", "- [HIGH] `internal/a.go:12` Missing nil check", Thread{ID: "T1", Path: "internal/a.go", OriginalLine: 12, Outdated: true, Comments: []Comment{{ID: "T1-c", Body: "different wording", Author: Author{Login: "pat", Person: true}, CreatedAt: statusStart.Add(6 * time.Minute)}}}, false},
+		{"range matches a thread at its end line", "- [HIGH] `internal/a.go:3-9` Missing nil check", verdictThread("T1", "internal/a.go", 9, false, "different wording"), false},
+		{"range matches a thread inside it", "- [HIGH] `internal/a.go:3-9` Missing nil check", verdictThread("T1", "internal/a.go", 6, false, "different wording"), false},
+		{"range matches a thread at its start line", "- [HIGH] `internal/a.go:3-9` Missing nil check", verdictThread("T1", "internal/a.go", 3, false, "different wording"), false},
+		{"range does not match a thread past it", "- [HIGH] `internal/a.go:3-9` Missing nil check", verdictThread("T1", "internal/a.go", 10, false, "different wording"), true},
 		{"different line is a different finding", "- [HIGH] `internal/a.go:12` Missing nil check", verdictThread("T1", "internal/a.go", 40, false, "Missing nil check"), true},
 		{"resolved thread does not cover it", "- [HIGH] `internal/a.go:12` Missing nil check", verdictThread("T1", "internal/a.go", 12, true, "Missing nil check"), true},
 	} {
@@ -206,5 +211,59 @@ func TestVerdictOnlyBlockerIsTriagedOnApprovedSlice(t *testing.T) {
 	f, err = assessFeedback(sl, settings, "pat", snap, read, now, func(string) (bool, error) { return true, nil }, approvalCover{})
 	if err != nil || f.pending() {
 		t.Fatal(f, err)
+	}
+}
+
+func TestVerdictFromNonBotAuthorWithReviewerLoginIsIgnored(t *testing.T) {
+	sl, settings, snap, activity, now := verdictFixture(verdictBody("- [HIGH] Missing nil check"), verdictHead)
+	activity.ReviewBodies[0].Author = Author{Login: "sentry[bot]", Person: true}
+	if feedback := verdictFeedbacks(activity, settings, verdictHead); len(feedback) != 0 {
+		t.Fatal(feedback)
+	}
+	action, _, _, err := reviewTrigger(sl, settings, activity, snap, now, func(string) (bool, error) { return false, nil }, "pat", approvalCover{})
+	if err != nil || action != nil {
+		t.Fatal(action, err)
+	}
+}
+
+func TestVerdictPlaceholderBlockersAreNotFindings(t *testing.T) {
+	for _, item := range []string{"- None", "- none.", "- N/A", "- (none)", "- **None**", "* No blockers", "- Nothing", "- [LOW] None"} {
+		t.Run(item, func(t *testing.T) {
+			if got, _ := parseVerdictBlockers(verdictBody(item)); len(got) != 0 {
+				t.Fatalf("%+v", got)
+			}
+			sl, settings, snap, activity, now := verdictFixture(verdictBody(item), verdictHead)
+			if feedback := verdictFeedbacks(activity, settings, verdictHead); len(feedback) != 0 {
+				t.Fatal(feedback)
+			}
+			action, _, _, err := reviewTrigger(sl, settings, activity, snap, now, func(string) (bool, error) { return true, nil }, "pat", approvalCover{})
+			if err != nil || action != nil {
+				t.Fatal(action, err)
+			}
+		})
+	}
+	if got, _ := parseVerdictBlockers(verdictBody("- None", "- Nothing is validated before use")); len(got) != 1 || got[0].Text != "Nothing is validated before use" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestParseVerdictBlockerSeverityMarkers(t *testing.T) {
+	for _, test := range []struct{ item, severity, text string }{
+		{"[LOW] foo", "LOW", "foo"},
+		{"(medium) foo", "MEDIUM", "foo"},
+		{"LOW: foo", "LOW", "foo"},
+		{"MEDIUM - foo", "MEDIUM", "foo"},
+		{"**High:** foo", "HIGH", "foo"},
+		{"Low test coverage in the poller", "MEDIUM", "Low test coverage in the poller"},
+		{"Critical path is untested", "MEDIUM", "Critical path is untested"},
+		{"High-risk change without a guard", "MEDIUM", "High-risk change without a guard"},
+		{"Medium sized diff", "MEDIUM", "Medium sized diff"},
+	} {
+		t.Run(test.item, func(t *testing.T) {
+			got, ok := parseVerdictBlocker(test.item)
+			if !ok || got.Severity != test.severity || got.Text != test.text {
+				t.Fatalf("%+v", got)
+			}
+		})
 	}
 }

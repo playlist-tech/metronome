@@ -13,6 +13,7 @@ type verdictBlocker struct {
 	Severity string
 	Path     string
 	Line     int
+	EndLine  int
 	Text     string
 }
 
@@ -25,8 +26,8 @@ var (
 	verdictLinePattern     = regexp.MustCompile(`(?i)^[\s>#*_-]*verdict[\s*_]*:`)
 	blockersHeadingPattern = regexp.MustCompile(`(?i)^[\s>#*_]*blockers?[\s*_]*:?[\s*_]*$`)
 	blockerItemPattern     = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)])\s+(.*)$`)
-	severityPattern        = regexp.MustCompile(`(?i)^[\[(*_]*(low|medium|high|critical)\b[\])*_]*[\s:-]*`)
-	locationPattern        = regexp.MustCompile("^`?([^\\s:`]+):(\\d+)(?:-\\d+)?`?[\\s:\\x{2013}\\x{2014}-]*")
+	severityPattern        = regexp.MustCompile(`(?i)^(?:[*_]*[\[(]\s*(low|medium|high|critical)\s*[\])][*_]*|[*_]*(low|medium|high|critical)[*_]*\s*(?:[:\x{2013}\x{2014}]|-\s)[*_]*)[\s:-]*`)
+	locationPattern        = regexp.MustCompile("^`?([^\\s:`]+):(\\d+)(?:-(\\d+))?`?[\\s:\\x{2013}\\x{2014}-]*")
 )
 
 func severityRank(severity string) int {
@@ -81,18 +82,34 @@ func parseVerdictBlockers(body string) ([]verdictBlocker, bool) {
 func parseVerdictBlocker(item string) (verdictBlocker, bool) {
 	blocker := verdictBlocker{Severity: "MEDIUM"}
 	item = strings.TrimSpace(item)
+	if isPlaceholderItem(item) {
+		return verdictBlocker{}, false
+	}
 	if match := severityPattern.FindStringSubmatch(item); match != nil {
-		blocker.Severity = strings.ToUpper(match[1])
+		blocker.Severity = strings.ToUpper(match[1] + match[2])
 		item = item[len(match[0]):]
 	}
 	if match := locationPattern.FindStringSubmatch(item); match != nil {
 		if line, err := strconv.Atoi(match[2]); err == nil && line > 0 {
-			blocker.Path, blocker.Line = match[1], line
+			blocker.Path, blocker.Line, blocker.EndLine = match[1], line, line
+			if end, err := strconv.Atoi(match[3]); err == nil && end > line {
+				blocker.EndLine = end
+			}
 			item = item[len(match[0]):]
 		}
 	}
 	blocker.Text = strings.TrimSpace(item)
+	if blocker.Path == "" && isPlaceholderItem(blocker.Text) {
+		return verdictBlocker{}, false
+	}
 	return blocker, blocker.Text != "" || blocker.Path != ""
+}
+
+var placeholderItems = []string{"none", "n/a", "na", "no blocker", "no blockers", "nothing"}
+
+func isPlaceholderItem(text string) bool {
+	text = strings.ToLower(strings.Trim(text, " \t*_`()[]<>.!,;:-~\u2013\u2014"))
+	return slices.Contains(placeholderItems, text)
 }
 
 func normalizeFindingText(text string) string {
@@ -103,6 +120,10 @@ func normalizeFindingText(text string) string {
 		return r
 	}, strings.ToLower(text))
 	return strings.Join(strings.Fields(text), " ")
+}
+
+func (b verdictBlocker) coversLine(line int) bool {
+	return line > 0 && line >= b.Line && line <= max(b.Line, b.EndLine)
 }
 
 func blockerOnUnresolvedThread(blocker verdictBlocker, threads []Thread) bool {
@@ -118,7 +139,7 @@ func blockerOnUnresolvedThread(blocker verdictBlocker, threads []Thread) bool {
 			continue
 		}
 		if text == "" {
-			if thread.Path == blocker.Path && thread.Line == blocker.Line {
+			if thread.Path == blocker.Path && (blocker.coversLine(thread.Line) || blocker.coversLine(thread.OriginalLine)) {
 				return true
 			}
 			continue
@@ -143,7 +164,7 @@ func verdictFeedbacks(activity *Activity, settings flow.ReviewSettings, head str
 			continue
 		}
 		reviewer, required := settings.RequiredAIReviewerFor(review.Author.Login)
-		if !required {
+		if !required || !review.Author.Bot {
 			continue
 		}
 		if _, isVerdict := parseVerdictBlockers(review.Body); !isVerdict {

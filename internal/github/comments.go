@@ -47,7 +47,7 @@ type Comment struct {
 }
 type Thread struct {
 	ID, Path           string
-	Line               int
+	Line, OriginalLine int
 	Resolved, Outdated bool
 	Comments           []Comment
 }

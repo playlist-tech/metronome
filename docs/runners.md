@@ -815,14 +815,18 @@ Thread state and command IDs decide what counts, not when a comment was posted. 
   trusted bot or required AI reviewer and those approvers' approval bodies; fix commands and threads still count.
 
 **Blockers listed only in a verdict summary.** A required AI reviewer's review on the current head can end in a
-verdict summary with no review thread behind its blockers. Metronome reads such a review when its author is a
-`review.required_ai_reviewers` login (or an alias), its commit is the PR's current head, and its body has a
+verdict summary with no review thread behind its blockers. Metronome reads such a review when its author is a bot
+account whose login is a `review.required_ai_reviewers` login (or an alias), its commit is the PR's current head, and its body has a
 `Verdict:` line. Only the reviewer's latest such review counts, so a verdict on an older head, or one superseded by
 a later verdict, is ignored. Its blockers are the list items under a `Blockers` heading, written as
-`- [SEVERITY] path:line finding text`, where the severity is LOW, MEDIUM, HIGH or CRITICAL (an item with no severity
-counts as MEDIUM) and `path:line` is optional. A blocker is covered, and ignored here, when an unresolved thread
-exists at the same path and line, or, for a blocker without a path and line, when an unresolved thread's comments
-contain the finding text (ignoring case, spacing and Markdown emphasis). Of the blockers left:
+`- [SEVERITY] path:line finding text`, where the severity is LOW, MEDIUM, HIGH or CRITICAL and `path:line` (or
+`path:start-end`) is optional. The severity counts only when it is bracketed or parenthesised (`[LOW]`, `(medium)`) or
+followed by a colon or dash (`LOW:`, `MEDIUM -`); a plain first word such as "Low test coverage" is part of the
+finding, and an item with no severity marker counts as MEDIUM. A placeholder item such as `None`, `N/A`, `No blockers`
+or `Nothing` (any case, with trailing punctuation or Markdown) is not a blocker. A blocker is covered, and ignored
+here, when an unresolved thread exists at the same path whose current or original (outdated) line is the blocker's
+line or falls within its `start-end` range, or, for a blocker without a path and line, when an unresolved thread's
+comments contain the finding text (ignoring case, spacing and Markdown emphasis). Of the blockers left:
 
 - A MEDIUM or higher blocker is review feedback like a thread from a trusted reviewer, whoever the author is: the
   verdict summary is carried as the feedback, follows the quiet period (or the owner ask when `quiet_period` is
