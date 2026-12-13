@@ -85,8 +85,8 @@ type ownerLookup struct {
 }
 
 type repoCoverage struct {
-	covered bool
-	expires time.Time
+	covered, failed bool
+	expires         time.Time
 }
 
 type Source struct {

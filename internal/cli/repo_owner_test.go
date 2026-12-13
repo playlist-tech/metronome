@@ -35,6 +35,7 @@ type repoOwnerApp struct {
 	mints    map[string][]map[string]string
 	lookups  []string
 	noRepos  map[string]bool
+	statuses map[string]int
 }
 
 func (f *repoOwnerApp) minted() map[string][]map[string]string {
@@ -61,6 +62,10 @@ func newRepoOwnerApp(t *testing.T, installed map[string]string) *repoOwnerApp {
 		switch {
 		case len(parts) == 4 && parts[0] == "repos" && parts[3] == "installation":
 			fake.lookups = append(fake.lookups, r.URL.Path)
+			if status := fake.statuses[parts[1]+"/"+parts[2]]; status != 0 {
+				w.WriteHeader(status)
+				return
+			}
 			if id := installed[parts[1]]; id != "" && !fake.noRepos[parts[1]+"/"+parts[2]] {
 				fmt.Fprintf(w, `{"id":%s}`, id)
 				return
@@ -333,6 +338,52 @@ func TestRepoOwnerIntakeReportsMissingOwnerAndStillRuns(t *testing.T) {
 	}
 }
 
+func TestRepoOwnerIntakeHoldsOnlyRepositoryWithUnexpectedLookupStatus(t *testing.T) {
+	fake := newRepoOwnerApp(t, map[string]string{"acme": "11", "globex": "22"})
+	fake.statuses = map[string]int{"acme/blocked": http.StatusForbidden}
+	board := api.Board{Workstreams: []flow.WorkstreamView{{Name: "default", Repos: []string{"acme/blocked", "acme/app", "globex/site"}}}}
+	transport := publishHealthTransport(func(req *http.Request) (*http.Response, error) {
+		data, err := json.Marshal(board)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data))}, err
+	})
+	var errOut bytes.Buffer
+	a := app{client: &api.Client{BaseURL: "http://example.com", HTTP: &http.Client{Transport: transport}}, out: io.Discard, errOut: &errOut, auth: &appAuth{getenv: func(name string) string { return fake.settings[name] }, log: &errOut}}
+	child := `test "$GH_TOKEN_ACME" = fixture-token-11; test "$GH_TOKEN_GLOBEX" = fixture-token-22; test "$METRONOME_GITHUB_OWNERS" = acme,globex; printf '{"items":[]}'`
+	health := supervise.NewHealth(nil, nil)
+	var status supervise.LoopStatus
+	var roundErr error
+	supervise.Run(t.Context(), []supervise.Loop{{Name: "intake", Every: time.Hour, Round: func(ctx context.Context) error {
+		_, roundErr = a.readIntake(ctx, "default", "repo", "", []string{"sh", "-c", child}, intakeOptions{})
+		return roundErr
+	}}}, supervise.Options{Health: health, Wait: func(context.Context, time.Duration) error {
+		status = health.Snapshot().Loops[0]
+		return errors.New("done")
+	}})
+	want := []string{"owner acme: acme/blocked is not yet checked against the GitHub App installation (it is checked in a later round; no action needed)"}
+	if roundErr != nil || !reflect.DeepEqual(status.Notes, want) {
+		t.Fatalf("intake: %v, health %+v", roundErr, status)
+	}
+	if !strings.Contains(errOut.String(), "acme/blocked returned HTTP 403") {
+		t.Fatalf("stderr does not name the status:\n%s", errOut.String())
+	}
+}
+
+func TestBoundedOwnerNotesOverflowIsNeutralForMixedKinds(t *testing.T) {
+	targets := []string{"initech/a", "acme/private", "acme/late", "initech/b", "acme/hidden", "acme/later"}
+	missing := []string{"initech", "acme/private", "acme/late", "acme/hidden", "acme/later"}
+	unchecked := []string{"acme/late", "acme/later"}
+	notes := boundedOwnerNotes(notInstalledNotes(targets, missing, unchecked))
+	want := []string{
+		"owner initech: the GitHub App is not installed (install it in the org to publish for initech/a)",
+		"owner acme: the GitHub App installation does not cover acme/private (add the repository to the installation to publish for it)",
+		"owner acme: acme/late is not yet checked against the GitHub App installation (it is checked in a later round; no action needed)",
+		"3 more target(s) need attention; the loop's standard error names each",
+	}
+	if !reflect.DeepEqual(notes, want) {
+		t.Fatalf("notes = %q", notes)
+	}
+}
+
 func TestRepoOwnerRefusedInLimitModeAtRunTime(t *testing.T) {
 	fake := newRepoOwnerApp(t, map[string]string{"acme": "11"})
 	fake.settings["METRONOME_GITHUB_APP_INSTALLATION_ID"] = "11"
@@ -587,7 +638,7 @@ func TestRepoOwnerNotesAreBoundedAndReflectEachRound(t *testing.T) {
 	note := func(repo string) string {
 		return "owner initech: the GitHub App is not installed (install it in the org to publish for " + repo + ")"
 	}
-	wantNotes := []string{note("initech/a"), note("initech/b"), note("initech/c"), "the GitHub App is not installed for 2 more target(s); the loop's standard error names each"}
+	wantNotes := []string{note("initech/a"), note("initech/b"), note("initech/c"), "2 more target(s) need attention; the loop's standard error names each"}
 	for _, index := range []int{0, 2} {
 		status := statuses[index]
 		if !reflect.DeepEqual(status.Notes, wantNotes) {

@@ -1,6 +1,7 @@
 package githubapp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -317,10 +318,74 @@ func TestEnvironForOwnersTreatsRedirectedRepositoryAsUncovered(t *testing.T) {
 	}
 }
 
-func TestEnvironForOwnersFailsOnUnexpectedRepositoryStatus(t *testing.T) {
-	source, _, _ := ownerFixtureStatus(t, map[string]string{"acme": "11"}, map[string]int{"acme/app": http.StatusForbidden})
-	if _, _, _, err := source.EnvironForOwners(t.Context(), []string{"acme/app"}, ReadOnly, nil); err == nil || !strings.Contains(err.Error(), "HTTP 403") {
-		t.Fatalf("err = %v, want the 403", err)
+func TestEnvironForOwnersHoldsRepositoryWithUnexpectedStatusUnchecked(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusUnprocessableEntity, http.StatusUnavailableForLegalReasons, http.StatusBadGateway} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			source, _, paths := ownerFixtureStatus(t, map[string]string{"acme": "11", "globex": "22"}, map[string]int{"acme/blocked": status})
+			now := time.Now()
+			source.Now = func() time.Time { return now }
+			source.Wait = func(context.Context, time.Duration) error { return nil }
+			var log strings.Builder
+			source.Log = &log
+			targets := []string{"acme/blocked", "acme/app", "globex/site"}
+			probes := func() int {
+				count := 0
+				for _, path := range paths() {
+					if path == "/repos/acme/blocked/installation" {
+						count++
+					}
+				}
+				return count
+			}
+			call := func() {
+				t.Helper()
+				env, missing, unchecked, err := source.EnvironForOwners(t.Context(), targets, ReadOnly, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if token, _ := envValue(env, "GH_TOKEN_ACME"); token != "fixture-installation-11" {
+					t.Fatalf("owner of the blocked repository got no token: %q", env)
+				}
+				if token, _ := envValue(env, "GH_TOKEN_GLOBEX"); token != "fixture-installation-22" {
+					t.Fatalf("covered owner got no token: %q", env)
+				}
+				if !reflect.DeepEqual(missing, []string{"acme/blocked"}) || !reflect.DeepEqual(unchecked, []string{"acme/blocked"}) {
+					t.Fatalf("missing = %v, unchecked = %v", missing, unchecked)
+				}
+			}
+			call()
+			first := probes()
+			if first == 0 {
+				t.Fatal("blocked repository was not looked up")
+			}
+			if !strings.Contains(log.String(), fmt.Sprintf("acme/blocked returned HTTP %d", status)) {
+				t.Fatalf("log does not name the status: %q", log.String())
+			}
+			now = now.Add(notInstalledTTL - time.Second)
+			call()
+			if got := probes(); got != first {
+				t.Fatalf("blocked repository probed %d times within the backoff, want %d", got, first)
+			}
+			now = now.Add(time.Second)
+			call()
+			if got := probes(); got != 2*first {
+				t.Fatalf("blocked repository probed %d times after the backoff, want %d", got, 2*first)
+			}
+		})
+	}
+}
+
+func TestEnvironForOwnersFailsOnRepositoryLookupTransportError(t *testing.T) {
+	source, _, _ := ownerFixture(t, map[string]string{"acme": "11"})
+	source.Wait = func(context.Context, time.Duration) error { return nil }
+	if _, err := source.Token(t.Context(), "acme", ReadOnly); err != nil {
+		t.Fatal(err)
+	}
+	source.apiURL = "http://127.0.0.1:1"
+	if _, _, _, err := source.EnvironForOwners(t.Context(), []string{"acme/app"}, ReadOnly, nil); err == nil {
+		t.Fatal("transport failure did not fail the call")
+	} else if !strings.Contains(err.Error(), "installation lookup request failed") {
+		t.Fatalf("err = %v, want the repository lookup failure", err)
 	}
 }
 

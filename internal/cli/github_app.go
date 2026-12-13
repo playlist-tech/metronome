@@ -162,7 +162,7 @@ func boundedOwnerNotes(notes []string) []string {
 		return notes
 	}
 	more := len(notes) - maxOwnerNotes
-	return append(slices.Clone(notes[:maxOwnerNotes]), fmt.Sprintf("the GitHub App is not installed for %d more target(s); the loop's standard error names each", more))
+	return append(slices.Clone(notes[:maxOwnerNotes]), fmt.Sprintf("%d more target(s) need attention; the loop's standard error names each", more))
 }
 
 // ownerMissing reports whether missing names target's owner, or target itself when the
