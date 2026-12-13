@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -280,4 +281,20 @@ func TestBoardPageStagesDonePageClearsFooter(t *testing.T) {
 	page.click(`[data-key="done-more"]`)
 	page.waitFor(`document.querySelectorAll('[data-done-row]').length === 40 && document.querySelector('[data-key="done-more"]')?.textContent === 'Load 17 more'`)
 	page.check(boardStagesDoneClearOfFooter)
+}
+
+func TestBoardPageStagesMonitorsAreThisWorkstreamsSources(t *testing.T) {
+	boardBrowserPath(t)
+	eng, storage := boardEngine(t)
+	boardRequireResult(t)(eng.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "EX-1", Title: "Example work", Owner: "pat"}}))
+	svc := api.NewService()
+	svc.Health(boardPageHealth(t.Context(), func() time.Time { return time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC) }))
+	svc.Ready(eng, storage)
+	page := openBoardBrowser(t, svc)
+	page.open("/?workstream=default&stages=full&monitors=open")
+	page.waitFor(`document.querySelector('[data-key="monitors-toggle"]')?.textContent.trim() === 'Monitors 1'`)
+	page.check(`[...document.querySelectorAll('[data-monitor]')].map(node => node.textContent).join('|').startsWith('intakehealthy')`)
+	page.check(`document.querySelectorAll('[data-monitor]').length === 1`)
+	page.check(`document.querySelector('[data-stage="backlog"] [data-monitor-badge]')?.textContent === '1 watching'`)
+	page.check(`!document.querySelector('[data-stage="release"] [data-monitor-badge]')`)
 }

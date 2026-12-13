@@ -74,12 +74,11 @@ function ColumnsMenu({ customised, onExpandAll, onCollapseAll, onReset }: { cust
 
 type Carry = { kind: 'release' | 'deploy'; id: string; title: string; ok: boolean; reason: string };
 
-function monitorsFromLoops(board: Board): Monitor[] {
-  return (board.loops ?? []).map((loop, index) => ({
+function monitorsFromSources(board: Board, workstream: string | undefined): Monitor[] {
+  return (board.loops ?? []).filter(loop => loop.kind === 'intake' && !!workstream && loop.workstream === workstream).map((loop, index) => ({
     id: `L${index}`, name: loop.target ? `${loop.kind} ${loop.target}` : loop.kind, watches: loop.summary ?? loop.kind,
     cadence: 'on its schedule', lastRun: loop.last_run_at ? new Date(loop.last_run_at).toLocaleTimeString() : 'not run yet', findings: 0,
-    lands: loop.kind === 'intake' ? 'Backlog' : 'person', state: loop.state === 'failing' ? 'failing' : loop.state === 'stopped' ? 'alerting' : 'healthy',
-    stage: loop.kind === 'intake' ? 'Backlog' : 'Release',
+    lands: 'Backlog', state: loop.state === 'failing' ? 'failing' : loop.state === 'stopped' ? 'alerting' : 'healthy', stage: 'Backlog',
   }));
 }
 
@@ -277,7 +276,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   const shown = synthetic?.board ?? board;
   const [stagesOff, setStagesOff] = useState(stagesOffFromURL);
   const [notice, setNotice] = useState<string>();
-  const monitors = synthetic?.monitors ?? monitorsFromLoops(board);
+  const monitors = synthetic?.monitors ?? monitorsFromSources(board, selection.workstream);
   const [choices, setChoices] = useState(choicesFromURL);
   const [doneShown, setDoneShown] = useState(donePage);
   const [carrying, setCarrying] = useState<Carry>();

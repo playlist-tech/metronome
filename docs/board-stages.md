@@ -29,6 +29,8 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
   Backlog and Done cannot be turned off.
 - The toolbar holds the synthetic-data chip, the Monitors button and strip, the Columns menu and the density
   toggle (Compact or Comfortable).
+- The Monitors strip lists the workstream's own intake sources and watchers, which land work in Backlog.
+  Dispatchers, publishers and instance-wide loops are not monitors; they show in loop health.
 - Below 768 pixels wide, each column takes 84% of the viewport, columns snap while scrolling, a row of stage
   chips jumps between them, columns cannot collapse, and cards always use the comfortable density.
 - A card in a planned release carries a "Release · NAME" tag. Clicking it opens the Release column if it is
