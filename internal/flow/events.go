@@ -118,28 +118,29 @@ const (
 )
 
 type itemAdded struct {
-	Source         string      `json:"source,omitempty"`
-	SourceTarget   string      `json:"source_target,omitempty"`
-	Criteria       []string    `json:"criteria,omitempty"`
-	After          []string    `json:"after,omitempty"`
-	PRs            []string    `json:"prs,omitempty"`
-	PRsComplete    bool        `json:"prs_complete,omitempty"`
-	Workstream     string      `json:"workstream,omitempty"`
-	ItemID         string      `json:"item_id"`
-	Ref            string      `json:"ref"`
-	Title          string      `json:"title"`
-	Intent         string      `json:"intent"`
-	Details        string      `json:"details,omitempty"`
-	Labels         []string    `json:"labels,omitempty"`
-	Owner          string      `json:"owner"`
-	OwnerDefaulted bool        `json:"owner_defaulted,omitempty"`
-	Value          float64     `json:"value"`
-	PredictedTier  int         `json:"predicted_tier"`
-	Rank           int         `json:"rank"`
-	Slices         []SliceSpec `json:"slices,omitempty"`
-	TierDefaulted  bool        `json:"tier_defaulted,omitempty"`
-	Started        string      `json:"started,omitempty"`
-	Takeover       *Takeover   `json:"takeover,omitempty"`
+	Source         string       `json:"source,omitempty"`
+	SourceTarget   string       `json:"source_target,omitempty"`
+	Criteria       []string     `json:"criteria,omitempty"`
+	After          []string     `json:"after,omitempty"`
+	PRs            []string     `json:"prs,omitempty"`
+	PRsComplete    bool         `json:"prs_complete,omitempty"`
+	Workstream     string       `json:"workstream,omitempty"`
+	ItemID         string       `json:"item_id"`
+	Ref            string       `json:"ref"`
+	Title          string       `json:"title"`
+	Intent         string       `json:"intent"`
+	Details        string       `json:"details,omitempty"`
+	Labels         []string     `json:"labels,omitempty"`
+	Owner          string       `json:"owner"`
+	OwnerDefaulted bool         `json:"owner_defaulted,omitempty"`
+	Value          float64      `json:"value"`
+	PredictedTier  int          `json:"predicted_tier"`
+	Rank           int          `json:"rank"`
+	Slices         []SliceSpec  `json:"slices,omitempty"`
+	TierDefaulted  bool         `json:"tier_defaulted,omitempty"`
+	Started        string       `json:"started,omitempty"`
+	Takeover       *Takeover    `json:"takeover,omitempty"`
+	Rollout        *RolloutPlan `json:"rollout,omitempty"`
 }
 
 type itemRef struct {
@@ -661,6 +662,7 @@ func (s *State) apply(e Event) error {
 			PRsComplete: p.PRsComplete,
 			Started:     p.Started,
 			Takeover:    p.Takeover,
+			Rollout:     p.Rollout,
 			Value:       p.Value, PredictedTier: p.PredictedTier, Rank: p.Rank,
 			PlannedSlices: p.Slices, TierDefaulted: p.TierDefaulted,
 			Status: ItemReady, AddedAt: e.At, Slices: []string{},
@@ -1308,6 +1310,12 @@ func (s *State) apply(e Event) error {
 		r.ClosedAt = e.At
 		if p.Note != "" {
 			r.LastNote = p.Note
+		}
+		if r.Stage == "deploy" {
+			if err := s.applyDeployRunClosed(r, p.Reason); err != nil {
+				return err
+			}
+			break
 		}
 		if r.Stage == "release" {
 			it := s.Items[r.ItemID]
@@ -1995,6 +2003,8 @@ func (s *State) apply(e Event) error {
 			sl.HoldsReview, sl.HoldsExecute = false, false
 			sl.holdSavedReview = false
 		}
+	case EvDeployStarted, EvDeployClaimed, EvDeployReported, EvDeployRecorded:
+		return s.applyDeploy(e)
 	case EvReleaseReported:
 		return s.applyReleaseReported(e)
 	case EvReleaseFixForward:

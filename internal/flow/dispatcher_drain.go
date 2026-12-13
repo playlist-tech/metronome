@@ -170,7 +170,7 @@ func truncateNote(note string) string {
 }
 
 func runSubject(run *Run) Subject {
-	if run.Stage == "plan" || run.Stage == "release" {
+	if run.Stage == "plan" || run.Stage == "release" || run.Stage == "deploy" {
 		return Subject{Kind: SubjectItem, ID: run.ItemID}
 	}
 	return Subject{Kind: SubjectSlice, ID: run.SliceID}
@@ -213,11 +213,14 @@ func (d *decider) permanentClosure(run *Run, close runClosed) bool {
 		if json.Unmarshal(ev.Data, &p) != nil {
 			continue
 		}
-		if run.Stage == "plan" || run.Stage == "release" {
+		if run.Stage == "plan" || run.Stage == "release" || run.Stage == "deploy" {
 			if p.ItemID != run.ItemID {
 				continue
 			}
 			if close.Reason == CloseSuperseded && (ev.Type == EvItemDropped || (run.Stage == "plan" && ev.Type == EvPlanDropped)) {
+				return true
+			}
+			if run.Stage == "deploy" && ev.Type == EvItemDone && (close.Reason == CloseSuperseded || close.Reason == CloseReported) {
 				return true
 			}
 			if run.Stage == "release" && ev.Type == EvReleaseDone && (close.Reason == CloseSuperseded || close.Reason == CloseReported) {

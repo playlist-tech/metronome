@@ -107,6 +107,7 @@ Workstreams:
   workstream set NAME --groups NAME,...      set or clear workstream groups
   workstream set NAME --release-claim-tiers 2_and_3|all|none  choose which tiers require release
   workstream set NAME --release-slice-gate true|false  reserved for the slice release gate; true is refused for now
+  workstream set NAME --release-deploy true|false      serve Release through the Deploy stage (see docs/runners.md#deploy-work)
   workstream set NAME --inherit FIELD,...  clear workstream overrides
   workstream set NAME --plan-approval always|never|human-from-tier:N  set the plan gate
   workstream set NAME --changes-requested on|off --fix-command TEXT --quiet-period 10m --trust auto|all|write|approvers|LOGIN,... --trusted-bots LOGIN,...
@@ -233,6 +234,10 @@ People:
   rule list --workstream W [--shared]
   rule remove|share|unshare|copy ID --workstream W
   release-done ITEM               finish a release by hand
+  deploy claim --runner R [--workstream W] [--item ITEM]   claim the build waiting to deploy and print its brief
+  deploy report --run RUN --file RESULT.json               report the deploy watcher's structured result
+  deploy watch --runner R [--workstream W] -- COMMAND...   claim a build, run an adapter command, report its result
+  deploy record ITEM [--link URL] [--note TEXT]            record a deploy you ran by hand
   release fix ITEM --reason TEXT  fix forward from a failed release: add a follow-up slice to the item
                                   (global --request-id makes a retry safe)
 
@@ -614,6 +619,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.plan(ctx, args)
 	case "release":
 		return a.release(ctx, args)
+	case "deploy":
+		return a.deploy(ctx, args)
 	case "next":
 		return a.next(ctx, args)
 	case "run":
@@ -2542,7 +2549,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	mergeFlags := map[string]*string{}
 	mergeValues := map[string]**string{"on-conflict": &merge.OnConflict, "on-behind": &merge.OnBehind, "on-red-after-approval": &merge.OnRedAfterApproval, "update-behind": &merge.UpdateBehind, "hold-timeout": &merge.HoldTimeout, "auto-merge-delay": &merge.AutoMergeDelay, "classic-protection": &merge.ClassicProtection}
 	var landOlderFirst, landBeforeDependents *string
-	var changes, coverSummaries, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, planApproval, inherit, readyRequires, promoteDrafts *string
+	var changes, coverSummaries, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, planApproval, inherit, readyRequires, promoteDrafts *string
 	reviewLists := map[string]**[]string{
 		"trusted-bots": &settings.TrustedBots, "required-ai-reviewers": &settings.RequiredAIReviewers, "fallback-approvers": &settings.FallbackApprovers,
 		"approval-checks": &settings.ApprovalChecks,
@@ -2555,6 +2562,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		inherit = fs.String("inherit", "", "")
 		releaseTiers = fs.String("release-claim-tiers", "", "")
 		releaseSliceGate = fs.String("release-slice-gate", "", "")
+		releaseDeploy = fs.String("release-deploy", "", "")
 		planApproval = fs.String("plan-approval", "", "")
 		for name := range mergeValues {
 			mergeFlags[name] = fs.String(name, "", "")
@@ -2602,6 +2610,9 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			case "release-slice-gate":
 				releaseFlags++
 				release.SliceGate = new(*releaseSliceGate == "true")
+			case "release-deploy":
+				releaseFlags++
+				release.Deploy = new(*releaseDeploy == "true")
 			}
 			planGateSet = planGateSet || f.Name == "plan-approval"
 			inheritSet = inheritSet || f.Name == "inherit"
@@ -2647,7 +2658,10 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		}
 		if releaseFlags > 0 {
 			if fs.NFlag() != releaseFlags {
-				return usagef("--release-claim-tiers and --release-slice-gate cannot be combined with other settings")
+				return usagef("--release-claim-tiers, --release-slice-gate and --release-deploy cannot be combined with other settings")
+			}
+			if release.Deploy != nil && *releaseDeploy != "true" && *releaseDeploy != "false" {
+				return usagef("--release-deploy must be true or false")
 			}
 			if release.SliceGate != nil && *releaseSliceGate != "true" && *releaseSliceGate != "false" {
 				return usagef("--release-slice-gate must be true or false")

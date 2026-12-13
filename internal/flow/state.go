@@ -19,6 +19,7 @@ const (
 	ItemExecuting       ItemStatus = "executing"
 	ItemAwaitingRelease ItemStatus = "awaiting_release"
 	ItemReleasing       ItemStatus = "releasing"
+	ItemDeploying       ItemStatus = "deploying"
 	ItemDone            ItemStatus = "done"
 	ItemDropped         ItemStatus = "dropped"
 )
@@ -84,6 +85,10 @@ type Item struct {
 	SendBackReason      string                     `json:"send_back_reason,omitempty"`
 	SendBackReasonStale bool                       `json:"send_back_reason_stale,omitempty"`
 	ReleaseRunID        string                     `json:"release_run,omitempty"`
+	DeployRunID         string                     `json:"deploy_run,omitempty"`
+	Deploy              *DeployRecord              `json:"-"`
+	DeployStatus        *StageStatus               `json:"deploy,omitempty"`
+	Rollout             *RolloutPlan               `json:"rollout,omitempty"`
 	ReleaseAttempts     int                        `json:"release_attempts,omitempty"`
 	FixForwards         int                        `json:"fix_forwards,omitempty"`
 	ReleaseStalls       int                        `json:"release_stalls,omitempty"`
@@ -395,6 +400,7 @@ type Run struct {
 	RemoteStatus              []string                   `json:"-"`
 	ReleaseOutcome            *ReleaseOutcome            `json:"-"`
 	ReleaseFailure            string                     `json:"-"`
+	DeployItems               []string                   `json:"-"`
 	ClosedAt                  time.Time                  `json:"-"`
 
 	TokenHash    string       `json:"-"`

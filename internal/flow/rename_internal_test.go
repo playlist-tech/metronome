@@ -314,6 +314,7 @@ func renameFieldClassification() map[string]string {
 			Item.Dependencies[]{struct} Item.LastRelease{struct} Item.PRObserved[]{struct}
 			Item.PlannedSlices[]{struct} Item.ProposalDecisions[]{struct} Item.Proposal[]{struct} Item.importOffered[]{struct}
 			Item.ReleaseWait{struct} Item.RetiredCriteria{value}{struct} Item.Takeover{struct}
+			DeployRecord.Status{struct} Item.Deploy{struct} Item.DeployStatus{struct} Item.Rollout{struct}
 			Item.withdrawnDecisions[]{struct} PRRouted.Unroutable{struct} PendingCriteriaSync.CriteriaChange{struct}
 			PendingReplies.Comments[]{struct} PendingReplies.Replies[]{struct} PersonSettings.NotifySlack{struct}
 			PlanAmend.Changes[]{struct} PlanAmend.Patch[]{struct} PlanHistory.Asks[]{struct}
@@ -438,6 +439,9 @@ func renameFieldClassification() map[string]string {
 			Item.ProposalRunner Item.ProposalSource Item.ProposedBy Item.ReleaseFailure
 			Item.ReleaseReporter Item.ReleaseRunID Item.ReleaseSignoff Item.RetiredCriteria{key}
 			Item.ShelvedReason Item.Slices[] Item.Source Item.SourceOwner
+			DeployRecord.Build DeployRecord.By DeployRecord.Evidence[] DeployRecord.Verdict Item.DeployRunID Run.DeployItems[]
+			RolloutPlan.Audiences[] RolloutPlan.Flag RolloutPlan.HealthCheck RolloutPlan.Observation RolloutPlan.Rollback
+			StageStatus.By StageStatus.Line StageStatus.Link StageStatus.State
 			Item.SourceTargetID Item.Started Item.Status Item.Workstream
 			ItemDependency.ItemID ItemDependency.Reason ItemDependency.Status ItemDependency.Workstream
 			MergeHold.HeadSHA MergeHold.Reason MergeHold.WaitsOnSlice MergeSettings.Approvers[]

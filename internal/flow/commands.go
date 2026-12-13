@@ -18,24 +18,25 @@ import (
 )
 
 type BacklogItem struct {
-	Criteria         []string    `json:"criteria,omitempty"`
-	CriteriaWithheld bool        `json:"criteria_withheld,omitempty"`
-	After            []string    `json:"after,omitempty"`
-	PRs              []string    `json:"prs,omitempty"`
-	PRsComplete      bool        `json:"prs_complete,omitempty"`
-	Ref              string      `json:"ref"`
-	Title            string      `json:"title"`
-	Intent           string      `json:"intent"`
-	Details          string      `json:"details,omitempty"`
-	Labels           []string    `json:"labels,omitempty"`
-	Owner            string      `json:"owner"`
-	OwnerDefaulted   bool        `json:"owner_defaulted,omitempty"`
-	Value            float64     `json:"value"`
-	PredictedTier    *int        `json:"predicted_tier,omitempty"`
-	Slices           []SliceSpec `json:"slices,omitempty"`
-	ClaimedBy        string      `json:"claimed_by,omitempty"`
-	Started          string      `json:"started,omitempty"`
-	Takeover         *Takeover   `json:"takeover,omitempty"`
+	Criteria         []string     `json:"criteria,omitempty"`
+	CriteriaWithheld bool         `json:"criteria_withheld,omitempty"`
+	After            []string     `json:"after,omitempty"`
+	PRs              []string     `json:"prs,omitempty"`
+	PRsComplete      bool         `json:"prs_complete,omitempty"`
+	Ref              string       `json:"ref"`
+	Title            string       `json:"title"`
+	Intent           string       `json:"intent"`
+	Details          string       `json:"details,omitempty"`
+	Labels           []string     `json:"labels,omitempty"`
+	Owner            string       `json:"owner"`
+	OwnerDefaulted   bool         `json:"owner_defaulted,omitempty"`
+	Value            float64      `json:"value"`
+	PredictedTier    *int         `json:"predicted_tier,omitempty"`
+	Slices           []SliceSpec  `json:"slices,omitempty"`
+	ClaimedBy        string       `json:"claimed_by,omitempty"`
+	Started          string       `json:"started,omitempty"`
+	Takeover         *Takeover    `json:"takeover,omitempty"`
+	Rollout          *RolloutPlan `json:"rollout,omitempty"`
 }
 
 type Takeover struct {
@@ -300,6 +301,7 @@ func (d *decider) addBacklogItem(workstream, source string, bi BacklogItem, rank
 		PRsComplete:    bi.PRsComplete,
 		Started:        bi.Started,
 		Takeover:       bi.Takeover,
+		Rollout:        bi.Rollout,
 		Value:          bi.Value, PredictedTier: tier, Rank: rank,
 		Slices: bi.Slices, TierDefaulted: bi.PredictedTier == nil,
 	})
@@ -452,7 +454,7 @@ func (e *Engine) IntakeSourceWithIgnored(ctx context.Context, actor, requestID, 
 					d.emit(EvItemUnlisted, itemRef{ItemID: it.ID})
 					d.note("%s (%s) is no longer in the source; shelved", it.Ref, it.ID)
 				}
-			case ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing:
+			case ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing, ItemDeploying:
 				if rank != 0 && bi.ClaimedBy == "" && d.s.canRefreshInPlanning(it) && (it.Title != bi.Title || it.Intent != bi.Intent || it.Details != bi.Details || !slices.Equal(it.Criteria, bi.Criteria) || !slices.Equal(it.Labels, bi.Labels)) {
 					d.emit(EvItemUpdated, itemUpdated{ItemID: it.ID, Title: bi.Title, Intent: bi.Intent, Details: bi.Details, Criteria: bi.Criteria, Labels: bi.Labels})
 				}
@@ -526,7 +528,7 @@ func (d *decider) noteBacklogDifferences(it *Item, bi BacklogItem) {
 
 func (d *decider) notePRDifferences(it *Item, bi BacklogItem) {
 	switch it.Status {
-	case ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing:
+	case ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing, ItemDeploying:
 	default:
 		return
 	}
@@ -1433,8 +1435,11 @@ func (e *Engine) FlagRun(ctx context.Context, actor, requestID, runID string, as
 		if question == "" {
 			return fail(CodeInvalid, "a flag needs a question")
 		}
-		if r.Stage == "plan" || r.Stage == "release" {
+		if r.Stage == "plan" || r.Stage == "release" || r.Stage == "deploy" {
 			if ask == AskApprove {
+				if r.Stage == "deploy" {
+					return fail(CodeInvalid, "a deploy watcher asks the owner by returning a needs_person verdict")
+				}
 				if r.Stage == "release" {
 					return fail(CodeInvalid, "release sign-off is requested by reporting a release")
 				}
@@ -1498,6 +1503,9 @@ func (e *Engine) SubmitHeadWithConfirmation(ctx context.Context, actor, requestI
 		}
 		if r.Stage == "release" {
 			return fail(CodeConflict, "release runs report with release report")
+		}
+		if r.Stage == "deploy" {
+			return fail(CodeConflict, "deploy runs report with deploy report")
 		}
 		d.noteCriteriaDrift(r)
 		if branch == "" {
@@ -2184,7 +2192,7 @@ func (d *decider) recordPRMerged(sliceID, by string, pr MergedPR, merge MergeDet
 			}
 		}
 		if finished {
-			d.emit(EvItemDone, itemDone{ItemID: it.ID, DroppedSlices: d.s.droppedSlices(it, "")})
+			d.finishMerged(it, d.s.droppedSlices(it, ""))
 			if it.HoldsRelease {
 				d.fillReleaseSlot(it.Workstream)
 			}
@@ -2417,7 +2425,7 @@ func (d *decider) tick() {
 			continue
 		}
 		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseLeaseExpired, Note: r.remoteTaskNote("lease expired")})
-		if r.Stage == "release" {
+		if r.Stage == "release" || r.Stage == "deploy" {
 			continue
 		}
 		if r.Stage == "plan" {

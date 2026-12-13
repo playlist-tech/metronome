@@ -100,6 +100,28 @@ type PlanClaimRequest struct {
 
 type ReleaseClaimRequest = flow.ReleaseClaimRequest
 
+type DeployClaimRequest = flow.DeployClaimRequest
+
+type DeployReportRequest struct {
+	flow.DeployResult
+	RemoteTerminated bool `json:"remote_terminated,omitempty"`
+}
+
+func (req *DeployReportRequest) UnmarshalJSON(data []byte) error {
+	if !utf8.Valid(data) {
+		return errors.New("deploy result must be valid UTF-8")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	type wire DeployReportRequest
+	return dec.Decode((*wire)(req))
+}
+
+type DeployDoneRequest struct {
+	Link string `json:"link,omitempty"`
+	Note string `json:"note,omitempty"`
+}
+
 type ReleaseReportRequest struct {
 	flow.ReleaseReport
 	RemoteTerminated bool `json:"remote_terminated,omitempty"`
@@ -395,6 +417,15 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	}))
 	mux.HandleFunc("POST /v1/runs/{id}/release-report", command(func(r *http.Request, c call, req ReleaseReportRequest) (flow.Result, error) {
 		return eng.ReportReleaseWithConfirmation(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.ReleaseReport, req.RemoteTerminated)
+	}))
+	mux.HandleFunc("POST /v1/deploy/claims", command(func(r *http.Request, c call, req DeployClaimRequest) (flow.Result, error) {
+		return eng.ClaimDeploy(r.Context(), c.actor, c.requestID, req)
+	}))
+	mux.HandleFunc("POST /v1/runs/{id}/deploy-report", command(func(r *http.Request, c call, req DeployReportRequest) (flow.Result, error) {
+		return eng.ReportDeploy(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.DeployResult, req.RemoteTerminated)
+	}))
+	mux.HandleFunc("POST /v1/items/{id}/deploy-done", command(func(r *http.Request, c call, req DeployDoneRequest) (flow.Result, error) {
+		return eng.RecordDeploy(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Link, req.Note)
 	}))
 	mux.HandleFunc("GET /v1/items/{id}/release-history", s.releaseHistory)
 	mux.HandleFunc("POST /v1/plan/claims", command(func(r *http.Request, c call, req PlanClaimRequest) (flow.Result, error) {
@@ -1028,6 +1059,9 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 				}
 				continue
 			}
+			if r.Stage == "deploy" {
+				continue
+			}
 			if r.Stage == "plan" {
 				if keptItems[r.ItemID] && !r.Closed {
 					copy := *r
@@ -1164,7 +1198,7 @@ func (s *server) brief(w http.ResponseWriter, r *http.Request) {
 			err = &flow.Error{Code: flow.CodeNotFound, Message: "unknown run " + strconv.Quote(id)}
 			return
 		}
-		if query.Has("review_page") && (run.Stage == "plan" || run.Stage == "release") {
+		if query.Has("review_page") && (run.Stage == "plan" || run.Stage == "release" || run.Stage == "deploy") {
 			err = &flow.Error{Code: flow.CodeInvalid, Message: "review_page applies to execution briefs only"}
 			return
 		}
@@ -1184,6 +1218,8 @@ func (s *server) brief(w http.ResponseWriter, r *http.Request) {
 			b, err = planBrief(st, run)
 		case "release":
 			b, err = releaseRunBrief(st, run)
+		case "deploy":
+			b, err = deployRunBrief(st, run)
 		default:
 			b, err = executionBrief(st, run)
 			if err == nil && page == 2 {
@@ -1280,6 +1316,34 @@ func releaseRunBrief(st *flow.State, run *flow.Run) (*Brief, error) {
 		return nil, &flow.Error{Code: flow.CodeNotFound, Message: err.Error()}
 	}
 	b := ReleaseBriefClaim(claim).WithRelease(p)
+	return &b, nil
+}
+
+func deployRunBrief(st *flow.State, run *flow.Run) (*Brief, error) {
+	lead := st.Items[run.ItemID]
+	if lead == nil {
+		return nil, &flow.Error{Code: flow.CodeNotFound, Message: "item " + run.ItemID + " missing from board"}
+	}
+	claim := flow.ItemClaim{SkillPin: run.SkillPin, BundleHash: run.BundleHash, Stage: "deploy", RunID: run.ID, ItemID: run.ItemID, Workstream: lead.Workstream, RunAs: run.RunAs, AssignedTo: run.AssignedTo, AssignedBy: run.AssignedBy, LeaseUntil: run.LeaseUntil.UTC()}
+	items := []flow.Item{}
+	slices := []flow.Slice{}
+	for _, id := range run.DeployItems {
+		if st.Items[id] == nil {
+			continue
+		}
+		it := st.ItemView(id)
+		items = append(items, it)
+		for _, sid := range it.Slices {
+			if st.Slices[sid] != nil {
+				slices = append(slices, st.SliceView(sid))
+			}
+		}
+	}
+	p, err := DeployContext(claim, items, slices, run.DeployItems)
+	if err != nil {
+		return nil, &flow.Error{Code: flow.CodeNotFound, Message: err.Error()}
+	}
+	b := DeployBriefClaim(claim).WithDeploy(p)
 	return &b, nil
 }
 

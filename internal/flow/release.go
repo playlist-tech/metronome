@@ -23,6 +23,7 @@ const (
 type ReleaseSettings struct {
 	ClaimTiers string `json:"claim_tiers"`
 	SliceGate  bool   `json:"slice_gate,omitempty"`
+	Deploy     bool   `json:"deploy,omitempty"`
 }
 
 func (p ReleaseSettings) Validate() error {
@@ -41,6 +42,7 @@ func validateClaimTiers(tiers string) error {
 type PartialReleaseSettings struct {
 	ClaimTiers *string `json:"claim_tiers,omitempty"`
 	SliceGate  *bool   `json:"slice_gate,omitempty"`
+	Deploy     *bool   `json:"deploy,omitempty"`
 }
 
 func (p PartialReleaseSettings) Validate() error {
@@ -91,6 +93,9 @@ func (d *decider) releaseRequired(it *Item) bool {
 }
 
 func (s *State) releaseRequired(it *Item) bool {
+	if s.deployOn(it.Workstream) {
+		return false
+	}
 	switch s.Workstreams[it.Workstream].ReleaseSettings().ClaimTiers {
 	case "none":
 		return false
