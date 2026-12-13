@@ -9,6 +9,34 @@ import (
 	"github.com/jystringfellow/metronome/internal/cli"
 )
 
+func TestServeMarksOnlyWatcherSourcesAsWatchersInLoopHealth(t *testing.T) {
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	dir := t.TempDir()
+	db, config := filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json")
+	data := map[string]any{
+		"version": 1, "actor": "owner", "operators": []string{"owner"},
+		"commands":    []any{map[string]any{"name": "feed", "kind": "intake", "command": []string{"printf", "%s", `{"items":[]}`}}},
+		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
+	}
+	client, _, _ := startStoredLoopService(t, db, config, data, cli.Deps{Self: []string{os.Args[0], "metronome"}})
+	runLoopCLI(t, client, 0, "source", "add", "default", "tracker", "--command", "feed", "--every", "1h")
+	runLoopCLI(t, client, 0, "source", "add", "default", "checkout-watch", "--command", "feed", "--every", "1h",
+		"--watch-component", "checkout", "--watch-dedupe-key", "fingerprint", "--watch-owner", "owner")
+	waitFor(t, func() bool {
+		var board api.Board
+		if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
+			t.Fatal(err)
+		}
+		watchers := map[string]bool{}
+		for _, loop := range board.Loops {
+			if loop.Kind == "intake" && loop.Workstream == "default" {
+				watchers[loop.Target] = loop.Watcher
+			}
+		}
+		return len(watchers) == 2 && watchers["checkout-watch"] && !watchers["tracker"]
+	})
+}
+
 func TestServeRunsAStoredWatcherIntoBacklog(t *testing.T) {
 	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	dir := t.TempDir()
