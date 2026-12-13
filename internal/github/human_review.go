@@ -366,7 +366,9 @@ func HumanReviewReadiness(settings flow.ReviewSettings, merge flow.MergeSettings
 			}
 		}
 	}
+	// An open thread blocks the merge only where the base branch requires conversation resolution; an unread setting is treated as required.
 	if snap.MergeState == "BLOCKED" && len(snap.ApprovalWaiting) > 0 && snap.ReviewDecision != "REVIEW_REQUIRED" && snap.ReviewDecision != "CHANGES_REQUESTED" &&
+		(snap.ConversationResolutionRequired || !snap.ConversationResolutionRead) &&
 		slices.ContainsFunc(activity.Threads, func(thread Thread) bool { return !thread.Resolved }) {
 		return reviewNotReady("PR is blocked for a reason other than required review")
 	}

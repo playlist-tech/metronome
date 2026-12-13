@@ -2,7 +2,9 @@ package github
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -191,5 +193,106 @@ func TestApprovalChecksRefuseConversationBlockedHumanReview(t *testing.T) {
 				t.Fatalf("readiness %v %q, refused want %t", got.Readiness, got.Reason, test.refused)
 			}
 		})
+	}
+}
+
+// branchRules answers the base-branch reads RequiredChecks makes for a gate-blocked head.
+type branchRules struct {
+	rules      string
+	protection string
+	err        string
+}
+
+func (rules branchRules) run(checks ...string) func(context.Context, ...string) ([]byte, error) {
+	return func(_ context.Context, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.HasPrefix(joined, "api graphql"):
+			return []byte(checkPage("aaa", false, checks...)), nil
+		case rules.err != "" && strings.Contains(joined, rules.err):
+			return nil, errors.New("gh: Not Found (HTTP 404)")
+		case joined == "pr view 7 --repo acme/app --json baseRefName":
+			return []byte(`{"baseRefName":"main"}`), nil
+		case joined == "api --paginate --slurp repos/acme/app/rules/branches/main":
+			return []byte(rules.rules), nil
+		case joined == "api repos/acme/app/branches/main":
+			return []byte(`{"protection":{"enabled":` + strconv.FormatBool(rules.protection != "") + `}}`), nil
+		case joined == "api repos/acme/app/branches/main/protection":
+			return []byte(rules.protection), nil
+		}
+		return nil, errors.New("unexpected gh call: " + joined)
+	}
+}
+
+func readGatedSnapshot(t *testing.T, rules branchRules) *Snapshot {
+	t.Helper()
+	snap := open("aaa", ChecksPending)
+	snap.Mergeable, snap.MergeState, snap.ReviewDecision = "MERGEABLE", "BLOCKED", "APPROVED"
+	snap.ApprovalChecks = foundationApprovalChecks
+	if err := (GH{Run: rules.run(requiredBuildGreen, approvalCountStatus, requiredReviewState)}).RequiredChecks(t.Context(), snap); err != nil {
+		t.Fatal(err)
+	}
+	return snap
+}
+
+func TestApprovalChecksConversationResolutionFollowsBaseBranch(t *testing.T) {
+	const blocked = "PR is blocked for a reason other than required review"
+	const unrequired = `[[{"type":"pull_request","parameters":{"required_approving_review_count":1,"required_review_thread_resolution":false}}]]`
+	const required = `[[{"type":"pull_request","parameters":{"required_approving_review_count":1,"required_review_thread_resolution":true}}]]`
+	const classicOff = `{"required_conversation_resolution":{"enabled":false}}`
+	const classicOn = `{"required_conversation_resolution":{"enabled":true}}`
+	const noRules = `[[]]`
+	openThread := func(login string) []Thread {
+		return []Thread{{ID: "thread", Comments: []Comment{{ID: "c", Author: Author{Login: login}, CreatedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}}}}
+	}
+	for _, test := range []struct {
+		name       string
+		rules      branchRules
+		decision   string
+		login      string
+		wantRead   bool
+		wantNeeded bool
+		refused    string
+	}{
+		{name: "ruleset without resolution keeps the ask", rules: branchRules{rules: unrequired}, decision: "APPROVED", login: "optional-bot", wantRead: true},
+		{name: "no ruleset and no classic protection keeps the ask", rules: branchRules{rules: noRules}, decision: "APPROVED", login: "optional-bot", wantRead: true},
+		{name: "classic protection without resolution keeps the ask", rules: branchRules{rules: noRules, protection: classicOff}, decision: "APPROVED", login: "optional-bot", wantRead: true},
+		{name: "ruleset requiring resolution refuses", rules: branchRules{rules: required}, decision: "APPROVED", login: "optional-bot", wantRead: true, wantNeeded: true, refused: blocked},
+		{name: "classic protection requiring resolution refuses", rules: branchRules{rules: noRules, protection: classicOn}, decision: "APPROVED", login: "optional-bot", wantRead: true, wantNeeded: true, refused: blocked},
+		{name: "requiring resolution without a review decision refuses", rules: branchRules{rules: required}, login: "optional-bot", wantRead: true, wantNeeded: true, refused: blocked},
+		{name: "review required explains the block", rules: branchRules{rules: required}, decision: "REVIEW_REQUIRED", login: "optional-bot", wantRead: true, wantNeeded: true},
+		{name: "unreadable rules refuse", rules: branchRules{err: "rules/branches"}, decision: "APPROVED", login: "optional-bot", refused: blocked},
+		{name: "unreadable classic protection refuses", rules: branchRules{rules: noRules, protection: classicOff, err: "/protection"}, decision: "APPROVED", login: "optional-bot", refused: blocked},
+		{name: "required reviewer's thread refuses without resolution", rules: branchRules{rules: unrequired}, decision: "APPROVED", login: "team", wantRead: true, refused: "a required reviewer's thread is unresolved"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			snap := readGatedSnapshot(t, test.rules)
+			if snap.ConversationResolutionRead != test.wantRead || snap.ConversationResolutionRequired != test.wantNeeded {
+				t.Fatalf("conversation resolution read %t required %t, want %t %t", snap.ConversationResolutionRead, snap.ConversationResolutionRequired, test.wantRead, test.wantNeeded)
+			}
+			snap.ReviewDecision = test.decision
+			settings := flow.DefaultReviewSettings()
+			settings.RequiredAIReviewers = []string{"team"}
+			read := &ActivityRead{Activity: &Activity{HeadSHA: "aaa", ReviewDecision: test.decision, Threads: openThread(test.login),
+				ReviewBodies: []ReviewBody{{Comment: Comment{Author: Author{Login: "team"}}, CommitSHA: "aaa", State: ReviewCommented}}}}
+			got := HumanReviewReadiness(settings, flow.MergeSettings{}, snap, read)
+			if test.refused == "" && (got.Readiness == ReadinessNotReady || got.Reason == blocked) {
+				t.Fatalf("readiness %v %q, want the human-review ask", got.Readiness, got.Reason)
+			}
+			if test.refused != "" && (got.Readiness != ReadinessNotReady || got.Reason != test.refused) {
+				t.Fatalf("readiness %v %q, want refusal %q", got.Readiness, got.Reason, test.refused)
+			}
+		})
+	}
+}
+
+func TestApprovalChecksSkipConversationReadWithoutGateBlock(t *testing.T) {
+	calls := 0
+	run := branchRules{rules: `[[]]`}.run(requiredBuildGreen)
+	snap := open("aaa", ChecksPending)
+	snap.Mergeable, snap.MergeState, snap.ApprovalChecks = "MERGEABLE", "BLOCKED", foundationApprovalChecks
+	gh := GH{Run: func(ctx context.Context, args ...string) ([]byte, error) { calls++; return run(ctx, args...) }}
+	if err := gh.RequiredChecks(t.Context(), snap); err != nil || calls != 1 || snap.ConversationResolutionRead {
+		t.Fatalf("err %v calls %d read %t, want one checks read and no branch-rule read without a waiting gate", err, calls, snap.ConversationResolutionRead)
 	}
 }

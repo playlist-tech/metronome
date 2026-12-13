@@ -116,6 +116,11 @@ func (g GH) RequiredChecks(ctx context.Context, snap *Snapshot) error {
 		return err
 	}
 	snap.applyRequiredChecks(obs)
+	snap.ConversationResolutionRead, snap.ConversationResolutionRequired = false, false
+	if snap.MergeState == "BLOCKED" && len(snap.ApprovalWaiting) > 0 {
+		// Only a gate-blocked head needs this: its open threads count against human review only when the base requires resolution.
+		snap.ConversationResolutionRequired, snap.ConversationResolutionRead = g.readConversationResolution(ctx, snap)
+	}
 	return nil
 }
 
