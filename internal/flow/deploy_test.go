@@ -1,6 +1,8 @@
 package flow_test
 
 import (
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,4 +153,38 @@ func TestDeployResultValidation(t *testing.T) {
 			t.Errorf("%s: want a validation error", name)
 		}
 	}
+}
+
+func TestDeployVerdictReachesPublishersForEveryItemInTheBuild(t *testing.T) {
+	h := newHarness(t, nil)
+	h.mergedForDeploy(2)
+	claim := h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+	run, _, _ := flow.DeployClaimFrom(claim)
+	grant, _ := h.eng.RunGrant(claim.RunToken)
+	failed := flow.DeployResult{Verdict: flow.VerdictFailed, Summary: "Build 41 failed its health check", Link: "https://example.com/pipelines/41"}
+	h.ok(h.eng.ReportDeploy(flow.WithRunGrant(ctx(), grant), "pat", "", run.RunID, failed, false))
+	transitions, _ := h.eng.Transitions(flow.DefaultWorkstream, 0, 1000)
+	seen := map[string][]string{}
+	for _, tr := range transitions {
+		if tr.Transition == "asked" && !strings.Contains(tr.Ask.Question, failed.Summary) {
+			continue
+		}
+		seen[tr.ItemID] = append(seen[tr.ItemID], tr.Transition)
+	}
+	for _, id := range []string{"I1", "I2"} {
+		if !slices.Contains(seen[id], string(flow.ItemDeploying)) || !slices.Contains(seen[id], "asked") {
+			t.Fatalf("%s transitions = %v, want deploying and asked", id, seen[id])
+		}
+		if status := h.deployStatus(id); status.State != flow.StageFailed || status.Link != failed.Link {
+			t.Fatalf("%s status = %+v", id, status)
+		}
+	}
+}
+
+func TestPublisherStageMustBeDeploy(t *testing.T) {
+	h := newHarness(t, nil)
+	spec := flow.DefaultPublisherSpec()
+	spec.Name, spec.Command, spec.Stage = "watcher", "watch", "release"
+	_, err := h.eng.AddPublisher(ctx(), "operator", "", flow.DefaultWorkstream, spec)
+	wantCode(t, err, flow.CodeInvalid)
 }
