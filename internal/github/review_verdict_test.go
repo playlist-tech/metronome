@@ -305,6 +305,8 @@ func TestVerdictPlaceholderPhrasingsByShape(t *testing.T) {
 	for _, item := range []string{
 		"- None found", "- None identified", "- No blockers found", "- No blocking issues",
 		"- **No blockers found.**", "- (none identified)", "- [LOW] No blockers found", "- `none`", "- n/a",
+		"- No blockers", "- No issues", "- No findings", "- No concerns", "- No issues found", "- Nothing found",
+		"- Nothing to report", "- None noted", "- No blockers found.", "- None identified.",
 	} {
 		t.Run(item, func(t *testing.T) {
 			if got, _ := parseVerdictBlockers(verdictBody(item)); len(got) != 0 {
@@ -316,6 +318,34 @@ func TestVerdictPlaceholderPhrasingsByShape(t *testing.T) {
 			}
 			action, _, _, err := reviewTrigger(sl, settings, activity, snap, now, func(string) (bool, error) { return true, nil }, "pat", approvalCover{})
 			if err != nil || action != nil {
+				t.Fatal(action, err)
+			}
+		})
+	}
+}
+
+func TestVerdictNoPrefixedProseBlockersAreNotPlaceholders(t *testing.T) {
+	for _, test := range []struct{ item, severity, text string }{
+		{"- [HIGH] No rate limiting on the login endpoint", "HIGH", "No rate limiting on the login endpoint"},
+		{"- None of the handlers check the token", "MEDIUM", "None of the handlers check the token"},
+		{"- No tests for the loader", "MEDIUM", "No tests for the loader"},
+		{"- No validation of the config file", "MEDIUM", "No validation of the config file"},
+		{"- Nothing is validated before use", "MEDIUM", "Nothing is validated before use"},
+	} {
+		t.Run(test.item, func(t *testing.T) {
+			if got, ok := parseVerdictBlocker(strings.TrimPrefix(test.item, "- ")); !ok || got.Severity != test.severity || got.Text != test.text || isPlaceholderItem(test.text) {
+				t.Fatalf("%+v", got)
+			}
+			got, _ := parseVerdictBlockers(verdictBody(test.item))
+			if len(got) != 1 || got[0].Severity != test.severity || got[0].Text != test.text {
+				t.Fatalf("%+v", got)
+			}
+			sl, settings, snap, activity, now := verdictFixture(verdictBody(test.item), verdictHead)
+			if feedback := mustVerdictFeedbacks(t, activity, settings, sl); len(feedback) != 1 {
+				t.Fatal(feedback)
+			}
+			action, _, _, err := reviewTrigger(sl, settings, activity, snap, now, func(string) (bool, error) { return true, nil }, "pat", approvalCover{})
+			if err != nil || action == nil {
 				t.Fatal(action, err)
 			}
 		})

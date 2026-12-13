@@ -123,10 +123,25 @@ func parseVerdictBlocker(item string) (verdictBlocker, bool) {
 
 var placeholderPathPattern = regexp.MustCompile(`\S+\.[A-Za-z0-9]+:\d+`)
 
+// placeholderLeads are the words an "empty list" phrasing may start with.
+var placeholderLeads = map[string]bool{"no": true, "none": true, "nothing": true, "n/a": true, "na": true, "nil": true}
+
+// placeholderWords is the whole vocabulary of an "empty list" phrasing. A phrase
+// using any other word ("No rate limiting on the login endpoint") describes a
+// finding, not an empty list.
+var placeholderWords = map[string]bool{
+	"none": true, "no": true, "n/a": true, "na": true, "nothing": true, "not": true, "nil": true,
+	"blocker": true, "blockers": true, "blocking": true, "issue": true, "issues": true,
+	"finding": true, "findings": true, "concern": true, "concerns": true,
+	"problem": true, "problems": true, "found": true, "identified": true, "noted": true,
+	"reported": true, "to": true, "report": true, "here": true, "applicable": true, "any": true,
+}
+
 // isPlaceholderItem reports whether a blockers-list item means "nothing to fix"
-// rather than naming a finding. It matches by shape: a bare none/n/a/na/nothing,
-// or a short "no ..."/"none ..." phrase ("No blockers found", "None identified")
-// that names no file, code span or severity label.
+// rather than naming a finding. It matches a bare none/n/a/na/nothing, or a short
+// empty-list phrase ("No blockers found", "None identified", "Nothing to report")
+// made only of words from placeholderWords. Anything naming a file, a code span
+// or a severity label, or using any other word, is treated as a real blocker.
 func isPlaceholderItem(text string) bool {
 	raw := text
 	text = strings.ToLower(strings.Trim(text, " \t*_`()[]<>.!,;:-~\u2013\u2014"))
@@ -134,8 +149,14 @@ func isPlaceholderItem(text string) bool {
 	case "none", "n/a", "na", "nothing":
 		return true
 	}
-	if !strings.HasPrefix(text, "no ") && !strings.HasPrefix(text, "none ") {
+	words := strings.Fields(text)
+	if len(words) == 0 || !placeholderLeads[words[0]] {
 		return false
+	}
+	for _, word := range words {
+		if !placeholderWords[strings.Trim(word, ".!,;:*_()")] {
+			return false
+		}
 	}
 	return !strings.Contains(raw, "`") && !placeholderPathPattern.MatchString(raw) && !severityPattern.MatchString(strings.TrimSpace(raw))
 }
