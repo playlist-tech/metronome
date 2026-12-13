@@ -23,6 +23,7 @@ const (
 type Brief struct {
 	Plan      *PlanningBrief  `json:"-"`
 	Release   *ReleaseBrief   `json:"-"`
+	Deploy    *DeployBrief    `json:"-"`
 	Claim     BriefClaim      `json:"claim"`
 	Slice     BriefSlice      `json:"slice"`
 	Item      BriefItem       `json:"item"`
@@ -44,6 +45,9 @@ func (b Brief) MarshalJSON() ([]byte, error) {
 	}
 	if b.Release != nil {
 		return json.Marshal(b.Release)
+	}
+	if b.Deploy != nil {
+		return json.Marshal(b.Deploy)
 	}
 	type executeBrief Brief
 	if b.Decisions == nil {
@@ -325,7 +329,21 @@ func (b Brief) WithPlan(p PlanningBrief) Brief {
 
 type ReleaseItem struct {
 	BriefItem
-	Tier int `json:"tier"`
+	Tier    int               `json:"tier"`
+	Rollout *flow.RolloutPlan `json:"rollout,omitempty"`
+}
+
+type BriefLink struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
+func prLinks(prs []ReleasePR) []BriefLink {
+	links := []BriefLink{}
+	for _, pr := range prs {
+		links = append(links, BriefLink{Label: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), URL: pr.URL})
+	}
+	return links
 }
 
 type ReleasePR struct {
@@ -341,6 +359,7 @@ type ReleaseBrief struct {
 	Claim   flow.ReleaseClaim   `json:"claim"`
 	Item    ReleaseItem         `json:"item"`
 	PRs     []ReleasePR         `json:"prs"`
+	Links   []BriefLink         `json:"links"`
 	History flow.ReleaseHistory `json:"history"`
 }
 
@@ -369,7 +388,7 @@ func ReleaseContext(c flow.ReleaseClaim, items []flow.Item, slices []flow.Slice,
 		if it.ID != c.ItemID {
 			continue
 		}
-		p.Item = ReleaseItem{BriefItem: makeBriefItem(it), Tier: it.ConfirmedTier}
+		p.Item = ReleaseItem{BriefItem: makeBriefItem(it), Tier: it.ConfirmedTier, Rollout: it.Rollout}
 		for _, id := range flow.ReleaseSliceIDs(it.Slices, func(id string) bool { return byID[id].Status == flow.SliceDropped }) {
 			pr := byID[id].PR
 			if pr == nil {
@@ -377,6 +396,7 @@ func ReleaseContext(c flow.ReleaseClaim, items []flow.Item, slices []flow.Slice,
 			}
 			p.PRs = append(p.PRs, ReleasePR{SliceID: id, Repo: pr.Repo, Number: pr.Number, URL: fmt.Sprintf("https://github.com/%s/pull/%d", pr.Repo, pr.Number), MergeCommit: pr.MergeCommit, MergedAt: pr.MergedAt.UTC()})
 		}
+		p.Links = prLinks(p.PRs)
 		return p, nil
 	}
 	return p, fmt.Errorf("claimed release item %s was not on the board", c.ItemID)
@@ -385,5 +405,71 @@ func ReleaseContext(c flow.ReleaseClaim, items []flow.Item, slices []flow.Slice,
 func (b Brief) WithRelease(p ReleaseBrief) Brief {
 	b.Release = &p
 	b.Item = p.Item.BriefItem
+	return b
+}
+
+type DeployItem struct {
+	ReleaseItem
+	Repositories []string    `json:"repositories"`
+	PRs          []ReleasePR `json:"prs"`
+	Links        []BriefLink `json:"links"`
+	Attempts     int         `json:"attempts"`
+}
+
+// DeployBrief is the build a deploy watcher checks: every item the run carries, with where each change merged.
+type DeployBrief struct {
+	Claim flow.ItemClaim `json:"claim"`
+	Items []DeployItem   `json:"items"`
+}
+
+func DeployBriefClaim(c flow.ItemClaim) Brief {
+	return Brief{Claim: BriefClaim{SkillPin: c.SkillPin, BundleHash: c.BundleHash, Stage: c.Stage, ItemID: c.ItemID, RunID: c.RunID, Workstream: c.Workstream, RunAs: c.RunAs, AssignedTo: c.AssignedTo, AssignedBy: c.AssignedBy, LeaseUntil: c.LeaseUntil}}
+}
+
+func DeployContext(c flow.ItemClaim, items []flow.Item, all []flow.Slice, ids []string) (DeployBrief, error) {
+	p := DeployBrief{Claim: c, Items: []DeployItem{}}
+	byID := make(map[string]flow.Slice, len(all))
+	for _, sl := range all {
+		byID[sl.ID] = sl
+	}
+	for _, id := range ids {
+		found := false
+		for _, it := range items {
+			if it.ID != id {
+				continue
+			}
+			found = true
+			item := DeployItem{ReleaseItem: ReleaseItem{BriefItem: makeBriefItem(it), Tier: it.ConfirmedTier, Rollout: it.Rollout}, PRs: []ReleasePR{}, Repositories: []string{}}
+			if it.Deploy != nil {
+				item.Attempts = it.Deploy.Attempts
+			}
+			for _, sid := range flow.ReleaseSliceIDs(it.Slices, func(sid string) bool { return byID[sid].Status == flow.SliceDropped }) {
+				pr := byID[sid].PR
+				if pr == nil {
+					return p, fmt.Errorf("deploy slice %s has no PR", sid)
+				}
+				item.PRs = append(item.PRs, ReleasePR{SliceID: sid, Repo: pr.Repo, Number: pr.Number, URL: fmt.Sprintf("https://github.com/%s/pull/%d", pr.Repo, pr.Number), MergeCommit: pr.MergeCommit, MergedAt: pr.MergedAt.UTC()})
+				if !slices.Contains(item.Repositories, pr.Repo) {
+					item.Repositories = append(item.Repositories, pr.Repo)
+				}
+			}
+			item.Links = prLinks(item.PRs)
+			if it.DeployStatus != nil && it.DeployStatus.Link != "" {
+				item.Links = append(item.Links, BriefLink{Label: "pipeline run", URL: it.DeployStatus.Link})
+			}
+			p.Items = append(p.Items, item)
+		}
+		if !found {
+			return p, fmt.Errorf("deploy item %s was not on the board", id)
+		}
+	}
+	return p, nil
+}
+
+func (b Brief) WithDeploy(p DeployBrief) Brief {
+	b.Deploy = &p
+	if len(p.Items) > 0 {
+		b.Item = p.Items[0].BriefItem
+	}
 	return b
 }

@@ -22,6 +22,7 @@ type publisherFields struct {
 	Every       *string            `json:"every,omitempty" jsonschema:"publishing interval as a positive whole-second Go duration (5m by default)"`
 	Batch       *int               `json:"batch,omitempty" jsonschema:"transitions offered per command run, 1 to 1000 (100 by default)"`
 	GitHubOwner *string            `json:"github_owner,omitempty" jsonschema:"must repeat the github_owner the operator set on the registered command, which alone chooses the GitHub App token owner; empty clears it"`
+	Stage       *string            `json:"stage,omitempty" jsonschema:"deploy runs the registered command as the workstream's deploy watcher adapter instead of offering it transitions; empty clears it"`
 }
 
 type addPublisherInput struct {
@@ -93,7 +94,7 @@ func (o publisherFields) patch(command *string) (flow.PublisherPatch, error) {
 	if err := wholeSeconds("every", o.Every); err != nil {
 		return flow.PublisherPatch{}, err
 	}
-	patch := flow.PublisherPatch{Batch: o.Batch, GitHubOwner: o.GitHubOwner}
+	patch := flow.PublisherPatch{Batch: o.Batch, GitHubOwner: o.GitHubOwner, Stage: o.Stage}
 	patch.Command, patch.Every = command, o.Every
 	if o.Params != nil {
 		params := maps.Clone(*o.Params)
@@ -217,8 +218,15 @@ func publisherText(spec flow.PublisherSpec) string {
 	if len(spec.Params) != 0 {
 		params = loopParamsText(spec.Params)
 	}
-	return fmt.Sprintf("Registered command: %s\nParams: %s\nInterval (every): %s\nBatch: %d\nGitHub owner: %s",
-		spec.Command, params, spec.Every, spec.Batch, dash(spec.GitHubOwner))
+	return fmt.Sprintf("Registered command: %s\nParams: %s\nInterval (every): %s\nBatch: %d\nGitHub owner: %s\nStage: %s",
+		spec.Command, params, spec.Every, spec.Batch, dash(spec.GitHubOwner), publisherStageText(spec.Stage))
+}
+
+func publisherStageText(stage string) string {
+	if stage == "" {
+		return "none (consumes transitions)"
+	}
+	return stage
 }
 
 func publisherChanges(before, after flow.PublisherSpec) []string {
@@ -229,6 +237,7 @@ func publisherChanges(before, after flow.PublisherSpec) []string {
 	}{
 		{"command", before.Command == after.Command}, {"params", maps.Equal(before.Params, after.Params)},
 		{"every", before.Every == after.Every}, {"batch", before.Batch == after.Batch}, {"github_owner", before.GitHubOwner == after.GitHubOwner},
+		{"stage", before.Stage == after.Stage},
 	} {
 		if !field.same {
 			changed = append(changed, field.name)
@@ -249,7 +258,7 @@ func commitPublisher(ctx context.Context, client api.Client, _ string, pin publi
 		if params == nil {
 			params = map[string]string{}
 		}
-		patch := flow.PublisherPatch{Batch: &spec.Batch, GitHubOwner: &spec.GitHubOwner}
+		patch := flow.PublisherPatch{Batch: &spec.Batch, GitHubOwner: &spec.GitHubOwner, Stage: &spec.Stage}
 		patch.Command, patch.Every, patch.Params = &spec.Command, &spec.Every, &params
 		payload = patch
 	default:

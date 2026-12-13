@@ -317,6 +317,7 @@ func renameFieldClassification() map[string]string {
 			Item.Dependencies[]{struct} Item.LastRelease{struct} Item.PRObserved[]{struct}
 			Item.PlannedSlices[]{struct} Item.ProposalDecisions[]{struct} Item.Proposal[]{struct} Item.importOffered[]{struct}
 			Item.ReleaseWait{struct} Item.RetiredCriteria{value}{struct} Item.Takeover{struct}
+			DeployRecord.Status{struct} Item.Deploy{struct} Item.DeployStatus{struct} Item.Rollout{struct}
 			Item.withdrawnDecisions[]{struct} PRRouted.Unroutable{struct} PendingCriteriaSync.CriteriaChange{struct}
 			PendingReplies.Comments[]{struct} PendingReplies.Replies[]{struct} PersonSettings.NotifySlack{struct}
 			PlanAmend.Changes[]{struct} PlanAmend.Patch[]{struct} PlanHistory.Asks[]{struct}
@@ -416,7 +417,7 @@ func renameFieldClassification() map[string]string {
 			slackAskOwner.postedTitle slackAskOwner.fallbackTitle
 			PlannedRelease.Name PlannedRelease.Hypothesis PlannedRelease.SignoffNote PlannedRelease.Rollout{struct} PlannedRelease.Results[]{struct}
 			ReleaseChoice.New{struct} ReleaseSpec.Name ReleaseSpec.Hypothesis ReleaseSpec.Rollout{struct}
-			RolloutPlan.Flag RolloutPlan.OldPath RolloutPlan.Rollback RolloutPlan.Steps[]{struct} RolloutStep.Audience RolloutStep.HealthCheck
+			ReleaseRollout.Flag ReleaseRollout.OldPath ReleaseRollout.Rollback ReleaseRollout.Steps[]{struct} RolloutStep.Audience RolloutStep.HealthCheck
 			RolloutStepResult.Audience RolloutStepResult.Evidence RolloutStepResult.Reason RolloutStepResult.Summary
 			Finding.Summary Finding.Details Finding.Evidence[] Finding.Attributes{value} Finding.Component
 			ItemWatch.Component ItemWatch.Key Ranking.Reason Ranking.Ask Ranking.Evidence[] WatchSpec.Component
@@ -439,7 +440,7 @@ func renameFieldClassification() map[string]string {
 			CriterionEvidence.By CriterionEvidence.Source
 			CriteriaChange.Origin CriteriaMetadata.CriteriaRevisedBy DecisionAnswer.AnsweredBy DispatcherRef.Name
 			PendingDispatcherUpdate.AffectedRuns[] DispatcherCancellation.RunID DispatcherCancellation.Task DispatcherCancellation.State DispatcherCancellation.Detail UnconfirmedRemoteHold.RunID UnconfirmedRemoteHold.Task DispatcherRef.Origin DispatcherRef.Workstream DispatcherSettings.Idle DispatcherSettings.MaxIdle
-			DispatcherSettings.PRBase DispatcherSettings.Poll DispatcherSettings.Runner DispatcherSettings.Stage
+			DispatcherSettings.PRBase DispatcherSettings.Poll DispatcherSettings.Runner DispatcherSettings.Stage PublisherSpec.Stage
 			DroppedPRObservation.SliceID Flag.AnsweredBy Flag.Ask Flag.ID
 			Flag.Outcome Flag.Owner Flag.resolution Flag.itemID Handoff.By
 			Handoff.From Handoff.ID Handoff.Items[] Handoff.Previous{key}
@@ -454,6 +455,9 @@ func renameFieldClassification() map[string]string {
 			Item.ProposalRunner Item.ProposalSource Item.ProposedBy Item.ReleaseFailure
 			Item.ReleaseReporter Item.ReleaseRunID Item.ReleaseSignoff Item.RetiredCriteria{key}
 			Item.ShelvedReason Item.Slices[] Item.Source Item.SourceOwner
+			DeployRecord.Build DeployRecord.By DeployRecord.Evidence[] DeployRecord.Verdict Item.DeployRunID Run.DeployItems[]
+			RolloutPlan.Audiences[] RolloutPlan.Flag RolloutPlan.HealthCheck RolloutPlan.Observation RolloutPlan.Rollback
+			StageStatus.By StageStatus.Line StageStatus.Link StageStatus.State
 			Item.SourceTargetID Item.Started Item.Status Item.Workstream
 			ItemFinish.By ItemFinish.How ItemFinish.Release ItemFinish.SignedOffBy
 			ItemDependency.ItemID ItemDependency.Reason ItemDependency.Status ItemDependency.Workstream

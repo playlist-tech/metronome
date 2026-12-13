@@ -9,7 +9,7 @@ import (
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
-var checkoutRollout = &flow.RolloutPlan{
+var checkoutRollout = &flow.ReleaseRollout{
 	Flag: "new-checkout", OldPath: "checkout/legacy_totals.go", Rollback: "turn new-checkout off for everyone",
 	Steps: []flow.RolloutStep{
 		{Audience: "internal", HealthCheck: "checkout error rate", Observe: "1h"},
@@ -60,7 +60,7 @@ func (h *harness) boardRelease(id string) (flow.BoardRelease, bool) {
 	return view, shown
 }
 
-func (h *harness) sharedRelease(rollout *flow.RolloutPlan, items ...string) {
+func (h *harness) sharedRelease(rollout *flow.ReleaseRollout, items ...string) {
 	h.t.Helper()
 	h.ok(h.eng.CreatePlannedRelease(ctx(), "pat", "", flow.CreateReleaseRequest{Workstream: "default", Items: items,
 		ReleaseSpec: flow.ReleaseSpec{Name: "New checkout totals", Owner: "grace", Hypothesis: "Checkout conversion rises 0.2pp.", PlannedIn: "refine", Rollout: rollout}}))
@@ -429,8 +429,8 @@ func TestReleaseSettingsValidation(t *testing.T) {
 	}
 	for _, spec := range []flow.ReleaseSpec{
 		{Owner: "grace", Hypothesis: "h"},
-		{Name: "n", Owner: "grace", Hypothesis: "h", Rollout: &flow.RolloutPlan{Flag: "f", OldPath: "p", Rollback: "r"}},
-		{Name: "n", Owner: "grace", Hypothesis: "h", Rollout: &flow.RolloutPlan{Flag: "f", OldPath: "p", Rollback: "r", Steps: []flow.RolloutStep{{Audience: "all", HealthCheck: "c", Observe: "forever"}}}},
+		{Name: "n", Owner: "grace", Hypothesis: "h", Rollout: &flow.ReleaseRollout{Flag: "f", OldPath: "p", Rollback: "r"}},
+		{Name: "n", Owner: "grace", Hypothesis: "h", Rollout: &flow.ReleaseRollout{Flag: "f", OldPath: "p", Rollback: "r", Steps: []flow.RolloutStep{{Audience: "all", HealthCheck: "c", Observe: "forever"}}}},
 		{Name: "n", Owner: "grace", Hypothesis: "h", PlannedIn: "review"},
 	} {
 		if err := spec.Validate(); flow.CodeOf(err) != flow.CodeInvalid {

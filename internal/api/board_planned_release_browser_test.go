@@ -24,7 +24,7 @@ func TestBoardPagePlannedReleaseFromRealData(t *testing.T) {
 		ok(eng.ApprovePlan(ctx, "pat", "", id, &tier))
 	}
 	ok(eng.CreatePlannedRelease(ctx, "pat", "", flow.CreateReleaseRequest{Workstream: "default", Items: []string{"I1", "I2"},
-		ReleaseSpec: flow.ReleaseSpec{Name: "New checkout totals", Owner: "grace", Hypothesis: "Checkout conversion rises 0.2pp.", Rollout: &flow.RolloutPlan{
+		ReleaseSpec: flow.ReleaseSpec{Name: "New checkout totals", Owner: "grace", Hypothesis: "Checkout conversion rises 0.2pp.", Rollout: &flow.ReleaseRollout{
 			Flag: "new-checkout", OldPath: "checkout/legacy.go", Rollback: "turn the flag off",
 			Steps: []flow.RolloutStep{{Audience: "everyone", HealthCheck: "error rate", Observe: "1h"}},
 		}}}))

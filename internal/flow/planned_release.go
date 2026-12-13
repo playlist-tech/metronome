@@ -63,7 +63,7 @@ func (st RolloutStep) window() time.Duration {
 	return window
 }
 
-type RolloutPlan struct {
+type ReleaseRollout struct {
 	Flag     string        `json:"flag"`
 	OldPath  string        `json:"old_path"`
 	Rollback string        `json:"rollback"`
@@ -71,12 +71,12 @@ type RolloutPlan struct {
 }
 
 type ReleaseSpec struct {
-	Name           string       `json:"name"`
-	Owner          string       `json:"owner"`
-	Hypothesis     string       `json:"hypothesis"`
-	HypothesisFrom string       `json:"hypothesis_from,omitempty"`
-	PlannedIn      string       `json:"planned_in,omitempty"`
-	Rollout        *RolloutPlan `json:"rollout,omitempty"`
+	Name           string          `json:"name"`
+	Owner          string          `json:"owner"`
+	Hypothesis     string          `json:"hypothesis"`
+	HypothesisFrom string          `json:"hypothesis_from,omitempty"`
+	PlannedIn      string          `json:"planned_in,omitempty"`
+	Rollout        *ReleaseRollout `json:"rollout,omitempty"`
 }
 
 type ReleaseChoice struct {
@@ -112,7 +112,7 @@ type PlannedRelease struct {
 	Hypothesis     string              `json:"hypothesis"`
 	HypothesisFrom string              `json:"hypothesis_from"`
 	PlannedIn      string              `json:"planned_in"`
-	Rollout        *RolloutPlan        `json:"rollout,omitempty"`
+	Rollout        *ReleaseRollout     `json:"rollout,omitempty"`
 	Members        []ReleaseMember     `json:"members"`
 	Status         string              `json:"status"`
 	Step           int                 `json:"step"`
@@ -216,7 +216,7 @@ func releaseText(field, value string, limit int, required bool) error {
 	return nil
 }
 
-func (p RolloutPlan) Validate() error {
+func (p ReleaseRollout) Validate() error {
 	for _, field := range []struct{ name, value string }{{"rollout.flag", p.Flag}, {"rollout.old_path", p.OldPath}, {"rollout.rollback", p.Rollback}} {
 		if err := releaseText(field.name, field.value, 200, true); err != nil {
 			return err

@@ -1856,3 +1856,65 @@ func TestDroppedPRHTTPClaimHolds(t *testing.T) {
 		}
 	}
 }
+
+func TestDeployBriefListsOnlyTheItemsTheRunStillHolds(t *testing.T) {
+	ctx := t.Context()
+	eng, err := flow.NewEngine(ctx, operatedConfig(), store.NewMemory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	must := func(result flow.Result, err error) flow.Result {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	must(eng.SetReleaseSettings(ctx, "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{Deploy: new(true)}))
+	tier := 2
+	must(eng.SyncBacklog(ctx, "owner", "", "", []flow.BacklogItem{
+		{Ref: "ACME-1", Title: "Export", Owner: "owner", PredictedTier: &tier},
+		{Ref: "ACME-2", Title: "Import", Owner: "owner", PredictedTier: &tier},
+	}))
+	for i, id := range []string{"I1", "I2"} {
+		must(eng.StartPlan(ctx, "owner", "", "", id))
+		must(eng.ProposePlan(ctx, "planner", "", id, []flow.SliceSpec{{Title: "Implement", Repo: "acme/app"}}, ""))
+		must(eng.ApprovePlan(ctx, "owner", "", id, nil))
+		claim, ok := flow.ClaimFrom(must(eng.Claim(ctx, "builder", "", "builder", "", id+".1")))
+		if !ok {
+			t.Fatal("missing slice claim")
+		}
+		must(eng.Submit(ctx, "builder", "", claim.RunID, "feature"))
+		must(eng.PROpened(ctx, "github", "", claim.SliceID, "acme/app", i+1, "abc"))
+		must(eng.ChecksCompleted(ctx, "github", "", claim.SliceID, "abc", true))
+		must(eng.ReadyForReview(ctx, "github", "", claim.SliceID))
+		must(eng.PRApproved(ctx, "github", "", claim.SliceID, "abc", "owner"))
+		must(eng.PRMerged(ctx, "github", "", claim.SliceID, ""))
+	}
+	claim, items, ok := flow.DeployClaimFrom(must(eng.ClaimDeploy(ctx, "owner", "", flow.DeployClaimRequest{Runner: "watcher"})))
+	if !ok || len(items) != 2 {
+		t.Fatalf("deploy claim = %+v items %v", claim, items)
+	}
+	server := httptest.NewServer(api.Handler(eng))
+	t.Cleanup(server.Close)
+	briefItems := func() []string {
+		t.Helper()
+		resp, body := request(t, server, http.MethodGet, "/v1/runs/"+claim.RunID+"/brief")
+		var brief api.DeployBrief
+		if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &brief) != nil {
+			t.Fatalf("brief = %d %s", resp.StatusCode, body)
+		}
+		var ids []string
+		for _, it := range brief.Items {
+			ids = append(ids, it.ID)
+		}
+		return ids
+	}
+	if got := briefItems(); !reflect.DeepEqual(got, []string{"I1", "I2"}) {
+		t.Fatalf("brief items before recording = %v", got)
+	}
+	must(eng.RecordDeploy(ctx, "owner", "", "I1", "", ""))
+	if got := briefItems(); !reflect.DeepEqual(got, []string{"I2"}) {
+		t.Fatalf("brief items after recording I1 by hand = %v, want I2 only", got)
+	}
+}

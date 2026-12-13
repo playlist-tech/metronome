@@ -1012,9 +1012,17 @@ func WithLoopRevision(ctx context.Context, workstream, name string, seq int64) c
 func (e *Engine) checkDispatcherRevision(ctx context.Context, workstream string) error {
 	if rev, ok := ctx.Value(loopRevisionKey{}).(loopRevision); ok {
 		ws := e.state.Workstreams[workstream]
-		if ws == nil || rev.workstream != workstream || ws.Dispatchers[rev.name] == nil || ws.Dispatchers[rev.name].Revision != rev.seq {
+		if ws == nil || rev.workstream != workstream || !ws.currentClaimLoop(rev) {
 			return fail(CodeConflict, "dispatcher definition is no longer current")
 		}
 	}
 	return nil
+}
+
+func (ws *Workstream) currentClaimLoop(rev loopRevision) bool {
+	if d := ws.Dispatchers[rev.name]; d != nil {
+		return d.Revision == rev.seq
+	}
+	p := ws.Publishers[rev.name]
+	return p != nil && p.Stage == PublisherStageDeploy && p.Revision == rev.seq && !p.Paused
 }

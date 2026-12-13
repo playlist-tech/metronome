@@ -890,6 +890,10 @@ for chart checks and image upgrades.
   event names it, and older binaries fail replay with `invalid owned setting`. Rolling back the image alone
   then fails; restore the pre-upgrade backup before starting the older binary. What the gate records once
   it is on is described in [slice releases](runners.md#slice-releases).
+  `deploy` (default `false`, setting `release.deploy`) sends items whose last PR merges to the Deploy stage
+  instead of Release or finishing at merge; see [Deploy work](runners.md#deploy-work). It is read when the
+  last PR merges, so items already waiting for or holding Release keep that path. Recording
+  `release.deploy` is forward-only in the same way as `release.slice_gate`.
   Three settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
   settings JSON while unset: `finish` (`deploy`, the default, or `release`) says whether items in a planned
   release finish on the item-level path or when their release is signed off; `rollout_person_tiers` (`none`,
