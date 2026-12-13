@@ -2277,6 +2277,37 @@ before returning `succeeded`. Either recorded outcome counts as dispatch success
 A nonzero exit or an empty or invalid file drops the run. A `released` report for tier 2 or 3 raises
 a verify ask for the item owner. Runners must not sign off or use `metronome release-done`.
 
+### `backlog`
+
+A prioritizer ranks a Backlog (Ready) item. A person, a rule script and a model-backed runner all produce the
+same result, through the same `POST /v1/items/{id}/rank` call with `by` set to `person`, `rule` or `runner`.
+A person runs `metronome backlog rank ITEM --rank N --reason TEXT [--evidence URL]...`. A rule or runner
+runs as `metronome backlog rank ITEM --by rule|runner -- CMD [ARGS...]`: the CLI fetches the brief from
+`GET /v1/items/{id}/rank-brief` and starts the command with `METRONOME_STAGE=backlog`, `METRONOME_ITEM_ID`,
+`METRONOME_BRIEF` and `METRONOME_RANK_FILE`, plus `METRONOME_URL` and `METRONOME_ACTOR`. It has no run, run
+token, branch or lease.
+
+The brief holds `stage`, `workstream`, `confirm_above`, the `item` (including any watcher findings) and the
+workstream's `backlog`, each entry with its current `ranking`. Write one result object to the rank file and
+exit zero:
+
+```json
+{"verdict":"done","rank":3,"reason":"Outage label ranks first","evidence":["https://example.com/rules/1"]}
+```
+
+`verdict` is `done`, `needs_person` (propose the rank and ask a person to confirm it at any tier), or `failed`
+with a `reason` (nothing is ranked and the command fails). `waiting` is refused. A rank is 1 to 1000000 and
+always needs a reason. A nonzero exit, an empty file or unknown fields rank nothing.
+
+A person's rank applies at once. An automated rank applies, confirmed by `auto`, when the item's predicted
+tier is at or below the workstream's `rank_confirm_above` tier (default 1; set with
+`metronome workstream set NAME --rank-confirm-above N`, -1 to 3). Above it, or with `needs_person`, the rank
+waits as the item's `pending_rank` until a person runs `metronome backlog confirm-rank ITEM`, optionally with
+`--rank N --reason TEXT` to replace it. The item owner, a workstream owner or an operator may rank or confirm.
+The applied rank is the item's `rank`, with `ranking` recording the rank, reason, source, evidence and who
+confirmed it. A later source reorder keeps a prioritized rank; items no prioritizer has ranked keep their
+source order, with the reason `order from source NAME` in the brief.
+
 ## Run the agent somewhere else
 
 For a sandbox or remote runner, run a wrapper script on the host under `metronome run`. The host holds the
