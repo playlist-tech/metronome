@@ -228,7 +228,9 @@ merge requirement.
     everyone: reaching it is the rollout reaching 100%.
   - Refine creates one with `POST /v1/releases` (`workstream`, `items`, the release fields and an optional
     `rollout`). Refine is not a stage yet, so this is a standalone command that records `planned_in: "refine"`
-    unless the request says `plan`.
+    unless the request says `plan`. With sign-in on, a release's owner must be able to act on it: creating or
+    proposing a release whose owner is neither an instance operator nor an owner or active collaborator of its
+    workstream is refused as invalid, since every owner action needs that role.
     Plan tags its item, or some of its slices by plan position, to a new or existing release by sending
     `release` (`{"new": {…}}` or `{"release": "REL1"}`, with optional `slices`) with the plan proposal: in the
     plan file a dispatched planner writes, `metronome plan propose`, `POST /v1/items/{id}/plan/propose` or
@@ -247,9 +249,12 @@ merge requirement.
     it joined after the start. An item is in at most one release. `POST /v1/releases` and `join` are refused as a
     conflict for an item whose proposed release is still awaiting plan approval, so a direct add cannot discard
     that choice.
-  - Until the Deploy stage exists, an item counts as deployed once every slice that is not dropped has
-    merged (a slice member once it has merged; if none of its tagged slices remain, the whole item counts), and a
-    done item always counts as deployed. A tagged release choice that has not been approved is discarded when its
+  - A done item always counts as deployed, and a deploying item never does. With `release.deploy` on, an item
+    that is not done counts as deployed only once its deploy succeeded (reported `done` or recorded by hand),
+    so a slice member waits for its whole item to deploy; an item that was already waiting for or holding
+    item-level Release when the setting changed keeps the rule for `release.deploy` off. With it off, an item
+    counts as deployed once every slice that is not dropped has merged (a slice member once it has merged; if
+    none of its tagged slices remain, the whole item counts). A tagged release choice that has not been approved is discarded when its
     plan is declined, the item is parked or dropped. Approving the plan always settles the choice: if the named
     release has started or is gone, the approval records a note, the item joins nothing, and it can then be added
     to a release directly. A member records `via_plan` when its plan's approval added it; sending that plan back
@@ -287,7 +292,8 @@ merge requirement.
   - `release.finish` says when items in a planned release finish. `deploy`, the default, leaves them on the
     item-level path above. `release` keeps a member out of item-level Release: when its last slice merges it
     waits as `awaiting_release` without taking a Release slot, cannot be finished by hand, and finishes at
-    sign-off. An item in no release finishes at deploy either way. Joining a release under `release` is refused
+    sign-off. With `release.deploy` on, the member deploys first and waits as `awaiting_release` once its
+    deploy succeeds. An item in no release finishes at deploy either way. Joining a release under `release` is refused
     for an item that is already in item-level Release, and an item that is already in item-level Release or holds a
     Release slot when the setting changes to `release` stays on the item-level path and can finish by hand, so the
     setting cannot wedge its slot.
@@ -330,8 +336,8 @@ merge requirement.
   params). The item owner, a distinct recorded approver or an operator can record a deploy run by hand,
   with an optional link, through `POST /v1/items/{id}/deploy-done`, `metronome deploy record` and MCP
   `record_deploy`; that takes only that item out of an open build run, which stays open for the others. The
-  board does not record deploys on real data. An item in no release finishes when its deploy succeeds; planned releases do not exist
-  yet. `/v1/board` carries each deploying item's status in the board's `StageStatus` shape, which the
+  board does not record deploys on real data. An item finishes when its deploy succeeds, unless it is in a planned release under
+  `release.finish: release`; then it waits for that release's sign-off. `/v1/board` carries each deploying item's status in the board's `StageStatus` shape, which the
   full-stage board's Deploy column reads. See [Deploy work](docs/runners.md#deploy-work).
 
 ### 2.7 Monitor

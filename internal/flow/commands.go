@@ -2306,7 +2306,7 @@ func (d *decider) recordPRMerged(sliceID, by string, pr MergedPR, merge MergeDet
 			}
 		}
 		if finished {
-			if d.s.finishesWithRelease(it) {
+			if d.s.finishesWithRelease(it) && !d.s.deployOn(it.Workstream) {
 				d.awaitPlannedRelease(it)
 				return nil
 			}

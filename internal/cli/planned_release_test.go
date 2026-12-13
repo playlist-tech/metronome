@@ -59,3 +59,21 @@ func TestRunPlanningReleaseConflictClosesRunAndRecordsFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestRunPlanningUnknownReleaseClosesRunAndPreservesThePlan(t *testing.T) {
+	e := newEnv(t)
+	e.ok("pat", "backlog", "sync", e.file("items.json", map[string]any{"items": []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat"}}}))
+	e.ok("operator", "workstream", "set", "default", "--repos", "acme/app")
+	plan := `{"slices":[{"title":"Export CSV","repo":"acme/app"}],"release":{"release":"REL9"}}`
+	out, code := e.run("planner", append([]string{"run", "--stage", "plan", "--runner", "laptop", "--item", "I1", "--"}, helper(t, "plan", plan)...)...)
+	if code == 0 || !strings.Contains(out, `unknown release "REL9"`) || !strings.Contains(out, "preserved plan at") {
+		t.Fatal(out, code)
+	}
+	run := e.runRecord("R1")
+	if !run.Closed || !strings.Contains(run.LastNote, `unknown release "REL9"`) {
+		t.Fatalf("run = %+v", run)
+	}
+	if item := e.board().Items[0]; item.PlanRunID != "" || len(item.Proposal) != 0 {
+		t.Fatalf("item = %+v", item)
+	}
+}

@@ -311,8 +311,15 @@ func (s *State) memberDeployed(it *Item, sliceIDs []string) bool {
 	if it.Status == ItemDropped {
 		return false
 	}
-	if it.Status == ItemDone {
+	switch {
+	case it.Status == ItemDone:
 		return true
+	case it.Status == ItemDeploying:
+		return false
+	case it.Deploy != nil:
+		return it.Deploy.Verdict == VerdictDone
+	case s.deployOn(it.Workstream) && it.Status != ItemAwaitingRelease && it.Status != ItemReleasing:
+		return false
 	}
 	ids := s.liveSliceIDs(sliceIDs)
 	if len(ids) == 0 {
@@ -485,8 +492,18 @@ func (d *decider) mayEnroll(it *Item) error {
 	return fail(CodeForbidden, "only the owner of item %s or an instance operator can add it to a release directly; a planner tags it with the plan", it.ID)
 }
 
+func (d *decider) ownerCanAct(workstream, owner string) error {
+	if !d.cfg.SignIn || canContribute(d.s, d.cfg, d.s.Workstreams[workstream], owner) {
+		return nil
+	}
+	return fail(CodeInvalid, "release owner %s has no role in workstream %s, so could not advance, resume or sign off the release; name an owner who can", owner, workstream)
+}
+
 func (d *decider) createRelease(workstream string, spec ReleaseSpec, members []ReleaseMember) (string, error) {
 	if err := spec.Validate(); err != nil {
+		return "", err
+	}
+	if err := d.ownerCanAct(workstream, spec.Owner); err != nil {
 		return "", err
 	}
 	if spec.PlannedIn == "" {
@@ -626,6 +643,9 @@ func (d *decider) proposeRelease(it *Item, itemID, runID string, choice ReleaseC
 		}
 	} else {
 		if err := choice.New.Validate(); err != nil {
+			return err
+		}
+		if err := d.ownerCanAct(it.Workstream, choice.New.Owner); err != nil {
 			return err
 		}
 		if choice.New.HypothesisFrom != "" && choice.New.HypothesisFrom != it.ID {
@@ -913,6 +933,14 @@ func (e *Engine) SignOffPlannedRelease(ctx context.Context, actor, requestID, re
 		}
 		return nil
 	})
+}
+
+func (d *decider) finishDeployed(it *Item) {
+	if d.s.finishesWithRelease(it) {
+		d.awaitPlannedRelease(it)
+		return
+	}
+	d.emit(EvItemDone, itemDone{ItemID: it.ID, DroppedSlices: d.s.droppedSlices(it, "")})
 }
 
 func (d *decider) awaitPlannedRelease(it *Item) {

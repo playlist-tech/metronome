@@ -887,3 +887,109 @@ func TestStartedReleaseWithEveryMemberDroppedIsAbandoned(t *testing.T) {
 		t.Fatal("an abandoned release is on the board")
 	}
 }
+
+func (h *harness) deployOn() {
+	h.t.Helper()
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{Deploy: new(true)}))
+}
+
+func (h *harness) reportDeploy(result flow.DeployResult) {
+	h.t.Helper()
+	claim := h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+	run, _, _ := flow.DeployClaimFrom(claim)
+	grant, err := h.eng.RunGrant(claim.RunToken)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.ok(h.eng.ReportDeploy(flow.WithRunGrant(ctx(), grant), "pat", "", run.RunID, result, false))
+}
+
+var deployedBuild = flow.DeployResult{Verdict: flow.VerdictDone, Summary: "Build 41 is healthy", Evidence: []string{"https://example.com/pipelines/41"}}
+
+func TestReleaseWaitsForEveryMemberToFinishDeploying(t *testing.T) {
+	h := newHarness(t, nil)
+	h.deployOn()
+	h.backlog(2)
+	h.approvedItemAt("I1", 1, 1)
+	h.approvedItemAt("I2", 1, 1)
+	h.sharedRelease(nil, "I1", "I2")
+	h.mergeItem("I1", 50)
+	h.mergeItem("I2", 51)
+	for _, id := range []string{"I1", "I2"} {
+		if got := h.itemStatus(id); got != flow.ItemDeploying {
+			t.Fatalf("%s is %s, want deploying", id, got)
+		}
+	}
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Status != flow.PlannedReleasePlanned {
+		t.Fatalf("release = %s while its members are deploying", r.Status)
+	}
+	if view, _ := h.boardRelease("REL1"); view.Members[0].Deployed || view.Members[0].Stage != "Deploy" {
+		t.Fatalf("a deploying member shows as %+v", view.Members[0])
+	}
+	h.reportDeploy(flow.DeployResult{Verdict: flow.VerdictFailed, Summary: "Build 41 failed its smoke test"})
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Status != flow.PlannedReleasePlanned {
+		t.Fatalf("release = %s after its build failed to deploy", r.Status)
+	}
+	h.ok(h.eng.RecordDeploy(ctx(), "operator", "", "I1", "", ""))
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Status != flow.PlannedReleasePlanned {
+		t.Fatalf("release = %s with I2 still deploying", r.Status)
+	}
+	h.ok(h.eng.RecordDeploy(ctx(), "operator", "", "I2", "", ""))
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Status != flow.PlannedReleaseRolledOut {
+		t.Fatalf("release = %s once every member deployed", r.Status)
+	}
+}
+
+func TestFinishAtReleaseSendsMembersThroughDeploy(t *testing.T) {
+	h := newHarness(t, nil)
+	h.finishAt(flow.ReleaseFinishRelease)
+	h.deployOn()
+	h.backlog(1)
+	h.approvedItemAt("I1", 1, 1)
+	h.sharedRelease(nil, "I1")
+	h.mergeItem("I1", 52)
+	if got := h.itemStatus("I1"); got != flow.ItemDeploying {
+		t.Fatalf("I1 is %s, want deploying before it waits on its release", got)
+	}
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Status != flow.PlannedReleasePlanned {
+		t.Fatalf("release = %s while I1 is deploying", r.Status)
+	}
+	if _, err := h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatalf("sign-off while a member is deploying: %v", err)
+	}
+	h.reportDeploy(deployedBuild)
+	if it := h.item("I1"); it.Status != flow.ItemAwaitingRelease || it.DeployRunID != "" || it.HoldsRelease {
+		t.Fatalf("I1 = %s run %q holds=%t; want it waiting on REL1 after deploying", it.Status, it.DeployRunID, it.HoldsRelease)
+	}
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Status != flow.PlannedReleaseRolledOut {
+		t.Fatalf("release = %s once I1 deployed", r.Status)
+	}
+	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""))
+	h.wantDone("I1")
+}
+
+func TestReleaseOwnerMustBeAbleToActInTheWorkstream(t *testing.T) {
+	h := permissionHarness(t)
+	for _, owner := range []string{"visitor", "lee"} {
+		spec := flow.ReleaseSpec{Name: "Team release", Owner: owner, Hypothesis: "It helps."}
+		_, err := h.eng.CreatePlannedRelease(ctx(), "pat", "", flow.CreateReleaseRequest{Workstream: "team", Items: []string{"I1"}, ReleaseSpec: spec})
+		wantCode(t, err, flow.CodeInvalid)
+	}
+	claimed := h.ok(h.eng.ClaimPlan(ctx(), "sam", "", "planner", "team", "I2"))
+	claim, _ := flow.PlanClaimFrom(claimed)
+	grant, err := h.eng.RunGrant(claimed.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	choice := flow.ReleaseChoice{New: &flow.ReleaseSpec{Name: "Visitor release", Owner: "visitor", Hypothesis: "It helps."}}
+	_, err = h.eng.ProposeRunRelease(flow.WithRunGrant(ctx(), grant), "sam", "", claim.RunID, choice)
+	wantCode(t, err, flow.CodeInvalid)
+	h.ok(h.eng.CreatePlannedRelease(ctx(), "pat", "", flow.CreateReleaseRequest{Workstream: "team", Items: []string{"I1"},
+		ReleaseSpec: flow.ReleaseSpec{Name: "Team release", Owner: "sam", Hypothesis: "It helps."}}))
+}

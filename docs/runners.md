@@ -2247,7 +2247,8 @@ Write a nonempty slices JSON array or a `{"slices":[…],"decisions":[…]}` obj
 and exit zero to propose it to the plan gate. The object can also carry `"release"`, either
 `{"new":{"name":…,"owner":…,"hypothesis":…,"rollout":{…}}}` or `{"release":"REL1"}`, with an optional
 `"slices"` list of plan positions, to tag the plan to a [planned release](#rollout-runners); the release is
-created or joined only when the plan is approved. With sign-in on, the plan gate does not approve a release
+created or joined only when the plan is approved. A plan naming a release that does not exist is refused:
+the wrapper exits nonzero, drops the run and preserves the plan as it does for a conflict. With sign-in on, the plan gate does not approve a release
 choice for a planner that could not add the item to a release itself; such a plan waits for the item owner. If `history.reason` is `amend`, write only the patch, with
 `replaces` on every replacement and no new decisions.
 If blocked, use `metronome ask --run` and exit zero after the ask succeeds; the run closes as flagged.
@@ -2881,8 +2882,10 @@ release-stage dispatcher keep working as described in [Release work](#release-wo
 
 With Deploy on, an item whose last PR merges moves to `deploying` instead of taking the Release path or
 finishing at merge. It holds no Release slot and no other WIP slot. Items already waiting for or holding
-Release when the setting changes stay on that path, so a release-stage dispatcher keeps serving them. Planned
-releases do not exist yet, so every deploying item is in no release and finishes when its deploy succeeds.
+Release when the setting changes stay on that path, so a release-stage dispatcher keeps serving them. A
+deploying item finishes when its deploy succeeds, unless it is in a [planned release](#rollout-runners) under
+`release.finish: release`, where it then waits for the release's sign-off. A planned release does not start
+its rollout while any member is still deploying.
 
 ### Adapter contract
 
