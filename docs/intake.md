@@ -140,6 +140,9 @@ example `{"fingerprint":"E1"}`. At most 100 findings are accepted per round.
   (`POST /v1/items/{id}/findings/{finding}/reaction`). Each person keeps one current reaction per finding.
   The watcher sees its items, findings, reactions and drop counts in the `METRONOME_ITEMS` snapshot and on
   the board, and decides what to do with them; Metronome does not suppress findings itself.
+- `GET /v1/board` carries a summary of each item's `watch`: `count`, `dropped`, and each finding's `id`,
+  `summary`, `tier`, timestamps and `reactions`, without `details`, `evidence`, `attributes` or `component`.
+  `GET /v1/board?findings=full` returns every finding in full, as the `METRONOME_ITEMS` snapshot does.
 
 ### Migrate open items to a stored source
 

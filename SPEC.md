@@ -32,7 +32,9 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
   watcher. Every rank carries a reason; a person, a rule script or a model-backed runner sets it through one
   adapter result (verdict, evidence, reason), and an automated rank above the workstream's confirm tier
   waits for a person. A cluster's predicted tier rises to the highest tier among its findings while it is
-  Ready. A watcher opens no item while Ready is full. `finding_recorded`, `findings_dropped`,
+  Ready. A watcher opens no item while Ready is full. The board carries a findings summary per item (count,
+  drops, and each finding's ID, summary and reactions) and returns full evidence only through
+  `findings=full`, which the watcher's items snapshot uses. `finding_recorded`, `findings_dropped`,
   `finding_reacted`, `item_ranked`, `item_rank_proposed` and `workstream_rank_confirm_set` are forward-only;
   rollback requires restoring a pre-upgrade backup. See [intake](docs/intake.md#watcher-sources),
   [runners](docs/runners.md#backlog) and [operations](docs/operations.md#staging-and-rolling-back-runtime-loop-management).

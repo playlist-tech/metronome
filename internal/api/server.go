@@ -979,7 +979,15 @@ func (s *server) board(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	query := boardQueryKey{archived: archived, workstream: ws, group: group, label: label}
+	var fullFindings bool
+	if values, ok := r.URL.Query()["findings"]; ok {
+		if len(values) > 1 || values[0] != "full" {
+			writeError(w, &flow.Error{Code: flow.CodeInvalid, Message: "findings must be given once as full"})
+			return
+		}
+		fullFindings = true
+	}
+	query := boardQueryKey{archived: archived, fullFindings: fullFindings, workstream: ws, group: group, label: label}
 	for attempt := 0; ; attempt++ {
 		version, found := s.boardVersion(query)
 		if !found {
@@ -1035,7 +1043,11 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 				continue
 			}
 			keptItems[it.ID] = true
-			b.Items = append(b.Items, st.ItemView(it.ID))
+			view := st.ItemView(it.ID)
+			if !query.fullFindings {
+				view.Watch = view.Watch.Summary()
+			}
+			b.Items = append(b.Items, view)
 			if len(it.Proposal) > 0 {
 				if b.Proposals == nil {
 					b.Proposals = make(map[string]BoardProposal)

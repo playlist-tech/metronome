@@ -3,7 +3,7 @@
 ## Board polling and reverse proxies
 
 `GET /v1/board` and `HEAD /v1/board` share a bounded, in-memory cache of up to 64 normalized
-query variants (`archived`, `workstream`, `group`, `label`) per generation. Flow events, effective
+query variants (`archived`, `findings`, `workstream`, `group`, `label`) per generation. Flow events, effective
 loop-health changes (including expired gaps), and effective review-read changes invalidate the
 generation. Duplicate/no-op review-read writes and unchanged health reports do not invalidate it.
 Any loop run changes the board's health version, including a healthy run finding no new work,

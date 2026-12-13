@@ -80,8 +80,23 @@ type ItemWatch struct {
 	Component     string    `json:"component"`
 	Key           string    `json:"key"`
 	Findings      []Finding `json:"findings"`
+	Count         int       `json:"count,omitempty"`
 	Dropped       int       `json:"dropped,omitempty"`
 	LastFindingAt time.Time `json:"last_finding_at"`
+}
+
+// Summary keeps each finding's identity and reactions but drops its details, evidence and attributes.
+func (w *ItemWatch) Summary() *ItemWatch {
+	if w == nil {
+		return nil
+	}
+	summary := *w
+	summary.Count = len(w.Findings)
+	summary.Findings = make([]Finding, len(w.Findings))
+	for i, f := range w.Findings {
+		summary.Findings[i] = Finding{ID: f.ID, Summary: f.Summary, Tier: f.Tier, ObservedAt: f.ObservedAt, RecordedAt: f.RecordedAt, Reactions: f.Reactions}
+	}
+	return &summary
 }
 
 type findingRecorded struct {

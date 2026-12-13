@@ -115,7 +115,7 @@ func (a *app) intakeOnce(ctx context.Context, ws, owner, permissions string, arg
 
 func (a *app) readIntake(ctx context.Context, ws, owner, permissions string, args []string, options intakeOptions) (api.IntakeRequest, error) {
 	var board api.Board
-	if err := a.client.Get(ctx, "/v1/board?workstream="+url.QueryEscape(ws), &board); err != nil {
+	if err := a.client.Get(ctx, "/v1/board?findings=full&workstream="+url.QueryEscape(ws), &board); err != nil {
 		return api.IntakeRequest{}, err
 	}
 	snapshot := intakeSnapshot{Workstream: ws, Items: make([]intakeItem, 0, len(board.Items))}

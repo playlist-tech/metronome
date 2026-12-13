@@ -35,6 +35,16 @@ func TestServeRunsAStoredWatcherIntoBacklog(t *testing.T) {
 			return false
 		}
 		w := board.Items[0].Watch
-		return w.Key == "E1" && len(w.Findings) == 2 && w.Dropped > 0 && w.Findings[0].Evidence[0] == "https://example.com/graphs/1"
+		if len(w.Findings) > 0 && len(w.Findings[0].Evidence) > 0 {
+			t.Fatalf("board carried finding evidence: %+v", w.Findings[0])
+		}
+		if w.Key != "E1" || w.Count != 2 || len(w.Findings) != 2 || w.Dropped == 0 {
+			return false
+		}
+		var full api.Board
+		if err := client.Get(t.Context(), "/v1/board?findings=full", &full); err != nil {
+			t.Fatal(err)
+		}
+		return len(full.Items) == 1 && full.Items[0].Watch != nil && full.Items[0].Watch.Findings[0].Evidence[0] == "https://example.com/graphs/1"
 	})
 }
