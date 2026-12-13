@@ -923,8 +923,9 @@ func injectCollaborator(workstream, collaborator string) func(http.Handler) http
 }
 
 // TestBoardPagePeopleButtonContrast measures the contained primary Add button and the contained error Remove-confirm
-// button's own fill and text colours and asserts the theme keeps each at least at the WCAG AA 4.5:1 minimum in both
-// light and dark mode. The error button is covered because MUI's default red fails the ratio in dark.
+// button's own fill and text colours, at rest and under the pointer, and asserts the theme keeps each at least at the
+// WCAG AA 4.5:1 minimum in both light and dark mode. The error button is covered because MUI's default red fails the
+// ratio in dark, and hover is covered because MUI darkens a contained fill without recomputing its text colour.
 func TestBoardPagePeopleButtonContrast(t *testing.T) {
 	boardBrowserPath(t)
 	fixture := newBoardSessionBrowser(t, true, false, func(cfg *flow.Config) { cfg.SignIn = true; cfg.Operators = append(cfg.Operators, "planner") })
@@ -945,15 +946,41 @@ func TestBoardPagePeopleButtonContrast(t *testing.T) {
 	page.focus(`[data-add-person] input[name="actor"]`)
 	page.typeText("sam")
 	page.waitFor(actionButton("add-person") + ` && !` + actionButton("add-person") + `.disabled`)
-	page.waitFor(`getComputedStyle(document.querySelector(` + strconv.Quote(add) + `)).backgroundColor === 'rgb(106, 58, 153)'`)
-	page.check(containedContrast(add) + ` >= 4.5`)
-	page.waitFor(`getComputedStyle(document.querySelector(` + strconv.Quote(remove) + `)).backgroundColor === 'rgb(148, 38, 59)'`)
-	page.check(containedContrast(remove) + ` >= 4.5`)
+	resting := func(selector, fill string) {
+		t.Helper()
+		page.waitFor(`getComputedStyle(document.querySelector(` + strconv.Quote(selector) + `)).backgroundColor === ` + strconv.Quote(fill))
+		page.check(containedContrast(selector) + ` >= 4.5`)
+	}
+	hovered := func(selector, restingFill string) {
+		t.Helper()
+		hoverOver(page, selector)
+		page.waitFor(`(() => { const node = document.querySelector(` + strconv.Quote(selector) + `); return node.matches(':hover') && node.getAnimations().length === 0; })()`)
+		page.check(`getComputedStyle(document.querySelector(` + strconv.Quote(selector) + `)).backgroundColor !== ` + strconv.Quote(restingFill))
+		page.check(containedContrast(selector) + ` >= 4.5`)
+	}
+	page.check(`matchMedia('(hover: hover)').matches`)
+	resting(add, "rgb(106, 58, 153)")
+	resting(remove, "rgb(148, 38, 59)")
+	hovered(remove, "rgb(148, 38, 59)")
+	hovered(add, "rgb(106, 58, 153)")
+	page.call("Input.dispatchMouseEvent", map[string]any{"x": 0, "y": 0, "type": "mouseMoved"}, true)
 	page.media("dark")
-	page.waitFor(`getComputedStyle(document.querySelector(` + strconv.Quote(add) + `)).backgroundColor === 'rgb(205, 188, 255)'`)
-	page.check(containedContrast(add) + ` >= 4.5`)
-	page.waitFor(`getComputedStyle(document.querySelector(` + strconv.Quote(remove) + `)).backgroundColor === 'rgb(255, 143, 134)'`)
-	page.check(containedContrast(remove) + ` >= 4.5`)
+	resting(add, "rgb(205, 188, 255)")
+	resting(remove, "rgb(255, 143, 134)")
+	hovered(remove, "rgb(255, 143, 134)")
+	hovered(add, "rgb(205, 188, 255)")
+}
+
+func hoverOver(page *boardBrowser, selector string) {
+	page.t.Helper()
+	var point struct{ X, Y float64 }
+	page.decode(page.eval(`(() => {
+		const node = document.querySelector(`+strconv.Quote(selector)+`);
+		node.scrollIntoView({block:'center'});
+		const rect = node.getBoundingClientRect();
+		return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2};
+	})()`), &point)
+	page.call("Input.dispatchMouseEvent", map[string]any{"x": point.X, "y": point.Y, "type": "mouseMoved"}, true)
 }
 
 // hideEvents drops matching events from /v1/events, as if they had aged out of the board's loaded window.

@@ -1,4 +1,4 @@
-import { createTheme } from '@mui/material/styles';
+import { createTheme, lighten } from '@mui/material/styles';
 import { createContext } from 'react';
 
 declare module '@mui/material/styles' {
@@ -73,6 +73,7 @@ export function boardTheme() {
   const border = color('border');
   const text = color('text');
   const surface = color('surface');
+  const danger = color('danger');
   const theme = createTheme({
     palette: {
       mode,
@@ -83,7 +84,9 @@ export function boardTheme() {
       primary: { main: color('accent-text') },
       // MUI's default error red keeps white text at ~3.7:1 for a contained button in dark mode; the danger token is
       // dark in light mode and light in dark mode, so MUI's auto contrastText clears WCAG AA 4.5:1 in both.
-      error: { main: color('danger') },
+      // A contained button's hover fill is the palette's `dark`; darkening the light dark-mode danger fill drops its
+      // black text below 4.5:1, so in dark mode the hover shade lightens away from the text instead.
+      error: { main: danger, ...(mode === 'dark' ? { dark: lighten(danger, 0.2) } : {}) },
     },
     shape: { borderRadius: radius },
     typography: {
