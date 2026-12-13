@@ -22,12 +22,14 @@ export function boardURL({ workstream, group, item, label, filter, view, attenti
   if (attention) params.set('attention', '1');
   if (stages === 'full') params.set('stages', 'full');
   if (fill) params.set('fill', '1');
-  if (backlog === 'collapsed') params.set('backlog', 'collapsed');
-  if (collapsed) params.set('collapsed', collapsed);
-  if (open) params.set('open', open);
-  if (off) params.set('off', off);
-  if (density === 'compact') params.set('density', 'compact');
-  if (monitors === 'open') params.set('monitors', 'open');
+  if (stages === 'full' && workstream && workstream === new URLSearchParams(location.search).get('workstream')) {
+    if (backlog === 'collapsed') params.set('backlog', 'collapsed');
+    if (collapsed) params.set('collapsed', collapsed);
+    if (open) params.set('open', open);
+    if (off) params.set('off', off);
+    if (density === 'compact') params.set('density', 'compact');
+    if (monitors === 'open') params.set('monitors', 'open');
+  }
   return params.size ? `${path}?${params}` : path;
 }
 
