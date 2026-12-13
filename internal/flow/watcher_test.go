@@ -213,3 +213,41 @@ func TestSnapshotSourceWithAWatchersNameKeepsItsFindingItems(t *testing.T) {
 		t.Fatalf("watcher item after snapshot intake = %+v", it)
 	}
 }
+
+func TestFindingComponentHoldingARunTokenIsRejected(t *testing.T) {
+	h := watcherHarness(t, flow.WatchSpec{Component: "checkout", DedupeKey: "fingerprint", Owner: "pat"})
+	bad := finding("E1", "timeouts rose")
+	bad.Component = "checkout-" + "mrt_R1_" + strings.Repeat("a", 43)
+	_, err := h.eng.RecordFindings(ctx(), "operator", "", "default", "checkout-watch", []flow.Finding{bad})
+	wantCode(t, err, flow.CodeInvalid)
+	h.eng.View(func(s *flow.State) {
+		if len(s.Items) != 0 {
+			t.Fatalf("a finding with a run-token component opened %d items", len(s.Items))
+		}
+	})
+	good := finding("E1", "timeouts rose")
+	good.Component = "checkout-api"
+	h.findings(good)
+}
+
+func TestConvertingASnapshotSourceToAWatcherShelvesItsReadyItems(t *testing.T) {
+	h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = loopTestPolicy{} })
+	h.ok(h.eng.AddSource(ctx(), "operator", "", "default", flow.SourceSpec{Name: "checkout-watch", Command: "watch"}))
+	h.ok(h.eng.IntakeSource(ctx(), "operator", "", "default", "checkout-watch", sourceItems(1)))
+	if it := h.item("I1"); it.Status != flow.ItemReady || it.Watch != nil {
+		t.Fatalf("snapshot item = %+v", it)
+	}
+	patch := flow.SourcePatch{Watch: &flow.WatchPatch{Component: watchStr("checkout"), DedupeKey: watchStr("fingerprint"), Owner: watchStr("pat")}}
+	h.ok(h.eng.SetSource(ctx(), "operator", "", "default", "checkout-watch", patch))
+	if it := h.item("I1"); it.Status != flow.ItemShelved {
+		t.Fatalf("snapshot item after the source became a watcher = %+v", it)
+	}
+	h.findings(finding("E1", "timeouts rose"))
+	h.eng.View(func(s *flow.State) {
+		if got := s.StageUsage("default").Ready; got != 1 {
+			t.Fatalf("ready = %d, want only the watcher's finding item", got)
+		}
+	})
+}
+
+func watchStr(s string) *string { return &s }

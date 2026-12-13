@@ -109,8 +109,8 @@ func (f Finding) validate(spec WatchSpec) error {
 	if strings.TrimSpace(f.Summary) == "" || !singleLineText(f.Summary, maxFindingSummaryBytes) || HoldsRunToken(f.Summary) {
 		return fail(CodeInvalid, "a finding needs a summary of at most %d bytes without control characters", maxFindingSummaryBytes)
 	}
-	if !singleLineText(f.Component, maxFindingSummaryBytes) {
-		return fail(CodeInvalid, "finding component must be at most %d bytes without control characters", maxFindingSummaryBytes)
+	if !singleLineText(f.Component, maxFindingSummaryBytes) || HoldsRunToken(f.Component) {
+		return fail(CodeInvalid, "finding component must be at most %d bytes without control characters or run tokens", maxFindingSummaryBytes)
 	}
 	if !validDetails(f.Details) || HoldsRunToken(f.Details) {
 		return fail(CodeInvalid, "finding details must be at most 4000 runes without control characters other than newline and tab")

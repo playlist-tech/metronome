@@ -691,9 +691,12 @@ func (d *decider) saveSource(ws string, spec SourceSpec, old *StoredSource) erro
 	}
 	if old == nil || !sameSource(old.SourceSpec, spec) || old.Target != setting.Target || old.PublishTarget != setting.PublishTarget || old.Paired != setting.Paired {
 		d.emit(EvSourceSet, setting)
+		// A snapshot source's Ready items never reconcile or cluster once it
+		// becomes a watcher, so they are shelved rather than left holding capacity.
+		becomesWatcher := old != nil && old.Watch == nil && spec.Watch != nil
 		for _, id := range slices.Sorted(maps.Keys(d.s.Items)) {
 			it := d.s.Items[id]
-			if it.Workstream == ws && it.Source == spec.Name && it.Watch == nil && it.SourceTarget != setting.Target && it.Status == ItemReady {
+			if it.Workstream == ws && it.Source == spec.Name && it.Watch == nil && (it.SourceTarget != setting.Target || becomesWatcher) && it.Status == ItemReady {
 				d.emit(EvItemShelved, itemShelved{ItemID: id, Reason: "missing"})
 			}
 		}
