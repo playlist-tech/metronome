@@ -2868,6 +2868,10 @@ The matching API is `POST /v1/criteria/revise`:
 {"target":{"kind":"slice","id":"I1.1"},"revision":0,"criteria":["Returns CSV"],"reason":"Correct the requirement"}
 ```
 
+Review needs evidence for each item criterion before a slice can be approved; record it with
+`metronome criteria evidence ITEM (--criterion TEXT | --number N) --evidence TEXT --source test|ci|builder|reviewer`
+or `POST /v1/criteria/evidence`. See [Review evidence](review.md#evidence-for-each-acceptance-criterion).
+
 Person-only `metronome mcp --write` exposes confirmed `revise_criteria` with `target` as the item/slice ID,
 `revision`, `criteria` and `reason`. It displays the old and proposed criteria and rechecks owner, status,
 hold and revision before writing. Changed details require a new confirmation. Runner sessions cannot use it.

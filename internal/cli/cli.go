@@ -91,6 +91,8 @@ Looking:
   status ITEM|SLICE [--json]      current criteria, revision history and pending PR sync
   criteria revise ITEM|SLICE --revision N --reason TEXT [--criterion TEXT | --file FILE]
                                 owner-only acceptance criteria revision
+  criteria evidence ITEM (--criterion TEXT | --number N) --evidence TEXT --source test|ci|builder|reviewer
+                                record evidence for one acceptance criterion; Review needs it for each
   events [--after SEQ]            the event log
 
 Repositories:

@@ -136,19 +136,20 @@ type Item struct {
 	PlannedSlices       []SliceSpec                `json:"planned_slices,omitempty"`
 	ConfirmedTier       int                        `json:"confirmed_tier"`
 	tierConfirmed       bool
-	Rank                int         `json:"rank"`
-	Status              ItemStatus  `json:"status"`
-	ShelvedReason       string      `json:"shelved_reason,omitempty"`
-	ClaimedBy           string      `json:"claimed_by,omitempty"`
-	HoldsPlan           bool        `json:"holds_plan"`
-	HoldsRelease        bool        `json:"holds_release"`
-	SkippedStages       []StageSkip `json:"skipped_stages,omitempty"`
-	SliceReleaseSlot    bool        `json:"slice_release_slot,omitempty"`
-	Front               bool        `json:"front"`
-	Proposal            []SliceSpec `json:"proposal,omitempty"`
-	Approver            string      `json:"approver,omitempty"`
-	Slices              []string    `json:"slices"`
-	AddedAt             time.Time   `json:"added_at"`
+	Rank                int                 `json:"rank"`
+	Status              ItemStatus          `json:"status"`
+	ShelvedReason       string              `json:"shelved_reason,omitempty"`
+	ClaimedBy           string              `json:"claimed_by,omitempty"`
+	HoldsPlan           bool                `json:"holds_plan"`
+	HoldsRelease        bool                `json:"holds_release"`
+	SkippedStages       []StageSkip         `json:"skipped_stages,omitempty"`
+	CriteriaEvidence    []CriterionEvidence `json:"criteria_evidence,omitempty"`
+	SliceReleaseSlot    bool                `json:"slice_release_slot,omitempty"`
+	Front               bool                `json:"front"`
+	Proposal            []SliceSpec         `json:"proposal,omitempty"`
+	Approver            string              `json:"approver,omitempty"`
+	Slices              []string            `json:"slices"`
+	AddedAt             time.Time           `json:"added_at"`
 
 	ProposalRevision int64 `json:"proposal_revision,omitempty"`
 	ApprovedRevision int64 `json:"-"`

@@ -48,9 +48,16 @@ gate). The item keeps `skipped_stages`, and its timeline shows
 withdrawn when the item or the rule changes later. A skipped Release behaves as Release turned off for that
 item.
 
-Review's exit gate does not depend on Test: turning Test off or skipping it changes no review, approval or
-merge requirement. Per-criterion evidence, whether it comes from Test, CI or the builder, is not yet recorded
-as its own gate (Open).
+Review evidence (Decided): Review needs evidence for each of the item's acceptance criteria, whether or
+not the workstream uses Test and whether or not the item skipped it. Evidence is recorded per criterion with
+`criteria evidence ITEM (--criterion TEXT | --number N) --evidence TEXT --source test|ci|builder|reviewer`
+or `POST /v1/criteria/evidence`, which writes a `criterion_evidence_recorded` event. See
+[Review evidence](docs/review.md#evidence-for-each-acceptance-criterion). Until every current criterion of
+the item has evidence, no slice of the item can be approved: the approval is refused with a 409 that names
+the criteria still missing, and a kept or standing approval is not restored. An item without acceptance
+criteria needs no evidence, so its Review is unchanged. The check reads only the item's criteria and evidence,
+never the workstream's stages, so turning Test on, off or skipping it by rule changes no review, approval or
+merge requirement.
 
 ### 2.1 Backlog
 
@@ -149,7 +156,7 @@ as its own gate (Open).
 - Verdict-only blockers: when the latest verdict of a required AI reviewer (a bot account) on the current head lists blockers that no covering thread matches (a covering thread carries a comment Metronome acts on, so an untrusted comment cannot suppress a blocker, and is either unresolved or resolved by a Metronome no-code-change answer posted after the verdict; matched by path and current, original or ranged line where given, otherwise by finding text; placeholder items such as "None" are not blockers), a MEDIUM or higher blocker starts rework like a trusted thread, with the verdict summary as the feedback, and a LOW blocker is shown in the review status comment without starting rework. Verdicts on an older head are ignored. See [blockers listed only in a verdict summary](docs/runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up).
 - Blocking findings after approval: a comment, review body or review thread from a bot named in `review.trusted_bots`, posted after the slice's approval on an unmerged slice, whose body carries a MEDIUM, HIGH or CRITICAL severity (see [blocking findings](docs/runners.md#blocking-findings-after-approval)) skips the quiet period. With `review.quiet_period` above `0` it starts a rework at once, which drops the approval; with `0` it raises the triage ask to the item owner, worded as a blocking finding after approval. Lower severities, untrusted authors and merged PRs keep the existing behaviour.
 - Review status: on each PR whose slice is in review, approved or queued for rework, the poller keeps one viewer-marked conversation comment, edited in place, that lists the feedback it is acting on and the feedback it is not acting on with the reason its own decision applied. It is written only from a complete activity read at the recorded head, never repeats comment text, never counts as feedback, adds no flow event, and a failed write is a poll note reported once without holding rework. See [the review status comment](docs/runners.md#the-review-status-comment).
-- Exit gate: the verdict is approve, or a human approves per tier, and the PR has merged. An evidence link is attached to the item. Merging is the last step of Review: when every PR of an item is approved, the item takes a Release slot and its PRs merge. If no Release slot is free, the last approved PR keeps its Review slot until one frees, so a full Release stage backs up into Review and the wait is counted.
+- Exit gate: every acceptance criterion of the item has recorded evidence, the verdict is approve, or a human approves per tier, and the PR has merged. An evidence link is attached to the item. Approval waits for the evidence, and an approved slice is not ready to merge while a criterion added after approval has none (see [Review evidence](docs/review.md#evidence-for-each-acceptance-criterion)). Merging is the last step of Review: when every PR of an item is approved, the item takes a Release slot and its PRs merge. If no Release slot is free, the last approved PR keeps its Review slot until one frees, so a full Release stage backs up into Review and the wait is counted.
 
 ### 2.6 Release
 

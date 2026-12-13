@@ -71,3 +71,33 @@ func TestWorkstreamStagesCLI(t *testing.T) {
 		t.Fatalf("inherited stages still listed:\n%s", text)
 	}
 }
+
+func TestCriteriaEvidenceCLI(t *testing.T) {
+	e := newEnv(t)
+	e.approvedItem(flow.BacklogItem{Ref: "ACME-1", Title: "Offline", Owner: "pat", PredictedTier: intp(1), Criteria: []string{"Works offline", "Documented"}},
+		[]flow.SliceSpec{{Title: "Change", Repo: "acme/app", Approvers: []string{"rev"}}})
+	for _, args := range [][]string{
+		{"criteria", "evidence", "I1", "--evidence", "link", "--source", "ci"},
+		{"criteria", "evidence", "I1", "--criterion", "Works offline", "--number", "1", "--evidence", "link", "--source", "ci"},
+		{"criteria", "evidence", "I1", "--number", "3", "--evidence", "link", "--source", "ci"},
+		{"criteria", "evidence", "I1", "--number", "1", "--evidence", "link", "--source", "vibes"},
+	} {
+		if text, code := e.run("pat", args...); code == 0 {
+			t.Fatalf("%v succeeded: %s", args, text)
+		}
+	}
+	e.ok("pat", "criteria", "evidence", "I1", "--number", "1", "--evidence", "https://ci.example.com/run/1", "--source", "test")
+	text := e.ok("pat", "status", "I1")
+	for _, want := range []string{
+		"  - Works offline\n    evidence (test, pat): https://ci.example.com/run/1\n",
+		"  - Documented\n    evidence: missing\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in:\n%s", want, text)
+		}
+	}
+	e.ok("pat", "criteria", "evidence", "I1", "--criterion", "Documented", "--evidence", "docs/offline.md", "--source", "builder")
+	if text := e.ok("pat", "status", "I1"); strings.Contains(text, "evidence: missing") {
+		t.Fatalf("evidence still missing:\n%s", text)
+	}
+}

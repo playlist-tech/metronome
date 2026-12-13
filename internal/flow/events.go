@@ -435,6 +435,12 @@ func (s *State) apply(e Event) error {
 		}
 	case EvCriteriaRevised, EvCriteriaPRSynced:
 		return s.applyCriteria(e)
+	case EvCriterionEvidenceRecorded:
+		var p CriterionEvidenceRequest
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		return s.applyCriterionEvidence(e, p)
 	case EvTriageAskRecorded, EvTriageAskCleared:
 		return s.applyTriageAsk(e)
 	case EvReviewHoldRecorded, EvReviewHoldCleared:

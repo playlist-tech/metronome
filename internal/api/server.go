@@ -678,6 +678,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("POST /v1/criteria/revise", command(func(r *http.Request, c call, req reviseCriteriaRequest) (flow.Result, error) {
 		return eng.ReviseCriteria(r.Context(), c.actor, c.requestID, flow.ReviseCriteriaRequest(req))
 	}))
+	mux.HandleFunc("POST /v1/criteria/evidence", command(func(r *http.Request, c call, req flow.CriterionEvidenceRequest) (flow.Result, error) {
+		return eng.RecordCriterionEvidence(r.Context(), c.actor, c.requestID, req)
+	}))
 	mux.HandleFunc("POST /v1/github/criteria-synced", command(func(r *http.Request, c call, req flow.CriteriaPRSyncedRequest) (flow.Result, error) {
 		return eng.CriteriaPRSynced(r.Context(), c.actor, c.requestID, req)
 	}))

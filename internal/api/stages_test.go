@@ -86,3 +86,48 @@ func TestWorkstreamStagesAPI(t *testing.T) {
 		t.Fatalf("board: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestCriterionEvidenceAPI(t *testing.T) {
+	eng, err := flow.NewEngine(t.Context(), operatedConfig(), store.NewMemory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tier := 1
+	if _, err := eng.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "ACME-1", Title: "Offline", Owner: "pat", PredictedTier: &tier, Criteria: []string{"Works offline"}}}); err != nil {
+		t.Fatal(err)
+	}
+	handler := api.Handler(eng)
+	do := func(method, target, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		req.Header.Set(api.HeaderActor, "pat")
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := do("POST", "/v1/criteria/evidence", `{"item_id":"I1","criterion":"Works online","evidence":"link","source":"ci"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "no acceptance criterion") {
+		t.Fatalf("unknown criterion: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := do("POST", "/v1/criteria/evidence", `{"item_id":"I1","criterion":"Works offline","evidence":"https://ci.example.com/run/1","source":"test"}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), flow.EvCriterionEvidenceRecorded) {
+		t.Fatalf("record: %d %s", rec.Code, rec.Body.String())
+	}
+	rec := do("GET", "/v1/board", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("board: %d %s", rec.Code, rec.Body.String())
+	}
+	var board struct {
+		Items []struct {
+			ID               string                   `json:"id"`
+			CriteriaEvidence []flow.CriterionEvidence `json:"criteria_evidence"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &board); err != nil {
+		t.Fatal(err)
+	}
+	if len(board.Items) != 1 || len(board.Items[0].CriteriaEvidence) != 1 || board.Items[0].CriteriaEvidence[0].Criterion != "Works offline" || board.Items[0].CriteriaEvidence[0].Source != "test" {
+		t.Fatalf("board items = %+v", board.Items)
+	}
+}

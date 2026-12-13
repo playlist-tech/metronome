@@ -1863,7 +1863,7 @@ func (d *decider) restoreApproval(sl *Slice, headSHA, by, reworkEvent string, ke
 		authorType, canWrite = evidence[0].AuthorType, evidence[0].CanWrite
 	}
 	kind, allowed := ws.MergeSettings().ApprovalKind(*d.s.Items[sl.ItemID], ws.ReviewSettings(), sl.Approvers, sl.keptApproval.By, authorType, canWrite)
-	if allowed && (sl.keptApproval.Kind != "delegate" || kind == "delegate") {
+	if allowed && (sl.keptApproval.Kind != "delegate" || kind == "delegate") && reviewEvidenceRefusal(d.s.Items[sl.ItemID], sl.ID) == nil {
 		d.approve(sl, headSHA, sl.keptApproval.By, kind)
 	}
 	return nil
@@ -1934,7 +1934,7 @@ func (e *Engine) ReadyForReviewWithDecision(ctx context.Context, actor, requestI
 			standing = keptApproval{}
 		}
 		d.emit(EvPRReadyForReview, prReadyForReview{SliceID: sl.ID, AfterHold: gen != nil})
-		if standing.Standing {
+		if standing.Standing && reviewEvidenceRefusal(d.s.Items[sl.ItemID], sl.ID) == nil {
 			d.approve(sl, sl.PR.HeadSHA, standing.By, standing.Kind)
 		}
 		return nil
@@ -1984,6 +1984,9 @@ func (e *Engine) PRApprovedWith(ctx context.Context, actor, requestID, sliceID, 
 		kind, allowed := ws.MergeSettings().ApprovalKind(*d.s.Items[sl.ItemID], ws.ReviewSettings(), sl.Approvers, by, authorType, canWrite)
 		if !allowed {
 			return fail(CodeConflict, "%s is not eligible to approve slice %s", by, sl.ID)
+		}
+		if err := reviewEvidenceRefusal(d.s.Items[sl.ItemID], sl.ID); err != nil {
+			return err
 		}
 		if sl.AutoMergeVeto != nil {
 			if fence != string(approvalSnapshotJSON(d.s, sliceID)) || len(evidence) != 1 || evidence[0].Kind != "human" {

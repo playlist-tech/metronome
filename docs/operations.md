@@ -151,6 +151,12 @@ the older binary. A workstream's stage list and skip rules, including any label 
 on `GET /v1/workstreams` and `GET /v1/board`, so they are visible to unauthenticated readers when
 `anonymous_reads` is enabled.
 
+`criterion_evidence_recorded` is also forward-only: an older binary fails replay with an "unknown event
+type" error once any evidence is recorded. Restore a pre-upgrade backup to roll back across it. After
+upgrading, slices of items that have acceptance criteria cannot be approved until each criterion has
+evidence; items already in review with criteria wait for it, and the GitHub poller reports a note for each
+waiting approval. Items without criteria are unaffected.
+
 A `workstream_release_set` event that owns `release.slice_gate` is also forward-only: an older binary
 fails replay with an "invalid owned setting" error once any instance sets that setting to `false`,
 inherits it, or pins it in the instance file. To roll back across that event boundary, stop the upgraded

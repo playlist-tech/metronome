@@ -2,6 +2,7 @@ package flow_test
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -39,6 +40,19 @@ func (h *harness) stageItem(ws, ref string, tier int, labels ...string) string {
 	return id
 }
 
+func (h *harness) itemByRef(ref string) string {
+	h.t.Helper()
+	var id string
+	h.eng.View(func(s *flow.State) {
+		for _, it := range s.Items {
+			if it.Ref == ref {
+				id = it.ID
+			}
+		}
+	})
+	return id
+}
+
 func (h *harness) planStageItem(ws, id string, tier int) []flow.Event {
 	h.t.Helper()
 	events := h.ok(h.eng.StartPlan(ctx(), "pat", "", ws, id)).Events
@@ -46,7 +60,7 @@ func (h *harness) planStageItem(ws, id string, tier int) []flow.Event {
 	return append(events, h.ok(h.eng.ApprovePlan(ctx(), "pat", "", id, &tier)).Events...)
 }
 
-func (h *harness) reviewStageSlice(ws string) (string, []string) {
+func (h *harness) readyStageSlice(ws string) (string, []string) {
 	h.t.Helper()
 	var types []string
 	record := func(result flow.Result) {
@@ -63,7 +77,15 @@ func (h *harness) reviewStageSlice(ws string) (string, []string) {
 	if got := h.item(h.slice(id).ItemID).Status; got != flow.ItemExecuting {
 		h.t.Fatalf("item is %s before review approved", got)
 	}
-	record(h.ok(h.eng.PRApproved(ctx(), "github", "", id, "sha-"+id, "rev")))
+	return id, types
+}
+
+func (h *harness) reviewStageSlice(ws string) (string, []string) {
+	h.t.Helper()
+	id, types := h.readyStageSlice(ws)
+	for _, event := range h.ok(h.eng.PRApproved(ctx(), "github", "", id, "sha-"+id, "rev")).Events {
+		types = append(types, event.Type)
+	}
 	return id, types
 }
 
@@ -276,28 +298,116 @@ func TestReviewGateDoesNotDependOnTest(t *testing.T) {
 	}{
 		{"with-test", fullStages, nil},
 		{"without-test", []string{"plan", "execute", "review", "release"}, nil},
-		{"skips-test", fullStages, []flow.StageSkipRule{{Stage: "test", Criteria: flow.SkipCriteriaNone}}},
+		{"skips-test", fullStages, []flow.StageSkipRule{{Stage: "test", MaxTier: intp(1)}}},
 	}
+	criteria := []string{"Works offline", "Documented"}
+	var refusals []string
 	var sequences [][]string
 	for index, c := range cases {
 		h.workstream(c.name, flow.PartialLimits{})
 		h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", c.name, c.stages, c.skips))
-		id := h.stageItem(c.name, "ACME-"+c.name, 1)
+		ref := "ACME-" + c.name
+		h.ok(h.eng.SyncBacklog(ctx(), "pat", "", c.name, []flow.BacklogItem{{Ref: ref, Title: ref, Owner: "pat", PredictedTier: intp(1), Criteria: criteria}}))
+		id := h.itemByRef(ref)
 		h.planStageItem(c.name, id, 1)
 		if skipped := h.item(id).Skipped("test"); skipped != (index == 2) {
 			t.Fatalf("%s: test skipped = %t", c.name, skipped)
 		}
-		slice, types := h.reviewStageSlice(c.name)
+		slice, types := h.readyStageSlice(c.name)
+
+		_, err := h.eng.PRApproved(ctx(), "github", "approve-"+c.name, slice, "sha-"+slice, "rev")
+		wantCode(t, err, flow.CodeConflict)
+		var refusal *flow.Error
+		if !errors.As(err, &refusal) || !strings.HasPrefix(refusal.Message, flow.ReviewEvidenceMissing) || !strings.Contains(err.Error(), `2 of 2 criteria: "Works offline", "Documented"`) {
+			t.Fatalf("%s: refusal = %v", c.name, err)
+		}
+		refusals = append(refusals, strings.NewReplacer(slice, "SLICE", id, "ITEM").Replace(err.Error()))
+		if got := h.slice(slice).Status; got != flow.SliceInReview {
+			t.Fatalf("%s: slice is %s after a refused approval", c.name, got)
+		}
+
+		types = append(types, eventTypes(h.ok(h.eng.RecordCriterionEvidence(ctx(), "pat", "", flow.CriterionEvidenceRequest{ItemID: id, Criterion: "Works offline", Evidence: "https://ci.example.com/run/1", Source: "ci"})).Events)...)
+		_, err = h.eng.PRApproved(ctx(), "github", "", slice, "sha-"+slice, "rev")
+		wantCode(t, err, flow.CodeConflict)
+		if !strings.Contains(err.Error(), `1 of 2 criteria: "Documented"`) {
+			t.Fatalf("%s: refusal after one criterion = %v", c.name, err)
+		}
+
+		types = append(types, eventTypes(h.ok(h.eng.RecordCriterionEvidence(ctx(), "pat", "", flow.CriterionEvidenceRequest{ItemID: id, Criterion: "Documented", Evidence: "docs/offline.md", Source: "builder"})).Events)...)
+		types = append(types, eventTypes(h.ok(h.eng.PRApproved(ctx(), "github", "approve-"+c.name, slice, "sha-"+slice, "rev")).Events)...)
 		merged := h.ok(h.eng.PRMerged(ctx(), "github", "", slice, ""))
 		sequences = append(sequences, append(types, eventTypes(merged.Events)...))
 		if got := h.item(id).Status; got != flow.ItemDone {
 			t.Fatalf("%s: item is %s", c.name, got)
 		}
 	}
-	for index := range sequences[1:] {
+	for index := range cases[1:] {
+		if refusals[0] != refusals[index+1] {
+			t.Fatalf("review refusals differ:\n%s\n%s", refusals[0], refusals[index+1])
+		}
 		if !slices.Equal(sequences[0], sequences[index+1]) {
 			t.Fatalf("review events differ:\n%v\n%v", sequences[0], sequences[index+1])
 		}
+	}
+}
+
+func TestReviewWithoutCriteriaNeedsNoEvidence(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, c := range []struct {
+		name   string
+		stages []string
+	}{{"with-test", fullStages}, {"without-test", []string{"plan", "execute", "review", "release"}}} {
+		h.workstream(c.name, flow.PartialLimits{})
+		h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", c.name, c.stages, nil))
+		id := h.stageItem(c.name, "ACME-"+c.name, 1)
+		h.planStageItem(c.name, id, 1)
+		slice, types := h.reviewStageSlice(c.name)
+		if slices.Contains(types, flow.EvCriterionEvidenceRecorded) || !slices.Contains(types, flow.EvPRApproved) {
+			t.Fatalf("%s: events = %v", c.name, types)
+		}
+		h.ok(h.eng.PRMerged(ctx(), "github", "", slice, ""))
+		if got := h.item(id).Status; got != flow.ItemDone {
+			t.Fatalf("%s: item is %s", c.name, got)
+		}
+	}
+}
+
+func TestCriterionEvidenceIsValidatedAndReplayed(t *testing.T) {
+	h := newHarness(t, nil)
+	h.workstream("team", flow.PartialLimits{})
+	h.ok(h.eng.SyncBacklog(ctx(), "pat", "", "team", []flow.BacklogItem{{Ref: "ACME-1", Title: "Offline", Owner: "pat", PredictedTier: intp(1), Criteria: []string{"Works offline"}}}))
+	id := h.itemByRef("ACME-1")
+	for _, bad := range []struct {
+		req  flow.CriterionEvidenceRequest
+		want string
+	}{
+		{flow.CriterionEvidenceRequest{ItemID: id, Criterion: "Works online", Evidence: "link", Source: "ci"}, "no acceptance criterion"},
+		{flow.CriterionEvidenceRequest{ItemID: id, Criterion: "Works offline", Evidence: " ", Source: "ci"}, "evidence must be nonblank"},
+		{flow.CriterionEvidenceRequest{ItemID: id, Criterion: "Works offline", Evidence: "link", Source: "vibes"}, "evidence source must be one of test, ci, builder, reviewer"},
+	} {
+		_, err := h.eng.RecordCriterionEvidence(ctx(), "pat", "", bad.req)
+		wantCode(t, err, flow.CodeInvalid)
+		if !strings.Contains(err.Error(), bad.want) {
+			t.Fatalf("%+v: %v", bad.req, err)
+		}
+	}
+	req := flow.CriterionEvidenceRequest{ItemID: id, Criterion: "Works offline", Evidence: "https://ci.example.com/run/1", Source: " Test "}
+	if got := eventTypes(h.ok(h.eng.RecordCriterionEvidence(ctx(), "pat", "evidence-1", req)).Events); !slices.Equal(got, []string{flow.EvCriterionEvidenceRecorded}) {
+		t.Fatalf("events = %v", got)
+	}
+	if again := h.ok(h.eng.RecordCriterionEvidence(ctx(), "pat", "evidence-1", req)); !again.Duplicate {
+		t.Fatalf("retry = %+v", again)
+	}
+	if again := h.ok(h.eng.RecordCriterionEvidence(ctx(), "pat", "", req)); len(again.Events) != 0 {
+		t.Fatalf("unchanged evidence wrote %v", eventTypes(again.Events))
+	}
+	h.eng = h.reload()
+	got := h.item(id)
+	if len(got.CriteriaEvidence) != 1 || got.CriteriaEvidence[0].Source != "test" || got.CriteriaEvidence[0].By != "pat" || got.CriteriaEvidence[0].Evidence != "https://ci.example.com/run/1" {
+		t.Fatalf("evidence after replay = %+v", got.CriteriaEvidence)
+	}
+	if missing := got.MissingEvidence(); len(missing) != 0 {
+		t.Fatalf("missing = %v", missing)
 	}
 }
 

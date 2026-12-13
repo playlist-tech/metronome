@@ -33,7 +33,7 @@ board and on a Done page.
 - Plan, Execute and Review are on in every workstream. Deploy is on for anything that ships.
 - Refine, Test and Release are optional per workstream. A workstream lists the stages it uses; a stage that is not listed does not exist for it, so it holds no slot and creates no run.
 - An item can also skip an optional stage by rule: for example Test only for items with user-facing criteria, Refine only above a tier, Release only when the plan has a rollout. A skipped stage is recorded on the item as `skipped` with the rule that skipped it.
-- Review still needs evidence for each acceptance criterion, whether it came from Test, CI or the builder.
+- Review still needs evidence for each acceptance criterion, whether it came from Test, CI or the builder. This is built: no slice of an item can be approved until each of the item's criteria has recorded evidence, with or without Test (see [Review evidence](review.md#evidence-for-each-acceptance-criterion)).
 - Today's board is the preset `plan, execute, review, release`. A fuller preset adds `refine`, `test` and `deploy`.
 
 ## Refine

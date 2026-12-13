@@ -12,7 +12,7 @@ type EventData = Partial<CriteriaChange> & {
   summary?: string; trigger?: string; workstream?: string;
   subject?: Subject; flags?: string[]; groups?: string[]; slices?: unknown[]; slice_ids?: string[];
   gate?: Gate; limits?: Record<string, number>; success?: boolean; number?: number; plan_auto_start?: boolean;
-  tier?: number; confirmed_tier?: number; dropped_slices?: string[]; stage?: string; rule?: StageSkipRule;
+  tier?: number; confirmed_tier?: number; dropped_slices?: string[]; stage?: string; rule?: StageSkipRule; criterion?: string; evidence?: string;
   name?: string; pin?: SkillPin; skill_pin?: SkillPin; old_commit?: string; new_commit?: string;
 };
 export type BoardEvent = { id: string; seq: number; at: string; actor?: string; type: string; data?: EventData };
@@ -89,6 +89,7 @@ export function eventSentence(event: BoardEvent, lookup: Lookup) {
       case 'release_reported': text = data.outcome === 'failed' ? `Release of ${name} failed: ${data.reason}` : `${actor} reported release of ${name}: ${data.summary}`; break;
       case 'item_dropped': text = `${actor} dropped ${name}${data.dropped_slices?.length ? `; dropped slices: ${data.dropped_slices.join(', ')}` : ''}`; break;
       case 'item_done': text = `${name} is done`; break;
+      case 'criterion_evidence_recorded': if (data.criterion && data.evidence) text = `${actor} recorded ${data.source ?? ''} evidence for ${name} criterion “${data.criterion}”: ${data.evidence}`; break;
       case 'stage_skipped': if (data.stage && data.rule) text = `${name} skipped ${stageName(data.stage)} by the workstream rule: ${data.rule.stage} when ${skipRuleText(data.rule)}`; break;
       case 'release_done': text = `${actor} ${data.signoff ? 'signed off on' : 'completed'} release for ${name}`; break;
     }
