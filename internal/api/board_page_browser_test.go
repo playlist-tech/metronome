@@ -1757,6 +1757,40 @@ func TestBoardPageRailGroupsStartCollapsedAndRemembered(t *testing.T) {
 		document.querySelectorAll('#workstreams [data-key^="ws:"].finder-link').length === 2`)
 }
 
+func TestBoardPageRailGroupToggleIgnoredDuringSearch(t *testing.T) {
+	boardBrowserPath(t)
+	eng, _ := boardEngine(t)
+	ctx := t.Context()
+	ok := boardRequireResult(t)
+	for index, group := range []string{"alpha", "alpha", "beta"} {
+		name := fmt.Sprintf("ws-%02d", index)
+		ok(eng.CreateWorkstream(ctx, "pat", "", name, flow.PartialLimits{}))
+		ok(eng.SetWorkstreamGroups(ctx, "pat", "", name, []string{group}))
+	}
+	page := openBoardBrowser(t, api.Handler(eng))
+	alphaExpanded := `document.querySelector('[data-group-toggle="group:alpha"]')?.getAttribute('aria-expanded')`
+
+	page.open("/")
+	page.eval(`localStorage.setItem('metronome.rail.group:alpha', 'collapsed'); true`)
+	page.open("/")
+	page.waitFor(alphaExpanded + ` === 'false'`)
+
+	page.focus("#search")
+	page.typeText("ws-0")
+	page.waitFor(alphaExpanded + ` === 'true' && document.querySelectorAll('.rail-group[data-group="alpha"] .finder-link').length === 2`)
+	page.click(`[data-group-toggle="group:alpha"]`)
+	page.check(alphaExpanded + ` === 'true' && localStorage.getItem('metronome.rail.group:alpha') === 'collapsed'`)
+
+	page.focus("#search")
+	for range len("ws-0") {
+		page.key("Backspace")
+	}
+	page.waitFor(`document.querySelector('#search').value === '' && ` + alphaExpanded + ` === 'false' &&
+		localStorage.getItem('metronome.rail.group:alpha') === 'collapsed'`)
+	page.open("/")
+	page.waitFor(alphaExpanded + ` === 'false' && localStorage.getItem('metronome.rail.group:alpha') === 'collapsed'`)
+}
+
 func TestBoardPageWorkstreamGroupReviewers(t *testing.T) {
 	boardBrowserPath(t)
 	eng, storage := boardEngine(t)

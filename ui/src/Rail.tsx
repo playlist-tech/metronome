@@ -117,6 +117,8 @@ export function Rail({ board, selection, explicitWorkstream, streams, matches, l
   }, [visitedWorkstream]);
   const groupOpen = (sectionKey: string) => Boolean(query.trim()) || (groupChoices.get(sectionKey) ?? false);
   function toggleGroup(sectionKey: string) {
+    // Search shows every group expanded, so a toggle there would save a choice the person cannot see.
+    if (query.trim()) return;
     const open = !(groupChoices.get(sectionKey) ?? false);
     setGroupChoices(current => new Map(current).set(sectionKey, open));
     try { localStorage.setItem(groupKeyPrefix + sectionKey, open ? 'open' : 'collapsed'); } catch { return; }
