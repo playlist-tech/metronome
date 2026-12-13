@@ -1,0 +1,172 @@
+package github
+
+import (
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/jystringfellow/metronome/internal/flow"
+)
+
+type verdictBlocker struct {
+	Severity string
+	Path     string
+	Line     int
+	Text     string
+}
+
+type verdictFeedback struct {
+	Review    ReviewBody
+	Unmatched []verdictBlocker
+}
+
+var (
+	verdictLinePattern     = regexp.MustCompile(`(?i)^[\s>#*_-]*verdict[\s*_]*:`)
+	blockersHeadingPattern = regexp.MustCompile(`(?i)^[\s>#*_]*blockers?[\s*_]*:?[\s*_]*$`)
+	blockerItemPattern     = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)])\s+(.*)$`)
+	severityPattern        = regexp.MustCompile(`(?i)^[\[(*_]*(low|medium|high|critical)\b[\])*_]*[\s:-]*`)
+	locationPattern        = regexp.MustCompile("^`?([^\\s:`]+):(\\d+)(?:-\\d+)?`?[\\s:\\x{2013}\\x{2014}-]*")
+)
+
+func severityRank(severity string) int {
+	switch severity {
+	case "LOW":
+		return 1
+	case "MEDIUM":
+		return 2
+	case "HIGH":
+		return 3
+	case "CRITICAL":
+		return 4
+	}
+	return 0
+}
+
+func (b verdictBlocker) startsRework() bool {
+	return severityRank(b.Severity) >= severityRank("MEDIUM")
+}
+
+func (b verdictBlocker) location() string {
+	if b.Path == "" || b.Line == 0 {
+		return ""
+	}
+	return b.Path + ":" + strconv.Itoa(b.Line)
+}
+
+func parseVerdictBlockers(body string) ([]verdictBlocker, bool) {
+	var blockers []verdictBlocker
+	var isVerdict, inBlockers bool
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		switch {
+		case verdictLinePattern.MatchString(line):
+			isVerdict, inBlockers = true, false
+		case blockersHeadingPattern.MatchString(line):
+			inBlockers = true
+		case !inBlockers || strings.TrimSpace(line) == "":
+		default:
+			match := blockerItemPattern.FindStringSubmatch(line)
+			if match == nil {
+				inBlockers = false
+				continue
+			}
+			if blocker, ok := parseVerdictBlocker(match[1]); ok {
+				blockers = append(blockers, blocker)
+			}
+		}
+	}
+	return blockers, isVerdict
+}
+
+func parseVerdictBlocker(item string) (verdictBlocker, bool) {
+	blocker := verdictBlocker{Severity: "MEDIUM"}
+	item = strings.TrimSpace(item)
+	if match := severityPattern.FindStringSubmatch(item); match != nil {
+		blocker.Severity = strings.ToUpper(match[1])
+		item = item[len(match[0]):]
+	}
+	if match := locationPattern.FindStringSubmatch(item); match != nil {
+		if line, err := strconv.Atoi(match[2]); err == nil && line > 0 {
+			blocker.Path, blocker.Line = match[1], line
+			item = item[len(match[0]):]
+		}
+	}
+	blocker.Text = strings.TrimSpace(item)
+	return blocker, blocker.Text != "" || blocker.Path != ""
+}
+
+func normalizeFindingText(text string) string {
+	text = strings.Map(func(r rune) rune {
+		if r == '`' || r == '*' || r == '_' {
+			return -1
+		}
+		return r
+	}, strings.ToLower(text))
+	return strings.Join(strings.Fields(text), " ")
+}
+
+func blockerOnUnresolvedThread(blocker verdictBlocker, threads []Thread) bool {
+	var text string
+	if blocker.Path == "" || blocker.Line == 0 {
+		text = normalizeFindingText(blocker.Text)
+		if text == "" {
+			return false
+		}
+	}
+	for _, thread := range threads {
+		if thread.Resolved {
+			continue
+		}
+		if text == "" {
+			if thread.Path == blocker.Path && thread.Line == blocker.Line {
+				return true
+			}
+			continue
+		}
+		for _, comment := range thread.Comments {
+			if strings.Contains(normalizeFindingText(comment.Body), text) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func verdictFeedbacks(activity *Activity, settings flow.ReviewSettings, head string) map[string]verdictFeedback {
+	result := map[string]verdictFeedback{}
+	if activity == nil || head == "" {
+		return result
+	}
+	latest := map[string]ReviewBody{}
+	for _, review := range activity.ReviewBodies {
+		if review.CommitSHA != head || !(review.State == ReviewApproved || review.State == ReviewChangesRequested || review.State == ReviewCommented) {
+			continue
+		}
+		reviewer, required := settings.RequiredAIReviewerFor(review.Author.Login)
+		if !required {
+			continue
+		}
+		if _, isVerdict := parseVerdictBlockers(review.Body); !isVerdict {
+			continue
+		}
+		if current, seen := latest[reviewer]; !seen || review.CreatedAt.After(current.CreatedAt) || (review.CreatedAt.Equal(current.CreatedAt) && review.ID > current.ID) {
+			latest[reviewer] = review
+		}
+	}
+	for _, review := range latest {
+		blockers, _ := parseVerdictBlockers(review.Body)
+		unmatched := slices.DeleteFunc(blockers, func(b verdictBlocker) bool { return blockerOnUnresolvedThread(b, activity.Threads) })
+		if len(unmatched) > 0 {
+			result[review.ID] = verdictFeedback{Review: review, Unmatched: unmatched}
+		}
+	}
+	return result
+}
+
+func (v verdictFeedback) startsRework() bool {
+	return slices.ContainsFunc(v.Unmatched, verdictBlocker.startsRework)
+}
+
+func (v verdictFeedback) lowBlockers() []verdictBlocker {
+	return slices.DeleteFunc(slices.Clone(v.Unmatched), verdictBlocker.startsRework)
+}

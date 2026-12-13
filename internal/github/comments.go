@@ -802,12 +802,17 @@ type reviewEntryScope struct {
 	consider      func(comment Comment, kind string, matched, quiet, early bool) bool
 	openThread    func(Thread) bool
 	cover         approvalCover
+	verdicts      map[string]verdictFeedback
 }
 
 func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity *Activity, canWrite func(string) (bool, error), scope reviewEntryScope) ([]reviewEntry, flow.ReviewComment, error) {
 	var entries []reviewEntry
 	var bareCommand flow.ReviewComment
 	live := !scope.cutoff.IsZero()
+	verdicts := scope.verdicts
+	if verdicts == nil {
+		verdicts = verdictFeedbacks(activity, settings, scope.head)
+	}
 	excluded := func(comment Comment) bool {
 		return scope.owned[comment.ID] || (live && comment.CreatedAt.After(scope.cutoff))
 	}
@@ -853,13 +858,16 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 			entries = append(entries, reviewEntry{comment: entry, latest: latestActivity, top: !thread.Outdated || startedByRequiredAI(thread, settings)})
 		}
 	}
-	addComment := func(comment Comment, kind string, top bool) error {
+	addComment := func(comment Comment, kind string, top, verdict bool) error {
 		if excluded(comment) {
 			return nil
 		}
-		ok, err := Counted(comment, settings, sl, activity, canWrite)
-		if err != nil {
-			return err
+		ok := verdict
+		if !ok {
+			var err error
+			if ok, err = Counted(comment, settings, sl, activity, canWrite); err != nil {
+				return err
+			}
 		}
 		if !ok || slices.Contains(sl.ReviewHandled, comment.ID) {
 			return nil
@@ -883,7 +891,7 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 		if scope.cover.coversConversation(comment, settings) {
 			continue
 		}
-		if err := addComment(comment, "conversation", true); err != nil {
+		if err := addComment(comment, "conversation", true, false); err != nil {
 			return nil, bareCommand, err
 		}
 	}
@@ -891,8 +899,13 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 		if matched, _ := commandBody(review.Body, settings.Command); (sl.Status == flow.SliceApproved && review.State == ReviewApproved && !matched) || scope.cover.coversApprovedBody(review, settings, scope.head) {
 			continue
 		}
-		if err := addComment(review.Comment, "review", review.CommitSHA == scope.head); err != nil {
+		if err := addComment(review.Comment, "review", review.CommitSHA == scope.head, false); err != nil {
 			return nil, bareCommand, err
+		}
+		if verdict, ok := verdicts[review.ID]; ok && verdict.startsRework() && !slices.ContainsFunc(entries, func(e reviewEntry) bool { return e.comment.ID == review.ID }) {
+			if err := addComment(review.Comment, "review", true, true); err != nil {
+				return nil, bareCommand, err
+			}
 		}
 	}
 	return entries, bareCommand, nil

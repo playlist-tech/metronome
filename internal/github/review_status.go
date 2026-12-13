@@ -76,12 +76,14 @@ type statusClassifier struct {
 	floor     time.Time
 	cutoff    string
 	reworking bool
+	verdicts  map[string]verdictFeedback
 	lines     []statusLine
 }
 
 func explainReview(sl flow.Slice, settings flow.ReviewSettings, owner string, snap *Snapshot, read *ActivityRead, now time.Time, canWrite func(string) (bool, error), cover approvalCover) (reviewStatus, error) {
 	c := statusClassifier{sl: sl, settings: settings, snap: snap, activity: read.Activity, canWrite: canWrite, cover: cover,
-		carriedBy: map[string]string{}, recorded: map[string]bool{}, eligible: map[string]bool{}, queued: map[string]bool{}}
+		carriedBy: map[string]string{}, recorded: map[string]bool{}, eligible: map[string]bool{}, queued: map[string]bool{},
+		verdicts: verdictFeedbacks(read.Activity, settings, snap.HeadSHA)}
 	for _, cmd := range sl.ReviewCommands {
 		if !sl.MatchesPR(cmd.Repo, cmd.Number) {
 			continue
@@ -332,11 +334,41 @@ func (c *statusClassifier) classify() error {
 		if review.State == ReviewApproved && !matched && c.sl.Status == flow.SliceApproved {
 			continue
 		}
+		if verdict, found := c.verdicts[review.ID]; found {
+			c.verdict(verdict)
+			skip, _, trusted, err := c.person(review.Comment)
+			if err != nil {
+				return err
+			}
+			if !skip && !trusted {
+				c.verdictRework(verdict)
+				continue
+			}
+		}
 		if err := topLevel(review.Comment, "review", c.cover.coversApprovedBody(review, c.settings, head)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (c *statusClassifier) verdict(verdict verdictFeedback) {
+	for index, blocker := range verdict.lowBlockers() {
+		label := "LOW verdict blocker"
+		if location := blocker.location(); location != "" {
+			label += " in `" + statusText(location) + "`"
+		}
+		if blocker.Text != "" {
+			label += " (" + statusText(blocker.Text) + ")"
+		}
+		c.add(false, label, verdict.Review.URL, "listed only in the verdict summary and not on an unresolved thread; it does not start rework, so file it if it needs a fix", verdict.Review.CreatedAt, fmt.Sprintf("%s#%d", verdict.Review.ID, index))
+	}
+}
+
+func (c *statusClassifier) verdictRework(verdict verdictFeedback) {
+	if verdict.startsRework() {
+		c.feedback("verdict summary from `"+statusText(verdict.Review.Author.Login)+"`", verdict.Review.URL, verdict.Review.CreatedAt, verdict.Review.ID, true)
+	}
 }
 
 func statusText(text string) string {
