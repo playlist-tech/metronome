@@ -101,8 +101,8 @@ function StageStatusView({ status, compact }: { status: StageStatus; compact?: b
   </Stack>;
 }
 
-function ReleaseTag({ release, onJump }: { release: PlannedRelease; onJump: (id: string) => void }) {
-  return <Chip size="small" variant="outlined" clickable onClick={() => onJump(release.id)} data-release-tag={release.id} label={`Release · ${release.name}`}
+function ReleaseTag({ release, onJump }: { release: PlannedRelease; onJump?: (id: string) => void }) {
+  return <Chip size="small" variant="outlined" clickable={!!onJump} onClick={onJump && (() => onJump(release.id))} data-release-tag={release.id} label={`Release · ${release.name}`}
     sx={{ ...chipSx, maxWidth: '100%' }} />;
 }
 
@@ -282,18 +282,25 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   const [doneShown, setDoneShown] = useState(donePage);
   const [carrying, setCarrying] = useState<Carry>();
   const [confirming, setConfirming] = useState<Carry>();
-  const [compact, setCompact] = useState(params().get('density') === 'compact');
-  const toggleCompact = () => { remember('density', compact ? undefined : 'compact'); setCompact(!compact); };
+  const [compactChosen, setCompactChosen] = useState(params().get('density') === 'compact');
+  const compact = compactChosen && !narrow;
+  const toggleCompact = () => { remember('density', compactChosen ? undefined : 'compact'); setCompactChosen(!compactChosen); };
   const [monitorsOpen, setMonitorsOpen] = useState(params().get('monitors') === 'open');
   const toggleMonitors = () => { remember('monitors', monitorsOpen ? undefined : 'open'); setMonitorsOpen(!monitorsOpen); };
   const [dragging, setDragging] = useState<string>();
   const [assigned, setAssigned] = useState<string>();
+  const [releaseWanted, setReleaseWanted] = useState<string>();
   const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!releaseWanted) return;
+    scroller.current?.querySelector(`[data-release="${releaseWanted}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+    setReleaseWanted(undefined);
+  }, [releaseWanted]);
   useEffect(() => {
     const restore = () => {
       setStagesOff(stagesOffFromURL());
       setChoices(choicesFromURL());
-      setCompact(params().get('density') === 'compact');
+      setCompactChosen(params().get('density') === 'compact');
       setMonitorsOpen(params().get('monitors') === 'open');
     };
     window.addEventListener('popstate', restore);
@@ -324,7 +331,11 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   };
   const carrier = (carry: Carry, key: string, child: ReactNode) => <Box key={key} draggable={!narrow} data-draggable-finish={carry.id}
     onDragStart={() => setCarrying(carry)} onDragEnd={() => setCarrying(undefined)} sx={{ cursor: narrow ? undefined : 'grab' }}>{child}</Box>;
-  const jumpToRelease = (id: string) => scroller.current?.querySelector(`[data-release="${id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+  const releaseShown = !stagesOff.includes('Release');
+  const jumpToRelease = (id: string) => {
+    if (isCollapsed('Release')) setCollapsedFor(['Release'], false);
+    setReleaseWanted(id);
+  };
   const render = (entry: Entry, index: number) => {
     const key = `${entry.id}:${index}`;
     const card = compact ? <CompactCard key={key} {...{ entry, lookup, selection }} /> :
@@ -334,7 +345,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     if (!release && !status) return card;
     return <Decorated key={key} compact={compact} footer={<>
       {status && <StageStatusView status={status} compact={compact} />}
-      {release ? <ReleaseTag release={release} onJump={jumpToRelease} /> : status && !compact && <Typography variant="caption" color="text.secondary">Finishes when deployed</Typography>}
+      {release ? <ReleaseTag release={release} onJump={releaseShown ? jumpToRelease : undefined} /> : status && !compact && <Typography variant="caption" color="text.secondary">Finishes when deployed</Typography>}
       {status?.state === 'needs-person' && !release && !compact && <Button size="small" variant="outlined" data-key={`mark-deployed:${entry.id}`} onClick={() => setConfirming(deployCarry(entry, status))}
         sx={{ minHeight: 0, py: 0.25, px: 0.75, fontSize: '0.75rem' }}>Mark deployed</Button>}
     </>}>{card}</Decorated>;

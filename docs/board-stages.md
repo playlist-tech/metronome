@@ -30,7 +30,9 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
 - The toolbar holds the synthetic-data chip, the Monitors button and strip, the Columns menu and the density
   toggle (Compact or Comfortable).
 - Below 768 pixels wide, each column takes 84% of the viewport, columns snap while scrolling, a row of stage
-  chips jumps between them, and columns cannot collapse.
+  chips jumps between them, columns cannot collapse, and cards always use the comfortable density.
+- A card in a planned release carries a "Release · NAME" tag. Clicking it opens the Release column if it is
+  collapsed and scrolls to the release. While the Release stage is turned off, the tag is not a link.
 
 ## Column header
 

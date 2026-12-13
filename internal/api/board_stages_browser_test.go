@@ -226,3 +226,25 @@ func TestBoardPageStagesChoicesSurviveNavigation(t *testing.T) {
 	page.click(`[data-key="view:board"]`)
 	page.waitFor(kept)
 }
+
+func TestBoardPageStagesReleaseTagOpensReleaseColumn(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&stages=full&fill=1&collapsed=release")
+	page.waitFor(`document.querySelector('[data-stage="release"][data-collapsed]') && document.querySelector('[data-release-tag]')`)
+	page.click(`[data-release-tag]`)
+	page.waitFor(`(() => {
+		const id = document.querySelector('[data-release-tag]').dataset.releaseTag;
+		return document.querySelector('[data-stage="release"]:not([data-collapsed]) [data-release="' + id + '"]') && !new URLSearchParams(location.search).has('collapsed');
+	})()`)
+	page.open("/?workstream=default&stages=full&fill=1&off=release")
+	page.waitFor(`document.querySelector('[data-release-tag]')`)
+	page.check(`!document.querySelector('[data-stage="release"]') && !document.querySelector('[data-release-tag]').matches('[role="button"]')`)
+}
+
+func TestBoardPageStagesNarrowIgnoresCompact(t *testing.T) {
+	page := boardStagesPage(t)
+	page.viewport(390, 844)
+	page.open("/?workstream=default&stages=full&fill=1&density=compact")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-key^="mark-deployed:"]')`)
+	page.check(`!document.querySelector('[data-compact-card]') && !document.querySelector('[data-key="density-toggle"]')`)
+}
