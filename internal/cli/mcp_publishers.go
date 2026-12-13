@@ -22,6 +22,7 @@ type publisherFields struct {
 	Every       *string            `json:"every,omitempty" jsonschema:"publishing interval as a positive whole-second Go duration (5m by default)"`
 	Batch       *int               `json:"batch,omitempty" jsonschema:"transitions offered per command run, 1 to 1000 (100 by default)"`
 	GitHubOwner *string            `json:"github_owner,omitempty" jsonschema:"must repeat the github_owner the operator set on the registered command, which alone chooses the GitHub App token owner; empty clears it"`
+	Stage       *string            `json:"stage,omitempty" jsonschema:"deploy runs the registered command as the workstream's deploy watcher adapter instead of offering it transitions; empty clears it"`
 }
 
 type addPublisherInput struct {
@@ -93,7 +94,7 @@ func (o publisherFields) patch(command *string) (flow.PublisherPatch, error) {
 	if err := wholeSeconds("every", o.Every); err != nil {
 		return flow.PublisherPatch{}, err
 	}
-	patch := flow.PublisherPatch{Batch: o.Batch, GitHubOwner: o.GitHubOwner}
+	patch := flow.PublisherPatch{Batch: o.Batch, GitHubOwner: o.GitHubOwner, Stage: o.Stage}
 	patch.Command, patch.Every = command, o.Every
 	if o.Params != nil {
 		params := maps.Clone(*o.Params)
@@ -249,7 +250,7 @@ func commitPublisher(ctx context.Context, client api.Client, _ string, pin publi
 		if params == nil {
 			params = map[string]string{}
 		}
-		patch := flow.PublisherPatch{Batch: &spec.Batch, GitHubOwner: &spec.GitHubOwner}
+		patch := flow.PublisherPatch{Batch: &spec.Batch, GitHubOwner: &spec.GitHubOwner, Stage: &spec.Stage}
 		patch.Command, patch.Every, patch.Params = &spec.Command, &spec.Every, &params
 		payload = patch
 	default:

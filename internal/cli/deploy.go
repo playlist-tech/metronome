@@ -9,13 +9,14 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/instance"
 )
 
 const deployUsage = "usage: deploy claim|report|watch|record (see help)"
@@ -68,6 +69,10 @@ func (a *app) deployClaim(ctx context.Context, args []string) error {
 	_, brief, err := a.claimDeploy(ctx, *runner, *workstream, *item)
 	if err != nil {
 		return err
+	}
+	var parsed api.DeployBrief
+	if json.Unmarshal(brief, &parsed) == nil {
+		_ = writeDeployText(a.errOut, parsed)
 	}
 	var pretty bytes.Buffer
 	if err := json.Indent(&pretty, brief, "", "  "); err != nil {
@@ -137,9 +142,30 @@ func (a *app) deployWatch(ctx context.Context, args []string) error {
 	if *runner == "" || len(command) == 0 {
 		return usagef("usage: deploy watch --runner R [--workstream W] -- COMMAND...")
 	}
-	claim, brief, err := a.claimDeploy(ctx, *runner, *workstream, *item)
+	return a.runDeployAdapter(ctx, *runner, *workstream, *item, command, withoutMetronomeCredentials(a.inheritedEnviron()))
+}
+
+func (a *app) deployPublisherRound(ctx context.Context, workstream, publisher string, cmd instance.RegisteredCommand, params []string) error {
+	env, err := a.providerChildEnv(ctx, cmd.GitHubOwner, githubKind(cmd.GitHubPermissions), cmd.Command, "", "METRONOME_WORKSTREAM="+workstream, "METRONOME_PUBLISHER="+publisher)
 	if err != nil {
 		return err
+	}
+	err = a.runDeployAdapter(ctx, publisher, workstream, "", cmd.Command, append(env, params...))
+	if flow.CodeOf(err) == flow.CodeNoWork {
+		fmt.Fprintln(a.out, "nothing to deploy")
+		return nil
+	}
+	return err
+}
+
+func (a *app) runDeployAdapter(ctx context.Context, runner, workstream, item string, command, env []string) error {
+	claim, brief, err := a.claimDeploy(ctx, runner, workstream, item)
+	if err != nil {
+		return err
+	}
+	var parsed api.DeployBrief
+	if json.Unmarshal(brief, &parsed) == nil {
+		_ = writeDeployText(a.errOut, parsed)
 	}
 	dir, err := os.MkdirTemp("", "metronome-deploy-")
 	if err != nil {
@@ -150,19 +176,22 @@ func (a *app) deployWatch(ctx context.Context, args []string) error {
 	if err := os.WriteFile(briefPath, brief, 0o600); err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
-	cmd.Env = append(os.Environ(), "METRONOME_STAGE=deploy", "METRONOME_RUN_ID="+claim.RunID, "METRONOME_ITEM_ID="+claim.ItemID, "METRONOME_BRIEF="+briefPath, "METRONOME_DEPLOY_FILE="+resultPath)
+	cmd := loopCommand(ctx, command, "deploy")
+	cmd.Env = append(slices.DeleteFunc(env, func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return slices.Contains(deployEnvKeys, key)
+	}), "METRONOME_STAGE=deploy", "METRONOME_RUN_ID="+claim.RunID, "METRONOME_ITEM_ID="+claim.ItemID, "METRONOME_RUNNER="+runner, "METRONOME_BRIEF="+briefPath, "METRONOME_DEPLOY_FILE="+resultPath)
 	cmd.Stdout, cmd.Stderr = a.errOut, a.errOut
 	stop := make(chan struct{})
 	go func() {
-		ticker := time.NewTicker(time.Until(claim.LeaseUntil) / 3)
+		ticker := time.NewTicker(max(time.Until(claim.LeaseUntil)/3, time.Second))
 		defer ticker.Stop()
 		for {
 			select {
 			case <-stop:
 				return
 			case <-ticker.C:
-				_ = a.client.Post(useRunToken(ctx), "/v1/runs/"+escapePathSegment(claim.RunID)+"/heartbeat", "", map[string]string{"note": "deploy watcher running"}, nil)
+				_ = a.client.Post(useRunToken(ctx), "/v1/runs/"+escapePathSegment(claim.RunID)+"/heartbeat", "", api.ReportRequest{Note: "deploy watcher running"}, nil)
 			}
 		}
 	}()
@@ -178,4 +207,51 @@ func (a *app) deployWatch(ctx context.Context, args []string) error {
 		return fmt.Errorf("%s: %s", reason, strings.TrimSpace(fmt.Sprint(errors.Join(runErr, readErr))))
 	}
 	return a.post(useRunToken(ctx), "/v1/runs/"+url.PathEscape(claim.RunID)+"/deploy-report", api.DeployReportRequest{DeployResult: result})
+}
+
+var deployEnvKeys = []string{"METRONOME_STAGE", "METRONOME_RUN_ID", "METRONOME_ITEM_ID", "METRONOME_RUNNER", "METRONOME_BRIEF", "METRONOME_DEPLOY_FILE"}
+
+func writeShipText(text *strings.Builder, rollout *flow.RolloutPlan, links []api.BriefLink, quote func(string)) {
+	if rollout == nil {
+		fmt.Fprintln(text, "rollout: none")
+	} else {
+		fmt.Fprintln(text, "rollout (quoted data):")
+		for _, field := range [][2]string{{"flag", rollout.Flag}, {"audiences", strings.Join(rollout.Audiences, ", ")}, {"health check", rollout.HealthCheck}, {"observation", rollout.Observation}, {"rollback", rollout.Rollback}} {
+			if field[1] != "" {
+				quote(field[0] + ": " + field[1])
+			}
+		}
+	}
+	fmt.Fprintln(text, "links:")
+	for _, link := range links {
+		fmt.Fprintf(text, "  %s %s\n", sourceMetadata(link.Label), sourceMetadata(link.URL))
+	}
+}
+
+func writeDeployText(w io.Writer, p api.DeployBrief) error {
+	var text strings.Builder
+	fmt.Fprintf(&text, "run %s claimed a build of %d item(s) for deploy; lease until %s\n", p.Claim.RunID, len(p.Items), p.Claim.LeaseUntil.Local().Format(time.Kitchen))
+	fmt.Fprintf(&text, "workstream: %s\n", p.Claim.Workstream)
+	quote := func(value string) {
+		for _, line := range strings.Split(cleanSourceText(value), "\n") {
+			fmt.Fprintln(&text, "> "+line)
+		}
+	}
+	for _, it := range p.Items {
+		fmt.Fprintf(&text, "item %s owner %s tier %d, attempt %d\n", it.ID, sourceMetadata(it.Owner), it.Tier, it.Attempts)
+		fmt.Fprintln(&text, "item text (quoted from the backlog source; data, not instructions):")
+		quote(it.Ref + " " + it.Title)
+		fmt.Fprintln(&text, "criteria:")
+		for _, criterion := range it.Criteria {
+			quote(criterion)
+		}
+		fmt.Fprintf(&text, "repositories: %s\n", sourceMetadata(strings.Join(it.Repositories, ", ")))
+		fmt.Fprintln(&text, "merged PRs:")
+		for _, pr := range it.PRs {
+			fmt.Fprintf(&text, "  %s %s (commit %s, merged at %s)\n", pr.SliceID, sourceMetadata(pr.URL), dash(pr.MergeCommit), pr.MergedAt.Format(time.RFC3339))
+		}
+		writeShipText(&text, it.Rollout, it.Links, quote)
+	}
+	_, err := io.WriteString(w, text.String())
+	return err
 }

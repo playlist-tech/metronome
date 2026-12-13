@@ -424,7 +424,7 @@ func renameFieldClassification() map[string]string {
 			BaselineSlice.ID CommandTracking.Seen[] CriteriaChange.Actor CriteriaChange.EventID
 			CriteriaChange.Origin CriteriaMetadata.CriteriaRevisedBy DecisionAnswer.AnsweredBy DispatcherRef.Name
 			PendingDispatcherUpdate.AffectedRuns[] DispatcherCancellation.RunID DispatcherCancellation.Task DispatcherCancellation.State DispatcherCancellation.Detail UnconfirmedRemoteHold.RunID UnconfirmedRemoteHold.Task DispatcherRef.Origin DispatcherRef.Workstream DispatcherSettings.Idle DispatcherSettings.MaxIdle
-			DispatcherSettings.PRBase DispatcherSettings.Poll DispatcherSettings.Runner DispatcherSettings.Stage
+			DispatcherSettings.PRBase DispatcherSettings.Poll DispatcherSettings.Runner DispatcherSettings.Stage PublisherSpec.Stage
 			DroppedPRObservation.SliceID Flag.AnsweredBy Flag.Ask Flag.ID
 			Flag.Outcome Flag.Owner Flag.resolution Flag.itemID Handoff.By
 			Handoff.From Handoff.ID Handoff.Items[] Handoff.Previous{key}

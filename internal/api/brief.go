@@ -440,6 +440,9 @@ func DeployContext(c flow.ItemClaim, items []flow.Item, all []flow.Slice, ids []
 			}
 			found = true
 			item := DeployItem{ReleaseItem: ReleaseItem{BriefItem: makeBriefItem(it), Tier: it.ConfirmedTier, Rollout: it.Rollout}, PRs: []ReleasePR{}, Repositories: []string{}}
+			if it.Deploy != nil {
+				item.Attempts = it.Deploy.Attempts
+			}
 			for _, sid := range flow.ReleaseSliceIDs(it.Slices, func(sid string) bool { return byID[sid].Status == flow.SliceDropped }) {
 				pr := byID[sid].PR
 				if pr == nil {

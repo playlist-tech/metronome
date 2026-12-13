@@ -157,7 +157,7 @@ Workstreams:
         A CATALOG-NAME runs skill_resolver from FILE. With --json, the resolver line and diff go to stderr.
   dispatcher list WORKSTREAM [--json] | dispatcher remove WORKSTREAM NAME
   dispatcher pause|resume|status WORKSTREAM NAME [--json]
-  publisher add|set WORKSTREAM NAME [--command REG] [--every D] [--batch N] [--github-owner OWNER] [--param KEY=VALUE ... | --no-params]
+  publisher add|set WORKSTREAM NAME [--command REG] [--every D] [--batch N] [--github-owner OWNER] [--stage deploy] [--param KEY=VALUE ... | --no-params]
   publisher list WORKSTREAM [--json] | publisher remove|pause|resume WORKSTREAM NAME
         owner or operator; names only a command registered with kind publish. A new stored publisher
         starts at the beginning of the stream; set, pause and resume keep its position.
@@ -1874,6 +1874,9 @@ func (b brief) writeText(w io.Writer) error {
 	}
 	if b.Release != nil {
 		return writeReleaseText(w, *b.Release)
+	}
+	if b.Deploy != nil {
+		return writeDeployText(w, *b.Deploy)
 	}
 	var text strings.Builder
 	fmt.Fprintf(&text, "run %s claimed slice %s; lease until %s\n", b.Claim.RunID, b.Claim.SliceID, b.Claim.LeaseUntil.Local().Format(time.Kitchen))

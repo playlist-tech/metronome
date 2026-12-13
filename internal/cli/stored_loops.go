@@ -290,6 +290,11 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 			round = func(ctx context.Context, local *app) error {
 				return local.publishRoute(ctx, path, cmd.GitHubOwner, cmd.GitHubPermissions, 100, cmd.Command, options)
 			}
+		} else if entry.stored != nil && entry.stored.Stage == flow.PublisherStageDeploy {
+			ws, publisher := entry.ws, spec.Name
+			round = func(ctx context.Context, local *app) error {
+				return local.deployPublisherRound(ctx, ws, publisher, cmd, env)
+			}
 		} else if entry.stored != nil {
 			path := "/v1/workstreams/" + url.PathEscape(entry.ws) + "/publishers/" + url.PathEscape(spec.Name)
 			options := publishOptions{env: env, notice: &publishNotice{}}
