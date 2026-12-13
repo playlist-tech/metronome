@@ -1016,6 +1016,12 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 					fmt.Fprintf(a.errOut, "metronome run: run %s was already closed (wanted to %s): %v\n", operation.runID, operation.wanted, err)
 					return replyErr
 				}
+				if readErr == nil && b.Plan != nil && operation.action == "propose" {
+					a.reportPlanFailure(ctx, b.Claim.RunID, err)
+					a.recoverPlan(b, runner, branch, "the service refused the plan for "+b.Claim.RunID)
+					_ = a.closeRunWith(ctx, b.Claim.RunID, "", "plan conflict", result.remoteTerminated)
+					return err
+				}
 				if readErr == nil {
 					fmt.Fprintf(a.errOut, "metronome run: run %s remains open until %s; renewal has stopped; retry the corrected request or run metronome drop %s\n", run.ID, run.LeaseUntil.UTC().Format(time.RFC3339), run.ID)
 				} else {

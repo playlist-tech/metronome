@@ -29,3 +29,33 @@ func TestRunPlanningTagsAPlannedRelease(t *testing.T) {
 		t.Fatalf("releases = %+v, item release = %q", board.Releases, board.Items[0].PlannedRelease)
 	}
 }
+
+func TestRunPlanningReleaseConflictClosesRunAndRecordsFailure(t *testing.T) {
+	e := newEnv(t)
+	e.ok("pat", "backlog", "sync", e.file("items.json", map[string]any{"items": []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat"}}}))
+	e.ok("operator", "workstream", "set", "default", "--repos", "acme/app")
+	e.ok("operator", "workstream", "create", "acme")
+	e.ok("pat", "backlog", "sync", "--workstream", "acme", e.file("acme.json", map[string]any{"items": []flow.BacklogItem{{Ref: "ACME-2", Title: "Import", Owner: "pat"}}}))
+	e.ok("operator", "workstream", "set", "acme", "--repos", "acme/app")
+	first := `{"slices":[{"title":"Export CSV","repo":"acme/app"}],"release":{"new":{"name":"Usage export","owner":"grace","hypothesis":"CSV downloads replace export requests.",` +
+		`"rollout":{"flag":"csv-export","old_path":"export/legacy.go","rollback":"turn csv-export off","steps":[{"audience":"everyone","health_check":"export errors","observe":"1h"}]}}}}`
+	e.ok("planner", append([]string{"run", "--stage", "plan", "--runner", "laptop", "--item", "I1", "--"}, helper(t, "plan", first)...)...)
+	e.ok("pat", "plan", "approve", "I1")
+	if board := e.board(); len(board.Releases) != 1 || board.Releases[0].ID != "REL1" {
+		t.Fatalf("releases = %+v", board.Releases)
+	}
+	conflicting := `{"slices":[{"title":"Import CSV","repo":"acme/app"}],"release":{"release":"REL1"}}`
+	out, code := e.run("planner", append([]string{"run", "--stage", "plan", "--runner", "laptop", "--item", "I2", "--"}, helper(t, "plan", conflicting)...)...)
+	if code == 0 || !strings.Contains(out, "is in workstream acme, not default") || !strings.Contains(out, "preserved plan at") {
+		t.Fatal(out, code)
+	}
+	run := e.runRecord("R2")
+	if !run.Closed || !strings.Contains(run.LastNote, "is in workstream acme, not default") {
+		t.Fatalf("run = %+v", run)
+	}
+	for _, item := range e.board().Items {
+		if item.ID == "I2" && (len(item.Proposal) != 0 || item.PlanResume != flow.ResumeDropped) {
+			t.Fatalf("item = %+v", item)
+		}
+	}
+}
