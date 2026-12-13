@@ -141,7 +141,11 @@ type Item struct {
 	PlannedSlices       []SliceSpec                `json:"planned_slices,omitempty"`
 	ConfirmedTier       int                        `json:"confirmed_tier"`
 	tierConfirmed       bool
+	sourceRank          int
 	Rank                int         `json:"rank"`
+	Ranking             *Ranking    `json:"ranking,omitempty"`
+	PendingRank         *Ranking    `json:"pending_rank,omitempty"`
+	Watch               *ItemWatch  `json:"watch,omitempty"`
 	Status              ItemStatus  `json:"status"`
 	ShelvedReason       string      `json:"shelved_reason,omitempty"`
 	ClaimedBy           string      `json:"claimed_by,omitempty"`
@@ -1174,6 +1178,7 @@ type Workstream struct {
 	RunAs               string                       `json:"run_as,omitempty"`
 	OwnerOnClaim        string                       `json:"owner_on_claim,omitempty"`
 	PlanAutoStart       bool                         `json:"plan_auto_start,omitempty"`
+	RankConfirmAbove    *int                         `json:"-"`
 	AdoptLabel          string                       `json:"adopt_label,omitempty"`
 	Name                string                       `json:"name"`
 	CreatedAt           time.Time                    `json:"created_at,omitzero"`
@@ -1208,6 +1213,7 @@ type WorkstreamView struct {
 	RunAs            string            `json:"run_as,omitempty"`
 	OwnerOnClaim     string            `json:"owner_on_claim"`
 	PlanAutoStart    bool              `json:"plan_auto_start"`
+	RankConfirmAbove int               `json:"rank_confirm_above"`
 	AdoptLabel       string            `json:"adopt_label,omitempty"`
 	Name             string            `json:"name"`
 	Limits           StageLimits       `json:"limits"`
@@ -1217,7 +1223,7 @@ type WorkstreamView struct {
 func (s *State) WorkstreamViews() []WorkstreamView {
 	out := make([]WorkstreamView, 0, len(s.Workstreams))
 	for name, ws := range s.Workstreams {
-		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings()})
+		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

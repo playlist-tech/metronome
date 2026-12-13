@@ -21,10 +21,6 @@ const (
 
 	EvItemRolloutUpdated = "item_rollout_updated"
 
-	VerdictDone         = "done"
-	VerdictFailed       = "failed"
-	VerdictNeedsPerson  = "needs_person"
-	VerdictWaiting      = "waiting"
 	StageMoving         = "moving"
 	StageQueued         = "queued"
 	StageNeedsPerson    = "needs-person"
@@ -77,7 +73,7 @@ type DeployFollowUp struct {
 
 // DeployResult is what an adapter returns for the build a deploy run carried.
 type DeployResult struct {
-	Verdict   string           `json:"verdict"`
+	Verdict   AdapterVerdict   `json:"verdict"`
 	Summary   string           `json:"summary,omitempty"`
 	Build     string           `json:"build,omitempty"`
 	Link      string           `json:"link,omitempty"`
@@ -220,7 +216,7 @@ func (w WakeCondition) resolve(now time.Time) (time.Time, error) {
 // DeployRecord is an item's Deploy history: the latest result and what the stage shows.
 type DeployRecord struct {
 	Status   StageStatus
-	Verdict  string
+	Verdict  AdapterVerdict
 	Build    string
 	Evidence []string
 	Wake     time.Time
@@ -604,7 +600,7 @@ func (s *State) applyDeploy(e Event) error {
 			if run := s.Runs[p.RunID]; run != nil {
 				by = run.RunnerID
 			}
-			state := map[string]string{VerdictDone: StageDone, VerdictFailed: StageFailed, VerdictNeedsPerson: StageNeedsPerson, VerdictWaiting: StageQueued}[p.Result.Verdict]
+			state := map[AdapterVerdict]string{VerdictDone: StageDone, VerdictFailed: StageFailed, VerdictNeedsPerson: StageNeedsPerson, VerdictWaiting: StageQueued}[p.Result.Verdict]
 			rec.Status = StageStatus{State: state, Line: deployLine(p.Result), By: by, Link: p.Result.Link}
 			if p.Result.Link == "" && len(p.Result.Evidence) > 0 {
 				rec.Status.Link = p.Result.Evidence[0]

@@ -351,6 +351,8 @@ func renameFieldClassification() map[string]string {
 			settingDefaults.builtInLimits{struct} slackAskOwner.post{struct} storedSettings.limits{struct}
 			storedSettings.merge{struct} storedSettings.planGate{struct} storedSettings.release{struct}
 			storedSettings.review{struct}
+			Item.PendingRank{struct} Item.Ranking{struct} Item.Watch{struct} ItemWatch.Findings[]{struct}
+			Finding.Reactions[]{struct} SourceSpec.Watch{struct}
 		`,
 
 		"identity": `
@@ -408,10 +410,14 @@ func renameFieldClassification() map[string]string {
 			PartialReviewSettings.Command PartialReviewSettings.PRFooter PartialReviewSettings.ReplyFooter ReviewSettings.Command
 			ReviewSettings.PRFooter ReviewSettings.ReplyFooter Run.LastNote
 			slackAskOwner.postedTitle slackAskOwner.fallbackTitle
+			Finding.Summary Finding.Details Finding.Evidence[] Finding.Attributes{value} Finding.Component
+			ItemWatch.Component ItemWatch.Key Ranking.Reason Ranking.Ask Ranking.Evidence[] WatchSpec.Component
 		`,
 		"metadata": `
 			AccessRequest.Addressees[] AccessRequest.DecidedBy AccessRequest.ID AccessRequest.Requester
 			AccessRequest.Status AccessRequest.Workstream State.accessRequests{key}
+			Finding.ID Finding.Attributes{key} FindingReaction.By FindingReaction.Reaction ItemWatch.Source
+			Ranking.Actor Ranking.By Ranking.ConfirmedBy WatchSpec.DedupeKey WatchSpec.Owner WatchSpec.Window
 			Slice.FeedbackRule Slice.KeptApprovalHead TriageAsk.CommentIDs[] TriageAsk.FlagID TriageAsk.HeadSHA TriageAsk.LatestCommentID
  AutoMergeAttempt.Outcome AutoMergeHold.AttemptID AutoMergeRecord.ApprovedBy AutoMergeRecord.ApprovedKind
  AutoMergeStart.AttemptID AutoMergeStart.HeadSHA AutoMergeStart.HoldID AutoMergeStart.Method AutoMergeStart.SliceID

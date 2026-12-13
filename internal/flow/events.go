@@ -136,6 +136,7 @@ type itemAdded struct {
 	Value          float64      `json:"value"`
 	PredictedTier  int          `json:"predicted_tier"`
 	Rank           int          `json:"rank"`
+	RankReason     string       `json:"rank_reason,omitempty"`
 	Slices         []SliceSpec  `json:"slices,omitempty"`
 	TierDefaulted  bool         `json:"tier_defaulted,omitempty"`
 	Started        string       `json:"started,omitempty"`
@@ -437,6 +438,12 @@ func (s *State) apply(e Event) error {
 		}
 	case EvCriteriaRevised, EvCriteriaPRSynced:
 		return s.applyCriteria(e)
+	case EvItemRanked, EvItemRankProposed, EvWorkstreamRankConfirmSet:
+		return s.applyRanking(e)
+	case EvFindingRecorded, EvFindingsDropped:
+		return s.applyFinding(e)
+	case EvFindingReacted:
+		return s.applyFindingReaction(e)
 	case EvTriageAskRecorded, EvTriageAskCleared:
 		return s.applyTriageAsk(e)
 	case EvReviewHoldRecorded, EvReviewHoldCleared:
@@ -510,7 +517,7 @@ func (s *State) apply(e Event) error {
 		}
 		it := s.Items[p.ItemID]
 		if it == nil {
-			it = &Item{ID: p.ItemID, Workstream: p.Workstream, Ref: p.Ref, Title: p.Title, Intent: p.Intent, Owner: p.Owner, SourceOwner: p.Owner, Rank: p.Rank, TierDefaulted: p.TierDefaulted, AddedAt: e.At, Labels: []string{}, Slices: []string{}}
+			it = &Item{ID: p.ItemID, Workstream: p.Workstream, Ref: p.Ref, Title: p.Title, Intent: p.Intent, Owner: p.Owner, SourceOwner: p.Owner, Rank: p.Rank, sourceRank: p.Rank, TierDefaulted: p.TierDefaulted, AddedAt: e.At, Labels: []string{}, Slices: []string{}}
 			s.Items[it.ID] = it
 			s.byRef[it.Ref] = it.ID
 		} else if it.Status != ItemReady {
@@ -670,6 +677,10 @@ func (s *State) apply(e Event) error {
 			OwnerFromSource: true,
 		}
 		s.Items[p.ItemID].resetPRCheck()
+		s.Items[p.ItemID].sourceRank = p.Rank
+		if p.RankReason != "" {
+			s.Items[p.ItemID].Ranking = &Ranking{Rank: p.Rank, Reason: p.RankReason, By: RankBySource, At: e.At}
+		}
 		if p.Takeover != nil {
 			s.Items[p.ItemID].takeoverSeq = e.Seq
 		}
@@ -787,7 +798,7 @@ func (s *State) apply(e Event) error {
 		if planningRefresh {
 			break
 		}
-		it.Rank = p.Rank
+		it.applySourceRank(p.Rank)
 		if e.Type == EvItemRestored || !slices.Equal(it.PRs, p.PRs) || it.PRsComplete != p.PRsComplete {
 			it.resetPRCheck()
 		}

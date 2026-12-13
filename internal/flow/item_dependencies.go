@@ -143,6 +143,11 @@ func (s *State) ItemView(id string) Item {
 		it.Amend = &amend
 	}
 	it.SourceTargetID = SourceTargetID(it.SourceTarget)
+	if it.Watch != nil {
+		watch := *it.Watch
+		watch.Count = len(watch.Findings)
+		it.Watch = &watch
+	}
 	if it.Assignment != nil {
 		assignment := *it.Assignment
 		it.Assignment = &assignment

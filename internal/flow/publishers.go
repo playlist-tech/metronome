@@ -122,6 +122,9 @@ func (d *decider) savePublisher(ws string, spec PublisherSpec, old *StoredPublis
 	if spec.Stage != "" && spec.Stage != PublisherStageDeploy {
 		return fail(CodeInvalid, "publisher stage must be empty or deploy")
 	}
+	if spec.Watch != nil {
+		return fail(CodeInvalid, "only a source can be a watcher")
+	}
 	if err := d.validateLoop(ws, "publish", &spec.SourceSpec); err != nil {
 		return err
 	}
