@@ -57,7 +57,7 @@ func TestGitHubCommentPublisherFlags(t *testing.T) {
 	})
 	var out, notes bytes.Buffer
 	base := []string{"github", "publish", "--instance=a"}
-	for _, flags := range [][]string{nil, {"--claim=invalid"}, {"--claim=comment", "--claim-login="}, {"--claim=comment", "--claim-login=bad\n"}, {"--claim=comment", "--assignee="}, {"--claim=comment", "--map=claimed="}, {"--claim=comment", "--status-field=Status"}, {"--claim=comment", "--label="}, {"--claim=comment", "--label=a,b"}} {
+	for _, flags := range [][]string{nil, {"--claim=invalid"}, {"--claim=comment", "--claim-login="}, {"--claim=comment", "--claim-login=bad\n"}, {"--claim=comment", "--assignee="}, {"--claim=comment", "--map=claimed="}, {"--claim=comment", "--status-field=Status"}, {"--claim=comment", "--project-add"}, {"--claim=comment", "--label="}, {"--claim=comment", "--label=a,b"}} {
 		if code := cli.RunWithDeps(t.Context(), append(slices.Clone(base), flags...), &out, &notes, cli.Deps{Projects: stub}); code != 2 {
 			t.Fatal(flags, code, notes.String())
 		}
@@ -110,5 +110,20 @@ func TestGitHubPublisherAuthorFailureExit(t *testing.T) {
 	code := cli.RunWithDeps(t.Context(), []string{"github", "publish", "--claim=comment", "--instance=a"}, io.Discard, &notes, cli.Deps{Projects: stub})
 	if code != 78 || !strings.Contains(notes.String(), "author mismatch; correct credentials") {
 		t.Fatal(code, notes.String())
+	}
+}
+
+func TestGitHubPublisherProjectAddFlag(t *testing.T) {
+	for _, flags := range [][]string{nil, {"--project-add"}, {"--project-add=false"}} {
+		var got *bool
+		stub := publisherStub(func(options github.PublishOptions, _ io.Reader) error {
+			got = &options.ProjectAdd
+			return nil
+		})
+		args := append([]string{"github", "publish", "--project=acme/3", "--instance=a", "--assignee=pat"}, flags...)
+		var notes bytes.Buffer
+		if code := cli.RunWithDeps(t.Context(), args, io.Discard, &notes, cli.Deps{Projects: stub, Stdin: strings.NewReader("")}); code != 0 || got == nil || *got != slices.Equal(flags, []string{"--project-add"}) {
+			t.Fatal(flags, code, got, notes.String())
+		}
 	}
 }

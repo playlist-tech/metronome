@@ -894,6 +894,15 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   and intake targets remain unchanged. Paired explicit last-holder drops deliver `claim_released`;
   legacy drops and lease expiry remain `stalled`. Removing sources needs external cleanup. The
   snapshot race between instances remains unchanged. See [claim comments](docs/intake.md#github-claim-comments).
+- GitHub project add (2026-12-13): GitHub connector `project_add=true` (requires `project`, refused with
+  `comment_claims=write`) passes `--project-add` to the paired label-claim publisher. Off by default.
+  On a mapped transition for an issue not on the project, the publisher adds it with
+  `addProjectV2ItemById`, sets no rank, and sets Status from the map. It reads `ProjectV2.public` and the
+  issue's `Repository.visibility` from GitHub and never adds a `PRIVATE` or `INTERNAL` repository's issue to a
+  public project (or to a project whose visibility it could not read); it notes the issue and reason instead.
+  Failed visibility reads or adds are noted and do not fail the round. Publisher state records that an issue
+  has been on the project (also implied by a stored Status), so an issue is added at most once per item and
+  one a person removes is not re-added; it gets the "not on project" note.
 - GitHub issue planning intake (2026-12-03): `github issues --plan` opts into item-level acceptance criteria
   and omits pre-planned slices. More than 50 criteria on any issue fails the command without backlog JSON.
   Default output still carries all criteria in the authored slice. Ready intake preserves existing authored
