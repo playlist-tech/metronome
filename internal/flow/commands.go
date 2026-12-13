@@ -336,6 +336,9 @@ func (e *Engine) IntakeSourceWithIgnored(ctx context.Context, actor, requestID, 
 		if ws == nil || ws.Sources[source] == nil {
 			return Result{}, errUnknown("source", source)
 		}
+		if ws.Sources[source].Watch != nil {
+			return Result{}, fail(CodeInvalid, "source %s is a watcher; it records findings, not a backlog", source)
+		}
 	}
 	return e.executeLocked(ctx, actor, requestID, func(d *decider) error {
 		items = d.s.canonicalBacklog(items)
@@ -375,7 +378,7 @@ func (e *Engine) IntakeSourceWithIgnored(ctx context.Context, actor, requestID, 
 				continue
 			}
 			known[it.Ref] = it
-			if it.Workstream == workstream && it.Source == source && it.SourceTarget == target {
+			if it.Workstream == workstream && it.Source == source && it.SourceTarget == target && it.Watch == nil {
 				existing = append(existing, it)
 			}
 		}
@@ -438,7 +441,7 @@ func (e *Engine) IntakeSourceWithIgnored(ctx context.Context, actor, requestID, 
 						specs := slices.Clone(bi.Slices)
 						imported = &specs
 					}
-					if it.Rank != rank || it.Title != bi.Title || it.Intent != bi.Intent || it.Details != bi.Details || !slices.Equal(it.Criteria, bi.Criteria) || !slices.Equal(it.Labels, bi.Labels) || !slices.Equal(it.PRs, bi.PRs) || it.PRsComplete != bi.PRsComplete || !slices.Equal(it.After, bi.After) || it.Started != bi.Started || takeover != nil || imported != nil {
+					if it.sourceRank != rank || it.Title != bi.Title || it.Intent != bi.Intent || it.Details != bi.Details || !slices.Equal(it.Criteria, bi.Criteria) || !slices.Equal(it.Labels, bi.Labels) || !slices.Equal(it.PRs, bi.PRs) || it.PRsComplete != bi.PRsComplete || !slices.Equal(it.After, bi.After) || it.Started != bi.Started || takeover != nil || imported != nil {
 						d.emit(EvItemUpdated, itemUpdated{Criteria: bi.Criteria, ItemID: it.ID, Rank: rank, Title: bi.Title, Intent: bi.Intent, Details: bi.Details, Labels: bi.Labels, PRs: bi.PRs, PRsComplete: bi.PRsComplete, After: bi.After, Started: bi.Started, Takeover: takeover, ImportedSlices: imported})
 					}
 					if imported != nil {

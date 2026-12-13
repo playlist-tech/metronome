@@ -104,6 +104,46 @@ for items imported before this feature. A ref that belongs to another source or 
 over. Ref uniqueness, Ready capacity and WIP limits remain shared. Failed, invalid or superseded rounds
 sync nothing. Removing a source leaves its items and provenance intact.
 
+### Watcher sources
+
+A watcher is a stored source that reports findings about one component instead of mirroring a backlog. Mark
+a source as a watcher with `--watch-component NAME --watch-dedupe-key KEY --watch-owner ID` on `source add` or
+`source set`, plus optional `--watch-window D` (default `24h`) and `--watch-rate-limit N` (default `0`, no
+limit). On `source set` any one of these flags changes just that setting of an existing watcher, and
+`--no-watch` turns the watcher back into a plain source. Over HTTP the same settings are the source's `watch`
+object: `component`, `dedupe_key`, `owner`, `window` and `rate_limit`; a `source set` patch changes only the
+fields it names, and `"no_watch": true` clears the watcher. A watcher cannot be paired with a publisher, and dispatchers and publishers cannot
+be watchers.
+
+The watcher's command prints one `{"findings":[…]}` object instead of `items`. Each finding has a `summary`
+(at most 200 bytes), optional `details`, `component` (defaults to the watcher's), `evidence` (absolute HTTP(S)
+links), `attributes` and `tier` (0 to 3, default 1). `attributes` must hold the watcher's dedupe key, for
+example `{"fingerprint":"E1"}`. At most 100 findings are accepted per round.
+
+- Findings for the same component and dedupe key value join one Backlog item while each arrives within the
+  window of the previous one. Every finding is kept on the item's `watch.findings` as evidence, with an ID
+  such as `I4.F2`. A finding after the window, or after the item is done or dropped, opens a new item.
+- A new item is owned by the watcher's owner, titled `COMPONENT: SUMMARY`, ranked after the workstream's Ready
+  items, and records that it waits for the prioritizer. Its predicted tier is the first finding's tier and
+  rises to the highest tier any later finding in the cluster reports while the item is Ready or shelved, so
+  an escalating cluster reaches the rank-confirmation tier. Watcher items are not reconciled like a backlog:
+  a round with no findings changes nothing, and a watcher's `items` output is refused. Snapshot intake never
+  reconciles finding items, including after the watcher is removed or stops watching and a backlog source
+  takes its name.
+- Watcher items count toward the workstream's Ready limit. While Ready is full, a finding that would open a
+  new item is dropped and counted on the source's `dropped`; findings that join an open item still record.
+- `rate_limit` caps the findings the watcher may record in this workstream per window. A finding over the
+  limit is dropped: its item counts it in `watch.dropped`, and a dropped finding that would have opened a new
+  item is counted on the source's `dropped`. An item stops taking evidence at 500 findings and counts the rest
+  as dropped.
+- People react to a finding with `metronome backlog react ITEM FINDING useful|not_useful|mute`
+  (`POST /v1/items/{id}/findings/{finding}/reaction`). Each person keeps one current reaction per finding.
+  The watcher sees its items, findings, reactions and drop counts in the `METRONOME_ITEMS` snapshot and on
+  the board, and decides what to do with them; Metronome does not suppress findings itself.
+- `GET /v1/board` carries a summary of each item's `watch`: `count`, `dropped`, and each finding's `id`,
+  `summary`, `tier`, timestamps and `reactions`, without `details`, `evidence`, `attributes` or `component`.
+  `GET /v1/board?findings=full` returns every finding in full, as the `METRONOME_ITEMS` snapshot does.
+
 ### Migrate open items to a stored source
 
 An instance operator can explicitly adopt listed refs from legacy intake, another stored source, or an old

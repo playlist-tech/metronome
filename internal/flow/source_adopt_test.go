@@ -152,3 +152,16 @@ func TestSourceAdoptPreviousStoredTarget(t *testing.T) {
 		t.Fatalf("destination did not restore the same item: %+v", after)
 	}
 }
+
+func TestSourceAdoptRefusesAWatcherSource(t *testing.T) {
+	h := watcherHarness(t, flow.WatchSpec{Component: "checkout", DedupeKey: "fingerprint", Owner: "pat"})
+	before := h.eng.LastSeq()
+	_, err := h.eng.PrecheckSourceAdoption(ctx(), "operator", "", "default", "checkout-watch", []string{"ACME-1"})
+	wantCode(t, err, flow.CodeConflict)
+	items := sourceItems(1)
+	_, err = h.eng.AdoptSourceItems(ctx(), "operator", "", "default", "checkout-watch", []string{items[0].Ref}, items, false)
+	wantCode(t, err, flow.CodeConflict)
+	if h.eng.LastSeq() != before {
+		t.Fatal("refused adoption wrote events")
+	}
+}
