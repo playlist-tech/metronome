@@ -27,6 +27,7 @@ var (
 	blockersHeadingPattern = regexp.MustCompile(`(?i)^[\s>#*_]*blockers?[\s*_]*:?[\s*_]*$`)
 	blockerItemPattern     = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)])\s+(.*)$`)
 	severityPattern        = regexp.MustCompile(`(?i)^(?:[*_]*[\[(]\s*(low|medium|high|critical)\s*[\])][*_]*|[*_]*(low|medium|high|critical)[*_]*\s*(?:[:\x{2013}\x{2014}]|-\s)[*_]*)[\s:-]*`)
+	markdownHeadingPattern = regexp.MustCompile(`^\s{0,3}(?:#{1,6}(?:\s|$)|\*\*[^*]+\*\*:?\s*$)`)
 	locationPattern        = regexp.MustCompile("^`?([^\\s:`]+):(\\d+)(?:-(\\d+))?`?[\\s:\\x{2013}\\x{2014}-]*")
 )
 
@@ -56,24 +57,39 @@ func (b verdictBlocker) location() string {
 }
 
 func parseVerdictBlockers(body string) ([]verdictBlocker, bool) {
-	var blockers []verdictBlocker
-	var isVerdict, inBlockers bool
+	var items []string
+	var isVerdict, inBlockers, inItem, blank bool
+	itemIndent := -1
 	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
 		switch {
 		case verdictLinePattern.MatchString(line):
 			isVerdict, inBlockers = true, false
 		case blockersHeadingPattern.MatchString(line):
-			inBlockers = true
-		case !inBlockers || strings.TrimSpace(line) == "":
+			inBlockers, inItem, blank, itemIndent = true, false, false, -1
+		case !inBlockers:
+		case strings.TrimSpace(line) == "":
+			blank = true
 		default:
 			match := blockerItemPattern.FindStringSubmatch(line)
-			if match == nil {
+			switch {
+			case match != nil && (itemIndent < 0 || indent <= itemIndent):
+				items = append(items, match[1])
+				itemIndent, inItem = indent, true
+			case match != nil, blank && indent > itemIndent && itemIndent >= 0:
+				inItem = false
+			case blank || itemIndent < 0 || markdownHeadingPattern.MatchString(line):
 				inBlockers = false
-				continue
+			case inItem:
+				items[len(items)-1] += " " + strings.TrimSpace(line)
 			}
-			if blocker, ok := parseVerdictBlocker(match[1]); ok {
-				blockers = append(blockers, blocker)
-			}
+			blank = false
+		}
+	}
+	var blockers []verdictBlocker
+	for _, item := range items {
+		if blocker, ok := parseVerdictBlocker(item); ok {
+			blockers = append(blockers, blocker)
 		}
 	}
 	return blockers, isVerdict

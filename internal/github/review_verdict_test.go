@@ -267,3 +267,97 @@ func TestParseVerdictBlockerSeverityMarkers(t *testing.T) {
 		})
 	}
 }
+
+func TestParseVerdictBlockersNestedDetailAndWrappedLines(t *testing.T) {
+	body := verdictBody(
+		"- [LOW] Rename the helper",
+		"  - the old name is used in three places",
+		"    and in the docs",
+		"- [MEDIUM] `internal/a.go:12` The loader drops the error",
+		"  when the file is missing, so callers see an empty config",
+		"- [HIGH] Missing nil check",
+		"",
+		"  A second paragraph of detail for the HIGH finding.",
+		"",
+		"- [CRITICAL] Token is logged",
+	)
+	got, _ := parseVerdictBlockers(body)
+	want := []verdictBlocker{
+		{Severity: "LOW", Text: "Rename the helper"},
+		{Severity: "MEDIUM", Path: "internal/a.go", Line: 12, EndLine: 12, Text: "The loader drops the error when the file is missing, so callers see an empty config"},
+		{Severity: "HIGH", Text: "Missing nil check"},
+		{Severity: "CRITICAL", Text: "Token is logged"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestVerdictLowBlockerDetailSubBulletDoesNotStartRework(t *testing.T) {
+	body := verdictBody("- [LOW] Rename the helper", "  - detail that is not a finding")
+	sl, settings, snap, activity, now := verdictFixture(body, verdictHead)
+	action, _, _, err := reviewTrigger(sl, settings, activity, snap, now, func(string) (bool, error) { return true, nil }, "pat", approvalCover{})
+	if err != nil || action != nil {
+		t.Fatal(action, err)
+	}
+}
+
+func TestVerdictWrappedLineDoesNotHideLaterBlocker(t *testing.T) {
+	body := verdictBody("- [LOW] Rename the helper because the name", "no longer matches what it does", "- [HIGH] Missing nil check")
+	sl, settings, snap, activity, now := verdictFixture(body, verdictHead)
+	action, _, _, err := reviewTrigger(sl, settings, activity, snap, now, func(string) (bool, error) { return true, nil }, "pat", approvalCover{})
+	if err != nil || action == nil || !slicesContainsID(action.Request.Comments, "R1") {
+		t.Fatal(action, err)
+	}
+}
+
+func TestParseVerdictBlockersEndAtHeading(t *testing.T) {
+	body := "Verdict: HUMAN_REVIEW\n\nBlockers:\n- [HIGH] Missing nil check\n## Notes\n- not a blocker\n\nBlockers:\nNone.\n- not a blocker either\n"
+	got, _ := parseVerdictBlockers(body)
+	if len(got) != 1 || got[0].Text != "Missing nil check" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestHandledVerdictIsNotShownInStatus(t *testing.T) {
+	sl, settings, snap, activity, now := verdictFixture(verdictBody("- [HIGH] Missing nil check", "- [LOW] Rename the helper"), verdictHead)
+	sl.ReviewHandled = []string{"R1"}
+	action, _, _, err := reviewTrigger(sl, settings, activity, snap, now, func(string) (bool, error) { return true, nil }, "pat", approvalCover{})
+	if err != nil || (action != nil && slicesContainsID(action.Request.Comments, "R1")) {
+		t.Fatal(action, err)
+	}
+	if status := explainFixture(t, sl, settings, snap, activity, approvalCover{}, nil); strings.Contains(status, "verdict") {
+		t.Fatal(status)
+	}
+}
+
+func TestVerdictCoveredByApprovalIsNotShownAsRework(t *testing.T) {
+	sl, settings, snap, activity, now := verdictFixture(verdictBody("- [HIGH] Missing nil check", "- [LOW] Rename the helper"), verdictHead)
+	activity.ReviewBodies[0].State = ReviewApproved
+	cover := approvalCover{at: activity.ReviewBodies[0].CreatedAt.Add(time.Minute)}
+	action, _, _, err := reviewTrigger(sl, settings, activity, snap, now, func(string) (bool, error) { return true, nil }, "pat", cover)
+	if err != nil || (action != nil && slicesContainsID(action.Request.Comments, "R1")) {
+		t.Fatal(action, err)
+	}
+	status := explainFixture(t, sl, settings, snap, activity, cover, nil)
+	if !strings.Contains(status, "verdict summary from `sentry[bot]`](https://example.com/r1): covered by an approval at this head") ||
+		strings.Contains(status, "LOW verdict blocker") || strings.Contains(status, "**Acting on**") || strings.Contains(status, "quiet period") {
+		t.Fatal(status)
+	}
+}
+
+func TestVerdictLowBlockerTextCannotBreakStatusLink(t *testing.T) {
+	body := verdictBody("- [LOW] x](https://evil.example) @someone ![img](https://evil.example/i.png) [y] \\")
+	sl, settings, snap, activity, _ := verdictFixture(body, verdictHead)
+	status := explainFixture(t, sl, settings, snap, activity, approvalCover{}, nil)
+	line := ""
+	for _, l := range strings.Split(status, "\n") {
+		if strings.Contains(l, "LOW verdict blocker") {
+			line = l
+		}
+	}
+	want := "- [LOW verdict blocker (x\\]\\(https://evil.example\\) @\u200bsomeone \\!\\[img\\]\\(https://evil.example/i.png\\) \\[y\\] \\\\)](https://example.com/r1): "
+	if !strings.HasPrefix(line, want) || strings.Contains(status, "@someone") {
+		t.Fatalf("%q\n%s", line, status)
+	}
+}
