@@ -196,8 +196,12 @@ func reconcileInPhase(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings
 	discoveredMerge := discovered && snap.State == PRMerged && discovers(sl)
 	hasMergeTimes := !sl.SubmittedAt.IsZero() && !snap.MergedAt.IsZero()
 	mergedAfterSubmit := hasMergeTimes && snap.MergedAt.After(sl.SubmittedAt)
-	if snap.State != PROpen && !known && !(discoveredMerge && mergedAfterSubmit) {
-		if discoveredMerge && hasMergeTimes {
+	claimedAt := sl.ClaimedAt()
+	mergedDuringRun := hasMergeTimes && !claimedAt.IsZero() && snap.MergedAt.After(claimedAt)
+	if snap.State != PROpen && !known && !(discoveredMerge && (mergedAfterSubmit || mergedDuringRun)) {
+		if discoveredMerge && hasMergeTimes && !claimedAt.IsZero() {
+			note("PR on branch %s merged at %s, before this slice's run started at %s; Metronome never recorded it for this slice; nothing recorded", sl.Branch, snap.MergedAt.Format(time.RFC3339Nano), claimedAt.Format(time.RFC3339Nano))
+		} else if discoveredMerge && hasMergeTimes {
 			note("PR on branch %s merged at %s, not after this slice was submitted at %s; Metronome never recorded it for this slice; nothing recorded", sl.Branch, snap.MergedAt.Format(time.RFC3339Nano), sl.SubmittedAt.Format(time.RFC3339Nano))
 		} else {
 			note("the only PR on branch %s is %s, which Metronome never recorded for this slice; nothing recorded", sl.Branch, strings.ToLower(string(snap.State)))

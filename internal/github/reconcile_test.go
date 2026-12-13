@@ -79,6 +79,21 @@ func TestDiscoveredPRReconcile(t *testing.T) {
 			}
 		})
 	}
+	claimed := sl
+	claimed.RunWindows = []flow.RunWindow{{RunID: "R1", Start: t0.Add(-10 * time.Minute)}}
+	mergedBeforeSubmit := *merged
+	mergedBeforeSubmit.MergedAt = t0.Add(-time.Minute)
+	actions, notes = reconcile(claimed, &mergedBeforeSubmit, settings, review, true)
+	if len(notes) != 0 || len(actions) != 2 || actions[0].Event != "pr-opened" || actions[1].Event != "merged" ||
+		!actions[1].Request.MergedAt.Equal(mergedBeforeSubmit.MergedAt) {
+		t.Fatal("a PR merged during the run, before its submit was recorded, must be adopted:", actions, notes)
+	}
+	mergedBeforeClaim := *merged
+	mergedBeforeClaim.MergedAt = t0.Add(-11 * time.Minute)
+	actions, notes = reconcile(claimed, &mergedBeforeClaim, settings, review, true)
+	if len(actions) != 0 || len(notes) != 1 || !strings.Contains(notes[0], "before this slice's run started") {
+		t.Fatal("a PR merged before the run started must be ignored:", actions, notes)
+	}
 	withoutMerger := *merged
 	withoutMerger.MergedBy = ""
 	actions, notes = reconcile(sl, &withoutMerger, settings, review, true)
