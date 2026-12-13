@@ -179,3 +179,28 @@ func TestBoardPageStagesRunnerPicker(t *testing.T) {
 	page.click(`[data-key="runner:cloud-runner"]`)
 	page.waitFor(`[...document.querySelectorAll('[role="status"]')].some(node => node.textContent.includes('would be assigned to cloud-runner') && node.textContent.includes('Nothing changed'))`)
 }
+
+func TestBoardPageStagesChoicesSurviveNavigation(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&stages=full&fill=1&off=test&density=compact")
+	page.waitFor(`document.querySelector('[data-stage="review"] [data-key="collapse-review"]')`)
+	page.click(`[data-key="collapse-review"]`)
+	page.waitFor(`new URLSearchParams(location.search).get('collapsed') === 'review'`)
+	kept := `(() => {
+		const query = new URLSearchParams(location.search);
+		return query.get('collapsed') === 'review' && query.get('off') === 'test' && query.get('density') === 'compact' &&
+			document.querySelector('[data-stage="review"][data-collapsed]') && !document.querySelector('[data-stage="test"]') && document.querySelector('[data-compact-card]');
+	})()`
+	page.click(`[data-key="view:done"]`)
+	page.waitFor(`document.querySelector('[data-done-view]')`)
+	page.check(`new URLSearchParams(location.search).get('collapsed') === 'review'`)
+	page.click(`[data-key="done-back"]`)
+	page.waitFor(kept)
+	page.click(`[data-compact-card] a`)
+	page.waitFor(`document.querySelector('[role="dialog"]') && location.pathname.startsWith('/items/') && new URLSearchParams(location.search).get('collapsed') === 'review'`)
+	page.key("Escape")
+	page.waitFor(`!document.querySelector('[role="dialog"]') && location.pathname === '/'`)
+	page.check(kept)
+	page.click(`[data-key="view:board"]`)
+	page.waitFor(kept)
+}
