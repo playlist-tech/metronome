@@ -75,6 +75,32 @@ func TestPollBlockingFindingAfterApproval(t *testing.T) {
 	})
 }
 
+func TestPollBlockingFindingRewordsOpenAsk(t *testing.T) {
+	test := newBlockingFindingPoll(t, 0)
+	test.approveTriage()
+	test.triageComment("conversation")
+	test.poll()
+	before := slice(t, test.engine).TriageAsk
+	if before == nil || before.Closed || before.Blocking {
+		t.Fatal(before)
+	}
+	test.finding("conversation", "reviewer-bot[bot]", true, "**MEDIUM**: the retry loop never backs off.")
+	test.poll()
+	after := slice(t, test.engine).TriageAsk
+	if after == nil || after.Closed || !after.Blocking {
+		t.Fatal(after)
+	}
+	test.engine.View(func(s *flow.State) {
+		old, current := s.Flags[before.FlagID], s.Flags[after.FlagID]
+		if current == nil || current.Closed || !strings.Contains(current.Question, "blocking finding") || !strings.Contains(current.Question, "after it was approved") {
+			t.Fatal(current)
+		}
+		if current.Owner != old.Owner || (after.FlagID != before.FlagID && !old.Closed) {
+			t.Fatal(old, current)
+		}
+	})
+}
+
 func TestPollBlockingFindingIsIgnoredWhenItDoesNotQualify(t *testing.T) {
 	for _, tc := range []struct {
 		name, login, body string
@@ -157,6 +183,16 @@ func TestFindingSeverityOf(t *testing.T) {
 		{"Severity: medium", github.SeverityMedium},
 		{"severity - High", github.SeverityHigh},
 		{"LOW: a\n\nHIGH: b", github.SeverityHigh},
+		{"MEDIUM: SQL injection in handler", github.SeverityMedium},
+		{"**HIGH** — unbounded loop", github.SeverityHigh},
+		{"CRITICAL token logged in plain text", github.SeverityCritical},
+		{"HIGH: 0-day in the parser", github.SeverityHigh},
+		{"| HIGH | 0 |", github.SeverityNone},
+		{"- MEDIUM: 0", github.SeverityNone},
+		{"**CRITICAL**: none found", github.SeverityNone},
+		{"| LOW | 0 |", github.SeverityNone},
+		{"| Severity | Count |\n|---|---|\n| CRITICAL | 0 |\n| HIGH | 0 |\n| MEDIUM | 0 |\n| LOW | 0 |", github.SeverityNone},
+		{"| CRITICAL | 0 |\n| HIGH | 0 |\n| MEDIUM | 1 |\n\n**MEDIUM**: the retry loop never backs off.", github.SeverityMedium},
 		{"High level summary: all good", github.SeverityNone},
 		{"The medium-sized change is fine", github.SeverityNone},
 		{"", github.SeverityNone},
