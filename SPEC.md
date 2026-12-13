@@ -30,7 +30,8 @@ A stage that is not listed does not exist for the workstream: it has no limit in
 board or `workstream list`, takes no claims and creates no runs. Without Release, every tier finishes at its
 last merge, a release claim naming the workstream or one of its items is refused, and the board shows no
 Release column. Release cannot be turned off while an item in the workstream is in or waiting for
-Release. Refine, Test and Deploy have no runs yet, so listing them changes only what the full-stage board
+Release; at runtime that is a 409, and from the instance file the workstream keeps its stages with a
+`config:` note until a restart after the item finishes. Refine, Test and Deploy have no runs yet, so listing them changes only what the full-stage board
 shows.
 
 Stage skip rules (Decided): `stage_skips` lets an item skip an optional stage (`refine`, `test` or
@@ -38,9 +39,11 @@ Stage skip rules (Decided): `stage_skips` lets an item skip an optional stage (`
 hold: `max_tier` (the item's tier is at most N), `label` (the item has the label, case-insensitive) and
 `criteria` (`present` or `none` for the item's acceptance criteria). On the CLI a rule is written
 `STAGE:max_tier=N,label=NAME,criteria=present|none`, with rules separated by `;`. Refine rules are checked,
-with the predicted tier, when planning starts; Test and Release rules are checked, with the confirmed tier,
-when the plan is approved. The first matching rule for a stage records a `stage_skipped` event, written by
-`metronome`, with the stage, the rule and its text. The item keeps `skipped_stages`, and its timeline shows
+with the predicted tier, when planning starts, and a `max_tier` condition never matches a tier that was
+defaulted because the item was not sized; Test and Release rules are checked, with the confirmed tier,
+when the plan is approved. The first matching rule for a stage records a `stage_skipped` event with the
+stage, the rule and its text, attributed to the command that reached the stage (`metronome` under the plan
+gate). The item keeps `skipped_stages`, and its timeline shows
 "skipped Test by the workstream rule: test when tier at most 1". A skip is recorded once and is not
 withdrawn when the item or the rule changes later. A skipped Release behaves as Release turned off for that
 item.

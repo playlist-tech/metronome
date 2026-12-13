@@ -151,7 +151,7 @@ func TestFullStageWorkstreamSkipsTestByRule(t *testing.T) {
 			if err := json.Unmarshal(event.Data, &payload); err != nil {
 				t.Fatal(err)
 			}
-			if event.Actor != flow.SystemActor {
+			if event.Actor != "pat" {
 				t.Fatal(event.Actor)
 			}
 			skipped = append(skipped, payload)
@@ -317,5 +317,80 @@ func TestParseStageSkips(t *testing.T) {
 		if _, err := flow.ParseStageSkips(bad); err == nil {
 			t.Fatal(bad)
 		}
+	}
+}
+
+func TestRefineTierRuleIgnoresDefaultedTier(t *testing.T) {
+	h := newHarness(t, nil)
+	h.workstream("team", flow.PartialLimits{})
+	h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", fullStages, []flow.StageSkipRule{{Stage: "refine", MaxTier: intp(3)}}))
+	h.ok(h.eng.SyncBacklog(ctx(), "pat", "", "team", []flow.BacklogItem{{Ref: "ACME-1", Title: "Unsized", Owner: "pat"}, {Ref: "ACME-2", Title: "Sized", Owner: "pat", PredictedTier: intp(1)}}))
+	if !h.item("I1").TierDefaulted {
+		t.Fatal("tier not defaulted")
+	}
+	h.ok(h.eng.StartPlan(ctx(), "pat", "", "team", "I1"))
+	h.ok(h.eng.StartPlan(ctx(), "pat", "", "team", "I2"))
+	if got := h.item("I1").SkippedStages; len(got) != 0 {
+		t.Fatalf("unsized item skipped %+v", got)
+	}
+	if !h.item("I2").Skipped("refine") {
+		t.Fatal("sized item did not skip refine")
+	}
+}
+
+func TestStageSkipsReplayUnderASession(t *testing.T) {
+	h := newHarness(t, nil)
+	h.workstream("team", flow.PartialLimits{})
+	h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", fullStages, []flow.StageSkipRule{{Stage: "test", MaxTier: intp(1)}}))
+	id := h.stageItem("team", "ACME-1", 1)
+	h.ok(h.eng.StartPlan(ctx(), "pat", "", "team", id))
+	h.ok(h.eng.ProposePlan(ctx(), "planner", "", id, []flow.SliceSpec{{Title: "Change", Repo: "acme/app", Approvers: []string{"rev"}}}, "approver"))
+	signed := flow.WithSessionAuth(ctx(), "https://issuer.example.com", "pat-id", "approve-plan")
+	first := h.ok(h.eng.ApprovePlan(signed, "pat", "approve", id, intp(1)))
+	if !slices.Contains(eventTypes(first.Events), flow.EvStageSkipped) {
+		t.Fatalf("events = %v", eventTypes(first.Events))
+	}
+	h.eng = h.reload()
+	if retry := h.ok(h.eng.ApprovePlan(signed, "pat", "approve", id, intp(1))); !retry.Duplicate {
+		t.Fatalf("retry = %+v", retry)
+	}
+}
+
+func TestPlanGateRecordsStageSkipsAsGateEvents(t *testing.T) {
+	h := planGateHarness(t, flow.PlanGate{Approval: "never"}, intp(1))
+	h.ok(h.eng.SetWorkstreamStages(ctx(), "operator", "", "default", fullStages, []flow.StageSkipRule{{Stage: "test", MaxTier: intp(1)}}))
+	claim := claimGatePlan(h)
+	grant, err := h.eng.RunGrant(claim.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped := flow.WithAuth(flow.WithRunGrant(ctx(), grant), "https://issuer.example.com", "planner")
+	result := h.ok(h.eng.ProposePlanForRun(scoped, "planner", "propose", claim.RunID, "I1", gateTestSlices))
+	types := eventTypes(result.Events)
+	index := slices.Index(types, flow.EvStageSkipped)
+	if index < 0 || types[index-1] != flow.EvPlanAutoApproved {
+		t.Fatalf("events = %v", types)
+	}
+	if skipped := result.Events[index]; skipped.Actor != flow.SystemActor || skipped.Auth != nil {
+		t.Fatalf("skip event actor %s auth %+v", skipped.Actor, skipped.Auth)
+	}
+	if !h.item("I1").Skipped("test") {
+		t.Fatal("test not skipped")
+	}
+}
+
+func TestInstanceConfigKeepsReleaseWhileItemsWaitForIt(t *testing.T) {
+	h := newHarness(t, nil)
+	h.workstream("team", flow.PartialLimits{Release: intp(0)})
+	id := h.stageItem("team", "ACME-1", 2)
+	h.planStageItem("team", id, 2)
+	slice, _ := h.reviewStageSlice("team")
+	h.ok(h.eng.PRMerged(ctx(), "github", "", slice, ""))
+	result := h.ok(h.eng.SetWorkstreamStages(flow.WithInstanceConfig(ctx()), "pat", "", "team", []string{"plan", "execute", "review"}, nil))
+	if len(result.Events) != 0 || len(result.Notes) != 1 || !strings.Contains(result.Notes[0], "keeps its stages") {
+		t.Fatalf("result = %+v", result)
+	}
+	if !slices.Contains(h.workstreamView("team").Stages, "release") {
+		t.Fatal("release turned off")
 	}
 }

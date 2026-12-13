@@ -144,6 +144,13 @@ upgraded service and restore a pre-upgrade backup before starting the older bina
 returned on `GET /v1/workstreams` and `GET /v1/board`, so when `anonymous_reads` is enabled, group names
 and memberships are visible to unauthenticated readers alongside workstream names.
 
+`workstream_stages_set` and `stage_skipped` are also forward-only: an older binary fails replay with an
+"unknown event type" error once any workstream sets its stage list or an item skips a stage by rule. To roll
+back across that event boundary, stop the upgraded service and restore a pre-upgrade backup before starting
+the older binary. A workstream's stage list and skip rules, including any label names in them, are returned
+on `GET /v1/workstreams` and `GET /v1/board`, so they are visible to unauthenticated readers when
+`anonymous_reads` is enabled.
+
 A `workstream_release_set` event that owns `release.slice_gate` is also forward-only: an older binary
 fails replay with an "invalid owned setting" error once any instance sets that setting to `false`,
 inherits it, or pins it in the instance file. To roll back across that event boundary, stop the upgraded

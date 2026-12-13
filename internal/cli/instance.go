@@ -157,6 +157,9 @@ func (a *app) applyInstance(ctx context.Context, cfg instance.Config) error {
 				return err
 			}
 			stagesChanged = len(result.Events) > 0
+			for _, note := range result.Notes {
+				fmt.Fprintf(a.out, "config: %s\n", note)
+			}
 		}
 		switch {
 		case created:

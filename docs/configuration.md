@@ -628,7 +628,8 @@ for chart checks and image upgrades.
   always on). It must include `plan`, `execute` and `review`. Omit to keep the current list; a workstream that never
   sets one uses the built-in `["plan","execute","review","release"]`. A stage that is not listed has no limit, no
   claims and no runs, and is not shown on the board, the CLI or the API. Release cannot be left out while an item is
-  in or waiting for Release. Set at runtime with `metronome workstream set NAME --stages plan,execute,review` or
+  in or waiting for Release: at startup the workstream then keeps its current stages and `serve` prints a `config:`
+  note, and the file's list applies at a restart after the item finishes. Set at runtime with `metronome workstream set NAME --stages plan,execute,review` or
   `POST /v1/workstreams/{name}/stages`; return to the built-in list with `--inherit stages`.
 - `stage_skips`: optional list of rules that skip an optional stage (`refine`, `test` or `release`) the workstream
   lists, for example `[{"stage":"test","max_tier":1},{"stage":"release","label":"internal"}]`. Each rule sets one

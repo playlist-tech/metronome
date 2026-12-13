@@ -702,7 +702,7 @@ func (d *decider) startPlan(ctx context.Context, it *Item, workstream string, pr
 	if expected != nil && !expected.equal(authored) {
 		return fail(CodeConflict, "backlog-authored proposal scope changed; confirm the plan start again")
 	}
-	d.recordStageSkips(it, it.PredictedTier, StageRefine)
+	d.recordStageSkips(it, it.PredictedTier, !it.TierDefaulted, StageRefine)
 	switch {
 	case reason != "":
 		d.emit(EvPlanStarted, planStarted{ItemID: it.ID, Workstream: it.Workstream, Reason: reason})
@@ -1041,7 +1041,7 @@ func (d *decider) approvePlan(it *Item, tier int, revision int64, overrides []De
 	}
 	d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "plan approved")
 	d.emit(EvPlanApproved, planApproved{ItemID: it.ID, ConfirmedTier: tier, SliceIDs: ids, Revision: revision, Overrides: overrides, RequestedTier: requestedTier})
-	d.recordStageSkips(it, tier, StageTest, StageRelease)
+	d.recordStageSkips(it, tier, true, StageTest, StageRelease)
 }
 
 func (e *Engine) DropPlan(ctx context.Context, actor, requestID, itemID string) (Result, error) {

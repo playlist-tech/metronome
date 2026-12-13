@@ -133,8 +133,8 @@ func (rule StageSkipRule) String() string {
 	return strings.Join(conditions, ", ")
 }
 
-func (rule StageSkipRule) matches(it *Item, tier int) bool {
-	if rule.MaxTier != nil && tier > *rule.MaxTier {
+func (rule StageSkipRule) matches(it *Item, tier int, tierKnown bool) bool {
+	if rule.MaxTier != nil && (!tierKnown || tier > *rule.MaxTier) {
 		return false
 	}
 	if rule.Label != "" && !slices.ContainsFunc(it.Labels, func(label string) bool { return strings.EqualFold(label, rule.Label) }) {
@@ -196,6 +196,10 @@ func (e *Engine) SetWorkstreamStages(ctx context.Context, actor, requestID, work
 		if ws.UsesStage(StageRelease) && !slices.Contains(normal, StageRelease) {
 			for _, it := range d.s.Items {
 				if it.Workstream == workstream && (it.Status == ItemAwaitingRelease || it.Status == ItemReleasing || it.HoldsRelease) {
+					if ctx.Value(instanceConfigKey{}) == true {
+						d.note("workstream %s keeps its stages: item %s is in or waiting for Release, so Release stays on until a restart after it finishes", workstream, it.ID)
+						return nil
+					}
 					return fail(CodeConflict, "item %s is in or waiting for Release; finish or drop it before turning Release off", it.ID)
 				}
 			}
@@ -207,20 +211,17 @@ func (e *Engine) SetWorkstreamStages(ctx context.Context, actor, requestID, work
 	})
 }
 
-func (d *decider) recordStageSkips(it *Item, tier int, stages ...string) {
+func (d *decider) recordStageSkips(it *Item, tier int, tierKnown bool, stages ...string) {
 	ws := d.s.Workstreams[it.Workstream]
 	if ws == nil {
 		return
 	}
-	actor := d.actor
-	d.actor = SystemActor
-	defer func() { d.actor = actor }()
 	for _, stage := range stages {
 		if !ws.UsesStage(stage) || it.Skipped(stage) {
 			continue
 		}
 		for _, rule := range ws.StageSkips {
-			if rule.Stage == stage && rule.matches(it, tier) {
+			if rule.Stage == stage && rule.matches(it, tier, tierKnown) {
 				d.emit(EvStageSkipped, stageSkipped{ItemID: it.ID, Workstream: it.Workstream, Stage: stage, Rule: rule, Reason: rule.String()})
 				break
 			}
