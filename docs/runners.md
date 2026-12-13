@@ -2278,6 +2278,42 @@ before returning `succeeded`. Either recorded outcome counts as dispatch success
 A nonzero exit or an empty or invalid file drops the run. A `released` report for tier 2 or 3 raises
 a verify ask for the item owner. Runners must not sign off or use `metronome release-done`.
 
+### `refine`
+
+A workstream that lists `refine` in its stages refines each Backlog item before it is planned, unless a
+`stage_skips` rule for `refine` matches. `metronome refine start [--workstream NAME] [ITEM]` moves the top
+Ready item that needs refining (or the named one) into Refine, which holds a Refine slot (limit `refine`,
+default 3; `workstream set NAME --refine N`). Refine dispatchers and runners claim with
+`metronome next|run|dispatch --stage refine [--item I] [--workstream NAME]`, or `POST /v1/refine/claims`; a
+claim takes a refining item without a run first, then pulls the top Ready item that needs refining.
+
+The refine brief contains `claim`, `item` (owner, predicted tier and whether it was defaulted, intent,
+details, criteria and labels) and `confirm_above`. The command gets `METRONOME_STAGE=refine`,
+`METRONOME_ITEM_ID` and `METRONOME_REFINE_FILE` alongside `METRONOME_BRIEF`. It gets no branch, replies,
+plan or summary file. Write one decision object to `METRONOME_REFINE_FILE` and exit zero:
+
+```json
+{"outcome":"go","criteria":["Exports CSV"],"owner":"ada","tier":1,"reason":"small and clear"}
+{"outcome":"no_go","reason":"duplicate of ACME-7"}
+{"outcome":"not_yet","reason":"blocked on the billing API","tier":2}
+```
+
+`go` needs acceptance criteria, an owner and a tier (0 to 3); `no_go` and `not_yet` need a reason. `evidence`
+takes up to 20 HTTP(S) links. The same decision can be recorded with `metronome refine decide --run RUN ...`,
+the MCP `decide_refine` tool or `POST /v1/runs/{id}/refine`. A nonzero exit or an empty or invalid file drops
+the run and the item stays in Refine for the next claim.
+
+A decision at a tier at or below the workstream's `refine_confirm_above` tier (default 1; set with
+`metronome workstream set NAME --refine-confirm-above N`, -1 to 3) is accepted automatically. A decision above
+it, or with no tier on an item whose tier was defaulted, raises a verify ask for the item owner and waits.
+The item owner, a workstream owner or an operator agrees by answering `Agreed` or with
+`metronome refine accept ITEM`, or sends it back for another run with
+`metronome refine send-back ITEM --reason TEXT`. Run tokens cannot agree. Once accepted, `go` sets the
+item's criteria (while they have not been revised), owner and predicted tier and starts planning when Plan
+has room; otherwise the item stays in Refine as refined, and `plan start` or a plan claim takes it when a
+Plan slot frees. `no_go` drops the item with the reason. `not_yet` returns it to Backlog with the reason in
+its `refinement`.
+
 ### `backlog`
 
 A prioritizer ranks a Backlog (Ready) item. A person, a rule script and a model-backed runner all produce the

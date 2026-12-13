@@ -31,8 +31,33 @@ board or `workstream list`, takes no claims and creates no runs. Without Release
 last merge, a release claim naming the workstream or one of its items is refused, and the board shows no
 Release column. Release cannot be turned off while an item in the workstream is in or waiting for
 Release; at runtime that is a 409, and from the instance file the workstream keeps its stages with a
-`config:` note until a restart after the item finishes. Refine, Test and Deploy have no runs yet, so listing them changes only what the full-stage board
+`config:` note until a restart after the item finishes. Test and Deploy have no runs yet, so listing them changes only what the full-stage board
 shows.
+
+Refine (Decided): in a workstream that lists `refine`, a Backlog item moves to the `refining` status before it
+is planned, unless a `stage_skips` rule for `refine` matches when planning starts; in a workstream without
+Refine, items go straight to planning as before. `plan start`, plan claims and `plan_auto_start` refuse or pass
+over a Ready item that still needs refining. Refine holds its own slot (`limits.refine`, default 3, settable
+with `workstream set NAME --refine N`, the instance file and instance-wide defaults), listed in
+`/v1/workstreams` only for workstreams that use Refine. `refine start` (`POST /v1/refine/starts`) moves an
+item into Refine; a dispatcher or runner with stage `refine` claims it (`POST /v1/refine/claims`,
+`next|run|dispatch --stage refine`, MCP `next_work`) and records a decision with `POST /v1/runs/{id}/refine`,
+`refine decide`, MCP `decide_refine` or `METRONOME_REFINE_FILE`: `go` with acceptance criteria, an owner and
+a tier; `no_go` or `not_yet` with a reason. A decision at a tier at or below the workstream's
+`refine_confirm_above` (default 1, -1 to 3, `workstream set NAME --refine-confirm-above N` or
+`POST /v1/workstreams/{name}/refine-confirm-above`) is accepted automatically, recorded as accepted by
+`auto`; above it, or without a known tier, it raises a verify ask for the item owner and waits, still holding
+its Refine slot, until the item owner, a workstream owner or an operator answers `Agreed` or runs
+`refine accept ITEM`, or runs `refine send-back ITEM --reason TEXT` for another refine run. Run tokens cannot
+accept. Accepting `go` sets the item's criteria (while unrevised), owner and predicted tier, frees the Refine
+slot and starts planning when Plan has room; otherwise the refined item stays `refining` until `plan start`
+or a plan claim takes it. `no_go` drops the item with the reason (shown on the Done page as dropped);
+`not_yet` returns it to Backlog with the reason in its `refinement`. A refined item does not record a Refine
+skip. Refine cannot be turned off while an item in the workstream is `refining`: at runtime that is a 409, and
+from the instance file the workstream keeps its stages with a `config:` note. The full-stage board's Refine column shows items in the `refining` status. `refine_started`,
+`refine_claimed`, `refine_decided`, `refine_accepted`, `refine_sent_back` and
+`workstream_refine_confirm_set` are forward-only; rollback requires restoring a pre-upgrade backup. See
+[runners](docs/runners.md#refine).
 
 Stage skip rules (Decided): `stage_skips` lets an item skip an optional stage (`refine`, `test` or
 `release`) that the workstream uses. A rule names the stage and one or more conditions, all of which must
@@ -250,7 +275,7 @@ their fence until finalization even if current settings change. Unset auto tiers
 
 Pull, never push. A stage starts new work only when the next capped stage is under its limit.
 
-- Defaults (Default): ready backlog 10, Plan 3, Execute 5 slices (local or cloud, never above the free Review slots), Review 8 (pipeline depth), 2 PRs in review per approver, Release 2. Test and Monitor have no cap because they are automated.
+- Defaults (Default): ready backlog 10, Refine 3 (only in workstreams that use Refine), Plan 3, Execute 5 slices (local or cloud, never above the free Review slots), Review 8 (pipeline depth), 2 PRs in review per approver, Release 2. Test and Monitor have no cap because they are automated.
 - A claim reserves a Review slot up front and takes an Execute slot. The Execute slot is released when the PR moves into review. For poller-driven review entry, checks must be green and review activity settled. The Review slot is held until the PR is approved. So a slice never finishes with no reviewer capacity waiting, and Execute's effective limit is the smaller of its own limit and the free Review slots. Test has no cap of its own.
 - Review is the throttle. A claim succeeds only if a Review slot is free. When Review is full, Execute stops pulling new slices. The Review limit measures pipeline depth, because a reservation is held through Execute and Test.
 - Cloud dispatch means the orchestrator claims a free slot on a runner's behalf. It never pushes work onto a full stage.

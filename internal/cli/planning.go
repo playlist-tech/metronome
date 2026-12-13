@@ -139,7 +139,7 @@ func (a *app) claimWork(ctx context.Context, stage, runner, slice, ws, item stri
 	switch stage {
 	case "execute":
 		if item != "" {
-			return brief{}, usagef("--item requires --stage plan or release")
+			return brief{}, usagef("--item requires --stage refine, plan or release")
 		}
 		return a.claim(ctx, runner, slice, ws, assigned, githubLogin...)
 	case "plan":
@@ -151,8 +151,13 @@ func (a *app) claimWork(ctx context.Context, stage, runner, slice, ws, item stri
 			return brief{}, usagef("--slice cannot be used with --stage release")
 		}
 		return a.claimRelease(ctx, runner, ws, item, assigned)
+	case flow.StageRefine:
+		if slice != "" {
+			return brief{}, usagef("--slice cannot be used with --stage refine")
+		}
+		return a.claimRefine(ctx, runner, ws, item, assigned)
 	default:
-		return brief{}, usagef("--stage must be execute, plan or release")
+		return brief{}, usagef("--stage must be execute, refine, plan or release")
 	}
 	var res flow.Result
 	if err := a.client.Post(ctx, "/v1/plan/claims", a.requestID, api.PlanClaimRequest{RunnerID: runner, Workstream: ws, ItemID: item, Assigned: assigned}, &res); err != nil {

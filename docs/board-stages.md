@@ -67,7 +67,7 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
 | Column | Today's data | Card |
 |---|---|---|
 | Backlog | Items `ready`, front of queue first, then rank | Item card; draggable to Refine |
-| Refine | Items in a refine status (none until Refine exists) | Item card |
+| Refine | Items `refining` | Item card |
 | Plan | Items `planning` | Item card |
 | Execute | Slices queued or running | Slice card |
 | Test | Slices `submitted` or `pr_open` | Slice card |

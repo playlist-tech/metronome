@@ -345,7 +345,7 @@ type getBriefInput struct {
 }
 
 type nextWorkInput struct {
-	Stage      string `json:"stage,omitempty" jsonschema:"execute (default) to claim a slice, or plan to claim an item for planning"`
+	Stage      string `json:"stage,omitempty" jsonschema:"execute (default) to claim a slice, refine to claim an item for refining, or plan to claim an item for planning"`
 	Workstream string `json:"workstream,omitempty" jsonschema:"only this workstream"`
 	Slice      string `json:"slice,omitempty" jsonschema:"claim this slice (execute only)"`
 	Item       string `json:"item,omitempty" jsonschema:"claim this item for planning (plan only)"`
@@ -381,6 +381,17 @@ type submitInput struct {
 	Head      string             `json:"head_sha,omitempty" jsonschema:"the commit pushed to the branch; lets discovery ignore an older merged PR on a reused branch name"`
 	Replies   []flow.ReviewReply `json:"replies,omitempty" jsonschema:"replies to review comments in the brief, each comment ID at most once"`
 	RequestID string             `json:"request_id,omitempty" jsonschema:"makes the call safe to repeat"`
+}
+
+type refineInput struct {
+	RunID     string   `json:"run_id" jsonschema:"a refine run this session holds"`
+	Outcome   string   `json:"outcome" jsonschema:"go, no_go or not_yet"`
+	Reason    string   `json:"reason,omitempty" jsonschema:"why; required for no_go and not_yet"`
+	Criteria  []string `json:"criteria,omitempty" jsonschema:"testable acceptance criteria; required for go"`
+	Owner     string   `json:"owner,omitempty" jsonschema:"who owns the item; required for go"`
+	Tier      *int     `json:"tier,omitempty" jsonschema:"risk tier 0 to 3; required for go"`
+	Evidence  []string `json:"evidence,omitempty" jsonschema:"HTTP(S) links that support the decision"`
+	RequestID string   `json:"request_id,omitempty" jsonschema:"makes the call safe to repeat"`
 }
 
 type proposeInput struct {
@@ -429,7 +440,7 @@ func (s *mcpSession) register(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{Name: "get_brief", Annotations: readOnly,
 		Description: "Read a run's brief, as next_work returns it. Never claims work."}, s.getBrief)
 	mcp.AddTool(server, &mcp.Tool{Name: "next_work",
-		Description: "Claim the next eligible slice (stage execute) or item to plan (stage plan) for this session's runner and return its brief. This session renews the lease while it stays connected."}, s.nextWork)
+		Description: "Claim the next eligible slice (stage execute), item to refine (stage refine) or item to plan (stage plan) for this session's runner and return its brief. This session renews the lease while it stays connected."}, s.nextWork)
 	mcp.AddTool(server, &mcp.Tool{Name: "renew",
 		Description: "Renew the lease of a run this session holds."}, s.renewRun)
 	mcp.AddTool(server, &mcp.Tool{Name: "report",
@@ -442,6 +453,8 @@ func (s *mcpSession) register(server *mcp.Server) {
 		Description: "Give up a run this session holds."}, s.dropWork)
 	mcp.AddTool(server, &mcp.Tool{Name: "propose_plan",
 		Description: "Propose slices for a planning run this session holds. The workstream's plan gate may approve it automatically; otherwise the item owner approves it."}, s.proposePlan)
+	mcp.AddTool(server, &mcp.Tool{Name: "decide_refine",
+		Description: "Record the outcome of a refine run this session holds: go (with criteria, owner and tier) moves the item to Plan, no_go drops it and not_yet returns it to Backlog, each with a reason. Above the workstream's tier a person agrees first."}, s.decideRefine)
 }
 
 type workView struct {
@@ -776,6 +789,33 @@ func (s *mcpSession) dropWork(ctx context.Context, _ *mcp.CallToolRequest, in dr
 	}
 	change := newChange(in.RunID, res)
 	change.Status = "dropped"
+	return s.reply(change)
+}
+
+func (s *mcpSession) decideRefine(ctx context.Context, _ *mcp.CallToolRequest, in refineInput) (*mcp.CallToolResult, any, error) {
+	h, err := s.held(in.RunID)
+	if err != nil {
+		return s.fail(err)
+	}
+	if h.stage != flow.StageRefine {
+		return s.fail(fmt.Errorf("run %s is an %s run; decide_refine needs a refine run", in.RunID, h.stage))
+	}
+	decision, err := flow.RefineDecision{Outcome: in.Outcome, Reason: in.Reason, Criteria: in.Criteria, Owner: in.Owner, Tier: in.Tier, Evidence: in.Evidence}.Normalise()
+	if err != nil {
+		return s.fail(err)
+	}
+	_, res, err := s.post(ctx, in.RunID, "refine", in.RequestID, api.RefineDecideRequest{RefineDecision: decision})
+	s.finish(in.RunID, err)
+	if err != nil {
+		return s.fail(err)
+	}
+	change := newChange(in.RunID, res)
+	change.Status = "decided " + decision.Outcome
+	for _, event := range res.Events {
+		if event.Type == flow.EvFlagRaised {
+			change.Status += "; waits for a person to agree"
+		}
+	}
 	return s.reply(change)
 }
 

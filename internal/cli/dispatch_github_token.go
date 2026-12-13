@@ -201,6 +201,7 @@ func dispatchRepositories(b brief) []string {
 		for _, pr := range b.Release.PRs {
 			repos = append(repos, pr.Repo)
 		}
+	case b.Refine != nil:
 	default:
 		repos = append(repos, b.Slice.Repo)
 		if b.Slice.PushRepo != "" {

@@ -287,6 +287,10 @@ func validateRunArtifacts(b brief, path, replies string, a *app) error {
 		_, err := readReleaseReport(path, a.unsafeArtifact)
 		return err
 	}
+	if b.Refine != nil {
+		_, err := readRefineDecision(path, a.unsafeArtifact)
+		return err
+	}
 	data, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return err

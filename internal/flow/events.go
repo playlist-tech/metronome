@@ -442,6 +442,8 @@ func (s *State) apply(e Event) error {
 			return err
 		}
 		return s.applyCriterionEvidence(e, p)
+	case EvRefineStarted, EvRefineClaimed, EvRefineDecided, EvRefineAccepted, EvRefineSentBack, EvWorkstreamRefineConfirmSet:
+		return s.applyRefine(e)
 	case EvItemRanked, EvItemRankProposed, EvWorkstreamRankConfirmSet:
 		return s.applyRanking(e)
 	case EvFindingRecorded, EvFindingsDropped:
@@ -1360,6 +1362,16 @@ func (s *State) apply(e Event) error {
 			}
 			break
 		}
+		if r.Stage == StageRefine {
+			it := s.Items[r.ItemID]
+			switch p.Reason {
+			case CloseReported, CloseReleased, CloseLeaseExpired, CloseFlagged, CloseSuperseded:
+				it.RefineRunID = ""
+			default:
+				return fmt.Errorf("unknown refine close reason %q", p.Reason)
+			}
+			break
+		}
 		if r.Stage == "plan" {
 			it := s.Items[r.ItemID]
 			it.PlanRunID = ""
@@ -2015,6 +2027,7 @@ func (s *State) apply(e Event) error {
 			return err
 		}
 		it.Status, it.HoldsPlan, it.HoldsRelease, it.SliceReleaseSlot = ItemDropped, false, false, false
+		it.HoldsRefine, it.RefineRunID = false, ""
 		it.Finish = &ItemFinish{At: e.At, How: FinishDropped, By: e.Actor, Reason: p.Reason}
 		it.ReleaseSignoff, it.ReleaseFailure = "", ""
 		it.ReleaseVerified = false

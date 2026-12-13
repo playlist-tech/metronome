@@ -74,7 +74,7 @@ func (limits PartialLimits) Check(issues *validation.Issues) {
 		name  string
 		value *int
 	}{
-		{"ready", limits.Ready}, {"plan", limits.Plan}, {"execute", limits.Execute}, {"review", limits.Review}, {"release", limits.Release},
+		{"ready", limits.Ready}, {"refine", limits.Refine}, {"plan", limits.Plan}, {"execute", limits.Execute}, {"review", limits.Review}, {"release", limits.Release},
 	} {
 		if field.value != nil && *field.value < 0 && issues.Add("limits."+field.name, fmt.Errorf("limits.%s must be nonnegative", field.name)) {
 			return
@@ -206,6 +206,7 @@ var planGateFields = []settingField[*PlanGate, PlanGate]{
 
 var limitFields = []settingField[PartialLimits, StageLimits]{
 	scalarSetting("limits.ready", func(p *PartialLimits) **int { return &p.Ready }, func(s *StageLimits) *int { return &s.Ready }),
+	scalarSetting("limits.refine", func(p *PartialLimits) **int { return &p.Refine }, func(s *StageLimits) *int { return &s.Refine }),
 	scalarSetting("limits.plan", func(p *PartialLimits) **int { return &p.Plan }, func(s *StageLimits) *int { return &s.Plan }),
 	scalarSetting("limits.execute", func(p *PartialLimits) **int { return &p.Execute }, func(s *StageLimits) *int { return &s.Execute }),
 	scalarSetting("limits.review", func(p *PartialLimits) **int { return &p.Review }, func(s *StageLimits) *int { return &s.Review }),

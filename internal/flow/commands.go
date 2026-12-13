@@ -647,6 +647,9 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 				if workstream != "" && candidate.Workstream != workstream {
 					continue
 				}
+				if d.s.needsRefine(candidate) {
+					continue
+				}
 				if err := fits(candidate); err != nil {
 					if firstErr == nil {
 						firstErr = err
@@ -673,8 +676,11 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 			if workstream != "" && it.Workstream != workstream {
 				return fail(CodeConflict, "item %s is in workstream %s, not %s", it.ID, it.Workstream, workstream)
 			}
-			if it.Status != ItemReady {
+			if it.Status != ItemReady && !it.waitsForPlan() {
 				return fail(CodeConflict, "item %s is %s, not ready", it.ID, it.Status)
+			}
+			if d.s.needsRefine(it) && it.Status == ItemReady {
+				return fail(CodeConflict, "item %s is refined before planning in workstream %s: metronome refine start %s", it.ID, it.Workstream, it.ID)
 			}
 			if len(it.PRs) > 0 && !it.hasEarlierWork() {
 				return fail(CodeConflict, "item %s names PR %s; github poll adopts it rather than planning fresh work", it.ID, strings.Join(it.PRs, ", "))
@@ -705,7 +711,9 @@ func (d *decider) startPlan(ctx context.Context, it *Item, workstream string, pr
 	if expected != nil && !expected.equal(authored) {
 		return fail(CodeConflict, "backlog-authored proposal scope changed; confirm the plan start again")
 	}
-	d.recordStageSkips(it, it.PredictedTier, !it.TierDefaulted, StageRefine)
+	if reason != PlanAfterRefine && !it.Refined {
+		d.recordStageSkips(it, it.PredictedTier, !it.TierDefaulted, StageRefine)
+	}
 	switch {
 	case reason != "":
 		d.emit(EvPlanStarted, planStarted{ItemID: it.ID, Workstream: it.Workstream, Reason: reason})
@@ -715,7 +723,9 @@ func (d *decider) startPlan(ctx context.Context, it *Item, workstream string, pr
 		d.emit(EvPlanStarted, itemRef{ItemID: it.ID})
 	}
 	approver := it.Owner
-	if driver, ok := d.ownerDriver(it, d.actor, AuthFrom(ctx), d.runGrant.RunID != "", false, VerifiedAuth(ctx) != nil); ok {
+	if reason == PlanAfterRefine && it.Refinement != nil && it.Refinement.Owner != "" {
+		approver = it.Refinement.Owner
+	} else if driver, ok := d.ownerDriver(it, d.actor, AuthFrom(ctx), d.runGrant.RunID != "", false, VerifiedAuth(ctx) != nil); ok {
 		d.changeOwner(it, driver, false, true)
 		approver = driver
 	}
@@ -1214,6 +1224,9 @@ func (d *decider) resolveFlag(f *Flag, answer, owner string) error {
 		return fail(CodeConflict, "%s", ReplyAskRefusal(command))
 	}
 	if f.Subject.Kind == SubjectItem {
+		if it := d.s.Items[f.Subject.ID]; it != nil && it.Status == ItemRefining && it.Refinement.Pending() && it.Refinement.Ask == f.ID {
+			return d.resolveRefineAsk(f, it, answer, owner)
+		}
 		if it := d.s.Items[f.Subject.ID]; it != nil && it.ReleaseSignoff == f.ID {
 			if !canActAsItemOwner(d.s, d.cfg, it, d.actor) {
 				return fail(CodeConflict, "only the item owner can sign off a release")
@@ -1438,10 +1451,13 @@ func (e *Engine) FlagRun(ctx context.Context, actor, requestID, runID string, as
 		if question == "" {
 			return fail(CodeInvalid, "a flag needs a question")
 		}
-		if r.Stage == "plan" || r.Stage == "release" {
+		if isItemRunStage(r.Stage) {
 			if ask == AskApprove {
 				if r.Stage == "release" {
 					return fail(CodeInvalid, "release sign-off is requested by reporting a release")
+				}
+				if r.Stage == StageRefine {
+					return fail(CodeInvalid, "refine acceptance is requested by recording a refine decision")
 				}
 				return fail(CodeInvalid, "planning approval is requested by proposing a plan")
 			}
@@ -1503,6 +1519,9 @@ func (e *Engine) SubmitHeadWithConfirmation(ctx context.Context, actor, requestI
 		}
 		if r.Stage == "release" {
 			return fail(CodeConflict, "release runs report with release report")
+		}
+		if r.Stage == StageRefine {
+			return fail(CodeConflict, "refine runs report with refine decide --run %s", r.ID)
 		}
 		d.noteCriteriaDrift(r)
 		if branch == "" {
@@ -2425,7 +2444,7 @@ func (d *decider) tick() {
 			continue
 		}
 		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseLeaseExpired, Note: r.remoteTaskNote("lease expired")})
-		if r.Stage == "release" {
+		if r.Stage == "release" || r.Stage == StageRefine {
 			continue
 		}
 		if r.Stage == "plan" {

@@ -76,7 +76,7 @@ func (d *decider) nextAutoStart() *Item {
 }
 
 func (d *decider) autoStartable(it *Item, ws *Workstream) bool {
-	if !it.backlogAuthored() || len(it.PRs) > 0 || len(it.Proposal) > 0 || it.Assignment != nil {
+	if !it.backlogAuthored() || len(it.PRs) > 0 || len(it.Proposal) > 0 || it.Assignment != nil || d.s.needsRefine(it) {
 		return false
 	}
 	if len(d.s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID})) > 0 {

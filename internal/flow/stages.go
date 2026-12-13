@@ -211,6 +211,17 @@ func (e *Engine) SetWorkstreamStages(ctx context.Context, actor, requestID, work
 				}
 			}
 		}
+		if ws.UsesStage(StageRefine) && !slices.Contains(normal, StageRefine) {
+			for _, it := range d.s.Items {
+				if it.Workstream == workstream && it.Status == ItemRefining {
+					if ctx.Value(instanceConfigKey{}) == true {
+						d.note("workstream %s keeps its stages: item %s is in Refine, so Refine stays on until a restart after it leaves", workstream, it.ID)
+						return nil
+					}
+					return fail(CodeConflict, "item %s is in Refine; finish refining it before turning Refine off", it.ID)
+				}
+			}
+		}
 		if ws.OwnStages == nil || !slices.Equal(ws.OwnStages, normal) || !slices.EqualFunc(ws.StageSkips, rules, equalStageSkipRule) {
 			d.emit(EvWorkstreamStagesSet, workstreamStages{Workstream: workstream, Stages: normal, Skips: rules})
 		}
@@ -275,6 +286,9 @@ func (v WorkstreamView) MarshalJSON() ([]byte, error) {
 
 func (l StageLimits) used(stages []string) map[string]int {
 	counts := map[string]int{"ready": l.Ready, StagePlan: l.Plan, StageExecute: l.Execute, StageReview: l.Review}
+	if slices.Contains(stages, StageRefine) {
+		counts[StageRefine] = l.Refine
+	}
 	if stages == nil || slices.Contains(stages, StageRelease) {
 		counts[StageRelease] = l.Release
 	}

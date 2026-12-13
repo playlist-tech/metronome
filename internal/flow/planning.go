@@ -134,8 +134,11 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 				return fail(CodeConflict, "item %s is in workstream %s", it.ID, it.Workstream)
 			}
 			amend := it.Status == ItemExecuting && it.Amend != nil && it.Amend.Phase == "queued"
-			if !amend && it.Status != ItemReady && it.Status != ItemPlanning {
+			if !amend && it.Status != ItemReady && it.Status != ItemPlanning && !it.waitsForPlan() {
 				return fail(CodeConflict, "item %s is %s", it.ID, it.Status)
+			}
+			if it.Status == ItemReady && d.s.needsRefine(it) {
+				return fail(CodeConflict, "item %s is refined before planning", it.ID)
 			}
 			if !amend && (len(it.Proposal) > 0 || (!it.hasEarlierWork() && (it.backlogAuthored() || it.pendingImport() || len(it.PRs) > 0))) {
 				return fail(CodeConflict, "item %s already has a plan or PR", it.ID)
@@ -240,7 +243,7 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 			if len(candidates) > 0 {
 				it = candidates[0]
 			} else {
-				for _, candidate := range d.s.readyItemsByPriority() {
+				for _, candidate := range append(d.s.refinedItemsByPriority(), d.s.readyItemsByPriority()...) {
 					if !d.mayContribute(ctx, candidate.Workstream) {
 						continue
 					}
@@ -280,8 +283,10 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 		if err != nil {
 			return err
 		}
-		if it.Status == ItemReady {
-			d.recordStageSkips(it, it.PredictedTier, !it.TierDefaulted, StageRefine)
+		if it.Status == ItemReady || it.waitsForPlan() {
+			if !it.Refined {
+				d.recordStageSkips(it, it.PredictedTier, !it.TierDefaulted, StageRefine)
+			}
 			d.emit(EvPlanStarted, itemRef{ItemID: it.ID})
 			driverActor, auth, granted, selfClaim := d.actor, AuthFrom(ctx), d.runGrant.RunID != "", true
 			requestVerified := it.Assignment == nil && VerifiedAuth(ctx) != nil

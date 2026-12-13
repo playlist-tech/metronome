@@ -393,7 +393,7 @@ func TestMCPDispatcherValidation(t *testing.T) {
 	}{
 		{"add_dispatcher", base(map[string]any{"command": "true --flag"}), "raw commands are not accepted"},
 		{"add_dispatcher", base(map[string]any{"command": ""}), "operator-registered command"},
-		{"add_dispatcher", base(map[string]any{"stage": "deploy"}), "stage must be execute, plan or release"},
+		{"add_dispatcher", base(map[string]any{"stage": "deploy"}), "stage must be execute, refine, plan or release"},
 		{"add_dispatcher", base(map[string]any{"every": "1500ms"}), "every must be a positive whole-second duration"},
 		{"add_dispatcher", base(map[string]any{"remote": true, "poll": "500ms"}), "poll must be a positive whole-second duration"},
 		{"add_dispatcher", base(map[string]any{"idle": "0s"}), "idle must be a positive whole-second duration"},

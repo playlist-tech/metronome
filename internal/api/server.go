@@ -30,6 +30,7 @@ type Board struct {
 	Forks        map[string]string          `json:"forks,omitempty"`
 	ReleaseRuns  []flow.Run                 `json:"release_runs,omitempty"`
 	PlanRuns     []flow.Run                 `json:"plan_runs,omitempty"`
+	RefineRuns   []flow.Run                 `json:"refine_runs,omitempty"`
 	LeaseSeconds int64                      `json:"lease_seconds"`
 	Workstreams  []flow.WorkstreamView      `json:"workstreams"`
 	Limits       flow.Limits                `json:"limits"`
@@ -422,6 +423,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		return eng.ReportReleaseWithConfirmation(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.ReleaseReport, req.RemoteTerminated)
 	}))
 	mux.HandleFunc("GET /v1/items/{id}/release-history", s.releaseHistory)
+	registerRefine(mux, eng)
 	mux.HandleFunc("POST /v1/plan/claims", command(func(r *http.Request, c call, req PlanClaimRequest) (flow.Result, error) {
 		if req.Assigned {
 			return eng.ClaimPlanAssigned(r.Context(), c.actor, c.requestID, req.RunnerID, req.Workstream, req.ItemID)
@@ -1098,6 +1100,14 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 				}
 				continue
 			}
+			if r.Stage == flow.StageRefine {
+				if keptItems[r.ItemID] && !r.Closed {
+					copy := *r
+					copy.RemoteURL = st.RemoteRunURL(s.eng.Config(), r)
+					b.RefineRuns = append(b.RefineRuns, copy)
+				}
+				continue
+			}
 			if !keptSlices[r.SliceID] {
 				continue
 			}
@@ -1138,6 +1148,7 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 	sort.Slice(b.Runs, func(i, j int) bool { return idLess(b.Runs[i].ID, b.Runs[j].ID) })
 	sort.Slice(b.PlanRuns, func(i, j int) bool { return idLess(b.PlanRuns[i].ID, b.PlanRuns[j].ID) })
 	sort.Slice(b.ReleaseRuns, func(i, j int) bool { return idLess(b.ReleaseRuns[i].ID, b.ReleaseRuns[j].ID) })
+	sort.Slice(b.RefineRuns, func(i, j int) bool { return idLess(b.RefineRuns[i].ID, b.RefineRuns[j].ID) })
 	sort.Slice(b.Flags, func(i, j int) bool { return idLess(b.Flags[i].ID, b.Flags[j].ID) })
 	entry, err := encodeBoard(version, tip, b)
 	if err == nil {
@@ -1240,7 +1251,7 @@ func (s *server) brief(w http.ResponseWriter, r *http.Request) {
 			err = &flow.Error{Code: flow.CodeNotFound, Message: "unknown run " + strconv.Quote(id)}
 			return
 		}
-		if query.Has("review_page") && (run.Stage == "plan" || run.Stage == "release") {
+		if query.Has("review_page") && (run.Stage == "plan" || run.Stage == "release" || run.Stage == flow.StageRefine) {
 			err = &flow.Error{Code: flow.CodeInvalid, Message: "review_page applies to execution briefs only"}
 			return
 		}
@@ -1260,6 +1271,8 @@ func (s *server) brief(w http.ResponseWriter, r *http.Request) {
 			b, err = planBrief(st, run)
 		case "release":
 			b, err = releaseRunBrief(st, run)
+		case flow.StageRefine:
+			b, err = refineRunBrief(st, run)
 		default:
 			b, err = executionBrief(st, run)
 			if err == nil && page == 2 {
