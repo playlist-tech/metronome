@@ -82,8 +82,12 @@ type statusClassifier struct {
 
 func explainReview(sl flow.Slice, settings flow.ReviewSettings, owner string, snap *Snapshot, read *ActivityRead, now time.Time, canWrite func(string) (bool, error), cover approvalCover) (reviewStatus, error) {
 	c := statusClassifier{sl: sl, settings: settings, snap: snap, activity: read.Activity, canWrite: canWrite, cover: cover,
-		carriedBy: map[string]string{}, recorded: map[string]bool{}, eligible: map[string]bool{}, queued: map[string]bool{},
-		verdicts: verdictFeedbacks(read.Activity, settings, snap.HeadSHA)}
+		carriedBy: map[string]string{}, recorded: map[string]bool{}, eligible: map[string]bool{}, queued: map[string]bool{}}
+	verdicts, err := verdictFeedbacks(read.Activity, settings, sl, snap.HeadSHA, canWrite)
+	if err != nil {
+		return reviewStatus{}, err
+	}
+	c.verdicts = verdicts
 	for _, cmd := range sl.ReviewCommands {
 		if !sl.MatchesPR(cmd.Repo, cmd.Number) {
 			continue

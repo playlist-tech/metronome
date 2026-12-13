@@ -169,10 +169,30 @@ func blockerOnUnresolvedThread(blocker verdictBlocker, threads []Thread) bool {
 	return false
 }
 
-func verdictFeedbacks(activity *Activity, settings flow.ReviewSettings, head string) map[string]verdictFeedback {
+func countedThreads(activity *Activity, settings flow.ReviewSettings, sl flow.Slice, canWrite func(string) (bool, error)) ([]Thread, error) {
+	var threads []Thread
+	for _, thread := range activity.Threads {
+		if thread.Resolved {
+			continue
+		}
+		for _, comment := range thread.Comments {
+			ok, err := Counted(comment, settings, sl, activity, canWrite)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				threads = append(threads, thread)
+				break
+			}
+		}
+	}
+	return threads, nil
+}
+
+func verdictFeedbacks(activity *Activity, settings flow.ReviewSettings, sl flow.Slice, head string, canWrite func(string) (bool, error)) (map[string]verdictFeedback, error) {
 	result := map[string]verdictFeedback{}
 	if activity == nil || head == "" {
-		return result
+		return result, nil
 	}
 	latest := map[string]ReviewBody{}
 	for _, review := range activity.ReviewBodies {
@@ -190,14 +210,22 @@ func verdictFeedbacks(activity *Activity, settings flow.ReviewSettings, head str
 			latest[reviewer] = review
 		}
 	}
+	if len(latest) == 0 {
+		return result, nil
+	}
+	// Only threads Metronome acts on may cover a blocker, or an untrusted comment could suppress it.
+	threads, err := countedThreads(activity, settings, sl, canWrite)
+	if err != nil {
+		return nil, err
+	}
 	for _, review := range latest {
 		blockers, _ := parseVerdictBlockers(review.Body)
-		unmatched := slices.DeleteFunc(blockers, func(b verdictBlocker) bool { return blockerOnUnresolvedThread(b, activity.Threads) })
+		unmatched := slices.DeleteFunc(blockers, func(b verdictBlocker) bool { return blockerOnUnresolvedThread(b, threads) })
 		if len(unmatched) > 0 {
 			result[review.ID] = verdictFeedback{Review: review, Unmatched: unmatched}
 		}
 	}
-	return result
+	return result, nil
 }
 
 func (v verdictFeedback) startsRework() bool {

@@ -84,7 +84,10 @@ func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, s
 			latest(c)
 		}
 	}
-	verdicts := verdictFeedbacks(read.Activity, settings, snap.HeadSHA)
+	verdicts, err := verdictFeedbacks(read.Activity, settings, sl, snap.HeadSHA, canWrite)
+	if err != nil {
+		return result, err
+	}
 	for _, r := range read.Activity.ReviewBodies {
 		matched, _ := commandBody(r.Body, settings.Command)
 		if r.State == ReviewApproved && !matched {

@@ -811,7 +811,10 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 	live := !scope.cutoff.IsZero()
 	verdicts := scope.verdicts
 	if verdicts == nil {
-		verdicts = verdictFeedbacks(activity, settings, scope.head)
+		var err error
+		if verdicts, err = verdictFeedbacks(activity, settings, sl, scope.head, canWrite); err != nil {
+			return nil, bareCommand, err
+		}
 	}
 	excluded := func(comment Comment) bool {
 		return scope.owned[comment.ID] || (live && comment.CreatedAt.After(scope.cutoff))
