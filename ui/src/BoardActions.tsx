@@ -7,7 +7,7 @@ export type BoardActions = {
   actor: string; operator?: boolean; proposal?: Proposal; refresh: () => void; expired: () => void; checkSession: () => Promise<void>;
 };
 export type ActionStep = { path: string; body?: string; undo?: { path: string; body?: string } };
-export type Action = { name: string; path: string; body?: string; onSaved?: () => void; steps?: ActionStep[]; success?: string };
+export type Action = { name: string; path: string; body?: string; onSaved?: () => void; onError?: () => void; steps?: ActionStep[]; success?: string };
 type Attempt = Action & { id: string };
 type Status = { text: string; error?: boolean; retry?: Attempt };
 type ActionState = { busy: boolean; status: Status; submit: (action: Action, retry?: string) => void; clearRetry: () => void };
@@ -85,8 +85,9 @@ export function ActionScope({ actions, children, workstream, statusAtEnd, scope,
       if (response.status === 401) actions.expired();
       if (response.status === 403) await actions.checkSession();
       if (response.status === 409 && ['approve', 'send-back', 'veto'].includes(action.name)) actions.refresh();
+      action.onError?.();
     } catch {
-      if (!controller.signal.aborted) setStatus({ text: 'Could not confirm the action. Retry to check its result.', error: true, retry: attempt });
+      if (!controller.signal.aborted) { setStatus({ text: 'Could not confirm the action. Retry to check its result.', error: true, retry: attempt }); action.onError?.(); }
     } finally {
       running.current = null;
       if (!controller.signal.aborted) setBusy(false);
