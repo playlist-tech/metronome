@@ -154,6 +154,7 @@ type Item struct {
 	Approver            string      `json:"approver,omitempty"`
 	Slices              []string    `json:"slices"`
 	AddedAt             time.Time   `json:"added_at"`
+	Finish              *ItemFinish `json:"-"`
 
 	ProposalRevision int64 `json:"proposal_revision,omitempty"`
 	ApprovedRevision int64 `json:"-"`
@@ -173,6 +174,21 @@ type Item struct {
 	takeoverSeq      int64
 	planGen          int
 	importOffered    []SliceSpec
+}
+
+const (
+	FinishDeployed = "deployed"
+	FinishReleased = "released"
+	FinishDropped  = "dropped"
+)
+
+type ItemFinish struct {
+	At          time.Time `json:"at"`
+	How         string    `json:"how"`
+	By          string    `json:"by,omitempty"`
+	Release     string    `json:"release,omitempty"`
+	SignedOffBy string    `json:"signed_off_by,omitempty"`
+	Reason      string    `json:"reason,omitempty"`
 }
 
 func (it *Item) backlogAuthored() bool {

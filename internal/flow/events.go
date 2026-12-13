@@ -1062,6 +1062,7 @@ func (s *State) apply(e Event) error {
 		}
 		it.Status, it.HoldsPlan, it.Proposal = ItemDropped, false, nil
 		it.ProposedRelease = nil
+		it.Finish = &ItemFinish{At: e.At, How: FinishDropped, By: e.Actor}
 		it.ProposalDecisions = nil
 		it.ProposalSkill = nil
 		it.withdrawnDecisions = nil
@@ -1996,8 +1997,13 @@ func (s *State) apply(e Event) error {
 		if err != nil {
 			return err
 		}
+		var p itemDone
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
 		it.Status, it.HoldsPlan, it.HoldsRelease, it.SliceReleaseSlot = ItemDropped, false, false, false
 		it.ProposedRelease = nil
+		it.Finish = &ItemFinish{At: e.At, How: FinishDropped, By: e.Actor, Reason: p.Reason}
 		it.ReleaseSignoff, it.ReleaseFailure = "", ""
 		it.ReleaseVerified = false
 		it.PlanResume, it.PlanStalledAt = "", time.Time{}
@@ -2008,6 +2014,7 @@ func (s *State) apply(e Event) error {
 			return err
 		}
 		it.Status, it.HoldsRelease, it.SliceReleaseSlot = ItemDone, false, false
+		it.Finish = &ItemFinish{At: e.At, How: FinishDeployed, By: e.Actor}
 		for _, sl := range s.itemSlices(it.ID) {
 			sl.HoldsReview, sl.HoldsExecute = false, false
 			sl.holdSavedReview = false
@@ -2025,7 +2032,18 @@ func (s *State) apply(e Event) error {
 		if err != nil {
 			return err
 		}
+		var p releaseDone
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		if p.By == "" {
+			p.By = e.Actor
+		}
 		it.Status, it.HoldsRelease, it.SliceReleaseSlot = ItemDone, false, false
+		it.Finish = &ItemFinish{At: e.At, How: FinishReleased, By: p.By, Release: p.RunID}
+		if p.Signoff != "" || p.RunID == "" {
+			it.Finish.SignedOffBy = p.By
+		}
 		it.ReleaseSignoff, it.ReleaseFailure = "", ""
 		it.ReleaseVerified = false
 	case EvWaitsNotified:

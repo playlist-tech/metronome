@@ -291,7 +291,7 @@ The board pauses updates when `session_expires` is reached, when a request retur
 revokes the session. Signing in again resumes polling without reloading. **Sign out** removes board actions
 and restores local Me wherever anonymous reads are allowed.
 
-Sessions can read `/v1/whoami`, `/v1/board`, `/v1/events`, `/v1/workstreams` and individual proposals at
+Sessions can read `/v1/whoami`, `/v1/board`, `/v1/board/finished`, `/v1/events`, `/v1/workstreams` and individual proposals at
 `/v1/proposals/{id}` subject to proposal visibility. Only the addressee can confirm or decline a pending
 proposal using a board session. Sessions can also approve or
 send back plans, assign or unassign items, answer flags, and revise criteria as the item owner, subject to

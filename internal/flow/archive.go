@@ -155,6 +155,7 @@ func (s *State) applyArchive(ev Event) error {
 	for _, id := range p.DroppedItems {
 		it := s.Items[id]
 		it.Status, it.ShelvedReason, it.ClaimedBy, it.Front = ItemDropped, "", "", false
+		it.Finish = &ItemFinish{At: ev.At, How: FinishDropped, By: ev.Actor, Reason: "workstream archived"}
 		it.resetPRCheck()
 	}
 	for _, it := range s.Items {
