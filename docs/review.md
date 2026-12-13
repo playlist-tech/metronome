@@ -4,6 +4,48 @@ Review behaviour is described in [runners.md](runners.md#review-comments), and e
 in [configuration.md](configuration.md#file-contract). This page covers checks that gate a PR on a person's
 approval.
 
+## Evidence for each acceptance criterion
+
+Review needs evidence for every acceptance criterion of the item before any of the item's slices can be
+approved. This holds whether or not the workstream uses Test, and whether or not the item skipped Test by
+rule: the check reads only the item's criteria and the evidence recorded for them, never the stage list.
+
+Record evidence for one criterion at a time:
+
+```sh
+metronome criteria evidence I1 --number 1 --evidence https://ci.example.com/run/42 --source ci
+metronome criteria evidence I1 --criterion "Works offline" --evidence "docs/offline.md" --source builder
+```
+
+or `POST /v1/criteria/evidence`:
+
+```json
+{"item_id":"I1","criterion":"Works offline","evidence":"https://ci.example.com/run/42","source":"ci"}
+```
+
+- `criterion` must be exactly one of the item's current criteria; `--number N` picks the Nth one.
+- `evidence` is a link or short note: nonblank UTF-8, at most 2,000 characters, no control characters or
+  run credentials.
+- `source` is where the evidence came from: `test`, `ci`, `builder` or `reviewer`.
+- With sign-in on, the item owner, the item's recorded distinct approver or an operator may record evidence.
+  Run tokens are refused.
+- Each record writes a `criterion_evidence_recorded` event and replaces any earlier evidence for that
+  criterion. Recording the same evidence and source again writes nothing. Items that are done or dropped refuse.
+
+The item keeps `criteria_evidence` (criterion, evidence, source, who and when), returned on `/v1/board`.
+`metronome status ITEM` prints the evidence, or `evidence: missing`, under each criterion, and the board's
+item history shows each record.
+
+While a criterion has no evidence, a GitHub approval of any slice of the item is refused with a 409 whose
+message starts `review needs evidence for each acceptance criterion` and lists the missing criteria. The
+slice stays in review. The poller reports this as a note, not an error, carries on with the rest of the
+round, and records the approval on a later poll once the evidence is in. A kept or standing approval is
+not restored while evidence is missing. Evidence is matched by criterion text, so a criterion added or
+reworded by a revision needs its own evidence; an approved slice whose item gains such a criterion is not
+ready to merge until it has some.
+
+An item with no acceptance criteria needs no evidence, and its Review is unchanged.
+
 ## Approval-gate checks
 
 A slice moves from `pr_open` into review only when the checks on its PR head are green. Metronome reads

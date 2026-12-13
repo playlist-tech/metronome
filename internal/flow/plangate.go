@@ -197,6 +197,7 @@ func (d *decider) applyPlanGate(it *Item, owner string, sliceCount int, decision
 	}
 	d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskVerify, owner, notice+planDecisionText(decisions, true))
 	d.emit(EvPlanAutoApproved, planAutoApproved{ItemID: it.ID, RunID: runID, Gate: gate, Tier: tier, NoticeID: d.lastFlagID()})
+	d.recordStageSkips(it, tier, true, StageTest, StageRelease)
 	d.gateEvents = make(map[int]bool, len(d.events)-first)
 	for index := first; index < len(d.events); index++ {
 		d.gateEvents[index] = true

@@ -1144,6 +1144,19 @@ receive claims, PR comments and closure, but its Status is skipped. Failed reads
 fields or options fail the round. `--status-field` names the single-select field (default `Status`).
 The GitHub Project publisher ignores `takeover`.
 
+`--project-add` lets the publisher add a missing issue to the project. When a mapped transition reaches an
+issue that is not on the project, the publisher adds it with `addProjectV2ItemById` and then sets Status
+from the map. It sets no rank field, so intake order is unchanged. The publisher reads the project's and the
+issue repository's visibility from GitHub and never adds an issue from a private or internal repository to
+a public project; it leaves the issue off with a note naming the issue and the reason. A failed add, for
+example when the token cannot write to the project, is noted and the round carries on with the other
+transitions. The publisher records in its state that the issue has been on the project, so it adds an issue
+at most once: an issue a person removes from the project, or one whose Status Metronome set before, is not
+added again and gets the usual "not on project" note. Without the flag, a missing issue's Status is skipped
+as above. A stored GitHub source with a project opts in with `--param project_add=true`; `project_add=false`
+or leaving it out keeps the default. `project_add` needs `project` and cannot be combined with
+`comment_claims=write`, whose publisher never changes Status.
+
 | Default Status | Transitions |
 | --- | --- |
 | Ready | `planning`, `ready` |

@@ -1186,6 +1186,10 @@ func (p Poller) recordActions(ctx context.Context, actions []Action, res *PollRe
 				res.Notes = append(res.Notes, action.String()+": "+err.Error())
 				return merged, false
 			}
+			if action.Event == "approved" && errors.As(err, &conflict) && conflict.Code == flow.CodeConflict && strings.HasPrefix(conflict.Message, flow.ReviewEvidenceMissing) {
+				res.Notes = append(res.Notes, action.String()+": "+err.Error())
+				continue
+			}
 			if action.Event == "human-review" && errors.As(err, &status) && status.Code == http.StatusConflict {
 				res.Notes = append(res.Notes, action.String()+": "+err.Error())
 				continue

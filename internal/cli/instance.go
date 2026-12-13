@@ -86,6 +86,7 @@ func (a *app) applyInstance(ctx context.Context, cfg instance.Config) error {
 		ownerOnClaimChanged := false
 		reposChanged := false
 		groupsChanged := false
+		stagesChanged := false
 		reviewChanged := false
 		mergeChanged := false
 		releaseChanged := false
@@ -146,6 +147,20 @@ func (a *app) applyInstance(ctx context.Context, cfg instance.Config) error {
 			}
 			groupsChanged = len(result.Events) > 0
 		}
+		if ws.Stages != nil {
+			request := api.StagesRequest{Stages: *ws.Stages}
+			if ws.StageSkips != nil {
+				request.StageSkips = *ws.StageSkips
+			}
+			var result flow.Result
+			if err := a.client.Post(ctx, path+"/stages", "", request, &result); err != nil {
+				return err
+			}
+			stagesChanged = len(result.Events) > 0
+			for _, note := range result.Notes {
+				fmt.Fprintf(a.out, "config: %s\n", note)
+			}
+		}
 		switch {
 		case created:
 			fmt.Fprintf(a.out, "config: created workstream %s\n", ws.Name)
@@ -153,7 +168,7 @@ func (a *app) applyInstance(ctx context.Context, cfg instance.Config) error {
 			fmt.Fprintf(a.out, "config: workstream %s limits set\n", ws.Name)
 		case labelChanged:
 			fmt.Fprintf(a.out, "config: workstream %s adopt label set\n", ws.Name)
-		case !identityChanged && !ownerOnClaimChanged && !reposChanged && !groupsChanged && !reviewChanged && !mergeChanged && !releaseChanged && !planGateChanged:
+		case !identityChanged && !ownerOnClaimChanged && !reposChanged && !groupsChanged && !stagesChanged && !reviewChanged && !mergeChanged && !releaseChanged && !planGateChanged:
 			fmt.Fprintf(a.out, "config: workstream %s unchanged\n", ws.Name)
 		}
 		if identityChanged {
@@ -167,6 +182,9 @@ func (a *app) applyInstance(ctx context.Context, cfg instance.Config) error {
 		}
 		if groupsChanged {
 			fmt.Fprintf(a.out, "config: workstream %s groups set\n", ws.Name)
+		}
+		if stagesChanged {
+			fmt.Fprintf(a.out, "config: workstream %s stages set\n", ws.Name)
 		}
 		if reviewChanged {
 			fmt.Fprintf(a.out, "config: workstream %s review settings set\n", ws.Name)

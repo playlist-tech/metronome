@@ -15,7 +15,7 @@ change to the experience is a question for the maintainer, raised as an ask, not
 | `/?workstream=NAME&stages=full` | The full-stage board from the workstream's real data |
 | `/?workstream=NAME&stages=full&fill=1` | The same board filled with synthetic cards, generated in the browser, for reviewing layout |
 | `/?workstream=NAME&stages=full&view=done` | The Done page |
-| `/?workstream=NAME&stages=full&off=refine,test` | The board with those stages turned off, standing in for the workstream's stage list until stage presets exist |
+| `/?workstream=NAME&stages=full&off=refine,test` | The board with those stages turned off, for a workstream that has not chosen a stage list. Once it chooses one, the list decides and `off=` is ignored |
 
 Synthetic cards carry a "Synthetic data" chip, use `acme/*` repositories and link to `runner.example`. Nothing
 on a synthetic board writes: every action ends in a "Prototype: … Nothing changed." notice.
@@ -26,7 +26,9 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
 - Columns are grouped under phase labels: Prepare (Backlog, Refine, Plan), Build (Execute, Test, Review), Ship
   (Deploy, Release) and Finished (Done).
 - A stage the workstream turns off is left out, and a line under the toolbar names the stages turned off.
-  Backlog and Done cannot be turned off.
+  Backlog and Done cannot be turned off. A workstream's stages are the ones it lists with `stages` (see
+  [configuration](configuration.md)). A workstream still on the built-in list shows the full line, as a
+  preview, with `off=` turning stages off.
 - The toolbar holds the synthetic-data chip, the Monitors button and strip, the Columns menu and the density
   toggle (Compact or Comfortable).
 - Below 768 pixels wide, each column takes 84% of the viewport, columns snap while scrolling, a row of stage

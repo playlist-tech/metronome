@@ -97,7 +97,7 @@ func (d *decider) releaseRequired(it *Item) bool {
 }
 
 func (s *State) releaseRequired(it *Item) bool {
-	if s.finishesWithRelease(it) {
+	if !s.usesStage(it.Workstream, StageRelease) || it.Skipped(StageRelease) || s.finishesWithRelease(it) {
 		return false
 	}
 	switch s.Workstreams[it.Workstream].ReleaseSettings().ClaimTiers {
@@ -112,7 +112,7 @@ func (s *State) releaseRequired(it *Item) bool {
 
 func (s *State) sliceGate(workstream string) bool {
 	ws := s.Workstreams[workstream]
-	return ws != nil && ws.ReleaseSettings().SliceGate
+	return ws != nil && ws.UsesStage(StageRelease) && ws.ReleaseSettings().SliceGate
 }
 
 func (s *State) pendingSliceReleases(it *Item) []*Slice {
@@ -328,9 +328,15 @@ func (e *Engine) ClaimRelease(ctx context.Context, actor, requestID string, req 
 		if req.Workstream != "" && d.s.Workstreams[req.Workstream] == nil {
 			return errUnknown("workstream", req.Workstream)
 		}
+		if req.Workstream != "" && !d.s.usesStage(req.Workstream, StageRelease) {
+			return fail(CodeConflict, "workstream %s does not use the Release stage", req.Workstream)
+		}
 		eligible := func(it *Item) error {
 			if req.Workstream != "" && it.Workstream != req.Workstream {
 				return fail(CodeConflict, "item %s is in workstream %s", it.ID, it.Workstream)
+			}
+			if !d.s.usesStage(it.Workstream, StageRelease) {
+				return fail(CodeConflict, "workstream %s does not use the Release stage", it.Workstream)
 			}
 			if pending := d.s.pendingSliceReleases(it); len(pending) > 0 && (it.Status == ItemExecuting || it.Status == ItemReleasing) {
 				return fail(CodeConflict, "item %s waits on the release of slice %s", it.ID, pending[0].ID)

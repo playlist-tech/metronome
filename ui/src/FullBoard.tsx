@@ -4,7 +4,7 @@ import type { Board, Item, Slice } from './api';
 import { ItemCard } from './Columns';
 import { donePage, Finished as FinishedAt } from './DoneView';
 import { useFinished } from './finished';
-import { sliceColumn, type Lookup } from './derive';
+import { chosenStages, sliceColumn, type Lookup } from './derive';
 import { rememberParam as remember, type Selection } from './route';
 import { BoardLink } from './Rail';
 import { useNarrow } from './viewport';
@@ -265,6 +265,10 @@ function BoardToolbar({ narrow, compact, toggleCompact, monitors, synthetic, mon
   </Stack>;
 }
 
+function stagesOffFromList(stages: string[]): StageName[] {
+  return allStages.filter(stage => !['Backlog', 'Done'].includes(stage) && !stages.includes(stage.toLowerCase()));
+}
+
 function stagesOffFromURL(): StageName[] {
   const off = (params().get('off') ?? '').split(',').map(name => name.trim().toLowerCase());
   return allStages.filter(stage => !['Backlog', 'Done'].includes(stage) && off.includes(stage.toLowerCase()));
@@ -276,7 +280,9 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   const narrow = useNarrow();
   const fill = !!synthetic;
   const shown = synthetic?.board ?? board;
-  const [stagesOff, setStagesOff] = useState(stagesOffFromURL);
+  const [urlStagesOff, setStagesOff] = useState(stagesOffFromURL);
+  const chosen = chosenStages(board.workstreams.find(stream => stream.name === selection.workstream));
+  const stagesOff = chosen ? stagesOffFromList(chosen) : urlStagesOff;
   const [notice, setNotice] = useState<string>();
   const monitors = synthetic?.monitors ?? monitorsFromLoops(board);
   const [choices, setChoices] = useState(choicesFromURL);

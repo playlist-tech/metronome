@@ -1,6 +1,7 @@
 import { Box, Button, Chip, Stack, Typography } from '@mui/material';
 import { useState, type ReactNode } from 'react';
 import { stages, type Board } from './api';
+import { usesStage } from './derive';
 import { workstreamLoops } from './Health';
 import { BoardLink, Star, type StreamCount } from './Rail';
 import type { Selection } from './route';
@@ -20,7 +21,7 @@ function needsAttention(board: Board, entry: StreamCount) {
 
 function LoadBar({ entry }: { entry: StreamCount }) {
   return <Stack direction="row" gap="3px" aria-hidden="true" sx={{ flex: 'none' }}>
-    {stages.map(stage => {
+    {stages.filter(stage => usesStage(entry.ws, stage)).map(stage => {
       const key = stage.toLowerCase() as Lowercase<typeof stage>;
       const used = entry.ws.usage[key];
       const limit = entry.ws.limits[key];

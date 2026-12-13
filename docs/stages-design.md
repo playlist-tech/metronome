@@ -1,6 +1,8 @@
 # Stages, rollout and watchers: design
 
-Status: proposal. The full-stage board exists as a preview, described in [board-stages.md](board-stages.md), and its Done column and page read real finished items. Planned releases, rollout plans and flag cleanup are implemented as described in [SPEC.md](../SPEC.md#26-release). Watchers feeding Backlog, clustering and the pluggable prioritizer are implemented as described in [intake.md](intake.md#watcher-sources) and [runners.md](runners.md#backlog). Nothing else here is implemented. It extends the stage list in [SPEC.md](../SPEC.md) and the runner contract in [runners.md](runners.md).
+Status: proposal. The full-stage board exists as a preview, described in [board-stages.md](board-stages.md), and its Done column and page read real finished items. Planned releases, rollout plans and flag cleanup are implemented as described in [SPEC.md](../SPEC.md#26-release). Watchers feeding Backlog, clustering and the pluggable prioritizer are implemented as described in [intake.md](intake.md#watcher-sources) and [runners.md](runners.md#backlog).
+Stage presets and skip rules are implemented as described in [SPEC.md](../SPEC.md#2-the-loop-seven-stages); nothing
+else here is implemented. It extends the stage list in [SPEC.md](../SPEC.md) and the runner contract in [runners.md](runners.md).
 
 ## The line
 
@@ -31,7 +33,7 @@ board and on a Done page.
 - Plan, Execute and Review are on in every workstream. Deploy is on for anything that ships.
 - Refine, Test and Release are optional per workstream. A workstream lists the stages it uses; a stage that is not listed does not exist for it, so it holds no slot and creates no run.
 - An item can also skip an optional stage by rule: for example Test only for items with user-facing criteria, Refine only above a tier, Release only when the plan has a rollout. A skipped stage is recorded on the item as `skipped` with the rule that skipped it.
-- Review still needs evidence for each acceptance criterion, whether it came from Test, CI or the builder.
+- Review still needs evidence for each acceptance criterion, whether it came from Test, CI or the builder. This is built: no slice of an item can be approved until each of the item's criteria has recorded evidence, with or without Test (see [Review evidence](review.md#evidence-for-each-acceptance-criterion)).
 - Today's board is the preset `plan, execute, review, release`. A fuller preset adds `refine`, `test` and `deploy`.
 
 ## Refine
@@ -168,8 +170,8 @@ A view of the line next to the board: sources on one side, stages as stations wi
 
 ## Rollout of this work
 
-1. The full-stage board, behind `stages=full`, drawn from today's data.
-2. Stage presets: a per-workstream stage list, per-item skip rules, and a visible skipped state.
+1. The full-stage board, behind `stages=full`, drawn from today's data. Done.
+2. Stage presets: a per-workstream stage list, per-item skip rules, and a visible skipped state. Done.
 3. A paged read of recently finished items, for the Done column and page. Done: `GET /v1/board/finished` feeds both
    on real data.
 4. A refine status, refine dispatchers, runner check-ins and choosing who refines from the board.

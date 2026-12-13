@@ -159,7 +159,7 @@ func (e *Engine) requirePermission(ctx context.Context, kind string, subject Sub
 				return nil
 			}
 			return fail(CodeForbidden, "run callbacks require a contributor claimant or workstream owner/operator")
-		case "approve", "send-back", "item-owner", "release-done", "release-choice", "set-owner":
+		case "approve", "send-back", "item-owner", "release-done", "release-choice", "set-owner", "evidence":
 			allowed := canActAsItemOwner(st, e.cfg, it, actor)
 			if kind == "approve" {
 				allowed = canApprovePlan(st, e.cfg, it, actor)
@@ -167,7 +167,7 @@ func (e *Engine) requirePermission(ctx context.Context, kind string, subject Sub
 			if kind == "send-back" {
 				allowed = canSendBackPlan(st, e.cfg, it, actor)
 			}
-			if kind == "release-done" {
+			if kind == "release-done" || kind == "evidence" {
 				allowed = allowed || recordedDistinctApprover(it, actor) || e.cfg.isOperator(actor)
 			}
 			if kind == "release-choice" {

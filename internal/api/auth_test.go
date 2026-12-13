@@ -311,6 +311,7 @@ func TestLoopManagementAuthorization(t *testing.T) {
 				{"/merge", `{"on_behind":"ignore"}`},
 				{"/repos", `{"repos":["acme/app"]}`},
 				{"/groups", `{"groups":["platform"]}`},
+				{"/stages", `{"stages":["plan","execute","review"]}`},
 				{"/release", `{"claim_tiers":"all"}`},
 				{"/review", `{"quiet_seconds":120}`},
 				{"/members/add", `{"actor":"alternate"}`},
