@@ -452,7 +452,11 @@ func (e *Engine) IntakeSourceWithIgnored(ctx context.Context, actor, requestID, 
 					bi.Criteria = slices.Clone(it.Criteria)
 				}
 				if it.CriteriaRevision > 0 && !slices.Equal(it.Criteria, bi.Criteria) {
-					d.note("%s (%s): source criteria diverge from owner revision %d; kept revised criteria", it.Ref, it.ID, it.CriteriaRevision)
+					if it.CriteriaRevisedBy == "" {
+						d.note("%s (%s): source criteria diverge from refined revision %d; kept refined criteria", it.Ref, it.ID, it.CriteriaRevision)
+					} else {
+						d.note("%s (%s): source criteria diverge from owner revision %d; kept revised criteria", it.Ref, it.ID, it.CriteriaRevision)
+					}
 					bi.Criteria = slices.Clone(it.Criteria)
 				}
 				d.notePRDifferences(it, bi)
@@ -510,8 +514,8 @@ func (e *Engine) IntakeSourceWithIgnored(ctx context.Context, actor, requestID, 
 					d.emit(EvItemUnlisted, itemRef{ItemID: it.ID})
 					d.note("%s (%s) is no longer in the source; shelved", it.Ref, it.ID)
 				}
-			case ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing, ItemDeploying:
-				if rank != 0 && bi.ClaimedBy == "" && d.s.canRefreshInPlanning(it) && (it.Title != bi.Title || it.Intent != bi.Intent || it.Details != bi.Details || !slices.Equal(it.Criteria, bi.Criteria) || !slices.Equal(it.Labels, bi.Labels)) {
+			case ItemRefining, ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing, ItemDeploying:
+				if rank != 0 && bi.ClaimedBy == "" && d.s.canRefreshInFlight(it) && (it.Title != bi.Title || it.Intent != bi.Intent || it.Details != bi.Details || !slices.Equal(it.Criteria, bi.Criteria) || !slices.Equal(it.Labels, bi.Labels)) {
 					d.emit(EvItemUpdated, itemUpdated{ItemID: it.ID, Title: bi.Title, Intent: bi.Intent, Details: bi.Details, Criteria: bi.Criteria, Labels: bi.Labels})
 				}
 				if rank != 0 {
@@ -584,7 +588,7 @@ func (d *decider) noteBacklogDifferences(it *Item, bi BacklogItem) {
 
 func (d *decider) notePRDifferences(it *Item, bi BacklogItem) {
 	switch it.Status {
-	case ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing, ItemDeploying:
+	case ItemRefining, ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing, ItemDeploying:
 	default:
 		return
 	}
@@ -692,7 +696,7 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 		var it *Item
 		if itemID == "" {
 			var firstErr error
-			for _, candidate := range d.s.readyItemsByPriority() {
+			for _, candidate := range append(d.s.refinedItemsByPriority(), d.s.readyItemsByPriority()...) {
 				if !d.mayContribute(ctx, candidate.Workstream) {
 					continue
 				}
@@ -1172,6 +1176,9 @@ func (e *Engine) RaiseFlag(ctx context.Context, actor, requestID string, subject
 			defaultOwner = it.Owner
 			if it.PlanRunID != "" {
 				return fail(CodeConflict, "item %s has a planning run; flag it through run %s", it.ID, it.PlanRunID)
+			}
+			if it.RefineRunID != "" {
+				return fail(CodeConflict, "item %s has a refine run; flag it through run %s", it.ID, it.RefineRunID)
 			}
 		case SubjectSlice:
 			sl := d.s.Slices[subject.ID]

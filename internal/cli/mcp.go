@@ -811,10 +811,8 @@ func (s *mcpSession) decideRefine(ctx context.Context, _ *mcp.CallToolRequest, i
 	}
 	change := newChange(in.RunID, res)
 	change.Status = "decided " + decision.Outcome
-	for _, event := range res.Events {
-		if event.Type == flow.EvFlagRaised {
-			change.Status += "; waits for a person to agree"
-		}
+	if !slices.ContainsFunc(res.Events, func(event flow.Event) bool { return event.Type == flow.EvRefineAccepted }) {
+		change.Status += "; waits for a person to agree"
 	}
 	return s.reply(change)
 }

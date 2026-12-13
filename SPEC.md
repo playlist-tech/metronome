@@ -43,17 +43,25 @@ with `workstream set NAME --refine N`, the instance file and instance-wide defau
 item into Refine; a dispatcher or runner with stage `refine` claims it (`POST /v1/refine/claims`,
 `next|run|dispatch --stage refine`, MCP `next_work`) and records a decision with `POST /v1/runs/{id}/refine`,
 `refine decide`, MCP `decide_refine` or `METRONOME_REFINE_FILE`: `go` with acceptance criteria, an owner and
-a tier; `no_go` or `not_yet` with a reason. A decision at a tier at or below the workstream's
-`refine_confirm_above` (default 1, -1 to 3, `workstream set NAME --refine-confirm-above N` or
+a tier; `no_go` or `not_yet` with a reason. The decision is gated on the higher of the item's stored tier
+and the tier the run reports, so a run cannot lower the tier to avoid a person. A decision at or below the
+workstream's `refine_confirm_above` (default 1, -1 to 3, `workstream set NAME --refine-confirm-above N` or
 `POST /v1/workstreams/{name}/refine-confirm-above`) is accepted automatically, recorded as accepted by
-`auto`; above it, or without a known tier, it raises a verify ask for the item owner and waits, still holding
-its Refine slot, until the item owner, a workstream owner or an operator answers `Agreed` or runs
-`refine accept ITEM`, or runs `refine send-back ITEM --reason TEXT` for another refine run. Run tokens cannot
-accept. Accepting `go` sets the item's criteria (while unrevised), owner and predicted tier, frees the Refine
-slot and starts planning when Plan has room; otherwise the refined item stays `refining` until `plan start`
-or a plan claim takes it. `no_go` drops the item with the reason (shown on the Done page as dropped);
-`not_yet` returns it to Backlog with the reason in its `refinement`. A refined item does not record a Refine
-skip. Refine cannot be turned off while an item in the workstream is `refining`: at runtime that is a 409, and
+`auto`. Above it, without a known tier, lowering a known stored tier, or with a `go` that names a new owner,
+it raises a verify ask for the item owner and waits, still holding its Refine slot; the ask does not time
+out. The item owner, a workstream owner or an operator answers `Agreed` or runs `refine accept ITEM`, or runs
+`refine send-back ITEM --reason TEXT` for another refine run. A new owner is checked as `item owner` checks
+it: with sign-in it must be a workstream collaborator, owner or operator, or the decision is refused, and only
+whoever may change the item's owner can accept it. Run tokens cannot accept. An item ask cannot be raised
+while a refine run holds the item, and a decision cannot be recorded or accepted while another ask on the
+item is open. Accepting `go` sets the item's criteria as a criteria revision (unless the owner revised them),
+so intake keeps them, sets the owner and predicted tier, frees the Refine slot and starts planning when Plan
+has room; otherwise the refined item stays `refining` until `plan start`, with or without an item, or a plan
+claim takes it. `no_go` drops the item with the reason (shown on the Done page as dropped); `not_yet` returns
+it to Backlog with the reason in its `refinement`, and `refine start` and refine claims without an item pass
+over it until a person names it. Intake treats a `refining` item like the later in-flight statuses: it
+refreshes one with no refine run or decision, and notes a refining item that left or was claimed in the
+source. A refined item does not record a Refine skip. Refine cannot be turned off while an item in the workstream is `refining`: at runtime that is a 409, and
 from the instance file the workstream keeps its stages with a `config:` note. The full-stage board's Refine column shows items in the `refining` status. `refine_started`,
 `refine_claimed`, `refine_decided`, `refine_accepted`, `refine_sent_back` and
 `workstream_refine_confirm_set` are forward-only; rollback requires restoring a pre-upgrade backup. See
@@ -3480,7 +3488,8 @@ Rules:
 - The orchestrator suggests a route at plan approval. The engineer can override it and the choice is logged.
 - Hard limits beat preferences. Local-only data never goes to cloud. Tier policy can require a human nearby, which forces local.
 - Work can move either way. [`metronome handoff`](docs/runners.md#hand-off-to-another-runner) moves a person's
-  Ready, Planning and Executing items by changing assignments, and take-back restores the earlier assignments.
+  Ready, Refine, Planning and Executing items by changing assignments, and take-back restores the earlier
+  assignments.
   With `--release-running`, the person's source claims go through the normal release path: released execution
   slices stall and, if not reclaimed, park while keeping their branches.
 - Signed-in people can preview either decision without writing or running housekeeping: use

@@ -635,7 +635,14 @@ func (s *State) apply(e Event) error {
 		} else if ws == nil {
 			return errUnknown("workstream", p.Workstream)
 		}
-		if err := replaySettings(limitFields, &ws.OwnLimits, &ws.stored.limits, ws.settingDefaults().builtInLimits, p.Limits, p.Own); err != nil {
+		builtIn := ws.settingDefaults().builtInLimits
+		if p.Own == nil && !limitsPayloadHas(e.Data, "refine") {
+			p.Limits.Refine = builtIn.Refine
+			if ws.stored.limits != nil {
+				p.Limits.Refine = ws.stored.limits.Refine
+			}
+		}
+		if err := replaySettings(limitFields, &ws.OwnLimits, &ws.stored.limits, builtIn, p.Limits, p.Own); err != nil {
 			return err
 		}
 		s.Workstreams[p.Workstream] = ws
@@ -790,7 +797,7 @@ func (s *State) apply(e Event) error {
 		if e.Type == EvItemRestored {
 			want = ItemShelved
 		}
-		planningRefresh := e.Type == EvItemUpdated && s.canRefreshInPlanning(it)
+		planningRefresh := e.Type == EvItemUpdated && s.canRefreshInFlight(it)
 		if it.Status != want && !planningRefresh {
 			return fail(CodeConflict, "item %s is %s, not %s", it.ID, it.Status, want)
 		}

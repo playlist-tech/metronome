@@ -193,6 +193,10 @@ func (s *State) needsRefine(it *Item) bool {
 	return !skipped
 }
 
+func (it *Item) refineDeferred() bool {
+	return it.Status == ItemReady && it.Refinement != nil && !it.Refinement.Pending() && it.Refinement.Outcome == RefineNotYet
+}
+
 func (it *Item) waitsForPlan() bool {
 	return it.Status == ItemRefining && it.Refined
 }
@@ -266,7 +270,7 @@ func (e *Engine) StartRefine(ctx context.Context, actor, requestID, workstream, 
 		}
 		var firstErr error
 		for _, candidate := range d.s.readyItemsByPriority() {
-			if !d.mayContribute(ctx, candidate.Workstream) || (workstream != "" && candidate.Workstream != workstream) || !d.s.needsRefine(candidate) {
+			if !d.mayContribute(ctx, candidate.Workstream) || (workstream != "" && candidate.Workstream != workstream) || !d.s.needsRefine(candidate) || candidate.refineDeferred() {
 				continue
 			}
 			if err := d.refineStartable(candidate, workstream); err != nil {
@@ -362,7 +366,7 @@ func (e *Engine) ClaimRefine(ctx context.Context, actor, requestID string, req R
 			} else {
 				var capacity error
 				for _, candidate := range d.s.readyItemsByPriority() {
-					if !d.mayContribute(ctx, candidate.Workstream) {
+					if !d.mayContribute(ctx, candidate.Workstream) || candidate.refineDeferred() {
 						continue
 					}
 					err := ready(candidate)
@@ -418,20 +422,22 @@ func (e *Engine) DecideRefine(ctx context.Context, actor, requestID, runID strin
 		if err != nil {
 			return err
 		}
-		tier, known := it.PredictedTier, !it.TierDefaulted
-		if decision.Tier != nil {
-			tier, known = *decision.Tier, true
+		if err := d.otherItemAsks(it); err != nil {
+			return err
 		}
-		confirmAbove := d.s.Workstreams[it.Workstream].RefineConfirmAboveTier()
+		if decision.Outcome == RefineGo && decision.Owner != it.Owner && !ownerCandidateAllowed(d.s, d.cfg, it, decision.Owner) {
+			return fail(CodeForbidden, "new item owner requires a workstream collaborator, owner or operator role")
+		}
+		gate := refineGateFor(it, decision, d.s.Workstreams[it.Workstream].RefineConfirmAboveTier())
 		payload := refineDecided{RunID: r.ID, ItemID: it.ID, Decision: decision}
-		needsPerson := !known || tier > confirmAbove
+		needsPerson := gate.needsPerson()
 		if needsPerson {
 			payload.FlagID = d.nextFlagID()
 		}
 		d.emit(EvRefineDecided, payload)
 		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseReported, RemoteTerminated: confirmedDispatcherTermination(ctx, r, remoteTerminated, true)})
 		if needsPerson {
-			d.emit(EvFlagRaised, flagRaised{FlagID: payload.FlagID, Subject: Subject{Kind: SubjectItem, ID: it.ID}, Ask: AskVerify, Owner: it.Owner, Question: refineQuestion(it, decision, tier, known, confirmAbove), TimeoutAt: d.now.Add(d.cfg.AskTimeout), CriteriaRevision: it.CriteriaRevision})
+			d.emit(EvFlagRaised, flagRaised{FlagID: payload.FlagID, Subject: Subject{Kind: SubjectItem, ID: it.ID}, Ask: AskVerify, Owner: it.Owner, Question: refineQuestion(it, decision, gate), TimeoutAt: d.now.Add(d.cfg.AskTimeout), CriteriaRevision: it.CriteriaRevision})
 			d.note("%s (%s): the %s refine decision waits for a person to accept it", it.Ref, it.ID, decision.Outcome)
 			return nil
 		}
@@ -440,13 +446,48 @@ func (e *Engine) DecideRefine(ctx context.Context, actor, requestID, runID strin
 	})
 }
 
-func refineQuestion(it *Item, decision RefineDecision, tier int, known bool, confirmAbove int) string {
+type refineGate struct {
+	tier, storedTier, confirmAbove int
+	known, lowered                 bool
+	owner, previousOwner           string
+}
+
+func refineGateFor(it *Item, decision RefineDecision, confirmAbove int) refineGate {
+	gate := refineGate{tier: it.PredictedTier, storedTier: it.PredictedTier, known: !it.TierDefaulted, confirmAbove: confirmAbove}
+	if decision.Tier != nil {
+		reported := *decision.Tier
+		gate.lowered = gate.known && reported < it.PredictedTier
+		if !gate.known || reported > gate.tier {
+			gate.tier = reported
+		}
+		gate.known = true
+	}
+	if decision.Outcome == RefineGo && decision.Owner != it.Owner {
+		gate.owner, gate.previousOwner = decision.Owner, it.Owner
+	}
+	return gate
+}
+
+func (g refineGate) needsPerson() bool {
+	return !g.known || g.tier > g.confirmAbove || g.lowered || g.owner != ""
+}
+
+func refineQuestion(it *Item, decision RefineDecision, gate refineGate) string {
 	var text strings.Builder
 	fmt.Fprintf(&text, "Refine decided %s for %s", strings.ReplaceAll(decision.Outcome, "_", "-"), it.ID)
-	if known {
-		fmt.Fprintf(&text, " at tier %d, above the workstream's automatic tier %d", tier, confirmAbove)
-	} else {
+	switch {
+	case !gate.known:
 		text.WriteString(" with no tier")
+	case gate.tier > gate.confirmAbove:
+		fmt.Fprintf(&text, " at tier %d, above the workstream's automatic tier %d", gate.tier, gate.confirmAbove)
+	default:
+		fmt.Fprintf(&text, " at tier %d", gate.tier)
+	}
+	if gate.lowered {
+		fmt.Fprintf(&text, ", lowering the item's tier %d to %d", gate.storedTier, *decision.Tier)
+	}
+	if gate.owner != "" {
+		fmt.Fprintf(&text, ", moving ownership from %s to %s", gate.previousOwner, gate.owner)
 	}
 	if decision.Reason != "" {
 		fmt.Fprintf(&text, ": %s", decision.Reason)
@@ -473,6 +514,32 @@ func (d *decider) acceptRefine(ctx context.Context, it *Item, decision RefineDec
 			_ = d.startPlan(ctx, it, "", PlanPreconditions{}, nil, PlanAfterRefine)
 		}
 	}
+}
+
+func (d *decider) otherItemAsks(it *Item) error {
+	for _, f := range d.s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID}) {
+		if it.Refinement == nil || f.ID != it.Refinement.Ask {
+			return fail(CodeConflict, "item %s waits on ask %s; answer or close it first", it.ID, f.ID)
+		}
+	}
+	return nil
+}
+
+func (d *decider) refineAcceptable(it *Item) error {
+	if err := d.otherItemAsks(it); err != nil {
+		return err
+	}
+	decision := it.Refinement.RefineDecision
+	if decision.Outcome != RefineGo || decision.Owner == it.Owner {
+		return nil
+	}
+	if !mayChangeItemOwner(d.s, d.cfg, it, d.actor) {
+		return fail(CodeForbidden, "the refine decision moves %s to owner %s; only the item's owner (%s) or an instance operator can accept it", it.ID, decision.Owner, it.Owner)
+	}
+	if !ownerCandidateAllowed(d.s, d.cfg, it, decision.Owner) {
+		return fail(CodeForbidden, "new item owner requires a workstream collaborator, owner or operator role")
+	}
+	return nil
 }
 
 func (d *decider) pendingRefine(itemID string) (*Item, error) {
@@ -505,6 +572,9 @@ func (e *Engine) AcceptRefine(ctx context.Context, actor, requestID, itemID stri
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		it, err := d.pendingRefine(itemID)
 		if err != nil {
+			return err
+		}
+		if err := d.refineAcceptable(it); err != nil {
 			return err
 		}
 		if f := d.s.Flags[it.Refinement.Ask]; f != nil && !f.Closed {
@@ -543,6 +613,10 @@ func (d *decider) resolveRefineAsk(f *Flag, it *Item, answer, owner string) erro
 	if !strings.EqualFold(strings.TrimSpace(answer), RefineAgreed) {
 		return fail(CodeInvalid, "refine ask %s needs the answer %q; to disagree, send it back: metronome refine send-back %s --reason TEXT", f.ID, RefineAgreed, it.ID)
 	}
+	if err := d.refineAcceptable(it); err != nil {
+		return err
+	}
+	d.markClosed(f.ID)
 	d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: answer, Resolution: flagAnswered, Owner: owner})
 	d.acceptRefine(context.Background(), it, it.Refinement.RefineDecision, d.actor)
 	return nil
@@ -612,8 +686,10 @@ func (s *State) applyRefine(e Event) error {
 		switch decision.Outcome {
 		case RefineGo:
 			it.Refined = true
-			if it.CriteriaRevision == 0 {
+			if it.CriteriaRevisedBy == "" && !slices.Equal(it.Criteria, decision.Criteria) {
+				change := CriteriaChange{Target: Subject{Kind: SubjectItem, ID: it.ID}, PreviousCriteria: slices.Clone(it.Criteria), Criteria: slices.Clone(decision.Criteria), PreviousRevision: it.CriteriaRevision, Revision: it.CriteriaRevision + 1, Actor: p.By, Reason: decision.Reason, Origin: EvRefineAccepted, EventID: e.ID, At: e.At}
 				it.Criteria = slices.Clone(decision.Criteria)
+				it.CriteriaMetadata.record(change)
 			}
 			if decision.Tier != nil {
 				it.PredictedTier, it.TierDefaulted = *decision.Tier, false

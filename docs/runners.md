@@ -306,7 +306,7 @@ metronome handoff --from laptop --to cloud --release-running --note 'pushed bran
 metronome handoff take-back H1
 ```
 
-`--from` defaults to `METRONOME_RUNNER`. A handoff moves your Ready, Planning and Executing items that
+`--from` defaults to `METRONOME_RUNNER`. A handoff moves your Ready, Refine, Planning and Executing items that
 are unassigned or assigned to the source runner. It skips unassigned items with open runs on a third
 runner. Use `--workstream NAME` to limit the batch. Release-stage and closed items are not moved.
 
@@ -2285,7 +2285,9 @@ A workstream that lists `refine` in its stages refines each Backlog item before 
 Ready item that needs refining (or the named one) into Refine, which holds a Refine slot (limit `refine`,
 default 3; `workstream set NAME --refine N`). Refine dispatchers and runners claim with
 `metronome next|run|dispatch --stage refine [--item I] [--workstream NAME]`, or `POST /v1/refine/claims`; a
-claim takes a refining item without a run first, then pulls the top Ready item that needs refining.
+claim takes a refining item without a run first, then pulls the top Ready item that needs refining. Starts
+and claims without an item pass over an item whose last decision was `not_yet`; name the item to refine it
+again.
 
 The refine brief contains `claim`, `item` (owner, predicted tier and whether it was defaulted, intent,
 details, criteria and labels) and `confirm_above`. The command gets `METRONOME_STAGE=refine`,
@@ -2303,16 +2305,21 @@ takes up to 20 HTTP(S) links. The same decision can be recorded with `metronome 
 the MCP `decide_refine` tool or `POST /v1/runs/{id}/refine`. A nonzero exit or an empty or invalid file drops
 the run and the item stays in Refine for the next claim.
 
-A decision at a tier at or below the workstream's `refine_confirm_above` tier (default 1; set with
-`metronome workstream set NAME --refine-confirm-above N`, -1 to 3) is accepted automatically. A decision above
-it, or with no tier on an item whose tier was defaulted, raises a verify ask for the item owner and waits.
-The item owner, a workstream owner or an operator agrees by answering `Agreed` or with
+A decision is gated on the higher of the item's stored tier and the tier you report. At or below the
+workstream's `refine_confirm_above` tier (default 1; set with
+`metronome workstream set NAME --refine-confirm-above N`, -1 to 3) it is accepted automatically. A decision
+above it, with no tier on an item whose tier was defaulted, with a tier below the item's stored tier, or a
+`go` that names a different owner raises a verify ask for the item owner and waits; the ask does not time
+out. The item owner, a workstream owner or an operator agrees by answering `Agreed` or with
 `metronome refine accept ITEM`, or sends it back for another run with
-`metronome refine send-back ITEM --reason TEXT`. Run tokens cannot agree. Once accepted, `go` sets the
-item's criteria (while they have not been revised), owner and predicted tier and starts planning when Plan
-has room; otherwise the item stays in Refine as refined, and `plan start` or a plan claim takes it when a
-Plan slot frees. `no_go` drops the item with the reason. `not_yet` returns it to Backlog with the reason in
-its `refinement`.
+`metronome refine send-back ITEM --reason TEXT`. A new owner must be a workstream collaborator, owner or
+operator when sign-in is on, and only the item owner or an operator can agree to the move. Run tokens cannot
+agree. Ask a question about the item through your run, not as a separate item ask; a decision cannot be
+recorded or accepted while another ask on the item is open. Once accepted, `go` sets the item's criteria
+as a criteria revision (unless the owner revised them), so intake keeps them, sets the owner and predicted
+tier and starts planning when Plan has room; otherwise the item stays in Refine as refined, and `plan start`
+or a plan claim takes it when a Plan slot frees. `no_go` drops the item with the reason. `not_yet` returns
+it to Backlog with the reason in its `refinement`.
 
 ### `backlog`
 

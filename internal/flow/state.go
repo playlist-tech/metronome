@@ -959,8 +959,20 @@ func (s *State) itemSlices(itemID string) []*Slice {
 	return out
 }
 
-func (s *State) canRefreshInPlanning(it *Item) bool {
-	return it.Status == ItemPlanning && len(it.Proposal) == 0 && it.PlanRunID == "" && len(it.Slices) == 0 && it.PlanApprovedBy == "" && it.AutoApproval == nil && len(s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID})) == 0
+func (s *State) canRefreshInFlight(it *Item) bool {
+	switch it.Status {
+	case ItemPlanning:
+		if len(it.Proposal) != 0 || it.PlanRunID != "" || len(it.Slices) != 0 || it.PlanApprovedBy != "" || it.AutoApproval != nil {
+			return false
+		}
+	case ItemRefining:
+		if it.RefineRunID != "" || it.Refinement != nil {
+			return false
+		}
+	default:
+		return false
+	}
+	return len(s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID})) == 0
 }
 
 func (s *State) openFlagsFor(sub Subject) []*Flag {

@@ -119,3 +119,38 @@ func TestMCPDecideRefine(t *testing.T) {
 		t.Fatal(code, p.stderr.String())
 	}
 }
+
+func TestMCPDecideRefineWaitsOnlyForItsOwnAsk(t *testing.T) {
+	e := refineEnv(t,
+		flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: intp(1),
+			Slices: []flow.SliceSpec{{Title: "Export API", Repo: "acme/app", Criteria: []string{"Records can be saved"}, Approvers: []string{"rev"}}}},
+		flow.BacklogItem{Ref: "ACME-2", Title: "Import", Owner: "pat", Intent: "Load records", PredictedTier: intp(1)})
+	p := startMCP(t, e.deps(), mcpArgs("agent", "--runner", "laptop")...)
+	var change struct {
+		Status string `json:"status"`
+	}
+	for _, test := range []struct {
+		item string
+		tier int
+		want string
+	}{
+		{"I1", 1, "decided go"},
+		{"I2", 3, "decided go; waits for a person to agree"},
+	} {
+		var claimed mcpBrief
+		p.ok("next_work", map[string]any{"stage": "refine", "item": test.item}, &claimed)
+		p.ok("decide_refine", map[string]any{"run_id": claimed.Brief.Claim.RunID, "outcome": "go", "criteria": []string{"Works"}, "owner": "pat", "tier": test.tier}, &change)
+		if change.Status != test.want {
+			t.Fatalf("%s: %+v", test.item, change)
+		}
+	}
+	if it := boardItem(t, e.board(), "I1"); it.Status != flow.ItemPlanning || it.Refinement.Pending() || len(it.Proposal) == 0 {
+		t.Fatalf("I1 = %s %+v", it.Status, it.Refinement)
+	}
+	if it := boardItem(t, e.board(), "I2"); it.Status != flow.ItemRefining || !it.Refinement.Pending() {
+		t.Fatalf("I2 = %s", it.Status)
+	}
+	if code := p.close(); code != 0 {
+		t.Fatal(code, p.stderr.String())
+	}
+}

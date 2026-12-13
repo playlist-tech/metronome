@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -245,6 +246,17 @@ func settingsUpdate[P, V any](fields []settingField[P, V], own, submitted P, bef
 	}
 	slices.Sort(names)
 	return &names, changed
+}
+
+func limitsPayloadHas(data json.RawMessage, name string) bool {
+	var payload struct {
+		Limits map[string]json.RawMessage `json:"limits"`
+	}
+	if json.Unmarshal(data, &payload) != nil {
+		return false
+	}
+	_, ok := payload.Limits[name]
+	return ok
 }
 
 func replaySettings[P, V any](fields []settingField[P, V], own *P, stored **V, builtIn, snapshot V, names *[]string) error {
