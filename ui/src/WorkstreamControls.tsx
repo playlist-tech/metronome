@@ -331,7 +331,7 @@ function PersonRow({ person, workstream, you, manage, lastOwner, operator, added
         The last owner cannot be demoted or removed. Make someone else an owner first.
       </Typography>}
     </Box>
-    {editable ? <TextField select size="small" label="Role" value={person.owner ? 'owner' : 'collaborator'} disabled={lastOwner || confirmSelf}
+    {editable ? <TextField select size="small" label="Role" value={person.owner ? 'owner' : 'collaborator'} disabled={lastOwner || confirmSelf || scope.busy}
       onChange={event => requestRole(event.target.value as Role)} sx={{ minWidth: 150 }}
       slotProps={{ select: { native: true }, htmlInput: { 'aria-label': `Role for ${person.actor}`, 'aria-describedby': lastOwner ? note : undefined, 'data-role-select': person.actor } }}>
       <option value="owner">Owner</option>
@@ -341,7 +341,7 @@ function PersonRow({ person, workstream, you, manage, lastOwner, operator, added
     {editable && confirmSelf &&
       <Stack role="group" aria-label="Confirm demoting yourself" data-confirm-self={person.actor} direction="row" alignItems="center" gap={1} flexWrap="wrap" sx={{ width: '100%' }}>
         <Typography variant="body2">Demote yourself to collaborator? You will lose access to managing people in {workstream.name}.</Typography>
-        <Button variant="contained" data-confirm-self-apply autoFocus onClick={() => { setConfirmSelf(false); changeRole('collaborator'); }}>Demote</Button>
+        <Button variant="contained" data-confirm-self-apply autoFocus disabled={scope.busy} onClick={() => { setConfirmSelf(false); changeRole('collaborator'); }}>Demote</Button>
         <Button onClick={() => { setConfirmSelf(false); refocus(roleSelector); }}>Cancel</Button>
       </Stack>}
     {editable && !lastOwner && (removing ?

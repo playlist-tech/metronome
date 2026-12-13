@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1234,6 +1235,50 @@ func TestBoardPagePeopleSelfChange(t *testing.T) {
 	fixture.eng.View(func(st *flow.State) {
 		if owners := st.Workstreams["default"].Owners; len(owners) != 1 || owners[0] != "sam" {
 			t.Fatalf("owners after self-demote %v", owners)
+		}
+	})
+}
+
+// TestBoardPagePeopleSelfChangeBusy checks that while another people action is in flight the role selector cannot
+// open the self-demotion prompt and an already open prompt's Demote is disabled, so it cannot close without submitting.
+func TestBoardPagePeopleSelfChangeBusy(t *testing.T) {
+	boardBrowserPath(t)
+	owners, collaborators := newHoldPost(), newHoldPost()
+	fixture := newBoardSessionBrowser(t, true, false, func(cfg *flow.Config) { cfg.SignIn = true; cfg.Operators = append(cfg.Operators, "planner") },
+		func(next http.Handler) http.Handler {
+			return owners.middleware("/v1/workstreams/default/owners/add")(collaborators.middleware("/v1/workstreams/default/collaborators/add")(next))
+		})
+	boardRequireResult(t)(fixture.eng.AddOwner(t.Context(), "operator", "", "default", "sam"))
+	page := fixture.page
+	page.open("/?workstream=default")
+	fixture.signIn()
+	page.waitFor(managesPeople)
+	openPeople(page)
+	page.waitFor(personRole("pat", "Owner") + ` && ` + personRole("sam", "Owner") + ` && !` + roleSelect("pat") + `.disabled`)
+	const demote = `document.querySelector('[data-confirm-self="pat"] [data-confirm-self-apply]')`
+
+	chooseOption(page, `[data-add-person] select[name="add-role"]`, "owner")
+	addPerson(page, "lee")
+	arrived(t, owners)
+	page.check(roleSelect("pat") + `.disabled`)
+	close(owners.release)
+	page.waitFor(personRole("lee", "Owner") + ` && !` + roleSelect("pat") + `.disabled`)
+
+	chooseOption(page, `[data-role-select="pat"]`, "collaborator")
+	page.waitFor(demote + ` && !` + demote + `.disabled`)
+	chooseOption(page, `[data-add-person] select[name="add-role"]`, "collaborator")
+	addPerson(page, "kim")
+	arrived(t, collaborators)
+	page.waitFor(demote + `?.disabled === true`)
+	page.eval(demote + `.click()`)
+	page.check(demote + ` !== null && ` + personRole("pat", "Owner"))
+	close(collaborators.release)
+	page.waitFor(personRole("kim", "Collaborator") + ` && ` + demote + ` && !` + demote + `.disabled`)
+	page.click(`[data-confirm-self="pat"] [data-confirm-self-apply]`)
+	page.waitFor(personRole("pat", "Collaborator"))
+	fixture.eng.View(func(st *flow.State) {
+		if got := st.Workstreams["default"].Owners; len(got) != 2 || slices.Contains(got, "pat") {
+			t.Fatalf("owners after busy self-demote %v", got)
 		}
 	})
 }
