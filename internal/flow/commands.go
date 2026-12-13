@@ -2304,7 +2304,7 @@ func (d *decider) fillReleaseSlots(ws string, free int) {
 	}
 	var waiting []*Item
 	for _, w := range d.s.Items {
-		if w.Workstream == ws && ((w.Status == ItemAwaitingRelease && !d.s.finishesWithRelease(w)) || d.wantsReleaseSlot(w)) {
+		if w.Workstream == ws && !d.releaseFinished[w.ID] && ((w.Status == ItemAwaitingRelease && !d.s.finishesWithRelease(w)) || d.wantsReleaseSlot(w)) {
 			waiting = append(waiting, w)
 		}
 	}

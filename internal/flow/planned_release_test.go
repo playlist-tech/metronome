@@ -471,3 +471,95 @@ func TestPlanRunProposesItsReleaseWithThePlan(t *testing.T) {
 		t.Fatalf("release = %+v", r)
 	}
 }
+
+func TestOnlyItemOwnersEnrollItemsDirectly(t *testing.T) {
+	h := permissionHarness(t)
+	spec := flow.ReleaseSpec{Name: "Team release", Owner: "sam", Hypothesis: "It helps."}
+	before := h.eng.LastSeq()
+	result, err := h.eng.CreatePlannedRelease(ctx(), "sam", "", flow.CreateReleaseRequest{Workstream: "team", Items: []string{"I1"}, ReleaseSpec: spec})
+	h.wantForbiddenWrite(before, result, err)
+	h.ok(h.eng.CreatePlannedRelease(ctx(), "pat", "", flow.CreateReleaseRequest{Workstream: "team", Items: []string{"I1"}, ReleaseSpec: spec}))
+	if r := h.release("REL1"); r.PlannedIn != "refine" {
+		t.Fatalf("a release created outside a plan records planned_in %q, want refine", r.PlannedIn)
+	}
+	before = h.eng.LastSeq()
+	result, err = h.eng.JoinPlannedRelease(ctx(), "sam", "", "REL1", "I2")
+	h.wantForbiddenWrite(before, result, err)
+	h.ok(h.eng.JoinPlannedRelease(ctx(), "operator", "", "REL1", "I2"))
+}
+
+func TestDeclinedPlanDropsItsProposedRelease(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+	h.ok(h.eng.ProposeRelease(ctx(), "planner", "", "I1", flow.ReleaseChoice{New: &flow.ReleaseSpec{Name: "Gone", Owner: "grace", Hypothesis: "h"}}))
+	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I1", []flow.SliceSpec{{Title: "API", Repo: "acme/app", Approvers: []string{"rev"}}}, ""))
+	h.ok(h.eng.SendBackPlan(ctx(), "pat", "", "I1", "not this release"))
+	if h.item("I1").ProposedRelease != nil {
+		t.Fatal("a declined plan kept its proposed release")
+	}
+	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I1", []flow.SliceSpec{{Title: "API", Repo: "acme/app", Approvers: []string{"rev"}}}, ""))
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+	if h.item("I1").PlannedRelease != "" {
+		t.Fatal("the declined plan's release was created by a later plan")
+	}
+}
+
+func TestSliceMemberFallsBackToItsItemWhenTaggedSlicesAreDropped(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+	h.ok(h.eng.ProposeRelease(ctx(), "planner", "", "I1", flow.ReleaseChoice{New: &flow.ReleaseSpec{Name: "Partial", Owner: "grace", Hypothesis: "h"}, Slices: []int{2}}))
+	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I1", []flow.SliceSpec{{Title: "API", Repo: "acme/app", Approvers: []string{"rev"}}, {Title: "Screen", Repo: "acme/app", Approvers: []string{"rev"}}}, ""))
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+	h.ok(h.eng.DropSlice(ctx(), "pat", "", "I1.2", "not needed"))
+	h.mergeItem("I1", 15)
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Status != flow.PlannedReleaseRolledOut {
+		t.Fatalf("release = %s; a member whose tagged slices were dropped never deployed", r.Status)
+	}
+	if view, _ := h.boardRelease("REL1"); len(view.Members) != 1 || view.Members[0].ID != "I1" || !view.Members[0].Deployed {
+		t.Fatalf("members = %+v", view.Members)
+	}
+}
+
+func TestUnreportedHealthCheckPausesAndFreesTheSlot(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItemAt("I1", 1, 1)
+	h.mergeItem("I1", 16)
+	h.sharedRelease(checkoutRollout, "I1")
+	h.ok(h.eng.Tick(ctx()))
+	h.clock.advance(time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Phase != flow.RolloutChecking || h.usage().Release != 1 {
+		t.Fatalf("release = %s, usage %d", r.Phase, h.usage().Release)
+	}
+	h.clock.advance(h.cfg.StallTimeout)
+	h.ok(h.eng.Tick(ctx()))
+	r := h.release("REL1")
+	if r.Phase != flow.RolloutPaused || r.HoldsRelease || h.usage().Release != 0 || len(r.Results) != 1 || r.Results[0].By != flow.SystemActor || !strings.Contains(r.Results[0].Reason, "no health check was reported") {
+		t.Fatalf("release = %+v, usage %d", r, h.usage().Release)
+	}
+}
+
+func TestSignOffDoesNotHandSlotsToItemsItFinishes(t *testing.T) {
+	h := newHarness(t, nil)
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Release: intp(1)}))
+	h.backlog(2)
+	h.approvedItemAt("I1", 1, 2)
+	h.approvedItemAt("I2", 1, 2)
+	h.mergeItem("I1", 17)
+	h.mergeItem("I2", 18)
+	if a, b := h.item("I1"), h.item("I2"); !a.HoldsRelease || b.Status != flow.ItemAwaitingRelease || b.HoldsRelease {
+		t.Fatalf("I1 = %s/%t, I2 = %s/%t; want I1 holding the only slot and I2 waiting", a.Status, a.HoldsRelease, b.Status, b.HoldsRelease)
+	}
+	h.sharedRelease(nil, "I1", "I2")
+	h.ok(h.eng.Tick(ctx()))
+	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""))
+	for _, id := range []string{"I1", "I2"} {
+		if it := h.item(id); it.Status != flow.ItemDone || it.HoldsRelease {
+			t.Fatalf("%s = %s holds=%t after sign-off", id, it.Status, it.HoldsRelease)
+		}
+	}
+}

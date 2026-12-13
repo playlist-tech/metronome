@@ -46,7 +46,7 @@ func TestBoardPagePlannedReleaseFromRealData(t *testing.T) {
 		const card = document.querySelector('[data-release="REL1"]');
 		const text = card.textContent;
 		return card.dataset.releaseState === 'queued' && text.includes('New checkout totals') && text.includes('1 of 2 deployed') &&
-			text.includes('Planned in Plan · grace') && text.includes('Hypothesis, from EX-1: Checkout conversion rises 0.2pp.') &&
+			text.includes('Planned in Refine · grace') && text.includes('Hypothesis, from EX-1: Checkout conversion rises 0.2pp.') &&
 			text.includes('Starts when every member is deployed') && text.includes('EX-1') && text.includes('EX-2');
 	})()`)
 	page.check(`document.querySelector('[data-stage="deploy"] [data-release-tag="REL1"]')?.textContent === 'Release · New checkout totals'`)

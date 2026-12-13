@@ -355,7 +355,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   const releaseItems = shown.items.filter(item => item.holds_release);
   const releaseCards: ReactNode[] = [...releases.map(release => carrier(releaseCarry(release), release.id,
     <ReleaseCard {...{ release, selection, compact }} onSignOff={() => setConfirming(releaseCarry(release))} />)),
-    ...(synthetic ? [] : releaseItems.filter(item => !releaseOf[item.id]).map(render))];
+    ...(synthetic ? [] : releaseItems.map(render))];
   const deployEntries: Entry[] = synthetic ? synthetic.deploys.map(deploy => deploy.entry) : shown.items.filter(item => item.status === 'awaiting_release' && !item.holds_release);
   const needsAttention = (entries: Entry[]) => entries.filter(entry => ['warn', 'danger'].includes(signal(entry, lookup)?.tone ?? '')).length;
   const statusAttention = (states: StageState[]) => states.filter(state => state === 'needs-person' || state === 'failed').length;

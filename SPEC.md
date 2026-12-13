@@ -166,7 +166,8 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
     a health check and an observation window (a Go duration up to `720h`). The last step's audience is
     everyone: reaching it is the rollout reaching 100%.
   - Refine creates one with `POST /v1/releases` (`workstream`, `items`, the release fields and an optional
-    `rollout`). Refine is not a stage yet, so this is a standalone command that records `planned_in: "refine"`.
+    `rollout`). Refine is not a stage yet, so this is a standalone command that records `planned_in: "refine"`
+    unless the request says `plan`.
     Plan tags its item, or some of its slices by plan position, to a new or existing release by sending
     `release` (`{"new": {…}}` or `{"release": "REL1"}`, with optional `slices`) with the plan proposal: in the
     plan file a dispatched planner writes, `metronome plan propose`, `POST /v1/items/{id}/plan/propose` or
@@ -175,11 +176,14 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
     ask describes the release, so it is reviewed with the plan, and the release is created or joined only when
     that plan is approved, by a person or by the plan gate. Amends cannot tag a release.
   - Items and slices record their release as `planned_release`. `POST /v1/releases/{id}/join` adds an item to
-    a release that is not done. Before the release starts any item that is not dropped can join; after it
+    a release that is not done. With sign-in on, only an item's owner or an instance operator can add it with
+    `POST /v1/releases` or `join`; a planner adds it through the plan, which its approver reviews. Before the release starts any item that is not dropped can join; after it
     starts only an item that is already deployed or done can, and the member records when it joined and that
     it joined after the start. An item is in at most one release.
   - Until the Deploy stage exists, an item counts as deployed once every slice that is not dropped has
-    merged (a slice member once it has merged), and a done item always counts as deployed. A release starts
+    merged (a slice member once it has merged; if none of its tagged slices remain, the whole item counts), and a
+    done item always counts as deployed. A tagged release choice that has not been approved is discarded when its
+    plan is declined, the item is parked or dropped. A release starts
     on the first tick after every member that is not dropped is deployed. Without a rollout plan it waits
     for sign-off at once.
   - Release runs the rollout steps in order. Each step observes for its window without holding a Release
@@ -192,7 +196,9 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
     `release.rollout_person_tiers` covers the release's tier (the highest tier among its members), the step
     instead waits for the owner to `POST /v1/releases/{id}/advance` with the next step number. A failed
     check pauses the step until the owner rolls back as the plan describes or `POST /v1/releases/{id}/resume`
-    with the same step number, which observes it again.
+    with the same step number, which observes it again. A step with no report within `stall_timeout` (two hours
+    by default) of taking its slot is paused the same way, with a `failed` result by `metronome`, so an absent
+    runner cannot hold the slot.
   - When the rollout completes the release waits for its owner, or an instance operator, to
     `POST /v1/releases/{id}/signoff` with an optional note. Sign-off finishes every deployed member that is
     not yet done with a `release_done` event naming the release, superseding any open item-level release run

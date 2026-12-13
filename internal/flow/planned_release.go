@@ -116,6 +116,7 @@ type PlannedRelease struct {
 	Phase          string              `json:"phase,omitempty"`
 	WakeAt         time.Time           `json:"wake_at,omitzero"`
 	HoldsRelease   bool                `json:"holds_release"`
+	CheckingSince  time.Time           `json:"checking_since,omitzero"`
 	Results        []RolloutStepResult `json:"results,omitempty"`
 	CreatedAt      time.Time           `json:"created_at"`
 	StartedAt      time.Time           `json:"started_at,omitzero"`
@@ -305,7 +306,7 @@ func (s *State) memberDeployed(it *Item, sliceIDs []string) bool {
 	if it.Status == ItemDone {
 		return true
 	}
-	ids := sliceIDs
+	ids := s.liveSliceIDs(sliceIDs)
 	if len(ids) == 0 {
 		ids = it.Slices
 	}
@@ -322,6 +323,16 @@ func (s *State) memberDeployed(it *Item, sliceIDs []string) bool {
 		}
 	}
 	return merged > 0
+}
+
+func (s *State) liveSliceIDs(ids []string) []string {
+	var live []string
+	for _, id := range ids {
+		if sl := s.Slices[id]; sl != nil && sl.Status != SliceDropped {
+			live = append(live, id)
+		}
+	}
+	return live
 }
 
 func (s *State) releaseTier(r *PlannedRelease) int {
@@ -446,6 +457,13 @@ func (d *decider) joinable(r *PlannedRelease, it *Item) error {
 	return nil
 }
 
+func (d *decider) mayEnroll(it *Item) error {
+	if !d.cfg.SignIn || d.cfg.isOperator(d.actor) || canActAsItemOwner(d.s, d.cfg, it, d.actor) {
+		return nil
+	}
+	return fail(CodeForbidden, "only the owner of item %s or an instance operator can add it to a release directly; a planner tags it with the plan", it.ID)
+}
+
 func (d *decider) createRelease(workstream string, spec ReleaseSpec, members []ReleaseMember) (string, error) {
 	if err := spec.Validate(); err != nil {
 		return "", err
@@ -493,12 +511,19 @@ func (e *Engine) CreatePlannedRelease(ctx context.Context, actor, requestID stri
 			if slices.ContainsFunc(members, func(m ReleaseMember) bool { return m.ItemID == id }) {
 				return fail(CodeInvalid, "item %s is listed twice", id)
 			}
+			if err := d.mayEnroll(it); err != nil {
+				return err
+			}
 			if err := d.joinable(probe, it); err != nil {
 				return err
 			}
 			members = append(members, ReleaseMember{ItemID: id})
 		}
-		_, err := d.createRelease(req.Workstream, req.ReleaseSpec, members)
+		spec := req.ReleaseSpec
+		if spec.PlannedIn == "" {
+			spec.PlannedIn = "refine"
+		}
+		_, err := d.createRelease(req.Workstream, spec, members)
 		return err
 	})
 }
@@ -513,6 +538,9 @@ func (e *Engine) JoinPlannedRelease(ctx context.Context, actor, requestID, relea
 		it := d.s.Items[itemID]
 		if it == nil {
 			return errUnknown("item", itemID)
+		}
+		if err := d.mayEnroll(it); err != nil {
+			return err
 		}
 		if err := d.joinable(r, it); err != nil {
 			return err
@@ -820,7 +848,11 @@ func (e *Engine) SignOffPlannedRelease(ctx context.Context, actor, requestID, re
 		}
 		d.emit(EvPlannedReleaseSignedOff, plannedReleaseSignedOff{ReleaseID: r.ID, Note: note, Finished: finished})
 		freed := 0
+		if d.releaseFinished == nil {
+			d.releaseFinished = map[string]bool{}
+		}
 		for _, it := range finishing {
+			d.releaseFinished[it.ID] = true
 			if it.HoldsRelease {
 				freed++
 			}
@@ -871,6 +903,11 @@ func (d *decider) tickPlannedReleases() {
 			d.emit(EvRolloutStepWoken, rolloutStepWoken{ReleaseID: r.ID, Step: r.Step + 1, TakesSlot: slotFree(r.Workstream)})
 		case r.Status == PlannedReleaseRolling && r.Phase == RolloutQueued && slotFree(r.Workstream):
 			d.emit(EvRolloutSlotTaken, releaseRef{ReleaseID: r.ID, Step: r.Step + 1})
+		case r.Status == PlannedReleaseRolling && r.Phase == RolloutChecking && !d.now.Before(r.CheckingSince.Add(d.cfg.StallTimeout)):
+			d.emit(EvRolloutStepReported, rolloutStepReported{ReleaseID: r.ID, Next: RolloutPaused, RolloutStepResult: RolloutStepResult{
+				Step: r.Step + 1, Audience: r.step().Audience, Outcome: "failed", Reason: fmt.Sprintf("no health check was reported within %s", d.cfg.StallTimeout), By: SystemActor, At: d.now,
+			}})
+			d.fillReleaseSlot(r.Workstream)
 		}
 		if r.Rollout != nil && r.CleanupItem == "" && !r.RolledOutAt.IsZero() &&
 			!d.now.Before(r.RolledOutAt.Add(d.s.Workstreams[r.Workstream].ReleaseSettings().cleanupSoak())) {
@@ -1005,13 +1042,13 @@ func (s *State) applyRollout(e Event, r *PlannedRelease, p rolloutStepReported) 
 		}
 		r.Phase, r.HoldsRelease = RolloutQueued, woken.TakesSlot
 		if woken.TakesSlot {
-			r.Phase = RolloutChecking
+			r.Phase, r.CheckingSince = RolloutChecking, e.At
 		}
 	case EvRolloutSlotTaken:
-		r.Phase, r.HoldsRelease = RolloutChecking, true
+		r.Phase, r.HoldsRelease, r.CheckingSince = RolloutChecking, true, e.At
 	case EvRolloutStepReported:
 		r.Results = append(r.Results, p.RolloutStepResult)
-		r.HoldsRelease = false
+		r.HoldsRelease, r.CheckingSince = false, time.Time{}
 		switch p.Next {
 		case PlannedReleaseRolledOut:
 			r.Status, r.Phase, r.WakeAt, r.RolledOutAt = PlannedReleaseRolledOut, "", time.Time{}, e.At
@@ -1130,7 +1167,7 @@ func (s *State) BoardRelease(r *PlannedRelease) (BoardRelease, bool) {
 		if m.AfterStart {
 			joined = "joined " + m.JoinedAt.UTC().Format("2006-01-02 15:04 UTC") + ", after the release started"
 		}
-		if len(m.SliceIDs) == 0 {
+		if len(s.liveSliceIDs(m.SliceIDs)) == 0 {
 			deployed := s.memberDeployed(it, nil)
 			view.Members = append(view.Members, BoardReleaseMember{ID: it.ID, ItemID: it.ID, Ref: it.Ref, Title: it.Title, Stage: s.memberStage(it, nil, deployed), Deployed: deployed, Joined: joined})
 			continue

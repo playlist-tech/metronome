@@ -976,6 +976,7 @@ func (s *State) apply(e Event) error {
 		it.ApprovalOverrides = nil
 		it.ProposalSource, it.HandProposer, it.ProposalRunner = "", "", ""
 		it.ProposedBy, it.ProposalRun = "", ""
+		it.ProposedRelease = nil
 		it.PlanSentBack, it.SendBackReason = true, p.Reason
 		it.SendBackReasonStale = false
 		it.PlanResume, it.PlanStalledAt = ResumeSentBack, e.At
@@ -1047,6 +1048,7 @@ func (s *State) apply(e Event) error {
 			sl.PendingCriteriaSync = nil
 		}
 		it.Status, it.HoldsPlan, it.Proposal = ItemDropped, false, nil
+		it.ProposedRelease = nil
 		it.ProposalDecisions = nil
 		it.ProposalSkill = nil
 		it.withdrawnDecisions = nil
@@ -1060,6 +1062,7 @@ func (s *State) apply(e Event) error {
 			return err
 		}
 		it.Status, it.HoldsPlan, it.Front, it.Proposal = ItemReady, false, true, nil
+		it.ProposedRelease = nil
 		it.ProposalDecisions = nil
 		it.ProposalSkill = nil
 		it.ApprovedRevision = 0
@@ -1981,6 +1984,7 @@ func (s *State) apply(e Event) error {
 			return err
 		}
 		it.Status, it.HoldsPlan, it.HoldsRelease, it.SliceReleaseSlot = ItemDropped, false, false, false
+		it.ProposedRelease = nil
 		it.ReleaseSignoff, it.ReleaseFailure = "", ""
 		it.ReleaseVerified = false
 		it.PlanResume, it.PlanStalledAt = "", time.Time{}
