@@ -30,6 +30,9 @@ var (
 	countFirstPrefix = regexp.MustCompile(`[0-9]+[\s*_]+$`)
 	// The last number since the previous label is the count, so "0 CRITICAL issues, 1 HIGH" gives HIGH 1.
 	precedingCount = regexp.MustCompile(`([0-9]+)[^0-9]*$`)
+	// A leading severity word that qualifies what follows, as in "HIGH CONFIDENCE: no issues found",
+	// "MEDIUM risk overall" or "HIGH-level overview", is prose rather than a finding label.
+	severityQualifies = regexp.MustCompile(`^(?:-\pL|[\s*_]+(?i:confidence|risk|level|levels|priority|impact|likelihood|probability|certainty|overall)\b)`)
 )
 
 func parseSeverity(word string) FindingSeverity {
@@ -60,14 +63,16 @@ func FindingSeverityOf(body string) FindingSeverity {
 			continue
 		}
 		rest := restOfLine(body, match[1])
-		count := countAfter(joinedLabels.ReplaceAllString(rest, ""))
-		// A bare heading such as "### CRITICAL" takes its count from the next non-blank line, so a
-		// "None" under it is an all-clear while finding text under it is still a finding.
-		if count == "" {
-			count = countAfter(nextNonBlankLine(body, match[1]))
-		}
-		if !isAllClear(count) {
-			highest = max(highest, parseSeverity(body[match[2]:match[3]]))
+		if !severityQualifies.MatchString(rest) {
+			count := countAfter(joinedLabels.ReplaceAllString(rest, ""))
+			// A bare heading such as "### CRITICAL" takes its count from the next non-blank line, so a
+			// "None" under it is an all-clear while finding text under it is still a finding.
+			if count == "" {
+				count = countAfter(nextNonBlankLine(body, match[1]))
+			}
+			if !isAllClear(count) {
+				highest = max(highest, parseSeverity(body[match[2]:match[3]]))
+			}
 		}
 		// Further labels on the line count only as tally entries such as "HIGH: 0, MEDIUM: 2".
 		for _, next := range severityWord.FindAllStringSubmatchIndex(rest, -1) {
