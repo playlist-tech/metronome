@@ -923,9 +923,10 @@ func injectCollaborator(workstream, collaborator string) func(http.Handler) http
 }
 
 // TestBoardPagePeopleButtonContrast measures the contained primary Add button and the contained error Remove-confirm
-// button's own fill and text colours, at rest and under the pointer, and asserts the theme keeps each at least at the
-// WCAG AA 4.5:1 minimum in both light and dark mode. The error button is covered because MUI's default red fails the
-// ratio in dark, and hover is covered because MUI darkens a contained fill without recomputing its text colour.
+// button's text colour against their resting fill and against the fill MUI applies under the pointer, and asserts the
+// theme keeps each at least at the WCAG AA 4.5:1 minimum in both light and dark mode. The error button is covered
+// because MUI's default red fails the ratio in dark, and hover because MUI darkens a contained fill without
+// recomputing its text colour.
 func TestBoardPagePeopleButtonContrast(t *testing.T) {
 	boardBrowserPath(t)
 	fixture := newBoardSessionBrowser(t, true, false, func(cfg *flow.Config) { cfg.SignIn = true; cfg.Operators = append(cfg.Operators, "planner") })
@@ -953,34 +954,50 @@ func TestBoardPagePeopleButtonContrast(t *testing.T) {
 	}
 	hovered := func(selector, restingFill string) {
 		t.Helper()
-		hoverOver(page, selector)
-		page.waitFor(`(() => { const node = document.querySelector(` + strconv.Quote(selector) + `); return node.matches(':hover') && node.getAnimations().length === 0; })()`)
-		page.check(`getComputedStyle(document.querySelector(` + strconv.Quote(selector) + `)).backgroundColor !== ` + strconv.Quote(restingFill))
-		page.check(containedContrast(selector) + ` >= 4.5`)
+		page.check(`(() => { const hover = ` + containedHoverContrast(selector) + `; return hover.fill !== '' && hover.fill !== ` + strconv.Quote(restingFill) + ` && hover.ratio >= 4.5; })()`)
 	}
-	page.check(`matchMedia('(hover: hover)').matches`)
 	resting(add, "rgb(106, 58, 153)")
 	resting(remove, "rgb(148, 38, 59)")
-	hovered(remove, "rgb(148, 38, 59)")
 	hovered(add, "rgb(106, 58, 153)")
-	page.call("Input.dispatchMouseEvent", map[string]any{"x": 0, "y": 0, "type": "mouseMoved"}, true)
+	hovered(remove, "rgb(148, 38, 59)")
 	page.media("dark")
 	resting(add, "rgb(205, 188, 255)")
 	resting(remove, "rgb(255, 143, 134)")
-	hovered(remove, "rgb(255, 143, 134)")
 	hovered(add, "rgb(205, 188, 255)")
+	hovered(remove, "rgb(255, 143, 134)")
 }
 
-func hoverOver(page *boardBrowser, selector string) {
-	page.t.Helper()
-	var point struct{ X, Y float64 }
-	page.decode(page.eval(`(() => {
-		const node = document.querySelector(`+strconv.Quote(selector)+`);
-		node.scrollIntoView({block:'center'});
-		const rect = node.getBoundingClientRect();
-		return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2};
-	})()`), &point)
-	page.call("Input.dispatchMouseEvent", map[string]any{"x": point.X, "y": point.Y, "type": "mouseMoved"}, true)
+// containedHoverContrast reads the fill a contained button takes under the pointer from the page's own
+// `@media (hover: hover)` `:hover` rules, so it measures that state on browsers whose device reports no hover.
+func containedHoverContrast(selector string) string {
+	return `(() => {
+		const node = document.querySelector(` + strconv.Quote(selector) + `);
+		let value = '';
+		const walk = (rules, hover) => {
+			for (const rule of rules) {
+				if (rule instanceof CSSMediaRule) { walk(rule.cssRules, hover || /hover:\s*hover/.test(rule.conditionText)); continue; }
+				if (!hover || !(rule instanceof CSSStyleRule)) continue;
+				const fill = rule.style.getPropertyValue('--variant-containedBg').trim();
+				if (fill && rule.selectorText.split(',').some(part => part.includes(':hover') && node.matches(part.replace(/:hover/g, '')))) value = fill;
+			}
+		};
+		for (const sheet of document.styleSheets) walk(sheet.cssRules, false);
+		if (!value) return {fill: '', ratio: 0};
+		const probe = document.createElement('span');
+		probe.style.color = value;
+		document.body.append(probe);
+		const fillColor = getComputedStyle(probe).color;
+		probe.remove();
+		const parse = v => { const parts = v.match(/[\d.]+/g).map(Number); if (parts.length < 4) parts.push(1); return parts; };
+		const channel = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+		const luminance = ([r, g, b]) => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+		const fill = parse(fillColor);
+		const text = parse(getComputedStyle(node).color);
+		const composited = [0, 1, 2].map(i => text[i] * text[3] + fill[i] * (1 - text[3]));
+		const high = Math.max(luminance(composited), luminance(fill));
+		const low = Math.min(luminance(composited), luminance(fill));
+		return {fill: fillColor, ratio: (high + 0.05) / (low + 0.05)};
+	})()`
 }
 
 // hideEvents drops matching events from /v1/events, as if they had aged out of the board's loaded window.
