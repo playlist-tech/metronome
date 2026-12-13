@@ -393,6 +393,20 @@ func TestDeployTextRefusesControlCharacters(t *testing.T) {
 	if err := (flow.DeployResult{Verdict: flow.VerdictNeedsPerson, Ask: "Approve\tthe rollout?"}).Validate(); err == nil {
 		t.Error("tab in an ask: want a validation error")
 	}
+	for name, link := range map[string]string{"line separator": "https://ci.example/run\u2028next", "paragraph separator": "https://ci.example/run\u2029next", "c1 control": "https://ci.example/run\u0085next"} {
+		valid := flow.DeployResult{Verdict: flow.VerdictDone, Summary: "deployed", Link: "https://ci.example/run", Evidence: []string{"https://ci.example/run"}}
+		if err := valid.Validate(); err != nil {
+			t.Fatalf("valid result: %v", err)
+		}
+		withLink, withEvidence := valid, valid
+		withLink.Link, withEvidence.Evidence = link, []string{link}
+		if err := withLink.Validate(); flow.CodeOf(err) != flow.CodeInvalid || !strings.Contains(err.Error(), "deploy link") {
+			t.Errorf("%s in a link: got %v, want the link refused", name, err)
+		}
+		if err := withEvidence.Validate(); flow.CodeOf(err) != flow.CodeInvalid || !strings.Contains(err.Error(), "deploy evidence") {
+			t.Errorf("%s in evidence: got %v, want the evidence refused", name, err)
+		}
+	}
 }
 
 func TestDeployInterruptedReleaseCountsNoStall(t *testing.T) {
@@ -476,7 +490,7 @@ func TestDeployFlagAfterAnAnsweredStallIsNotShownAsAStall(t *testing.T) {
 		t.Fatal("no open ask for the watcher's question")
 	}
 	status := h.deployStatus("I1")
-	if status.State != flow.StageNeedsPerson || strings.Contains(status.Line, "without a verdict") {
-		t.Fatalf("watcher question status = %+v, want needs-person without the stall line", status)
+	if status.State != flow.StageNeedsPerson || status.Line != "Is the canary safe?" {
+		t.Fatalf("watcher question status = %+v, want needs-person showing the watcher's question", status)
 	}
 }

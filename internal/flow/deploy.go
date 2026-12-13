@@ -83,8 +83,12 @@ type DeployResult struct {
 	Wake      *WakeCondition   `json:"wake,omitempty"`
 }
 
+func deployLineText(text string) bool {
+	return utf8.ValidString(text) && !strings.ContainsFunc(text, func(char rune) bool { return unicode.IsControl(char) || char == '\u2028' || char == '\u2029' })
+}
+
 func checkDeployText(name, text string, limit int) error {
-	if len(text) > limit || !utf8.ValidString(text) || strings.ContainsFunc(text, func(char rune) bool { return unicode.IsControl(char) || char == '\u2028' || char == '\u2029' }) {
+	if len(text) > limit || !deployLineText(text) {
 		return fail(CodeInvalid, "deploy %s must be single-line text without control characters of at most %d bytes", name, limit)
 	}
 	if HoldsRunToken(text) {
@@ -97,7 +101,7 @@ func checkDeployLink(name, link string) error {
 	if link == "" {
 		return nil
 	}
-	if len(link) > 500 || HoldsRunToken(link) {
+	if len(link) > 500 || !deployLineText(link) || HoldsRunToken(link) {
 		return fail(CodeInvalid, "deploy %s must be an absolute HTTP(S) URL without credentials of at most 500 bytes", name)
 	}
 	parsed, err := url.Parse(link)
@@ -244,6 +248,19 @@ func (s *State) deployOpenFlag(it *Item) bool {
 	return len(s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID})) > 0
 }
 
+func (s *State) latestOpenFlag(it *Item) *Flag {
+	flags := s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID})
+	return slices.MaxFunc(flags, func(left, right *Flag) int {
+		switch {
+		case flagIDLess(left.ID, right.ID):
+			return -1
+		case flagIDLess(right.ID, left.ID):
+			return 1
+		}
+		return 0
+	})
+}
+
 // DeployStatusOf is the status an item shows in Deploy; it is nil for items that never deployed through the stage.
 func (s *State) DeployStatusOf(it *Item) *StageStatus {
 	rec := it.Deploy
@@ -270,6 +287,9 @@ func (s *State) DeployStatusOf(it *Item) *StageStatus {
 			status.State = StageFailed
 		default:
 			status.State = StageNeedsPerson
+		}
+		if status.Line == "" {
+			status.Line = s.latestOpenFlag(it).Question
 		}
 		status.By = it.Owner
 	case rec.Verdict == VerdictWaiting && !rec.Wake.IsZero():
@@ -672,7 +692,8 @@ func (s *State) applyDeployRunClosed(r *Run, reason string, interrupted bool) er
 		case reason == CloseReleased && !interrupted || reason == CloseLeaseExpired:
 			it.Deploy.Stalls++
 		case reason == CloseFlagged:
-			it.Deploy.Stalls = 0
+			// The watcher's question supersedes the line; DeployStatusOf shows the open ask instead.
+			it.Deploy.Stalls, it.Deploy.Status.Line = 0, ""
 		}
 	}
 	return nil

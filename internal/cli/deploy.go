@@ -221,6 +221,7 @@ func (a *app) runDeployAdapter(ctx context.Context, runner, workstream, item str
 		return a.redact(value)
 	}}
 	cmd.Stdout, cmd.Stderr = output, output
+	cmd.WaitDelay = 5 * time.Second
 	stop := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(max(time.Until(claim.LeaseUntil)/3, time.Second))

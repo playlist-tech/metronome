@@ -350,3 +350,18 @@ func TestPreStoredPublisherLogReplaysUnchanged(t *testing.T) {
 		t.Fatalf("old log gained stored publishers or lost the file publisher cursor: %+v", ws)
 	}
 }
+
+func TestPausedDeployPublisherCannotClaimABuild(t *testing.T) {
+	h := publisherHarness(t)
+	h.mergedForDeploy(1)
+	spec := chatPublisher("chat")
+	spec.Stage = flow.PublisherStageDeploy
+	added := h.ok(h.eng.AddPublisher(ctx(), "owner", "", "default", spec))
+	round := flow.WithLoopRevision(ctx(), "default", "chat", added.Events[0].Seq)
+	h.ok(h.eng.PausePublisher(ctx(), "owner", "", "default", "chat"))
+	refused(h, flow.CodeConflict, "dispatcher definition is no longer current", func() (flow.Result, error) {
+		return h.eng.ClaimDeploy(round, "pat", "", flow.DeployClaimRequest{Runner: "watcher", Workstream: "default"})
+	})
+	h.ok(h.eng.ResumePublisher(ctx(), "owner", "", "default", "chat"))
+	h.ok(h.eng.ClaimDeploy(round, "pat", "", flow.DeployClaimRequest{Runner: "watcher", Workstream: "default"}))
+}

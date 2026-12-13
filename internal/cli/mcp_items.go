@@ -44,7 +44,7 @@ func (s *mcpSession) registerItemWrites(server *mcp.Server) {
 		confirmedTool(s, "change_owner", prepareChangeOwner, commitChangeOwner))
 	mcp.AddTool(server, &mcp.Tool{Name: "finish_release", Description: "Finish a release directly by hand after the person confirms, superseding any open release run. This is not the ask owner's sign_off_release.", Annotations: annotations},
 		confirmedTool(s, "finish_release", prepareFinishRelease, commitFinishRelease))
-	mcp.AddTool(server, &mcp.Tool{Name: "record_deploy", Description: "Record a deploy the person ran by hand after they confirm, with an optional link and note; the item finishes and any open deploy run is superseded.", Annotations: annotations},
+	mcp.AddTool(server, &mcp.Tool{Name: "record_deploy", Description: "Record a deploy the person ran by hand after they confirm, with an optional link and note; the item finishes, and its open deploy run is superseded unless another build item still holds it, in which case the run stays open for those items.", Annotations: annotations},
 		confirmedTool(s, "record_deploy", prepareRecordDeploy, commitRecordDeploy))
 	mcp.AddTool(server, &mcp.Tool{Name: "fix_forward_release", Description: "Fix forward from a failed release after the person confirms: adds a follow-up slice, through the workstream's plan gate, to the same item whose brief carries the failure reason, the runner's evidence and the given reason.", Annotations: annotations},
 		confirmedTool(s, "fix_forward_release", prepareFixForward, commitFixForward))

@@ -1024,5 +1024,5 @@ func (ws *Workstream) currentClaimLoop(rev loopRevision) bool {
 		return d.Revision == rev.seq
 	}
 	p := ws.Publishers[rev.name]
-	return p != nil && p.Stage == PublisherStageDeploy && p.Revision == rev.seq
+	return p != nil && p.Stage == PublisherStageDeploy && p.Revision == rev.seq && !p.Paused
 }
