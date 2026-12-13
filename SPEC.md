@@ -253,7 +253,8 @@ readers when `anonymous_reads` is enabled. Run tokens cannot read it. A page hol
 the finish's actor, release run and drop reason) filter before paging, so they apply across pages. `total` counts
 every finish in the window and `matching` counts those that pass the filters. Each entry carries the item as
 `/v1/board` shows it, `at`, `how`, `by`, and either `released` (`run`, the release run when there is one, and
-`signed_off_by`) or `dropped` (`by` and `reason`). An item is deployed when it finishes without a release, released
+`signed_off_by`, the person who signed it off or finished it by hand, absent when the run's report finished it with
+no sign-off asked) or `dropped` (`by` and `reason`). An item is deployed when it finishes without a release, released
 when its release finishes by sign-off, report or by hand, and dropped when its last slice, its plan, its failed
 release or its archived workstream drops it. The finish is recorded from the event that finished the item, so
 replaying the log rebuilds it. Drops recorded before drop events carried a reason show no reason.

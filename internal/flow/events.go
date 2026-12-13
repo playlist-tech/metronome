@@ -2020,6 +2020,9 @@ func (s *State) apply(e Event) error {
 		}
 		it.Status, it.HoldsRelease, it.SliceReleaseSlot = ItemDone, false, false
 		it.Finish = &ItemFinish{At: e.At, How: FinishReleased, By: p.By, Release: p.RunID}
+		if p.Signoff != "" || p.RunID == "" {
+			it.Finish.SignedOffBy = p.By
+		}
 		it.ReleaseSignoff, it.ReleaseFailure = "", ""
 		it.ReleaseVerified = false
 	case EvWaitsNotified:

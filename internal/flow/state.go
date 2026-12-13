@@ -177,11 +177,12 @@ const (
 )
 
 type ItemFinish struct {
-	At      time.Time `json:"at"`
-	How     string    `json:"how"`
-	By      string    `json:"by,omitempty"`
-	Release string    `json:"release,omitempty"`
-	Reason  string    `json:"reason,omitempty"`
+	At          time.Time `json:"at"`
+	How         string    `json:"how"`
+	By          string    `json:"by,omitempty"`
+	Release     string    `json:"release,omitempty"`
+	SignedOffBy string    `json:"signed_off_by,omitempty"`
+	Reason      string    `json:"reason,omitempty"`
 }
 
 func (it *Item) backlogAuthored() bool {

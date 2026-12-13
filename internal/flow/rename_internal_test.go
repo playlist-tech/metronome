@@ -441,7 +441,7 @@ func renameFieldClassification() map[string]string {
 			Item.ReleaseReporter Item.ReleaseRunID Item.ReleaseSignoff Item.RetiredCriteria{key}
 			Item.ShelvedReason Item.Slices[] Item.Source Item.SourceOwner
 			Item.SourceTargetID Item.Started Item.Status Item.Workstream
-			ItemFinish.By ItemFinish.How ItemFinish.Release
+			ItemFinish.By ItemFinish.How ItemFinish.Release ItemFinish.SignedOffBy
 			ItemDependency.ItemID ItemDependency.Reason ItemDependency.Status ItemDependency.Workstream
 			MergeHold.HeadSHA MergeHold.Reason MergeHold.WaitsOnSlice MergeSettings.Approvers[]
 			MergeSettings.AutoMergeDelay MergeSettings.ClassicProtection MergeSettings.HoldTimeout MergeSettings.OnBehind MergeSettings.OnConflict

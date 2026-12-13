@@ -84,7 +84,8 @@ line of text, who acts, and an "Open ↗" link to the pipeline or rollout run wh
   Times under a day are relative; older ones are dates. A row opens the item dialog.
 - On real data the search and filter are sent to the read, so they cover every finish in the window rather than the
   rows already loaded, and "Load N more" fetches the next page. How it finished reads "Deployed"; "Released with
-  RUN · signed off by NAME", or "Released · signed off by NAME" when no release run finished it; or "Dropped by NAME
+  RUN · signed off by NAME", "Released with RUN" when the run's report finished it without a sign-off, or
+  "Released · signed off by NAME" when no release run finished it; or "Dropped by NAME
   · REASON", without the reason when none was given. With `fill=1` both use the synthetic finishes instead.
 
 ## Finishing from the board

@@ -201,7 +201,7 @@ func finishedEntry(item flow.Item) FinishedEntry {
 	entry := FinishedEntry{Item: item, At: finish.At, How: finish.How, By: finish.By}
 	switch finish.How {
 	case flow.FinishReleased:
-		entry.Released = &FinishedRelease{Run: finish.Release, SignedOffBy: finish.By}
+		entry.Released = &FinishedRelease{Run: finish.Release, SignedOffBy: finish.SignedOffBy}
 	case flow.FinishDropped:
 		entry.Dropped = &FinishedDrop{By: finish.By, Reason: finish.Reason}
 	}

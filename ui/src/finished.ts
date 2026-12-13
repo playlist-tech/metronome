@@ -80,7 +80,7 @@ export function useFinished(workstream: string | undefined, label: string | unde
     if (key && current.current.key === key) load(true);
   }, [revision]);
 
-  const shown = key ? state : { key, entries: [], total: 0, matching: 0 };
+  const shown: State = key && state.key === key ? state : { key, entries: [], total: 0, matching: 0 };
   return {
     entries: shown.entries.map(entry => ({ itemId: entry.item.id, at: entry.at, how: entry.how, line: line(entry) })),
     items: new Map(shown.entries.map(entry => [entry.item.id, entry.item])),
@@ -88,7 +88,7 @@ export function useFinished(workstream: string | undefined, label: string | unde
     matching: shown.matching,
     more: (count: number) => {
       wanted.current = Math.max(wanted.current, count);
-      if (shown.entries.length < count && state.next) load(false);
+      if (shown.entries.length < count && shown.next) load(false);
     },
   };
 }

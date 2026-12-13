@@ -218,6 +218,28 @@ func TestFinishedEachWayOfFinishing(t *testing.T) {
 	}
 }
 
+func TestFinishedRunReportWithoutSignoff(t *testing.T) {
+	f := newFinishedFixture(t)
+	ctx := t.Context()
+	one := 1
+	f.ok(f.eng.SyncBacklog(ctx, "pat", "", "default", []flow.BacklogItem{
+		{Ref: "ACME-1", Title: "Released by its run", Owner: "pat", PredictedTier: &one, Slices: []flow.SliceSpec{{Title: "API", Repo: "acme/app"}}},
+	}))
+	f.ok(f.eng.SetReleaseSettings(ctx, "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{ClaimTiers: new("all")}))
+	f.ok(f.eng.PRMerged(ctx, "github", "", f.approved("I1", 1), "rev"))
+	run := f.releaseRun("I1")
+	f.ok(f.eng.ReportRelease(ctx, "releaser", "", run, flow.ReleaseReport{Outcome: "released", Summary: "Deployment verified", Evidence: "https://example.com/deployments/1"}))
+
+	svc := finishedService(f)
+	code, page, body := getFinished(t, svc, url.Values{"workstream": {"default"}}, nil)
+	if code != http.StatusOK || len(page.Finished) != 1 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if e := page.Finished[0]; e.How != "released" || e.Released == nil || e.Released.Run != run || e.Released.SignedOffBy != "" || e.By != "releaser" {
+		t.Fatalf("run-finished entry claims a sign-off: %s", body)
+	}
+}
+
 func TestFinishedPaging(t *testing.T) {
 	f := newFinishedFixture(t)
 	ctx := t.Context()
