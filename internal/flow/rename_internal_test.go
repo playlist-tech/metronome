@@ -300,6 +300,7 @@ func renameFieldClassification() map[string]string {
 	for class, fields := range map[string]string{
 		"traverse": `
 			State.accessRequests{value}{struct}
+			Item.Finish{struct}
 			Slice.TriageAsk{struct} Slice.withdrawnApproval{struct}
  AutoMergeAttempt.AutoMergeStart{struct} AutoMergeAttempt.Record{struct}
  AutoMergeRecord.Approvals[]{struct} AutoMergeRecord.Policy{struct} Slice.LastAutoMergeAttempt{struct}
@@ -403,6 +404,7 @@ func renameFieldClassification() map[string]string {
 			ReleaseReport.Reason ReleaseReport.Summary ReleaseWait.Text RetiredCriteria.Criteria[]
 			ReviewComment.Text ReviewComment.URL ReviewHold.Reason ReviewReply.Note
 			ReviewReply.Reason Slice.Criteria[] Slice.DroppedReason Slice.Notes
+			ItemFinish.Reason
 			Slice.Title SliceSpec.Criteria[] SliceSpec.Notes SliceSpec.Title
 			PartialReviewSettings.Command PartialReviewSettings.PRFooter PartialReviewSettings.ReplyFooter ReviewSettings.Command
 			ReviewSettings.PRFooter ReviewSettings.ReplyFooter Run.LastNote
@@ -439,6 +441,7 @@ func renameFieldClassification() map[string]string {
 			Item.ReleaseReporter Item.ReleaseRunID Item.ReleaseSignoff Item.RetiredCriteria{key}
 			Item.ShelvedReason Item.Slices[] Item.Source Item.SourceOwner
 			Item.SourceTargetID Item.Started Item.Status Item.Workstream
+			ItemFinish.By ItemFinish.How ItemFinish.Release
 			ItemDependency.ItemID ItemDependency.Reason ItemDependency.Status ItemDependency.Workstream
 			MergeHold.HeadSHA MergeHold.Reason MergeHold.WaitsOnSlice MergeSettings.Approvers[]
 			MergeSettings.AutoMergeDelay MergeSettings.ClassicProtection MergeSettings.HoldTimeout MergeSettings.OnBehind MergeSettings.OnConflict

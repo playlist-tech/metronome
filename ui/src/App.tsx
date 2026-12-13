@@ -507,7 +507,7 @@ export function App() {
               {selected ? <Stack key={selected.name} spacing={1.5} sx={lanesFill ? { flex: 1, minHeight: 0 } : undefined}>
                 {route.filter === 'mine' && !hasIdentity(identity) && <EmptyFinder {...empty} surface="board" />}
                 <WorkstreamHealth board={board} name={selected.name} />
-                {selection.stages === 'full' ? route.view === 'done' ? <DoneView synthetic={synthetic} lookup={syntheticLookup ?? lookup} selection={selection} /> : <FullBoard board={scoped} framed={lanesFill} synthetic={synthetic} lookup={syntheticLookup ?? lookup} {...{ selection, changes }} /> :
+                {selection.stages === 'full' ? route.view === 'done' ? <DoneView synthetic={synthetic} lookup={syntheticLookup ?? lookup} selection={selection} revision={board} /> : <FullBoard board={scoped} framed={lanesFill} synthetic={synthetic} lookup={syntheticLookup ?? lookup} revision={board} {...{ selection, changes }} /> :
                   <Columns board={scoped} workstream={selected} framed={lanesFill} {...{ full, lookup, selection, changes }} />}
               </Stack> : workstream ? <Alert severity="warning">No workstream named {workstream}. <BoardLink
                 selection={{ ...selection, workstream: undefined, item: undefined }}>Show workstreams</BoardLink></Alert> : <Stack spacing={2}>

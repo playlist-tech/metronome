@@ -1,9 +1,10 @@
-import { Alert, Box, Button, Chip, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import { Box, Button, Chip, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import { useState } from 'react';
 import { RelativeTime } from './Columns';
 import type { Lookup } from './derive';
 import type { Selection } from './route';
 import { BoardLink } from './Rail';
+import { useFinished } from './finished';
 import type { Finished, SyntheticBoard } from './syntheticBoard';
 
 export const donePage = 20;
@@ -25,22 +26,25 @@ const howFilters: { value: HowFilter; label: string }[] = [
   { value: 'dropped', label: 'Dropped' },
 ];
 
-export function DoneView({ synthetic, lookup, selection }: { synthetic?: SyntheticBoard; lookup: Lookup; selection: Selection }) {
+export function DoneView({ synthetic, lookup, selection, revision }: { synthetic?: SyntheticBoard; lookup: Lookup; selection: Selection; revision?: unknown }) {
   const [query, setQuery] = useState('');
   const [how, setHow] = useState<HowFilter>('all');
   const [shown, setShown] = useState(donePage);
-  if (!synthetic) return <Alert severity="info" data-done-view>Prototype: the done list is built from synthetic cards. Open the full-stage board with synthetic cards to see it.</Alert>;
+  const read = useFinished(synthetic ? undefined : selection.workstream, selection.label, how, query.trim(), revision);
   const needle = query.trim().toLowerCase();
-  const matching = synthetic.finished.filter(entry => {
+  const loaded = synthetic ? synthetic.finished.filter(entry => {
     const item = lookup.items.get(entry.itemId);
     return item && (how === 'all' || entry.how === how) && (!needle || `${item.ref} ${item.title} ${item.owner} ${entry.line}`.toLowerCase().includes(needle));
-  });
-  const page = matching.slice(0, shown);
+  }) : read.entries;
+  const matching = synthetic ? loaded.length : read.matching;
+  const total = synthetic ? synthetic.finished.length : read.total;
+  const itemOf = (id: string) => lookup.items.get(id) ?? read.items.get(id)!;
+  const page = loaded.slice(0, shown);
   const restart = () => setShown(donePage);
   return <Stack gap={1.5} data-done-view>
     <Stack direction="row" alignItems="baseline" gap={1.5} flexWrap="wrap">
       <Typography component="h2" variant="h6">Done</Typography>
-      <Typography variant="body2" color="text.secondary">{synthetic.finished.length} finished in the last 30 days</Typography>
+      <Typography variant="body2" color="text.secondary">{total} finished in the last 30 days</Typography>
       <Box sx={{ flex: 1 }} />
       <BoardLink selection={{ ...selection, view: undefined, item: undefined }} data-key="done-back">Back to the board</BoardLink>
     </Stack>
@@ -61,7 +65,7 @@ export function DoneView({ synthetic, lookup, selection }: { synthetic?: Synthet
         </TableRow></TableHead>
         <TableBody>
           {page.map(entry => {
-            const item = lookup.items.get(entry.itemId)!;
+            const item = itemOf(entry.itemId);
             return <TableRow key={entry.itemId} data-done-row={item.id} sx={{ opacity: entry.how === 'dropped' ? 0.7 : 1 }}>
               <TableCell sx={{ whiteSpace: 'nowrap' }}><Finished at={entry.at} /></TableCell>
               <TableCell>
@@ -81,8 +85,8 @@ export function DoneView({ synthetic, lookup, selection }: { synthetic?: Synthet
       </Table>
     </Paper>
     <Stack direction="row" alignItems="center" gap={1.5}>
-      <Typography variant="body2" color="text.secondary" role="status">Showing {page.length} of {matching.length}</Typography>
-      {matching.length > page.length && <Button size="small" variant="outlined" onClick={() => setShown(shown + donePage)} data-key="done-more">Load {Math.min(donePage, matching.length - page.length)} more</Button>}
+      <Typography variant="body2" color="text.secondary" role="status">Showing {page.length} of {matching}</Typography>
+      {matching > page.length && <Button size="small" variant="outlined" onClick={() => { setShown(shown + donePage); read.more(shown + donePage); }} data-key="done-more">Load {Math.min(donePage, matching - page.length)} more</Button>}
     </Stack>
   </Stack>;
 }

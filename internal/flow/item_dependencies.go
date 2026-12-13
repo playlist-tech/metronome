@@ -143,6 +143,10 @@ func (s *State) ItemView(id string) Item {
 		it.Amend = &amend
 	}
 	it.SourceTargetID = SourceTargetID(it.SourceTarget)
+	if it.Finish != nil {
+		finish := *it.Finish
+		it.Finish = &finish
+	}
 	if it.Assignment != nil {
 		assignment := *it.Assignment
 		it.Assignment = &assignment
