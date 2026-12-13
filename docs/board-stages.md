@@ -31,6 +31,9 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
   preview, with `off=` turning stages off.
 - The toolbar holds the synthetic-data chip, the Monitors button and strip, the Columns menu and the density
   toggle (Compact or Comfortable).
+- The Monitors strip lists the workstream's own watcher sources, which add findings to Backlog. A plain intake
+  source, which fills Backlog from a tracker, is not a monitor, and neither is a dispatcher, a publisher or an
+  instance-wide loop; they show in loop health.
 - Below 768 pixels wide, each column takes 84% of the viewport, columns snap while scrolling, a row of stage
   chips jumps between them, columns cannot collapse, and cards always use the comfortable density.
 - A card in a planned release carries a "Release · NAME" tag; when a plan tags only some slices, only those
@@ -136,4 +139,4 @@ the same shapes so the components do not change.
 | `PlannedRelease`, `ReleaseMember` | Release column, release tags on cards | planned releases: `releases` on `/v1/board` (real) |
 | `Finished` | Done column and page | `GET /v1/board/finished`, a paged read of recently finished items |
 | `RefineRunner` | Runner picker | cloud dispatchers and runner check-ins |
-| `Monitor` | Monitors strip and column badges | intake sources and watchers |
+| `Monitor` | Monitors strip and column badges | the workstream's watcher sources |
