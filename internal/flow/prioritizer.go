@@ -266,7 +266,7 @@ func (s *State) RankBriefOf(itemID string) (RankBrief, bool) {
 	if it == nil || s.Workstreams[it.Workstream] == nil {
 		return RankBrief{}, false
 	}
-	brief := RankBrief{Stage: RankStage, Workstream: it.Workstream, ConfirmAbove: s.Workstreams[it.Workstream].RankConfirmAboveTier(), Item: *it, Backlog: []RankBriefEntry{}}
+	brief := RankBrief{Stage: RankStage, Workstream: it.Workstream, ConfirmAbove: s.Workstreams[it.Workstream].RankConfirmAboveTier(), Item: s.ItemView(itemID), Backlog: []RankBriefEntry{}}
 	for _, other := range s.Items {
 		if other.Workstream == it.Workstream && other.Status == ItemReady {
 			brief.Backlog = append(brief.Backlog, RankBriefEntry{ID: other.ID, Ref: other.Ref, Title: other.Title, PredictedTier: other.PredictedTier, Ranking: other.EffectiveRanking()})

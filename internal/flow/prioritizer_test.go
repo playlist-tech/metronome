@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -118,4 +119,35 @@ func stateOf(h *harness) *flow.State {
 	var out *flow.State
 	h.eng.View(func(s *flow.State) { out = s })
 	return out
+}
+
+func TestRankBriefCarriesTheDeepCopiedItemView(t *testing.T) {
+	h := newHarness(t, nil)
+	items := sourceItems(1)
+	items[0].Criteria = []string{"first criterion", "second criterion"}
+	h.intake(items...)
+
+	var brief flow.RankBrief
+	var view flow.Item
+	var ok bool
+	h.eng.View(func(s *flow.State) {
+		s.Items["I1"].RetiredCriteria = map[string]flow.RetiredCriteria{"old": {}}
+		brief, ok = s.RankBriefOf("I1")
+		view = s.ItemView("I1")
+	})
+	if !ok {
+		t.Fatal("no rank brief for I1")
+	}
+	if !reflect.DeepEqual(brief.Item, view) {
+		t.Fatalf("brief item = %+v, want the item view %+v", brief.Item, view)
+	}
+
+	h.eng.View(func(s *flow.State) {
+		live := s.Items["I1"]
+		live.Criteria[0] = "mutated"
+		live.RetiredCriteria["later"] = flow.RetiredCriteria{}
+	})
+	if !reflect.DeepEqual(brief.Item.Criteria, []string{"first criterion", "second criterion"}) || len(brief.Item.RetiredCriteria) != 1 {
+		t.Fatalf("brief item shares live state: criteria %v retired %v", brief.Item.Criteria, brief.Item.RetiredCriteria)
+	}
 }
