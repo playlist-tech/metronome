@@ -248,3 +248,12 @@ func TestBoardPageStagesNarrowIgnoresCompact(t *testing.T) {
 	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-key^="mark-deployed:"]')`)
 	page.check(`!document.querySelector('[data-compact-card]') && !document.querySelector('[data-key="density-toggle"]')`)
 }
+
+func TestBoardPageStagesPhaseHiddenWhenAllStagesOff(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&stages=full&fill=1&off=deploy,release")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-stage="done"]')`)
+	page.check(`!document.querySelector('[data-key="phase:ship"]') && !document.querySelector('[data-phase="ship"]')`)
+	page.check(`['prepare', 'build', 'finished'].every(phase => document.querySelector('[data-key="phase:' + phase + '"]'))`)
+	page.check(`!document.querySelector('[data-stage="deploy"]') && !document.querySelector('[data-stage="release"]')`)
+}
