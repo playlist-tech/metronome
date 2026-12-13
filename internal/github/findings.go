@@ -22,11 +22,9 @@ var (
 	labelledSeverity = regexp.MustCompile(`(?i)\bseverity\b[^\pL\n]{0,6}(critical|high|medium|low)\b`)
 	leadingSeverity  = regexp.MustCompile(`(?m)^[^\pL\n]{0,8}(CRITICAL|HIGH|MEDIUM|LOW)\b`)
 	severityWord     = regexp.MustCompile(`\b(CRITICAL|HIGH|MEDIUM|LOW)\b`)
-	// The count cell after a label in rows such as "| HIGH | 0 |", "- MEDIUM: none found", "issues: none" or
-	// "0 (none)". The \b after the count keeps prose such as "0-day" from reading as a zero.
-	zeroCount = regexp.MustCompile(`(?i)^(?:(?:issues?|findings?)\s*:?\s*)?(?:0|none|no|zero)\b(?:[\s(]+(?:none|found|findings?|issues?)\)?)*[^\pL\pN]*$`)
-	// Further labels joined to a leading one, as in "CRITICAL/HIGH issues: none", share its count.
-	joinedLabels = regexp.MustCompile(`^(?:\s*[/&,]\s*(?:CRITICAL|HIGH|MEDIUM|LOW)\b)+`)
+	// Further labels joined to a leading one, as in "CRITICAL/HIGH issues: none" or "CRITICAL and HIGH
+	// issues: none", share its count.
+	joinedLabels = regexp.MustCompile(`^(?:\s*(?:[/&,]|\band\b|\bor\b)\s*(?:CRITICAL|HIGH|MEDIUM|LOW)\b)+`)
 	nonZeroCount = regexp.MustCompile(`^0*[1-9][0-9]*[^\pL\pN]*$`)
 )
 
@@ -47,7 +45,7 @@ func parseSeverity(word string) FindingSeverity {
 func FindingSeverityOf(body string) FindingSeverity {
 	highest := SeverityNone
 	for _, match := range labelledSeverity.FindAllStringSubmatchIndex(body, -1) {
-		if zeroCount.MatchString(countAfter(restOfLine(body, match[1]))) {
+		if isAllClear(countAfter(restOfLine(body, match[1]))) {
 			continue
 		}
 		highest = max(highest, parseSeverity(body[match[2]:match[3]]))
@@ -60,7 +58,7 @@ func FindingSeverityOf(body string) FindingSeverity {
 		if count == "" {
 			count = countAfter(nextNonBlankLine(body, match[1]))
 		}
-		if !zeroCount.MatchString(count) {
+		if !isAllClear(count) {
 			highest = max(highest, parseSeverity(body[match[2]:match[3]]))
 		}
 		// Further labels on the line count only as tally entries such as "HIGH: 0, MEDIUM: 2".
@@ -105,6 +103,37 @@ func countAfter(rest string) string {
 		rest = rest[:end]
 	}
 	return strings.TrimSpace(rest)
+}
+
+// clearWords may accompany a zero in an all-clear report such as "MEDIUM and above: none" or
+// "No high-severity issues found."; any other word makes the text finding content.
+var clearWords = map[string]bool{
+	"none": true, "no": true, "zero": true, "nil": true,
+	"found": true, "finding": true, "findings": true, "issue": true, "issues": true,
+	"problem": true, "problems": true, "detected": true, "identified": true, "reported": true,
+	"severity": true, "critical": true, "high": true, "medium": true, "low": true,
+	"and": true, "or": true, "above": true, "higher": true,
+}
+
+var zeroWords = map[string]bool{"none": true, "no": true, "zero": true, "nil": true}
+
+// isAllClear reports whether the text after a severity label says that severity has no findings: it
+// must carry a zero ("0", "none", "no", "zero") and nothing but all-clear vocabulary, so a positive
+// count, a path, a code span or a description keeps the label a finding.
+func isAllClear(text string) bool {
+	tokens := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
+	sawZero := false
+	for _, token := range tokens {
+		switch {
+		case strings.Trim(token, "0") == "":
+			sawZero = true
+		case zeroWords[token]:
+			sawZero = true
+		case !clearWords[token]:
+			return false
+		}
+	}
+	return sawZero
 }
 
 func isBlockingFinding(body string) bool {

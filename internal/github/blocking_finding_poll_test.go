@@ -216,6 +216,16 @@ func TestFindingSeverityOf(t *testing.T) {
 		{"MEDIUM: zero", github.SeverityNone},
 		{"MEDIUM: no findings", github.SeverityNone},
 		{"MEDIUM: zero-copy buffer overflows", github.SeverityMedium},
+		{"CRITICAL and HIGH issues: none", github.SeverityNone},
+		{"MEDIUM and above: none", github.SeverityNone},
+		{"HIGH or above: 0", github.SeverityNone},
+		{"### CRITICAL\n\n_None_", github.SeverityNone},
+		{"### HIGH\nNo high-severity issues found.", github.SeverityNone},
+		{"CRITICAL and HIGH issues: 1", github.SeverityCritical},
+		{"MEDIUM and above: 2", github.SeverityMedium},
+		{"### HIGH\nUnbounded retry loop in `internal/flow/run.go`.", github.SeverityHigh},
+		{"### HIGH\n\n`internal/api/server.go:42` leaks the session token.", github.SeverityHigh},
+		{"MEDIUM: no bounds check on the input length", github.SeverityMedium},
 	} {
 		if got := github.FindingSeverityOf(tc.body); got != tc.want {
 			t.Errorf("%q = %v, want %v", tc.body, got, tc.want)
