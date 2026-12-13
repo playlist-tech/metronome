@@ -137,6 +137,7 @@ func (s *State) ItemView(id string) Item {
 	it.DroppedSlices = s.droppedSlices(&it, "")
 	it.Criteria = slices.Clone(it.Criteria)
 	it.SkippedStages = slices.Clone(it.SkippedStages)
+	it.CriteriaEvidence = slices.Clone(it.CriteriaEvidence)
 	it.CriteriaMetadata = it.CriteriaMetadata.Clone()
 	it.RetiredCriteria = cloneRetiredCriteria(it.RetiredCriteria)
 	if it.Amend != nil {

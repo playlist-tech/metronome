@@ -48,6 +48,12 @@ gate). The item keeps `skipped_stages`, and its timeline shows
 withdrawn when the item or the rule changes later. A skipped Release behaves as Release turned off for that
 item.
 
+Known exception (Decided): an item that enters Executing through PR adoption is not matched against the
+workstream's `stage_skips` rules. Skips are evaluated only on the planning path (plan start for Refine, plan
+approval for Test and Release), and adoption confirms a tier and takes a Review slot without entering
+through planning. An adopted item therefore follows its confirmed tier for Release, whatever a matching
+release skip rule says.
+
 Review evidence (Decided): Review needs evidence for each of the item's acceptance criteria, whether or
 not the workstream uses Test and whether or not the item skipped it. Evidence is recorded per criterion with
 `criteria evidence ITEM (--criterion TEXT | --number N) --evidence TEXT --source test|ci|builder|reviewer`
