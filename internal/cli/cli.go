@@ -2389,8 +2389,12 @@ func (a *app) post(ctx context.Context, path string, body any) error {
 }
 
 func (a *app) postResult(ctx context.Context, path string, body any) (flow.Result, error) {
+	return a.postResultAs(ctx, path, a.requestID, body)
+}
+
+func (a *app) postResultAs(ctx context.Context, path, requestID string, body any) (flow.Result, error) {
 	var res flow.Result
-	if err := a.client.Post(ctx, path, a.requestID, body, &res); err != nil {
+	if err := a.client.Post(ctx, path, requestID, body, &res); err != nil {
 		return res, err
 	}
 	if res.Duplicate {

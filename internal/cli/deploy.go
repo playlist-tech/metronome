@@ -138,7 +138,7 @@ func (a *app) deployReport(ctx context.Context, args []string) error {
 	if err != nil {
 		return usagef("%s", err)
 	}
-	return a.post(useRunToken(ctx), "/v1/runs/"+url.PathEscape(*run)+"/deploy-report", api.DeployReportRequest{DeployResult: result})
+	return a.postDeployReport(useRunToken(ctx), *run, result)
 }
 
 func (a *app) deployRecord(ctx context.Context, args []string) error {
@@ -246,11 +246,17 @@ func (a *app) runDeployAdapter(ctx context.Context, runner, workstream, item str
 		release()
 		return fmt.Errorf("%s: %s", reason, a.redact(strings.TrimSpace(fmt.Sprint(errors.Join(runErr, readErr)))))
 	}
-	if err := a.post(runCtx, "/v1/runs/"+url.PathEscape(claim.RunID)+"/deploy-report", api.DeployReportRequest{DeployResult: result}); err != nil {
+	if err := a.postDeployReport(runCtx, claim.RunID, result); err != nil {
 		release()
 		return fmt.Errorf("deploy report refused: %w", err)
 	}
 	return nil
+}
+
+// postDeployReport keys the report to its run, so a --request-id shared with the claim cannot replay or refuse it.
+func (a *app) postDeployReport(ctx context.Context, runID string, result flow.DeployResult) error {
+	_, err := a.postResultAs(ctx, "/v1/runs/"+url.PathEscape(runID)+"/deploy-report", "metronome-run-"+runID+"-deploy-report", api.DeployReportRequest{DeployResult: result})
+	return err
 }
 
 var deployEnvKeys = []string{"METRONOME_STAGE", "METRONOME_RUN_ID", "METRONOME_ITEM_ID", "METRONOME_RUNNER", "METRONOME_BRIEF", "METRONOME_DEPLOY_FILE"}

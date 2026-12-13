@@ -289,3 +289,28 @@ printf '%s' '{"verdict":"done","summary":"Build 41 is healthy","evidence":["http
 		t.Fatalf("adapter output was not redacted:\n%s", text)
 	}
 }
+
+func TestDeployWatchReportUsesItsOwnRequestID(t *testing.T) {
+	e := newEnv(t)
+	e.ok("operator", "workstream", "set", "default", "--release-deploy", "true")
+	seedRelease(e)
+	inner := e.http.Transport
+	ids := map[string]string{}
+	e.http = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch {
+		case strings.HasSuffix(req.URL.Path, "/deploy/claims"):
+			ids["claim"] = req.Header.Get(api.HeaderRequestID)
+		case strings.HasSuffix(req.URL.Path, "/deploy-report"):
+			ids["report"] = req.Header.Get(api.HeaderRequestID)
+		}
+		return inner.RoundTrip(req)
+	})}
+	script := `printf '%s' '{"verdict":"done","summary":"Build 41 is healthy","evidence":["https://example.com/pipelines/41"]}' > "$METRONOME_DEPLOY_FILE"`
+	e.ok("watcher", "--request-id", "shared-key", "deploy", "watch", "--runner", "watcher", "--", "sh", "-c", script)
+	if ids["claim"] != "shared-key" || ids["report"] == "" || ids["report"] == ids["claim"] {
+		t.Fatalf("request ids = %+v, want the report keyed apart from the claim", ids)
+	}
+	if it := deployBoardItem(e, "I1"); it.Status != flow.ItemDone || it.DeployStatus == nil || it.DeployStatus.State != flow.StageDone {
+		t.Fatalf("item after the report = %s %+v", it.Status, it.DeployStatus)
+	}
+}

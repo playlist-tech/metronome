@@ -2917,7 +2917,9 @@ metronome deploy claim --runner deploy-watcher --workstream example
 metronome deploy report --run R7 --file result.json
 ```
 
-`POST /v1/deploy/claims` and `POST /v1/runs/{id}/deploy-report` are the API routes. A deploy run cannot submit,
+`POST /v1/deploy/claims` and `POST /v1/runs/{id}/deploy-report` are the API routes. The CLI sends a deploy report
+with the request ID `metronome-run-RUN-deploy-report` rather than `--request-id`, so a retry replays the report
+and never collides with the claim's request ID. A deploy run cannot submit,
 and asks the owner by returning `needs_person` rather than `metronome ask --run --type approve`. Another ask
 type flagged on a deploy run closes it and raises the ask on every item the build still holds that is
 deploying, each to its own owner.
@@ -2947,12 +2949,22 @@ Each round claims the workstream's waiting build as runner `deploy-watcher`; wit
 `nothing to deploy`. The command gets the publisher's `GH_TOKEN`, `METRONOME_PARAM_REPO`,
 `METRONOME_PARAM_WORKFLOW`, `METRONOME_WORKSTREAM` and `METRONOME_PUBLISHER` alongside the variables above,
 and never Metronome credentials. A deploy-stage publisher does not read the transition stream. This adapter
-reports one verdict for the build that carries every merge commit in the brief:
+reports one verdict for the build that carries every merge commit in the brief. A merged PR without a merge
+commit cannot be matched to a workflow run, so the adapter asks the owners rather than reporting the build done,
+and it does the same when it finds no workflow run link to give as evidence:
 
 ```sh
 #!/bin/sh
 set -eu
+missing=$(jq -c '[.items[].prs[] | select((.merge_commit // "") == "") | .url]' "$METRONOME_BRIEF")
+if [ "$missing" != "[]" ]; then
+  jq -n --argjson prs "$missing" '{verdict:"needs_person",summary:"A merged PR has no merge commit to check",
+    ask:("\($prs | length) merged PR(s) have no merge commit to check against the deploy workflow, first " + $prs[0])}' \
+    > "$METRONOME_DEPLOY_FILE"
+  exit 0
+fi
 commits=$(jq -r '.items[].prs[].merge_commit' "$METRONOME_BRIEF" | sort -u)
+url=""
 for sha in $commits; do
   run=$(gh run list --repo "$METRONOME_PARAM_REPO" --workflow "$METRONOME_PARAM_WORKFLOW" --commit "$sha" \
     --limit 1 --json status,conclusion,url --jq '.[0]')
@@ -2963,6 +2975,10 @@ for sha in $commits; do
   *) jq -n '{verdict:"waiting",summary:"Deploy workflow still running",wake:{after:"5m"}}' > "$METRONOME_DEPLOY_FILE"; exit 0 ;;
   esac
 done
+if [ -z "$url" ]; then
+  jq -n '{verdict:"needs_person",ask:"No deploy workflow run link to give as evidence for this build"}' > "$METRONOME_DEPLOY_FILE"
+  exit 0
+fi
 jq -n --arg url "$url" '{verdict:"done",summary:"The deploy workflow succeeded",link:$url,evidence:[$url]}' > "$METRONOME_DEPLOY_FILE"
 ```
 
