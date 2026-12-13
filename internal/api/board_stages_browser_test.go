@@ -257,3 +257,27 @@ func TestBoardPageStagesPhaseHiddenWhenAllStagesOff(t *testing.T) {
 	page.check(`['prepare', 'build', 'finished'].every(phase => document.querySelector('[data-key="phase:' + phase + '"]'))`)
 	page.check(`!document.querySelector('[data-stage="deploy"]') && !document.querySelector('[data-stage="release"]')`)
 }
+
+const boardStagesDoneClearOfFooter = `(() => {
+	const scroller = document.querySelector('main');
+	scroller.scrollTop = scroller.scrollHeight;
+	const footer = document.querySelector('#updated').parentElement.getBoundingClientRect();
+	const rows = document.querySelectorAll('[data-done-row]');
+	const targets = [rows[rows.length - 1], document.querySelector('[data-done-view] [role="status"]'), document.querySelector('[data-key="done-more"]')];
+	return targets.every(target => {
+		const box = target.getBoundingClientRect();
+		const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+		return box.height > 0 && box.bottom <= footer.top && box.bottom <= innerHeight && target.contains(hit);
+	});
+})()`
+
+func TestBoardPageStagesDonePageClearsFooter(t *testing.T) {
+	page := boardStagesPage(t)
+	page.viewport(1360, 900)
+	page.open("/?workstream=default&stages=full&fill=1&view=done")
+	page.waitFor(`document.querySelectorAll('[data-done-row]').length === 20 && document.querySelector('[data-key="done-more"]')?.textContent === 'Load 20 more'`)
+	page.check(boardStagesDoneClearOfFooter)
+	page.click(`[data-key="done-more"]`)
+	page.waitFor(`document.querySelectorAll('[data-done-row]').length === 40 && document.querySelector('[data-key="done-more"]')?.textContent === 'Load 17 more'`)
+	page.check(boardStagesDoneClearOfFooter)
+}
