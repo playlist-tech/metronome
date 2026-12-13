@@ -179,3 +179,25 @@ func TestBoardPageStagesRunnerPicker(t *testing.T) {
 	page.click(`[data-key="runner:cloud-runner"]`)
 	page.waitFor(`[...document.querySelectorAll('[role="status"]')].some(node => node.textContent.includes('would be assigned to cloud-runner') && node.textContent.includes('Nothing changed'))`)
 }
+
+func TestBoardPageStagesViewStateFollowsHistory(t *testing.T) {
+	const plain = `document.querySelector('[data-stage="backlog"]:not([data-collapsed])') && document.querySelector('[data-stage="test"]') &&
+		document.querySelector('[data-key="density-toggle"]')?.getAttribute('aria-pressed') === 'false' &&
+		document.querySelector('[data-key="monitors-toggle"]')?.getAttribute('aria-expanded') === 'false'`
+	const chosen = `document.querySelector('[data-stage="backlog"][data-collapsed]') && !document.querySelector('[data-stage="test"]') &&
+		document.querySelector('[data-key="density-toggle"]')?.getAttribute('aria-pressed') === 'true' &&
+		document.querySelector('[data-key="monitors-toggle"]')?.getAttribute('aria-expanded') === 'true'`
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&stages=full&fill=1")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && ` + plain)
+	page.check(`(() => {
+		history.pushState(null, '', '/?workstream=default&stages=full&fill=1&collapsed=backlog&off=test&density=compact&monitors=open');
+		window.dispatchEvent(new PopStateEvent('popstate'));
+		return true;
+	})()`)
+	page.waitFor(chosen)
+	page.check(`(history.back(), true)`)
+	page.waitFor(`!new URLSearchParams(location.search).has('collapsed') && ` + plain)
+	page.check(`(history.forward(), true)`)
+	page.waitFor(`new URLSearchParams(location.search).get('collapsed') === 'backlog' && ` + chosen)
+}

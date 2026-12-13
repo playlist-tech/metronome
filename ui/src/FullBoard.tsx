@@ -1,5 +1,5 @@
 import { Box, Button, ButtonBase, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, List, ListItemButton, ListItemText, ListSubheader, Menu, MenuItem, Paper, Stack, TextField, Tooltip, Typography } from '@mui/material';
-import { useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { Board, Item, Slice } from './api';
 import { ItemCard } from './Columns';
 import { donePage, Finished as FinishedAt } from './DoneView';
@@ -275,7 +275,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   const narrow = useNarrow();
   const fill = !!synthetic;
   const shown = synthetic?.board ?? board;
-  const stagesOff = useMemo(stagesOffFromURL, []);
+  const [stagesOff, setStagesOff] = useState(stagesOffFromURL);
   const [notice, setNotice] = useState<string>();
   const monitors = synthetic?.monitors ?? monitorsFromLoops(board);
   const [choices, setChoices] = useState(choicesFromURL);
@@ -289,6 +289,16 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   const [dragging, setDragging] = useState<string>();
   const [assigned, setAssigned] = useState<string>();
   const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const restore = () => {
+      setStagesOff(stagesOffFromURL());
+      setChoices(choicesFromURL());
+      setCompact(params().get('density') === 'compact');
+      setMonitorsOpen(params().get('monitors') === 'open');
+    };
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, []);
 
   const releases = synthetic?.releases ?? [];
   const releaseById = new Map(releases.map(release => [release.id, release]));
