@@ -223,7 +223,7 @@ func TestBoardBranding(t *testing.T) {
 			svc.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 			body := rec.Body.String()
 			if rec.Code != 200 || strings.Contains(body, `class="mark"`) != fixture.mark ||
-				strings.Contains(body, "Powered by ") != fixture.powered || strings.Contains(body, `<source srcset="/brand/logo-dark"`) != fixture.darkLogo {
+				strings.Contains(body, "Powered by ") != fixture.powered || strings.Contains(body, `<img class="brand-logo brand-logo-dark" src="/brand/logo-dark"`) != fixture.darkLogo {
 				t.Fatalf("unexpected branding: %s", body)
 			}
 			markers := []string{`<title>Acme</title>`, `content="Acme"`}
@@ -235,7 +235,7 @@ func TestBoardBranding(t *testing.T) {
 			} else if fixture.powered {
 				const escaped = `Acme &lt;Delivery&gt; &amp; &#34;Co&#34;`
 				markers = []string{`<title>` + escaped + `</title>`, `name="application-name" content="` + escaped + `"`,
-					`href="/brand/favicon" type="image/svg+xml"`, `<img class="brand-logo" src="/brand/logo"`}
+					`href="/brand/favicon" type="image/svg+xml"`, `<img class="brand-logo brand-logo-light" src="/brand/logo"`}
 				built := strings.Index(body, `href="/assets/index.css"`)
 				if built < 0 || strings.Index(body, `href="/brand/theme.css"`) <= built || strings.Contains(body, fixture.assets.Name) {
 					t.Fatal("bad theme order or raw brand name")

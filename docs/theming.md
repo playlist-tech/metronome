@@ -25,8 +25,9 @@ For a ConfigMap-based deployment see [Kubernetes](kubernetes.md#branding).
 The display name appears in the browser title and the top bar. Omit it for `Metronome`; when set it
 must be 1–64 characters, trimmed and without control or format characters. Omit the favicon to keep
 the built-in one. Omit both logos for the Metronome mark, or supply just `logo` to use it in both
-schemes. A dark logo requires a light logo. A custom logo replaces the mark in the board link but
-keeps a small "Powered by Metronome" label. Set `show_metronome_mark: false` to hide the label or
+schemes. The board shows the dark logo when its own theme is dark, or when no theme is chosen and the
+system prefers dark. A dark logo requires a light logo. A custom logo replaces the mark in the board
+link but keeps a small "Powered by Metronome" label. Set `show_metronome_mark: false` to hide the label or
 the built-in header mark without changing the favicon.
 
 Images must be SVG, PNG or WebP, with a matching extension and content, at most 256 KiB each.

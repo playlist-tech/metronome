@@ -1315,8 +1315,8 @@ func TestBranding(t *testing.T) {
 		rendered, escaped := string(body), html.EscapeString(name)
 		for _, want := range []string{
 			"<title>" + escaped + "</title>", `content="` + escaped + `"`, escaped + `</a>`,
-			`href="/brand/favicon" type="image/png"`, `<picture><source srcset="/brand/logo-dark"`,
-			`<img class="brand-logo" src="/brand/logo"`, `Powered by <svg class="mark"`,
+			`href="/brand/favicon" type="image/png"`, `<img class="brand-logo brand-logo-light" src="/brand/logo"`,
+			`<img class="brand-logo brand-logo-dark" src="/brand/logo-dark"`, `Powered by <svg class="mark"`,
 		} {
 			if !strings.Contains(rendered, want) || strings.Contains(rendered, name) {
 				t.Errorf("page lacks %q or contains the unescaped name", want)
