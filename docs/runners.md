@@ -1348,8 +1348,10 @@ checks on its head, review and merge. If the run recorded no PR, for example bec
 `--open-pr` or a person opened the PR, each poll looks for an exact head-branch match in `slice.push_repo`
 (`slice.repo` for older briefs), with the PR targeting upstream. Configured forks are matched by full repository
 name, so another fork's PR on the same branch is ignored.
-It links an open PR or, if there is none, records the most recently merged one when it merged after the slice
-was submitted and GitHub names who merged it. The poller reports earlier merges for a person to look at.
+It links an open PR or, if there is none, records the most recently merged one when it merged after the claim
+of the slice's latest run and GitHub names who merged it. That includes a PR merged before the run reported
+`submitted`: a runner can open its PR, and someone can merge it, before the run finishes. The poller reports
+earlier merges for a person to look at.
 A merged PR found this way counts only when it merged at or after the claim of the slice's latest run and, when
 the run reported its head with `metronome submit --head SHA` (or the MCP `submit_work` `head_sha`), its head is
 that commit. A merged PR that fails either test is a stale PR from an earlier instance of the same branch name:
