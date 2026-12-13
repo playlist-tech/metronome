@@ -84,6 +84,10 @@ func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, s
 			latest(c)
 		}
 	}
+	verdicts, err := verdictFeedbacks(read.Activity, settings, sl, snap.HeadSHA, canWrite)
+	if err != nil {
+		return result, err
+	}
 	for _, r := range read.Activity.ReviewBodies {
 		matched, _ := commandBody(r.Body, settings.Command)
 		if r.State == ReviewApproved && !matched {
@@ -93,12 +97,15 @@ func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, s
 		if err != nil {
 			return result, err
 		}
+		if verdict, found := verdicts[r.ID]; found && verdict.startsRework() && !ok {
+			ok = !slices.Contains(sl.ReviewHandled, r.ID) && r.CreatedAt.After(anchor) && strings.TrimSpace(r.Body) != ""
+		}
 		if ok {
 			activity.ReviewBodies = append(activity.ReviewBodies, r)
 			latest(r.Comment)
 		}
 	}
-	entries, _, err := collectReviewEntries(sl, settings, &activity, canWrite, reviewEntryScope{head: snap.HeadSHA, floor: anchor, cover: cover})
+	entries, _, err := collectReviewEntries(sl, settings, &activity, canWrite, reviewEntryScope{head: snap.HeadSHA, floor: anchor, cover: cover, verdicts: verdicts})
 	if err != nil {
 		return result, err
 	}

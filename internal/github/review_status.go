@@ -76,12 +76,18 @@ type statusClassifier struct {
 	floor     time.Time
 	cutoff    string
 	reworking bool
+	verdicts  map[string]verdictFeedback
 	lines     []statusLine
 }
 
 func explainReview(sl flow.Slice, settings flow.ReviewSettings, owner string, snap *Snapshot, read *ActivityRead, now time.Time, canWrite func(string) (bool, error), cover approvalCover) (reviewStatus, error) {
 	c := statusClassifier{sl: sl, settings: settings, snap: snap, activity: read.Activity, canWrite: canWrite, cover: cover,
 		carriedBy: map[string]string{}, recorded: map[string]bool{}, eligible: map[string]bool{}, queued: map[string]bool{}}
+	verdicts, err := verdictFeedbacks(read.Activity, settings, sl, snap.HeadSHA, canWrite)
+	if err != nil {
+		return reviewStatus{}, err
+	}
+	c.verdicts = verdicts
 	for _, cmd := range sl.ReviewCommands {
 		if !sl.MatchesPR(cmd.Repo, cmd.Number) {
 			continue
@@ -332,11 +338,54 @@ func (c *statusClassifier) classify() error {
 		if review.State == ReviewApproved && !matched && c.sl.Status == flow.SliceApproved {
 			continue
 		}
-		if err := topLevel(review.Comment, "review", c.cover.coversApprovedBody(review, c.settings, head)); err != nil {
+		covered := c.cover.coversApprovedBody(review, c.settings, head)
+		if verdict, found := c.verdicts[review.ID]; found {
+			skip, _, trusted, err := c.person(review.Comment)
+			if err != nil {
+				return err
+			}
+			handled := slices.Contains(c.sl.ReviewHandled, review.ID)
+			if !handled && !covered {
+				c.verdict(verdict)
+			}
+			if !skip && !trusted {
+				switch {
+				case covered:
+					c.add(false, verdictSummaryLabel(verdict), review.URL, "covered by an approval at this head (`"+short(head)+"`)", review.CreatedAt, review.ID)
+				case !handled:
+					c.verdictRework(verdict)
+				}
+				continue
+			}
+		}
+		if err := topLevel(review.Comment, "review", covered); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (c *statusClassifier) verdict(verdict verdictFeedback) {
+	for index, blocker := range verdict.lowBlockers() {
+		label := "LOW verdict blocker"
+		if location := blocker.location(); location != "" {
+			label += " in `" + statusText(location) + "`"
+		}
+		if blocker.Text != "" {
+			label += " (" + statusLabelText(blocker.Text) + ")"
+		}
+		c.add(false, label, verdict.Review.URL, "listed only in the verdict summary and not on an unresolved thread; it does not start rework, so file it if it needs a fix", verdict.Review.CreatedAt, fmt.Sprintf("%s#%d", verdict.Review.ID, index))
+	}
+}
+
+func (c *statusClassifier) verdictRework(verdict verdictFeedback) {
+	if verdict.startsRework() {
+		c.feedback(verdictSummaryLabel(verdict), verdict.Review.URL, verdict.Review.CreatedAt, verdict.Review.ID, true)
+	}
+}
+
+func verdictSummaryLabel(verdict verdictFeedback) string {
+	return "verdict summary from `" + statusText(verdict.Review.Author.Login) + "`"
 }
 
 func statusText(text string) string {
@@ -352,6 +401,21 @@ func statusText(text string) string {
 		return string(runes[:99]) + "…"
 	}
 	return text
+}
+
+func statusLabelText(text string) string {
+	var b strings.Builder
+	for _, r := range statusText(text) {
+		switch r {
+		case '\\', '[', ']', '(', ')', '!', '*', '_', '~', '|':
+			b.WriteRune('\\')
+		case '@':
+			b.WriteString("@\u200b")
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func statusLink(label, url string) string {

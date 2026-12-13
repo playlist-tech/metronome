@@ -814,6 +814,31 @@ Thread state and command IDs decide what counts, not when a comment was posted. 
   or a recorded approver, with no change request at that head, covers every earlier conversation comment from a
   trusted bot or required AI reviewer and those approvers' approval bodies; fix commands and threads still count.
 
+**Blockers listed only in a verdict summary.** A required AI reviewer's review on the current head can end in a
+verdict summary with no review thread behind its blockers. Metronome reads such a review when its author is a bot
+account whose login is a `review.required_ai_reviewers` login (or an alias), its commit is the PR's current head, and its body has a
+`Verdict:` line. Only the reviewer's latest such review counts, so a verdict on an older head, or one superseded by
+a later verdict, is ignored. Its blockers are the list items under a `Blockers` heading, written as
+`- [SEVERITY] path:line finding text`, where the severity is LOW, MEDIUM, HIGH or CRITICAL and `path:line` (or
+`path:start-end`) is optional. The severity counts only when it is bracketed or parenthesised (`[LOW]`, `(medium)`) or
+followed by a colon or dash (`LOW:`, `MEDIUM -`); a plain first word such as "Low test coverage" is part of the
+finding, and an item with no severity marker counts as MEDIUM. A placeholder item such as `None`, `N/A`, `No blockers`
+or `Nothing` (any case, with trailing punctuation or Markdown) is not a blocker. A blocker is covered, and ignored
+here, when a covering thread exists at the same path whose current or original (outdated) line is the blocker's
+line or falls within its `start-end` range, or, for a blocker without a path and line, when a covering thread's
+comments contain the finding text (ignoring case, spacing and Markdown emphasis). Only a thread with at least one
+comment Metronome acts on as feedback (see above) can cover a blocker, so an untrusted
+comment never suppresses one. A covering thread is unresolved, or resolved by a Metronome “Answered by run … (no code
+change):” reply posted after the verdict, since that answer resolves the thread without moving the head. Any other
+reply, including “Addressed in …”, does not make a resolved thread cover a blocker that a verdict on the current head
+still lists. Of the blockers left:
+
+- A MEDIUM or higher blocker is review feedback like a thread from a trusted reviewer, whoever the author is: the
+  verdict summary is carried as the feedback, follows the quiet period (or the owner ask when `quiet_period` is
+  `0`), is deduplicated by the review's ID, and is not carried twice when the reviewer is also a trusted bot.
+- A LOW blocker never starts rework. The review status comment lists it under "Not acting on, and why" so whoever
+  merges sees it and can file it.
+
 **Eyes reaction.** When the poller records feedback as picked up, it adds one GitHub "eyes" reaction from the App
 so a PR observer can see Metronome has noticed it. That happens when it records a `/metronome fix` command (on its
 own comment, in a thread or at the top level), a triage or rework request (on the opening comment of each
@@ -877,6 +902,11 @@ author. It never repeats the comment's text. Resolved threads, comments Metronom
 poller's own marked comments (its replies, criteria sync and this status comment) are not listed. A comment the
 poller's GitHub identity wrote without a Metronome marker, such as one posted by the person whose token the poller
 uses, counts as feedback or a command like anyone else's and gets the same line.
+
+A LOW blocker that appears only in a required AI reviewer's verdict summary (see
+[blockers listed only in a verdict summary](#what-counts-as-trusted-feedback-and-when-it-is-picked-up)) gets a line
+that names its path and line and the start of the finding, capped at 100 characters, because no thread exists to link.
+A MEDIUM or higher one from a reviewer that is not a trusted bot gets a line that links the review.
 
 | Line | Section | When | What makes Metronome act on it |
 |------|---------|------|--------------------------------|
