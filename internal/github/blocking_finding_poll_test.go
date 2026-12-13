@@ -254,6 +254,17 @@ func TestFindingSeverityOf(t *testing.T) {
 		{"MEDIUM: 1", github.SeverityMedium},
 		{"HIGH - level of retries is unbounded", github.SeverityHigh},
 		{"severity: high", github.SeverityHigh},
+		{"severity: high - the token is logged", github.SeverityHigh},
+		{"Severity: HIGH\nThe token is logged.", github.SeverityHigh},
+		{"Minimum severity: medium", github.SeverityNone},
+		{"Reported at severity: high or above", github.SeverityNone},
+		{"Severity: HIGH\nNone", github.SeverityNone},
+		{"Severity: HIGH\n\n_None_", github.SeverityNone},
+		{"CRITICAL: none. Nothing to report", github.SeverityNone},
+		{"HIGH: 0 - looks good", github.SeverityNone},
+		{"MEDIUM: 0 (all resolved)", github.SeverityNone},
+		{"HIGH: 1 SQL injection", github.SeverityHigh},
+		{"HIGH: 0 days to fix the SQL injection", github.SeverityHigh},
 	} {
 		if got := github.FindingSeverityOf(tc.body); got != tc.want {
 			t.Errorf("%q = %v, want %v", tc.body, got, tc.want)
