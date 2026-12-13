@@ -110,7 +110,7 @@ func (e *Engine) DropSliceExpected(ctx context.Context, actor, requestID, sliceI
 		d.emit(EvSliceDropped, payload)
 		dropped := d.s.droppedSlices(it, sliceID)
 		if len(dropped) == len(it.Slices) {
-			for _, run := range []string{it.PlanRunID, it.ReleaseRunID} {
+			for _, run := range []string{it.PlanRunID, it.ReleaseRunID, it.DeployRunID} {
 				if run != "" {
 					d.emit(EvRunClosed, runClosed{RunID: run, Reason: CloseSuperseded})
 				}
@@ -142,7 +142,7 @@ func (e *Engine) DropSliceExpected(ctx context.Context, actor, requestID, sliceI
 					d.emit(EvItemAwaitsRelease, itemRef{ItemID: it.ID})
 				}
 			} else if !d.releaseRequired(it) && allMerged && len(d.s.pendingSliceReleases(it)) == 0 {
-				d.emit(EvItemDone, itemDone{ItemID: it.ID, DroppedSlices: dropped})
+				d.finishMerged(it, dropped)
 				if it.HoldsRelease {
 					d.fillReleaseSlot(it.Workstream)
 				}

@@ -280,7 +280,7 @@ func (m CriteriaMetadata) Clone() CriteriaMetadata {
 
 func (d *decider) noteCriteriaDrift(r *Run) {
 	var current int64
-	if r.Stage == "release" {
+	if r.Stage == "release" || r.Stage == "deploy" {
 		current = d.s.Items[r.ItemID].CriteriaRevision
 	} else if r.Stage == "plan" || r.Stage == StageRefine {
 		return

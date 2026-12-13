@@ -1,10 +1,9 @@
 # Stages, rollout and watchers: design
 
-Status: proposal. The full-stage board exists as a preview, described in [board-stages.md](board-stages.md), and its Done column and page read real finished items. Watchers feeding Backlog, clustering and the pluggable prioritizer are implemented as described in [intake.md](intake.md#watcher-sources) and [runners.md](runners.md#backlog).
-Stage presets and skip rules are implemented as described in [SPEC.md](../SPEC.md#2-the-loop-seven-stages), and so are
+Status: proposal. The full-stage board exists as a preview, described in [board-stages.md](board-stages.md), and its Done column and page read real finished items. Watchers feeding Backlog, clustering and the pluggable prioritizer are implemented as described in [intake.md](intake.md#watcher-sources) and [runners.md](runners.md#backlog). Stage presets and skip rules are implemented as described in [SPEC.md](../SPEC.md#2-the-loop-seven-stages), and so are
 the refine status, refine dispatchers and the Refine decision (go, no-go or not yet, accepted automatically at or
 below the workstream's `refine_confirm_above` tier), as described there and in [runners.md](runners.md#refine).
-Runner check-ins and choosing who refines from the board are not built yet; nothing else here is implemented. It extends the stage list in [SPEC.md](../SPEC.md) and the runner contract in [runners.md](runners.md).
+Runner check-ins and choosing who refines from the board are not built yet. The Deploy stage, its adapter contract, the first deploy-watcher adapter and recording a manual deploy (step 5 below) are implemented behind `release.deploy`; see [Deploy work](runners.md#deploy-work). A manual deploy is recorded through the CLI, API or MCP; the board does not record one on real data yet. Nothing else here is implemented. It extends the stage list in [SPEC.md](../SPEC.md) and the runner contract in [runners.md](runners.md).
 
 ## The line
 

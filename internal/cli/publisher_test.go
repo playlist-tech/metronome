@@ -235,7 +235,7 @@ func TestMCPPublisherWrites(t *testing.T) {
 			tool: "add_publisher",
 			args: map[string]any{"workstream": "default", "name": "chat", "command": "chat", "params": map[string]any{"channel": "team"}, "every": "2m", "batch": 20, "github_owner": "example"},
 			message: []string{`add publisher "chat" in workstream "default"?`, "Registered command: chat", "Params: channel=team", "Interval (every): 2m", "Batch: 20",
-				"GitHub owner: example", "Starts at the beginning of the workstream's transition stream"},
+				"GitHub owner: example", "Stage: none (consumes transitions)", "Starts at the beginning of the workstream's transition stream"},
 			check: func(t *testing.T, engine *flow.Engine) {
 				if p := storedChat(engine); p == nil || p.Every != "2m" || p.Batch != 20 || p.GitHubOwner != "example" || p.Params["channel"] != "team" {
 					t.Fatalf("added publisher: %+v", p)
@@ -251,6 +251,18 @@ func TestMCPPublisherWrites(t *testing.T) {
 			check: func(t *testing.T, engine *flow.Engine) {
 				if p := storedChat(engine); p == nil || p.Batch != 7 || len(p.Params) != 0 || p.GitHubOwner != "example" {
 					t.Fatalf("set publisher: %+v", p)
+				}
+			},
+			status: "updated",
+		},
+		{
+			tool:    "set_publisher",
+			setup:   addChatPublisher,
+			args:    map[string]any{"workstream": "default", "name": "chat", "stage": "deploy"},
+			message: []string{`set publisher "chat" in workstream "default"?`, "Resulting publisher:", "Stage: deploy", "Changed: stage"},
+			check: func(t *testing.T, engine *flow.Engine) {
+				if p := storedChat(engine); p == nil || p.Stage != flow.PublisherStageDeploy {
+					t.Fatalf("set publisher stage: %+v", p)
 				}
 			},
 			status: "updated",

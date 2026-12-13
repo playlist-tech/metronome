@@ -198,6 +198,7 @@ var mergeFields = []settingField[PartialMergeSettings, MergeSettings]{
 var releaseFields = []settingField[PartialReleaseSettings, ReleaseSettings]{
 	scalarSetting("release.claim_tiers", func(p *PartialReleaseSettings) **string { return &p.ClaimTiers }, func(s *ReleaseSettings) *string { return &s.ClaimTiers }),
 	scalarSetting("release.slice_gate", func(p *PartialReleaseSettings) **bool { return &p.SliceGate }, func(s *ReleaseSettings) *bool { return &s.SliceGate }),
+	scalarSetting("release.deploy", func(p *PartialReleaseSettings) **bool { return &p.Deploy }, func(s *ReleaseSettings) *bool { return &s.Deploy }),
 }
 
 var planGateFields = []settingField[*PlanGate, PlanGate]{

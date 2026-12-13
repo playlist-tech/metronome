@@ -160,6 +160,7 @@ func (s *State) ItemView(id string) Item {
 	}
 	it.Dependencies = s.ItemDependenciesOf(id)
 	it.ReleaseWait = s.releaseWait(&it)
+	it.DeployStatus = s.DeployStatusOf(&it)
 	it.EarlierWork = it.hasEarlierWork()
 	it.ImportPending = it.pendingImport()
 	return it
@@ -469,7 +470,7 @@ func (d *decider) prepareDependencies(ws, sourceName string, items []BacklogItem
 					continue
 				}
 				switch dep.Status {
-				case ItemRefining, ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing:
+				case ItemRefining, ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing, ItemDeploying:
 					if len(bi.PRs) > 0 {
 						d.note("%s names PRs; after %s is not kept", bi.Ref, dep.Ref)
 					} else {

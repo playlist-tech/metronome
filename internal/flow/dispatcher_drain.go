@@ -133,6 +133,7 @@ func (e *Engine) CompleteDispatcherCancel(ctx context.Context, workstream, name 
 		cancelled[run.ID] = record.State == CancelSucceeded
 		if record.State == CancelSucceeded && !run.Closed {
 			d.emit(EvRunClosed, runClosed{RunID: run.ID, Reason: CloseReleased, RemoteTerminated: true, Note: dispatcherCancelNote(outcome.Task)})
+			d.noteDeployStall(run)
 			closed[run.ID] = true
 		}
 	}
@@ -221,6 +222,9 @@ func (d *decider) permanentClosure(run *Run, close runClosed) bool {
 				return true
 			}
 			if close.Reason == CloseSuperseded && (ev.Type == EvItemDropped || (run.Stage == "plan" && ev.Type == EvPlanDropped)) {
+				return true
+			}
+			if run.Stage == "deploy" && ev.Type == EvItemDone && (close.Reason == CloseSuperseded || close.Reason == CloseReported) {
 				return true
 			}
 			if run.Stage == "release" && ev.Type == EvReleaseDone && (close.Reason == CloseSuperseded || close.Reason == CloseReported) {

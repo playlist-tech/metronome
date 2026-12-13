@@ -93,7 +93,7 @@ type refineConfirmSet struct {
 }
 
 func isItemRunStage(stage string) bool {
-	return stage == StagePlan || stage == StageRelease || stage == StageRefine
+	return stage == StagePlan || stage == StageRelease || stage == StageRefine || stage == StageDeploy
 }
 
 func (ws Workstream) RefineConfirmAboveTier() int {

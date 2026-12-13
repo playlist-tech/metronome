@@ -346,7 +346,7 @@ func (d *decider) decideTakeBack(id string) error {
 		switch {
 		case it.Status == ItemDone || it.Status == ItemDropped:
 			d.handoffSkip(it, "closed")
-		case it.Status == ItemAwaitingRelease || it.Status == ItemReleasing:
+		case it.Status == ItemAwaitingRelease || it.Status == ItemReleasing || it.Status == ItemDeploying:
 			d.handoffSkip(it, "release_stage")
 		case it.HandoffID != id:
 			d.handoffSkip(it, "changed")
