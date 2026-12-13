@@ -20,6 +20,7 @@ import (
 type LoopStatus struct {
 	Skill         string    `json:"skill,omitempty"`
 	Sandboxed     bool      `json:"sandboxed"`
+	Watcher       bool      `json:"watcher,omitempty"`
 	Name          string    `json:"name"`
 	Kind          string    `json:"kind"`
 	Origin        string    `json:"origin"`
@@ -109,7 +110,7 @@ func (h *Health) register(loop Loop) uint64 {
 	h.index[loop.Name] = len(h.loops)
 	h.loops = append(h.loops, LoopStatus{
 		Name: loop.Name, Kind: loop.Kind, Origin: loop.Origin, Revision: loop.Revision, Workstream: loop.Workstream, Target: loop.Target,
-		Skill: loop.Skill, Sandboxed: loop.Sandboxed, Stage: loop.Stage, EverySeconds: loop.Every.Seconds(), State: "never_run",
+		Skill: loop.Skill, Sandboxed: loop.Sandboxed, Watcher: loop.Watcher, Stage: loop.Stage, EverySeconds: loop.Every.Seconds(), State: "never_run",
 	})
 	return h.next
 }

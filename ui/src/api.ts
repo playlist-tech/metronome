@@ -10,7 +10,9 @@ export { stages } from './derive';
 type Counts = Record<Lowercase<Stage>, number>;
 export type Gate = { approval?: string; human_from_tier?: number };
 export type Member = { actor: string; file: boolean; runtime: boolean; active: boolean; reason: string };
-export type Workstream = { owners?: string[]; collaborators?: string[]; review?: { command?: string; approval_checks?: string[] }; archived?: boolean; archived_at?: string; name: string; groups?: string[]; usage: Counts; limits: Counts; plan_gate?: Gate; plan_auto_start?: boolean; members?: Member[]; access_requesters?: string[]; access_pending?: number };
+export type Workstream = { owners?: string[]; collaborators?: string[]; review?: { command?: string; approval_checks?: string[] }; archived?: boolean; archived_at?: string; name: string; groups?: string[]; usage: Counts; limits: Counts; plan_gate?: Gate; plan_auto_start?: boolean; members?: Member[]; access_requesters?: string[]; access_pending?: number;
+  stages?: string[]; stage_skips?: StageSkipRule[]; sources?: Record<string, string> };
+export type StageSkipRule = { stage: string; max_tier?: number; label?: string; criteria?: 'present' | 'none' };
 export type AccessRequest = { id: string; workstream: string; requester: string; message?: string; addressees: string[];
   status: 'pending' | 'approved' | 'declined' | 'withdrawn'; requested_at: string; decided_by?: string; decided_at?: string; reason?: string };
 export type AccessRequests = { requests: AccessRequest[]; can_decide: boolean };
@@ -29,7 +31,7 @@ export async function readPeopleSuggestions(workstream: string, query: string, s
 export type UnroutablePR = { pr: string; head: string; base: string; reason: string };
 export type TeamNotifyUnroutable = { count: number; prs: UnroutablePR[]; next?: { repo: string; number: number }; exhausted: boolean };
 export type SkillPin = { name: string; repo: string; source_url: string; path: string; commit: string; digest: string; scripts?: string };
-export type Loop = { workstream?: string; kind: string; target?: string; stage?: string; state: string; skill?: string; sandboxed?: boolean;
+export type Loop = { name?: string; workstream?: string; kind: string; target?: string; stage?: string; state: string; skill?: string; sandboxed?: boolean; watcher?: boolean;
   running?: boolean; last_run_at?: string; last_error?: string; summary?: string; failing_since?: string; stopped_at?: string; merge_holds?: number; unroutable?: TeamNotifyUnroutable };
 
 export async function readUnroutable(after: NonNullable<TeamNotifyUnroutable['next']>, signal: AbortSignal): Promise<TeamNotifyUnroutable> {
@@ -71,6 +73,7 @@ export type Item = CriteriaMetadata & {
   pr_observed?: { ref: string; state: string; updated_at: string }[];
   release_signoff?: string; criteria?: string[]; last_plan_run_id?: string; release_attempts?: number;
   dropped_slices?: string[];
+  skipped_stages?: { stage: string; rule: StageSkipRule }[];
   release_wait?: ReleaseWait;
   last_release?: { outcome: string; reason?: string; summary?: string; evidence?: string };
   deploy?: StageStatus; deploy_run?: string;

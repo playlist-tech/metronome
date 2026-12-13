@@ -5,7 +5,7 @@ import { ItemCard } from './Columns';
 import { deploysOf } from './deploys';
 import { donePage, Finished as FinishedAt } from './DoneView';
 import { useFinished } from './finished';
-import { sliceColumn, type Lookup } from './derive';
+import { chosenStages, sliceColumn, type Lookup } from './derive';
 import { rememberParam as remember, type Selection } from './route';
 import { BoardLink } from './Rail';
 import { useNarrow } from './viewport';
@@ -76,12 +76,11 @@ function ColumnsMenu({ customised, onExpandAll, onCollapseAll, onReset }: { cust
 
 type Carry = { kind: 'release' | 'deploy'; id: string; title: string; ok: boolean; reason: string };
 
-function monitorsFromLoops(board: Board): Monitor[] {
-  return (board.loops ?? []).map((loop, index) => ({
-    id: `L${index}`, name: loop.target ? `${loop.kind} ${loop.target}` : loop.kind, watches: loop.summary ?? loop.kind,
+function monitorsFromWatchers(board: Board, workstream: string | undefined): Monitor[] {
+  return (board.loops ?? []).filter(loop => loop.watcher && !!workstream && loop.workstream === workstream).map((loop, index) => ({
+    id: `L${index}`, name: loop.target ?? loop.name ?? 'watcher', watches: loop.summary ?? 'watcher',
     cadence: 'on its schedule', lastRun: loop.last_run_at ? new Date(loop.last_run_at).toLocaleTimeString() : 'not run yet', findings: 0,
-    lands: loop.kind === 'intake' ? 'Backlog' : 'person', state: loop.state === 'failing' ? 'failing' : loop.state === 'stopped' ? 'alerting' : 'healthy',
-    stage: loop.kind === 'intake' ? 'Backlog' : 'Release',
+    lands: 'Backlog', state: loop.state === 'failing' ? 'failing' : loop.state === 'stopped' ? 'alerting' : 'healthy', stage: 'Backlog',
   }));
 }
 
@@ -266,6 +265,10 @@ function BoardToolbar({ narrow, compact, toggleCompact, monitors, synthetic, mon
   </Stack>;
 }
 
+function stagesOffFromList(stages: string[]): StageName[] {
+  return allStages.filter(stage => !['Backlog', 'Done'].includes(stage) && !stages.includes(stage.toLowerCase()));
+}
+
 function stagesOffFromURL(): StageName[] {
   const off = (params().get('off') ?? '').split(',').map(name => name.trim().toLowerCase());
   return allStages.filter(stage => !['Backlog', 'Done'].includes(stage) && off.includes(stage.toLowerCase()));
@@ -277,9 +280,11 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   const narrow = useNarrow();
   const fill = !!synthetic;
   const shown = synthetic?.board ?? board;
-  const [stagesOff, setStagesOff] = useState(stagesOffFromURL);
+  const [urlStagesOff, setStagesOff] = useState(stagesOffFromURL);
+  const chosen = chosenStages(board.workstreams.find(stream => stream.name === selection.workstream));
+  const stagesOff = chosen ? stagesOffFromList(chosen) : urlStagesOff;
   const [notice, setNotice] = useState<string>();
-  const monitors = synthetic?.monitors ?? monitorsFromLoops(board);
+  const monitors = synthetic?.monitors ?? monitorsFromWatchers(board, selection.workstream);
   const [choices, setChoices] = useState(choicesFromURL);
   const [doneShown, setDoneShown] = useState(donePage);
   const finishedRead = useFinished(synthetic ? undefined : selection.workstream, selection.label, 'all', '', revision);

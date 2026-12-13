@@ -103,6 +103,10 @@ For this project's backlog, substitute `playlist-tech/metronome` for `acme/app` 
 Omit the project/rank parameters (and profile project entry) if you cannot read the project; labelled
 issues are then ordered by age. A selected project ranks intake but comment
 publishing never changes its Status. The stored source starts its paired publisher automatically.
+A source with a label-claim publisher (no `comment_claims=write`) can add `--param project_add=true` to have
+that publisher add labelled issues missing from the project before setting their Status. It is off by
+default, adds each issue at most once, and never adds an issue from a private or internal repository to a
+public project; see [the GitHub Project publisher](docs/intake.md#built-in-github-project-publisher).
 
 Claims post `/metronome claim laptop-pat` on the upstream issue without upstream write access;
 other instances need `--claim-comments` or a comment-enabled source to observe them. Explicitly dropping

@@ -5,6 +5,13 @@ import type { Tone } from './theme';
 
 export const stages = ['Ready', 'Plan', 'Execute', 'Review', 'Release'] as const;
 export type Stage = typeof stages[number];
+export function usesStage(stream: Workstream | undefined, stage: string) {
+  const name = stage.toLowerCase();
+  return name === 'ready' || name === 'backlog' || name === 'done' || !stream?.stages || stream.stages.includes(name);
+}
+export function chosenStages(stream: Workstream | undefined) {
+  return stream?.sources?.stages === 'workstream' ? stream.stages : undefined;
+}
 export function groupBy<Value, Key>(values: Value[], keyOf: (value: Value) => Key) {
   const groups = new Map<Key, Value[]>();
   for (const value of values) {

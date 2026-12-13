@@ -226,6 +226,7 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 		spec := entry.spec
 		schedule := instance.Schedule{Every: spec.Every}
 		loop := supervise.Loop{Name: name, Origin: "stored", Revision: entry.revision, Kind: "intake", Workstream: entry.ws, Target: spec.Name, Every: schedule.Interval()}
+		loop.Watcher = entry.source != nil && !entry.publisher && entry.source.Watch != nil
 		if entry.dispatcher != nil {
 			loop.Kind, loop.Stage = "dispatch", entry.dispatcher.Stage
 			loop.Skill, loop.Sandboxed = entry.dispatcher.Skill, entry.dispatcher.Sandboxed

@@ -485,7 +485,7 @@ func (p *LoopRegistry) connectorSource(c Connector, params map[string]string) (R
 	var allowed []string
 	switch c.Kind {
 	case "github":
-		allowed = []string{"repo", "label", "project", "rank_field", "status_field", "ready_statuses", "owner", "comment_claims", "plan"}
+		allowed = []string{"repo", "label", "project", "rank_field", "status_field", "ready_statuses", "owner", "comment_claims", "plan", "project_add"}
 	case "ado":
 		allowed = []string{"project", "query", "wiql", "ready_states", "owner", "take_assigned", "slice_type"}
 	case "http":
@@ -539,6 +539,13 @@ func (p *LoopRegistry) connectorSource(c Connector, params map[string]string) (R
 		if plan != "" && plan != "true" && plan != "false" {
 			return ResolvedSource{}, fmt.Errorf("plan must be true or false")
 		}
+		projectAdd := params["project_add"]
+		if projectAdd != "" && projectAdd != "true" && projectAdd != "false" {
+			return ResolvedSource{}, fmt.Errorf("project_add must be true or false")
+		}
+		if projectAdd == "true" && (project == "" || mode == "write") {
+			return ResolvedSource{}, fmt.Errorf("project_add requires a project and a label-claim publisher")
+		}
 		intake = []string{"github", "issues", "--repo=" + repo, "--label=" + label, "--instance=" + c.Instance}
 		intake = optionalFlag(intake, "assignee", c.Assignee)
 		resolved.Target = "github " + strings.ToLower(repo) + " instance=" + c.Instance
@@ -554,6 +561,9 @@ func (p *LoopRegistry) connectorSource(c Connector, params map[string]string) (R
 			resolved.Publish = []string{"github", "publish", "--project=" + project, "--instance=" + c.Instance}
 			resolved.Publish = optionalFlag(resolved.Publish, "status-field", params["status_field"])
 			resolved.Publish = optionalFlag(resolved.Publish, "assignee", c.Assignee)
+			if projectAdd == "true" {
+				resolved.Publish = append(resolved.Publish, "--project-add")
+			}
 			resolved.PublishRepo = repo
 			resolved.StateMap = github.DefaultMapping()
 		}

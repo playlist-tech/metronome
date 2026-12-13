@@ -21,6 +21,7 @@ func (a *app) githubPublish(ctx context.Context, args []string) error {
 	instance := fs.String("instance", "", "")
 	field := fs.String("status-field", "Status", "")
 	assignee := fs.String("assignee", "", "")
+	projectAdd := fs.Bool("project-add", false, "")
 	mapping := github.DefaultMapping()
 	fs.Func("map", "", func(value string) error {
 		name, target, ok := strings.Cut(value, "=")
@@ -41,7 +42,7 @@ func (a *app) githubPublish(ctx context.Context, args []string) error {
 	var labelSet bool
 	var ineffective string
 	fs.Visit(func(f *flag.Flag) {
-		if *claim == "comment" && (f.Name == "map" || f.Name == "status-field") {
+		if *claim == "comment" && (f.Name == "map" || f.Name == "status-field" || f.Name == "project-add") {
 			ineffective = f.Name
 		}
 		labelSet = labelSet || f.Name == "label"
@@ -76,7 +77,7 @@ func (a *app) githubPublish(ctx context.Context, args []string) error {
 	if strings.TrimSpace(*field) == "" {
 		return usagef("--status-field cannot be empty")
 	}
-	err := a.projects.Publish(ctx, github.PublishOptions{Label: *label, Claim: *claim, ClaimLogin: strings.TrimSpace(*claimLogin), Project: selected, Repo: os.Getenv("METRONOME_PUBLISHER_REPO"), Field: *field, Instance: *instance, Assignee: strings.TrimSpace(*assignee), StateFile: os.Getenv("METRONOME_PUBLISHER_STATE"), Mapping: mapping}, a.stdin, a.out, a.errOut)
+	err := a.projects.Publish(ctx, github.PublishOptions{Label: *label, Claim: *claim, ClaimLogin: strings.TrimSpace(*claimLogin), Project: selected, Repo: os.Getenv("METRONOME_PUBLISHER_REPO"), Field: *field, Instance: *instance, Assignee: strings.TrimSpace(*assignee), StateFile: os.Getenv("METRONOME_PUBLISHER_STATE"), Mapping: mapping, ProjectAdd: *projectAdd}, a.stdin, a.out, a.errOut)
 	var author *github.ClaimAuthorError
 	if errors.As(err, &author) {
 		fmt.Fprintf(a.errOut, "github publish: %s\n", a.redact(err.Error()))
