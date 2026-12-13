@@ -25,6 +25,7 @@ type sliceDropped struct {
 type itemDone struct {
 	ItemID        string   `json:"item_id"`
 	DroppedSlices []string `json:"dropped_slices,omitempty"`
+	Reason        string   `json:"reason,omitempty"`
 }
 
 func (s *State) droppedSlices(it *Item, dropping string) []string {
@@ -115,7 +116,7 @@ func (e *Engine) DropSliceExpected(ctx context.Context, actor, requestID, sliceI
 				}
 			}
 			d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "item dropped")
-			d.emit(EvItemDropped, itemDone{ItemID: it.ID, DroppedSlices: dropped})
+			d.emit(EvItemDropped, itemDone{ItemID: it.ID, DroppedSlices: dropped, Reason: reason})
 			if it.HoldsRelease {
 				d.fillReleaseSlot(it.Workstream)
 			}

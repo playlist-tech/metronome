@@ -256,6 +256,21 @@ The web and CLI boards also show a recorded review-entry hold on a `pr_open` sli
 Execute slot and does not put the slice in the Held lane or the `hold_asks` field. An eligible thread hold
 queues review triage after the quiet period, or raises one tracked owner decision ask when triage is off.
 The board turns off transitions and animations when the browser prefers reduced motion.
+
+`GET /v1/board/finished` returns the items that finished in the last 30 days, newest first, a page at a time.
+It takes the same `workstream`, `group`, `label` and `archived` parameters as `GET /v1/board`, returns 404 for an
+unknown workstream, and is open to exactly the readers of `/v1/board`: bearer readers, board sessions and anonymous
+readers when `anonymous_reads` is enabled. Run tokens cannot read it. A page holds 20 entries unless `limit` (1 to
+100) says otherwise, and `next`, when present, is the `cursor` for the following page. `how` (`all`, `deployed`,
+`released` or `dropped`) and `q` (case-insensitive text matched against the item's ID, ref, title and owner and
+the finish's actor, release run and drop reason) filter before paging, so they apply across pages. `total` counts
+every finish in the window and `matching` counts those that pass the filters. Each entry carries the item as
+`/v1/board` shows it, `at`, `how`, `by`, and either `released` (`run`, the release run when there is one, and
+`signed_off_by`, the person who signed it off or finished it by hand, absent when the run's report finished it with
+no sign-off asked) or `dropped` (`by` and `reason`). An item is deployed when it finishes without a release, released
+when its release finishes by sign-off, report or by hand, and dropped when its last slice, its plan, its failed
+release or its archived workstream drops it. The finish is recorded from the event that finished the item, so
+replaying the log rebuilds it. Drops recorded before drop events carried a reason show no reason.
 Without a saved choice, the board follows `prefers-color-scheme` and leaves `data-theme` unset on the document root.
 The Light/Dark switch stores `light` or `dark` in `localStorage` under `metronome.theme` and sets `data-theme` to
 that choice, including on reload. The switch labels the mode it will select.
@@ -1872,7 +1887,7 @@ trusted local requests first, then disabled board mode and public reads. Enabled
 configured Origin and the board marker, never forwarded identity, and reject mixed bearer/session
 credentials. Unmarked bearers keep their usual behavior; a cookie without a bearer is checked on
 protected GET/HEAD requests, not on unmarked POSTs. Stale cookies cannot fall back to anonymous reads.
-Verified people admitted by `auth.board_sign_in` can use sessions to read whoami, board, events and workstreams,
+Verified people admitted by `auth.board_sign_in` can use sessions to read whoami, board, finished items, events and workstreams,
 and to approve or send back plans, assign or unassign items, answer flags, and revise criteria as the item
 owner across workstreams under the existing command rules. Sessions can also read individual proposals subject to proposal visibility;
 only the addressee can confirm or decline a pending proposal from the board. Plan approval requires the
