@@ -91,6 +91,8 @@ Looking:
   status ITEM|SLICE [--json]      current criteria, revision history and pending PR sync
   criteria revise ITEM|SLICE --revision N --reason TEXT [--criterion TEXT | --file FILE]
                                 owner-only acceptance criteria revision
+  criteria evidence ITEM (--criterion TEXT | --number N) --evidence TEXT --source test|ci|builder|reviewer
+                                record evidence for one acceptance criterion; Review needs it for each
   events [--after SEQ]            the event log
 
 Repositories:
@@ -106,6 +108,8 @@ Workstreams:
   workstream set NAME --rank-confirm-above N  a person confirms automated Backlog ranks for tiers above N (-1 to 3, default 1)
   workstream set NAME --repos OWNER/NAME,... set or clear planning repositories
   workstream set NAME --groups NAME,...      set or clear workstream groups
+  workstream set NAME --stages STAGE,... [--stage-skips "STAGE:max_tier=N,label=NAME,criteria=present|none;..."]
+                                             choose the stages the workstream uses and the rules that skip refine, test or release
   workstream set NAME --release-claim-tiers 2_and_3|all|none  choose which tiers require release
   workstream set NAME --release-slice-gate true|false  reserved for the slice release gate; true is refused for now
   workstream set NAME --inherit FIELD,...  clear workstream overrides
@@ -2516,7 +2520,11 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			}
 			merge := ws.Merge
 			mergeText := strings.Join([]string{merge.OnConflict, merge.OnBehind, merge.OnRedAfterApproval, merge.UpdateBehind, fmt.Sprintf("land_older_first=%t", merge.LandOlderFirst), "hold_timeout=" + merge.HoldTimeout, fmt.Sprintf("auto_tiers=%v", merge.AutoTiers), "approvers=" + strings.Join(merge.Approvers, ";"), "auto_merge_delay=" + merge.AutoMergeDelay}, ",")
-			fmt.Fprintf(tw, "%s\t%d/%d\t%d/%d\t%d/%d\t%d/%d\t%d/%d\t%s\t%s\t%s\t%s\t%s\n", ws.Name, u.Ready, l.Ready, u.Plan, l.Plan, u.Execute, l.Execute, u.Review, l.Review, u.Release, l.Release, dash(ws.AdoptLabel), dash(ws.RunAs), reviewSettingsText(ws.Review), mergeText, ws.PlanGate)
+			release := "off"
+			if slices.Contains(ws.Stages, flow.StageRelease) {
+				release = fmt.Sprintf("%d/%d", u.Release, l.Release)
+			}
+			fmt.Fprintf(tw, "%s\t%d/%d\t%d/%d\t%d/%d\t%d/%d\t%s\t%s\t%s\t%s\t%s\t%s\n", ws.Name, u.Ready, l.Ready, u.Plan, l.Plan, u.Execute, l.Execute, u.Review, l.Review, release, dash(ws.AdoptLabel), dash(ws.RunAs), reviewSettingsText(ws.Review), mergeText, ws.PlanGate)
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -2537,6 +2545,14 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			}
 		}
 		for _, ws := range views {
+			if ws.Sources["stages"] == flow.SettingSourceWorkstream {
+				fmt.Fprintf(a.out, "%s stages: %s\n", ws.Name, strings.Join(ws.Stages, ", "))
+			}
+			if len(ws.StageSkips) > 0 {
+				fmt.Fprintf(a.out, "%s stage skips: %s\n", ws.Name, flow.StageSkipsText(ws.StageSkips))
+			}
+		}
+		for _, ws := range views {
 			var fields []string
 			for field, source := range ws.Sources {
 				if source == flow.SettingSourceDefaults {
@@ -2554,7 +2570,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		return usagef("usage: workstream create|set|list|show|archive|unarchive|owners|members|collaborators|access")
 	}
 	var p flow.PartialLimits
-	var adoptLabel, runAs, repos, groups, ownerOnClaim, planAutoStart *string
+	var adoptLabel, runAs, repos, groups, stages, stageSkips, ownerOnClaim, planAutoStart *string
 	var rankConfirmAbove *int
 	var settings flow.PartialReviewSettings
 	var merge flow.PartialMergeSettings
@@ -2586,6 +2602,8 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		rankConfirmAbove = fs.Int("rank-confirm-above", 0, "")
 		repos = fs.String("repos", "", "")
 		groups = fs.String("groups", "", "")
+		stages = fs.String("stages", "", "")
+		stageSkips = fs.String("stage-skips", "", "")
 		changes = fs.String("changes-requested", "", "")
 		coverSummaries = fs.String("approval-covers-bot-summaries", "", "")
 		command = fs.String("fix-command", "", "")
@@ -2611,11 +2629,14 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	}
 	if sub == "set" {
 		reposSet, groupsSet, planGateSet, inheritSet, ownerOnClaimSet, planAutoStartSet, rankConfirmSet := false, false, false, false, false, false, false
+		stagesSet, stageSkipsSet := false, false
 		releaseFlags := 0
 		var release flow.PartialReleaseSettings
 		fs.Visit(func(f *flag.Flag) {
 			reposSet = reposSet || f.Name == "repos"
 			groupsSet = groupsSet || f.Name == "groups"
+			stagesSet = stagesSet || f.Name == "stages"
+			stageSkipsSet = stageSkipsSet || f.Name == "stage-skips"
 			switch f.Name {
 			case "release-claim-tiers":
 				releaseFlags++
@@ -2694,6 +2715,28 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 				list = strings.Split(*repos, ",")
 			}
 			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/repos", api.ReposRequest{Repos: list})
+		}
+		if stagesSet || stageSkipsSet {
+			if !stagesSet {
+				return usagef("--stage-skips needs --stages")
+			}
+			flags := 1
+			request := api.StagesRequest{Stages: []string{}}
+			if *stages != "" {
+				request.Stages = strings.Split(*stages, ",")
+			}
+			if stageSkipsSet {
+				flags++
+				rules, err := flow.ParseStageSkips(*stageSkips)
+				if err != nil {
+					return usagef("%s", err)
+				}
+				request.StageSkips = rules
+			}
+			if fs.NFlag() != flags {
+				return usagef("--stages and --stage-skips cannot be combined with other settings")
+			}
+			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/stages", request)
 		}
 		if groupsSet {
 			if fs.NFlag() != 1 {
