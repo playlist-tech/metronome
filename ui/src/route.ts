@@ -18,7 +18,19 @@ export function boardURL({ workstream, group, item, label, filter, view, attenti
   if (attention) params.set('attention', '1');
   if (stages === 'full') params.set('stages', 'full');
   if (fill) params.set('fill', '1');
+  if (stages === 'full') keepBoardChoices(params, workstream);
   return params.size ? `${path}?${params}` : path;
+}
+
+const boardChoiceKeys = ['collapsed', 'open', 'backlog', 'off', 'density', 'monitors'];
+
+function keepBoardChoices(params: URLSearchParams, workstream?: string) {
+  const current = new URLSearchParams(location.search);
+  if (!workstream || current.get('workstream') !== workstream) return;
+  for (const key of boardChoiceKeys) {
+    const value = current.get(key);
+    if (value !== null) params.set(key, value);
+  }
 }
 
 function readRoute() {
