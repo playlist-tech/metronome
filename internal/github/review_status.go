@@ -71,6 +71,8 @@ type statusClassifier struct {
 	carriedBy map[string]string
 	recorded  map[string]bool
 	eligible  map[string]bool
+	blocking  map[string]bool
+	asking    bool
 	queued    map[string]bool
 	deadline  time.Time
 	floor     time.Time
@@ -117,6 +119,7 @@ func explainReview(sl flow.Slice, settings flow.ReviewSettings, owner string, sn
 		for _, id := range f.IDs {
 			c.eligible[id] = true
 		}
+		c.blocking, c.asking = f.Blocking, quiet == 0
 		if quiet > 0 && len(f.IDs) > 0 {
 			c.deadline = f.LatestAt.Add(quiet)
 		}
@@ -240,6 +243,10 @@ func (c *statusClassifier) feedback(label, url string, at time.Time, id string, 
 	case c.queued[id]:
 		c.add(true, label, url, "queued for rework", at, id)
 	case c.reworking:
+	case c.blocking[id] && c.eligible[id] && c.asking:
+		c.add(true, label, url, blockingAskReason, at, id)
+	case c.blocking[id] && c.eligible[id]:
+		c.add(true, label, url, blockingReworkReason, at, id)
 	case c.eligible[id] && !c.deadline.IsZero():
 		c.add(false, label, url, "waiting for the quiet period, which ends at "+c.deadline.UTC().Format("15:04 UTC"), at, id)
 	case c.eligible[id] || (topLevel && at.After(c.sl.PR.FirstSeenAt)):
@@ -254,6 +261,8 @@ func (c *statusClassifier) needsCommand() string {
 	return "needs a `" + statusText(c.settings.Command) + "` command to start rework"
 }
 
+const blockingReworkReason = "blocking finding from a trusted bot after approval: starts a rework"
+const blockingAskReason = "blocking finding from a trusted bot after approval: raises an ask for the approver"
 const untrustedReason = "author is not a trusted reviewer on this workstream"
 const ownRunReason = "comment by a run on this slice: a run's own notes never start rework"
 

@@ -839,6 +839,26 @@ still lists. Of the blockers left:
 - A LOW blocker never starts rework. The review status comment lists it under "Not acting on, and why" so whoever
   merges sees it and can file it.
 
+### Blocking findings after approval
+
+A comment, review body or review thread from a bot named in `--trusted-bots` that is posted after a slice is approved
+and carries a finding of MEDIUM or higher does not wait for the quiet period. The poller reads the severity from the
+body: a line that starts with `CRITICAL`, `HIGH`, `MEDIUM` or `LOW` in capitals, after any markdown or emoji
+markers such as `**MEDIUM**`, `[HIGH]` or `### CRITICAL`, or a `severity: <level>` label in any case. The highest
+level in the body counts. A level whose count is an all-clear (`0`, `none`, `no`, `zero`, `0 (none)`, `issues: none`,
+`no findings`) is not a finding, including joined labels such as `CRITICAL/HIGH issues: none` and a bare heading such
+as `### CRITICAL` whose next non-blank line is the all-clear. What happens next follows `review.quiet_period`, the setting that already separates the two
+post-approval paths:
+
+- Above `0`: the poller requests a rework in the same round, and the approval is dropped when the head changes.
+- `0`: the poller raises the triage ask for the item owner, which says a blocking finding arrived after approval.
+
+Findings below MEDIUM, bodies with no severity, comments from authors that are not trusted bots, and findings posted
+before the approval or after the PR merged follow the usual triage rules above and add nothing. The review status
+comment lists a blocking finding under **Acting on** with the line
+`blocking finding from a trusted bot after approval: starts a rework` or
+`blocking finding from a trusted bot after approval: raises an ask for the approver`.
+
 **Eyes reaction.** When the poller records feedback as picked up, it adds one GitHub "eyes" reaction from the App
 so a PR observer can see Metronome has noticed it. That happens when it records a `/metronome fix` command (on its
 own comment, in a thread or at the top level), a triage or rework request (on the opening comment of each
@@ -912,6 +932,7 @@ A MEDIUM or higher one from a reviewer that is not a trusted bot gets a line tha
 |------|---------|------|--------------------------------|
 | `queued for rework` | Acting on | The queued rework's brief includes the comment. | Nothing more; a runner picks the rework up. |
 | `the queued rework carries it` / `starts a rework` | Acting on | A trusted fix command not yet carried by a run. | Nothing more. |
+| `blocking finding from a trusted bot after approval: starts a rework` / `: raises an ask for the approver` | Acting on | A trusted bot's MEDIUM-or-higher finding posted after approval, on an approved slice. `review.quiet_period` of `0` raises the ask; any other value starts the rework. | Nothing more. |
 | `waiting for the quiet period, which ends at HH:MM UTC` | Not acting on | Trusted feedback counted toward `review.quiet_period`. The time is the newest counted comment plus the quiet period. | Rework (or triage on an approved slice) starts at that time unless newer feedback resets it. Post the fix command to start at once. |
 | `covered by an approval at this head (<sha>)` | Not acting on | With `review.approval_covers_bot_summaries`, a trusted bot or required AI reviewer summary, or an approver's approval body, covered by an approval at the current head. | Post the fix command, open a review thread, or request changes. |
 | `author is not a trusted reviewer on this workstream` | Not acting on | The author fails `review.trust`, or is a bot not named in `review.trusted_bots`. | A trusted reviewer posts the fix command or opens a thread, or an operator changes the trust settings. |
