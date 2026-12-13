@@ -77,7 +77,7 @@ func (wire wireThread) thread(comments []Comment) Thread {
 	if line == 0 {
 		line = wire.OriginalLine
 	}
-	return Thread{wire.ID, wire.Path, line, wire.IsResolved, wire.IsOutdated, comments}
+	return Thread{ID: wire.ID, Path: wire.Path, Line: line, OriginalLine: wire.OriginalLine, Resolved: wire.IsResolved, Outdated: wire.IsOutdated, Comments: comments}
 }
 
 type wireReview struct {

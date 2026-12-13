@@ -104,7 +104,8 @@ func (s *Source) EnvironForOwners(ctx context.Context, targets []string, kind Ki
 // covers reports whether the owner's installation covers target, and whether it was
 // checked. A repository past the probe bound is reported uncovered and unchecked for
 // this call and checked in a later one. A repository that is not found or redirects
-// (renamed or transferred) is uncovered.
+// (renamed or transferred) is uncovered. A repository whose lookup answers any other
+// HTTP status is uncovered and unchecked until the cached result expires.
 func (s *Source) covers(ctx context.Context, owner, target string, probes *int) (covered, checked bool, err error) {
 	_, repo, ok := strings.Cut(target, "/")
 	if !ok {
@@ -131,19 +132,26 @@ func (s *Source) covers(ctx context.Context, owner, target string, probes *int) 
 	}
 	key := strings.ToLower(target)
 	if cached, ok := entry.repos[key]; ok {
-		return cached.covered, true, nil
+		return cached.covered, !cached.failed, nil
 	}
 	if *probes >= maxRepoProbes {
 		return false, false, nil
 	}
 	*probes++
 	_, err = s.lookup(ctx, "/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/installation")
-	if err != nil && !is404(err) && !isRedirect(err) {
+	var status *statusError
+	failed := err != nil && !is404(err) && !isRedirect(err)
+	if failed && !errors.As(err, &status) {
 		return false, true, err
 	}
 	if entry.repos == nil {
 		entry.repos = map[string]repoCoverage{}
 	}
-	entry.repos[key] = repoCoverage{covered: err == nil, expires: now.Add(notInstalledTTL)}
-	return err == nil, true, nil
+	entry.repos[key] = repoCoverage{covered: err == nil, failed: failed, expires: now.Add(notInstalledTTL)}
+	if failed && s.Log != nil {
+		s.logMu.Lock()
+		fmt.Fprintf(s.Log, "github app: installation lookup for %s returned HTTP %d; holding it unchecked until %s\n", target, status.status, now.Add(notInstalledTTL).Format(time.RFC3339))
+		s.logMu.Unlock()
+	}
+	return err == nil, !failed, nil
 }

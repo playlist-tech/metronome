@@ -1,6 +1,6 @@
 # Stages, rollout and watchers: design
 
-Status: proposal for discussion. Nothing here is implemented. It extends the stage list in [SPEC.md](../SPEC.md) and the runner contract in [runners.md](runners.md).
+Status: proposal. The full-stage board exists as a preview, described in [board-stages.md](board-stages.md); nothing else here is implemented. It extends the stage list in [SPEC.md](../SPEC.md) and the runner contract in [runners.md](runners.md).
 
 ## The line
 
@@ -21,9 +21,10 @@ Watchers (always on) -> findings, rollout results, flag cleanups -> back to Back
 | Test | Does it meet the criteria, checked blind? | a verifier that sees only the criteria and the running change | each criterion has evidence, or a failure with a reason |
 | Review | Is it good and approved to merge? | PR review, then a person above a tier | approved and merged |
 | Deploy | Is the merged change healthy in production? | a deploy watcher | verdict on the build that carries the change |
-| Release | Is it exposed to customers safely? | rollout steps | fully rolled out, flag cleanup filed |
+| Release | Is it exposed to customers safely? | rollout steps | fully rolled out, owner signs off, flag cleanup filed |
 
-Monitoring is not a stage. See Watchers.
+Monitoring is not a stage. See Watchers. Done is not a stage either: it is where finished work is shown, on the
+board and on a Done page.
 
 ## Which stages run
 
@@ -50,28 +51,77 @@ Builders run tests as part of Execute; that is not a stage. Test is a separate, 
 
 ## Deploy and Release
 
-Deploy covers one build reaching production: pipeline stages, canary, rollback and health. One deploy usually carries several merged items, so the deploy watcher reports a verdict for the build, and every item in that build records the same evidence.
+Deploy covers one build reaching production: pipeline stages, canary, rollback and health. Release is exposure
+to customers: flags, audiences and stages. They are separate events, because code can ship dark and be turned on
+later.
 
-Release is exposure to customers: flags, audiences and stages. It is a separate event from deploy, because code can ship dark and be turned on later.
+### Deploy
+
+- Deploy is a stage for anything that ships. With CI/CD it starts automatically when a slice merges, and its
+  status links to the pipeline run.
+- Where a person deploys by hand, Deploy waits for that person, who records the deploy with an optional link.
+- One deploy usually carries several merged items, so the deploy watcher reports a verdict for the build, and
+  every item in that build records the same evidence.
+- Mechanism detail, such as canary steps or blue-green switches, is passed through as status text and links.
+  Metronome never requires a particular mechanism.
+- Slices merge as soon as they are ready. Nothing holds a merge to wait for a release.
+
+### Planned releases
+
+A release is planned, not discovered at the end. Refine or Plan creates a planned release, and items and slices
+are tagged to it as they are created.
+
+- A planned release has a name, an owner, the items and slices in it, a status, and a hypothesis: what should
+  change, measured how. The hypothesis belongs to the release, not to any one item.
+- An item that is already done can join a release that is still in progress.
+- A release starts when every item in it is deployed. Release then runs its rollout plan.
+- The owner signs off when the rollout completes, and every item in the release finishes with it.
+
+When an item is done depends on the workstream: when it is deployed, or when its release completes. An item that
+is in no release is done when it is deployed.
 
 ### Rollout plans
 
-A rollout is not a slice. Slices are code changes that go through Execute and Review; a rollout changes no code. The plan for an item with a flag includes a rollout plan:
+A rollout is not a slice. Slices are code changes that go through Execute and Review; a rollout changes no code.
+A planned release that uses a flag includes a rollout plan:
 
 - the flag or switch,
 - the audiences in order, for example internal, 5%, 25%, everyone,
 - a health check and an observation window at each step,
 - what rollback means.
 
-Release runs the plan step by step. Each step advances automatically when its health check holds, or waits for a person at higher tiers, and records evidence. A rollout can last days, so an item that is rolling out does not hold a Release slot while it waits; a timer or event wakes it.
-
-### Several items, one release
-
-When several items ship one feature, the rollout belongs to the feature, not to the last item to merge. The planner creates a rollout item with those items as predecessors. It becomes ready when every predecessor is deployed and verified. The predecessors are done at Deploy; the rollout item is done when exposure reaches 100%. A single item with its own flag gets the same rollout item, with one predecessor, so there is one model.
+Release runs the plan step by step. Each step advances automatically when its health check holds, or waits for a
+person at higher tiers, and records evidence. A rollout can last days, so a release that is rolling out does not
+hold a Release slot while it waits; a timer or event wakes it.
 
 ### Flag cleanup
 
-When a rollout reaches 100% and a soak period passes, Metronome files a follow-up item to remove the flag and the old code path. It is ordinary code work and goes through the normal line. An item is complete when it is fully rolled out; the cleanup is tracked separately so flags do not accumulate.
+When a rollout reaches 100% and a soak period passes, Metronome files a follow-up item to remove the flag and the
+old code path. It is ordinary code work and goes through the normal line, so flags do not accumulate.
+
+## The board
+
+[board-stages.md](board-stages.md) describes the full-stage board. People act on the board only where a person is
+already the next step, and under the same permission check as the CLI and MCP:
+
+- choose who refines an item when moving it from Backlog to Refine: the first free runner, a cloud dispatcher, or
+  one of their own local runners;
+- sign off a release that waits on them;
+- record a deploy that they ran by hand.
+
+Dragging a card is a shortcut for the same action, behind the same confirmation. Local runners check in with
+Metronome, recording their name, owner, stage and last check-in, before they can be chosen on the board. Other
+people's runners are not offered; handing the item to that person is.
+
+## Existing workstreams
+
+Nothing changes for a workstream until it chooses to.
+
+- Today's Release stage keeps working. A workstream can later move part of it to Deploy and part to planned
+  releases.
+- Plan dispatchers serve Plan, and Refine when a workstream turns Refine on. Execute dispatchers serve Execute.
+- A release-stage dispatcher keeps serving today's Release until its workstream moves it to Deploy or to a
+  rollout.
 
 ## Watchers
 
@@ -109,8 +159,13 @@ A view of the line next to the board: sources on one side, stages as stations wi
 
 ## Rollout of this work
 
-1. Stage presets: a per-workstream stage list, per-item skip rules, and a visible skipped state.
-2. Deploy and rollout plans in the release brief, including the rollout item and flag cleanup.
-3. Backlog clustering and a pluggable prioritizer.
-4. The adapter contract and a first deploy-watcher adapter in one workstream.
-5. The line view, if the pilot shows it earns its place.
+1. The full-stage board, behind `stages=full`, drawn from today's data.
+2. Stage presets: a per-workstream stage list, per-item skip rules, and a visible skipped state.
+3. A paged read of recently finished items, for the Done column and page.
+4. A refine status, refine dispatchers, runner check-ins and choosing who refines from the board.
+5. The Deploy stage: the adapter contract and a first deploy-watcher adapter, and recording a manual deploy.
+6. Planned releases with rollout plans and flag cleanup.
+7. Signing off releases and recording deploys from the board.
+8. The full-stage board as the default.
+9. Backlog clustering and a pluggable prioritizer.
+10. The line view, if a pilot shows it earns its place.
