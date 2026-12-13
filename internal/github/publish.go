@@ -38,7 +38,7 @@ func DefaultMapping() map[string]string {
 
 func KnownTransition(name string) bool {
 	switch name {
-	case "planning", "ready", "executing", "awaiting_release", "releasing", "done", "dropped", "claimed", "adopted", "submitted", "pr_open", "in_review", "approved", "merged", "rework", "stalled", "parked", "flagged", "asked", "answered", "ask_timed_out", flow.TransitionClaimReleased, flow.TransitionHumanReviewNeeded, flow.TransitionSliceDropped:
+	case "planning", "ready", "executing", "awaiting_release", "releasing", "deploying", "done", "dropped", "claimed", "adopted", "submitted", "pr_open", "in_review", "approved", "merged", "rework", "stalled", "parked", "flagged", "asked", "answered", "ask_timed_out", flow.TransitionClaimReleased, flow.TransitionHumanReviewNeeded, flow.TransitionSliceDropped:
 		return true
 	}
 	return false

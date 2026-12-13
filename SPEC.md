@@ -173,7 +173,9 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
   `needs_person` raise a decide ask for each item owner. A run released or expired without a verdict counts
   a stall on each item; at 2 stalls the owner gets a decide ask and the build is not claimed again until it
   is answered or closed. The CLI releases the run when the server refuses a report, checks the wake window
-  before reporting, and refuses a result holding the GitHub token the adapter was given. Intake follows the
+  before reporting, refuses a result holding the GitHub token the adapter was given, redacts that token
+  from the adapter's output, and sends heartbeats, reports and releases with the claimed run's token. A
+  flag on a deploy run raises its ask on every item the build still holds. Intake follows the
   source's bounded single-line rollout plan on every unfinished item, including deploying ones. The adapter posts nothing: asks and transitions
   drive the notifier and publishers. A stored publisher with `stage: deploy` runs its registered command
   as the adapter with the credentials that command declares (GitHub App owner and permissions, and

@@ -3,6 +3,8 @@ package cli_test
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -228,5 +230,62 @@ func TestServeStoredDeployPublisherRefusesAResultHoldingItsGitHubToken(t *testin
 	}
 	if bytes.Contains(raw, []byte("app-read-fixture")) || strings.Contains(logs.String(), "app-read-fixture") {
 		t.Fatal("the adapter's GitHub token reached the board or the service log")
+	}
+}
+
+func TestDeployWatchReportsWithTheClaimedRunToken(t *testing.T) {
+	e := newEnv(t)
+	e.ok("operator", "workstream", "set", "default", "--release-deploy", "true")
+	seedRelease(e)
+	t.Setenv("METRONOME_RUN_TOKEN", "ambient-run-token")
+	e.url = "http://127.0.0.1:1"
+	inner := e.http.Transport
+	var reported string
+	e.http = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/deploy-report") {
+			reported = req.Header.Get("Authorization")
+		}
+		return inner.RoundTrip(req)
+	})}
+	script := `printf '%s' '{"verdict":"done","summary":"Build 41 is healthy","evidence":["https://example.com/pipelines/41"]}' > "$METRONOME_DEPLOY_FILE"`
+	e.ok("watcher", "deploy", "watch", "--runner", "watcher", "--", "sh", "-c", script)
+	if !strings.HasPrefix(reported, "Bearer ") || strings.Contains(reported, "ambient-run-token") {
+		t.Fatalf("deploy report authorization = %q, want the claimed run's token", reported)
+	}
+	if it := deployBoardItem(e, "I1"); it.Status != flow.ItemDone {
+		t.Fatalf("item after the report = %s", it.Status)
+	}
+}
+
+func TestDeployWatchReleasesTheBuildWhenTheBriefCannotBeRead(t *testing.T) {
+	e := newEnv(t)
+	e.ok("operator", "workstream", "set", "default", "--release-deploy", "true")
+	seedRelease(e)
+	inner := e.http.Transport
+	e.http = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/brief") {
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+		}
+		return inner.RoundTrip(req)
+	})}
+	if text, code := e.run("watcher", "deploy", "watch", "--runner", "watcher", "--", "true"); code == 0 {
+		t.Fatalf("watch with an unreadable brief = %d %s", code, text)
+	}
+	e.http.Transport = inner
+	if it := deployBoardItem(e, "I1"); it.DeployRunID != "" {
+		t.Fatalf("an unreadable brief kept run %q", it.DeployRunID)
+	}
+}
+
+func TestDeployWatchRedactsTheGitHubTokenInAdapterOutput(t *testing.T) {
+	e := newEnv(t)
+	e.ok("operator", "workstream", "set", "default", "--release-deploy", "true")
+	seedRelease(e)
+	t.Setenv("GH_TOKEN", "plain-github-token-value")
+	script := `echo "stdout token $GH_TOKEN"; echo "stderr token $GH_TOKEN" >&2
+printf '%s' '{"verdict":"done","summary":"Build 41 is healthy","evidence":["https://example.com/pipelines/41"]}' > "$METRONOME_DEPLOY_FILE"`
+	text := e.ok("watcher", "deploy", "watch", "--runner", "watcher", "--", "sh", "-ec", script)
+	if strings.Contains(text, "plain-github-token-value") || !strings.Contains(text, "stdout token [redacted]") || !strings.Contains(text, "stderr token [redacted]") {
+		t.Fatalf("adapter output was not redacted:\n%s", text)
 	}
 }

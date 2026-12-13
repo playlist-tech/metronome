@@ -2881,7 +2881,8 @@ The result is one JSON object:
 
 `build`, `link` and `ask` are optional elsewhere. `follow_ups` (at most 5, each with a `title` and an optional
 `intent`) adds Backlog items owned by the first item's owner, with source `deploy`. Text fields are single
-lines (summary and ask at most 500 bytes, build 200); links are absolute HTTP(S) URLs without credentials, at
+lines without control characters or Unicode line or paragraph separators (summary and ask at most 500 bytes,
+build 200); links are absolute HTTP(S) URLs without credentials, at
 most 500 bytes, and at most 10 evidence links. Unknown fields are refused.
 
 The item's Deploy status uses the board's `StageStatus` shape, in `/v1/board` as `deploy` on each item:
@@ -2898,8 +2899,10 @@ metronome deploy watch --runner deploy-watcher --workstream example -- ./watch-d
 
 `deploy watch` claims the build, prints the text brief, runs the command with `METRONOME_STAGE=deploy`,
 `METRONOME_RUN_ID`, `METRONOME_ITEM_ID`, `METRONOME_RUNNER`, `METRONOME_BRIEF` and `METRONOME_DEPLOY_FILE`,
-renews the lease while it runs and reports the result with the run token. The command gets no Metronome
-credentials. A nonzero exit or an invalid result releases the run and the items queue again. The CLI checks
+renews the lease while it runs and reports the result. Heartbeats, the report and any release send the
+claimed run's token, never `$METRONOME_RUN_TOKEN` from the environment. The command gets no Metronome
+credentials, and its stdout and stderr reach stderr with `GH_TOKEN`, `GITHUB_TOKEN` and any GitHub App token
+Metronome minted redacted. If the brief cannot be read after the claim, the CLI releases the run. A nonzero exit or an invalid result releases the run and the items queue again. The CLI checks
 the result before reporting it, including that the wake time falls between 1 minute and 30 days from now, and
 refuses a result that contains the GitHub token the command was given (`GH_TOKEN` or `GITHUB_TOKEN`, or any
 GitHub App token Metronome minted). If the server refuses the report, the CLI releases the run as well, so the
@@ -2915,7 +2918,9 @@ metronome deploy report --run R7 --file result.json
 ```
 
 `POST /v1/deploy/claims` and `POST /v1/runs/{id}/deploy-report` are the API routes. A deploy run cannot submit,
-and asks the owner by returning `needs_person` rather than `metronome ask --run --type approve`.
+and asks the owner by returning `needs_person` rather than `metronome ask --run --type approve`. Another ask
+type flagged on a deploy run closes it and raises the ask on every item the build still holds that is
+deploying, each to its own owner.
 
 ### Run an adapter from a stored publisher
 

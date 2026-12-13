@@ -18,6 +18,7 @@ import (
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/githubapp"
 	"github.com/jystringfellow/metronome/internal/instance"
+	"github.com/jystringfellow/metronome/internal/oidc"
 )
 
 const deployUsage = "usage: deploy claim|report|watch|record (see help)"
@@ -39,21 +40,33 @@ func (a *app) deploy(ctx context.Context, args []string) error {
 	return usagef("%s", deployUsage)
 }
 
-func (a *app) claimDeploy(ctx context.Context, runner, workstream, item string) (flow.ItemClaim, json.RawMessage, error) {
+// claimDeploy returns the claim, its brief and a context that sends the claimed run's token.
+func (a *app) claimDeploy(ctx context.Context, runner, workstream, item string) (flow.ItemClaim, json.RawMessage, context.Context, error) {
 	var res flow.Result
 	if err := a.client.Post(ctx, "/v1/deploy/claims", a.requestID, api.DeployClaimRequest{Runner: runner, Workstream: workstream, Item: item}, &res); err != nil {
-		return flow.ItemClaim{}, nil, err
+		return flow.ItemClaim{}, nil, ctx, err
 	}
 	a.credentials.remember(res.RunToken)
+	runCtx := ctx
+	if res.RunToken != "" && oidc.SecureURL(a.client.BaseURL) {
+		runCtx = withHeldRunToken(ctx, res.RunToken)
+	}
 	claim, _, ok := flow.DeployClaimFrom(res)
 	if !ok {
-		return claim, nil, fmt.Errorf("the claim returned no deploy run")
+		return claim, nil, runCtx, fmt.Errorf("the claim returned no deploy run")
 	}
 	var brief json.RawMessage
 	if err := a.client.Get(ctx, "/v1/runs/"+escapePathSegment(claim.RunID)+"/brief", &brief); err != nil {
-		return claim, nil, err
+		a.releaseDeploy(runCtx, claim.RunID)
+		return claim, nil, runCtx, err
 	}
-	return claim, brief, nil
+	return claim, brief, runCtx, nil
+}
+
+func (a *app) releaseDeploy(runCtx context.Context, runID string) {
+	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), 10*time.Second)
+	defer cancel()
+	_ = a.client.Post(releaseCtx, "/v1/runs/"+escapePathSegment(runID)+"/release", "", api.ReleaseRequest{}, nil)
 }
 
 func (a *app) deployClaim(ctx context.Context, args []string) error {
@@ -67,7 +80,7 @@ func (a *app) deployClaim(ctx context.Context, args []string) error {
 	if *runner == "" {
 		return usagef("--runner is required")
 	}
-	_, brief, err := a.claimDeploy(ctx, *runner, *workstream, *item)
+	_, brief, _, err := a.claimDeploy(ctx, *runner, *workstream, *item)
 	if err != nil {
 		return err
 	}
@@ -173,7 +186,7 @@ func (a *app) deployPublisherRound(ctx context.Context, workstream, publisher st
 }
 
 func (a *app) runDeployAdapter(ctx context.Context, runner, workstream, item string, command, env []string) error {
-	claim, brief, err := a.claimDeploy(ctx, runner, workstream, item)
+	claim, brief, runCtx, err := a.claimDeploy(ctx, runner, workstream, item)
 	if err != nil {
 		return err
 	}
@@ -195,7 +208,16 @@ func (a *app) runDeployAdapter(ctx context.Context, runner, workstream, item str
 		key, _, _ := strings.Cut(entry, "=")
 		return slices.Contains(deployEnvKeys, key)
 	}), "METRONOME_STAGE=deploy", "METRONOME_RUN_ID="+claim.RunID, "METRONOME_ITEM_ID="+claim.ItemID, "METRONOME_RUNNER="+runner, "METRONOME_BRIEF="+briefPath, "METRONOME_DEPLOY_FILE="+resultPath)
-	cmd.Stdout, cmd.Stderr = a.errOut, a.errOut
+	output := &redactingOutput{writer: a.errOut, redact: func(value string) string {
+		for _, entry := range cmd.Env {
+			key, secret, _ := strings.Cut(entry, "=")
+			if (key == "GH_TOKEN" || key == "GITHUB_TOKEN") && len(secret) >= 8 {
+				value = strings.ReplaceAll(value, secret, "[redacted]")
+			}
+		}
+		return a.redact(value)
+	}}
+	cmd.Stdout, cmd.Stderr = output, output
 	stop := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(max(time.Until(claim.LeaseUntil)/3, time.Second))
@@ -205,21 +227,17 @@ func (a *app) runDeployAdapter(ctx context.Context, runner, workstream, item str
 			case <-stop:
 				return
 			case <-ticker.C:
-				_ = a.client.Post(useRunToken(ctx), "/v1/runs/"+escapePathSegment(claim.RunID)+"/heartbeat", "", api.ReportRequest{Note: "deploy watcher running"}, nil)
+				_ = a.client.Post(runCtx, "/v1/runs/"+escapePathSegment(claim.RunID)+"/heartbeat", "", api.ReportRequest{Note: "deploy watcher running"}, nil)
 			}
 		}
 	}()
-	runErr := cmd.Run()
+	runErr := errors.Join(cmd.Run(), output.flush())
 	close(stop)
 	result, data, readErr := readDeployResult(resultPath)
 	if readErr == nil && a.deployResultHoldsCredential(data, cmd.Env) {
 		readErr = fmt.Errorf("deploy result contains the GitHub token given to the watcher")
 	}
-	release := func() {
-		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		_ = a.client.Post(useRunToken(releaseCtx), "/v1/runs/"+escapePathSegment(claim.RunID)+"/release", "", api.ReleaseRequest{}, nil)
-	}
+	release := func() { a.releaseDeploy(runCtx, claim.RunID) }
 	if runErr != nil || readErr != nil {
 		reason := "deploy watcher failed"
 		if runErr == nil {
@@ -228,7 +246,7 @@ func (a *app) runDeployAdapter(ctx context.Context, runner, workstream, item str
 		release()
 		return fmt.Errorf("%s: %s", reason, a.redact(strings.TrimSpace(fmt.Sprint(errors.Join(runErr, readErr)))))
 	}
-	if err := a.post(useRunToken(ctx), "/v1/runs/"+url.PathEscape(claim.RunID)+"/deploy-report", api.DeployReportRequest{DeployResult: result}); err != nil {
+	if err := a.post(runCtx, "/v1/runs/"+url.PathEscape(claim.RunID)+"/deploy-report", api.DeployReportRequest{DeployResult: result}); err != nil {
 		release()
 		return fmt.Errorf("deploy report refused: %w", err)
 	}

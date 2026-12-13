@@ -355,3 +355,42 @@ func TestDeployWakeWindowIsCheckedBeforeReporting(t *testing.T) {
 		t.Fatalf("a wake in an hour: %v", err)
 	}
 }
+
+func TestDeployFlagAsksEveryItemTheBuildStillHolds(t *testing.T) {
+	h := newHarness(t, nil)
+	h.mergedForDeploy(3)
+	claim := h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+	run, items, _ := flow.DeployClaimFrom(claim)
+	if len(items) != 3 {
+		t.Fatalf("claimed items %v", items)
+	}
+	h.ok(h.eng.RecordDeploy(ctx(), "pat", "", "I1", "", ""))
+	grant, _ := h.eng.RunGrant(claim.RunToken)
+	res := h.ok(h.eng.FlagRun(flow.WithRunGrant(ctx(), grant), "pat", "", run.RunID, flow.AskDecide, "Is the canary safe?", ""))
+	if releaseEventCount(res, flow.EvFlagRaised) != 2 {
+		t.Fatalf("want an ask on each item still deploying, got events %+v", res.Events)
+	}
+	h.eng.View(func(s *flow.State) {
+		asked := map[string]bool{}
+		for _, flag := range s.Flags {
+			if !flag.Closed && flag.Subject.Kind == flow.SubjectItem {
+				asked[flag.Subject.ID] = true
+			}
+		}
+		if asked["I1"] || !asked["I2"] || !asked["I3"] {
+			t.Fatalf("asked items = %v, want I2 and I3 only", asked)
+		}
+	})
+}
+
+func TestDeployTextRefusesControlCharacters(t *testing.T) {
+	for name, summary := range map[string]string{"escape": "build \x1b[31mred", "nul": "build\x00", "line separator": "build\u2028next", "newline": "build\nnext"} {
+		result := flow.DeployResult{Verdict: flow.VerdictFailed, Summary: summary}
+		if err := result.Validate(); err == nil {
+			t.Errorf("%s: want a validation error", name)
+		}
+	}
+	if err := (flow.DeployResult{Verdict: flow.VerdictNeedsPerson, Ask: "Approve\tthe rollout?"}).Validate(); err == nil {
+		t.Error("tab in an ask: want a validation error")
+	}
+}

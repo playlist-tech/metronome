@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -87,8 +88,8 @@ type DeployResult struct {
 }
 
 func checkDeployText(name, text string, limit int) error {
-	if len(text) > limit || strings.ContainsAny(text, "\r\n") || !utf8.ValidString(text) {
-		return fail(CodeInvalid, "deploy %s must be single-line text of at most %d bytes", name, limit)
+	if len(text) > limit || !utf8.ValidString(text) || strings.ContainsFunc(text, func(char rune) bool { return unicode.IsControl(char) || char == '\u2028' || char == '\u2029' }) {
+		return fail(CodeInvalid, "deploy %s must be single-line text without control characters of at most %d bytes", name, limit)
 	}
 	if HoldsRunToken(text) {
 		return fail(CodeInvalid, "deploy %s must not contain a run credential", name)

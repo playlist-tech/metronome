@@ -313,12 +313,12 @@ visible. If duplicate PRs appear, the second opener drops its run and explains o
 | Idle Planning | Refresh title, intent, details, criteria and labels on listed unclaimed items, including assigned or held items, without changing rank, PR references, `after`, `started` or `takeover`. Apply owner changes and report a disappearance, foreign claim or changed PR references or `after`. |
 | Planning with an open run, proposal, approved plan or open item ask; executing, awaiting release, releasing, deploying | Apply owner changes on listed items without changing their text or runs; report a disappearance, foreign claim or changed PR references or `after`. |
 | Done or dropped | Ignore. |
+| In another workstream | Report and skip. |
 
 On every listed item that is not done or dropped, intake also follows the source's `rollout` plan, adding,
 changing or removing it, so deploy and release briefs carry the current plan. A rollout field must be
 single-line text (`flag` at most 200 characters; `health_check`, `observation` and `rollback` at most 500; at
 most 20 nonempty `audiences` of at most 200), or the intake is refused.
-| In another workstream | Report and skip. |
 
 An owner revision takes precedence over source criteria. `metronome criteria revise ITEM --revision N
 --reason TEXT --criterion TEXT` revises an Executing item's criteria. Later intake reports a criteria

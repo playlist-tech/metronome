@@ -1498,6 +1498,22 @@ func (e *Engine) FlagRun(ctx context.Context, actor, requestID, runID string, as
 				}
 				return fail(CodeInvalid, "planning approval is requested by proposing a plan")
 			}
+			if r.Stage == "deploy" {
+				var members []*Item
+				for _, id := range r.DeployItems {
+					if it := d.s.Items[id]; it != nil && it.DeployRunID == r.ID && it.Status == ItemDeploying {
+						members = append(members, it)
+					}
+				}
+				if len(members) == 0 {
+					return fail(CodeConflict, "deploy run %s no longer holds any item", r.ID)
+				}
+				d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseFlagged})
+				for _, it := range members {
+					d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, ask, d.s.runAskOwner(r, it.ID, owner), question)
+				}
+				return nil
+			}
 			owner := d.s.runAskOwner(r, r.ItemID, owner)
 			d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseFlagged})
 			d.raiseFlag(Subject{Kind: SubjectItem, ID: r.ItemID}, ask, owner, question)
