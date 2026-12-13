@@ -8,10 +8,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
 	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/store"
 	"github.com/jystringfellow/metronome/internal/supervise"
 )
 
@@ -69,6 +71,51 @@ func TestDeployWatchFailedCommandReleasesTheBuild(t *testing.T) {
 	}
 }
 
+func TestDeployWatchRefusesAResultHoldingAGitHubToken(t *testing.T) {
+	e := newEnv(t)
+	e.ok("operator", "workstream", "set", "default", "--release-deploy", "true")
+	seedRelease(e)
+	script := `printf '%s' '{"verdict":"needs_person","ask":"Use ghs_abcdefghijklmnopqrstuvwxyz0123 to look"}' > "$METRONOME_DEPLOY_FILE"`
+	text, code := e.run("watcher", "deploy", "watch", "--runner", "watcher", "--", "sh", "-c", script)
+	if code == 0 || !strings.Contains(text, "contains the GitHub token") || strings.Contains(text, "ghs_abcdefghijklmnopqrstuvwxyz0123") {
+		t.Fatalf("token result = %d %s", code, text)
+	}
+	if it := deployBoardItem(e, "I1"); it.Status != flow.ItemDeploying || it.DeployRunID != "" || it.DeployStatus.State != flow.StageQueued {
+		t.Fatalf("item after a refused result = %s run %q %+v", it.Status, it.DeployRunID, it.DeployStatus)
+	}
+}
+
+func TestDeployWatchChecksTheWakeWindowLocally(t *testing.T) {
+	e := newEnv(t)
+	e.ok("operator", "workstream", "set", "default", "--release-deploy", "true")
+	seedRelease(e)
+	script := `printf '%s' '{"verdict":"waiting","summary":"Canary","wake":{"after":"30s"}}' > "$METRONOME_DEPLOY_FILE"`
+	text, code := e.run("watcher", "deploy", "watch", "--runner", "watcher", "--", "sh", "-c", script)
+	if code == 0 || !strings.Contains(text, "invalid deploy result") || !strings.Contains(text, "1 minute and 30 days") {
+		t.Fatalf("short wake = %d %s", code, text)
+	}
+	if it := deployBoardItem(e, "I1"); it.DeployRunID != "" {
+		t.Fatalf("a locally refused result kept run %q", it.DeployRunID)
+	}
+}
+
+func TestDeployWatchReleasesTheBuildWhenTheReportIsRefused(t *testing.T) {
+	clock := &runClock{now: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)}
+	e := newEnvWithClock(t, store.NewMemory(), clock)
+	e.ok("operator", "workstream", "set", "default", "--release-deploy", "true")
+	seedRelease(e)
+	wake := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	script := `printf '{"verdict":"waiting","summary":"Canary","wake":{"at":"%s"}}' "$1" > "$METRONOME_DEPLOY_FILE"`
+	text, code := e.run("watcher", "deploy", "watch", "--runner", "watcher", "--", "sh", "-c", script, "sh", wake)
+	if code == 0 || !strings.Contains(text, "deploy report refused") {
+		t.Fatalf("refused report = %d %s", code, text)
+	}
+	it := deployBoardItem(e, "I1")
+	if it.Status != flow.ItemDeploying || it.DeployRunID != "" {
+		t.Fatalf("item after a refused report = %s run %q", it.Status, it.DeployRunID)
+	}
+}
+
 func TestDeployRecordByHand(t *testing.T) {
 	e := newEnv(t)
 	e.ok("operator", "workstream", "set", "default", "--release-deploy", "true")
@@ -90,36 +137,7 @@ func TestServeStoredDeployPublisherRunsAdapterWithPublisherCredentials(t *testin
 	script := `test "$GH_TOKEN" = app-read-fixture; test "${METRONOME_GITHUB_APP_PRIVATE_KEY-unset}" = unset; test "$METRONOME_PARAM_PIPELINE" = web
 test "$METRONOME_PUBLISHER" = deploy-watcher; test -z "${METRONOME_TOKEN-}${METRONOME_RUN_TOKEN-}"; test "$METRONOME_CREDENTIALS" = none; cp "$METRONOME_BRIEF" "$1"
 printf '%s' '{"verdict":"done","summary":"Pipeline 9 is healthy","link":"https://example.com/pipelines/9","evidence":["https://example.com/pipelines/9"]}' > "$METRONOME_DEPLOY_FILE"`
-	data := map[string]any{
-		"version": 1, "actor": "operator", "operators": []string{"operator"},
-		"commands": []any{map[string]any{
-			"name": "watch-pipeline", "kind": "publish", "command": []string{"sh", "-ec", script, "sh", seen},
-			"params": []any{map[string]any{"name": "pipeline", "pattern": "[a-z]+", "required": true}},
-		}},
-		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}, "release": map[string]any{"deploy": true}}},
-	}
-	client, logs, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
-	t.Cleanup(func() {
-		if t.Failed() {
-			t.Log(logs.String())
-		}
-	})
-	backlog := filepath.Join(dir, "backlog.json")
-	body, err := json.Marshal(api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Example", Owner: "owner", Slices: []flow.SliceSpec{{Title: "Change", Repo: "acme/app"}}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(backlog, body, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runLoopCLI(t, client, 0, "backlog", "sync", "--workstream", "default", backlog)
-	runLoopCLI(t, client, 0, "plan", "start", "--workstream", "default", "I1")
-	runLoopCLI(t, client, 0, "plan", "approve", "I1")
-	runLoopCLI(t, client, 0, "next", "--runner", "builder")
-	runLoopCLI(t, client, 0, "submit", "R1", "--branch", "feature")
-	runLoopCLI(t, client, 0, "--as", "github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "42", "--head", "abc")
-	runLoopCLI(t, client, 0, "--as", "github", "github", "merged", "--slice", "I1.1", "--by", "owner")
-	runLoopCLI(t, client, 0, "publisher", "add", "default", "deploy-watcher", "--command", "watch-pipeline", "--stage", "deploy", "--param", "pipeline=web", "--every", "10ms")
+	client, logs := startStoredDeployPublisher(t, dir, []string{"sh", "-ec", script, "sh", seen})
 	var item flow.Item
 	waitFor(t, func() bool {
 		var board api.Board
@@ -147,5 +165,68 @@ printf '%s' '{"verdict":"done","summary":"Pipeline 9 is healthy","link":"https:/
 	}
 	if strings.Contains(logs.String(), "app-read-fixture") {
 		t.Fatal("GitHub App token leaked into the service log")
+	}
+}
+
+func startStoredDeployPublisher(t *testing.T, dir string, command []string) (api.Client, *runOutputBuffer) {
+	t.Helper()
+	data := map[string]any{
+		"version": 1, "actor": "operator", "operators": []string{"operator"},
+		"commands": []any{map[string]any{
+			"name": "watch-pipeline", "kind": "publish", "command": command,
+			"params": []any{map[string]any{"name": "pipeline", "pattern": "[a-z]+", "required": true}},
+		}},
+		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}, "release": map[string]any{"deploy": true}}},
+	}
+	client, logs, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(logs.String())
+		}
+	})
+	backlog := filepath.Join(dir, "backlog.json")
+	body, err := json.Marshal(api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Example", Owner: "owner", Slices: []flow.SliceSpec{{Title: "Change", Repo: "acme/app"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(backlog, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runLoopCLI(t, client, 0, "backlog", "sync", "--workstream", "default", backlog)
+	runLoopCLI(t, client, 0, "plan", "start", "--workstream", "default", "I1")
+	runLoopCLI(t, client, 0, "plan", "approve", "I1")
+	runLoopCLI(t, client, 0, "next", "--runner", "builder")
+	runLoopCLI(t, client, 0, "submit", "R1", "--branch", "feature")
+	runLoopCLI(t, client, 0, "--as", "github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "42", "--head", "abc")
+	runLoopCLI(t, client, 0, "--as", "github", "github", "merged", "--slice", "I1.1", "--by", "owner")
+	runLoopCLI(t, client, 0, "publisher", "add", "default", "deploy-watcher", "--command", "watch-pipeline", "--stage", "deploy", "--param", "pipeline=web", "--every", "10ms")
+	return client, logs
+}
+
+func TestServeStoredDeployPublisherRefusesAResultHoldingItsGitHubToken(t *testing.T) {
+	appFixture(t)
+	dir := t.TempDir()
+	script := `printf '{"verdict":"done","summary":"healthy %s","evidence":["https://example.com/pipelines/9"]}' "$GH_TOKEN" > "$METRONOME_DEPLOY_FILE"`
+	client, logs := startStoredDeployPublisher(t, dir, []string{"sh", "-ec", script})
+	var item flow.Item
+	var raw []byte
+	waitFor(t, func() bool {
+		var board json.RawMessage
+		if client.Get(t.Context(), "/v1/board", &board) != nil {
+			return false
+		}
+		var parsed api.Board
+		if json.Unmarshal(board, &parsed) != nil {
+			return false
+		}
+		index := slices.IndexFunc(parsed.Items, func(it flow.Item) bool { return it.ID == "I1" })
+		item, raw = parsed.Items[index], board
+		return item.DeployStatus != nil && item.DeployStatus.State == flow.StageNeedsPerson
+	})
+	if item.Status != flow.ItemDeploying || !strings.Contains(item.DeployStatus.Line, "without a verdict") {
+		t.Fatalf("item after token results = %s %+v", item.Status, item.DeployStatus)
+	}
+	if bytes.Contains(raw, []byte("app-read-fixture")) || strings.Contains(logs.String(), "app-read-fixture") {
+		t.Fatal("the adapter's GitHub token reached the board or the service log")
 	}
 }

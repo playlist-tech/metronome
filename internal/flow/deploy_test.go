@@ -188,3 +188,170 @@ func TestPublisherStageMustBeDeploy(t *testing.T) {
 	_, err := h.eng.AddPublisher(ctx(), "operator", "", flow.DefaultWorkstream, spec)
 	wantCode(t, err, flow.CodeInvalid)
 }
+
+func TestDeployRolloutFollowsTheSource(t *testing.T) {
+	h := newHarness(t, nil)
+	h.mergedForDeploy(1)
+	rollout := func() *flow.RolloutPlan {
+		var plan *flow.RolloutPlan
+		h.eng.View(func(s *flow.State) { plan = s.Items["I1"].Rollout })
+		return plan
+	}
+	item := flow.BacklogItem{Ref: "ACME-1", Title: "item 1", Owner: "pat", PredictedTier: intp(2), Rollout: &flow.RolloutPlan{Flag: "export-v2", Audiences: []string{"beta"}, Rollback: "turn the flag off"}}
+	h.ok(h.eng.IntakeBacklog(ctx(), "test", "", flow.DefaultWorkstream, []flow.BacklogItem{item}))
+	if got := rollout(); got == nil || got.Flag != "export-v2" || !slices.Equal(got.Audiences, []string{"beta"}) || got.Rollback != "turn the flag off" {
+		t.Fatalf("rollout after the source added it = %+v", got)
+	}
+	item.Rollout = &flow.RolloutPlan{Flag: "export-v2", Audiences: []string{"beta", "everyone"}}
+	h.ok(h.eng.IntakeBacklog(ctx(), "test", "", flow.DefaultWorkstream, []flow.BacklogItem{item}))
+	if got := rollout(); got == nil || !slices.Equal(got.Audiences, []string{"beta", "everyone"}) || got.Rollback != "" {
+		t.Fatalf("rollout after the source edited it = %+v", got)
+	}
+	item.Rollout = nil
+	h.ok(h.eng.IntakeBacklog(ctx(), "test", "", flow.DefaultWorkstream, []flow.BacklogItem{item}))
+	if got := rollout(); got != nil {
+		t.Fatalf("rollout after the source removed it = %+v", got)
+	}
+	if got := h.itemStatus("I1"); got != flow.ItemDeploying {
+		t.Fatalf("item is %s, want deploying", got)
+	}
+}
+
+func TestDeployRolloutIsBoundedSingleLineText(t *testing.T) {
+	h := newHarness(t, nil)
+	for name, plan := range map[string]flow.RolloutPlan{
+		"multi-line rollback": {Rollback: "step one\nstep two"},
+		"long health check":   {HealthCheck: strings.Repeat("x", 501)},
+		"long flag":           {Flag: strings.Repeat("x", 201)},
+		"empty audience":      {Audiences: []string{" "}},
+		"too many audiences":  {Audiences: slices.Repeat([]string{"beta"}, 21)},
+	} {
+		_, err := h.eng.IntakeBacklog(ctx(), "test", "", flow.DefaultWorkstream, []flow.BacklogItem{{Ref: "ACME-1", Title: "item 1", Owner: "pat", Rollout: &plan}})
+		if flow.CodeOf(err) != flow.CodeInvalid {
+			t.Errorf("%s: err = %v, want invalid", name, err)
+		}
+	}
+	h.ok(h.eng.IntakeBacklog(ctx(), "test", "", flow.DefaultWorkstream, []flow.BacklogItem{{Ref: "ACME-1", Title: "item 1", Owner: "pat", Rollout: &flow.RolloutPlan{}}}))
+	h.eng.View(func(s *flow.State) {
+		if plan := s.Items["I1"].Rollout; plan != nil {
+			t.Fatalf("an empty rollout is stored as %+v, want none", plan)
+		}
+	})
+}
+
+func TestDeployRecordedByHandKeepsTheBuildRunForOtherItems(t *testing.T) {
+	h := newHarness(t, nil)
+	h.mergedForDeploy(2)
+	claim := h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+	run, items, _ := flow.DeployClaimFrom(claim)
+	if len(items) != 2 {
+		t.Fatalf("claimed items %v", items)
+	}
+	h.ok(h.eng.RecordDeploy(ctx(), "pat", "", "I1", "https://example.com/deploys/9", ""))
+	h.eng.View(func(s *flow.State) {
+		if r := s.Runs[run.RunID]; r.Closed {
+			t.Fatalf("recording one item closed the build's run (%s)", r.ClosedReason)
+		}
+		if s.Items["I1"].DeployRunID != "" || s.Items["I2"].DeployRunID != run.RunID {
+			t.Fatalf("deploy runs I1=%q I2=%q", s.Items["I1"].DeployRunID, s.Items["I2"].DeployRunID)
+		}
+	})
+	_, err := h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "other"})
+	wantCode(t, err, flow.CodeNoWork)
+	grant, _ := h.eng.RunGrant(claim.RunToken)
+	result := flow.DeployResult{Verdict: flow.VerdictDone, Summary: "Build 41 is healthy", Evidence: []string{"https://example.com/pipelines/41"}}
+	h.ok(h.eng.ReportDeploy(flow.WithRunGrant(ctx(), grant), "pat", "", run.RunID, result, false))
+	if got := h.itemStatus("I2"); got != flow.ItemDone {
+		t.Fatalf("I2 is %s, want done", got)
+	}
+	if status := h.deployStatus("I1"); status.Link != "https://example.com/deploys/9" || status.By != "pat" {
+		t.Fatalf("the watcher's verdict replaced I1's manual record: %+v", status)
+	}
+}
+
+func TestDeployRecordedByHandClosesARunItAlone(t *testing.T) {
+	h := newHarness(t, nil)
+	h.mergedForDeploy(1)
+	claim := h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+	run, _, _ := flow.DeployClaimFrom(claim)
+	h.ok(h.eng.RecordDeploy(ctx(), "pat", "", "I1", "", ""))
+	h.eng.View(func(s *flow.State) {
+		if r := s.Runs[run.RunID]; !r.Closed || r.ClosedReason != flow.CloseSuperseded {
+			t.Fatalf("run = closed %t reason %q, want superseded", r.Closed, r.ClosedReason)
+		}
+	})
+}
+
+func TestDeployStallsRaiseAnAskInsteadOfReclaiming(t *testing.T) {
+	h := newHarness(t, nil)
+	h.mergedForDeploy(1)
+	for stall := 1; stall <= 2; stall++ {
+		claim := h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+		run, _, _ := flow.DeployClaimFrom(claim)
+		grant, _ := h.eng.RunGrant(claim.RunToken)
+		res := h.ok(h.eng.ReleaseRun(flow.WithRunGrant(ctx(), grant), "pat", "", run.RunID))
+		if asks := releaseEventCount(res, flow.EvFlagRaised); asks != stall-1 {
+			t.Fatalf("stall %d raised %d asks", stall, asks)
+		}
+	}
+	_, err := h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"})
+	wantCode(t, err, flow.CodeNoWork)
+	status := h.deployStatus("I1")
+	if status.State != flow.StageNeedsPerson || status.By != "pat" || !strings.Contains(status.Line, "without a verdict") {
+		t.Fatalf("stalled status = %+v", status)
+	}
+	var flagID string
+	h.eng.View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if !f.Closed && f.Subject.ID == "I1" {
+				flagID = f.ID
+			}
+		}
+	})
+	if flagID == "" {
+		t.Fatal("no open ask for the stalled deploy")
+	}
+}
+
+func TestDeployStallAsksAfterLeaseExpiry(t *testing.T) {
+	h := newHarness(t, nil)
+	h.mergedForDeploy(1)
+	h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+	h.clock.advance(time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+	h.clock.advance(time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	_, err := h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"})
+	wantCode(t, err, flow.CodeNoWork)
+	if status := h.deployStatus("I1"); status.State != flow.StageNeedsPerson {
+		t.Fatalf("status after two expired leases = %+v", status)
+	}
+}
+
+func TestDeployWakeWindowIsCheckedBeforeReporting(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for name, wake := range map[string]flow.WakeCondition{
+		"after too short":    {After: "30s"},
+		"after too long":     {After: "721h"},
+		"after not duration": {After: "soon"},
+	} {
+		result := flow.DeployResult{Verdict: flow.VerdictWaiting, Summary: "Canary", Wake: &wake}
+		if err := result.Validate(); err == nil {
+			t.Errorf("%s: Validate accepted it", name)
+		}
+	}
+	for name, wake := range map[string]flow.WakeCondition{
+		"at in the past": {At: now.Add(-time.Hour)},
+		"at too far":     {At: now.Add(31 * 24 * time.Hour)},
+	} {
+		result := flow.DeployResult{Verdict: flow.VerdictWaiting, Summary: "Canary", Wake: &wake}
+		if err := result.ValidateAt(now); err == nil {
+			t.Errorf("%s: ValidateAt accepted it", name)
+		}
+	}
+	ok := flow.DeployResult{Verdict: flow.VerdictWaiting, Summary: "Canary", Wake: &flow.WakeCondition{At: now.Add(time.Hour)}}
+	if err := ok.ValidateAt(now); err != nil {
+		t.Fatalf("a wake in an hour: %v", err)
+	}
+}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/githubapp"
 	"github.com/jystringfellow/metronome/internal/instance"
 )
 
@@ -83,18 +84,31 @@ func (a *app) deployClaim(ctx context.Context, args []string) error {
 	return err
 }
 
-func readDeployResult(path string) (flow.DeployResult, error) {
+func readDeployResult(path string) (flow.DeployResult, []byte, error) {
 	var result flow.DeployResult
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return result, err
+		return result, nil, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&result); err != nil || dec.Decode(new(any)) != io.EOF {
-		return result, fmt.Errorf("deploy result must contain one JSON object with known fields")
+		return result, data, fmt.Errorf("deploy result must contain one JSON object with known fields")
 	}
-	return result, result.Validate()
+	return result, data, result.ValidateAt(time.Now())
+}
+
+func (a *app) deployResultHoldsCredential(data []byte, env []string) bool {
+	if a.holds(data) || githubapp.Redact(string(data)) != string(data) {
+		return true
+	}
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		if (key == "GH_TOKEN" || key == "GITHUB_TOKEN") && len(value) >= 8 && bytes.Contains(data, []byte(value)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *app) deployReport(ctx context.Context, args []string) error {
@@ -107,7 +121,7 @@ func (a *app) deployReport(ctx context.Context, args []string) error {
 	if *run == "" || *file == "" {
 		return usagef("--run RUN and --file RESULT.json are required")
 	}
-	result, err := readDeployResult(*file)
+	result, _, err := readDeployResult(*file)
 	if err != nil {
 		return usagef("%s", err)
 	}
@@ -197,16 +211,28 @@ func (a *app) runDeployAdapter(ctx context.Context, runner, workstream, item str
 	}()
 	runErr := cmd.Run()
 	close(stop)
-	result, readErr := readDeployResult(resultPath)
+	result, data, readErr := readDeployResult(resultPath)
+	if readErr == nil && a.deployResultHoldsCredential(data, cmd.Env) {
+		readErr = fmt.Errorf("deploy result contains the GitHub token given to the watcher")
+	}
+	release := func() {
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_ = a.client.Post(useRunToken(releaseCtx), "/v1/runs/"+escapePathSegment(claim.RunID)+"/release", "", api.ReleaseRequest{}, nil)
+	}
 	if runErr != nil || readErr != nil {
 		reason := "deploy watcher failed"
 		if runErr == nil {
 			reason = "invalid deploy result in $METRONOME_DEPLOY_FILE"
 		}
-		_ = a.client.Post(useRunToken(ctx), "/v1/runs/"+escapePathSegment(claim.RunID)+"/release", "", api.ReleaseRequest{}, nil)
-		return fmt.Errorf("%s: %s", reason, strings.TrimSpace(fmt.Sprint(errors.Join(runErr, readErr))))
+		release()
+		return fmt.Errorf("%s: %s", reason, a.redact(strings.TrimSpace(fmt.Sprint(errors.Join(runErr, readErr)))))
 	}
-	return a.post(useRunToken(ctx), "/v1/runs/"+url.PathEscape(claim.RunID)+"/deploy-report", api.DeployReportRequest{DeployResult: result})
+	if err := a.post(useRunToken(ctx), "/v1/runs/"+url.PathEscape(claim.RunID)+"/deploy-report", api.DeployReportRequest{DeployResult: result}); err != nil {
+		release()
+		return fmt.Errorf("deploy report refused: %w", err)
+	}
+	return nil
 }
 
 var deployEnvKeys = []string{"METRONOME_STAGE", "METRONOME_RUN_ID", "METRONOME_ITEM_ID", "METRONOME_RUNNER", "METRONOME_BRIEF", "METRONOME_DEPLOY_FILE"}

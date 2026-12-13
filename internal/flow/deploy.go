@@ -18,6 +18,8 @@ const (
 	EvDeployReported = "deploy_reported"
 	EvDeployRecorded = "deploy_recorded"
 
+	EvItemRolloutUpdated = "item_rollout_updated"
+
 	VerdictDone         = "done"
 	VerdictFailed       = "failed"
 	VerdictNeedsPerson  = "needs_person"
@@ -33,8 +35,10 @@ const (
 	minDeployWake       = time.Minute
 	deployWatcherActor  = "deploy watcher"
 	deployQueuedLine    = "Merged · waiting for a deploy watcher"
+	deployStalledLine   = "The deploy watcher stopped without a verdict"
 	deployResumeStalls  = 2
 	deployFollowUpScope = "deploy"
+	maxRolloutAudiences = 20
 )
 
 // StageStatus is the one status vocabulary the board shows for Deploy and Release cards.
@@ -58,6 +62,11 @@ type RolloutPlan struct {
 type WakeCondition struct {
 	At    time.Time `json:"at,omitzero"`
 	After string    `json:"after,omitempty"`
+}
+
+type itemRolloutUpdated struct {
+	ItemID  string       `json:"item_id"`
+	Rollout *RolloutPlan `json:"rollout,omitempty"`
 }
 
 type DeployFollowUp struct {
@@ -158,6 +167,15 @@ func (r DeployResult) Validate() error {
 		if r.Ask != "" || len(r.FollowUps) > 0 {
 			return fail(CodeInvalid, "a waiting verdict carries no ask or follow-up items")
 		}
+		if r.Wake.After != "" {
+			delay, err := time.ParseDuration(r.Wake.After)
+			if err != nil {
+				return fail(CodeInvalid, "wake after must be a duration such as 30m")
+			}
+			if delay < minDeployWake || delay > maxDeployWake {
+				return fail(CodeInvalid, "a wake condition must fall between 1 minute and 30 days from now")
+			}
+		}
 	default:
 		return fail(CodeInvalid, "deploy verdict must be done, failed, needs_person or waiting")
 	}
@@ -166,6 +184,19 @@ func (r DeployResult) Validate() error {
 	}
 	if r.Wake != nil && r.Verdict != VerdictWaiting {
 		return fail(CodeInvalid, "only a waiting verdict carries a wake condition")
+	}
+	return nil
+}
+
+// ValidateAt checks the result as Validate does and also that a wake condition falls in the window allowed at now.
+func (r DeployResult) ValidateAt(now time.Time) error {
+	if err := r.Validate(); err != nil {
+		return err
+	}
+	if r.Wake != nil {
+		if _, err := r.Wake.resolve(now); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -235,9 +266,12 @@ func (s *State) DeployStatusOf(it *Item) *StageStatus {
 			status.By = run.RunnerID
 		}
 	case s.deployOpenFlag(it):
-		if rec.Verdict == VerdictFailed {
+		switch {
+		case rec.Stalls >= deployResumeStalls:
+			status.State, status.Line = StageNeedsPerson, deployStalledLine
+		case rec.Verdict == VerdictFailed:
 			status.State = StageFailed
-		} else {
+		default:
 			status.State = StageNeedsPerson
 		}
 		status.By = it.Owner
@@ -493,8 +527,8 @@ func (e *Engine) RecordDeploy(ctx context.Context, actor, requestID, itemID, lin
 		if it.Status != ItemDeploying {
 			return fail(CodeConflict, "item %s is %s, not waiting to deploy", it.ID, it.Status)
 		}
-		if it.DeployRunID != "" {
-			d.emit(EvRunClosed, runClosed{RunID: it.DeployRunID, Reason: CloseSuperseded})
+		if r := d.s.Runs[it.DeployRunID]; r != nil && !r.Closed && !d.s.deployRunHoldsOthers(r, it.ID) {
+			d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseSuperseded})
 		}
 		d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "deploy recorded by hand")
 		d.emit(EvDeployRecorded, deployRecorded{ItemID: it.ID, By: d.actor, Link: link, Note: note})
@@ -505,6 +539,22 @@ func (e *Engine) RecordDeploy(ctx context.Context, actor, requestID, itemID, lin
 
 func (s *State) applyDeploy(e Event) error {
 	switch e.Type {
+	case EvItemRolloutUpdated:
+		var p itemRolloutUpdated
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		it := s.Items[p.ItemID]
+		if it == nil {
+			return errUnknown("item", p.ItemID)
+		}
+		if p.Rollout == nil {
+			it.Rollout = nil
+		} else {
+			plan := *p.Rollout
+			plan.Audiences = slices.Clone(plan.Audiences)
+			it.Rollout = &plan
+		}
 	case EvDeployStarted:
 		it, err := s.itemFor(e.Data)
 		if err != nil {
@@ -568,6 +618,7 @@ func (s *State) applyDeploy(e Event) error {
 		if it == nil || it.Deploy == nil {
 			return errUnknown("item", p.ItemID)
 		}
+		it.DeployRunID = ""
 		rec := it.Deploy
 		line := "Deployed by hand · " + p.By
 		if p.Note != "" {
@@ -581,6 +632,30 @@ func (s *State) applyDeploy(e Event) error {
 		rec.Status = StageStatus{State: StageDone, Line: line, By: p.By, Link: p.Link}
 	}
 	return nil
+}
+
+func (s *State) deployRunHoldsOthers(r *Run, itemID string) bool {
+	return slices.ContainsFunc(r.DeployItems, func(id string) bool {
+		it := s.Items[id]
+		return id != itemID && it != nil && it.DeployRunID == r.ID && it.Status == ItemDeploying
+	})
+}
+
+func (d *decider) noteDeployStall(r *Run) {
+	if r.Stage != "deploy" {
+		return
+	}
+	for _, id := range r.DeployItems {
+		it := d.s.Items[id]
+		if it == nil || it.Deploy == nil || it.DeployRunID != r.ID || it.Status != ItemDeploying {
+			continue
+		}
+		stalls := it.Deploy.Stalls + 1
+		if stalls < deployResumeStalls || d.s.deployOpenFlag(it) {
+			continue
+		}
+		d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, fmt.Sprintf("Deploy of %s stopped %d times without a verdict from the deploy watcher. Check the watcher, then answer to queue the deploy again.", it.ID, stalls))
+	}
 }
 
 func (s *State) applyDeployRunClosed(r *Run, reason string) error {

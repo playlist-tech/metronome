@@ -2003,7 +2003,7 @@ func (s *State) apply(e Event) error {
 			sl.HoldsReview, sl.HoldsExecute = false, false
 			sl.holdSavedReview = false
 		}
-	case EvDeployStarted, EvDeployClaimed, EvDeployReported, EvDeployRecorded:
+	case EvDeployStarted, EvDeployClaimed, EvDeployReported, EvDeployRecorded, EvItemRolloutUpdated:
 		return s.applyDeploy(e)
 	case EvReleaseReported:
 		return s.applyReleaseReported(e)

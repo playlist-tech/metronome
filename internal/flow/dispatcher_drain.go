@@ -133,6 +133,7 @@ func (e *Engine) CompleteDispatcherCancel(ctx context.Context, workstream, name 
 		cancelled[run.ID] = record.State == CancelSucceeded
 		if record.State == CancelSucceeded && !run.Closed {
 			d.emit(EvRunClosed, runClosed{RunID: run.ID, Reason: CloseReleased, RemoteTerminated: true, Note: dispatcherCancelNote(outcome.Task)})
+			d.noteDeployStall(run)
 			closed[run.ID] = true
 		}
 	}

@@ -218,8 +218,15 @@ func publisherText(spec flow.PublisherSpec) string {
 	if len(spec.Params) != 0 {
 		params = loopParamsText(spec.Params)
 	}
-	return fmt.Sprintf("Registered command: %s\nParams: %s\nInterval (every): %s\nBatch: %d\nGitHub owner: %s",
-		spec.Command, params, spec.Every, spec.Batch, dash(spec.GitHubOwner))
+	return fmt.Sprintf("Registered command: %s\nParams: %s\nInterval (every): %s\nBatch: %d\nGitHub owner: %s\nStage: %s",
+		spec.Command, params, spec.Every, spec.Batch, dash(spec.GitHubOwner), publisherStageText(spec.Stage))
+}
+
+func publisherStageText(stage string) string {
+	if stage == "" {
+		return "none (consumes transitions)"
+	}
+	return stage
 }
 
 func publisherChanges(before, after flow.PublisherSpec) []string {
@@ -230,6 +237,7 @@ func publisherChanges(before, after flow.PublisherSpec) []string {
 	}{
 		{"command", before.Command == after.Command}, {"params", maps.Equal(before.Params, after.Params)},
 		{"every", before.Every == after.Every}, {"batch", before.Batch == after.Batch}, {"github_owner", before.GitHubOwner == after.GitHubOwner},
+		{"stage", before.Stage == after.Stage},
 	} {
 		if !field.same {
 			changed = append(changed, field.name)

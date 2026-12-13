@@ -2858,8 +2858,13 @@ several merged items. The brief lists each of them:
 ```
 
 `rollout` is present when the backlog item carries a `rollout` object (`flag`, `audiences`, `health_check`,
-`observation`, `rollback`). The release brief carries the same `item.rollout` and a `links` list. The text form
-prints the repositories, each PR with its merge commit, the rollout plan and the links.
+`observation`, `rollback`). Its fields are single-line text without control characters: `flag` at most 200
+characters, `health_check`, `observation` and `rollback` at most 500, and at most 20 nonempty `audiences` of at
+most 200 each; intake refuses anything else, and an object with every field empty is stored as no plan. Intake
+follows the source's rollout on every item that has not finished, including deploying and releasing items, so
+a brief always carries the source's current plan. The release brief carries the same `item.rollout` and a
+`links` list. The text form prints the repositories, each PR with its merge commit, the rollout plan and the
+links.
 
 The result is one JSON object:
 
@@ -2894,8 +2899,15 @@ metronome deploy watch --runner deploy-watcher --workstream example -- ./watch-d
 `deploy watch` claims the build, prints the text brief, runs the command with `METRONOME_STAGE=deploy`,
 `METRONOME_RUN_ID`, `METRONOME_ITEM_ID`, `METRONOME_RUNNER`, `METRONOME_BRIEF` and `METRONOME_DEPLOY_FILE`,
 renews the lease while it runs and reports the result with the run token. The command gets no Metronome
-credentials. A nonzero exit or an invalid result releases the run and the items queue again. `--item ITEM`
-claims one item. A standalone claim and report also work:
+credentials. A nonzero exit or an invalid result releases the run and the items queue again. The CLI checks
+the result before reporting it, including that the wake time falls between 1 minute and 30 days from now, and
+refuses a result that contains the GitHub token the command was given (`GH_TOKEN` or `GITHUB_TOKEN`, or any
+GitHub App token Metronome minted). If the server refuses the report, the CLI releases the run as well, so the
+build never stays held by a finished command. Each release counts as a stall for every item in the build;
+after 2 stalls in a row without a verdict, the owner gets a decide ask, the item shows `needs-person` with
+`The deploy watcher stopped without a verdict`, and no watcher can claim it until the ask is answered or
+closed. A later stall asks again; any reported verdict resets the count. A lease that expires counts the same
+way. `--item ITEM` claims one item. A standalone claim and report also work:
 
 ```sh
 metronome deploy claim --runner deploy-watcher --workstream example
@@ -2959,10 +2971,15 @@ metronome deploy record I3 --link https://example.com/deploys/7 --note "ran the 
 
 The same action is `POST /v1/items/{id}/deploy-done` with `{"link":"…","note":"…"}` and the confirmed MCP tool
 `record_deploy`. The item owner, a distinct recorded approver or an instance operator may record a deploy; run
-tokens are refused. Recording closes an open deploy run as superseded and the item's open asks, and the item
-finishes with status `done`, the link and `Deployed by hand · NAME`.
+tokens are refused. Recording closes the item's open asks and takes the item out of any open deploy run, and
+the item finishes with status `done`, the link and `Deployed by hand · NAME`. When the run carried other items
+of the build, it stays open for them, and the watcher's verdict still applies to them; a run left with no
+other item closes as superseded.
 
-`deploy_started`, `deploy_claimed`, `deploy_reported` and `deploy_recorded` are forward-only events: an older
+The full-stage board shows a deploying item's status but does not record a deploy: its Mark deployed action
+appears only on synthetic prototype data. Record a real deploy with the command, route or MCP tool above.
+
+`deploy_started`, `deploy_claimed`, `deploy_reported`, `deploy_recorded` and `item_rollout_updated` are forward-only events: an older
 binary cannot replay a log that contains them.
 
 ## Rules for agents

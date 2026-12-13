@@ -210,6 +210,11 @@ func normaliseBacklog(items []BacklogItem) ([]BacklogItem, error) {
 		if err := checkSourceField(bi.Ref, "started", bi.Started); err != nil {
 			return nil, err
 		}
+		rollout, err := normaliseRollout(bi.Ref, bi.Rollout)
+		if err != nil {
+			return nil, err
+		}
+		items[i].Rollout = rollout
 		if takeover := bi.Takeover; takeover != nil {
 			if strings.TrimSpace(takeover.Assignee) == "" || strings.TrimSpace(takeover.State) == "" {
 				return nil, fail(CodeInvalid, "backlog item %q takeover needs assignee and state", bi.Ref)
@@ -273,6 +278,51 @@ func backlogPositions(items []BacklogItem) (map[string]int, error) {
 		positions[item.Ref] = index + 1
 	}
 	return positions, nil
+}
+
+func normaliseRollout(ref string, plan *RolloutPlan) (*RolloutPlan, error) {
+	if plan == nil {
+		return nil, nil
+	}
+	if len(plan.Audiences) > maxRolloutAudiences {
+		return nil, fail(CodeInvalid, "backlog item %q rollout names %d audiences, want at most %d", ref, len(plan.Audiences), maxRolloutAudiences)
+	}
+	out := RolloutPlan{Flag: plan.Flag, HealthCheck: plan.HealthCheck, Observation: plan.Observation, Rollback: plan.Rollback}
+	for _, audience := range plan.Audiences {
+		if err := checkRolloutField(ref, "audience", audience, 200); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(audience) == "" {
+			return nil, fail(CodeInvalid, "backlog item %q rollout has an empty audience", ref)
+		}
+		out.Audiences = append(out.Audiences, audience)
+	}
+	for _, field := range []struct {
+		name, value string
+		limit       int
+	}{{"flag", out.Flag, 200}, {"health_check", out.HealthCheck, 500}, {"observation", out.Observation, 500}, {"rollback", out.Rollback, 500}} {
+		if err := checkRolloutField(ref, field.name, field.value, field.limit); err != nil {
+			return nil, err
+		}
+	}
+	if out.Flag == "" && len(out.Audiences) == 0 && out.HealthCheck == "" && out.Observation == "" && out.Rollback == "" {
+		return nil, nil
+	}
+	return &out, nil
+}
+
+func checkRolloutField(ref, name, value string, limit int) error {
+	if utf8.RuneCountInString(value) > limit || !utf8.ValidString(value) || strings.ContainsFunc(value, unicode.IsControl) || HoldsRunToken(value) {
+		return fail(CodeInvalid, "backlog item %q rollout %s must be single-line text of at most %d characters", ref, name, limit)
+	}
+	return nil
+}
+
+func sameRollout(a, b *RolloutPlan) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Flag == b.Flag && slices.Equal(a.Audiences, b.Audiences) && a.HealthCheck == b.HealthCheck && a.Observation == b.Observation && a.Rollback == b.Rollback
 }
 
 func checkSourceField(ref, name, value string) error {
@@ -418,6 +468,9 @@ func (e *Engine) IntakeSourceWithIgnored(ctx context.Context, actor, requestID, 
 						d.note("%s (%s): the source changed owner from %s to %s", it.Ref, it.ID, it.SourceOwner, bi.Owner)
 					}
 				}
+			}
+			if rank != 0 && it.Status != ItemDone && it.Status != ItemDropped && !sameRollout(it.Rollout, bi.Rollout) {
+				d.emit(EvItemRolloutUpdated, itemRolloutUpdated{ItemID: it.ID, Rollout: bi.Rollout})
 			}
 			switch it.Status {
 			case ItemReady:
@@ -1625,12 +1678,14 @@ func (e *Engine) ReleaseRunWith(ctx context.Context, actor, requestID, runID str
 			confirmed = false
 		}
 		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseReleased, RemoteTerminated: confirmed})
+		d.noteDeployStall(r)
 		return nil
 	})
 }
 
 func (d *decider) releaseRun(run *Run, via, itemID, handoffID, note string) {
 	d.emit(EvRunClosed, runClosed{RunID: run.ID, Reason: CloseReleased, Via: via, ItemID: itemID, HandoffID: handoffID, Note: note})
+	d.noteDeployStall(run)
 }
 
 func (e *Engine) PROpened(ctx context.Context, actor, requestID, sliceID, repo string, number int, headSHA string) (Result, error) {
@@ -2425,6 +2480,7 @@ func (d *decider) tick() {
 			continue
 		}
 		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseLeaseExpired, Note: r.remoteTaskNote("lease expired")})
+		d.noteDeployStall(r)
 		if r.Stage == "release" || r.Stage == "deploy" {
 			continue
 		}

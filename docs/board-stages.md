@@ -67,7 +67,7 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
 | Execute | Slices queued or running | Slice card |
 | Test | Slices `submitted` or `pr_open` | Slice card |
 | Review | Slices `in_review` or `approved` | Slice card |
-| Deploy | Items `deploying`, with their deploy status, then items `awaiting_release` that do not hold Release | Card with the deploy status; "Finishes when deployed" unless in a release; "Mark deployed" when a person runs the deploy |
+| Deploy | Items `deploying`, with their deploy status, then items `awaiting_release` that do not hold Release | Card with the deploy status; "Finishes when deployed" unless in a release; "Mark deployed" when a person runs the deploy, on synthetic data only |
 | Release | Items holding Release; with planned releases, one card per release | Release card: items, a bar of deployed items, hypothesis and where it came from, status, "Sign off" when it waits on a person |
 | Done | Recently finished items (synthetic until a read exists) | Ref, when it finished, title, how it finished |
 
@@ -90,7 +90,7 @@ on its own.
 | Dragged card | Accepted when | Confirmation |
 |---|---|---|
 | A release | Its status needs a person and it names who signs off | "Sign off NAME?": the items that finish with it, the hypothesis, the latest status, an optional note |
-| A deploy | Its status needs a person and it is in no release | "Record that REF is deployed?": the status line and an optional link or note |
+| A deploy | Its status needs a person, it is in no release, and the board shows synthetic data | "Record that REF is deployed?": the status line and an optional link or note |
 
 Every other drag is refused. Done shows a dashed grey border and the reason:
 
@@ -99,7 +99,9 @@ Every other drag is refused. Done shows a dashed grey border and the reason:
 - a release waiting for its items to deploy;
 - a deploy run by CI/CD: it finishes when the pipeline reports;
 - a failed or queued deploy;
-- a deploy of an item in a release: it finishes with the release.
+- a deploy of an item in a release: it finishes with the release;
+- a real deploy that needs a person: the board does not record deploys, so the reason names
+  `metronome deploy record` (see [Record a deploy by hand](runners.md#record-a-deploy-by-hand)).
 
 The confirmation says the action is recorded with the person's name and cannot be undone. The Sign off and Mark
 deployed buttons open the same confirmation.

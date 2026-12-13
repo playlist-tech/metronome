@@ -244,7 +244,7 @@ func (c Client) Items(ctx context.Context, settings ItemsOptions, notes io.Write
 			item.ClaimedBy = "status unset"
 		} else if !slices.Contains(settings.Ready, row.status.Name) {
 			switch settings.Local[item.Ref] {
-			case flow.ItemPlanning, flow.ItemExecuting, flow.ItemAwaitingRelease, flow.ItemReleasing:
+			case flow.ItemPlanning, flow.ItemExecuting, flow.ItemAwaitingRelease, flow.ItemReleasing, flow.ItemDeploying:
 			default:
 				item.ClaimedBy = "status " + row.status.Name
 			}

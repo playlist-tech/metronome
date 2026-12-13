@@ -170,12 +170,17 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
   evidence, `failed`, `needs_person` with an ask for the owner, or `waiting` with a wake condition, plus
   optional follow-up items. The verdict and evidence apply to every item in the build. `waiting` closes
   the run and releases the lease; the item is not claimable until the wake time. `failed` and
-  `needs_person` raise a decide ask for each item owner. The adapter posts nothing: asks and transitions
+  `needs_person` raise a decide ask for each item owner. A run released or expired without a verdict counts
+  a stall on each item; at 2 stalls the owner gets a decide ask and the build is not claimed again until it
+  is answered or closed. The CLI releases the run when the server refuses a report, checks the wake window
+  before reporting, and refuses a result holding the GitHub token the adapter was given. Intake follows the
+  source's bounded single-line rollout plan on every unfinished item, including deploying ones. The adapter posts nothing: asks and transitions
   drive the notifier and publishers. A stored publisher with `stage: deploy` runs its registered command
   as the adapter with the credentials that command declares (GitHub App owner and permissions, and
   params). The item owner, a distinct recorded approver or an operator can record a deploy run by hand,
   with an optional link, through `POST /v1/items/{id}/deploy-done`, `metronome deploy record` and MCP
-  `record_deploy`. An item in no release finishes when its deploy succeeds; planned releases do not exist
+  `record_deploy`; that takes only that item out of an open build run, which stays open for the others. The
+  board does not record deploys on real data. An item in no release finishes when its deploy succeeds; planned releases do not exist
   yet. `/v1/board` carries each deploying item's status in the board's `StageStatus` shape, which the
   full-stage board's Deploy column reads. See [Deploy work](docs/runners.md#deploy-work).
 
