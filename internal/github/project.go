@@ -16,6 +16,7 @@ import (
 const projectPublishQuery = `query($owner: String!, $number: Int!, $field: String!, $endCursor: String) {
   repositoryOwner(login: $owner) { ... on ProjectV2Owner { projectV2(number: $number) {
     id
+    public
     field(name: $field) { __typename ... on ProjectV2SingleSelectField { id options { id name } } }
     items(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes {
       id
@@ -37,6 +38,7 @@ func (i *projectIssue) endpoint() string { return fmt.Sprintf("repos/%s/issues/%
 
 type projectBoard struct {
 	ID, Field, Owner string
+	Public           *bool
 	Options          map[string]string
 	Issues           []*projectIssue
 }
@@ -78,8 +80,9 @@ func parsePublishProject(data []byte) (projectBoard, error) {
 			Data   struct {
 				RepositoryOwner struct {
 					ProjectV2 *struct {
-						ID    string
-						Field *struct {
+						ID     string
+						Public *bool
+						Field  *struct {
 							Typename string `json:"__typename"`
 							ID       string
 							Options  []struct{ ID, Name string }
@@ -116,7 +119,7 @@ func parsePublishProject(data []byte) (projectBoard, error) {
 		if p.Items.PageInfo.HasNextPage == nil || p.Items.Nodes == nil {
 			return board, fmt.Errorf("missing project items or page info")
 		}
-		board.ID, board.Field = p.ID, p.Field.ID
+		board.ID, board.Field, board.Public = p.ID, p.Field.ID, p.Public
 		for _, option := range p.Field.Options {
 			board.Options[option.Name] = option.ID
 		}
@@ -198,4 +201,64 @@ func (g GH) getIssue(ctx context.Context, repo string, number int) (*projectIssu
 		issue.Labels = append(issue.Labels, label.Name)
 	}
 	return issue, nil
+}
+
+const issueVisibilityQuery = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { visibility issue(number: $number) { id } } }`
+
+func (g GH) issueVisibility(ctx context.Context, issue *projectIssue) (node, visibility string, err error) {
+	owner, name, _ := strings.Cut(issue.Repo, "/")
+	data, err := g.call(ctx, issue.Repo, "api", "graphql", "-f", "query="+issueVisibilityQuery, "-f", "owner="+owner, "-f", "name="+name, "-F", "number="+strconv.Itoa(issue.Number))
+	if err != nil {
+		return "", "", err
+	}
+	var response struct {
+		Errors []struct{ Message string }
+		Data   struct {
+			Repository *struct {
+				Visibility string
+				Issue      *struct{ ID string }
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &response); err != nil {
+		return "", "", err
+	}
+	if len(response.Errors) > 0 {
+		return "", "", fmt.Errorf("%s", response.Errors[0].Message)
+	}
+	repo := response.Data.Repository
+	if repo == nil || repo.Visibility == "" || repo.Issue == nil || repo.Issue.ID == "" {
+		return "", "", fmt.Errorf("missing repository visibility or issue ID")
+	}
+	return repo.Issue.ID, repo.Visibility, nil
+}
+
+func (g GH) addIssueToProject(ctx context.Context, board projectBoard, issue *projectIssue, out, notes io.Writer) error {
+	node, visibility, err := g.issueVisibility(ctx, issue)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		fmt.Fprintf(notes, "%s: could not read repository visibility (%v); not added to project; Status skipped\n", issue.ref(), err)
+		return nil
+	}
+	if board.Public == nil {
+		fmt.Fprintf(notes, "%s: project visibility unknown; not added to project; Status skipped\n", issue.ref())
+		return nil
+	}
+	if *board.Public && visibility != "PUBLIC" {
+		fmt.Fprintf(notes, "%s: %s repository issue not added to public project; Status skipped\n", issue.ref(), strings.ToLower(visibility))
+		return nil
+	}
+	item, err := g.addFollowUpToProject(ctx, board.Owner, board.ID, node)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		fmt.Fprintf(notes, "%s: could not add to project (%v); Status skipped\n", issue.ref(), err)
+		return nil
+	}
+	issue.ID, issue.Status = item, ""
+	fmt.Fprintf(out, "added %s to project\n", issue.ref())
+	return nil
 }
