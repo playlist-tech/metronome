@@ -378,7 +378,7 @@ export function App() {
   };
   const revision = snapshot?.events.recent.at(-1)?.seq;
   const framed = !narrow && !!board && !signedOut && route.proposal === undefined;
-  const lanesFill = framed && !!selected && route.view !== 'flow';
+  const lanesFill = framed && !!selected && route.view !== 'flow' && !(selection.stages === 'full' && route.view === 'done');
   const newWorkstream = workstreamActions && auth.state === 'session' && auth.can_create_workstream ? <NewWorkstream actions={workstreamActions}
     created={name => { setRailOpen(false); history.pushState(null, '', boardURL({ workstream: name })); window.dispatchEvent(new PopStateEvent('popstate')); }} /> : undefined;
 
