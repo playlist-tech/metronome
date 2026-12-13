@@ -105,6 +105,7 @@ Workstreams:
   workstream set NAME --run-as ID            set or clear the run identity
   workstream set NAME --owner-on-claim keep|driver  choose whether the driver takes ownership
   workstream set NAME --plan-auto-start on|off  start the top ready item with authored slices whenever Plan has room
+  workstream set NAME --rank-confirm-above N  a person confirms automated Backlog ranks for tiers above N (-1 to 3, default 1)
   workstream set NAME --repos OWNER/NAME,... set or clear planning repositories
   workstream set NAME --groups NAME,...      set or clear workstream groups
   workstream set NAME --stages STAGE,... [--stage-skips "STAGE:max_tier=N,label=NAME,criteria=present|none;..."]
@@ -148,6 +149,9 @@ Workstreams:
   workstream members list|add|remove WORKSTREAM [ACTOR]
         Legacy file and runtime members grant no permissions or driver eligibility; use collaborators.
   source add|set WORKSTREAM NAME [--command REG] [--param KEY=VALUE ... | --no-params] [--every D]
+        [--watch-component NAME --watch-dedupe-key KEY --watch-owner ID [--watch-window D] [--watch-rate-limit N]]
+        set takes any --watch-* flag alone to change that watcher setting, or --no-watch to stop watching
+        a watcher's command prints {"findings":[…]}; findings with the same dedupe key within the window share one item
   source list WORKSTREAM [--json] | source remove WORKSTREAM NAME
   source adopt WORKSTREAM NAME [--dry-run] [--json] REF...
   dispatcher add|set WORKSTREAM NAME [--command REG] [--runner ID] [--link-template URL] [--param KEY=VALUE ... | --no-params]
@@ -175,6 +179,11 @@ Backlog and plan:
   backlog sync [--workstream NAME] FILE  add ranked items (default workstream if omitted)
                          skips items with "claimed_by" set
                          items may carry "criteria", "labels", "prs", "after" item refs, "slices" (as plan propose) and an optional "predicted_tier" (default 1); see docs/backlog.md
+  backlog rank ITEM --rank N --reason TEXT [--evidence URL]...  a person ranks a Backlog item
+  backlog rank ITEM --by rule|runner -- CMD [ARGS...]  run a prioritizer: brief in METRONOME_BRIEF, result to METRONOME_RANK_FILE
+                         automated ranks above the workstream's rank-confirm-above tier wait for backlog confirm-rank
+  backlog confirm-rank ITEM [--rank N --reason TEXT]  confirm, or replace, a rank that waits for a person
+  backlog react ITEM FINDING useful|not_useful|mute  record a reaction to a watcher's finding
   intake --workstream NAME [--github-owner OWNER] [--github-permissions read|write] [--every D] -- CMD [ARGS...]  mirror Ready from a source command; see docs/intake.md
                          a predecessor that disappears from the source still blocks while held in Plan, Execute or Release, including for successors that enter later
   manage --workstream NAME [--github-owner OWNER] [--github-permissions read|write] [--force] -- CMD [ARGS...]  run a backlog manager once; see docs/manager.md
@@ -1589,8 +1598,18 @@ func (a *app) events(ctx context.Context, args []string) error {
 }
 
 func (a *app) backlog(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "rank":
+			return a.backlogRank(ctx, args[1:])
+		case "confirm-rank":
+			return a.backlogConfirmRank(ctx, args[1:])
+		case "react":
+			return a.backlogReact(ctx, args[1:])
+		}
+	}
 	if len(args) == 0 || args[0] != "sync" {
-		return usagef("usage: backlog sync [--workstream NAME] FILE")
+		return usagef("usage: backlog sync|rank|confirm-rank|react")
 	}
 	fs := newFlags("backlog sync")
 	ws := fs.String("workstream", "", "")
@@ -2552,6 +2571,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	}
 	var p flow.PartialLimits
 	var adoptLabel, runAs, repos, groups, stages, stageSkips, ownerOnClaim, planAutoStart *string
+	var rankConfirmAbove *int
 	var settings flow.PartialReviewSettings
 	var merge flow.PartialMergeSettings
 	var autoTiers, mergeApprovers, aiReviewerAliases *string
@@ -2579,6 +2599,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		runAs = fs.String("run-as", "", "")
 		ownerOnClaim = fs.String("owner-on-claim", "", "")
 		planAutoStart = fs.String("plan-auto-start", "", "")
+		rankConfirmAbove = fs.Int("rank-confirm-above", 0, "")
 		repos = fs.String("repos", "", "")
 		groups = fs.String("groups", "", "")
 		stages = fs.String("stages", "", "")
@@ -2607,7 +2628,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		return err
 	}
 	if sub == "set" {
-		reposSet, groupsSet, planGateSet, inheritSet, ownerOnClaimSet, planAutoStartSet := false, false, false, false, false, false
+		reposSet, groupsSet, planGateSet, inheritSet, ownerOnClaimSet, planAutoStartSet, rankConfirmSet := false, false, false, false, false, false, false
 		stagesSet, stageSkipsSet := false, false
 		releaseFlags := 0
 		var release flow.PartialReleaseSettings
@@ -2628,7 +2649,14 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			inheritSet = inheritSet || f.Name == "inherit"
 			ownerOnClaimSet = ownerOnClaimSet || f.Name == "owner-on-claim"
 			planAutoStartSet = planAutoStartSet || f.Name == "plan-auto-start"
+			rankConfirmSet = rankConfirmSet || f.Name == "rank-confirm-above"
 		})
+		if rankConfirmSet {
+			if fs.NFlag() != 1 {
+				return usagef("--rank-confirm-above cannot be combined with other settings")
+			}
+			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/rank-confirm-above", api.RankConfirmAboveRequest{ConfirmAbove: *rankConfirmAbove})
+		}
 		if planAutoStartSet {
 			if fs.NFlag() != 1 {
 				return usagef("--plan-auto-start cannot be combined with other settings")

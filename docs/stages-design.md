@@ -1,6 +1,6 @@
 # Stages, rollout and watchers: design
 
-Status: proposal. The full-stage board exists as a preview, described in [board-stages.md](board-stages.md).
+Status: proposal. The full-stage board exists as a preview, described in [board-stages.md](board-stages.md). Watchers feeding Backlog, clustering and the pluggable prioritizer are implemented as described in [intake.md](intake.md#watcher-sources) and [runners.md](runners.md#backlog).
 Stage presets and skip rules are implemented as described in [SPEC.md](../SPEC.md#2-the-loop-seven-stages); nothing
 else here is implemented. It extends the stage list in [SPEC.md](../SPEC.md) and the runner contract in [runners.md](runners.md).
 
