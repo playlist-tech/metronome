@@ -48,6 +48,23 @@ function readRecent(): string[] {
   }
 }
 
+const groupKeyPrefix = 'metronome.rail.';
+function readGroupChoices(): Map<string, boolean> {
+  try {
+    const choices = new Map<string, boolean>();
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+      if (!key?.startsWith(groupKeyPrefix)) continue;
+      const value = localStorage.getItem(key);
+      if (value === 'open' || value === 'collapsed') choices.set(key.slice(groupKeyPrefix.length), value === 'open');
+    }
+    return choices;
+  } catch {
+    return new Map();
+  }
+}
+const groupSection = (name: string) => name ? `group:${name}` : 'ungrouped';
+
 export function Rail({ board, selection, explicitWorkstream, streams, matches, labelsFrom, preferences, query, setQuery, narrow, shown, close, opened, focusMe, actor, newWorkstream }: {
   board: Board; selection: Selection; streams: StreamCount[]; matches: Item[]; labelsFrom: Item[]; preferences: Preferences;
   query: string; setQuery: (value: string) => void; narrow: boolean; shown: boolean; close: () => void; opened: () => void; focusMe: () => void;
@@ -83,28 +100,26 @@ export function Rail({ board, selection, explicitWorkstream, streams, matches, l
       '&[aria-current="page"]': { bgcolor: 'var(--accent)', color: 'var(--accent-text)', fontWeight: 600 },
     }}
     selection={{ ...selection, item: undefined, label }} aria-current={selection.label === label ? 'page' : undefined}>{label} · {count}</BoardLink>;
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
-  const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set());
+  const [groupChoices, setGroupChoices] = useState<Map<string, boolean>>(readGroupChoices);
   const [recent, setRecent] = useState<string[]>(readRecent);
   const visitedWorkstream = selection.workstream;
   useEffect(() => {
     if (!visitedWorkstream) return;
     const groups = board.workstreams.find(ws => ws.name === visitedWorkstream)?.groups;
-    const owning = groups?.length ? groups : ['ungrouped'];
-    setOpenGroups(current => owning.every(group => current.has(group)) ? current : new Set([...current, ...owning]));
+    const owning = groups?.length ? groups.map(groupSection) : [groupSection('')];
+    setGroupChoices(current => owning.every(section => current.get(section)) ? current :
+      new Map([...current, ...owning.map(section => [section, true] as const)]));
     setRecent(current => {
       const next = [visitedWorkstream, ...current.filter(name => name !== visitedWorkstream)].slice(0, 5);
       try { localStorage.setItem(recentKey, JSON.stringify(next)); } catch { return next; }
       return next;
     });
   }, [visitedWorkstream]);
+  const groupOpen = (sectionKey: string) => Boolean(query.trim()) || (groupChoices.get(sectionKey) ?? false);
   function toggleGroup(sectionKey: string) {
-    setCollapsedGroups(current => {
-      const next = new Set(current);
-      if (next.has(sectionKey)) next.delete(sectionKey);
-      else next.add(sectionKey);
-      return next;
-    });
+    const open = !(groupChoices.get(sectionKey) ?? false);
+    setGroupChoices(current => new Map(current).set(sectionKey, open));
+    try { localStorage.setItem(groupKeyPrefix + sectionKey, open ? 'open' : 'collapsed'); } catch { return; }
   }
   const hasGroups = board.workstreams.some(ws => (ws.groups?.length ?? 0) > 0);
   const grouped = hasGroups ? groupStreams(streams) : [];
@@ -179,19 +194,14 @@ export function Rail({ board, selection, explicitWorkstream, streams, matches, l
           })()}
           <Typography sx={{ ...sectionLabel, pt: 1 }}>Groups</Typography>
           {grouped.map(group => {
-            const key = group.name || 'ungrouped';
-            const expanded = openGroups.has(key);
+            const key = groupSection(group.name);
+            const expanded = groupOpen(key);
             const listId = `rail-group-members:${key}`;
             return <Box key={key} className="rail-group" data-group={group.name}>
               <Stack direction="row" alignItems="center" gap={0.25}>
                 <IconButton size="small" aria-expanded={expanded} aria-controls={listId} data-group-toggle={key}
                   aria-label={`${expanded ? 'Collapse' : 'Expand'} group ${group.label}`}
-                  onClick={() => setOpenGroups(current => {
-                    const next = new Set(current);
-                    if (next.has(key)) next.delete(key);
-                    else next.add(key);
-                    return next;
-                  })} sx={{ width: 24, height: 24, fontSize: '0.75rem', color: 'var(--muted)' }}>
+                  onClick={() => toggleGroup(key)} sx={{ width: 24, height: 24, fontSize: '0.75rem', color: 'var(--muted)' }}>
                   <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
                 </IconButton>
                 {group.name ? <BoardLink data-key={`group:${group.name}`} className="group-link" underline="none"
@@ -211,9 +221,9 @@ export function Rail({ board, selection, explicitWorkstream, streams, matches, l
             </Box>;
           })}
         </> : hasGroups ? grouped.map(group => {
-          const sectionKey = group.name ? `group:${group.name}` : 'ungrouped';
+          const sectionKey = groupSection(group.name);
           const listId = `rail-group-list:${sectionKey}`;
-          const expanded = Boolean(query.trim()) || !collapsedGroups.has(sectionKey);
+          const expanded = groupOpen(sectionKey);
           return <Box key={sectionKey} className="rail-group" data-group={group.name}>
             <Stack direction="row" alignItems="center" gap={0.25}>
               <IconButton size="small" data-group-toggle={sectionKey} aria-expanded={expanded} aria-controls={listId}
