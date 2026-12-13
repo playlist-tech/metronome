@@ -142,6 +142,27 @@ func TestVerdictBlockerOnUnresolvedThreadIsNotHandledTwice(t *testing.T) {
 	}
 }
 
+func TestVerdictBlockerAnsweredOnAResolvedThread(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		replyAt time.Duration
+		acts    bool
+	}{
+		{"answer after the verdict covers it", 8 * time.Minute, false},
+		{"answer before the verdict does not", 4 * time.Minute, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			sl, settings, _, activity, _ := verdictFixture(verdictBody("- [HIGH] `internal/a.go:12` Missing nil check"), verdictHead)
+			thread := verdictThread("T1", "internal/a.go", 12, true, "Missing nil check")
+			thread.Comments = append(thread.Comments, Comment{ID: "T1-r", Body: "Answered by run R2 (no code change):\n\n" + replyMarker + " R2 T1 -->", Author: Author{Login: "example", Bot: true}, CreatedAt: statusStart.Add(test.replyAt)})
+			activity.Threads = []Thread{thread}
+			if _, found := mustVerdictFeedbacks(t, activity, settings, sl)["R1"]; found != test.acts {
+				t.Fatal("wrong coverage by the answered thread")
+			}
+		})
+	}
+}
+
 func TestVerdictBlockerIsNotCoveredByUntrustedThread(t *testing.T) {
 	for _, test := range []struct {
 		name    string

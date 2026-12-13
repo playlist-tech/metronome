@@ -72,3 +72,54 @@ func TestPollVerdictOnlyBlockers(t *testing.T) {
 		})
 	}
 }
+
+func TestPollVerdictBlockerAnsweredOnItsThreadIsNotReworkedAgain(t *testing.T) {
+	poll := newCommandPollWithReviewDefaults(t, true, flow.PartialReviewSettings{RequiredAIReviewers: &[]string{"sentry"}})
+	poll.approveTriage()
+	poll.clock = poll.clock.Add(time.Minute)
+	poll.reviews.activity.Threads = []github.Thread{{ID: "T1", Path: "app.go", Line: 3, Comments: []github.Comment{{ID: "C1", Body: "Missing nil check", Author: github.Author{Login: "rev", Person: true}, CreatedAt: poll.clock}}}}
+	reworks := func() []flow.ReviewComment {
+		t.Helper()
+		out, err := poll.poller.Once(t.Context())
+		if err != nil || len(out.Errors) != 0 {
+			t.Fatal(out, err)
+		}
+		var comments []flow.ReviewComment
+		for _, action := range out.Recorded {
+			if action.Event == "review-rework" {
+				comments = append(comments, action.Request.Comments...)
+			}
+		}
+		return comments
+	}
+	var first []flow.ReviewComment
+	for range 4 {
+		poll.clock = poll.clock.Add(4 * time.Minute)
+		first = append(first, reworks()...)
+	}
+	if len(first) != 1 || first[0].ID != "T1" {
+		t.Fatal("the thread should start the only rework", first)
+	}
+	run := poll.claim()
+	// The required reviewer's verdict on the same head lands while the thread's rework runs.
+	poll.clock = poll.clock.Add(time.Minute)
+	poll.reviews.activity.ReviewBodies = []github.ReviewBody{{
+		Comment:   github.Comment{ID: "R1", URL: "https://example.com/review", Body: "Verdict: HUMAN_REVIEW\n\nBlockers:\n- [HIGH] `app.go:3` Missing nil check\n", Author: github.Author{Login: "sentry[bot]", Bot: true}, CreatedAt: poll.clock},
+		State:     github.ReviewCommented,
+		CommitSHA: poll.snap.HeadSHA,
+	}}
+	poll.submit(run, flow.ReviewReply{Comment: "T1", Addressed: true, Note: "The caller already checks for nil"})
+	poll.clock = poll.clock.Add(time.Minute)
+	if again := reworks(); len(again) != 0 {
+		t.Fatal(again)
+	}
+	if thread := poll.reviews.activity.Threads[0]; !thread.Resolved || len(thread.Comments) != 2 || poll.snap.HeadSHA != "head-a" {
+		t.Fatal("the thread was not answered with no code change on the same head", thread)
+	}
+	for range 4 {
+		poll.clock = poll.clock.Add(4 * time.Minute)
+		if again := reworks(); len(again) != 0 {
+			t.Fatal("an answered verdict blocker started a second rework", again)
+		}
+	}
+}

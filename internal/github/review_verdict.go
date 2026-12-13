@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jystringfellow/metronome/internal/flow"
 )
@@ -175,7 +176,7 @@ func (b verdictBlocker) coversLine(line int) bool {
 	return line > 0 && line >= b.Line && line <= max(b.Line, b.EndLine)
 }
 
-func blockerOnUnresolvedThread(blocker verdictBlocker, threads []Thread) bool {
+func blockerOnThread(blocker verdictBlocker, threads []Thread, covers func(Thread) bool) bool {
 	var text string
 	if blocker.Path == "" || blocker.Line == 0 {
 		text = normalizeFindingText(blocker.Text)
@@ -184,7 +185,7 @@ func blockerOnUnresolvedThread(blocker verdictBlocker, threads []Thread) bool {
 		}
 	}
 	for _, thread := range threads {
-		if thread.Resolved {
+		if !covers(thread) {
 			continue
 		}
 		if text == "" {
@@ -202,12 +203,10 @@ func blockerOnUnresolvedThread(blocker verdictBlocker, threads []Thread) bool {
 	return false
 }
 
+// countedThreads returns the threads carrying a comment Metronome acts on, resolved ones included.
 func countedThreads(activity *Activity, settings flow.ReviewSettings, sl flow.Slice, canWrite func(string) (bool, error)) ([]Thread, error) {
 	var threads []Thread
 	for _, thread := range activity.Threads {
-		if thread.Resolved {
-			continue
-		}
 		for _, comment := range thread.Comments {
 			ok, err := Counted(comment, settings, sl, activity, canWrite)
 			if err != nil {
@@ -220,6 +219,14 @@ func countedThreads(activity *Activity, settings flow.ReviewSettings, sl flow.Sl
 		}
 	}
 	return threads, nil
+}
+
+// answeredSince reports whether Metronome replied on the thread after the given time.
+func answeredSince(thread Thread, activity *Activity, sl flow.Slice, since time.Time) bool {
+	return slices.ContainsFunc(thread.Comments, func(comment Comment) bool {
+		ours := slices.Contains(sl.ReviewReplies, comment.ID) || (isViewer(comment.Author, activity.Viewer) && strings.Contains(comment.Body, replyMarker))
+		return ours && comment.CreatedAt.After(since)
+	})
 }
 
 func verdictFeedbacks(activity *Activity, settings flow.ReviewSettings, sl flow.Slice, head string, canWrite func(string) (bool, error)) (map[string]verdictFeedback, error) {
@@ -252,8 +259,13 @@ func verdictFeedbacks(activity *Activity, settings flow.ReviewSettings, sl flow.
 		return nil, err
 	}
 	for _, review := range latest {
+		// The verdict is on the current head, so a reply posted after it answered the
+		// finding on this head (with no code change); its resolved thread still covers it.
+		covers := func(thread Thread) bool {
+			return !thread.Resolved || answeredSince(thread, activity, sl, review.CreatedAt)
+		}
 		blockers, _ := parseVerdictBlockers(review.Body)
-		unmatched := slices.DeleteFunc(blockers, func(b verdictBlocker) bool { return blockerOnUnresolvedThread(b, threads) })
+		unmatched := slices.DeleteFunc(blockers, func(b verdictBlocker) bool { return blockerOnThread(b, threads, covers) })
 		if len(unmatched) > 0 {
 			result[review.ID] = verdictFeedback{Review: review, Unmatched: unmatched}
 		}
