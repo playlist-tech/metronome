@@ -4,7 +4,7 @@ import type { Board, Item, Slice } from './api';
 import { ItemCard } from './Columns';
 import { donePage, Finished as FinishedAt } from './DoneView';
 import { sliceColumn, type Lookup } from './derive';
-import type { Selection } from './route';
+import { rememberParam as remember, type Selection } from './route';
 import { BoardLink } from './Rail';
 import { useNarrow } from './viewport';
 import { syntheticHost, type Monitor, type PlannedRelease, type StageState, type StageStatus, type RefineRunner, type SyntheticBoard, type Finished } from './syntheticBoard';
@@ -33,13 +33,6 @@ const narrowColumn = '84vw';
 
 function params() {
   return new URLSearchParams(window.location.search);
-}
-
-function remember(key: string, value?: string) {
-  const next = params();
-  if (value) next.set(key, value);
-  else next.delete(key);
-  history.replaceState(history.state, '', `${window.location.pathname}?${next}`);
 }
 
 type CollapseChoices = Partial<Record<StageName, boolean>>;
