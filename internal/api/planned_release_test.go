@@ -86,9 +86,9 @@ func TestPlannedReleaseRoutesAndBoardShape(t *testing.T) {
 		}
 	}
 
-	post("release-runner", "/v1/releases/REL1/steps", flow.RolloutReport{Step: 1, Outcome: "passed", Summary: "healthy", Evidence: "https://example.com/r/1"})
+	post("operator", "/v1/releases/REL1/steps", flow.RolloutReport{Step: 1, Outcome: "passed", Summary: "healthy", Evidence: "https://example.com/r/1"})
 	post("operator", "/v1/tick", map[string]string{})
-	post("release-runner", "/v1/releases/REL1/steps", flow.RolloutReport{Step: 2, Outcome: "passed", Summary: "healthy", Evidence: "https://example.com/r/2"})
+	post("operator", "/v1/releases/REL1/steps", flow.RolloutReport{Step: 2, Outcome: "passed", Summary: "healthy", Evidence: "https://example.com/r/2"})
 	client.Actor = "pat"
 	err := client.Post(ctx, "/v1/releases/REL1/signoff", "", map[string]string{}, &result)
 	if err == nil || !strings.Contains(err.Error(), "only release owner grace") {

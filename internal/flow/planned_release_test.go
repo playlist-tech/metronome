@@ -73,7 +73,7 @@ func (h *harness) rolloutThroughStep(step int) {
 		h.ok(h.eng.Tick(ctx()))
 		report := passedCheck
 		report.Step = want
-		h.ok(h.eng.ReportRolloutStep(ctx(), "release-runner", "", "REL1", report))
+		h.ok(h.eng.ReportRolloutStep(ctx(), "operator", "", "REL1", report))
 	}
 }
 
@@ -217,10 +217,10 @@ func TestFailedHealthCheckPausesTheStep(t *testing.T) {
 	}
 	wrong := passedCheck
 	wrong.Step = 2
-	if _, err := h.eng.ReportRolloutStep(ctx(), "release-runner", "", "REL1", wrong); flow.CodeOf(err) != flow.CodeConflict {
+	if _, err := h.eng.ReportRolloutStep(ctx(), "operator", "", "REL1", wrong); flow.CodeOf(err) != flow.CodeConflict {
 		t.Fatalf("reported the wrong step: %v", err)
 	}
-	h.ok(h.eng.ReportRolloutStep(ctx(), "release-runner", "", "REL1", flow.RolloutReport{Step: 1, Outcome: "failed", Reason: "checkout errors doubled", Evidence: "https://example.com/dashboards/checkout"}))
+	h.ok(h.eng.ReportRolloutStep(ctx(), "operator", "", "REL1", flow.RolloutReport{Step: 1, Outcome: "failed", Reason: "checkout errors doubled", Evidence: "https://example.com/dashboards/checkout"}))
 	r := h.release("REL1")
 	if r.Phase != flow.RolloutPaused || r.Step != 0 || r.HoldsRelease || h.usage().Release != 0 || r.Results[0].Outcome != "failed" || r.Results[0].Reason != "checkout errors doubled" {
 		t.Fatalf("release = %+v, want step 1 paused with evidence and no slot", r)
@@ -289,7 +289,7 @@ func TestRolloutWaitsForAFreeReleaseSlot(t *testing.T) {
 	}
 	report := passedCheck
 	report.Step = 1
-	h.ok(h.eng.ReportRolloutStep(ctx(), "release-runner", "", "REL1", report))
+	h.ok(h.eng.ReportRolloutStep(ctx(), "operator", "", "REL1", report))
 	h.ok(h.eng.Tick(ctx()))
 	if first, second := h.release("REL1"), h.release("REL2"); first.HoldsRelease || second.Phase != flow.RolloutChecking || h.usage().Release != 1 {
 		t.Fatalf("after REL1 passed: %s/%t, %s", first.Phase, first.HoldsRelease, second.Phase)
@@ -546,11 +546,13 @@ func TestUnreportedHealthCheckPausesAndFreesTheSlot(t *testing.T) {
 func TestSignOffDoesNotHandSlotsToItemsItFinishes(t *testing.T) {
 	h := newHarness(t, nil)
 	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Release: intp(1)}))
-	h.backlog(2)
+	h.backlog(3)
 	h.approvedItemAt("I1", 1, 2)
 	h.approvedItemAt("I2", 1, 2)
+	h.approvedItemAt("I3", 1, 2)
 	h.mergeItem("I1", 17)
 	h.mergeItem("I2", 18)
+	h.mergeItem("I3", 19)
 	if a, b := h.item("I1"), h.item("I2"); !a.HoldsRelease || b.Status != flow.ItemAwaitingRelease || b.HoldsRelease {
 		t.Fatalf("I1 = %s/%t, I2 = %s/%t; want I1 holding the only slot and I2 waiting", a.Status, a.HoldsRelease, b.Status, b.HoldsRelease)
 	}
@@ -560,6 +562,91 @@ func TestSignOffDoesNotHandSlotsToItemsItFinishes(t *testing.T) {
 	for _, id := range []string{"I1", "I2"} {
 		if it := h.item(id); it.Status != flow.ItemDone || it.HoldsRelease {
 			t.Fatalf("%s = %s holds=%t after sign-off", id, it.Status, it.HoldsRelease)
+		}
+	}
+	if it := h.item("I3"); it.Status != flow.ItemReleasing || !it.HoldsRelease || h.usage().Release != 1 {
+		t.Fatalf("I3 = %s holds=%t usage=%d; want the item outside the release to take the freed slot", it.Status, it.HoldsRelease, h.usage().Release)
+	}
+	reloaded := h.reload()
+	reloaded.View(func(s *flow.State) {
+		if s.Items["I1"].HoldsRelease || s.Items["I2"].HoldsRelease || !s.Items["I3"].HoldsRelease {
+			t.Fatal("replay put a slot back on a finished member")
+		}
+	})
+}
+
+func TestQueuedRolloutTakesTheNextFreedSlot(t *testing.T) {
+	h := newHarness(t, nil)
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Release: intp(1)}))
+	h.backlog(3)
+	h.approvedItemAt("I1", 1, 1)
+	h.mergeItem("I1", 21)
+	h.sharedRelease(checkoutRollout, "I1")
+	h.ok(h.eng.Tick(ctx()))
+	h.approvedItemAt("I2", 1, 2)
+	h.approvedItemAt("I3", 1, 2)
+	h.mergeItem("I2", 22)
+	h.mergeItem("I3", 23)
+	h.clock.advance(time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	if r, it := h.release("REL1"), h.item("I2"); r.Phase != flow.RolloutQueued || !it.HoldsRelease {
+		t.Fatalf("release = %s, I2 holds=%t; want the rollout queued behind I2", r.Phase, it.HoldsRelease)
+	}
+	h.ok(h.eng.ReleaseDone(ctx(), "pat", "", "I2"))
+	r := h.release("REL1")
+	if r.Phase != flow.RolloutChecking || !r.HoldsRelease || h.item("I3").HoldsRelease || h.usage().Release != 1 {
+		t.Fatalf("release = %s holds=%t, I3 holds=%t, usage=%d; want the queued rollout to take the freed slot", r.Phase, r.HoldsRelease, h.item("I3").HoldsRelease, h.usage().Release)
+	}
+	report := passedCheck
+	report.Step = 1
+	h.ok(h.eng.ReportRolloutStep(ctx(), "grace", "", "REL1", report))
+	if r, it := h.release("REL1"), h.item("I3"); r.HoldsRelease || !it.HoldsRelease || h.usage().Release != 1 {
+		t.Fatalf("release holds=%t, I3 holds=%t, usage=%d; want the report to hand the slot to I3", r.HoldsRelease, it.HoldsRelease, h.usage().Release)
+	}
+}
+
+func TestOnlyReleaseOwnersAndOperatorsReportHealthChecks(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItemAt("I1", 1, 1)
+	h.mergeItem("I1", 24)
+	h.sharedRelease(checkoutRollout, "I1")
+	h.ok(h.eng.Tick(ctx()))
+	h.clock.advance(time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	report := passedCheck
+	report.Step = 1
+	for _, actor := range []string{"pat", "release-runner"} {
+		before := h.eng.LastSeq()
+		result, err := h.eng.ReportRolloutStep(ctx(), actor, "", "REL1", report)
+		h.wantForbiddenWrite(before, result, err)
+	}
+	if r := h.release("REL1"); r.Phase != flow.RolloutChecking || len(r.Results) != 0 {
+		t.Fatalf("release = %s with %d results after refused reports", r.Phase, len(r.Results))
+	}
+	h.ok(h.eng.ReportRolloutStep(ctx(), "grace", "", "REL1", report))
+	if r := h.release("REL1"); len(r.Results) != 1 || r.Results[0].By != "grace" {
+		t.Fatalf("results = %+v", r.Results)
+	}
+}
+
+func TestHealthCheckEvidenceIsAnHTTPURLWithoutCredentials(t *testing.T) {
+	for _, evidence := range []string{"javascript:alert(1)", "https://user:secret@example.com/dash", "ftp://example.com/log", "/dashboards/checkout"} {
+		for _, report := range []flow.RolloutReport{
+			{Step: 1, Outcome: "passed", Summary: "ok", Evidence: evidence},
+			{Step: 1, Outcome: "failed", Reason: "errors doubled", Evidence: evidence},
+		} {
+			if err := report.Validate(); flow.CodeOf(err) != flow.CodeInvalid {
+				t.Fatalf("%s evidence %q: %v", report.Outcome, evidence, err)
+			}
+		}
+	}
+	for _, report := range []flow.RolloutReport{
+		{Step: 1, Outcome: "failed", Reason: "errors doubled"},
+		{Step: 1, Outcome: "failed", Reason: "errors doubled", Evidence: "https://example.com/dash"},
+	} {
+		if err := report.Validate(); err != nil {
+			t.Fatalf("%+v: %v", report, err)
 		}
 	}
 }

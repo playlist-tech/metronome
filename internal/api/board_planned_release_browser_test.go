@@ -52,3 +52,26 @@ func TestBoardPagePlannedReleaseFromRealData(t *testing.T) {
 	page.check(`document.querySelector('[data-stage="deploy"] [data-release-tag="REL1"]')?.textContent === 'Release · New checkout totals'`)
 	page.check(`[...document.querySelectorAll('[data-release-tag="REL1"]')].length === 2`)
 }
+
+func TestBoardPageTagsOnlyTheSlicesInARelease(t *testing.T) {
+	boardBrowserPath(t)
+	eng, storage := boardEngine(t)
+	ok, ctx := boardRequireResult(t), t.Context()
+	ok(eng.SyncBacklog(ctx, "pat", "", "default", []flow.BacklogItem{{Ref: "EX-1", Title: "Bulk archive", Owner: "pat"}}))
+	tier := 1
+	ok(eng.StartPlan(ctx, "pat", "", "", "I1"))
+	ok(eng.ProposeRelease(ctx, "planner", "", "I1", flow.ReleaseChoice{New: &flow.ReleaseSpec{Name: "Bulk archive", Owner: "grace", Hypothesis: "Admins archive in bulk."}, Slices: []int{2}}))
+	ok(eng.ProposePlan(ctx, "planner", "", "I1", []flow.SliceSpec{
+		{Title: "Archive API", Repo: "acme/app", Approvers: []string{"rev"}},
+		{Title: "Admin screen", Repo: "acme/app", Approvers: []string{"rev"}},
+	}, ""))
+	ok(eng.ApprovePlan(ctx, "pat", "", "I1", &tier))
+	svc := api.NewService()
+	svc.Ready(eng, storage)
+	page := openBoardBrowser(t, svc)
+	page.open("/?workstream=default&stages=full")
+	page.waitFor(`document.querySelector('[data-stage="release"] [data-release="REL1"]')`)
+	page.check(`[...document.querySelectorAll('[data-release-tag="REL1"]')].length === 1`)
+	page.check(`[...document.querySelectorAll('[data-decorated]')].some(card => card.textContent.includes('Admin screen') && card.querySelector('[data-release-tag="REL1"]'))`)
+	page.check(`![...document.querySelectorAll('[data-decorated]')].some(card => card.textContent.includes('Archive API'))`)
+}

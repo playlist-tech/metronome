@@ -599,6 +599,7 @@ or management authority. An unauthorized write returns a role-specific 403 witho
 | Collaborator item-owner plan approve/send-back | Allowed under existing plan-gate and self-approval rules; another collaborator cannot approve/refuse that item |
 | Change item owner | Current item owner with a role, or operator; owner/operator may recover an unroled current owner; target needs a role |
 | Manual release-done | Active item owner, distinct recorded item approver, or operator, preserving sign-off ownership checks |
+| Planned-release health-check reports (`POST /v1/releases/{id}/steps`) | Release owner, workstream owner, operator or trusted in-process loop; no run tokens |
 | Failed-release `release fix`, `answer --choice fix-forward/release-done/drop`, MCP `fix_forward_release`, and Slack choices | Active item owner, distinct recorded item approver or operator; Slack also requires the delivered ask addressee. No run tokens or local-loop exception |
 | Revise criteria / permanently drop slice | Active item owner; slice drop also permits workstream owner/operator |
 | Limits, inherit, settings, repos, groups, sources, dispatchers, owners, collaborators, members, merge-hold release | Workstream owner/operator |

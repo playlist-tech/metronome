@@ -564,6 +564,8 @@ type decider struct {
 	newFlags            int
 	newReleases         int
 	rolloutTaken        map[string]int
+	rolloutSlotTaken    map[string]bool
+	releaseSlotTaken    map[string]bool
 	proposedReleases    map[string]*ReleaseChoice
 	releaseFinished     map[string]bool
 	runToken            string

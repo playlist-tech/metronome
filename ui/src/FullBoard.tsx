@@ -95,7 +95,7 @@ function StageStatusView({ status, compact }: { status: StageStatus; compact?: b
     <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap">
       {chip}
       {status.by && <Typography variant="caption" color="text.secondary">{status.by}</Typography>}
-      {status.link && <Link href={status.link} target="_blank" rel="noreferrer" variant="caption">Open ↗</Link>}
+      {status.link && /^https?:\/\//i.test(status.link) && <Link href={status.link} target="_blank" rel="noreferrer" variant="caption">Open ↗</Link>}
     </Stack>
     <Typography variant="body2" sx={{ fontSize: '0.75rem', lineHeight: 1.35 }}>{status.line}</Typography>
   </Stack>;
@@ -308,7 +308,9 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   }, []);
 
   const releases = synthetic?.releases ?? board.releases ?? [];
-  const releaseOf: Record<string, string> = synthetic?.releaseOf ?? Object.fromEntries(releases.flatMap(release => release.members.map(entry => [entry.itemId, release.id])));
+  const itemReleaseOf: Record<string, string> = synthetic?.releaseOf ?? Object.fromEntries(releases.flatMap(release => release.members.map(entry => [entry.itemId, release.id])));
+  const memberReleaseOf: Record<string, string> = synthetic?.releaseOf ?? Object.fromEntries(releases.flatMap(release => release.members.map(entry => [entry.id, release.id])));
+  const releaseFor = (entry: Entry) => releaseById.get(('item_id' in entry ? memberReleaseOf[entry.id] ?? memberReleaseOf[entry.item_id] : itemReleaseOf[entry.id]) ?? '');
   const releaseById = new Map(releases.map(release => [release.id, release]));
   const deployStatus = new Map((synthetic?.deploys ?? []).map(deploy => [deploy.entry.id, deploy.status]));
   const deployOf = new Map((synthetic?.deploys ?? []).map(deploy => [deploy.entry.id, deploy]));
@@ -324,7 +326,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   const deployCarry = (entry: Entry, status: StageStatus): Carry => {
     const ref = refOf(entry);
     const base = { kind: 'deploy' as const, id: entry.id, title: ref };
-    const release = releaseById.get(releaseOf['item_id' in entry ? entry.item_id : entry.id] ?? '');
+    const release = releaseFor(entry);
     if (release) return { ...base, ok: false, reason: `${ref} finishes with ${release.name}, not on its own.` };
     if (status.state === 'needs-person') return { ...base, ok: true, reason: `Drop to record that ${ref} is deployed` };
     return { ...base, ok: false, reason: status.state === 'moving' ? `CI/CD is still deploying ${ref}. It finishes when the pipeline reports.`
@@ -341,7 +343,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     const key = `${entry.id}:${index}`;
     const card = compact ? <CompactCard key={key} {...{ entry, lookup, selection }} /> :
       <ItemCard key={key} {...{ lookup, selection, changes }} {...('item_id' in entry ? { item: lookup.items.get(entry.item_id)!, slice: entry } : { item: entry })} />;
-    const release = releaseById.get(releaseOf['item_id' in entry ? entry.item_id : entry.id] ?? '');
+    const release = releaseFor(entry);
     const status = deployStatus.get(entry.id);
     if (!release && !status) return card;
     return <Decorated key={key} compact={compact} footer={<>

@@ -188,10 +188,13 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
     for sign-off at once.
   - Release runs the rollout steps in order. Each step observes for its window without holding a Release
     slot; the periodic tick wakes it when the window passes, and it then takes a Release slot, or waits as
-    queued until one is free, while the release runner checks health. The runner reads the release from
+    queued until one is free, while the release runner checks health. A slot freed by a command goes to a
+    queued rollout in the workstream before any waiting item. The runner reads the release from
     `GET /v1/releases?workstream=NAME` or `GET /v1/releases/{id}` and reports
     `POST /v1/releases/{id}/steps` with the step number and `passed` (a summary and an HTTP(S) evidence URL)
-    or `failed` (a reason). Every report is kept as evidence and frees the slot. A passing check starts the
+    or `failed` (a reason, and optionally an HTTP(S) evidence URL). Evidence URLs must be absolute HTTP(S)
+    without credentials. Only the release owner, a workstream owner, an instance operator or the trusted
+    in-process loop can report; run tokens cannot. Every report is kept as evidence and frees the slot. A passing check starts the
     next step's window, or completes the rollout after the last step; when the workstream's
     `release.rollout_person_tiers` covers the release's tier (the highest tier among its members), the step
     instead waits for the owner to `POST /v1/releases/{id}/advance` with the next step number. A failed

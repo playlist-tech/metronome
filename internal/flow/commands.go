@@ -2299,12 +2299,14 @@ func (d *decider) fillReleaseSlot(ws string) {
 }
 
 func (d *decider) fillReleaseSlots(ws string, free int) {
+	free -= d.releaseSlotsTakenNow(ws)
 	if d.holdRelease || free <= 0 {
 		return
 	}
+	free = d.takeQueuedRolloutSlots(ws, free)
 	var waiting []*Item
 	for _, w := range d.s.Items {
-		if w.Workstream == ws && !d.releaseFinished[w.ID] && ((w.Status == ItemAwaitingRelease && !d.s.finishesWithRelease(w)) || d.wantsReleaseSlot(w)) {
+		if w.Workstream == ws && !d.releaseFinished[w.ID] && !d.releaseSlotTaken[w.ID] && ((w.Status == ItemAwaitingRelease && !d.s.finishesWithRelease(w)) || d.wantsReleaseSlot(w)) {
 			waiting = append(waiting, w)
 		}
 	}
@@ -2315,6 +2317,10 @@ func (d *decider) fillReleaseSlots(ws string, free int) {
 
 func (d *decider) takeReleaseSlot(it *Item) {
 	if it.Status == ItemAwaitingRelease {
+		if d.releaseSlotTaken == nil {
+			d.releaseSlotTaken = map[string]bool{}
+		}
+		d.releaseSlotTaken[it.ID] = true
 		d.emit(EvReleaseSlotTaken, itemRef{ItemID: it.ID})
 		return
 	}
@@ -2522,7 +2528,7 @@ func (d *decider) tick() {
 	held := map[string]int{}
 	waiting := map[string][]*Item{}
 	for _, it := range d.s.Items {
-		if d.holdsReleaseSlot(it) {
+		if d.holdsReleaseSlot(it) || d.releaseSlotTaken[it.ID] {
 			held[it.Workstream]++
 		} else if ((it.Status == ItemAwaitingRelease && !d.s.finishesWithRelease(it)) || d.wantsReleaseSlot(it)) && !parked[it.ID] {
 			waiting[it.Workstream] = append(waiting[it.Workstream], it)

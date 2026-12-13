@@ -754,13 +754,15 @@ func (p RolloutReport) Validate() error {
 	}
 	switch p.Outcome {
 	case "passed":
-		evidence, err := url.Parse(p.Evidence)
-		if strings.TrimSpace(p.Summary) == "" || err != nil || evidence.Hostname() == "" || evidence.User != nil || (evidence.Scheme != "https" && evidence.Scheme != "http") {
+		if strings.TrimSpace(p.Summary) == "" || !evidenceURL(p.Evidence) {
 			return fail(CodeInvalid, "a passed health check needs a summary and an absolute HTTP(S) evidence URL without credentials")
 		}
 	case "failed":
 		if strings.TrimSpace(p.Reason) == "" {
 			return fail(CodeInvalid, "a failed health check needs a reason")
+		}
+		if p.Evidence != "" && !evidenceURL(p.Evidence) {
+			return fail(CodeInvalid, "health check evidence must be an absolute HTTP(S) URL without credentials")
 		}
 	default:
 		return fail(CodeInvalid, "health check outcome must be passed or failed")
@@ -768,8 +770,24 @@ func (p RolloutReport) Validate() error {
 	return nil
 }
 
+func evidenceURL(raw string) bool {
+	evidence, err := url.Parse(raw)
+	return err == nil && evidence.Hostname() != "" && evidence.User == nil && (evidence.Scheme == "https" || evidence.Scheme == "http")
+}
+
+func (d *decider) mayReportRollout(ctx context.Context, r *PlannedRelease) error {
+	ws := d.s.Workstreams[r.Workstream]
+	if isLocalLoop(ctx) || d.actor == r.Owner || d.cfg.isOperator(d.actor) || (ws != nil && slices.Contains(ws.Owners, d.actor)) {
+		return nil
+	}
+	return fail(CodeForbidden, "only release owner %s, a workstream owner or an instance operator can report health checks for release %s", r.Owner, r.ID)
+}
+
 func (e *Engine) ReportRolloutStep(ctx context.Context, actor, requestID, releaseID string, report RolloutReport) (Result, error) {
 	return e.releaseCommand(ctx, actor, requestID, releaseID, false, func(d *decider, r *PlannedRelease) error {
+		if err := d.mayReportRollout(ctx, r); err != nil {
+			return err
+		}
 		if err := report.Validate(); err != nil {
 			return err
 		}
@@ -879,30 +897,63 @@ func (d *decider) awaitPlannedRelease(it *Item) {
 	}
 }
 
+func (d *decider) releaseSlotsTakenNow(ws string) int {
+	taken := d.rolloutTaken[ws]
+	for _, held := range []map[string]bool{d.releaseSlotTaken, d.heldReleaseSlots} {
+		for id := range held {
+			if it := d.s.Items[id]; it != nil && it.Workstream == ws {
+				taken++
+			}
+		}
+	}
+	return taken
+}
+
+func (d *decider) takeQueuedRolloutSlots(ws string, free int) int {
+	for _, r := range d.s.sortedPlannedReleases() {
+		if free <= 0 {
+			break
+		}
+		if r.Workstream == ws && r.Status == PlannedReleaseRolling && r.Phase == RolloutQueued && !d.rolloutSlotTaken[r.ID] {
+			d.takeRolloutSlot(r)
+			free--
+		}
+	}
+	return free
+}
+
+func (d *decider) takeRolloutSlot(r *PlannedRelease) {
+	d.countRolloutSlot(r)
+	d.emit(EvRolloutSlotTaken, releaseRef{ReleaseID: r.ID, Step: r.Step + 1})
+}
+
+func (d *decider) countRolloutSlot(r *PlannedRelease) {
+	if d.rolloutTaken == nil {
+		d.rolloutTaken = map[string]int{}
+	}
+	if d.rolloutSlotTaken == nil {
+		d.rolloutSlotTaken = map[string]bool{}
+	}
+	d.rolloutTaken[r.Workstream]++
+	d.rolloutSlotTaken[r.ID] = true
+}
+
 func (d *decider) tickPlannedReleases() {
-	free := map[string]int{}
 	slotFree := func(ws string) bool {
-		if _, ok := free[ws]; !ok {
-			free[ws] = d.s.Workstreams[ws].Limits().Release - d.s.StageUsage(ws).Release - len(d.heldReleaseSlots)
-		}
-		if d.holdRelease || free[ws] <= 0 {
-			return false
-		}
-		free[ws]--
-		if d.rolloutTaken == nil {
-			d.rolloutTaken = map[string]int{}
-		}
-		d.rolloutTaken[ws]++
-		return true
+		return !d.holdRelease && d.s.Workstreams[ws].Limits().Release-d.s.StageUsage(ws).Release-d.releaseSlotsTakenNow(ws) > 0
 	}
 	for _, r := range d.s.sortedPlannedReleases() {
 		switch {
 		case r.Status == PlannedReleasePlanned && d.s.releaseReady(r):
 			d.emit(EvPlannedReleaseStarted, releaseRef{ReleaseID: r.ID})
 		case r.Status == PlannedReleaseRolling && r.Phase == RolloutObserving && !d.now.Before(r.WakeAt):
-			d.emit(EvRolloutStepWoken, rolloutStepWoken{ReleaseID: r.ID, Step: r.Step + 1, TakesSlot: slotFree(r.Workstream)})
-		case r.Status == PlannedReleaseRolling && r.Phase == RolloutQueued && slotFree(r.Workstream):
-			d.emit(EvRolloutSlotTaken, releaseRef{ReleaseID: r.ID, Step: r.Step + 1})
+			takes := slotFree(r.Workstream)
+			if takes {
+				d.countRolloutSlot(r)
+			}
+			d.emit(EvRolloutStepWoken, rolloutStepWoken{ReleaseID: r.ID, Step: r.Step + 1, TakesSlot: takes})
+		case r.Status == PlannedReleaseRolling && r.Phase == RolloutQueued && !d.rolloutSlotTaken[r.ID] && slotFree(r.Workstream):
+			d.takeRolloutSlot(r)
 		case r.Status == PlannedReleaseRolling && r.Phase == RolloutChecking && !d.now.Before(r.CheckingSince.Add(d.cfg.StallTimeout)):
 			d.emit(EvRolloutStepReported, rolloutStepReported{ReleaseID: r.ID, Next: RolloutPaused, RolloutStepResult: RolloutStepResult{
 				Step: r.Step + 1, Audience: r.step().Audience, Outcome: "failed", Reason: fmt.Sprintf("no health check was reported within %s", d.cfg.StallTimeout), By: SystemActor, At: d.now,

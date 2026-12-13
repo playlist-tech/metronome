@@ -2284,12 +2284,13 @@ a verify ask for the item owner. Runners must not sign off or use `metronome rel
 ### Rollout runners
 
 A [planned release](../SPEC.md#26-release) with a rollout plan is not claimed like item-level Release. A rollout
-runner reads `GET /v1/releases?workstream=NAME` and acts on each release whose `status` is `rolling_out`:
+runner reads `GET /v1/releases?workstream=NAME` and acts on each release whose `status` is `rolling_out`. It reports
+as the release owner, a workstream owner or an instance operator; other contributors and run tokens are refused:
 
 - at the start of each step (`phase` `observing`), expose the step's `audience` with the plan's `flag`;
 - when `phase` is `checking`, the observation window has passed and the release holds a Release slot: run the
   step's `health_check` and report `POST /v1/releases/{id}/steps` with `{"step":N,"outcome":"passed","summary":…,"evidence":…}`
-  or `{"step":N,"outcome":"failed","reason":…}`, where `N` is `step + 1`;
+  or `{"step":N,"outcome":"failed","reason":…}`, where `N` is `step + 1`; any `evidence` is an absolute HTTP(S) URL without credentials;
 - after a failed check (`phase` `paused`), apply the plan's `rollback` if the owner asks for it; only the owner resumes.
 
 Runners never advance a step that waits for a person (`phase` `person`) and never sign off.
