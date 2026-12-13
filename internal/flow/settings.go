@@ -296,6 +296,11 @@ func (ws *Workstream) visitSettings(visit func(string, string, func())) {
 	visitSettingGroup(releaseFields, &ws.OwnRelease, defaults.Release, visit)
 	visitSettingGroup(planGateFields, &ws.OwnPlanGate, defaults.PlanGate, visit)
 	visitSettingGroup(limitFields, &ws.OwnLimits, defaults.Limits, visit)
+	stages := SettingSourceBuiltIn
+	if ws.OwnStages != nil {
+		stages = SettingSourceWorkstream
+	}
+	visit("stages", stages, func() { ws.OwnStages, ws.StageSkips = nil, nil })
 }
 
 var WorkstreamSettingFields = func() []string {

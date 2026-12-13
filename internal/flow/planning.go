@@ -281,6 +281,7 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 			return err
 		}
 		if it.Status == ItemReady {
+			d.recordStageSkips(it, it.PredictedTier, StageRefine)
 			d.emit(EvPlanStarted, itemRef{ItemID: it.ID})
 			driverActor, auth, granted, selfClaim := d.actor, AuthFrom(ctx), d.runGrant.RunID != "", true
 			requestVerified := it.Assignment == nil && VerifiedAuth(ctx) != nil

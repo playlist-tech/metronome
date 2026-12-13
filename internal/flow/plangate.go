@@ -192,6 +192,7 @@ func (d *decider) applyPlanGate(it *Item, owner string, sliceCount int, decision
 	for index := first; index < len(d.events); index++ {
 		d.gateEvents[index] = true
 	}
+	d.recordStageSkips(it, tier, StageTest, StageRelease)
 }
 
 func (d *decider) lastFlagID() string {

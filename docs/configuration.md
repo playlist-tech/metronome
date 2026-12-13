@@ -551,7 +551,7 @@ for chart checks and image upgrades.
 - `workstream_defaults`: optional object with `review`, `merge`, `release`, `plan_gate` and `limits`, using
   the same fields and validation as workstream entries. Unknown fields are refused, including inside
   `review` and other nested settings. Workstream-only fields such as `name`, `owners`, `members`, `collaborators`, `run_as`,
-  `adopt_label`, `owner_on_claim`, `repos` and `groups` are not allowed. Each field resolves from the workstream's own
+  `adopt_label`, `owner_on_claim`, `repos`, `groups`, `stages` and `stage_skips` are not allowed. Each field resolves from the workstream's own
   value, then the instance default, then the built-in value. This applies to file-declared and runtime-created
   workstreams, including `default`. The service loads canonical values (for example, it lowercases,
   sorts and deduplicates bot logins and strips their `[bot]` suffix). For example:
@@ -623,6 +623,19 @@ for chart checks and image upgrades.
   can change groups at runtime, never a run token. Workstream groups are returned on `/v1/workstreams`
   and `/v1/board`, so when `anonymous_reads` is enabled, group names and memberships are visible to
   unauthenticated readers alongside workstream names.
+- `stages`: optional list of the stages the workstream uses, from `backlog`, `refine`, `plan`, `execute`, `test`,
+  `review`, `deploy` and `release` (case-insensitive, deduplicated, stored in that order without `backlog`, which is
+  always on). It must include `plan`, `execute` and `review`. Omit to keep the current list; a workstream that never
+  sets one uses the built-in `["plan","execute","review","release"]`. A stage that is not listed has no limit, no
+  claims and no runs, and is not shown on the board, the CLI or the API. Release cannot be left out while an item is
+  in or waiting for Release. Set at runtime with `metronome workstream set NAME --stages plan,execute,review` or
+  `POST /v1/workstreams/{name}/stages`; return to the built-in list with `--inherit stages`.
+- `stage_skips`: optional list of rules that skip an optional stage (`refine`, `test` or `release`) the workstream
+  lists, for example `[{"stage":"test","max_tier":1},{"stage":"release","label":"internal"}]`. Each rule sets one
+  or more of `max_tier` (0 to 3), `label` and `criteria` (`present` or `none`), and skips the stage when all of them
+  hold for the item. Needs `stages` in the same entry; at most 20 rules. The skip is recorded on the item and shown
+  on its timeline. See [stage presets](../SPEC.md#2-the-loop-seven-stages). On the CLI, pass
+  `--stage-skips "test:max_tier=1;release:label=internal"` together with `--stages`.
 - `review`: optional partial settings for reviews and rework. `changes_requested` defaults to true, `fix_command`
   to `/metronome fix` (empty disables), `quiet_period` to `10m` (`0` disables automatic triage; whole seconds up to seven
   days). `trust` accepts `auto`, `all`, `write`, `approvers` or an array of logins. `auto` counts people on

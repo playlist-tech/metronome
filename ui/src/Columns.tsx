@@ -3,7 +3,7 @@ import { useContext } from 'react';
 import { stages, type Ask, type Board, type HeldThread, type Item, type PR, type ReviewRead, type Run, type Slice, type Workstream } from './api';
 import { criteriaAskRevisions } from './criteria';
 import { useNow } from './clock';
-import { capacity, capacityState, duration, itemAsks, leaseState, skillRef, skillText, sliceColumn, slotHolders, validRepo, type Lookup, type Stage } from './derive';
+import { capacity, capacityState, duration, itemAsks, leaseState, skillRef, skillText, sliceColumn, slotHolders, usesStage, validRepo, type Lookup, type Stage } from './derive';
 import { emptyStage, StageHealthDot, workstreamLoops } from './Health';
 import { autoMergeHoldText, mergeHoldText, proposalText, reviewHoldReleaseHint } from './nextStep';
 import { BoardLink, Navigation } from './Rail';
@@ -315,6 +315,7 @@ export function Columns({ board, full, workstream, lookup, selection, changes, f
     ...(framed ? { flex: 1, minHeight: 0, overflowY: 'hidden' } : undefined),
     '@media (max-width: 767px)': { flexDirection: 'column' } }}>
     {stages.map((stage, index) => {
+      if (!usesStage(workstream, stage)) return null;
       const key = stage.toLowerCase() as Lowercase<typeof stage>;
       const used = workstream.usage[key];
       const limit = workstream.limits[key];

@@ -142,6 +142,11 @@ type GroupsRequest struct {
 	Groups []string `json:"groups"`
 }
 
+type StagesRequest struct {
+	Stages     []string             `json:"stages"`
+	StageSkips []flow.StageSkipRule `json:"stage_skips"`
+}
+
 type ProposeRequest struct {
 	Slices    []flow.SliceSpec    `json:"slices"`
 	Decisions []flow.PlanDecision `json:"decisions,omitempty"`
@@ -411,6 +416,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/groups", command(func(r *http.Request, c call, req GroupsRequest) (flow.Result, error) {
 		return eng.SetWorkstreamGroups(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.Groups)
+	}))
+	mux.HandleFunc("POST /v1/workstreams/{name}/stages", command(func(r *http.Request, c call, req StagesRequest) (flow.Result, error) {
+		return eng.SetWorkstreamStages(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.Stages, req.StageSkips)
 	}))
 	mux.HandleFunc("GET /v1/runs/{id}/plan-history", s.planHistory)
 	mux.HandleFunc("GET /v1/workstreams", func(w http.ResponseWriter, r *http.Request) {

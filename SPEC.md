@@ -19,6 +19,36 @@ One shared tracker where agents, local or cloud, pick up work and people set the
 
 Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to the backlog. Each stage has skills, context, and an exit gate.
 
+Stage presets (Decided): each workstream lists the stages it uses from the fixed vocabulary `backlog`,
+`refine`, `plan`, `execute`, `test`, `review`, `deploy` and `release`, proposed in
+[docs/stages-design.md](docs/stages-design.md). Plan, Execute and Review must be listed; Backlog is always on
+and is dropped from the stored list. The built-in list is today's preset `plan, execute, review, release`, so a
+workstream that sets nothing does not change. Set it with `workstream set NAME --stages STAGE,...`,
+`POST /v1/workstreams/{name}/stages` (`{"stages":[...],"stage_skips":[...]}`) or the instance file's
+`stages` and `stage_skips`; `--inherit stages` returns to the built-in list and clears the skip rules.
+A stage that is not listed does not exist for the workstream: it has no limit in `/v1/workstreams`, the
+board or `workstream list`, takes no claims and creates no runs. Without Release, every tier finishes at its
+last merge, a release claim naming the workstream or one of its items is refused, and the board shows no
+Release column. Release cannot be turned off while an item in the workstream is in or waiting for
+Release. Refine, Test and Deploy have no runs yet, so listing them changes only what the full-stage board
+shows.
+
+Stage skip rules (Decided): `stage_skips` lets an item skip an optional stage (`refine`, `test` or
+`release`) that the workstream uses. A rule names the stage and one or more conditions, all of which must
+hold: `max_tier` (the item's tier is at most N), `label` (the item has the label, case-insensitive) and
+`criteria` (`present` or `none` for the item's acceptance criteria). On the CLI a rule is written
+`STAGE:max_tier=N,label=NAME,criteria=present|none`, with rules separated by `;`. Refine rules are checked,
+with the predicted tier, when planning starts; Test and Release rules are checked, with the confirmed tier,
+when the plan is approved. The first matching rule for a stage records a `stage_skipped` event, written by
+`metronome`, with the stage, the rule and its text. The item keeps `skipped_stages`, and its timeline shows
+"skipped Test by the workstream rule: test when tier at most 1". A skip is recorded once and is not
+withdrawn when the item or the rule changes later. A skipped Release behaves as Release turned off for that
+item.
+
+Review's exit gate does not depend on Test: turning Test off or skipping it changes no review, approval or
+merge requirement. Per-criterion evidence, whether it comes from Test, CI or the builder, is not yet recorded
+as its own gate (Open).
+
 ### 2.1 Backlog
 
 - Purpose: discover, create, and prioritize work.
@@ -127,7 +157,9 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
   actor and reason. MCP sign-off displays and pins this criteria context; source intake cannot overwrite it.
   Items already awaiting release or releasing cannot receive an item criteria revision.
 - Exit gate: UAT signed off at tiers 2 and 3, the rollout approved per tier (a human for tiers 2 and 3, notify and veto for tiers 0 and 1), and cleanup scheduled.
-- Current implementation: final PR approval decides the release path. The default `2_and_3` policy
+- Current implementation: final PR approval decides the release path. A workstream whose stage list leaves
+  out `release`, or an item whose `stage_skips` rule skipped Release, finishes at its last merge whatever the
+  claim tiers say. The default `2_and_3` policy
   reserves Release capacity for tiers 2 and 3, `all` covers all tiers, and `none` skips Release so every
   tier finishes at its last merge. Switching to `none` leaves items in or waiting for Release on their
   existing path. An open release run can still report and raise its sign-off ask.
@@ -211,7 +243,8 @@ at restart. Startup application holds
 Release admission until the first tick after startup completes, whether scheduled, explicit, or implicit
 before a command.
 The `sources` object on `/v1/workstreams` and `/v1/board` reports `workstream`, `defaults`, or `built_in`
-for each field using configuration names. `workstream list --json` is the complete CLI view; the text list
+for each field using configuration names. `stages` has no instance-wide default, so it reports `workstream`
+or `built_in`. `workstream list --json` is the complete CLI view; the text list
 summarizes inherited instance fields on a `NAME from defaults:` line.
 
 Workstreams may belong to zero or more named `groups` (many-to-many, lowercase workstream-name format,

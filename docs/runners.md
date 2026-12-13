@@ -32,6 +32,7 @@ returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, o
   `merge.land_before_dependents`, `merge.classic_protection`
 - `release.claim_tiers`, `release.slice_gate` and `plan_gate.approval` (including the human approval tier)
 - `limits.ready`, `limits.plan`, `limits.execute`, `limits.review`, `limits.release`
+- `stages`, the workstream's stage list with its `stage_skips` rules, which is `workstream` or `built_in` only
 
 ## The loop
 
@@ -2619,6 +2620,9 @@ remaining slice has no PR, and creates no run, so a dispatcher retrying it leave
 An automatic claim skips that item and claims the next eligible one in the same pass; `--item` names the
 reason in a 409. The item shows the reason as its `release_wait` (below). Use `--item I1` to choose an item,
 `--assigned` to claim only assigned items, and `report RUN --note TEXT` to renew a standalone claim.
+A workstream whose [stage list](configuration.md) leaves out `release` has no Release work: a claim naming it,
+or one of its items, is refused with a 409, and its items finish at their last merge. An item whose
+`stage_skips` rule skipped Release finishes the same way.
 The brief identifies the claim and lease, item owner, confirmed tier, intent, details, acceptance criteria and
 labels; it lists each merged PR with its repository, number, URL, merge commit and merge time, plus
 earlier release attempts and any resolved failure asks. Earlier attempts are also available at

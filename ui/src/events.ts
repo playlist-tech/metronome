@@ -1,4 +1,4 @@
-import type { Board, CriteriaChange, Gate, SkillPin, Subject } from './api';
+import type { Board, CriteriaChange, Gate, SkillPin, StageSkipRule, Subject } from './api';
 import { lookupBoard, planGateText, skillRef, stages, subjectItem, type Lookup } from './derive';
 
 type EventData = Partial<CriteriaChange> & {
@@ -12,7 +12,7 @@ type EventData = Partial<CriteriaChange> & {
   summary?: string; trigger?: string; workstream?: string;
   subject?: Subject; flags?: string[]; groups?: string[]; slices?: unknown[]; slice_ids?: string[];
   gate?: Gate; limits?: Record<string, number>; success?: boolean; number?: number; plan_auto_start?: boolean;
-  tier?: number; confirmed_tier?: number; dropped_slices?: string[];
+  tier?: number; confirmed_tier?: number; dropped_slices?: string[]; stage?: string; rule?: StageSkipRule;
   name?: string; pin?: SkillPin; skill_pin?: SkillPin; old_commit?: string; new_commit?: string;
 };
 export type BoardEvent = { id: string; seq: number; at: string; actor?: string; type: string; data?: EventData };
@@ -89,6 +89,7 @@ export function eventSentence(event: BoardEvent, lookup: Lookup) {
       case 'release_reported': text = data.outcome === 'failed' ? `Release of ${name} failed: ${data.reason}` : `${actor} reported release of ${name}: ${data.summary}`; break;
       case 'item_dropped': text = `${actor} dropped ${name}${data.dropped_slices?.length ? `; dropped slices: ${data.dropped_slices.join(', ')}` : ''}`; break;
       case 'item_done': text = `${name} is done`; break;
+      case 'stage_skipped': if (data.stage && data.rule) text = `${name} skipped ${stageName(data.stage)} by the workstream rule: ${data.rule.stage} when ${skipRuleText(data.rule)}`; break;
       case 'release_done': text = `${actor} ${data.signoff ? 'signed off on' : 'completed'} release for ${name}`; break;
     }
   }
@@ -263,4 +264,17 @@ export async function readEvents(board: Board, previous: EventState, eventPage: 
     if (page.length < pageSize) return {recent: events, index, activity, pending};
     after = page[page.length - 1].seq;
   }
+}
+
+function stageName(stage: string) {
+  return stage.charAt(0).toUpperCase() + stage.slice(1);
+}
+
+function skipRuleText(rule: StageSkipRule) {
+  const conditions: string[] = [];
+  if (rule.max_tier !== undefined) conditions.push(`tier at most ${rule.max_tier}`);
+  if (rule.label) conditions.push(`label ${rule.label}`);
+  if (rule.criteria === 'present') conditions.push('acceptance criteria present');
+  if (rule.criteria === 'none') conditions.push('no acceptance criteria');
+  return conditions.join(', ');
 }

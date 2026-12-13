@@ -1,6 +1,8 @@
 # Stages, rollout and watchers: design
 
-Status: proposal. The full-stage board exists as a preview, described in [board-stages.md](board-stages.md); nothing else here is implemented. It extends the stage list in [SPEC.md](../SPEC.md) and the runner contract in [runners.md](runners.md).
+Status: proposal. The full-stage board exists as a preview, described in [board-stages.md](board-stages.md).
+Stage presets and skip rules are implemented as described in [SPEC.md](../SPEC.md#2-the-loop-seven-stages); nothing
+else here is implemented. It extends the stage list in [SPEC.md](../SPEC.md) and the runner contract in [runners.md](runners.md).
 
 ## The line
 
@@ -159,8 +161,8 @@ A view of the line next to the board: sources on one side, stages as stations wi
 
 ## Rollout of this work
 
-1. The full-stage board, behind `stages=full`, drawn from today's data.
-2. Stage presets: a per-workstream stage list, per-item skip rules, and a visible skipped state.
+1. The full-stage board, behind `stages=full`, drawn from today's data. Done.
+2. Stage presets: a per-workstream stage list, per-item skip rules, and a visible skipped state. Done.
 3. A paged read of recently finished items, for the Done column and page.
 4. A refine status, refine dispatchers, runner check-ins and choosing who refines from the board.
 5. The Deploy stage: the adapter contract and a first deploy-watcher adapter, and recording a manual deploy.

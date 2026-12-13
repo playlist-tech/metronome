@@ -301,6 +301,7 @@ func renameFieldClassification() map[string]string {
 		"traverse": `
 			State.accessRequests{value}{struct}
 			Slice.TriageAsk{struct} Slice.withdrawnApproval{struct}
+			Item.SkippedStages[]{struct} StageSkip.Rule{struct} Workstream.StageSkips[]{struct}
  AutoMergeAttempt.AutoMergeStart{struct} AutoMergeAttempt.Record{struct}
  AutoMergeRecord.Approvals[]{struct} AutoMergeRecord.Policy{struct} Slice.LastAutoMergeAttempt{struct}
 			ReviewScope.RunWindows[]{struct} Slice.RunWindows[]{struct} Slice.RunnerNotes[]{struct} SliceHistory.RunnerNotes[]{struct}
@@ -501,6 +502,7 @@ func renameFieldClassification() map[string]string {
 			ruleIndex.eventType ruleIndex.ws slackAskOwner.action slackAskOwner.person
 			slackAskOwner.recipient sourceProvenance.source sourceProvenance.workstream stageAck.Head
 			stageKey.Head stageKey.Stage
+			StageSkip.Stage StageSkipRule.Criteria StageSkipRule.Label StageSkipRule.Stage Workstream.OwnStages[]
 		`,
 	} {
 		for _, field := range strings.Fields(fields) {

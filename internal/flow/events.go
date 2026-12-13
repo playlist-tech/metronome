@@ -1185,6 +1185,18 @@ func (s *State) apply(e Event) error {
 			return errUnknown("workstream", p.Workstream)
 		}
 		ws.Repos = p.Repos
+	case EvWorkstreamStagesSet:
+		var p workstreamStages
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		return s.applyWorkstreamStagesSet(p)
+	case EvStageSkipped:
+		var p stageSkipped
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		return s.applyStageSkipped(p)
 	case EvWorkstreamGroupsSet:
 		var p workstreamGroups
 		if err := json.Unmarshal(e.Data, &p); err != nil {

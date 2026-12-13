@@ -1,0 +1,321 @@
+package flow_test
+
+import (
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jystringfellow/metronome/internal/flow"
+)
+
+var fullStages = []string{"refine", "plan", "execute", "test", "review", "deploy", "release"}
+
+func (h *harness) workstreamView(name string) flow.WorkstreamView {
+	h.t.Helper()
+	var views []flow.WorkstreamView
+	h.eng.View(func(s *flow.State) { views = s.WorkstreamViews() })
+	for _, view := range views {
+		if view.Name == name {
+			return view
+		}
+	}
+	h.t.Fatalf("no workstream %s", name)
+	return flow.WorkstreamView{}
+}
+
+func (h *harness) stageItem(ws, ref string, tier int, labels ...string) string {
+	h.t.Helper()
+	h.ok(h.eng.SyncBacklog(ctx(), "pat", "", ws, []flow.BacklogItem{{Ref: ref, Title: ref, Owner: "pat", PredictedTier: intp(tier), Labels: labels}}))
+	var id string
+	h.eng.View(func(s *flow.State) {
+		for _, it := range s.Items {
+			if it.Ref == ref {
+				id = it.ID
+			}
+		}
+	})
+	return id
+}
+
+func (h *harness) planStageItem(ws, id string, tier int) []flow.Event {
+	h.t.Helper()
+	events := h.ok(h.eng.StartPlan(ctx(), "pat", "", ws, id)).Events
+	h.ok(h.eng.ProposePlan(ctx(), "planner", "", id, []flow.SliceSpec{{Title: "Change", Repo: "acme/app", Approvers: []string{"rev"}}}, "approver"))
+	return append(events, h.ok(h.eng.ApprovePlan(ctx(), "pat", "", id, &tier)).Events...)
+}
+
+func (h *harness) reviewStageSlice(ws string) (string, []string) {
+	h.t.Helper()
+	var types []string
+	record := func(result flow.Result) {
+		for _, event := range result.Events {
+			types = append(types, event.Type)
+		}
+	}
+	claim := h.claimIn(ws)
+	id := claim.SliceID
+	record(h.ok(h.eng.Submit(ctx(), "runner", "", claim.RunID, "metronome/"+id)))
+	record(h.ok(h.eng.PROpened(ctx(), "github", "", id, "acme/app", 10, "sha-"+id)))
+	record(h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-"+id, true)))
+	record(h.ok(h.eng.ReadyForReview(ctx(), "github", "", id)))
+	if got := h.item(h.slice(id).ItemID).Status; got != flow.ItemExecuting {
+		h.t.Fatalf("item is %s before review approved", got)
+	}
+	record(h.ok(h.eng.PRApproved(ctx(), "github", "", id, "sha-"+id, "rev")))
+	return id, types
+}
+
+func TestWorkstreamStagesDefaultToTodaysPreset(t *testing.T) {
+	h := newHarness(t, nil)
+	h.workstream("team", flow.PartialLimits{})
+	view := h.workstreamView("team")
+	if !slices.Equal(view.Stages, []string{"plan", "execute", "review", "release"}) || view.Sources["stages"] != flow.SettingSourceBuiltIn {
+		t.Fatalf("stages = %v from %s", view.Stages, view.Sources["stages"])
+	}
+	data, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		Limits map[string]int `json:"limits"`
+		Stages []string       `json:"stages"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if want := (map[string]int{"ready": 10, "plan": 3, "execute": 5, "review": 8, "release": 2}); !reflect.DeepEqual(wire.Limits, want) {
+		t.Fatalf("limits = %v", wire.Limits)
+	}
+}
+
+func TestWorkstreamStagesValidation(t *testing.T) {
+	h := newHarness(t, nil)
+	h.workstream("team", flow.PartialLimits{})
+	for _, bad := range []struct {
+		stages []string
+		skips  []flow.StageSkipRule
+		want   string
+	}{
+		{[]string{"plan", "execute", "review", "ship"}, nil, `unknown stage "ship"`},
+		{[]string{"plan", "execute"}, nil, "must include plan, execute and review"},
+		{fullStages, []flow.StageSkipRule{{Stage: "deploy", Label: "docs"}}, "only refine, test and release can be skipped"},
+		{[]string{"plan", "execute", "review"}, []flow.StageSkipRule{{Stage: "test", MaxTier: intp(1)}}, "does not use test"},
+		{fullStages, []flow.StageSkipRule{{Stage: "test"}}, "needs max_tier, label or criteria"},
+		{fullStages, []flow.StageSkipRule{{Stage: "test", MaxTier: intp(4)}}, "max_tier must be 0 to 3"},
+		{fullStages, []flow.StageSkipRule{{Stage: "test", Criteria: "some"}}, "criteria must be present or none"},
+	} {
+		_, err := h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", bad.stages, bad.skips)
+		wantCode(t, err, flow.CodeInvalid)
+		if !strings.Contains(err.Error(), bad.want) {
+			t.Fatalf("%v: %v", bad.stages, err)
+		}
+	}
+	h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", []string{"Release", "review", "backlog", " execute", "plan", "review"}, nil))
+	if got := h.workstreamView("team"); !slices.Equal(got.Stages, []string{"plan", "execute", "review", "release"}) || got.Sources["stages"] != flow.SettingSourceWorkstream {
+		t.Fatalf("stages = %v from %s", got.Stages, got.Sources["stages"])
+	}
+	if result := h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", []string{"plan", "execute", "review", "release"}, nil)); len(result.Events) != 0 {
+		t.Fatal("unchanged stages wrote events")
+	}
+	_, err := h.eng.SetWorkstreamStages(ctx(), "outsider", "", "team", fullStages, nil)
+	wantCode(t, err, flow.CodeForbidden)
+	h.ok(h.eng.InheritWorkstreamSettings(ctx(), "pat", "", "team", []string{"stages"}))
+	if got := h.workstreamView("team"); got.Sources["stages"] != flow.SettingSourceBuiltIn {
+		t.Fatal(got.Sources["stages"])
+	}
+}
+
+func TestFullStageWorkstreamSkipsTestByRule(t *testing.T) {
+	h := newHarness(t, nil)
+	h.workstream("full", flow.PartialLimits{})
+	rules := []flow.StageSkipRule{{Stage: "test", MaxTier: intp(1)}, {Stage: "refine", Label: "small"}}
+	h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", "full", fullStages, rules))
+	h.eng = h.reload()
+	view := h.workstreamView("full")
+	if !slices.Equal(view.Stages, fullStages) || len(view.StageSkips) != 2 {
+		t.Fatalf("view = %v %v", view.Stages, view.StageSkips)
+	}
+
+	small := h.stageItem("full", "ACME-1", 1, "small")
+	large := h.stageItem("full", "ACME-2", 2)
+	smallEvents := h.planStageItem("full", small, 1)
+	if got := eventTypes(smallEvents); got[0] != flow.EvStageSkipped || got[1] != flow.EvPlanStarted {
+		t.Fatalf("plan start events = %v", got)
+	}
+	var skipped []map[string]any
+	for _, event := range smallEvents {
+		if event.Type == flow.EvStageSkipped {
+			var payload map[string]any
+			if err := json.Unmarshal(event.Data, &payload); err != nil {
+				t.Fatal(err)
+			}
+			if event.Actor != flow.SystemActor {
+				t.Fatal(event.Actor)
+			}
+			skipped = append(skipped, payload)
+		}
+	}
+	if len(skipped) != 2 || skipped[0]["stage"] != "refine" || skipped[0]["reason"] != "label small" ||
+		skipped[1]["stage"] != "test" || skipped[1]["reason"] != "tier at most 1" {
+		t.Fatalf("skips = %v", skipped)
+	}
+	if got := h.item(small).SkippedStages; !reflect.DeepEqual(got, []flow.StageSkip{{Stage: "refine", Rule: rules[1]}, {Stage: "test", Rule: rules[0]}}) {
+		t.Fatalf("recorded skips = %+v", got)
+	}
+	if got := eventTypes(h.planStageItem("full", large, 2)); slices.Contains(got, flow.EvStageSkipped) {
+		t.Fatalf("tier 2 item skipped a stage: %v", got)
+	}
+	if len(h.item(large).SkippedStages) != 0 {
+		t.Fatal(h.item(large).SkippedStages)
+	}
+
+	h.eng = h.reload()
+	if got := h.item(small).SkippedStages; len(got) != 2 {
+		t.Fatalf("skips after replay = %+v", got)
+	}
+	first, _ := h.reviewStageSlice("full")
+	h.ok(h.eng.PRMerged(ctx(), "github", "", first, ""))
+	second, _ := h.reviewStageSlice("full")
+	h.ok(h.eng.PRMerged(ctx(), "github", "", second, ""))
+	if got := h.item(small).Status; got != flow.ItemDone {
+		t.Fatalf("tier 1 item is %s", got)
+	}
+	if got := h.item(large); got.Status != flow.ItemReleasing || !got.HoldsRelease {
+		t.Fatalf("tier 2 item is %s holding release %t", got.Status, got.HoldsRelease)
+	}
+	h.ok(h.eng.ClaimRelease(ctx(), "pat", "", flow.ReleaseClaimRequest{Runner: "release-runner", Workstream: "full", Item: large}))
+}
+
+func TestReleaseSkippedByRuleFinishesAtMerge(t *testing.T) {
+	h := newHarness(t, nil)
+	h.workstream("team", flow.PartialLimits{})
+	h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", []string{"plan", "execute", "review", "release"}, []flow.StageSkipRule{{Stage: "release", Label: "internal"}}))
+	id := h.stageItem("team", "ACME-1", 2, "Internal")
+	h.planStageItem("team", id, 2)
+	if got := h.item(id).SkippedStages; len(got) != 1 || got[0].Stage != "release" {
+		t.Fatalf("skips = %+v", got)
+	}
+	slice, _ := h.reviewStageSlice("team")
+	h.ok(h.eng.PRMerged(ctx(), "github", "", slice, ""))
+	if got := h.item(id); got.Status != flow.ItemDone || got.HoldsRelease {
+		t.Fatalf("item is %s holding release %t", got.Status, got.HoldsRelease)
+	}
+}
+
+func TestStagesOffHaveNoLimitClaimOrRun(t *testing.T) {
+	h := newHarness(t, nil)
+	h.workstream("lean", flow.PartialLimits{})
+	h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", "lean", []string{"plan", "execute", "review"}, nil))
+	view := h.workstreamView("lean")
+	if !slices.Equal(view.Stages, []string{"plan", "execute", "review"}) {
+		t.Fatal(view.Stages)
+	}
+	data, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		Limits map[string]int `json:"limits"`
+		Usage  map[string]int `json:"usage"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := wire.Limits["release"]; ok {
+		t.Fatalf("limits = %v", wire.Limits)
+	}
+	if _, ok := wire.Usage["release"]; ok {
+		t.Fatalf("usage = %v", wire.Usage)
+	}
+
+	id := h.stageItem("lean", "ACME-1", 3)
+	h.planStageItem("lean", id, 3)
+	slice, _ := h.reviewStageSlice("lean")
+	merged := h.ok(h.eng.PRMerged(ctx(), "github", "", slice, ""))
+	for _, event := range merged.Events {
+		if strings.Contains(event.Type, "release") {
+			t.Fatalf("merge in a workstream without Release wrote %s", event.Type)
+		}
+	}
+	if got := h.item(id); got.Status != flow.ItemDone || got.HoldsRelease {
+		t.Fatalf("item is %s holding release %t", got.Status, got.HoldsRelease)
+	}
+	if got := h.usage().Release; got != 0 {
+		t.Fatal(got)
+	}
+	_, err = h.eng.ClaimRelease(ctx(), "pat", "", flow.ReleaseClaimRequest{Runner: "release-runner", Workstream: "lean"})
+	wantCode(t, err, flow.CodeConflict)
+	if !strings.Contains(err.Error(), "does not use the Release stage") {
+		t.Fatal(err)
+	}
+}
+
+func TestReleaseCannotTurnOffWhileItemsWaitForIt(t *testing.T) {
+	h := newHarness(t, nil)
+	h.workstream("team", flow.PartialLimits{Release: intp(0)})
+	id := h.stageItem("team", "ACME-1", 2)
+	h.planStageItem("team", id, 2)
+	slice, _ := h.reviewStageSlice("team")
+	h.ok(h.eng.PRMerged(ctx(), "github", "", slice, ""))
+	if got := h.item(id).Status; got != flow.ItemAwaitingRelease {
+		t.Fatal(got)
+	}
+	_, err := h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", []string{"plan", "execute", "review"}, nil)
+	wantCode(t, err, flow.CodeConflict)
+	h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", fullStages, nil))
+}
+
+func TestReviewGateDoesNotDependOnTest(t *testing.T) {
+	h := newHarness(t, nil)
+	cases := []struct {
+		name   string
+		stages []string
+		skips  []flow.StageSkipRule
+	}{
+		{"with-test", fullStages, nil},
+		{"without-test", []string{"plan", "execute", "review", "release"}, nil},
+		{"skips-test", fullStages, []flow.StageSkipRule{{Stage: "test", Criteria: flow.SkipCriteriaNone}}},
+	}
+	var sequences [][]string
+	for index, c := range cases {
+		h.workstream(c.name, flow.PartialLimits{})
+		h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", c.name, c.stages, c.skips))
+		id := h.stageItem(c.name, "ACME-"+c.name, 1)
+		h.planStageItem(c.name, id, 1)
+		if skipped := h.item(id).Skipped("test"); skipped != (index == 2) {
+			t.Fatalf("%s: test skipped = %t", c.name, skipped)
+		}
+		slice, types := h.reviewStageSlice(c.name)
+		merged := h.ok(h.eng.PRMerged(ctx(), "github", "", slice, ""))
+		sequences = append(sequences, append(types, eventTypes(merged.Events)...))
+		if got := h.item(id).Status; got != flow.ItemDone {
+			t.Fatalf("%s: item is %s", c.name, got)
+		}
+	}
+	for index := range sequences[1:] {
+		if !slices.Equal(sequences[0], sequences[index+1]) {
+			t.Fatalf("review events differ:\n%v\n%v", sequences[0], sequences[index+1])
+		}
+	}
+}
+
+func TestParseStageSkips(t *testing.T) {
+	rules, err := flow.ParseStageSkips("test:max_tier=1,label=docs; release:criteria=none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []flow.StageSkipRule{{Stage: "test", MaxTier: intp(1), Label: "docs"}, {Stage: "release", Criteria: "none"}}
+	if !reflect.DeepEqual(rules, want) {
+		t.Fatalf("%+v", rules)
+	}
+	if got := flow.StageSkipsText(rules); got != "test when tier at most 1, label docs; release when no acceptance criteria" {
+		t.Fatal(got)
+	}
+	for _, bad := range []string{"test", "test:tier=1", "test:max_tier=one"} {
+		if _, err := flow.ParseStageSkips(bad); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}

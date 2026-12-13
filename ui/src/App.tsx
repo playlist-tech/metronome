@@ -4,7 +4,7 @@ import { stages, useBoard, type Board, type Item, type Workstream } from './api'
 import { Attention, attentionRows, attentionSummary } from './Attention';
 import { ClockContext } from './clock';
 import { CapacityChip, Columns, RelativeTime } from './Columns';
-import { active, groupStreams, groupWorkstreams, lookupBoard, mineItems, planGateText, scopedBoard, sessionMine, type Lookup } from './derive';
+import { active, groupStreams, groupWorkstreams, lookupBoard, mineItems, planGateText, scopedBoard, sessionMine, usesStage, type Lookup } from './derive';
 import { eventSentence, type BoardEvent } from './events';
 import { DoneView } from './DoneView';
 import { FullBoard } from './FullBoard';
@@ -66,7 +66,7 @@ function MoonIcon() {
 
 function Capacity({ stream }: { stream: Workstream }) {
   return <Stack direction="row" gap={1} flexWrap="wrap" aria-label="Capacity">
-    {stages.map(stage => <CapacityChip key={stage} stream={stream} stage={stage} named />)}
+    {stages.filter(stage => usesStage(stream, stage)).map(stage => <CapacityChip key={stage} stream={stream} stage={stage} named />)}
   </Stack>;
 }
 
