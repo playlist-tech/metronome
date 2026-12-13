@@ -1200,6 +1200,38 @@ func TestBoardPagePeopleRoleChangeFocusLateResort(t *testing.T) {
 	page.check(`document.querySelector('[data-toast]')?.getAttribute('aria-live') === 'polite' && ` + toastText + ` === 'amy is now a collaborator.'`)
 }
 
+// TestBoardPagePeopleRoleChangeFocusFailure drives a role change whose request fails and checks keyboard focus lands
+// back on the person's role selector once it re-enables, rather than being left on the page body. The select is
+// disabled while the action is in flight, which blurs it; only the failure-path focus restoration puts it back.
+func TestBoardPagePeopleRoleChangeFocusFailure(t *testing.T) {
+	boardBrowserPath(t)
+	fixture := newBoardSessionBrowser(t, true, false, func(cfg *flow.Config) { cfg.SignIn = true; cfg.Operators = append(cfg.Operators, "planner") },
+		func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && r.URL.Path == "/v1/workstreams/default/owners/add" {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusConflict)
+					_, _ = w.Write([]byte(`{"message":"could not add owner"}`))
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+		})
+	boardRequireResult(t)(fixture.eng.AddCollaborator(t.Context(), "operator", "", "default", "sam"))
+	page := fixture.page
+	page.open("/?workstream=default")
+	fixture.signIn()
+	page.waitFor(managesPeople)
+	openPeople(page)
+	page.waitFor(personRole("sam", "Collaborator") + ` && !` + roleSelect("sam") + `.disabled`)
+	page.allowErrors(browserErrorEntry{"/v1/workstreams/default/owners/add", http.StatusConflict})
+	before := fixture.eng.LastSeq()
+	chooseOption(page, `[data-role-select="sam"]`, "owner")
+	page.waitFor(peopleStatus + ` === 'could not add owner' && ` + personRole("sam", "Collaborator") + ` && !` + roleSelect("sam") + `.disabled`)
+	page.waitFor(`document.activeElement === ` + roleSelect("sam") + ` && ` + roleSelect("sam") + `.value === 'collaborator'`)
+	fixture.noEventsSince(before)
+}
+
 // TestBoardPagePeopleSelfChange checks that demoting or removing yourself asks for a confirmation naming the loss of
 // people-management access, that cancelling changes nothing, and that confirming the demotion applies it.
 func TestBoardPagePeopleSelfChange(t *testing.T) {

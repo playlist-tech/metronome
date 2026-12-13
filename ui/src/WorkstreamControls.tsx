@@ -303,7 +303,7 @@ function PersonRow({ person, workstream, you, manage, lastOwner, operator, added
       ? [{ path: `${base}/owners/add`, body }, ...(person.collaborator ? [{ path: `${base}/collaborators/remove`, body }] : [])]
       : [...(person.collaborator ? [] : [{ path: `${base}/collaborators/add`, body, undo: { path: `${base}/collaborators/remove`, body } }]), { path: `${base}/owners/remove`, body }];
     const action: Action = { name: `role:${person.actor}`, path: steps[0].path, body: steps[0].body, steps, success: `${person.actor} is now ${article(role)}.`,
-      onSaved: () => refocus(roleSelector) };
+      onSaved: () => refocus(roleSelector), onError: () => refocus(roleSelector) };
     scope.submit(action, roleRetry && sameAction(roleRetry, action) ? roleRetry.id : undefined);
   };
   const requestRole = (role: Role) => {
