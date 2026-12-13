@@ -67,7 +67,7 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
 | Execute | Slices queued or running | Slice card |
 | Test | Slices `submitted` or `pr_open` | Slice card |
 | Review | Slices `in_review` or `approved` | Slice card |
-| Deploy | Items `awaiting_release` that do not hold Release | Card with the deploy status; "Finishes when deployed" unless in a release; "Mark deployed" when a person runs the deploy |
+| Deploy | Items `deploying`, with their deploy status, then items `awaiting_release` that do not hold Release | Card with the deploy status; "Finishes when deployed" unless in a release; "Mark deployed" when a person runs the deploy |
 | Release | Items holding Release; with planned releases, one card per release | Release card: items, a bar of deployed items, hypothesis and where it came from, status, "Sign off" when it waits on a person |
 | Done | Recently finished items (synthetic until a read exists) | Ref, when it finished, title, how it finished |
 
@@ -123,7 +123,7 @@ the same shapes so the components do not change.
 | Type | Used by | Comes from |
 |---|---|---|
 | `StageStatus` | Deploy and Release cards | deploy and rollout runners |
-| `DeployEntry` | Deploy column | the Deploy stage |
+| `DeployEntry` | Deploy column | the Deploy stage: each deploying item's `deploy` status on `/v1/board` |
 | `PlannedRelease`, `ReleaseMember` | Release column, release tags on cards | planned releases |
 | `Finished` | Done column and page | a paged read of recently finished items |
 | `RefineRunner` | Runner picker | cloud dispatchers and runner check-ins |

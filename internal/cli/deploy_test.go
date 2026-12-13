@@ -88,7 +88,7 @@ func TestServeStoredDeployPublisherRunsAdapterWithPublisherCredentials(t *testin
 	dir := t.TempDir()
 	seen := filepath.Join(dir, "seen")
 	script := `test "$GH_TOKEN" = app-read-fixture; test "${METRONOME_GITHUB_APP_PRIVATE_KEY-unset}" = unset; test "$METRONOME_PARAM_PIPELINE" = web
-test "$METRONOME_PUBLISHER" = deploy-watcher; cp "$METRONOME_BRIEF" "$1"
+test "$METRONOME_PUBLISHER" = deploy-watcher; test -z "${METRONOME_TOKEN-}${METRONOME_RUN_TOKEN-}"; test "$METRONOME_CREDENTIALS" = none; cp "$METRONOME_BRIEF" "$1"
 printf '%s' '{"verdict":"done","summary":"Pipeline 9 is healthy","link":"https://example.com/pipelines/9","evidence":["https://example.com/pipelines/9"]}' > "$METRONOME_DEPLOY_FILE"`
 	data := map[string]any{
 		"version": 1, "actor": "operator", "operators": []string{"operator"},

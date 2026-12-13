@@ -926,6 +926,9 @@ The same operations are `GET` and `POST /v1/workstreams/{name}/publishers`,
   the new definition and keeps its cursor and state. A round in flight when the publisher is paused,
   changed or removed cannot advance its cursor, so those transitions are offered again.
 - **Defaults.** `--every` defaults to `5m` and `--batch` to 100 (1 to 1000).
+- **Deploy stage.** `--stage deploy` (MCP `stage`) makes the publisher the workstream's deploy adapter: each
+  round runs the registered command against the build waiting to deploy instead of offering it transitions.
+  See [Run an adapter from a stored publisher](runners.md#run-an-adapter-from-a-stored-publisher).
 - **GitHub credentials.** The registered command's `github_owner` and `github_permissions` choose the GitHub
   App token exactly as a file publisher's do, so which installation a stored publisher can reach stays under
   operator control. A stored publisher's `--github-owner` may only repeat the owner the operator set on the
@@ -983,6 +986,7 @@ explicitly abandoned work; it does not say that those slices merged.
 | `planning`, `ready` | Plan started or returned to Ready. |
 | `executing` | Plan approved or release approval withdrawn. |
 | `awaiting_release`, `releasing` | Waiting for or holding a Release slot. |
+| `deploying` | Merged and in the Deploy stage, waiting for a deploy watcher's verdict or a deploy recorded by hand. |
 | `done`, `dropped` | Item finished or abandoned. |
 | `slice_dropped` | Slice abandoned; publishers acknowledge progress without changing parent status, claim, PR links or stored baseline. A `dropped` record with `slice_id` is treated the same way. Item-level `dropped` has no `slice_id` and retains normal claim release behaviour. |
 | `claimed`, `submitted` | Slice claimed or submitted. |

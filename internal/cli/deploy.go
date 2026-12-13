@@ -150,7 +150,7 @@ func (a *app) deployPublisherRound(ctx context.Context, workstream, publisher st
 	if err != nil {
 		return err
 	}
-	err = a.runDeployAdapter(ctx, publisher, workstream, "", cmd.Command, append(env, params...))
+	err = a.runDeployAdapter(ctx, publisher, workstream, "", cmd.Command, append(withoutMetronomeCredentials(env), params...))
 	if flow.CodeOf(err) == flow.CodeNoWork {
 		fmt.Fprintln(a.out, "nothing to deploy")
 		return nil

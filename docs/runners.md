@@ -2816,6 +2816,155 @@ unknown version (including a status-only body), empty commit, dirty or unknown m
 `merge_commit`, or unverifiable ancestry means **unverified**. Report failure or ask rather than reporting
 `released`.
 
+## Deploy work
+
+The Deploy stage checks that a merged change is healthy in production. It is off until a workstream turns it
+on with `metronome workstream set NAME --release-deploy true`, or `"release": {"deploy": true}` in the instance
+file (see [configuration](configuration.md)). While it is off, nothing changes: Release, its claim tiers and any
+release-stage dispatcher keep working as described in [Release work](#release-work).
+
+With Deploy on, an item whose last PR merges moves to `deploying` instead of taking the Release path or
+finishing at merge. It holds no Release slot and no other WIP slot. Items already waiting for or holding
+Release when the setting changes stay on that path, so a release-stage dispatcher keeps serving them. Planned
+releases do not exist yet, so every deploying item is in no release and finishes when its deploy succeeds.
+
+### Adapter contract
+
+An adapter connects an existing deploy watcher to the stage. It is a command plus this contract:
+
+| Direction | Content |
+|---|---|
+| Input | the deploy brief at `METRONOME_BRIEF`, as JSON, and as text on stderr |
+| Output | one deploy result written to `METRONOME_DEPLOY_FILE`, then exit zero |
+| Waiting | a `waiting` result with a wake condition closes the run and releases its lease; the item holds no slot and cannot be claimed until the wake time |
+| Notifications | the adapter posts nothing; Metronome raises asks and publishes transitions from the result |
+| Credentials | declared on the registered command and supplied by a stored publisher; see [Run an adapter from a stored publisher](#run-an-adapter-from-a-stored-publisher) |
+
+A claim takes every item of one workstream that is waiting to deploy, because one deploy usually carries
+several merged items. The brief lists each of them:
+
+```json
+{
+  "claim": {"run_id": "R7", "item_id": "I3", "stage": "deploy", "workstream": "example", "lease_until": "2026-12-01T10:10:00Z"},
+  "items": [{
+    "id": "I3", "ref": "acme/app#12", "title": "Export", "owner": "pat", "tier": 2, "criteria": ["Records export"],
+    "rollout": {"flag": "export", "audiences": ["internal", "everyone"], "health_check": "error rate under 1%", "observation": "1h", "rollback": "turn the flag off"},
+    "repositories": ["acme/app"],
+    "prs": [{"slice_id": "I3.1", "repo": "acme/app", "number": 42, "url": "https://github.com/acme/app/pull/42", "merge_commit": "4f2a…", "merged_at": "2026-12-01T09:58:00Z"}],
+    "links": [{"label": "acme/app#42", "url": "https://github.com/acme/app/pull/42"}],
+    "attempts": 1
+  }]
+}
+```
+
+`rollout` is present when the backlog item carries a `rollout` object (`flag`, `audiences`, `health_check`,
+`observation`, `rollback`). The release brief carries the same `item.rollout` and a `links` list. The text form
+prints the repositories, each PR with its merge commit, the rollout plan and the links.
+
+The result is one JSON object:
+
+```json
+{"verdict":"done","summary":"Build 41 is healthy","build":"41","link":"https://example.com/pipelines/41","evidence":["https://example.com/pipelines/41/health"]}
+```
+
+| Verdict | Needs | Effect on every item in the build |
+|---|---|---|
+| `done` | `summary` and at least one `evidence` link; no `ask` | The item finishes and records the same evidence |
+| `failed` | `summary` naming what failed | The item shows `failed` and its owner gets a decide ask; answering it queues the deploy again |
+| `needs_person` | `ask` for the owner | The item shows `needs-person` and its owner gets a decide ask with that question |
+| `waiting` | `wake`: exactly one of `at` (RFC 3339) or `after` (a duration such as `30m`), between 1 minute and 30 days away; no `ask` or follow-ups | The run closes; the item shows `queued` with the wake time and is claimable again after it |
+
+`build`, `link` and `ask` are optional elsewhere. `follow_ups` (at most 5, each with a `title` and an optional
+`intent`) adds Backlog items owned by the first item's owner, with source `deploy`. Text fields are single
+lines (summary and ask at most 500 bytes, build 200); links are absolute HTTP(S) URLs without credentials, at
+most 500 bytes, and at most 10 evidence links. Unknown fields are refused.
+
+The item's Deploy status uses the board's `StageStatus` shape, in `/v1/board` as `deploy` on each item:
+`state` (`moving`, `queued`, `needs-person`, `failed` or `done`), `line`, `by` (who acts) and `link` (the
+result's `link`, else its first evidence link, for example the pipeline run). The open run is `deploy_run`.
+Asks and the `deploying`, `asked` and `done` transitions reach the notifier and every publisher, so each
+adapter is observed the same way.
+
+### Run an adapter
+
+```sh
+metronome deploy watch --runner deploy-watcher --workstream example -- ./watch-deploy
+```
+
+`deploy watch` claims the build, prints the text brief, runs the command with `METRONOME_STAGE=deploy`,
+`METRONOME_RUN_ID`, `METRONOME_ITEM_ID`, `METRONOME_RUNNER`, `METRONOME_BRIEF` and `METRONOME_DEPLOY_FILE`,
+renews the lease while it runs and reports the result with the run token. The command gets no Metronome
+credentials. A nonzero exit or an invalid result releases the run and the items queue again. `--item ITEM`
+claims one item. A standalone claim and report also work:
+
+```sh
+metronome deploy claim --runner deploy-watcher --workstream example
+metronome deploy report --run R7 --file result.json
+```
+
+`POST /v1/deploy/claims` and `POST /v1/runs/{id}/deploy-report` are the API routes. A deploy run cannot submit,
+and asks the owner by returning `needs_person` rather than `metronome ask --run --type approve`.
+
+### Run an adapter from a stored publisher
+
+A stored publisher with `stage` set to `deploy` runs its registered command as the workstream's deploy adapter.
+The registered command declares the credentials it needs: `github_owner` and `github_permissions` choose the
+GitHub App token, exactly as for any publisher, and `params` declare the values a publisher supplies. Nothing
+is baked into the adapter. This instance file registers a watcher for a GitHub Actions deploy workflow:
+
+```json
+"commands": [{
+  "name": "watch-actions-deploy", "kind": "publish", "github_owner": "acme",
+  "command": ["/opt/metronome/watch-actions-deploy"],
+  "params": [{"name": "repo", "pattern": "[a-z0-9-]+/[a-z0-9-]+", "required": true},
+             {"name": "workflow", "pattern": "[a-z0-9-]+\\.ya?ml", "required": true}]
+}]
+```
+
+```sh
+metronome publisher add example deploy-watcher --command watch-actions-deploy --stage deploy \
+  --param repo=acme/app --param workflow=deploy.yml --every 2m
+```
+
+Each round claims the workstream's waiting build as runner `deploy-watcher`; with none waiting it reports
+`nothing to deploy`. The command gets the publisher's `GH_TOKEN`, `METRONOME_PARAM_REPO`,
+`METRONOME_PARAM_WORKFLOW`, `METRONOME_WORKSTREAM` and `METRONOME_PUBLISHER` alongside the variables above,
+and never Metronome credentials. A deploy-stage publisher does not read the transition stream. This adapter
+reports one verdict for the build that carries every merge commit in the brief:
+
+```sh
+#!/bin/sh
+set -eu
+commits=$(jq -r '.items[].prs[].merge_commit' "$METRONOME_BRIEF" | sort -u)
+for sha in $commits; do
+  run=$(gh run list --repo "$METRONOME_PARAM_REPO" --workflow "$METRONOME_PARAM_WORKFLOW" --commit "$sha" \
+    --limit 1 --json status,conclusion,url --jq '.[0]')
+  url=$(printf '%s' "$run" | jq -r '.url // empty')
+  case "$(printf '%s' "$run" | jq -r '.status // "missing"')/$(printf '%s' "$run" | jq -r '.conclusion // ""')" in
+  completed/success) ;;
+  completed/*) jq -n --arg url "$url" '{verdict:"failed",summary:"The deploy workflow failed",link:$url}' > "$METRONOME_DEPLOY_FILE"; exit 0 ;;
+  *) jq -n '{verdict:"waiting",summary:"Deploy workflow still running",wake:{after:"5m"}}' > "$METRONOME_DEPLOY_FILE"; exit 0 ;;
+  esac
+done
+jq -n --arg url "$url" '{verdict:"done",summary:"The deploy workflow succeeded",link:$url,evidence:[$url]}' > "$METRONOME_DEPLOY_FILE"
+```
+
+### Record a deploy by hand
+
+Where a person deploys by hand, they record it with an optional link and note:
+
+```sh
+metronome deploy record I3 --link https://example.com/deploys/7 --note "ran the deploy script"
+```
+
+The same action is `POST /v1/items/{id}/deploy-done` with `{"link":"…","note":"…"}` and the confirmed MCP tool
+`record_deploy`. The item owner, a distinct recorded approver or an instance operator may record a deploy; run
+tokens are refused. Recording closes an open deploy run as superseded and the item's open asks, and the item
+finishes with status `done`, the link and `Deployed by hand · NAME`.
+
+`deploy_started`, `deploy_claimed`, `deploy_reported` and `deploy_recorded` are forward-only events: an older
+binary cannot replay a log that contains them.
+
 ## Rules for agents
 
 - Planners claim planning work and propose only; no run token can approve a plan. When a token-verified

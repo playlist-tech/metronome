@@ -161,6 +161,23 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
   credentials or following redirects, and warns on stderr when both are release versions whose major or minor
   numbers differ. A runner can compare a verified clean revision with the merged
   commits of this repository, but must verify each required replica separately.
+- Deploy (Decided, implemented behind `release.deploy`, default off): a workstream that turns it on sends
+  every item whose last PR merges to `deploying` instead of Release or finishing at merge. A deploying item
+  holds no WIP slot. Items already waiting for or holding Release keep that path, and a release-stage
+  dispatcher keeps serving them; while the setting is off nothing changes. A deploy watcher is an adapter:
+  one claim carries every deploying item of a workstream, its brief lists each item's repositories, PRs,
+  merge commits, rollout plan and links (also in text), and it returns a structured result: `done` with
+  evidence, `failed`, `needs_person` with an ask for the owner, or `waiting` with a wake condition, plus
+  optional follow-up items. The verdict and evidence apply to every item in the build. `waiting` closes
+  the run and releases the lease; the item is not claimable until the wake time. `failed` and
+  `needs_person` raise a decide ask for each item owner. The adapter posts nothing: asks and transitions
+  drive the notifier and publishers. A stored publisher with `stage: deploy` runs its registered command
+  as the adapter with the credentials that command declares (GitHub App owner and permissions, and
+  params). The item owner, a distinct recorded approver or an operator can record a deploy run by hand,
+  with an optional link, through `POST /v1/items/{id}/deploy-done`, `metronome deploy record` and MCP
+  `record_deploy`. An item in no release finishes when its deploy succeeds; planned releases do not exist
+  yet. `/v1/board` carries each deploying item's status in the board's `StageStatus` shape, which the
+  full-stage board's Deploy column reads. See [Deploy work](docs/runners.md#deploy-work).
 
 ### 2.7 Monitor
 
