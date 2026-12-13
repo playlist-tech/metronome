@@ -659,7 +659,7 @@ func (d *decider) noteDeployStall(r *Run) {
 	}
 }
 
-func (s *State) applyDeployRunClosed(r *Run, reason string) error {
+func (s *State) applyDeployRunClosed(r *Run, reason string, interrupted bool) error {
 	switch reason {
 	case CloseReported, CloseReleased, CloseLeaseExpired, CloseFlagged, CloseSuperseded:
 	default:
@@ -671,8 +671,12 @@ func (s *State) applyDeployRunClosed(r *Run, reason string) error {
 			continue
 		}
 		it.DeployRunID = ""
-		if it.Deploy != nil && (reason == CloseReleased || reason == CloseLeaseExpired) {
+		switch {
+		case it.Deploy == nil:
+		case reason == CloseReleased && !interrupted || reason == CloseLeaseExpired:
 			it.Deploy.Stalls++
+		case reason == CloseFlagged:
+			it.Deploy.Stalls = 0
 		}
 	}
 	return nil

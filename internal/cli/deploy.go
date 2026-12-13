@@ -64,9 +64,10 @@ func (a *app) claimDeploy(ctx context.Context, runner, workstream, item string) 
 }
 
 func (a *app) releaseDeploy(runCtx context.Context, runID string) {
+	interrupted := runCtx.Err() != nil
 	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), 10*time.Second)
 	defer cancel()
-	_ = a.client.Post(releaseCtx, "/v1/runs/"+escapePathSegment(runID)+"/release", "", api.ReleaseRequest{}, nil)
+	_ = a.client.Post(releaseCtx, "/v1/runs/"+escapePathSegment(runID)+"/release", "", api.ReleaseRequest{Interrupted: interrupted}, nil)
 }
 
 func (a *app) deployClaim(ctx context.Context, args []string) error {
@@ -196,11 +197,13 @@ func (a *app) runDeployAdapter(ctx context.Context, runner, workstream, item str
 	}
 	dir, err := os.MkdirTemp("", "metronome-deploy-")
 	if err != nil {
+		a.releaseDeploy(runCtx, claim.RunID)
 		return err
 	}
 	defer os.RemoveAll(dir)
 	briefPath, resultPath := filepath.Join(dir, "brief.json"), filepath.Join(dir, "deploy.json")
 	if err := os.WriteFile(briefPath, brief, 0o600); err != nil {
+		a.releaseDeploy(runCtx, claim.RunID)
 		return err
 	}
 	cmd := loopCommand(ctx, command, "deploy")

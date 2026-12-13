@@ -672,6 +672,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		return s.submit(r, c, req)
 	}))
 	mux.HandleFunc("POST /v1/runs/{id}/release", command(func(r *http.Request, c call, req ReleaseRequest) (flow.Result, error) {
+		if req.Interrupted {
+			return eng.ReleaseRunInterrupted(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.RemoteTerminated, req.SkillFetchError)
+		}
 		return eng.ReleaseRunWith(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.RemoteTerminated, req.SkillFetchError)
 	}))
 	mux.HandleFunc("POST /v1/github/adopt", command(func(r *http.Request, c call, req AdoptRequest) (flow.Result, error) {
@@ -1327,10 +1330,12 @@ func deployRunBrief(st *flow.State, run *flow.Run) (*Brief, error) {
 	claim := flow.ItemClaim{SkillPin: run.SkillPin, BundleHash: run.BundleHash, Stage: "deploy", RunID: run.ID, ItemID: run.ItemID, Workstream: lead.Workstream, RunAs: run.RunAs, AssignedTo: run.AssignedTo, AssignedBy: run.AssignedBy, LeaseUntil: run.LeaseUntil.UTC()}
 	items := []flow.Item{}
 	slices := []flow.Slice{}
+	ids := []string{}
 	for _, id := range run.DeployItems {
-		if st.Items[id] == nil {
+		if held := st.Items[id]; held == nil || !run.Closed && (held.DeployRunID != run.ID || held.Status != flow.ItemDeploying) {
 			continue
 		}
+		ids = append(ids, id)
 		it := st.ItemView(id)
 		items = append(items, it)
 		for _, sid := range it.Slices {
@@ -1339,7 +1344,7 @@ func deployRunBrief(st *flow.State, run *flow.Run) (*Brief, error) {
 			}
 		}
 	}
-	p, err := DeployContext(claim, items, slices, run.DeployItems)
+	p, err := DeployContext(claim, items, slices, ids)
 	if err != nil {
 		return nil, &flow.Error{Code: flow.CodeNotFound, Message: err.Error()}
 	}
@@ -1462,6 +1467,7 @@ func (s *server) runSkill(w http.ResponseWriter, r *http.Request) {
 
 type ReleaseRequest struct {
 	RemoteTerminated bool   `json:"remote_terminated,omitempty"`
+	Interrupted      bool   `json:"interrupted,omitempty"`
 	SkillFetchError  string `json:"skill_fetch_error,omitempty"`
 }
 

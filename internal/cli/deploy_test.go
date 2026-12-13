@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -312,5 +313,61 @@ func TestDeployWatchReportUsesItsOwnRequestID(t *testing.T) {
 	}
 	if it := deployBoardItem(e, "I1"); it.Status != flow.ItemDone || it.DeployStatus == nil || it.DeployStatus.State != flow.StageDone {
 		t.Fatalf("item after the report = %s %+v", it.Status, it.DeployStatus)
+	}
+}
+
+func TestDeployWatchStoppedMidCheckIsNotAStall(t *testing.T) {
+	e := newEnv(t)
+	e.ok("operator", "workstream", "set", "default", "--release-deploy", "true")
+	seedRelease(e)
+	inner := e.http.Transport
+	var releases []string
+	e.http = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/release") {
+			body, _ := io.ReadAll(req.Body)
+			releases = append(releases, string(body))
+			req.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		return inner.RoundTrip(req)
+	})}
+	for range 3 {
+		started := filepath.Join(t.TempDir(), "started")
+		runCtx, cancel := context.WithCancel(t.Context())
+		go func() {
+			for runCtx.Err() == nil {
+				if _, err := os.Stat(started); err == nil {
+					cancel()
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+		var out bytes.Buffer
+		code := cli.RunWithDeps(runCtx, []string{"--server", e.serverURL(), "--as", "watcher", "deploy", "watch", "--runner", "watcher", "--", "sh", "-c", `touch "$1"; sleep 30`, "sh", started}, &out, &out, e.deps())
+		cancel()
+		if code == 0 {
+			t.Fatalf("a stopped watcher exited 0:\n%s", out.String())
+		}
+	}
+	if len(releases) != 3 || !strings.Contains(releases[0], `"interrupted":true`) {
+		t.Fatalf("releases = %q, want three interrupted releases", releases)
+	}
+	if it := deployBoardItem(e, "I1"); it.Status != flow.ItemDeploying || it.DeployRunID != "" || it.DeployStatus.State != flow.StageQueued {
+		t.Fatalf("item after stopped watchers = %s run %q %+v", it.Status, it.DeployRunID, it.DeployStatus)
+	}
+	script := `printf '%s' '{"verdict":"done","summary":"Build 41 is healthy","evidence":["https://example.com/pipelines/41"]}' > "$METRONOME_DEPLOY_FILE"`
+	e.ok("watcher", "deploy", "watch", "--runner", "watcher", "--", "sh", "-c", script)
+}
+
+func TestDeployWatchReleasesTheBuildWhenTheBriefCannotBeStaged(t *testing.T) {
+	e := newEnv(t)
+	e.ok("operator", "workstream", "set", "default", "--release-deploy", "true")
+	seedRelease(e)
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	if text, code := e.run("watcher", "deploy", "watch", "--runner", "watcher", "--", "true"); code == 0 {
+		t.Fatalf("watch without a temporary directory = %d %s", code, text)
+	}
+	if it := deployBoardItem(e, "I1"); it.DeployRunID != "" {
+		t.Fatalf("a brief that could not be staged kept run %q", it.DeployRunID)
 	}
 }

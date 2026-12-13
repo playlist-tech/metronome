@@ -394,3 +394,89 @@ func TestDeployTextRefusesControlCharacters(t *testing.T) {
 		t.Error("tab in an ask: want a validation error")
 	}
 }
+
+func TestDeployInterruptedReleaseCountsNoStall(t *testing.T) {
+	h := newHarness(t, nil)
+	h.mergedForDeploy(1)
+	for range 3 {
+		claim := h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+		run, _, _ := flow.DeployClaimFrom(claim)
+		grant, _ := h.eng.RunGrant(claim.RunToken)
+		res := h.ok(h.eng.ReleaseRunInterrupted(flow.WithRunGrant(ctx(), grant), "pat", "", run.RunID, false))
+		if asks := releaseEventCount(res, flow.EvFlagRaised); asks != 0 {
+			t.Fatalf("an interrupted release raised %d asks", asks)
+		}
+	}
+	if status := h.deployStatus("I1"); status.State != flow.StageQueued {
+		t.Fatalf("status after interrupted releases = %+v, want queued", status)
+	}
+	h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+}
+
+func TestDeployInterruptedReleaseIsRefusedOutsideDeploy(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	claim := h.claim("laptop")
+	_, err := h.eng.ReleaseRunInterrupted(ctx(), "laptop", "", claim.RunID, false)
+	wantCode(t, err, flow.CodeInvalid)
+}
+
+func TestDeployFlagAsksEachItemsOwnOwnerOnAnAssignedClaim(t *testing.T) {
+	h := newHarness(t, nil)
+	h.mergedForDeploy(2)
+	h.ok(h.eng.SetOwner(ctx(), "pat", "", "I2", "sam"))
+	h.ok(h.eng.Assign(ctx(), "operator", "", "I1", "watcher"))
+	claim := h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+	run, items, _ := flow.DeployClaimFrom(claim)
+	if len(items) != 2 || run.AssignedBy != "operator" {
+		t.Fatalf("claim = %+v items %v", run, items)
+	}
+	grant, _ := h.eng.RunGrant(claim.RunToken)
+	h.ok(h.eng.FlagRun(flow.WithRunGrant(ctx(), grant), "pat", "", run.RunID, flow.AskDecide, "Is the canary safe?", ""))
+	h.eng.View(func(s *flow.State) {
+		owners := map[string]string{}
+		for _, flag := range s.Flags {
+			if !flag.Closed && flag.Subject.Kind == flow.SubjectItem {
+				owners[flag.Subject.ID] = flag.Owner
+			}
+		}
+		if owners["I1"] != "pat" || owners["I2"] != "sam" {
+			t.Fatalf("ask owners = %v, want I1 to pat and I2 to sam", owners)
+		}
+	})
+}
+
+func TestDeployFlagAfterAnAnsweredStallIsNotShownAsAStall(t *testing.T) {
+	h := newHarness(t, nil)
+	h.mergedForDeploy(1)
+	for range 2 {
+		claim := h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+		run, _, _ := flow.DeployClaimFrom(claim)
+		grant, _ := h.eng.RunGrant(claim.RunToken)
+		h.ok(h.eng.ReleaseRun(flow.WithRunGrant(ctx(), grant), "pat", "", run.RunID))
+	}
+	openAsk := func() string {
+		var id string
+		h.eng.View(func(s *flow.State) {
+			for _, f := range s.Flags {
+				if !f.Closed && f.Subject.ID == "I1" {
+					id = f.ID
+				}
+			}
+		})
+		return id
+	}
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", openAsk(), "watcher fixed"))
+	claim := h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+	run, _, _ := flow.DeployClaimFrom(claim)
+	grant, _ := h.eng.RunGrant(claim.RunToken)
+	h.ok(h.eng.FlagRun(flow.WithRunGrant(ctx(), grant), "pat", "", run.RunID, flow.AskDecide, "Is the canary safe?", ""))
+	if openAsk() == "" {
+		t.Fatal("no open ask for the watcher's question")
+	}
+	status := h.deployStatus("I1")
+	if status.State != flow.StageNeedsPerson || strings.Contains(status.Line, "without a verdict") {
+		t.Fatalf("watcher question status = %+v, want needs-person without the stall line", status)
+	}
+}

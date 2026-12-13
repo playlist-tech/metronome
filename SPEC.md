@@ -172,10 +172,13 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
   the run and releases the lease; the item is not claimable until the wake time. `failed` and
   `needs_person` raise a decide ask for each item owner. A run released or expired without a verdict counts
   a stall on each item; at 2 stalls the owner gets a decide ask and the build is not claimed again until it
-  is answered or closed. The CLI releases the run when the server refuses a report, checks the wake window
+  is answered or closed. A release the CLI sends because its own process was stopped (a shutdown or
+  restart mid-check) is marked `interrupted` and counts no stall; a flagged run resets the count. The CLI
+  releases the run when the server refuses a report or it cannot stage the brief, checks the wake window
   before reporting, refuses a result holding the GitHub token the adapter was given, redacts that token
   from the adapter's output, and sends heartbeats, reports and releases with the claimed run's token. A
-  flag on a deploy run raises its ask on every item the build still holds. Intake follows the
+  flag on a deploy run raises its ask on every item the build still holds, each to that item's owner unless
+  the flag names one. The brief of an open deploy run lists only the items the run still holds. Intake follows the
   source's bounded single-line rollout plan on every unfinished item, including deploying ones. The adapter posts nothing: asks and transitions
   drive the notifier and publishers. A stored publisher with `stage: deploy` runs its registered command
   as the adapter with the credentials that command declares (GitHub App owner and permissions, and

@@ -302,6 +302,7 @@ type heartbeat struct {
 
 type runClosed struct {
 	RemoteTerminated bool               `json:"remote_terminated,omitempty"`
+	Interrupted      bool               `json:"interrupted,omitempty"`
 	Request          *handoffRequestRef `json:"request,omitempty"`
 	Note             string             `json:"note,omitempty"`
 	RunID            string             `json:"run_id"`
@@ -1312,7 +1313,7 @@ func (s *State) apply(e Event) error {
 			r.LastNote = p.Note
 		}
 		if r.Stage == "deploy" {
-			if err := s.applyDeployRunClosed(r, p.Reason); err != nil {
+			if err := s.applyDeployRunClosed(r, p.Reason, p.Interrupted); err != nil {
 				return err
 			}
 			break

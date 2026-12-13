@@ -2902,14 +2902,19 @@ metronome deploy watch --runner deploy-watcher --workstream example -- ./watch-d
 renews the lease while it runs and reports the result. Heartbeats, the report and any release send the
 claimed run's token, never `$METRONOME_RUN_TOKEN` from the environment. The command gets no Metronome
 credentials, and its stdout and stderr reach stderr with `GH_TOKEN`, `GITHUB_TOKEN` and any GitHub App token
-Metronome minted redacted. If the brief cannot be read after the claim, the CLI releases the run. A nonzero exit or an invalid result releases the run and the items queue again. The CLI checks
+Metronome minted redacted. If the brief cannot be read or written to a temporary file after the claim, the
+CLI releases the run. The brief lists only the items the run still holds that are deploying, so an item
+recorded by hand drops out of a shared run's brief. A nonzero exit or an invalid result releases the run and the items queue again. The CLI checks
 the result before reporting it, including that the wake time falls between 1 minute and 30 days from now, and
 refuses a result that contains the GitHub token the command was given (`GH_TOKEN` or `GITHUB_TOKEN`, or any
 GitHub App token Metronome minted). If the server refuses the report, the CLI releases the run as well, so the
-build never stays held by a finished command. Each release counts as a stall for every item in the build;
+build never stays held by a finished command. When the CLI itself is stopped (for example `serve` shuts down
+or restarts mid-check), it releases the run with `interrupted: true` on `POST /v1/runs/{id}/release`, which
+only a deploy run accepts and which counts no stall. Every other release counts as a stall for every item in the build;
 after 2 stalls in a row without a verdict, the owner gets a decide ask, the item shows `needs-person` with
 `The deploy watcher stopped without a verdict`, and no watcher can claim it until the ask is answered or
-closed. A later stall asks again; any reported verdict resets the count. A lease that expires counts the same
+closed. A later stall asks again; any reported verdict, or a flag that closes the run with the watcher's own
+question, resets the count, so that question is never shown as a stall. A lease that expires counts the same
 way. `--item ITEM` claims one item. A standalone claim and report also work:
 
 ```sh
@@ -2922,7 +2927,7 @@ with the request ID `metronome-run-RUN-deploy-report` rather than `--request-id`
 and never collides with the claim's request ID. A deploy run cannot submit,
 and asks the owner by returning `needs_person` rather than `metronome ask --run --type approve`. Another ask
 type flagged on a deploy run closes it and raises the ask on every item the build still holds that is
-deploying, each to its own owner.
+deploying, each to its own owner unless the flag names one.
 
 ### Run an adapter from a stored publisher
 
