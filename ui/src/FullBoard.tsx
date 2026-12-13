@@ -506,6 +506,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
       scrollSnapType: narrow ? 'x mandatory' : undefined, ...(framed ? undefined : { alignItems: 'stretch' }) }}>
       {phaseStages.map(phase => {
         const stages = phase.stages.filter(visible);
+        if (stages.length === 0) return null;
         const grow = stages.reduce((sum, stage) => sum + weight(stage), 0);
         return <Stack key={phase.name} data-phase={phase.name.toLowerCase()} gap={0.75} sx={{ flex: grow ? `${grow} 1 auto` : '0 0 auto', minHeight: 0, minWidth: 'min-content' }}>
           <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1} sx={{ position: 'sticky', left: 0, width: 'fit-content', maxWidth: '100%', px: 0.5 }}>

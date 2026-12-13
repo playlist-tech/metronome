@@ -70,6 +70,25 @@ type IntakeRequest struct {
 	Source     string              `json:"source,omitempty"`
 	Workstream string              `json:"workstream"`
 	Items      *[]flow.BacklogItem `json:"items"`
+	Findings   *[]flow.Finding     `json:"findings,omitempty"`
+}
+
+type RankConfirmAboveRequest struct {
+	ConfirmAbove int `json:"confirm_above"`
+}
+
+type RankRequest struct {
+	By flow.RankSource `json:"by"`
+	flow.RankResult
+}
+
+type RankConfirmRequest struct {
+	Rank   *int   `json:"rank,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+type FindingReactionRequest struct {
+	Reaction flow.FindingReactionKind `json:"reaction"`
 }
 
 type PublishBatch = flow.PublishBatch
@@ -528,6 +547,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("POST /v1/workstreams/{name}/plan-auto-start", command(func(r *http.Request, c call, req PlanAutoStartRequest) (flow.Result, error) {
 		return eng.SetPlanAutoStart(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.PlanAutoStart)
 	}))
+	mux.HandleFunc("POST /v1/workstreams/{name}/rank-confirm-above", command(func(r *http.Request, c call, req RankConfirmAboveRequest) (flow.Result, error) {
+		return eng.SetRankConfirmAbove(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.ConfirmAbove)
+	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/merge", command(func(r *http.Request, c call, req flow.PartialMergeSettings) (flow.Result, error) {
 		return eng.SetMergeSettings(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
 	}))
@@ -558,10 +580,26 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		if req.Source != "" && r.Context().Value(localRequest{}) != true {
 			return flow.Result{}, &flow.Error{Code: flow.CodeForbidden, Message: "only an in-process source can sync named intake"}
 		}
+		if req.Findings != nil {
+			if req.Source == "" || req.Items != nil || len(req.Ignored) > 0 {
+				return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "findings come from a named watcher source, without items"}
+			}
+			return eng.RecordFindings(r.Context(), c.actor, c.requestID, req.Workstream, req.Source, *req.Findings)
+		}
 		if req.Items == nil {
 			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "intake needs an items array"}
 		}
 		return eng.IntakeSourceWithIgnored(r.Context(), c.actor, c.requestID, req.Workstream, req.Source, *req.Items, req.Ignored)
+	}))
+	mux.HandleFunc("GET /v1/items/{id}/rank-brief", s.rankBrief)
+	mux.HandleFunc("POST /v1/items/{id}/rank", command(func(r *http.Request, c call, req RankRequest) (flow.Result, error) {
+		return eng.RankItem(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.By, req.RankResult)
+	}))
+	mux.HandleFunc("POST /v1/items/{id}/rank/confirm", command(func(r *http.Request, c call, req RankConfirmRequest) (flow.Result, error) {
+		return eng.ConfirmRank(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Rank, req.Reason)
+	}))
+	mux.HandleFunc("POST /v1/items/{id}/findings/{finding}/reaction", command(func(r *http.Request, c call, req FindingReactionRequest) (flow.Result, error) {
+		return eng.ReactToFinding(r.Context(), c.actor, c.requestID, r.PathValue("id"), r.PathValue("finding"), req.Reaction)
 	}))
 	mux.HandleFunc("POST /v1/plan/start", command(func(r *http.Request, c call, req PlanStartRequest) (flow.Result, error) {
 		return eng.StartPlanExpected(r.Context(), c.actor, c.requestID, req.Workstream, req.ItemID, req.PlanPreconditions, req.ExpectedAuthored)
@@ -942,7 +980,15 @@ func (s *server) board(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	query := boardQueryKey{archived: archived, workstream: ws, group: group, label: label}
+	var fullFindings bool
+	if values, ok := r.URL.Query()["findings"]; ok {
+		if len(values) > 1 || values[0] != "full" {
+			writeError(w, &flow.Error{Code: flow.CodeInvalid, Message: "findings must be given once as full"})
+			return
+		}
+		fullFindings = true
+	}
+	query := boardQueryKey{archived: archived, fullFindings: fullFindings, workstream: ws, group: group, label: label}
 	for attempt := 0; ; attempt++ {
 		version, found := s.boardVersion(query)
 		if !found {
@@ -998,7 +1044,11 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 				continue
 			}
 			keptItems[it.ID] = true
-			b.Items = append(b.Items, st.ItemView(it.ID))
+			view := st.ItemView(it.ID)
+			if !query.fullFindings {
+				view.Watch = view.Watch.Summary()
+			}
+			b.Items = append(b.Items, view)
 			if len(it.Proposal) > 0 {
 				if b.Proposals == nil {
 					b.Proposals = make(map[string]BoardProposal)
@@ -1113,6 +1163,20 @@ func (s *server) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, history)
+}
+
+func (s *server) rankBrief(w http.ResponseWriter, r *http.Request) {
+	var brief *flow.RankBrief
+	s.eng.View(func(st *flow.State) {
+		if snapshot, ok := st.RankBriefOf(r.PathValue("id")); ok {
+			brief = &snapshot
+		}
+	})
+	if brief == nil {
+		writeError(w, &flow.Error{Code: flow.CodeNotFound, Message: "unknown item"})
+		return
+	}
+	writeJSON(w, http.StatusOK, brief)
 }
 
 func (s *server) releaseHistory(w http.ResponseWriter, r *http.Request) {

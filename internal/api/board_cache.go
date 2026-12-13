@@ -18,7 +18,7 @@ import (
 )
 
 type boardQueryKey struct {
-	archived                 bool
+	archived, fullFindings   bool
 	workstream, group, label string
 }
 

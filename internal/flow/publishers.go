@@ -114,6 +114,9 @@ func (d *decider) savePublisher(ws string, spec PublisherSpec, old *StoredPublis
 	if spec.Batch < 1 || spec.Batch > 1000 {
 		return fail(CodeInvalid, "batch must be 1 to 1000")
 	}
+	if spec.Watch != nil {
+		return fail(CodeInvalid, "only a source can be a watcher")
+	}
 	if err := d.validateLoop(ws, "publish", &spec.SourceSpec); err != nil {
 		return err
 	}

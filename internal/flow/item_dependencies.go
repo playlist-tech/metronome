@@ -147,6 +147,11 @@ func (s *State) ItemView(id string) Item {
 		finish := *it.Finish
 		it.Finish = &finish
 	}
+	if it.Watch != nil {
+		watch := *it.Watch
+		watch.Count = len(watch.Findings)
+		it.Watch = &watch
+	}
 	if it.Assignment != nil {
 		assignment := *it.Assignment
 		it.Assignment = &assignment
