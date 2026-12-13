@@ -1117,6 +1117,44 @@ func TestBoardPagePeopleRoleChangeFocusDemotion(t *testing.T) {
 	page.check(personRow("pat") + `.compareDocumentPosition(` + personRow("amy") + `) & Node.DOCUMENT_POSITION_FOLLOWING`)
 }
 
+// TestBoardPagePeopleRoleChangeFocusLateResort checks focus keeps following the changed person's role selector after
+// it has already settled there, so a re-sort that lands late and drops focus still ends on the moved selector. React
+// re-focuses a node it merely moves, so the observer drops focus itself the moment the re-sort moves amy's row, the
+// way a re-render that replaces the node would; the slowed refresh makes that land well after the save was announced.
+func TestBoardPagePeopleRoleChangeFocusLateResort(t *testing.T) {
+	boardBrowserPath(t)
+	var slow atomic.Bool
+	fixture := newBoardSessionBrowser(t, true, false, func(cfg *flow.Config) { cfg.SignIn = true; cfg.Operators = append(cfg.Operators, "planner") },
+		slowBoard(&slow, 600*time.Millisecond))
+	boardRequireResult(t)(fixture.eng.AddOwner(t.Context(), "operator", "", "default", "amy"))
+	page := fixture.page
+	page.open("/?workstream=default")
+	fixture.signIn()
+	page.waitFor(managesPeople)
+	openPeople(page)
+	page.waitFor(personRole("amy", "Owner") + ` && ` + personRole("pat", "Owner") + ` && !` + roleSelect("amy") + `.disabled`)
+	page.check(personRow("amy") + `.compareDocumentPosition(` + personRow("pat") + `) & Node.DOCUMENT_POSITION_FOLLOWING`)
+	page.eval(`(() => {
+		new MutationObserver(records => {
+			const now = performance.now();
+			if (window.savedAt === undefined && ` + toastText + ` === 'amy is now a collaborator.') window.savedAt = now;
+			const moved = records.some(record => [...record.addedNodes].some(node => node.dataset?.person === 'amy'));
+			if (moved && window.resortedAt === undefined) {
+				window.resortedAt = now;
+				document.activeElement?.blur();
+			}
+		}).observe(document.body, { childList: true, subtree: true, characterData: true });
+	})()`)
+	slow.Store(true)
+	chooseOption(page, `[data-role-select="amy"]`, "collaborator")
+	page.waitFor(`window.savedAt !== undefined && ` + personRole("amy", "Owner") + ` && document.activeElement === ` + roleSelect("amy"))
+	page.waitFor(`window.resortedAt !== undefined && ` + personRole("amy", "Collaborator"))
+	page.check(`window.resortedAt - window.savedAt > 400`)
+	page.waitFor(`document.activeElement === ` + roleSelect("amy") + ` && ` + roleSelect("amy") + `.value === 'collaborator'`)
+	page.check(personRow("pat") + `.compareDocumentPosition(` + personRow("amy") + `) & Node.DOCUMENT_POSITION_FOLLOWING`)
+	page.check(`document.querySelector('[data-toast]')?.getAttribute('aria-live') === 'polite' && ` + toastText + ` === 'amy is now a collaborator.'`)
+}
+
 // TestBoardPagePeopleSelfChange checks that demoting or removing yourself asks for a confirmation naming the loss of
 // people-management access, that cancelling changes nothing, and that confirming the demotion applies it.
 func TestBoardPagePeopleSelfChange(t *testing.T) {

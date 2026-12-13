@@ -120,26 +120,28 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 const article = (role: Role) => role === 'owner' ? 'an owner' : 'a collaborator';
 const workstreamPath = (workstream: Workstream) => `/v1/workstreams/${encodeURIComponent(workstream.name)}`;
 const addPersonField = '[data-add-person] input[name="actor"]';
-// The board refresh after an action re-sorts and re-renders the rows asynchronously, so focus must follow the
-// element the selector names once that settles, not a node captured before the move. Re-query each frame until the
-// target holds focus across two consecutive frames (the re-render has landed) or the window ends. Don't reclaim once
-// focus has left the people dialog (a close restoring focus to its trigger must win); body, the dialog's focus
-// sentinel, or the removed submit control all read as "nobody holds it yet", so those still refocus the target.
+// The board refresh after an action is not awaited and re-sorts and re-renders the rows whenever it lands, so focus
+// must follow the element the selector names until then, not a node captured before the move. Re-query each frame for
+// the whole window, even while the target already holds focus, and refocus it whenever nobody else does. Stop once
+// focus has left the people dialog (a close restoring focus to its trigger must win), or once the user has moved it
+// to another control after the target held it; body, the dialog's focus sentinel, or a removed control all read as
+// "nobody holds it", so those still refocus the target.
+const refocusWindowMs = 2000;
 const refocus = (selector: string, fallback?: string) => {
-  let held = 0;
-  let frames = 0;
+  const start = performance.now();
+  let held = false;
   const settle = () => {
     const target = document.querySelector<HTMLElement>(selector) ?? (fallback ? document.querySelector<HTMLElement>(fallback) : null);
     const active = document.activeElement;
     if (target && target === active) {
-      if (++held >= 2) return;
+      held = true;
     } else {
-      held = 0;
       const dialog = document.querySelector('[data-dialog="people"]');
-      const leftDialog = !!active && active !== document.body && !!dialog && !dialog.contains(active);
-      if (target && !leftDialog) target.focus();
+      if (active && active !== document.body && dialog && !dialog.contains(active)) return;
+      if (held && active?.matches('input, select, textarea, button, a[href]')) return;
+      target?.focus();
     }
-    if (++frames < 20) requestAnimationFrame(settle);
+    if (performance.now() - start < refocusWindowMs) requestAnimationFrame(settle);
   };
   requestAnimationFrame(settle);
 };
