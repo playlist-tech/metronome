@@ -92,6 +92,13 @@ func NormaliseStageSkips(rules []StageSkipRule, stages []string) ([]StageSkipRul
 	for _, rule := range rules {
 		rule.Stage = strings.ToLower(strings.TrimSpace(rule.Stage))
 		rule.Label = strings.TrimSpace(rule.Label)
+		if rule.Label != "" {
+			label, err := NormaliseLabel(rule.Label)
+			if err != nil {
+				return nil, fail(CodeInvalid, "stage skip rule for %s: label %s", rule.Stage, err.(*Error).Message)
+			}
+			rule.Label = label
+		}
 		if !slices.Contains(SkippableStages, rule.Stage) {
 			return nil, fail(CodeInvalid, "stage skip rule for %q: only refine, test and release can be skipped", rule.Stage)
 		}

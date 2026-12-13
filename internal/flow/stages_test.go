@@ -504,3 +504,43 @@ func TestInstanceConfigKeepsReleaseWhileItemsWaitForIt(t *testing.T) {
 		t.Fatal("release turned off")
 	}
 }
+
+func TestStageSkipRuleLabelIsNormalisedAndValidated(t *testing.T) {
+	h := newHarness(t, nil)
+	h.workstream("team", flow.PartialLimits{})
+	h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", fullStages, []flow.StageSkipRule{{Stage: "test", Label: "  Docs   ONLY "}}))
+	got := h.workstreamView("team").StageSkips
+	if len(got) != 1 || got[0].Label != "docs only" {
+		t.Fatalf("stored rules = %+v", got)
+	}
+	want, err := flow.NormaliseLabel("  Docs   ONLY ")
+	if err != nil || got[0].Label != want {
+		t.Fatalf("rule label %q does not match item label form %q (%v)", got[0].Label, want, err)
+	}
+	h.eng = h.reload()
+	if got := h.workstreamView("team").StageSkips; len(got) != 1 || got[0].Label != "docs only" {
+		t.Fatalf("reloaded rules = %+v", got)
+	}
+
+	for name, label := range map[string]string{
+		"too long":     strings.Repeat("a", 41),
+		"control char": "docs\x07only",
+		"bad start":    "-docs",
+		"bad char":     "docs only!",
+	} {
+		_, err := h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", fullStages, []flow.StageSkipRule{{Stage: "test", Label: label}})
+		wantCode(t, err, flow.CodeInvalid)
+		if !strings.Contains(err.Error(), "stage skip rule for test: label") {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := flow.NormaliseStageSkips([]flow.StageSkipRule{{Stage: "test", Label: label}}, fullStages); err == nil {
+			t.Fatalf("%s: NormaliseStageSkips accepted %q", name, label)
+		}
+	}
+
+	// A blank label is still optional: the rule falls back to its other conditions.
+	rules, err := flow.NormaliseStageSkips([]flow.StageSkipRule{{Stage: "test", Label: "   ", MaxTier: intp(1)}}, fullStages)
+	if err != nil || len(rules) != 1 || rules[0].Label != "" {
+		t.Fatalf("blank label: %+v, %v", rules, err)
+	}
+}
