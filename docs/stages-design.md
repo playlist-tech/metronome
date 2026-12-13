@@ -1,6 +1,6 @@
 # Stages, rollout and watchers: design
 
-Status: proposal. The full-stage board exists as a preview, described in [board-stages.md](board-stages.md); nothing else here is implemented. It extends the stage list in [SPEC.md](../SPEC.md) and the runner contract in [runners.md](runners.md).
+Status: proposal. The full-stage board exists as a preview, described in [board-stages.md](board-stages.md). Planned releases, rollout plans and flag cleanup are implemented as described in [SPEC.md](../SPEC.md#26-release); nothing else here is implemented. It extends the stage list in [SPEC.md](../SPEC.md) and the runner contract in [runners.md](runners.md).
 
 ## The line
 
@@ -78,7 +78,8 @@ are tagged to it as they are created.
 - The owner signs off when the rollout completes, and every item in the release finishes with it.
 
 When an item is done depends on the workstream: when it is deployed, or when its release completes. An item that
-is in no release is done when it is deployed.
+is in no release is done when it is deployed. The workstream's `release.finish` setting chooses `deploy` or
+`release`. Until the Deploy stage exists, a merged item counts as deployed.
 
 ### Rollout plans
 
@@ -91,13 +92,16 @@ A planned release that uses a flag includes a rollout plan:
 - what rollback means.
 
 Release runs the plan step by step. Each step advances automatically when its health check holds, or waits for a
-person at higher tiers, and records evidence. A rollout can last days, so a release that is rolling out does not
-hold a Release slot while it waits; a timer or event wakes it.
+person at the tiers in `release.rollout_person_tiers`, and records evidence. A failed health check pauses the step
+until the owner resumes it or rolls back. A rollout can last days, so a release that is rolling out does not
+hold a Release slot while it waits; the tick wakes it when the step's observation window passes, and it holds a
+slot only while the release runner checks health.
 
 ### Flag cleanup
 
-When a rollout reaches 100% and a soak period passes, Metronome files a follow-up item to remove the flag and the
-old code path. It is ordinary code work and goes through the normal line, so flags do not accumulate.
+When a rollout reaches 100% and a soak period passes (`release.cleanup_soak`, a week by default), Metronome files a
+follow-up item in Backlog to remove the flag and the old code path, naming both. It is ordinary code work and goes
+through the normal line, so flags do not accumulate.
 
 ## The board
 
@@ -164,7 +168,7 @@ A view of the line next to the board: sources on one side, stages as stations wi
 3. A paged read of recently finished items, for the Done column and page.
 4. A refine status, refine dispatchers, runner check-ins and choosing who refines from the board.
 5. The Deploy stage: the adapter contract and a first deploy-watcher adapter, and recording a manual deploy.
-6. Planned releases with rollout plans and flag cleanup.
+6. Planned releases with rollout plans and flag cleanup. Done; see [SPEC.md](../SPEC.md#26-release).
 7. Signing off releases and recording deploys from the board.
 8. The full-stage board as the default.
 9. Backlog clustering and a pluggable prioritizer.

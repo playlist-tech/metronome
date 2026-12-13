@@ -30,7 +30,8 @@ returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, o
 - `merge.on_conflict`, `merge.on_behind`, `merge.on_red_after_approval`, `merge.update_behind`,
   `merge.land_older_first`, `merge.hold_timeout`, `merge.auto_tiers`, `merge.approvers`, `merge.auto_merge_delay`,
   `merge.land_before_dependents`, `merge.classic_protection`
-- `release.claim_tiers`, `release.slice_gate` and `plan_gate.approval` (including the human approval tier)
+- `release.claim_tiers`, `release.slice_gate`, `release.finish`, `release.rollout_person_tiers`, `release.cleanup_soak`
+  and `plan_gate.approval` (including the human approval tier)
 - `limits.ready`, `limits.plan`, `limits.execute`, `limits.review`, `limits.release`
 
 ## The loop
@@ -2240,7 +2241,10 @@ a workspace per run when dispatching concurrently. For commands that submit work
 The [planning brief](#planning-work) contains `claim`, `item`, `workstream`, and `history`. The command
 gets `METRONOME_STAGE=plan`, `METRONOME_ITEM_ID`, `METRONOME_PLAN_FILE`, and an empty `METRONOME_SLICE_ID`.
 Write a nonempty slices JSON array or a `{"slices":[…],"decisions":[…]}` object to `METRONOME_PLAN_FILE`
-and exit zero to propose it to the plan gate. If `history.reason` is `amend`, write only the patch, with
+and exit zero to propose it to the plan gate. The object can also carry `"release"`, either
+`{"new":{"name":…,"owner":…,"hypothesis":…,"rollout":{…}}}` or `{"release":"REL1"}`, with an optional
+`"slices"` list of plan positions, to tag the plan to a [planned release](#rollout-runners); the release is
+created or joined only when the plan is approved. If `history.reason` is `amend`, write only the patch, with
 `replaces` on every replacement and no new decisions.
 If blocked, use `metronome ask --run` and exit zero after the ask succeeds; the run closes as flagged.
 Without an ask or a proposal, empty output or a nonzero exit drops the run.
@@ -2276,6 +2280,19 @@ object to `METRONOME_RELEASE_FILE` and exit zero. In remote mode the status adap
 before returning `succeeded`. Either recorded outcome counts as dispatch success.
 A nonzero exit or an empty or invalid file drops the run. A `released` report for tier 2 or 3 raises
 a verify ask for the item owner. Runners must not sign off or use `metronome release-done`.
+
+### Rollout runners
+
+A [planned release](../SPEC.md#26-release) with a rollout plan is not claimed like item-level Release. A rollout
+runner reads `GET /v1/releases?workstream=NAME` and acts on each release whose `status` is `rolling_out`:
+
+- at the start of each step (`phase` `observing`), expose the step's `audience` with the plan's `flag`;
+- when `phase` is `checking`, the observation window has passed and the release holds a Release slot: run the
+  step's `health_check` and report `POST /v1/releases/{id}/steps` with `{"step":N,"outcome":"passed","summary":…,"evidence":…}`
+  or `{"step":N,"outcome":"failed","reason":…}`, where `N` is `step + 1`;
+- after a failed check (`phase` `paused`), apply the plan's `rollback` if the owner asks for it; only the owner resumes.
+
+Runners never advance a step that waits for a person (`phase` `person`) and never sign off.
 
 ## Run the agent somewhere else
 

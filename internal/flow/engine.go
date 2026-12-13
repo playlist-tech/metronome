@@ -562,6 +562,9 @@ type decider struct {
 	newItems            int
 	newRuns             int
 	newFlags            int
+	newReleases         int
+	rolloutTaken        map[string]int
+	proposedReleases    map[string]*ReleaseChoice
 	runToken            string
 	runGrant            RunGrant
 	proposalID          string

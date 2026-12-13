@@ -876,6 +876,12 @@ for chart checks and image upgrades.
   event names it, and older binaries fail replay with `invalid owned setting`. Rolling back the image alone
   then fails; restore the pre-upgrade backup before starting the older binary. What the gate records once
   it is on is described in [slice releases](runners.md#slice-releases).
+  Three settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
+  settings JSON while unset: `finish` (`deploy`, the default, or `release`) says whether items in a planned
+  release finish on the item-level path or when their release is signed off; `rollout_person_tiers` (`none`,
+  the default, `3`, `2_and_3` or `all`) names the release tiers at which a passing rollout step waits for the
+  release owner to advance it; and `cleanup_soak` (a Go duration, `168h` by default) is how long after a rollout
+  completes its flag-cleanup item is filed. Recording any of them is forward-only, like `slice_gate`.
 - `plan_gate`: optional plan approval policy, for example `{"approval":"human_from_tier","human_from_tier":2}`.
   `approval` can also be `always` or `never`; omit `human_from_tier` for those modes. With
   `human_from_tier` approval, the tier must be 1–3. Omitting `plan_gate` leaves the existing override alone.

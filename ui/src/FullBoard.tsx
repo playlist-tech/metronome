@@ -307,7 +307,8 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     return () => window.removeEventListener('popstate', restore);
   }, []);
 
-  const releases = synthetic?.releases ?? [];
+  const releases = synthetic?.releases ?? board.releases ?? [];
+  const releaseOf: Record<string, string> = synthetic?.releaseOf ?? Object.fromEntries(releases.flatMap(release => release.members.map(entry => [entry.itemId, release.id])));
   const releaseById = new Map(releases.map(release => [release.id, release]));
   const deployStatus = new Map((synthetic?.deploys ?? []).map(deploy => [deploy.entry.id, deploy.status]));
   const deployOf = new Map((synthetic?.deploys ?? []).map(deploy => [deploy.entry.id, deploy]));
@@ -323,7 +324,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   const deployCarry = (entry: Entry, status: StageStatus): Carry => {
     const ref = refOf(entry);
     const base = { kind: 'deploy' as const, id: entry.id, title: ref };
-    const release = releaseById.get(synthetic?.releaseOf['item_id' in entry ? entry.item_id : entry.id] ?? '');
+    const release = releaseById.get(releaseOf['item_id' in entry ? entry.item_id : entry.id] ?? '');
     if (release) return { ...base, ok: false, reason: `${ref} finishes with ${release.name}, not on its own.` };
     if (status.state === 'needs-person') return { ...base, ok: true, reason: `Drop to record that ${ref} is deployed` };
     return { ...base, ok: false, reason: status.state === 'moving' ? `CI/CD is still deploying ${ref}. It finishes when the pipeline reports.`
@@ -340,7 +341,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     const key = `${entry.id}:${index}`;
     const card = compact ? <CompactCard key={key} {...{ entry, lookup, selection }} /> :
       <ItemCard key={key} {...{ lookup, selection, changes }} {...('item_id' in entry ? { item: lookup.items.get(entry.item_id)!, slice: entry } : { item: entry })} />;
-    const release = releaseById.get(synthetic?.releaseOf['item_id' in entry ? entry.item_id : entry.id] ?? '');
+    const release = releaseById.get(releaseOf['item_id' in entry ? entry.item_id : entry.id] ?? '');
     const status = deployStatus.get(entry.id);
     if (!release && !status) return card;
     return <Decorated key={key} compact={compact} footer={<>
@@ -352,8 +353,9 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   };
   const sliceIn = (statuses: string[]) => shown.slices.filter(slice => statuses.includes(slice.status));
   const releaseItems = shown.items.filter(item => item.holds_release);
-  const releaseCards: ReactNode[] = synthetic ? releases.map(release => carrier(releaseCarry(release), release.id,
-    <ReleaseCard {...{ release, selection, compact }} onSignOff={() => setConfirming(releaseCarry(release))} />)) : releaseItems.map(render);
+  const releaseCards: ReactNode[] = [...releases.map(release => carrier(releaseCarry(release), release.id,
+    <ReleaseCard {...{ release, selection, compact }} onSignOff={() => setConfirming(releaseCarry(release))} />)),
+    ...(synthetic ? [] : releaseItems.filter(item => !releaseOf[item.id]).map(render))];
   const deployEntries: Entry[] = synthetic ? synthetic.deploys.map(deploy => deploy.entry) : shown.items.filter(item => item.status === 'awaiting_release' && !item.holds_release);
   const needsAttention = (entries: Entry[]) => entries.filter(entry => ['warn', 'danger'].includes(signal(entry, lookup)?.tone ?? '')).length;
   const statusAttention = (states: StageState[]) => states.filter(state => state === 'needs-person' || state === 'failed').length;
@@ -365,7 +367,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     Test: needsAttention(sliceIn(['submitted', 'pr_open'])),
     Review: needsAttention(sliceIn(['in_review', 'approved'])),
     Deploy: synthetic ? statusAttention(synthetic.deploys.map(deploy => deploy.status.state)) : 0,
-    Release: synthetic ? statusAttention(releases.map(release => release.status.state)) : 0,
+    Release: statusAttention(releases.map(release => release.status.state)),
   };
   const columns: Record<StageName, { cards: ReactNode[]; empty: string; count?: number }> = {
     Backlog: { cards: shown.items.filter(item => item.status === 'ready').sort((a, b) => Number(!!b.front) - Number(!!a.front) || a.rank - b.rank).map((item, index) =>
@@ -440,7 +442,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     const dropTarget = dropState(stage);
     const populated = cards.length > 0;
     const doneMore = stage === 'Done' && finished.length > doneShown;
-    const basis = compact ? (populated ? compactBasis : compactEmptyBasis) : !populated ? emptyBasis : stage === 'Release' && fill ? releaseBasis : populatedBasis;
+    const basis = compact ? (populated ? compactBasis : compactEmptyBasis) : !populated ? emptyBasis : stage === 'Release' && releases.length > 0 ? releaseBasis : populatedBasis;
     return <Paper key={stage} data-stage={stage.toLowerCase()} data-drop={dropTarget} role="group" aria-label={`${stage}: ${total}`} elevation={0}
       {...dropProps(stage)}
       sx={{ flex: `${weight(stage)} 1 ${narrow ? narrowColumn : `${basis}px`}`, minWidth: narrow ? narrowColumn : basis,

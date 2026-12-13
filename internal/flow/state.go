@@ -91,6 +91,8 @@ type Item struct {
 	ReleaseSignoff      string                     `json:"release_signoff,omitempty"`
 	ReleaseWait         *ReleaseWait               `json:"release_wait,omitempty"`
 	ReleaseFailure      string                     `json:"release_failure,omitempty"`
+	PlannedRelease      string                     `json:"planned_release,omitempty"`
+	ProposedRelease     *ReleaseChoice             `json:"proposed_release,omitempty"`
 	LastReleaseRun      string                     `json:"-"`
 	ReleaseReporter     string                     `json:"-"`
 	ReleaseVerified     bool                       `json:"-"`
@@ -299,6 +301,7 @@ type Slice struct {
 	WaitsOn             []string         `json:"waits_on,omitempty"`
 	Release             bool             `json:"release,omitempty"`
 	ReleasePending      bool             `json:"release_pending,omitempty"`
+	PlannedRelease      string           `json:"planned_release,omitempty"`
 	WaitsFor            []string         `json:"waits_for,omitempty"`
 	Status              SliceStatus      `json:"status"`
 	HoldsExecute        bool             `json:"holds_execute"`
@@ -519,13 +522,14 @@ type State struct {
 	adoptedFrom       map[sourceProvenance]map[string]int64
 	Publishers        map[string]PublisherCursor `json:"-"`
 	accessRequests    map[string]*AccessRequest
-	Workstreams       map[string]*Workstream `json:"workstreams"`
-	Items             map[string]*Item       `json:"items"`
-	Slices            map[string]*Slice      `json:"slices"`
-	Runs              map[string]*Run        `json:"runs"`
-	Flags             map[string]*Flag       `json:"flags"`
-	Handoffs          map[string]*Handoff    `json:"handoffs"`
-	Proposals         map[string]*Proposal   `json:"-"`
+	Workstreams       map[string]*Workstream     `json:"workstreams"`
+	Items             map[string]*Item           `json:"items"`
+	Slices            map[string]*Slice          `json:"slices"`
+	Runs              map[string]*Run            `json:"runs"`
+	Flags             map[string]*Flag           `json:"flags"`
+	Handoffs          map[string]*Handoff        `json:"handoffs"`
+	Proposals         map[string]*Proposal       `json:"-"`
+	PlannedReleases   map[string]*PlannedRelease `json:"planned_releases,omitempty"`
 
 	personSettings  map[string]PersonSettings
 	slackDigests    map[string]slackDigestBasis
@@ -891,6 +895,7 @@ func (s *State) usage(ws string) Usage {
 			u.Release++
 		}
 	}
+	u.Release += s.rolloutSlots(ws)
 	for _, sl := range s.Slices {
 		if ws != "" && sl.Workstream != ws {
 			continue

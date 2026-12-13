@@ -18,6 +18,7 @@ import (
 type planFile struct {
 	Slices    []flow.SliceSpec    `json:"slices"`
 	Decisions []flow.PlanDecision `json:"decisions"`
+	Release   *flow.ReleaseChoice `json:"release,omitempty"`
 }
 
 func decodePlanObject(data []byte) (planFile, error) {

@@ -21,8 +21,11 @@ const (
 )
 
 type ReleaseSettings struct {
-	ClaimTiers string `json:"claim_tiers"`
-	SliceGate  bool   `json:"slice_gate,omitempty"`
+	ClaimTiers         string `json:"claim_tiers"`
+	SliceGate          bool   `json:"slice_gate,omitempty"`
+	Finish             string `json:"finish,omitempty"`
+	RolloutPersonTiers string `json:"rollout_person_tiers,omitempty"`
+	CleanupSoak        string `json:"cleanup_soak,omitempty"`
 }
 
 func (p ReleaseSettings) Validate() error {
@@ -39,8 +42,11 @@ func validateClaimTiers(tiers string) error {
 }
 
 type PartialReleaseSettings struct {
-	ClaimTiers *string `json:"claim_tiers,omitempty"`
-	SliceGate  *bool   `json:"slice_gate,omitempty"`
+	ClaimTiers         *string `json:"claim_tiers,omitempty"`
+	SliceGate          *bool   `json:"slice_gate,omitempty"`
+	Finish             *string `json:"finish,omitempty"`
+	RolloutPersonTiers *string `json:"rollout_person_tiers,omitempty"`
+	CleanupSoak        *string `json:"cleanup_soak,omitempty"`
 }
 
 func (p PartialReleaseSettings) Validate() error {
@@ -57,7 +63,7 @@ func (p PartialReleaseSettings) Check() (string, error) {
 	if p.SliceGate != nil && *p.SliceGate {
 		return "release.slice_gate", fail(CodeInvalid, "release slice_gate cannot be true: the slice release gate is not yet implemented; a later change enables it")
 	}
-	return "", nil
+	return validReleaseSettings(p)
 }
 
 var defaultReleaseSettings = ReleaseSettings{ClaimTiers: "2_and_3"}
@@ -91,6 +97,9 @@ func (d *decider) releaseRequired(it *Item) bool {
 }
 
 func (s *State) releaseRequired(it *Item) bool {
+	if s.finishesWithRelease(it) {
+		return false
+	}
 	switch s.Workstreams[it.Workstream].ReleaseSettings().ClaimTiers {
 	case "none":
 		return false
@@ -444,12 +453,13 @@ type ReleaseOutcome struct {
 }
 
 type releaseDone struct {
-	DroppedSlices []string        `json:"dropped_slices,omitempty"`
-	ItemID        string          `json:"item_id"`
-	By            string          `json:"by"`
-	RunID         string          `json:"run_id,omitempty"`
-	Signoff       string          `json:"signoff,omitempty"`
-	ExpectedWait  *ReleaseWaitRef `json:"expected_wait,omitempty"`
+	DroppedSlices  []string        `json:"dropped_slices,omitempty"`
+	ItemID         string          `json:"item_id"`
+	By             string          `json:"by"`
+	RunID          string          `json:"run_id,omitempty"`
+	Signoff        string          `json:"signoff,omitempty"`
+	PlannedRelease string          `json:"planned_release,omitempty"`
+	ExpectedWait   *ReleaseWaitRef `json:"expected_wait,omitempty"`
 }
 
 func (e *Engine) ReportRelease(ctx context.Context, actor, requestID, runID string, report ReleaseReport) (Result, error) {

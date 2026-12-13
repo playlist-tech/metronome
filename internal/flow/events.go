@@ -1997,6 +1997,9 @@ func (s *State) apply(e Event) error {
 		}
 	case EvReleaseReported:
 		return s.applyReleaseReported(e)
+	case EvPlannedReleaseCreated, EvPlannedReleaseJoined, EvReleaseProposed, EvPlannedReleaseStarted, EvRolloutStepWoken, EvRolloutSlotTaken,
+		EvRolloutStepReported, EvRolloutAdvanced, EvRolloutResumed, EvPlannedReleaseSignedOff, EvFlagCleanupFiled:
+		return s.applyPlannedRelease(e)
 	case EvReleaseFixForward:
 		return s.applyReleaseFixForward(e)
 	case EvReleaseDone:

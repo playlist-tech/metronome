@@ -1,0 +1,473 @@
+package flow_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jystringfellow/metronome/internal/flow"
+)
+
+var checkoutRollout = &flow.RolloutPlan{
+	Flag: "new-checkout", OldPath: "checkout/legacy_totals.go", Rollback: "turn new-checkout off for everyone",
+	Steps: []flow.RolloutStep{
+		{Audience: "internal", HealthCheck: "checkout error rate", Observe: "1h"},
+		{Audience: "25%", HealthCheck: "checkout error rate", Observe: "2h"},
+		{Audience: "everyone", HealthCheck: "checkout error rate", Observe: "1h"},
+	},
+}
+
+var passedCheck = flow.RolloutReport{Outcome: "passed", Summary: "errors at baseline", Evidence: "https://example.com/dashboards/checkout"}
+
+func (h *harness) finishAt(finish string) {
+	h.t.Helper()
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", "default", flow.PartialReleaseSettings{Finish: &finish}))
+}
+
+func (h *harness) mergeItem(itemID string, number int) {
+	h.t.Helper()
+	sliceID := itemID + ".1"
+	run := h.slice(sliceID).RunID
+	if run == "" {
+		h.ok(h.eng.Claim(ctx(), "laptop", "", "laptop", "", sliceID))
+		run = h.slice(sliceID).RunID
+	}
+	sha := "sha-" + sliceID
+	h.ok(h.eng.Submit(ctx(), "runner", "", run, "metronome/"+sliceID))
+	h.ok(h.eng.PROpened(ctx(), "github", "", sliceID, "acme/app", number, sha))
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", sliceID, sha, true))
+	h.ok(h.eng.ReadyForReview(ctx(), "github", "", sliceID))
+	h.ok(h.eng.PRApproved(ctx(), "github", "", sliceID, sha, "rev"))
+	h.ok(h.eng.PRMerged(ctx(), "github", "", sliceID, ""))
+}
+
+func (h *harness) release(id string) flow.PlannedRelease {
+	h.t.Helper()
+	var out flow.PlannedRelease
+	var ok bool
+	h.eng.View(func(s *flow.State) { out, ok = s.PlannedRelease(id) })
+	if !ok {
+		h.t.Fatalf("no release %s", id)
+	}
+	return out
+}
+
+func (h *harness) boardRelease(id string) (flow.BoardRelease, bool) {
+	var view flow.BoardRelease
+	var shown bool
+	h.eng.View(func(s *flow.State) { view, shown = s.BoardRelease(s.PlannedReleases[id]) })
+	return view, shown
+}
+
+func (h *harness) sharedRelease(rollout *flow.RolloutPlan, items ...string) {
+	h.t.Helper()
+	h.ok(h.eng.CreatePlannedRelease(ctx(), "pat", "", flow.CreateReleaseRequest{Workstream: "default", Items: items,
+		ReleaseSpec: flow.ReleaseSpec{Name: "New checkout totals", Owner: "grace", Hypothesis: "Checkout conversion rises 0.2pp.", PlannedIn: "refine", Rollout: rollout}}))
+}
+
+func (h *harness) rolloutThroughStep(step int) {
+	h.t.Helper()
+	for want := 1; want <= step; want++ {
+		h.clock.advance(3 * time.Hour)
+		h.ok(h.eng.Tick(ctx()))
+		report := passedCheck
+		report.Step = want
+		h.ok(h.eng.ReportRolloutStep(ctx(), "release-runner", "", "REL1", report))
+	}
+}
+
+func TestThreeItemsShareOneReleaseAndFinishWithIt(t *testing.T) {
+	h := newHarness(t, nil)
+	h.finishAt(flow.ReleaseFinishRelease)
+	h.backlog(4)
+	for _, id := range []string{"I1", "I2", "I3", "I4"} {
+		h.approvedItemAt(id, 1, 1)
+	}
+	h.sharedRelease(checkoutRollout, "I1", "I2", "I3")
+	for index, id := range []string{"I1", "I2"} {
+		h.mergeItem(id, 20+index)
+		if it := h.item(id); it.Status != flow.ItemAwaitingRelease || it.PlannedRelease != "REL1" || it.HoldsRelease {
+			t.Fatalf("%s = %s holds=%t release=%s; want it waiting on REL1 without a slot", id, it.Status, it.HoldsRelease, it.PlannedRelease)
+		}
+	}
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Status != flow.PlannedReleasePlanned {
+		t.Fatalf("release started with a member undeployed: %s", r.Status)
+	}
+	view, shown := h.boardRelease("REL1")
+	if !shown || view.Status.State != "queued" || view.Status.Line != "Starts when every member is deployed" || len(view.Members) != 3 ||
+		!view.Members[0].Deployed || view.Members[2].Deployed || view.Members[2].Stage != "Execute" || view.PlannedIn != "Refine" || view.HypothesisFrom != "ACME-1" {
+		t.Fatalf("board view = %+v", view)
+	}
+	h.mergeItem("I4", 29)
+	h.wantDone("I4")
+	h.mergeItem("I3", 22)
+	h.ok(h.eng.Tick(ctx()))
+	r := h.release("REL1")
+	if r.Status != flow.PlannedReleaseRolling || r.Phase != flow.RolloutObserving || r.Step != 0 {
+		t.Fatalf("release = %s %s step %d, want observing step 1", r.Status, r.Phase, r.Step)
+	}
+	if _, err := h.eng.ReleaseDone(ctx(), "pat", "", "I1"); flow.CodeOf(err) != flow.CodeConflict || !strings.Contains(err.Error(), "REL1") {
+		t.Fatalf("finishing a release member by hand: %v", err)
+	}
+	h.rolloutThroughStep(3)
+	if r := h.release("REL1"); r.Status != flow.PlannedReleaseRolledOut || len(r.Results) != 3 {
+		t.Fatalf("release = %+v, want rolled out with three results", r)
+	}
+	if view, _ := h.boardRelease("REL1"); view.Signoff != "grace" || view.Status.State != "needs-person" || view.Status.Line != "Reached everyone · grace signs off to finish" {
+		t.Fatalf("board view = %+v", view)
+	}
+	for _, id := range []string{"I1", "I2", "I3"} {
+		if h.item(id).Status != flow.ItemAwaitingRelease {
+			t.Fatalf("%s finished before sign-off", id)
+		}
+	}
+}
+
+func TestSignOffFinishesEveryItemInTheRelease(t *testing.T) {
+	h := newHarness(t, nil)
+	h.finishAt(flow.ReleaseFinishRelease)
+	h.backlog(3)
+	for index, id := range []string{"I1", "I2", "I3"} {
+		h.approvedItemAt(id, 1, 1)
+		h.mergeItem(id, 30+index)
+	}
+	h.sharedRelease(checkoutRollout, "I1", "I2", "I3")
+	h.ok(h.eng.Tick(ctx()))
+	if _, err := h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatalf("sign-off before the rollout completes: %v", err)
+	}
+	h.rolloutThroughStep(3)
+	before := h.eng.LastSeq()
+	result, err := h.eng.SignOffPlannedRelease(ctx(), "pat", "", "REL1", "")
+	h.wantForbiddenWrite(before, result, err)
+	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", "conversion is up"))
+	for _, id := range []string{"I1", "I2", "I3"} {
+		h.wantDone(id)
+	}
+	r := h.release("REL1")
+	if r.Status != flow.PlannedReleaseDone || r.SignedOffBy != "grace" || r.SignoffNote != "conversion is up" {
+		t.Fatalf("release = %+v", r)
+	}
+	if _, shown := h.boardRelease("REL1"); shown {
+		t.Fatal("a signed-off release still shows in the Release column")
+	}
+	reloaded := h.reload()
+	reloaded.View(func(s *flow.State) {
+		if s.PlannedReleases["REL1"].Status != flow.PlannedReleaseDone || s.Items["I2"].Status != flow.ItemDone {
+			t.Fatal("replay lost the sign-off")
+		}
+	})
+}
+
+func TestDoneItemJoinsReleaseInProgress(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(3)
+	h.approvedItemAt("I1", 1, 1)
+	h.mergeItem("I1", 40)
+	h.sharedRelease(checkoutRollout, "I1")
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Status != flow.PlannedReleaseRolling {
+		t.Fatalf("release = %s, want rolling out", r.Status)
+	}
+	h.approvedItemAt("I2", 1, 1)
+	if _, err := h.eng.JoinPlannedRelease(ctx(), "pat", "", "REL1", "I2"); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatalf("an undeployed item joined a release in progress: %v", err)
+	}
+	h.mergeItem("I2", 41)
+	h.wantDone("I2")
+	h.clock.advance(10 * time.Minute)
+	joinedAt := h.clock.Now()
+	h.ok(h.eng.JoinPlannedRelease(ctx(), "pat", "", "REL1", "I2"))
+	r := h.release("REL1")
+	if len(r.Members) != 2 || r.Members[1].ItemID != "I2" || !r.Members[1].AfterStart || !r.Members[1].JoinedAt.Equal(joinedAt) || r.Members[0].AfterStart {
+		t.Fatalf("members = %+v", r.Members)
+	}
+	if h.item("I2").PlannedRelease != "REL1" || h.slice("I2.1").PlannedRelease != "REL1" {
+		t.Fatal("the joined item and its slice do not record the release")
+	}
+	view, _ := h.boardRelease("REL1")
+	if got := view.Members[1]; !got.Deployed || got.Joined != "joined "+joinedAt.Format("2006-01-02 15:04 UTC")+", after the release started" {
+		t.Fatalf("member view = %+v", got)
+	}
+	if _, err := h.eng.JoinPlannedRelease(ctx(), "pat", "", "REL1", "I2"); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatalf("joined twice: %v", err)
+	}
+}
+
+func TestFailedHealthCheckPausesTheStep(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItemAt("I1", 1, 1)
+	h.mergeItem("I1", 50)
+	h.sharedRelease(checkoutRollout, "I1")
+	h.ok(h.eng.Tick(ctx()))
+	if u := h.usage(); u.Release != 0 {
+		t.Fatalf("an observing release holds %d Release slots", u.Release)
+	}
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Phase != flow.RolloutObserving {
+		t.Fatalf("woke before the observation window passed: %s", r.Phase)
+	}
+	h.clock.advance(time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Phase != flow.RolloutChecking || !r.HoldsRelease || h.usage().Release != 1 {
+		t.Fatalf("release = %s holds=%t usage=%d, want checking with a slot", r.Phase, r.HoldsRelease, h.usage().Release)
+	}
+	wrong := passedCheck
+	wrong.Step = 2
+	if _, err := h.eng.ReportRolloutStep(ctx(), "release-runner", "", "REL1", wrong); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatalf("reported the wrong step: %v", err)
+	}
+	h.ok(h.eng.ReportRolloutStep(ctx(), "release-runner", "", "REL1", flow.RolloutReport{Step: 1, Outcome: "failed", Reason: "checkout errors doubled", Evidence: "https://example.com/dashboards/checkout"}))
+	r := h.release("REL1")
+	if r.Phase != flow.RolloutPaused || r.Step != 0 || r.HoldsRelease || h.usage().Release != 0 || r.Results[0].Outcome != "failed" || r.Results[0].Reason != "checkout errors doubled" {
+		t.Fatalf("release = %+v, want step 1 paused with evidence and no slot", r)
+	}
+	h.clock.advance(24 * time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Phase != flow.RolloutPaused || r.Step != 0 {
+		t.Fatal("a paused step advanced on its own")
+	}
+	view, _ := h.boardRelease("REL1")
+	if view.Status.State != "failed" || !strings.Contains(view.Status.Line, "checkout errors doubled") || view.Status.Link != "https://example.com/dashboards/checkout" {
+		t.Fatalf("board status = %+v", view.Status)
+	}
+	if _, err := h.eng.ResumeRollout(ctx(), "pat", "", "REL1", 1); flow.CodeOf(err) != flow.CodeForbidden {
+		t.Fatalf("a non-owner resumed: %v", err)
+	}
+	h.ok(h.eng.ResumeRollout(ctx(), "grace", "", "REL1", 1))
+	if r := h.release("REL1"); r.Phase != flow.RolloutObserving || r.Step != 0 || !r.WakeAt.Equal(h.clock.Now().Add(time.Hour)) {
+		t.Fatalf("resumed release = %+v", r)
+	}
+}
+
+func TestRolloutStepWaitsForAPersonAtConfiguredTiers(t *testing.T) {
+	h := newHarness(t, nil)
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", "default", flow.PartialReleaseSettings{RolloutPersonTiers: new("2_and_3"), ClaimTiers: new("none")}))
+	h.backlog(1)
+	h.approvedItemAt("I1", 1, 2)
+	h.mergeItem("I1", 60)
+	h.sharedRelease(checkoutRollout, "I1")
+	h.ok(h.eng.Tick(ctx()))
+	h.rolloutThroughStep(1)
+	r := h.release("REL1")
+	if r.Phase != flow.RolloutPerson || r.Step != 0 {
+		t.Fatalf("release = %s step %d, want waiting for a person after step 1", r.Phase, r.Step)
+	}
+	h.clock.advance(24 * time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	if h.release("REL1").Phase != flow.RolloutPerson {
+		t.Fatal("a person-gated step advanced on a timer")
+	}
+	if view, _ := h.boardRelease("REL1"); view.Status.State != "needs-person" || view.Signoff != "" {
+		t.Fatalf("board view = %+v", view)
+	}
+	h.ok(h.eng.AdvanceRollout(ctx(), "grace", "", "REL1", 2))
+	if r := h.release("REL1"); r.Phase != flow.RolloutObserving || r.Step != 1 {
+		t.Fatalf("advanced release = %s step %d", r.Phase, r.Step)
+	}
+}
+
+func TestRolloutWaitsForAFreeReleaseSlot(t *testing.T) {
+	h := newHarness(t, nil)
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Release: intp(1)}))
+	h.backlog(2)
+	for index, id := range []string{"I1", "I2"} {
+		h.approvedItemAt(id, 1, 1)
+		h.mergeItem(id, 70+index)
+	}
+	h.sharedRelease(checkoutRollout, "I1")
+	h.ok(h.eng.CreatePlannedRelease(ctx(), "pat", "", flow.CreateReleaseRequest{Workstream: "default", Items: []string{"I2"},
+		ReleaseSpec: flow.ReleaseSpec{Name: "Second", Owner: "grace", Hypothesis: "It helps.", Rollout: checkoutRollout}}))
+	h.ok(h.eng.Tick(ctx()))
+	h.clock.advance(time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	if first, second := h.release("REL1"), h.release("REL2"); first.Phase != flow.RolloutChecking || second.Phase != flow.RolloutQueued {
+		t.Fatalf("phases = %s, %s; want one checking and one queued", first.Phase, second.Phase)
+	}
+	report := passedCheck
+	report.Step = 1
+	h.ok(h.eng.ReportRolloutStep(ctx(), "release-runner", "", "REL1", report))
+	h.ok(h.eng.Tick(ctx()))
+	if first, second := h.release("REL1"), h.release("REL2"); first.HoldsRelease || second.Phase != flow.RolloutChecking || h.usage().Release != 1 {
+		t.Fatalf("after REL1 passed: %s/%t, %s", first.Phase, first.HoldsRelease, second.Phase)
+	}
+}
+
+func TestFlagCleanupIsFiledAfterTheSoak(t *testing.T) {
+	h := newHarness(t, nil)
+	soak := "48h"
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", "default", flow.PartialReleaseSettings{CleanupSoak: &soak}))
+	h.backlog(1)
+	h.approvedItemAt("I1", 1, 1)
+	h.mergeItem("I1", 80)
+	h.sharedRelease(checkoutRollout, "I1")
+	h.ok(h.eng.Tick(ctx()))
+	h.rolloutThroughStep(3)
+	rolledOut := h.release("REL1").RolledOutAt
+	h.clock.advance(47 * time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	if h.release("REL1").CleanupItem != "" {
+		t.Fatal("cleanup filed before the soak passed")
+	}
+	h.clock.advance(time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	r := h.release("REL1")
+	if r.CleanupItem == "" {
+		t.Fatal("no cleanup filed after the soak")
+	}
+	cleanup := h.item(r.CleanupItem)
+	if cleanup.Status != flow.ItemReady || cleanup.Workstream != "default" || cleanup.Owner != "grace" || cleanup.Ref != "REL1-flag-cleanup" ||
+		cleanup.Title != "Remove flag new-checkout and the old path checkout/legacy_totals.go" ||
+		!strings.Contains(cleanup.Intent, "reached everyone on "+rolledOut.UTC().Format(time.RFC3339)) || len(cleanup.Criteria) != 2 {
+		t.Fatalf("cleanup item = %+v", cleanup)
+	}
+	h.clock.advance(time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	count := 0
+	h.eng.View(func(s *flow.State) {
+		for _, it := range s.Items {
+			if strings.HasSuffix(it.Ref, "flag-cleanup") {
+				count++
+			}
+		}
+	})
+	if count != 1 {
+		t.Fatalf("filed %d cleanup items, want 1", count)
+	}
+}
+
+func TestReleaseWithoutRolloutGoesStraightToSignOff(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItemAt("I1", 1, 1)
+	h.mergeItem("I1", 90)
+	h.sharedRelease(nil, "I1")
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Status != flow.PlannedReleaseRolledOut {
+		t.Fatalf("release = %s", r.Status)
+	}
+	h.clock.advance(30 * 24 * time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	if h.release("REL1").CleanupItem != "" {
+		t.Fatal("a release without a flag filed a cleanup")
+	}
+}
+
+func TestPlanTagsItsSlicesToANewRelease(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(2)
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+	choice := flow.ReleaseChoice{New: &flow.ReleaseSpec{Name: "Bulk archive", Owner: "linus", Hypothesis: "Admins archive without tickets.", Rollout: checkoutRollout}, Slices: []int{1, 3}}
+	if _, err := h.eng.ProposeRelease(ctx(), "planner", "", "I1", flow.ReleaseChoice{}); flow.CodeOf(err) != flow.CodeInvalid {
+		t.Fatalf("an empty release choice was accepted: %v", err)
+	}
+	h.ok(h.eng.ProposeRelease(ctx(), "planner", "", "I1", choice))
+	specs := []flow.SliceSpec{{Title: "API", Repo: "acme/app", Approvers: []string{"rev"}}, {Title: "Screen", Repo: "acme/app", Approvers: []string{"rev"}}}
+	if _, err := h.eng.ProposePlan(ctx(), "planner", "", "I1", specs, ""); flow.CodeOf(err) != flow.CodeInvalid {
+		t.Fatalf("a plan without the tagged slice 3 was accepted: %v", err)
+	}
+	specs = append(specs, flow.SliceSpec{Title: "Audit", Repo: "acme/app", Approvers: []string{"rev"}})
+	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I1", specs, ""))
+	var question string
+	h.eng.View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if f.Subject.ID == "I1" && f.Ask == flow.AskApprove && !f.Closed {
+				question = f.Question
+			}
+		}
+	})
+	if !strings.Contains(question, `creates release "Bulk archive" owned by linus with slices 1, 3`) || !strings.Contains(question, "flag new-checkout: internal, 25%, everyone") {
+		t.Fatalf("the plan ask does not show the release: %q", question)
+	}
+	if _, err := h.eng.ProposeRelease(ctx(), "planner", "", "I1", choice); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatalf("a release was tagged after the plan was proposed: %v", err)
+	}
+	if h.item("I1").PlannedRelease != "" {
+		t.Fatal("the release was created before the plan was approved")
+	}
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(2)))
+	r := h.release("REL1")
+	if r.Owner != "linus" || r.PlannedIn != "plan" || r.HypothesisFrom != "I1" || len(r.Members) != 1 || fmt.Sprint(r.Members[0].SliceIDs) != "[I1.1 I1.3]" {
+		t.Fatalf("release = %+v", r)
+	}
+	if h.item("I1").PlannedRelease != "REL1" || h.slice("I1.1").PlannedRelease != "REL1" || h.slice("I1.2").PlannedRelease != "" || h.slice("I1.3").PlannedRelease != "REL1" {
+		t.Fatal("the item and its tagged slices do not record the release")
+	}
+	view, shown := h.boardRelease("REL1")
+	if !shown || len(view.Members) != 2 || view.Members[0].ID != "I1.1" || view.Members[1].Title != "Audit" || view.PlannedIn != "Plan" {
+		t.Fatalf("board view = %+v", view)
+	}
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I2"))
+	h.ok(h.eng.ProposeRelease(ctx(), "planner", "", "I2", flow.ReleaseChoice{Release: "REL1"}))
+	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I2", specs[:1], ""))
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I2", intp(1)))
+	if r := h.release("REL1"); len(r.Members) != 2 || r.Members[1].ItemID != "I2" || r.Members[1].AfterStart {
+		t.Fatalf("members = %+v", r.Members)
+	}
+}
+
+func TestItemInNoReleaseFinishesAtDeploy(t *testing.T) {
+	h := newHarness(t, nil)
+	h.finishAt(flow.ReleaseFinishRelease)
+	h.backlog(1)
+	h.approvedItemAt("I1", 1, 1)
+	h.mergeItem("I1", 95)
+	h.wantDone("I1")
+}
+
+func TestReleaseSettingsValidation(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, partial := range []flow.PartialReleaseSettings{
+		{Finish: new("later")}, {RolloutPersonTiers: new("4")}, {CleanupSoak: new("soon")},
+	} {
+		if _, err := h.eng.SetReleaseSettings(ctx(), "operator", "", "default", partial); flow.CodeOf(err) != flow.CodeInvalid {
+			t.Fatalf("%+v: %v", partial, err)
+		}
+	}
+	for _, spec := range []flow.ReleaseSpec{
+		{Owner: "grace", Hypothesis: "h"},
+		{Name: "n", Owner: "grace", Hypothesis: "h", Rollout: &flow.RolloutPlan{Flag: "f", OldPath: "p", Rollback: "r"}},
+		{Name: "n", Owner: "grace", Hypothesis: "h", Rollout: &flow.RolloutPlan{Flag: "f", OldPath: "p", Rollback: "r", Steps: []flow.RolloutStep{{Audience: "all", HealthCheck: "c", Observe: "forever"}}}},
+		{Name: "n", Owner: "grace", Hypothesis: "h", PlannedIn: "review"},
+	} {
+		if err := spec.Validate(); flow.CodeOf(err) != flow.CodeInvalid {
+			t.Fatalf("%+v: %v", spec, err)
+		}
+	}
+}
+
+func TestPlanRunProposesItsReleaseWithThePlan(t *testing.T) {
+	h := newHarness(t, nil)
+	h.ok(h.eng.SetPlanGate(ctx(), "operator", "", "default", flow.PlanGate{Approval: "never"}))
+	h.backlog(1)
+	claimed := h.ok(h.eng.ClaimPlan(ctx(), "planner", "", "planner-1", "", "I1"))
+	claim, ok := flow.PlanClaimFrom(claimed)
+	if !ok {
+		t.Fatal("no plan claim")
+	}
+	grant, err := h.eng.RunGrant(claimed.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx := flow.WithRunGrant(ctx(), grant)
+	specs := []flow.SliceSpec{{Title: "API", Repo: "acme/app", Approvers: []string{"rev"}}}
+	bad := flow.ReleaseChoice{New: &flow.ReleaseSpec{Name: "Smart replies", Owner: "margaret", Hypothesis: "Replies are faster."}, Slices: []int{2}}
+	if _, err := h.eng.ProposeRunPlanWithRelease(runCtx, "planner", "", claim.RunID, "I1", specs, nil, &bad, false); flow.CodeOf(err) != flow.CodeInvalid {
+		t.Fatalf("a release tagging a missing slice was accepted: %v", err)
+	}
+	if h.item("I1").ProposedRelease != nil || len(h.item("I1").Proposal) != 0 {
+		t.Fatal("a refused proposal left a release or plan behind")
+	}
+	choice := flow.ReleaseChoice{New: &flow.ReleaseSpec{Name: "Smart replies", Owner: "margaret", Hypothesis: "Replies are faster.", PlannedIn: "refine"}}
+	h.ok(h.eng.ProposeRunPlanWithRelease(runCtx, "planner", "", claim.RunID, "I1", specs, nil, &choice, false))
+	it := h.item("I1")
+	if it.Status != flow.ItemExecuting || it.PlannedRelease != "REL1" || it.ProposedRelease != nil {
+		t.Fatalf("item = %s in %q (proposed %+v); want the gate-approved plan in REL1", it.Status, it.PlannedRelease, it.ProposedRelease)
+	}
+	if r := h.release("REL1"); r.Owner != "margaret" || r.PlannedIn != "refine" || r.Members[0].ItemID != "I1" || h.slice("I1.1").PlannedRelease != "REL1" {
+		t.Fatalf("release = %+v", r)
+	}
+}
