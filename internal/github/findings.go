@@ -25,7 +25,9 @@ var (
 	// Further labels joined to a leading one, as in "CRITICAL/HIGH issues: none" or "CRITICAL and HIGH
 	// issues: none", share its count.
 	joinedLabels = regexp.MustCompile(`^(?:\s*(?:[/&,]|\band\b|\bor\b)\s*(?:CRITICAL|HIGH|MEDIUM|LOW)\b)+`)
-	nonZeroCount = regexp.MustCompile(`^0*[1-9][0-9]*[^\pL\pN]*$`)
+	// A tally count may carry a noun, as in "HIGH: 2 issues", but must lead with the number so later
+	// labels in prose, as in "LOW: the HIGH bit is not masked", stay unread.
+	nonZeroCount = regexp.MustCompile(`^0*[1-9][0-9]*(?:[^\pL\pN]|$)`)
 	// A count directly before the leading label, as in "0 CRITICAL, 3 HIGH", marks a count-first tally.
 	countFirstPrefix = regexp.MustCompile(`[0-9]+[\s*_]+$`)
 	// The last number since the previous label is the count, so "0 CRITICAL issues, 1 HIGH" gives HIGH 1.
