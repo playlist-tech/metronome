@@ -246,7 +246,10 @@ func (a *app) manageLoop(ctx context.Context, kind string, args []string) error 
 	if kind == "publisher" {
 		batch := loopFlag(fs, fs.Int, "batch")
 		githubOwner := loopFlag(fs, fs.String, "github-owner")
-		publishPatch = func() flow.PublisherPatch { return flow.PublisherPatch{Batch: batch(), GitHubOwner: githubOwner()} }
+		stage := loopFlag(fs, fs.String, "stage")
+		publishPatch = func() flow.PublisherPatch {
+			return flow.PublisherPatch{Batch: batch(), GitHubOwner: githubOwner(), Stage: stage()}
+		}
 	}
 	if kind == "dispatcher" {
 		skill := loopFlag(fs, fs.String, "skill")

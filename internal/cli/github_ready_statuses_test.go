@@ -186,3 +186,16 @@ func TestGitHubIssuesReadyStatusesShelvesTrackedItemsButNotHeldOnes(t *testing.T
 		t.Fatal(statuses)
 	}
 }
+
+func TestGitHubIssuesReadyStatusesKeepDeployingItemsHeld(t *testing.T) {
+	issues := []statusIssue{{number: 1, status: "Done"}, {number: 2, status: "Done"}}
+	snapshot := filepath.Join(t.TempDir(), "items.json")
+	if err := os.WriteFile(snapshot, []byte(`{"workstream":"default","items":[{"ref":"acme/app#1","id":"I1","status":"deploying"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("METRONOME_ITEMS", snapshot)
+	out, stderr, code, _ := runReadyStatuses(t, issues, "--project", "acme/3", "--ready-statuses", "Ready")
+	if code != 0 || !reflect.DeepEqual(outputRefs(t, out), []string{"acme/app#1"}) {
+		t.Fatal(code, out, stderr)
+	}
+}

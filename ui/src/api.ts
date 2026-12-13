@@ -1,3 +1,4 @@
+import type { StageStatus } from './syntheticBoard';
 import { useEffect, useRef, useState } from 'react';
 import { boardChanges, type Stage } from './derive';
 import { emptyEvents, readEvents, type EventState } from './events';
@@ -75,6 +76,7 @@ export type Item = CriteriaMetadata & {
   skipped_stages?: { stage: string; rule: StageSkipRule }[];
   release_wait?: ReleaseWait;
   last_release?: { outcome: string; reason?: string; summary?: string; evidence?: string };
+  deploy?: StageStatus; deploy_run?: string;
 };
 export type ApprovalEvidence = { slice_id: string; review_id: string; by: string; kind: string; author_type: string; head_sha: string; can_write: boolean };
 export type AutoMergeHold = { repo: string; number: number; head_sha: string; generation: number; started_at: string; expires_at: string;

@@ -510,3 +510,38 @@ func TestMCPAskQuestionConfirmation(t *testing.T) {
 		})
 	}
 }
+
+func TestMCPRecordDeployConfirmation(t *testing.T) {
+	for _, variant := range []string{"deploying", "not deploying", "decline"} {
+		t.Run(variant, func(t *testing.T) {
+			env, engine := newWriteEnv(t)
+			ctx := t.Context()
+			check := func(result flow.Result, err error) { t.Helper(); mustWrite(t, result, err) }
+			check(engine.SetReleaseSettings(ctx, "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{Deploy: new(true)}))
+			test := itemWriteTest{tool: "record_deploy", args: map[string]any{"item_id": "I1", "link": "https://example.com/deploys/7", "note": "ran the deploy script"}}
+			switch variant {
+			case "not deploying":
+				check(engine.SyncBacklog(ctx, "pat", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat"}}))
+				test.noForm, test.conflict = true, true
+			case "decline":
+				seedRelease(env)
+				test.action = variant
+				test.shown = []string{`Record that "Export" (I1, deploying) is deployed?`}
+			default:
+				seedRelease(env)
+				test.shown = []string{`Record that "Export" (I1, deploying) is deployed?`, "cannot be undone", `Deploy status: queued:`, `Link: "https://example.com/deploys/7"`, `Note: "ran the deploy script"`}
+				test.path, test.body, test.status = "/v1/items/I1/deploy-done", `{"link":"https://example.com/deploys/7","note":"ran the deploy script"}`, "deployed"
+			}
+			runItemWrite(t, env, "", test)
+			want := flow.ItemDeploying
+			if variant == "deploying" {
+				want = flow.ItemDone
+			} else if variant == "not deploying" {
+				want = flow.ItemReady
+			}
+			if got := env.board().Items[0].Status; got != want {
+				t.Fatalf("item status = %s, want %s", got, want)
+			}
+		})
+	}
+}

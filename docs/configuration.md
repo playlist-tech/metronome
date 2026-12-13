@@ -890,6 +890,10 @@ for chart checks and image upgrades.
   event names it, and older binaries fail replay with `invalid owned setting`. Rolling back the image alone
   then fails; restore the pre-upgrade backup before starting the older binary. What the gate records once
   it is on is described in [slice releases](runners.md#slice-releases).
+  `deploy` (default `false`, setting `release.deploy`) sends items whose last PR merges to the Deploy stage
+  instead of Release or finishing at merge; see [Deploy work](runners.md#deploy-work). It is read when the
+  last PR merges, so items already waiting for or holding Release keep that path. Recording
+  `release.deploy` is forward-only in the same way as `release.slice_gate`.
 - `plan_gate`: optional plan approval policy, for example `{"approval":"human_from_tier","human_from_tier":2}`.
   `approval` can also be `always` or `never`; omit `human_from_tier` for those modes. With
   `human_from_tier` approval, the tier must be 1–3. Omitting `plan_gate` leaves the existing override alone.
