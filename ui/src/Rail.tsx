@@ -11,7 +11,7 @@ export const Navigation = createContext<Open>(() => {});
 export function BoardLink({ selection, ...props }: { selection: Selection } & ComponentProps<typeof Link>) {
   const open = useContext(Navigation);
   const url = boardURL(selection);
-  return <Link {...props} href={url} onClick={event => open(event, url, selection.item ? event.currentTarget.dataset.key : undefined)} />;
+  return <Link {...props} href={url} onClick={event => open(event, boardURL(selection), selection.item ? event.currentTarget.dataset.key : undefined)} />;
 }
 
 export function Star({ name, preferences, compact }: { name: string; preferences: Preferences; compact?: boolean }) {

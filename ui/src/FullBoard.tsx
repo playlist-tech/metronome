@@ -1,0 +1,580 @@
+import { Box, Button, ButtonBase, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, List, ListItemButton, ListItemText, ListSubheader, Menu, MenuItem, Paper, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import type { Board, Item, Slice } from './api';
+import { ItemCard } from './Columns';
+import { donePage, Finished as FinishedAt } from './DoneView';
+import { sliceColumn, type Lookup } from './derive';
+import { rememberParam as remember, type Selection } from './route';
+import { BoardLink } from './Rail';
+import { useNarrow } from './viewport';
+import { syntheticHost, type Monitor, type PlannedRelease, type StageState, type StageStatus, type RefineRunner, type SyntheticBoard, type Finished } from './syntheticBoard';
+import type { Tone } from './theme';
+
+type StageName = 'Backlog' | 'Refine' | 'Plan' | 'Execute' | 'Test' | 'Review' | 'Deploy' | 'Release' | 'Done';
+type Entry = Item | Slice;
+
+const allStages: StageName[] = ['Backlog', 'Refine', 'Plan', 'Execute', 'Test', 'Review', 'Deploy', 'Release', 'Done'];
+
+const phaseStages: { name: string; stages: StageName[] }[] = [
+  { name: 'Prepare', stages: ['Backlog', 'Refine', 'Plan'] },
+  { name: 'Build', stages: ['Execute', 'Test', 'Review'] },
+  { name: 'Ship', stages: ['Deploy', 'Release'] },
+  { name: 'Finished', stages: ['Done'] },
+];
+
+const monitorTone: Record<Monitor['state'], Tone> = { healthy: 'ok', alerting: 'warn', failing: 'danger' };
+const railWidth = 44;
+const populatedBasis = 220;
+const emptyBasis = 150;
+const releaseBasis = 250;
+const compactBasis = 120;
+const compactEmptyBasis = 96;
+const narrowColumn = '84vw';
+
+function params() {
+  return new URLSearchParams(window.location.search);
+}
+
+type CollapseChoices = Partial<Record<StageName, boolean>>;
+
+function choicesFromURL(): CollapseChoices {
+  const query = params();
+  const listed = (key: string) => (query.get(key) ?? '').split(',').map(name => name.trim().toLowerCase());
+  const choices: CollapseChoices = query.get('backlog') === 'collapsed' ? { Backlog: true } : {};
+  for (const stage of allStages) {
+    if (listed('collapsed').includes(stage.toLowerCase())) choices[stage] = true;
+    if (listed('open').includes(stage.toLowerCase())) choices[stage] = false;
+  }
+  return choices;
+}
+
+function Chevron({ open }: { open: boolean }) {
+  return <Box component="svg" viewBox="0 0 16 16" aria-hidden sx={{ width: 14, height: 14, flex: 'none', color: 'var(--muted)', transform: open ? 'none' : 'rotate(-90deg)', transition: 'transform 120ms' }}>
+    <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+  </Box>;
+}
+
+const countPill = { minWidth: 22, px: 0.5, borderRadius: 10, fontSize: '0.75rem', lineHeight: '20px', bgcolor: 'action.selected', textAlign: 'center', flex: 'none' } as const;
+const toggleSx = { borderRadius: 'var(--radius-s)', '&:hover': { bgcolor: 'action.hover' }, '&.Mui-focusVisible': { outline: '2px solid var(--focus)', outlineOffset: 1 } } as const;
+
+function ColumnsMenu({ customised, onExpandAll, onCollapseAll, onReset }: { customised: boolean; onExpandAll: () => void; onCollapseAll: () => void; onReset: () => void }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const choose = (action: () => void) => () => { setAnchor(null); action(); };
+  return <>
+    <Button size="small" data-key="columns-menu" aria-haspopup="menu" aria-expanded={!!anchor} onClick={event => setAnchor(event.currentTarget)} sx={{ flex: 'none' }}>Columns</Button>
+    <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
+      <MenuItem data-key="columns:expand" onClick={choose(onExpandAll)}>Expand all</MenuItem>
+      <MenuItem data-key="columns:collapse" onClick={choose(onCollapseAll)}>Collapse all</MenuItem>
+      <MenuItem data-key="columns:reset" disabled={!customised} onClick={choose(onReset)}>
+        <ListItemText primary="Reset" secondary="Collapse empty stages and Done" />
+      </MenuItem>
+    </Menu>
+  </>;
+}
+
+type Carry = { kind: 'release' | 'deploy'; id: string; title: string; ok: boolean; reason: string };
+
+function monitorsFromLoops(board: Board): Monitor[] {
+  return (board.loops ?? []).map((loop, index) => ({
+    id: `L${index}`, name: loop.target ? `${loop.kind} ${loop.target}` : loop.kind, watches: loop.summary ?? loop.kind,
+    cadence: 'on its schedule', lastRun: loop.last_run_at ? new Date(loop.last_run_at).toLocaleTimeString() : 'not run yet', findings: 0,
+    lands: loop.kind === 'intake' ? 'Backlog' : 'person', state: loop.state === 'failing' ? 'failing' : loop.state === 'stopped' ? 'alerting' : 'healthy',
+    stage: loop.kind === 'intake' ? 'Backlog' : 'Release',
+  }));
+}
+
+const stageTone: Record<StageState, Tone | undefined> = { moving: 'info', queued: undefined, 'needs-person': 'warn', failed: 'danger', done: 'ok' };
+const stageLabel: Record<StageState, string> = { moving: 'in progress', queued: 'queued', 'needs-person': 'needs a person', failed: 'failed', done: 'done' };
+const phaseLabel = { textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 700, color: 'var(--muted)', flex: 'none' } as const;
+const chipSx = { height: 20, fontSize: '0.6875rem', flex: 'none' };
+
+function StageStatusView({ status, compact }: { status: StageStatus; compact?: boolean }) {
+  const chip = <Chip size="small" data-tone={stageTone[status.state]} label={stageLabel[status.state]} sx={chipSx} />;
+  if (compact) return <Tooltip title={status.by ? `${status.line} · ${status.by}` : status.line}>{chip}</Tooltip>;
+  return <Stack gap={0.25} data-stage-status={status.state} sx={{ minWidth: 0 }}>
+    <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap">
+      {chip}
+      {status.by && <Typography variant="caption" color="text.secondary">{status.by}</Typography>}
+      {status.link && <Link href={status.link} target="_blank" rel="noreferrer" variant="caption">Open ↗</Link>}
+    </Stack>
+    <Typography variant="body2" sx={{ fontSize: '0.75rem', lineHeight: 1.35 }}>{status.line}</Typography>
+  </Stack>;
+}
+
+function ReleaseTag({ release, onJump }: { release: PlannedRelease; onJump?: (id: string) => void }) {
+  return <Chip size="small" variant="outlined" clickable={!!onJump} onClick={onJump && (() => onJump(release.id))} data-release-tag={release.id} label={`Release · ${release.name}`}
+    sx={{ ...chipSx, maxWidth: '100%' }} />;
+}
+
+function Decorated({ children, footer, compact }: { children: ReactNode; footer: ReactNode; compact: boolean }) {
+  return <Box data-decorated sx={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-m)', overflow: 'hidden', bgcolor: 'background.paper',
+    '& > article': { border: 0, borderRadius: 0 } }}>
+    {children}
+    <Stack direction={compact ? 'row' : 'column'} flexWrap="wrap" alignItems="flex-start" gap={compact ? 0.5 : 0.75}
+      sx={{ px: compact ? 0.75 : 1.25, pb: compact ? 0.75 : 1.25, pt: 0.25 }}>{footer}</Stack>
+  </Box>;
+}
+
+function MemberBar({ release }: { release: PlannedRelease }) {
+  return <Box aria-hidden sx={{ display: 'grid', gridTemplateColumns: `repeat(${release.members.length}, 1fr)`, gap: 0.5 }}>
+    {release.members.map(entry => <Box key={entry.id} sx={{ height: 6, borderRadius: 3, bgcolor: entry.deployed ? 'var(--ok)' : 'var(--border)' }} />)}
+  </Box>;
+}
+
+function ReleaseCard({ release, selection, compact, onSignOff }: { release: PlannedRelease; selection: Selection; compact: boolean; onSignOff: () => void }) {
+  const deployed = release.members.filter(entry => entry.deployed).length;
+  const readiness = `${deployed} of ${release.members.length} deployed`;
+  const borderColor = release.status.state === 'failed' ? 'var(--danger)' : undefined;
+  if (compact) return <Card component="article" variant="outlined" data-release={release.id} data-release-state={release.status.state} sx={{ borderColor }}>
+    <BoardLink selection={{ ...selection, item: release.members[0].itemId }} data-key={`compact-release:${release.id}`} aria-haspopup="dialog" underline="none" color="inherit"
+      sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, p: 0.75 }}>
+      <Typography variant="caption" color="text.secondary" noWrap>{readiness}</Typography>
+      <Typography sx={{ fontSize: '0.75rem', fontWeight: 700, lineHeight: 1.3 }}>{release.name}</Typography>
+      <MemberBar release={release} />
+      <Box><StageStatusView status={release.status} compact /></Box>
+    </BoardLink>
+  </Card>;
+  return <Card component="article" variant="outlined" data-release={release.id} data-release-state={release.status.state} sx={{ overflowWrap: 'anywhere', borderColor }}>
+    <CardContent sx={{ p: 1.25, '&:last-child': { pb: 1.25 }, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+      <Stack direction="row" justifyContent="space-between" gap={0.5}>
+        <Typography variant="caption" color="text.secondary" noWrap>Planned in {release.plannedIn} · {release.owner}</Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ flex: 'none' }}>{readiness}</Typography>
+      </Stack>
+      <Typography component="h3" sx={{ fontSize: '0.8125rem', fontWeight: 700, lineHeight: 1.3 }}>{release.name}</Typography>
+      <MemberBar release={release} />
+      <Box component="ul" aria-label={`${release.name} members`} sx={{ m: 0, p: 0, listStyle: 'none', display: 'grid', gap: 0.25 }}>
+        {release.members.map(entry => <Box component="li" key={entry.id} sx={{ fontSize: '0.75rem', display: 'flex', gap: 0.5, minWidth: 0 }}>
+          <BoardLink selection={{ ...selection, item: entry.itemId }} data-key={`release:${release.id}:${entry.id}`} aria-haspopup="dialog" sx={{ flex: 'none' }}>{entry.ref}</BoardLink>
+          <Box component="span" title={entry.title} sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.title}</Box>
+          <Box component="span" sx={{ flex: 'none', color: entry.deployed ? 'var(--ok)' : 'var(--muted)', fontWeight: entry.deployed ? 700 : 400 }}>{entry.deployed ? 'deployed' : entry.stage}</Box>
+        </Box>)}
+      </Box>
+      {release.members.filter(entry => entry.joined).map(entry => <Typography key={entry.id} variant="caption" color="text.secondary">{entry.ref} {entry.joined}</Typography>)}
+      <Typography variant="body2" sx={{ fontSize: '0.75rem' }}>
+        <Box component="span" sx={{ color: 'var(--muted)' }}>Hypothesis, from {release.hypothesisFrom}: </Box>{release.hypothesis}
+      </Typography>
+      <StageStatusView status={release.status} />
+      {release.signoff && <Button size="small" variant="outlined" sx={{ alignSelf: 'flex-start', minHeight: 0, py: 0.25, px: 0.75, fontSize: '0.75rem' }}
+        onClick={onSignOff} data-key={`signoff:${release.id}`}>Sign off</Button>}
+      <Typography variant="caption" color="text.secondary">Members finish when this release completes.</Typography>
+    </CardContent>
+  </Card>;
+}
+
+function signal(entry: Entry, lookup: Lookup): { label: string; tone: Tone } | undefined {
+  if ('item_id' in entry) {
+    const run = lookup.openRuns.get(entry.id);
+    if (entry.stalled_at) return { label: 'stalled', tone: 'danger' };
+    if (entry.pr?.checks_recorded && !entry.pr.checks_green) return { label: 'checks failed', tone: 'danger' };
+    if (entry.status === 'flagged' || entry.hold_asks?.length) return { label: 'asks a person', tone: 'warn' };
+    if (entry.rework) return { label: 'rework', tone: 'warn' };
+    if (entry.merge_hold) return { label: 'merge held', tone: 'warn' };
+    if (entry.auto_merge_hold) return { label: 'auto-merge soon', tone: 'info' };
+    if (entry.merge_ask) return { label: 'merge ask', tone: 'warn' };
+    if (entry.review_hold) return { label: 'threads open', tone: 'warn' };
+    if (run) return { label: `${run.remote_url ? 'cloud' : 'local'} · ${run.runner_id}`, tone: 'info' };
+    if (entry.pr && !entry.pr.checks_recorded) return { label: 'checks pending', tone: 'info' };
+    if (entry.status === 'queued') return { label: entry.waits_on?.length ? 'waiting' : 'up next', tone: 'info' };
+    return undefined;
+  }
+  const plan = lookup.openPlans.get(entry.id);
+  if (entry.dependencies?.some(dependency => dependency.waiting)) return { label: 'blocked', tone: 'warn' };
+  if (entry.proposal?.length) return { label: 'plan to approve', tone: 'warn' };
+  if (plan) return { label: `planning · ${plan.runner_id}`, tone: 'info' };
+  if (entry.assignment) return { label: entry.assignment.runner, tone: 'info' };
+  if (entry.front) return { label: 'front of queue', tone: 'info' };
+  return undefined;
+}
+
+function CompactCard({ entry, lookup, selection }: { entry: Entry; lookup: Lookup; selection: Selection }) {
+  const item = 'item_id' in entry ? lookup.items.get(entry.item_id)! : entry;
+  const tier = ['ready', 'shelved', 'planning'].includes(item.status) ? item.predicted_tier : item.confirmed_tier;
+  const flag = signal(entry, lookup);
+  return <Card component="article" variant="outlined" data-compact-card={entry.id} sx={{ overflowWrap: 'anywhere' }}>
+    <BoardLink selection={{ ...selection, item: item.id }} data-key={`compact:${entry.id}`} aria-haspopup="dialog" underline="none" color="inherit"
+      sx={{ display: 'flex', flexDirection: 'column', gap: 0.25, p: 0.75 }}>
+      <Stack direction="row" justifyContent="space-between" gap={0.5}>
+        <Typography variant="caption" color="text.secondary" noWrap>{'item_id' in entry ? entry.id : item.ref}</Typography>
+        {tier && <Typography variant="caption" color="text.secondary" sx={{ flex: 'none' }}>T{tier}</Typography>}
+      </Stack>
+      <Typography sx={{ fontSize: '0.75rem', fontWeight: 700, lineHeight: 1.3, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
+        title={'item_id' in entry ? `${item.title} · ${entry.title}` : item.title}>{item.title}</Typography>
+      {flag && <Chip size="small" data-tone={flag.tone} label={flag.label} sx={{ alignSelf: 'flex-start', maxWidth: '100%', height: 18, fontSize: '0.6875rem' }} />}
+    </BoardLink>
+  </Card>;
+}
+
+function DoneCard({ entry, item, selection, compact }: { entry: Finished; item: Item; selection: Selection; compact: boolean }) {
+  return <Card component="article" variant="outlined" data-done-card={item.id} sx={{ overflowWrap: 'anywhere', opacity: entry.how === 'dropped' ? 0.7 : 1 }}>
+    <BoardLink selection={{ ...selection, item: item.id }} data-key={`done-card:${item.id}`} aria-haspopup="dialog" underline="none" color="inherit"
+      sx={{ display: 'flex', flexDirection: 'column', gap: 0.25, p: compact ? 0.75 : 1 }}>
+      <Stack direction="row" justifyContent="space-between" gap={0.5}>
+        <Typography variant="caption" color="text.secondary" noWrap>{item.ref}</Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ flex: 'none' }}><FinishedAt at={entry.at} /></Typography>
+      </Stack>
+      <Typography sx={{ fontSize: '0.75rem', fontWeight: 700, lineHeight: 1.3, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
+        title={item.title}>{item.title}</Typography>
+      {!compact && <Typography variant="caption" sx={{ color: entry.how === 'dropped' ? 'var(--muted)' : 'var(--ok)' }}>{entry.line}</Typography>}
+    </BoardLink>
+  </Card>;
+}
+
+function MonitorBadge({ monitors, stage, compact }: { monitors: Monitor[]; stage: StageName; compact?: boolean }) {
+  const mine = monitors.filter(monitor => monitor.stage === stage);
+  if (!mine.length) return null;
+  const worst = mine.find(monitor => monitor.state === 'failing') ?? mine.find(monitor => monitor.state === 'alerting') ?? mine[0];
+  const findings = mine.reduce((sum, monitor) => sum + monitor.findings, 0);
+  return <Tooltip title={mine.map(monitor => `${monitor.name}: ${monitor.findings} findings, ${monitor.state}`).join('\n')} slotProps={{ tooltip: { sx: { whiteSpace: 'pre-line' } } }}>
+    <Chip size="small" data-monitor-badge={stage.toLowerCase()} data-tone={monitorTone[worst.state]} label={compact ? `◉ ${mine.length}` : `${mine.length} watching${findings ? ` · ${findings}` : ''}`} aria-label={`${mine.length} monitors watching, ${findings} findings`}
+      sx={{ height: 20, fontSize: '0.6875rem' }} />
+  </Tooltip>;
+}
+
+function MonitorPanel({ monitors }: { monitors: Monitor[] }) {
+  return <Box data-monitor-panel sx={{ display: 'grid', gap: 1, gridAutoFlow: 'column', gridAutoColumns: 'minmax(220px, 260px)', overflowX: 'auto', pb: 0.5, scrollbarWidth: 'thin' }}>
+    {monitors.map(monitor => <Paper key={monitor.id} variant="outlined" data-monitor={monitor.id} sx={{ p: 1, bgcolor: theme => theme.palette.surface2 }}>
+      <Stack direction="row" justifyContent="space-between" gap={1}>
+        <Typography sx={{ fontSize: '0.8125rem', fontWeight: 700 }}>{monitor.name}</Typography>
+        <Chip size="small" data-tone={monitorTone[monitor.state]} label={monitor.state} sx={{ height: 20, fontSize: '0.6875rem' }} />
+      </Stack>
+      <Typography variant="body2" color="text.secondary" sx={{ fontSize: '0.75rem' }}>{monitor.watches} · {monitor.cadence}</Typography>
+      <Typography variant="body2" sx={{ fontSize: '0.75rem' }}>
+        {monitor.findings} {monitor.findings === 1 ? 'finding' : 'findings'} → {monitor.lands === 'Backlog' ? 'Backlog' : 'alerts a person'} · last run {monitor.lastRun}
+      </Typography>
+    </Paper>)}
+  </Box>;
+}
+
+function BoardToolbar({ narrow, compact, toggleCompact, monitors, synthetic, monitorsOpen, toggleMonitors, actions }: {
+  narrow: boolean; compact: boolean; toggleCompact: () => void; monitors: Monitor[]; synthetic: boolean; monitorsOpen: boolean; toggleMonitors: () => void; actions?: ReactNode;
+}) {
+  const attention = monitors.filter(monitor => monitor.state !== 'healthy').length;
+  return <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap" data-board-toolbar sx={{ minWidth: 0 }}>
+    {synthetic && <Tooltip title={`Every card is generated in the browser for layout review. Runner links point at ${syntheticHost}.`}>
+      <Chip size="small" data-synthetic-label data-tone="warn" label="Synthetic data" sx={{ flex: 'none' }} />
+    </Tooltip>}
+    <Button size="small" onClick={toggleMonitors} aria-expanded={monitorsOpen} data-key="monitors-toggle" sx={{ flex: 'none' }}>
+      Monitors {monitors.length}{attention ? ` · ${attention} ${narrow ? 'alert' : 'need attention'}` : ''}
+    </Button>
+    {narrow ? <Box sx={{ flex: 1 }} /> : <Stack direction="row" gap={0.5} data-monitors sx={{ flex: '1 1 120px', minWidth: 0, overflow: 'hidden', maskImage: 'linear-gradient(to right, black 90%, transparent)' }}>
+      {!monitorsOpen && monitors.map(monitor => <Chip key={monitor.id} size="small" data-tone={monitorTone[monitor.state]} label={monitor.name} sx={{ flex: 'none' }} />)}
+    </Stack>}
+    {actions}
+    {!narrow && <Button size="small" onClick={toggleCompact} aria-pressed={compact} data-key="density-toggle" sx={{ flex: 'none' }}>{compact ? 'Comfortable' : 'Compact'}</Button>}
+  </Stack>;
+}
+
+function stagesOffFromURL(): StageName[] {
+  const off = (params().get('off') ?? '').split(',').map(name => name.trim().toLowerCase());
+  return allStages.filter(stage => !['Backlog', 'Done'].includes(stage) && off.includes(stage.toLowerCase()));
+}
+
+export function FullBoard({ board, lookup, selection, changes, framed, synthetic }: {
+  board: Board; lookup: Lookup; selection: Selection; changes?: Set<string>; framed?: boolean; synthetic?: SyntheticBoard;
+}) {
+  const narrow = useNarrow();
+  const fill = !!synthetic;
+  const shown = synthetic?.board ?? board;
+  const [stagesOff, setStagesOff] = useState(stagesOffFromURL);
+  const [notice, setNotice] = useState<string>();
+  const monitors = synthetic?.monitors ?? monitorsFromLoops(board);
+  const [choices, setChoices] = useState(choicesFromURL);
+  const [doneShown, setDoneShown] = useState(donePage);
+  const [carrying, setCarrying] = useState<Carry>();
+  const [confirming, setConfirming] = useState<Carry>();
+  const [compactChosen, setCompactChosen] = useState(params().get('density') === 'compact');
+  const compact = compactChosen && !narrow;
+  const toggleCompact = () => { remember('density', compactChosen ? undefined : 'compact'); setCompactChosen(!compactChosen); };
+  const [monitorsOpen, setMonitorsOpen] = useState(params().get('monitors') === 'open');
+  const toggleMonitors = () => { remember('monitors', monitorsOpen ? undefined : 'open'); setMonitorsOpen(!monitorsOpen); };
+  const [dragging, setDragging] = useState<string>();
+  const [assigned, setAssigned] = useState<string>();
+  const [releaseWanted, setReleaseWanted] = useState<string>();
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!releaseWanted) return;
+    scroller.current?.querySelector(`[data-release="${releaseWanted}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+    setReleaseWanted(undefined);
+  }, [releaseWanted]);
+  useEffect(() => {
+    const restore = () => {
+      setStagesOff(stagesOffFromURL());
+      setChoices(choicesFromURL());
+      setCompactChosen(params().get('density') === 'compact');
+      setMonitorsOpen(params().get('monitors') === 'open');
+    };
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, []);
+
+  const releases = synthetic?.releases ?? [];
+  const releaseById = new Map(releases.map(release => [release.id, release]));
+  const deployStatus = new Map((synthetic?.deploys ?? []).map(deploy => [deploy.entry.id, deploy.status]));
+  const deployOf = new Map((synthetic?.deploys ?? []).map(deploy => [deploy.entry.id, deploy]));
+  const refOf = (entry: Entry) => 'item_id' in entry ? `${lookup.items.get(entry.item_id)?.ref ?? entry.item_id} · ${entry.title ?? entry.id}` : entry.ref;
+  const releaseCarry = (release: PlannedRelease): Carry => {
+    const base = { kind: 'release' as const, id: release.id, title: release.name };
+    const { state } = release.status;
+    if (state === 'needs-person' && release.signoff) return { ...base, ok: true, reason: `Drop to sign off ${release.name}` };
+    return { ...base, ok: false, reason: state === 'moving' ? `${release.name} is still rolling out. The release runner finishes it; ending it early is a separate action on the release.`
+      : state === 'failed' ? `The ${release.name} rollout failed. Fix forward or roll back first.`
+      : `${release.name} starts when every member is deployed.` };
+  };
+  const deployCarry = (entry: Entry, status: StageStatus): Carry => {
+    const ref = refOf(entry);
+    const base = { kind: 'deploy' as const, id: entry.id, title: ref };
+    const release = releaseById.get(synthetic?.releaseOf['item_id' in entry ? entry.item_id : entry.id] ?? '');
+    if (release) return { ...base, ok: false, reason: `${ref} finishes with ${release.name}, not on its own.` };
+    if (status.state === 'needs-person') return { ...base, ok: true, reason: `Drop to record that ${ref} is deployed` };
+    return { ...base, ok: false, reason: status.state === 'moving' ? `CI/CD is still deploying ${ref}. It finishes when the pipeline reports.`
+      : status.state === 'failed' ? `The deploy of ${ref} failed. Retry or fix forward first.` : `${ref} is waiting to deploy.` };
+  };
+  const carrier = (carry: Carry, key: string, child: ReactNode) => <Box key={key} draggable={!narrow} data-draggable-finish={carry.id}
+    onDragStart={() => setCarrying(carry)} onDragEnd={() => setCarrying(undefined)} sx={{ cursor: narrow ? undefined : 'grab' }}>{child}</Box>;
+  const releaseShown = !stagesOff.includes('Release');
+  const jumpToRelease = (id: string) => {
+    if (isCollapsed('Release')) setCollapsedFor(['Release'], false);
+    setReleaseWanted(id);
+  };
+  const render = (entry: Entry, index: number) => {
+    const key = `${entry.id}:${index}`;
+    const card = compact ? <CompactCard key={key} {...{ entry, lookup, selection }} /> :
+      <ItemCard key={key} {...{ lookup, selection, changes }} {...('item_id' in entry ? { item: lookup.items.get(entry.item_id)!, slice: entry } : { item: entry })} />;
+    const release = releaseById.get(synthetic?.releaseOf['item_id' in entry ? entry.item_id : entry.id] ?? '');
+    const status = deployStatus.get(entry.id);
+    if (!release && !status) return card;
+    return <Decorated key={key} compact={compact} footer={<>
+      {status && <StageStatusView status={status} compact={compact} />}
+      {release ? <ReleaseTag release={release} onJump={releaseShown ? jumpToRelease : undefined} /> : status && !compact && <Typography variant="caption" color="text.secondary">Finishes when deployed</Typography>}
+      {status?.state === 'needs-person' && !release && !compact && <Button size="small" variant="outlined" data-key={`mark-deployed:${entry.id}`} onClick={() => setConfirming(deployCarry(entry, status))}
+        sx={{ minHeight: 0, py: 0.25, px: 0.75, fontSize: '0.75rem' }}>Mark deployed</Button>}
+    </>}>{card}</Decorated>;
+  };
+  const sliceIn = (statuses: string[]) => shown.slices.filter(slice => statuses.includes(slice.status));
+  const releaseItems = shown.items.filter(item => item.holds_release);
+  const releaseCards: ReactNode[] = synthetic ? releases.map(release => carrier(releaseCarry(release), release.id,
+    <ReleaseCard {...{ release, selection, compact }} onSignOff={() => setConfirming(releaseCarry(release))} />)) : releaseItems.map(render);
+  const deployEntries: Entry[] = synthetic ? synthetic.deploys.map(deploy => deploy.entry) : shown.items.filter(item => item.status === 'awaiting_release' && !item.holds_release);
+  const needsAttention = (entries: Entry[]) => entries.filter(entry => ['warn', 'danger'].includes(signal(entry, lookup)?.tone ?? '')).length;
+  const statusAttention = (states: StageState[]) => states.filter(state => state === 'needs-person' || state === 'failed').length;
+  const finished = (synthetic?.finished ?? []).filter(entry => lookup.items.has(entry.itemId));
+  const attention: Partial<Record<StageName, number>> = {
+    Refine: needsAttention(shown.items.filter(item => item.status === 'refining')),
+    Plan: needsAttention(shown.items.filter(item => item.status === 'planning')),
+    Execute: needsAttention(shown.slices.filter(slice => ['execute', 'up-next'].includes(sliceColumn(slice) ?? ''))),
+    Test: needsAttention(sliceIn(['submitted', 'pr_open'])),
+    Review: needsAttention(sliceIn(['in_review', 'approved'])),
+    Deploy: synthetic ? statusAttention(synthetic.deploys.map(deploy => deploy.status.state)) : 0,
+    Release: synthetic ? statusAttention(releases.map(release => release.status.state)) : 0,
+  };
+  const columns: Record<StageName, { cards: ReactNode[]; empty: string; count?: number }> = {
+    Backlog: { cards: shown.items.filter(item => item.status === 'ready').sort((a, b) => Number(!!b.front) - Number(!!a.front) || a.rank - b.rank).map((item, index) =>
+      <Box key={item.id} draggable data-draggable-backlog={item.id} onDragStart={() => setDragging(item.id)} onDragEnd={() => setDragging(undefined)}
+        sx={{ cursor: 'grab' }}>{render(item, index)}</Box>), empty: 'Nothing waiting. Monitors and intake land new work here.' },
+    Refine: { cards: shown.items.filter(item => item.status === 'refining').map(render), empty: 'Nothing being refined. Drag a Backlog card here and choose who refines it.' },
+    Plan: { cards: shown.items.filter(item => item.status === 'planning').map(render), empty: 'Nothing in Plan.' },
+    Execute: { cards: shown.slices.filter(slice => ['execute', 'up-next'].includes(sliceColumn(slice) ?? '') ).map(render), empty: 'No slices running.' },
+    Test: { cards: sliceIn(['submitted', 'pr_open']).map(render), empty: 'Nothing waiting for a blind check.' },
+    Review: { cards: sliceIn(['in_review', 'approved']).map(render), empty: 'Nothing in review.' },
+    Deploy: { cards: deployEntries.map((entry, index) => { const deploy = deployOf.get(entry.id); return deploy ? carrier(deployCarry(entry, deploy.status), entry.id, render(entry, index)) : render(entry, index); }), empty: 'Nothing merged and waiting to deploy.' },
+    Release: { cards: releaseCards, empty: 'No planned releases. Refine or Plan can plan one; until an item joins a release, it finishes at Deploy.' },
+    Done: { cards: finished.slice(0, doneShown).map(entry => <DoneCard key={entry.itemId} entry={entry} item={lookup.items.get(entry.itemId)!} selection={selection} compact={compact} />),
+      empty: synthetic ? 'Nothing finished in the last 30 days.' : 'Prototype: done cards need a new read of recent finished work. Turn on synthetic cards to see them.', count: finished.length },
+  };
+  const count = (stage: StageName) => columns[stage].count ?? columns[stage].cards.length;
+  const collapsedByDefault = (stage: StageName) => stage === 'Done' || count(stage) === 0;
+  const isCollapsed = (stage: StageName) => !narrow && (choices[stage] ?? collapsedByDefault(stage));
+  const applyChoices = (next: CollapseChoices) => {
+    setChoices(next);
+    const named = (wanted: boolean) => allStages.filter(name => next[name] === wanted).map(name => name.toLowerCase()).join(',') || undefined;
+    remember('backlog');
+    remember('collapsed', named(true));
+    remember('open', named(false));
+  };
+  const setCollapsedFor = (stages: StageName[], value: boolean) => {
+    const next = { ...choices };
+    for (const stage of stages) {
+      if (value === collapsedByDefault(stage)) delete next[stage];
+      else next[stage] = value;
+    }
+    applyChoices(next);
+  };
+  const visible = (stage: StageName) => !stagesOff.includes(stage);
+  const weight = (stage: StageName) => isCollapsed(stage) ? 0 : 1 + Math.min(columns[stage].cards.length, 8) * 0.35;
+
+  const jump = (stage: StageName) => scroller.current?.querySelector(`[data-stage="${stage.toLowerCase()}"]`)?.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+  const dropState = (stage: StageName): 'ok' | 'refused' | undefined =>
+    stage === 'Refine' && dragging ? 'ok' : stage === 'Done' && carrying ? (carrying.ok ? 'ok' : 'refused') : undefined;
+  const dropHint = (stage: StageName) => stage === 'Refine' ? 'Drop, then choose a cloud or local runner' : carrying?.ok ? carrying.reason : `Can't finish here. ${carrying?.reason ?? ''}`;
+  const dropProps = (stage: StageName) => {
+    if (dropState(stage) !== 'ok') return {};
+    return {
+      onDragOver: (event: DragEvent) => event.preventDefault(),
+      onDrop: () => {
+        setNotice(undefined);
+        if (stage === 'Refine') { setAssigned(dragging); setDragging(undefined); }
+        else { setConfirming(carrying); setCarrying(undefined); }
+      },
+    };
+  };
+  const dropBorder = (stage: StageName, idle: string) => ({ ok: '2px dashed var(--focus)', refused: '2px dashed var(--muted)', none: idle })[dropState(stage) ?? 'none'];
+
+  function column(stage: StageName) {
+    const { cards, empty } = columns[stage];
+    const total = count(stage);
+    const needs = attention[stage] ?? 0;
+    if (isCollapsed(stage)) {
+      return <Paper key={stage} component="button" type="button" data-stage={stage.toLowerCase()} data-collapsed data-drop={dropState(stage)} aria-expanded={false} elevation={0}
+        title={dropState(stage) ? dropHint(stage) : undefined}
+        aria-label={`${stage}: ${total}${needs ? `, ${needs} need attention` : ''}. Expand`} onClick={() => setCollapsedFor([stage], false)} {...dropProps(stage)}
+        sx={{ flex: `0 0 ${railWidth}px`, width: railWidth, cursor: 'pointer', bgcolor: theme => theme.palette.surface2, color: 'inherit', font: 'inherit',
+          border: dropBorder(stage, '1px dashed var(--border)'), display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-start', py: 1.25, gap: 1,
+          '&:hover': { borderColor: 'var(--focus)' } }}>
+        <Chevron open={false} />
+        <Box component="span" sx={countPill}>{total}</Box>
+        {needs > 0 && <Box component="span" data-attention title={`${needs} need attention`}
+          sx={{ minWidth: 22, px: 0.5, borderRadius: 10, fontSize: '0.75rem', lineHeight: '20px', textAlign: 'center', bgcolor: 'var(--warn-bg)', color: 'var(--warn)' }}>!{needs}</Box>}
+        <Typography component="span" sx={{ writingMode: 'vertical-rl', fontSize: '0.875rem', fontWeight: 700 }}>{stage}</Typography>
+      </Paper>;
+    }
+    const dropTarget = dropState(stage);
+    const populated = cards.length > 0;
+    const doneMore = stage === 'Done' && finished.length > doneShown;
+    const basis = compact ? (populated ? compactBasis : compactEmptyBasis) : !populated ? emptyBasis : stage === 'Release' && fill ? releaseBasis : populatedBasis;
+    return <Paper key={stage} data-stage={stage.toLowerCase()} data-drop={dropTarget} role="group" aria-label={`${stage}: ${total}`} elevation={0}
+      {...dropProps(stage)}
+      sx={{ flex: `${weight(stage)} 1 ${narrow ? narrowColumn : `${basis}px`}`, minWidth: narrow ? narrowColumn : basis,
+        scrollSnapAlign: 'start', containerType: 'inline-size', contain: 'inline-size', p: compact ? 0.75 : 1.25, bgcolor: theme => theme.palette.surface2, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden',
+        border: dropBorder(stage, '1px solid var(--border)') }}>
+      <Box data-stage-header pb={1} sx={{ borderBottom: '1px solid var(--border)' }}>
+        <Stack direction="row" alignItems="center" gap={0.5} sx={{ minWidth: 0 }}>
+          <Typography component="h2" variant="h6" sx={{ flex: '1 1 auto', minWidth: 0, display: 'flex', fontSize: '0.875rem', fontWeight: 700 }}>
+            {narrow ? <Stack direction="row" alignItems="center" gap={0.5} sx={{ minWidth: 0 }}>
+              <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{stage}</Box>
+              <Box component="span" sx={countPill}>{total}</Box>
+            </Stack> : <ButtonBase data-key={`collapse-${stage.toLowerCase()}`} aria-expanded title={`Collapse ${stage}`} onClick={() => setCollapsedFor([stage], true)}
+              sx={{ ...toggleSx, gap: 0.5, minWidth: 0, maxWidth: '100%', px: 0.25, py: 0.25, ml: -0.25, font: 'inherit', justifyContent: 'flex-start' }}>
+              <Chevron open />
+              <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{stage}</Box>
+              <Box component="span" sx={{ ...countPill, fontWeight: 400 }}>{total}</Box>
+            </ButtonBase>}
+          </Typography>
+          {stage === 'Done' && <BoardLink selection={{ ...selection, view: 'done', item: undefined }} data-key="done-all" variant="caption" sx={{ flex: 'none' }}>See all</BoardLink>}
+        </Stack>
+        {monitors.some(monitor => monitor.stage === stage) && <Stack direction="row" gap={0.5} flexWrap="wrap" sx={{ mt: 0.75 }}>
+          <MonitorBadge monitors={monitors} stage={stage} compact={compact} />
+        </Stack>}
+      </Box>
+      {dropTarget && <Typography variant="body2" data-drop-hint sx={{ mt: 1, color: dropTarget === 'ok' ? 'var(--focus)' : 'var(--muted)' }}>{dropHint(stage)}</Typography>}
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', pr: 0.5, mr: -0.5, mt: compact ? 0.75 : 1.25, scrollbarWidth: 'thin' }}>
+        <Stack spacing={compact ? 0.75 : 1}>{populated ? cards : <Typography color="text.secondary" variant="body2">{empty}</Typography>}
+          {doneMore && <Button size="small" variant="outlined" data-key="done-more-column" onClick={() => setDoneShown(doneShown + donePage)}>
+            Show {Math.min(donePage, finished.length - doneShown)} more</Button>}
+          {stage === 'Done' && populated && !doneMore && <BoardLink selection={{ ...selection, view: 'done', item: undefined }} data-key="done-all-footer" variant="body2">Search all done items</BoardLink>}
+        </Stack>
+      </Box>
+    </Paper>;
+  }
+
+  return <Stack sx={{ flex: framed ? 1 : undefined, minHeight: 0 }} gap={1}>
+    <BoardToolbar narrow={narrow} compact={compact} toggleCompact={toggleCompact} monitors={monitors} synthetic={fill} monitorsOpen={monitorsOpen} toggleMonitors={toggleMonitors}
+      actions={!narrow && <ColumnsMenu customised={Object.keys(choices).length > 0} onReset={() => applyChoices({})}
+        onExpandAll={() => setCollapsedFor(allStages.filter(visible), false)} onCollapseAll={() => setCollapsedFor(allStages.filter(visible), true)} />} />
+    <FinishDialog key={confirming?.id ?? 'none'} carry={confirming} release={confirming?.kind === 'release' ? releaseById.get(confirming.id) : undefined}
+      deploy={confirming?.kind === 'deploy' ? deployOf.get(confirming.id) : undefined} onClose={() => setConfirming(undefined)}
+      onConfirm={(carry, note) => { setConfirming(undefined); setNotice(carry.kind === 'release'
+        ? `Prototype: you would sign off ${carry.title}${note ? ` with the note "${note}"` : ''}, and it and its items would move to Done. Nothing changed.`
+        : `Prototype: ${carry.title} would be recorded as deployed by you${note ? ` (${note})` : ''} and move to Done. Nothing changed.`); }} />
+    {monitorsOpen && <MonitorPanel monitors={monitors} />}
+    <RunnerPicker item={assigned ? lookup.items.get(assigned) : undefined} runners={synthetic?.runners ?? []}
+      onClose={() => setAssigned(undefined)}
+      onPick={(item, runner) => { setAssigned(undefined); setNotice(runner
+        ? `Prototype: ${item.ref} would be assigned to ${runner.name} (${runner.where}) and move to Refine. Nothing changed.`
+        : `Prototype: ${item.ref} would move to Refine for the first free refine runner to claim. Nothing changed.`); }} />
+    {notice && <Typography variant="body2" role="status" sx={{ color: 'var(--focus)' }}>{notice}</Typography>}
+    {stagesOff.length > 0 && <Typography variant="body2" color="text.secondary" data-stages-off>
+      This workstream's preset turns off {stagesOff.join(', ')}.
+    </Typography>}
+    {narrow && <Stack direction="row" gap={0.75} data-stage-nav sx={{ position: 'sticky', top: 0, zIndex: 2, overflowX: 'auto', py: 0.5, bgcolor: 'var(--bg, transparent)' }}>
+      {(Object.keys(columns) as StageName[]).filter(visible).map(stage => <Chip key={stage} clickable size="small" label={`${stage} ${count(stage)}`} onClick={() => jump(stage)} />)}
+    </Stack>}
+    <Box ref={scroller} id="columns" sx={{ display: 'flex', gap: 1.5, overflowX: 'auto', flex: 1, minHeight: framed ? 0 : 420, pb: framed ? 0 : 2,
+      scrollSnapType: narrow ? 'x mandatory' : undefined, ...(framed ? undefined : { alignItems: 'stretch' }) }}>
+      {phaseStages.map(phase => {
+        const stages = phase.stages.filter(visible);
+        const grow = stages.reduce((sum, stage) => sum + weight(stage), 0);
+        return <Stack key={phase.name} data-phase={phase.name.toLowerCase()} gap={0.75} sx={{ flex: grow ? `${grow} 1 auto` : '0 0 auto', minHeight: 0, minWidth: 'min-content' }}>
+          <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1} sx={{ position: 'sticky', left: 0, width: 'fit-content', maxWidth: '100%', px: 0.5 }}>
+            {narrow ? <Typography variant="caption" sx={phaseLabel}>{phase.name}</Typography> : (() => {
+              const open = stages.some(stage => !isCollapsed(stage));
+              return <ButtonBase data-key={`phase:${phase.name.toLowerCase()}`} aria-expanded={open} title={`${open ? 'Collapse' : 'Expand'} ${phase.name}`}
+                onClick={() => setCollapsedFor(stages, open)} sx={{ ...toggleSx, gap: 0.5, px: 0.5, py: 0.25, ml: -0.5 }}>
+                <Chevron open={open} />
+                <Typography component="span" variant="caption" sx={phaseLabel}>{phase.name}</Typography>
+                <Typography component="span" variant="caption" sx={{ color: 'var(--muted)' }}>{stages.reduce((sum, stage) => sum + count(stage), 0)}</Typography>
+              </ButtonBase>;
+            })()}
+          </Stack>
+          <Stack direction="row" gap={1} sx={{ flex: 1, minHeight: 0 }}>{stages.map(column)}</Stack>
+        </Stack>;
+      })}
+    </Box>
+  </Stack>;
+}
+
+function FinishDialog({ carry, release, deploy, onClose, onConfirm }: {
+  carry?: Carry; release?: PlannedRelease; deploy?: { entry: Entry; status: StageStatus }; onClose: () => void; onConfirm: (carry: Carry, note: string) => void;
+}) {
+  const [note, setNote] = useState('');
+  return <Dialog open={!!carry} onClose={onClose} aria-labelledby="finish-title" maxWidth="sm" fullWidth>
+    <DialogTitle id="finish-title">{release ? `Sign off ${release.name}?` : `Record that ${carry?.title} is deployed?`}</DialogTitle>
+    <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      {release && <>
+        <Typography variant="body2">It completes, and these items move to Done with it:</Typography>
+        <Box component="ul" sx={{ m: 0, pl: 2.5 }}>{release.members.map(entry => <li key={entry.id}><Typography variant="body2">{entry.ref} · {entry.title}</Typography></li>)}</Box>
+        <Typography variant="body2"><Box component="span" sx={{ color: 'var(--muted)' }}>Hypothesis: </Box>{release.hypothesis}</Typography>
+        <Typography variant="body2"><Box component="span" sx={{ color: 'var(--muted)' }}>Latest: </Box>{release.status.line}</Typography>
+      </>}
+      {deploy && <>
+        <Typography variant="body2">{deploy.status.line}</Typography>
+        <Typography variant="body2">It is in no release, so it moves to Done once recorded.</Typography>
+      </>}
+      <TextField label={release ? 'Note (optional)' : 'Deploy link or note (optional)'} value={note} onChange={event => setNote(event.target.value)} multiline minRows={2} fullWidth />
+      <Typography variant="body2" color="text.secondary">This is recorded with your name and cannot be undone.</Typography>
+    </DialogContent>
+    <DialogActions>
+      <Button onClick={onClose}>Cancel</Button>
+      <Button variant="contained" data-key="finish-confirm" onClick={() => carry && onConfirm(carry, note.trim())}>{release ? 'Sign off' : 'Mark deployed'}</Button>
+    </DialogActions>
+  </Dialog>;
+}
+
+function RunnerPicker({ item, runners, onClose, onPick }: {
+  item?: Item; runners: RefineRunner[]; onClose: () => void; onPick: (item: Item, runner?: RefineRunner) => void;
+}) {
+  const group = (where: RefineRunner['where'], heading: string) => {
+    const shown = runners.filter(runner => runner.where === where);
+    return shown.length > 0 && <>
+      <ListSubheader disableSticky>{heading}</ListSubheader>
+      {shown.map(runner => <ListItemButton key={runner.name} data-key={`runner:${runner.name}`} onClick={() => item && onPick(item, runner)}>
+        <ListItemText primary={runner.name} secondary={runner.note} />
+      </ListItemButton>)}
+    </>;
+  };
+  return <Dialog open={!!item} onClose={onClose} aria-labelledby="runner-picker-title" maxWidth="xs" fullWidth>
+    <DialogTitle id="runner-picker-title">Who refines {item?.ref}?</DialogTitle>
+    <DialogContent sx={{ px: 0 }}>
+      <List dense>
+        <ListItemButton data-key="runner:any" onClick={() => item && onPick(item)}>
+          <ListItemText primary="First free refine runner" secondary="Leave it unassigned; any refine dispatcher can claim it" />
+        </ListItemButton>
+        {group('cloud', 'Cloud')}
+        {group('local', 'Your runners')}
+      </List>
+      <Typography variant="body2" color="text.secondary" sx={{ px: 3, pt: 1 }}>
+        Other people's runners are not listed. To have someone else refine it, hand it off to them.
+      </Typography>
+    </DialogContent>
+    <DialogActions><Button onClick={onClose}>Cancel</Button></DialogActions>
+  </Dialog>;
+}
