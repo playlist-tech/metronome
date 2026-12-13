@@ -981,17 +981,26 @@ func TestBoardPageThemed(t *testing.T) {
 		document.querySelector('.powered').textContent === 'Powered by Metronome' &&
 		document.querySelector('link[rel=icon]').getAttribute('href') === '/brand/favicon' &&
 		getComputedStyle(document.body).fontFamily === 'monospace'`)
-	page.waitFor(`(() => {
-		const logo = document.querySelector('.brand-logo');
-		return logo.complete && logo.naturalWidth > 0 && logo.currentSrc.endsWith('/brand/logo');
-	})()`)
+	shownLogo := func(src string) string {
+		return `(() => {
+		const shown = [...document.querySelectorAll('.brand-logo')].filter(logo => getComputedStyle(logo).display !== 'none');
+		return shown.length === 1 && shown[0].complete && shown[0].naturalWidth > 0 && shown[0].currentSrc.endsWith('` + src + `');
+	})()`
+	}
+	setTheme := func(mode string) {
+		page.check(`(document.documentElement.setAttribute('data-theme', '` + mode + `'), true)`)
+	}
+	page.waitFor(shownLogo("/brand/logo"))
 	page.check(`getComputedStyle(document.querySelector('#workstreams a')).color === 'rgb(0, 86, 72)'`)
+	setTheme("dark")
+	page.waitFor(shownLogo("/brand/logo-dark"))
+	page.check(`(document.documentElement.removeAttribute('data-theme'), true)`)
 	page.media("dark")
-	page.waitFor(`(() => {
-		const logo = document.querySelector('.brand-logo');
-		return logo.complete && logo.naturalWidth > 0 && logo.currentSrc.endsWith('/brand/logo-dark') &&
-			getComputedStyle(document.querySelector('#workstreams a')).color === 'rgb(173, 246, 229)';
-	})()`)
+	page.waitFor(shownLogo("/brand/logo-dark") + ` &&
+		getComputedStyle(document.querySelector('#workstreams a')).color === 'rgb(173, 246, 229)'`)
+	setTheme("light")
+	page.waitFor(shownLogo("/brand/logo"))
+	page.check(`(document.documentElement.removeAttribute('data-theme'), true)`)
 	page.check(`(async () => {
 		const icon = new Image();
 		icon.src = document.querySelector('link[rel=icon]').href;

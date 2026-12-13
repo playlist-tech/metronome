@@ -101,6 +101,13 @@ code, pre, .card-ref, .mono {
 .mark-ink { fill: var(--brand-ink); }
 .mark-pendulum { fill: var(--brand-pendulum); }
 .brand-logo { display: block; height: var(--brand-logo-height); width: auto; }
+.brand-logo-dark { display: none; }
+:root:where([data-theme="dark"]) .brand-logo-light { display: none; }
+:root:where([data-theme="dark"]) .brand-logo-dark { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .brand-logo-light { display: none; }
+  :root:where(:not([data-theme="light"])) .brand-logo-dark { display: block; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition-duration: 0s !important; } }
 
 .last-activity { font-size: 0.8125rem; }
