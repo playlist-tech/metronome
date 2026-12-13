@@ -76,6 +76,9 @@ are tagged to it as they are created.
 - An item that is already done can join a release that is still in progress.
 - A release starts when every item in it is deployed. Release then runs its rollout plan.
 - The owner signs off when the rollout completes, and every item in the release finishes with it.
+  An item in its own item-level Release finishes only if the signer could finish it by hand; otherwise the sign-off is
+  refused and names it.
+- An item whose proposed release awaits plan approval cannot be added to a release directly.
 
 When an item is done depends on the workstream: when it is deployed, or when its release completes. An item that
 is in no release is done when it is deployed. The workstream's `release.finish` setting chooses `deploy` or

@@ -2238,19 +2238,7 @@ func (e *Engine) ReleaseDoneIf(ctx context.Context, actor, requestID, itemID str
 			if it == nil {
 				return errUnknown("item", itemID)
 			}
-			if e.cfg.isOperator(actor) {
-				return nil
-			}
-			if flag := s.Flags[it.ReleaseSignoff]; flag != nil && !flag.Closed {
-				if flag.Owner != "" && actor == flag.Owner && (!e.cfg.SignIn || canActAsItemOwner(s, e.cfg, it, actor)) {
-					return nil
-				}
-				return fail(CodeForbidden, "only the release sign-off owner or an instance operator can finish release of %s by hand", itemID)
-			}
-			if canActAsItemOwner(s, e.cfg, it, actor) || recordedDistinctApprover(it, actor) {
-				return nil
-			}
-			return fail(CodeForbidden, "only the item owner, named approver or an instance operator can finish release of %s by hand", itemID)
+			return s.checkReleaseDoneByHand(e.cfg, it, actor)
 		},
 		matchRetry: func(events []Event, actor string) bool {
 			return matchesCommandEvent(events, actor, eventTypes, match)

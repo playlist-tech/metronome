@@ -558,7 +558,7 @@ func TestSignOffDoesNotHandSlotsToItemsItFinishes(t *testing.T) {
 	}
 	h.sharedRelease(nil, "I1", "I2")
 	h.ok(h.eng.Tick(ctx()))
-	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""))
+	h.ok(h.eng.SignOffPlannedRelease(ctx(), "operator", "", "REL1", ""))
 	for _, id := range []string{"I1", "I2"} {
 		if it := h.item(id); it.Status != flow.ItemDone || it.HoldsRelease {
 			t.Fatalf("%s = %s holds=%t after sign-off", id, it.Status, it.HoldsRelease)
@@ -649,4 +649,90 @@ func TestHealthCheckEvidenceIsAnHTTPURLWithoutCredentials(t *testing.T) {
 			t.Fatalf("%+v: %v", report, err)
 		}
 	}
+}
+
+func TestSignOffDoesNotFinishAnItemInItsOwnReleaseForANonOwner(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(2)
+	h.approvedItemAt("I1", 1, 2)
+	h.approvedItemAt("I2", 1, 2)
+	h.mergeItem("I1", 17)
+	h.mergeItem("I2", 18)
+	if it := h.item("I1"); it.Status != flow.ItemReleasing || !it.HoldsRelease {
+		t.Fatalf("I1 = %s holds=%t; want it in its own Release", it.Status, it.HoldsRelease)
+	}
+	h.sharedRelease(nil, "I1", "I2")
+	h.ok(h.eng.Tick(ctx()))
+	before := h.eng.LastSeq()
+	result, err := h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", "")
+	h.wantForbiddenWrite(before, result, err)
+	if !strings.Contains(err.Error(), "I1") || !strings.Contains(err.Error(), "I2") {
+		t.Fatalf("the refusal does not name the members the release owner may not finish: %v", err)
+	}
+	for _, id := range []string{"I1", "I2"} {
+		if it := h.item(id); it.Status == flow.ItemDone {
+			t.Fatalf("%s was finished by a release owner who is not authorised to finish it", id)
+		}
+	}
+	h.ok(h.eng.ReleaseDone(ctx(), "pat", "", "I1"))
+	h.ok(h.eng.ReleaseDone(ctx(), "pat", "", "I2"))
+	h.ok(h.eng.Tick(ctx()))
+	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""))
+	if r := h.release("REL1"); r.Status != flow.PlannedReleaseDone {
+		t.Fatalf("release = %s, want done", r.Status)
+	}
+}
+
+func TestDirectEnrolmentDoesNotDiscardAProposedRelease(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(2)
+	h.sharedRelease(nil, "I2")
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+	choice := flow.ReleaseChoice{New: &flow.ReleaseSpec{Name: "Bulk archive", Owner: "linus", Hypothesis: "Admins archive without tickets."}}
+	h.ok(h.eng.ProposeRelease(ctx(), "planner", "", "I1", choice))
+	before := h.eng.LastSeq()
+	_, err := h.eng.JoinPlannedRelease(ctx(), "pat", "", "REL1", "I1")
+	wantCode(t, err, flow.CodeConflict)
+	_, err = h.eng.CreatePlannedRelease(ctx(), "pat", "", flow.CreateReleaseRequest{Workstream: "default", Items: []string{"I1"},
+		ReleaseSpec: flow.ReleaseSpec{Name: "Direct", Owner: "grace", Hypothesis: "h"}})
+	wantCode(t, err, flow.CodeConflict)
+	if !strings.Contains(err.Error(), "proposed release") || h.eng.LastSeq() != before {
+		t.Fatalf("err = %v, seq %d -> %d", err, before, h.eng.LastSeq())
+	}
+	if it := h.item("I1"); it.ProposedRelease == nil || it.PlannedRelease != "" {
+		t.Fatalf("I1 = %+v; want its proposed release kept and no direct membership", it)
+	}
+	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I1", []flow.SliceSpec{{Title: "API", Repo: "acme/app", Approvers: []string{"rev"}}}, ""))
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+	if it := h.item("I1"); it.PlannedRelease != "REL2" {
+		t.Fatalf("I1 is in release %q; want the approved proposal to create REL2", it.PlannedRelease)
+	}
+}
+
+func TestSwitchingToFinishAtReleaseDoesNotWedgeAMemberInItsOwnRelease(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(2)
+	h.approvedItemAt("I1", 1, 2)
+	h.approvedItemAt("I2", 1, 2)
+	h.mergeItem("I1", 17)
+	if it := h.item("I1"); it.Status != flow.ItemReleasing || !it.HoldsRelease {
+		t.Fatalf("I1 = %s holds=%t; want it in its own Release", it.Status, it.HoldsRelease)
+	}
+	h.sharedRelease(nil, "I1", "I2")
+	h.finishAt(flow.ReleaseFinishRelease)
+	h.mergeItem("I2", 18)
+	if it := h.item("I2"); it.Status != flow.ItemAwaitingRelease || it.HoldsRelease {
+		t.Fatalf("I2 = %s holds=%t; want a member that had not reached Release to wait for sign-off", it.Status, it.HoldsRelease)
+	}
+	h.ok(h.eng.ReleaseDone(ctx(), "pat", "", "I1"))
+	h.wantDone("I1")
+	if h.item("I1").HoldsRelease || h.usage().Release != 0 {
+		t.Fatalf("I1 still holds a Release slot: usage %d", h.usage().Release)
+	}
+	if _, err := h.eng.ReleaseDone(ctx(), "pat", "", "I2"); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatalf("a member that has not reached Release was finished by hand: %v", err)
+	}
+	h.ok(h.eng.Tick(ctx()))
+	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""))
+	h.wantDone("I2")
 }

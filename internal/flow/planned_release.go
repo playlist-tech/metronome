@@ -291,7 +291,7 @@ func (p ReleaseSettings) cleanupSoak() time.Duration {
 }
 
 func (s *State) finishesWithRelease(it *Item) bool {
-	if it.PlannedRelease == "" {
+	if it.PlannedRelease == "" || it.Status == ItemReleasing || it.HoldsRelease {
 		return false
 	}
 	release := s.PlannedReleases[it.PlannedRelease]
@@ -457,6 +457,19 @@ func (d *decider) joinable(r *PlannedRelease, it *Item) error {
 	return nil
 }
 
+func (d *decider) enrollable(r *PlannedRelease, it *Item) error {
+	if err := d.mayEnroll(it); err != nil {
+		return err
+	}
+	if err := d.joinable(r, it); err != nil {
+		return err
+	}
+	if it != nil && it.ProposedRelease != nil {
+		return fail(CodeConflict, "item %s has a proposed release awaiting plan approval; approve, decline, park or drop that plan before adding it to a release directly", it.ID)
+	}
+	return nil
+}
+
 func (d *decider) mayEnroll(it *Item) error {
 	if !d.cfg.SignIn || d.cfg.isOperator(d.actor) || canActAsItemOwner(d.s, d.cfg, it, d.actor) {
 		return nil
@@ -511,10 +524,7 @@ func (e *Engine) CreatePlannedRelease(ctx context.Context, actor, requestID stri
 			if slices.ContainsFunc(members, func(m ReleaseMember) bool { return m.ItemID == id }) {
 				return fail(CodeInvalid, "item %s is listed twice", id)
 			}
-			if err := d.mayEnroll(it); err != nil {
-				return err
-			}
-			if err := d.joinable(probe, it); err != nil {
+			if err := d.enrollable(probe, it); err != nil {
 				return err
 			}
 			members = append(members, ReleaseMember{ItemID: id})
@@ -539,10 +549,7 @@ func (e *Engine) JoinPlannedRelease(ctx context.Context, actor, requestID, relea
 		if it == nil {
 			return errUnknown("item", itemID)
 		}
-		if err := d.mayEnroll(it); err != nil {
-			return err
-		}
-		if err := d.joinable(r, it); err != nil {
+		if err := d.enrollable(r, it); err != nil {
 			return err
 		}
 		d.emit(EvPlannedReleaseJoined, plannedReleaseJoined{ReleaseID: r.ID, ItemID: it.ID})
@@ -859,6 +866,15 @@ func (e *Engine) SignOffPlannedRelease(ctx context.Context, actor, requestID, re
 			if it != nil && it.Status != ItemDone && it.Status != ItemDropped && d.s.memberDeployed(it, nil) {
 				finishing = append(finishing, it)
 			}
+		}
+		var refused []string
+		for _, it := range finishing {
+			if d.s.inItemRelease(it) && d.s.checkReleaseDoneByHand(d.cfg, it, d.actor) != nil {
+				refused = append(refused, it.ID)
+			}
+		}
+		if len(refused) > 0 {
+			return fail(CodeForbidden, "release %s cannot finish %s: each is in its own Release, so only its item owner, named approver, open sign-off owner or an instance operator can finish it; have them finish it first", r.ID, strings.Join(refused, ", "))
 		}
 		finished := make([]string, len(finishing))
 		for i, it := range finishing {

@@ -179,7 +179,9 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
     a release that is not done. With sign-in on, only an item's owner or an instance operator can add it with
     `POST /v1/releases` or `join`; a planner adds it through the plan, which its approver reviews. Before the release starts any item that is not dropped can join; after it
     starts only an item that is already deployed or done can, and the member records when it joined and that
-    it joined after the start. An item is in at most one release.
+    it joined after the start. An item is in at most one release. `POST /v1/releases` and `join` are refused as a
+    conflict for an item whose proposed release is still awaiting plan approval, so a direct add cannot discard
+    that choice.
   - Until the Deploy stage exists, an item counts as deployed once every slice that is not dropped has
     merged (a slice member once it has merged; if none of its tagged slices remain, the whole item counts), and a
     done item always counts as deployed. A tagged release choice that has not been approved is discarded when its
@@ -205,12 +207,17 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
   - When the rollout completes the release waits for its owner, or an instance operator, to
     `POST /v1/releases/{id}/signoff` with an optional note. Sign-off finishes every deployed member that is
     not yet done with a `release_done` event naming the release, superseding any open item-level release run
-    and closing the member's open asks.
+    and closing the member's open asks. A member that is in item-level Release (releasing, or with an open release
+    sign-off ask) is finished only if the signing actor could finish it by hand: an instance operator, the open
+    sign-off ask's owner, or the item owner or recorded distinct approver. Otherwise the whole sign-off is refused
+    as forbidden, naming those members, and finishes nothing; they finish first, or an operator signs off.
   - `release.finish` says when items in a planned release finish. `deploy`, the default, leaves them on the
     item-level path above. `release` keeps a member out of item-level Release: when its last slice merges it
     waits as `awaiting_release` without taking a Release slot, cannot be finished by hand, and finishes at
     sign-off. An item in no release finishes at deploy either way. Joining a release under `release` is refused
-    for an item that is already in item-level Release.
+    for an item that is already in item-level Release, and an item that is already in item-level Release or holds a
+    Release slot when the setting changes to `release` stays on the item-level path and can finish by hand, so the
+    setting cannot wedge its slot.
   - When a rollout has completed and `release.cleanup_soak` (default `168h`) has passed, a tick files one
     Backlog item, `REL1-flag-cleanup`, owned by the release owner at tier 1 and labelled `flag-cleanup`, whose
     title names the flag and the old path. It records source `release:REL1`, so no intake source reconciles it.
