@@ -820,7 +820,9 @@ A comment, review body or review thread from a bot named in `--trusted-bots` tha
 and carries a finding of MEDIUM or higher does not wait for the quiet period. The poller reads the severity from the
 body: a line that starts with `CRITICAL`, `HIGH`, `MEDIUM` or `LOW` in capitals, after any markdown or emoji
 markers such as `**MEDIUM**`, `[HIGH]` or `### CRITICAL`, or a `severity: <level>` label in any case. The highest
-level in the body counts. What happens next follows `review.quiet_period`, the setting that already separates the two
+level in the body counts. A level whose count is an all-clear (`0`, `none`, `no`, `zero`, `0 (none)`, `issues: none`,
+`no findings`) is not a finding, including joined labels such as `CRITICAL/HIGH issues: none` and a bare heading such
+as `### CRITICAL` whose next non-blank line is the all-clear. What happens next follows `review.quiet_period`, the setting that already separates the two
 post-approval paths:
 
 - Above `0`: the poller requests a rework in the same round, and the approval is dropped when the head changes.

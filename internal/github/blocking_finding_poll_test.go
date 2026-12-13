@@ -206,6 +206,16 @@ func TestFindingSeverityOf(t *testing.T) {
 		{"High level summary: all good", github.SeverityNone},
 		{"The medium-sized change is fine", github.SeverityNone},
 		{"", github.SeverityNone},
+		{"### CRITICAL\nNone", github.SeverityNone},
+		{"### HIGH\n\n- No findings.", github.SeverityNone},
+		{"### CRITICAL\nRemote code execution possible.", github.SeverityCritical},
+		{"### MEDIUM\n\nThe retry loop never backs off.", github.SeverityMedium},
+		{"CRITICAL/HIGH issues: none", github.SeverityNone},
+		{"CRITICAL/HIGH issues: 2", github.SeverityCritical},
+		{"HIGH: 0 (none)", github.SeverityNone},
+		{"MEDIUM: zero", github.SeverityNone},
+		{"MEDIUM: no findings", github.SeverityNone},
+		{"MEDIUM: zero-copy buffer overflows", github.SeverityMedium},
 	} {
 		if got := github.FindingSeverityOf(tc.body); got != tc.want {
 			t.Errorf("%q = %v, want %v", tc.body, got, tc.want)
