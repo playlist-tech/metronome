@@ -5,9 +5,13 @@ const itemPath = '/items/';
 
 export type Filter = 'all' | 'favorites' | 'mine';
 export type View = 'flow' | 'done';
-export type Selection = { workstream?: string; group?: string; item?: string; label?: string; filter?: Filter; view?: View; attention?: boolean; stages?: 'full'; fill?: boolean };
+export type Selection = { workstream?: string; group?: string; item?: string; label?: string; filter?: Filter; view?: View; attention?: boolean; stages?: 'full'; fill?: boolean;
+  collapsed?: string; open?: string; off?: string; density?: 'compact'; monitors?: 'open'; backlog?: 'collapsed';
+};
 
-export function boardURL({ workstream, group, item, label, filter, view, attention, stages, fill }: Selection = {}) {
+const routeChange = 'metronome:route';
+
+export function boardURL({ workstream, group, item, label, filter, view, attention, stages, fill, collapsed, open, off, density, monitors, backlog }: Selection = {}) {
   const path = item ? itemPath + encodeURIComponent(item) : boardPath;
   const params = new URLSearchParams();
   if (workstream) params.set('workstream', workstream);
@@ -18,19 +22,13 @@ export function boardURL({ workstream, group, item, label, filter, view, attenti
   if (attention) params.set('attention', '1');
   if (stages === 'full') params.set('stages', 'full');
   if (fill) params.set('fill', '1');
-  if (stages === 'full') keepBoardChoices(params, workstream);
+  if (backlog === 'collapsed') params.set('backlog', 'collapsed');
+  if (collapsed) params.set('collapsed', collapsed);
+  if (open) params.set('open', open);
+  if (off) params.set('off', off);
+  if (density === 'compact') params.set('density', 'compact');
+  if (monitors === 'open') params.set('monitors', 'open');
   return params.size ? `${path}?${params}` : path;
-}
-
-const boardChoiceKeys = ['collapsed', 'open', 'backlog', 'off', 'density', 'monitors'];
-
-function keepBoardChoices(params: URLSearchParams, workstream?: string) {
-  const current = new URLSearchParams(location.search);
-  if (!workstream || current.get('workstream') !== workstream) return;
-  for (const key of boardChoiceKeys) {
-    const value = current.get(key);
-    if (value !== null) params.set(key, value);
-  }
 }
 
 function readRoute() {
@@ -50,10 +48,24 @@ function readRoute() {
     attention: params.get('attention') === '1' ? true : undefined,
     stages: (params.get('stages') === 'full' ? 'full' : undefined) as 'full' | undefined,
     fill: params.get('fill') === '1' ? true : undefined,
+    collapsed: params.get('collapsed') || undefined,
+    open: params.get('open') || undefined,
+    off: params.get('off') || undefined,
+    density: (params.get('density') === 'compact' ? 'compact' : undefined) as 'compact' | undefined,
+    monitors: (params.get('monitors') === 'open' ? 'open' : undefined) as 'open' | undefined,
+    backlog: (params.get('backlog') === 'collapsed' ? 'collapsed' : undefined) as 'collapsed' | undefined,
     label: params.get('label')?.trim().replace(/\s+/g, ' ').toLowerCase(),
     filter: (filter === 'favorites' || filter === 'mine' ? filter : 'all') as Filter,
     fromCard: history.state?.fromCard as string | undefined,
   };
+}
+
+export function rememberParam(key: string, value?: string) {
+  const next = new URLSearchParams(location.search);
+  if (value) next.set(key, value);
+  else next.delete(key);
+  history.replaceState(history.state, '', next.size ? `${location.pathname}?${next}` : location.pathname);
+  window.dispatchEvent(new Event(routeChange));
 }
 
 export function useRoute() {
@@ -61,7 +73,11 @@ export function useRoute() {
   useEffect(() => {
     const update = () => setRoute(readRoute());
     window.addEventListener('popstate', update);
-    return () => window.removeEventListener('popstate', update);
+    window.addEventListener(routeChange, update);
+    return () => {
+      window.removeEventListener('popstate', update);
+      window.removeEventListener(routeChange, update);
+    };
   }, []);
   return {
     route,

@@ -101,6 +101,39 @@ func TestBoardPageStagesDone(t *testing.T) {
 	page.waitFor(`document.querySelector('[role="dialog"]')?.textContent.includes('done')`)
 }
 
+func TestBoardPageStagesViewStateSurvivesNavigation(t *testing.T) {
+	const kept = `(() => {
+		const query = new URLSearchParams(location.search);
+		return query.get('collapsed') === 'backlog' && query.get('open') === 'done' && query.get('off') === 'test' &&
+			query.get('density') === 'compact' && query.get('monitors') === 'open';
+	})()`
+	const restored = `document.querySelector('[data-stage="backlog"][data-collapsed]') && document.querySelector('[data-stage="done"]:not([data-collapsed])') &&
+		!document.querySelector('[data-stage="test"]') && document.querySelector('[data-key="density-toggle"]')?.getAttribute('aria-pressed') === 'true' &&
+		document.querySelector('[data-key="monitors-toggle"]')?.getAttribute('aria-expanded') === 'true'`
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&stages=full&fill=1&off=test")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-stage="done"][data-collapsed]')`)
+	page.click(`[data-key="collapse-backlog"]`)
+	page.click(`[data-stage="done"]`)
+	page.click(`[data-key="density-toggle"]`)
+	page.click(`[data-key="monitors-toggle"]`)
+	page.waitFor(kept + ` && ` + restored)
+	page.check(`(() => {
+		const query = new URL(document.querySelector('[data-key="view:done"]').href).searchParams;
+		return query.get('view') === 'done' && query.get('collapsed') === 'backlog' && query.get('open') === 'done' && query.get('off') === 'test' &&
+			query.get('density') === 'compact' && query.get('monitors') === 'open';
+	})()`)
+	page.click(`[data-key="done-all"]`)
+	page.waitFor(`document.querySelector('[data-done-view]') && new URLSearchParams(location.search).get('view') === 'done' && ` + kept)
+	page.click(`[data-key="done-back"]`)
+	page.waitFor(`!new URLSearchParams(location.search).has('view') && ` + kept + ` && ` + restored)
+	page.click(`a[data-key^="done-card:"]`)
+	page.waitFor(`document.querySelector('[role="dialog"]') && location.pathname.startsWith('/items/') && ` + kept)
+	page.click(`[data-key="detail:close"]`)
+	page.waitFor(`!document.querySelector('[role="dialog"]') && location.pathname === '/' && ` + kept + ` && ` + restored)
+	page.check(`document.querySelector('[data-synthetic-label]')`)
+}
+
 func TestBoardPageStagesFinishByDrag(t *testing.T) {
 	page := boardStagesPage(t)
 	page.open("/?workstream=default&stages=full&fill=1")
@@ -145,29 +178,4 @@ func TestBoardPageStagesRunnerPicker(t *testing.T) {
 	})()`)
 	page.click(`[data-key="runner:cloud-runner"]`)
 	page.waitFor(`[...document.querySelectorAll('[role="status"]')].some(node => node.textContent.includes('would be assigned to cloud-runner') && node.textContent.includes('Nothing changed'))`)
-}
-
-func TestBoardPageStagesChoicesSurviveNavigation(t *testing.T) {
-	page := boardStagesPage(t)
-	page.open("/?workstream=default&stages=full&fill=1&off=test&density=compact")
-	page.waitFor(`document.querySelector('[data-stage="review"] [data-key="collapse-review"]')`)
-	page.click(`[data-key="collapse-review"]`)
-	page.waitFor(`new URLSearchParams(location.search).get('collapsed') === 'review'`)
-	kept := `(() => {
-		const query = new URLSearchParams(location.search);
-		return query.get('collapsed') === 'review' && query.get('off') === 'test' && query.get('density') === 'compact' &&
-			document.querySelector('[data-stage="review"][data-collapsed]') && !document.querySelector('[data-stage="test"]') && document.querySelector('[data-compact-card]');
-	})()`
-	page.click(`[data-key="view:done"]`)
-	page.waitFor(`document.querySelector('[data-done-view]')`)
-	page.check(`new URLSearchParams(location.search).get('collapsed') === 'review'`)
-	page.click(`[data-key="done-back"]`)
-	page.waitFor(kept)
-	page.click(`[data-compact-card] a`)
-	page.waitFor(`document.querySelector('[role="dialog"]') && location.pathname.startsWith('/items/') && new URLSearchParams(location.search).get('collapsed') === 'review'`)
-	page.key("Escape")
-	page.waitFor(`!document.querySelector('[role="dialog"]') && location.pathname === '/'`)
-	page.check(kept)
-	page.click(`[data-key="view:board"]`)
-	page.waitFor(kept)
 }
