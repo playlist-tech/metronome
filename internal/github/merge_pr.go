@@ -218,7 +218,6 @@ type mergeBranchRule struct {
 	Parameters struct {
 		AllowedMethods    []string             `json:"allowed_merge_methods"`
 		RequiredApprovals *int                 `json:"required_approving_review_count"`
-		RequiredThreads   bool                 `json:"required_review_thread_resolution"`
 		RequiredChecks    []mergeRequiredCheck `json:"required_status_checks"`
 	} `json:"parameters"`
 }
@@ -243,55 +242,6 @@ func mergePolicyReadFailure(reason string, err error) error {
 		return fmt.Errorf("%w: %s: %w", ErrMergeRefused, reason, err)
 	}
 	return fmt.Errorf("%s: %w", reason, err)
-}
-
-// readConversationResolution reads whether the PR's base branch requires every review conversation to be
-// resolved before merging, from the same two sources readMergePolicy and applyClassicProtection use:
-// the ruleset pull_request rule's required_review_thread_resolution and classic branch protection's
-// required_conversation_resolution. It reports ok=false when either source cannot be read.
-func (g GH) readConversationResolution(ctx context.Context, snap *Snapshot) (required, ok bool) {
-	data, err := g.call(ctx, snap.Repo, "pr", "view", strconv.Itoa(snap.Number), "--repo", snap.Repo, "--json", "baseRefName")
-	var pr struct {
-		Base string `json:"baseRefName"`
-	}
-	if err != nil || json.Unmarshal(data, &pr) != nil || pr.Base == "" || pr.Base == "." || pr.Base == ".." {
-		return false, false
-	}
-	branch := url.PathEscape(pr.Base)
-	data, err = g.call(ctx, snap.Repo, "api", "--paginate", "--slurp", "repos/"+snap.Repo+"/rules/branches/"+branch)
-	var pages [][]mergeBranchRule
-	if err != nil || json.Unmarshal(data, &pages) != nil || len(pages) == 0 {
-		return false, false
-	}
-	for _, rules := range pages {
-		if rules == nil {
-			return false, false
-		}
-		for _, rule := range rules {
-			if rule.Type == "" {
-				return false, false
-			}
-			required = required || (rule.Type == "pull_request" && rule.Parameters.RequiredThreads)
-		}
-	}
-	data, err = g.call(ctx, snap.Repo, "api", "repos/"+snap.Repo+"/branches/"+branch)
-	var branchInfo struct {
-		Protection struct {
-			Enabled *bool `json:"enabled"`
-		} `json:"protection"`
-	}
-	if err != nil || json.Unmarshal(data, &branchInfo) != nil || branchInfo.Protection.Enabled == nil {
-		return false, false
-	}
-	if !*branchInfo.Protection.Enabled {
-		return required, true
-	}
-	data, err = g.call(ctx, snap.Repo, "api", "repos/"+snap.Repo+"/branches/"+branch+"/protection")
-	var protection classicProtection
-	if err != nil || json.Unmarshal(data, &protection) != nil {
-		return false, false
-	}
-	return required || (protection.ConversationResolution != nil && protection.ConversationResolution.Enabled != nil && *protection.ConversationResolution.Enabled), true
 }
 
 func (g GH) readMergePolicy(ctx context.Context, target MergeTarget, base string) (mergePolicy, error) {

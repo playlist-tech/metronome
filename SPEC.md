@@ -991,9 +991,7 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   check state, so a head whose other checks are green records green checks and moves into review while those
   gates are pending. A head that reports only listed checks records green checks the same way. Its green time is
   the latest completion among the other checks it counts, so a human-review reach on such a head dates from when
-  those checks turned green. A `BLOCKED` head with pending gates is explained by the gates unless it has an
-  unresolved review conversation, its review decision does not ask for review, and its base branch requires
-  conversation resolution (or that requirement could not be read). Merge readiness
+  those checks turned green. Merge readiness
   still counts them: a listed check that GitHub requires (or any listed check
   when none is required) must be green before a merge ask, auto-merge or `merge_pr` merges, and live merge reads
   never leave them out.

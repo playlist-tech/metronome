@@ -61,11 +61,6 @@ type Snapshot struct {
 	ApprovalChecks     []string
 	ApprovalWaiting    []string
 
-	// ConversationResolutionRead is set when the base branch's conversation-resolution requirement was read
-	// successfully; ConversationResolutionRequired is its value. An unread requirement counts as required.
-	ConversationResolutionRead     bool
-	ConversationResolutionRequired bool
-
 	Mergeable             string
 	MergeState            string
 	ReviewDecision        string
