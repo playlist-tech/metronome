@@ -195,7 +195,8 @@ func (snap *Snapshot) applyRequiredChecks(obs []checkObs) {
 	} else {
 		failing, pending = nil, nil
 	}
-	if setAside && state == ChecksSuccess {
+	// With every check set aside there is no non-gate completion to date the green time from, so keep the one snapshotOf set.
+	if setAside && state == ChecksSuccess && len(latest) > 0 {
 		snap.ChecksGreenAt = checksCompletion(latest)
 	}
 	snap.HeadChecks, snap.FailedAt, snap.Unrerunnable = state, failedAt, unrerunnable

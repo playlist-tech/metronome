@@ -296,3 +296,18 @@ func TestApprovalChecksSkipConversationReadWithoutGateBlock(t *testing.T) {
 		t.Fatalf("err %v calls %d read %t, want one checks read and no branch-rule read without a waiting gate", err, calls, snap.ConversationResolutionRead)
 	}
 }
+
+func TestApprovalChecksOnlyGatesKeepGreenTime(t *testing.T) {
+	snap := open("aaa", ChecksPending)
+	snap.ApprovalChecks = foundationApprovalChecks
+	snap.ChecksGreenAt = time.Date(2026, 12, 1, 9, 5, 0, 0, time.UTC)
+	want := snap.ChecksGreenAt
+	obs, err := parseRequiredChecks([]byte(checkPage("aaa", false, approvalCountStatus, requiredReviewState)), "aaa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap.applyRequiredChecks(obs)
+	if snap.HeadChecks != ChecksSuccess || !snap.ChecksGreenAt.Equal(want) {
+		t.Fatalf("checks %v green at %s, want success and the earlier green time %s", snap.HeadChecks, snap.ChecksGreenAt, want)
+	}
+}
