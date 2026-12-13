@@ -19,6 +19,7 @@ type TriageAsk struct {
 	Number          int      `json:"number"`
 	HeadSHA         string   `json:"head_sha"`
 	HasThreads      bool     `json:"has_threads"`
+	Blocking        bool     `json:"blocking,omitempty"`
 	CommentIDs      []string `json:"comment_ids"`
 	LatestCommentID string   `json:"latest_comment_id"`
 	Closed          bool     `json:"closed"`
@@ -70,7 +71,7 @@ func (e *Engine) TriageAskNeeded(ctx context.Context, actor, requestID string, r
 			if req.FlagID != old.FlagID || req.ExpectedLatestCommentID != old.LatestCommentID {
 				return fail(CodeConflict, "triage ask changed")
 			}
-			if old.HasThreads == req.HasThreads && old.LatestCommentID == req.LatestCommentID && slices.Equal(old.CommentIDs, req.CommentIDs) {
+			if old.HasThreads == req.HasThreads && old.Blocking == req.Blocking && old.LatestCommentID == req.LatestCommentID && slices.Equal(old.CommentIDs, req.CommentIDs) {
 				return nil
 			}
 		} else {
@@ -93,7 +94,11 @@ func (e *Engine) TriageAskNeeded(ctx context.Context, actor, requestID string, r
 				d.note("%s: no triage owner configured; routing review decision to poller actor %s", sl.ID, owner)
 			}
 			d.closeReplyAsks(sl.ID, "review triage owns these comments")
-			req.FlagID = d.raiseFlagUntil(Subject{Kind: SubjectSlice, ID: sl.ID}, AskDecide, owner, fmt.Sprintf("Review comments on %s#%d need a reasoned reply or a fix. %s Conversation-only comments may be handled by answering this ask.", req.Repo, req.Number, ReviewHoldReleaseHint(ws.ReviewSettings().Command)), time.Time{})
+			prompt := fmt.Sprintf("Review comments on %s#%d need a reasoned reply or a fix. %s Conversation-only comments may be handled by answering this ask.", req.Repo, req.Number, ReviewHoldReleaseHint(ws.ReviewSettings().Command))
+			if req.Blocking {
+				prompt = fmt.Sprintf("A trusted reviewer bot reported a blocking finding on %s#%d after it was approved. %s Conversation-only comments may be handled by answering this ask.", req.Repo, req.Number, ReviewHoldReleaseHint(ws.ReviewSettings().Command))
+			}
+			req.FlagID = d.raiseFlagUntil(Subject{Kind: SubjectSlice, ID: sl.ID}, AskDecide, owner, prompt, time.Time{})
 		}
 		d.closeOpenFlags(Subject{Kind: SubjectSlice, ID: sl.ID}, AskMerge, "review triage pending")
 		d.cancelAutoMergeHold(sl, "review triage pending")

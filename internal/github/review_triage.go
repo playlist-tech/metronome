@@ -20,9 +20,12 @@ type feedbackAssessment struct {
 	LatestID           string
 	LatestAt           time.Time
 	Command            *Action
+	Blocking           map[string]bool
 }
 
 func (f feedbackAssessment) pending() bool { return len(f.Comments) > 0 }
+
+func (f feedbackAssessment) blocking() bool { return len(f.Blocking) > 0 }
 
 func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, snap *Snapshot, read *ActivityRead, now time.Time, canWrite func(string) (bool, error), cover approvalCover) (feedbackAssessment, error) {
 	var result feedbackAssessment
@@ -45,6 +48,19 @@ func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, s
 		}
 		return Counted(c, settings, sl, &activity, canWrite)
 	}
+	noteBlocking := func(id string, c Comment) error {
+		if sl.Status != flow.SliceApproved || !c.CreatedAt.After(anchor) || !isBotAuthor(c.Author) || !isBlockingFinding(c.Body) {
+			return nil
+		}
+		trusted, err := Counted(c, settings, sl, read.Activity, canWrite)
+		if trusted {
+			if result.Blocking == nil {
+				result.Blocking = map[string]bool{}
+			}
+			result.Blocking[id] = true
+		}
+		return err
+	}
 	latest := func(c Comment) {
 		if c.CreatedAt.After(result.LatestAt) || (c.CreatedAt.Equal(result.LatestAt) && c.ID > result.LatestID) {
 			result.LatestAt, result.LatestID = c.CreatedAt, c.ID
@@ -66,6 +82,9 @@ func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, s
 			}
 			if counted && strings.TrimSpace(c.Body) != "" {
 				latest(c)
+				if err := noteBlocking(thread.ID, c); err != nil {
+					return result, err
+				}
 			}
 		}
 		activity.Threads = append(activity.Threads, thread)
@@ -82,6 +101,9 @@ func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, s
 		if ok {
 			activity.Conversation = append(activity.Conversation, c)
 			latest(c)
+			if err := noteBlocking(c.ID, c); err != nil {
+				return result, err
+			}
 		}
 	}
 	for _, r := range read.Activity.ReviewBodies {
@@ -96,6 +118,9 @@ func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, s
 		if ok {
 			activity.ReviewBodies = append(activity.ReviewBodies, r)
 			latest(r.Comment)
+			if err := noteBlocking(r.ID, r.Comment); err != nil {
+				return result, err
+			}
 		}
 	}
 	entries, _, err := collectReviewEntries(sl, settings, &activity, canWrite, reviewEntryScope{head: snap.HeadSHA, floor: anchor, cover: cover})
@@ -204,7 +229,7 @@ func (p Poller) triage(ctx context.Context, sl flow.Slice, snap *Snapshot, setti
 		return
 	}
 	if settings.QuietSeconds == 0 {
-		ask := flow.TriageAskRequest{SliceID: sl.ID, ExpectedVersion: new(sl.Version), ReviewHoldGen: &gen, TriageAsk: flow.TriageAsk{Repo: snap.Repo, Number: snap.Number, HeadSHA: snap.HeadSHA, HasThreads: f.HasThreads, LatestCommentID: f.LatestID}}
+		ask := flow.TriageAskRequest{SliceID: sl.ID, ExpectedVersion: new(sl.Version), ReviewHoldGen: &gen, TriageAsk: flow.TriageAsk{Repo: snap.Repo, Number: snap.Number, HeadSHA: snap.HeadSHA, HasThreads: f.HasThreads, LatestCommentID: f.LatestID, Blocking: f.blocking()}}
 		ask.CommentIDs = slices.Clone(f.IDs)
 		if sl.TriageAsk != nil && !sl.TriageAsk.Closed {
 			ask.FlagID = sl.TriageAsk.FlagID
@@ -223,7 +248,7 @@ func (p Poller) triage(ctx context.Context, sl flow.Slice, snap *Snapshot, setti
 		return
 	}
 	deadline := f.LatestAt.Add(time.Duration(settings.QuietSeconds) * time.Second)
-	if p.now().Before(deadline) {
+	if !f.blocking() && p.now().Before(deadline) {
 		res.Notes = append(res.Notes, fmt.Sprintf("%s: comments need a reply or a fix; triage after %s", sl.ID, deadline.Format(time.RFC3339)))
 		return
 	}
