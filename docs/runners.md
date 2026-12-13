@@ -824,9 +824,14 @@ a later verdict, is ignored. Its blockers are the list items under a `Blockers` 
 followed by a colon or dash (`LOW:`, `MEDIUM -`); a plain first word such as "Low test coverage" is part of the
 finding, and an item with no severity marker counts as MEDIUM. A placeholder item such as `None`, `N/A`, `No blockers`
 or `Nothing` (any case, with trailing punctuation or Markdown) is not a blocker. A blocker is covered, and ignored
-here, when an unresolved thread exists at the same path whose current or original (outdated) line is the blocker's
-line or falls within its `start-end` range, or, for a blocker without a path and line, when an unresolved thread's
-comments contain the finding text (ignoring case, spacing and Markdown emphasis). Of the blockers left:
+here, when a covering thread exists at the same path whose current or original (outdated) line is the blocker's
+line or falls within its `start-end` range, or, for a blocker without a path and line, when a covering thread's
+comments contain the finding text (ignoring case, spacing and Markdown emphasis). Only a thread with at least one
+comment Metronome acts on as feedback (see above) can cover a blocker, so an untrusted
+comment never suppresses one. A covering thread is unresolved, or resolved by a Metronome “Answered by run … (no code
+change):” reply posted after the verdict, since that answer resolves the thread without moving the head. Any other
+reply, including “Addressed in …”, does not make a resolved thread cover a blocker that a verdict on the current head
+still lists. Of the blockers left:
 
 - A MEDIUM or higher blocker is review feedback like a thread from a trusted reviewer, whoever the author is: the
   verdict summary is carried as the feedback, follows the quiet period (or the owner ask when `quiet_period` is

@@ -198,6 +198,8 @@ func includes(logins []string, login string) bool {
 
 const replyMarker = "<!-- metronome:reply"
 
+const noCodeChangeReply = "Answered by run %s (no code change):"
+
 func (p Poller) postReplies(ctx context.Context, sl flow.Slice, snap *Snapshot, read *ActivityRead, res *PollResult) (changed bool) {
 	if sl.PR == nil || sl.PR.Repo != snap.Repo || sl.PR.Number != snap.Number {
 		return
@@ -242,7 +244,7 @@ func (p Poller) postReplies(ctx context.Context, sl flow.Slice, snap *Snapshot, 
 			if reply.Addressed {
 				body = fmt.Sprintf("Addressed in `%s` by run %s.", short(pending.Head), pending.RunID)
 				if pending.Head == pending.StartHead {
-					body = fmt.Sprintf("Answered by run %s (no code change):", pending.RunID)
+					body = fmt.Sprintf(noCodeChangeReply, pending.RunID)
 				}
 				if reply.Note != "" {
 					body += "\n\n> " + reply.Note

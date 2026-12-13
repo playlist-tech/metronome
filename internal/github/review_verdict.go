@@ -221,11 +221,13 @@ func countedThreads(activity *Activity, settings flow.ReviewSettings, sl flow.Sl
 	return threads, nil
 }
 
-// answeredSince reports whether Metronome replied on the thread after the given time.
+var noCodeChangePattern = regexp.MustCompile("^" + strings.Replace(regexp.QuoteMeta(noCodeChangeReply), "%s", `\S+`, 1))
+
+// answeredSince reports whether Metronome answered the thread with no code change after the given time.
 func answeredSince(thread Thread, activity *Activity, sl flow.Slice, since time.Time) bool {
 	return slices.ContainsFunc(thread.Comments, func(comment Comment) bool {
 		ours := slices.Contains(sl.ReviewReplies, comment.ID) || (isViewer(comment.Author, activity.Viewer) && strings.Contains(comment.Body, replyMarker))
-		return ours && comment.CreatedAt.After(since)
+		return ours && comment.CreatedAt.After(since) && noCodeChangePattern.MatchString(comment.Body)
 	})
 }
 
@@ -259,8 +261,8 @@ func verdictFeedbacks(activity *Activity, settings flow.ReviewSettings, sl flow.
 		return nil, err
 	}
 	for _, review := range latest {
-		// The verdict is on the current head, so a reply posted after it answered the
-		// finding on this head (with no code change); its resolved thread still covers it.
+		// A no-code-change answer posted after the verdict resolves the thread without moving
+		// the head, so the verdict still lists the finding it answered.
 		covers := func(thread Thread) bool {
 			return !thread.Resolved || answeredSince(thread, activity, sl, review.CreatedAt)
 		}
