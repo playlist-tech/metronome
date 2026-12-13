@@ -6,6 +6,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/supervise"
 )
 
 func boardStagesPage(t *testing.T) *boardBrowser {
@@ -283,18 +284,27 @@ func TestBoardPageStagesDonePageClearsFooter(t *testing.T) {
 	page.check(boardStagesDoneClearOfFooter)
 }
 
-func TestBoardPageStagesMonitorsAreThisWorkstreamsSources(t *testing.T) {
+func TestBoardPageStagesMonitorsAreThisWorkstreamsWatchers(t *testing.T) {
 	boardBrowserPath(t)
 	eng, storage := boardEngine(t)
 	boardRequireResult(t)(eng.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "EX-1", Title: "Example work", Owner: "pat"}}))
+	clock := func() time.Time { return time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC) }
+	health := supervise.NewHealth(clock, nil)
+	health.Register([]supervise.Loop{
+		{Name: "intake default/backlog", Workstream: "default", Kind: "intake", Target: "backlog"},
+		{Name: "intake default/errors", Workstream: "default", Kind: "intake", Target: "errors", Watcher: true},
+		{Name: "dispatch default/laptop", Workstream: "default", Kind: "dispatch", Target: "laptop", Stage: "execute"},
+		{Name: "publish default/board", Workstream: "default", Kind: "publish", Target: "board"},
+		{Name: "intake team/errors", Workstream: "team", Kind: "intake", Target: "errors", Watcher: true},
+		{Name: "github poll", Kind: "github_poll"},
+	})
 	svc := api.NewService()
-	svc.Health(boardPageHealth(t.Context(), func() time.Time { return time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC) }))
+	svc.Health(health)
 	svc.Ready(eng, storage)
 	page := openBoardBrowser(t, svc)
 	page.open("/?workstream=default&stages=full&monitors=open")
 	page.waitFor(`document.querySelector('[data-key="monitors-toggle"]')?.textContent.trim() === 'Monitors 1'`)
-	page.check(`[...document.querySelectorAll('[data-monitor]')].map(node => node.textContent).join('|').startsWith('intakehealthy')`)
-	page.check(`document.querySelectorAll('[data-monitor]').length === 1`)
+	page.check(`document.querySelectorAll('[data-monitor]').length === 1 && document.querySelector('[data-monitor]').textContent.startsWith('errors')`)
 	page.check(`document.querySelector('[data-stage="backlog"] [data-monitor-badge]')?.textContent === '1 watching'`)
 	page.check(`!document.querySelector('[data-stage="release"] [data-monitor-badge]')`)
 }
