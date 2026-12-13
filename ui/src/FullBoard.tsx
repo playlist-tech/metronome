@@ -2,6 +2,7 @@ import { Box, Button, ButtonBase, Card, CardContent, Chip, Dialog, DialogActions
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { Board, Item, Slice } from './api';
 import { ItemCard } from './Columns';
+import { deploysOf } from './deploys';
 import { donePage, Finished as FinishedAt } from './DoneView';
 import { sliceColumn, type Lookup } from './derive';
 import { rememberParam as remember, type Selection } from './route';
@@ -309,8 +310,9 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
 
   const releases = synthetic?.releases ?? [];
   const releaseById = new Map(releases.map(release => [release.id, release]));
-  const deployStatus = new Map((synthetic?.deploys ?? []).map(deploy => [deploy.entry.id, deploy.status]));
-  const deployOf = new Map((synthetic?.deploys ?? []).map(deploy => [deploy.entry.id, deploy]));
+  const deploys = synthetic?.deploys ?? deploysOf(shown);
+  const deployStatus = new Map(deploys.map(deploy => [deploy.entry.id, deploy.status]));
+  const deployOf = new Map(deploys.map(deploy => [deploy.entry.id, deploy]));
   const refOf = (entry: Entry) => 'item_id' in entry ? `${lookup.items.get(entry.item_id)?.ref ?? entry.item_id} · ${entry.title ?? entry.id}` : entry.ref;
   const releaseCarry = (release: PlannedRelease): Carry => {
     const base = { kind: 'release' as const, id: release.id, title: release.name };
@@ -354,7 +356,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   const releaseItems = shown.items.filter(item => item.holds_release);
   const releaseCards: ReactNode[] = synthetic ? releases.map(release => carrier(releaseCarry(release), release.id,
     <ReleaseCard {...{ release, selection, compact }} onSignOff={() => setConfirming(releaseCarry(release))} />)) : releaseItems.map(render);
-  const deployEntries: Entry[] = synthetic ? synthetic.deploys.map(deploy => deploy.entry) : shown.items.filter(item => item.status === 'awaiting_release' && !item.holds_release);
+  const deployEntries: Entry[] = [...deploys.map(deploy => deploy.entry), ...(synthetic ? [] : shown.items.filter(item => item.status === 'awaiting_release' && !item.holds_release))];
   const needsAttention = (entries: Entry[]) => entries.filter(entry => ['warn', 'danger'].includes(signal(entry, lookup)?.tone ?? '')).length;
   const statusAttention = (states: StageState[]) => states.filter(state => state === 'needs-person' || state === 'failed').length;
   const finished = (synthetic?.finished ?? []).filter(entry => lookup.items.has(entry.itemId));
@@ -364,7 +366,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     Execute: needsAttention(shown.slices.filter(slice => ['execute', 'up-next'].includes(sliceColumn(slice) ?? ''))),
     Test: needsAttention(sliceIn(['submitted', 'pr_open'])),
     Review: needsAttention(sliceIn(['in_review', 'approved'])),
-    Deploy: synthetic ? statusAttention(synthetic.deploys.map(deploy => deploy.status.state)) : 0,
+    Deploy: statusAttention(deploys.map(deploy => deploy.status.state)),
     Release: synthetic ? statusAttention(releases.map(release => release.status.state)) : 0,
   };
   const columns: Record<StageName, { cards: ReactNode[]; empty: string; count?: number }> = {

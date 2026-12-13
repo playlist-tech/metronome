@@ -255,7 +255,7 @@ function stageGroups({ items, slices }: Board): [Array<Item | Slice>, Array<Item
     [items.filter(item => item.status === 'planning'), []],
     [slices.filter(slice => sliceColumn(slice) === 'execute'), slices.filter(slice => sliceColumn(slice) === 'up-next')],
     [slices.filter(slice => sliceColumn(slice) === 'review'), []],
-    [items.filter(item => item.holds_release), items.filter(item => item.status === 'awaiting_release' && !item.holds_release)],
+    [items.filter(item => item.holds_release), items.filter(item => (item.status === 'awaiting_release' && !item.holds_release) || item.status === 'deploying')],
   ];
 }
 
