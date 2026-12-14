@@ -343,7 +343,7 @@ func (p *LoopRegistry) ValidateNotifier(command, destination string) error {
 		return fmt.Errorf("command %s is not registered for notify", command)
 	}
 	if !p.safe(destination) {
-		return fmt.Errorf("notifier %s has an invalid destination", command)
+		return &flow.CredentialDestinationError{Notifier: command}
 	}
 	if entry.destination != nil && !entry.destination.MatchString(destination) {
 		return fmt.Errorf("notifier %s does not accept destination %q", command, destination)

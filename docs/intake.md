@@ -194,7 +194,10 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   targets, and `--no-notify` clears them. A watcher added after that, or a source that becomes a watcher,
   copies the default targets unless it names its own or turns notifications off with `--watch-no-notify`.
   It copies only the defaults that still validate: a default that went stale is skipped, and the command's
-  result has a note naming each skipped target. Existing watchers keep their targets.
+  result has a note naming each skipped target as `notifier=destination` with the reason. A default skipped
+  because its destination fails the credential check, such as one that now holds a secret the instance holds,
+  is named by its notifier and the reason only, and the note leaves the destination out, as loop health does.
+  Existing watchers keep their targets.
 - **When it fires.** A finding that opens a new cluster notifies targets that fire on a new cluster. A
   finding that raises an open cluster's predicted tier notifies targets that fire on an escalation. A finding
   dropped because Backlog is full still notifies targets that fire on a new cluster, and says that it opened
