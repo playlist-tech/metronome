@@ -18,7 +18,7 @@ func (e *Engine) Assign(ctx context.Context, actor, requestID, itemID, runner st
 		if a := it.Assignment; a == nil || a.Runner != runner || a.By != d.actor {
 			d.emit(EvItemAssigned, itemAssigned{ItemID: itemID, Runner: runner})
 		}
-		if d.s.neverCheckedIn(runner) {
+		if e.neverCheckedIn(d.s, runner) {
 			d.note("%s", neverCheckedInNote(runner))
 		}
 		return nil

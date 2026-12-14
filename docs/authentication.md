@@ -297,9 +297,9 @@ proposal using a board session. Sessions can also approve or
 send back plans, assign or unassign items, answer flags, revise criteria as the item owner, sign off a planned
 release (`POST /v1/releases/{id}/signoff`) and record a manual deploy (`POST /v1/items/{id}/deploy-done`) from
 the full-stage board, subject to existing command permissions. On the full-stage board, choosing who refines an item moved from Backlog to Refine
-assigns it (`POST /v1/items/{id}/assign`, unless First free refine runner is chosen) and starts refining it
-(`POST /v1/refine/starts`) under the same permissions as `metronome assign` and `metronome refine start`; a
-refusal shows the reason and the board undoes the assignment, so nothing changes. See
+assigns it to the chosen runner, or unassigns it for First free refine runner, and starts refining it in one
+`POST /v1/refine/starts` under the same permissions as `metronome assign` (or `unassign`) and `metronome refine
+start`; a refusal shows the reason and nothing changes. See
 [Choosing who refines](board-stages.md#choosing-who-refines). Criteria revisions use `POST /v1/criteria/revise` with the same Origin,
 board marker and actor matching rules.
 Session POSTs and sign-in endpoints require `X-Metronome-Board: 1` and an `Origin` equal to

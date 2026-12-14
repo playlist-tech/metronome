@@ -614,12 +614,8 @@ function RefineChoice({ item, runners, onClose, onUnavailable }: {
   const choose = (chosen: Item, runner?: RefineRunner) => {
     onClose();
     if (!scope) return onUnavailable(chosen);
-    const itemPath = `/v1/items/${encodeURIComponent(chosen.id)}`;
-    const start = { path: '/v1/refine/starts', body: JSON.stringify({ workstream: chosen.workstream, item_id: chosen.id }) };
-    const previous = chosen.assignment?.runner;
-    const assign = runner && { path: `${itemPath}/assign`, body: JSON.stringify({ runner: runner.name }),
-      undo: previous ? { path: `${itemPath}/assign`, body: JSON.stringify({ runner: previous }) } : { path: `${itemPath}/unassign` } };
-    scope.submit({ name: 'refine-start', path: (assign ?? start).path, body: (assign ?? start).body, steps: assign ? [assign, start] : [start],
+    const body = JSON.stringify({ workstream: chosen.workstream, item_id: chosen.id, ...(runner ? { runner: runner.name } : { unassign: true }) });
+    scope.submit({ name: 'refine-start', path: '/v1/refine/starts', body,
       success: runner ? `${chosen.ref} is assigned to ${runner.name} and moved to Refine.` : `${chosen.ref} moved to Refine for the first free refine runner.` });
   };
   return <RunnerPicker item={item} runners={runners} onClose={onClose} onPick={choose} />;

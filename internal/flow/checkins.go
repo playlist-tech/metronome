@@ -86,8 +86,8 @@ func (s *State) dispatcherRunner(runner string) bool {
 	return false
 }
 
-func (s *State) neverCheckedIn(runner string) bool {
-	return !s.runnerCheckedIn(runner) && !s.dispatcherRunner(runner)
+func (e *Engine) neverCheckedIn(s *State, runner string) bool {
+	return !s.runnerCheckedIn(runner) && !s.dispatcherRunner(runner) && !e.cfg.DispatcherRunners[runner]
 }
 
 func neverCheckedInNote(runner string) string {

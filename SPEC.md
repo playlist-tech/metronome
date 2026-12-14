@@ -89,14 +89,16 @@ command, so a refused claim still writes nothing itself. `GET /v1/workstreams/{n
 `metronome runners WORKSTREAM [--stage STAGE] [--json]`; MCP `list_runners`) lists the workstream's stored
 dispatchers for the stage, each with its concurrency, open runs, free slots and paused state, and the check-ins
 for that stage naming the workstream or none, newest first, with runner, owner and last check-in. Assigning an
-item to a runner name that has never checked in, at any stage, and that no stored dispatcher claims for, succeeds
+item to a runner name that has never checked in, at any stage, and that no stored or instance-file dispatcher claims for, succeeds
 with a warning note (CLI `note warning: …`, MCP `notes`, the board's assignment status line). On the full-stage
 board, dropping a Backlog card on Refine opens the runner picker from `GET /v1/board/refine-runners`, which
 returns the `RefineRunner` shape: the stage's stored refine dispatchers with their free slots, then the signed-in
 person's own refine check-ins, shown as away after 15 minutes without one. Other people's runners are not
-listed. Choosing a runner calls the assign command and then `refine start`; First free refine runner calls only
-`refine start`, leaving the item unassigned. These are the CLI's and MCP's commands with their permission checks;
-when either refuses, the board shows the reason and undoes the assignment it made, so nothing changes.
+listed. Choosing a runner sends one `refine start` with `runner` set, which assigns the item to that runner and
+starts refining it; First free refine runner sends it with `unassign: true`, which clears any assignment the item
+carries and starts refining it. Either applies the assign or unassign command's permission check and `refine
+start`'s together, the same checks the CLI and MCP apply, and writes both changes or neither: when either check
+refuses, the board shows the reason and nothing changes.
 `runner_checked_in` is forward-only; rollback requires restoring a pre-upgrade backup. See
 [runners](docs/runners.md#runner-check-ins) and [the full-stage board](docs/board-stages.md#choosing-who-refines).
 

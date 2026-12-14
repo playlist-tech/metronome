@@ -52,6 +52,7 @@ func TestBoardPageRefinePickerAssignsAndStarts(t *testing.T) {
 		}
 	})
 
+	boardRequireResult(t)(fixture.eng.Assign(t.Context(), "operator", "", "I3", "old-runner"))
 	dropOnRefine(page, "I3", "EX-3", "runner:any,runner:pat-laptop")
 	before = fixture.eng.LastSeq()
 	page.click(`[data-key="runner:any"]`)
@@ -68,7 +69,7 @@ func TestBoardPageRefinePickerRefusesWithoutPermission(t *testing.T) {
 	boardBrowserPath(t)
 	fixture := refineBoardSession(t, "lee")
 	page := fixture.page
-	page.allowErrors(browserErrorEntry{"/v1/items/I4/assign", 403})
+	page.allowErrors(browserErrorEntry{"/v1/refine/starts", 403})
 	dropOnRefine(page, "I4", "EX-4", "runner:any,runner:lee-desktop")
 	before := fixture.eng.LastSeq()
 	page.click(`[data-key="runner:lee-desktop"]`)

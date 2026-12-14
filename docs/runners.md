@@ -286,7 +286,7 @@ example, `pat@example.com`); otherwise it is the request actor (`--as`, `METRONO
 With sign-in on, an active collaborator, workstream owner or instance operator can assign or unassign it.
 File members and runtime-added RuntimeMembers grant no permissions or driver eligibility. Run tokens are refused. Assign requires an
 open item; authorized people can unassign a closed item too. Assigning a runner name that has never checked in,
-at any stage, and that no stored dispatcher claims for still assigns the item, with the warning
+at any stage, and that no stored or instance-file dispatcher claims for still assigns the item, with the warning
 `runner NAME has never checked in; the item waits until a runner with that name asks for work`.
 
 With the workstream setting `owner_on_claim: driver`, a planning claim that takes a source-owned item out
@@ -2373,9 +2373,9 @@ holding one, or refined and waiting for a Plan slot, with `metronome refine drop
 before turning Refine off or archiving the workstream.
 
 On the full-stage board, a person moves a Backlog item into Refine by dropping it on the Refine column and
-choosing who refines it: the first free refine runner (the item stays unassigned), a refine dispatcher, or one of
-their own runners that [checked in](#runner-check-ins). Choosing a runner assigns the item to it, so only that
-runner's claims take it.
+choosing who refines it: the first free refine runner (the item is left unassigned, clearing any earlier
+assignment), a refine dispatcher, or one of their own runners that [checked in](#runner-check-ins). Choosing a
+runner assigns the item to it, so only that runner's claims take it.
 
 ### Rollout runners
 

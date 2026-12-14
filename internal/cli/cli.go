@@ -930,6 +930,7 @@ func (a *app) serve(parent context.Context) (result error) {
 	engineConfig.Operators, engineConfig.Loops = cfg.Operators, registry
 	engineConfig.SafeIdentity = prepared.safeIdentity
 	engineConfig.DeclaredWorkstreams = map[string]bool{}
+	engineConfig.DispatcherRunners = map[string]bool{}
 	engineConfig.Members = make(map[string][]string, len(cfg.Workstreams))
 	engineConfig.ServiceActors = cfg.ServiceActors()
 	if cfg.GitHubPoll != nil {
@@ -943,6 +944,9 @@ func (a *app) serve(parent context.Context) (result error) {
 	for _, ws := range cfg.Workstreams {
 		engineConfig.DeclaredWorkstreams[ws.Name] = true
 		engineConfig.Members[ws.Name] = ws.Members
+		for _, dispatcher := range ws.Dispatch {
+			engineConfig.DispatcherRunners[dispatcher.Runner] = true
+		}
 	}
 	if a.auth != nil {
 		engineConfig.GitHubWebURL = a.auth.source.WebURL()

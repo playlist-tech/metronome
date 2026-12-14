@@ -148,3 +148,76 @@ func TestAssigningARunnerThatNeverCheckedInWarns(t *testing.T) {
 		t.Fatalf("assigning a dispatcher's runner warned: %v", res.Notes)
 	}
 }
+
+func TestAssigningAnInstanceFileDispatchersRunnerDoesNotWarn(t *testing.T) {
+	h := newHarness(t, func(cfg *flow.Config) {
+		cfg.Loops = loopTestPolicy{}
+		cfg.DispatcherRunners = map[string]bool{"file-runner": true}
+	})
+	h.workstream("team", flow.PartialLimits{})
+	h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", refineStages, nil))
+	first, second := h.stageItem("team", "ACME-1", 1), h.stageItem("team", "ACME-2", 2)
+	if res := h.ok(h.eng.Assign(ctx(), "pat", "", first, "file-runner")); len(res.Notes) != 0 || len(res.Events) != 1 {
+		t.Fatalf("assigning an instance-file dispatcher's runner: %+v", res)
+	}
+	if res := h.ok(h.eng.StartRefineAssigning(ctx(), "pat", "", "team", second, flow.RefineStartAssignment{Runner: "file-runner"})); len(res.Notes) != 0 {
+		t.Fatalf("choosing an instance-file dispatcher's runner to refine warned: %v", res.Notes)
+	}
+}
+
+func TestChoosingWhoRefinesAssignsAndStartsTogether(t *testing.T) {
+	h := refineHarness(t, flow.PartialLimits{Refine: intp(1)})
+	full, held, other := h.stageItem("team", "ACME-1", 1), h.stageItem("team", "ACME-2", 2), h.stageItem("team", "ACME-3", 3)
+	h.ok(h.eng.Assign(ctx(), "pat", "", held, "laptop"))
+	h.ok(h.eng.StartRefine(ctx(), "pat", "", "team", full))
+	assignment := func(id string) (flow.ItemStatus, *flow.Assignment) {
+		var status flow.ItemStatus
+		var a *flow.Assignment
+		h.eng.View(func(s *flow.State) {
+			it := s.Items[id]
+			status = it.Status
+			if it.Assignment != nil {
+				copied := *it.Assignment
+				a = &copied
+			}
+		})
+		return status, a
+	}
+	_, original := assignment(held)
+
+	before := h.eng.LastSeq()
+	_, err := h.eng.StartRefineAssigning(ctx(), "operator", "", "team", held, flow.RefineStartAssignment{Runner: "cloud-runner"})
+	wantCode(t, err, flow.CodeNoCapacity)
+	_, err = h.eng.StartRefineAssigning(ctx(), "operator", "", "team", held, flow.RefineStartAssignment{Unassign: true})
+	wantCode(t, err, flow.CodeNoCapacity)
+	_, err = h.eng.StartRefineAssigning(ctx(), "lee", "", "team", other, flow.RefineStartAssignment{Runner: "lee-laptop"})
+	wantCode(t, err, flow.CodeForbidden)
+	_, err = h.eng.StartRefineAssigning(ctx(), "pat", "", "team", other, flow.RefineStartAssignment{Runner: "laptop", Unassign: true})
+	wantCode(t, err, flow.CodeInvalid)
+	if h.eng.LastSeq() != before {
+		t.Fatal("a refused choice wrote events")
+	}
+	if status, a := assignment(held); status != flow.ItemReady || a == nil || *a != *original || a.By != "pat" {
+		t.Fatalf("a refused choice changed %s: %s %+v, was %+v", held, status, a, original)
+	}
+
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "pat", "", "team", flow.PartialLimits{Refine: intp(3)}))
+	res := h.ok(h.eng.StartRefineAssigning(ctx(), "operator", "choose-held", "team", held, flow.RefineStartAssignment{Unassign: true}))
+	if got := eventTypes(res.Events); !slices.Equal(got, []string{flow.EvItemUnassigned, flow.EvRefineStarted}) {
+		t.Fatalf("first free on an assigned item = %v", got)
+	}
+	if status, a := assignment(held); status != flow.ItemRefining || a != nil {
+		t.Fatalf("first free left %s %s %+v", held, status, a)
+	}
+	if again := h.ok(h.eng.StartRefineAssigning(ctx(), "operator", "choose-held", "team", held, flow.RefineStartAssignment{Unassign: true})); !again.Duplicate {
+		t.Fatalf("a retried choice = %+v", again)
+	}
+
+	res = h.ok(h.eng.StartRefineAssigning(ctx(), "pat", "", "team", other, flow.RefineStartAssignment{Runner: "ghost"}))
+	if got := eventTypes(res.Events); !slices.Equal(got, []string{flow.EvItemAssigned, flow.EvRefineStarted}) || len(res.Notes) != 1 || !strings.Contains(res.Notes[0], "ghost has never checked in") {
+		t.Fatalf("choosing a runner = %v %v", got, res.Notes)
+	}
+	if status, a := assignment(other); status != flow.ItemRefining || a == nil || a.Runner != "ghost" || a.By != "pat" {
+		t.Fatalf("choosing a runner left %s %s %+v", other, status, a)
+	}
+}

@@ -86,7 +86,7 @@ func TestRefineRunnerPickerShowsCloudAndOnlyYourRunners(t *testing.T) {
 	}
 }
 
-func TestChoosingWhoRefinesUsesAssignAndRefineStart(t *testing.T) {
+func TestChoosingWhoRefinesAssignsAndStartsInOneRequest(t *testing.T) {
 	eng, err := flow.NewEngine(t.Context(), operatedConfig(), store.NewMemory(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -112,16 +112,19 @@ func TestChoosingWhoRefinesUsesAssignAndRefineStart(t *testing.T) {
 	must("pat", "/v1/runners/check-ins", `{"runner_id":"laptop","workstream":"default","stage":"refine"}`)
 
 	before := eng.LastSeq()
-	if rec := do("lee", "/v1/items/I1/assign", `{"runner":"lee-laptop"}`); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "can change assignment of I1") {
-		t.Fatalf("assign by someone without permission: %d %s", rec.Code, rec.Body.String())
+	if rec := do("lee", "/v1/refine/starts", `{"workstream":"default","item_id":"I1","runner":"lee-laptop"}`); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "can change assignment of I1") {
+		t.Fatalf("choosing a runner without permission: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := do("pat", "/v1/refine/starts", `{"workstream":"default","item_id":"I1","runner":"laptop","unassign":true}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("a runner and unassign together: %d %s", rec.Code, rec.Body.String())
 	}
 	if eng.LastSeq() != before {
-		t.Fatal("a refused assignment wrote events")
+		t.Fatal("a refused choice wrote events")
 	}
 
-	must("pat", "/v1/items/I1/assign", `{"runner":"laptop"}`)
-	must("pat", "/v1/refine/starts", `{"workstream":"default","item_id":"I1"}`)
-	must("pat", "/v1/refine/starts", `{"workstream":"default","item_id":"I2"}`)
+	must("pat", "/v1/items/I2/assign", `{"runner":"gone"}`)
+	must("pat", "/v1/refine/starts", `{"workstream":"default","item_id":"I1","runner":"laptop"}`)
+	must("pat", "/v1/refine/starts", `{"workstream":"default","item_id":"I2","unassign":true}`)
 	eng.View(func(s *flow.State) {
 		if it := s.Items["I1"]; it.Status != flow.ItemRefining || it.Assignment == nil || it.Assignment.Runner != "laptop" {
 			t.Fatalf("I1 = %s %+v", it.Status, it.Assignment)
