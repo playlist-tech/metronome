@@ -249,10 +249,10 @@ export function ItemCard({ item, slice, lookup, selection, changes }: {
 
 const holderLocations = { execute: 'in Execute', test: 'in Test', review: 'in Review', 'up-next': 'in Execute’s Up next (not counted)' };
 
-export function SlotHolders({ full, board, stage, used, lookup, selection }: {
-  full: Board; board: Board; stage: 'execute' | 'review'; used: number; lookup: Lookup; selection: Selection;
+export function SlotHolders({ full, board, stage, used, lookup, selection, testShown = true }: {
+  full: Board; board: Board; stage: 'execute' | 'review'; used: number; lookup: Lookup; selection: Selection; testShown?: boolean;
 }) {
-  const { holders, uncounted, hiddenUncounted } = slotHolders(full, board, stage);
+  const { holders, uncounted, hiddenUncounted } = slotHolders(full, board, stage, testShown);
   const stageName = stage === 'execute' ? 'Execute' : 'Review';
   const nonholders = `${uncounted} ${uncounted === 1 ? 'card' : 'cards'} here${hiddenUncounted ? ' before filtering' : ''} ${uncounted === 1 ? 'holds' : 'hold'}`;
   if (!used) return uncounted > 0 ? <Typography data-slot-note variant="body2" color="text.secondary" mt={1}>
