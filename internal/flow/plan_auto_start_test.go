@@ -69,6 +69,11 @@ func (h *harness) statuses(ids ...string) []flow.ItemStatus {
 
 func autoStarts(t *testing.T, events []flow.Event) []string {
 	t.Helper()
+	return autoStartsIn(t, events, "default")
+}
+
+func autoStartsIn(t *testing.T, events []flow.Event, workstream string) []string {
+	t.Helper()
 	var ids []string
 	for _, event := range events {
 		if event.Type != flow.EvPlanStarted {
@@ -82,7 +87,7 @@ func autoStarts(t *testing.T, events []flow.Event) []string {
 		if err := json.Unmarshal(event.Data, &payload); err != nil {
 			t.Fatal(err)
 		}
-		if payload.Reason != flow.PlanAutoStartSetting || event.Actor != flow.SystemActor || event.Auth != nil || payload.Workstream != "default" {
+		if payload.Reason != flow.PlanAutoStartSetting || event.Actor != flow.SystemActor || event.Auth != nil || payload.Workstream != workstream {
 			t.Fatalf("automatic start event = %+v, payload %+v", event, payload)
 		}
 		ids = append(ids, payload.ItemID)
@@ -456,5 +461,89 @@ func TestGateNoticeForAuthoredPlanGoesToTheDriver(t *testing.T) {
 	}
 	if len(h.inbox("acme-team")) != 0 {
 		t.Fatalf("previous owner got %+v", h.inbox("acme-team"))
+	}
+}
+
+func refinedAutoStartHarness(t *testing.T, refs ...string) *harness {
+	t.Helper()
+	h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = loopTestPolicy{} })
+	h.workstream("team", flow.PartialLimits{Plan: intp(1)})
+	h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", refineStages, []flow.StageSkipRule{{Stage: "refine", Label: "small"}}))
+	items := authoredBacklog(1, refs...)
+	for i := range items {
+		if strings.Contains(items[i].Ref, "-SMALL-") {
+			items[i].Labels = []string{"small"}
+		}
+	}
+	h.ok(h.eng.SyncBacklog(ctx(), "pat", "", "team", items))
+	return h
+}
+
+func (h *harness) refineGo(id string) {
+	h.t.Helper()
+	claim := h.claimRefine(id)
+	h.ok(h.eng.DecideRefine(ctx(), "refiner", "", claim.RunID, flow.RefineDecision{Outcome: flow.RefineGo, Criteria: []string{"Works"}, Owner: "pat", Tier: intp(1)}, false))
+}
+
+func TestPlanAutoStartStartsRefinedItemWhenPlanFreesASlot(t *testing.T) {
+	h := refinedAutoStartHarness(t, "ACME-REFINED", "ACME-SMALL-READY", "ACME-SMALL-HOLDER")
+	refined, ready, holder := h.itemByRef("ACME-REFINED"), h.itemByRef("ACME-SMALL-READY"), h.itemByRef("ACME-SMALL-HOLDER")
+	h.ok(h.eng.StartPlan(ctx(), "pat", "", "team", holder))
+	h.refineGo(refined)
+	if it := h.item(refined); it.Status != flow.ItemRefining || !it.Refined || it.HoldsPlan {
+		t.Fatalf("refined item = %s refined %t holds plan %t", it.Status, it.Refined, it.HoldsPlan)
+	}
+
+	h.ok(h.eng.SetPlanAutoStart(ctx(), "operator", "", "team", true))
+	if got := h.statuses(refined, ready, holder); !reflect.DeepEqual(got, []flow.ItemStatus{flow.ItemRefining, flow.ItemReady, flow.ItemPlanning}) {
+		t.Fatalf("statuses %v while Plan is full", got)
+	}
+
+	seq := h.eng.LastSeq()
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", holder, nil))
+	if got := autoStartsIn(t, h.logSince(seq), "team"); !reflect.DeepEqual(got, []string{refined}) {
+		t.Fatalf("started %v after the slot freed, want the refined item ahead of the ready one", got)
+	}
+	got := h.item(refined)
+	if got.Status != flow.ItemPlanning || !got.HoldsPlan || !reflect.DeepEqual(got.Proposal, authoredBacklog(1, "ACME-REFINED")[0].Slices) || got.ProposalSource != "backlog" {
+		t.Fatalf("refined item = %s holds plan %t proposal %+v", got.Status, got.HoldsPlan, got.Proposal)
+	}
+	if status := h.item(ready).Status; status != flow.ItemReady {
+		t.Fatalf("ready item is %s with Plan full", status)
+	}
+}
+
+func TestPlanAutoStartStartsRefinedItemBesideReadyItemsInRankOrder(t *testing.T) {
+	h := refinedAutoStartHarness(t, "ACME-SMALL-READY", "ACME-REFINED", "ACME-SMALL-HOLDER")
+	ready, refined, holder := h.itemByRef("ACME-SMALL-READY"), h.itemByRef("ACME-REFINED"), h.itemByRef("ACME-SMALL-HOLDER")
+	h.ok(h.eng.StartPlan(ctx(), "pat", "", "team", holder))
+	h.refineGo(refined)
+	h.ok(h.eng.SetPlanAutoStart(ctx(), "operator", "", "team", true))
+
+	seq := h.eng.LastSeq()
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", holder, nil))
+	if got := autoStartsIn(t, h.logSince(seq), "team"); !reflect.DeepEqual(got, []string{ready}) {
+		t.Fatalf("started %v, want the better-ranked ready item", got)
+	}
+	if status := h.item(refined).Status; status != flow.ItemRefining {
+		t.Fatalf("refined item is %s with Plan full", status)
+	}
+}
+
+func TestPlanClaimAcceptsRefinedBacklogAuthoredItemWaitingForPlan(t *testing.T) {
+	h := refinedAutoStartHarness(t, "ACME-REFINED")
+	refined := h.itemByRef("ACME-REFINED")
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "pat", "", "team", flow.PartialLimits{Plan: intp(0)}))
+	h.refineGo(refined)
+	_, err := h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "team", refined)
+	wantCode(t, err, flow.CodeNoCapacity)
+
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "pat", "", "team", flow.PartialLimits{Plan: intp(1)}))
+	claim, ok := flow.PlanClaimFrom(h.ok(h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "team", refined)))
+	if !ok || claim.ItemID != refined {
+		t.Fatalf("claim = %+v", claim)
+	}
+	if it := h.item(refined); it.Status != flow.ItemPlanning || !it.HoldsPlan {
+		t.Fatalf("item = %s holds plan %t", it.Status, it.HoldsPlan)
 	}
 }

@@ -146,7 +146,7 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 			if it.Status == ItemReady && d.s.needsRefine(it) {
 				return fail(CodeConflict, "item %s is refined before planning", it.ID)
 			}
-			if !amend && (len(it.Proposal) > 0 || (!it.hasEarlierWork() && (it.backlogAuthored() || it.pendingImport() || len(it.PRs) > 0))) {
+			if !amend && (len(it.Proposal) > 0 || (!it.hasEarlierWork() && ((it.backlogAuthored() && !it.waitsForPlan()) || it.pendingImport() || len(it.PRs) > 0))) {
 				return fail(CodeConflict, "item %s already has a plan or PR", it.ID)
 			}
 			if it.PlanRunID != "" {
