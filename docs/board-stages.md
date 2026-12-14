@@ -73,7 +73,7 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
 | Execute | Slices queued or running | Slice card |
 | Test | Slices `submitted` or `pr_open` | Slice card |
 | Review | Slices `in_review` or `approved` | Slice card |
-| Deploy | Items `deploying`, with their deploy status, then items `awaiting_release` that do not hold Release | Card with the deploy status; "Finishes when deployed" unless in a release; "Mark deployed" when a person runs the deploy, on synthetic data only |
+| Deploy | Items `deploying`, with their deploy status, then items `awaiting_release` that do not hold Release | Card with the deploy status; "Finishes when deployed" unless in a release; "Mark deployed" when a person runs the deploy, on synthetic data or for a signed-in person |
 | Release | One card per planned release that is not done, then items holding item-level Release | Release card: items, a bar of deployed items, hypothesis and where it came from, status, "Sign off" when it waits on a person |
 | Done | Items finished in the last 30 days, from `GET /v1/board/finished` | Ref, when it finished, title, how it finished |
 
@@ -102,7 +102,7 @@ on its own.
 | Dragged card | Accepted when | Confirmation |
 |---|---|---|
 | A release | Its status needs a person and it names who signs off | "Sign off NAME?": the items that finish with it, the hypothesis, the latest status, an optional note |
-| A deploy | Its status needs a person, it is in no release, and the board shows synthetic data | "Record that REF is deployed?": the status line and an optional link or note |
+| A deploy | Its status needs a person, it is in no release, and the board shows synthetic data or a person is signed in | "Record that REF is deployed?": the status line and an optional link or note |
 
 Every other drag is refused. Done shows a dashed grey border and the reason:
 
@@ -112,11 +112,18 @@ Every other drag is refused. Done shows a dashed grey border and the reason:
 - a deploy run by CI/CD: it finishes when the pipeline reports;
 - a failed or queued deploy;
 - a deploy of an item in a release: it finishes with the release;
-- a real deploy that needs a person: the board does not record deploys, so the reason names
+- a real deploy that needs a person while no one is signed in: the reason asks the person to sign in, or names
   `metronome deploy record` (see [Record a deploy by hand](runners.md#record-a-deploy-by-hand)).
 
 The confirmation says the action is recorded with the person's name and cannot be undone. The Sign off and Mark
 deployed buttons open the same confirmation.
+
+On real data, confirming acts as the signed-in person through the same routes, and the same permission checks, as
+the CLI and MCP: a release is signed off with `POST /v1/releases/{id}/signoff` and the note, and a deploy is recorded
+with `POST /v1/items/{id}/deploy-done`, sending a note that is a single `http(s)` URL as the deploy link and any other
+note as the note. On success the card moves to Done. A refusal, such as a person who is not the release owner, shows
+the server's reason followed by "Nothing changed.", and the board does not change. Without a board session,
+confirming a sign-off says to sign in and changes nothing. See [authentication](authentication.md#permission-matrix).
 
 ## Choosing who refines
 

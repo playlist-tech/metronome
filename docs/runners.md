@@ -3117,8 +3117,10 @@ the item finishes with status `done`, the link and `Deployed by hand · NAME`. W
 of the build, it stays open for them, and the watcher's verdict still applies to them; a run left with no
 other item closes as superseded.
 
-The full-stage board shows a deploying item's status but does not record a deploy: its Mark deployed action
-appears only on synthetic prototype data. Record a real deploy with the command, route or MCP tool above.
+The full-stage board records the same deploy for a signed-in person: its Mark deployed button, or dropping the
+card on Done, opens a confirmation that calls the route above as that person, under the same permission check.
+Without a board session, the board shows the status only; record the deploy with the command, route or MCP tool
+above. See [Finishing from the board](board-stages.md#finishing-from-the-board).
 
 `deploy_started`, `deploy_claimed`, `deploy_reported`, `deploy_recorded` and `item_rollout_updated` are forward-only events: an older
 binary cannot replay a log that contains them.
