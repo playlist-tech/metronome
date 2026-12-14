@@ -22,6 +22,10 @@ function savedDisplay(workstream: string): BoardDisplay {
   return { collapsed: names(parsed.collapsed), open: names(parsed.open), compact: parsed.density === 'compact' };
 }
 
+export function isBoardDisplayKey(key: string | null, workstream: string) {
+  return key === null || key === displayPrefix + workstream;
+}
+
 function linksDisplay(query: URLSearchParams) {
   return linkedParams.some(key => query.has(key));
 }
@@ -41,7 +45,10 @@ export function boardDisplay(workstream: string): BoardDisplay {
   return display;
 }
 
-export function saveBoardDisplay(workstream: string, display: BoardDisplay) {
+export type BoardDisplayChange = { columns?: Pick<BoardDisplay, 'collapsed' | 'open'>; compact?: boolean };
+
+export function saveBoardDisplay(workstream: string, change: BoardDisplayChange) {
+  const display = { ...savedDisplay(workstream), ...change.columns, ...(change.compact === undefined ? {} : { compact: change.compact }) };
   const value = {
     ...(display.collapsed.length ? { collapsed: display.collapsed } : {}),
     ...(display.open.length ? { open: display.open } : {}),
@@ -55,6 +62,7 @@ export function saveBoardDisplay(workstream: string, display: BoardDisplay) {
 
 export function adoptLinkedDisplay(workstream: string) {
   if (!linksDisplay(new URLSearchParams(location.search))) return;
-  saveBoardDisplay(workstream, boardDisplay(workstream));
+  const display = boardDisplay(workstream);
+  saveBoardDisplay(workstream, { columns: { collapsed: display.collapsed, open: display.open }, compact: display.compact });
   forgetParams(linkedParams);
 }
