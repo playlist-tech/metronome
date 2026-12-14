@@ -29,7 +29,7 @@ export function attentionRows(board: Board, lookup: Lookup, now: number, actor?:
     const action = item?.release_signoff === ask.id ? 'sign-off' : ask.ask === 'approve' ? 'approval' : 'an answer';
     add(item, `flag:${ask.id}`, 'ask', pr ? `${ask.owner} · ${ask.subject.id} ${readiness} ${pr.repo}#${pr.number}` : `${ask.owner} · ${ask.id} needs ${action}`);
   }
-  for (const run of [...board.runs, ...(board.plan_runs ?? []), ...(board.release_runs ?? [])]) {
+  for (const run of [...board.runs, ...(board.plan_runs ?? []), ...(board.release_runs ?? []), ...(board.refine_runs ?? [])]) {
     if (lookup.slices.get(run.slice_id)?.status === 'dropped') continue;
     const { state } = leaseState(run, now, board.lease_seconds);
     if (state) add(lookup.items.get(run.item_id || lookup.slices.get(run.slice_id)?.item_id), `lease:${run.id}`, 'lease',

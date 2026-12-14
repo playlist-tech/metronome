@@ -202,6 +202,7 @@ func dispatchRepositories(b brief) []string {
 			repos = append(repos, pr.Repo)
 		}
 	case b.Refine != nil:
+		repos = append(repos, b.Refine.Workstream.Repos...)
 	default:
 		repos = append(repos, b.Slice.Repo)
 		if b.Slice.PushRepo != "" {

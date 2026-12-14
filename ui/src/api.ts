@@ -8,7 +8,7 @@ import { autoSignInSuppressed, boardPost, requestID, suppressAutoSignIn, verific
   storeSessionInstance, validSessionInstance, type SessionInstance } from './session';
 
 export { stages } from './derive';
-type Counts = Record<Lowercase<Stage>, number>;
+type Counts = Record<Exclude<Lowercase<Stage>, 'refine'>, number> & { refine?: number };
 export type Gate = { approval?: string; human_from_tier?: number };
 export type Member = { actor: string; file: boolean; runtime: boolean; active: boolean; reason: string };
 export type Workstream = { owners?: string[]; collaborators?: string[]; review?: { command?: string; approval_checks?: string[] }; archived?: boolean; archived_at?: string; name: string; groups?: string[]; usage: Counts; limits: Counts; plan_gate?: Gate; plan_auto_start?: boolean; members?: Member[]; access_requesters?: string[]; access_pending?: number;
@@ -67,6 +67,7 @@ export type Item = CriteriaMetadata & {
   send_back_reason?: string; send_back_reason_stale?: boolean;
   proposal?: ProposedSlice[]; proposal_skill?: SkillPin; proposed_by?: string; proposal_runner?: string; proposal_revision?: number;
   proposal_decisions?: PlanDecision[]; decisions?: DecisionAnswer[]; decision_revision?: number;
+  refined?: boolean; refinement?: { outcome: string; accepted_by?: string };
   holds_plan?: boolean; amend?: { affected: number[]; phase: string; revision?: number; patch?: ProposedSlice[]; source?: string; approver?: string; proposed_by?: string; skill_pin?: SkillPin };
   planned_slices?: { title: string }[]; plan_approved_by?: string; started?: string;
   auto_approval?: { notice_id: string; gate: Gate; tier: number }; prs?: string[];
@@ -117,7 +118,7 @@ export type Board = {
   workstreams: Workstream[]; items: Item[]; slices: Slice[]; flags: Ask[]; runs: Run[];
   proposals?: Record<string, Proposal>;
   review_reads?: Record<string, ReviewRead>;
-  plan_runs?: Run[]; release_runs?: Run[];
+  plan_runs?: Run[]; release_runs?: Run[]; refine_runs?: Run[];
   loops?: Loop[]; loops_since?: string; lease_seconds?: number;
   limits?: { per_approver: number }; usage?: { per_approver: Record<string, number> };
   releases?: PlannedRelease[];

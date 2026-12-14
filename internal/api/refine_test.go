@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,6 +46,7 @@ func TestRefineAPIFeedsTheBoardsRefineColumn(t *testing.T) {
 		return rec
 	}
 	must("/v1/workstreams/team/stages", `{"stages":["refine","plan","execute","review","release"]}`)
+	must("/v1/workstreams/team/repos", `{"repos":["acme/app"]}`)
 	must("/v1/backlog/sync", `{"workstream":"team","items":[{"ref":"ACME-1","title":"Export","owner":"pat","predicted_tier":1},{"ref":"ACME-2","title":"Import","owner":"pat","predicted_tier":1}]}`)
 
 	var views []struct {
@@ -100,7 +102,7 @@ func TestRefineAPIFeedsTheBoardsRefineColumn(t *testing.T) {
 	if err := json.Unmarshal(must("/v1/runs/"+claim.RunID+"/brief", "").Body.Bytes(), &brief); err != nil {
 		t.Fatal(err)
 	}
-	if brief.Claim.Stage != flow.StageRefine || brief.Item.ID != "I1" || brief.Item.Tier != 1 || brief.ConfirmAbove != flow.DefaultRefineConfirmAbove {
+	if brief.Claim.Stage != flow.StageRefine || brief.Item.ID != "I1" || brief.Item.Tier != 1 || brief.ConfirmAbove != flow.DefaultRefineConfirmAbove || brief.Workstream.Name != "team" || !slices.Equal(brief.Workstream.Repos, []string{"acme/app"}) {
 		t.Fatalf("brief = %+v", brief)
 	}
 	if rec := do("/v1/runs/"+claim.RunID+"/refine", `{"outcome":"go","owner":"pat","tier":1,"surprise":true}`); rec.Code != http.StatusBadRequest {

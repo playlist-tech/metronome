@@ -138,6 +138,21 @@ func TestDispatchRepositoryExtraction(t *testing.T) {
 	if !slices.Equal(dispatchRepositories(b), []string{"acme/one", "example/two"}) {
 		t.Fatal("release scope")
 	}
+	b = brief{Brief: api.RefineBriefClaim(flow.RefineClaim{}).WithRefine(api.RefineBrief{Workstream: api.RefineWorkstream{Name: "team", Repos: []string{"acme/one", "example/two"}}})}
+	if !slices.Equal(dispatchRepositories(b), []string{"acme/one", "example/two"}) {
+		t.Fatal("refine scope")
+	}
+}
+
+func TestRefineDispatchReceivesAWorkstreamToken(t *testing.T) {
+	policy := &instance.GitHubToken{Permissions: map[string]string{"actions": "read"}}
+	a, posts := dispatchAppFixture(t, "")
+	refine := api.RefineBrief{Workstream: api.RefineWorkstream{Name: "team", Repos: []string{"acme/app"}}}
+	b := brief{Brief: api.RefineBriefClaim(flow.RefineClaim{Stage: flow.StageRefine}).WithRefine(refine)}
+	env := a.dispatchTokenEnv(t.Context(), b, policy, nil)
+	if envValue(env, "METRONOME_GITHUB_TOKEN") == "" || envValue(env, "METRONOME_GITHUB_TOKEN_ERROR") != "" || posts.Load() != 1 {
+		t.Fatalf("refine dispatch environment: token=%t error=%q posts=%d", envValue(env, "METRONOME_GITHUB_TOKEN") != "", envValue(env, "METRONOME_GITHUB_TOKEN_ERROR"), posts.Load())
+	}
 }
 
 func TestDispatchPollFreshTokensAndResumedContext(t *testing.T) {

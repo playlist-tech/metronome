@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -188,6 +189,45 @@ func TestRefineGoWaitsForAPlanSlot(t *testing.T) {
 	}
 	if it := h.item(id); it.Status != flow.ItemPlanning || !it.HoldsPlan || len(it.SkippedStages) != 0 {
 		t.Fatalf("item = %s", it.Status)
+	}
+}
+
+func TestPlanAutoStartStartsARefinedItemOnceThereIsRoom(t *testing.T) {
+	h := refineHarness(t, flow.PartialLimits{Plan: intp(0)})
+	h.ok(h.eng.SetPlanAutoStart(ctx(), "pat", "", "team", true))
+	h.ok(h.eng.SyncBacklog(ctx(), "pat", "", "team", authoredBacklog(1, "ACME-1")))
+	id := h.itemByRef("ACME-1")
+	if it := h.item(id); it.Status != flow.ItemReady {
+		t.Fatalf("auto-start took an item that needs refining: %s", it.Status)
+	}
+	claim := h.claimRefine(id)
+	h.ok(h.eng.DecideRefine(ctx(), "refiner", "", claim.RunID, flow.RefineDecision{Outcome: flow.RefineGo, Criteria: []string{"Works"}, Owner: "pat", Tier: intp(1)}, false))
+	if it := h.item(id); !it.Refined || it.Status != flow.ItemRefining || it.HoldsPlan {
+		t.Fatalf("item = %s refined %t holds plan %t", it.Status, it.Refined, it.HoldsPlan)
+	}
+	_, err := h.eng.ClaimPlan(ctx(), "planner", "", "planner", "team", id)
+	wantCode(t, err, flow.CodeConflict)
+	seq := h.eng.LastSeq()
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "pat", "", "team", flow.PartialLimits{Plan: intp(1)}))
+	var started []string
+	for _, event := range h.logSince(seq) {
+		if event.Type != flow.EvPlanStarted {
+			continue
+		}
+		var payload struct {
+			ItemID string `json:"item_id"`
+			Reason string `json:"reason"`
+		}
+		if err := json.Unmarshal(event.Data, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Reason != flow.PlanAutoStartSetting || event.Actor != flow.SystemActor {
+			t.Fatalf("plan start %+v by %s", payload, event.Actor)
+		}
+		started = append(started, payload.ItemID)
+	}
+	if it := h.item(id); !slices.Equal(started, []string{id}) || it.Status != flow.ItemPlanning || !it.HoldsPlan {
+		t.Fatalf("started %v, item = %s holds plan %t", started, it.Status, it.HoldsPlan)
 	}
 }
 

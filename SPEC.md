@@ -64,15 +64,16 @@ whoever may change the item's owner can accept it. Run tokens cannot accept. An 
 while a refine run holds the item, and a decision cannot be recorded or accepted while another ask on the
 item is open. Accepting `go` sets the item's criteria as a criteria revision (unless the owner revised them),
 so intake keeps them, sets the owner and predicted tier, frees the Refine slot and starts planning when Plan
-has room; otherwise the refined item stays `refining` until `plan start`, with or without an item, or a plan
-claim takes it. `no_go` drops the item with the reason (shown on the Done page as dropped); `not_yet` returns
+has room; otherwise the refined item stays `refining` until `plan start`, with or without an item, a plan
+claim or, for an item with authored slices, `plan_auto_start` takes it. `no_go` drops the item with the reason (shown on the Done page as dropped); `not_yet` returns
 it to Backlog (`ready`) with the reason in its `refinement`, and `refine start` and refine claims without an item pass
 over it until a person names it; until then, while the workstream uses Refine, it does not count against the Ready
 limit, so Backlog refill and watcher intake are not held up by deferred items. Once Refine is turned off it counts
 as Ready again and is planned like any other Ready item. Intake treats a `refining` item like the later in-flight statuses: it
 refreshes one with no refine run or decision, and notes a refining item that left or was claimed in the
 source. A refined item does not record a Refine skip. Refine cannot be turned off while an item in the workstream is `refining` (finish or drop it first): at runtime that is a 409, and
-from the instance file the workstream keeps its stages with a `config:` note. The full-stage board's Refine column shows items in the `refining` status. `refine_started`,
+from the instance file the workstream keeps its stages with a `config:` note. The full-stage board's Refine column, and the default board's Refine column in a workstream that lists `refine`,
+show items in the `refining` status; Needs attention lists refine runs whose lease is expiring or stale. `refine_started`,
 `refine_claimed`, `refine_decided`, `refine_accepted`, `refine_sent_back` and
 `workstream_refine_confirm_set` are forward-only; rollback requires restoring a pre-upgrade backup. See
 [runners](docs/runners.md#refine).
@@ -84,15 +85,18 @@ hold: `max_tier` (the item's tier is at most N), `label` (the item has the label
 `STAGE:max_tier=N,label=NAME,criteria=present|none`, with rules separated by `;`. Refine rules are checked,
 with the predicted tier, when planning starts, and a `max_tier` condition never matches a tier that was
 defaulted because the item was not sized; Test and Release rules are checked, with the confirmed tier,
-when the plan is approved, or when a PR is adopted for the item, which confirms a tier without planning.
-Adoption does not evaluate Refine rules, because an adopted item has already passed Refine; an item adopted
-from a PR alone has no labels or acceptance criteria of its own yet, and a `max_tier` condition never matches
-a tier that was defaulted because none was given. The first matching rule for a stage records a
-`stage_skipped` event with the stage, the rule and its text, attributed to the command that reached the stage (`metronome` under the plan
+when the plan is approved. The first matching rule for a stage records a `stage_skipped` event with the
+stage, the rule and its text, attributed to the command that reached the stage (`metronome` under the plan
 gate). The item keeps `skipped_stages`, and its timeline shows
 "skipped Test by the workstream rule: test when tier at most 1". A skip is recorded once and is not
 withdrawn when the item or the rule changes later. A skipped Release behaves as Release turned off for that
 item.
+
+Known exception (Decided): an item that enters Executing through PR adoption is not matched against the
+workstream's `stage_skips` rules. Skips are evaluated only on the planning path (plan start for Refine, plan
+approval for Test and Release), and adoption confirms a tier and takes a Review slot without entering
+through planning. An adopted item therefore follows its confirmed tier for Release, whatever a matching
+release skip rule says.
 
 Review evidence (Decided): Review needs evidence for each of the item's acceptance criteria, whether or
 not the workstream uses Test and whether or not the item skipped it. Evidence is recorded per criterion with
@@ -149,8 +153,8 @@ merge requirement.
   Adoption does not confirm a plan tier. For example, `plan_gate` with `human_from_tier: 2` composes
   with `merge.auto_tiers: [0, 1]`. Execution and release gates still apply. Slices are independent where possible.
 - Automatic start (`plan_auto_start`, a workstream setting, default off, changed only by an owner or operator):
-  whenever Plan has room, the tracker starts the highest-ranked Ready item with authored slices exactly as
-  `plan start` would, recorded as a `plan_started` event by `metronome` with reason `plan_auto_start`. It never
+  whenever Plan has room, the tracker starts the highest-ranked refined item waiting for a Plan slot, then the
+  highest-ranked Ready item, with authored slices exactly as `plan start` would, recorded as a `plan_started` event by `metronome` with reason `plan_auto_start`. It never
   starts an item with an open ask, an item assigned to a runner, an item naming PRs, a `started` item, an item
   whose owner lacks a workstream role under sign-in, or anything while Plan is full.
 - A proposal can carry up to 10 open decisions alongside its slices. Each has a question, an assumed answer,
@@ -456,7 +460,9 @@ Favorites and Mine tabs with a link that clears a filter; at 12 or fewer it keep
 
 The board shows each stage's used/limit as a chip on overview workstream cards and on the corresponding Kanban
 column header, without usage pips or a repeated strip in the selected workstream header. The five columns fit side
-by side on desktop and stack on narrow screens.
+by side on desktop and stack on narrow screens. A workstream that lists `refine` gets a sixth column, Refine,
+between Ready and Plan: it holds its `refining` items, with the refine run's claim and lease on a claimed item,
+a "waits for a Plan slot" line on a refined item and a "waits for a person" line on a decision that needs one.
 Usage above the limit is Over limit (danger); a zero limit with no usage is No capacity (warning); usage equal to
 a positive limit is Full (warning); other stages show the counts without a state word (info).
 Execute and Review chips count slot holders, not cards. The column header splits holders by where their slice cards
@@ -508,7 +514,7 @@ neither matching nor unplaced events, activity shows only its empty summary, wit
 Live updates refresh the summaries and lists without resetting their disclosure state.
 
 Kanban columns show one loop health dot if any loops applicable to the selected workstream match the column,
-including instance-wide loops: intake for Ready, dispatchers for Plan, Execute and Release by stage, and GitHub
+including instance-wide loops: intake for Ready, dispatchers for Refine, Plan, Execute and Release by stage, and GitHub
 polling for Review. The dot shows the worst matching state. Hover or focus summarizes the matching loops;
 activating the dot opens details for all of them. The workstream health pill lists all applicable
 loops and the service start time when expanded. It resets on workstream change and opens on initial or newly failing
@@ -2913,8 +2919,8 @@ and other levels are refused.
 
 Each local invocation, remote submit and status poll (including resumed runs) mints fresh, uncached
 tokens independently of the Full/ReadOnly installation cache. Scope includes execute `repo` and
-`push_repo`, release merged repositories, or planning workstream repositories, authored slices and
-earlier PR repositories; never `known_repos`. Owner grouping is case-insensitive. Requests send only
+`push_repo`, release merged repositories, planning workstream repositories, authored slices and
+earlier PR repositories, or refine workstream repositories; never `known_repos`. Owner grouping is case-insensitive. Requests send only
 owner-local bare names and exactly the declared permissions. Responses must confirm all requested
 read permissions, allowing only implicit `metadata: read`, and `repository_selection == "selected"`
 with exactly the nonempty requested `full_name` set. Omitted, malformed, extra, missing or wrong-owner

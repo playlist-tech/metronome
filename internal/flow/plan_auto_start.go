@@ -63,7 +63,7 @@ func (e *Engine) autoStartPlansLocked(ctx context.Context, now time.Time) (Resul
 }
 
 func (d *decider) nextAutoStart() *Item {
-	for _, it := range d.s.readyItemsByPriority() {
+	for _, it := range append(d.s.refinedItemsByPriority(), d.s.readyItemsByPriority()...) {
 		ws := d.s.Workstreams[it.Workstream]
 		if ws == nil || !ws.PlanAutoStart || ws.Archived || d.s.StageUsage(it.Workstream).Plan >= ws.Limits().Plan {
 			continue

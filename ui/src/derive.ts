@@ -4,9 +4,10 @@ import type { Selection } from './route';
 import type { Tone } from './theme';
 
 export const stages = ['Ready', 'Plan', 'Execute', 'Review', 'Release'] as const;
-export type Stage = typeof stages[number];
+export type Stage = typeof stages[number] | 'Refine';
 export function usesStage(stream: Workstream | undefined, stage: string) {
   const name = stage.toLowerCase();
+  if (name === 'refine') return !!stream?.stages?.includes(name);
   return name === 'ready' || name === 'backlog' || name === 'done' || !stream?.stages || stream.stages.includes(name);
 }
 export function chosenStages(stream: Workstream | undefined) {
@@ -51,6 +52,7 @@ export function lookupBoard(board: Board, events: EventState) {
     openRuns: new Map(board.runs.map(run => [run.slice_id, run])),
     openPlans: new Map((board.plan_runs ?? []).map(run => [run.item_id, run])),
     openReleases: new Map((board.release_runs ?? []).map(run => [run.item_id, run])),
+    openRefines: new Map((board.refine_runs ?? []).map(run => [run.item_id, run])),
   };
 }
 
@@ -87,7 +89,7 @@ export function mineItems(lookup: Lookup, identity: string) {
   return new Set([...lookup.items.values()].filter(item => {
     const slices = lookup.itemSlices.get(item.id) ?? [];
     return [item.owner, item.assignment?.runner, item.claimed_by, item.approver,
-      lookup.openPlans.get(item.id)?.runner_id, lookup.openReleases.get(item.id)?.runner_id].some(matches) ||
+      lookup.openPlans.get(item.id)?.runner_id, lookup.openReleases.get(item.id)?.runner_id, lookup.openRefines.get(item.id)?.runner_id].some(matches) ||
       slices.some(slice => matches(lookup.openRuns.get(slice.id)?.runner_id) || slice.approvers?.some(matches)) ||
       lookup.itemFlags.get(item.id)?.some(flag => matches(flag.owner));
   }).map(item => item.id));
@@ -151,6 +153,7 @@ export function scopedBoard(board: Board, selection: Selection, lookup: Lookup, 
   return { ...board, usage, items, slices, runs: board.runs.filter(run => sliceIDs.has(run.slice_id)),
     plan_runs: (board.plan_runs ?? []).filter(run => run.item_id && ids.has(run.item_id)),
     release_runs: (board.release_runs ?? []).filter(run => run.item_id && ids.has(run.item_id)),
+    refine_runs: (board.refine_runs ?? []).filter(run => run.item_id && ids.has(run.item_id)),
     flags: board.flags.filter(flag => ids.has(subjectItem(flag.subject, lookup)?.id ?? '')) };
 }
 
@@ -196,7 +199,7 @@ export function capacityState(stream: Workstream | undefined, stage: Stage): { s
 
 export function stageFull(stream: Workstream | undefined, stage: Stage) {
   const key = stage.toLowerCase() as Lowercase<Stage>;
-  return !!stream && stream.usage[key] >= stream.limits[key];
+  return !!stream && (stream.usage[key] ?? 0) >= (stream.limits[key] ?? 0);
 }
 
 export function planGateText(gate?: Gate) {
@@ -236,7 +239,7 @@ function signatures(board: Board) {
   const add = (key: string, value: unknown) => result.set(key, JSON.stringify(value));
   for (const item of board.items) add(`item:${item.id}`, item);
   for (const slice of board.slices) add(`slice:${slice.id}`, slice);
-  for (const run of [...board.runs, ...(board.plan_runs ?? []), ...(board.release_runs ?? [])]) add(`run:${run.id}`, run);
+  for (const run of [...board.runs, ...(board.plan_runs ?? []), ...(board.release_runs ?? []), ...(board.refine_runs ?? [])]) add(`run:${run.id}`, run);
   for (const flag of board.flags) add(`flag:${flag.id}`, flag);
   for (const stream of board.workstreams) add(`ws:${stream.name}`, stream);
   return result;

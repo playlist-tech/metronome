@@ -8,7 +8,7 @@ export const workstreamLoops = (board: Board, name: string) => (board.loops ?? [
 
 export function stageLoops(loops: Loop[], stage: Stage): Loop[] {
   return loops.filter(entry => stage === 'Ready' && entry.kind === 'intake' ||
-    (stage === 'Plan' || stage === 'Execute' || stage === 'Release') && entry.kind === 'dispatch' && entry.stage === stage.toLowerCase() ||
+    (stage === 'Refine' || stage === 'Plan' || stage === 'Execute' || stage === 'Release') && entry.kind === 'dispatch' && entry.stage === stage.toLowerCase() ||
     stage === 'Review' && entry.kind === 'github_poll');
 }
 
@@ -175,6 +175,7 @@ export function WorkstreamHealth({ board, name }: { board: Board; name: string }
 
 const staticEmptyStage = {
   Ready: 'Nothing Ready. Items arrive from backlog sync or intake.',
+  Refine: 'Nothing in Refine. metronome refine start moves the top Ready item here for a refine runner.',
   Plan: 'Nothing in Plan. metronome plan start pulls the top Ready item.',
   Execute: 'No slices running. Runners claim approved slices with metronome next or metronome run.',
   Review: 'Nothing in review. Slices enter Review after submission; green checks make the PR ready for review.',
@@ -183,7 +184,7 @@ const staticEmptyStage = {
 
 export function emptyStage(stage: Stage, loops: Loop[]) {
   const loop = loops.find(entry => stage === 'Ready' && entry.kind === 'intake' ||
-    (stage === 'Plan' || stage === 'Execute' || stage === 'Release') && entry.kind === 'dispatch' && entry.stage === stage.toLowerCase() ||
+    (stage === 'Refine' || stage === 'Plan' || stage === 'Execute' || stage === 'Release') && entry.kind === 'dispatch' && entry.stage === stage.toLowerCase() ||
     stage === 'Review' && entry.kind === 'github_poll' && ['failing', 'stopped'].includes(entry.state));
   if (!loop) return staticEmptyStage[stage];
   const name = loopName(loop);

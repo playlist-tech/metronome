@@ -2298,7 +2298,7 @@ and claims without an item pass over an item whose last decision was `not_yet`; 
 again.
 
 The refine brief contains `claim`, `item` (owner, predicted tier and whether it was defaulted, intent,
-details, criteria and labels), `confirm_above` and `history`. `history` names the `previous_run`, lists the
+details, criteria and labels), `workstream` (`name` and configured `repos`), `confirm_above` and `history`. `history` names the `previous_run`, lists the
 `asks` on the item a person answered (a question you asked through your run with `flag` comes back here with its
 answer on the next claim), and after a send-back holds `sent_back`: the `reason`, who sent it back (`by`, `at`) and
 the `decision` they rejected. Address the send-back reason in your next decision. The command gets `METRONOME_STAGE=refine`,
@@ -2332,8 +2332,8 @@ operator when sign-in is on, and only the item owner or an operator can agree to
 agree. Ask a question about the item through your run, not as a separate item ask; a decision cannot be
 recorded or accepted while another ask on the item is open. Once accepted, `go` sets the item's criteria
 as a criteria revision (unless the owner revised them), so intake keeps them, sets the owner and predicted
-tier and starts planning when Plan has room; otherwise the item stays in Refine as refined, and `plan start`
-or a plan claim takes it when a Plan slot frees. `no_go` drops the item with the reason. `not_yet` returns
+tier and starts planning when Plan has room; otherwise the item stays in Refine as refined, and `plan start`,
+a plan claim or, for an item with authored slices, `plan_auto_start` takes it when a Plan slot frees. `no_go` drops the item with the reason. `not_yet` returns
 it to Backlog (the `ready` status) with the reason in its `refinement`; until it is refined again, and while the
 workstream uses Refine, it does not count against the Ready limit, so intake keeps refilling Backlog around it.
 
@@ -2554,10 +2554,10 @@ starts each one with `metronome plan start` or the MCP `start_plan` tool. A work
 turn on `plan_auto_start` instead: `metronome workstream set NAME --plan-auto-start on|off`. It is off by
 default, takes effect without a restart, and a run token cannot change it.
 
-While it is on, whenever Plan has room Metronome starts the highest-ranked Ready item with authored slices,
-exactly as `plan start` would: the authored slices become the proposed plan for the owner, at the item's
-predicted tier, and the plan gate decides who approves. It repeats in rank order until Plan reaches its limit
-or no item qualifies, and checks again on every tick and after every command that records events, so a freed slot, a raised
+While it is on, whenever Plan has room Metronome starts the highest-ranked item with authored slices,
+taking refined items waiting in Refine for a Plan slot before Ready items, exactly as `plan start` would:
+the authored slices become the proposed plan for the owner, at the item's predicted tier, and the plan gate
+decides who approves. It repeats in rank order until Plan reaches its limit or no item qualifies, and checks again on every tick and after every command that records events, so a freed slot, a raised
 limit or a newly intaken item is picked up promptly. It never starts:
 
 - an item with an open ask, or with a pending action proposal (which always targets an open ask);
@@ -3285,6 +3285,7 @@ The token scope comes from the current brief:
 | Execute | `slice.repo` and nonempty `slice.push_repo` |
 | Release | Every `prs` entry's repository |
 | Plan | `workstream.repos`, authored `item.slices` repositories and `item.earlier_prs` repositories |
+| Refine | `workstream.repos` |
 
 `known_repos` never grants access. Owners are grouped case-insensitively. One owner receives
 `METRONOME_GITHUB_TOKEN`; multiple owners receive `METRONOME_GITHUB_TOKEN_<OWNER>`, uppercased
