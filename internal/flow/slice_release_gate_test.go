@@ -243,6 +243,28 @@ func TestSliceReleaseGateReplay(t *testing.T) {
 		h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
 		identicalReplay(h, "I1.2")
 	})
+	t.Run("gate on and off rebuild the live state", func(t *testing.T) {
+		on := gatedHarness(t, 0, gateChain(true, false))
+		on.approveNext("I1.1", 11)
+		on.ok(on.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+		run, scoped := on.claimSliceRelease("")
+		failure := raisedFlagID(t, on.ok(on.eng.ReportRelease(scoped, "pat", "", run.RunID, releaseFailed)))
+		identicalReplay(on, "I1.1")
+		on.eng = on.reload()
+		if sl := on.slice("I1.1"); sl.ReleaseFailure != failure || !sl.ReleasePending {
+			t.Fatal(sl)
+		}
+		off := sliceGateHarness(t, 0, gateChain(true, false))
+		off.approveNext("I1.1", 11)
+		off.ok(off.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+		identicalReplay(off, "I1.2")
+		if n := eventCount(off, sliceReleaseEvents...); n != 0 {
+			t.Fatalf("%d slice gate events with the gate off", n)
+		}
+		if sl := off.slice("I1.1"); sl.ReleasePending || sl.ReleaseFailure != "" {
+			t.Fatal(sl)
+		}
+	})
 	t.Run("log written before the gate", func(t *testing.T) {
 		file, err := os.Open("testdata/pre_slice_release_gate.jsonl")
 		if err != nil {
@@ -297,7 +319,7 @@ func TestSliceReleaseGateReplay(t *testing.T) {
 	})
 }
 
-var sliceReleaseEvents = []string{flow.EvSliceReleasePending, flow.EvReleaseSlotHeld, flow.EvReleaseSlotFreed}
+var sliceReleaseEvents = []string{flow.EvSliceReleasePending, flow.EvSliceReleaseDone, flow.EvReleaseSlotHeld, flow.EvReleaseSlotFreed}
 
 // enableSliceGate records the gate as on by rewriting the log; the setter refuses true.
 func (h *harness) enableSliceGate() {
@@ -885,9 +907,9 @@ func TestSliceReleaseFailedKeepsReleasePending(t *testing.T) {
 	h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
 	flags := h.openFlags()
 	first, scoped := h.claimSliceRelease("")
-	result := h.ok(h.eng.ReportRelease(scoped, "pat", "", first.RunID, releaseFailed))
-	if slices.ContainsFunc(result.Events, func(e flow.Event) bool { return e.Type == flow.EvFlagRaised }) || h.openFlags() != flags {
-		t.Fatal("a failed slice release raised an ask", result.Events)
+	failure := raisedFlagID(t, h.ok(h.eng.ReportRelease(scoped, "pat", "", first.RunID, releaseFailed)))
+	if h.openFlags() != flags+1 {
+		t.Fatal("a failed slice release raised no ask")
 	}
 	if reported := h.recorded(flow.EvReleaseReported); len(reported) != 1 || reported[0]["slice_id"] != "I1.1" || reported[0]["outcome"] != "failed" {
 		t.Fatal(reported)
@@ -900,6 +922,7 @@ func TestSliceReleaseFailedKeepsReleasePending(t *testing.T) {
 	if it := h.item("I1"); !it.HoldsRelease || h.releaseUsage() != 1 {
 		t.Fatal(it)
 	}
+	h.ok(h.eng.ResolveReleaseFailure(ctx(), "pat", "", failure, "", "try again"))
 	second, scoped := h.claimSliceRelease("")
 	if second.SliceID != "I1.1" || second.RunID == first.RunID {
 		t.Fatal(second)
@@ -924,6 +947,115 @@ func TestSliceReleaseFailedKeepsReleasePending(t *testing.T) {
 	}
 	h.wantWaits("I1.2")
 	identicalReplay(h, "I1.1")
+}
+
+func (h *harness) gateFlag(id string) flow.Flag {
+	var flag flow.Flag
+	h.eng.View(func(s *flow.State) { flag = *s.Flags[id] })
+	return flag
+}
+
+func raisedFlagID(t *testing.T, result flow.Result) string {
+	t.Helper()
+	for _, event := range result.Events {
+		if event.Type == flow.EvFlagRaised {
+			var p struct {
+				FlagID string `json:"flag_id"`
+			}
+			if err := json.Unmarshal(event.Data, &p); err != nil {
+				t.Fatal(err)
+			}
+			return p.FlagID
+		}
+	}
+	t.Fatal("no flag raised", result.Events)
+	return ""
+}
+
+func (h *harness) failSliceRelease() (flow.ReleaseClaim, string) {
+	h.t.Helper()
+	run, scoped := h.claimSliceRelease("")
+	if run.SliceID != "I1.1" {
+		h.t.Fatal(run)
+	}
+	return run, raisedFlagID(h.t, h.ok(h.eng.ReportRelease(scoped, "pat", "", run.RunID, releaseFailed)))
+}
+
+func TestSliceReleaseGateFailedRaisesDecide(t *testing.T) {
+	h := gatedHarness(t, 0, gateChain(true, false))
+	h.approveNext("I1.1", 11)
+	h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+	_, failure := h.failSliceRelease()
+	flag := h.gateFlag(failure)
+	if flag.Ask != flow.AskDecide || flag.Subject != (flow.Subject{Kind: flow.SubjectSlice, ID: "I1.1"}) || flag.Owner != "pat" ||
+		!strings.Contains(flag.Question, "slice I1.1") || !strings.Contains(flag.Question, "run-again, release-done, drop") || strings.Contains(flag.Question, flow.ReleaseChoiceFixForward) {
+		t.Fatal(flag)
+	}
+	if reported := h.recorded(flow.EvReleaseReported); len(reported) != 1 || reported[0]["slice_id"] != "I1.1" || reported[0]["flag_id"] != failure {
+		t.Fatal(reported)
+	}
+	if sl := h.slice("I1.1"); sl.ReleaseFailure != failure || !sl.ReleasePending || sl.Released {
+		t.Fatal(sl)
+	}
+	_, err := h.eng.ResolveReleaseFailure(ctx(), "pat", "", failure, flow.ReleaseChoiceFixForward, "patch the deployment")
+	h.wantConflictNaming(err, "slice")
+	identicalReplay(h, "I1.1")
+}
+
+func TestSliceReleaseGateFailedBlocksReclaim(t *testing.T) {
+	h := gatedHarness(t, 0, gateChain(true, false))
+	h.approveNext("I1.1", 11)
+	h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+	run, scoped := h.claimSliceRelease("")
+	h.ok(h.eng.ReportRelease(scoped, "pat", "", run.RunID, releaseFailed))
+	h.wantWaits("I1.2", "I1.1")
+	h.wantUnclaimable()
+	_, err := h.eng.ClaimRelease(ctx(), "pat", "", flow.ReleaseClaimRequest{Runner: "release-runner"})
+	wantCode(t, err, flow.CodeNoWork)
+	_, err = h.eng.ClaimRelease(ctx(), "pat", "", flow.ReleaseClaimRequest{Runner: "release-runner", Item: "I1"})
+	h.wantConflictNaming(err, "I1.1")
+	h.wantConflictNaming(err, "waits on ask")
+}
+
+func TestSliceReleaseGateFailedAnsweredClaimsAgain(t *testing.T) {
+	h := gatedHarness(t, 0, gateChain(true, false))
+	h.approveNext("I1.1", 11)
+	h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+	run, failure := h.failSliceRelease()
+	h.ok(h.eng.ResolveReleaseFailure(ctx(), "pat", "", failure, "", "try again"))
+	if sl := h.slice("I1.1"); sl.ReleaseFailure != "" || !sl.ReleasePending {
+		t.Fatal(sl)
+	}
+	again, scoped := h.claimSliceRelease("")
+	if again.SliceID != "I1.1" || again.RunID == run.RunID {
+		t.Fatal(again)
+	}
+	second := raisedFlagID(t, h.ok(h.eng.ReportRelease(scoped, "pat", "", again.RunID, releaseFailed)))
+	h.wantWaits("I1.2", "I1.1")
+	h.ok(h.eng.ResolveReleaseFailure(ctx(), "pat", "", second, flow.ReleaseChoiceReleaseDone, "verified by hand"))
+	h.wantWaits("I1.2")
+	if sl := h.slice("I1.1"); sl.ReleasePending || !sl.Released || sl.ReleaseFailure != "" {
+		t.Fatal(sl)
+	}
+	if history := h.sliceReleaseHistory("I1.1"); len(history.Attempts) != 2 || history.Attempts[0].FailureResolution == nil || history.Attempts[0].FailureResolution.ID != failure {
+		t.Fatal(history)
+	}
+	if claim := h.claim("runner"); claim.SliceID != "I1.2" {
+		t.Fatal(claim)
+	}
+	identicalReplay(h, "I1.1")
+}
+
+func TestSliceReleaseGateFailedDropEndsItem(t *testing.T) {
+	h := gatedHarness(t, 0, gateChain(true, false))
+	h.approveNext("I1.1", 11)
+	h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+	_, failure := h.failSliceRelease()
+	h.ok(h.eng.ResolveReleaseFailure(ctx(), "pat", "", failure, flow.ReleaseChoiceDrop, "abandon"))
+	if it := h.item("I1"); it.Status != flow.ItemDropped || it.HoldsRelease || h.slice("I1.2").Status != flow.SliceDropped || h.releaseUsage() != 0 {
+		t.Fatal(it, h.slice("I1.2"))
+	}
+	identicalReplay(h, "I1.2")
 }
 
 func TestSliceReleaseCountsAttemptsAndStalls(t *testing.T) {

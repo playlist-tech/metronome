@@ -215,8 +215,15 @@ func (d *decider) freeReleaseSlot(it *Item) {
 }
 
 func (s *State) sliceReleased(sl *Slice) {
-	sl.ReleasePending, sl.Released = false, true
+	sl.ReleasePending, sl.Released, sl.ReleaseFailure = false, true, ""
 	s.clearWaitsOn(sl)
+}
+
+type sliceReleaseDone struct {
+	ItemID  string `json:"item_id"`
+	SliceID string `json:"slice_id"`
+	By      string `json:"by"`
+	FlagID  string `json:"flag_id,omitempty"`
 }
 
 func (d *decider) finishSliceRelease(it *Item, sl *Slice) {
@@ -271,6 +278,11 @@ func (d *decider) wantsReleaseSlot(it *Item) bool {
 		}
 	}
 	return false
+}
+
+func sliceReleaseFailureQuestion(sl *Slice, reason string) string {
+	return fmt.Sprintf("Release of slice %s failed: %s. Its dependents keep waiting. Choose how to continue: %s. Answer with --choice CHOICE; a plain answer runs the slice release again.",
+		sl.ID, reason, strings.Join(SliceReleaseChoices, ", "))
 }
 
 type ReleaseWait struct {
@@ -640,8 +652,10 @@ func (d *decider) reportSliceRelease(ctx context.Context, r *Run, report Release
 	if err := report.Validate(); err != nil {
 		return err
 	}
+	var flag flagRaised
 	if report.Outcome == "failed" {
 		report.Summary = ""
+		flag = flagRaised{FlagID: d.nextFlagID(), Subject: Subject{Kind: SubjectSlice, ID: sl.ID}, Ask: AskDecide, Owner: it.Owner, Question: sliceReleaseFailureQuestion(sl, report.Reason)}
 	} else {
 		report.Reason = ""
 	}
@@ -649,9 +663,11 @@ func (d *decider) reportSliceRelease(ctx context.Context, r *Run, report Release
 	if d.runGrant.RunID == r.ID {
 		source = proposalRun
 	}
-	d.emit(EvReleaseReported, releaseReported{RunID: r.ID, ItemID: it.ID, SliceID: sl.ID, Source: source, ReleaseReport: report})
+	d.emit(EvReleaseReported, releaseReported{RunID: r.ID, ItemID: it.ID, SliceID: sl.ID, FlagID: flag.FlagID, Source: source, ReleaseReport: report})
 	d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseReported, RemoteTerminated: confirmedDispatcherTermination(ctx, r, remoteTerminated, true)})
-	if report.Outcome == "released" {
+	if flag.Ask != "" {
+		d.emit(EvFlagRaised, flag)
+	} else {
 		d.finishSliceRelease(it, sl)
 	}
 	return nil
@@ -734,7 +750,9 @@ func (s *State) applyReleaseReported(e Event) error {
 			return errUnknown("slice", p.SliceID)
 		}
 		sl.LastRelease, it.ReleaseStalls = run.ReleaseOutcome, 0
-		if p.Outcome == "released" {
+		if p.Outcome == "failed" {
+			sl.ReleaseFailure, run.ReleaseFailure = p.FlagID, p.FlagID
+		} else {
 			s.sliceReleased(sl)
 		}
 		return nil

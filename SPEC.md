@@ -313,7 +313,8 @@ merge requirement.
   With `release.slice_gate` on (not yet settable), a merged slice planned with `release: true` is release
   pending and its dependents wait. A release claim takes it before the item-level release as a slice release
   run whose brief lists only that slice's PR and history. `released` clears the dependents' waits and
-  finishes an item that needs no item-level Release; `failed` raises no ask and leaves it pending to claim again.
+  finishes an item that needs no item-level Release; `failed` raises a decide ask on the slice for the item
+  owner, and its release cannot be claimed again until that ask is answered.
 - Planned releases (Decided): a planned release groups the items and slices of one feature with the
   feature's hypothesis and an optional rollout plan, as proposed in [stages, rollout and watchers](docs/stages-design.md#planned-releases).
   Everything above is the item-level Release, which keeps working unchanged for workstreams and items that

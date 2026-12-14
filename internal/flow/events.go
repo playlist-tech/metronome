@@ -100,6 +100,7 @@ const (
 	EvReleaseSlotHeld           = "release_slot_held"
 	EvReleaseSlotFreed          = "release_slot_freed"
 	EvSliceReleasePending       = "slice_release_pending"
+	EvSliceReleaseDone          = "slice_release_done"
 	EvPRMerged                  = "pr_merged"
 	EvItemDone                  = "item_done"
 	EvSliceDropped              = "slice_dropped"
@@ -1184,6 +1185,9 @@ func (s *State) apply(e Event) error {
 			}
 		}
 		if f.Subject.Kind == SubjectSlice {
+			if sl := s.Slices[f.Subject.ID]; sl != nil && sl.ReleaseFailure == f.ID {
+				sl.ReleaseFailure = ""
+			}
 			if sl := s.Slices[f.Subject.ID]; sl != nil && sl.Status == SliceFlagged && len(s.openFlagsFor(f.Subject)) == 0 {
 				sl.Status, sl.StalledAt = SliceStalled, e.At
 				sl.Resume = ResumeAnswered
@@ -2023,6 +2027,16 @@ func (s *State) apply(e Event) error {
 			return err
 		}
 		sl.ReleasePending = true
+	case EvSliceReleaseDone:
+		var p sliceReleaseDone
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		sl := s.Slices[p.SliceID]
+		if sl == nil {
+			return errUnknown("slice", p.SliceID)
+		}
+		s.sliceReleased(sl)
 	case EvPRMerged:
 		var p prMerged
 		if err := json.Unmarshal(e.Data, &p); err != nil {
