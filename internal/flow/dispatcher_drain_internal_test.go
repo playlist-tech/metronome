@@ -7,13 +7,14 @@ import (
 )
 
 func TestPendingClosureTerminalScope(t *testing.T) {
-	for _, tc := range []struct{ stage, reason, event string }{
-		{"plan", CloseSuperseded, EvPlanDropped}, {"plan", CloseSuperseded, EvItemDropped},
-		{"release", CloseSuperseded, EvItemDropped}, {"release", CloseReported, EvReleaseDone},
-		{"release", CloseSuperseded, EvReleaseDone}, {"execute", CloseSliceDropped, EvSliceDropped},
-		{"release", CloseReported, EvReleaseReported},
+	for _, tc := range []struct{ stage, reason, event, outcome string }{
+		{"plan", CloseSuperseded, EvPlanDropped, ""}, {"plan", CloseSuperseded, EvItemDropped, ""},
+		{"release", CloseSuperseded, EvItemDropped, ""}, {"release", CloseReported, EvReleaseDone, ""},
+		{"release", CloseSuperseded, EvReleaseDone, ""}, {"execute", CloseSliceDropped, EvSliceDropped, ""},
+		{"release", CloseReported, EvReleaseReported, "released"}, {"release", CloseReported, EvReleaseReported, "failed"},
 	} {
 		for _, same := range []bool{true, false} {
+			permanent := same && tc.outcome != "failed"
 			run := &Run{ID: "R1", ItemID: "I1", SliceID: "I1.1", Stage: tc.stage}
 			if tc.event == EvReleaseReported {
 				run.ReleaseSlice = "I1.1"
@@ -22,7 +23,7 @@ func TestPendingClosureTerminalScope(t *testing.T) {
 			if !same {
 				item, slice = "I2", "I2.1"
 			}
-			data, _ := json.Marshal(map[string]string{"item_id": item, "slice_id": slice, "outcome": "released"})
+			data, _ := json.Marshal(map[string]string{"item_id": item, "slice_id": slice, "outcome": tc.outcome})
 			s := NewState()
 			s.Items["I1"] = &Item{ID: "I1", Owner: "pat", Workstream: DefaultWorkstream}
 			s.Slices["I1.1"] = &Slice{ID: "I1.1", ItemID: "I1", Workstream: DefaultWorkstream}
@@ -31,23 +32,18 @@ func TestPendingClosureTerminalScope(t *testing.T) {
 			s.Workstreams[DefaultWorkstream].Dispatchers = map[string]*StoredDispatcher{"build": {Pending: &PendingDispatcherUpdate{AffectedRuns: []string{run.ID}}}}
 			closed, _ := json.Marshal(runClosed{RunID: run.ID, Reason: tc.reason})
 			d := &decider{s: s, events: []Event{{Type: EvRunClosed, Data: closed}, {Type: tc.event, Data: data}}}
-			if got := d.permanentClosure(run, runClosed{Reason: tc.reason}); got != same {
-				t.Fatalf("%s/%s same=%v: %v", tc.stage, tc.event, same, got)
+			if got := d.permanentClosure(run, runClosed{Reason: tc.reason}); got != permanent {
+				t.Fatalf("%s/%s/%s same=%v: %v", tc.stage, tc.event, tc.outcome, same, got)
 			}
 			d.protectPendingClosures()
 			wantEvents := 2
-			if !same {
+			if !permanent {
 				wantEvents = 3
 			}
 			if len(d.events) != wantEvents {
-				t.Fatalf("%s/%s same=%v: events=%+v", tc.stage, tc.event, same, d.events)
+				t.Fatalf("%s/%s/%s same=%v: events=%+v", tc.stage, tc.event, tc.outcome, same, d.events)
 			}
 		}
-	}
-	failed, _ := json.Marshal(map[string]string{"item_id": "I1", "slice_id": "I1.1", "outcome": "failed"})
-	d := &decider{s: NewState(), events: []Event{{Type: EvReleaseReported, Data: failed}}}
-	if d.permanentClosure(&Run{ID: "R1", ItemID: "I1", Stage: "release", ReleaseSlice: "I1.1"}, runClosed{Reason: CloseReported}) {
-		t.Fatal("a failed slice release report leaves the slice claimable, so it is not a permanent closure")
 	}
 }
 
