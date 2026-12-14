@@ -188,7 +188,7 @@ func TestMCPOverProcessStdio(t *testing.T) {
 }
 
 func TestMCPToolSurfaceOverProcessStdio(t *testing.T) {
-	read := []string{"ask_human", "dispatcher_status", "drop_work", "get_brief", "get_item", "list_collaborators", "list_dispatchers", "list_publishers", "list_work", "my_inbox", "next_work", "propose_plan", "renew", "report", "submit_work"}
+	read := []string{"ask_human", "decide_refine", "dispatcher_status", "drop_work", "get_brief", "get_item", "list_collaborators", "list_dispatchers", "list_publishers", "list_work", "my_inbox", "next_work", "propose_plan", "renew", "report", "submit_work"}
 	for _, mode := range []string{"default", "runner", "write"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

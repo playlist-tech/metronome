@@ -470,7 +470,7 @@ func (d *decider) prepareDependencies(ws, sourceName string, items []BacklogItem
 					continue
 				}
 				switch dep.Status {
-				case ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing, ItemDeploying:
+				case ItemRefining, ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing, ItemDeploying:
 					if len(bi.PRs) > 0 {
 						d.note("%s names PRs; after %s is not kept", bi.Ref, dep.Ref)
 					} else {

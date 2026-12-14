@@ -24,7 +24,7 @@ type dispatcherRefInput struct {
 }
 
 type dispatcherFields struct {
-	Stage        *string            `json:"stage,omitempty" jsonschema:"plan, execute or release (execute by default)"`
+	Stage        *string            `json:"stage,omitempty" jsonschema:"refine, plan, execute or release (execute by default)"`
 	Params       *map[string]string `json:"params,omitempty" jsonschema:"parameters the registered command declares; on set, {} clears them"`
 	Every        *string            `json:"every,omitempty" jsonschema:"lease interval as a positive whole-second Go duration (5m by default)"`
 	Assigned     *bool              `json:"assigned,omitempty" jsonschema:"claim only work assigned to the runner"`

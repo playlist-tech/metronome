@@ -158,7 +158,9 @@ metronome source adopt example incoming 'acme/app#7' 'acme/app#8'
 
 Both commands run the destination's live query once. Every exact ref must be open in the workstream and
 present in a valid query result, even if the query reports a foreign claim or the ref already belongs to the
-destination. Adoption is all-or-nothing. Dry-run shows the moves without writing any Metronome events or
+destination. A watcher source cannot be a destination: adoption into one is refused, naming the source as a
+watcher, before its query runs. A query that replies with findings and no items returns no refs, so none of
+the listed refs is present. Adoption is all-or-nothing. Dry-run shows the moves without writing any Metronome events or
 advancing cursors. An unchanged repeat still checks the live query but writes nothing. Workstream ownership
 alone and run tokens do not authorize adoption; `--request-id` and `Idempotency-Key` are not accepted.
 Use `--json` for the ordered moves, the preview indicator, and any committed event receipts (target IDs
@@ -350,8 +352,8 @@ visible. If duplicate PRs appear, the second opener drops its run and explains o
 | Unknown | Add unclaimed items in source order when Ready has room and their item dependency refs are known. |
 | Ready | Update rank, title, intent, details, criteria, labels, PR references and `prs_complete`, `after` and `started`; apply owner changes on listed items; shelve items missing from the list or claimed elsewhere. |
 | Shelved | Apply owner changes on listed items, even if they stay shelved. Restore the same item ID when listed unclaimed, dependencies are known and Ready has room; record `item_unlisted` if a claimed shelved item disappears. |
-| Idle Planning | Refresh title, intent, details, criteria and labels on listed unclaimed items, including assigned or held items, without changing rank, PR references, `after`, `started` or `takeover`. Apply owner changes and report a disappearance, foreign claim or changed PR references or `after`. |
-| Planning with an open run, proposal, approved plan or open item ask; executing, awaiting release, releasing, deploying | Apply owner changes on listed items without changing their text or runs; report a disappearance, foreign claim or changed PR references or `after`. |
+| Idle Planning; refining with no refine run or decision | Refresh title, intent, details, criteria and labels on listed unclaimed items, including assigned or held items, without changing rank, PR references, `after`, `started` or `takeover`. Apply owner changes and report a disappearance, foreign claim or changed PR references or `after`. |
+| Planning with an open run, proposal, approved plan or open item ask; refining with a refine run or decision; executing, awaiting release, releasing, deploying | Apply owner changes on listed items without changing their text or runs; report a disappearance, foreign claim or changed PR references or `after`. |
 | Done or dropped | Ignore. |
 | In another workstream | Report and skip. |
 
@@ -491,7 +493,7 @@ the command refuses `--ready-statuses` with a usage error.
 - The filter never touches claimed or in-flight work. An issue carrying any claim (this instance's
   `metronome:claimed:` label, another instance's label or a comment claim) stays listed whatever its Status,
   so the existing claim rules still apply to it. An issue whose ref the `METRONOME_ITEMS` snapshot shows as
-  planning, executing, awaiting release, releasing or deploying also stays listed. An unreadable snapshot fails the
+  refining, planning, executing, awaiting release, releasing or deploying also stays listed. An unreadable snapshot fails the
   round without printing JSON.
 - `After:` lines that name a left-out issue keep resolving to its ref, including a `Metronome:` override.
 
@@ -805,7 +807,7 @@ ASCII letters in bare email-shaped values. Non-email identities pass through unc
 needs the **Read user information including email addresses** capability. With no person, `--owner` supplies
 the fallback unchanged, including mixed-case emails; without a people property it is required. The owner
 is not a claim: a page in a Ready status stays Ready even if it has a person assigned. An unset status, or another open status that
-does not correspond to an active local item (planning, executing, awaiting release, releasing or deploying), is emitted as a foreign claim. Notion refs are
+does not correspond to an active local item (refining, planning, executing, awaiting release, releasing or deploying), is emitted as a foreign claim. Notion refs are
 `notion:<lowercase dashed page ID>`.
 
 `--after-property NAME` must name a relation to the same data source. It adds paginated property-item

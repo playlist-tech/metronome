@@ -337,3 +337,82 @@ func TestSetAdoptLabel(t *testing.T) {
 	})
 	wantEventTypes(t, h.ok(h.eng.SetAdoptLabel(ctx(), "pat", "", "example", "adopt")), flow.EvWorkstreamAdoptLabelSet)
 }
+
+func adoptedStageItem(h *harness, rules []flow.StageSkipRule, stages []string, tier int, labels ...string) string {
+	h.t.Helper()
+	h.workstream("team", flow.PartialLimits{})
+	h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", stages, rules))
+	h.ok(h.eng.SyncBacklog(ctx(), "pat", "", "team", []flow.BacklogItem{{Ref: "ACME-1", Title: "ACME-1", Owner: "pat", PredictedTier: &tier, Labels: labels, PRs: []string{"acme/app#12"}}}))
+	id := h.itemByRef("ACME-1")
+	req := adoption()
+	req.ItemID = id
+	h.ok(h.eng.AdoptPR(ctx(), "github", "", req))
+	return id
+}
+
+func mergeAdopted(h *harness, id string) flow.Item {
+	h.t.Helper()
+	slice := id + ".1"
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", slice, "abc", true))
+	h.ok(h.eng.ReadyForReview(ctx(), "github", "", slice))
+	h.ok(h.eng.PRMerged(ctx(), "github", "", slice, "pat"))
+	return h.item(id)
+}
+
+func TestAdoptionSkipsReleaseWhenRuleMatches(t *testing.T) {
+	h := newHarness(t, nil)
+	rules := []flow.StageSkipRule{{Stage: "release", Label: "internal"}, {Stage: "refine", Label: "internal"}}
+	id := adoptedStageItem(h, rules, []string{"refine", "plan", "execute", "review", "release"}, 2, "Internal")
+	var skipped []string
+	events, err := h.store.Load(ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if event.Type == flow.EvStageSkipped {
+			skipped = append(skipped, string(event.Data))
+		}
+	}
+	if len(skipped) != 1 || !strings.Contains(skipped[0], `"stage":"release"`) || !strings.Contains(skipped[0], `"item_id":"`+id+`"`) {
+		t.Fatalf("stage_skipped events = %v", skipped)
+	}
+	if got := h.item(id).SkippedStages; len(got) != 1 || got[0].Stage != "release" || got[0].Rule != rules[0] {
+		t.Fatalf("skips = %+v", got)
+	}
+	h.eng = h.reload()
+	if got := h.item(id).SkippedStages; len(got) != 1 || got[0].Stage != "release" {
+		t.Fatalf("skips after replay = %+v", got)
+	}
+	if got := mergeAdopted(h, id); got.Status != flow.ItemDone || got.HoldsRelease {
+		t.Fatalf("item is %s holding release %t", got.Status, got.HoldsRelease)
+	}
+}
+
+func TestAdoptionKeepsTierBasedReleaseWhenNoRuleMatches(t *testing.T) {
+	h := newHarness(t, nil)
+	rules := []flow.StageSkipRule{{Stage: "release", Label: "internal"}, {Stage: "test", MaxTier: intp(1)}}
+	id := adoptedStageItem(h, rules, []string{"plan", "execute", "test", "review", "release"}, 2, "customer")
+	if got := h.item(id).SkippedStages; len(got) != 0 {
+		t.Fatalf("skips = %+v", got)
+	}
+	events, err := h.store.Load(ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if event.Type == flow.EvStageSkipped {
+			t.Fatalf("unexpected %s", event.Data)
+		}
+	}
+	if got := mergeAdopted(h, id); got.Status != flow.ItemReleasing || !got.HoldsRelease {
+		t.Fatalf("item is %s holding release %t", got.Status, got.HoldsRelease)
+	}
+}
+
+func TestAdoptionSkipsTestByTierRule(t *testing.T) {
+	h := newHarness(t, nil)
+	id := adoptedStageItem(h, []flow.StageSkipRule{{Stage: "test", MaxTier: intp(1)}}, []string{"plan", "execute", "test", "review", "release"}, 1)
+	if got := h.item(id).SkippedStages; len(got) != 1 || got[0].Stage != "test" {
+		t.Fatalf("skips = %+v", got)
+	}
+}

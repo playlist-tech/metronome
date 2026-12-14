@@ -121,7 +121,7 @@ func (d DispatcherSettings) Check(every string, executable bool, issues *validat
 	}{
 		{"link_template", ValidateLinkTemplate(d.LinkTemplate) != nil, "invalid link template"},
 		{"runner", strings.TrimSpace(d.Runner) == "" || strings.ContainsFunc(d.Runner, unicode.IsControl), "runner must be nonempty without control characters"},
-		{"stage", d.Stage != "execute" && d.Stage != "plan" && d.Stage != "release", "stage must be execute, plan or release"},
+		{"stage", d.Stage != "execute" && d.Stage != "plan" && d.Stage != "release" && d.Stage != StageRefine, "stage must be execute, refine, plan or release"},
 		{"command", !executable, "command must have a nonempty executable"},
 		{"concurrency", d.Concurrency < 1 || d.Concurrency > 64, "concurrency must be 1 to 64"},
 		{"max_failures", d.MaxFailures < 1, "max-failures must be positive"},
@@ -318,7 +318,7 @@ func managementWorkstream(ev Event) string {
 	switch ev.Type {
 	case EvWorkstreamArchived, EvWorkstreamUnarchived, EvOwnerAdded, EvOwnerRemoved, EvOwnersSeeded, EvMemberAdded, EvMemberRemoved, EvCollaboratorAdded, EvCollaboratorRemoved, EvCollaboratorsSeeded, EvSourceSet, EvSourceRemoved, EvDispatcherSet, EvDispatcherTuned, EvDispatcherUpdatePending, EvDispatcherCancelRecorded, EvDispatcherRemoved,
 		EvDispatcherPaused, EvDispatcherResumed, EvPublisherSet, EvPublisherRemoved, EvPublisherPaused, EvPublisherResumed, EvWorkstreamPlanGateSet,
-		EvWorkstreamLimitsSet, EvWorkstreamAdoptLabelSet, EvWorkstreamRunAsSet, EvWorkstreamOwnerOnClaimSet, EvWorkstreamPlanAutoStartSet, EvWorkstreamRankConfirmSet, EvWorkstreamMergeSet, EvWorkstreamReposSet, EvWorkstreamGroupsSet, EvWorkstreamStagesSet,
+		EvWorkstreamLimitsSet, EvWorkstreamAdoptLabelSet, EvWorkstreamRunAsSet, EvWorkstreamOwnerOnClaimSet, EvWorkstreamPlanAutoStartSet, EvWorkstreamRankConfirmSet, EvWorkstreamRefineConfirmSet, EvWorkstreamMergeSet, EvWorkstreamReposSet, EvWorkstreamGroupsSet, EvWorkstreamStagesSet,
 		EvWorkstreamReleaseSet, EvWorkstreamReviewSet, EvWorkstreamSettingsInherited, EvItemSourceAdopted:
 		var ref loopRef
 		// Replay has already validated the payload.

@@ -99,7 +99,7 @@ func (a *app) githubIssues(ctx context.Context, args []string) error {
 		held = map[string]bool{}
 		for _, item := range snapshot.Items {
 			switch item.Status {
-			case flow.ItemPlanning, flow.ItemExecuting, flow.ItemAwaitingRelease, flow.ItemReleasing, flow.ItemDeploying:
+			case flow.ItemRefining, flow.ItemPlanning, flow.ItemExecuting, flow.ItemAwaitingRelease, flow.ItemReleasing, flow.ItemDeploying:
 				held[item.Ref] = true
 			}
 		}

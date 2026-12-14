@@ -15,6 +15,7 @@ type ItemStatus string
 const (
 	ItemReady           ItemStatus = "ready"
 	ItemShelved         ItemStatus = "shelved"
+	ItemRefining        ItemStatus = "refining"
 	ItemPlanning        ItemStatus = "planning"
 	ItemExecuting       ItemStatus = "executing"
 	ItemAwaitingRelease ItemStatus = "awaiting_release"
@@ -144,6 +145,8 @@ type Item struct {
 	ConfirmedTier       int                        `json:"confirmed_tier"`
 	tierConfirmed       bool
 	sourceRank          int
+	lastRefineRunID     string
+	refineSentBack      *RefineSendBack
 	Rank                int                 `json:"rank"`
 	Ranking             *Ranking            `json:"ranking,omitempty"`
 	PendingRank         *Ranking            `json:"pending_rank,omitempty"`
@@ -151,6 +154,10 @@ type Item struct {
 	Status              ItemStatus          `json:"status"`
 	ShelvedReason       string              `json:"shelved_reason,omitempty"`
 	ClaimedBy           string              `json:"claimed_by,omitempty"`
+	HoldsRefine         bool                `json:"holds_refine,omitempty"`
+	RefineRunID         string              `json:"refine_run_id,omitempty"`
+	Refinement          *Refinement         `json:"refinement,omitempty"`
+	Refined             bool                `json:"refined,omitempty"`
 	HoldsPlan           bool                `json:"holds_plan"`
 	HoldsRelease        bool                `json:"holds_release"`
 	SkippedStages       []StageSkip         `json:"skipped_stages,omitempty"`
@@ -427,6 +434,7 @@ type Run struct {
 	ReleaseFailure            string                     `json:"-"`
 	DeployItems               []string                   `json:"-"`
 	ClosedAt                  time.Time                  `json:"-"`
+	RefineHistory             RefineHistory              `json:"-"`
 
 	TokenHash    string       `json:"-"`
 	Claimant     string       `json:"-"`
@@ -896,6 +904,7 @@ func CapReviewText(text string) string {
 
 type Usage struct {
 	Ready       int            `json:"ready"`
+	Refine      int            `json:"refine"`
 	Plan        int            `json:"plan"`
 	Execute     int            `json:"execute"`
 	Review      int            `json:"review"`
@@ -913,8 +922,11 @@ func (s *State) usage(ws string) Usage {
 		if ws != "" && it.Workstream != ws {
 			continue
 		}
-		if it.Status == ItemReady {
+		if it.Status == ItemReady && !s.refineDeferred(it) {
 			u.Ready++
+		}
+		if it.HoldsRefine {
+			u.Refine++
 		}
 		if it.HoldsPlan {
 			u.Plan++
@@ -955,8 +967,20 @@ func (s *State) itemSlices(itemID string) []*Slice {
 	return out
 }
 
-func (s *State) canRefreshInPlanning(it *Item) bool {
-	return it.Status == ItemPlanning && len(it.Proposal) == 0 && it.PlanRunID == "" && len(it.Slices) == 0 && it.PlanApprovedBy == "" && it.AutoApproval == nil && len(s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID})) == 0
+func (s *State) canRefreshInFlight(it *Item) bool {
+	switch it.Status {
+	case ItemPlanning:
+		if len(it.Proposal) != 0 || it.PlanRunID != "" || len(it.Slices) != 0 || it.PlanApprovedBy != "" || it.AutoApproval != nil {
+			return false
+		}
+	case ItemRefining:
+		if it.RefineRunID != "" || it.Refinement != nil {
+			return false
+		}
+	default:
+		return false
+	}
+	return len(s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID})) == 0
 }
 
 func (s *State) openFlagsFor(sub Subject) []*Flag {
@@ -1204,6 +1228,7 @@ type Workstream struct {
 	OwnerOnClaim        string                       `json:"owner_on_claim,omitempty"`
 	PlanAutoStart       bool                         `json:"plan_auto_start,omitempty"`
 	RankConfirmAbove    *int                         `json:"-"`
+	RefineConfirmAbove  *int                         `json:"-"`
 	AdoptLabel          string                       `json:"adopt_label,omitempty"`
 	Name                string                       `json:"name"`
 	CreatedAt           time.Time                    `json:"created_at,omitzero"`
@@ -1217,7 +1242,7 @@ type StageUsage = StageLimits
 
 func (s *State) StageUsage(ws string) StageUsage {
 	u := s.usage(ws)
-	return StageUsage{Ready: u.Ready, Plan: u.Plan, Execute: u.Execute, Review: u.Review, Release: u.Release}
+	return StageUsage{Ready: u.Ready, Refine: u.Refine, Plan: u.Plan, Execute: u.Execute, Review: u.Review, Release: u.Release}
 }
 
 type WorkstreamView struct {
@@ -1239,6 +1264,7 @@ type WorkstreamView struct {
 	OwnerOnClaim     string            `json:"owner_on_claim"`
 	PlanAutoStart    bool              `json:"plan_auto_start"`
 	RankConfirmAbove int               `json:"rank_confirm_above"`
+	RefineConfirm    int               `json:"refine_confirm_above"`
 	AdoptLabel       string            `json:"adopt_label,omitempty"`
 	Name             string            `json:"name"`
 	Limits           StageLimits       `json:"limits"`
@@ -1250,7 +1276,7 @@ type WorkstreamView struct {
 func (s *State) WorkstreamViews() []WorkstreamView {
 	out := make([]WorkstreamView, 0, len(s.Workstreams))
 	for name, ws := range s.Workstreams {
-		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings(), Stages: ws.Stages(), StageSkips: slices.Clone(ws.StageSkips)})
+		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), RefineConfirm: ws.RefineConfirmAboveTier(), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings(), Stages: ws.Stages(), StageSkips: slices.Clone(ws.StageSkips)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

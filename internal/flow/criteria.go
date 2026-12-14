@@ -282,7 +282,7 @@ func (d *decider) noteCriteriaDrift(r *Run) {
 	var current int64
 	if r.Stage == "release" || r.Stage == "deploy" {
 		current = d.s.Items[r.ItemID].CriteriaRevision
-	} else if r.Stage == "plan" {
+	} else if r.Stage == "plan" || r.Stage == StageRefine {
 		return
 	} else if sl := d.s.Slices[r.SliceID]; sl != nil {
 		current = sl.CriteriaRevision

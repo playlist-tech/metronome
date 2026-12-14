@@ -19,7 +19,10 @@ func boardStagePresetsPage(t *testing.T) *boardBrowser {
 	ok(eng.SetWorkstreamStages(ctx, "pat", "", "lean", []string{"plan", "execute", "review"}, nil))
 	ok(eng.SyncBacklog(ctx, "pat", "", "full", []flow.BacklogItem{{Ref: "EX-1", Title: "Small change", Owner: "pat", PredictedTier: &tier,
 		Slices: []flow.SliceSpec{{Title: "Change", Repo: "acme/app", Approvers: []string{"rev"}}}}}))
-	ok(eng.StartPlan(ctx, "pat", "", "full", "I1"))
+	claimed, err := eng.ClaimRefine(ctx, "pat", "", flow.RefineClaimRequest{Runner: "refiner", Workstream: "full", Item: "I1"})
+	ok(claimed, err)
+	claim, _ := flow.RefineClaimFrom(claimed)
+	ok(eng.DecideRefine(ctx, "pat", "", claim.RunID, flow.RefineDecision{Outcome: flow.RefineGo, Criteria: []string{"Small change works"}, Owner: "pat", Tier: &tier}, false))
 	ok(eng.ApprovePlan(ctx, "pat", "", "I1", &tier))
 	ok(eng.SyncBacklog(ctx, "pat", "", "lean", []flow.BacklogItem{{Ref: "EX-2", Title: "Lean work", Owner: "pat"}}))
 	svc := api.NewService()

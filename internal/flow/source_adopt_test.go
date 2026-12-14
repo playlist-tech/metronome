@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -158,6 +159,9 @@ func TestSourceAdoptRefusesAWatcherSource(t *testing.T) {
 	before := h.eng.LastSeq()
 	_, err := h.eng.PrecheckSourceAdoption(ctx(), "operator", "", "default", "checkout-watch", []string{"ACME-1"})
 	wantCode(t, err, flow.CodeConflict)
+	if !strings.Contains(err.Error(), `source "checkout-watch" is a watcher`) {
+		t.Fatalf("refusal does not name the watcher source: %v", err)
+	}
 	items := sourceItems(1)
 	_, err = h.eng.AdoptSourceItems(ctx(), "operator", "", "default", "checkout-watch", []string{items[0].Ref}, items, false)
 	wantCode(t, err, flow.CodeConflict)

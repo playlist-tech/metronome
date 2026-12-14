@@ -328,6 +328,7 @@ func renameFieldClassification() map[string]string {
 			ReviewHold.Threads[]{struct} ReviewScope.Settings{struct} Rule.CopiedFrom{struct}
 			RuleMatch.RulePair{struct} Run.ClaimAuth{struct} Run.Dispatcher{struct}
 			Run.History{struct} Run.PlanHistory{struct} Run.ReleaseOutcome{struct}
+			Run.RefineHistory{struct} RefineHistory.Asks[]{struct}
 			Slice.Adopted{struct} Slice.BranchUpdate{struct} Slice.ChecksRerun{struct}
 			Slice.CommandTracking{struct} Slice.CriteriaMetadata{struct} Slice.DroppedPRMerged{struct}
 			Slice.HoldAsks[]{struct} Slice.ItemDependencies[]{struct} Slice.MergeAsk{struct}
@@ -421,12 +422,18 @@ func renameFieldClassification() map[string]string {
 			RolloutStepResult.Audience RolloutStepResult.Evidence RolloutStepResult.Reason RolloutStepResult.Summary
 			Finding.Summary Finding.Details Finding.Evidence[] Finding.Attributes{value} Finding.Component
 			ItemWatch.Component ItemWatch.Key Ranking.Reason Ranking.Ask Ranking.Evidence[] WatchSpec.Component
+			RefineDecision.Criteria[] RefineDecision.Reason RefineDecision.Evidence[]
+			RefineSendBack.Reason
 		`,
 		"metadata": `
 			AccessRequest.Addressees[] AccessRequest.DecidedBy AccessRequest.ID AccessRequest.Requester
 			AccessRequest.Status AccessRequest.Workstream State.accessRequests{key}
 			Finding.ID Finding.Attributes{key} FindingReaction.By FindingReaction.Reaction ItemWatch.Source
 			Ranking.Actor Ranking.By Ranking.ConfirmedBy WatchSpec.DedupeKey WatchSpec.Owner WatchSpec.Window
+			Item.RefineRunID Item.Refinement{struct} RefineDecision.Outcome RefineDecision.Owner Refinement.AcceptedBy
+			Refinement.Ask Refinement.DecidedBy Refinement.RefineDecision{struct} Refinement.RunID
+			Item.refineSentBack{struct} Item.lastRefineRunID RefineHistory.PreviousRun RefineHistory.SentBack{struct}
+			RefineSendBack.By RefineSendBack.Decision{struct}
 			Slice.FeedbackRule Slice.KeptApprovalHead TriageAsk.CommentIDs[] TriageAsk.FlagID TriageAsk.HeadSHA TriageAsk.LatestCommentID
  AutoMergeAttempt.Outcome AutoMergeHold.AttemptID AutoMergeRecord.ApprovedBy AutoMergeRecord.ApprovedKind
  AutoMergeStart.AttemptID AutoMergeStart.HeadSHA AutoMergeStart.HoldID AutoMergeStart.Method AutoMergeStart.SliceID

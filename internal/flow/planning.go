@@ -32,7 +32,7 @@ func (s *State) PlanHistoryOf(runID string) (PlanHistory, bool) {
 }
 
 func (s *State) planHistory(it *Item) PlanHistory {
-	h := PlanHistory{Reason: it.PlanResume, PreviousRun: it.LastPlanRunID, Asks: []HistoryAsk{}, SendBackReason: it.SendBackReason, SendBackReasonStale: it.SendBackReasonStale, Handoff: s.historyHandoff(it)}
+	h := PlanHistory{Reason: it.PlanResume, PreviousRun: it.LastPlanRunID, SendBackReason: it.SendBackReason, SendBackReasonStale: it.SendBackReasonStale, Handoff: s.historyHandoff(it)}
 	h.Decisions = slices.Clone(it.Decisions)
 	if len(h.Decisions) == 0 {
 		h.Decisions = slices.Clone(it.withdrawnDecisions)
@@ -44,6 +44,12 @@ func (s *State) planHistory(it *Item) PlanHistory {
 		h.Reason, h.AmendReason = "amend", amend.Reason
 		h.Baseline, h.Changes, h.Affected = s.amendBaseline(it), slices.Clone(amend.Changes), slices.Clone(amend.Affected)
 	}
+	h.Asks = s.answeredItemAsks(it.ID)
+	return h
+}
+
+func (s *State) answeredItemAsks(itemID string) []HistoryAsk {
+	asks := []HistoryAsk{}
 	flags := sortedFlags(s)
 	sort.Slice(flags, func(i, j int) bool {
 		left, right := flags[i], flags[j]
@@ -56,11 +62,11 @@ func (s *State) planHistory(it *Item) PlanHistory {
 		return left.ID < right.ID
 	})
 	for _, f := range flags {
-		if f.Subject == (Subject{Kind: SubjectItem, ID: it.ID}) && f.Outcome == "resolved" && f.Ask != AskApprove {
-			h.Asks = append(h.Asks, HistoryAsk{ID: f.ID, Type: f.Ask, Question: f.Question, Answer: f.Answer, AnsweredBy: f.AnsweredBy, AnsweredAt: f.AnsweredAt.UTC()})
+		if f.Subject == (Subject{Kind: SubjectItem, ID: itemID}) && f.Outcome == "resolved" && f.Ask != AskApprove {
+			asks = append(asks, HistoryAsk{ID: f.ID, Type: f.Ask, Question: f.Question, Answer: f.Answer, AnsweredBy: f.AnsweredBy, AnsweredAt: f.AnsweredAt.UTC()})
 		}
 	}
-	return h
+	return asks
 }
 
 type itemClaimed struct {
@@ -134,8 +140,11 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 				return fail(CodeConflict, "item %s is in workstream %s", it.ID, it.Workstream)
 			}
 			amend := it.Status == ItemExecuting && it.Amend != nil && it.Amend.Phase == "queued"
-			if !amend && it.Status != ItemReady && it.Status != ItemPlanning {
+			if !amend && it.Status != ItemReady && it.Status != ItemPlanning && !it.waitsForPlan() {
 				return fail(CodeConflict, "item %s is %s", it.ID, it.Status)
+			}
+			if it.Status == ItemReady && d.s.needsRefine(it) {
+				return fail(CodeConflict, "item %s is refined before planning", it.ID)
 			}
 			if !amend && (len(it.Proposal) > 0 || (!it.hasEarlierWork() && (it.backlogAuthored() || it.pendingImport() || len(it.PRs) > 0))) {
 				return fail(CodeConflict, "item %s already has a plan or PR", it.ID)
@@ -240,7 +249,7 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 			if len(candidates) > 0 {
 				it = candidates[0]
 			} else {
-				for _, candidate := range d.s.readyItemsByPriority() {
+				for _, candidate := range append(d.s.refinedItemsByPriority(), d.s.readyItemsByPriority()...) {
 					if !d.mayContribute(ctx, candidate.Workstream) {
 						continue
 					}
@@ -280,8 +289,10 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 		if err != nil {
 			return err
 		}
-		if it.Status == ItemReady {
-			d.recordStageSkips(it, it.PredictedTier, !it.TierDefaulted, StageRefine)
+		if it.Status == ItemReady || it.waitsForPlan() {
+			if !it.Refined {
+				d.recordStageSkips(it, it.PredictedTier, !it.TierDefaulted, StageRefine)
+			}
 			d.emit(EvPlanStarted, itemRef{ItemID: it.ID})
 			driverActor, auth, granted, selfClaim := d.actor, AuthFrom(ctx), d.runGrant.RunID != "", true
 			requestVerified := it.Assignment == nil && VerifiedAuth(ctx) != nil

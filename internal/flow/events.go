@@ -444,6 +444,8 @@ func (s *State) apply(e Event) error {
 			return err
 		}
 		return s.applyCriterionEvidence(e, p)
+	case EvRefineStarted, EvRefineClaimed, EvRefineDecided, EvRefineAccepted, EvRefineSentBack, EvWorkstreamRefineConfirmSet:
+		return s.applyRefine(e)
 	case EvItemRanked, EvItemRankProposed, EvWorkstreamRankConfirmSet:
 		return s.applyRanking(e)
 	case EvFindingRecorded, EvFindingsDropped:
@@ -633,7 +635,14 @@ func (s *State) apply(e Event) error {
 		} else if ws == nil {
 			return errUnknown("workstream", p.Workstream)
 		}
-		if err := replaySettings(limitFields, &ws.OwnLimits, &ws.stored.limits, ws.settingDefaults().builtInLimits, p.Limits, p.Own); err != nil {
+		builtIn := ws.settingDefaults().builtInLimits
+		if p.Own == nil && !limitsPayloadHas(e.Data, "refine") {
+			p.Limits.Refine = builtIn.Refine
+			if ws.stored.limits != nil {
+				p.Limits.Refine = ws.stored.limits.Refine
+			}
+		}
+		if err := replaySettings(limitFields, &ws.OwnLimits, &ws.stored.limits, builtIn, p.Limits, p.Own); err != nil {
 			return err
 		}
 		s.Workstreams[p.Workstream] = ws
@@ -788,7 +797,7 @@ func (s *State) apply(e Event) error {
 		if e.Type == EvItemRestored {
 			want = ItemShelved
 		}
-		planningRefresh := e.Type == EvItemUpdated && s.canRefreshInPlanning(it)
+		planningRefresh := e.Type == EvItemUpdated && s.canRefreshInFlight(it)
 		if it.Status != want && !planningRefresh {
 			return fail(CodeConflict, "item %s is %s, not %s", it.ID, it.Status, want)
 		}
@@ -1371,6 +1380,16 @@ func (s *State) apply(e Event) error {
 				}
 				r.ReleaseOutcome = &ReleaseOutcome{ReleaseReport: ReleaseReport{Outcome: outcome}, At: e.At}
 				it.LastRelease = r.ReleaseOutcome
+			}
+			break
+		}
+		if r.Stage == StageRefine {
+			it := s.Items[r.ItemID]
+			switch p.Reason {
+			case CloseReported, CloseReleased, CloseLeaseExpired, CloseFlagged, CloseSuperseded:
+				it.RefineRunID = ""
+			default:
+				return fmt.Errorf("unknown refine close reason %q", p.Reason)
 			}
 			break
 		}
@@ -2029,6 +2048,7 @@ func (s *State) apply(e Event) error {
 			return err
 		}
 		it.Status, it.HoldsPlan, it.HoldsRelease, it.SliceReleaseSlot = ItemDropped, false, false, false
+		it.HoldsRefine, it.RefineRunID = false, ""
 		it.ProposedRelease = nil
 		it.Finish = &ItemFinish{At: e.At, How: FinishDropped, By: e.Actor, Reason: p.Reason}
 		it.ReleaseSignoff, it.ReleaseFailure = "", ""
