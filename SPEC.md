@@ -99,7 +99,9 @@ with a warning note (CLI `note warning: …`, MCP `notes`, the board's assignmen
 board, dropping a Backlog card on Refine opens the runner picker from `GET /v1/board/refine-runners`, which
 returns the `RefineRunner` shape: the stage's stored refine dispatchers with their free slots, then the signed-in
 person's own refine check-ins, shown as away after 15 minutes without one. Other people's runners are not
-listed. Choosing a runner sends one `refine start` with `runner` set, which assigns the item to that runner and
+listed. While that read is in flight the picker says it is reading the runners, and when it fails it says the
+runners could not be read; in both cases it offers no choice, including First free refine runner, and sends
+nothing. Each opening of the picker reads again. Choosing a runner sends one `refine start` with `runner` set, which assigns the item to that runner and
 starts refining it; First free refine runner sends it with `unassign: true`, which clears any assignment the item
 carries and starts refining it. Either applies the assign or unassign command's permission check and `refine
 start`'s together, the same checks the CLI and MCP apply, and writes both changes or neither: when either check
@@ -162,7 +164,11 @@ merge requirement.
   interprets, firing on a new cluster (the default), a tier escalation, or both. An operator may limit a
   notifier's destinations with a `destination_pattern` on its registered command; a target outside it is
   rejected when set and not sent if stored. Stored targets are re-validated only when a change sets them, so
-  a stale target never blocks a change to a watcher's other settings. A workstream may register
+  a stale target never blocks a change to a watcher's other settings. A destination must not carry a credential: it goes through the
+  same credential check as a source parameter value, is refused when set if it holds a run token, a GitHub
+  token, JWT, private key or a value of a secret the instance holds, is not sent if a stored one later fails
+  the check, and loop health and the Monitors dialog list only destinations that pass it. A notifier reads its
+  secrets from its own configuration, never from the destination. A workstream may register
   default targets that watchers created afterwards copy, skipping and naming any default that no longer
   validates, and a watcher can turn its notifications off. A
   notification carries the watcher's component, the finding's title and tier, and a link to the item, or says
@@ -346,9 +352,14 @@ merge requirement.
     item-level Release when the setting changed keeps the rule for `release.deploy` off. With it off, an item
     counts as deployed once every slice that is not dropped has merged (a slice member once it has merged; if
     none of its tagged slices remain, the whole item counts). A tagged release choice that has not been approved is discarded when its
-    plan is declined, the item is parked or dropped. Approving the plan always settles the choice: if the named
-    release has started or is gone, the approval records a note, the item joins nothing, and it can then be added
-    to a release directly. A member records `via_plan` when its plan's approval added it; sending that plan back
+    plan is declined, the item is parked or dropped. Approving the plan settles a choice that names an existing
+    release: if that release has started or is gone, the approval records a note, the item joins nothing, and it
+    can then be added to a release directly. Approval of a plan whose proposed new release fails validation, such
+    as a rollout plan stored before rollouts had to reach everyone, is refused as invalid with the validation
+    message, by every approval path: the plan is not approved, no slices or release are created, and the item
+    stays in planning with its proposal, so the plan can be proposed again with a valid release and approved.
+    The plan gate does not approve such a plan automatically; it waits for a person, and the proposal's result
+    notes the refusal. A member records `via_plan` when its plan's approval added it; sending that plan back
     withdraws the membership while the release has not started, so the same plan, with the same release, can be
     proposed again. A release left with no members stays planned and can be joined. A release starts
     on the first tick after every member that is not dropped is deployed. Without a rollout plan it waits
@@ -1584,6 +1595,17 @@ Their IDs cannot be submitted as reply targets. Stored claim history is stable a
 Runners report outcomes through the replies file rather than direct GitHub comments. A true entry's
 note explains “answered, no change needed” on an unchanged head, or “fixed” on a new head; a false
 entry's reason records what remains unresolved. The poller owns posting and thread resolution.
+`review.resolve` (`all` by default, `bots` or `none`; inherited like the other review settings) decides
+which effectively addressed review threads are resolved after their reply: all of them, only those whose
+opening comment's author is a bot (a `review.trusted_bots`, `review.required_ai_reviewers` or AI reviewer
+alias login after normalisation, or an account GitHub reports as a bot), or none. Reply text never depends on
+it, and unaddressed replies leave threads open in every mode. The poller reports each addressed thread it
+left open, with its reply, in the `review_replies_posted` event (`left_open`); the slice keeps them as
+`review_answered`, and a later reply to the same thread replaces the entry. An answered thread left open
+is not unanswered feedback: it is left out of rework feedback and run briefs, does not hold human-review
+readiness and does not refuse Metronome's merge, until a later comment counts against it. For rework, a
+later comment counts when it is trusted feedback under the usual rules; for readiness and the merge gate,
+any later comment other than Metronome's own reply counts.
 The triage and standing-approval rules below extend these conventions to held and approved PRs.
 
 ### Review command tracking
@@ -1642,7 +1664,7 @@ The triage and standing-approval rules below extend these conventions to held an
   unanswered threads remain held and use quiet-period triage or a triage-off owner ask.
 - Trusted feedback counts by state, not by time. While a slice's PR is open, every unresolved, resolvable
   review thread started by a trusted author counts whenever it was posted, and stops counting when resolved
-  or answered. A fix command counts once, deduplicated by comment or review ID: a command already in the
+  or answered, including an addressed reply on a thread `review.resolve` left open. A fix command counts once, deduplicated by comment or review ID: a command already in the
   slice's recorded review commands, or carried by an earlier rework (`carried_commands`, set from the
   rework's `command_id`), does not trigger again; any other is carried by the next rework regardless of its
   age. Plain comments without the command never trigger rework, untrusted authors are ignored, and the
