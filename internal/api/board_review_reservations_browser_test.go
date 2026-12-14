@@ -98,13 +98,14 @@ func TestBoardPageExecuteWarnsWhenReviewIsFull(t *testing.T) {
 			second.Status = flow.SliceApproved
 			second.HoldsReview = false
 		}
-		return reservationBoard(map[string]int{"full": 2, "over": 1, "room": 3},
+		return reservationBoard(map[string]int{"full": 2, "over": 1, "room": 3, "zero": 0},
 			flow.Slice{ID: "I1.1", ItemID: "I1", Workstream: "full", Title: "Running", Status: flow.SliceRunning, HoldsExecute: true, HoldsReview: true},
 			second,
 			flow.Slice{ID: "I3.1", ItemID: "I3", Workstream: "over", Title: "Running", Status: flow.SliceRunning, HoldsExecute: true, HoldsReview: true},
 			flow.Slice{ID: "I4.1", ItemID: "I4", Workstream: "over", Title: "In review", Status: flow.SliceInReview, HoldsReview: true},
 			flow.Slice{ID: "I5.1", ItemID: "I5", Workstream: "room", Title: "Running", Status: flow.SliceRunning, HoldsExecute: true, HoldsReview: true},
 			flow.Slice{ID: "I6.1", ItemID: "I6", Workstream: "room", Title: "In review", Status: flow.SliceInReview, HoldsReview: true},
+			flow.Slice{ID: "I7.1", ItemID: "I7", Workstream: "zero", Title: "Running", Status: flow.SliceRunning, HoldsExecute: true},
 		)
 	}
 	page := openBoardBrowser(t, boardLiveSnapshotServer(t, current))
@@ -127,6 +128,9 @@ func TestBoardPageExecuteWarnsWhenReviewIsFull(t *testing.T) {
 	boardSetView(page, "/?workstream=room&open=execute%2Creview")
 	page.waitFor(`document.querySelector('[data-stage="review"] [data-capacity]')?.textContent === '2/3'`)
 	page.check(`!document.querySelector('[data-execute-warning]')`)
+	boardSetView(page, "/?workstream=zero&open=execute%2Creview")
+	page.waitFor(`document.querySelector('[data-stage="review"] [data-capacity]')?.textContent === '0/0 · No capacity'`)
+	page.check(fmt.Sprintf(`document.querySelector(%q)?.textContent === 'Not claiming: Review has no capacity (limit 0).' && !document.body.textContent.includes('New work starts when a PR is approved')`, warning))
 }
 
 func TestBoardPageSyntheticReservationsCountedFromHolders(t *testing.T) {
