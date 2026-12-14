@@ -2305,7 +2305,8 @@ takes up to 20 HTTP(S) links. The same decision can be recorded with `metronome 
 the MCP `decide_refine` tool or `POST /v1/runs/{id}/refine`. A nonzero exit or an empty or invalid file drops
 the run and the item stays in Refine for the next claim.
 
-A decision is gated on the higher of the item's stored tier and the tier you report. At or below the
+A decision is gated on the higher of the item's stored tier and the tier you report; a defaulted tier
+counts as its default, tier 1, though reporting below it is not treated as lowering it. At or below the
 workstream's `refine_confirm_above` tier (default 1; set with
 `metronome workstream set NAME --refine-confirm-above N`, -1 to 3) it is accepted automatically. A decision
 above it, with no tier on an item whose tier was defaulted, with a tier below the item's stored tier, or a
@@ -2319,7 +2320,8 @@ recorded or accepted while another ask on the item is open. Once accepted, `go` 
 as a criteria revision (unless the owner revised them), so intake keeps them, sets the owner and predicted
 tier and starts planning when Plan has room; otherwise the item stays in Refine as refined, and `plan start`
 or a plan claim takes it when a Plan slot frees. `no_go` drops the item with the reason. `not_yet` returns
-it to Backlog with the reason in its `refinement`.
+it to Backlog (the `ready` status) with the reason in its `refinement`; until it is refined again it does not
+count against the Ready limit, so intake keeps refilling Backlog around it.
 
 ### `backlog`
 

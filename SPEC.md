@@ -44,7 +44,8 @@ item into Refine; a dispatcher or runner with stage `refine` claims it (`POST /v
 `next|run|dispatch --stage refine`, MCP `next_work`) and records a decision with `POST /v1/runs/{id}/refine`,
 `refine decide`, MCP `decide_refine` or `METRONOME_REFINE_FILE`: `go` with acceptance criteria, an owner and
 a tier; `no_go` or `not_yet` with a reason. The decision is gated on the higher of the item's stored tier
-and the tier the run reports, so a run cannot lower the tier to avoid a person. A decision at or below the
+and the tier the run reports, so a run cannot lower the tier to avoid a person; a defaulted stored tier counts
+as its default (tier 1), as the rank gate counts it, but a report below it is not lowering. A decision at or below the
 workstream's `refine_confirm_above` (default 1, -1 to 3, `workstream set NAME --refine-confirm-above N` or
 `POST /v1/workstreams/{name}/refine-confirm-above`) is accepted automatically, recorded as accepted by
 `auto`. Above it, without a known tier, lowering a known stored tier, or with a `go` that names a new owner,
@@ -58,8 +59,9 @@ item is open. Accepting `go` sets the item's criteria as a criteria revision (un
 so intake keeps them, sets the owner and predicted tier, frees the Refine slot and starts planning when Plan
 has room; otherwise the refined item stays `refining` until `plan start`, with or without an item, or a plan
 claim takes it. `no_go` drops the item with the reason (shown on the Done page as dropped); `not_yet` returns
-it to Backlog with the reason in its `refinement`, and `refine start` and refine claims without an item pass
-over it until a person names it. Intake treats a `refining` item like the later in-flight statuses: it
+it to Backlog (`ready`) with the reason in its `refinement`, and `refine start` and refine claims without an item pass
+over it until a person names it; until then it does not count against the Ready limit, so Backlog refill and
+watcher intake are not held up by deferred items. Intake treats a `refining` item like the later in-flight statuses: it
 refreshes one with no refine run or decision, and notes a refining item that left or was claimed in the
 source. A refined item does not record a Refine skip. Refine cannot be turned off while an item in the workstream is `refining`: at runtime that is a 409, and
 from the instance file the workstream keeps its stages with a `config:` note. The full-stage board's Refine column shows items in the `refining` status. `refine_started`,

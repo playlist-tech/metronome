@@ -222,6 +222,9 @@ func TestRefineNotYetReturnsTheItemToBacklog(t *testing.T) {
 	if it.Status != flow.ItemReady || it.HoldsRefine || it.Refined || it.Refinement == nil || it.Refinement.Reason != "blocked on the billing API" || it.Refinement.Outcome != flow.RefineNotYet {
 		t.Fatalf("item = %s refinement %+v", it.Status, it.Refinement)
 	}
+	if usage := h.workstreamView("team").Usage; usage.Ready != 0 {
+		t.Fatalf("ready usage = %d", usage.Ready)
+	}
 	_, err := h.eng.StartPlan(ctx(), "pat", "", "team", id)
 	wantCode(t, err, flow.CodeConflict)
 	_, err = h.eng.ClaimRefine(ctx(), "refiner", "", flow.RefineClaimRequest{Runner: "refine-runner", Workstream: "team"})
@@ -235,6 +238,85 @@ func TestRefineNotYetReturnsTheItemToBacklog(t *testing.T) {
 	h.ok(h.eng.StartRefine(ctx(), "pat", "", "team", id))
 	if it := h.item(id); it.Status != flow.ItemRefining || it.Refinement != nil {
 		t.Fatalf("refining again: %s %+v", it.Status, it.Refinement)
+	}
+}
+
+func TestRefineNotYetFreesItsReadySlot(t *testing.T) {
+	h := refineHarness(t, flow.PartialLimits{Ready: intp(1)})
+	intake := func(refs ...string) flow.Result {
+		t.Helper()
+		items := make([]flow.BacklogItem, 0, len(refs))
+		for _, ref := range refs {
+			items = append(items, flow.BacklogItem{Ref: ref, Title: ref, Owner: "pat", PredictedTier: intp(1)})
+		}
+		return h.ok(h.eng.IntakeBacklog(ctx(), "pat", "", "team", items))
+	}
+	intake("ACME-1")
+	deferred := h.itemByRef("ACME-1")
+	claim := h.claimRefine(deferred)
+	h.ok(h.eng.DecideRefine(ctx(), "refiner", "", claim.RunID, flow.RefineDecision{Outcome: flow.RefineNotYet, Reason: "blocked on the billing API", Tier: intp(1)}, false))
+	if it := h.item(deferred); it.Status != flow.ItemReady || it.Refinement == nil || it.Refinement.Reason != "blocked on the billing API" {
+		t.Fatalf("deferred item = %s %+v", it.Status, it.Refinement)
+	}
+	if usage := h.workstreamView("team").Usage; usage.Ready != 0 {
+		t.Fatalf("ready usage with only a deferred item = %d", usage.Ready)
+	}
+	_, err := h.eng.StartPlan(ctx(), "pat", "", "team", "")
+	wantCode(t, err, flow.CodeNoWork)
+
+	intake("ACME-1", "ACME-2")
+	next := h.itemByRef("ACME-2")
+	if next == "" || h.item(next).Status != flow.ItemReady {
+		t.Fatal("intake added nothing while the only Ready item was deferred")
+	}
+	if usage := h.workstreamView("team").Usage; usage.Ready != 1 {
+		t.Fatalf("ready usage = %d", usage.Ready)
+	}
+
+	intake("ACME-2", "ACME-3")
+	if it := h.item(deferred); it.Status != flow.ItemShelved {
+		t.Fatalf("deferred item left the source but is %s", it.Status)
+	}
+	if h.itemByRef("ACME-3") != "" {
+		t.Fatal("shelving a deferred item made room past the Ready limit")
+	}
+
+	h.eng = h.reload()
+	if usage := h.workstreamView("team").Usage; usage.Ready != 1 {
+		t.Fatalf("ready usage after replay = %d", usage.Ready)
+	}
+	if claim, ok := flow.RefineClaimFrom(h.ok(h.eng.ClaimRefine(ctx(), "refiner", "", flow.RefineClaimRequest{Runner: "refine-runner", Workstream: "team"}))); !ok || claim.ItemID != next {
+		t.Fatalf("bare claim = %+v", claim)
+	}
+}
+
+func TestRefineDefaultedTierGatesOnTheDefault(t *testing.T) {
+	h := refineHarness(t, flow.PartialLimits{})
+	h.ok(h.eng.SetRefineConfirmAbove(ctx(), "pat", "", "team", 0))
+	h.ok(h.eng.SyncBacklog(ctx(), "pat", "", "team", []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat"}}))
+	id := h.itemByRef("ACME-1")
+	if it := h.item(id); !it.TierDefaulted || it.PredictedTier != 1 {
+		t.Fatalf("item tier %d defaulted %t", it.PredictedTier, it.TierDefaulted)
+	}
+	claim := h.claimRefine(id)
+	result := h.ok(h.eng.DecideRefine(ctx(), "refiner", "", claim.RunID, flow.RefineDecision{Outcome: flow.RefineGo, Criteria: []string{"Works"}, Owner: "pat", Tier: intp(0)}, false))
+	if got := eventTypes(result.Events); !slices.Equal(got, []string{flow.EvRefineDecided, flow.EvRunClosed, flow.EvFlagRaised}) {
+		t.Fatalf("tier 0 on a defaulted item under confirm-above 0: %v", got)
+	}
+	var question string
+	ask := h.item(id).Refinement.Ask
+	h.eng.View(func(s *flow.State) { question = s.Flags[ask].Question })
+	if strings.Contains(question, "lowering") {
+		t.Fatalf("a defaulted tier is not lowered: %q", question)
+	}
+
+	h.ok(h.eng.SetRefineConfirmAbove(ctx(), "pat", "", "team", 1))
+	h.ok(h.eng.SyncBacklog(ctx(), "pat", "", "team", []flow.BacklogItem{{Ref: "ACME-2", Title: "Import", Owner: "pat"}}))
+	other := h.itemByRef("ACME-2")
+	claim = h.claimRefine(other)
+	h.ok(h.eng.DecideRefine(ctx(), "refiner", "", claim.RunID, flow.RefineDecision{Outcome: flow.RefineGo, Criteria: []string{"Works"}, Owner: "pat", Tier: intp(0)}, false))
+	if it := h.item(other); it.Status != flow.ItemPlanning || it.Refinement.AcceptedBy != flow.RefineAutoAccepted || it.PredictedTier != 0 || it.TierDefaulted {
+		t.Fatalf("defaulted item under confirm-above 1 = %s tier %d", it.Status, it.PredictedTier)
 	}
 }
 

@@ -481,15 +481,19 @@ func (e *Engine) IntakeSourceWithIgnored(ctx context.Context, actor, requestID, 
 			}
 			switch it.Status {
 			case ItemReady:
+				counted := 1
+				if it.refineDeferred() {
+					counted = 0
+				}
 				switch {
 				case rank == 0:
 					d.emit(EvItemShelved, itemShelved{ItemID: it.ID, Reason: "missing"})
 					d.note("%s (%s) is no longer in the source; shelved", it.Ref, it.ID)
-					ready--
+					ready -= counted
 				case bi.ClaimedBy != "":
 					d.emit(EvItemShelved, itemShelved{ItemID: it.ID, Reason: "claimed", ClaimedBy: bi.ClaimedBy})
 					d.note("%s (%s) is claimed by %s in the source; shelved", it.Ref, it.ID, bi.ClaimedBy)
-					ready--
+					ready -= counted
 				default:
 					var takeover *Takeover
 					if it.Takeover == nil {

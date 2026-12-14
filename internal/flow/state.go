@@ -915,7 +915,7 @@ func (s *State) usage(ws string) Usage {
 		if ws != "" && it.Workstream != ws {
 			continue
 		}
-		if it.Status == ItemReady {
+		if it.Status == ItemReady && !it.refineDeferred() {
 			u.Ready++
 		}
 		if it.HoldsRefine {

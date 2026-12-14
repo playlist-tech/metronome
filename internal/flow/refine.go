@@ -193,6 +193,7 @@ func (s *State) needsRefine(it *Item) bool {
 	return !skipped
 }
 
+// refineDeferred reports a Ready item whose accepted not_yet keeps it out of bare starts, claims and the Ready count.
 func (it *Item) refineDeferred() bool {
 	return it.Status == ItemReady && it.Refinement != nil && !it.Refinement.Pending() && it.Refinement.Outcome == RefineNotYet
 }
@@ -457,9 +458,7 @@ func refineGateFor(it *Item, decision RefineDecision, confirmAbove int) refineGa
 	if decision.Tier != nil {
 		reported := *decision.Tier
 		gate.lowered = gate.known && reported < it.PredictedTier
-		if !gate.known || reported > gate.tier {
-			gate.tier = reported
-		}
+		gate.tier = max(reported, it.PredictedTier)
 		gate.known = true
 	}
 	if decision.Outcome == RefineGo && decision.Owner != it.Owner {
