@@ -2,12 +2,44 @@
   "request": "cg-677cbc6d",
   "status": "running",
   "ask": "Code request for playlist-tech/metronome, off main. Task AB#1605287. Opt-in workstream review setting so a completed success/neutral check run on the head commit, posted by the GitHub App whose slug matches a required AI reviewer login or alias (never github-actions), counts as that reviewer's review of the head for readiness only (not approval). Surface: setter+--inherit, CLI, API, instance file, settings event, docs, SPEC. Tests listed in ask. <1000 non-generated lines; avoid #524 files; open as draft; body AB#1605287 with '## Security Impact' heading, 'documented below' ticked; generic.",
-  "investigation": {},
+  "investigation": {
+    "playlist-tech/metronome": {
+      "build": "Go 1.26.12 (go.mod); local checks per CONTRIBUTING.md 'Before you push': gofmt -l ., go build ./..., go vet ./..., go test ./internal/flow ./internal/api ./internal/github ./internal/instance (+touched pkgs)",
+      "ci": "GitHub Actions .github/workflows/ci.yml (test job: gofmt, go vet, go test -race ./... on ubuntu+macos; plus azure-cli, postgres, helm, ui jobs)",
+      "codeowners": "none found",
+      "readiness": "internal/github/human_review.go:150 qualifyingAIReview; :155 humanReviewReach; :336 humanReviewReadiness (waiting loop :383-389)",
+      "checks": "internal/github/required_checks.go:18-21 queries (mergeChecksQuery adds app{databaseId}); :158 applyRequiredChecks; :248 parseRequiredChecks; Snapshot at internal/github/snapshot.go:54",
+      "callers": "poll.go:491 sets ApprovalChecks then RequiredChecks; poll_auto_merge.go:57,:80,:350; merge_pr.go:126 manualMergeChecks, :206 required AI gate; cli/team_notify.go:645,:675; cli/mcp_merge.go:82,:128",
+      "setting_template": "review.approval_covers_bot_summaries: flow/review.go:314,:407,:594; flow/settings.go:172; instance/config.go:204,:231; cli/cli.go:122,:2660,:2877,:3001; docs/configuration.md:688",
+      "alias_template": "review.ai_reviewer_aliases tests: internal/{github,flow,instance}/ai_reviewer_alias_test.go, internal/cli/ai_reviewer_alias_cli_test.go",
+      "event": "flow/review.go:716 reviewSettingsSet embeds ReviewSettings; EvWorkstreamReviewSet",
+      "api": "internal/api/server.go:652 POST /v1/workstreams/{name}/review decodes flow.PartialReviewSettings",
+      "pr_template": ".github/PULL_REQUEST_TEMPLATE.md (Summary, Files Changed, Security Impact, Decisions, Open questions)",
+      "dependencies": "single repo"
+    }
+  },
   "questions": [],
   "answers": null,
-  "assumptions": [],
-  "spec_rounds": 0,
-  "spec_tests": [],
+  "assumptions": [
+    "AS1 name review.ai_reviewer_check_runs modelled on approval_covers_bot_summaries",
+    "AS2 slug normalised with NormalizeBotLogin vs RequiredAIReviewerLogins",
+    "AS3 slug fetched only when flag set (or always, if off path proven identical)",
+    "AS4 head check-run evidence kept on Snapshot with commit SHA",
+    "AS5 counts for delegate pre-gate and merge_pr AI gate; never approval",
+    "AS6 toggling closes open review asks like aliases",
+    "AS7 MergeTarget carries the flag",
+    "AS8 workstream list trigger ai-reviewer-check-runs:on",
+    "AS9 owners/operators set it via existing path"
+  ],
+  "spec_rounds": 1,
+  "spec_tests": [
+    {
+      "round": 1,
+      "traceability": "pass: R1-R9 each have checks (R1:A12,A14,A15 R2:A1-3,A11 R3:A4-7 R4:A8 R5:A9,A11 R6:A1,A13 R7:A10 R8:A17 R9:A18)",
+      "grounding": "pass: all named files/symbols found on main (see investigation)",
+      "review": "pending"
+    }
+  ],
   "spec_reopened": false,
   "builders": [],
   "pull_requests": []
