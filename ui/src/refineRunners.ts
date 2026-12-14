@@ -2,22 +2,30 @@ import { useEffect, useRef, useState } from 'react';
 import { reportDenied, type SessionChecks } from './session';
 import type { RefineRunner } from './syntheticBoard';
 
-export function useRefineRunners(workstream: string | undefined, open: boolean, revision: unknown, session?: SessionChecks): RefineRunner[] {
-  const [read, setRead] = useState<{ workstream?: string; runners: RefineRunner[] }>({ runners: [] });
+export type RefineRunnersRead = { state: 'loading' } | { state: 'failed' } | { state: 'read'; runners: RefineRunner[] };
+
+type Settled = { workstream: string; revision: unknown; read: RefineRunnersRead };
+
+export function useRefineRunners(workstream: string | undefined, open: boolean, revision: unknown, session?: SessionChecks): RefineRunnersRead {
+  const [settled, setSettled] = useState<Settled>();
   const sessionChecks = useRef(session);
   sessionChecks.current = session;
   useEffect(() => {
+    setSettled(undefined);
     if (!workstream || !open) return;
     const controller = new AbortController();
+    const settle = (read: RefineRunnersRead) => { if (!controller.signal.aborted) setSettled({ workstream, revision, read }); };
     fetch(`/v1/board/refine-runners?${new URLSearchParams({ workstream })}`, { cache: 'no-store', signal: controller.signal })
-      .then(response => {
-        if (response.ok) return response.json();
-        if (!controller.signal.aborted) reportDenied(response.status, sessionChecks.current);
-        return [];
+      .then(async response => {
+        if (!response.ok) {
+          if (!controller.signal.aborted) reportDenied(response.status, sessionChecks.current);
+          return settle({ state: 'failed' });
+        }
+        const runners: unknown = await response.json();
+        settle(Array.isArray(runners) ? { state: 'read', runners } : { state: 'failed' });
       })
-      .then((runners: RefineRunner[]) => setRead({ workstream, runners: Array.isArray(runners) ? runners : [] }))
-      .catch(() => {});
+      .catch(() => settle({ state: 'failed' }));
     return () => controller.abort();
   }, [workstream, open, revision]);
-  return read.workstream === workstream ? read.runners : [];
+  return settled && settled.workstream === workstream && settled.revision === revision ? settled.read : { state: 'loading' };
 }

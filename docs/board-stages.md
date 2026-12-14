@@ -219,6 +219,15 @@ Dropping a Backlog card on Refine opens "Who refines REF?" with:
 
 Other people's runners are not listed; the dialog says to hand the item off instead.
 
+In place of those choices, the dialog shows one line while it cannot offer them:
+
+- "Reading the runners for this workstream…" while the runner read is in flight, including each re-read;
+- "Could not read the runners for this workstream, so none can be chosen. Close and reopen this dialog to try
+  again." when the read fails, whether the request does not complete or the server answers with an error.
+
+Neither line offers a choice, not even First free refine runner, so nothing is sent until a read succeeds. The
+dialog never shows an earlier read, or another workstream's, as current. Closing and reopening it reads again.
+
 On real data the dialog reads `GET /v1/board/refine-runners?workstream=NAME`. Cloud lists the workstream's stored
 refine dispatchers with their free slots. Your runners lists the runners the signed-in person owns that
 [checked in](runners.md#runner-check-ins) for Refine in this workstream or across workstreams; one with no

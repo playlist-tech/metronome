@@ -2130,3 +2130,33 @@ func TestWorkstreamApprovalChecksFlag(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestWorkstreamSetResolveFlag(t *testing.T) {
+	env := newEnv(t)
+	check := func(want, source string) {
+		t.Helper()
+		out := env.ok("pat", "workstream", "show", "default", "--json")
+		var view flow.WorkstreamView
+		if err := json.Unmarshal([]byte(out), &view); err != nil || view.Review.Resolve != want || view.Sources["review.resolve"] != source {
+			t.Fatalf("want resolve %q from %q: %s (%v)", want, source, out, err)
+		}
+		if text := env.ok("pat", "workstream", "show", "default"); !strings.Contains(text, "Resolve addressed threads: "+want+" ("+source+")\n") {
+			t.Fatalf("show text missing resolve %q from %q: %s", want, source, text)
+		}
+	}
+	check(flow.ResolveAll, flow.SettingSourceBuiltIn)
+	for _, mode := range []string{flow.ResolveBots, flow.ResolveNone, flow.ResolveAll} {
+		env.ok("operator", "workstream", "set", "default", "--resolve", mode)
+		check(mode, flow.SettingSourceWorkstream)
+	}
+	env.ok("operator", "workstream", "set", "default", "--resolve", flow.ResolveNone)
+	if out, code := env.run("operator", "workstream", "set", "default", "--resolve", "some"); code == 0 || !strings.Contains(out, "review resolve must be all, bots or none") {
+		t.Fatalf("invalid resolve: code %d, output %q", code, out)
+	}
+	check(flow.ResolveNone, flow.SettingSourceWorkstream)
+	env.ok("operator", "workstream", "set", "default", "--inherit", "review.resolve")
+	check(flow.ResolveAll, flow.SettingSourceBuiltIn)
+	if help := env.ok("pat", "help"); !strings.Contains(help, "--resolve all|bots|none") {
+		t.Fatal("usage does not list --resolve")
+	}
+}

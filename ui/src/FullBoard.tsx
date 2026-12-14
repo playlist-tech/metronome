@@ -6,7 +6,7 @@ import { CapacityChip, ItemCard, SlotHolders } from './Columns';
 import { deploysOf } from './deploys';
 import { donePage, Finished as FinishedAt } from './DoneView';
 import { useFinished } from './finished';
-import { useRefineRunners } from './refineRunners';
+import { useRefineRunners, type RefineRunnersRead } from './refineRunners';
 import { capacity, chosenStages, hasCapacity, sliceColumn, stageFull, stages as loopStages, type Lookup, type Stage } from './derive';
 import { loopEmptyStage, StageHealthDot, stageLoops, workstreamLoops } from './Health';
 import type { Selection } from './route';
@@ -642,7 +642,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
         : `Prototype: ${carry.title} would be recorded as deployed by you${note ? ` (${note})` : ''} and move to Done. Nothing changed.`);
       else void finishCarry(carry, note, actions, announce, finishing.current); }} />
     <MonitorsDialog open={monitorsOpen} monitors={monitors} onClose={() => setMonitorsOpen(false)} onExited={() => monitorsButton.current?.focus()} />
-    {synthetic ? <RunnerPicker item={assigned ? lookup.items.get(assigned) : undefined} runners={synthetic.runners}
+    {synthetic ? <RunnerPicker item={assigned ? lookup.items.get(assigned) : undefined} runners={{ state: 'read', runners: synthetic.runners }}
       onClose={() => setAssigned(undefined)}
       onPick={(item, runner) => { setAssigned(undefined); announce(runner
         ? `Prototype: ${item.ref} would be assigned to ${runner.name} (${runner.where}) and move to Refine. Nothing changed.`
@@ -740,7 +740,7 @@ function FinishDialog({ carry, release, deploy, onClose, onConfirm }: {
 }
 
 function RefineChoice({ item, runners, onClose, onUnavailable }: {
-  item?: Item; runners: RefineRunner[]; onClose: () => void; onUnavailable: (item: Item) => void;
+  item?: Item; runners: RefineRunnersRead; onClose: () => void; onUnavailable: (item: Item) => void;
 }) {
   const scope = useActionScope();
   const choose = (chosen: Item, runner?: RefineRunner) => {
@@ -754,10 +754,10 @@ function RefineChoice({ item, runners, onClose, onUnavailable }: {
 }
 
 function RunnerPicker({ item, runners, onClose, onPick }: {
-  item?: Item; runners: RefineRunner[]; onClose: () => void; onPick: (item: Item, runner?: RefineRunner) => void;
+  item?: Item; runners: RefineRunnersRead; onClose: () => void; onPick: (item: Item, runner?: RefineRunner) => void;
 }) {
-  const group = (where: RefineRunner['where'], heading: string) => {
-    const shown = runners.filter(runner => runner.where === where);
+  const group = (listed: RefineRunner[], where: RefineRunner['where'], heading: string) => {
+    const shown = listed.filter(runner => runner.where === where);
     return shown.length > 0 && <>
       <ListSubheader disableSticky>{heading}</ListSubheader>
       {shown.map(runner => <ListItemButton key={runner.name} data-key={`runner:${runner.name}`} onClick={() => item && onPick(item, runner)}>
@@ -768,13 +768,15 @@ function RunnerPicker({ item, runners, onClose, onPick }: {
   return <Dialog open={!!item} onClose={onClose} aria-labelledby="runner-picker-title" maxWidth="xs" fullWidth>
     <DialogTitle id="runner-picker-title">Who refines {item?.ref}?</DialogTitle>
     <DialogContent sx={{ px: 0 }}>
-      <List dense>
+      {runners.state === 'read' ? <List dense>
         <ListItemButton data-key="runner:any" onClick={() => item && onPick(item)}>
           <ListItemText primary="First free refine runner" secondary="Leave it unassigned; any refine dispatcher can claim it" />
         </ListItemButton>
-        {group('cloud', 'Cloud')}
-        {group('local', 'Your runners')}
-      </List>
+        {group(runners.runners, 'cloud', 'Cloud')}
+        {group(runners.runners, 'local', 'Your runners')}
+      </List> : <Typography variant="body2" data-runners={runners.state} sx={{ px: 3, py: 1, color: runners.state === 'failed' ? 'error.main' : undefined }}>
+        {runners.state === 'failed' ? 'Could not read the runners for this workstream, so none can be chosen. Close and reopen this dialog to try again.' : 'Reading the runners for this workstream…'}
+      </Typography>}
       <Typography variant="body2" color="text.secondary" sx={{ px: 3, pt: 1 }}>
         Other people's runners are not listed. To have someone else refine it, hand it off to them.
       </Typography>
