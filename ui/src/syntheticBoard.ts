@@ -17,7 +17,7 @@ export type DeployEntry = { entry: Item | Slice; status: StageStatus };
 
 export type Monitor = {
   id: string; name: string; watches: string; cadence: string; lastRun: string; findings: number;
-  lands: 'Backlog' | 'person'; state: 'healthy' | 'failing' | 'alerting'; stage: string;
+  state: 'healthy' | 'failing' | 'alerting'; stage: string;
 };
 
 const minute = 60_000;
@@ -223,11 +223,11 @@ export function syntheticBoard(base: Board, workstream: string): SyntheticBoard 
   });
 
   const monitors: Monitor[] = [
-    { id: 'M1', name: 'Error budget', watches: 'API error rate against the budget', cadence: 'every 5 minutes', lastRun: '2 minutes ago', findings: 0, lands: 'person', state: 'healthy', stage: 'Deploy' },
-    { id: 'M2', name: 'Dependency drift', watches: 'Outdated and vulnerable packages', cadence: 'daily', lastRun: '6 hours ago', findings: 4, lands: 'Backlog', state: 'alerting', stage: 'Backlog' },
-    { id: 'M3', name: 'Flaky tests', watches: 'Tests that failed then passed on retry', cadence: 'hourly', lastRun: '31 minutes ago', findings: 2, lands: 'Backlog', state: 'healthy', stage: 'Backlog' },
-    { id: 'M4', name: 'Support inbox', watches: 'Tagged customer reports', cadence: 'every 15 minutes', lastRun: '4 minutes ago', findings: 1, lands: 'Backlog', state: 'healthy', stage: 'Backlog' },
-    { id: 'M5', name: 'Release hypotheses', watches: 'The signals each release hypothesis names', cadence: 'every 2 minutes', lastRun: '1 minute ago', findings: 1, lands: 'person', state: 'failing', stage: 'Release' },
+    { id: 'M1', name: 'Error budget', watches: 'API error rate against the budget', cadence: 'every 5 minutes', lastRun: '2 minutes ago', findings: 0, state: 'healthy', stage: 'Backlog' },
+    { id: 'M2', name: 'Dependency drift', watches: 'Outdated and vulnerable packages', cadence: 'daily', lastRun: '6 hours ago', findings: 4, state: 'alerting', stage: 'Backlog' },
+    { id: 'M3', name: 'Flaky tests', watches: 'Tests that failed then passed on retry', cadence: 'hourly', lastRun: '31 minutes ago', findings: 2, state: 'healthy', stage: 'Backlog' },
+    { id: 'M4', name: 'Support inbox', watches: 'Tagged customer reports', cadence: 'every 15 minutes', lastRun: '4 minutes ago', findings: 1, state: 'healthy', stage: 'Backlog' },
+    { id: 'M5', name: 'Release hypotheses', watches: 'The signals each release hypothesis names', cadence: 'every 2 minutes', lastRun: '1 minute ago', findings: 1, state: 'failing', stage: 'Backlog' },
   ];
 
   const usage = { execute: slices.filter(made => made.holds_execute).length, review: slices.filter(made => made.holds_review).length };
