@@ -229,8 +229,12 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 		loop.Watcher = entry.source != nil && !entry.publisher && entry.source.Watch != nil
 		var notify func(context.Context, flow.Result)
 		if loop.Watcher {
-			loop.Notify = entry.source.Watch.Notify
-			if len(loop.Notify) > 0 {
+			for _, target := range entry.source.Watch.Notify {
+				if s.registry.ValidateNotifier(target.Notifier, target.Destination) == nil {
+					loop.Notify = append(loop.Notify, target)
+				}
+			}
+			if len(entry.source.Watch.Notify) > 0 {
 				notify = func(ctx context.Context, res flow.Result) { s.app.notifyWatch(ctx, s.registry, s.boardURL, res) }
 			}
 		}

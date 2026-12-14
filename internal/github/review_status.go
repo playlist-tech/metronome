@@ -272,6 +272,15 @@ func (c *statusClassifier) classify() error {
 		if thread.Resolved || len(thread.Comments) == 0 {
 			continue
 		}
+		answered, err := answeredOpen(thread, c.sl.ReviewAnswered, func(comment Comment) (bool, error) {
+			return Counted(comment, c.settings, c.sl, c.activity, c.canWrite)
+		})
+		if err != nil {
+			return err
+		}
+		if answered {
+			continue
+		}
 		comments := slices.Clone(thread.Comments)
 		slices.SortStableFunc(comments, func(a, b Comment) int { return a.CreatedAt.Compare(b.CreatedAt) })
 		label := "thread on `" + statusText(thread.Path) + "`"

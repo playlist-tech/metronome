@@ -49,6 +49,7 @@ like real ones, add their findings to Backlog.
   your system and adds what it finds to Backlog, so problems are ranked alongside planned work."
   - With monitors, the dialog lists each one with its name, state (healthy, alerting or failing), what it
     watches, its cadence, its last run, its findings and its notification targets (each notifier, destination
+    that passes the [credential check](intake.md#watcher-notifications)
     and whether it fires on a new cluster, a tier escalation or both, or "Notifies: nobody"), with the last
     notifier failure when one failed, followed by Add a monitor. See
     [watcher notifications](intake.md#watcher-notifications).
@@ -138,6 +139,10 @@ workstreams and following a link that does not carry them, and each workstream o
 defaults. A link copied from the address bar carries none of them, so the person who opens it sees their own
 layout.
 
+Saving a choice merges it with, rather than overwrites, the other choices another tab has saved to
+`metronome.board.NAME` since this tab loaded, and an open tab picks up the choices another tab saves for the same
+workstream. Unreadable storage or a failed write falls back to the defaults.
+
 An older link that still carries `collapsed=`, `open=`, `density=compact` or `backlog=collapsed` applies those
 choices once, saves them for the workstream and drops them from the address bar without adding a history entry. Following the same workstream's link again uses the saved choices.
 
@@ -213,6 +218,15 @@ Dropping a Backlog card on Refine opens "Who refines REF?" with:
   away can still be chosen and starts the work the next time it runs.
 
 Other people's runners are not listed; the dialog says to hand the item off instead.
+
+In place of those choices, the dialog shows one line while it cannot offer them:
+
+- "Reading the runners for this workstream…" while the runner read is in flight, including each re-read;
+- "Could not read the runners for this workstream, so none can be chosen. Close and reopen this dialog to try
+  again." when the read fails, whether the request does not complete or the server answers with an error.
+
+Neither line offers a choice, not even First free refine runner, so nothing is sent until a read succeeds. The
+dialog never shows an earlier read, or another workstream's, as current. Closing and reopening it reads again.
 
 On real data the dialog reads `GET /v1/board/refine-runners?workstream=NAME`. Cloud lists the workstream's stored
 refine dispatchers with their free slots. Your runners lists the runners the signed-in person owns that

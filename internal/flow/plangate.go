@@ -147,7 +147,7 @@ func (d *decider) planGateAllows(it *Item, source string) (PlanGate, bool) {
 	if (source != proposalRun && source != proposalBacklog) || gate.needsHuman(it.PredictedTier) || it.TierDefaulted || it.PlanSentBack {
 		return gate, false
 	}
-	if d.releaseChoice(it) != nil && d.mayEnroll(it) != nil {
+	if d.releaseChoice(it) != nil && (d.mayEnroll(it) != nil || d.proposedReleaseRefusal(it) != nil) {
 		return gate, false
 	}
 	claimants := d.planningClaimants(it.ID)
@@ -170,6 +170,9 @@ func (d *decider) planGateAllows(it *Item, source string) (PlanGate, bool) {
 func (d *decider) applyPlanGate(it *Item, owner string, sliceCount int, decisions []PlanDecision, runID, source string) {
 	gate, allowed := d.planGateAllows(it, source)
 	if !allowed {
+		if err := d.proposedReleaseRefusal(it); err != nil {
+			d.note("%v", err)
+		}
 		return
 	}
 	actor := d.actor

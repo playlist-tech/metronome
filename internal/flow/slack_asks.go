@@ -512,7 +512,9 @@ func (e *Engine) ApproveSlackPlan(ctx context.Context, actor, flagID string, own
 		if err != nil {
 			return Result{}, err
 		}
-		d.approvePlan(it, it.PredictedTier, rev, nil, nil)
+		if err := d.approvePlan(it, it.PredictedTier, rev, nil, nil); err != nil {
+			return Result{}, err
+		}
 	}
 	// Annotate only the direct approval; proposal confirmation effects remain unchanged.
 	for index, ev := range d.events {

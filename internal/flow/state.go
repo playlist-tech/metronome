@@ -318,6 +318,7 @@ type Slice struct {
 	ReviewHandled       []string         `json:"review_handled,omitempty"`
 	CarriedCommands     []string         `json:"carried_commands,omitempty"`
 	ReviewReplies       []string         `json:"review_replies,omitempty"`
+	ReviewAnswered      []AnsweredThread `json:"review_answered,omitempty"`
 	ReworkAt            time.Time        `json:"rework_at,omitzero"`
 	ReviewTrigger       string           `json:"review_trigger,omitempty"`
 	ReworkBy            string           `json:"rework_by,omitempty"`
@@ -661,7 +662,7 @@ func (s *State) sliceHistory(sl *Slice, recorded *ReviewSettings) SliceHistory {
 			RunWindows: slices.Clone(sl.RunWindows),
 			Repo:       sl.PR.Repo, Number: sl.PR.Number, HeadSHA: sl.PR.HeadSHA, FirstSeenAt: sl.PR.FirstSeenAt,
 			Cutoff: sl.ReworkAt, SliceID: sl.ID, Approvers: slices.Clone(sl.Approvers),
-			Handled: slices.Clone(sl.ReviewHandled), Replies: slices.Clone(sl.ReviewReplies), Live: true,
+			Handled: slices.Clone(sl.ReviewHandled), Replies: slices.Clone(sl.ReviewReplies), Answered: slices.Clone(sl.ReviewAnswered), Live: true,
 			Settings: s.liveReviewSettings(sl),
 		}
 		if recorded != nil {

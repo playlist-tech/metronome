@@ -6,11 +6,11 @@ import { CapacityChip, ItemCard, SlotHolders } from './Columns';
 import { deploysOf } from './deploys';
 import { donePage, Finished as FinishedAt } from './DoneView';
 import { useFinished } from './finished';
-import { useRefineRunners } from './refineRunners';
+import { useRefineRunners, type RefineRunnersRead } from './refineRunners';
 import { capacity, chosenStages, hasCapacity, sliceColumn, stageFull, stages as loopStages, type Lookup, type Stage } from './derive';
 import { loopEmptyStage, StageHealthDot, stageLoops, workstreamLoops } from './Health';
 import type { Selection } from './route';
-import { boardDisplay, saveBoardDisplay, type BoardDisplay } from './display';
+import { boardDisplay, isBoardDisplayKey, saveBoardDisplay, type BoardDisplay } from './display';
 import { BoardLink } from './Rail';
 import { useNarrow } from './viewport';
 import { postAction, requestID, responseMessage } from './session';
@@ -386,11 +386,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
   const compact = compactChosen && !narrow;
   const [monitorsOpen, setMonitorsOpen] = useState(false);
   const monitorsButton = useRef<HTMLButtonElement>(null);
-  const keepDisplay = (next: { choices?: CollapseChoices; compact?: boolean }) => {
-    const kept = next.choices ?? choices;
-    saveBoardDisplay(displayKey, { collapsed: stagesChosen(kept, true), open: stagesChosen(kept, false), compact: next.compact ?? compactChosen });
-  };
-  const toggleCompact = () => { keepDisplay({ compact: !compactChosen }); setCompactChosen(!compactChosen); };
+  const toggleCompact = () => { saveBoardDisplay(displayKey, { compact: !compactChosen }); setCompactChosen(!compactChosen); };
   const [dragging, setDragging] = useState<string>();
   const [assigned, setAssigned] = useState<string>();
   const refineRunners = useRefineRunners(synthetic ? undefined : selection.workstream, !!assigned, revision, actions);
@@ -409,8 +405,18 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
       setChoices(choicesFrom(display));
       setCompactChosen(display.compact);
     };
+    const pickUp = (event: StorageEvent) => {
+      if (!isBoardDisplayKey(event.key, displayKey)) return;
+      const display = boardDisplay(displayKey);
+      setChoices(choicesFrom(display));
+      setCompactChosen(display.compact);
+    };
     window.addEventListener('popstate', restore);
-    return () => window.removeEventListener('popstate', restore);
+    window.addEventListener('storage', pickUp);
+    return () => {
+      window.removeEventListener('popstate', restore);
+      window.removeEventListener('storage', pickUp);
+    };
   }, [displayKey]);
 
   const releases = synthetic?.releases ?? board.releases ?? [];
@@ -523,7 +529,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
   const isCollapsed = (stage: StageName) => !narrow && (choices[stage] ?? collapsedByDefault(stage));
   const applyChoices = (next: CollapseChoices) => {
     setChoices(next);
-    keepDisplay({ choices: next });
+    saveBoardDisplay(displayKey, { columns: { collapsed: stagesChosen(next, true), open: stagesChosen(next, false) } });
   };
   const setCollapsedFor = (stages: StageName[], value: boolean) => {
     const next = { ...choices };
@@ -636,7 +642,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
         : `Prototype: ${carry.title} would be recorded as deployed by you${note ? ` (${note})` : ''} and move to Done. Nothing changed.`);
       else void finishCarry(carry, note, actions, announce, finishing.current); }} />
     <MonitorsDialog open={monitorsOpen} monitors={monitors} onClose={() => setMonitorsOpen(false)} onExited={() => monitorsButton.current?.focus()} />
-    {synthetic ? <RunnerPicker item={assigned ? lookup.items.get(assigned) : undefined} runners={synthetic.runners}
+    {synthetic ? <RunnerPicker item={assigned ? lookup.items.get(assigned) : undefined} runners={{ state: 'read', runners: synthetic.runners }}
       onClose={() => setAssigned(undefined)}
       onPick={(item, runner) => { setAssigned(undefined); announce(runner
         ? `Prototype: ${item.ref} would be assigned to ${runner.name} (${runner.where}) and move to Refine. Nothing changed.`
@@ -734,7 +740,7 @@ function FinishDialog({ carry, release, deploy, onClose, onConfirm }: {
 }
 
 function RefineChoice({ item, runners, onClose, onUnavailable }: {
-  item?: Item; runners: RefineRunner[]; onClose: () => void; onUnavailable: (item: Item) => void;
+  item?: Item; runners: RefineRunnersRead; onClose: () => void; onUnavailable: (item: Item) => void;
 }) {
   const scope = useActionScope();
   const choose = (chosen: Item, runner?: RefineRunner) => {
@@ -748,10 +754,10 @@ function RefineChoice({ item, runners, onClose, onUnavailable }: {
 }
 
 function RunnerPicker({ item, runners, onClose, onPick }: {
-  item?: Item; runners: RefineRunner[]; onClose: () => void; onPick: (item: Item, runner?: RefineRunner) => void;
+  item?: Item; runners: RefineRunnersRead; onClose: () => void; onPick: (item: Item, runner?: RefineRunner) => void;
 }) {
-  const group = (where: RefineRunner['where'], heading: string) => {
-    const shown = runners.filter(runner => runner.where === where);
+  const group = (listed: RefineRunner[], where: RefineRunner['where'], heading: string) => {
+    const shown = listed.filter(runner => runner.where === where);
     return shown.length > 0 && <>
       <ListSubheader disableSticky>{heading}</ListSubheader>
       {shown.map(runner => <ListItemButton key={runner.name} data-key={`runner:${runner.name}`} onClick={() => item && onPick(item, runner)}>
@@ -762,13 +768,15 @@ function RunnerPicker({ item, runners, onClose, onPick }: {
   return <Dialog open={!!item} onClose={onClose} aria-labelledby="runner-picker-title" maxWidth="xs" fullWidth>
     <DialogTitle id="runner-picker-title">Who refines {item?.ref}?</DialogTitle>
     <DialogContent sx={{ px: 0 }}>
-      <List dense>
+      {runners.state === 'read' ? <List dense>
         <ListItemButton data-key="runner:any" onClick={() => item && onPick(item)}>
           <ListItemText primary="First free refine runner" secondary="Leave it unassigned; any refine dispatcher can claim it" />
         </ListItemButton>
-        {group('cloud', 'Cloud')}
-        {group('local', 'Your runners')}
-      </List>
+        {group(runners.runners, 'cloud', 'Cloud')}
+        {group(runners.runners, 'local', 'Your runners')}
+      </List> : <Typography variant="body2" data-runners={runners.state} sx={{ px: 3, py: 1, color: runners.state === 'failed' ? 'error.main' : undefined }}>
+        {runners.state === 'failed' ? 'Could not read the runners for this workstream, so none can be chosen. Close and reopen this dialog to try again.' : 'Reading the runners for this workstream…'}
+      </Typography>}
       <Typography variant="body2" color="text.secondary" sx={{ px: 3, pt: 1 }}>
         Other people's runners are not listed. To have someone else refine it, hand it off to them.
       </Typography>
