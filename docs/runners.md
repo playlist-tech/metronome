@@ -2318,6 +2318,8 @@ a verify ask for the item owner. Runners must not sign off or use `metronome rel
 
 ### `refine`
 
+[Refining an item](refining.md) is the rubric a refine runner applies before it decides.
+
 A workstream that lists `refine` in its stages refines each Backlog item before it is planned, unless a
 `stage_skips` rule for `refine` matches. `metronome refine start [--workstream NAME] [ITEM]` moves the top
 Ready item that needs refining (or the named one) into Refine, which holds a Refine slot (limit `refine`,
