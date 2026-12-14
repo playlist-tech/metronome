@@ -167,7 +167,16 @@ optional `destination_pattern`, a Go regex matched against the entire destinatio
 
 A target whose destination does not match is rejected when it is set, and a stored target that no longer
 matches after the operator tightens the pattern is not sent and is recorded as a failure. Without a pattern,
-any destination is accepted.
+any destination is accepted that passes the credential check below.
+
+A destination must not carry a credential. Every board reader sees it in loop health and the Monitors dialog,
+and it is stored in events, so a notifier reads its secrets, such as a webhook token, from its own
+configuration or the instance's secret-file environment, never from the destination. Metronome refuses a
+destination with the check it applies to source parameter values: one holding a run token, a GitHub token,
+JWT or private key, or the value of a secret Metronome holds, such as a `--secret-file` value, is rejected when
+it is set with `notifier NAME has an invalid destination`, and the value is not echoed. A stored destination
+that becomes credential-shaped, for example after a new secret file is added, is not sent and is recorded as a
+failure, and loop health `notify_targets` and the Monitors dialog list only destinations that pass the check.
 
 - **Targets.** A watcher names zero or more notification targets with `--watch-notify NOTIFIER=DESTINATION`,
   repeated for each target. The destination is a string the notifier interprets, such as a channel or a person,
