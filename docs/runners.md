@@ -2328,7 +2328,8 @@ and claims without an item pass over an item whose last decision was `not_yet`; 
 again.
 
 The refine brief contains `claim`, `item` (owner, predicted tier and whether it was defaulted, intent,
-details, criteria and labels), `confirm_above` and `history`. `history` names the `previous_run`, lists the
+details, criteria and labels), `repos` (the workstream's repositories), `confirm_above` and `history`.
+`history` names the `previous_run`, lists the
 `asks` on the item a person answered (a question you asked through your run with `flag` comes back here with its
 answer on the next claim), and after a send-back holds `sent_back`: the `reason`, who sent it back (`by`, `at`) and
 the `decision` they rejected. Address the send-back reason in your next decision. The command gets `METRONOME_STAGE=refine`,
@@ -3322,6 +3323,7 @@ The token scope comes from the current brief:
 | Execute | `slice.repo` and nonempty `slice.push_repo` |
 | Release | Every `prs` entry's repository |
 | Plan | `workstream.repos`, authored `item.slices` repositories and `item.earlier_prs` repositories |
+| Refine | `repos`, the workstream's repositories |
 
 `known_repos` never grants access. Owners are grouped case-insensitively. One owner receives
 `METRONOME_GITHUB_TOKEN`; multiple owners receive `METRONOME_GITHUB_TOKEN_<OWNER>`, uppercased
@@ -3338,7 +3340,8 @@ behavior.
 
 Any validation or minting failure still starts the command with no dispatch token variables
 and `METRONOME_GITHUB_TOKEN_ERROR` containing a one-line, secret-free reason. This includes
-empty repositories, invalid owner mappings, missing installations, limit-mode owner mismatch,
+empty repositories outside Refine, invalid owner mappings, missing installations, limit-mode owner
+mismatch,
 invalid response permissions/scope, timeouts and HTTP failures. Multi-owner delivery is
 all-or-nothing. Minting uses a ten-second invocation budget and at most two POST attempts per
 owner, without blocking lease renewal or bypassing poll pacing. Installation-limit mode verifies

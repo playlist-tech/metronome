@@ -2960,8 +2960,10 @@ and other levels are refused.
 
 Each local invocation, remote submit and status poll (including resumed runs) mints fresh, uncached
 tokens independently of the Full/ReadOnly installation cache. Scope includes execute `repo` and
-`push_repo`, release merged repositories, or planning workstream repositories, authored slices and
-earlier PR repositories; never `known_repos`. Owner grouping is case-insensitive. Requests send only
+`push_repo`, release merged repositories, planning workstream repositories, authored slices and
+earlier PR repositories, or refine workstream repositories; never `known_repos`. A refine run whose
+workstream has no repositories gets no token variables and no error. Owner grouping is case-insensitive.
+Requests send only
 owner-local bare names and exactly the declared permissions. Responses must confirm all requested
 read permissions, allowing only implicit `metadata: read`, and `repository_selection == "selected"`
 with exactly the nonempty requested `full_name` set. Omitted, malformed, extra, missing or wrong-owner
