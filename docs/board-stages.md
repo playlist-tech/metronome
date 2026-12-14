@@ -61,9 +61,10 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
   (warning); other stages show only the counts (info).
 - Execute and Review chips count slot holders, not cards. Below the header, a line splits the holders by where
   their slice cards are ("Slot holders: 1 here, 4 in Execute"): here, in Execute, Test or Review, in Execute's Up
-  next, or with no slice card. A card hidden by a filter keeps its slot and is marked "hidden by filter". Expanding
-  the line lists each holder's slice, title, location and item link. The line also notes cards in the column that
-  hold no slot there, as a plain line when usage is zero.
+  next, or with no slice card. While Test is turned off, the line names Review for submitted and `pr_open`
+  slices. A card hidden by a filter keeps its slot and is marked "hidden by filter". Expanding the line lists
+  each holder's slice, title, location and item link. The line also notes cards in the column that hold no slot
+  there, as a plain line when usage is zero.
 - An expanded column with no cards explains why when a matching loop applies: for example "Plan is empty:
   dispatch planner last ran 2 minutes ago; no work to claim.", or "Backlog is empty because intake has been
   failing for 5 minutes". Otherwise it shows the column's own empty line.
@@ -116,7 +117,7 @@ bar without adding a history entry. Following the same workstream's link again u
 | Plan | Items `planning` | Item card |
 | Execute | Slices queued or running | Slice card |
 | Test | Slices `submitted` or `pr_open` | Slice card |
-| Review | Slices `in_review` or `approved` | Slice card |
+| Review | Slices `in_review` or `approved`, and `submitted` or `pr_open` while Test is turned off | Slice card |
 | Deploy | Items `deploying`, with their deploy status, then items `awaiting_release` that do not hold Release | Card with the deploy status; "Finishes when deployed" unless in a release; "Mark deployed" when a person runs the deploy, on synthetic data or for a signed-in person |
 | Release | One card per planned release that is not done, then items holding item-level Release | Release card: items, a bar of deployed items, hypothesis and where it came from, status, "Sign off" when it waits on a person |
 | Done | Items finished in the last 30 days, from `GET /v1/board/finished` | Ref, when it finished, title, how it finished |

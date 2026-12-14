@@ -399,7 +399,8 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
     <AccordionSummary sx={{ minHeight: 40, fontSize: '0.8125rem', color: 'var(--muted)' }}>{title}</AccordionSummary>
     <AccordionDetails sx={{ pt: 0 }}><Stack spacing={compact ? 0.75 : 1}>{children}</Stack></AccordionDetails>
   </Accordion>;
-  const sliceIn = (statuses: string[]) => shown.slices.filter(slice => statuses.includes(slice.status));
+  const testShown = !stagesOff.includes('Test');
+  const slicesIn = (column: ReturnType<typeof sliceColumn>) => shown.slices.filter(slice => sliceColumn(slice, testShown) === column);
   const releaseItems = shown.items.filter(item => item.holds_release);
   const releaseCards: ReactNode[] = [...releases.map(release => carrier(releaseCarry(release), release.id,
     <ReleaseCard {...{ release, selection, compact }} onSignOff={() => setConfirming(releaseCarry(release))} />)),
@@ -414,8 +415,8 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
     Refine: needsAttention(shown.items.filter(item => item.status === 'refining')),
     Plan: needsAttention(shown.items.filter(item => item.status === 'planning')),
     Execute: needsAttention(shown.slices.filter(slice => ['execute', 'up-next'].includes(sliceColumn(slice) ?? ''))),
-    Test: needsAttention(sliceIn(['submitted', 'pr_open'])),
-    Review: needsAttention(sliceIn(['in_review', 'approved'])),
+    Test: needsAttention(slicesIn('test')),
+    Review: needsAttention(slicesIn('review')),
     Deploy: statusAttention(deploys.map(deploy => deploy.status.state)),
     Release: statusAttention(releases.map(release => release.status.state)),
   };
@@ -424,8 +425,8 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
     Refine: { cards: shown.items.filter(item => item.status === 'refining').map(render), empty: 'Nothing being refined. Drag a Backlog card here and choose who refines it.' },
     Plan: { cards: shown.items.filter(item => item.status === 'planning').map(render), empty: 'Nothing in Plan.' },
     Execute: { cards: shown.slices.filter(slice => ['execute', 'up-next'].includes(sliceColumn(slice) ?? '') ).map(render), empty: 'No slices running.' },
-    Test: { cards: sliceIn(['submitted', 'pr_open']).map(render), empty: 'Nothing waiting for a blind check.' },
-    Review: { cards: sliceIn(['in_review', 'approved']).map(render), empty: 'Nothing in review.' },
+    Test: { cards: slicesIn('test').map(render), empty: 'Nothing waiting for a blind check.' },
+    Review: { cards: slicesIn('review').map(render), empty: 'Nothing in review.' },
     Deploy: { cards: deployEntries.map((entry, index) => { const deploy = deployOf.get(entry.id); return deploy ? carrier(deployCarry(entry, deploy.status), entry.id, render(entry, index)) : render(entry, index); }), empty: 'Nothing merged and waiting to deploy.' },
     Release: { cards: releaseCards, empty: 'No planned releases. Refine or Plan can plan one; until an item joins a release, it finishes at Deploy.' },
     Done: { cards: finished.slice(0, doneShown).map(entry => <DoneCard key={entry.itemId} entry={entry} item={finishedItem(entry.itemId)} selection={selection} compact={compact} />),
@@ -519,7 +520,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
         </Stack>}
       </Box>
       {workstream && (stage === 'Execute' || stage === 'Review') && <SlotHolders stage={stage === 'Execute' ? 'execute' : 'review'}
-        full={synthetic ? shown : full} board={shown} used={workstream.usage[stage === 'Execute' ? 'execute' : 'review']} {...{ lookup, selection }} />}
+        full={synthetic ? shown : full} board={shown} used={workstream.usage[stage === 'Execute' ? 'execute' : 'review']} {...{ lookup, selection, testShown }} />}
       {dropTarget && <Typography variant="body2" data-drop-hint sx={{ mt: 1, color: dropTarget === 'ok' ? 'var(--focus)' : 'var(--muted)' }}>{dropHint(stage)}</Typography>}
       <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', pr: 0.5, mr: -0.5, mt: compact ? 0.75 : 1.25, scrollbarWidth: 'thin' }}>
         <Stack spacing={compact ? 0.75 : 1}>{populated ? cards : <Typography data-empty={stage.toLowerCase()} color="text.secondary" variant="body2">
