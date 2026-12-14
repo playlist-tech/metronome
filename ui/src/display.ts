@@ -1,9 +1,9 @@
 import { forgetParams } from './route';
 
-export type BoardDisplay = { collapsed: string[]; open: string[]; compact: boolean; monitors: boolean };
+export type BoardDisplay = { collapsed: string[]; open: string[]; compact: boolean };
 
 const displayPrefix = 'metronome.board.';
-const linkedParams = ['collapsed', 'open', 'backlog', 'density', 'monitors'];
+const linkedParams = ['collapsed', 'open', 'backlog', 'density'];
 
 function names(value: unknown) {
   return Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string') : [];
@@ -19,7 +19,7 @@ function savedDisplay(workstream: string): BoardDisplay {
     const value: unknown = JSON.parse(localStorage.getItem(displayPrefix + workstream) ?? '{}');
     if (value && typeof value === 'object') parsed = value as Record<string, unknown>;
   } catch { parsed = {}; }
-  return { collapsed: names(parsed.collapsed), open: names(parsed.open), compact: parsed.density === 'compact', monitors: parsed.monitors === 'open' };
+  return { collapsed: names(parsed.collapsed), open: names(parsed.open), compact: parsed.density === 'compact' };
 }
 
 function linksDisplay(query: URLSearchParams) {
@@ -38,7 +38,6 @@ export function boardDisplay(workstream: string): BoardDisplay {
     display.open = open;
   }
   if (query.has('density')) display.compact = query.get('density') === 'compact';
-  if (query.has('monitors')) display.monitors = query.get('monitors') === 'open';
   return display;
 }
 
@@ -47,7 +46,6 @@ export function saveBoardDisplay(workstream: string, display: BoardDisplay) {
     ...(display.collapsed.length ? { collapsed: display.collapsed } : {}),
     ...(display.open.length ? { open: display.open } : {}),
     ...(display.compact ? { density: 'compact' } : {}),
-    ...(display.monitors ? { monitors: 'open' } : {}),
   };
   try {
     if (Object.keys(value).length) localStorage.setItem(displayPrefix + workstream, JSON.stringify(value));
