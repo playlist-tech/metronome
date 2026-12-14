@@ -388,3 +388,81 @@ function AccessRequestRow({ request, workstream }: { request: AccessRequest; wor
     </Stack>}
   </Box>;
 }
+
+export function GroupsSummary({ workstream, actions, allGroups }: { workstream: Workstream; actions?: BoardActions; allGroups: string[] }) {
+  const [open, setOpen] = useState(false);
+  const manage = canManage(workstream, actions);
+  const groups = workstream.groups ?? [];
+  const label = groups.length ? groups.join(', ') : 'none';
+  return <>
+    <Button data-groups-summary={workstream.name} variant="outlined" size="small" aria-haspopup="dialog"
+      aria-label={`${manage ? 'Manage groups' : 'View groups'}: ${label}`} onClick={() => setOpen(true)}
+      sx={{ textTransform: 'none', borderRadius: '999px', gap: 1, color: 'var(--text)', borderColor: 'var(--border)', bgcolor: 'var(--surface)' }}>
+      <span data-groups-label>Groups: {label}</span>
+      <span aria-hidden="true">▾</span>
+    </Button>
+    <GroupsDialog workstream={workstream} actions={actions} allGroups={allGroups} open={open} onClose={() => setOpen(false)} />
+  </>;
+}
+
+function GroupsDialog({ workstream, actions, allGroups, open, onClose }: {
+  workstream: Workstream; actions?: BoardActions; allGroups: string[]; open: boolean; onClose: () => void;
+}) {
+  const manage = canManage(workstream, actions);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const title = useId();
+  const list = useId();
+  const groups = workstream.groups ?? [];
+  // Closing unmounts the ActionScope, which aborts the in-flight request and drops its result, so stay open until it settles.
+  const close = () => { if (!busy) onClose(); };
+  return <Dialog open={open} onClose={close} aria-labelledby={title} data-dialog="groups" fullWidth maxWidth="sm">
+    <Stack direction="row" alignItems="center" justifyContent="space-between" pr={1}>
+      <DialogTitle id={title}>Groups for <span className="mono">{workstream.name}</span></DialogTitle>
+      <IconButton aria-label="Close" disabled={busy} onClick={close}><span aria-hidden="true">×</span></IconButton>
+    </Stack>
+    <DialogContent>
+      <ActionScope workstream actions={manage ? actions : undefined} toast={toast} scope={workstream.name}>
+        <ActionBusy onChange={setBusy} />
+        <Typography id={list} component="h3" variant="subtitle2" sx={{ pb: 0.5 }}>Groups ({groups.length})</Typography>
+        {groups.length ? <Stack component="ul" aria-labelledby={list} spacing={0} sx={{ listStyle: 'none', m: 0, p: 0 }}>
+          {groups.map(group => <GroupRow key={group} group={group} groups={groups} workstream={workstream} manage={manage} />)}
+        </Stack> : <Typography data-groups-empty variant="body2" color="text.secondary">Not in any group</Typography>}
+        {manage && <AddGroup workstream={workstream} groups={groups} options={allGroups.filter(group => !groups.includes(group))} />}
+      </ActionScope>
+    </DialogContent>
+    <DialogActions><Button data-key="groups-done" disabled={busy} onClick={close}>Done</Button></DialogActions>
+  </Dialog>;
+}
+
+const groupsAction = (workstream: Workstream, groups: string[], success: string): Action => ({
+  name: 'set-groups', path: `${workstreamPath(workstream)}/groups`, body: JSON.stringify({ groups }), success,
+});
+
+function GroupRow({ group, groups, workstream, manage }: { group: string; groups: string[]; workstream: Workstream; manage: boolean }) {
+  const scope = useActionScope();
+  return <Stack component="li" data-group={group} direction="row" alignItems="center" gap={1.5} sx={{ borderTop: '1px solid var(--border)', py: 1 }}>
+    <Typography variant="body2" className="mono" sx={{ flex: 1, overflowWrap: 'anywhere' }}>{group}</Typography>
+    {manage && scope && <Button size="small" variant="outlined" color="error" data-group-remove={group} aria-label={`Remove from group ${group}`} disabled={scope.busy}
+      onClick={() => scope.submit(groupsAction(workstream, groups.filter(entry => entry !== group), `Removed ${workstream.name} from ${group}.`))}>Remove</Button>}
+  </Stack>;
+}
+
+function AddGroup({ workstream, groups, options }: { workstream: Workstream; groups: string[]; options: string[] }) {
+  const scope = useActionScope();
+  const [value, setValue] = useState('');
+  const [picked, setPicked] = useState<string | null>(null);
+  const name = value.trim();
+  const action: Action = { ...groupsAction(workstream, [...groups, name], `Added ${workstream.name} to ${name}.`), onSaved: () => { setValue(''); setPicked(null); } };
+  const retry = useRetry(action);
+  if (!scope) return null;
+  return <Box component="form" data-add-group onSubmit={event => { event.preventDefault(); if (name && !scope.busy) scope.submit(action, retry?.id); }}>
+    <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" mt={2}>
+      <Autocomplete freeSolo options={options} value={picked} inputValue={value}
+        onChange={(_, next) => setPicked(next)} onInputChange={(_, next) => setValue(next)} sx={{ flex: 1, minWidth: 220 }}
+        renderInput={params => <TextField {...params} name="group" size="small" label="Add to a group or name a new one" />} />
+      <Button type="submit" variant="contained" data-action="set-groups" disabled={!name} aria-disabled={scope.busy || undefined}
+        aria-label={retry ? 'Retry: Add to group' : 'Add to group'}>{retry ? 'Retry: Add' : 'Add'}</Button>
+    </Stack>
+  </Box>;
+}
