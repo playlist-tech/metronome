@@ -99,7 +99,9 @@ with a warning note (CLI `note warning: …`, MCP `notes`, the board's assignmen
 board, dropping a Backlog card on Refine opens the runner picker from `GET /v1/board/refine-runners`, which
 returns the `RefineRunner` shape: the stage's stored refine dispatchers with their free slots, then the signed-in
 person's own refine check-ins, shown as away after 15 minutes without one. Other people's runners are not
-listed. Choosing a runner sends one `refine start` with `runner` set, which assigns the item to that runner and
+listed. While that read is in flight the picker says it is reading the runners, and when it fails it says the
+runners could not be read; in both cases it offers no choice, including First free refine runner, and sends
+nothing. Each opening of the picker reads again. Choosing a runner sends one `refine start` with `runner` set, which assigns the item to that runner and
 starts refining it; First free refine runner sends it with `unassign: true`, which clears any assignment the item
 carries and starts refining it. Either applies the assign or unassign command's permission check and `refine
 start`'s together, the same checks the CLI and MCP apply, and writes both changes or neither: when either check
