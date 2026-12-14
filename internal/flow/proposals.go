@@ -432,7 +432,9 @@ func (e *Engine) ConfirmAction(ctx context.Context, actor, requestID, proposalID
 			if err := d.s.planApprovalRefusal(it, actor); err != nil {
 				return err
 			}
-			d.approvePlan(it, args.Tier, p.PlanSeq, nil, &args.Tier)
+			if err := d.approvePlan(it, args.Tier, p.PlanSeq, nil, &args.Tier); err != nil {
+				return err
+			}
 		default:
 			return fail(CodeInvalid, "unknown proposal kind %q", p.Kind)
 		}

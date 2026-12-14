@@ -344,9 +344,14 @@ merge requirement.
     item-level Release when the setting changed keeps the rule for `release.deploy` off. With it off, an item
     counts as deployed once every slice that is not dropped has merged (a slice member once it has merged; if
     none of its tagged slices remain, the whole item counts). A tagged release choice that has not been approved is discarded when its
-    plan is declined, the item is parked or dropped. Approving the plan always settles the choice: if the named
-    release has started or is gone, the approval records a note, the item joins nothing, and it can then be added
-    to a release directly. A member records `via_plan` when its plan's approval added it; sending that plan back
+    plan is declined, the item is parked or dropped. Approving the plan settles a choice that names an existing
+    release: if that release has started or is gone, the approval records a note, the item joins nothing, and it
+    can then be added to a release directly. Approval of a plan whose proposed new release fails validation, such
+    as a rollout plan stored before rollouts had to reach everyone, is refused as invalid with the validation
+    message, by every approval path: the plan is not approved, no slices or release are created, and the item
+    stays in planning with its proposal, so the plan can be proposed again with a valid release and approved.
+    The plan gate does not approve such a plan automatically; it waits for a person, and the proposal's result
+    notes the refusal. A member records `via_plan` when its plan's approval added it; sending that plan back
     withdraws the membership while the release has not started, so the same plan, with the same release, can be
     proposed again. A release left with no members stays planned and can be joined. A release starts
     on the first tick after every member that is not dropped is deployed. Without a rollout plan it waits
