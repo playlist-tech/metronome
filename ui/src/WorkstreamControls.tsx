@@ -415,6 +415,11 @@ function GroupsDialog({ workstream, actions, allGroups, open, onClose }: {
   const title = useId();
   const list = useId();
   const groups = workstream.groups ?? [];
+  // set-groups replaces the whole list and refresh() is not awaited, so edits build on the last list we know was stored rather than the one captured at render.
+  const known = useRef(groups);
+  const shown = groups.join('\n');
+  useEffect(() => { known.current = workstream.groups ?? []; }, [shown]);
+  const store: GroupStore = { latest: () => known.current, saved: list => { known.current = storedGroups(list); } };
   // Closing unmounts the ActionScope, which aborts the in-flight request and drops its result, so stay open until it settles.
   const close = () => { if (!busy) onClose(); };
   return <Dialog open={open} onClose={close} aria-labelledby={title} data-dialog="groups" fullWidth maxWidth="sm">
@@ -427,39 +432,58 @@ function GroupsDialog({ workstream, actions, allGroups, open, onClose }: {
         <ActionBusy onChange={setBusy} />
         <Typography id={list} component="h3" variant="subtitle2" sx={{ pb: 0.5 }}>Groups ({groups.length})</Typography>
         {groups.length ? <Stack component="ul" aria-labelledby={list} spacing={0} sx={{ listStyle: 'none', m: 0, p: 0 }}>
-          {groups.map(group => <GroupRow key={group} group={group} groups={groups} workstream={workstream} manage={manage} />)}
+          {groups.map(group => <GroupRow key={group} group={group} store={store} workstream={workstream} manage={manage} />)}
         </Stack> : <Typography data-groups-empty variant="body2" color="text.secondary">Not in any group</Typography>}
-        {manage && <AddGroup workstream={workstream} groups={groups} options={allGroups.filter(group => !groups.includes(group))} />}
+        {manage && <AddGroup workstream={workstream} store={store} options={allGroups.filter(group => !groups.includes(group))} />}
       </ActionScope>
     </DialogContent>
     <DialogActions><Button data-key="groups-done" disabled={busy} onClick={close}>Done</Button></DialogActions>
   </Dialog>;
 }
 
-const groupsAction = (workstream: Workstream, groups: string[], success: string): Action => ({
+type GroupStore = { latest: () => string[]; saved: (groups: string[]) => void };
+
+// Mirrors flow.NormaliseGroups, which lowercases, de-duplicates and sorts what it stores.
+const storedGroups = (groups: string[]) => [...new Set(groups.map(group => group.toLowerCase()))].sort();
+
+const groupsAction = (workstream: Workstream, store: GroupStore, groups: string[], success: string): Action => ({
   name: 'set-groups', path: `${workstreamPath(workstream)}/groups`, body: JSON.stringify({ groups }), success,
+  onSaved: () => store.saved(groups),
 });
 
-function GroupRow({ group, groups, workstream, manage }: { group: string; groups: string[]; workstream: Workstream; manage: boolean }) {
+function GroupRow({ group, store, workstream, manage }: { group: string; store: GroupStore; workstream: Workstream; manage: boolean }) {
   const scope = useActionScope();
+  const remove = () => {
+    if (!scope) return;
+    const latest = store.latest();
+    if (!latest.includes(group)) return;
+    const action = groupsAction(workstream, store, latest.filter(entry => entry !== group), `Removed ${workstream.name} from ${group}.`);
+    scope.submit({ ...action,
+      // The row and its button unmount once the group is gone, which drops focus to the page body where Escape no longer reaches the dialog.
+      onSaved: () => { action.onSaved?.(); refocus(addGroupField); }, onError: () => refocus(addGroupField) });
+  };
   return <Stack component="li" data-group={group} direction="row" alignItems="center" gap={1.5} sx={{ borderTop: '1px solid var(--border)', py: 1 }}>
     <Typography variant="body2" className="mono" sx={{ flex: 1, overflowWrap: 'anywhere' }}>{group}</Typography>
     {manage && scope && <Button size="small" variant="outlined" color="error" data-group-remove={group} aria-label={`Remove from group ${group}`} disabled={scope.busy}
-      onClick={() => scope.submit({ ...groupsAction(workstream, groups.filter(entry => entry !== group), `Removed ${workstream.name} from ${group}.`),
-        // The row and its button unmount once the group is gone, which drops focus to the page body where Escape no longer reaches the dialog.
-        onSaved: () => refocus(addGroupField), onError: () => refocus(addGroupField) })}>Remove</Button>}
+      onClick={remove}>Remove</Button>}
   </Stack>;
 }
 
-function AddGroup({ workstream, groups, options }: { workstream: Workstream; groups: string[]; options: string[] }) {
+function AddGroup({ workstream, store, options }: { workstream: Workstream; store: GroupStore; options: string[] }) {
   const scope = useActionScope();
   const [value, setValue] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
   const name = value.trim();
-  const action: Action = { ...groupsAction(workstream, [...groups, name], `Added ${workstream.name} to ${name}.`), onSaved: () => { setValue(''); setPicked(null); } };
-  const retry = useRetry(action);
+  const build = (): Action => {
+    const latest = store.latest();
+    const action = groupsAction(workstream, store, latest.some(group => group === name.toLowerCase()) ? latest : [...latest, name], `Added ${workstream.name} to ${name}.`);
+    return { ...action, onSaved: () => { action.onSaved?.(); setValue(''); setPicked(null); } };
+  };
+  const retry = useRetry(build());
   if (!scope) return null;
-  return <Box component="form" data-add-group onSubmit={event => { event.preventDefault(); if (name && !scope.busy) scope.submit(action, retry?.id); }}>
+  return <Box component="form" data-add-group onSubmit={event => { event.preventDefault(); if (!name || scope.busy) return;
+    const action = build();
+    scope.submit(action, retry && sameAction(retry, action) ? retry.id : undefined); }}>
     <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" mt={2}>
       <Autocomplete freeSolo options={options} value={picked} inputValue={value}
         onChange={(_, next) => setPicked(next)} onInputChange={(_, next) => setValue(next)} sx={{ flex: 1, minWidth: 220 }}

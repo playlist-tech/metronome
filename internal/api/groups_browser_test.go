@@ -137,3 +137,36 @@ func TestBoardPageGroupsRefusedChange(t *testing.T) {
 		t.Fatalf("refused change wrote events: %+v", events)
 	}
 }
+
+func TestBoardPageGroupsQuickEditsKeepEachOther(t *testing.T) {
+	boardBrowserPath(t)
+	fixture := groupsFixture(t)
+	page := fixture.page
+	page.open("/?workstream=default")
+	fixture.signIn()
+	page.waitFor(groupsLabel + ` === 'Groups: none'`)
+	openGroups(page)
+	// Hold board reads so the second edit is made before the first one's refresh reaches the dialog.
+	page.eval(`(() => {
+		window.heldReads = [];
+		const fetch = window.fetch;
+		window.fetch = (url, options) => {
+			const path = String(url);
+			if (path !== '/v1/board' && !path.startsWith('/v1/events')) return fetch(url, options);
+			return new Promise(resolve => window.heldReads.push(() => resolve(fetch(url, options))));
+		};
+		return true;
+	})()`)
+	addGroup(page, "alpha")
+	page.waitFor(toastText + ` === 'Added default to alpha.' && !` + actionButton("set-groups") + `.getAttribute('aria-disabled')`)
+	page.check(groupsLabel + ` === 'Groups: none'`)
+	addGroup(page, "beta")
+	page.waitFor(toastText + ` === 'Added default to beta.'`)
+	var got []string
+	fixture.eng.View(func(s *flow.State) { got = s.Workstreams["default"].Groups })
+	if len(got) != 2 || got[0] != "alpha" || got[1] != "beta" {
+		t.Fatalf("groups after two quick adds = %v", got)
+	}
+	page.eval(`(() => { const held = window.heldReads; window.heldReads = []; held.forEach(release => release()); return true; })()`)
+	page.waitFor(groupRow("alpha") + ` && ` + groupRow("beta") + ` && ` + groupsLabel + ` === 'Groups: alpha, beta'`)
+}
