@@ -357,6 +357,7 @@ func renameFieldClassification() map[string]string {
 			storedSettings.review{struct}
 			Item.PendingRank{struct} Item.Ranking{struct} Item.Watch{struct} ItemWatch.Findings[]{struct}
 			Finding.Reactions[]{struct} SourceSpec.Watch{struct}
+			WatchSpec.Notify[]{struct} Workstream.Notify[]{struct} StoredSource.notices[]{struct}
 		`,
 
 		"identity": `
@@ -422,6 +423,7 @@ func renameFieldClassification() map[string]string {
 			RolloutStepResult.Audience RolloutStepResult.Evidence RolloutStepResult.Reason RolloutStepResult.Summary
 			Finding.Summary Finding.Details Finding.Evidence[] Finding.Attributes{value} Finding.Component
 			ItemWatch.Component ItemWatch.Key Ranking.Reason Ranking.Ask Ranking.Evidence[] WatchSpec.Component
+			NotifyTarget.Destination noticeMark.Component noticeMark.Key
 			RefineDecision.Criteria[] RefineDecision.Reason RefineDecision.Evidence[]
 			RefineSendBack.Reason
 		`,
@@ -430,6 +432,7 @@ func renameFieldClassification() map[string]string {
 			AccessRequest.Status AccessRequest.Workstream State.accessRequests{key}
 			Finding.ID Finding.Attributes{key} FindingReaction.By FindingReaction.Reaction ItemWatch.Source
 			Ranking.Actor Ranking.By Ranking.ConfirmedBy WatchSpec.DedupeKey WatchSpec.Owner WatchSpec.Window
+			NotifyTarget.Notifier NotifyTarget.On[]
 			Item.RefineRunID Item.Refinement{struct} RefineDecision.Outcome RefineDecision.Owner Refinement.AcceptedBy
 			Refinement.Ask Refinement.DecidedBy Refinement.RefineDecision{struct} Refinement.RunID
 			Item.refineSentBack{struct} Item.lastRefineRunID RefineHistory.PreviousRun RefineHistory.SentBack{struct}

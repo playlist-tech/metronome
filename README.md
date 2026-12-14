@@ -20,6 +20,7 @@ Contributors can configure a fork as their branch push repository while keeping 
 against the upstream repository. See [instance configuration](docs/configuration.md) and [runner briefs](docs/runners.md).
 
 - [SPEC.md](SPEC.md): the full design.
+- [ARCHITECTURE.md](ARCHITECTURE.md): what Metronome is for, its pillars and invariants, and whether a change fits.
 - [DECISIONS.md](DECISIONS.md): a frozen history of earlier decisions and design-review findings. New decisions
   go into SPEC.md, the docs and PR descriptions.
 - [docs/runners.md](docs/runners.md): how agents take work and hand it back.

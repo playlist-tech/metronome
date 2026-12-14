@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -177,7 +178,7 @@ func TestWatcherSettingsArePatchedAndCleared(t *testing.T) {
 	h := watcherHarness(t, flow.WatchSpec{Component: "checkout", DedupeKey: "fingerprint", Window: "1h", Owner: "pat"})
 	h.ok(h.eng.SetSource(ctx(), "operator", "", "default", "checkout-watch", flow.SourcePatch{Watch: &flow.WatchPatch{RateLimit: intp(5)}}))
 	h.eng.View(func(s *flow.State) {
-		if w := s.Workstreams["default"].Sources["checkout-watch"].Watch; w == nil || *w != (flow.WatchSpec{Component: "checkout", DedupeKey: "fingerprint", Window: "1h", RateLimit: 5, Owner: "pat"}) {
+		if w := s.Workstreams["default"].Sources["checkout-watch"].Watch; w == nil || !reflect.DeepEqual(*w, flow.WatchSpec{Component: "checkout", DedupeKey: "fingerprint", Window: "1h", RateLimit: 5, Owner: "pat"}) {
 			t.Fatalf("patched watch = %+v", w)
 		}
 	})

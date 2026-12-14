@@ -1,6 +1,6 @@
 import { Accordion, AccordionDetails, AccordionSummary, Box, Button, ButtonBase, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, List, ListItemButton, ListItemText, ListSubheader, Menu, MenuItem, Paper, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react';
-import type { Board, Item, Slice } from './api';
+import type { Board, Item, NotifyTarget, Slice } from './api';
 import { ActionScope, useActionScope, type BoardActions } from './BoardActions';
 import { CapacityChip, ItemCard, SlotHolders } from './Columns';
 import { deploysOf } from './deploys';
@@ -89,11 +89,16 @@ function ColumnsMenu({ customised, onExpandAll, onCollapseAll, onReset }: { cust
 
 type Carry = { kind: 'release' | 'deploy'; id: string; title: string; ok: boolean; reason: string };
 
+const notifyWhen = (on: NotifyTarget['on']) =>
+  on?.includes('escalation') ? on.includes('new_cluster') ? 'a new cluster or tier escalation' : 'a tier escalation' : 'a new cluster';
+
 function monitorsFromWatchers(board: Board, workstream: string | undefined): Monitor[] {
   return (board.loops ?? []).filter(loop => loop.watcher && !!workstream && loop.workstream === workstream).map((loop, index) => ({
     id: `L${index}`, name: loop.target ?? loop.name ?? 'watcher', watches: loop.summary ?? 'watcher',
     cadence: 'on its schedule', lastRun: loop.last_run_at ? new Date(loop.last_run_at).toLocaleTimeString() : 'not run yet', findings: 0,
     state: loop.state === 'failing' ? 'failing' : loop.state === 'stopped' ? 'alerting' : 'healthy', stage: 'Backlog',
+    targets: (loop.notify_targets ?? []).map(target => `${target.notifier} → ${target.destination} on ${notifyWhen(target.on)}`),
+    notifyError: loop.notifications?.failed ? loop.notifications.last_error : undefined,
   }));
 }
 
@@ -256,7 +261,7 @@ const monitorIdeas = [
 ];
 
 const monitorIsNot = [
-  ['Not paging or alerting', 'its findings wait in Backlog to be ranked.'],
+  ['Not a replacement for your observability', 'it can notify through a notifier your team registers, and its findings wait in Backlog to be ranked.'],
   ['Not your tracker sync', 'mirroring a tracker\'s backlog is an intake source.'],
   ['Not a runner', 'dispatchers and runners do the work.'],
   ['Never past your limits', 'while Backlog is full, a new finding opens no item.'],
@@ -307,6 +312,10 @@ function MonitorsDialog({ open, monitors, onClose, onExited }: { open: boolean; 
           <Typography variant="body2" sx={{ fontSize: '0.75rem' }}>
             Last run {monitor.lastRun} · {monitor.findings} {monitor.findings === 1 ? 'finding' : 'findings'} in Backlog
           </Typography>
+          <Typography variant="body2" color="text.secondary" data-monitor-targets={monitor.targets.length} sx={{ fontSize: '0.75rem' }}>
+            Notifies: {monitor.targets.length ? monitor.targets.join('; ') : 'nobody'}
+          </Typography>
+          {monitor.notifyError && <Typography variant="body2" color="error" data-monitor-notify-error sx={{ fontSize: '0.75rem' }}>Last notifier failure: {monitor.notifyError}</Typography>}
         </Paper>)}
       </Stack> : <>
         <MonitorSection title="Ideas" name="ideas"><TermList entries={monitorIdeas} /></MonitorSection>

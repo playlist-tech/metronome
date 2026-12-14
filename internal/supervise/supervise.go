@@ -7,6 +7,8 @@ import (
 	"io"
 	"sync"
 	"time"
+
+	"github.com/jystringfellow/metronome/internal/flow"
 )
 
 var ErrLoopStopped = errors.New("loop stopped")
@@ -15,6 +17,7 @@ type Loop struct {
 	Skill                                         string
 	Sandboxed                                     bool
 	Watcher                                       bool
+	Notify                                        []flow.NotifyTarget
 	Name, Kind, Workstream, Target, Stage, Origin string
 	Every                                         time.Duration
 	Revision                                      int64

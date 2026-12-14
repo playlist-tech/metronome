@@ -453,7 +453,7 @@ for chart checks and image upgrades.
   registered intake command actors and operators. With authentication off, actors are self-asserted;
   use [OIDC](authentication.md) to verify their identities.
 - `commands`: optional registry of executable argument arrays. Each entry has a unique `name`, `kind`
-  (`intake`, `dispatch` or `publish`), and `command` (argv). Optional `actor` defaults to the instance actor;
+  (`intake`, `dispatch`, `publish` or `notify`, the last for [watcher notifiers](intake.md#watcher-notifications)), and `command` (argv). Optional `actor` defaults to the instance actor;
   `github_owner` and `github_permissions` apply only to intake and publish, and behave for a stored
   publisher as they do for a `publish` entry in the file, including `github_owner: repo`; a stored publisher
   cannot choose another owner. In GitHub App discovery mode, a stored
@@ -465,6 +465,9 @@ for chart checks and image upgrades.
   at most 256 bytes, without controls or credentials. Pass them as `METRONOME_PARAM_<UPPERCASE_NAME>`,
   replacing the inherited parameter namespace; never substitute them into argv. Treat values as data
   in your command and don't put secrets in them: they are persisted with the stored definition.
+  A `notify` command takes no `params`; optional `destination_pattern` is a Go regex matched against the
+  entire destination a workstream owner gives a target of that notifier, and is rejected on other kinds.
+  Without it, any destination is accepted. See [watcher notifications](intake.md#watcher-notifications).
   Optional `cancel` (dispatch only) is an argv that cancels one remote task. It is rejected for intake
   commands and when it is empty or its executable is empty. Loop health and loop logs redact its
   arguments like `command`. When a remote stored dispatcher using this command stages a pending update,

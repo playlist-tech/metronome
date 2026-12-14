@@ -27,11 +27,13 @@ const (
 var watchKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
 
 type WatchSpec struct {
-	Component string `json:"component"`
-	DedupeKey string `json:"dedupe_key"`
-	Window    string `json:"window,omitempty"`
-	RateLimit int    `json:"rate_limit,omitempty"`
-	Owner     string `json:"owner"`
+	Component string         `json:"component"`
+	DedupeKey string         `json:"dedupe_key"`
+	Window    string         `json:"window,omitempty"`
+	RateLimit int            `json:"rate_limit,omitempty"`
+	Owner     string         `json:"owner"`
+	Notify    []NotifyTarget `json:"notify,omitempty"`
+	NotifyOff bool           `json:"notify_off,omitempty"`
 }
 
 func (w WatchSpec) Validate() error {
@@ -52,7 +54,15 @@ func (w WatchSpec) Validate() error {
 	if !ValidActor(w.Owner) {
 		return fail(CodeInvalid, "a watcher needs an owner for the items it opens")
 	}
+	if w.NotifyOff && len(w.Notify) > 0 {
+		return fail(CodeInvalid, "a watcher with notifications off names no notification targets")
+	}
 	return nil
+}
+
+func (w WatchSpec) equal(o WatchSpec) bool {
+	return w.Component == o.Component && w.DedupeKey == o.DedupeKey && w.Window == o.Window && w.RateLimit == o.RateLimit &&
+		w.Owner == o.Owner && w.NotifyOff == o.NotifyOff && slices.EqualFunc(w.Notify, o.Notify, NotifyTarget.equal)
 }
 
 func (w WatchSpec) WindowDuration() time.Duration {
@@ -186,21 +196,27 @@ func (e *Engine) RecordFindings(ctx context.Context, actor, requestID, workstrea
 		if batch.readyFull > 0 {
 			d.note("%d findings from watcher %s would have opened items while Ready is full; dropped", batch.readyFull, source)
 		}
+		if batch.noticesHeld > 0 {
+			d.note("%d notifications from watcher %s held back by its rate limit", batch.noticesHeld, source)
+		}
 		return nil
 	})
 }
 
 type findingBatch struct {
-	d          *decider
-	workstream string
-	source     string
-	spec       WatchSpec
-	budget     watchBudget
-	readyRoom  int
-	readyFull  int
-	opened     map[clusterKey]string
-	added      map[string]int
-	nextRank   int
+	d           *decider
+	workstream  string
+	source      string
+	spec        WatchSpec
+	budget      watchBudget
+	readyRoom   int
+	readyFull   int
+	opened      map[clusterKey]string
+	added       map[string]int
+	nextRank    int
+	tiers       map[string]int
+	notices     []noticeMark
+	noticesHeld int
 }
 
 func newFindingBatch(d *decider, workstream, source string, spec WatchSpec) *findingBatch {
@@ -211,6 +227,7 @@ func newFindingBatch(d *decider, workstream, source string, spec WatchSpec) *fin
 		opened:    map[clusterKey]string{},
 		added:     map[string]int{},
 		nextRank:  d.s.nextBacklogRank(workstream),
+		tiers:     map[string]int{},
 	}
 }
 
@@ -233,13 +250,31 @@ func (b *findingBatch) record(f Finding) {
 	}
 	if (itemID != "" && b.stored(itemID) >= maxFindingsPerItem) || readyFull || !b.budget.take() {
 		b.d.emit(EvFindingsDropped, findingsDropped{Workstream: b.workstream, Source: b.source, ItemID: itemID, Component: key.component, Key: key.key, Count: 1})
+		if readyFull {
+			b.notify(NotifyNewCluster, key, "", f, findingTier(f))
+		}
 		return
 	}
+	var trigger NotifyTrigger
 	if itemID == "" {
 		itemID = b.open(key, f)
+		b.tiers[itemID] = findingTier(f)
+		trigger = NotifyNewCluster
+	} else if b.escalates(itemID, f) {
+		trigger = NotifyEscalation
 	}
 	b.added[itemID]++
 	b.d.emit(EvFindingRecorded, findingRecorded{Workstream: b.workstream, Source: b.source, ItemID: itemID, Component: key.component, Key: key.key, Finding: f})
+	if trigger != "" {
+		b.notify(trigger, key, itemID, f, b.tiers[itemID])
+	}
+}
+
+func findingTier(f Finding) int {
+	if f.Tier != nil {
+		return *f.Tier
+	}
+	return 1
 }
 
 func (b *findingBatch) stored(itemID string) int {
@@ -252,10 +287,7 @@ func (b *findingBatch) stored(itemID string) int {
 
 func (b *findingBatch) open(key clusterKey, f Finding) string {
 	id := b.d.nextItemID()
-	tier := 1
-	if f.Tier != nil {
-		tier = *f.Tier
-	}
+	tier := findingTier(f)
 	rank := b.nextRank
 	b.nextRank++
 	b.readyRoom--

@@ -111,7 +111,7 @@ a source as a watcher with `--watch-component NAME --watch-dedupe-key KEY --watc
 `source set`, plus optional `--watch-window D` (default `24h`) and `--watch-rate-limit N` (default `0`, no
 limit). On `source set` any one of these flags changes just that setting of an existing watcher, and
 `--no-watch` turns the watcher back into a plain source. Over HTTP the same settings are the source's `watch`
-object: `component`, `dedupe_key`, `owner`, `window` and `rate_limit`; a `source set` patch changes only the
+object: `component`, `dedupe_key`, `owner`, `window`, `rate_limit`, `notify` and `notify_off`; a `source set` patch changes only the
 fields it names, and `"no_watch": true` clears the watcher. A watcher cannot be paired with a publisher, and dispatchers and publishers cannot
 be watchers.
 
@@ -139,10 +139,71 @@ example `{"fingerprint":"E1"}`. At most 100 findings are accepted per round.
 - People react to a finding with `metronome backlog react ITEM FINDING useful|not_useful|mute`
   (`POST /v1/items/{id}/findings/{finding}/reaction`). Each person keeps one current reaction per finding.
   The watcher sees its items, findings, reactions and drop counts in the `METRONOME_ITEMS` snapshot and on
-  the board, and decides what to do with them; Metronome does not suppress findings itself.
+  the board, and decides what to do with them; Metronome does not suppress findings itself. A `mute` does stop
+  the finding's cluster from notifying anyone; see [watcher notifications](#watcher-notifications).
 - `GET /v1/board` carries a summary of each item's `watch`: `count`, `dropped`, and each finding's `id`,
   `summary`, `tier`, timestamps and `reactions`, without `details`, `evidence`, `attributes` or `component`.
   `GET /v1/board?findings=full` returns every finding in full, as the `METRONOME_ITEMS` snapshot does.
+
+#### Watcher notifications
+
+A watcher can also tell a person about a finding, through a chat tool, a paging service or any other system
+the team already uses. Metronome holds no code for any of those systems. An operator registers a notifier as a
+command in the instance file's `commands`, the same registry as source commands, with `"kind": "notify"`:
+
+```json
+"commands": [{"name": "chat", "kind": "notify", "command": ["./notify-chat.sh"]}]
+```
+
+A notifier takes no `params`, `github_owner` or `github_permissions`. Metronome decides when to call it and
+records the outcome; whether a notification pages someone is the notifier's and the team's choice.
+
+Workstream owners choose a target's destination, so an operator limits where a notifier may send with an
+optional `destination_pattern`, a Go regex matched against the entire destination:
+
+```json
+"commands": [{"name": "chat", "kind": "notify", "command": ["./notify-chat.sh"], "destination_pattern": "#checkout(-[a-z]+)?"}]
+```
+
+A target whose destination does not match is rejected when it is set, and a stored target that no longer
+matches after the operator tightens the pattern is not sent and is recorded as a failure. Without a pattern,
+any destination is accepted.
+
+- **Targets.** A watcher names zero or more notification targets with `--watch-notify NOTIFIER=DESTINATION`,
+  repeated for each target. The destination is a string the notifier interprets, such as a channel or a person,
+  at most 256 bytes on one line. A target fires on a new cluster by default; end the value with `@escalation`
+  to fire only on a tier escalation, `@both` for both, or `@new_cluster` to say so explicitly. Only a suffix
+  that is exactly one of those three words is read as the trigger, so `chat=pat@example.com` keeps its whole
+  destination. On `source set`, `--watch-notify` replaces the watcher's targets and `--watch-no-notify` turns
+  its notifications off. Over HTTP the targets are the `watch` object's `notify` array of
+  `{"notifier", "destination", "on"}`, with `on` holding `new_cluster`, `escalation` or both, and
+  `"notify_off": true` turns notifications off. Every notifier must be registered with kind `notify`.
+- **Workstream default.** `metronome workstream set NAME --notify NOTIFIER=DESTINATION ...`
+  (`POST /v1/workstreams/{name}/notify` with `{"targets": [...]}`) registers the workstream's default
+  targets, and `--no-notify` clears them. A watcher added after that, or a source that becomes a watcher,
+  copies the default targets unless it names its own or turns notifications off with `--watch-no-notify`.
+  Existing watchers keep their targets.
+- **When it fires.** A finding that opens a new cluster notifies targets that fire on a new cluster. A
+  finding that raises an open cluster's predicted tier notifies targets that fire on an escalation. A finding
+  dropped because Backlog is full still notifies targets that fire on a new cluster, and says that it opened
+  no item. A finding dropped by the rate limit or by the 500-finding cap does not notify.
+- **Window and rate limit.** One component and dedupe key value notifies of a new cluster at most once per
+  window, so later findings in the window, including more Backlog-full drops, do not notify again. With a
+  `rate_limit`, the watcher sends at most that many notifications per window; the intake result notes how many
+  were held back.
+- **Mute.** A cluster any of whose findings currently carries a `mute` reaction sends no further notifications.
+- **The notification.** The notifier gets one JSON object on stdin per target: `workstream`, `watcher`,
+  `component`, `title` (the finding's summary), `tier`, `trigger` (`new_cluster` or `escalation`), `item_id`
+  and `opened_item` (false when Backlog was full), `destination`, `link` and a one-line `text`. With
+  `board_url` set, `link` is the item's board page, or the workstream's board when no item opened. The
+  command runs without GitHub or Metronome credentials, with the instance's secret-file environment and
+  `METRONOME_WORKSTREAM`, and has 30 seconds to exit 0. All notifiers in one intake round share a 30 second
+  budget, so a slow or hung notifier delays the next round by at most that long: a notifier still running when
+  the budget runs out is stopped, and targets not yet reached are not sent and are recorded as failed.
+- **Failure.** A notifier that exits nonzero or times out does not fail the intake round: the findings are
+  already recorded. The watcher's loop health counts sent and failed notifications in `notifications`, with
+  the last failure, and lists the watcher's `notify_targets`. A notification decided in a round is sent once;
+  a failed one is not retried.
 
 ### Migrate open items to a stored source
 

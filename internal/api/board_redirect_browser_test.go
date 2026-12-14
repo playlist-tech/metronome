@@ -32,6 +32,7 @@ const (
 	// pageAlert is an alert other than the sign-in-required banner, which MUI also renders as role="alert".
 	pageAlert = `document.querySelector('[role="alert"]:not([data-auth="sign-in-required"])')`
 	// watchConfigFetches counts the page's /v1/auth/config fetches that have settled and are still pending.
+	watchFinishedReads = `(() => { const fetch = window.fetch; window.finishedPending = 0; window.finishedSettled = 0; window.fetch = (path, options) => { const response = fetch(path, options); if (typeof path !== 'string' || !path.startsWith('/v1/board/finished')) return response; window.finishedPending++; response.then(() => {}, () => {}).finally(() => { window.finishedPending--; window.finishedSettled++; }); return response; }; return true; })()`
 	watchConfigFetches = `(() => { const fetch = window.fetch; window.configPending = 0; window.configSettled = 0; window.fetch = (path, options) => { const response = fetch(path, options); if (path !== '/v1/auth/config') return response; window.configPending++; response.then(() => {}, () => {}).finally(() => { window.configPending--; window.configSettled++; }); return response; }; return true; })()`
 )
 
@@ -997,6 +998,7 @@ func (fixture *boardRedirectBrowser) openLiveSession(path string) *http.Cookie {
 	cookie := fixture.seedSession("pat")
 	fixture.page.setSessionCookie(cookie.Name, cookie.Value)
 	fixture.page.call("Page.addScriptToEvaluateOnNewDocument", map[string]string{"source": watchConfigFetches}, true)
+	fixture.page.call("Page.addScriptToEvaluateOnNewDocument", map[string]string{"source": watchFinishedReads}, true)
 	fixture.page.navigate(path)
 	fixture.page.waitFor(liveBoard)
 	fixture.page.eval(watchSilentStarts)
@@ -1005,6 +1007,11 @@ func (fixture *boardRedirectBrowser) openLiveSession(path string) *http.Cookie {
 		fixture.t.Fatal("signed-in landing read config or started sign-in")
 	}
 	return cookie
+}
+
+func (fixture *boardRedirectBrowser) settleFinishedReads() {
+	fixture.t.Helper()
+	fixture.page.waitFor(`window.finishedSettled > 0 && window.finishedPending === 0`)
 }
 
 func (fixture *boardRedirectBrowser) noRestartLoop(wantStarts int) {
@@ -1036,6 +1043,7 @@ func TestBoardPageRestartRecovery(t *testing.T) {
 				}
 				prior := fixture.service.Load()
 				for restart := 1; restart <= 2; restart++ {
+					fixture.settleFinishedReads()
 					timeOrigin := string(page.eval(`performance.timeOrigin`))
 					fixture.restart()
 					if fixture.whoami(old) != nil {
@@ -1467,6 +1475,7 @@ func TestBoardPageFinishedReadNoticesLostSession(t *testing.T) {
 	page := fixture.page
 	old := fixture.openLiveSession("/?workstream=default&view=done")
 	page.allowOptionalErrors(browserErrorEntry{"/v1/board/finished", 401})
+	page.waitFor(`document.querySelector('[data-key="done-filter:deployed"]')`)
 	page.setSessionCookie(old.Name, "missing")
 	page.click(`[data-key="done-filter:deployed"]`)
 	page.waitFor(requiredUI + ` && window.configPending === 0`)

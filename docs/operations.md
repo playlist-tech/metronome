@@ -186,6 +186,10 @@ containing any of them. Take a backup and upgrade standby readers before adding 
 To roll back across that event boundary, stop the upgraded service and restore a pre-upgrade backup before
 starting the older binary, losing subsequent writes.
 
+`watch_notified` and `workstream_notify_set` are also forward-only: an older binary fails replay once a
+watcher decides to send a notification or a workstream registers default notification targets. Take a backup
+and upgrade standby readers before registering a notifier; to roll back, restore a pre-upgrade backup.
+
 Dropping a slice records `slice_dropped` and, when no non-dropped slices remain, `item_dropped`.
 An active slice lease is closed first in the same transaction. These events are forward-only: an
 older standby reader that does not recognize either event cannot take over a log containing it.

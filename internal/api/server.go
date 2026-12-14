@@ -75,6 +75,10 @@ type IntakeRequest struct {
 	Findings   *[]flow.Finding     `json:"findings,omitempty"`
 }
 
+type WorkstreamNotifyRequest struct {
+	Targets []flow.NotifyTarget `json:"targets"`
+}
+
 type RankConfirmAboveRequest struct {
 	ConfirmAbove int `json:"confirm_above"`
 }
@@ -632,6 +636,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/rank-confirm-above", command(func(r *http.Request, c call, req RankConfirmAboveRequest) (flow.Result, error) {
 		return eng.SetRankConfirmAbove(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.ConfirmAbove)
+	}))
+	mux.HandleFunc("POST /v1/workstreams/{name}/notify", command(func(r *http.Request, c call, req WorkstreamNotifyRequest) (flow.Result, error) {
+		return eng.SetWorkstreamNotify(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.Targets)
 	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/merge", command(func(r *http.Request, c call, req flow.PartialMergeSettings) (flow.Result, error) {
 		return eng.SetMergeSettings(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)

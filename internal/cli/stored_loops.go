@@ -227,6 +227,13 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 		schedule := instance.Schedule{Every: spec.Every}
 		loop := supervise.Loop{Name: name, Origin: "stored", Revision: entry.revision, Kind: "intake", Workstream: entry.ws, Target: spec.Name, Every: schedule.Interval()}
 		loop.Watcher = entry.source != nil && !entry.publisher && entry.source.Watch != nil
+		var notify func(context.Context, flow.Result)
+		if loop.Watcher {
+			loop.Notify = entry.source.Watch.Notify
+			if len(loop.Notify) > 0 {
+				notify = func(ctx context.Context, res flow.Result) { s.app.notifyWatch(ctx, s.registry, s.boardURL, res) }
+			}
+		}
 		if entry.dispatcher != nil {
 			loop.Kind, loop.Stage = "dispatch", entry.dispatcher.Stage
 			loop.Skill, loop.Sandboxed = entry.dispatcher.Skill, entry.dispatcher.Sandboxed
@@ -265,7 +272,7 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 			if resolved.Provider == "http" && spec.Params["token_env"] != "" && bearer == "" {
 				return fmt.Errorf("%w; nothing synced", errHTTPBearerMissing)
 			}
-			if err := local.intakeOnce(ctx, entry.ws, cmd.GitHubOwner, cmd.GitHubPermissions, cmd.Command, intakeOptions{source: spec.Name, target: resolved.Target, env: env, bearer: bearer, provider: resolved.Provider}); err != nil {
+			if err := local.intakeOnce(ctx, entry.ws, cmd.GitHubOwner, cmd.GitHubPermissions, cmd.Command, intakeOptions{source: spec.Name, target: resolved.Target, env: env, bearer: bearer, provider: resolved.Provider, notify: notify}); err != nil {
 				return fmt.Errorf("%w; nothing synced", err)
 			}
 			return nil
