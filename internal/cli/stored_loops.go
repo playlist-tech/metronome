@@ -145,7 +145,7 @@ func (s *storedLoops) readSource(ctx context.Context, ws string, source flow.Sto
 		return nil, &flow.Error{Code: flow.CodeConflict, Message: "source query failed: " + redact(err.Error())}
 	}
 	if req.Items == nil {
-		return nil, &flow.Error{Code: flow.CodeConflict, Message: "source " + source.Name + " replied with findings, not items"}
+		return []flow.BacklogItem{}, nil
 	}
 	return *req.Items, nil
 }

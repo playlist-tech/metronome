@@ -158,7 +158,9 @@ metronome source adopt example incoming 'acme/app#7' 'acme/app#8'
 
 Both commands run the destination's live query once. Every exact ref must be open in the workstream and
 present in a valid query result, even if the query reports a foreign claim or the ref already belongs to the
-destination. Adoption is all-or-nothing. Dry-run shows the moves without writing any Metronome events or
+destination. A watcher source cannot be a destination: adoption into one is refused, naming the source as a
+watcher, before its query runs. A query that replies with findings and no items returns no refs, so none of
+the listed refs is present. Adoption is all-or-nothing. Dry-run shows the moves without writing any Metronome events or
 advancing cursors. An unchanged repeat still checks the live query but writes nothing. Workstream ownership
 alone and run tokens do not authorize adoption; `--request-id` and `Idempotency-Key` are not accepted.
 Use `--json` for the ordered moves, the preview indicator, and any committed event receipts (target IDs
