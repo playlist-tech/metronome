@@ -1,13 +1,14 @@
-import { Box, Button, ButtonBase, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, List, ListItemButton, ListItemText, ListSubheader, Menu, MenuItem, Paper, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Accordion, AccordionDetails, AccordionSummary, Box, Button, ButtonBase, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, List, ListItemButton, ListItemText, ListSubheader, Menu, MenuItem, Paper, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { Board, Item, Slice } from './api';
 import { ActionScope, useActionScope, type BoardActions } from './BoardActions';
-import { ItemCard } from './Columns';
+import { CapacityChip, ItemCard, SlotHolders } from './Columns';
 import { deploysOf } from './deploys';
 import { donePage, Finished as FinishedAt } from './DoneView';
 import { useFinished } from './finished';
 import { useRefineRunners } from './refineRunners';
-import { chosenStages, sliceColumn, type Lookup } from './derive';
+import { capacityKey, chosenStages, sliceColumn, stages as loopStages, type Lookup, type Stage } from './derive';
+import { loopEmptyStage, StageHealthDot, stageLoops, workstreamLoops } from './Health';
 import { rememberParam as remember, type Selection } from './route';
 import { BoardLink } from './Rail';
 import { useNarrow } from './viewport';
@@ -29,12 +30,18 @@ const phaseStages: { name: string; stages: StageName[] }[] = [
 
 const monitorTone: Record<Monitor['state'], Tone> = { healthy: 'ok', alerting: 'warn', failing: 'danger' };
 const railWidth = 44;
+const backlogShown = 20;
 const populatedBasis = 220;
 const emptyBasis = 150;
 const releaseBasis = 250;
 const compactBasis = 120;
 const compactEmptyBasis = 96;
 const narrowColumn = '84vw';
+
+function healthStage(stage: StageName): Stage | undefined {
+  if (stage === 'Backlog') return 'Ready';
+  return loopStages.find(name => name === stage);
+}
 
 function params() {
   return new URLSearchParams(window.location.search);
@@ -277,14 +284,16 @@ function stagesOffFromURL(): StageName[] {
   return allStages.filter(stage => !['Backlog', 'Done'].includes(stage) && off.includes(stage.toLowerCase()));
 }
 
-export function FullBoard({ board, lookup, selection, changes, framed, synthetic, revision, actions }: {
-  board: Board; lookup: Lookup; selection: Selection; changes?: Set<string>; framed?: boolean; synthetic?: SyntheticBoard; revision?: unknown; actions?: BoardActions;
+export function FullBoard({ board, full, lookup, selection, changes, framed, synthetic, revision, actions }: {
+  board: Board; full: Board; lookup: Lookup; selection: Selection; changes?: Set<string>; framed?: boolean; synthetic?: SyntheticBoard; revision?: unknown; actions?: BoardActions;
 }) {
   const narrow = useNarrow();
   const fill = !!synthetic;
   const shown = synthetic?.board ?? board;
   const [urlStagesOff, setStagesOff] = useState(stagesOffFromURL);
-  const chosen = chosenStages(board.workstreams.find(stream => stream.name === selection.workstream));
+  const workstream = board.workstreams.find(stream => stream.name === selection.workstream);
+  const chosen = chosenStages(workstream);
+  const loops = workstream ? workstreamLoops(board, workstream.name) : [];
   const stagesOff = chosen ? stagesOffFromList(chosen) : urlStagesOff;
   const [notice, setNotice] = useState<string>();
   const [noticeError, setNoticeError] = useState(false);
@@ -370,6 +379,15 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
         sx={{ minHeight: 0, py: 0.25, px: 0.75, fontSize: '0.75rem' }}>Mark deployed</Button>}
     </>}>{card}</Decorated>;
   };
+  const shelved = shown.items.filter(item => item.status === 'shelved');
+  const ready = shown.items.filter(item => item.status === 'ready').sort((a, b) => Number(!!b.front) - Number(!!a.front) || a.rank - b.rank);
+  const backlogCard = (item: Item, index: number) => <Box key={item.id} draggable data-draggable-backlog={item.id} onDragStart={() => setDragging(item.id)} onDragEnd={() => setDragging(undefined)}
+    sx={{ cursor: 'grab' }}>{render(item, index)}</Box>;
+  const disclosure = (key: string, title: string, children: ReactNode) => <Accordion key={key} disableGutters elevation={0} data-key={key} slotProps={{ transition: { unmountOnExit: true } }}
+    sx={{ bgcolor: 'transparent', border: '1px dashed var(--border)', borderRadius: 'var(--radius-m)', '&::before': { display: 'none' } }}>
+    <AccordionSummary sx={{ minHeight: 40, fontSize: '0.8125rem', color: 'var(--muted)' }}>{title}</AccordionSummary>
+    <AccordionDetails sx={{ pt: 0 }}><Stack spacing={compact ? 0.75 : 1}>{children}</Stack></AccordionDetails>
+  </Accordion>;
   const sliceIn = (statuses: string[]) => shown.slices.filter(slice => statuses.includes(slice.status));
   const releaseItems = shown.items.filter(item => item.holds_release);
   const releaseCards: ReactNode[] = [...releases.map(release => carrier(releaseCarry(release), release.id,
@@ -391,9 +409,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     Release: statusAttention(releases.map(release => release.status.state)),
   };
   const columns: Record<StageName, { cards: ReactNode[]; empty: string; count?: number }> = {
-    Backlog: { cards: shown.items.filter(item => item.status === 'ready').sort((a, b) => Number(!!b.front) - Number(!!a.front) || a.rank - b.rank).map((item, index) =>
-      <Box key={item.id} draggable data-draggable-backlog={item.id} onDragStart={() => setDragging(item.id)} onDragEnd={() => setDragging(undefined)}
-        sx={{ cursor: 'grab' }}>{render(item, index)}</Box>), empty: 'Nothing waiting. Monitors and intake land new work here.' },
+    Backlog: { cards: ready.slice(0, backlogShown).map(backlogCard), count: ready.length, empty: 'Nothing waiting. Monitors and intake land new work here.' },
     Refine: { cards: shown.items.filter(item => item.status === 'refining').map(render), empty: 'Nothing being refined. Drag a Backlog card here and choose who refines it.' },
     Plan: { cards: shown.items.filter(item => item.status === 'planning').map(render), empty: 'Nothing in Plan.' },
     Execute: { cards: shown.slices.filter(slice => ['execute', 'up-next'].includes(sliceColumn(slice) ?? '') ).map(render), empty: 'No slices running.' },
@@ -462,6 +478,10 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     }
     const dropTarget = dropState(stage);
     const populated = cards.length > 0;
+    const health = healthStage(stage);
+    const healthShown = !!health && stageLoops(loops, health).length > 0;
+    const capacityShown = !!workstream && !!capacityKey(stage);
+    const monitorShown = monitors.some(monitor => monitor.stage === stage);
     const doneMore = stage === 'Done' && finishedTotal > doneShown;
     const basis = compact ? (populated ? compactBasis : compactEmptyBasis) : !populated ? emptyBasis : stage === 'Release' && releases.length > 0 ? releaseBasis : populatedBasis;
     return <Paper key={stage} data-stage={stage.toLowerCase()} data-drop={dropTarget} role="group" aria-label={`${stage}: ${total}`} elevation={0}
@@ -484,15 +504,23 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
           </Typography>
           {stage === 'Done' && <BoardLink selection={{ ...selection, view: 'done', item: undefined }} data-key="done-all" variant="caption" sx={{ flex: 'none' }}>See all</BoardLink>}
         </Stack>
-        {monitors.some(monitor => monitor.stage === stage) && <Stack direction="row" gap={0.5} flexWrap="wrap" sx={{ mt: 0.75 }}>
-          <MonitorBadge monitors={monitors} stage={stage} compact={compact} />
+        {(capacityShown || healthShown || monitorShown) && <Stack direction="row" alignItems="center" gap={0.5} flexWrap="wrap" sx={{ mt: 0.75 }}>
+          {health && healthShown && <StageHealthDot stage={health} label={stage} loops={loops} />}
+          {workstream && capacityShown && <CapacityChip stream={workstream} stage={stage} />}
+          {monitorShown && <MonitorBadge monitors={monitors} stage={stage} compact={compact} />}
         </Stack>}
       </Box>
+      {workstream && (stage === 'Execute' || stage === 'Review') && <SlotHolders stage={stage === 'Execute' ? 'execute' : 'review'}
+        full={synthetic ? shown : full} board={shown} used={workstream.usage[stage === 'Execute' ? 'execute' : 'review']} {...{ lookup, selection }} />}
       {dropTarget && <Typography variant="body2" data-drop-hint sx={{ mt: 1, color: dropTarget === 'ok' ? 'var(--focus)' : 'var(--muted)' }}>{dropHint(stage)}</Typography>}
       <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', pr: 0.5, mr: -0.5, mt: compact ? 0.75 : 1.25, scrollbarWidth: 'thin' }}>
-        <Stack spacing={compact ? 0.75 : 1}>{populated ? cards : <Typography color="text.secondary" variant="body2">{empty}</Typography>}
+        <Stack spacing={compact ? 0.75 : 1}>{populated ? cards : <Typography data-empty={stage.toLowerCase()} color="text.secondary" variant="body2">
+          {(health && loopEmptyStage(health, loops, stage)) ?? empty}</Typography>}
           {doneMore && <Button size="small" variant="outlined" data-key="done-more-column" onClick={() => { setDoneShown(doneShown + donePage); finishedRead.more(doneShown + donePage); }}>
             Show {Math.min(donePage, finishedTotal - doneShown)} more</Button>}
+          {stage === 'Backlog' && ready.length > backlogShown && disclosure(`backlog:${selection.workstream}`, `${ready.length - backlogShown} more in Backlog`,
+            ready.slice(backlogShown).map((item, index) => backlogCard(item, backlogShown + index)))}
+          {stage === 'Backlog' && shelved.length > 0 && disclosure(`shelved:${selection.workstream}`, `${shelved.length} shelved`, shelved.map(render))}
           {stage === 'Done' && populated && !doneMore && <BoardLink selection={{ ...selection, view: 'done', item: undefined }} data-key="done-all-footer" variant="body2">Search all done items</BoardLink>}
         </Stack>
       </Box>

@@ -3,8 +3,8 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { stages, useBoard, type Board, type Item, type Workstream } from './api';
 import { Attention, attentionRows, attentionSummary } from './Attention';
 import { ClockContext } from './clock';
-import { CapacityChip, Columns, RelativeTime } from './Columns';
-import { active, groupStreams, groupWorkstreams, lookupBoard, mineItems, planGateText, scopedBoard, sessionMine, showsFullBoard, usesStage, type Lookup } from './derive';
+import { CapacityChip, RelativeTime } from './Columns';
+import { active, groupStreams, groupWorkstreams, lookupBoard, mineItems, planGateText, scopedBoard, sessionMine, usesStage, type Lookup } from './derive';
 import { eventSentence, type BoardEvent } from './events';
 import { DoneView } from './DoneView';
 import { FullBoard } from './FullBoard';
@@ -111,8 +111,8 @@ export function App() {
   const previousItem = useRef<{ id: string; card?: string }>(null);
   const board = snapshot?.board;
   const lookup = board && lookupBoard(board, snapshot.events);
-  const synthetic = useMemo(() => board && route.fill && showsFullBoard(route.stages, board.workstreams.find(stream => stream.name === (route.workstream ?? 'default')))
-    ? syntheticBoard(board, route.workstream ?? 'default') : undefined, [board, route.stages, route.fill, route.workstream]);
+  const synthetic = useMemo(() => board && route.fill
+    ? syntheticBoard(board, route.workstream ?? 'default') : undefined, [board, route.fill, route.workstream]);
   const syntheticLookup = synthetic && snapshot && lookupBoard(synthetic.board, snapshot.events);
   const syntheticSelected = !!route.item && !!syntheticLookup?.items.has(route.item);
   const candidateItem = syntheticSelected ? syntheticLookup!.items.get(route.item) : lookup?.items.get(route.item);
@@ -149,7 +149,6 @@ export function App() {
   const activeGroup = workstream ? undefined : route.group;
   const selection = { ...route, workstream, group: activeGroup };
   const selected = board?.workstreams.find(stream => stream.name === workstream);
-  const fullBoard = showsFullBoard(route.stages, selected);
   const signedOut = auth.state === 'sign-in-required';
   const actor = auth.state === 'session' ? auth.actor : undefined;
   const identity = actor ?? preferences.identity;
@@ -249,11 +248,11 @@ export function App() {
         case 'ArrowUp': destination = cards[Math.max(0, index - 1)]; break;
         case 'ArrowDown': destination = cards[Math.min(cards.length - 1, index + 1)]; break;
         case 'ArrowLeft': case 'ArrowRight': {
-          let sibling = event.key === 'ArrowLeft' ? column.previousElementSibling : column.nextElementSibling;
-          while (sibling) {
-            const other = visible(sibling, '[data-card]');
+          const columns = [...document.querySelectorAll('#columns [data-stage]')];
+          const step = event.key === 'ArrowLeft' ? -1 : 1;
+          for (let at = columns.indexOf(column) + step; at >= 0 && at < columns.length; at += step) {
+            const other = visible(columns[at], '[data-card]');
             if (other.length) { destination = other[Math.min(index, other.length - 1)]; break; }
-            sibling = event.key === 'ArrowLeft' ? sibling.previousElementSibling : sibling.nextElementSibling;
           }
           break;
         }
@@ -379,7 +378,7 @@ export function App() {
   };
   const revision = snapshot?.events.recent.at(-1)?.seq;
   const framed = !narrow && !!board && !signedOut && route.proposal === undefined;
-  const lanesFill = framed && !!selected && route.view !== 'flow' && !(fullBoard && route.view === 'done');
+  const lanesFill = framed && !!selected && route.view !== 'flow' && route.view !== 'done';
   const newWorkstream = workstreamActions && auth.state === 'session' && auth.can_create_workstream ? <NewWorkstream actions={workstreamActions}
     created={name => { setRailOpen(false); history.pushState(null, '', boardURL({ workstream: name })); window.dispatchEvent(new PopStateEvent('popstate')); }} /> : undefined;
 
@@ -446,7 +445,7 @@ export function App() {
                 {selected?.name ?? (activeGroup !== undefined ? activeGroup || 'Unknown group' : 'Workstream overview')}
               </Typography>
               {selected && <Star name={selected.name} preferences={preferences} compact />}
-              {board && <ViewSwitch selection={selection} overview={!selected} fullBoard={fullBoard} />}
+              {board && <ViewSwitch selection={selection} overview={!selected} />}
               {selected && !!selected.groups?.length && <Stack direction="row" gap={0.5} flexWrap="wrap" aria-label="Workstream groups">
                 {selected.groups.map(group => <BoardLink key={group} underline="none" data-key={`header-group:${group}`}
                   selection={{ ...selection, workstream: undefined, group, item: undefined }}
@@ -508,8 +507,7 @@ export function App() {
               {selected ? <Stack key={selected.name} spacing={1.5} sx={lanesFill ? { flex: 1, minHeight: 0 } : undefined}>
                 {route.filter === 'mine' && !hasIdentity(identity) && <EmptyFinder {...empty} surface="board" />}
                 <WorkstreamHealth board={board} name={selected.name} />
-                {fullBoard ? route.view === 'done' ? <DoneView synthetic={synthetic} lookup={syntheticLookup ?? lookup} selection={selection} revision={board} /> : <FullBoard board={scoped} framed={lanesFill} synthetic={synthetic} lookup={syntheticLookup ?? lookup} revision={board} actions={workstreamActions} {...{ selection, changes }} /> :
-                  <Columns board={scoped} workstream={selected} framed={lanesFill} {...{ full, lookup, selection, changes }} />}
+                {route.view === 'done' ? <DoneView synthetic={synthetic} lookup={syntheticLookup ?? lookup} selection={selection} revision={board} /> : <FullBoard board={scoped} full={full} framed={lanesFill} synthetic={synthetic} lookup={syntheticLookup ?? lookup} revision={board} actions={workstreamActions} {...{ selection, changes }} />}
               </Stack> : workstream ? <Alert severity="warning">No workstream named {workstream}. <BoardLink
                 selection={{ ...selection, workstream: undefined, item: undefined }}>Show workstreams</BoardLink></Alert> : <Stack spacing={2}>
                 {myWork.length > 0 && <MyWork items={myWork} {...{ lookup, selection }} />}
@@ -569,7 +567,7 @@ export function App() {
   </Navigation.Provider></ClockContext.Provider>;
 }
 
-function ViewSwitch({ selection, overview, fullBoard }: { selection: Selection; overview: boolean; fullBoard: boolean }) {
+function ViewSwitch({ selection, overview }: { selection: Selection; overview: boolean }) {
   const base = { ...selection, item: undefined };
   const link = (view: Selection['view'], label: string) => <BoardLink key={label} underline="none" data-key={`view:${label.toLowerCase()}`}
     aria-current={selection.view === view ? 'page' : undefined} selection={{ ...base, view }}
@@ -579,7 +577,7 @@ function ViewSwitch({ selection, overview, fullBoard }: { selection: Selection; 
       '&[aria-current="page"]': { bgcolor: 'var(--accent)', color: 'var(--accent-text)' },
     }}>{label}</BoardLink>;
   return <Stack direction="row" role="group" aria-label="View" sx={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-s)', overflow: 'hidden' }}>
-    {link(undefined, overview ? 'Overview' : 'Board')}{link('flow', 'Flow')}{!overview && fullBoard && link('done', 'Done')}
+    {link(undefined, overview ? 'Overview' : 'Board')}{link('flow', 'Flow')}{!overview && link('done', 'Done')}
   </Stack>;
 }
 

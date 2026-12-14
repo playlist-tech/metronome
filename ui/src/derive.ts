@@ -12,9 +12,6 @@ export function usesStage(stream: Workstream | undefined, stage: string) {
 export function chosenStages(stream: Workstream | undefined) {
   return stream?.sources?.stages === 'workstream' ? stream.stages : undefined;
 }
-export function showsFullBoard(stages: Selection['stages'], stream: Workstream | undefined) {
-  return stages === 'full' || (stages !== 'five' && !!chosenStages(stream));
-}
 export function groupBy<Value, Key>(values: Value[], keyOf: (value: Value) => Key) {
   const groups = new Map<Key, Value[]>();
   for (const value of values) {
@@ -157,10 +154,11 @@ export function scopedBoard(board: Board, selection: Selection, lookup: Lookup, 
     flags: board.flags.filter(flag => ids.has(subjectItem(flag.subject, lookup)?.id ?? '')) };
 }
 
-export function sliceColumn(slice: Slice): 'execute' | 'up-next' | 'review' | undefined {
+export function sliceColumn(slice: Slice): 'execute' | 'up-next' | 'test' | 'review' | undefined {
   if (['running', 'flagged', 'stalled'].includes(slice.status)) return 'execute';
   if (slice.status === 'queued') return slice.holds_execute ? 'execute' : 'up-next';
-  if (['submitted', 'pr_open', 'in_review', 'approved'].includes(slice.status)) return 'review';
+  if (['submitted', 'pr_open'].includes(slice.status)) return 'test';
+  if (['in_review', 'approved'].includes(slice.status)) return 'review';
 }
 
 export function slotHolders(full: Board, board: Board, stage: 'execute' | 'review') {
@@ -182,15 +180,24 @@ export function slotHolders(full: Board, board: Board, stage: 'execute' | 'revie
   return { holders, uncounted, hiddenUncounted };
 }
 
-export function capacity(stream: Workstream | undefined, stage: Stage) {
-  const key = stage.toLowerCase() as Lowercase<Stage>;
-  return `${stream?.usage[key] ?? 0}/${stream?.limits[key] ?? 0}`;
+export type CapacityKey = Lowercase<Stage> | 'refine';
+const capacityKeys: Record<string, CapacityKey> = { ready: 'ready', backlog: 'ready', refine: 'refine', plan: 'plan', execute: 'execute', review: 'review', release: 'release' };
+export function capacityKey(stage: string): CapacityKey | undefined {
+  return capacityKeys[stage.toLowerCase()];
 }
 
-export function capacityState(stream: Workstream | undefined, stage: Stage): { state: '' | 'Over limit' | 'No capacity' | 'Full'; tone: Tone } {
-  const key = stage.toLowerCase() as Lowercase<Stage>;
-  const used = stream?.usage[key] ?? 0;
-  const limit = stream?.limits[key] ?? 0;
+function stageCounts(stream: Workstream | undefined, stage: string) {
+  const key = capacityKey(stage);
+  return { used: key ? stream?.usage[key] ?? 0 : 0, limit: key ? stream?.limits[key] ?? 0 : 0 };
+}
+
+export function capacity(stream: Workstream | undefined, stage: string) {
+  const { used, limit } = stageCounts(stream, stage);
+  return `${used}/${limit}`;
+}
+
+export function capacityState(stream: Workstream | undefined, stage: string): { state: '' | 'Over limit' | 'No capacity' | 'Full'; tone: Tone } {
+  const { used, limit } = stageCounts(stream, stage);
   if (used > limit) return { state: 'Over limit', tone: 'danger' };
   if (limit === 0) return { state: 'No capacity', tone: 'warn' };
   if (used === limit) return { state: 'Full', tone: 'warn' };

@@ -265,7 +265,7 @@ func newBoardRedirectBrowser(t *testing.T, options redirectBrowserOptions) *boar
 	}), true)
 	fixture.requests = requests
 	backend.Store(&handler)
-	fixture.page.allowOptionalErrors(browserErrorEntry{"/v1/whoami", 401})
+	fixture.page.allowOptionalErrors(browserErrorEntry{"/v1/whoami", 401}, browserErrorEntry{"/v1/board/finished", 401})
 	if !options.anonymous {
 		fixture.page.allowOptionalErrors(browserErrorEntry{"/v1/board", 401})
 	}

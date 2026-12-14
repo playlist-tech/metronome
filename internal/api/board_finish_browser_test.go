@@ -50,7 +50,7 @@ func finishBoard(t *testing.T, actor string) *boardSessionBrowser {
 }
 
 func (fixture *boardSessionBrowser) openFinishBoard(ready string) {
-	fixture.page.open("/?workstream=ship&stages=full")
+	fixture.page.open("/?workstream=ship")
 	fixture.signInAndWait(ready)
 }
 
@@ -189,7 +189,7 @@ func TestBoardPageFinishRefusedAction(t *testing.T) {
 
 func TestBoardPageFinishRefusedSyntheticDrags(t *testing.T) {
 	page := boardStagesPage(t)
-	page.open("/?workstream=default&stages=full&fill=1")
+	page.open("/?workstream=default&fill=1")
 	page.waitFor(`document.querySelector('[data-draggable-finish="R5"]')`)
 	find := func(title string) string {
 		var id string
@@ -217,14 +217,14 @@ func TestBoardPageFinishRefusedRealDeployDrags(t *testing.T) {
 	pipeline := deployingItem(t, eng, "default", "EX-1")
 	claimDeploy(t, eng, "default")
 	page := openBoardBrowser(t, readyService(eng, storage))
-	page.open("/?workstream=default&stages=full")
+	page.open("/?workstream=default")
 	page.waitFor(`document.querySelector('[data-draggable-finish="` + pipeline + `"]')`)
 	page.check(refusedFinishDrag(pipeline, "CI/CD is still deploying EX-1. It finishes when the pipeline reports."))
 
 	eng, storage = boardEngine(t)
 	manual := manualDeploy(t, eng, "default", "EX-1")
 	page = openBoardBrowser(t, readyService(eng, storage))
-	page.open("/?workstream=default&stages=full")
+	page.open("/?workstream=default")
 	page.waitFor(`document.querySelector('[data-draggable-finish="` + manual + `"]')`)
 	page.check(refusedFinishDrag(manual, "Sign in to record that EX-1 is deployed, or record it by hand with metronome deploy record."))
 	page.check(`!document.querySelector('[data-key^="mark-deployed:"]')`)

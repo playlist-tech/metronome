@@ -381,21 +381,16 @@ func TestBoardPageColumns(t *testing.T) {
 	ok(eng.SetWorkstreamLimits(t.Context(), "operator", "", "default", flow.PartialLimits{Ready: &one, Execute: &zero}))
 	ok(eng.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "EX-1", Title: "Example work", Owner: "pat"}}))
 	page := openBoardBrowser(t, api.Handler(eng))
-	page.open("/?workstream=default")
-	for _, column := range []struct {
-		stage, capacity string
-		used, limit     int
-	}{{"Ready", "Full", 1, 1}, {"Plan", "", 0, 3}, {"Execute", "No capacity", 0, 0}, {"Review", "", 0, 8}, {"Release", "", 0, 2}} {
-		label := fmt.Sprintf("%s: %d of %d used", column.stage, column.used, column.limit)
-		page.check(fmt.Sprintf(`(() => {
-			const group = document.querySelector(%q);
-			return group?.innerText.includes(%q) && group.innerText.includes(%q) &&
-				(%q ? group.innerText.includes(%q) : !/Full|Over limit|No capacity/.test(group.innerText));
-		})()`, `[role="group"][aria-label="`+label+`"]`, column.stage,
-			fmt.Sprintf("%d/%d", column.used, column.limit), column.capacity, column.capacity))
+	page.open("/?workstream=default&open=refine,plan,execute,review,release")
+	for _, column := range []struct{ stage, label string }{
+		{"backlog", "1/1 · Full"}, {"refine", "0/0 · No capacity"}, {"plan", "0/3"}, {"execute", "0/0 · No capacity"}, {"review", "0/8"}, {"release", "0/2"},
+	} {
+		page.waitFor(fmt.Sprintf(`document.querySelector('[data-stage=%q] [data-stage-header] [data-capacity=%q]')?.textContent === %q`,
+			column.stage, column.stage, column.label))
 	}
+	page.check(`['test', 'deploy', 'done'].every(stage => document.querySelector('[data-stage="' + stage + '"]') && !document.querySelector('[data-stage="' + stage + '"] [data-capacity]'))`)
 	ok(eng.SetWorkstreamLimits(t.Context(), "operator", "", "default", flow.PartialLimits{Ready: &zero}))
-	page.waitFor(`document.querySelector('[role="group"][aria-label="Ready: 1 of 0 used"]')?.innerText.includes('Over limit')`)
+	page.waitFor(`document.querySelector('[data-stage="backlog"] [data-capacity="backlog"]')?.textContent === '1/0 · Over limit'`)
 }
 
 func TestBoardPageCapacity(t *testing.T) {
@@ -447,34 +442,22 @@ func TestBoardPageCapacity(t *testing.T) {
 			}
 			checkChip(overview, strings.ToLower(stage.name), label, stage.tone)
 		}
-		boardSetView(page, "/?workstream=default")
+		boardSetView(page, "/?workstream=default&open=refine,plan,execute,review,release")
 		page.waitFor(`!document.querySelector('[aria-label="Capacity"]') &&
-			document.querySelectorAll('[data-stage] [data-capacity]').length === 5 && ` + plainChips)
+			document.querySelectorAll('[data-stage] [data-capacity]').length === 6 && ` + plainChips)
 		for _, stage := range stages {
 			key := strings.ToLower(stage.name)
+			if key == "ready" {
+				key = "backlog"
+			}
 			label := stage.used + "/" + stage.limit
 			if stage.state != "" {
 				label += " · " + stage.state
 			}
-			checkChip(fmt.Sprintf(`[data-stage="%s"][role="group"][aria-label="%s: %s of %s used"]`,
-				key, stage.name, stage.used, stage.limit), key, label, stage.tone)
+			checkChip(fmt.Sprintf(`[data-stage="%s"] [data-stage-header]`, key), key, label, stage.tone)
 		}
-		page.check(`(() => {
-			const columns = document.querySelector('#columns');
-			const stages = [...columns.children];
-			return document.querySelector('#rail') && columns.scrollWidth === columns.clientWidth &&
-				document.documentElement.scrollWidth === document.documentElement.clientWidth && stages.length === 5 &&
-				stages.every(stage => stage.offsetTop === stages[0].offsetTop &&
-					stage.querySelectorAll('[data-capacity]').length === 1 &&
-					stage.firstElementChild.querySelector('h2') && stage.firstElementChild.querySelector('[data-capacity]'));
-		})()`)
+		page.check(`['test', 'deploy', 'done'].every(stage => !document.querySelector('[data-stage="' + stage + '"] [data-capacity]'))`)
 	}
-	page.viewport(390, 844)
-	page.waitFor(`(() => {
-		const columns = document.querySelector('#columns');
-		return getComputedStyle(columns).flexDirection === 'column' && columns.scrollWidth === columns.clientWidth &&
-			columns.children[0].getBoundingClientRect().bottom <= columns.children[1].getBoundingClientRect().top;
-	})()`)
 	fixture, _, _, _, _ := boardPageFixture(t)
 	example := openBoardBrowser(t, api.Handler(fixture))
 	example.open("/")
@@ -619,7 +602,7 @@ func TestBoardPageSlotHolders(t *testing.T) {
 			Limits: flow.StageLimits{Execute: 5, Review: 8, Release: 2}, Usage: usage[stream]})
 	}
 	page := openBoardBrowser(t, boardSnapshotServer(t, nil, snapshot))
-	const example = "/?workstream=example"
+	const example = "/?workstream=example&open=execute%2Creview"
 	page.open(example)
 	page.reducedMotion(true)
 	textIs := func(selector, text string) string {
@@ -630,7 +613,7 @@ func TestBoardPageSlotHolders(t *testing.T) {
 	summary := func(stage string) string { return disclosure(stage) + ` button[aria-expanded]` }
 	type holder struct{ sliceID, itemID, title, location string }
 	running := holder{"I1.1", "I1", "Running slice", "here"}
-	submitted := holder{"I2.1", "I2", "Submitted slice", "in Review"}
+	submitted := holder{"I2.1", "I2", "Submitted slice", "in Test"}
 	merged := holder{"I3.1", "I3", "Merged slice", "with no slice card"}
 	checkHolders := func(stage, chip, split, path string, rows ...holder) {
 		page.waitFor(textIs(column(stage)+` [data-capacity]`, chip) + ` && ` + textIs(summary(stage), "Slot holders: "+split))
@@ -656,19 +639,18 @@ func TestBoardPageSlotHolders(t *testing.T) {
 		}
 	}
 	page.waitFor(`document.querySelector('[data-stage="execute"] [data-id="I1.1"]') &&
-		document.querySelector('[data-stage="review"] [data-id="I2.1"]') && !document.querySelector('[data-id="I3.1"]') &&
+		document.querySelector('[data-stage="test"] [data-id="I2.1"]') && !document.querySelector('[data-id="I3.1"]') &&
 		document.querySelectorAll('[data-slot-holders] button[aria-expanded="false"]').length === 2`)
-	checkHolders("execute", "2/5", "1 here, 1 in Review", example, running, submitted)
-	running.location, submitted.location = "in Execute", "here"
-	checkHolders("review", "3/8", "1 here, 1 in Execute, 1 with no slice card", example, running, submitted, merged)
+	checkHolders("execute", "2/5", "1 here, 1 in Test", example, running, submitted)
+	running.location = "in Execute"
+	checkHolders("review", "3/8", "1 in Execute, 1 in Test, 1 with no slice card", example, running, submitted, merged)
 
-	const filtered = example + "&label=team"
+	const filtered = "/?workstream=example&label=team&open=execute%2Creview"
 	boardSetView(page, filtered)
 	page.waitFor(`!document.querySelector('[data-card="I1"]') && document.querySelector('[data-id="I2.1"]')`)
 	running.location = "in Execute (hidden by filter)"
-	checkHolders("review", "3/8", "1 here, 1 in Execute (hidden by filter), 1 with no slice card", filtered, running, submitted, merged)
-	submitted.location = "in Review"
-	checkHolders("execute", "2/5", "1 in Execute (hidden by filter), 1 in Review", filtered, running, submitted)
+	checkHolders("review", "3/8", "1 in Execute (hidden by filter), 1 in Test, 1 with no slice card", filtered, running, submitted, merged)
+	checkHolders("execute", "2/5", "1 in Execute (hidden by filter), 1 in Test", filtered, running, submitted)
 
 	for _, test := range []struct{ stream, stage, chip, note, sliceID string }{
 		{"release", "review", "0/8", "1 card here holds no Review slot", "I4.1"},
@@ -683,8 +665,8 @@ func TestBoardPageSlotHolders(t *testing.T) {
 
 	const siblings = "/?workstream=siblings"
 	boardSetView(page, siblings)
-	checkHolders("review", "2/8", "1 here, 1 in Execute’s Up next (not counted). 1 card here holds none", siblings,
-		holder{"I6.2", "I6", "Unapproved sibling", "here"}, holder{"I7.1", "I7", "Queued rework slice", "in Execute’s Up next (not counted)"})
+	checkHolders("review", "2/8", "1 in Test, 1 in Execute’s Up next (not counted). 1 card here holds none", siblings,
+		holder{"I6.2", "I6", "Unapproved sibling", "in Test"}, holder{"I7.1", "I7", "Queued rework slice", "in Execute’s Up next (not counted)"})
 	page.check(textIs(column("execute")+` [data-capacity]`, "0/5") + ` && !document.querySelector('[data-stage="execute"] [data-slot-holders]') &&
 		!!document.querySelector('[data-stage="review"] [data-id="I6.1"]')`)
 }
@@ -729,6 +711,9 @@ func boardSnapshotServer(t *testing.T, branding *brand.Assets, snapshot api.Boar
 	svc.Brand(branding)
 	svc.Ready(eng, storage)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveEmptyFinished(t, w, r) {
+			return
+		}
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/board" {
 			w.Header().Set("Content-Type", "application/json")
 			if err := json.NewEncoder(w).Encode(snapshot); err != nil {
@@ -944,8 +929,10 @@ func TestBoardPageBadges(t *testing.T) {
 	handler, requests := observeBoardRequests(t, boardBadgeServer(t, nil))
 	page := openBoardBrowser(t, handler)
 	page.open("/?workstream=example")
-	reads := requests.apiReads()
 	const expiring = `document.querySelector('.lease-expiring [data-id="I2"] .lease-countdown').textContent`
+	page.waitFor(`document.querySelector('[data-stage="done"]')`)
+	page.waitFor(expiring + ` !== ` + string(page.eval(expiring)))
+	reads := requests.apiReads()
 	page.check(`(() => {
 		const expired = document.querySelector('.lease-expired [data-id="I4.1"]');
 		const healthy = document.querySelector('[data-id="I3"]');
@@ -980,8 +967,8 @@ func TestBoardPageBadges(t *testing.T) {
 		})`, selector, badge.tone, expect))
 	}
 	for _, stage := range []struct{ name, kind, ids string }{
-		{"ready", "item", "I1"}, {"plan", "item", "I2"}, {"execute", "slice", "I4.1,I4.2"},
-		{"review", "slice", "I5.1,I5.2,I5.3"}, {"release", "item", "I3"},
+		{"backlog", "item", "I1"}, {"plan", "item", "I2"}, {"execute", "slice", "I4.1,I4.2"},
+		{"test", "slice", "I5.1,I5.3"}, {"review", "slice", "I5.2"}, {"release", "item", "I3"},
 	} {
 		page.check(fmt.Sprintf(`(() => {
 			const cards = Array.from(document.querySelectorAll(%q));
@@ -1042,15 +1029,15 @@ func TestBoardPageLiveUpdates(t *testing.T) {
 		requests[r.Method+" "+r.URL.Path]++
 		lock.Unlock()
 	}))
-	page.open("/?workstream=default")
-	page.check(`document.querySelector('[aria-label="Ready: 0 of 10 used"]') &&
-		document.querySelector('[aria-label="Execute: 0 of 5 used"]') && document.querySelector('[data-id="I1.1"]')`)
+	page.open("/?workstream=default&open=backlog")
+	page.check(`document.querySelector('[data-capacity="backlog"]')?.textContent === '0/10' &&
+		document.querySelector('[data-capacity="execute"]')?.textContent === '0/5' && document.querySelector('[data-id="I1.1"]')`)
 	origin := page.eval(`performance.timeOrigin`)
 	ok(eng.SyncBacklog(ctx, "pat", "", "default", []flow.BacklogItem{{Ref: "EX-2", Title: "New work", Owner: "pat"}}))
 	ok(eng.Claim(ctx, "pat", "", "team-runner", "default", "I1.1"))
 	const updated = `document.querySelector('[data-id="I2"]')?.textContent.includes('New work') &&
 		document.querySelector('[data-id="I1.1"]')?.textContent.includes('claimed by team-runner') &&
-		document.querySelector('[aria-label="Ready: 1 of 10 used"]') && document.querySelector('[aria-label="Execute: 1 of 5 used"]')`
+		document.querySelector('[data-capacity="backlog"]')?.textContent === '1/10' && document.querySelector('[data-capacity="execute"]')?.textContent === '1/5'`
 	deadline := time.Now().Add(15 * time.Second)
 	for string(page.eval(`Boolean(`+updated+`)`)) != "true" && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
@@ -1065,7 +1052,7 @@ func TestBoardPageLiveUpdates(t *testing.T) {
 		t.Errorf("expected one successful whoami: %v, status %d", requests, whoamiStatus)
 	}
 	for request := range requests {
-		if request != "GET /" && request != "GET /favicon.svg" && request != "GET /v1/board" && request != "GET /v1/events" && request != "GET /v1/whoami" &&
+		if request != "GET /" && request != "GET /favicon.svg" && request != "GET /v1/board" && request != "GET /v1/events" && request != "GET /v1/whoami" && request != "GET /v1/board/finished" &&
 			!strings.HasPrefix(request, "GET /assets/") && !strings.HasPrefix(request, "GET /brand/") {
 			t.Errorf("unexpected request: %s", request)
 		}
@@ -1284,6 +1271,9 @@ func TestBoardPageDialogFitsLongContent(t *testing.T) {
 	snapshot.Flags = append(snapshot.Flags, flow.Flag{ID: "F9", Subject: flow.Subject{Kind: flow.SubjectItem, ID: "I9"},
 		Ask: flow.AskAnswer, Owner: "pat", Question: "Example question?"})
 	page := openBoardBrowser(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveEmptyFinished(t, w, r) {
+			return
+		}
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/board" {
 			w.Header().Set("Content-Type", "application/json")
 			if err := json.NewEncoder(w).Encode(snapshot); err != nil {
@@ -1314,6 +1304,9 @@ func TestBoardPageReducedMotion(t *testing.T) {
 	release := func() { once.Do(func() { close(gate) }) }
 	inner := boardBadgeServer(t, nil)
 	page := openBoardBrowser(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveEmptyFinished(t, w, r) {
+			return
+		}
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/board" {
 			select {
 			case <-gate:
@@ -1629,18 +1622,18 @@ func TestBoardPageWorkstreamGroups(t *testing.T) {
 	page.click(`[data-group-toggle="group:platform"]`)
 	page.waitFor(`document.querySelectorAll('.rail-group[data-group="pat"] .finder-link').length === 1 &&
 		document.querySelectorAll('.rail-group[data-group="platform"] .finder-link').length === 2 &&
-		Boolean(document.getElementById('finder-health:group:a-b:c')) &&
-		Boolean(document.getElementById('finder-health:group:a:b-c')) &&
-		document.getElementById('finder-health:group:a-b:c') !== document.getElementById('finder-health:group:a:b-c')`)
+		Boolean(document.getElementById('finder-health:members:group:a-b:c')) &&
+		Boolean(document.getElementById('finder-health:members:group:a:b-c')) &&
+		document.getElementById('finder-health:members:group:a-b:c') !== document.getElementById('finder-health:members:group:a:b-c')`)
 
 	// Real group "ungrouped" and the Ungrouped section expand independently and are remembered under separate keys.
 	page.click(`[data-group-toggle="group:ungrouped"]`)
 	page.waitFor(`document.querySelector('[data-group-toggle="group:ungrouped"]')?.getAttribute('aria-expanded') === 'true' &&
-		document.querySelector('[data-group-toggle="group:ungrouped"]')?.getAttribute('aria-controls') === 'rail-group-list:group:ungrouped' &&
-		Boolean(document.getElementById('rail-group-list:group:ungrouped')) &&
+		document.querySelector('[data-group-toggle="group:ungrouped"]')?.getAttribute('aria-controls') === 'rail-group-members:group:ungrouped' &&
+		Boolean(document.getElementById('rail-group-members:group:ungrouped')) &&
 		document.querySelectorAll('.rail-group[data-group="ungrouped"] .finder-link').length === 1 &&
 		document.querySelector('[data-group-toggle="ungrouped"]')?.getAttribute('aria-expanded') === 'false' &&
-		!document.getElementById('rail-group-list:ungrouped') &&
+		!document.getElementById('rail-group-members:ungrouped') &&
 		document.querySelectorAll('.rail-group[data-group=""] .finder-link').length === 0 &&
 		localStorage.getItem('metronome.rail.group:ungrouped') === 'open' &&
 		localStorage.getItem('metronome.rail.ungrouped') === null`)
@@ -1714,9 +1707,9 @@ func TestBoardPageRailGroupsStartCollapsedAndRemembered(t *testing.T) {
 		document.querySelectorAll('.rail-group[data-group="alpha"] .finder-link').length === 0 &&
 		document.querySelectorAll('.rail-group[data-group="beta"] .finder-link').length === 3 &&
 		document.querySelectorAll('.rail-group[data-group="gamma"] .finder-link').length === 4`)
-	// Below the compact threshold the rail keeps its tabs and shows no Favorites or Recent sections.
-	page.check(`Boolean(document.querySelector('#tabs')) && !document.querySelector('[data-key^="ws:recent:"], [data-key^="ws:favorites:"]') &&
-		!document.querySelector('#workstreams').textContent.includes('Star a workstream to keep it here.')`)
+	page.waitFor(`!document.querySelector('#tabs') && !document.querySelector('[data-key^="ws:favorites:"]') &&
+		Boolean(document.querySelector('[data-key="ws:recent:ws-06"]')) &&
+		document.querySelector('#workstreams').textContent.includes('Star a workstream to keep it here.')`)
 
 	page.open("/")
 	page.waitFor(collapsed("alpha") + ` && ` + collapsed("beta") + ` && ` + collapsed("gamma") + ` &&
@@ -1825,6 +1818,9 @@ func TestBoardPageWorkstreamGroupReviewers(t *testing.T) {
 		Flags: []flow.Flag{},
 	}
 	page := openBoardBrowser(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveEmptyFinished(t, w, r) {
+			return
+		}
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/board" {
 			w.Header().Set("Content-Type", "application/json")
 			if err := json.NewEncoder(w).Encode(snapshot); err != nil {
@@ -1913,6 +1909,8 @@ func TestBoardPageReleaseLoopHealthAndPillReset(t *testing.T) {
 	page.waitFor(`document.querySelector('[data-key="health:toggle"]')?.getAttribute('aria-expanded') === 'true' && Boolean(document.getElementById('workstream-health-list'))`)
 
 	page.click(`[data-key="ws:team"]`)
+	page.waitFor(`document.querySelector('[data-stage="release"][data-collapsed]')`)
+	page.click(`[data-stage="release"][data-collapsed]`)
 	page.waitFor(`document.querySelector('[data-stage="release"] [aria-label="Release loop health"] .dot[data-tone="warn"]') &&
 		document.querySelector('[data-key="health:toggle"]')?.getAttribute('aria-expanded') === 'true'`)
 
@@ -2021,6 +2019,9 @@ func TestBoardPageCriteriaRevisions(t *testing.T) {
 	base := boardSnapshotServer(t, nil, snapshot)
 	var lock sync.Mutex
 	page := openBoardBrowser(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveEmptyFinished(t, w, r) {
+			return
+		}
 		if r.URL.Path == "/v1/board" {
 			lock.Lock()
 			defer lock.Unlock()
@@ -2604,7 +2605,7 @@ func TestBoardPageDroppedSlice(t *testing.T) {
 			t.Error(err)
 		}
 	}))
-	page.open("/?workstream=example")
+	page.open("/?workstream=example&open=execute%2Creview")
 	page.click(`[data-key="attention:toggle"]`)
 	page.waitFor(`document.querySelector('#attention-list')`)
 	page.check(`(() => {
@@ -2867,6 +2868,9 @@ func TestBoardPageSkillProvenance(t *testing.T) {
 	svc := api.NewService()
 	svc.Ready(eng, storage)
 	page := openBoardBrowser(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveEmptyFinished(t, w, r) {
+			return
+		}
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/board" {
 			w.Header().Set("Content-Type", "application/json")
 			if err := json.NewEncoder(w).Encode(snapshot); err != nil {
@@ -2989,8 +2993,8 @@ func TestBoardPageBackdropScrim(t *testing.T) {
 	page.open("/?workstream=example")
 
 	// The loop-health Popover uses an invisible backdrop that must stay transparent.
-	page.waitFor(`document.querySelector('button[aria-label="Ready loop health"]')`)
-	page.click(`button[aria-label="Ready loop health"]`)
+	page.waitFor(`document.querySelector('button[aria-label="Backlog loop health"]')`)
+	page.click(`button[aria-label="Backlog loop health"]`)
 	page.waitFor(`document.querySelector('.MuiBackdrop-invisible')`)
 	page.check(`getComputedStyle(document.querySelector('.MuiBackdrop-invisible')).backgroundColor === 'rgba(0, 0, 0, 0)'`)
 	page.key("Escape")
@@ -3000,4 +3004,16 @@ func TestBoardPageBackdropScrim(t *testing.T) {
 	page.navigate("/items/I1?workstream=example")
 	page.waitFor(`document.querySelector('[role="dialog"]') && document.querySelector('.MuiBackdrop-root:not(.MuiBackdrop-invisible)')`)
 	page.check(`getComputedStyle(document.querySelector('.MuiBackdrop-root:not(.MuiBackdrop-invisible)')).backgroundColor === 'rgba(0, 0, 0, 0.55)'`)
+}
+
+func serveEmptyFinished(t *testing.T, w http.ResponseWriter, r *http.Request) bool {
+	t.Helper()
+	if r.Method != http.MethodGet || r.URL.Path != "/v1/board/finished" {
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(api.FinishedPage{Finished: []api.FinishedEntry{}}); err != nil {
+		t.Error(err)
+	}
+	return true
 }

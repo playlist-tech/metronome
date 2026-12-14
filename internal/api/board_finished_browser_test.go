@@ -38,7 +38,7 @@ func TestBoardPageFinishedFromTheRead(t *testing.T) {
 	}
 	page := openBoardBrowser(t, finishedService(f))
 
-	page.open("/?workstream=default&stages=full")
+	page.open("/?workstream=default")
 	page.waitFor(`document.querySelector('[data-stage="done"][data-collapsed]')?.getAttribute('aria-label').startsWith('Done: 25')`)
 	page.check(`!document.querySelector('[data-synthetic-label]')`)
 	page.click(`[data-stage="done"]`)
@@ -90,7 +90,7 @@ func TestBoardPageFinishedRetriesAFailedRead(t *testing.T) {
 	}))
 	page.allowOptionalErrors(browserErrorEntry{"/v1/board/finished", http.StatusServiceUnavailable})
 
-	page.open("/?workstream=default&stages=full")
+	page.open("/?workstream=default")
 	page.waitFor(`document.querySelector('[data-stage="done"][data-collapsed]')?.getAttribute('aria-label').startsWith('Done: 0')`)
 	for deadline := time.Now().Add(10 * time.Second); refused.Load() == 0; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {

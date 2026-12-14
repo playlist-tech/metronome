@@ -9,9 +9,6 @@ func TestBoardPageStagesDefaultSyntheticOnlyWithFill(t *testing.T) {
 	page.check(`!document.querySelector('[data-synthetic-label]')`)
 	page.open("/?workstream=full&fill=1")
 	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-stage="done"]')`)
-	page.open("/?workstream=full&stages=five&fill=1")
-	page.waitFor(`document.querySelector('#columns [data-stage="ready"]')`)
-	page.check(`!document.querySelector('[data-synthetic-label]') && !document.querySelector('[data-stage="done"]')`)
 }
 
 func TestBoardPageStagesDefaultDoneView(t *testing.T) {

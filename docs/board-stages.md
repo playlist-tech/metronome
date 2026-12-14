@@ -1,9 +1,8 @@
 # Full-stage board
 
-Status: default for workstreams that choose their stages. A workstream that lists its own `stages` (see
-[configuration](configuration.md)) opens on this board. A workstream still on the built-in list keeps the
-five-column board, and shows this one as a preview when the URL has `stages=full`. For a transition period,
-`stages=five` shows the five-column board for any workstream; it is removed in a later change. The stage model
+Status: the board for every workstream. A workstream that lists its own `stages` (see
+[configuration](configuration.md)) shows Backlog, those stages and Done. A workstream still on the built-in list
+shows the full line of stages. The stage model
 this board shows is proposed in [stages-design.md](stages-design.md).
 
 This page is the contract for the board's look and behaviour. Work that makes the preview real replaces
@@ -15,14 +14,10 @@ change to the experience is a question for the maintainer, raised as an ask, not
 
 | URL | Shows |
 |---|---|
-| `/?workstream=NAME` | The full-stage board from the workstream's real data, for a workstream that lists its stages |
-| `/?workstream=NAME&stages=full` | The full-stage board from the workstream's real data, for any workstream, including one on the built-in list |
+| `/?workstream=NAME` | The full-stage board from the workstream's real data |
 | `/?workstream=NAME&fill=1` | The same board filled with synthetic cards, generated in the browser, for reviewing layout. Synthetic cards appear only with `fill=1` |
 | `/?workstream=NAME&view=done` | The Done page |
-| `/?workstream=NAME&stages=full&off=refine,test` | The board with those stages turned off, for a workstream that has not chosen a stage list. Once it chooses one, the list decides and `off=` is ignored |
-| `/?workstream=NAME&stages=five` | The five-column board, for a transition period |
-
-For a workstream on the built-in list, the `fill=1` and `view=done` rows need `stages=full` as well.
+| `/?workstream=NAME&off=refine,test` | The board with those stages turned off, for a workstream that has not chosen a stage list. Once it chooses one, the list decides and `off=` is ignored |
 
 Synthetic cards carry a "Synthetic data" chip, use `acme/*` repositories and link to `runner.example`. Nothing
 on a synthetic board writes: every action ends in a "Prototype: … Nothing changed." notice.
@@ -34,8 +29,10 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
   (Deploy, Release) and Finished (Done).
 - A stage the workstream turns off is left out, and a line under the toolbar names the stages turned off.
   Backlog and Done cannot be turned off. A workstream's stages are the ones it lists with `stages` (see
-  [configuration](configuration.md)). A workstream still on the built-in list shows the full line, as a
-  preview with `stages=full`, with `off=` turning stages off.
+  [configuration](configuration.md)). A workstream still on the built-in list shows the full line, with
+  `off=` turning stages off.
+- Backlog shows its first 20 items, then an "N more in Backlog" disclosure with the rest. It ends with an "N
+  shelved" disclosure that lists shelved items, when there are any; shelved items do not count toward Backlog.
 - The toolbar holds the synthetic-data chip, the Monitors button and strip, the Columns menu and the density
   toggle (Compact or Comfortable).
 - The Monitors strip lists the workstream's own watcher sources, which add findings to Backlog. A plain intake
@@ -52,8 +49,23 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
 - The first row never wraps. It holds one button made of a chevron, the stage name and the count, with "See all"
   at the right on Done. Clicking the button collapses the column. The name truncates with an ellipsis before
   anything wraps.
-- Badges, such as the monitor badge ("3 watching · 7"), sit on a second row, which is absent when there are
-  none.
+- A second row holds, in order, the stage's loop health dot, its capacity chip and its monitor badge ("3
+  watching · 7"). The row is absent when there are none.
+- The loop health dot appears when a loop applicable to the workstream matches the stage: intake for Backlog,
+  dispatchers for Plan, Execute and Release by stage, and GitHub polling for Review. It shows the worst matching
+  state; hover or focus summarizes the loops and activating it opens details for each.
+- The capacity chip shows the stage's used/limit: Backlog shows the Ready limit, and Refine, Plan, Execute, Review
+  and Release show their own. Test, Deploy and Done have no limit and no chip. Usage above the limit reads "Over
+  limit" (danger); a zero limit reads "No capacity" (warning); usage equal to a positive limit reads "Full"
+  (warning); other stages show only the counts (info).
+- Execute and Review chips count slot holders, not cards. Below the header, a line splits the holders by where
+  their slice cards are ("Slot holders: 1 here, 4 in Execute"): here, in Execute, Test or Review, in Execute's Up
+  next, or with no slice card. A card hidden by a filter keeps its slot and is marked "hidden by filter". Expanding
+  the line lists each holder's slice, title, location and item link. The line also notes cards in the column that
+  hold no slot there, as a plain line when usage is zero.
+- An expanded column with no cards explains why when a matching loop applies: for example "Plan is empty:
+  dispatch planner last ran 2 minutes ago; no work to claim.", or "Backlog is empty because intake has been
+  failing for 5 minutes". Otherwise it shows the column's own empty line.
 
 ## Collapsing
 
