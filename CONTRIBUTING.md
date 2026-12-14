@@ -10,7 +10,8 @@ open labelled issue ─▶ intake (optional project rank) ─▶ plan ─▶ exe
 ```
 
 Read [AGENTS.md](AGENTS.md) first. It applies to people and agents alike: [SPEC.md](SPEC.md) is the design, and
-everything in this public repository stays public and generic.
+everything in this public repository stays public and generic. [ARCHITECTURE.md](ARCHITECTURE.md) says what fits
+Metronome, and [Refining an item](docs/refining.md) is how a proposed item is checked against it before planning.
 
 ## 1. File an issue
 
