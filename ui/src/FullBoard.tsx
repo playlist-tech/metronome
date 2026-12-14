@@ -606,7 +606,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
         </Stack>}
       </Box>
       {workstream && stage === 'Execute' && hasCapacity(workstream, 'Review') && stageFull(workstream, 'Review') && <Typography data-execute-warning variant="body2" mt={1} sx={{ color: 'var(--warn)' }}>
-        Not claiming: Review is full ({capacity(workstream, 'Review')}). New work starts when a PR is approved.
+        {workstream.limits.review === 0 ? 'Not claiming: Review has no capacity (limit 0).' : `Not claiming: Review is full (${capacity(workstream, 'Review')}). New work starts when a PR is approved.`}
       </Typography>}
       {workstream && (stage === 'Execute' || stage === 'Review') && <SlotHolders stage={stage === 'Execute' ? 'execute' : 'review'}
         full={synthetic ? shown : full} board={shown} used={workstream.usage[stage === 'Execute' ? 'execute' : 'review']} {...{ lookup, selection, testShown }} />}

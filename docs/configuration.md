@@ -467,7 +467,9 @@ for chart checks and image upgrades.
   in your command and don't put secrets in them: they are persisted with the stored definition.
   A `notify` command takes no `params`; optional `destination_pattern` is a Go regex matched against the
   entire destination a workstream owner gives a target of that notifier, and is rejected on other kinds.
-  Without it, any destination is accepted. See [watcher notifications](intake.md#watcher-notifications).
+  Without it, any destination is accepted. A destination never carries a credential: it is refused with the
+  same credential check as parameter values, so a notifier reads its secrets from its own configuration. See
+  [watcher notifications](intake.md#watcher-notifications).
   Optional `cancel` (dispatch only) is an argv that cancels one remote task. It is rejected for intake
   commands and when it is empty or its executable is empty. Loop health and loop logs redact its
   arguments like `command`. When a remote stored dispatcher using this command stages a pending update,

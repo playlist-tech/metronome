@@ -1099,7 +1099,9 @@ func (e *Engine) ApprovePlanDecisions(ctx context.Context, actor, requestID, ite
 		if err := ValidateDecisionOverrides(it.ProposalDecisions, overrides); err != nil {
 			return err
 		}
-		d.approvePlan(it, tier, rev, overrides, confirmedTier)
+		if err := d.approvePlan(it, tier, rev, overrides, confirmedTier); err != nil {
+			return err
+		}
 		if len(overrides) != 0 {
 			answers := answerDecisions(it.ProposalDecisions, nil, actor, d.now)
 			d.queueAmend(it, d.decisionChanges(it, answers, overrides), true)
@@ -1138,7 +1140,10 @@ func (s *State) planApprovalRefusal(it *Item, actor string) error {
 	return nil
 }
 
-func (d *decider) approvePlan(it *Item, tier int, revision int64, overrides []DecisionOverride, requestedTier *int) {
+func (d *decider) approvePlan(it *Item, tier int, revision int64, overrides []DecisionOverride, requestedTier *int) error {
+	if err := d.proposedReleaseRefusal(it); err != nil {
+		return err
+	}
 	ids := make([]string, len(it.Proposal))
 	for i := range it.Proposal {
 		ids[i] = fmt.Sprintf("%s.%d", it.ID, i+1)
@@ -1147,6 +1152,7 @@ func (d *decider) approvePlan(it *Item, tier int, revision int64, overrides []De
 	d.emit(EvPlanApproved, planApproved{ItemID: it.ID, ConfirmedTier: tier, SliceIDs: ids, Revision: revision, Overrides: overrides, RequestedTier: requestedTier})
 	d.approveProposedRelease(it, ids)
 	d.recordStageSkips(it, tier, true, StageTest, StageRelease)
+	return nil
 }
 
 func (e *Engine) DropPlan(ctx context.Context, actor, requestID, itemID string) (Result, error) {

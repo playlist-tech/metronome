@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -702,6 +703,23 @@ func (d *decider) checkProposedRelease(it *Item, specs []SliceSpec) error {
 		}
 	}
 	return nil
+}
+
+func (d *decider) proposedReleaseRefusal(it *Item) error {
+	choice := d.releaseChoice(it)
+	if choice == nil || choice.New == nil {
+		return nil
+	}
+	err := choice.New.Validate()
+	if err == nil {
+		return nil
+	}
+	message := err.Error()
+	var invalid *Error
+	if errors.As(err, &invalid) {
+		message = invalid.Message
+	}
+	return fail(CodeOf(err), "plan for %s cannot be approved because its proposed release is invalid: %s; propose the plan again with a valid release", it.ID, message)
 }
 
 func (d *decider) proposedReleaseText(it *Item) string {
