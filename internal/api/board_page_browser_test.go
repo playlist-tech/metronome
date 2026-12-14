@@ -568,6 +568,9 @@ func TestBoardPageSlotHolders(t *testing.T) {
 			{ID: "I5", Workstream: "stalled", Status: flow.ItemExecuting, Ref: "EX-5", Title: "Stalled item"},
 			{ID: "I6", Workstream: "siblings", Status: flow.ItemExecuting, Ref: "EX-6", Title: "Item with siblings", Labels: []string{"team"}},
 			{ID: "I7", Workstream: "siblings", Status: flow.ItemExecuting, Ref: "EX-7", Title: "Rework item"},
+			{ID: "I8", Workstream: "lean", Status: flow.ItemExecuting, Ref: "EX-8", Title: "Lean submitted item"},
+			{ID: "I9", Workstream: "lean", Status: flow.ItemExecuting, Ref: "EX-9", Title: "Lean running item"},
+			{ID: "I10", Workstream: "lean", Status: flow.ItemExecuting, Ref: "EX-10", Title: "Lean open PR item"},
 		},
 		Slices: []flow.Slice{
 			{ID: "I1.1", ItemID: "I1", Title: "Running slice", Status: flow.SliceRunning, HoldsExecute: true, HoldsReview: true},
@@ -578,6 +581,9 @@ func TestBoardPageSlotHolders(t *testing.T) {
 			{ID: "I6.1", ItemID: "I6", Title: "Approved sibling", Status: flow.SliceApproved},
 			{ID: "I6.2", ItemID: "I6", Title: "Unapproved sibling", Status: flow.SlicePROpen, HoldsReview: true},
 			{ID: "I7.1", ItemID: "I7", Title: "Queued rework slice", Status: flow.SliceQueued, HoldsReview: true, Rework: true},
+			{ID: "I8.1", ItemID: "I8", Title: "Lean submitted slice", Status: flow.SliceSubmitted, HoldsExecute: true, HoldsReview: true},
+			{ID: "I9.1", ItemID: "I9", Title: "Lean running slice", Status: flow.SliceRunning, HoldsExecute: true, HoldsReview: true},
+			{ID: "I10.1", ItemID: "I10", Title: "Lean open PR slice", Status: flow.SlicePROpen, HoldsReview: true},
 		},
 	}
 	items := make(map[string]flow.Item)
@@ -603,6 +609,8 @@ func TestBoardPageSlotHolders(t *testing.T) {
 		snapshot.Workstreams = append(snapshot.Workstreams, flow.WorkstreamView{Name: stream,
 			Limits: flow.StageLimits{Execute: 5, Review: 8, Release: 2}, Usage: usage[stream]})
 	}
+	snapshot.Workstreams = append(snapshot.Workstreams, flow.WorkstreamView{Name: "lean", Limits: flow.StageLimits{Execute: 5, Review: 8},
+		Usage: usage["lean"], Stages: []string{"plan", "execute", "review"}, Sources: map[string]string{"stages": "workstream"}})
 	page := openBoardBrowser(t, boardSnapshotServer(t, nil, snapshot))
 	const example = "/?workstream=example"
 	page.open(example + "&open=execute%2Creview")
@@ -673,6 +681,37 @@ func TestBoardPageSlotHolders(t *testing.T) {
 	page.check(textIs(`[data-stage="review"] [data-slot-note]`, "1 card here holds no Review slot"))
 	page.check(textIs(column("execute")+` [data-capacity]`, "0/5") + ` && !document.querySelector('[data-stage="execute"] [data-slot-holders]') &&
 		!!document.querySelector('[data-stage="review"] [data-id="I6.1"]')`)
+
+	const testOff = "/?workstream=example&off=test"
+	boardSetView(page, testOff)
+	page.waitFor(`[...document.querySelectorAll('[data-stage]')].map(node => node.dataset.stage).join() === 'backlog,refine,plan,execute,review,deploy,release,done' &&
+		document.querySelector('[data-stage="review"] [data-id="I2.1"]') && document.querySelector('[data-stage="execute"] [data-id="I1.1"]')`)
+	running.location = "here"
+	submitted.location = "in Review"
+	checkHolders("execute", "2/5", "Slot holders: 1 here, 1 in Review", testOff, running, submitted)
+	running.location = "in Execute"
+	submitted.location = "here"
+	checkHolders("review", "3/8", "1 in review · 1 reserved by Execute · 1 with no slice card", testOff, running, submitted, merged)
+	page.check(`!/in Test|by Test/.test(document.body.textContent)`)
+
+	const lean = "/?workstream=lean"
+	boardSetView(page, lean)
+	page.waitFor(`[...document.querySelectorAll('[data-stage]')].map(node => node.dataset.stage).join() === 'backlog,plan,execute,review,done' &&
+		document.querySelector('[data-stage="review"] [data-id="I8.1"]') && document.querySelector('[data-stage="review"] [data-id="I10.1"]') &&
+		document.querySelector('[data-stage="execute"] [data-id="I9.1"]') && document.querySelector('[data-stage="review"]').getAttribute('aria-label') === 'Review: 2'`)
+	checkHolders("execute", "2/5", "Slot holders: 1 here, 1 in Review", lean,
+		holder{"I8.1", "I8", "Lean submitted slice", "in Review"}, holder{"I9.1", "I9", "Lean running slice", "here"})
+	checkHolders("review", "3/8", "2 in review · 1 reserved by Execute", lean, holder{"I8.1", "I8", "Lean submitted slice", "here"},
+		holder{"I9.1", "I9", "Lean running slice", "in Execute"}, holder{"I10.1", "I10", "Lean open PR slice", "here"})
+	page.check(`!/in Test|by Test/.test(document.body.textContent)`)
+	boardSetView(page, lean+"&open=review&label=other")
+	page.waitFor(`document.querySelector('[data-empty="review"]')?.textContent === 'No matching cards in Review'`)
+
+	boardSetView(page, example)
+	page.waitFor(`document.querySelector('[data-stage="test"] [data-id="I2.1"]')`)
+	running.location = "here"
+	submitted.location = "in Test"
+	checkHolders("execute", "2/5", "Slot holders: 1 here, 1 in Test", example, running, submitted)
 }
 
 func boardBadgeBoard() api.Board {
