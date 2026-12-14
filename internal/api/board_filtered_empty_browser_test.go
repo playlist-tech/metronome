@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -45,6 +46,7 @@ func TestBoardPageFilteredEmptyColumn(t *testing.T) {
 	svc.Health(health)
 	svc.Ready(eng, st)
 	page := openBoardBrowser(t, svc)
+	page.allowErrors(browserErrorEntry{"/v1/whoami", http.StatusUnauthorized})
 	const emptyText = `(stage => document.querySelector('[data-empty="' + stage + '"]')?.textContent)`
 
 	page.open("/?workstream=team&open=backlog%2Cplan")
