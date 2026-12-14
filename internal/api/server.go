@@ -1530,6 +1530,10 @@ func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Query().Has("tail") {
+		s.eventsTail(w, r)
+		return
+	}
 	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	out := s.eng.EventsAfter(after, limit)
@@ -1539,6 +1543,36 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	if err := s.redactProposalEvents(r, out); err != nil {
 		writeError(w, err)
 		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type EventTail struct {
+	Events    []flow.Event `json:"events"`
+	Context   []flow.Event `json:"context"`
+	Truncated bool         `json:"truncated"`
+}
+
+func (s *server) eventsTail(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	limit, err := strconv.Atoi(query.Get("tail"))
+	if err != nil || limit < 1 || query.Has("after") || query.Has("limit") {
+		writeError(w, &flow.Error{Code: flow.CodeInvalid, Message: "tail must be a positive count and cannot be combined with after or limit"})
+		return
+	}
+	tail := s.eng.EventsTail(limit)
+	out := EventTail{Events: tail.Events, Context: tail.Context, Truncated: tail.Truncated}
+	if out.Events == nil {
+		out.Events = []flow.Event{}
+	}
+	if out.Context == nil {
+		out.Context = []flow.Event{}
+	}
+	for _, events := range [][]flow.Event{out.Events, out.Context} {
+		if err := s.redactProposalEvents(r, events); err != nil {
+			writeError(w, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

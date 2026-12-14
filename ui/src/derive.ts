@@ -42,7 +42,7 @@ export function lookupBoard(board: Board, events: EventState) {
   const items = new Map<string | undefined, Item>(board.items.map(item => [item.id, item]));
   const slices = new Map(board.slices.map(slice => [slice.id as string | undefined, slice]));
   const bySubject = { items, slices };
-  return { ...bySubject, ...events.index, automaticApprovals: automaticPlanApprovals(events.recent),
+  return { ...bySubject, ...events.index, eventHistory: events.history, automaticApprovals: automaticPlanApprovals(events.recent),
     workstreams: new Map(board.workstreams.map(stream => [stream.name, stream])),
     itemSlices: groupBy(board.slices, slice => slice.item_id),
     reviewReads: new Map(Object.entries(board.review_reads ?? {})),
