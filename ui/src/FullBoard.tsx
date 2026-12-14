@@ -1,5 +1,5 @@
 import { Accordion, AccordionDetails, AccordionSummary, Box, Button, ButtonBase, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, List, ListItemButton, ListItemText, ListSubheader, Menu, MenuItem, Paper, Stack, TextField, Tooltip, Typography } from '@mui/material';
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react';
 import type { Board, Item, Slice } from './api';
 import { ActionScope, useActionScope, type BoardActions } from './BoardActions';
 import { CapacityChip, ItemCard, SlotHolders } from './Columns';
@@ -93,7 +93,7 @@ function monitorsFromWatchers(board: Board, workstream: string | undefined): Mon
   return (board.loops ?? []).filter(loop => loop.watcher && !!workstream && loop.workstream === workstream).map((loop, index) => ({
     id: `L${index}`, name: loop.target ?? loop.name ?? 'watcher', watches: loop.summary ?? 'watcher',
     cadence: 'on its schedule', lastRun: loop.last_run_at ? new Date(loop.last_run_at).toLocaleTimeString() : 'not run yet', findings: 0,
-    lands: 'Backlog', state: loop.state === 'failing' ? 'failing' : loop.state === 'stopped' ? 'alerting' : 'healthy', stage: 'Backlog',
+    state: loop.state === 'failing' ? 'failing' : loop.state === 'stopped' ? 'alerting' : 'healthy', stage: 'Backlog',
   }));
 }
 
@@ -244,34 +244,98 @@ function MonitorBadge({ monitors, stage, compact }: { monitors: Monitor[]; stage
   </Tooltip>;
 }
 
-function MonitorPanel({ monitors }: { monitors: Monitor[] }) {
-  return <Box data-monitor-panel sx={{ display: 'grid', gap: 1, gridAutoFlow: 'column', gridAutoColumns: 'minmax(220px, 260px)', overflowX: 'auto', pb: 0.5, scrollbarWidth: 'thin' }}>
-    {monitors.map(monitor => <Paper key={monitor.id} variant="outlined" data-monitor={monitor.id} sx={{ p: 1, bgcolor: theme => theme.palette.surface2 }}>
-      <Stack direction="row" justifyContent="space-between" gap={1}>
-        <Typography sx={{ fontSize: '0.8125rem', fontWeight: 700 }}>{monitor.name}</Typography>
-        <Chip size="small" data-tone={monitorTone[monitor.state]} label={monitor.state} sx={{ height: 20, fontSize: '0.6875rem' }} />
-      </Stack>
-      <Typography variant="body2" color="text.secondary" sx={{ fontSize: '0.75rem' }}>{monitor.watches} · {monitor.cadence}</Typography>
-      <Typography variant="body2" sx={{ fontSize: '0.75rem' }}>
-        {monitor.findings} {monitor.findings === 1 ? 'finding' : 'findings'} → {monitor.lands === 'Backlog' ? 'Backlog' : 'alerts a person'} · last run {monitor.lastRun}
-      </Typography>
-    </Paper>)}
+const watcherSourcesDoc = 'https://github.com/playlist-tech/metronome/blob/main/docs/intake.md#watcher-sources';
+const sectionTitle = { fontSize: '0.875rem', fontWeight: 700, mt: 0.5 } as const;
+
+const monitorIdeas = [
+  ['Error budget', 'Watches the error rate against its budget and adds an item when the budget burns down.'],
+  ['Dependency drift', 'Finds outdated and vulnerable packages before they become an upgrade project.'],
+  ['Flaky tests', 'Spots tests that failed and then passed on retry.'],
+  ['Support inbox', 'Turns tagged customer reports into Backlog items.'],
+  ['Release hypotheses', 'Checks the signals each release hypothesis names after it ships.'],
+];
+
+const monitorIsNot = [
+  ['Not paging or alerting', 'its findings wait in Backlog to be ranked.'],
+  ['Not your tracker sync', 'mirroring a tracker\'s backlog is an intake source.'],
+  ['Not a runner', 'dispatchers and runners do the work.'],
+  ['Never past your limits', 'while Backlog is full, a new finding opens no item.'],
+];
+
+function MonitorSection({ title, name, children }: { title: string; name: string; children: ReactNode }) {
+  return <Box component="section" data-monitors-section={name} aria-labelledby={`monitors-${name}`}>
+    <Typography component="h3" id={`monitors-${name}`} sx={sectionTitle}>{title}</Typography>
+    {children}
   </Box>;
 }
 
-function BoardToolbar({ narrow, compact, toggleCompact, monitors, synthetic, monitorsOpen, toggleMonitors, actions }: {
-  narrow: boolean; compact: boolean; toggleCompact: () => void; monitors: Monitor[]; synthetic: boolean; monitorsOpen: boolean; toggleMonitors: () => void; actions?: ReactNode;
+function TermList({ entries }: { entries: string[][] }) {
+  return <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5 }}>
+    {entries.map(([term, line]) => <li key={term}><Typography variant="body2"><strong>{term}</strong>: {line}</Typography></li>)}
+  </Box>;
+}
+
+function AddMonitor() {
+  return <MonitorSection title="Add a monitor" name="add">
+    <Typography variant="body2" sx={{ mt: 0.5 }}>
+      An operator registers the check as a command that prints <code>{'{"findings":[…]}'}</code>. A workstream owner then adds it:
+    </Typography>
+    <Box component="pre" data-monitors-command sx={{ my: 1, p: 1, borderRadius: 'var(--radius-s)', bgcolor: theme => theme.palette.surface2, fontSize: '0.75rem', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+      metronome source add WORKSTREAM NAME --command REGISTRY_NAME --every 15m --watch-component COMPONENT --watch-dedupe-key KEY --watch-owner OWNER
+    </Box>
+    <Typography variant="body2">
+      Findings with the same dedupe key value join one Backlog item while each arrives within the watch window of the last, 24 hours by default.
+      See <Link href={watcherSourcesDoc} target="_blank" rel="noreferrer" data-key="monitors-doc">watcher sources</Link>.
+    </Typography>
+  </MonitorSection>;
+}
+
+function MonitorsDialog({ open, monitors, onClose, onExited }: { open: boolean; monitors: Monitor[]; onClose: () => void; onExited: () => void }) {
+  return <Dialog open={open} onClose={onClose} aria-labelledby="monitors-title" maxWidth="sm" fullWidth slotProps={{ transition: { onExited } }}>
+    <DialogTitle id="monitors-title">Monitors</DialogTitle>
+    <DialogContent data-monitors-dialog={monitors.length ? 'list' : 'empty'} sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      <Typography variant="body2" data-monitors-intro>
+        A monitor keeps watching one part of your system and adds what it finds to Backlog, so problems are ranked alongside planned work.
+      </Typography>
+      {monitors.length > 0 ? <Stack component="ul" gap={1} sx={{ m: 0, p: 0, listStyle: 'none' }}>
+        {monitors.map(monitor => <Paper component="li" key={monitor.id} variant="outlined" data-monitor={monitor.id} sx={{ p: 1, bgcolor: theme => theme.palette.surface2 }}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
+            <Typography sx={{ fontSize: '0.8125rem', fontWeight: 700 }}>{monitor.name}</Typography>
+            <Chip size="small" data-tone={monitorTone[monitor.state]} label={monitor.state} sx={{ height: 20, fontSize: '0.6875rem' }} />
+          </Stack>
+          <Typography variant="body2" color="text.secondary" sx={{ fontSize: '0.75rem' }}>Watches: {monitor.watches} · {monitor.cadence}</Typography>
+          <Typography variant="body2" sx={{ fontSize: '0.75rem' }}>
+            Last run {monitor.lastRun} · {monitor.findings} {monitor.findings === 1 ? 'finding' : 'findings'} in Backlog
+          </Typography>
+        </Paper>)}
+      </Stack> : <>
+        <MonitorSection title="Ideas" name="ideas"><TermList entries={monitorIdeas} /></MonitorSection>
+        <MonitorSection title="What a monitor is not" name="not"><TermList entries={monitorIsNot} /></MonitorSection>
+      </>}
+      <AddMonitor />
+    </DialogContent>
+    <DialogActions>
+      <Button onClick={onClose} data-key="monitors-close">Close</Button>
+    </DialogActions>
+  </Dialog>;
+}
+
+function BoardToolbar({ narrow, compact, toggleCompact, monitors, synthetic, monitorsOpen, openMonitors, monitorsButton, actions }: {
+  narrow: boolean; compact: boolean; toggleCompact: () => void; monitors: Monitor[]; synthetic: boolean; monitorsOpen: boolean; openMonitors: () => void;
+  monitorsButton: RefObject<HTMLButtonElement | null>; actions?: ReactNode;
 }) {
   const attention = monitors.filter(monitor => monitor.state !== 'healthy').length;
+  const none = monitors.length === 0;
   return <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap" data-board-toolbar sx={{ minWidth: 0 }}>
     {synthetic && <Tooltip title={`Every card is generated in the browser for layout review. Runner links point at ${syntheticHost}.`}>
       <Chip size="small" data-synthetic-label data-tone="warn" label="Synthetic data" sx={{ flex: 'none' }} />
     </Tooltip>}
-    <Button size="small" onClick={toggleMonitors} aria-expanded={monitorsOpen} data-key="monitors-toggle" sx={{ flex: 'none' }}>
-      Monitors {monitors.length}{attention ? ` · ${attention} ${narrow ? 'alert' : 'need attention'}` : ''}
+    <Button size="small" ref={monitorsButton} onClick={openMonitors} aria-haspopup="dialog" aria-expanded={monitorsOpen} data-key="monitors-toggle" data-empty={none || undefined}
+      sx={{ flex: 'none', ...(none ? { color: 'var(--muted)', border: '1px dashed var(--border)', py: 0, '&:hover': { borderStyle: 'dashed' } } : {}) }}>
+      {none ? 'Monitors' : `Monitors ${monitors.length}${attention ? ` · ${attention} ${narrow ? 'alert' : 'need attention'}` : ''}`}
     </Button>
     {narrow ? <Box sx={{ flex: 1 }} /> : <Stack direction="row" gap={0.5} data-monitors sx={{ flex: '1 1 120px', minWidth: 0, overflow: 'hidden', maskImage: 'linear-gradient(to right, black 90%, transparent)' }}>
-      {!monitorsOpen && monitors.map(monitor => <Chip key={monitor.id} size="small" data-tone={monitorTone[monitor.state]} label={monitor.name} sx={{ flex: 'none' }} />)}
+      {monitors.map(monitor => <Chip key={monitor.id} size="small" data-tone={monitorTone[monitor.state]} label={monitor.name} sx={{ flex: 'none' }} />)}
     </Stack>}
     {actions}
     {!narrow && <Button size="small" onClick={toggleCompact} aria-pressed={compact} data-key="density-toggle" sx={{ flex: 'none' }}>{compact ? 'Comfortable' : 'Compact'}</Button>}
@@ -311,14 +375,13 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
   const [confirming, setConfirming] = useState<Carry>();
   const [compactChosen, setCompactChosen] = useState(initialDisplay.compact);
   const compact = compactChosen && !narrow;
-  const [monitorsOpen, setMonitorsOpen] = useState(initialDisplay.monitors);
-  const keepDisplay = (next: { choices?: CollapseChoices; compact?: boolean; monitors?: boolean }) => {
+  const [monitorsOpen, setMonitorsOpen] = useState(false);
+  const monitorsButton = useRef<HTMLButtonElement>(null);
+  const keepDisplay = (next: { choices?: CollapseChoices; compact?: boolean }) => {
     const kept = next.choices ?? choices;
-    saveBoardDisplay(displayKey, { collapsed: stagesChosen(kept, true), open: stagesChosen(kept, false),
-      compact: next.compact ?? compactChosen, monitors: next.monitors ?? monitorsOpen });
+    saveBoardDisplay(displayKey, { collapsed: stagesChosen(kept, true), open: stagesChosen(kept, false), compact: next.compact ?? compactChosen });
   };
   const toggleCompact = () => { keepDisplay({ compact: !compactChosen }); setCompactChosen(!compactChosen); };
-  const toggleMonitors = () => { keepDisplay({ monitors: !monitorsOpen }); setMonitorsOpen(!monitorsOpen); };
   const [dragging, setDragging] = useState<string>();
   const [assigned, setAssigned] = useState<string>();
   const refineRunners = useRefineRunners(synthetic ? undefined : selection.workstream, !!assigned, revision, actions);
@@ -336,7 +399,6 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
       setStagesOff(stagesOffFromURL());
       setChoices(choicesFrom(display));
       setCompactChosen(display.compact);
-      setMonitorsOpen(display.monitors);
     };
     window.addEventListener('popstate', restore);
     return () => window.removeEventListener('popstate', restore);
@@ -551,7 +613,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
   }
 
   return <Stack sx={{ flex: framed ? 1 : undefined, minHeight: 0 }} gap={1}>
-    <BoardToolbar narrow={narrow} compact={compact} toggleCompact={toggleCompact} monitors={monitors} synthetic={fill} monitorsOpen={monitorsOpen} toggleMonitors={toggleMonitors}
+    <BoardToolbar narrow={narrow} compact={compact} toggleCompact={toggleCompact} monitors={monitors} synthetic={fill} monitorsOpen={monitorsOpen} openMonitors={() => setMonitorsOpen(true)} monitorsButton={monitorsButton}
       actions={!narrow && <ColumnsMenu customised={Object.keys(choices).length > 0} onReset={() => applyChoices({})}
         onExpandAll={() => setCollapsedFor(allStages.filter(visible), false)} onCollapseAll={() => setCollapsedFor(allStages.filter(visible), true)} />} />
     <FinishDialog key={confirming?.id ?? 'none'} carry={confirming} release={confirming?.kind === 'release' ? releaseById.get(confirming.id) : undefined}
@@ -560,7 +622,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
         ? `Prototype: you would sign off ${carry.title}${note ? ` with the note "${note}"` : ''}, and it and its items would move to Done. Nothing changed.`
         : `Prototype: ${carry.title} would be recorded as deployed by you${note ? ` (${note})` : ''} and move to Done. Nothing changed.`);
       else void finishCarry(carry, note, actions, announce, finishing.current); }} />
-    {monitorsOpen && <MonitorPanel monitors={monitors} />}
+    <MonitorsDialog open={monitorsOpen} monitors={monitors} onClose={() => setMonitorsOpen(false)} onExited={() => monitorsButton.current?.focus()} />
     {synthetic ? <RunnerPicker item={assigned ? lookup.items.get(assigned) : undefined} runners={synthetic.runners}
       onClose={() => setAssigned(undefined)}
       onPick={(item, runner) => { setAssigned(undefined); announce(runner
