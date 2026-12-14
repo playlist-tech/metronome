@@ -19,6 +19,10 @@ change to the experience is a question for the maintainer, raised as an ask, not
 | `/?workstream=NAME&view=done` | The Done page |
 | `/?workstream=NAME&off=refine,test` | The board with those stages turned off, for a workstream that has not chosen a stage list. Once it chooses one, the list decides and `off=` is ignored |
 
+With `fill=1`, synthetic slices in Execute and Test hold both an Execute slot and a Review reservation, as real claims
+do, and the Execute and Review chips are counted from the synthetic slot holders rather than from the workstream's
+real usage, so they match the synthetic cards and can read over their limits.
+
 Synthetic cards carry a "Synthetic data" chip, use `acme/*` repositories and link to `runner.example`. Nothing
 on a synthetic board writes: every action ends in a "Prototype: … Nothing changed." notice. Synthetic monitors,
 like real ones, add their findings to Backlog.
@@ -80,6 +84,16 @@ like real ones, add their findings to Backlog.
   next, or with no slice card. A card hidden by a filter keeps its slot and is marked "hidden by filter". Expanding
   the line lists each holder's slice, title, location and item link. The line also notes cards in the column that
   hold no slot there, as a plain line when usage is zero.
+- Review's line reads "N in review · M reserved by Execute and Test", because a claimed slice reserves a Review
+  slot at claim and holds it through Execute and Test until its PR is approved. N counts holders whose cards are in
+  Review; M counts holders whose cards are in Execute (with its Up next) or Test, and the line names only the
+  columns that hold a reservation, always Execute before Test ("reserved by Execute", "reserved by Test"). An approved PR that has given its
+  slot back is not counted. Expanding the line lists the same holders as the other columns. Holders with no slice
+  card add "· K with no slice card". Cards in Review that hold no slot (an approved PR that gave its slot back) are
+  not part of that line; a plain line under it says "K cards here hold no Review slot". Execute's line keeps its own
+  "Slot holders: …" wording.
+- While Review is at or over its limit, Execute shows a warning line under its header: "Not claiming: Review is
+  full (U/L). New work starts when a PR is approved." It disappears when a Review slot frees.
 - An expanded column with no cards explains why when a matching loop applies: for example "Plan is empty:
   dispatch planner last ran 2 minutes ago; no work to claim.", or "Backlog is empty because intake has been
   failing for 5 minutes". Otherwise it shows the column's own empty line.
