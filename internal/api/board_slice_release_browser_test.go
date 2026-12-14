@@ -17,6 +17,8 @@ func TestBoardPageSliceReleasePending(t *testing.T) {
 		Workstreams:  []flow.WorkstreamView{{Name: "example", Limits: limits}},
 		LeaseSeconds: 900,
 		ReleaseRuns:  []flow.Run{{ID: "R9", ItemID: "I3", ReleaseSlice: "I3.1", RunnerID: "deploy", LeaseUntil: time.Now().Add(10 * time.Minute)}},
+		Flags: []flow.Flag{{ID: "F8", Subject: flow.Subject{Kind: flow.SubjectSlice, ID: "I1.2"}, Ask: flow.AskDecide, Owner: "pat",
+			Question: "Which copy should the consumer show?"}},
 	}
 	for _, id := range []string{"I1", "I2", "I3"} {
 		wait := &flow.ReleaseWait{Kind: "slice", Text: "Waiting on the release of slice " + id + ".1"}
@@ -44,6 +46,15 @@ func TestBoardPageSliceReleasePending(t *testing.T) {
 		page.check(fmt.Sprintf(`((%s).querySelector('pre code')?.textContent ?? '') === %q`, section, step.command))
 		page.check(fmt.Sprintf(`!(%s).innerText.includes('release-done')`, section))
 	}
+	page.open("/?workstream=example")
+	page.focus("#me")
+	page.typeText("deploy")
+	page.key("Enter")
+	page.waitFor(`localStorage.getItem('metronome.me') === 'deploy'`)
+	boardSetView(page, "/?filter=mine")
+	page.waitFor(`document.querySelector('.my-work [data-id="I3"]')?.textContent.includes('claimed by deploy · R9')`)
+	page.check(`document.querySelector('.my-work [data-id="I3"] .lease-countdown')?.textContent.startsWith('release · ') &&
+		!document.querySelector('.my-work [data-id="I1"]')`)
 }
 
 func TestBoardPageSliceReleaseLastSlicePending(t *testing.T) {

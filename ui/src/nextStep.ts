@@ -52,7 +52,7 @@ function nextStepAction(item: Item, slices: Slice[], flags: Ask[], lookup: Looku
   if (pending) {
     const run = lookup.openSliceReleases.get(pending.id);
     if (run) return ['', `Release run ${run.id} of slice ${pending.id} is claimed by ${run.runner_id}.`];
-    const ask = raised.find(flag => flag.subject.id === pending.id && canAnswerAsk(flag)) ?? answerable;
+    const ask = raised.find(flag => flag.subject.id === pending.id && canAnswerAsk(flag)) ?? flags.find(flag => flag.subject.kind === 'item' && flag.id !== item.auto_approval?.notice_id && canAnswerAsk(flag));
     if (ask) return [`metronome answer ${shellArg(ask.id)} "ANSWER"`, `Waiting for ${ask.owner} to answer ${ask.id}.`];
     return [`metronome next --stage release --runner ${runner} --item ${id}`, `Claim the release of slice ${pending.id}; its dependents wait on it.`];
   }

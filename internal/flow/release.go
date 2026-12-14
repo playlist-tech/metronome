@@ -237,8 +237,10 @@ func (d *decider) finishSliceRelease(it *Item, sl *Slice) {
 			}
 		}
 	}
-	if finished {
-		d.emit(EvItemDone, itemDone{ItemID: it.ID, DroppedSlices: d.s.droppedSlices(it, "")})
+	if finished && d.s.plannedReleaseFinishes(it) && !d.s.deployOn(it.Workstream) {
+		d.awaitPlannedRelease(it)
+	} else if finished {
+		d.finishMerged(it, d.s.droppedSlices(it, ""))
 		if it.HoldsRelease {
 			d.fillReleaseSlot(it.Workstream)
 		}

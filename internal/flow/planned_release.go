@@ -313,7 +313,14 @@ func (p ReleaseSettings) cleanupSoak() time.Duration {
 }
 
 func (s *State) finishesWithRelease(it *Item) bool {
-	if it.PlannedRelease == "" || it.Status == ItemReleasing || it.HoldsRelease {
+	if it.Status == ItemReleasing || it.HoldsRelease {
+		return false
+	}
+	return s.plannedReleaseFinishes(it)
+}
+
+func (s *State) plannedReleaseFinishes(it *Item) bool {
+	if it.PlannedRelease == "" {
 		return false
 	}
 	release := s.PlannedReleases[it.PlannedRelease]
