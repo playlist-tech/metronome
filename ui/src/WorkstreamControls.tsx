@@ -119,6 +119,7 @@ const roleNames = (person: Person) => [person.owner && 'Owner', person.collabora
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 const article = (role: Role) => role === 'owner' ? 'an owner' : 'a collaborator';
 const workstreamPath = (workstream: Workstream) => `/v1/workstreams/${encodeURIComponent(workstream.name)}`;
+const addGroupField = '[data-add-group] input[name="group"]';
 const addPersonField = '[data-add-person] input[name="actor"]';
 // The board refresh after an action is not awaited and re-sorts and re-renders the rows whenever it lands, so focus
 // must follow the element the selector names until then, not a node captured before the move. Re-query each frame for
@@ -444,7 +445,9 @@ function GroupRow({ group, groups, workstream, manage }: { group: string; groups
   return <Stack component="li" data-group={group} direction="row" alignItems="center" gap={1.5} sx={{ borderTop: '1px solid var(--border)', py: 1 }}>
     <Typography variant="body2" className="mono" sx={{ flex: 1, overflowWrap: 'anywhere' }}>{group}</Typography>
     {manage && scope && <Button size="small" variant="outlined" color="error" data-group-remove={group} aria-label={`Remove from group ${group}`} disabled={scope.busy}
-      onClick={() => scope.submit(groupsAction(workstream, groups.filter(entry => entry !== group), `Removed ${workstream.name} from ${group}.`))}>Remove</Button>}
+      onClick={() => scope.submit({ ...groupsAction(workstream, groups.filter(entry => entry !== group), `Removed ${workstream.name} from ${group}.`),
+        // The row and its button unmount once the group is gone, which drops focus to the page body where Escape no longer reaches the dialog.
+        onSaved: () => refocus(addGroupField), onError: () => refocus(addGroupField) })}>Remove</Button>}
   </Stack>;
 }
 
