@@ -619,7 +619,7 @@ func TestBoardPageSlotHolders(t *testing.T) {
 	submitted := holder{"I2.1", "I2", "Submitted slice", "in Test"}
 	merged := holder{"I3.1", "I3", "Merged slice", "with no slice card"}
 	checkHolders := func(stage, chip, split, path string, rows ...holder) {
-		page.waitFor(textIs(column(stage)+` [data-capacity]`, chip) + ` && ` + textIs(summary(stage), "Slot holders: "+split))
+		page.waitFor(textIs(column(stage)+` [data-capacity]`, chip) + ` && ` + textIs(summary(stage), split))
 		if string(page.eval(fmt.Sprintf(`document.querySelector(%q).getAttribute('aria-expanded') === 'false'`, summary(stage)))) == "true" {
 			page.click(summary(stage))
 		}
@@ -644,16 +644,16 @@ func TestBoardPageSlotHolders(t *testing.T) {
 	page.waitFor(`document.querySelector('[data-stage="execute"] [data-id="I1.1"]') &&
 		document.querySelector('[data-stage="test"] [data-id="I2.1"]') && !document.querySelector('[data-id="I3.1"]') &&
 		document.querySelectorAll('[data-slot-holders] button[aria-expanded="false"]').length === 2`)
-	checkHolders("execute", "2/5", "1 here, 1 in Test", example, running, submitted)
+	checkHolders("execute", "2/5", "Slot holders: 1 here, 1 in Test", example, running, submitted)
 	running.location = "in Execute"
-	checkHolders("review", "3/8", "1 in Execute, 1 in Test, 1 with no slice card", example, running, submitted, merged)
+	checkHolders("review", "3/8", "0 in review · 2 reserved by Execute and Test · 1 with no slice card", example, running, submitted, merged)
 
 	const filtered = "/?workstream=example&label=team"
 	boardSetView(page, filtered)
 	page.waitFor(`!document.querySelector('[data-card="I1"]') && document.querySelector('[data-id="I2.1"]')`)
 	running.location = "in Execute (hidden by filter)"
-	checkHolders("review", "3/8", "1 in Execute (hidden by filter), 1 in Test, 1 with no slice card", filtered, running, submitted, merged)
-	checkHolders("execute", "2/5", "1 in Execute (hidden by filter), 1 in Test", filtered, running, submitted)
+	checkHolders("review", "3/8", "0 in review · 2 reserved by Execute and Test · 1 with no slice card", filtered, running, submitted, merged)
+	checkHolders("execute", "2/5", "Slot holders: 1 in Execute (hidden by filter), 1 in Test", filtered, running, submitted)
 
 	for _, test := range []struct{ stream, stage, chip, note, sliceID string }{
 		{"release", "review", "0/8", "1 card here holds no Review slot", "I4.1"},
@@ -668,8 +668,9 @@ func TestBoardPageSlotHolders(t *testing.T) {
 
 	const siblings = "/?workstream=siblings"
 	boardSetView(page, siblings)
-	checkHolders("review", "2/8", "1 in Test, 1 in Execute’s Up next (not counted). 1 card here holds none", siblings,
+	checkHolders("review", "2/8", "0 in review · 2 reserved by Execute and Test", siblings,
 		holder{"I6.2", "I6", "Unapproved sibling", "in Test"}, holder{"I7.1", "I7", "Queued rework slice", "in Execute’s Up next (not counted)"})
+	page.check(textIs(`[data-stage="review"] [data-slot-note]`, "1 card here holds no Review slot"))
 	page.check(textIs(column("execute")+` [data-capacity]`, "0/5") + ` && !document.querySelector('[data-stage="execute"] [data-slot-holders]') &&
 		!!document.querySelector('[data-stage="review"] [data-id="I6.1"]')`)
 }

@@ -268,8 +268,21 @@ export function SlotHolders({ full, board, stage, used, lookup, selection }: {
     return { slice, location: location + (!column ? mark : '') };
   });
   const split = locations.filter(location => counts.has(location)).map(location => `${counts.get(location)} ${location}`).join(', ');
-  const summary = `Slot holders: ${split}${uncounted ? `. ${nonholders} none` : ''}`;
-  return <Accordion data-slot-holders disableGutters elevation={0}
+  const reserved = new Set<string>();
+  let inReview = 0;
+  let reservedCount = 0;
+  let unplaced = 0;
+  for (const { column } of holders) {
+    if (column === 'review') inReview++;
+    else if (column === 'execute' || column === 'up-next') { reserved.add('Execute'); reservedCount++; }
+    else if (column === 'test') { reserved.add('Test'); reservedCount++; }
+    else unplaced++;
+  }
+  const reviewLine = `${inReview} in review${reservedCount ? ` · ${reservedCount} reserved by ${['Execute', 'Test'].filter(name => reserved.has(name)).join(' and ')}` : ''}${unplaced ? ` · ${unplaced} with no slice card` : ''}`;
+  // Review's line is exactly the reservation summary; cards holding no slot are noted on their own line below it.
+  const summary = stage === 'review' ? reviewLine : `Slot holders: ${split}${uncounted ? `. ${nonholders} none` : ''}`;
+  return <>
+    <Accordion data-slot-holders disableGutters elevation={0}
     sx={{ mt: 1, bgcolor: 'transparent', border: '1px dashed var(--border)', borderRadius: 'var(--radius-m)', '&::before': { display: 'none' } }}>
     <AccordionSummary id={`holders-${stage}`} aria-controls={`holders-${stage}-details`}
       sx={{ minHeight: 40, fontSize: '0.8125rem', color: 'var(--muted)' }}>{summary}</AccordionSummary>
@@ -281,5 +294,9 @@ export function SlotHolders({ full, board, stage, used, lookup, selection }: {
         </Typography>)}
       </Stack>
     </AccordionDetails>
-  </Accordion>;
+  </Accordion>
+    {stage === 'review' && uncounted > 0 && <Typography data-slot-note variant="body2" color="text.secondary" mt={1}>
+      {nonholders} no {stageName} slot
+    </Typography>}
+  </>;
 }
