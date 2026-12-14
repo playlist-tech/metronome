@@ -36,6 +36,9 @@ These follow from what SPEC.md and the docs already say:
   finding can start agent work by adding a Backlog item, and it can alert a person through a chat tool such as
   Slack or another system a team already uses. Both fit; watcher sources today only add Backlog items. Done is not a
   stage either; it is where finished work is shown.
+- **Metronome does not run CI.** CI runs the checks and runners run tests inside their own runs. Metronome reads
+  check results, records evidence, and may re-run a failed check before sending work back for rework, as many
+  times as the workstream allows.
 - **Metronome does not host code.** Repositories stay on their code host; Metronome reads them and records PRs and
   checks.
 - **Metronome is not a chat tool.** It takes the answers that keep work moving, through asks and the inbox, and
@@ -107,12 +110,3 @@ A change fits when the answer to each question is yes, or the maintainer has agr
 6. If it changes the board experience, has the maintainer agreed?
 7. Does it avoid anything SPEC.md marks Open or Unverified, or come with the maintainer's answer?
 8. Does it say how SPEC.md and the docs change with it?
-
-## For the maintainer to decide
-
-The docs do not settle this yet:
-
-- How far Metronome goes into CI and test execution. Today it records check results and Review evidence, and
-  runners run tests inside their own runs. The open part is whether Metronome itself should ever start or retry CI
-  jobs, choose which tests run, hold test environments or own flaky-test quarantine, or leave all of that to CI and
-  the runners.
