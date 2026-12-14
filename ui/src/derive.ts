@@ -12,6 +12,9 @@ export function usesStage(stream: Workstream | undefined, stage: string) {
 export function chosenStages(stream: Workstream | undefined) {
   return stream?.sources?.stages === 'workstream' ? stream.stages : undefined;
 }
+export function showsFullBoard(stages: Selection['stages'], stream: Workstream | undefined) {
+  return stages === 'full' || (stages !== 'five' && !!chosenStages(stream));
+}
 export function groupBy<Value, Key>(values: Value[], keyOf: (value: Value) => Key) {
   const groups = new Map<Key, Value[]>();
   for (const value of values) {

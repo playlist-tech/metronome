@@ -44,11 +44,23 @@ func TestBoardPageStagePresetsFullBoard(t *testing.T) {
 func TestBoardPageStagePresetsDefaultBoard(t *testing.T) {
 	page := boardStagePresetsPage(t)
 	page.open("/?workstream=lean")
-	page.waitFor(`document.querySelector('[data-id="I2"]')`)
-	page.check(`!document.querySelector('#columns [data-stage="release"]') && document.querySelector('#columns [data-stage="review"]')`)
+	page.waitFor(`document.querySelector('[data-stage="backlog"] [data-id="I2"]')`)
+	page.check(`[...document.querySelectorAll('[data-stage]')].map(node => node.dataset.stage).join() === 'backlog,plan,execute,review,done'`)
+	page.check(`document.querySelector('[data-key="view:done"]') && !document.querySelector('[data-synthetic-label]')`)
 	page.open("/?workstream=full")
-	page.waitFor(`document.querySelector('#columns [data-stage="execute"]')`)
-	page.check(`document.querySelector('#columns [data-stage="release"]')`)
+	page.waitFor(`document.querySelector('[data-stage="execute"] [data-card="I1"]')`)
+	page.check(`[...document.querySelectorAll('[data-stage]')].map(node => node.dataset.stage).join() === 'backlog,refine,plan,execute,test,review,deploy,release,done'`)
+}
+
+func TestBoardPageStagePresetsFiveColumnSetting(t *testing.T) {
+	page := boardStagePresetsPage(t)
+	page.open("/?workstream=lean&stages=five")
+	page.waitFor(`document.querySelector('#columns [data-stage="ready"] [data-id="I2"]')`)
+	page.check(`[...document.querySelectorAll('[data-stage]')].map(node => node.dataset.stage).join() === 'ready,plan,execute,review'`)
+	page.check(`!document.querySelector('[data-key="view:done"]') && new URL(document.querySelector('[data-key="view:flow"]').href).searchParams.get('stages') === 'five'`)
+	page.open("/?workstream=full&stages=five")
+	page.waitFor(`document.querySelector('#columns [data-stage="execute"] [data-card="I1"]')`)
+	page.check(`[...document.querySelectorAll('[data-stage]')].map(node => node.dataset.stage).join() === 'ready,plan,execute,review,release'`)
 }
 
 func TestBoardPageStagePresetsTimelineShowsSkip(t *testing.T) {

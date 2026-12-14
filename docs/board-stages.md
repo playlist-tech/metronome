@@ -1,7 +1,10 @@
 # Full-stage board
 
-Status: preview. The board shows the full line of stages when its URL has `stages=full`. Without it, the board
-is unchanged. The stage model this board shows is proposed in [stages-design.md](stages-design.md).
+Status: default for workstreams that choose their stages. A workstream that lists its own `stages` (see
+[configuration](configuration.md)) opens on this board. A workstream still on the built-in list keeps the
+five-column board, and shows this one as a preview when the URL has `stages=full`. For a transition period,
+`stages=five` shows the five-column board for any workstream; it is removed in a later change. The stage model
+this board shows is proposed in [stages-design.md](stages-design.md).
 
 This page is the contract for the board's look and behaviour. Work that makes the preview real replaces
 synthetic data with real reads. It does not change the layout, wording or interactions described here. The
@@ -12,10 +15,14 @@ change to the experience is a question for the maintainer, raised as an ask, not
 
 | URL | Shows |
 |---|---|
-| `/?workstream=NAME&stages=full` | The full-stage board from the workstream's real data |
-| `/?workstream=NAME&stages=full&fill=1` | The same board filled with synthetic cards, generated in the browser, for reviewing layout |
-| `/?workstream=NAME&stages=full&view=done` | The Done page |
+| `/?workstream=NAME` | The full-stage board from the workstream's real data, for a workstream that lists its stages |
+| `/?workstream=NAME&stages=full` | The full-stage board from the workstream's real data, for any workstream, including one on the built-in list |
+| `/?workstream=NAME&fill=1` | The same board filled with synthetic cards, generated in the browser, for reviewing layout. Synthetic cards appear only with `fill=1` |
+| `/?workstream=NAME&view=done` | The Done page |
 | `/?workstream=NAME&stages=full&off=refine,test` | The board with those stages turned off, for a workstream that has not chosen a stage list. Once it chooses one, the list decides and `off=` is ignored |
+| `/?workstream=NAME&stages=five` | The five-column board, for a transition period |
+
+For a workstream on the built-in list, the `fill=1` and `view=done` rows need `stages=full` as well.
 
 Synthetic cards carry a "Synthetic data" chip, use `acme/*` repositories and link to `runner.example`. Nothing
 on a synthetic board writes: every action ends in a "Prototype: … Nothing changed." notice.
@@ -28,7 +35,7 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
 - A stage the workstream turns off is left out, and a line under the toolbar names the stages turned off.
   Backlog and Done cannot be turned off. A workstream's stages are the ones it lists with `stages` (see
   [configuration](configuration.md)). A workstream still on the built-in list shows the full line, as a
-  preview, with `off=` turning stages off.
+  preview with `stages=full`, with `off=` turning stages off.
 - The toolbar holds the synthetic-data chip, the Monitors button and strip, the Columns menu and the density
   toggle (Compact or Comfortable).
 - The Monitors strip lists the workstream's own watcher sources, which add findings to Backlog. A plain intake

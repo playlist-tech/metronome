@@ -1,6 +1,6 @@
 # Stages, rollout and watchers: design
 
-Status: proposal. The full-stage board exists as a preview, described in [board-stages.md](board-stages.md), and its Done column and page read real finished items. Planned releases, rollout plans and flag cleanup are implemented as described in [SPEC.md](../SPEC.md#26-release). Watchers feeding Backlog, clustering and the pluggable prioritizer are implemented as described in [intake.md](intake.md#watcher-sources) and [runners.md](runners.md#backlog). Stage presets and skip rules are implemented as described in [SPEC.md](../SPEC.md#2-the-loop-seven-stages), and so are
+Status: proposal. The full-stage board, described in [board-stages.md](board-stages.md), is the default board for a workstream that lists its own stages, and its Done column and page read real finished items; a workstream on the built-in list keeps the five-column board, and `stages=five` shows the five-column board for any workstream for a transition period. Planned releases, rollout plans and flag cleanup are implemented as described in [SPEC.md](../SPEC.md#26-release). Watchers feeding Backlog, clustering and the pluggable prioritizer are implemented as described in [intake.md](intake.md#watcher-sources) and [runners.md](runners.md#backlog). Stage presets and skip rules are implemented as described in [SPEC.md](../SPEC.md#2-the-loop-seven-stages), and so are
 the refine status, refine dispatchers and the Refine decision (go, no-go or not yet, accepted automatically at or
 below the workstream's `refine_confirm_above` tier), as described there and in [runners.md](runners.md#refine).
 Runner check-ins and choosing who refines from the board are implemented as described in [runners.md](runners.md#runner-check-ins) and [board-stages.md](board-stages.md#choosing-who-refines). The Deploy stage, its adapter contract, the first deploy-watcher adapter and recording a manual deploy (step 5 below) are implemented behind `release.deploy`; see [Deploy work](runners.md#deploy-work). A manual deploy is recorded through the CLI, API, MCP or the full-stage board, and the board signs off a planned release that waits on its owner (step 7 below). Nothing else here is implemented. It extends the stage list in [SPEC.md](../SPEC.md) and the runner contract in [runners.md](runners.md).
@@ -179,6 +179,7 @@ A view of the line next to the board: sources on one side, stages as stations wi
 5. The Deploy stage: the adapter contract and a first deploy-watcher adapter, and recording a manual deploy.
 6. Planned releases with rollout plans and flag cleanup. Done; see [SPEC.md](../SPEC.md#26-release).
 7. Signing off releases and recording deploys from the board. Done; see [board-stages.md](board-stages.md#finishing-from-the-board).
-8. The full-stage board as the default.
+8. The full-stage board as the default. Done for workstreams that list their stages; `stages=five` keeps the
+   five-column board for a transition period and is removed in a later change.
 9. Backlog clustering and a pluggable prioritizer.
 10. The line view, if a pilot shows it earns its place.
