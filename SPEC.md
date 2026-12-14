@@ -404,6 +404,16 @@ finder rail into collapsible group sections (plus Ungrouped when needed), groups
 and supports shareable `/?group=NAME` scoped views. When no workstream has groups, the board keeps its flat
 finder and overview layout.
 
+Without a search, every rail group starts collapsed except the groups that hold the selected workstream; with no
+workstream selected, every group starts collapsed. This holds at any workstream count. Expanding or collapsing a
+group saves `open` or `collapsed` in `localStorage` under `metronome.rail.group:NAME`, or `metronome.rail.ungrouped`
+for the Ungrouped section, so the choice is per browser and per board origin (one instance) and survives reloads and
+new tabs. A saved choice wins over the default, except that opening a workstream opens its groups for that view
+without changing the saved choice. Any other stored value, unreadable storage or a failed write falls back to the
+defaults. A search lists matching workstreams in every group regardless of saved choices. With more than 12
+workstreams and no search, the rail also shows Favorites and Recent sections above the groups and replaces the All,
+Favorites and Mine tabs with a link that clears a filter; at 12 or fewer it keeps the tabs and shows only the groups.
+
 The board shows each stage's used/limit as a chip on overview workstream cards and on the corresponding Kanban
 column header, without usage pips or a repeated strip in the selected workstream header. The five columns fit side
 by side on desktop and stack on narrow screens.

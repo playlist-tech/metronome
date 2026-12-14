@@ -75,7 +75,9 @@ func TestBoardPageCompactRailClearsFilter(t *testing.T) {
 	page.open("/?workstream=stream-00&filter=favorites")
 	page.waitFor(`!document.querySelector('#tabs') && Boolean(document.querySelector('[data-key="clear-filter"]'))`)
 	page.click(`[data-key="clear-filter"]`)
-	page.waitFor(`!document.querySelector('[data-key="clear-filter"]') && location.search === '?workstream=stream-00'`)
+	page.waitFor(`!document.querySelector('[data-key="clear-filter"]') && location.search === '?workstream=stream-00' &&
+		document.querySelector('[data-group-toggle="group:platform"]')?.getAttribute('aria-expanded') === 'true' &&
+		document.querySelectorAll('.rail-group[data-group="platform"] .finder-link').length === 14`)
 }
 
 func TestBoardPageAttentionFilterWithoutMatchesSaysSo(t *testing.T) {

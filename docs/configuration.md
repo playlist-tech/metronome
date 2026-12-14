@@ -619,7 +619,9 @@ for chart checks and image upgrades.
   an empty array clears groups. Set at runtime with `metronome workstream set NAME --groups g1,g2`
   (or `--groups ""` to clear) or `POST /v1/workstreams/{name}/groups` with `{"groups":["pat","platform"]}`.
   Filter with `workstream list --group NAME`, `board --group NAME`, `GET /v1/workstreams?group=NAME`,
-  `GET /v1/board?group=NAME`, or `/?group=NAME` on the web board. Only a workstream owner or an operator
+  `GET /v1/board?group=NAME`, or `/?group=NAME` on the web board. The web board's rail lists workstreams by
+  group, with every group collapsed except those holding the selected workstream; each person's expand and
+  collapse choices are kept in their browser (see [SPEC.md](../SPEC.md#3-orchestrator-and-wip-limits)). Only a workstream owner or an operator
   can change groups at runtime, never a run token. Workstream groups are returned on `/v1/workstreams`
   and `/v1/board`, so when `anonymous_reads` is enabled, group names and memberships are visible to
   unauthenticated readers alongside workstream names.
