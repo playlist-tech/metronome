@@ -1187,6 +1187,9 @@ func (s *State) apply(e Event) error {
 			if it != nil && it.ReleaseFailure == f.ID {
 				it.ReleaseFailure = ""
 			}
+			if it != nil && it.Status == ItemDeploying && it.Deploy != nil && p.Resolution == flagAnswered {
+				it.Deploy.Answered = true
+			}
 			if it != nil && it.Status == ItemPlanning && f.Ask != AskApprove && it.PlanRunID == "" && len(it.Proposal) == 0 && len(s.openFlagsFor(f.Subject)) == 0 {
 				if it.PlanResume == ResumeSentBack {
 					it.PlanStalledAt = e.At

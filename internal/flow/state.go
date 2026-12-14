@@ -544,7 +544,7 @@ type Flag struct {
 }
 
 func (f *Flag) answerTimedOut(now time.Time) bool {
-	return !f.Closed && f.Ask == AskAnswer && !now.Before(f.TimeoutAt)
+	return !f.Closed && f.Ask == AskAnswer && !f.TimeoutAt.IsZero() && !now.Before(f.TimeoutAt)
 }
 
 type State struct {
