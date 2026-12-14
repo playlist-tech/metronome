@@ -15,7 +15,7 @@ import (
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
-const refineUsage = "usage: refine start [ITEM] [--workstream NAME] | refine decide --run RUN --outcome go|no_go|not_yet [--reason TEXT] [--criterion TEXT]... [--owner NAME] [--tier N] [--evidence URL]... | refine accept ITEM | refine send-back ITEM --reason TEXT"
+const refineUsage = "usage: refine start [ITEM] [--workstream NAME] | refine decide --run RUN --outcome go|no_go|not_yet [--reason TEXT] [--criterion TEXT]... [--owner NAME] [--tier N] [--evidence URL]... | refine accept ITEM | refine send-back ITEM --reason TEXT | refine drop ITEM [--reason TEXT]"
 
 func (b brief) itemRun() bool {
 	return b.Plan != nil || b.Release != nil || b.Refine != nil
@@ -78,6 +78,27 @@ func writeRefineText(w io.Writer, p api.RefineBrief) error {
 		for _, label := range p.Item.Labels {
 			quote(label)
 		}
+	}
+	if sent := p.History.SentBack; sent != nil {
+		fmt.Fprintf(&text, "previous decision %s was sent back by %s; send-back reason (quoted data):\n", sourceMetadata(sent.Decision.Outcome), sourceMetadata(sent.By))
+		quote(sent.Reason)
+		if sent.Decision.Reason != "" {
+			fmt.Fprintln(&text, "previous decision reason (quoted data):")
+			quote(sent.Decision.Reason)
+		}
+		for _, criterion := range sent.Decision.Criteria {
+			quote("previous criterion: " + criterion)
+		}
+	}
+	if len(p.History.Asks) > 0 {
+		fmt.Fprintln(&text, "answered asks (quoted data):")
+	}
+	for _, ask := range p.History.Asks {
+		fmt.Fprintf(&text, "ask %s (%s)\nquestion:\n", sourceMetadata(ask.ID), sourceMetadata(string(ask.Type)))
+		quote(ask.Question)
+		fmt.Fprintln(&text, "answer:")
+		quote(ask.Answer)
+		fmt.Fprintf(&text, "answered by %s at %s\n", sourceMetadata(ask.AnsweredBy), ask.AnsweredAt.Format("2006-01-02T15:04:05Z07:00"))
 	}
 	fmt.Fprintf(&text, "decide go, no_go or not_yet: metronome refine decide --run %s --outcome OUTCOME ...\n", p.Claim.RunID)
 	_, err := io.WriteString(w, text.String())
@@ -142,6 +163,13 @@ func (a *app) refine(ctx context.Context, args []string) error {
 			return usagef("usage: refine send-back ITEM --reason TEXT")
 		}
 		return a.post(ctx, "/v1/items/"+escapePathSegment(fs.Arg(0))+"/refine-send-back", api.RefineSendBackRequest{Reason: *reason})
+	case "drop":
+		fs := newFlags("refine drop")
+		reason := fs.String("reason", "", "")
+		if err := parse(fs, args[1:], 1); err != nil {
+			return err
+		}
+		return a.post(ctx, "/v1/items/"+escapePathSegment(fs.Arg(0))+"/refine-drop", api.RefineDropRequest{Reason: *reason})
 	}
 	return usagef("%s", refineUsage)
 }

@@ -145,6 +145,8 @@ type Item struct {
 	ConfirmedTier       int                        `json:"confirmed_tier"`
 	tierConfirmed       bool
 	sourceRank          int
+	lastRefineRunID     string
+	refineSentBack      *RefineSendBack
 	Rank                int                 `json:"rank"`
 	Ranking             *Ranking            `json:"ranking,omitempty"`
 	PendingRank         *Ranking            `json:"pending_rank,omitempty"`
@@ -432,6 +434,7 @@ type Run struct {
 	ReleaseFailure            string                     `json:"-"`
 	DeployItems               []string                   `json:"-"`
 	ClosedAt                  time.Time                  `json:"-"`
+	RefineHistory             RefineHistory              `json:"-"`
 
 	TokenHash    string       `json:"-"`
 	Claimant     string       `json:"-"`
@@ -919,7 +922,7 @@ func (s *State) usage(ws string) Usage {
 		if ws != "" && it.Workstream != ws {
 			continue
 		}
-		if it.Status == ItemReady && !it.refineDeferred() {
+		if it.Status == ItemReady && !s.refineDeferred(it) {
 			u.Ready++
 		}
 		if it.HoldsRefine {

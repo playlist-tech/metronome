@@ -2,6 +2,8 @@ package cli_test
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -72,6 +74,65 @@ func TestCLIRefineClaimDecideAndAccept(t *testing.T) {
 	e.ok("pat", "refine", "send-back", "I2", "--reason", "it is not blocked")
 	if it := boardItem(t, e.board(), "I2"); it.Status != flow.ItemRefining || it.Refinement != nil {
 		t.Fatalf("I2 after send-back = %s %+v", it.Status, it.Refinement)
+	}
+	text = e.ok("refiner", "next", "--stage", "refine", "--runner", "laptop", "--item", "I2")
+	for _, want := range []string{"previous decision not_yet was sent back by pat", "> it is not blocked", "> waiting on the billing API", "answered asks (quoted data):"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("brief after send-back lacks %q:\n%s", want, text)
+		}
+	}
+	if out, code := e.run("pat", "refine", "drop", "I9"); code == 0 {
+		t.Fatalf("drop of an unknown item: %s", out)
+	}
+	e.ok("pat", "refine", "drop", "I2", "--reason", "out of scope")
+	if it := boardItem(t, e.board(), "I2"); it.Status != flow.ItemDropped || it.HoldsRefine {
+		t.Fatalf("I2 after drop = %s", it.Status)
+	}
+}
+
+type refuseRefine struct {
+	next   http.RoundTripper
+	status int
+	code   flow.ErrorCode
+}
+
+func (r refuseRefine) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/refine") && strings.HasPrefix(req.URL.Path, "/v1/runs/") {
+		body, _ := json.Marshal(flow.Error{Code: r.code, Message: "refused"})
+		return &http.Response{StatusCode: r.status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(body))), Request: req}, nil
+	}
+	return r.next.RoundTrip(req)
+}
+
+func TestRunClosesARefusedRefineRun(t *testing.T) {
+	for _, test := range []struct {
+		status int
+		code   flow.ErrorCode
+	}{
+		{http.StatusForbidden, flow.CodeForbidden},
+		{http.StatusConflict, flow.CodeConflict},
+	} {
+		t.Run(string(test.code), func(t *testing.T) {
+			e := refineEnv(t, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: intp(1)})
+			real := e.http
+			e.http = &http.Client{Transport: refuseRefine{next: real.Transport, status: test.status, code: test.code}}
+			if out, code := e.run("refiner", "run", "--stage", "refine", "--runner", "laptop", "--item", "I1", "--", "sh", "-ec",
+				`printf '%s\n' '{"outcome":"go","criteria":["Works"],"owner":"pat","tier":1}' > "$METRONOME_REFINE_FILE"`); code == 0 {
+				t.Fatalf("refused decision exited 0: %s", out)
+			}
+			e.http = real
+			if run := e.runRecord("R1"); !run.Closed {
+				t.Fatalf("refused refine run left open: %+v", run)
+			}
+			if it := boardItem(t, e.board(), "I1"); it.Status != flow.ItemRefining || it.RefineRunID != "" {
+				t.Fatalf("I1 = %s run %q", it.Status, it.RefineRunID)
+			}
+			out := e.ok("refiner", "next", "--stage", "refine", "--runner", "laptop", "--item", "I1", "--json")
+			var brief api.RefineBrief
+			if err := json.Unmarshal([]byte(out), &brief); err != nil || brief.Claim.RunID == "R1" || brief.History.PreviousRun != "R1" {
+				t.Fatal(out, err)
+			}
+		})
 	}
 }
 

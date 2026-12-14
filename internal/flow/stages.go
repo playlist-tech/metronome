@@ -218,7 +218,7 @@ func (e *Engine) SetWorkstreamStages(ctx context.Context, actor, requestID, work
 						d.note("workstream %s keeps its stages: item %s is in Refine, so Refine stays on until a restart after it leaves", workstream, it.ID)
 						return nil
 					}
-					return fail(CodeConflict, "item %s is in Refine; finish refining it before turning Refine off", it.ID)
+					return fail(CodeConflict, "item %s is in Refine; finish refining or drop it (refine drop ITEM) before turning Refine off", it.ID)
 				}
 			}
 		}

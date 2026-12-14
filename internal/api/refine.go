@@ -37,6 +37,10 @@ type RefineSendBackRequest struct {
 	Reason string `json:"reason"`
 }
 
+type RefineDropRequest struct {
+	Reason string `json:"reason,omitempty"`
+}
+
 type RefineConfirmAboveRequest struct {
 	ConfirmAbove int `json:"confirm_above"`
 }
@@ -48,9 +52,10 @@ type RefineItem struct {
 }
 
 type RefineBrief struct {
-	Claim        flow.RefineClaim `json:"claim"`
-	Item         RefineItem       `json:"item"`
-	ConfirmAbove int              `json:"confirm_above"`
+	Claim        flow.RefineClaim   `json:"claim"`
+	Item         RefineItem         `json:"item"`
+	ConfirmAbove int                `json:"confirm_above"`
+	History      flow.RefineHistory `json:"history"`
 }
 
 // RefineBriefClaim is the claim section a refine brief has before its context is read.
@@ -60,7 +65,7 @@ func RefineBriefClaim(c flow.RefineClaim) Brief {
 
 // RefineContext projects the claimed item and the workstream's automatic-acceptance tier.
 func RefineContext(c flow.RefineClaim, items []flow.Item, workstreams []flow.WorkstreamView) (RefineBrief, error) {
-	p := RefineBrief{Claim: c, ConfirmAbove: flow.DefaultRefineConfirmAbove}
+	p := RefineBrief{Claim: c, ConfirmAbove: flow.DefaultRefineConfirmAbove, History: flow.RefineHistory{Asks: []flow.HistoryAsk{}}}
 	for _, ws := range workstreams {
 		if ws.Name == c.Workstream {
 			p.ConfirmAbove = ws.RefineConfirm
@@ -94,6 +99,7 @@ func refineRunBrief(st *flow.State, run *flow.Run) (*Brief, error) {
 	if err != nil {
 		return nil, &flow.Error{Code: flow.CodeNotFound, Message: err.Error()}
 	}
+	p.History = run.RefineHistory
 	b := RefineBriefClaim(claim).WithRefine(p)
 	return &b, nil
 }
@@ -113,6 +119,9 @@ func registerRefine(mux *routeMux, eng *flow.Engine) {
 	}))
 	mux.HandleFunc("POST /v1/items/{id}/refine-send-back", command(func(r *http.Request, c call, req RefineSendBackRequest) (flow.Result, error) {
 		return eng.SendBackRefine(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Reason)
+	}))
+	mux.HandleFunc("POST /v1/items/{id}/refine-drop", command(func(r *http.Request, c call, req RefineDropRequest) (flow.Result, error) {
+		return eng.DropRefine(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Reason)
 	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/refine-confirm-above", command(func(r *http.Request, c call, req RefineConfirmAboveRequest) (flow.Result, error) {
 		return eng.SetRefineConfirmAbove(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.ConfirmAbove)

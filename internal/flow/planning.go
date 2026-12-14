@@ -32,7 +32,7 @@ func (s *State) PlanHistoryOf(runID string) (PlanHistory, bool) {
 }
 
 func (s *State) planHistory(it *Item) PlanHistory {
-	h := PlanHistory{Reason: it.PlanResume, PreviousRun: it.LastPlanRunID, Asks: []HistoryAsk{}, SendBackReason: it.SendBackReason, SendBackReasonStale: it.SendBackReasonStale, Handoff: s.historyHandoff(it)}
+	h := PlanHistory{Reason: it.PlanResume, PreviousRun: it.LastPlanRunID, SendBackReason: it.SendBackReason, SendBackReasonStale: it.SendBackReasonStale, Handoff: s.historyHandoff(it)}
 	h.Decisions = slices.Clone(it.Decisions)
 	if len(h.Decisions) == 0 {
 		h.Decisions = slices.Clone(it.withdrawnDecisions)
@@ -44,6 +44,12 @@ func (s *State) planHistory(it *Item) PlanHistory {
 		h.Reason, h.AmendReason = "amend", amend.Reason
 		h.Baseline, h.Changes, h.Affected = s.amendBaseline(it), slices.Clone(amend.Changes), slices.Clone(amend.Affected)
 	}
+	h.Asks = s.answeredItemAsks(it.ID)
+	return h
+}
+
+func (s *State) answeredItemAsks(itemID string) []HistoryAsk {
+	asks := []HistoryAsk{}
 	flags := sortedFlags(s)
 	sort.Slice(flags, func(i, j int) bool {
 		left, right := flags[i], flags[j]
@@ -56,11 +62,11 @@ func (s *State) planHistory(it *Item) PlanHistory {
 		return left.ID < right.ID
 	})
 	for _, f := range flags {
-		if f.Subject == (Subject{Kind: SubjectItem, ID: it.ID}) && f.Outcome == "resolved" && f.Ask != AskApprove {
-			h.Asks = append(h.Asks, HistoryAsk{ID: f.ID, Type: f.Ask, Question: f.Question, Answer: f.Answer, AnsweredBy: f.AnsweredBy, AnsweredAt: f.AnsweredAt.UTC()})
+		if f.Subject == (Subject{Kind: SubjectItem, ID: itemID}) && f.Outcome == "resolved" && f.Ask != AskApprove {
+			asks = append(asks, HistoryAsk{ID: f.ID, Type: f.Ask, Question: f.Question, Answer: f.Answer, AnsweredBy: f.AnsweredBy, AnsweredAt: f.AnsweredAt.UTC()})
 		}
 	}
-	return h
+	return asks
 }
 
 type itemClaimed struct {

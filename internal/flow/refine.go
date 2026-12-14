@@ -87,6 +87,37 @@ type refineSentBack struct {
 	Reason string `json:"reason"`
 }
 
+type RefineSendBack struct {
+	Reason   string         `json:"reason"`
+	By       string         `json:"by"`
+	At       time.Time      `json:"at"`
+	Decision RefineDecision `json:"decision"`
+}
+
+type RefineHistory struct {
+	PreviousRun string          `json:"previous_run,omitempty"`
+	SentBack    *RefineSendBack `json:"sent_back,omitempty"`
+	Asks        []HistoryAsk    `json:"asks"`
+}
+
+func (s *State) RefineHistoryOf(runID string) (RefineHistory, bool) {
+	if run := s.Runs[runID]; run != nil && run.Stage == StageRefine {
+		return run.RefineHistory, true
+	}
+	return RefineHistory{}, false
+}
+
+func (s *State) refineHistory(it *Item) RefineHistory {
+	h := RefineHistory{PreviousRun: it.lastRefineRunID, Asks: s.answeredItemAsks(it.ID)}
+	if it.refineSentBack != nil {
+		sentBack := *it.refineSentBack
+		sentBack.Decision.Criteria = slices.Clone(sentBack.Decision.Criteria)
+		sentBack.Decision.Evidence = slices.Clone(sentBack.Decision.Evidence)
+		h.SentBack = &sentBack
+	}
+	return h
+}
+
 type refineConfirmSet struct {
 	Workstream   string `json:"workstream"`
 	ConfirmAbove int    `json:"confirm_above"`
@@ -193,9 +224,9 @@ func (s *State) needsRefine(it *Item) bool {
 	return !skipped
 }
 
-// refineDeferred reports a Ready item whose accepted not_yet keeps it out of bare starts, claims and the Ready count.
-func (it *Item) refineDeferred() bool {
-	return it.Status == ItemReady && it.Refinement != nil && !it.Refinement.Pending() && it.Refinement.Outcome == RefineNotYet
+// refineDeferred reports a Ready item whose accepted not_yet keeps it out of bare starts, claims and the Ready count while its workstream uses Refine.
+func (s *State) refineDeferred(it *Item) bool {
+	return it.Status == ItemReady && it.Refinement != nil && !it.Refinement.Pending() && it.Refinement.Outcome == RefineNotYet && s.usesStage(it.Workstream, StageRefine)
 }
 
 func (it *Item) waitsForPlan() bool {
@@ -271,7 +302,7 @@ func (e *Engine) StartRefine(ctx context.Context, actor, requestID, workstream, 
 		}
 		var firstErr error
 		for _, candidate := range d.s.readyItemsByPriority() {
-			if !d.mayContribute(ctx, candidate.Workstream) || (workstream != "" && candidate.Workstream != workstream) || !d.s.needsRefine(candidate) || candidate.refineDeferred() {
+			if !d.mayContribute(ctx, candidate.Workstream) || (workstream != "" && candidate.Workstream != workstream) || !d.s.needsRefine(candidate) || d.s.refineDeferred(candidate) {
 				continue
 			}
 			if err := d.refineStartable(candidate, workstream); err != nil {
@@ -367,7 +398,7 @@ func (e *Engine) ClaimRefine(ctx context.Context, actor, requestID string, req R
 			} else {
 				var capacity error
 				for _, candidate := range d.s.readyItemsByPriority() {
-					if !d.mayContribute(ctx, candidate.Workstream) || candidate.refineDeferred() {
+					if !d.mayContribute(ctx, candidate.Workstream) || d.s.refineDeferred(candidate) {
 						continue
 					}
 					err := ready(candidate)
@@ -457,7 +488,7 @@ func refineGateFor(it *Item, decision RefineDecision, confirmAbove int) refineGa
 	gate := refineGate{tier: it.PredictedTier, storedTier: it.PredictedTier, known: !it.TierDefaulted, confirmAbove: confirmAbove}
 	if decision.Tier != nil {
 		reported := *decision.Tier
-		gate.lowered = gate.known && reported < it.PredictedTier
+		gate.lowered = reported < it.PredictedTier
 		gate.tier = max(reported, it.PredictedTier)
 		gate.known = true
 	}
@@ -482,7 +513,10 @@ func refineQuestion(it *Item, decision RefineDecision, gate refineGate) string {
 	default:
 		fmt.Fprintf(&text, " at tier %d", gate.tier)
 	}
-	if gate.lowered {
+	switch {
+	case gate.lowered && it.TierDefaulted:
+		fmt.Fprintf(&text, ", lowering the item's defaulted tier %d to %d", gate.storedTier, *decision.Tier)
+	case gate.lowered:
 		fmt.Fprintf(&text, ", lowering the item's tier %d to %d", gate.storedTier, *decision.Tier)
 	}
 	if gate.owner != "" {
@@ -605,6 +639,33 @@ func (e *Engine) SendBackRefine(ctx context.Context, actor, requestID, itemID, r
 	})
 }
 
+func (e *Engine) DropRefine(ctx context.Context, actor, requestID, itemID, reason string) (Result, error) {
+	ctx = e.requirePermission(ctx, "contribute", Subject{Kind: SubjectItem, ID: itemID}, "")
+	return e.execute(ctx, actor, requestID, func(d *decider) error {
+		it := d.s.Items[itemID]
+		if it == nil {
+			return errUnknown("item", itemID)
+		}
+		if it.Status != ItemRefining {
+			return fail(CodeConflict, "item %s is %s, not refining", it.ID, it.Status)
+		}
+		if !canAcceptRefine(d.s, d.cfg, it, d.actor) {
+			return fail(CodeForbidden, "only the item owner, a workstream owner or an instance operator can drop a refining item")
+		}
+		reason = strings.TrimSpace(reason)
+		if !singleLineText(reason, maxAdapterTextBytes) || HoldsRunToken(reason) {
+			return fail(CodeInvalid, "a drop reason must be single-line text of at most %d bytes", maxAdapterTextBytes)
+		}
+		if it.RefineRunID != "" {
+			d.emit(EvRunClosed, runClosed{RunID: it.RefineRunID, Reason: CloseSuperseded})
+		}
+		d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "item dropped while refining")
+		d.closeItemMergeAsks(it, "item dropped")
+		d.emit(EvItemDropped, itemDone{ItemID: it.ID, Reason: reason})
+		return nil
+	})
+}
+
 func (d *decider) resolveRefineAsk(f *Flag, it *Item, answer, owner string) error {
 	if !canAcceptRefine(d.s, d.cfg, it, d.actor) {
 		return fail(CodeForbidden, "only the item owner, a workstream owner or an instance operator can accept a refine decision")
@@ -645,7 +706,7 @@ func (s *State) applyRefine(e Event) error {
 			return errUnknown("item", p.ItemID)
 		}
 		it.Status, it.HoldsRefine, it.Front = ItemRefining, true, false
-		it.Refinement, it.Refined = nil, false
+		it.Refinement, it.Refined, it.refineSentBack = nil, false, nil
 		return nil
 	case EvRefineClaimed:
 		var p itemClaimed
@@ -656,8 +717,8 @@ func (s *State) applyRefine(e Event) error {
 		if it == nil {
 			return errUnknown("item", p.ItemID)
 		}
-		s.Runs[p.RunID] = &Run{ID: p.RunID, Stage: StageRefine, ItemID: p.ItemID, RunnerID: p.RunnerID, RunAs: p.RunAs, AssignedTo: p.AssignedTo, AssignedBy: p.AssignedBy, StartedAt: e.At, LeaseUntil: p.LeaseUntil, TokenHash: p.TokenHash, Claimant: e.Actor, ClaimAuth: e.Auth, Dispatcher: p.Dispatcher, SkillPin: p.SkillPin, BundleHash: p.BundleHash, CriteriaRevision: it.CriteriaRevision}
-		it.RefineRunID = p.RunID
+		s.Runs[p.RunID] = &Run{ID: p.RunID, Stage: StageRefine, ItemID: p.ItemID, RunnerID: p.RunnerID, RunAs: p.RunAs, AssignedTo: p.AssignedTo, AssignedBy: p.AssignedBy, StartedAt: e.At, LeaseUntil: p.LeaseUntil, TokenHash: p.TokenHash, Claimant: e.Actor, ClaimAuth: e.Auth, Dispatcher: p.Dispatcher, SkillPin: p.SkillPin, BundleHash: p.BundleHash, CriteriaRevision: it.CriteriaRevision, RefineHistory: s.refineHistory(it)}
+		it.RefineRunID, it.lastRefineRunID = p.RunID, p.RunID
 		return nil
 	case EvRefineDecided:
 		var p refineDecided
@@ -669,6 +730,7 @@ func (s *State) applyRefine(e Event) error {
 			return errUnknown("item", p.ItemID)
 		}
 		it.Refinement = &Refinement{RefineDecision: p.Decision, RunID: p.RunID, DecidedBy: e.Actor, DecidedAt: e.At, Ask: p.FlagID}
+		it.refineSentBack = nil
 		return nil
 	case EvRefineAccepted:
 		var p refineAccepted
@@ -705,6 +767,9 @@ func (s *State) applyRefine(e Event) error {
 		it := s.Items[p.ItemID]
 		if it == nil {
 			return errUnknown("item", p.ItemID)
+		}
+		if it.Refinement != nil {
+			it.refineSentBack = &RefineSendBack{Reason: p.Reason, By: e.Actor, At: e.At, Decision: it.Refinement.RefineDecision}
 		}
 		it.Refinement = nil
 		return nil

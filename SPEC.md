@@ -45,13 +45,20 @@ item into Refine; a dispatcher or runner with stage `refine` claims it (`POST /v
 `refine decide`, MCP `decide_refine` or `METRONOME_REFINE_FILE`: `go` with acceptance criteria, an owner and
 a tier; `no_go` or `not_yet` with a reason. The decision is gated on the higher of the item's stored tier
 and the tier the run reports, so a run cannot lower the tier to avoid a person; a defaulted stored tier counts
-as its default (tier 1), as the rank gate counts it, but a report below it is not lowering. A decision at or below the
+as its default (tier 1), as the rank gate counts it, and a report below it lowers it, so a run cannot size an unsized
+item below its default without a person. A decision at or below the
 workstream's `refine_confirm_above` (default 1, -1 to 3, `workstream set NAME --refine-confirm-above N` or
 `POST /v1/workstreams/{name}/refine-confirm-above`) is accepted automatically, recorded as accepted by
-`auto`. Above it, without a known tier, lowering a known stored tier, or with a `go` that names a new owner,
+`auto`. Above it, without a known tier, lowering the stored tier (known or defaulted), or with a `go` that names a new owner,
 it raises a verify ask for the item owner and waits, still holding its Refine slot; the ask does not time
 out. The item owner, a workstream owner or an operator answers `Agreed` or runs `refine accept ITEM`, or runs
-`refine send-back ITEM --reason TEXT` for another refine run. A new owner is checked as `item owner` checks
+`refine send-back ITEM --reason TEXT` for another refine run. As a planning brief carries plan history, each refine
+brief carries `history`: the previous refine run, the asks on the item a person answered (so the answer to a
+question a run asked with `flag` reaches the next run), and after a send-back its reason, who sent it back and the
+decision they rejected, carried until the next decision is recorded. The item owner, a workstream owner or an
+operator can drop a `refining` item, whether it waits for a run, holds one or is refined and waiting for a Plan
+slot, with `refine drop ITEM [--reason TEXT]` (`POST /v1/items/{id}/refine-drop`); its refine run closes as
+superseded, its asks close and it is dropped with the reason. A new owner is checked as `item owner` checks
 it: with sign-in it must be a workstream collaborator, owner or operator, or the decision is refused, and only
 whoever may change the item's owner can accept it. Run tokens cannot accept. An item ask cannot be raised
 while a refine run holds the item, and a decision cannot be recorded or accepted while another ask on the
@@ -60,10 +67,11 @@ so intake keeps them, sets the owner and predicted tier, frees the Refine slot a
 has room; otherwise the refined item stays `refining` until `plan start`, with or without an item, or a plan
 claim takes it. `no_go` drops the item with the reason (shown on the Done page as dropped); `not_yet` returns
 it to Backlog (`ready`) with the reason in its `refinement`, and `refine start` and refine claims without an item pass
-over it until a person names it; until then it does not count against the Ready limit, so Backlog refill and
-watcher intake are not held up by deferred items. Intake treats a `refining` item like the later in-flight statuses: it
+over it until a person names it; until then, while the workstream uses Refine, it does not count against the Ready
+limit, so Backlog refill and watcher intake are not held up by deferred items. Once Refine is turned off it counts
+as Ready again and is planned like any other Ready item. Intake treats a `refining` item like the later in-flight statuses: it
 refreshes one with no refine run or decision, and notes a refining item that left or was claimed in the
-source. A refined item does not record a Refine skip. Refine cannot be turned off while an item in the workstream is `refining`: at runtime that is a 409, and
+source. A refined item does not record a Refine skip. Refine cannot be turned off while an item in the workstream is `refining` (finish or drop it first): at runtime that is a 409, and
 from the instance file the workstream keeps its stages with a `config:` note. The full-stage board's Refine column shows items in the `refining` status. `refine_started`,
 `refine_claimed`, `refine_decided`, `refine_accepted`, `refine_sent_back` and
 `workstream_refine_confirm_set` are forward-only; rollback requires restoring a pre-upgrade backup. See

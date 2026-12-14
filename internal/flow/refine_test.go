@@ -306,17 +306,31 @@ func TestRefineDefaultedTierGatesOnTheDefault(t *testing.T) {
 	var question string
 	ask := h.item(id).Refinement.Ask
 	h.eng.View(func(s *flow.State) { question = s.Flags[ask].Question })
-	if strings.Contains(question, "lowering") {
-		t.Fatalf("a defaulted tier is not lowered: %q", question)
+	if !strings.Contains(question, "lowering the item's defaulted tier 1 to 0") {
+		t.Fatalf("question = %q", question)
 	}
 
 	h.ok(h.eng.SetRefineConfirmAbove(ctx(), "pat", "", "team", 1))
-	h.ok(h.eng.SyncBacklog(ctx(), "pat", "", "team", []flow.BacklogItem{{Ref: "ACME-2", Title: "Import", Owner: "pat"}}))
+	h.ok(h.eng.SyncBacklog(ctx(), "pat", "", "team", []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat"}, {Ref: "ACME-2", Title: "Import", Owner: "pat"}, {Ref: "ACME-3", Title: "Search", Owner: "pat"}}))
 	other := h.itemByRef("ACME-2")
 	claim = h.claimRefine(other)
-	h.ok(h.eng.DecideRefine(ctx(), "refiner", "", claim.RunID, flow.RefineDecision{Outcome: flow.RefineGo, Criteria: []string{"Works"}, Owner: "pat", Tier: intp(0)}, false))
-	if it := h.item(other); it.Status != flow.ItemPlanning || it.Refinement.AcceptedBy != flow.RefineAutoAccepted || it.PredictedTier != 0 || it.TierDefaulted {
-		t.Fatalf("defaulted item under confirm-above 1 = %s tier %d", it.Status, it.PredictedTier)
+	result = h.ok(h.eng.DecideRefine(ctx(), "refiner", "", claim.RunID, flow.RefineDecision{Outcome: flow.RefineGo, Criteria: []string{"Works"}, Owner: "pat", Tier: intp(0)}, false))
+	if got := eventTypes(result.Events); !slices.Equal(got, []string{flow.EvRefineDecided, flow.EvRunClosed, flow.EvFlagRaised}) {
+		t.Fatalf("tier 0 on a defaulted item under confirm-above 1: %v", got)
+	}
+	if it := h.item(other); it.Status != flow.ItemRefining || !it.Refinement.Pending() || it.PredictedTier != 1 || !it.TierDefaulted {
+		t.Fatalf("defaulted item lowered without a person = %s tier %d defaulted %t", it.Status, it.PredictedTier, it.TierDefaulted)
+	}
+	h.ok(h.eng.AcceptRefine(ctx(), "pat", "", other))
+	if it := h.item(other); it.Status != flow.ItemPlanning || it.Refinement.AcceptedBy != "pat" || it.PredictedTier != 0 || it.TierDefaulted {
+		t.Fatalf("after accept = %s tier %d defaulted %t", it.Status, it.PredictedTier, it.TierDefaulted)
+	}
+
+	third := h.itemByRef("ACME-3")
+	claim = h.claimRefine(third)
+	h.ok(h.eng.DecideRefine(ctx(), "refiner", "", claim.RunID, flow.RefineDecision{Outcome: flow.RefineGo, Criteria: []string{"Works"}, Owner: "pat", Tier: intp(1)}, false))
+	if it := h.item(third); it.Status != flow.ItemPlanning || it.Refinement.AcceptedBy != flow.RefineAutoAccepted || it.PredictedTier != 1 || it.TierDefaulted {
+		t.Fatalf("defaulted item confirmed at its default = %s tier %d", it.Status, it.PredictedTier)
 	}
 }
 
@@ -595,5 +609,152 @@ func TestHandoffMovesRefiningItems(t *testing.T) {
 	wantCode(t, err, flow.CodeConflict)
 	if next, ok := flow.RefineClaimFrom(h.ok(h.eng.ClaimRefine(ctx(), "pat", "", flow.RefineClaimRequest{Runner: "cloud", Workstream: "team", Assigned: true}))); !ok || next.ItemID != id {
 		t.Fatalf("cloud claim = %+v", next)
+	}
+}
+
+func TestRefineRunHistoryCarriesAnsweredAsks(t *testing.T) {
+	h := refineHarness(t, flow.PartialLimits{})
+	id := h.stageItem("team", "ACME-1", 1)
+	first := h.claimRefine(id)
+	var flagID string
+	for _, ev := range h.ok(h.eng.FlagRun(ctx(), "refiner", "", first.RunID, flow.AskAnswer, "Which export columns?", "")).Events {
+		if ev.Type == flow.EvFlagRaised {
+			h.eng.View(func(s *flow.State) {
+				for _, f := range s.Flags {
+					if !f.Closed && f.Subject.ID == id {
+						flagID = f.ID
+					}
+				}
+			})
+		}
+	}
+	if flagID == "" {
+		t.Fatal("no ask raised")
+	}
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", flagID, "Name and email"))
+	second := h.claimRefine(id)
+	var history flow.RefineHistory
+	h.eng.View(func(s *flow.State) { history, _ = s.RefineHistoryOf(second.RunID) })
+	if history.PreviousRun != first.RunID || history.SentBack != nil || len(history.Asks) != 1 {
+		t.Fatalf("history = %+v", history)
+	}
+	if ask := history.Asks[0]; ask.ID != flagID || ask.Question != "Which export columns?" || ask.Answer != "Name and email" || ask.AnsweredBy != "pat" {
+		t.Fatalf("ask = %+v", ask)
+	}
+	h.eng = h.reload()
+	h.eng.View(func(s *flow.State) { history, _ = s.RefineHistoryOf(second.RunID) })
+	if history.PreviousRun != first.RunID || len(history.Asks) != 1 || history.Asks[0].Answer != "Name and email" {
+		t.Fatalf("history after replay = %+v", history)
+	}
+}
+
+func TestRefineSendBackReasonReachesTheNextRun(t *testing.T) {
+	h := refineHarness(t, flow.PartialLimits{})
+	id := h.stageItem("team", "ACME-1", 1)
+	first := h.claimRefine(id)
+	decision := flow.RefineDecision{Outcome: flow.RefineGo, Criteria: []string{"Exports CSV"}, Owner: "pat", Tier: intp(2), Reason: "needs a migration"}
+	h.ok(h.eng.DecideRefine(ctx(), "refiner", "", first.RunID, decision, false))
+	h.ok(h.eng.SendBackRefine(ctx(), "pat", "", id, "split the migration out first"))
+	second := h.claimRefine(id)
+	check := func(label string) {
+		t.Helper()
+		var history flow.RefineHistory
+		h.eng.View(func(s *flow.State) { history, _ = s.RefineHistoryOf(second.RunID) })
+		sent := history.SentBack
+		if history.PreviousRun != first.RunID || sent == nil || sent.Reason != "split the migration out first" || sent.By != "pat" {
+			t.Fatalf("%s: history = %+v", label, history)
+		}
+		if sent.Decision.Outcome != flow.RefineGo || sent.Decision.Reason != "needs a migration" || !slices.Equal(sent.Decision.Criteria, []string{"Exports CSV"}) || *sent.Decision.Tier != 2 {
+			t.Fatalf("%s: sent-back decision = %+v", label, sent.Decision)
+		}
+	}
+	check("live")
+	h.eng = h.reload()
+	check("after replay")
+
+	h.ok(h.eng.DecideRefine(ctx(), "refiner", "", second.RunID, flow.RefineDecision{Outcome: flow.RefineNotYet, Reason: "wait for the migration", Tier: intp(1)}, false))
+	h.ok(h.eng.StartRefine(ctx(), "pat", "", "team", id))
+	third := h.claimRefine(id)
+	var history flow.RefineHistory
+	h.eng.View(func(s *flow.State) { history, _ = s.RefineHistoryOf(third.RunID) })
+	if history.SentBack != nil || history.PreviousRun != second.RunID {
+		t.Fatalf("a decided send-back is carried again: %+v", history)
+	}
+}
+
+func TestDropRefineDropsARefiningItem(t *testing.T) {
+	h := refineHarness(t, flow.PartialLimits{Plan: intp(0)})
+	claimed := h.stageItem("team", "ACME-1", 1)
+	refined := h.stageItem("team", "ACME-2", 1)
+	ready := h.stageItem("team", "ACME-3", 1)
+	claim := h.claimRefine(claimed)
+	other := h.claimRefine(refined)
+	h.ok(h.eng.DecideRefine(ctx(), "refiner", "", other.RunID, flow.RefineDecision{Outcome: flow.RefineGo, Criteria: []string{"Works"}, Owner: "pat", Tier: intp(1)}, false))
+	if it := h.item(refined); it.Status != flow.ItemRefining || !it.Refined {
+		t.Fatalf("refined item = %s", it.Status)
+	}
+
+	_, err := h.eng.DropRefine(ctx(), "pat", "", ready, "")
+	wantCode(t, err, flow.CodeConflict)
+	_, err = h.eng.DropRefine(ctx(), "pat", "", claimed, "two\nlines")
+	wantCode(t, err, flow.CodeInvalid)
+
+	result := h.ok(h.eng.DropRefine(ctx(), "pat", "", claimed, "out of scope"))
+	if got := eventTypes(result.Events); !slices.Equal(got, []string{flow.EvRunClosed, flow.EvItemDropped}) {
+		t.Fatalf("drop with a run = %v", got)
+	}
+	if it := h.item(claimed); it.Status != flow.ItemDropped || it.HoldsRefine || it.RefineRunID != "" || it.Finish == nil || it.Finish.Reason != "out of scope" {
+		t.Fatalf("dropped item = %s finish %+v", it.Status, it.Finish)
+	}
+	h.eng.View(func(s *flow.State) {
+		if run := s.Runs[claim.RunID]; !run.Closed || run.ClosedReason != flow.CloseSuperseded {
+			t.Fatalf("refine run closed %t as %q", run.Closed, run.ClosedReason)
+		}
+	})
+	if got := eventTypes(h.ok(h.eng.DropRefine(ctx(), "pat", "", refined, "")).Events); !slices.Equal(got, []string{flow.EvItemDropped}) {
+		t.Fatalf("drop of a refined item = %v", got)
+	}
+	if usage := h.workstreamView("team").Usage; usage.Refine != 0 {
+		t.Fatalf("refine usage = %d", usage.Refine)
+	}
+	h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", []string{"plan", "execute", "review", "release"}, nil))
+	h.eng = h.reload()
+	if h.item(claimed).Status != flow.ItemDropped || h.item(refined).Status != flow.ItemDropped {
+		t.Fatal("drops did not replay")
+	}
+}
+
+func TestDeferredItemsCountAsReadyOnceRefineIsOff(t *testing.T) {
+	h := refineHarness(t, flow.PartialLimits{Ready: intp(1)})
+	intake := func(refs ...string) {
+		t.Helper()
+		items := make([]flow.BacklogItem, 0, len(refs))
+		for _, ref := range refs {
+			items = append(items, flow.BacklogItem{Ref: ref, Title: ref, Owner: "pat", PredictedTier: intp(1)})
+		}
+		h.ok(h.eng.IntakeBacklog(ctx(), "pat", "", "team", items))
+	}
+	intake("ACME-1")
+	deferred := h.itemByRef("ACME-1")
+	claim := h.claimRefine(deferred)
+	h.ok(h.eng.DecideRefine(ctx(), "refiner", "", claim.RunID, flow.RefineDecision{Outcome: flow.RefineNotYet, Reason: "later", Tier: intp(1)}, false))
+	if usage := h.workstreamView("team").Usage; usage.Ready != 0 {
+		t.Fatalf("ready usage with Refine on = %d", usage.Ready)
+	}
+	h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", []string{"plan", "execute", "review", "release"}, nil))
+	if usage := h.workstreamView("team").Usage; usage.Ready != 1 {
+		t.Fatalf("ready usage with Refine off = %d", usage.Ready)
+	}
+	intake("ACME-1", "ACME-2")
+	if h.itemByRef("ACME-2") != "" {
+		t.Fatal("intake filled Ready past its limit around a no-longer-deferred item")
+	}
+	h.eng = h.reload()
+	if usage := h.workstreamView("team").Usage; usage.Ready != 1 {
+		t.Fatalf("ready usage after replay = %d", usage.Ready)
+	}
+	plan, ok := flow.PlanClaimFrom(h.ok(h.eng.ClaimPlan(ctx(), "planner", "", "planner", "team", "")))
+	if !ok || plan.ItemID != deferred {
+		t.Fatalf("plan claim = %+v", plan)
 	}
 }

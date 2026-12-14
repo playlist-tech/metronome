@@ -482,7 +482,7 @@ func (e *Engine) IntakeSourceWithIgnored(ctx context.Context, actor, requestID, 
 			switch it.Status {
 			case ItemReady:
 				counted := 1
-				if it.refineDeferred() {
+				if d.s.refineDeferred(it) {
 					counted = 0
 				}
 				switch {

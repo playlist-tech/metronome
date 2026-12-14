@@ -120,4 +120,53 @@ func TestRefineAPIFeedsTheBoardsRefineColumn(t *testing.T) {
 		t.Fatalf("closed refine run still listed: %+v", board.RefineRuns)
 	}
 	must("/v1/workstreams/team/refine-confirm-above", `{"confirm_above":2}`)
+
+	claimNext := func() flow.RefineClaim {
+		t.Helper()
+		var res flow.Result
+		if err := json.Unmarshal(must("/v1/refine/claims", `{"runner_id":"laptop","workstream":"team","item_id":"I2"}`).Body.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
+		c, ok := flow.RefineClaimFrom(res)
+		if !ok {
+			t.Fatalf("no refine claim in %+v", res)
+		}
+		return c
+	}
+	first := claimNext()
+	must("/v1/runs/"+first.RunID+"/refine", `{"outcome":"go","criteria":["Imports CSV"],"owner":"pat","tier":3,"reason":"touches billing"}`)
+	must("/v1/items/I2/refine-send-back", `{"reason":"billing is out of scope"}`)
+	second := claimNext()
+	var raw2 struct {
+		History struct {
+			PreviousRun string `json:"previous_run"`
+			SentBack    struct {
+				Reason   string              `json:"reason"`
+				By       string              `json:"by"`
+				Decision flow.RefineDecision `json:"decision"`
+			} `json:"sent_back"`
+		} `json:"history"`
+	}
+	if err := json.Unmarshal(must("/v1/runs/"+second.RunID+"/brief", "").Body.Bytes(), &raw2); err != nil {
+		t.Fatal(err)
+	}
+	if h := raw2.History; h.PreviousRun != first.RunID || h.SentBack.Reason != "billing is out of scope" || h.SentBack.By != "pat" || h.SentBack.Decision.Reason != "touches billing" {
+		t.Fatalf("brief history = %+v", h)
+	}
+	if rec := do("/v1/items/I1/refine-drop", `{}`); rec.Code != http.StatusConflict {
+		t.Fatalf("drop of a planning item: %d %s", rec.Code, rec.Body.String())
+	}
+	must("/v1/items/I2/refine-drop", `{"reason":"out of scope"}`)
+	board = api.Board{}
+	if err := json.Unmarshal(must("/v1/board?workstream=team", "").Body.Bytes(), &board); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range board.Items {
+		if it.ID == "I2" && it.Status != flow.ItemDropped {
+			t.Fatalf("I2 after drop = %s", it.Status)
+		}
+	}
+	if len(board.RefineRuns) != 0 {
+		t.Fatalf("dropped item's refine run still listed: %+v", board.RefineRuns)
+	}
 }

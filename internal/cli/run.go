@@ -1012,6 +1012,10 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 				_ = a.closeRunWith(ctx, b.Claim.RunID, "", "invalid refine decision", result.remoteTerminated)
 				return err
 			}
+			if operation.action == "refine" && flow.CodeOf(err) == flow.CodeForbidden {
+				_ = a.closeRunWith(ctx, b.Claim.RunID, "", "refused refine decision", result.remoteTerminated)
+				return err
+			}
 			if b.Plan != nil && operation.action == "propose" && flow.CodeOf(err) == flow.CodeInvalid {
 				a.reportPlanFailure(ctx, b.Claim.RunID, err)
 				_ = a.closeRunWith(ctx, b.Claim.RunID, "", "invalid plan", result.remoteTerminated)
@@ -1053,6 +1057,10 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 				if readErr == nil && run.Closed {
 					fmt.Fprintf(a.errOut, "metronome run: run %s was already closed (wanted to %s): %v\n", operation.runID, operation.wanted, err)
 					return replyErr
+				}
+				if readErr == nil && operation.action == "refine" {
+					_ = a.closeRunWith(ctx, b.Claim.RunID, "", "refine decision conflict", result.remoteTerminated)
+					return err
 				}
 				if readErr == nil && b.Plan != nil && operation.action == "propose" {
 					a.reportPlanFailure(ctx, b.Claim.RunID, err)
