@@ -256,6 +256,13 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 					if prerequisites(candidate) != nil {
 						continue
 					}
+					// A bare claim must yield a run; an authored plan is applied by a directed claim or plan start.
+					if candidate.proposesAuthoredPlan() {
+						if !assigned {
+							waiting = append(waiting, "item "+candidate.ID+" has an authored plan for a directed claim")
+						}
+						continue
+					}
 					if message := assignmentBlock(candidate, runnerID, assigned); message != "" {
 						if !assigned {
 							waiting = append(waiting, message)
@@ -307,7 +314,8 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 				d.changeOwner(it, driver, false, true)
 				approver = driver
 			}
-			if authored, source := it.authoredStart(); it.waitsForPlan() && authored.Propose {
+			if it.proposesAuthoredPlan() {
+				authored, source := it.authoredStart()
 				if d.proposeAuthored(it, authored, source, approver) {
 					d.note("the plan gate approved the authored plan for %s, so no planning run was opened", it.ID)
 				} else {
@@ -324,6 +332,11 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 		d.emit(EvPlanClaimed, itemClaimed{SkillPin: pin, BundleHash: claimBundleHash("plan", it.Workstream, it.ID, pin), Dispatcher: DispatcherFrom(ctx), TokenHash: d.issueRunToken(runID), RunAs: runAs, AssignedTo: assignedTo, AssignedBy: assignedBy, Workstream: it.Workstream, RunID: runID, ItemID: it.ID, RunnerID: runnerID, LeaseUntil: d.now.Add(d.cfg.Lease)})
 		return nil
 	})
+}
+
+func (it *Item) proposesAuthoredPlan() bool {
+	authored, _ := it.authoredStart()
+	return it.waitsForPlan() && authored.Propose
 }
 
 var planRepoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)

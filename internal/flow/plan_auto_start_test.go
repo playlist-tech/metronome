@@ -613,3 +613,62 @@ func TestPlanClaimOfRefinedAuthoredItemOpensNoRunWhenTheGateApproves(t *testing.
 		t.Fatalf("item = %s run %q auto approval %+v slices %v", it.Status, it.PlanRunID, it.AutoApproval, it.Slices)
 	}
 }
+
+func TestBarePlanClaimSkipsRefinedAuthoredItemForTheNextRun(t *testing.T) {
+	for _, approval := range []string{"always", "never"} {
+		t.Run(approval, func(t *testing.T) {
+			h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = loopTestPolicy{} })
+			h.workstream("team", flow.PartialLimits{Plan: intp(1)})
+			h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", refineStages, []flow.StageSkipRule{{Stage: "refine", Label: "small"}}))
+			items := append(authoredBacklog(1, "ACME-REFINED"), flow.BacklogItem{Ref: "ACME-PLAIN", Title: "item ACME-PLAIN", Owner: "pat", PredictedTier: intp(1), Labels: []string{"small"}})
+			h.ok(h.eng.SyncBacklog(ctx(), "pat", "", "team", items))
+			refined, ready := h.itemByRef("ACME-REFINED"), h.itemByRef("ACME-PLAIN")
+			gate, err := flow.ParsePlanGate(approval)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.ok(h.eng.SetPlanGate(ctx(), "operator", "", "team", gate))
+			h.ok(h.eng.SetWorkstreamLimits(ctx(), "pat", "", "team", flow.PartialLimits{Plan: intp(0)}))
+			h.refineGo(refined)
+			h.ok(h.eng.SetWorkstreamLimits(ctx(), "pat", "", "team", flow.PartialLimits{Plan: intp(1)}))
+
+			result := h.ok(h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "team", ""))
+			claim, ok := flow.PlanClaimFrom(result)
+			if !ok || claim.ItemID != ready || claim.RunID == "" {
+				t.Fatalf("bare claim = %+v (ok %t), want a planning run for the ready item %s", claim, ok, ready)
+			}
+			if it := h.item(refined); it.Status != flow.ItemRefining || len(it.Proposal) != 0 || it.HoldsPlan {
+				t.Fatalf("refined item = %s proposal %+v holds plan %t, want it left for a directed claim", it.Status, it.Proposal, it.HoldsPlan)
+			}
+		})
+	}
+}
+
+func TestBarePlanClaimFindsNoWorkInARefinedAuthoredItem(t *testing.T) {
+	h := refinedAutoStartHarness(t, "ACME-REFINED")
+	refined := h.itemByRef("ACME-REFINED")
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "pat", "", "team", flow.PartialLimits{Plan: intp(0)}))
+	h.refineGo(refined)
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "pat", "", "team", flow.PartialLimits{Plan: intp(1)}))
+	seq := h.eng.LastSeq()
+
+	_, err := h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "team", "")
+	wantCode(t, err, flow.CodeNoWork)
+	if !strings.Contains(err.Error(), "item "+refined+" has an authored plan for a directed claim") {
+		t.Fatalf("error = %v", err)
+	}
+	if events := h.logSince(seq); len(events) != 0 {
+		t.Fatalf("bare claim recorded %+v", events)
+	}
+	if it := h.item(refined); it.Status != flow.ItemRefining || it.HoldsPlan || len(it.Proposal) != 0 {
+		t.Fatalf("refined item = %s holds plan %t proposal %+v", it.Status, it.HoldsPlan, it.Proposal)
+	}
+
+	result := h.ok(h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "team", refined))
+	if _, ok := flow.PlanClaimFrom(result); ok {
+		t.Fatal("directed claim opened a planning run over the authored plan")
+	}
+	if it := h.item(refined); it.Status != flow.ItemPlanning || it.ProposalSource != "backlog" {
+		t.Fatalf("directed claim left item %s source %q", it.Status, it.ProposalSource)
+	}
+}
