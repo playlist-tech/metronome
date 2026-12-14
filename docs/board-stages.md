@@ -36,8 +36,9 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
   instance-wide loop; they show in loop health.
 - Below 768 pixels wide, each column takes 84% of the viewport, columns snap while scrolling, a row of stage
   chips jumps between them, columns cannot collapse, and cards always use the comfortable density.
-- A card in a planned release carries a "Release · NAME" tag. Clicking it opens the Release column if it is
-  collapsed and scrolls to the release. While the Release stage is turned off, the tag is not a link.
+- A card in a planned release carries a "Release · NAME" tag; when a plan tags only some slices, only those
+  slices' cards carry it. Clicking it opens the Release column if it is collapsed and scrolls to the release.
+  While the Release stage is turned off, the tag is not a link.
 
 ## Column header
 
@@ -73,7 +74,7 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
 | Test | Slices `submitted` or `pr_open` | Slice card |
 | Review | Slices `in_review` or `approved` | Slice card |
 | Deploy | Items `deploying`, with their deploy status, then items `awaiting_release` that do not hold Release | Card with the deploy status; "Finishes when deployed" unless in a release; "Mark deployed" when a person runs the deploy, on synthetic data only |
-| Release | Items holding Release; with planned releases, one card per release | Release card: items, a bar of deployed items, hypothesis and where it came from, status, "Sign off" when it waits on a person |
+| Release | One card per planned release that is not done, then items holding item-level Release | Release card: items, a bar of deployed items, hypothesis and where it came from, status, "Sign off" when it waits on a person |
 | Done | Items finished in the last 30 days, from `GET /v1/board/finished` | Ref, when it finished, title, how it finished |
 
 Deploy and Release statuses use one vocabulary: in progress, queued, needs a person, failed and done, with a
@@ -137,7 +138,7 @@ the same shapes so the components do not change.
 |---|---|---|
 | `StageStatus` | Deploy and Release cards | deploy and rollout runners |
 | `DeployEntry` | Deploy column | the Deploy stage: each deploying item's `deploy` status on `/v1/board` |
-| `PlannedRelease`, `ReleaseMember` | Release column, release tags on cards | planned releases |
+| `PlannedRelease`, `ReleaseMember` | Release column, release tags on cards | planned releases: `releases` on `/v1/board` (real) |
 | `Finished` | Done column and page | `GET /v1/board/finished`, a paged read of recently finished items |
 | `RefineRunner` | Runner picker | cloud dispatchers and runner check-ins |
 | `Monitor` | Monitors strip and column badges | the workstream's watcher sources |

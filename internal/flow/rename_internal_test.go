@@ -415,6 +415,10 @@ func renameFieldClassification() map[string]string {
 			PartialReviewSettings.Command PartialReviewSettings.PRFooter PartialReviewSettings.ReplyFooter ReviewSettings.Command
 			ReviewSettings.PRFooter ReviewSettings.ReplyFooter Run.LastNote
 			slackAskOwner.postedTitle slackAskOwner.fallbackTitle
+			PlannedRelease.Name PlannedRelease.Hypothesis PlannedRelease.SignoffNote PlannedRelease.Rollout{struct} PlannedRelease.Results[]{struct}
+			ReleaseChoice.New{struct} ReleaseSpec.Name ReleaseSpec.Hypothesis ReleaseSpec.Rollout{struct}
+			ReleaseRollout.Flag ReleaseRollout.OldPath ReleaseRollout.Rollback ReleaseRollout.Steps[]{struct} RolloutStep.Audience RolloutStep.HealthCheck
+			RolloutStepResult.Audience RolloutStepResult.Evidence RolloutStepResult.Reason RolloutStepResult.Summary
 			Finding.Summary Finding.Details Finding.Evidence[] Finding.Attributes{value} Finding.Component
 			ItemWatch.Component ItemWatch.Key Ranking.Reason Ranking.Ask Ranking.Evidence[] WatchSpec.Component
 			RefineDecision.Criteria[] RefineDecision.Reason RefineDecision.Evidence[]
@@ -521,6 +525,12 @@ func renameFieldClassification() map[string]string {
 			ruleIndex.eventType ruleIndex.ws slackAskOwner.action slackAskOwner.person
 			slackAskOwner.recipient sourceProvenance.source sourceProvenance.workstream stageAck.Head
 			stageKey.Head stageKey.Stage
+			Item.PlannedRelease Item.ProposedRelease{struct} Slice.PlannedRelease ReleaseChoice.Release
+			PartialReleaseSettings.CleanupSoak PartialReleaseSettings.Finish ReleaseSettings.CleanupSoak ReleaseSettings.Finish ReleaseSettings.RolloutPersonTiers PartialReleaseSettings.RolloutPersonTiers
+			PlannedRelease.CleanupItem PlannedRelease.HypothesisFrom PlannedRelease.ID PlannedRelease.Members[]{struct} PlannedRelease.Owner
+			PlannedRelease.Phase PlannedRelease.PlannedIn PlannedRelease.SignedOffBy PlannedRelease.Status PlannedRelease.Workstream
+			ReleaseMember.ItemID ReleaseMember.SliceIDs[] ReleaseSpec.HypothesisFrom ReleaseSpec.Owner ReleaseSpec.PlannedIn
+			RolloutStep.Observe RolloutStepResult.By RolloutStepResult.Outcome State.PlannedReleases{key} State.PlannedReleases{value}{struct}
 			StageSkip.Stage StageSkipRule.Criteria StageSkipRule.Label StageSkipRule.Stage Workstream.OwnStages[]
 		`,
 	} {

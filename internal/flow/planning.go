@@ -366,6 +366,10 @@ func (e *Engine) ProposeRunPlan(ctx context.Context, actor, requestID, runID, it
 }
 
 func (e *Engine) ProposeRunPlanWithConfirmation(ctx context.Context, actor, requestID, runID, itemID string, specs []SliceSpec, decisions []PlanDecision, remoteTerminated bool) (Result, error) {
+	return e.ProposeRunPlanWithRelease(ctx, actor, requestID, runID, itemID, specs, decisions, nil, remoteTerminated)
+}
+
+func (e *Engine) ProposeRunPlanWithRelease(ctx context.Context, actor, requestID, runID, itemID string, specs []SliceSpec, decisions []PlanDecision, release *ReleaseChoice, remoteTerminated bool) (Result, error) {
 	ctx = e.requirePermission(ctx, "run-propose", Subject{ID: runID}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		specs = d.s.canonicalSpecs(specs)
@@ -391,10 +395,18 @@ func (e *Engine) ProposeRunPlanWithConfirmation(ctx context.Context, actor, requ
 			return fail(CodeForbidden, "only run %s's claimant or its run token can propose through it", r.ID)
 		}
 		if it.Amend != nil && it.Amend.Phase == "running" {
+			if release != nil {
+				return fail(CodeInvalid, "an amend cannot tag a release")
+			}
 			return d.proposeAmend(it, specs, decisions, it.Owner, source, r.ID, confirmedDispatcherTermination(ctx, r, remoteTerminated, true))
 		}
 		if _, err := d.planningItem(r.ItemID); err != nil {
 			return err
+		}
+		if release != nil {
+			if err := d.proposeRelease(it, it.ID, r.ID, *release, true); err != nil {
+				return err
+			}
 		}
 		if err := d.validateProposal(it, specs); err != nil {
 			return err

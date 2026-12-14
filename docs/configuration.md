@@ -620,7 +620,9 @@ for chart checks and image upgrades.
   an empty array clears groups. Set at runtime with `metronome workstream set NAME --groups g1,g2`
   (or `--groups ""` to clear) or `POST /v1/workstreams/{name}/groups` with `{"groups":["pat","platform"]}`.
   Filter with `workstream list --group NAME`, `board --group NAME`, `GET /v1/workstreams?group=NAME`,
-  `GET /v1/board?group=NAME`, or `/?group=NAME` on the web board. Only a workstream owner or an operator
+  `GET /v1/board?group=NAME`, or `/?group=NAME` on the web board. The web board's rail lists workstreams by
+  group, with every group collapsed except those holding the selected workstream; each person's expand and
+  collapse choices are kept in their browser (see [SPEC.md](../SPEC.md#3-orchestrator-and-wip-limits)). Only a workstream owner or an operator
   can change groups at runtime, never a run token. Workstream groups are returned on `/v1/workstreams`
   and `/v1/board`, so when `anonymous_reads` is enabled, group names and memberships are visible to
   unauthenticated readers alongside workstream names.
@@ -899,6 +901,12 @@ for chart checks and image upgrades.
   instead of Release or finishing at merge; see [Deploy work](runners.md#deploy-work). It is read when the
   last PR merges, so items already waiting for or holding Release keep that path. Recording
   `release.deploy` is forward-only in the same way as `release.slice_gate`.
+  Three settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
+  settings JSON while unset: `finish` (`deploy`, the default, or `release`) says whether items in a planned
+  release finish on the item-level path or when their release is signed off; `rollout_person_tiers` (`none`,
+  the default, `3`, `2_and_3` or `all`) names the release tiers at which a passing rollout step waits for the
+  release owner to advance it; and `cleanup_soak` (a Go duration, `168h` by default) is how long after a rollout
+  completes its flag-cleanup item is filed. Recording any of them is forward-only, like `slice_gate`.
 - `plan_gate`: optional plan approval policy, for example `{"approval":"human_from_tier","human_from_tier":2}`.
   `approval` can also be `always` or `never`; omit `human_from_tier` for those modes. With
   `human_from_tier` approval, the tier must be 1–3. Omitting `plan_gate` leaves the existing override alone.
