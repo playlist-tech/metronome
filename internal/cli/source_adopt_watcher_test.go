@@ -28,6 +28,15 @@ func TestSourceAdoptRefusesAWatcherSourceThatRepliesWithFindings(t *testing.T) {
 		"--watch-component", "checkout", "--watch-dedupe-key", "fingerprint", "--watch-owner", "owner")
 	runLoopCLI(t, client, 0, "source", "add", "default", "plain", "--command", "watch", "--every", "1h")
 	events := func() []flow.Event { return notionGet[[]flow.Event](t, client, "/v1/events") }
+	waitFor(t, func() bool {
+		polled := 0
+		for _, loop := range notionGet[api.Board](t, client, "/v1/board").Loops {
+			if (loop.Target == "checkout-watch" || loop.Target == "plain") && !loop.Running && !loop.LastRunAt.IsZero() {
+				polled++
+			}
+		}
+		return polled == 2
+	})
 	before := events()
 
 	for _, args := range [][]string{{"example-1"}, {"--dry-run", "example-1"}} {
