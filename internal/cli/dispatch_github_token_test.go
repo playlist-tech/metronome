@@ -128,6 +128,28 @@ func TestDispatchTokenEnvironment(t *testing.T) {
 	}
 }
 
+func TestDispatchRefineTokenEnvironment(t *testing.T) {
+	policy := &instance.GitHubToken{Permissions: map[string]string{"contents": "read"}}
+	base := []string{"GH_TOKEN=ambient", "METRONOME_GITHUB_TOKEN=stale", "METRONOME_GITHUB_TOKEN_ERROR=stale", "KEEP=value"}
+	a, posts := dispatchAppFixture(t, "")
+	refine := brief{Brief: api.Brief{Refine: &api.RefineBrief{Repos: []string{"acme/one", "Acme/two"}}}}
+	env := a.dispatchTokenEnv(t.Context(), refine, policy, base)
+	if envValue(env, "METRONOME_GITHUB_TOKEN") == "" || envValue(env, "METRONOME_GITHUB_TOKEN_ERROR") != "" || envValue(env, "GH_TOKEN") != "" || envValue(env, "KEEP") != "value" || posts.Load() != 1 {
+		t.Fatalf("refine with workstream repositories: %v", env)
+	}
+	for _, empty := range []*api.RefineBrief{{}, {Repos: []string{}}} {
+		env = a.dispatchTokenEnv(t.Context(), brief{Brief: api.Brief{Refine: empty}}, policy, base)
+		for _, entry := range env {
+			if strings.HasPrefix(entry, "METRONOME_GITHUB_") {
+				t.Fatalf("refine without workstream repositories set %s", entry)
+			}
+		}
+		if envValue(env, "GH_TOKEN") != "" || envValue(env, "KEEP") != "value" || posts.Load() != 1 {
+			t.Fatalf("refine without workstream repositories: %v", env)
+		}
+	}
+}
+
 func TestDispatchRepositoryExtraction(t *testing.T) {
 	plan := api.PlanningBrief{Workstream: api.PlanningWorkstream{Repos: []string{"acme/one"}, KnownRepos: []string{"example/unrelated"}}, Item: api.PlanningItem{Slices: []flow.SliceSpec{{Repo: "acme/two"}}, EarlierPRs: []flow.PRObservation{{Ref: "example/three#7"}}}}
 	b := brief{Brief: api.Brief{Plan: &plan}}
@@ -137,6 +159,10 @@ func TestDispatchRepositoryExtraction(t *testing.T) {
 	b = brief{Brief: api.Brief{Release: &api.ReleaseBrief{PRs: []api.ReleasePR{{Repo: "acme/one"}, {Repo: "example/two"}}}}}
 	if !slices.Equal(dispatchRepositories(b), []string{"acme/one", "example/two"}) {
 		t.Fatal("release scope")
+	}
+	b = brief{Brief: api.Brief{Refine: &api.RefineBrief{Repos: []string{"acme/one", "example/two"}}}}
+	if !slices.Equal(dispatchRepositories(b), []string{"acme/one", "example/two"}) {
+		t.Fatal("refine scope")
 	}
 }
 

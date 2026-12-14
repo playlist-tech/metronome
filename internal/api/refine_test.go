@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,6 +66,7 @@ func TestRefineAPIFeedsTheBoardsRefineColumn(t *testing.T) {
 	if rec := do("/v1/plan/start", `{"workstream":"team","item_id":"I1"}`); rec.Code != http.StatusConflict {
 		t.Fatalf("plan start: %d %s", rec.Code, rec.Body.String())
 	}
+	must("/v1/workstreams/team/repos", `{"repos":["acme/app"]}`)
 	must("/v1/refine/starts", `{"workstream":"team","item_id":"I2"}`)
 	var claimed flow.Result
 	if err := json.Unmarshal(must("/v1/refine/claims", `{"runner_id":"laptop","workstream":"team","item_id":"I1"}`).Body.Bytes(), &claimed); err != nil {
@@ -100,7 +102,7 @@ func TestRefineAPIFeedsTheBoardsRefineColumn(t *testing.T) {
 	if err := json.Unmarshal(must("/v1/runs/"+claim.RunID+"/brief", "").Body.Bytes(), &brief); err != nil {
 		t.Fatal(err)
 	}
-	if brief.Claim.Stage != flow.StageRefine || brief.Item.ID != "I1" || brief.Item.Tier != 1 || brief.ConfirmAbove != flow.DefaultRefineConfirmAbove {
+	if brief.Claim.Stage != flow.StageRefine || brief.Item.ID != "I1" || brief.Item.Tier != 1 || brief.ConfirmAbove != flow.DefaultRefineConfirmAbove || !slices.Equal(brief.Repos, []string{"acme/app"}) {
 		t.Fatalf("brief = %+v", brief)
 	}
 	if rec := do("/v1/runs/"+claim.RunID+"/refine", `{"outcome":"go","owner":"pat","tier":1,"surprise":true}`); rec.Code != http.StatusBadRequest {
