@@ -20,7 +20,8 @@ change to the experience is a question for the maintainer, raised as an ask, not
 | `/?workstream=NAME&off=refine,test` | The board with those stages turned off, for a workstream that has not chosen a stage list. Once it chooses one, the list decides and `off=` is ignored |
 
 Synthetic cards carry a "Synthetic data" chip, use `acme/*` repositories and link to `runner.example`. Nothing
-on a synthetic board writes: every action ends in a "Prototype: … Nothing changed." notice.
+on a synthetic board writes: every action ends in a "Prototype: … Nothing changed." notice. Synthetic monitors,
+like real ones, add their findings to Backlog.
 
 ## Layout
 
@@ -33,11 +34,26 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
   `off=` turning stages off.
 - Backlog shows its first 20 items, then an "N more in Backlog" disclosure with the rest. It ends with an "N
   shelved" disclosure that lists shelved items, when there are any; shelved items do not count toward Backlog.
-- The toolbar holds the synthetic-data chip, the Monitors button and strip, the Columns menu and the density
-  toggle (Compact or Comfortable).
-- The Monitors strip lists the workstream's own watcher sources, which add findings to Backlog. A plain intake
+- The toolbar holds the synthetic-data chip, the Monitors button, a chip for each monitor's name, the Columns
+  menu and the density toggle (Compact or Comfortable).
+- A monitor is one of the workstream's own watcher sources, which add findings to Backlog. A plain intake
   source, which fills Backlog from a tracker, is not a monitor, and neither is a dispatcher, a publisher or an
   instance-wide loop; they show in loop health.
+- With no monitors, the Monitors button reads "Monitors" in a muted, dashed style. With monitors, it reads
+  "Monitors N", plus " · K need attention" when any are alerting or failing.
+- The Monitors button opens the Monitors dialog. It opens with one line: "A monitor keeps watching one part of
+  your system and adds what it finds to Backlog, so problems are ranked alongside planned work."
+  - With monitors, the dialog lists each one with its name, state (healthy, alerting or failing), what it
+    watches, its cadence, its last run and its findings, followed by Add a monitor.
+  - With none, it shows three sections: Ideas (error budget, dependency drift, flaky tests, support inbox and
+    release hypotheses, each with one line), What a monitor is not (not paging or alerting, not your tracker
+    sync, not a runner, and never past your limits), and Add a monitor.
+  - Add a monitor says that an operator registers the check as a command that prints `{"findings":[…]}`, and a
+    workstream owner adds it with `metronome source add WORKSTREAM NAME --command REGISTRY_NAME --every 15m
+    --watch-component COMPONENT --watch-dedupe-key KEY --watch-owner OWNER`. It ends with how findings cluster
+    within the watch window and a link to [watcher sources](intake.md#watcher-sources).
+  - The dialog closes with its Close button, Escape or a click outside it, and returns focus to the Monitors
+    button. Whether it is open is not saved and is not part of the URL.
 - Below 768 pixels wide, each column takes 84% of the viewport, columns snap while scrolling, a row of stage
   chips jumps between them, columns cannot collapse, and cards always use the comfortable density.
 - A card in a planned release carries a "Release · NAME" tag; when a plan tags only some slices, only those
@@ -96,16 +112,14 @@ the URL:
 |---|---|
 | Collapsed and opened columns | `collapsed` and `open` lists of stage names |
 | Density | `density: compact` while Compact is chosen |
-| Monitors strip | `monitors: open` while the strip is open |
 
 The entry is `metronome.board.NAME` for the workstream `NAME`. Choices survive a reload, moving between
 workstreams and following a link that does not carry them, and each workstream opens with its own choices or the
 defaults. A link copied from the address bar carries none of them, so the person who opens it sees their own
 layout.
 
-An older link that still carries `collapsed=`, `open=`, `density=compact`, `monitors=open` or
-`backlog=collapsed` applies those choices once, saves them for the workstream and drops them from the address
-bar without adding a history entry. Following the same workstream's link again uses the saved choices.
+An older link that still carries `collapsed=`, `open=`, `density=compact` or `backlog=collapsed` applies those
+choices once, saves them for the workstream and drops them from the address bar without adding a history entry. Following the same workstream's link again uses the saved choices.
 
 ## Cards by column
 
@@ -202,4 +216,4 @@ the same shapes so the components do not change.
 | `PlannedRelease`, `ReleaseMember` | Release column, release tags on cards | planned releases: `releases` on `/v1/board` (real) |
 | `Finished` | Done column and page | `GET /v1/board/finished`, a paged read of recently finished items |
 | `RefineRunner` | Runner picker | cloud dispatchers and runner check-ins: `GET /v1/board/refine-runners` (real) |
-| `Monitor` | Monitors strip and column badges | the workstream's watcher sources |
+| `Monitor` | Monitors dialog, toolbar chips and column badges | the workstream's watcher sources |
