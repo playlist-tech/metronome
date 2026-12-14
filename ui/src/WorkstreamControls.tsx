@@ -390,7 +390,7 @@ function AccessRequestRow({ request, workstream }: { request: AccessRequest; wor
   </Box>;
 }
 
-export function GroupsSummary({ workstream, actions, allGroups }: { workstream: Workstream; actions?: BoardActions; allGroups: string[] }) {
+export function GroupsSummary({ workstream, actions, allGroups, read }: { workstream: Workstream; actions?: BoardActions; allGroups: string[]; read?: number }) {
   const [open, setOpen] = useState(false);
   const manage = canManage(workstream, actions);
   const groups = workstream.groups ?? [];
@@ -402,12 +402,12 @@ export function GroupsSummary({ workstream, actions, allGroups }: { workstream: 
       <span data-groups-label>Groups: {label}</span>
       <span aria-hidden="true">▾</span>
     </Button>
-    <GroupsDialog workstream={workstream} actions={actions} allGroups={allGroups} open={open} onClose={() => setOpen(false)} />
+    <GroupsDialog workstream={workstream} actions={actions} allGroups={allGroups} read={read} open={open} onClose={() => setOpen(false)} />
   </>;
 }
 
-function GroupsDialog({ workstream, actions, allGroups, open, onClose }: {
-  workstream: Workstream; actions?: BoardActions; allGroups: string[]; open: boolean; onClose: () => void;
+function GroupsDialog({ workstream, actions, allGroups, read, open, onClose }: {
+  workstream: Workstream; actions?: BoardActions; allGroups: string[]; read?: number; open: boolean; onClose: () => void;
 }) {
   const manage = canManage(workstream, actions);
   const [busy, setBusy] = useState(false);
@@ -417,9 +417,11 @@ function GroupsDialog({ workstream, actions, allGroups, open, onClose }: {
   const groups = workstream.groups ?? [];
   // set-groups replaces the whole list and refresh() is not awaited, so edits build on the last list we know was stored rather than the one captured at render.
   const known = useRef(groups);
+  // A board read that started before the last save may predate it, so only a later read replaces the list that save stored.
+  const savedAt = useRef(-Infinity);
   const shown = groups.join('\n');
-  useEffect(() => { known.current = workstream.groups ?? []; }, [shown]);
-  const store: GroupStore = { latest: () => known.current, saved: list => { known.current = storedGroups(list); } };
+  useEffect(() => { if (read === undefined || read > savedAt.current) known.current = workstream.groups ?? []; }, [shown, read]);
+  const store: GroupStore = { latest: () => known.current, saved: list => { known.current = storedGroups(list); savedAt.current = performance.now(); } };
   // Closing unmounts the ActionScope, which aborts the in-flight request and drops its result, so stay open until it settles.
   const close = () => { if (!busy) onClose(); };
   return <Dialog open={open} onClose={close} aria-labelledby={title} data-dialog="groups" fullWidth maxWidth="sm">
