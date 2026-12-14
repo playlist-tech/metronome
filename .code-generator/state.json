@@ -1,0 +1,14 @@
+{
+  "request": "cg-677cbc6d",
+  "status": "running",
+  "ask": "Code request for playlist-tech/metronome, off main. Task AB#1605287. Opt-in workstream review setting so a completed success/neutral check run on the head commit, posted by the GitHub App whose slug matches a required AI reviewer login or alias (never github-actions), counts as that reviewer's review of the head for readiness only (not approval). Surface: setter+--inherit, CLI, API, instance file, settings event, docs, SPEC. Tests listed in ask. <1000 non-generated lines; avoid #524 files; open as draft; body AB#1605287 with '## Security Impact' heading, 'documented below' ticked; generic.",
+  "investigation": {},
+  "questions": [],
+  "answers": null,
+  "assumptions": [],
+  "spec_rounds": 0,
+  "spec_tests": [],
+  "spec_reopened": false,
+  "builders": [],
+  "pull_requests": []
+}
