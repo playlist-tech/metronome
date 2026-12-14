@@ -13,6 +13,14 @@ pace through a flag and an inbox, and deterministic rules owned by each reposito
 Work moves along a fixed line of stages, Backlog, Refine, Plan, Execute, Test, Review, Deploy and Release, and each
 workstream chooses which of them are on ([stages-design.md](docs/stages-design.md)). Each stage has an exit gate.
 
+**The goal is cycle time.** Metronome exists to ship outcomes faster: to shorten the time from an item entering
+Backlog to its outcome shipping. When two changes compete, prefer the one that shortens cycle time, as long as it
+keeps every principle below.
+
+**Metronome works on a team's backlog; it does not replace the team's tracker.** A team that tracks work in its own
+issue tracker keeps doing so, and intake mirrors that tracker into a workstream. A team may also keep its work in
+Metronome with no tracker behind it.
+
 ## Non-goals
 
 These follow from what SPEC.md and the docs already say:
@@ -23,9 +31,15 @@ These follow from what SPEC.md and the docs already say:
 - **People are not a stage.** A person is reached through a flag and an inbox, with an ask type, an owner and time
   waiting ([SPEC.md section 5](SPEC.md#5-humans-in-the-loop)).
 - **The AI does not approve.** It produces findings; rules owned by each repository decide approvals.
-- **Monitoring is not a stage.** Watchers are intake sources that add findings to Backlog
-  ([stages-design.md](docs/stages-design.md#watchers), [intake.md](docs/intake.md#watcher-sources)). Done is not
-  a stage either; it is where finished work is shown.
+- **Monitoring is not a stage, and Metronome does not replace a team's observability.** Watchers are intake sources
+  ([stages-design.md](docs/stages-design.md#watchers), [intake.md](docs/intake.md#watcher-sources)). A watcher's
+  finding can start agent work by adding a Backlog item, and it can alert a person through a chat tool such as
+  Slack or another system a team already uses. Both fit; watcher sources today only add Backlog items. Done is not a
+  stage either; it is where finished work is shown.
+- **Metronome does not host code.** Repositories stay on their code host; Metronome reads them and records PRs and
+  checks.
+- **Metronome is not a chat tool.** It takes the answers that keep work moving, through asks and the inbox, and
+  does not host conversations.
 - **Metronome is not specific to one organisation.** Organisation-specific adapters belong in a private repository
   ([AGENTS.md](AGENTS.md)).
 
@@ -86,22 +100,19 @@ Rules every change keeps, from [AGENTS.md](AGENTS.md) and the docs it points to:
 A change fits when the answer to each question is yes, or the maintainer has agreed an exception:
 
 1. Does it serve the purpose above, coordinating delivery work that people supervise, rather than doing the work?
-2. Does it keep every principle in SPEC.md section 1?
-3. Does it keep the pillars intact, or strengthen one?
-4. Is it generic, with any organisation-specific part kept outside this repository?
-5. If it changes the board experience, has the maintainer agreed?
-6. Does it avoid anything SPEC.md marks Open or Unverified, or come with the maintainer's answer?
-7. Does it say how SPEC.md and the docs change with it?
+2. Does it shorten cycle time, or at least not lengthen it?
+3. Does it keep every principle in SPEC.md section 1?
+4. Does it keep the pillars intact, or strengthen one?
+5. Is it generic, with any organisation-specific part kept outside this repository?
+6. If it changes the board experience, has the maintainer agreed?
+7. Does it avoid anything SPEC.md marks Open or Unverified, or come with the maintainer's answer?
+8. Does it say how SPEC.md and the docs change with it?
 
 ## For the maintainer to decide
 
-The docs do not settle these yet. Each is a candidate for this page once decided:
+The docs do not settle this yet:
 
-- Whether Metronome replaces a team's issue tracker or only mirrors one. Intake mirrors trackers today, and SPEC.md
-  section 1 calls Metronome "one shared tracker".
-- Whether Metronome is meant to stay out of CI and test execution, beyond recording check results and evidence.
-- Whether watchers may page or alert a person directly. [stages-design.md](docs/stages-design.md#watchers) allows
-  "an alert to a person", while watcher sources today only add Backlog items.
-- Which product goals should rank work, beyond the principles: for example, reviewer time saved, cycle time, or
-  fewer escaped defects.
-- Whether there are areas Metronome should not grow into at all, such as chat or code hosting.
+- How far Metronome goes into CI and test execution. Today it records check results and Review evidence, and
+  runners run tests inside their own runs. The open part is whether Metronome itself should ever start or retry CI
+  jobs, choose which tests run, hold test environments or own flaky-test quarantine, or leave all of that to CI and
+  the runners.
