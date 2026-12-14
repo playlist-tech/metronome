@@ -3,6 +3,7 @@ package cli_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,6 +77,32 @@ printf '{"verdict":"done","rank":1,"reason":"rule: marker kept"}' > "$METRONOME_
 	e.ok("pat", "backlog", "rank", "I1", "--by", "rule", "--", "sh", "-c", script)
 	if it := itemByID(e, "I1"); it.Ranking.Reason != "rule: marker kept" {
 		t.Fatalf("ranking = %+v", it.Ranking)
+	}
+}
+
+func TestPrioritizerEnvironmentCarriesTheNoCredentialsMarker(t *testing.T) {
+	// The invoking shell has no marker of its own.
+	t.Setenv("METRONOME_CREDENTIALS", "")
+	os.Unsetenv("METRONOME_CREDENTIALS")
+	t.Setenv("METRONOME_UNRELATED", "dropped")
+	e := newEnv(t)
+	rankBacklog(e, 1)
+	envFile := filepath.Join(t.TempDir(), "prioritizer.env")
+	script := `env > "$1"
+printf '{"verdict":"done","rank":1,"reason":"rule: env printed"}' > "$METRONOME_RANK_FILE"`
+	e.ok("pat", "backlog", "rank", "I1", "--by", "rule", "--", "sh", "-c", script, "sh", envFile)
+	data, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(data), "\n")
+	if !slices.Contains(lines, "METRONOME_CREDENTIALS=none") {
+		t.Fatalf("prioritizer environment lacks METRONOME_CREDENTIALS=none:\n%s", data)
+	}
+	for _, line := range lines {
+		if strings.HasPrefix(line, "METRONOME_UNRELATED=") {
+			t.Fatalf("prioritizer environment leaks %q", line)
+		}
 	}
 }
 
