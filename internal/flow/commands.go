@@ -764,13 +764,7 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 }
 
 func (d *decider) startPlan(ctx context.Context, it *Item, workstream string, pre PlanPreconditions, expected *PlanStartAuthored, reason string) error {
-	var authored PlanStartAuthored
-	source := proposalBacklog
-	if it.backlogAuthored() && !it.hasEarlierWork() {
-		authored = PlanStartAuthored{Propose: true, Slices: it.PlannedSlices}
-	} else if it.pendingImport() {
-		authored, source = PlanStartAuthored{Propose: true, Slices: it.PlannedSlices}, proposalImported
-	}
+	authored, source := it.authoredStart()
 	if expected != nil && !expected.equal(authored) {
 		return fail(CodeConflict, "backlog-authored proposal scope changed; confirm the plan start again")
 	}
@@ -792,11 +786,29 @@ func (d *decider) startPlan(ctx context.Context, it *Item, workstream string, pr
 		d.changeOwner(it, driver, false, true)
 		approver = driver
 	}
-	if authored.Propose {
-		d.proposePlan(it, authored.Slices, nil, approver, source, "")
-		d.applyPlanGate(it, approver, len(authored.Slices), nil, "", source)
-	}
+	d.proposeAuthored(it, authored, source, approver)
 	return nil
+}
+
+func (it *Item) authoredStart() (PlanStartAuthored, string) {
+	switch {
+	case it.backlogAuthored() && !it.hasEarlierWork():
+		return PlanStartAuthored{Propose: true, Slices: it.PlannedSlices}, proposalBacklog
+	case it.pendingImport():
+		return PlanStartAuthored{Propose: true, Slices: it.PlannedSlices}, proposalImported
+	}
+	return PlanStartAuthored{}, proposalBacklog
+}
+
+// proposeAuthored reports whether the plan gate approved the authored plan.
+func (d *decider) proposeAuthored(it *Item, authored PlanStartAuthored, source, approver string) bool {
+	if !authored.Propose {
+		return false
+	}
+	d.proposePlan(it, authored.Slices, nil, approver, source, "")
+	_, approved := d.planGateAllows(it, source)
+	d.applyPlanGate(it, approver, len(authored.Slices), nil, "", source)
+	return approved
 }
 
 func (e *Engine) ProposePlan(ctx context.Context, actor, requestID, itemID string, slices []SliceSpec, approver string) (Result, error) {
