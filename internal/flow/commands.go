@@ -2667,7 +2667,7 @@ func (d *decider) tick() {
 
 func (d *decider) raiseFlag(subject Subject, ask AskType, owner, question string) string {
 	var timeout time.Time
-	if ask != AskAutoMergeHold && ask != AskReview && ask != AskReply {
+	if ask != AskAutoMergeHold && ask != AskReview && ask != AskReply && !d.s.deployWaitsOn(subject) {
 		timeout = d.now.Add(d.cfg.AskTimeout)
 	}
 	return d.raiseFlagUntil(subject, ask, owner, question, timeout)

@@ -494,3 +494,110 @@ func TestDeployFlagAfterAnAnsweredStallIsNotShownAsAStall(t *testing.T) {
 		t.Fatalf("watcher question status = %+v, want needs-person showing the watcher's question", status)
 	}
 }
+
+func (h *harness) openDeployAsk(id string) *flow.Flag {
+	h.t.Helper()
+	var open *flow.Flag
+	h.eng.View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if !f.Closed && f.Subject.ID == id {
+				copied := *f
+				open = &copied
+			}
+		}
+	})
+	return open
+}
+
+func (h *harness) tickPastAskTimeout() flow.Result {
+	h.t.Helper()
+	h.clock.advance(48 * time.Hour)
+	return h.ok(h.eng.Tick(ctx()))
+}
+
+func TestDeployAsksPastTheAskTimeoutKeepTheBuildWaitingForAPerson(t *testing.T) {
+	for name, tc := range map[string]struct {
+		state string
+		raise func(h *harness)
+	}{
+		"failed deploy": {flow.StageFailed, func(h *harness) {
+			claim := h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+			run, _, _ := flow.DeployClaimFrom(claim)
+			grant, _ := h.eng.RunGrant(claim.RunToken)
+			h.ok(h.eng.ReportDeploy(flow.WithRunGrant(ctx(), grant), "pat", "", run.RunID, flow.DeployResult{Verdict: flow.VerdictFailed, Summary: "Canary errors rose"}, false))
+		}},
+		"stalled watcher": {flow.StageNeedsPerson, func(h *harness) {
+			for range 2 {
+				claim := h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+				run, _, _ := flow.DeployClaimFrom(claim)
+				grant, _ := h.eng.RunGrant(claim.RunToken)
+				h.ok(h.eng.ReleaseRun(flow.WithRunGrant(ctx(), grant), "pat", "", run.RunID))
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			h.mergedForDeploy(1)
+			tc.raise(h)
+			ask := h.openDeployAsk("I1")
+			if ask == nil {
+				t.Fatal("no deploy ask was raised")
+			}
+			before := *h.deployStatus("I1")
+			if res := h.tickPastAskTimeout(); releaseEventCount(res, flow.EvFlagTimedOut) != 0 || releaseEventCount(res, flow.EvItemParked) != 0 {
+				t.Fatalf("tick past the ask timeout closed the deploy ask: %+v", res.Events)
+			}
+			if h.openDeployAsk("I1") == nil {
+				t.Fatal("the deploy ask closed without an answer")
+			}
+			for range 3 {
+				_, err := h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"})
+				wantCode(t, err, flow.CodeNoWork)
+				h.tickPastAskTimeout()
+			}
+			if got := h.itemStatus("I1"); got != flow.ItemDeploying {
+				t.Fatalf("item status = %s, want deploying", got)
+			}
+			status := h.deployStatus("I1")
+			if *status != before || status.State != tc.state || status.By != "pat" || strings.Contains(status.Line, "answered") {
+				t.Fatalf("status after the ask timeout = %+v, want %+v", status, before)
+			}
+			h.ok(h.eng.ResolveFlag(ctx(), "pat", "", ask.ID, "watcher fixed"))
+			h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+		})
+	}
+}
+
+func TestDeployWatcherAnswerAskDoesNotTimeOutIntoAnotherClaim(t *testing.T) {
+	h := newHarness(t, nil)
+	h.mergedForDeploy(1)
+	claim := h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+	run, _, _ := flow.DeployClaimFrom(claim)
+	grant, _ := h.eng.RunGrant(claim.RunToken)
+	h.ok(h.eng.ReportDeploy(flow.WithRunGrant(ctx(), grant), "pat", "", run.RunID, flow.DeployResult{Verdict: flow.VerdictFailed, Summary: "Canary errors rose"}, false))
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", h.openDeployAsk("I1").ID, "retry"))
+	if status := h.deployStatus("I1"); status.Line != "Queued again after the owner answered" {
+		t.Fatalf("status after the owner answered = %+v", status)
+	}
+	claim = h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+	run, _, _ = flow.DeployClaimFrom(claim)
+	grant, _ = h.eng.RunGrant(claim.RunToken)
+	h.ok(h.eng.FlagRun(flow.WithRunGrant(ctx(), grant), "pat", "", run.RunID, flow.AskAnswer, "Which region failed?", ""))
+	ask := h.openDeployAsk("I1")
+	if ask == nil || !ask.TimeoutAt.IsZero() {
+		t.Fatalf("watcher's answer ask = %+v, want an open ask without a timeout", ask)
+	}
+	if res := h.tickPastAskTimeout(); releaseEventCount(res, flow.EvFlagTimedOut) != 0 {
+		t.Fatalf("the watcher's answer ask timed out: %+v", res.Events)
+	}
+	_, err := h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"})
+	wantCode(t, err, flow.CodeNoWork)
+	status := h.deployStatus("I1")
+	if status.By != "pat" || status.Line != "Which region failed?" {
+		t.Fatalf("status with the watcher's ask open = %+v", status)
+	}
+	h.ok(h.eng.RecordDeploy(ctx(), "pat", "", "I1", "", "deployed by hand"))
+	if got := h.itemStatus("I1"); got != flow.ItemDone {
+		t.Fatalf("item status after a recorded deploy = %s", got)
+	}
+}

@@ -227,6 +227,7 @@ type DeployRecord struct {
 	Attempts int
 	Stalls   int
 	Manual   bool
+	Answered bool
 	By       string
 	At       time.Time
 }
@@ -242,6 +243,11 @@ func (d *decider) finishMerged(it *Item, dropped []string) {
 		return
 	}
 	d.emit(EvItemDone, itemDone{ItemID: it.ID, DroppedSlices: dropped})
+}
+
+func (s *State) deployWaitsOn(subject Subject) bool {
+	it := s.Items[subject.ID]
+	return subject.Kind == SubjectItem && it != nil && it.Status == ItemDeploying
 }
 
 func (s *State) deployOpenFlag(it *Item) bool {
@@ -296,7 +302,7 @@ func (s *State) DeployStatusOf(it *Item) *StageStatus {
 		status = StageStatus{State: StageQueued, Line: fmt.Sprintf("Waiting until %s: %s", rec.Wake.UTC().Format(time.RFC3339), rec.Status.Line), By: deployWatcherActor, Link: rec.Status.Link}
 	default:
 		status = StageStatus{State: StageQueued, Line: deployQueuedLine, By: deployWatcherActor, Link: rec.Status.Link}
-		if rec.Verdict == VerdictFailed || rec.Verdict == VerdictNeedsPerson {
+		if rec.Answered && (rec.Verdict == VerdictFailed || rec.Verdict == VerdictNeedsPerson) {
 			status.Line = "Queued again after the owner answered"
 		}
 	}
@@ -615,7 +621,7 @@ func (s *State) applyDeploy(e Event) error {
 			}
 			rec := it.Deploy
 			rec.Verdict, rec.Build, rec.Evidence, rec.At = p.Result.Verdict, p.Result.Build, slices.Clone(p.Result.Evidence), e.At
-			rec.Stalls, rec.Wake, rec.Manual, rec.By = 0, p.WakeAt, false, ""
+			rec.Stalls, rec.Wake, rec.Manual, rec.Answered, rec.By = 0, p.WakeAt, false, false, ""
 			by := ""
 			if run := s.Runs[p.RunID]; run != nil {
 				by = run.RunnerID

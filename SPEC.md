@@ -367,7 +367,10 @@ merge requirement.
   the run and releases the lease; the item is not claimable until the wake time. `failed` and
   `needs_person` raise a decide ask for each item owner. A run released or expired without a verdict counts
   a stall on each item; at 2 stalls the owner gets a decide ask and the build is not claimed again until it
-  is answered or closed. A release the CLI sends because its own process was stopped (a shutdown or
+  is answered or closed. An ask on a deploying item, whether a verdict's, a stall's or the watcher's own
+  question, has no ask timeout: past the usual timeout it stays open, the item stays in Deploy waiting on
+  a person and is not claimed, until someone answers it or records the deploy by hand. The card says the
+  build was queued again after the owner answered only when someone did. A release the CLI sends because its own process was stopped (a shutdown or
   restart mid-check) is marked `interrupted` and counts no stall; a flagged run resets the count. The CLI
   releases the run when the server refuses a report or it cannot stage the brief, checks the wake window
   before reporting, refuses a result holding the GitHub token the adapter was given, redacts that token
@@ -1730,7 +1733,7 @@ Humans are a flag and an inbox, not a stage.
   plan owner-only. The current-owner guard still applies to approvals of plans proposed with a run token.
 - Ask types: Decide (priorities, rollback or fix forward), Answer (open questions, unblocking a runner), Approve (plans, PRs, rollouts), Verify (UAT, things automation cannot judge), and automatic Reply (reply to or resolve held review threads on GitHub). Reply asks close automatically, have no timeout and cannot be answered in Metronome.
 - The inbox is a query per person, oldest first, not a column.
-- Answer asks have a timeout: remind, then reassign, then park. A GitHub review ask is an automatic,
+- Answer asks have a timeout: remind, then reassign, then park. Asks on a deploying item have none. A GitHub review ask is an automatic,
   non-answerable notice to the item owner (or the configured fallbacks for an ownerless item). It requires
   green checks and complete current-head readiness evidence and exists only while that PR is in review.
   A mergeable `UNSTABLE` PR is ready for human review only when a complete read proves that at least one
