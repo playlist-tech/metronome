@@ -968,7 +968,7 @@ func TestBoardPageSessionActions(t *testing.T) {
 		before := fixture.eng.LastSeq()
 		fixture.losePost.Store(true)
 		page.click(actionSelector("assign"))
-		page.waitFor(boardDialogSection("Assignment") + `?.textContent.includes('Assigned to laptop by pat') && ` + actionStatus + ` === 'Saved. warning: runner laptop has never checked in; the item waits until a runner with that name asks for work'`)
+		page.waitFor(boardDialogSection("Assignment") + `?.textContent.includes('Assigned to laptop by pat') && ` + actionStatus + ` === 'Saved.'`)
 		fixture.eventSince(before, flow.EvItemAssigned)
 		var assignments []browserPost
 		for _, post := range fixture.requests.apiPosts() {

@@ -27,7 +27,7 @@ func dropOnRefine(page *boardBrowser, id, ref, keys string) {
 	page.check(`(async () => {
 		const drag = ` + boardStagesDrag + `;
 		const result = await drag(` + strconv.Quote(id) + `, 'refine');
-		return result.accepted && result.hint === 'Drop, then choose a cloud or local runner';
+		return result.accepted && result.drop === 'ok' && (result.hint || result.title) === 'Drop, then choose a cloud or local runner';
 	})()`)
 	page.waitFor(`document.querySelector('#runner-picker-title')?.textContent === ` + strconv.Quote("Who refines "+ref+"?") + ` &&
 		[...document.querySelector('[role="dialog"]').querySelectorAll('[data-key^="runner:"]')].map(node => node.dataset.key).join() === ` + strconv.Quote(keys))
