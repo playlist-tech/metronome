@@ -138,6 +138,10 @@ workstreams and following a link that does not carry them, and each workstream o
 defaults. A link copied from the address bar carries none of them, so the person who opens it sees their own
 layout.
 
+Saving a choice merges it with, rather than overwrites, the other choices another tab has saved to
+`metronome.board.NAME` since this tab loaded, and an open tab picks up the choices another tab saves for the same
+workstream. Unreadable storage or a failed write falls back to the defaults.
+
 An older link that still carries `collapsed=`, `open=`, `density=compact` or `backlog=collapsed` applies those
 choices once, saves them for the workstream and drops them from the address bar without adding a history entry. Following the same workstream's link again uses the saved choices.
 
