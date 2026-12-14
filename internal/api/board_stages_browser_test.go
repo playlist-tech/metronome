@@ -341,3 +341,49 @@ func TestBoardPageStagesLinkedChoicesApplyOnce(t *testing.T) {
 	page.openLink("/?workstream=default&fill=1&backlog=collapsed", "/?workstream=default&fill=1")
 	page.waitFor(`document.querySelector('[data-stage="backlog"][data-collapsed]') && ` + boardStagesSaved("default", `{"collapsed":["backlog"],"density":"compact"}`))
 }
+
+func TestBoardPageStagesSaveKeepsAnotherTabsChoices(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-key="density-toggle"]')?.getAttribute('aria-pressed') === 'false'`)
+	page.check(`(localStorage.setItem('metronome.board.default', '{"density":"compact"}'), true)`)
+	page.click(`[data-key="collapse-review"]`)
+	page.waitFor(`document.querySelector('[data-stage="review"][data-collapsed]') && ` + boardStagesSaved("default", `{"collapsed":["review"],"density":"compact"}`))
+	page.open("/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-stage="review"][data-collapsed]') && document.querySelector('[data-key="density-toggle"]')?.getAttribute('aria-pressed') === 'true' && ` +
+		boardStagesSaved("default", `{"collapsed":["review"],"density":"compact"}`))
+	page.check(`(localStorage.setItem('metronome.board.default', '{"collapsed":["review"],"open":["done"],"density":"compact"}'), true)`)
+	page.click(`[data-key="density-toggle"]`)
+	page.waitFor(`document.querySelector('[data-key="density-toggle"]')?.getAttribute('aria-pressed') === 'false' && ` + boardStagesSaved("default", `{"collapsed":["review"],"open":["done"]}`))
+	page.open("/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-stage="review"][data-collapsed]') && document.querySelector('[data-stage="done"]:not([data-collapsed])') &&
+		document.querySelector('[data-key="density-toggle"]')?.getAttribute('aria-pressed') === 'false' && ` + boardStagesSaved("default", `{"collapsed":["review"],"open":["done"]}`))
+}
+
+func TestBoardPageStagesPicksUpAnotherTabsChoicesLive(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-key="density-toggle"]')?.getAttribute('aria-pressed') === 'false'`)
+	page.check(`(localStorage.setItem('metronome.board.other', '{"density":"compact"}'), window.dispatchEvent(new StorageEvent('storage', {key: 'metronome.board.other'})), true)`)
+	page.check(`document.querySelector('[data-key="density-toggle"]')?.getAttribute('aria-pressed') === 'false'`)
+	page.check(`(localStorage.setItem('metronome.board.default', '{"open":["done"],"density":"compact"}'), window.dispatchEvent(new StorageEvent('storage', {key: 'metronome.board.default'})), true)`)
+	page.waitFor(`document.querySelector('[data-key="density-toggle"]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('[data-compact-card]') &&
+		document.querySelector('[data-stage="done"]:not([data-collapsed])')`)
+	page.click(`[data-key="collapse-backlog"]`)
+	page.waitFor(`document.querySelector('[data-stage="backlog"][data-collapsed]') && ` + boardStagesSaved("default", `{"collapsed":["backlog"],"open":["done"],"density":"compact"}`))
+}
+
+func TestBoardPageStagesUnreadableStorageUsesDefaults(t *testing.T) {
+	page := boardStagesPage(t)
+	page.call("Page.addScriptToEvaluateOnNewDocument", map[string]string{"source": `
+		Storage.prototype.getItem = () => { throw new Error('storage unreadable'); };
+		Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); };
+		Storage.prototype.removeItem = () => { throw new Error('storage unwritable'); };`}, true)
+	page.open("/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && [...document.querySelectorAll('[data-collapsed]')].map(node => node.dataset.stage).join() === 'done' &&
+		document.querySelector('[data-key="density-toggle"]')?.getAttribute('aria-pressed') === 'false'`)
+	page.click(`[data-key="density-toggle"]`)
+	page.waitFor(`document.querySelector('[data-key="density-toggle"]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('[data-compact-card]')`)
+	page.click(`[data-key="collapse-review"]`)
+	page.waitFor(`document.querySelector('[data-stage="review"][data-collapsed]') && document.querySelector('[data-compact-card]')`)
+}

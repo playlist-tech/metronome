@@ -685,17 +685,21 @@ func (d *decider) saveSource(ws string, spec SourceSpec, old *StoredSource) erro
 	}
 	if spec.Watch != nil {
 		watch := *spec.Watch
-		if (old == nil || old.Watch == nil) && watch.Notify == nil && !watch.NotifyOff {
-			watch.Notify = slices.Clone(d.s.Workstreams[ws].Notify)
-		}
+		copyDefaults := (old == nil || old.Watch == nil) && watch.Notify == nil && !watch.NotifyOff
 		if err := watch.Validate(); err != nil {
 			return err
 		}
-		notify, err := d.normalizeNotifyTargets(watch.Notify)
-		if err != nil {
-			return err
+		switch {
+		case copyDefaults:
+			watch.Notify = d.validNotifyDefaults(ws, spec.Name)
+		case old != nil && old.Watch != nil && slices.EqualFunc(old.Watch.Notify, watch.Notify, NotifyTarget.equal):
+		default:
+			notify, err := d.normalizeNotifyTargets(watch.Notify)
+			if err != nil {
+				return err
+			}
+			watch.Notify = notify
 		}
-		watch.Notify = notify
 		spec.Watch = &watch
 	}
 	setting := sourceSet{Workstream: ws, SourceSpec: spec}

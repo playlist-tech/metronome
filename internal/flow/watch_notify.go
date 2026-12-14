@@ -113,6 +113,23 @@ func (d *decider) normalizeNotifyTargets(targets []NotifyTarget) ([]NotifyTarget
 	return out, nil
 }
 
+func (d *decider) validNotifyDefaults(ws, watcher string) []NotifyTarget {
+	var out []NotifyTarget
+	for _, t := range d.s.Workstreams[ws].Notify {
+		valid, err := d.normalizeNotifyTargets([]NotifyTarget{t})
+		if err != nil {
+			reason := err.Error()
+			if e, ok := err.(*Error); ok {
+				reason = e.Message
+			}
+			d.note("watcher %s skipped workstream default notification target %s=%s: %s", watcher, t.Notifier, t.Destination, reason)
+			continue
+		}
+		out = append(out, valid...)
+	}
+	return out
+}
+
 func (e *Engine) SetWorkstreamNotify(ctx context.Context, actor, requestID, workstream string, targets []NotifyTarget) (Result, error) {
 	return e.manage(ctx, actor, requestID, workstream, func(d *decider, ws *Workstream) error {
 		normalized, err := d.normalizeNotifyTargets(targets)

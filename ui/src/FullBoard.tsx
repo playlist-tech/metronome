@@ -10,7 +10,7 @@ import { useRefineRunners, type RefineRunnersRead } from './refineRunners';
 import { capacity, chosenStages, hasCapacity, sliceColumn, stageFull, stages as loopStages, type Lookup, type Stage } from './derive';
 import { loopEmptyStage, StageHealthDot, stageLoops, workstreamLoops } from './Health';
 import type { Selection } from './route';
-import { boardDisplay, saveBoardDisplay, type BoardDisplay } from './display';
+import { boardDisplay, isBoardDisplayKey, saveBoardDisplay, type BoardDisplay } from './display';
 import { BoardLink } from './Rail';
 import { useNarrow } from './viewport';
 import { postAction, requestID, responseMessage } from './session';
@@ -386,11 +386,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
   const compact = compactChosen && !narrow;
   const [monitorsOpen, setMonitorsOpen] = useState(false);
   const monitorsButton = useRef<HTMLButtonElement>(null);
-  const keepDisplay = (next: { choices?: CollapseChoices; compact?: boolean }) => {
-    const kept = next.choices ?? choices;
-    saveBoardDisplay(displayKey, { collapsed: stagesChosen(kept, true), open: stagesChosen(kept, false), compact: next.compact ?? compactChosen });
-  };
-  const toggleCompact = () => { keepDisplay({ compact: !compactChosen }); setCompactChosen(!compactChosen); };
+  const toggleCompact = () => { saveBoardDisplay(displayKey, { compact: !compactChosen }); setCompactChosen(!compactChosen); };
   const [dragging, setDragging] = useState<string>();
   const [assigned, setAssigned] = useState<string>();
   const refineRunners = useRefineRunners(synthetic ? undefined : selection.workstream, !!assigned, revision, actions);
@@ -409,8 +405,18 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
       setChoices(choicesFrom(display));
       setCompactChosen(display.compact);
     };
+    const pickUp = (event: StorageEvent) => {
+      if (!isBoardDisplayKey(event.key, displayKey)) return;
+      const display = boardDisplay(displayKey);
+      setChoices(choicesFrom(display));
+      setCompactChosen(display.compact);
+    };
     window.addEventListener('popstate', restore);
-    return () => window.removeEventListener('popstate', restore);
+    window.addEventListener('storage', pickUp);
+    return () => {
+      window.removeEventListener('popstate', restore);
+      window.removeEventListener('storage', pickUp);
+    };
   }, [displayKey]);
 
   const releases = synthetic?.releases ?? board.releases ?? [];
@@ -523,7 +529,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
   const isCollapsed = (stage: StageName) => !narrow && (choices[stage] ?? collapsedByDefault(stage));
   const applyChoices = (next: CollapseChoices) => {
     setChoices(next);
-    keepDisplay({ choices: next });
+    saveBoardDisplay(displayKey, { columns: { collapsed: stagesChosen(next, true), open: stagesChosen(next, false) } });
   };
   const setCollapsedFor = (stages: StageName[], value: boolean) => {
     const next = { ...choices };

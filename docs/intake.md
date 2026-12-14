@@ -166,8 +166,10 @@ optional `destination_pattern`, a Go regex matched against the entire destinatio
 ```
 
 A target whose destination does not match is rejected when it is set, and a stored target that no longer
-matches after the operator tightens the pattern is not sent and is recorded as a failure. Without a pattern,
-any destination is accepted that passes the credential check below.
+matches after the operator tightens the pattern, or whose notifier the operator removes, is not sent and is
+recorded as a failure. Stored targets are re-validated only when a call changes them, so a `source set` that
+changes something else, such as `--every` or `--watch-rate-limit`, succeeds on a watcher whose stored targets
+went stale. Without a pattern, any destination is accepted that passes the credential check below.
 
 A destination must not carry a credential. Every board reader sees it in loop health and the Monitors dialog,
 and it is stored in events, so a notifier reads its secrets, such as a webhook token, from its own
@@ -191,7 +193,8 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   (`POST /v1/workstreams/{name}/notify` with `{"targets": [...]}`) registers the workstream's default
   targets, and `--no-notify` clears them. A watcher added after that, or a source that becomes a watcher,
   copies the default targets unless it names its own or turns notifications off with `--watch-no-notify`.
-  Existing watchers keep their targets.
+  It copies only the defaults that still validate: a default that went stale is skipped, and the command's
+  result has a note naming each skipped target. Existing watchers keep their targets.
 - **When it fires.** A finding that opens a new cluster notifies targets that fire on a new cluster. A
   finding that raises an open cluster's predicted tier notifies targets that fire on an escalation. A finding
   dropped because Backlog is full still notifies targets that fire on a new cluster, and says that it opened
