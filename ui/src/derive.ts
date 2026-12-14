@@ -12,6 +12,34 @@ export function usesStage(stream: Workstream | undefined, stage: string) {
 export function chosenStages(stream: Workstream | undefined) {
   return stream?.sources?.stages === 'workstream' ? stream.stages : undefined;
 }
+export const boardStages = ['Backlog', 'Refine', 'Plan', 'Execute', 'Test', 'Review', 'Deploy', 'Release', 'Done'] as const;
+export type BoardStage = typeof boardStages[number];
+export function stagesOffFromList(chosen: string[]): BoardStage[] {
+  return boardStages.filter(stage => !['Backlog', 'Done'].includes(stage) && !chosen.includes(stage.toLowerCase()));
+}
+export function stagesOffFromSearch(search: string): BoardStage[] {
+  const off = (new URLSearchParams(search).get('off') ?? '').split(',').map(name => name.trim().toLowerCase());
+  return boardStages.filter(stage => !['Backlog', 'Done'].includes(stage) && off.includes(stage.toLowerCase()));
+}
+export function stagesOffOf(stream: Workstream | undefined, search: string): BoardStage[] {
+  const chosen = chosenStages(stream);
+  return chosen ? stagesOffFromList(chosen) : stagesOffFromSearch(search);
+}
+export function shownStages(stream: Workstream | undefined, search: string): BoardStage[] {
+  const off = stagesOffOf(stream, search);
+  return boardStages.filter(stage => usesStage(chosenStages(stream) ? stream : undefined, stage) && !off.includes(stage));
+}
+export const stageDescriptions: Record<BoardStage, string> = {
+  Backlog: 'Ready items, front of the queue first, then by rank.',
+  Refine: 'Items being refined: a go, no-go or not yet decision.',
+  Plan: 'Items being planned: slices proposed, then approved.',
+  Execute: 'Slices queued or running.',
+  Test: 'Slices submitted or with a PR open, waiting for a blind check.',
+  Review: 'Slices in review or approved.',
+  Deploy: 'Merged items waiting to deploy or being deployed.',
+  Release: 'Planned releases and items holding Release.',
+  Done: 'Items finished.',
+};
 export function groupBy<Value, Key>(values: Value[], keyOf: (value: Value) => Key) {
   const groups = new Map<Key, Value[]>();
   for (const value of values) {

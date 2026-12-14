@@ -125,6 +125,8 @@ gate). The item keeps `skipped_stages`, and its timeline shows
 "skipped Test by the workstream rule: test when tier at most 1". A skip is recorded once and is not
 withdrawn when the item or the rule changes later. A skipped Release behaves as Release turned off for that
 item.
+The item dialog's Journey tab follows the board's stages for the item's workstream, in the board's order and with its
+names, and shows a stage the item skipped by rule as skipped (see [board stages](docs/board-stages.md#journey-tab)).
 
 Review evidence (Decided): Review needs evidence for each of the item's acceptance criteria, whether or
 not the workstream uses Test and whether or not the item skipped it. Evidence is recorded per criterion with

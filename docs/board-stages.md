@@ -69,6 +69,29 @@ like real ones, add their findings to Backlog.
   slices' cards carry it. Clicking it opens the Release column if it is collapsed and scrolls to the release.
   While the Release stage is turned off, the tag is not a link.
 
+## Journey tab
+
+The item dialog's Journey tab follows the board's stages for the item's workstream: Backlog, the stages the workstream
+uses, then Done, in the board's order and with its names. A stage the workstream turns off, by its `stages` list or by
+`off=` on a workstream still on the built-in list, is left out. Each stage is placed from its own events:
+
+| Stage | Placed from |
+|---|---|
+| Backlog | `item_added` |
+| Refine | `refine_started`, `refine_claimed`; the refine decision (`go`, `no_go` or `not_yet`) is shown in its detail |
+| Plan | `plan_started`, `plan_claimed` |
+| Execute | `plan_approved`, `plan_auto_approved`, `slice_claimed` |
+| Test | `pr_opened`, while Test is on |
+| Review | `pr_ready_for_review`, `pr_approved`, and `pr_opened` while Test is off |
+| Deploy | `pr_merged` and the `deploy_*` events |
+| Release | `release_slot_taken`, `release_claimed`, and `item_awaits_release` while Deploy is off |
+| Done | `item_done`, `release_done` |
+
+The stage the item is in follows its status and, for Test and Review, the same slice states as the board's columns.
+A stage after it is "not yet", even if it has earlier events, so an item sent back or moved back a stage never shows a
+later stage as done. A stage with no events before the item's stage is "skipped", with the workstream rule named when
+the item's `skipped_stages` records one. Each stage's one-line description uses the board's column wording.
+
 ## Column header
 
 - The first row never wraps. It holds one button made of a chevron, the stage name and the count, with "See all"

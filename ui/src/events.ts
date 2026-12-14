@@ -12,7 +12,7 @@ type EventData = Partial<CriteriaChange> & {
   summary?: string; trigger?: string; workstream?: string;
   subject?: Subject; flags?: string[]; groups?: string[]; slices?: unknown[]; slice_ids?: string[];
   gate?: Gate; limits?: Record<string, number>; success?: boolean; number?: number; plan_auto_start?: boolean;
-  tier?: number; confirmed_tier?: number; dropped_slices?: string[]; stage?: string; rule?: StageSkipRule; criterion?: string; evidence?: string;
+  tier?: number; confirmed_tier?: number; decision?: { outcome?: string }; items?: string[]; dropped_slices?: string[]; stage?: string; rule?: StageSkipRule; criterion?: string; evidence?: string;
   name?: string; pin?: SkillPin; skill_pin?: SkillPin; old_commit?: string; new_commit?: string;
 };
 export type BoardEvent = { id: string; seq: number; at: string; actor?: string; type: string; data?: EventData };
@@ -294,7 +294,7 @@ function stageName(stage: string) {
   return stage.charAt(0).toUpperCase() + stage.slice(1);
 }
 
-function skipRuleText(rule: StageSkipRule) {
+export function skipRuleText(rule: StageSkipRule) {
   const conditions: string[] = [];
   if (rule.max_tier !== undefined) conditions.push(`tier at most ${rule.max_tier}`);
   if (rule.label) conditions.push(`label ${rule.label}`);
