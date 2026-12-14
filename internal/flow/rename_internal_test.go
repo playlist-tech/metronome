@@ -306,7 +306,7 @@ func renameFieldClassification() map[string]string {
 			Item.CriteriaEvidence[]{struct}
  AutoMergeAttempt.AutoMergeStart{struct} AutoMergeAttempt.Record{struct}
  AutoMergeRecord.Approvals[]{struct} AutoMergeRecord.Policy{struct} Slice.LastAutoMergeAttempt{struct}
-			ReviewScope.RunWindows[]{struct} Slice.RunWindows[]{struct} Slice.RunnerNotes[]{struct} SliceHistory.RunnerNotes[]{struct}
+			ReviewScope.RunWindows[]{struct} ReviewScope.Answered[]{struct} Slice.ReviewAnswered[]{struct} Slice.RunWindows[]{struct} Slice.RunnerNotes[]{struct} SliceHistory.RunnerNotes[]{struct}
 			AutoMergeHold.Approvals[]{struct} AutoMergeHold.Policy{struct}
 			Slice.AutoMergeHoldAsk{struct} Slice.AutoMergeHold{struct} Slice.AutoMergeVeto{struct}
 			AutoApproval.Gate{struct} BaselineSlice.SliceSpec{struct} CriteriaChange.Target{struct}
@@ -478,7 +478,7 @@ func renameFieldClassification() map[string]string {
 			PRObservation.State PRRouted.Base PRRouted.Head PRRouted.Teams[]
 			PRUnroutable.Reason PartialMergeSettings.Approvers[] PartialMergeSettings.AutoMergeDelay PartialMergeSettings.ClassicProtection PartialMergeSettings.HoldTimeout
 			PartialMergeSettings.OnBehind PartialMergeSettings.OnConflict PartialMergeSettings.OnRedAfterApproval PartialMergeSettings.UpdateBehind PartialReleaseSettings.ClaimTiers
-			PartialReviewSettings.ApprovalChecks[] PartialReviewSettings.FallbackApprovers[] PartialReviewSettings.Logins[] PartialReviewSettings.PromoteDrafts PartialReviewSettings.ReadyRequires PartialReviewSettings.RequiredAIReviewers[]
+			PartialReviewSettings.ApprovalChecks[] PartialReviewSettings.FallbackApprovers[] PartialReviewSettings.Logins[] PartialReviewSettings.PromoteDrafts PartialReviewSettings.Resolve PartialReviewSettings.ReadyRequires PartialReviewSettings.RequiredAIReviewers[]
 			PartialReviewSettings.AIReviewerAliases{key} PartialReviewSettings.AIReviewerAliases{value}[]
 			PartialReviewSettings.Trust PartialReviewSettings.TrustedBots[] PendingReplies.Head PendingReplies.RunID
 			PendingReplies.StartHead PlanAmend.Approver PlanAmend.Flag PlanAmend.Phase
@@ -494,8 +494,8 @@ func renameFieldClassification() map[string]string {
 			ReleaseWait.Runner ReviewComment.Author ReviewComment.ID ReviewComment.Kind
 			ReviewComment.Path ReviewHold.Head ReviewHold.Kind ReviewReply.Comment
 			ReviewScope.Approvers[] ReviewScope.Handled[] ReviewScope.HeadSHA ReviewScope.Owned[]
-			ReviewScope.Replies[] ReviewScope.SliceID ReviewScope.Stored[] ReviewSettings.ApprovalChecks[] ReviewSettings.FallbackApprovers[]
-			ReviewSettings.Logins[] ReviewSettings.PromoteDrafts ReviewSettings.ReadyRequires ReviewSettings.RequiredAIReviewers[] ReviewSettings.Trust
+			AnsweredThread.Reply AnsweredThread.Thread ReviewScope.Replies[] ReviewScope.SliceID ReviewScope.Stored[] ReviewSettings.ApprovalChecks[] ReviewSettings.FallbackApprovers[]
+			ReviewSettings.Logins[] ReviewSettings.PromoteDrafts ReviewSettings.Resolve ReviewSettings.ReadyRequires ReviewSettings.RequiredAIReviewers[] ReviewSettings.Trust
 			ReviewSettings.AIReviewerAliases{key} ReviewSettings.AIReviewerAliases{value}[]
 			ReviewSettings.TrustedBots[] Rule.ID Rule.Owner Rule.Trigger
 			Rule.Workstream Rule.keys[] RuleMatch.Rule RuleMatch.Workstream

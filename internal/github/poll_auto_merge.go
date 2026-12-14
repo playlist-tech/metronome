@@ -77,7 +77,7 @@ func (p Poller) autoMergePass(ctx context.Context, sl flow.Slice, board api.Boar
 		if evidence.Kind != pr.ApprovedKind {
 			return target, preview, flow.ErrApprovalDenied
 		}
-		candidate := MergeTarget{Host: host, Repo: pr.Repo, Number: pr.Number, Head: pr.HeadSHA, Approvers: sibling.Approvers, Delegates: policy.Approvers, RequiredAI: review.RequiredAIReviewers, RequiredAIAliases: review.AIReviewerAliases, ClassicProtection: policy.ClassicProtection, RequireChecksRead: true}
+		candidate := MergeTarget{Host: host, Repo: pr.Repo, Number: pr.Number, Head: pr.HeadSHA, Approvers: sibling.Approvers, Delegates: policy.Approvers, RequiredAI: review.RequiredAIReviewers, RequiredAIAliases: review.AIReviewerAliases, ClassicProtection: policy.ClassicProtection, RequireChecksRead: true, Answered: sibling.ReviewAnswered}
 		checked, err := p.Merger.MergePreview(ctx, candidate)
 		if err != nil {
 			return target, preview, err
@@ -305,7 +305,7 @@ func (p Poller) liveMergeReviewReadiness(ctx context.Context, sibling flow.Slice
 		approved = approved || (verdict.Author == pr.ApprovedBy && verdict.State == ReviewApproved && verdict.CommitSHA == pr.HeadSHA)
 	}
 	if len(review.RequiredAIReviewers) > 0 {
-		ready := HumanReviewReadiness(review, policy, fresh, read)
+		ready := SliceHumanReviewReadiness(sibling, review, policy, fresh, read)
 		if ready.Readiness == ReadinessUnknown {
 			return ErrIncompleteActivity
 		}

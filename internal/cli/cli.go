@@ -126,6 +126,7 @@ Workstreams:
   workstream set NAME --approval-checks "CONTEXT,..."  leave approval-gate checks out of green checks; merges still need them
   workstream set NAME --ready-requires checks|complete_activity|no_open_threads
   workstream set NAME --promote-drafts off|checks_green  mark a slice's draft PR ready for review on green checks
+  workstream set NAME --resolve all|bots|none  which addressed review threads Metronome resolves after replying
   workstream set NAME --reply-footer TEXT    set or clear the review reply footer
   workstream set NAME --pr-footer TEXT       set or clear the PR attribution footer
   workstream set NAME --on-conflict rework|ignore --on-behind update|rework|ignore --on-red-after-approval rerun_then_rework|rework --update-behind approved|always
@@ -2619,7 +2620,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	mergeFlags := map[string]*string{}
 	mergeValues := map[string]**string{"on-conflict": &merge.OnConflict, "on-behind": &merge.OnBehind, "on-red-after-approval": &merge.OnRedAfterApproval, "update-behind": &merge.UpdateBehind, "hold-timeout": &merge.HoldTimeout, "auto-merge-delay": &merge.AutoMergeDelay, "classic-protection": &merge.ClassicProtection}
 	var landOlderFirst, landBeforeDependents *string
-	var changes, coverSummaries, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, planApproval, inherit, readyRequires, promoteDrafts *string
+	var changes, coverSummaries, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, planApproval, inherit, readyRequires, promoteDrafts, resolve *string
 	reviewLists := map[string]**[]string{
 		"trusted-bots": &settings.TrustedBots, "required-ai-reviewers": &settings.RequiredAIReviewers, "fallback-approvers": &settings.FallbackApprovers,
 		"approval-checks": &settings.ApprovalChecks,
@@ -2663,6 +2664,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		trust = fs.String("trust", "", "")
 		readyRequires = fs.String("ready-requires", "", "")
 		promoteDrafts = fs.String("promote-drafts", "", "")
+		resolve = fs.String("resolve", "", "")
 		for name := range reviewLists {
 			fs.String(name, "", "")
 		}
@@ -2906,6 +2908,8 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			settings.ReadyRequires = readyRequires
 		} else if f.Name == "promote-drafts" {
 			settings.PromoteDrafts = promoteDrafts
+		} else if f.Name == "resolve" {
+			settings.Resolve = resolve
 		} else if target := reviewLists[f.Name]; target != nil {
 			values := []string{}
 			if raw := f.Value.String(); raw != "" {

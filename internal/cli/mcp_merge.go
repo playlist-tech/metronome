@@ -79,7 +79,7 @@ func mergeTarget(ctx context.Context, client api.Client, actor string, input mer
 					slices.Sort(delegates)
 				}
 			}
-			return flag, github.MergeTarget{Delegates: delegates, Host: host, Repo: pr.Repo, Number: pr.Number, Head: pr.HeadSHA, Approvers: slice.Approvers, RequiredAI: ws.Review.RequiredAIReviewers, RequiredAIAliases: ws.Review.AIReviewerAliases, ClassicProtection: ws.Merge.ClassicProtection}, nil
+			return flag, github.MergeTarget{Delegates: delegates, Host: host, Repo: pr.Repo, Number: pr.Number, Head: pr.HeadSHA, Approvers: slice.Approvers, RequiredAI: ws.Review.RequiredAIReviewers, RequiredAIAliases: ws.Review.AIReviewerAliases, ClassicProtection: ws.Merge.ClassicProtection, Answered: slices.Clone(slice.ReviewAnswered)}, nil
 		}
 	}
 	return flag, github.MergeTarget{}, &flow.Error{Code: flow.CodeConflict, Message: "workstream review policy is unavailable"}

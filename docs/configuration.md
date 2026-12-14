@@ -705,6 +705,19 @@ for chart checks and image upgrades.
   GitHub identity and needs pull-request write. See [draft promotion](runners.md#draft-promotion). Set it with
   `workstream set NAME --promote-drafts VALUE` or restore inheritance with
   `workstream set NAME --inherit review.promote_drafts`.
+  `resolve` decides which effectively addressed review threads the GitHub poller resolves after posting
+  its addressed reply. `all` (default) resolves every one. `bots` resolves a thread only when its opening
+  comment's author is a bot: a `trusted_bots` or `required_ai_reviewers` login (or an `ai_reviewer_aliases`
+  login) after the usual normalisation (ignoring case, surrounding spaces and a `[bot]` suffix), or an account
+  GitHub reports as a bot; a thread opened by a person gets the reply and stays open. `none` posts every reply
+  and resolves nothing. Replies are identical in every mode, and threads given an unaddressed reply stay open in
+  every mode. A thread left open only by this setting is answered: it does not start rework, hold human-review
+  readiness or block Metronome's merge, until a later reply on it counts as feedback (see
+  [trusted feedback](runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up)). A repository rule
+  that requires conversation resolution still blocks the merge on GitHub. Any other value is refused. Set it
+  with `workstream set NAME --resolve all|bots|none` or restore inheritance with
+  `workstream set NAME --inherit review.resolve`; `workstream show NAME` (and `--json`) reports the effective
+  value and its source.
   `hold_ask_after` is the legacy delayed reply-ask duration (`"30m"` by default; whole seconds up to
   seven days). Held-thread triage below supersedes that poller path. A per-workstream `"0"`
   explicitly disables it even when `workstream_defaults` enables it. Use `workstream set NAME
