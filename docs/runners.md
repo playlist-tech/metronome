@@ -2363,8 +2363,8 @@ operator when sign-in is on, and only the item owner or an operator can agree to
 agree. Ask a question about the item through your run, not as a separate item ask; a decision cannot be
 recorded or accepted while another ask on the item is open. Once accepted, `go` sets the item's criteria
 as a criteria revision (unless the owner revised them), so intake keeps them, sets the owner and predicted
-tier and starts planning when Plan has room; otherwise the item stays in Refine as refined, and `plan start`
-or a plan claim takes it when a Plan slot frees. `no_go` drops the item with the reason. `not_yet` returns
+tier and starts planning when Plan has room; otherwise the item stays in Refine as refined, and `plan start`,
+a plan claim or, with `plan_auto_start` on, the tracker takes it when a Plan slot frees. `no_go` drops the item with the reason. `not_yet` returns
 it to Backlog (the `ready` status) with the reason in its `refinement`; until it is refined again, and while the
 workstream uses Refine, it does not count against the Ready limit, so intake keeps refilling Backlog around it.
 
@@ -2591,7 +2591,8 @@ turn on `plan_auto_start` instead: `metronome workstream set NAME --plan-auto-st
 default, takes effect without a restart, and a run token cannot change it.
 
 While it is on, whenever Plan has room Metronome starts the highest-ranked Ready item with authored slices,
-exactly as `plan start` would: the authored slices become the proposed plan for the owner, at the item's
+or refined item with authored slices that is waiting for a Plan slot after a `go` decision, exactly as
+`plan start` would: the authored slices become the proposed plan for the owner, at the item's
 predicted tier, and the plan gate decides who approves. It repeats in rank order until Plan reaches its limit
 or no item qualifies, and checks again on every tick and after every command that records events, so a freed slot, a raised
 limit or a newly intaken item is picked up promptly. It never starts:

@@ -48,13 +48,13 @@ export function Dot({ tone }: { tone: Tone }) {
     width: 8, height: 8, borderRadius: '50%', mr: 1, bgcolor: `var(--${tone})`, flex: 'none' }} />;
 }
 
-export function StageHealthDot({ stage, loops }: { stage: Stage; loops: Loop[] }) {
+export function StageHealthDot({ stage, label = stage, loops }: { stage: Stage; label?: string; loops: Loop[] }) {
   const matched = stageLoops(loops, stage);
   const worst = worstLoop(matched);
-  return worst ? <StageHealthDetails stage={stage} details={matched.map(loopHealth)} tone={loopHealth(worst).tone} /> : null;
+  return worst ? <StageHealthDetails stage={label} details={matched.map(loopHealth)} tone={loopHealth(worst).tone} /> : null;
 }
 
-function StageHealthDetails({ stage, details, tone }: { stage: Stage; details: ReturnType<typeof loopHealth>[]; tone: Tone }) {
+function StageHealthDetails({ stage, details, tone }: { stage: string; details: ReturnType<typeof loopHealth>[]; tone: Tone }) {
   const id = useId();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [hover, setHover] = useState(false);
@@ -173,28 +173,20 @@ export function WorkstreamHealth({ board, name }: { board: Board; name: string }
   </Box>;
 }
 
-const staticEmptyStage = {
-  Ready: 'Nothing Ready. Items arrive from backlog sync or intake.',
-  Plan: 'Nothing in Plan. metronome plan start pulls the top Ready item.',
-  Execute: 'No slices running. Runners claim approved slices with metronome next or metronome run.',
-  Review: 'Nothing in review. Slices enter Review after submission; green checks make the PR ready for review.',
-  Release: 'Nothing releasing. Eligible items reserve a slot when all their PRs are approved and can be claimed when those PRs merge.',
-};
-
-export function emptyStage(stage: Stage, loops: Loop[]) {
+export function loopEmptyStage(stage: Stage, loops: Loop[], label: string = stage) {
   const loop = loops.find(entry => stage === 'Ready' && entry.kind === 'intake' ||
     (stage === 'Plan' || stage === 'Execute' || stage === 'Release') && entry.kind === 'dispatch' && entry.stage === stage.toLowerCase() ||
     stage === 'Review' && entry.kind === 'github_poll' && ['failing', 'stopped'].includes(entry.state));
-  if (!loop) return staticEmptyStage[stage];
+  if (!loop) return undefined;
   const name = loopName(loop);
   if (loop.state === 'failing') {
-    return `${stage} is empty because ${name} has been failing for ${loopDuration(loop.failing_since)}${loop.last_error ? `: ${loop.last_error}` : '.'}`;
+    return `${label} is empty because ${name} has been failing for ${loopDuration(loop.failing_since)}${loop.last_error ? `: ${loop.last_error}` : '.'}`;
   }
   const { sentence } = loopHealth(loop);
-  if (loop.state === 'stopped') return `${stage} is empty because ${sentence}`;
+  if (loop.state === 'stopped') return `${label} is empty because ${sentence}`;
   if (loop.state === 'healthy') {
     const join = loop.kind === 'dispatch' ? '; ' : ' and ';
-    return `${stage} is empty: ${name} last ran ${loopDuration(loop.last_run_at)} ago${join}${loop.summary}.`;
+    return `${label} is empty: ${name} last ran ${loopDuration(loop.last_run_at)} ago${join}${loop.summary}.`;
   }
-  return `${stage} is empty: ${sentence}.`;
+  return `${label} is empty: ${sentence}.`;
 }

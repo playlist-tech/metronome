@@ -34,11 +34,10 @@ Release; at runtime that is a 409, and from the instance file the workstream kee
 `config:` note until a restart after the item finishes. Test and Deploy have no runs yet, so listing them changes only what the full-stage board
 shows.
 
-Board default (Decided): a workstream that lists its own stages (`sources.stages` is `workstream`) opens on the
-[full-stage board](docs/board-stages.md), whose columns are Backlog, the listed stages and Done. A workstream on the
-built-in list keeps the five-column board, and `stages=full` in the board URL shows it the full line as a preview.
-For a transition period, `stages=five` in the board URL shows the five-column board for any workstream. Synthetic
-cards appear only with `fill=1` on the full-stage board.
+Board (Decided): every workstream shows the [full-stage board](docs/board-stages.md); there is no other board. A
+workstream that lists its own stages (`sources.stages` is `workstream`) shows Backlog, the listed stages and Done; a
+workstream on the built-in list shows the full line of stages, and `off=` in the board URL turns stages off for it.
+Synthetic cards appear only with `fill=1`.
 
 Refine (Decided): in a workstream that lists `refine`, a Backlog item moves to the `refining` status before it
 is planned, unless a `stage_skips` rule for `refine` matches when planning starts; in a workstream without
@@ -180,8 +179,8 @@ merge requirement.
   Adoption does not confirm a plan tier. For example, `plan_gate` with `human_from_tier: 2` composes
   with `merge.auto_tiers: [0, 1]`. Execution and release gates still apply. Slices are independent where possible.
 - Automatic start (`plan_auto_start`, a workstream setting, default off, changed only by an owner or operator):
-  whenever Plan has room, the tracker starts the highest-ranked Ready item with authored slices exactly as
-  `plan start` would, recorded as a `plan_started` event by `metronome` with reason `plan_auto_start`. It never
+  whenever Plan has room, the tracker starts the highest-ranked Ready item, or refined item waiting for a Plan slot,
+  with authored slices exactly as `plan start` would, recorded as a `plan_started` event by `metronome` with reason `plan_auto_start`. It never
   starts an item with an open ask, an item assigned to a runner, an item naming PRs, a `started` item, an item
   whose owner lacks a workstream role under sign-in, or anything while Plan is full.
 - A proposal can carry up to 10 open decisions alongside its slices. Each has a question, an assumed answer,
@@ -497,17 +496,18 @@ group saves `open` or `collapsed` in `localStorage` under `metronome.rail.group:
 for the Ungrouped section, so the choice is per browser and per board origin (one instance) and survives reloads and
 new tabs. A saved choice wins over the default, except that opening a workstream opens its groups for that view
 without changing the saved choice. Any other stored value, unreadable storage or a failed write falls back to the
-defaults. A search lists matching workstreams in every group regardless of saved choices. With more than 12
-workstreams and no search, the rail also shows Favorites and Recent sections above the groups and replaces the All,
-Favorites and Mine tabs with a link that clears a filter; at 12 or fewer it keeps the tabs and shows only the groups.
+defaults. A search lists matching workstreams in every group regardless of saved choices. When any workstream has a
+group and there is no search, the rail also shows Favorites and Recent sections above the groups and replaces the All,
+Favorites and Mine tabs with a link that clears a filter, at any workstream count. A search shows the tabs and the
+matching workstreams.
 
-The board shows each stage's used/limit as a chip on overview workstream cards and on the corresponding Kanban
-column header, without usage pips or a repeated strip in the selected workstream header. On the five-column board, the five columns
-fit side by side on desktop and stack on narrow screens.
+The board shows each stage's used/limit as a chip on overview workstream cards and on the corresponding column
+header of the full-stage board, without usage pips or a repeated strip in the selected workstream header. Backlog
+shows the Ready limit; Test, Deploy and Done have no limit and no chip.
 Usage above the limit is Over limit (danger); a zero limit with no usage is No capacity (warning); usage equal to
 a positive limit is Full (warning); other stages show the counts without a state word (info).
 Execute and Review chips count slot holders, not cards. The column header splits holders by where their slice cards
-are: here, in the other column, in Execute's Up next, or with no slice card. Expand the split for slice IDs, titles,
+are: here, in Execute, Test or Review, in Execute's Up next, or with no slice card. Expand the split for slice IDs, titles,
 locations and item links. Filters do not change reservation totals: a hidden card retains its location with a
 “hidden by filter” mark, not “here,” and its item link still works. The header also notes primary cards that hold no
 slot in their column, qualifying that count if some are filtered out. At zero usage this note is a plain line with
@@ -554,8 +554,8 @@ to 30 newest matching events. Activity respects workstream or group scope and th
 neither matching nor unplaced events, activity shows only its empty summary, without a disclosure control.
 Live updates refresh the summaries and lists without resetting their disclosure state.
 
-Kanban columns show one loop health dot if any loops applicable to the selected workstream match the column,
-including instance-wide loops: intake for Ready, dispatchers for Plan, Execute and Release by stage, and GitHub
+Board columns show one loop health dot if any loops applicable to the selected workstream match the column,
+including instance-wide loops: intake for Backlog, dispatchers for Plan, Execute and Release by stage, and GitHub
 polling for Review. The dot shows the worst matching state. Hover or focus summarizes the matching loops;
 activating the dot opens details for all of them. The workstream health pill lists all applicable
 loops and the service start time when expanded. It resets on workstream change and opens on initial or newly failing

@@ -32,7 +32,7 @@ func TestBoardPageStagesDeployShowsRealDeployStatus(t *testing.T) {
 	boardBrowserPath(t)
 	_, svc := mergedDeployBoard(t)
 	page := openBoardBrowser(t, svc)
-	page.open("/?workstream=default&stages=full")
+	page.open("/?workstream=default")
 	page.waitFor(`document.querySelector('[data-stage="deploy"]:not([data-collapsed]) [data-id="I1"]')`)
 	page.check(`(() => {
 		const column = document.querySelector('[data-stage="deploy"]');
@@ -56,7 +56,7 @@ func TestBoardPageStagesDeployOffersNoBoardRecordForRealItems(t *testing.T) {
 	}
 	ok(eng.ReportDeploy(flow.WithRunGrant(ctx, grant), "pat", "", run.RunID, flow.DeployResult{Verdict: flow.VerdictNeedsPerson, Ask: "Run the database migration by hand"}, false))
 	page := openBoardBrowser(t, svc)
-	page.open("/?workstream=default&stages=full")
+	page.open("/?workstream=default")
 	page.waitFor(`document.querySelector('[data-stage="deploy"]:not([data-collapsed]) [data-id="I1"]')`)
 	page.check(`(() => {
 		const column = document.querySelector('[data-stage="deploy"]');

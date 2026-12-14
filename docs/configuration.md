@@ -923,7 +923,7 @@ for chart checks and image upgrades.
   It is workstream-only, so `--inherit` and `workstream_defaults` do not apply. `workstream list --json`,
   `/v1/workstreams` and `/v1/board` show it as `plan_auto_start`, and the board shows
   `Plan auto-start: on` beside the plan gate. While it is on, whenever Plan has room Metronome starts the
-  highest-ranked Ready item whose backlog entry lists slices, exactly as `plan start` would, and repeats
+  highest-ranked Ready item, or refined item waiting for a Plan slot, whose backlog entry lists slices, exactly as `plan start` would, and repeats
   until Plan is full or no item qualifies. What it starts and never starts, and how it composes with the
   plan gate and planner dispatchers, is described in [starting authored items automatically](runners.md#start-authored-items-automatically).
   Changing it records the forward-only `workstream_plan_auto_start_set` event; back up and upgrade standby

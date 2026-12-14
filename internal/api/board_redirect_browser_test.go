@@ -265,7 +265,7 @@ func newBoardRedirectBrowser(t *testing.T, options redirectBrowserOptions) *boar
 	}), true)
 	fixture.requests = requests
 	backend.Store(&handler)
-	fixture.page.allowOptionalErrors(browserErrorEntry{"/v1/whoami", 401})
+	fixture.page.allowOptionalErrors(browserErrorEntry{"/v1/whoami", 401}, browserErrorEntry{"/v1/board/finished", 401})
 	if !options.anonymous {
 		fixture.page.allowOptionalErrors(browserErrorEntry{"/v1/board", 401})
 	}
@@ -1459,4 +1459,18 @@ func TestBoardPageRedirectOpenRoleLoss(t *testing.T) {
 	boardRefresh(fixture.page)
 	fixture.page.waitFor(liveSession + ` && ` + viewsPeople)
 	fixture.page.check(`!` + requiredUI)
+}
+
+func TestBoardPageFinishedReadNoticesLostSession(t *testing.T) {
+	boardBrowserPath(t)
+	fixture := newBoardRedirectBrowser(t, redirectBrowserOptions{anonymous: true, auto: true})
+	page := fixture.page
+	old := fixture.openLiveSession("/?workstream=default&view=done")
+	page.allowOptionalErrors(browserErrorEntry{"/v1/board/finished", 401})
+	page.setSessionCookie(old.Name, "missing")
+	page.click(`[data-key="done-filter:deployed"]`)
+	page.waitFor(requiredUI + ` && window.configPending === 0`)
+	if len(fixture.starts()) != 0 {
+		t.Fatalf("lost session started sign-in: %+v", fixture.starts())
+	}
 }
