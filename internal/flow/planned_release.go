@@ -236,7 +236,21 @@ func (p ReleaseRollout) Validate() error {
 			return fail(CodeInvalid, "rollout step %d observe must be a duration from 0s to 720h", i+1)
 		}
 	}
+	if !p.reachesEveryone() {
+		return fail(CodeInvalid, "rollout step %d is the last step, so its audience must be everyone or 100%%, not %q", len(p.Steps), p.Steps[len(p.Steps)-1].Audience)
+	}
 	return nil
+}
+
+func (p ReleaseRollout) reachesEveryone() bool {
+	if len(p.Steps) == 0 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(p.Steps[len(p.Steps)-1].Audience)) {
+	case "everyone", "100%":
+		return true
+	}
+	return false
 }
 
 func (spec ReleaseSpec) Validate() error {
@@ -1023,7 +1037,7 @@ func (d *decider) tickPlannedReleases() {
 			}})
 			d.fillReleaseSlot(r.Workstream)
 		}
-		if r.Rollout != nil && r.CleanupItem == "" && !r.RolledOutAt.IsZero() && r.Status != PlannedReleaseAbandoned &&
+		if r.Rollout != nil && r.Rollout.reachesEveryone() && r.CleanupItem == "" && !r.RolledOutAt.IsZero() && r.Status != PlannedReleaseAbandoned &&
 			!d.now.Before(r.RolledOutAt.Add(d.s.Workstreams[r.Workstream].ReleaseSettings().cleanupSoak())) {
 			d.fileFlagCleanup(r)
 		}
