@@ -81,3 +81,119 @@ func TestBoardPageRefinePickerRefusesWithoutPermission(t *testing.T) {
 		}
 	})
 }
+
+const controlRefineRunnerReads = `(() => {
+	const fetch = window.fetch;
+	window.runnerReads = 'pass';
+	window.runnerReadsSeen = 0;
+	window.refineStartsSent = 0;
+	window.heldRunnerReads = [];
+	window.fetch = (url, options) => {
+		const path = String(url);
+		if (path.startsWith('/v1/refine/starts')) window.refineStartsSent++;
+		if (!path.startsWith('/v1/board/refine-runners')) return fetch(url, options);
+		window.runnerReadsSeen++;
+		if (window.runnerReads === 'status') return Promise.resolve(new Response('{"error":"unavailable"}', {status: 503, headers: {'Content-Type': 'application/json'}}));
+		if (window.runnerReads === 'network') return Promise.reject(new TypeError('Failed to fetch'));
+		if (window.runnerReads === 'hold') return new Promise(resolve => window.heldRunnerReads.push(() => resolve(fetch(url, options))));
+		return fetch(url, options);
+	};
+	return true;
+})()`
+
+const (
+	runnerPickerFailed  = "Could not read the runners for this workstream, so none can be chosen. Close and reopen this dialog to try again."
+	runnerPickerLoading = "Reading the runners for this workstream…"
+)
+
+func openRunnerPicker(page *boardBrowser, id, ref string) {
+	page.waitFor(`document.querySelector('[data-draggable-backlog="` + id + `"]')`)
+	page.check(`(async () => {
+		const drag = ` + boardStagesDrag + `;
+		const result = await drag(` + strconv.Quote(id) + `, 'refine');
+		return result.accepted && result.drop === 'ok';
+	})()`)
+	page.waitFor(`document.querySelector('#runner-picker-title')?.textContent === ` + strconv.Quote("Who refines "+ref+"?"))
+}
+
+func closeRunnerPicker(page *boardBrowser) {
+	page.click(`[role="dialog"] .MuiDialogActions-root button`)
+	page.waitFor(`!document.querySelector('#runner-picker-title')`)
+}
+
+func runnerPickerShowsOnly(state, text string) string {
+	return `(() => {
+		const dialog = document.querySelector('[role="dialog"]');
+		const line = dialog?.querySelector('[data-runners]');
+		return !!line && line.dataset.runners === ` + strconv.Quote(state) + ` && line.textContent === ` + strconv.Quote(text) + ` &&
+			dialog.querySelectorAll('[data-key^="runner:"], .MuiListSubheader-root, [role="button"].MuiListItemButton-root').length === 0 &&
+			!dialog.textContent.includes('First free refine runner') && !dialog.textContent.includes('pat-laptop') &&
+			(` + strconv.Quote(state) + ` === 'failed' || !dialog.textContent.includes(` + strconv.Quote(runnerPickerFailed) + `)) &&
+			window.refineStartsSent === 0;
+	})()`
+}
+
+func TestBoardPageRefinePickerShowsFailedReads(t *testing.T) {
+	boardBrowserPath(t)
+	for _, failure := range []string{"status", "network"} {
+		t.Run(failure, func(t *testing.T) {
+			fixture := refineBoardSession(t, "pat")
+			page := fixture.page
+			page.check(controlRefineRunnerReads)
+			page.check(`(window.runnerReads = ` + strconv.Quote(failure) + `, true)`)
+			before := fixture.eng.LastSeq()
+			openRunnerPicker(page, "I2", "EX-2")
+			page.waitFor(runnerPickerShowsOnly("failed", runnerPickerFailed))
+			page.check(`window.runnerReadsSeen === 1`)
+			closeRunnerPicker(page)
+			page.check(`window.refineStartsSent === 0`)
+			fixture.noEventsSince(before)
+
+			page.check(`(window.runnerReads = 'pass', true)`)
+			dropOnRefine(page, "I2", "EX-2", "runner:any,runner:pat-laptop")
+			page.check(`window.runnerReadsSeen === 2 && !document.querySelector('[role="dialog"] [data-runners]')`)
+			fixture.eng.View(func(s *flow.State) {
+				if it := s.Items["I2"]; it.Status != flow.ItemReady || it.Assignment != nil {
+					t.Fatalf("I2 = %s %+v", it.Status, it.Assignment)
+				}
+			})
+		})
+	}
+}
+
+func TestBoardPageRefinePickerShowsReadInFlight(t *testing.T) {
+	boardBrowserPath(t)
+	fixture := refineBoardSession(t, "pat")
+	page := fixture.page
+	page.check(controlRefineRunnerReads)
+	before := fixture.eng.LastSeq()
+
+	page.check(`(window.runnerReads = 'hold', true)`)
+	openRunnerPicker(page, "I2", "EX-2")
+	page.waitFor(`window.heldRunnerReads.length === 1`)
+	page.check(runnerPickerShowsOnly("loading", runnerPickerLoading))
+	page.check(`(window.runnerReads = 'pass', window.heldRunnerReads.splice(0).forEach(release => release()), true)`)
+	page.waitFor(`[...document.querySelector('[role="dialog"]').querySelectorAll('[data-key^="runner:"]')].map(node => node.dataset.key).join() === 'runner:any,runner:pat-laptop' &&
+		!document.querySelector('[role="dialog"] [data-runners]')`)
+	closeRunnerPicker(page)
+
+	page.check(`(window.runnerReads = 'hold', true)`)
+	openRunnerPicker(page, "I2", "EX-2")
+	page.waitFor(`window.heldRunnerReads.length === 1`)
+	page.check(runnerPickerShowsOnly("loading", runnerPickerLoading))
+	closeRunnerPicker(page)
+
+	page.check(`(window.runnerReads = 'network', true)`)
+	openRunnerPicker(page, "I2", "EX-2")
+	page.waitFor(runnerPickerShowsOnly("failed", runnerPickerFailed))
+	closeRunnerPicker(page)
+
+	page.check(`(window.runnerReads = 'hold', true)`)
+	openRunnerPicker(page, "I2", "EX-2")
+	page.waitFor(`window.heldRunnerReads.length === 2`)
+	page.check(runnerPickerShowsOnly("loading", runnerPickerLoading))
+	page.check(`(window.runnerReads = 'pass', window.heldRunnerReads.splice(0).forEach(release => release()), true)`)
+	page.waitFor(`[...document.querySelector('[role="dialog"]').querySelectorAll('[data-key^="runner:"]')].map(node => node.dataset.key).join() === 'runner:any,runner:pat-laptop'`)
+	page.check(`window.refineStartsSent === 0`)
+	fixture.noEventsSince(before)
+}
