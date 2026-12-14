@@ -410,7 +410,7 @@ func ReleaseContext(c flow.ReleaseClaim, items []flow.Item, boardSlices []flow.S
 			}
 			p.Slice = &ReleaseSlice{ID: sl.ID, Title: sl.Title, Repo: sl.Repo, Criteria: append([]string{}, sl.Criteria...), Dependents: []string{}}
 			for _, id := range it.Slices {
-				if slices.Contains(byID[id].After, sl.ID) {
+				if byID[id].Status != flow.SliceDropped && slices.Contains(byID[id].After, sl.ID) {
 					p.Slice.Dependents = append(p.Slice.Dependents, id)
 				}
 			}

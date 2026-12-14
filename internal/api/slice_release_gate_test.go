@@ -176,6 +176,21 @@ func TestSliceReleaseBrief(t *testing.T) {
 		!slices.Equal(brief.Slice.Dependents, []string{"I1.2"}) || brief.Item.ID != "I1" || brief.Claim.SliceID != "I1.1" || brief.History.Attempts == nil {
 		t.Fatal(string(body))
 	}
+	board := make([]flow.Slice, 3)
+	for i, id := range []string{"I1.1", "I1.2", "I1.3"} {
+		board[i].ID, board[i].ItemID, board[i].Status = id, "I1", flow.SliceMerged
+		if i > 0 {
+			board[i].After = []string{"I1.1"}
+		}
+	}
+	board[0].PR = &flow.PR{Repo: "acme/app", Number: 7}
+	board[2].Status = flow.SliceDropped
+	var item flow.Item
+	item.ID, item.Slices = "I1", []string{"I1.1", "I1.2", "I1.3"}
+	p, err := api.ReleaseContext(claim, []flow.Item{item}, board, flow.ReleaseHistory{})
+	if err != nil || p.Slice == nil || !slices.Equal(p.Slice.Dependents, []string{"I1.2"}) {
+		t.Fatal(p.Slice, err)
+	}
 }
 
 func TestSliceReleaseHistoryRoute(t *testing.T) {
