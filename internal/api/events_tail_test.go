@@ -3,6 +3,7 @@ package api_test
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -90,6 +91,12 @@ func TestEventsAfterPagesMatchFullRead(t *testing.T) {
 	}
 	if got := eng.EventsAfter(-5, 2); len(got) != 2 || got[0].Seq != full[0].Seq {
 		t.Fatalf("unexpected read from before the first event: %+v", got)
+	}
+	if got := eng.EventsAfter(math.MaxInt64, 0); got != nil {
+		t.Fatalf("expected no events after MaxInt64, got %d", len(got))
+	}
+	if got := eng.EventsAfter(full[0].Seq, math.MaxInt); len(got) != len(full)-1 || got[0].Seq != full[1].Seq {
+		t.Fatalf("a limit near MaxInt must return the rest of the log, got %d events", len(got))
 	}
 	middle := full[700].Seq
 	if got := eng.EventsAfter(middle, 3); len(got) != 3 || got[0].Seq != full[701].Seq {

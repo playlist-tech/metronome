@@ -53,9 +53,9 @@ before timing. These are in-process handler measurements, without network or rev
 of them (all when `limit` is absent or 0). The start is found by binary search over the in-memory log, so
 each page costs the same however long the log is. `GET /v1/events?tail=N` returns the newest `N` events
 as `{"events": [...], "context": [...], "truncated": bool}`. `truncated` is true when older events exist.
-`context` holds, oldest first, the most recent `slice_claimed`, `plan_claimed`, `release_claimed` or
-`flag_raised` event before the tail for each run or flag a tail event names by `run_id` or `flag_id`, so a
-reader can attribute the tail without the history before it. `tail` must be a positive count and cannot be
+`context` holds, oldest first, the most recent `slice_claimed`, `plan_claimed`, `release_claimed`,
+`deploy_claimed`, `refine_claimed` or `flag_raised` event before the tail for each run or flag a tail event
+names by `run_id` or `flag_id`, so a reader can attribute the tail without the history before it. `tail` must be a positive count and cannot be
 combined with `after` or `limit`. Both forms send `Cache-Control: no-store` and apply the same redaction.
 
 On a first load, and after a replaced log, the board makes one `tail=300` read, the number of events it

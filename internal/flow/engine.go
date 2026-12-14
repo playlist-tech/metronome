@@ -1,7 +1,6 @@
 package flow
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -10,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 	"sync"
 	"time"
 )
@@ -190,11 +190,9 @@ func (e *Engine) Changed() <-chan struct{} {
 func (e *Engine) EventsAfter(seq int64, limit int) []Event {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	start, _ := slices.BinarySearchFunc(e.events, seq+1, func(ev Event, target int64) int {
-		return cmp.Compare(ev.Seq, target)
-	})
+	start := sort.Search(len(e.events), func(i int) bool { return e.events[i].Seq > seq })
 	end := len(e.events)
-	if limit > 0 && start+limit < end {
+	if limit > 0 && limit < end-start {
 		end = start + limit
 	}
 	if start == end {
@@ -214,6 +212,15 @@ type eventRefs struct {
 	FlagID string `json:"flag_id"`
 }
 
+// claimEvent reports whether a type opens a run, so a tail can place the events that name it.
+func claimEvent(t string) bool {
+	switch t {
+	case EvSliceClaimed, EvPlanClaimed, EvReleaseClaimed, EvDeployClaimed, EvRefineClaimed:
+		return true
+	}
+	return false
+}
+
 // EventsTail returns the last limit events, plus the earlier claim and flag_raised
 // events for the runs and flags they name, so a reader can place the tail without the
 // history before it.
@@ -230,7 +237,7 @@ func (e *Engine) EventsTail(limit int) EventTail {
 				continue
 			}
 			switch {
-			case ev.Type == EvSliceClaimed || ev.Type == EvPlanClaimed || ev.Type == EvReleaseClaimed:
+			case claimEvent(ev.Type):
 				runs[refs.RunID] = false
 			case ev.Type == EvFlagRaised:
 				flags[refs.FlagID] = false
@@ -248,13 +255,13 @@ func (e *Engine) EventsTail(limit int) EventTail {
 	for i := start - 1; i >= 0 && len(runs)+len(flags) > 0; i-- {
 		ev := e.events[i]
 		var refs eventRefs
-		switch ev.Type {
-		case EvSliceClaimed, EvPlanClaimed, EvReleaseClaimed:
+		switch {
+		case claimEvent(ev.Type):
 			if json.Unmarshal(ev.Data, &refs) == nil && runs[refs.RunID] {
 				delete(runs, refs.RunID)
 				tail.Context = append(tail.Context, ev)
 			}
-		case EvFlagRaised:
+		case ev.Type == EvFlagRaised:
 			if json.Unmarshal(ev.Data, &refs) == nil && flags[refs.FlagID] {
 				delete(flags, refs.FlagID)
 				tail.Context = append(tail.Context, ev)

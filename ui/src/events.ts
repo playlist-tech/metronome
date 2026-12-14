@@ -266,9 +266,11 @@ export async function readEvents(board: Board, previous: EventState, eventPage: 
   if (!last) {
     const tail = await eventTail(eventLimit);
     const increasing = (list: BoardEvent[]) => list.every((event, index) => !index || event.seq > list[index - 1].seq);
+    if (!Array.isArray(tail?.events) || !Array.isArray(tail.context) || typeof tail.truncated !== 'boolean') {
+      throw new Error('Event sequence changed; retrying');
+    }
     const first = tail.events[0]?.seq ?? Infinity;
-    if (!Array.isArray(tail.events) || !Array.isArray(tail.context) || typeof tail.truncated !== 'boolean' ||
-      !increasing(tail.events) || !increasing(tail.context) || tail.context.some(event => event.seq >= first) ||
+    if (!increasing(tail.events) || !increasing(tail.context) || tail.context.some(event => event.seq >= first) ||
       tail.events.length > eventLimit || (!tail.truncated && tail.context.length > 0) || (tail.truncated && tail.events.length < eventLimit)) {
       throw new Error('Event sequence changed; retrying');
     }
