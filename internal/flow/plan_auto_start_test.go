@@ -543,7 +543,37 @@ func TestPlanClaimAcceptsRefinedBacklogAuthoredItemWaitingForPlan(t *testing.T) 
 	if !ok || claim.ItemID != refined {
 		t.Fatalf("claim = %+v", claim)
 	}
-	if it := h.item(refined); it.Status != flow.ItemPlanning || !it.HoldsPlan {
+	it := h.item(refined)
+	if it.Status != flow.ItemPlanning || !it.HoldsPlan {
 		t.Fatalf("item = %s holds plan %t", it.Status, it.HoldsPlan)
+	}
+	if !reflect.DeepEqual(it.Proposal, authoredBacklog(1, "ACME-REFINED")[0].Slices) || it.ProposalSource != "backlog" || it.Approver != "pat" {
+		t.Fatalf("claimed refined item proposal %+v source %q approver %q, want its authored slices from the backlog", it.Proposal, it.ProposalSource, it.Approver)
+	}
+	if inbox := h.inbox("pat"); len(inbox) != 1 || inbox[0].Ask != flow.AskApprove || !strings.Contains(inbox[0].Question, "came from the backlog") {
+		t.Fatalf("owner inbox %+v", inbox)
+	}
+}
+
+func TestPlanClaimOfRefinedAuthoredItemOpensNoRunWhenTheGateApproves(t *testing.T) {
+	h := refinedAutoStartHarness(t, "ACME-REFINED")
+	refined := h.itemByRef("ACME-REFINED")
+	gate, err := flow.ParsePlanGate("never")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.ok(h.eng.SetPlanGate(ctx(), "operator", "", "team", gate))
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "pat", "", "team", flow.PartialLimits{Plan: intp(0)}))
+	h.refineGo(refined)
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "pat", "", "team", flow.PartialLimits{Plan: intp(1)}))
+
+	result := h.ok(h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "team", refined))
+	wantEventTypes(t, result, flow.EvPlanStarted, flow.EvPlanProposed, flow.EvFlagRaised, flow.EvFlagResolved, flow.EvPlanApproved, flow.EvFlagRaised, flow.EvPlanAutoApproved)
+	if _, ok := flow.PlanClaimFrom(result); ok {
+		t.Fatal("claim opened a planning run for an auto-approved authored plan")
+	}
+	it := h.item(refined)
+	if it.Status != flow.ItemExecuting || it.PlanRunID != "" || it.AutoApproval == nil || len(it.Slices) != 2 {
+		t.Fatalf("item = %s run %q auto approval %+v slices %v", it.Status, it.PlanRunID, it.AutoApproval, it.Slices)
 	}
 }

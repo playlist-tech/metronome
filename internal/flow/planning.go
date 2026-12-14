@@ -302,8 +302,16 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 					auth = &EventAuth{Issuer: assignment.Issuer, Subject: assignment.Subject}
 				}
 			}
+			approver := it.Owner
 			if driver, ok := d.ownerDriver(it, driverActor, auth, granted, selfClaim, requestVerified); ok {
 				d.changeOwner(it, driver, false, true)
+				approver = driver
+			}
+			if it.waitsForPlan() {
+				if authored, source := it.authoredStart(); d.proposeAuthored(it, authored, source, approver) {
+					d.note("the plan gate approved the authored plan for %s, so no planning run was opened", it.ID)
+					return nil
+				}
 			}
 		}
 		if it.Amend != nil {
