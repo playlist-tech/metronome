@@ -279,8 +279,10 @@ export function SlotHolders({ full, board, stage, used, lookup, selection }: {
     else unplaced++;
   }
   const reviewLine = `${inReview} in review${reservedCount ? ` · ${reservedCount} reserved by ${[...reserved].join(' and ')}` : ''}${unplaced ? ` · ${unplaced} with no slice card` : ''}`;
-  const summary = `${stage === 'review' ? reviewLine : `Slot holders: ${split}`}${uncounted ? `. ${nonholders} none` : ''}`;
-  return <Accordion data-slot-holders disableGutters elevation={0}
+  // Review's line is exactly the reservation summary; cards holding no slot are noted on their own line below it.
+  const summary = stage === 'review' ? reviewLine : `Slot holders: ${split}${uncounted ? `. ${nonholders} none` : ''}`;
+  return <>
+    <Accordion data-slot-holders disableGutters elevation={0}
     sx={{ mt: 1, bgcolor: 'transparent', border: '1px dashed var(--border)', borderRadius: 'var(--radius-m)', '&::before': { display: 'none' } }}>
     <AccordionSummary id={`holders-${stage}`} aria-controls={`holders-${stage}-details`}
       sx={{ minHeight: 40, fontSize: '0.8125rem', color: 'var(--muted)' }}>{summary}</AccordionSummary>
@@ -292,5 +294,9 @@ export function SlotHolders({ full, board, stage, used, lookup, selection }: {
         </Typography>)}
       </Stack>
     </AccordionDetails>
-  </Accordion>;
+  </Accordion>
+    {stage === 'review' && uncounted > 0 && <Typography data-slot-note variant="body2" color="text.secondary" mt={1}>
+      {nonholders} no {stageName} slot
+    </Typography>}
+  </>;
 }

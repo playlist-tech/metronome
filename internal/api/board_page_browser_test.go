@@ -668,8 +668,9 @@ func TestBoardPageSlotHolders(t *testing.T) {
 
 	const siblings = "/?workstream=siblings"
 	boardSetView(page, siblings)
-	checkHolders("review", "2/8", "0 in review · 2 reserved by Execute and Test. 1 card here holds none", siblings,
+	checkHolders("review", "2/8", "0 in review · 2 reserved by Execute and Test", siblings,
 		holder{"I6.2", "I6", "Unapproved sibling", "in Test"}, holder{"I7.1", "I7", "Queued rework slice", "in Execute’s Up next (not counted)"})
+	page.check(textIs(`[data-stage="review"] [data-slot-note]`, "1 card here holds no Review slot"))
 	page.check(textIs(column("execute")+` [data-capacity]`, "0/5") + ` && !document.querySelector('[data-stage="execute"] [data-slot-holders]') &&
 		!!document.querySelector('[data-stage="review"] [data-id="I6.1"]')`)
 }

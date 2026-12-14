@@ -507,6 +507,7 @@ no holders list.
 Review's line reads "N in review · M reserved by Execute and Test", because a claimed slice reserves a Review slot at
 claim and holds it through Execute and Test until its PR is approved. It names only the columns that hold
 reservations, expands to the same list of holders, and does not count an approved PR that has given its slot back.
+Such cards are noted on a separate plain line under it ("K cards here hold no Review slot"), not in the line itself.
 While Review is at or over its limit, Execute shows "Not claiming: Review is full (U/L). New work starts when a PR is
 approved." under its header. With `fill=1`, synthetic slices in Execute and Test hold both an Execute slot and a Review
 reservation, and the synthetic Execute and Review usage is counted from those slot holders.

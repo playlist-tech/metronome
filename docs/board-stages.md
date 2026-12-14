@@ -73,7 +73,9 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
   Review; M counts holders whose cards are in Execute (with its Up next) or Test, and the line names only the
   columns that hold a reservation ("reserved by Execute", "reserved by Test"). An approved PR that has given its
   slot back is not counted. Expanding the line lists the same holders as the other columns. Holders with no slice
-  card add "· K with no slice card". Execute's line keeps its own "Slot holders: …" wording.
+  card add "· K with no slice card". Cards in Review that hold no slot (an approved PR that gave its slot back) are
+  not part of that line; a plain line under it says "K cards here hold no Review slot". Execute's line keeps its own
+  "Slot holders: …" wording.
 - While Review is at or over its limit, Execute shows a warning line under its header: "Not claiming: Review is
   full (U/L). New work starts when a PR is approved." It disappears when a Review slot frees.
 - An expanded column with no cards explains why when a matching loop applies: for example "Plan is empty:
