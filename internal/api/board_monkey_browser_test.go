@@ -835,10 +835,10 @@ func (run *monkeyRun) initialBoard() error {
 		return err
 	}
 	const primary = 20
-	ready := `[data-stage="ready"]`
-	accordion := monkeyKey("ready:" + monkeyWorkstream)
+	ready := `[data-stage="backlog"]`
+	accordion := monkeyKey("backlog:" + monkeyWorkstream)
 	if err := run.check(fmt.Sprintf(`document.querySelectorAll(%q).length === %d && %s?.textContent.trim() === %q`,
-		ready+` [data-card]`, primary, monkeyQuery(accordion), fmt.Sprintf("%d more in Ready", len(run.fixture.ready)-primary))); err != nil {
+		ready+` [data-card]`, primary, monkeyQuery(accordion), fmt.Sprintf("%d more in Backlog", len(run.fixture.ready)-primary))); err != nil {
 		return err
 	}
 	var overflow []string

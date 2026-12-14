@@ -48,16 +48,16 @@ const boardStagesDrag = `(id, target) => {
 	}, 100));
 }`
 
-func TestBoardPageStagesDefaultBoardUnchanged(t *testing.T) {
+func TestBoardPageStagesDefaultBoardIsFullStage(t *testing.T) {
 	page := boardStagesPage(t)
-	page.open("/?workstream=default")
+	page.open("/?workstream=default&stages=five")
 	page.waitFor(`document.querySelector('[data-id="I1"]')`)
-	page.check(`!document.querySelector('[data-stage="deploy"]') && !document.querySelector('[data-key="view:done"]')`)
+	page.check(`document.querySelector('[data-stage="deploy"]') && document.querySelector('[data-key="view:done"]') && !document.querySelector('[data-stage="ready"]')`)
 }
 
 func TestBoardPageStagesCollapseEmpty(t *testing.T) {
 	page := boardStagesPage(t)
-	page.open("/?workstream=default&stages=full")
+	page.open("/?workstream=default")
 	page.waitFor(`document.querySelector('[data-stage="done"]')`)
 	page.check(`[...document.querySelectorAll('[data-stage]')].map(node => node.dataset.stage).join() === 'backlog,refine,plan,execute,test,review,deploy,release,done'`)
 	page.check(`[...document.querySelectorAll('[data-collapsed]')].map(node => node.dataset.stage).join() === 'refine,plan,execute,test,review,deploy,release,done'`)
@@ -70,7 +70,7 @@ func TestBoardPageStagesCollapseEmpty(t *testing.T) {
 
 func TestBoardPageStagesHeaderAndToggles(t *testing.T) {
 	page := boardStagesPage(t)
-	page.open("/?workstream=default&stages=full&fill=1")
+	page.open("/?workstream=default&fill=1")
 	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-stage="backlog"] [data-stage-header]')`)
 	page.check(`[...document.querySelectorAll('[data-collapsed]')].map(node => node.dataset.stage).join() === 'done'`)
 	page.check(`[...document.querySelectorAll('[data-stage-header]')].every(header => {
@@ -102,7 +102,7 @@ func TestBoardPageStagesHeaderAndToggles(t *testing.T) {
 
 func TestBoardPageStagesDone(t *testing.T) {
 	page := boardStagesPage(t)
-	page.open("/?workstream=default&stages=full&fill=1")
+	page.open("/?workstream=default&fill=1")
 	page.waitFor(`document.querySelector('[data-stage="done"][data-collapsed]')?.getAttribute('aria-label').startsWith('Done: 57')`)
 	page.click(`[data-stage="done"]`)
 	page.waitFor(`document.querySelectorAll('[data-done-card]').length === 20`)
@@ -125,7 +125,7 @@ func TestBoardPageStagesViewStateSurvivesNavigation(t *testing.T) {
 		!document.querySelector('[data-stage="test"]') && document.querySelector('[data-key="density-toggle"]')?.getAttribute('aria-pressed') === 'true' &&
 		document.querySelector('[data-key="monitors-toggle"]')?.getAttribute('aria-expanded') === 'true'`
 	page := boardStagesPage(t)
-	page.open("/?workstream=default&stages=full&fill=1&off=test")
+	page.open("/?workstream=default&fill=1&off=test")
 	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-stage="done"][data-collapsed]')`)
 	page.click(`[data-key="collapse-backlog"]`)
 	page.click(`[data-stage="done"]`)
@@ -146,13 +146,13 @@ func TestBoardPageStagesViewStateSurvivesNavigation(t *testing.T) {
 	page.click(`[data-key="detail:close"]`)
 	page.waitFor(`!document.querySelector('[role="dialog"]') && location.pathname === '/' && ` + kept + ` && ` + restored)
 	page.check(`document.querySelector('[data-synthetic-label]')`)
-	page.open("/?workstream=default&stages=full&fill=1&off=test")
+	page.open("/?workstream=default&fill=1&off=test")
 	page.waitFor(`document.querySelector('[data-synthetic-label]') && ` + kept + ` && ` + restored)
 }
 
 func TestBoardPageStagesFinishByDrag(t *testing.T) {
 	page := boardStagesPage(t)
-	page.open("/?workstream=default&stages=full&fill=1")
+	page.open("/?workstream=default&fill=1")
 	page.waitFor(`document.querySelector('[data-draggable-finish="R5"]')`)
 	page.check(`(async () => {
 		const drag = ` + boardStagesDrag + `;
@@ -177,7 +177,7 @@ func TestBoardPageStagesFinishByDrag(t *testing.T) {
 
 func TestBoardPageStagesRunnerPicker(t *testing.T) {
 	page := boardStagesPage(t)
-	page.open("/?workstream=default&stages=full&fill=1")
+	page.open("/?workstream=default&fill=1")
 	page.waitFor(`document.querySelector('[data-draggable-backlog]')`)
 	page.check(`(async () => {
 		const drag = ` + boardStagesDrag + `;
@@ -205,18 +205,18 @@ func TestBoardPageStagesViewStateFollowsHistory(t *testing.T) {
 		document.querySelector('[data-key="monitors-toggle"]')?.getAttribute('aria-expanded') === 'true'`
 	saved := boardStagesSaved("default", `{"collapsed":["backlog"],"density":"compact","monitors":"open"}`)
 	page := boardStagesPage(t)
-	page.open("/?workstream=default&stages=full&fill=1")
+	page.open("/?workstream=default&fill=1")
 	page.waitFor(`document.querySelector('[data-synthetic-label]') && ` + plain)
 	page.check(`(() => {
-		history.pushState(null, '', '/?workstream=default&stages=full&fill=1&collapsed=backlog&off=test&density=compact&monitors=open');
+		history.pushState(null, '', '/?workstream=default&fill=1&collapsed=backlog&off=test&density=compact&monitors=open');
 		window.dispatchEvent(new PopStateEvent('popstate'));
 		return true;
 	})()`)
-	page.waitFor(chosen + ` && !document.querySelector('[data-stage="test"]') && location.search === '?workstream=default&stages=full&fill=1&off=test' && ` + saved)
+	page.waitFor(chosen + ` && !document.querySelector('[data-stage="test"]') && location.search === '?workstream=default&fill=1&off=test' && ` + saved)
 	page.check(`(history.back(), true)`)
-	page.waitFor(`location.search === '?workstream=default&stages=full&fill=1' && document.querySelector('[data-stage="test"]') && ` + chosen + ` && ` + saved)
+	page.waitFor(`location.search === '?workstream=default&fill=1' && document.querySelector('[data-stage="test"]') && ` + chosen + ` && ` + saved)
 	page.check(`(history.forward(), true)`)
-	page.waitFor(`location.search === '?workstream=default&stages=full&fill=1&off=test' && !document.querySelector('[data-stage="test"]') && ` + chosen + ` && ` + saved)
+	page.waitFor(`location.search === '?workstream=default&fill=1&off=test' && !document.querySelector('[data-stage="test"]') && ` + chosen + ` && ` + saved)
 	page.click(`[data-key="view:done"]`)
 	page.waitFor(`document.querySelector('[data-done-view]') && new URLSearchParams(location.search).get('view') === 'done'`)
 	page.check(`(history.back(), true)`)
@@ -227,7 +227,7 @@ func TestBoardPageStagesViewStateFollowsHistory(t *testing.T) {
 
 func TestBoardPageStagesChoicesSurviveNavigation(t *testing.T) {
 	page := boardStagesPage(t)
-	page.openLink("/?workstream=default&stages=full&fill=1&off=test&density=compact", "/?workstream=default&stages=full&fill=1&off=test")
+	page.openLink("/?workstream=default&fill=1&off=test&density=compact", "/?workstream=default&fill=1&off=test")
 	page.waitFor(`document.querySelector('[data-stage="review"] [data-key="collapse-review"]')`)
 	page.click(`[data-key="collapse-review"]`)
 	saved := boardStagesSaved("default", `{"collapsed":["review"],"density":"compact"}`)
@@ -250,14 +250,14 @@ func TestBoardPageStagesChoicesSurviveNavigation(t *testing.T) {
 
 func TestBoardPageStagesReleaseTagOpensReleaseColumn(t *testing.T) {
 	page := boardStagesPage(t)
-	page.openLink("/?workstream=default&stages=full&fill=1&collapsed=release", "/?workstream=default&stages=full&fill=1")
+	page.openLink("/?workstream=default&fill=1&collapsed=release", "/?workstream=default&fill=1")
 	page.waitFor(`document.querySelector('[data-stage="release"][data-collapsed]') && document.querySelector('[data-release-tag]')`)
 	page.click(`[data-release-tag]`)
 	page.waitFor(`(() => {
 		const id = document.querySelector('[data-release-tag]').dataset.releaseTag;
 		return document.querySelector('[data-stage="release"]:not([data-collapsed]) [data-release="' + id + '"]') && ` + boardStagesSaved("default", `{}`) + `;
 	})()`)
-	page.open("/?workstream=default&stages=full&fill=1&off=release")
+	page.open("/?workstream=default&fill=1&off=release")
 	page.waitFor(`document.querySelector('[data-release-tag]')`)
 	page.check(`!document.querySelector('[data-stage="release"]') && !document.querySelector('[data-release-tag]').matches('[role="button"]')`)
 }
@@ -265,14 +265,14 @@ func TestBoardPageStagesReleaseTagOpensReleaseColumn(t *testing.T) {
 func TestBoardPageStagesNarrowIgnoresCompact(t *testing.T) {
 	page := boardStagesPage(t)
 	page.viewport(390, 844)
-	page.openLink("/?workstream=default&stages=full&fill=1&density=compact", "/?workstream=default&stages=full&fill=1")
+	page.openLink("/?workstream=default&fill=1&density=compact", "/?workstream=default&fill=1")
 	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-key^="mark-deployed:"]')`)
 	page.check(`!document.querySelector('[data-compact-card]') && !document.querySelector('[data-key="density-toggle"]') && ` + boardStagesSaved("default", `{"density":"compact"}`))
 }
 
 func TestBoardPageStagesPhaseHiddenWhenAllStagesOff(t *testing.T) {
 	page := boardStagesPage(t)
-	page.open("/?workstream=default&stages=full&fill=1&off=deploy,release")
+	page.open("/?workstream=default&fill=1&off=deploy,release")
 	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-stage="done"]')`)
 	page.check(`!document.querySelector('[data-key="phase:ship"]') && !document.querySelector('[data-phase="ship"]')`)
 	page.check(`['prepare', 'build', 'finished'].every(phase => document.querySelector('[data-key="phase:' + phase + '"]'))`)
@@ -295,7 +295,7 @@ const boardStagesDoneClearOfFooter = `(() => {
 func TestBoardPageStagesDonePageClearsFooter(t *testing.T) {
 	page := boardStagesPage(t)
 	page.viewport(1360, 900)
-	page.open("/?workstream=default&stages=full&fill=1&view=done")
+	page.open("/?workstream=default&fill=1&view=done")
 	page.waitFor(`document.querySelectorAll('[data-done-row]').length === 20 && document.querySelector('[data-key="done-more"]')?.textContent === 'Load 20 more'`)
 	page.check(boardStagesDoneClearOfFooter)
 	page.click(`[data-key="done-more"]`)
@@ -321,7 +321,7 @@ func TestBoardPageStagesMonitorsAreThisWorkstreamsWatchers(t *testing.T) {
 	svc.Health(health)
 	svc.Ready(eng, storage)
 	page := openBoardBrowser(t, svc)
-	page.openLink("/?workstream=default&stages=full&monitors=open", "/?workstream=default&stages=full")
+	page.openLink("/?workstream=default&monitors=open", "/?workstream=default")
 	page.waitFor(`document.querySelector('[data-key="monitors-toggle"]')?.textContent.trim() === 'Monitors 1'`)
 	page.check(`document.querySelectorAll('[data-monitor]').length === 1 && document.querySelector('[data-monitor]').textContent.startsWith('errors')`)
 	page.check(`document.querySelector('[data-stage="backlog"] [data-monitor-badge]')?.textContent === '1 watching'`)
@@ -330,17 +330,17 @@ func TestBoardPageStagesMonitorsAreThisWorkstreamsWatchers(t *testing.T) {
 
 func TestBoardPageStagesLinkedChoicesApplyOnce(t *testing.T) {
 	page := boardStagesPage(t)
-	page.openLink("/?workstream=default&stages=full&fill=1&collapsed=backlog&open=done&density=compact&monitors=open", "/?workstream=default&stages=full&fill=1")
+	page.openLink("/?workstream=default&fill=1&collapsed=backlog&open=done&density=compact&monitors=open", "/?workstream=default&fill=1")
 	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-stage="backlog"][data-collapsed]') &&
 		document.querySelector('[data-stage="done"]:not([data-collapsed])') && document.querySelector('[data-compact-card]') &&
 		document.querySelector('[data-key="monitors-toggle"]')?.getAttribute('aria-expanded') === 'true'`)
 	page.check(boardStagesSaved("default", `{"collapsed":["backlog"],"open":["done"],"density":"compact","monitors":"open"}`))
 	page.click(`[data-stage="backlog"]`)
 	page.waitFor(`document.querySelector('[data-stage="backlog"]:not([data-collapsed])') && ` + boardStagesSaved("default", `{"open":["done"],"density":"compact","monitors":"open"}`))
-	page.open("/?workstream=default&stages=full&fill=1")
+	page.open("/?workstream=default&fill=1")
 	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-stage="backlog"]:not([data-collapsed])') &&
 		document.querySelector('[data-stage="done"]:not([data-collapsed])') && document.querySelector('[data-compact-card]') &&
 		document.querySelector('[data-key="monitors-toggle"]')?.getAttribute('aria-expanded') === 'true'`)
-	page.openLink("/?workstream=default&stages=full&fill=1&backlog=collapsed", "/?workstream=default&stages=full&fill=1")
+	page.openLink("/?workstream=default&fill=1&backlog=collapsed", "/?workstream=default&fill=1")
 	page.waitFor(`document.querySelector('[data-stage="backlog"][data-collapsed]') && ` + boardStagesSaved("default", `{"collapsed":["backlog"],"density":"compact","monitors":"open"}`))
 }
