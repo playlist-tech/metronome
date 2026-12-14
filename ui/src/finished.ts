@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Item } from './api';
+import { reportDenied, type SessionChecks } from './session';
 import type { Finished } from './syntheticBoard';
 
 export type FinishedHow = Finished['how'];
@@ -25,7 +26,7 @@ type State = { key: string; entries: FinishedEntry[]; total: number; matching: n
 const pageSize = 20;
 const searchDelay = 250;
 
-export function useFinished(workstream: string | undefined, label: string | undefined, how: 'all' | FinishedHow, query: string, revision: unknown): FinishedRead {
+export function useFinished(workstream: string | undefined, label: string | undefined, how: 'all' | FinishedHow, query: string, revision: unknown, session?: SessionChecks): FinishedRead {
   const key = workstream === undefined ? '' : JSON.stringify([workstream, label, how, query]);
   const [state, setState] = useState<State>({ key: '', entries: [], total: 0, matching: 0 });
   const wanted = useRef(pageSize);
@@ -33,6 +34,8 @@ export function useFinished(workstream: string | undefined, label: string | unde
   const failed = useRef('');
   const current = useRef(state);
   current.current = state;
+  const sessionChecks = useRef(session);
+  sessionChecks.current = session;
 
   const fetchPage = async (cursor: string | undefined, limit: number, signal: AbortSignal): Promise<FinishedPage> => {
     const params = new URLSearchParams({ workstream: workstream!, limit: String(limit) });
@@ -41,7 +44,10 @@ export function useFinished(workstream: string | undefined, label: string | unde
     if (query) params.set('q', query);
     if (cursor) params.set('cursor', cursor);
     const response = await fetch(`/v1/board/finished?${params}`, { cache: 'no-store', signal });
-    if (!response.ok) throw new Error(`Finished items could not be loaded (${response.status}).`);
+    if (!response.ok) {
+      if (!signal.aborted) reportDenied(response.status, sessionChecks.current);
+      throw new Error(`Finished items could not be loaded (${response.status}).`);
+    }
     return response.json();
   };
 

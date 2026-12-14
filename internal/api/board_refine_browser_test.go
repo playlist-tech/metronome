@@ -18,7 +18,7 @@ func refineBoardSession(t *testing.T, actor string) *boardSessionBrowser {
 	fixture.issue(actor, time.Now().Add(time.Hour))
 	fixture.page.open("/")
 	fixture.signIn()
-	boardSetView(fixture.page, "/?workstream=default&stages=full")
+	boardSetView(fixture.page, "/?workstream=default")
 	return fixture
 }
 

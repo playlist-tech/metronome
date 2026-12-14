@@ -125,7 +125,7 @@ export function Rail({ board, selection, explicitWorkstream, streams, matches, l
   }
   const hasGroups = board.workstreams.some(ws => (ws.groups?.length ?? 0) > 0);
   const grouped = hasGroups ? groupStreams(streams) : [];
-  const compactRail = hasGroups && board.workstreams.length > 12 && !query.trim();
+  const compactRail = hasGroups && !query.trim();
   const renderStreamRow = ({ ws, activeCount, mineCount }: StreamCount, sectionKey?: string) => {
     const loops = workstreamLoops(board, ws.name);
     const healthId = sectionKey ? `finder-health:${sectionKey}:${ws.name}` : `finder-health-${ws.name}`;

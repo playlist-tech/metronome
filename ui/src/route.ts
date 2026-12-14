@@ -5,13 +5,13 @@ const itemPath = '/items/';
 
 export type Filter = 'all' | 'favorites' | 'mine';
 export type View = 'flow' | 'done';
-export type Selection = { workstream?: string; group?: string; item?: string; label?: string; filter?: Filter; view?: View; attention?: boolean; stages?: 'full' | 'five'; fill?: boolean;
+export type Selection = { workstream?: string; group?: string; item?: string; label?: string; filter?: Filter; view?: View; attention?: boolean; fill?: boolean;
   off?: string;
 };
 
 const routeChange = 'metronome:route';
 
-export function boardURL({ workstream, group, item, label, filter, view, attention, stages, fill, off }: Selection = {}) {
+export function boardURL({ workstream, group, item, label, filter, view, attention, fill, off }: Selection = {}) {
   const path = item ? itemPath + encodeURIComponent(item) : boardPath;
   const params = new URLSearchParams();
   if (workstream) params.set('workstream', workstream);
@@ -20,9 +20,8 @@ export function boardURL({ workstream, group, item, label, filter, view, attenti
   if (filter && filter !== 'all') params.set('filter', filter);
   if (view) params.set('view', view);
   if (attention) params.set('attention', '1');
-  if (stages) params.set('stages', stages);
   if (fill) params.set('fill', '1');
-  if (off && stages !== 'five' && workstream && workstream === new URLSearchParams(location.search).get('workstream')) params.set('off', off);
+  if (off && workstream && workstream === new URLSearchParams(location.search).get('workstream')) params.set('off', off);
   return params.size ? `${path}?${params}` : path;
 }
 
@@ -41,7 +40,6 @@ function readRoute() {
     proposal: params.get('proposal') ?? undefined,
     view: (['flow', 'done'].includes(params.get('view') ?? '') ? params.get('view') : undefined) as View | undefined,
     attention: params.get('attention') === '1' ? true : undefined,
-    stages: (['full', 'five'].includes(params.get('stages') ?? '') ? params.get('stages') : undefined) as 'full' | 'five' | undefined,
     fill: params.get('fill') === '1' ? true : undefined,
     off: params.get('off') || undefined,
     label: params.get('label')?.trim().replace(/\s+/g, ' ').toLowerCase(),

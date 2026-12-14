@@ -1027,9 +1027,17 @@ func (s *State) Inbox(owner string) []*Flag {
 }
 
 func (s *State) readyItemsByPriority() []*Item {
+	return s.itemsByPriority(func(it *Item) bool { return it.Status == ItemReady })
+}
+
+func (s *State) planStartCandidatesByPriority() []*Item {
+	return s.itemsByPriority(func(it *Item) bool { return it.Status == ItemReady || it.waitsForPlan() })
+}
+
+func (s *State) itemsByPriority(include func(*Item) bool) []*Item {
 	var out []*Item
 	for _, it := range s.Items {
-		if it.Status == ItemReady {
+		if include(it) {
 			out = append(out, it)
 		}
 	}

@@ -32,11 +32,11 @@ func boardStagePresetsPage(t *testing.T) *boardBrowser {
 
 func TestBoardPageStagePresetsFullBoard(t *testing.T) {
 	page := boardStagePresetsPage(t)
-	page.open("/?workstream=lean&stages=full&off=plan")
+	page.open("/?workstream=lean&off=plan")
 	page.waitFor(`document.querySelector('[data-stage="done"]')`)
 	page.check(`[...document.querySelectorAll('[data-stage]')].map(node => node.dataset.stage).join() === 'backlog,plan,execute,review,done'`)
 	page.check(`document.querySelector('[data-stages-off]')?.textContent === "This workstream's preset turns off Refine, Test, Deploy, Release."`)
-	page.open("/?workstream=full&stages=full&off=test")
+	page.open("/?workstream=full&off=test")
 	page.waitFor(`document.querySelector('[data-stage="done"]')`)
 	page.check(`[...document.querySelectorAll('[data-stage]')].map(node => node.dataset.stage).join() === 'backlog,refine,plan,execute,test,review,deploy,release,done' && !document.querySelector('[data-stages-off]')`)
 }
@@ -50,17 +50,6 @@ func TestBoardPageStagePresetsDefaultBoard(t *testing.T) {
 	page.open("/?workstream=full")
 	page.waitFor(`document.querySelector('[data-stage="execute"] [data-card="I1"]')`)
 	page.check(`[...document.querySelectorAll('[data-stage]')].map(node => node.dataset.stage).join() === 'backlog,refine,plan,execute,test,review,deploy,release,done'`)
-}
-
-func TestBoardPageStagePresetsFiveColumnSetting(t *testing.T) {
-	page := boardStagePresetsPage(t)
-	page.open("/?workstream=lean&stages=five")
-	page.waitFor(`document.querySelector('#columns [data-stage="ready"] [data-id="I2"]')`)
-	page.check(`[...document.querySelectorAll('[data-stage]')].map(node => node.dataset.stage).join() === 'ready,plan,execute,review'`)
-	page.check(`!document.querySelector('[data-key="view:done"]') && new URL(document.querySelector('[data-key="view:flow"]').href).searchParams.get('stages') === 'five'`)
-	page.open("/?workstream=full&stages=five")
-	page.waitFor(`document.querySelector('#columns [data-stage="execute"] [data-card="I1"]')`)
-	page.check(`[...document.querySelectorAll('[data-stage]')].map(node => node.dataset.stage).join() === 'ready,plan,execute,review,release'`)
 }
 
 func TestBoardPageStagePresetsTimelineShowsSkip(t *testing.T) {
