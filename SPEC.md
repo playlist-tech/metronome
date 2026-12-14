@@ -179,8 +179,8 @@ merge requirement.
   Adoption does not confirm a plan tier. For example, `plan_gate` with `human_from_tier: 2` composes
   with `merge.auto_tiers: [0, 1]`. Execution and release gates still apply. Slices are independent where possible.
 - Automatic start (`plan_auto_start`, a workstream setting, default off, changed only by an owner or operator):
-  whenever Plan has room, the tracker starts the highest-ranked Ready item with authored slices exactly as
-  `plan start` would, recorded as a `plan_started` event by `metronome` with reason `plan_auto_start`. It never
+  whenever Plan has room, the tracker starts the highest-ranked Ready item, or refined item waiting for a Plan slot,
+  with authored slices exactly as `plan start` would, recorded as a `plan_started` event by `metronome` with reason `plan_auto_start`. It never
   starts an item with an open ask, an item assigned to a runner, an item naming PRs, a `started` item, an item
   whose owner lacks a workstream role under sign-in, or anything while Plan is full.
 - A proposal can carry up to 10 open decisions alongside its slices. Each has a question, an assumed answer,
