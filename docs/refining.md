@@ -22,6 +22,8 @@ Read [ARCHITECTURE.md](../ARCHITECTURE.md) and answer its "Does it fit?" questio
   which one.
 - If it fits only with an exception, or the answer depends on something ARCHITECTURE.md leaves to the maintainer,
   the outcome is `not_yet`, with a question for the maintainer.
+- If the item would grow a major component inside Metronome instead of a hook Metronome calls, the outcome is
+  `not_yet`, and the reason suggests the hook and the separate service or command behind it.
 - If it fits, say in the reason how it serves the workstream's ranking goal, or the organisation's default goal
   when the workstream has none.
 - If it fits, say in the reason how it shortens cycle time, or that it keeps cycle time where it is. An item that
