@@ -5,7 +5,7 @@ const itemPath = '/items/';
 
 export type Filter = 'all' | 'favorites' | 'mine';
 export type View = 'flow' | 'done';
-export type Selection = { workstream?: string; group?: string; item?: string; label?: string; filter?: Filter; view?: View; attention?: boolean; stages?: 'full'; fill?: boolean;
+export type Selection = { workstream?: string; group?: string; item?: string; label?: string; filter?: Filter; view?: View; attention?: boolean; stages?: 'full' | 'five'; fill?: boolean;
   collapsed?: string; open?: string; off?: string; density?: 'compact'; monitors?: 'open'; backlog?: 'collapsed';
 };
 
@@ -20,9 +20,9 @@ export function boardURL({ workstream, group, item, label, filter, view, attenti
   if (filter && filter !== 'all') params.set('filter', filter);
   if (view) params.set('view', view);
   if (attention) params.set('attention', '1');
-  if (stages === 'full') params.set('stages', 'full');
+  if (stages) params.set('stages', stages);
   if (fill) params.set('fill', '1');
-  if (stages === 'full' && workstream && workstream === new URLSearchParams(location.search).get('workstream')) {
+  if (stages !== 'five' && workstream && workstream === new URLSearchParams(location.search).get('workstream')) {
     if (backlog === 'collapsed') params.set('backlog', 'collapsed');
     if (collapsed) params.set('collapsed', collapsed);
     if (open) params.set('open', open);
@@ -48,7 +48,7 @@ function readRoute() {
     proposal: params.get('proposal') ?? undefined,
     view: (['flow', 'done'].includes(params.get('view') ?? '') ? params.get('view') : undefined) as View | undefined,
     attention: params.get('attention') === '1' ? true : undefined,
-    stages: (params.get('stages') === 'full' ? 'full' : undefined) as 'full' | undefined,
+    stages: (['full', 'five'].includes(params.get('stages') ?? '') ? params.get('stages') : undefined) as 'full' | 'five' | undefined,
     fill: params.get('fill') === '1' ? true : undefined,
     collapsed: params.get('collapsed') || undefined,
     open: params.get('open') || undefined,

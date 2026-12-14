@@ -412,8 +412,11 @@ approval in a separate request, even when the owner launched the planner. Withou
 claimant can propose through the run, and a different actor must approve.
 
 While `serve` runs, open <http://127.0.0.1:7340/> for the read-only board. Search for a workstream or item,
-check workstream capacity and recent activity, then open a workstream to see cards in Ready, Plan, Execute,
-Review and Release. Open a card for its slices, PRs, runs, assignment, asks, recent events and CLI next step.
+check workstream capacity and recent activity, then open a workstream to see its board. A workstream that lists its
+own `stages` opens on the [full-stage board](docs/board-stages.md), with a column for each listed stage between Backlog
+and Done and a Done view next to Board and Flow. A workstream on the built-in stage list shows cards in Ready, Plan,
+Execute, Review and Release; add `stages=full` to its URL to preview the full line. For a transition period,
+`stages=five` shows the five-column board for any workstream. Open a card for its slices, PRs, runs, assignment, asks, recent events and CLI next step.
 The overview shows Workstreams, Needs attention, Running and In review tiles; workstream views omit them.
 Workstreams counts each visible workstream once, with a group-specific total on group overviews.
 Needs attention breaks down waiting asks, lease warnings, slice issues and over-cap reviewers. Running counts all runs

@@ -34,6 +34,12 @@ Release; at runtime that is a 409, and from the instance file the workstream kee
 `config:` note until a restart after the item finishes. Test and Deploy have no runs yet, so listing them changes only what the full-stage board
 shows.
 
+Board default (Decided): a workstream that lists its own stages (`sources.stages` is `workstream`) opens on the
+[full-stage board](docs/board-stages.md), whose columns are Backlog, the listed stages and Done. A workstream on the
+built-in list keeps the five-column board, and `stages=full` in the board URL shows it the full line as a preview.
+For a transition period, `stages=five` in the board URL shows the five-column board for any workstream. Synthetic
+cards appear only with `fill=1` on the full-stage board.
+
 Refine (Decided): in a workstream that lists `refine`, a Backlog item moves to the `refining` status before it
 is planned, unless a `stage_skips` rule for `refine` matches when planning starts; in a workstream without
 Refine, items go straight to planning as before. `plan start`, plan claims and `plan_auto_start` refuse or pass
@@ -488,8 +494,8 @@ workstreams and no search, the rail also shows Favorites and Recent sections abo
 Favorites and Mine tabs with a link that clears a filter; at 12 or fewer it keeps the tabs and shows only the groups.
 
 The board shows each stage's used/limit as a chip on overview workstream cards and on the corresponding Kanban
-column header, without usage pips or a repeated strip in the selected workstream header. The five columns fit side
-by side on desktop and stack on narrow screens.
+column header, without usage pips or a repeated strip in the selected workstream header. On the five-column board, the five columns
+fit side by side on desktop and stack on narrow screens.
 Usage above the limit is Over limit (danger); a zero limit with no usage is No capacity (warning); usage equal to
 a positive limit is Full (warning); other stages show the counts without a state word (info).
 Execute and Review chips count slot holders, not cards. The column header splits holders by where their slice cards
