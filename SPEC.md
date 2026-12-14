@@ -161,8 +161,10 @@ merge requirement.
   choice. A watcher names zero or more targets, each a notifier plus a destination string the notifier
   interprets, firing on a new cluster (the default), a tier escalation, or both. An operator may limit a
   notifier's destinations with a `destination_pattern` on its registered command; a target outside it is
-  rejected when set and not sent if stored. A workstream may register
-  default targets that watchers created afterwards copy, and a watcher can turn its notifications off. A
+  rejected when set and not sent if stored. Stored targets are re-validated only when a change sets them, so
+  a stale target never blocks a change to a watcher's other settings. A workstream may register
+  default targets that watchers created afterwards copy, skipping and naming any default that no longer
+  validates, and a watcher can turn its notifications off. A
   notification carries the watcher's component, the finding's title and tier, and a link to the item, or says
   it opened no item when the finding was dropped because Backlog is full. A component and dedupe key value
   notifies of a new cluster at most once per window, a watcher's rate limit caps its notifications per window,

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -197,4 +199,70 @@ func TestNotificationTargetsAreValidated(t *testing.T) {
 	unregistered := newHarness(t, func(cfg *flow.Config) { cfg.Loops = loopTestPolicy{} })
 	_, err = unregistered.eng.SetWorkstreamNotify(ctx(), "operator", "", "default", []flow.NotifyTarget{chatOnNew})
 	wantCode(t, err, flow.CodeInvalid)
+}
+
+type staleNotifyPolicy struct {
+	loopTestPolicy
+	patterns map[string]string
+}
+
+func (p staleNotifyPolicy) ValidateNotifier(command, destination string) error {
+	pattern, ok := p.patterns[command]
+	if !ok {
+		return errors.New("notifier " + command + " is not registered")
+	}
+	if pattern != "" && !regexp.MustCompile(`^(?:`+pattern+`)$`).MatchString(destination) {
+		return errors.New("notifier " + command + " does not accept destination " + destination)
+	}
+	return nil
+}
+
+func TestStaleNotificationTargetsAreRevalidatedOnlyWhenChanged(t *testing.T) {
+	chatOncall := flow.NotifyTarget{Notifier: "chat", Destination: "#checkout-oncall", On: []flow.NotifyTrigger{flow.NotifyNewCluster}}
+	pagerOncall := flow.NotifyTarget{Notifier: "pager", Destination: "team-oncall", On: []flow.NotifyTrigger{flow.NotifyNewCluster}}
+	for name, tc := range map[string]struct {
+		stale   func(map[string]string)
+		skipped flow.NotifyTarget
+		kept    flow.NotifyTarget
+	}{
+		"tightened destination pattern": {stale: func(p map[string]string) { p["chat"] = "#checkout" }, skipped: chatOncall, kept: pagerOncall},
+		"removed notifier":              {stale: func(p map[string]string) { delete(p, "pager") }, skipped: pagerOncall, kept: chatOncall},
+	} {
+		t.Run(name, func(t *testing.T) {
+			policy := staleNotifyPolicy{patterns: map[string]string{"chat": "#checkout(-[a-z]+)?", "pager": ""}}
+			h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = policy })
+			h.ok(h.eng.SetWorkstreamNotify(ctx(), "operator", "", "default", []flow.NotifyTarget{chatOncall, pagerOncall}))
+			watch := flow.WatchSpec{Component: "checkout", DedupeKey: "fingerprint", Owner: "pat"}
+			h.ok(h.eng.AddSource(ctx(), "operator", "", "default", flow.SourceSpec{Name: "checkout-watch", Command: "watch", Watch: &watch}))
+			tc.stale(policy.patterns)
+
+			source := func(name string) flow.StoredSource {
+				var out flow.StoredSource
+				h.eng.View(func(s *flow.State) { out = *s.Workstreams["default"].Sources[name] })
+				return out
+			}
+			h.ok(h.eng.SetSource(ctx(), "operator", "", "default", "checkout-watch", flow.SourcePatch{Every: watchStr("10m")}))
+			rate := 3
+			h.ok(h.eng.SetSource(ctx(), "operator", "", "default", "checkout-watch", flow.SourcePatch{Watch: &flow.WatchPatch{RateLimit: &rate}}))
+			edited := source("checkout-watch")
+			if edited.Every != "10m" || edited.Watch.RateLimit != 3 || !reflect.DeepEqual(edited.Watch.Notify, []flow.NotifyTarget{chatOncall, pagerOncall}) {
+				t.Fatalf("edited watcher = every %s, watch %+v", edited.Every, edited.Watch)
+			}
+
+			_, err := h.eng.SetSource(ctx(), "operator", "", "default", "checkout-watch", flow.SourcePatch{Watch: &flow.WatchPatch{Notify: &[]flow.NotifyTarget{tc.skipped}}})
+			wantCode(t, err, flow.CodeInvalid)
+
+			added := h.ok(h.eng.AddSource(ctx(), "operator", "", "default", flow.SourceSpec{Name: "billing-watch", Command: "watch", Watch: &watch}))
+			if got := source("billing-watch").Watch.Notify; !reflect.DeepEqual(got, []flow.NotifyTarget{tc.kept}) {
+				t.Fatalf("new watcher targets = %+v, want only %+v", got, tc.kept)
+			}
+			named := tc.skipped.Notifier + "=" + tc.skipped.Destination
+			if len(added.Notes) != 1 || !strings.Contains(added.Notes[0], "billing-watch") || !strings.Contains(added.Notes[0], named) {
+				t.Fatalf("add notes = %q, want one naming %s", added.Notes, named)
+			}
+			if strings.Contains(added.Notes[0], tc.kept.Notifier+"="+tc.kept.Destination) {
+				t.Fatalf("add notes named a still-valid default: %q", added.Notes)
+			}
+		})
+	}
 }
