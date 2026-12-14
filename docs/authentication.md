@@ -294,8 +294,9 @@ and restores local Me wherever anonymous reads are allowed.
 Sessions can read `/v1/whoami`, `/v1/board`, `/v1/board/finished`, `/v1/board/refine-runners`, `/v1/events`, `/v1/workstreams` and individual proposals at
 `/v1/proposals/{id}` subject to proposal visibility. Only the addressee can confirm or decline a pending
 proposal using a board session. Sessions can also approve or
-send back plans, assign or unassign items, answer flags, and revise criteria as the item owner, subject to
-existing command permissions. On the full-stage board, choosing who refines an item moved from Backlog to Refine
+send back plans, assign or unassign items, answer flags, revise criteria as the item owner, sign off a planned
+release (`POST /v1/releases/{id}/signoff`) and record a manual deploy (`POST /v1/items/{id}/deploy-done`) from
+the full-stage board, subject to existing command permissions. On the full-stage board, choosing who refines an item moved from Backlog to Refine
 assigns it (`POST /v1/items/{id}/assign`, unless First free refine runner is chosen) and starts refining it
 (`POST /v1/refine/starts`) under the same permissions as `metronome assign` and `metronome refine start`; a
 refusal shows the reason and the board undoes the assignment, so nothing changes. See
@@ -603,6 +604,8 @@ or management authority. An unauthorized write returns a role-specific 403 witho
 | Collaborator item-owner plan approve/send-back | Allowed under existing plan-gate and self-approval rules; another collaborator cannot approve/refuse that item |
 | Change item owner | Current item owner with a role, or operator; owner/operator may recover an unroled current owner; target needs a role |
 | Manual release-done | Active item owner, distinct recorded item approver, or operator, preserving sign-off ownership checks |
+| Planned-release sign-off (`POST /v1/releases/{id}/signoff`, board Sign off or drop on Done) | Release owner or operator, with a role on the release's workstream |
+| Record a manual deploy (`POST /v1/items/{id}/deploy-done`, `deploy record`, MCP `record_deploy`, board Mark deployed or drop on Done) | Active item owner, distinct recorded item approver or operator; no run tokens |
 | Planned-release health-check reports (`POST /v1/releases/{id}/steps`) | Release owner, workstream owner, operator or trusted in-process loop; no run tokens |
 | Failed-release `release fix`, `answer --choice fix-forward/release-done/drop`, MCP `fix_forward_release`, and Slack choices | Active item owner, distinct recorded item approver or operator; Slack also requires the delivered ask addressee. No run tokens or local-loop exception |
 | Revise criteria / permanently drop slice | Active item owner; slice drop also permits workstream owner/operator |

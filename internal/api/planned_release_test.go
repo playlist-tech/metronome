@@ -2,6 +2,8 @@ package api_test
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -108,4 +110,43 @@ func TestPlannedReleaseRoutesAndBoardShape(t *testing.T) {
 			t.Fatalf("I1 is %s after sign-off", s.Items["I1"].Status)
 		}
 	})
+}
+
+func TestReleaseRoutesRefuseARolloutThatStopsShortOfEveryone(t *testing.T) {
+	_, server := gateEngine(t)
+	client := api.Client{BaseURL: server.URL, HTTP: server.Client(), Actor: "pat"}
+	ctx := t.Context()
+	if err := client.Post(ctx, "/v1/backlog/sync", "", map[string]any{"items": []map[string]any{{"ref": "ACME-1", "title": "Checkout totals", "owner": "pat"}, {"ref": "ACME-2", "title": "Checkout tax", "owner": "pat"}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Post(ctx, "/v1/plan/start", "", map[string]string{"item_id": "I2"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	rollout := func(last string) map[string]any {
+		return map[string]any{"flag": "new-checkout", "old_path": "checkout/legacy.go", "rollback": "turn the flag off",
+			"steps": []map[string]string{{"audience": "internal", "health_check": "error rate", "observe": "0s"}, {"audience": last, "health_check": "error rate", "observe": "0s"}}}
+	}
+	release := func(last string) map[string]any {
+		return map[string]any{"name": "New checkout totals", "owner": "grace", "hypothesis": "Checkout conversion rises 0.2pp.", "rollout": rollout(last)}
+	}
+	create := func(item, last string) map[string]any {
+		body := release(last)
+		body["workstream"], body["items"] = "default", []string{item}
+		return body
+	}
+	for path, body := range map[string]any{
+		"/v1/releases":                 create("I1", "25%"),
+		"/v1/items/I2/planned-release": map[string]any{"new": release("25%")},
+	} {
+		var status *api.StatusError
+		if err := client.Post(ctx, path, "", body, nil); !errors.As(err, &status) || status.Code != http.StatusBadRequest || !strings.Contains(err.Error(), `rollout step 2 is the last step, so its audience must be everyone or 100%, not "25%"`) {
+			t.Fatalf("POST %s: %v", path, err)
+		}
+	}
+	if err := client.Post(ctx, "/v1/releases", "", create("I1", "100%"), nil); err != nil {
+		t.Fatalf("a rollout ending at 100%% was refused: %v", err)
+	}
+	if err := client.Post(ctx, "/v1/items/I2/planned-release", "", map[string]any{"new": release("everyone")}, nil); err != nil {
+		t.Fatalf("a rollout ending at everyone was refused: %v", err)
+	}
 }

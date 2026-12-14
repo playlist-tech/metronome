@@ -288,7 +288,9 @@ merge requirement.
     hypothesis came from, where it was planned (`refine` or `plan`) and its members. A rollout plan names the
     flag, the old code path the flag guards, what rollback means, and 1 to 10 steps, each with an audience,
     a health check and an observation window (a Go duration up to `720h`). The last step's audience is
-    everyone: reaching it is the rollout reaching 100%.
+    everyone: reaching it is the rollout reaching 100%. A plan whose last step's audience is not `everyone` or
+    `100%` (ignoring case and surrounding spaces) is refused as invalid, naming the step and its audience,
+    wherever a release is created or proposed.
   - Refine creates one with `POST /v1/releases` (`workstream`, `items`, the release fields and an optional
     `rollout`). Refine is not a stage yet, so this is a standalone command that records `planned_in: "refine"`
     unless the request says `plan`. With sign-in on, a release's owner must be able to act on it: creating or
@@ -352,6 +354,8 @@ merge requirement.
     sign-off ask) is finished only if the signing actor could finish it by hand: an instance operator, the open
     sign-off ask's owner, or the item owner or recorded distinct approver. Otherwise the whole sign-off is refused
     as forbidden, naming those members, and finishes nothing; they finish first, or an operator signs off.
+    The full-stage board's Sign off button, and dropping the release on Done, call the same route as the signed-in
+    person after a confirmation, with the optional note.
   - `release.finish` says when items in a planned release finish. `deploy`, the default, leaves them on the
     item-level path above. `release` keeps a member out of item-level Release: when its last slice merges it
     waits as `awaiting_release` without taking a Release slot, cannot be finished by hand, and finishes at
@@ -360,7 +364,7 @@ merge requirement.
     for an item that is already in item-level Release, and an item that is already in item-level Release or holds a
     Release slot when the setting changes to `release` stays on the item-level path and can finish by hand, so the
     setting cannot wedge its slot.
-  - When a rollout has completed and `release.cleanup_soak` (default `168h`) has passed, a tick files one
+  - When a rollout whose last step reaches everyone has completed and `release.cleanup_soak` (default `168h`) has passed, a tick files one
     Backlog item, `REL1-flag-cleanup`, owned by the release owner at tier 1 and labelled `flag-cleanup`, whose
     title names the flag and the old path. It records source `release:REL1`, so no intake source reconciles it.
   - `/v1/board` lists the releases that have a member on the board and are not done or abandoned under `releases`, in the
@@ -398,8 +402,9 @@ merge requirement.
   as the adapter with the credentials that command declares (GitHub App owner and permissions, and
   params). The item owner, a distinct recorded approver or an operator can record a deploy run by hand,
   with an optional link, through `POST /v1/items/{id}/deploy-done`, `metronome deploy record` and MCP
-  `record_deploy`; that takes only that item out of an open build run, which stays open for the others. The
-  board does not record deploys on real data. An item finishes when its deploy succeeds, unless it is in a planned release under
+  `record_deploy`; that takes only that item out of an open build run, which stays open for the others. A
+  signed-in person can record it from the full-stage board too, through the same route and permission check
+  (see [Finishing from the board](docs/board-stages.md#finishing-from-the-board)). An item finishes when its deploy succeeds, unless it is in a planned release under
   `release.finish: release`; then it waits for that release's sign-off. `/v1/board` carries each deploying item's status in the board's `StageStatus` shape, which the
   full-stage board's Deploy column reads. See [Deploy work](docs/runners.md#deploy-work).
 
