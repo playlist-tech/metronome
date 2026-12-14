@@ -40,6 +40,7 @@ type MergeTarget struct {
 	RequiredAI        []string
 	RequiredAIAliases map[string][]string
 	ClassicProtection string
+	Answered          []flow.AnsweredThread
 }
 
 type MergePreview struct {
@@ -164,7 +165,7 @@ func (g GH) manualMergeReviews(ctx context.Context, target MergeTarget, snap *Sn
 	}
 	activity := read.Activity
 	for _, thread := range activity.Threads {
-		if !thread.Resolved {
+		if answered, _ := answeredOpen(thread, target.Answered, notOwnReply(activity.Viewer)); !thread.Resolved && !answered {
 			return mergeRefusal("a review thread is unresolved")
 		}
 	}

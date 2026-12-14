@@ -165,6 +165,46 @@ func TestVerdictBlockerAnsweredOnAResolvedThread(t *testing.T) {
 	}
 }
 
+func TestVerdictBlockerOnAThreadAnsweredAndLeftOpen(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		resolved bool
+		answered bool
+		reply    string
+		later    bool
+		acts     bool
+	}{
+		{name: "addressed and left open under bots or none", answered: true, reply: "Addressed in `abc1234` by run R2.", acts: true},
+		{name: "addressed and resolved under all", resolved: true, reply: "Addressed in `abc1234` by run R2.", acts: true},
+		{name: "no-code-change answer left open covers it", answered: true, reply: "Answered by run R2 (no code change):\n\n> Already checked"},
+		{name: "a later counted reply reopens the thread", answered: true, reply: "Addressed in `abc1234` by run R2.", later: true},
+		{name: "open thread with no answer record covers it", reply: "Addressed in `abc1234` by run R2."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			sl, settings, snap, activity, now := verdictFixture(verdictBody("- [HIGH] `internal/a.go:12` Missing nil check"), verdictHead)
+			thread := verdictThread("T1", "internal/a.go", 12, test.resolved, "Missing nil check")
+			thread.Comments = append(thread.Comments, Comment{ID: "T1-r", Body: test.reply + "\n\n" + replyMarker + " R2 T1 -->", Author: Author{Login: "example", Bot: true}, CreatedAt: statusStart.Add(6*time.Minute + 30*time.Second)})
+			if test.later {
+				thread.Comments = append(thread.Comments, Comment{ID: "T1-l", Body: "Still missing", Author: Author{Login: "pat", Person: true}, CreatedAt: statusStart.Add(7 * time.Minute)})
+			}
+			activity.Threads = []Thread{thread}
+			if test.answered {
+				sl.ReviewAnswered = []flow.AnsweredThread{{Thread: "T1", Reply: "T1-r"}}
+			}
+			if _, found := mustVerdictFeedbacks(t, activity, settings, sl)["R1"]; found != test.acts {
+				t.Fatal("wrong coverage by the thread")
+			}
+			action, _, _, err := reviewTrigger(sl, settings, activity, snap, now, func(string) (bool, error) { return true, nil }, "pat", approvalCover{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if acted := action != nil && slicesContainsID(action.Request.Comments, "R1"); acted != test.acts {
+				t.Fatal("verdict rework", acted, action)
+			}
+		})
+	}
+}
+
 func TestVerdictBlockerIsNotCoveredByUntrustedThread(t *testing.T) {
 	for _, test := range []struct {
 		name    string

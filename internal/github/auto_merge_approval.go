@@ -87,7 +87,7 @@ func (l LiveReviews) VerifyApproval(ctx context.Context, scope flow.ApprovalScop
 			}
 		}
 		if (scope.RequireSettled || kind == "delegate") && len(scope.Review.RequiredAIReviewers) > 0 {
-			ready := HumanReviewReadiness(scope.Review, scope.Merge, snap, read)
+			ready := SliceHumanReviewReadiness(sl, scope.Review, scope.Merge, snap, read)
 			if ready.Readiness == ReadinessUnknown {
 				return none, ErrIncompleteActivity
 			}

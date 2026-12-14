@@ -156,6 +156,7 @@ func (a *app) workstreamShow(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintf(a.out, "Collaborators: %s\n", dash(strings.Join(view.Collaborators, ", ")))
 		fmt.Fprintf(a.out, "Members: %s\n", dash(strings.Join(members, ", ")))
+		fmt.Fprintf(a.out, "Resolve addressed threads: %s (%s)\n", view.Review.Resolve, view.Sources["review.resolve"])
 		return nil
 	}
 	return &flow.Error{Code: flow.CodeNotFound, Message: fmt.Sprintf("unknown workstream %q", fs.Arg(0))}
