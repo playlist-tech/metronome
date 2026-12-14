@@ -307,11 +307,13 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 				d.changeOwner(it, driver, false, true)
 				approver = driver
 			}
-			if it.waitsForPlan() {
-				if authored, source := it.authoredStart(); d.proposeAuthored(it, authored, source, approver) {
+			if authored, source := it.authoredStart(); it.waitsForPlan() && authored.Propose {
+				if d.proposeAuthored(it, authored, source, approver) {
 					d.note("the plan gate approved the authored plan for %s, so no planning run was opened", it.ID)
-					return nil
+				} else {
+					d.note("the authored plan for %s awaits approval by %s, so no planning run was opened", it.ID, approver)
 				}
+				return nil
 			}
 		}
 		if it.Amend != nil {

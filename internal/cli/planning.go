@@ -176,6 +176,9 @@ func (a *app) claimWork(ctx context.Context, stage, runner, slice, ws, item stri
 	a.credentials.remember(res.RunToken)
 	claim, ok := flow.PlanClaimFrom(res)
 	if !ok {
+		if len(res.Notes) > 0 {
+			return brief{}, fmt.Errorf("the claim returned no planning run: %s", strings.Join(res.Notes, "; "))
+		}
 		return brief{}, fmt.Errorf("the claim returned no planning run")
 	}
 	b := brief{Brief: api.PlanBriefClaim(claim), runToken: res.RunToken, notes: res.Notes}

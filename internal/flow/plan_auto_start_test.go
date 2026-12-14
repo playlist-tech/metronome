@@ -539,18 +539,54 @@ func TestPlanClaimAcceptsRefinedBacklogAuthoredItemWaitingForPlan(t *testing.T) 
 	wantCode(t, err, flow.CodeNoCapacity)
 
 	h.ok(h.eng.SetWorkstreamLimits(ctx(), "pat", "", "team", flow.PartialLimits{Plan: intp(1)}))
-	claim, ok := flow.PlanClaimFrom(h.ok(h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "team", refined)))
-	if !ok || claim.ItemID != refined {
-		t.Fatalf("claim = %+v", claim)
+	result := h.ok(h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "team", refined))
+	wantEventTypes(t, result, flow.EvPlanStarted, flow.EvPlanProposed, flow.EvFlagRaised)
+	if claim, ok := flow.PlanClaimFrom(result); ok {
+		t.Fatalf("claim opened planning run %+v over an authored plan held for approval", claim)
+	}
+	if len(result.Notes) != 1 || !strings.Contains(result.Notes[0], "awaits approval") {
+		t.Fatalf("notes = %v", result.Notes)
 	}
 	it := h.item(refined)
-	if it.Status != flow.ItemPlanning || !it.HoldsPlan {
-		t.Fatalf("item = %s holds plan %t", it.Status, it.HoldsPlan)
+	if it.Status != flow.ItemPlanning || !it.HoldsPlan || it.PlanRunID != "" || it.AutoApproval != nil {
+		t.Fatalf("item = %s holds plan %t run %q auto approval %+v", it.Status, it.HoldsPlan, it.PlanRunID, it.AutoApproval)
 	}
 	if !reflect.DeepEqual(it.Proposal, authoredBacklog(1, "ACME-REFINED")[0].Slices) || it.ProposalSource != "backlog" || it.Approver != "pat" {
 		t.Fatalf("claimed refined item proposal %+v source %q approver %q, want its authored slices from the backlog", it.Proposal, it.ProposalSource, it.Approver)
 	}
 	if inbox := h.inbox("pat"); len(inbox) != 1 || inbox[0].Ask != flow.AskApprove || !strings.Contains(inbox[0].Question, "came from the backlog") {
+		t.Fatalf("owner inbox %+v", inbox)
+	}
+}
+
+func TestPlanClaimLeavesNoRunToReplaceAHeldAuthoredPlan(t *testing.T) {
+	h := refinedAutoStartHarness(t, "ACME-REFINED")
+	refined := h.itemByRef("ACME-REFINED")
+	gate, err := flow.ParsePlanGate("always")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.ok(h.eng.SetPlanGate(ctx(), "operator", "", "team", gate))
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "pat", "", "team", flow.PartialLimits{Plan: intp(0)}))
+	h.refineGo(refined)
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "pat", "", "team", flow.PartialLimits{Plan: intp(1)}))
+	seq := h.eng.LastSeq()
+	h.ok(h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "team", refined))
+
+	_, err = h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "team", refined)
+	wantCode(t, err, flow.CodeConflict)
+	_, err = h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "team", "")
+	wantCode(t, err, flow.CodeNoWork)
+	for _, event := range h.logSince(seq) {
+		if event.Type == flow.EvPlanClaimed {
+			t.Fatalf("a planning run was opened for the held authored plan: %+v", event)
+		}
+	}
+	authored := authoredBacklog(1, "ACME-REFINED")[0].Slices
+	if it := h.item(refined); it.Status != flow.ItemPlanning || it.PlanRunID != "" || it.ProposalSource != "backlog" || !reflect.DeepEqual(it.Proposal, authored) {
+		t.Fatalf("item = %s run %q source %q proposal %+v, want the authored proposal still pending", it.Status, it.PlanRunID, it.ProposalSource, it.Proposal)
+	}
+	if inbox := h.inbox("pat"); len(inbox) != 1 || inbox[0].Ask != flow.AskApprove {
 		t.Fatalf("owner inbox %+v", inbox)
 	}
 }
