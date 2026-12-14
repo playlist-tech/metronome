@@ -24,6 +24,7 @@ type Brief struct {
 	Plan      *PlanningBrief  `json:"-"`
 	Release   *ReleaseBrief   `json:"-"`
 	Deploy    *DeployBrief    `json:"-"`
+	Refine    *RefineBrief    `json:"-"`
 	Claim     BriefClaim      `json:"claim"`
 	Slice     BriefSlice      `json:"slice"`
 	Item      BriefItem       `json:"item"`
@@ -48,6 +49,9 @@ func (b Brief) MarshalJSON() ([]byte, error) {
 	}
 	if b.Deploy != nil {
 		return json.Marshal(b.Deploy)
+	}
+	if b.Refine != nil {
+		return json.Marshal(b.Refine)
 	}
 	type executeBrief Brief
 	if b.Decisions == nil {

@@ -53,9 +53,32 @@ func (h *harness) itemByRef(ref string) string {
 	return id
 }
 
+func (h *harness) refineStageItem(ws, id string, tier int) []flow.Event {
+	h.t.Helper()
+	claimed := h.ok(h.eng.ClaimRefine(ctx(), "refiner", "", flow.RefineClaimRequest{Runner: "refine-runner", Workstream: ws, Item: id}))
+	claim, ok := flow.RefineClaimFrom(claimed)
+	if !ok {
+		h.t.Fatal("no refine claim")
+	}
+	criteria := h.item(id).Criteria
+	if len(criteria) == 0 {
+		criteria = []string{"Works"}
+	}
+	events := append(claimed.Events, h.ok(h.eng.DecideRefine(ctx(), "refiner", "", claim.RunID, flow.RefineDecision{Outcome: flow.RefineGo, Criteria: criteria, Owner: h.item(id).Owner, Tier: &tier}, false)).Events...)
+	if h.item(id).Refinement.Pending() {
+		events = append(events, h.ok(h.eng.AcceptRefine(ctx(), "pat", "", id)).Events...)
+	}
+	return events
+}
+
 func (h *harness) planStageItem(ws, id string, tier int) []flow.Event {
 	h.t.Helper()
-	events := h.ok(h.eng.StartPlan(ctx(), "pat", "", ws, id)).Events
+	var events []flow.Event
+	if result, err := h.eng.StartPlan(ctx(), "pat", "", ws, id); err != nil && strings.Contains(err.Error(), "refined before planning") {
+		events = h.refineStageItem(ws, id, tier)
+	} else {
+		events = h.ok(result, err).Events
+	}
 	h.ok(h.eng.ProposePlan(ctx(), "planner", "", id, []flow.SliceSpec{{Title: "Change", Repo: "acme/app", Approvers: []string{"rev"}}}, "approver"))
 	return append(events, h.ok(h.eng.ApprovePlan(ctx(), "pat", "", id, &tier)).Events...)
 }
@@ -199,6 +222,7 @@ func TestFullStageWorkstreamSkipsTestByRule(t *testing.T) {
 	}
 	first, _ := h.reviewStageSlice("full")
 	h.ok(h.eng.PRMerged(ctx(), "github", "", first, ""))
+	h.ok(h.eng.RecordCriterionEvidence(ctx(), "pat", "", flow.CriterionEvidenceRequest{ItemID: large, Criterion: "Works", Evidence: "https://ci.example.com/run/2", Source: "ci"}))
 	second, _ := h.reviewStageSlice("full")
 	h.ok(h.eng.PRMerged(ctx(), "github", "", second, ""))
 	if got := h.item(small).Status; got != flow.ItemDone {
@@ -356,7 +380,7 @@ func TestReviewWithoutCriteriaNeedsNoEvidence(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		stages []string
-	}{{"with-test", fullStages}, {"without-test", []string{"plan", "execute", "review", "release"}}} {
+	}{{"with-test", []string{"plan", "execute", "test", "review", "deploy", "release"}}, {"without-test", []string{"plan", "execute", "review", "release"}}} {
 		h.workstream(c.name, flow.PartialLimits{})
 		h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", c.name, c.stages, nil))
 		id := h.stageItem(c.name, "ACME-"+c.name, 1)
@@ -438,7 +462,8 @@ func TestRefineTierRuleIgnoresDefaultedTier(t *testing.T) {
 	if !h.item("I1").TierDefaulted {
 		t.Fatal("tier not defaulted")
 	}
-	h.ok(h.eng.StartPlan(ctx(), "pat", "", "team", "I1"))
+	_, err := h.eng.StartPlan(ctx(), "pat", "", "team", "I1")
+	wantCode(t, err, flow.CodeConflict)
 	h.ok(h.eng.StartPlan(ctx(), "pat", "", "team", "I2"))
 	if got := h.item("I1").SkippedStages; len(got) != 0 {
 		t.Fatalf("unsized item skipped %+v", got)
@@ -453,7 +478,7 @@ func TestStageSkipsReplayUnderASession(t *testing.T) {
 	h.workstream("team", flow.PartialLimits{})
 	h.ok(h.eng.SetWorkstreamStages(ctx(), "pat", "", "team", fullStages, []flow.StageSkipRule{{Stage: "test", MaxTier: intp(1)}}))
 	id := h.stageItem("team", "ACME-1", 1)
-	h.ok(h.eng.StartPlan(ctx(), "pat", "", "team", id))
+	h.refineStageItem("team", id, 1)
 	h.ok(h.eng.ProposePlan(ctx(), "planner", "", id, []flow.SliceSpec{{Title: "Change", Repo: "acme/app", Approvers: []string{"rev"}}}, "approver"))
 	signed := flow.WithSessionAuth(ctx(), "https://issuer.example.com", "pat-id", "approve-plan")
 	first := h.ok(h.eng.ApprovePlan(signed, "pat", "approve", id, intp(1)))
@@ -469,6 +494,7 @@ func TestStageSkipsReplayUnderASession(t *testing.T) {
 func TestPlanGateRecordsStageSkipsAsGateEvents(t *testing.T) {
 	h := planGateHarness(t, flow.PlanGate{Approval: "never"}, intp(1))
 	h.ok(h.eng.SetWorkstreamStages(ctx(), "operator", "", "default", fullStages, []flow.StageSkipRule{{Stage: "test", MaxTier: intp(1)}}))
+	h.refineStageItem("default", "I1", 1)
 	claim := claimGatePlan(h)
 	grant, err := h.eng.RunGrant(claim.RunToken)
 	if err != nil {

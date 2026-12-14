@@ -594,8 +594,9 @@ for chart checks and image upgrades.
   visible on the board and workstream reads. File `workstreams[].members`, runtime-added RuntimeMembers and `/members` routes
   grant no permissions or driver eligibility. `config check` warns on non-empty file members and exits 0.
   Migrate eligible people to collaborators; replay and member CRUD remain supported.
-- `limits`: optional nonnegative integers, including zero. The built-in defaults are Ready 10, Plan 3,
-  Execute 5, Review 8 and Release 2. Omitted limits leave existing overrides alone.
+- `limits`: optional nonnegative integers, including zero. The built-in defaults are Ready 10, Refine 3, Plan 3,
+  Execute 5, Review 8 and Release 2. `refine` applies only to a workstream whose `stages` list `refine`.
+  Omitted limits leave existing overrides alone.
 - `adopt_label`: omitted leaves the label alone; an empty string clears it. Nonempty labels must be unique,
   ignoring case and surrounding whitespace, at most 50 characters, with no comma.
 - `run_as`: opaque team-owned identity for new claims. Omit it to leave the setting alone; `""` clears
@@ -639,6 +640,10 @@ for chart checks and image upgrades.
   hold for the item. Needs `stages` in the same entry; at most 20 rules. The skip is recorded on the item and shown
   on its timeline. See [stage presets](../SPEC.md#2-the-loop-seven-stages). On the CLI, pass
   `--stage-skips "test:max_tier=1;release:label=internal"` together with `--stages`.
+  With `refine` listed, Backlog items move to the `refining` status before planning and Refine decisions at a
+  tier above the workstream's `refine_confirm_above` (default 1) wait for a person; see
+  [runners](runners.md#refine). `refine_confirm_above` is set at runtime only, with
+  `metronome workstream set NAME --refine-confirm-above N`.
 - `review`: optional partial settings for reviews and rework. `changes_requested` defaults to true, `fix_command`
   to `/metronome fix` (empty disables), `quiet_period` to `10m` (`0` disables automatic triage; whole seconds up to seven
   days). `trust` accepts `auto`, `all`, `write`, `approvers` or an array of logins. `auto` counts people on

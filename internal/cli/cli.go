@@ -99,13 +99,14 @@ Repositories:
   repo rename [--json] FROM TO    operator-only; record a repository transfer or rename (back up first)
 
 Workstreams:
-  workstream create NAME [--ready N --plan N --execute N --review N --release N]
+  workstream create NAME [--ready N --refine N --plan N --execute N --review N --release N]
   workstream set NAME --LIMIT N    change one or more stage limits
   workstream set NAME --adopt-label LABEL    set or clear a PR adoption label
   workstream set NAME --run-as ID            set or clear the run identity
   workstream set NAME --owner-on-claim keep|driver  choose whether the driver takes ownership
   workstream set NAME --plan-auto-start on|off  start the top ready item with authored slices whenever Plan has room
   workstream set NAME --rank-confirm-above N  a person confirms automated Backlog ranks for tiers above N (-1 to 3, default 1)
+  workstream set NAME --refine-confirm-above N  a person accepts Refine decisions for tiers above N (-1 to 3, default 1)
   workstream set NAME --repos OWNER/NAME,... set or clear planning repositories
   workstream set NAME --groups NAME,...      set or clear workstream groups
   workstream set NAME --stages STAGE,... [--stage-skips "STAGE:max_tier=N,label=NAME,criteria=present|none;..."]
@@ -156,7 +157,7 @@ Workstreams:
   source list WORKSTREAM [--json] | source remove WORKSTREAM NAME
   source adopt WORKSTREAM NAME [--dry-run] [--json] REF...
   dispatcher add|set WORKSTREAM NAME [--command REG] [--runner ID] [--link-template URL] [--param KEY=VALUE ... | --no-params]
-             [--stage execute|plan|release] [--assigned] [--concurrency N] [--idle D] [--max-idle D] [--max-failures N]
+             [--stage execute|refine|plan|release] [--assigned] [--concurrency N] [--idle D] [--max-idle D] [--max-failures N]
              [--every D] [--remote] [--poll D] [--open-pr] [--pr-base BRANCH] [--draft] [--skill NAME] [--sandboxed]
   dispatcher set accepts --json for the outcome and affected/pending run IDs.
   dispatcher set WORKSTREAM NAME --skill OWNER/REPO//PATH@REF|CATALOG-NAME [--config FILE] [--yes]
@@ -190,6 +191,11 @@ Backlog and plan:
   manage --workstream NAME [--github-owner OWNER] [--github-permissions read|write] [--force] -- CMD [ARGS...]  run a backlog manager once; see docs/manager.md
   publish --workstream NAME [--github-owner OWNER] [--github-permissions read|write] --name PUBLISHER [--every D] [--batch N] [--slice-lifecycle] -- CMD [ARGS...]
                          mirror transitions to a publisher command; see docs/intake.md
+  refine start [--workstream NAME] [ITEM]  move the top ready item that needs refining into Refine
+  refine decide --run RUN --outcome go --criterion TEXT... --owner NAME --tier N [--reason TEXT] [--evidence URL]...
+  refine decide --run RUN --outcome no_go|not_yet --reason TEXT [--tier N]
+                         go moves to Plan, no_go drops the item, not_yet returns it to Backlog; above the tier a person agrees
+  refine accept ITEM | refine send-back ITEM --reason TEXT  agree with, or send back, a refine decision waiting on you
   plan start [--workstream NAME] [ITEM]  pull the top ready item with capacity
                          an item with backlog slices is proposed and its owner asked to approve
   plan propose ITEM --slices FILE [--approver WHO]
@@ -206,17 +212,19 @@ Runners (the connector operations):
   next --stage plan --runner ID [--assigned] [--item I] [--workstream NAME] [--json]  claim planning work
   plan propose ITEM --run RUN --slices FILE  propose under a planning claim
   run --stage plan --runner ID [--assigned] [--item I] -- CMD [ARGS...]  propose from METRONOME_PLAN_FILE
+  next --stage refine --runner ID [--assigned] [--item I] [--workstream NAME] [--json]  claim refine work
+  run --stage refine --runner ID [--assigned] [--item I] -- CMD [ARGS...]  decide from METRONOME_REFINE_FILE
   next --stage release --runner ID [--assigned] [--item I] [--workstream NAME] [--json]  claim release work
   run --stage release --runner ID [--assigned] [--item I] -- CMD [ARGS...]  report from METRONOME_RELEASE_FILE
   release report --run RUN --outcome released --summary TEXT --evidence URL
   release report --run RUN --outcome failed --reason TEXT
   run --runner ID [--assigned] [--github-login LOGIN] [--workstream NAME] [--slice S] [--every 5m] -- CMD [ARGS...]  claim, run CMD with its brief, renew, submit or drop
-  run --runner ID [--stage execute|plan|release] --remote [--poll 30s] -- SUBMIT [ARGS...]
+  run --runner ID [--stage execute|refine|plan|release] --remote [--poll 30s] -- SUBMIT [ARGS...]
       Remote release: status writes METRONOME_RELEASE_FILE before succeeded; failed/cancelled REASON drops the run
       Hosted dispatchers resume the same task after restart when submit returns JSON with "resumable":true
   run --runner ID --open-pr [--pr-base BRANCH] [--draft] -- CMD [ARGS...]  open or reuse a PR after submit
       METRONOME_BRANCH_FILE: one branch name; a value holding a credential drops the run
-  dispatch --runner ID [--assigned] [--github-login LOGIN] [--stage execute|plan|release] [--workstream NAME] [--concurrency 1] [--idle 30s] [--max-idle 5m] [--max-failures 3]
+  dispatch --runner ID [--assigned] [--github-login LOGIN] [--stage execute|refine|plan|release] [--workstream NAME] [--concurrency 1] [--idle 30s] [--max-idle 5m] [--max-failures 3]
            [--every 5m] [--remote [--poll 30s]] [--open-pr [--pr-base BRANCH] [--draft]] -- CMD [ARGS...]
       --assigned: only items assigned to this runner; without it, items assigned to other runners are still skipped
       METRONOME_REPLIES_FILE: optional JSON review replies written by the command
@@ -634,6 +642,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.release(ctx, args)
 	case "deploy":
 		return a.deploy(ctx, args)
+	case "refine":
+		return a.refine(ctx, args)
 	case "next":
 		return a.next(ctx, args)
 	case "run":
@@ -1804,7 +1814,7 @@ func (a *app) next(ctx context.Context, args []string) error {
 	}
 	b, err := a.claimWork(ctx, *stage, *runner, *slice, *ws, *item, *assigned, *githubLogin)
 	if err != nil {
-		if *stage == "release" && b.Claim.RunID != "" {
+		if (*stage == "release" || *stage == flow.StageRefine) && b.Claim.RunID != "" {
 			a.closeRun(ctx, b.Claim.RunID, "", "brief could not be read")
 		}
 		return err
@@ -1900,6 +1910,9 @@ func (b brief) writeText(w io.Writer) error {
 	}
 	if b.Deploy != nil {
 		return writeDeployText(w, *b.Deploy)
+	}
+	if b.Refine != nil {
+		return writeRefineText(w, *b.Refine)
 	}
 	var text strings.Builder
 	fmt.Fprintf(&text, "run %s claimed slice %s; lease until %s\n", b.Claim.RunID, b.Claim.SliceID, b.Claim.LeaseUntil.Local().Format(time.Kitchen))
@@ -2585,7 +2598,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	}
 	var p flow.PartialLimits
 	var adoptLabel, runAs, repos, groups, stages, stageSkips, ownerOnClaim, planAutoStart *string
-	var rankConfirmAbove *int
+	var rankConfirmAbove, refineConfirmAbove *int
 	var settings flow.PartialReviewSettings
 	var merge flow.PartialMergeSettings
 	var autoTiers, mergeApprovers, aiReviewerAliases *string
@@ -2615,6 +2628,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		ownerOnClaim = fs.String("owner-on-claim", "", "")
 		planAutoStart = fs.String("plan-auto-start", "", "")
 		rankConfirmAbove = fs.Int("rank-confirm-above", 0, "")
+		refineConfirmAbove = fs.Int("refine-confirm-above", 0, "")
 		repos = fs.String("repos", "", "")
 		groups = fs.String("groups", "", "")
 		stages = fs.String("stages", "", "")
@@ -2634,7 +2648,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		footer = fs.String("reply-footer", "", "")
 		prFooter = fs.String("pr-footer", "", "")
 	}
-	values := map[string]**int{"ready": &p.Ready, "plan": &p.Plan, "execute": &p.Execute, "review": &p.Review, "release": &p.Release}
+	values := map[string]**int{"ready": &p.Ready, "refine": &p.Refine, "plan": &p.Plan, "execute": &p.Execute, "review": &p.Review, "release": &p.Release}
 	flags := map[string]*int{}
 	for name := range values {
 		flags[name] = fs.Int(name, -1, "")
@@ -2644,7 +2658,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	}
 	if sub == "set" {
 		reposSet, groupsSet, planGateSet, inheritSet, ownerOnClaimSet, planAutoStartSet, rankConfirmSet := false, false, false, false, false, false, false
-		stagesSet, stageSkipsSet := false, false
+		stagesSet, stageSkipsSet, refineConfirmSet := false, false, false
 		releaseFlags := 0
 		var release flow.PartialReleaseSettings
 		fs.Visit(func(f *flag.Flag) {
@@ -2668,7 +2682,14 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			ownerOnClaimSet = ownerOnClaimSet || f.Name == "owner-on-claim"
 			planAutoStartSet = planAutoStartSet || f.Name == "plan-auto-start"
 			rankConfirmSet = rankConfirmSet || f.Name == "rank-confirm-above"
+			refineConfirmSet = refineConfirmSet || f.Name == "refine-confirm-above"
 		})
+		if refineConfirmSet {
+			if fs.NFlag() != 1 {
+				return usagef("--refine-confirm-above cannot be combined with other settings")
+			}
+			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/refine-confirm-above", api.RefineConfirmAboveRequest{ConfirmAbove: *refineConfirmAbove})
+		}
 		if rankConfirmSet {
 			if fs.NFlag() != 1 {
 				return usagef("--rank-confirm-above cannot be combined with other settings")

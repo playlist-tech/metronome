@@ -304,6 +304,9 @@ func (a *app) finishRemoteTask(ctx context.Context, b brief, runner, branchPath 
 		case b.Release != nil:
 			branch = branchPath
 			outcome.reason = "no report in $METRONOME_RELEASE_FILE"
+		case b.Refine != nil:
+			branch = branchPath
+			outcome.reason = "no decision in $METRONOME_REFINE_FILE"
 		default:
 			var refused bool
 			branch, refused = a.readBranch(branchPath, b.runToken)
@@ -317,7 +320,7 @@ func (a *app) finishRemoteTask(ctx context.Context, b brief, runner, branchPath 
 		result.wrapperErr = errors.Join(result.wrapperErr, validateRunArtifacts(b, branchPath, filepath.Join(filepath.Dir(branchPath), "replies.json"), a))
 	}
 	if lease.closed || lease.expired {
-		if b.Plan != nil || b.Release != nil {
+		if b.itemRun() {
 			branch = branchPath
 		}
 		if task.Task == "" && strings.HasPrefix(outcome.reason, "remote submit printed no valid task:") {
@@ -388,7 +391,7 @@ func (a *app) remoteAlreadyClosed(ctx context.Context, b brief, runner, ref, bra
 		return nil
 	}
 	if run.ClosedReason == flow.CloseLeaseExpired {
-		if b.Plan != nil || b.Release != nil {
+		if b.itemRun() {
 			a.reportExpired(b, runner, branch, run.LeaseUntil)
 			return exitStatus(1)
 		}
