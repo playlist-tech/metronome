@@ -117,6 +117,7 @@ type ReviewScope struct {
 	Cutoff, FirstSeenAt         time.Time
 	Approvers, Handled, Replies []string
 	Owned, Stored               []string
+	Answered                    []AnsweredThread
 	Settings                    ReviewSettings
 	Live                        bool
 }
@@ -130,6 +131,7 @@ func (h SliceHistory) ReviewScope() (ReviewScope, bool) {
 	scope.Approvers = slices.Clone(scope.Approvers)
 	scope.Handled = slices.Clone(scope.Handled)
 	scope.Replies = slices.Clone(scope.Replies)
+	scope.Answered = slices.Clone(scope.Answered)
 	scope.Owned = slices.Clone(scope.Owned)
 	scope.Stored = slices.Clone(scope.Stored)
 	scope.Settings = scope.Settings.clone()
@@ -157,10 +159,16 @@ type reviewRepliesSubmitted struct {
 	PendingReplies
 }
 type ReviewRepliesRequest struct {
-	SliceID string   `json:"slice_id"`
-	RunID   string   `json:"run_id"`
-	Replied []string `json:"replied"`
-	Posted  []string `json:"posted"`
+	SliceID  string           `json:"slice_id"`
+	RunID    string           `json:"run_id"`
+	Replied  []string         `json:"replied"`
+	Posted   []string         `json:"posted"`
+	LeftOpen []AnsweredThread `json:"left_open,omitempty"`
+}
+
+type AnsweredThread struct {
+	Thread string `json:"thread"`
+	Reply  string `json:"reply"`
 }
 
 func ValidateReplyShape(replies []ReviewReply) error {
@@ -222,6 +230,23 @@ func ValidateReplyNotes(replies []ReviewReply) error {
 	}
 	return nil
 }
+
+func validateLeftOpen(pending PendingReplies, req ReviewRepliesRequest, posted map[string]bool) error {
+	seen := map[string]bool{}
+	for _, open := range req.LeftOpen {
+		index := slices.IndexFunc(pending.Comments, func(comment ReviewComment) bool { return comment.Kind == "thread" && comment.ID == open.Thread })
+		if open.Thread == "" || seen[open.Thread] || index < 0 || !posted[open.Reply] {
+			return fail(CodeInvalid, "left-open thread %q does not name a replied review thread", open.Thread)
+		}
+		seen[open.Thread] = true
+		reply := slices.IndexFunc(pending.Replies, func(reply ReviewReply) bool { return reply.Comment == open.Thread })
+		if reply < 0 || !EffectiveReviewReply(pending.Replies[reply], pending.Head == pending.StartHead).Addressed {
+			return fail(CodeInvalid, "left-open thread %q was not addressed", open.Thread)
+		}
+	}
+	return nil
+}
+
 func (e *Engine) ReviewRepliesPosted(ctx context.Context, actor, requestID string, req ReviewRepliesRequest) (Result, error) {
 	ctx = e.requirePermission(ctx, "github", Subject{}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
@@ -251,6 +276,9 @@ func (e *Engine) ReviewRepliesPosted(ctx context.Context, actor, requestID strin
 					return fail(CodeInvalid, "missing reply for %s", comment.ID)
 				}
 			}
+			if err := validateLeftOpen(pending, req, posted); err != nil {
+				return err
+			}
 			if sl.keptApproval.Standing && !pending.AllEffectivelyAddressed() {
 				d.withdrawApproval(sl, sl.PR.HeadSHA)
 			}
@@ -272,9 +300,16 @@ const (
 	PromoteDraftsChecksGreen = "checks_green"
 )
 
+const (
+	ResolveAll  = "all"
+	ResolveBots = "bots"
+	ResolveNone = "none"
+)
+
 type ReviewSettings struct {
 	ReadyRequires              string   `json:"ready_requires,omitempty"`
 	PromoteDrafts              string   `json:"promote_drafts"`
+	Resolve                    string   `json:"resolve"`
 	ChangesRequested           bool     `json:"changes_requested"`
 	ApprovalCoversBotSummaries bool     `json:"approval_covers_bot_summaries,omitempty"`
 	Command                    string   `json:"command"`
@@ -293,7 +328,7 @@ type ReviewSettings struct {
 }
 
 func DefaultReviewSettings() ReviewSettings {
-	return ReviewSettings{ReadyRequires: ReadyRequiresChecks, PromoteDrafts: PromoteDraftsOff, ChangesRequested: true, Command: "/metronome fix", QuietSeconds: 600, HoldAskAfterSeconds: 1800, Trust: "auto", TrustedBots: []string{}, RequiredAIReviewers: []string{}, FallbackApprovers: []string{}}
+	return ReviewSettings{ReadyRequires: ReadyRequiresChecks, PromoteDrafts: PromoteDraftsOff, Resolve: ResolveAll, ChangesRequested: true, Command: "/metronome fix", QuietSeconds: 600, HoldAskAfterSeconds: 1800, Trust: "auto", TrustedBots: []string{}, RequiredAIReviewers: []string{}, FallbackApprovers: []string{}}
 }
 
 func NormalizeBotLogin(login string) string {
@@ -367,6 +402,7 @@ func (footer *ReplyFooter) UnmarshalJSON(data []byte) error {
 type PartialReviewSettings struct {
 	ReadyRequires              *string      `json:"ready_requires,omitempty"`
 	PromoteDrafts              *string      `json:"promote_drafts,omitempty"`
+	Resolve                    *string      `json:"resolve,omitempty"`
 	ChangesRequested           *bool        `json:"changes_requested,omitempty"`
 	ApprovalCoversBotSummaries *bool        `json:"approval_covers_bot_summaries,omitempty"`
 	Command                    *string      `json:"command,omitempty"`
@@ -538,6 +574,16 @@ func (p PartialReviewSettings) MergeWith(settings ReviewSettings, issues *valida
 			settings.PromoteDrafts = *p.PromoteDrafts
 		default:
 			if issues.Add(validation.Path(path, "promote_drafts"), fail(CodeInvalid, "review promote_drafts must be off or checks_green")) {
+				return settings
+			}
+		}
+	}
+	if p.Resolve != nil {
+		switch *p.Resolve {
+		case ResolveAll, ResolveBots, ResolveNone:
+			settings.Resolve = *p.Resolve
+		default:
+			if issues.Add(validation.Path(path, "resolve"), fail(CodeInvalid, "review resolve must be all, bots or none")) {
 				return settings
 			}
 		}

@@ -511,7 +511,8 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 	}
 	defer func() { p.observeReviews(sl.ID, snap) }()
 	if len(target.AskIDs) > 0 {
-		defer p.withdrawHumanReview(ctx, target, snap, review, settings, &read, res)
+		withdrawSnap := snap
+		defer func() { p.withdrawHumanReview(ctx, sl, target, withdrawSnap, review, settings, &read, res) }()
 	}
 	var triageCurrent bool
 	sl, triageCurrent = p.endTriageAsk(ctx, sl, snap, res)
@@ -660,10 +661,10 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 			}
 			verdicts, verdictNotes := reconcileInPhase(sl, &observed, settings, review, false, phaseVerdicts, approvalPolicy{
 				item: res.items[sl.ItemID], merge: settings, review: review, canWrite: p.canWrite(ctx, snap.Repo, res),
-				requiredReviewReady: HumanReviewReadiness(review, settings, &observed, &read).Readiness == ReadinessReady,
+				requiredReviewReady: SliceHumanReviewReadiness(sl, review, settings, &observed, &read).Readiness == ReadinessReady,
 			})
 			if inReview {
-				if partial := partialApprovals(sl, &observed, approvalPolicy{item: res.items[sl.ItemID], merge: settings, review: review, canWrite: p.canWrite(ctx, snap.Repo, res), requiredReviewReady: HumanReviewReadiness(review, settings, &observed, &read).Readiness == ReadinessReady}); partial != nil && !slices.ContainsFunc(verdicts, func(a Action) bool { return a.Event == "changes-requested" }) {
+				if partial := partialApprovals(sl, &observed, approvalPolicy{item: res.items[sl.ItemID], merge: settings, review: review, canWrite: p.canWrite(ctx, snap.Repo, res), requiredReviewReady: SliceHumanReviewReadiness(sl, review, settings, &observed, &read).Readiness == ReadinessReady}); partial != nil && !slices.ContainsFunc(verdicts, func(a Action) bool { return a.Event == "changes-requested" }) {
 					p.recordActions(ctx, []Action{*partial}, res)
 				}
 			}

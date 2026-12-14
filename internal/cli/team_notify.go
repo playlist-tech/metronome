@@ -676,7 +676,7 @@ func (reader teamReviewReader) reviewReady(ctx context.Context, candidate flow.T
 		_ = checks.RequiredChecks(ctx, &observed)
 	}
 	merge := ws.Merge.Normalized()
-	if github.HumanReviewReadiness(ws.Review, merge, &observed, nil).Readiness != github.ReadinessNotReady {
+	if github.SliceHumanReviewReadiness(sl, ws.Review, merge, &observed, nil).Readiness != github.ReadinessNotReady {
 		read := reader.activity(ctx, &observed)
 		github.CompleteReviewSnapshot(ctx, reader.app.prs, &observed, read)
 		permission := github.CachedReviewPermission(ctx, reader.app.reviews, pr.Repo, reader.permissions)

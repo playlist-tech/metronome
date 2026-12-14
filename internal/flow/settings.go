@@ -167,6 +167,7 @@ func reviewTrustField() settingField[PartialReviewSettings, ReviewSettings] {
 var reviewFields = []settingField[PartialReviewSettings, ReviewSettings]{
 	scalarSetting("review.ready_requires", func(p *PartialReviewSettings) **string { return &p.ReadyRequires }, func(s *ReviewSettings) *string { return &s.ReadyRequires }),
 	scalarSetting("review.promote_drafts", func(p *PartialReviewSettings) **string { return &p.PromoteDrafts }, func(s *ReviewSettings) *string { return &s.PromoteDrafts }),
+	scalarSetting("review.resolve", func(p *PartialReviewSettings) **string { return &p.Resolve }, func(s *ReviewSettings) *string { return &s.Resolve }),
 	scalarSetting("review.changes_requested", func(p *PartialReviewSettings) **bool { return &p.ChangesRequested }, func(s *ReviewSettings) *bool { return &s.ChangesRequested }),
 	scalarSetting("review.approval_covers_bot_summaries", func(p *PartialReviewSettings) **bool { return &p.ApprovalCoversBotSummaries }, func(s *ReviewSettings) *bool { return &s.ApprovalCoversBotSummaries }),
 	scalarSetting("review.fix_command", func(p *PartialReviewSettings) **string { return &p.Command }, func(s *ReviewSettings) *string { return &s.Command }),

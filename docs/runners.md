@@ -835,6 +835,11 @@ Thread state and command IDs decide what counts, not when a comment was posted. 
   before the claim, before submit, or before the PR was first seen. A thread stops counting when it is
   resolved (by the runner's reply-and-resolve or by a person) or when a later reply from the viewer or PR
   author answers it. Thread feedback follows the quiet period (or an owner ask when `quiet_period` is `0`).
+- A thread that got Metronome's addressed reply but stayed open because of `review.resolve` (`bots` or `none`)
+  is answered, as if resolved: it does not start another rework, is left out of run briefs, does not hold
+  human-review readiness and does not block Metronome's merge. A later reply on that thread from a trusted author
+  counts as new feedback, as on any open thread; for readiness and the merge gate any later comment other than
+  Metronome's own reply reopens it. A thread given an unaddressed reply stays open feedback as before.
 - A `/metronome fix` command counts once, whenever it was posted. It is deduplicated by its comment or
   review ID: if the ID is in the slice's recorded review commands, or a rework already carried it, it does
   not trigger again. Otherwise the next rework carries it. A command is never dropped for being older than
@@ -1223,7 +1228,7 @@ already uses to edit PR bodies and to reply to and resolve review threads.
 ### How a runner should reply
 
 Prefer the replies file to posting GitHub comments yourself. The poller posts the recorded outcome
-and resolves threads after it records the submitted head. Direct comments during your identity's
+and resolves threads after it records the submitted head, as the workstream's `review.resolve` allows. Direct comments during your identity's
 self-comment window become runner notes; they do not report an outcome to Metronome.
 
 To signal **answered, no change needed**, report `addressed: true` with a nonblank `note`
@@ -1254,9 +1259,15 @@ recording the submitted head, resolves addressed review threads, and leaves othe
 Unreported page-one entries receive a note that the run did not report on them; unreported page-two and live
 entries get no reply. On an unchanged head, unreported entries, blank-note addressed entries and
 entries with blank or missing reasons are effectively unaddressed with `run pushed no new commit`.
-Only effectively addressed review threads are resolved. Conversation comments and review bodies
+Only effectively addressed review threads are resolved, and only those the workstream's `review.resolve`
+allows: `all` (default) resolves every addressed thread; `bots` resolves an addressed thread only when it was
+opened by a bot (a `review.trusted_bots` or `review.required_ai_reviewers` login, or an alias, after the usual
+normalisation, or an account GitHub reports as a bot) and leaves threads opened by people open; `none` resolves
+nothing. The reply posted is the same in every mode. An addressed thread left open this way counts as answered
+(see [trusted feedback](#what-counts-as-trusted-feedback-and-when-it-is-picked-up)).
+Conversation comments and review bodies
 receive a grouped PR comment and are marked handled, without a thread-resolution operation.
-Explicit unaddressed reasons leave review threads open.
+Explicit unaddressed reasons leave review threads open in every mode.
 Deleted threads are recorded as unavailable without blocking replies to remaining comments.
 Missing, duplicate, or out-of-brief comment IDs leave the claim open and record no replies.
 Unknown-ID errors list the first 20 unknown IDs in submission order, with each rendered quoted token capped
