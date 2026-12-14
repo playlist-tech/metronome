@@ -77,6 +77,29 @@ from the instance file the workstream keeps its stages with a `config:` note. Th
 `workstream_refine_confirm_set` are forward-only; rollback requires restoring a pre-upgrade backup. See
 [runners](docs/runners.md#refine).
 
+Runner check-ins and choosing who refines (Decided): a runner checks in when it asks for work. `next`, `run`,
+`dispatch` and MCP `next_work` post `POST /v1/runners/check-ins` (`runner_id`, optional `workstream`, `stage`
+refine, plan, execute, release or deploy) before each claim; other runners call it themselves. The signed-in
+person (or request actor) is the runner's owner, so the check-in needs the same workstream role as a claim, and
+run tokens are refused. A check-in records a `runner_checked_in` event with the runner, the workstream (none for
+a claim across workstreams) and the stage, attributed to the owner at the time it was made. A second check-in
+for the same runner, owner, workstream and stage within five minutes writes nothing, so idle runners do not
+fill the log. Hosted dispatchers do not check in; they are listed as dispatchers. The check-in is its own
+command, so a refused claim still writes nothing itself. `GET /v1/workstreams/{name}/runners?stage=STAGE` (default execute;
+`metronome runners WORKSTREAM [--stage STAGE] [--json]`; MCP `list_runners`) lists the workstream's stored
+dispatchers for the stage, each with its concurrency, open runs, free slots and paused state, and the check-ins
+for that stage naming the workstream or none, newest first, with runner, owner and last check-in. Assigning an
+item to a runner name that has never checked in, at any stage, and that no stored dispatcher claims for, succeeds
+with a warning note (CLI `note warning: …`, MCP `notes`, the board's assignment status line). On the full-stage
+board, dropping a Backlog card on Refine opens the runner picker from `GET /v1/board/refine-runners`, which
+returns the `RefineRunner` shape: the stage's stored refine dispatchers with their free slots, then the signed-in
+person's own refine check-ins, shown as away after 15 minutes without one. Other people's runners are not
+listed. Choosing a runner calls the assign command and then `refine start`; First free refine runner calls only
+`refine start`, leaving the item unassigned. These are the CLI's and MCP's commands with their permission checks;
+when either refuses, the board shows the reason and undoes the assignment it made, so nothing changes.
+`runner_checked_in` is forward-only; rollback requires restoring a pre-upgrade backup. See
+[runners](docs/runners.md#runner-check-ins) and [the full-stage board](docs/board-stages.md#choosing-who-refines).
+
 Stage skip rules (Decided): `stage_skips` lets an item skip an optional stage (`refine`, `test` or
 `release`) that the workstream uses. A rule names the stage and one or more conditions, all of which must
 hold: `max_tier` (the item's tier is at most N), `label` (the item has the label, case-insensitive) and
@@ -3417,7 +3440,8 @@ name an inactive recorded identity. Active collaborators have the workstream con
 MCP `answer_ask` permits ordinary asks on their workstream; `merge_pr` and `sign_off_release` still require the addressed actor.
 
 Read-only MCP `list_dispatchers` takes `workstream` and `dispatcher_status` takes `workstream` and
-`name`; they return the JSON of `dispatcher list --json` and `dispatcher status --json`. Person-only
+`name`; they return the JSON of `dispatcher list --json` and `dispatcher status --json`. Read-only MCP
+`list_runners` takes `workstream` and an optional `stage` and returns the JSON of `runners --json`. Person-only
 `--write` tools `add_dispatcher`, `set_dispatcher`, `remove_dispatcher`, `pause_dispatcher` and
 `resume_dispatcher` take the CLI's inputs, defaults and validation; `command` names only a command
 registered for dispatch, and `every`, `poll`, `idle` and `max_idle` are positive whole-second

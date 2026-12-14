@@ -249,7 +249,15 @@ func commitAssignment(ctx context.Context, client api.Client, _ string, pin assi
 	if pin.Runner == "" {
 		return postInboxAction(ctx, client, path+"/unassign", nonce, struct{}{}, "")
 	}
-	return postInboxAction(ctx, client, path+"/assign", nonce, api.AssignRequest{Runner: pin.Runner}, "")
+	var result flow.Result
+	if err := client.Post(ctx, path+"/assign", "mcp-confirm:"+nonce, api.AssignRequest{Runner: pin.Runner}, &result); err != nil {
+		return nil, err
+	}
+	output := mcpCommitResult(result)
+	if len(result.Notes) != 0 {
+		output["notes"] = result.Notes
+	}
+	return output, nil
 }
 
 func prepareAskQuestion(ctx context.Context, client api.Client, _ string, input askQuestionInput) (confirmation[api.FlagRequest], error) {

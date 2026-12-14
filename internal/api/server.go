@@ -470,6 +470,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	}))
 	mux.HandleFunc("GET /v1/items/{id}/release-history", s.releaseHistory)
 	registerRefine(mux, eng)
+	registerRunners(mux, eng)
 	mux.HandleFunc("GET /v1/releases", s.plannedReleases)
 	mux.HandleFunc("GET /v1/releases/{id}", s.plannedRelease)
 	mux.HandleFunc("POST /v1/releases", command(func(r *http.Request, c call, req flow.CreateReleaseRequest) (flow.Result, error) {

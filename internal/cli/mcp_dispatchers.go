@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,11 @@ import (
 
 type listDispatchersInput struct {
 	Workstream string `json:"workstream"`
+}
+
+type listRunnersInput struct {
+	Workstream string `json:"workstream"`
+	Stage      string `json:"stage,omitempty" jsonschema:"refine, plan, execute, release or deploy (execute by default)"`
 }
 
 type dispatcherRefInput struct {
@@ -88,6 +94,22 @@ func (s *mcpSession) registerDispatchers(server *mcp.Server, readOnly *mcp.ToolA
 				return s.fail(err)
 			}
 			return s.reply(views)
+		})
+	mcp.AddTool(server, &mcp.Tool{Name: "list_runners", Annotations: readOnly,
+		Description: "List a workstream stage's stored dispatchers with their free slots, and the runners that checked in for it with their owner and last check-in, as `metronome runners --json` shows them."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, input listRunnersInput) (*mcp.CallToolResult, any, error) {
+			if !flow.ValidWorkstreamName(input.Workstream) {
+				return s.fail(errors.New("invalid workstream name"))
+			}
+			stage := input.Stage
+			if stage == "" {
+				stage = flow.StageExecute
+			}
+			var runners flow.StageRunners
+			if err := s.app.client.Get(ctx, workstreamPath(input.Workstream)+"/runners?stage="+url.QueryEscape(stage), &runners); err != nil {
+				return s.fail(err)
+			}
+			return s.reply(runners)
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "dispatcher_status", Annotations: readOnly,
 		Description: "Read a dispatcher's health: paused, open runs with a live lease and drained, as `metronome dispatcher status --json` shows it."},

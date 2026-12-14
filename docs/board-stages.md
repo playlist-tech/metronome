@@ -129,6 +129,15 @@ Dropping a Backlog card on Refine opens "Who refines REF?" with:
 
 Other people's runners are not listed; the dialog says to hand the item off instead.
 
+On real data the dialog reads `GET /v1/board/refine-runners?workstream=NAME`. Cloud lists the workstream's stored
+refine dispatchers with their free slots. Your runners lists the runners the signed-in person owns that
+[checked in](runners.md#runner-check-ins) for Refine in this workstream or across workstreams; one with no
+check-in for 15 minutes is shown as away. Choosing a runner assigns the item to it with the assign command
+(`POST /v1/items/{id}/assign`) and then starts refining it (`POST /v1/refine/starts`). First free refine runner
+only starts refining it, so it stays unassigned. Both are the commands the CLI and MCP use, under the same
+permission checks. When either is refused, the board shows the reason, undoes the assignment it made, and nothing
+changes. Without a signed-in session nothing is written; choosing says to sign in.
+
 ## Data the board expects
 
 The synthetic generator in `ui/src/syntheticBoard.ts` defines the shapes the board reads. Real reads return
@@ -140,5 +149,5 @@ the same shapes so the components do not change.
 | `DeployEntry` | Deploy column | the Deploy stage: each deploying item's `deploy` status on `/v1/board` |
 | `PlannedRelease`, `ReleaseMember` | Release column, release tags on cards | planned releases: `releases` on `/v1/board` (real) |
 | `Finished` | Done column and page | `GET /v1/board/finished`, a paged read of recently finished items |
-| `RefineRunner` | Runner picker | cloud dispatchers and runner check-ins |
+| `RefineRunner` | Runner picker | cloud dispatchers and runner check-ins: `GET /v1/board/refine-runners` (real) |
 | `Monitor` | Monitors strip and column badges | the workstream's watcher sources |

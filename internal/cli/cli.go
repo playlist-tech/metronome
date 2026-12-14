@@ -229,6 +229,9 @@ Runners (the connector operations):
       --assigned: only items assigned to this runner; without it, items assigned to other runners are still skipped
       METRONOME_REPLIES_FILE: optional JSON review replies written by the command
   dispatch --profile FILE        run one dispatcher per stage in a runner profile (see docs/runners.md)
+      next, run, dispatch and the mcp next_work tool check the runner in for its stage before each claim
+  runners WORKSTREAM [--stage execute|refine|plan|release|deploy] [--json]  list the stage's stored dispatchers
+                         with their free slots, and the runners that checked in, with who owns each and when
   mcp [--runner ID | --write] [--every 5m]  serve list_work, get_brief, my_inbox and the run lifecycle tools over stdio MCP;
                          --runner (or METRONOME_RUNNER) enables claims; --write (no runner or run token) adds confirmed inbox actions; see docs/runners.md
   report RUN [--note TEXT]        renew the lease (heartbeat)
@@ -644,6 +647,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.deploy(ctx, args)
 	case "refine":
 		return a.refine(ctx, args)
+	case "runners":
+		return a.runners(ctx, args)
 	case "next":
 		return a.next(ctx, args)
 	case "run":

@@ -3,7 +3,7 @@
 Status: proposal. The full-stage board exists as a preview, described in [board-stages.md](board-stages.md), and its Done column and page read real finished items. Planned releases, rollout plans and flag cleanup are implemented as described in [SPEC.md](../SPEC.md#26-release). Watchers feeding Backlog, clustering and the pluggable prioritizer are implemented as described in [intake.md](intake.md#watcher-sources) and [runners.md](runners.md#backlog). Stage presets and skip rules are implemented as described in [SPEC.md](../SPEC.md#2-the-loop-seven-stages), and so are
 the refine status, refine dispatchers and the Refine decision (go, no-go or not yet, accepted automatically at or
 below the workstream's `refine_confirm_above` tier), as described there and in [runners.md](runners.md#refine).
-Runner check-ins and choosing who refines from the board are not built yet. The Deploy stage, its adapter contract, the first deploy-watcher adapter and recording a manual deploy (step 5 below) are implemented behind `release.deploy`; see [Deploy work](runners.md#deploy-work). A manual deploy is recorded through the CLI, API or MCP; the board does not record one on real data yet. Nothing else here is implemented. It extends the stage list in [SPEC.md](../SPEC.md) and the runner contract in [runners.md](runners.md).
+Runner check-ins and choosing who refines from the board are implemented as described in [runners.md](runners.md#runner-check-ins) and [board-stages.md](board-stages.md#choosing-who-refines). The Deploy stage, its adapter contract, the first deploy-watcher adapter and recording a manual deploy (step 5 below) are implemented behind `release.deploy`; see [Deploy work](runners.md#deploy-work). A manual deploy is recorded through the CLI, API or MCP; the board does not record one on real data yet. Nothing else here is implemented. It extends the stage list in [SPEC.md](../SPEC.md) and the runner contract in [runners.md](runners.md).
 
 ## The line
 
@@ -175,8 +175,7 @@ A view of the line next to the board: sources on one side, stages as stations wi
 2. Stage presets: a per-workstream stage list, per-item skip rules, and a visible skipped state. Done.
 3. A paged read of recently finished items, for the Done column and page. Done: `GET /v1/board/finished` feeds both
    on real data.
-4. A refine status, refine dispatchers, runner check-ins and choosing who refines from the board. The refine status
-   and refine dispatchers are done; runner check-ins and choosing who refines from the board are not.
+4. A refine status, refine dispatchers, runner check-ins and choosing who refines from the board. Done.
 5. The Deploy stage: the adapter contract and a first deploy-watcher adapter, and recording a manual deploy.
 6. Planned releases with rollout plans and flag cleanup. Done; see [SPEC.md](../SPEC.md#26-release).
 7. Signing off releases and recording deploys from the board.

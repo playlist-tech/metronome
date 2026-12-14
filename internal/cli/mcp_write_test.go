@@ -62,7 +62,7 @@ func TestMCPWriteToolSurface(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	want := append([]string{"ask_human", "decide_refine", "dispatcher_status", "drop_work", "get_brief", "get_item", "list_collaborators", "list_dispatchers", "list_publishers", "list_work", "my_inbox", "next_work", "propose_plan", "renew", "report", "submit_work"}, confirmed...)
+	want := append([]string{"ask_human", "decide_refine", "dispatcher_status", "drop_work", "get_brief", "get_item", "list_collaborators", "list_dispatchers", "list_publishers", "list_runners", "list_work", "my_inbox", "next_work", "propose_plan", "renew", "report", "submit_work"}, confirmed...)
 	want = append(want, readOnly...)
 	slices.Sort(want)
 	if !slices.Equal(got, want) || peer.close() != 0 {

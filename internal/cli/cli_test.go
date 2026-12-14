@@ -780,7 +780,7 @@ func TestAssignmentCommandsAndBoard(t *testing.T) {
 	if out := e.ok("pat@example.com", "assign", "I1", "--runner", "platform"); !strings.Contains(out, "item_assigned") {
 		t.Fatal(out)
 	}
-	if out := e.ok("pat@example.com", "assign", "I1", "--runner", "platform"); out != "no change\n" {
+	if out := e.ok("pat@example.com", "assign", "I1", "--runner", "platform"); out != "note warning: runner platform has never checked in; the item waits until a runner with that name asks for work\nno change\n" {
 		t.Fatal(out)
 	}
 	if out := e.ok("pat", "board"); !strings.Contains(out, "ASSIGNED") || !strings.Contains(out, "platform (by pat@example.com)") {
