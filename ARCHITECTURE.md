@@ -43,7 +43,8 @@ These follow from what SPEC.md and the docs already say:
   intake sources ([stages-design.md](docs/stages-design.md#watchers), [intake.md](docs/intake.md#watcher-sources)).
   A watcher's finding can start agent work by adding a Backlog item, and a workstream can hook its watchers into the
   system that alerts its people, such as a chat tool or a paging service. Whether an alert pages someone is that
-  system's and the team's choice, not Metronome's. Watcher sources today only add Backlog items. Done is not a stage
+  system's and the team's choice, not Metronome's. A watcher notifies through a notifier command the operator
+  registers ([intake.md](docs/intake.md#watcher-notifications)). Done is not a stage
   either; it is where finished work is shown.
 - **Metronome does not run CI.** CI runs the checks and runners run tests inside their own runs. Metronome reads
   check results, records evidence, and may re-run a failed check or restart a stuck pipeline before sending work

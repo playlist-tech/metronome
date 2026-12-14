@@ -48,10 +48,14 @@ like real ones, add their findings to Backlog.
 - The Monitors button opens the Monitors dialog. It opens with one line: "A monitor keeps watching one part of
   your system and adds what it finds to Backlog, so problems are ranked alongside planned work."
   - With monitors, the dialog lists each one with its name, state (healthy, alerting or failing), what it
-    watches, its cadence, its last run and its findings, followed by Add a monitor.
+    watches, its cadence, its last run, its findings and its notification targets (each notifier, destination
+    and whether it fires on a new cluster, a tier escalation or both, or "Notifies: nobody"), with the last
+    notifier failure when one failed, followed by Add a monitor. See
+    [watcher notifications](intake.md#watcher-notifications).
   - With none, it shows three sections: Ideas (error budget, dependency drift, flaky tests, support inbox and
-    release hypotheses, each with one line), What a monitor is not (not paging or alerting, not your tracker
-    sync, not a runner, and never past your limits), and Add a monitor.
+    release hypotheses, each with one line), What a monitor is not (not a replacement for your observability, though
+    it can notify through a notifier your team registers; not your tracker sync, not a runner, and never past
+    your limits), and Add a monitor.
   - Add a monitor says that an operator registers the check as a command that prints `{"findings":[…]}`, and a
     workstream owner adds it with `metronome source add WORKSTREAM NAME --command REGISTRY_NAME --every 15m
     --watch-component COMPONENT --watch-dedupe-key KEY --watch-owner OWNER`. It ends with how findings cluster

@@ -1,12 +1,17 @@
 package cli_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/supervise"
 )
 
 func TestServeMarksOnlyWatcherSourcesAsWatchersInLoopHealth(t *testing.T) {
@@ -75,4 +80,65 @@ func TestServeRunsAStoredWatcherIntoBacklog(t *testing.T) {
 		}
 		return len(full.Items) == 1 && full.Items[0].Watch != nil && full.Items[0].Watch.Findings[0].Evidence[0] == "https://example.com/graphs/1"
 	})
+}
+
+func TestServeNotifiesThroughRegisteredNotifiersAndRecordsFailuresOnHealth(t *testing.T) {
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	dir := t.TempDir()
+	db, config, sent := filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), filepath.Join(dir, "sent.jsonl")
+	report := `{"findings":[{"summary":"timeouts rose","tier":2,"attributes":{"fingerprint":"E1"}},{"summary":"error rate rose","attributes":{"fingerprint":"E2"}}]}`
+	data := map[string]any{
+		"version": 1, "actor": "owner", "operators": []string{"owner"}, "board_url": "https://board.example.com",
+		"commands": []any{
+			map[string]any{"name": "watch", "kind": "intake", "command": []string{"printf", "%s", report}},
+			map[string]any{"name": "chat", "kind": "notify", "command": []string{"sh", "-c", `cat >> "$0"; echo >> "$0"`, sent}},
+			map[string]any{"name": "broken", "kind": "notify", "command": []string{"sh", "-c", "exit 3"}},
+		},
+		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
+	}
+	client, log, _ := startStoredLoopService(t, db, config, data, cli.Deps{Self: []string{os.Args[0], "metronome"}})
+	runLoopCLI(t, client, 1, "source", "add", "default", "checkout-watch", "--command", "watch", "--every", "50ms",
+		"--watch-component", "checkout", "--watch-dedupe-key", "fingerprint", "--watch-owner", "owner", "--watch-notify", "missing=#checkout")
+	runLoopCLI(t, client, 0, "source", "add", "default", "checkout-watch", "--command", "watch", "--every", "50ms",
+		"--watch-component", "checkout", "--watch-dedupe-key", "fingerprint", "--watch-owner", "owner", "--watch-window", "1h",
+		"--watch-notify", "chat=#checkout", "--watch-notify", "broken=team-oncall@both")
+	var watcher supervise.LoopStatus
+	waitFor(t, func() bool {
+		var board api.Board
+		if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
+			t.Fatal(err)
+		}
+		for _, loop := range board.Loops {
+			if loop.Watcher && loop.Target == "checkout-watch" {
+				watcher = loop
+			}
+		}
+		return len(board.Items) == 2 && watcher.Notices != nil && watcher.Notices.Sent == 2 && watcher.Notices.Failed == 2 && watcher.Summary != ""
+	})
+	if watcher.State == "failing" || watcher.Notices.LastError != "notifier broken for team-oncall: exited 3" {
+		t.Fatalf("watcher health = %+v: %s", watcher, log.String())
+	}
+	want := []flow.NotifyTarget{
+		{Notifier: "chat", Destination: "#checkout", On: []flow.NotifyTrigger{flow.NotifyNewCluster}},
+		{Notifier: "broken", Destination: "team-oncall", On: []flow.NotifyTrigger{flow.NotifyNewCluster, flow.NotifyEscalation}},
+	}
+	if !reflect.DeepEqual(watcher.Notify, want) {
+		t.Fatalf("health notify targets = %+v", watcher.Notify)
+	}
+	body, err := os.ReadFile(sent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(body)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("chat notifier got %d notifications: %s", len(lines), body)
+	}
+	var first map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil {
+		t.Fatal(err)
+	}
+	if first["component"] != "checkout" || first["title"] != "timeouts rose" || first["tier"] != float64(2) || first["item_id"] != "I1" ||
+		first["opened_item"] != true || first["link"] != "https://board.example.com/items/I1" || first["destination"] != "#checkout" || first["watcher"] != "checkout-watch" {
+		t.Fatalf("notification = %s", lines[0])
+	}
 }

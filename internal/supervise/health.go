@@ -46,6 +46,15 @@ type LoopStatus struct {
 	MergeHolds int                   `json:"merge_holds"`
 	Gaps       []LoopGap             `json:"gaps,omitempty"`
 	Unroutable *TeamNotifyUnroutable `json:"unroutable,omitempty"`
+	Notify     []flow.NotifyTarget   `json:"notify_targets,omitempty"`
+	Notices    *NoticeStatus         `json:"notifications,omitempty"`
+}
+
+type NoticeStatus struct {
+	Sent         int       `json:"sent"`
+	Failed       int       `json:"failed"`
+	LastError    string    `json:"last_error,omitempty"`
+	LastFailedAt time.Time `json:"last_failed_at,omitzero"`
 }
 
 // LoopGap describes a temporarily suppressed unit of loop work.
@@ -110,7 +119,7 @@ func (h *Health) register(loop Loop) uint64 {
 	h.index[loop.Name] = len(h.loops)
 	h.loops = append(h.loops, LoopStatus{
 		Name: loop.Name, Kind: loop.Kind, Origin: loop.Origin, Revision: loop.Revision, Workstream: loop.Workstream, Target: loop.Target,
-		Skill: loop.Skill, Sandboxed: loop.Sandboxed, Watcher: loop.Watcher, Stage: loop.Stage, EverySeconds: loop.Every.Seconds(), State: "never_run",
+		Skill: loop.Skill, Sandboxed: loop.Sandboxed, Watcher: loop.Watcher, Notify: slices.Clone(loop.Notify), Stage: loop.Stage, EverySeconds: loop.Every.Seconds(), State: "never_run",
 	})
 	return h.next
 }
@@ -398,6 +407,29 @@ func (r *Reporter) SetNotes(notes []string) {
 	r.notesSet = true
 	r.mu.Unlock()
 	r.update(func(s *LoopStatus) { s.Notes = slices.Clone(sanitized) })
+}
+
+func (r *Reporter) Notified(sent int, failures []string) {
+	if r == nil || r.health == nil || (sent == 0 && len(failures) == 0) {
+		return
+	}
+	var last string
+	if len(failures) > 0 {
+		last = r.sanitize(failures[len(failures)-1])
+	}
+	now := r.health.now().UTC()
+	r.update(func(loop *LoopStatus) {
+		status := NoticeStatus{}
+		if loop.Notices != nil {
+			status = *loop.Notices
+		}
+		status.Sent += sent
+		status.Failed += len(failures)
+		if len(failures) > 0 {
+			status.LastError, status.LastFailedAt = last, now
+		}
+		loop.Notices = &status
+	})
 }
 
 func (r *Reporter) SlackAskCounts(status SlackAskStatus) {

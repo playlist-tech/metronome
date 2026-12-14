@@ -1237,6 +1237,7 @@ type Workstream struct {
 	OwnerOnClaim        string                       `json:"owner_on_claim,omitempty"`
 	PlanAutoStart       bool                         `json:"plan_auto_start,omitempty"`
 	RankConfirmAbove    *int                         `json:"-"`
+	Notify              []NotifyTarget               `json:"-"`
 	RefineConfirmAbove  *int                         `json:"-"`
 	AdoptLabel          string                       `json:"adopt_label,omitempty"`
 	Name                string                       `json:"name"`
@@ -1274,6 +1275,7 @@ type WorkstreamView struct {
 	PlanAutoStart    bool              `json:"plan_auto_start"`
 	RankConfirmAbove int               `json:"rank_confirm_above"`
 	RefineConfirm    int               `json:"refine_confirm_above"`
+	Notify           []NotifyTarget    `json:"notify,omitempty"`
 	AdoptLabel       string            `json:"adopt_label,omitempty"`
 	Name             string            `json:"name"`
 	Limits           StageLimits       `json:"limits"`
@@ -1285,7 +1287,7 @@ type WorkstreamView struct {
 func (s *State) WorkstreamViews() []WorkstreamView {
 	out := make([]WorkstreamView, 0, len(s.Workstreams))
 	for name, ws := range s.Workstreams {
-		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), RefineConfirm: ws.RefineConfirmAboveTier(), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings(), Stages: ws.Stages(), StageSkips: slices.Clone(ws.StageSkips)})
+		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), RefineConfirm: ws.RefineConfirmAboveTier(), Notify: slices.Clone(ws.Notify), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings(), Stages: ws.Stages(), StageSkips: slices.Clone(ws.StageSkips)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

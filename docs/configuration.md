@@ -453,7 +453,7 @@ for chart checks and image upgrades.
   registered intake command actors and operators. With authentication off, actors are self-asserted;
   use [OIDC](authentication.md) to verify their identities.
 - `commands`: optional registry of executable argument arrays. Each entry has a unique `name`, `kind`
-  (`intake`, `dispatch` or `publish`), and `command` (argv). Optional `actor` defaults to the instance actor;
+  (`intake`, `dispatch`, `publish` or `notify`, the last for [watcher notifiers](intake.md#watcher-notifications)), and `command` (argv). Optional `actor` defaults to the instance actor;
   `github_owner` and `github_permissions` apply only to intake and publish, and behave for a stored
   publisher as they do for a `publish` entry in the file, including `github_owner: repo`; a stored publisher
   cannot choose another owner. In GitHub App discovery mode, a stored

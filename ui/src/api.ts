@@ -32,7 +32,9 @@ export async function readPeopleSuggestions(workstream: string, query: string, s
 export type UnroutablePR = { pr: string; head: string; base: string; reason: string };
 export type TeamNotifyUnroutable = { count: number; prs: UnroutablePR[]; next?: { repo: string; number: number }; exhausted: boolean };
 export type SkillPin = { name: string; repo: string; source_url: string; path: string; commit: string; digest: string; scripts?: string };
+export type NotifyTarget = { notifier: string; destination: string; on?: ('new_cluster' | 'escalation')[] };
 export type Loop = { name?: string; workstream?: string; kind: string; target?: string; stage?: string; state: string; skill?: string; sandboxed?: boolean; watcher?: boolean;
+  notify_targets?: NotifyTarget[]; notifications?: { sent: number; failed: number; last_error?: string; last_failed_at?: string };
   running?: boolean; last_run_at?: string; last_error?: string; summary?: string; failing_since?: string; stopped_at?: string; merge_holds?: number; unroutable?: TeamNotifyUnroutable };
 
 export async function readUnroutable(after: NonNullable<TeamNotifyUnroutable['next']>, signal: AbortSignal): Promise<TeamNotifyUnroutable> {
