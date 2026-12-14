@@ -150,6 +150,7 @@ func TestBoardPageGroupsQuickEditsKeepEachOther(t *testing.T) {
 	page.eval(`(() => {
 		window.heldReads = [];
 		const fetch = window.fetch;
+		window.unholdReads = () => { window.fetch = fetch; window.heldReads.forEach(release => release()); window.heldReads = []; };
 		window.fetch = (url, options) => {
 			const path = String(url);
 			if (path !== '/v1/board' && !path.startsWith('/v1/events')) return fetch(url, options);
@@ -167,6 +168,6 @@ func TestBoardPageGroupsQuickEditsKeepEachOther(t *testing.T) {
 	if len(got) != 2 || got[0] != "alpha" || got[1] != "beta" {
 		t.Fatalf("groups after two quick adds = %v", got)
 	}
-	page.eval(`(() => { const held = window.heldReads; window.heldReads = []; held.forEach(release => release()); return true; })()`)
+	page.eval(`(() => { window.unholdReads(); return true; })()`)
 	page.waitFor(groupRow("alpha") + ` && ` + groupRow("beta") + ` && ` + groupsLabel + ` === 'Groups: alpha, beta'`)
 }
