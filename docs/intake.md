@@ -158,6 +158,17 @@ command in the instance file's `commands`, the same registry as source commands,
 A notifier takes no `params`, `github_owner` or `github_permissions`. Metronome decides when to call it and
 records the outcome; whether a notification pages someone is the notifier's and the team's choice.
 
+Workstream owners choose a target's destination, so an operator limits where a notifier may send with an
+optional `destination_pattern`, a Go regex matched against the entire destination:
+
+```json
+"commands": [{"name": "chat", "kind": "notify", "command": ["./notify-chat.sh"], "destination_pattern": "#checkout(-[a-z]+)?"}]
+```
+
+A target whose destination does not match is rejected when it is set, and a stored target that no longer
+matches after the operator tightens the pattern is not sent and is recorded as a failure. Without a pattern,
+any destination is accepted.
+
 - **Targets.** A watcher names zero or more notification targets with `--watch-notify NOTIFIER=DESTINATION`,
   repeated for each target. The destination is a string the notifier interprets, such as a channel or a person,
   at most 256 bytes on one line. A target fires on a new cluster by default; end the value with `@escalation`
@@ -186,7 +197,9 @@ records the outcome; whether a notification pages someone is the notifier's and 
   and `opened_item` (false when Backlog was full), `destination`, `link` and a one-line `text`. With
   `board_url` set, `link` is the item's board page, or the workstream's board when no item opened. The
   command runs without GitHub or Metronome credentials, with the instance's secret-file environment and
-  `METRONOME_WORKSTREAM`, and has 30 seconds to exit 0.
+  `METRONOME_WORKSTREAM`, and has 30 seconds to exit 0. All notifiers in one intake round share a 30 second
+  budget, so a slow or hung notifier delays the next round by at most that long: a notifier still running when
+  the budget runs out is stopped, and targets not yet reached are not sent and are recorded as failed.
 - **Failure.** A notifier that exits nonzero or times out does not fail the intake round: the findings are
   already recorded. The watcher's loop health counts sent and failed notifications in `notifications`, with
   the last failure, and lists the watcher's `notify_targets`. A notification decided in a round is sent once;

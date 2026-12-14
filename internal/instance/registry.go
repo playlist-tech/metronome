@@ -13,15 +13,16 @@ import (
 )
 
 type RegisteredCommand struct {
-	GitHubToken       *GitHubToken `json:"github_token,omitempty"`
-	Name              string       `json:"name"`
-	Kind              string       `json:"kind"`
-	Command           []string     `json:"command"`
-	Cancel            []string     `json:"cancel,omitempty"`
-	Actor             string       `json:"actor"`
-	GitHubOwner       string       `json:"github_owner"`
-	GitHubPermissions string       `json:"github_permissions,omitempty"`
-	Params            []Parameter  `json:"params"`
+	GitHubToken        *GitHubToken `json:"github_token,omitempty"`
+	Name               string       `json:"name"`
+	Kind               string       `json:"kind"`
+	Command            []string     `json:"command"`
+	Cancel             []string     `json:"cancel,omitempty"`
+	Actor              string       `json:"actor"`
+	GitHubOwner        string       `json:"github_owner"`
+	GitHubPermissions  string       `json:"github_permissions,omitempty"`
+	Params             []Parameter  `json:"params"`
+	DestinationPattern string       `json:"destination_pattern,omitempty"`
 }
 
 type Parameter struct {
@@ -32,7 +33,8 @@ type Parameter struct {
 
 type registered struct {
 	RegisteredCommand
-	patterns map[string]*regexp.Regexp
+	patterns    map[string]*regexp.Regexp
+	destination *regexp.Regexp
 }
 
 var paramName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
@@ -107,6 +109,11 @@ func (cfg Config) compileCommands(issues *validation.Issues) map[string]register
 				return nil
 			}
 		}
+		if cmd.DestinationPattern != "" && cmd.Kind != "notify" {
+			if issues.Add(path+".destination_pattern", fmt.Errorf("registered command %s: destination_pattern requires notify", cmd.Name)) {
+				return nil
+			}
+		}
 		if (cmd.Kind == "dispatch" || cmd.Kind == "notify") && cmd.GitHubPermissions != "" {
 			if issues.Add(path+".github_permissions", fmt.Errorf("registered command %s: github_permissions requires intake or publish", cmd.Name)) {
 				return nil
@@ -128,6 +135,15 @@ func (cfg Config) compileCommands(issues *validation.Issues) map[string]register
 			return nil
 		}
 		entry := registered{RegisteredCommand: cmd, patterns: map[string]*regexp.Regexp{}}
+		if cmd.Kind == "notify" && cmd.DestinationPattern != "" {
+			pattern, err := regexp.Compile(`\A(?:` + cmd.DestinationPattern + `)\z`)
+			if err != nil {
+				if issues.Add(path+".destination_pattern", fmt.Errorf("registered command %s: invalid destination_pattern", cmd.Name)) {
+					return nil
+				}
+			}
+			entry.destination = pattern
+		}
 		seen := map[string]bool{}
 		for index, p := range cmd.Params {
 			param := validation.Path(path, "params", index)
@@ -315,7 +331,7 @@ func (p *LoopRegistry) ValidateLoop(ws, name, kind, command string, params map[s
 	return nil
 }
 
-func (p *LoopRegistry) ValidateNotifier(command string) error {
+func (p *LoopRegistry) ValidateNotifier(command, destination string) error {
 	if !flow.ValidWorkstreamName(command) || !p.safe(command) {
 		return fmt.Errorf("invalid notifier name")
 	}
@@ -326,11 +342,14 @@ func (p *LoopRegistry) ValidateNotifier(command string) error {
 	if entry.Kind != "notify" {
 		return fmt.Errorf("command %s is not registered for notify", command)
 	}
+	if entry.destination != nil && !entry.destination.MatchString(destination) {
+		return fmt.Errorf("notifier %s does not accept destination %q", command, destination)
+	}
 	return nil
 }
 
-func (p *LoopRegistry) ResolveNotifier(command string) (RegisteredCommand, error) {
-	if err := p.ValidateNotifier(command); err != nil {
+func (p *LoopRegistry) ResolveNotifier(command, destination string) (RegisteredCommand, error) {
+	if err := p.ValidateNotifier(command, destination); err != nil {
 		return RegisteredCommand{}, err
 	}
 	return p.commands[command].RegisteredCommand, nil

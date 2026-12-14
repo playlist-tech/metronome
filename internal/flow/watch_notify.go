@@ -44,7 +44,7 @@ func (t NotifyTarget) equal(o NotifyTarget) bool {
 }
 
 type NotifierPolicy interface {
-	ValidateNotifier(command string) error
+	ValidateNotifier(command, destination string) error
 }
 
 type WatchNotice struct {
@@ -86,11 +86,11 @@ func (d *decider) normalizeNotifyTargets(targets []NotifyTarget) ([]NotifyTarget
 		if policy == nil {
 			return nil, fail(CodeInvalid, "notifier %s is not registered", t.Notifier)
 		}
-		if err := policy.ValidateNotifier(t.Notifier); err != nil {
-			return nil, fail(CodeInvalid, "%s", err)
-		}
 		if strings.TrimSpace(t.Destination) == "" || !singleLineText(t.Destination, maxNotifyDestinationBytes) || HoldsRunToken(t.Destination) {
 			return nil, fail(CodeInvalid, "a notification destination must be nonempty, at most %d bytes and without control characters", maxNotifyDestinationBytes)
+		}
+		if err := policy.ValidateNotifier(t.Notifier, t.Destination); err != nil {
+			return nil, fail(CodeInvalid, "%s", err)
 		}
 		for _, trigger := range t.On {
 			if trigger != NotifyNewCluster && trigger != NotifyEscalation {

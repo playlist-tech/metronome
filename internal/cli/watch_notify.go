@@ -18,7 +18,10 @@ import (
 	"github.com/jystringfellow/metronome/internal/supervise"
 )
 
-const notifierTimeout = 30 * time.Second
+var (
+	notifierTimeout    = 30 * time.Second
+	notifyRoundTimeout = 30 * time.Second
+)
 
 type watchNotification struct {
 	Workstream  string             `json:"workstream"`
@@ -61,6 +64,14 @@ func newWatchNotification(boardURL string, notice flow.WatchNotice, target flow.
 }
 
 func (a *app) notifyWatch(ctx context.Context, registry *instance.LoopRegistry, boardURL string, res flow.Result) {
+	sent, failures := a.sendWatchNotifications(ctx, registry, boardURL, res)
+	supervise.ReporterFrom(ctx).Notified(sent, failures)
+}
+
+func (a *app) sendWatchNotifications(ctx context.Context, registry *instance.LoopRegistry, boardURL string, res flow.Result) (int, []string) {
+	// One budget for every notifier in the round, so a hung notifier cannot hold off the next intake round.
+	round, cancel := context.WithTimeout(ctx, notifyRoundTimeout)
+	defer cancel()
 	sent := 0
 	var failures []string
 	for _, ev := range res.Events {
@@ -73,7 +84,13 @@ func (a *app) notifyWatch(ctx context.Context, registry *instance.LoopRegistry, 
 			continue
 		}
 		for _, target := range notice.Targets {
-			if err := a.runNotifier(ctx, registry, newWatchNotification(boardURL, notice, target), target.Notifier); err != nil {
+			var err error
+			if round.Err() != nil {
+				err = fmt.Errorf("not sent: the round's %s notifier budget ran out", notifyRoundTimeout)
+			} else {
+				err = a.runNotifier(round, registry, newWatchNotification(boardURL, notice, target), target.Notifier)
+			}
+			if err != nil {
 				failures = append(failures, fmt.Sprintf("notifier %s for %s: %s", target.Notifier, target.Destination, err))
 				fmt.Fprintf(a.errOut, "watcher %s/%s: notifier %s failed: %s\n", notice.Workstream, notice.Source, target.Notifier, a.redact(err.Error()))
 				continue
@@ -81,14 +98,14 @@ func (a *app) notifyWatch(ctx context.Context, registry *instance.LoopRegistry, 
 			sent++
 		}
 	}
-	supervise.ReporterFrom(ctx).Notified(sent, failures)
+	return sent, failures
 }
 
 func (a *app) runNotifier(ctx context.Context, registry *instance.LoopRegistry, n watchNotification, notifier string) error {
 	if registry == nil {
 		return fmt.Errorf("notifier %s is not registered", notifier)
 	}
-	cmd, err := registry.ResolveNotifier(notifier)
+	cmd, err := registry.ResolveNotifier(notifier, n.Destination)
 	if err != nil {
 		return err
 	}
@@ -96,6 +113,7 @@ func (a *app) runNotifier(ctx context.Context, registry *instance.LoopRegistry, 
 	if err != nil {
 		return err
 	}
+	round := ctx
 	ctx, cancel := context.WithTimeout(ctx, notifierTimeout)
 	defer cancel()
 	child := loopCommand(ctx, cmd.Command, "notify")
@@ -109,12 +127,15 @@ func (a *app) runNotifier(ctx context.Context, registry *instance.LoopRegistry, 
 		runErr = err
 	}
 	if runErr != nil {
+		if errors.Is(round.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("stopped: the round's notifier budget ran out")
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("did not finish within %s", notifierTimeout)
+		}
 		var exit *exec.ExitError
 		if errors.As(runErr, &exit) {
 			return fmt.Errorf("exited %d", exit.ExitCode())
-		}
-		if ctx.Err() != nil {
-			return fmt.Errorf("did not finish within %s", notifierTimeout)
 		}
 		return fmt.Errorf("failed: %w", runErr)
 	}

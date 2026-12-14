@@ -2711,6 +2711,9 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			if fs.NFlag() != 1 || (*noNotify && len(notifyTargets) > 0) {
 				return usagef("--notify or --no-notify cannot be combined with other settings")
 			}
+			if !*noNotify && len(notifyTargets) == 0 {
+				return nil
+			}
 			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/notify", api.WorkstreamNotifyRequest{Targets: notifyTargets})
 		}
 		if refineConfirmSet {

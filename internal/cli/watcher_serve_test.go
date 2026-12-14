@@ -142,3 +142,50 @@ func TestServeNotifiesThroughRegisteredNotifiersAndRecordsFailuresOnHealth(t *te
 		t.Fatalf("notification = %s", lines[0])
 	}
 }
+
+func TestServeHoldsNotifyTargetsToTheOperatorDestinationPatternAndKeepsDefaultsOnNoNotifyFalse(t *testing.T) {
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	dir := t.TempDir()
+	db, config := filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json")
+	data := map[string]any{
+		"version": 1, "actor": "owner", "operators": []string{"owner"},
+		"commands": []any{
+			map[string]any{"name": "feed", "kind": "intake", "command": []string{"printf", "%s", `{"findings":[]}`}},
+			map[string]any{"name": "chat", "kind": "notify", "command": []string{"true"}, "destination_pattern": "#checkout(-[a-z]+)?"},
+		},
+		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
+	}
+	client, _, _ := startStoredLoopService(t, db, config, data, cli.Deps{Self: []string{os.Args[0], "metronome"}})
+	defaults := func() []flow.NotifyTarget {
+		t.Helper()
+		var board api.Board
+		if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
+			t.Fatal(err)
+		}
+		for _, ws := range board.Workstreams {
+			if ws.Name == "default" {
+				return ws.Notify
+			}
+		}
+		t.Fatal("no default workstream")
+		return nil
+	}
+	if out := runLoopCLI(t, client, 1, "workstream", "set", "default", "--notify", "chat=#payments-oncall"); !strings.Contains(out, "does not accept destination") {
+		t.Fatalf("destination outside the pattern: %s", out)
+	}
+	runLoopCLI(t, client, 1, "source", "add", "default", "checkout-watch", "--command", "feed", "--every", "1h",
+		"--watch-component", "checkout", "--watch-dedupe-key", "fingerprint", "--watch-owner", "owner", "--watch-notify", "chat=https://example.com/hook")
+	runLoopCLI(t, client, 0, "workstream", "set", "default", "--notify", "chat=#checkout-oncall")
+	want := []flow.NotifyTarget{{Notifier: "chat", Destination: "#checkout-oncall", On: []flow.NotifyTrigger{flow.NotifyNewCluster}}}
+	if got := defaults(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("defaults = %+v", got)
+	}
+	runLoopCLI(t, client, 0, "workstream", "set", "default", "--no-notify=false")
+	if got := defaults(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("--no-notify=false changed defaults to %+v", got)
+	}
+	runLoopCLI(t, client, 0, "workstream", "set", "default", "--no-notify=true")
+	if got := defaults(); len(got) != 0 {
+		t.Fatalf("--no-notify=true left defaults %+v", got)
+	}
+}

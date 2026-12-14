@@ -12,7 +12,7 @@ import (
 
 type notifyTestPolicy struct{ loopTestPolicy }
 
-func (notifyTestPolicy) ValidateNotifier(command string) error {
+func (notifyTestPolicy) ValidateNotifier(command, _ string) error {
 	if command != "chat" && command != "pager" {
 		return errors.New("notifier " + command + " is not registered")
 	}

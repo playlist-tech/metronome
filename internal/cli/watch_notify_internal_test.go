@@ -1,11 +1,77 @@
 package cli
 
 import (
+	"encoding/json"
+	"io"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/instance"
 )
+
+func notifierRegistry(t *testing.T) *instance.LoopRegistry {
+	t.Helper()
+	cfg, err := instance.ParseWith([]byte(`{"version":1,"actor":"example","commands":[` +
+		`{"name":"hang","kind":"notify","command":["sleep","30"]},` +
+		`{"name":"chat","kind":"notify","command":["true"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := cfg.LoopPolicy(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return registry
+}
+
+func notifiedResult(t *testing.T, targets ...flow.NotifyTarget) flow.Result {
+	t.Helper()
+	data, err := json.Marshal(flow.WatchNotice{Workstream: "default", Source: "checkout-watch", Component: "checkout", Title: "timeouts rose", Trigger: flow.NotifyNewCluster, Targets: targets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return flow.Result{Events: []flow.Event{{Type: flow.EvWatchNotified, Data: data}}}
+}
+
+func TestRunNotifierReportsATimeoutRatherThanAKilledExit(t *testing.T) {
+	previous := notifierTimeout
+	notifierTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { notifierTimeout = previous })
+	a := &app{errOut: io.Discard}
+	err := a.runNotifier(t.Context(), notifierRegistry(t), watchNotification{Workstream: "default", Destination: "#checkout"}, "hang")
+	if err == nil || err.Error() != "did not finish within 100ms" {
+		t.Fatalf("hung notifier error = %v", err)
+	}
+}
+
+func TestWatchNotificationsStayWithinTheRoundBudget(t *testing.T) {
+	previous := notifyRoundTimeout
+	notifyRoundTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { notifyRoundTimeout = previous })
+	a := &app{errOut: io.Discard}
+	res := notifiedResult(t,
+		flow.NotifyTarget{Notifier: "chat", Destination: "#first"},
+		flow.NotifyTarget{Notifier: "hang", Destination: "#oncall"},
+		flow.NotifyTarget{Notifier: "hang", Destination: "#oncall-2"},
+		flow.NotifyTarget{Notifier: "chat", Destination: "#last"},
+	)
+	start := time.Now()
+	sent, failures := a.sendWatchNotifications(t.Context(), notifierRegistry(t), "", res)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("a hung notifier held the round for %s", elapsed)
+	}
+	want := []string{
+		"notifier hang for #oncall: stopped: the round's notifier budget ran out",
+		"notifier hang for #oncall-2: not sent: the round's 200ms notifier budget ran out",
+		"notifier chat for #last: not sent: the round's 200ms notifier budget ran out",
+	}
+	if sent != 1 || !reflect.DeepEqual(failures, want) {
+		t.Fatalf("sent %d, failures %s", sent, strings.Join(failures, "; "))
+	}
+}
 
 func TestWatchNotificationSaysWhenBacklogWasFull(t *testing.T) {
 	target := flow.NotifyTarget{Notifier: "chat", Destination: "#checkout"}
