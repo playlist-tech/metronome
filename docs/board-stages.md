@@ -55,7 +55,8 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
   dispatchers for Plan, Execute and Release by stage, and GitHub polling for Review. It shows the worst matching
   state; hover or focus summarizes the loops and activating it opens details for each.
 - The capacity chip shows the stage's used/limit: Backlog shows the Ready limit, and Refine, Plan, Execute, Review
-  and Release show their own. Test, Deploy and Done have no limit and no chip. Usage above the limit reads "Over
+  and Release show their own. Refine has a limit, and a chip, only in a workstream that lists it. Test, Deploy
+  and Done have no limit and no chip. Usage above the limit reads "Over
   limit" (danger); a zero limit reads "No capacity" (warning); usage equal to a positive limit reads "Full"
   (warning); other stages show only the counts (info).
 - Execute and Review chips count slot holders, not cards. Below the header, a line splits the holders by where

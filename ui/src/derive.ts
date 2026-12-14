@@ -186,6 +186,11 @@ export function capacityKey(stage: string): CapacityKey | undefined {
   return capacityKeys[stage.toLowerCase()];
 }
 
+export function hasCapacity(stream: Workstream | undefined, stage: string) {
+  const key = capacityKey(stage);
+  return !!key && stream?.limits[key] !== undefined;
+}
+
 function stageCounts(stream: Workstream | undefined, stage: string) {
   const key = capacityKey(stage);
   return { used: key ? stream?.usage[key] ?? 0 : 0, limit: key ? stream?.limits[key] ?? 0 : 0 };

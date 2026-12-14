@@ -383,14 +383,16 @@ func TestBoardPageColumns(t *testing.T) {
 	page := openBoardBrowser(t, api.Handler(eng))
 	page.open("/?workstream=default&open=refine,plan,execute,review,release")
 	for _, column := range []struct{ stage, label string }{
-		{"backlog", "1/1 · Full"}, {"refine", "0/0 · No capacity"}, {"plan", "0/3"}, {"execute", "0/0 · No capacity"}, {"review", "0/8"}, {"release", "0/2"},
+		{"backlog", "1/1 · Full"}, {"plan", "0/3"}, {"execute", "0/0 · No capacity"}, {"review", "0/8"}, {"release", "0/2"},
 	} {
 		page.waitFor(fmt.Sprintf(`document.querySelector('[data-stage=%q] [data-stage-header] [data-capacity=%q]')?.textContent === %q`,
 			column.stage, column.stage, column.label))
 	}
-	page.check(`['test', 'deploy', 'done'].every(stage => document.querySelector('[data-stage="' + stage + '"]') && !document.querySelector('[data-stage="' + stage + '"] [data-capacity]'))`)
+	page.check(`['refine', 'test', 'deploy', 'done'].every(stage => document.querySelector('[data-stage="' + stage + '"]') && !document.querySelector('[data-stage="' + stage + '"] [data-capacity]'))`)
 	ok(eng.SetWorkstreamLimits(t.Context(), "operator", "", "default", flow.PartialLimits{Ready: &zero}))
 	page.waitFor(`document.querySelector('[data-stage="backlog"] [data-capacity="backlog"]')?.textContent === '1/0 · Over limit'`)
+	ok(eng.SetWorkstreamStages(t.Context(), "operator", "", "default", []string{"refine", "plan", "execute", "review", "release"}, nil))
+	page.waitFor(`document.querySelector('[data-stage="refine"] [data-stage-header] [data-capacity="refine"]')?.textContent === '0/3'`)
 }
 
 func TestBoardPageCapacity(t *testing.T) {
@@ -444,7 +446,7 @@ func TestBoardPageCapacity(t *testing.T) {
 		}
 		boardSetView(page, "/?workstream=default&open=refine,plan,execute,review,release")
 		page.waitFor(`!document.querySelector('[aria-label="Capacity"]') &&
-			document.querySelectorAll('[data-stage] [data-capacity]').length === 6 && ` + plainChips)
+			document.querySelectorAll('[data-stage] [data-capacity]').length === 5 && ` + plainChips)
 		for _, stage := range stages {
 			key := strings.ToLower(stage.name)
 			if key == "ready" {
@@ -456,7 +458,7 @@ func TestBoardPageCapacity(t *testing.T) {
 			}
 			checkChip(fmt.Sprintf(`[data-stage="%s"] [data-stage-header]`, key), key, label, stage.tone)
 		}
-		page.check(`['test', 'deploy', 'done'].every(stage => !document.querySelector('[data-stage="' + stage + '"] [data-capacity]'))`)
+		page.check(`['refine', 'test', 'deploy', 'done'].every(stage => !document.querySelector('[data-stage="' + stage + '"] [data-capacity]'))`)
 	}
 	fixture, _, _, _, _ := boardPageFixture(t)
 	example := openBoardBrowser(t, api.Handler(fixture))

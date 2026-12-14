@@ -3,7 +3,7 @@ import { useContext } from 'react';
 import { type Ask, type Board, type HeldThread, type Item, type PR, type ReviewRead, type Run, type Slice, type Workstream } from './api';
 import { criteriaAskRevisions } from './criteria';
 import { useNow } from './clock';
-import { capacity, capacityKey, capacityState, duration, itemAsks, leaseState, skillRef, skillText, slotHolders, validRepo, type Lookup } from './derive';
+import { capacity, capacityState, hasCapacity, duration, itemAsks, leaseState, skillRef, skillText, slotHolders, validRepo, type Lookup } from './derive';
 import { autoMergeHoldText, mergeHoldText, proposalText, reviewHoldReleaseHint } from './nextStep';
 import { BoardLink, Navigation } from './Rail';
 import { boardURL } from './route';
@@ -15,7 +15,7 @@ export function statusText(status: string) {
 }
 
 export function CapacityChip({ stream, stage, named }: { stream: Workstream; stage: string; named?: boolean }) {
-  if (!capacityKey(stage)) return null;
+  if (!hasCapacity(stream, stage)) return null;
   const { state, tone } = capacityState(stream, stage);
   return <Chip size="small" data-capacity={stage.toLowerCase()} data-tone={tone}
     label={[named && stage, capacity(stream, stage), state].filter(Boolean).join(' · ')} />;

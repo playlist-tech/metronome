@@ -7,7 +7,7 @@ import { deploysOf } from './deploys';
 import { donePage, Finished as FinishedAt } from './DoneView';
 import { useFinished } from './finished';
 import { useRefineRunners } from './refineRunners';
-import { capacityKey, chosenStages, sliceColumn, stages as loopStages, type Lookup, type Stage } from './derive';
+import { chosenStages, hasCapacity, sliceColumn, stages as loopStages, type Lookup, type Stage } from './derive';
 import { loopEmptyStage, StageHealthDot, stageLoops, workstreamLoops } from './Health';
 import type { Selection } from './route';
 import { boardDisplay, saveBoardDisplay, type BoardDisplay } from './display';
@@ -488,7 +488,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
     const populated = cards.length > 0;
     const health = healthStage(stage);
     const healthShown = !!health && stageLoops(loops, health).length > 0;
-    const capacityShown = !!workstream && !!capacityKey(stage);
+    const capacityShown = hasCapacity(workstream, stage);
     const monitorShown = monitors.some(monitor => monitor.stage === stage);
     const doneMore = stage === 'Done' && finishedTotal > doneShown;
     const basis = compact ? (populated ? compactBasis : compactEmptyBasis) : !populated ? emptyBasis : stage === 'Release' && releases.length > 0 ? releaseBasis : populatedBasis;
