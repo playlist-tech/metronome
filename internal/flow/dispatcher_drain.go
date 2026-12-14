@@ -230,6 +230,9 @@ func (d *decider) permanentClosure(run *Run, close runClosed) bool {
 			if run.Stage == "release" && ev.Type == EvReleaseDone && (close.Reason == CloseSuperseded || close.Reason == CloseReported) {
 				return true
 			}
+			if run.ReleaseSlice != "" && ev.Type == EvReleaseReported && p.SliceID == run.ReleaseSlice && close.Reason == CloseReported {
+				return true
+			}
 		} else if p.SliceID == run.SliceID && ((close.Reason == CloseSliceDropped && ev.Type == EvSliceDropped) || (close.Reason == CloseSuperseded && ev.Type == EvPRMerged)) {
 			return true
 		}

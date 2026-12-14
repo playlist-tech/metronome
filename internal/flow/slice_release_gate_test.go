@@ -926,6 +926,26 @@ func TestSliceReleaseFailedKeepsReleasePending(t *testing.T) {
 	identicalReplay(h, "I1.1")
 }
 
+func TestSliceReleaseCountsAttemptsAndStalls(t *testing.T) {
+	h := gatedHarness(t, 0, gateChain(true, false))
+	h.approveNext("I1.1", 11)
+	h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+	first, _ := h.claimSliceRelease("")
+	h.ok(h.eng.ReleaseRun(ctx(), "pat", "", first.RunID))
+	h.claimSliceRelease("")
+	h.clock.advance(h.cfg.Lease)
+	h.ok(h.eng.Tick(ctx()))
+	h.eng = h.reload()
+	if it := h.item("I1"); it.ReleaseAttempts != 2 || it.ReleaseStalls != 2 {
+		t.Fatal(it.ReleaseAttempts, it.ReleaseStalls)
+	}
+	third, scoped := h.claimSliceRelease("")
+	h.ok(h.eng.ReportRelease(scoped, "pat", "", third.RunID, releaseFailed))
+	if it := h.item("I1"); it.ReleaseAttempts != 3 || it.ReleaseStalls != 0 {
+		t.Fatal(it.ReleaseAttempts, it.ReleaseStalls)
+	}
+}
+
 func TestSliceReleaseFinalSliceFinishesItem(t *testing.T) {
 	h := gatedHarness(t, 0, gateChain(false, true))
 	h.approveNext("I1.1", 11)

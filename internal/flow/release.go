@@ -733,7 +733,7 @@ func (s *State) applyReleaseReported(e Event) error {
 		if sl == nil {
 			return errUnknown("slice", p.SliceID)
 		}
-		sl.LastRelease = run.ReleaseOutcome
+		sl.LastRelease, it.ReleaseStalls = run.ReleaseOutcome, 0
 		if p.Outcome == "released" {
 			s.sliceReleased(sl)
 		}

@@ -1272,6 +1272,7 @@ func (s *State) apply(e Event) error {
 			r.Stage, r.ReleaseSlice = "release", sl.ID
 			r.CriteriaRevision = it.CriteriaRevision
 			sl.ReleaseRunID = r.ID
+			it.ReleaseAttempts++
 			break
 		}
 		if e.Type == EvReleaseClaimed {
@@ -1386,6 +1387,9 @@ func (s *State) apply(e Event) error {
 				sl.ReleaseRunID = ""
 			default:
 				return fmt.Errorf("unknown release close reason %q", p.Reason)
+			}
+			if p.Reason == CloseReleased || p.Reason == CloseLeaseExpired {
+				s.Items[r.ItemID].ReleaseStalls++
 			}
 			if p.Reason != CloseReported {
 				r.ReleaseOutcome = &ReleaseOutcome{ReleaseReport: ReleaseReport{Outcome: "dropped"}, At: e.At}

@@ -11,9 +11,13 @@ func TestPendingClosureTerminalScope(t *testing.T) {
 		{"plan", CloseSuperseded, EvPlanDropped}, {"plan", CloseSuperseded, EvItemDropped},
 		{"release", CloseSuperseded, EvItemDropped}, {"release", CloseReported, EvReleaseDone},
 		{"release", CloseSuperseded, EvReleaseDone}, {"execute", CloseSliceDropped, EvSliceDropped},
+		{"release", CloseReported, EvReleaseReported},
 	} {
 		for _, same := range []bool{true, false} {
 			run := &Run{ID: "R1", ItemID: "I1", SliceID: "I1.1", Stage: tc.stage}
+			if tc.event == EvReleaseReported {
+				run.ReleaseSlice = "I1.1"
+			}
 			item, slice := "I1", "I1.1"
 			if !same {
 				item, slice = "I2", "I2.1"
