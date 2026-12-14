@@ -103,8 +103,8 @@ function Command({ command, alternative, release }: { command: string; alternati
 
 const feedbackMoveStatuses = ['submitted', 'pr_open', 'in_review', 'approved'];
 
-function Details({ item, lookup, events, selection, actions }: {
-  item: Item; lookup: Lookup; events: BoardEvent[]; selection: Selection; actions?: BoardActions;
+function Details({ item, lookup, events, selection, actions, unavailable }: {
+  item: Item; lookup: Lookup; events: BoardEvent[]; selection: Selection; actions?: BoardActions; unavailable?: string;
 }) {
   const now = useNow();
   const slices = lookup.itemSlices.get(item.id) ?? [];
@@ -295,7 +295,7 @@ function Details({ item, lookup, events, selection, actions }: {
         {shownTab === 'journey' && <Journey item={item} lookup={lookup} refreshKey={events.at(-1)?.seq} />}
         <Box role="tabpanel" hidden={shownTab !== 'activity'} data-tab-panel="activity"><>
     <Section title="History">{history.length ? <ol data-history>{history.map(event => <EventRow key={event.id} event={event} lookup={lookup} />)}</ol> :
-      <Typography color="text.secondary">No recent events.</Typography>}
+      <Typography color="text.secondary">{lookup.eventHistory === 'loading' ? unavailable ?? 'Loading activity…' : 'No recent events.'}</Typography>}
       {events.length === eventLimit && Date.parse(events[0].at) > Date.parse(item.added_at ?? '') &&
         <Typography color="text.secondary">Older events are not loaded. Run metronome events for the full log.</Typography>}
     </Section>
@@ -354,8 +354,8 @@ function Details({ item, lookup, events, selection, actions }: {
   </Box>;
 }
 
-export function ItemDialog({ selection, pending, item, lookup, events, close, restoreFocus, actions, readError }: {
-  selection: Selection; pending: boolean; item?: Item; lookup?: Lookup; events: BoardEvent[];
+export function ItemDialog({ selection, pending, item, lookup, events, unavailable, close, restoreFocus, actions, readError }: {
+  selection: Selection; pending: boolean; item?: Item; lookup?: Lookup; events: BoardEvent[]; unavailable?: string;
   close: () => void; restoreFocus: () => void; actions?: BoardActions; readError?: string;
 }) {
   const tier = item && (['ready', 'shelved', 'planning'].includes(item.status) ? item.predicted_tier : item.confirmed_tier);
@@ -410,6 +410,6 @@ export function ItemDialog({ selection, pending, item, lookup, events, close, re
       </Box>
     </Box>}
     {readError && <Alert severity="error">{readError}</Alert>}
-    {item && lookup && <Details key={item.id} item={item} lookup={lookup} events={events} selection={selection} actions={actions} />}
+    {item && lookup && <Details key={item.id} item={item} lookup={lookup} events={events} unavailable={unavailable} selection={selection} actions={actions} />}
   </Dialog>;
 }

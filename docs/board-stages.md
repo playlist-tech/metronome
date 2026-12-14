@@ -238,6 +238,18 @@ unassign command and of `refine start` that the CLI and MCP use, and writes both
 refused, the board shows the reason and nothing changes. Without a signed-in session nothing is written; choosing
 says to sign in.
 
+## Activity while it loads
+
+The board paints before its event history has been read. Until the first read of the latest events succeeds:
+
+- The Recent activity block in the footer says "Loading activity…", not "No matching events".
+- The History tab of the item dialog says "Loading activity…", not "No recent events."
+- While the read keeps failing, both show the same "Not updated since TIME: REASON" line as the warning above
+  the board, not an empty-history line.
+
+Once history has loaded, a block or tab with nothing to show reads "No matching events" or "No recent events."
+again. The browser test `TestBoardPageActivityLoadingState` in `internal/api` pins this.
+
 ## Data the board expects
 
 The synthetic generator in `ui/src/syntheticBoard.ts` defines the shapes the board reads. Real reads return
