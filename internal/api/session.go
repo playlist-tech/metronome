@@ -228,7 +228,9 @@ func boardAction(r *http.Request) bool {
 	case "criteria":
 		return id == "revise" && action == "" && path == "revise"
 	case "items":
-		return action == "plan/approve" || action == "plan/send-back" || action == "assign" || action == "unassign"
+		return action == "plan/approve" || action == "plan/send-back" || action == "assign" || action == "unassign" || action == "deploy-done"
+	case "releases":
+		return action == "signoff"
 	case "slices":
 		return action == "auto-merge/veto"
 	case "flags":

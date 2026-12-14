@@ -780,6 +780,7 @@ func TestBoardSessionRequestTable(t *testing.T) {
 				"GET /v1/proposals/{id}": true, "POST /v1/proposals/{id}/confirm": true, "POST /v1/proposals/{id}/decline": true,
 				"POST /v1/items/{id}/assign": true, "POST /v1/items/{id}/unassign": true, "POST /v1/items/{id}/plan/approve": true,
 				"POST /v1/items/{id}/plan/send-back": true, "POST /v1/flags/{id}/resolve": true,
+				"POST /v1/items/{id}/deploy-done": true, "POST /v1/releases/{id}/signoff": true,
 				"GET /v1/workstreams/{name}/access": true, "POST /v1/workstreams/{name}/access/request": true, "POST /v1/workstreams/{name}/access/{id}/approve": true,
 				"POST /v1/workstreams/{name}/access/{id}/decline": true, "POST /v1/workstreams/{name}/access/{id}/withdraw": true,
 				"GET /v1/workstreams/{name}/people/suggestions": true}

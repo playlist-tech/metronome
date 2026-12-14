@@ -1,6 +1,7 @@
 import { Box, Button, ButtonBase, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, List, ListItemButton, ListItemText, ListSubheader, Menu, MenuItem, Paper, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { Board, Item, Slice } from './api';
+import type { BoardActions } from './BoardActions';
 import { ItemCard } from './Columns';
 import { deploysOf } from './deploys';
 import { donePage, Finished as FinishedAt } from './DoneView';
@@ -9,6 +10,7 @@ import { chosenStages, sliceColumn, type Lookup } from './derive';
 import { rememberParam as remember, type Selection } from './route';
 import { BoardLink } from './Rail';
 import { useNarrow } from './viewport';
+import { postAction, requestID, responseMessage } from './session';
 import { syntheticHost, type Monitor, type PlannedRelease, type StageState, type StageStatus, type RefineRunner, type SyntheticBoard, type Finished } from './syntheticBoard';
 import type { Tone } from './theme';
 
@@ -274,8 +276,8 @@ function stagesOffFromURL(): StageName[] {
   return allStages.filter(stage => !['Backlog', 'Done'].includes(stage) && off.includes(stage.toLowerCase()));
 }
 
-export function FullBoard({ board, lookup, selection, changes, framed, synthetic, revision }: {
-  board: Board; lookup: Lookup; selection: Selection; changes?: Set<string>; framed?: boolean; synthetic?: SyntheticBoard; revision?: unknown;
+export function FullBoard({ board, lookup, selection, changes, framed, synthetic, revision, actions }: {
+  board: Board; lookup: Lookup; selection: Selection; changes?: Set<string>; framed?: boolean; synthetic?: SyntheticBoard; revision?: unknown; actions?: BoardActions;
 }) {
   const narrow = useNarrow();
   const fill = !!synthetic;
@@ -284,6 +286,8 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   const chosen = chosenStages(board.workstreams.find(stream => stream.name === selection.workstream));
   const stagesOff = chosen ? stagesOffFromList(chosen) : urlStagesOff;
   const [notice, setNotice] = useState<string>();
+  const [noticeError, setNoticeError] = useState(false);
+  const announce = (text: string, error = false) => { setNotice(text); setNoticeError(error); };
   const monitors = synthetic?.monitors ?? monitorsFromWatchers(board, selection.workstream);
   const [choices, setChoices] = useState(choicesFromURL);
   const [doneShown, setDoneShown] = useState(donePage);
@@ -337,8 +341,8 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     const base = { kind: 'deploy' as const, id: entry.id, title: ref };
     const release = releaseFor(entry);
     if (release) return { ...base, ok: false, reason: `${ref} finishes with ${release.name}, not on its own.` };
-    if (status.state === 'needs-person') return synthetic ? { ...base, ok: true, reason: `Drop to record that ${ref} is deployed` }
-      : { ...base, ok: false, reason: `Record a deploy of ${ref} by hand with metronome deploy record; the board does not record deploys.` };
+    if (status.state === 'needs-person') return synthetic || actions ? { ...base, ok: true, reason: `Drop to record that ${ref} is deployed` }
+      : { ...base, ok: false, reason: `Sign in to record that ${ref} is deployed, or record it by hand with metronome deploy record.` };
     return { ...base, ok: false, reason: status.state === 'moving' ? `CI/CD is still deploying ${ref}. It finishes when the pipeline reports.`
       : status.state === 'failed' ? `The deploy of ${ref} failed. Retry or fix forward first.` : `${ref} is waiting to deploy.` };
   };
@@ -359,7 +363,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     return <Decorated key={key} compact={compact} footer={<>
       {status && <StageStatusView status={status} compact={compact} />}
       {release ? <ReleaseTag release={release} onJump={releaseShown ? jumpToRelease : undefined} /> : status && !compact && <Typography variant="caption" color="text.secondary">Finishes when deployed</Typography>}
-      {synthetic && status?.state === 'needs-person' && !release && !compact && <Button size="small" variant="outlined" data-key={`mark-deployed:${entry.id}`} onClick={() => setConfirming(deployCarry(entry, status))}
+      {(synthetic || actions) && status?.state === 'needs-person' && !release && !compact && <Button size="small" variant="outlined" data-key={`mark-deployed:${entry.id}`} onClick={() => setConfirming(deployCarry(entry, status))}
         sx={{ minHeight: 0, py: 0.25, px: 0.75, fontSize: '0.75rem' }}>Mark deployed</Button>}
     </>}>{card}</Decorated>;
   };
@@ -498,16 +502,17 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
         onExpandAll={() => setCollapsedFor(allStages.filter(visible), false)} onCollapseAll={() => setCollapsedFor(allStages.filter(visible), true)} />} />
     <FinishDialog key={confirming?.id ?? 'none'} carry={confirming} release={confirming?.kind === 'release' ? releaseById.get(confirming.id) : undefined}
       deploy={confirming?.kind === 'deploy' ? deployOf.get(confirming.id) : undefined} onClose={() => setConfirming(undefined)}
-      onConfirm={(carry, note) => { setConfirming(undefined); setNotice(carry.kind === 'release'
+      onConfirm={(carry, note) => { setConfirming(undefined); if (synthetic) announce(carry.kind === 'release'
         ? `Prototype: you would sign off ${carry.title}${note ? ` with the note "${note}"` : ''}, and it and its items would move to Done. Nothing changed.`
-        : `Prototype: ${carry.title} would be recorded as deployed by you${note ? ` (${note})` : ''} and move to Done. Nothing changed.`); }} />
+        : `Prototype: ${carry.title} would be recorded as deployed by you${note ? ` (${note})` : ''} and move to Done. Nothing changed.`);
+      else void finishCarry(carry, note, actions, announce); }} />
     {monitorsOpen && <MonitorPanel monitors={monitors} />}
     <RunnerPicker item={assigned ? lookup.items.get(assigned) : undefined} runners={synthetic?.runners ?? []}
       onClose={() => setAssigned(undefined)}
-      onPick={(item, runner) => { setAssigned(undefined); setNotice(runner
+      onPick={(item, runner) => { setAssigned(undefined); announce(runner
         ? `Prototype: ${item.ref} would be assigned to ${runner.name} (${runner.where}) and move to Refine. Nothing changed.`
         : `Prototype: ${item.ref} would move to Refine for the first free refine runner to claim. Nothing changed.`); }} />
-    {notice && <Typography variant="body2" role="status" sx={{ color: 'var(--focus)' }}>{notice}</Typography>}
+    {notice && <Typography variant="body2" role="status" data-finish-error={noticeError || undefined} sx={{ color: noticeError ? 'error.main' : 'var(--focus)' }}>{notice}</Typography>}
     {stagesOff.length > 0 && <Typography variant="body2" color="text.secondary" data-stages-off>
       This workstream's preset turns off {stagesOff.join(', ')}.
     </Typography>}
@@ -537,6 +542,27 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
       })}
     </Box>
   </Stack>;
+}
+
+async function finishCarry(carry: Carry, note: string, actions: BoardActions | undefined, announce: (text: string, error?: boolean) => void) {
+  const what = carry.kind === 'release' ? `sign off ${carry.title}` : `record that ${carry.title} is deployed`;
+  if (!actions) return announce(`Sign in to ${what}. Nothing changed.`, true);
+  const link = carry.kind === 'deploy' && /^https?:\/\/\S+$/.test(note);
+  const body = !note ? {} : link ? { link: note } : { note };
+  const path = carry.kind === 'release' ? `/v1/releases/${carry.id}/signoff` : `/v1/items/${carry.id}/deploy-done`;
+  try {
+    const response = await postAction(path, JSON.stringify(body), requestID(), new AbortController().signal);
+    if (response.ok) {
+      announce(carry.kind === 'release' ? `Signed off ${carry.title}. It and its items moved to Done.` : `Recorded that ${carry.title} is deployed. It moved to Done.`);
+      actions.refresh();
+      return;
+    }
+    announce(`Could not ${what}: ${await responseMessage(response, `the server refused (${response.status})`)}. Nothing changed.`, true);
+    if (response.status === 401) actions.expired();
+    if (response.status === 403) await actions.checkSession();
+  } catch {
+    announce(`Could not confirm whether the board could ${what}. Check the card before trying again.`, true);
+  }
 }
 
 function FinishDialog({ carry, release, deploy, onClose, onConfirm }: {

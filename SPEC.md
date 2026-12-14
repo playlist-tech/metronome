@@ -289,6 +289,8 @@ merge requirement.
     sign-off ask) is finished only if the signing actor could finish it by hand: an instance operator, the open
     sign-off ask's owner, or the item owner or recorded distinct approver. Otherwise the whole sign-off is refused
     as forbidden, naming those members, and finishes nothing; they finish first, or an operator signs off.
+    The full-stage board's Sign off button, and dropping the release on Done, call the same route as the signed-in
+    person after a confirmation, with the optional note.
   - `release.finish` says when items in a planned release finish. `deploy`, the default, leaves them on the
     item-level path above. `release` keeps a member out of item-level Release: when its last slice merges it
     waits as `awaiting_release` without taking a Release slot, cannot be finished by hand, and finishes at
@@ -335,8 +337,9 @@ merge requirement.
   as the adapter with the credentials that command declares (GitHub App owner and permissions, and
   params). The item owner, a distinct recorded approver or an operator can record a deploy run by hand,
   with an optional link, through `POST /v1/items/{id}/deploy-done`, `metronome deploy record` and MCP
-  `record_deploy`; that takes only that item out of an open build run, which stays open for the others. The
-  board does not record deploys on real data. An item finishes when its deploy succeeds, unless it is in a planned release under
+  `record_deploy`; that takes only that item out of an open build run, which stays open for the others. A
+  signed-in person can record it from the full-stage board too, through the same route and permission check
+  (see [Finishing from the board](docs/board-stages.md#finishing-from-the-board)). An item finishes when its deploy succeeds, unless it is in a planned release under
   `release.finish: release`; then it waits for that release's sign-off. `/v1/board` carries each deploying item's status in the board's `StageStatus` shape, which the
   full-stage board's Deploy column reads. See [Deploy work](docs/runners.md#deploy-work).
 

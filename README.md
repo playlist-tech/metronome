@@ -515,7 +515,8 @@ go test ./...
 The React + MUI board at `/` ships inside the Go binary. Item links use `/items/<id>`; old `/ui-v2`
 board and item links redirect to the new URLs. With [board sign-in](docs/authentication.md#board-sign-in), people
 can create workstreams when permitted, manage collaborators as owners/operators, approve and send back plans,
-assign and unassign items, and answer asks as themselves. `whoami` and device completion expose
+assign and unassign items, answer asks, and sign off releases and record manual deploys from the full-stage
+board as themselves. `whoami` and device completion expose
 `operator` and `can_create_workstream`; server role refusals keep open-mode sessions signed in. Mine includes
 workstreams the signed-in actor owns and workstreams containing items they own or are assigned to. Personal
 item cards and counts follow item ownership and assignment. Without a board session, the board stays
