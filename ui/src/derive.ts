@@ -5,6 +5,13 @@ import type { Tone } from './theme';
 
 export const stages = ['Ready', 'Plan', 'Execute', 'Review', 'Release'] as const;
 export type Stage = typeof stages[number];
+export function usesStage(stream: Workstream | undefined, stage: string) {
+  const name = stage.toLowerCase();
+  return name === 'ready' || name === 'backlog' || name === 'done' || !stream?.stages || stream.stages.includes(name);
+}
+export function chosenStages(stream: Workstream | undefined) {
+  return stream?.sources?.stages === 'workstream' ? stream.stages : undefined;
+}
 export function groupBy<Value, Key>(values: Value[], keyOf: (value: Value) => Key) {
   const groups = new Map<Key, Value[]>();
   for (const value of values) {
@@ -54,6 +61,10 @@ export function subjectItem(subject: Subject | undefined, lookup: {
 }): Item | undefined {
   if (!subject) return;
   return subject.kind === 'item' ? lookup.items.get(subject.id) : lookup.items.get(lookup.slices.get(subject.id)?.item_id);
+}
+
+export function itemAsks(lookup: Lookup, itemId: string) {
+  return (lookup.itemFlags.get(itemId) ?? []).filter(ask => lookup.slices.get(ask.subject.id)?.status !== 'dropped');
 }
 
 export const active = (item: Item) => !['done', 'dropped'].includes(item.status);
@@ -144,10 +155,11 @@ export function scopedBoard(board: Board, selection: Selection, lookup: Lookup, 
     flags: board.flags.filter(flag => ids.has(subjectItem(flag.subject, lookup)?.id ?? '')) };
 }
 
-export function sliceColumn(slice: Slice): 'execute' | 'up-next' | 'review' | undefined {
+export function sliceColumn(slice: Slice): 'execute' | 'up-next' | 'test' | 'review' | undefined {
   if (['running', 'flagged', 'stalled'].includes(slice.status)) return 'execute';
   if (slice.status === 'queued') return slice.holds_execute ? 'execute' : 'up-next';
-  if (['submitted', 'pr_open', 'in_review', 'approved'].includes(slice.status)) return 'review';
+  if (['submitted', 'pr_open'].includes(slice.status)) return 'test';
+  if (['in_review', 'approved'].includes(slice.status)) return 'review';
 }
 
 export function slotHolders(full: Board, board: Board, stage: 'execute' | 'review') {
@@ -169,15 +181,29 @@ export function slotHolders(full: Board, board: Board, stage: 'execute' | 'revie
   return { holders, uncounted, hiddenUncounted };
 }
 
-export function capacity(stream: Workstream | undefined, stage: Stage) {
-  const key = stage.toLowerCase() as Lowercase<Stage>;
-  return `${stream?.usage[key] ?? 0}/${stream?.limits[key] ?? 0}`;
+export type CapacityKey = Lowercase<Stage> | 'refine';
+const capacityKeys: Record<string, CapacityKey> = { ready: 'ready', backlog: 'ready', refine: 'refine', plan: 'plan', execute: 'execute', review: 'review', release: 'release' };
+export function capacityKey(stage: string): CapacityKey | undefined {
+  return capacityKeys[stage.toLowerCase()];
 }
 
-export function capacityState(stream: Workstream | undefined, stage: Stage): { state: '' | 'Over limit' | 'No capacity' | 'Full'; tone: Tone } {
-  const key = stage.toLowerCase() as Lowercase<Stage>;
-  const used = stream?.usage[key] ?? 0;
-  const limit = stream?.limits[key] ?? 0;
+export function hasCapacity(stream: Workstream | undefined, stage: string) {
+  const key = capacityKey(stage);
+  return !!key && stream?.limits[key] !== undefined;
+}
+
+function stageCounts(stream: Workstream | undefined, stage: string) {
+  const key = capacityKey(stage);
+  return { used: key ? stream?.usage[key] ?? 0 : 0, limit: key ? stream?.limits[key] ?? 0 : 0 };
+}
+
+export function capacity(stream: Workstream | undefined, stage: string) {
+  const { used, limit } = stageCounts(stream, stage);
+  return `${used}/${limit}`;
+}
+
+export function capacityState(stream: Workstream | undefined, stage: string): { state: '' | 'Over limit' | 'No capacity' | 'Full'; tone: Tone } {
+  const { used, limit } = stageCounts(stream, stage);
   if (used > limit) return { state: 'Over limit', tone: 'danger' };
   if (limit === 0) return { state: 'No capacity', tone: 'warn' };
   if (used === limit) return { state: 'Full', tone: 'warn' };

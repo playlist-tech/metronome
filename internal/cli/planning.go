@@ -18,6 +18,7 @@ import (
 type planFile struct {
 	Slices    []flow.SliceSpec    `json:"slices"`
 	Decisions []flow.PlanDecision `json:"decisions"`
+	Release   *flow.ReleaseChoice `json:"release,omitempty"`
 }
 
 func decodePlanObject(data []byte) (planFile, error) {
@@ -135,11 +136,20 @@ func (a *app) copyPlan(path string) string {
 	return file.Name()
 }
 
+func (a *app) checkIn(ctx context.Context, stage, runner, ws string) {
+	if flow.DispatcherFrom(ctx) != nil || runner == "" || (stage != "execute" && stage != "plan" && stage != "release" && stage != flow.StageRefine) {
+		return
+	}
+	var res flow.Result
+	_ = a.client.Post(ctx, "/v1/runners/check-ins", "", api.CheckInRequest{Runner: runner, Workstream: ws, Stage: stage}, &res)
+}
+
 func (a *app) claimWork(ctx context.Context, stage, runner, slice, ws, item string, assigned bool, githubLogin ...string) (brief, error) {
+	a.checkIn(ctx, stage, runner, ws)
 	switch stage {
 	case "execute":
 		if item != "" {
-			return brief{}, usagef("--item requires --stage plan or release")
+			return brief{}, usagef("--item requires --stage refine, plan or release")
 		}
 		return a.claim(ctx, runner, slice, ws, assigned, githubLogin...)
 	case "plan":
@@ -151,8 +161,13 @@ func (a *app) claimWork(ctx context.Context, stage, runner, slice, ws, item stri
 			return brief{}, usagef("--slice cannot be used with --stage release")
 		}
 		return a.claimRelease(ctx, runner, ws, item, assigned)
+	case flow.StageRefine:
+		if slice != "" {
+			return brief{}, usagef("--slice cannot be used with --stage refine")
+		}
+		return a.claimRefine(ctx, runner, ws, item, assigned)
 	default:
-		return brief{}, usagef("--stage must be execute, plan or release")
+		return brief{}, usagef("--stage must be execute, refine, plan or release")
 	}
 	var res flow.Result
 	if err := a.client.Post(ctx, "/v1/plan/claims", a.requestID, api.PlanClaimRequest{RunnerID: runner, Workstream: ws, ItemID: item, Assigned: assigned}, &res); err != nil {
@@ -161,6 +176,9 @@ func (a *app) claimWork(ctx context.Context, stage, runner, slice, ws, item stri
 	a.credentials.remember(res.RunToken)
 	claim, ok := flow.PlanClaimFrom(res)
 	if !ok {
+		if len(res.Notes) > 0 {
+			return brief{}, fmt.Errorf("the claim returned no planning run: %s", strings.Join(res.Notes, "; "))
+		}
 		return brief{}, fmt.Errorf("the claim returned no planning run")
 	}
 	b := brief{Brief: api.PlanBriefClaim(claim), runToken: res.RunToken, notes: res.Notes}

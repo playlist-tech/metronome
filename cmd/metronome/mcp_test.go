@@ -188,7 +188,7 @@ func TestMCPOverProcessStdio(t *testing.T) {
 }
 
 func TestMCPToolSurfaceOverProcessStdio(t *testing.T) {
-	read := []string{"ask_human", "dispatcher_status", "drop_work", "get_brief", "get_item", "list_collaborators", "list_dispatchers", "list_publishers", "list_work", "my_inbox", "next_work", "propose_plan", "renew", "report", "submit_work"}
+	read := []string{"ask_human", "decide_refine", "dispatcher_status", "drop_work", "get_brief", "get_item", "list_collaborators", "list_dispatchers", "list_publishers", "list_runners", "list_work", "my_inbox", "next_work", "propose_plan", "renew", "report", "submit_work"}
 	for _, mode := range []string{"default", "runner", "write"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -201,7 +201,7 @@ func TestMCPToolSurfaceOverProcessStdio(t *testing.T) {
 			case "write":
 				args = append(args, "--write")
 				want = append(want, "add_collaborator", "remove_collaborator", "answer_ask", "approve_plan", "ask_question", "assign_runner", "change_owner", "drop_plan", "drop_slice",
-					"finish_release", "fix_forward_release", "hand_off", "merge_pr", "revise_criteria", "send_back_plan", "sign_off_release", "start_plan", "take_back_handoff", "unassign_runner")
+					"finish_release", "fix_forward_release", "hand_off", "merge_pr", "record_deploy", "revise_criteria", "send_back_plan", "sign_off_release", "start_plan", "take_back_handoff", "unassign_runner")
 				want = append(want, "list_proposals", "get_proposal", "list_rules", "propose_action", "confirm_proposal", "decline_proposal", "withdraw_proposal", "add_rule", "remove_rule", "share_rule", "unshare_rule", "copy_rule")
 				want = append(want, "add_dispatcher", "set_dispatcher", "remove_dispatcher", "pause_dispatcher", "resume_dispatcher")
 				want = append(want, "add_publisher", "set_publisher", "remove_publisher", "pause_publisher", "resume_publisher")
@@ -240,7 +240,7 @@ func TestMCPToolSurfaceOverProcessStdio(t *testing.T) {
 			for _, tool := range result.Tools {
 				got = append(got, tool.Name)
 				if mode == "write" {
-					if slices.Contains([]string{"list_proposals", "get_proposal", "list_rules", "list_dispatchers", "dispatcher_status", "list_publishers"}, tool.Name) && (tool.Annotations == nil || !tool.Annotations.ReadOnlyHint) {
+					if slices.Contains([]string{"list_proposals", "get_proposal", "list_rules", "list_dispatchers", "dispatcher_status", "list_publishers", "list_runners"}, tool.Name) && (tool.Annotations == nil || !tool.Annotations.ReadOnlyHint) {
 						t.Errorf("%s is not annotated read-only", tool.Name)
 					}
 					continue

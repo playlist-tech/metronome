@@ -501,6 +501,8 @@ func (d *decider) mergeReadinessBlocker(sl *Slice, it *Item, headSHA string) str
 		return "no longer ready: the current head is not approved"
 	case !sl.PR.ChecksRecorded || !sl.PR.ChecksGreen:
 		return "no longer ready: checks are not green"
+	case len(it.MissingEvidence()) > 0:
+		return "no longer ready: acceptance criteria need evidence"
 	}
 	var dependents []string
 	for _, id := range it.Slices {

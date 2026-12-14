@@ -11,12 +11,13 @@ export const Navigation = createContext<Open>(() => {});
 export function BoardLink({ selection, ...props }: { selection: Selection } & ComponentProps<typeof Link>) {
   const open = useContext(Navigation);
   const url = boardURL(selection);
-  return <Link {...props} href={url} onClick={event => open(event, url, selection.item ? event.currentTarget.dataset.key : undefined)} />;
+  return <Link {...props} href={url} onClick={event => open(event, boardURL(selection), selection.item ? event.currentTarget.dataset.key : undefined)} />;
 }
 
-export function Star({ name, preferences }: { name: string; preferences: Preferences }) {
+export function Star({ name, preferences, compact }: { name: string; preferences: Preferences; compact?: boolean }) {
   const selected = preferences.favorites.has(name);
-  return <IconButton aria-label={`Favorite ${name}`} aria-pressed={selected} onClick={() => preferences.toggleFavorite(name)}>
+  return <IconButton aria-label={`Favorite ${name}`} aria-pressed={selected} onClick={() => preferences.toggleFavorite(name)}
+    size={compact ? 'small' : 'medium'} sx={compact ? { p: 0.5, color: selected ? 'var(--warn)' : 'var(--muted)', '& span': { fontSize: '0.9375rem', lineHeight: 1 } } : undefined}>
     <span aria-hidden="true">{selected ? '★' : '☆'}</span>
   </IconButton>;
 }
@@ -36,6 +37,33 @@ export function EmptyFinder({ filter, identity, query, focusMe, surface }: {
     filter === 'favorites' ? 'No favorites yet. Star a workstream to keep it here.' :
     filter === 'mine' ? 'No matching work for your identity.' : 'No workstreams'}</Typography>;
 }
+
+const recentKey = 'metronome.recent';
+function readRecent(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(recentKey) ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string').slice(0, 5) : [];
+  } catch {
+    return [];
+  }
+}
+
+const groupKeyPrefix = 'metronome.rail.';
+function readGroupChoices(): Map<string, boolean> {
+  try {
+    const choices = new Map<string, boolean>();
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+      if (!key?.startsWith(groupKeyPrefix)) continue;
+      const value = localStorage.getItem(key);
+      if (value === 'open' || value === 'collapsed') choices.set(key.slice(groupKeyPrefix.length), value === 'open');
+    }
+    return choices;
+  } catch {
+    return new Map();
+  }
+}
+const groupSection = (name: string) => name ? `group:${name}` : 'ungrouped';
 
 export function Rail({ board, selection, explicitWorkstream, streams, matches, labelsFrom, preferences, query, setQuery, narrow, shown, close, opened, focusMe, actor, newWorkstream }: {
   board: Board; selection: Selection; streams: StreamCount[]; matches: Item[]; labelsFrom: Item[]; preferences: Preferences;
@@ -72,17 +100,32 @@ export function Rail({ board, selection, explicitWorkstream, streams, matches, l
       '&[aria-current="page"]': { bgcolor: 'var(--accent)', color: 'var(--accent-text)', fontWeight: 600 },
     }}
     selection={{ ...selection, item: undefined, label }} aria-current={selection.label === label ? 'page' : undefined}>{label} · {count}</BoardLink>;
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
-  function toggleGroup(sectionKey: string) {
-    setCollapsedGroups(current => {
-      const next = new Set(current);
-      if (next.has(sectionKey)) next.delete(sectionKey);
-      else next.add(sectionKey);
+  const [groupChoices, setGroupChoices] = useState<Map<string, boolean>>(readGroupChoices);
+  const [recent, setRecent] = useState<string[]>(readRecent);
+  const visitedWorkstream = selection.workstream;
+  useEffect(() => {
+    if (!visitedWorkstream) return;
+    const groups = board.workstreams.find(ws => ws.name === visitedWorkstream)?.groups;
+    const owning = groups?.length ? groups.map(groupSection) : [groupSection('')];
+    setGroupChoices(current => owning.every(section => current.get(section)) ? current :
+      new Map([...current, ...owning.map(section => [section, true] as const)]));
+    setRecent(current => {
+      const next = [visitedWorkstream, ...current.filter(name => name !== visitedWorkstream)].slice(0, 5);
+      try { localStorage.setItem(recentKey, JSON.stringify(next)); } catch { return next; }
       return next;
     });
+  }, [visitedWorkstream]);
+  const groupOpen = (sectionKey: string) => Boolean(query.trim()) || (groupChoices.get(sectionKey) ?? false);
+  function toggleGroup(sectionKey: string) {
+    // Search shows every group expanded, so a toggle there would save a choice the person cannot see.
+    if (query.trim()) return;
+    const open = !(groupChoices.get(sectionKey) ?? false);
+    setGroupChoices(current => new Map(current).set(sectionKey, open));
+    try { localStorage.setItem(groupKeyPrefix + sectionKey, open ? 'open' : 'collapsed'); } catch { return; }
   }
   const hasGroups = board.workstreams.some(ws => (ws.groups?.length ?? 0) > 0);
   const grouped = hasGroups ? groupStreams(streams) : [];
+  const compactRail = hasGroups && !query.trim();
   const renderStreamRow = ({ ws, activeCount, mineCount }: StreamCount, sectionKey?: string) => {
     const loops = workstreamLoops(board, ws.name);
     const healthId = sectionKey ? `finder-health:${sectionKey}:${ws.name}` : `finder-health-${ws.name}`;
@@ -91,7 +134,7 @@ export function Rail({ board, selection, explicitWorkstream, streams, matches, l
         <BoardLink data-key={sectionKey ? `ws:${sectionKey}:${ws.name}` : `ws:${ws.name}`} className="finder-link mono" underline="none"
           selection={{ ...selection, workstream: ws.name, group: undefined, item: undefined }}
           sx={{
-            flex: 1, minWidth: 0, px: 1, py: 0.5, borderRadius: '8px', fontSize: '0.875rem', fontWeight: 600,
+            flex: 1, minWidth: 0, px: 1, py: 0.375, borderRadius: '8px', fontSize: '0.8125rem', fontWeight: 600,
             color: 'var(--text)',
             '&:hover': { bgcolor: 'var(--surface-2)' },
             '&[aria-current="page"]': { bgcolor: 'var(--accent)', color: 'var(--accent-text)' },
@@ -101,11 +144,12 @@ export function Rail({ board, selection, explicitWorkstream, streams, matches, l
         <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
           {selection.filter === 'mine' ? `${mineCount} mine` : activeCount}
         </Typography>
-        <Star name={ws.name} preferences={preferences} />
+        <Star name={ws.name} preferences={preferences} compact />
       </Stack>
       <FinderHealth name={ws.name} loops={loops} id={healthId} />
     </Box>;
   };
+  const sectionLabel = { px: 1, fontSize: '0.6875rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--muted)' } as const;
   return <Drawer variant={narrow ? 'temporary' : 'permanent'} open={!narrow || shown} onClose={close}
     slotProps={{ transition: { onEnter: opened } }}
     ModalProps={{ disableAutoFocus: true }} sx={{ flex: '0 0 264px', '& .MuiDrawer-paper': {
@@ -115,7 +159,7 @@ export function Rail({ board, selection, explicitWorkstream, streams, matches, l
     <Stack component="nav" aria-label="Workstream finder" id="rail" spacing={2} p={2}>
       <TextField id="search" label="Search" size="small" value={query} onChange={event => setQuery(event.target.value)}
         slotProps={{ htmlInput: { 'aria-label': 'Find a workstream or item' } }} />
-      <Stack direction="row" gap={0.75} id="tabs">
+      {!compactRail && <Stack direction="row" gap={0.75} id="tabs">
         {(['all', 'favorites', 'mine'] as const).map(filter => <BoardLink key={filter} data-key={`tab:${filter}`}
           underline="none"
           sx={{
@@ -126,9 +170,11 @@ export function Rail({ board, selection, explicitWorkstream, streams, matches, l
           }}
           selection={{ ...selection, workstream: explicitWorkstream, filter, item: undefined }}
           aria-current={(selection.filter ?? 'all') === filter ? 'page' : undefined}>{filter[0].toUpperCase() + filter.slice(1)}</BoardLink>)}
-      </Stack>
+      </Stack>}
+      {compactRail && selection.filter && selection.filter !== 'all' && <BoardLink data-key="clear-filter" underline="hover" sx={{ fontSize: '0.8125rem' }}
+        selection={{ ...selection, workstream: explicitWorkstream, filter: 'all', item: undefined }}>Showing {selection.filter} only. Show all</BoardLink>}
       {newWorkstream}
-      <Stack spacing={1} id="workstreams" aria-label="Workstreams">
+      <Stack spacing={0.25} id="workstreams" aria-label="Workstreams">
         {hasGroups && <BoardLink data-key="group:" className="group-link" underline="none"
           selection={{ ...selection, workstream: undefined, group: undefined, item: undefined }}
           sx={{
@@ -137,10 +183,49 @@ export function Rail({ board, selection, explicitWorkstream, streams, matches, l
             '&[aria-current="page"]': { bgcolor: 'var(--accent)', color: 'var(--accent-text)' },
           }}
           aria-current={!selection.workstream && selection.group === undefined ? 'page' : undefined}>All workstreams</BoardLink>}
-        {hasGroups ? grouped.map(group => {
-          const sectionKey = group.name ? `group:${group.name}` : 'ungrouped';
+        {compactRail ? <>
+          <Typography sx={sectionLabel}>Favorites</Typography>
+          {streams.filter(entry => preferences.favorites.has(entry.ws.name)).map(entry => renderStreamRow(entry, 'favorites'))}
+          {!streams.some(entry => preferences.favorites.has(entry.ws.name)) && <Typography variant="body2" color="text.secondary" sx={{ px: 1 }}>Star a workstream to keep it here.</Typography>}
+          {(() => {
+            const recents = recent.filter(name => !preferences.favorites.has(name)).map(name => streams.find(entry => entry.ws.name === name)).filter((entry): entry is StreamCount => !!entry);
+            return recents.length > 0 && <>
+              <Typography sx={{ ...sectionLabel, pt: 1 }}>Recent</Typography>
+              {recents.map(entry => renderStreamRow(entry, 'recent'))}
+            </>;
+          })()}
+          <Typography sx={{ ...sectionLabel, pt: 1 }}>Groups</Typography>
+          {grouped.map(group => {
+            const key = groupSection(group.name);
+            const expanded = groupOpen(key);
+            const listId = `rail-group-members:${key}`;
+            return <Box key={key} className="rail-group" data-group={group.name}>
+              <Stack direction="row" alignItems="center" gap={0.25}>
+                <IconButton size="small" aria-expanded={expanded} aria-controls={listId} data-group-toggle={key}
+                  aria-label={`${expanded ? 'Collapse' : 'Expand'} group ${group.label}`}
+                  onClick={() => toggleGroup(key)} sx={{ width: 24, height: 24, fontSize: '0.75rem', color: 'var(--muted)' }}>
+                  <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+                </IconButton>
+                {group.name ? <BoardLink data-key={`group:${group.name}`} className="group-link" underline="none"
+                  selection={{ ...selection, workstream: undefined, group: group.name, item: undefined }}
+                  sx={{
+                    display: 'flex', flex: 1, minWidth: 0, justifyContent: 'space-between', px: 0.75, py: 0.5, borderRadius: '8px', fontSize: '0.8125rem', fontWeight: 700, color: 'var(--text)',
+                    '&:hover': { bgcolor: 'var(--surface-2)' }, '&[aria-current="page"]': { bgcolor: 'var(--accent)', color: 'var(--accent-text)' },
+                  }}
+                  aria-current={!selection.workstream && selection.group === group.name ? 'page' : undefined}>
+                  <span>{group.label}</span><Typography component="span" variant="caption" color="text.secondary">{group.streams.length}</Typography>
+                </BoardLink> : <Typography component="span" sx={{ flex: 1, px: 0.75, py: 0.5, fontSize: '0.8125rem', fontWeight: 700 }}>{group.label}
+                  <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>{group.streams.length}</Typography></Typography>}
+              </Stack>
+              {expanded && <Stack id={listId} spacing={0.125} sx={{ pl: 2.5, pt: 0.25 }}>
+                {group.streams.map(entry => renderStreamRow(entry, `members:${key}`))}
+              </Stack>}
+            </Box>;
+          })}
+        </> : hasGroups ? grouped.map(group => {
+          const sectionKey = groupSection(group.name);
           const listId = `rail-group-list:${sectionKey}`;
-          const expanded = Boolean(query.trim()) || !collapsedGroups.has(sectionKey);
+          const expanded = groupOpen(sectionKey);
           return <Box key={sectionKey} className="rail-group" data-group={group.name}>
             <Stack direction="row" alignItems="center" gap={0.25}>
               <IconButton size="small" data-group-toggle={sectionKey} aria-expanded={expanded} aria-controls={listId}
@@ -166,7 +251,7 @@ export function Rail({ board, selection, explicitWorkstream, streams, matches, l
                 {group.streams.length}
               </Typography>
             </Stack>
-            {expanded && <Stack id={listId} spacing={0.75} sx={{ pl: 1.5, pt: 0.5 }}>
+            {expanded && <Stack id={listId} spacing={0.125} sx={{ pl: 1.5, pt: 0.25 }}>
               {group.streams.map(entry => renderStreamRow(entry, sectionKey))}
             </Stack>}
           </Box>;

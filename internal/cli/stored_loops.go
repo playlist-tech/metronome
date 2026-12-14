@@ -144,6 +144,9 @@ func (s *storedLoops) readSource(ctx context.Context, ws string, source flow.Sto
 	if err != nil {
 		return nil, &flow.Error{Code: flow.CodeConflict, Message: "source query failed: " + redact(err.Error())}
 	}
+	if req.Items == nil {
+		return []flow.BacklogItem{}, nil
+	}
 	return *req.Items, nil
 }
 
@@ -223,6 +226,7 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 		spec := entry.spec
 		schedule := instance.Schedule{Every: spec.Every}
 		loop := supervise.Loop{Name: name, Origin: "stored", Revision: entry.revision, Kind: "intake", Workstream: entry.ws, Target: spec.Name, Every: schedule.Interval()}
+		loop.Watcher = entry.source != nil && !entry.publisher && entry.source.Watch != nil
 		if entry.dispatcher != nil {
 			loop.Kind, loop.Stage = "dispatch", entry.dispatcher.Stage
 			loop.Skill, loop.Sandboxed = entry.dispatcher.Skill, entry.dispatcher.Sandboxed
@@ -289,6 +293,11 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 			}
 			round = func(ctx context.Context, local *app) error {
 				return local.publishRoute(ctx, path, cmd.GitHubOwner, cmd.GitHubPermissions, 100, cmd.Command, options)
+			}
+		} else if entry.stored != nil && entry.stored.Stage == flow.PublisherStageDeploy {
+			ws, publisher := entry.ws, spec.Name
+			round = func(ctx context.Context, local *app) error {
+				return local.deployPublisherRound(ctx, ws, publisher, cmd, env)
 			}
 		} else if entry.stored != nil {
 			path := "/v1/workstreams/" + url.PathEscape(entry.ws) + "/publishers/" + url.PathEscape(spec.Name)

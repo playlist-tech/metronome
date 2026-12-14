@@ -118,28 +118,30 @@ const (
 )
 
 type itemAdded struct {
-	Source         string      `json:"source,omitempty"`
-	SourceTarget   string      `json:"source_target,omitempty"`
-	Criteria       []string    `json:"criteria,omitempty"`
-	After          []string    `json:"after,omitempty"`
-	PRs            []string    `json:"prs,omitempty"`
-	PRsComplete    bool        `json:"prs_complete,omitempty"`
-	Workstream     string      `json:"workstream,omitempty"`
-	ItemID         string      `json:"item_id"`
-	Ref            string      `json:"ref"`
-	Title          string      `json:"title"`
-	Intent         string      `json:"intent"`
-	Details        string      `json:"details,omitempty"`
-	Labels         []string    `json:"labels,omitempty"`
-	Owner          string      `json:"owner"`
-	OwnerDefaulted bool        `json:"owner_defaulted,omitempty"`
-	Value          float64     `json:"value"`
-	PredictedTier  int         `json:"predicted_tier"`
-	Rank           int         `json:"rank"`
-	Slices         []SliceSpec `json:"slices,omitempty"`
-	TierDefaulted  bool        `json:"tier_defaulted,omitempty"`
-	Started        string      `json:"started,omitempty"`
-	Takeover       *Takeover   `json:"takeover,omitempty"`
+	Source         string       `json:"source,omitempty"`
+	SourceTarget   string       `json:"source_target,omitempty"`
+	Criteria       []string     `json:"criteria,omitempty"`
+	After          []string     `json:"after,omitempty"`
+	PRs            []string     `json:"prs,omitempty"`
+	PRsComplete    bool         `json:"prs_complete,omitempty"`
+	Workstream     string       `json:"workstream,omitempty"`
+	ItemID         string       `json:"item_id"`
+	Ref            string       `json:"ref"`
+	Title          string       `json:"title"`
+	Intent         string       `json:"intent"`
+	Details        string       `json:"details,omitempty"`
+	Labels         []string     `json:"labels,omitempty"`
+	Owner          string       `json:"owner"`
+	OwnerDefaulted bool         `json:"owner_defaulted,omitempty"`
+	Value          float64      `json:"value"`
+	PredictedTier  int          `json:"predicted_tier"`
+	Rank           int          `json:"rank"`
+	RankReason     string       `json:"rank_reason,omitempty"`
+	Slices         []SliceSpec  `json:"slices,omitempty"`
+	TierDefaulted  bool         `json:"tier_defaulted,omitempty"`
+	Started        string       `json:"started,omitempty"`
+	Takeover       *Takeover    `json:"takeover,omitempty"`
+	Rollout        *RolloutPlan `json:"rollout,omitempty"`
 }
 
 type itemRef struct {
@@ -151,6 +153,7 @@ type planStarted struct {
 	Workstream string `json:"workstream"`
 	PlanPreconditions
 	ExpectedAuthored *PlanStartAuthored `json:"expected_authored,omitempty"`
+	Reason           string             `json:"reason,omitempty"`
 }
 
 type planDropped struct {
@@ -300,6 +303,7 @@ type heartbeat struct {
 
 type runClosed struct {
 	RemoteTerminated bool               `json:"remote_terminated,omitempty"`
+	Interrupted      bool               `json:"interrupted,omitempty"`
 	Request          *handoffRequestRef `json:"request,omitempty"`
 	Note             string             `json:"note,omitempty"`
 	RunID            string             `json:"run_id"`
@@ -434,6 +438,22 @@ func (s *State) apply(e Event) error {
 		}
 	case EvCriteriaRevised, EvCriteriaPRSynced:
 		return s.applyCriteria(e)
+	case EvCriterionEvidenceRecorded:
+		var p CriterionEvidenceRequest
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		return s.applyCriterionEvidence(e, p)
+	case EvRefineStarted, EvRefineClaimed, EvRefineDecided, EvRefineAccepted, EvRefineSentBack, EvWorkstreamRefineConfirmSet:
+		return s.applyRefine(e)
+	case EvRunnerCheckedIn:
+		return s.applyRunnerCheckIn(e)
+	case EvItemRanked, EvItemRankProposed, EvWorkstreamRankConfirmSet:
+		return s.applyRanking(e)
+	case EvFindingRecorded, EvFindingsDropped:
+		return s.applyFinding(e)
+	case EvFindingReacted:
+		return s.applyFindingReaction(e)
 	case EvTriageAskRecorded, EvTriageAskCleared:
 		return s.applyTriageAsk(e)
 	case EvReviewHoldRecorded, EvReviewHoldCleared:
@@ -480,6 +500,16 @@ func (s *State) apply(e Event) error {
 			return err
 		}
 		ws.OwnerOnClaim = p.OwnerOnClaim
+	case EvWorkstreamPlanAutoStartSet:
+		var p planAutoStartSet
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		ws := s.Workstreams[p.Workstream]
+		if ws == nil {
+			return errUnknown("workstream", p.Workstream)
+		}
+		ws.PlanAutoStart = p.PlanAutoStart
 	case EvWorkstreamAdoptLabelSet:
 		var p adoptLabelSet
 		if err := json.Unmarshal(e.Data, &p); err != nil {
@@ -497,7 +527,7 @@ func (s *State) apply(e Event) error {
 		}
 		it := s.Items[p.ItemID]
 		if it == nil {
-			it = &Item{ID: p.ItemID, Workstream: p.Workstream, Ref: p.Ref, Title: p.Title, Intent: p.Intent, Owner: p.Owner, SourceOwner: p.Owner, Rank: p.Rank, TierDefaulted: p.TierDefaulted, AddedAt: e.At, Labels: []string{}, Slices: []string{}}
+			it = &Item{ID: p.ItemID, Workstream: p.Workstream, Ref: p.Ref, Title: p.Title, Intent: p.Intent, Owner: p.Owner, SourceOwner: p.Owner, Rank: p.Rank, sourceRank: p.Rank, TierDefaulted: p.TierDefaulted, AddedAt: e.At, Labels: []string{}, Slices: []string{}}
 			s.Items[it.ID] = it
 			s.byRef[it.Ref] = it.ID
 		} else if it.Status != ItemReady {
@@ -607,7 +637,14 @@ func (s *State) apply(e Event) error {
 		} else if ws == nil {
 			return errUnknown("workstream", p.Workstream)
 		}
-		if err := replaySettings(limitFields, &ws.OwnLimits, &ws.stored.limits, ws.settingDefaults().builtInLimits, p.Limits, p.Own); err != nil {
+		builtIn := ws.settingDefaults().builtInLimits
+		if p.Own == nil && !limitsPayloadHas(e.Data, "refine") {
+			p.Limits.Refine = builtIn.Refine
+			if ws.stored.limits != nil {
+				p.Limits.Refine = ws.stored.limits.Refine
+			}
+		}
+		if err := replaySettings(limitFields, &ws.OwnLimits, &ws.stored.limits, builtIn, p.Limits, p.Own); err != nil {
 			return err
 		}
 		s.Workstreams[p.Workstream] = ws
@@ -650,12 +687,17 @@ func (s *State) apply(e Event) error {
 			PRsComplete: p.PRsComplete,
 			Started:     p.Started,
 			Takeover:    p.Takeover,
+			Rollout:     p.Rollout,
 			Value:       p.Value, PredictedTier: p.PredictedTier, Rank: p.Rank,
 			PlannedSlices: p.Slices, TierDefaulted: p.TierDefaulted,
 			Status: ItemReady, AddedAt: e.At, Slices: []string{},
 			OwnerFromSource: true,
 		}
 		s.Items[p.ItemID].resetPRCheck()
+		s.Items[p.ItemID].sourceRank = p.Rank
+		if p.RankReason != "" {
+			s.Items[p.ItemID].Ranking = &Ranking{Rank: p.Rank, Reason: p.RankReason, By: RankBySource, At: e.At}
+		}
 		if p.Takeover != nil {
 			s.Items[p.ItemID].takeoverSeq = e.Seq
 		}
@@ -757,7 +799,7 @@ func (s *State) apply(e Event) error {
 		if e.Type == EvItemRestored {
 			want = ItemShelved
 		}
-		planningRefresh := e.Type == EvItemUpdated && s.canRefreshInPlanning(it)
+		planningRefresh := e.Type == EvItemUpdated && s.canRefreshInFlight(it)
 		if it.Status != want && !planningRefresh {
 			return fail(CodeConflict, "item %s is %s, not %s", it.ID, it.Status, want)
 		}
@@ -773,7 +815,7 @@ func (s *State) apply(e Event) error {
 		if planningRefresh {
 			break
 		}
-		it.Rank = p.Rank
+		it.applySourceRank(p.Rank)
 		if e.Type == EvItemRestored || !slices.Equal(it.PRs, p.PRs) || it.PRsComplete != p.PRsComplete {
 			it.resetPRCheck()
 		}
@@ -889,6 +931,7 @@ func (s *State) apply(e Event) error {
 			return errUnknown("item", p.ItemID)
 		}
 		it.Status, it.HoldsPlan, it.PredictedTier = ItemExecuting, false, p.ConfirmedTier
+		it.ProposedRelease = nil
 		it.planGen++
 		it.PlanApprovedBy = e.Actor
 		it.PlanConfirmedTier = true
@@ -965,6 +1008,7 @@ func (s *State) apply(e Event) error {
 		it.ApprovalOverrides = nil
 		it.ProposalSource, it.HandProposer, it.ProposalRunner = "", "", ""
 		it.ProposedBy, it.ProposalRun = "", ""
+		it.ProposedRelease = nil
 		it.PlanSentBack, it.SendBackReason = true, p.Reason
 		it.SendBackReasonStale = false
 		it.PlanResume, it.PlanStalledAt = ResumeSentBack, e.At
@@ -1012,6 +1056,7 @@ func (s *State) apply(e Event) error {
 			it.RetiredCriteria[id] = RetiredCriteria{Criteria: slices.Clone(sl.Criteria), CriteriaMetadata: sl.CriteriaMetadata.Clone()}
 			delete(s.Slices, id)
 		}
+		s.withdrawPlannedMembership(it)
 		it.Slices = []string{}
 		it.Status, it.HoldsPlan, it.ConfirmedTier = ItemPlanning, true, 0
 		it.tierConfirmed = false
@@ -1036,6 +1081,8 @@ func (s *State) apply(e Event) error {
 			sl.PendingCriteriaSync = nil
 		}
 		it.Status, it.HoldsPlan, it.Proposal = ItemDropped, false, nil
+		it.ProposedRelease = nil
+		it.Finish = &ItemFinish{At: e.At, How: FinishDropped, By: e.Actor}
 		it.ProposalDecisions = nil
 		it.ProposalSkill = nil
 		it.withdrawnDecisions = nil
@@ -1049,6 +1096,7 @@ func (s *State) apply(e Event) error {
 			return err
 		}
 		it.Status, it.HoldsPlan, it.Front, it.Proposal = ItemReady, false, true, nil
+		it.ProposedRelease = nil
 		it.ProposalDecisions = nil
 		it.ProposalSkill = nil
 		it.ApprovedRevision = 0
@@ -1141,6 +1189,9 @@ func (s *State) apply(e Event) error {
 			if it != nil && it.ReleaseFailure == f.ID {
 				it.ReleaseFailure = ""
 			}
+			if it != nil && it.Status == ItemDeploying && it.Deploy != nil && p.Resolution == flagAnswered {
+				it.Deploy.Answered = true
+			}
 			if it != nil && it.Status == ItemPlanning && f.Ask != AskApprove && it.PlanRunID == "" && len(it.Proposal) == 0 && len(s.openFlagsFor(f.Subject)) == 0 {
 				if it.PlanResume == ResumeSentBack {
 					it.PlanStalledAt = e.At
@@ -1174,6 +1225,18 @@ func (s *State) apply(e Event) error {
 			return errUnknown("workstream", p.Workstream)
 		}
 		ws.Repos = p.Repos
+	case EvWorkstreamStagesSet:
+		var p workstreamStages
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		return s.applyWorkstreamStagesSet(p)
+	case EvStageSkipped:
+		var p stageSkipped
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		return s.applyStageSkipped(p)
 	case EvWorkstreamGroupsSet:
 		var p workstreamGroups
 		if err := json.Unmarshal(e.Data, &p); err != nil {
@@ -1308,6 +1371,12 @@ func (s *State) apply(e Event) error {
 		if p.Note != "" {
 			r.LastNote = p.Note
 		}
+		if r.Stage == "deploy" {
+			if err := s.applyDeployRunClosed(r, p.Reason, p.Interrupted); err != nil {
+				return err
+			}
+			break
+		}
 		if r.Stage == "release" && r.ReleaseSlice != "" {
 			sl := s.Slices[r.ReleaseSlice]
 			switch p.Reason {
@@ -1340,6 +1409,16 @@ func (s *State) apply(e Event) error {
 				}
 				r.ReleaseOutcome = &ReleaseOutcome{ReleaseReport: ReleaseReport{Outcome: outcome}, At: e.At}
 				it.LastRelease = r.ReleaseOutcome
+			}
+			break
+		}
+		if r.Stage == StageRefine {
+			it := s.Items[r.ItemID]
+			switch p.Reason {
+			case CloseReported, CloseReleased, CloseLeaseExpired, CloseFlagged, CloseSuperseded:
+				it.RefineRunID = ""
+			default:
+				return fmt.Errorf("unknown refine close reason %q", p.Reason)
 			}
 			break
 		}
@@ -1993,7 +2072,14 @@ func (s *State) apply(e Event) error {
 		if err != nil {
 			return err
 		}
+		var p itemDone
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
 		it.Status, it.HoldsPlan, it.HoldsRelease, it.SliceReleaseSlot = ItemDropped, false, false, false
+		it.HoldsRefine, it.RefineRunID = false, ""
+		it.ProposedRelease = nil
+		it.Finish = &ItemFinish{At: e.At, How: FinishDropped, By: e.Actor, Reason: p.Reason}
 		it.ReleaseSignoff, it.ReleaseFailure = "", ""
 		it.ReleaseVerified = false
 		it.PlanResume, it.PlanStalledAt = "", time.Time{}
@@ -2004,12 +2090,19 @@ func (s *State) apply(e Event) error {
 			return err
 		}
 		it.Status, it.HoldsRelease, it.SliceReleaseSlot = ItemDone, false, false
+		it.Finish = &ItemFinish{At: e.At, How: FinishDeployed, By: e.Actor}
 		for _, sl := range s.itemSlices(it.ID) {
 			sl.HoldsReview, sl.HoldsExecute = false, false
 			sl.holdSavedReview = false
 		}
+	case EvDeployStarted, EvDeployClaimed, EvDeployReported, EvDeployRecorded, EvItemRolloutUpdated:
+		return s.applyDeploy(e)
 	case EvReleaseReported:
 		return s.applyReleaseReported(e)
+	case EvPlannedReleaseCreated, EvPlannedReleaseJoined, EvReleaseProposed, EvPlannedReleaseStarted, EvRolloutStepWoken, EvRolloutSlotTaken,
+		EvRolloutStepReported, EvRolloutAdvanced, EvRolloutResumed, EvPlannedReleaseSignedOff, EvFlagCleanupFiled,
+		EvPlannedReleaseAbandoned:
+		return s.applyPlannedRelease(e)
 	case EvReleaseFixForward:
 		return s.applyReleaseFixForward(e)
 	case EvReleaseDone:
@@ -2017,7 +2110,18 @@ func (s *State) apply(e Event) error {
 		if err != nil {
 			return err
 		}
+		var p releaseDone
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		if p.By == "" {
+			p.By = e.Actor
+		}
 		it.Status, it.HoldsRelease, it.SliceReleaseSlot = ItemDone, false, false
+		it.Finish = &ItemFinish{At: e.At, How: FinishReleased, By: p.By, Release: p.RunID}
+		if p.Signoff != "" || p.RunID == "" {
+			it.Finish.SignedOffBy = p.By
+		}
 		it.ReleaseSignoff, it.ReleaseFailure = "", ""
 		it.ReleaseVerified = false
 	case EvWaitsNotified:

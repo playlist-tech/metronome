@@ -412,8 +412,10 @@ approval in a separate request, even when the owner launched the planner. Withou
 claimant can propose through the run, and a different actor must approve.
 
 While `serve` runs, open <http://127.0.0.1:7340/> for the read-only board. Search for a workstream or item,
-check workstream capacity and recent activity, then open a workstream to see cards in Ready, Plan, Execute,
-Review and Release. Open a card for its slices, PRs, runs, assignment, asks, recent events and CLI next step.
+check workstream capacity and recent activity, then open a workstream to see its board. Every workstream shows the
+[full-stage board](docs/board-stages.md), with a column for each stage between Backlog and Done and a Done view next
+to Board and Flow. A workstream that lists its own `stages` shows only those; one on the built-in stage list shows the
+full line. Open a card for its slices, PRs, runs, assignment, asks, recent events and CLI next step.
 The overview shows Workstreams, Needs attention, Running and In review tiles; workstream views omit them.
 Workstreams counts each visible workstream once, with a group-specific total on group overviews.
 Needs attention breaks down waiting asks, lease warnings, slice issues and over-cap reviewers. Running counts all runs
@@ -421,16 +423,17 @@ in visible workstreams even when item filters hide their cards. In review counts
 not Review slot reservations. The approver note and reviewer panel show instance-wide load against the cap,
 even on group views where attention is group-scoped.
 The finder also shows supervised loop health, helping distinguish a quiet workstream from a failing loop.
-Each matching Kanban column shows one dot for the worst state among its applicable loops: hover or focus for a summary,
+Each matching board column shows one dot for the worst state among its applicable loops: hover or focus for a summary,
 or activate for details on every matching loop. The workstream health pill lists all applicable loops when expanded
 and opens when a loop first fails or stops; you can collapse it without the next unhealthy refresh reopening it.
 Workstream, group (`/?group=NAME`), item and filter links are shareable; label and Mine filters do not change capacity totals.
 When workstreams have `groups` configured, the finder rail organizes them into collapsible group sections and
 the overview groups workstream cards by section, with each group link opening a scoped view of its workstreams.
-Capacity chips on each overview card and Kanban column header show used/limit, without a repeated strip in the
+Capacity chips on each overview card and board column header show used/limit, without a repeated strip in the
 selected workstream header. Over limit uses the danger
 tone, Full and No capacity (0/0) use the warning tone, and below-limit stages show only the counts in the info tone.
-Execute and Review chips count slot holders, not cards. Below each chip, the split shows where holders' slice cards
+Backlog shows the Ready limit; Test, Deploy and Done have no chip.
+Execute and Review chips count slot holders, not cards. Below the header, the split shows where holders' slice cards
 are, including holders with no slice card. Expand it to see the slices and open their items. A card hidden by a filter
 keeps its slot and is marked “hidden by filter” rather than counted as here. The header also notes cards that hold
 no slot in their own column, using a plain line instead of a list when usage is zero.
@@ -515,7 +518,8 @@ go test ./...
 The React + MUI board at `/` ships inside the Go binary. Item links use `/items/<id>`; old `/ui-v2`
 board and item links redirect to the new URLs. With [board sign-in](docs/authentication.md#board-sign-in), people
 can create workstreams when permitted, manage collaborators as owners/operators, approve and send back plans,
-assign and unassign items, and answer asks as themselves. `whoami` and device completion expose
+assign and unassign items, answer asks, and sign off releases and record manual deploys from the full-stage
+board as themselves. `whoami` and device completion expose
 `operator` and `can_create_workstream`; server role refusals keep open-mode sessions signed in. Mine includes
 workstreams the signed-in actor owns and workstreams containing items they own or are assigned to. Personal
 item cards and counts follow item ownership and assignment. Without a board session, the board stays

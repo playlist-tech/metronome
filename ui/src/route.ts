@@ -4,15 +4,24 @@ const boardPath = '/';
 const itemPath = '/items/';
 
 export type Filter = 'all' | 'favorites' | 'mine';
-export type Selection = { workstream?: string; group?: string; item?: string; label?: string; filter?: Filter };
+export type View = 'flow' | 'done';
+export type Selection = { workstream?: string; group?: string; item?: string; label?: string; filter?: Filter; view?: View; attention?: boolean; fill?: boolean;
+  off?: string;
+};
 
-export function boardURL({ workstream, group, item, label, filter }: Selection = {}) {
+const routeChange = 'metronome:route';
+
+export function boardURL({ workstream, group, item, label, filter, view, attention, fill, off }: Selection = {}) {
   const path = item ? itemPath + encodeURIComponent(item) : boardPath;
   const params = new URLSearchParams();
   if (workstream) params.set('workstream', workstream);
   else if (group !== undefined) params.set('group', group);
   if (label) params.set('label', label);
   if (filter && filter !== 'all') params.set('filter', filter);
+  if (view) params.set('view', view);
+  if (attention) params.set('attention', '1');
+  if (fill) params.set('fill', '1');
+  if (off && workstream && workstream === new URLSearchParams(location.search).get('workstream')) params.set('off', off);
   return params.size ? `${path}?${params}` : path;
 }
 
@@ -29,10 +38,21 @@ function readRoute() {
   return {
     item, workstream, group,
     proposal: params.get('proposal') ?? undefined,
+    view: (['flow', 'done'].includes(params.get('view') ?? '') ? params.get('view') : undefined) as View | undefined,
+    attention: params.get('attention') === '1' ? true : undefined,
+    fill: params.get('fill') === '1' ? true : undefined,
+    off: params.get('off') || undefined,
     label: params.get('label')?.trim().replace(/\s+/g, ' ').toLowerCase(),
     filter: (filter === 'favorites' || filter === 'mine' ? filter : 'all') as Filter,
     fromCard: history.state?.fromCard as string | undefined,
   };
+}
+
+export function forgetParams(keys: string[]) {
+  const next = new URLSearchParams(location.search);
+  for (const key of keys) next.delete(key);
+  history.replaceState(history.state, '', next.size ? `${location.pathname}?${next}` : location.pathname);
+  window.dispatchEvent(new Event(routeChange));
 }
 
 export function useRoute() {
@@ -40,7 +60,11 @@ export function useRoute() {
   useEffect(() => {
     const update = () => setRoute(readRoute());
     window.addEventListener('popstate', update);
-    return () => window.removeEventListener('popstate', update);
+    window.addEventListener(routeChange, update);
+    return () => {
+      window.removeEventListener('popstate', update);
+      window.removeEventListener(routeChange, update);
+    };
   }, []);
   return {
     route,

@@ -345,6 +345,33 @@ func TestPollIgnoresOldMergedPRFromReusedBranch(t *testing.T) {
 	}
 }
 
+func TestPollDiscoversPRMergedBeforeSubmitWasRecorded(t *testing.T) {
+	clock := time.Date(2026, 12, 11, 18, 0, 0, 0, time.UTC)
+	now := func() time.Time {
+		clock = clock.Add(time.Minute)
+		return clock
+	}
+	eng := discoveryEngineWithConfig(t, flow.DefaultConfig(), now, flow.SliceSpec{Title: "Example", Repo: "acme/app"})
+	before := slice(t, eng)
+	claimedAt := before.ClaimedAt()
+	if !before.SubmittedAt.After(claimedAt) {
+		t.Fatal("the run must be claimed before its submit is recorded:", claimedAt, before.SubmittedAt)
+	}
+	mergedAt := claimedAt.Add(before.SubmittedAt.Sub(claimedAt) / 2)
+	mergeCommit := strings.Repeat("b", 40)
+	pr := &github.PullRequest{Snapshot: github.Snapshot{Repo: before.Repo, Number: 7, HeadSHA: "abc", State: github.PRMerged, MergedBy: "pat", MergeCommit: mergeCommit, MergedAt: mergedAt}}
+	source := &discoverySource{lookup: func(_, _ string) (*github.PullRequest, error) { return pr, nil }}
+	_, poll := discoveryPoll(t, eng, source)
+	res := poll()
+	wantRecorded(t, res, "pr-opened", "merged")
+	if req := res.Recorded[1].Request; req.By != "pat" || req.MergeCommit != mergeCommit || !req.MergedAt.Equal(mergedAt) {
+		t.Fatal(req)
+	}
+	if sl := slice(t, eng); sl.Status != flow.SliceMerged || sl.PR == nil || sl.PR.Number != 7 {
+		t.Fatal(sl)
+	}
+}
+
 func TestPollForkIgnoresOldDiscoveredMerge(t *testing.T) {
 	cfg := flow.DefaultConfig()
 	cfg.Forks = map[string]string{"acme/app": "example/app"}

@@ -118,14 +118,21 @@ GH_TOKEN=$(printenv "$var") gh api "repos/$repo/pulls"
 
 An organisation's repositories are covered only after the App is installed in that organisation (or on
 those repositories) with the permissions the command needs; see [App permissions](#app-permissions).
-Each round looks up installations for at most the first three repositories of each owner it names; when
-none of them has one, the owner is treated as not installed without looking up the rest.
+Each round looks up the owner's installation once, and when the owner has one, checks that it covers each
+repository the round names, with at most 20 repository lookups per owner per round. Results are remembered
+for five minutes, so repositories past the bound are checked in later rounds. An owner without an installation
+is not installed for any of its repositories; for an owner with one, only the repositories its installation does
+not cover (a selected-repositories installation, or a deleted, renamed or transferred repository, which
+GitHub answers with 404 or a redirect) are treated as not installed, so covered repositories still get the
+owner's token. A repository whose lookup answers any other HTTP status, such as 403 or a 5xx that outlasts
+retries, is held and reported as not yet checked for that repository only, is named with its status on standard
+error, and is not looked up again for five minutes. Any other lookup failure fails the round.
 When a repository's owner has no installation, the round still runs for every other owner. Each such
 repository is reported once per round, for example
 `owner acme: the GitHub App is not installed (install it in the org to publish for acme/app)`, on the loop's
 standard error, in loop health (`notes` and the board's loop summary or last error) and, for a stored
 publisher, in `metronome publisher list`. Standard error names every such repository; loop health keeps
-the first three notes plus one `the GitHub App is not installed for N more target(s)` note, and the loop
+the first three notes plus one `N more target(s) need attention` note, and the loop
 summary leads with only the first note and a `(+N more in notes)` count, so the round's own summary is not
 truncated away. Notes describe the latest round only: a round with no uncovered repository, or one that
 fails before it resolves owners, clears them. A publisher stops the batch at the first transition from such a
@@ -134,8 +141,12 @@ only through those. The withheld transition and every one after it, whatever the
 are offered again under the usual retry rules, in order, never dropped and never posted without a token.
 A child that skips sequence numbers at or below the last one it handled therefore still receives the
 withheld transition once the App is installed. The round reports the withheld count and fails,
-and keeps doing so until the App is installed or the repository leaves the workstream. An installation that
-does not cover a repository it was not granted fails in `gh` as an ordinary error, as above.
+and keeps doing so until the App is installed or the repository leaves the workstream. The failure reads
+`N transition(s) stay pending; cursor at M` first, then the bounded notes, so the count and cursor survive the
+300-character cut of loop health's last error however many repositories are uncovered. A repository the owner's
+installation does not cover is reported as `the GitHub App installation does not cover <repo>`. A repository
+past the round's 20-lookup bound is held for that round too, but reported as
+`<repo> is not yet checked against the GitHub App installation (it is checked in a later round; no action needed)`.
 
 `github_owner: repo` is accepted only in discovery mode. With `METRONOME_GITHUB_APP_INSTALLATION_ID` set,
 `serve` and `config check` refuse it with

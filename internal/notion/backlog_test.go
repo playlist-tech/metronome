@@ -1105,3 +1105,32 @@ func TestItemsContextUnsetUnchanged(t *testing.T) {
 		}
 	}
 }
+
+func TestItemsKeepDeployingAndRefiningItemsHeld(t *testing.T) {
+	for _, status := range []flow.ItemStatus{flow.ItemDeploying, flow.ItemRefining} {
+		rows := []any{testRow(testID(12), "status", testOption("progress", "In progress")), testRow(testID(13), "status", testOption("progress", "In progress"))}
+		options := testItems()
+		options.Local = map[string]flow.ItemStatus{"notion:" + testID(12): status}
+		client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/data_sources/"+testSource:
+				fixture(t, w, "status-schema")
+			case r.Method == "POST":
+				testJSON(w, queryList(rows...))
+			default:
+				testJSON(w, queryList())
+			}
+		})
+		items, err := client.Items(t.Context(), options, io.Discard)
+		if err != nil || len(items) != 2 {
+			t.Fatal(status, items, err)
+		}
+		claimed := map[string]string{}
+		for _, item := range items {
+			claimed[item.Ref] = item.ClaimedBy
+		}
+		if claimed["notion:"+testID(12)] != "" || claimed["notion:"+testID(13)] != "status In progress" {
+			t.Fatal(status, claimed)
+		}
+	}
+}

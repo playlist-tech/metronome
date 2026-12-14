@@ -73,6 +73,9 @@ func (e *Engine) checkSourceAdoption(ctx context.Context, actor, requestID, work
 	if source == nil {
 		return nil, errUnknown("source", name)
 	}
+	if source.Watch != nil {
+		return nil, fail(CodeConflict, "source %q is a watcher; refs cannot be adopted into a watcher source", name)
+	}
 	if len(refs) == 0 {
 		return nil, fail(CodeInvalid, "source adoption needs at least one ref")
 	}

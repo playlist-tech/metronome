@@ -18,24 +18,25 @@ import (
 )
 
 type BacklogItem struct {
-	Criteria         []string    `json:"criteria,omitempty"`
-	CriteriaWithheld bool        `json:"criteria_withheld,omitempty"`
-	After            []string    `json:"after,omitempty"`
-	PRs              []string    `json:"prs,omitempty"`
-	PRsComplete      bool        `json:"prs_complete,omitempty"`
-	Ref              string      `json:"ref"`
-	Title            string      `json:"title"`
-	Intent           string      `json:"intent"`
-	Details          string      `json:"details,omitempty"`
-	Labels           []string    `json:"labels,omitempty"`
-	Owner            string      `json:"owner"`
-	OwnerDefaulted   bool        `json:"owner_defaulted,omitempty"`
-	Value            float64     `json:"value"`
-	PredictedTier    *int        `json:"predicted_tier,omitempty"`
-	Slices           []SliceSpec `json:"slices,omitempty"`
-	ClaimedBy        string      `json:"claimed_by,omitempty"`
-	Started          string      `json:"started,omitempty"`
-	Takeover         *Takeover   `json:"takeover,omitempty"`
+	Criteria         []string     `json:"criteria,omitempty"`
+	CriteriaWithheld bool         `json:"criteria_withheld,omitempty"`
+	After            []string     `json:"after,omitempty"`
+	PRs              []string     `json:"prs,omitempty"`
+	PRsComplete      bool         `json:"prs_complete,omitempty"`
+	Ref              string       `json:"ref"`
+	Title            string       `json:"title"`
+	Intent           string       `json:"intent"`
+	Details          string       `json:"details,omitempty"`
+	Labels           []string     `json:"labels,omitempty"`
+	Owner            string       `json:"owner"`
+	OwnerDefaulted   bool         `json:"owner_defaulted,omitempty"`
+	Value            float64      `json:"value"`
+	PredictedTier    *int         `json:"predicted_tier,omitempty"`
+	Slices           []SliceSpec  `json:"slices,omitempty"`
+	ClaimedBy        string       `json:"claimed_by,omitempty"`
+	Started          string       `json:"started,omitempty"`
+	Takeover         *Takeover    `json:"takeover,omitempty"`
+	Rollout          *RolloutPlan `json:"rollout,omitempty"`
 }
 
 type Takeover struct {
@@ -209,6 +210,11 @@ func normaliseBacklog(items []BacklogItem) ([]BacklogItem, error) {
 		if err := checkSourceField(bi.Ref, "started", bi.Started); err != nil {
 			return nil, err
 		}
+		rollout, err := normaliseRollout(bi.Ref, bi.Rollout)
+		if err != nil {
+			return nil, err
+		}
+		items[i].Rollout = rollout
 		if takeover := bi.Takeover; takeover != nil {
 			if strings.TrimSpace(takeover.Assignee) == "" || strings.TrimSpace(takeover.State) == "" {
 				return nil, fail(CodeInvalid, "backlog item %q takeover needs assignee and state", bi.Ref)
@@ -274,6 +280,51 @@ func backlogPositions(items []BacklogItem) (map[string]int, error) {
 	return positions, nil
 }
 
+func normaliseRollout(ref string, plan *RolloutPlan) (*RolloutPlan, error) {
+	if plan == nil {
+		return nil, nil
+	}
+	if len(plan.Audiences) > maxRolloutAudiences {
+		return nil, fail(CodeInvalid, "backlog item %q rollout names %d audiences, want at most %d", ref, len(plan.Audiences), maxRolloutAudiences)
+	}
+	out := RolloutPlan{Flag: plan.Flag, HealthCheck: plan.HealthCheck, Observation: plan.Observation, Rollback: plan.Rollback}
+	for _, audience := range plan.Audiences {
+		if err := checkRolloutField(ref, "audience", audience, 200); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(audience) == "" {
+			return nil, fail(CodeInvalid, "backlog item %q rollout has an empty audience", ref)
+		}
+		out.Audiences = append(out.Audiences, audience)
+	}
+	for _, field := range []struct {
+		name, value string
+		limit       int
+	}{{"flag", out.Flag, 200}, {"health_check", out.HealthCheck, 500}, {"observation", out.Observation, 500}, {"rollback", out.Rollback, 500}} {
+		if err := checkRolloutField(ref, field.name, field.value, field.limit); err != nil {
+			return nil, err
+		}
+	}
+	if out.Flag == "" && len(out.Audiences) == 0 && out.HealthCheck == "" && out.Observation == "" && out.Rollback == "" {
+		return nil, nil
+	}
+	return &out, nil
+}
+
+func checkRolloutField(ref, name, value string, limit int) error {
+	if utf8.RuneCountInString(value) > limit || !utf8.ValidString(value) || strings.ContainsFunc(value, unicode.IsControl) || HoldsRunToken(value) {
+		return fail(CodeInvalid, "backlog item %q rollout %s must be single-line text of at most %d characters", ref, name, limit)
+	}
+	return nil
+}
+
+func sameRollout(a, b *RolloutPlan) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Flag == b.Flag && slices.Equal(a.Audiences, b.Audiences) && a.HealthCheck == b.HealthCheck && a.Observation == b.Observation && a.Rollback == b.Rollback
+}
+
 func checkSourceField(ref, name, value string) error {
 	if utf8.RuneCountInString(value) > 200 || strings.ContainsFunc(value, unicode.IsControl) {
 		return fail(CodeInvalid, "backlog item %q %s must be at most 200 characters without control characters", ref, name)
@@ -300,6 +351,7 @@ func (d *decider) addBacklogItem(workstream, source string, bi BacklogItem, rank
 		PRsComplete:    bi.PRsComplete,
 		Started:        bi.Started,
 		Takeover:       bi.Takeover,
+		Rollout:        bi.Rollout,
 		Value:          bi.Value, PredictedTier: tier, Rank: rank,
 		Slices: bi.Slices, TierDefaulted: bi.PredictedTier == nil,
 	})
@@ -335,6 +387,9 @@ func (e *Engine) IntakeSourceWithIgnored(ctx context.Context, actor, requestID, 
 		}
 		if ws == nil || ws.Sources[source] == nil {
 			return Result{}, errUnknown("source", source)
+		}
+		if ws.Sources[source].Watch != nil {
+			return Result{}, fail(CodeInvalid, "source %s is a watcher; it records findings, not a backlog", source)
 		}
 	}
 	return e.executeLocked(ctx, actor, requestID, func(d *decider) error {
@@ -375,7 +430,7 @@ func (e *Engine) IntakeSourceWithIgnored(ctx context.Context, actor, requestID, 
 				continue
 			}
 			known[it.Ref] = it
-			if it.Workstream == workstream && it.Source == source && it.SourceTarget == target {
+			if it.Workstream == workstream && it.Source == source && it.SourceTarget == target && it.Watch == nil {
 				existing = append(existing, it)
 			}
 		}
@@ -397,7 +452,11 @@ func (e *Engine) IntakeSourceWithIgnored(ctx context.Context, actor, requestID, 
 					bi.Criteria = slices.Clone(it.Criteria)
 				}
 				if it.CriteriaRevision > 0 && !slices.Equal(it.Criteria, bi.Criteria) {
-					d.note("%s (%s): source criteria diverge from owner revision %d; kept revised criteria", it.Ref, it.ID, it.CriteriaRevision)
+					if it.CriteriaRevisedBy == "" {
+						d.note("%s (%s): source criteria diverge from refined revision %d; kept refined criteria", it.Ref, it.ID, it.CriteriaRevision)
+					} else {
+						d.note("%s (%s): source criteria diverge from owner revision %d; kept revised criteria", it.Ref, it.ID, it.CriteriaRevision)
+					}
 					bi.Criteria = slices.Clone(it.Criteria)
 				}
 				d.notePRDifferences(it, bi)
@@ -417,17 +476,24 @@ func (e *Engine) IntakeSourceWithIgnored(ctx context.Context, actor, requestID, 
 					}
 				}
 			}
+			if rank != 0 && it.Status != ItemDone && it.Status != ItemDropped && !sameRollout(it.Rollout, bi.Rollout) {
+				d.emit(EvItemRolloutUpdated, itemRolloutUpdated{ItemID: it.ID, Rollout: bi.Rollout})
+			}
 			switch it.Status {
 			case ItemReady:
+				counted := 1
+				if d.s.refineDeferred(it) {
+					counted = 0
+				}
 				switch {
 				case rank == 0:
 					d.emit(EvItemShelved, itemShelved{ItemID: it.ID, Reason: "missing"})
 					d.note("%s (%s) is no longer in the source; shelved", it.Ref, it.ID)
-					ready--
+					ready -= counted
 				case bi.ClaimedBy != "":
 					d.emit(EvItemShelved, itemShelved{ItemID: it.ID, Reason: "claimed", ClaimedBy: bi.ClaimedBy})
 					d.note("%s (%s) is claimed by %s in the source; shelved", it.Ref, it.ID, bi.ClaimedBy)
-					ready--
+					ready -= counted
 				default:
 					var takeover *Takeover
 					if it.Takeover == nil {
@@ -438,7 +504,7 @@ func (e *Engine) IntakeSourceWithIgnored(ctx context.Context, actor, requestID, 
 						specs := slices.Clone(bi.Slices)
 						imported = &specs
 					}
-					if it.Rank != rank || it.Title != bi.Title || it.Intent != bi.Intent || it.Details != bi.Details || !slices.Equal(it.Criteria, bi.Criteria) || !slices.Equal(it.Labels, bi.Labels) || !slices.Equal(it.PRs, bi.PRs) || it.PRsComplete != bi.PRsComplete || !slices.Equal(it.After, bi.After) || it.Started != bi.Started || takeover != nil || imported != nil {
+					if it.sourceRank != rank || it.Title != bi.Title || it.Intent != bi.Intent || it.Details != bi.Details || !slices.Equal(it.Criteria, bi.Criteria) || !slices.Equal(it.Labels, bi.Labels) || !slices.Equal(it.PRs, bi.PRs) || it.PRsComplete != bi.PRsComplete || !slices.Equal(it.After, bi.After) || it.Started != bi.Started || takeover != nil || imported != nil {
 						d.emit(EvItemUpdated, itemUpdated{Criteria: bi.Criteria, ItemID: it.ID, Rank: rank, Title: bi.Title, Intent: bi.Intent, Details: bi.Details, Labels: bi.Labels, PRs: bi.PRs, PRsComplete: bi.PRsComplete, After: bi.After, Started: bi.Started, Takeover: takeover, ImportedSlices: imported})
 					}
 					if imported != nil {
@@ -452,8 +518,8 @@ func (e *Engine) IntakeSourceWithIgnored(ctx context.Context, actor, requestID, 
 					d.emit(EvItemUnlisted, itemRef{ItemID: it.ID})
 					d.note("%s (%s) is no longer in the source; shelved", it.Ref, it.ID)
 				}
-			case ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing:
-				if rank != 0 && bi.ClaimedBy == "" && d.s.canRefreshInPlanning(it) && (it.Title != bi.Title || it.Intent != bi.Intent || it.Details != bi.Details || !slices.Equal(it.Criteria, bi.Criteria) || !slices.Equal(it.Labels, bi.Labels)) {
+			case ItemRefining, ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing, ItemDeploying:
+				if rank != 0 && bi.ClaimedBy == "" && d.s.canRefreshInFlight(it) && (it.Title != bi.Title || it.Intent != bi.Intent || it.Details != bi.Details || !slices.Equal(it.Criteria, bi.Criteria) || !slices.Equal(it.Labels, bi.Labels)) {
 					d.emit(EvItemUpdated, itemUpdated{ItemID: it.ID, Title: bi.Title, Intent: bi.Intent, Details: bi.Details, Criteria: bi.Criteria, Labels: bi.Labels})
 				}
 				if rank != 0 {
@@ -526,7 +592,7 @@ func (d *decider) noteBacklogDifferences(it *Item, bi BacklogItem) {
 
 func (d *decider) notePRDifferences(it *Item, bi BacklogItem) {
 	switch it.Status {
-	case ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing:
+	case ItemRefining, ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing, ItemDeploying:
 	default:
 		return
 	}
@@ -634,7 +700,7 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 		var it *Item
 		if itemID == "" {
 			var firstErr error
-			for _, candidate := range d.s.readyItemsByPriority() {
+			for _, candidate := range append(d.s.refinedItemsByPriority(), d.s.readyItemsByPriority()...) {
 				if !d.mayContribute(ctx, candidate.Workstream) {
 					continue
 				}
@@ -642,6 +708,9 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 					continue
 				}
 				if workstream != "" && candidate.Workstream != workstream {
+					continue
+				}
+				if d.s.needsRefine(candidate) {
 					continue
 				}
 				if err := fits(candidate); err != nil {
@@ -670,8 +739,11 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 			if workstream != "" && it.Workstream != workstream {
 				return fail(CodeConflict, "item %s is in workstream %s, not %s", it.ID, it.Workstream, workstream)
 			}
-			if it.Status != ItemReady {
+			if it.Status != ItemReady && !it.waitsForPlan() {
 				return fail(CodeConflict, "item %s is %s, not ready", it.ID, it.Status)
+			}
+			if d.s.needsRefine(it) && it.Status == ItemReady {
+				return fail(CodeConflict, "item %s is refined before planning in workstream %s: metronome refine start %s", it.ID, it.Workstream, it.ID)
 			}
 			if len(it.PRs) > 0 && !it.hasEarlierWork() {
 				return fail(CodeConflict, "item %s names PR %s; github poll adopts it rather than planning fresh work", it.ID, strings.Join(it.PRs, ", "))
@@ -680,30 +752,7 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 				return err
 			}
 		}
-		var authored PlanStartAuthored
-		source := proposalBacklog
-		if it.backlogAuthored() && !it.hasEarlierWork() {
-			authored = PlanStartAuthored{Propose: true, Slices: it.PlannedSlices}
-		} else if it.pendingImport() {
-			authored, source = PlanStartAuthored{Propose: true, Slices: it.PlannedSlices}, proposalImported
-		}
-		if expected != nil && !expected.equal(authored) {
-			return fail(CodeConflict, "backlog-authored proposal scope changed; confirm the plan start again")
-		}
-		if pre.hasAny() {
-			d.emit(EvPlanStarted, planStarted{ItemID: it.ID, Workstream: workstream, PlanPreconditions: pre, ExpectedAuthored: expected})
-		} else {
-			d.emit(EvPlanStarted, itemRef{ItemID: it.ID})
-		}
-		approver := it.Owner
-		if driver, ok := d.ownerDriver(it, d.actor, AuthFrom(ctx), d.runGrant.RunID != "", false, VerifiedAuth(ctx) != nil); ok {
-			d.changeOwner(it, driver, false, true)
-			approver = driver
-		}
-		if authored.Propose {
-			d.proposePlan(it, authored.Slices, nil, approver, source, "")
-		}
-		return nil
+		return d.startPlan(ctx, it, workstream, pre, expected, "")
 	})
 	if !pre.hasAny() {
 		return res, err
@@ -714,15 +763,70 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 	})
 }
 
+func (d *decider) startPlan(ctx context.Context, it *Item, workstream string, pre PlanPreconditions, expected *PlanStartAuthored, reason string) error {
+	authored, source := it.authoredStart()
+	if expected != nil && !expected.equal(authored) {
+		return fail(CodeConflict, "backlog-authored proposal scope changed; confirm the plan start again")
+	}
+	if reason != PlanAfterRefine && !it.Refined {
+		d.recordStageSkips(it, it.PredictedTier, !it.TierDefaulted, StageRefine)
+	}
+	switch {
+	case reason != "":
+		d.emit(EvPlanStarted, planStarted{ItemID: it.ID, Workstream: it.Workstream, Reason: reason})
+	case pre.hasAny():
+		d.emit(EvPlanStarted, planStarted{ItemID: it.ID, Workstream: workstream, PlanPreconditions: pre, ExpectedAuthored: expected})
+	default:
+		d.emit(EvPlanStarted, itemRef{ItemID: it.ID})
+	}
+	approver := it.Owner
+	if reason == PlanAfterRefine && it.Refinement != nil && it.Refinement.Owner != "" {
+		approver = it.Refinement.Owner
+	} else if driver, ok := d.ownerDriver(it, d.actor, AuthFrom(ctx), d.runGrant.RunID != "", false, VerifiedAuth(ctx) != nil); ok {
+		d.changeOwner(it, driver, false, true)
+		approver = driver
+	}
+	d.proposeAuthored(it, authored, source, approver)
+	return nil
+}
+
+func (it *Item) authoredStart() (PlanStartAuthored, string) {
+	switch {
+	case it.backlogAuthored() && !it.hasEarlierWork():
+		return PlanStartAuthored{Propose: true, Slices: it.PlannedSlices}, proposalBacklog
+	case it.pendingImport():
+		return PlanStartAuthored{Propose: true, Slices: it.PlannedSlices}, proposalImported
+	}
+	return PlanStartAuthored{}, proposalBacklog
+}
+
+// proposeAuthored reports whether the plan gate approved the authored plan.
+func (d *decider) proposeAuthored(it *Item, authored PlanStartAuthored, source, approver string) bool {
+	if !authored.Propose {
+		return false
+	}
+	d.proposePlan(it, authored.Slices, nil, approver, source, "")
+	_, approved := d.planGateAllows(it, source)
+	d.applyPlanGate(it, approver, len(authored.Slices), nil, "", source)
+	return approved
+}
+
 func (e *Engine) ProposePlan(ctx context.Context, actor, requestID, itemID string, slices []SliceSpec, approver string) (Result, error) {
 	return e.ProposePlanWithDecisions(ctx, actor, requestID, itemID, slices, nil, approver)
 }
 
 func (e *Engine) ProposePlanWithDecisions(ctx context.Context, actor, requestID, itemID string, slices []SliceSpec, decisions []PlanDecision, approver string) (Result, error) {
+	return e.ProposePlanWithRelease(ctx, actor, requestID, itemID, slices, decisions, approver, nil)
+}
+
+func (e *Engine) ProposePlanWithRelease(ctx context.Context, actor, requestID, itemID string, slices []SliceSpec, decisions []PlanDecision, approver string, release *ReleaseChoice) (Result, error) {
 	ctx = e.requirePermission(ctx, "contribute", Subject{Kind: SubjectItem, ID: itemID}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		slices = d.s.canonicalSpecs(slices)
 
+		if it := d.s.Items[itemID]; it != nil && it.AmendPending() && release != nil {
+			return fail(CodeInvalid, "an amend cannot tag a release")
+		}
 		if it := d.s.Items[itemID]; it != nil && it.AmendPending() {
 			if d.runGrant.RunID != "" || actor != it.Owner || it.Amend.ProposedBy != actor || it.Amend.Source == proposalRun || approver == "" || approver == actor {
 				return fail(CodeForbidden, "only the owner who proposed the amend without a run token can replace it by naming another approver")
@@ -732,6 +836,11 @@ func (e *Engine) ProposePlanWithDecisions(ctx context.Context, actor, requestID,
 		it, err := d.planningItem(itemID)
 		if err != nil {
 			return err
+		}
+		if release != nil {
+			if err := d.proposeRelease(it, it.ID, "", *release, true); err != nil {
+				return err
+			}
 		}
 		if err := d.validateProposal(it, slices); err != nil {
 			return err
@@ -775,6 +884,9 @@ func validateImportedSpecs(ref string, specs []SliceSpec) error {
 
 func (d *decider) validateProposal(it *Item, slices []SliceSpec) error {
 	if err := validateSpecs(slices); err != nil {
+		return err
+	}
+	if err := d.checkProposedRelease(it, slices); err != nil {
 		return err
 	}
 	for index, spec := range slices {
@@ -853,6 +965,7 @@ func (d *decider) proposePlan(it *Item, slices []SliceSpec, decisions []PlanDeci
 	if runID != "" {
 		question += fmt.Sprintf(" Runner %s proposed it under run %s.", d.s.Runs[runID].RunnerID, runID)
 	}
+	question += d.proposedReleaseText(it)
 	personalProposal := source == proposalHand || source == proposalClaimant
 	if personalProposal {
 		question += fmt.Sprintf(" %s proposed it and cannot approve or decline it.", d.actor)
@@ -1032,6 +1145,8 @@ func (d *decider) approvePlan(it *Item, tier int, revision int64, overrides []De
 	}
 	d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "plan approved")
 	d.emit(EvPlanApproved, planApproved{ItemID: it.ID, ConfirmedTier: tier, SliceIDs: ids, Revision: revision, Overrides: overrides, RequestedTier: requestedTier})
+	d.approveProposedRelease(it, ids)
+	d.recordStageSkips(it, tier, true, StageTest, StageRelease)
 }
 
 func (e *Engine) DropPlan(ctx context.Context, actor, requestID, itemID string) (Result, error) {
@@ -1094,6 +1209,9 @@ func (e *Engine) RaiseFlag(ctx context.Context, actor, requestID string, subject
 			defaultOwner = it.Owner
 			if it.PlanRunID != "" {
 				return fail(CodeConflict, "item %s has a planning run; flag it through run %s", it.ID, it.PlanRunID)
+			}
+			if it.RefineRunID != "" {
+				return fail(CodeConflict, "item %s has a refine run; flag it through run %s", it.ID, it.RefineRunID)
 			}
 		case SubjectSlice:
 			sl := d.s.Slices[subject.ID]
@@ -1201,6 +1319,9 @@ func (d *decider) resolveFlag(f *Flag, answer, owner string) error {
 		return fail(CodeConflict, "%s", ReplyAskRefusal(command))
 	}
 	if f.Subject.Kind == SubjectItem {
+		if it := d.s.Items[f.Subject.ID]; it != nil && it.Status == ItemRefining && it.Refinement.Pending() && it.Refinement.Ask == f.ID {
+			return d.resolveRefineAsk(f, it, answer, owner)
+		}
 		if it := d.s.Items[f.Subject.ID]; it != nil && it.ReleaseSignoff == f.ID {
 			if !canActAsItemOwner(d.s, d.cfg, it, d.actor) {
 				return fail(CodeConflict, "only the item owner can sign off a release")
@@ -1425,12 +1546,38 @@ func (e *Engine) FlagRun(ctx context.Context, actor, requestID, runID string, as
 		if question == "" {
 			return fail(CodeInvalid, "a flag needs a question")
 		}
-		if r.Stage == "plan" || r.Stage == "release" {
+		if isItemRunStage(r.Stage) {
 			if ask == AskApprove {
+				if r.Stage == "deploy" {
+					return fail(CodeInvalid, "a deploy watcher asks the owner by returning a needs_person verdict")
+				}
 				if r.Stage == "release" {
 					return fail(CodeInvalid, "release sign-off is requested by reporting a release")
 				}
+				if r.Stage == StageRefine {
+					return fail(CodeInvalid, "refine acceptance is requested by recording a refine decision")
+				}
 				return fail(CodeInvalid, "planning approval is requested by proposing a plan")
+			}
+			if r.Stage == "deploy" {
+				var members []*Item
+				for _, id := range r.DeployItems {
+					if it := d.s.Items[id]; it != nil && it.DeployRunID == r.ID && it.Status == ItemDeploying {
+						members = append(members, it)
+					}
+				}
+				if len(members) == 0 {
+					return fail(CodeConflict, "deploy run %s no longer holds any item", r.ID)
+				}
+				d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseFlagged})
+				for _, it := range members {
+					itemOwner := owner
+					if itemOwner == "" {
+						itemOwner = it.Owner
+					}
+					d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, ask, itemOwner, question)
+				}
+				return nil
 			}
 			owner := d.s.runAskOwner(r, r.ItemID, owner)
 			subject := Subject{Kind: SubjectItem, ID: r.ItemID}
@@ -1494,6 +1641,12 @@ func (e *Engine) SubmitHeadWithConfirmation(ctx context.Context, actor, requestI
 		}
 		if r.Stage == "release" {
 			return fail(CodeConflict, "release runs report with release report")
+		}
+		if r.Stage == "deploy" {
+			return fail(CodeConflict, "deploy runs report with deploy report")
+		}
+		if r.Stage == StageRefine {
+			return fail(CodeConflict, "refine runs report with refine decide --run %s", r.ID)
 		}
 		d.noteCriteriaDrift(r)
 		if branch == "" {
@@ -1578,6 +1731,15 @@ func (e *Engine) ReleaseRun(ctx context.Context, actor, requestID, runID string,
 }
 
 func (e *Engine) ReleaseRunWith(ctx context.Context, actor, requestID, runID string, remoteTerminated bool, skillError ...string) (Result, error) {
+	return e.releaseRunWith(ctx, actor, requestID, runID, remoteTerminated, false, skillError...)
+}
+
+// ReleaseRunInterrupted releases a deploy run whose adapter was stopped by its own shutdown, so it is not counted as a stall.
+func (e *Engine) ReleaseRunInterrupted(ctx context.Context, actor, requestID, runID string, remoteTerminated bool, skillError ...string) (Result, error) {
+	return e.releaseRunWith(ctx, actor, requestID, runID, remoteTerminated, true, skillError...)
+}
+
+func (e *Engine) releaseRunWith(ctx context.Context, actor, requestID, runID string, remoteTerminated, interrupted bool, skillError ...string) (Result, error) {
 	ctx = e.requirePermission(ctx, "run", Subject{ID: runID}, "")
 	message := ""
 	if len(skillError) > 0 {
@@ -1602,6 +1764,9 @@ func (e *Engine) ReleaseRunWith(ctx context.Context, actor, requestID, runID str
 		if err != nil {
 			return err
 		}
+		if interrupted && r.Stage != "deploy" {
+			return fail(CodeInvalid, "only a deploy run can be released as interrupted")
+		}
 		if message != "" && !d.s.SkillFailures[r.SkillPin.Digest] {
 			d.emit(EvSkillFetchFailed, skillFetchFailed{Pin: *r.SkillPin, Reason: message})
 		}
@@ -1612,13 +1777,17 @@ func (e *Engine) ReleaseRunWith(ctx context.Context, actor, requestID, runID str
 		if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
 			confirmed = false
 		}
-		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseReleased, RemoteTerminated: confirmed})
+		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseReleased, RemoteTerminated: confirmed, Interrupted: interrupted})
+		if !interrupted {
+			d.noteDeployStall(r)
+		}
 		return nil
 	})
 }
 
 func (d *decider) releaseRun(run *Run, via, itemID, handoffID, note string) {
 	d.emit(EvRunClosed, runClosed{RunID: run.ID, Reason: CloseReleased, Via: via, ItemID: itemID, HandoffID: handoffID, Note: note})
+	d.noteDeployStall(run)
 }
 
 func (e *Engine) PROpened(ctx context.Context, actor, requestID, sliceID, repo string, number int, headSHA string) (Result, error) {
@@ -1857,7 +2026,7 @@ func (d *decider) restoreApproval(sl *Slice, headSHA, by, reworkEvent string, ke
 		authorType, canWrite = evidence[0].AuthorType, evidence[0].CanWrite
 	}
 	kind, allowed := ws.MergeSettings().ApprovalKind(*d.s.Items[sl.ItemID], ws.ReviewSettings(), sl.Approvers, sl.keptApproval.By, authorType, canWrite)
-	if allowed && (sl.keptApproval.Kind != "delegate" || kind == "delegate") {
+	if allowed && (sl.keptApproval.Kind != "delegate" || kind == "delegate") && reviewEvidenceRefusal(d.s.Items[sl.ItemID], sl.ID) == nil {
 		d.approve(sl, headSHA, sl.keptApproval.By, kind)
 	}
 	return nil
@@ -1928,7 +2097,7 @@ func (e *Engine) ReadyForReviewWithDecision(ctx context.Context, actor, requestI
 			standing = keptApproval{}
 		}
 		d.emit(EvPRReadyForReview, prReadyForReview{SliceID: sl.ID, AfterHold: gen != nil})
-		if standing.Standing {
+		if standing.Standing && reviewEvidenceRefusal(d.s.Items[sl.ItemID], sl.ID) == nil {
 			d.approve(sl, sl.PR.HeadSHA, standing.By, standing.Kind)
 		}
 		return nil
@@ -1978,6 +2147,9 @@ func (e *Engine) PRApprovedWith(ctx context.Context, actor, requestID, sliceID, 
 		kind, allowed := ws.MergeSettings().ApprovalKind(*d.s.Items[sl.ItemID], ws.ReviewSettings(), sl.Approvers, by, authorType, canWrite)
 		if !allowed {
 			return fail(CodeConflict, "%s is not eligible to approve slice %s", by, sl.ID)
+		}
+		if err := reviewEvidenceRefusal(d.s.Items[sl.ItemID], sl.ID); err != nil {
+			return err
 		}
 		if sl.AutoMergeVeto != nil {
 			if fence != string(approvalSnapshotJSON(d.s, sliceID)) || len(evidence) != 1 || evidence[0].Kind != "human" {
@@ -2180,7 +2352,11 @@ func (d *decider) recordPRMerged(sliceID, by string, pr MergedPR, merge MergeDet
 			}
 		}
 		if finished {
-			d.emit(EvItemDone, itemDone{ItemID: it.ID, DroppedSlices: d.s.droppedSlices(it, "")})
+			if d.s.finishesWithRelease(it) && !d.s.deployOn(it.Workstream) {
+				d.awaitPlannedRelease(it)
+				return nil
+			}
+			d.finishMerged(it, d.s.droppedSlices(it, ""))
 			if it.HoldsRelease {
 				d.fillReleaseSlot(it.Workstream)
 			}
@@ -2213,19 +2389,7 @@ func (e *Engine) ReleaseDoneIf(ctx context.Context, actor, requestID, itemID str
 			if it == nil {
 				return errUnknown("item", itemID)
 			}
-			if e.cfg.isOperator(actor) {
-				return nil
-			}
-			if flag := s.Flags[it.ReleaseSignoff]; flag != nil && !flag.Closed {
-				if flag.Owner != "" && actor == flag.Owner && (!e.cfg.SignIn || canActAsItemOwner(s, e.cfg, it, actor)) {
-					return nil
-				}
-				return fail(CodeForbidden, "only the release sign-off owner or an instance operator can finish release of %s by hand", itemID)
-			}
-			if canActAsItemOwner(s, e.cfg, it, actor) || recordedDistinctApprover(it, actor) {
-				return nil
-			}
-			return fail(CodeForbidden, "only the item owner, named approver or an instance operator can finish release of %s by hand", itemID)
+			return s.checkReleaseDoneByHand(e.cfg, it, actor)
 		},
 		matchRetry: func(events []Event, actor string) bool {
 			return matchesCommandEvent(events, actor, eventTypes, match)
@@ -2241,6 +2405,9 @@ func (e *Engine) ReleaseDoneIf(ctx context.Context, actor, requestID, itemID str
 		}
 		if pending := d.s.pendingSliceReleases(it); len(pending) > 0 && (it.Status == ItemExecuting || it.Status == ItemReleasing) {
 			return fail(CodeConflict, "item %s waits on the release of slice %s", it.ID, pending[0].ID)
+		}
+		if d.s.finishesWithRelease(it) {
+			return fail(CodeConflict, "item %s finishes with release %s when its owner signs it off", it.ID, it.PlannedRelease)
 		}
 		if (it.Status == ItemExecuting || it.Status == ItemDone) && !it.needsRelease() {
 			return fail(CodeConflict, "item %s is at tier %d, so it has no release: it is done when its last slice merges (it is %s)", it.ID, it.ConfirmedTier, it.Status)
@@ -2271,12 +2438,14 @@ func (d *decider) fillReleaseSlot(ws string) {
 }
 
 func (d *decider) fillReleaseSlots(ws string, free int) {
+	free -= d.releaseSlotsTakenNow(ws)
 	if d.holdRelease || free <= 0 {
 		return
 	}
+	free = d.takeQueuedRolloutSlots(ws, free)
 	var waiting []*Item
 	for _, w := range d.s.Items {
-		if w.Workstream == ws && (w.Status == ItemAwaitingRelease || d.wantsReleaseSlot(w)) {
+		if w.Workstream == ws && !d.releaseFinished[w.ID] && !d.releaseSlotTaken[w.ID] && ((w.Status == ItemAwaitingRelease && !d.s.finishesWithRelease(w)) || d.wantsReleaseSlot(w)) {
 			waiting = append(waiting, w)
 		}
 	}
@@ -2287,6 +2456,10 @@ func (d *decider) fillReleaseSlots(ws string, free int) {
 
 func (d *decider) takeReleaseSlot(it *Item) {
 	if it.Status == ItemAwaitingRelease {
+		if d.releaseSlotTaken == nil {
+			d.releaseSlotTaken = map[string]bool{}
+		}
+		d.releaseSlotTaken[it.ID] = true
 		d.emit(EvReleaseSlotTaken, itemRef{ItemID: it.ID})
 		return
 	}
@@ -2413,7 +2586,8 @@ func (d *decider) tick() {
 			continue
 		}
 		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseLeaseExpired, Note: r.remoteTaskNote("lease expired")})
-		if r.Stage == "release" {
+		d.noteDeployStall(r)
+		if r.Stage == "release" || r.Stage == "deploy" || r.Stage == StageRefine {
 			continue
 		}
 		if r.Stage == "plan" {
@@ -2487,20 +2661,21 @@ func (d *decider) tick() {
 			}
 		}
 	}
+	d.tickPlannedReleases()
 	if d.holdRelease {
 		return
 	}
 	held := map[string]int{}
 	waiting := map[string][]*Item{}
 	for _, it := range d.s.Items {
-		if d.holdsReleaseSlot(it) {
+		if d.holdsReleaseSlot(it) || d.releaseSlotTaken[it.ID] {
 			held[it.Workstream]++
-		} else if (it.Status == ItemAwaitingRelease || d.wantsReleaseSlot(it)) && !parked[it.ID] {
+		} else if ((it.Status == ItemAwaitingRelease && !d.s.finishesWithRelease(it)) || d.wantsReleaseSlot(it)) && !parked[it.ID] {
 			waiting[it.Workstream] = append(waiting[it.Workstream], it)
 		}
 	}
 	for _, ws := range slices.Sorted(maps.Keys(waiting)) {
-		for _, it := range takeReleaseSlots(waiting[ws], d.s.Workstreams[ws].Limits().Release-held[ws]) {
+		for _, it := range takeReleaseSlots(waiting[ws], d.s.Workstreams[ws].Limits().Release-held[ws]-d.s.rolloutSlots(ws)-d.rolloutTaken[ws]) {
 			d.takeReleaseSlot(it)
 		}
 	}
@@ -2508,7 +2683,7 @@ func (d *decider) tick() {
 
 func (d *decider) raiseFlag(subject Subject, ask AskType, owner, question string) string {
 	var timeout time.Time
-	if ask != AskAutoMergeHold && ask != AskReview && ask != AskReply {
+	if ask != AskAutoMergeHold && ask != AskReview && ask != AskReply && !d.s.deployWaitsOn(subject) {
 		timeout = d.now.Add(d.cfg.AskTimeout)
 	}
 	return d.raiseFlagUntil(subject, ask, owner, question, timeout)

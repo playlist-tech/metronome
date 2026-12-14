@@ -94,7 +94,7 @@ func (requests *boardRequests) apiPosts() []browserPost {
 }
 
 var (
-	boardActionPath   = regexp.MustCompile(`^/v1/(workstreams(/[^/]+/((collaborators|owners)/(add|remove)|access/(request|A[1-9][0-9]*/(approve|decline|withdraw))))?|items/[^/]+/(assign|unassign|plan/(approve|send-back))|slices/[^/]+/auto-merge/veto|flags/[^/]+/resolve|proposals/P[1-9][0-9]*/(confirm|decline))$`)
+	boardActionPath   = regexp.MustCompile(`^/v1/(workstreams(/[^/]+/((collaborators|owners)/(add|remove)|access/(request|A[1-9][0-9]*/(approve|decline|withdraw))|groups))?|items/[^/]+/(assign|unassign|deploy-done|plan/(approve|send-back))|releases/[^/]+/signoff|slices/[^/]+/auto-merge/veto|flags/[^/]+/resolve|proposals/P[1-9][0-9]*/(confirm|decline)|refine/starts)$`)
 	boardProposalPath = regexp.MustCompile(`^/v1/proposals/P[1-9][0-9]*$`)
 	boardAccessPath   = regexp.MustCompile(`^/v1/workstreams/[^/]+/access$`)
 	boardPeoplePath   = regexp.MustCompile(`^/v1/workstreams/[^/]+/people/suggestions$`)
@@ -113,6 +113,8 @@ func TestBoardActionPathAutoMergeVeto(t *testing.T) {
 		{"/v1/workstreams/team/owners", false},
 		{"/v1/workstreams/team/people/suggestions", false},
 		{"/v1/workstreams/team/collaborators/add/unknown", false},
+		{"/v1/workstreams/team/groups", true},
+		{"/v1/workstreams/team/groups/extra", false},
 		{"/v1/workstreams/team/access/request", true},
 		{"/v1/workstreams/team/access/A1/approve", true},
 		{"/v1/workstreams/team/access/A1/decline", true},
@@ -121,6 +123,12 @@ func TestBoardActionPathAutoMergeVeto(t *testing.T) {
 		{"/v1/workstreams/team/access", false},
 		{"/v1/slices/I1.1/auto-merge/veto", true},
 		{"/v1/slices/I1.1/auto-merge/veto/clear", false},
+		{"/v1/refine/starts", true},
+		{"/v1/refine/claims", false},
+		{"/v1/items/I1/deploy-done", true},
+		{"/v1/items/I1/deploy-done/extra", false},
+		{"/v1/releases/REL1/signoff", true},
+		{"/v1/releases/REL1", false},
 	} {
 		t.Run(test.path, func(t *testing.T) {
 			if got := boardActionPath.MatchString(test.path); got != test.want {
@@ -141,6 +149,8 @@ func observeBoardRequests(t *testing.T, handler http.Handler, sessionRequests ..
 			(path == "/v1/whoami" || path == "/v1/board" || path == "/v1/auth/config") && r.URL.RawQuery == "" ||
 			len(sessionRequests) > 0 && sessionRequests[0] && r.URL.RawQuery == "" && (boardProposalPath.MatchString(path) || boardAccessPath.MatchString(path)) ||
 			len(sessionRequests) > 0 && sessionRequests[0] && boardPeoplePath.MatchString(path) && len(query) == 1 && len(query["q"]) == 1 ||
+			len(sessionRequests) > 0 && sessionRequests[0] && path == "/v1/board/refine-runners" && len(query) == 1 && len(query["workstream"]) == 1 ||
+			path == "/v1/board/finished" && len(query["workstream"]) == 1 && len(query["limit"]) == 1 ||
 			path == "/v1/events" && len(query) == 2 && len(query["after"]) == 1 && len(query["limit"]) == 1
 		callback := len(sessionRequests) > 0 && sessionRequests[0] && path == sessionCallback && r.Method == http.MethodGet
 		allowed = allowed || callback
@@ -321,7 +331,6 @@ func TestBoardPage(t *testing.T) {
 	page.check(`document.querySelector('.loop-health').textContent.includes('exit 1 <b>bold</b>') &&
 		document.querySelector('.loop-health').textContent.includes('Failing · intake failing for') &&
 		document.querySelector('main').innerText.includes('Loop health since') &&
-		document.querySelector('[data-empty="ready"]').textContent.startsWith('Ready is empty because intake has been failing') &&
 		document.querySelector('.loop-health').textContent.includes('Stopped · dispatch laptop stopped') &&
 		document.querySelector('.loop-health').textContent.includes('Not run yet · publish board has not run yet') &&
 		!document.querySelector('.loop-health b') && document.querySelector('#card-slice-I36\\.1').textContent.includes('Stale lease')`)
@@ -332,18 +341,15 @@ func TestBoardPage(t *testing.T) {
 	page.eval(`document.querySelector('#search').select()`)
 	page.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8}, true)
 	boardSetView(page, "/?workstream=example")
-	page.waitFor(`document.querySelector('[data-stage="ready"]').getAttribute('aria-label') === 'Ready: 30 of 35 used'`)
-	page.check(`Array.from(document.querySelectorAll('[data-stage] h2')).map(node => node.textContent).join(',') === 'Ready,Plan,Execute,Review,Release' &&
-		document.querySelector('[data-stage="ready"]').innerText.includes('30/35') &&
-		document.querySelector('[data-stage="execute"]').innerText.includes('1/5') &&
-		document.querySelector('[data-empty="plan"]').textContent.includes('plan start') &&
-		document.querySelector('[data-empty="release"]').textContent.includes('PRs merge') &&
+	page.waitFor(`document.querySelector('[data-stage="backlog"] [data-capacity="backlog"]')?.textContent === '30/35'`)
+	page.check(`[...document.querySelectorAll('[data-stage]')].map(node => node.dataset.stage).join() === 'backlog,refine,plan,execute,test,review,deploy,release,done' &&
+		document.querySelector('[data-stage="execute"] [data-capacity="execute"]').textContent.startsWith('1/5') &&
 		!document.querySelector('#lanes').innerText.includes('Team-only') &&
 		['ACME-1', 'Report', 'Owner: pat', 'assigned to platform<example> by pat@example.com', 'claimed by laptop', 'left', '0/1 slices merged']
 			.every(text => document.getElementById('card-slice-I1.1').closest('article').innerText.includes(text)) &&
 		['Ready to merge', 'for @merger'].every(text => document.getElementById('card-slice-I2.1').closest('article').innerText.includes(text)) &&
-		document.querySelectorAll('[data-stage="ready"] [data-card]').length === 20 &&
-		document.querySelector('[data-key="ready:example"]').innerText.includes('10 more in Ready') &&
+		document.querySelectorAll('[data-stage="backlog"] [data-card]').length === 20 &&
+		document.querySelector('[data-key="backlog:example"]').innerText.includes('10 more in Backlog') &&
 		document.querySelector('[data-key="shelved:example"]').innerText.includes('3 shelved') &&
 		document.querySelector('a[title="acme/app#7"][target="_blank"][rel~="noopener"]').href === 'https://github.com/acme/app/pull/7'`)
 	page.focus(`#card-item-I3`)
@@ -357,8 +363,8 @@ func TestBoardPage(t *testing.T) {
 	page.waitFor(`location.pathname === '/items/I2' && document.querySelector('[data-history]')`)
 	page.check(noBoardWrites + ` && document.activeElement.dataset.key === 'detail:close' && document.title.includes('ACME-2') &&
 		['I2.1', 'approved', 'acme/app', 'Checks passed', 'Merge acme/app#7']
-			.every(text => document.querySelector('[role="dialog"]').innerText.includes(text)) &&
-		document.querySelector('[role="dialog"]').innerText.includes('merger is responsible') && !document.querySelector('[role="dialog"] code') &&
+			.every(text => document.querySelector('[role="dialog"]').textContent.includes(text)) &&
+		document.querySelector('[role="dialog"]').textContent.includes('merger is responsible') && !document.querySelector('[role="dialog"] code') &&
 		(() => { const rows = [...document.querySelectorAll('[data-history] li')].map(node => node.innerText);
 			const opened = rows.findIndex(text => text.includes('pat recorded PR acme/app#7 for I2.1'));
 			return opened >= 0 && opened < rows.findIndex(text => text.includes('pat added ACME-2'));
@@ -374,6 +380,8 @@ func TestBoardPage(t *testing.T) {
 	page.waitFor(`document.activeElement.dataset.key === 'detail:close'`)
 	page.key("Escape")
 	page.waitFor(`!document.querySelector('[role="dialog"]') && document.activeElement.id === 'card-slice-I2.1'`)
+	page.eval(`localStorage.setItem('metronome.board.saturated', JSON.stringify({open: ['plan', 'execute']}));
+		localStorage.setItem('metronome.board.capacity', JSON.stringify({open: ['review']})); true`)
 	for _, step := range []struct{ path, command, reason, stage, fraction string }{
 		{"/items/I1?workstream=example", `metronome answer ` + answer + ` "ANSWER"`, "Waiting for lee", "", ""},
 		{"/items/I37?workstream=team", "metronome plan approve I37", "Plan awaiting", "", ""},
@@ -422,8 +430,8 @@ func TestBoardPage(t *testing.T) {
 	page.key("Escape")
 	page.waitFor(`!document.querySelector('[role="dialog"]')`)
 	boardSetView(page, "/?workstream=example&label=business")
-	page.waitFor(`document.querySelector('[data-stage="ready"]').innerText.includes('Showing 1 of 33') &&
-		document.querySelector('[data-stage="ready"]').innerText.includes('30/35') && !document.querySelector('[data-card="I4"]')`)
+	page.waitFor(`new URLSearchParams(location.search).get('label') === 'business' &&
+		document.querySelector('[data-capacity="backlog"]')?.textContent === '30/35' && !document.querySelector('[data-card="I4"]')`)
 	boardSetView(page, "/?workstream=nope")
 	page.waitFor(`document.querySelector('#lanes').textContent.includes('No workstream named nope')`)
 	boardSetView(page, "/")
@@ -465,8 +473,7 @@ func TestBoardPage(t *testing.T) {
 	page.waitFor(`document.activeElement.id === 'search'`)
 	page.key("Escape")
 	page.waitFor(`!document.querySelector('#rail')`)
-	page.check(`Array.from(document.querySelectorAll('[data-stage]')).every((node, i, cols) => !i || node.offsetTop > cols[i-1].offsetTop) &&
-		document.documentElement.scrollWidth <= innerWidth`)
+	page.check(`document.querySelector('[data-stage-nav]') && document.documentElement.scrollWidth <= innerWidth`)
 	page.viewport(1440, 900)
 	for _, scheme := range []string{"light", "dark"} {
 		page.media(scheme)
@@ -656,7 +663,7 @@ func TestBoardPagePlanGate(t *testing.T) {
 	page.waitFor(`document.querySelector('[data-history]')`)
 	page.check(noBoardWrites + ` && document.querySelector('main').innerText.includes('Plan gate: a person approves tier 2 and above') &&
 		` + boardDialogSection("Plan approval") + `?.querySelector('code')?.textContent.includes('plan send-back I1') &&
-		document.querySelector('[role="dialog"]').innerText.includes('Claim the next available slice.') &&
+		document.querySelector('[role="dialog"]').textContent.includes('Claim the next available slice.') &&
 		Array.from(document.querySelectorAll('[data-history] li')).filter(row =>
 			row.innerText.includes("approved automatically by the workstream's plan gate") && !row.innerText.includes('answered') && !row.innerText.includes('asked')).length === 2`)
 	boardSetView(page, "/items/I2?workstream=example")
@@ -875,7 +882,7 @@ func TestBoardPageMergeHandoff(t *testing.T) {
 	page.key("Enter")
 	page.waitFor(boardDialogOpen)
 	page.check(noBoardWrites + ` && ['Ready to merge', 'for @merger', 'Merge acme/app#7', 'merger is responsible']
-			.every(text => document.querySelector('[role="dialog"]').innerText.includes(text)) &&
+			.every(text => document.querySelector('[role="dialog"]').textContent.includes(text)) &&
 		document.querySelector('[data-key="detail:next:pr"]').href === 'https://github.com/acme/app/pull/7' &&
 		!document.querySelector('[role="dialog"] code')`)
 	for _, change := range []struct {
@@ -891,8 +898,8 @@ func TestBoardPageMergeHandoff(t *testing.T) {
 				document.getElementById('card-slice-I1.1') && !document.getElementById('card-slice-I1.1').closest('article').textContent.includes('Ready to merge')`)
 		}
 	}
-	page.check(`!document.querySelector('[role="dialog"]').innerText.includes('Ready to merge') &&
-		!document.querySelector('[role="dialog"]').innerText.includes('merger is responsible')`)
+	page.check(`!document.querySelector('[role="dialog"]').textContent.includes('Ready to merge') &&
+		!document.querySelector('[role="dialog"]').textContent.includes('merger is responsible')`)
 }
 
 func TestBoardPageHumanReviewAsk(t *testing.T) {
@@ -909,9 +916,9 @@ func TestBoardPageHumanReviewAsk(t *testing.T) {
 	page.focus(`#card-slice-I1\.1`)
 	page.key("Enter")
 	page.waitFor(boardDialogOpen)
-	page.check(noBoardWrites + ` && document.querySelector('[role="dialog"]').innerText.includes('Review acme/app#7 on GitHub · pat') &&
+	page.check(noBoardWrites + ` && document.querySelector('[role="dialog"]').textContent.includes('Review acme/app#7 on GitHub · pat') &&
 		document.querySelector('[data-key="detail:next:pr"]').href === 'https://example.com/acme/app/pull/7' &&
-		!document.querySelector('[role="dialog"]').innerText.includes('metronome answer')`)
+		!document.querySelector('[role="dialog"]').textContent.includes('metronome answer')`)
 	ok(eng.PROpened(t.Context(), "github", "new-head", req.SliceID, req.Repo, req.Number, "head-b"))
 	boardRefresh(page)
 	page.waitFor(`document.querySelector('[data-history]')?.innerText.includes('I1.1 review ask closed: PR head changed')`)
@@ -981,17 +988,26 @@ func TestBoardPageThemed(t *testing.T) {
 		document.querySelector('.powered').textContent === 'Powered by Metronome' &&
 		document.querySelector('link[rel=icon]').getAttribute('href') === '/brand/favicon' &&
 		getComputedStyle(document.body).fontFamily === 'monospace'`)
-	page.waitFor(`(() => {
-		const logo = document.querySelector('.brand-logo');
-		return logo.complete && logo.naturalWidth > 0 && logo.currentSrc.endsWith('/brand/logo');
-	})()`)
+	shownLogo := func(src string) string {
+		return `(() => {
+		const shown = [...document.querySelectorAll('.brand-logo')].filter(logo => getComputedStyle(logo).display !== 'none');
+		return shown.length === 1 && shown[0].complete && shown[0].naturalWidth > 0 && shown[0].currentSrc.endsWith('` + src + `');
+	})()`
+	}
+	setTheme := func(mode string) {
+		page.check(`(document.documentElement.setAttribute('data-theme', '` + mode + `'), true)`)
+	}
+	page.waitFor(shownLogo("/brand/logo"))
 	page.check(`getComputedStyle(document.querySelector('#workstreams a')).color === 'rgb(0, 86, 72)'`)
+	setTheme("dark")
+	page.waitFor(shownLogo("/brand/logo-dark"))
+	page.check(`(document.documentElement.removeAttribute('data-theme'), true)`)
 	page.media("dark")
-	page.waitFor(`(() => {
-		const logo = document.querySelector('.brand-logo');
-		return logo.complete && logo.naturalWidth > 0 && logo.currentSrc.endsWith('/brand/logo-dark') &&
-			getComputedStyle(document.querySelector('#workstreams a')).color === 'rgb(173, 246, 229)';
-	})()`)
+	page.waitFor(shownLogo("/brand/logo-dark") + ` &&
+		getComputedStyle(document.querySelector('#workstreams a')).color === 'rgb(173, 246, 229)'`)
+	setTheme("light")
+	page.waitFor(shownLogo("/brand/logo"))
+	page.check(`(document.documentElement.removeAttribute('data-theme'), true)`)
 	page.check(`(async () => {
 		const icon = new Image();
 		icon.src = document.querySelector('link[rel=icon]').href;
@@ -1034,10 +1050,10 @@ func TestBoardPageLoopHealthRefresh(t *testing.T) {
 	}))
 	page := openBoardBrowser(t, handler)
 	page.allowErrors(browserErrorEntry{"/v1/whoami", http.StatusUnauthorized}, browserErrorEntry{"/v1/board", http.StatusInternalServerError})
-	page.open("/?workstream=team")
+	page.open("/?workstream=team&open=backlog%2Cplan%2Cexecute%2Creview")
 	origin := string(page.eval("performance.timeOrigin"))
 	page.check(`!document.querySelector('[id^="finder-health-"], .loop-health') &&
-		document.querySelector('[data-empty="ready"]').textContent.startsWith('Nothing Ready.')`)
+		document.querySelector('[data-empty="backlog"]').textContent.startsWith('Nothing waiting.')`)
 	wait := func(context.Context, time.Duration) error { return context.Canceled }
 	options := supervise.Options{Health: health, Wait: wait}
 	intake := supervise.Loop{Name: "intake team", Kind: "intake", Workstream: "team", Every: time.Hour}
@@ -1068,7 +1084,7 @@ func TestBoardPageLoopHealthRefresh(t *testing.T) {
 		page.waitFor(condition)
 		page.check(`performance.timeOrigin === ` + origin + ` && !document.querySelector('[role="status"]')`)
 	}
-	refresh(`document.querySelector('[data-empty="ready"]').textContent === 'Ready is empty: intake is running its first round.' &&
+	refresh(`document.querySelector('[data-empty="backlog"]').textContent === 'Backlog is empty: intake is running its first round.' &&
 		document.querySelector('#finder-health-team').textContent === 'Not run yet' &&
 		!document.querySelector('#finder-health-default')`)
 
@@ -1097,7 +1113,7 @@ func TestBoardPageLoopHealthRefresh(t *testing.T) {
 		},
 	}}
 	supervise.Run(ctx, append(dispatchers, poll), options)
-	refresh(`document.querySelector('[data-empty="ready"]').textContent.startsWith('Ready is empty because intake has been failing') &&
+	refresh(`document.querySelector('[data-empty="backlog"]').textContent.startsWith('Backlog is empty because intake has been failing') &&
 		document.querySelector('[data-empty="plan"]').textContent.startsWith('Plan is empty because dispatch planner stopped') &&
 		document.querySelector('[data-empty="review"]').textContent.startsWith('Review is empty because GitHub polling has been failing') &&
 		document.querySelector('[data-empty="review"]').textContent.includes('exit 1 <b>bold</b>') &&
@@ -1146,15 +1162,15 @@ func TestBoardPageLoopHealthRefresh(t *testing.T) {
 	}
 	poll.Round = func(context.Context) error { return nil }
 	supervise.Run(ctx, []supervise.Loop{intake, poll}, options)
-	refresh(`document.querySelector('[data-empty="ready"]').textContent.endsWith('and found nothing new.') &&
+	refresh(`document.querySelector('[data-empty="backlog"]').textContent.endsWith('and found nothing new.') &&
 		document.querySelector('[data-empty="review"]').textContent.startsWith('Nothing in review.') &&
 		document.querySelector('#finder-health-team').textContent === 'Dispatch stopped' &&
 		document.querySelector('#finder-health-default').textContent === 'Loops healthy'`)
 	page.check(`document.querySelector('[data-key="ws:team"]').getAttribute('aria-describedby') === 'finder-health-team' &&
 		document.querySelector('#finder-health-team .dot[data-tone="warn"][aria-hidden=true]') &&
 		document.querySelector('main').textContent.includes('Loop health since')`)
-	boardSetView(page, "/?workstream=default&label=other")
-	page.waitFor(`document.querySelector('[data-stage=ready]').textContent.includes('No matching cards in Ready.') &&
+	boardSetView(page, "/?workstream=default&label=other&open=backlog%2Creview")
+	page.waitFor(`document.querySelector('[data-empty="backlog"]') &&
 		document.querySelector('#finder-health-default').textContent === 'Loops healthy'`)
 	page.check(`document.querySelector('[data-stage="review"] button[aria-label="Review loop health"]') &&
 		document.querySelectorAll('#columns button[aria-haspopup="dialog"]').length === 1 &&
@@ -1181,8 +1197,8 @@ func TestBoardPageLoopHealthRefresh(t *testing.T) {
 	failPoll("later unhealthy poll")
 	page.waitFor(`document.querySelector('[data-key="health:toggle"][aria-expanded="true"]') &&
 		document.querySelector('.loop-health').textContent.includes('later unhealthy poll')`)
-	boardSetView(page, "/?workstream=default&filter=mine")
-	page.waitFor(`document.querySelector('[data-stage=ready]').textContent.includes('No matching cards in Ready.')`)
+	boardSetView(page, "/?workstream=default&filter=mine&open=backlog")
+	page.waitFor(`document.querySelector('[data-empty="backlog"]')`)
 	boardSetView(page, "/items/I1?workstream=default")
 	page.waitFor(boardDialogOpen)
 	page.check(noBoardWrites + ` && performance.timeOrigin === ` + origin)

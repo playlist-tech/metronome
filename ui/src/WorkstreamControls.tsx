@@ -1,6 +1,7 @@
 import { Autocomplete, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, TextField, Typography } from '@mui/material';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { readAccess, readPeopleSuggestions, type AccessRequest, type AccessRequests, type Workstream } from './api';
+import { addedBy, type BoardEvent } from './events';
 import { ActionBusy, ActionForm, ActionScope, sameAction, useActionScope, useRetry, type Action, type ActionStep, type BoardActions } from './BoardActions';
 import { useToast } from './Toast';
 
@@ -118,8 +119,33 @@ const roleNames = (person: Person) => [person.owner && 'Owner', person.collabora
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 const article = (role: Role) => role === 'owner' ? 'an owner' : 'a collaborator';
 const workstreamPath = (workstream: Workstream) => `/v1/workstreams/${encodeURIComponent(workstream.name)}`;
+const addGroupField = '[data-add-group] input[name="group"]';
 const addPersonField = '[data-add-person] input[name="actor"]';
-const refocus = (selector: string) => requestAnimationFrame(() => document.querySelector<HTMLElement>(selector)?.focus());
+// The board refresh after an action is not awaited and re-sorts and re-renders the rows whenever it lands, so focus
+// must follow the element the selector names until then, not a node captured before the move. Re-query each frame for
+// the whole window, even while the target already holds focus, and refocus it whenever nobody else does. Stop once
+// focus has left the people dialog (a close restoring focus to its trigger must win), or once the user has moved it
+// to another control after the target held it; body, the dialog's focus sentinel, or a removed control all read as
+// "nobody holds it", so those still refocus the target.
+const refocusWindowMs = 2000;
+const refocus = (selector: string, fallback?: string) => {
+  const start = performance.now();
+  let held = false;
+  const settle = () => {
+    const target = document.querySelector<HTMLElement>(selector) ?? (fallback ? document.querySelector<HTMLElement>(fallback) : null);
+    const active = document.activeElement;
+    if (target && target === active) {
+      held = true;
+    } else {
+      const dialog = document.querySelector('[data-dialog="people"]');
+      if (active && active !== document.body && dialog && !dialog.contains(active)) return;
+      if (held && active?.matches('input, select, textarea, button, a[href]')) return;
+      target?.focus();
+    }
+    if (performance.now() - start < refocusWindowMs) requestAnimationFrame(settle);
+  };
+  requestAnimationFrame(settle);
+};
 
 function Avatar({ actor }: { actor: string }) {
   return <Box component="span" aria-hidden="true" sx={{
@@ -138,7 +164,7 @@ function ActionButton({ action, label, accessibleName, autoFocus, variant, color
     variant={variant} color={color} onClick={() => scope.submit(action, retry?.id)}>{retry ? `Retry: ${label}` : label}</Button>;
 }
 
-export function PeopleSummary({ workstream, actions, revision }: { workstream: Workstream; actions?: BoardActions; revision?: number }) {
+export function PeopleSummary({ workstream, actions, revision, events }: { workstream: Workstream; actions?: BoardActions; revision?: number; events: BoardEvent[] }) {
   const [open, setOpen] = useState(false);
   const manage = canManage(workstream, actions);
   const rows = people(workstream);
@@ -159,12 +185,12 @@ export function PeopleSummary({ workstream, actions, revision }: { workstream: W
       }}>{plural(pending, 'request')}</Box>}
       <span aria-hidden="true">▾</span>
     </Button>
-    <PeopleDialog workstream={workstream} actions={actions} revision={revision} open={open} onClose={() => setOpen(false)} />
+    <PeopleDialog workstream={workstream} actions={actions} revision={revision} events={events} open={open} onClose={() => setOpen(false)} />
   </>;
 }
 
-function PeopleDialog({ workstream, actions, revision, open, onClose }: {
-  workstream: Workstream; actions?: BoardActions; revision?: number; open: boolean; onClose: () => void;
+function PeopleDialog({ workstream, actions, revision, events, open, onClose }: {
+  workstream: Workstream; actions?: BoardActions; revision?: number; events: BoardEvent[]; open: boolean; onClose: () => void;
 }) {
   const manage = canManage(workstream, actions);
   const access = useAccess(workstream, actions?.actor, open && manage && !!workstream.access_pending, revision);
@@ -177,9 +203,19 @@ function PeopleDialog({ workstream, actions, revision, open, onClose }: {
   const lastOwner = rows.filter(person => person.owner).length === 1;
   // Closing unmounts the ActionScope, which aborts the in-flight request and drops its result, so stay open until it settles.
   const close = () => { if (!busy) onClose(); };
+  const managed = useRef(manage);
+  // Losing management (demoting or removing yourself) unmounts the control that held focus, so land on your row's
+  // role text, or the heading once your row is gone, rather than leaving focus on the page body.
+  useEffect(() => {
+    const lost = managed.current && !manage;
+    managed.current = manage;
+    const active = document.activeElement;
+    if (!lost || !open || !actions || (active && active !== document.body && !active.matches('[role="dialog"]'))) return;
+    refocus(`[data-dialog="people"] [data-person="${CSS.escape(actions.actor)}"] [data-role-text]`, `#${CSS.escape(title)}`);
+  }, [manage, open, actions, title]);
   return <Dialog open={open} onClose={close} aria-labelledby={title} data-dialog="people" fullWidth maxWidth="sm">
     <Stack direction="row" alignItems="center" justifyContent="space-between" pr={1}>
-      <DialogTitle id={title}>People in <span className="mono">{workstream.name}</span></DialogTitle>
+      <DialogTitle id={title} tabIndex={-1}>People in <span className="mono">{workstream.name}</span></DialogTitle>
       <IconButton aria-label="Close" disabled={busy} onClick={close}><span aria-hidden="true">×</span></IconButton>
     </Stack>
     <DialogContent>
@@ -192,7 +228,7 @@ function PeopleDialog({ workstream, actions, revision, open, onClose }: {
         <Typography id={list} component="h3" variant="subtitle2" sx={{ mt: manage ? 2 : 0, pb: 0.5 }}>People ({rows.length})</Typography>
         {rows.length ? <Stack component="ul" aria-labelledby={list} spacing={0} sx={{ listStyle: 'none', m: 0, p: 0 }}>
           {rows.map(person => <PersonRow key={person.actor} person={person} workstream={workstream} you={person.actor === actions?.actor}
-            manage={manage} lastOwner={person.owner && lastOwner} />)}
+            manage={manage} lastOwner={person.owner && lastOwner} operator={!!actions?.operator} added={addedBy(events, workstream.name, person)} />)}
         </Stack> : <Typography variant="body2" color="text.secondary">No owners or collaborators</Typography>}
         {pending.length > 0 && <Box component="section" aria-label="Access requests" data-access={workstream.name} sx={{ mt: 2 }}>
           <Typography variant="subtitle2" component="h3">Access requests ({pending.length})</Typography>
@@ -247,22 +283,36 @@ function AddPerson({ workstream }: { workstream: Workstream }) {
   </Box>;
 }
 
-function PersonRow({ person, workstream, you, manage, lastOwner }: { person: Person; workstream: Workstream; you: boolean; manage: boolean; lastOwner: boolean }) {
+function PersonRow({ person, workstream, you, manage, lastOwner, operator, added }: {
+  person: Person; workstream: Workstream; you: boolean; manage: boolean; lastOwner: boolean; operator: boolean; added?: { by: string; at: string };
+}) {
   const scope = useActionScope();
   const [removing, setRemoving] = useState(false);
+  const [confirmSelf, setConfirmSelf] = useState(false);
   const note = useId();
   const editable = manage && !!scope && (person.owner || person.collaborator);
   const base = workstreamPath(workstream);
   const body = JSON.stringify({ actor: person.actor });
   const roles = roleNames(person);
+  const roleSelector = `[data-role-select="${CSS.escape(person.actor)}"]`;
+  // Demoting or removing yourself drops your own management access unless an operator role still covers it.
+  const selfLosesManage = you && !operator;
   const roleRetry = scope?.status.retry?.name === `role:${person.actor}` ? scope.status.retry : undefined;
   const changeRole = (role: Role) => {
     if (!scope || scope.busy || role === (person.owner ? 'owner' : 'collaborator')) return;
     const steps: ActionStep[] = role === 'owner'
       ? [{ path: `${base}/owners/add`, body }, ...(person.collaborator ? [{ path: `${base}/collaborators/remove`, body }] : [])]
       : [...(person.collaborator ? [] : [{ path: `${base}/collaborators/add`, body, undo: { path: `${base}/collaborators/remove`, body } }]), { path: `${base}/owners/remove`, body }];
-    const action: Action = { name: `role:${person.actor}`, path: steps[0].path, body: steps[0].body, steps, success: `${person.actor} is now ${article(role)}.` };
+    const action: Action = { name: `role:${person.actor}`, path: steps[0].path, body: steps[0].body, steps, success: `${person.actor} is now ${article(role)}.`,
+      onSaved: () => refocus(roleSelector), onError: () => refocus(roleSelector) };
     scope.submit(action, roleRetry && sameAction(roleRetry, action) ? roleRetry.id : undefined);
+  };
+  const requestRole = (role: Role) => {
+    if (selfLosesManage && person.owner && role === 'collaborator') {
+      setConfirmSelf(true);
+      return;
+    }
+    changeRole(role);
   };
   const removeSteps: ActionStep[] = [
     ...(person.collaborator ? [{ path: `${base}/collaborators/remove`, body, undo: { path: `${base}/collaborators/add`, body } }] : []),
@@ -275,20 +325,31 @@ function PersonRow({ person, workstream, you, manage, lastOwner }: { person: Per
       <Typography variant="body2" className="mono" sx={{ overflowWrap: 'anywhere' }}>
         {person.actor}{you && <Box component="span" sx={{ fontFamily: 'var(--font)', color: 'text.secondary' }}> (you)</Box>}
       </Typography>
+      {added && <Typography data-added-by variant="caption" color="text.secondary" sx={{ display: 'block', fontFamily: 'var(--font)' }}>
+        added by {added.by} on {new Date(added.at).toLocaleDateString()}
+      </Typography>}
       {lastOwner && editable && <Typography id={note} data-last-owner variant="caption" color="text.secondary">
         The last owner cannot be demoted or removed. Make someone else an owner first.
       </Typography>}
     </Box>
-    {editable ? <TextField select size="small" label="Role" value={person.owner ? 'owner' : 'collaborator'} disabled={lastOwner}
-      onChange={event => changeRole(event.target.value as Role)} sx={{ minWidth: 150 }}
+    {editable ? <TextField select size="small" label="Role" value={person.owner ? 'owner' : 'collaborator'} disabled={lastOwner || confirmSelf || scope.busy}
+      onChange={event => requestRole(event.target.value as Role)} sx={{ minWidth: 150 }}
       slotProps={{ select: { native: true }, htmlInput: { 'aria-label': `Role for ${person.actor}`, 'aria-describedby': lastOwner ? note : undefined, 'data-role-select': person.actor } }}>
       <option value="owner">Owner</option>
       <option value="collaborator">Collaborator</option>
-    </TextField> : <Typography variant="body2" data-role-text>{roles.join(', ')}{person.inactive && ` (inactive: ${person.inactive})`}</Typography>}
+    </TextField> : <Typography variant="body2" data-role-text tabIndex={-1}>{roles.join(', ')}{person.inactive && ` (inactive: ${person.inactive})`}</Typography>}
     {editable && roleRetry && <ActionButton action={roleRetry} label="Change role" accessibleName={`Change role for ${person.actor}`} variant="outlined" />}
+    {editable && confirmSelf &&
+      <Stack role="group" aria-label="Confirm demoting yourself" data-confirm-self={person.actor} direction="row" alignItems="center" gap={1} flexWrap="wrap" sx={{ width: '100%' }}>
+        <Typography variant="body2">Demote yourself to collaborator? You will lose access to managing people in {workstream.name}.</Typography>
+        <Button variant="contained" data-confirm-self-apply autoFocus disabled={scope.busy} onClick={() => { setConfirmSelf(false); changeRole('collaborator'); }}>Demote</Button>
+        <Button onClick={() => { setConfirmSelf(false); refocus(roleSelector); }}>Cancel</Button>
+      </Stack>}
     {editable && !lastOwner && (removing ?
       <Stack role="group" aria-label={`Confirm removing ${person.actor}`} data-confirm-remove={person.actor} direction="row" alignItems="center" gap={1} flexWrap="wrap" sx={{ width: '100%' }}>
-        <Typography variant="body2">Remove {person.actor} from this workstream?</Typography>
+        <Typography variant="body2">{selfLosesManage
+          ? `Remove yourself from ${workstream.name}? You will lose access to managing people here.`
+          : `Remove ${person.actor} from this workstream?`}</Typography>
         <ActionButton action={{ name: 'remove-person', path: removeSteps[0].path, body, steps: removeSteps, success: `Removed ${person.actor}.`,
           onSaved: () => { setRemoving(false); refocus(addPersonField); } }} label="Remove" accessibleName={`Remove ${person.actor}`} variant="contained" color="error" autoFocus />
         <Button onClick={() => { setRemoving(false); refocus(`[data-remove="${CSS.escape(person.actor)}"]`); }}>Cancel</Button>
@@ -326,5 +387,111 @@ function AccessRequestRow({ request, workstream }: { request: AccessRequest; wor
         onSaved: () => refocus(addPersonField) }} label={`Approve as ${grant}`} accessibleName={`Approve ${request.requester} as ${grant}`} variant="outlined" />
       <Button data-decline={request.id} aria-label={`Decline ${request.requester}…`} disabled={scope.busy} onClick={() => setDeclining(true)}>Decline…</Button>
     </Stack>}
+  </Box>;
+}
+
+export function GroupsSummary({ workstream, actions, allGroups, read }: { workstream: Workstream; actions?: BoardActions; allGroups: string[]; read?: number }) {
+  const [open, setOpen] = useState(false);
+  const manage = canManage(workstream, actions);
+  const groups = workstream.groups ?? [];
+  const label = groups.length ? groups.join(', ') : 'none';
+  return <>
+    <Button data-groups-summary={workstream.name} variant="outlined" size="small" aria-haspopup="dialog"
+      aria-label={`${manage ? 'Manage groups' : 'View groups'}: ${label}`} onClick={() => setOpen(true)}
+      sx={{ textTransform: 'none', borderRadius: '999px', gap: 1, color: 'var(--text)', borderColor: 'var(--border)', bgcolor: 'var(--surface)' }}>
+      <span data-groups-label>Groups: {label}</span>
+      <span aria-hidden="true">▾</span>
+    </Button>
+    <GroupsDialog workstream={workstream} actions={actions} allGroups={allGroups} read={read} open={open} onClose={() => setOpen(false)} />
+  </>;
+}
+
+function GroupsDialog({ workstream, actions, allGroups, read, open, onClose }: {
+  workstream: Workstream; actions?: BoardActions; allGroups: string[]; read?: number; open: boolean; onClose: () => void;
+}) {
+  const manage = canManage(workstream, actions);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const title = useId();
+  const list = useId();
+  const groups = workstream.groups ?? [];
+  // set-groups replaces the whole list and refresh() is not awaited, so edits build on the last list we know was stored rather than the one captured at render.
+  const known = useRef(groups);
+  // A board read that started before the last save may predate it, so only a later read replaces the list that save stored.
+  const savedAt = useRef(-Infinity);
+  const shown = groups.join('\n');
+  useEffect(() => { if (read === undefined || read > savedAt.current) known.current = workstream.groups ?? []; }, [shown, read]);
+  const store: GroupStore = { latest: () => known.current, saved: list => { known.current = storedGroups(list); savedAt.current = performance.now(); } };
+  // Closing unmounts the ActionScope, which aborts the in-flight request and drops its result, so stay open until it settles.
+  const close = () => { if (!busy) onClose(); };
+  return <Dialog open={open} onClose={close} aria-labelledby={title} data-dialog="groups" fullWidth maxWidth="sm">
+    <Stack direction="row" alignItems="center" justifyContent="space-between" pr={1}>
+      <DialogTitle id={title}>Groups for <span className="mono">{workstream.name}</span></DialogTitle>
+      <IconButton aria-label="Close" disabled={busy} onClick={close}><span aria-hidden="true">×</span></IconButton>
+    </Stack>
+    <DialogContent>
+      <ActionScope workstream actions={manage ? actions : undefined} toast={toast} scope={workstream.name}>
+        <ActionBusy onChange={setBusy} />
+        <Typography id={list} component="h3" variant="subtitle2" sx={{ pb: 0.5 }}>Groups ({groups.length})</Typography>
+        {groups.length ? <Stack component="ul" aria-labelledby={list} spacing={0} sx={{ listStyle: 'none', m: 0, p: 0 }}>
+          {groups.map(group => <GroupRow key={group} group={group} store={store} workstream={workstream} manage={manage} />)}
+        </Stack> : <Typography data-groups-empty variant="body2" color="text.secondary">Not in any group</Typography>}
+        {manage && <AddGroup workstream={workstream} store={store} options={allGroups.filter(group => !groups.includes(group))} />}
+      </ActionScope>
+    </DialogContent>
+    <DialogActions><Button data-key="groups-done" disabled={busy} onClick={close}>Done</Button></DialogActions>
+  </Dialog>;
+}
+
+type GroupStore = { latest: () => string[]; saved: (groups: string[]) => void };
+
+// Mirrors flow.NormaliseGroups, which lowercases, de-duplicates and sorts what it stores.
+const storedGroups = (groups: string[]) => [...new Set(groups.map(group => group.toLowerCase()))].sort();
+
+const groupsAction = (workstream: Workstream, store: GroupStore, groups: string[], success: string): Action => ({
+  name: 'set-groups', path: `${workstreamPath(workstream)}/groups`, body: JSON.stringify({ groups }), success,
+  onSaved: () => store.saved(groups),
+});
+
+function GroupRow({ group, store, workstream, manage }: { group: string; store: GroupStore; workstream: Workstream; manage: boolean }) {
+  const scope = useActionScope();
+  const remove = () => {
+    if (!scope) return;
+    const latest = store.latest();
+    if (!latest.includes(group)) return;
+    const action = groupsAction(workstream, store, latest.filter(entry => entry !== group), `Removed ${workstream.name} from ${group}.`);
+    scope.submit({ ...action,
+      // The row and its button unmount once the group is gone, which drops focus to the page body where Escape no longer reaches the dialog.
+      onSaved: () => { action.onSaved?.(); refocus(addGroupField); }, onError: () => refocus(addGroupField) });
+  };
+  return <Stack component="li" data-group={group} direction="row" alignItems="center" gap={1.5} sx={{ borderTop: '1px solid var(--border)', py: 1 }}>
+    <Typography variant="body2" className="mono" sx={{ flex: 1, overflowWrap: 'anywhere' }}>{group}</Typography>
+    {manage && scope && <Button size="small" variant="outlined" color="error" data-group-remove={group} aria-label={`Remove from group ${group}`} disabled={scope.busy}
+      onClick={remove}>Remove</Button>}
+  </Stack>;
+}
+
+function AddGroup({ workstream, store, options }: { workstream: Workstream; store: GroupStore; options: string[] }) {
+  const scope = useActionScope();
+  const [value, setValue] = useState('');
+  const [picked, setPicked] = useState<string | null>(null);
+  const name = value.trim();
+  const build = (): Action => {
+    const latest = store.latest();
+    const action = groupsAction(workstream, store, latest.some(group => group === name.toLowerCase()) ? latest : [...latest, name], `Added ${workstream.name} to ${name}.`);
+    return { ...action, onSaved: () => { action.onSaved?.(); setValue(''); setPicked(null); } };
+  };
+  const retry = useRetry(build());
+  if (!scope) return null;
+  return <Box component="form" data-add-group onSubmit={event => { event.preventDefault(); if (!name || scope.busy) return;
+    const action = build();
+    scope.submit(action, retry && sameAction(retry, action) ? retry.id : undefined); }}>
+    <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" mt={2}>
+      <Autocomplete freeSolo options={options} value={picked} inputValue={value}
+        onChange={(_, next) => setPicked(next)} onInputChange={(_, next) => setValue(next)} sx={{ flex: 1, minWidth: 220 }}
+        renderInput={params => <TextField {...params} name="group" size="small" label="Add to a group or name a new one" />} />
+      <Button type="submit" variant="contained" data-action="set-groups" disabled={!name} aria-disabled={scope.busy || undefined}
+        aria-label={retry ? 'Retry: Add to group' : 'Add to group'}>{retry ? 'Retry: Add' : 'Add'}</Button>
+    </Stack>
   </Box>;
 }

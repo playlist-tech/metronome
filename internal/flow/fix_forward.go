@@ -131,7 +131,7 @@ func (d *decider) applyReleaseChoice(it *Item, f *Flag, choice, text, owner stri
 		d.finishRelease(it, "", "", nil)
 	default:
 		d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "item dropped")
-		d.emit(EvItemDropped, itemDone{ItemID: it.ID, DroppedSlices: d.s.droppedSlices(it, "")})
+		d.emit(EvItemDropped, itemDone{ItemID: it.ID, DroppedSlices: d.s.droppedSlices(it, ""), Reason: strings.TrimSpace(text)})
 		d.fillReleaseSlot(it.Workstream)
 	}
 	return nil

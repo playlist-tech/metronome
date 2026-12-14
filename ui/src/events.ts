@@ -1,4 +1,4 @@
-import type { Board, CriteriaChange, Gate, SkillPin, Subject } from './api';
+import type { Board, CriteriaChange, Gate, SkillPin, StageSkipRule, Subject } from './api';
 import { lookupBoard, planGateText, skillRef, stages, subjectItem, type Lookup } from './derive';
 
 type EventData = Partial<CriteriaChange> & {
@@ -11,8 +11,8 @@ type EventData = Partial<CriteriaChange> & {
   run_id?: string; runner?: string; runner_id?: string; signoff?: boolean; slice_id?: string; source?: string;
   summary?: string; trigger?: string; workstream?: string;
   subject?: Subject; flags?: string[]; groups?: string[]; slices?: unknown[]; slice_ids?: string[];
-  gate?: Gate; limits?: Record<string, number>; success?: boolean; number?: number;
-  tier?: number; confirmed_tier?: number; dropped_slices?: string[];
+  gate?: Gate; limits?: Record<string, number>; success?: boolean; number?: number; plan_auto_start?: boolean;
+  tier?: number; confirmed_tier?: number; dropped_slices?: string[]; stage?: string; rule?: StageSkipRule; criterion?: string; evidence?: string;
   name?: string; pin?: SkillPin; skill_pin?: SkillPin; old_commit?: string; new_commit?: string;
 };
 export type BoardEvent = { id: string; seq: number; at: string; actor?: string; type: string; data?: EventData };
@@ -62,7 +62,7 @@ export function eventSentence(event: BoardEvent, lookup: Lookup) {
       case 'item_handoff_taken_back': text = `${actor} took back handoff ${data.handoff_id} for ${name}`; break;
       case 'item_shelved': text = `${name} was shelved${data.reason ? `: ${data.claimed_by ? `claimed by ${data.claimed_by} in the source` : data.reason === 'missing' ? 'no longer in the source' : data.reason.replaceAll('_', ' ')}` : ''}`; break;
       case 'item_restored': text = `${name} returned to Ready`; break;
-      case 'plan_started': text = `${actor} started planning ${name}`; break;
+      case 'plan_started': text = data.reason === 'plan_auto_start' ? `${name} started automatically by the workstream's plan_auto_start setting` : `${actor} started planning ${name}`; break;
       case 'plan_claimed': text = `${data.runner_id} claimed ${name} for planning as run ${run}`; break;
       case 'plan_proposed': if (Array.isArray(data.slices) && data.approver) text = data.runner_id
         ? `${data.slices.length} slices for ${name} proposed by runner ${data.runner_id}, launched by ${actor}, under run ${run} for ${data.approver} to approve`
@@ -89,6 +89,8 @@ export function eventSentence(event: BoardEvent, lookup: Lookup) {
       case 'release_reported': text = data.outcome === 'failed' ? `Release of ${name} failed: ${data.reason}` : `${actor} reported release of ${name}: ${data.summary}`; break;
       case 'item_dropped': text = `${actor} dropped ${name}${data.dropped_slices?.length ? `; dropped slices: ${data.dropped_slices.join(', ')}` : ''}`; break;
       case 'item_done': text = `${name} is done`; break;
+      case 'criterion_evidence_recorded': if (data.criterion && data.evidence) text = `${actor} recorded ${data.source ?? ''} evidence for ${name} criterion “${data.criterion}”: ${data.evidence}`; break;
+      case 'stage_skipped': if (data.stage && data.rule) text = `${name} skipped ${stageName(data.stage)} by the workstream rule: ${data.rule.stage} when ${skipRuleText(data.rule)}`; break;
       case 'release_done': text = `${actor} ${data.signoff ? 'signed off on' : 'completed'} release for ${name}`; break;
     }
   }
@@ -123,6 +125,8 @@ export function eventSentence(event: BoardEvent, lookup: Lookup) {
     case 'criteria_revised': if (data.target?.id && data.revision !== undefined) text = `${actor} revised criteria for ${data.target.id} to revision ${data.revision}${data.reason ? `: ${data.reason}` : ''}`; break;
     case 'workstream_archived': text = `${actor} archived workstream ${data.workstream}; dropped items: ${data.dropped_items?.join(', ') || 'none'}`; break;
     case 'workstream_unarchived': text = `${actor} unarchived workstream ${data.workstream}`; break;
+    case 'workstream_owner_added': text = `${actor} added ${data.actor} as an owner of ${ws}`; break;
+    case 'workstream_owner_removed': text = `${actor} removed ${data.actor} as an owner of ${ws}`; break;
     case 'workstream_collaborator_added': text = `${actor} added ${data.actor} as a collaborator of ${ws}`; break;
     case 'workstream_collaborator_removed': text = `${actor} removed ${data.actor} as a collaborator of ${ws}`; break;
     case 'workstream_collaborators_seeded': text = `${actor} seeded collaborators of ${ws}: ${(data.collaborators ?? []).join(', ') || 'none'}`; break;
@@ -133,6 +137,7 @@ export function eventSentence(event: BoardEvent, lookup: Lookup) {
     case 'workstream_created': if (ws) text = `${actor} created workstream ${ws}`; break;
     case 'workstream_groups_set': if (ws) text = data.groups?.length ? `${actor} set groups for ${ws}: ${data.groups.join(', ')}` : `${actor} cleared groups for ${ws}`; break;
     case 'workstream_review_set': if (ws) text = `${actor} set review triggers for ${ws}`; break;
+    case 'workstream_plan_auto_start_set': if (ws) text = `${actor} turned plan auto-start ${data.plan_auto_start ? 'on' : 'off'} for ${ws}`; break;
     case 'workstream_plan_gate_set': if (ws) text = `${actor} set the plan gate for ${ws} to ${planGateText(data.gate)}`; break;
     case 'workstream_limits_set': if (ws && data.limits) text = `${actor} set ${ws} limits: ${stages.map(stage => `${stage.toLowerCase()} ${data.limits?.[stage.toLowerCase()]}`).join(', ')}`; break;
     case 'flag_raised': if (data.subject?.id && data.owner && data.question) text = data.ask === 'auto_merge_hold' ? `${data.subject.id} entered an auto-merge hold; ${data.owner} may veto` : data.ask === 'merge' ?
@@ -158,6 +163,59 @@ export function eventSentence(event: BoardEvent, lookup: Lookup) {
   if (text && ['item_done', 'release_done'].includes(event.type) && data.dropped_slices?.length) text += `; dropped slices: ${data.dropped_slices.join(', ')}`;
   text = text || `${actor} recorded ${event.type.replaceAll('_', ' ')}`;
   return text.length > 140 ? `${text.slice(0, 139)}…` : text;
+}
+
+type PeopleRole = 'owner' | 'collaborator';
+const addedRole: Record<string, PeopleRole> = { workstream_owner_added: 'owner', workstream_collaborator_added: 'collaborator' };
+const removedRole: Record<string, PeopleRole> = { workstream_owner_removed: 'owner', workstream_collaborator_removed: 'collaborator' };
+
+// A role change is two events (add the new role, remove the old); collapse an adjacent pair by the same actor on the
+// same person into one "changed NAME from X to Y". hide marks the removal to drop; text keys the line by the add.
+export function roleChangeFeed(events: BoardEvent[]): { hide: Set<string>; text: Map<string, string> } {
+  const hide = new Set<string>();
+  const text = new Map<string, string>();
+  for (let i = 0; i + 1 < events.length; i++) {
+    const add = events[i];
+    const remove = events[i + 1];
+    const to = addedRole[add.type];
+    const from = removedRole[remove.type];
+    if (!to || !from || to === from) continue;
+    const person = add.data?.actor;
+    if (!person || person !== remove.data?.actor) continue;
+    if (add.data?.workstream !== remove.data?.workstream) continue;
+    if (add.actor !== remove.actor) continue;
+    hide.add(remove.id);
+    text.set(add.id, `${add.actor || 'Metronome'} changed ${person} from ${from} to ${to}`);
+  }
+  return { hide, text };
+}
+
+export type AddedBy = { by: string; at: string };
+
+const otherRole = (role: PeopleRole): PeopleRole => role === 'owner' ? 'collaborator' : 'owner';
+
+// The add that brought the person into the workstream for their current membership, or undefined when the events do
+// not record it. A role first seen being removed, or held now with no event for it, was held from before the window.
+export function addedBy(events: BoardEvent[], workstream: string, person: { actor: string; owner?: boolean; collaborator?: boolean }): AddedBy | undefined {
+  const held: Partial<Record<PeopleRole, boolean>> = {};
+  let added: AddedBy | undefined;
+  for (const event of events) {
+    if (event.data?.workstream !== workstream || event.data?.actor !== person.actor) continue;
+    const gained = addedRole[event.type];
+    const lost = removedRole[event.type];
+    if (gained) {
+      if (held[gained]) continue;
+      held[gained] = true;
+      if (held[otherRole(gained)]) continue;
+      added = event.actor ? { by: event.actor, at: event.at } : undefined;
+    } else if (lost) {
+      const unseen = held[lost] === undefined;
+      held[lost] = false;
+      if (unseen || !held[otherRole(lost)]) added = undefined;
+    }
+  }
+  if (!!person.owner !== !!held.owner || !!person.collaborator !== !!held.collaborator) return undefined;
+  return added;
 }
 
 export async function readEvents(board: Board, previous: EventState, eventPage: (after: number, limit: number) => Promise<BoardEvent[]>): Promise<EventState> {
@@ -207,4 +265,17 @@ export async function readEvents(board: Board, previous: EventState, eventPage: 
     if (page.length < pageSize) return {recent: events, index, activity, pending};
     after = page[page.length - 1].seq;
   }
+}
+
+function stageName(stage: string) {
+  return stage.charAt(0).toUpperCase() + stage.slice(1);
+}
+
+function skipRuleText(rule: StageSkipRule) {
+  const conditions: string[] = [];
+  if (rule.max_tier !== undefined) conditions.push(`tier at most ${rule.max_tier}`);
+  if (rule.label) conditions.push(`label ${rule.label}`);
+  if (rule.criteria === 'present') conditions.push('acceptance criteria present');
+  if (rule.criteria === 'none') conditions.push('no acceptance criteria');
+  return conditions.join(', ');
 }

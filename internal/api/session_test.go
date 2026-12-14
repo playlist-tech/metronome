@@ -513,6 +513,35 @@ func TestOwnerOnClaimAPI(t *testing.T) {
 	check("driver")
 }
 
+func TestPlanAutoStartAPI(t *testing.T) {
+	f := newBoardFixture(t, false)
+	check := func(want bool) {
+		t.Helper()
+		list := f.request(boardRequest{method: http.MethodGet, path: "/v1/workstreams", local: true})
+		list.check(t, 200)
+		board := f.request(boardRequest{method: http.MethodGet, path: "/v1/board", local: true})
+		board.check(t, 200)
+		for _, views := range [][]flow.WorkstreamView{boardDecode[[]flow.WorkstreamView](t, list), boardDecode[api.Board](t, board).Workstreams} {
+			if len(views) != 1 || views[0].PlanAutoStart != want {
+				t.Fatalf("workstreams %+v, want plan_auto_start %t", views, want)
+			}
+		}
+		if !strings.Contains(string(board.data), fmt.Sprintf(`"plan_auto_start":%t`, want)) {
+			t.Fatalf("board JSON lacks plan_auto_start: %s", board.data)
+		}
+	}
+	check(false)
+	set := boardRequest{method: http.MethodPost, path: "/v1/workstreams/default/plan-auto-start", actor: "alice", local: true, body: `{"plan_auto_start":true}`}
+	f.request(set).check(t, 403)
+	check(false)
+	set.actor = "operator"
+	f.request(set).check(t, 200)
+	check(true)
+	set.body = `{"plan_auto_start":false}`
+	f.request(set).check(t, 200)
+	check(false)
+}
+
 func TestOwnerOnClaimRunTokenRoutesRefused(t *testing.T) {
 	f := newBoardFixture(t, false)
 	if _, err := f.eng.SyncBacklog(t.Context(), "operator", "", "", []flow.BacklogItem{
@@ -527,7 +556,8 @@ func TestOwnerOnClaimRunTokenRoutesRefused(t *testing.T) {
 	before := len(f.eng.EventsAfter(0, 100))
 	for path, body := range map[string]string{
 		boardAssign: `{"runner":"runner"}`, "/v1/plan/start": `{"item_id":"I1"}`,
-		"/v1/workstreams/default/owner-on-claim": `{"owner_on_claim":"driver"}`,
+		"/v1/workstreams/default/owner-on-claim":  `{"owner_on_claim":"driver"}`,
+		"/v1/workstreams/default/plan-auto-start": `{"plan_auto_start":true}`,
 	} {
 		f.request(boardRequest{method: http.MethodPost, path: path, body: body, authorization: "Bearer " + result.RunToken}).check(t, 403)
 	}
@@ -746,10 +776,11 @@ func TestBoardSessionRequestTable(t *testing.T) {
 			for _, path := range append(public, boardAssetPaths(t)...) {
 				run(row{name: "R5 HEAD " + path, request: update(read(path, stale), func(r *boardRequest) { r.method, r.marked = "HEAD", true }), status: 200})
 			}
-			allowed := map[string]bool{"POST /v1/workstreams": true, "POST /v1/workstreams/{name}/collaborators/add": true, "POST /v1/workstreams/{name}/collaborators/remove": true, "POST /v1/workstreams/{name}/owners/add": true, "POST /v1/workstreams/{name}/owners/remove": true, "POST /v1/slices/{id}/auto-merge/veto": true, "POST /v1/criteria/revise": true, "GET /v1/team-notify/unroutable": true, "GET /v1/whoami": true, "GET /v1/board": true, "GET /v1/events": true, "GET /v1/workstreams": true,
+			allowed := map[string]bool{"POST /v1/workstreams": true, "POST /v1/workstreams/{name}/collaborators/add": true, "POST /v1/workstreams/{name}/collaborators/remove": true, "POST /v1/workstreams/{name}/owners/add": true, "POST /v1/workstreams/{name}/owners/remove": true, "POST /v1/workstreams/{name}/groups": true, "POST /v1/slices/{id}/auto-merge/veto": true, "POST /v1/criteria/revise": true, "GET /v1/team-notify/unroutable": true, "GET /v1/whoami": true, "GET /v1/board": true, "GET /v1/board/finished": true, "GET /v1/board/refine-runners": true, "POST /v1/refine/starts": true, "GET /v1/events": true, "GET /v1/workstreams": true,
 				"GET /v1/proposals/{id}": true, "POST /v1/proposals/{id}/confirm": true, "POST /v1/proposals/{id}/decline": true,
 				"POST /v1/items/{id}/assign": true, "POST /v1/items/{id}/unassign": true, "POST /v1/items/{id}/plan/approve": true,
 				"POST /v1/items/{id}/plan/send-back": true, "POST /v1/flags/{id}/resolve": true,
+				"POST /v1/items/{id}/deploy-done": true, "POST /v1/releases/{id}/signoff": true,
 				"GET /v1/workstreams/{name}/access": true, "POST /v1/workstreams/{name}/access/request": true, "POST /v1/workstreams/{name}/access/{id}/approve": true,
 				"POST /v1/workstreams/{name}/access/{id}/decline": true, "POST /v1/workstreams/{name}/access/{id}/withdraw": true,
 				"GET /v1/workstreams/{name}/people/suggestions": true}

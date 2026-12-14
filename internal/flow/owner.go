@@ -13,7 +13,7 @@ func (e *Engine) SetOwner(ctx context.Context, actor, requestID, itemID, owner s
 
 func (e *Engine) SetOwnerIf(ctx context.Context, actor, requestID, itemID, owner string, expected *string) (Result, error) {
 	ctx = withPermission(ctx, func(st *State, actor string) error {
-		if it := st.Items[itemID]; e.cfg.SignIn && it != nil && !canContribute(st, e.cfg, st.Workstreams[it.Workstream], owner) {
+		if it := st.Items[itemID]; it != nil && !ownerCandidateAllowed(st, e.cfg, it, owner) {
 			return fail(CodeForbidden, "new item owner requires a workstream collaborator, owner or operator role")
 		}
 		return nil
@@ -36,7 +36,7 @@ func (e *Engine) SetOwnerIf(ctx context.Context, actor, requestID, itemID, owner
 		if d.actor == "" || !ValidIdentity(d.actor) {
 			return fail(CodeInvalid, "actor must be UTF-8, at most 256 bytes, without controls or surrounding whitespace")
 		}
-		if !canActAsItemOwner(d.s, d.cfg, it, d.actor) && !d.cfg.isOperator(d.actor) && !(d.cfg.SignIn && !canContribute(d.s, d.cfg, d.s.Workstreams[it.Workstream], it.Owner) && e.canManage(d.s.Workstreams[it.Workstream], d.actor)) {
+		if !mayChangeItemOwner(d.s, d.cfg, it, d.actor) {
 			return fail(CodeForbidden, "only the item's owner (%s) or an instance operator can change its owner", it.Owner)
 		}
 		if owner != it.Owner {
@@ -53,6 +53,15 @@ func (e *Engine) SetOwnerIf(ctx context.Context, actor, requestID, itemID, owner
 	return checkConditionReplay(res, err, actor, requestID, []string{EvItemOwnerChanged}, func(payload itemOwnerChanged) bool {
 		return payload.ItemID == itemID && payload.Owner == owner && payload.Previous == *expected && !payload.Source && !payload.Driver
 	})
+}
+
+func ownerCandidateAllowed(s *State, cfg Config, it *Item, owner string) bool {
+	return !cfg.SignIn || canContribute(s, cfg, s.Workstreams[it.Workstream], owner)
+}
+
+func mayChangeItemOwner(s *State, cfg Config, it *Item, actor string) bool {
+	ws := s.Workstreams[it.Workstream]
+	return canActAsItemOwner(s, cfg, it, actor) || cfg.isOperator(actor) || (cfg.SignIn && !canContribute(s, cfg, ws, it.Owner) && canManageWorkstream(cfg, ws, actor))
 }
 
 func (d *decider) changeOwner(it *Item, owner string, source, driver bool) {

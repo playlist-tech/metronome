@@ -99,6 +99,7 @@ func writeReleaseText(w io.Writer, p releaseBrief) error {
 	for _, pr := range p.PRs {
 		fmt.Fprintf(&text, "  %s %s (commit %s, merged at %s)\n", pr.SliceID, sourceMetadata(pr.URL), dash(pr.MergeCommit), pr.MergedAt.Format(time.RFC3339))
 	}
+	writeShipText(&text, p.Item.Rollout, p.Links, quote)
 	if len(p.History.Attempts) == 0 {
 		fmt.Fprintln(&text, "history: no earlier release attempt")
 	} else {

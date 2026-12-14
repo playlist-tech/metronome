@@ -165,7 +165,7 @@ func TestSliceReleaseBrief(t *testing.T) {
 	if err := json.Unmarshal(body, &keys); err != nil || resp.StatusCode != 200 {
 		t.Fatal(resp.StatusCode, string(body))
 	}
-	if names := slices.Sorted(maps.Keys(keys)); !slices.Equal(names, []string{"claim", "history", "item", "prs", "slice"}) {
+	if names := slices.Sorted(maps.Keys(keys)); !slices.Equal(names, []string{"claim", "history", "item", "links", "prs", "slice"}) {
 		t.Fatal(names)
 	}
 	var brief api.ReleaseBrief

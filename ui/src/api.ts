@@ -1,15 +1,19 @@
+import type { StageStatus } from './syntheticBoard';
 import { useEffect, useRef, useState } from 'react';
 import { boardChanges, type Stage } from './derive';
 import { emptyEvents, readEvents, type EventState } from './events';
+import type { PlannedRelease } from './syntheticBoard';
 import { autoSignInSuppressed, boardPost, requestID, suppressAutoSignIn, verificationLink,
   clearSessionInstance, explicitlySignedOut, markSignedOut, markRestartRetry, readSessionInstance, restartRetryUsed,
   storeSessionInstance, validSessionInstance, type SessionInstance } from './session';
 
 export { stages } from './derive';
-type Counts = Record<Lowercase<Stage>, number>;
+type Counts = Record<Lowercase<Stage>, number> & { refine?: number };
 export type Gate = { approval?: string; human_from_tier?: number };
 export type Member = { actor: string; file: boolean; runtime: boolean; active: boolean; reason: string };
-export type Workstream = { owners?: string[]; collaborators?: string[]; review?: { command?: string; approval_checks?: string[] }; archived?: boolean; archived_at?: string; name: string; groups?: string[]; usage: Counts; limits: Counts; plan_gate?: Gate; members?: Member[]; access_requesters?: string[]; access_pending?: number };
+export type Workstream = { owners?: string[]; collaborators?: string[]; review?: { command?: string; approval_checks?: string[] }; archived?: boolean; archived_at?: string; name: string; groups?: string[]; usage: Counts; limits: Counts; plan_gate?: Gate; plan_auto_start?: boolean; members?: Member[]; access_requesters?: string[]; access_pending?: number;
+  stages?: string[]; stage_skips?: StageSkipRule[]; sources?: Record<string, string> };
+export type StageSkipRule = { stage: string; max_tier?: number; label?: string; criteria?: 'present' | 'none' };
 export type AccessRequest = { id: string; workstream: string; requester: string; message?: string; addressees: string[];
   status: 'pending' | 'approved' | 'declined' | 'withdrawn'; requested_at: string; decided_by?: string; decided_at?: string; reason?: string };
 export type AccessRequests = { requests: AccessRequest[]; can_decide: boolean };
@@ -28,7 +32,7 @@ export async function readPeopleSuggestions(workstream: string, query: string, s
 export type UnroutablePR = { pr: string; head: string; base: string; reason: string };
 export type TeamNotifyUnroutable = { count: number; prs: UnroutablePR[]; next?: { repo: string; number: number }; exhausted: boolean };
 export type SkillPin = { name: string; repo: string; source_url: string; path: string; commit: string; digest: string; scripts?: string };
-export type Loop = { workstream?: string; kind: string; target?: string; stage?: string; state: string; skill?: string; sandboxed?: boolean;
+export type Loop = { name?: string; workstream?: string; kind: string; target?: string; stage?: string; state: string; skill?: string; sandboxed?: boolean; watcher?: boolean;
   running?: boolean; last_run_at?: string; last_error?: string; summary?: string; failing_since?: string; stopped_at?: string; merge_holds?: number; unroutable?: TeamNotifyUnroutable };
 
 export async function readUnroutable(after: NonNullable<TeamNotifyUnroutable['next']>, signal: AbortSignal): Promise<TeamNotifyUnroutable> {
@@ -70,8 +74,10 @@ export type Item = CriteriaMetadata & {
   pr_observed?: { ref: string; state: string; updated_at: string }[];
   release_signoff?: string; criteria?: string[]; last_plan_run_id?: string; release_attempts?: number;
   dropped_slices?: string[];
+  skipped_stages?: { stage: string; rule: StageSkipRule }[];
   release_wait?: ReleaseWait;
   last_release?: { outcome: string; reason?: string; summary?: string; evidence?: string };
+  deploy?: StageStatus; deploy_run?: string;
 };
 export type ApprovalEvidence = { slice_id: string; review_id: string; by: string; kind: string; author_type: string; head_sha: string; can_write: boolean };
 export type AutoMergeHold = { repo: string; number: number; head_sha: string; generation: number; started_at: string; expires_at: string;
@@ -115,6 +121,7 @@ export type Board = {
   plan_runs?: Run[]; release_runs?: Run[];
   loops?: Loop[]; loops_since?: string; lease_seconds?: number;
   limits?: { per_approver: number }; usage?: { per_approver: Record<string, number> };
+  releases?: PlannedRelease[];
 };
 
 export type Session = { operator: boolean; can_create_workstream: boolean; session: true; actor: string; session_expires: string; instance_id?: string };
@@ -132,7 +139,7 @@ type SignInMode = { browserSessions: boolean; boardSignIn?: BoardSignIn; boardAu
 type Auth = { state: 'none' } | ({ state: 'anonymous' } & SignInMode) |
   ({ state: 'sign-in-required'; reason?: SignInReason } & SignInMode) |
   { state: 'signed-in'; actor: string } | { state: 'session'; actor: string; expires: string; operator: boolean; can_create_workstream: boolean };
-type Snapshot = { board: Board; updated: Date; now: number; events: EventState; changes: Set<string>; previous?: Date };
+type Snapshot = { board: Board; read: number; updated: Date; now: number; events: EventState; changes: Set<string>; previous?: Date };
 type Controls = {
   refresh: (immediate?: boolean) => Promise<void>;
   resume: (next: Session | 'signed-out') => void;
@@ -400,6 +407,7 @@ export function useBoard() {
           }
         }
         if (stale()) return;
+        const read = performance.now();
         const response = await get('/v1/board', current && boardETag ? { 'If-None-Match': boardETag } : undefined);
         if (needsSignIn(response.status)) return;
         if (stale()) return;
@@ -435,7 +443,7 @@ export function useBoard() {
         if (!stale()) {
           boardETag = response.headers.get('ETag') ?? undefined;
           const changes = current ? boardChanges(current.board, board, current.events.recent, nextEvents.recent) : new Set<string>();
-          current = { board, updated, now: Number.isNaN(serverTime) ? +updated : serverTime, events: nextEvents, changes, previous: current?.updated };
+          current = { board, read, updated, now: Number.isNaN(serverTime) ? +updated : serverTime, events: nextEvents, changes, previous: current?.updated };
           setSnapshot(current);
           setError('');
           setRefreshRevision(revision => revision + 1);

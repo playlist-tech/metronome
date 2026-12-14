@@ -19,12 +19,141 @@ One shared tracker where agents, local or cloud, pick up work and people set the
 
 Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to the backlog. Each stage has skills, context, and an exit gate.
 
+Stage presets (Decided): each workstream lists the stages it uses from the fixed vocabulary `backlog`,
+`refine`, `plan`, `execute`, `test`, `review`, `deploy` and `release`, proposed in
+[docs/stages-design.md](docs/stages-design.md). Plan, Execute and Review must be listed; Backlog is always on
+and is dropped from the stored list. The built-in list is today's preset `plan, execute, review, release`, so a
+workstream that sets nothing does not change. Set it with `workstream set NAME --stages STAGE,...`,
+`POST /v1/workstreams/{name}/stages` (`{"stages":[...],"stage_skips":[...]}`) or the instance file's
+`stages` and `stage_skips`; `--inherit stages` returns to the built-in list and clears the skip rules.
+A stage that is not listed does not exist for the workstream: it has no limit in `/v1/workstreams`, the
+board or `workstream list`, takes no claims and creates no runs. Without Release, every tier finishes at its
+last merge, a release claim naming the workstream or one of its items is refused, and the board shows no
+Release column. Release cannot be turned off while an item in the workstream is in or waiting for
+Release; at runtime that is a 409, and from the instance file the workstream keeps its stages with a
+`config:` note until a restart after the item finishes. Test and Deploy have no runs yet, so listing them changes only what the full-stage board
+shows.
+
+Board (Decided): every workstream shows the [full-stage board](docs/board-stages.md); there is no other board. A
+workstream that lists its own stages (`sources.stages` is `workstream`) shows Backlog, the listed stages and Done; a
+workstream on the built-in list shows the full line of stages, and `off=` in the board URL turns stages off for it.
+Synthetic cards appear only with `fill=1`.
+
+Refine (Decided): in a workstream that lists `refine`, a Backlog item moves to the `refining` status before it
+is planned, unless a `stage_skips` rule for `refine` matches when planning starts; in a workstream without
+Refine, items go straight to planning as before. `plan start`, plan claims and `plan_auto_start` refuse or pass
+over a Ready item that still needs refining. Refine holds its own slot (`limits.refine`, default 3, settable
+with `workstream set NAME --refine N`, the instance file and instance-wide defaults), listed in
+`/v1/workstreams` only for workstreams that use Refine. `refine start` (`POST /v1/refine/starts`) moves an
+item into Refine; a dispatcher or runner with stage `refine` claims it (`POST /v1/refine/claims`,
+`next|run|dispatch --stage refine`, MCP `next_work`) and records a decision with `POST /v1/runs/{id}/refine`,
+`refine decide`, MCP `decide_refine` or `METRONOME_REFINE_FILE`: `go` with acceptance criteria, an owner and
+a tier; `no_go` or `not_yet` with a reason. The decision is gated on the higher of the item's stored tier
+and the tier the run reports, so a run cannot lower the tier to avoid a person; a defaulted stored tier counts
+as its default (tier 1), as the rank gate counts it, and a report below it lowers it, so a run cannot size an unsized
+item below its default without a person. A decision at or below the
+workstream's `refine_confirm_above` (default 1, -1 to 3, `workstream set NAME --refine-confirm-above N` or
+`POST /v1/workstreams/{name}/refine-confirm-above`) is accepted automatically, recorded as accepted by
+`auto`. Above it, without a known tier, lowering the stored tier (known or defaulted), or with a `go` that names a new owner,
+it raises a verify ask for the item owner and waits, still holding its Refine slot; the ask does not time
+out. The item owner, a workstream owner or an operator answers `Agreed` or runs `refine accept ITEM`, or runs
+`refine send-back ITEM --reason TEXT` for another refine run. As a planning brief carries plan history, each refine
+brief carries `history`: the previous refine run, the asks on the item a person answered (so the answer to a
+question a run asked with `flag` reaches the next run), and after a send-back its reason, who sent it back and the
+decision they rejected, carried until the next decision is recorded. The item owner, a workstream owner or an
+operator can drop a `refining` item, whether it waits for a run, holds one or is refined and waiting for a Plan
+slot, with `refine drop ITEM [--reason TEXT]` (`POST /v1/items/{id}/refine-drop`); its refine run closes as
+superseded, its asks close and it is dropped with the reason. A new owner is checked as `item owner` checks
+it: with sign-in it must be a workstream collaborator, owner or operator, or the decision is refused, and only
+whoever may change the item's owner can accept it. Run tokens cannot accept. An item ask cannot be raised
+while a refine run holds the item, and a decision cannot be recorded or accepted while another ask on the
+item is open. Accepting `go` sets the item's criteria as a criteria revision (unless the owner revised them),
+so intake keeps them, sets the owner and predicted tier, frees the Refine slot and starts planning when Plan
+has room; otherwise the refined item stays `refining` until `plan start`, with or without an item, or a plan
+claim takes it. `no_go` drops the item with the reason (shown on the Done page as dropped); `not_yet` returns
+it to Backlog (`ready`) with the reason in its `refinement`, and `refine start` and refine claims without an item pass
+over it until a person names it; until then, while the workstream uses Refine, it does not count against the Ready
+limit, so Backlog refill and watcher intake are not held up by deferred items. Once Refine is turned off it counts
+as Ready again and is planned like any other Ready item. Intake treats a `refining` item like the later in-flight statuses: it
+refreshes one with no refine run or decision, and notes a refining item that left or was claimed in the
+source. A refined item does not record a Refine skip. Refine cannot be turned off while an item in the workstream is `refining` (finish or drop it first): at runtime that is a 409, and
+from the instance file the workstream keeps its stages with a `config:` note. The full-stage board's Refine column shows items in the `refining` status. `refine_started`,
+`refine_claimed`, `refine_decided`, `refine_accepted`, `refine_sent_back` and
+`workstream_refine_confirm_set` are forward-only; rollback requires restoring a pre-upgrade backup. See
+[runners](docs/runners.md#refine).
+
+Runner check-ins and choosing who refines (Decided): a runner checks in when it asks for work. `next`, `run`,
+`dispatch` and MCP `next_work` post `POST /v1/runners/check-ins` (`runner_id`, optional `workstream`, `stage`
+refine, plan, execute, release or deploy) before each claim; other runners call it themselves. The signed-in
+person (or request actor) is the runner's owner, so the check-in needs the same workstream role as a claim, and
+run tokens are refused. A check-in records a `runner_checked_in` event with the runner, the workstream (none for
+a claim across workstreams) and the stage, attributed to the owner at the time it was made. A second check-in
+for the same runner, owner, workstream and stage within five minutes writes nothing, so idle runners do not
+fill the log. Hosted dispatchers do not check in; they are listed as dispatchers. The check-in is its own
+command, so a refused claim still writes nothing itself. `GET /v1/workstreams/{name}/runners?stage=STAGE` (default execute;
+`metronome runners WORKSTREAM [--stage STAGE] [--json]`; MCP `list_runners`) lists the workstream's stored
+dispatchers for the stage, each with its concurrency, open runs, free slots and paused state, and the check-ins
+for that stage naming the workstream or none, newest first, with runner, owner and last check-in. Assigning an
+item to a runner name that has never checked in, at any stage, and that no stored or instance-file dispatcher claims for, succeeds
+with a warning note (CLI `note warning: …`, MCP `notes`, the board's assignment status line). On the full-stage
+board, dropping a Backlog card on Refine opens the runner picker from `GET /v1/board/refine-runners`, which
+returns the `RefineRunner` shape: the stage's stored refine dispatchers with their free slots, then the signed-in
+person's own refine check-ins, shown as away after 15 minutes without one. Other people's runners are not
+listed. Choosing a runner sends one `refine start` with `runner` set, which assigns the item to that runner and
+starts refining it; First free refine runner sends it with `unassign: true`, which clears any assignment the item
+carries and starts refining it. Either applies the assign or unassign command's permission check and `refine
+start`'s together, the same checks the CLI and MCP apply, and writes both changes or neither: when either check
+refuses, the board shows the reason and nothing changes.
+`runner_checked_in` is forward-only; rollback requires restoring a pre-upgrade backup. See
+[runners](docs/runners.md#runner-check-ins) and [the full-stage board](docs/board-stages.md#choosing-who-refines).
+
+Stage skip rules (Decided): `stage_skips` lets an item skip an optional stage (`refine`, `test` or
+`release`) that the workstream uses. A rule names the stage and one or more conditions, all of which must
+hold: `max_tier` (the item's tier is at most N), `label` (the item has the label, case-insensitive) and
+`criteria` (`present` or `none` for the item's acceptance criteria). On the CLI a rule is written
+`STAGE:max_tier=N,label=NAME,criteria=present|none`, with rules separated by `;`. Refine rules are checked,
+with the predicted tier, when planning starts, and a `max_tier` condition never matches a tier that was
+defaulted because the item was not sized; Test and Release rules are checked, with the confirmed tier,
+when the plan is approved, or when a PR is adopted for the item, which confirms a tier without planning.
+Adoption does not evaluate Refine rules, because an adopted item has already passed Refine; an item adopted
+from a PR alone has no labels or acceptance criteria of its own yet, and a `max_tier` condition never matches
+a tier that was defaulted because none was given. The first matching rule for a stage records a
+`stage_skipped` event with the stage, the rule and its text, attributed to the command that reached the stage (`metronome` under the plan
+gate). The item keeps `skipped_stages`, and its timeline shows
+"skipped Test by the workstream rule: test when tier at most 1". A skip is recorded once and is not
+withdrawn when the item or the rule changes later. A skipped Release behaves as Release turned off for that
+item.
+
+Review evidence (Decided): Review needs evidence for each of the item's acceptance criteria, whether or
+not the workstream uses Test and whether or not the item skipped it. Evidence is recorded per criterion with
+`criteria evidence ITEM (--criterion TEXT | --number N) --evidence TEXT --source test|ci|builder|reviewer`
+or `POST /v1/criteria/evidence`, which writes a `criterion_evidence_recorded` event. See
+[Review evidence](docs/review.md#evidence-for-each-acceptance-criterion). Until every current criterion of
+the item has evidence, no slice of the item can be approved: the approval is refused with a 409 that names
+the criteria still missing, and a kept or standing approval is not restored. An item without acceptance
+criteria needs no evidence, so its Review is unchanged. The check reads only the item's criteria and evidence,
+never the workstream's stages, so turning Test on, off or skipping it by rule changes no review, approval or
+merge requirement.
+
 ### 2.1 Backlog
 
 - Purpose: discover, create, and prioritize work.
 - Skills: /discover mines feedback, incidents, and metrics. /capture writes intent.md. /prioritize scores and ranks.
 - Context: roadmap and strategy, support and sales signals, Monitor findings, past decisions.
 - Exit gate: the item has intent, a value score, and an owner. A human sets the top of the ranked list.
+- Watchers and the prioritizer (2026-12-13): a stored source marked as a watcher reports findings for one
+  component; findings with the same dedupe key within the watcher's window cluster into one item that keeps
+  each finding as evidence, and a per-workstream rate limit drops the excess and records the drop count on
+  the item. People's reactions to findings (useful, not useful, mute) are recorded and given back to the
+  watcher. Every rank carries a reason; a person, a rule script or a model-backed runner sets it through one
+  adapter result (verdict, evidence, reason), and an automated rank above the workstream's confirm tier
+  waits for a person. A cluster's predicted tier rises to the highest tier among its findings while it is
+  Ready. A watcher opens no item while Ready is full. The board carries a findings summary per item (count,
+  drops, and each finding's ID, summary and reactions) and returns full evidence only through
+  `findings=full`, which the watcher's items snapshot uses. `finding_recorded`, `findings_dropped`,
+  `finding_reacted`, `item_ranked`, `item_rank_proposed` and `workstream_rank_confirm_set` are forward-only;
+  rollback requires restoring a pre-upgrade backup. See [intake](docs/intake.md#watcher-sources),
+  [runners](docs/runners.md#backlog) and [operations](docs/operations.md#staging-and-rolling-back-runtime-loop-management).
 - Source metadata (2026-12-03): `started` records the source state of work already in progress, separately
   from intent and criteria. Ready intake can change or clear it. For started items without PRs, Plan gives the
   runner any authored slices rather than proposing them automatically. Items with PRs go to adoption unless
@@ -45,10 +174,15 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
 - Skills: /refine asks open questions and proposes a risk tier. /slice splits the item into one-session tasks. /spec writes acceptance criteria and a release hypothesis (what should change, measured how).
 - Context: intent.md, AGENTS.md and architecture notes, dependency map.
 - Exit gate: a human approves the plan and confirms the predicted tier, or the workstream's plan gate approves
-  a qualifying run-token proposal automatically. Both establish `Item.PlanConfirmedTier` for
+  a qualifying run-token or backlog-authored proposal automatically. Both establish `Item.PlanConfirmedTier` for
   `merge.auto_tiers`; automatic plan approval preserves confirmation while send-back clears it.
   Adoption does not confirm a plan tier. For example, `plan_gate` with `human_from_tier: 2` composes
   with `merge.auto_tiers: [0, 1]`. Execution and release gates still apply. Slices are independent where possible.
+- Automatic start (`plan_auto_start`, a workstream setting, default off, changed only by an owner or operator):
+  whenever Plan has room, the tracker starts the highest-ranked Ready item, or refined item waiting for a Plan slot,
+  with authored slices exactly as `plan start` would, recorded as a `plan_started` event by `metronome` with reason `plan_auto_start`. It never
+  starts an item with an open ask, an item assigned to a runner, an item naming PRs, a `started` item, an item
+  whose owner lacks a workstream role under sign-in, or anything while Plan is full.
 - A proposal can carry up to 10 open decisions alongside its slices. Each has a question, an assumed answer,
   optional options (up to 10), and optional `affects` listing distinct 1-based positions of slices that depend
   on the answer. The question, assumption and option text each have a 2000-rune limit and cannot be blank.
@@ -108,8 +242,10 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
 - Skills: /review calls the repo's approver through the reviewer contract. /fix runs on changes_needed and repairs CI, conflicts, and review feedback, 3 passes max. /rank sorts findings by severity.
 - Context: diff and approved plan, reviewer contract inputs, team standards and past review patterns.
 - Approving summaries: with the off-by-default workstream switch `review.approval_covers_bot_summaries`, an approval at the current head by a required AI reviewer or a recorded approver, with no change request at that head, keeps earlier trusted bot summaries and approval bodies from starting rework; fix commands, review threads and change requests still do.
+- Verdict-only blockers: when the latest verdict of a required AI reviewer (a bot account) on the current head lists blockers that no covering thread matches (a covering thread carries a comment Metronome acts on, so an untrusted comment cannot suppress a blocker, and is either unresolved or resolved by a Metronome no-code-change answer posted after the verdict; matched by path and current, original or ranged line where given, otherwise by finding text; placeholder items such as "None" are not blockers), a MEDIUM or higher blocker starts rework like a trusted thread, with the verdict summary as the feedback, and a LOW blocker is shown in the review status comment without starting rework. Verdicts on an older head are ignored. See [blockers listed only in a verdict summary](docs/runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up).
+- Blocking findings after approval: a comment, review body or review thread from a bot named in `review.trusted_bots`, posted after the slice's approval on an unmerged slice, whose body carries a MEDIUM, HIGH or CRITICAL severity (see [blocking findings](docs/runners.md#blocking-findings-after-approval)) skips the quiet period. With `review.quiet_period` above `0` it starts a rework at once, which drops the approval; with `0` it raises the triage ask to the item owner, worded as a blocking finding after approval. Lower severities, untrusted authors and merged PRs keep the existing behaviour.
 - Review status: on each PR whose slice is in review, approved or queued for rework, the poller keeps one viewer-marked conversation comment, edited in place, that lists the feedback it is acting on and the feedback it is not acting on with the reason its own decision applied. It is written only from a complete activity read at the recorded head, never repeats comment text, never counts as feedback, adds no flow event, and a failed write is a poll note reported once without holding rework. See [the review status comment](docs/runners.md#the-review-status-comment).
-- Exit gate: the verdict is approve, or a human approves per tier, and the PR has merged. An evidence link is attached to the item. Merging is the last step of Review: when every PR of an item is approved, the item takes a Release slot and its PRs merge. If no Release slot is free, the last approved PR keeps its Review slot until one frees, so a full Release stage backs up into Review and the wait is counted.
+- Exit gate: every acceptance criterion of the item has recorded evidence, the verdict is approve, or a human approves per tier, and the PR has merged. An evidence link is attached to the item. Approval waits for the evidence, and an approved slice is not ready to merge while a criterion added after approval has none (see [Review evidence](docs/review.md#evidence-for-each-acceptance-criterion)). Merging is the last step of Review: when every PR of an item is approved, the item takes a Release slot and its PRs merge. If no Release slot is free, the last approved PR keeps its Review slot until one frees, so a full Release stage backs up into Review and the wait is counted.
 
 ### 2.6 Release
 
@@ -120,7 +256,9 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
   actor and reason. MCP sign-off displays and pins this criteria context; source intake cannot overwrite it.
   Items already awaiting release or releasing cannot receive an item criteria revision.
 - Exit gate: UAT signed off at tiers 2 and 3, the rollout approved per tier (a human for tiers 2 and 3, notify and veto for tiers 0 and 1), and cleanup scheduled.
-- Current implementation: final PR approval decides the release path. The default `2_and_3` policy
+- Current implementation: final PR approval decides the release path. A workstream whose stage list leaves
+  out `release`, or an item whose `stage_skips` rule skipped Release, finishes at its last merge whatever the
+  claim tiers say. The default `2_and_3` policy
   reserves Release capacity for tiers 2 and 3, `all` covers all tiers, and `none` skips Release so every
   tier finishes at its last merge. Switching to `none` leaves items in or waiting for Release on their
   existing path. An open release run can still report and raise its sign-off ask.
@@ -153,11 +291,136 @@ Backlog, Plan and refine, Execute, Test, Review, Release, Monitor, then back to 
   pending and its dependents wait. A release claim takes it before the item-level release as a slice release
   run whose brief lists only that slice's PR and history. `released` clears the dependents' waits and
   finishes an item that needs no item-level Release; `failed` raises no ask and leaves it pending to claim again.
+- Planned releases (Decided): a planned release groups the items and slices of one feature with the
+  feature's hypothesis and an optional rollout plan, as proposed in [stages, rollout and watchers](docs/stages-design.md#planned-releases).
+  Everything above is the item-level Release, which keeps working unchanged for workstreams and items that
+  use no planned release.
+  - A release has an ID (`REL1`, `REL2`, …), a workstream, a name, an owner, a hypothesis, the item the
+    hypothesis came from, where it was planned (`refine` or `plan`) and its members. A rollout plan names the
+    flag, the old code path the flag guards, what rollback means, and 1 to 10 steps, each with an audience,
+    a health check and an observation window (a Go duration up to `720h`). The last step's audience is
+    everyone: reaching it is the rollout reaching 100%. A plan whose last step's audience is not `everyone` or
+    `100%` (ignoring case and surrounding spaces) is refused as invalid, naming the step and its audience,
+    wherever a release is created or proposed.
+  - Refine creates one with `POST /v1/releases` (`workstream`, `items`, the release fields and an optional
+    `rollout`). Refine is not a stage yet, so this is a standalone command that records `planned_in: "refine"`
+    unless the request says `plan`. With sign-in on, a release's owner must be able to act on it: creating or
+    proposing a release whose owner is neither an instance operator nor an owner or active collaborator of its
+    workstream is refused as invalid, since every owner action needs that role.
+    Plan tags its item, or some of its slices by plan position, to a new or existing release by sending
+    `release` (`{"new": {…}}` or `{"release": "REL1"}`, with optional `slices`) with the plan proposal: in the
+    plan file a dispatched planner writes, `metronome plan propose`, `POST /v1/items/{id}/plan/propose` or
+    `POST /v1/runs/{id}/propose`. `POST /v1/items/{id}/planned-release` and `POST /v1/runs/{id}/planned-release`
+    tag it on its own before the plan is proposed, and are refused once a plan is proposed. The plan approval
+    ask describes the release, so it is reviewed with the plan, and the release is created or joined only when
+    that plan is approved, by a person or by the plan gate. The plan gate approves a plan that tags a release only
+    when the actor proposing it could add the item to a release directly (with sign-in on, the item owner or an
+    instance operator); otherwise the plan waits for a person, so a planner cannot create a release with an owner
+    it picks, or join one, unreviewed. The gate's notice to the item owner names the release it created or joined.
+    Amends cannot tag a release.
+  - Items and slices record their release as `planned_release`. `POST /v1/releases/{id}/join` adds an item to
+    a release that is not done. With sign-in on, only an item's owner or an instance operator can add it with
+    `POST /v1/releases` or `join`; a planner adds it through the plan, which its approver reviews. Before the release starts any item that is not dropped can join; after it
+    starts only an item that is already deployed or done can, and the member records when it joined and that
+    it joined after the start. An item is in at most one release. `POST /v1/releases` and `join` are refused as a
+    conflict for an item whose proposed release is still awaiting plan approval, so a direct add cannot discard
+    that choice.
+  - A done item always counts as deployed, and a deploying item never does. With `release.deploy` on, an item
+    that is not done counts as deployed only once its deploy succeeded (reported `done` or recorded by hand),
+    so a slice member waits for its whole item to deploy; an item that was already waiting for or holding
+    item-level Release when the setting changed keeps the rule for `release.deploy` off. With it off, an item
+    counts as deployed once every slice that is not dropped has merged (a slice member once it has merged; if
+    none of its tagged slices remain, the whole item counts). A tagged release choice that has not been approved is discarded when its
+    plan is declined, the item is parked or dropped. Approving the plan always settles the choice: if the named
+    release has started or is gone, the approval records a note, the item joins nothing, and it can then be added
+    to a release directly. A member records `via_plan` when its plan's approval added it; sending that plan back
+    withdraws the membership while the release has not started, so the same plan, with the same release, can be
+    proposed again. A release left with no members stays planned and can be joined. A release starts
+    on the first tick after every member that is not dropped is deployed. Without a rollout plan it waits
+    for sign-off at once.
+  - Release runs the rollout steps in order. Each step observes for its window without holding a Release
+    slot; the periodic tick wakes it when the window passes, and it then takes a Release slot, or waits as
+    queued until one is free, while the release runner checks health. A slot freed by a command goes to a
+    queued rollout in the workstream before any waiting item. The runner reads the release from
+    `GET /v1/releases?workstream=NAME` or `GET /v1/releases/{id}` and reports
+    `POST /v1/releases/{id}/steps` with the step number and `passed` (a summary and an HTTP(S) evidence URL)
+    or `failed` (a reason, and optionally an HTTP(S) evidence URL). Evidence URLs must be absolute HTTP(S)
+    without credentials. Only the release owner, a workstream owner, an instance operator or the trusted
+    in-process loop can report; run tokens cannot. Every report is kept as evidence and frees the slot. A passing check starts the
+    next step's window, or completes the rollout after the last step; when the workstream's
+    `release.rollout_person_tiers` covers the release's tier (the highest tier among its members), the step
+    instead waits for the owner to `POST /v1/releases/{id}/advance` with the next step number. A failed
+    check pauses the step until the owner rolls back as the plan describes or `POST /v1/releases/{id}/resume`
+    with the same step number, which observes it again. A step with no report within `stall_timeout` (two hours
+    by default) of taking its slot is paused the same way, with a `failed` result by `metronome`, so an absent
+    runner cannot hold the slot.
+  - A started release whose members are all dropped (for example through a failed item-level release's `drop`
+    choice) is abandoned on the next tick with `planned_release_abandoned`: its status becomes `abandoned`, it
+    frees any Release slot it holds, wakes no further step, is never paused as stalled, files no flag cleanup, and
+    can no longer be joined or signed off. `GET /v1/releases` still lists it with that status.
+  - When the rollout completes the release waits for its owner, or an instance operator, to
+    `POST /v1/releases/{id}/signoff` with an optional note. Sign-off finishes every deployed member that is
+    not yet done with a `release_done` event naming the release, superseding any open item-level release run
+    and closing the member's open asks. A member that is in item-level Release (releasing, or with an open release
+    sign-off ask) is finished only if the signing actor could finish it by hand: an instance operator, the open
+    sign-off ask's owner, or the item owner or recorded distinct approver. Otherwise the whole sign-off is refused
+    as forbidden, naming those members, and finishes nothing; they finish first, or an operator signs off.
+    The full-stage board's Sign off button, and dropping the release on Done, call the same route as the signed-in
+    person after a confirmation, with the optional note.
+  - `release.finish` says when items in a planned release finish. `deploy`, the default, leaves them on the
+    item-level path above. `release` keeps a member out of item-level Release: when its last slice merges it
+    waits as `awaiting_release` without taking a Release slot, cannot be finished by hand, and finishes at
+    sign-off. With `release.deploy` on, the member deploys first and waits as `awaiting_release` once its
+    deploy succeeds. An item in no release finishes at deploy either way. Joining a release under `release` is refused
+    for an item that is already in item-level Release, and an item that is already in item-level Release or holds a
+    Release slot when the setting changes to `release` stays on the item-level path and can finish by hand, so the
+    setting cannot wedge its slot.
+  - When a rollout whose last step reaches everyone has completed and `release.cleanup_soak` (default `168h`) has passed, a tick files one
+    Backlog item, `REL1-flag-cleanup`, owned by the release owner at tier 1 and labelled `flag-cleanup`, whose
+    title names the flag and the old path. It records source `release:REL1`, so no intake source reconciles it.
+  - `/v1/board` lists the releases that have a member on the board and are not done or abandoned under `releases`, in the
+    `PlannedRelease` shape of `ui/src/syntheticBoard.ts`.
+  - Every planned-release event is forward-only: older binaries and standby readers cannot replay
+    `planned_release_created`, `planned_release_joined`, `release_proposed`, `planned_release_started`,
+    `rollout_step_woken`, `rollout_slot_taken`, `rollout_step_reported`, `rollout_advanced`,
+    `rollout_resumed`, `planned_release_signed_off`, `planned_release_abandoned` or `flag_cleanup_filed`. Back up before the first planned
+    release; rolling back means restoring a backup taken before it.
 - `/healthz` reports the answering process's version, commit and modified state; a null modified state
   is unknown, not clean. `metronome version` reports the CLI and server builds without sending Metronome
   credentials or following redirects, and warns on stderr when both are release versions whose major or minor
   numbers differ. A runner can compare a verified clean revision with the merged
   commits of this repository, but must verify each required replica separately.
+- Deploy (Decided, implemented behind `release.deploy`, default off): a workstream that turns it on sends
+  every item whose last PR merges to `deploying` instead of Release or finishing at merge. A deploying item
+  holds no WIP slot. Items already waiting for or holding Release keep that path, and a release-stage
+  dispatcher keeps serving them; while the setting is off nothing changes. A deploy watcher is an adapter:
+  one claim carries every deploying item of a workstream, its brief lists each item's repositories, PRs,
+  merge commits, rollout plan and links (also in text), and it returns a structured result: `done` with
+  evidence, `failed`, `needs_person` with an ask for the owner, or `waiting` with a wake condition, plus
+  optional follow-up items. The verdict and evidence apply to every item in the build. `waiting` closes
+  the run and releases the lease; the item is not claimable until the wake time. `failed` and
+  `needs_person` raise a decide ask for each item owner. A run released or expired without a verdict counts
+  a stall on each item; at 2 stalls the owner gets a decide ask and the build is not claimed again until it
+  is answered or closed. An ask on a deploying item, whether a verdict's, a stall's or the watcher's own
+  question, has no ask timeout: past the usual timeout it stays open, the item stays in Deploy waiting on
+  a person and is not claimed, until someone answers it or records the deploy by hand. The card says the
+  build was queued again after the owner answered only when someone did. A release the CLI sends because its own process was stopped (a shutdown or
+  restart mid-check) is marked `interrupted` and counts no stall; a flagged run resets the count. The CLI
+  releases the run when the server refuses a report or it cannot stage the brief, checks the wake window
+  before reporting, refuses a result holding the GitHub token the adapter was given, redacts that token
+  from the adapter's output, and sends heartbeats, reports and releases with the claimed run's token. A
+  flag on a deploy run raises its ask on every item the build still holds, each to that item's owner unless
+  the flag names one. The brief of an open deploy run lists only the items the run still holds. Intake follows the
+  source's bounded single-line rollout plan on every unfinished item, including deploying ones. The adapter posts nothing: asks and transitions
+  drive the notifier and publishers. A stored publisher with `stage: deploy` runs its registered command
+  as the adapter with the credentials that command declares (GitHub App owner and permissions, and
+  params). The item owner, a distinct recorded approver or an operator can record a deploy run by hand,
+  with an optional link, through `POST /v1/items/{id}/deploy-done`, `metronome deploy record` and MCP
+  `record_deploy`; that takes only that item out of an open build run, which stays open for the others. A
+  signed-in person can record it from the full-stage board too, through the same route and permission check
+  (see [Finishing from the board](docs/board-stages.md#finishing-from-the-board)). An item finishes when its deploy succeeds, unless it is in a planned release under
+  `release.finish: release`; then it waits for that release's sign-off. `/v1/board` carries each deploying item's status in the board's `StageStatus` shape, which the
+  full-stage board's Deploy column reads. See [Deploy work](docs/runners.md#deploy-work).
 
 ### 2.7 Monitor
 
@@ -186,7 +449,7 @@ their fence until finalization even if current settings change. Unset auto tiers
 
 Pull, never push. A stage starts new work only when the next capped stage is under its limit.
 
-- Defaults (Default): ready backlog 10, Plan 3, Execute 5 slices (local or cloud, never above the free Review slots), Review 8 (pipeline depth), 2 PRs in review per approver, Release 2. Test and Monitor have no cap because they are automated.
+- Defaults (Default): ready backlog 10, Refine 3 (only in workstreams that use Refine), Plan 3, Execute 5 slices (local or cloud, never above the free Review slots), Review 8 (pipeline depth), 2 PRs in review per approver, Release 2. Test and Monitor have no cap because they are automated.
 - A claim reserves a Review slot up front and takes an Execute slot. The Execute slot is released when the PR moves into review. For poller-driven review entry, checks must be green and review activity settled. The Review slot is held until the PR is approved. So a slice never finishes with no reviewer capacity waiting, and Execute's effective limit is the smaller of its own limit and the free Review slots. Test has no cap of its own.
 - Review is the throttle. A claim succeeds only if a Review slot is free. When Review is full, Execute stops pulling new slices. The Review limit measures pipeline depth, because a reservation is held through Execute and Test.
 - Cloud dispatch means the orchestrator claims a free slot on a runner's behalf. It never pushes work onto a full stage.
@@ -208,7 +471,8 @@ at restart. Startup application holds
 Release admission until the first tick after startup completes, whether scheduled, explicit, or implicit
 before a command.
 The `sources` object on `/v1/workstreams` and `/v1/board` reports `workstream`, `defaults`, or `built_in`
-for each field using configuration names. `workstream list --json` is the complete CLI view; the text list
+for each field using configuration names. `stages` has no instance-wide default, so it reports `workstream`
+or `built_in`. `workstream list --json` is the complete CLI view; the text list
 summarizes inherited instance fields on a `NAME from defaults:` line.
 
 Workstreams may belong to zero or more named `groups` (many-to-many, lowercase workstream-name format,
@@ -222,17 +486,43 @@ finder rail into collapsible group sections (plus Ungrouped when needed), groups
 and supports shareable `/?group=NAME` scoped views. When no workstream has groups, the board keeps its flat
 finder and overview layout.
 
-The board shows each stage's used/limit as a chip on overview workstream cards and on the corresponding Kanban
-column header, without usage pips or a repeated strip in the selected workstream header. The five columns fit side
-by side on desktop and stack on narrow screens.
+The selected workstream's header shows a Groups control beside the people summary, listing its current groups.
+For a signed-in owner or operator it opens a dialog to add the workstream to an existing group, add it to a new
+group by typing a name, or remove it from a group; each change posts the full group list to
+`POST /v1/workstreams/{name}/groups`, which board sessions may call; there is no new endpoint and no change to
+that command's rules. Collaborators
+and other viewers see the groups without edit controls. A server refusal shows as an inline error and changes
+nothing. The rail and overview update on the board's next refresh without a reload.
+
+Without a search, every rail group starts collapsed except the groups that hold the selected workstream; with no
+workstream selected, every group starts collapsed. This holds at any workstream count. Expanding or collapsing a
+group saves `open` or `collapsed` in `localStorage` under `metronome.rail.group:NAME`, or `metronome.rail.ungrouped`
+for the Ungrouped section, so the choice is per browser and per board origin (one instance) and survives reloads and
+new tabs. A saved choice wins over the default, except that opening a workstream opens its groups for that view
+without changing the saved choice. Any other stored value, unreadable storage or a failed write falls back to the
+defaults. A search lists matching workstreams in every group regardless of saved choices. When any workstream has a
+group and there is no search, the rail also shows Favorites and Recent sections above the groups and replaces the All,
+Favorites and Mine tabs with a link that clears a filter, at any workstream count. A search shows the tabs and the
+matching workstreams.
+
+The board shows each stage's used/limit as a chip on overview workstream cards and on the corresponding column
+header of the full-stage board, without usage pips or a repeated strip in the selected workstream header. Backlog
+shows the Ready limit; Test, Deploy and Done have no limit and no chip.
 Usage above the limit is Over limit (danger); a zero limit with no usage is No capacity (warning); usage equal to
 a positive limit is Full (warning); other stages show the counts without a state word (info).
 Execute and Review chips count slot holders, not cards. The column header splits holders by where their slice cards
-are: here, in the other column, in Execute's Up next, or with no slice card. Expand the split for slice IDs, titles,
+are: here, in Execute, Test or Review, in Execute's Up next, or with no slice card. Expand the split for slice IDs, titles,
 locations and item links. Filters do not change reservation totals: a hidden card retains its location with a
 “hidden by filter” mark, not “here,” and its item link still works. The header also notes primary cards that hold no
 slot in their column, qualifying that count if some are filtered out. At zero usage this note is a plain line with
 no holders list.
+Review's line reads "N in review · M reserved by Execute and Test", because a claimed slice reserves a Review slot at
+claim and holds it through Execute and Test until its PR is approved. It names only the columns that hold
+reservations, expands to the same list of holders, and does not count an approved PR that has given its slot back.
+Such cards are noted on a separate plain line under it ("K cards here hold no Review slot"), not in the line itself.
+While Review is at or over its limit, Execute shows "Not claiming: Review is full (U/L). New work starts when a PR is
+approved." under its header. With `fill=1`, synthetic slices in Execute and Test hold both an Execute slot and a Review
+reservation, and the synthetic Execute and Review usage is counted from those slot holders.
 Item-card PR rows show whether checks are unrecorded (info), passed (ok) or failed (danger), plus Ready to merge (ok)
 when a fresh merge ask is open. Out-of-date merge asks show a warning with their raised and current
 criteria revisions on both slice and item cards, even when a merge-order hold is present.
@@ -240,6 +530,21 @@ The web and CLI boards also show a recorded review-entry hold on a `pr_open` sli
 Execute slot and does not put the slice in the Held lane or the `hold_asks` field. An eligible thread hold
 queues review triage after the quiet period, or raises one tracked owner decision ask when triage is off.
 The board turns off transitions and animations when the browser prefers reduced motion.
+
+`GET /v1/board/finished` returns the items that finished in the last 30 days, newest first, a page at a time.
+It takes the same `workstream`, `group`, `label` and `archived` parameters as `GET /v1/board`, returns 404 for an
+unknown workstream, and is open to exactly the readers of `/v1/board`: bearer readers, board sessions and anonymous
+readers when `anonymous_reads` is enabled. Run tokens cannot read it. A page holds 20 entries unless `limit` (1 to
+100) says otherwise, and `next`, when present, is the `cursor` for the following page. `how` (`all`, `deployed`,
+`released` or `dropped`) and `q` (case-insensitive text matched against the item's ID, ref, title and owner and
+the finish's actor, release run and drop reason) filter before paging, so they apply across pages. `total` counts
+every finish in the window and `matching` counts those that pass the filters. Each entry carries the item as
+`/v1/board` shows it, `at`, `how`, `by`, and either `released` (`run`, the release run when there is one, and
+`signed_off_by`, the person who signed it off or finished it by hand, absent when the run's report finished it with
+no sign-off asked) or `dropped` (`by` and `reason`). An item is deployed when it finishes without a release, released
+when its release finishes by sign-off, report or by hand, and dropped when its last slice, its plan, its failed
+release or its archived workstream drops it. The finish is recorded from the event that finished the item, so
+replaying the log rebuilds it. Drops recorded before drop events carried a reason show no reason.
 Without a saved choice, the board follows `prefers-color-scheme` and leaves `data-theme` unset on the document root.
 The Light/Dark switch stores `light` or `dark` in `localStorage` under `metronome.theme` and sets `data-theme` to
 that choice, including on reload. The switch labels the mode it will select.
@@ -260,8 +565,8 @@ to 30 newest matching events. Activity respects workstream or group scope and th
 neither matching nor unplaced events, activity shows only its empty summary, without a disclosure control.
 Live updates refresh the summaries and lists without resetting their disclosure state.
 
-Kanban columns show one loop health dot if any loops applicable to the selected workstream match the column,
-including instance-wide loops: intake for Ready, dispatchers for Plan, Execute and Release by stage, and GitHub
+Board columns show one loop health dot if any loops applicable to the selected workstream match the column,
+including instance-wide loops: intake for Backlog, dispatchers for Plan, Execute and Release by stage, and GitHub
 polling for Review. The dot shows the worst matching state. Hover or focus summarizes the matching loops;
 activating the dot opens details for all of them. The workstream health pill lists all applicable
 loops and the service start time when expanded. It resets on workstream change and opens on initial or newly failing
@@ -863,6 +1168,15 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   and intake targets remain unchanged. Paired explicit last-holder drops deliver `claim_released`;
   legacy drops and lease expiry remain `stalled`. Removing sources needs external cleanup. The
   snapshot race between instances remains unchanged. See [claim comments](docs/intake.md#github-claim-comments).
+- GitHub project add (2026-12-13): GitHub connector `project_add=true` (requires `project`, refused with
+  `comment_claims=write`) passes `--project-add` to the paired label-claim publisher. Off by default.
+  On a mapped transition for an issue not on the project, the publisher adds it with
+  `addProjectV2ItemById`, sets no rank, and sets Status from the map. It reads `ProjectV2.public` and the
+  issue's `Repository.visibility` from GitHub and never adds a `PRIVATE` or `INTERNAL` repository's issue to a
+  public project (or to a project whose visibility it could not read); it notes the issue and reason instead.
+  Failed visibility reads or adds are noted and do not fail the round. Publisher state records that an issue
+  has been on the project (also implied by a stored Status), so an issue is added at most once per item and
+  one a person removes is not re-added; it gets the "not on project" note.
 - GitHub issue planning intake (2026-12-03): `github issues --plan` opts into item-level acceptance criteria
   and omits pre-planned slices. More than 50 criteria on any issue fails the command without backlog JSON.
   Default output still carries all criteria in the authored slice. Ready intake preserves existing authored
@@ -993,7 +1307,9 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   when that head was previously recorded green.
   A workstream's `review.approval_checks` names approval-gate checks that the poller leaves out of the head's
   check state, so a head whose other checks are green records green checks and moves into review while those
-  gates are pending. A head that reports only listed checks records green checks the same way. Merge readiness
+  gates are pending. A head that reports only listed checks records green checks the same way. Its green time is
+  the latest completion among the other checks it counts, so a human-review reach on such a head dates from when
+  those checks turned green. Merge readiness
   still counts them: a listed check that GitHub requires (or any listed check
   when none is required) must be green before a merge ask, auto-merge or `merge_pr` merges, and live merge reads
   never leave them out.
@@ -1187,7 +1503,8 @@ for replanning, not active answers on the board or in MCP; this history retires 
   and no slice has a PR. Withdrawal clears recorded decisions and returns the item to Plan or to the front of
   Ready if Plan is full.
   For an item without `started` whose backlog entry lists slices, the plan is those authored slices and
-  cannot be declined or withdrawn; to change the plan, edit the backlog item. Authored slices do not
+  cannot be declined or withdrawn; to change the plan, edit the backlog item. The plan gate approves it
+  automatically below its threshold, whether `plan start` or `plan_auto_start` proposed it. Authored slices do not
   block send-back on started items. The next planner receives the reason, with `send_back_reason_stale`
   when intake has changed intent or unprotected criteria on a Ready, restored or idle Planning item since send-back.
   A source criteria difference rejected in favor of an owner revision does not mark the reason stale.
@@ -1466,7 +1783,7 @@ Humans are a flag and an inbox, not a stage.
   plan owner-only. The current-owner guard still applies to approvals of plans proposed with a run token.
 - Ask types: Decide (priorities, rollback or fix forward), Answer (open questions, unblocking a runner), Approve (plans, PRs, rollouts), Verify (UAT, things automation cannot judge), and automatic Reply (reply to or resolve held review threads on GitHub). Reply asks close automatically, have no timeout and cannot be answered in Metronome.
 - The inbox is a query per person, oldest first, not a column.
-- Answer asks have a timeout: remind, then reassign, then park. A GitHub review ask is an automatic,
+- Answer asks have a timeout: remind, then reassign, then park. Asks on a deploying item have none. A GitHub review ask is an automatic,
   non-answerable notice to the item owner (or the configured fallbacks for an ownerless item). It requires
   green checks and complete current-head readiness evidence and exists only while that PR is in review.
   A mergeable `UNSTABLE` PR is ready for human review only when a complete read proves that at least one
@@ -1853,7 +2170,7 @@ trusted local requests first, then disabled board mode and public reads. Enabled
 configured Origin and the board marker, never forwarded identity, and reject mixed bearer/session
 credentials. Unmarked bearers keep their usual behavior; a cookie without a bearer is checked on
 protected GET/HEAD requests, not on unmarked POSTs. Stale cookies cannot fall back to anonymous reads.
-Verified people admitted by `auth.board_sign_in` can use sessions to read whoami, board, events and workstreams,
+Verified people admitted by `auth.board_sign_in` can use sessions to read whoami, board, finished items, events and workstreams,
 and to approve or send back plans, assign or unassign items, answer flags, and revise criteria as the item
 owner across workstreams under the existing command rules. Sessions can also read individual proposals subject to proposal visibility;
 only the addressee can confirm or decline a pending proposal from the board. Plan approval requires the
@@ -2415,13 +2732,15 @@ Both models run at the same time through one claim protocol.
   close note; it does not cancel the task.
   A task reference that prevents recording because it contains a credential or run directory is omitted
   from wrapper diagnostics.
-- Stored dispatcher tuning changes only concurrency, idle, max_idle, max_failures, poll and every.
-  `workstream_dispatcher_tuned` advances ConfigRevision while preserving the running Revision, runs and
+- Stored dispatcher tuning changes only concurrency, idle, max_idle, max_failures, poll, every and a
+  loosening of assigned from true to false, which only widens what the dispatcher may claim; the next claim
+  includes unassigned items. `workstream_dispatcher_tuned` advances ConfigRevision while preserving the running Revision, runs and
   leases. Loop health every_seconds updates immediately. Limits and intervals apply to subsequent claims;
   existing polling and renewal intervals stay intact. Raising concurrency wakes the claimer; lowering it
   drains toward the limit without closing runs. Changed settings restart a stopped loop after held runs drain.
-- Command, params, runner, stage, remote, assigned, open_pr, pr_base, draft, skill, sandboxed and
-  changes to the resolved immutable skill pin require a restart. Local
+- Command, params, runner, stage, remote, tightening assigned from false to true, open_pr, pr_base, draft,
+  skill, sandboxed and changes to the resolved immutable skill pin require a restart, including when they are
+  combined with a tuning change in the same set. Local
   definitions apply immediately. A remote definition with any open attributed run instead records
   `workstream_dispatcher_update_pending` containing desired Spec and sorted AffectedRuns, keeping the active
   Revision. Partial sets patch Pending.Spec; scheduling changes during a drain remain desired settings
@@ -2652,8 +2971,10 @@ and other levels are refused.
 
 Each local invocation, remote submit and status poll (including resumed runs) mints fresh, uncached
 tokens independently of the Full/ReadOnly installation cache. Scope includes execute `repo` and
-`push_repo`, release merged repositories, or planning workstream repositories, authored slices and
-earlier PR repositories; never `known_repos`. Owner grouping is case-insensitive. Requests send only
+`push_repo`, release merged repositories, planning workstream repositories, authored slices and
+earlier PR repositories, or refine workstream repositories; never `known_repos`. A refine run whose
+workstream has no repositories gets no token variables and no error. Owner grouping is case-insensitive.
+Requests send only
 owner-local bare names and exactly the declared permissions. Responses must confirm all requested
 read permissions, allowing only implicit `metadata: read`, and `repository_selection == "selected"`
 with exactly the nonempty requested `full_name` set. Omitted, malformed, extra, missing or wrong-owner
@@ -3156,7 +3477,8 @@ name an inactive recorded identity. Active collaborators have the workstream con
 MCP `answer_ask` permits ordinary asks on their workstream; `merge_pr` and `sign_off_release` still require the addressed actor.
 
 Read-only MCP `list_dispatchers` takes `workstream` and `dispatcher_status` takes `workstream` and
-`name`; they return the JSON of `dispatcher list --json` and `dispatcher status --json`. Person-only
+`name`; they return the JSON of `dispatcher list --json` and `dispatcher status --json`. Read-only MCP
+`list_runners` takes `workstream` and an optional `stage` and returns the JSON of `runners --json`. Person-only
 `--write` tools `add_dispatcher`, `set_dispatcher`, `remove_dispatcher`, `pause_dispatcher` and
 `resume_dispatcher` take the CLI's inputs, defaults and validation; `command` names only a command
 registered for dispatch, and `every`, `poll`, `idle` and `max_idle` are positive whole-second
@@ -3334,7 +3656,8 @@ Rules:
 - The orchestrator suggests a route at plan approval. The engineer can override it and the choice is logged.
 - Hard limits beat preferences. Local-only data never goes to cloud. Tier policy can require a human nearby, which forces local.
 - Work can move either way. [`metronome handoff`](docs/runners.md#hand-off-to-another-runner) moves a person's
-  Ready, Planning and Executing items by changing assignments, and take-back restores the earlier assignments.
+  Ready, Refine, Planning and Executing items by changing assignments, and take-back restores the earlier
+  assignments.
   With `--release-running`, the person's source claims go through the normal release path: released execution
   slices stall and, if not reclaimed, park while keeping their branches.
 - Signed-in people can preview either decision without writing or running housekeeping: use

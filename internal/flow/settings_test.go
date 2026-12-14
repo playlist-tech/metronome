@@ -245,6 +245,27 @@ func appendHistoricalSettings(t *testing.T, h *harness, eventType string, payloa
 	}
 }
 
+func TestLegacyLimitsWithoutRefineKeepTheRefineDefault(t *testing.T) {
+	h := newHarness(t, nil)
+	legacy := map[string]int{"ready": 7, "plan": 2, "execute": 3, "review": 4, "release": 1}
+	appendHistoricalSettings(t, h, flow.EvWorkstreamCreated, map[string]any{"workstream": "example", "limits": legacy})
+	legacy["execute"] = 5
+	appendHistoricalSettings(t, h, flow.EvWorkstreamLimitsSet, map[string]any{"workstream": "example", "limits": legacy})
+	view := workstreamView(h.reload(), "example")
+	if view.Limits.Refine != h.cfg.Limits.Refine || view.Sources["limits.refine"] != flow.SettingSourceBuiltIn || view.Sources["limits.ready"] != flow.SettingSourceWorkstream {
+		t.Fatalf("refine %d from %s", view.Limits.Refine, view.Sources["limits.refine"])
+	}
+	h.cfg.WorkstreamDefaults.Limits = flow.PartialLimits{Refine: intp(5)}
+	if view := workstreamView(h.reload(), "example"); view.Limits.Refine != 5 || view.Sources["limits.refine"] != flow.SettingSourceDefaults {
+		t.Fatalf("refine with instance default = %d from %s", view.Limits.Refine, view.Sources["limits.refine"])
+	}
+	legacy["refine"] = 0
+	appendHistoricalSettings(t, h, flow.EvWorkstreamLimitsSet, map[string]any{"workstream": "example", "limits": legacy})
+	if view := workstreamView(h.reload(), "example"); view.Limits.Refine != 0 || view.Sources["limits.refine"] != flow.SettingSourceWorkstream {
+		t.Fatalf("explicit refine 0 = %d from %s", view.Limits.Refine, view.Sources["limits.refine"])
+	}
+}
+
 func TestOlderMergeSettingsInheritanceAndReplay(t *testing.T) {
 	h := newHarness(t, func(cfg *flow.Config) {
 		cfg.WorkstreamDefaults.Merge = flow.PartialMergeSettings{LandOlderFirst: new(true), HoldTimeout: new("1h30m0s")}

@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -74,7 +75,7 @@ func (limits PartialLimits) Check(issues *validation.Issues) {
 		name  string
 		value *int
 	}{
-		{"ready", limits.Ready}, {"plan", limits.Plan}, {"execute", limits.Execute}, {"review", limits.Review}, {"release", limits.Release},
+		{"ready", limits.Ready}, {"refine", limits.Refine}, {"plan", limits.Plan}, {"execute", limits.Execute}, {"review", limits.Review}, {"release", limits.Release},
 	} {
 		if field.value != nil && *field.value < 0 && issues.Add("limits."+field.name, fmt.Errorf("limits.%s must be nonnegative", field.name)) {
 			return
@@ -198,6 +199,10 @@ var mergeFields = []settingField[PartialMergeSettings, MergeSettings]{
 var releaseFields = []settingField[PartialReleaseSettings, ReleaseSettings]{
 	scalarSetting("release.claim_tiers", func(p *PartialReleaseSettings) **string { return &p.ClaimTiers }, func(s *ReleaseSettings) *string { return &s.ClaimTiers }),
 	scalarSetting("release.slice_gate", func(p *PartialReleaseSettings) **bool { return &p.SliceGate }, func(s *ReleaseSettings) *bool { return &s.SliceGate }),
+	scalarSetting("release.finish", func(p *PartialReleaseSettings) **string { return &p.Finish }, func(s *ReleaseSettings) *string { return &s.Finish }),
+	scalarSetting("release.rollout_person_tiers", func(p *PartialReleaseSettings) **string { return &p.RolloutPersonTiers }, func(s *ReleaseSettings) *string { return &s.RolloutPersonTiers }),
+	scalarSetting("release.cleanup_soak", func(p *PartialReleaseSettings) **string { return &p.CleanupSoak }, func(s *ReleaseSettings) *string { return &s.CleanupSoak }),
+	scalarSetting("release.deploy", func(p *PartialReleaseSettings) **bool { return &p.Deploy }, func(s *ReleaseSettings) *bool { return &s.Deploy }),
 }
 
 var planGateFields = []settingField[*PlanGate, PlanGate]{
@@ -206,6 +211,7 @@ var planGateFields = []settingField[*PlanGate, PlanGate]{
 
 var limitFields = []settingField[PartialLimits, StageLimits]{
 	scalarSetting("limits.ready", func(p *PartialLimits) **int { return &p.Ready }, func(s *StageLimits) *int { return &s.Ready }),
+	scalarSetting("limits.refine", func(p *PartialLimits) **int { return &p.Refine }, func(s *StageLimits) *int { return &s.Refine }),
 	scalarSetting("limits.plan", func(p *PartialLimits) **int { return &p.Plan }, func(s *StageLimits) *int { return &s.Plan }),
 	scalarSetting("limits.execute", func(p *PartialLimits) **int { return &p.Execute }, func(s *StageLimits) *int { return &s.Execute }),
 	scalarSetting("limits.review", func(p *PartialLimits) **int { return &p.Review }, func(s *StageLimits) *int { return &s.Review }),
@@ -243,6 +249,17 @@ func settingsUpdate[P, V any](fields []settingField[P, V], own, submitted P, bef
 	}
 	slices.Sort(names)
 	return &names, changed
+}
+
+func limitsPayloadHas(data json.RawMessage, name string) bool {
+	var payload struct {
+		Limits map[string]json.RawMessage `json:"limits"`
+	}
+	if json.Unmarshal(data, &payload) != nil {
+		return false
+	}
+	_, ok := payload.Limits[name]
+	return ok
 }
 
 func replaySettings[P, V any](fields []settingField[P, V], own *P, stored **V, builtIn, snapshot V, names *[]string) error {
@@ -296,6 +313,11 @@ func (ws *Workstream) visitSettings(visit func(string, string, func())) {
 	visitSettingGroup(releaseFields, &ws.OwnRelease, defaults.Release, visit)
 	visitSettingGroup(planGateFields, &ws.OwnPlanGate, defaults.PlanGate, visit)
 	visitSettingGroup(limitFields, &ws.OwnLimits, defaults.Limits, visit)
+	stages := SettingSourceBuiltIn
+	if ws.OwnStages != nil {
+		stages = SettingSourceWorkstream
+	}
+	visit("stages", stages, func() { ws.OwnStages, ws.StageSkips = nil, nil })
 }
 
 var WorkstreamSettingFields = func() []string {

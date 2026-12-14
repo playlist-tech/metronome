@@ -32,7 +32,7 @@ func (s *State) PlanHistoryOf(runID string) (PlanHistory, bool) {
 }
 
 func (s *State) planHistory(it *Item) PlanHistory {
-	h := PlanHistory{Reason: it.PlanResume, PreviousRun: it.LastPlanRunID, Asks: []HistoryAsk{}, SendBackReason: it.SendBackReason, SendBackReasonStale: it.SendBackReasonStale, Handoff: s.historyHandoff(it)}
+	h := PlanHistory{Reason: it.PlanResume, PreviousRun: it.LastPlanRunID, SendBackReason: it.SendBackReason, SendBackReasonStale: it.SendBackReasonStale, Handoff: s.historyHandoff(it)}
 	h.Decisions = slices.Clone(it.Decisions)
 	if len(h.Decisions) == 0 {
 		h.Decisions = slices.Clone(it.withdrawnDecisions)
@@ -44,6 +44,12 @@ func (s *State) planHistory(it *Item) PlanHistory {
 		h.Reason, h.AmendReason = "amend", amend.Reason
 		h.Baseline, h.Changes, h.Affected = s.amendBaseline(it), slices.Clone(amend.Changes), slices.Clone(amend.Affected)
 	}
+	h.Asks = s.answeredItemAsks(it.ID)
+	return h
+}
+
+func (s *State) answeredItemAsks(itemID string) []HistoryAsk {
+	asks := []HistoryAsk{}
 	flags := sortedFlags(s)
 	sort.Slice(flags, func(i, j int) bool {
 		left, right := flags[i], flags[j]
@@ -56,11 +62,11 @@ func (s *State) planHistory(it *Item) PlanHistory {
 		return left.ID < right.ID
 	})
 	for _, f := range flags {
-		if f.Subject == (Subject{Kind: SubjectItem, ID: it.ID}) && f.Outcome == "resolved" && f.Ask != AskApprove {
-			h.Asks = append(h.Asks, HistoryAsk{ID: f.ID, Type: f.Ask, Question: f.Question, Answer: f.Answer, AnsweredBy: f.AnsweredBy, AnsweredAt: f.AnsweredAt.UTC()})
+		if f.Subject == (Subject{Kind: SubjectItem, ID: itemID}) && f.Outcome == "resolved" && f.Ask != AskApprove {
+			asks = append(asks, HistoryAsk{ID: f.ID, Type: f.Ask, Question: f.Question, Answer: f.Answer, AnsweredBy: f.AnsweredBy, AnsweredAt: f.AnsweredAt.UTC()})
 		}
 	}
-	return h
+	return asks
 }
 
 type itemClaimed struct {
@@ -136,10 +142,13 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 				return fail(CodeConflict, "item %s is in workstream %s", it.ID, it.Workstream)
 			}
 			amend := it.Status == ItemExecuting && it.Amend != nil && it.Amend.Phase == "queued"
-			if !amend && it.Status != ItemReady && it.Status != ItemPlanning {
+			if !amend && it.Status != ItemReady && it.Status != ItemPlanning && !it.waitsForPlan() {
 				return fail(CodeConflict, "item %s is %s", it.ID, it.Status)
 			}
-			if !amend && (len(it.Proposal) > 0 || (!it.hasEarlierWork() && (it.backlogAuthored() || it.pendingImport() || len(it.PRs) > 0))) {
+			if it.Status == ItemReady && d.s.needsRefine(it) {
+				return fail(CodeConflict, "item %s is refined before planning", it.ID)
+			}
+			if !amend && (len(it.Proposal) > 0 || (!it.hasEarlierWork() && ((it.backlogAuthored() && !it.waitsForPlan()) || it.pendingImport() || len(it.PRs) > 0))) {
 				return fail(CodeConflict, "item %s already has a plan or PR", it.ID)
 			}
 			if it.PlanRunID != "" {
@@ -242,11 +251,18 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 			if len(candidates) > 0 {
 				it = candidates[0]
 			} else {
-				for _, candidate := range d.s.readyItemsByPriority() {
+				for _, candidate := range append(d.s.refinedItemsByPriority(), d.s.readyItemsByPriority()...) {
 					if !d.mayContribute(ctx, candidate.Workstream) {
 						continue
 					}
 					if prerequisites(candidate) != nil {
+						continue
+					}
+					// A bare claim must yield a run; an authored plan is applied by a directed claim or plan start.
+					if candidate.proposesAuthoredPlan() {
+						if !assigned {
+							waiting = append(waiting, "item "+candidate.ID+" has an authored plan for a directed claim")
+						}
 						continue
 					}
 					if message := assignmentBlock(candidate, runnerID, assigned); message != "" {
@@ -282,7 +298,10 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 		if err != nil {
 			return err
 		}
-		if it.Status == ItemReady {
+		if it.Status == ItemReady || it.waitsForPlan() {
+			if !it.Refined {
+				d.recordStageSkips(it, it.PredictedTier, !it.TierDefaulted, StageRefine)
+			}
 			d.emit(EvPlanStarted, itemRef{ItemID: it.ID})
 			driverActor, auth, granted, selfClaim := d.actor, AuthFrom(ctx), d.runGrant.RunID != "", true
 			requestVerified := it.Assignment == nil && VerifiedAuth(ctx) != nil
@@ -292,8 +311,19 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 					auth = &EventAuth{Issuer: assignment.Issuer, Subject: assignment.Subject}
 				}
 			}
+			approver := it.Owner
 			if driver, ok := d.ownerDriver(it, driverActor, auth, granted, selfClaim, requestVerified); ok {
 				d.changeOwner(it, driver, false, true)
+				approver = driver
+			}
+			if it.proposesAuthoredPlan() {
+				authored, source := it.authoredStart()
+				if d.proposeAuthored(it, authored, source, approver) {
+					d.note("the plan gate approved the authored plan for %s, so no planning run was opened", it.ID)
+				} else {
+					d.note("the authored plan for %s awaits approval by %s, so no planning run was opened", it.ID, approver)
+				}
+				return nil
 			}
 		}
 		if it.Amend != nil {
@@ -304,6 +334,11 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 		d.emit(EvPlanClaimed, itemClaimed{SkillPin: pin, BundleHash: claimBundleHash("plan", it.Workstream, it.ID, pin), Dispatcher: DispatcherFrom(ctx), TokenHash: d.issueRunToken(runID), RunAs: runAs, AssignedTo: assignedTo, AssignedBy: assignedBy, Workstream: it.Workstream, RunID: runID, ItemID: it.ID, RunnerID: runnerID, LeaseUntil: d.now.Add(d.cfg.Lease)})
 		return nil
 	})
+}
+
+func (it *Item) proposesAuthoredPlan() bool {
+	authored, _ := it.authoredStart()
+	return it.waitsForPlan() && authored.Propose
 }
 
 var planRepoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
@@ -362,6 +397,10 @@ func (e *Engine) ProposeRunPlan(ctx context.Context, actor, requestID, runID, it
 }
 
 func (e *Engine) ProposeRunPlanWithConfirmation(ctx context.Context, actor, requestID, runID, itemID string, specs []SliceSpec, decisions []PlanDecision, remoteTerminated bool) (Result, error) {
+	return e.ProposeRunPlanWithRelease(ctx, actor, requestID, runID, itemID, specs, decisions, nil, remoteTerminated)
+}
+
+func (e *Engine) ProposeRunPlanWithRelease(ctx context.Context, actor, requestID, runID, itemID string, specs []SliceSpec, decisions []PlanDecision, release *ReleaseChoice, remoteTerminated bool) (Result, error) {
 	ctx = e.requirePermission(ctx, "run-propose", Subject{ID: runID}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		specs = d.s.canonicalSpecs(specs)
@@ -387,10 +426,18 @@ func (e *Engine) ProposeRunPlanWithConfirmation(ctx context.Context, actor, requ
 			return fail(CodeForbidden, "only run %s's claimant or its run token can propose through it", r.ID)
 		}
 		if it.Amend != nil && it.Amend.Phase == "running" {
+			if release != nil {
+				return fail(CodeInvalid, "an amend cannot tag a release")
+			}
 			return d.proposeAmend(it, specs, decisions, it.Owner, source, r.ID, confirmedDispatcherTermination(ctx, r, remoteTerminated, true))
 		}
 		if _, err := d.planningItem(r.ItemID); err != nil {
 			return err
+		}
+		if release != nil {
+			if err := d.proposeRelease(it, it.ID, r.ID, *release, true); err != nil {
+				return err
+			}
 		}
 		if err := d.validateProposal(it, specs); err != nil {
 			return err
@@ -406,7 +453,7 @@ func (e *Engine) ProposeRunPlanWithConfirmation(ctx context.Context, actor, requ
 		}
 		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseProposed, RemoteTerminated: confirmedDispatcherTermination(ctx, r, remoteTerminated, true)})
 		d.proposePlan(it, specs, decisions, it.Owner, source, r.ID)
-		d.applyPlanGate(it, len(specs), decisions, r.ID, source)
+		d.applyPlanGate(it, it.Owner, len(specs), decisions, r.ID, source)
 		return nil
 	})
 }

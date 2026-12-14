@@ -230,6 +230,16 @@ signed-in person "(you)". Owners and operators can:
 - remove a person with **Remove…** and a confirm step;
 - approve a pending request with the role to grant, or decline it with an optional reason.
 
+Next to the people summary, the header shows a **Groups** control that lists the workstream's current groups
+(`Groups: none` when it has none). For owners and operators it opens **Manage groups**; for anyone else,
+including collaborators and signed-out viewers, it opens the same list read-only with no edit controls.
+Owners and operators can add the workstream to an existing group from the suggestions, add it to a new group
+by typing a name, and remove it from a group with **Remove**. Each change sends the full group list to the
+existing `POST /v1/workstreams/{name}/groups` command, which board sessions may now call, so its
+normalisation, limits, events and owner/operator check apply unchanged. A refusal, such as a name the server rejects, shows as an inline error
+in the dialog and changes nothing. The rail, overview and header chips update from the next board refresh
+without a reload.
+
 The last owner's role selector and remove control are disabled, and the dialog says why. The dialog tells
 owners that instance operators can also manage the workstream, but does not list operators, and role
 changes never change operator membership, which comes only from the instance configuration. Successful
@@ -291,11 +301,16 @@ The board pauses updates when `session_expires` is reached, when a request retur
 revokes the session. Signing in again resumes polling without reloading. **Sign out** removes board actions
 and restores local Me wherever anonymous reads are allowed.
 
-Sessions can read `/v1/whoami`, `/v1/board`, `/v1/events`, `/v1/workstreams` and individual proposals at
+Sessions can read `/v1/whoami`, `/v1/board`, `/v1/board/finished`, `/v1/board/refine-runners`, `/v1/events`, `/v1/workstreams` and individual proposals at
 `/v1/proposals/{id}` subject to proposal visibility. Only the addressee can confirm or decline a pending
 proposal using a board session. Sessions can also approve or
-send back plans, assign or unassign items, answer flags, and revise criteria as the item owner, subject to
-existing command permissions. Criteria revisions use `POST /v1/criteria/revise` with the same Origin,
+send back plans, assign or unassign items, answer flags, revise criteria as the item owner, sign off a planned
+release (`POST /v1/releases/{id}/signoff`) and record a manual deploy (`POST /v1/items/{id}/deploy-done`) from
+the full-stage board, subject to existing command permissions. On the full-stage board, choosing who refines an item moved from Backlog to Refine
+assigns it to the chosen runner, or unassigns it for First free refine runner, and starts refining it in one
+`POST /v1/refine/starts` under the same permissions as `metronome assign` (or `unassign`) and `metronome refine
+start`; a refusal shows the reason and nothing changes. See
+[Choosing who refines](board-stages.md#choosing-who-refines). Criteria revisions use `POST /v1/criteria/revise` with the same Origin,
 board marker and actor matching rules.
 Session POSTs and sign-in endpoints require `X-Metronome-Board: 1` and an `Origin` equal to
 `auth.board_origin`; don't send `Authorization` with them. A cookie alone does not authorize an
@@ -599,6 +614,9 @@ or management authority. An unauthorized write returns a role-specific 403 witho
 | Collaborator item-owner plan approve/send-back | Allowed under existing plan-gate and self-approval rules; another collaborator cannot approve/refuse that item |
 | Change item owner | Current item owner with a role, or operator; owner/operator may recover an unroled current owner; target needs a role |
 | Manual release-done | Active item owner, distinct recorded item approver, or operator, preserving sign-off ownership checks |
+| Planned-release sign-off (`POST /v1/releases/{id}/signoff`, board Sign off or drop on Done) | Release owner or operator, with a role on the release's workstream |
+| Record a manual deploy (`POST /v1/items/{id}/deploy-done`, `deploy record`, MCP `record_deploy`, board Mark deployed or drop on Done) | Active item owner, distinct recorded item approver or operator; no run tokens |
+| Planned-release health-check reports (`POST /v1/releases/{id}/steps`) | Release owner, workstream owner, operator or trusted in-process loop; no run tokens |
 | Failed-release `release fix`, `answer --choice fix-forward/release-done/drop`, MCP `fix_forward_release`, and Slack choices | Active item owner, distinct recorded item approver or operator; Slack also requires the delivered ask addressee. No run tokens or local-loop exception |
 | Revise criteria / permanently drop slice | Active item owner; slice drop also permits workstream owner/operator |
 | Limits, inherit, settings, repos, groups, sources, dispatchers, owners, collaborators, members, merge-hold release | Workstream owner/operator |

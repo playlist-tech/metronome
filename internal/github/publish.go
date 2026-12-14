@@ -26,6 +26,7 @@ type PublishOptions struct {
 	Repo                                 string
 	Field, Instance, Assignee, StateFile string
 	Mapping                              map[string]string
+	ProjectAdd                           bool
 }
 
 type ProjectBoard interface {
@@ -38,7 +39,7 @@ func DefaultMapping() map[string]string {
 
 func KnownTransition(name string) bool {
 	switch name {
-	case "planning", "ready", "executing", "awaiting_release", "releasing", "done", "dropped", "claimed", "adopted", "submitted", "pr_open", "in_review", "approved", "merged", "rework", "stalled", "parked", "flagged", "asked", "answered", "ask_timed_out", flow.TransitionClaimReleased, flow.TransitionHumanReviewNeeded, flow.TransitionSliceDropped:
+	case "planning", "ready", "executing", "awaiting_release", "releasing", "deploying", "done", "dropped", "claimed", "adopted", "submitted", "pr_open", "in_review", "approved", "merged", "rework", "stalled", "parked", "flagged", "asked", "answered", "ask_timed_out", flow.TransitionClaimReleased, flow.TransitionHumanReviewNeeded, flow.TransitionSliceDropped:
 		return true
 	}
 	return false
@@ -53,6 +54,7 @@ type publishedIssue struct {
 	Status     string   `json:"status,omitempty"`
 	Assigned   string   `json:"assigned,omitempty"`
 	Linked     []string `json:"linked,omitempty"`
+	OnProject  bool     `json:"on_project,omitempty"`
 }
 
 type publishState struct {
@@ -244,7 +246,8 @@ func (g GH) Publish(ctx context.Context, options PublishOptions, input io.Reader
 			ref := strings.ToLower(issue.ref())
 			entry := state.Issues[ref]
 			if entry == nil || record.AdoptedSeq > 0 && record.AdoptedSeq != entry.AdoptedSeq {
-				entry = &publishedIssue{AdoptedSeq: record.AdoptedSeq}
+				onProject := entry != nil && entry.OnProject
+				entry = &publishedIssue{AdoptedSeq: record.AdoptedSeq, OnProject: onProject}
 				state.Issues[ref] = entry
 			}
 			if err := g.publishRecord(ctx, options, board, issue, entry, record, created, save, out, notes); err != nil {
@@ -323,7 +326,18 @@ func (g GH) publishRecord(ctx context.Context, options PublishOptions, board pro
 		return nil
 	}
 	if target := options.Mapping[record.Transition]; target != "" {
+		noted := false
+		if options.ProjectAdd {
+			if issue.ID == "" && !entry.OnProject && entry.Status == "" {
+				if err := g.addIssueToProject(ctx, board, issue, out, notes); err != nil {
+					return err
+				}
+				noted = issue.ID == ""
+			}
+			entry.OnProject = entry.OnProject || issue.ID != ""
+		}
 		switch {
+		case issue.ID == "" && noted:
 		case issue.ID == "":
 			fmt.Fprintf(notes, "%s: not on project; Status skipped\n", issue.ref())
 		case entry.Status != "" && issue.Status != entry.Status:

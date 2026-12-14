@@ -1,4 +1,4 @@
-import { createTheme } from '@mui/material/styles';
+import { createTheme, lighten } from '@mui/material/styles';
 import { createContext } from 'react';
 
 declare module '@mui/material/styles' {
@@ -73,6 +73,7 @@ export function boardTheme() {
   const border = color('border');
   const text = color('text');
   const surface = color('surface');
+  const danger = color('danger');
   const theme = createTheme({
     palette: {
       mode,
@@ -81,11 +82,17 @@ export function boardTheme() {
       text: { primary: text, secondary: color('muted') },
       divider: border,
       primary: { main: color('accent-text') },
+      // MUI's default error red keeps white text at ~3.7:1 for a contained button in dark mode; the danger token is
+      // dark in light mode and light in dark mode, so MUI's auto contrastText clears WCAG AA 4.5:1 in both.
+      // A contained button's hover fill is the palette's `dark`; darkening the light dark-mode danger fill drops its
+      // black text below 4.5:1, so in dark mode the hover shade lightens away from the text instead.
+      error: { main: danger, ...(mode === 'dark' ? { dark: lighten(danger, 0.2) } : {}) },
     },
     shape: { borderRadius: radius },
     typography: {
       fontFamily: value('font') || 'system-ui, sans-serif',
-      h4: { fontSize: '1.5rem', lineHeight: 1.25, letterSpacing: '-0.01em' },
+      body1: { fontSize: '0.875rem', lineHeight: 1.5 },
+      h4: { fontSize: '1.3125rem', lineHeight: 1.25, letterSpacing: '-0.01em', fontWeight: 650 },
       h6: { fontSize: '0.9375rem', fontWeight: 700, letterSpacing: '0.01em' },
       subtitle1: { fontSize: '0.9375rem', lineHeight: 1.4 },
       body2: { fontSize: '0.8125rem', lineHeight: 1.45 },
@@ -105,16 +112,20 @@ export function boardTheme() {
       } } },
       MuiButton: {
         defaultProps: { variant: 'outlined', size: 'small' },
-        styleOverrides: { root: {
+        // Only non-contained buttons take --text; a contained fill needs the palette's contrastText to stay legible.
+        styleOverrides: { root: ({ ownerState }) => ({
           textTransform: 'none',
           fontWeight: 600,
           borderRadius: '8px',
-          minHeight: 34,
+          minHeight: 32,
           paddingInline: 12,
-          borderColor: border,
-          color: text,
-          '&:hover': { borderColor: text, backgroundColor: 'transparent' },
-        } },
+          fontSize: '0.8125rem',
+          ...(ownerState.variant === 'contained' ? {} : {
+            borderColor: border,
+            color: text,
+            '&:hover': { borderColor: text, backgroundColor: 'transparent' },
+          }),
+        }) },
       },
       MuiButtonBase: { styleOverrides: { root: { '&.Mui-focusVisible, &:focus-visible': focus } } },
       MuiTab: { styleOverrides: { root: { '&.Mui-selected': {

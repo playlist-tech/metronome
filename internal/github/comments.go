@@ -47,7 +47,7 @@ type Comment struct {
 }
 type Thread struct {
 	ID, Path           string
-	Line               int
+	Line, OriginalLine int
 	Resolved, Outdated bool
 	Comments           []Comment
 }
@@ -198,6 +198,8 @@ func includes(logins []string, login string) bool {
 
 const replyMarker = "<!-- metronome:reply"
 
+const noCodeChangeReply = "Answered by run %s (no code change):"
+
 func (p Poller) postReplies(ctx context.Context, sl flow.Slice, snap *Snapshot, read *ActivityRead, res *PollResult) (changed bool) {
 	if sl.PR == nil || sl.PR.Repo != snap.Repo || sl.PR.Number != snap.Number {
 		return
@@ -242,7 +244,7 @@ func (p Poller) postReplies(ctx context.Context, sl flow.Slice, snap *Snapshot, 
 			if reply.Addressed {
 				body = fmt.Sprintf("Addressed in `%s` by run %s.", short(pending.Head), pending.RunID)
 				if pending.Head == pending.StartHead {
-					body = fmt.Sprintf("Answered by run %s (no code change):", pending.RunID)
+					body = fmt.Sprintf(noCodeChangeReply, pending.RunID)
 				}
 				if reply.Note != "" {
 					body += "\n\n> " + reply.Note
@@ -802,12 +804,20 @@ type reviewEntryScope struct {
 	consider      func(comment Comment, kind string, matched, quiet, early bool) bool
 	openThread    func(Thread) bool
 	cover         approvalCover
+	verdicts      map[string]verdictFeedback
 }
 
 func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity *Activity, canWrite func(string) (bool, error), scope reviewEntryScope) ([]reviewEntry, flow.ReviewComment, error) {
 	var entries []reviewEntry
 	var bareCommand flow.ReviewComment
 	live := !scope.cutoff.IsZero()
+	verdicts := scope.verdicts
+	if verdicts == nil {
+		var err error
+		if verdicts, err = verdictFeedbacks(activity, settings, sl, scope.head, canWrite); err != nil {
+			return nil, bareCommand, err
+		}
+	}
 	excluded := func(comment Comment) bool {
 		return scope.owned[comment.ID] || (live && comment.CreatedAt.After(scope.cutoff))
 	}
@@ -853,13 +863,16 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 			entries = append(entries, reviewEntry{comment: entry, latest: latestActivity, top: !thread.Outdated || startedByRequiredAI(thread, settings)})
 		}
 	}
-	addComment := func(comment Comment, kind string, top bool) error {
+	addComment := func(comment Comment, kind string, top, verdict bool) error {
 		if excluded(comment) {
 			return nil
 		}
-		ok, err := Counted(comment, settings, sl, activity, canWrite)
-		if err != nil {
-			return err
+		ok := verdict
+		if !ok {
+			var err error
+			if ok, err = Counted(comment, settings, sl, activity, canWrite); err != nil {
+				return err
+			}
 		}
 		if !ok || slices.Contains(sl.ReviewHandled, comment.ID) {
 			return nil
@@ -883,7 +896,7 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 		if scope.cover.coversConversation(comment, settings) {
 			continue
 		}
-		if err := addComment(comment, "conversation", true); err != nil {
+		if err := addComment(comment, "conversation", true, false); err != nil {
 			return nil, bareCommand, err
 		}
 	}
@@ -891,8 +904,13 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 		if matched, _ := commandBody(review.Body, settings.Command); (sl.Status == flow.SliceApproved && review.State == ReviewApproved && !matched) || scope.cover.coversApprovedBody(review, settings, scope.head) {
 			continue
 		}
-		if err := addComment(review.Comment, "review", review.CommitSHA == scope.head); err != nil {
+		if err := addComment(review.Comment, "review", review.CommitSHA == scope.head, false); err != nil {
 			return nil, bareCommand, err
+		}
+		if verdict, ok := verdicts[review.ID]; ok && verdict.startsRework() && !slices.ContainsFunc(entries, func(e reviewEntry) bool { return e.comment.ID == review.ID }) {
+			if err := addComment(review.Comment, "review", true, true); err != nil {
+				return nil, bareCommand, err
+			}
 		}
 	}
 	return entries, bareCommand, nil

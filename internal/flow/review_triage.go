@@ -19,6 +19,7 @@ type TriageAsk struct {
 	Number          int      `json:"number"`
 	HeadSHA         string   `json:"head_sha"`
 	HasThreads      bool     `json:"has_threads"`
+	Blocking        bool     `json:"blocking,omitempty"`
 	CommentIDs      []string `json:"comment_ids"`
 	LatestCommentID string   `json:"latest_comment_id"`
 	Closed          bool     `json:"closed"`
@@ -70,8 +71,22 @@ func (e *Engine) TriageAskNeeded(ctx context.Context, actor, requestID string, r
 			if req.FlagID != old.FlagID || req.ExpectedLatestCommentID != old.LatestCommentID {
 				return fail(CodeConflict, "triage ask changed")
 			}
-			if old.HasThreads == req.HasThreads && old.LatestCommentID == req.LatestCommentID && slices.Equal(old.CommentIDs, req.CommentIDs) {
+			if old.HasThreads == req.HasThreads && old.Blocking == req.Blocking && old.LatestCommentID == req.LatestCommentID && slices.Equal(old.CommentIDs, req.CommentIDs) {
 				return nil
+			}
+			if req.Blocking && !old.Blocking {
+				owner := ""
+				if f := d.s.Flags[old.FlagID]; f != nil {
+					owner = f.Owner
+					if !f.Closed && !d.closedFlags[f.ID] {
+						d.markClosed(f.ID)
+						d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: "blocking review finding arrived", Resolution: flagClosedWithoutAnswer})
+					}
+				}
+				if owner == "" {
+					owner = d.actor
+				}
+				req.FlagID = d.raiseFlagUntil(Subject{Kind: SubjectSlice, ID: sl.ID}, AskDecide, owner, triagePrompt(req, ws.ReviewSettings().Command), time.Time{})
 			}
 		} else {
 			if req.FlagID != "" {
@@ -93,13 +108,21 @@ func (e *Engine) TriageAskNeeded(ctx context.Context, actor, requestID string, r
 				d.note("%s: no triage owner configured; routing review decision to poller actor %s", sl.ID, owner)
 			}
 			d.closeReplyAsks(sl.ID, "review triage owns these comments")
-			req.FlagID = d.raiseFlagUntil(Subject{Kind: SubjectSlice, ID: sl.ID}, AskDecide, owner, fmt.Sprintf("Review comments on %s#%d need a reasoned reply or a fix. %s Conversation-only comments may be handled by answering this ask.", req.Repo, req.Number, ReviewHoldReleaseHint(ws.ReviewSettings().Command)), time.Time{})
+			req.FlagID = d.raiseFlagUntil(Subject{Kind: SubjectSlice, ID: sl.ID}, AskDecide, owner, triagePrompt(req, ws.ReviewSettings().Command), time.Time{})
 		}
 		d.closeOpenFlags(Subject{Kind: SubjectSlice, ID: sl.ID}, AskMerge, "review triage pending")
 		d.cancelAutoMergeHold(sl, "review triage pending")
 		d.emit(EvTriageAskRecorded, req)
 		return nil
 	})
+}
+
+func triagePrompt(req TriageAskRequest, command string) string {
+	lead := fmt.Sprintf("Review comments on %s#%d need a reasoned reply or a fix.", req.Repo, req.Number)
+	if req.Blocking {
+		lead = fmt.Sprintf("A trusted reviewer bot reported a blocking finding on %s#%d after it was approved.", req.Repo, req.Number)
+	}
+	return fmt.Sprintf("%s %s Conversation-only comments may be handled by answering this ask.", lead, ReviewHoldReleaseHint(command))
 }
 
 func (sl *Slice) triageEligible() bool {

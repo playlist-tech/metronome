@@ -306,7 +306,7 @@ func TestServeRestartWithChangedDefaultsWritesNoEvents(t *testing.T) {
 		}
 		var inherited []string
 		for field := range want.Sources {
-			if slices.Contains([]string{"merge.auto_tiers", "merge.approvers", "merge.auto_merge_delay", "merge.land_before_dependents", "merge.classic_protection", "release.slice_gate", "review.approval_covers_bot_summaries", "review.ai_reviewer_aliases", "review.approval_checks"}, field) {
+			if slices.Contains([]string{"merge.auto_tiers", "merge.approvers", "merge.auto_merge_delay", "merge.land_before_dependents", "merge.classic_protection", "release.slice_gate", "release.deploy", "release.finish", "release.rollout_person_tiers", "release.cleanup_soak", "review.approval_covers_bot_summaries", "review.ai_reviewer_aliases", "review.approval_checks", "stages", "limits.refine"}, field) {
 				want.Sources[field] = flow.SettingSourceBuiltIn
 				continue
 			}
@@ -546,8 +546,12 @@ func TestServeConfigDispatcher(t *testing.T) {
 		{"/v1/plan/start", api.PlanStartRequest{ItemID: "I2"}},
 		{"/v1/items/I2/plan/approve", api.ApproveRequest{}},
 	} {
-		if err := client.Post(ctx, step.path, "", step.body, nil); err != nil {
+		var res flow.Result
+		if err := client.Post(ctx, step.path, "", step.body, &res); err != nil {
 			t.Fatal(err)
+		}
+		if len(res.Notes) != 0 {
+			t.Fatalf("%s noted %v", step.path, res.Notes)
 		}
 	}
 	waitFor(t, func() bool { return fileExists(filepath.Join(dir, "ready")) })

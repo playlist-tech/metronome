@@ -19,7 +19,10 @@ type PublisherSpec struct {
 	SourceSpec
 	Batch       int    `json:"batch"`
 	GitHubOwner string `json:"github_owner,omitempty"`
+	Stage       string `json:"stage,omitempty"`
 }
+
+const PublisherStageDeploy = "deploy"
 
 func DefaultPublisherSpec() PublisherSpec {
 	return PublisherSpec{SourceSpec: SourceSpec{Every: "5m"}, Batch: DefaultPublisherBatch}
@@ -29,12 +32,14 @@ type PublisherPatch struct {
 	SourcePatch
 	Batch       *int    `json:"batch,omitempty"`
 	GitHubOwner *string `json:"github_owner,omitempty"`
+	Stage       *string `json:"stage,omitempty"`
 }
 
 func (p PublisherPatch) Apply(spec *PublisherSpec) {
 	p.SourcePatch.apply(&spec.SourceSpec)
 	assign(&spec.Batch, p.Batch)
 	assign(&spec.GitHubOwner, p.GitHubOwner)
+	assign(&spec.Stage, p.Stage)
 }
 
 type StoredPublisher struct {
@@ -114,6 +119,12 @@ func (d *decider) savePublisher(ws string, spec PublisherSpec, old *StoredPublis
 	if spec.Batch < 1 || spec.Batch > 1000 {
 		return fail(CodeInvalid, "batch must be 1 to 1000")
 	}
+	if spec.Stage != "" && spec.Stage != PublisherStageDeploy {
+		return fail(CodeInvalid, "publisher stage must be empty or deploy")
+	}
+	if spec.Watch != nil {
+		return fail(CodeInvalid, "only a source can be a watcher")
+	}
 	if err := d.validateLoop(ws, "publish", &spec.SourceSpec); err != nil {
 		return err
 	}
@@ -126,7 +137,7 @@ func (d *decider) savePublisher(ws string, spec PublisherSpec, old *StoredPublis
 			return fail(CodeInvalid, "%s", err)
 		}
 	}
-	if old != nil && old.Batch == spec.Batch && old.GitHubOwner == spec.GitHubOwner && sameSource(old.SourceSpec, spec.SourceSpec) {
+	if old != nil && old.Batch == spec.Batch && old.GitHubOwner == spec.GitHubOwner && old.Stage == spec.Stage && sameSource(old.SourceSpec, spec.SourceSpec) {
 		return nil
 	}
 	d.emit(EvPublisherSet, publisherSet{Workstream: ws, PublisherSpec: spec})

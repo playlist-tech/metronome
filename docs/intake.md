@@ -104,6 +104,46 @@ for items imported before this feature. A ref that belongs to another source or 
 over. Ref uniqueness, Ready capacity and WIP limits remain shared. Failed, invalid or superseded rounds
 sync nothing. Removing a source leaves its items and provenance intact.
 
+### Watcher sources
+
+A watcher is a stored source that reports findings about one component instead of mirroring a backlog. Mark
+a source as a watcher with `--watch-component NAME --watch-dedupe-key KEY --watch-owner ID` on `source add` or
+`source set`, plus optional `--watch-window D` (default `24h`) and `--watch-rate-limit N` (default `0`, no
+limit). On `source set` any one of these flags changes just that setting of an existing watcher, and
+`--no-watch` turns the watcher back into a plain source. Over HTTP the same settings are the source's `watch`
+object: `component`, `dedupe_key`, `owner`, `window` and `rate_limit`; a `source set` patch changes only the
+fields it names, and `"no_watch": true` clears the watcher. A watcher cannot be paired with a publisher, and dispatchers and publishers cannot
+be watchers.
+
+The watcher's command prints one `{"findings":[…]}` object instead of `items`. Each finding has a `summary`
+(at most 200 bytes), optional `details`, `component` (defaults to the watcher's), `evidence` (absolute HTTP(S)
+links), `attributes` and `tier` (0 to 3, default 1). `attributes` must hold the watcher's dedupe key, for
+example `{"fingerprint":"E1"}`. At most 100 findings are accepted per round.
+
+- Findings for the same component and dedupe key value join one Backlog item while each arrives within the
+  window of the previous one. Every finding is kept on the item's `watch.findings` as evidence, with an ID
+  such as `I4.F2`. A finding after the window, or after the item is done or dropped, opens a new item.
+- A new item is owned by the watcher's owner, titled `COMPONENT: SUMMARY`, ranked after the workstream's Ready
+  items, and records that it waits for the prioritizer. Its predicted tier is the first finding's tier and
+  rises to the highest tier any later finding in the cluster reports while the item is Ready or shelved, so
+  an escalating cluster reaches the rank-confirmation tier. Watcher items are not reconciled like a backlog:
+  a round with no findings changes nothing, and a watcher's `items` output is refused. Snapshot intake never
+  reconciles finding items, including after the watcher is removed or stops watching and a backlog source
+  takes its name.
+- Watcher items count toward the workstream's Ready limit. While Ready is full, a finding that would open a
+  new item is dropped and counted on the source's `dropped`; findings that join an open item still record.
+- `rate_limit` caps the findings the watcher may record in this workstream per window. A finding over the
+  limit is dropped: its item counts it in `watch.dropped`, and a dropped finding that would have opened a new
+  item is counted on the source's `dropped`. An item stops taking evidence at 500 findings and counts the rest
+  as dropped.
+- People react to a finding with `metronome backlog react ITEM FINDING useful|not_useful|mute`
+  (`POST /v1/items/{id}/findings/{finding}/reaction`). Each person keeps one current reaction per finding.
+  The watcher sees its items, findings, reactions and drop counts in the `METRONOME_ITEMS` snapshot and on
+  the board, and decides what to do with them; Metronome does not suppress findings itself.
+- `GET /v1/board` carries a summary of each item's `watch`: `count`, `dropped`, and each finding's `id`,
+  `summary`, `tier`, timestamps and `reactions`, without `details`, `evidence`, `attributes` or `component`.
+  `GET /v1/board?findings=full` returns every finding in full, as the `METRONOME_ITEMS` snapshot does.
+
 ### Migrate open items to a stored source
 
 An instance operator can explicitly adopt listed refs from legacy intake, another stored source, or an old
@@ -118,7 +158,9 @@ metronome source adopt example incoming 'acme/app#7' 'acme/app#8'
 
 Both commands run the destination's live query once. Every exact ref must be open in the workstream and
 present in a valid query result, even if the query reports a foreign claim or the ref already belongs to the
-destination. Adoption is all-or-nothing. Dry-run shows the moves without writing any Metronome events or
+destination. A watcher source cannot be a destination: adoption into one is refused, naming the source as a
+watcher, before its query runs. A query that replies with findings and no items returns no refs, so none of
+the listed refs is present. Adoption is all-or-nothing. Dry-run shows the moves without writing any Metronome events or
 advancing cursors. An unchanged repeat still checks the live query but writes nothing. Workstream ownership
 alone and run tokens do not authorize adoption; `--request-id` and `Idempotency-Key` are not accepted.
 Use `--json` for the ordered moves, the preview indicator, and any committed event receipts (target IDs
@@ -310,10 +352,15 @@ visible. If duplicate PRs appear, the second opener drops its run and explains o
 | Unknown | Add unclaimed items in source order when Ready has room and their item dependency refs are known. |
 | Ready | Update rank, title, intent, details, criteria, labels, PR references and `prs_complete`, `after` and `started`; apply owner changes on listed items; shelve items missing from the list or claimed elsewhere. |
 | Shelved | Apply owner changes on listed items, even if they stay shelved. Restore the same item ID when listed unclaimed, dependencies are known and Ready has room; record `item_unlisted` if a claimed shelved item disappears. |
-| Idle Planning | Refresh title, intent, details, criteria and labels on listed unclaimed items, including assigned or held items, without changing rank, PR references, `after`, `started` or `takeover`. Apply owner changes and report a disappearance, foreign claim or changed PR references or `after`. |
-| Planning with an open run, proposal, approved plan or open item ask; executing, awaiting release, releasing | Apply owner changes on listed items without changing their text or runs; report a disappearance, foreign claim or changed PR references or `after`. |
+| Idle Planning; refining with no refine run or decision | Refresh title, intent, details, criteria and labels on listed unclaimed items, including assigned or held items, without changing rank, PR references, `after`, `started` or `takeover`. Apply owner changes and report a disappearance, foreign claim or changed PR references or `after`. |
+| Planning with an open run, proposal, approved plan or open item ask; refining with a refine run or decision; executing, awaiting release, releasing, deploying | Apply owner changes on listed items without changing their text or runs; report a disappearance, foreign claim or changed PR references or `after`. |
 | Done or dropped | Ignore. |
 | In another workstream | Report and skip. |
+
+On every listed item that is not done or dropped, intake also follows the source's `rollout` plan, adding,
+changing or removing it, so deploy and release briefs carry the current plan. A rollout field must be
+single-line text (`flag` at most 200 characters; `health_check`, `observation` and `rollback` at most 500; at
+most 20 nonempty `audiences` of at most 200), or the intake is refused.
 
 An owner revision takes precedence over source criteria. `metronome criteria revise ITEM --revision N
 --reason TEXT --criterion TEXT` revises an Executing item's criteria. Later intake reports a criteria
@@ -446,7 +493,7 @@ the command refuses `--ready-statuses` with a usage error.
 - The filter never touches claimed or in-flight work. An issue carrying any claim (this instance's
   `metronome:claimed:` label, another instance's label or a comment claim) stays listed whatever its Status,
   so the existing claim rules still apply to it. An issue whose ref the `METRONOME_ITEMS` snapshot shows as
-  planning, executing, awaiting release or releasing also stays listed. An unreadable snapshot fails the
+  refining, planning, executing, awaiting release, releasing or deploying also stays listed. An unreadable snapshot fails the
   round without printing JSON.
 - `After:` lines that name a left-out issue keep resolving to its ref, including a `Metronome:` override.
 
@@ -760,7 +807,7 @@ ASCII letters in bare email-shaped values. Non-email identities pass through unc
 needs the **Read user information including email addresses** capability. With no person, `--owner` supplies
 the fallback unchanged, including mixed-case emails; without a people property it is required. The owner
 is not a claim: a page in a Ready status stays Ready even if it has a person assigned. An unset status, or another open status that
-does not correspond to an active local item, is emitted as a foreign claim. Notion refs are
+does not correspond to an active local item (refining, planning, executing, awaiting release, releasing or deploying), is emitted as a foreign claim. Notion refs are
 `notion:<lowercase dashed page ID>`.
 
 `--after-property NAME` must name a relation to the same data source. It adds paginated property-item
@@ -926,6 +973,11 @@ The same operations are `GET` and `POST /v1/workstreams/{name}/publishers`,
   the new definition and keeps its cursor and state. A round in flight when the publisher is paused,
   changed or removed cannot advance its cursor, so those transitions are offered again.
 - **Defaults.** `--every` defaults to `5m` and `--batch` to 100 (1 to 1000).
+- **Deploy stage.** `--stage deploy` (MCP `stage`) makes the publisher the workstream's deploy adapter: each
+  round runs the registered command against the build waiting to deploy instead of offering it transitions.
+  The MCP `add_publisher` and `set_publisher` confirmations show the stage, and a `set` that changes it lists
+  `stage` under Changed.
+  See [Run an adapter from a stored publisher](runners.md#run-an-adapter-from-a-stored-publisher).
 - **GitHub credentials.** The registered command's `github_owner` and `github_permissions` choose the GitHub
   App token exactly as a file publisher's do, so which installation a stored publisher can reach stays under
   operator control. A stored publisher's `--github-owner` may only repeat the owner the operator set on the
@@ -983,6 +1035,7 @@ explicitly abandoned work; it does not say that those slices merged.
 | `planning`, `ready` | Plan started or returned to Ready. |
 | `executing` | Plan approved or release approval withdrawn. |
 | `awaiting_release`, `releasing` | Waiting for or holding a Release slot. |
+| `deploying` | Merged and in the Deploy stage, waiting for a deploy watcher's verdict or a deploy recorded by hand. |
 | `done`, `dropped` | Item finished or abandoned. |
 | `slice_dropped` | Slice abandoned; publishers acknowledge progress without changing parent status, claim, PR links or stored baseline. A `dropped` record with `slice_id` is treated the same way. Item-level `dropped` has no `slice_id` and retains normal claim release behaviour. |
 | `claimed`, `submitted` | Slice claimed or submitted. |
@@ -1103,6 +1156,19 @@ or ambiguous body refs are reported and skipped. An issue addressed directly out
 receive claims, PR comments and closure, but its Status is skipped. Failed reads or writes and missing project
 fields or options fail the round. `--status-field` names the single-select field (default `Status`).
 The GitHub Project publisher ignores `takeover`.
+
+`--project-add` lets the publisher add a missing issue to the project. When a mapped transition reaches an
+issue that is not on the project, the publisher adds it with `addProjectV2ItemById` and then sets Status
+from the map. It sets no rank field, so intake order is unchanged. The publisher reads the project's and the
+issue repository's visibility from GitHub and never adds an issue from a private or internal repository to
+a public project; it leaves the issue off with a note naming the issue and the reason. A failed add, for
+example when the token cannot write to the project, is noted and the round carries on with the other
+transitions. The publisher records in its state that the issue has been on the project, so it adds an issue
+at most once: an issue a person removes from the project, or one whose Status Metronome set before, is not
+added again and gets the usual "not on project" note. Without the flag, a missing issue's Status is skipped
+as above. A stored GitHub source with a project opts in with `--param project_add=true`; `project_add=false`
+or leaving it out keeps the default. `project_add` needs `project` and cannot be combined with
+`comment_claims=write`, whose publisher never changes Status.
 
 | Default Status | Transitions |
 | --- | --- |

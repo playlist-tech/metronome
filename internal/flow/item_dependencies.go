@@ -136,6 +136,8 @@ func (s *State) ItemView(id string) Item {
 	it := *s.Items[id]
 	it.DroppedSlices = s.droppedSlices(&it, "")
 	it.Criteria = slices.Clone(it.Criteria)
+	it.SkippedStages = slices.Clone(it.SkippedStages)
+	it.CriteriaEvidence = slices.Clone(it.CriteriaEvidence)
 	it.CriteriaMetadata = it.CriteriaMetadata.Clone()
 	it.RetiredCriteria = cloneRetiredCriteria(it.RetiredCriteria)
 	if it.Amend != nil {
@@ -143,12 +145,22 @@ func (s *State) ItemView(id string) Item {
 		it.Amend = &amend
 	}
 	it.SourceTargetID = SourceTargetID(it.SourceTarget)
+	if it.Finish != nil {
+		finish := *it.Finish
+		it.Finish = &finish
+	}
+	if it.Watch != nil {
+		watch := *it.Watch
+		watch.Count = len(watch.Findings)
+		it.Watch = &watch
+	}
 	if it.Assignment != nil {
 		assignment := *it.Assignment
 		it.Assignment = &assignment
 	}
 	it.Dependencies = s.ItemDependenciesOf(id)
 	it.ReleaseWait = s.releaseWait(&it)
+	it.DeployStatus = s.DeployStatusOf(&it)
 	it.EarlierWork = it.hasEarlierWork()
 	it.ImportPending = it.pendingImport()
 	return it
@@ -458,7 +470,7 @@ func (d *decider) prepareDependencies(ws, sourceName string, items []BacklogItem
 					continue
 				}
 				switch dep.Status {
-				case ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing:
+				case ItemRefining, ItemPlanning, ItemExecuting, ItemAwaitingRelease, ItemReleasing, ItemDeploying:
 					if len(bi.PRs) > 0 {
 						d.note("%s names PRs; after %s is not kept", bi.Ref, dep.Ref)
 					} else {

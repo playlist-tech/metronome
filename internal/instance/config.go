@@ -107,6 +107,8 @@ type Workstream struct {
 	Release       *flow.PartialReleaseSettings `json:"release"`
 	Repos         *[]string                    `json:"repos"`
 	Groups        *[]string                    `json:"groups"`
+	Stages        *[]string                    `json:"stages"`
+	StageSkips    *[]flow.StageSkipRule        `json:"stage_skips"`
 	Merge         *flow.PartialMergeSettings   `json:"merge"`
 	Review        *ReviewConfig                `json:"review"`
 	PlanGate      *flow.PlanGate               `json:"plan_gate"`
@@ -687,6 +689,25 @@ func (cfg Config) Check(data []byte, issues *validation.Issues) {
 			if _, err := flow.NormaliseGroups(*ws.Groups); err != nil {
 				if issues.Add(validation.Path(path, "groups"), fmt.Errorf("workstream %s: %w", ws.Name, err)) {
 					return
+				}
+			}
+		}
+		if ws.StageSkips != nil && ws.Stages == nil {
+			if issues.Add(validation.Path(path, "stage_skips"), fmt.Errorf("workstream %s: stage_skips needs stages", ws.Name)) {
+				return
+			}
+		}
+		if ws.Stages != nil {
+			stages, err := flow.NormaliseStages(*ws.Stages)
+			if err != nil {
+				if issues.Add(validation.Path(path, "stages"), fmt.Errorf("workstream %s: %w", ws.Name, err)) {
+					return
+				}
+			} else if ws.StageSkips != nil {
+				if _, err := flow.NormaliseStageSkips(*ws.StageSkips, stages); err != nil {
+					if issues.Add(validation.Path(path, "stage_skips"), fmt.Errorf("workstream %s: %w", ws.Name, err)) {
+						return
+					}
 				}
 			}
 		}

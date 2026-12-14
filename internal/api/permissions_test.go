@@ -69,14 +69,15 @@ func TestRunCallbackPermissionHTTP(t *testing.T) {
 			}
 			for _, actor := range []string{"visitor", "lee", "service"} {
 				token := oidctest.Sign(t, "RS256", "first", map[string]any{"iss": issuer.URL, "aud": "metronome", "exp": time.Now().Add(time.Hour).Unix(), "sub": actor + "-id", "preferred_username": actor})
-				for _, endpoint := range []string{"heartbeat", "flag", "submit", "release", "release-report", "propose"} {
+				for _, endpoint := range []string{"heartbeat", "flag", "submit", "release", "release-report", "propose", "planned-release"} {
 					post("/v1/runs/"+run.RunID+"/"+endpoint, `{}`, token, 403)
 				}
 			}
 			post("/v1/runs/"+run.RunID+"/heartbeat", `{}`, claim.RunToken, 200)
+			post("/v1/runs/"+run.RunID+"/planned-release", `{"new":{"name":"Export","owner":"sam","hypothesis":"Exports get used."}}`, claim.RunToken, 200)
 			must(eng.RemoveCollaborator(t.Context(), "owner", "", "team", "sam"))
 			if !dispatcher {
-				for _, endpoint := range []string{"heartbeat", "flag", "submit", "release", "release-report", "propose"} {
+				for _, endpoint := range []string{"heartbeat", "flag", "submit", "release", "release-report", "propose", "planned-release"} {
 					post("/v1/runs/"+run.RunID+"/"+endpoint, `{}`, claim.RunToken, 403)
 				}
 			} else {
@@ -121,7 +122,7 @@ func TestGitHubAndManagementPermissionHTTP(t *testing.T) {
 	svc := api.NewService()
 	svc.Ready(eng, storage)
 	paths := []string{"/v1/repos/rename", "/v1/workstreams/team/sources/example/adopt", "/v1/tick", "/v1/backlog/sync", "/v1/backlog/intake", "/v1/workstreams/team/publishers/example/advance"}
-	for _, setting := range []string{"limits", "inherit", "adopt-label", "run-as", "owner-on-claim", "merge", "plan-gate", "release", "review", "repos", "groups", "owners/add", "owners/remove", "collaborators/add", "collaborators/remove", "members/add", "members/remove", "sources", "sources/example", "sources/example/remove", "dispatchers", "dispatchers/example", "dispatchers/example/remove", "dispatchers/example/pause", "dispatchers/example/resume", "archive", "unarchive"} {
+	for _, setting := range []string{"limits", "inherit", "adopt-label", "run-as", "owner-on-claim", "plan-auto-start", "merge", "plan-gate", "release", "review", "repos", "groups", "owners/add", "owners/remove", "collaborators/add", "collaborators/remove", "members/add", "members/remove", "sources", "sources/example", "sources/example/remove", "dispatchers", "dispatchers/example", "dispatchers/example/remove", "dispatchers/example/pause", "dispatchers/example/resume", "archive", "unarchive"} {
 		paths = append(paths, "/v1/workstreams/team/"+setting)
 	}
 	for _, event := range []string{"pr-opened", "checks", "ready-for-review", "review-approvals", "approval-withdrawn", "approved", "changes-requested", "review-rework", "review-commands-tracked", "rework-cleared", "rework-fixed", "dropped-pr-merged", "merged", "merge-ready", "merge-hold", "merge-hold-lifted", "branch-update", "checks-rerun", "pr-rework", "observe-prs", "review-replies", "review-hold", "review-hold-cleared", "hold-ask", "review-read", "auto-merge-hold-expire", "triage-ask", "triage-ask-cleared"} {

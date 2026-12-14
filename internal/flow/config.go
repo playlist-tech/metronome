@@ -10,6 +10,7 @@ const SystemActor = "metronome"
 type Limits struct {
 	Ready            int `json:"ready"`
 	ReadyRefillBelow int `json:"ready_refill_below"`
+	Refine           int `json:"refine"`
 	Plan             int `json:"plan"`
 	Execute          int `json:"execute"`
 	Review           int `json:"review"`
@@ -32,6 +33,7 @@ type Config struct {
 	ApprovalVerifier    ApprovalVerifier `json:"-"`
 	WorkstreamCreation  string           `json:"-"`
 	DeclaredWorkstreams map[string]bool  `json:"-"`
+	DispatcherRunners   map[string]bool  `json:"-"`
 	// CriteriaSyncActor is the resolved configured GitHub poller identity only.
 	CriteriaSyncActor  string              `json:"-"`
 	Forks              map[string]string   `json:"-"`
@@ -60,6 +62,7 @@ func (c Config) mayApplySourceOwner(who string) bool {
 
 type StageLimits struct {
 	Ready   int `json:"ready"`
+	Refine  int `json:"refine"`
 	Plan    int `json:"plan"`
 	Execute int `json:"execute"`
 	Review  int `json:"review"`
@@ -67,11 +70,12 @@ type StageLimits struct {
 }
 
 func (l Limits) Stages() StageLimits {
-	return StageLimits{Ready: l.Ready, Plan: l.Plan, Execute: l.Execute, Review: l.Review, Release: l.Release}
+	return StageLimits{Ready: l.Ready, Refine: l.Refine, Plan: l.Plan, Execute: l.Execute, Review: l.Review, Release: l.Release}
 }
 
 type PartialLimits struct {
 	Ready   *int `json:"ready,omitempty"`
+	Refine  *int `json:"refine,omitempty"`
 	Plan    *int `json:"plan,omitempty"`
 	Execute *int `json:"execute,omitempty"`
 	Review  *int `json:"review,omitempty"`
@@ -79,7 +83,7 @@ type PartialLimits struct {
 }
 
 func (p PartialLimits) merge(l StageLimits) (StageLimits, error) {
-	for target, value := range map[*int]*int{&l.Ready: p.Ready, &l.Plan: p.Plan, &l.Execute: p.Execute, &l.Review: p.Review, &l.Release: p.Release} {
+	for target, value := range map[*int]*int{&l.Ready: p.Ready, &l.Refine: p.Refine, &l.Plan: p.Plan, &l.Execute: p.Execute, &l.Review: p.Review, &l.Release: p.Release} {
 		if value != nil {
 			if *value < 0 {
 				return l, fail(CodeInvalid, "limits must be nonnegative")
@@ -95,6 +99,7 @@ func DefaultConfig() Config {
 		Limits: Limits{
 			Ready:            10,
 			ReadyRefillBelow: 6,
+			Refine:           3,
 			Plan:             3,
 			Execute:          5,
 			Review:           8,

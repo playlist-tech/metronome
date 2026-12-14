@@ -159,7 +159,7 @@ func (e *Engine) requirePermission(ctx context.Context, kind string, subject Sub
 				return nil
 			}
 			return fail(CodeForbidden, "run callbacks require a contributor claimant or workstream owner/operator")
-		case "approve", "send-back", "item-owner", "release-done", "release-choice", "set-owner":
+		case "approve", "send-back", "item-owner", "release-done", "release-choice", "set-owner", "evidence":
 			allowed := canActAsItemOwner(st, e.cfg, it, actor)
 			if kind == "approve" {
 				allowed = canApprovePlan(st, e.cfg, it, actor)
@@ -167,7 +167,7 @@ func (e *Engine) requirePermission(ctx context.Context, kind string, subject Sub
 			if kind == "send-back" {
 				allowed = canSendBackPlan(st, e.cfg, it, actor)
 			}
-			if kind == "release-done" {
+			if kind == "release-done" || kind == "evidence" {
 				allowed = allowed || recordedDistinctApprover(it, actor) || e.cfg.isOperator(actor)
 			}
 			if kind == "release-choice" {
@@ -281,4 +281,28 @@ func (e *Engine) RoleHolders() map[string]bool {
 		}
 	}
 	return actors
+}
+
+func (s *State) inItemRelease(it *Item) bool {
+	if it.Status == ItemReleasing {
+		return true
+	}
+	flag := s.Flags[it.ReleaseSignoff]
+	return flag != nil && !flag.Closed
+}
+
+func (s *State) checkReleaseDoneByHand(cfg Config, it *Item, actor string) error {
+	if cfg.isOperator(actor) {
+		return nil
+	}
+	if flag := s.Flags[it.ReleaseSignoff]; flag != nil && !flag.Closed {
+		if flag.Owner != "" && actor == flag.Owner && (!cfg.SignIn || canActAsItemOwner(s, cfg, it, actor)) {
+			return nil
+		}
+		return fail(CodeForbidden, "only the release sign-off owner or an instance operator can finish release of %s by hand", it.ID)
+	}
+	if canActAsItemOwner(s, cfg, it, actor) || recordedDistinctApprover(it, actor) {
+		return nil
+	}
+	return fail(CodeForbidden, "only the item owner, named approver or an instance operator can finish release of %s by hand", it.ID)
 }

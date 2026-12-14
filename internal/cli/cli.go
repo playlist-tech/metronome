@@ -45,7 +45,7 @@ Service:
   serve [--addr 127.0.0.1:7340] [--db metronome.db | --db-env NAME] [--tick 30s] [--config FILE]  board at /, probes at /healthz and /readyz
                          a postgres:// URL selects PostgreSQL
         [--standby] [--standby-hold 25s] [--drain-delay 3s]
-        [--advertise-url http://HOST:PORT] [--advertise-allow-global [--advertise-allow-global-cidr CIDR,...]]
+        [--advertise-url http://HOST:PORT] [--advertise-allow-global --advertise-allow-global-cidr CIDR,...]
         [--secret-file NAME ...] [--secret-files-only]
         Read declared NAME values once at startup from paths in NAME_FILE (1 byte to 1 MiB); restart to rotate.
         --secret-files-only refuses nonempty direct env values by known or configured credential name or
@@ -91,21 +91,29 @@ Looking:
   status ITEM|SLICE [--json]      current criteria, revision history and pending PR sync
   criteria revise ITEM|SLICE --revision N --reason TEXT [--criterion TEXT | --file FILE]
                                 owner-only acceptance criteria revision
+  criteria evidence ITEM (--criterion TEXT | --number N) --evidence TEXT --source test|ci|builder|reviewer
+                                record evidence for one acceptance criterion; Review needs it for each
   events [--after SEQ]            the event log
 
 Repositories:
   repo rename [--json] FROM TO    operator-only; record a repository transfer or rename (back up first)
 
 Workstreams:
-  workstream create NAME [--ready N --plan N --execute N --review N --release N]
+  workstream create NAME [--ready N --refine N --plan N --execute N --review N --release N]
   workstream set NAME --LIMIT N    change one or more stage limits
   workstream set NAME --adopt-label LABEL    set or clear a PR adoption label
   workstream set NAME --run-as ID            set or clear the run identity
   workstream set NAME --owner-on-claim keep|driver  choose whether the driver takes ownership
+  workstream set NAME --plan-auto-start on|off  start the top ready item with authored slices whenever Plan has room
+  workstream set NAME --rank-confirm-above N  a person confirms automated Backlog ranks for tiers above N (-1 to 3, default 1)
+  workstream set NAME --refine-confirm-above N  a person accepts Refine decisions for tiers above N (-1 to 3, default 1)
   workstream set NAME --repos OWNER/NAME,... set or clear planning repositories
   workstream set NAME --groups NAME,...      set or clear workstream groups
+  workstream set NAME --stages STAGE,... [--stage-skips "STAGE:max_tier=N,label=NAME,criteria=present|none;..."]
+                                             choose the stages the workstream uses and the rules that skip refine, test or release
   workstream set NAME --release-claim-tiers 2_and_3|all|none  choose which tiers require release
   workstream set NAME --release-slice-gate true|false  reserved for the slice release gate; true is refused for now
+  workstream set NAME --release-deploy true|false      serve Release through the Deploy stage (see docs/runners.md#deploy-work)
   workstream set NAME --inherit FIELD,...  clear workstream overrides
   workstream set NAME --plan-approval always|never|human-from-tier:N  set the plan gate
   workstream set NAME --changes-requested on|off --fix-command TEXT --quiet-period 10m --trust auto|all|write|approvers|LOGIN,... --trusted-bots LOGIN,...
@@ -143,10 +151,13 @@ Workstreams:
   workstream members list|add|remove WORKSTREAM [ACTOR]
         Legacy file and runtime members grant no permissions or driver eligibility; use collaborators.
   source add|set WORKSTREAM NAME [--command REG] [--param KEY=VALUE ... | --no-params] [--every D]
+        [--watch-component NAME --watch-dedupe-key KEY --watch-owner ID [--watch-window D] [--watch-rate-limit N]]
+        set takes any --watch-* flag alone to change that watcher setting, or --no-watch to stop watching
+        a watcher's command prints {"findings":[…]}; findings with the same dedupe key within the window share one item
   source list WORKSTREAM [--json] | source remove WORKSTREAM NAME
   source adopt WORKSTREAM NAME [--dry-run] [--json] REF...
   dispatcher add|set WORKSTREAM NAME [--command REG] [--runner ID] [--link-template URL] [--param KEY=VALUE ... | --no-params]
-             [--stage execute|plan|release] [--assigned] [--concurrency N] [--idle D] [--max-idle D] [--max-failures N]
+             [--stage execute|refine|plan|release] [--assigned] [--concurrency N] [--idle D] [--max-idle D] [--max-failures N]
              [--every D] [--remote] [--poll D] [--open-pr] [--pr-base BRANCH] [--draft] [--skill NAME] [--sandboxed]
   dispatcher set accepts --json for the outcome and affected/pending run IDs.
   dispatcher set WORKSTREAM NAME --skill OWNER/REPO//PATH@REF|CATALOG-NAME [--config FILE] [--yes]
@@ -155,7 +166,7 @@ Workstreams:
         A CATALOG-NAME runs skill_resolver from FILE. With --json, the resolver line and diff go to stderr.
   dispatcher list WORKSTREAM [--json] | dispatcher remove WORKSTREAM NAME
   dispatcher pause|resume|status WORKSTREAM NAME [--json]
-  publisher add|set WORKSTREAM NAME [--command REG] [--every D] [--batch N] [--github-owner OWNER] [--param KEY=VALUE ... | --no-params]
+  publisher add|set WORKSTREAM NAME [--command REG] [--every D] [--batch N] [--github-owner OWNER] [--stage deploy] [--param KEY=VALUE ... | --no-params]
   publisher list WORKSTREAM [--json] | publisher remove|pause|resume WORKSTREAM NAME
         owner or operator; names only a command registered with kind publish. A new stored publisher
         starts at the beginning of the stream; set, pause and resume keep its position.
@@ -170,11 +181,21 @@ Backlog and plan:
   backlog sync [--workstream NAME] FILE  add ranked items (default workstream if omitted)
                          skips items with "claimed_by" set
                          items may carry "criteria", "labels", "prs", "after" item refs, "slices" (as plan propose) and an optional "predicted_tier" (default 1); see docs/backlog.md
+  backlog rank ITEM --rank N --reason TEXT [--evidence URL]...  a person ranks a Backlog item
+  backlog rank ITEM --by rule|runner -- CMD [ARGS...]  run a prioritizer: brief in METRONOME_BRIEF, result to METRONOME_RANK_FILE
+                         automated ranks above the workstream's rank-confirm-above tier wait for backlog confirm-rank
+  backlog confirm-rank ITEM [--rank N --reason TEXT]  confirm, or replace, a rank that waits for a person
+  backlog react ITEM FINDING useful|not_useful|mute  record a reaction to a watcher's finding
   intake --workstream NAME [--github-owner OWNER] [--github-permissions read|write] [--every D] -- CMD [ARGS...]  mirror Ready from a source command; see docs/intake.md
                          a predecessor that disappears from the source still blocks while held in Plan, Execute or Release, including for successors that enter later
   manage --workstream NAME [--github-owner OWNER] [--github-permissions read|write] [--force] -- CMD [ARGS...]  run a backlog manager once; see docs/manager.md
   publish --workstream NAME [--github-owner OWNER] [--github-permissions read|write] --name PUBLISHER [--every D] [--batch N] [--slice-lifecycle] -- CMD [ARGS...]
                          mirror transitions to a publisher command; see docs/intake.md
+  refine start [--workstream NAME] [ITEM]  move the top ready item that needs refining into Refine
+  refine decide --run RUN --outcome go --criterion TEXT... --owner NAME --tier N [--reason TEXT] [--evidence URL]...
+  refine decide --run RUN --outcome no_go|not_yet --reason TEXT [--tier N]
+                         go moves to Plan, no_go drops the item, not_yet returns it to Backlog; above the tier a person agrees
+  refine accept ITEM | refine send-back ITEM --reason TEXT  agree with, or send back, a refine decision waiting on you
   plan start [--workstream NAME] [ITEM]  pull the top ready item with capacity
                          an item with backlog slices is proposed and its owner asked to approve
   plan propose ITEM --slices FILE [--approver WHO]
@@ -191,21 +212,26 @@ Runners (the connector operations):
   next --stage plan --runner ID [--assigned] [--item I] [--workstream NAME] [--json]  claim planning work
   plan propose ITEM --run RUN --slices FILE  propose under a planning claim
   run --stage plan --runner ID [--assigned] [--item I] -- CMD [ARGS...]  propose from METRONOME_PLAN_FILE
+  next --stage refine --runner ID [--assigned] [--item I] [--workstream NAME] [--json]  claim refine work
+  run --stage refine --runner ID [--assigned] [--item I] -- CMD [ARGS...]  decide from METRONOME_REFINE_FILE
   next --stage release --runner ID [--assigned] [--item I] [--workstream NAME] [--json]  claim release work
   run --stage release --runner ID [--assigned] [--item I] -- CMD [ARGS...]  report from METRONOME_RELEASE_FILE
   release report --run RUN --outcome released --summary TEXT --evidence URL
   release report --run RUN --outcome failed --reason TEXT
   run --runner ID [--assigned] [--github-login LOGIN] [--workstream NAME] [--slice S] [--every 5m] -- CMD [ARGS...]  claim, run CMD with its brief, renew, submit or drop
-  run --runner ID [--stage execute|plan|release] --remote [--poll 30s] -- SUBMIT [ARGS...]
+  run --runner ID [--stage execute|refine|plan|release] --remote [--poll 30s] -- SUBMIT [ARGS...]
       Remote release: status writes METRONOME_RELEASE_FILE before succeeded; failed/cancelled REASON drops the run
       Hosted dispatchers resume the same task after restart when submit returns JSON with "resumable":true
   run --runner ID --open-pr [--pr-base BRANCH] [--draft] -- CMD [ARGS...]  open or reuse a PR after submit
       METRONOME_BRANCH_FILE: one branch name; a value holding a credential drops the run
-  dispatch --runner ID [--assigned] [--github-login LOGIN] [--stage execute|plan|release] [--workstream NAME] [--concurrency 1] [--idle 30s] [--max-idle 5m] [--max-failures 3]
+  dispatch --runner ID [--assigned] [--github-login LOGIN] [--stage execute|refine|plan|release] [--workstream NAME] [--concurrency 1] [--idle 30s] [--max-idle 5m] [--max-failures 3]
            [--every 5m] [--remote [--poll 30s]] [--open-pr [--pr-base BRANCH] [--draft]] -- CMD [ARGS...]
       --assigned: only items assigned to this runner; without it, items assigned to other runners are still skipped
       METRONOME_REPLIES_FILE: optional JSON review replies written by the command
   dispatch --profile FILE        run one dispatcher per stage in a runner profile (see docs/runners.md)
+      next, run, dispatch and the mcp next_work tool check the runner in for its stage before each claim
+  runners WORKSTREAM [--stage execute|refine|plan|release|deploy] [--json]  list the stage's stored dispatchers
+                         with their free slots, and the runners that checked in, with who owns each and when
   mcp [--runner ID | --write] [--every 5m]  serve list_work, get_brief, my_inbox and the run lifecycle tools over stdio MCP;
                          --runner (or METRONOME_RUNNER) enables claims; --write (no runner or run token) adds confirmed inbox actions; see docs/runners.md
   report RUN [--note TEXT]        renew the lease (heartbeat)
@@ -232,6 +258,10 @@ People:
   rule list --workstream W [--shared]
   rule remove|share|unshare|copy ID --workstream W
   release-done ITEM               finish a release by hand
+  deploy claim --runner R [--workstream W] [--item ITEM]   claim the build waiting to deploy and print its brief
+  deploy report --run RUN --file RESULT.json               report the deploy watcher's structured result
+  deploy watch --runner R [--workstream W] -- COMMAND...   claim a build, run an adapter command, report its result
+  deploy record ITEM [--link URL] [--note TEXT]            record a deploy you ran by hand
   release fix ITEM --reason TEXT  fix forward from a failed release: add a follow-up slice to the item
                                   (global --request-id makes a retry safe)
 
@@ -242,7 +272,7 @@ GitHub:
               optional METRONOME_GITHUB_API_URL (see docs/github-app.md)
   github issues --repo OWNER/NAME [--label L] [--project OWNER/N [--rank-field Rank] [--ready-statuses S,... [--status-field Status]]] [--owner WHO] [--instance NAME [--assignee LOGIN]] [--plan] [--claim-comments] [--claim-login LOGIN]
                          print backlog JSON from open labelled issues, for intake; see docs/intake.md
-  github publish [--project OWNER/N] --instance NAME [--claim label|comment] [--claim-login LOGIN] [--label metronome] [--status-field Status] [--map TRANSITION=OPTION] [--assignee LOGIN]
+  github publish [--project OWNER/N] --instance NAME [--claim label|comment] [--claim-login LOGIN] [--label metronome] [--status-field Status] [--map TRANSITION=OPTION] [--assignee LOGIN] [--project-add]
                          read transitions and update project Status, PR links and issue claims
   github follow-ups --repo OWNER/NAME --project OWNER/N --assignee LOGIN [--rank-field Rank] [--path DECISIONS.md]
                          file marked Open bullets as issues under a backlog manager; see docs/manager.md
@@ -613,6 +643,12 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.plan(ctx, args)
 	case "release":
 		return a.release(ctx, args)
+	case "deploy":
+		return a.deploy(ctx, args)
+	case "refine":
+		return a.refine(ctx, args)
+	case "runners":
+		return a.runners(ctx, args)
 	case "next":
 		return a.next(ctx, args)
 	case "run":
@@ -704,6 +740,9 @@ func (a *app) serve(parent context.Context) (result error) {
 	}
 	if len(startup.advertiseGlobalCIDRs) != 0 && !*startup.advertiseGlobal {
 		return usagef("--advertise-allow-global-cidr requires --advertise-allow-global")
+	}
+	if *startup.advertiseGlobal && len(startup.advertiseGlobalCIDRs) == 0 {
+		return usagef("--advertise-allow-global requires --advertise-allow-global-cidr: without a CIDR list any global-unicast address a writer publishes is accepted")
 	}
 	advertise := bracketAdvertiseHost(*startup.advertiseURL)
 	if advertise != "" {
@@ -891,6 +930,7 @@ func (a *app) serve(parent context.Context) (result error) {
 	engineConfig.Operators, engineConfig.Loops = cfg.Operators, registry
 	engineConfig.SafeIdentity = prepared.safeIdentity
 	engineConfig.DeclaredWorkstreams = map[string]bool{}
+	engineConfig.DispatcherRunners = map[string]bool{}
 	engineConfig.Members = make(map[string][]string, len(cfg.Workstreams))
 	engineConfig.ServiceActors = cfg.ServiceActors()
 	if cfg.GitHubPoll != nil {
@@ -904,6 +944,9 @@ func (a *app) serve(parent context.Context) (result error) {
 	for _, ws := range cfg.Workstreams {
 		engineConfig.DeclaredWorkstreams[ws.Name] = true
 		engineConfig.Members[ws.Name] = ws.Members
+		for _, dispatcher := range ws.Dispatch {
+			engineConfig.DispatcherRunners[dispatcher.Runner] = true
+		}
 	}
 	if a.auth != nil {
 		engineConfig.GitHubWebURL = a.auth.source.WebURL()
@@ -1581,8 +1624,18 @@ func (a *app) events(ctx context.Context, args []string) error {
 }
 
 func (a *app) backlog(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "rank":
+			return a.backlogRank(ctx, args[1:])
+		case "confirm-rank":
+			return a.backlogConfirmRank(ctx, args[1:])
+		case "react":
+			return a.backlogReact(ctx, args[1:])
+		}
+	}
 	if len(args) == 0 || args[0] != "sync" {
-		return usagef("usage: backlog sync [--workstream NAME] FILE")
+		return usagef("usage: backlog sync|rank|confirm-rank|react")
 	}
 	fs := newFlags("backlog sync")
 	ws := fs.String("workstream", "", "")
@@ -1645,13 +1698,13 @@ func (a *app) plan(ctx context.Context, args []string) error {
 			if len(plan.Slices) == 0 {
 				return usagef("a plan needs at least one slice")
 			}
-			return a.post(useRunToken(ctx), "/v1/runs/"+escapePathSegment(*run)+"/propose", api.RunProposeRequest{ItemID: fs.Arg(0), Slices: plan.Slices, Decisions: plan.Decisions})
+			return a.post(useRunToken(ctx), "/v1/runs/"+escapePathSegment(*run)+"/propose", api.RunProposeRequest{ItemID: fs.Arg(0), Slices: plan.Slices, Decisions: plan.Decisions, Release: plan.Release})
 		}
 		plan, err := readHandPlan(*file)
 		if err != nil {
 			return err
 		}
-		return a.post(ctx, "/v1/items/"+escapePathSegment(fs.Arg(0))+"/plan/propose", api.ProposeRequest{Slices: plan.Slices, Decisions: plan.Decisions, Approver: *approver})
+		return a.post(ctx, "/v1/items/"+escapePathSegment(fs.Arg(0))+"/plan/propose", api.ProposeRequest{Slices: plan.Slices, Decisions: plan.Decisions, Approver: *approver, Release: plan.Release})
 	case "approve", "decide":
 		fs := newFlags("plan " + sub)
 		tier := -1
@@ -1770,7 +1823,7 @@ func (a *app) next(ctx context.Context, args []string) error {
 	}
 	b, err := a.claimWork(ctx, *stage, *runner, *slice, *ws, *item, *assigned, *githubLogin)
 	if err != nil {
-		if *stage == "release" && b.Claim.RunID != "" {
+		if (*stage == "release" || *stage == flow.StageRefine) && b.Claim.RunID != "" {
 			a.closeRun(ctx, b.Claim.RunID, "", "brief could not be read")
 		}
 		return err
@@ -1863,6 +1916,12 @@ func (b brief) writeText(w io.Writer) error {
 	}
 	if b.Release != nil {
 		return writeReleaseText(w, *b.Release)
+	}
+	if b.Deploy != nil {
+		return writeDeployText(w, *b.Deploy)
+	}
+	if b.Refine != nil {
+		return writeRefineText(w, *b.Refine)
 	}
 	var text strings.Builder
 	fmt.Fprintf(&text, "run %s claimed slice %s; lease until %s\n", b.Claim.RunID, b.Claim.SliceID, b.Claim.LeaseUntil.Local().Format(time.Kitchen))
@@ -2375,8 +2434,12 @@ func (a *app) post(ctx context.Context, path string, body any) error {
 }
 
 func (a *app) postResult(ctx context.Context, path string, body any) (flow.Result, error) {
+	return a.postResultAs(ctx, path, a.requestID, body)
+}
+
+func (a *app) postResultAs(ctx context.Context, path, requestID string, body any) (flow.Result, error) {
 	var res flow.Result
-	if err := a.client.Post(ctx, path, a.requestID, body, &res); err != nil {
+	if err := a.client.Post(ctx, path, requestID, body, &res); err != nil {
 		return res, err
 	}
 	if res.Duplicate {
@@ -2493,10 +2556,19 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			}
 			merge := ws.Merge
 			mergeText := strings.Join([]string{merge.OnConflict, merge.OnBehind, merge.OnRedAfterApproval, merge.UpdateBehind, fmt.Sprintf("land_older_first=%t", merge.LandOlderFirst), "hold_timeout=" + merge.HoldTimeout, fmt.Sprintf("auto_tiers=%v", merge.AutoTiers), "approvers=" + strings.Join(merge.Approvers, ";"), "auto_merge_delay=" + merge.AutoMergeDelay}, ",")
-			fmt.Fprintf(tw, "%s\t%d/%d\t%d/%d\t%d/%d\t%d/%d\t%d/%d\t%s\t%s\t%s\t%s\t%s\n", ws.Name, u.Ready, l.Ready, u.Plan, l.Plan, u.Execute, l.Execute, u.Review, l.Review, u.Release, l.Release, dash(ws.AdoptLabel), dash(ws.RunAs), reviewSettingsText(ws.Review), mergeText, ws.PlanGate)
+			release := "off"
+			if slices.Contains(ws.Stages, flow.StageRelease) {
+				release = fmt.Sprintf("%d/%d", u.Release, l.Release)
+			}
+			fmt.Fprintf(tw, "%s\t%d/%d\t%d/%d\t%d/%d\t%d/%d\t%s\t%s\t%s\t%s\t%s\t%s\n", ws.Name, u.Ready, l.Ready, u.Plan, l.Plan, u.Execute, l.Execute, u.Review, l.Review, release, dash(ws.AdoptLabel), dash(ws.RunAs), reviewSettingsText(ws.Review), mergeText, ws.PlanGate)
 		}
 		if err := tw.Flush(); err != nil {
 			return err
+		}
+		for _, ws := range views {
+			if ws.PlanAutoStart {
+				fmt.Fprintf(a.out, "%s plan auto-start: on\n", ws.Name)
+			}
 		}
 		for _, ws := range views {
 			if len(ws.Repos) > 0 {
@@ -2506,6 +2578,14 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		for _, ws := range views {
 			if len(ws.Groups) > 0 {
 				fmt.Fprintf(a.out, "%s groups: %s\n", ws.Name, strings.Join(ws.Groups, ", "))
+			}
+		}
+		for _, ws := range views {
+			if ws.Sources["stages"] == flow.SettingSourceWorkstream {
+				fmt.Fprintf(a.out, "%s stages: %s\n", ws.Name, strings.Join(ws.Stages, ", "))
+			}
+			if len(ws.StageSkips) > 0 {
+				fmt.Fprintf(a.out, "%s stage skips: %s\n", ws.Name, flow.StageSkipsText(ws.StageSkips))
 			}
 		}
 		for _, ws := range views {
@@ -2526,14 +2606,15 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		return usagef("usage: workstream create|set|list|show|archive|unarchive|owners|members|collaborators|access")
 	}
 	var p flow.PartialLimits
-	var adoptLabel, runAs, repos, groups, ownerOnClaim *string
+	var adoptLabel, runAs, repos, groups, stages, stageSkips, ownerOnClaim, planAutoStart *string
+	var rankConfirmAbove, refineConfirmAbove *int
 	var settings flow.PartialReviewSettings
 	var merge flow.PartialMergeSettings
 	var autoTiers, mergeApprovers, aiReviewerAliases *string
 	mergeFlags := map[string]*string{}
 	mergeValues := map[string]**string{"on-conflict": &merge.OnConflict, "on-behind": &merge.OnBehind, "on-red-after-approval": &merge.OnRedAfterApproval, "update-behind": &merge.UpdateBehind, "hold-timeout": &merge.HoldTimeout, "auto-merge-delay": &merge.AutoMergeDelay, "classic-protection": &merge.ClassicProtection}
 	var landOlderFirst, landBeforeDependents *string
-	var changes, coverSummaries, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, planApproval, inherit, readyRequires, promoteDrafts *string
+	var changes, coverSummaries, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, planApproval, inherit, readyRequires, promoteDrafts *string
 	reviewLists := map[string]**[]string{
 		"trusted-bots": &settings.TrustedBots, "required-ai-reviewers": &settings.RequiredAIReviewers, "fallback-approvers": &settings.FallbackApprovers,
 		"approval-checks": &settings.ApprovalChecks,
@@ -2546,6 +2627,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		inherit = fs.String("inherit", "", "")
 		releaseTiers = fs.String("release-claim-tiers", "", "")
 		releaseSliceGate = fs.String("release-slice-gate", "", "")
+		releaseDeploy = fs.String("release-deploy", "", "")
 		planApproval = fs.String("plan-approval", "", "")
 		for name := range mergeValues {
 			mergeFlags[name] = fs.String(name, "", "")
@@ -2553,8 +2635,13 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		adoptLabel = fs.String("adopt-label", "", "")
 		runAs = fs.String("run-as", "", "")
 		ownerOnClaim = fs.String("owner-on-claim", "", "")
+		planAutoStart = fs.String("plan-auto-start", "", "")
+		rankConfirmAbove = fs.Int("rank-confirm-above", 0, "")
+		refineConfirmAbove = fs.Int("refine-confirm-above", 0, "")
 		repos = fs.String("repos", "", "")
 		groups = fs.String("groups", "", "")
+		stages = fs.String("stages", "", "")
+		stageSkips = fs.String("stage-skips", "", "")
 		changes = fs.String("changes-requested", "", "")
 		coverSummaries = fs.String("approval-covers-bot-summaries", "", "")
 		command = fs.String("fix-command", "", "")
@@ -2570,7 +2657,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		footer = fs.String("reply-footer", "", "")
 		prFooter = fs.String("pr-footer", "", "")
 	}
-	values := map[string]**int{"ready": &p.Ready, "plan": &p.Plan, "execute": &p.Execute, "review": &p.Review, "release": &p.Release}
+	values := map[string]**int{"ready": &p.Ready, "refine": &p.Refine, "plan": &p.Plan, "execute": &p.Execute, "review": &p.Review, "release": &p.Release}
 	flags := map[string]*int{}
 	for name := range values {
 		flags[name] = fs.Int(name, -1, "")
@@ -2579,12 +2666,15 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		return err
 	}
 	if sub == "set" {
-		reposSet, groupsSet, planGateSet, inheritSet, ownerOnClaimSet := false, false, false, false, false
+		reposSet, groupsSet, planGateSet, inheritSet, ownerOnClaimSet, planAutoStartSet, rankConfirmSet := false, false, false, false, false, false, false
+		stagesSet, stageSkipsSet, refineConfirmSet := false, false, false
 		releaseFlags := 0
 		var release flow.PartialReleaseSettings
 		fs.Visit(func(f *flag.Flag) {
 			reposSet = reposSet || f.Name == "repos"
 			groupsSet = groupsSet || f.Name == "groups"
+			stagesSet = stagesSet || f.Name == "stages"
+			stageSkipsSet = stageSkipsSet || f.Name == "stage-skips"
 			switch f.Name {
 			case "release-claim-tiers":
 				releaseFlags++
@@ -2592,11 +2682,38 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			case "release-slice-gate":
 				releaseFlags++
 				release.SliceGate = new(*releaseSliceGate == "true")
+			case "release-deploy":
+				releaseFlags++
+				release.Deploy = new(*releaseDeploy == "true")
 			}
 			planGateSet = planGateSet || f.Name == "plan-approval"
 			inheritSet = inheritSet || f.Name == "inherit"
 			ownerOnClaimSet = ownerOnClaimSet || f.Name == "owner-on-claim"
+			planAutoStartSet = planAutoStartSet || f.Name == "plan-auto-start"
+			rankConfirmSet = rankConfirmSet || f.Name == "rank-confirm-above"
+			refineConfirmSet = refineConfirmSet || f.Name == "refine-confirm-above"
 		})
+		if refineConfirmSet {
+			if fs.NFlag() != 1 {
+				return usagef("--refine-confirm-above cannot be combined with other settings")
+			}
+			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/refine-confirm-above", api.RefineConfirmAboveRequest{ConfirmAbove: *refineConfirmAbove})
+		}
+		if rankConfirmSet {
+			if fs.NFlag() != 1 {
+				return usagef("--rank-confirm-above cannot be combined with other settings")
+			}
+			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/rank-confirm-above", api.RankConfirmAboveRequest{ConfirmAbove: *rankConfirmAbove})
+		}
+		if planAutoStartSet {
+			if fs.NFlag() != 1 {
+				return usagef("--plan-auto-start cannot be combined with other settings")
+			}
+			if *planAutoStart != "on" && *planAutoStart != "off" {
+				return usagef("plan-auto-start must be on or off")
+			}
+			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/plan-auto-start", api.PlanAutoStartRequest{PlanAutoStart: *planAutoStart == "on"})
+		}
 		if ownerOnClaimSet {
 			if fs.NFlag() != 1 {
 				return usagef("--owner-on-claim cannot be combined with other settings")
@@ -2627,7 +2744,10 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		}
 		if releaseFlags > 0 {
 			if fs.NFlag() != releaseFlags {
-				return usagef("--release-claim-tiers and --release-slice-gate cannot be combined with other settings")
+				return usagef("--release-claim-tiers, --release-slice-gate and --release-deploy cannot be combined with other settings")
+			}
+			if release.Deploy != nil && *releaseDeploy != "true" && *releaseDeploy != "false" {
+				return usagef("--release-deploy must be true or false")
 			}
 			if release.SliceGate != nil && *releaseSliceGate != "true" && *releaseSliceGate != "false" {
 				return usagef("--release-slice-gate must be true or false")
@@ -2646,6 +2766,28 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 				list = strings.Split(*repos, ",")
 			}
 			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/repos", api.ReposRequest{Repos: list})
+		}
+		if stagesSet || stageSkipsSet {
+			if !stagesSet {
+				return usagef("--stage-skips needs --stages")
+			}
+			flags := 1
+			request := api.StagesRequest{Stages: []string{}}
+			if *stages != "" {
+				request.Stages = strings.Split(*stages, ",")
+			}
+			if stageSkipsSet {
+				flags++
+				rules, err := flow.ParseStageSkips(*stageSkips)
+				if err != nil {
+					return usagef("%s", err)
+				}
+				request.StageSkips = rules
+			}
+			if fs.NFlag() != flags {
+				return usagef("--stages and --stage-skips cannot be combined with other settings")
+			}
+			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/stages", request)
 		}
 		if groupsSet {
 			if fs.NFlag() != 1 {

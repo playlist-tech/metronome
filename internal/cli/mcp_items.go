@@ -44,6 +44,8 @@ func (s *mcpSession) registerItemWrites(server *mcp.Server) {
 		confirmedTool(s, "change_owner", prepareChangeOwner, commitChangeOwner))
 	mcp.AddTool(server, &mcp.Tool{Name: "finish_release", Description: "Finish a release directly by hand after the person confirms, superseding any open release run. This is not the ask owner's sign_off_release.", Annotations: annotations},
 		confirmedTool(s, "finish_release", prepareFinishRelease, commitFinishRelease))
+	mcp.AddTool(server, &mcp.Tool{Name: "record_deploy", Description: "Record a deploy the person ran by hand after they confirm, with an optional link and note; the item finishes, and its open deploy run is superseded unless another build item still holds it, in which case the run stays open for those items.", Annotations: annotations},
+		confirmedTool(s, "record_deploy", prepareRecordDeploy, commitRecordDeploy))
 	mcp.AddTool(server, &mcp.Tool{Name: "fix_forward_release", Description: "Fix forward from a failed release after the person confirms: adds a follow-up slice, through the workstream's plan gate, to the same item whose brief carries the failure reason, the runner's evidence and the given reason.", Annotations: annotations},
 		confirmedTool(s, "fix_forward_release", prepareFixForward, commitFixForward))
 	mcp.AddTool(server, &mcp.Tool{Name: "assign_runner", Description: "Assign an item to a runner after the person confirms, without changing open runs.", Annotations: annotations},
@@ -151,6 +153,43 @@ func commitFinishRelease(ctx context.Context, client api.Client, _ string, pin f
 	return postInboxAction(ctx, client, "/v1/items/"+url.PathEscape(pin.ItemID)+"/release-done", nonce, api.ReleaseDoneRequest{ExpectedWait: &pin.Wait}, "")
 }
 
+type recordDeployInput struct {
+	ItemID string `json:"item_id"`
+	Link   string `json:"link,omitempty" jsonschema:"optional absolute HTTP(S) link to the deploy, such as the pipeline run"`
+	Note   string `json:"note,omitempty" jsonschema:"optional single-line note shown with the deploy"`
+}
+
+type recordDeployPin struct {
+	ItemID string
+	Link   string
+	Note   string
+}
+
+func prepareRecordDeploy(ctx context.Context, client api.Client, _ string, input recordDeployInput) (confirmation[recordDeployPin], error) {
+	_, item, err := itemForConfirmation(ctx, client, input.ItemID)
+	if err != nil {
+		return confirmation[recordDeployPin]{}, err
+	}
+	if item.Status != flow.ItemDeploying {
+		return confirmation[recordDeployPin]{}, planStatusError(item, flow.ItemDeploying)
+	}
+	message := fmt.Sprintf("Record that %s is deployed?\nThe deploy is recorded with your name and cannot be undone.", itemDescription(item))
+	if status := item.DeployStatus; status != nil {
+		message += fmt.Sprintf("\nDeploy status: %s: %q", status.State, status.Line)
+	}
+	if input.Link != "" {
+		message += fmt.Sprintf("\nLink: %q", input.Link)
+	}
+	if input.Note != "" {
+		message += fmt.Sprintf("\nNote: %q", input.Note)
+	}
+	return confirmation[recordDeployPin]{pin: recordDeployPin{ItemID: item.ID, Link: input.Link, Note: input.Note}, message: message}, nil
+}
+
+func commitRecordDeploy(ctx context.Context, client api.Client, _ string, pin recordDeployPin, _, nonce string) (any, error) {
+	return postInboxAction(ctx, client, "/v1/items/"+url.PathEscape(pin.ItemID)+"/deploy-done", nonce, api.DeployDoneRequest{Link: pin.Link, Note: pin.Note}, "")
+}
+
 type fixForwardPin struct {
 	ItemID string
 	Reason string
@@ -218,7 +257,15 @@ func commitAssignment(ctx context.Context, client api.Client, _ string, pin assi
 	if pin.Runner == "" {
 		return postInboxAction(ctx, client, path+"/unassign", nonce, struct{}{}, "")
 	}
-	return postInboxAction(ctx, client, path+"/assign", nonce, api.AssignRequest{Runner: pin.Runner}, "")
+	var result flow.Result
+	if err := client.Post(ctx, path+"/assign", "mcp-confirm:"+nonce, api.AssignRequest{Runner: pin.Runner}, &result); err != nil {
+		return nil, err
+	}
+	output := mcpCommitResult(result)
+	if len(result.Notes) != 0 {
+		output["notes"] = result.Notes
+	}
+	return output, nil
 }
 
 func prepareAskQuestion(ctx context.Context, client api.Client, _ string, input askQuestionInput) (confirmation[api.FlagRequest], error) {

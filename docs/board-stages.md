@@ -1,0 +1,233 @@
+# Full-stage board
+
+Status: the board for every workstream. A workstream that lists its own `stages` (see
+[configuration](configuration.md)) shows Backlog, those stages and Done. A workstream still on the built-in list
+shows the full line of stages. The stage model
+this board shows is proposed in [stages-design.md](stages-design.md).
+
+This page is the contract for the board's look and behaviour. Work that makes the preview real replaces
+synthetic data with real reads. It does not change the layout, wording or interactions described here. The
+browser tests in `internal/api/board_stages_browser_test.go` pin this behaviour and must pass unchanged. A
+change to the experience is a question for the maintainer, raised as an ask, not part of a slice.
+
+## Opening it
+
+| URL | Shows |
+|---|---|
+| `/?workstream=NAME` | The full-stage board from the workstream's real data |
+| `/?workstream=NAME&fill=1` | The same board filled with synthetic cards, generated in the browser, for reviewing layout. Synthetic cards appear only with `fill=1` |
+| `/?workstream=NAME&view=done` | The Done page |
+| `/?workstream=NAME&off=refine,test` | The board with those stages turned off, for a workstream that has not chosen a stage list. Once it chooses one, the list decides and `off=` is ignored |
+
+With `fill=1`, synthetic slices in Execute and Test hold both an Execute slot and a Review reservation, as real claims
+do, and the Execute and Review chips are counted from the synthetic slot holders rather than from the workstream's
+real usage, so they match the synthetic cards and can read over their limits.
+
+Synthetic cards carry a "Synthetic data" chip, use `acme/*` repositories and link to `runner.example`. Nothing
+on a synthetic board writes: every action ends in a "Prototype: … Nothing changed." notice. Synthetic monitors,
+like real ones, add their findings to Backlog.
+
+## Layout
+
+- Columns in order: Backlog, Refine, Plan, Execute, Test, Review, Deploy, Release, Done.
+- Columns are grouped under phase labels: Prepare (Backlog, Refine, Plan), Build (Execute, Test, Review), Ship
+  (Deploy, Release) and Finished (Done).
+- A stage the workstream turns off is left out, and a line under the toolbar names the stages turned off.
+  Backlog and Done cannot be turned off. A workstream's stages are the ones it lists with `stages` (see
+  [configuration](configuration.md)). A workstream still on the built-in list shows the full line, with
+  `off=` turning stages off.
+- Backlog shows its first 20 items, then an "N more in Backlog" disclosure with the rest. It ends with an "N
+  shelved" disclosure that lists shelved items, when there are any; shelved items do not count toward Backlog.
+- The toolbar holds the synthetic-data chip, the Monitors button, a chip for each monitor's name, the Columns
+  menu and the density toggle (Compact or Comfortable).
+- A monitor is one of the workstream's own watcher sources, which add findings to Backlog. A plain intake
+  source, which fills Backlog from a tracker, is not a monitor, and neither is a dispatcher, a publisher or an
+  instance-wide loop; they show in loop health.
+- With no monitors, the Monitors button reads "Monitors" in a muted, dashed style. With monitors, it reads
+  "Monitors N", plus " · K need attention" when any are alerting or failing.
+- The Monitors button opens the Monitors dialog. It opens with one line: "A monitor keeps watching one part of
+  your system and adds what it finds to Backlog, so problems are ranked alongside planned work."
+  - With monitors, the dialog lists each one with its name, state (healthy, alerting or failing), what it
+    watches, its cadence, its last run and its findings, followed by Add a monitor.
+  - With none, it shows three sections: Ideas (error budget, dependency drift, flaky tests, support inbox and
+    release hypotheses, each with one line), What a monitor is not (not paging or alerting, not your tracker
+    sync, not a runner, and never past your limits), and Add a monitor.
+  - Add a monitor says that an operator registers the check as a command that prints `{"findings":[…]}`, and a
+    workstream owner adds it with `metronome source add WORKSTREAM NAME --command REGISTRY_NAME --every 15m
+    --watch-component COMPONENT --watch-dedupe-key KEY --watch-owner OWNER`. It ends with how findings cluster
+    within the watch window and a link to [watcher sources](intake.md#watcher-sources).
+  - The dialog closes with its Close button, Escape or a click outside it, and returns focus to the Monitors
+    button. Whether it is open is not saved and is not part of the URL.
+- Below 768 pixels wide, each column takes 84% of the viewport, columns snap while scrolling, a row of stage
+  chips jumps between them, columns cannot collapse, and cards always use the comfortable density.
+- A card in a planned release carries a "Release · NAME" tag; when a plan tags only some slices, only those
+  slices' cards carry it. Clicking it opens the Release column if it is collapsed and scrolls to the release.
+  While the Release stage is turned off, the tag is not a link.
+
+## Column header
+
+- The first row never wraps. It holds one button made of a chevron, the stage name and the count, with "See all"
+  at the right on Done. Clicking the button collapses the column. The name truncates with an ellipsis before
+  anything wraps.
+- A second row holds, in order, the stage's loop health dot, its capacity chip and its monitor badge ("3
+  watching · 7"). The row is absent when there are none.
+- The loop health dot appears when a loop applicable to the workstream matches the stage: intake for Backlog,
+  dispatchers for Plan, Execute and Release by stage, and GitHub polling for Review. It shows the worst matching
+  state; hover or focus summarizes the loops and activating it opens details for each.
+- The capacity chip shows the stage's used/limit: Backlog shows the Ready limit, and Refine, Plan, Execute, Review
+  and Release show their own. Refine has a limit, and a chip, only in a workstream that lists it. Test, Deploy
+  and Done have no limit and no chip. Usage above the limit reads "Over
+  limit" (danger); a zero limit reads "No capacity" (warning); usage equal to a positive limit reads "Full"
+  (warning); other stages show only the counts (info).
+- Execute and Review chips count slot holders, not cards. Below the header, a line splits the holders by where
+  their slice cards are ("Slot holders: 1 here, 4 in Execute"): here, in Execute, Test or Review, in Execute's Up
+  next, or with no slice card. A card hidden by a filter keeps its slot and is marked "hidden by filter". Expanding
+  the line lists each holder's slice, title, location and item link. The line also notes cards in the column that
+  hold no slot there, as a plain line when usage is zero.
+- Review's line reads "N in review · M reserved by Execute and Test", because a claimed slice reserves a Review
+  slot at claim and holds it through Execute and Test until its PR is approved. N counts holders whose cards are in
+  Review; M counts holders whose cards are in Execute (with its Up next) or Test, and the line names only the
+  columns that hold a reservation, always Execute before Test ("reserved by Execute", "reserved by Test"). An approved PR that has given its
+  slot back is not counted. Expanding the line lists the same holders as the other columns. Holders with no slice
+  card add "· K with no slice card". Cards in Review that hold no slot (an approved PR that gave its slot back) are
+  not part of that line; a plain line under it says "K cards here hold no Review slot". Execute's line keeps its own
+  "Slot holders: …" wording.
+- While Review is at or over its limit, Execute shows a warning line under its header: "Not claiming: Review is
+  full (U/L). New work starts when a PR is approved." It disappears when a Review slot frees.
+- An expanded column with no cards explains why when a matching loop applies: for example "Plan is empty:
+  dispatch planner last ran 2 minutes ago; no work to claim.", or "Backlog is empty because intake has been
+  failing for 5 minutes". Otherwise it shows the column's own empty line.
+
+## Collapsing
+
+- A collapsed column is a 44-pixel strip: a chevron pointing right, the count, a warning badge (`!N`) when
+  cards in it need a person or have failed, and the stage name written vertically. The whole strip is a button
+  that expands the column.
+- On load, every stage with no cards is collapsed, and so is Done.
+- A person's choice overrides the rule for that stage. Choices are kept in local storage for each workstream
+  (see [Where choices are kept](#where-choices-are-kept)), not in the URL. Setting a stage back to what the rule
+  would do removes the choice.
+- A phase label is a button with a chevron and the phase's total. When any stage in the phase is open, it
+  collapses them all; otherwise it expands them all.
+- The Columns menu has Expand all, Collapse all and Reset. Reset clears every collapse choice saved for the
+  workstream, so empty stages and Done are collapsed again, and is disabled when there is none.
+- A collapsed Refine still accepts a dropped Backlog card, and a collapsed Done still accepts a finish drop.
+
+## Where choices are kept
+
+The URL keeps what a shared link, a bookmark and Back/Forward reproduce: the workstream, the view (such as the
+Done page), the label and filter, `stages`, `fill`, `off` and the selected item. Search text is not part of the
+URL.
+
+Personal display choices are kept in the browser's local storage, one entry for each workstream, and never in
+the URL:
+
+| Choice | Kept as |
+|---|---|
+| Collapsed and opened columns | `collapsed` and `open` lists of stage names |
+| Density | `density: compact` while Compact is chosen |
+
+The entry is `metronome.board.NAME` for the workstream `NAME`. Choices survive a reload, moving between
+workstreams and following a link that does not carry them, and each workstream opens with its own choices or the
+defaults. A link copied from the address bar carries none of them, so the person who opens it sees their own
+layout.
+
+An older link that still carries `collapsed=`, `open=`, `density=compact` or `backlog=collapsed` applies those
+choices once, saves them for the workstream and drops them from the address bar without adding a history entry. Following the same workstream's link again uses the saved choices.
+
+## Cards by column
+
+| Column | Today's data | Card |
+|---|---|---|
+| Backlog | Items `ready`, front of queue first, then rank | Item card; draggable to Refine |
+| Refine | Items `refining` | Item card |
+| Plan | Items `planning` | Item card |
+| Execute | Slices queued or running | Slice card |
+| Test | Slices `submitted` or `pr_open` | Slice card |
+| Review | Slices `in_review` or `approved` | Slice card |
+| Deploy | Items `deploying`, with their deploy status, then items `awaiting_release` that do not hold Release | Card with the deploy status; "Finishes when deployed" unless in a release; "Mark deployed" when a person runs the deploy, on synthetic data or for a signed-in person |
+| Release | One card per planned release that is not done, then items holding item-level Release | Release card: items, a bar of deployed items, hypothesis and where it came from, status, "Sign off" when it waits on a person |
+| Done | Items finished in the last 30 days, from `GET /v1/board/finished` | Ref, when it finished, title, how it finished |
+
+Deploy and Release statuses use one vocabulary: in progress, queued, needs a person, failed and done, with a
+line of text, who acts, and an "Open ↗" link to the pipeline or rollout run when there is one.
+
+## Done
+
+- The Done column shows the 20 most recent finishes, newest first, with "Show N more" adding up to 20 at a time,
+  and "Search all done items" once everything loaded is shown. On real data the count is every finish in the last
+  30 days, and "Show N more" fetches the next page of `GET /v1/board/finished`.
+- The Done page is a third view, next to Board and Flow. It shows a table of when each item finished, the item,
+  how it finished and the owner, with search, a filter for All, Deployed, Released and Dropped, and "Load N more".
+  Times under a day are relative; older ones are dates. A row opens the item dialog.
+- On real data the search and filter are sent to the read, so they cover every finish in the window rather than the
+  rows already loaded, and "Load N more" fetches the next page. How it finished reads "Deployed"; "Released with
+  RUN · signed off by NAME", "Released with RUN" when the run's report finished it without a sign-off, or
+  "Released · signed off by NAME" when no release run finished it; or "Dropped by NAME
+  · REASON", without the reason when none was given. With `fill=1` both use the synthetic finishes instead.
+
+## Finishing from the board
+
+Dropping a card on Done is a shortcut for a sign-off that is already waiting on a person. It never moves a card
+on its own.
+
+| Dragged card | Accepted when | Confirmation |
+|---|---|---|
+| A release | Its status needs a person and it names who signs off | "Sign off NAME?": the items that finish with it, the hypothesis, the latest status, an optional note |
+| A deploy | Its status needs a person, it is in no release, and the board shows synthetic data or a person is signed in | "Record that REF is deployed?": the status line and an optional link or note |
+
+Every other drag is refused. Done shows a dashed grey border and the reason:
+
+- a release still rolling out: the release runner finishes it, and ending early is a separate action;
+- a failed rollout: fix forward or roll back first;
+- a release waiting for its items to deploy;
+- a deploy run by CI/CD: it finishes when the pipeline reports;
+- a failed or queued deploy;
+- a deploy of an item in a release: it finishes with the release;
+- a real deploy that needs a person while no one is signed in: the reason asks the person to sign in, or names
+  `metronome deploy record` (see [Record a deploy by hand](runners.md#record-a-deploy-by-hand)).
+
+The confirmation says the action is recorded with the person's name and cannot be undone. The Sign off and Mark
+deployed buttons open the same confirmation.
+
+On real data, confirming acts as the signed-in person through the same routes, and the same permission checks, as
+the CLI and MCP: a release is signed off with `POST /v1/releases/{id}/signoff` and the note, and a deploy is recorded
+with `POST /v1/items/{id}/deploy-done`, sending a note that is a single `http(s)` URL as the deploy link and any other
+note as the note. On success the card moves to Done. A refusal, such as a person who is not the release owner, shows
+the server's reason followed by "Nothing changed.", and the board does not change. Without a board session,
+confirming a sign-off says to sign in and changes nothing. See [authentication](authentication.md#permission-matrix).
+
+## Choosing who refines
+
+Dropping a Backlog card on Refine opens "Who refines REF?" with:
+
+- First free refine runner, which leaves the item unassigned, clearing any earlier assignment;
+- Cloud: the cloud dispatchers for the stage, each with its free slots;
+- Your runners: local runners owned by the signed-in person, with when each last checked in. A runner that is
+  away can still be chosen and starts the work the next time it runs.
+
+Other people's runners are not listed; the dialog says to hand the item off instead.
+
+On real data the dialog reads `GET /v1/board/refine-runners?workstream=NAME`. Cloud lists the workstream's stored
+refine dispatchers with their free slots. Your runners lists the runners the signed-in person owns that
+[checked in](runners.md#runner-check-ins) for Refine in this workstream or across workstreams; one with no
+check-in for 15 minutes is shown as away. Choosing a runner assigns the item to it and starts refining it in one
+request (`POST /v1/refine/starts` with `runner`). First free refine runner starts refining it with `unassign: true`,
+so it is unassigned even if it was assigned before. Each request applies the permission checks of the assign or
+unassign command and of `refine start` that the CLI and MCP use, and writes both changes or neither. When it is
+refused, the board shows the reason and nothing changes. Without a signed-in session nothing is written; choosing
+says to sign in.
+
+## Data the board expects
+
+The synthetic generator in `ui/src/syntheticBoard.ts` defines the shapes the board reads. Real reads return
+the same shapes so the components do not change.
+
+| Type | Used by | Comes from |
+|---|---|---|
+| `StageStatus` | Deploy and Release cards | deploy and rollout runners |
+| `DeployEntry` | Deploy column | the Deploy stage: each deploying item's `deploy` status on `/v1/board` |
+| `PlannedRelease`, `ReleaseMember` | Release column, release tags on cards | planned releases: `releases` on `/v1/board` (real) |
+| `Finished` | Done column and page | `GET /v1/board/finished`, a paged read of recently finished items |
+| `RefineRunner` | Runner picker | cloud dispatchers and runner check-ins: `GET /v1/board/refine-runners` (real) |
+| `Monitor` | Monitors dialog, toolbar chips and column badges | the workstream's watcher sources |

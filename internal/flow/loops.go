@@ -62,12 +62,23 @@ type SourceSpec struct {
 	Command string            `json:"command"`
 	Params  map[string]string `json:"params"`
 	Every   string            `json:"every"`
+	Watch   *WatchSpec        `json:"watch,omitempty"`
 }
 
 type SourcePatch struct {
 	Command *string            `json:"command,omitempty"`
 	Params  *map[string]string `json:"params,omitempty"`
 	Every   *string            `json:"every,omitempty"`
+	Watch   *WatchPatch        `json:"watch,omitempty"`
+	NoWatch bool               `json:"no_watch,omitempty"`
+}
+
+type WatchPatch struct {
+	Component *string `json:"component,omitempty"`
+	DedupeKey *string `json:"dedupe_key,omitempty"`
+	Window    *string `json:"window,omitempty"`
+	RateLimit *int    `json:"rate_limit,omitempty"`
+	Owner     *string `json:"owner,omitempty"`
 }
 
 type DispatcherSettings struct {
@@ -110,7 +121,7 @@ func (d DispatcherSettings) Check(every string, executable bool, issues *validat
 	}{
 		{"link_template", ValidateLinkTemplate(d.LinkTemplate) != nil, "invalid link template"},
 		{"runner", strings.TrimSpace(d.Runner) == "" || strings.ContainsFunc(d.Runner, unicode.IsControl), "runner must be nonempty without control characters"},
-		{"stage", d.Stage != "execute" && d.Stage != "plan" && d.Stage != "release", "stage must be execute, plan or release"},
+		{"stage", d.Stage != "execute" && d.Stage != "plan" && d.Stage != "release" && d.Stage != StageRefine, "stage must be execute, refine, plan or release"},
 		{"command", !executable, "command must have a nonempty executable"},
 		{"concurrency", d.Concurrency < 1 || d.Concurrency > 64, "concurrency must be 1 to 64"},
 		{"max_failures", d.MaxFailures < 1, "max-failures must be positive"},
@@ -166,6 +177,21 @@ func (p SourcePatch) apply(s *SourceSpec) {
 	assign(&s.Command, p.Command)
 	assign(&s.Params, p.Params)
 	assign(&s.Every, p.Every)
+	if p.NoWatch {
+		s.Watch = nil
+	}
+	if p.Watch != nil {
+		var watch WatchSpec
+		if s.Watch != nil {
+			watch = *s.Watch
+		}
+		assign(&watch.Component, p.Watch.Component)
+		assign(&watch.DedupeKey, p.Watch.DedupeKey)
+		assign(&watch.Window, p.Watch.Window)
+		assign(&watch.RateLimit, p.Watch.RateLimit)
+		assign(&watch.Owner, p.Watch.Owner)
+		s.Watch = &watch
+	}
 }
 
 func (p DispatcherPatch) Apply(d *DispatcherSpec) {
@@ -194,6 +220,7 @@ type StoredSource struct {
 	PublishTarget    string `json:"publish_target,omitempty"`
 	Paired           bool   `json:"paired,omitempty"`
 	SliceMirrorSince int64  `json:"slice_mirror_since,omitempty"`
+	Dropped          int    `json:"dropped,omitempty"`
 }
 
 type StoredDispatcher struct {
@@ -291,7 +318,7 @@ func managementWorkstream(ev Event) string {
 	switch ev.Type {
 	case EvWorkstreamArchived, EvWorkstreamUnarchived, EvOwnerAdded, EvOwnerRemoved, EvOwnersSeeded, EvMemberAdded, EvMemberRemoved, EvCollaboratorAdded, EvCollaboratorRemoved, EvCollaboratorsSeeded, EvSourceSet, EvSourceRemoved, EvDispatcherSet, EvDispatcherTuned, EvDispatcherUpdatePending, EvDispatcherCancelRecorded, EvDispatcherRemoved,
 		EvDispatcherPaused, EvDispatcherResumed, EvPublisherSet, EvPublisherRemoved, EvPublisherPaused, EvPublisherResumed, EvWorkstreamPlanGateSet,
-		EvWorkstreamLimitsSet, EvWorkstreamAdoptLabelSet, EvWorkstreamRunAsSet, EvWorkstreamOwnerOnClaimSet, EvWorkstreamMergeSet, EvWorkstreamReposSet, EvWorkstreamGroupsSet,
+		EvWorkstreamLimitsSet, EvWorkstreamAdoptLabelSet, EvWorkstreamRunAsSet, EvWorkstreamOwnerOnClaimSet, EvWorkstreamPlanAutoStartSet, EvWorkstreamRankConfirmSet, EvWorkstreamRefineConfirmSet, EvWorkstreamMergeSet, EvWorkstreamReposSet, EvWorkstreamGroupsSet, EvWorkstreamStagesSet,
 		EvWorkstreamReleaseSet, EvWorkstreamReviewSet, EvWorkstreamSettingsInherited, EvItemSourceAdopted:
 		var ref loopRef
 		// Replay has already validated the payload.
@@ -375,7 +402,11 @@ func (s *State) applyManagement(ev Event) error {
 				mirrorSince = prior.SliceMirrorSince
 			}
 		}
-		ws.Sources[p.Name] = &StoredSource{SourceSpec: p.SourceSpec, Revision: ev.Seq, Target: p.Target, PublishTarget: p.PublishTarget, Paired: p.Paired, SliceMirrorSince: mirrorSince}
+		var dropped int
+		if prior := ws.Sources[p.Name]; prior != nil {
+			dropped = prior.Dropped
+		}
+		ws.Sources[p.Name] = &StoredSource{SourceSpec: p.SourceSpec, Revision: ev.Seq, Target: p.Target, PublishTarget: p.PublishTarget, Paired: p.Paired, SliceMirrorSince: mirrorSince, Dropped: dropped}
 	case EvDispatcherSet, EvDispatcherTuned:
 		var p dispatcherSet
 		if err := json.Unmarshal(ev.Data, &p); err != nil {
@@ -619,6 +650,9 @@ func (e *Engine) SetSource(ctx context.Context, actor, requestID, ws, name strin
 		if old == nil {
 			return errUnknown("source", name)
 		}
+		if patch.NoWatch && patch.Watch != nil {
+			return fail(CodeInvalid, "no_watch and watch cannot be used together")
+		}
 		spec := old.SourceSpec
 		patch.apply(&spec)
 		return d.saveSource(ws, spec, old)
@@ -633,6 +667,11 @@ func (d *decider) saveSource(ws string, spec SourceSpec, old *StoredSource) erro
 	if err := d.validateLoop(ws, "intake", &spec); err != nil {
 		return err
 	}
+	if spec.Watch != nil {
+		if err := spec.Watch.Validate(); err != nil {
+			return err
+		}
+	}
 	setting := sourceSet{Workstream: ws, SourceSpec: spec}
 	if policy, ok := d.cfg.Loops.(SourceTargeter); ok {
 		var err error
@@ -646,12 +685,18 @@ func (d *decider) saveSource(ws string, spec SourceSpec, old *StoredSource) erro
 		if setting.Paired && setting.Target == "" {
 			return fail(CodeInvalid, "paired source needs a target")
 		}
+		if setting.Paired && spec.Watch != nil {
+			return fail(CodeInvalid, "a watcher cannot be a paired source")
+		}
 	}
 	if old == nil || !sameSource(old.SourceSpec, spec) || old.Target != setting.Target || old.PublishTarget != setting.PublishTarget || old.Paired != setting.Paired {
 		d.emit(EvSourceSet, setting)
+		// A snapshot source's Ready items never reconcile or cluster once it
+		// becomes a watcher, so they are shelved rather than left holding capacity.
+		becomesWatcher := old != nil && old.Watch == nil && spec.Watch != nil
 		for _, id := range slices.Sorted(maps.Keys(d.s.Items)) {
 			it := d.s.Items[id]
-			if it.Workstream == ws && it.Source == spec.Name && it.SourceTarget != setting.Target && it.Status == ItemReady {
+			if it.Workstream == ws && it.Source == spec.Name && it.Watch == nil && (it.SourceTarget != setting.Target || becomesWatcher) && it.Status == ItemReady {
 				d.emit(EvItemShelved, itemShelved{ItemID: id, Reason: "missing"})
 			}
 		}
@@ -669,7 +714,7 @@ func (s *State) sourceTarget(ws, name string) string {
 }
 
 func sameSource(a, b SourceSpec) bool {
-	return a.Name == b.Name && a.Command == b.Command && a.Every == b.Every && maps.Equal(a.Params, b.Params)
+	return a.Name == b.Name && a.Command == b.Command && a.Every == b.Every && maps.Equal(a.Params, b.Params) && (a.Watch == nil) == (b.Watch == nil) && (a.Watch == nil || *a.Watch == *b.Watch)
 }
 
 func (e *Engine) AddDispatcher(ctx context.Context, actor, requestID, ws string, spec DispatcherSpec) (Result, error) {
@@ -737,6 +782,9 @@ func (d *decider) saveDispatcher(ws string, spec DispatcherSpec, old *StoredDisp
 	}
 	if err := spec.DispatcherSettings.Validate(spec.Every, spec.Command != ""); err != nil {
 		return fail(CodeInvalid, "%s", err)
+	}
+	if spec.Watch != nil {
+		return fail(CodeInvalid, "only a source can be a watcher")
 	}
 	if err := d.validateLoop(ws, "dispatch", &spec.SourceSpec); err != nil {
 		return err
@@ -844,6 +892,9 @@ func sameDispatcher(a, b DispatcherSpec) bool {
 func sameDispatcherExecution(a, b DispatcherSpec) bool {
 	a.LinkTemplate = b.LinkTemplate
 	a.Concurrency, a.Idle, a.MaxIdle, a.MaxFailures, a.Poll, a.Every = b.Concurrency, b.Idle, b.MaxIdle, b.MaxFailures, b.Poll, b.Every
+	if a.Assigned && !b.Assigned {
+		a.Assigned = false
+	}
 	return sameDispatcher(a, b)
 }
 
@@ -961,9 +1012,17 @@ func WithLoopRevision(ctx context.Context, workstream, name string, seq int64) c
 func (e *Engine) checkDispatcherRevision(ctx context.Context, workstream string) error {
 	if rev, ok := ctx.Value(loopRevisionKey{}).(loopRevision); ok {
 		ws := e.state.Workstreams[workstream]
-		if ws == nil || rev.workstream != workstream || ws.Dispatchers[rev.name] == nil || ws.Dispatchers[rev.name].Revision != rev.seq {
+		if ws == nil || rev.workstream != workstream || !ws.currentClaimLoop(rev) {
 			return fail(CodeConflict, "dispatcher definition is no longer current")
 		}
 	}
 	return nil
+}
+
+func (ws *Workstream) currentClaimLoop(rev loopRevision) bool {
+	if d := ws.Dispatchers[rev.name]; d != nil {
+		return d.Revision == rev.seq
+	}
+	p := ws.Publishers[rev.name]
+	return p != nil && p.Stage == PublisherStageDeploy && p.Revision == rev.seq && !p.Paused
 }

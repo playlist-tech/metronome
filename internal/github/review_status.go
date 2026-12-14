@@ -71,15 +71,25 @@ type statusClassifier struct {
 	carriedBy map[string]string
 	recorded  map[string]bool
 	eligible  map[string]bool
+	blocking  map[string]bool
+	asking    bool
 	queued    map[string]bool
 	deadline  time.Time
+	floor     time.Time
+	cutoff    string
 	reworking bool
+	verdicts  map[string]verdictFeedback
 	lines     []statusLine
 }
 
 func explainReview(sl flow.Slice, settings flow.ReviewSettings, owner string, snap *Snapshot, read *ActivityRead, now time.Time, canWrite func(string) (bool, error), cover approvalCover) (reviewStatus, error) {
 	c := statusClassifier{sl: sl, settings: settings, snap: snap, activity: read.Activity, canWrite: canWrite, cover: cover,
 		carriedBy: map[string]string{}, recorded: map[string]bool{}, eligible: map[string]bool{}, queued: map[string]bool{}}
+	verdicts, err := verdictFeedbacks(read.Activity, settings, sl, snap.HeadSHA, canWrite)
+	if err != nil {
+		return reviewStatus{}, err
+	}
+	c.verdicts = verdicts
 	for _, cmd := range sl.ReviewCommands {
 		if !sl.MatchesPR(cmd.Repo, cmd.Number) {
 			continue
@@ -90,6 +100,7 @@ func explainReview(sl flow.Slice, settings flow.ReviewSettings, owner string, sn
 			c.recorded[cmd.CommandID] = true
 		}
 	}
+	_, c.floor, c.cutoff = reviewTriggerFloor(sl)
 	quiet := time.Duration(settings.QuietSeconds) * time.Second
 	switch {
 	case sl.Status == flow.SliceInReview:
@@ -108,6 +119,7 @@ func explainReview(sl flow.Slice, settings flow.ReviewSettings, owner string, sn
 		for _, id := range f.IDs {
 			c.eligible[id] = true
 		}
+		c.blocking, c.asking = f.Blocking, quiet == 0
 		if quiet > 0 && len(f.IDs) > 0 {
 			c.deadline = f.LatestAt.Add(quiet)
 		}
@@ -203,9 +215,6 @@ func (c *statusClassifier) person(comment Comment) (skip, own, trusted bool, err
 	if IsSelfComment(comment, c.sl) {
 		return false, true, false, nil
 	}
-	if isViewer(comment.Author, c.activity.Viewer) {
-		return true, false, false, nil
-	}
 	trusted, err = Counted(comment, c.settings, c.sl, c.activity, c.canWrite)
 	return false, false, trusted, err
 }
@@ -222,6 +231,8 @@ func (c *statusClassifier) command(comment Comment, label string) {
 		c.add(false, label, comment.URL, "already acted on; the same command does not start rework twice", comment.CreatedAt, id)
 	case c.reworking:
 		c.add(true, label, comment.URL, "the queued rework carries it", comment.CreatedAt, id)
+	case !c.recorded[id] && !c.sl.PR.FeedbackAnyTime && !comment.CreatedAt.After(c.floor):
+		c.add(false, label, comment.URL, "posted at or before the "+c.cutoff+" cutoff ("+c.floor.UTC().Format("15:04 UTC")+"), so it does not start rework", comment.CreatedAt, id)
 	default:
 		c.add(true, label, comment.URL, "starts a rework", comment.CreatedAt, id)
 	}
@@ -232,6 +243,10 @@ func (c *statusClassifier) feedback(label, url string, at time.Time, id string, 
 	case c.queued[id]:
 		c.add(true, label, url, "queued for rework", at, id)
 	case c.reworking:
+	case c.blocking[id] && c.eligible[id] && c.asking:
+		c.add(true, label, url, blockingAskReason, at, id)
+	case c.blocking[id] && c.eligible[id]:
+		c.add(true, label, url, blockingReworkReason, at, id)
 	case c.eligible[id] && !c.deadline.IsZero():
 		c.add(false, label, url, "waiting for the quiet period, which ends at "+c.deadline.UTC().Format("15:04 UTC"), at, id)
 	case c.eligible[id] || (topLevel && at.After(c.sl.PR.FirstSeenAt)):
@@ -246,6 +261,8 @@ func (c *statusClassifier) needsCommand() string {
 	return "needs a `" + statusText(c.settings.Command) + "` command to start rework"
 }
 
+const blockingReworkReason = "blocking finding from a trusted bot after approval: starts a rework"
+const blockingAskReason = "blocking finding from a trusted bot after approval: raises an ask for the approver"
 const untrustedReason = "author is not a trusted reviewer on this workstream"
 const ownRunReason = "comment by a run on this slice: a run's own notes never start rework"
 
@@ -330,11 +347,54 @@ func (c *statusClassifier) classify() error {
 		if review.State == ReviewApproved && !matched && c.sl.Status == flow.SliceApproved {
 			continue
 		}
-		if err := topLevel(review.Comment, "review", c.cover.coversApprovedBody(review, c.settings, head)); err != nil {
+		covered := c.cover.coversApprovedBody(review, c.settings, head)
+		if verdict, found := c.verdicts[review.ID]; found {
+			skip, _, trusted, err := c.person(review.Comment)
+			if err != nil {
+				return err
+			}
+			handled := slices.Contains(c.sl.ReviewHandled, review.ID)
+			if !handled && !covered {
+				c.verdict(verdict)
+			}
+			if !skip && !trusted {
+				switch {
+				case covered:
+					c.add(false, verdictSummaryLabel(verdict), review.URL, "covered by an approval at this head (`"+short(head)+"`)", review.CreatedAt, review.ID)
+				case !handled:
+					c.verdictRework(verdict)
+				}
+				continue
+			}
+		}
+		if err := topLevel(review.Comment, "review", covered); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (c *statusClassifier) verdict(verdict verdictFeedback) {
+	for index, blocker := range verdict.lowBlockers() {
+		label := "LOW verdict blocker"
+		if location := blocker.location(); location != "" {
+			label += " in `" + statusText(location) + "`"
+		}
+		if blocker.Text != "" {
+			label += " (" + statusLabelText(blocker.Text) + ")"
+		}
+		c.add(false, label, verdict.Review.URL, "listed only in the verdict summary and not on an unresolved thread; it does not start rework, so file it if it needs a fix", verdict.Review.CreatedAt, fmt.Sprintf("%s#%d", verdict.Review.ID, index))
+	}
+}
+
+func (c *statusClassifier) verdictRework(verdict verdictFeedback) {
+	if verdict.startsRework() {
+		c.feedback(verdictSummaryLabel(verdict), verdict.Review.URL, verdict.Review.CreatedAt, verdict.Review.ID, true)
+	}
+}
+
+func verdictSummaryLabel(verdict verdictFeedback) string {
+	return "verdict summary from `" + statusText(verdict.Review.Author.Login) + "`"
 }
 
 func statusText(text string) string {
@@ -350,6 +410,21 @@ func statusText(text string) string {
 		return string(runes[:99]) + "…"
 	}
 	return text
+}
+
+func statusLabelText(text string) string {
+	var b strings.Builder
+	for _, r := range statusText(text) {
+		switch r {
+		case '\\', '[', ']', '(', ')', '!', '*', '_', '~', '|':
+			b.WriteRune('\\')
+		case '@':
+			b.WriteString("@\u200b")
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func statusLink(label, url string) string {

@@ -205,11 +205,12 @@ func brandedPage(page string, assets *brand.Assets) string {
 	name := html.EscapeString(assets.Name)
 	replacement := link
 	if assets.Logo != nil {
-		replacement += `<picture>`
 		if assets.LogoDark != nil {
-			replacement += `<source srcset="` + brandDarkLogo + `" media="(prefers-color-scheme: dark)">`
+			replacement += `<img class="brand-logo brand-logo-light" src="` + brandLogo + `" alt="">` +
+				`<img class="brand-logo brand-logo-dark" src="` + brandDarkLogo + `" alt="">`
+		} else {
+			replacement += `<img class="brand-logo" src="` + brandLogo + `" alt="">`
 		}
-		replacement += `<img class="brand-logo" src="` + brandLogo + `" alt=""></picture>`
 	} else if assets.ShowMark {
 		replacement += mark
 	}

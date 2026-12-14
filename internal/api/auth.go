@@ -135,7 +135,7 @@ func (s *Service) authenticate(w http.ResponseWriter, r *http.Request, eng *flow
 	}
 	if read && s.auth.AnonymousReads && len(auth) == 0 {
 		switch r.URL.Path {
-		case "/v1/board", "/v1/events", "/v1/workstreams", "/v1/team-notify/unroutable":
+		case "/v1/board", "/v1/board/finished", "/v1/events", "/v1/workstreams", "/v1/team-notify/unroutable":
 			return r
 		}
 	}
@@ -218,7 +218,7 @@ func runTokenRoute(r *http.Request) string {
 		}
 	case http.MethodPost:
 		switch action {
-		case "heartbeat", "flag", "submit", "propose", "release", "release-report":
+		case "heartbeat", "flag", "submit", "propose", "planned-release", "release", "release-report", "deploy-report", "refine":
 			return id
 		}
 	}

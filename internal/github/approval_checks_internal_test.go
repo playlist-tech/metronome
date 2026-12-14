@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jystringfellow/metronome/internal/flow"
 )
@@ -127,5 +128,91 @@ func TestApprovalChecksExplainBlockedHumanReview(t *testing.T) {
 	gated.ApprovalWaiting = nil
 	if got := HumanReviewReadiness(settings, flow.MergeSettings{}, gated, read); got.Reason != "PR is blocked for a reason other than required review" {
 		t.Fatal(got)
+	}
+}
+
+func TestApprovalChecksGreenAtFromNonGateChecks(t *testing.T) {
+	buildDone := strings.Replace(requiredBuildGreen, `"startedAt":"2026-12-01T09:00:00Z"`, `"startedAt":"2026-12-01T09:00:00Z","completedAt":"2026-12-01T09:05:00Z"`, 1)
+	lintPending := `{"__typename":"CheckRun","name":"lint","status":"IN_PROGRESS","conclusion":"","startedAt":"2026-12-01T09:01:00Z","isRequired":false,"checkSuite":{"workflowRun":{"databaseId":2,"workflow":{"name":"CI"}}}}`
+	verifyStatus := `{"__typename":"StatusContext","context":"verify","state":"SUCCESS","createdAt":"2026-12-01T09:07:00Z","isRequired":true}`
+	approvalCountLate := strings.Replace(strings.Replace(approvalCountStatus, `"PENDING"`, `"SUCCESS"`, 1), "09:00:00Z", "10:00:00Z", 1)
+	greenAt := func(minute int) time.Time { return time.Date(2026, 12, 1, 9, minute, 0, 0, time.UTC) }
+	for _, test := range []struct {
+		name           string
+		approvalChecks []string
+		checks         []string
+		want           time.Time
+	}{
+		{name: "gates pending", approvalChecks: foundationApprovalChecks, checks: []string{buildDone, approvalCountStatus, requiredReviewState}, want: greenAt(5)},
+		{name: "latest non-gate completion", approvalChecks: foundationApprovalChecks, checks: []string{buildDone, verifyStatus, approvalCountStatus}, want: greenAt(7)},
+		{name: "optional pending ignored when required checks exist", approvalChecks: foundationApprovalChecks, checks: []string{buildDone, lintPending, approvalCountStatus}, want: greenAt(5)},
+		{name: "gate completion ignored", approvalChecks: foundationApprovalChecks, checks: []string{buildDone, approvalCountLate, requiredReviewState}, want: greenAt(5)},
+		{name: "non-gate pending", approvalChecks: foundationApprovalChecks, checks: []string{strings.Replace(buildDone, `"COMPLETED"`, `"IN_PROGRESS"`, 1), approvalCountStatus}},
+		{name: "unset leaves green time alone", checks: []string{buildDone, approvalCountStatus, requiredReviewState}},
+		{name: "unset all green leaves green time alone", checks: []string{buildDone}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			snap := readApprovalSnapshot(t, test.approvalChecks, test.checks...)
+			if !snap.ChecksGreenAt.Equal(test.want) {
+				t.Fatalf("checks green at %s, want %s", snap.ChecksGreenAt, test.want)
+			}
+		})
+	}
+	snap := readApprovalSnapshot(t, foundationApprovalChecks, buildDone, approvalCountStatus, requiredReviewState)
+	if reach := humanReviewReach(flow.DefaultReviewSettings(), snap, &Activity{HeadSHA: "aaa"}); !reach.Equal(greenAt(5)) {
+		t.Fatalf("human review reach %s, want the non-gate green time", reach)
+	}
+}
+
+func TestApprovalChecksOpenThreadKeepsGateBlockedHumanReviewAsk(t *testing.T) {
+	settings := flow.DefaultReviewSettings()
+	settings.RequiredAIReviewers = []string{"team"}
+	const blocked = "PR is blocked for a reason other than required review"
+	openThread := func(login string) []Thread {
+		return []Thread{{ID: "thread", Comments: []Comment{{ID: "c", Author: Author{Login: login}, CreatedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}}}}
+	}
+	for _, test := range []struct {
+		name     string
+		decision string
+		threads  []Thread
+		refused  string
+	}{
+		{name: "optional reviewer's open thread keeps the ask", decision: "APPROVED", threads: openThread("optional-bot")},
+		{name: "optional reviewer's open thread without a review decision keeps the ask", threads: openThread("optional-bot")},
+		{name: "no conversations keeps the ask", decision: "APPROVED"},
+		{name: "review required keeps the ask", decision: "REVIEW_REQUIRED", threads: openThread("optional-bot")},
+		{name: "required reviewer's open thread refuses", decision: "APPROVED", threads: openThread("team"), refused: "a required reviewer's thread is unresolved"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			snap := readApprovalSnapshot(t, foundationApprovalChecks, requiredBuildGreen, approvalCountStatus, requiredReviewState)
+			snap.Mergeable, snap.MergeState, snap.ReviewDecision = "MERGEABLE", "BLOCKED", test.decision
+			if len(snap.ApprovalWaiting) == 0 {
+				t.Fatal("want a pending approval gate")
+			}
+			read := &ActivityRead{Activity: &Activity{HeadSHA: "aaa", ReviewDecision: test.decision, Threads: test.threads,
+				ReviewBodies: []ReviewBody{{Comment: Comment{Author: Author{Login: "team"}}, CommitSHA: "aaa", State: ReviewCommented}}}}
+			got := HumanReviewReadiness(settings, flow.MergeSettings{}, snap, read)
+			if test.refused == "" && (got.Readiness != ReadinessReady || got.Reason == blocked) {
+				t.Fatalf("readiness %v %q, want the human-review ask", got.Readiness, got.Reason)
+			}
+			if test.refused != "" && (got.Readiness != ReadinessNotReady || got.Reason != test.refused) {
+				t.Fatalf("readiness %v %q, want refusal %q", got.Readiness, got.Reason, test.refused)
+			}
+		})
+	}
+}
+
+func TestApprovalChecksOnlyGatesKeepGreenTime(t *testing.T) {
+	snap := open("aaa", ChecksPending)
+	snap.ApprovalChecks = foundationApprovalChecks
+	snap.ChecksGreenAt = time.Date(2026, 12, 1, 9, 5, 0, 0, time.UTC)
+	want := snap.ChecksGreenAt
+	obs, err := parseRequiredChecks([]byte(checkPage("aaa", false, approvalCountStatus, requiredReviewState)), "aaa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap.applyRequiredChecks(obs)
+	if snap.HeadChecks != ChecksSuccess || !snap.ChecksGreenAt.Equal(want) {
+		t.Fatalf("checks %v green at %s, want success and the earlier green time %s", snap.HeadChecks, snap.ChecksGreenAt, want)
 	}
 }

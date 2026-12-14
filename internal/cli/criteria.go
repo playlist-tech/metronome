@@ -23,8 +23,11 @@ func criteriaSubject(id string) flow.Subject {
 }
 
 func (a *app) criteria(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "evidence" {
+		return a.criteriaEvidence(ctx, args[1:])
+	}
 	if len(args) == 0 || args[0] != "revise" {
-		return usagef("usage: criteria revise SLICE|ITEM --revision N --reason TEXT [--criterion TEXT | --file FILE]")
+		return usagef("usage: criteria revise SLICE|ITEM --revision N --reason TEXT [--criterion TEXT | --file FILE]\n       criteria evidence ITEM (--criterion TEXT | --number N) --evidence TEXT --source test|ci|builder|reviewer")
 	}
 	fs := newFlags("criteria revise")
 	revision := fs.Int64("revision", 0, "")
@@ -65,6 +68,36 @@ func (a *app) criteria(ctx context.Context, args []string) error {
 		return err
 	}
 	return a.post(ctx, "/v1/criteria/revise", req)
+}
+
+func (a *app) criteriaEvidence(ctx context.Context, args []string) error {
+	fs := newFlags("criteria evidence")
+	criterion := fs.String("criterion", "", "")
+	number := fs.Int("number", 0, "")
+	evidence := fs.String("evidence", "", "")
+	source := fs.String("source", "", "")
+	if err := parse(fs, args, 1); err != nil {
+		return err
+	}
+	if (*criterion == "") == (*number == 0) {
+		return usagef("give exactly one of --criterion TEXT or --number N")
+	}
+	req := flow.CriterionEvidenceRequest{ItemID: fs.Arg(0), Criterion: *criterion, Evidence: *evidence, Source: *source}
+	if *number != 0 {
+		var board api.Board
+		if err := a.client.Get(ctx, "/v1/board", &board); err != nil {
+			return err
+		}
+		it := boardItem(board, req.ItemID)
+		if it == nil {
+			return fmt.Errorf("unknown item %q", req.ItemID)
+		}
+		if *number < 1 || *number > len(it.Criteria) {
+			return usagef("item %s has %d criteria; --number must be 1 to %d", it.ID, len(it.Criteria), len(it.Criteria))
+		}
+		req.Criterion = it.Criteria[*number-1]
+	}
+	return a.post(ctx, "/v1/criteria/evidence", req)
 }
 
 func parseCriteriaFile(data []byte) ([]string, error) {
@@ -191,6 +224,7 @@ func (a *app) status(ctx context.Context, args []string) error {
 		fmt.Fprintf(&text, "%s: %s\n%s\n", value.ID, value.Status, sourceMetadata(value.Title))
 		for _, c := range value.Criteria {
 			fmt.Fprintf(&text, "  - %s\n", cleanSourceText(c))
+			writeEvidence(&text, value.CriteriaEvidence, c)
 		}
 		writeHistory(value.CriteriaMetadata)
 		var retired []string
@@ -213,6 +247,16 @@ func (a *app) status(ctx context.Context, args []string) error {
 	}
 	_, err := fmt.Fprint(a.out, text.String())
 	return err
+}
+
+func writeEvidence(text *strings.Builder, evidence []flow.CriterionEvidence, criterion string) {
+	for _, ev := range evidence {
+		if ev.Criterion == criterion {
+			fmt.Fprintf(text, "    evidence (%s, %s): %s\n", ev.Source, sourceMetadata(ev.By), cleanSourceText(ev.Evidence))
+			return
+		}
+	}
+	fmt.Fprintln(text, "    evidence: missing")
 }
 
 func writeCriteriaMetadata(text *strings.Builder, m flow.CriteriaMetadata) {

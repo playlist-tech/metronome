@@ -147,6 +147,7 @@ function nextStepAction(item: Item, slices: Slice[], flags: Ask[], lookup: Looku
       `Waiting on review${reviewers ? ` by ${reviewers}` : ''}.`, '', review.pr];
   }
   if (item.status === 'awaiting_release') return ['', 'Waiting for a Release slot.'];
+  if (item.status === 'deploying') return ['', item.deploy?.line ?? 'Waiting to deploy.'];
   const run = planRun || slices.map(slice => lookup.openRuns.get(slice.id)).find(Boolean);
   if (run) {
     const {left} = leaseState(run, now);

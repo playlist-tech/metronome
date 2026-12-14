@@ -244,7 +244,7 @@ func (d *decider) decideHandoff(from, to, workstream string, releaseRunning bool
 			continue
 		}
 		switch it.Status {
-		case ItemReady, ItemPlanning, ItemExecuting:
+		case ItemReady, ItemRefining, ItemPlanning, ItemExecuting:
 		default:
 			continue
 		}
@@ -346,7 +346,7 @@ func (d *decider) decideTakeBack(id string) error {
 		switch {
 		case it.Status == ItemDone || it.Status == ItemDropped:
 			d.handoffSkip(it, "closed")
-		case it.Status == ItemAwaitingRelease || it.Status == ItemReleasing:
+		case it.Status == ItemAwaitingRelease || it.Status == ItemReleasing || it.Status == ItemDeploying:
 			d.handoffSkip(it, "release_stage")
 		case it.HandoffID != id:
 			d.handoffSkip(it, "changed")
@@ -369,8 +369,10 @@ func compareNumberedIDs(left, right string) int {
 
 func (s *State) handoffRuns(it *Item) []*Run {
 	var runs []*Run
-	if run := s.Runs[it.PlanRunID]; run != nil && !run.Closed {
-		runs = append(runs, run)
+	for _, id := range []string{it.RefineRunID, it.PlanRunID} {
+		if run := s.Runs[id]; run != nil && !run.Closed {
+			runs = append(runs, run)
+		}
 	}
 	for _, sliceID := range it.Slices {
 		if run := s.Runs[s.Slices[sliceID].RunID]; run != nil && !run.Closed {

@@ -551,7 +551,7 @@ for chart checks and image upgrades.
 - `workstream_defaults`: optional object with `review`, `merge`, `release`, `plan_gate` and `limits`, using
   the same fields and validation as workstream entries. Unknown fields are refused, including inside
   `review` and other nested settings. Workstream-only fields such as `name`, `owners`, `members`, `collaborators`, `run_as`,
-  `adopt_label`, `owner_on_claim`, `repos` and `groups` are not allowed. Each field resolves from the workstream's own
+  `adopt_label`, `owner_on_claim`, `repos`, `groups`, `stages` and `stage_skips` are not allowed. Each field resolves from the workstream's own
   value, then the instance default, then the built-in value. This applies to file-declared and runtime-created
   workstreams, including `default`. The service loads canonical values (for example, it lowercases,
   sorts and deduplicates bot logins and strips their `[bot]` suffix). For example:
@@ -594,8 +594,9 @@ for chart checks and image upgrades.
   visible on the board and workstream reads. File `workstreams[].members`, runtime-added RuntimeMembers and `/members` routes
   grant no permissions or driver eligibility. `config check` warns on non-empty file members and exits 0.
   Migrate eligible people to collaborators; replay and member CRUD remain supported.
-- `limits`: optional nonnegative integers, including zero. The built-in defaults are Ready 10, Plan 3,
-  Execute 5, Review 8 and Release 2. Omitted limits leave existing overrides alone.
+- `limits`: optional nonnegative integers, including zero. The built-in defaults are Ready 10, Refine 3, Plan 3,
+  Execute 5, Review 8 and Release 2. `refine` applies only to a workstream whose `stages` list `refine`.
+  Omitted limits leave existing overrides alone.
 - `adopt_label`: omitted leaves the label alone; an empty string clears it. Nonempty labels must be unique,
   ignoring case and surrounding whitespace, at most 50 characters, with no comma.
 - `run_as`: opaque team-owned identity for new claims. Omit it to leave the setting alone; `""` clears
@@ -619,10 +620,30 @@ for chart checks and image upgrades.
   an empty array clears groups. Set at runtime with `metronome workstream set NAME --groups g1,g2`
   (or `--groups ""` to clear) or `POST /v1/workstreams/{name}/groups` with `{"groups":["pat","platform"]}`.
   Filter with `workstream list --group NAME`, `board --group NAME`, `GET /v1/workstreams?group=NAME`,
-  `GET /v1/board?group=NAME`, or `/?group=NAME` on the web board. Only a workstream owner or an operator
+  `GET /v1/board?group=NAME`, or `/?group=NAME` on the web board. The web board's rail lists workstreams by
+  group, with every group collapsed except those holding the selected workstream; each person's expand and
+  collapse choices are kept in their browser (see [SPEC.md](../SPEC.md#3-orchestrator-and-wip-limits)). Only a workstream owner or an operator
   can change groups at runtime, never a run token. Workstream groups are returned on `/v1/workstreams`
   and `/v1/board`, so when `anonymous_reads` is enabled, group names and memberships are visible to
   unauthenticated readers alongside workstream names.
+- `stages`: optional list of the stages the workstream uses, from `backlog`, `refine`, `plan`, `execute`, `test`,
+  `review`, `deploy` and `release` (case-insensitive, deduplicated, stored in that order without `backlog`, which is
+  always on). It must include `plan`, `execute` and `review`. Omit to keep the current list; a workstream that never
+  sets one uses the built-in `["plan","execute","review","release"]`. A stage that is not listed has no limit, no
+  claims and no runs, and is not shown on the board, the CLI or the API. Release cannot be left out while an item is
+  in or waiting for Release: at startup the workstream then keeps its current stages and `serve` prints a `config:`
+  note, and the file's list applies at a restart after the item finishes. Set at runtime with `metronome workstream set NAME --stages plan,execute,review` or
+  `POST /v1/workstreams/{name}/stages`; return to the built-in list with `--inherit stages`.
+- `stage_skips`: optional list of rules that skip an optional stage (`refine`, `test` or `release`) the workstream
+  lists, for example `[{"stage":"test","max_tier":1},{"stage":"release","label":"internal"}]`. Each rule sets one
+  or more of `max_tier` (0 to 3), `label` and `criteria` (`present` or `none`), and skips the stage when all of them
+  hold for the item. Needs `stages` in the same entry; at most 20 rules. The skip is recorded on the item and shown
+  on its timeline. See [stage presets](../SPEC.md#2-the-loop-seven-stages). On the CLI, pass
+  `--stage-skips "test:max_tier=1;release:label=internal"` together with `--stages`.
+  With `refine` listed, Backlog items move to the `refining` status before planning and Refine decisions at a
+  tier above the workstream's `refine_confirm_above` (default 1) wait for a person; see
+  [runners](runners.md#refine). `refine_confirm_above` is set at runtime only, with
+  `metronome workstream set NAME --refine-confirm-above N`.
 - `review`: optional partial settings for reviews and rework. `changes_requested` defaults to true, `fix_command`
   to `/metronome fix` (empty disables), `quiet_period` to `10m` (`0` disables automatic triage; whole seconds up to seven
   days). `trust` accepts `auto`, `all`, `write`, `approvers` or an array of logins. `auto` counts people on
@@ -876,12 +897,37 @@ for chart checks and image upgrades.
   event names it, and older binaries fail replay with `invalid owned setting`. Rolling back the image alone
   then fails; restore the pre-upgrade backup before starting the older binary. What the gate records once
   it is on is described in [slice releases](runners.md#slice-releases).
+  `deploy` (default `false`, setting `release.deploy`) sends items whose last PR merges to the Deploy stage
+  instead of Release or finishing at merge; see [Deploy work](runners.md#deploy-work). It is read when the
+  last PR merges, so items already waiting for or holding Release keep that path. Recording
+  `release.deploy` is forward-only in the same way as `release.slice_gate`.
+  Three settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
+  settings JSON while unset: `finish` (`deploy`, the default, or `release`) says whether items in a planned
+  release finish on the item-level path or when their release is signed off; `rollout_person_tiers` (`none`,
+  the default, `3`, `2_and_3` or `all`) names the release tiers at which a passing rollout step waits for the
+  release owner to advance it; and `cleanup_soak` (a Go duration, `168h` by default) is how long after a rollout
+  completes its flag-cleanup item is filed. Recording any of them is forward-only, like `slice_gate`.
 - `plan_gate`: optional plan approval policy, for example `{"approval":"human_from_tier","human_from_tier":2}`.
   `approval` can also be `always` or `never`; omit `human_from_tier` for those modes. With
   `human_from_tier` approval, the tier must be 1–3. Omitting `plan_gate` leaves the existing override alone.
   Automatic approval establishes `PlanConfirmedTier` for `merge.auto_tiers` just like human approval;
   `human_from_tier: 2` can compose with `merge.auto_tiers: [0,1]`. Send-back clears confirmation and
   adoption never establishes it. The other execution, review and release gates still apply.
+  The gate applies to backlog-authored plans as well as run-token proposals: when `plan start` or
+  `plan_auto_start` proposes an item's authored slices, a tier below the gate's threshold is approved
+  automatically, with the plan gate recorded as the actor and a verify notice sent to the owner. Imported
+  plans and hand proposals always wait for a person.
+- `plan_auto_start` is not an instance-file field. It is a runtime workstream setting, off by default, that an
+  owner or operator changes with `metronome workstream set NAME --plan-auto-start on|off` or
+  `POST /v1/workstreams/{name}/plan-auto-start` with `{"plan_auto_start":true}`; a run token cannot change it.
+  It is workstream-only, so `--inherit` and `workstream_defaults` do not apply. `workstream list --json`,
+  `/v1/workstreams` and `/v1/board` show it as `plan_auto_start`, and the board shows
+  `Plan auto-start: on` beside the plan gate. While it is on, whenever Plan has room Metronome starts the
+  highest-ranked Ready item, or refined item waiting for a Plan slot, whose backlog entry lists slices, exactly as `plan start` would, and repeats
+  until Plan is full or no item qualifies. What it starts and never starts, and how it composes with the
+  plan gate and planner dispatchers, is described in [starting authored items automatically](runners.md#start-authored-items-automatically).
+  Changing it records the forward-only `workstream_plan_auto_start_set` event; back up and upgrade standby
+  readers first, and see [operations](operations.md#staging-and-rolling-back-runtime-loop-management) before rolling back.
 - `intake`: optional single command. `every` is a required positive Go duration (e.g. `10m`), `command` is a
   required nonempty argument array, and `actor` and `github_owner` are optional. `github_owner` selects
   the GitHub App installation for the child in discovery mode (see [GitHub App authentication](github-app.md)).

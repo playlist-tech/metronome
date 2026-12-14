@@ -28,6 +28,7 @@ type intakeItem struct {
 	Ref    string          `json:"ref"`
 	ID     string          `json:"id"`
 	Status flow.ItemStatus `json:"status"`
+	Watch  *flow.ItemWatch `json:"watch,omitempty"`
 }
 
 type intakeSnapshot struct {
@@ -114,7 +115,7 @@ func (a *app) intakeOnce(ctx context.Context, ws, owner, permissions string, arg
 
 func (a *app) readIntake(ctx context.Context, ws, owner, permissions string, args []string, options intakeOptions) (api.IntakeRequest, error) {
 	var board api.Board
-	if err := a.client.Get(ctx, "/v1/board?workstream="+url.QueryEscape(ws), &board); err != nil {
+	if err := a.client.Get(ctx, "/v1/board?findings=full&workstream="+url.QueryEscape(ws), &board); err != nil {
 		return api.IntakeRequest{}, err
 	}
 	snapshot := intakeSnapshot{Workstream: ws, Items: make([]intakeItem, 0, len(board.Items))}
@@ -129,7 +130,7 @@ func (a *app) readIntake(ctx context.Context, ws, owner, permissions string, arg
 		if it.Source != options.source || it.SourceTargetID != targetID {
 			continue
 		}
-		snapshot.Items = append(snapshot.Items, intakeItem{Ref: it.Ref, ID: it.ID, Status: it.Status})
+		snapshot.Items = append(snapshot.Items, intakeItem{Ref: it.Ref, ID: it.ID, Status: it.Status, Watch: it.Watch})
 	}
 	file, err := os.CreateTemp("", "metronome-items-*.json")
 	if err != nil {
@@ -147,11 +148,11 @@ func (a *app) readIntake(ctx context.Context, ws, owner, permissions string, arg
 	var stdout bytes.Buffer
 	cmd := loopCommand(ctx, args, options.provider)
 	targets := append(commandTargets(args), snapshot.Repos...)
-	env, missing, err := a.ownerChildEnv(ctx, owner, githubKind(permissions), args, options.provider, targets, "METRONOME_WORKSTREAM="+ws, "METRONOME_ITEMS="+file.Name(), "METRONOME_INTAKE_PROVIDER="+options.provider)
+	env, missing, unchecked, err := a.ownerChildEnv(ctx, owner, githubKind(permissions), args, options.provider, targets, "METRONOME_WORKSTREAM="+ws, "METRONOME_ITEMS="+file.Name(), "METRONOME_INTAKE_PROVIDER="+options.provider)
 	if err != nil {
 		return api.IntakeRequest{}, err
 	}
-	a.reportOwnerNotes(ctx, owner, notInstalledNotes(targets, missing))
+	a.reportOwnerNotes(ctx, owner, notInstalledNotes(targets, missing, unchecked))
 	cmd.Env = env
 	cmd.Env = withLoopEnv(cmd.Env, options.env)
 	redact := a.redact
@@ -232,6 +233,7 @@ func intakeSummary(res flow.Result) string {
 		parts = append(parts, fmt.Sprintf("added %d items", n))
 	}
 	for _, change := range []struct{ event, verb string }{
+		{flow.EvFindingRecorded, "recorded findings:"}, {flow.EvFindingsDropped, "dropped findings:"},
 		{flow.EvItemUpdated, "updated"}, {flow.EvItemUnlisted, "unlisted"}, {flow.EvItemRestored, "restored"},
 		{flow.EvItemShelved, "shelved"}, {flow.EvItemOwnerChanged, "changed owner of"},
 		{flow.EvItemSourceOwnerNormalised, "normalized source owner of"},
@@ -256,14 +258,20 @@ func decodeIntake(reader io.Reader, ws string) (api.IntakeRequest, error) {
 	if err := dec.Decode(new(any)); err != io.EOF {
 		return req, fmt.Errorf("expected exactly one JSON value")
 	}
-	if req.Items == nil {
+	if req.Findings != nil {
+		if req.Items != nil || len(req.Ignored) > 0 {
+			return req, fmt.Errorf("a watcher reports findings without items")
+		}
+	} else if req.Items == nil {
 		return req, fmt.Errorf("intake needs an items array")
 	}
 	if req.Workstream != "" && req.Workstream != ws {
 		return req, fmt.Errorf("workstream flag and command output disagree")
 	}
-	if err := flow.ValidateIgnoredRefs(*req.Items, req.Ignored); err != nil {
-		return req, err
+	if req.Items != nil {
+		if err := flow.ValidateIgnoredRefs(*req.Items, req.Ignored); err != nil {
+			return req, err
+		}
 	}
 	req.Workstream = ws
 	return req, nil

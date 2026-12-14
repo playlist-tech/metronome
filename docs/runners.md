@@ -30,8 +30,10 @@ returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, o
 - `merge.on_conflict`, `merge.on_behind`, `merge.on_red_after_approval`, `merge.update_behind`,
   `merge.land_older_first`, `merge.hold_timeout`, `merge.auto_tiers`, `merge.approvers`, `merge.auto_merge_delay`,
   `merge.land_before_dependents`, `merge.classic_protection`
-- `release.claim_tiers`, `release.slice_gate` and `plan_gate.approval` (including the human approval tier)
+- `release.claim_tiers`, `release.slice_gate`, `release.finish`, `release.rollout_person_tiers`, `release.cleanup_soak`
+  and `plan_gate.approval` (including the human approval tier)
 - `limits.ready`, `limits.plan`, `limits.execute`, `limits.review`, `limits.release`
+- `stages`, the workstream's stage list with its `stage_skips` rules, which is `workstream` or `built_in` only
 
 ## The loop
 
@@ -244,6 +246,32 @@ per entry, sorted newest first with ID ties. They are quoted history, not action
 feedback: they do not appear in `history.review_comments` and their IDs are not reply targets.
 Metronome's own replies and criteria notices, blank bodies and comments without IDs are excluded.
 
+## Runner check-ins
+
+A runner checks in with Metronome when it asks for work, so people can choose it on the board.
+`metronome next`, `run`, `dispatch` and the MCP `next_work` tool do this before each claim. A runner that
+claims over HTTP itself first posts `POST /v1/runners/check-ins` with
+`{"runner_id":"laptop","workstream":"default","stage":"refine"}`.
+
+`stage` is `refine`, `plan`, `execute`, `release` or `deploy`; `workstream` is optional, and a check-in without
+one counts for every workstream. The check-in records the runner's name, the signed-in person (or request
+actor) who owns it, the stage and the time. It needs the same workstream role as a claim, and run tokens are
+refused. A second check-in for the same runner, owner, workstream and stage within five minutes writes
+nothing. Hosted dispatchers do not check in.
+
+```sh
+metronome runners default --stage refine
+metronome runners default --stage refine --json
+```
+
+`metronome runners WORKSTREAM [--stage STAGE]` (`GET /v1/workstreams/{name}/runners?stage=STAGE`, MCP
+`list_runners`) lists the workstream's stored dispatchers for the stage with their concurrency, open runs, free
+slots and paused state, then the runners that checked in for that stage, newest first, with their owner and last
+check-in. The stage defaults to `execute`. The full-stage board offers the signed-in person's own refine runners
+and the refine dispatchers when a Backlog card moves to Refine; see
+[Choosing who refines](board-stages.md#choosing-who-refines). A runner shown there as away (no check-in for 15
+minutes) can still be chosen and starts the work the next time it asks.
+
 ## Assigned work
 
 ```sh
@@ -257,7 +285,9 @@ shows the runner and who assigned it. With sign-in on, the assigner is the mappe
 example, `pat@example.com`); otherwise it is the request actor (`--as`, `METRONOME_ACTOR` or `$USER`).
 With sign-in on, an active collaborator, workstream owner or instance operator can assign or unassign it.
 File members and runtime-added RuntimeMembers grant no permissions or driver eligibility. Run tokens are refused. Assign requires an
-open item; authorized people can unassign a closed item too.
+open item; authorized people can unassign a closed item too. Assigning a runner name that has never checked in,
+at any stage, and that no stored or instance-file dispatcher claims for still assigns the item, with the warning
+`runner NAME has never checked in; the item waits until a runner with that name asks for work`.
 
 With the workstream setting `owner_on_claim: driver`, a planning claim that takes a source-owned item out
 of Ready can make its eligible assigner the owner. For unassigned work it can make the signed-in claimant
@@ -305,7 +335,7 @@ metronome handoff --from laptop --to cloud --release-running --note 'pushed bran
 metronome handoff take-back H1
 ```
 
-`--from` defaults to `METRONOME_RUNNER`. A handoff moves your Ready, Planning and Executing items that
+`--from` defaults to `METRONOME_RUNNER`. A handoff moves your Ready, Refine, Planning and Executing items that
 are unassigned or assigned to the source runner. It skips unassigned items with open runs on a third
 runner. Use `--workstream NAME` to limit the batch. Release-stage and closed items are not moved.
 
@@ -368,7 +398,9 @@ setting. Only plans submitted with their planning run's own token can be approve
 their predicted tier. Use `METRONOME_RUN_TOKEN` with `metronome plan propose --run`, or use MCP `propose_plan`
 over HTTPS or loopback. `metronome run --stage plan` sends the run token over HTTPS or loopback HTTP;
 over non-loopback HTTP, proposals wait for a person. A plan also needs a person if its tier was defaulted, if
-the item has an unanswered question, or if a previous plan was declined or withdrawn. Timed-out questions,
+the item has an unanswered question, if a previous plan was declined or withdrawn, or, in sign-in mode, if it
+tags a planned release and the proposing actor is not the item owner or an instance operator. When the gate
+approves a plan that tags a release, its notice names the release it created or joined. Timed-out questions,
 questions closed without an answer, and questions answered by the proposer or any planner of the item do not
 count as answered.
 
@@ -390,7 +422,8 @@ it does not block claims. The first slice claim closes any outstanding notice.
   of Ready if Plan is full). The next planner receives the reason.
 - For an item without `started` whose backlog entry lists slices, the plan is those authored slices. It
   cannot be declined or withdrawn, even after a hand proposal replaces it; to change the plan, edit the
-  backlog item. Its approval ask does not list the commands. Authored slices do not block send-back on
+  backlog item. Its approval ask does not list the commands. The workstream's plan gate approves it
+  automatically below its threshold, as it does a run-token proposal. Authored slices do not block send-back on
   started items.
 
 Unless the item is unstarted with authored slices, the board's item dialog lists approval and decline
@@ -813,6 +846,51 @@ Thread state and command IDs decide what counts, not when a comment was posted. 
   or a recorded approver, with no change request at that head, covers every earlier conversation comment from a
   trusted bot or required AI reviewer and those approvers' approval bodies; fix commands and threads still count.
 
+**Blockers listed only in a verdict summary.** A required AI reviewer's review on the current head can end in a
+verdict summary with no review thread behind its blockers. Metronome reads such a review when its author is a bot
+account whose login is a `review.required_ai_reviewers` login (or an alias), its commit is the PR's current head, and its body has a
+`Verdict:` line. Only the reviewer's latest such review counts, so a verdict on an older head, or one superseded by
+a later verdict, is ignored. Its blockers are the list items under a `Blockers` heading, written as
+`- [SEVERITY] path:line finding text`, where the severity is LOW, MEDIUM, HIGH or CRITICAL and `path:line` (or
+`path:start-end`) is optional. The severity counts only when it is bracketed or parenthesised (`[LOW]`, `(medium)`) or
+followed by a colon or dash (`LOW:`, `MEDIUM -`); a plain first word such as "Low test coverage" is part of the
+finding, and an item with no severity marker counts as MEDIUM. A placeholder item such as `None`, `N/A`, `No blockers`
+or `Nothing` (any case, with trailing punctuation or Markdown) is not a blocker. A blocker is covered, and ignored
+here, when a covering thread exists at the same path whose current or original (outdated) line is the blocker's
+line or falls within its `start-end` range, or, for a blocker without a path and line, when a covering thread's
+comments contain the finding text (ignoring case, spacing and Markdown emphasis). Only a thread with at least one
+comment Metronome acts on as feedback (see above) can cover a blocker, so an untrusted
+comment never suppresses one. A covering thread is unresolved, or resolved by a Metronome “Answered by run … (no code
+change):” reply posted after the verdict, since that answer resolves the thread without moving the head. Any other
+reply, including “Addressed in …”, does not make a resolved thread cover a blocker that a verdict on the current head
+still lists. Of the blockers left:
+
+- A MEDIUM or higher blocker is review feedback like a thread from a trusted reviewer, whoever the author is: the
+  verdict summary is carried as the feedback, follows the quiet period (or the owner ask when `quiet_period` is
+  `0`), is deduplicated by the review's ID, and is not carried twice when the reviewer is also a trusted bot.
+- A LOW blocker never starts rework. The review status comment lists it under "Not acting on, and why" so whoever
+  merges sees it and can file it.
+
+### Blocking findings after approval
+
+A comment, review body or review thread from a bot named in `--trusted-bots` that is posted after a slice is approved
+and carries a finding of MEDIUM or higher does not wait for the quiet period. The poller reads the severity from the
+body: a line that starts with `CRITICAL`, `HIGH`, `MEDIUM` or `LOW` in capitals, after any markdown or emoji
+markers such as `**MEDIUM**`, `[HIGH]` or `### CRITICAL`, or a `severity: <level>` label in any case. The highest
+level in the body counts. A level whose count is an all-clear (`0`, `none`, `no`, `zero`, `0 (none)`, `issues: none`,
+`no findings`) is not a finding, including joined labels such as `CRITICAL/HIGH issues: none` and a bare heading such
+as `### CRITICAL` whose next non-blank line is the all-clear. What happens next follows `review.quiet_period`, the setting that already separates the two
+post-approval paths:
+
+- Above `0`: the poller requests a rework in the same round, and the approval is dropped when the head changes.
+- `0`: the poller raises the triage ask for the item owner, which says a blocking finding arrived after approval.
+
+Findings below MEDIUM, bodies with no severity, comments from authors that are not trusted bots, and findings posted
+before the approval or after the PR merged follow the usual triage rules above and add nothing. The review status
+comment lists a blocking finding under **Acting on** with the line
+`blocking finding from a trusted bot after approval: starts a rework` or
+`blocking finding from a trusted bot after approval: raises an ask for the approver`.
+
 **Eyes reaction.** When the poller records feedback as picked up, it adds one GitHub "eyes" reaction from the App
 so a PR observer can see Metronome has noticed it. That happens when it records a `/metronome fix` command (on its
 own comment, in a thread or at the top level), a triage or rework request (on the opening comment of each
@@ -873,12 +951,20 @@ the comment is left as it was.
 Each line shows a short label and a link to the comment it describes: `thread on <path>` (marked `(outdated)`
 when GitHub reports it outdated), `comment from <login>`, `review from <login>`, or the fix command and its
 author. It never repeats the comment's text. Resolved threads, comments Metronome has already replied to and the
-poller's own comments are not listed.
+poller's own marked comments (its replies, criteria sync and this status comment) are not listed. A comment the
+poller's GitHub identity wrote without a Metronome marker, such as one posted by the person whose token the poller
+uses, counts as feedback or a command like anyone else's and gets the same line.
+
+A LOW blocker that appears only in a required AI reviewer's verdict summary (see
+[blockers listed only in a verdict summary](#what-counts-as-trusted-feedback-and-when-it-is-picked-up)) gets a line
+that names its path and line and the start of the finding, capped at 100 characters, because no thread exists to link.
+A MEDIUM or higher one from a reviewer that is not a trusted bot gets a line that links the review.
 
 | Line | Section | When | What makes Metronome act on it |
 |------|---------|------|--------------------------------|
 | `queued for rework` | Acting on | The queued rework's brief includes the comment. | Nothing more; a runner picks the rework up. |
 | `the queued rework carries it` / `starts a rework` | Acting on | A trusted fix command not yet carried by a run. | Nothing more. |
+| `blocking finding from a trusted bot after approval: starts a rework` / `: raises an ask for the approver` | Acting on | A trusted bot's MEDIUM-or-higher finding posted after approval, on an approved slice. `review.quiet_period` of `0` raises the ask; any other value starts the rework. | Nothing more. |
 | `waiting for the quiet period, which ends at HH:MM UTC` | Not acting on | Trusted feedback counted toward `review.quiet_period`. The time is the newest counted comment plus the quiet period. | Rework (or triage on an approved slice) starts at that time unless newer feedback resets it. Post the fix command to start at once. |
 | `covered by an approval at this head (<sha>)` | Not acting on | With `review.approval_covers_bot_summaries`, a trusted bot or required AI reviewer summary, or an approver's approval body, covered by an approval at the current head. | Post the fix command, open a review thread, or request changes. |
 | `author is not a trusted reviewer on this workstream` | Not acting on | The author fails `review.trust`, or is a bot not named in `review.trusted_bots`. | A trusted reviewer posts the fix command or opens a thread, or an operator changes the trust settings. |
@@ -886,6 +972,7 @@ poller's own comments are not listed.
 | ``needs a `/metronome fix` command to start rework`` | Not acting on | A plain trusted comment that does not count toward the quiet period: posted before the current head or last rework, or `review.quiet_period` is `0`. | Put the fix command on the first line of a reply in its thread or of a new comment. If `review.command` is empty, the line says plain comments do not start rework on this workstream. |
 | `already carried into rework by run <id>` | Not acting on | A fix command a run already carried. | Post a new fix command. |
 | `already acted on; the same command does not start rework twice` | Not acting on | A fix command already handled, already acted on through Request changes, or deduplicated by its ID. | Post a new fix command. |
+| `posted at or before the <cutoff> cutoff (HH:MM UTC), so it does not start rework` | Not acting on | On a slice without feedback-any-time, a trusted fix command not yet recorded that was posted at or before the head recording, approval or submit floor. `<cutoff>` is `head recording` or `submit`, as in the poll note for a skipped command. | Post a new fix command. |
 
 The lines come from the poller's decision in the same round. They use the same trust, self-comment, approval
 cover, quiet-period and command deduplication rules as rework, so a comment moves to its new section, or drops
@@ -1314,8 +1401,10 @@ checks on its head, review and merge. If the run recorded no PR, for example bec
 `--open-pr` or a person opened the PR, each poll looks for an exact head-branch match in `slice.push_repo`
 (`slice.repo` for older briefs), with the PR targeting upstream. Configured forks are matched by full repository
 name, so another fork's PR on the same branch is ignored.
-It links an open PR or, if there is none, records the most recently merged one when it merged after the slice
-was submitted and GitHub names who merged it. The poller reports earlier merges for a person to look at.
+It links an open PR or, if there is none, records the most recently merged one when it merged after the claim
+of the slice's latest run and GitHub names who merged it. That includes a PR merged before the run reported
+`submitted`: a runner can open its PR, and someone can merge it, before the run finishes. The poller reports
+earlier merges for a person to look at.
 A merged PR found this way counts only when it merged at or after the claim of the slice's latest run and, when
 the run reported its head with `metronome submit --head SHA` (or the MCP `submit_work` `head_sha`), its head is
 that commit. A merged PR that fails either test is a stale PR from an earlier instance of the same branch name:
@@ -1840,16 +1929,20 @@ assignment, concurrency, lease interval, remote polling, backoff and PR flags as
 `--command` names a registered command, and `--param KEY=VALUE` supplies an allowed parameter. The
 registered actor makes claims.
 
-Stored `dispatcher set` applies **concurrency, idle, max_idle, max_failures, poll and every** in place.
+Stored `dispatcher set` applies **concurrency, idle, max_idle, max_failures, poll and every** in place,
+and also a loosening of **assigned** from true to false (`--assigned=false`). Loosening only widens what
+the dispatcher may claim, so runs it already holds stay valid: its next claim includes unassigned items as
+well as its own assignments.
 The running definition's `revision`, held runs and leases stay intact; `config_revision` advances.
 Health `every_seconds` updates in place. New run claims use the latest intervals and limits; active
 renewal and polling keep their current intervals. Increasing concurrency wakes the claimer immediately;
 lowering it waits for existing runs to finish without closing them. Tuning a stopped dispatcher starts
 it again after its held runs drain. An unchanged set does not restart it.
 
-Changing **command, params, runner, stage, remote, assigned, open_pr, pr_base, draft, skill, sandboxed**
-or the resolved immutable skill pin requires a
-new running definition. Local dispatchers still restart immediately, sending SIGTERM to their child
+Changing **command, params, runner, stage, remote, open_pr, pr_base, draft, skill, sandboxed**, tightening
+**assigned** from false to true, or the resolved immutable skill pin requires a
+new running definition. When one set combines such a change with an in-place change, including an assigned
+loosening, the whole set takes the new-definition path. Local dispatchers still restart immediately, sending SIGTERM to their child
 process groups and waiting for exit. For a remote dispatcher with open attributed runs, the tracker
 instead records a durable pending definition and its affected run IDs. The active revision stays intact,
 so those runs continue polling and renewing. New claims from that dispatcher are fenced immediately;
@@ -1997,6 +2090,8 @@ assistant can help an owner set up the plan, execute and release dispatchers of 
   failure limits, lease interval, remote polling, PR options, link template, revision and `paused`;
   and `paused`, `open_runs` and `drained`. Like every MCP reply, values that match a run token, a
   GitHub credential or a credential in the session's environment are replaced with `[redacted]`.
+- `list_runners` (`workstream`, optional `stage`) is read-only and returns the JSON of
+  `metronome runners WS --stage STAGE --json`; see [Runner check-ins](#runner-check-ins).
 - `add_dispatcher`, `set_dispatcher`, `remove_dispatcher`, `pause_dispatcher` and `resume_dispatcher`
   exist only under `metronome mcp --write`, without a runner or run token. Add and set take
   `workstream`, `name`, `command`, `runner`, `stage`, `params`, `every`, `assigned`, `concurrency`,
@@ -2179,7 +2274,12 @@ a workspace per run when dispatching concurrently. For commands that submit work
 The [planning brief](#planning-work) contains `claim`, `item`, `workstream`, and `history`. The command
 gets `METRONOME_STAGE=plan`, `METRONOME_ITEM_ID`, `METRONOME_PLAN_FILE`, and an empty `METRONOME_SLICE_ID`.
 Write a nonempty slices JSON array or a `{"slices":[…],"decisions":[…]}` object to `METRONOME_PLAN_FILE`
-and exit zero to propose it to the plan gate. If `history.reason` is `amend`, write only the patch, with
+and exit zero to propose it to the plan gate. The object can also carry `"release"`, either
+`{"new":{"name":…,"owner":…,"hypothesis":…,"rollout":{…}}}` or `{"release":"REL1"}`, with an optional
+`"slices"` list of plan positions, to tag the plan to a [planned release](#rollout-runners); the release is
+created or joined only when the plan is approved. A plan naming a release that does not exist is refused:
+the wrapper exits nonzero, drops the run and preserves the plan as it does for a conflict. With sign-in on, the plan gate does not approve a release
+choice for a planner that could not add the item to a release itself; such a plan waits for the item owner. If `history.reason` is `amend`, write only the patch, with
 `replaces` on every replacement and no new decisions.
 If blocked, use `metronome ask --run` and exit zero after the ask succeeds; the run closes as flagged.
 Without an ask or a proposal, empty output or a nonzero exit drops the run.
@@ -2215,6 +2315,113 @@ object to `METRONOME_RELEASE_FILE` and exit zero. In remote mode the status adap
 before returning `succeeded`. Either recorded outcome counts as dispatch success.
 A nonzero exit or an empty or invalid file drops the run. A `released` report for tier 2 or 3 raises
 a verify ask for the item owner. Runners must not sign off or use `metronome release-done`.
+
+### `refine`
+
+A workstream that lists `refine` in its stages refines each Backlog item before it is planned, unless a
+`stage_skips` rule for `refine` matches. `metronome refine start [--workstream NAME] [ITEM]` moves the top
+Ready item that needs refining (or the named one) into Refine, which holds a Refine slot (limit `refine`,
+default 3; `workstream set NAME --refine N`). Refine dispatchers and runners claim with
+`metronome next|run|dispatch --stage refine [--item I] [--workstream NAME]`, or `POST /v1/refine/claims`; a
+claim takes a refining item without a run first, then pulls the top Ready item that needs refining. Starts
+and claims without an item pass over an item whose last decision was `not_yet`; name the item to refine it
+again.
+
+The refine brief contains `claim`, `item` (owner, predicted tier and whether it was defaulted, intent,
+details, criteria and labels), `repos` (the workstream's repositories), `confirm_above` and `history`.
+`history` names the `previous_run`, lists the
+`asks` on the item a person answered (a question you asked through your run with `flag` comes back here with its
+answer on the next claim), and after a send-back holds `sent_back`: the `reason`, who sent it back (`by`, `at`) and
+the `decision` they rejected. Address the send-back reason in your next decision. The command gets `METRONOME_STAGE=refine`,
+`METRONOME_ITEM_ID` and `METRONOME_REFINE_FILE` alongside `METRONOME_BRIEF`. It gets no branch, replies,
+plan or summary file. Write one decision object to `METRONOME_REFINE_FILE` and exit zero:
+
+```json
+{"outcome":"go","criteria":["Exports CSV"],"owner":"ada","tier":1,"reason":"small and clear"}
+{"outcome":"no_go","reason":"duplicate of ACME-7"}
+{"outcome":"not_yet","reason":"blocked on the billing API","tier":2}
+```
+
+`go` needs acceptance criteria, an owner and a tier (0 to 3); `no_go` and `not_yet` need a reason. `evidence`
+takes up to 20 HTTP(S) links. The same decision can be recorded with `metronome refine decide --run RUN ...`,
+the MCP `decide_refine` tool or `POST /v1/runs/{id}/refine`. A nonzero exit or an empty or invalid file drops
+the run and the item stays in Refine for the next claim. `metronome run` and `dispatch` also close the run when the
+service refuses the decision as invalid, forbidden (for example a new owner who is not a collaborator) or
+conflicting (for example another ask on the item is open), so the item can be claimed again without waiting for
+the lease.
+
+A decision is gated on the higher of the item's stored tier and the tier you report; a defaulted tier
+counts as its default, tier 1, and reporting below it lowers it. At or below the
+workstream's `refine_confirm_above` tier (default 1; set with
+`metronome workstream set NAME --refine-confirm-above N`, -1 to 3) it is accepted automatically. A decision
+above it, with no tier on an item whose tier was defaulted, with a tier below the item's stored or defaulted tier, or a
+`go` that names a different owner raises a verify ask for the item owner and waits; the ask does not time
+out. The item owner, a workstream owner or an operator agrees by answering `Agreed` or with
+`metronome refine accept ITEM`, or sends it back for another run with
+`metronome refine send-back ITEM --reason TEXT`. A new owner must be a workstream collaborator, owner or
+operator when sign-in is on, and only the item owner or an operator can agree to the move. Run tokens cannot
+agree. Ask a question about the item through your run, not as a separate item ask; a decision cannot be
+recorded or accepted while another ask on the item is open. Once accepted, `go` sets the item's criteria
+as a criteria revision (unless the owner revised them), so intake keeps them, sets the owner and predicted
+tier and starts planning when Plan has room; otherwise the item stays in Refine as refined, and `plan start`,
+a plan claim or, with `plan_auto_start` on, the tracker takes it when a Plan slot frees. `no_go` drops the item with the reason. `not_yet` returns
+it to Backlog (the `ready` status) with the reason in its `refinement`; until it is refined again, and while the
+workstream uses Refine, it does not count against the Ready limit, so intake keeps refilling Backlog around it.
+
+The item owner, a workstream owner or an operator can drop an item in Refine at any point, waiting for a run,
+holding one, or refined and waiting for a Plan slot, with `metronome refine drop ITEM [--reason TEXT]` or
+`POST /v1/items/{id}/refine-drop`. Its refine run closes as superseded and its asks close. Drop refining items
+before turning Refine off or archiving the workstream.
+
+On the full-stage board, a person moves a Backlog item into Refine by dropping it on the Refine column and
+choosing who refines it: the first free refine runner (the item is left unassigned, clearing any earlier
+assignment), a refine dispatcher, or one of their own runners that [checked in](#runner-check-ins). Choosing a
+runner assigns the item to it, so only that runner's claims take it.
+
+### Rollout runners
+
+A [planned release](../SPEC.md#26-release) with a rollout plan is not claimed like item-level Release. A rollout
+runner reads `GET /v1/releases?workstream=NAME` and acts on each release whose `status` is `rolling_out`. It reports
+as the release owner, a workstream owner or an instance operator; other contributors and run tokens are refused:
+
+- at the start of each step (`phase` `observing`), expose the step's `audience` with the plan's `flag`;
+- when `phase` is `checking`, the observation window has passed and the release holds a Release slot: run the
+  step's `health_check` and report `POST /v1/releases/{id}/steps` with `{"step":N,"outcome":"passed","summary":…,"evidence":…}`
+  or `{"step":N,"outcome":"failed","reason":…}`, where `N` is `step + 1`; any `evidence` is an absolute HTTP(S) URL without credentials;
+- after a failed check (`phase` `paused`), apply the plan's `rollback` if the owner asks for it; only the owner resumes.
+
+Runners never advance a step that waits for a person (`phase` `person`) and never sign off.
+
+### `backlog`
+
+A prioritizer ranks a Backlog (Ready) item. A person, a rule script and a model-backed runner all produce the
+same result, through the same `POST /v1/items/{id}/rank` call with `by` set to `person`, `rule` or `runner`.
+A person runs `metronome backlog rank ITEM --rank N --reason TEXT [--evidence URL]...`. A rule or runner
+runs as `metronome backlog rank ITEM --by rule|runner -- CMD [ARGS...]`: the CLI fetches the brief from
+`GET /v1/items/{id}/rank-brief` and starts the command with `METRONOME_STAGE=backlog`, `METRONOME_ITEM_ID`,
+`METRONOME_BRIEF` and `METRONOME_RANK_FILE`, plus `METRONOME_URL` and `METRONOME_ACTOR`. It has no run, run
+token, branch or lease.
+
+The brief holds `stage`, `workstream`, `confirm_above`, the `item` (including any watcher findings) and the
+workstream's `backlog`, each entry with its current `ranking`. Write one result object to the rank file and
+exit zero:
+
+```json
+{"verdict":"done","rank":3,"reason":"Outage label ranks first","evidence":["https://example.com/rules/1"]}
+```
+
+`verdict` is `done`, `needs_person` (propose the rank and ask a person to confirm it at any tier), or `failed`
+with a `reason` (nothing is ranked and the command fails). `waiting` is refused. A rank is 1 to 1000000 and
+always needs a reason. A nonzero exit, an empty file or unknown fields rank nothing.
+
+A person's rank applies at once. An automated rank applies, confirmed by `auto`, when the item's predicted
+tier is at or below the workstream's `rank_confirm_above` tier (default 1; set with
+`metronome workstream set NAME --rank-confirm-above N`, -1 to 3). Above it, or with `needs_person`, the rank
+waits as the item's `pending_rank` until a person runs `metronome backlog confirm-rank ITEM`, optionally with
+`--rank N --reason TEXT` to replace it. The item owner, a workstream owner or an operator may rank or confirm.
+The applied rank is the item's `rank`, with `ranking` recording the rank, reason, source, evidence and who
+confirmed it. A later source reorder keeps a prioritized rank; items no prioritizer has ranked keep their
+source order, with the reason `order from source NAME` in the brief.
 
 ## Run the agent somewhere else
 
@@ -2376,6 +2583,40 @@ PR is observed merged or closed; other items naming PRs go to adoption. An obser
 lookup blocks the offer while Ready. Metronome does not check for or unwind reopenings after Plan starts.
 An open ask or proposal blocks a claim, except that the baseline auto-approval notice does not block an amend.
 
+### Start authored items automatically
+
+Items whose backlog entry lists slices are never offered to planners, so by default a person or an agent
+starts each one with `metronome plan start` or the MCP `start_plan` tool. A workstream owner or operator can
+turn on `plan_auto_start` instead: `metronome workstream set NAME --plan-auto-start on|off`. It is off by
+default, takes effect without a restart, and a run token cannot change it.
+
+While it is on, whenever Plan has room Metronome starts the highest-ranked Ready item with authored slices,
+or refined item with authored slices that is waiting for a Plan slot after a `go` decision, exactly as
+`plan start` would: the authored slices become the proposed plan for the owner, at the item's
+predicted tier, and the plan gate decides who approves. It repeats in rank order until Plan reaches its limit
+or no item qualifies, and checks again on every tick and after every command that records events, so a freed slot, a raised
+limit or a newly intaken item is picked up promptly. It never starts:
+
+- an item with an open ask, or with a pending action proposal (which always targets an open ask);
+- an item held for a runner by `metronome assign`;
+- an item that names PRs, which goes to adoption instead;
+- an item marked `started` in its source, or with no authored slices, which planners claim as usual;
+- an item whose owner has no role in the workstream when sign-in is on;
+- anything while Plan is at its limit (including a limit of 0) or while the workstream is archived.
+
+Each automatic start is a `plan_started` event with actor `metronome` and `"reason": "plan_auto_start"`,
+so the board activity and the log show that no person started it. Turning the setting on or off is a
+`workstream_plan_auto_start_set` event, which is forward-only: older binaries and standby readers cannot replay
+it. See [operations](operations.md#staging-and-rolling-back-runtime-loop-management) for backup and rollback.
+
+The plan gate treats an authored plan the same way whether `plan start` or `plan_auto_start` proposed it.
+With `human_from_tier: N`, a plan below tier N is approved automatically with the plan gate as the actor,
+and the owner gets the usual verify notice; at tier N or above, and under `always`, the owner gets the
+usual approval ask. A defaulted tier always needs a person. Authored plans still cannot be declined or
+withdrawn; to change one, edit the backlog item. The setting does not change what planner dispatchers
+claim: they keep claiming Ready items without authored slices, `started` items and items already in Plan,
+and they compete with automatic starts for the same Plan slots in rank order.
+
 The planning brief has four sections:
 
 - `claim`: `stage` (`plan`), `item_id`, `run_id`, `workstream`, `run_as`, `assigned_to`, `assigned_by`,
@@ -2525,6 +2766,9 @@ remaining slice has no PR, and creates no run, so a dispatcher retrying it leave
 An automatic claim skips that item and claims the next eligible one in the same pass; `--item` names the
 reason in a 409. The item shows the reason as its `release_wait` (below). Use `--item I1` to choose an item,
 `--assigned` to claim only assigned items, and `report RUN --note TEXT` to renew a standalone claim.
+A workstream whose [stage list](configuration.md) leaves out `release` has no Release work: a claim naming it,
+or one of its items, is refused with a 409, and its items finish at their last merge. An item whose
+`stage_skips` rule skipped Release finishes the same way.
 The brief identifies the claim and lease, item owner, confirmed tier, intent, details, acceptance criteria and
 labels; it lists each merged PR with its repository, number, URL, merge commit and merge time, plus
 earlier release attempts and any resolved failure asks. Earlier attempts are also available at
@@ -2743,6 +2987,202 @@ unknown version (including a status-only body), empty commit, dirty or unknown m
 `merge_commit`, or unverifiable ancestry means **unverified**. Report failure or ask rather than reporting
 `released`.
 
+## Deploy work
+
+The Deploy stage checks that a merged change is healthy in production. It is off until a workstream turns it
+on with `metronome workstream set NAME --release-deploy true`, or `"release": {"deploy": true}` in the instance
+file (see [configuration](configuration.md)). While it is off, nothing changes: Release, its claim tiers and any
+release-stage dispatcher keep working as described in [Release work](#release-work).
+
+With Deploy on, an item whose last PR merges moves to `deploying` instead of taking the Release path or
+finishing at merge. It holds no Release slot and no other WIP slot. Items already waiting for or holding
+Release when the setting changes stay on that path, so a release-stage dispatcher keeps serving them. A
+deploying item finishes when its deploy succeeds, unless it is in a [planned release](#rollout-runners) under
+`release.finish: release`, where it then waits for the release's sign-off. A planned release does not start
+its rollout while any member is still deploying.
+
+### Adapter contract
+
+An adapter connects an existing deploy watcher to the stage. It is a command plus this contract:
+
+| Direction | Content |
+|---|---|
+| Input | the deploy brief at `METRONOME_BRIEF`, as JSON, and as text on stderr |
+| Output | one deploy result written to `METRONOME_DEPLOY_FILE`, then exit zero |
+| Waiting | a `waiting` result with a wake condition closes the run and releases its lease; the item holds no slot and cannot be claimed until the wake time |
+| Notifications | the adapter posts nothing; Metronome raises asks and publishes transitions from the result |
+| Credentials | declared on the registered command and supplied by a stored publisher; see [Run an adapter from a stored publisher](#run-an-adapter-from-a-stored-publisher) |
+
+A claim takes every item of one workstream that is waiting to deploy, because one deploy usually carries
+several merged items. The brief lists each of them:
+
+```json
+{
+  "claim": {"run_id": "R7", "item_id": "I3", "stage": "deploy", "workstream": "example", "lease_until": "2026-12-01T10:10:00Z"},
+  "items": [{
+    "id": "I3", "ref": "acme/app#12", "title": "Export", "owner": "pat", "tier": 2, "criteria": ["Records export"],
+    "rollout": {"flag": "export", "audiences": ["internal", "everyone"], "health_check": "error rate under 1%", "observation": "1h", "rollback": "turn the flag off"},
+    "repositories": ["acme/app"],
+    "prs": [{"slice_id": "I3.1", "repo": "acme/app", "number": 42, "url": "https://github.com/acme/app/pull/42", "merge_commit": "4f2a…", "merged_at": "2026-12-01T09:58:00Z"}],
+    "links": [{"label": "acme/app#42", "url": "https://github.com/acme/app/pull/42"}],
+    "attempts": 1
+  }]
+}
+```
+
+`rollout` is present when the backlog item carries a `rollout` object (`flag`, `audiences`, `health_check`,
+`observation`, `rollback`). Its fields are single-line text without control characters: `flag` at most 200
+characters, `health_check`, `observation` and `rollback` at most 500, and at most 20 nonempty `audiences` of at
+most 200 each; intake refuses anything else, and an object with every field empty is stored as no plan. Intake
+follows the source's rollout on every item that has not finished, including deploying and releasing items, so
+a brief always carries the source's current plan. The release brief carries the same `item.rollout` and a
+`links` list. The text form prints the repositories, each PR with its merge commit, the rollout plan and the
+links.
+
+The result is one JSON object:
+
+```json
+{"verdict":"done","summary":"Build 41 is healthy","build":"41","link":"https://example.com/pipelines/41","evidence":["https://example.com/pipelines/41/health"]}
+```
+
+| Verdict | Needs | Effect on every item in the build |
+|---|---|---|
+| `done` | `summary` and at least one `evidence` link; no `ask` | The item finishes and records the same evidence |
+| `failed` | `summary` naming what failed | The item shows `failed` and its owner gets a decide ask; answering it queues the deploy again |
+| `needs_person` | `ask` for the owner | The item shows `needs-person` and its owner gets a decide ask with that question |
+| `waiting` | `wake`: exactly one of `at` (RFC 3339) or `after` (a duration such as `30m`), between 1 minute and 30 days away; no `ask` or follow-ups | The run closes; the item shows `queued` with the wake time and is claimable again after it |
+
+`build`, `link` and `ask` are optional elsewhere. `follow_ups` (at most 5, each with a `title` and an optional
+`intent`) adds Backlog items owned by the first item's owner, with source `deploy`. Text fields are single
+lines without control characters or Unicode line or paragraph separators (summary and ask at most 500 bytes,
+build 200); links are absolute HTTP(S) URLs without credentials, at
+most 500 bytes, and at most 10 evidence links. Unknown fields are refused.
+
+The item's Deploy status uses the board's `StageStatus` shape, in `/v1/board` as `deploy` on each item:
+`state` (`moving`, `queued`, `needs-person`, `failed` or `done`), `line`, `by` (who acts) and `link` (the
+result's `link`, else its first evidence link, for example the pipeline run). The open run is `deploy_run`.
+Asks and the `deploying`, `asked` and `done` transitions reach the notifier and every publisher, so each
+adapter is observed the same way.
+
+### Run an adapter
+
+```sh
+metronome deploy watch --runner deploy-watcher --workstream example -- ./watch-deploy
+```
+
+`deploy watch` claims the build, prints the text brief, runs the command with `METRONOME_STAGE=deploy`,
+`METRONOME_RUN_ID`, `METRONOME_ITEM_ID`, `METRONOME_RUNNER`, `METRONOME_BRIEF` and `METRONOME_DEPLOY_FILE`,
+renews the lease while it runs and reports the result. Heartbeats, the report and any release send the
+claimed run's token, never `$METRONOME_RUN_TOKEN` from the environment. The command gets no Metronome
+credentials, and its stdout and stderr reach stderr with `GH_TOKEN`, `GITHUB_TOKEN` and any GitHub App token
+Metronome minted redacted. If the brief cannot be read or written to a temporary file after the claim, the
+CLI releases the run. The brief lists only the items the run still holds that are deploying, so an item
+recorded by hand drops out of a shared run's brief. A nonzero exit or an invalid result releases the run and the items queue again. The CLI checks
+the result before reporting it, including that the wake time falls between 1 minute and 30 days from now, and
+refuses a result that contains the GitHub token the command was given (`GH_TOKEN` or `GITHUB_TOKEN`, or any
+GitHub App token Metronome minted). If the server refuses the report, the CLI releases the run as well, so the
+build never stays held by a finished command. When the CLI itself is stopped (for example `serve` shuts down
+or restarts mid-check), it releases the run with `interrupted: true` on `POST /v1/runs/{id}/release`, which
+only a deploy run accepts and which counts no stall. Every other release counts as a stall for every item in the build;
+after 2 stalls in a row without a verdict, the owner gets a decide ask, the item shows `needs-person` with
+`The deploy watcher stopped without a verdict`, and no watcher can claim it until the ask is answered or
+closed. A later stall asks again; any reported verdict, or a flag that closes the run with the watcher's own
+question, resets the count, so that question is never shown as a stall. A lease that expires counts the same
+way. `--item ITEM` claims one item. A standalone claim and report also work:
+
+```sh
+metronome deploy claim --runner deploy-watcher --workstream example
+metronome deploy report --run R7 --file result.json
+```
+
+`POST /v1/deploy/claims` and `POST /v1/runs/{id}/deploy-report` are the API routes. The CLI sends a deploy report
+with the request ID `metronome-run-RUN-deploy-report` rather than `--request-id`, so a retry replays the report
+and never collides with the claim's request ID. A deploy run cannot submit,
+and asks the owner by returning `needs_person` rather than `metronome ask --run --type approve`. Another ask
+type flagged on a deploy run closes it and raises the ask on every item the build still holds that is
+deploying, each to its own owner unless the flag names one.
+
+### Run an adapter from a stored publisher
+
+A stored publisher with `stage` set to `deploy` runs its registered command as the workstream's deploy adapter.
+The registered command declares the credentials it needs: `github_owner` and `github_permissions` choose the
+GitHub App token, exactly as for any publisher, and `params` declare the values a publisher supplies. Nothing
+is baked into the adapter. This instance file registers a watcher for a GitHub Actions deploy workflow:
+
+```json
+"commands": [{
+  "name": "watch-actions-deploy", "kind": "publish", "github_owner": "acme",
+  "command": ["/opt/metronome/watch-actions-deploy"],
+  "params": [{"name": "repo", "pattern": "[a-z0-9-]+/[a-z0-9-]+", "required": true},
+             {"name": "workflow", "pattern": "[a-z0-9-]+\\.ya?ml", "required": true}]
+}]
+```
+
+```sh
+metronome publisher add example deploy-watcher --command watch-actions-deploy --stage deploy \
+  --param repo=acme/app --param workflow=deploy.yml --every 2m
+```
+
+Each round claims the workstream's waiting build as runner `deploy-watcher`; with none waiting it reports
+`nothing to deploy`. The command gets the publisher's `GH_TOKEN`, `METRONOME_PARAM_REPO`,
+`METRONOME_PARAM_WORKFLOW`, `METRONOME_WORKSTREAM` and `METRONOME_PUBLISHER` alongside the variables above,
+and never Metronome credentials. A deploy-stage publisher does not read the transition stream. This adapter
+reports one verdict for the build that carries every merge commit in the brief. A merged PR without a merge
+commit cannot be matched to a workflow run, so the adapter asks the owners rather than reporting the build done,
+and it does the same when it finds no workflow run link to give as evidence:
+
+```sh
+#!/bin/sh
+set -eu
+missing=$(jq -c '[.items[].prs[] | select((.merge_commit // "") == "") | .url]' "$METRONOME_BRIEF")
+if [ "$missing" != "[]" ]; then
+  jq -n --argjson prs "$missing" '{verdict:"needs_person",summary:"A merged PR has no merge commit to check",
+    ask:("\($prs | length) merged PR(s) have no merge commit to check against the deploy workflow, first " + $prs[0])}' \
+    > "$METRONOME_DEPLOY_FILE"
+  exit 0
+fi
+commits=$(jq -r '.items[].prs[].merge_commit' "$METRONOME_BRIEF" | sort -u)
+url=""
+for sha in $commits; do
+  run=$(gh run list --repo "$METRONOME_PARAM_REPO" --workflow "$METRONOME_PARAM_WORKFLOW" --commit "$sha" \
+    --limit 1 --json status,conclusion,url --jq '.[0]')
+  url=$(printf '%s' "$run" | jq -r '.url // empty')
+  case "$(printf '%s' "$run" | jq -r '.status // "missing"')/$(printf '%s' "$run" | jq -r '.conclusion // ""')" in
+  completed/success) ;;
+  completed/*) jq -n --arg url "$url" '{verdict:"failed",summary:"The deploy workflow failed",link:$url}' > "$METRONOME_DEPLOY_FILE"; exit 0 ;;
+  *) jq -n '{verdict:"waiting",summary:"Deploy workflow still running",wake:{after:"5m"}}' > "$METRONOME_DEPLOY_FILE"; exit 0 ;;
+  esac
+done
+if [ -z "$url" ]; then
+  jq -n '{verdict:"needs_person",ask:"No deploy workflow run link to give as evidence for this build"}' > "$METRONOME_DEPLOY_FILE"
+  exit 0
+fi
+jq -n --arg url "$url" '{verdict:"done",summary:"The deploy workflow succeeded",link:$url,evidence:[$url]}' > "$METRONOME_DEPLOY_FILE"
+```
+
+### Record a deploy by hand
+
+Where a person deploys by hand, they record it with an optional link and note:
+
+```sh
+metronome deploy record I3 --link https://example.com/deploys/7 --note "ran the deploy script"
+```
+
+The same action is `POST /v1/items/{id}/deploy-done` with `{"link":"…","note":"…"}` and the confirmed MCP tool
+`record_deploy`. The item owner, a distinct recorded approver or an instance operator may record a deploy; run
+tokens are refused. Recording closes the item's open asks and takes the item out of any open deploy run, and
+the item finishes with status `done`, the link and `Deployed by hand · NAME`. When the run carried other items
+of the build, it stays open for them, and the watcher's verdict still applies to them; a run left with no
+other item closes as superseded.
+
+The full-stage board records the same deploy for a signed-in person: its Mark deployed button, or dropping the
+card on Done, opens a confirmation that calls the route above as that person, under the same permission check.
+Without a board session, the board shows the status only; record the deploy with the command, route or MCP tool
+above. See [Finishing from the board](board-stages.md#finishing-from-the-board).
+
+`deploy_started`, `deploy_claimed`, `deploy_reported`, `deploy_recorded` and `item_rollout_updated` are forward-only events: an older
+binary cannot replay a log that contains them.
+
 ## Rules for agents
 
 - Planners claim planning work and propose only; no run token can approve a plan. When a token-verified
@@ -2790,6 +3230,10 @@ The matching API is `POST /v1/criteria/revise`:
 ```json
 {"target":{"kind":"slice","id":"I1.1"},"revision":0,"criteria":["Returns CSV"],"reason":"Correct the requirement"}
 ```
+
+Review needs evidence for each item criterion before a slice can be approved; record it with
+`metronome criteria evidence ITEM (--criterion TEXT | --number N) --evidence TEXT --source test|ci|builder|reviewer`
+or `POST /v1/criteria/evidence`. See [Review evidence](review.md#evidence-for-each-acceptance-criterion).
 
 Person-only `metronome mcp --write` exposes confirmed `revise_criteria` with `target` as the item/slice ID,
 `revision`, `criteria` and `reason`. It displays the old and proposed criteria and rechecks owner, status,
@@ -2901,6 +3345,7 @@ The token scope comes from the current brief:
 | Execute | `slice.repo` and nonempty `slice.push_repo` |
 | Release | Every `prs` entry's repository |
 | Plan | `workstream.repos`, authored `item.slices` repositories and `item.earlier_prs` repositories |
+| Refine | `repos`, the workstream's repositories |
 
 `known_repos` never grants access. Owners are grouped case-insensitively. One owner receives
 `METRONOME_GITHUB_TOKEN`; multiple owners receive `METRONOME_GITHUB_TOKEN_<OWNER>`, uppercased
@@ -2917,7 +3362,8 @@ behavior.
 
 Any validation or minting failure still starts the command with no dispatch token variables
 and `METRONOME_GITHUB_TOKEN_ERROR` containing a one-line, secret-free reason. This includes
-empty repositories, invalid owner mappings, missing installations, limit-mode owner mismatch,
+empty repositories outside Refine, invalid owner mappings, missing installations, limit-mode owner
+mismatch,
 invalid response permissions/scope, timeouts and HTTP failures. Multi-owner delivery is
 all-or-nothing. Minting uses a ten-second invocation budget and at most two POST attempts per
 owner, without blocking lease renewal or bypassing poll pacing. Installation-limit mode verifies

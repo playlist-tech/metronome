@@ -1,10 +1,9 @@
-import { Accordion, AccordionDetails, AccordionSummary, Card, CardActionArea, CardContent, Chip, Link, Paper, Stack, Typography } from '@mui/material';
+import { Accordion, AccordionDetails, AccordionSummary, Card, CardActionArea, CardContent, Chip, Link, Stack, Typography } from '@mui/material';
 import { useContext } from 'react';
-import { stages, type Ask, type Board, type HeldThread, type Item, type PR, type ReviewRead, type Run, type Slice, type Workstream } from './api';
+import { type Ask, type Board, type HeldThread, type Item, type PR, type ReviewRead, type Run, type Slice, type Workstream } from './api';
 import { criteriaAskRevisions } from './criteria';
 import { useNow } from './clock';
-import { capacity, capacityState, duration, leaseState, skillRef, skillText, sliceColumn, slotHolders, validRepo, type Lookup, type Stage } from './derive';
-import { emptyStage, StageHealthDot, workstreamLoops } from './Health';
+import { capacity, capacityState, hasCapacity, duration, itemAsks, leaseState, skillRef, skillText, slotHolders, validRepo, type Lookup } from './derive';
 import { autoMergeHoldText, mergeHoldText, proposalText, reviewHoldReleaseHint } from './nextStep';
 import { BoardLink, Navigation } from './Rail';
 import { boardURL } from './route';
@@ -15,7 +14,8 @@ export function statusText(status: string) {
   return status.replaceAll('_', ' ');
 }
 
-export function CapacityChip({ stream, stage, named }: { stream: Workstream; stage: Stage; named?: boolean }) {
+export function CapacityChip({ stream, stage, named }: { stream: Workstream; stage: string; named?: boolean }) {
+  if (!hasCapacity(stream, stage)) return null;
   const { state, tone } = capacityState(stream, stage);
   return <Chip size="small" data-capacity={stage.toLowerCase()} data-tone={tone}
     label={[named && stage, capacity(stream, stage), state].filter(Boolean).join(' · ')} />;
@@ -141,7 +141,7 @@ export function SliceState({ slice, lookup, claimed, dialog }: { slice: Slice; l
   </>;
 }
 
-function prChips(pr: PR, slice: Slice) {
+export function prChips(pr: PR, slice: Slice) {
   const chips: { label: string; tone: Tone }[] = [!pr.checks_recorded ? { label: 'Checks not recorded', tone: 'info' } :
     pr.checks_green ? { label: 'Checks passed', tone: 'ok' } : { label: 'Checks failed', tone: 'danger' }];
   if (slice.merge_hold) chips.push({ label: mergeHoldText(slice.merge_hold), tone: 'warn' });
@@ -186,12 +186,17 @@ export function ItemCard({ item, slice, lookup, selection, changes }: {
     if (release) runs.unshift({ run: release, state: 'release' });
     if (plan) runs.unshift({ run: plan, state: 'planning' });
     const remoteRuns = runs.filter(({ run }) => safeRemoteURL(run.remote_url));
-    const chips = badges(parts, (lookup.itemFlags.get(item.id) ?? []).filter(ask => lookup.slices.get(ask.subject.id)?.status !== 'dropped').length, now, slice);
+    const chips = badges(parts, itemAsks(lookup, item.id).length, now, slice);
     const prParts = (slice ? [slice] : parts).filter(part => part.status !== 'dropped' && part.pr);
     const changed = changes?.has(`item:${item.id}`) || slice && changes?.has(`slice:${slice.id}`) || runs.some(({ run }) => changes?.has(`run:${run.id}`));
     const classes = new Set(runs.map(({ run }) => leaseState(run, now, lookup.leaseSeconds).state).filter(Boolean));
     return <Card component="article" variant="outlined" className={[changed ? 'changed' : '', ...classes].filter(Boolean).join(' ')}
       sx={{ overflowWrap: 'anywhere', '&.changed': { borderColor: 'var(--focus)' },
+        '& .MuiCardContent-root': { p: 1.25, '&:last-child': { pb: 1.25 }, display: 'flex', flexDirection: 'column', gap: 0.25 },
+        '& .MuiTypography-subtitle1': { fontSize: '0.8125rem', lineHeight: 1.3 },
+        '& .MuiTypography-body2': { fontSize: '0.75rem', lineHeight: 1.4 },
+        '& .MuiTypography-caption': { fontSize: '0.6875rem' },
+        '& .MuiChip-root': { height: 20, fontSize: '0.6875rem' },
         '&.lease-expiring': { borderColor: 'var(--warn)' }, '&.lease-expired': { borderColor: 'var(--danger)' } }}>
       <CardActionArea component="a" href={url} onClick={event => open(event, url, cardID)}
         id={cardID} className="card-title" data-key={`${kind}:${id}:title`} data-card={item.id} data-kind={kind} data-id={id} aria-haspopup="dialog">
@@ -223,15 +228,15 @@ export function ItemCard({ item, slice, lookup, selection, changes }: {
           </Stack>}
         </CardContent>
       </CardActionArea>
-      {!!remoteRuns.length && <Stack px={2} pb={1} gap={0.5}>
+      {!!remoteRuns.length && <Stack px={1.25} pb={1} gap={0.5}>
         {remoteRuns.map(({ run }) => <RemoteRunLink key={run.id} run={run} />)}
       </Stack>}
-      {!slice && item.last_release && <Stack px={2} pb={1}><ReleaseReport item={item} /></Stack>}
-      {!!item.labels?.length && <Stack direction="row" flexWrap="wrap" gap={1} px={2} pb={1}>
+      {!slice && item.last_release && <Stack px={1.25} pb={1}><ReleaseReport item={item} /></Stack>}
+      {!!item.labels?.length && <Stack direction="row" flexWrap="wrap" gap={1} px={1.25} pb={1}>
         {item.labels.map(label => <BoardLink key={label} variant="body2"
           selection={{ ...selection, workstream: item.workstream, item: undefined, label }}>{label}</BoardLink>)}
       </Stack>}
-      {!!prParts.length && <Stack px={2} pb={1} gap={0.5}>
+      {!!prParts.length && <Stack px={1.25} pb={1} gap={0.5}>
         {prParts.map(part => <Stack key={part.id} direction="row" gap={0.75} alignItems="center" flexWrap="wrap">
           <PRLink pr={part.pr!} ask={part.merge_hold ? undefined : part.merge_ask} />
           {part.merge_ask?.criteria_out_of_date && <Typography variant="body2" component="span" data-criteria-ask>{criteriaAskRevisions(part.merge_ask)}</Typography>}
@@ -242,21 +247,9 @@ export function ItemCard({ item, slice, lookup, selection, changes }: {
     </Card>;
 }
 
-function stageGroups({ items, slices }: Board): [Array<Item | Slice>, Array<Item | Slice>][] {
-  const ready = items.filter(item => item.status === 'ready').sort((left, right) =>
-    Number(!!right.front) - Number(!!left.front) || left.rank - right.rank || left.id.localeCompare(right.id, undefined, { numeric: true }));
-  return [
-    [ready, items.filter(item => item.status === 'shelved')],
-    [items.filter(item => item.status === 'planning'), []],
-    [slices.filter(slice => sliceColumn(slice) === 'execute'), slices.filter(slice => sliceColumn(slice) === 'up-next')],
-    [slices.filter(slice => sliceColumn(slice) === 'review'), []],
-    [items.filter(item => item.holds_release && item.status !== 'executing' || item.release_wait?.kind === 'slice'), items.filter(item => item.status === 'awaiting_release' && !item.holds_release)],
-  ];
-}
+const holderLocations = { execute: 'in Execute', test: 'in Test', review: 'in Review', 'up-next': 'in Execute’s Up next (not counted)' };
 
-const holderLocations = { execute: 'in Execute', review: 'in Review', 'up-next': 'in Execute’s Up next (not counted)' };
-
-function SlotHolders({ full, board, stage, used, lookup, selection }: {
+export function SlotHolders({ full, board, stage, used, lookup, selection }: {
   full: Board; board: Board; stage: 'execute' | 'review'; used: number; lookup: Lookup; selection: Selection;
 }) {
   const { holders, uncounted, hiddenUncounted } = slotHolders(full, board, stage);
@@ -275,8 +268,21 @@ function SlotHolders({ full, board, stage, used, lookup, selection }: {
     return { slice, location: location + (!column ? mark : '') };
   });
   const split = locations.filter(location => counts.has(location)).map(location => `${counts.get(location)} ${location}`).join(', ');
-  const summary = `Slot holders: ${split}${uncounted ? `. ${nonholders} none` : ''}`;
-  return <Accordion data-slot-holders disableGutters elevation={0}
+  const reserved = new Set<string>();
+  let inReview = 0;
+  let reservedCount = 0;
+  let unplaced = 0;
+  for (const { column } of holders) {
+    if (column === 'review') inReview++;
+    else if (column === 'execute' || column === 'up-next') { reserved.add('Execute'); reservedCount++; }
+    else if (column === 'test') { reserved.add('Test'); reservedCount++; }
+    else unplaced++;
+  }
+  const reviewLine = `${inReview} in review${reservedCount ? ` · ${reservedCount} reserved by ${['Execute', 'Test'].filter(name => reserved.has(name)).join(' and ')}` : ''}${unplaced ? ` · ${unplaced} with no slice card` : ''}`;
+  // Review's line is exactly the reservation summary; cards holding no slot are noted on their own line below it.
+  const summary = stage === 'review' ? reviewLine : `Slot holders: ${split}${uncounted ? `. ${nonholders} none` : ''}`;
+  return <>
+    <Accordion data-slot-holders disableGutters elevation={0}
     sx={{ mt: 1, bgcolor: 'transparent', border: '1px dashed var(--border)', borderRadius: 'var(--radius-m)', '&::before': { display: 'none' } }}>
     <AccordionSummary id={`holders-${stage}`} aria-controls={`holders-${stage}-details`}
       sx={{ minHeight: 40, fontSize: '0.8125rem', color: 'var(--muted)' }}>{summary}</AccordionSummary>
@@ -288,61 +294,9 @@ function SlotHolders({ full, board, stage, used, lookup, selection }: {
         </Typography>)}
       </Stack>
     </AccordionDetails>
-  </Accordion>;
-}
-
-export function Columns({ board, full, workstream, lookup, selection, changes }: {
-  board: Board; full: Board; workstream: Workstream; lookup: Lookup; selection: Selection; changes?: Set<string>;
-}) {
-  const groups = stageGroups(board);
-  const totals = stageGroups(full);
-  const loops = workstreamLoops(board, workstream.name);
-  const cards = (entries: Array<Item | Slice>) => entries.map(entry => <ItemCard key={entry.id} {...{ lookup, selection, changes }}
-    {...('item_id' in entry ? { item: lookup.items.get(entry.item_id)!, slice: entry } : { item: entry })} />);
-  function collapse(key: string, title: string, entries: Array<Item | Slice>) {
-    return <Accordion disableGutters elevation={0} data-key={key} slotProps={{ transition: { unmountOnExit: true } }}
-      sx={{ bgcolor: 'transparent', border: '1px dashed var(--border)', borderRadius: 'var(--radius-m)', '&::before': { display: 'none' } }}>
-      <AccordionSummary sx={{ minHeight: 40, fontSize: '0.8125rem', color: 'var(--muted)' }}>{title}</AccordionSummary>
-      <AccordionDetails sx={{ pt: 0 }}><Stack spacing={1}>{cards(entries)}</Stack></AccordionDetails>
-    </Accordion>;
-  }
-  return <Stack id="columns" direction="row" gap={1.5} sx={{ overflowX: 'auto', pb: 2,
-    '@media (max-width: 767px)': { flexDirection: 'column' } }}>
-    {stages.map((stage, index) => {
-      const key = stage.toLowerCase() as Lowercase<typeof stage>;
-      const used = workstream.usage[key];
-      const limit = workstream.limits[key];
-      const [primary, secondary] = groups[index];
-      const [allPrimary, allSecondary] = totals[index];
-      const shown = stage === 'Ready' ? primary.slice(0, 20) : primary;
-      return <Paper key={stage} data-stage={key} role="group" aria-label={`${stage}: ${used} of ${limit} used`}
-        elevation={0} sx={{ flex: '1 1 180px', minWidth: 175, p: 1.5, bgcolor: theme => theme.palette.surface2,
-          border: '1px solid var(--border)',
-          '@media (max-width: 767px)': { flexBasis: 'auto', minWidth: 0 } }}>
-        <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={0.5} pb={1} sx={{ borderBottom: '1px solid var(--border)' }}>
-          <Stack direction="row" alignItems="center" gap={0.25} minWidth={0}>
-            <Typography id={`stage-${key}`} component="h2" variant="h6" sx={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text)' }}>
-              {stage}
-            </Typography>
-            <StageHealthDot stage={stage} loops={loops} />
-          </Stack>
-          <CapacityChip stream={workstream} stage={stage} />
-        </Stack>
-        {(key === 'execute' || key === 'review') && <SlotHolders stage={key} {...{ full, board, used, lookup, selection }} />}
-        <Stack spacing={1} mt={1.25}>
-          {(selection.label || selection.filter === 'mine') && <Typography color="text.secondary">
-            Showing {primary.length + secondary.length} of {allPrimary.length + allSecondary.length}
-          </Typography>}
-          {shown.length ? cards(shown) : <Typography data-empty={key} color="text.secondary">
-            {allPrimary.length ? `No matching cards in ${stage}.` : emptyStage(stage, loops)}
-          </Typography>}
-          {primary.length > shown.length && collapse(`ready:${workstream.name}`, `${primary.length - shown.length} more in Ready`, primary.slice(20))}
-          {!!secondary.length && (stage === 'Ready' ? collapse(`shelved:${workstream.name}`, `${secondary.length} shelved`, secondary) : <>
-            <Typography color="text.secondary">{stage === 'Execute' ? 'Up next (not counted)' : 'Awaiting release (not counted)'}</Typography>
-            {cards(secondary)}
-          </>)}
-        </Stack>
-      </Paper>;
-    })}
-  </Stack>;
+  </Accordion>
+    {stage === 'review' && uncounted > 0 && <Typography data-slot-note variant="body2" color="text.secondary" mt={1}>
+      {nonholders} no {stageName} slot
+    </Typography>}
+  </>;
 }

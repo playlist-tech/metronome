@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -150,5 +151,21 @@ func TestSourceAdoptPreviousStoredTarget(t *testing.T) {
 	wantEventTypes(t, h.ok(h.eng.IntakeSource(ctx(), "operator", "", ws, name, items)), flow.EvItemRestored)
 	if after := h.item("I1"); after.Status != flow.ItemReady || !after.AddedAt.Equal(first.AddedAt) || flow.SourceTargetID(after.SourceTarget) != result.Moves[0].SourceTargetID {
 		t.Fatalf("destination did not restore the same item: %+v", after)
+	}
+}
+
+func TestSourceAdoptRefusesAWatcherSource(t *testing.T) {
+	h := watcherHarness(t, flow.WatchSpec{Component: "checkout", DedupeKey: "fingerprint", Owner: "pat"})
+	before := h.eng.LastSeq()
+	_, err := h.eng.PrecheckSourceAdoption(ctx(), "operator", "", "default", "checkout-watch", []string{"ACME-1"})
+	wantCode(t, err, flow.CodeConflict)
+	if !strings.Contains(err.Error(), `source "checkout-watch" is a watcher`) {
+		t.Fatalf("refusal does not name the watcher source: %v", err)
+	}
+	items := sourceItems(1)
+	_, err = h.eng.AdoptSourceItems(ctx(), "operator", "", "default", "checkout-watch", []string{items[0].Ref}, items, false)
+	wantCode(t, err, flow.CodeConflict)
+	if h.eng.LastSeq() != before {
+		t.Fatal("refused adoption wrote events")
 	}
 }

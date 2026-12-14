@@ -1,0 +1,343 @@
+package api_test
+
+import (
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/supervise"
+)
+
+func boardStagesPage(t *testing.T) *boardBrowser {
+	t.Helper()
+	boardBrowserPath(t)
+	eng, storage := boardEngine(t)
+	boardRequireResult(t)(eng.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "EX-1", Title: "Example work", Owner: "pat"}}))
+	svc := api.NewService()
+	svc.Ready(eng, storage)
+	return openBoardBrowser(t, svc)
+}
+
+const boardStagesNoDisplayInURL = `['collapsed', 'open', 'backlog', 'density'].every(key => !new URLSearchParams(location.search).has(key))`
+
+func boardStagesSaved(workstream, want string) string {
+	return `(localStorage.getItem(` + strconv.Quote("metronome.board."+workstream) + `) ?? '{}') === ` + strconv.Quote(want)
+}
+
+func (b *boardBrowser) openLink(path, kept string) {
+	b.t.Helper()
+	previous := b.eval(`performance.timeOrigin`)
+	b.call("Page.navigate", map[string]string{"url": b.origin + path}, true)
+	b.waitFor(`performance.timeOrigin !== ` + string(previous) + ` && location.href === ` + strconv.Quote(b.origin+kept))
+	b.waitFor(`document.getElementById('updated')?.textContent.startsWith('Last updated')`)
+}
+
+const boardStagesDrag = `(id, target) => {
+	const source = document.querySelector('[data-draggable-finish="' + id + '"], [data-draggable-backlog="' + id + '"]');
+	const transfer = new DataTransfer();
+	source.dispatchEvent(new DragEvent('dragstart', {bubbles: true, dataTransfer: transfer}));
+	return new Promise(resolve => setTimeout(() => {
+		const column = document.querySelector('[data-stage="' + target + '"]');
+		const state = {drop: column.dataset.drop || '', title: column.title, hint: column.querySelector('[data-drop-hint]')?.textContent || ''};
+		const accepted = !column.dispatchEvent(new DragEvent('dragover', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+		if (accepted) column.dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+		else source.dispatchEvent(new DragEvent('dragend', {bubbles: true, dataTransfer: transfer}));
+		setTimeout(() => resolve({...state, accepted}), 100);
+	}, 100));
+}`
+
+func TestBoardPageStagesDefaultBoardIsFullStage(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&stages=five")
+	page.waitFor(`document.querySelector('[data-id="I1"]')`)
+	page.check(`document.querySelector('[data-stage="deploy"]') && document.querySelector('[data-key="view:done"]') && !document.querySelector('[data-stage="ready"]')`)
+}
+
+func TestBoardPageStagesCollapseEmpty(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default")
+	page.waitFor(`document.querySelector('[data-stage="done"]')`)
+	page.check(`[...document.querySelectorAll('[data-stage]')].map(node => node.dataset.stage).join() === 'backlog,refine,plan,execute,test,review,deploy,release,done'`)
+	page.check(`[...document.querySelectorAll('[data-collapsed]')].map(node => node.dataset.stage).join() === 'refine,plan,execute,test,review,deploy,release,done'`)
+	page.click(`[data-stage="refine"]`)
+	page.waitFor(`!document.querySelector('[data-stage="refine"]').hasAttribute('data-collapsed') && ` + boardStagesSaved("default", `{"open":["refine"]}`) + ` && ` + boardStagesNoDisplayInURL)
+	page.click(`[data-key="collapse-backlog"]`)
+	page.waitFor(`document.querySelector('[data-stage="backlog"]').hasAttribute('data-collapsed') && ` + boardStagesSaved("default", `{"collapsed":["backlog"],"open":["refine"]}`) + ` && ` + boardStagesNoDisplayInURL)
+	page.check(`document.querySelector('[data-key="view:done"]')`)
+}
+
+func TestBoardPageStagesHeaderAndToggles(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-stage="backlog"] [data-stage-header]')`)
+	page.check(`[...document.querySelectorAll('[data-collapsed]')].map(node => node.dataset.stage).join() === 'done'`)
+	page.check(`[...document.querySelectorAll('[data-stage-header]')].every(header => {
+		const toggle = header.querySelector('[data-key^="collapse-"]');
+		const top = header.getBoundingClientRect().top;
+		const badge = header.querySelector('[data-monitor-badge]');
+		return toggle && Math.round(toggle.getBoundingClientRect().top - top) === 0 && toggle.getAttribute('aria-expanded') === 'true' &&
+			(!badge || badge.getBoundingClientRect().top >= toggle.getBoundingClientRect().bottom);
+	})`)
+	page.check(`document.querySelector('[data-stage="backlog"] [data-monitor-badge]')`)
+	page.click(`[data-key="collapse-review"]`)
+	page.waitFor(`document.querySelector('[data-stage="review"][data-collapsed]')?.getAttribute('aria-label').includes('need attention')`)
+	page.click(`[data-key="phase:build"]`)
+	page.waitFor(`['execute', 'test', 'review'].every(stage => document.querySelector('[data-stage="' + stage + '"][data-collapsed]')) && document.querySelector('[data-key="phase:build"]').getAttribute('aria-expanded') === 'false'`)
+	page.click(`[data-key="phase:build"]`)
+	page.waitFor(`['execute', 'test', 'review'].every(stage => !document.querySelector('[data-stage="' + stage + '"][data-collapsed]'))`)
+	page.click(`[data-key="columns-menu"]`)
+	page.click(`[data-key="columns:collapse"]`)
+	page.waitFor(`document.querySelectorAll('[data-collapsed]').length === 9`)
+	page.click(`[data-key="columns-menu"]`)
+	page.click(`[data-key="columns:expand"]`)
+	page.waitFor(`document.querySelectorAll('[data-collapsed]').length === 0`)
+	page.click(`[data-key="columns-menu"]`)
+	page.click(`[data-key="columns:reset"]`)
+	page.waitFor(`[...document.querySelectorAll('[data-collapsed]')].map(node => node.dataset.stage).join() === 'done' && ` + boardStagesSaved("default", `{}`) + ` && ` + boardStagesNoDisplayInURL)
+	page.click(`[data-key="columns-menu"]`)
+	page.waitFor(`document.querySelector('[data-key="columns:reset"]')?.getAttribute('aria-disabled') === 'true'`)
+}
+
+func TestBoardPageStagesDone(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-stage="done"][data-collapsed]')?.getAttribute('aria-label').startsWith('Done: 57')`)
+	page.click(`[data-stage="done"]`)
+	page.waitFor(`document.querySelectorAll('[data-done-card]').length === 20`)
+	page.click(`[data-key="done-more-column"]`)
+	page.waitFor(`document.querySelectorAll('[data-done-card]').length === 40 && document.querySelector('[data-key="done-more-column"]').textContent === 'Show 17 more'`)
+	page.click(`[data-key="done-all"]`)
+	page.waitFor(`document.querySelector('[data-done-view]') && document.querySelectorAll('[data-done-row]').length === 20 && new URLSearchParams(location.search).get('view') === 'done'`)
+	page.click(`[data-key="done-more"]`)
+	page.waitFor(`document.querySelectorAll('[data-done-row]').length === 40`)
+	page.click(`[data-key="done-filter:released"]`)
+	page.waitFor(`document.querySelectorAll('[data-done-row]').length === 13 && document.querySelector('[data-done-view] [role="status"]').textContent === 'Showing 13 of 13'`)
+	page.click(`[data-done-row] a`)
+	page.waitFor(`document.querySelector('[role="dialog"]')?.textContent.includes('done')`)
+}
+
+func TestBoardPageStagesViewStateSurvivesNavigation(t *testing.T) {
+	kept := `new URLSearchParams(location.search).get('off') === 'test' && ` + boardStagesNoDisplayInURL + ` && ` +
+		boardStagesSaved("default", `{"collapsed":["backlog"],"open":["done"],"density":"compact"}`)
+	const restored = `document.querySelector('[data-stage="backlog"][data-collapsed]') && document.querySelector('[data-stage="done"]:not([data-collapsed])') &&
+		!document.querySelector('[data-stage="test"]') && document.querySelector('[data-key="density-toggle"]')?.getAttribute('aria-pressed') === 'true'`
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&fill=1&off=test")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-stage="done"][data-collapsed]')`)
+	page.click(`[data-key="collapse-backlog"]`)
+	page.click(`[data-stage="done"]`)
+	page.click(`[data-key="density-toggle"]`)
+	page.waitFor(kept + ` && ` + restored)
+	page.check(`(() => {
+		const query = new URL(document.querySelector('[data-key="view:done"]').href).searchParams;
+		return query.get('view') === 'done' && query.get('off') === 'test' &&
+			['collapsed', 'open', 'backlog', 'density'].every(key => !query.has(key));
+	})()`)
+	page.click(`[data-key="done-all"]`)
+	page.waitFor(`document.querySelector('[data-done-view]') && new URLSearchParams(location.search).get('view') === 'done' && ` + kept)
+	page.click(`[data-key="done-back"]`)
+	page.waitFor(`!new URLSearchParams(location.search).has('view') && ` + kept + ` && ` + restored)
+	page.click(`a[data-key^="done-card:"]`)
+	page.waitFor(`document.querySelector('[role="dialog"]') && location.pathname.startsWith('/items/') && ` + kept)
+	page.click(`[data-key="detail:close"]`)
+	page.waitFor(`!document.querySelector('[role="dialog"]') && location.pathname === '/' && ` + kept + ` && ` + restored)
+	page.check(`document.querySelector('[data-synthetic-label]')`)
+	page.open("/?workstream=default&fill=1&off=test")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && ` + kept + ` && ` + restored)
+}
+
+func TestBoardPageStagesFinishByDrag(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-draggable-finish="R5"]')`)
+	page.check(`(async () => {
+		const drag = ` + boardStagesDrag + `;
+		const refused = await drag('R2', 'done');
+		return refused.drop === 'refused' && !refused.accepted && refused.title.includes('still rolling out') && !document.querySelector('[role="dialog"]');
+	})()`)
+	page.check(`(async () => {
+		const drag = ` + boardStagesDrag + `;
+		const member = await drag('syn-30', 'done');
+		return member.drop === 'refused' && member.title.includes('finishes with New checkout totals');
+	})()`)
+	page.check(`(async () => {
+		const drag = ` + boardStagesDrag + `;
+		const accepted = await drag('R5', 'done');
+		return accepted.drop === 'ok' && accepted.accepted && document.querySelector('#finish-title')?.textContent === 'Sign off Usage report export?';
+	})()`)
+	page.click(`[data-key="finish-confirm"]`)
+	page.waitFor(`[...document.querySelectorAll('[role="status"]')].some(node => node.textContent.includes('you would sign off Usage report export') && node.textContent.includes('Nothing changed'))`)
+	page.click(`[data-key="mark-deployed:syn-33"]`)
+	page.waitFor(`document.querySelector('#finish-title')?.textContent === 'Record that SYN-133 is deployed?'`)
+}
+
+func TestBoardPageStagesRunnerPicker(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-draggable-backlog]')`)
+	page.check(`(async () => {
+		const drag = ` + boardStagesDrag + `;
+		const id = document.querySelector('[data-draggable-backlog]').dataset.draggableBacklog;
+		const result = await drag(id, 'refine');
+		return result.accepted && result.hint === 'Drop, then choose a cloud or local runner';
+	})()`)
+	page.waitFor(`document.querySelector('#runner-picker-title')`)
+	page.check(`(() => {
+		const dialog = document.querySelector('[role="dialog"]');
+		const keys = [...dialog.querySelectorAll('[data-key^="runner:"]')].map(node => node.dataset.key).join();
+		return keys === 'runner:any,runner:cloud-runner,runner:cloud-runner-large,runner:laptop-runner,runner:desktop-runner' &&
+			dialog.textContent.includes('Your runners') && dialog.textContent.includes("Other people's runners are not listed");
+	})()`)
+	page.click(`[data-key="runner:cloud-runner"]`)
+	page.waitFor(`[...document.querySelectorAll('[role="status"]')].some(node => node.textContent.includes('would be assigned to cloud-runner') && node.textContent.includes('Nothing changed'))`)
+}
+
+func TestBoardPageStagesViewStateFollowsHistory(t *testing.T) {
+	const plain = `document.querySelector('[data-stage="backlog"]:not([data-collapsed])') && document.querySelector('[data-stage="test"]') &&
+		document.querySelector('[data-key="density-toggle"]')?.getAttribute('aria-pressed') === 'false'`
+	const chosen = `document.querySelector('[data-stage="backlog"][data-collapsed]') &&
+		document.querySelector('[data-key="density-toggle"]')?.getAttribute('aria-pressed') === 'true'`
+	saved := boardStagesSaved("default", `{"collapsed":["backlog"],"density":"compact"}`)
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && ` + plain)
+	page.check(`(() => {
+		history.pushState(null, '', '/?workstream=default&fill=1&collapsed=backlog&off=test&density=compact');
+		window.dispatchEvent(new PopStateEvent('popstate'));
+		return true;
+	})()`)
+	page.waitFor(chosen + ` && !document.querySelector('[data-stage="test"]') && location.search === '?workstream=default&fill=1&off=test' && ` + saved)
+	page.check(`(history.back(), true)`)
+	page.waitFor(`location.search === '?workstream=default&fill=1' && document.querySelector('[data-stage="test"]') && ` + chosen + ` && ` + saved)
+	page.check(`(history.forward(), true)`)
+	page.waitFor(`location.search === '?workstream=default&fill=1&off=test' && !document.querySelector('[data-stage="test"]') && ` + chosen + ` && ` + saved)
+	page.click(`[data-key="view:done"]`)
+	page.waitFor(`document.querySelector('[data-done-view]') && new URLSearchParams(location.search).get('view') === 'done'`)
+	page.check(`(history.back(), true)`)
+	page.waitFor(`!document.querySelector('[data-done-view]') && !new URLSearchParams(location.search).has('view') && ` + chosen)
+	page.check(`(history.forward(), true)`)
+	page.waitFor(`document.querySelector('[data-done-view]') && new URLSearchParams(location.search).get('view') === 'done' && ` + boardStagesNoDisplayInURL + ` && ` + saved)
+}
+
+func TestBoardPageStagesChoicesSurviveNavigation(t *testing.T) {
+	page := boardStagesPage(t)
+	page.openLink("/?workstream=default&fill=1&off=test&density=compact", "/?workstream=default&fill=1&off=test")
+	page.waitFor(`document.querySelector('[data-stage="review"] [data-key="collapse-review"]')`)
+	page.click(`[data-key="collapse-review"]`)
+	saved := boardStagesSaved("default", `{"collapsed":["review"],"density":"compact"}`)
+	page.waitFor(saved)
+	kept := `new URLSearchParams(location.search).get('off') === 'test' && ` + boardStagesNoDisplayInURL + ` && ` + saved + ` &&
+		document.querySelector('[data-stage="review"][data-collapsed]') && !document.querySelector('[data-stage="test"]') && document.querySelector('[data-compact-card]')`
+	page.click(`[data-key="view:done"]`)
+	page.waitFor(`document.querySelector('[data-done-view]')`)
+	page.check(boardStagesNoDisplayInURL + ` && ` + saved)
+	page.click(`[data-key="done-back"]`)
+	page.waitFor(kept)
+	page.click(`[data-compact-card] a`)
+	page.waitFor(`document.querySelector('[role="dialog"]') && location.pathname.startsWith('/items/') && ` + boardStagesNoDisplayInURL + ` && ` + saved)
+	page.key("Escape")
+	page.waitFor(`!document.querySelector('[role="dialog"]') && location.pathname === '/'`)
+	page.check(kept)
+	page.click(`[data-key="view:board"]`)
+	page.waitFor(kept)
+}
+
+func TestBoardPageStagesReleaseTagOpensReleaseColumn(t *testing.T) {
+	page := boardStagesPage(t)
+	page.openLink("/?workstream=default&fill=1&collapsed=release", "/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-stage="release"][data-collapsed]') && document.querySelector('[data-release-tag]')`)
+	page.click(`[data-release-tag]`)
+	page.waitFor(`(() => {
+		const id = document.querySelector('[data-release-tag]').dataset.releaseTag;
+		return document.querySelector('[data-stage="release"]:not([data-collapsed]) [data-release="' + id + '"]') && ` + boardStagesSaved("default", `{}`) + `;
+	})()`)
+	page.open("/?workstream=default&fill=1&off=release")
+	page.waitFor(`document.querySelector('[data-release-tag]')`)
+	page.check(`!document.querySelector('[data-stage="release"]') && !document.querySelector('[data-release-tag]').matches('[role="button"]')`)
+}
+
+func TestBoardPageStagesNarrowIgnoresCompact(t *testing.T) {
+	page := boardStagesPage(t)
+	page.viewport(390, 844)
+	page.openLink("/?workstream=default&fill=1&density=compact", "/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-key^="mark-deployed:"]')`)
+	page.check(`!document.querySelector('[data-compact-card]') && !document.querySelector('[data-key="density-toggle"]') && ` + boardStagesSaved("default", `{"density":"compact"}`))
+}
+
+func TestBoardPageStagesPhaseHiddenWhenAllStagesOff(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&fill=1&off=deploy,release")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-stage="done"]')`)
+	page.check(`!document.querySelector('[data-key="phase:ship"]') && !document.querySelector('[data-phase="ship"]')`)
+	page.check(`['prepare', 'build', 'finished'].every(phase => document.querySelector('[data-key="phase:' + phase + '"]'))`)
+	page.check(`!document.querySelector('[data-stage="deploy"]') && !document.querySelector('[data-stage="release"]')`)
+}
+
+const boardStagesDoneClearOfFooter = `(() => {
+	const scroller = document.querySelector('main');
+	scroller.scrollTop = scroller.scrollHeight;
+	const footer = document.querySelector('#updated').parentElement.getBoundingClientRect();
+	const rows = document.querySelectorAll('[data-done-row]');
+	const targets = [rows[rows.length - 1], document.querySelector('[data-done-view] [role="status"]'), document.querySelector('[data-key="done-more"]')];
+	return targets.every(target => {
+		const box = target.getBoundingClientRect();
+		const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+		return box.height > 0 && box.bottom <= footer.top && box.bottom <= innerHeight && target.contains(hit);
+	});
+})()`
+
+func TestBoardPageStagesDonePageClearsFooter(t *testing.T) {
+	page := boardStagesPage(t)
+	page.viewport(1360, 900)
+	page.open("/?workstream=default&fill=1&view=done")
+	page.waitFor(`document.querySelectorAll('[data-done-row]').length === 20 && document.querySelector('[data-key="done-more"]')?.textContent === 'Load 20 more'`)
+	page.check(boardStagesDoneClearOfFooter)
+	page.click(`[data-key="done-more"]`)
+	page.waitFor(`document.querySelectorAll('[data-done-row]').length === 40 && document.querySelector('[data-key="done-more"]')?.textContent === 'Load 17 more'`)
+	page.check(boardStagesDoneClearOfFooter)
+}
+
+func TestBoardPageStagesMonitorsAreThisWorkstreamsWatchers(t *testing.T) {
+	boardBrowserPath(t)
+	eng, storage := boardEngine(t)
+	boardRequireResult(t)(eng.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "EX-1", Title: "Example work", Owner: "pat"}}))
+	clock := func() time.Time { return time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC) }
+	health := supervise.NewHealth(clock, nil)
+	health.Register([]supervise.Loop{
+		{Name: "intake default/backlog", Workstream: "default", Kind: "intake", Target: "backlog"},
+		{Name: "intake default/errors", Workstream: "default", Kind: "intake", Target: "errors", Watcher: true},
+		{Name: "dispatch default/laptop", Workstream: "default", Kind: "dispatch", Target: "laptop", Stage: "execute"},
+		{Name: "publish default/board", Workstream: "default", Kind: "publish", Target: "board"},
+		{Name: "intake team/errors", Workstream: "team", Kind: "intake", Target: "errors", Watcher: true},
+		{Name: "github poll", Kind: "github_poll"},
+	})
+	svc := api.NewService()
+	svc.Health(health)
+	svc.Ready(eng, storage)
+	page := openBoardBrowser(t, svc)
+	page.open("/?workstream=default")
+	page.waitFor(`document.querySelector('[data-key="monitors-toggle"]')?.textContent.trim() === 'Monitors 1'`)
+	page.check(`[...document.querySelectorAll('[data-monitors] .MuiChip-label')].map(node => node.textContent).join() === 'errors'`)
+	page.click(`[data-key="monitors-toggle"]`)
+	page.waitFor(`document.querySelector('[role="dialog"] [data-monitors-dialog="list"]')`)
+	page.check(`document.querySelectorAll('[data-monitor]').length === 1 && document.querySelector('[data-monitor]').textContent.startsWith('errors')`)
+	page.check(`document.querySelector('[data-stage="backlog"] [data-monitor-badge]')?.textContent === '1 watching'`)
+	page.check(`!document.querySelector('[data-stage="release"] [data-monitor-badge]')`)
+}
+
+func TestBoardPageStagesLinkedChoicesApplyOnce(t *testing.T) {
+	page := boardStagesPage(t)
+	page.openLink("/?workstream=default&fill=1&collapsed=backlog&open=done&density=compact", "/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-stage="backlog"][data-collapsed]') &&
+		document.querySelector('[data-stage="done"]:not([data-collapsed])') && document.querySelector('[data-compact-card]')`)
+	page.check(boardStagesSaved("default", `{"collapsed":["backlog"],"open":["done"],"density":"compact"}`))
+	page.click(`[data-stage="backlog"]`)
+	page.waitFor(`document.querySelector('[data-stage="backlog"]:not([data-collapsed])') && ` + boardStagesSaved("default", `{"open":["done"],"density":"compact"}`))
+	page.open("/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && document.querySelector('[data-stage="backlog"]:not([data-collapsed])') &&
+		document.querySelector('[data-stage="done"]:not([data-collapsed])') && document.querySelector('[data-compact-card]')`)
+	page.openLink("/?workstream=default&fill=1&backlog=collapsed", "/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-stage="backlog"][data-collapsed]') && ` + boardStagesSaved("default", `{"collapsed":["backlog"],"density":"compact"}`))
+}

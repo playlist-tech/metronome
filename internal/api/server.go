@@ -30,6 +30,7 @@ type Board struct {
 	Forks        map[string]string          `json:"forks,omitempty"`
 	ReleaseRuns  []flow.Run                 `json:"release_runs,omitempty"`
 	PlanRuns     []flow.Run                 `json:"plan_runs,omitempty"`
+	RefineRuns   []flow.Run                 `json:"refine_runs,omitempty"`
 	LeaseSeconds int64                      `json:"lease_seconds"`
 	Workstreams  []flow.WorkstreamView      `json:"workstreams"`
 	Limits       flow.Limits                `json:"limits"`
@@ -42,6 +43,7 @@ type Board struct {
 	LoopsSince   *time.Time                 `json:"loops_since,omitempty"`
 	Proposals    map[string]BoardProposal   `json:"proposals,omitempty"`
 	ReviewReads  map[string]BoardReviewRead `json:"review_reads"`
+	Releases     []flow.BoardRelease        `json:"releases,omitempty"`
 }
 
 func (b Board) ItemOwner(itemID string) string {
@@ -70,6 +72,25 @@ type IntakeRequest struct {
 	Source     string              `json:"source,omitempty"`
 	Workstream string              `json:"workstream"`
 	Items      *[]flow.BacklogItem `json:"items"`
+	Findings   *[]flow.Finding     `json:"findings,omitempty"`
+}
+
+type RankConfirmAboveRequest struct {
+	ConfirmAbove int `json:"confirm_above"`
+}
+
+type RankRequest struct {
+	By flow.RankSource `json:"by"`
+	flow.RankResult
+}
+
+type RankConfirmRequest struct {
+	Rank   *int   `json:"rank,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+type FindingReactionRequest struct {
+	Reaction flow.FindingReactionKind `json:"reaction"`
 }
 
 type PublishBatch = flow.PublishBatch
@@ -99,6 +120,28 @@ type PlanClaimRequest struct {
 }
 
 type ReleaseClaimRequest = flow.ReleaseClaimRequest
+
+type DeployClaimRequest = flow.DeployClaimRequest
+
+type DeployReportRequest struct {
+	flow.DeployResult
+	RemoteTerminated bool `json:"remote_terminated,omitempty"`
+}
+
+func (req *DeployReportRequest) UnmarshalJSON(data []byte) error {
+	if !utf8.Valid(data) {
+		return errors.New("deploy result must be valid UTF-8")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	type wire DeployReportRequest
+	return dec.Decode((*wire)(req))
+}
+
+type DeployDoneRequest struct {
+	Link string `json:"link,omitempty"`
+	Note string `json:"note,omitempty"`
+}
 
 type ReleaseReportRequest struct {
 	flow.ReleaseReport
@@ -132,6 +175,7 @@ type RunProposeRequest struct {
 	ItemID           string              `json:"item_id"`
 	Slices           []flow.SliceSpec    `json:"slices"`
 	Decisions        []flow.PlanDecision `json:"decisions,omitempty"`
+	Release          *flow.ReleaseChoice `json:"release,omitempty"`
 }
 
 type ReposRequest struct {
@@ -142,10 +186,16 @@ type GroupsRequest struct {
 	Groups []string `json:"groups"`
 }
 
+type StagesRequest struct {
+	Stages     []string             `json:"stages"`
+	StageSkips []flow.StageSkipRule `json:"stage_skips"`
+}
+
 type ProposeRequest struct {
 	Slices    []flow.SliceSpec    `json:"slices"`
 	Decisions []flow.PlanDecision `json:"decisions,omitempty"`
 	Approver  string              `json:"approver"`
+	Release   *flow.ReleaseChoice `json:"release,omitempty"`
 }
 
 type ApproveRequest struct {
@@ -234,6 +284,18 @@ type FixForwardRequest struct {
 
 type ReleaseDoneRequest struct {
 	ExpectedWait *flow.ReleaseWaitRef `json:"expected_wait,omitempty"`
+}
+
+type ReleaseJoinRequest struct {
+	ItemID string `json:"item_id"`
+}
+
+type RolloutStepRequest struct {
+	Step int `json:"step"`
+}
+
+type ReleaseSignOffRequest struct {
+	Note string `json:"note,omitempty"`
 }
 
 func (req *ItemOwnerRequest) UnmarshalJSON(data []byte) error {
@@ -352,6 +414,10 @@ type OwnerOnClaimRequest struct {
 	OwnerOnClaim string `json:"owner_on_claim"`
 }
 
+type PlanAutoStartRequest struct {
+	PlanAutoStart bool `json:"plan_auto_start"`
+}
+
 type SliceDropRequest struct {
 	Reason string `json:"reason,omitempty"`
 	flow.SliceDropPreconditions
@@ -380,6 +446,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("GET /favicon.svg", asset("favicon.svg", "image/svg+xml"))
 	mux.HandleFunc("GET /v1/whoami", s.whoami)
 	mux.HandleFunc("GET /v1/board", s.board)
+	mux.HandleFunc("GET /v1/board/finished", s.finished)
 	mux.HandleFunc("POST /v1/slices/{id}/drop", command(func(r *http.Request, c call, req SliceDropRequest) (flow.Result, error) {
 		if flow.HoldsRunToken(req.Reason) || githubapp.Redact(req.Reason) != req.Reason {
 			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "drop reason must not contain credentials"}
@@ -392,7 +459,44 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("POST /v1/runs/{id}/release-report", command(func(r *http.Request, c call, req ReleaseReportRequest) (flow.Result, error) {
 		return eng.ReportReleaseWithConfirmation(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.ReleaseReport, req.RemoteTerminated)
 	}))
+	mux.HandleFunc("POST /v1/deploy/claims", command(func(r *http.Request, c call, req DeployClaimRequest) (flow.Result, error) {
+		return eng.ClaimDeploy(r.Context(), c.actor, c.requestID, req)
+	}))
+	mux.HandleFunc("POST /v1/runs/{id}/deploy-report", command(func(r *http.Request, c call, req DeployReportRequest) (flow.Result, error) {
+		return eng.ReportDeploy(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.DeployResult, req.RemoteTerminated)
+	}))
+	mux.HandleFunc("POST /v1/items/{id}/deploy-done", command(func(r *http.Request, c call, req DeployDoneRequest) (flow.Result, error) {
+		return eng.RecordDeploy(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Link, req.Note)
+	}))
 	mux.HandleFunc("GET /v1/items/{id}/release-history", s.releaseHistory)
+	registerRefine(mux, eng)
+	registerRunners(mux, eng)
+	mux.HandleFunc("GET /v1/releases", s.plannedReleases)
+	mux.HandleFunc("GET /v1/releases/{id}", s.plannedRelease)
+	mux.HandleFunc("POST /v1/releases", command(func(r *http.Request, c call, req flow.CreateReleaseRequest) (flow.Result, error) {
+		return eng.CreatePlannedRelease(r.Context(), c.actor, c.requestID, req)
+	}))
+	mux.HandleFunc("POST /v1/releases/{id}/join", command(func(r *http.Request, c call, req ReleaseJoinRequest) (flow.Result, error) {
+		return eng.JoinPlannedRelease(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.ItemID)
+	}))
+	mux.HandleFunc("POST /v1/items/{id}/planned-release", command(func(r *http.Request, c call, req flow.ReleaseChoice) (flow.Result, error) {
+		return eng.ProposeRelease(r.Context(), c.actor, c.requestID, r.PathValue("id"), req)
+	}))
+	mux.HandleFunc("POST /v1/runs/{id}/planned-release", command(func(r *http.Request, c call, req flow.ReleaseChoice) (flow.Result, error) {
+		return eng.ProposeRunRelease(r.Context(), c.actor, c.requestID, r.PathValue("id"), req)
+	}))
+	mux.HandleFunc("POST /v1/releases/{id}/steps", command(func(r *http.Request, c call, req flow.RolloutReport) (flow.Result, error) {
+		return eng.ReportRolloutStep(r.Context(), c.actor, c.requestID, r.PathValue("id"), req)
+	}))
+	mux.HandleFunc("POST /v1/releases/{id}/advance", command(func(r *http.Request, c call, req RolloutStepRequest) (flow.Result, error) {
+		return eng.AdvanceRollout(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Step)
+	}))
+	mux.HandleFunc("POST /v1/releases/{id}/resume", command(func(r *http.Request, c call, req RolloutStepRequest) (flow.Result, error) {
+		return eng.ResumeRollout(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Step)
+	}))
+	mux.HandleFunc("POST /v1/releases/{id}/signoff", command(func(r *http.Request, c call, req ReleaseSignOffRequest) (flow.Result, error) {
+		return eng.SignOffPlannedRelease(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Note)
+	}))
 	mux.HandleFunc("POST /v1/plan/claims", command(func(r *http.Request, c call, req PlanClaimRequest) (flow.Result, error) {
 		if req.Assigned {
 			return eng.ClaimPlanAssigned(r.Context(), c.actor, c.requestID, req.RunnerID, req.Workstream, req.ItemID)
@@ -400,13 +504,16 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		return eng.ClaimPlan(r.Context(), c.actor, c.requestID, req.RunnerID, req.Workstream, req.ItemID)
 	}))
 	mux.HandleFunc("POST /v1/runs/{id}/propose", command(func(r *http.Request, c call, req RunProposeRequest) (flow.Result, error) {
-		return eng.ProposeRunPlanWithConfirmation(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.ItemID, req.Slices, req.Decisions, req.RemoteTerminated)
+		return eng.ProposeRunPlanWithRelease(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.ItemID, req.Slices, req.Decisions, req.Release, req.RemoteTerminated)
 	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/repos", command(func(r *http.Request, c call, req ReposRequest) (flow.Result, error) {
 		return eng.SetWorkstreamRepos(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.Repos)
 	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/groups", command(func(r *http.Request, c call, req GroupsRequest) (flow.Result, error) {
 		return eng.SetWorkstreamGroups(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.Groups)
+	}))
+	mux.HandleFunc("POST /v1/workstreams/{name}/stages", command(func(r *http.Request, c call, req StagesRequest) (flow.Result, error) {
+		return eng.SetWorkstreamStages(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.Stages, req.StageSkips)
 	}))
 	mux.HandleFunc("GET /v1/runs/{id}/plan-history", s.planHistory)
 	mux.HandleFunc("GET /v1/workstreams", func(w http.ResponseWriter, r *http.Request) {
@@ -520,6 +627,12 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("POST /v1/workstreams/{name}/owner-on-claim", command(func(r *http.Request, c call, req OwnerOnClaimRequest) (flow.Result, error) {
 		return eng.SetOwnerOnClaim(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.OwnerOnClaim)
 	}))
+	mux.HandleFunc("POST /v1/workstreams/{name}/plan-auto-start", command(func(r *http.Request, c call, req PlanAutoStartRequest) (flow.Result, error) {
+		return eng.SetPlanAutoStart(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.PlanAutoStart)
+	}))
+	mux.HandleFunc("POST /v1/workstreams/{name}/rank-confirm-above", command(func(r *http.Request, c call, req RankConfirmAboveRequest) (flow.Result, error) {
+		return eng.SetRankConfirmAbove(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.ConfirmAbove)
+	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/merge", command(func(r *http.Request, c call, req flow.PartialMergeSettings) (flow.Result, error) {
 		return eng.SetMergeSettings(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
 	}))
@@ -550,10 +663,26 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		if req.Source != "" && r.Context().Value(localRequest{}) != true {
 			return flow.Result{}, &flow.Error{Code: flow.CodeForbidden, Message: "only an in-process source can sync named intake"}
 		}
+		if req.Findings != nil {
+			if req.Source == "" || req.Items != nil || len(req.Ignored) > 0 {
+				return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "findings come from a named watcher source, without items"}
+			}
+			return eng.RecordFindings(r.Context(), c.actor, c.requestID, req.Workstream, req.Source, *req.Findings)
+		}
 		if req.Items == nil {
 			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "intake needs an items array"}
 		}
 		return eng.IntakeSourceWithIgnored(r.Context(), c.actor, c.requestID, req.Workstream, req.Source, *req.Items, req.Ignored)
+	}))
+	mux.HandleFunc("GET /v1/items/{id}/rank-brief", s.rankBrief)
+	mux.HandleFunc("POST /v1/items/{id}/rank", command(func(r *http.Request, c call, req RankRequest) (flow.Result, error) {
+		return eng.RankItem(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.By, req.RankResult)
+	}))
+	mux.HandleFunc("POST /v1/items/{id}/rank/confirm", command(func(r *http.Request, c call, req RankConfirmRequest) (flow.Result, error) {
+		return eng.ConfirmRank(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Rank, req.Reason)
+	}))
+	mux.HandleFunc("POST /v1/items/{id}/findings/{finding}/reaction", command(func(r *http.Request, c call, req FindingReactionRequest) (flow.Result, error) {
+		return eng.ReactToFinding(r.Context(), c.actor, c.requestID, r.PathValue("id"), r.PathValue("finding"), req.Reaction)
 	}))
 	mux.HandleFunc("POST /v1/plan/start", command(func(r *http.Request, c call, req PlanStartRequest) (flow.Result, error) {
 		return eng.StartPlanExpected(r.Context(), c.actor, c.requestID, req.Workstream, req.ItemID, req.PlanPreconditions, req.ExpectedAuthored)
@@ -579,7 +708,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		return eng.Unassign(r.Context(), c.actor, c.requestID, r.PathValue("id"))
 	}))
 	mux.HandleFunc("POST /v1/items/{id}/plan/propose", command(func(r *http.Request, c call, req ProposeRequest) (flow.Result, error) {
-		return eng.ProposePlanWithDecisions(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Slices, req.Decisions, req.Approver)
+		return eng.ProposePlanWithRelease(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Slices, req.Decisions, req.Approver, req.Release)
 	}))
 	mux.HandleFunc("POST /v1/items/{id}/plan/approve", command(func(r *http.Request, c call, req ApproveRequest) (flow.Result, error) {
 		revision, err := req.effectiveRevision()
@@ -634,6 +763,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		return s.submit(r, c, req)
 	}))
 	mux.HandleFunc("POST /v1/runs/{id}/release", command(func(r *http.Request, c call, req ReleaseRequest) (flow.Result, error) {
+		if req.Interrupted {
+			return eng.ReleaseRunInterrupted(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.RemoteTerminated, req.SkillFetchError)
+		}
 		return eng.ReleaseRunWith(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.RemoteTerminated, req.SkillFetchError)
 	}))
 	mux.HandleFunc("POST /v1/github/adopt", command(func(r *http.Request, c call, req AdoptRequest) (flow.Result, error) {
@@ -662,6 +794,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	}))
 	mux.HandleFunc("POST /v1/criteria/revise", command(func(r *http.Request, c call, req reviseCriteriaRequest) (flow.Result, error) {
 		return eng.ReviseCriteria(r.Context(), c.actor, c.requestID, flow.ReviseCriteriaRequest(req))
+	}))
+	mux.HandleFunc("POST /v1/criteria/evidence", command(func(r *http.Request, c call, req flow.CriterionEvidenceRequest) (flow.Result, error) {
+		return eng.RecordCriterionEvidence(r.Context(), c.actor, c.requestID, req)
 	}))
 	mux.HandleFunc("POST /v1/github/criteria-synced", command(func(r *http.Request, c call, req flow.CriteriaPRSyncedRequest) (flow.Result, error) {
 		return eng.CriteriaPRSynced(r.Context(), c.actor, c.requestID, req)
@@ -934,7 +1069,15 @@ func (s *server) board(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	query := boardQueryKey{archived: archived, workstream: ws, group: group, label: label}
+	var fullFindings bool
+	if values, ok := r.URL.Query()["findings"]; ok {
+		if len(values) > 1 || values[0] != "full" {
+			writeError(w, &flow.Error{Code: flow.CodeInvalid, Message: "findings must be given once as full"})
+			return
+		}
+		fullFindings = true
+	}
+	query := boardQueryKey{archived: archived, fullFindings: fullFindings, workstream: ws, group: group, label: label}
 	for attempt := 0; ; attempt++ {
 		version, found := s.boardVersion(query)
 		if !found {
@@ -990,7 +1133,11 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 				continue
 			}
 			keptItems[it.ID] = true
-			b.Items = append(b.Items, st.ItemView(it.ID))
+			view := st.ItemView(it.ID)
+			if !query.fullFindings {
+				view.Watch = view.Watch.Summary()
+			}
+			b.Items = append(b.Items, view)
 			if len(it.Proposal) > 0 {
 				if b.Proposals == nil {
 					b.Proposals = make(map[string]BoardProposal)
@@ -1021,11 +1168,22 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 				}
 				continue
 			}
+			if r.Stage == "deploy" {
+				continue
+			}
 			if r.Stage == "plan" {
 				if keptItems[r.ItemID] && !r.Closed {
 					copy := *r
 					copy.RemoteURL = st.RemoteRunURL(s.eng.Config(), r)
 					b.PlanRuns = append(b.PlanRuns, copy)
+				}
+				continue
+			}
+			if r.Stage == flow.StageRefine {
+				if keptItems[r.ItemID] && !r.Closed {
+					copy := *r
+					copy.RemoteURL = st.RemoteRunURL(s.eng.Config(), r)
+					b.RefineRuns = append(b.RefineRuns, copy)
 				}
 				continue
 			}
@@ -1038,6 +1196,7 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 				b.Runs = append(b.Runs, copy)
 			}
 		}
+		b.Releases = st.BoardReleases(keptItems)
 		for _, f := range st.Flags {
 			if f.Subject.Kind == flow.SubjectItem && !keptItems[f.Subject.ID] {
 				continue
@@ -1069,6 +1228,7 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 	sort.Slice(b.Runs, func(i, j int) bool { return idLess(b.Runs[i].ID, b.Runs[j].ID) })
 	sort.Slice(b.PlanRuns, func(i, j int) bool { return idLess(b.PlanRuns[i].ID, b.PlanRuns[j].ID) })
 	sort.Slice(b.ReleaseRuns, func(i, j int) bool { return idLess(b.ReleaseRuns[i].ID, b.ReleaseRuns[j].ID) })
+	sort.Slice(b.RefineRuns, func(i, j int) bool { return idLess(b.RefineRuns[i].ID, b.RefineRuns[j].ID) })
 	sort.Slice(b.Flags, func(i, j int) bool { return idLess(b.Flags[i].ID, b.Flags[j].ID) })
 	entry, err := encodeBoard(version, tip, b)
 	if err == nil {
@@ -1105,6 +1265,37 @@ func (s *server) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, history)
+}
+
+func (s *server) plannedReleases(w http.ResponseWriter, r *http.Request) {
+	var releases []flow.PlannedRelease
+	s.eng.View(func(st *flow.State) { releases = st.PlannedReleasesIn(r.URL.Query().Get("workstream")) })
+	writeJSON(w, http.StatusOK, releases)
+}
+
+func (s *server) plannedRelease(w http.ResponseWriter, r *http.Request) {
+	var release flow.PlannedRelease
+	found := false
+	s.eng.View(func(st *flow.State) { release, found = st.PlannedRelease(r.PathValue("id")) })
+	if !found {
+		writeError(w, &flow.Error{Code: flow.CodeNotFound, Message: "unknown release " + strconv.Quote(r.PathValue("id"))})
+		return
+	}
+	writeJSON(w, http.StatusOK, release)
+}
+
+func (s *server) rankBrief(w http.ResponseWriter, r *http.Request) {
+	var brief *flow.RankBrief
+	s.eng.View(func(st *flow.State) {
+		if snapshot, ok := st.RankBriefOf(r.PathValue("id")); ok {
+			brief = &snapshot
+		}
+	})
+	if brief == nil {
+		writeError(w, &flow.Error{Code: flow.CodeNotFound, Message: "unknown item"})
+		return
+	}
+	writeJSON(w, http.StatusOK, brief)
 }
 
 func (s *server) releaseHistory(w http.ResponseWriter, r *http.Request) {
@@ -1164,7 +1355,7 @@ func (s *server) brief(w http.ResponseWriter, r *http.Request) {
 			err = &flow.Error{Code: flow.CodeNotFound, Message: "unknown run " + strconv.Quote(id)}
 			return
 		}
-		if query.Has("review_page") && (run.Stage == "plan" || run.Stage == "release") {
+		if query.Has("review_page") && (run.Stage == "plan" || run.Stage == "release" || run.Stage == "deploy" || run.Stage == flow.StageRefine) {
 			err = &flow.Error{Code: flow.CodeInvalid, Message: "review_page applies to execution briefs only"}
 			return
 		}
@@ -1184,6 +1375,10 @@ func (s *server) brief(w http.ResponseWriter, r *http.Request) {
 			b, err = planBrief(st, run)
 		case "release":
 			b, err = releaseRunBrief(st, run)
+		case "deploy":
+			b, err = deployRunBrief(st, run)
+		case flow.StageRefine:
+			b, err = refineRunBrief(st, run)
 		default:
 			b, err = executionBrief(st, run)
 			if err == nil && page == 2 {
@@ -1283,6 +1478,36 @@ func releaseRunBrief(st *flow.State, run *flow.Run) (*Brief, error) {
 		return nil, &flow.Error{Code: flow.CodeNotFound, Message: err.Error()}
 	}
 	b := ReleaseBriefClaim(claim).WithRelease(p)
+	return &b, nil
+}
+
+func deployRunBrief(st *flow.State, run *flow.Run) (*Brief, error) {
+	lead := st.Items[run.ItemID]
+	if lead == nil {
+		return nil, &flow.Error{Code: flow.CodeNotFound, Message: "item " + run.ItemID + " missing from board"}
+	}
+	claim := flow.ItemClaim{SkillPin: run.SkillPin, BundleHash: run.BundleHash, Stage: "deploy", RunID: run.ID, ItemID: run.ItemID, Workstream: lead.Workstream, RunAs: run.RunAs, AssignedTo: run.AssignedTo, AssignedBy: run.AssignedBy, LeaseUntil: run.LeaseUntil.UTC()}
+	items := []flow.Item{}
+	slices := []flow.Slice{}
+	ids := []string{}
+	for _, id := range run.DeployItems {
+		if held := st.Items[id]; held == nil || !run.Closed && (held.DeployRunID != run.ID || held.Status != flow.ItemDeploying) {
+			continue
+		}
+		ids = append(ids, id)
+		it := st.ItemView(id)
+		items = append(items, it)
+		for _, sid := range it.Slices {
+			if st.Slices[sid] != nil {
+				slices = append(slices, st.SliceView(sid))
+			}
+		}
+	}
+	p, err := DeployContext(claim, items, slices, ids)
+	if err != nil {
+		return nil, &flow.Error{Code: flow.CodeNotFound, Message: err.Error()}
+	}
+	b := DeployBriefClaim(claim).WithDeploy(p)
 	return &b, nil
 }
 
@@ -1401,6 +1626,7 @@ func (s *server) runSkill(w http.ResponseWriter, r *http.Request) {
 
 type ReleaseRequest struct {
 	RemoteTerminated bool   `json:"remote_terminated,omitempty"`
+	Interrupted      bool   `json:"interrupted,omitempty"`
 	SkillFetchError  string `json:"skill_fetch_error,omitempty"`
 }
 

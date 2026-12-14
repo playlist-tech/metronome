@@ -201,6 +201,8 @@ func dispatchRepositories(b brief) []string {
 		for _, pr := range b.Release.PRs {
 			repos = append(repos, pr.Repo)
 		}
+	case b.Refine != nil:
+		repos = append(repos, b.Refine.Repos...)
 	default:
 		repos = append(repos, b.Slice.Repo)
 		if b.Slice.PushRepo != "" {
@@ -224,7 +226,8 @@ func cleanDispatchEnv(env []string, policy *instance.GitHubToken) []string {
 
 func (a *app) dispatchTokenEnv(ctx context.Context, b brief, policy *instance.GitHubToken, base []string) []string {
 	env := cleanDispatchEnv(base, policy)
-	if policy == nil {
+	repos := dispatchRepositories(b)
+	if policy == nil || (b.Refine != nil && len(repos) == 0) {
 		return env
 	}
 	fail := func(err error) []string {
@@ -240,7 +243,7 @@ func (a *app) dispatchTokenEnv(ctx context.Context, b brief, policy *instance.Gi
 	if err := githubapp.DispatchPermissions(policy.Permissions); err != nil {
 		return fail(err)
 	}
-	groups, names, err := githubapp.DispatchGroups(dispatchRepositories(b))
+	groups, names, err := githubapp.DispatchGroups(repos)
 	if err != nil {
 		return fail(err)
 	}
