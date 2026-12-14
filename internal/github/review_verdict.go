@@ -260,11 +260,22 @@ func verdictFeedbacks(activity *Activity, settings flow.ReviewSettings, sl flow.
 	if err != nil {
 		return nil, err
 	}
+	// A thread answered and left open stands where it would be had it been resolved.
+	settled := map[string]bool{}
+	for _, thread := range threads {
+		answered, err := answeredOpen(thread, sl.ReviewAnswered, func(comment Comment) (bool, error) {
+			return Counted(comment, settings, sl, activity, canWrite)
+		})
+		if err != nil {
+			return nil, err
+		}
+		settled[thread.ID] = thread.Resolved || answered
+	}
 	for _, review := range latest {
 		// A no-code-change answer posted after the verdict resolves the thread without moving
 		// the head, so the verdict still lists the finding it answered.
 		covers := func(thread Thread) bool {
-			return !thread.Resolved || answeredSince(thread, activity, sl, review.CreatedAt)
+			return !settled[thread.ID] || answeredSince(thread, activity, sl, review.CreatedAt)
 		}
 		blockers, _ := parseVerdictBlockers(review.Body)
 		unmatched := slices.DeleteFunc(blockers, func(b verdictBlocker) bool { return blockerOnThread(b, threads, covers) })

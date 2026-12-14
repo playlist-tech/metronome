@@ -644,7 +644,7 @@ func feedbackCover(sl flow.Slice, snap *Snapshot, read *ActivityRead, item flow.
 	ready := false
 	if read != nil {
 		activity = read.Activity
-		ready = HumanReviewReadiness(review, merge, snap, read).Readiness == ReadinessReady
+		ready = SliceHumanReviewReadiness(sl, review, merge, snap, read).Readiness == ReadinessReady
 	}
 	return coverFor(sl, snap, activity, approvalPolicy{item: item, merge: merge, review: review, canWrite: canWrite, requiredReviewReady: ready})
 }

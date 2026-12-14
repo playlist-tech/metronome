@@ -281,7 +281,8 @@ func (p Poller) postReplies(ctx context.Context, sl flow.Slice, snap *Snapshot, 
 					break
 				}
 			}
-			if reply.Addressed && !thread.Resolved {
+			leaveOpen := reply.Addressed && !thread.Resolved && !resolvesThread(res.settings[sl.Workstream], *thread)
+			if reply.Addressed && !thread.Resolved && !leaveOpen {
 				if !guard() {
 					return
 				}
@@ -292,7 +293,9 @@ func (p Poller) postReplies(ctx context.Context, sl flow.Slice, snap *Snapshot, 
 				}
 				thread.Resolved = true
 			}
-			if reply.Addressed {
+			if leaveOpen {
+				req.LeftOpen = append(req.LeftOpen, flow.AnsweredThread{Thread: comment.ID, Reply: id})
+			} else if reply.Addressed {
 				resolved++
 			}
 			req.Replied = append(req.Replied, comment.ID)
@@ -347,6 +350,62 @@ func (p Poller) postReplies(ctx context.Context, sl flow.Slice, snap *Snapshot, 
 		}
 	}
 	return changed
+}
+
+func resolvesThread(settings flow.ReviewSettings, thread Thread) bool {
+	switch settings.Resolve {
+	case flow.ResolveNone:
+		return false
+	case flow.ResolveBots:
+		return openedByBot(thread, settings)
+	}
+	return true
+}
+
+func openedByBot(thread Thread, settings flow.ReviewSettings) bool {
+	if len(thread.Comments) == 0 {
+		return false
+	}
+	first := thread.Comments[0].CreatedAt
+	for _, comment := range thread.Comments {
+		if comment.CreatedAt.Before(first) {
+			first = comment.CreatedAt
+		}
+	}
+	return slices.ContainsFunc(thread.Comments, func(comment Comment) bool {
+		_, required := settings.RequiredAIReviewerFor(comment.Author.Login)
+		return comment.CreatedAt.Equal(first) && (comment.Author.Bot || required || slices.Contains(settings.TrustedBots, flow.NormalizeBotLogin(comment.Author.Login)))
+	})
+}
+
+func answeredOpen(thread Thread, answered []flow.AnsweredThread, reopens func(Comment) (bool, error)) (bool, error) {
+	if thread.Resolved {
+		return false, nil
+	}
+	entry := slices.IndexFunc(answered, func(a flow.AnsweredThread) bool { return a.Thread == thread.ID })
+	if entry < 0 {
+		return false, nil
+	}
+	reply := slices.IndexFunc(thread.Comments, func(c Comment) bool { return c.ID == answered[entry].Reply })
+	if reply < 0 {
+		return false, nil
+	}
+	at := thread.Comments[reply].CreatedAt
+	for index, comment := range thread.Comments {
+		if index == reply || comment.CreatedAt.Before(at) {
+			continue
+		}
+		if ok, err := reopens(comment); ok || err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func notOwnReply(viewer string) func(Comment) (bool, error) {
+	return func(comment Comment) (bool, error) {
+		return !isViewer(comment.Author, viewer) || !strings.Contains(comment.Body, replyMarker), nil
+	}
 }
 
 func signedReply(body, footer, marker string) string {
@@ -823,6 +882,15 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 	}
 	for _, thread := range activity.Threads {
 		if thread.Resolved {
+			continue
+		}
+		answered, err := answeredOpen(thread, sl.ReviewAnswered, func(comment Comment) (bool, error) {
+			return Counted(comment, settings, sl, activity, canWrite)
+		})
+		if err != nil {
+			return nil, bareCommand, err
+		}
+		if answered {
 			continue
 		}
 		var entry flow.ReviewComment

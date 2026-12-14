@@ -99,7 +99,9 @@ with a warning note (CLI `note warning: …`, MCP `notes`, the board's assignmen
 board, dropping a Backlog card on Refine opens the runner picker from `GET /v1/board/refine-runners`, which
 returns the `RefineRunner` shape: the stage's stored refine dispatchers with their free slots, then the signed-in
 person's own refine check-ins, shown as away after 15 minutes without one. Other people's runners are not
-listed. Choosing a runner sends one `refine start` with `runner` set, which assigns the item to that runner and
+listed. While that read is in flight the picker says it is reading the runners, and when it fails it says the
+runners could not be read; in both cases it offers no choice, including First free refine runner, and sends
+nothing. Each opening of the picker reads again. Choosing a runner sends one `refine start` with `runner` set, which assigns the item to that runner and
 starts refining it; First free refine runner sends it with `unassign: true`, which clears any assignment the item
 carries and starts refining it. Either applies the assign or unassign command's permission check and `refine
 start`'s together, the same checks the CLI and MCP apply, and writes both changes or neither: when either check
@@ -1591,6 +1593,17 @@ Their IDs cannot be submitted as reply targets. Stored claim history is stable a
 Runners report outcomes through the replies file rather than direct GitHub comments. A true entry's
 note explains “answered, no change needed” on an unchanged head, or “fixed” on a new head; a false
 entry's reason records what remains unresolved. The poller owns posting and thread resolution.
+`review.resolve` (`all` by default, `bots` or `none`; inherited like the other review settings) decides
+which effectively addressed review threads are resolved after their reply: all of them, only those whose
+opening comment's author is a bot (a `review.trusted_bots`, `review.required_ai_reviewers` or AI reviewer
+alias login after normalisation, or an account GitHub reports as a bot), or none. Reply text never depends on
+it, and unaddressed replies leave threads open in every mode. The poller reports each addressed thread it
+left open, with its reply, in the `review_replies_posted` event (`left_open`); the slice keeps them as
+`review_answered`, and a later reply to the same thread replaces the entry. An answered thread left open
+is not unanswered feedback: it is left out of rework feedback and run briefs, does not hold human-review
+readiness and does not refuse Metronome's merge, until a later comment counts against it. For rework, a
+later comment counts when it is trusted feedback under the usual rules; for readiness and the merge gate,
+any later comment other than Metronome's own reply counts.
 The triage and standing-approval rules below extend these conventions to held and approved PRs.
 
 ### Review command tracking
@@ -1649,7 +1662,7 @@ The triage and standing-approval rules below extend these conventions to held an
   unanswered threads remain held and use quiet-period triage or a triage-off owner ask.
 - Trusted feedback counts by state, not by time. While a slice's PR is open, every unresolved, resolvable
   review thread started by a trusted author counts whenever it was posted, and stops counting when resolved
-  or answered. A fix command counts once, deduplicated by comment or review ID: a command already in the
+  or answered, including an addressed reply on a thread `review.resolve` left open. A fix command counts once, deduplicated by comment or review ID: a command already in the
   slice's recorded review commands, or carried by an earlier rework (`carried_commands`, set from the
   rework's `command_id`), does not trigger again; any other is carried by the next rework regardless of its
   age. Plain comments without the command never trigger rework, untrusted authors are ignored, and the

@@ -50,7 +50,7 @@ func EvaluateHumanReview(sl flow.Slice, settings flow.ReviewSettings, merge flow
 		copy.Truncated = copy.Truncated || copy.Activity.Viewer == "" || len(copy.Activity.Gaps) > 0
 		observed = &copy
 	}
-	result.HumanReviewResult = HumanReviewReadiness(settings, merge, snap, observed)
+	result.HumanReviewResult = SliceHumanReviewReadiness(sl, settings, merge, snap, observed)
 	if len(settings.RequiredAIReviewers) == 0 {
 		result.HumanReviewResult = reviewNotReady("no required AI reviewers configured")
 	}
@@ -94,7 +94,7 @@ func EvaluateHumanReview(sl flow.Slice, settings flow.ReviewSettings, merge flow
 		item = items[0]
 	}
 	policy := approvalPolicy{item: item, merge: merge, review: settings, canWrite: canWrite,
-		requiredReviewReady: HumanReviewReadiness(settings, merge, snap, observed).Readiness == ReadinessReady}
+		requiredReviewReady: SliceHumanReviewReadiness(sl, settings, merge, snap, observed).Readiness == ReadinessReady}
 	if err == nil && complete.Readiness == ReadinessReady && !snap.ReviewsIncomplete {
 		enrichReviewAuthors(snap, read.Activity)
 		result.Approvals = partialApprovals(sl, snap, policy)
@@ -132,7 +132,7 @@ func reviewVerdict(sl flow.Slice, settings flow.ReviewSettings, merge flow.Merge
 	enrichReviewAuthors(snap, activity)
 	actions, verdictNotes := reconcileInPhase(sl, snap, merge, settings, false, phaseVerdicts, approvalPolicy{
 		item: item, merge: merge, review: settings, canWrite: canWrite,
-		requiredReviewReady: HumanReviewReadiness(settings, merge, snap, &ActivityRead{Activity: activity, stage: readFull}).Readiness == ReadinessReady,
+		requiredReviewReady: SliceHumanReviewReadiness(sl, settings, merge, snap, &ActivityRead{Activity: activity, stage: readFull}).Readiness == ReadinessReady,
 	})
 	notes = append(notes, verdictNotes...)
 	for _, verdict := range actions {
@@ -268,7 +268,7 @@ func (p Poller) raiseHumanReview(ctx context.Context, sl flow.Slice, snap *Snaps
 	p.recordActions(ctx, []Action{{Event: "human-review", RequestID: id, Request: req}}, res)
 }
 
-func (p Poller) withdrawHumanReview(ctx context.Context, req api.GitHubRequest, snap *Snapshot, settings flow.ReviewSettings, merge flow.MergeSettings, read *ActivityRead, res *PollResult) {
+func (p Poller) withdrawHumanReview(ctx context.Context, sl flow.Slice, req api.GitHubRequest, snap *Snapshot, settings flow.ReviewSettings, merge flow.MergeSettings, read *ActivityRead, res *PollResult) {
 	if snap == nil {
 		req.ObservedState, req.Reason = "missing", "PR not found"
 	} else {
@@ -282,10 +282,10 @@ func (p Poller) withdrawHumanReview(ctx context.Context, req api.GitHubRequest, 
 		case snap.HeadSHA != req.TargetHead:
 			req.Reason = "PR head moved to " + short(snap.HeadSHA)
 		default:
-			result := HumanReviewReadiness(settings, merge, snap, read)
+			result := SliceHumanReviewReadiness(sl, settings, merge, snap, read)
 			if result.Readiness == ReadinessUnknown && read.stage < readFull && !snap.ReviewsIncomplete {
 				p.readActivity(ctx, snap, read, readFull)
-				result = HumanReviewReadiness(settings, merge, snap, read)
+				result = SliceHumanReviewReadiness(sl, settings, merge, snap, read)
 			}
 			if result.Readiness != ReadinessNotReady {
 				return
@@ -326,6 +326,14 @@ func reviewNotReady(reason string) HumanReviewResult {
 }
 
 func HumanReviewReadiness(settings flow.ReviewSettings, merge flow.MergeSettings, snap *Snapshot, read *ActivityRead) HumanReviewResult {
+	return humanReviewReadiness(settings, merge, snap, read, nil)
+}
+
+func SliceHumanReviewReadiness(sl flow.Slice, settings flow.ReviewSettings, merge flow.MergeSettings, snap *Snapshot, read *ActivityRead) HumanReviewResult {
+	return humanReviewReadiness(settings, merge, snap, read, sl.ReviewAnswered)
+}
+
+func humanReviewReadiness(settings flow.ReviewSettings, merge flow.MergeSettings, snap *Snapshot, read *ActivityRead, answered []flow.AnsweredThread) HumanReviewResult {
 	reviewableBehind := snap != nil && snap.behind() && merge.OnBehind == "update" && merge.UpdateBehind == "approved"
 	switch {
 	case snap == nil || snap.State != PROpen:
@@ -352,6 +360,9 @@ func HumanReviewReadiness(settings flow.ReviewSettings, merge flow.MergeSettings
 	}
 	for _, thread := range activity.Threads {
 		if thread.Resolved || len(thread.Comments) == 0 {
+			continue
+		}
+		if open, _ := answeredOpen(thread, answered, notOwnReply(activity.Viewer)); open {
 			continue
 		}
 		first := thread.Comments[0].CreatedAt

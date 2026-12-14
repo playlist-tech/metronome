@@ -611,6 +611,9 @@ func (s *State) apply(e Event) error {
 		if p.Settings.PromoteDrafts == "" {
 			p.Settings.PromoteDrafts = PromoteDraftsOff
 		}
+		if p.Settings.Resolve == "" {
+			p.Settings.Resolve = ResolveAll
+		}
 		if p.Settings.RequiredAIReviewers == nil {
 			p.Settings.RequiredAIReviewers = []string{}
 		}
@@ -1946,8 +1949,11 @@ func (s *State) apply(e Event) error {
 			for _, comment := range pending.Comments {
 				if comment.Kind != "thread" {
 					sl.ReviewHandled = append(sl.ReviewHandled, comment.ID)
+				} else {
+					sl.ReviewAnswered = slices.DeleteFunc(sl.ReviewAnswered, func(answered AnsweredThread) bool { return answered.Thread == comment.ID })
 				}
 			}
+			sl.ReviewAnswered = append(sl.ReviewAnswered, p.LeftOpen...)
 			sl.ReviewCommands = slices.DeleteFunc(sl.ReviewCommands, func(cmd RecordedCommand) bool {
 				return cmd.CarriedBy == p.RunID && slices.ContainsFunc(pending.Comments, func(entry ReviewComment) bool { return entry.ID == cmd.EntryID })
 			})
