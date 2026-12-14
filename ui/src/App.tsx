@@ -5,6 +5,7 @@ import { Attention, attentionRows, attentionSummary } from './Attention';
 import { ClockContext } from './clock';
 import { CapacityChip, RelativeTime } from './Columns';
 import { active, groupStreams, groupWorkstreams, lookupBoard, mineItems, planGateText, scopedBoard, sessionMine, usesStage, type Lookup } from './derive';
+import { adoptLinkedDisplay } from './display';
 import { eventSentence, type BoardEvent } from './events';
 import { DoneView } from './DoneView';
 import { FullBoard } from './FullBoard';
@@ -157,6 +158,7 @@ export function App() {
   const signOutRequest = useRef<AbortController>(null);
 
   useEffect(() => () => signOutRequest.current?.abort(), []);
+  useEffect(() => { if (workstream) adoptLinkedDisplay(workstream); }, [route, workstream]);
 
   async function signOut() {
     if (signOutRequest.current) return;

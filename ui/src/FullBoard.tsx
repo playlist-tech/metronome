@@ -9,7 +9,8 @@ import { useFinished } from './finished';
 import { useRefineRunners } from './refineRunners';
 import { capacityKey, chosenStages, sliceColumn, stages as loopStages, type Lookup, type Stage } from './derive';
 import { loopEmptyStage, StageHealthDot, stageLoops, workstreamLoops } from './Health';
-import { rememberParam as remember, type Selection } from './route';
+import type { Selection } from './route';
+import { boardDisplay, saveBoardDisplay, type BoardDisplay } from './display';
 import { BoardLink } from './Rail';
 import { useNarrow } from './viewport';
 import { postAction, requestID, responseMessage } from './session';
@@ -49,15 +50,17 @@ function params() {
 
 type CollapseChoices = Partial<Record<StageName, boolean>>;
 
-function choicesFromURL(): CollapseChoices {
-  const query = params();
-  const listed = (key: string) => (query.get(key) ?? '').split(',').map(name => name.trim().toLowerCase());
-  const choices: CollapseChoices = query.get('backlog') === 'collapsed' ? { Backlog: true } : {};
+function choicesFrom(display: BoardDisplay): CollapseChoices {
+  const choices: CollapseChoices = {};
   for (const stage of allStages) {
-    if (listed('collapsed').includes(stage.toLowerCase())) choices[stage] = true;
-    if (listed('open').includes(stage.toLowerCase())) choices[stage] = false;
+    if (display.collapsed.includes(stage.toLowerCase())) choices[stage] = true;
+    if (display.open.includes(stage.toLowerCase())) choices[stage] = false;
   }
   return choices;
+}
+
+function stagesChosen(choices: CollapseChoices, wanted: boolean) {
+  return allStages.filter(name => choices[name] === wanted).map(name => name.toLowerCase());
 }
 
 function Chevron({ open }: { open: boolean }) {
@@ -299,16 +302,23 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
   const [noticeError, setNoticeError] = useState(false);
   const announce = (text: string, error = false) => { setNotice(text); setNoticeError(error); };
   const monitors = synthetic?.monitors ?? monitorsFromWatchers(board, selection.workstream);
-  const [choices, setChoices] = useState(choicesFromURL);
+  const displayKey = selection.workstream ?? '';
+  const [initialDisplay] = useState(() => boardDisplay(displayKey));
+  const [choices, setChoices] = useState(() => choicesFrom(initialDisplay));
   const [doneShown, setDoneShown] = useState(donePage);
   const finishedRead = useFinished(synthetic ? undefined : selection.workstream, selection.label, 'all', '', revision);
   const [carrying, setCarrying] = useState<Carry>();
   const [confirming, setConfirming] = useState<Carry>();
-  const [compactChosen, setCompactChosen] = useState(params().get('density') === 'compact');
+  const [compactChosen, setCompactChosen] = useState(initialDisplay.compact);
   const compact = compactChosen && !narrow;
-  const toggleCompact = () => { remember('density', compactChosen ? undefined : 'compact'); setCompactChosen(!compactChosen); };
-  const [monitorsOpen, setMonitorsOpen] = useState(params().get('monitors') === 'open');
-  const toggleMonitors = () => { remember('monitors', monitorsOpen ? undefined : 'open'); setMonitorsOpen(!monitorsOpen); };
+  const [monitorsOpen, setMonitorsOpen] = useState(initialDisplay.monitors);
+  const keepDisplay = (next: { choices?: CollapseChoices; compact?: boolean; monitors?: boolean }) => {
+    const kept = next.choices ?? choices;
+    saveBoardDisplay(displayKey, { collapsed: stagesChosen(kept, true), open: stagesChosen(kept, false),
+      compact: next.compact ?? compactChosen, monitors: next.monitors ?? monitorsOpen });
+  };
+  const toggleCompact = () => { keepDisplay({ compact: !compactChosen }); setCompactChosen(!compactChosen); };
+  const toggleMonitors = () => { keepDisplay({ monitors: !monitorsOpen }); setMonitorsOpen(!monitorsOpen); };
   const [dragging, setDragging] = useState<string>();
   const [assigned, setAssigned] = useState<string>();
   const refineRunners = useRefineRunners(synthetic ? undefined : selection.workstream, !!assigned, revision);
@@ -322,14 +332,15 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
   }, [releaseWanted]);
   useEffect(() => {
     const restore = () => {
+      const display = boardDisplay(displayKey);
       setStagesOff(stagesOffFromURL());
-      setChoices(choicesFromURL());
-      setCompactChosen(params().get('density') === 'compact');
-      setMonitorsOpen(params().get('monitors') === 'open');
+      setChoices(choicesFrom(display));
+      setCompactChosen(display.compact);
+      setMonitorsOpen(display.monitors);
     };
     window.addEventListener('popstate', restore);
     return () => window.removeEventListener('popstate', restore);
-  }, []);
+  }, [displayKey]);
 
   const releases = synthetic?.releases ?? board.releases ?? [];
   const itemReleaseOf: Record<string, string> = synthetic?.releaseOf ?? Object.fromEntries(releases.flatMap(release => release.members.map(entry => [entry.itemId, release.id])));
@@ -425,10 +436,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
   const isCollapsed = (stage: StageName) => !narrow && (choices[stage] ?? collapsedByDefault(stage));
   const applyChoices = (next: CollapseChoices) => {
     setChoices(next);
-    const named = (wanted: boolean) => allStages.filter(name => next[name] === wanted).map(name => name.toLowerCase()).join(',') || undefined;
-    remember('backlog');
-    remember('collapsed', named(true));
-    remember('open', named(false));
+    keepDisplay({ choices: next });
   };
   const setCollapsedFor = (stages: StageName[], value: boolean) => {
     const next = { ...choices };

@@ -6,12 +6,12 @@ const itemPath = '/items/';
 export type Filter = 'all' | 'favorites' | 'mine';
 export type View = 'flow' | 'done';
 export type Selection = { workstream?: string; group?: string; item?: string; label?: string; filter?: Filter; view?: View; attention?: boolean; fill?: boolean;
-  collapsed?: string; open?: string; off?: string; density?: 'compact'; monitors?: 'open'; backlog?: 'collapsed';
+  off?: string;
 };
 
 const routeChange = 'metronome:route';
 
-export function boardURL({ workstream, group, item, label, filter, view, attention, fill, collapsed, open, off, density, monitors, backlog }: Selection = {}) {
+export function boardURL({ workstream, group, item, label, filter, view, attention, fill, off }: Selection = {}) {
   const path = item ? itemPath + encodeURIComponent(item) : boardPath;
   const params = new URLSearchParams();
   if (workstream) params.set('workstream', workstream);
@@ -21,14 +21,7 @@ export function boardURL({ workstream, group, item, label, filter, view, attenti
   if (view) params.set('view', view);
   if (attention) params.set('attention', '1');
   if (fill) params.set('fill', '1');
-  if (workstream && workstream === new URLSearchParams(location.search).get('workstream')) {
-    if (backlog === 'collapsed') params.set('backlog', 'collapsed');
-    if (collapsed) params.set('collapsed', collapsed);
-    if (open) params.set('open', open);
-    if (off) params.set('off', off);
-    if (density === 'compact') params.set('density', 'compact');
-    if (monitors === 'open') params.set('monitors', 'open');
-  }
+  if (off && workstream && workstream === new URLSearchParams(location.search).get('workstream')) params.set('off', off);
   return params.size ? `${path}?${params}` : path;
 }
 
@@ -48,22 +41,16 @@ function readRoute() {
     view: (['flow', 'done'].includes(params.get('view') ?? '') ? params.get('view') : undefined) as View | undefined,
     attention: params.get('attention') === '1' ? true : undefined,
     fill: params.get('fill') === '1' ? true : undefined,
-    collapsed: params.get('collapsed') || undefined,
-    open: params.get('open') || undefined,
     off: params.get('off') || undefined,
-    density: (params.get('density') === 'compact' ? 'compact' : undefined) as 'compact' | undefined,
-    monitors: (params.get('monitors') === 'open' ? 'open' : undefined) as 'open' | undefined,
-    backlog: (params.get('backlog') === 'collapsed' ? 'collapsed' : undefined) as 'collapsed' | undefined,
     label: params.get('label')?.trim().replace(/\s+/g, ' ').toLowerCase(),
     filter: (filter === 'favorites' || filter === 'mine' ? filter : 'all') as Filter,
     fromCard: history.state?.fromCard as string | undefined,
   };
 }
 
-export function rememberParam(key: string, value?: string) {
+export function forgetParams(keys: string[]) {
   const next = new URLSearchParams(location.search);
-  if (value) next.set(key, value);
-  else next.delete(key);
+  for (const key of keys) next.delete(key);
   history.replaceState(history.state, '', next.size ? `${location.pathname}?${next}` : location.pathname);
   window.dispatchEvent(new Event(routeChange));
 }

@@ -602,8 +602,9 @@ func TestBoardPageSlotHolders(t *testing.T) {
 			Limits: flow.StageLimits{Execute: 5, Review: 8, Release: 2}, Usage: usage[stream]})
 	}
 	page := openBoardBrowser(t, boardSnapshotServer(t, nil, snapshot))
-	const example = "/?workstream=example&open=execute%2Creview"
-	page.open(example)
+	const example = "/?workstream=example"
+	page.open(example + "&open=execute%2Creview")
+	page.waitFor(`location.search === '?workstream=example'`)
 	page.reducedMotion(true)
 	textIs := func(selector, text string) string {
 		return fmt.Sprintf(`document.querySelector(%q)?.textContent === %q`, selector, text)
@@ -645,7 +646,7 @@ func TestBoardPageSlotHolders(t *testing.T) {
 	running.location = "in Execute"
 	checkHolders("review", "3/8", "1 in Execute, 1 in Test, 1 with no slice card", example, running, submitted, merged)
 
-	const filtered = "/?workstream=example&label=team&open=execute%2Creview"
+	const filtered = "/?workstream=example&label=team"
 	boardSetView(page, filtered)
 	page.waitFor(`!document.querySelector('[data-card="I1"]') && document.querySelector('[data-id="I2.1"]')`)
 	running.location = "in Execute (hidden by filter)"

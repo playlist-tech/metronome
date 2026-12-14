@@ -378,6 +378,8 @@ func TestBoardPage(t *testing.T) {
 	page.waitFor(`document.activeElement.dataset.key === 'detail:close'`)
 	page.key("Escape")
 	page.waitFor(`!document.querySelector('[role="dialog"]') && document.activeElement.id === 'card-slice-I2.1'`)
+	page.eval(`localStorage.setItem('metronome.board.saturated', JSON.stringify({open: ['plan', 'execute']}));
+		localStorage.setItem('metronome.board.capacity', JSON.stringify({open: ['review']})); true`)
 	for _, step := range []struct{ path, command, reason, stage, fraction string }{
 		{"/items/I1?workstream=example", `metronome answer ` + answer + ` "ANSWER"`, "Waiting for lee", "", ""},
 		{"/items/I37?workstream=team", "metronome plan approve I37", "Plan awaiting", "", ""},
@@ -469,8 +471,7 @@ func TestBoardPage(t *testing.T) {
 	page.waitFor(`document.activeElement.id === 'search'`)
 	page.key("Escape")
 	page.waitFor(`!document.querySelector('#rail')`)
-	page.check(`Array.from(document.querySelectorAll('[data-stage]')).every((node, i, cols) => !i || node.offsetTop > cols[i-1].offsetTop) &&
-		document.documentElement.scrollWidth <= innerWidth`)
+	page.check(`document.querySelector('[data-stage-nav]') && document.documentElement.scrollWidth <= innerWidth`)
 	page.viewport(1440, 900)
 	for _, scheme := range []string{"light", "dark"} {
 		page.media(scheme)
