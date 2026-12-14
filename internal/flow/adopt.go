@@ -197,6 +197,11 @@ func (e *Engine) AdoptPR(ctx context.Context, actor, requestID string, a Adoptio
 		}
 		p.SliceID = p.ItemID + ".1"
 		d.emit(EvPRAdopted, p)
+		skipTarget, tierKnown := &Item{ID: p.ItemID, Workstream: p.Workstream, Labels: []string{}}, !p.TierDefaulted
+		if existing := d.s.Items[p.ItemID]; existing != nil {
+			skipTarget, tierKnown = existing, tierKnown && !existing.TierDefaulted
+		}
+		d.recordStageSkips(skipTarget, p.ConfirmedTier, tierKnown, StageTest, StageRelease)
 		return nil
 	})
 }
