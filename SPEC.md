@@ -163,12 +163,14 @@ merge requirement.
   choice. A watcher names zero or more targets, each a notifier plus a destination string the notifier
   interprets, firing on a new cluster (the default), a tier escalation, or both. An operator may limit a
   notifier's destinations with a `destination_pattern` on its registered command; a target outside it is
-  rejected when set and not sent if stored. A destination must not carry a credential: it goes through the
+  rejected when set and not sent if stored. Stored targets are re-validated only when a change sets them, so
+  a stale target never blocks a change to a watcher's other settings. A destination must not carry a credential: it goes through the
   same credential check as a source parameter value, is refused when set if it holds a run token, a GitHub
   token, JWT, private key or a value of a secret the instance holds, is not sent if a stored one later fails
   the check, and loop health and the Monitors dialog list only destinations that pass it. A notifier reads its
   secrets from its own configuration, never from the destination. A workstream may register
-  default targets that watchers created afterwards copy, and a watcher can turn its notifications off. A
+  default targets that watchers created afterwards copy, skipping and naming any default that no longer
+  validates, and a watcher can turn its notifications off. A
   notification carries the watcher's component, the finding's title and tier, and a link to the item, or says
   it opened no item when the finding was dropped because Backlog is full. A component and dedupe key value
   notifies of a new cluster at most once per window, a watcher's rate limit caps its notifications per window,
