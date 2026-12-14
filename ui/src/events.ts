@@ -16,15 +16,17 @@ type EventData = Partial<CriteriaChange> & {
   name?: string; pin?: SkillPin; skill_pin?: SkillPin; old_commit?: string; new_commit?: string;
 };
 export type BoardEvent = { id: string; seq: number; at: string; actor?: string; type: string; data?: EventData };
+export type EventHistory = 'loading' | 'tail' | 'complete';
+export type EventTail = { events: BoardEvent[]; context: BoardEvent[]; truncated: boolean };
 export type EventState = {
-  recent: BoardEvent[]; pending: BoardEvent[]; activity: Map<string, BoardEvent>;
+  recent: BoardEvent[]; pending: BoardEvent[]; activity: Map<string, BoardEvent>; history: EventHistory;
   index: { runs: Map<string | undefined, string | undefined>; planRuns: Map<string | undefined, string | undefined>;
     releaseRuns: Map<string | undefined, string | undefined>; flags: Map<string | undefined, { subject?: Subject; ask?: string }> };
 };
 const pageSize = 500;
 export const eventLimit = 300;
 export function emptyEvents(): EventState {
-  return { recent: [], pending: [], activity: new Map(),
+  return { recent: [], pending: [], activity: new Map(), history: 'loading',
     index: { runs: new Map(), planRuns: new Map(), releaseRuns: new Map(), flags: new Map() } };
 }
 
@@ -218,7 +220,8 @@ export function addedBy(events: BoardEvent[], workstream: string, person: { acto
   return added;
 }
 
-export async function readEvents(board: Board, previous: EventState, eventPage: (after: number, limit: number) => Promise<BoardEvent[]>): Promise<EventState> {
+export async function readEvents(board: Board, previous: EventState, eventPage: (after: number, limit: number) => Promise<BoardEvent[]>,
+  eventTail: (limit: number) => Promise<EventTail>): Promise<EventState> {
   const { recent, index: eventIndex, activity: lastActivity, pending: pendingEvents } = previous;
   let events = recent.slice();
   let last = events.at(-1);
@@ -241,13 +244,17 @@ export async function readEvents(board: Board, previous: EventState, eventPage: 
   const lookup = lookupBoard(board, { ...emptyEvents(), index });
   const activity = new Map(reset ? [] : lastActivity);
   let pending: BoardEvent[] = [];
+  function indexEvent(event: BoardEvent) {
+    const data = event.data || {};
+    if (event.type === 'slice_claimed') index.runs.set(data.run_id, data.slice_id);
+    if (event.type === 'plan_claimed') index.planRuns.set(data.run_id, data.item_id);
+    if (event.type === 'release_claimed') index.releaseRuns.set(data.run_id, data.item_id);
+    if (event.type === 'flag_raised') index.flags.set(data.flag_id, { subject: data.subject, ask: data.ask });
+  }
   function place(page: BoardEvent[]) {
     for (const event of page) {
       const data = event.data || {};
-      if (event.type === 'slice_claimed') index.runs.set(data.run_id, data.slice_id);
-      if (event.type === 'plan_claimed') index.planRuns.set(data.run_id, data.item_id);
-      if (event.type === 'release_claimed') index.releaseRuns.set(data.run_id, data.item_id);
-      if (event.type === 'flag_raised') index.flags.set(data.flag_id, { subject: data.subject, ask: data.ask });
+      indexEvent(event);
       const {workstream} = eventPlacement(event, lookup);
       if (workstream) {
         if (!activity.has(workstream) || event.seq > (activity.get(workstream)?.seq ?? 0)) activity.set(workstream, event);
@@ -256,13 +263,29 @@ export async function readEvents(board: Board, previous: EventState, eventPage: 
     pending = pending.slice(-eventLimit);
   }
   if (!reset) place(pendingEvents);
-  let after = last ? last.seq : 0;
+  if (!last) {
+    const tail = await eventTail(eventLimit);
+    const increasing = (list: BoardEvent[]) => list.every((event, index) => !index || event.seq > list[index - 1].seq);
+    if (!Array.isArray(tail?.events) || !Array.isArray(tail.context) || typeof tail.truncated !== 'boolean') {
+      throw new Error('Event sequence changed; retrying');
+    }
+    const first = tail.events[0]?.seq ?? Infinity;
+    if (!increasing(tail.events) || !increasing(tail.context) || tail.context.some(event => event.seq >= first) ||
+      tail.events.length > eventLimit || (!tail.truncated && tail.context.length > 0) || (tail.truncated && tail.events.length < eventLimit)) {
+      throw new Error('Event sequence changed; retrying');
+    }
+    tail.context.forEach(indexEvent);
+    place(tail.events);
+    return {recent: tail.events, index, activity, pending, history: tail.truncated ? 'tail' : 'complete'};
+  }
+  const history = previous.history;
+  let after = last.seq;
   while (true) {
     const page = await eventPage(after, pageSize);
     if (page.some((event, index) => event.seq <= (index ? page[index - 1].seq : after))) throw new Error('Event sequence changed; retrying');
     place(page);
     events = events.concat(page).slice(-eventLimit);
-    if (page.length < pageSize) return {recent: events, index, activity, pending};
+    if (page.length < pageSize) return {recent: events, index, activity, pending, history};
     after = page[page.length - 1].seq;
   }
 }

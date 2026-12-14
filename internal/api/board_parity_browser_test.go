@@ -151,7 +151,8 @@ func observeBoardRequests(t *testing.T, handler http.Handler, sessionRequests ..
 			len(sessionRequests) > 0 && sessionRequests[0] && boardPeoplePath.MatchString(path) && len(query) == 1 && len(query["q"]) == 1 ||
 			len(sessionRequests) > 0 && sessionRequests[0] && path == "/v1/board/refine-runners" && len(query) == 1 && len(query["workstream"]) == 1 ||
 			path == "/v1/board/finished" && len(query["workstream"]) == 1 && len(query["limit"]) == 1 ||
-			path == "/v1/events" && len(query) == 2 && len(query["after"]) == 1 && len(query["limit"]) == 1
+			path == "/v1/events" && len(query) == 2 && len(query["after"]) == 1 && len(query["limit"]) == 1 ||
+			path == "/v1/events" && len(query) == 1 && len(query["tail"]) == 1
 		callback := len(sessionRequests) > 0 && sessionRequests[0] && path == sessionCallback && r.Method == http.MethodGet
 		allowed = allowed || callback
 		post := r.Method == http.MethodPost && len(sessionRequests) > 0 && sessionRequests[0] && r.URL.RawQuery == "" &&

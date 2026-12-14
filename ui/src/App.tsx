@@ -6,7 +6,7 @@ import { ClockContext } from './clock';
 import { CapacityChip, RelativeTime } from './Columns';
 import { active, groupStreams, groupWorkstreams, lookupBoard, mineItems, planGateText, scopedBoard, sessionMine, usesStage, type Lookup } from './derive';
 import { adoptLinkedDisplay } from './display';
-import { eventSentence, type BoardEvent } from './events';
+import { eventLimit, eventSentence, type BoardEvent } from './events';
 import { DoneView } from './DoneView';
 import { FullBoard } from './FullBoard';
 import { syntheticBoard } from './syntheticBoard';
@@ -541,7 +541,7 @@ export function App() {
         <Stack direction="row" alignItems="center" justifyContent="space-between" gap={2} flexWrap="wrap" sx={{ pt: 1, borderTop: '1px solid var(--border)',
           ...(framed ? { position: 'sticky', bottom: 0, bgcolor: 'var(--bg)', py: 0.5, mt: 'auto !important', flex: 'none', zIndex: 1 } : undefined) }}>
           <Typography id="updated" variant="caption" color="text.secondary">
-            {snapshot ? `Last updated ${updatedText}` : signedOut ? 'Not yet updated' : ''}
+            {snapshot ? snapshot.events.history === 'loading' ? 'Loading activity…' : `Last updated ${updatedText}` : signedOut ? 'Not yet updated' : ''}
           </Typography>
           {activity && route.proposal === undefined && !signedOut && <Stack component="section" id="events" direction="row" alignItems="center" gap={1.25}
             onClick={activity.entries.length || activity.unplaced ? event => {
@@ -625,6 +625,7 @@ function ApprovalChecks({ workstream }: { workstream: Workstream }) {
 
 function LastActivity({ event, lookup }: { event?: BoardEvent; lookup: Lookup }) {
   return <Typography className="last-activity" color="text.secondary">
-    {event ? <><RelativeTime at={event.at} /> · {eventSentence(event, lookup)}</> : 'No activity recorded'}
+    {event ? <><RelativeTime at={event.at} /> · {eventSentence(event, lookup)}</> : lookup.eventHistory === 'loading' ? 'Loading activity…' :
+      lookup.eventHistory === 'tail' ? `No activity in the latest ${eventLimit} events` : 'No activity recorded'}
   </Typography>;
 }

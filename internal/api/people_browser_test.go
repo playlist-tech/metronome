@@ -1015,15 +1015,26 @@ func hideEvents(hide func(event map[string]any) bool) func(http.Handler) http.Ha
 			recorded := httptest.NewRecorder()
 			next.ServeHTTP(recorded, r)
 			body := recorded.Body.Bytes()
-			var events []map[string]any
-			if recorded.Code == http.StatusOK && json.Unmarshal(body, &events) == nil {
+			keep := func(events []map[string]any) []map[string]any {
 				kept := []map[string]any{}
 				for _, event := range events {
 					if !hide(event) {
 						kept = append(kept, event)
 					}
 				}
-				body, _ = json.Marshal(kept)
+				return kept
+			}
+			var events []map[string]any
+			var tail struct {
+				Events    []map[string]any `json:"events"`
+				Context   []map[string]any `json:"context"`
+				Truncated bool             `json:"truncated"`
+			}
+			if recorded.Code == http.StatusOK && json.Unmarshal(body, &events) == nil {
+				body, _ = json.Marshal(keep(events))
+			} else if recorded.Code == http.StatusOK && json.Unmarshal(body, &tail) == nil {
+				tail.Events = keep(tail.Events)
+				body, _ = json.Marshal(tail)
 			}
 			for key, values := range recorded.Header() {
 				if key != "Content-Length" && key != "Etag" {
