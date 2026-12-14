@@ -1475,6 +1475,7 @@ func TestBoardPageFinishedReadNoticesLostSession(t *testing.T) {
 	page := fixture.page
 	old := fixture.openLiveSession("/?workstream=default&view=done")
 	page.allowOptionalErrors(browserErrorEntry{"/v1/board/finished", 401})
+	page.waitFor(`document.querySelector('[data-key="done-filter:deployed"]')`)
 	page.setSessionCookie(old.Name, "missing")
 	page.click(`[data-key="done-filter:deployed"]`)
 	page.waitFor(requiredUI + ` && window.configPending === 0`)
