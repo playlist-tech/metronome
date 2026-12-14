@@ -30,7 +30,8 @@ returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, o
 - `merge.on_conflict`, `merge.on_behind`, `merge.on_red_after_approval`, `merge.update_behind`,
   `merge.land_older_first`, `merge.hold_timeout`, `merge.auto_tiers`, `merge.approvers`, `merge.auto_merge_delay`,
   `merge.land_before_dependents`, `merge.classic_protection`
-- `release.claim_tiers`, `release.slice_gate` and `plan_gate.approval` (including the human approval tier)
+- `release.claim_tiers`, `release.slice_gate`, `release.finish`, `release.rollout_person_tiers`, `release.cleanup_soak`
+  and `plan_gate.approval` (including the human approval tier)
 - `limits.ready`, `limits.plan`, `limits.execute`, `limits.review`, `limits.release`
 - `stages`, the workstream's stage list with its `stage_skips` rules, which is `workstream` or `built_in` only
 
@@ -369,7 +370,9 @@ setting. Only plans submitted with their planning run's own token can be approve
 their predicted tier. Use `METRONOME_RUN_TOKEN` with `metronome plan propose --run`, or use MCP `propose_plan`
 over HTTPS or loopback. `metronome run --stage plan` sends the run token over HTTPS or loopback HTTP;
 over non-loopback HTTP, proposals wait for a person. A plan also needs a person if its tier was defaulted, if
-the item has an unanswered question, or if a previous plan was declined or withdrawn. Timed-out questions,
+the item has an unanswered question, if a previous plan was declined or withdrawn, or, in sign-in mode, if it
+tags a planned release and the proposing actor is not the item owner or an instance operator. When the gate
+approves a plan that tags a release, its notice names the release it created or joined. Timed-out questions,
 questions closed without an answer, and questions answered by the proposer or any planner of the item do not
 count as answered.
 
@@ -2241,7 +2244,12 @@ a workspace per run when dispatching concurrently. For commands that submit work
 The [planning brief](#planning-work) contains `claim`, `item`, `workstream`, and `history`. The command
 gets `METRONOME_STAGE=plan`, `METRONOME_ITEM_ID`, `METRONOME_PLAN_FILE`, and an empty `METRONOME_SLICE_ID`.
 Write a nonempty slices JSON array or a `{"slices":[…],"decisions":[…]}` object to `METRONOME_PLAN_FILE`
-and exit zero to propose it to the plan gate. If `history.reason` is `amend`, write only the patch, with
+and exit zero to propose it to the plan gate. The object can also carry `"release"`, either
+`{"new":{"name":…,"owner":…,"hypothesis":…,"rollout":{…}}}` or `{"release":"REL1"}`, with an optional
+`"slices"` list of plan positions, to tag the plan to a [planned release](#rollout-runners); the release is
+created or joined only when the plan is approved. A plan naming a release that does not exist is refused:
+the wrapper exits nonzero, drops the run and preserves the plan as it does for a conflict. With sign-in on, the plan gate does not approve a release
+choice for a planner that could not add the item to a release itself; such a plan waits for the item owner. If `history.reason` is `amend`, write only the patch, with
 `replaces` on every replacement and no new decisions.
 If blocked, use `metronome ask --run` and exit zero after the ask succeeds; the run closes as flagged.
 Without an ask or a proposal, empty output or a nonzero exit drops the run.
@@ -2277,6 +2285,20 @@ object to `METRONOME_RELEASE_FILE` and exit zero. In remote mode the status adap
 before returning `succeeded`. Either recorded outcome counts as dispatch success.
 A nonzero exit or an empty or invalid file drops the run. A `released` report for tier 2 or 3 raises
 a verify ask for the item owner. Runners must not sign off or use `metronome release-done`.
+
+### Rollout runners
+
+A [planned release](../SPEC.md#26-release) with a rollout plan is not claimed like item-level Release. A rollout
+runner reads `GET /v1/releases?workstream=NAME` and acts on each release whose `status` is `rolling_out`. It reports
+as the release owner, a workstream owner or an instance operator; other contributors and run tokens are refused:
+
+- at the start of each step (`phase` `observing`), expose the step's `audience` with the plan's `flag`;
+- when `phase` is `checking`, the observation window has passed and the release holds a Release slot: run the
+  step's `health_check` and report `POST /v1/releases/{id}/steps` with `{"step":N,"outcome":"passed","summary":…,"evidence":…}`
+  or `{"step":N,"outcome":"failed","reason":…}`, where `N` is `step + 1`; any `evidence` is an absolute HTTP(S) URL without credentials;
+- after a failed check (`phase` `paused`), apply the plan's `rollback` if the owner asks for it; only the owner resumes.
+
+Runners never advance a step that waits for a person (`phase` `person`) and never sign off.
 
 ### `backlog`
 
@@ -2860,8 +2882,10 @@ release-stage dispatcher keep working as described in [Release work](#release-wo
 
 With Deploy on, an item whose last PR merges moves to `deploying` instead of taking the Release path or
 finishing at merge. It holds no Release slot and no other WIP slot. Items already waiting for or holding
-Release when the setting changes stay on that path, so a release-stage dispatcher keeps serving them. Planned
-releases do not exist yet, so every deploying item is in no release and finishes when its deploy succeeds.
+Release when the setting changes stay on that path, so a release-stage dispatcher keeps serving them. A
+deploying item finishes when its deploy succeeds, unless it is in a [planned release](#rollout-runners) under
+`release.finish: release`, where it then waits for the release's sign-off. A planned release does not start
+its rollout while any member is still deploying.
 
 ### Adapter contract
 

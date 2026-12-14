@@ -282,3 +282,27 @@ func (e *Engine) RoleHolders() map[string]bool {
 	}
 	return actors
 }
+
+func (s *State) inItemRelease(it *Item) bool {
+	if it.Status == ItemReleasing {
+		return true
+	}
+	flag := s.Flags[it.ReleaseSignoff]
+	return flag != nil && !flag.Closed
+}
+
+func (s *State) checkReleaseDoneByHand(cfg Config, it *Item, actor string) error {
+	if cfg.isOperator(actor) {
+		return nil
+	}
+	if flag := s.Flags[it.ReleaseSignoff]; flag != nil && !flag.Closed {
+		if flag.Owner != "" && actor == flag.Owner && (!cfg.SignIn || canActAsItemOwner(s, cfg, it, actor)) {
+			return nil
+		}
+		return fail(CodeForbidden, "only the release sign-off owner or an instance operator can finish release of %s by hand", it.ID)
+	}
+	if canActAsItemOwner(s, cfg, it, actor) || recordedDistinctApprover(it, actor) {
+		return nil
+	}
+	return fail(CodeForbidden, "only the item owner, named approver or an instance operator can finish release of %s by hand", it.ID)
+}

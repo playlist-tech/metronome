@@ -890,7 +890,7 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 				replyErr = err
 				a.reportPlanFailure(ctx, b.Claim.RunID, err)
 			} else if len(plan.Slices) > 0 {
-				operation = runClose{runID: b.Claim.RunID, action: "propose", target: b.Claim.ItemID, wanted: "propose plan", message: "proposed plan for " + b.Claim.ItemID, body: api.RunProposeRequest{ItemID: b.Claim.ItemID, Slices: plan.Slices, Decisions: plan.Decisions}}
+				operation = runClose{runID: b.Claim.RunID, action: "propose", target: b.Claim.ItemID, wanted: "propose plan", message: "proposed plan for " + b.Claim.ItemID, body: api.RunProposeRequest{ItemID: b.Claim.ItemID, Slices: plan.Slices, Decisions: plan.Decisions, Release: plan.Release}}
 			} else {
 				branch = ""
 			}
@@ -985,6 +985,12 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 				_ = a.closeRunWith(ctx, b.Claim.RunID, "", "invalid plan", result.remoteTerminated)
 				return err
 			}
+			if b.Plan != nil && operation.action == "propose" && flow.CodeOf(err) == flow.CodeNotFound {
+				a.reportPlanFailure(ctx, b.Claim.RunID, err)
+				a.recoverPlan(b, runner, branch, "the service refused the plan for "+b.Claim.RunID)
+				_ = a.closeRunWith(ctx, b.Claim.RunID, "", "plan names something unknown", result.remoteTerminated)
+				return err
+			}
 			if flow.CodeOf(err) == flow.CodeConflict {
 				readCtx, stopRead := context.WithTimeout(ctx, closeAttemptTimeout)
 				var run flow.Run
@@ -1015,6 +1021,12 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 				if readErr == nil && run.Closed {
 					fmt.Fprintf(a.errOut, "metronome run: run %s was already closed (wanted to %s): %v\n", operation.runID, operation.wanted, err)
 					return replyErr
+				}
+				if readErr == nil && b.Plan != nil && operation.action == "propose" {
+					a.reportPlanFailure(ctx, b.Claim.RunID, err)
+					a.recoverPlan(b, runner, branch, "the service refused the plan for "+b.Claim.RunID)
+					_ = a.closeRunWith(ctx, b.Claim.RunID, "", "plan conflict", result.remoteTerminated)
+					return err
 				}
 				if readErr == nil {
 					fmt.Fprintf(a.errOut, "metronome run: run %s remains open until %s; renewal has stopped; retry the corrected request or run metronome drop %s\n", run.ID, run.LeaseUntil.UTC().Format(time.RFC3339), run.ID)

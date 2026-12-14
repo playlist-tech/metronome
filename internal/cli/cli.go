@@ -1679,13 +1679,13 @@ func (a *app) plan(ctx context.Context, args []string) error {
 			if len(plan.Slices) == 0 {
 				return usagef("a plan needs at least one slice")
 			}
-			return a.post(useRunToken(ctx), "/v1/runs/"+escapePathSegment(*run)+"/propose", api.RunProposeRequest{ItemID: fs.Arg(0), Slices: plan.Slices, Decisions: plan.Decisions})
+			return a.post(useRunToken(ctx), "/v1/runs/"+escapePathSegment(*run)+"/propose", api.RunProposeRequest{ItemID: fs.Arg(0), Slices: plan.Slices, Decisions: plan.Decisions, Release: plan.Release})
 		}
 		plan, err := readHandPlan(*file)
 		if err != nil {
 			return err
 		}
-		return a.post(ctx, "/v1/items/"+escapePathSegment(fs.Arg(0))+"/plan/propose", api.ProposeRequest{Slices: plan.Slices, Decisions: plan.Decisions, Approver: *approver})
+		return a.post(ctx, "/v1/items/"+escapePathSegment(fs.Arg(0))+"/plan/propose", api.ProposeRequest{Slices: plan.Slices, Decisions: plan.Decisions, Approver: *approver, Release: plan.Release})
 	case "approve", "decide":
 		fs := newFlags("plan " + sub)
 		tier := -1

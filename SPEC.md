@@ -217,6 +217,96 @@ merge requirement.
   item's `release_blocked`. The reason is derived from current state, so it needs no event and replay is unchanged.
   The board's Release card shows that line. For those items, the drawer's next step is manual completion
   if a release run is open, otherwise sign-off, an answerable ask, or claiming a release run, in that order.
+- Planned releases (Decided): a planned release groups the items and slices of one feature with the
+  feature's hypothesis and an optional rollout plan, as proposed in [stages, rollout and watchers](docs/stages-design.md#planned-releases).
+  Everything above is the item-level Release, which keeps working unchanged for workstreams and items that
+  use no planned release.
+  - A release has an ID (`REL1`, `REL2`, …), a workstream, a name, an owner, a hypothesis, the item the
+    hypothesis came from, where it was planned (`refine` or `plan`) and its members. A rollout plan names the
+    flag, the old code path the flag guards, what rollback means, and 1 to 10 steps, each with an audience,
+    a health check and an observation window (a Go duration up to `720h`). The last step's audience is
+    everyone: reaching it is the rollout reaching 100%.
+  - Refine creates one with `POST /v1/releases` (`workstream`, `items`, the release fields and an optional
+    `rollout`). Refine is not a stage yet, so this is a standalone command that records `planned_in: "refine"`
+    unless the request says `plan`. With sign-in on, a release's owner must be able to act on it: creating or
+    proposing a release whose owner is neither an instance operator nor an owner or active collaborator of its
+    workstream is refused as invalid, since every owner action needs that role.
+    Plan tags its item, or some of its slices by plan position, to a new or existing release by sending
+    `release` (`{"new": {…}}` or `{"release": "REL1"}`, with optional `slices`) with the plan proposal: in the
+    plan file a dispatched planner writes, `metronome plan propose`, `POST /v1/items/{id}/plan/propose` or
+    `POST /v1/runs/{id}/propose`. `POST /v1/items/{id}/planned-release` and `POST /v1/runs/{id}/planned-release`
+    tag it on its own before the plan is proposed, and are refused once a plan is proposed. The plan approval
+    ask describes the release, so it is reviewed with the plan, and the release is created or joined only when
+    that plan is approved, by a person or by the plan gate. The plan gate approves a plan that tags a release only
+    when the actor proposing it could add the item to a release directly (with sign-in on, the item owner or an
+    instance operator); otherwise the plan waits for a person, so a planner cannot create a release with an owner
+    it picks, or join one, unreviewed. The gate's notice to the item owner names the release it created or joined.
+    Amends cannot tag a release.
+  - Items and slices record their release as `planned_release`. `POST /v1/releases/{id}/join` adds an item to
+    a release that is not done. With sign-in on, only an item's owner or an instance operator can add it with
+    `POST /v1/releases` or `join`; a planner adds it through the plan, which its approver reviews. Before the release starts any item that is not dropped can join; after it
+    starts only an item that is already deployed or done can, and the member records when it joined and that
+    it joined after the start. An item is in at most one release. `POST /v1/releases` and `join` are refused as a
+    conflict for an item whose proposed release is still awaiting plan approval, so a direct add cannot discard
+    that choice.
+  - A done item always counts as deployed, and a deploying item never does. With `release.deploy` on, an item
+    that is not done counts as deployed only once its deploy succeeded (reported `done` or recorded by hand),
+    so a slice member waits for its whole item to deploy; an item that was already waiting for or holding
+    item-level Release when the setting changed keeps the rule for `release.deploy` off. With it off, an item
+    counts as deployed once every slice that is not dropped has merged (a slice member once it has merged; if
+    none of its tagged slices remain, the whole item counts). A tagged release choice that has not been approved is discarded when its
+    plan is declined, the item is parked or dropped. Approving the plan always settles the choice: if the named
+    release has started or is gone, the approval records a note, the item joins nothing, and it can then be added
+    to a release directly. A member records `via_plan` when its plan's approval added it; sending that plan back
+    withdraws the membership while the release has not started, so the same plan, with the same release, can be
+    proposed again. A release left with no members stays planned and can be joined. A release starts
+    on the first tick after every member that is not dropped is deployed. Without a rollout plan it waits
+    for sign-off at once.
+  - Release runs the rollout steps in order. Each step observes for its window without holding a Release
+    slot; the periodic tick wakes it when the window passes, and it then takes a Release slot, or waits as
+    queued until one is free, while the release runner checks health. A slot freed by a command goes to a
+    queued rollout in the workstream before any waiting item. The runner reads the release from
+    `GET /v1/releases?workstream=NAME` or `GET /v1/releases/{id}` and reports
+    `POST /v1/releases/{id}/steps` with the step number and `passed` (a summary and an HTTP(S) evidence URL)
+    or `failed` (a reason, and optionally an HTTP(S) evidence URL). Evidence URLs must be absolute HTTP(S)
+    without credentials. Only the release owner, a workstream owner, an instance operator or the trusted
+    in-process loop can report; run tokens cannot. Every report is kept as evidence and frees the slot. A passing check starts the
+    next step's window, or completes the rollout after the last step; when the workstream's
+    `release.rollout_person_tiers` covers the release's tier (the highest tier among its members), the step
+    instead waits for the owner to `POST /v1/releases/{id}/advance` with the next step number. A failed
+    check pauses the step until the owner rolls back as the plan describes or `POST /v1/releases/{id}/resume`
+    with the same step number, which observes it again. A step with no report within `stall_timeout` (two hours
+    by default) of taking its slot is paused the same way, with a `failed` result by `metronome`, so an absent
+    runner cannot hold the slot.
+  - A started release whose members are all dropped (for example through a failed item-level release's `drop`
+    choice) is abandoned on the next tick with `planned_release_abandoned`: its status becomes `abandoned`, it
+    frees any Release slot it holds, wakes no further step, is never paused as stalled, files no flag cleanup, and
+    can no longer be joined or signed off. `GET /v1/releases` still lists it with that status.
+  - When the rollout completes the release waits for its owner, or an instance operator, to
+    `POST /v1/releases/{id}/signoff` with an optional note. Sign-off finishes every deployed member that is
+    not yet done with a `release_done` event naming the release, superseding any open item-level release run
+    and closing the member's open asks. A member that is in item-level Release (releasing, or with an open release
+    sign-off ask) is finished only if the signing actor could finish it by hand: an instance operator, the open
+    sign-off ask's owner, or the item owner or recorded distinct approver. Otherwise the whole sign-off is refused
+    as forbidden, naming those members, and finishes nothing; they finish first, or an operator signs off.
+  - `release.finish` says when items in a planned release finish. `deploy`, the default, leaves them on the
+    item-level path above. `release` keeps a member out of item-level Release: when its last slice merges it
+    waits as `awaiting_release` without taking a Release slot, cannot be finished by hand, and finishes at
+    sign-off. With `release.deploy` on, the member deploys first and waits as `awaiting_release` once its
+    deploy succeeds. An item in no release finishes at deploy either way. Joining a release under `release` is refused
+    for an item that is already in item-level Release, and an item that is already in item-level Release or holds a
+    Release slot when the setting changes to `release` stays on the item-level path and can finish by hand, so the
+    setting cannot wedge its slot.
+  - When a rollout has completed and `release.cleanup_soak` (default `168h`) has passed, a tick files one
+    Backlog item, `REL1-flag-cleanup`, owned by the release owner at tier 1 and labelled `flag-cleanup`, whose
+    title names the flag and the old path. It records source `release:REL1`, so no intake source reconciles it.
+  - `/v1/board` lists the releases that have a member on the board and are not done or abandoned under `releases`, in the
+    `PlannedRelease` shape of `ui/src/syntheticBoard.ts`.
+  - Every planned-release event is forward-only: older binaries and standby readers cannot replay
+    `planned_release_created`, `planned_release_joined`, `release_proposed`, `planned_release_started`,
+    `rollout_step_woken`, `rollout_slot_taken`, `rollout_step_reported`, `rollout_advanced`,
+    `rollout_resumed`, `planned_release_signed_off`, `planned_release_abandoned` or `flag_cleanup_filed`. Back up before the first planned
+    release; rolling back means restoring a backup taken before it.
 - `/healthz` reports the answering process's version, commit and modified state; a null modified state
   is unknown, not clean. `metronome version` reports the CLI and server builds without sending Metronome
   credentials or following redirects, and warns on stderr when both are release versions whose major or minor
@@ -246,8 +336,8 @@ merge requirement.
   params). The item owner, a distinct recorded approver or an operator can record a deploy run by hand,
   with an optional link, through `POST /v1/items/{id}/deploy-done`, `metronome deploy record` and MCP
   `record_deploy`; that takes only that item out of an open build run, which stays open for the others. The
-  board does not record deploys on real data. An item in no release finishes when its deploy succeeds; planned releases do not exist
-  yet. `/v1/board` carries each deploying item's status in the board's `StageStatus` shape, which the
+  board does not record deploys on real data. An item finishes when its deploy succeeds, unless it is in a planned release under
+  `release.finish: release`; then it waits for that release's sign-off. `/v1/board` carries each deploying item's status in the board's `StageStatus` shape, which the
   full-stage board's Deploy column reads. See [Deploy work](docs/runners.md#deploy-work).
 
 ### 2.7 Monitor

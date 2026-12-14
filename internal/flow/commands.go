@@ -786,10 +786,17 @@ func (e *Engine) ProposePlan(ctx context.Context, actor, requestID, itemID strin
 }
 
 func (e *Engine) ProposePlanWithDecisions(ctx context.Context, actor, requestID, itemID string, slices []SliceSpec, decisions []PlanDecision, approver string) (Result, error) {
+	return e.ProposePlanWithRelease(ctx, actor, requestID, itemID, slices, decisions, approver, nil)
+}
+
+func (e *Engine) ProposePlanWithRelease(ctx context.Context, actor, requestID, itemID string, slices []SliceSpec, decisions []PlanDecision, approver string, release *ReleaseChoice) (Result, error) {
 	ctx = e.requirePermission(ctx, "contribute", Subject{Kind: SubjectItem, ID: itemID}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		slices = d.s.canonicalSpecs(slices)
 
+		if it := d.s.Items[itemID]; it != nil && it.AmendPending() && release != nil {
+			return fail(CodeInvalid, "an amend cannot tag a release")
+		}
 		if it := d.s.Items[itemID]; it != nil && it.AmendPending() {
 			if d.runGrant.RunID != "" || actor != it.Owner || it.Amend.ProposedBy != actor || it.Amend.Source == proposalRun || approver == "" || approver == actor {
 				return fail(CodeForbidden, "only the owner who proposed the amend without a run token can replace it by naming another approver")
@@ -799,6 +806,11 @@ func (e *Engine) ProposePlanWithDecisions(ctx context.Context, actor, requestID,
 		it, err := d.planningItem(itemID)
 		if err != nil {
 			return err
+		}
+		if release != nil {
+			if err := d.proposeRelease(it, it.ID, "", *release, true); err != nil {
+				return err
+			}
 		}
 		if err := d.validateProposal(it, slices); err != nil {
 			return err
@@ -842,6 +854,9 @@ func validateImportedSpecs(ref string, specs []SliceSpec) error {
 
 func (d *decider) validateProposal(it *Item, slices []SliceSpec) error {
 	if err := validateSpecs(slices); err != nil {
+		return err
+	}
+	if err := d.checkProposedRelease(it, slices); err != nil {
 		return err
 	}
 	for index, spec := range slices {
@@ -920,6 +935,7 @@ func (d *decider) proposePlan(it *Item, slices []SliceSpec, decisions []PlanDeci
 	if runID != "" {
 		question += fmt.Sprintf(" Runner %s proposed it under run %s.", d.s.Runs[runID].RunnerID, runID)
 	}
+	question += d.proposedReleaseText(it)
 	personalProposal := source == proposalHand || source == proposalClaimant
 	if personalProposal {
 		question += fmt.Sprintf(" %s proposed it and cannot approve or decline it.", d.actor)
@@ -1099,6 +1115,7 @@ func (d *decider) approvePlan(it *Item, tier int, revision int64, overrides []De
 	}
 	d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "plan approved")
 	d.emit(EvPlanApproved, planApproved{ItemID: it.ID, ConfirmedTier: tier, SliceIDs: ids, Revision: revision, Overrides: overrides, RequestedTier: requestedTier})
+	d.approveProposedRelease(it, ids)
 	d.recordStageSkips(it, tier, true, StageTest, StageRelease)
 }
 
@@ -2289,6 +2306,10 @@ func (d *decider) recordPRMerged(sliceID, by string, pr MergedPR, merge MergeDet
 			}
 		}
 		if finished {
+			if d.s.finishesWithRelease(it) && !d.s.deployOn(it.Workstream) {
+				d.awaitPlannedRelease(it)
+				return nil
+			}
 			d.finishMerged(it, d.s.droppedSlices(it, ""))
 			if it.HoldsRelease {
 				d.fillReleaseSlot(it.Workstream)
@@ -2322,19 +2343,7 @@ func (e *Engine) ReleaseDoneIf(ctx context.Context, actor, requestID, itemID str
 			if it == nil {
 				return errUnknown("item", itemID)
 			}
-			if e.cfg.isOperator(actor) {
-				return nil
-			}
-			if flag := s.Flags[it.ReleaseSignoff]; flag != nil && !flag.Closed {
-				if flag.Owner != "" && actor == flag.Owner && (!e.cfg.SignIn || canActAsItemOwner(s, e.cfg, it, actor)) {
-					return nil
-				}
-				return fail(CodeForbidden, "only the release sign-off owner or an instance operator can finish release of %s by hand", itemID)
-			}
-			if canActAsItemOwner(s, e.cfg, it, actor) || recordedDistinctApprover(it, actor) {
-				return nil
-			}
-			return fail(CodeForbidden, "only the item owner, named approver or an instance operator can finish release of %s by hand", itemID)
+			return s.checkReleaseDoneByHand(e.cfg, it, actor)
 		},
 		matchRetry: func(events []Event, actor string) bool {
 			return matchesCommandEvent(events, actor, eventTypes, match)
@@ -2350,6 +2359,9 @@ func (e *Engine) ReleaseDoneIf(ctx context.Context, actor, requestID, itemID str
 		}
 		if pending := d.s.pendingSliceReleases(it); len(pending) > 0 && (it.Status == ItemExecuting || it.Status == ItemReleasing) {
 			return fail(CodeConflict, "item %s waits on the release of slice %s", it.ID, pending[0].ID)
+		}
+		if d.s.finishesWithRelease(it) {
+			return fail(CodeConflict, "item %s finishes with release %s when its owner signs it off", it.ID, it.PlannedRelease)
 		}
 		if (it.Status == ItemExecuting || it.Status == ItemDone) && !it.needsRelease() {
 			return fail(CodeConflict, "item %s is at tier %d, so it has no release: it is done when its last slice merges (it is %s)", it.ID, it.ConfirmedTier, it.Status)
@@ -2380,12 +2392,14 @@ func (d *decider) fillReleaseSlot(ws string) {
 }
 
 func (d *decider) fillReleaseSlots(ws string, free int) {
+	free -= d.releaseSlotsTakenNow(ws)
 	if d.holdRelease || free <= 0 {
 		return
 	}
+	free = d.takeQueuedRolloutSlots(ws, free)
 	var waiting []*Item
 	for _, w := range d.s.Items {
-		if w.Workstream == ws && (w.Status == ItemAwaitingRelease || d.wantsReleaseSlot(w)) {
+		if w.Workstream == ws && !d.releaseFinished[w.ID] && !d.releaseSlotTaken[w.ID] && ((w.Status == ItemAwaitingRelease && !d.s.finishesWithRelease(w)) || d.wantsReleaseSlot(w)) {
 			waiting = append(waiting, w)
 		}
 	}
@@ -2396,6 +2410,10 @@ func (d *decider) fillReleaseSlots(ws string, free int) {
 
 func (d *decider) takeReleaseSlot(it *Item) {
 	if it.Status == ItemAwaitingRelease {
+		if d.releaseSlotTaken == nil {
+			d.releaseSlotTaken = map[string]bool{}
+		}
+		d.releaseSlotTaken[it.ID] = true
 		d.emit(EvReleaseSlotTaken, itemRef{ItemID: it.ID})
 		return
 	}
@@ -2597,20 +2615,21 @@ func (d *decider) tick() {
 			}
 		}
 	}
+	d.tickPlannedReleases()
 	if d.holdRelease {
 		return
 	}
 	held := map[string]int{}
 	waiting := map[string][]*Item{}
 	for _, it := range d.s.Items {
-		if d.holdsReleaseSlot(it) {
+		if d.holdsReleaseSlot(it) || d.releaseSlotTaken[it.ID] {
 			held[it.Workstream]++
-		} else if (it.Status == ItemAwaitingRelease || d.wantsReleaseSlot(it)) && !parked[it.ID] {
+		} else if ((it.Status == ItemAwaitingRelease && !d.s.finishesWithRelease(it)) || d.wantsReleaseSlot(it)) && !parked[it.ID] {
 			waiting[it.Workstream] = append(waiting[it.Workstream], it)
 		}
 	}
 	for _, ws := range slices.Sorted(maps.Keys(waiting)) {
-		for _, it := range takeReleaseSlots(waiting[ws], d.s.Workstreams[ws].Limits().Release-held[ws]) {
+		for _, it := range takeReleaseSlots(waiting[ws], d.s.Workstreams[ws].Limits().Release-held[ws]-d.s.rolloutSlots(ws)-d.rolloutTaken[ws]) {
 			d.takeReleaseSlot(it)
 		}
 	}

@@ -496,7 +496,7 @@ func (e *Engine) ReportDeploy(ctx context.Context, actor, requestID, runID strin
 		for _, it := range members {
 			switch result.Verdict {
 			case VerdictDone:
-				d.emit(EvItemDone, itemDone{ItemID: it.ID, DroppedSlices: d.s.droppedSlices(it, "")})
+				d.finishDeployed(it)
 			case VerdictFailed, VerdictNeedsPerson:
 				d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, deployQuestion(it, result))
 			}
@@ -549,7 +549,7 @@ func (e *Engine) RecordDeploy(ctx context.Context, actor, requestID, itemID, lin
 		}
 		d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "deploy recorded by hand")
 		d.emit(EvDeployRecorded, deployRecorded{ItemID: it.ID, By: d.actor, Link: link, Note: note})
-		d.emit(EvItemDone, itemDone{ItemID: it.ID, DroppedSlices: d.s.droppedSlices(it, "")})
+		d.finishDeployed(it)
 		return nil
 	})
 }

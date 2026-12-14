@@ -96,7 +96,7 @@ function StageStatusView({ status, compact }: { status: StageStatus; compact?: b
     <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap">
       {chip}
       {status.by && <Typography variant="caption" color="text.secondary">{status.by}</Typography>}
-      {status.link && <Link href={status.link} target="_blank" rel="noreferrer" variant="caption">Open ↗</Link>}
+      {status.link && /^https?:\/\//i.test(status.link) && <Link href={status.link} target="_blank" rel="noreferrer" variant="caption">Open ↗</Link>}
     </Stack>
     <Typography variant="body2" sx={{ fontSize: '0.75rem', lineHeight: 1.35 }}>{status.line}</Typography>
   </Stack>;
@@ -315,7 +315,10 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     return () => window.removeEventListener('popstate', restore);
   }, []);
 
-  const releases = synthetic?.releases ?? [];
+  const releases = synthetic?.releases ?? board.releases ?? [];
+  const itemReleaseOf: Record<string, string> = synthetic?.releaseOf ?? Object.fromEntries(releases.flatMap(release => release.members.map(entry => [entry.itemId, release.id])));
+  const memberReleaseOf: Record<string, string> = synthetic?.releaseOf ?? Object.fromEntries(releases.flatMap(release => release.members.map(entry => [entry.id, release.id])));
+  const releaseFor = (entry: Entry) => releaseById.get(('item_id' in entry ? memberReleaseOf[entry.id] ?? memberReleaseOf[entry.item_id] : itemReleaseOf[entry.id]) ?? '');
   const releaseById = new Map(releases.map(release => [release.id, release]));
   const deploys = synthetic?.deploys ?? deploysOf(shown);
   const deployStatus = new Map(deploys.map(deploy => [deploy.entry.id, deploy.status]));
@@ -332,7 +335,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   const deployCarry = (entry: Entry, status: StageStatus): Carry => {
     const ref = refOf(entry);
     const base = { kind: 'deploy' as const, id: entry.id, title: ref };
-    const release = releaseById.get(synthetic?.releaseOf['item_id' in entry ? entry.item_id : entry.id] ?? '');
+    const release = releaseFor(entry);
     if (release) return { ...base, ok: false, reason: `${ref} finishes with ${release.name}, not on its own.` };
     if (status.state === 'needs-person') return synthetic ? { ...base, ok: true, reason: `Drop to record that ${ref} is deployed` }
       : { ...base, ok: false, reason: `Record a deploy of ${ref} by hand with metronome deploy record; the board does not record deploys.` };
@@ -350,7 +353,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     const key = `${entry.id}:${index}`;
     const card = compact ? <CompactCard key={key} {...{ entry, lookup, selection }} /> :
       <ItemCard key={key} {...{ lookup, selection, changes }} {...('item_id' in entry ? { item: lookup.items.get(entry.item_id)!, slice: entry } : { item: entry })} />;
-    const release = releaseById.get(synthetic?.releaseOf['item_id' in entry ? entry.item_id : entry.id] ?? '');
+    const release = releaseFor(entry);
     const status = deployStatus.get(entry.id);
     if (!release && !status) return card;
     return <Decorated key={key} compact={compact} footer={<>
@@ -362,8 +365,9 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   };
   const sliceIn = (statuses: string[]) => shown.slices.filter(slice => statuses.includes(slice.status));
   const releaseItems = shown.items.filter(item => item.holds_release);
-  const releaseCards: ReactNode[] = synthetic ? releases.map(release => carrier(releaseCarry(release), release.id,
-    <ReleaseCard {...{ release, selection, compact }} onSignOff={() => setConfirming(releaseCarry(release))} />)) : releaseItems.map(render);
+  const releaseCards: ReactNode[] = [...releases.map(release => carrier(releaseCarry(release), release.id,
+    <ReleaseCard {...{ release, selection, compact }} onSignOff={() => setConfirming(releaseCarry(release))} />)),
+    ...(synthetic ? [] : releaseItems.map(render))];
   const deployEntries: Entry[] = [...deploys.map(deploy => deploy.entry), ...(synthetic ? [] : shown.items.filter(item => item.status === 'awaiting_release' && !item.holds_release))];
   const needsAttention = (entries: Entry[]) => entries.filter(entry => ['warn', 'danger'].includes(signal(entry, lookup)?.tone ?? '')).length;
   const statusAttention = (states: StageState[]) => states.filter(state => state === 'needs-person' || state === 'failed').length;
@@ -377,7 +381,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     Test: needsAttention(sliceIn(['submitted', 'pr_open'])),
     Review: needsAttention(sliceIn(['in_review', 'approved'])),
     Deploy: statusAttention(deploys.map(deploy => deploy.status.state)),
-    Release: synthetic ? statusAttention(releases.map(release => release.status.state)) : 0,
+    Release: statusAttention(releases.map(release => release.status.state)),
   };
   const columns: Record<StageName, { cards: ReactNode[]; empty: string; count?: number }> = {
     Backlog: { cards: shown.items.filter(item => item.status === 'ready').sort((a, b) => Number(!!b.front) - Number(!!a.front) || a.rank - b.rank).map((item, index) =>
@@ -452,7 +456,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
     const dropTarget = dropState(stage);
     const populated = cards.length > 0;
     const doneMore = stage === 'Done' && finishedTotal > doneShown;
-    const basis = compact ? (populated ? compactBasis : compactEmptyBasis) : !populated ? emptyBasis : stage === 'Release' && fill ? releaseBasis : populatedBasis;
+    const basis = compact ? (populated ? compactBasis : compactEmptyBasis) : !populated ? emptyBasis : stage === 'Release' && releases.length > 0 ? releaseBasis : populatedBasis;
     return <Paper key={stage} data-stage={stage.toLowerCase()} data-drop={dropTarget} role="group" aria-label={`${stage}: ${total}`} elevation={0}
       {...dropProps(stage)}
       sx={{ flex: `${weight(stage)} 1 ${narrow ? narrowColumn : `${basis}px`}`, minWidth: narrow ? narrowColumn : basis,

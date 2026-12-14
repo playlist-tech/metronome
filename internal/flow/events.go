@@ -920,6 +920,7 @@ func (s *State) apply(e Event) error {
 			return errUnknown("item", p.ItemID)
 		}
 		it.Status, it.HoldsPlan, it.PredictedTier = ItemExecuting, false, p.ConfirmedTier
+		it.ProposedRelease = nil
 		it.planGen++
 		it.PlanApprovedBy = e.Actor
 		it.PlanConfirmedTier = true
@@ -996,6 +997,7 @@ func (s *State) apply(e Event) error {
 		it.ApprovalOverrides = nil
 		it.ProposalSource, it.HandProposer, it.ProposalRunner = "", "", ""
 		it.ProposedBy, it.ProposalRun = "", ""
+		it.ProposedRelease = nil
 		it.PlanSentBack, it.SendBackReason = true, p.Reason
 		it.SendBackReasonStale = false
 		it.PlanResume, it.PlanStalledAt = ResumeSentBack, e.At
@@ -1043,6 +1045,7 @@ func (s *State) apply(e Event) error {
 			it.RetiredCriteria[id] = RetiredCriteria{Criteria: slices.Clone(sl.Criteria), CriteriaMetadata: sl.CriteriaMetadata.Clone()}
 			delete(s.Slices, id)
 		}
+		s.withdrawPlannedMembership(it)
 		it.Slices = []string{}
 		it.Status, it.HoldsPlan, it.ConfirmedTier = ItemPlanning, true, 0
 		it.tierConfirmed = false
@@ -1067,6 +1070,7 @@ func (s *State) apply(e Event) error {
 			sl.PendingCriteriaSync = nil
 		}
 		it.Status, it.HoldsPlan, it.Proposal = ItemDropped, false, nil
+		it.ProposedRelease = nil
 		it.Finish = &ItemFinish{At: e.At, How: FinishDropped, By: e.Actor}
 		it.ProposalDecisions = nil
 		it.ProposalSkill = nil
@@ -1081,6 +1085,7 @@ func (s *State) apply(e Event) error {
 			return err
 		}
 		it.Status, it.HoldsPlan, it.Front, it.Proposal = ItemReady, false, true, nil
+		it.ProposedRelease = nil
 		it.ProposalDecisions = nil
 		it.ProposalSkill = nil
 		it.ApprovedRevision = 0
@@ -2024,6 +2029,7 @@ func (s *State) apply(e Event) error {
 			return err
 		}
 		it.Status, it.HoldsPlan, it.HoldsRelease, it.SliceReleaseSlot = ItemDropped, false, false, false
+		it.ProposedRelease = nil
 		it.Finish = &ItemFinish{At: e.At, How: FinishDropped, By: e.Actor, Reason: p.Reason}
 		it.ReleaseSignoff, it.ReleaseFailure = "", ""
 		it.ReleaseVerified = false
@@ -2044,6 +2050,10 @@ func (s *State) apply(e Event) error {
 		return s.applyDeploy(e)
 	case EvReleaseReported:
 		return s.applyReleaseReported(e)
+	case EvPlannedReleaseCreated, EvPlannedReleaseJoined, EvReleaseProposed, EvPlannedReleaseStarted, EvRolloutStepWoken, EvRolloutSlotTaken,
+		EvRolloutStepReported, EvRolloutAdvanced, EvRolloutResumed, EvPlannedReleaseSignedOff, EvFlagCleanupFiled,
+		EvPlannedReleaseAbandoned:
+		return s.applyPlannedRelease(e)
 	case EvReleaseFixForward:
 		return s.applyReleaseFixForward(e)
 	case EvReleaseDone:

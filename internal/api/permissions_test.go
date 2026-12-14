@@ -69,14 +69,15 @@ func TestRunCallbackPermissionHTTP(t *testing.T) {
 			}
 			for _, actor := range []string{"visitor", "lee", "service"} {
 				token := oidctest.Sign(t, "RS256", "first", map[string]any{"iss": issuer.URL, "aud": "metronome", "exp": time.Now().Add(time.Hour).Unix(), "sub": actor + "-id", "preferred_username": actor})
-				for _, endpoint := range []string{"heartbeat", "flag", "submit", "release", "release-report", "propose"} {
+				for _, endpoint := range []string{"heartbeat", "flag", "submit", "release", "release-report", "propose", "planned-release"} {
 					post("/v1/runs/"+run.RunID+"/"+endpoint, `{}`, token, 403)
 				}
 			}
 			post("/v1/runs/"+run.RunID+"/heartbeat", `{}`, claim.RunToken, 200)
+			post("/v1/runs/"+run.RunID+"/planned-release", `{"new":{"name":"Export","owner":"sam","hypothesis":"Exports get used."}}`, claim.RunToken, 200)
 			must(eng.RemoveCollaborator(t.Context(), "owner", "", "team", "sam"))
 			if !dispatcher {
-				for _, endpoint := range []string{"heartbeat", "flag", "submit", "release", "release-report", "propose"} {
+				for _, endpoint := range []string{"heartbeat", "flag", "submit", "release", "release-report", "propose", "planned-release"} {
 					post("/v1/runs/"+run.RunID+"/"+endpoint, `{}`, claim.RunToken, 403)
 				}
 			} else {
