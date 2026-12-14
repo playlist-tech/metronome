@@ -86,7 +86,7 @@ func (d *decider) normalizeNotifyTargets(targets []NotifyTarget) ([]NotifyTarget
 		if policy == nil {
 			return nil, fail(CodeInvalid, "notifier %s is not registered", t.Notifier)
 		}
-		if strings.TrimSpace(t.Destination) == "" || !singleLineText(t.Destination, maxNotifyDestinationBytes) || HoldsRunToken(t.Destination) {
+		if strings.TrimSpace(t.Destination) == "" || !singleLineText(t.Destination, maxNotifyDestinationBytes) {
 			return nil, fail(CodeInvalid, "a notification destination must be nonempty, at most %d bytes and without control characters", maxNotifyDestinationBytes)
 		}
 		if err := policy.ValidateNotifier(t.Notifier, t.Destination); err != nil {

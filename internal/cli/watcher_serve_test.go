@@ -189,3 +189,78 @@ func TestServeHoldsNotifyTargetsToTheOperatorDestinationPatternAndKeepsDefaultsO
 		t.Fatalf("--no-notify=true left defaults %+v", got)
 	}
 }
+
+func TestServeRefusesCredentialShapedNotifyDestinationsLikeSourceParams(t *testing.T) {
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	const secretName, secret = "EXAMPLE_HOOK_SECRET", "example-hook-secret-4821"
+	serveSecretFile(t, secretName, secret)
+	dir := t.TempDir()
+	db, config, sent := filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), filepath.Join(dir, "sent.jsonl")
+	report := `{"findings":[{"summary":"timeouts rose","attributes":{"fingerprint":"E1"}}]}`
+	data := map[string]any{
+		"version": 1, "actor": "owner", "operators": []string{"owner"},
+		"commands": []any{
+			map[string]any{"name": "feed", "kind": "intake", "command": []string{"printf", "%s", report}, "params": []any{map[string]any{"name": "set", "pattern": ".+"}}},
+			map[string]any{"name": "hook", "kind": "notify", "command": []string{"sh", "-c", `cat >> "$0"; echo >> "$0"`, sent}},
+		},
+		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
+	}
+	client, _, stop := startStoredLoopService(t, db, config, data, cli.Deps{Self: []string{os.Args[0], "metronome"}}, "--secret-file", secretName)
+	watch := []string{"--watch-component", "checkout", "--watch-dedupe-key", "fingerprint", "--watch-owner", "owner"}
+	for name, value := range map[string]string{
+		"tokenised webhook URL": "https://hooks.example.com/services/ghs_" + strings.Repeat("a", 30),
+		"secret-file value":     "https://hooks.example.com/services/" + secret,
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := runLoopCLI(t, client, 1, "source", "add", "default", "plain", "--command", "feed", "--every", "1h", "--param", "set="+value)
+			if !strings.Contains(out, "invalid parameter set") || strings.Contains(out, value) {
+				t.Errorf("source param: %s", out)
+			}
+			out = runLoopCLI(t, client, 1, "workstream", "set", "default", "--notify", "hook="+value)
+			if !strings.Contains(out, "notifier hook has an invalid destination") || strings.Contains(out, value) {
+				t.Errorf("workstream notify: %s", out)
+			}
+			out = runLoopCLI(t, client, 1, append([]string{"source", "add", "default", "watcher", "--command", "feed", "--every", "1h", "--watch-notify", "hook=" + value}, watch...)...)
+			if !strings.Contains(out, "notifier hook has an invalid destination") || strings.Contains(out, value) {
+				t.Errorf("watcher notify: %s", out)
+			}
+		})
+	}
+
+	const rotated = "example-rotated-secret-9035"
+	stale := "https://hooks.example.com/services/" + rotated
+	runLoopCLI(t, client, 0, append([]string{"source", "add", "default", "checkout-watch", "--command", "feed", "--every", "50ms", "--param", "set=checkout",
+		"--watch-notify", "hook=" + stale, "--watch-notify", "hook=#checkout"}, watch...)...)
+	stop()
+
+	serveSecretFile(t, "EXAMPLE_ROTATED_SECRET", rotated)
+	client, log, _ := startStoredLoopService(t, db, config, data, cli.Deps{Self: []string{os.Args[0], "metronome"}},
+		"--secret-file", secretName, "--secret-file", "EXAMPLE_ROTATED_SECRET")
+	var watcher supervise.LoopStatus
+	waitFor(t, func() bool {
+		var board api.Board
+		if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
+			t.Fatal(err)
+		}
+		for _, loop := range board.Loops {
+			if loop.Watcher && loop.Target == "checkout-watch" {
+				watcher = loop
+			}
+		}
+		return watcher.Notices != nil && watcher.Notices.Sent == 1 && watcher.Notices.Failed == 1
+	})
+	want := []flow.NotifyTarget{{Notifier: "hook", Destination: "#checkout", On: []flow.NotifyTrigger{flow.NotifyNewCluster}}}
+	if !reflect.DeepEqual(watcher.Notify, want) {
+		t.Fatalf("health notify targets = %+v", watcher.Notify)
+	}
+	if !strings.Contains(watcher.Notices.LastError, "invalid destination") || strings.Contains(watcher.Notices.LastError, rotated) {
+		t.Fatalf("last notify error = %q: %s", watcher.Notices.LastError, log.String())
+	}
+	body, err := os.ReadFile(sent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), rotated) || strings.Count(strings.TrimSpace(string(body)), "\n") != 0 {
+		t.Fatalf("hook notifier received %s", body)
+	}
+}

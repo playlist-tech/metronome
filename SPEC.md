@@ -161,7 +161,11 @@ merge requirement.
   choice. A watcher names zero or more targets, each a notifier plus a destination string the notifier
   interprets, firing on a new cluster (the default), a tier escalation, or both. An operator may limit a
   notifier's destinations with a `destination_pattern` on its registered command; a target outside it is
-  rejected when set and not sent if stored. A workstream may register
+  rejected when set and not sent if stored. A destination must not carry a credential: it goes through the
+  same credential check as a source parameter value, is refused when set if it holds a run token, a GitHub
+  token, JWT, private key or a value of a secret the instance holds, is not sent if a stored one later fails
+  the check, and loop health and the Monitors dialog list only destinations that pass it. A notifier reads its
+  secrets from its own configuration, never from the destination. A workstream may register
   default targets that watchers created afterwards copy, and a watcher can turn its notifications off. A
   notification carries the watcher's component, the finding's title and tier, and a link to the item, or says
   it opened no item when the finding was dropped because Backlog is full. A component and dedupe key value
@@ -344,9 +348,14 @@ merge requirement.
     item-level Release when the setting changed keeps the rule for `release.deploy` off. With it off, an item
     counts as deployed once every slice that is not dropped has merged (a slice member once it has merged; if
     none of its tagged slices remain, the whole item counts). A tagged release choice that has not been approved is discarded when its
-    plan is declined, the item is parked or dropped. Approving the plan always settles the choice: if the named
-    release has started or is gone, the approval records a note, the item joins nothing, and it can then be added
-    to a release directly. A member records `via_plan` when its plan's approval added it; sending that plan back
+    plan is declined, the item is parked or dropped. Approving the plan settles a choice that names an existing
+    release: if that release has started or is gone, the approval records a note, the item joins nothing, and it
+    can then be added to a release directly. Approval of a plan whose proposed new release fails validation, such
+    as a rollout plan stored before rollouts had to reach everyone, is refused as invalid with the validation
+    message, by every approval path: the plan is not approved, no slices or release are created, and the item
+    stays in planning with its proposal, so the plan can be proposed again with a valid release and approved.
+    The plan gate does not approve such a plan automatically; it waits for a person, and the proposal's result
+    notes the refusal. A member records `via_plan` when its plan's approval added it; sending that plan back
     withdraws the membership while the release has not started, so the same plan, with the same release, can be
     proposed again. A release left with no members stays planned and can be joined. A release starts
     on the first tick after every member that is not dropped is deployed. Without a rollout plan it waits
