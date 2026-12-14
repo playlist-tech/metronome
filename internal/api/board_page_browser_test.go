@@ -1617,29 +1617,39 @@ func TestBoardPageWorkstreamGroups(t *testing.T) {
 	page.eval(`localStorage.setItem('metronome.overview.view', 'cards'); true`)
 	page.open("/")
 	page.waitFor(`Array.from(document.querySelectorAll('#workstreams .rail-group')).map(el => el.dataset.group).join(',') === 'a,a-b,pat,platform,ungrouped,' &&
-		document.querySelectorAll('.rail-group[data-group="pat"] .finder-link').length === 1 &&
-		document.querySelectorAll('.rail-group[data-group="platform"] .finder-link').length === 2 &&
+		Array.from(document.querySelectorAll('[data-group-toggle]')).every(el => el.getAttribute('aria-expanded') === 'false') &&
+		document.querySelectorAll('.rail-group .finder-link').length === 0 &&
 		document.querySelectorAll('.overview-group').length === 6 &&
 		document.querySelectorAll('.overview-group[data-group="platform"] .overview-card').length === 2 &&
-		document.querySelectorAll('.overview-group[data-group="pat"] .overview-card[data-workstream="billing"]').length === 1 &&
+		document.querySelectorAll('.overview-group[data-group="pat"] .overview-card[data-workstream="billing"]').length === 1`)
+
+	page.click(`[data-group-toggle="group:a-b"]`)
+	page.click(`[data-group-toggle="group:a"]`)
+	page.click(`[data-group-toggle="group:pat"]`)
+	page.click(`[data-group-toggle="group:platform"]`)
+	page.waitFor(`document.querySelectorAll('.rail-group[data-group="pat"] .finder-link').length === 1 &&
+		document.querySelectorAll('.rail-group[data-group="platform"] .finder-link').length === 2 &&
 		Boolean(document.getElementById('finder-health:group:a-b:c')) &&
 		Boolean(document.getElementById('finder-health:group:a:b-c')) &&
 		document.getElementById('finder-health:group:a-b:c') !== document.getElementById('finder-health:group:a:b-c')`)
 
-	// Real group "ungrouped" and the Ungrouped section collapse independently without localStorage.
+	// Real group "ungrouped" and the Ungrouped section expand independently and are remembered under separate keys.
 	page.click(`[data-group-toggle="group:ungrouped"]`)
-	page.waitFor(`document.querySelector('[data-group-toggle="group:ungrouped"]')?.getAttribute('aria-expanded') === 'false' &&
+	page.waitFor(`document.querySelector('[data-group-toggle="group:ungrouped"]')?.getAttribute('aria-expanded') === 'true' &&
 		document.querySelector('[data-group-toggle="group:ungrouped"]')?.getAttribute('aria-controls') === 'rail-group-list:group:ungrouped' &&
-		!document.getElementById('rail-group-list:group:ungrouped') &&
-		document.querySelectorAll('.rail-group[data-group="ungrouped"] .finder-link').length === 0 &&
-		document.querySelector('[data-group-toggle="ungrouped"]')?.getAttribute('aria-expanded') === 'true' &&
-		Boolean(document.getElementById('rail-group-list:ungrouped')) &&
-		document.querySelectorAll('.rail-group[data-group=""] .finder-link').length === 1 &&
-		localStorage.getItem('metronome.collapsedGroups') === null`)
+		Boolean(document.getElementById('rail-group-list:group:ungrouped')) &&
+		document.querySelectorAll('.rail-group[data-group="ungrouped"] .finder-link').length === 1 &&
+		document.querySelector('[data-group-toggle="ungrouped"]')?.getAttribute('aria-expanded') === 'false' &&
+		!document.getElementById('rail-group-list:ungrouped') &&
+		document.querySelectorAll('.rail-group[data-group=""] .finder-link').length === 0 &&
+		localStorage.getItem('metronome.rail.group:ungrouped') === 'open' &&
+		localStorage.getItem('metronome.rail.ungrouped') === null`)
 
 	page.click(`[data-group-toggle="group:platform"]`)
+	page.click(`[data-group-toggle="group:pat"]`)
 	page.waitFor(`document.querySelector('[data-group-toggle="group:platform"]')?.getAttribute('aria-expanded') === 'false' &&
-		document.querySelectorAll('.rail-group[data-group="platform"] .finder-link').length === 0`)
+		document.querySelectorAll('.rail-group[data-group="platform"] .finder-link').length === 0 &&
+		document.querySelectorAll('.rail-group[data-group="pat"] .finder-link').length === 0`)
 
 	// Searching expands collapsed groups and pressing Enter deduplicates a workstream shown in two groups.
 	page.focus("#search")
@@ -1678,6 +1688,107 @@ func TestBoardPageWorkstreamGroups(t *testing.T) {
 	page.waitFor(`location.search === '?group=' &&
 		document.getElementById('lanes')?.textContent.includes('No group specified') &&
 		Boolean(document.querySelector('[data-key="empty-group"]'))`)
+}
+
+func TestBoardPageRailGroupsStartCollapsedAndRemembered(t *testing.T) {
+	boardBrowserPath(t)
+	eng, _ := boardEngine(t)
+	ctx := t.Context()
+	ok := boardRequireResult(t)
+	groups := [][]string{{"alpha"}, {"alpha"}, {"alpha"}, {"alpha"}, {"beta"}, {"beta"}, {"beta", "gamma"}, {"gamma"}, {"gamma"}, {"gamma"}}
+	for index, names := range groups {
+		name := fmt.Sprintf("ws-%02d", index)
+		ok(eng.CreateWorkstream(ctx, "pat", "", name, flow.PartialLimits{}))
+		ok(eng.SetWorkstreamGroups(ctx, "pat", "", name, names))
+	}
+	page := openBoardBrowser(t, api.Handler(eng))
+	expanded := func(group string) string {
+		return fmt.Sprintf(`document.querySelector('[data-group-toggle="group:%s"]')?.getAttribute('aria-expanded') === 'true'`, group)
+	}
+	collapsed := func(group string) string {
+		return fmt.Sprintf(`document.querySelector('[data-group-toggle="group:%s"]')?.getAttribute('aria-expanded') === 'false'`, group)
+	}
+
+	page.open("/?workstream=ws-06")
+	page.waitFor(collapsed("alpha") + ` && ` + expanded("beta") + ` && ` + expanded("gamma") + ` &&
+		document.querySelectorAll('.rail-group[data-group="alpha"] .finder-link').length === 0 &&
+		document.querySelectorAll('.rail-group[data-group="beta"] .finder-link').length === 3 &&
+		document.querySelectorAll('.rail-group[data-group="gamma"] .finder-link').length === 4`)
+	// Below the compact threshold the rail keeps its tabs and shows no Favorites or Recent sections.
+	page.check(`Boolean(document.querySelector('#tabs')) && !document.querySelector('[data-key^="ws:recent:"], [data-key^="ws:favorites:"]') &&
+		!document.querySelector('#workstreams').textContent.includes('Star a workstream to keep it here.')`)
+
+	page.open("/")
+	page.waitFor(collapsed("alpha") + ` && ` + collapsed("beta") + ` && ` + collapsed("gamma") + ` &&
+		document.querySelectorAll('.rail-group .finder-link').length === 0`)
+
+	page.click(`[data-group-toggle="group:alpha"]`)
+	page.waitFor(expanded("alpha") + ` && localStorage.getItem('metronome.rail.group:alpha') === 'open'`)
+	page.open("/?workstream=ws-06")
+	page.waitFor(expanded("alpha") + ` && ` + expanded("beta") + ` && ` + expanded("gamma"))
+	page.click(`[data-group-toggle="group:beta"]`)
+	page.waitFor(collapsed("beta") + ` && localStorage.getItem('metronome.rail.group:beta') === 'collapsed'`)
+
+	page.open("/")
+	page.waitFor(expanded("alpha") + ` && ` + collapsed("beta") + ` && ` + collapsed("gamma"))
+	// Opening a workstream opens its groups even over a remembered collapse.
+	page.open("/?workstream=ws-05")
+	page.waitFor(expanded("alpha") + ` && ` + expanded("beta") + ` && ` + collapsed("gamma") + ` &&
+		localStorage.getItem('metronome.rail.group:beta') === 'collapsed'`)
+
+	page.eval(`localStorage.setItem('metronome.rail.group:alpha', 'garbage');
+		localStorage.setItem('metronome.rail.group:gamma', '{"open":true}'); true`)
+	page.open("/")
+	page.waitFor(collapsed("alpha") + ` && ` + collapsed("beta") + ` && ` + collapsed("gamma"))
+
+	page.call("Page.addScriptToEvaluateOnNewDocument", map[string]string{"source": `
+		Storage.prototype.getItem = () => { throw new Error('storage unreadable'); };
+		Storage.prototype.key = () => { throw new Error('storage unreadable'); };
+		Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); };`}, true)
+	page.open("/?workstream=ws-00")
+	page.waitFor(expanded("alpha") + ` && ` + collapsed("beta") + ` && ` + collapsed("gamma"))
+	page.click(`[data-group-toggle="group:gamma"]`)
+	page.waitFor(expanded("gamma") + ` && document.querySelectorAll('.rail-group[data-group="gamma"] .finder-link').length === 4`)
+
+	// Search still lists matching workstreams in every group, whatever was remembered.
+	page.focus("#search")
+	page.typeText("ws-06")
+	page.waitFor(expanded("beta") + ` && ` + expanded("gamma") + ` &&
+		document.querySelectorAll('#workstreams [data-key^="ws:"].finder-link').length === 2`)
+}
+
+func TestBoardPageRailGroupToggleIgnoredDuringSearch(t *testing.T) {
+	boardBrowserPath(t)
+	eng, _ := boardEngine(t)
+	ctx := t.Context()
+	ok := boardRequireResult(t)
+	for index, group := range []string{"alpha", "alpha", "beta"} {
+		name := fmt.Sprintf("ws-%02d", index)
+		ok(eng.CreateWorkstream(ctx, "pat", "", name, flow.PartialLimits{}))
+		ok(eng.SetWorkstreamGroups(ctx, "pat", "", name, []string{group}))
+	}
+	page := openBoardBrowser(t, api.Handler(eng))
+	alphaExpanded := `document.querySelector('[data-group-toggle="group:alpha"]')?.getAttribute('aria-expanded')`
+
+	page.open("/")
+	page.eval(`localStorage.setItem('metronome.rail.group:alpha', 'collapsed'); true`)
+	page.open("/")
+	page.waitFor(alphaExpanded + ` === 'false'`)
+
+	page.focus("#search")
+	page.typeText("ws-0")
+	page.waitFor(alphaExpanded + ` === 'true' && document.querySelectorAll('.rail-group[data-group="alpha"] .finder-link').length === 2`)
+	page.click(`[data-group-toggle="group:alpha"]`)
+	page.check(alphaExpanded + ` === 'true' && localStorage.getItem('metronome.rail.group:alpha') === 'collapsed'`)
+
+	page.focus("#search")
+	for range len("ws-0") {
+		page.key("Backspace")
+	}
+	page.waitFor(`document.querySelector('#search').value === '' && ` + alphaExpanded + ` === 'false' &&
+		localStorage.getItem('metronome.rail.group:alpha') === 'collapsed'`)
+	page.open("/")
+	page.waitFor(alphaExpanded + ` === 'false' && localStorage.getItem('metronome.rail.group:alpha') === 'collapsed'`)
 }
 
 func TestBoardPageWorkstreamGroupReviewers(t *testing.T) {
