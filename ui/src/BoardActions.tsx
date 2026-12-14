@@ -71,8 +71,8 @@ export function ActionScope({ actions, children, workstream, statusAtEnd, scope,
         } else {
           setStatus({ text });
         }
-        actions.refresh();
         action.onSaved?.();
+        actions.refresh();
         return;
       }
       for (const step of mutated.reverse()) {

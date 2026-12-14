@@ -459,7 +459,7 @@ export function App() {
                   className="mono">{group}</BoardLink>)}
               </Stack>}
               {selected && <PeopleSummary key={`people:${selected.name}`} workstream={selected} actions={selected && board ? workstreamActions : undefined} revision={revision} events={snapshot?.events.recent ?? []} />}
-              {selected && <GroupsSummary key={`groups:${selected.name}`} workstream={selected} actions={selected && board ? workstreamActions : undefined}
+              {selected && <GroupsSummary key={`groups:${selected.name}`} workstream={selected} actions={selected && board ? workstreamActions : undefined} read={snapshot?.read}
                 allGroups={[...new Set(board?.workstreams.flatMap(ws => ws.groups ?? []))].sort()} />}
               {selected && board && <HeaderAccess key={selected.name} workstream={selected} actions={workstreamActions} revision={revision} />}
               {!selected && activeGroup !== undefined && <>

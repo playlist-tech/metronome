@@ -105,31 +105,31 @@ export function syntheticBoard(base: Board, workstream: string): SyntheticBoard 
   void planning;
 
   const running = item('in_progress');
-  const executing = slice(running, 'running', { holds_execute: true });
+  const executing = slice(running, 'running', { holds_execute: true, holds_review: true });
   claim(executing, 'cloud-runner-a', true, 'Running the unit tests for the dispatcher');
   slice(running, 'queued', { waits_on: [executing.id] });
   const running2 = item('in_progress');
-  const local = slice(running2, 'running', { holds_execute: true });
+  const local = slice(running2, 'running', { holds_execute: true, holds_review: true });
   claim(local, 'laptop-runner', false);
-  const stalled = slice(running2, 'stalled', { stalled_at: at(-75), holds_execute: true });
+  const stalled = slice(running2, 'stalled', { stalled_at: at(-75), holds_execute: true, holds_review: true });
   void stalled;
   const rework = item('in_progress');
-  slice(rework, 'running', { rework: true, rework_reason: 'review_changes_requested', holds_execute: true });
+  slice(rework, 'running', { rework: true, rework_reason: 'review_changes_requested', holds_execute: true, holds_review: true });
   const flagged = item('in_progress');
-  const flaggedSlice = slice(flagged, 'flagged', { holds_execute: true, hold_asks: [ask(flagged, 'question', 'linus', 'Is the legacy endpoint still used?', 'item')] });
+  const flaggedSlice = slice(flagged, 'flagged', { holds_execute: true, holds_review: true, hold_asks: [ask(flagged, 'question', 'linus', 'Is the legacy endpoint still used?', 'item')] });
   void flaggedSlice;
   const dropped = item('in_progress');
   slice(dropped, 'dropped', { dropped_by: 'ada', dropped_at: at(-300), dropped_reason: 'covered by SYN-109' });
-  slice(dropped, 'queued', { holds_execute: true });
+  slice(dropped, 'queued', { holds_execute: true, holds_review: true });
   const upNext = item('in_progress');
   slice(upNext, 'queued');
 
   const testA = item('in_progress');
-  slice(testA, 'pr_open', { pr: { repo: 'acme/service', number: 52, checks_recorded: true, checks_green: false } });
+  slice(testA, 'pr_open', { holds_execute: true, holds_review: true, pr: { repo: 'acme/service', number: 52, checks_recorded: true, checks_green: false } });
   const testB = item('in_progress');
-  slice(testB, 'submitted', { pr: { repo: 'acme/web', number: 7, checks_recorded: false, checks_green: false } });
+  slice(testB, 'submitted', { holds_execute: true, holds_review: true, pr: { repo: 'acme/web', number: 7, checks_recorded: false, checks_green: false } });
   const testC = item('in_progress');
-  slice(testC, 'pr_open', { pr: { repo: 'acme/service', number: 53, checks_recorded: true, checks_green: true } });
+  slice(testC, 'pr_open', { holds_execute: true, holds_review: true, pr: { repo: 'acme/service', number: 53, checks_recorded: true, checks_green: true } });
   slice(testC, 'merged');
 
   const reviewA = item('in_progress');
@@ -166,7 +166,7 @@ export function syntheticBoard(base: Board, workstream: string): SyntheticBoard 
   const bulk = item('in_progress', { title: 'Bulk archive for enterprise workspaces' });
   const bulkFirst = slice(bulk, 'merged', { title: 'Archive API' });
   const bulkSecond = slice(bulk, 'merged', { title: 'Admin screen' });
-  const bulkThird = slice(bulk, 'pr_open', { title: 'Audit log entries', pr: { repo: 'acme/service', number: 70, checks_recorded: false, checks_green: false } });
+  const bulkThird = slice(bulk, 'pr_open', { title: 'Audit log entries', holds_execute: true, holds_review: true, pr: { repo: 'acme/service', number: 70, checks_recorded: false, checks_green: false } });
 
   const deployed = (title: string) => {
     const made = item('awaiting_release', { holds_release: true, title });
@@ -230,7 +230,9 @@ export function syntheticBoard(base: Board, workstream: string): SyntheticBoard 
     { id: 'M5', name: 'Release hypotheses', watches: 'The signals each release hypothesis names', cadence: 'every 2 minutes', lastRun: '1 minute ago', findings: 1, state: 'failing', stage: 'Backlog' },
   ];
 
-  return { board: { ...base, items, slices, runs, plan_runs: planRuns, release_runs: [], flags, review_reads: {}, lease_seconds: 600 }, releases, deploys, releaseOf, monitors, finished,
+  const usage = { execute: slices.filter(made => made.holds_execute).length, review: slices.filter(made => made.holds_review).length };
+  const workstreams = base.workstreams.map(stream => stream.name === workstream ? { ...stream, usage: { ...stream.usage, ...usage } } : stream);
+  return { board: { ...base, workstreams, items, slices, runs, plan_runs: planRuns, release_runs: [], flags, review_reads: {}, lease_seconds: 600 }, releases, deploys, releaseOf, monitors, finished,
     runners: [
       { name: 'cloud-runner', where: 'cloud', note: 'Cloud dispatcher · 2 of 3 slots free' },
       { name: 'cloud-runner-large', where: 'cloud', note: 'Cloud dispatcher for long refinements · 1 of 1 free' },

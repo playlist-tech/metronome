@@ -7,7 +7,7 @@ import { deploysOf } from './deploys';
 import { donePage, Finished as FinishedAt } from './DoneView';
 import { useFinished } from './finished';
 import { useRefineRunners } from './refineRunners';
-import { chosenStages, hasCapacity, sliceColumn, stages as loopStages, type Lookup, type Stage } from './derive';
+import { capacity, chosenStages, hasCapacity, sliceColumn, stageFull, stages as loopStages, type Lookup, type Stage } from './derive';
 import { loopEmptyStage, StageHealthDot, stageLoops, workstreamLoops } from './Health';
 import type { Selection } from './route';
 import { boardDisplay, saveBoardDisplay, type BoardDisplay } from './display';
@@ -358,7 +358,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
   const fill = !!synthetic;
   const shown = synthetic?.board ?? board;
   const [urlStagesOff, setStagesOff] = useState(stagesOffFromURL);
-  const workstream = board.workstreams.find(stream => stream.name === selection.workstream);
+  const workstream = shown.workstreams.find(stream => stream.name === selection.workstream);
   const chosen = chosenStages(workstream);
   const loops = workstream ? workstreamLoops(board, workstream.name) : [];
   const stagesOff = chosen ? stagesOffFromList(chosen) : urlStagesOff;
@@ -596,6 +596,9 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
           {monitorShown && <MonitorBadge monitors={monitors} stage={stage} compact={compact} />}
         </Stack>}
       </Box>
+      {workstream && stage === 'Execute' && hasCapacity(workstream, 'Review') && stageFull(workstream, 'Review') && <Typography data-execute-warning variant="body2" mt={1} sx={{ color: 'var(--warn)' }}>
+        Not claiming: Review is full ({capacity(workstream, 'Review')}). New work starts when a PR is approved.
+      </Typography>}
       {workstream && (stage === 'Execute' || stage === 'Review') && <SlotHolders stage={stage === 'Execute' ? 'execute' : 'review'}
         full={synthetic ? shown : full} board={shown} used={workstream.usage[stage === 'Execute' ? 'execute' : 'review']} {...{ lookup, selection, testShown }} />}
       {dropTarget && <Typography variant="body2" data-drop-hint sx={{ mt: 1, color: dropTarget === 'ok' ? 'var(--focus)' : 'var(--muted)' }}>{dropHint(stage)}</Typography>}

@@ -171,3 +171,67 @@ func TestBoardPageGroupsQuickEditsKeepEachOther(t *testing.T) {
 	page.eval(`(() => { window.unholdReads(); return true; })()`)
 	page.waitFor(groupRow("alpha") + ` && ` + groupRow("beta") + ` && ` + groupsLabel + ` === 'Groups: alpha, beta'`)
 }
+
+func TestBoardPageGroupsStaleRefreshKeepsLastSave(t *testing.T) {
+	boardBrowserPath(t)
+	fixture := groupsFixture(t)
+	page := fixture.page
+	page.open("/?workstream=default")
+	fixture.signIn()
+	page.waitFor(groupsLabel + ` === 'Groups: none'`)
+	openGroups(page)
+	// Board reads queue until readHeld() sends them; their responses then wait until deliverReads() hands them to the page.
+	page.eval(`(() => {
+		window.queuedReads = [];
+		window.sentReads = [];
+		const fetch = window.fetch;
+		window.readHeld = () => { const queued = window.queuedReads; window.queuedReads = [];
+			queued.forEach(read => fetch(read.url, read.options).then(response => window.sentReads.push(() => read.resolve(response)), read.reject)); return queued.length; };
+		window.deliverReads = () => { const sent = window.sentReads; window.sentReads = []; sent.forEach(deliver => deliver()); return sent.length; };
+		window.unholdReads = () => { window.fetch = fetch; window.deliverReads();
+			window.queuedReads.forEach(read => fetch(read.url, read.options).then(read.resolve, read.reject)); window.queuedReads = []; };
+		window.fetch = (url, options) => {
+			if (String(url) !== '/v1/board') return fetch(url, options);
+			return new Promise((resolve, reject) => window.queuedReads.push({ url, options, resolve, reject }));
+		};
+		return true;
+	})()`)
+	addGroup(page, "alpha")
+	page.waitFor(toastText + ` === 'Added default to alpha.' && !` + actionButton("set-groups") + `.getAttribute('aria-disabled') && window.queuedReads.length > 0`)
+	page.eval(`window.readHeld()`)
+	page.waitFor(`window.sentReads.length > 0`)
+	addGroup(page, "beta")
+	page.waitFor(toastText + ` === 'Added default to beta.' && !` + actionButton("set-groups") + `.getAttribute('aria-disabled')`)
+	page.eval(`window.deliverReads()`)
+	page.waitFor(groupsLabel + ` === 'Groups: alpha'`)
+	addGroup(page, "gamma")
+	page.waitFor(toastText + ` === 'Added default to gamma.'`)
+	var got []string
+	fixture.eng.View(func(s *flow.State) { got = s.Workstreams["default"].Groups })
+	if len(got) != 3 || got[0] != "alpha" || got[1] != "beta" || got[2] != "gamma" {
+		t.Fatalf("groups after a stale refresh between edits = %v", got)
+	}
+	page.eval(`(() => { window.unholdReads(); return true; })()`)
+	page.waitFor(groupsLabel + ` === 'Groups: alpha, beta, gamma'`)
+}
+
+func TestBoardPageGroupsNewerRefreshReplacesLastSave(t *testing.T) {
+	boardBrowserPath(t)
+	fixture := groupsFixture(t)
+	page := fixture.page
+	page.open("/?workstream=default")
+	fixture.signIn()
+	page.waitFor(groupsLabel + ` === 'Groups: none'`)
+	openGroups(page)
+	addGroup(page, "alpha")
+	page.waitFor(toastText + ` === 'Added default to alpha.' && ` + groupsLabel + ` === 'Groups: alpha'`)
+	boardRequireResult(t)(fixture.eng.SetWorkstreamGroups(t.Context(), "operator", "", "default", []string{"alpha", "ops"}))
+	page.waitFor(groupRow("ops") + ` && ` + groupsLabel + ` === 'Groups: alpha, ops'`)
+	addGroup(page, "beta")
+	page.waitFor(toastText + ` === 'Added default to beta.'`)
+	var got []string
+	fixture.eng.View(func(s *flow.State) { got = s.Workstreams["default"].Groups })
+	if len(got) != 3 || got[0] != "alpha" || got[1] != "beta" || got[2] != "ops" {
+		t.Fatalf("groups after another person's change = %v", got)
+	}
+}

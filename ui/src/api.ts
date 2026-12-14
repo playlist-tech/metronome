@@ -138,7 +138,7 @@ type SignInMode = { browserSessions: boolean; boardSignIn?: BoardSignIn; boardAu
 type Auth = { state: 'none' } | ({ state: 'anonymous' } & SignInMode) |
   ({ state: 'sign-in-required'; reason?: SignInReason } & SignInMode) |
   { state: 'signed-in'; actor: string } | { state: 'session'; actor: string; expires: string; operator: boolean; can_create_workstream: boolean };
-type Snapshot = { board: Board; updated: Date; now: number; events: EventState; changes: Set<string>; previous?: Date };
+type Snapshot = { board: Board; read: number; updated: Date; now: number; events: EventState; changes: Set<string>; previous?: Date };
 type Controls = {
   refresh: (immediate?: boolean) => Promise<void>;
   resume: (next: Session | 'signed-out') => void;
@@ -406,6 +406,7 @@ export function useBoard() {
           }
         }
         if (stale()) return;
+        const read = performance.now();
         const response = await get('/v1/board', current && boardETag ? { 'If-None-Match': boardETag } : undefined);
         if (needsSignIn(response.status)) return;
         if (stale()) return;
@@ -441,7 +442,7 @@ export function useBoard() {
         if (!stale()) {
           boardETag = response.headers.get('ETag') ?? undefined;
           const changes = current ? boardChanges(current.board, board, current.events.recent, nextEvents.recent) : new Set<string>();
-          current = { board, updated, now: Number.isNaN(serverTime) ? +updated : serverTime, events: nextEvents, changes, previous: current?.updated };
+          current = { board, read, updated, now: Number.isNaN(serverTime) ? +updated : serverTime, events: nextEvents, changes, previous: current?.updated };
           setSnapshot(current);
           setError('');
           setRefreshRevision(revision => revision + 1);
