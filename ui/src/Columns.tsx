@@ -278,7 +278,7 @@ export function SlotHolders({ full, board, stage, used, lookup, selection }: {
     else if (column === 'test') { reserved.add('Test'); reservedCount++; }
     else unplaced++;
   }
-  const reviewLine = `${inReview} in review${reservedCount ? ` · ${reservedCount} reserved by ${[...reserved].join(' and ')}` : ''}${unplaced ? ` · ${unplaced} with no slice card` : ''}`;
+  const reviewLine = `${inReview} in review${reservedCount ? ` · ${reservedCount} reserved by ${['Execute', 'Test'].filter(name => reserved.has(name)).join(' and ')}` : ''}${unplaced ? ` · ${unplaced} with no slice card` : ''}`;
   // Review's line is exactly the reservation summary; cards holding no slot are noted on their own line below it.
   const summary = stage === 'review' ? reviewLine : `Slot holders: ${split}${uncounted ? `. ${nonholders} none` : ''}`;
   return <>
