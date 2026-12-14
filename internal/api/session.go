@@ -224,7 +224,7 @@ func boardAction(r *http.Request) bool {
 	switch group {
 	case "workstreams":
 		return action == "collaborators/add" || action == "collaborators/remove" || action == "owners/add" || action == "owners/remove" ||
-			action == "access/request" || accessDecisionAction(action)
+			action == "groups" || action == "access/request" || accessDecisionAction(action)
 	case "criteria":
 		return id == "revise" && action == "" && path == "revise"
 	case "refine":
