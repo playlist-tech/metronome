@@ -703,6 +703,8 @@ func TestBoardPageSlotHolders(t *testing.T) {
 	checkHolders("review", "3/8", "2 here, 1 in Execute", lean, holder{"I8.1", "I8", "Lean submitted slice", "here"},
 		holder{"I9.1", "I9", "Lean running slice", "in Execute"}, holder{"I10.1", "I10", "Lean open PR slice", "here"})
 	page.check(`!document.body.textContent.includes('in Test')`)
+	boardSetView(page, lean+"&open=review&label=other")
+	page.waitFor(`document.querySelector('[data-empty="review"]')?.textContent === 'No matching cards in Review'`)
 
 	boardSetView(page, example)
 	page.waitFor(`document.querySelector('[data-stage="test"] [data-id="I2.1"]')`)

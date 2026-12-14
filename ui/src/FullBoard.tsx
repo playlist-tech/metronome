@@ -433,6 +433,21 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
       empty: 'Nothing finished in the last 30 days.', count: finishedTotal },
   };
   const count = (stage: StageName) => columns[stage].count ?? columns[stage].cards.length;
+  const unfilteredCount = (stage: StageName) => {
+    const itemsIn = (status: string) => full.items.filter(item => item.status === status).length;
+    const slicesIn = (column: ReturnType<typeof sliceColumn>) => full.slices.filter(slice => sliceColumn(slice, testShown) === column).length;
+    switch (stage) {
+      case 'Backlog': return itemsIn('ready');
+      case 'Refine': return itemsIn('refining');
+      case 'Plan': return itemsIn('planning');
+      case 'Execute': return full.slices.filter(slice => ['execute', 'up-next'].includes(sliceColumn(slice) ?? '')).length;
+      case 'Test': return slicesIn('test');
+      case 'Review': return slicesIn('review');
+      case 'Deploy': return deploysOf(full).length + full.items.filter(item => item.status === 'awaiting_release' && !item.holds_release).length;
+      case 'Release': return full.items.filter(item => item.holds_release).length;
+      default: return 0;
+    }
+  };
   const collapsedByDefault = (stage: StageName) => stage === 'Done' || count(stage) === 0;
   const isCollapsed = (stage: StageName) => !narrow && (choices[stage] ?? collapsedByDefault(stage));
   const applyChoices = (next: CollapseChoices) => {
@@ -524,7 +539,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
       {dropTarget && <Typography variant="body2" data-drop-hint sx={{ mt: 1, color: dropTarget === 'ok' ? 'var(--focus)' : 'var(--muted)' }}>{dropHint(stage)}</Typography>}
       <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', pr: 0.5, mr: -0.5, mt: compact ? 0.75 : 1.25, scrollbarWidth: 'thin' }}>
         <Stack spacing={compact ? 0.75 : 1}>{populated ? cards : <Typography data-empty={stage.toLowerCase()} color="text.secondary" variant="body2">
-          {(health && loopEmptyStage(health, loops, stage)) ?? empty}</Typography>}
+          {!synthetic && unfilteredCount(stage) > 0 ? `No matching cards in ${stage}` : (health && loopEmptyStage(health, loops, stage)) ?? empty}</Typography>}
           {doneMore && <Button size="small" variant="outlined" data-key="done-more-column" onClick={() => { setDoneShown(doneShown + donePage); finishedRead.more(doneShown + donePage); }}>
             Show {Math.min(donePage, finishedTotal - doneShown)} more</Button>}
           {stage === 'Backlog' && ready.length > backlogShown && disclosure(`backlog:${selection.workstream}`, `${ready.length - backlogShown} more in Backlog`,
