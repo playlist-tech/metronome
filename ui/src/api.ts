@@ -78,6 +78,11 @@ export type Item = CriteriaMetadata & {
   release_wait?: ReleaseWait;
   last_release?: { outcome: string; reason?: string; summary?: string; evidence?: string };
   deploy?: StageStatus; deploy_run?: string;
+  refine_run_id?: string; refined?: boolean; refinement?: Refinement;
+};
+export type Refinement = {
+  outcome: string; reason?: string; owner?: string; tier?: number; run_id?: string;
+  decided_by?: string; decided_at?: string; ask?: string; accepted_by?: string; accepted_at?: string;
 };
 export type ApprovalEvidence = { slice_id: string; review_id: string; by: string; kind: string; author_type: string; head_sha: string; can_write: boolean };
 export type AutoMergeHold = { repo: string; number: number; head_sha: string; generation: number; started_at: string; expires_at: string;
@@ -117,7 +122,7 @@ export type Board = {
   workstreams: Workstream[]; items: Item[]; slices: Slice[]; flags: Ask[]; runs: Run[];
   proposals?: Record<string, Proposal>;
   review_reads?: Record<string, ReviewRead>;
-  plan_runs?: Run[]; release_runs?: Run[];
+  plan_runs?: Run[]; release_runs?: Run[]; refine_runs?: Run[];
   loops?: Loop[]; loops_since?: string; lease_seconds?: number;
   limits?: { per_approver: number }; usage?: { per_approver: Record<string, number> };
   releases?: PlannedRelease[];

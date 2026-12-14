@@ -3,7 +3,7 @@ import { useContext } from 'react';
 import { stages, type Ask, type Board, type HeldThread, type Item, type PR, type ReviewRead, type Run, type Slice, type Workstream } from './api';
 import { criteriaAskRevisions } from './criteria';
 import { useNow } from './clock';
-import { capacity, capacityState, duration, itemAsks, leaseState, skillRef, skillText, sliceColumn, slotHolders, usesStage, validRepo, type Lookup, type Stage } from './derive';
+import { capacity, capacityState, duration, itemAsks, leaseState, refineStatus, skillRef, skillText, sliceColumn, slotHolders, usesStage, validRepo, type Lookup, type Stage } from './derive';
 import { emptyStage, StageHealthDot, workstreamLoops } from './Health';
 import { autoMergeHoldText, mergeHoldText, proposalText, reviewHoldReleaseHint } from './nextStep';
 import { BoardLink, Navigation } from './Rail';
@@ -178,6 +178,7 @@ export function ItemCard({ item, slice, lookup, selection, changes }: {
     const parts = lookup.itemSlices.get(item.id) ?? [];
     const tier = ['ready', 'shelved', 'planning'].includes(item.status) ? item.predicted_tier : item.confirmed_tier;
     const plan = !slice && item.status === 'planning' ? lookup.openPlans.get(item.id) : undefined;
+    const refine = !slice && item.status === 'refining' ? lookup.openRefines.get(item.id) : undefined;
     const release = !slice ? lookup.openReleases.get(item.id) : undefined;
     const runs = (slice ? [slice] : parts).filter(part => part.status !== 'dropped').flatMap(part => {
       const run = lookup.openRuns.get(part.id);
@@ -185,6 +186,7 @@ export function ItemCard({ item, slice, lookup, selection, changes }: {
     });
     if (release) runs.unshift({ run: release, state: 'release' });
     if (plan) runs.unshift({ run: plan, state: 'planning' });
+    if (refine) runs.unshift({ run: refine, state: 'refining' });
     const remoteRuns = runs.filter(({ run }) => safeRemoteURL(run.remote_url));
     const chips = badges(parts, itemAsks(lookup, item.id).length, now, slice);
     const prParts = (slice ? [slice] : parts).filter(part => part.status !== 'dropped' && part.pr);
@@ -204,7 +206,10 @@ export function ItemCard({ item, slice, lookup, selection, changes }: {
           <Typography className="card-ref" variant="caption" color="text.secondary">{item.ref}</Typography>
           <Typography component="h3" variant="subtitle1" fontWeight={700}>{item.title}</Typography>
           {slice && <Typography variant="body2">{slice.id} · {slice.title}</Typography>}
-          {slice ? <SliceState {...{ slice, lookup }} claimed={runs.length > 0} /> : <Typography variant="body2" color="text.secondary">{statusText(item.status)}</Typography>}
+          {slice ? <SliceState {...{ slice, lookup }} claimed={runs.length > 0} /> :
+            <Typography variant="body2" color="text.secondary" data-refine-status={item.status === 'refining' ? refineStatus(item) : undefined}>
+              {item.status === 'refining' ? `refining · ${refineStatus(item)}` : statusText(item.status)}
+            </Typography>}
           {item.owner && <Typography variant="body2" color="text.secondary">Owner: {item.owner}{item.previous_owner && item.previous_owner !== item.owner ? ` (was ${item.previous_owner})` : ''}</Typography>}
           {!!tier && <Typography variant="body2" color="text.secondary">Tier {tier}</Typography>}
           {item.assignment && <Typography variant="body2">assigned to {item.assignment.runner} by {item.assignment.by}</Typography>}
@@ -248,7 +253,7 @@ export function ItemCard({ item, slice, lookup, selection, changes }: {
 }
 
 function stageGroups({ items, slices }: Board): [Array<Item | Slice>, Array<Item | Slice>][] {
-  const ready = items.filter(item => item.status === 'ready').sort((left, right) =>
+  const ready = items.filter(item => item.status === 'ready' || item.status === 'refining').sort((left, right) =>
     Number(!!right.front) - Number(!!left.front) || left.rank - right.rank || left.id.localeCompare(right.id, undefined, { numeric: true }));
   return [
     [ready, items.filter(item => item.status === 'shelved')],

@@ -78,7 +78,7 @@ limit, so Backlog refill and watcher intake are not held up by deferred items. O
 as Ready again and is planned like any other Ready item. Intake treats a `refining` item like the later in-flight statuses: it
 refreshes one with no refine run or decision, and notes a refining item that left or was claimed in the
 source. A refined item does not record a Refine skip. Refine cannot be turned off while an item in the workstream is `refining` (finish or drop it first): at runtime that is a 409, and
-from the instance file the workstream keeps its stages with a `config:` note. The full-stage board's Refine column shows items in the `refining` status. `refine_started`,
+from the instance file the workstream keeps its stages with a `config:` note. The full-stage board's Refine column shows items in the `refining` status; the five-column board, which has no Refine column, shows them in Ready with their refine status (claimed, refined and waiting for Plan, or waiting for a person), and surfaces refine-run lease warnings in Attention like plan-run warnings. `refine_started`,
 `refine_claimed`, `refine_decided`, `refine_accepted`, `refine_sent_back` and
 `workstream_refine_confirm_set` are forward-only; rollback requires restoring a pre-upgrade backup. See
 [runners](docs/runners.md#refine).
