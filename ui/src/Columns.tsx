@@ -268,7 +268,18 @@ export function SlotHolders({ full, board, stage, used, lookup, selection }: {
     return { slice, location: location + (!column ? mark : '') };
   });
   const split = locations.filter(location => counts.has(location)).map(location => `${counts.get(location)} ${location}`).join(', ');
-  const summary = `Slot holders: ${split}${uncounted ? `. ${nonholders} none` : ''}`;
+  const reserved = new Set<string>();
+  let inReview = 0;
+  let reservedCount = 0;
+  let unplaced = 0;
+  for (const { column } of holders) {
+    if (column === 'review') inReview++;
+    else if (column === 'execute' || column === 'up-next') { reserved.add('Execute'); reservedCount++; }
+    else if (column === 'test') { reserved.add('Test'); reservedCount++; }
+    else unplaced++;
+  }
+  const reviewLine = `${inReview} in review${reservedCount ? ` · ${reservedCount} reserved by ${[...reserved].join(' and ')}` : ''}${unplaced ? ` · ${unplaced} with no slice card` : ''}`;
+  const summary = `${stage === 'review' ? reviewLine : `Slot holders: ${split}`}${uncounted ? `. ${nonholders} none` : ''}`;
   return <Accordion data-slot-holders disableGutters elevation={0}
     sx={{ mt: 1, bgcolor: 'transparent', border: '1px dashed var(--border)', borderRadius: 'var(--radius-m)', '&::before': { display: 'none' } }}>
     <AccordionSummary id={`holders-${stage}`} aria-controls={`holders-${stage}-details`}
