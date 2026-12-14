@@ -2458,6 +2458,13 @@ any change highlights and the changes-since banner without changing Last updated
 unchanged polls do not redraw the board. Independent clock ticks continue. The browser retains
 `cache: no-store`, clears validators on sign-in/resume, and installs a new validator only after both
 board and event reconciliation succeed. A 200 after service/log replacement reconciles event history.
+On a first load, and after a replaced log, the board paints as soon as `/v1/board` returns and then reads
+only the 300 events it keeps, with one `GET /v1/events?tail=300`; the tail carries the earlier claim and
+`flag_raised` events for the runs and flags it names, so its events are placed as a full read would place
+them. Until that read succeeds, Last updated and the last-activity lines read `Loading activity…`; a tail
+whose sequence or size is inconsistent fails as an error and is read again on the next poll. Later refreshes
+page forward from the newest event held. A workstream with no event among those read since a truncated
+tail shows `No activity in the latest 300 events` rather than `No activity recorded`.
 Each successful refresh, including a 304, reloads an open proposal through its independently authorized
 endpoint for the current reader. A board validator does not validate proposal details; those details may
 update while the unchanged board DOM and Last updated remain intact.

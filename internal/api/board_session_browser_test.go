@@ -221,7 +221,7 @@ func (fixture *boardSessionBrowser) signInAndWait(ready string) {
 	} else {
 		page.check(`document.querySelectorAll('[data-device-code] a').length === 1`)
 	}
-	page.waitFor(sessionUI + ` && (` + ready + `)`)
+	page.waitFor(sessionUI + ` && (` + ready + `) && document.getElementById('updated')?.textContent.startsWith('Last updated')`)
 }
 
 func TestBoardPageSlackProposalLink(t *testing.T) {

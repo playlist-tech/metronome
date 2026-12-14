@@ -47,6 +47,20 @@ conditional responses separately for identity and gzip, reporting time, bytes al
 per request. Cold measurements include resetting the cache; warm measurements prime the representation
 before timing. These are in-process handler measurements, without network or reverse-proxy overhead.
 
+### Event reads
+
+`GET /v1/events?after=N&limit=M` returns events with a sequence number above `N`, oldest first, at most `M`
+of them (all when `limit` is absent or 0). The start is found by binary search over the in-memory log, so
+each page costs the same however long the log is. `GET /v1/events?tail=N` returns the newest `N` events
+as `{"events": [...], "context": [...], "truncated": bool}`. `truncated` is true when older events exist.
+`context` holds, oldest first, the most recent `slice_claimed`, `plan_claimed`, `release_claimed` or
+`flag_raised` event before the tail for each run or flag a tail event names by `run_id` or `flag_id`, so a
+reader can attribute the tail without the history before it. `tail` must be a positive count and cannot be
+combined with `after` or `limit`. Both forms send `Cache-Control: no-store` and apply the same redaction.
+
+On a first load, and after a replaced log, the board makes one `tail=300` read, the number of events it
+keeps, however long the log is; later refreshes page forward from the newest event they hold.
+
 ## Upgrading to read-only child tokens
 
 With a GitHub App configured, intake, manager and custom publisher children now default to read-only
