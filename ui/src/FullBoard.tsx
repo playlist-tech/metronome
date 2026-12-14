@@ -303,6 +303,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   const [assigned, setAssigned] = useState<string>();
   const [releaseWanted, setReleaseWanted] = useState<string>();
   const scroller = useRef<HTMLDivElement>(null);
+  const finishing = useRef(new Set<string>());
   useEffect(() => {
     if (!releaseWanted) return;
     scroller.current?.querySelector(`[data-release="${releaseWanted}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
@@ -505,7 +506,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
       onConfirm={(carry, note) => { setConfirming(undefined); if (synthetic) announce(carry.kind === 'release'
         ? `Prototype: you would sign off ${carry.title}${note ? ` with the note "${note}"` : ''}, and it and its items would move to Done. Nothing changed.`
         : `Prototype: ${carry.title} would be recorded as deployed by you${note ? ` (${note})` : ''} and move to Done. Nothing changed.`);
-      else void finishCarry(carry, note, actions, announce); }} />
+      else void finishCarry(carry, note, actions, announce, finishing.current); }} />
     {monitorsOpen && <MonitorPanel monitors={monitors} />}
     <RunnerPicker item={assigned ? lookup.items.get(assigned) : undefined} runners={synthetic?.runners ?? []}
       onClose={() => setAssigned(undefined)}
@@ -544,16 +545,22 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   </Stack>;
 }
 
-async function finishCarry(carry: Carry, note: string, actions: BoardActions | undefined, announce: (text: string, error?: boolean) => void) {
+async function finishCarry(carry: Carry, note: string, actions: BoardActions | undefined, announce: (text: string, error?: boolean) => void, finishing: Set<string>) {
   const what = carry.kind === 'release' ? `sign off ${carry.title}` : `record that ${carry.title} is deployed`;
   if (!actions) return announce(`Sign in to ${what}. Nothing changed.`, true);
   const link = carry.kind === 'deploy' && /^https?:\/\/\S+$/.test(note);
   const body = !note ? {} : link ? { link: note } : { note };
   const path = carry.kind === 'release' ? `/v1/releases/${carry.id}/signoff` : `/v1/items/${carry.id}/deploy-done`;
+  // One post per carry at a time, and none again once it succeeded: a repeat would carry a new request ID and be refused as a conflict.
+  const key = `${carry.kind}:${carry.id}`;
+  if (finishing.has(key)) return;
+  finishing.add(key);
+  let done = false;
   try {
     const response = await postAction(path, JSON.stringify(body), requestID(), new AbortController().signal);
     if (response.ok) {
       announce(carry.kind === 'release' ? `Signed off ${carry.title}. It and its items moved to Done.` : `Recorded that ${carry.title} is deployed. It moved to Done.`);
+      done = true;
       actions.refresh();
       return;
     }
@@ -562,6 +569,8 @@ async function finishCarry(carry: Carry, note: string, actions: BoardActions | u
     if (response.status === 403) await actions.checkSession();
   } catch {
     announce(`Could not confirm whether the board could ${what}. Check the card before trying again.`, true);
+  } finally {
+    if (!done) finishing.delete(key);
   }
 }
 
