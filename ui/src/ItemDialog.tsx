@@ -317,7 +317,7 @@ function Details({ item, lookup, events, selection, actions }: {
     </Section>}
     <Section title="Assignment"><Typography>{item.assignment ?
       `Assigned to ${item.assignment.runner} by ${item.assignment.by} · ${new Date(item.assignment.at ?? 0).toLocaleString()}` : 'Not assigned'}</Typography>
-      {actions && active(item) && <ActionForm name="assign" path={`${itemPath}/assign`} field="runner" label="Assign" />}
+      {actions && active(item) && <ActionForm name="assign" path={`${itemPath}/assign`} field="runner" label="Assign" notes />}
       {actions && item.assignment && <ActionForm name="unassign" path={`${itemPath}/unassign`} label="Unassign" />}
     </Section>
     <Section title="Asks">{asks.length ? <Box component="ul" sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 1 }}>{asks.map(ask => {

@@ -558,6 +558,7 @@ type State struct {
 	adoptedFrom       map[sourceProvenance]map[string]int64
 	Publishers        map[string]PublisherCursor `json:"-"`
 	accessRequests    map[string]*AccessRequest
+	checkIns          map[checkInKey]*RunnerCheckIn
 	Workstreams       map[string]*Workstream     `json:"workstreams"`
 	Items             map[string]*Item           `json:"items"`
 	Slices            map[string]*Slice          `json:"slices"`

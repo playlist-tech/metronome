@@ -215,3 +215,23 @@ func TestMCPDecideRefineWaitsOnlyForItsOwnAsk(t *testing.T) {
 		t.Fatal(code, p.stderr.String())
 	}
 }
+
+func TestCLIRunnersCheckInWhenTheyAskForWork(t *testing.T) {
+	e := refineEnv(t)
+	if out, code := e.run("pat", "next", "--stage", "refine", "--runner", "laptop"); code == 0 || !strings.Contains(out, "no ready items need refining") && !strings.Contains(out, "no claimable refine items") {
+		t.Fatalf("next with nothing to refine: %d %s", code, out)
+	}
+	out := e.ok("lee", "runners", "default", "--stage", "refine")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "KIND") || !strings.HasPrefix(lines[1], "check-in") || !strings.Contains(lines[1], "laptop") || !strings.Contains(lines[1], "pat") {
+		t.Fatalf("runners:\n%s", out)
+	}
+	var runners flow.StageRunners
+	if err := json.Unmarshal([]byte(e.ok("lee", "runners", "default", "--stage", "refine", "--json")), &runners); err != nil ||
+		len(runners.CheckIns) != 1 || runners.CheckIns[0].Runner != "laptop" || runners.CheckIns[0].Owner != "pat" || runners.CheckIns[0].Stage != flow.StageRefine {
+		t.Fatalf("runners --json: %+v %v", runners, err)
+	}
+	if out := e.ok("lee", "runners", "default", "--stage", "plan"); strings.Contains(out, "laptop") {
+		t.Fatalf("a refine check-in listed for plan:\n%s", out)
+	}
+}

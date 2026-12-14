@@ -136,7 +136,16 @@ func (a *app) copyPlan(path string) string {
 	return file.Name()
 }
 
+func (a *app) checkIn(ctx context.Context, stage, runner, ws string) {
+	if flow.DispatcherFrom(ctx) != nil || runner == "" || (stage != "execute" && stage != "plan" && stage != "release" && stage != flow.StageRefine) {
+		return
+	}
+	var res flow.Result
+	_ = a.client.Post(ctx, "/v1/runners/check-ins", "", api.CheckInRequest{Runner: runner, Workstream: ws, Stage: stage}, &res)
+}
+
 func (a *app) claimWork(ctx context.Context, stage, runner, slice, ws, item string, assigned bool, githubLogin ...string) (brief, error) {
+	a.checkIn(ctx, stage, runner, ws)
 	switch stage {
 	case "execute":
 		if item != "" {

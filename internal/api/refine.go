@@ -16,6 +16,8 @@ type RefineClaimRequest = flow.RefineClaimRequest
 type RefineStartRequest struct {
 	Workstream string `json:"workstream,omitempty"`
 	ItemID     string `json:"item_id,omitempty"`
+	Runner     string `json:"runner,omitempty"`
+	Unassign   bool   `json:"unassign,omitempty"`
 }
 
 type RefineDecideRequest struct {
@@ -106,6 +108,9 @@ func refineRunBrief(st *flow.State, run *flow.Run) (*Brief, error) {
 
 func registerRefine(mux *routeMux, eng *flow.Engine) {
 	mux.HandleFunc("POST /v1/refine/starts", command(func(r *http.Request, c call, req RefineStartRequest) (flow.Result, error) {
+		if req.Runner != "" || req.Unassign {
+			return eng.StartRefineAssigning(r.Context(), c.actor, c.requestID, req.Workstream, req.ItemID, flow.RefineStartAssignment{Runner: req.Runner, Unassign: req.Unassign})
+		}
 		return eng.StartRefine(r.Context(), c.actor, c.requestID, req.Workstream, req.ItemID)
 	}))
 	mux.HandleFunc("POST /v1/refine/claims", command(func(r *http.Request, c call, req RefineClaimRequest) (flow.Result, error) {

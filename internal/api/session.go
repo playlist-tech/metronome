@@ -227,6 +227,8 @@ func boardAction(r *http.Request) bool {
 			action == "access/request" || accessDecisionAction(action)
 	case "criteria":
 		return id == "revise" && action == "" && path == "revise"
+	case "refine":
+		return id == "starts" && action == "" && path == "starts"
 	case "items":
 		return action == "plan/approve" || action == "plan/send-back" || action == "assign" || action == "unassign" || action == "deploy-done"
 	case "releases":
@@ -247,7 +249,7 @@ func boardRead(r *http.Request) bool {
 		return false
 	}
 	switch r.URL.Path {
-	case "/v1/whoami", "/v1/board", "/v1/board/finished", "/v1/events", "/v1/workstreams", "/v1/team-notify/unroutable":
+	case "/v1/whoami", "/v1/board", "/v1/board/finished", "/v1/board/refine-runners", "/v1/events", "/v1/workstreams", "/v1/team-notify/unroutable":
 		return true
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/workstreams/") {

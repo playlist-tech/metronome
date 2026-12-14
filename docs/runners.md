@@ -246,6 +246,32 @@ per entry, sorted newest first with ID ties. They are quoted history, not action
 feedback: they do not appear in `history.review_comments` and their IDs are not reply targets.
 Metronome's own replies and criteria notices, blank bodies and comments without IDs are excluded.
 
+## Runner check-ins
+
+A runner checks in with Metronome when it asks for work, so people can choose it on the board.
+`metronome next`, `run`, `dispatch` and the MCP `next_work` tool do this before each claim. A runner that
+claims over HTTP itself first posts `POST /v1/runners/check-ins` with
+`{"runner_id":"laptop","workstream":"default","stage":"refine"}`.
+
+`stage` is `refine`, `plan`, `execute`, `release` or `deploy`; `workstream` is optional, and a check-in without
+one counts for every workstream. The check-in records the runner's name, the signed-in person (or request
+actor) who owns it, the stage and the time. It needs the same workstream role as a claim, and run tokens are
+refused. A second check-in for the same runner, owner, workstream and stage within five minutes writes
+nothing. Hosted dispatchers do not check in.
+
+```sh
+metronome runners default --stage refine
+metronome runners default --stage refine --json
+```
+
+`metronome runners WORKSTREAM [--stage STAGE]` (`GET /v1/workstreams/{name}/runners?stage=STAGE`, MCP
+`list_runners`) lists the workstream's stored dispatchers for the stage with their concurrency, open runs, free
+slots and paused state, then the runners that checked in for that stage, newest first, with their owner and last
+check-in. The stage defaults to `execute`. The full-stage board offers the signed-in person's own refine runners
+and the refine dispatchers when a Backlog card moves to Refine; see
+[Choosing who refines](board-stages.md#choosing-who-refines). A runner shown there as away (no check-in for 15
+minutes) can still be chosen and starts the work the next time it asks.
+
 ## Assigned work
 
 ```sh
@@ -259,7 +285,9 @@ shows the runner and who assigned it. With sign-in on, the assigner is the mappe
 example, `pat@example.com`); otherwise it is the request actor (`--as`, `METRONOME_ACTOR` or `$USER`).
 With sign-in on, an active collaborator, workstream owner or instance operator can assign or unassign it.
 File members and runtime-added RuntimeMembers grant no permissions or driver eligibility. Run tokens are refused. Assign requires an
-open item; authorized people can unassign a closed item too.
+open item; authorized people can unassign a closed item too. Assigning a runner name that has never checked in,
+at any stage, and that no stored or instance-file dispatcher claims for still assigns the item, with the warning
+`runner NAME has never checked in; the item waits until a runner with that name asks for work`.
 
 With the workstream setting `owner_on_claim: driver`, a planning claim that takes a source-owned item out
 of Ready can make its eligible assigner the owner. For unassigned work it can make the signed-in claimant
@@ -2062,6 +2090,8 @@ assistant can help an owner set up the plan, execute and release dispatchers of 
   failure limits, lease interval, remote polling, PR options, link template, revision and `paused`;
   and `paused`, `open_runs` and `drained`. Like every MCP reply, values that match a run token, a
   GitHub credential or a credential in the session's environment are replaced with `[redacted]`.
+- `list_runners` (`workstream`, optional `stage`) is read-only and returns the JSON of
+  `metronome runners WS --stage STAGE --json`; see [Runner check-ins](#runner-check-ins).
 - `add_dispatcher`, `set_dispatcher`, `remove_dispatcher`, `pause_dispatcher` and `resume_dispatcher`
   exist only under `metronome mcp --write`, without a runner or run token. Add and set take
   `workstream`, `name`, `command`, `runner`, `stage`, `params`, `every`, `assigned`, `concurrency`,
@@ -2341,6 +2371,11 @@ The item owner, a workstream owner or an operator can drop an item in Refine at 
 holding one, or refined and waiting for a Plan slot, with `metronome refine drop ITEM [--reason TEXT]` or
 `POST /v1/items/{id}/refine-drop`. Its refine run closes as superseded and its asks close. Drop refining items
 before turning Refine off or archiving the workstream.
+
+On the full-stage board, a person moves a Backlog item into Refine by dropping it on the Refine column and
+choosing who refines it: the first free refine runner (the item is left unassigned, clearing any earlier
+assignment), a refine dispatcher, or one of their own runners that [checked in](#runner-check-ins). Choosing a
+runner assigns the item to it, so only that runner's claims take it.
 
 ### Rollout runners
 

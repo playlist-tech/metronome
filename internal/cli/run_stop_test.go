@@ -497,6 +497,8 @@ func TestDispatchUnreapedExitCountsAsFailure(t *testing.T) {
 	}
 	client := &http.Client{Transport: diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Path {
+		case "/v1/runners/check-ins":
+			return response(`{"events":[]}`), nil
 		case "/v1/claims":
 			return response(`{"events":[{"type":"slice_claimed","data":{"run_id":"R1","slice_id":"I1.1","lease_until":"2099-01-01T00:00:00Z"}}]}`), nil
 		case "/v1/board":

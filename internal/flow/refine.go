@@ -280,6 +280,61 @@ func (d *decider) refineStartable(it *Item, workstream string) error {
 	return nil
 }
 
+type RefineStartAssignment struct {
+	Runner   string
+	Unassign bool
+}
+
+func (e *Engine) StartRefineAssigning(ctx context.Context, actor, requestID, workstream, itemID string, assign RefineStartAssignment) (Result, error) {
+	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
+		return Result{}, fail(CodeForbidden, "a run token cannot assign work")
+	}
+	if itemID == "" {
+		return Result{}, fail(CodeInvalid, "choosing who refines needs an item")
+	}
+	if (assign.Runner == "") == !assign.Unassign {
+		return Result{}, fail(CodeInvalid, "give either a runner or unassign")
+	}
+	eventType := EvItemAssigned
+	if assign.Unassign {
+		eventType = EvItemUnassigned
+	}
+	check := e.assignmentCheck(itemID, eventType, assign.Runner)
+	check.matchRetry = func(events []Event, actor string) bool {
+		return matchesCommandEvent(events, actor, []string{EvRefineStarted}, func(payload refineStarted) bool {
+			return payload.ItemID == itemID
+		})
+	}
+	ctx = withPermission(ctx, func(st *State, actor string) error {
+		if err := check.precheck(st, actor); CodeOf(err) == CodeForbidden {
+			return err
+		}
+		return nil
+	})
+	ctx = e.requirePermission(ctx, "claim", Subject{Kind: SubjectItem, ID: itemID}, workstream)
+	return e.executeChecked(ctx, actor, requestID, check, func(d *decider) error {
+		if workstream != "" && d.s.Workstreams[workstream] == nil {
+			return errUnknown("workstream", workstream)
+		}
+		it := d.s.Items[itemID]
+		if err := d.refineStartable(it, workstream); err != nil {
+			return err
+		}
+		a := it.Assignment
+		switch {
+		case assign.Unassign && a != nil:
+			d.emit(EvItemUnassigned, itemRef{ItemID: itemID})
+		case !assign.Unassign && (a == nil || a.Runner != assign.Runner || a.By != d.actor):
+			d.emit(EvItemAssigned, itemAssigned{ItemID: itemID, Runner: assign.Runner})
+		}
+		if !assign.Unassign && e.neverCheckedIn(d.s, assign.Runner) {
+			d.note("%s", neverCheckedInNote(assign.Runner))
+		}
+		d.emit(EvRefineStarted, refineStarted{ItemID: it.ID, Workstream: it.Workstream})
+		return nil
+	})
+}
+
 func (e *Engine) StartRefine(ctx context.Context, actor, requestID, workstream, itemID string) (Result, error) {
 	ctx = e.requirePermission(ctx, "claim", Subject{Kind: SubjectItem, ID: itemID}, workstream)
 	return e.execute(ctx, actor, requestID, func(d *decider) error {

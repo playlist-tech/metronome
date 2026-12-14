@@ -1,11 +1,12 @@
 import { Box, Button, ButtonBase, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, List, ListItemButton, ListItemText, ListSubheader, Menu, MenuItem, Paper, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { Board, Item, Slice } from './api';
-import type { BoardActions } from './BoardActions';
+import { ActionScope, useActionScope, type BoardActions } from './BoardActions';
 import { ItemCard } from './Columns';
 import { deploysOf } from './deploys';
 import { donePage, Finished as FinishedAt } from './DoneView';
 import { useFinished } from './finished';
+import { useRefineRunners } from './refineRunners';
 import { chosenStages, sliceColumn, type Lookup } from './derive';
 import { rememberParam as remember, type Selection } from './route';
 import { BoardLink } from './Rail';
@@ -301,6 +302,7 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
   const toggleMonitors = () => { remember('monitors', monitorsOpen ? undefined : 'open'); setMonitorsOpen(!monitorsOpen); };
   const [dragging, setDragging] = useState<string>();
   const [assigned, setAssigned] = useState<string>();
+  const refineRunners = useRefineRunners(synthetic ? undefined : selection.workstream, !!assigned, revision);
   const [releaseWanted, setReleaseWanted] = useState<string>();
   const scroller = useRef<HTMLDivElement>(null);
   const finishing = useRef(new Set<string>());
@@ -508,11 +510,15 @@ export function FullBoard({ board, lookup, selection, changes, framed, synthetic
         : `Prototype: ${carry.title} would be recorded as deployed by you${note ? ` (${note})` : ''} and move to Done. Nothing changed.`);
       else void finishCarry(carry, note, actions, announce, finishing.current); }} />
     {monitorsOpen && <MonitorPanel monitors={monitors} />}
-    <RunnerPicker item={assigned ? lookup.items.get(assigned) : undefined} runners={synthetic?.runners ?? []}
+    {synthetic ? <RunnerPicker item={assigned ? lookup.items.get(assigned) : undefined} runners={synthetic.runners}
       onClose={() => setAssigned(undefined)}
       onPick={(item, runner) => { setAssigned(undefined); announce(runner
         ? `Prototype: ${item.ref} would be assigned to ${runner.name} (${runner.where}) and move to Refine. Nothing changed.`
         : `Prototype: ${item.ref} would move to Refine for the first free refine runner to claim. Nothing changed.`); }} />
+      : <ActionScope workstream actions={actions} toast={text => announce(text)} statusAtEnd>
+        <RefineChoice item={assigned ? lookup.items.get(assigned) : undefined} runners={refineRunners}
+          onClose={() => setAssigned(undefined)} onUnavailable={item => announce(`Sign in to choose who refines ${item.ref}. Nothing changed.`)} />
+      </ActionScope>}
     {notice && <Typography variant="body2" role="status" data-finish-error={noticeError || undefined} sx={{ color: noticeError ? 'error.main' : 'var(--focus)' }}>{notice}</Typography>}
     {stagesOff.length > 0 && <Typography variant="body2" color="text.secondary" data-stages-off>
       This workstream's preset turns off {stagesOff.join(', ')}.
@@ -599,6 +605,20 @@ function FinishDialog({ carry, release, deploy, onClose, onConfirm }: {
       <Button variant="contained" data-key="finish-confirm" onClick={() => carry && onConfirm(carry, note.trim())}>{release ? 'Sign off' : 'Mark deployed'}</Button>
     </DialogActions>
   </Dialog>;
+}
+
+function RefineChoice({ item, runners, onClose, onUnavailable }: {
+  item?: Item; runners: RefineRunner[]; onClose: () => void; onUnavailable: (item: Item) => void;
+}) {
+  const scope = useActionScope();
+  const choose = (chosen: Item, runner?: RefineRunner) => {
+    onClose();
+    if (!scope) return onUnavailable(chosen);
+    const body = JSON.stringify({ workstream: chosen.workstream, item_id: chosen.id, ...(runner ? { runner: runner.name } : { unassign: true }) });
+    scope.submit({ name: 'refine-start', path: '/v1/refine/starts', body,
+      success: runner ? `${chosen.ref} is assigned to ${runner.name} and moved to Refine.` : `${chosen.ref} moved to Refine for the first free refine runner.` });
+  };
+  return <RunnerPicker item={item} runners={runners} onClose={onClose} onPick={choose} />;
 }
 
 function RunnerPicker({ item, runners, onClose, onPick }: {

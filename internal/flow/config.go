@@ -33,6 +33,7 @@ type Config struct {
 	ApprovalVerifier    ApprovalVerifier `json:"-"`
 	WorkstreamCreation  string           `json:"-"`
 	DeclaredWorkstreams map[string]bool  `json:"-"`
+	DispatcherRunners   map[string]bool  `json:"-"`
 	// CriteriaSyncActor is the resolved configured GitHub poller identity only.
 	CriteriaSyncActor  string              `json:"-"`
 	Forks              map[string]string   `json:"-"`

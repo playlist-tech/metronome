@@ -546,8 +546,12 @@ func TestServeConfigDispatcher(t *testing.T) {
 		{"/v1/plan/start", api.PlanStartRequest{ItemID: "I2"}},
 		{"/v1/items/I2/plan/approve", api.ApproveRequest{}},
 	} {
-		if err := client.Post(ctx, step.path, "", step.body, nil); err != nil {
+		var res flow.Result
+		if err := client.Post(ctx, step.path, "", step.body, &res); err != nil {
 			t.Fatal(err)
+		}
+		if len(res.Notes) != 0 {
+			t.Fatalf("%s noted %v", step.path, res.Notes)
 		}
 	}
 	waitFor(t, func() bool { return fileExists(filepath.Join(dir, "ready")) })

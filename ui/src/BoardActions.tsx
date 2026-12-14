@@ -7,7 +7,7 @@ export type BoardActions = {
   actor: string; operator?: boolean; proposal?: Proposal; refresh: () => void; expired: () => void; checkSession: () => Promise<void>;
 };
 export type ActionStep = { path: string; body?: string; undo?: { path: string; body?: string } };
-export type Action = { name: string; path: string; body?: string; onSaved?: () => void; onError?: () => void; steps?: ActionStep[]; success?: string };
+export type Action = { name: string; path: string; body?: string; onSaved?: () => void; onError?: () => void; steps?: ActionStep[]; success?: string; notes?: boolean };
 type Attempt = Action & { id: string };
 type Status = { text: string; error?: boolean; retry?: Attempt };
 type ActionState = { busy: boolean; status: Status; submit: (action: Action, retry?: string) => void; clearRetry: () => void };
@@ -65,7 +65,7 @@ export function ActionScope({ actions, children, workstream, statusAtEnd, scope,
         response = undefined;
       }
       if (!response) {
-        const text = changed ? action.success ?? 'Saved.' : notes.join(' ') || 'Already up to date.';
+        const text = changed ? [action.success ?? 'Saved.', ...(action.notes ? notes : [])].join(' ') : notes.join(' ') || 'Already up to date.';
         if (toast) {
           toast(text);
         } else {
@@ -113,16 +113,16 @@ export function ActionBusy({ onChange }: { onChange: (busy: boolean) => void }) 
   return null;
 }
 
-export function ActionForm({ name, path, label, field, args, onSaved, optional, accessibleName, fieldLabel, autoFocus, clearOnSave, after, success }: {
+export function ActionForm({ name, path, label, field, args, onSaved, optional, accessibleName, fieldLabel, autoFocus, clearOnSave, after, success, notes }: {
   name: string; path: string; label: string; field?: 'reason' | 'runner' | 'answer' | 'name' | 'actor' | 'message'; args?: Record<string, number | string>; onSaved?: (value: string) => void;
-  optional?: boolean; accessibleName?: string; fieldLabel?: string; autoFocus?: boolean; clearOnSave?: boolean; after?: ReactNode; success?: string;
+  optional?: boolean; accessibleName?: string; fieldLabel?: string; autoFocus?: boolean; clearOnSave?: boolean; after?: ReactNode; success?: string; notes?: boolean;
 }) {
   const actions = useContext(ActionContext);
   const [value, setValue] = useState('');
   if (!actions) return null;
   const text = value.trim();
   const action: Action = {
-    name, path, success, body: field || args ? JSON.stringify({ ...args, ...(field ? { [field]: text } : {}) }) : undefined,
+    name, path, success, notes, body: field || args ? JSON.stringify({ ...args, ...(field ? { [field]: text } : {}) }) : undefined,
     onSaved: () => { if (clearOnSave) setValue(''); onSaved?.(text); },
   };
   const retry = actions.status.retry;

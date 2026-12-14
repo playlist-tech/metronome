@@ -129,12 +129,22 @@ confirming a sign-off says to sign in and changes nothing. See [authentication](
 
 Dropping a Backlog card on Refine opens "Who refines REF?" with:
 
-- First free refine runner, which leaves the item unassigned;
+- First free refine runner, which leaves the item unassigned, clearing any earlier assignment;
 - Cloud: the cloud dispatchers for the stage, each with its free slots;
 - Your runners: local runners owned by the signed-in person, with when each last checked in. A runner that is
   away can still be chosen and starts the work the next time it runs.
 
 Other people's runners are not listed; the dialog says to hand the item off instead.
+
+On real data the dialog reads `GET /v1/board/refine-runners?workstream=NAME`. Cloud lists the workstream's stored
+refine dispatchers with their free slots. Your runners lists the runners the signed-in person owns that
+[checked in](runners.md#runner-check-ins) for Refine in this workstream or across workstreams; one with no
+check-in for 15 minutes is shown as away. Choosing a runner assigns the item to it and starts refining it in one
+request (`POST /v1/refine/starts` with `runner`). First free refine runner starts refining it with `unassign: true`,
+so it is unassigned even if it was assigned before. Each request applies the permission checks of the assign or
+unassign command and of `refine start` that the CLI and MCP use, and writes both changes or neither. When it is
+refused, the board shows the reason and nothing changes. Without a signed-in session nothing is written; choosing
+says to sign in.
 
 ## Data the board expects
 
@@ -147,5 +157,5 @@ the same shapes so the components do not change.
 | `DeployEntry` | Deploy column | the Deploy stage: each deploying item's `deploy` status on `/v1/board` |
 | `PlannedRelease`, `ReleaseMember` | Release column, release tags on cards | planned releases: `releases` on `/v1/board` (real) |
 | `Finished` | Done column and page | `GET /v1/board/finished`, a paged read of recently finished items |
-| `RefineRunner` | Runner picker | cloud dispatchers and runner check-ins |
+| `RefineRunner` | Runner picker | cloud dispatchers and runner check-ins: `GET /v1/board/refine-runners` (real) |
 | `Monitor` | Monitors strip and column badges | the workstream's watcher sources |

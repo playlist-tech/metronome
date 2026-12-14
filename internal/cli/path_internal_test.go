@@ -126,7 +126,7 @@ func TestDerivedClaimPaths(t *testing.T) {
 			}
 			data := json.RawMessage(`{"run_id":"R#/1","item_id":"I#1","workstream":"default"}`)
 			result := flow.Result{Events: []flow.Event{{Type: kind, Data: data}}, Duplicate: stage == "release"}
-			script := []scriptedPathRequest{{"POST", "/v1/" + stage + "/claims", result, 0}}
+			script := []scriptedPathRequest{{"POST", "/v1/runners/check-ins", flow.Result{}, 0}, {"POST", "/v1/" + stage + "/claims", result, 0}}
 			if stage == "release" {
 				script = append(script, scriptedPathRequest{"GET", "/v1/runs/R%23%2F1", flow.Run{}, 0})
 			}

@@ -536,6 +536,8 @@ func renameFieldClassification() map[string]string {
 			ReleaseMember.ItemID ReleaseMember.SliceIDs[] ReleaseSpec.HypothesisFrom ReleaseSpec.Owner ReleaseSpec.PlannedIn
 			RolloutStep.Observe RolloutStepResult.By RolloutStepResult.Outcome State.PlannedReleases{key} State.PlannedReleases{value}{struct}
 			StageSkip.Stage StageSkipRule.Criteria StageSkipRule.Label StageSkipRule.Stage Workstream.OwnStages[]
+			RunnerCheckIn.Owner RunnerCheckIn.Runner RunnerCheckIn.Stage RunnerCheckIn.Workstream State.checkIns{key}{struct} State.checkIns{value}{struct}
+			checkInKey.owner checkInKey.runner checkInKey.stage checkInKey.workstream
 		`,
 	} {
 		for _, field := range strings.Fields(fields) {

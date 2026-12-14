@@ -94,7 +94,7 @@ func (requests *boardRequests) apiPosts() []browserPost {
 }
 
 var (
-	boardActionPath   = regexp.MustCompile(`^/v1/(workstreams(/[^/]+/((collaborators|owners)/(add|remove)|access/(request|A[1-9][0-9]*/(approve|decline|withdraw))))?|items/[^/]+/(assign|unassign|deploy-done|plan/(approve|send-back))|releases/[^/]+/signoff|slices/[^/]+/auto-merge/veto|flags/[^/]+/resolve|proposals/P[1-9][0-9]*/(confirm|decline))$`)
+	boardActionPath   = regexp.MustCompile(`^/v1/(workstreams(/[^/]+/((collaborators|owners)/(add|remove)|access/(request|A[1-9][0-9]*/(approve|decline|withdraw))))?|items/[^/]+/(assign|unassign|deploy-done|plan/(approve|send-back))|releases/[^/]+/signoff|slices/[^/]+/auto-merge/veto|flags/[^/]+/resolve|proposals/P[1-9][0-9]*/(confirm|decline)|refine/starts)$`)
 	boardProposalPath = regexp.MustCompile(`^/v1/proposals/P[1-9][0-9]*$`)
 	boardAccessPath   = regexp.MustCompile(`^/v1/workstreams/[^/]+/access$`)
 	boardPeoplePath   = regexp.MustCompile(`^/v1/workstreams/[^/]+/people/suggestions$`)
@@ -121,6 +121,8 @@ func TestBoardActionPathAutoMergeVeto(t *testing.T) {
 		{"/v1/workstreams/team/access", false},
 		{"/v1/slices/I1.1/auto-merge/veto", true},
 		{"/v1/slices/I1.1/auto-merge/veto/clear", false},
+		{"/v1/refine/starts", true},
+		{"/v1/refine/claims", false},
 		{"/v1/items/I1/deploy-done", true},
 		{"/v1/items/I1/deploy-done/extra", false},
 		{"/v1/releases/REL1/signoff", true},
@@ -145,6 +147,7 @@ func observeBoardRequests(t *testing.T, handler http.Handler, sessionRequests ..
 			(path == "/v1/whoami" || path == "/v1/board" || path == "/v1/auth/config") && r.URL.RawQuery == "" ||
 			len(sessionRequests) > 0 && sessionRequests[0] && r.URL.RawQuery == "" && (boardProposalPath.MatchString(path) || boardAccessPath.MatchString(path)) ||
 			len(sessionRequests) > 0 && sessionRequests[0] && boardPeoplePath.MatchString(path) && len(query) == 1 && len(query["q"]) == 1 ||
+			len(sessionRequests) > 0 && sessionRequests[0] && path == "/v1/board/refine-runners" && len(query) == 1 && len(query["workstream"]) == 1 ||
 			len(sessionRequests) > 0 && sessionRequests[0] && path == "/v1/board/finished" && len(query["workstream"]) == 1 && len(query["limit"]) == 1 ||
 			path == "/v1/events" && len(query) == 2 && len(query["after"]) == 1 && len(query["limit"]) == 1
 		callback := len(sessionRequests) > 0 && sessionRequests[0] && path == sessionCallback && r.Method == http.MethodGet

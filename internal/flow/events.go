@@ -446,6 +446,8 @@ func (s *State) apply(e Event) error {
 		return s.applyCriterionEvidence(e, p)
 	case EvRefineStarted, EvRefineClaimed, EvRefineDecided, EvRefineAccepted, EvRefineSentBack, EvWorkstreamRefineConfirmSet:
 		return s.applyRefine(e)
+	case EvRunnerCheckedIn:
+		return s.applyRunnerCheckIn(e)
 	case EvItemRanked, EvItemRankProposed, EvWorkstreamRankConfirmSet:
 		return s.applyRanking(e)
 	case EvFindingRecorded, EvFindingsDropped:

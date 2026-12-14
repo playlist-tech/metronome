@@ -291,12 +291,16 @@ The board pauses updates when `session_expires` is reached, when a request retur
 revokes the session. Signing in again resumes polling without reloading. **Sign out** removes board actions
 and restores local Me wherever anonymous reads are allowed.
 
-Sessions can read `/v1/whoami`, `/v1/board`, `/v1/board/finished`, `/v1/events`, `/v1/workstreams` and individual proposals at
+Sessions can read `/v1/whoami`, `/v1/board`, `/v1/board/finished`, `/v1/board/refine-runners`, `/v1/events`, `/v1/workstreams` and individual proposals at
 `/v1/proposals/{id}` subject to proposal visibility. Only the addressee can confirm or decline a pending
 proposal using a board session. Sessions can also approve or
 send back plans, assign or unassign items, answer flags, revise criteria as the item owner, sign off a planned
 release (`POST /v1/releases/{id}/signoff`) and record a manual deploy (`POST /v1/items/{id}/deploy-done`) from
-the full-stage board, subject to existing command permissions. Criteria revisions use `POST /v1/criteria/revise` with the same Origin,
+the full-stage board, subject to existing command permissions. On the full-stage board, choosing who refines an item moved from Backlog to Refine
+assigns it to the chosen runner, or unassigns it for First free refine runner, and starts refining it in one
+`POST /v1/refine/starts` under the same permissions as `metronome assign` (or `unassign`) and `metronome refine
+start`; a refusal shows the reason and nothing changes. See
+[Choosing who refines](board-stages.md#choosing-who-refines). Criteria revisions use `POST /v1/criteria/revise` with the same Origin,
 board marker and actor matching rules.
 Session POSTs and sign-in endpoints require `X-Metronome-Board: 1` and an `Origin` equal to
 `auth.board_origin`; don't send `Authorization` with them. A cookie alone does not authorize an
