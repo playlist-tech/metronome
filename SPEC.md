@@ -85,18 +85,15 @@ hold: `max_tier` (the item's tier is at most N), `label` (the item has the label
 `STAGE:max_tier=N,label=NAME,criteria=present|none`, with rules separated by `;`. Refine rules are checked,
 with the predicted tier, when planning starts, and a `max_tier` condition never matches a tier that was
 defaulted because the item was not sized; Test and Release rules are checked, with the confirmed tier,
-when the plan is approved. The first matching rule for a stage records a `stage_skipped` event with the
-stage, the rule and its text, attributed to the command that reached the stage (`metronome` under the plan
+when the plan is approved, or when a PR is adopted for the item, which confirms a tier without planning.
+Adoption does not evaluate Refine rules, because an adopted item has already passed Refine; an item adopted
+from a PR alone has no labels or acceptance criteria of its own yet, and a `max_tier` condition never matches
+a tier that was defaulted because none was given. The first matching rule for a stage records a
+`stage_skipped` event with the stage, the rule and its text, attributed to the command that reached the stage (`metronome` under the plan
 gate). The item keeps `skipped_stages`, and its timeline shows
 "skipped Test by the workstream rule: test when tier at most 1". A skip is recorded once and is not
 withdrawn when the item or the rule changes later. A skipped Release behaves as Release turned off for that
 item.
-
-Known exception (Decided): an item that enters Executing through PR adoption is not matched against the
-workstream's `stage_skips` rules. Skips are evaluated only on the planning path (plan start for Refine, plan
-approval for Test and Release), and adoption confirms a tier and takes a Review slot without entering
-through planning. An adopted item therefore follows its confirmed tier for Release, whatever a matching
-release skip rule says.
 
 Review evidence (Decided): Review needs evidence for each of the item's acceptance criteria, whether or
 not the workstream uses Test and whether or not the item skipped it. Evidence is recorded per criterion with
