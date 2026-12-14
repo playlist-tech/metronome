@@ -56,6 +56,7 @@ type RefineItem struct {
 type RefineBrief struct {
 	Claim        flow.RefineClaim   `json:"claim"`
 	Item         RefineItem         `json:"item"`
+	Repos        []string           `json:"repos"`
 	ConfirmAbove int                `json:"confirm_above"`
 	History      flow.RefineHistory `json:"history"`
 }
@@ -65,12 +66,13 @@ func RefineBriefClaim(c flow.RefineClaim) Brief {
 	return Brief{Claim: BriefClaim{SkillPin: c.SkillPin, BundleHash: c.BundleHash, Stage: c.Stage, ItemID: c.ItemID, RunID: c.RunID, Workstream: c.Workstream, RunAs: c.RunAs, AssignedTo: c.AssignedTo, AssignedBy: c.AssignedBy, LeaseUntil: c.LeaseUntil}}
 }
 
-// RefineContext projects the claimed item and the workstream's automatic-acceptance tier.
+// RefineContext projects the claimed item and the workstream's repositories and automatic-acceptance tier.
 func RefineContext(c flow.RefineClaim, items []flow.Item, workstreams []flow.WorkstreamView) (RefineBrief, error) {
-	p := RefineBrief{Claim: c, ConfirmAbove: flow.DefaultRefineConfirmAbove, History: flow.RefineHistory{Asks: []flow.HistoryAsk{}}}
+	p := RefineBrief{Claim: c, Repos: []string{}, ConfirmAbove: flow.DefaultRefineConfirmAbove, History: flow.RefineHistory{Asks: []flow.HistoryAsk{}}}
 	for _, ws := range workstreams {
 		if ws.Name == c.Workstream {
 			p.ConfirmAbove = ws.RefineConfirm
+			p.Repos = append([]string{}, ws.Repos...)
 		}
 	}
 	for _, it := range items {
