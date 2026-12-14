@@ -61,14 +61,38 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
   cards in it need a person or have failed, and the stage name written vertically. The whole strip is a button
   that expands the column.
 - On load, every stage with no cards is collapsed, and so is Done.
-- A person's choice overrides the rule for that stage. Choices are kept in the URL as `collapsed=` and `open=`
-  lists of stage names. Setting a stage back to what the rule would do removes it from the lists. The older
-  `backlog=collapsed` still collapses Backlog.
+- A person's choice overrides the rule for that stage. Choices are kept in local storage for each workstream
+  (see [Where choices are kept](#where-choices-are-kept)), not in the URL. Setting a stage back to what the rule
+  would do removes the choice.
 - A phase label is a button with a chevron and the phase's total. When any stage in the phase is open, it
   collapses them all; otherwise it expands them all.
-- The Columns menu has Expand all, Collapse all and Reset. Reset clears every choice and is disabled when
-  there is none.
+- The Columns menu has Expand all, Collapse all and Reset. Reset clears every collapse choice saved for the
+  workstream, so empty stages and Done are collapsed again, and is disabled when there is none.
 - A collapsed Refine still accepts a dropped Backlog card, and a collapsed Done still accepts a finish drop.
+
+## Where choices are kept
+
+The URL keeps what a shared link, a bookmark and Back/Forward reproduce: the workstream, the view (such as the
+Done page), the label and filter, `stages`, `fill`, `off` and the selected item. Search text is not part of the
+URL.
+
+Personal display choices are kept in the browser's local storage, one entry for each workstream, and never in
+the URL:
+
+| Choice | Kept as |
+|---|---|
+| Collapsed and opened columns | `collapsed` and `open` lists of stage names |
+| Density | `density: compact` while Compact is chosen |
+| Monitors strip | `monitors: open` while the strip is open |
+
+The entry is `metronome.board.NAME` for the workstream `NAME`. Choices survive a reload, moving between
+workstreams and following a link that does not carry them, and each workstream opens with its own choices or the
+defaults. A link copied from the address bar carries none of them, so the person who opens it sees their own
+layout.
+
+An older link that still carries `collapsed=`, `open=`, `density=compact`, `monitors=open` or
+`backlog=collapsed` applies those choices once, saves them for the workstream and drops them from the address
+bar without adding a history entry. Following the same workstream's link again uses the saved choices.
 
 ## Cards by column
 
