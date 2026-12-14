@@ -5,6 +5,7 @@ import type { Lookup } from './derive';
 import type { Selection } from './route';
 import { BoardLink } from './Rail';
 import { useFinished } from './finished';
+import type { SessionChecks } from './session';
 import type { Finished, SyntheticBoard } from './syntheticBoard';
 
 export const donePage = 20;
@@ -26,11 +27,11 @@ const howFilters: { value: HowFilter; label: string }[] = [
   { value: 'dropped', label: 'Dropped' },
 ];
 
-export function DoneView({ synthetic, lookup, selection, revision }: { synthetic?: SyntheticBoard; lookup: Lookup; selection: Selection; revision?: unknown }) {
+export function DoneView({ synthetic, lookup, selection, revision, session }: { synthetic?: SyntheticBoard; lookup: Lookup; selection: Selection; revision?: unknown; session?: SessionChecks }) {
   const [query, setQuery] = useState('');
   const [how, setHow] = useState<HowFilter>('all');
   const [shown, setShown] = useState(donePage);
-  const read = useFinished(synthetic ? undefined : selection.workstream, selection.label, how, query.trim(), revision);
+  const read = useFinished(synthetic ? undefined : selection.workstream, selection.label, how, query.trim(), revision, session);
   const needle = query.trim().toLowerCase();
   const loaded = synthetic ? synthetic.finished.filter(entry => {
     const item = lookup.items.get(entry.itemId);

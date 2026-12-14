@@ -306,7 +306,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
   const [initialDisplay] = useState(() => boardDisplay(displayKey));
   const [choices, setChoices] = useState(() => choicesFrom(initialDisplay));
   const [doneShown, setDoneShown] = useState(donePage);
-  const finishedRead = useFinished(synthetic ? undefined : selection.workstream, selection.label, 'all', '', revision);
+  const finishedRead = useFinished(synthetic ? undefined : selection.workstream, selection.label, 'all', '', revision, actions);
   const [carrying, setCarrying] = useState<Carry>();
   const [confirming, setConfirming] = useState<Carry>();
   const [compactChosen, setCompactChosen] = useState(initialDisplay.compact);
@@ -321,7 +321,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
   const toggleMonitors = () => { keepDisplay({ monitors: !monitorsOpen }); setMonitorsOpen(!monitorsOpen); };
   const [dragging, setDragging] = useState<string>();
   const [assigned, setAssigned] = useState<string>();
-  const refineRunners = useRefineRunners(synthetic ? undefined : selection.workstream, !!assigned, revision);
+  const refineRunners = useRefineRunners(synthetic ? undefined : selection.workstream, !!assigned, revision, actions);
   const [releaseWanted, setReleaseWanted] = useState<string>();
   const scroller = useRef<HTMLDivElement>(null);
   const finishing = useRef(new Set<string>());

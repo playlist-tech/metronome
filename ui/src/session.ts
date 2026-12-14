@@ -1,3 +1,10 @@
+export type SessionChecks = { expired: () => void; checkSession: () => Promise<void> };
+
+export function reportDenied(status: number, session: SessionChecks | undefined) {
+  if (status === 401) session?.expired();
+  if (status === 403) void session?.checkSession();
+}
+
 export function requestID() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 }

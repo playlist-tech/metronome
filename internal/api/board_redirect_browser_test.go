@@ -1460,3 +1460,17 @@ func TestBoardPageRedirectOpenRoleLoss(t *testing.T) {
 	fixture.page.waitFor(liveSession + ` && ` + viewsPeople)
 	fixture.page.check(`!` + requiredUI)
 }
+
+func TestBoardPageFinishedReadNoticesLostSession(t *testing.T) {
+	boardBrowserPath(t)
+	fixture := newBoardRedirectBrowser(t, redirectBrowserOptions{anonymous: true, auto: true})
+	page := fixture.page
+	old := fixture.openLiveSession("/?workstream=default&view=done")
+	page.allowOptionalErrors(browserErrorEntry{"/v1/board/finished", 401})
+	page.setSessionCookie(old.Name, "missing")
+	page.click(`[data-key="done-filter:deployed"]`)
+	page.waitFor(requiredUI + ` && window.configPending === 0`)
+	if len(fixture.starts()) != 0 {
+		t.Fatalf("lost session started sign-in: %+v", fixture.starts())
+	}
+}

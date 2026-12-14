@@ -1,13 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { reportDenied, type SessionChecks } from './session';
 import type { RefineRunner } from './syntheticBoard';
 
-export function useRefineRunners(workstream: string | undefined, open: boolean, revision: unknown): RefineRunner[] {
+export function useRefineRunners(workstream: string | undefined, open: boolean, revision: unknown, session?: SessionChecks): RefineRunner[] {
   const [read, setRead] = useState<{ workstream?: string; runners: RefineRunner[] }>({ runners: [] });
+  const sessionChecks = useRef(session);
+  sessionChecks.current = session;
   useEffect(() => {
     if (!workstream || !open) return;
     const controller = new AbortController();
     fetch(`/v1/board/refine-runners?${new URLSearchParams({ workstream })}`, { cache: 'no-store', signal: controller.signal })
-      .then(response => response.ok ? response.json() : [])
+      .then(response => {
+        if (response.ok) return response.json();
+        if (!controller.signal.aborted) reportDenied(response.status, sessionChecks.current);
+        return [];
+      })
       .then((runners: RefineRunner[]) => setRead({ workstream, runners: Array.isArray(runners) ? runners : [] }))
       .catch(() => {});
     return () => controller.abort();
