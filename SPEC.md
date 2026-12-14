@@ -154,6 +154,23 @@ merge requirement.
   `finding_reacted`, `item_ranked`, `item_rank_proposed` and `workstream_rank_confirm_set` are forward-only;
   rollback requires restoring a pre-upgrade backup. See [intake](docs/intake.md#watcher-sources),
   [runners](docs/runners.md#backlog) and [operations](docs/operations.md#staging-and-rolling-back-runtime-loop-management).
+- Watcher notifications (2026-12-14): a watcher may also notify a person, through a chat tool, a paging service
+  or another system the team uses. A notifier is an operator-registered command of kind `notify` in the same
+  registry as source commands; Metronome holds no code specific to any such system, decides only when to call a
+  notifier and records the outcome, and whether a notification pages someone is the notifier's and the team's
+  choice. A watcher names zero or more targets, each a notifier plus a destination string the notifier
+  interprets, firing on a new cluster (the default), a tier escalation, or both. An operator may limit a
+  notifier's destinations with a `destination_pattern` on its registered command; a target outside it is
+  rejected when set and not sent if stored. A workstream may register
+  default targets that watchers created afterwards copy, and a watcher can turn its notifications off. A
+  notification carries the watcher's component, the finding's title and tier, and a link to the item, or says
+  it opened no item when the finding was dropped because Backlog is full. A component and dedupe key value
+  notifies of a new cluster at most once per window, a watcher's rate limit caps its notifications per window,
+  findings dropped by the rate limit do not notify, and a cluster with a muted finding sends no more. The
+  watcher loop calls notifiers after intake commits, so a failing notifier is recorded on the watcher's loop
+  health and never blocks intake; all notifiers in a round share a 30 second budget, after which the rest are
+  recorded as failed, and a notification is attempted once. `watch_notified` and
+  `workstream_notify_set` are forward-only. See [watcher notifications](docs/intake.md#watcher-notifications).
 - Source metadata (2026-12-03): `started` records the source state of work already in progress, separately
   from intent and criteria. Ready intake can change or clear it. For started items without PRs, Plan gives the
   runner any authored slices rather than proposing them automatically. Items with PRs go to adoption unless

@@ -74,11 +74,13 @@ type SourcePatch struct {
 }
 
 type WatchPatch struct {
-	Component *string `json:"component,omitempty"`
-	DedupeKey *string `json:"dedupe_key,omitempty"`
-	Window    *string `json:"window,omitempty"`
-	RateLimit *int    `json:"rate_limit,omitempty"`
-	Owner     *string `json:"owner,omitempty"`
+	Component *string         `json:"component,omitempty"`
+	DedupeKey *string         `json:"dedupe_key,omitempty"`
+	Window    *string         `json:"window,omitempty"`
+	RateLimit *int            `json:"rate_limit,omitempty"`
+	Owner     *string         `json:"owner,omitempty"`
+	Notify    *[]NotifyTarget `json:"notify,omitempty"`
+	NotifyOff *bool           `json:"notify_off,omitempty"`
 }
 
 type DispatcherSettings struct {
@@ -190,6 +192,18 @@ func (p SourcePatch) apply(s *SourceSpec) {
 		assign(&watch.Window, p.Watch.Window)
 		assign(&watch.RateLimit, p.Watch.RateLimit)
 		assign(&watch.Owner, p.Watch.Owner)
+		if p.Watch.Notify != nil {
+			watch.Notify = slices.Clone(*p.Watch.Notify)
+			if p.Watch.NotifyOff == nil && len(watch.Notify) > 0 {
+				watch.NotifyOff = false
+			}
+		}
+		if p.Watch.NotifyOff != nil {
+			watch.NotifyOff = *p.Watch.NotifyOff
+			if watch.NotifyOff && p.Watch.Notify == nil {
+				watch.Notify = nil
+			}
+		}
 		s.Watch = &watch
 	}
 }
@@ -221,6 +235,7 @@ type StoredSource struct {
 	Paired           bool   `json:"paired,omitempty"`
 	SliceMirrorSince int64  `json:"slice_mirror_since,omitempty"`
 	Dropped          int    `json:"dropped,omitempty"`
+	notices          []noticeMark
 }
 
 type StoredDispatcher struct {
@@ -318,7 +333,7 @@ func managementWorkstream(ev Event) string {
 	switch ev.Type {
 	case EvWorkstreamArchived, EvWorkstreamUnarchived, EvOwnerAdded, EvOwnerRemoved, EvOwnersSeeded, EvMemberAdded, EvMemberRemoved, EvCollaboratorAdded, EvCollaboratorRemoved, EvCollaboratorsSeeded, EvSourceSet, EvSourceRemoved, EvDispatcherSet, EvDispatcherTuned, EvDispatcherUpdatePending, EvDispatcherCancelRecorded, EvDispatcherRemoved,
 		EvDispatcherPaused, EvDispatcherResumed, EvPublisherSet, EvPublisherRemoved, EvPublisherPaused, EvPublisherResumed, EvWorkstreamPlanGateSet,
-		EvWorkstreamLimitsSet, EvWorkstreamAdoptLabelSet, EvWorkstreamRunAsSet, EvWorkstreamOwnerOnClaimSet, EvWorkstreamPlanAutoStartSet, EvWorkstreamRankConfirmSet, EvWorkstreamRefineConfirmSet, EvWorkstreamMergeSet, EvWorkstreamReposSet, EvWorkstreamGroupsSet, EvWorkstreamStagesSet,
+		EvWorkstreamLimitsSet, EvWorkstreamAdoptLabelSet, EvWorkstreamRunAsSet, EvWorkstreamOwnerOnClaimSet, EvWorkstreamPlanAutoStartSet, EvWorkstreamRankConfirmSet, EvWorkstreamNotifySet, EvWorkstreamRefineConfirmSet, EvWorkstreamMergeSet, EvWorkstreamReposSet, EvWorkstreamGroupsSet, EvWorkstreamStagesSet,
 		EvWorkstreamReleaseSet, EvWorkstreamReviewSet, EvWorkstreamSettingsInherited, EvItemSourceAdopted:
 		var ref loopRef
 		// Replay has already validated the payload.
@@ -403,10 +418,11 @@ func (s *State) applyManagement(ev Event) error {
 			}
 		}
 		var dropped int
+		var notices []noticeMark
 		if prior := ws.Sources[p.Name]; prior != nil {
-			dropped = prior.Dropped
+			dropped, notices = prior.Dropped, prior.notices
 		}
-		ws.Sources[p.Name] = &StoredSource{SourceSpec: p.SourceSpec, Revision: ev.Seq, Target: p.Target, PublishTarget: p.PublishTarget, Paired: p.Paired, SliceMirrorSince: mirrorSince, Dropped: dropped}
+		ws.Sources[p.Name] = &StoredSource{SourceSpec: p.SourceSpec, Revision: ev.Seq, Target: p.Target, PublishTarget: p.PublishTarget, Paired: p.Paired, SliceMirrorSince: mirrorSince, Dropped: dropped, notices: notices}
 	case EvDispatcherSet, EvDispatcherTuned:
 		var p dispatcherSet
 		if err := json.Unmarshal(ev.Data, &p); err != nil {
@@ -668,9 +684,19 @@ func (d *decider) saveSource(ws string, spec SourceSpec, old *StoredSource) erro
 		return err
 	}
 	if spec.Watch != nil {
-		if err := spec.Watch.Validate(); err != nil {
+		watch := *spec.Watch
+		if (old == nil || old.Watch == nil) && watch.Notify == nil && !watch.NotifyOff {
+			watch.Notify = slices.Clone(d.s.Workstreams[ws].Notify)
+		}
+		if err := watch.Validate(); err != nil {
 			return err
 		}
+		notify, err := d.normalizeNotifyTargets(watch.Notify)
+		if err != nil {
+			return err
+		}
+		watch.Notify = notify
+		spec.Watch = &watch
 	}
 	setting := sourceSet{Workstream: ws, SourceSpec: spec}
 	if policy, ok := d.cfg.Loops.(SourceTargeter); ok {
@@ -714,7 +740,7 @@ func (s *State) sourceTarget(ws, name string) string {
 }
 
 func sameSource(a, b SourceSpec) bool {
-	return a.Name == b.Name && a.Command == b.Command && a.Every == b.Every && maps.Equal(a.Params, b.Params) && (a.Watch == nil) == (b.Watch == nil) && (a.Watch == nil || *a.Watch == *b.Watch)
+	return a.Name == b.Name && a.Command == b.Command && a.Every == b.Every && maps.Equal(a.Params, b.Params) && (a.Watch == nil) == (b.Watch == nil) && (a.Watch == nil || a.Watch.equal(*b.Watch))
 }
 
 func (e *Engine) AddDispatcher(ctx context.Context, actor, requestID, ws string, spec DispatcherSpec) (Result, error) {

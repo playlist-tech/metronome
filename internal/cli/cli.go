@@ -106,6 +106,8 @@ Workstreams:
   workstream set NAME --owner-on-claim keep|driver  choose whether the driver takes ownership
   workstream set NAME --plan-auto-start on|off  start the top ready item with authored slices whenever Plan has room
   workstream set NAME --rank-confirm-above N  a person confirms automated Backlog ranks for tiers above N (-1 to 3, default 1)
+  workstream set NAME --notify NOTIFIER=DESTINATION[@new_cluster|@escalation|@both] ... | --no-notify
+        default notification targets that new watchers in this workstream copy; see docs/intake.md#watcher-notifications
   workstream set NAME --refine-confirm-above N  a person accepts Refine decisions for tiers above N (-1 to 3, default 1)
   workstream set NAME --repos OWNER/NAME,... set or clear planning repositories
   workstream set NAME --groups NAME,...      set or clear workstream groups
@@ -152,6 +154,7 @@ Workstreams:
         Legacy file and runtime members grant no permissions or driver eligibility; use collaborators.
   source add|set WORKSTREAM NAME [--command REG] [--param KEY=VALUE ... | --no-params] [--every D]
         [--watch-component NAME --watch-dedupe-key KEY --watch-owner ID [--watch-window D] [--watch-rate-limit N]]
+        [--watch-notify NOTIFIER=DESTINATION[@new_cluster|@escalation|@both] ... | --watch-no-notify]
         set takes any --watch-* flag alone to change that watcher setting, or --no-watch to stop watching
         a watcher's command prints {"findings":[…]}; findings with the same dedupe key within the window share one item
   source list WORKSTREAM [--json] | source remove WORKSTREAM NAME
@@ -2608,6 +2611,8 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	var p flow.PartialLimits
 	var adoptLabel, runAs, repos, groups, stages, stageSkips, ownerOnClaim, planAutoStart *string
 	var rankConfirmAbove, refineConfirmAbove *int
+	var notifyTargets []flow.NotifyTarget
+	noNotify := new(bool)
 	var settings flow.PartialReviewSettings
 	var merge flow.PartialMergeSettings
 	var autoTiers, mergeApprovers, aiReviewerAliases *string
@@ -2638,6 +2643,14 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		planAutoStart = fs.String("plan-auto-start", "", "")
 		rankConfirmAbove = fs.Int("rank-confirm-above", 0, "")
 		refineConfirmAbove = fs.Int("refine-confirm-above", 0, "")
+		fs.Func("notify", "", func(value string) error {
+			target, err := parseNotifyTarget(value)
+			if err == nil {
+				notifyTargets = append(notifyTargets, target)
+			}
+			return err
+		})
+		noNotify = fs.Bool("no-notify", false, "")
 		repos = fs.String("repos", "", "")
 		groups = fs.String("groups", "", "")
 		stages = fs.String("stages", "", "")
@@ -2667,7 +2680,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	}
 	if sub == "set" {
 		reposSet, groupsSet, planGateSet, inheritSet, ownerOnClaimSet, planAutoStartSet, rankConfirmSet := false, false, false, false, false, false, false
-		stagesSet, stageSkipsSet, refineConfirmSet := false, false, false
+		stagesSet, stageSkipsSet, refineConfirmSet, notifySet := false, false, false, false
 		releaseFlags := 0
 		var release flow.PartialReleaseSettings
 		fs.Visit(func(f *flag.Flag) {
@@ -2692,7 +2705,17 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			planAutoStartSet = planAutoStartSet || f.Name == "plan-auto-start"
 			rankConfirmSet = rankConfirmSet || f.Name == "rank-confirm-above"
 			refineConfirmSet = refineConfirmSet || f.Name == "refine-confirm-above"
+			notifySet = notifySet || f.Name == "notify" || f.Name == "no-notify"
 		})
+		if notifySet {
+			if fs.NFlag() != 1 || (*noNotify && len(notifyTargets) > 0) {
+				return usagef("--notify or --no-notify cannot be combined with other settings")
+			}
+			if !*noNotify && len(notifyTargets) == 0 {
+				return nil
+			}
+			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/notify", api.WorkstreamNotifyRequest{Targets: notifyTargets})
+		}
 		if refineConfirmSet {
 			if fs.NFlag() != 1 {
 				return usagef("--refine-confirm-above cannot be combined with other settings")

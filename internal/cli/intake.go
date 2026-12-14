@@ -99,6 +99,7 @@ type intakeOptions struct {
 	provider string
 	env      []string
 	redact   func(string) string
+	notify   func(context.Context, flow.Result)
 }
 
 func (a *app) intakeOnce(ctx context.Context, ws, owner, permissions string, args []string, options intakeOptions) error {
@@ -109,6 +110,9 @@ func (a *app) intakeOnce(ctx context.Context, ws, owner, permissions string, arg
 	res, err := a.postResult(ctx, "/v1/backlog/intake", req)
 	if reporter := supervise.ReporterFrom(ctx); err == nil && reporter != nil {
 		reporter.Summarize(intakeSummary(res))
+	}
+	if err == nil && options.notify != nil {
+		options.notify(ctx, res)
 	}
 	return err
 }

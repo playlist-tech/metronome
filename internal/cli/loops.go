@@ -161,6 +161,28 @@ func (a *app) workstreamShow(ctx context.Context, args []string) error {
 	return &flow.Error{Code: flow.CodeNotFound, Message: fmt.Sprintf("unknown workstream %q", fs.Arg(0))}
 }
 
+func parseNotifyTarget(value string) (flow.NotifyTarget, error) {
+	notifier, destination, ok := strings.Cut(value, "=")
+	if !ok || notifier == "" || destination == "" {
+		return flow.NotifyTarget{}, errors.New("expected NOTIFIER=DESTINATION[@new_cluster|@escalation|@both]")
+	}
+	target := flow.NotifyTarget{Notifier: notifier, Destination: destination}
+	if i := strings.LastIndex(destination, "@"); i > 0 {
+		switch destination[i+1:] {
+		case "new_cluster":
+			target.On = []flow.NotifyTrigger{flow.NotifyNewCluster}
+		case "escalation":
+			target.On = []flow.NotifyTrigger{flow.NotifyEscalation}
+		case "both":
+			target.On = []flow.NotifyTrigger{flow.NotifyNewCluster, flow.NotifyEscalation}
+		}
+		if target.On != nil {
+			target.Destination = destination[:i]
+		}
+	}
+	return target, nil
+}
+
 func loopFlag[T any](fs *flag.FlagSet, bind func(string, T, string) *T, name string) func() *T {
 	var zero T
 	value := bind(name, zero, "")
@@ -283,11 +305,24 @@ func (a *app) manageLoop(ctx context.Context, kind string, args []string) error 
 		owner := loopFlag(fs, fs.String, "watch-owner")
 		window := loopFlag(fs, fs.String, "watch-window")
 		rateLimit := loopFlag(fs, fs.Int, "watch-rate-limit")
+		var targets *[]flow.NotifyTarget
+		fs.Func("watch-notify", "", func(value string) error {
+			target, err := parseNotifyTarget(value)
+			if err != nil {
+				return err
+			}
+			if targets == nil {
+				targets = &[]flow.NotifyTarget{}
+			}
+			*targets = append(*targets, target)
+			return nil
+		})
+		noNotify := loopFlag(fs, fs.Bool, "watch-no-notify")
 		if action == "set" {
 			noWatch = fs.Bool("no-watch", false, "")
 		}
 		watch = func() (*flow.WatchPatch, error) {
-			if component() == nil && dedupeKey() == nil && owner() == nil && window() == nil && rateLimit() == nil {
+			if component() == nil && dedupeKey() == nil && owner() == nil && window() == nil && rateLimit() == nil && targets == nil && noNotify() == nil {
 				return nil, nil
 			}
 			if *noWatch {
@@ -296,7 +331,10 @@ func (a *app) manageLoop(ctx context.Context, kind string, args []string) error 
 			if action == "add" && (component() == nil || dedupeKey() == nil || owner() == nil) {
 				return nil, usagef("a watcher needs --watch-component, --watch-dedupe-key and --watch-owner")
 			}
-			return &flow.WatchPatch{Component: component(), DedupeKey: dedupeKey(), Owner: owner(), Window: window(), RateLimit: rateLimit()}, nil
+			if targets != nil && noNotify() != nil && *noNotify() {
+				return nil, usagef("--watch-notify cannot be used with --watch-no-notify")
+			}
+			return &flow.WatchPatch{Component: component(), DedupeKey: dedupeKey(), Owner: owner(), Window: window(), RateLimit: rateLimit(), Notify: targets, NotifyOff: noNotify()}, nil
 		}
 	}
 	if err := parse(fs, args, 2); err != nil {

@@ -49,7 +49,7 @@ func TestBoardPageMonitorsEmptyDialog(t *testing.T) {
 			dialog.querySelector('[data-monitors-intro]').textContent.trim() === ` + "`" + boardMonitorsIntro + "`" + ` &&
 			sections.map(node => node.querySelector('h3').textContent).join('|') === 'Ideas|What a monitor is not|Add a monitor' &&
 			ideas.length === 5 && ['Error budget: ', 'Dependency drift: ', 'Flaky tests: ', 'Support inbox: ', 'Release hypotheses: '].every((term, index) => ideas[index].startsWith(term)) &&
-			not.length === 4 && not[0].startsWith('Not paging or alerting') && not[0].includes('Backlog') && not[1].includes('intake source') &&
+			not.length === 4 && not[0].startsWith('Not a replacement for your observability') && not[0].includes('Backlog') && !/paging or alerting/i.test(dialog.textContent) && not[1].includes('intake source') &&
 			not[2].includes('dispatchers and runners') && not[3].includes('while Backlog is full, a new finding opens no item') &&
 			add.textContent.includes('{"findings":[…]}') &&
 			add.querySelector('[data-monitors-command]').textContent.trim() === 'metronome source add WORKSTREAM NAME --command REGISTRY_NAME --every 15m --watch-component COMPONENT --watch-dedupe-key KEY --watch-owner OWNER' &&
@@ -82,6 +82,7 @@ func TestBoardPageMonitorsListDialog(t *testing.T) {
 			monitors.map(node => node.querySelector('.MuiChip-label').textContent).join() === 'healthy,alerting,healthy,healthy,failing' &&
 			first.startsWith('Error budget') && first.includes('API error rate against the budget') && first.includes('every 5 minutes') &&
 			first.includes('Last run 2 minutes ago') && first.includes('0 findings in Backlog') &&
+			first.includes('Notifies: chat → #reliability on a new cluster or tier escalation') && monitors[1].textContent.includes('Notifies: nobody') &&
 			monitors.every(node => node.textContent.includes('in Backlog') && !/person/i.test(node.textContent)) &&
 			[...dialog.querySelectorAll('[data-monitors-section]')].map(node => node.dataset.monitorsSection).join() === 'add' &&
 			(monitors[monitors.length - 1].compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&

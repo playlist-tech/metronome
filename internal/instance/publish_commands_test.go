@@ -16,7 +16,10 @@ func TestRegisteredPublishCommands(t *testing.T) {
 		{`{"name":"chat","kind":"publish","command":["cat"],"cancel":["true"]}`, "cancel requires dispatch"},
 		{`{"name":"chat","kind":"publish","command":["cat"],"github_token":{"permissions":{"contents":"read"}}}`, "github_token"},
 		{`{"name":"chat","kind":"dispatch","command":["cat"],"github_owner":"acme"}`, "github_owner requires intake or publish"},
-		{`{"name":"chat","kind":"notify","command":["cat"]}`, "kind must be intake, dispatch or publish"},
+		{`{"name":"chat","kind":"page","command":["cat"]}`, "kind must be intake, dispatch, publish or notify"},
+		{`{"name":"chat","kind":"notify","command":["cat"]}`, ""},
+		{`{"name":"chat","kind":"notify","command":["cat"],"github_owner":"acme"}`, "github_owner requires intake or publish"},
+		{`{"name":"chat","kind":"notify","command":["cat"],"params":[{"name":"channel","pattern":".+"}]}`, "a notifier takes its destination, not parameters"},
 	} {
 		_, err := Parse(strings.NewReader(`{"version":1,"commands":[` + tc.command + `]}`))
 		if (tc.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.want)) {
