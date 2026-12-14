@@ -486,7 +486,8 @@ finder and overview layout.
 The selected workstream's header shows a Groups control beside the people summary, listing its current groups.
 For a signed-in owner or operator it opens a dialog to add the workstream to an existing group, add it to a new
 group by typing a name, or remove it from a group; each change posts the full group list to
-`POST /v1/workstreams/{name}/groups`, with no new endpoint and no change to that command's rules. Collaborators
+`POST /v1/workstreams/{name}/groups`, which board sessions may call; there is no new endpoint and no change to
+that command's rules. Collaborators
 and other viewers see the groups without edit controls. A server refusal shows as an inline error and changes
 nothing. The rail and overview update on the board's next refresh without a reload.
 

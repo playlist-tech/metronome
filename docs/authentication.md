@@ -235,8 +235,8 @@ Next to the people summary, the header shows a **Groups** control that lists the
 including collaborators and signed-out viewers, it opens the same list read-only with no edit controls.
 Owners and operators can add the workstream to an existing group from the suggestions, add it to a new group
 by typing a name, and remove it from a group with **Remove**. Each change sends the full group list to the
-existing `POST /v1/workstreams/{name}/groups` command, so its normalisation, limits, events and
-owner/operator check apply unchanged. A refusal, such as a name the server rejects, shows as an inline error
+existing `POST /v1/workstreams/{name}/groups` command, which board sessions may now call, so its
+normalisation, limits, events and owner/operator check apply unchanged. A refusal, such as a name the server rejects, shows as an inline error
 in the dialog and changes nothing. The rail, overview and header chips update from the next board refresh
 without a reload.
 
