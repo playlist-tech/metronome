@@ -49,6 +49,7 @@ like real ones, add their findings to Backlog.
   your system and adds what it finds to Backlog, so problems are ranked alongside planned work."
   - With monitors, the dialog lists each one with its name, state (healthy, alerting or failing), what it
     watches, its cadence, its last run, its findings and its notification targets (each notifier, destination
+    that passes the [credential check](intake.md#watcher-notifications)
     and whether it fires on a new cluster, a tier escalation or both, or "Notifies: nobody"), with the last
     notifier failure when one failed, followed by Add a monitor. See
     [watcher notifications](intake.md#watcher-notifications).
