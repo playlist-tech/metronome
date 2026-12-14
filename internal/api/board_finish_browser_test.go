@@ -92,7 +92,11 @@ func (fixture *boardSessionBrowser) signedOff(before int64, item, note string) {
 func (fixture *boardSessionBrowser) deployRecorded(before int64, item, link, note string) {
 	t := fixture.t
 	t.Helper()
-	var recorded struct{ ItemID, Link, Note string }
+	var recorded struct {
+		ItemID string `json:"item_id"`
+		Link   string `json:"link"`
+		Note   string `json:"note"`
+	}
 	if err := json.Unmarshal(fixture.finishedBy(before, flow.EvDeployRecorded, "pat"), &recorded); err != nil {
 		t.Fatal(err)
 	}
