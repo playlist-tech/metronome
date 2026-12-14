@@ -22,7 +22,7 @@ func TestPendingClosureTerminalScope(t *testing.T) {
 			if !same {
 				item, slice = "I2", "I2.1"
 			}
-			data, _ := json.Marshal(map[string]string{"item_id": item, "slice_id": slice})
+			data, _ := json.Marshal(map[string]string{"item_id": item, "slice_id": slice, "outcome": "released"})
 			s := NewState()
 			s.Items["I1"] = &Item{ID: "I1", Owner: "pat", Workstream: DefaultWorkstream}
 			s.Slices["I1.1"] = &Slice{ID: "I1.1", ItemID: "I1", Workstream: DefaultWorkstream}
@@ -43,6 +43,11 @@ func TestPendingClosureTerminalScope(t *testing.T) {
 				t.Fatalf("%s/%s same=%v: events=%+v", tc.stage, tc.event, same, d.events)
 			}
 		}
+	}
+	failed, _ := json.Marshal(map[string]string{"item_id": "I1", "slice_id": "I1.1", "outcome": "failed"})
+	d := &decider{s: NewState(), events: []Event{{Type: EvReleaseReported, Data: failed}}}
+	if d.permanentClosure(&Run{ID: "R1", ItemID: "I1", Stage: "release", ReleaseSlice: "I1.1"}, runClosed{Reason: CloseReported}) {
+		t.Fatal("a failed slice release report leaves the slice claimable, so it is not a permanent closure")
 	}
 }
 
