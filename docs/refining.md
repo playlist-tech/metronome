@@ -22,6 +22,8 @@ Read [ARCHITECTURE.md](../ARCHITECTURE.md) and answer its "Does it fit?" questio
   which one.
 - If it fits only with an exception, or the answer depends on something ARCHITECTURE.md leaves to the maintainer,
   the outcome is `not_yet`, with a question for the maintainer.
+- If it fits, say in the reason how it serves the workstream's ranking goal, or the organisation's default goal
+  when the workstream has none.
 - If it fits, say in the reason how it shortens cycle time, or that it keeps cycle time where it is. An item that
   would lengthen cycle time needs a reason a person agrees with, so report a tier above `refine_confirm_above`.
 
@@ -50,6 +52,9 @@ A `go` sets the item's acceptance criteria, which the planner, the builders and 
 If the item depends on a question SPEC.md marks Open or Unverified
 ([SPEC.md section 12](../SPEC.md#12-status-of-defaults-and-open-items) lists them), do not guess. The outcome is
 `not_yet`, and the reason is the question for the maintainer.
+
+If the item needs a decision that a team outside the workstream owns, say which team and what the decision is in
+the reason, and return `not_yet`. Do not decide for that team.
 
 ## 5. Does it change the board experience?
 
