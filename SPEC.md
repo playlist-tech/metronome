@@ -265,7 +265,9 @@ merge requirement.
     hypothesis came from, where it was planned (`refine` or `plan`) and its members. A rollout plan names the
     flag, the old code path the flag guards, what rollback means, and 1 to 10 steps, each with an audience,
     a health check and an observation window (a Go duration up to `720h`). The last step's audience is
-    everyone: reaching it is the rollout reaching 100%.
+    everyone: reaching it is the rollout reaching 100%. A plan whose last step's audience is not `everyone` or
+    `100%` (ignoring case and surrounding spaces) is refused as invalid, naming the step and its audience,
+    wherever a release is created or proposed.
   - Refine creates one with `POST /v1/releases` (`workstream`, `items`, the release fields and an optional
     `rollout`). Refine is not a stage yet, so this is a standalone command that records `planned_in: "refine"`
     unless the request says `plan`. With sign-in on, a release's owner must be able to act on it: creating or
@@ -339,7 +341,7 @@ merge requirement.
     for an item that is already in item-level Release, and an item that is already in item-level Release or holds a
     Release slot when the setting changes to `release` stays on the item-level path and can finish by hand, so the
     setting cannot wedge its slot.
-  - When a rollout has completed and `release.cleanup_soak` (default `168h`) has passed, a tick files one
+  - When a rollout whose last step reaches everyone has completed and `release.cleanup_soak` (default `168h`) has passed, a tick files one
     Backlog item, `REL1-flag-cleanup`, owned by the release owner at tier 1 and labelled `flag-cleanup`, whose
     title names the flag and the old path. It records source `release:REL1`, so no intake source reconciles it.
   - `/v1/board` lists the releases that have a member on the board and are not done or abandoned under `releases`, in the

@@ -30,6 +30,22 @@ func TestRunPlanningTagsAPlannedRelease(t *testing.T) {
 	}
 }
 
+func TestRunPlanningRefusesARolloutThatStopsShortOfEveryone(t *testing.T) {
+	e := newEnv(t)
+	e.ok("pat", "backlog", "sync", e.file("items.json", map[string]any{"items": []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat"}}}))
+	e.ok("operator", "workstream", "set", "default", "--repos", "acme/app")
+	plan := `{"slices":[{"title":"Export CSV","repo":"acme/app"}],"release":{"new":{"name":"Usage export","owner":"grace","hypothesis":"CSV downloads replace export requests.",` +
+		`"rollout":{"flag":"csv-export","old_path":"export/legacy.go","rollback":"turn csv-export off","steps":[{"audience":"internal","health_check":"export errors","observe":"1h"},{"audience":"25%","health_check":"export errors","observe":"1h"}]}}}}`
+	out, code := e.run("planner", append([]string{"run", "--stage", "plan", "--runner", "laptop", "--item", "I1", "--"}, helper(t, "plan", plan)...)...)
+	want := `rollout step 2 is the last step, so its audience must be everyone or 100%, not "25%"`
+	if code == 0 || !strings.Contains(out, "invalid plan: invalid: "+want) {
+		t.Fatal(out, code)
+	}
+	if item := e.board().Items[0]; item.ProposedRelease != nil || len(item.Proposal) != 0 {
+		t.Fatalf("item = %+v", item)
+	}
+}
+
 func TestRunPlanningReleaseConflictClosesRunAndRecordsFailure(t *testing.T) {
 	e := newEnv(t)
 	e.ok("pat", "backlog", "sync", e.file("items.json", map[string]any{"items": []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat"}}}))

@@ -439,6 +439,49 @@ func TestReleaseSettingsValidation(t *testing.T) {
 	}
 }
 
+func TestRolloutPlanMustEndWithEveryone(t *testing.T) {
+	plan := func(audiences ...string) flow.ReleaseRollout {
+		p := flow.ReleaseRollout{Flag: "f", OldPath: "p", Rollback: "r"}
+		for _, audience := range audiences {
+			p.Steps = append(p.Steps, flow.RolloutStep{Audience: audience, HealthCheck: "c", Observe: "1h"})
+		}
+		return p
+	}
+	for _, audiences := range [][]string{{"internal", "5%", "25%"}, {"internal"}, {"everyone", "25%"}, {"all"}, {"100"}} {
+		err := plan(audiences...).Validate()
+		last := audiences[len(audiences)-1]
+		if flow.CodeOf(err) != flow.CodeInvalid || !strings.Contains(err.Error(), fmt.Sprintf("rollout step %d", len(audiences))) || !strings.Contains(err.Error(), fmt.Sprintf("%q", last)) {
+			t.Fatalf("%v: %v", audiences, err)
+		}
+	}
+	for _, audiences := range [][]string{{"internal", "25%", "everyone"}, {"everyone"}, {"5%", "100%"}, {"internal", " Everyone "}} {
+		if err := plan(audiences...).Validate(); err != nil {
+			t.Fatalf("%v: %v", audiences, err)
+		}
+	}
+}
+
+func TestReleasesWithAPartialLastStepAreRefused(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(2)
+	partial := &flow.ReleaseRollout{Flag: "f", OldPath: "p", Rollback: "r", Steps: []flow.RolloutStep{
+		{Audience: "internal", HealthCheck: "c", Observe: "1h"}, {Audience: "25%", HealthCheck: "c", Observe: "1h"},
+	}}
+	spec := flow.ReleaseSpec{Name: "n", Owner: "grace", Hypothesis: "h", Rollout: partial}
+	if _, err := h.eng.CreatePlannedRelease(ctx(), "pat", "", flow.CreateReleaseRequest{Workstream: "default", Items: []string{"I1"}, ReleaseSpec: spec}); flow.CodeOf(err) != flow.CodeInvalid || !strings.Contains(err.Error(), `"25%"`) {
+		t.Fatalf("create: %v", err)
+	}
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I2"))
+	if _, err := h.eng.ProposeRelease(ctx(), "planner", "", "I2", flow.ReleaseChoice{New: &spec}); flow.CodeOf(err) != flow.CodeInvalid || !strings.Contains(err.Error(), `"25%"`) {
+		t.Fatalf("propose: %v", err)
+	}
+	released := 0
+	h.eng.View(func(s *flow.State) { released = len(s.PlannedReleases) })
+	if released != 0 || h.item("I2").ProposedRelease != nil {
+		t.Fatal("a refused rollout plan left a release behind")
+	}
+}
+
 func TestPlanRunProposesItsReleaseWithThePlan(t *testing.T) {
 	h := newHarness(t, nil)
 	h.ok(h.eng.SetPlanGate(ctx(), "operator", "", "default", flow.PlanGate{Approval: "never"}))
