@@ -61,8 +61,8 @@ on a synthetic board writes: every action ends in a "Prototype: … Nothing chan
   (warning); other stages show only the counts (info).
 - Execute and Review chips count slot holders, not cards. Below the header, a line splits the holders by where
   their slice cards are ("Slot holders: 1 here, 4 in Execute"): here, in Execute, Test or Review, in Execute's Up
-  next, or with no slice card. While Test is turned off, the line names Review for submitted and `pr_open`
-  slices. A card hidden by a filter keeps its slot and is marked "hidden by filter". Expanding the line lists
+  next, or with no slice card. While Test is turned off, submitted and `pr_open` slices are in Review, and the
+  line says so. A card hidden by a filter keeps its slot and is marked "hidden by filter". Expanding the line lists
   each holder's slice, title, location and item link. The line also notes cards in the column that hold no slot
   there, as a plain line when usage is zero.
 - An expanded column with no cards explains why when a matching loop applies: for example "Plan is empty:
