@@ -225,7 +225,8 @@ func (d *decider) finishSliceRelease(it *Item, sl *Slice) {
 			return
 		}
 	}
-	if it.Status != ItemExecuting || d.releaseRequired(it) {
+	// The gate's own slot hold makes releaseRequired true for a planned-release item; judge it as the ungated item that holds none.
+	if it.Status != ItemExecuting || (d.releaseRequired(it) && !d.s.plannedReleaseFinishes(it)) {
 		return
 	}
 	finished := true

@@ -980,28 +980,61 @@ func (h *harness) releaseFinalSlice() {
 }
 
 func TestSliceReleaseFinalSliceEntersDeploy(t *testing.T) {
-	h := gatedHarness(t, 0, gateChain(false, true))
-	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{Deploy: new(true)}))
-	h.releaseFinalSlice()
-	if it := h.item("I1"); it.Status != flow.ItemDeploying || it.HoldsRelease || it.SliceReleaseSlot || h.releaseUsage() != 0 {
-		t.Fatal(it, h.usage())
+	for _, tier := range []int{0, 2, 3} {
+		t.Run(fmt.Sprintf("tier %d", tier), func(t *testing.T) {
+			h := gatedHarness(t, tier, gateChain(false, true))
+			h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{Deploy: new(true)}))
+			h.finishAt(flow.ReleaseFinishRelease)
+			h.sharedRelease(checkoutRollout, "I1")
+			h.releaseFinalSlice()
+			if it := h.item("I1"); it.Status != flow.ItemDeploying || it.HoldsRelease || it.SliceReleaseSlot || h.releaseUsage() != 0 {
+				t.Fatal(it, h.usage())
+			}
+			if done := h.recorded(flow.EvItemDone); len(done) != 0 {
+				t.Fatal("item finished without its deploy", done)
+			}
+			identicalReplay(h, "I1.2")
+		})
 	}
-	if done := h.recorded(flow.EvItemDone); len(done) != 0 {
-		t.Fatal("item finished without its deploy", done)
-	}
-	identicalReplay(h, "I1.2")
 }
 
 func TestSliceReleaseFinalSliceAwaitsPlannedRelease(t *testing.T) {
-	h := gatedHarness(t, 0, gateChain(false, true))
-	h.finishAt(flow.ReleaseFinishRelease)
-	h.sharedRelease(checkoutRollout, "I1")
-	h.releaseFinalSlice()
-	if it := h.item("I1"); it.Status != flow.ItemAwaitingRelease || it.PlannedRelease != "REL1" || it.HoldsRelease || h.releaseUsage() != 0 {
-		t.Fatal(it, h.usage())
+	for _, tier := range []int{0, 2, 3} {
+		t.Run(fmt.Sprintf("tier %d", tier), func(t *testing.T) {
+			h := gatedHarness(t, tier, gateChain(false, true))
+			h.finishAt(flow.ReleaseFinishRelease)
+			h.sharedRelease(checkoutRollout, "I1")
+			h.releaseFinalSlice()
+			if it := h.item("I1"); it.Status != flow.ItemAwaitingRelease || it.PlannedRelease != "REL1" || it.HoldsRelease || h.releaseUsage() != 0 {
+				t.Fatal(it, h.usage())
+			}
+			if done := h.recorded(flow.EvItemDone); len(done) != 0 {
+				t.Fatal("item finished before its planned release", done)
+			}
+			identicalReplay(h, "I1.2")
+		})
 	}
-	if done := h.recorded(flow.EvItemDone); len(done) != 0 {
-		t.Fatal("item finished before its planned release", done)
+}
+
+func TestSliceReleaseEarlySliceFreesPlannedReleaseSlot(t *testing.T) {
+	for _, tier := range []int{0, 2, 3} {
+		t.Run(fmt.Sprintf("tier %d", tier), func(t *testing.T) {
+			h := gatedHarness(t, tier, gateChain(true, false))
+			h.finishAt(flow.ReleaseFinishRelease)
+			h.sharedRelease(checkoutRollout, "I1")
+			h.approveNext("I1.1", 11)
+			h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+			claim, scoped := h.claimSliceRelease("")
+			h.ok(h.eng.ReportRelease(scoped, "pat", "", claim.RunID, released))
+			if it := h.item("I1"); it.Status != flow.ItemExecuting || it.HoldsRelease || h.releaseUsage() != 0 {
+				t.Fatal(it, h.usage())
+			}
+			h.approveNext("I1.2", 12)
+			h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.2", "pat"))
+			if it := h.item("I1"); it.Status != flow.ItemAwaitingRelease || it.HoldsRelease || h.releaseUsage() != 0 {
+				t.Fatal(it, h.usage())
+			}
+			identicalReplay(h, "I1.2")
+		})
 	}
-	identicalReplay(h, "I1.2")
 }
