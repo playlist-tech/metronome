@@ -404,10 +404,10 @@ func renameFieldClassification() map[string]string {
 			DecisionChange.Previous DecisionOverride.Answer Flag.Answer Flag.Question
 			Handoff.Note HeadAttempt.Detail HeldThread.URL HistoryAsk.Answer
 			HistoryAsk.Question HistoryCommand.Text HistoryCommand.URL HistoryHandoff.Note
-			Item.Criteria[] Item.Details Item.Intent Item.SendBackReason
+			Item.Criteria[] Item.Details Item.Intent Item.SendBackReason Item.SendBacks[]{struct}
 			CriterionEvidence.Criterion CriterionEvidence.Evidence
 			Item.Title PendingReplies.Footer PlanAmend.Reason PlanDecision.Assumed
-			PlanDecision.Options[] PlanDecision.Question PlanHistory.AmendReason PlanHistory.SendBackReason
+			PlanDecision.Options[] PlanDecision.Question PlanHistory.AmendReason PlanHistory.SendBackReason PlanHistory.SendBacks[]{struct}
 			Proposal.Note Proposal.Reason RegisteredPR.SliceTitle ReleaseReport.Evidence
 			ReleaseReport.Reason ReleaseReport.Summary ReleaseWait.Text RetiredCriteria.Criteria[]
 			ReviewComment.Text ReviewComment.URL ReviewHold.Reason ReviewReply.Note
@@ -425,7 +425,7 @@ func renameFieldClassification() map[string]string {
 			ItemWatch.Component ItemWatch.Key Ranking.Reason Ranking.Ask Ranking.Evidence[] WatchSpec.Component
 			NotifyTarget.Destination noticeMark.Component noticeMark.Key
 			RefineDecision.Criteria[] RefineDecision.Reason RefineDecision.Evidence[]
-			RefineSendBack.Reason
+			RefineSendBack.Reason SendBack.Reason
 		`,
 		"metadata": `
 			AccessRequest.Addressees[] AccessRequest.DecidedBy AccessRequest.ID AccessRequest.Requester
@@ -436,7 +436,7 @@ func renameFieldClassification() map[string]string {
 			Item.RefineRunID Item.Refinement{struct} RefineDecision.Outcome RefineDecision.Owner Refinement.AcceptedBy
 			Refinement.Ask Refinement.DecidedBy Refinement.RefineDecision{struct} Refinement.RunID
 			Item.refineSentBack{struct} Item.lastRefineRunID RefineHistory.PreviousRun RefineHistory.SentBack{struct}
-			RefineSendBack.By RefineSendBack.Decision{struct}
+			RefineSendBack.By RefineSendBack.Decision{struct} SendBack.By SendBack.Kind
 			Slice.FeedbackRule Slice.KeptApprovalHead TriageAsk.CommentIDs[] TriageAsk.FlagID TriageAsk.HeadSHA TriageAsk.LatestCommentID
  AutoMergeAttempt.Outcome AutoMergeHold.AttemptID AutoMergeRecord.ApprovedBy AutoMergeRecord.ApprovedKind
  AutoMergeStart.AttemptID AutoMergeStart.HeadSHA AutoMergeStart.HoldID AutoMergeStart.Method AutoMergeStart.SliceID

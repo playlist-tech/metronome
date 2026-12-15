@@ -3,9 +3,11 @@ package flow
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jystringfellow/metronome/internal/validation"
 )
@@ -106,10 +108,17 @@ type AutoApproval struct {
 	At       time.Time `json:"at"`
 }
 
+type SendBackCriteria struct {
+	Revision *int64   `json:"revision"`
+	Criteria []string `json:"criteria"`
+}
+
 type planDeclined struct {
-	ItemID   string `json:"item_id"`
-	Reason   string `json:"reason"`
-	Revision int64  `json:"revision,omitempty"`
+	ItemID           string            `json:"item_id"`
+	Reason           string            `json:"reason"`
+	Revision         int64             `json:"revision,omitempty"`
+	CriteriaRevision int64             `json:"criteria_revision,omitempty"`
+	Criteria         *SendBackCriteria `json:"criteria,omitempty"`
 }
 
 type planSentBack struct {
@@ -118,6 +127,9 @@ type planSentBack struct {
 	Reason   string   `json:"reason"`
 	SliceIDs []string `json:"slice_ids"`
 	Queued   bool     `json:"queued,omitempty"`
+
+	CriteriaRevision int64             `json:"criteria_revision,omitempty"`
+	Criteria         *SendBackCriteria `json:"criteria,omitempty"`
 }
 
 func (e *Engine) SetPlanGate(ctx context.Context, actor, requestID, workstream string, gate PlanGate) (Result, error) {
@@ -248,6 +260,10 @@ func (e *Engine) SendBackPlan(ctx context.Context, actor, requestID, itemID, rea
 }
 
 func (e *Engine) SendBackPlanAtRevision(ctx context.Context, actor, requestID, itemID, reason string, revision *int64) (Result, error) {
+	return e.SendBackPlanWithCriteria(ctx, actor, requestID, itemID, reason, revision, nil)
+}
+
+func (e *Engine) SendBackPlanWithCriteria(ctx context.Context, actor, requestID, itemID, reason string, revision *int64, criteria *SendBackCriteria) (Result, error) {
 	ctx = e.requirePermission(ctx, "send-back", Subject{Kind: SubjectItem, ID: itemID}, "")
 	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
 		return Result{}, fail(CodeForbidden, "a run token cannot send back a plan")
@@ -265,11 +281,25 @@ func (e *Engine) SendBackPlanAtRevision(ctx context.Context, actor, requestID, i
 		if strings.TrimSpace(reason) == "" {
 			return fail(CodeInvalid, "a send-back reason is required")
 		}
-		if err := ValidateReplyNotes([]ReviewReply{{Note: reason}}); err != nil {
+		if it.AmendPending() {
+			if err := ValidateReplyNotes([]ReviewReply{{Note: reason}}); err != nil {
+				return err
+			}
+			if criteria != nil {
+				return fail(CodeConflict, "criteria cannot be revised while declining an amend; decline it first, then revise criteria")
+			}
+			return d.declineAmend(it, revision, reason)
+		}
+		if err := validateSendBackReason(reason); err != nil {
 			return err
 		}
-		if it.AmendPending() {
-			return d.declineAmend(it, revision, reason)
+		change, err := d.sendBackCriteria(e.cfg, it, reason, criteria)
+		if err != nil {
+			return err
+		}
+		var criteriaRevision int64
+		if change != nil {
+			criteriaRevision = change.Revision
 		}
 		rev, err := proposalPrecondition(it, revision)
 		if err != nil {
@@ -290,7 +320,8 @@ func (e *Engine) SendBackPlanAtRevision(ctx context.Context, actor, requestID, i
 				d.emit(EvRunClosed, runClosed{RunID: it.PlanRunID, Reason: CloseSuperseded})
 			}
 			d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, AskApprove, "closed: the plan was declined")
-			d.emit(EvPlanDeclined, planDeclined{ItemID: it.ID, Reason: reason, Revision: rev})
+			d.emit(EvPlanDeclined, planDeclined{ItemID: it.ID, Reason: reason, Revision: rev, CriteriaRevision: criteriaRevision, Criteria: criteria})
+			d.emitSendBackCriteria(change)
 			return nil
 		}
 		switch {
@@ -311,7 +342,7 @@ func (e *Engine) SendBackPlanAtRevision(ctx context.Context, actor, requestID, i
 		if err := d.s.checkNoSlicePR(it); err != nil {
 			return err
 		}
-		d.closePlanGateNotice(it, reason)
+		d.closePlanGateNotice(it, SendBackSummary(reason))
 		if it.Amend != nil {
 			if it.PlanRunID != "" {
 				d.emit(EvRunClosed, runClosed{RunID: it.PlanRunID, Reason: CloseSuperseded})
@@ -323,12 +354,88 @@ func (e *Engine) SendBackPlanAtRevision(ctx context.Context, actor, requestID, i
 			d.closeOpenFlags(Subject{Kind: SubjectSlice, ID: id}, "", "closed: the plan was sent back")
 		}
 		full := !it.HoldsPlan && d.s.StageUsage(it.Workstream).Plan >= d.s.Workstreams[it.Workstream].Limits().Plan
-		d.emit(EvPlanSentBack, planSentBack{ItemID: itemID, Reason: reason, SliceIDs: it.Slices, Queued: full, Revision: rev})
+		d.emit(EvPlanSentBack, planSentBack{ItemID: itemID, Reason: reason, SliceIDs: it.Slices, Queued: full, Revision: rev, CriteriaRevision: criteriaRevision, Criteria: criteria})
+		d.emitSendBackCriteria(change)
 		return nil
 	})
-	return checkConditionReplay(res, err, actor, requestID, []string{EvPlanSentBack, EvPlanDeclined, EvAmendDeclined}, func(payload amendConfirmation) bool {
+	res, err = checkConditionReplay(res, err, actor, requestID, []string{EvPlanSentBack, EvPlanDeclined, EvAmendDeclined}, func(payload amendConfirmation) bool {
 		return matchPlanPin(payload.Revision, revision) && payload.ItemID == itemID && payload.Reason == reason
 	})
+	if err == nil && res.Duplicate && !sendBackCriteriaReplayed(res.Events, actor, criteria) {
+		return Result{}, fail(CodeConflict, "request ID %s was used for a different command", requestID)
+	}
+	return res, err
+}
+
+func (d *decider) sendBackCriteria(cfg Config, it *Item, reason string, criteria *SendBackCriteria) (*CriteriaChange, error) {
+	if criteria == nil {
+		return nil, nil
+	}
+	if !canActAsItemOwner(d.s, cfg, it, d.actor) {
+		return nil, fail(CodeForbidden, "only the current item owner can revise criteria with a send-back")
+	}
+	req := ReviseCriteriaRequest{Target: Subject{Kind: SubjectItem, ID: it.ID}, Criteria: criteria.Criteria, Reason: SendBackSummary(reason), Revision: criteria.Revision}
+	if err := ValidateCriteriaRevision(req); err != nil {
+		return nil, err
+	}
+	if it.CriteriaRevision != *req.Revision {
+		return nil, fail(CodeConflict, "criteria changed: current revision %d, expected %d", it.CriteriaRevision, *req.Revision)
+	}
+	if slices.Equal(it.Criteria, req.Criteria) {
+		return nil, nil
+	}
+	return &CriteriaChange{Target: req.Target, PreviousCriteria: slices.Clone(it.Criteria), Criteria: slices.Clone(req.Criteria), PreviousRevision: *req.Revision, Revision: *req.Revision + 1, Actor: d.actor, Reason: req.Reason, Origin: EvCriteriaRevised, At: d.now}, nil
+}
+
+func (d *decider) emitSendBackCriteria(change *CriteriaChange) {
+	if change != nil {
+		d.emit(EvCriteriaRevised, *change)
+	}
+}
+
+func sendBackCriteriaReplayed(events []Event, actor string, criteria *SendBackCriteria) bool {
+	return matchesCommandEvent(events, actor, []string{EvPlanSentBack, EvPlanDeclined, EvAmendDeclined}, func(p struct {
+		Criteria *SendBackCriteria `json:"criteria"`
+	}) bool {
+		return sameSendBackCriteria(p.Criteria, criteria)
+	})
+}
+
+func sameSendBackCriteria(recorded, submitted *SendBackCriteria) bool {
+	if recorded == nil || submitted == nil {
+		return recorded == nil && submitted == nil
+	}
+	return recorded.Revision != nil && submitted.Revision != nil && *recorded.Revision == *submitted.Revision &&
+		slices.Equal(recorded.Criteria, submitted.Criteria)
+}
+
+const (
+	MaxSendBackReasonRunes = 4000
+	maxSendBackSummary     = 500
+)
+
+func validateSendBackReason(reason string) error {
+	if !validCriteriaText(reason) || utf8.RuneCountInString(reason) > MaxSendBackReasonRunes {
+		return fail(CodeInvalid, "a send-back reason must be UTF-8 text of at most %d characters, without credentials or control characters other than newline and tab", MaxSendBackReasonRunes)
+	}
+	return nil
+}
+
+func SendBackSummary(reason string) string {
+	line, _, more := strings.Cut(strings.TrimSpace(reason), "\n")
+	line = strings.TrimSpace(line)
+	if len(line) <= maxSendBackSummary && !more {
+		return line
+	}
+	const ellipsis = "…"
+	limit := maxSendBackSummary - len(ellipsis)
+	if len(line) > limit {
+		for limit > 0 && !utf8.RuneStart(line[limit]) {
+			limit--
+		}
+		line = line[:limit]
+	}
+	return line + ellipsis
 }
 
 func matchPlanPin(recorded int64, submitted *int64) bool {

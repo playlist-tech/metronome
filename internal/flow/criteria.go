@@ -81,6 +81,14 @@ func (s *State) criteriaTarget(target Subject) (*Item, *[]string, *CriteriaMetad
 	return nil, nil, nil, fail(CodeInvalid, "target must be an item or slice")
 }
 
+func (it *Item) ItemCriteriaRevisable() bool {
+	if it.Status == ItemExecuting {
+		return true
+	}
+	return it.Status == ItemPlanning && it.PlanRunID == "" && len(it.Proposal) == 0 && len(it.Slices) == 0 &&
+		it.PlanApprovedBy == "" && it.AutoApproval == nil && it.Amend == nil
+}
+
 func validCriteriaText(text string) bool {
 	return utf8.ValidString(text) && !HoldsRunToken(text) && !strings.ContainsFunc(text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' })
 }
@@ -152,8 +160,8 @@ func (e *Engine) ReviseCriteria(ctx context.Context, actor, requestID string, re
 			return fail(CodeConflict, "item is terminal")
 		}
 		if req.Target.Kind == SubjectItem {
-			if it.Status != ItemExecuting {
-				return fail(CodeConflict, "item criteria can be revised only while executing")
+			if !it.ItemCriteriaRevisable() {
+				return fail(CodeConflict, "item criteria can be revised only while executing, or in planning with no open planning run, pending plan or approved plan")
 			}
 		} else {
 			sl := d.s.Slices[req.Target.ID]

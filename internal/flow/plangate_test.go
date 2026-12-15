@@ -456,7 +456,7 @@ func TestPlanGateSendBack(t *testing.T) {
 			}
 			_, err = h.eng.SendBackPlan(ctx(), "operator", "", "I1", reason)
 			wantCode(t, err, flow.CodeForbidden)
-			for _, invalid := range []string{" ", "first\nsecond", strings.Repeat("x", 501)} {
+			for _, invalid := range []string{" ", "first\rsecond", "bad\x00", strings.Repeat("é", flow.MaxSendBackReasonRunes+1)} {
 				_, err = h.eng.SendBackPlan(ctx(), "pat", "", "I1", invalid)
 				wantCode(t, err, flow.CodeInvalid)
 			}
@@ -597,7 +597,7 @@ func TestPlanGateSendBack(t *testing.T) {
 			}
 			_, err := h.eng.SendBackPlan(ctx(), "operator", "", "I1", reason)
 			wantCode(t, err, flow.CodeForbidden)
-			for _, invalid := range []string{" ", "first\nsecond", strings.Repeat("x", 501)} {
+			for _, invalid := range []string{" ", "first\rsecond", "bad\x00", strings.Repeat("é", flow.MaxSendBackReasonRunes+1)} {
 				_, err = h.eng.SendBackPlan(ctx(), test.actor, "", "I1", invalid)
 				wantCode(t, err, flow.CodeInvalid)
 			}
