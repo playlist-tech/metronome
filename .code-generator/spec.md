@@ -149,7 +149,7 @@ If B2a genuinely needs a boundary file, stop and report before pushing.
   attribution in PR, commits or comments. Left as draft; never converted.
 
 ## Acceptance checks
-- A1 (R1, metronome, L1): `go test ./internal/flow -run 'TestSliceReleaseClaimAuto|TestSliceReleaseClaimExplicitItem|TestSliceGateExplicitClaimWaitsOnPendingRelease' -count=1` passes; reverting the `ClaimRelease` slice hunk in release.go makes it fail.
+- A1 (R1, metronome, L1): `go test ./internal/flow -run 'TestSliceReleaseClaimAuto|TestSliceReleaseClaimExplicitItem|TestSliceGateExplicitClaimWaitsOnPendingRelease' -count=1` passes; reverting the `ClaimRelease` slice hunk in release.go makes TestSliceReleaseClaimAuto and TestSliceReleaseClaimExplicitItem fail (TestSliceGateExplicitClaimWaitsOnPendingRelease is a regression guard only).
 - A2 (R2, metronome, L1): `go test ./internal/flow -run 'TestSliceReleaseReleasedClearsDependents|TestSliceReleaseFinalSlice|TestSliceReleaseEarlySliceFreesPlannedReleaseSlot' -count=1` passes; reverting `reportSliceRelease`'s released path / `finishSliceRelease` / transitions.go hunk / planned_release.go hunk each makes a test fail.
 - A3 (R3, metronome, L1): `go test ./internal/flow -run TestSliceReleaseCountsAttemptsAndStalls -count=1` passes; reverting the events.go counting lines makes it fail.
 - A4 (R4, metronome, L1): `go test ./internal/flow -run TestPendingClosureTerminalScope -count=1` passes; reverting the dispatcher_drain.go hunk makes it fail.

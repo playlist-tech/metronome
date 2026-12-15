@@ -25,8 +25,21 @@
     "AS4 B2b/B2c doc clauses dropped, interim wording reuses error message",
     "AS5 attempts/stalls counted on item as reference"
   ],
-  "spec_rounds": 0,
-  "spec_tests": [],
+  "spec_rounds": 1,
+  "spec_tests": [
+    {
+      "round": 1,
+      "traceability": "pass: R1-R11 each have >=1 check (A1-A12), all name playlist-tech/metronome",
+      "grounding": "pass: symbols found on main (release.go:59,115,120,151,307,309,313,477; commands.go:1541; dispatcher_drain.go:208,240; transitions.go:136 withSlice; planning.go:72,106; planned_release.go:316,978; rename_internal_test.go:563; test helpers listed in spec); SPEC.md/docs anchors found; created symbols marked",
+      "review": {
+        "task": "task-c4243df5",
+        "verdict": "APPROVE",
+        "findings": [
+          "minor: A1 TestSliceGateExplicitClaimWaitsOnPendingRelease is regression-only (clarified in spec)"
+        ]
+      }
+    }
+  ],
   "spec_reopened": false,
   "builders": [],
   "pull_requests": []
