@@ -207,6 +207,7 @@ Backlog and plan:
   plan approve ITEM [--tier N] [--revision N] [--decide K=TEXT]…
   plan decide ITEM --revision N --decide K=TEXT [--decide K=TEXT]…
   plan send-back ITEM (--reason TEXT | --reason-file FILE) [--revision N]
+      [--criteria-revision N (--criterion TEXT... | --criteria-file FILE)]
                          decline a pending plan (owner or named approver; not whoever proposed it by hand or without a run token),
                          or withdraw an approved plan before any slice is claimed or has a PR
   plan drop ITEM
@@ -1756,6 +1757,10 @@ func (a *app) plan(ctx context.Context, args []string) error {
 		reason := fs.String("reason", "", "")
 		reasonFile := fs.String("reason-file", "", "")
 		revision := fs.Int64("revision", 0, "")
+		criteriaRevision := fs.Int64("criteria-revision", 0, "")
+		criteriaFile := fs.String("criteria-file", "", "")
+		var criteria []string
+		fs.Func("criterion", "", func(s string) error { criteria = append(criteria, s); return nil })
 		if err := parse(fs, args, 1); err != nil {
 			return err
 		}
@@ -1773,13 +1778,39 @@ func (a *app) plan(ctx context.Context, args []string) error {
 			return usagef("--reason TEXT or --reason-file FILE is required")
 		}
 		req := api.SendBackRequest{Reason: *reason}
+		var fromFlags, revisionGiven bool
 		fs.Visit(func(option *flag.Flag) {
-			if option.Name == "revision" {
+			switch option.Name {
+			case "revision":
 				req.Revision = revision
+			case "criterion":
+				fromFlags = true
+			case "criteria-revision":
+				revisionGiven = true
 			}
 		})
 		if req.Revision != nil && *revision <= 0 {
 			return usagef("--revision must be positive")
+		}
+		if *criteriaFile != "" {
+			if fromFlags {
+				return usagef("--criterion and --criteria-file are mutually exclusive")
+			}
+			data, err := os.ReadFile(*criteriaFile)
+			if err != nil {
+				return err
+			}
+			if criteria, err = parseCriteriaFile(data); err != nil {
+				return err
+			}
+		}
+		if fromFlags || *criteriaFile != "" {
+			if !revisionGiven {
+				return usagef("--criteria-revision is required with --criterion or --criteria-file (initial revision is 0)")
+			}
+			req.Criteria = &flow.SendBackCriteria{Revision: criteriaRevision, Criteria: criteria}
+		} else if revisionGiven {
+			return usagef("--criteria-revision needs --criterion or --criteria-file")
 		}
 		return a.post(ctx, "/v1/items/"+url.PathEscape(fs.Arg(0))+"/plan/send-back", req)
 	case "drop":

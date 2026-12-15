@@ -81,6 +81,8 @@ type SendBack struct {
 	By            string    `json:"by"`
 	At            time.Time `json:"at"`
 	SourceChanged bool      `json:"source_changed,omitempty"`
+
+	CriteriaRevision int64 `json:"criteria_revision,omitempty"`
 }
 
 const (

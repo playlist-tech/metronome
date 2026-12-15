@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -107,10 +108,16 @@ type AutoApproval struct {
 	At       time.Time `json:"at"`
 }
 
+type SendBackCriteria struct {
+	Revision *int64   `json:"revision"`
+	Criteria []string `json:"criteria"`
+}
+
 type planDeclined struct {
-	ItemID   string `json:"item_id"`
-	Reason   string `json:"reason"`
-	Revision int64  `json:"revision,omitempty"`
+	ItemID           string `json:"item_id"`
+	Reason           string `json:"reason"`
+	Revision         int64  `json:"revision,omitempty"`
+	CriteriaRevision int64  `json:"criteria_revision,omitempty"`
 }
 
 type planSentBack struct {
@@ -119,6 +126,8 @@ type planSentBack struct {
 	Reason   string   `json:"reason"`
 	SliceIDs []string `json:"slice_ids"`
 	Queued   bool     `json:"queued,omitempty"`
+
+	CriteriaRevision int64 `json:"criteria_revision,omitempty"`
 }
 
 func (e *Engine) SetPlanGate(ctx context.Context, actor, requestID, workstream string, gate PlanGate) (Result, error) {
@@ -249,6 +258,10 @@ func (e *Engine) SendBackPlan(ctx context.Context, actor, requestID, itemID, rea
 }
 
 func (e *Engine) SendBackPlanAtRevision(ctx context.Context, actor, requestID, itemID, reason string, revision *int64) (Result, error) {
+	return e.SendBackPlanWithCriteria(ctx, actor, requestID, itemID, reason, revision, nil)
+}
+
+func (e *Engine) SendBackPlanWithCriteria(ctx context.Context, actor, requestID, itemID, reason string, revision *int64, criteria *SendBackCriteria) (Result, error) {
 	ctx = e.requirePermission(ctx, "send-back", Subject{Kind: SubjectItem, ID: itemID}, "")
 	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
 		return Result{}, fail(CodeForbidden, "a run token cannot send back a plan")
@@ -270,10 +283,21 @@ func (e *Engine) SendBackPlanAtRevision(ctx context.Context, actor, requestID, i
 			if err := ValidateReplyNotes([]ReviewReply{{Note: reason}}); err != nil {
 				return err
 			}
+			if criteria != nil {
+				return fail(CodeConflict, "criteria cannot be revised while declining an amend; decline it first, then revise criteria")
+			}
 			return d.declineAmend(it, revision, reason)
 		}
 		if err := validateSendBackReason(reason); err != nil {
 			return err
+		}
+		change, err := d.sendBackCriteria(e.cfg, it, reason, criteria)
+		if err != nil {
+			return err
+		}
+		var criteriaRevision int64
+		if change != nil {
+			criteriaRevision = change.Revision
 		}
 		rev, err := proposalPrecondition(it, revision)
 		if err != nil {
@@ -294,7 +318,8 @@ func (e *Engine) SendBackPlanAtRevision(ctx context.Context, actor, requestID, i
 				d.emit(EvRunClosed, runClosed{RunID: it.PlanRunID, Reason: CloseSuperseded})
 			}
 			d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, AskApprove, "closed: the plan was declined")
-			d.emit(EvPlanDeclined, planDeclined{ItemID: it.ID, Reason: reason, Revision: rev})
+			d.emit(EvPlanDeclined, planDeclined{ItemID: it.ID, Reason: reason, Revision: rev, CriteriaRevision: criteriaRevision})
+			d.emitSendBackCriteria(change)
 			return nil
 		}
 		switch {
@@ -327,11 +352,52 @@ func (e *Engine) SendBackPlanAtRevision(ctx context.Context, actor, requestID, i
 			d.closeOpenFlags(Subject{Kind: SubjectSlice, ID: id}, "", "closed: the plan was sent back")
 		}
 		full := !it.HoldsPlan && d.s.StageUsage(it.Workstream).Plan >= d.s.Workstreams[it.Workstream].Limits().Plan
-		d.emit(EvPlanSentBack, planSentBack{ItemID: itemID, Reason: reason, SliceIDs: it.Slices, Queued: full, Revision: rev})
+		d.emit(EvPlanSentBack, planSentBack{ItemID: itemID, Reason: reason, SliceIDs: it.Slices, Queued: full, Revision: rev, CriteriaRevision: criteriaRevision})
+		d.emitSendBackCriteria(change)
 		return nil
 	})
-	return checkConditionReplay(res, err, actor, requestID, []string{EvPlanSentBack, EvPlanDeclined, EvAmendDeclined}, func(payload amendConfirmation) bool {
+	res, err = checkConditionReplay(res, err, actor, requestID, []string{EvPlanSentBack, EvPlanDeclined, EvAmendDeclined}, func(payload amendConfirmation) bool {
 		return matchPlanPin(payload.Revision, revision) && payload.ItemID == itemID && payload.Reason == reason
+	})
+	if err == nil && res.Duplicate && !sendBackCriteriaReplayed(res.Events, actor, criteria) {
+		return Result{}, fail(CodeConflict, "request ID %s was used for a different command", requestID)
+	}
+	return res, err
+}
+
+func (d *decider) sendBackCriteria(cfg Config, it *Item, reason string, criteria *SendBackCriteria) (*CriteriaChange, error) {
+	if criteria == nil {
+		return nil, nil
+	}
+	if !canActAsItemOwner(d.s, cfg, it, d.actor) {
+		return nil, fail(CodeForbidden, "only the current item owner can revise criteria with a send-back")
+	}
+	req := ReviseCriteriaRequest{Target: Subject{Kind: SubjectItem, ID: it.ID}, Criteria: criteria.Criteria, Reason: SendBackSummary(reason), Revision: criteria.Revision}
+	if err := ValidateCriteriaRevision(req); err != nil {
+		return nil, err
+	}
+	if it.CriteriaRevision != *req.Revision {
+		return nil, fail(CodeConflict, "criteria changed: current revision %d, expected %d", it.CriteriaRevision, *req.Revision)
+	}
+	if slices.Equal(it.Criteria, req.Criteria) {
+		return nil, nil
+	}
+	return &CriteriaChange{Target: req.Target, PreviousCriteria: slices.Clone(it.Criteria), Criteria: slices.Clone(req.Criteria), PreviousRevision: *req.Revision, Revision: *req.Revision + 1, Actor: d.actor, Reason: req.Reason, Origin: EvCriteriaRevised, At: d.now}, nil
+}
+
+func (d *decider) emitSendBackCriteria(change *CriteriaChange) {
+	if change != nil {
+		d.emit(EvCriteriaRevised, *change)
+	}
+}
+
+func sendBackCriteriaReplayed(events []Event, actor string, criteria *SendBackCriteria) bool {
+	revised := matchesCommandEvent(events, actor, []string{EvCriteriaRevised}, func(CriteriaChange) bool { return true })
+	if criteria == nil || criteria.Revision == nil {
+		return !revised
+	}
+	return !revised || matchesCommandEvent(events, actor, []string{EvCriteriaRevised}, func(p CriteriaChange) bool {
+		return p.PreviousRevision == *criteria.Revision && slices.Equal(p.Criteria, criteria.Criteria)
 	})
 }
 

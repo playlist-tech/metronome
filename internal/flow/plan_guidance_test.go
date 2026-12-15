@@ -124,3 +124,105 @@ func TestOwnerRevisesCriteriaWhilePlanningIsIdle(t *testing.T) {
 		t.Fatal(brief.Item)
 	}
 }
+
+func sendBackCriteria(revision int64, criteria ...string) *flow.SendBackCriteria {
+	return &flow.SendBackCriteria{Revision: &revision, Criteria: criteria}
+}
+
+func TestSendBackRevisesCriteriaAtomically(t *testing.T) {
+	h := newHarness(t, func(cfg *flow.Config) { cfg.Operators = []string{"operator"} })
+	items := sourceItems(1)
+	items[0].Criteria = []string{"source criterion"}
+	h.intake(items...)
+	proposeWithToken(h, claimGatePlan(h))
+	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I1", gateTestSlices, "sam"))
+	revision := h.item("I1").ProposalRevision
+	reason := "Cover the CSV case\nand keep one export"
+	want := []string{"exports CSV", "keeps one export"}
+	before := h.eng.LastSeq()
+	for _, test := range []struct {
+		actor    string
+		criteria *flow.SendBackCriteria
+		code     flow.ErrorCode
+	}{
+		{"sam", sendBackCriteria(0, want...), flow.CodeForbidden},
+		{"pat", sendBackCriteria(1, want...), flow.CodeConflict},
+		{"pat", sendBackCriteria(0, " "), flow.CodeInvalid},
+		{"pat", &flow.SendBackCriteria{Criteria: want}, flow.CodeInvalid},
+	} {
+		_, err := h.eng.SendBackPlanWithCriteria(ctx(), test.actor, "", "I1", reason, &revision, test.criteria)
+		wantCode(t, err, test.code)
+	}
+	if h.eng.LastSeq() != before || len(h.item("I1").Proposal) == 0 {
+		t.Fatal("a refused send-back wrote events")
+	}
+	result := h.ok(h.eng.SendBackPlanWithCriteria(ctx(), "pat", "send-back", "I1", reason, &revision, sendBackCriteria(0, want...)))
+	wantEventTypes(t, result, flow.EvFlagResolved, flow.EvPlanDeclined, flow.EvCriteriaRevised)
+	if replay := h.ok(h.eng.SendBackPlanWithCriteria(ctx(), "pat", "send-back", "I1", reason, &revision, sendBackCriteria(0, want...))); !replay.Duplicate {
+		t.Fatal(replay)
+	}
+	for _, other := range []*flow.SendBackCriteria{nil, sendBackCriteria(0, "other")} {
+		_, err := h.eng.SendBackPlanWithCriteria(ctx(), "pat", "send-back", "I1", reason, &revision, other)
+		wantCode(t, err, flow.CodeConflict)
+	}
+	it := h.item("I1")
+	if !reflect.DeepEqual(it.Criteria, want) || it.CriteriaRevision != 1 || it.CriteriaRevisedBy != "pat" || it.CriteriaRevisedReason != "Cover the CSV case…" ||
+		len(it.SendBacks) != 1 || it.SendBacks[0].CriteriaRevision != 1 || it.SendBacks[0].Reason != reason || len(it.Proposal) != 0 {
+		t.Fatal(it)
+	}
+	h.intake(items...)
+	if it := h.item("I1"); !reflect.DeepEqual(it.Criteria, want) || it.SendBackReasonStale {
+		t.Fatal(it)
+	}
+	next := claimGatePlan(h)
+	if brief := issuedDependencyBrief(h, next.RunID); !reflect.DeepEqual(brief.Item.Criteria, want) {
+		t.Fatal(brief.Item)
+	}
+	h.eng.View(func(state *flow.State) {
+		if history, _ := state.PlanHistoryOf(next.RunID); len(history.SendBacks) != 1 || history.SendBacks[0].CriteriaRevision != 1 {
+			t.Fatal(history)
+		}
+	})
+}
+
+func TestSendBackWithUnchangedCriteriaWritesNoRevision(t *testing.T) {
+	h := newHarness(t, nil)
+	items := sourceItems(1)
+	items[0].Criteria = []string{"source criterion"}
+	h.intake(items...)
+	proposeWithToken(h, claimGatePlan(h))
+	result := h.ok(h.eng.SendBackPlanWithCriteria(ctx(), "pat", "", "I1", "Again", nil, sendBackCriteria(0, "source criterion")))
+	wantEventTypes(t, result, flow.EvFlagResolved, flow.EvPlanDeclined)
+	if it := h.item("I1"); it.CriteriaRevision != 0 || it.SendBacks[0].CriteriaRevision != 0 {
+		t.Fatal(it)
+	}
+}
+
+func TestWithdrawalRevisesCriteria(t *testing.T) {
+	h := planGateHarness(t, flow.PlanGate{Approval: "never"}, intp(1))
+	proposeWithToken(h, claimGatePlan(h))
+	if h.item("I1").AutoApproval == nil {
+		t.Fatal("plan was not approved automatically")
+	}
+	h.ok(h.eng.SendBackPlanWithCriteria(ctx(), "pat", "", "I1", "Rework it", nil, sendBackCriteria(0, "new criterion")))
+	if it := h.item("I1"); !reflect.DeepEqual(it.Criteria, []string{"new criterion"}) || it.SendBacks[0].Kind != flow.SendBackWithdrawn || it.SendBacks[0].CriteriaRevision != 1 {
+		t.Fatal(it)
+	}
+	h.eng = h.reload()
+	if it := h.item("I1"); !reflect.DeepEqual(it.Criteria, []string{"new criterion"}) || it.SendBacks[0].CriteriaRevision != 1 {
+		t.Fatal(it)
+	}
+}
+
+func TestAmendDeclineRefusesCriteria(t *testing.T) {
+	h := amendHarness(t, false, true)
+	claim, _ := claimAmend(h, "pat", "", "I1")
+	h.ok(h.eng.ProposePlanForRun(ctx(), "pat", "", claim.RunID, "I1", amendPatch()))
+	h.ok(h.eng.ProposePlan(ctx(), "pat", "", "I1", amendPatch(), "sam"))
+	current := h.item("I1").Amend.Revision
+	_, err := h.eng.SendBackPlanWithCriteria(ctx(), "sam", "", "I1", "Revise", &current, sendBackCriteria(0, "new"))
+	wantCode(t, err, flow.CodeConflict)
+	if it := h.item("I1"); !it.AmendPending() {
+		t.Fatal("amend was declined")
+	}
+}

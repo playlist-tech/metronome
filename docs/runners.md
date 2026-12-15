@@ -412,6 +412,9 @@ it does not block claims. The first slice claim closes any outstanding notice.
   or `--reason-file FILE` for longer guidance. A plan decline or withdrawal reason may be up to 4,000
   characters over several lines (tabs allowed, no other control characters or run credentials); an amend
   decline keeps the single-line limit of 500 bytes. Every reason reaches later planning briefs in `send_backs`.
+  The item owner can also revise the item's criteria in the same send-back with `--criteria-revision N` and
+  `--criterion TEXT` (repeatable) or `--criteria-file FILE`, so the next planning run never starts on the old
+  criteria. Both are recorded together or not at all; the send-back entry's `criteria_revision` names the result.
   Whoever proposed it by hand or through a run without its token cannot approve or decline it. The ask
   names the proposer and says so. Self-decline on an otherwise eligible plan returns `forbidden` (HTTP 403),
   even if the proposer becomes the owner. If the proposer is also the owner and sole approver, they can
@@ -2652,8 +2655,9 @@ The planning brief has four sections:
   intent or criteria after send-back, `send_back_reason_stale: true` identifies a reason recorded against
   earlier source text. A new send-back resets the marker. `send_backs` lists every decline and withdrawal
   of the item's plans, oldest first, so guidance from earlier rounds is not lost: each entry has `revision`
-  (the plan revision sent back), `kind` (`declined` or `withdrawn`), `reason`, `by`, `at`, and
-  `source_changed: true` when intake later changed intent or unprotected criteria. `send_back_reason` stays
+  (the plan revision sent back), `kind` (`declined` or `withdrawn`), `reason`, `by`, `at`,
+  `criteria_revision` when the send-back also revised the item's criteria, and `source_changed: true` when intake
+  later changed intent or unprotected criteria. `send_back_reason` stays
   the latest reason. The text brief prints every entry. Intake refreshes idle Planning items even
   when held or assigned, but not with an open planning run, proposal, approved plan or open item ask,
   or when the source lists a foreign claim.
@@ -3215,7 +3219,7 @@ Only the current item owner may revise criteria. The HTTP route accepts an owner
 the correct Origin and board marker; an actor header, when supplied, must match the session. Operators
 under their own identity and run tokens are refused; verified sign-in and board-session act-as rules still apply. Item edits require `executing`, or `planning` with no open planning run, pending proposal,
 slices, approval or amend; the next planning brief then carries the revised criteria, so an owner can sharpen
-them after sending a plan back.
+them after sending a plan back. To change them in the same step, pass them to `plan send-back`.
 Slices may be `queued`, `running`, `flagged`, `stalled`, `submitted`, `pr_open`, `in_review` or `approved`,
 with a nonterminal parent and no `amend_hold`. An amend changes the plan; a criteria revision changes
 only acceptance criteria, preserving notes, dependencies, status and approval.

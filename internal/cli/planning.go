@@ -340,6 +340,9 @@ func writePlanningText(w io.Writer, p planningBrief) error {
 			label += fmt.Sprintf(" plan revision %d", sendBack.Revision)
 		}
 		label += fmt.Sprintf(" by %s at %s", metadata(sendBack.By), sendBack.At.Format(time.RFC3339))
+		if sendBack.CriteriaRevision != 0 {
+			label += fmt.Sprintf("; criteria revised to revision %d", sendBack.CriteriaRevision)
+		}
 		if sendBack.SourceChanged {
 			label += "; source changed since send-back"
 		}

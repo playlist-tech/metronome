@@ -1017,7 +1017,7 @@ func (s *State) apply(e Event) error {
 		it.ProposalSource, it.HandProposer, it.ProposalRunner = "", "", ""
 		it.ProposedBy, it.ProposalRun = "", ""
 		it.ProposedRelease = nil
-		it.SendBacks = append(it.SendBacks, SendBack{Revision: it.ProposalRevision, Kind: SendBackDeclined, Reason: p.Reason, By: e.Actor, At: e.At})
+		it.SendBacks = append(it.SendBacks, SendBack{Revision: it.ProposalRevision, Kind: SendBackDeclined, Reason: p.Reason, By: e.Actor, At: e.At, CriteriaRevision: p.CriteriaRevision})
 		it.PlanSentBack, it.SendBackReason = true, p.Reason
 		it.SendBackReasonStale = false
 		it.PlanResume, it.PlanStalledAt = ResumeSentBack, e.At
@@ -1074,7 +1074,7 @@ func (s *State) apply(e Event) error {
 		it.ApprovedRevision, it.DecisionRevision = 0, 0
 		it.ApprovalOverrides = nil
 		it.Decisions = nil
-		it.SendBacks = append(it.SendBacks, SendBack{Revision: it.ProposalRevision, Kind: SendBackWithdrawn, Reason: p.Reason, By: e.Actor, At: e.At})
+		it.SendBacks = append(it.SendBacks, SendBack{Revision: it.ProposalRevision, Kind: SendBackWithdrawn, Reason: p.Reason, By: e.Actor, At: e.At, CriteriaRevision: p.CriteriaRevision})
 		it.PlanSentBack, it.SendBackReason = true, p.Reason
 		it.SendBackReasonStale = false
 		it.PlanResume, it.PlanStalledAt = ResumeSentBack, e.At

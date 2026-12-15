@@ -664,13 +664,30 @@ func TestDeclineAndWithdrawPlanFromTheCommandLine(t *testing.T) {
 	if out, code := e.run("alex", "plan", "send-back", "I1", "--reason", "x", "--reason-file", reasonFile); code == 0 || !strings.Contains(out, "not both") {
 		t.Fatal(out)
 	}
+	for _, bad := range [][]string{{"--criteria-revision", "0"}, {"--criterion", "CSV"}, {"--criteria-revision", "0", "--criterion", "CSV", "--criteria-file", reasonFile}} {
+		if out, code := e.run("alex", append([]string{"plan", "send-back", "I1", "--reason", "x"}, bad...)...); code == 0 || !strings.Contains(out, "criteri") {
+			t.Fatal(bad, out)
+		}
+	}
+	if out, code := e.run("alex", "plan", "send-back", "I1", "--reason", "x", "--criteria-revision", "0", "--criterion", "CSV"); code == 0 || !strings.Contains(out, "owner") {
+		t.Fatal(out)
+	}
 	e.ok("alex", "plan", "send-back", "I1", "--reason-file", reasonFile)
 	board = e.board()
 	if item := board.Items[0]; item.Status != flow.ItemPlanning || item.SendBackReason != "Keep one format\n\n- CSV only\n- no PDF" || len(board.Slices) != 0 || len(item.SendBacks) != 2 {
 		t.Fatal(item, board.Slices)
 	}
+	criteriaFile := e.file("criteria.json", []string{"CSV only", "no PDF"})
+	e.ok("planner", "plan", "propose", "I1", "--slices", slices, "--approver", "sam")
+	e.ok("pat", "plan", "send-back", "I1", "--reason", "One format", "--criteria-revision", "0", "--criteria-file", criteriaFile)
+	if item := e.board().Items[0]; !reflect.DeepEqual(item.Criteria, []string{"CSV only", "no PDF"}) || item.CriteriaRevision != 1 || len(item.SendBacks) != 3 {
+		t.Fatal(item)
+	}
 	out := e.ok("planner", "next", "--stage", "plan", "--runner", "laptop", "--item", "I1")
-	if !strings.Contains(out, "declined plan revision") || !strings.Contains(out, "(quoted data):\n> Split the export\nsend-back 2 of 2: withdrawn plan revision") ||
+	if !strings.Contains(out, "criteria revised to revision 1 (quoted data):\n> One format\n") || !strings.Contains(out, "> CSV only\n> no PDF") {
+		t.Fatal(out)
+	}
+	if !strings.Contains(out, "declined plan revision") || !strings.Contains(out, "(quoted data):\n> Split the export\nsend-back 2 of 3: withdrawn plan revision") ||
 		!strings.Contains(out, "(quoted data):\n> Keep one format\n> \n> - CSV only\n> - no PDF\n") {
 		t.Fatal(out)
 	}
