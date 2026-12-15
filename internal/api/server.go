@@ -220,8 +220,20 @@ func (req ApproveRequest) effectiveRevision() (*int64, error) {
 }
 
 type SendBackRequest struct {
-	Reason   string `json:"reason"`
-	Revision *int64 `json:"revision,omitempty"`
+	Reason   string                 `json:"reason"`
+	Revision *int64                 `json:"revision,omitempty"`
+	Criteria *flow.SendBackCriteria `json:"criteria,omitempty"`
+}
+
+// Check the original JSON bytes before encoding/json can replace malformed UTF-8.
+func (req *SendBackRequest) UnmarshalJSON(data []byte) error {
+	if !utf8.Valid(data) {
+		return errors.New("send-back must be valid UTF-8")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	type wire SendBackRequest
+	return dec.Decode((*wire)(req))
 }
 
 type DecideRequest struct {
@@ -728,7 +740,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		return eng.ApprovePlanDecisions(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Tier, revision, req.Decisions)
 	}))
 	mux.HandleFunc("POST /v1/items/{id}/plan/send-back", command(func(r *http.Request, c call, req SendBackRequest) (flow.Result, error) {
-		return eng.SendBackPlanAtRevision(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Reason, req.Revision)
+		return eng.SendBackPlanWithCriteria(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Reason, req.Revision, req.Criteria)
 	}))
 	mux.HandleFunc("POST /v1/items/{id}/plan/decide", command(func(r *http.Request, c call, req DecideRequest) (flow.Result, error) {
 		return eng.DecidePlan(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Revision, req.Decisions)
