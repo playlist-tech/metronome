@@ -336,6 +336,9 @@ type Slice struct {
 	WaitsOn             []string         `json:"waits_on,omitempty"`
 	Release             bool             `json:"release,omitempty"`
 	ReleasePending      bool             `json:"release_pending,omitempty"`
+	Released            bool             `json:"released,omitempty"`
+	ReleaseRunID        string           `json:"release_run,omitempty"`
+	LastRelease         *ReleaseOutcome  `json:"last_release,omitempty"`
 	PlannedRelease      string           `json:"planned_release,omitempty"`
 	WaitsFor            []string         `json:"waits_for,omitempty"`
 	Status              SliceStatus      `json:"status"`
@@ -433,6 +436,7 @@ type Run struct {
 	RemoteStatus              []string                   `json:"-"`
 	ReleaseOutcome            *ReleaseOutcome            `json:"-"`
 	ReleaseFailure            string                     `json:"-"`
+	ReleaseSlice              string                     `json:"release_slice,omitempty"`
 	DeployItems               []string                   `json:"-"`
 	ClosedAt                  time.Time                  `json:"-"`
 	RefineHistory             RefineHistory              `json:"-"`
