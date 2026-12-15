@@ -207,7 +207,7 @@ func monkeyAllowedRequest(request *http.Request) bool {
 		return request.URL.RawQuery == ""
 	case "/v1/events":
 		values := request.URL.Query()
-		return len(values) == 2 && len(values["after"]) == 1 && len(values["limit"]) == 1
+		return len(values) == 2 && len(values["after"]) == 1 && len(values["limit"]) == 1 || len(values) == 1 && len(values["tail"]) == 1
 	}
 	for _, prefix := range []string{"/items/", "/ui-v2/items/", "/assets/", "/brand/"} {
 		if strings.HasPrefix(request.URL.Path, prefix) {

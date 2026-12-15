@@ -163,12 +163,17 @@ merge requirement.
   choice. A watcher names zero or more targets, each a notifier plus a destination string the notifier
   interprets, firing on a new cluster (the default), a tier escalation, or both. An operator may limit a
   notifier's destinations with a `destination_pattern` on its registered command; a target outside it is
-  rejected when set and not sent if stored. A destination must not carry a credential: it goes through the
+  rejected when set and not sent if stored. Stored targets are re-validated only when a change sets them, so
+  a stale target never blocks a change to a watcher's other settings. A destination must not carry a credential: it goes through the
   same credential check as a source parameter value, is refused when set if it holds a run token, a GitHub
   token, JWT, private key or a value of a secret the instance holds, is not sent if a stored one later fails
   the check, and loop health and the Monitors dialog list only destinations that pass it. A notifier reads its
   secrets from its own configuration, never from the destination. A workstream may register
-  default targets that watchers created afterwards copy, and a watcher can turn its notifications off. A
+  default targets that watchers created afterwards copy, skipping any default that no longer validates and
+  naming it in a note as `notifier=destination` with the reason, except that a default skipped by the credential
+  check names only the notifier and the reason and withholds the destination, whether or not that
+  notifier is still registered for notify, and a watcher can turn its
+  notifications off. A
   notification carries the watcher's component, the finding's title and tier, and a link to the item, or says
   it opened no item when the finding was dropped because Backlog is full. A component and dedupe key value
   notifies of a new cluster at most once per window, a watcher's rate limit caps its notifications per window,
@@ -2472,6 +2477,18 @@ any change highlights and the changes-since banner without changing Last updated
 unchanged polls do not redraw the board. Independent clock ticks continue. The browser retains
 `cache: no-store`, clears validators on sign-in/resume, and installs a new validator only after both
 board and event reconciliation succeed. A 200 after service/log replacement reconciles event history.
+On a first load the board paints as soon as `/v1/board` returns and then reads only the 300 events it
+keeps, with one `GET /v1/events?tail=300`; the tail carries the earlier claim (`slice_claimed`,
+`plan_claimed`, `release_claimed`, `deploy_claimed`, `refine_claimed`) and `flag_raised` events for the runs
+and flags it names, so its events are placed as a full read would place them. Until that read succeeds, Last
+updated, the last-activity lines, the footer's Recent activity block and the item dialog's History tab read
+`Loading activity…`, and while that read keeps failing the block and the tab show the same `Not updated since`
+line as the warning above the board; neither reads as an empty history, because incomplete is never clean. Once
+history has loaded, an empty block reads `No matching events` and an empty tab reads `No recent events.`. After a replaced log the board already on screen
+stays until the same single tail read succeeds, then is replaced with the new board; it is not painted early.
+A tail whose sequence or size is inconsistent fails as an error and is read again on the next poll. Later refreshes
+page forward from the newest event held. A workstream with no event among those read since a truncated
+tail shows `No activity in the latest 300 events` rather than `No activity recorded`.
 Each successful refresh, including a 304, reloads an open proposal through its independently authorized
 endpoint for the current reader. A board validator does not validate proposal details; those details may
 update while the unchanged board DOM and Last updated remain intact.

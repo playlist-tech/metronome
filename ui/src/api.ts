@@ -434,17 +434,25 @@ export function useBoard() {
         board.items ??= [];
         board.workstreams ??= [];
         if (whoamiUnauthorized) setAuth({ state: 'anonymous', ...mode() });
-        const nextEvents = await readEvents(board, current?.events ?? emptyEvents(), async (after, limit) => {
+        const painted = !current || current.events.history === 'loading';
+        if (painted) {
+          const updated = new Date();
+          current = { board, read, updated, now: Number.isNaN(serverTime) ? +updated : serverTime, events: emptyEvents(), changes: new Set<string>() };
+          setSnapshot(current);
+        }
+        const readFeed = async (path: string) => {
           if (stale()) throw new Error('Board refresh superseded.');
-          const feed = await get(`/v1/events?after=${after}&limit=${limit}`);
+          const feed = await get(path);
           if (needsSignIn(feed.status) || !feed.ok) throw new Error(`Events could not be loaded (${feed.status}).`);
           return feed.json();
-        });
-        const updated = new Date();
+        };
+        const nextEvents = await readEvents(board, current?.events ?? emptyEvents(),
+          (after, limit) => readFeed(`/v1/events?after=${after}&limit=${limit}`), limit => readFeed(`/v1/events?tail=${limit}`));
+        const updated = painted && current ? current.updated : new Date();
         if (!stale()) {
           boardETag = response.headers.get('ETag') ?? undefined;
-          const changes = current ? boardChanges(current.board, board, current.events.recent, nextEvents.recent) : new Set<string>();
-          current = { board, read, updated, now: Number.isNaN(serverTime) ? +updated : serverTime, events: nextEvents, changes, previous: current?.updated };
+          const changes = current && !painted ? boardChanges(current.board, board, current.events.recent, nextEvents.recent) : new Set<string>();
+          current = { board, read, updated, now: Number.isNaN(serverTime) ? +updated : serverTime, events: nextEvents, changes, previous: painted ? current?.previous : current?.updated };
           setSnapshot(current);
           setError('');
           setRefreshRevision(revision => revision + 1);

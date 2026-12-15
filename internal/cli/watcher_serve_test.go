@@ -264,3 +264,221 @@ func TestServeRefusesCredentialShapedNotifyDestinationsLikeSourceParams(t *testi
 		t.Fatalf("hook notifier received %s", body)
 	}
 }
+
+func TestServeLetsOwnersEditWatchersWhoseStoredNotifyTargetsWentStale(t *testing.T) {
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	dir := t.TempDir()
+	db, config, sent, report := filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), filepath.Join(dir, "sent.jsonl"), filepath.Join(dir, "report.json")
+	writeReport := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(report, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeReport(`{"findings":[]}`)
+	feed := map[string]any{"name": "feed", "kind": "intake", "command": []string{"cat", report}}
+	chat := []string{"sh", "-c", `cat >> "$0"; echo >> "$0"`, sent}
+	data := map[string]any{
+		"version": 1, "actor": "owner", "operators": []string{"owner"},
+		"commands": []any{
+			feed,
+			map[string]any{"name": "chat", "kind": "notify", "command": chat, "destination_pattern": "#checkout(-[a-z]+)?"},
+			map[string]any{"name": "pager", "kind": "notify", "command": []string{"true"}},
+		},
+		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
+	}
+	client, _, stop := startStoredLoopService(t, db, config, data, cli.Deps{Self: []string{os.Args[0], "metronome"}})
+	runLoopCLI(t, client, 0, "workstream", "set", "default", "--notify", "chat=#checkout", "--notify", "chat=#checkout-oncall", "--notify", "pager=team-oncall")
+	runLoopCLI(t, client, 0, "source", "add", "default", "checkout-watch", "--command", "feed", "--every", "1h",
+		"--watch-component", "checkout", "--watch-dedupe-key", "fingerprint", "--watch-owner", "owner")
+	stop()
+
+	data["commands"] = []any{
+		feed,
+		map[string]any{"name": "chat", "kind": "notify", "command": chat, "destination_pattern": "#checkout"},
+	}
+	client, log, _ := startStoredLoopService(t, db, config, data, cli.Deps{Self: []string{os.Args[0], "metronome"}})
+	runLoopCLI(t, client, 0, "source", "set", "default", "checkout-watch", "--watch-rate-limit", "10")
+	runLoopCLI(t, client, 0, "source", "set", "default", "checkout-watch", "--every", "50ms")
+	runLoopCLI(t, client, 1, "source", "set", "default", "checkout-watch", "--watch-notify", "chat=#checkout-oncall")
+	out := runLoopCLI(t, client, 0, "source", "add", "default", "billing-watch", "--command", "feed", "--every", "1h",
+		"--watch-component", "billing", "--watch-dedupe-key", "fingerprint", "--watch-owner", "owner")
+	for _, skipped := range []string{"chat=#checkout-oncall", "pager=team-oncall"} {
+		if !strings.Contains(out, "note watcher billing-watch skipped workstream default notification target "+skipped) {
+			t.Fatalf("source add output does not name skipped default %s: %s", skipped, out)
+		}
+	}
+	if strings.Contains(out, "target chat=#checkout:") {
+		t.Fatalf("source add output named a still-valid default: %s", out)
+	}
+
+	writeReport(`{"findings":[{"summary":"timeouts rose","attributes":{"fingerprint":"E1"}}]}`)
+	var watchers map[string]supervise.LoopStatus
+	waitFor(t, func() bool {
+		var board api.Board
+		if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
+			t.Fatal(err)
+		}
+		watchers = map[string]supervise.LoopStatus{}
+		for _, loop := range board.Loops {
+			if loop.Watcher {
+				watchers[loop.Target] = loop
+			}
+		}
+		w := watchers["checkout-watch"]
+		return w.Notices != nil && w.Notices.Sent+w.Notices.Failed == 3
+	})
+	edited, added := watchers["checkout-watch"], watchers["billing-watch"]
+	if edited.Notices.Sent != 1 || edited.Notices.Failed != 2 || edited.Notices.LastError != "notifier pager for team-oncall: notifier pager is not registered" {
+		t.Fatalf("stale targets on send: %+v: %s", edited.Notices, log.String())
+	}
+	want := []flow.NotifyTarget{{Notifier: "chat", Destination: "#checkout", On: []flow.NotifyTrigger{flow.NotifyNewCluster}}}
+	if !reflect.DeepEqual(added.Notify, want) {
+		t.Fatalf("new watcher notify targets = %+v, want %+v", added.Notify, want)
+	}
+	body, err := os.ReadFile(sent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var edits []string
+	for _, line := range strings.Split(strings.TrimSpace(string(body)), "\n") {
+		if strings.Contains(line, `"watcher":"checkout-watch"`) {
+			edits = append(edits, line)
+		}
+	}
+	if len(edits) != 1 || !strings.Contains(edits[0], `"destination":"#checkout"`) {
+		t.Fatalf("chat notifier got for checkout-watch: %s", body)
+	}
+}
+
+func TestServeWithholdsCredentialDestinationsFromWatcherDefaultSkipNotes(t *testing.T) {
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	const secretName, secret = "EXAMPLE_DEFAULT_SECRET", "Zq7Xv93Kwm4821"
+	dir := t.TempDir()
+	db, config := filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json")
+	feed := map[string]any{"name": "feed", "kind": "intake", "command": []string{"printf", "%s", `{"findings":[]}`}}
+	data := map[string]any{
+		"version": 1, "actor": "owner", "operators": []string{"owner"},
+		"commands": []any{
+			feed,
+			map[string]any{"name": "chat", "kind": "notify", "command": []string{"true"}, "destination_pattern": "#checkout(-[a-z]+)?"},
+			map[string]any{"name": "hook", "kind": "notify", "command": []string{"true"}},
+		},
+		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
+	}
+	client, _, stop := startStoredLoopService(t, db, config, data, cli.Deps{Self: []string{os.Args[0], "metronome"}})
+	runLoopCLI(t, client, 0, "workstream", "set", "default", "--notify", "hook="+secret, "--notify", "chat=#checkout-oncall")
+	stop()
+
+	// The destination became a secret the instance holds, and the chat pattern tightened, after both defaults were stored.
+	serveSecretFile(t, secretName, secret)
+	data["commands"] = []any{
+		feed,
+		map[string]any{"name": "chat", "kind": "notify", "command": []string{"true"}, "destination_pattern": "#checkout"},
+		map[string]any{"name": "hook", "kind": "notify", "command": []string{"true"}},
+	}
+	client, _, _ = startStoredLoopService(t, db, config, data, cli.Deps{Self: []string{os.Args[0], "metronome"}}, "--secret-file", secretName)
+
+	assertNote := func(t *testing.T, surface, text string) {
+		t.Helper()
+		for start := 0; start+4 <= len(secret); start++ {
+			for end := start + 4; end <= len(secret); end++ {
+				if strings.Contains(text, secret[start:end]) {
+					t.Errorf("%s leaks %q of the secret: %s", surface, secret[start:end], text)
+				}
+			}
+		}
+		if !strings.Contains(text, "target hook (destination withheld): notifier hook has an invalid destination") {
+			t.Errorf("%s does not name the notifier and reason for the secret default: %s", surface, text)
+		}
+		if !strings.Contains(text, "target chat=#checkout-oncall: ") || !strings.Contains(text, `does not accept destination "#checkout-oncall"`) {
+			t.Errorf("%s does not name the destination outside the pattern: %s", surface, text)
+		}
+	}
+	out := runLoopCLI(t, client, 0, "source", "add", "default", "cli-watch", "--command", "feed", "--every", "1h",
+		"--watch-component", "checkout", "--watch-dedupe-key", "fingerprint", "--watch-owner", "owner")
+	assertNote(t, "CLI output", out)
+
+	var result map[string]any
+	spec := flow.SourceSpec{Name: "http-watch", Command: "feed", Every: "1h", Watch: &flow.WatchSpec{Component: "billing", DedupeKey: "fingerprint", Owner: "owner"}}
+	if err := client.Post(t.Context(), "/v1/workstreams/default/sources", "", spec, &result); err != nil {
+		t.Fatal(err)
+	}
+	raw, ok := result["notes"].([]any)
+	if !ok || len(raw) == 0 {
+		t.Fatalf("HTTP result has no notes field: %v", result)
+	}
+	var notes []string
+	for _, n := range raw {
+		notes = append(notes, n.(string))
+	}
+	assertNote(t, "HTTP notes", strings.Join(notes, "\n"))
+}
+
+func TestServeWithholdsCredentialDestinationsOfRemovedOrRekindedNotifiers(t *testing.T) {
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	const secretName, secret = "EXAMPLE_STALE_NOTIFIER_SECRET", "Hw5Rt82Jqp6170"
+	dir := t.TempDir()
+	db, config := filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json")
+	feed := map[string]any{"name": "feed", "kind": "intake", "command": []string{"printf", "%s", `{"findings":[]}`}}
+	data := map[string]any{
+		"version": 1, "actor": "owner", "operators": []string{"owner"},
+		"commands": []any{
+			feed,
+			map[string]any{"name": "gone", "kind": "notify", "command": []string{"true"}},
+			map[string]any{"name": "relay", "kind": "notify", "command": []string{"true"}},
+			map[string]any{"name": "chat", "kind": "notify", "command": []string{"true"}},
+		},
+		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
+	}
+	client, _, stop := startStoredLoopService(t, db, config, data, cli.Deps{Self: []string{os.Args[0], "metronome"}})
+	runLoopCLI(t, client, 0, "workstream", "set", "default", "--notify", "gone="+secret, "--notify", "relay="+secret, "--notify", "chat=#checkout-oncall")
+	stop()
+
+	// The destination became an instance secret, gone was removed and relay and chat were re-kinded, after the defaults were stored.
+	serveSecretFile(t, secretName, secret)
+	data["commands"] = []any{
+		feed,
+		map[string]any{"name": "relay", "kind": "intake", "command": []string{"true"}},
+		map[string]any{"name": "chat", "kind": "intake", "command": []string{"true"}},
+	}
+	client, _, _ = startStoredLoopService(t, db, config, data, cli.Deps{Self: []string{os.Args[0], "metronome"}}, "--secret-file", secretName)
+
+	assertNote := func(t *testing.T, surface, text string) {
+		t.Helper()
+		for start := 0; start+4 <= len(secret); start++ {
+			for end := start + 4; end <= len(secret); end++ {
+				if strings.Contains(text, secret[start:end]) {
+					t.Errorf("%s leaks %q of the secret: %s", surface, secret[start:end], text)
+				}
+			}
+		}
+		if !strings.Contains(text, "target gone (destination withheld): notifier gone is not registered") {
+			t.Errorf("%s does not withhold the secret default of the removed notifier: %s", surface, text)
+		}
+		if !strings.Contains(text, "target relay (destination withheld): command relay is not registered for notify") {
+			t.Errorf("%s does not withhold the secret default of the re-kinded notifier: %s", surface, text)
+		}
+		if !strings.Contains(text, "target chat=#checkout-oncall: command chat is not registered for notify") {
+			t.Errorf("%s does not name the destination of the re-kinded notifier: %s", surface, text)
+		}
+	}
+	out := runLoopCLI(t, client, 0, "source", "add", "default", "cli-watch", "--command", "feed", "--every", "1h",
+		"--watch-component", "checkout", "--watch-dedupe-key", "fingerprint", "--watch-owner", "owner")
+	assertNote(t, "CLI output", out)
+
+	var result map[string]any
+	spec := flow.SourceSpec{Name: "http-watch", Command: "feed", Every: "1h", Watch: &flow.WatchSpec{Component: "billing", DedupeKey: "fingerprint", Owner: "owner"}}
+	if err := client.Post(t.Context(), "/v1/workstreams/default/sources", "", spec, &result); err != nil {
+		t.Fatal(err)
+	}
+	raw, ok := result["notes"].([]any)
+	if !ok || len(raw) == 0 {
+		t.Fatalf("HTTP result has no notes field: %v", result)
+	}
+	var notes []string
+	for _, n := range raw {
+		notes = append(notes, n.(string))
+	}
+	assertNote(t, "HTTP notes", strings.Join(notes, "\n"))
+}

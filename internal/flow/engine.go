@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"sort"
 	"sync"
 	"time"
 )
@@ -188,16 +190,86 @@ func (e *Engine) Changed() <-chan struct{} {
 func (e *Engine) EventsAfter(seq int64, limit int) []Event {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	var out []Event
-	for _, ev := range e.events {
-		if ev.Seq > seq {
-			out = append(out, ev)
-			if limit > 0 && len(out) == limit {
-				break
+	start := sort.Search(len(e.events), func(i int) bool { return e.events[i].Seq > seq })
+	end := len(e.events)
+	if limit > 0 && limit < end-start {
+		end = start + limit
+	}
+	if start == end {
+		return nil
+	}
+	return slices.Clone(e.events[start:end])
+}
+
+type EventTail struct {
+	Events    []Event
+	Context   []Event
+	Truncated bool
+}
+
+type eventRefs struct {
+	RunID  string `json:"run_id"`
+	FlagID string `json:"flag_id"`
+}
+
+// claimEvent reports whether a type opens a run, so a tail can place the events that name it.
+func claimEvent(t string) bool {
+	switch t {
+	case EvSliceClaimed, EvPlanClaimed, EvReleaseClaimed, EvDeployClaimed, EvRefineClaimed:
+		return true
+	}
+	return false
+}
+
+// EventsTail returns the last limit events, plus the earlier claim and flag_raised
+// events for the runs and flags they name, so a reader can place the tail without the
+// history before it.
+func (e *Engine) EventsTail(limit int) EventTail {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	start := max(len(e.events)-limit, 0)
+	tail := EventTail{Events: slices.Clone(e.events[start:]), Truncated: start > 0}
+	runs, flags := map[string]bool{}, map[string]bool{}
+	if start > 0 {
+		for _, ev := range tail.Events {
+			var refs eventRefs
+			if json.Unmarshal(ev.Data, &refs) != nil {
+				continue
+			}
+			switch {
+			case claimEvent(ev.Type):
+				runs[refs.RunID] = false
+			case ev.Type == EvFlagRaised:
+				flags[refs.FlagID] = false
+			}
+			if _, seen := runs[refs.RunID]; refs.RunID != "" && !seen {
+				runs[refs.RunID] = true
+			}
+			if _, seen := flags[refs.FlagID]; refs.FlagID != "" && !seen {
+				flags[refs.FlagID] = true
+			}
+		}
+		maps.DeleteFunc(runs, func(_ string, missing bool) bool { return !missing })
+		maps.DeleteFunc(flags, func(_ string, missing bool) bool { return !missing })
+	}
+	for i := start - 1; i >= 0 && len(runs)+len(flags) > 0; i-- {
+		ev := e.events[i]
+		var refs eventRefs
+		switch {
+		case claimEvent(ev.Type):
+			if json.Unmarshal(ev.Data, &refs) == nil && runs[refs.RunID] {
+				delete(runs, refs.RunID)
+				tail.Context = append(tail.Context, ev)
+			}
+		case ev.Type == EvFlagRaised:
+			if json.Unmarshal(ev.Data, &refs) == nil && flags[refs.FlagID] {
+				delete(flags, refs.FlagID)
+				tail.Context = append(tail.Context, ev)
 			}
 		}
 	}
-	return out
+	slices.Reverse(tail.Context)
+	return tail
 }
 
 func (e *Engine) Tick(ctx context.Context) (Result, error) {

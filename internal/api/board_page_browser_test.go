@@ -1860,7 +1860,7 @@ func TestBoardPageWorkstreamGroupReviewers(t *testing.T) {
 		Runs:  []flow.Run{{ID: "R1", SliceID: "I3.1", RunnerID: "builder", LeaseUntil: now.Add(15 * time.Minute)}},
 		Flags: []flow.Flag{},
 	}
-	page := openBoardBrowser(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	page := openBoardBrowser(t, eventTailFromPages(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if serveEmptyFinished(t, w, r) {
 			return
 		}
@@ -1887,7 +1887,7 @@ func TestBoardPageWorkstreamGroupReviewers(t *testing.T) {
 			return
 		}
 		svc.ServeHTTP(w, r)
-	}))
+	})))
 
 	const approvers = "approver over cap: rev-outside 3/2 over cap · rev-shared 3/2 over cap"
 	checkSummary := func(parts ...string) {
@@ -1987,7 +1987,7 @@ func TestBoardPageAutoMergeEventFixtures(t *testing.T) {
 		events = append(events, flow.Event{ID: fmt.Sprintf("fixture-%d", len(events)), Seq: int64(len(events) + 1), Type: fixture.kind, Actor: "pat", At: eng.Now(), Data: json.RawMessage(fixture.data)})
 	}
 	handler := api.Handler(eng)
-	page := openBoardBrowser(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	page := openBoardBrowser(t, eventTailFromPages(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			t.Error("read-only fixture attempted a write")
 			w.WriteHeader(403)
@@ -2010,7 +2010,7 @@ func TestBoardPageAutoMergeEventFixtures(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
-	}))
+	})))
 	page.open("/items/I1?workstream=default")
 	for _, sentence := range []string{"started an auto-merge hold", "cancelled its auto-merge hold", "hold expired; merge manually", "vetoed auto-merge", "cleared the auto-merge veto", "attempted auto-merge", "merged automatically", "approved by pat (human)"} {
 		page.waitFor(`document.querySelector('[role="dialog"]')?.textContent.includes(` + strconv.Quote(sentence) + `)`)
@@ -2061,7 +2061,7 @@ func TestBoardPageCriteriaRevisions(t *testing.T) {
 	}
 	base := boardSnapshotServer(t, nil, snapshot)
 	var lock sync.Mutex
-	page := openBoardBrowser(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	page := openBoardBrowser(t, eventTailFromPages(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if serveEmptyFinished(t, w, r) {
 			return
 		}
@@ -2092,7 +2092,7 @@ func TestBoardPageCriteriaRevisions(t *testing.T) {
 			return
 		}
 		base.ServeHTTP(w, r)
-	}))
+	})))
 	page.open("/?workstream=example")
 	page.check(`(() => {
 		const stale = document.querySelector('[data-id="I1.1"]').closest('article');
@@ -2215,7 +2215,7 @@ func TestBoardPageCriteriaEventPendingPlacement(t *testing.T) {
 	available := false
 	event := map[string]any{"id": "criteria-late", "seq": 1, "at": time.Now().UTC(), "type": flow.EvCriteriaRevised,
 		"data": flow.CriteriaChange{Target: flow.Subject{Kind: flow.SubjectSlice, ID: "I1.1"}, Actor: "pat", Revision: 1, Reason: "Clarify output"}}
-	page := openBoardBrowser(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	page := openBoardBrowser(t, eventTailFromPages(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/board":
 			lock.Lock()
@@ -2242,7 +2242,7 @@ func TestBoardPageCriteriaEventPendingPlacement(t *testing.T) {
 		default:
 			base.ServeHTTP(w, r)
 		}
-	}))
+	})))
 	page.open("/?workstream=example")
 	page.click(`[data-key="events:toggle"]`)
 	page.waitFor(`document.querySelector('#events-list')?.textContent.includes('1 recent events could not be placed')`)
@@ -2270,8 +2270,9 @@ func TestBoardPageCriteriaPendingSurvivesUnrelatedTargets(t *testing.T) {
 	base := boardSnapshotServer(t, nil, snapshot)
 	var lock sync.Mutex
 	available := false
+	total := 1
 	now := time.Now().UTC()
-	page := openBoardBrowser(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	page := openBoardBrowser(t, eventTailFromPages(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/board":
 			lock.Lock()
@@ -2288,9 +2289,12 @@ func TestBoardPageCriteriaPendingSurvivesUnrelatedTargets(t *testing.T) {
 		case "/v1/events":
 			after, _ := strconv.Atoi(r.URL.Query().Get("after"))
 			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+			lock.Lock()
+			last := total
+			lock.Unlock()
 			events := []map[string]any{}
 			// Respect limit even for the one-event anchor read on refresh.
-			for seq := max(after+1, 1); seq <= unrelatedCount+1 && len(events) < limit; seq++ {
+			for seq := max(after+1, 1); seq <= last && len(events) < limit; seq++ {
 				event := map[string]any{"id": fmt.Sprintf("unrelated-target-%d", seq), "seq": seq, "at": now, "type": "unrelated",
 					"data": map[string]any{"target": flow.Subject{Kind: flow.SubjectSlice, ID: "I9.1"}}}
 				if seq == 1 {
@@ -2307,9 +2311,15 @@ func TestBoardPageCriteriaPendingSurvivesUnrelatedTargets(t *testing.T) {
 		default:
 			base.ServeHTTP(w, r)
 		}
-	}))
+	})))
 	page.open("/?workstream=example")
 	page.click(`[data-key="events:toggle"]`)
+	page.waitFor(`document.querySelector('#events-list')?.textContent.includes('1 recent events could not be placed')`)
+	// Later events push the criteria event out of the recent window; only the pending queue keeps it.
+	lock.Lock()
+	total = unrelatedCount + 1
+	lock.Unlock()
+	boardRefresh(page)
 	page.waitFor(`document.querySelector('#events-list')?.textContent.includes('300 recent events could not be placed')`)
 	page.check(`![...document.querySelectorAll('.last-activity')].some(node => node.textContent.includes('pat revised criteria'))`)
 	lock.Lock()
@@ -2366,7 +2376,7 @@ func TestBoardPageCriteriaEventActorFallback(t *testing.T) {
 	boardBrowserPath(t)
 	snapshot := api.Board{Workstreams: []flow.WorkstreamView{{Name: "example", Limits: flow.DefaultConfig().Limits.Stages()}}}
 	base := boardSnapshotServer(t, nil, snapshot)
-	page := openBoardBrowser(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	page := openBoardBrowser(t, eventTailFromPages(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/events" {
 			base.ServeHTTP(w, r)
 			return
@@ -2384,7 +2394,7 @@ func TestBoardPageCriteriaEventActorFallback(t *testing.T) {
 		if err := json.NewEncoder(w).Encode(events); err != nil {
 			t.Error(err)
 		}
-	}))
+	})))
 	page.open("/?workstream=example")
 	page.click(`[data-key="events:toggle"]`)
 	page.waitFor(`document.querySelector('#events-list')?.textContent.includes('Metronome recorded workstream member removed')`)
@@ -2630,7 +2640,7 @@ func TestBoardPageDroppedSlice(t *testing.T) {
 		{"item_done", map[string]any{"item_id": "I7"}, "EX-7 “Done with omitted work” is done"},
 		{"release_done", map[string]any{"item_id": "I7"}, "pat completed release for EX-7 “Done with omitted work”"},
 	}
-	page := openBoardBrowser(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	page := openBoardBrowser(t, eventTailFromPages(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/events" {
 			base.ServeHTTP(w, r)
 			return
@@ -2647,7 +2657,7 @@ func TestBoardPageDroppedSlice(t *testing.T) {
 		if err := json.NewEncoder(w).Encode(events); err != nil {
 			t.Error(err)
 		}
-	}))
+	})))
 	page.open("/?workstream=example&open=execute%2Creview")
 	page.click(`[data-key="attention:toggle"]`)
 	page.waitFor(`document.querySelector('#attention-list')`)
