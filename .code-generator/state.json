@@ -1,0 +1,14 @@
+{
+  "request": "cg-15d67a99",
+  "status": "running",
+  "ask": "Open part B2a (slice release runs in flow) of the opt-in per-slice release gate in playlist-tech/metronome as ONE new draft PR off main, carved verbatim from code-generator/cg-69ea514d-metronome@16a117c7 (PR #524), with a CodeInvalid interim for failed slice-release reports. AB#1604044.",
+  "investigation": {},
+  "questions": [],
+  "answers": null,
+  "assumptions": [],
+  "spec_rounds": 0,
+  "spec_tests": [],
+  "spec_reopened": false,
+  "builders": [],
+  "pull_requests": []
+}
