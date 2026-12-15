@@ -178,7 +178,7 @@ export function ItemCard({ item, slice, lookup, selection, changes }: {
     const parts = lookup.itemSlices.get(item.id) ?? [];
     const tier = ['ready', 'shelved', 'planning'].includes(item.status) ? item.predicted_tier : item.confirmed_tier;
     const plan = !slice && item.status === 'planning' ? lookup.openPlans.get(item.id) : undefined;
-    const release = !slice ? lookup.openReleases.get(item.id) : undefined;
+    const release = !slice ? lookup.openReleases.get(item.id) ?? parts.map(part => lookup.openSliceReleases.get(part.id)).find(Boolean) : undefined;
     const runs = (slice ? [slice] : parts).filter(part => part.status !== 'dropped').flatMap(part => {
       const run = lookup.openRuns.get(part.id);
       return run ? [{ run, state: statusText(part.status) }] : [];
