@@ -191,9 +191,28 @@ func TestSendBackWithUnchangedCriteriaWritesNoRevision(t *testing.T) {
 	items[0].Criteria = []string{"source criterion"}
 	h.intake(items...)
 	proposeWithToken(h, claimGatePlan(h))
-	result := h.ok(h.eng.SendBackPlanWithCriteria(ctx(), "pat", "", "I1", "Again", nil, sendBackCriteria(0, "source criterion")))
+	result := h.ok(h.eng.SendBackPlanWithCriteria(ctx(), "pat", "same", "I1", "Again", nil, sendBackCriteria(0, "source criterion")))
 	wantEventTypes(t, result, flow.EvFlagResolved, flow.EvPlanDeclined)
+	if replay := h.ok(h.eng.SendBackPlanWithCriteria(ctx(), "pat", "same", "I1", "Again", nil, sendBackCriteria(0, "source criterion"))); !replay.Duplicate {
+		t.Fatal(replay)
+	}
+	for _, other := range []*flow.SendBackCriteria{nil, sendBackCriteria(0, "new criterion"), sendBackCriteria(1, "source criterion")} {
+		_, err := h.eng.SendBackPlanWithCriteria(ctx(), "pat", "same", "I1", "Again", nil, other)
+		wantCode(t, err, flow.CodeConflict)
+	}
 	if it := h.item("I1"); it.CriteriaRevision != 0 || it.SendBacks[0].CriteriaRevision != 0 {
+		t.Fatal(it)
+	}
+}
+
+func TestSendBackRetryCannotAddCriteria(t *testing.T) {
+	h := newHarness(t, nil)
+	h.intake(sourceItems(1)...)
+	proposeWithToken(h, claimGatePlan(h))
+	h.ok(h.eng.SendBackPlan(ctx(), "pat", "plain", "I1", "Again"))
+	_, err := h.eng.SendBackPlanWithCriteria(ctx(), "pat", "plain", "I1", "Again", nil, sendBackCriteria(0, "new criterion"))
+	wantCode(t, err, flow.CodeConflict)
+	if it := h.item("I1"); it.CriteriaRevision != 0 || it.Criteria != nil {
 		t.Fatal(it)
 	}
 }

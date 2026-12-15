@@ -114,10 +114,11 @@ type SendBackCriteria struct {
 }
 
 type planDeclined struct {
-	ItemID           string `json:"item_id"`
-	Reason           string `json:"reason"`
-	Revision         int64  `json:"revision,omitempty"`
-	CriteriaRevision int64  `json:"criteria_revision,omitempty"`
+	ItemID           string            `json:"item_id"`
+	Reason           string            `json:"reason"`
+	Revision         int64             `json:"revision,omitempty"`
+	CriteriaRevision int64             `json:"criteria_revision,omitempty"`
+	Criteria         *SendBackCriteria `json:"criteria,omitempty"`
 }
 
 type planSentBack struct {
@@ -127,7 +128,8 @@ type planSentBack struct {
 	SliceIDs []string `json:"slice_ids"`
 	Queued   bool     `json:"queued,omitempty"`
 
-	CriteriaRevision int64 `json:"criteria_revision,omitempty"`
+	CriteriaRevision int64             `json:"criteria_revision,omitempty"`
+	Criteria         *SendBackCriteria `json:"criteria,omitempty"`
 }
 
 func (e *Engine) SetPlanGate(ctx context.Context, actor, requestID, workstream string, gate PlanGate) (Result, error) {
@@ -318,7 +320,7 @@ func (e *Engine) SendBackPlanWithCriteria(ctx context.Context, actor, requestID,
 				d.emit(EvRunClosed, runClosed{RunID: it.PlanRunID, Reason: CloseSuperseded})
 			}
 			d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, AskApprove, "closed: the plan was declined")
-			d.emit(EvPlanDeclined, planDeclined{ItemID: it.ID, Reason: reason, Revision: rev, CriteriaRevision: criteriaRevision})
+			d.emit(EvPlanDeclined, planDeclined{ItemID: it.ID, Reason: reason, Revision: rev, CriteriaRevision: criteriaRevision, Criteria: criteria})
 			d.emitSendBackCriteria(change)
 			return nil
 		}
@@ -352,7 +354,7 @@ func (e *Engine) SendBackPlanWithCriteria(ctx context.Context, actor, requestID,
 			d.closeOpenFlags(Subject{Kind: SubjectSlice, ID: id}, "", "closed: the plan was sent back")
 		}
 		full := !it.HoldsPlan && d.s.StageUsage(it.Workstream).Plan >= d.s.Workstreams[it.Workstream].Limits().Plan
-		d.emit(EvPlanSentBack, planSentBack{ItemID: itemID, Reason: reason, SliceIDs: it.Slices, Queued: full, Revision: rev, CriteriaRevision: criteriaRevision})
+		d.emit(EvPlanSentBack, planSentBack{ItemID: itemID, Reason: reason, SliceIDs: it.Slices, Queued: full, Revision: rev, CriteriaRevision: criteriaRevision, Criteria: criteria})
 		d.emitSendBackCriteria(change)
 		return nil
 	})
@@ -392,13 +394,19 @@ func (d *decider) emitSendBackCriteria(change *CriteriaChange) {
 }
 
 func sendBackCriteriaReplayed(events []Event, actor string, criteria *SendBackCriteria) bool {
-	revised := matchesCommandEvent(events, actor, []string{EvCriteriaRevised}, func(CriteriaChange) bool { return true })
-	if criteria == nil || criteria.Revision == nil {
-		return !revised
-	}
-	return !revised || matchesCommandEvent(events, actor, []string{EvCriteriaRevised}, func(p CriteriaChange) bool {
-		return p.PreviousRevision == *criteria.Revision && slices.Equal(p.Criteria, criteria.Criteria)
+	return matchesCommandEvent(events, actor, []string{EvPlanSentBack, EvPlanDeclined, EvAmendDeclined}, func(p struct {
+		Criteria *SendBackCriteria `json:"criteria"`
+	}) bool {
+		return sameSendBackCriteria(p.Criteria, criteria)
 	})
+}
+
+func sameSendBackCriteria(recorded, submitted *SendBackCriteria) bool {
+	if recorded == nil || submitted == nil {
+		return recorded == nil && submitted == nil
+	}
+	return recorded.Revision != nil && submitted.Revision != nil && *recorded.Revision == *submitted.Revision &&
+		slices.Equal(recorded.Criteria, submitted.Criteria)
 }
 
 const (

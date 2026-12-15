@@ -658,7 +658,7 @@ func TestDeclineAndWithdrawPlanFromTheCommandLine(t *testing.T) {
 	e.ok("planner", "plan", "propose", "I1", "--slices", slices, "--approver", "sam")
 	e.ok("alex", "plan", "approve", "I1")
 	reasonFile := filepath.Join(e.dir, "reason.txt")
-	if err := os.WriteFile(reasonFile, []byte("Keep one format\n\n- CSV only\n- no PDF\n"), 0o600); err != nil {
+	if err := os.WriteFile(reasonFile, []byte("Keep one format\r\n\r\n- CSV only\r\n- no PDF\r\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if out, code := e.run("alex", "plan", "send-back", "I1", "--reason", "x", "--reason-file", reasonFile); code == 0 || !strings.Contains(out, "not both") {

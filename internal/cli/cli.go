@@ -1772,7 +1772,7 @@ func (a *app) plan(ctx context.Context, args []string) error {
 			if err != nil {
 				return err
 			}
-			*reason = strings.TrimRight(string(data), "\n")
+			*reason = strings.TrimRight(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
 		}
 		if strings.TrimSpace(*reason) == "" {
 			return usagef("--reason TEXT or --reason-file FILE is required")
