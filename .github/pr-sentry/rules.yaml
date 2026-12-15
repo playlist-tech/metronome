@@ -1,0 +1,45 @@
+version: 1
+mode: active
+
+use:
+  - policy: standard-guards@v1
+    with:
+      max_effective_lines: 800
+      sensitive_paths: ['internal/store/**', '**/*.sql', 'internal/oidc/**', 'internal/identity/**',
+                        'internal/githubapp/**', 'internal/secretenv/**', '**/auth/**', '**/permissions/**',
+                        'Dockerfile', '.goreleaser*']
+  - policy: council-approval@v1
+  - policy: docs-only@v2
+    with: { max_lines: 200 }
+
+rules:
+  - name: maintainer-documents
+    kind: guard
+    match:
+      paths: ['ARCHITECTURE.md', 'docs/board-stages.md', 'CONTRIBUTING.md', 'LICENSE']
+    checks:
+      - name: maintainer-decides
+        expr: "false"
+        message: The architecture, board contract, contribution rules and licence change only with the maintainer
+
+tests:
+  - name: a small reviewed change is approved
+    facts:
+      pr: { title: "Note the poll budget in loop health", effective_changed_lines: 120 }
+      files: [{ path: internal/flow/loops.go, status: modified }]
+    expect: { decision: approve, approved_by: council-approval.approve }
+  - name: schema changes need a person
+    facts:
+      pr: { title: "Add a column", effective_changed_lines: 40 }
+      files: [{ path: internal/store/postgres.go, status: modified }]
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: sign-in changes need a person
+    facts:
+      pr: { title: "Accept another issuer", effective_changed_lines: 40 }
+      files: [{ path: internal/oidc/verify.go, status: modified }]
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: the board contract needs the maintainer
+    facts:
+      pr: { title: "Move the Review column", effective_changed_lines: 10, types: [docs_only] }
+      files: [{ path: docs/board-stages.md, status: modified }]
+    expect: { decision: human_review, failed: [maintainer-documents/maintainer-decides] }
