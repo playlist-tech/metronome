@@ -250,6 +250,14 @@ func (d *decider) finishSliceRelease(it *Item, sl *Slice) {
 	}
 }
 
+func (d *decider) closeSliceReleaseRuns(it *Item) {
+	for _, sl := range d.s.itemSlices(it.ID) {
+		if sl.ReleaseRunID != "" {
+			d.emit(EvRunClosed, runClosed{RunID: sl.ReleaseRunID, Reason: CloseSuperseded})
+		}
+	}
+}
+
 func errorMessage(err error) string {
 	var flowErr *Error
 	if errors.As(err, &flowErr) {
@@ -639,6 +647,9 @@ func (d *decider) reportSliceRelease(ctx context.Context, r *Run, report Release
 	}
 	if err := report.Validate(); err != nil {
 		return err
+	}
+	if it.Status != ItemExecuting && it.Status != ItemReleasing {
+		return fail(CodeConflict, "item %s is %s; the release of slice %s can no longer be reported", it.ID, it.Status, sl.ID)
 	}
 	if report.Outcome == "failed" {
 		return fail(CodeInvalid, "a failed release of slice %s cannot be reported yet; raise an ask on run %s instead, which keeps the slice release from being claimed again until it is answered", sl.ID, r.ID)

@@ -1034,3 +1034,66 @@ func TestSliceReleaseEarlySliceFreesPlannedReleaseSlot(t *testing.T) {
 		})
 	}
 }
+
+func signedOffWithSliceReleaseClaimed(t *testing.T) (*harness, flow.ReleaseClaim, context.Context) {
+	h := gatedHarness(t, 0, gateChain(false, true))
+	h.finishAt(flow.ReleaseFinishRelease)
+	h.sharedRelease(checkoutRollout, "I1")
+	h.approveNext("I1.1", 11)
+	h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+	h.approveNext("I1.2", 12)
+	h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.2", "pat"))
+	h.ok(h.eng.Tick(ctx()))
+	h.rolloutThroughStep(3)
+	claim, scoped := h.claimSliceRelease("")
+	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""))
+	h.wantDone("I1")
+	return h, claim, scoped
+}
+
+func TestSliceReleaseSignOffClosesSliceReleaseRun(t *testing.T) {
+	h, claim, scoped := signedOffWithSliceReleaseClaimed(t)
+	var closed []map[string]any
+	for _, c := range h.recorded(flow.EvRunClosed) {
+		if c["run_id"] == claim.RunID {
+			closed = append(closed, c)
+		}
+	}
+	if len(closed) != 1 || closed[0]["reason"] != flow.CloseSuperseded || h.slice("I1.2").ReleaseRunID != "" {
+		t.Fatalf("run %s closes %v at sign-off, slice I1.2 still holds release run %q", claim.RunID, closed, h.slice("I1.2").ReleaseRunID)
+	}
+	if _, err := h.eng.ReportRelease(scoped, "pat", "", claim.RunID, released); err == nil || len(h.recorded(flow.EvReleaseReported)) != 0 {
+		t.Fatal("late report on a closed slice release run accepted", err)
+	}
+	identicalReplay(h, "I1.2")
+}
+
+func TestSliceReleaseLateReportOnFinishedItemRecordsNothing(t *testing.T) {
+	h, claim, scoped := signedOffWithSliceReleaseClaimed(t)
+	events, err := h.store.Load(ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := events[:0]
+	for _, event := range events {
+		if event.Type != flow.EvRunClosed || !strings.Contains(string(event.Data), `"run_id":"`+claim.RunID+`"`) {
+			kept = append(kept, event)
+		}
+	}
+	h.store = store.NewMemory()
+	if _, err := h.store.Append(ctx(), kept); err != nil {
+		t.Fatal(err)
+	}
+	h.eng = h.reload()
+	if h.slice("I1.2").ReleaseRunID != claim.RunID {
+		t.Fatal("slice release run not left open", h.slice("I1.2"))
+	}
+	for _, report := range []flow.ReleaseReport{released, releaseFailed} {
+		before, slice, item := h.eng.LastSeq(), h.sliceView("I1.2"), h.itemView("I1")
+		_, err := h.eng.ReportRelease(scoped, "pat", "", claim.RunID, report)
+		h.wantConflictNaming(err, "item I1 is done")
+		if h.eng.LastSeq() != before || !reflect.DeepEqual(h.sliceView("I1.2"), slice) || !reflect.DeepEqual(h.itemView("I1"), item) {
+			t.Fatalf("late %s report recorded events or changed state", report.Outcome)
+		}
+	}
+}
