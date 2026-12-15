@@ -3,6 +3,8 @@ package flow
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -45,6 +47,20 @@ func (t NotifyTarget) equal(o NotifyTarget) bool {
 
 type NotifierPolicy interface {
 	ValidateNotifier(command, destination string) error
+}
+
+type DestinationPolicy interface {
+	CredentialDestination(destination string) bool
+}
+
+// CredentialDestinationError is what a NotifierPolicy returns when it refuses
+// a destination because it holds a credential or a secret the instance holds.
+// Its message never carries the destination, and callers that would otherwise
+// echo the destination use the type to leave it out.
+type CredentialDestinationError struct{ Notifier string }
+
+func (e *CredentialDestinationError) Error() string {
+	return fmt.Sprintf("notifier %s has an invalid destination", e.Notifier)
 }
 
 type WatchNotice struct {
@@ -122,12 +138,32 @@ func (d *decider) validNotifyDefaults(ws, watcher string) []NotifyTarget {
 			if e, ok := err.(*Error); ok {
 				reason = e.Message
 			}
+			if d.credentialDestination(t) {
+				d.note("watcher %s skipped workstream default notification target %s (destination withheld): %s", watcher, t.Notifier, reason)
+				continue
+			}
 			d.note("watcher %s skipped workstream default notification target %s=%s: %s", watcher, t.Notifier, t.Destination, reason)
 			continue
 		}
 		out = append(out, valid...)
 	}
 	return out
+}
+
+// credentialDestination reports whether the target's destination is a
+// credential or instance secret. It asks the policies directly so a destination
+// that is also too long or multi-line, such as a private key, or that a removed
+// or re-kinded notifier names, is withheld too.
+func (d *decider) credentialDestination(t NotifyTarget) bool {
+	if dp, ok := d.cfg.Loops.(DestinationPolicy); ok && dp.CredentialDestination(t.Destination) {
+		return true
+	}
+	policy, _ := d.cfg.Loops.(NotifierPolicy)
+	if policy == nil || !ValidWorkstreamName(t.Notifier) {
+		return false
+	}
+	var credential *CredentialDestinationError
+	return errors.As(policy.ValidateNotifier(t.Notifier, t.Destination), &credential)
 }
 
 func (e *Engine) SetWorkstreamNotify(ctx context.Context, actor, requestID, workstream string, targets []NotifyTarget) (Result, error) {

@@ -171,8 +171,11 @@ merge requirement.
   token, JWT, private key or a value of a secret the instance holds, is not sent if a stored one later fails
   the check, and loop health and the Monitors dialog list only destinations that pass it. A notifier reads its
   secrets from its own configuration, never from the destination. A workstream may register
-  default targets that watchers created afterwards copy, skipping and naming any default that no longer
-  validates, and a watcher can turn its notifications off. A
+  default targets that watchers created afterwards copy, skipping any default that no longer validates and
+  naming it in a note as `notifier=destination` with the reason, except that a default skipped by the credential
+  check names only the notifier and the reason and withholds the destination, whether or not that
+  notifier is still registered for notify, and a watcher can turn its
+  notifications off. A
   notification carries the watcher's component, the finding's title and tier, and a link to the item, or says
   it opened no item when the finding was dropped because Backlog is full. A component and dedupe key value
   notifies of a new cluster at most once per window, a watcher's rate limit caps its notifications per window,
@@ -2479,7 +2482,10 @@ On a first load the board paints as soon as `/v1/board` returns and then reads o
 keeps, with one `GET /v1/events?tail=300`; the tail carries the earlier claim (`slice_claimed`,
 `plan_claimed`, `release_claimed`, `deploy_claimed`, `refine_claimed`) and `flag_raised` events for the runs
 and flags it names, so its events are placed as a full read would place them. Until that read succeeds, Last
-updated and the last-activity lines read `Loading activity…`. After a replaced log the board already on screen
+updated, the last-activity lines, the footer's Recent activity block and the item dialog's History tab read
+`Loading activity…`, and while that read keeps failing the block and the tab show the same `Not updated since`
+line as the warning above the board; neither reads as an empty history, because incomplete is never clean. Once
+history has loaded, an empty block reads `No matching events` and an empty tab reads `No recent events.`. After a replaced log the board already on screen
 stays until the same single tail read succeeds, then is replaced with the new board; it is not painted early.
 A tail whose sequence or size is inconsistent fails as an error and is read again on the next poll. Later refreshes
 page forward from the newest event held. A workstream with no event among those read since a truncated
