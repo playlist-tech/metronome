@@ -931,6 +931,7 @@ func (a *app) serve(parent context.Context) (result error) {
 	a.skillLimits = cfg.SkillLimits()
 	engineConfig.Forks = cfg.Forks
 	engineConfig.WorkstreamDefaults = defaults
+	engineConfig.Reminders = cfg.ReminderConfig()
 	engineConfig.WorkstreamCreation = cfg.WorkstreamCreation
 	engineConfig.SignIn = cfg.Auth != nil
 	engineConfig.Operators, engineConfig.Loops = cfg.Operators, registry

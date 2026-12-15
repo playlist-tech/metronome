@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"slices"
+	"time"
 
 	"github.com/jystringfellow/metronome/internal/identity"
 )
@@ -100,7 +101,7 @@ func (s *State) subjectOnItem(subject Subject, itemID string) bool {
 	}
 }
 
-func (s *State) applyOwnerChange(p itemOwnerChanged, seq int64) error {
+func (s *State) applyOwnerChange(p itemOwnerChanged, seq int64, at time.Time) error {
 	it := s.Items[p.ItemID]
 	if it == nil {
 		return errUnknown("item", p.ItemID)
@@ -120,14 +121,16 @@ func (s *State) applyOwnerChange(p itemOwnerChanged, seq int64) error {
 	if p.Owner != p.Previous {
 		it.PreviousOwner, it.Owner = p.Previous, p.Owner
 		it.HandoffID = ""
+		s.itemOwnerAt[it.ID] = at
 	}
 	if p.Source {
 		it.SourceOwner = p.Owner
 	}
 	it.OwnerFromSource = p.Source
 	it.OwnerDriven = it.OwnerDriven || p.Driver
-	if p.Approver {
+	if p.Approver && it.Approver != p.Owner {
 		it.Approver = p.Owner
+		s.itemOwnerAt[it.ID] = at
 	}
 	if amend := it.Amend; amend != nil && amend.Source != proposalHand && amend.Approver == p.Previous {
 		amend.Approver = p.Owner
@@ -135,6 +138,9 @@ func (s *State) applyOwnerChange(p itemOwnerChanged, seq int64) error {
 	for _, id := range p.Flags {
 		if p.Owner != p.Previous {
 			s.slackAskOwners[id] = append(s.slackAskOwners[id], slackAskOwner{person: p.Owner, seq: seq})
+			flag := s.Flags[id]
+			s.flagOwnedAt[id] = at
+			flag.Reminders, flag.EscalatedAt = 0, time.Time{}
 		}
 		s.Flags[id].Owner = p.Owner
 	}

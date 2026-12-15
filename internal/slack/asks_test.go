@@ -137,13 +137,14 @@ func (st *askTestStore) Append(ctx context.Context, events []flow.Event) ([]flow
 }
 
 type askFixture struct {
-	test   *testing.T
-	eng    *flow.Engine
-	st     *askTestStore
-	fake   *askSlack
-	sender *AskSender
-	cfg    instance.Config
-	now    time.Time
+	test      *testing.T
+	eng       *flow.Engine
+	st        *askTestStore
+	fake      *askSlack
+	sender    *AskSender
+	cfg       instance.Config
+	now       time.Time
+	reminders flow.ReminderConfig
 }
 
 func newAskFixture(t *testing.T) *askFixture {
@@ -170,6 +171,7 @@ func (f *askFixture) restart() {
 	f.test.Helper()
 	cfg := flow.DefaultConfig()
 	cfg.Operators = []string{"operator"}
+	cfg.Reminders = f.reminders
 	var err error
 	f.eng, err = flow.NewEngine(f.test.Context(), cfg, f.st, func() time.Time { return f.now })
 	if err != nil {
@@ -696,5 +698,39 @@ func TestADOEmailOwnerAskDelivery(t *testing.T) {
 				t.Fatal(counts, fake.calls, fake.writes)
 			}
 		})
+	}
+}
+
+func TestSlackAskReminderIsANewDMInTheSameChannel(t *testing.T) {
+	f := newAskFixture(t)
+	after, none := "1h", flow.EscalateNone
+	f.reminders = flow.ReminderConfig{Defaults: flow.PartialReminders{RemindAfter: &after, EscalateTo: &none}}
+	f.restart()
+	raisedAt := f.now
+	f.raise("")
+	f.deliver()
+	if len(f.fake.writes) != 1 || f.fake.writes[0].method != "chat.postMessage" {
+		t.Fatalf("first notice: %+v", f.fake.writes)
+	}
+	if counts := f.deliver(); counts.Posted != 0 || len(f.fake.writes) != 1 {
+		t.Fatalf("reminded before the policy was due: %+v", f.fake.writes)
+	}
+	f.now = f.now.Add(time.Hour)
+	f.must(f.eng.Tick(t.Context()))
+	if counts := f.deliver(); counts.Posted != 1 || counts.Failed != 0 {
+		t.Fatalf("reminder counts: %+v", counts)
+	}
+	if len(f.fake.writes) != 2 {
+		t.Fatalf("writes: %+v", f.fake.writes)
+	}
+	first, reminder := f.fake.writes[0], f.fake.writes[1]
+	since := raisedAt.UTC().Format("2006-01-02 15:04 MST")
+	if reminder.method != "chat.postMessage" || reminder.channel != first.channel || reminder.ts == first.ts ||
+		!strings.HasPrefix(reminder.text, "Reminder: this ask has been waiting since "+since+".\n") || !strings.Contains(reminder.text, "Tell me") {
+		t.Fatalf("reminder must be a new DM in the first notice's channel: %+v", reminder)
+	}
+	f.restart()
+	if counts := f.deliver(); counts.Posted != 0 || len(f.fake.writes) != 2 {
+		t.Fatalf("recorded reminder sent again: %+v", f.fake.writes)
 	}
 }

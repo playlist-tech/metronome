@@ -105,6 +105,8 @@ type inboxAsk struct {
 	Subject                 flow.Subject    `json:"subject"`
 	Question                string          `json:"question"`
 	RaisedAt                time.Time       `json:"raised_at"`
+	Reminders               int             `json:"reminders,omitempty"`
+	EscalatedAt             time.Time       `json:"escalated_at,omitzero"`
 	ItemID                  string          `json:"item_id"`
 	SliceID                 string          `json:"slice_id"`
 	Tool                    string          `json:"tool,omitempty"`
@@ -142,7 +144,7 @@ func (s *mcpSession) myInbox(ctx context.Context, _ *mcp.CallToolRequest, _ stru
 		if flag.Closed || flag.Owner != actor {
 			continue
 		}
-		ask := inboxAsk{CriteriaRevision: flag.CriteriaRevision, CurrentCriteriaRevision: flag.CurrentCriteriaRevision, CriteriaOutOfDate: flag.CriteriaOutOfDate, ID: flag.ID, Type: flag.Ask, Subject: flag.Subject, Question: flag.Question, RaisedAt: flag.RaisedAt}
+		ask := inboxAsk{CriteriaRevision: flag.CriteriaRevision, CurrentCriteriaRevision: flag.CurrentCriteriaRevision, CriteriaOutOfDate: flag.CriteriaOutOfDate, ID: flag.ID, Type: flag.Ask, Subject: flag.Subject, Question: flag.Question, RaisedAt: flag.RaisedAt, Reminders: flag.Reminders, EscalatedAt: flag.EscalatedAt}
 		switch flag.Subject.Kind {
 		case flow.SubjectItem:
 			ask.ItemID = flag.Subject.ID
