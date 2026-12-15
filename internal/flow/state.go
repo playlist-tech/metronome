@@ -339,6 +339,7 @@ type Slice struct {
 	Released            bool             `json:"released,omitempty"`
 	ReleaseRunID        string           `json:"release_run,omitempty"`
 	LastRelease         *ReleaseOutcome  `json:"last_release,omitempty"`
+	ReleaseFailure      string           `json:"release_failure,omitempty"`
 	PlannedRelease      string           `json:"planned_release,omitempty"`
 	WaitsFor            []string         `json:"waits_for,omitempty"`
 	Status              SliceStatus      `json:"status"`
