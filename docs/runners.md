@@ -2899,9 +2899,17 @@ ask), the claim is refused with `item I1 waits on the release of slice I1.1` and
 The run reports with `release report` as usual, and `release_reported` carries `slice_id`. `released` marks
 the slice `released`, clears it from its dependents' `waits_on` so they can be claimed, and, once no slice
 release of the item is outstanding, finishes an item that needs no item-level Release or frees its Release
-slot. A `failed` report cannot be reported yet: it is refused (`CodeInvalid`) and records nothing, so raise an
-ask on the run instead, which keeps the slice release from being claimed again until it is answered. Flagging a slice release run raises the ask on the slice, and an open ask on the slice blocks
+slot. `failed` records the outcome in the slice's `last_release` and release history and leaves the slice
+release pending. Flagging a slice release run raises the ask on the slice, and an open ask on the slice blocks
 claiming its release. A run that closes without a report records a `dropped` outcome on the slice.
+
+A failed slice release raises a decide ask on the slice for the item owner. Its dependents keep waiting
+while it is open. The choices are `run-again` (also a plain answer: the slice release becomes claimable
+again), `release-done` (the owner records the slice released by hand, `slice_release_done`, and its
+dependents' waits clear) and `drop` (drops the item, as for an item release, and also closes the item's open
+slice release runs and the asks on its pending slice releases). `fix-forward` does not apply at
+slice scope, because the item is still executing, and is refused with a 409. The same people may choose as
+for an item release failure, and run tokens are refused.
 
 Limit accounting: an item counts at most once against `limits.release`. Under the gate it takes its single
 Release slot (`release_slot_held`) before a marked slice merges: approving the marked slice takes it when one
