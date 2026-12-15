@@ -1,6 +1,6 @@
 {
   "request": "cg-15d67a99",
-  "status": "running",
+  "status": "needs-human",
   "ask": "Open part B2a (slice release runs in flow) of the opt-in per-slice release gate in playlist-tech/metronome as ONE new draft PR off main, carved verbatim from code-generator/cg-69ea514d-metronome@16a117c7 (PR #524), with a CodeInvalid interim for failed slice-release reports. AB#1604044.",
   "investigation": {
     "repos": {
@@ -47,8 +47,28 @@
       "task": "task-7d0b4be4",
       "branch": "code-generator/cg-15d67a99-metronome",
       "dependsOn": "",
-      "deadline": "2026-12-15T06:06:14Z"
+      "deadline": "2026-12-15T06:06:14Z",
+      "result": "task Failed (overall_status incomplete)",
+      "action": "draft",
+      "levels_reached": [
+        1,
+        2
+      ]
     }
   ],
-  "pull_requests": []
+  "pull_requests": [
+    {
+      "repo": "playlist-tech/metronome",
+      "url": "https://github.com/playlist-tech/metronome/pull/659",
+      "action": "draft",
+      "levels_reached": [
+        1,
+        2
+      ],
+      "head": "3b49a21c8b8948a31ed7b64d4b520ad3f454419c",
+      "draft": true,
+      "ci": "7/7 GitHub Actions checks success",
+      "non_generated_changed_lines": 582
+    }
+  ]
 }
