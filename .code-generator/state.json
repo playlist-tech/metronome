@@ -2,10 +2,29 @@
   "request": "cg-15d67a99",
   "status": "running",
   "ask": "Open part B2a (slice release runs in flow) of the opt-in per-slice release gate in playlist-tech/metronome as ONE new draft PR off main, carved verbatim from code-generator/cg-69ea514d-metronome@16a117c7 (PR #524), with a CodeInvalid interim for failed slice-release reports. AB#1604044.",
-  "investigation": {},
+  "investigation": {
+    "repos": {
+      "playlist-tech/metronome": {
+        "default_branch": "main",
+        "main_head": "eb63b2005c77",
+        "ci": "GitHub Actions .github/workflows/ci.yml (gofmt, go vet, go test -race ./...)",
+        "reference": "code-generator/cg-69ea514d-metronome@16a117c7, merge-base 8777a87c",
+        "notes": "see spec.md Investigation"
+      }
+    },
+    "order": [
+      "playlist-tech/metronome"
+    ]
+  },
   "questions": [],
   "answers": null,
-  "assumptions": [],
+  "assumptions": [
+    "AS1 planning doc = internal/flow/planning.go",
+    "AS2 general slice-ask block in sliceEligible stays in B2a",
+    "AS3 Slice.ReleaseFailure is B2b",
+    "AS4 B2b/B2c doc clauses dropped, interim wording reuses error message",
+    "AS5 attempts/stalls counted on item as reference"
+  ],
   "spec_rounds": 0,
   "spec_tests": [],
   "spec_reopened": false,
