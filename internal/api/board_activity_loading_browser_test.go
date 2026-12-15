@@ -32,6 +32,9 @@ func TestBoardPageActivityLoadingState(t *testing.T) {
 		}
 		handler.ServeHTTP(w, r)
 	}))
+	// The tail read is held and then answered with 500; how many polls hit the
+	// failing window depends on timing, so the 500 is tolerated rather than required.
+	page.allowOptionalErrors(browserErrorEntry{"/v1/events", http.StatusInternalServerError})
 	release := sync.OnceFunc(func() {
 		lock.Lock()
 		close(hold)
