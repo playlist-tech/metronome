@@ -159,7 +159,7 @@ helpers `raisedFlagID`, `failSliceRelease`, `gateFlag`, `openFlags`).
   `last_release` failed, dependents still wait, slot held, plain answer then re-claim succeeds with a new run,
   transitions `release_claimed, release_failed, release_claimed, release_reported`, history 2 attempts.
 - A3 — R2, metronome, L1: `grep -n "cannot be reported yet" internal/flow/release.go internal/flow/*_test.go
-  SPEC.md docs/runners.md` prints nothing; `grep -n TestSliceReleaseFailedReportRefusedUntilAsk internal/flow`
+  SPEC.md docs/runners.md` prints nothing; `grep -rn TestSliceReleaseFailedReportRefusedUntilAsk internal/flow`
   prints nothing; `grep -n "can no longer be reported" internal/flow/release.go` prints the kept guard; and
   `TestSliceReleaseLateReportOnFinishedItemRecordsNothing` and `TestSliceReleaseSignOffClosesSliceReleaseRun`
   still pass.

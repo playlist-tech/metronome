@@ -42,10 +42,18 @@
       "round": 1,
       "traceability": "pass: R1..R13 each have >=1 check; A1..A18 each name R and playlist-tech/metronome",
       "grounding": "pass: reportSliceRelease, applyReleaseReported, closeSliceReleaseRuns, finishSliceRelease, sliceReleased, sliceEligible (release.go); applyReleaseChoice, ResolveReleaseFailure (fix_forward.go); DropSliceExpected (slice_drop.go); ItemFinish.Reason (state.go:205); CloseSuperseded (events.go:116); FlagRun (commands.go); test helpers wantConflictNaming/wantWaits/recorded/gateChain (slice_release_gate_test.go), wantCode (engine_test.go), releaseFailed (release_test.go:15), identicalReplay (auto_merge_hold_test.go:48), wantUnclaimable (merge_dependents_test.go:51), TestRenameTypeInventory (rename_internal_test.go:563); ci.yml jobs; carved/new tests marked as created",
-      "review": "pending"
+      "review": "APPROVE (task-ece9b871); one minor finding: A3 grep lacked -r, fixed"
     }
   ],
   "spec_reopened": false,
-  "builders": [],
+  "builders": [
+    {
+      "repo": "playlist-tech/metronome",
+      "task_id": "task-32c2ab1f",
+      "branch": "code-generator/cg-5f4a2b01-metronome",
+      "dependsOn": "",
+      "deadline": "2026-12-15T21:37:17Z"
+    }
+  ],
   "pull_requests": []
 }
