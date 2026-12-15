@@ -170,6 +170,9 @@ func (s *State) ApplyTransitions(e Event) ([]Transition, error) {
 		}
 	}
 	release := base
+	if (e.Type == EvReleaseClaimed || e.Type == EvReleaseReported) && p.SliceID != "" {
+		release = withSlice(base, p.SliceID)
+	}
 	switch e.Type {
 	case EvReleaseClaimed:
 		release.Transition, release.Runner = EvReleaseClaimed, s.Runs[p.RunID].RunnerID

@@ -210,6 +210,7 @@ func (d *decider) permanentClosure(run *Run, close runClosed) bool {
 		var p struct {
 			SliceID string `json:"slice_id"`
 			ItemID  string `json:"item_id"`
+			Outcome string `json:"outcome"`
 		}
 		if json.Unmarshal(ev.Data, &p) != nil {
 			continue
@@ -228,6 +229,9 @@ func (d *decider) permanentClosure(run *Run, close runClosed) bool {
 				return true
 			}
 			if run.Stage == "release" && ev.Type == EvReleaseDone && (close.Reason == CloseSuperseded || close.Reason == CloseReported) {
+				return true
+			}
+			if run.ReleaseSlice != "" && ev.Type == EvReleaseReported && p.SliceID == run.ReleaseSlice && p.Outcome == "released" && close.Reason == CloseReported {
 				return true
 			}
 		} else if p.SliceID == run.SliceID && ((close.Reason == CloseSliceDropped && ev.Type == EvSliceDropped) || (close.Reason == CloseSuperseded && ev.Type == EvPRMerged)) {
