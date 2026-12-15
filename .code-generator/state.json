@@ -1,0 +1,24 @@
+{
+  "request": "cg-2a730cd8",
+  "status": "needs-human",
+  "ask": "Follow-up on draft PR playlist-tech/metronome#657 (AB#1605287, branch code-generator/cg-677cbc6d-metronome, head d97184bf63d00ccfa08b3a802f797444ed584301). Step 1: update the stale .code-generator/spec.md on branch code-generator/cg-677cbc6d-metronome; stop if it fails. Step 2: latest-run-wins per GitHub App slug AND check name for review.ai_reviewer_check_runs, plus a test (earlier pass, re-run pending, re-run fails: neither counts), proven to fail pre-fix. Keep PR draft, body/title/labels/reviewers untouched, stay out of PR #524 files, small, no Slack links.",
+  "investigation": {
+    "playlist-tech/metronome": {
+      "ci": "GitHub Actions .github/workflows/ci.yml",
+      "pr657": "open, draft, head d97184bf63d00ccfa08b3a802f797444ed584301 on code-generator/cg-677cbc6d-metronome, base main eb63b2005c77adb402540902d2b460669aa0a659",
+      "spec_location": ".code-generator/ is NOT present on code-generator/cg-677cbc6d-metronome (git ls-tree -r HEAD has no such path). The stale spec is .code-generator/spec.md (16678 bytes) + state.json on code-generator/cg-677cbc6d at 998c5ce 'spec round 1' (status running, review pending).",
+      "fix_site": "internal/github/human_review.go:155 aiReviewerCheckRun, :162 requiredAIReviewed (slices.ContainsFunc over snap.HeadCheckRuns), :191 reach loop; evidence built at internal/github/required_checks.go:174-178; CheckRunEvidence at internal/github/snapshot.go:54 has Commit, AppSlug, Status, Conclusion (no check name or start time, so newest-per-(slug,name) needs those fields added to the query/evidence)",
+      "dependencies": "single repo"
+    }
+  },
+  "questions": [],
+  "answers": null,
+  "assumptions": [],
+  "spec_rounds": 0,
+  "spec_tests": [],
+  "spec_reopened": false,
+  "builders": [],
+  "pull_requests": [],
+  "failed_step": "ask step 1 (update .code-generator/spec.md on code-generator/cg-677cbc6d-metronome)",
+  "failure": "File not present on that branch; and the conductor's write discipline allows writes only to code-generator/cg-2a730cd8, so neither code-generator/cg-677cbc6d-metronome nor code-generator/cg-677cbc6d may be written. Per the ask, stopped without retrying; step 2 not started. Also: the builder procedure builds on code-generator/cg-2a730cd8-metronome from main and would open a new PR, not update #657."
+}
