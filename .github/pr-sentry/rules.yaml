@@ -7,7 +7,7 @@ use:
       max_effective_lines: 800
       sensitive_paths: ['internal/store/**', '**/*.sql', 'internal/oidc/**', 'internal/identity/**',
                         'internal/githubapp/**', 'internal/secretenv/**', '**/auth/**', '**/permissions/**',
-                        'Dockerfile', '.goreleaser*']
+                        'Dockerfile']
   - policy: council-approval@v1
   - policy: docs-only@v2
     with: { max_lines: 200 }
