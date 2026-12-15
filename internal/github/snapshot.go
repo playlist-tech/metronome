@@ -52,8 +52,8 @@ type Review struct {
 }
 
 type CheckRunEvidence struct {
-	Commit, AppSlug, Status, Conclusion string
-	CompletedAt                         time.Time
+	Commit, AppSlug, Name, Status, Conclusion string
+	StartedAt, CompletedAt                    time.Time
 }
 
 type Snapshot struct {

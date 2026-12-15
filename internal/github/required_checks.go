@@ -173,10 +173,21 @@ func (snap *Snapshot) setAsideApprovalChecks(latest map[[4]string]checkObs) (wai
 func (snap *Snapshot) applyRequiredChecks(obs []checkObs) {
 	snap.HeadCheckRuns = nil
 	if snap.CheckRunApps {
+		newest := make(map[[2]string]int)
 		for _, check := range obs {
-			if check.typename == "CheckRun" {
-				snap.HeadCheckRuns = append(snap.HeadCheckRuns, CheckRunEvidence{Commit: check.commit, AppSlug: check.appSlug,
-					Status: check.status, Conclusion: check.conclusion, CompletedAt: check.completed})
+			if check.typename != "CheckRun" {
+				continue
+			}
+			run := CheckRunEvidence{Commit: check.commit, AppSlug: check.appSlug, Name: check.name,
+				Status: check.status, Conclusion: check.conclusion, StartedAt: check.started, CompletedAt: check.completed}
+			key := [2]string{check.appSlug, check.name}
+			i, seen := newest[key]
+			if !seen {
+				newest[key] = len(snap.HeadCheckRuns)
+				snap.HeadCheckRuns = append(snap.HeadCheckRuns, run)
+			} else if prev := snap.HeadCheckRuns[i].StartedAt; check.started.IsZero() || (!prev.IsZero() && !check.started.Before(prev)) {
+				// A run with no start yet is queued, so it is the newest.
+				snap.HeadCheckRuns[i] = run
 			}
 		}
 	}

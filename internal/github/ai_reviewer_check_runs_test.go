@@ -119,6 +119,39 @@ func TestAIReviewerCheckRuns(t *testing.T) {
 		}
 	})
 
+	t.Run("latest_run_wins", func(t *testing.T) {
+		run := func(slug, status, conclusion string, started time.Time) checkObs {
+			return checkObs{typename: "CheckRun", name: "review", appSlug: slug, commit: "head", status: status, conclusion: conclusion, started: started, completed: started.Add(time.Minute)}
+		}
+		passed := run("acme-reviewer", "COMPLETED", "SUCCESS", t0.Add(time.Minute))
+		queued := run("acme-reviewer", "QUEUED", "", time.Time{})
+		queued.completed = time.Time{}
+		for _, test := range []struct {
+			name  string
+			obs   []checkObs
+			ready bool
+		}{
+			{"passed_alone", []checkObs{passed}, true},
+			{"rerun_in_progress", []checkObs{passed, run("acme-reviewer", "IN_PROGRESS", "", t0.Add(5*time.Minute))}, false},
+			{"rerun_queued", []checkObs{passed, queued}, false},
+			{"rerun_failed", []checkObs{passed, run("acme-reviewer", "COMPLETED", "FAILURE", t0.Add(5*time.Minute))}, false},
+			{"rerun_failed_listed_first", []checkObs{run("acme-reviewer", "COMPLETED", "FAILURE", t0.Add(5*time.Minute)), passed}, false},
+			{"other_app_same_name_failed", []checkObs{passed, run("other-app", "COMPLETED", "FAILURE", t0.Add(5*time.Minute))}, true},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				applied := &Snapshot{HeadSHA: "head", CheckRunApps: true}
+				applied.applyRequiredChecks(test.obs)
+				got := evaluate(checkRunSettings(true), checkRunSnapshot(applied.HeadCheckRuns...))
+				if test.ready && (got.Readiness != ReadinessReady || got.Err != nil) {
+					t.Fatalf("want ready: %+v (runs %+v)", got, applied.HeadCheckRuns)
+				}
+				if !test.ready && (got.Readiness != ReadinessNotReady || got.Reason != waiting) {
+					t.Fatalf("want %q: %+v (runs %+v)", waiting, got, applied.HeadCheckRuns)
+				}
+			})
+		}
+	})
+
 	t.Run("parse", func(t *testing.T) {
 		node := `{"__typename":"CheckRun","name":"review","status":"COMPLETED","conclusion":"NEUTRAL","startedAt":"2026-12-01T09:00:00Z","completedAt":"2026-12-01T09:05:00Z","isRequired":false,"checkSuite":{"app":{"slug":"acme-reviewer"},"workflowRun":null}}`
 		for _, on := range []bool{false, true} {
@@ -134,7 +167,7 @@ func TestAIReviewerCheckRuns(t *testing.T) {
 				t.Fatal(err)
 			}
 			done()
-			want := CheckRunEvidence{Commit: "aaa", AppSlug: "acme-reviewer", Status: "COMPLETED", Conclusion: "NEUTRAL", CompletedAt: time.Date(2026, 12, 1, 9, 5, 0, 0, time.UTC)}
+			want := CheckRunEvidence{Commit: "aaa", AppSlug: "acme-reviewer", Name: "review", Status: "COMPLETED", Conclusion: "NEUTRAL", StartedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), CompletedAt: time.Date(2026, 12, 1, 9, 5, 0, 0, time.UTC)}
 			if on && (len(snap.HeadCheckRuns) != 1 || snap.HeadCheckRuns[0] != want) {
 				t.Fatalf("evidence %+v, want %+v", snap.HeadCheckRuns, want)
 			}
