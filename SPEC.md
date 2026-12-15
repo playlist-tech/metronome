@@ -1438,7 +1438,9 @@ Criteria revision (Decided). The current item owner can change acceptance criter
 plan with `criteria revise ITEM|SLICE --revision N --reason TEXT`, `POST /v1/criteria/revise`, or confirmed
 person-only MCP `revise_criteria`. Operators acting under their own identity and run tokens cannot revise;
 existing verified act-as rules still apply. Owner board sessions may use the HTTP revision route with
-the configured Origin and board marker and a matching actor header when supplied. Item edits require Executing. Slice edits allow queued, running,
+the configured Origin and board marker and a matching actor header when supplied. Item edits require Executing, or Planning with no open planning run, pending
+proposal, slices, approval or amend, so the owner can change criteria between send-back and the next planning
+run, whose brief carries them. Slice edits allow queued, running,
 flagged, stalled, submitted, pr_open, in_review and approved, on nonterminal items, without an amend hold.
 Merged slices and done/dropped items refuse. Notes, dependencies, approval and status do not change.
 
@@ -1543,6 +1545,13 @@ for replanning, not active answers on the board or in MCP; this history retires 
   automatically below its threshold, whether `plan start` or `plan_auto_start` proposed it. Authored slices do not
   block send-back on started items. The next planner receives the reason, with `send_back_reason_stale`
   when intake has changed intent or unprotected criteria on a Ready, restored or idle Planning item since send-back.
+  A plan decline or withdrawal reason is nonblank UTF-8 text of at most 4,000 Unicode code points; newline and
+  tab are allowed, other control characters and run credentials are not. An amend decline keeps the single-line
+  500-byte limit. When a withdrawal closes an automatic-approval notice, the notice answer is the reason's first
+  line, at most 500 bytes, ending with an ellipsis when shortened. The CLI also reads the reason from `--reason-file`.
+  The next planner also receives `send_backs`, every decline and withdrawal of the item's plans in order, each with the plan
+  revision, kind, reason, actor, time and a `source_changed` marker set by the same intake changes. The list is
+  replayed from the events and is never trimmed.
   A source criteria difference rejected in favor of an owner revision does not mark the reason stale.
   The marker persists until a new send-back; other text changes do not set it. Later run proposals require
   human approval. Dropping the plan frees its slot and clears pending proposal decisions.

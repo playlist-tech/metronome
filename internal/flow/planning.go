@@ -19,6 +19,7 @@ type PlanHistory struct {
 	Handoff             *HistoryHandoff  `json:"handoff"`
 	SendBackReason      string           `json:"send_back_reason,omitempty"`
 	SendBackReasonStale bool             `json:"send_back_reason_stale,omitempty"`
+	SendBacks           []SendBack       `json:"send_backs,omitempty"`
 	Reason              string           `json:"reason"`
 	PreviousRun         string           `json:"previous_run"`
 	Asks                []HistoryAsk     `json:"asks"`
@@ -32,7 +33,7 @@ func (s *State) PlanHistoryOf(runID string) (PlanHistory, bool) {
 }
 
 func (s *State) planHistory(it *Item) PlanHistory {
-	h := PlanHistory{Reason: it.PlanResume, PreviousRun: it.LastPlanRunID, SendBackReason: it.SendBackReason, SendBackReasonStale: it.SendBackReasonStale, Handoff: s.historyHandoff(it)}
+	h := PlanHistory{Reason: it.PlanResume, PreviousRun: it.LastPlanRunID, SendBackReason: it.SendBackReason, SendBackReasonStale: it.SendBackReasonStale, SendBacks: slices.Clone(it.SendBacks), Handoff: s.historyHandoff(it)}
 	h.Decisions = slices.Clone(it.Decisions)
 	if len(h.Decisions) == 0 {
 		h.Decisions = slices.Clone(it.withdrawnDecisions)

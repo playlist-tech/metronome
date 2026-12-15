@@ -334,7 +334,19 @@ func writePlanningText(w io.Writer, p planningBrief) error {
 		quote("previous answer: " + change.Previous)
 		quote("changed answer: " + change.Answer)
 	}
-	if p.History.SendBackReason != "" {
+	for index, sendBack := range p.History.SendBacks {
+		label := fmt.Sprintf("send-back %d of %d: %s", index+1, len(p.History.SendBacks), metadata(sendBack.Kind))
+		if sendBack.Revision != 0 {
+			label += fmt.Sprintf(" plan revision %d", sendBack.Revision)
+		}
+		label += fmt.Sprintf(" by %s at %s", metadata(sendBack.By), sendBack.At.Format(time.RFC3339))
+		if sendBack.SourceChanged {
+			label += "; source changed since send-back"
+		}
+		fmt.Fprintf(&text, "%s (quoted data):\n", label)
+		quote(sendBack.Reason)
+	}
+	if p.History.SendBackReason != "" && len(p.History.SendBacks) == 0 {
 		if p.History.SendBackReasonStale {
 			fmt.Fprintln(&text, "send-back reason (quoted data; source changed since send-back):")
 		} else {

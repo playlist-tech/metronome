@@ -140,6 +140,7 @@ func (s *State) ItemView(id string) Item {
 	it.CriteriaEvidence = slices.Clone(it.CriteriaEvidence)
 	it.CriteriaMetadata = it.CriteriaMetadata.Clone()
 	it.RetiredCriteria = cloneRetiredCriteria(it.RetiredCriteria)
+	it.SendBacks = slices.Clone(it.SendBacks)
 	if it.Amend != nil {
 		amend := *it.Amend
 		it.Amend = &amend

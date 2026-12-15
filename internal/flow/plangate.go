@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jystringfellow/metronome/internal/validation"
 )
@@ -265,11 +266,14 @@ func (e *Engine) SendBackPlanAtRevision(ctx context.Context, actor, requestID, i
 		if strings.TrimSpace(reason) == "" {
 			return fail(CodeInvalid, "a send-back reason is required")
 		}
-		if err := ValidateReplyNotes([]ReviewReply{{Note: reason}}); err != nil {
-			return err
-		}
 		if it.AmendPending() {
+			if err := ValidateReplyNotes([]ReviewReply{{Note: reason}}); err != nil {
+				return err
+			}
 			return d.declineAmend(it, revision, reason)
+		}
+		if err := validateSendBackReason(reason); err != nil {
+			return err
 		}
 		rev, err := proposalPrecondition(it, revision)
 		if err != nil {
@@ -311,7 +315,7 @@ func (e *Engine) SendBackPlanAtRevision(ctx context.Context, actor, requestID, i
 		if err := d.s.checkNoSlicePR(it); err != nil {
 			return err
 		}
-		d.closePlanGateNotice(it, reason)
+		d.closePlanGateNotice(it, SendBackSummary(reason))
 		if it.Amend != nil {
 			if it.PlanRunID != "" {
 				d.emit(EvRunClosed, runClosed{RunID: it.PlanRunID, Reason: CloseSuperseded})
@@ -329,6 +333,35 @@ func (e *Engine) SendBackPlanAtRevision(ctx context.Context, actor, requestID, i
 	return checkConditionReplay(res, err, actor, requestID, []string{EvPlanSentBack, EvPlanDeclined, EvAmendDeclined}, func(payload amendConfirmation) bool {
 		return matchPlanPin(payload.Revision, revision) && payload.ItemID == itemID && payload.Reason == reason
 	})
+}
+
+const (
+	MaxSendBackReasonRunes = 4000
+	maxSendBackSummary     = 500
+)
+
+func validateSendBackReason(reason string) error {
+	if !validCriteriaText(reason) || utf8.RuneCountInString(reason) > MaxSendBackReasonRunes {
+		return fail(CodeInvalid, "a send-back reason must be UTF-8 text of at most %d characters, without credentials or control characters other than newline and tab", MaxSendBackReasonRunes)
+	}
+	return nil
+}
+
+func SendBackSummary(reason string) string {
+	line, _, more := strings.Cut(strings.TrimSpace(reason), "\n")
+	line = strings.TrimSpace(line)
+	if len(line) <= maxSendBackSummary && !more {
+		return line
+	}
+	const ellipsis = "…"
+	limit := maxSendBackSummary - len(ellipsis)
+	if len(line) > limit {
+		for limit > 0 && !utf8.RuneStart(line[limit]) {
+			limit--
+		}
+		line = line[:limit]
+	}
+	return line + ellipsis
 }
 
 func matchPlanPin(recorded int64, submitted *int64) bool {

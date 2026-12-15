@@ -206,7 +206,7 @@ Backlog and plan:
                          a slice may list "after": [N] positions that merge first and "after_items": [REF] items that must be done
   plan approve ITEM [--tier N] [--revision N] [--decide K=TEXT]…
   plan decide ITEM --revision N --decide K=TEXT [--decide K=TEXT]…
-  plan send-back ITEM --reason TEXT [--revision N]
+  plan send-back ITEM (--reason TEXT | --reason-file FILE) [--revision N]
                          decline a pending plan (owner or named approver; not whoever proposed it by hand or without a run token),
                          or withdraw an approved plan before any slice is claimed or has a PR
   plan drop ITEM
@@ -1754,12 +1754,23 @@ func (a *app) plan(ctx context.Context, args []string) error {
 	case "send-back":
 		fs := newFlags("plan send-back")
 		reason := fs.String("reason", "", "")
+		reasonFile := fs.String("reason-file", "", "")
 		revision := fs.Int64("revision", 0, "")
 		if err := parse(fs, args, 1); err != nil {
 			return err
 		}
+		if *reasonFile != "" {
+			if *reason != "" {
+				return usagef("use --reason or --reason-file, not both")
+			}
+			data, err := os.ReadFile(*reasonFile)
+			if err != nil {
+				return err
+			}
+			*reason = strings.TrimRight(string(data), "\n")
+		}
 		if strings.TrimSpace(*reason) == "" {
-			return usagef("--reason TEXT is required")
+			return usagef("--reason TEXT or --reason-file FILE is required")
 		}
 		req := api.SendBackRequest{Reason: *reason}
 		fs.Visit(func(option *flag.Flag) {

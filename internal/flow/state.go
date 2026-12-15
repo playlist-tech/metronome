@@ -74,6 +74,20 @@ type Assignment struct {
 	At      time.Time `json:"at"`
 }
 
+type SendBack struct {
+	Revision      int64     `json:"revision,omitempty"`
+	Kind          string    `json:"kind"`
+	Reason        string    `json:"reason"`
+	By            string    `json:"by"`
+	At            time.Time `json:"at"`
+	SourceChanged bool      `json:"source_changed,omitempty"`
+}
+
+const (
+	SendBackDeclined  = "declined"
+	SendBackWithdrawn = "withdrawn"
+)
+
 type Item struct {
 	ProposalSkill *SkillPin `json:"proposal_skill,omitempty"`
 	DroppedSlices []string  `json:"dropped_slices,omitempty"`
@@ -85,6 +99,7 @@ type Item struct {
 	PlanSentBack        bool                       `json:"plan_sent_back,omitempty"`
 	SendBackReason      string                     `json:"send_back_reason,omitempty"`
 	SendBackReasonStale bool                       `json:"send_back_reason_stale,omitempty"`
+	SendBacks           []SendBack                 `json:"send_backs,omitempty"`
 	ReleaseRunID        string                     `json:"release_run,omitempty"`
 	DeployRunID         string                     `json:"deploy_run,omitempty"`
 	Deploy              *DeployRecord              `json:"-"`

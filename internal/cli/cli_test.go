@@ -657,10 +657,22 @@ func TestDeclineAndWithdrawPlanFromTheCommandLine(t *testing.T) {
 	}
 	e.ok("planner", "plan", "propose", "I1", "--slices", slices, "--approver", "sam")
 	e.ok("alex", "plan", "approve", "I1")
-	e.ok("alex", "plan", "send-back", "I1", "--reason", "Keep one format")
+	reasonFile := filepath.Join(e.dir, "reason.txt")
+	if err := os.WriteFile(reasonFile, []byte("Keep one format\n\n- CSV only\n- no PDF\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := e.run("alex", "plan", "send-back", "I1", "--reason", "x", "--reason-file", reasonFile); code == 0 || !strings.Contains(out, "not both") {
+		t.Fatal(out)
+	}
+	e.ok("alex", "plan", "send-back", "I1", "--reason-file", reasonFile)
 	board = e.board()
-	if item := board.Items[0]; item.Status != flow.ItemPlanning || item.SendBackReason != "Keep one format" || len(board.Slices) != 0 {
+	if item := board.Items[0]; item.Status != flow.ItemPlanning || item.SendBackReason != "Keep one format\n\n- CSV only\n- no PDF" || len(board.Slices) != 0 || len(item.SendBacks) != 2 {
 		t.Fatal(item, board.Slices)
+	}
+	out := e.ok("planner", "next", "--stage", "plan", "--runner", "laptop", "--item", "I1")
+	if !strings.Contains(out, "declined plan revision") || !strings.Contains(out, "(quoted data):\n> Split the export\nsend-back 2 of 2: withdrawn plan revision") ||
+		!strings.Contains(out, "(quoted data):\n> Keep one format\n> \n> - CSV only\n> - no PDF\n") {
+		t.Fatal(out)
 	}
 }
 

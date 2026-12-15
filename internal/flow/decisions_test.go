@@ -336,6 +336,19 @@ func TestStaleDecisions(t *testing.T) {
 				expected.Items["I2"].ProposalFlag = "F2"
 				seq, lastType = len(legacy.Events), flow.EvPlanDropped
 			}
+			for _, event := range legacy.Events[:seq] {
+				kind := map[string]string{flow.EvPlanDeclined: flow.SendBackDeclined, flow.EvPlanSentBack: flow.SendBackWithdrawn}[event.Type]
+				if kind == "" {
+					continue
+				}
+				var payload struct {
+					ItemID string `json:"item_id"`
+					Reason string `json:"reason"`
+				}
+				decode(event.Data, &payload)
+				item := expected.Items[payload.ItemID]
+				item.SendBacks = append(item.SendBacks, flow.SendBack{Revision: item.ProposalRevision, Kind: kind, Reason: payload.Reason, By: event.Actor, At: event.At})
+			}
 			for _, item := range expected.Items {
 				item.OwnerFromSource = true
 			}

@@ -4,6 +4,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -57,6 +58,23 @@ func TestPlanningBriefRendersSendBackReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "source changed since send-back):\n> Split the export") {
+		t.Fatal(out.String())
+	}
+}
+
+func TestPlanningBriefRendersEverySendBack(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	brief := planningBrief{History: flow.PlanHistory{Reason: flow.ResumeSentBack, PreviousRun: "R2", SendBackReason: "Keep one export", SendBacks: []flow.SendBack{
+		{Revision: 7, Kind: flow.SendBackDeclined, Reason: "Split the export\nby format", By: "pat", At: at, SourceChanged: true},
+		{Revision: 12, Kind: flow.SendBackWithdrawn, Reason: "Keep one export", By: "sam", At: at.Add(time.Hour)},
+	}}}
+	var out strings.Builder
+	if err := writePlanningText(&out, brief); err != nil {
+		t.Fatal(err)
+	}
+	want := "send-back 1 of 2: declined plan revision 7 by pat at 2026-01-02T03:04:05Z; source changed since send-back (quoted data):\n> Split the export\n> by format\n" +
+		"send-back 2 of 2: withdrawn plan revision 12 by sam at 2026-01-02T04:04:05Z (quoted data):\n> Keep one export\n"
+	if !strings.Contains(out.String(), want) || strings.Contains(out.String(), "send-back reason (quoted data)") {
 		t.Fatal(out.String())
 	}
 }
