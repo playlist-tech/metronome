@@ -7,7 +7,7 @@ import { deploysOf } from './deploys';
 import { donePage, Finished as FinishedAt } from './DoneView';
 import { useFinished } from './finished';
 import { useRefineRunners, type RefineRunnersRead } from './refineRunners';
-import { capacity, chosenStages, hasCapacity, sliceColumn, stageFull, stages as loopStages, type Lookup, type Stage } from './derive';
+import { boardStages, capacity, chosenStages, hasCapacity, sliceColumn, stageFull, stagesOffFromList, stagesOffFromSearch, stages as loopStages, type BoardStage, type Lookup, type Stage } from './derive';
 import { loopEmptyStage, StageHealthDot, stageLoops, workstreamLoops } from './Health';
 import type { Selection } from './route';
 import { boardDisplay, isBoardDisplayKey, saveBoardDisplay, type BoardDisplay } from './display';
@@ -17,10 +17,10 @@ import { postAction, requestID, responseMessage } from './session';
 import { syntheticHost, type Monitor, type PlannedRelease, type StageState, type StageStatus, type RefineRunner, type SyntheticBoard, type Finished } from './syntheticBoard';
 import type { Tone } from './theme';
 
-type StageName = 'Backlog' | 'Refine' | 'Plan' | 'Execute' | 'Test' | 'Review' | 'Deploy' | 'Release' | 'Done';
+type StageName = BoardStage;
 type Entry = Item | Slice;
 
-const allStages: StageName[] = ['Backlog', 'Refine', 'Plan', 'Execute', 'Test', 'Review', 'Deploy', 'Release', 'Done'];
+const allStages: readonly StageName[] = boardStages;
 
 const phaseStages: { name: string; stages: StageName[] }[] = [
   { name: 'Prepare', stages: ['Backlog', 'Refine', 'Plan'] },
@@ -42,10 +42,6 @@ const narrowColumn = '84vw';
 function healthStage(stage: StageName): Stage | undefined {
   if (stage === 'Backlog') return 'Ready';
   return loopStages.find(name => name === stage);
-}
-
-function params() {
-  return new URLSearchParams(window.location.search);
 }
 
 type CollapseChoices = Partial<Record<StageName, boolean>>;
@@ -351,13 +347,8 @@ function BoardToolbar({ narrow, compact, toggleCompact, monitors, synthetic, mon
   </Stack>;
 }
 
-function stagesOffFromList(stages: string[]): StageName[] {
-  return allStages.filter(stage => !['Backlog', 'Done'].includes(stage) && !stages.includes(stage.toLowerCase()));
-}
-
 function stagesOffFromURL(): StageName[] {
-  const off = (params().get('off') ?? '').split(',').map(name => name.trim().toLowerCase());
-  return allStages.filter(stage => !['Backlog', 'Done'].includes(stage) && off.includes(stage.toLowerCase()));
+  return stagesOffFromSearch(window.location.search);
 }
 
 export function FullBoard({ board, full, lookup, selection, changes, framed, synthetic, revision, actions }: {
