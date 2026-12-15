@@ -1099,6 +1099,34 @@ func TestSliceReleaseGateFailedDropClosesSiblingReleases(t *testing.T) {
 	identicalReplay(h, sibling.SliceID)
 }
 
+func TestSliceReleaseGateFailedChoiceRetryIsDuplicate(t *testing.T) {
+	for _, choice := range []string{flow.ReleaseChoiceReleaseDone, flow.ReleaseChoiceDrop} {
+		t.Run(choice, func(t *testing.T) {
+			h := gatedHarness(t, 0, gateChain(true, false))
+			h.approveNext("I1.1", 11)
+			h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+			_, failure := h.failSliceRelease()
+			first := h.ok(h.eng.ResolveReleaseFailure(ctx(), "pat", "choice-1", failure, choice, "verified by hand"))
+			if sl := h.slice("I1.1"); sl.ReleaseFailure != "" {
+				t.Fatal(sl)
+			}
+			before, slice, item := h.eng.LastSeq(), h.sliceView("I1.1"), h.itemView("I1")
+			retry, err := h.eng.ResolveReleaseFailure(ctx(), "pat", "choice-1", failure, choice, "verified by hand")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !retry.Duplicate || !reflect.DeepEqual(retry.Events, first.Events) {
+				t.Fatalf("retry returned %+v, want the first answer's events as a duplicate", retry)
+			}
+			_, err = h.eng.ResolveReleaseFailure(ctx(), "pat", "choice-2", failure, choice, "verified by hand")
+			h.wantConflictNaming(err, "slice I1.1 has no failed release waiting for a decision")
+			if h.eng.LastSeq() != before || !reflect.DeepEqual(h.sliceView("I1.1"), slice) || !reflect.DeepEqual(h.itemView("I1"), item) {
+				t.Fatalf("retried %s answer recorded events or changed state", choice)
+			}
+		})
+	}
+}
+
 func TestSliceReleaseCountsAttemptsAndStalls(t *testing.T) {
 	h := gatedHarness(t, 0, gateChain(true, false))
 	h.approveNext("I1.1", 11)

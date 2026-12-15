@@ -62,8 +62,8 @@ func (e *Engine) ResolveReleaseFailure(ctx context.Context, actor, requestID, fl
 	}
 	e.mu.Lock()
 	f := e.state.Flags[flagID]
-	if f != nil && f.Subject.Kind == SubjectSlice {
-		if sl := e.state.Slices[f.Subject.ID]; sl != nil && sl.ReleaseFailure == f.ID {
+	if f != nil && f.Subject.Kind == SubjectSlice && f.Ask == AskDecide {
+		if sl := e.state.Slices[f.Subject.ID]; sl != nil {
 			itemID, sliceID := sl.ItemID, sl.ID
 			e.mu.Unlock()
 			if choice == ReleaseChoiceFixForward {
