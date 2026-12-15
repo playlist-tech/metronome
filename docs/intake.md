@@ -197,6 +197,8 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   result has a note naming each skipped target as `notifier=destination` with the reason. A default skipped
   because its destination fails the credential check, such as one that now holds a secret the instance holds,
   is named by its notifier and the reason only, and the note leaves the destination out, as loop health does.
+  That holds even when the notifier was since removed or registered for another kind; the note then gives that
+  as the reason.
   Existing watchers keep their targets.
 - **When it fires.** A finding that opens a new cluster notifies targets that fire on a new cluster. A
   finding that raises an open cluster's predicted tier notifies targets that fire on an escalation. A finding

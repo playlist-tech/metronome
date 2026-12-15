@@ -351,6 +351,10 @@ func (p *LoopRegistry) ValidateNotifier(command, destination string) error {
 	return nil
 }
 
+func (p *LoopRegistry) CredentialDestination(destination string) bool {
+	return !p.safe(destination)
+}
+
 func (p *LoopRegistry) ResolveNotifier(command, destination string) (RegisteredCommand, error) {
 	if err := p.ValidateNotifier(command, destination); err != nil {
 		return RegisteredCommand{}, err

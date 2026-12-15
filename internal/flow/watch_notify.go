@@ -49,6 +49,10 @@ type NotifierPolicy interface {
 	ValidateNotifier(command, destination string) error
 }
 
+type DestinationPolicy interface {
+	CredentialDestination(destination string) bool
+}
+
 // CredentialDestinationError is what a NotifierPolicy returns when it refuses
 // a destination because it holds a credential or a secret the instance holds.
 // Its message never carries the destination, and callers that would otherwise
@@ -146,11 +150,14 @@ func (d *decider) validNotifyDefaults(ws, watcher string) []NotifyTarget {
 	return out
 }
 
-// credentialDestination reports whether the notifier policy refuses the
-// target's destination as a credential or instance secret. It asks the policy
-// directly so a destination that is also too long or multi-line, such as a
-// private key, is withheld too.
+// credentialDestination reports whether the target's destination is a
+// credential or instance secret. It asks the policies directly so a destination
+// that is also too long or multi-line, such as a private key, or that a removed
+// or re-kinded notifier names, is withheld too.
 func (d *decider) credentialDestination(t NotifyTarget) bool {
+	if dp, ok := d.cfg.Loops.(DestinationPolicy); ok && dp.CredentialDestination(t.Destination) {
+		return true
+	}
 	policy, _ := d.cfg.Loops.(NotifierPolicy)
 	if policy == nil || !ValidWorkstreamName(t.Notifier) {
 		return false
