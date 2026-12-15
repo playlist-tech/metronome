@@ -5,9 +5,12 @@ use:
   - policy: standard-guards@v1
     with:
       max_effective_lines: 800
-      sensitive_paths: ['internal/store/**', '**/*.sql', 'internal/oidc/**', 'internal/identity/**',
-                        'internal/githubapp/**', 'internal/secretenv/**', '**/auth/**', '**/permissions/**',
-                        'Dockerfile']
+      sensitive_paths: ['internal/store/**', '**/*.sql',
+                        'internal/oidc/**', 'internal/identity/**', 'internal/githubapp/**', 'internal/secretenv/**',
+                        '**/*auth*.go', '**/*session*.go', '**/*permission*.go', '**/*token*.go', '**/*credential*',
+                        'ui/src/session*.ts',
+                        'Dockerfile', '.github/release/**', 'scripts/release/**',
+                        'go.mod', 'go.sum', 'ui/package.json', 'ui/package-lock.json', 'ui/.nvmrc']
   - policy: council-approval@v1
   - policy: docs-only@v2
     with: { max_lines: 200 }
@@ -37,6 +40,25 @@ tests:
     facts:
       pr: { title: "Accept another issuer", effective_changed_lines: 40 }
       files: [{ path: internal/oidc/verify.go, status: modified }]
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: flat auth, session and permission files need a person
+    facts:
+      pr: { title: "Refresh board sessions sooner", effective_changed_lines: 30 }
+      files:
+        - { path: internal/api/auth.go, status: modified }
+        - { path: internal/api/session_refresh.go, status: modified }
+        - { path: internal/flow/permissions.go, status: modified }
+        - { path: internal/cli/serve_auth.go, status: modified }
+        - { path: internal/flow/run_token.go, status: modified }
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: release scripts and dependencies need a person
+    facts:
+      pr: { title: "Bump a module", effective_changed_lines: 6 }
+      files:
+        - { path: go.mod, status: modified }
+        - { path: go.sum, status: modified }
+        - { path: .github/release/stamps.sh, status: modified }
+        - { path: scripts/release/publish.go, status: modified }
     expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
   - name: the board contract needs the maintainer
     facts:
