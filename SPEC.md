@@ -169,8 +169,11 @@ merge requirement.
   token, JWT, private key or a value of a secret the instance holds, is not sent if a stored one later fails
   the check, and loop health and the Monitors dialog list only destinations that pass it. A notifier reads its
   secrets from its own configuration, never from the destination. A workstream may register
-  default targets that watchers created afterwards copy, skipping and naming any default that no longer
-  validates, and a watcher can turn its notifications off. A
+  default targets that watchers created afterwards copy, skipping any default that no longer validates and
+  naming it in a note as `notifier=destination` with the reason, except that a default skipped by the credential
+  check names only the notifier and the reason and withholds the destination, whether or not that
+  notifier is still registered for notify, and a watcher can turn its
+  notifications off. A
   notification carries the watcher's component, the finding's title and tier, and a link to the item, or says
   it opened no item when the finding was dropped because Backlog is full. A component and dedupe key value
   notifies of a new cluster at most once per window, a watcher's rate limit caps its notifications per window,
