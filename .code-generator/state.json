@@ -56,10 +56,18 @@
       "round": 1,
       "traceability": "pass: R1-R11 each covered by A1-A10; all checks name playlist-tech/metronome",
       "grounding": "pass: every file/symbol/line found at main 5dc3bd9 (brief.go:279/362/371/376, server.go:487/1320/1469, cli/release.go:20/55, mcp_items.go:120, nextStep.ts:43, derive.ts:81/112, api.ts:94/109, FullBoard.tsx:472/515, Columns.tsx:181, MyWork.tsx:48, flow/release.go:60/345/716, commands.go:2382, state.go:182/355/457, rename_internal_test.go:563, board_page_browser_test.go:25/34/750, runners.md:2883, SPEC.md:321, operations.md:185, ci.yml browser:139, README.md:529); new test file created by the change",
-      "review": "pending"
+      "review": "APPROVE (task-057b9a12); 2 minor findings folded in: prepareFinishRelease check ordering + message assertion in A4; A5 Chromium for fail-without proofs"
     }
   ],
   "spec_reopened": false,
-  "builders": [],
+  "builders": [
+    {
+      "repo": "playlist-tech/metronome",
+      "task": "task-4889e174",
+      "branch": "code-generator/cg-463a0214-metronome",
+      "dependsOn": "",
+      "deadline": "2026-12-16T03:45:11Z"
+    }
+  ],
   "pull_requests": []
 }

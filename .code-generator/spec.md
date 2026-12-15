@@ -49,7 +49,8 @@ Change (carve from 16a117c7, adapting to main):
 4. internal/cli/mcp_items.go: `prepareFinishRelease` (:120) refuses with CodeConflict
    `item I waits on the release of slice S` when any board slice of the item has `ReleasePending`, or the
    item's `ReleaseWait.Kind == "slice"` — the same pending-slice check `ReleaseDoneIf`
-   (internal/flow/commands.go:2382) applies.
+   (internal/flow/commands.go:2382) applies. The check runs BEFORE the existing `planStatusError` status check,
+   so an executing item is refused naming the slice, not with the generic status error.
 5. ui/src/api.ts: `release_pending?: boolean` on Slice (:94), `release_slice?: string` on Run (:109).
 6. ui/src/derive.ts: `openReleases` (:81) keeps only item-level runs; new `openSliceReleases` keyed by
    `release_slice`; `mineItems` (:112) matches a slice release runner.
@@ -116,10 +117,13 @@ Depends on: flow symbols already on main — `Run.ReleaseSlice` (internal/flow/s
 - A3 (R3, metronome, level 1): `go test -count=1 -run 'TestNextSliceReleaseBrief|TestListWorkNamesSliceReleaseWait' ./internal/cli`
   → PASS; fails with the release.go hunk stashed.
 - A4 (R4, metronome, level 1): `go test -count=1 -run 'TestPrepareFinishReleaseRefusesSliceWait' ./internal/cli`
-  → PASS (executing and releasing subtests); fails with the mcp_items.go hunk stashed.
+  → PASS (executing and releasing subtests, each asserting the text `item I1 waits on the release of slice I1.1`);
+  fails with the mcp_items.go hunk stashed.
 - A5 (R5, R6, R7, metronome, level 2): `METRONOME_BROWSER=<chromium> go test -count=1 -run '^TestBoardPageSliceRelease' ./internal/api`
   → PASS; each of the nextStep/derive/FullBoard hunks reverted (and bundle rebuilt) makes it fail; if no
-  Chromium is available locally, the CI `browser` job on the PR head is the evidence.
+  Chromium is available locally, obtain one (e.g. via `corvus-tool pkg exec --` with Playwright/puppeteer's
+  Chromium) so the fail-without-hunk runs can be done; if that is impossible, the CI `browser` job proves
+  the pass and the builder reports the UI fail-without proofs as a gap.
 - A6 (R8, metronome, level 2): `(cd ui && npm ci && npm run build)` then `ui/check-bundle.sh` on the committed
   head → exit 0, no diff under internal/api/board.
 - A7 (R9, metronome, level 1): `git diff origin/main -- SPEC.md docs/` shows only additions/edits inside the
