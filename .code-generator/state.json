@@ -1,0 +1,65 @@
+{
+  "request": "cg-463a0214",
+  "status": "running",
+  "ask": "Build PART B2c (surface hunks of 16a117c7 not landed by A/B1/B2a/B2b) of the opt-in per-slice release gate in playlist-tech/metronome as one draft PR off main 5dc3bd9; AB#1604044.",
+  "investigation": {
+    "playlist-tech/metronome": {
+      "default_branch": "main @ 5dc3bd92",
+      "ci": "GitHub Actions .github/workflows/ci.yml jobs test, azure-cli, windows, postgres, helm, browser",
+      "codeowners": "none",
+      "pr_template": ".github/PULL_REQUEST_TEMPLATE.md",
+      "build": "go test -race ./...; gofmt; go vet; UI: (cd ui && npm ci && npm run build) -> internal/api/board (linguist-generated); ui/check-bundle.sh; ui/.nvmrc 24.13.0 (image has node 22)",
+      "reference": "16a117c7 merge-base with main 8777a87c; own diff 28 files; flow hunks, docs/operations.md and most runners/SPEC text already on main",
+      "missing_on_main": [
+        "internal/api/brief.go",
+        "internal/api/server.go",
+        "internal/cli/release.go",
+        "internal/cli/mcp_items.go",
+        "ui/src/nextStep.ts",
+        "ui/src/derive.ts",
+        "ui/src/api.ts",
+        "ui/src/FullBoard.tsx",
+        "ui/src/Columns.tsx",
+        "ui/src/MyWork.tsx",
+        "internal/api/board_slice_release_browser_test.go",
+        "internal/api/slice_release_gate_test.go",
+        "internal/cli/slice_release_gate_test.go",
+        "docs/runners.md (brief + board paras)",
+        "SPEC.md (brief clause)"
+      ],
+      "flow_symbols_on_main": [
+        "Run.ReleaseSlice state.go:457",
+        "Slice.ReleasePending state.go:355",
+        "Item.SliceReleaseSlot state.go:182",
+        "State.SliceReleaseHistoryOf release.go:716",
+        "ItemClaim.SliceID",
+        "ReleaseSliceIDs release.go:345",
+        "PartialReleaseSettings.Check release.go:60 refuses slice_gate"
+      ],
+      "boundary_blobs": {
+        "internal/github/merge_pr.go": "d98b4e03",
+        "internal/flow/merge.go": "13e4ea9f",
+        "internal/github/human_review.go": "2160c0d7"
+      }
+    }
+  },
+  "questions": [],
+  "answers": null,
+  "assumptions": [
+    "Carve = git diff 8777a87c 16a117c7 minus what main already has",
+    "Bundle rebuilt with Node 24.13.0 per ui/.nvmrc if Node 22 output differs",
+    "Builder branch code-generator/cg-463a0214-metronome"
+  ],
+  "spec_rounds": 1,
+  "spec_tests": [
+    {
+      "round": 1,
+      "traceability": "pass: R1-R11 each covered by A1-A10; all checks name playlist-tech/metronome",
+      "grounding": "pass: every file/symbol/line found at main 5dc3bd9 (brief.go:279/362/371/376, server.go:487/1320/1469, cli/release.go:20/55, mcp_items.go:120, nextStep.ts:43, derive.ts:81/112, api.ts:94/109, FullBoard.tsx:472/515, Columns.tsx:181, MyWork.tsx:48, flow/release.go:60/345/716, commands.go:2382, state.go:182/355/457, rename_internal_test.go:563, board_page_browser_test.go:25/34/750, runners.md:2883, SPEC.md:321, operations.md:185, ci.yml browser:139, README.md:529); new test file created by the change",
+      "review": "pending"
+    }
+  ],
+  "spec_reopened": false,
+  "builders": [],
+  "pull_requests": []
+}
