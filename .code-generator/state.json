@@ -1,0 +1,14 @@
+{
+  "request": "cg-5f4a2b01",
+  "status": "running",
+  "ask": "Open part B2b of the opt-in per-slice release gate in playlist-tech/metronome as ONE new draft PR off main (>=111671a): failed slice release ask (carved from 16a117c), drop fixes (Sentry findings fix_forward.go:184/185), tests that fail without each hunk. AB#1604044. Gate setter stays refusing true; surfaces are B2c.",
+  "investigation": {},
+  "questions": [],
+  "answers": null,
+  "assumptions": [],
+  "spec_rounds": 0,
+  "spec_tests": [],
+  "spec_reopened": false,
+  "builders": [],
+  "pull_requests": []
+}
