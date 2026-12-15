@@ -314,7 +314,14 @@ func (p ReleaseSettings) cleanupSoak() time.Duration {
 }
 
 func (s *State) finishesWithRelease(it *Item) bool {
-	if it.PlannedRelease == "" || it.Status == ItemReleasing || it.HoldsRelease {
+	if it.Status == ItemReleasing || it.HoldsRelease {
+		return false
+	}
+	return s.plannedReleaseFinishes(it)
+}
+
+func (s *State) plannedReleaseFinishes(it *Item) bool {
+	if it.PlannedRelease == "" {
 		return false
 	}
 	release := s.PlannedReleases[it.PlannedRelease]
@@ -957,6 +964,7 @@ func (e *Engine) SignOffPlannedRelease(ctx context.Context, actor, requestID, re
 			if it.ReleaseRunID != "" {
 				d.emit(EvRunClosed, runClosed{RunID: it.ReleaseRunID, Reason: CloseSuperseded})
 			}
+			d.closeSliceReleaseRuns(it)
 			d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "release "+r.ID+" signed off")
 			d.emit(EvReleaseDone, releaseDone{ItemID: it.ID, By: d.actor, PlannedRelease: r.ID, DroppedSlices: d.s.droppedSlices(it, "")})
 		}

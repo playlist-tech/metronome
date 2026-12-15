@@ -1267,6 +1267,17 @@ func (s *State) apply(e Event) error {
 		}
 		r := &Run{ID: p.RunID, ItemID: p.ItemID, RunnerID: p.RunnerID, RunAs: p.RunAs, AssignedTo: p.AssignedTo, AssignedBy: p.AssignedBy, StartedAt: e.At, LeaseUntil: p.LeaseUntil, TokenHash: p.TokenHash, Claimant: e.Actor, ClaimAuth: e.Auth, Dispatcher: p.Dispatcher, SkillPin: p.SkillPin, BundleHash: p.BundleHash}
 		s.Runs[p.RunID] = r
+		if e.Type == EvReleaseClaimed && p.SliceID != "" {
+			sl := s.Slices[p.SliceID]
+			if sl == nil {
+				return errUnknown("slice", p.SliceID)
+			}
+			r.Stage, r.ReleaseSlice = "release", sl.ID
+			r.CriteriaRevision = it.CriteriaRevision
+			sl.ReleaseRunID = r.ID
+			it.ReleaseAttempts++
+			break
+		}
 		if e.Type == EvReleaseClaimed {
 			r.Stage = "release"
 			r.CriteriaRevision = it.CriteriaRevision
@@ -1369,6 +1380,23 @@ func (s *State) apply(e Event) error {
 		if r.Stage == "deploy" {
 			if err := s.applyDeployRunClosed(r, p.Reason, p.Interrupted); err != nil {
 				return err
+			}
+			break
+		}
+		if r.Stage == "release" && r.ReleaseSlice != "" {
+			sl := s.Slices[r.ReleaseSlice]
+			switch p.Reason {
+			case CloseReported, CloseReleased, CloseLeaseExpired, CloseFlagged, CloseSuperseded:
+				sl.ReleaseRunID = ""
+			default:
+				return fmt.Errorf("unknown release close reason %q", p.Reason)
+			}
+			if p.Reason == CloseReleased || p.Reason == CloseLeaseExpired {
+				s.Items[r.ItemID].ReleaseStalls++
+			}
+			if p.Reason != CloseReported {
+				r.ReleaseOutcome = &ReleaseOutcome{ReleaseReport: ReleaseReport{Outcome: "dropped"}, At: e.At}
+				sl.LastRelease = r.ReleaseOutcome
 			}
 			break
 		}
