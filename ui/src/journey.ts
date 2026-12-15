@@ -5,14 +5,14 @@ import { skipRuleText, type BoardEvent } from './events';
 export type JourneyState = 'done' | 'active' | 'stopped' | 'pending' | 'skipped';
 export type JourneyStep = { stage: BoardStage; state: JourneyState; start?: number; end?: number; skippedBy?: string };
 
-function stageOfEvent(type: string, shown: BoardStage[]): BoardStage | undefined {
+function stageOfEvent(type: string, shown: BoardStage[], testSkipped: boolean): BoardStage | undefined {
   const has = (stage: BoardStage) => shown.includes(stage);
   switch (type) {
     case 'item_added': return 'Backlog';
     case 'refine_started': case 'refine_claimed': return 'Refine';
     case 'plan_started': case 'plan_claimed': return 'Plan';
     case 'plan_approved': case 'plan_auto_approved': case 'slice_claimed': return 'Execute';
-    case 'pr_opened': return has('Test') ? 'Test' : 'Review';
+    case 'pr_opened': return has('Test') && !testSkipped ? 'Test' : 'Review';
     case 'pr_ready_for_review': case 'pr_approved': return 'Review';
     case 'pr_merged': case 'deploy_started': case 'deploy_claimed': case 'deploy_reported': case 'deploy_recorded': return 'Deploy';
     case 'item_awaits_release': return has('Deploy') ? undefined : 'Release';
@@ -23,6 +23,7 @@ function stageOfEvent(type: string, shown: BoardStage[]): BoardStage | undefined
 
 function statusStage(item: Item, slices: Slice[], shown: BoardStage[]): BoardStage | undefined {
   switch (item.status) {
+    case 'ready': return 'Backlog';
     case 'refining': return 'Refine';
     case 'planning': return 'Plan';
     case 'executing': {
@@ -43,9 +44,10 @@ function statusStage(item: Item, slices: Slice[], shown: BoardStage[]): BoardSta
 
 export function journeySteps(item: Item, events: BoardEvent[], slices: Slice[], stream: Workstream | undefined, search: string): JourneyStep[] {
   const shown = shownStages(stream, search);
+  const skips = new Map((item.skipped_stages ?? []).map(skip => [skip.stage.toLowerCase(), skip.rule]));
   const found = new Map<BoardStage, number>();
   for (const event of events) {
-    const stage = stageOfEvent(event.type, shown);
+    const stage = stageOfEvent(event.type, shown, skips.has('test'));
     if (!stage || !shown.includes(stage)) continue;
     const at = Date.parse(event.at);
     if (!found.has(stage) || at < found.get(stage)!) found.set(stage, at);
@@ -64,7 +66,6 @@ export function journeySteps(item: Item, events: BoardEvent[], slices: Slice[], 
   if (capped && shown.indexOf(capped) >= 0 && shown.indexOf(capped) < reached) current = shown.indexOf(capped);
   if (item.status === 'done') current = shown.length - 1;
   const active = !['done', 'dropped', 'shelved'].includes(item.status) && !(item.status === 'ready' && current !== 0);
-  const skips = new Map((item.skipped_stages ?? []).map(skip => [skip.stage.toLowerCase(), skip.rule]));
   return shown.map((stage, index): JourneyStep => {
     const start = found.get(stage);
     const rule = skips.get(stage.toLowerCase());
