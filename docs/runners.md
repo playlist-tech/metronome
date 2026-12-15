@@ -26,7 +26,7 @@ Use `metronome workstream list --json` for the complete CLI settings view. Its `
 returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, or `built_in` for each of:
 
 - `review.changes_requested`, `review.approval_covers_bot_summaries`, `review.fix_command`, `review.quiet_period`, `review.hold_ask_after`, `review.trust` (including its login list),
-  `review.trusted_bots`, `review.required_ai_reviewers`, `review.ai_reviewer_aliases`, `review.fallback_approvers`, `review.reply_footer`, `review.pr_footer`, `review.ready_requires`, `review.promote_drafts`
+  `review.trusted_bots`, `review.required_ai_reviewers`, `review.ai_reviewer_aliases`, `review.ai_reviewer_check_runs`, `review.fallback_approvers`, `review.reply_footer`, `review.pr_footer`, `review.ready_requires`, `review.promote_drafts`
 - `merge.on_conflict`, `merge.on_behind`, `merge.on_red_after_approval`, `merge.update_behind`,
   `merge.land_older_first`, `merge.hold_timeout`, `merge.auto_tiers`, `merge.approvers`, `merge.auto_merge_delay`,
   `merge.land_before_dependents`, `merge.classic_protection`
@@ -776,7 +776,10 @@ human review only when GitHub reports `MERGEABLE` and the workstream uses `on_be
 
 Every required AI reviewer must have submitted an approval, request for changes, or comment review on that head.
 With [`ai_reviewer_aliases`](configuration.md#file-contract) configured, a review or thread by an alias login counts
-as its required reviewer's.
+as its required reviewer's. With [`ai_reviewer_check_runs`](review.md#ai-reviewer-check-runs) on (off by
+default; a workstream owner or instance operator sets it, and `--ai-reviewer-check-runs off` or
+`--inherit review.ai_reviewer_check_runs` turns it off), a completed `success` or `neutral` check run on the head
+posted by the GitHub App whose slug is the reviewer's login or alias also counts as its review, never as an approval.
 Dismissed reviews do not count. An unresolved thread opened by a required reviewer blocks readiness, including
 outdated threads. The earliest comment by creation time determines the opener; a tie counts if a required
 reviewer is among the earliest commenters. Top-level comments and replies in threads opened by others do not block.

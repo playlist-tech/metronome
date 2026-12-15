@@ -87,6 +87,14 @@ func (l LiveReviews) VerifyApproval(ctx context.Context, scope flow.ApprovalScop
 			}
 		}
 		if (scope.RequireSettled || kind == "delegate") && len(scope.Review.RequiredAIReviewers) > 0 {
+			if reader, ok := l.Source.(RequiredCheckReader); ok && scope.Review.AIReviewerCheckRuns {
+				// Read into a copy so only the check-run evidence reaches this snapshot's readiness.
+				checks := &Snapshot{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, CheckRunApps: true}
+				if err := reader.RequiredChecks(ctx, checks); err != nil {
+					return none, fmt.Errorf("%w: live required checks unavailable: %v", ErrIncompleteActivity, err)
+				}
+				snap.CheckRunApps, snap.HeadCheckRuns = true, checks.HeadCheckRuns
+			}
 			ready := SliceHumanReviewReadiness(sl, scope.Review, scope.Merge, snap, read)
 			if ready.Readiness == ReadinessUnknown {
 				return none, ErrIncompleteActivity

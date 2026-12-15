@@ -488,7 +488,7 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 		review = flow.DefaultReviewSettings()
 	}
 	if reader, ok := p.Source.(RequiredCheckReader); ok && snap != nil && snap.State == PROpen {
-		snap.ApprovalChecks = review.ApprovalChecks
+		snap.ApprovalChecks, snap.CheckRunApps = review.ApprovalChecks, review.AIReviewerCheckRuns
 		if err := reader.RequiredChecks(ctx, snap); err != nil {
 			ref := FormatPRRef(snap.Repo, snap.Number)
 			if !slices.Contains(res.RequiredChecksUnavailable, ref) {

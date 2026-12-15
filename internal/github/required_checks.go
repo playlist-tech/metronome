@@ -19,7 +19,21 @@ const (
 	requiredChecksSuffix = `workflowRun{databaseId workflow{name}}}} ... on StatusContext{context state createdAt isRequired(pullRequestNumber:$number)}}}}}}}}}}`
 	requiredChecksQuery  = requiredChecksPrefix + requiredChecksSuffix
 	mergeChecksQuery     = requiredChecksPrefix + `app{databaseId} ` + requiredChecksSuffix
+	appChecksQuery       = requiredChecksPrefix + `app{slug} ` + requiredChecksSuffix
+	mergeAppChecksQuery  = requiredChecksPrefix + `app{databaseId slug} ` + requiredChecksSuffix
 )
+
+func checksQuery(appIDs, appSlugs bool) string {
+	switch {
+	case appIDs && appSlugs:
+		return mergeAppChecksQuery
+	case appIDs:
+		return mergeChecksQuery
+	case appSlugs:
+		return appChecksQuery
+	}
+	return requiredChecksQuery
+}
 
 type RequiredCheckReader interface {
 	RequiredChecks(ctx context.Context, snap *Snapshot) error
@@ -32,6 +46,7 @@ type RerunScope struct {
 
 type checkObs struct {
 	typename, workflow, name, context, status, conclusion, state string
+	commit, appSlug                                              string
 	started, completed                                           time.Time
 	required                                                     bool
 	runID, appID                                                 int64
@@ -111,7 +126,7 @@ func (snap *Snapshot) requiredOnlyUnstable() bool {
 }
 
 func (g GH) RequiredChecks(ctx context.Context, snap *Snapshot) error {
-	obs, err := g.readRequiredChecks(ctx, "", snap, requiredChecksQuery)
+	obs, err := g.readRequiredChecks(ctx, "", snap, checksQuery(false, snap.CheckRunApps))
 	if err != nil {
 		return err
 	}
@@ -156,6 +171,26 @@ func (snap *Snapshot) setAsideApprovalChecks(latest map[[4]string]checkObs) (wai
 }
 
 func (snap *Snapshot) applyRequiredChecks(obs []checkObs) {
+	snap.HeadCheckRuns = nil
+	if snap.CheckRunApps {
+		newest := make(map[[2]string]int)
+		for _, check := range obs {
+			if check.typename != "CheckRun" {
+				continue
+			}
+			run := CheckRunEvidence{Commit: check.commit, AppSlug: check.appSlug, Name: check.name,
+				Status: check.status, Conclusion: check.conclusion, StartedAt: check.started, CompletedAt: check.completed}
+			key := [2]string{check.appSlug, check.name}
+			i, seen := newest[key]
+			if !seen {
+				newest[key] = len(snap.HeadCheckRuns)
+				snap.HeadCheckRuns = append(snap.HeadCheckRuns, run)
+			} else if prev := snap.HeadCheckRuns[i].StartedAt; check.started.IsZero() || (!prev.IsZero() && !check.started.Before(prev)) {
+				// A run with no start yet is queued, so it is the newest.
+				snap.HeadCheckRuns[i] = run
+			}
+		}
+	}
 	latest := latestChecks(obs)
 	waiting, setAside := snap.setAsideApprovalChecks(latest)
 	state, failedAt, unrerunnable, _ := foldChecks(latest, nil)
@@ -206,7 +241,10 @@ type requiredCheckNode struct {
 	StartedAt, CompletedAt, CreatedAt        time.Time
 	IsRequired                               *bool
 	CheckSuite                               struct {
-		App         struct{ DatabaseID int64 }
+		App struct {
+			DatabaseID int64
+			Slug       string
+		}
 		WorkflowRun struct {
 			DatabaseID int64
 			Workflow   struct{ Name string }
@@ -300,7 +338,8 @@ func parseRequiredChecks(data []byte, head string) ([]checkObs, error) {
 			run := node.CheckSuite.WorkflowRun
 			obs = append(obs, checkObs{typename: node.Typename, name: node.Name, context: node.Context,
 				status: node.Status, conclusion: node.Conclusion, state: node.State, started: started, completed: completed,
-				required: *node.IsRequired, runID: run.DatabaseID, workflow: run.Workflow.Name, appID: node.CheckSuite.App.DatabaseID})
+				required: *node.IsRequired, runID: run.DatabaseID, workflow: run.Workflow.Name, appID: node.CheckSuite.App.DatabaseID,
+				commit: head, appSlug: node.CheckSuite.App.Slug})
 		}
 	}
 }

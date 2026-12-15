@@ -324,7 +324,8 @@ type ReviewSettings struct {
 	ReplyFooter                string   `json:"reply_footer"`
 	PRFooter                   string   `json:"pr_footer"`
 
-	AIReviewerAliases map[string][]string `json:"ai_reviewer_aliases,omitempty"`
+	AIReviewerAliases   map[string][]string `json:"ai_reviewer_aliases,omitempty"`
+	AIReviewerCheckRuns bool                `json:"ai_reviewer_check_runs,omitempty"`
 }
 
 func DefaultReviewSettings() ReviewSettings {
@@ -417,7 +418,8 @@ type PartialReviewSettings struct {
 	ReplyFooter                *ReplyFooter `json:"reply_footer,omitempty"`
 	PRFooter                   *ReplyFooter `json:"pr_footer,omitempty"`
 
-	AIReviewerAliases *map[string][]string `json:"ai_reviewer_aliases,omitempty"`
+	AIReviewerAliases   *map[string][]string `json:"ai_reviewer_aliases,omitempty"`
+	AIReviewerCheckRuns *bool                `json:"ai_reviewer_check_runs,omitempty"`
 }
 
 func validFooter(footer string) bool {
@@ -593,6 +595,9 @@ func (p PartialReviewSettings) MergeWith(settings ReviewSettings, issues *valida
 	}
 	if p.ApprovalCoversBotSummaries != nil {
 		settings.ApprovalCoversBotSummaries = *p.ApprovalCoversBotSummaries
+	}
+	if p.AIReviewerCheckRuns != nil {
+		settings.AIReviewerCheckRuns = *p.AIReviewerCheckRuns
 	}
 	if p.Command != nil {
 		settings.Command = *p.Command

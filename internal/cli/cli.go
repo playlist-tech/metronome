@@ -123,6 +123,7 @@ Workstreams:
   workstream set NAME --hold-ask-after 30m|0
   workstream set NAME --required-ai-reviewers LOGIN,... --fallback-approvers ID,...
   workstream set NAME --ai-reviewer-aliases "REVIEWER=LOGIN,...;..."  count extra logins as a required AI reviewer
+  workstream set NAME --ai-reviewer-check-runs on|off  count a required AI reviewer's app check run on the head as its review
   workstream set NAME --approval-checks "CONTEXT,..."  leave approval-gate checks out of green checks; merges still need them
   workstream set NAME --ready-requires checks|complete_activity|no_open_threads
   workstream set NAME --promote-drafts off|checks_green  mark a slice's draft PR ready for review on green checks
@@ -2620,7 +2621,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	mergeFlags := map[string]*string{}
 	mergeValues := map[string]**string{"on-conflict": &merge.OnConflict, "on-behind": &merge.OnBehind, "on-red-after-approval": &merge.OnRedAfterApproval, "update-behind": &merge.UpdateBehind, "hold-timeout": &merge.HoldTimeout, "auto-merge-delay": &merge.AutoMergeDelay, "classic-protection": &merge.ClassicProtection}
 	var landOlderFirst, landBeforeDependents *string
-	var changes, coverSummaries, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, planApproval, inherit, readyRequires, promoteDrafts, resolve *string
+	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, planApproval, inherit, readyRequires, promoteDrafts, resolve *string
 	reviewLists := map[string]**[]string{
 		"trusted-bots": &settings.TrustedBots, "required-ai-reviewers": &settings.RequiredAIReviewers, "fallback-approvers": &settings.FallbackApprovers,
 		"approval-checks": &settings.ApprovalChecks,
@@ -2669,6 +2670,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			fs.String(name, "", "")
 		}
 		aiReviewerAliases = fs.String("ai-reviewer-aliases", "", "")
+		checkRuns = fs.String("ai-reviewer-check-runs", "", "")
 		footer = fs.String("reply-footer", "", "")
 		prFooter = fs.String("pr-footer", "", "")
 	}
@@ -2886,6 +2888,12 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 				settingErr = err
 			}
 			settings.AIReviewerAliases = &aliases
+		} else if f.Name == "ai-reviewer-check-runs" {
+			value := *checkRuns == "on"
+			if *checkRuns != "on" && *checkRuns != "off" {
+				settingErr = usagef("ai-reviewer-check-runs must be on or off")
+			}
+			settings.AIReviewerCheckRuns = &value
 		} else if f.Name == "fix-command" {
 			settings.Command = command
 		} else if f.Name == "quiet-period" {
@@ -3000,6 +3008,9 @@ func reviewSettingsText(settings flow.ReviewSettings) string {
 	triggers = append(triggers, "hold-ask-after:"+(time.Duration(settings.HoldAskAfterSeconds)*time.Second).String())
 	if settings.ApprovalCoversBotSummaries {
 		triggers = append(triggers, "approval-covers-bot-summaries:on")
+	}
+	if settings.AIReviewerCheckRuns {
+		triggers = append(triggers, "ai-reviewer-check-runs:on")
 	}
 	return strings.Join(triggers, ",")
 }

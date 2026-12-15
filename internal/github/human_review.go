@@ -152,6 +152,21 @@ func qualifyingAIReview(review ReviewBody, logins []string, head string) bool {
 		(review.State == ReviewApproved || review.State == ReviewChangesRequested || review.State == ReviewCommented)
 }
 
+func aiReviewerCheckRun(settings flow.ReviewSettings, snap *Snapshot, run CheckRunEvidence, reviewer string) bool {
+	slug := flow.NormalizeBotLogin(run.AppSlug)
+	return settings.AIReviewerCheckRuns && run.Commit == snap.HeadSHA && run.Status == "COMPLETED" &&
+		(run.Conclusion == "SUCCESS" || run.Conclusion == "NEUTRAL") && slug != "" && slug != "github-actions" &&
+		slices.Contains(settings.RequiredAIReviewerLogins(reviewer), slug)
+}
+
+func requiredAIReviewed(settings flow.ReviewSettings, snap *Snapshot, reviews []ReviewBody, reviewer string) bool {
+	return slices.ContainsFunc(reviews, func(review ReviewBody) bool {
+		return qualifyingAIReview(review, settings.RequiredAIReviewerLogins(reviewer), snap.HeadSHA)
+	}) || slices.ContainsFunc(snap.HeadCheckRuns, func(run CheckRunEvidence) bool {
+		return aiReviewerCheckRun(settings, snap, run, reviewer)
+	})
+}
+
 func humanReviewReach(settings flow.ReviewSettings, snap *Snapshot, activity *Activity) time.Time {
 	reach := snap.ChecksGreenAt
 	include := func(at time.Time) bool {
@@ -170,6 +185,13 @@ func humanReviewReach(settings flow.ReviewSettings, snap *Snapshot, activity *Ac
 		if slices.ContainsFunc(settings.RequiredAIReviewers, func(login string) bool {
 			return qualifyingAIReview(review, settings.RequiredAIReviewerLogins(login), snap.HeadSHA)
 		}) && !include(review.CreatedAt) {
+			return time.Time{}
+		}
+	}
+	for _, run := range snap.HeadCheckRuns {
+		if slices.ContainsFunc(settings.RequiredAIReviewers, func(login string) bool {
+			return aiReviewerCheckRun(settings, snap, run, login)
+		}) && !include(run.CompletedAt) {
 			return time.Time{}
 		}
 	}
@@ -381,9 +403,7 @@ func humanReviewReadiness(settings flow.ReviewSettings, merge flow.MergeSettings
 		return HumanReviewResult{Readiness: ReadinessUnknown}
 	}
 	for _, login := range settings.RequiredAIReviewers {
-		if !slices.ContainsFunc(activity.ReviewBodies, func(review ReviewBody) bool {
-			return qualifyingAIReview(review, settings.RequiredAIReviewerLogins(login), snap.HeadSHA)
-		}) {
+		if !requiredAIReviewed(settings, snap, activity.ReviewBodies, login) {
 			return reviewNotReady(fmt.Sprintf("waiting for %s to review the current head", login))
 		}
 	}
