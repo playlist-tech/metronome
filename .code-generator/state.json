@@ -2,12 +2,49 @@
   "request": "cg-5f4a2b01",
   "status": "running",
   "ask": "Open part B2b of the opt-in per-slice release gate in playlist-tech/metronome as ONE new draft PR off main (>=111671a): failed slice release ask (carved from 16a117c), drop fixes (Sentry findings fix_forward.go:184/185), tests that fail without each hunk. AB#1604044. Gate setter stays refusing true; surfaces are B2c.",
-  "investigation": {},
+  "investigation": {
+    "playlist-tech/metronome": {
+      "default_branch": "main @ 111671a (merge of #659, B2a)",
+      "ci": "GitHub Actions .github/workflows/ci.yml (gofmt, go vet, go test -race ./..., az tests, cli race subset, postgres store, helm, ui/check-bundle.sh, browser tests)",
+      "local_checks": "CONTRIBUTING.md Before you push: gofmt -l ., go build ./..., go vet ./..., go test ./internal/flow ./internal/api ./internal/github ./internal/instance",
+      "pr_template": ".github/PULL_REQUEST_TEMPLATE.md (Summary, Files Changed, Security Impact, Decisions, Open questions)",
+      "codeowners": "none found",
+      "generated": ".gitattributes: /internal/api/board/** linguist-generated",
+      "reference": "16a117c on code-generator/cg-69ea514d-metronome; flow hunks in fix_forward.go (SliceReleaseChoices, slice branch in ResolveReleaseFailure, sliceReleaseFailureChoice), release.go (sliceReleased, sliceReleaseDone, sliceReleaseFailureQuestion, reportSliceRelease failed path, applyReleaseReported), events.go (EvSliceReleaseDone + apply, flag-resolved clears sl.ReleaseFailure), state.go (Slice.ReleaseFailure), rename_internal_test.go, slice_release_gate_test.go",
+      "reference_predates_main": "16a117c lacks closeSliceReleaseRuns (release.go:253), its call in planned_release.go:967, the item-status guard in reportSliceRelease, and tests TestSliceReleaseSignOffClosesSliceReleaseRun / TestSliceReleaseLateReportOnFinishedItemRecordsNothing \u2014 keep all",
+      "interim": "release.go reportSliceRelease CodeInvalid 'cannot be reported yet' + TestSliceReleaseFailedReportRefusedUntilAsk (slice_release_gate_test.go:903); SPEC.md:323, docs/runners.md:2888",
+      "claim_block": "release.go sliceEligible already refuses open slice asks (flag.Ask.Valid())",
+      "drop_bugs": "reference sliceReleaseFailureChoice drop loop skips SliceMerged siblings and emits item_dropped without Reason; main applyReleaseChoice drop uses Reason: strings.TrimSpace(text)",
+      "setter": "release.go:60-70 PartialReleaseSettings.Check refuses slice_gate true",
+      "boundary_blobs": {
+        "internal/github/merge_pr.go": "4c0bb2d39bec25cd991edcf4d7ac2abc411c58ea",
+        "internal/flow/merge.go": "13e4ea9f9a6de736007921e726c9f444b701a318",
+        "internal/github/human_review.go": "4c59429174fa8749caf2d3594183055706bfa54d",
+        "internal/flow/review.go": "cf803f3d8dc08f9e06672d17647bb2bb4bc31f2e",
+        "internal/flow/human_review.go": "de62e06e66d609b7e5bd28bf1dc60ccd0a4429ca"
+      },
+      "dependencies": "single repository; none"
+    }
+  },
   "questions": [],
   "answers": null,
-  "assumptions": [],
-  "spec_rounds": 0,
-  "spec_tests": [],
+  "assumptions": [
+    "AS1 builder branch code-generator/cg-5f4a2b01-metronome from main",
+    "AS2 keep main-only code that 16a117c predates (closeSliceReleaseRuns, its planned_release call, item-status guard, B2a late-report tests)",
+    "AS3 drop fix 2a applied in fix_forward.go slice-scope and item-level drops; slice_drop.go all-dropped path unchanged (cannot meet a pending slice release)",
+    "AS4 gate off => new code emits nothing",
+    "AS5 slice-scope permission reuses canChooseReleaseFailure as carved",
+    "AS6 surface hunks of 16a117c carried to B2c"
+  ],
+  "spec_rounds": 1,
+  "spec_tests": [
+    {
+      "round": 1,
+      "traceability": "pass: R1..R13 each have >=1 check; A1..A18 each name R and playlist-tech/metronome",
+      "grounding": "pass: reportSliceRelease, applyReleaseReported, closeSliceReleaseRuns, finishSliceRelease, sliceReleased, sliceEligible (release.go); applyReleaseChoice, ResolveReleaseFailure (fix_forward.go); DropSliceExpected (slice_drop.go); ItemFinish.Reason (state.go:205); CloseSuperseded (events.go:116); FlagRun (commands.go); test helpers wantConflictNaming/wantWaits/recorded/gateChain (slice_release_gate_test.go), wantCode (engine_test.go), releaseFailed (release_test.go:15), identicalReplay (auto_merge_hold_test.go:48), wantUnclaimable (merge_dependents_test.go:51), TestRenameTypeInventory (rename_internal_test.go:563); ci.yml jobs; carved/new tests marked as created",
+      "review": "pending"
+    }
+  ],
   "spec_reopened": false,
   "builders": [],
   "pull_requests": []
