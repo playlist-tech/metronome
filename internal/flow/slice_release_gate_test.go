@@ -1261,6 +1261,10 @@ func TestSliceReleaseEarlySliceFreesPlannedReleaseSlot(t *testing.T) {
 }
 
 func signedOffWithSliceReleaseClaimed(t *testing.T) (*harness, flow.ReleaseClaim, context.Context) {
+	return signedOffAfter(t, func(*harness, flow.ReleaseClaim, context.Context) {})
+}
+
+func signedOffAfter(t *testing.T, beforeSignOff func(*harness, flow.ReleaseClaim, context.Context)) (*harness, flow.ReleaseClaim, context.Context) {
 	h := gatedHarness(t, 0, gateChain(false, true))
 	h.finishAt(flow.ReleaseFinishRelease)
 	h.sharedRelease(checkoutRollout, "I1")
@@ -1271,6 +1275,7 @@ func signedOffWithSliceReleaseClaimed(t *testing.T) (*harness, flow.ReleaseClaim
 	h.ok(h.eng.Tick(ctx()))
 	h.rolloutThroughStep(3)
 	claim, scoped := h.claimSliceRelease("")
+	beforeSignOff(h, claim, scoped)
 	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""))
 	h.wantDone("I1")
 	return h, claim, scoped
@@ -1321,4 +1326,56 @@ func TestSliceReleaseLateReportOnFinishedItemRecordsNothing(t *testing.T) {
 			t.Fatalf("late %s report recorded events or changed state", report.Outcome)
 		}
 	}
+}
+
+func signedOffWithSliceReleaseFailed(t *testing.T) (*harness, string) {
+	var failure string
+	h, _, _ := signedOffAfter(t, func(h *harness, claim flow.ReleaseClaim, scoped context.Context) {
+		failure = raisedFlagID(t, h.ok(h.eng.ReportRelease(scoped, "pat", "", claim.RunID, releaseFailed)))
+	})
+	return h, failure
+}
+
+func (h *harness) wantReleaseChoicesRecordNothing(failure, refusal string) {
+	h.t.Helper()
+	for _, choice := range []string{flow.ReleaseChoiceDrop, flow.ReleaseChoiceReleaseDone} {
+		before, slice, item := h.eng.LastSeq(), h.sliceView("I1.2"), h.itemView("I1")
+		_, err := h.eng.ResolveReleaseFailure(ctx(), "pat", "", failure, choice, "verified by hand")
+		h.wantConflictNaming(err, refusal)
+		if h.eng.LastSeq() != before || !reflect.DeepEqual(h.sliceView("I1.2"), slice) || !reflect.DeepEqual(h.itemView("I1"), item) {
+			h.t.Fatalf("%s answer on the finished item recorded events or changed state", choice)
+		}
+	}
+}
+
+func TestSliceReleaseSignOffClosesFailedReleaseAsk(t *testing.T) {
+	h, failure := signedOffWithSliceReleaseFailed(t)
+	if flag := h.gateFlag(failure); !flag.Closed || h.openFlags() != 0 {
+		t.Fatalf("sign-off left failed-release ask %s open (closed=%v, %d asks open)", failure, flag.Closed, h.openFlags())
+	}
+	h.wantReleaseChoicesRecordNothing(failure, "slice I1.2 has no failed release waiting for a decision")
+	identicalReplay(h, "I1.2")
+}
+
+func TestSliceReleaseFailedChoiceOnFinishedItemRecordsNothing(t *testing.T) {
+	h, failure := signedOffWithSliceReleaseFailed(t)
+	events, err := h.store.Load(ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := events[:0]
+	for _, event := range events {
+		if event.Type != flow.EvFlagResolved || !strings.Contains(string(event.Data), `"flag_id":"`+failure+`"`) {
+			kept = append(kept, event)
+		}
+	}
+	h.store = store.NewMemory()
+	if _, err := h.store.Append(ctx(), kept); err != nil {
+		t.Fatal(err)
+	}
+	h.eng = h.reload()
+	if h.gateFlag(failure).Closed || h.item("I1").Status != flow.ItemDone {
+		t.Fatal("failed-release ask not left open on the finished item", h.gateFlag(failure), h.item("I1"))
+	}
+	h.wantReleaseChoicesRecordNothing(failure, "item I1 is done")
 }

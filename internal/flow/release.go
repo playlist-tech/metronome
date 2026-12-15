@@ -257,11 +257,14 @@ func (d *decider) finishSliceRelease(it *Item, sl *Slice) {
 	}
 }
 
-func (d *decider) closeSliceReleaseRuns(it *Item) {
+func (d *decider) closeSliceReleaseRuns(it *Item, reason string) {
 	for _, sl := range d.s.itemSlices(it.ID) {
 		if sl.ReleaseRunID != "" {
 			d.emit(EvRunClosed, runClosed{RunID: sl.ReleaseRunID, Reason: CloseSuperseded})
 		}
+	}
+	for _, pending := range d.s.pendingSliceReleases(it) {
+		d.closeOpenFlags(Subject{Kind: SubjectSlice, ID: pending.ID}, "", reason)
 	}
 }
 

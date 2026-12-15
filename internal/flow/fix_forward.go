@@ -145,6 +145,9 @@ func (e *Engine) sliceReleaseFailureChoice(ctx context.Context, actor, requestID
 		if f == nil || f.Closed || f.ID != flagID || !sl.ReleasePending {
 			return fail(CodeConflict, "slice %s has no failed release waiting for a decision", sliceID)
 		}
+		if it.Status != ItemExecuting && it.Status != ItemReleasing {
+			return fail(CodeConflict, "item %s is %s; the failed release of slice %s can no longer be decided", it.ID, it.Status, sliceID)
+		}
 		if err := checkReleaseChoiceText(choice, text); err != nil {
 			return err
 		}
@@ -181,10 +184,7 @@ func (e *Engine) sliceReleaseFailureChoice(ctx context.Context, actor, requestID
 			d.emit(EvSliceDropped, sliceDropped{SliceID: sib.ID, Reason: "item dropped after a failed slice release", RetainedPR: sib.PR})
 			dropping = append(dropping, sib.ID)
 		}
-		d.closeSliceReleaseRuns(it)
-		for _, pending := range d.s.pendingSliceReleases(it) {
-			d.closeOpenFlags(Subject{Kind: SubjectSlice, ID: pending.ID}, "", "item dropped")
-		}
+		d.closeSliceReleaseRuns(it, "item dropped")
 		d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "item dropped")
 		d.emit(EvItemDropped, itemDone{ItemID: it.ID, DroppedSlices: dropping, Reason: strings.TrimSpace(text)})
 		if it.HoldsRelease {
@@ -216,10 +216,7 @@ func (d *decider) applyReleaseChoice(it *Item, f *Flag, choice, text, owner stri
 		d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "release finished by hand")
 		d.finishRelease(it, "", "", nil)
 	default:
-		d.closeSliceReleaseRuns(it)
-		for _, pending := range d.s.pendingSliceReleases(it) {
-			d.closeOpenFlags(Subject{Kind: SubjectSlice, ID: pending.ID}, "", "item dropped")
-		}
+		d.closeSliceReleaseRuns(it, "item dropped")
 		d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "item dropped")
 		d.emit(EvItemDropped, itemDone{ItemID: it.ID, DroppedSlices: d.s.droppedSlices(it, ""), Reason: strings.TrimSpace(text)})
 		d.fillReleaseSlot(it.Workstream)
