@@ -51,6 +51,11 @@ type Review struct {
 	SubmittedAt  time.Time
 }
 
+type CheckRunEvidence struct {
+	Commit, AppSlug, Name, Status, Conclusion string
+	StartedAt, CompletedAt                    time.Time
+}
+
 type Snapshot struct {
 	ChecksRead         bool
 	AnyRequired        bool
@@ -60,6 +65,8 @@ type Snapshot struct {
 	RerunBaseline      time.Time
 	ApprovalChecks     []string
 	ApprovalWaiting    []string
+	CheckRunApps       bool
+	HeadCheckRuns      []CheckRunEvidence
 
 	Mergeable             string
 	MergeState            string
