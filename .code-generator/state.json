@@ -1,6 +1,6 @@
 {
   "request": "cg-5f4a2b01",
-  "status": "running",
+  "status": "needs-human",
   "ask": "Open part B2b of the opt-in per-slice release gate in playlist-tech/metronome as ONE new draft PR off main (>=111671a): failed slice release ask (carved from 16a117c), drop fixes (Sentry findings fix_forward.go:184/185), tests that fail without each hunk. AB#1604044. Gate setter stays refusing true; surfaces are B2c.",
   "investigation": {
     "playlist-tech/metronome": {
@@ -52,8 +52,24 @@
       "task_id": "task-32c2ab1f",
       "branch": "code-generator/cg-5f4a2b01-metronome",
       "dependsOn": "",
-      "deadline": "2026-12-15T21:37:17Z"
+      "deadline": "2026-12-15T21:37:17Z",
+      "result": "task Failed (agent_reported_failure, overall_status incomplete), action draft",
+      "pull_request": "https://github.com/playlist-tech/metronome/pull/662"
     }
   ],
-  "pull_requests": []
+  "pull_requests": [
+    {
+      "repo": "playlist-tech/metronome",
+      "url": "https://github.com/playlist-tech/metronome/pull/662",
+      "head_sha": "385a22b24ccdeca7e50c97903580ff6937ac94ad",
+      "state": "open, draft",
+      "action": "draft",
+      "levels_reached": [
+        1,
+        2,
+        3
+      ],
+      "ci": "6/7 success; test (macos-latest) failure TestServeStoredPublisherLifecycle"
+    }
+  ]
 }
