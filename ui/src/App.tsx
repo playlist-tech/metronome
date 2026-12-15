@@ -102,6 +102,7 @@ function visible(root: ParentNode, selector: string) {
 export function App() {
   const { snapshot, refreshRevision, error, auth, connection, controls } = useBoard();
   const updatedText = useMemo(() => snapshot?.updated.toLocaleTimeString(), [snapshot?.updated]);
+  const updateFailure = error ? `${snapshot ? `Not updated since ${updatedText}` : 'Not yet updated'}: ${error}` : undefined;
   const { route, navigate } = useRoute();
   const preferences = usePreferences();
   const { railHidden, setRailHidden } = preferences;
@@ -479,7 +480,7 @@ export function App() {
           </ActionScope>
           {preferences.failed && <Alert severity="warning">Board preferences are not saved in this browser.</Alert>}
           {!board && !error && <CircularProgress aria-label="Loading board" />}
-          {error && <Alert role="status" severity="warning">{snapshot ? `Not updated since ${snapshot.updated.toLocaleTimeString()}` : 'Not yet updated'}: {error}</Alert>}
+          {updateFailure && <Alert role="status" severity="warning">{updateFailure}</Alert>}
           {portfolioMode && board && lookup && (() => {
             const flagged = new Set(attention.map(row => row.item?.workstream ?? ''));
             const needing = new Set(overviewStreams.filter(entry => streamNeeds(board, entry, flagged)).map(entry => entry.ws.name)).size;
@@ -550,7 +551,7 @@ export function App() {
             } : undefined} sx={activity.entries.length || activity.unplaced ? { cursor: 'pointer' } : undefined}>
             <Typography component="h2" variant="caption" sx={{ fontWeight: 700 }}>Recent activity</Typography>
             <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-              {activity.matching ? <>{activity.matching} {activity.matching === 1 ? 'event' : 'events'} · latest <RelativeTime at={activity.entries[0].event.at} /></> : 'No matching events'}
+              {activity.matching ? <>{activity.matching} {activity.matching === 1 ? 'event' : 'events'} · latest <RelativeTime at={activity.entries[0].event.at} /></> : snapshot?.events.history === 'loading' ? updateFailure ?? 'Loading activity…' : 'No matching events'}
             </Typography>
             {(activity.entries.length > 0 || activity.unplaced > 0) && <Button size="small" data-key="events:toggle" aria-expanded={activityOpen} aria-controls="events-list"
               aria-label={activityOpen ? 'Hide recent activity' : 'Show recent activity'} onClick={() => setActivityOpen(!activityOpen)}
@@ -563,7 +564,7 @@ export function App() {
     {route.proposal === undefined && !signedOut && <ItemDialog {...{ selection, close, restoreFocus }} item={dialogItem} lookup={dialogLookup}
       readError={archiveRead?.key === archiveKey ? archiveRead.error : undefined}
       pending={(!board && !error) || (!!route.item && !candidate && !!board && (archiveRead?.key !== archiveKey || !!archiveRead.pending))}
-      events={snapshot?.events.recent ?? []} actions={actor === undefined || signingOut || !candidate || syntheticSelected ? undefined : {
+      events={snapshot?.events.recent ?? []} unavailable={updateFailure} actions={actor === undefined || signingOut || !candidate || syntheticSelected ? undefined : {
         actor, operator: auth.state === 'session' && auth.operator, proposal: item && board?.proposals?.[item.id], refresh: () => { void controls.current?.refresh(true); },
         expired: () => controls.current?.requireSignIn('expired', true), checkSession: async () => { await controls.current?.checkSession(); },
       }} />}

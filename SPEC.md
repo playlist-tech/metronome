@@ -2480,7 +2480,10 @@ On a first load the board paints as soon as `/v1/board` returns and then reads o
 keeps, with one `GET /v1/events?tail=300`; the tail carries the earlier claim (`slice_claimed`,
 `plan_claimed`, `release_claimed`, `deploy_claimed`, `refine_claimed`) and `flag_raised` events for the runs
 and flags it names, so its events are placed as a full read would place them. Until that read succeeds, Last
-updated and the last-activity lines read `Loading activity…`. After a replaced log the board already on screen
+updated, the last-activity lines, the footer's Recent activity block and the item dialog's History tab read
+`Loading activity…`, and while that read keeps failing the block and the tab show the same `Not updated since`
+line as the warning above the board; neither reads as an empty history, because incomplete is never clean. Once
+history has loaded, an empty block reads `No matching events` and an empty tab reads `No recent events.`. After a replaced log the board already on screen
 stays until the same single tail read succeeds, then is replaced with the new board; it is not painted early.
 A tail whose sequence or size is inconsistent fails as an error and is read again on the next poll. Later refreshes
 page forward from the newest event held. A workstream with no event among those read since a truncated
