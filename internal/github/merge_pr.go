@@ -39,6 +39,7 @@ type MergeTarget struct {
 	Approvers         []string
 	RequiredAI        []string
 	RequiredAIAliases map[string][]string
+	AICheckRuns       bool
 	ClassicProtection string
 	Answered          []flow.AnsweredThread
 }
@@ -124,11 +125,9 @@ func (g GH) MergePreview(ctx context.Context, target MergeTarget) (MergePreview,
 }
 
 func (g GH) manualMergeChecks(ctx context.Context, target MergeTarget, snap *Snapshot, required []mergeRequiredCheck) error {
-	query := requiredChecksQuery
-	if slices.ContainsFunc(required, func(check mergeRequiredCheck) bool { return check.IntegrationID != 0 }) {
-		query = mergeChecksQuery
-	}
-	obs, err := g.readRequiredChecks(ctx, target.Host, snap, query)
+	snap.CheckRunApps = target.AICheckRuns
+	appIDs := slices.ContainsFunc(required, func(check mergeRequiredCheck) bool { return check.IntegrationID != 0 })
+	obs, err := g.readRequiredChecks(ctx, target.Host, snap, checksQuery(appIDs, target.AICheckRuns))
 	if err != nil {
 		return errors.New("required checks are unavailable for the current head")
 	}
@@ -203,11 +202,9 @@ func (g GH) manualMergeReviews(ctx context.Context, target MergeTarget, snap *Sn
 	if peopleCount < requiredApprovals || !eligible {
 		return mergeRefusal("not enough current-head approvals")
 	}
-	required := flow.ReviewSettings{RequiredAIReviewers: target.RequiredAI, AIReviewerAliases: target.RequiredAIAliases}
+	required := flow.ReviewSettings{RequiredAIReviewers: target.RequiredAI, AIReviewerAliases: target.RequiredAIAliases, AIReviewerCheckRuns: target.AICheckRuns}
 	for _, login := range target.RequiredAI {
-		if !slices.ContainsFunc(activity.ReviewBodies, func(review ReviewBody) bool {
-			return qualifyingAIReview(review, required.RequiredAIReviewerLogins(login), snap.HeadSHA)
-		}) {
+		if !requiredAIReviewed(required, snap, activity.ReviewBodies, login) {
 			return fmt.Errorf("waiting for %s to review the current head", login)
 		}
 	}

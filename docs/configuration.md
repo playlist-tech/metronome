@@ -672,6 +672,16 @@ for chart checks and image upgrades.
   ends with "Not held for auto-merge: REASON." describing the state when the ask was raised. Changing aliases closes
   open review asks. Set it with `workstream set NAME --ai-reviewer-aliases "acme-reviewer=reviewer-bot,other;b=c"`
   (empty clears) or `--inherit review.ai_reviewer_aliases`.
+  `ai_reviewer_check_runs` (default `false`) lets a completed `success` or `neutral` check run on the current head
+  count as a required AI reviewer's review of that head when the GitHub App that posted it has a slug equal to the
+  reviewer's login or one of its `ai_reviewer_aliases` (normalised like `required_ai_reviewers`). It serves human
+  review readiness, the delegate-approval gate and the `merge_pr` required-reviewer check only: a check run never
+  approves, never settles findings or threads, is never matched by check name, and never counts from the
+  `github-actions` app. A workstream owner or instance operator sets it with
+  `workstream set NAME --ai-reviewer-check-runs on|off`; turn it off with `--ai-reviewer-check-runs off` or restore
+  inheritance with `--inherit review.ai_reviewer_check_runs`. Changing it closes open review asks, and
+  `workstream list` shows `ai-reviewer-check-runs:on` when it is on. See
+  [AI reviewer check runs](review.md#ai-reviewer-check-runs).
   `approval_checks` (empty by default) names status contexts and check runs that are approval gates rather than
   CI. For example, a repository whose ruleset requires the commit statuses `Approval count` and `Required review`,
   which stay pending until a person approves the PR, sets `"approval_checks": ["Approval count", "Required review"]`.

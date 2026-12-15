@@ -119,3 +119,25 @@ inherited value. With no `approval_checks`, every required check counts exactly 
 `metronome workstream list` shows the setting in the review column as
 `approval-checks:Approval count/Required review`. The web board shows it on the workstream's overview card and in
 the workstream header, and `/v1/board` and `/v1/workstreams` return it as `review.approval_checks`.
+
+## AI reviewer check runs
+
+Some AI reviewers finish a pass by completing a check run on the head commit rather than submitting a GitHub
+review. With `review.ai_reviewer_check_runs` (`ai_reviewer_check_runs`, off by default) set, a check run counts as
+a required AI reviewer's review of the current head when all of these hold:
+
+- its status is `COMPLETED` and its conclusion is `SUCCESS` or `NEUTRAL`;
+- it is on the snapshot head commit;
+- the slug of the GitHub App that posted it, normalised like logins, equals the reviewer's
+  `required_ai_reviewers` login or one of its `ai_reviewer_aliases`, and is not `github-actions`.
+
+The check name is never matched. The poller reads the app slug through the existing required-checks query only
+while the setting is on. A counted check run's completion time joins the review reach time like a review's
+submission time.
+
+A check run only satisfies the "waiting for REVIEWER to review the current head" readiness step, including the
+delegate-approval gate and the `merge_pr` required-reviewer check. It is never an approval: a person or a
+`merge.approvers` delegate still has to approve, and threads opened by the reviewer, verdict blockers and approval
+cover behave as before. A workstream owner or instance operator turns it on with
+`workstream set NAME --ai-reviewer-check-runs on`, and off with `--ai-reviewer-check-runs off` or
+`--inherit review.ai_reviewer_check_runs`. Run tokens cannot change it.
