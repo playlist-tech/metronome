@@ -2,12 +2,45 @@
  "request": "cg-d1d837d1",
  "status": "running",
  "ask": "playlist-tech/metronome, off main@75c5d61, ONE draft PR. AB#1606145 part 1 of 2: review.promotion_failures off|record (ask refused), built from the approved spec on code-generator/cg-4db04a32 minus R4/A6 and all ask parts; no ask_after setting; keep tick safety-net clears; size aim <=600, stop >1000; PR draft forever; PR body rules (## Security Impact exact, part 1 of 2, off by default, workstream owner setting, no Slack links).",
- "investigation": {},
+ "investigation": {
+  "playlist-tech/metronome": {
+   "default_branch": "main",
+   "head": "75c5d61",
+   "ci": "GitHub Actions .github/workflows/ci.yml (gofmt :22, vet :23, go test -race :24; postgres, windows, helm, browser jobs)",
+   "codeowners": "none",
+   "build": "Go module go.mod",
+   "facts": [
+    "promoteDraft internal/github/draft_promotion.go:77; notes :87 history, :95 mark; draftPromotionEligible :58; DraftPromotionTracker.begin :25; called poll.go:607; endReviewHold call poll.go:567; trackerPost poll.go:1178",
+    "endReviewHold internal/github/review_hold.go:116-163, postReviewHold :166-182",
+    "ReviewSettings review.go:309, DefaultReviewSettings :331, PartialReviewSettings :403, MergeWith :562 (promote_drafts :573), SetReviewSettings :727",
+    "reviewFields settings.go:169 (promote_drafts :171); inherit closeWorkstreamReplyAsks settings.go:385-387",
+    "Slice.ReviewHold state.go:318, ReviewHoldGen :319; apply switch events.go:464; EvWorkstreamReviewSet events.go:602",
+    "holdRequestID review_hold.go:92; RecordReviewHold :125; closeWorkstreamReplyAsks :228; ReviewHoldClearReason :263; applyReviewHold :278",
+    "executeScoped engine.go:366, requestStart :392; tick commands.go:2536, AskReply loop :2637-2645",
+    "rename.go:262 ReviewHold repoIdentity; rename_internal_test.go renameFieldClassification :298, TestRenameStructuredStateInventory :50, TestRenameTypeInventory :567",
+    "api routes review-hold server.go:829-834; Board.Slices server.go:39; SliceView item_dependencies.go:179; permissions_test.go:128 github-event list",
+    "status lines criteria.go:199-200; cli.go usage :131, flag :2751, handling :3011-3012",
+    "Redact githubapp/app.go:639; GH.call project.go:46",
+    "instance config explicit wire struct internal/instance/config.go:215-252 (not wired)",
+    "docs/configuration.md:715-722, docs/runners.md:29 and :1210, SPEC.md:1448",
+    "TestPromoteDraftOffMatchesNoPromoter draft_promotion_test.go:147; TestAIReviewerCheckRunsReplay ai_reviewer_check_runs_test.go:53",
+    "PR template headings Summary/Files Changed/Security Impact/Decisions/Open questions"
+   ]
+  }
+ },
  "questions": [],
  "answers": null,
- "assumptions": [],
- "spec_rounds": 0,
- "spec_tests": [],
+ "assumptions": [
+  "See spec.md Assumptions 1-9: review.promotion_failures off|record (ask refused); zero-value default for byte-identical off; CLI flag only, no instance config; Since kept across reason change and check flaps; redaction+300 rune cap at poller and engine; fixed clear reasons; no ui/; shared registries edited minimally beside review-hold entries because of #667; AB#1606145 cited in PR body as asked."
+ ],
+ "spec_rounds": 1,
+ "spec_tests": [
+  {
+   "round": 1,
+   "traceability": "pass: R1:A1,A2 R2:A3,A4 R3:A4,A5 R5:A3 R6:A7 R7:A8 R8:A9 R9:A10; R4/A6 intentionally absent (part 2); every check names playlist-tech/metronome",
+   "grounding": "pass: all existing refs verified by grep at 75c5d61 (investigation.facts); new files, types, events, routes and tests marked as created"
+  }
+ ],
  "spec_reopened": false,
  "builders": [],
  "pull_requests": []
