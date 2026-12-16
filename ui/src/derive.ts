@@ -84,6 +84,9 @@ export function lookupBoard(board: Board, events: EventState) {
 }
 
 export type Lookup = ReturnType<typeof lookupBoard>;
+export function itemRelease(lookup: Lookup, itemID: string) {
+  return lookup.openReleases.get(itemID) ?? (lookup.itemSlices.get(itemID) ?? []).map(slice => lookup.openSliceReleases.get(slice.id)).find(Boolean);
+}
 export function subjectItem(subject: Subject | undefined, lookup: {
   items: Map<string | undefined, Item>; slices: Map<string | undefined, Slice>;
 }): Item | undefined {

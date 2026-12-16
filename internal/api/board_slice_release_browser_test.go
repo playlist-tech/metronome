@@ -94,3 +94,51 @@ func TestBoardPageSliceReleaseLastSlicePending(t *testing.T) {
 		}
 	}
 }
+
+func TestBoardPageSliceReleaseItemDialogRun(t *testing.T) {
+	boardBrowserPath(t)
+	limits := flow.DefaultConfig().Limits.Stages()
+	limits.Release = 5
+	releaseSection := func(page *boardBrowser, id string) string {
+		section := boardDialogSection("Release")
+		page.open("/items/" + id + "?workstream=example")
+		page.waitFor(section)
+		return section
+	}
+	t.Run("slice gate on", func(t *testing.T) {
+		snapshot := api.Board{
+			Workstreams:  []flow.WorkstreamView{{Name: "example", Limits: limits}},
+			LeaseSeconds: 900,
+			ReleaseRuns:  []flow.Run{{ID: "R9", ItemID: "I3", ReleaseSlice: "I3.1", RunnerID: "deploy", LeaseUntil: time.Now().Add(10 * time.Minute)}},
+			Items: []flow.Item{{ID: "I3", Workstream: "example", Status: flow.ItemExecuting, Title: "Gated item I3", Owner: "pat",
+				HoldsRelease: true, SliceReleaseSlot: true, ReleaseAttempts: 1, Slices: []string{"I3.1", "I3.2"},
+				ReleaseWait: &flow.ReleaseWait{Kind: "slice", Text: "Waiting on the release of slice I3.1"}}},
+			Slices: []flow.Slice{
+				{ID: "I3.1", ItemID: "I3", Status: flow.SliceMerged, Title: "Publish", Release: true, ReleasePending: true},
+				{ID: "I3.2", ItemID: "I3", Status: flow.SliceQueued, Title: "Consume", WaitsOn: []string{"I3.1"}},
+			},
+		}
+		page := openBoardBrowser(t, boardSnapshotServer(t, nil, snapshot))
+		section := releaseSection(page, "I3")
+		page.check(fmt.Sprintf(`(%s).innerText.includes('claimed by deploy · R9')`, section))
+		page.check(fmt.Sprintf(`(%s).querySelectorAll('.lease-countdown').length === 1 &&
+			/^release · \d+m( \d+s)? left$/.test((%s).querySelector('.lease-countdown').textContent)`, section, section))
+	})
+	t.Run("slice gate off", func(t *testing.T) {
+		snapshot := api.Board{
+			Workstreams:  []flow.WorkstreamView{{Name: "example", Limits: limits}},
+			LeaseSeconds: 900,
+			ReleaseRuns:  []flow.Run{{ID: "R5", ItemID: "I8", RunnerID: "deploy", LeaseUntil: time.Now().Add(10 * time.Minute)}},
+		}
+		for _, id := range []string{"I8", "I9"} {
+			snapshot.Items = append(snapshot.Items, flow.Item{ID: id, Workstream: "example", Status: flow.ItemReleasing, Title: "Item " + id,
+				Owner: "pat", HoldsRelease: true, ReleaseAttempts: 1, Slices: []string{id + ".1"}})
+			snapshot.Slices = append(snapshot.Slices, flow.Slice{ID: id + ".1", ItemID: id, Status: flow.SliceMerged, Title: "Publish"})
+		}
+		page := openBoardBrowser(t, boardSnapshotServer(t, nil, snapshot))
+		section := releaseSection(page, "I8")
+		page.check(fmt.Sprintf(`(%s).innerText.includes('claimed by deploy · R5') && (%s).querySelectorAll('.lease-countdown').length === 1`, section, section))
+		section = releaseSection(page, "I9")
+		page.check(fmt.Sprintf(`(%s).innerText.includes('Attempts: 1') && !(%s).querySelector('.lease-countdown') && !(%s).innerText.includes('claimed by')`, section, section, section))
+	})
+}
