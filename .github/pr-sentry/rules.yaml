@@ -9,9 +9,10 @@ use:
                         'internal/oidc/**', 'internal/identity/**', 'internal/githubapp/**', 'internal/secretenv/**',
                         '**/*auth*.go', '**/*session*.go', '**/*permission*.go', '**/*token*.go', '**/*credential*',
                         '**/*login*.go', '**/*collaborator*.go', '**/*member*.go', '**/*access*.go', '**/owner*.go',
-                        '**/*approv*.go', '**/*merge*.go', 'internal/flow/plangate.go',
+                        '**/*approv*.go', '**/*merge*.go', '**/*review*.go', '**/*required_check*.go',
+                        'internal/flow/plangate.go', 'internal/flow/rules.go', 'internal/api/server.go',
                         'ui/src/session*.ts',
-                        'Dockerfile', '.github/release/**', 'scripts/release/**',
+                        'Dockerfile', 'deploy/**', '.github/release/**', 'scripts/release/**',
                         'go.mod', 'go.sum', 'ui/package.json', 'ui/package-lock.json', 'ui/.nvmrc']
   - policy: council-approval@v1
   - policy: docs-only@v2
@@ -26,6 +27,14 @@ rules:
       - name: maintainer-decides
         expr: "false"
         message: The architecture, board contract, contribution rules and licence change only with the maintainer
+  - name: agent-instructions
+    kind: guard
+    match:
+      paths: ['AGENTS.md', 'CLAUDE.md', '**/AGENTS.md', '**/CLAUDE.md', 'SPEC.md', 'docs/runners.md']
+    checks:
+      - name: person-reviews
+        expr: "false"
+        message: The instructions agents follow and the spec they cite change only after a person reviews them
 
 tests:
   - name: a small reviewed change is approved
@@ -72,6 +81,30 @@ tests:
         - { path: .github/release/stamps.sh, status: modified }
         - { path: scripts/release/publish.go, status: modified }
     expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: review, required-check and route-access code needs a person
+    facts:
+      pr: { title: "Loosen the verdict check", effective_changed_lines: 20 }
+      files:
+        - { path: internal/github/human_review.go, status: modified }
+        - { path: internal/github/review_verdict.go, status: modified }
+        - { path: internal/github/review_status.go, status: modified }
+        - { path: internal/github/required_checks.go, status: modified }
+        - { path: internal/flow/human_review.go, status: modified }
+        - { path: internal/flow/rules.go, status: modified }
+        - { path: internal/api/server.go, status: modified }
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: deployment chart defaults need a person
+    facts:
+      pr: { title: "Trust another proxy range", effective_changed_lines: 4 }
+      files: [{ path: deploy/helm/metronome/values.yaml, status: modified }]
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: agent instructions need a person even when docs-only
+    facts:
+      pr: { title: "Relax the review rule", effective_changed_lines: 8, types: [docs_only] }
+      files:
+        - { path: AGENTS.md, status: modified }
+        - { path: docs/runners.md, status: modified }
+    expect: { decision: human_review, failed: [agent-instructions/person-reviews] }
   - name: the board contract needs the maintainer
     facts:
       pr: { title: "Move the Review column", effective_changed_lines: 10, types: [docs_only] }
