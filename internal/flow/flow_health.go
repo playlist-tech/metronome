@@ -360,6 +360,15 @@ func (s *State) flowHealthNotifiedOccurrence(workstream string, key clusterKey) 
 	return ""
 }
 
+// FlowFindingDelivered reports whether a notifier has already delivered the finding's occurrence.
+func (s *State) FlowFindingDelivered(workstream string, f FlowFinding) bool {
+	if f.Occurrence == "" {
+		return false
+	}
+	key := clusterKey{component: workstream, key: f.Check + "." + strings.TrimSpace(f.Key)}
+	return s.flowHealthNotifiedOccurrence(workstream, key) == f.Occurrence
+}
+
 func (ws *Workstream) recordFlowHealthDrop(p findingsDropped, at time.Time) {
 	ws.flowHealthDrops = appendFlowHealthMark(ws.flowHealthDrops, noticeMark{Component: p.Component, Key: p.Key, At: at})
 }

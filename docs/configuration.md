@@ -1587,7 +1587,9 @@ field's source in `sources`. Notifications follow the [watcher rules](intake.md#
 health and the [Monitors dialog](board-stages.md) show each check's settings and current findings. `stage_age`
 does not fire yet; turning it on changes only what loop health shows. A round records and notifies at most 100
 findings; when the checks report more, `drop_streak` findings are held back first so other checks' findings,
-such as stopped loops, always go out, and the round's summary on loop health counts the findings held back.
+such as stopped loops, always go out. Among streaks, those a notifier has already delivered are held back before
+undelivered ones, so a streak past the first 100 still notifies. Loop health lists every finding, and the round's
+summary counts the findings held back.
 
 ### Stopped loops
 

@@ -217,15 +217,19 @@ func (b *findingBatch) notifyAbout(trigger NotifyTrigger, key clusterKey, itemID
 	}
 	window := b.spec.WindowDuration()
 	since := b.d.now.Add(-window)
-	stored := b.d.s.noticeMarks(b.workstream, b.source)
-	if b.renotify[key] {
-		stored = slices.DeleteFunc(slices.Clone(stored), func(m noticeMark) bool { return m.Component == key.component && m.Key == key.key })
-	}
-	marks := slices.Concat(stored, b.notices)
 	var delivered string
 	if occurrence != "" {
 		delivered = b.d.s.flowHealthNotifiedOccurrence(b.workstream, key)
 	}
+	stored := b.d.s.noticeMarks(b.workstream, b.source)
+	// A renotified occurrence notice clears only the delivered occurrence's marks: an undelivered earlier
+	// notice keeps its window mark, so the refire still waits out that window.
+	if b.renotify[key] && (occurrence == "" || delivered != "") {
+		stored = slices.DeleteFunc(slices.Clone(stored), func(m noticeMark) bool {
+			return m.Component == key.component && m.Key == key.key && (occurrence == "" || m.Occurrence == delivered)
+		})
+	}
+	marks := slices.Concat(stored, b.notices)
 	// An occurrence notice passes only the window marks of the occurrence a notifier delivered, so a notice
 	// that no notifier delivers is repeated once per window rather than once per round.
 	if trigger == NotifyNewCluster && slices.ContainsFunc(marks, func(m noticeMark) bool {

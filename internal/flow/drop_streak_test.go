@@ -187,6 +187,60 @@ func TestAnUndeliveredDropStreakHoldsBackARefiredStreakWithinTheWindow(t *testin
 	}
 }
 
+// The flow-health loop sends a streak that cleared and fired again with Renotify set; an undelivered earlier
+// notice must still hold the refire back until its window ends, while a delivered one does not.
+func TestARenotifiedRefireWaitsOutAnUndeliveredNoticesWindow(t *testing.T) {
+	h := dropStreakHarness(t)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	for range 3 {
+		h.dropSliceRun()
+	}
+	round := func(renotify bool) flow.Result {
+		findings := h.dropStreakFindings()
+		for i := range findings {
+			findings[i].Renotify = renotify
+		}
+		return h.ok(h.eng.RecordFlowFindings(ctx(), "default", findings))
+	}
+	clearAndRefire := func() {
+		c := h.claim("runner")
+		h.ok(h.eng.Submit(ctx(), "runner", "", c.RunID, "metronome/I1.1"))
+		h.ok(h.eng.PROpened(ctx(), "github", "", "I1.1", "acme/app", 10, "sha-1"))
+		h.ok(h.eng.ChecksCompleted(ctx(), "github", "", "I1.1", "sha-1", false))
+		if got := h.dropStreakFindings(); len(got) != 0 {
+			t.Fatalf("cleared streak still fires: %+v", got)
+		}
+		for range 3 {
+			h.dropSliceRun()
+		}
+	}
+	first := notices(t, round(false))
+	if len(first) != 1 {
+		t.Fatalf("first round = %+v", first)
+	}
+	clearAndRefire()
+	if got := h.dropStreakFindings(); len(got) != 1 || got[0].Occurrence == first[0].Occurrence {
+		t.Fatalf("refired findings = %+v", got)
+	}
+	wantEventTypes(t, round(true))
+	h.clock.advance(time.Hour)
+	wantEventTypes(t, round(true))
+	h.clock.advance(flow.DefaultWatchWindow)
+	again := notices(t, round(true))
+	if len(again) != 1 || again[0].Occurrence == first[0].Occurrence {
+		t.Fatalf("a renotified undelivered refire after the window = %+v", again)
+	}
+	n := again[0]
+	wantEventTypes(t, h.ok(h.eng.RecordFlowHealthNotified(ctx(), n.Workstream, n.Component, n.Key, n.Occurrence)), flow.EvFlowHealthNotified)
+
+	clearAndRefire()
+	refired := notices(t, round(true))
+	if len(refired) != 1 || refired[0].Occurrence == n.Occurrence {
+		t.Fatalf("a renotified refire after a delivered notice, within the window = %+v", refired)
+	}
+}
+
 func TestRecordFlowHealthNotifiedValidatesItsInput(t *testing.T) {
 	h := dropStreakHarness(t)
 	for _, c := range []struct{ workstream, key, occurrence string }{{"missing", "k", "R1"}, {"default", " ", "R1"}, {"default", "k", ""}} {

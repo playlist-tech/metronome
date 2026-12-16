@@ -519,3 +519,108 @@ func TestFlowHealthRoundCapsTheBatchAndKeepsOtherChecksFindingsOverAFullDropStre
 		t.Fatalf("notified %d keys, stopped loop %v", len(notified), notified[flow.FlowCheckStoppedLoops+".manager default"])
 	}
 }
+
+func flowHealthNotices(t *testing.T, eng *flow.Engine, after int64) []flow.WatchNotice {
+	t.Helper()
+	var out []flow.WatchNotice
+	for _, e := range eng.EventsAfter(after, 10000) {
+		if e.Type == flow.EvWatchNotified {
+			var notice flow.WatchNotice
+			if err := json.Unmarshal(e.Data, &notice); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, notice)
+		}
+	}
+	return out
+}
+
+func TestFlowHealthRoundGivesUndeliveredStreaksTheCapAheadOfDeliveredOnes(t *testing.T) {
+	a, deps := flowHealthHarness(t, nil)
+	ctx := t.Context()
+	if _, err := deps.eng.SetWorkstreamNotify(ctx, "operator", "", "default", []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deps.eng.SetWorkstreamFlowHealth(ctx, "operator", "", "default", flow.PartialFlowHealth{DropStreak: flow.PartialDropStreakCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(true)}}}); err != nil {
+		t.Fatal(err)
+	}
+	streaks := flow.MaxFlowFindingsPerBatch + 20
+	checks := []flowHealthCheck{{name: flow.FlowCheckDropStreak, fire: func(flowHealthInput) []flow.FlowFinding {
+		findings := make([]flow.FlowFinding, streaks)
+		for i := range findings {
+			findings[i] = flow.FlowFinding{Key: fmt.Sprintf("I%d", i+1), Summary: fmt.Sprintf("item I%d: runs dropped 3 times in a row", i+1), Tier: 2, Occurrence: fmt.Sprintf("R%d", i+1)}
+		}
+		return findings
+	}}}
+	loop := supervise.Loop{Name: "flow-health default", Kind: "flow_health", Workstream: "default", Every: time.Minute}
+	round := flowHealthRound("default", deps, checks)
+	loop.Round = func(ctx context.Context) error { return round(ctx, a) }
+	deps.health.Register([]supervise.Loop{loop})
+	want := fmt.Sprintf("1 of 1 checks on, %d findings, 20 held back by the %d-per-round cap", streaks, flow.MaxFlowFindingsPerBatch)
+
+	seq := deps.eng.LastSeq()
+	status := runFlowHealthLoop(t, a, deps, loop)
+	first := flowHealthNotices(t, deps.eng, seq)
+	if status.Summary != want || len(status.FlowHealth[0].Findings) != streaks || len(first) != flow.MaxFlowFindingsPerBatch {
+		t.Fatalf("first round = %q, %d listed, %d notified", status.Summary, len(status.FlowHealth[0].Findings), len(first))
+	}
+	seq = deps.eng.LastSeq()
+	status = runFlowHealthLoop(t, a, deps, loop)
+	second := flowHealthNotices(t, deps.eng, seq)
+	keys := map[string]bool{}
+	for _, notice := range second {
+		keys[notice.Key] = true
+	}
+	if status.Summary != want || len(status.FlowHealth[0].Findings) != streaks || len(second) != 20 ||
+		!keys[flow.FlowCheckDropStreak+fmt.Sprintf(".I%d", flow.MaxFlowFindingsPerBatch+1)] || !keys[flow.FlowCheckDropStreak+fmt.Sprintf(".I%d", streaks)] {
+		t.Fatalf("second round = %q, %d listed, notified %v", status.Summary, len(status.FlowHealth[0].Findings), keys)
+	}
+	seq = deps.eng.LastSeq()
+	if status = runFlowHealthLoop(t, a, deps, loop); deps.eng.LastSeq() != seq || status.Summary != want {
+		t.Fatalf("third round = %q, seq %d -> %d", status.Summary, seq, deps.eng.LastSeq())
+	}
+}
+
+func TestFlowHealthRoundHoldsBackARefiredUndeliveredStreakWithinTheWindow(t *testing.T) {
+	now := time.Now()
+	a, deps := flowHealthHarness(t, func() time.Time { return now })
+	ctx := t.Context()
+	if _, err := deps.eng.SetWorkstreamNotify(ctx, "operator", "", "default", []flow.NotifyTarget{{Notifier: "broken", Destination: "#oncall"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deps.eng.SetWorkstreamFlowHealth(ctx, "operator", "", "default", flow.PartialFlowHealth{DropStreak: flow.PartialDropStreakCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(true)}}}); err != nil {
+		t.Fatal(err)
+	}
+	occurrence := "R1"
+	checks := []flowHealthCheck{{name: flow.FlowCheckDropStreak, fire: func(flowHealthInput) []flow.FlowFinding {
+		if occurrence == "" {
+			return nil
+		}
+		return []flow.FlowFinding{{Key: "I1.1", Summary: "slice I1.1: runs dropped 3 times in a row", Tier: 2, ItemID: "I1", Occurrence: occurrence}}
+	}}}
+	loop := supervise.Loop{Name: "flow-health default", Kind: "flow_health", Workstream: "default", Every: time.Minute}
+	round := flowHealthRound("default", deps, checks)
+	loop.Round = func(ctx context.Context) error { return round(ctx, a) }
+	deps.health.Register([]supervise.Loop{loop})
+
+	if status := runFlowHealthLoop(t, a, deps, loop); status.Notices == nil || status.Notices.Failed != 1 || len(flowHealthNotices(t, deps.eng, 0)) != 1 {
+		t.Fatalf("first round = %+v notices %+v", status, status.Notices)
+	}
+	now, occurrence = now.Add(time.Minute), ""
+	runFlowHealthLoop(t, a, deps, loop)
+	// The streak cleared, so the round sends its refire with Renotify set.
+	occurrence = "R5"
+	for range 30 {
+		now = now.Add(time.Minute)
+		seq := deps.eng.LastSeq()
+		runFlowHealthLoop(t, a, deps, loop)
+		if deps.eng.LastSeq() != seq {
+			t.Fatalf("a refired streak notified within an undelivered notice's window: %+v", flowHealthNotices(t, deps.eng, seq))
+		}
+	}
+	now = now.Add(flow.DefaultWatchWindow)
+	runFlowHealthLoop(t, a, deps, loop)
+	if all := flowHealthNotices(t, deps.eng, 0); len(all) != 2 || all[1].Occurrence != "R5" {
+		t.Fatalf("after the window = %+v", all)
+	}
+}

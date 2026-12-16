@@ -529,6 +529,7 @@ component and key within 24 hours, a target's `on` triggers, muting through a re
 finding, and the same 30-second budget for every notifier in a round. A notifier that fails is counted in the loop's
 `notifications` on loop health and never fails the round. A round records at most 100 findings; when its checks
 report more, `drop_streak` findings are cut first so the other checks' findings are always recorded and notified,
+streaks a notifier has already delivered are cut before undelivered ones so a held-back streak gets a slot ahead of them,
 loop health still lists every finding, and the round's summary counts those held back. With `open_item` false, the default, a finding only
 notifies: it opens no Backlog item and takes no Ready capacity. With `open_item` true it also opens or joins a
 Backlog item like a watcher finding, owned by the workstream's first owner, and is dropped while Ready is full.

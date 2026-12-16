@@ -133,7 +133,11 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 		}
 		reporter.FlowHealthChecks(statuses)
 		reporter.NotifyTargets(targets)
-		batch, held := capFlowFindings(findings)
+		var batch []flow.FlowFinding
+		var held int
+		deps.eng.View(func(s *flow.State) {
+			batch, held = capFlowFindings(findings, func(f flow.FlowFinding) bool { return s.FlowFindingDelivered(workstream, f) })
+		})
 		if len(batch) > 0 {
 			res, err := deps.eng.RecordFlowFindings(ctx, workstream, batch)
 			if err != nil {
@@ -161,18 +165,23 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 
 // capFlowFindings fits one round's findings into a single RecordFlowFindings batch. Drop-streak findings go last and
 // are the ones cut, so a large streak count can never push another check's findings, such as stopped loops, out.
-func capFlowFindings(findings []flow.FlowFinding) (batch []flow.FlowFinding, held int) {
+// Streaks a notifier has already delivered are cut before undelivered ones, so they cannot keep later streaks from
+// ever notifying.
+func capFlowFindings(findings []flow.FlowFinding, delivered func(flow.FlowFinding) bool) (batch []flow.FlowFinding, held int) {
 	if len(findings) <= flow.MaxFlowFindingsPerBatch {
 		return findings, 0
 	}
-	var streaks []flow.FlowFinding
+	var pending, notified []flow.FlowFinding
 	for _, finding := range findings {
-		if finding.Check == flow.FlowCheckDropStreak {
-			streaks = append(streaks, finding)
-		} else {
+		switch {
+		case finding.Check != flow.FlowCheckDropStreak:
 			batch = append(batch, finding)
+		case delivered(finding):
+			notified = append(notified, finding)
+		default:
+			pending = append(pending, finding)
 		}
 	}
-	batch = append(batch, streaks...)
+	batch = slices.Concat(batch, pending, notified)
 	return batch[:flow.MaxFlowFindingsPerBatch], len(batch) - flow.MaxFlowFindingsPerBatch
 }

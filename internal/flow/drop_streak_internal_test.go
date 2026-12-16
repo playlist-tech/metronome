@@ -40,3 +40,29 @@ func TestDropStreakEndsAtASupersededRun(t *testing.T) {
 		t.Fatalf("a report did not end the streak: %+v", got)
 	}
 }
+
+func TestDropStreakFindingsListsEveryStreakPastTheBatchCap(t *testing.T) {
+	start := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+	s := NewState()
+	streaks := maxFindingsPerBatch + 20
+	for i := range streaks {
+		item := fmt.Sprintf("I%d", i+1)
+		s.Items[item] = &Item{ID: item, Workstream: DefaultWorkstream}
+		for j := range DefaultDropStreakThreshold {
+			id := fmt.Sprintf("R%d", i*DefaultDropStreakThreshold+j+1)
+			at := start.Add(time.Duration(j) * time.Minute)
+			s.Runs[id] = &Run{ID: id, Stage: "plan", ItemID: item, Closed: true, ClosedReason: CloseReleased, StartedAt: at, ClosedAt: at.Add(time.Second)}
+		}
+	}
+	got := s.DropStreakFindings(DefaultWorkstream)
+	if len(got) != streaks {
+		t.Fatalf("findings = %d, want %d", len(got), streaks)
+	}
+	keys := map[string]bool{}
+	for _, f := range got {
+		keys[f.Key] = true
+	}
+	if len(keys) != streaks || !keys[fmt.Sprintf("I%d", streaks)] {
+		t.Fatalf("findings missed streaks: %d distinct keys", len(keys))
+	}
+}

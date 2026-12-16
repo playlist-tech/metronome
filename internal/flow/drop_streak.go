@@ -112,9 +112,6 @@ func (s *State) DropStreakFindings(workstream string) []FlowFinding {
 			findings = append(findings, l.finding())
 		}
 	}
-	if len(findings) > maxFindingsPerBatch {
-		findings = findings[:maxFindingsPerBatch]
-	}
 	return findings
 }
 
