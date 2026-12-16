@@ -52,5 +52,13 @@
    "deadline": "2026-12-16T21:53:31Z"
   }
  ],
- "pull_requests": []
+ "pull_requests": [
+  {
+   "repo": "playlist-tech/metronome",
+   "url": "https://github.com/playlist-tech/metronome/pull/681",
+   "number": 681,
+   "draft": true,
+   "action": "pending"
+  }
+ ]
 }
