@@ -11,7 +11,7 @@ use:
                         '**/*login*.go', '**/*collaborator*.go', '**/*member*.go', '**/*access*.go', '**/owner*.go',
                         '**/*approv*.go', '**/*merge*.go', '**/*review*.go', '**/*required_check*.go',
                         'internal/flow/plangate.go', 'internal/flow/rules.go', 'internal/api/server.go',
-                        'ui/src/session*.ts',
+                        'ui/src/session*.ts', 'ui/src/SignIn*', 'ui/src/**/*SignIn*', 'ui/src/**/*Auth*', 'ui/src/**/*Login*',
                         'Dockerfile', 'deploy/**', '.github/release/**', 'scripts/release/**',
                         'go.mod', 'go.sum', 'ui/package.json', 'ui/package-lock.json', 'ui/.nvmrc']
   - policy: council-approval@v1
@@ -71,6 +71,11 @@ tests:
         - { path: internal/flow/access_requests.go, status: modified }
         - { path: internal/github/auto_merge_approval.go, status: modified }
         - { path: internal/flow/plangate.go, status: modified }
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: board sign-in UI needs a person
+    facts:
+      pr: { title: "Skip the sign-in prompt", effective_changed_lines: 12 }
+      files: [{ path: ui/src/SignIn.tsx, status: modified }]
     expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
   - name: release scripts and dependencies need a person
     facts:
