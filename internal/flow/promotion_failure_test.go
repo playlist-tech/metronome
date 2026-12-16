@@ -160,6 +160,9 @@ func TestPromotionFailureRecordIdempotent(t *testing.T) {
 }
 
 func TestPromotionFailureReasonRedactsAndCaps(t *testing.T) {
+	if reason := flow.PromotionFailureReason(strings.Repeat("x", flow.PromotionFailureReasonLimit-1) + " tail"); reason != strings.Repeat("x", flow.PromotionFailureReasonLimit-1) {
+		t.Fatalf("cut reason %q", reason)
+	}
 	reason := flow.PromotionFailureReason("denied ghp_abcdefghijklmnopqrstuvwxyz0123\n\n  " + strings.Repeat("é", 400))
 	if !strings.HasPrefix(reason, "denied [redacted] é") || utf8.RuneCountInString(reason) != flow.PromotionFailureReasonLimit {
 		t.Fatal(reason)

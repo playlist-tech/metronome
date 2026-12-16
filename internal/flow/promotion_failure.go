@@ -87,7 +87,7 @@ func (s ReviewSettings) PromotionFailureMode() string {
 func PromotionFailureReason(text string) string {
 	reason := strings.Join(strings.Fields(githubapp.Redact(text)), " ")
 	if runes := []rune(reason); len(runes) > PromotionFailureReasonLimit {
-		reason = string(runes[:PromotionFailureReasonLimit])
+		reason = strings.TrimSpace(string(runes[:PromotionFailureReasonLimit]))
 	}
 	return reason
 }
