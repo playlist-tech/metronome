@@ -761,6 +761,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		return eng.RaiseFlag(r.Context(), c.actor, c.requestID, req.Subject, req.Ask, req.Question, req.Owner)
 	}))
 	mux.HandleFunc("POST /v1/flags/{id}/resolve", command(func(r *http.Request, c call, req AnswerRequest) (flow.Result, error) {
+		if req.Choice != "" && eng.RaisedForFailedDeploy(r.PathValue("id")) {
+			return eng.ResolveDeployFailure(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Choice, req.Answer)
+		}
 		if req.Choice != "" {
 			return eng.ResolveReleaseFailure(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Choice, req.Answer)
 		}

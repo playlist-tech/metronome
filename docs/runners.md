@@ -1769,7 +1769,7 @@ specific item before managing its plan:
 | Tool | What you confirm |
 | --- | --- |
 | `add_collaborator`, `remove_collaborator` | Explicit `workstream` and `actor`, active collaborator list, owners and archive status. Requires an owner or operator; re-reads before posting and returns 409 on drift. Removal allows a recorded identity that has since collided. |
-| `answer_ask` | The open ask addressed to you, and the answer you can edit. Acknowledging an auto-approval notice does not affect whether you can send the plan back. |
+| `answer_ask` | The open ask addressed to you, the answer you can edit, and on a failed-deploy ask the `choice` you picked. Acknowledging an auto-approval notice does not affect whether you can send the plan back. |
 | `approve_plan` | The proposed slices and assumed answers at the shown revision and tier. Optional `decisions` entries of `{"decision": K, "answer": "TEXT"}` override baseline answers and are pinned with the revision after display. Changed answers that affect slices queue an amend and hold those slices. If a patch is pending, this tool instead approves the displayed patch at its exact amend revision and accepts no overrides. |
 | `send_back_plan` | The proposed or materialised slices, or the amend patch, at the shown revision, plus an editable reason. The owner or named approver can decline an eligible pending plan they did not propose, except a backlog-authored plan. Declining a patch requires its exact amend revision and requeues the amend. Baseline withdrawal is only for the owner of a non-backlog auto-approved plan before any slice is claimed or has a PR, and only while no patch is pending. The baseline verify notice is acknowledgement-only while a patch is pending; the amend approval ask is separate. |
 | `start_plan` | The explicitly specified ready item, its predicted tier, Plan usage and limit, and any backlog-authored slices that will be proposed. Refuses before confirmation at Plan capacity (including 0/0) or for a PR-backed item without earlier work. Rechecks eligibility, PR references and backlog scope before writing. Refuses omitted, empty and whitespace-only item IDs without selecting the next ready item. Does not claim a run. |
@@ -2938,9 +2938,10 @@ A failed release report raises a decide ask for the item owner. The ask offers f
 - `release-done`: finishes the release by hand, like `metronome release-done`.
 - `drop`: drops the item.
 
-In Slack, the Answer button on the failed-release ask opens a modal with a menu of the four choices (run-again is
-preselected) above the text field; the menu appears on this ask only, and the engine refuses a choice on any other
-ask. A Slack answer follows the same rules and the same request-ID replay as any Slack answer, and records the
+In Slack, the Answer button on the failed-release ask opens a modal with a menu of the four choices above the text
+field. No choice is preselected: the menu stays empty until the person picks one, and Slack will not submit the
+modal without a pick. The menu appears on this ask and on a failed-deploy ask only, and the engine refuses a
+release choice on any other ask. A Slack answer follows the same rules and the same request-ID replay as any Slack answer, and records the
 Slack decision audit. The board shows the commands rather than a button.
 
 The text is recorded as the ask's answer, prefixed with the choice for the last three, and appears in
@@ -3077,7 +3078,7 @@ The result is one JSON object:
 | Verdict | Needs | Effect on every item in the build |
 |---|---|---|
 | `done` | `summary` and at least one `evidence` link; no `ask` | The item finishes and records the same evidence |
-| `failed` | `summary` naming what failed | The item shows `failed` and its owner gets a decide ask; answering it queues the deploy again |
+| `failed` | `summary` naming what failed | The item shows `failed` and its owner gets a decide ask offering `run-again`, `fix-forward`, `deploy-done` and `drop`; a plain answer queues the deploy again (see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues)) |
 | `needs_person` | `ask` for the owner | The item shows `needs-person` and its owner gets a decide ask with that question |
 | `waiting` | `wake`: exactly one of `at` (RFC 3339) or `after` (a duration such as `30m`), between 1 minute and 30 days away; no `ask` or follow-ups | The run closes; the item shows `queued` with the wake time and is claimable again after it |
 
@@ -3092,6 +3093,44 @@ The item's Deploy status uses the board's `StageStatus` shape, in `/v1/board` as
 result's `link`, else its first evidence link, for example the pipeline run). The open run is `deploy_run`.
 Asks and the `deploying`, `asked` and `done` transitions reach the notifier and every publisher, so each
 adapter is observed the same way.
+
+### Choosing how a failed deploy continues
+
+A `failed` deploy result raises a decide ask for each item owner in the build. The ask offers four choices, picked
+the same way as on a failed release, with `metronome answer --choice CHOICE FLAG TEXT` (the flag may also follow
+`FLAG`) and `choice` on `POST /v1/flags/{id}/resolve`:
+
+- `run-again`: queues the deploy again. A plain answer with no `--choice` means the same, exactly as before.
+- `fix-forward`: accepted as a choice, but it does not add a follow-up slice to a failed deploy yet. It is refused
+  with a conflict and the ask stays open, so the owner picks another choice.
+- `deploy-done`: records the deploy as done by hand (a `deploy_recorded` event by the chooser, like
+  `metronome deploy record`), closes the item's other open asks and finishes the item, or moves it to wait for its
+  planned release's sign-off under `release.finish: release`.
+- `drop`: closes the item's open asks and drops the item, with the text as the reason.
+
+No choice is the default. An unanswered failed-deploy ask has no timeout and changes nothing: the item stays in
+Deploy waiting on a person and no watcher can claim it. The text is recorded as the ask's answer, prefixed with the
+choice for `deploy-done` and `drop`. MCP `answer_ask` takes the same `choice` on a failed-deploy ask and refuses one
+on any other ask before asking to confirm. In Slack the Answer modal on a failed-deploy ask shows the four choices,
+with none preselected, above the text field. The board's Deploy item shows the plain answer as the next step and
+`metronome answer --choice deploy-done FLAG "TEXT"` as the alternative, with all four choices in the explanation.
+`/v1/board` marks the item with `deploy_failure`, the ID of its open failed-deploy ask.
+
+The engine refuses `fix-forward`, `deploy-done` and `drop` with a conflict on any ask that is not the open ask
+raised by a `failed` result: a `needs_person` ask, a stall ask, an ask raised by hand and a failed-release ask
+are all refused, and a release choice such as `release-done` on a failed-deploy ask is refused as unknown.
+Failed-release asks keep their own choices and refusals unchanged.
+
+In sign-in mode, `deploy-done` and `drop` (and `fix-forward`, before its conflict) need the same authority as the
+failed-release choices: the item owner with an active workstream role, a distinct recorded item approver, or an
+instance operator, through the `deploy-choice` permission. Run tokens are refused for every choice, including
+`run-again` and a plain answer through the choice path. An ask addressee without that authority may still answer
+normally or choose `run-again`. Authority is checked before request-ID replay, and an authorized same-request-ID
+retry adds nothing.
+
+No new event type is written. The ask is recognised from the events already in the log: the decide ask raised in
+the same request as a `deploy_reported` event with verdict `failed`. A log written before this change therefore
+replays to the same state, and its open failed-deploy asks accept every choice and every plain answer.
 
 ### Run an adapter
 

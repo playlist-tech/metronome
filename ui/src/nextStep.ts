@@ -62,6 +62,12 @@ function nextStepAction(item: Item, slices: Slice[], flags: Ask[], lookup: Looku
     return [`metronome next --stage release --runner ${runner} --item ${id}`,
       wait?.kind === 'unclaimed' ? wait.text : 'Waiting for a release runner.', manual];
   }
+  if (item.status === 'deploying' && answerable && answerable.id === item.deploy_failure) {
+    const flag = shellArg(answerable.id);
+    return [`metronome answer ${flag} "ANSWER"`,
+      `Deploy failed: ${item.deploy?.line || 'no summary given'}. Waiting for ${answerable.owner} to choose on ${answerable.id}: run-again (a plain answer), fix-forward, deploy-done or drop (metronome answer --choice CHOICE ${flag} "TEXT").`,
+      `metronome answer --choice deploy-done ${flag} "TEXT"`];
+  }
   slices = slices.filter(slice => slice.status !== 'merged');
   if (answerable) return [`metronome answer ${shellArg(answerable.id)} "ANSWER"`, `Waiting for ${answerable.owner} to respond.`];
   const auto = slices.find(slice => slice.auto_merge_hold);
