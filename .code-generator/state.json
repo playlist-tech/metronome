@@ -1,0 +1,14 @@
+{
+  "request": "cg-d0c99493",
+  "status": "running",
+  "ask": "Build PART B3 (final part) of the opt-in per-slice release gate in playlist-tech/metronome off main 659fb46 as ONE DRAFT PR, AB#1604044: make the setter accept release.slice_gate: true everywhere; drop empty dependents line in CLI release text; docs describe gate as settable opt-in default false; failing-first tests; goldens byte-identical; <=300 non-generated lines; stay out of merge_pr.go, merge settings in flow/merge.go, human_review.go, review settings; leave as draft.",
+  "investigation": {},
+  "questions": [],
+  "answers": null,
+  "assumptions": [],
+  "spec_rounds": 0,
+  "spec_tests": [],
+  "spec_reopened": false,
+  "builders": [],
+  "pull_requests": []
+}
