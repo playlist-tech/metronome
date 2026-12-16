@@ -69,17 +69,19 @@ func newWatchNotification(boardURL string, notice flow.WatchNotice, target flow.
 	return n
 }
 
-func (a *app) notifyWatch(ctx context.Context, registry *instance.LoopRegistry, boardURL string, res flow.Result) {
-	sent, failures := a.sendWatchNotifications(ctx, registry, boardURL, res)
+func (a *app) notifyWatch(ctx context.Context, registry *instance.LoopRegistry, boardURL string, res flow.Result) []flow.WatchNotice {
+	sent, failures, undelivered := a.sendWatchNotifications(ctx, registry, boardURL, res)
 	supervise.ReporterFrom(ctx).Notified(sent, failures)
+	return undelivered
 }
 
-func (a *app) sendWatchNotifications(ctx context.Context, registry *instance.LoopRegistry, boardURL string, res flow.Result) (int, []string) {
+func (a *app) sendWatchNotifications(ctx context.Context, registry *instance.LoopRegistry, boardURL string, res flow.Result) (int, []string, []flow.WatchNotice) {
 	// One budget for every notifier in the round, so a hung notifier cannot hold off the next intake round.
 	round, cancel := context.WithTimeout(ctx, notifyRoundTimeout)
 	defer cancel()
 	sent := 0
 	var failures []string
+	var undelivered []flow.WatchNotice
 	for _, ev := range res.Events {
 		if ev.Type != flow.EvWatchNotified {
 			continue
@@ -89,6 +91,7 @@ func (a *app) sendWatchNotifications(ctx context.Context, registry *instance.Loo
 			failures = append(failures, "unreadable notification: "+err.Error())
 			continue
 		}
+		delivered := false
 		for _, target := range notice.Targets {
 			var err error
 			if round.Err() != nil {
@@ -102,9 +105,13 @@ func (a *app) sendWatchNotifications(ctx context.Context, registry *instance.Loo
 				continue
 			}
 			sent++
+			delivered = true
+		}
+		if !delivered {
+			undelivered = append(undelivered, notice)
 		}
 	}
-	return sent, failures
+	return sent, failures, undelivered
 }
 
 func (a *app) runNotifier(ctx context.Context, registry *instance.LoopRegistry, n watchNotification, notifier string) error {

@@ -199,7 +199,7 @@ func (b *findingBatch) escalates(itemID string, f Finding) bool {
 	return true
 }
 
-func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID string, f Finding, tier int) {
+func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID string, f Finding, tier int) bool {
 	var targets []NotifyTarget
 	for _, t := range b.spec.Notify {
 		if t.Fires(trigger) {
@@ -207,7 +207,7 @@ func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID stri
 		}
 	}
 	if len(targets) == 0 || b.muted(itemID) {
-		return
+		return false
 	}
 	window := b.spec.WindowDuration()
 	since := b.d.now.Add(-window)
@@ -215,7 +215,7 @@ func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID stri
 	if trigger == NotifyNewCluster && slices.ContainsFunc(marks, func(m noticeMark) bool {
 		return m.Component == key.component && m.Key == key.key && m.At.After(since)
 	}) {
-		return
+		return true
 	}
 	if b.spec.RateLimit > 0 {
 		recent := 0
@@ -226,7 +226,7 @@ func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID stri
 		}
 		if recent >= b.spec.RateLimit {
 			b.noticesHeld++
-			return
+			return false
 		}
 	}
 	notice := WatchNotice{
@@ -238,6 +238,7 @@ func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID stri
 	}
 	b.d.emit(EvWatchNotified, notice)
 	b.notices = append(b.notices, noticeMark{Component: key.component, Key: key.key, At: b.d.now})
+	return true
 }
 
 func (b *findingBatch) muted(itemID string) bool {

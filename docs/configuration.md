@@ -1614,8 +1614,10 @@ leaves Open, and the check never reads that timeout.
 - **Finding.** The key is the item or slice ID (dedupe key value `stage_age.ID`), the tier is 1 and the summary
   says why, for example `acme/app#7 slice 2 in Review for 9h, threshold 4h, no open ask`. The notification's
   `link` is the item's board page, `BOARD_URL/items/ITEM`, for an item or any of its slices.
-- **Held and cleared.** While the finding keeps firing it is held: no further notification or finding, even
-  after 24 hours. It clears when the item or slice leaves the stage, an ask that accounts for the wait opens, or
+- **Held and cleared.** Once a notifier has delivered the finding, or it is recorded on a Backlog item, it is
+  held while it keeps firing: no further notification or finding, even after 24 hours. A finding that reached
+  no notifier and opened no item, for example because every notifier failed or Ready was full, is not held
+  and is tried again on a later round. It clears when the item or slice leaves the stage, an ask that accounts for the wait opens, or
   the check is turned off; the next time it fires it notifies again. With `open_item` on, a finding within 24
   hours of the last one for the same key joins the Backlog item opened before.
 

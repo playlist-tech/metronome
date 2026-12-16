@@ -253,3 +253,60 @@ func TestFlowHealthStageAgeRoundNotifiesOnceWithAnItemLinkAndRecordsAFailedNotif
 		t.Fatalf("after leaving Backlog = %+v", status)
 	}
 }
+
+func TestFlowHealthStageAgeNoticeThatEveryNotifierFailsIsRetriedNextRound(t *testing.T) {
+	a, deps := flowHealthHarness(t)
+	now := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	engineConfig := flow.DefaultConfig()
+	engineConfig.Operators, engineConfig.Loops = []string{"operator"}, deps.registry
+	eng, err := flow.NewEngine(t.Context(), engineConfig, store.NewMemory(), clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.now, deps.eng = clock, eng
+	ctx := t.Context()
+	if _, err := eng.SetWorkstreamNotify(ctx, "operator", "", "default", []flow.NotifyTarget{{Notifier: "broken", Destination: "#oncall"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.SetWorkstreamFlowHealth(ctx, "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{
+		PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(true)}, Thresholds: flow.PartialStageAgeThresholds{Backlog: new("4h")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.SyncBacklog(ctx, "test", "", "", []flow.BacklogItem{{Ref: "acme/app#7", Title: "Export", Owner: "pat"}}); err != nil {
+		t.Fatal(err)
+	}
+	a.flowHealth = deps
+	loops := a.instanceLoops(instance.Config{Actor: "example", Workstreams: []instance.Workstream{{Name: "default"}}})
+	deps.health.Register(loops)
+
+	now = now.Add(9 * time.Hour)
+	status := runFlowHealthLoop(t, a, deps, loops[0])
+	if status.State != "healthy" || status.Notices == nil || status.Notices.Sent != 0 || status.Notices.Failed != 1 ||
+		!strings.Contains(status.Notices.LastError, "notifier broken for #oncall") {
+		t.Fatalf("status = %+v notices %+v", status, status.Notices)
+	}
+	holding := true
+	eng.View(func(s *flow.State) { holding = s.HoldsFlowFindings("default", flow.FlowCheckStageAge) })
+	if holding {
+		t.Fatal("a finding no notifier delivered is held")
+	}
+
+	if _, err := eng.SetWorkstreamNotify(ctx, "operator", "", "default", []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	status = runFlowHealthLoop(t, a, deps, loops[0])
+	if status.State != "healthy" || status.Notices.Sent != 1 || status.Notices.Failed != 1 {
+		t.Fatalf("retry = %+v notices %+v", status, status.Notices)
+	}
+	eng.View(func(s *flow.State) { holding = s.HoldsFlowFindings("default", flow.FlowCheckStageAge) })
+	if !holding {
+		t.Fatal("a delivered finding is not held")
+	}
+	now = now.Add(time.Minute)
+	if status = runFlowHealthLoop(t, a, deps, loops[0]); status.Notices.Sent != 1 {
+		t.Fatalf("a held finding notified again: %+v", status.Notices)
+	}
+}

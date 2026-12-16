@@ -362,14 +362,36 @@ func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check s
 			if !fresh || reported >= maxFindingsPerBatch {
 				continue
 			}
-			if err := r.record(i, ff); err != nil {
+			acted, err := r.record(i, ff)
+			if err != nil {
 				return err
 			}
 			reported++
-			event.Held = append(event.Held, heldFlowFinding{Key: key, Since: ff.Since})
+			if acted {
+				event.Held = append(event.Held, heldFlowFinding{Key: key, Since: ff.Since})
+			}
 		}
 		r.finish()
 		if len(event.Held) > 0 || len(event.Cleared) > 0 {
+			d.emit(EvFlowFindingsHeld, event)
+		}
+		return nil
+	})
+}
+
+func (e *Engine) ReleaseHeldFlowFindings(ctx context.Context, workstream, check string, keys []string) (Result, error) {
+	return e.execute(ctx, SystemActor, "", func(d *decider) error {
+		ws := d.s.Workstreams[workstream]
+		if ws == nil {
+			return errUnknown("workstream", workstream)
+		}
+		event := flowFindingsHeld{Workstream: workstream}
+		for _, key := range keys {
+			if _, held := ws.flowHealthHeld[key]; held && strings.HasPrefix(key, check+".") && !slices.Contains(event.Cleared, key) {
+				event.Cleared = append(event.Cleared, key)
+			}
+		}
+		if len(event.Cleared) > 0 {
 			d.emit(EvFlowFindingsHeld, event)
 		}
 		return nil

@@ -194,3 +194,56 @@ func TestStageAgeOpenItemOpensOneBacklogItemPerEpisode(t *testing.T) {
 		t.Fatalf("findings on the opened item = %d", n)
 	}
 }
+
+func TestStageAgeFindingThatReachesNoTargetIsNotHeldAndFiresOnALaterRound(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h")})
+	h.ok(h.eng.SetWorkstreamNotify(ctx(), "operator", "", "default", nil))
+	h.backlog(1)
+	h.clock.advance(2 * time.Hour)
+	wantEventTypes(t, h.stageAgeRound())
+	wantEventTypes(t, h.stageAgeRound())
+
+	h.ok(h.eng.SetWorkstreamNotify(ctx(), "operator", "", "default", []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}}))
+	result := h.stageAgeRound()
+	wantEventTypes(t, result, flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+	if got := notices(t, result); got[0].Key != "stage_age.I1" {
+		t.Fatalf("notice = %+v", got)
+	}
+	wantEventTypes(t, h.stageAgeRound())
+}
+
+func TestStageAgeReleasedFindingNotifiesAgain(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h")})
+	h.backlog(1)
+	h.clock.advance(2 * time.Hour)
+	wantEventTypes(t, h.stageAgeRound(), flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+	wantEventTypes(t, h.stageAgeRound())
+
+	wantEventTypes(t, h.ok(h.eng.ReleaseHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, []string{"stage_age.I1", "stage_age.I1", "stage_age.I9", "drop_streak.I1"})), flow.EvFlowFindingsHeld)
+	wantEventTypes(t, h.ok(h.eng.ReleaseHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, []string{"stage_age.I1"})))
+	h.eng = h.reload()
+	h.clock.advance(time.Minute)
+	result := h.stageAgeRound()
+	wantEventTypes(t, result, flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+	if got := notices(t, result); got[0].Title != "ACME-1 in Backlog for 2h1m, threshold 1h, no open ask" {
+		t.Fatalf("notice = %+v", got)
+	}
+	wantEventTypes(t, h.stageAgeRound())
+}
+
+func TestStageAgeOpenItemDroppedWhileReadyIsFullIsNotHeldAndOpensItsItemLater(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h")})
+	h.ok(h.eng.SetWorkstreamNotify(ctx(), "operator", "", "default", nil))
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{OpenItem: new(true)}}}))
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Ready: intp(1)}))
+	h.backlog(1)
+	h.clock.advance(2 * time.Hour)
+	wantEventTypes(t, h.stageAgeRound(), flow.EvFindingsDropped)
+	h.clock.advance(time.Minute)
+	wantEventTypes(t, h.stageAgeRound())
+
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Ready: intp(5)}))
+	wantEventTypes(t, h.stageAgeRound(), flow.EvItemAdded, flow.EvFindingRecorded, flow.EvFlowFindingsHeld)
+	h.clock.advance(time.Minute)
+	wantEventTypes(t, h.stageAgeRound())
+}

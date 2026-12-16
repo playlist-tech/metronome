@@ -59,7 +59,7 @@ func TestWatchNotificationsStayWithinTheRoundBudget(t *testing.T) {
 		flow.NotifyTarget{Notifier: "chat", Destination: "#last"},
 	)
 	start := time.Now()
-	sent, failures := a.sendWatchNotifications(t.Context(), notifierRegistry(t), "", res)
+	sent, failures, _ := a.sendWatchNotifications(t.Context(), notifierRegistry(t), "", res)
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("a hung notifier held the round for %s", elapsed)
 	}

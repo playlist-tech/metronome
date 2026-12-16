@@ -154,7 +154,7 @@ func (e *Engine) RecordFlowFindings(ctx context.Context, workstream string, find
 			return fail(CodeInvalid, "at most %d findings per report", maxFindingsPerBatch)
 		}
 		for i, ff := range findings {
-			if err := r.record(i, ff); err != nil {
+			if _, err := r.record(i, ff); err != nil {
 				return err
 			}
 		}
@@ -202,10 +202,10 @@ func (r *flowRecorder) check(i int, ff FlowFinding) (FlowHealthCheck, error) {
 	return check, nil
 }
 
-func (r *flowRecorder) record(i int, ff FlowFinding) error {
+func (r *flowRecorder) record(i int, ff FlowFinding) (bool, error) {
 	check, err := r.check(i, ff)
 	if err != nil {
-		return err
+		return false, err
 	}
 	d, batch, workstream := r.d, r.batch, r.workstream
 	tier := ff.Tier
@@ -216,25 +216,24 @@ func (r *flowRecorder) record(i int, ff FlowFinding) error {
 		f.Attributes[FlowHealthItemAttribute] = ff.ItemID
 	}
 	if err := f.validate(r.spec); err != nil {
-		return fail(CodeInvalid, "finding %d: %s", i+1, err.(*Error).Message)
+		return false, fail(CodeInvalid, "finding %d: %s", i+1, err.(*Error).Message)
 	}
 	key := clusterKey{component: workstream, key: f.Attributes[FlowHealthDedupeKey]}
 	if !check.OpenItem {
-		batch.notify(NotifyNewCluster, key, "", f, tier)
-		return nil
+		return batch.notify(NotifyNewCluster, key, "", f, tier), nil
 	}
 	if batch.repeatsLastFinding(key, f, r.recorded) {
-		return nil
+		return true, nil
 	}
 	if batch.wouldDrop(key) {
 		if r.dropped[key] || d.s.flowHealthDroppedRecently(workstream, key, d.now, r.spec.WindowDuration()) {
-			return nil
+			return false, nil
 		}
 		r.dropped[key] = true
 	}
-	batch.record(f)
+	acted := batch.record(f)
 	r.recorded[key] = f
-	return nil
+	return acted, nil
 }
 
 func (r *flowRecorder) finish() {

@@ -109,7 +109,17 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 			if err != nil {
 				return err
 			}
-			local.notifyWatch(ctx, deps.registry, deps.boardURL, res)
+			var unsent []string
+			for _, notice := range local.notifyWatch(ctx, deps.registry, deps.boardURL, res) {
+				if notice.ItemID == "" {
+					unsent = append(unsent, notice.Key)
+				}
+			}
+			if len(unsent) > 0 {
+				if _, err := deps.eng.ReleaseHeldFlowFindings(ctx, workstream, check.name, unsent); err != nil {
+					return err
+				}
+			}
 		}
 		if len(findings) > 0 {
 			res, err := deps.eng.RecordFlowFindings(ctx, workstream, findings)
