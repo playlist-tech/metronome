@@ -2301,9 +2301,13 @@ func TestACloseOfAStalledSlicesPRIsReported(t *testing.T) {
 		t.Fatalf("slice after releasing rework = %+v", sl)
 	}
 	gh[key].State = github.PRClosed
-	res := pollWithoutWrites(t, eng, transport, poll)
+	res := poll()
+	wantRecorded(t, res, "rework-guard")
+	if got := res.Recorded[0].Request; got.Reason != flow.ReworkGuardRelease {
+		t.Fatalf("the close of a held slice's PR must only release the rework loop guard: %+v", got)
+	}
 	assertReworkPRNote(t, res, "closed without merging", flow.SliceStalled)
-	if sl := slice(t, eng); sl.Status != flow.SliceStalled || sl.PR.HeadSHA != "aaa" {
+	if sl := slice(t, eng); sl.Status != flow.SliceStalled || sl.PR.HeadSHA != "aaa" || sl.ReworkGuardHeld() {
 		t.Fatalf("slice after the close = %+v", sl)
 	}
 	res = pollWithoutWrites(t, eng, transport, poll)

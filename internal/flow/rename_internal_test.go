@@ -329,7 +329,7 @@ func renameFieldClassification() map[string]string {
 			RuleMatch.RulePair{struct} Run.ClaimAuth{struct} Run.Dispatcher{struct}
 			Run.History{struct} Run.PlanHistory{struct} Run.ReleaseOutcome{struct}
 			Run.RefineHistory{struct} RefineHistory.Asks[]{struct}
-			Slice.Adopted{struct} Slice.BranchUpdate{struct} Slice.ChecksRerun{struct}
+			Slice.Adopted{struct} Slice.BranchUpdate{struct} Slice.ChecksRerun{struct} Slice.ReworkGuard{struct}
 			Slice.CommandTracking{struct} Slice.CriteriaMetadata{struct} Slice.DroppedPRMerged{struct}
 			Slice.HoldAsks[]{struct} Slice.ItemDependencies[]{struct} Slice.MergeAsk{struct}
 			Slice.MergeHold{struct} Slice.PR{struct} Slice.PendingCriteriaSync[]{struct}
@@ -458,7 +458,7 @@ func renameFieldClassification() map[string]string {
 			DroppedPRObservation.SliceID Flag.AnsweredBy Flag.Ask Flag.ID
 			Flag.Outcome Flag.Owner Flag.resolution Flag.itemID Handoff.By
 			Handoff.From Handoff.ID Handoff.Items[] Handoff.Previous{key}
-			Handoff.To Handoff.Workstream HeadAttempt.BaseSHA HeadAttempt.HeadSHA
+			Handoff.To Handoff.Workstream HeadAttempt.BaseSHA HeadAttempt.Guard HeadAttempt.HeadSHA
 			HeldThread.ID HeldThread.Path HistoryAsk.AnsweredBy HistoryAsk.ID
 			HistoryAsk.Type HistoryCommand.Author HistoryCommand.CommandID HistoryCommand.EntryID
 			HistoryCommand.Kind HistoryHandoff.By HistoryHandoff.ID HistoryPR.HeadSHA

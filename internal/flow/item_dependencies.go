@@ -118,6 +118,16 @@ func (s *State) blockMessage(sl *Slice, detailed bool) string {
 		return "held for a plan amend"
 	}
 	wait, hold := s.waitMessage(sl, detailed), HoldMessage(s.holdAsks(sl))
+	if sl.ReworkGuardHeld() {
+		if hold != "" {
+			hold += ", "
+		}
+		if sl.ReworkGuardPending() {
+			hold += "held: waiting for the rework loop guard to decide on the rework run that ended on a still-red head"
+		} else {
+			hold += "held: waiting for a re-run of the failed checks"
+		}
+	}
 	if wait != "" && hold != "" {
 		return wait + ", " + hold
 	}

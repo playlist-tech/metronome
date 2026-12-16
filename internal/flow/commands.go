@@ -2607,12 +2607,12 @@ func (d *decider) tick() {
 			}
 			continue
 		}
-		if !d.now.Before(r.LeaseUntil.Add(d.cfg.StallTimeout)) {
-			park(d.s.Slices[r.SliceID])
+		if sl := d.s.Slices[r.SliceID]; !d.now.Before(r.LeaseUntil.Add(d.cfg.StallTimeout)) && !sl.reworkGuardHeldAfterLeaseExpiry(r.LeaseUntil) {
+			park(sl)
 		}
 	}
 	for _, sl := range sortedSlices(d.s) {
-		if sl.Status == SliceStalled && !d.now.Before(sl.StalledAt.Add(d.cfg.StallTimeout)) {
+		if sl.Status == SliceStalled && !d.now.Before(sl.StalledAt.Add(d.cfg.StallTimeout)) && !sl.ReworkGuardHeld() {
 			park(sl)
 		}
 	}

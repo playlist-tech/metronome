@@ -883,6 +883,8 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 			return eng.BranchUpdateRequested(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA, req.BaseSHA, req.Attempt)
 		case "checks-rerun":
 			return eng.ChecksRerunRequested(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA, req.FailedAt)
+		case "rework-guard":
+			return eng.ReworkGuard(ctx, c.actor, c.requestID, flow.ReworkGuardRequest{SliceID: req.SliceID, HeadSHA: req.HeadSHA, Kind: req.Reason, Detail: req.Detail, FailedAt: req.FailedAt})
 		case "pr-rework":
 			return eng.PRRework(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA, req.Reason, req.Detail, flow.ReworkOutcome{
 				BaseSHA: req.BaseSHA, Attempt: req.Attempt, Permission: req.Permission, TimedOut: req.TimedOut,
