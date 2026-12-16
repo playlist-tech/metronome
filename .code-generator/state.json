@@ -1,15 +1,49 @@
 {
-  "request": "cg-8975b245",
-  "status": "running",
-  "ask": "playlist-tech/metronome: AB#1606145 part 2 of 2 — promotion_failures `ask` mode, review.promotion_failure_ask_after (15m default, 1m–7d), AskPromotion ask raised by tick, auto-close on clear, spec R4/A6, review-hold and merge-ask not-eligible clear tests; one draft PR off main@c22b99c.",
-  "started_at": "2026-12-16T23:38:29Z",
-  "investigation": {},
-  "questions": [],
-  "answers": null,
-  "assumptions": [],
-  "spec_rounds": 0,
-  "spec_tests": [],
-  "spec_reopened": false,
-  "builders": [],
-  "pull_requests": []
+ "request": "cg-8975b245",
+ "status": "running",
+ "ask": "playlist-tech/metronome: AB#1606145 part 2 of 2 \u2014 promotion_failures `ask` mode, review.promotion_failure_ask_after (15m default, 1m\u20137d), AskPromotion ask raised by tick, auto-close on clear, spec R4/A6, review-hold and merge-ask not-eligible clear tests; one draft PR off main@c22b99c.",
+ "started_at": "2026-12-16T23:38:29Z",
+ "investigation": {
+  "playlist-tech/metronome": {
+   "default_branch": "main",
+   "head": "c22b99c",
+   "ci": "GitHub Actions .github/workflows/ci.yml (gofmt :22, vet :23, go test -race :24; postgres, windows, others)",
+   "codeowners": "none (no CODEOWNERS at root or .github/)",
+   "build": "Go module go.mod; CONTRIBUTING.md:152 Before you push",
+   "facts": [
+    "part 1 shipped internal/flow/promotion_failure.go (consts :14-36, clear reasons :38, PromotionFailure :44 no AskID, RecordPromotionFailure :104 refuses mode != record at :112, ClearPromotionFailure :134, clearPromotionFailure :156, clearWorkstreamPromotionFailures :161, tickPromotionFailures :169, applyPromotionFailure :186)",
+    "review.go: PromotionFailures :312/:407, MergeWith mode switch :585-590 (off|record), hold_ask_after range :716, SetReviewSettings :739, off-clear :752",
+    "settings.go reviewFields :170, review.promotion_failures :172, inherit off-clear :391, InheritWorkstreamSettings :356",
+    "commands.go: ResolveFlag :1245, resolveFlag :1290 AskReply refusal :1320-1325, tickPromotionFailures call :2647, AskReply loop :2648-2656, raiseFlag :2701-2706, closeOpenFlags :2725",
+    "state.go AskType consts :49-58, Valid :60, sliceHistory :675 filter :739; Slice.PromotionFailure :320, Gen :321",
+    "events.go apply promotion :467, EvFlagRaised apply :1133",
+    "slack_asks.go post filter :173, SlackAsks :206, tickWouldCloseFlag :382-406, slackAskAction :427; slack_answers.go canAnswerSlackFlag :12 default false",
+    "proposals.go ProposeAction :275, prepareAnswer :310 refusal list :325",
+    "cli: cli.go usage :132, flag :2754, handling :3019, hold-ask-after parse :3006-3012; mcp_write.go AskReply :586; mcp_inbox.go inboxTools :51-53; serve_config_test.go:309 field list",
+    "internal/slack/asks.go hints :127-132; asks_test.go exists",
+    "github poller draft_promotion.go promoteDraft :87, recording :102, record/clear helpers :129-145, endPromotionFailure :147; poll.go :570",
+    "part-1 tests: flow promotion_failure_test.go (Settings :61, RecordIdempotent :92, ClearsInEngine :172...), github draft_promotion_test.go (Records :316, Clears :381 not-eligible only via promote_drafts off, KeepRecordOnChecksAlone :432, OffUnchanged :458), cli promotion_failure_test.go",
+    "docs: configuration.md:724-733, runners.md:29 and :1229-1235, SPEC.md:1449",
+    "PR template headings Summary/Files Changed/Security Impact/Decisions/Open questions",
+    "#683 touches cli.go usage :116, docs/configuration.md :923, docs/runners.md :2887, SPEC.md :318 \u2014 no overlap with our hunks"
+   ]
+  }
+ },
+ "questions": [],
+ "answers": null,
+ "assumptions": [
+  "See spec.md Assumptions 1-12: zero-value ask_after=15m with validation on the partial (60..604800s); AskID on the record set when applying flag_raised; tick raises once per record only while ChecksGreen and owner set; ask->record closes the ask; both clear paths close the ask; poller records in record and ask; no CODEOWNERS file; edits kept local because of #683."
+ ],
+ "spec_rounds": 1,
+ "spec_tests": [
+  {
+   "round": 1,
+   "traceability": "pass: R1:A1,A3 R2:A2,A3 R3:A4 R4:A5,A10 R5:A6 R6:A7 R7:A8 R8:A9 R9:A11 R10:A12; every check names playlist-tech/metronome",
+   "grounding": "pass after one fix (Engine.Answer -> Engine.ResolveFlag commands.go:1245, ProposeAction proposals.go:275); all other refs verified by grep at c22b99c (investigation.facts); new symbols/tests marked created",
+   "review": "pending"
+  }
+ ],
+ "spec_reopened": false,
+ "builders": [],
+ "pull_requests": []
 }
