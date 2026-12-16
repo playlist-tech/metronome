@@ -10,7 +10,8 @@ use:
                         '**/*auth*.go', '**/*session*.go', '**/*permission*.go', '**/*token*.go', '**/*credential*',
                         '**/*login*.go', '**/*collaborator*.go', '**/*member*.go', '**/*access*.go', '**/owner*.go',
                         '**/*approv*.go', '**/*merge*.go', '**/*review*.go', '**/*required_check*.go',
-                        'internal/flow/plangate.go', 'internal/flow/rules.go', 'internal/api/server.go',
+                        'internal/flow/plangate.go', 'internal/flow/rules.go', 'internal/api/server.go', 'internal/api/web.go',
+                        'internal/skill/**', '**/*redact*.go',
                         'ui/src/session*.ts', 'ui/src/SignIn*', 'ui/src/**/*SignIn*', 'ui/src/**/*Auth*', 'ui/src/**/*Login*',
                         'Dockerfile', 'deploy/**', '.github/release/**', 'scripts/release/**',
                         'go.mod', 'go.sum', 'ui/package.json', 'ui/package-lock.json', 'ui/.nvmrc']
@@ -97,6 +98,16 @@ tests:
         - { path: internal/flow/human_review.go, status: modified }
         - { path: internal/flow/rules.go, status: modified }
         - { path: internal/api/server.go, status: modified }
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: CSP, skill archive and redaction code needs a person
+    facts:
+      pr: { title: "Allow inline scripts", effective_changed_lines: 10 }
+      files:
+        - { path: internal/api/web.go, status: modified }
+        - { path: internal/skill/unpack.go, status: modified }
+        - { path: internal/skill/archive.go, status: modified }
+        - { path: internal/cli/redact_env.go, status: modified }
+        - { path: internal/cli/health_redact.go, status: modified }
     expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
   - name: deployment chart defaults need a person
     facts:
