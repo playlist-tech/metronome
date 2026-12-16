@@ -47,6 +47,7 @@ export function MyWork({ items, lookup, selection }: { items: Item[]; lookup: Lo
             ...(item.status === 'planning' && lookup.openPlans.get(item.id) ? [{ run: lookup.openPlans.get(item.id)!, state: 'planning' }] : []),
             ...(lookup.openReleases.get(item.id) ? [{ run: lookup.openReleases.get(item.id)!, state: 'release' }] : []),
             ...parts.flatMap(part => { const run = lookup.openRuns.get(part.id); return run ? [{ run, state: statusText(part.status) }] : []; }),
+            ...parts.flatMap(part => { const run = lookup.openSliceReleases.get(part.id); return run ? [{ run, state: 'release' }] : []; }),
           ];
           const prParts = parts.filter(part => part.pr);
           return <Box key={item.id} component="article" data-id={item.id} data-kind="item" className="my-work-row"

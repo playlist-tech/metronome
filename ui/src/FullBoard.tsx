@@ -491,7 +491,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
   </Accordion>;
   const testShown = !stagesOff.includes('Test');
   const slicesIn = (column: ReturnType<typeof sliceColumn>) => shown.slices.filter(slice => sliceColumn(slice, testShown) === column);
-  const releaseItems = shown.items.filter(item => item.holds_release);
+  const releaseItems = shown.items.filter(item => item.holds_release && item.status !== 'executing' || item.release_wait?.kind === 'slice');
   const releaseCards: ReactNode[] = [...releases.map(release => carrier(releaseCarry(release), release.id,
     <ReleaseCard {...{ release, selection, compact }} onSignOff={() => setConfirming(releaseCarry(release))} />)),
     ...(synthetic ? [] : releaseItems.map(render))];
@@ -534,7 +534,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
       case 'Test': return slicesIn('test');
       case 'Review': return slicesIn('review');
       case 'Deploy': return deploysOf(full).length + full.items.filter(item => item.status === 'awaiting_release' && !item.holds_release).length;
-      case 'Release': return full.items.filter(item => item.holds_release).length;
+      case 'Release': return full.items.filter(item => item.holds_release && item.status !== 'executing' || item.release_wait?.kind === 'slice').length;
       default: return 0;
     }
   };
