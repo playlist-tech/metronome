@@ -8,6 +8,8 @@ use:
       sensitive_paths: ['internal/store/**', '**/*.sql',
                         'internal/oidc/**', 'internal/identity/**', 'internal/githubapp/**', 'internal/secretenv/**',
                         '**/*auth*.go', '**/*session*.go', '**/*permission*.go', '**/*token*.go', '**/*credential*',
+                        '**/*login*.go', '**/*collaborator*.go', '**/*member*.go', '**/*access*.go', '**/owner*.go',
+                        '**/*approv*.go', '**/*merge*.go', 'internal/flow/plangate.go',
                         'ui/src/session*.ts',
                         'Dockerfile', '.github/release/**', 'scripts/release/**',
                         'go.mod', 'go.sum', 'ui/package.json', 'ui/package-lock.json', 'ui/.nvmrc']
@@ -50,6 +52,16 @@ tests:
         - { path: internal/flow/permissions.go, status: modified }
         - { path: internal/cli/serve_auth.go, status: modified }
         - { path: internal/flow/run_token.go, status: modified }
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: login, membership, access, approval and merge code needs a person
+    facts:
+      pr: { title: "Tidy access checks", effective_changed_lines: 20 }
+      files:
+        - { path: internal/cli/login_loopback.go, status: modified }
+        - { path: internal/flow/collaborators.go, status: modified }
+        - { path: internal/flow/access_requests.go, status: modified }
+        - { path: internal/github/auto_merge_approval.go, status: modified }
+        - { path: internal/flow/plangate.go, status: modified }
     expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
   - name: release scripts and dependencies need a person
     facts:
