@@ -229,6 +229,10 @@ func (s *State) SliceView(id string) Slice {
 		hold.Threads = slices.Clone(hold.Threads)
 		sl.ReviewHold = &hold
 	}
+	if sl.PromotionFailure != nil {
+		failure := *sl.PromotionFailure
+		sl.PromotionFailure = &failure
+	}
 	if sl.BranchUpdate != nil {
 		attempt := *sl.BranchUpdate
 		sl.BranchUpdate = &attempt
