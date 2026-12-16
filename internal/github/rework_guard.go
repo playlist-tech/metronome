@@ -21,7 +21,7 @@ func ReworkGuardStep(sl flow.Slice, snap *Snapshot, now time.Time) Step {
 		sl.PR.Repo != snap.Repo || sl.PR.Number != snap.Number || !sl.ReworkRunFinished() {
 		return Step{}
 	}
-	attempt := sl.ChecksRerun
+	attempt := sl.ReworkGuard
 	atHead := attempt != nil && attempt.HeadSHA == snap.HeadSHA
 	if atHead && attempt.Guard == flow.ReworkGuardRerun && !attempt.Resolved {
 		if snap.ChecksRead && snap.HeadChecks == ChecksFailure && snap.FailedAt.After(attempt.FailedAt) {

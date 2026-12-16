@@ -23,7 +23,7 @@ func TestReworkGuardRerunsOnceThenReleases(t *testing.T) {
 	if step := ReworkGuardStep(sl, snap, now); step.Kind != "rerun" {
 		t.Fatal(step)
 	}
-	sl.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", At: now, FailedAt: snap.FailedAt, Guard: flow.ReworkGuardRerun}
+	sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", At: now, FailedAt: snap.FailedAt, Guard: flow.ReworkGuardRerun}
 	if !sl.ReworkGuardHeld() {
 		t.Fatal("a re-run in flight must hold the slice")
 	}
@@ -38,7 +38,7 @@ func TestReworkGuardRerunsOnceThenReleases(t *testing.T) {
 		t.Fatal(step)
 	}
 	// Released and rework has not run again yet: nothing more fires.
-	sl.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", At: now, Guard: flow.ReworkGuardRerun, Resolved: true, ReleasedAt: now.Add(time.Minute)}
+	sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", At: now, Guard: flow.ReworkGuardRerun, Resolved: true, ReleasedAt: now.Add(time.Minute)}
 	sl.StalledAt = now
 	if step := ReworkGuardStep(sl, snap, now.Add(time.Hour)); step.Kind != "" {
 		t.Fatal(step)
@@ -48,11 +48,11 @@ func TestReworkGuardRerunsOnceThenReleases(t *testing.T) {
 	if step := ReworkGuardStep(sl, snap, now.Add(2*time.Hour)); step.Kind != "ask" {
 		t.Fatal(step)
 	}
-	sl.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", Guard: flow.ReworkGuardAsk, Resolved: true}
+	sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", Guard: flow.ReworkGuardAsk, Resolved: true}
 	if step := ReworkGuardStep(sl, snap, now.Add(2*time.Hour)); step.Kind != "" {
 		t.Fatalf("ask must be raised once per head: %v", step)
 	}
-	sl.ChecksRerun.HeadSHA = "older"
+	sl.ReworkGuard.HeadSHA = "older"
 	if step := ReworkGuardStep(sl, snap, now); step.Kind != "rerun" {
 		t.Fatalf("an attempt at another head must not count: %v", step)
 	}
@@ -88,5 +88,30 @@ func TestReworkGuardIgnoresOtherStates(t *testing.T) {
 	sl.Resume = flow.ResumeChecksFailed
 	if step := ReworkGuardStep(sl, snap, now); step.Kind != "" {
 		t.Fatalf("rework that no run has finished must proceed: %v", step)
+	}
+}
+
+// A guard attempt at a head must not read as the after-approval re-run's spent attempt, and the reverse.
+func TestReworkGuardAndAfterApprovalRerunAreIndependent(t *testing.T) {
+	settings := flow.DefaultMergeSettings()
+	resolveBase := func() string { return "" }
+
+	// Guard attempt recorded at the head: after-approval still gets its own re-run.
+	sl, snap, now := guardFixture()
+	sl.Status, sl.Rework, sl.PR.ApprovedSHA = flow.SliceApproved, false, "aaa"
+	sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", At: now, FailedAt: snap.FailedAt, Guard: flow.ReworkGuardRerun}
+	if step := MergeStep(sl, snap, settings, now, resolveBase); step.Kind != "rerun" {
+		t.Fatalf("a guard attempt suppressed the after-approval re-run: %v", step)
+	}
+	sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", At: now, Guard: flow.ReworkGuardAsk, Resolved: true}
+	if step := MergeStep(sl, snap, settings, now, resolveBase); step.Kind != "rerun" {
+		t.Fatalf("a guard ask suppressed the after-approval re-run: %v", step)
+	}
+
+	// After-approval attempt recorded at the head: the guard still gets its own one re-run.
+	sl, snap, now = guardFixture()
+	sl.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", At: now.Add(-time.Hour), FailedAt: snap.FailedAt.Add(-time.Hour)}
+	if step := ReworkGuardStep(sl, snap, now); step.Kind != "rerun" {
+		t.Fatalf("an after-approval attempt consumed the guard's re-run: %v", step)
 	}
 }

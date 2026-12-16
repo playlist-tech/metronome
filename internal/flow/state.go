@@ -326,6 +326,9 @@ type Slice struct {
 	ItemDependencies        []ItemDependency      `json:"item_dependencies,omitempty"`
 	BranchUpdate            *HeadAttempt          `json:"branch_update,omitempty"`
 	ChecksRerun             *HeadAttempt          `json:"checks_rerun,omitempty"`
+	// ReworkGuard is the rework loop guard's own per-head record, kept apart from ChecksRerun so the guard and the
+	// after-approval re-run each get their one attempt per head.
+	ReworkGuard *HeadAttempt `json:"rework_guard,omitempty"`
 
 	BranchUpdates         int      `json:"branch_updates,omitempty"`
 	PermissionReworkBases []string `json:"permission_rework_bases,omitempty"`

@@ -33,7 +33,7 @@ func (sl *Slice) ReworkRunFinished() bool {
 // ReworkGuardHeld reports whether the loop guard has a failed-check re-run in flight at the recorded head, which keeps
 // the slice from being claimed until the re-run reports or the grace period lapses.
 func (sl *Slice) ReworkGuardHeld() bool {
-	attempt := sl.ChecksRerun
+	attempt := sl.ReworkGuard
 	return sl.Rework && sl.PR != nil && attempt != nil && attempt.Guard == ReworkGuardRerun && !attempt.Resolved && attempt.HeadSHA == sl.PR.HeadSHA
 }
 
@@ -56,7 +56,7 @@ func (e *Engine) ReworkGuard(ctx context.Context, actor, requestID string, req R
 		if req.HeadSHA == "" || sl.PR.HeadSHA != req.HeadSHA || !sl.ReworkRunFinished() {
 			return fail(CodeConflict, "slice %s has no finished rework run at head %s", sl.ID, req.HeadSHA)
 		}
-		attempt := sl.ChecksRerun
+		attempt := sl.ReworkGuard
 		atHead := attempt != nil && attempt.HeadSHA == req.HeadSHA
 		if atHead && !attempt.ReleasedAt.IsZero() && !sl.StalledAt.After(attempt.ReleasedAt) {
 			return fail(CodeConflict, "rework has not run since the re-run at this head")
@@ -104,15 +104,15 @@ func shortSHA(sha string) string {
 func (s *State) applyReworkGuarded(sl *Slice, e Event, p mergeRequest) {
 	switch p.Reason {
 	case ReworkGuardRerun:
-		sl.ChecksRerun = &HeadAttempt{HeadSHA: p.HeadSHA, At: e.At, FailedAt: p.FailedAt, Guard: ReworkGuardRerun}
+		sl.ReworkGuard = &HeadAttempt{HeadSHA: p.HeadSHA, At: e.At, FailedAt: p.FailedAt, Guard: ReworkGuardRerun}
 	case ReworkGuardAsk:
 		at := e.At
-		sl.ChecksRerun = &HeadAttempt{HeadSHA: p.HeadSHA, At: at, FailedAt: p.FailedAt, Guard: ReworkGuardAsk, Resolved: true, Detail: p.Detail}
+		sl.ReworkGuard = &HeadAttempt{HeadSHA: p.HeadSHA, At: at, FailedAt: p.FailedAt, Guard: ReworkGuardAsk, Resolved: true, Detail: p.Detail}
 	case ReworkGuardRelease:
-		if attempt := sl.ChecksRerun; attempt != nil {
+		if attempt := sl.ReworkGuard; attempt != nil {
 			released := *attempt
 			released.Resolved, released.ReleasedAt = true, e.At
-			sl.ChecksRerun = &released
+			sl.ReworkGuard = &released
 		}
 	}
 	sl.Version++

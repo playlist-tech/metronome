@@ -329,7 +329,7 @@ func renameFieldClassification() map[string]string {
 			RuleMatch.RulePair{struct} Run.ClaimAuth{struct} Run.Dispatcher{struct}
 			Run.History{struct} Run.PlanHistory{struct} Run.ReleaseOutcome{struct}
 			Run.RefineHistory{struct} RefineHistory.Asks[]{struct}
-			Slice.Adopted{struct} Slice.BranchUpdate{struct} Slice.ChecksRerun{struct}
+			Slice.Adopted{struct} Slice.BranchUpdate{struct} Slice.ChecksRerun{struct} Slice.ReworkGuard{struct}
 			Slice.CommandTracking{struct} Slice.CriteriaMetadata{struct} Slice.DroppedPRMerged{struct}
 			Slice.HoldAsks[]{struct} Slice.ItemDependencies[]{struct} Slice.MergeAsk{struct}
 			Slice.MergeHold{struct} Slice.PR{struct} Slice.PendingCriteriaSync[]{struct}
