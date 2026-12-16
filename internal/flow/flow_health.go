@@ -153,6 +153,7 @@ func (e *Engine) RecordFlowFindings(ctx context.Context, workstream string, find
 		spec := d.s.flowHealthSpec(d, workstream)
 		batch := newFindingBatch(d, workstream, FlowHealthSource, spec)
 		recorded := map[clusterKey]Finding{}
+		dropped := map[clusterKey]bool{}
 		for i, ff := range findings {
 			check, known := settings.Check(ff.Check)
 			if !known {
@@ -175,6 +176,12 @@ func (e *Engine) RecordFlowFindings(ctx context.Context, workstream string, find
 			if check.OpenItem {
 				if batch.repeatsLastFinding(key, f, recorded) {
 					continue
+				}
+				if batch.wouldDrop(key) {
+					if dropped[key] || d.s.flowHealthDroppedRecently(workstream, key, d.now, spec.WindowDuration()) {
+						continue
+					}
+					dropped[key] = true
 				}
 				batch.record(f)
 				recorded[key] = f
@@ -201,6 +208,30 @@ func (b *findingBatch) repeatsLastFinding(key clusterKey, f Finding, recorded ma
 	return last.Summary == f.Summary && findingTier(last) == findingTier(f)
 }
 
+func (b *findingBatch) wouldDrop(key clusterKey) bool {
+	itemID := b.opened[key]
+	if itemID == "" {
+		if it := b.d.s.findingCluster(b.workstream, b.source, key, b.d.now, b.spec.WindowDuration()); it != nil {
+			itemID = it.ID
+		}
+	}
+	if itemID == "" {
+		return b.readyRoom <= 0
+	}
+	return b.stored(itemID) >= maxFindingsPerItem
+}
+
+func (s *State) flowHealthDroppedRecently(workstream string, key clusterKey, now time.Time, window time.Duration) bool {
+	ws := s.Workstreams[workstream]
+	if ws == nil {
+		return false
+	}
+	since := now.Add(-window)
+	return slices.ContainsFunc(ws.flowHealthDrops, func(m noticeMark) bool {
+		return m.Component == key.component && m.Key == key.key && m.At.After(since)
+	})
+}
+
 func (s *State) noticeMarks(workstream, source string) []noticeMark {
 	ws := s.Workstreams[workstream]
 	if ws == nil {
@@ -216,11 +247,19 @@ func (s *State) noticeMarks(workstream, source string) []noticeMark {
 }
 
 func (ws *Workstream) recordFlowHealthNotice(p WatchNotice, at time.Time) {
-	since := at.Add(-DefaultWatchWindow)
-	marks := slices.DeleteFunc(slices.Clone(ws.flowHealthNotices), func(m noticeMark) bool { return !m.At.After(since) })
-	marks = append(marks, noticeMark{Component: p.Component, Key: p.Key, At: at})
+	ws.flowHealthNotices = appendFlowHealthMark(ws.flowHealthNotices, noticeMark{Component: p.Component, Key: p.Key, At: at})
+}
+
+func (ws *Workstream) recordFlowHealthDrop(p findingsDropped, at time.Time) {
+	ws.flowHealthDrops = appendFlowHealthMark(ws.flowHealthDrops, noticeMark{Component: p.Component, Key: p.Key, At: at})
+}
+
+func appendFlowHealthMark(marks []noticeMark, mark noticeMark) []noticeMark {
+	since := mark.At.Add(-DefaultWatchWindow)
+	marks = slices.DeleteFunc(slices.Clone(marks), func(m noticeMark) bool { return !m.At.After(since) })
+	marks = append(marks, mark)
 	if len(marks) > maxNoticeMarks {
 		marks = marks[len(marks)-maxNoticeMarks:]
 	}
-	ws.flowHealthNotices = marks
+	return marks
 }

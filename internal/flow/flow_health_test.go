@@ -167,4 +167,32 @@ func TestFlowFindingsOpenItemDoesNotRepeatDropsOnceTheItemIsFull(t *testing.T) {
 	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{flowFinding(flow.FlowCheckDropStreak, "ready", "drop streak 499")})))
 	h.clock.advance(time.Minute)
 	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{flowFinding(flow.FlowCheckDropStreak, "ready", "drop streak 499")})))
+	for range 5 {
+		h.clock.advance(time.Minute)
+		wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", full)))
+	}
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{flowFinding(flow.FlowCheckDropStreak, "ready", "another past full")})))
+	h.eng = h.reload()
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", full)))
+	h.clock.advance(flow.DefaultWatchWindow + time.Minute)
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", full)), flow.EvItemAdded, flow.EvFindingRecorded)
+}
+
+func TestFlowFindingsOpenItemDropsAPersistentFindingOncePerWindowWhileReadyIsFull(t *testing.T) {
+	h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = notifyTestPolicy{} })
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Ready: intp(1)}))
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StoppedLoops: flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}}))
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{flowFinding(flow.FlowCheckStoppedLoops, "intake", "intake stopped")})), flow.EvItemAdded, flow.EvFindingRecorded)
+	merge := []flow.FlowFinding{flowFinding(flow.FlowCheckStoppedLoops, "merge", "merge stopped")}
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", append(merge, merge[0]))), flow.EvFindingsDropped)
+	for round := range 5 {
+		h.clock.advance(time.Minute)
+		wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{flowFinding(flow.FlowCheckStoppedLoops, "merge", fmt.Sprintf("merge stopped %d", round))})))
+	}
+	h.eng = h.reload()
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", merge)))
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{flowFinding(flow.FlowCheckStoppedLoops, "review", "review stopped")})), flow.EvFindingsDropped)
+
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Ready: intp(5)}))
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", merge)), flow.EvItemAdded, flow.EvFindingRecorded)
 }

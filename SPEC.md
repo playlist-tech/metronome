@@ -511,7 +511,8 @@ notifies: it opens no Backlog item and takes no Ready capacity. With `open_item`
 Backlog item like a watcher finding, owned by the workstream's first owner, and is dropped while Ready is full.
 A finding whose summary and tier match the last one on its open item within the 24-hour window is not recorded
 again, so a lasting condition adds one finding per window rather than one per round; a higher tier or a changed
-summary is recorded as usual.
+summary is recorded as usual. A finding that would be dropped (Ready is full or its item holds 500 findings) is
+dropped once per key per window: later rounds within 24 hours of that drop record no further `findings_dropped`.
 Loop health and the Monitors dialog show each check's settings and the findings it holds after the latest
 round; a check that reports nothing is clear. In this release no check fires, so turning a check on changes only
 what loop health shows. `workstream_flow_health_set` is forward-only; rollback requires restoring a

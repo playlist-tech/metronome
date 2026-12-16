@@ -1544,7 +1544,8 @@ instance file. It checks Metronome's own flow for the workstream with three chec
 - `enabled`: run the check.
 - `open_item`: also open a Backlog item for a finding. Off means a finding only notifies the workstream's
   default notification targets and takes no Ready capacity. On means a finding that repeats the summary and
-  tier of the last one on its open item within 24 hours is not recorded again; a higher tier or a new summary is.
+  tier of the last one on its open item within 24 hours is not recorded again; a higher tier or a new summary is. A finding dropped because Ready is full or its item
+  is full is dropped once per key per 24 hours, not once per round.
 
 Each of the six settings, named `flow_health.CHECK.enabled` and `flow_health.CHECK.open_item`, resolves from the
 workstream's own value, then `workstream_defaults.flow_health`, then the built-in off:
