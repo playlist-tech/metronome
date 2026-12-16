@@ -892,7 +892,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		case "pr-opened":
 			return eng.PROpened(ctx, c.actor, c.requestID, req.SliceID, req.Repo, req.Number, req.HeadSHA)
 		case "checks":
-			return eng.ChecksCompletedWith(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA, req.Success, req.Ready)
+			return eng.ChecksCompletedWithDetail(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA, req.Success, req.Ready, req.Detail)
 		case "ready-for-review":
 			return eng.ReadyForReviewWithDecision(ctx, c.actor, c.requestID, req.SliceID, req.Repo, req.Number, req.HeadSHA, req.ReviewHoldGen, req.ReviewDecision, req.ChangesRequested)
 		case "review-approvals":

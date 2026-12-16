@@ -39,6 +39,8 @@ type MergeSettings struct {
 	LandBeforeDependents bool `json:"land_before_dependents,omitempty"`
 	// "refuse" is stored empty and omitted for the same byte-identical replay.
 	ClassicProtection string `json:"classic_protection,omitempty"`
+	// "rework" is stored empty and omitted for the same byte-identical replay.
+	OnRedBeforeApproval string `json:"on_red_before_approval,omitempty"`
 }
 
 func DefaultMergeSettings() MergeSettings {
@@ -46,6 +48,10 @@ func DefaultMergeSettings() MergeSettings {
 }
 
 func (s MergeSettings) EvaluatesClassicProtection() bool { return s.ClassicProtection == "evaluate" }
+
+func (s MergeSettings) RerunsBeforeApproval() bool {
+	return s.OnRedBeforeApproval == "rerun_then_rework"
+}
 
 func (s MergeSettings) HoldTimeoutDuration() time.Duration {
 	if s.HoldTimeout == "" {
@@ -100,6 +106,7 @@ type PartialMergeSettings struct {
 	HoldTimeout          *string   `json:"hold_timeout,omitempty"`
 	LandBeforeDependents *bool     `json:"land_before_dependents,omitempty"`
 	ClassicProtection    *string   `json:"classic_protection,omitempty"`
+	OnRedBeforeApproval  *string   `json:"on_red_before_approval,omitempty"`
 }
 
 func (p PartialMergeSettings) Merge(settings MergeSettings) (MergeSettings, error) {
@@ -167,6 +174,18 @@ func (p PartialMergeSettings) MergeWith(settings MergeSettings, issues *validati
 			settings.ClassicProtection = "evaluate"
 		default:
 			if issues.Add(validation.Path(path, "classic_protection"), fail(CodeInvalid, "invalid classic_protection")) {
+				return settings
+			}
+		}
+	}
+	if p.OnRedBeforeApproval != nil {
+		switch *p.OnRedBeforeApproval {
+		case "", "rework":
+			settings.OnRedBeforeApproval = ""
+		case "rerun_then_rework":
+			settings.OnRedBeforeApproval = "rerun_then_rework"
+		default:
+			if issues.Add(validation.Path(path, "on_red_before_approval"), fail(CodeInvalid, "invalid on_red_before_approval")) {
 				return settings
 			}
 		}
@@ -304,8 +323,8 @@ func (e *Engine) ChecksRerunRequested(ctx context.Context, actor, requestID, sli
 		if err != nil {
 			return err
 		}
-		if !approvedFailure(sl) {
-			return fail(CodeConflict, "head is not approved with failing checks")
+		if !approvedFailure(sl) && !d.rerunsBeforeApproval(sl) {
+			return fail(CodeConflict, "head is not approved with failing checks, and re-run before approval is off")
 		}
 		if sl.ChecksRerun != nil && sl.ChecksRerun.HeadSHA == headSHA {
 			return fail(CodeConflict, "already attempted at this head")
@@ -313,6 +332,11 @@ func (e *Engine) ChecksRerunRequested(ctx context.Context, actor, requestID, sli
 		d.emit(EvChecksRerunRequested, mergeRequest{SliceID: sliceID, HeadSHA: headSHA, FailedAt: failedAt})
 		return nil
 	})
+}
+
+func (d *decider) rerunsBeforeApproval(sl *Slice) bool {
+	ws := d.s.Workstreams[sl.Workstream]
+	return (sl.Status == SlicePROpen || sl.Status == SliceInReview) && ws != nil && ws.MergeSettings().RerunsBeforeApproval()
 }
 
 func baseRework(reason string) bool {
