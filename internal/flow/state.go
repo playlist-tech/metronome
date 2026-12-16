@@ -326,6 +326,12 @@ type Slice struct {
 	ItemDependencies        []ItemDependency      `json:"item_dependencies,omitempty"`
 	BranchUpdate            *HeadAttempt          `json:"branch_update,omitempty"`
 	ChecksRerun             *HeadAttempt          `json:"checks_rerun,omitempty"`
+	// ReworkGuard is the rework loop guard's own per-head record, kept apart from ChecksRerun so the guard and the
+	// after-approval re-run each get their one attempt per head.
+	ReworkGuard *HeadAttempt `json:"rework_guard,omitempty"`
+	// HandedOff marks the last run as released by a handoff to another runner, which the loop guard does not count
+	// as a finished rework run.
+	HandedOff bool `json:"handed_off,omitempty"`
 
 	BranchUpdates         int      `json:"branch_updates,omitempty"`
 	PermissionReworkBases []string `json:"permission_rework_bases,omitempty"`
@@ -411,7 +417,7 @@ func (sl *Slice) clearKeptApproval() {
 }
 
 func (s *Slice) claimable() bool {
-	return !s.AmendHold && (s.Status == SliceQueued || s.Status == SliceStalled) && len(s.WaitsOn) == 0
+	return !s.AmendHold && (s.Status == SliceQueued || s.Status == SliceStalled) && len(s.WaitsOn) == 0 && !s.ReworkGuardHeld()
 }
 
 type Dependency struct {

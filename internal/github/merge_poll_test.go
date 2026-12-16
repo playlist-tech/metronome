@@ -222,6 +222,10 @@ type checksPollFixture struct {
 	response      []byte
 	unavailable   bool
 	approved      bool
+	draft         bool
+	conflicting   bool
+	head          string
+	state         string
 	engine        *flow.Engine
 	merges        *fakeMerges
 	poller        github.Poller
@@ -232,7 +236,7 @@ const lintFailureAt = "2026-12-01T09:01:00Z"
 
 func newChecksPollFixture(t *testing.T) *checksPollFixture {
 	t.Helper()
-	fixture := &checksPollFixture{now: time.Date(2026, 12, 1, 9, 2, 0, 0, time.UTC), merges: &fakeMerges{}}
+	fixture := &checksPollFixture{now: time.Date(2026, 12, 1, 9, 2, 0, 0, time.UTC), head: "aaa", merges: &fakeMerges{}}
 	now := func() time.Time { return fixture.now }
 	var err error
 	fixture.engine, err = flow.NewEngine(t.Context(), operatedConfig(), store.NewMemory(), now)
@@ -247,7 +251,15 @@ func newChecksPollFixture(t *testing.T) *checksPollFixture {
 			if fixture.approved {
 				reviews = `{"id":"review-1","author":{"login":"rev"},"state":"APPROVED","commit":{"oid":"aaa"}}`
 			}
-			return fmt.Appendf(nil, `[{"number":7,"reviewDecision":"","headRefOid":"aaa","state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"UNSTABLE","statusCheckRollup":[%s],"reviews":[%s]}]`, fixture.rollup, reviews), nil
+			mergeable, mergeState := "MERGEABLE", "UNSTABLE"
+			if fixture.conflicting {
+				mergeable, mergeState = "CONFLICTING", "DIRTY"
+			}
+			state := fixture.state
+			if state == "" {
+				state = "OPEN"
+			}
+			return fmt.Appendf(nil, `[{"number":7,"reviewDecision":"","headRefOid":%q,"state":%q,"isDraft":%t,"mergeable":%q,"mergeStateStatus":%q,"statusCheckRollup":[%s],"reviews":[%s]}]`, fixture.head, state, fixture.draft, mergeable, mergeState, fixture.rollup, reviews), nil
 		case "graphql":
 			if fixture.unavailable {
 				return nil, fmt.Errorf("read failed: ghs_%s\n", strings.Repeat("x", 36))
@@ -255,7 +267,7 @@ func newChecksPollFixture(t *testing.T) *checksPollFixture {
 			if fixture.response != nil {
 				return fixture.response, nil
 			}
-			return requiredNodesPage("aaa", fixture.nodes), nil
+			return requiredNodesPage(fixture.head, fixture.nodes), nil
 		default:
 			t.Fatalf("unexpected gh args %q", args)
 			return nil, nil
@@ -265,8 +277,10 @@ func newChecksPollFixture(t *testing.T) *checksPollFixture {
 		branchOnlySource
 		github.RequiredCheckReader
 	}{branchOnlySource{gh}, gh}
+	reviews := settledReviews(&github.Snapshot{})
+	reviews.head = func() string { return fixture.head }
 	fixture.poller = github.Poller{Client: mergePollClient(fixture.engine), Source: source, Merges: fixture.merges, Now: now,
-		Reviews: settledReviews(&github.Snapshot{HeadSHA: "aaa"})}
+		Reviews: reviews}
 	return fixture
 }
 
