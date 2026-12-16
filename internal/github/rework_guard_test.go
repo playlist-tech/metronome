@@ -168,3 +168,38 @@ func TestReworkGuardReleasesPendingHoldWhenHeadNoLongerFails(t *testing.T) {
 		t.Fatal(step)
 	}
 }
+
+// A run that pushed a still-red head reconcile has not recorded is guarded at the provider's head.
+func TestReworkGuardActsOnUnrecordedRedHead(t *testing.T) {
+	sl, snap, now := guardFixture()
+	sl.FailedHead = "aaa"
+	snap.HeadSHA = "bbb"
+	if !sl.ReworkGuardPending() {
+		t.Fatal("fixture must start held")
+	}
+	if step := ReworkGuardStep(sl, snap, now); step.Kind != "rerun" {
+		t.Fatalf("a red pushed head must get its one re-run: %v", step)
+	}
+	sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", At: now.Add(-time.Hour), Guard: flow.ReworkGuardRerun, Resolved: true, ReleasedAt: now.Add(-time.Hour)}
+	if step := ReworkGuardStep(sl, snap, now); step.Kind != "rerun" {
+		t.Fatalf("the recorded head's spent re-run must not count at the pushed head: %v", step)
+	}
+	sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "bbb", At: now, FailedAt: snap.FailedAt, Guard: flow.ReworkGuardRerun}
+	if !sl.ReworkGuardHeld() || sl.ReworkGuardPending() {
+		t.Fatal("a re-run at the pushed head must hold the slice")
+	}
+	if step := ReworkGuardStep(sl, snap, now.Add(time.Second)); step.Kind != "wait" {
+		t.Fatal(step)
+	}
+	snap.HeadChecks, snap.FailingChecks = ChecksSuccess, nil
+	sl.ReworkGuard = nil
+	if step := ReworkGuardStep(sl, snap, now); step.Kind != "release" {
+		t.Fatalf("a pushed head that no longer fails must release the hold: %v", step)
+	}
+	// Once reconcile has moved the recorded head off the failed head, the guard no longer follows other heads.
+	sl.PR.HeadSHA = "ccc"
+	snap.HeadChecks = ChecksFailure
+	if step := ReworkGuardStep(sl, snap, now); step.Kind != "" {
+		t.Fatal(step)
+	}
+}

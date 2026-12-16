@@ -235,3 +235,91 @@ func TestPollReworkGuardReleasesHoldWhenHeadGoesGreen(t *testing.T) {
 		t.Fatal("released slice must be claimable")
 	}
 }
+
+// pushedRedHead reaches a rework run that pushed a new head whose required checks still fail and then dropped: reconcile
+// records no new head for it, so the guard must act on the head GitHub reports rather than hold with nothing to decide.
+func pushedRedHead(t *testing.T) *checksPollFixture {
+	t.Helper()
+	fixture := newChecksPollFixture(t)
+	fixture.checks("FAILURE", buildFailureAt)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
+	res, err := fixture.engine.Claim(t.Context(), "laptop", "", "laptop", "", "I1.1")
+	must(t, res, err)
+	claim, _ := flow.ClaimFrom(res)
+	fixture.head = "bbb"
+	fixture.checks("FAILURE", "2026-12-01T09:01:30Z")
+	fixture.now = fixture.now.Add(time.Minute)
+	res, err = fixture.engine.ReleaseRun(t.Context(), "laptop", "", claim.RunID)
+	must(t, res, err)
+	if got := slice(t, fixture.engine); got.PR.HeadSHA != "aaa" || !got.ReworkGuardPending() {
+		t.Fatalf("a dropped run that pushed a red head must be held at the stale recorded head: %+v", got)
+	}
+	return fixture
+}
+
+func TestPollReworkGuardRerunsOnceAtPushedRedHead(t *testing.T) {
+	fixture := pushedRedHead(t)
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	current := slice(t, fixture.engine)
+	if fixture.merges.reruns != 1 || fixture.merges.calls[len(fixture.merges.calls)-1] != "rerun acme/app bbb" ||
+		current.ReworkGuard == nil || current.ReworkGuard.HeadSHA != "bbb" || !current.ReworkGuardHeld() {
+		t.Fatal(current.ReworkGuard, fixture.merges)
+	}
+	if _, ok := claimGuarded(t, fixture); ok {
+		t.Fatal("slice claimed while the guard's re-run at the pushed head is in flight")
+	}
+	wantRecorded(t, pollMerge(t, fixture.poller))
+	if fixture.merges.reruns != 1 {
+		t.Fatal(fixture.merges)
+	}
+	fixture.now = fixture.now.Add(github.AttemptGrace)
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	if current := slice(t, fixture.engine); current.ReworkGuardHeld() || fixture.merges.reruns != 1 || openAsks(fixture) != 0 {
+		t.Fatal(current.ReworkGuard, fixture.merges)
+	}
+	claim, ok := claimGuarded(t, fixture)
+	if !ok {
+		t.Fatal("released slice must be claimable")
+	}
+	fixture.now = fixture.now.Add(time.Minute)
+	res, err := fixture.engine.ReleaseRun(t.Context(), "laptop", "", claim.RunID)
+	must(t, res, err)
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	if fixture.merges.reruns != 1 || openAsks(fixture) != 1 {
+		t.Fatalf("the pushed head's one re-run is spent, so a further no-commit run must ask: %v %d", fixture.merges, openAsks(fixture))
+	}
+}
+
+func TestPollReworkGuardAsksOnceAtPushedRedHead(t *testing.T) {
+	fixture := pushedRedHead(t)
+	fixture.rollup += `,{"__typename":"StatusContext","context":"policy","state":"FAILURE"}`
+	fixture.nodes += `,{"__typename":"StatusContext","context":"policy","state":"FAILURE","isRequired":true}`
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	wantRecorded(t, pollMerge(t, fixture.poller))
+	if fixture.merges.reruns != 0 || openAsks(fixture) != 1 {
+		t.Fatal(fixture.merges, openAsks(fixture))
+	}
+	if current := slice(t, fixture.engine); current.ReworkGuard == nil || current.ReworkGuard.HeadSHA != "bbb" {
+		t.Fatal(current.ReworkGuard)
+	}
+}
+
+func TestPollReworkGuardPushedRedHeadGoesGreen(t *testing.T) {
+	fixture := pushedRedHead(t)
+	fixture.checks("SUCCESS", "2026-12-01T09:05:00Z")
+	pollMerge(t, fixture.poller)
+	current := slice(t, fixture.engine)
+	if current.ReworkGuardHeld() || current.Status != flow.SliceInReview || current.PR.HeadSHA != "bbb" {
+		t.Fatal(current.Status, current.PR, current.ReworkGuard)
+	}
+}
+
+func TestPollReworkGuardPushedHeadChecksRunningKeepHold(t *testing.T) {
+	fixture := pushedRedHead(t)
+	fixture.unavailable = true
+	res := pollMerge(t, fixture.poller)
+	wantRecorded(t, res)
+	if len(res.RequiredChecksUnavailable) != 1 || !strings.Contains(strings.Join(res.Notes, "\n"), "held at bbb") {
+		t.Fatalf("an unreadable required set at the pushed head must fail closed and say so: %+v", res)
+	}
+}

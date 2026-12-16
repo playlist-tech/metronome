@@ -31,27 +31,37 @@ func (sl *Slice) ReworkRunFinished() bool {
 	return sl.StalledAt.After(sl.ReworkAt)
 }
 
+// ReworkGuardHead reports whether the loop guard may act on head: the recorded head, or, while the recorded head is still
+// the red head rework was sent back for, the head the provider reports. Reconcile records a new head during rework only
+// once its checks are green, so a run that pushed a still-red head leaves the recorded head behind.
+func (sl *Slice) ReworkGuardHead(head string) bool {
+	if sl.PR == nil || head == "" {
+		return false
+	}
+	return head == sl.PR.HeadSHA || sl.FailedHead == sl.PR.HeadSHA
+}
+
 // ReworkGuardHeld reports whether the loop guard keeps the slice from being claimed: a failed-check re-run is in flight
-// at the recorded head, or a rework run ended without a new commit on the still-red head and the guard has not yet
-// recorded its decision for that run.
+// at the head the run finished on, or a rework run ended on the still-red head and the guard has not yet recorded its
+// decision for that run.
 func (sl *Slice) ReworkGuardHeld() bool {
 	return sl.reworkGuardRerunHeld() || sl.ReworkGuardPending()
 }
 
 func (sl *Slice) reworkGuardRerunHeld() bool {
 	attempt := sl.ReworkGuard
-	return sl.Rework && sl.PR != nil && attempt != nil && attempt.Guard == ReworkGuardRerun && !attempt.Resolved && attempt.HeadSHA == sl.PR.HeadSHA
+	return sl.Rework && sl.PR != nil && attempt != nil && attempt.Guard == ReworkGuardRerun && !attempt.Resolved && sl.ReworkGuardHead(attempt.HeadSHA)
 }
 
-// ReworkGuardPending reports whether the latest rework run finished without moving the red head it was sent back for
-// and the guard has recorded nothing for that run yet. Holding the slice until then means a dispatcher that ticks faster
+// ReworkGuardPending reports whether the latest rework run finished while the recorded head is still the red head it was
+// sent back for, and the guard has recorded nothing for that run yet, at whichever head the provider reports. Holding the slice until then means a dispatcher that ticks faster
 // than the GitHub poller cannot start another no-commit run first.
 func (sl *Slice) ReworkGuardPending() bool {
 	if !sl.ReworkRunFinished() || sl.PR.ChecksGreen || sl.FailedHead != sl.PR.HeadSHA {
 		return false
 	}
 	attempt := sl.ReworkGuard
-	if attempt == nil || attempt.HeadSHA != sl.PR.HeadSHA {
+	if attempt == nil {
 		return true
 	}
 	if !attempt.ReleasedAt.IsZero() && !sl.StalledAt.After(attempt.ReleasedAt) {
@@ -86,7 +96,7 @@ func (e *Engine) ReworkGuard(ctx context.Context, actor, requestID string, req R
 		if err != nil {
 			return err
 		}
-		if req.HeadSHA == "" || sl.PR.HeadSHA != req.HeadSHA || !sl.ReworkRunFinished() {
+		if !sl.ReworkGuardHead(req.HeadSHA) || !sl.ReworkRunFinished() {
 			return fail(CodeConflict, "slice %s has no finished rework run at head %s", sl.ID, req.HeadSHA)
 		}
 		attempt := sl.ReworkGuard
@@ -115,10 +125,14 @@ func (e *Engine) ReworkGuard(ctx context.Context, actor, requestID string, req R
 			if it != nil {
 				owner = it.Owner
 			}
+			ended := "ended without a new commit"
+			if req.HeadSHA != sl.PR.HeadSHA {
+				ended = "pushed a new head and ended"
+			}
 			d.raiseFlag(Subject{Kind: SubjectSlice, ID: sl.ID}, AskDecide, owner, fmt.Sprintf(
-				"Rework run for %s#%d ended without a new commit, and required checks still fail at %s: %s. "+
+				"Rework run for %s#%d %s, and required checks still fail at %s: %s. "+
 					"No further rework run starts at this head until you answer; push a fix or say how rework should proceed.",
-				sl.PR.Repo, sl.PR.Number, shortSHA(req.HeadSHA), req.Detail))
+				sl.PR.Repo, sl.PR.Number, ended, shortSHA(req.HeadSHA), req.Detail))
 		default:
 			return fail(CodeInvalid, "unknown rework guard kind %q", req.Kind)
 		}

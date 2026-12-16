@@ -11,14 +11,15 @@ import (
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
-// ReworkGuardStep decides what to do when a rework run for failing checks ended without a new commit and the same head
-// is still red. The provider reports checks and rerun capability; the tracker decides. It returns a Step of kind
+// ReworkGuardStep decides what to do when a rework run for failing checks ended and the head the provider reports is
+// still red: the recorded head, or a new head the run pushed that reconcile has not recorded because it is not green.
+// The provider reports the head, checks and rerun capability; the tracker decides. It returns a Step of kind
 // "rerun" (re-run the failed required checks once for this head), "release" (the re-run failed again or went quiet, or
 // the held head's required checks no longer fail, so rework may queue as before), "ask" (no re-run is possible, the one re-run is spent, or another no-commit run ended
 // after an answered ask at this head), "wait", or "unread" (the required set or rerun capability could not be read, so
 // nothing fires and the slice stays held). Draft PRs are guarded like any other open PR.
 func ReworkGuardStep(sl flow.Slice, snap *Snapshot, now time.Time) Step {
-	if snap == nil || snap.State != PROpen || sl.PR == nil || sl.PR.HeadSHA != snap.HeadSHA ||
+	if snap == nil || snap.State != PROpen || sl.PR == nil || !sl.ReworkGuardHead(snap.HeadSHA) ||
 		sl.PR.Repo != snap.Repo || sl.PR.Number != snap.Number || !sl.ReworkRunFinished() {
 		return Step{}
 	}

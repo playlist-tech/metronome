@@ -1571,7 +1571,8 @@ for replanning, not active answers on the board or in MCP; this history retires 
   A slice waiting for rework after failed checks returns to review when the same head turns green on a rerun.
   A rework run for failed checks that ends with no new commit while that head is still red is not offered again
   until the rework loop guard (section 7) records its decision for that run, or the provider reports that head's required
-  checks no longer fail. The guard applies to draft PRs as well.
+  checks no longer fail. The guard applies to draft PRs as well. A run that pushes a new head that is still red, and then
+  ends, is guarded the same way at that new head, since reconcile records a new rework head only once it is green.
 - Conflict fixed outside a run: a queued or stalled `conflicts_with_base` rework clears into `pr_open`
   when its recorded open, non-draft PR has a head different from the conflict-causing head (`FailedHead`,
   falling back to the recorded head) and GitHub reports `MERGEABLE`, neither mergeability field `UNKNOWN`,
@@ -2771,7 +2772,11 @@ approval is queued, so later rework at the same head stays claimable. If a rerun
 or the head's one rerun is spent and a further no-commit rework run follows, the tracker raises a `decide` ask to the item owner naming the
 failing required checks, once per no-commit run; an open ask holds the slice. Answering the ask lets one more rework run start; if it
 also ends with no new commit on the same red head, the slice is held again and a fresh ask is raised, so rework never repeats unattended
-while the head and failure are unchanged. When the required set or rerun capability cannot be read, no
+while the head and failure are unchanged. The guard acts on the head the provider reports, not only the recorded head: reconcile
+records a new head during rework only once its checks are green, so a run that pushed a still-red head and then ended leaves the
+recorded head at the head rework was sent back for. While that is so, the tracker treats the provider's head as the head the run
+finished on: it holds the slice and reruns once, asks once, or releases at that head exactly as above, rather than holding with
+nothing able to decide. When the required set or rerun capability cannot be read, no
 rerun and no ask fire, the slice stays held and the poll health notice records the incomplete read (fail closed). The after-approval rerun policy and its record are unchanged.
 
 `merge.approvers` is an owner-authored deterministic delegation rule, consistent with “rules decide

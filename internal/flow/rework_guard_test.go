@@ -287,3 +287,58 @@ func TestReworkGuardReleaseNeedsAHold(t *testing.T) {
 	_, err := h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardRelease})
 	wantCode(t, err, flow.CodeConflict)
 }
+
+// A run that pushed a still-red head and dropped leaves the recorded head behind; the guard records its decisions at the
+// head the provider reports, and each lifts or replaces the pending hold rather than leaving the slice stuck.
+func TestReworkGuardDecidesAtUnrecordedPushedHead(t *testing.T) {
+	h, id, head := finishedRework(t)
+	pushed := "sha-pushed"
+	if sl := h.slice(id); sl.PR.HeadSHA != head || !sl.ReworkGuardPending() || !sl.ReworkGuardHead(pushed) {
+		t.Fatalf("fixture must be held with the failed head recorded: %+v", sl)
+	}
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: pushed, Kind: flow.ReworkGuardRerun, FailedAt: h.clock.Now()}))
+	if sl := h.slice(id); sl.ReworkGuardPending() || !sl.ReworkGuardHeld() || sl.ReworkGuard.HeadSHA != pushed {
+		t.Fatalf("a re-run at the pushed head must replace the pending hold: %+v", sl.ReworkGuard)
+	}
+	noClaim(t, h, "claimed while the re-run at the pushed head is in flight")
+	_, err := h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: pushed, Kind: flow.ReworkGuardRerun})
+	wantCode(t, err, flow.CodeConflict)
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: pushed, Kind: flow.ReworkGuardRelease, Detail: "failed again after re-run"}))
+	run := h.claim("fixer")
+	if run.SliceID != id {
+		t.Fatal("released slice was not claimable")
+	}
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.ReleaseRun(ctx(), "fixer", "", run.RunID))
+	ask := flow.ReworkGuardRequest{SliceID: id, HeadSHA: pushed, Kind: flow.ReworkGuardAsk, Detail: "test (already re-run once at this head)"}
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", ask))
+	if n := openGuardAsks(h, id); n != 1 {
+		t.Fatalf("want one ask at the pushed head, got %d", n)
+	}
+	var text string
+	h.eng.View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if !f.Closed && f.Subject.ID == id && f.Ask == flow.AskDecide {
+				text = f.Question
+			}
+		}
+	})
+	if !strings.Contains(text, "pushed a new head") {
+		t.Fatalf("the ask must not claim the run made no commit: %q", text)
+	}
+	_, err = h.eng.ReworkGuard(ctx(), "github", "", ask)
+	wantCode(t, err, flow.CodeConflict)
+	noClaim(t, h, "claimed while the ask at the pushed head is open")
+}
+
+// A release at the pushed head lifts the pending hold.
+func TestReworkGuardReleaseAtUnrecordedPushedHead(t *testing.T) {
+	h, id, _ := finishedRework(t)
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: "sha-pushed", Kind: flow.ReworkGuardRelease, Detail: "required checks no longer fail at the held head"}))
+	if sl := h.slice(id); sl.ReworkGuardHeld() {
+		t.Fatalf("release at the pushed head did not lift the hold: %+v", sl.ReworkGuard)
+	}
+	if h.claim("fixer").SliceID != id {
+		t.Fatal("released slice was not claimable")
+	}
+}
