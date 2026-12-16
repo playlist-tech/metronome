@@ -17,10 +17,20 @@ import (
 // "rerun" (re-run the failed required checks once for this head), "release" (the re-run failed again or went quiet, the head moved while it was in flight, or
 // the held head's required checks no longer fail, so rework may queue as before), "ask" (no re-run is possible, the one re-run is spent, or another no-commit run ended
 // after an answered ask at this head), "wait", or "unread" (the required set or rerun capability could not be read, so
-// nothing fires and the slice stays held). Draft PRs are guarded like any other open PR.
+// nothing fires and the slice stays held). Draft PRs are guarded like any other open PR. A PR closed or merged while the
+// guard holds the slice is released, since no later poll can decide for it and the stall sweep must be able to park it.
 func ReworkGuardStep(sl flow.Slice, snap *Snapshot, now time.Time) Step {
-	if snap == nil || snap.State != PROpen || sl.PR == nil || !sl.ReworkGuardHead(snap.HeadSHA) ||
+	if snap == nil || sl.PR == nil || !sl.ReworkGuardHead(snap.HeadSHA) ||
 		sl.PR.Repo != snap.Repo || sl.PR.Number != snap.Number || !sl.ReworkRunFinished() {
+		return Step{}
+	}
+	if snap.State == PRClosed || snap.State == PRMerged {
+		if !sl.ReworkGuardHeld() {
+			return Step{}
+		}
+		return Step{Kind: "release", Detail: "PR is " + strings.ToLower(string(snap.State)) + "; the guard decides only on an open PR"}
+	}
+	if snap.State != PROpen {
 		return Step{}
 	}
 	attempt := sl.ReworkGuard

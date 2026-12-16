@@ -476,3 +476,49 @@ func TestReworkGuardAskDoesNotTimeOutUnattended(t *testing.T) {
 		t.Fatal("an answered ask must let one rework run start")
 	}
 }
+
+// A run claimed after a handoff release still carries HandedOff until its close clears it, so when its lease expires long
+// enough ago that the same tick would also park the slice, the guard must judge the slice as the close leaves it.
+func TestReworkGuardLeaseExpiryParkKeepsPendingHoldAfterHandoff(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("runner").SliceID
+	h.toReview(id)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-"+id, false))
+	h.ok(h.eng.Claim(ctx(), "pat", "", "laptop", "", id))
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.HandOff(ctx(), "pat", "", "laptop", "cloud", "", "", true))
+	if c, ok := flow.ClaimFrom(h.ok(h.eng.Claim(ctx(), "pat", "", "cloud", "", ""))); !ok || c.SliceID != id {
+		t.Fatal("the handoff target could not claim the released rework")
+	}
+	if sl := h.slice(id); !sl.HandedOff {
+		t.Fatalf("the fixture needs a claimed run that still carries the handoff mark: %+v", sl)
+	}
+	h.clock.advance(h.cfg.Lease + h.cfg.StallTimeout + time.Minute)
+	h.ok(h.eng.Tick(ctx()))
+	if sl := h.slice(id); sl.Status != flow.SliceStalled || sl.HandedOff || sl.Resume != flow.ResumeLeaseExpired || !sl.ReworkGuardPending() {
+		t.Fatalf("a lease-expired no-commit rework run after a handoff was parked past the guard: %s %t %s %+v", sl.Status, sl.HandedOff, sl.Resume, sl.ReworkGuard)
+	}
+	noClaim(t, h, "rework was claimed at the unchanged red head after a handed-off run's lease expired")
+}
+
+// When the PR closes, the poller releases the guard's hold, and the stall sweep parks the slice as it did before the guard.
+func TestReworkGuardReleasedHoldIsParkedByStallSweep(t *testing.T) {
+	for _, rerun := range []bool{false, true} {
+		h, id, head := finishedRework(t)
+		if rerun {
+			h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardRerun, FailedAt: h.clock.Now()}))
+		}
+		h.clock.advance(h.cfg.StallTimeout + time.Minute)
+		h.ok(h.eng.Tick(ctx()))
+		if sl := h.slice(id); sl.Status != flow.SliceStalled || !sl.ReworkGuardHeld() {
+			t.Fatalf("rerun=%t: the stall sweep parked a held slice: %s %+v", rerun, sl.Status, sl.ReworkGuard)
+		}
+		h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardRelease, Detail: "PR is closed; the guard decides only on an open PR"}))
+		h.ok(h.eng.Tick(ctx()))
+		if sl := h.slice(id); sl.Status != flow.SliceQueued || sl.HoldsExecute || sl.HoldsReview || sl.ReworkGuardHeld() {
+			t.Fatalf("rerun=%t: the stall sweep did not park a released slice: %s %+v", rerun, sl.Status, sl.ReworkGuard)
+		}
+	}
+}

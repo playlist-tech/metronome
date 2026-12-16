@@ -237,3 +237,24 @@ func TestReworkGuardReleasesRerunWhenHeadMovesDuringRerun(t *testing.T) {
 		t.Fatalf("an unreadable required set must not keep a stale re-run hold: %v", step)
 	}
 }
+
+// A PR that is no longer open can never get a guard decision, so a held slice is released for the stall sweep to park,
+// and an unheld slice is left alone.
+func TestReworkGuardReleasesHoldWhenPRNotOpen(t *testing.T) {
+	for _, state := range []PRState{PRClosed, PRMerged} {
+		sl, snap, now := guardFixture()
+		sl.FailedHead, snap.State = "aaa", state
+		if step := ReworkGuardStep(sl, snap, now); step.Kind != "release" || !strings.Contains(step.Detail, "only on an open PR") {
+			t.Fatalf("%s pending hold: %v", state, step)
+		}
+		sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", At: now, FailedAt: snap.FailedAt, Guard: flow.ReworkGuardRerun}
+		snap.ChecksRead = false
+		if step := ReworkGuardStep(sl, snap, now); step.Kind != "release" {
+			t.Fatalf("%s re-run hold: %v", state, step)
+		}
+		sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", At: now, Guard: flow.ReworkGuardAsk, Resolved: true}
+		if step := ReworkGuardStep(sl, snap, now); step.Kind != "" {
+			t.Fatalf("%s with no hold: %v", state, step)
+		}
+	}
+}

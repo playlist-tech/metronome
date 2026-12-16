@@ -2764,7 +2764,8 @@ and none fails any more, with no guard rerun in flight, the tracker records a re
 even where reconcile records no green checks for the stalled slice (for example after-approval rework deferred by a conflict); while
 those checks are still running the hold stays. Draft PRs are guarded like any other open PR, since checks-failed rework is queued
 for drafts too. A run released by a handoff to another runner moved
-rather than finished, so the guard does not count it. If the provider says the failed required Actions runs can be rerun and the head has
+rather than finished, so the guard does not count it; a run the handoff target then claims is counted as usual when it ends,
+including when its lease expires. If the provider says the failed required Actions runs can be rerun and the head has
 not been rerun, the tracker records the attempt in the slice's own per-head guard record, reruns once and holds the slice from claims. That record is separate from the after-approval re-run's, so neither spends the other's one attempt at a head. A
 repeat failure at that head, or no new result within 15 minutes, releases the hold and rework queues as before. The hold is also released
 when the slice leaves that rework: it returns to review (for example on the rerun's green result), or rework for another reason or after
@@ -2772,7 +2773,8 @@ approval is queued, or the slice is parked for another reason, so later rework a
 does not park a slice while the guard holds it (no decision recorded for the finished run yet, or its rerun in flight), including a
 run whose lease expired long enough ago that the same tick would park it: parking would end the finished run with no decision and
 free another no-commit run at the unchanged red head, so the hold lasts until the guard decides or the
-head's required checks stop failing. Once the guard has recorded an ask, the stall timeout parks the slice as usual and the open ask keeps holding it. If a rerun is not possible,
+head's required checks stop failing. A guard decision needs an open PR, so when the provider reports the PR closed or merged
+while the guard holds the slice, the tracker records a release and the stall timeout parks the slice as usual. Once the guard has recorded an ask, the stall timeout parks the slice as usual and the open ask keeps holding it. If a rerun is not possible,
 or the head's one rerun is spent and a further no-commit rework run follows, the tracker raises a `decide` ask to the item owner naming the
 failing required checks, once per no-commit run; an open ask holds the slice. Like every `decide` ask it has no answer timeout,
 so it closes only when a person answers it. Answering the ask lets one more rework run start; if it

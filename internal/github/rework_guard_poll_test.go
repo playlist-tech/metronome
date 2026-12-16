@@ -413,3 +413,29 @@ func TestPollReworkGuardAskOutlastsAskTimeout(t *testing.T) {
 		t.Fatal(fixture.merges, openAsks(fixture))
 	}
 }
+
+// A PR closed while the guard holds its slice can never get a guard decision: the poller releases the hold, and the stall
+// sweep parks the slice so it gives up its Execute slot and Review reservation.
+func TestPollReworkGuardReleasesHoldWhenPRClosed(t *testing.T) {
+	fixture := guardedFixture(t)
+	fixture.unavailable = true
+	wantRecorded(t, pollMerge(t, fixture.poller))
+	if current := slice(t, fixture.engine); !current.ReworkGuardHeld() {
+		t.Fatal("the unreadable required set must hold the slice while the PR is open", current.ReworkGuard)
+	}
+	fixture.state = "CLOSED"
+	res := pollMerge(t, fixture.poller)
+	wantRecorded(t, res, "rework-guard")
+	if got := res.Recorded[0].Request; got.Reason != flow.ReworkGuardRelease || !strings.Contains(got.Detail, "closed") {
+		t.Fatal(got)
+	}
+	fixture.now = fixture.now.Add(3 * time.Hour)
+	tick, err := fixture.engine.Tick(t.Context())
+	must(t, tick, err)
+	if current := slice(t, fixture.engine); current.Status != flow.SliceQueued || current.HoldsExecute || current.HoldsReview || current.ReworkGuardHeld() {
+		t.Fatalf("the stall sweep kept a slice whose PR closed: %s %+v", current.Status, current.ReworkGuard)
+	}
+	if fixture.merges.reruns != 0 || openAsks(fixture) != 0 {
+		t.Fatal(fixture.merges, openAsks(fixture))
+	}
+}

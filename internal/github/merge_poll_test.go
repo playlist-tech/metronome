@@ -225,6 +225,7 @@ type checksPollFixture struct {
 	draft         bool
 	conflicting   bool
 	head          string
+	state         string
 	engine        *flow.Engine
 	merges        *fakeMerges
 	poller        github.Poller
@@ -254,7 +255,11 @@ func newChecksPollFixture(t *testing.T) *checksPollFixture {
 			if fixture.conflicting {
 				mergeable, mergeState = "CONFLICTING", "DIRTY"
 			}
-			return fmt.Appendf(nil, `[{"number":7,"reviewDecision":"","headRefOid":%q,"state":"OPEN","isDraft":%t,"mergeable":%q,"mergeStateStatus":%q,"statusCheckRollup":[%s],"reviews":[%s]}]`, fixture.head, fixture.draft, mergeable, mergeState, fixture.rollup, reviews), nil
+			state := fixture.state
+			if state == "" {
+				state = "OPEN"
+			}
+			return fmt.Appendf(nil, `[{"number":7,"reviewDecision":"","headRefOid":%q,"state":%q,"isDraft":%t,"mergeable":%q,"mergeStateStatus":%q,"statusCheckRollup":[%s],"reviews":[%s]}]`, fixture.head, state, fixture.draft, mergeable, mergeState, fixture.rollup, reviews), nil
 		case "graphql":
 			if fixture.unavailable {
 				return nil, fmt.Errorf("read failed: ghs_%s\n", strings.Repeat("x", 36))

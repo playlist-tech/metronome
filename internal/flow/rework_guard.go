@@ -74,9 +74,11 @@ func (sl *Slice) ReworkGuardPending() bool {
 }
 
 // reworkGuardHeldAfterLeaseExpiry reports whether the guard would hold the slice once its run's lease-expiry close,
-// emitted earlier in the same tick but not yet applied, leaves it stalled at leaseUntil.
+// emitted earlier in the same tick but not yet applied, leaves it stalled at leaseUntil. It mirrors that close: every
+// run close clears RunID and HandedOff, and a lease expiry stalls the slice at the lease end.
 func (sl *Slice) reworkGuardHeldAfterLeaseExpiry(leaseUntil time.Time) bool {
 	closed := *sl
+	closed.RunID, closed.HandedOff = "", false
 	closed.Status, closed.StalledAt, closed.Resume = SliceStalled, leaseUntil, ResumeLeaseExpired
 	return closed.ReworkGuardHeld()
 }
