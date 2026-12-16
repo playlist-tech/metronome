@@ -221,7 +221,9 @@ new test fails before the change (compile failure on new symbols or assertion fa
   default 15m: a tick at Since+14m59s raises nothing; at Since+15m exactly one `promotion` flag for the item owner,
   no timeout, question containing `acme/app#7`, the reason, `access` and `ready`; a later tick and a reason change
   raise no second flag and keep `AskID`; answering via `Engine.ResolveFlag` (`internal/flow/commands.go:1245`) returns CodeConflict with
-  the refusal text; an answer proposal via `Engine.ProposeAction` (`internal/flow/proposals.go:275`) is refused; `Engine.SlackAsks()` includes the open ask (owner, question) with no
+  the refusal text; an answer proposal via `Engine.ProposeAction` (`internal/flow/proposals.go:275`) made with a verified sign-in is
+  refused with CodeConflict containing `cannot take an answer proposal` (the `proposals.go:325` refusal, not the
+  sign-in refusal); `Engine.SlackAsks()` includes the open ask (owner, question) with no
   answer action, and after the record clears reports it closed; with `ChecksGreen` false no ask is raised past
   ask_after; with a 1m ask_after the ask is raised at Since+1m; replay (reload from store) gives the same slice
   `PromotionFailure` (incl. `AskID`) and flag.
@@ -267,6 +269,19 @@ new test fails before the change (compile failure on new symbols or assertion fa
   is exactly `## Security Impact`, the second option ticked, `The security impact is documented below`, AB#1606145,
   `part 2 of 2`, `c22b99c`, and no `slack.com` link; `git grep -n -i` on the diff finds no organisation-specific
   names.
+
+## Builder notes (from approved review round 2)
+
+1. A5's proposal refusal must be exercised with a verified sign-in so it hits the `proposals.go:325` refusal
+   (CodeConflict `cannot take an answer proposal`), not the earlier sign-in refusal.
+2. When `RecordPromotionFailure` replaces a record for a different PR or head (`SamePR` false), it closes the
+   slice's open `AskPromotion` flag (`closeOpenFlags`, reason `new head`) before emitting the new record, whose
+   `AskID` is empty. With no open flag this emits nothing, so `off`/`record` bytes are unchanged.
+3. `RecordPromotionFailure` carries `AskID` forward on a reason change only while the effective mode is `ask`; in
+   `record` mode the emitted record never has `ask_id`, so record-mode event bytes stay identical to `c22b99c` even
+   for a workstream that used `ask` before. (Assumption 4 is refined accordingly: after `ask`→`record`→reason change
+   →`ask`, that record may get one new ask.) A9's record-mode byte test also covers an `ask`→`record` switch followed
+   by a reason change.
 
 ## Out of scope
 

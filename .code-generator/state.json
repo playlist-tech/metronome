@@ -47,7 +47,7 @@
    "fixes": "R8 names the four permitted part-1 test edits (a)-(d) by file:line; A9 checks those tests pass after edit, github part-1 tests gain lines only, flow/cli removals confined to (a)-(d); A11 checks exact ask-mode phrasings per doc",
    "traceability": "pass: R1:A1,A3 R2:A2,A3 R3:A4 R4:A5,A10 R5:A6 R6:A7 R7:A8 R8:A9 R9:A11 R10:A12",
    "grounding": "pass: promotion_failure_test.go:78-89 and cli/promotion_failure_test.go:29-40 verified; no other test asserts ask refusal (grep)",
-   "review": "pending"
+   "review": "APPROVE (task-3818b5a6): no blocking; 3 minor folded into spec 'Builder notes' (A5 proposal refusal with verified sign-in; close old ask when record replaced for new PR/head; AskID carried only in ask mode so record-mode bytes unchanged)"
   }
  ],
  "spec_reopened": false,
