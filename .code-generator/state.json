@@ -35,9 +35,10 @@
     "Reason = promoter error (GH.call-redacted) + githubapp.Redact, one line, capped at 300 runes; engine refuses longer",
     "No instance-config wiring in this PR; no ui/ changes",
     "No CODEOWNERS file exists; the requester's 'code owner approves' step is theirs",
-    "A record also clears when the PR turns out converted to draft or promotion stops being eligible, so an ask never points at the wrong cause"
+    "A record also clears when the PR turns out converted to draft or promotion stops being eligible, so an ask never points at the wrong cause",
+    "Checks flapping on the same head keeps the record and its Since; the ask is raised only while recorded checks are green"
   ],
-  "spec_rounds": 2,
+  "spec_rounds": 3,
   "spec_tests": [
     {
       "round": 1,
@@ -50,6 +51,13 @@
       "fixes": "added Slice.PromotionFailureGen in requests and request IDs with conflict on stale Gen; clears for converted-to-draft and no-longer-eligible; A4/A5 extended with A->B->A, off->on, re-clear and red-checks sequences",
       "traceability": "pass: R1:A1,A2 R2:A3,A4 R3:A4,A5 R4:A6 R5:A3 R6:A7 R7:A8 R8:A9 R9:A10",
       "grounding": "pass: added refs engine.go:366,515 executeScoped/requestStart, state.go:319 ReviewHoldGen, draft_promotion.go:59-76 draftPromotionEligible verified by grep",
+      "review": "CHANGES_REQUESTED (task-d1d05454): blocking \u2014 slackAsk filter at slack_asks.go:173 would drop the new ask type; minor \u2014 A7 baseline not buildable; minor \u2014 not-eligible clear on flapping checks resets Since"
+    },
+    {
+      "round": 3,
+      "fixes": "AskPromotion added to slackAsk filter with SlackAsks() check in A6; A7 now asserts fixed expected calls/notes/no posts/no events; checks-only ineligibility no longer clears, ask raised only while ChecksGreen",
+      "traceability": "pass: R1:A1,A2 R2:A3,A4 R3:A4,A5 R4:A6 R5:A3 R6:A7 R7:A8 R8:A9 R9:A10",
+      "grounding": "pass: slack_asks.go:123,173,206,427 and review_hold.go:181 HoldAskNeeded verified by grep",
       "review": "pending"
     }
   ],

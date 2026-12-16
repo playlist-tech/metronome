@@ -99,6 +99,11 @@ modelled on `internal/flow/review_hold.go`:
   Question text names the PR as `owner/repo#N`, the reason, and the two ways forward: fix the Metronome GitHub App's
   access to the repository, or mark the PR ready for review by hand; it says the ask closes by itself.
 - `raiseFlag` (`internal/flow/commands.go:2690-2696`): no timeout for `AskPromotion` (add it to the `AskReply` list).
+- Slack delivery: `State.slackAsk` (`internal/flow/slack_asks.go:123`) only offers flags passing the filter at
+  `internal/flow/slack_asks.go:173` (`f.Ask.Valid() || AskAutoMergeHold || AskMerge || AskReview`); add
+  `AskPromotion` to that filter so `Engine.SlackAsks()` (`internal/flow/slack_asks.go:206`) returns the open
+  promotion ask for the owner, and make sure `Engine.slackAskAction` (`internal/flow/slack_asks.go:427`) offers no
+  answer action for it. The ask closing (record cleared) makes it terminal in Slack like other closed asks.
 - Answers refused: `(*decider).resolveFlag` (`internal/flow/commands.go:1320` area, beside the `AskReply` refusal) and
   `(*decider).prepareAnswer` (`internal/flow/proposals.go:325`) refuse `AskPromotion` with a fixed hint; `State.tickWouldCloseFlag`
   (`internal/flow/slack_asks.go:382-406`) returns true for an `AskPromotion` flag whose slice has no record or whose
@@ -128,10 +133,14 @@ the github-event list in `internal/api/permissions_test.go:128` if that test req
   `PR was moved back to draft` (a converted draft is never a failure).
 - When the slice has a record and promotion is not attempted because it is no longer eligible
   (`review.PromoteDrafts != checks_green` or `draftPromotionEligible` false, `internal/github/draft_promotion.go:59-76`
-  — e.g. checks red on the same head, a review hold, a review ask), post a clear with reason
-  `draft promotion not eligible`, so an ask never tells the owner to mark ready while promotion is blocked for
-  another reason. Not when the attempt is skipped only because the key was already attempted this round or already
-  succeeded (`DraftPromotionTracker.begin` false).
+  — e.g. a review hold, merge ask or hold, an open review or triage ask, a run in flight, adopted), post a clear with
+  reason `draft promotion not eligible`, so an ask never tells the owner to mark ready while promotion is blocked for
+  another reason. Check state alone does NOT clear: when the only failing conditions are the checks ones on the same
+  head (`!sl.PR.ChecksRecorded`, `!sl.PR.ChecksGreen` or `snap.HeadChecks != ChecksSuccess` with
+  `sl.PR.HeadSHA == snap.HeadSHA`), the record and its `Since` stay, so re-running or flapping checks never reset the
+  ask timer; instead the tick raises the ask only while `sl.PR.ChecksGreen` is true (as `HoldAskNeeded` requires,
+  `internal/flow/review_hold.go:181-221`). Nothing clears when the attempt is skipped only because the key was
+  already attempted this round or already succeeded (`DraftPromotionTracker.begin` false).
 - Before `promoteDraft` at `internal/github/poll.go:607`, when the slice has a record (any mode), post a clear when
   the live snapshot shows the PR is not a draft, is closed or merged, or has a head different from the record's
   (mirroring `endReviewHold`, `internal/github/review_hold.go:116-163`; snapshot `nil` → `PR not found` via
@@ -229,11 +238,18 @@ All checks run in `playlist-tech/metronome`. Test names are created by this chan
 - A6 — R4 — level 1 — `go test ./internal/flow -run 'TestPromotionFailureAsk' -count=1` — in `ask`, a tick before
   `ask_after` raises nothing; after, exactly one `promotion` flag for the item owner whose question contains
   `owner/repo#N`, the reason, "access" and "ready"; a later tick raises no second ask; answering is refused; clearing
-  the record closes the flag; in `record` no ask is raised.
-- A7 — R6 — level 1 — `go test ./internal/github -run 'TestPromotionFailureOffUnchanged' -count=1` — with the
-  setting `off` and failing promoter, the rounds' recorded actions, notes and the engine's event list are
-  identical to a run on a build without a recorder (same as `TestPromoteDraftOffMatchesNoPromoter` style), and no
-  `promotion_failure_*` event exists; plus existing `go test ./internal/flow -run 'TestAIReviewerCheckRunsReplay'`
+  the record closes the flag; in `record` no ask is raised; `Engine.SlackAsks()` includes the open promotion ask
+  (owner, question) and, after the clear, reports it terminal/closed; while `sl.PR.ChecksGreen` is false no ask is
+  raised even past `ask_after`, and checks going red then green on the same head keep the record's `Since`.
+- A7 — R6 — level 1 — `go test ./internal/github -run 'TestPromotionFailureOffUnchanged' -count=1` — with
+  `promote_drafts: checks_green`, the new setting left unset and also explicitly `off`, and a promoter failing on
+  each path in turn, over three rounds the test asserts fixed expected values: promoter call counts as today (one
+  history call and one mark call per round for the mark-error case, one history call per round for the history-error
+  case), notes exactly `I1.1: draft promotion held: timeline unavailable: <err>` / `I1.1: draft promotion failed:
+  <err>` as today, no request to `/v1/github/promotion-failure` or `/v1/github/promotion-failure-cleared` (recorded
+  by a wrapping client/transport), the engine's event type sequence equal between unset and explicit `off`, no
+  `promotion_failure_*` event, no `promotion` flag, and the slice JSON has no `promotion_failure` key; existing
+  `TestPromoteDraftOffMatchesNoPromoter` (`internal/github/draft_promotion_test.go:147`) still passes; plus existing `go test ./internal/flow -run 'TestAIReviewerCheckRunsReplay'`
   (existing, `internal/flow/ai_reviewer_check_runs_test.go:53`) still passes with its golden event bytes unchanged.
 - A8 — R7 — level 1 — `go test ./internal/cli -run 'TestStatusShowsPromotionFailure' -count=1` — `metronome status
   I1.1` prints `draft promotion failing since` with the reason and PR; `--json` and `/v1/board` contain
