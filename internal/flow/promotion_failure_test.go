@@ -233,19 +233,10 @@ func TestPromotionFailureTickKeepsMatchingRecord(t *testing.T) {
 	if sl := h.slice(req.SliceID); sl.PromotionFailure == nil || sl.Status != flow.SlicePROpen {
 		t.Fatalf("%+v", sl)
 	}
-}
-
-func TestPromotionFailureViewSurvivesRepoRename(t *testing.T) {
-	h, req := promotionFailureFixture(t)
-	h.recordPromotionFailure(req)
-	var view flow.Slice
-	h.eng.View(func(s *flow.State) { view = s.SliceView(req.SliceID) })
-	served := *view.PromotionFailure
-	h.ok(h.eng.RenameRepo(ctx(), "operator", "", "acme/app", "Acme/NewApp"))
-	if live := h.slice(req.SliceID).PromotionFailure; live == nil || live.Repo != "Acme/NewApp" {
-		t.Fatalf("live record %+v", live)
-	}
-	if *view.PromotionFailure != served || view.PromotionFailure.Repo != "acme/app" {
-		t.Fatalf("served view changed: %+v, want %+v", *view.PromotionFailure, served)
+	h.eng.View(func(state *flow.State) {
+		state.SliceView(req.SliceID).PromotionFailure.Reason = "changed through a view"
+	})
+	if f := h.slice(req.SliceID).PromotionFailure; f.Reason != req.Reason {
+		t.Fatalf("view shares the live record: %+v", f)
 	}
 }

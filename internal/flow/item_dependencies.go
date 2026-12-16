@@ -224,14 +224,14 @@ func (s *State) SliceView(id string) Slice {
 			sl.FeedbackRule = FeedbackRuleAnyTime
 		}
 	}
+	if sl.PromotionFailure != nil {
+		record := *sl.PromotionFailure
+		sl.PromotionFailure = &record
+	}
 	if sl.ReviewHold != nil {
 		hold := *sl.ReviewHold
 		hold.Threads = slices.Clone(hold.Threads)
 		sl.ReviewHold = &hold
-	}
-	if sl.PromotionFailure != nil {
-		failure := *sl.PromotionFailure
-		sl.PromotionFailure = &failure
 	}
 	if sl.BranchUpdate != nil {
 		attempt := *sl.BranchUpdate
