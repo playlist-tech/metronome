@@ -1,6 +1,6 @@
 {
   "request": "cg-463a0214",
-  "status": "running",
+  "status": "needs-human",
   "ask": "Build PART B2c (surface hunks of 16a117c7 not landed by A/B1/B2a/B2b) of the opt-in per-slice release gate in playlist-tech/metronome as one draft PR off main 5dc3bd9; AB#1604044.",
   "investigation": {
     "playlist-tech/metronome": {
@@ -66,8 +66,31 @@
       "task": "task-4889e174",
       "branch": "code-generator/cg-463a0214-metronome",
       "dependsOn": "",
-      "deadline": "2026-12-16T03:45:11Z"
+      "deadline": "2026-12-16T03:45:11Z",
+      "result": "ready",
+      "levels_reached": [
+        1,
+        2
+      ],
+      "finished": "2026-12-16T03:11Z"
     }
   ],
-  "pull_requests": []
+  "pull_requests": [
+    {
+      "repo": "playlist-tech/metronome",
+      "url": "https://github.com/playlist-tech/metronome/pull/667",
+      "head": "2ab49a82a3aeb42d6ef2707fa8eead70d0e68a5f",
+      "action": "ready",
+      "levels_reached": [
+        1,
+        2
+      ],
+      "draft": false,
+      "ci": "all 7 CI jobs success; PR Sentry neutral",
+      "non_generated_lines": "331/29=360"
+    }
+  ],
+  "gaps": [
+    "PR #667 is NOT a draft: the builder marked it ready, contrary to the ask; the conductor may not write to the PR, so the requester must convert it back to draft (or accept it as ready)"
+  ]
 }
