@@ -159,8 +159,19 @@ later round, never twice in one round." extended with the opt-in `review.promoti
 `internal/flow/commands.go` (tick only), `internal/flow/rename.go`, `internal/flow/rename_internal_test.go`,
 `internal/api/server.go`, `internal/api/permissions_test.go`, `internal/github/draft_promotion.go`,
 `internal/github/poll.go`, `internal/github/draft_promotion_test.go`, `internal/cli/criteria.go`,
-`internal/cli/cli.go`, `internal/cli/cli_test.go` (or a new `internal/cli/promotion_failure_test.go`),
+`internal/cli/cli.go`, `internal/cli/serve_config_test.go`, `internal/cli/cli_test.go` (or a new `internal/cli/promotion_failure_test.go`),
 `docs/configuration.md`, `docs/runners.md`, `SPEC.md`. Not `ui/`. Not `internal/instance/`.
+
+### Builder notes (from spec review round 1, non-blocking)
+
+- `internal/cli/serve_config_test.go:309` lists the settings that are not sourced from instance `defaults`; append
+  `review.promotion_failures` to that list (it is not instance-config wired, so it reports `built_in`).
+- R6 byte-identity is for the unset setting; an explicit `off` writes `"promotion_failures":"off"` into its own
+  `workstream_review_set` event, which is expected. A7 compares event types between unset and explicit `off`.
+- `RecordPromotionFailure` when the effective mode is no longer `record` (setting turned off between the poller's read
+  and its post) refuses with CodeConflict, not CodeInvalid, so the poller files it as a note.
+- The not-eligible clear uses the slice state the poller re-read after `endReviewHold` (or skips it when a review hold
+  was cleared in the same round), so a review hold cleared earlier in the round does not clear the record.
 
 ## Order between repositories
 
