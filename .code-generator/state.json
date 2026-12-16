@@ -1,0 +1,15 @@
+{
+  "request": "cg-8975b245",
+  "status": "running",
+  "ask": "playlist-tech/metronome: AB#1606145 part 2 of 2 — promotion_failures `ask` mode, review.promotion_failure_ask_after (15m default, 1m–7d), AskPromotion ask raised by tick, auto-close on clear, spec R4/A6, review-hold and merge-ask not-eligible clear tests; one draft PR off main@c22b99c.",
+  "started_at": "2026-12-16T23:38:29Z",
+  "investigation": {},
+  "questions": [],
+  "answers": null,
+  "assumptions": [],
+  "spec_rounds": 0,
+  "spec_tests": [],
+  "spec_reopened": false,
+  "builders": [],
+  "pull_requests": []
+}
