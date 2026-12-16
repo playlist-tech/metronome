@@ -52,11 +52,9 @@ func TestWorkstreamSetReleaseSliceGate(t *testing.T) {
 		return (*posts)[len(*posts)-1]
 	}
 	release := "/v1/workstreams/default/release"
-	if text, code := e.run("operator", "workstream", "set", "default", "--release-slice-gate", "true"); code == 0 || !strings.Contains(text, "not yet implemented") {
-		t.Fatal(code, text)
-	}
-	if len(*posts) != 0 {
-		t.Fatal("a refused slice gate posted", *posts)
+	e.ok("operator", "workstream", "set", "default", "--release-slice-gate", "true")
+	if len(*posts) != 1 || (*posts)[0].path != release || (*posts)[0].body != `{"slice_gate":true}` {
+		t.Fatal(*posts)
 	}
 	e.ok("operator", "workstream", "set", "default", "--release-slice-gate", "false")
 	if got := last(); got.path != release || got.body != `{"slice_gate":false}` {
@@ -85,7 +83,7 @@ func TestWorkstreamSetReleaseSliceGate(t *testing.T) {
 	}
 }
 
-// sliceGateStore records release.slice_gate as true by rewriting the log; the setter refuses true.
+// sliceGateStore records release.slice_gate as true by rewriting the log.
 func sliceGateStore(t *testing.T) *store.Memory {
 	t.Helper()
 	seed := store.NewMemory()
@@ -184,6 +182,19 @@ func TestNextSliceReleaseBrief(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Fatal(want, text)
 		}
+	}
+}
+
+func TestReleaseTextNoDependents(t *testing.T) {
+	e := mergedMarkedSliceEnv(t, 0, flow.SliceSpec{Title: "Publish A", Repo: "acme/app", Release: true}, flow.SliceSpec{Title: "Publish B", Repo: "acme/app", Release: true})
+	text := e.ok("deploy", "next", "--stage", "release", "--runner", "deploy")
+	for _, want := range []string{"claimed slice I1.1 of item I1 for release", "dependents waiting on this release: none\n"} {
+		if !strings.Contains(text, want) {
+			t.Fatal(want, text)
+		}
+	}
+	if strings.Contains(text, "dependents waiting on this release: \n") {
+		t.Fatal(text)
 	}
 }
 

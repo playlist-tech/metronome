@@ -63,9 +63,6 @@ func (p PartialReleaseSettings) Check() (string, error) {
 			return "release.claim_tiers", err
 		}
 	}
-	if p.SliceGate != nil && *p.SliceGate {
-		return "release.slice_gate", fail(CodeInvalid, "release slice_gate cannot be true: the slice release gate is not yet implemented; a later change enables it")
-	}
 	return validReleaseSettings(p)
 }
 

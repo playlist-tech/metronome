@@ -318,7 +318,7 @@ merge requirement.
   item's `release_blocked`. The reason is derived from current state, so it needs no event and replay is unchanged.
   The board's Release card shows that line. For those items, the drawer's next step is manual completion
   if a release run is open, otherwise sign-off, an answerable ask, or claiming a release run, in that order.
-  With `release.slice_gate` on (not yet settable), a merged slice planned with `release: true` is release
+  With `release.slice_gate` on (opt-in, off by default), a merged slice planned with `release: true` is release
   pending and its dependents wait. A release claim takes it before the item-level release as a slice release
   run whose brief lists only that slice's PR and history. `released` clears the dependents' waits and
   finishes an item that needs no item-level Release; `failed` raises a decide ask on the slice for the item

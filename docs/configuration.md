@@ -923,13 +923,13 @@ for chart checks and image upgrades.
 - `release`: optional settings for release claims. `"claim_tiers": "2_and_3"` is the default;
   `"claim_tiers": "all"` also sends tier 0 and 1 items through Release, and `"claim_tiers": "none"`
   finishes every tier at its last merge. The setting is evaluated at final PR approval and does not
-  reroute items already in Release. `slice_gate` (default `false`) is reserved for a per-slice release gate
-  for slices planned with `"release": true`; that gate is not yet implemented, so `"slice_gate": true` is
-  refused for now, and a later change enables it. `claim_tiers` and `slice_gate` are separate settings
+  reroute items already in Release. `slice_gate` (default `false`) is an opt-in per-slice release gate
+  for slices planned with `"release": true`; setting it to `true` turns it on.
+  `claim_tiers` and `slice_gate` are separate settings
   (`release.claim_tiers`, `release.slice_gate`): either key may be given alone, each inherits on its own, and
   `slice_gate` is omitted from settings JSON and recorded policy while it is `false`. Omitting `release`
   leaves the existing settings unmanaged. Recording `release.slice_gate` is forward-only: once it is set to
-  `false`, inherited, or pinned as `"slice_gate": false` in the instance file, the `workstream_release_set`
+  `true` or `false`, inherited, or pinned in the instance file, the `workstream_release_set`
   event names it, and older binaries fail replay with `invalid owned setting`. Rolling back the image alone
   then fails; restore the pre-upgrade backup before starting the older binary. What the gate records once
   it is on is described in [slice releases](runners.md#slice-releases).

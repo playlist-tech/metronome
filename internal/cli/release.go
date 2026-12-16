@@ -61,7 +61,11 @@ func writeReleaseText(w io.Writer, p releaseBrief) error {
 	writeCriteriaMetadata(&text, p.Item.CriteriaMetadata)
 	if p.Slice != nil {
 		fmt.Fprintf(&text, "run %s claimed slice %s of item %s for release; lease until %s\n", p.Claim.RunID, p.Slice.ID, p.Item.ID, p.Claim.LeaseUntil.Local().Format("3:04PM"))
-		fmt.Fprintf(&text, "dependents waiting on this release: %s\n", strings.Join(p.Slice.Dependents, ", "))
+		dependents := "none"
+		if len(p.Slice.Dependents) > 0 {
+			dependents = strings.Join(p.Slice.Dependents, ", ")
+		}
+		fmt.Fprintf(&text, "dependents waiting on this release: %s\n", dependents)
 	} else {
 		fmt.Fprintf(&text, "run %s claimed item %s for release; lease until %s\n", p.Claim.RunID, p.Item.ID, p.Claim.LeaseUntil.Local().Format("3:04PM"))
 	}

@@ -172,7 +172,7 @@ evidence; items already in review with criteria wait for it, and the GitHub poll
 waiting approval. Items without criteria are unaffected.
 
 A `workstream_release_set` event that owns `release.slice_gate` is also forward-only: an older binary
-fails replay with an "invalid owned setting" error once any instance sets that setting to `false`,
+fails replay with an "invalid owned setting" error once any instance sets that setting,
 inherits it, or pins it in the instance file. To roll back across that event boundary, stop the upgraded
 service and restore a pre-upgrade backup before starting the older binary.
 

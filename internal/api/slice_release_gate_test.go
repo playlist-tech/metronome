@@ -6,7 +6,6 @@ import (
 	"maps"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/api"
@@ -42,16 +41,15 @@ func TestReleaseSettingsRoutePartial(t *testing.T) {
 	if streams[0].Sources["release.claim_tiers"] != flow.SettingSourceWorkstream || streams[0].Sources["release.slice_gate"] != flow.SettingSourceWorkstream {
 		t.Fatal(streams[0].Sources)
 	}
-	err := client.Post(t.Context(), "/v1/workstreams/default/release", "", map[string]bool{"slice_gate": true}, &result)
-	if err == nil || !strings.Contains(err.Error(), "not yet implemented") {
+	if err := client.Post(t.Context(), "/v1/workstreams/default/release", "", map[string]bool{"slice_gate": true}, &result); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.Get(t.Context(), "/v1/workstreams", &streams); err != nil || len(streams) != 1 || streams[0].Release != (flow.ReleaseSettings{ClaimTiers: "all"}) {
+	if err := client.Get(t.Context(), "/v1/workstreams", &streams); err != nil || len(streams) != 1 || streams[0].Release != (flow.ReleaseSettings{ClaimTiers: "all", SliceGate: true}) {
 		t.Fatal(streams, err)
 	}
 }
 
-// sliceGateStore records release.slice_gate as true by rewriting the log; the setter refuses true.
+// sliceGateStore records release.slice_gate as true by rewriting the log.
 func sliceGateStore(t *testing.T) *store.Memory {
 	t.Helper()
 	seed := store.NewMemory()

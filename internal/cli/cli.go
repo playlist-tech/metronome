@@ -116,7 +116,7 @@ Workstreams:
   workstream set NAME --stages STAGE,... [--stage-skips "STAGE:max_tier=N,label=NAME,criteria=present|none;..."]
                                              choose the stages the workstream uses and the rules that skip refine, test or release
   workstream set NAME --release-claim-tiers 2_and_3|all|none  choose which tiers require release
-  workstream set NAME --release-slice-gate true|false  reserved for the slice release gate; true is refused for now
+  workstream set NAME --release-slice-gate true|false  turn the opt-in per-slice release gate on or off (default false)
   workstream set NAME --release-deploy true|false      serve Release through the Deploy stage (see docs/runners.md#deploy-work)
   workstream set NAME --inherit FIELD,...  clear workstream overrides
   workstream set NAME --plan-approval always|never|human-from-tier:N  set the plan gate

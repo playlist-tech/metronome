@@ -2887,7 +2887,7 @@ a release run is open, even if an unrelated ask is also open.
 
 ### Slice releases
 
-`release.slice_gate` cannot be turned on yet: `"slice_gate": true` is refused (see
+The slice release gate is off by default and is turned on per workstream with `release.slice_gate` (see
 [configuration](configuration.md)). This section describes what the gate records once it is on.
 
 With the gate on, a slice planned with `"release": true` is recorded release pending
