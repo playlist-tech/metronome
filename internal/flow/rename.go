@@ -262,6 +262,9 @@ func (s *State) visitRepoFields(visit func(*string, repoFieldKind), seq int64) {
 		if sl.ReviewHold != nil {
 			visit(&sl.ReviewHold.Repo, repoIdentity)
 		}
+		if sl.PromotionFailure != nil {
+			visit(&sl.PromotionFailure.Repo, repoIdentity)
+		}
 		if sl.MergeHold != nil {
 			visit(&sl.MergeHold.Repo, repoIdentity)
 		}

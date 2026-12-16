@@ -309,6 +309,7 @@ const (
 type ReviewSettings struct {
 	ReadyRequires              string   `json:"ready_requires,omitempty"`
 	PromoteDrafts              string   `json:"promote_drafts"`
+	PromotionFailures          string   `json:"promotion_failures,omitempty"`
 	Resolve                    string   `json:"resolve"`
 	ChangesRequested           bool     `json:"changes_requested"`
 	ApprovalCoversBotSummaries bool     `json:"approval_covers_bot_summaries,omitempty"`
@@ -403,6 +404,7 @@ func (footer *ReplyFooter) UnmarshalJSON(data []byte) error {
 type PartialReviewSettings struct {
 	ReadyRequires              *string      `json:"ready_requires,omitempty"`
 	PromoteDrafts              *string      `json:"promote_drafts,omitempty"`
+	PromotionFailures          *string      `json:"promotion_failures,omitempty"`
 	Resolve                    *string      `json:"resolve,omitempty"`
 	ChangesRequested           *bool        `json:"changes_requested,omitempty"`
 	ApprovalCoversBotSummaries *bool        `json:"approval_covers_bot_summaries,omitempty"`
@@ -580,6 +582,16 @@ func (p PartialReviewSettings) MergeWith(settings ReviewSettings, issues *valida
 			}
 		}
 	}
+	if p.PromotionFailures != nil {
+		switch *p.PromotionFailures {
+		case PromotionFailuresOff, PromotionFailuresRecord:
+			settings.PromotionFailures = *p.PromotionFailures
+		default:
+			if issues.Add(validation.Path(path, "promotion_failures"), fail(CodeInvalid, "review promotion_failures must be off or record")) {
+				return settings
+			}
+		}
+	}
 	if p.Resolve != nil {
 		switch *p.Resolve {
 		case ResolveAll, ResolveBots, ResolveNone:
@@ -736,6 +748,9 @@ func (e *Engine) SetReviewSettings(ctx context.Context, actor, requestID, workst
 			d.cancelWorkstreamAutoHolds(workstream, "review settings changed")
 			if settings.HoldAskAfterSeconds == 0 {
 				d.closeWorkstreamReplyAsks(workstream)
+			}
+			if settings.PromotionFailureMode() == PromotionFailuresOff {
+				d.clearWorkstreamPromotionFailures(workstream)
 			}
 			if reviewAskSettingsChanged(before, settings) {
 				d.closeWorkstreamReviewAsks(workstream, "review settings changed")
