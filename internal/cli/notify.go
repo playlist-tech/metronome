@@ -56,7 +56,7 @@ func notifyRound(ws string, config instance.Notify) func(context.Context, *app) 
 		issued := make(map[string]bool, len(batch.Waits))
 		pairs := make([]flow.NotifiedPair, 0, len(batch.Waits))
 		for _, wait := range batch.Waits {
-			pair := flow.NotifiedPair{Wait: wait.Wait, Person: wait.Person}
+			pair := flow.NotifiedPair{Wait: wait.Wait, Person: wait.Person, Reminder: wait.Reminder, EscalatedFrom: wait.EscalatedFrom, Escalation: wait.Escalation}
 			issued[wait.ID] = true
 			carry = append(carry, wait.ID)
 			pairs = append(pairs, pair)

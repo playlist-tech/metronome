@@ -325,6 +325,14 @@ func (e *Engine) tickLocked(ctx context.Context, now time.Time, requestID string
 	if requestID != "" {
 		result.Events = result.Events[1:]
 	}
+	reminders := e.newDecider(now, "metronome", "")
+	if reminders.remindWaits(); len(reminders.events) > 0 {
+		reminded, err := e.commit(ctx, reminders)
+		if err != nil {
+			result.Notes = append(result.Notes, fmt.Sprintf("wait reminders will retry on the next tick: %v", err))
+		}
+		result.Events = append(result.Events, reminded.Events...)
+	}
 	started, err := e.autoStartPlansLocked(ctx, now)
 	result.Events = append(result.Events, started.Events...)
 	result.Notes = append(result.Notes, started.Notes...)

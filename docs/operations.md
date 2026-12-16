@@ -96,7 +96,7 @@ can replay that dispatcher-set event but bump the dispatcher revision, so they s
 remote runs. Reverting the template does not remove the event. Restore the pre-upgrade backup before
 starting the older binary; this discards subsequent writes.
 
-The `waits_notified`, `pr_ended`, `pr_notices_recorded`, `pr_stage_notices_recorded`, `pr_reopened` and
+The `waits_notified`, `waits_reminded`, `waits_escalated`, `pr_ended`, `pr_notices_recorded`, `pr_stage_notices_recorded`, `pr_reopened` and
 `team_notice_state_updated` events are also forward-only, including the staged fields on `pr_ended`.
 Older binaries cannot replay these events, including once changed team notice state has committed.
 To roll back after a notify loop has recorded delivery or a team notice loop has ended a PR, recorded

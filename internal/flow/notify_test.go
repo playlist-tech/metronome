@@ -62,7 +62,7 @@ func TestWaits(t *testing.T) {
 			t.Fatalf("waits = %v; want %v", got, want)
 		}
 	}
-	want := []NotifiedPair{{"ask:F1", "pat"}, {"ask:F2", "sam"}, {"review:S1@1", "pat"}, {"review:S1@1", "sam"}, {"review:S2@2", "sam"}, {"review:S3@3", "pat"}}
+	want := []NotifiedPair{{Wait: "ask:F1", Person: "pat"}, {Wait: "ask:F2", Person: "sam"}, {Wait: "review:S1@1", Person: "pat"}, {Wait: "review:S1@1", Person: "sam"}, {Wait: "review:S2@2", Person: "sam"}, {Wait: "review:S3@3", Person: "pat"}}
 	assert(want)
 	first := state.Waits("default")
 	if first[2].ID == first[3].ID || !reflect.DeepEqual(first, state.Waits("default")) {
@@ -73,7 +73,7 @@ func TestWaits(t *testing.T) {
 	state.Flags["F2"].RaisedAt = now.Add(-time.Hour)
 	state.Flags["F0"] = &Flag{ID: "F0", Owner: "pat", Subject: Subject{Kind: SubjectItem, ID: "I1"}, RaisedAt: now}
 	carry := []string{first[5].ID, first[0].ID, first[4].ID, first[5].ID, "missing"}
-	wantBatch := []NotifiedPair{want[5], want[4], want[1], {"ask:F0", "pat"}, want[2], want[3]}
+	wantBatch := []NotifiedPair{want[5], want[4], want[1], {Wait: "ask:F0", Person: "pat"}, want[2], want[3]}
 	for _, limit := range []int{1, 2, 1000} {
 		batch := state.NotifyBatch("default", carry, limit)
 		if len(batch) != min(limit, len(wantBatch)) {
@@ -149,7 +149,7 @@ func TestMovedAskWaitsNotifiedEvent(t *testing.T) {
 	applyNotifyEvent(t, state, EvFlagRaised, now, flagRaised{FlagID: "F1", Subject: Subject{Kind: SubjectItem, ID: "I1"}, Owner: "pat"})
 	first := state.Waits("default")[0]
 	recordedAt := now.Add(time.Minute)
-	event := applyNotifyEvent(t, state, EvWaitsNotified, recordedAt, waitsNotified{Waits: []NotifiedPair{{first.Wait, first.Person}}})
+	event := applyNotifyEvent(t, state, EvWaitsNotified, recordedAt, waitsNotified{Waits: []NotifiedPair{{Wait: first.Wait, Person: first.Person}}})
 	if string(event.Data) != `{"waits":[{"wait":"ask:F1","person":"pat"}]}` {
 		t.Fatal(string(event.Data))
 	}

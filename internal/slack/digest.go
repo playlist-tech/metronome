@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/instance"
@@ -15,7 +16,7 @@ import (
 
 const digestByteBudget = 3500
 
-func digestMessage(board *url.URL, asks []flow.SlackAsk) (text string, listed int) {
+func digestMessage(board *url.URL, asks []flow.SlackAsk, now time.Time) (text string, listed int) {
 	host := board.Hostname()
 	ip, _ := netip.ParseAddr(host)
 	if host == "" || board.User != nil || board.Fragment != "" || board.ForceQuery || board.RawQuery != "" ||
@@ -43,6 +44,9 @@ func digestMessage(board *url.URL, asks []flow.SlackAsk) (text string, listed in
 			subject += " / " + askText(ask.SliceID, 80)
 		}
 		line := fmt.Sprintf("• %s — %s (%s)", subject, askText(ask.Title, 120), ask.Ask)
+		if ask.Reminders > 0 {
+			line += fmt.Sprintf(" [reminded %d×, open %s]", ask.Reminders, digestAge(now.Sub(ask.Since)))
+		}
 		preview := askText(ask.Question, askPreviewSize)
 		available := digestByteBudget - out.Len() - 1 - len(overflow(listed+1)) - len(footer)
 		if preview != "" && (listed != 0 || len(line)+2+len(preview) <= available) {
@@ -109,7 +113,7 @@ func (sender *AskSender) deliverDigest(ctx, phaseCtx context.Context, eng *flow.
 	if len(asks) == 0 || phaseCtx.Err() != nil {
 		return
 	}
-	text, listed := digestMessage(board, asks)
+	text, listed := digestMessage(board, asks, sender.client.now())
 	if listed == 0 {
 		counts.Failed++
 		return
@@ -129,4 +133,14 @@ func (sender *AskSender) deliverDigest(ctx, phaseCtx context.Context, eng *flow.
 	recordCtx, cancel := context.WithTimeout(ctx, askPhaseTime)
 	defer cancel()
 	sender.record(recordCtx, eng, requestID, counts)
+}
+
+func digestAge(age time.Duration) string {
+	switch {
+	case age >= 48*time.Hour:
+		return fmt.Sprintf("%dd", int(age/(24*time.Hour)))
+	case age >= time.Hour:
+		return fmt.Sprintf("%dh", int(age/time.Hour))
+	}
+	return fmt.Sprintf("%dm", max(0, int(age/time.Minute)))
 }
