@@ -2,11 +2,32 @@
   "request": "cg-d0c99493",
   "status": "running",
   "ask": "Build PART B3 (final part) of the opt-in per-slice release gate in playlist-tech/metronome off main 659fb46 as ONE DRAFT PR, AB#1604044: make the setter accept release.slice_gate: true everywhere; drop empty dependents line in CLI release text; docs describe gate as settable opt-in default false; failing-first tests; goldens byte-identical; <=300 non-generated lines; stay out of merge_pr.go, merge settings in flow/merge.go, human_review.go, review settings; leave as draft.",
-  "investigation": {},
+  "investigation": {
+    "playlist-tech/metronome": {
+      "ci": "GitHub Actions .github/workflows/ci.yml (gofmt, go vet, go test -race ./..., postgres, helm, ui bundle, browser)",
+      "refusal_site": "internal/flow/release.go:66-68 PartialReleaseSettings.Check (only production refusal); reached via release.go:86 SetReleaseSettings, internal/flow/settings.go:50 (defaults), internal/instance/config.go:562 (workstream_defaults.release) and :680 (workstreams[].release). Replay uses ReleaseSettings.Validate (release.go:33, events.go:576) which never refused.",
+      "stale_text": "internal/cli/cli.go:119 help; docs/configuration.md:926-933; docs/runners.md:2890; SPEC.md:321; docs/operations.md:174-177; test helper comments flow/slice_release_gate_test.go:324, cli/slice_release_gate_test.go:88, api/slice_release_gate_test.go:54",
+      "cli_release_text": "internal/cli/release.go:64 writeReleaseText prints dependents unconditionally",
+      "tests_asserting_refusal": "flow TestReleaseSliceGateSetting:76, cli TestWorkstreamSetReleaseSliceGate:44, api TestReleaseSettingsRoutePartial:28, instance TestReleaseSliceGateConfigRefusesTrue:1595",
+      "helpers": "enableSliceGate (flow test :325) and sliceGateStore (cli/api tests) rewrite log to turn gate on",
+      "goldens": "internal/flow/testdata/*.golden.json incl pre_slice_release_gate",
+      "rename_inventory": "internal/flow/rename_internal_test.go:567 TestRenameTypeInventory",
+      "pr_template": ".github/PULL_REQUEST_TEMPLATE.md",
+      "pr_sentry": ".github/pr-sentry/rules.yaml: SPEC.md and docs/runners.md trigger agent-instructions person-review guard",
+      "generated": "internal/api/board/** linguist-generated"
+    }
+  },
   "questions": [],
   "answers": null,
-  "assumptions": [],
-  "spec_rounds": 0,
+  "assumptions": [
+    "AS1 item 2: print 'dependents waiting on this release: none' (explicit like 'history: no earlier release attempt')",
+    "AS2 single production refusal site release.go:66-68 covers set/inherit/instance file",
+    "AS3 fix stale CLI help line and test-helper comments; keep helper bodies",
+    "AS4 invert four existing refusal tests as failing-first evidence",
+    "AS5 SPEC.md/docs/runners.md trip PR Sentry person-review guard; accepted",
+    "AS6 reference commits are intent only"
+  ],
+  "spec_rounds": 1,
   "spec_tests": [],
   "spec_reopened": false,
   "builders": [],
