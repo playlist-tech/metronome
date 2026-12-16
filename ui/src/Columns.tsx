@@ -3,7 +3,7 @@ import { useContext } from 'react';
 import { type Ask, type Board, type HeldThread, type Item, type PR, type ReviewRead, type Run, type Slice, type Workstream } from './api';
 import { criteriaAskRevisions } from './criteria';
 import { useNow } from './clock';
-import { capacity, capacityState, hasCapacity, duration, itemAsks, leaseState, skillRef, skillText, slotHolders, validRepo, type Lookup } from './derive';
+import { capacity, capacityState, hasCapacity, duration, itemAsks, itemRelease, leaseState, skillRef, skillText, slotHolders, validRepo, type Lookup } from './derive';
 import { autoMergeHoldText, mergeHoldText, proposalText, reviewHoldReleaseHint } from './nextStep';
 import { BoardLink, Navigation } from './Rail';
 import { boardURL } from './route';
@@ -178,7 +178,7 @@ export function ItemCard({ item, slice, lookup, selection, changes }: {
     const parts = lookup.itemSlices.get(item.id) ?? [];
     const tier = ['ready', 'shelved', 'planning'].includes(item.status) ? item.predicted_tier : item.confirmed_tier;
     const plan = !slice && item.status === 'planning' ? lookup.openPlans.get(item.id) : undefined;
-    const release = !slice ? lookup.openReleases.get(item.id) : undefined;
+    const release = !slice ? itemRelease(lookup, item.id) : undefined;
     const runs = (slice ? [slice] : parts).filter(part => part.status !== 'dropped').flatMap(part => {
       const run = lookup.openRuns.get(part.id);
       return run ? [{ run, state: statusText(part.status) }] : [];

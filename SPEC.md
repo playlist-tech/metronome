@@ -320,9 +320,9 @@ merge requirement.
   if a release run is open, otherwise sign-off, an answerable ask, or claiming a release run, in that order.
   With `release.slice_gate` on (not yet settable), a merged slice planned with `release: true` is release
   pending and its dependents wait. A release claim takes it before the item-level release as a slice release
-  run. `released` clears the dependents' waits and finishes an item that needs no item-level Release;
-  `failed` raises a decide ask on the slice for the item owner, and its release cannot be claimed again until
-  that ask is answered.
+  run whose brief lists only that slice's PR and history. `released` clears the dependents' waits and
+  finishes an item that needs no item-level Release; `failed` raises a decide ask on the slice for the item
+  owner, and its release cannot be claimed again until that ask is answered.
 - Planned releases (Decided): a planned release groups the items and slices of one feature with the
   feature's hypothesis and an optional rollout plan, as proposed in [stages, rollout and watchers](docs/stages-design.md#planned-releases).
   Everything above is the item-level Release, which keeps working unchanged for workstreams and items that
@@ -1359,7 +1359,8 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   protocol. A merge ask returns only when the usual readiness gates pass and review activity on the current head
   is settled: a complete read, no pending replies, and no unanswered trusted review thread. A rework event ID
   binds a request to restoring that occurrence at the recorded head; a manual restore without one targets the current
-  occurrence. Metronome reruns checks at most once per head.
+  occurrence. Metronome reruns checks at most once per head, whether the re-run happened before approval
+  under `merge.on_red_before_approval: rerun_then_rework` (section 7) or after it.
   With `merge.on_behind: update`, `merge.update_behind` defaults to `approved`: the tracker allows a
   branch update only after approval. `always` also allows updates before approval. In `approved` mode a
   mergeable BEHIND PR can be ready for human review but is not ready to merge. Red checks after approval
@@ -2852,6 +2853,22 @@ recorded head at the head rework was sent back for. While the slice is held for 
 finished on: it holds the slice and reruns once, asks once, or releases at that head exactly as above, rather than holding with
 nothing able to decide. If a person pushes a different head while a rerun is in flight, that rerun no longer describes the live head, so the guard releases the hold at once rather than waiting out the grace period; the slice becomes claimable and the pushed head triggers no rerun and no ask. Once the hold is lifted the slice is claimable and the guard follows only the recorded head: a still-red head a person pushes to it afterwards is not a run's result, so it triggers no rerun and no ask. When the required set or rerun capability cannot be read, no
 rerun and no ask fire, the slice stays held and the poll health notice records the incomplete read (fail closed). The after-approval rerun policy and its record are unchanged.
+
+**Failed required checks before approval (checks provider reports, tracker decides).** By default a failing required check on
+an open or in-review head, before approval, records failed checks and queues `checks_failed` rework at once. A workstream that sets
+`merge.on_red_before_approval: rerun_then_rework` (default `rework`, stored empty) first reruns once: when the provider reads the
+head's required checks, reports them rerunnable (no failing required check outside GitHub Actions, and a known required scope has
+at least one Actions run) and the head has no recorded re-run, the tracker records the attempt in the slice's per-head re-run record
+(the same record the after-approval re-run uses, so a head gets one such re-run in total; the rework loop guard keeps its own) and the
+failed required Actions jobs are rerun once, without recording failed checks. A green result moves the slice into review as usual. A
+repeat failure at that head (a failure newer than the one recorded with the attempt), no new result within 15 minutes, a failed
+re-run request, or a failing required check the provider cannot rerun records failed checks with the reason in the event's
+`detail` and queues `checks_failed` rework exactly as with the setting off; nothing is skipped silently. When the required set or
+rerun capability cannot be read, no re-run happens and no rework is queued for that head, the slice stays where it is and the poll
+health notice records the incomplete read (fail closed) until a later read decides. Draft PRs and approved heads are unaffected;
+`merge.on_red_after_approval` still governs approved heads. Non-Actions suites (commit statuses and other apps' check runs) are not
+re-requested on either path: the provider reports them as not rerunnable and the head goes to rework with that reason. This decides
+the earlier open question of whether non-Actions suites should be re-requested.
 
 `merge.approvers` is an owner-authored deterministic delegation rule, consistent with “rules decide
 approvals”. Prefer rules-gated approvers that enforce repository policy; advisory AI reviewers alone
