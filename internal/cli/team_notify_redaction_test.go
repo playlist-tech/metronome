@@ -85,7 +85,7 @@ func TestServeTeamNotifyCapturedBearerGapRedaction(t *testing.T) {
 					if err := anonymous.Get(t.Context(), "/v1/board", &board); err != nil {
 						t.Fatal(err)
 					}
-					for _, loop := range board.Loops {
+					for _, loop := range configLoops(board) {
 						if loop.Kind == "team_notify" && len(loop.Gaps) == 1 && loop.State == "healthy" && !loop.Running {
 							status = loop
 							return true

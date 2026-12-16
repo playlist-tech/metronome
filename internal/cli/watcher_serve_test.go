@@ -33,7 +33,7 @@ func TestServeMarksOnlyWatcherSourcesAsWatchersInLoopHealth(t *testing.T) {
 			t.Fatal(err)
 		}
 		watchers := map[string]bool{}
-		for _, loop := range board.Loops {
+		for _, loop := range configLoops(board) {
 			if loop.Kind == "intake" && loop.Workstream == "default" {
 				watchers[loop.Target] = loop.Watcher
 			}
@@ -108,7 +108,7 @@ func TestServeNotifiesThroughRegisteredNotifiersAndRecordsFailuresOnHealth(t *te
 		if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
 			t.Fatal(err)
 		}
-		for _, loop := range board.Loops {
+		for _, loop := range configLoops(board) {
 			if loop.Watcher && loop.Target == "checkout-watch" {
 				watcher = loop
 			}
@@ -242,7 +242,7 @@ func TestServeRefusesCredentialShapedNotifyDestinationsLikeSourceParams(t *testi
 		if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
 			t.Fatal(err)
 		}
-		for _, loop := range board.Loops {
+		for _, loop := range configLoops(board) {
 			if loop.Watcher && loop.Target == "checkout-watch" {
 				watcher = loop
 			}
@@ -320,7 +320,7 @@ func TestServeLetsOwnersEditWatchersWhoseStoredNotifyTargetsWentStale(t *testing
 			t.Fatal(err)
 		}
 		watchers = map[string]supervise.LoopStatus{}
-		for _, loop := range board.Loops {
+		for _, loop := range configLoops(board) {
 			if loop.Watcher {
 				watchers[loop.Target] = loop
 			}

@@ -45,11 +45,12 @@ type Config struct {
 }
 
 type WorkstreamDefaults struct {
-	Review   *ReviewConfig                `json:"review"`
-	Merge    *flow.PartialMergeSettings   `json:"merge"`
-	Release  *flow.PartialReleaseSettings `json:"release"`
-	PlanGate *flow.PlanGate               `json:"plan_gate"`
-	Limits   flow.PartialLimits           `json:"limits"`
+	Review     *ReviewConfig                `json:"review"`
+	Merge      *flow.PartialMergeSettings   `json:"merge"`
+	Release    *flow.PartialReleaseSettings `json:"release"`
+	PlanGate   *flow.PlanGate               `json:"plan_gate"`
+	Limits     flow.PartialLimits           `json:"limits"`
+	FlowHealth *flow.PartialFlowHealth      `json:"flow_health"`
 }
 
 func (defaults *WorkstreamDefaults) UnmarshalJSON(data []byte) error {
@@ -76,6 +77,9 @@ func (defaults *WorkstreamDefaults) Flow() (flow.WorkstreamDefaults, error) {
 	if defaults.Merge != nil {
 		settings.Merge = *defaults.Merge
 	}
+	if defaults.FlowHealth != nil {
+		settings.FlowHealth = *defaults.FlowHealth
+	}
 	return settings.Canonical()
 }
 
@@ -96,6 +100,9 @@ func (defaults *WorkstreamDefaults) canonical() (*WorkstreamDefaults, error) {
 	}
 	if defaults.Merge != nil {
 		result.Merge = &settings.Merge
+	}
+	if defaults.FlowHealth != nil {
+		result.FlowHealth = &settings.FlowHealth
 	}
 	return result, nil
 }
@@ -518,6 +525,9 @@ func (defaults *WorkstreamDefaults) check(issues *validation.Issues) {
 		}
 		if defaults.Merge != nil {
 			settings.Merge = *defaults.Merge
+		}
+		if defaults.FlowHealth != nil {
+			settings.FlowHealth = *defaults.FlowHealth
 		}
 		settings.CanonicalWith(checks)
 		return

@@ -48,6 +48,21 @@ type LoopStatus struct {
 	Unroutable *TeamNotifyUnroutable `json:"unroutable,omitempty"`
 	Notify     []flow.NotifyTarget   `json:"notify_targets,omitempty"`
 	Notices    *NoticeStatus         `json:"notifications,omitempty"`
+	FlowHealth []FlowHealthCheck     `json:"flow_health,omitempty"`
+}
+
+type FlowHealthCheck struct {
+	Name          string              `json:"name"`
+	Enabled       bool                `json:"enabled"`
+	OpenItem      bool                `json:"open_item"`
+	Findings      []FlowHealthFinding `json:"findings"`
+	LastFindingAt time.Time           `json:"last_finding_at,omitzero"`
+}
+
+type FlowHealthFinding struct {
+	Key     string `json:"key"`
+	Summary string `json:"summary"`
+	Tier    int    `json:"tier"`
 }
 
 type NoticeStatus struct {
@@ -233,6 +248,12 @@ func (h *Health) SnapshotWithVersion() (uint64, Report) {
 				copy.Next = new(*status.Next)
 			}
 			loops[index].Unroutable = &copy
+		}
+		if checks := loops[index].FlowHealth; checks != nil {
+			loops[index].FlowHealth = slices.Clone(checks)
+			for check := range loops[index].FlowHealth {
+				loops[index].FlowHealth[check].Findings = slices.Clone(checks[check].Findings)
+			}
 		}
 		if status := loops[index].SlackAsks; status != nil {
 			copy := *status
@@ -430,6 +451,41 @@ func (r *Reporter) Notified(sent int, failures []string) {
 		}
 		loop.Notices = &status
 	})
+}
+
+// FlowHealthChecks publishes each check's settings and the findings it holds after this round; a check with no findings is clear.
+func (r *Reporter) FlowHealthChecks(checks []FlowHealthCheck) {
+	if r == nil || r.health == nil {
+		return
+	}
+	now := r.health.now().UTC()
+	r.update(func(loop *LoopStatus) {
+		previous := map[string]time.Time{}
+		for _, check := range loop.FlowHealth {
+			previous[check.Name] = check.LastFindingAt
+		}
+		next := make([]FlowHealthCheck, len(checks))
+		for index, check := range checks {
+			findings := make([]FlowHealthFinding, len(check.Findings))
+			for f, finding := range check.Findings {
+				findings[f] = FlowHealthFinding{Key: r.sanitize(finding.Key), Summary: r.sanitize(finding.Summary), Tier: finding.Tier}
+			}
+			check.Findings, check.LastFindingAt = findings, previous[check.Name]
+			if len(findings) > 0 {
+				check.LastFindingAt = now
+			}
+			next[index] = check
+		}
+		loop.FlowHealth = next
+	})
+}
+
+func (r *Reporter) NotifyTargets(targets []flow.NotifyTarget) {
+	if r == nil || r.health == nil {
+		return
+	}
+	targets = slices.Clone(targets)
+	r.update(func(loop *LoopStatus) { loop.Notify = targets })
 }
 
 func (r *Reporter) SlackAskCounts(status SlackAskStatus) {

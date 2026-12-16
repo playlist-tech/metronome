@@ -553,8 +553,9 @@ for chart checks and image upgrades.
   and `require_email_verified: true`. An auth-disabling override rejects the config. No token belongs in
   this block; `serve` requires `METRONOME_SLACK_BOT_TOKEN` when Slack is configured. The optional
   `METRONOME_SLACK_APP_TOKEN` enables Socket Mode and buttons on eligible new DMs after the first `hello`.
-- `workstream_defaults`: optional object with `review`, `merge`, `release`, `plan_gate` and `limits`, using
-  the same fields and validation as workstream entries. Unknown fields are refused, including inside
+- `workstream_defaults`: optional object with `review`, `merge`, `release`, `plan_gate`, `limits` and
+  `flow_health`, using the same fields and validation as workstream entries. `flow_health` is set per workstream
+  at runtime only; see [flow health](#flow-health). Unknown fields are refused, including inside
   `review` and other nested settings. Workstream-only fields such as `name`, `owners`, `members`, `collaborators`, `run_as`,
   `adopt_label`, `owner_on_claim`, `repos`, `groups`, `stages` and `stage_skips` are not allowed. Each field resolves from the workstream's own
   value, then the instance default, then the built-in value. This applies to file-declared and runtime-created
@@ -649,6 +650,8 @@ for chart checks and image upgrades.
   tier above the workstream's `refine_confirm_above` (default 1) wait for a person; see
   [runners](runners.md#refine). `refine_confirm_above` is set at runtime only, with
   `metronome workstream set NAME --refine-confirm-above N`.
+- `flow_health`: not a workstream entry field. A workstream's [flow-health](#flow-health) checks are set at
+  runtime, and inherit from `workstream_defaults.flow_health`.
 - `review`: optional partial settings for reviews and rework. `changes_requested` defaults to true, `fix_command`
   to `/metronome fix` (empty disables), `quiet_period` to `10m` (`0` disables automatic triage; whole seconds up to seven
   days). `trust` accepts `auto`, `all`, `write`, `approvers` or an array of logins. `auto` counts people on
@@ -1531,6 +1534,37 @@ ref/adoption/code scopes. Individual resolution and retirement remove attributed
 or whole-code resolution clears aggregate scopes while other items remain tracked. Attribution yields
 byte space to durable work. Unattributed counts remain
 conservative until their tracking envelope is cleaned up.
+
+## Flow health
+
+`serve` runs a built-in `flow-health NAME` loop, of kind `flow_health`, every minute for each workstream in the
+instance file. It checks Metronome's own flow for the workstream with three checks: `stopped_loops`,
+`stage_age` and `drop_streak`. Each check has two settings, both off by default:
+
+- `enabled`: run the check.
+- `open_item`: also open a Backlog item for a finding. Off means a finding only notifies the workstream's
+  default notification targets and takes no Ready capacity.
+
+Each of the six settings, named `flow_health.CHECK.enabled` and `flow_health.CHECK.open_item`, resolves from the
+workstream's own value, then `workstream_defaults.flow_health`, then the built-in off:
+
+```json
+{"version": 1, "workstream_defaults": {"flow_health": {"stopped_loops": {"enabled": true}, "stage_age": {"enabled": true, "open_item": true}}}}
+```
+
+A workstream sets its own values at runtime:
+
+```sh
+metronome workstream set NAME --flow-health stopped_loops=on --flow-health stage_age=off --flow-health-open-item stopped_loops=on
+```
+
+Both flags repeat and combine with each other, but not with other settings. Over HTTP, post the same partial
+object to `POST /v1/workstreams/{name}/flow-health`, for example `{"stage_age": {"enabled": false}}`. A field
+left out keeps its current value. `metronome workstream set NAME --inherit flow_health.stage_age.enabled`
+returns one field to the default. `workstream list --json` reports the effective `flow_health` object and each
+field's source in `sources`. Notifications follow the [watcher rules](intake.md#watcher-notifications), and loop
+health and the [Monitors dialog](board-stages.md) show each check's settings and current findings. No check
+fires yet, so turning one on changes only what loop health shows.
 
 ## Archived workstreams
 

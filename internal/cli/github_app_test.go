@@ -139,10 +139,10 @@ func TestGitHubAppManagerDiscovery(t *testing.T) {
 	var board api.Board
 	waitFor(t, func() bool {
 		return client.Get(t.Context(), "/v1/board?workstream=example", &board) == nil &&
-			len(board.Loops) == 1 && (board.Loops[0].State == "healthy" || board.Loops[0].State == "failing")
+			len(configLoops(board)) == 1 && (configLoops(board)[0].State == "healthy" || configLoops(board)[0].State == "failing")
 	})
-	if board.Loops[0].State != "healthy" {
-		t.Error("scheduled manager did not receive both token variables:", board.Loops[0].LastError, log.String())
+	if configLoops(board)[0].State != "healthy" {
+		t.Error("scheduled manager did not receive both token variables:", configLoops(board)[0].LastError, log.String())
 	}
 
 	for _, args := range [][]string{

@@ -222,10 +222,10 @@ func TestServeHTTPIntakeOnly(t *testing.T) {
 		var revision int64
 		waitFor(t, func() bool {
 			b := board()
-			if len(b.Loops) != 1 || b.Loops[0].Kind != "intake" || b.Loops[0].Revision <= after || b.Loops[0].State != state {
+			if len(configLoops(b)) != 1 || configLoops(b)[0].Kind != "intake" || configLoops(b)[0].Revision <= after || configLoops(b)[0].State != state {
 				return false
 			}
-			row := b.Loops[0]
+			row := configLoops(b)[0]
 			if strings.Contains(row.LastError, bearer) || (state == "failing" && !strings.Contains(row.LastError, "nothing synced")) {
 				t.Fatalf("unexpected health: %+v", row)
 			}

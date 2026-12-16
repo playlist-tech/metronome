@@ -109,6 +109,8 @@ Workstreams:
   workstream set NAME --notify NOTIFIER=DESTINATION[@new_cluster|@escalation|@both] ... | --no-notify
         default notification targets that new watchers in this workstream copy; see docs/intake.md#watcher-notifications
   workstream set NAME --refine-confirm-above N  a person accepts Refine decisions for tiers above N (-1 to 3, default 1)
+  workstream set NAME --flow-health CHECK=on|off ... --flow-health-open-item CHECK=on|off ...
+        turn flow-health checks (stopped_loops, stage_age, drop_streak) on or off, and choose whether a finding also opens a Backlog item; see docs/configuration.md#flow-health
   workstream set NAME --repos OWNER/NAME,... set or clear planning repositories
   workstream set NAME --groups NAME,...      set or clear workstream groups
   workstream set NAME --stages STAGE,... [--stage-skips "STAGE:max_tier=N,label=NAME,criteria=present|none;..."]
@@ -327,6 +329,7 @@ Global flags (before the command): --server URL (or METRONOME_URL), --as WHO (or
 `
 
 type app struct {
+	flowHealth         *flowHealthDeps
 	cacheDir           string
 	skillLimits        skill.Limits
 	self               []string
@@ -1012,6 +1015,7 @@ func (a *app) serve(parent context.Context) (result error) {
 		}
 	}
 	if *configPath != "" {
+		a.flowHealth = &flowHealthDeps{eng: eng, health: health, registry: registry, boardURL: cfg.BoardURL}
 		loops = serveInstanceLoops(a, cfg)
 		if cfg.Slack != nil && cfg.Auth != nil {
 			loops = append(loops, a.slackLoops(cfg, eng, slackToken, slackAppToken)...)
@@ -1329,6 +1333,9 @@ func (a *app) board(ctx context.Context, args []string) error {
 		for _, loop := range b.Loops {
 			if loop.Workstream == ws.Name {
 				fmt.Fprintln(a.out, "  "+loopHealthLine(loop, now))
+				for _, line := range flowHealthLines(loop) {
+					fmt.Fprintln(a.out, "    "+line)
+				}
 				if !*allUnroutable {
 					printUnroutable(a.out, loop.Unroutable)
 				}
@@ -1434,6 +1441,33 @@ func printUnroutable(out io.Writer, page *flow.TeamUnroutablePage) {
 	if page.Count > len(page.PRs) {
 		fmt.Fprintf(out, "  %d more unroutable; use metronome board --all-unroutable\n", page.Count-len(page.PRs))
 	}
+}
+
+func flowHealthLines(loop supervise.LoopStatus) []string {
+	var lines []string
+	for _, check := range loop.FlowHealth {
+		if !check.Enabled {
+			lines = append(lines, check.Name+": off")
+			continue
+		}
+		mode, noun := "notifies only", "findings"
+		if check.OpenItem {
+			mode = "opens Backlog items"
+		}
+		if len(check.Findings) == 1 {
+			noun = "finding"
+		}
+		var findings []string
+		for _, finding := range check.Findings {
+			findings = append(findings, fmt.Sprintf("%s (tier %d)", finding.Summary, finding.Tier))
+		}
+		line := fmt.Sprintf("%s: %s, %d %s", check.Name, mode, len(check.Findings), noun)
+		if len(findings) > 0 {
+			line += ": " + strings.Join(findings, "; ")
+		}
+		lines = append(lines, line)
+	}
+	return lines
 }
 
 func loopHealthLine(loop supervise.LoopStatus, now time.Time) string {
@@ -2656,6 +2690,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	var adoptLabel, runAs, repos, groups, stages, stageSkips, ownerOnClaim, planAutoStart *string
 	var rankConfirmAbove, refineConfirmAbove *int
 	var notifyTargets []flow.NotifyTarget
+	var flowHealth flow.PartialFlowHealth
 	noNotify := new(bool)
 	var settings flow.PartialReviewSettings
 	var merge flow.PartialMergeSettings
@@ -2695,6 +2730,12 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			return err
 		})
 		noNotify = fs.Bool("no-notify", false, "")
+		fs.Func("flow-health", "", func(value string) error {
+			return setFlowHealthFlag(&flowHealth, value, func(check *flow.PartialFlowHealthCheck) **bool { return &check.Enabled })
+		})
+		fs.Func("flow-health-open-item", "", func(value string) error {
+			return setFlowHealthFlag(&flowHealth, value, func(check *flow.PartialFlowHealthCheck) **bool { return &check.OpenItem })
+		})
 		repos = fs.String("repos", "", "")
 		groups = fs.String("groups", "", "")
 		stages = fs.String("stages", "", "")
@@ -2727,6 +2768,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	if sub == "set" {
 		reposSet, groupsSet, planGateSet, inheritSet, ownerOnClaimSet, planAutoStartSet, rankConfirmSet := false, false, false, false, false, false, false
 		stagesSet, stageSkipsSet, refineConfirmSet, notifySet := false, false, false, false
+		flowHealthFlags := 0
 		releaseFlags := 0
 		var release flow.PartialReleaseSettings
 		fs.Visit(func(f *flag.Flag) {
@@ -2752,7 +2794,16 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			rankConfirmSet = rankConfirmSet || f.Name == "rank-confirm-above"
 			refineConfirmSet = refineConfirmSet || f.Name == "refine-confirm-above"
 			notifySet = notifySet || f.Name == "notify" || f.Name == "no-notify"
+			if f.Name == "flow-health" || f.Name == "flow-health-open-item" {
+				flowHealthFlags++
+			}
 		})
+		if flowHealthFlags > 0 {
+			if fs.NFlag() != flowHealthFlags {
+				return usagef("--flow-health and --flow-health-open-item cannot be combined with other settings")
+			}
+			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/flow-health", flowHealth)
+		}
 		if notifySet {
 			if fs.NFlag() != 1 || (*noNotify && len(notifyTargets) > 0) {
 				return usagef("--notify or --no-notify cannot be combined with other settings")

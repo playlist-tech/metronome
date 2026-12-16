@@ -1,0 +1,41 @@
+package cli_test
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/supervise"
+)
+
+func TestCLIWorkstreamSetFlowHealth(t *testing.T) {
+	e := newEnv(t)
+	e.ok("operator", "workstream", "set", "default", "--flow-health", "stage_age=on", "--flow-health", "drop_streak=on", "--flow-health-open-item", "drop_streak=on")
+	if out, code := e.run("operator", "workstream", "set", "default", "--flow-health", "stage_age=on", "--ready", "3"); code != 2 || !strings.Contains(out, "cannot be combined") {
+		t.Fatalf("combined: %d %s", code, out)
+	}
+	if out, code := e.run("operator", "workstream", "set", "default", "--flow-health", "queue_depth=on"); code != 2 || !strings.Contains(out, "unknown flow-health check") {
+		t.Fatalf("unknown check: %d %s", code, out)
+	}
+	var views []flow.WorkstreamView
+	if err := json.Unmarshal([]byte(e.ok("operator", "workstream", "list", "--json")), &views); err != nil || len(views) != 1 {
+		t.Fatal(views, err)
+	}
+	view := views[0]
+	want := flow.FlowHealthSettings{StageAge: flow.FlowHealthCheck{Enabled: true}, DropStreak: flow.FlowHealthCheck{Enabled: true, OpenItem: true}}
+	if view.FlowHealth != want || view.Sources["flow_health.stage_age.enabled"] != flow.SettingSourceWorkstream ||
+		view.Sources["flow_health.stage_age.open_item"] != flow.SettingSourceBuiltIn || view.Sources["flow_health.drop_streak.open_item"] != flow.SettingSourceWorkstream {
+		t.Fatalf("view = %+v %v", view.FlowHealth, view.Sources)
+	}
+	e.ok("operator", "workstream", "set", "default", "--inherit", "flow_health.stage_age.enabled")
+	if err := json.Unmarshal([]byte(e.ok("operator", "workstream", "list", "--json")), &views); err != nil || views[0].FlowHealth.StageAge.Enabled || views[0].Sources["flow_health.stage_age.enabled"] != flow.SettingSourceBuiltIn {
+		t.Fatal(views, err)
+	}
+}
+
+func configLoops(board api.Board) []supervise.LoopStatus {
+	return slices.DeleteFunc(slices.Clone(board.Loops), func(loop supervise.LoopStatus) bool { return loop.Kind == "flow_health" })
+}

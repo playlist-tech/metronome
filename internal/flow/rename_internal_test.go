@@ -358,6 +358,8 @@ func renameFieldClassification() map[string]string {
 			Item.PendingRank{struct} Item.Ranking{struct} Item.Watch{struct} ItemWatch.Findings[]{struct}
 			Finding.Reactions[]{struct} SourceSpec.Watch{struct}
 			WatchSpec.Notify[]{struct} Workstream.Notify[]{struct} StoredSource.notices[]{struct}
+			Workstream.OwnFlowHealth{struct} Workstream.flowHealthNotices[]{struct} WorkstreamDefaults.FlowHealth{struct}
+			PartialFlowHealth.StoppedLoops{struct} PartialFlowHealth.StageAge{struct} PartialFlowHealth.DropStreak{struct}
 		`,
 
 		"identity": `

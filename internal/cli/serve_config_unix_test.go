@@ -100,12 +100,12 @@ func TestServeStoredDispatcher(t *testing.T) {
 	assertStopped("R2", "first")
 	assertRun("R3", "second", false)
 	var board api.Board
-	if err := client.Get(ctx, "/v1/board", &board); err != nil || len(board.Loops) != 1 || board.Loops[0].Revision <= first.Revision ||
-		board.Loops[0].Origin != "stored" || board.Loops[0].EverySeconds != 17 || board.Loops[0].Stage != "plan" {
-		t.Fatalf("replacement health = %+v, %v", board.Loops, err)
+	if err := client.Get(ctx, "/v1/board", &board); err != nil || len(configLoops(board)) != 1 || configLoops(board)[0].Revision <= first.Revision ||
+		configLoops(board)[0].Origin != "stored" || configLoops(board)[0].EverySeconds != 17 || configLoops(board)[0].Stage != "plan" {
+		t.Fatalf("replacement health = %+v, %v", configLoops(board), err)
 	}
 	runLoopCLI(t, client, 0, "dispatcher", "remove", "default", "alpha")
-	waitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(board.Loops) == 0 })
+	waitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 0 })
 	assertStopped("R3", "second")
 	assign("I4", "second")
 	time.Sleep(45 * time.Millisecond)
@@ -132,14 +132,14 @@ func TestServeStoredDispatcher(t *testing.T) {
 		"--runner", "second", "--stage", "plan", "--assigned", "--remote", "--poll", "5ms", "--max-failures", "1")
 	waitFor(t, func() bool {
 		return fileExists(filepath.Join(dir, "polls")) && client.Get(ctx, "/v1/board", &board) == nil &&
-			len(board.Loops) == 1 && board.Loops[0].State == "stopped"
+			len(configLoops(board)) == 1 && configLoops(board)[0].State == "stopped"
 	})
-	oldRevision := board.Loops[0].Revision
+	oldRevision := configLoops(board)[0].Revision
 	runLoopCLI(t, client, 0, "dispatcher", "set", "default", "remote", "--link-template", "https://example.com/{task}")
 	runLoopCLI(t, client, 0, "dispatcher", "set", "default", "remote", "--link-template", "")
-	if err := client.Get(ctx, "/v1/board", &board); err != nil || len(board.Loops) != 1 || board.Loops[0].Revision != oldRevision || board.Loops[0].State != "stopped" {
-		t.Fatalf("template edit restarted stopped loop: %+v %v", board.Loops, err)
+	if err := client.Get(ctx, "/v1/board", &board); err != nil || len(configLoops(board)) != 1 || configLoops(board)[0].Revision != oldRevision || configLoops(board)[0].State != "stopped" {
+		t.Fatalf("template edit restarted stopped loop: %+v %v", configLoops(board), err)
 	}
 	post(path+"/remote/remove", struct{}{})
-	waitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(board.Loops) == 0 })
+	waitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 0 })
 }
