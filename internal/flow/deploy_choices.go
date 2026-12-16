@@ -44,25 +44,30 @@ func knownDeployChoice(choice string) bool {
 	return choice == DeployChoiceFixForward || choice == DeployChoiceDeployDone || choice == DeployChoiceDrop
 }
 
-func (e *Engine) ResolveDeployFailure(ctx context.Context, actor, requestID, flagID, choice, text string) (Result, error) {
+func (e *Engine) ResolveDeployFailure(ctx context.Context, actor, requestID, flagID, choice, text, owner string) (Result, error) {
 	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
 		return Result{}, fail(CodeForbidden, "a run token cannot choose how a failed deploy continues; requires an item owner, recorded distinct approver or operator")
 	}
 	switch {
 	case choice == "" || choice == DeployChoiceRunAgain:
-		return e.ResolveFlag(ctx, actor, requestID, flagID, text)
+		return e.ResolveFlagAsOwner(ctx, actor, requestID, flagID, text, owner)
 	case !knownDeployChoice(choice):
 		return Result{}, fail(CodeInvalid, "unknown deploy choice %q; use %s", choice, strings.Join(DeployChoices, ", "))
 	}
 	e.mu.Lock()
 	failure := e.state.raisedForFailedDeploy(flagID)
 	itemID := ""
+	var ownerErr error
 	if failure {
 		itemID = e.state.Flags[flagID].Subject.ID
+		ownerErr = checkDeployChoiceOwner(e.state.Flags[flagID], owner)
 	}
 	e.mu.Unlock()
 	if !failure {
 		return Result{}, fail(CodeConflict, "flag %s is not a failed-deploy ask", flagID)
+	}
+	if ownerErr != nil {
+		return Result{}, ownerErr
 	}
 	ctx = e.requirePermission(ctx, "deploy-choice", Subject{Kind: SubjectItem, ID: itemID}, "")
 	eventTypes := map[string]string{DeployChoiceDeployDone: EvDeployRecorded, DeployChoiceDrop: EvItemDropped}
@@ -90,11 +95,22 @@ func (e *Engine) ResolveDeployFailure(ctx context.Context, actor, requestID, fla
 		if !d.s.isDeployFailureAsk(flagID) {
 			return fail(CodeConflict, "item %s has no failed deploy waiting for a decision", itemID)
 		}
+		if err := checkDeployChoiceOwner(d.s.Flags[flagID], owner); err != nil {
+			return err
+		}
 		if err := checkDeployChoice(choice, text); err != nil {
 			return err
 		}
 		return d.applyDeployChoice(d.s.Items[itemID], d.s.Flags[flagID], choice, text, "", nil)
 	})
+}
+
+// An owner pin is a confirmation against the ask's addressee at the time it was shown; refuse it once the ask has moved, as resolveFlag does.
+func checkDeployChoiceOwner(f *Flag, owner string) error {
+	if owner != "" && f.Owner != owner {
+		return fail(CodeConflict, "flag %s is owned by %s, not %s", f.ID, f.Owner, owner)
+	}
+	return nil
 }
 
 func checkDeployChoice(choice, text string) error {

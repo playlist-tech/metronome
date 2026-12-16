@@ -158,3 +158,41 @@ func TestFailedDeployChoicePermissionHTTP(t *testing.T) {
 		}
 	}
 }
+
+func TestFailedDeployChoiceRouteStaleOwnerPin(t *testing.T) {
+	for _, c := range []struct {
+		body   string
+		code   int
+		status flow.ItemStatus
+	}{
+		{`{"owner":"pat","choice":"deploy-done","answer":"ran it by hand"}`, http.StatusConflict, flow.ItemDeploying},
+		{`{"owner":"pat","choice":"drop","answer":"not needed"}`, http.StatusConflict, flow.ItemDeploying},
+		{`{"owner":"pat","choice":"run-again","answer":"try again"}`, http.StatusConflict, flow.ItemDeploying},
+		{`{"owner":"grace","choice":"deploy-done","answer":"ran it by hand"}`, http.StatusOK, flow.ItemDone},
+		{`{"owner":"grace","choice":"drop","answer":"not needed"}`, http.StatusOK, flow.ItemDropped},
+		{`{"choice":"deploy-done","answer":"ran it by hand"}`, http.StatusOK, flow.ItemDone},
+	} {
+		t.Run(c.body, func(t *testing.T) {
+			eng, flag := failedDeployEngine(t, operatedConfig(), store.NewMemory(), nil)
+			boardRequireResult(t)(eng.SetOwner(t.Context(), "pat", "", "I1", "grace"))
+			before := eng.LastSeq()
+			req := httptest.NewRequest("POST", "/v1/flags/"+flag+"/resolve", strings.NewReader(c.body))
+			req.Header.Set(api.HeaderActor, "operator")
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			api.Handler(eng).ServeHTTP(rec, req)
+			if rec.Code != c.code {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+			var status flow.ItemStatus
+			var open bool
+			eng.View(func(st *flow.State) { status, open = st.Items["I1"].Status, !st.Flags[flag].Closed })
+			if status != c.status || open != (c.code != http.StatusOK) {
+				t.Fatal(status, open)
+			}
+			if c.code != http.StatusOK && eng.LastSeq() != before {
+				t.Fatal("a stale confirmation wrote events")
+			}
+		})
+	}
+}

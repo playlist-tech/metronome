@@ -42,7 +42,7 @@ func TestDeployFailureChoices(t *testing.T) {
 		t.Run("run again "+choice, func(t *testing.T) {
 			h := newHarness(t, nil)
 			flag := h.failedDeploy()
-			h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, choice, "try again"))
+			h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, choice, "try again", ""))
 			if h.itemStatus("I1") != flow.ItemDeploying || h.flagOpen(flag) || h.deployFailure("I1") != "" {
 				t.Fatal(h.item("I1"))
 			}
@@ -56,7 +56,7 @@ func TestDeployFailureChoices(t *testing.T) {
 		h := newHarness(t, nil)
 		flag := h.failedDeploy()
 		before := h.eng.LastSeq()
-		_, err := h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceFixForward, "patch it")
+		_, err := h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceFixForward, "patch it", "")
 		wantCode(t, err, flow.CodeConflict)
 		if h.eng.LastSeq() != before || !h.flagOpen(flag) || h.itemStatus("I1") != flow.ItemDeploying || len(h.item("I1").Slices) != 1 {
 			t.Fatal("fix-forward changed state", h.item("I1"))
@@ -65,7 +65,7 @@ func TestDeployFailureChoices(t *testing.T) {
 	t.Run("deploy-done", func(t *testing.T) {
 		h := newHarness(t, nil)
 		flag := h.failedDeploy()
-		res := h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "dd", flag, flow.DeployChoiceDeployDone, "ran the pipeline by hand"))
+		res := h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "dd", flag, flow.DeployChoiceDeployDone, "ran the pipeline by hand", ""))
 		h.wantDone("I1")
 		if status := h.deployStatus("I1"); status.State != flow.StageDone || status.By != "pat" || !strings.HasPrefix(status.Line, "Deployed by hand") {
 			t.Fatal(status)
@@ -79,14 +79,14 @@ func TestDeployFailureChoices(t *testing.T) {
 			t.Fatal(res.Events)
 		}
 		before := h.eng.LastSeq()
-		if again := h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "dd", flag, flow.DeployChoiceDeployDone, "ran the pipeline by hand")); !again.Duplicate || h.eng.LastSeq() != before {
+		if again := h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "dd", flag, flow.DeployChoiceDeployDone, "ran the pipeline by hand", "")); !again.Duplicate || h.eng.LastSeq() != before {
 			t.Fatal("a retry with the same request ID appended", again)
 		}
 	})
 	t.Run("drop", func(t *testing.T) {
 		h := newHarness(t, nil)
 		flag := h.failedDeploy()
-		h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceDrop, "not needed"))
+		h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceDrop, "not needed", ""))
 		it := h.item("I1")
 		if it.Status != flow.ItemDropped || it.Finish == nil || it.Finish.Reason != "not needed" || h.flagOpen(flag) {
 			t.Fatal(it)
@@ -112,7 +112,7 @@ func TestDeployFailureChoices(t *testing.T) {
 		flag := h.failedDeploy()
 		before := h.eng.LastSeq()
 		for _, choice := range []string{"nonsense", flow.ReleaseChoiceReleaseDone} {
-			_, err := h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, choice, "x")
+			_, err := h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, choice, "x", "")
 			wantCode(t, err, flow.CodeInvalid)
 		}
 		if h.eng.LastSeq() != before || !h.flagOpen(flag) {
@@ -150,7 +150,7 @@ func TestDeployChoicesAreRefusedOnOtherAsks(t *testing.T) {
 		}
 		before := h.eng.LastSeq()
 		for _, choice := range choices {
-			_, err := h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, choice, "x")
+			_, err := h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, choice, "x", "")
 			wantCode(t, err, flow.CodeConflict)
 		}
 		if h.eng.LastSeq() != before {
@@ -223,7 +223,7 @@ func TestDeployFailureChoiceAuthority(t *testing.T) {
 				if actor == "pat" {
 					h.ok(h.eng.AddCollaborator(ctx(), "operator", "", flow.DefaultWorkstream, "pat"))
 				}
-				h.ok(h.eng.ResolveDeployFailure(ctx(), actor, "", flag, choice, "decided"))
+				h.ok(h.eng.ResolveDeployFailure(ctx(), actor, "", flag, choice, "decided", ""))
 				if h.flagOpen(flag) || h.itemStatus("I1") == flow.ItemDeploying {
 					t.Fatal(h.item("I1"))
 				}
@@ -235,7 +235,7 @@ func TestDeployFailureChoiceAuthority(t *testing.T) {
 		before := h.eng.LastSeq()
 		for _, actor := range []string{"sam", "stranger", "pat"} {
 			for _, choice := range append(choices, flow.DeployChoiceFixForward) {
-				_, err := h.eng.ResolveDeployFailure(ctx(), actor, "", flag, choice, "x")
+				_, err := h.eng.ResolveDeployFailure(ctx(), actor, "", flag, choice, "x", "")
 				wantCode(t, err, flow.CodeForbidden)
 			}
 		}
@@ -257,7 +257,7 @@ func TestDeployFailureChoiceAuthority(t *testing.T) {
 		flag := h.deployFailure("I1")
 		before := h.eng.LastSeq()
 		for _, choice := range append(choices, "", flow.DeployChoiceRunAgain, flow.DeployChoiceFixForward) {
-			_, err := h.eng.ResolveDeployFailure(scoped, "pat", "", flag, choice, "x")
+			_, err := h.eng.ResolveDeployFailure(scoped, "pat", "", flag, choice, "x", "")
 			wantCode(t, err, flow.CodeForbidden)
 		}
 		if h.eng.LastSeq() != before || !h.flagOpen(flag) {
@@ -267,9 +267,9 @@ func TestDeployFailureChoiceAuthority(t *testing.T) {
 	for _, choice := range []string{"", flow.DeployChoiceRunAgain} {
 		t.Run("an unroled addressee can still run again "+choice, func(t *testing.T) {
 			h, flag := signedInFailedDeploy(t)
-			_, err := h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceDeployDone, "x")
+			_, err := h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceDeployDone, "x", "")
 			wantCode(t, err, flow.CodeForbidden)
-			h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, choice, "try again"))
+			h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, choice, "try again", ""))
 			if h.flagOpen(flag) || h.itemStatus("I1") != flow.ItemDeploying {
 				t.Fatal(h.item("I1"))
 			}
@@ -351,7 +351,7 @@ func TestPreDeployChoiceLogReplaysUnchanged(t *testing.T) {
 	for _, choice := range []string{flow.DeployChoiceRunAgain, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop} {
 		t.Run("the "+choice+" choice works on an old ask", func(t *testing.T) {
 			h := load(t)
-			h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, choice, "decided"))
+			h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, choice, "decided", ""))
 			want := map[string]flow.ItemStatus{flow.DeployChoiceRunAgain: flow.ItemDeploying, flow.DeployChoiceDeployDone: flow.ItemDone, flow.DeployChoiceDrop: flow.ItemDropped}[choice]
 			if h.itemStatus("I1") != want || h.flagOpen(flag) {
 				t.Fatal(h.item("I1"))
@@ -370,11 +370,65 @@ func TestPreDeployChoiceLogReplaysUnchanged(t *testing.T) {
 	t.Run("a choice adds no new event type", func(t *testing.T) {
 		h := load(t)
 		before := h.eng.LastSeq()
-		h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceDeployDone, "decided"))
+		h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceDeployDone, "decided", ""))
 		for _, event := range h.eng.EventsAfter(before, 0) {
 			if !slices.Contains([]string{flow.EvFlagResolved, flow.EvDeployRecorded, flow.EvItemDone}, event.Type) {
 				t.Fatalf("unexpected event %s", event.Type)
 			}
 		}
+	})
+}
+
+func TestDeployFailureChoiceStaleOwnerPin(t *testing.T) {
+	reassigned := func(t *testing.T) (*harness, string) {
+		t.Helper()
+		h := newHarness(t, nil)
+		flag := h.failedDeploy()
+		h.ok(h.eng.SetOwner(ctx(), "pat", "", "I1", "grace"))
+		h.eng.View(func(s *flow.State) {
+			if owner := s.Flags[flag].Owner; owner != "grace" {
+				t.Fatalf("the failed-deploy ask did not move with the item: owner %q", owner)
+			}
+		})
+		return h, flag
+	}
+	want := map[string]flow.ItemStatus{flow.DeployChoiceRunAgain: flow.ItemDeploying, flow.DeployChoiceDeployDone: flow.ItemDone, flow.DeployChoiceDrop: flow.ItemDropped}
+	for _, choice := range []string{flow.DeployChoiceRunAgain, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop} {
+		t.Run("a stale owner pin is refused for "+choice, func(t *testing.T) {
+			h, flag := reassigned(t)
+			before := h.eng.LastSeq()
+			_, err := h.eng.ResolveDeployFailure(ctx(), "operator", "stale", flag, choice, "decided", "pat")
+			wantCode(t, err, flow.CodeConflict)
+			if h.eng.LastSeq() != before || !h.flagOpen(flag) || h.itemStatus("I1") != flow.ItemDeploying {
+				t.Fatal("a stale confirmation changed state", h.item("I1"))
+			}
+			if h.eng.Seen("stale") {
+				t.Fatal("a refused confirmation consumed its request ID")
+			}
+		})
+		t.Run("the current owner pin still resolves "+choice, func(t *testing.T) {
+			h, flag := reassigned(t)
+			h.ok(h.eng.ResolveDeployFailure(ctx(), "operator", "", flag, choice, "decided", "grace"))
+			if h.itemStatus("I1") != want[choice] || h.flagOpen(flag) {
+				t.Fatal(h.item("I1"))
+			}
+		})
+		t.Run("no owner pin resolves as before "+choice, func(t *testing.T) {
+			h, flag := reassigned(t)
+			h.ok(h.eng.ResolveDeployFailure(ctx(), "operator", "", flag, choice, "decided", ""))
+			if h.itemStatus("I1") != want[choice] || h.flagOpen(flag) {
+				t.Fatal(h.item("I1"))
+			}
+		})
+	}
+	t.Run("a committed choice replays with the pin it was confirmed under", func(t *testing.T) {
+		h, flag := reassigned(t)
+		h.ok(h.eng.ResolveDeployFailure(ctx(), "operator", "dd", flag, flow.DeployChoiceDeployDone, "decided", "grace"))
+		before := h.eng.LastSeq()
+		if again := h.ok(h.eng.ResolveDeployFailure(ctx(), "operator", "dd", flag, flow.DeployChoiceDeployDone, "decided", "grace")); !again.Duplicate || h.eng.LastSeq() != before {
+			t.Fatal("a retry with the same request ID appended", again)
+		}
+		_, err := h.eng.ResolveDeployFailure(ctx(), "operator", "dd", flag, flow.DeployChoiceDeployDone, "decided", "pat")
+		wantCode(t, err, flow.CodeConflict)
 	})
 }
