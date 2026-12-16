@@ -34,6 +34,8 @@ func TestAnswerChoiceOnAFailedDeploy(t *testing.T) {
 		{[]string{"FLAG", "--choice", flow.DeployChoiceDrop, "not needed"}, flow.ItemDropped},
 		{[]string{"FLAG", "--choice", flow.DeployChoiceRunAgain, "try again"}, flow.ItemDeploying},
 		{[]string{"FLAG", "try again"}, flow.ItemDeploying},
+		{[]string{"FLAG", "-1 retry, then check the pipeline"}, flow.ItemDeploying},
+		{[]string{"FLAG", "--choice=drop", "-x is the reason"}, flow.ItemDropped},
 	} {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
 			e, _, flag := failedDeployEnv(t)

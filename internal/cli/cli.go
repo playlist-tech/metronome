@@ -2271,10 +2271,33 @@ func (a *app) submit(ctx context.Context, args []string) error {
 func (a *app) answer(ctx context.Context, args []string) error {
 	fs := newFlags("answer")
 	choice := fs.String("choice", "", "failed-release choice: "+strings.Join(flow.ReleaseChoices, ", ")+"; failed-deploy choice: "+strings.Join(flow.DeployChoices, ", "))
-	if err := parse(fs, args, 2); err != nil {
+	if err := fs.Parse(args); err != nil {
 		return usagef("usage: answer [--choice CHOICE] FLAG TEXT")
 	}
-	return a.post(ctx, "/v1/flags/"+escapePathSegment(fs.Arg(0))+"/resolve", api.AnswerRequest{Answer: fs.Arg(1), Choice: *choice})
+	rest := fs.Args()
+	if len(rest) > 1 && *choice == "" {
+		if value, tail, ok := choiceAfterFlag(rest[1:]); ok {
+			*choice, rest = value, append([]string{rest[0]}, tail...)
+		}
+	}
+	if len(rest) != 2 {
+		return usagef("usage: answer [--choice CHOICE] FLAG TEXT")
+	}
+	return a.post(ctx, "/v1/flags/"+escapePathSegment(rest[0])+"/resolve", api.AnswerRequest{Answer: rest[1], Choice: *choice})
+}
+
+func choiceAfterFlag(args []string) (string, []string, bool) {
+	switch {
+	case args[0] == "-choice" || args[0] == "--choice":
+		if len(args) < 2 {
+			return "", nil, false
+		}
+		return args[1], args[2:], true
+	case strings.HasPrefix(args[0], "-choice=") || strings.HasPrefix(args[0], "--choice="):
+		_, value, _ := strings.Cut(args[0], "=")
+		return value, args[1:], true
+	}
+	return "", nil, false
 }
 
 func (a *app) runOnly(ctx context.Context, args []string, name, action string) error {
