@@ -1584,8 +1584,30 @@ object to `POST /v1/workstreams/{name}/flow-health`, for example `{"stage_age": 
 left out keeps its current value. `metronome workstream set NAME --inherit flow_health.stage_age.enabled`
 returns one field to the default. `workstream list --json` reports the effective `flow_health` object and each
 field's source in `sources`. Notifications follow the [watcher rules](intake.md#watcher-notifications), and loop
-health and the [Monitors dialog](board-stages.md) show each check's settings and current findings. Only
-`drop_streak` fires yet; turning on `stopped_loops` or `stage_age` changes only what loop health shows.
+health and the [Monitors dialog](board-stages.md) show each check's settings and current findings. `stage_age`
+does not fire yet; turning it on changes only what loop health shows.
+
+### Stopped loops
+
+`stopped_loops` fires for each of the workstream's intake, dispatcher and publisher loops (configured or from a
+stored source), its manager loop and its notify loop that loop health reports as `stopped` or `failing`. That
+includes a manager loop stopped after its `max_failures` consecutive failed rounds. Loops of other workstreams and
+instance-wide loops are not checked. Each firing loop is one finding:
+
+- The dedupe key is the loop's name, such as `manager default`, and the component is the workstream.
+- The tier is 2.
+- The summary says why, for example `stopped after 3 failures: LAST ERROR`, `stopped: LAST ERROR` or `failing:
+  LAST ERROR`. The last error is the loop's diagnostic as loop health already redacts it (see
+  [Startup and supervision](#startup-and-supervision)), cut to one line of at most 200 bytes. The check adds no
+  redaction of its own.
+- When `board_url` is set, the finding's evidence link is the workstream's board, where loop health lists the loop.
+
+The finding clears when the loop runs again and is healthy. A loop that stays stopped or failing notifies once per
+24 hours. After it clears and fires again it notifies again at once. With `open_item` off, the default, the finding
+only notifies and opens no Backlog item. A notifier that fails is counted in the flow-health loop's
+`notifications` and does not fail the round.
+
+### Drop streak
 
 `drop_streak` fires for a slice or item whose latest closed runs dropped `threshold` times in a row without a
 report. A slice's runs, including its slice release runs, count together; an item's own plan, refine and

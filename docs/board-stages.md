@@ -57,7 +57,9 @@ like real ones, add their findings to Backlog.
   - Flow health shows the same fields, with its findings as "N findings now" rather than in Backlog, and one line
     per check: `CHECK: off`, or `CHECK: notifies only` or `CHECK: opens Backlog items` followed by its count of
     current findings and each finding's summary and tier. It is alerting while any check holds a finding, and
-    has no column badge. A `drop_streak` finding's summary names the slice or item and why it fired, for example
+    has no column badge. A `stopped_loops` finding names the stopped or failing loop and why, for example
+    `stopped_loops: notifies only, 1 finding: stopped after 3 failures: LAST ERROR (tier 2)`, and disappears once
+    that loop runs again. A `drop_streak` finding's summary names the slice or item and why it fired, for example
     `slice I1.2: runs dropped 3 times in a row, no report since 2026-12-16T09:00:00Z (tier 2)`, and it clears
     once a run of that slice or item reports.
   - With none, it shows three sections: Ideas (error budget, dependency drift, flaky tests, support inbox and
