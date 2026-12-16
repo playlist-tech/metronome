@@ -210,7 +210,11 @@ func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID stri
 	}
 	window := b.spec.WindowDuration()
 	since := b.d.now.Add(-window)
-	marks := slices.Concat(b.d.s.noticeMarks(b.workstream, b.source), b.notices)
+	stored := b.d.s.noticeMarks(b.workstream, b.source)
+	if b.renotify[key] {
+		stored = slices.DeleteFunc(slices.Clone(stored), func(m noticeMark) bool { return m.Component == key.component && m.Key == key.key })
+	}
+	marks := slices.Concat(stored, b.notices)
 	if trigger == NotifyNewCluster && slices.ContainsFunc(marks, func(m noticeMark) bool {
 		return m.Component == key.component && m.Key == key.key && m.At.After(since)
 	}) {
