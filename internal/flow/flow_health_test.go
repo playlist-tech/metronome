@@ -218,6 +218,37 @@ func TestFlowFindingsRenotifyOnlyWhenAskedAndCarryEvidence(t *testing.T) {
 	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{stopped})))
 }
 
+func TestFlowFindingsRenotifyWithOpenItem(t *testing.T) {
+	h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = notifyTestPolicy{} })
+	h.ok(h.eng.SetWorkstreamNotify(ctx(), "operator", "", "default", []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}}))
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StoppedLoops: flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}}))
+	stopped := flowFinding(flow.FlowCheckStoppedLoops, "manager default", "stopped after 3 failures: boom")
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{stopped})), flow.EvItemAdded, flow.EvFindingRecorded, flow.EvWatchNotified)
+	h.clock.advance(time.Minute)
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{stopped})))
+
+	stopped.Renotify = true
+	result := h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{stopped}))
+	wantEventTypes(t, result, flow.EvWatchNotified)
+	if got := notices(t, result); got[0].Key != "stopped_loops.manager default" || got[0].ItemID != "I1" {
+		t.Fatalf("notice = %+v", got)
+	}
+	if got := len(h.item("I1").Watch.Findings); got != 1 {
+		t.Fatalf("findings on item = %d, want the repeat left unrecorded", got)
+	}
+	h.eng = h.reload()
+	h.clock.advance(time.Minute)
+	stopped.Renotify = false
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{stopped})))
+
+	stopped.Renotify, stopped.Summary = true, "stopped after 4 failures: boom"
+	result = h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{stopped}))
+	wantEventTypes(t, result, flow.EvFindingRecorded, flow.EvWatchNotified)
+	if got := notices(t, result); len(got) != 1 || got[0].ItemID != "I1" {
+		t.Fatalf("notices = %+v", got)
+	}
+}
+
 func TestFlowFindingsKeepEvidenceOnTheOpenItem(t *testing.T) {
 	h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = notifyTestPolicy{} })
 	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StoppedLoops: flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}}))

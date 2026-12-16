@@ -176,21 +176,27 @@ func (e *Engine) RecordFlowFindings(ctx context.Context, workstream string, find
 				return fail(CodeInvalid, "finding %d: %s", i+1, err.(*Error).Message)
 			}
 			key := clusterKey{component: workstream, key: f.Attributes[FlowHealthDedupeKey]}
+			batch.renotify[key] = ff.Renotify
 			if check.OpenItem {
-				if batch.repeatsLastFinding(key, f, recorded) {
-					continue
-				}
-				if batch.wouldDrop(key) {
-					if dropped[key] || d.s.flowHealthDroppedRecently(workstream, key, d.now, spec.WindowDuration()) {
-						continue
-					}
+				skip := batch.repeatsLastFinding(key, f, recorded)
+				if !skip && batch.wouldDrop(key) {
+					skip = dropped[key] || d.s.flowHealthDroppedRecently(workstream, key, d.now, spec.WindowDuration())
 					dropped[key] = true
 				}
-				batch.record(f)
-				recorded[key] = f
+				if !skip {
+					batch.record(f)
+					recorded[key] = f
+				}
+				// A skipped repeat or a joined item never reaches notify through record; a notice record already sent this batch dedupes this one.
+				if ff.Renotify {
+					itemID := batch.opened[key]
+					if it := d.s.findingCluster(workstream, FlowHealthSource, key, d.now, spec.WindowDuration()); itemID == "" && it != nil {
+						itemID = it.ID
+					}
+					batch.notify(NotifyNewCluster, key, itemID, f, tier)
+				}
 				continue
 			}
-			batch.renotify[key] = ff.Renotify
 			batch.notify(NotifyNewCluster, key, "", f, tier)
 		}
 		if batch.readyFull > 0 {
