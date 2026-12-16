@@ -1,0 +1,14 @@
+{
+ "request": "cg-d1d837d1",
+ "status": "running",
+ "ask": "playlist-tech/metronome, off main@75c5d61, ONE draft PR. AB#1606145 part 1 of 2: review.promotion_failures off|record (ask refused), built from the approved spec on code-generator/cg-4db04a32 minus R4/A6 and all ask parts; no ask_after setting; keep tick safety-net clears; size aim <=600, stop >1000; PR draft forever; PR body rules (## Security Impact exact, part 1 of 2, off by default, workstream owner setting, no Slack links).",
+ "investigation": {},
+ "questions": [],
+ "answers": null,
+ "assumptions": [],
+ "spec_rounds": 0,
+ "spec_tests": [],
+ "spec_reopened": false,
+ "builders": [],
+ "pull_requests": []
+}
