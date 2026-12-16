@@ -1585,7 +1585,9 @@ left out keeps its current value. `metronome workstream set NAME --inherit flow_
 returns one field to the default. `workstream list --json` reports the effective `flow_health` object and each
 field's source in `sources`. Notifications follow the [watcher rules](intake.md#watcher-notifications), and loop
 health and the [Monitors dialog](board-stages.md) show each check's settings and current findings. `stage_age`
-does not fire yet; turning it on changes only what loop health shows.
+does not fire yet; turning it on changes only what loop health shows. A round records and notifies at most 100
+findings; when the checks report more, `drop_streak` findings are held back first so other checks' findings,
+such as stopped loops, always go out, and the round's summary on loop health counts the findings held back.
 
 ### Stopped loops
 
@@ -1619,11 +1621,12 @@ release runs count together; deploy runs are not counted. These closes are drops
 
 These closes are reports and end the streak: `submitted`, `reported` (a release or refine report, including a
 failed release), `proposed` and `flagged`. A `superseded` close (a plan proposed by hand, a PR merged during
-rework, a superseded slice release run) is forward progress: it neither counts as a drop nor ends the streak. Done and dropped items, dropped slices and merged slices with no
+rework, a superseded slice release run) means the work moved on, so it ends the streak too. Done and dropped items, dropped slices and merged slices with no
 pending release are not checked. A finding is keyed by the slice or item ID, has tier 2, and reads, for
 example, `slice I1.2: runs dropped 3 times in a row, no report since 2026-12-16T09:00:00Z`; its details list
-the latest dropped runs and its notification links to the item at `board_url` + `/items/ID`. It clears when a run
-reports. With `open_item` off, a streak notifies once: it does not notify again while it lasts, even after
+the latest dropped runs and its notification links to the item at `board_url` + `/items/ID`. The time is the
+last report or superseded close, or the first run's start when there was none. It clears when a run reports or is
+superseded. With `open_item` off, a streak notifies once: it does not notify again while it lasts, even after
 24 hours, and a streak that clears and fires again notifies again even within 24 hours once the earlier notice
 was delivered.
 

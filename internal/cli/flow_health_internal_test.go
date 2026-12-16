@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -466,5 +467,55 @@ func TestStoppedLoopsOffByDefaultFiresNothing(t *testing.T) {
 	status := runFlowHealthLoop(t, a, deps, loop)
 	if status.Summary != "0 of 3 checks on, 0 findings" || status.FlowHealth[0].Enabled || len(status.FlowHealth[0].Findings) != 0 || deps.eng.LastSeq() != seq {
 		t.Fatalf("status = %+v", status)
+	}
+}
+
+func TestFlowHealthRoundCapsTheBatchAndKeepsOtherChecksFindingsOverAFullDropStreak(t *testing.T) {
+	a, deps := flowHealthHarness(t, nil)
+	ctx := t.Context()
+	if _, err := deps.eng.SetWorkstreamNotify(ctx, "operator", "", "default", []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}}); err != nil {
+		t.Fatal(err)
+	}
+	on := flow.PartialFlowHealthCheck{Enabled: new(true)}
+	if _, err := deps.eng.SetWorkstreamFlowHealth(ctx, "operator", "", "default", flow.PartialFlowHealth{StoppedLoops: on, DropStreak: flow.PartialDropStreakCheck{PartialFlowHealthCheck: on}}); err != nil {
+		t.Fatal(err)
+	}
+	streaks := flow.MaxFlowFindingsPerBatch + 20
+	checks := []flowHealthCheck{
+		{name: flow.FlowCheckDropStreak, fire: func(flowHealthInput) []flow.FlowFinding {
+			findings := make([]flow.FlowFinding, streaks)
+			for i := range findings {
+				findings[i] = flow.FlowFinding{Key: fmt.Sprintf("I%d", i+1), Summary: fmt.Sprintf("item I%d: runs dropped 3 times in a row", i+1), Tier: 2}
+			}
+			return findings
+		}},
+		{name: flow.FlowCheckStoppedLoops, fire: func(flowHealthInput) []flow.FlowFinding {
+			return []flow.FlowFinding{{Key: "manager default", Summary: "stopped after 3 failures: boom", Tier: 2}}
+		}},
+	}
+	loop := supervise.Loop{Name: "flow-health default", Kind: "flow_health", Workstream: "default", Every: time.Minute}
+	round := flowHealthRound("default", deps, checks)
+	loop.Round = func(ctx context.Context) error { return round(ctx, a) }
+	deps.health.Register([]supervise.Loop{loop})
+	status := runFlowHealthLoop(t, a, deps, loop)
+	want := fmt.Sprintf("2 of 2 checks on, %d findings, 21 held back by the %d-per-round cap", streaks+1, flow.MaxFlowFindingsPerBatch)
+	if status.State != "healthy" || status.Failures != 0 || status.Summary != want || status.Notices == nil || status.Notices.Sent != flow.MaxFlowFindingsPerBatch {
+		t.Fatalf("status = %+v notices %+v", status, status.Notices)
+	}
+	if len(status.FlowHealth[0].Findings) != streaks || len(status.FlowHealth[1].Findings) != 1 {
+		t.Fatalf("loop health findings = %d drop_streak, %d stopped_loops", len(status.FlowHealth[0].Findings), len(status.FlowHealth[1].Findings))
+	}
+	notified := map[string]bool{}
+	for _, e := range deps.eng.EventsAfter(0, 10000) {
+		if e.Type == flow.EvWatchNotified {
+			var notice flow.WatchNotice
+			if err := json.Unmarshal(e.Data, &notice); err != nil {
+				t.Fatal(err)
+			}
+			notified[notice.Key] = true
+		}
+	}
+	if len(notified) != flow.MaxFlowFindingsPerBatch || !notified[flow.FlowCheckStoppedLoops+".manager default"] || !notified[flow.FlowCheckDropStreak+".I1"] || notified[flow.FlowCheckDropStreak+fmt.Sprintf(".I%d", streaks)] {
+		t.Fatalf("notified %d keys, stopped loop %v", len(notified), notified[flow.FlowCheckStoppedLoops+".manager default"])
 	}
 }

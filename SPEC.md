@@ -503,11 +503,12 @@ its run history directly. It has three checks, each off unless turned on:
   `remote_terminated`), `lease_expired` or `slice_dropped` is a drop. A run closed as `submitted`,
   `reported` (a release or refine report, failed or not), `proposed` or `flagged` is a report and ends
   the streak. A run closed as `superseded` (a plan proposed by hand, a PR merged during rework, a superseded
-  slice release run) moved the work forward, so it neither counts as a drop nor ends the streak. A done or dropped item, a dropped slice and a merged slice with no pending release are not
+  slice release run) means the work moved on without it, so it also ends the streak: drops before it never
+  count toward a later streak. A done or dropped item, a dropped slice and a merged slice with no pending release are not
   checked. The finding's key is the slice or item ID, its tier is 2, its summary reads `slice I1.2: runs dropped
-  3 times in a row, no report since TIME` (TIME is the last report, or the first run's start when none
-  reported), its details list the latest dropped runs, and its notification links to the item on the board.
-  It clears when a run reports. With `open_item` false it notifies once per streak: it does not notify again
+  3 times in a row, no report since TIME` (TIME is the last report or superseded close, or the first run's start when
+  there was none), its details list the latest dropped runs, and its notification links to the item on the board.
+  It clears when a run reports or is superseded. With `open_item` false it notifies once per streak: it does not notify again
   while the same streak lasts, even past the 24-hour window, and a streak that clears and fires again
   notifies again, even within the window, once the earlier notice was delivered.
 
@@ -526,7 +527,9 @@ engine's finding path as source `metronome:flow_health` with the workstream name
 (`workstream set NAME --notify`). Notifications follow the watcher rules for a watcher with the default window and no rate limit: once per
 component and key within 24 hours, a target's `on` triggers, muting through a reaction on an opened item's
 finding, and the same 30-second budget for every notifier in a round. A notifier that fails is counted in the loop's
-`notifications` on loop health and never fails the round. With `open_item` false, the default, a finding only
+`notifications` on loop health and never fails the round. A round records at most 100 findings; when its checks
+report more, `drop_streak` findings are cut first so the other checks' findings are always recorded and notified,
+loop health still lists every finding, and the round's summary counts those held back. With `open_item` false, the default, a finding only
 notifies: it opens no Backlog item and takes no Ready capacity. With `open_item` true it also opens or joins a
 Backlog item like a watcher finding, owned by the workstream's first owner, and is dropped while Ready is full.
 A finding whose summary and tier match the last one on its open item within the 24-hour window is not recorded

@@ -87,7 +87,7 @@ func dropStreakFires(input flowHealthInput) []flow.FlowFinding {
 }
 
 func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealthCheck) func(context.Context, *app) error {
-	held := map[string]bool{}
+	open := map[string]bool{}
 	cleared := map[string]bool{}
 	return func(ctx context.Context, local *app) error {
 		reporter := supervise.ReporterFrom(ctx)
@@ -133,23 +133,46 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 		}
 		reporter.FlowHealthChecks(statuses)
 		reporter.NotifyTargets(targets)
-		if len(findings) > 0 {
-			res, err := deps.eng.RecordFlowFindings(ctx, workstream, findings)
+		batch, held := capFlowFindings(findings)
+		if len(batch) > 0 {
+			res, err := deps.eng.RecordFlowFindings(ctx, workstream, batch)
 			if err != nil {
 				return err
 			}
-			for id := range firing {
-				delete(cleared, id)
+			for _, finding := range batch {
+				delete(cleared, finding.Check+"."+strings.TrimSpace(finding.Key))
 			}
 			local.notifyFlowHealth(ctx, deps.eng, deps.registry, deps.boardURL, res)
 		}
-		for id := range held {
+		for id := range open {
 			if !firing[id] {
 				cleared[id] = true
 			}
 		}
-		held = firing
-		reporter.Summarize(fmt.Sprintf("%d of %d checks on, %d findings", enabled, len(checks), len(findings)))
+		open = firing
+		summary := fmt.Sprintf("%d of %d checks on, %d findings", enabled, len(checks), len(findings))
+		if held > 0 {
+			summary += fmt.Sprintf(", %d held back by the %d-per-round cap", held, flow.MaxFlowFindingsPerBatch)
+		}
+		reporter.Summarize(summary)
 		return nil
 	}
+}
+
+// capFlowFindings fits one round's findings into a single RecordFlowFindings batch. Drop-streak findings go last and
+// are the ones cut, so a large streak count can never push another check's findings, such as stopped loops, out.
+func capFlowFindings(findings []flow.FlowFinding) (batch []flow.FlowFinding, held int) {
+	if len(findings) <= flow.MaxFlowFindingsPerBatch {
+		return findings, 0
+	}
+	var streaks []flow.FlowFinding
+	for _, finding := range findings {
+		if finding.Check == flow.FlowCheckDropStreak {
+			streaks = append(streaks, finding)
+		} else {
+			batch = append(batch, finding)
+		}
+	}
+	batch = append(batch, streaks...)
+	return batch[:flow.MaxFlowFindingsPerBatch], len(batch) - flow.MaxFlowFindingsPerBatch
 }

@@ -146,6 +146,9 @@ func (s *State) applyFlowHealth(e Event) error {
 	return nil
 }
 
+// MaxFlowFindingsPerBatch is the most findings RecordFlowFindings accepts in one call.
+const MaxFlowFindingsPerBatch = maxFindingsPerBatch
+
 type FlowFinding struct {
 	Check    string   `json:"check"`
 	Key      string   `json:"key"`
