@@ -25,7 +25,18 @@ func (h *harness) dropStreakFindings() []flow.FlowFinding {
 func (h *harness) dropSliceRun() {
 	h.t.Helper()
 	h.clock.advance(time.Minute)
-	h.ok(h.eng.ReleaseRun(ctx(), "runner", "", h.claim("runner").RunID))
+	c := h.claim("runner")
+	h.ok(h.eng.ReleaseRun(ctx(), "runner", "", c.RunID))
+	// A dropped rework run on a still-red head holds the slice until the loop guard decides; release it as the poller would.
+	var held *flow.Slice
+	h.eng.View(func(s *flow.State) {
+		if sl := s.Slices[c.SliceID]; sl != nil && sl.ReworkGuardPending() {
+			held = sl
+		}
+	})
+	if held != nil {
+		h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: held.ID, HeadSHA: held.PR.HeadSHA, Kind: flow.ReworkGuardRelease}))
+	}
 }
 
 func TestDropStreakFiresAtTheThresholdAndAReportClearsIt(t *testing.T) {
