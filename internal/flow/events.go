@@ -1659,7 +1659,7 @@ func (s *State) apply(e Event) error {
 		}
 		sl.PR.HeadSHA, sl.PR.ChecksGreen, sl.PR.ChecksRecorded = p.HeadSHA, p.Success, true
 		if p.Success {
-			sl.ChecksStreak = nil
+			sl.ChecksStreak, sl.ChecksGreenRun = nil, sl.LastRunID
 		} else {
 			sl.ChecksStreak = nextChecksStreak(sl.ChecksStreak, p.HeadSHA, p.Failing, s.uncountedReworkRun(sl))
 		}

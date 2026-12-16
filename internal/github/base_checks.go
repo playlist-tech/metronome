@@ -249,12 +249,17 @@ func (p Poller) baseRed(ctx context.Context, sl flow.Slice, snap *Snapshot, res 
 			sl.ID, short(snap.HeadSHA), short(snap.BaseBranchHead)))
 		return
 	case baseHoldRed:
-		if !sl.BaseRedHeld(snap.HeadSHA) || sl.BaseRed.BaseSHA != snap.BaseBranchHead {
+		if !sl.BaseRedHeld(snap.HeadSHA) || sl.BaseRed.BaseSHA != snap.BaseBranchHead || baseRedGrew(sl.BaseRed, snap.BaseBranchChecks) {
 			p.postBaseChecks(ctx, sl, snap, res)
 		}
 		res.Notes = append(res.Notes, fmt.Sprintf("%s: failing required checks at %s are also red on the base branch at %s; no re-run, no rework",
 			sl.ID, short(snap.HeadSHA), short(snap.BaseBranchHead)))
 	}
+}
+
+func baseRedGrew(held *flow.BaseRed, checks []flow.BaseCheck) bool {
+	_, red, err := flow.ClassifyBaseChecks(checks)
+	return err == nil && slices.ContainsFunc(red, func(name string) bool { return !slices.Contains(held.Checks, name) })
 }
 
 func (p Poller) postBaseChecks(ctx context.Context, sl flow.Slice, snap *Snapshot, res *PollResult) {

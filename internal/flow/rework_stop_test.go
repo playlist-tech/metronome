@@ -232,3 +232,21 @@ func TestReworkStopSettings(t *testing.T) {
 		t.Fatal("the defaults must be omitted so existing merge-setting events replay unchanged", string(encoded), err)
 	}
 }
+
+func TestReworkStreakStartsFreshAfterGreenFollowsCountedRun(t *testing.T) {
+	h, id, head := inReview(t)
+	failChecks(h, id, head, buildFailing)
+	pushedRework(h, id, "sha-2", buildFailing)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-2", true))
+	failChecks(h, id, "sha-2", buildFailing)
+	sl := h.slice(id)
+	if sl.ChecksStreak == nil || sl.ChecksStreak.Runs != 0 || sl.ChecksStreak.Unread != "" {
+		t.Fatalf("a failure after green must start a fresh, read streak: %+v", sl.ChecksStreak)
+	}
+	if stop := reworkStop(h, id); stop != "" {
+		t.Fatalf("a fresh failure after green must not stop rework, got %q", stop)
+	}
+	if h.claim("fixer").SliceID != id {
+		t.Fatal("rework for the fresh failure was refused")
+	}
+}

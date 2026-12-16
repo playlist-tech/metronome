@@ -93,9 +93,10 @@ func nextChecksStreak(prev *ChecksStreak, head string, observed *FailingChecks, 
 }
 
 // uncountedReworkRun reports whether the slice's latest run was a rework run for failing checks that no streak
-// counted, as happens for runs started before Metronome recorded failing-check reports.
+// counted, as happens for runs started before Metronome recorded failing-check reports. A run whose checks turned
+// green since is settled, so the next failure starts a fresh streak.
 func (s *State) uncountedReworkRun(sl *Slice) bool {
-	if sl.ChecksStreak != nil {
+	if sl.ChecksStreak != nil || sl.LastRunID == "" || sl.ChecksGreenRun == sl.LastRunID {
 		return false
 	}
 	r := s.Runs[sl.LastRunID]

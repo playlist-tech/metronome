@@ -513,7 +513,7 @@ func renameFieldClassification() map[string]string {
 			SlackReceipt.TS SlackReceipt.Team Slice.After[] Slice.Approvers[]
 			Slice.Branch Slice.ChangesRequestedBy Slice.CriteriaSyncComments[] Slice.DroppedBy
 			Slice.FailedHead Slice.ID Slice.ItemID Slice.LastMergeAskID
-			Slice.LastReplyAskID Slice.LastReviewAskID Slice.LastRunID Slice.MergeHoldBypassHead
+			Slice.LastReplyAskID Slice.LastReviewAskID Slice.LastRunID Slice.ChecksGreenRun Slice.MergeHoldBypassHead
 			Slice.PermissionReworkBases[] Slice.Resume Slice.ReviewAskHead Slice.ReviewHandled[] Slice.CarriedCommands[]
 			Slice.ReviewReplies[] Slice.ReviewRequestIDs[] Slice.ReviewTrigger Slice.ReworkBy
 			Slice.ReworkEvent Slice.ReworkReason Slice.RunID Slice.Status Slice.SubmittedHead

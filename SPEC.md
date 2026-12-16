@@ -2881,8 +2881,9 @@ failure: when every failing required check is also red on the base, a re-run can
 raises one `decide` ask to the item owner naming the checks, the head and the base head, records no failed checks, and refuses every
 re-run (before or after approval, and the rework loop guard's) and every checks rework for that head while it stays red; a checks
 rework already queued at that head is held from claims. The ask is deduplicated per base head and check: further polls of the same
-red base raise nothing, and a new base head that is still red replaces the ask with one for that base head. The ask clears when a
-failing check turns green or absent on the base, or when the PR head moves. A check red on the head but green or absent on the base
+red base raise nothing, and a new base head that is still red, or another failing check that is also red on the same base head,
+replaces the ask with one naming them. The ask clears when a failing check turns green or absent on the base, when the head's
+required checks turn green, or when the PR head moves. A check red on the head but green or absent on the base
 is the PR's: the head follows the ordinary re-run and rework paths above, as does a mixed set in which at least one failing check is
 green or absent on the base. While a failing check's base result is still running, nothing is re-run, reworked or asked. When the
 base result cannot be read (the read fails, the base ref is missing, or the provider does not report base results), no re-run and no
@@ -2902,7 +2903,7 @@ off) caps the rework runs of any reason a slice may start within the rolling `me
 the owner's answer clears it, and runs before the answer no longer count. When the failure signature cannot be read (the required
 set was unreadable) after a counted rework run, or the run count cannot be read (a rework run started before the slice's failures
 carried provider reports), no further rework is queued and one ask is raised (fail closed). A failure recorded without a provider
-report starts no count.
+report starts no count, and a failure after the required checks turned green starts a fresh count.
 
 `merge.approvers` is an owner-authored deterministic delegation rule, consistent with “rules decide
 approvals”. Prefer rules-gated approvers that enforce repository policy; advisory AI reviewers alone

@@ -76,6 +76,28 @@ func TestPollBaseRedRaisesOneAskWithoutRerunOrRework(t *testing.T) {
 	}
 }
 
+func TestPollBaseRedReplacesAskWhenAnotherCheckTurnsRedAtSameHeads(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("FAILURE", buildFailureAt)
+	fixture.baseNodes = baseBuild("FAILURE")
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "base-checks")
+	fields := `"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-01T09:01:30Z"`
+	fixture.rollup += `,{` + fields + `,"workflowName":"CI"}`
+	fixture.nodes += `,{` + fields + `,"isRequired":true,"checkSuite":{"workflowRun":{"databaseId":3,"workflow":{"name":"CI"}}}}`
+	fixture.baseNodes += `,{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-01T08:00:00Z","checkSuite":{"workflowRun":{"databaseId":9,"workflow":{"name":"CI"}}}}`
+	fixture.now = fixture.now.Add(time.Minute)
+	wantRecorded(t, pollMerge(t, fixture.poller), "base-checks")
+	current := slice(t, fixture.engine)
+	if current.BaseRed == nil || !slices.Equal(current.BaseRed.Checks, []string{"build", "test"}) || openAsks(fixture) != 1 {
+		t.Fatalf("a newly red check at the same heads must replace the ask: %+v, %d asks", current.BaseRed, openAsks(fixture))
+	}
+	if current.Rework || fixture.merges.reruns != 0 || len(checksFailures(t, fixture.engine)) != 0 {
+		t.Fatal("the grown base-red set must still hold re-runs and rework", fixture.merges)
+	}
+	fixture.now = fixture.now.Add(time.Hour)
+	wantRecorded(t, pollMerge(t, fixture.poller))
+}
+
 func TestPollBaseRedClearsWhenBaseTurnsGreen(t *testing.T) {
 	fixture := newChecksPollFixture(t)
 	fixture.checks("FAILURE", buildFailureAt)
@@ -90,6 +112,27 @@ func TestPollBaseRedClearsWhenBaseTurnsGreen(t *testing.T) {
 	if current.Status != flow.SliceStalled || !current.Rework || current.ReworkReason != flow.ResumeChecksFailed {
 		t.Fatalf("a check green on the base is the PR's and follows the ordinary rework path: %s %v", current.Status, current.Rework)
 	}
+}
+
+func TestPollBaseRedClearsWhenHeadTurnsGreenAtSameSHA(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("SUCCESS", buildFailureAt)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks", "ready-for-review")
+	fixture.now = fixture.now.Add(time.Minute)
+	fixture.checks("FAILURE", fixture.now.Format(time.RFC3339))
+	fixture.baseNodes = baseBuild("FAILURE")
+	wantRecorded(t, pollMerge(t, fixture.poller), "base-checks")
+	if current := slice(t, fixture.engine); current.BaseRed == nil || !current.PR.ChecksGreen || openAsks(fixture) != 1 {
+		t.Fatalf("want a base-red ask over the earlier green record: %+v green=%v", current.BaseRed, current.PR.ChecksGreen)
+	}
+	fixture.now = fixture.now.Add(time.Minute)
+	fixture.checks("SUCCESS", fixture.now.Format(time.RFC3339))
+	wantRecorded(t, pollMerge(t, fixture.poller), "checks")
+	if current := slice(t, fixture.engine); current.BaseRed != nil || openAsks(fixture) != 0 || !current.PR.ChecksGreen {
+		t.Fatalf("a green head at the same SHA must clear the base-red ask: %+v, %d asks", current.BaseRed, openAsks(fixture))
+	}
+	fixture.now = fixture.now.Add(time.Hour)
+	wantRecorded(t, pollMerge(t, fixture.poller))
 }
 
 func TestPollBaseRedClearsWhenHeadMoves(t *testing.T) {
