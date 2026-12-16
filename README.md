@@ -260,6 +260,11 @@ Metronome reruns failed jobs at most once per head, only in runs with failing re
 required and the read succeeds, or in all failed runs otherwise. Review and approval need current-head green.
 A green rerun after approval restores the recorded approval while rework is waiting, unless mergeability is
 unknown or an applicable conflict or behind policy is `rework`. The merge ask returns only when the usual gates pass.
+Before approval, failing required checks queue `checks_failed` rework at once by default. Set
+`--on-red-before-approval rerun_then_rework` to rerun them once per head first: a repeat failure, no new result
+within 15 minutes, or a failing required check that cannot be rerun (such as a commit status) then queues the same
+rework with the reason recorded. If the required checks cannot be read, nothing is rerun or queued and poll health
+names the PR.
 An update that moves the head withdraws approval. When a PR is ready and its trusted review threads are answered,
 the poller puts a merge ask in the item approver's inbox (or the owner's inbox if there is no approver) and
 highlights it on the board.

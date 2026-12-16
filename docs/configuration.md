@@ -41,7 +41,8 @@ signal drain. See [operations](operations.md) for shutdown budgets and rollout p
       "run_as": "svc-example",
       "review": {"changes_requested": true, "fix_command": "/metronome fix", "quiet_period": "10m", "hold_ask_after": "30m", "trust": "auto", "trusted_bots": [], "required_ai_reviewers": [], "fallback_approvers": [], "reply_footer": "Written by an automated agent.", "pr_footer": "Prepared for the example project."},
       "merge": {"on_conflict": "rework", "on_behind": "update", "on_red_after_approval": "rerun_then_rework", "update_behind": "approved",
-        "land_older_first": false, "hold_timeout": "4h", "land_before_dependents": false, "classic_protection": "refuse"},
+        "land_older_first": false, "hold_timeout": "4h", "land_before_dependents": false, "classic_protection": "refuse",
+        "on_red_before_approval": "rework"},
       "intake": {
         "every": "10m",
         "command": ["metronome", "github", "issues", "--repo", "acme/app", "--project", "acme/3", "--instance", "hosted", "--owner", "pat"]
@@ -777,7 +778,11 @@ for chart checks and image upgrades.
   Omitted fields leave existing settings unmanaged. See [review comments](runners.md#review-comments).
 - `merge`: optional partial settings for PR merge readiness. `on_conflict` is `rework` (default) or `ignore`;
   `on_behind` is `update` (default), `rework` or `ignore`; `on_red_after_approval` is `rerun_then_rework`
-  (default) or `rework`. `update_behind` is `approved` (default, wait for approval before updating) or `always`
+  (default) or `rework`. `on_red_before_approval` is `rework` (default, stored empty: failing required checks
+  before approval queue `checks_failed` rework at once) or `rerun_then_rework` (rerun failed required Actions jobs
+  once per head first, then queue the same rework on a repeat failure, no new result within 15 minutes, or a failing
+  required check that cannot be rerun, with the reason recorded; an unreadable required set reruns nothing, queues
+  nothing and is noted in poll health). `update_behind` is `approved` (default, wait for approval before updating) or `always`
   (can update before approval). With `on_behind: update` and `update_behind: approved`, a mergeable BEHIND PR
   can be ready for human review but not for merge. Omitted fields leave existing settings unmanaged. A permission
   403 queues rework at most once per observed base head, and a timeout respects that cap.

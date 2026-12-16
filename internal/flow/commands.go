@@ -1867,10 +1867,20 @@ func (e *Engine) ChecksCompleted(ctx context.Context, actor, requestID, sliceID,
 }
 
 func (e *Engine) ChecksCompletedWith(ctx context.Context, actor, requestID, sliceID, headSHA string, success, ready bool) (Result, error) {
+	return e.ChecksCompletedWithDetail(ctx, actor, requestID, sliceID, headSHA, success, ready, "")
+}
+
+func (e *Engine) ChecksCompletedWithDetail(ctx context.Context, actor, requestID, sliceID, headSHA string, success, ready bool, detail string) (Result, error) {
 	ctx = e.requirePermission(ctx, "github", Subject{}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		sl, err := d.sliceWithPR(sliceID)
 		if err != nil {
+			return err
+		}
+		if detail != "" && success {
+			return fail(CodeInvalid, "a checks detail needs failing checks")
+		}
+		if err := ValidateReplyNotes([]ReviewReply{{Note: detail}}); err != nil {
 			return err
 		}
 		if headSHA != sl.PR.HeadSHA {
@@ -1885,7 +1895,7 @@ func (e *Engine) ChecksCompletedWith(ctx context.Context, actor, requestID, slic
 			d.closeReplyAsks(sl.ID, "PR checks failed")
 			d.closeTriageAsk(sl, "PR checks failed")
 		}
-		d.emit(EvChecksCompleted, checksCompleted{SliceID: sl.ID, HeadSHA: headSHA, Success: success, Ready: success && ready})
+		d.emit(EvChecksCompleted, checksCompleted{SliceID: sl.ID, HeadSHA: headSHA, Success: success, Ready: success && ready, Detail: detail})
 		return nil
 	})
 }
