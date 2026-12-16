@@ -74,6 +74,7 @@ type Snapshot struct {
 	ReviewDecisionUnknown bool
 	FailedAt              time.Time
 	Unrerunnable          []string
+	FailingChecks         []string
 	Repo                  string
 	Number                int
 	WebURL                string
