@@ -1,6 +1,6 @@
 {
  "request": "cg-d1d837d1",
- "status": "building",
+ "status": "needs-human",
  "ask": "playlist-tech/metronome, off main@75c5d61, ONE draft PR. AB#1606145 part 1 of 2: review.promotion_failures off|record (ask refused), built from the approved spec on code-generator/cg-4db04a32 minus R4/A6 and all ask parts; no ask_after setting; keep tick safety-net clears; size aim <=600, stop >1000; PR draft forever; PR body rules (## Security Impact exact, part 1 of 2, off by default, workstream owner setting, no Slack links).",
  "investigation": {
   "playlist-tech/metronome": {
@@ -49,7 +49,13 @@
    "task": "task-24dfd45b",
    "branch": "code-generator/cg-d1d837d1-metronome",
    "dependsOn": "",
-   "deadline": "2026-12-16T21:53:31Z"
+   "deadline": "2026-12-16T21:53:31Z",
+   "result": "completed",
+   "action": "draft",
+   "levels_reached": [
+    1,
+    2
+   ]
   }
  ],
  "pull_requests": [
@@ -57,8 +63,22 @@
    "repo": "playlist-tech/metronome",
    "url": "https://github.com/playlist-tech/metronome/pull/681",
    "number": 681,
+   "action": "draft",
+   "levels_reached": [
+    1,
+    2
+   ],
    "draft": true,
-   "action": "pending"
+   "head": "4642151",
+   "ci": "7/7 green",
+   "size": "+1051/-14"
   }
+ ],
+ "gaps": [
+  "builder returned action draft (not mergeable/ready)",
+  "PR is 1065 changed lines after review fixes (974 at first push), over the 1000 limit",
+  "builder reports the PR's draft flag flipped off once after a description edit and was set back to draft; currently draft",
+  "a parallel session as the requester pushed c502fa0 and eca9642 to the builder branch",
+  "full go test -race ./... not completed locally; CI covers it (green)"
  ]
 }
