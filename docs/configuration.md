@@ -720,6 +720,16 @@ for chart checks and image upgrades.
   GitHub identity and needs pull-request write. See [draft promotion](runners.md#draft-promotion). Set it with
   `workstream set NAME --promote-drafts VALUE` or restore inheritance with
   `workstream set NAME --inherit review.promote_drafts`.
+  `promotion_failures` decides whether a failed draft promotion is recorded on the slice. `off` (default)
+  keeps a failure as a poll note only. `record` also stores the failure on the slice as `promotion_failure`
+  (PR, head, `history` or `mark` path, the GitHub error text redacted and capped at 300 characters, and since
+  when), emits `promotion_failure_recorded` the first time and again only when the reason changes, and shows it
+  in `metronome status SLICE` and the board JSON. The record clears with `promotion_failure_cleared` when the
+  promotion succeeds, the PR leaves draft, closes, merges, gets a new head or turns out moved back to draft,
+  promotion stops being eligible for a reason other than checks, the slice leaves `pr_open`, or the setting
+  becomes `off`. Any other value is refused. It is a workstream setting only: set it with
+  `workstream set NAME --promotion-failures VALUE` or restore inheritance with
+  `workstream set NAME --inherit review.promotion_failures`.
   `resolve` decides which effectively addressed review threads the GitHub poller resolves after posting
   its addressed reply. `all` (default) resolves every one. `bots` resolves a thread only when its opening
   comment's author is a bot: a `trusted_bots` or `required_ai_reviewers` login (or an `ai_reviewer_aliases`

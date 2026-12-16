@@ -463,6 +463,8 @@ func (s *State) apply(e Event) error {
 		return s.applyTriageAsk(e)
 	case EvReviewHoldRecorded, EvReviewHoldCleared:
 		return s.applyReviewHold(e)
+	case EvPromotionFailureRecorded, EvPromotionFailureCleared:
+		return s.applyPromotionFailure(e)
 	case EvTickRequestBound:
 		return nil
 	case EvPlanDecided, EvAmendQueued, EvAmendStarted, EvAmendProposed, EvAmendApproved, EvAmendDeclined, EvAmendParked, EvAmendCancelled:

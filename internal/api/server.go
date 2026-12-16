@@ -832,6 +832,12 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("POST /v1/github/review-hold-cleared", command(func(r *http.Request, c call, req flow.ClearReviewHoldRequest) (flow.Result, error) {
 		return eng.ClearReviewHold(r.Context(), c.actor, req.RequestID(), req)
 	}))
+	mux.HandleFunc("POST /v1/github/promotion-failure", command(func(r *http.Request, c call, req flow.RecordPromotionFailureRequest) (flow.Result, error) {
+		return eng.RecordPromotionFailure(r.Context(), c.actor, req.RequestID(), req)
+	}))
+	mux.HandleFunc("POST /v1/github/promotion-failure-cleared", command(func(r *http.Request, c call, req flow.ClearPromotionFailureRequest) (flow.Result, error) {
+		return eng.ClearPromotionFailure(r.Context(), c.actor, req.RequestID(), req)
+	}))
 	mux.HandleFunc("POST /v1/github/hold-ask", command(func(r *http.Request, c call, req flow.HoldAskRequest) (flow.Result, error) {
 		return eng.HoldAskNeeded(r.Context(), c.actor, req.RequestID(), req)
 	}))

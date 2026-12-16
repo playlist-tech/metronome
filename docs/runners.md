@@ -26,7 +26,7 @@ Use `metronome workstream list --json` for the complete CLI settings view. Its `
 returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, or `built_in` for each of:
 
 - `review.changes_requested`, `review.approval_covers_bot_summaries`, `review.fix_command`, `review.quiet_period`, `review.hold_ask_after`, `review.trust` (including its login list),
-  `review.trusted_bots`, `review.required_ai_reviewers`, `review.ai_reviewer_aliases`, `review.ai_reviewer_check_runs`, `review.fallback_approvers`, `review.reply_footer`, `review.pr_footer`, `review.ready_requires`, `review.promote_drafts`
+  `review.trusted_bots`, `review.required_ai_reviewers`, `review.ai_reviewer_aliases`, `review.ai_reviewer_check_runs`, `review.fallback_approvers`, `review.reply_footer`, `review.pr_footer`, `review.ready_requires`, `review.promote_drafts`, `review.promotion_failures`
 - `merge.on_conflict`, `merge.on_behind`, `merge.on_red_after_approval`, `merge.update_behind`,
   `merge.land_older_first`, `merge.hold_timeout`, `merge.auto_tiers`, `merge.approvers`, `merge.auto_merge_delay`,
   `merge.land_before_dependents`, `merge.classic_protection`
@@ -1224,6 +1224,15 @@ GitHub poller marks a slice's draft PR ready for review with GitHub's `markPullR
 Metronome never converts a PR to draft, so a convert-to-draft event means a person moved the PR back to draft
 after it was ready. That PR is never promoted again, whatever its checks. When the timeline cannot be read,
 promotion is held for that round and the poll reports `draft promotion held: timeline unavailable: <reason>`.
+
+A failed attempt is a poll note and is retried on a later round. With `review.promotion_failures: record`
+(`workstream set NAME --promotion-failures record`; `off` is the default), the poller also records the failure
+on the slice: the timeline read (`history`) or the mutation (`mark`), the redacted reason capped at 300
+characters, and since when. It emits `promotion_failure_recorded` once and again only when the reason changes,
+and `metronome status SLICE` prints `draft promotion failing since <time>: <reason> (owner/repo#N)`. The record
+clears with `promotion_failure_cleared` on a successful promotion, a PR that leaves draft, closes, merges, gets
+a new head or was moved back to draft, a slice that stops being eligible for a reason other than its checks or
+leaves `pr_open`, and when the setting is turned off. Waiting for checks on the same head keeps it.
 
 Promotion records nothing by itself. On the next poll the PR is no longer a draft, and the usual
 `ready-for-review` path, with its review-entry hold, records it. Review asks, required AI reviews, merge
