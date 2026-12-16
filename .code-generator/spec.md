@@ -49,8 +49,10 @@ Answers: none (no questions were asked).
    `GH.call` (`internal/github/project.go:46-61`) — additionally passed through `githubapp.Redact`
    (`internal/githubapp/app.go:639`), whitespace-collapsed to one line, and capped at 300 runes by the poller. The
    engine rejects (CodeInvalid) an empty reason or one over 300 runes, so the cap holds at the API boundary too.
-8. Clear reasons are fixed strings, e.g. `promoted`, `PR is no longer a draft`, `PR closed`, `PR merged`,
-   `PR not found`, `new head`, `slice left pr_open`, `promotion failure reporting turned off`.
+8. Clear reasons are a fixed set, validated by `ClearPromotionFailure` (CodeInvalid otherwise) like
+   `ReviewHoldClearReason`: `promoted`, `PR is no longer a draft`, `PR was moved back to draft`,
+   `draft promotion not eligible`, `PR closed`, `PR merged`, `PR not found`, `new head`, `slice left pr_open`,
+   `promotion failure reporting turned off`.
 9. The board UI (`ui/`) is not touched; the field appears in board JSON because `api.Board.Slices` is
    `[]flow.Slice` (`internal/api/server.go:39`).
 
@@ -141,8 +143,10 @@ the github-event list in `internal/api/permissions_test.go:128` if that test req
   ask timer; instead the tick raises the ask only while `sl.PR.ChecksGreen` is true (as `HoldAskNeeded` requires,
   `internal/flow/review_hold.go:181-221`). Nothing clears when the attempt is skipped only because the key was
   already attempted this round or already succeeded (`DraftPromotionTracker.begin` false).
-- Before `promoteDraft` at `internal/github/poll.go:607`, when the slice has a record (any mode), post a clear when
-  the live snapshot shows the PR is not a draft, is closed or merged, or has a head different from the record's
+- Beside the `endReviewHold` call at `internal/github/poll.go:567` (after `p.recordActions`, outside the
+  `if ok && open` block that contains the `promoteDraft` call at `internal/github/poll.go:607`, so closed, merged and
+  missing PRs are visible), when the slice has a record (any mode), post a clear when the live snapshot shows the PR
+  is not a draft, is closed or merged, or has a head different from the record's
   (mirroring `endReviewHold`, `internal/github/review_hold.go:116-163`; snapshot `nil` → `PR not found` via
   `p.Adopt` as there).
 - Posting goes through `p.trackerPost` (`internal/github/poll.go:1178`) with the request's `RequestID()`; events go to
@@ -233,8 +237,8 @@ All checks run in `playlist-tech/metronome`. Test names are created by this chan
   failure records again; record → clear → re-record → the same clear reason clears again; replay (reload from store)
   gives the same slice state including `PromotionFailureGen`.
 - A5 — R3 — level 1 — `go test ./internal/github ./internal/flow -run 'TestPromotionFailureClears' -count=1` — each
-  clear path (left draft, closed, merged, new head, promoted, converted to draft, no longer eligible because checks
-  went red on the same head, slice left pr_open, setting turned off via set and via inherit) emits one `promotion_failure_cleared` and removes the record.
+  clear path (left draft, closed, merged, new head, promoted, converted to draft, no longer eligible because a review
+  hold or merge ask appeared, slice left pr_open, setting turned off via set and via inherit) emits one `promotion_failure_cleared` and removes the record.
 - A6 — R4 — level 1 — `go test ./internal/flow -run 'TestPromotionFailureAsk' -count=1` — in `ask`, a tick before
   `ask_after` raises nothing; after, exactly one `promotion` flag for the item owner whose question contains
   `owner/repo#N`, the reason, "access" and "ready"; a later tick raises no second ask; answering is refused; clearing
@@ -255,8 +259,8 @@ All checks run in `playlist-tech/metronome`. Test names are created by this chan
   I1.1` prints `draft promotion failing since` with the reason and PR; `--json` and `/v1/board` contain
   `"promotion_failure"` with `reason` and `since`.
 - A9 — R8 — level 1 — `go test ./internal/flow -run 'TestRename' -count=1` (existing tests,
-  `internal/flow/rename_internal_test.go:50,567`) pass; `grep -n promotion_failures docs/configuration.md
-  docs/runners.md SPEC.md` finds each file.
+  `internal/flow/rename_internal_test.go:50,567`) pass; `for f in docs/configuration.md docs/runners.md SPEC.md; do
+  grep -q promotion_failures "$f" || exit 1; done` exits 0 (each file matches).
 - A10 — R9 — level 2 — `test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...` (the `ci.yml` steps) pass
   locally, and the PR's GitHub Actions `ci.yml` checks are green; `git diff --stat origin/main` shows ≤1000
   non-generated lines; the PR is a draft; its body has every template heading, the exact `## Security Impact`

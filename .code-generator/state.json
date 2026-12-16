@@ -1,6 +1,6 @@
 {
   "request": "cg-4db04a32",
-  "status": "running",
+  "status": "needs-human",
   "ask": "AB#1606145 \u2014 make failed draft promotions visible (opt-in) in playlist-tech/metronome; one draft PR off main at 75c5d61; requester merges.",
   "investigation": {
     "playlist-tech/metronome": {
@@ -58,7 +58,12 @@
       "fixes": "AskPromotion added to slackAsk filter with SlackAsks() check in A6; A7 now asserts fixed expected calls/notes/no posts/no events; checks-only ineligibility no longer clears, ask raised only while ChecksGreen",
       "traceability": "pass: R1:A1,A2 R2:A3,A4 R3:A4,A5 R4:A6 R5:A3 R6:A7 R7:A8 R8:A9 R9:A10",
       "grounding": "pass: slack_asks.go:123,173,206,427 and review_hold.go:181 HoldAskNeeded verified by grep",
-      "review": "pending"
+      "review": "CHANGES_REQUESTED (task-17b0aa90): blocking \u2014 A5 required a clear on checks-red that the poller rule and A6 forbid; blocking \u2014 PR-state clears pinned inside `if ok && open` (poll.go:607) cannot see closed/merged/missing PRs, must sit beside endReviewHold (poll.go:567); minor \u2014 clear-reason lists inconsistent and unvalidated; minor \u2014 A9 grep passes if any one file matches"
+    },
+    {
+      "round": "post-3 (not reviewed)",
+      "note": "Fixes for all round-3 findings were applied to spec.md after the last allowed round; they have NOT passed spec review and no builder was started.",
+      "fixes": "A5 uses review-hold/merge-ask ineligibility; PR-state clears moved beside endReviewHold at poll.go:567; fixed validated clear-reason set in Assumption 8; A9 checks each doc file"
     }
   ],
   "spec_reopened": false,
