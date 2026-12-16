@@ -86,7 +86,7 @@ Single repository; no ordering.
   - the heading is exactly `## Security Impact` with the ticked option explained beneath it;
   - no Slack links anywhere;
   - at most 300 non-generated lines against main, or the per-file overage is reported and justified as tests;
-  - `internal/github/merge_pr.go`, `internal/flow/merge.go`, `internal/github/human_review.go` and the review settings files are byte-identical to main by blob SHA.
+  - `internal/github/merge_pr.go`, `internal/flow/merge.go`, `internal/github/human_review.go` and `internal/flow/review.go` (review settings) are byte-identical to main by blob SHA.
 
 ## Acceptance checks
 Test names `TestReleaseSliceGateInherit`, `TestSliceReleaseGateOnThroughSetter` and `TestReleaseTextNoDependents` and `TestSliceGateTurnedOnAfterApproval`, `TestSliceGateTurnedOffWhilePending` are CREATED by this change (builder may choose equivalent names and must report them). All other names exist at main 659fb46.

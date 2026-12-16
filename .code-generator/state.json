@@ -37,6 +37,12 @@
       "grounding": "pass: release.go:66 Check, settings.go:50/206/355, instance/config.go:463 ParseWith/:562/:575 Check/:680, cli/release.go:64, cli.go:119, flow/config.go:40 WorkstreamDefaults, state.go:51 AskDecide, engine_test.go:33 newHarness, auto_merge_hold_test.go:48 identicalReplay, slice_release_gate_test.go:391 claimSliceRelease, cli_test.go:113 newEnvWithStore, rename_internal_test.go:567, docs lines verified, merge_pr.go/merge.go/human_review.go exist",
       "review": "task-68700b7a CHANGES_REQUESTED: (B) AS1 'none' vs drop \u2014 resolved: ask explicitly allows 'none', ask text now verbatim; (B) in-flight switching uncovered \u2014 resolved via probe + AS7/R8/T9/T10/A13; (m) A5 grep widened; (m) review settings named as internal/flow/review.go in A12",
       "result": "fail"
+    },
+    {
+      "round": 2,
+      "traceability": "pass: R1-R8 each covered (R8 by A13); A1-A13 name requirement + playlist-tech/metronome",
+      "grounding": "pass: round-1 items plus commands.go:2342/2522/2527, merge.go:547, release.go:132, internal/flow/review.go; T9/T10/new test names marked as created",
+      "review": "pending"
     }
   ],
   "spec_reopened": false,
