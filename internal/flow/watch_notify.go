@@ -73,6 +73,8 @@ type WatchNotice struct {
 	Title      string         `json:"title"`
 	Tier       int            `json:"tier"`
 	Targets    []NotifyTarget `json:"targets"`
+	AboutItem  string         `json:"about_item,omitempty"`
+	Occurrence string         `json:"occurrence,omitempty"`
 }
 
 type noticeMark struct {
@@ -199,6 +201,10 @@ func (b *findingBatch) escalates(itemID string, f Finding) bool {
 }
 
 func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID string, f Finding, tier int) {
+	b.notifyAbout(trigger, key, itemID, f, tier, "", "")
+}
+
+func (b *findingBatch) notifyAbout(trigger NotifyTrigger, key clusterKey, itemID string, f Finding, tier int, aboutItem, occurrence string) {
 	var targets []NotifyTarget
 	for _, t := range b.spec.Notify {
 		if t.Fires(trigger) {
@@ -211,7 +217,7 @@ func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID stri
 	window := b.spec.WindowDuration()
 	since := b.d.now.Add(-window)
 	marks := slices.Concat(b.d.s.noticeMarks(b.workstream, b.source), b.notices)
-	if trigger == NotifyNewCluster && slices.ContainsFunc(marks, func(m noticeMark) bool {
+	if trigger == NotifyNewCluster && occurrence == "" && slices.ContainsFunc(marks, func(m noticeMark) bool {
 		return m.Component == key.component && m.Key == key.key && m.At.After(since)
 	}) {
 		return
@@ -230,7 +236,7 @@ func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID stri
 	}
 	b.d.emit(EvWatchNotified, WatchNotice{
 		Workstream: b.workstream, Source: b.source, Component: key.component, Key: key.key, ItemID: itemID,
-		Trigger: trigger, Title: f.Summary, Tier: tier, Targets: targets,
+		Trigger: trigger, Title: f.Summary, Tier: tier, Targets: targets, AboutItem: aboutItem, Occurrence: occurrence,
 	})
 	b.notices = append(b.notices, noticeMark{Component: key.component, Key: key.key, At: b.d.now})
 }

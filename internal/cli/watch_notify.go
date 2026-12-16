@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,8 +44,8 @@ func newWatchNotification(boardURL string, notice flow.WatchNotice, target flow.
 		Trigger: notice.Trigger, ItemID: notice.ItemID, OpenedItem: notice.ItemID != "", Destination: target.Destination,
 	}
 	if board := strings.TrimRight(boardURL, "/"); board != "" {
-		if n.ItemID != "" {
-			n.Link = board + "/items/" + url.PathEscape(n.ItemID)
+		if item := cmp.Or(n.ItemID, notice.AboutItem); item != "" {
+			n.Link = board + "/items/" + url.PathEscape(item)
 		} else {
 			n.Link = board + "/?workstream=" + url.QueryEscape(n.Workstream)
 		}

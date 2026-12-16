@@ -483,20 +483,34 @@ merge requirement.
 
 #### Flow health
 
-Flow health (Decided 2026-12-16; framework built, no check fires yet): `serve` runs one built-in loop of kind
+Flow health (Decided 2026-12-16; framework and `drop_streak` built, `stopped_loops` and `stage_age` do not fire yet): `serve` runs one built-in loop of kind
 `flow_health` per workstream in the instance file, named `flow-health NAME`, every minute. A watcher command
 cannot see Metronome's own flow, so this loop runs inside `serve` and reads loop health, the engine's state and
 its run history directly. It has three checks, each off unless turned on:
 
 - `stopped_loops`: a loop of the workstream has stopped.
 - `stage_age`: work has waited in a stage too long.
-- `drop_streak`: work keeps being dropped.
+- `drop_streak`: work keeps being dropped. It fires for a slice or item whose latest closed runs dropped
+  `flow_health.drop_streak.threshold` times in a row (default 3, 1 to 100) without a report. A slice's runs,
+  including its slice release runs, form one lineage; an item's own plan, refine and release runs form another;
+  deploy runs, which carry several items, are not counted. A run closed as `released` (the runner or a
+  dispatcher cancel gave the claim back, including a remote release run reported as cancelled with
+  `remote_terminated`), `lease_expired`, `superseded` or `slice_dropped` is a drop. A run closed as `submitted`,
+  `reported` (a release or refine report, failed or not), `proposed` or `flagged` is a report and ends
+  the streak. A done or dropped item, a dropped slice and a merged slice with no pending release are not
+  checked. The finding's key is the slice or item ID, its tier is 2, its summary reads `slice I1.2: runs dropped
+  3 times in a row, no report since TIME` (TIME is the last report, or the first run's start when none
+  reported), its details list the latest dropped runs, and its notification links to the item on the board.
+  It clears when a run reports. With `open_item` false it notifies once per streak: it does not notify again
+  while the same streak lasts, even past the 24-hour window, and a streak that clears and fires again
+  notifies again, even within the window.
 
 Each check has two settings, `flow_health.CHECK.enabled` and `flow_health.CHECK.open_item`, both false by
-default. Each resolves like the other inherited workstream settings: the workstream's own value, else
-`workstream_defaults.flow_health` in the instance file, else built-in off. `metronome workstream set NAME
---flow-health CHECK=on|off --flow-health-open-item CHECK=on|off` (or `POST /v1/workstreams/{name}/flow-health`
-with a partial `{"CHECK":{"enabled":BOOL,"open_item":BOOL}}`) sets the workstream's own values, recording a
+default; `drop_streak` also has `flow_health.drop_streak.threshold`, 3 by default. Each resolves like the other inherited workstream settings: the workstream's own value, else
+`workstream_defaults.flow_health` in the instance file, else built-in. `metronome workstream set NAME
+--flow-health CHECK=on|off --flow-health-open-item CHECK=on|off --flow-health-threshold drop_streak=N` (or
+`POST /v1/workstreams/{name}/flow-health` with a partial `{"CHECK":{"enabled":BOOL,"open_item":BOOL}}`, plus
+`"threshold":N` for `drop_streak`) sets the workstream's own values, recording a
 `workstream_flow_health_set` event with only the submitted fields; `--inherit flow_health.CHECK.enabled` clears
 one. `workstream list --json` reports the effective `flow_health` and each field's source.
 
@@ -514,8 +528,8 @@ again, so a lasting condition adds one finding per window rather than one per ro
 summary is recorded as usual. A finding that would be dropped (Ready is full or its item holds 500 findings) is
 dropped once per key per window: later rounds within 24 hours of that drop record no further `findings_dropped`.
 Loop health and the Monitors dialog show each check's settings and the findings it holds after the latest
-round; a check that reports nothing is clear. In this release no check fires, so turning a check on changes only
-what loop health shows. `workstream_flow_health_set` is forward-only; rollback requires restoring a
+round; a check that reports nothing is clear. In this release only `drop_streak` fires; turning on
+`stopped_loops` or `stage_age` changes only what loop health shows. `workstream_flow_health_set` is forward-only; rollback requires restoring a
 pre-upgrade backup.
 
 ## 3. Orchestrator and WIP limits

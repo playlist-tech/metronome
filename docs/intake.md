@@ -231,6 +231,10 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   `item_id` empty, `opened_item` false and text that says flow health opened no Backlog item. With `open_item`
   on, a finding with the same summary and tier as the last one on its open item within the window is not recorded
   again, and a finding dropped because Ready or its item is full is dropped once per key per window.
+  A notify-only [`drop_streak`](configuration.md#flow-health) finding is the one exception to once per window:
+  it notifies once per streak, so a streak that lasts past 24 hours does not notify again and one that clears
+  when a run reports and then fires again notifies again within 24 hours. Its notification's `link` is the
+  board page of the item the slice or item belongs to, `item_id` stays empty and `opened_item` false.
 
 ### Migrate open items to a stored source
 

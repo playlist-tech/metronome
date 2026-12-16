@@ -36,7 +36,13 @@ func neverFires(flowHealthInput) []flow.FlowFinding { return nil }
 var flowHealthChecks = []flowHealthCheck{
 	{name: flow.FlowCheckStoppedLoops, fire: neverFires},
 	{name: flow.FlowCheckStageAge, fire: neverFires},
-	{name: flow.FlowCheckDropStreak, fire: neverFires},
+	{name: flow.FlowCheckDropStreak, fire: dropStreakFires},
+}
+
+func dropStreakFires(input flowHealthInput) []flow.FlowFinding {
+	var findings []flow.FlowFinding
+	input.eng.View(func(s *flow.State) { findings = s.DropStreakFindings(input.workstream) })
+	return findings
 }
 
 func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealthCheck) func(context.Context, *app) error {

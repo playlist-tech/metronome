@@ -26,11 +26,18 @@ type FlowHealthCheck struct {
 	OpenItem bool `json:"open_item"`
 }
 
+type DropStreakCheck struct {
+	FlowHealthCheck
+	Threshold int `json:"threshold"`
+}
+
 type FlowHealthSettings struct {
 	StoppedLoops FlowHealthCheck `json:"stopped_loops"`
 	StageAge     FlowHealthCheck `json:"stage_age"`
-	DropStreak   FlowHealthCheck `json:"drop_streak"`
+	DropStreak   DropStreakCheck `json:"drop_streak"`
 }
+
+var defaultFlowHealthSettings = FlowHealthSettings{DropStreak: DropStreakCheck{Threshold: DefaultDropStreakThreshold}}
 
 func (s FlowHealthSettings) Check(name string) (FlowHealthCheck, bool) {
 	switch name {
@@ -39,7 +46,7 @@ func (s FlowHealthSettings) Check(name string) (FlowHealthCheck, bool) {
 	case FlowCheckStageAge:
 		return s.StageAge, true
 	case FlowCheckDropStreak:
-		return s.DropStreak, true
+		return s.DropStreak.FlowHealthCheck, true
 	}
 	return FlowHealthCheck{}, false
 }
@@ -49,10 +56,22 @@ type PartialFlowHealthCheck struct {
 	OpenItem *bool `json:"open_item,omitempty"`
 }
 
+type PartialDropStreakCheck struct {
+	PartialFlowHealthCheck
+	Threshold *int `json:"threshold,omitempty"`
+}
+
 type PartialFlowHealth struct {
 	StoppedLoops PartialFlowHealthCheck `json:"stopped_loops,omitzero"`
 	StageAge     PartialFlowHealthCheck `json:"stage_age,omitzero"`
-	DropStreak   PartialFlowHealthCheck `json:"drop_streak,omitzero"`
+	DropStreak   PartialDropStreakCheck `json:"drop_streak,omitzero"`
+}
+
+func (p PartialFlowHealth) Check() (string, error) {
+	if t := p.DropStreak.Threshold; t != nil && (*t < 1 || *t > maxDropStreakThreshold) {
+		return "flow_health.drop_streak.threshold", fail(CodeInvalid, "flow_health.drop_streak.threshold must be 1 to %d", maxDropStreakThreshold)
+	}
+	return "", nil
 }
 
 func flowHealthCheckFields(name string, own func(*PartialFlowHealth) *PartialFlowHealthCheck, value func(*FlowHealthSettings) *FlowHealthCheck) []settingField[PartialFlowHealth, FlowHealthSettings] {
@@ -65,7 +84,10 @@ func flowHealthCheckFields(name string, own func(*PartialFlowHealth) *PartialFlo
 var flowHealthFields = slices.Concat(
 	flowHealthCheckFields(FlowCheckStoppedLoops, func(p *PartialFlowHealth) *PartialFlowHealthCheck { return &p.StoppedLoops }, func(s *FlowHealthSettings) *FlowHealthCheck { return &s.StoppedLoops }),
 	flowHealthCheckFields(FlowCheckStageAge, func(p *PartialFlowHealth) *PartialFlowHealthCheck { return &p.StageAge }, func(s *FlowHealthSettings) *FlowHealthCheck { return &s.StageAge }),
-	flowHealthCheckFields(FlowCheckDropStreak, func(p *PartialFlowHealth) *PartialFlowHealthCheck { return &p.DropStreak }, func(s *FlowHealthSettings) *FlowHealthCheck { return &s.DropStreak }),
+	flowHealthCheckFields(FlowCheckDropStreak, func(p *PartialFlowHealth) *PartialFlowHealthCheck { return &p.DropStreak.PartialFlowHealthCheck }, func(s *FlowHealthSettings) *FlowHealthCheck { return &s.DropStreak.FlowHealthCheck }),
+	[]settingField[PartialFlowHealth, FlowHealthSettings]{
+		scalarSetting("flow_health.drop_streak.threshold", func(p *PartialFlowHealth) **int { return &p.DropStreak.Threshold }, func(s *FlowHealthSettings) *int { return &s.DropStreak.Threshold }),
+	},
 )
 
 func (p PartialFlowHealth) empty() bool {
@@ -73,7 +95,7 @@ func (p PartialFlowHealth) empty() bool {
 }
 
 func (ws Workstream) FlowHealthSettings() FlowHealthSettings {
-	return resolveSettings(flowHealthFields, FlowHealthSettings{}, ws.settingDefaults().FlowHealth, ws.OwnFlowHealth)
+	return resolveSettings(flowHealthFields, defaultFlowHealthSettings, ws.settingDefaults().FlowHealth, ws.OwnFlowHealth)
 }
 
 type workstreamFlowHealthSet struct {
@@ -85,6 +107,9 @@ func (e *Engine) SetWorkstreamFlowHealth(ctx context.Context, actor, requestID, 
 	return e.manage(ctx, actor, requestID, workstream, func(d *decider, ws *Workstream) error {
 		if settings.empty() {
 			return fail(CodeInvalid, "give at least one flow-health setting")
+		}
+		if _, err := settings.Check(); err != nil {
+			return err
 		}
 		submitted := resolveSettings(flowHealthFields, FlowHealthSettings{}, settings)
 		own := resolveSettings(flowHealthFields, FlowHealthSettings{}, ws.OwnFlowHealth)
@@ -126,6 +151,9 @@ type FlowFinding struct {
 	Summary string `json:"summary"`
 	Details string `json:"details,omitempty"`
 	Tier    int    `json:"tier"`
+	ItemID  string `json:"item_id,omitempty"`
+	// A notify-only finding with an Occurrence notifies once per occurrence rather than once per window.
+	Occurrence string `json:"occurrence,omitempty"`
 }
 
 func (s *State) flowHealthSpec(d *decider, workstream string) WatchSpec {
@@ -154,6 +182,7 @@ func (e *Engine) RecordFlowFindings(ctx context.Context, workstream string, find
 		batch := newFindingBatch(d, workstream, FlowHealthSource, spec)
 		recorded := map[clusterKey]Finding{}
 		dropped := map[clusterKey]bool{}
+		occurred := map[clusterKey]string{}
 		for i, ff := range findings {
 			check, known := settings.Check(ff.Check)
 			if !known {
@@ -187,7 +216,13 @@ func (e *Engine) RecordFlowFindings(ctx context.Context, workstream string, find
 				recorded[key] = f
 				continue
 			}
-			batch.notify(NotifyNewCluster, key, "", f, tier)
+			if ff.Occurrence != "" {
+				if occurred[key] == ff.Occurrence || d.s.flowHealthNotifiedOccurrence(workstream, key) == ff.Occurrence {
+					continue
+				}
+				occurred[key] = ff.Occurrence
+			}
+			batch.notifyAbout(NotifyNewCluster, key, "", f, tier, ff.ItemID, ff.Occurrence)
 		}
 		if batch.readyFull > 0 {
 			d.note("%d flow-health findings would have opened items while Ready is full; dropped", batch.readyFull)
@@ -248,6 +283,34 @@ func (s *State) noticeMarks(workstream, source string) []noticeMark {
 
 func (ws *Workstream) recordFlowHealthNotice(p WatchNotice, at time.Time) {
 	ws.flowHealthNotices = appendFlowHealthMark(ws.flowHealthNotices, noticeMark{Component: p.Component, Key: p.Key, At: at})
+	if p.Occurrence != "" {
+		mark := occurrenceMark{Component: p.Component, Key: p.Key, Occurrence: p.Occurrence}
+		marks := slices.DeleteFunc(slices.Clone(ws.flowHealthFired), func(m occurrenceMark) bool { return m.Component == p.Component && m.Key == p.Key })
+		marks = append(marks, mark)
+		if len(marks) > maxNoticeMarks {
+			marks = marks[len(marks)-maxNoticeMarks:]
+		}
+		ws.flowHealthFired = marks
+	}
+}
+
+type occurrenceMark struct {
+	Component  string
+	Key        string
+	Occurrence string
+}
+
+func (s *State) flowHealthNotifiedOccurrence(workstream string, key clusterKey) string {
+	ws := s.Workstreams[workstream]
+	if ws == nil {
+		return ""
+	}
+	for _, m := range ws.flowHealthFired {
+		if m.Component == key.component && m.Key == key.key {
+			return m.Occurrence
+		}
+	}
+	return ""
 }
 
 func (ws *Workstream) recordFlowHealthDrop(p findingsDropped, at time.Time) {

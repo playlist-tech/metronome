@@ -1560,26 +1560,48 @@ instance file. It checks Metronome's own flow for the workstream with three chec
   tier of the last one on its open item within 24 hours is not recorded again; a higher tier or a new summary is. A finding dropped because Ready is full or its item
   is full is dropped once per key per 24 hours, not once per round.
 
-Each of the six settings, named `flow_health.CHECK.enabled` and `flow_health.CHECK.open_item`, resolves from the
-workstream's own value, then `workstream_defaults.flow_health`, then the built-in off:
+`drop_streak` has a third setting, `threshold`: how many runs in a row must drop before it fires, 1 to 100,
+default 3.
+
+Each of the seven settings, named `flow_health.CHECK.enabled`, `flow_health.CHECK.open_item` and
+`flow_health.drop_streak.threshold`, resolves from the workstream's own value, then
+`workstream_defaults.flow_health`, then the built-in value (off, or 3 for the threshold):
 
 ```json
-{"version": 1, "workstream_defaults": {"flow_health": {"stopped_loops": {"enabled": true}, "stage_age": {"enabled": true, "open_item": true}}}}
+{"version": 1, "workstream_defaults": {"flow_health": {"stopped_loops": {"enabled": true}, "drop_streak": {"enabled": true, "threshold": 4}}}}
 ```
 
 A workstream sets its own values at runtime:
 
 ```sh
 metronome workstream set NAME --flow-health stopped_loops=on --flow-health stage_age=off --flow-health-open-item stopped_loops=on
+metronome workstream set NAME --flow-health drop_streak=on --flow-health-threshold drop_streak=5
 ```
 
-Both flags repeat and combine with each other, but not with other settings. Over HTTP, post the same partial
-object to `POST /v1/workstreams/{name}/flow-health`, for example `{"stage_age": {"enabled": false}}`. A field
+The three flags repeat and combine with each other, but not with other settings. Over HTTP, post the same partial
+object to `POST /v1/workstreams/{name}/flow-health`, for example `{"stage_age": {"enabled": false}}` or
+`{"drop_streak": {"threshold": 5}}`. A field
 left out keeps its current value. `metronome workstream set NAME --inherit flow_health.stage_age.enabled`
 returns one field to the default. `workstream list --json` reports the effective `flow_health` object and each
 field's source in `sources`. Notifications follow the [watcher rules](intake.md#watcher-notifications), and loop
-health and the [Monitors dialog](board-stages.md) show each check's settings and current findings. No check
-fires yet, so turning one on changes only what loop health shows.
+health and the [Monitors dialog](board-stages.md) show each check's settings and current findings. Only
+`drop_streak` fires yet; turning on `stopped_loops` or `stage_age` changes only what loop health shows.
+
+`drop_streak` fires for a slice or item whose latest closed runs dropped `threshold` times in a row without a
+report. A slice's runs, including its slice release runs, count together; an item's own plan, refine and
+release runs count together; deploy runs are not counted. These closes are drops:
+
+- `released`: the runner gave the claim back, or a dispatcher cancel or remote termination ended the run,
+  including a remote release run that was cancelled;
+- `lease_expired`, `superseded` and `slice_dropped`.
+
+These closes are reports and end the streak: `submitted`, `reported` (a release or refine report, including a
+failed release), `proposed` and `flagged`. Done and dropped items, dropped slices and merged slices with no
+pending release are not checked. A finding is keyed by the slice or item ID, has tier 2, and reads, for
+example, `slice I1.2: runs dropped 3 times in a row, no report since 2026-12-16T09:00:00Z`; its details list
+the latest dropped runs and its notification links to the item at `board_url` + `/items/ID`. It clears when a run
+reports. With `open_item` off, a streak notifies once: it does not notify again while it lasts, even after
+24 hours, and a streak that clears and fires again notifies again even within 24 hours.
 
 ## Archived workstreams
 

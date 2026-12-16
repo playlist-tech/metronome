@@ -57,7 +57,9 @@ like real ones, add their findings to Backlog.
   - Flow health shows the same fields, with its findings as "N findings now" rather than in Backlog, and one line
     per check: `CHECK: off`, or `CHECK: notifies only` or `CHECK: opens Backlog items` followed by its count of
     current findings and each finding's summary and tier. It is alerting while any check holds a finding, and
-    has no column badge.
+    has no column badge. A `drop_streak` finding's summary names the slice or item and why it fired, for example
+    `slice I1.2: runs dropped 3 times in a row, no report since 2026-12-16T09:00:00Z (tier 2)`, and it clears
+    once a run of that slice or item reports.
   - With none, it shows three sections: Ideas (error budget, dependency drift, flaky tests, support inbox and
     release hypotheses, each with one line), What a monitor is not (not a replacement for your observability, though
     it can notify through a notifier your team registers; not your tracker sync, not a runner, and never past

@@ -49,7 +49,7 @@ func runFlowHealthLoop(t *testing.T, a *app, deps *flowHealthDeps, loop supervis
 	return supervise.LoopStatus{}
 }
 
-func TestInstanceLoopsAddAFlowHealthLoopPerWorkstreamThatNeverFiresYet(t *testing.T) {
+func TestInstanceLoopsAddAFlowHealthLoopPerWorkstream(t *testing.T) {
 	a, deps := flowHealthHarness(t)
 	cfg := instance.Config{Actor: "example", Workstreams: []instance.Workstream{{Name: "default"}}}
 	if loops := a.instanceLoops(cfg); len(loops) != 0 {
@@ -61,7 +61,7 @@ func TestInstanceLoopsAddAFlowHealthLoopPerWorkstreamThatNeverFiresYet(t *testin
 		t.Fatalf("loops = %+v", loops)
 	}
 	all := flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}
-	if _, err := deps.eng.SetWorkstreamFlowHealth(t.Context(), "operator", "", "default", flow.PartialFlowHealth{StoppedLoops: all, StageAge: all, DropStreak: all}); err != nil {
+	if _, err := deps.eng.SetWorkstreamFlowHealth(t.Context(), "operator", "", "default", flow.PartialFlowHealth{StoppedLoops: all, StageAge: all, DropStreak: flow.PartialDropStreakCheck{PartialFlowHealthCheck: all}}); err != nil {
 		t.Fatal(err)
 	}
 	seq := deps.eng.LastSeq()
@@ -156,5 +156,69 @@ func TestFlowHealthBoardLines(t *testing.T) {
 	want := []string{"stopped_loops: notifies only, 1 finding: intake default stopped (tier 2)", "stage_age: opens Backlog items, 0 findings", "drop_streak: off"}
 	if strings.Join(lines, "|") != strings.Join(want, "|") {
 		t.Fatalf("lines = %q", lines)
+	}
+}
+
+func TestFlowHealthRoundRunsTheDropStreakCheckAndRecordsNotifierFailures(t *testing.T) {
+	a, deps := flowHealthHarness(t)
+	ctx := t.Context()
+	eng := deps.eng
+	targets := []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}, {Notifier: "broken", Destination: "#oncall"}}
+	must := func(_ flow.Result, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(eng.SetWorkstreamNotify(ctx, "operator", "", "default", targets))
+	must(eng.SetWorkstreamFlowHealth(ctx, "operator", "", "default", flow.PartialFlowHealth{DropStreak: flow.PartialDropStreakCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(true)}}}))
+	must(eng.SyncBacklog(ctx, "test", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "item", Owner: "pat", PredictedTier: new(2)}}))
+	must(eng.StartPlan(ctx, "test", "", "", "I1"))
+	must(eng.ProposePlan(ctx, "test", "", "I1", []flow.SliceSpec{{Title: "slice", Repo: "acme/app", Approvers: []string{"rev"}}}, ""))
+	must(eng.ApprovePlan(ctx, "pat", "", "I1", nil))
+	for range 3 {
+		claimed, err := eng.Claim(ctx, "runner", "", "runner", "", "")
+		claim, ok := flow.ClaimFrom(claimed)
+		if err != nil || !ok {
+			t.Fatal(claimed, err)
+		}
+		must(eng.ReleaseRun(ctx, "runner", "", claim.RunID))
+	}
+
+	loop := supervise.Loop{Name: "flow-health default", Kind: "flow_health", Workstream: "default", Every: time.Minute}
+	round := flowHealthRound("default", deps, flowHealthChecks)
+	loop.Round = func(ctx context.Context) error { return round(ctx, a) }
+	deps.health.Register([]supervise.Loop{loop})
+	status := runFlowHealthLoop(t, a, deps, loop)
+	if status.State != "healthy" || status.Summary != "1 of 3 checks on, 1 findings" || status.Notices == nil || status.Notices.Sent != 1 || status.Notices.Failed != 1 ||
+		!strings.Contains(status.Notices.LastError, "notifier broken for #oncall") {
+		t.Fatalf("status = %+v notices %+v", status, status.Notices)
+	}
+	check := status.FlowHealth[2]
+	if check.Name != flow.FlowCheckDropStreak || len(check.Findings) != 1 || check.Findings[0].Key != "I1.1" ||
+		!strings.HasPrefix(check.Findings[0].Summary, "slice I1.1: runs dropped 3 times in a row, no report since ") {
+		t.Fatalf("drop_streak = %+v", check)
+	}
+	seq := eng.LastSeq()
+	status = runFlowHealthLoop(t, a, deps, loop)
+	if status.State != "healthy" || eng.LastSeq() != seq || status.Notices.Sent != 1 || len(status.FlowHealth[2].Findings) != 1 {
+		t.Fatalf("second round = %+v notices %+v", status, status.Notices)
+	}
+	var items int
+	eng.View(func(s *flow.State) { items = len(s.Items) })
+	if items != 1 {
+		t.Fatalf("a notify-only drop streak opened %d items", items-1)
+	}
+}
+
+func TestFlowHealthNotificationLinksTheItemItIsAbout(t *testing.T) {
+	target := flow.NotifyTarget{Notifier: "chat", Destination: "#flow"}
+	notice := flow.WatchNotice{Workstream: "default", Source: flow.FlowHealthSource, Component: "default", Title: "slice I1.1: runs dropped 3 times in a row", Tier: 2, Trigger: flow.NotifyNewCluster, AboutItem: "I1"}
+	if n := newWatchNotification("https://board.example.com/", notice, target); n.OpenedItem || n.ItemID != "" || n.Link != "https://board.example.com/items/I1" {
+		t.Fatalf("notification = %+v", n)
+	}
+	notice.ItemID = "I9"
+	if n := newWatchNotification("https://board.example.com", notice, target); n.Link != "https://board.example.com/items/I9" {
+		t.Fatalf("opened item link = %+v", n)
 	}
 }
