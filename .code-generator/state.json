@@ -1,7 +1,7 @@
 {
   "request": "cg-d0c99493",
   "status": "running",
-  "ask": "Build PART B3 (final part) of the opt-in per-slice release gate in playlist-tech/metronome off main 659fb46 as ONE DRAFT PR, AB#1604044: make the setter accept release.slice_gate: true everywhere; drop empty dependents line in CLI release text; docs describe gate as settable opt-in default false; failing-first tests; goldens byte-identical; <=300 non-generated lines; stay out of merge_pr.go, merge settings in flow/merge.go, human_review.go, review settings; leave as draft. | Item 2 verbatim: 'Either omit the line entirely or print \"none\" \u2014 your choice, pick whichever reads better next to the surrounding output and say which you chose and why.'",
+  "ask": "Build PART B3 (final part) of the opt-in per-slice release gate in playlist-tech/metronome off main 659fb46 as ONE DRAFT PR, AB#1604044: make the setter accept release.slice_gate: true everywhere; drop empty dependents line in CLI release text; docs describe gate as settable opt-in default false; failing-first tests; goldens byte-identical; SIZE (verbatim): \"Aim for 300 non-generated lines or fewer \u2014 this should be a small part. Measure the non-generated diff against main BEFORE the first push (the board bundle internal/api/board/assets/index.js is linguist-generated and excluded from the count). If it would exceed 300, do not silently push past it: report the measured per-file counts and why, and push only if the overage is genuinely test coverage rather than scope creep.\"; stay out of merge_pr.go, merge settings in flow/merge.go, human_review.go, review settings; leave as draft. | Item 2 verbatim: 'Either omit the line entirely or print \"none\" \u2014 your choice, pick whichever reads better next to the surrounding output and say which you chose and why.'",
   "investigation": {
     "playlist-tech/metronome": {
       "ci": "GitHub Actions .github/workflows/ci.yml (gofmt, go vet, go test -race ./..., postgres, helm, ui bundle, browser)",
@@ -20,6 +20,7 @@
   "questions": [],
   "answers": null,
   "assumptions": [
+    "AS0 size: <=300 non-generated; overage only if entirely _test.go and reported (ask's SIZE rule verbatim)",
     "AS1 item 2: print 'dependents waiting on this release: none' (explicit like 'history: no earlier release attempt')",
     "AS2 single production refusal site release.go:66-68 covers set/inherit/instance file",
     "AS3 fix stale CLI help line and test-helper comments; keep helper bodies",
@@ -29,7 +30,7 @@
     "AS7 mid-flight switching composes (probe); pinned by T9/T10; auto-merge readiness edge reported not fixed",
     "AS8 review settings = internal/flow/review.go; merge settings = internal/flow/merge.go"
   ],
-  "spec_rounds": 2,
+  "spec_rounds": 3,
   "spec_tests": [
     {
       "round": 1,
@@ -42,6 +43,13 @@
       "round": 2,
       "traceability": "pass: R1-R8 each covered (R8 by A13); A1-A13 name requirement + playlist-tech/metronome",
       "grounding": "pass: round-1 items plus commands.go:2342/2522/2527, merge.go:547, release.go:132, internal/flow/review.go; T9/T10/new test names marked as created",
+      "review": "task-ed3292b0 CHANGES_REQUESTED: (B) size limit 'or justified' \u2014 resolved: ask's SIZE rule quoted verbatim (overage allowed only if genuinely test coverage); A12 made mechanical; state.ask now verbatim; (m) T7 fixture pinned",
+      "result": "fail"
+    },
+    {
+      "round": 3,
+      "traceability": "pass (unchanged R1-R8/A1-A13)",
+      "grounding": "pass (mergedMarkedSliceEnv internal/cli/slice_release_gate_test.go:122 verified; no new symbols)",
       "review": "pending"
     }
   ],
