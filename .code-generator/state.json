@@ -34,12 +34,19 @@
  "assumptions": [
   "See spec.md Assumptions 1-12: zero-value ask_after=15m with validation on the partial (60..604800s); AskID on the record set when applying flag_raised; tick raises once per record only while ChecksGreen and owner set; ask->record closes the ask; both clear paths close the ask; poller records in record and ask; no CODEOWNERS file; edits kept local because of #683."
  ],
- "spec_rounds": 1,
+ "spec_rounds": 2,
  "spec_tests": [
   {
    "round": 1,
    "traceability": "pass: R1:A1,A3 R2:A2,A3 R3:A4 R4:A5,A10 R5:A6 R6:A7 R7:A8 R8:A9 R9:A11 R10:A12; every check names playlist-tech/metronome",
    "grounding": "pass after one fix (Engine.Answer -> Engine.ResolveFlag commands.go:1245, ProposeAction proposals.go:275); all other refs verified by grep at c22b99c (investigation.facts); new symbols/tests marked created",
+   "review": "CHANGES_REQUESTED (task-f7945645): blocking \u2014 R8/A9 forbade editing part-1 tests but TestPromotionFailureSettings (flow :78-89) and TestWorkstreamSetPromotionFailuresFlag (cli :29-40) assert ask is refused/ask_after absent; minor \u2014 A11 grep for `ask` already matches runners.md"
+  },
+  {
+   "round": 2,
+   "fixes": "R8 names the four permitted part-1 test edits (a)-(d) by file:line; A9 checks those tests pass after edit, github part-1 tests gain lines only, flow/cli removals confined to (a)-(d); A11 checks exact ask-mode phrasings per doc",
+   "traceability": "pass: R1:A1,A3 R2:A2,A3 R3:A4 R4:A5,A10 R5:A6 R6:A7 R7:A8 R8:A9 R9:A11 R10:A12",
+   "grounding": "pass: promotion_failure_test.go:78-89 and cli/promotion_failure_test.go:29-40 verified; no other test asserts ask refusal (grep)",
    "review": "pending"
   }
  ],

@@ -174,7 +174,17 @@ Single repository; no ordering. Sequencing note only: the PR goes into review af
 - R7 (playlist-tech/metronome): the "draft promotion not eligible" clear is tested for a REVIEW-HOLD and for a
   MERGE-ASK making promotion ineligible.
 - R8 (playlist-tech/metronome): with `off` or `record`, behaviour, emitted event bytes and replay are byte-identical
-  to `main` at `c22b99c`, pinned by a test; part 1's existing tests pass unmodified.
+  to `main` at `c22b99c`, pinned by a test. Part 1's existing tests keep every assertion except exactly these, which
+  asserted the part-1-only refusals this change lifts (the "Permitted part-1 test edits"):
+  (a) `internal/flow/promotion_failure_test.go:78-84` (`TestPromotionFailureSettings`): the refused-values loop drops
+  `"ask"` (keeps `"bogus"`) and expects the message `review promotion_failures must be off, record or ask`;
+  (b) `internal/flow/promotion_failure_test.go:88-89`: the assertion that inheriting
+  `review.promotion_failure_ask_after` is CodeInvalid is replaced by one that it succeeds;
+  (c) `internal/cli/promotion_failure_test.go:29-33` (`TestWorkstreamSetPromotionFailuresFlag`): the loop drops
+  `"ask"` and expects `promotion_failures must be off, record or ask`;
+  (d) `internal/cli/promotion_failure_test.go:38-40`: the help check expects `--promotion-failures off|record|ask`
+  and `--promotion-failure-ask-after` instead of their absence. No other line of a part-1 test is removed or
+  changed.
 - R9 (playlist-tech/metronome): docs (`docs/configuration.md`, `docs/runners.md` settings list and Draft promotion
   section, `SPEC.md:1449`) describe `ask` and `promotion_failure_ask_after` consistently with part 1; rename
   inventory covers the new fields.
@@ -234,8 +244,12 @@ new test fails before the change (compile failure on new symbols or assertion fa
   JSON bytes of the `promotion_failure_recorded` and `promotion_failure_cleared` event data against fixed expected
   strings equal to what `c22b99c` emits (no `ask_id` key), the event type sequence contains no `flag_raised` /
   `flag_resolved`, the slice JSON has no `ask_id`, and replay reproduces the state; the listed existing part-1
-  tests pass; and `git diff c22b99c -- internal/flow/promotion_failure_test.go internal/github/draft_promotion_test.go
-  internal/cli/promotion_failure_test.go | grep -c '^-[^-]'` prints 0 (part-1 tests only gain lines). Existing
+  tests pass, as do the edited `TestPromotionFailureSettings` (`go test ./internal/flow -run
+  TestPromotionFailureSettings -count=1`) and `TestWorkstreamSetPromotionFailuresFlag` (`go test ./internal/cli -run
+  TestWorkstreamSetPromotionFailuresFlag -count=1`); `git diff c22b99c -- internal/github/draft_promotion_test.go
+  internal/github/draft_promotion_internal_test.go | grep -c '^-[^-]'` prints 0; and in
+  `git diff c22b99c -- internal/flow/promotion_failure_test.go internal/cli/promotion_failure_test.go` every removed
+  line lies inside the four ranges (a)–(d) of R8 (reviewer and builder check this by reading the diff hunks). Existing
   `go test ./internal/flow -run TestAIReviewerCheckRunsReplay` (`internal/flow/ai_reviewer_check_runs_test.go:53`)
   passes with its golden bytes unchanged.
 - A10 — R4 — level 1 — `go test ./internal/slack ./internal/cli -run 'TestPromotionAsk' -count=1` — the Slack text
@@ -243,7 +257,10 @@ new test fails before the change (compile failure on new symbols or assertion fa
   `inboxTools` returns no tools for it; the MCP answer path refuses it with the refusal string.
 - A11 — R9 — level 1 — `go test ./internal/flow -run 'TestRename' -count=1` passes (existing,
   `internal/flow/rename_internal_test.go:50,567`); `for f in docs/configuration.md docs/runners.md SPEC.md; do grep
-  -q promotion_failure_ask_after "$f" && grep -q 'promotion_failures: ask\|`ask`' "$f" || exit 1; done` exits 0.
+  -q promotion_failure_ask_after "$f" || exit 1; done` exits 0; `grep -q 'promotion_failures: ask' docs/runners.md
+  && grep -q 'promotion_failures: ask' SPEC.md && grep -q '`ask` also raises' docs/configuration.md` exits 0 (the
+  docs name the ask mode in these exact phrasings: runners.md and SPEC.md say `review.promotion_failures: ask`,
+  configuration.md's `promotion_failures` paragraph says "`ask` also raises ...").
 - A12 — R10 — level 2 — `test -z "$(gofmt -l .)" && go build ./... && go vet ./... && go test -race ./...` pass
   locally and the PR's GitHub Actions `ci.yml` checks are green; `git diff --stat c22b99c` measured before the first
   push shows ≤1000 non-generated changed lines; the PR is a draft; its body has every template heading, a line that
