@@ -1,6 +1,6 @@
 {
   "request": "cg-d0c99493",
-  "status": "running",
+  "status": "needs-human",
   "ask": "Build PART B3 (final part) of the opt-in per-slice release gate in playlist-tech/metronome off main 659fb46 as ONE DRAFT PR, AB#1604044: make the setter accept release.slice_gate: true everywhere; drop empty dependents line in CLI release text; docs describe gate as settable opt-in default false; failing-first tests; goldens byte-identical; SIZE (verbatim): \"Aim for 300 non-generated lines or fewer \u2014 this should be a small part. Measure the non-generated diff against main BEFORE the first push (the board bundle internal/api/board/assets/index.js is linguist-generated and excluded from the count). If it would exceed 300, do not silently push past it: report the measured per-file counts and why, and push only if the overage is genuinely test coverage rather than scope creep.\"; stay out of merge_pr.go, merge settings in flow/merge.go, human_review.go, review settings; leave as draft. | Item 2 verbatim: 'Either omit the line entirely or print \"none\" \u2014 your choice, pick whichever reads better next to the surrounding output and say which you chose and why.'",
   "investigation": {
     "playlist-tech/metronome": {
@@ -61,8 +61,21 @@
       "task": "task-a0b8c045",
       "branch": "code-generator/cg-d0c99493-metronome",
       "dependsOn": "",
-      "deadline": "2026-12-16T23:18:35Z"
+      "deadline": "2026-12-16T23:18:35Z",
+      "result": "draft"
     }
   ],
-  "pull_requests": []
+  "pull_requests": [
+    {
+      "repo": "playlist-tech/metronome",
+      "url": "https://github.com/playlist-tech/metronome/pull/683",
+      "action": "draft",
+      "levels_reached": [
+        1,
+        2
+      ],
+      "head": "c704d49963e93a60c2551dd31d2d7f4514d2da44",
+      "ci": "7/7 success"
+    }
+  ]
 }
