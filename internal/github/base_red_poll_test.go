@@ -407,3 +407,76 @@ func TestPollBaseWaitPastGraceRaisesOneAskInPollHealth(t *testing.T) {
 		}
 	}
 }
+
+func reworkStopAsk(fixture *checksPollFixture) (question string, n int) {
+	fixture.engine.View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if !f.Closed && f.Subject.ID == "I1.1" && f.Ask == flow.AskDecide {
+				question, n = f.Question, n+1
+			}
+		}
+	})
+	return question, n
+}
+
+func TestPollReworkBudgetStopsReworkAtCap(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	budget, window, runCap := 2, "1h", 10
+	result, err := fixture.engine.SetMergeSettings(t.Context(), "operator", "", "default",
+		flow.PartialMergeSettings{ReworkBudget: &budget, ReworkBudgetWindow: &window, ReworkRunCap: &runCap})
+	must(t, result, err)
+	fixture.checks("FAILURE", buildFailureAt)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
+	for _, head := range []string{"bbb", "ccc"} {
+		claim, ok := claimGuarded(t, fixture)
+		if !ok {
+			t.Fatalf("rework run before %s was not claimable", head)
+		}
+		fixture.now = fixture.now.Add(time.Minute)
+		res, err := fixture.engine.Submit(t.Context(), "laptop", "", claim.RunID, "metronome/I1.1")
+		must(t, res, err)
+		fixture.head = head
+		fixture.checks("FAILURE", fixture.now.Format(time.RFC3339))
+		wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
+	}
+	if _, ok := claimGuarded(t, fixture); ok {
+		t.Fatal("a third rework run started within the window at a budget of 2")
+	}
+	for range 2 {
+		result, err := fixture.engine.Tick(t.Context())
+		must(t, result, err)
+	}
+	if question, n := reworkStopAsk(fixture); n != 1 || !strings.Contains(question, "rework budget") {
+		t.Fatalf("want one budget ask, got %d: %q", n, question)
+	}
+}
+
+func TestPollUnreadSignatureAfterReworkFailsClosed(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("FAILURE", buildFailureAt)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
+	claim, ok := claimGuarded(t, fixture)
+	if !ok {
+		t.Fatal("first rework run was not claimable")
+	}
+	fixture.now = fixture.now.Add(time.Minute)
+	res, err := fixture.engine.Submit(t.Context(), "laptop", "", claim.RunID, "metronome/I1.1")
+	must(t, res, err)
+	fixture.head = "bbb"
+	fixture.checks("FAILURE", fixture.now.Format(time.RFC3339))
+	fixture.unavailable = true
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
+	if streak := slice(t, fixture.engine).ChecksStreak; streak == nil || streak.Unread == "" || streak.Runs != 1 {
+		t.Fatalf("want one counted run with an unread signature, got %+v", streak)
+	}
+	if _, ok := claimGuarded(t, fixture); ok {
+		t.Fatal("rework started although the failure signature could not be read")
+	}
+	for range 2 {
+		result, err := fixture.engine.Tick(t.Context())
+		must(t, result, err)
+	}
+	if question, n := reworkStopAsk(fixture); n != 1 || !strings.Contains(question, "failure signature") {
+		t.Fatalf("want one ask naming the unread signature, got %d: %q", n, question)
+	}
+}
