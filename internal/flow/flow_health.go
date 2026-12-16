@@ -10,6 +10,7 @@ import (
 
 const (
 	EvWorkstreamFlowHealthSet = "workstream_flow_health_set"
+	EvFlowHealthNotified      = "flow_health_notified"
 
 	FlowHealthSource    = "metronome:flow_health"
 	FlowHealthDedupeKey = "flow_key"
@@ -281,17 +282,50 @@ func (s *State) noticeMarks(workstream, source string) []noticeMark {
 	return nil
 }
 
+// recordFlowHealthNotice stores the window mark when a notice is decided. The occurrence mark that dedupes a
+// streak is stored separately, by recordFlowHealthOccurrence, once a notifier has delivered the notice.
 func (ws *Workstream) recordFlowHealthNotice(p WatchNotice, at time.Time) {
 	ws.flowHealthNotices = appendFlowHealthMark(ws.flowHealthNotices, noticeMark{Component: p.Component, Key: p.Key, At: at})
-	if p.Occurrence != "" {
-		mark := occurrenceMark{Component: p.Component, Key: p.Key, Occurrence: p.Occurrence}
-		marks := slices.DeleteFunc(slices.Clone(ws.flowHealthFired), func(m occurrenceMark) bool { return m.Component == p.Component && m.Key == p.Key })
-		marks = append(marks, mark)
-		if len(marks) > maxNoticeMarks {
-			marks = marks[len(marks)-maxNoticeMarks:]
-		}
-		ws.flowHealthFired = marks
+}
+
+func (ws *Workstream) recordFlowHealthOccurrence(p flowHealthNotified) {
+	mark := occurrenceMark{Component: p.Component, Key: p.Key, Occurrence: p.Occurrence}
+	marks := slices.DeleteFunc(slices.Clone(ws.flowHealthFired), func(m occurrenceMark) bool { return m.Component == p.Component && m.Key == p.Key })
+	marks = append(marks, mark)
+	if len(marks) > maxNoticeMarks {
+		marks = marks[len(marks)-maxNoticeMarks:]
 	}
+	ws.flowHealthFired = marks
+}
+
+type flowHealthNotified struct {
+	Workstream string `json:"workstream"`
+	Component  string `json:"component"`
+	Key        string `json:"key"`
+	Occurrence string `json:"occurrence"`
+}
+
+// RecordFlowHealthNotified marks a notify-only finding's occurrence as delivered, so later rounds stop
+// notifying about it. The caller records it only after a notifier has sent the notice: a notice whose
+// delivery failed leaves no mark and fires again on the next round.
+func (e *Engine) RecordFlowHealthNotified(ctx context.Context, workstream, component, key, occurrence string) (Result, error) {
+	return e.execute(ctx, SystemActor, "", func(d *decider) error {
+		ws := d.s.Workstreams[workstream]
+		if ws == nil {
+			return errUnknown("workstream", workstream)
+		}
+		if err := archivedConflict(ws); err != nil {
+			return err
+		}
+		if strings.TrimSpace(key) == "" || occurrence == "" {
+			return fail(CodeInvalid, "a delivered flow-health notice needs a key and an occurrence")
+		}
+		if d.s.flowHealthNotifiedOccurrence(workstream, clusterKey{component: component, key: key}) == occurrence {
+			return nil
+		}
+		d.emit(EvFlowHealthNotified, flowHealthNotified{Workstream: workstream, Component: component, Key: key, Occurrence: occurrence})
+		return nil
+	})
 }
 
 type occurrenceMark struct {

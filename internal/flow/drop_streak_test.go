@@ -75,6 +75,11 @@ func TestDropStreakNotifiesOncePerStreakAcrossRounds(t *testing.T) {
 	if len(first) != 1 || first[0].Key != "drop_streak.I1.1" || first[0].Component != "default" || first[0].AboutItem != "I1" || first[0].ItemID != "" || first[0].Occurrence == "" {
 		t.Fatalf("first round = %+v", first)
 	}
+	delivered := func(n flow.WatchNotice) {
+		t.Helper()
+		wantEventTypes(t, h.ok(h.eng.RecordFlowHealthNotified(ctx(), n.Workstream, n.Component, n.Key, n.Occurrence)), flow.EvFlowHealthNotified)
+	}
+	delivered(first[0])
 	h.clock.advance(time.Minute)
 	wantEventTypes(t, round())
 	h.dropSliceRun()
@@ -93,12 +98,52 @@ func TestDropStreakNotifiesOncePerStreakAcrossRounds(t *testing.T) {
 		h.dropSliceRun()
 	}
 	again := notices(t, round())
+	if len(again) == 1 {
+		delivered(again[0])
+	}
 	if len(again) != 1 || again[0].Key != "drop_streak.I1.1" || again[0].Occurrence == first[0].Occurrence || !h.clock.now.Before(notifiedAt.Add(flow.DefaultWatchWindow)) {
 		t.Fatalf("refired streak within the window = %+v", again)
 	}
 	wantEventTypes(t, round())
 	h.clock.advance(flow.DefaultWatchWindow + time.Hour)
 	wantEventTypes(t, round())
+}
+
+func TestDropStreakNotifiesAgainUntilDeliveryIsRecorded(t *testing.T) {
+	h := dropStreakHarness(t)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	for range 3 {
+		h.dropSliceRun()
+	}
+	round := func() flow.Result { return h.ok(h.eng.RecordFlowFindings(ctx(), "default", h.dropStreakFindings())) }
+	first := notices(t, round())
+	if len(first) != 1 {
+		t.Fatalf("first round = %+v", first)
+	}
+	// The notifier failed, so nothing records the delivery and the streak fires again, even after a restart.
+	h.clock.advance(time.Minute)
+	second := notices(t, round())
+	h.eng = h.reload()
+	third := notices(t, round())
+	if len(second) != 1 || len(third) != 1 || second[0].Occurrence != first[0].Occurrence || third[0].Occurrence != first[0].Occurrence {
+		t.Fatalf("an undelivered streak = %+v then %+v", second, third)
+	}
+	n := third[0]
+	wantEventTypes(t, h.ok(h.eng.RecordFlowHealthNotified(ctx(), n.Workstream, n.Component, n.Key, n.Occurrence)), flow.EvFlowHealthNotified)
+	wantEventTypes(t, h.ok(h.eng.RecordFlowHealthNotified(ctx(), n.Workstream, n.Component, n.Key, n.Occurrence)))
+	wantEventTypes(t, round())
+	h.eng = h.reload()
+	wantEventTypes(t, round())
+}
+
+func TestRecordFlowHealthNotifiedValidatesItsInput(t *testing.T) {
+	h := dropStreakHarness(t)
+	for _, c := range []struct{ workstream, key, occurrence string }{{"missing", "k", "R1"}, {"default", " ", "R1"}, {"default", "k", ""}} {
+		if _, err := h.eng.RecordFlowHealthNotified(ctx(), c.workstream, "default", c.key, c.occurrence); err == nil {
+			t.Fatalf("accepted %+v", c)
+		}
+	}
 }
 
 func TestDropStreakCountsCancelledRemoteReleaseRunsOfAnItem(t *testing.T) {

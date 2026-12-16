@@ -267,6 +267,18 @@ func (s *State) applyWatchNotify(e Event) error {
 		ws.Notify = p.Targets
 		return nil
 	}
+	if e.Type == EvFlowHealthNotified {
+		var p flowHealthNotified
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		ws := s.Workstreams[p.Workstream]
+		if ws == nil {
+			return errUnknown("workstream", p.Workstream)
+		}
+		ws.recordFlowHealthOccurrence(p)
+		return nil
+	}
 	var p WatchNotice
 	if err := json.Unmarshal(e.Data, &p); err != nil {
 		return err

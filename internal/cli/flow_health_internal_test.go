@@ -159,11 +159,13 @@ func TestFlowHealthBoardLines(t *testing.T) {
 	}
 }
 
-func TestFlowHealthRoundRunsTheDropStreakCheckAndRecordsNotifierFailures(t *testing.T) {
+// droppedSliceFixture builds a workstream whose only slice has dropped three runs in a row, with drop_streak on
+// and the given notify targets, and returns the loop that runs the flow-health round.
+func droppedSliceFixture(t *testing.T, targets []flow.NotifyTarget) (*app, *flowHealthDeps, supervise.Loop) {
+	t.Helper()
 	a, deps := flowHealthHarness(t)
 	ctx := t.Context()
 	eng := deps.eng
-	targets := []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}, {Notifier: "broken", Destination: "#oncall"}}
 	must := func(_ flow.Result, err error) {
 		t.Helper()
 		if err != nil {
@@ -184,11 +186,17 @@ func TestFlowHealthRoundRunsTheDropStreakCheckAndRecordsNotifierFailures(t *test
 		}
 		must(eng.ReleaseRun(ctx, "runner", "", claim.RunID))
 	}
-
 	loop := supervise.Loop{Name: "flow-health default", Kind: "flow_health", Workstream: "default", Every: time.Minute}
 	round := flowHealthRound("default", deps, flowHealthChecks)
 	loop.Round = func(ctx context.Context) error { return round(ctx, a) }
 	deps.health.Register([]supervise.Loop{loop})
+	return a, deps, loop
+}
+
+func TestFlowHealthRoundRunsTheDropStreakCheckAndRecordsNotifierFailures(t *testing.T) {
+	targets := []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}, {Notifier: "broken", Destination: "#oncall"}}
+	a, deps, loop := droppedSliceFixture(t, targets)
+	eng := deps.eng
 	status := runFlowHealthLoop(t, a, deps, loop)
 	if status.State != "healthy" || status.Summary != "1 of 3 checks on, 1 findings" || status.Notices == nil || status.Notices.Sent != 1 || status.Notices.Failed != 1 ||
 		!strings.Contains(status.Notices.LastError, "notifier broken for #oncall") {
@@ -208,6 +216,35 @@ func TestFlowHealthRoundRunsTheDropStreakCheckAndRecordsNotifierFailures(t *test
 	eng.View(func(s *flow.State) { items = len(s.Items) })
 	if items != 1 {
 		t.Fatalf("a notify-only drop streak opened %d items", items-1)
+	}
+}
+
+func TestFlowHealthRoundRetriesADropStreakUntilANotifierDeliversIt(t *testing.T) {
+	a, deps, loop := droppedSliceFixture(t, []flow.NotifyTarget{{Notifier: "broken", Destination: "#oncall"}})
+	eng := deps.eng
+	for round := 1; round <= 2; round++ {
+		seq := eng.LastSeq()
+		status := runFlowHealthLoop(t, a, deps, loop)
+		if status.State != "healthy" || status.Notices == nil || status.Notices.Sent != 0 || status.Notices.Failed != round || eng.LastSeq() == seq {
+			t.Fatalf("round %d with a failing notifier = %+v notices %+v seq %d -> %d", round, status, status.Notices, seq, eng.LastSeq())
+		}
+	}
+	var fired int
+	eng.View(func(s *flow.State) { fired = len(s.DropStreakFindings("default")) })
+	if fired != 1 {
+		t.Fatalf("the streak stopped firing after failed deliveries: %d findings", fired)
+	}
+	if _, err := eng.SetWorkstreamNotify(t.Context(), "operator", "", "default", []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}}); err != nil {
+		t.Fatal(err)
+	}
+	status := runFlowHealthLoop(t, a, deps, loop)
+	if status.Notices == nil || status.Notices.Sent != 1 {
+		t.Fatalf("round with a working notifier = %+v notices %+v", status, status.Notices)
+	}
+	seq := eng.LastSeq()
+	status = runFlowHealthLoop(t, a, deps, loop)
+	if status.State != "healthy" || eng.LastSeq() != seq || status.Notices.Sent != 1 {
+		t.Fatalf("a delivered streak notified again = %+v notices %+v", status, status.Notices)
 	}
 }
 

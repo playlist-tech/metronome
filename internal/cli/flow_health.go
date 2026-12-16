@@ -91,7 +91,7 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 			if err != nil {
 				return err
 			}
-			local.notifyWatch(ctx, deps.registry, deps.boardURL, res)
+			local.notifyFlowHealth(ctx, deps.eng, deps.registry, deps.boardURL, res)
 		}
 		reporter.Summarize(fmt.Sprintf("%d of %d checks on, %d findings", enabled, len(checks), len(findings)))
 		return nil

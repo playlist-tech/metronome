@@ -530,7 +530,9 @@ dropped once per key per window: later rounds within 24 hours of that drop recor
 Loop health and the Monitors dialog show each check's settings and the findings it holds after the latest
 round; a check that reports nothing is clear. In this release only `drop_streak` fires; turning on
 `stopped_loops` or `stage_age` changes only what loop health shows. `workstream_flow_health_set` is forward-only; rollback requires restoring a
-pre-upgrade backup.
+pre-upgrade backup. A notify-only `drop_streak` finding notifies once per streak, and the streak counts as notified
+only after a notifier delivers it to at least one target, which the loop records as `flow_health_notified`; a round
+whose notifiers all fail leaves no mark, so the next round notifies again. `flow_health_notified` is forward-only too.
 
 ## 3. Orchestrator and WIP limits
 
