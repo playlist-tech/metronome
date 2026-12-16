@@ -468,6 +468,7 @@ func (e *Engine) PRRework(ctx context.Context, actor, requestID, sliceID, headSH
 		if sl.Status == SliceApproved || sl.keptApproval.Standing {
 			d.withdrawApproval(sl, headSHA)
 		}
+		d.observeFailingChecks(sl, headSHA, observed)
 		d.closeTriageAsk(sl, reason)
 		d.closeReviewAsks(sl.ID, reason)
 		d.closeReplyAsks(sl.ID, reason)

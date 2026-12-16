@@ -259,8 +259,10 @@ func (sl *Slice) reworkStopAnswered(flag *Flag, answered bool, at time.Time) {
 	}
 }
 
+// countReworkRun counts a claimed rework run. A claim after a handoff release continues the handed-off run, which the
+// loop guard does not count as finished either, so it is not counted again.
 func (sl *Slice) countReworkRun(at time.Time) {
-	if !sl.Rework {
+	if !sl.Rework || sl.HandedOff {
 		return
 	}
 	sl.ReworkStarts = slices.DeleteFunc(slices.Clone(sl.ReworkStarts), func(start time.Time) bool { return !start.After(at.Add(-maxReworkBudgetWindow)) })

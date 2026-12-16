@@ -151,3 +151,20 @@ func reworkStop(h *harness, id string) string {
 	h.eng.View(func(s *flow.State) { stop = s.ReworkStop(s.Slices[id], h.clock.Now()) })
 	return stop
 }
+
+func TestBaseRedDoesNotHoldNonChecksRework(t *testing.T) {
+	h, id, head := inReview(t)
+	h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, head, baseA, "build", flow.BaseCheckFailure)))
+	h.ok(h.eng.PRRework(ctx(), "github", "", id, head, flow.ResumeConflictsWithBase, "conflict", flow.ReworkOutcome{}))
+	var view flow.Slice
+	h.eng.View(func(s *flow.State) { view = s.SliceView(id) })
+	if !view.Rework || view.ReworkReason != flow.ResumeConflictsWithBase || len(view.HoldAsks) != 0 {
+		t.Fatalf("the base-red ask must not hold conflict rework: rework=%v %s %+v", view.Rework, view.ReworkReason, view.HoldAsks)
+	}
+	if h.claim("fixer").SliceID != id {
+		t.Fatal("conflict rework must stay claimable while the base is red")
+	}
+	if asks := openDecideAsks(h, id); len(asks) != 1 {
+		t.Fatalf("the base-red ask stays open for the owner: %+v", asks)
+	}
+}

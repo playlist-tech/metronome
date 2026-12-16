@@ -787,10 +787,12 @@ for chart checks and image upgrades.
   can be ready for human review but not for merge. Omitted fields leave existing settings unmanaged. A permission
   403 queues rework at most once per observed base head, and a timeout respects that cap.
   A failing required check that is also red on the PR's base branch raises one `decide` ask to the item owner per
-  base head and check, and queues no rerun and no rework while the base stays red; the ask clears when the base check
-  turns green or the PR head moves. An unreadable base result reruns nothing, queues nothing and is noted in poll
+  base head and check, and queues no rerun and no checks rework while the base stays red; rework for conflicts, a
+  stale base or requested changes is not held by that ask. The ask clears when the base check turns green or the PR
+  head moves. An unreadable base result reruns nothing, queues nothing and is noted in poll
   health. `rework_run_cap` (default `2`, stored empty; 1 to 100) is how many consecutive rework runs may leave the
-  same required checks failing with the same failure signature, whether or not they pushed commits, before rework
+  same required checks failing with the same failure signature, whether or not they pushed commits (a claim that
+  continues a run handed off to another runner is not counted again), before rework
   stops with one ask that clears when the failing set changes, the checks go green or the owner answers.
   `rework_budget` (default `0`, off; up to 100) caps the rework runs of any reason a slice may start within the
   rolling `rework_budget_window` (default `24h`, stored empty; whole seconds from `1m` to `720h`); at the cap

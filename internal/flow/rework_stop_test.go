@@ -3,11 +3,13 @@ package flow_test
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/store"
 )
 
 var buildFailing = &flow.FailingChecks{Checks: []string{"build"}, Signature: "build=FAILURE"}
@@ -222,7 +224,7 @@ func TestReworkStopSettings(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	for _, partial := range []flow.PartialMergeSettings{
-		{ReworkRunCap: new(0)}, {ReworkRunCap: new(101)}, {ReworkBudget: new(-1)}, {ReworkBudgetWindow: new("30s")}, {ReworkBudgetWindow: new("1.5s")}, {ReworkBudgetWindow: new("721h")},
+		{ReworkRunCap: new(0)}, {ReworkRunCap: new(-1)}, {ReworkRunCap: new(101)}, {ReworkBudget: new(-1)}, {ReworkBudgetWindow: new("30s")}, {ReworkBudgetWindow: new("1.5s")}, {ReworkBudgetWindow: new("721h")},
 	} {
 		_, err := partial.Merge(defaults)
 		wantCode(t, err, flow.CodeInvalid)
@@ -230,6 +232,27 @@ func TestReworkStopSettings(t *testing.T) {
 	encoded, err := json.Marshal(defaults)
 	if err != nil || strings.Contains(string(encoded), "rework_") {
 		t.Fatal("the defaults must be omitted so existing merge-setting events replay unchanged", string(encoded), err)
+	}
+}
+
+// Canonical defaults carry the effective rework defaults, so a second canonical pass (engine construction) accepts them.
+func TestReworkStopDefaultsCanonicalizeIdempotently(t *testing.T) {
+	runs, budget, window := 2, 0, "24h"
+	defaults, err := (flow.WorkstreamDefaults{Merge: flow.PartialMergeSettings{ReworkRunCap: &runs, ReworkBudget: &budget, ReworkBudgetWindow: &window}}).Canonical()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *defaults.Merge.ReworkRunCap != 2 || *defaults.Merge.ReworkBudgetWindow != "24h0m0s" {
+		t.Fatal("canonical defaults must name the effective values", *defaults.Merge.ReworkRunCap, *defaults.Merge.ReworkBudgetWindow)
+	}
+	again, err := defaults.Canonical()
+	if err != nil || !reflect.DeepEqual(again, defaults) {
+		t.Fatal("canonical defaults must canonicalize to themselves", again, err)
+	}
+	cfg := flow.DefaultConfig()
+	cfg.WorkstreamDefaults = defaults
+	if _, err := flow.NewEngine(t.Context(), cfg, store.NewMemory(), nil); err != nil {
+		t.Fatal("an engine must start from the documented default rework settings", err)
 	}
 }
 
@@ -248,5 +271,61 @@ func TestReworkStreakStartsFreshAfterGreenFollowsCountedRun(t *testing.T) {
 	}
 	if h.claim("fixer").SliceID != id {
 		t.Fatal("rework for the fresh failure was refused")
+	}
+}
+
+func TestReworkRunCapAskClearsWhenApprovalIsRestored(t *testing.T) {
+	h, id, head := inReview(t)
+	runs := 1
+	h.ok(h.eng.SetMergeSettings(ctx(), "operator", "", "default", flow.PartialMergeSettings{ReworkRunCap: &runs}))
+	h.ok(h.eng.PRApproved(ctx(), "github", "", id, head, "rev"))
+	failChecks(h, id, head, buildFailing)
+	h.ok(h.eng.PRRework(ctx(), "github", "", id, head, flow.ResumeChecksFailedAfterApproval, "red", flow.ReworkOutcome{}, buildFailing))
+	run := h.claim("fixer")
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.ReleaseRun(ctx(), "fixer", "", run.RunID))
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardRelease, Detail: "no new result"}))
+	h.ok(h.eng.Tick(ctx()))
+	if asks := openDecideAsks(h, id); len(asks) != 1 {
+		t.Fatalf("want the run-cap ask, got %+v", asks)
+	}
+	h.ok(h.eng.ReworkFixed(ctx(), "github", "", id, "acme/app", 10, head, ""))
+	if sl, asks := h.slice(id), openDecideAsks(h, id); sl.Status != flow.SliceApproved || len(asks) != 0 {
+		t.Fatalf("green checks on the restored approval must close the run-cap ask: %s %+v", sl.Status, asks)
+	}
+	lint := &flow.FailingChecks{Checks: []string{"lint"}, Signature: "lint=FAILURE"}
+	failChecks(h, id, head, lint)
+	h.ok(h.eng.PRRework(ctx(), "github", "", id, head, flow.ResumeChecksFailedAfterApproval, "red", flow.ReworkOutcome{}, lint))
+	if sl := h.slice(id); len(openDecideAsks(h, id)) != 0 || sl.ChecksStreak == nil || sl.ChecksStreak.Runs != 0 || reworkStop(h, id) != "" {
+		t.Fatalf("a new failing set after approval starts a fresh streak with no ask: %+v %+v", sl.ChecksStreak, openDecideAsks(h, id))
+	}
+	if h.claim("fixer").SliceID != id {
+		t.Fatal("rework for the new failing set must be claimable")
+	}
+}
+
+func TestReworkRunCapDoesNotCountHandoffReclaim(t *testing.T) {
+	h, id, head := inReview(t)
+	failChecks(h, id, head, buildFailing)
+	h.ok(h.eng.Claim(ctx(), "pat", "", "laptop", "", id))
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.HandOff(ctx(), "pat", "", "laptop", "cloud", "", "", true))
+	if c, ok := flow.ClaimFrom(h.ok(h.eng.Claim(ctx(), "pat", "", "cloud", "", ""))); !ok || c.SliceID != id {
+		t.Fatal("the handoff target could not claim the released rework")
+	}
+	if sl := h.slice(id); sl.ChecksStreak == nil || sl.ChecksStreak.Runs != 1 || len(sl.ReworkStarts) != 1 {
+		t.Fatalf("a re-claim after a handoff continues the run rather than starting one: %+v starts=%d", sl.ChecksStreak, len(sl.ReworkStarts))
+	}
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.ReleaseRun(ctx(), "pat", "", h.slice(id).RunID))
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardRelease, Detail: "no new result"}))
+	if stop := reworkStop(h, id); stop != "" {
+		t.Fatalf("one finished run must not reach the default cap of 2, got %q", stop)
+	}
+	if c, ok := flow.ClaimFrom(h.ok(h.eng.Claim(ctx(), "pat", "", "cloud", "", ""))); !ok || c.SliceID != id {
+		t.Fatal("the second rework run must be claimable")
+	}
+	if sl := h.slice(id); sl.ChecksStreak.Runs != 2 || reworkStop(h, id) != "" {
+		t.Fatalf("the next run counts: %+v", sl.ChecksStreak)
 	}
 }

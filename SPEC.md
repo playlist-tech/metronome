@@ -2880,7 +2880,8 @@ reads it from the base ref's head commit (`pullRequest.baseRef.target` and its `
 failure: when every failing required check is also red on the base, a re-run cannot help and rework cannot fix it, so the tracker
 raises one `decide` ask to the item owner naming the checks, the head and the base head, records no failed checks, and refuses every
 re-run (before or after approval, and the rework loop guard's) and every checks rework for that head while it stays red; a checks
-rework already queued at that head is held from claims. The ask is deduplicated per base head and check: further polls of the same
+rework already queued at that head is held from claims, while rework for conflicts, a stale base or requested changes stays
+claimable. The ask is deduplicated per base head and check: further polls of the same
 red base raise nothing, and a new base head that is still red, or another failing check that is also red on the same base head,
 replaces the ask with one naming them. The ask clears when a failing check turns green or absent on the base, when the head's
 required checks turn green, or when the PR head moves. A check red on the head but green or absent on the base
@@ -2892,7 +2893,8 @@ decides.
 
 **Rework run cap and rework budget.** Each provider-reported failure carries the failing required checks and a failure signature
 (each check's conclusion or status state). The tracker counts the rework runs started for failing checks since that failing set and
-signature were first seen, whether those runs pushed commits or ended without one. When `merge.rework_run_cap` consecutive runs
+signature were first seen, whether those runs pushed commits or ended without one; a claim that continues a run handed off
+to another runner is not counted again. When `merge.rework_run_cap` consecutive runs
 (default 2, stored empty; 1 to 100) have left the same required checks failing with the same signature, no further rework run can be
 claimed and the tracker raises one `decide` ask to the item owner naming the failing checks, the signature, the head and how many
 runs have gone. The ask is not raised while the rework loop guard holds the slice or another ask holds it, so a slice carries one

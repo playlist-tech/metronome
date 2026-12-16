@@ -1991,6 +1991,7 @@ func (e *Engine) ReworkFixedWith(ctx context.Context, actor, requestID, sliceID,
 			if by != "" {
 				return fail(CodeConflict, "nothing was pushed to %s; a green rerun on the failed head returns slice %s to review without a pusher, so leave out --by", headSHA, sl.ID)
 			}
+			d.checksTurnedGreen(sl)
 			d.emit(EvChecksCompleted, checksCompleted{SliceID: sl.ID, HeadSHA: headSHA, Success: true})
 			d.emit(EvReworkFixed, reworkFixed{SliceID: sl.ID, HeadSHA: headSHA, AnyTime: true})
 			return nil
@@ -1999,6 +2000,7 @@ func (e *Engine) ReworkFixedWith(ctx context.Context, actor, requestID, sliceID,
 			d.withdrawApproval(sl, headSHA)
 		}
 		d.closeTriageAsk(sl, "rework fixed")
+		d.checksTurnedGreen(sl)
 		d.emit(EvPROpened, prOpened{SliceID: sl.ID, Repo: repo, Number: number, HeadSHA: headSHA, AnyTime: true})
 		d.emit(EvChecksCompleted, checksCompleted{SliceID: sl.ID, HeadSHA: headSHA, Success: true})
 		d.emit(EvReworkFixed, reworkFixed{SliceID: sl.ID, HeadSHA: headSHA, By: by})
@@ -2033,6 +2035,7 @@ func (d *decider) restoreApproval(sl *Slice, headSHA, by, reworkEvent string, ke
 		return fmt.Errorf("verify kept approval (retry): %w", verificationErr)
 	}
 
+	d.checksTurnedGreen(sl)
 	d.emit(EvChecksCompleted, checksCompleted{SliceID: sl.ID, HeadSHA: headSHA, Success: true})
 	d.emit(EvReworkFixed, reworkFixed{SliceID: sl.ID, HeadSHA: headSHA, AnyTime: true})
 	var latest RecordedCommand
