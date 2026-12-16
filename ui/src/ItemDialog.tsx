@@ -6,7 +6,7 @@ import type { Tone } from './theme';
 import { ActionForm, ActionScope, type BoardActions } from './BoardActions';
 import { useNow } from './clock';
 import { PRLink, RelativeTime, ReleaseReport, RunView, SliceState, statusText, threadLocation } from './Columns';
-import { canVetoAutoMerge, active, itemAsks, canAnswerAsk, planGateText, skillRef, skillText, type Lookup } from './derive';
+import { canVetoAutoMerge, active, itemAsks, itemRelease, canAnswerAsk, planGateText, skillRef, skillText, type Lookup } from './derive';
 import { eventLimit, eventPlacement, eventSentence, type BoardEvent } from './events';
 import { amendActions, mergeHoldText, nextStep, proposalText, shellArg } from './nextStep';
 import { BoardLink } from './Rail';
@@ -113,7 +113,7 @@ function Details({ item, lookup, events, selection, actions, unavailable }: {
   const history = events.slice().reverse().filter(event => eventPlacement(event, lookup).item?.id === item.id || event.data?.dropped_items?.includes(item.id)).slice(0, 50);
   const [command, explanation, alternative, pr, prAsk] = nextStep(item, slices, asks, lookup, now, actions?.actor);
   const planRun = lookup.openPlans.get(item.id);
-  const releaseRun = lookup.openReleases.get(item.id);
+  const releaseRun = itemRelease(lookup, item.id);
   const sendBack = `metronome plan send-back ${shellArg(item.id)} --reason TEXT`;
   const authored = !!item.planned_slices?.length && !item.started;
   const untouched = item.status === 'executing' && !!slices.length && slices.every(slice => slice.status === 'queued' && !slice.last_run_id);

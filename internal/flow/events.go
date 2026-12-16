@@ -339,6 +339,7 @@ type checksCompleted struct {
 	HeadSHA string `json:"head_sha"`
 	Success bool   `json:"success"`
 	Ready   bool   `json:"ready,omitempty"`
+	Detail  string `json:"detail,omitempty"`
 }
 
 type prApproved struct {

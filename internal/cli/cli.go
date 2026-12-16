@@ -138,6 +138,7 @@ Workstreams:
   workstream set NAME --land-older-first on|off --hold-timeout DURATION
   workstream set NAME --land-before-dependents on|off  raise a slice's merge ask before siblings that wait on it
   workstream set NAME --classic-protection refuse|evaluate  evaluate classic branch protection before merging
+  workstream set NAME --on-red-before-approval rework|rerun_then_rework  re-run failed required checks once per head before approval
   merge-hold release SLICE_ID  release the merge hold for the current PR head
   workstream archive|unarchive NAME [--json]  operator-only; archive drops Ready/shelved items and releases refs
         Idle keeps the queue. Archive retires it; --archived includes active and archived streams.
@@ -2698,7 +2699,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	var merge flow.PartialMergeSettings
 	var autoTiers, mergeApprovers, aiReviewerAliases *string
 	mergeFlags := map[string]*string{}
-	mergeValues := map[string]**string{"on-conflict": &merge.OnConflict, "on-behind": &merge.OnBehind, "on-red-after-approval": &merge.OnRedAfterApproval, "update-behind": &merge.UpdateBehind, "hold-timeout": &merge.HoldTimeout, "auto-merge-delay": &merge.AutoMergeDelay, "classic-protection": &merge.ClassicProtection}
+	mergeValues := map[string]**string{"on-conflict": &merge.OnConflict, "on-behind": &merge.OnBehind, "on-red-after-approval": &merge.OnRedAfterApproval, "update-behind": &merge.UpdateBehind, "hold-timeout": &merge.HoldTimeout, "auto-merge-delay": &merge.AutoMergeDelay, "classic-protection": &merge.ClassicProtection, "on-red-before-approval": &merge.OnRedBeforeApproval}
 	var landOlderFirst, landBeforeDependents *string
 	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, planApproval, inherit, readyRequires, promoteDrafts, promotionFailures, resolve *string
 	reviewLists := map[string]**[]string{
@@ -2930,6 +2931,9 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			*dest = mergeFlags[f.Name]
 			if value := *mergeFlags[f.Name]; f.Name == "classic-protection" && value != "refuse" && value != "evaluate" {
 				settingErr = usagef("classic-protection must be refuse or evaluate")
+			}
+			if value := *mergeFlags[f.Name]; f.Name == "on-red-before-approval" && value != "rework" && value != "rerun_then_rework" {
+				settingErr = usagef("on-red-before-approval must be rework or rerun_then_rework")
 			}
 		} else if f.Name == "auto-tiers" {
 			tiers := []int{}
