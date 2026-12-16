@@ -66,10 +66,18 @@ modelled on `internal/flow/review_hold.go`:
 - Types: `PromotionFailure{Repo, Number, Head, Path ("history"|"mark"), Reason, Since time.Time, AskID string
   omitempty}` stored on `Slice` as `PromotionFailure *PromotionFailure json:"promotion_failure,omitempty"`
   (next to `ReviewHold`, `internal/flow/state.go:318`).
-- Requests: `RecordPromotionFailureRequest{SliceID, Repo, Number, Head, Path, Reason}` and
-  `ClearPromotionFailureRequest{SliceID, Repo, Number, Head, Reason}`, each with a `RequestID()` derived by hashing
-  the request like `holdRequestID` (`internal/flow/review_hold.go:96-99`) so a retried post or a replay is a
-  duplicate.
+- Generation: `Slice.PromotionFailureGen int json:"promotion_failure_gen,omitempty"` (next to `ReviewHoldGen`,
+  `internal/flow/state.go:319`), bumped in apply on every `promotion_failure_recorded` and every
+  `promotion_failure_cleared`, exactly as `applyReviewHold` bumps `ReviewHoldGen`
+  (`internal/flow/review_hold.go`). The engine dedupes by request ID (`Engine.executeScoped` → `requestStart`,
+  `internal/flow/engine.go:366,515`), so the generation is what makes each state change a new request.
+- Requests: `RecordPromotionFailureRequest{SliceID, Repo, Number, Head, Gen, Path, Reason}` and
+  `ClearPromotionFailureRequest{SliceID, Repo, Number, Head, Gen, Reason}`, where `Gen` is the slice's
+  `PromotionFailureGen` the poller read, each with a `RequestID()` derived by hashing the whole request like
+  `holdRequestID` (`internal/flow/review_hold.go:96-99`). A retried post of the same round (same Gen) or a replay is a
+  duplicate; any later change (reason A→B→A, re-record after an off→on cycle, a second clear after a re-record) has a
+  new Gen and therefore a new ID. The engine refuses with CodeConflict a request whose Gen is not the slice's current
+  `PromotionFailureGen` (the poller reports that as a note and retries next round with a fresh read).
 - Events: `EvPromotionFailureRecorded = "promotion_failure_recorded"` and
   `EvPromotionFailureCleared = "promotion_failure_cleared"`, applied from the `State.apply` switch next to
   `case EvReviewHoldRecorded, EvReviewHoldCleared:` (`internal/flow/events.go:464`).
@@ -116,6 +124,14 @@ the github-event list in `internal/api/permissions_test.go:128` if that test req
   `DraftHistory` error path post a record with Path `history`; on the `MarkReadyForReview` error path post a record
   with Path `mark`; on success post a clear with reason `promoted` if the slice has a record. The `converted` path
   (`DraftHistory` returns true) posts nothing.
+- When the slice has a record and `DraftHistory` returns true (converted to draft), post a clear with reason
+  `PR was moved back to draft` (a converted draft is never a failure).
+- When the slice has a record and promotion is not attempted because it is no longer eligible
+  (`review.PromoteDrafts != checks_green` or `draftPromotionEligible` false, `internal/github/draft_promotion.go:59-76`
+  — e.g. checks red on the same head, a review hold, a review ask), post a clear with reason
+  `draft promotion not eligible`, so an ask never tells the owner to mark ready while promotion is blocked for
+  another reason. Not when the attempt is skipped only because the key was already attempted this round or already
+  succeeded (`DraftPromotionTracker.begin` false).
 - Before `promoteDraft` at `internal/github/poll.go:607`, when the slice has a record (any mode), post a clear when
   the live snapshot shows the PR is not a draft, is closed or merged, or has a head different from the record's
   (mirroring `endReviewHold`, `internal/github/review_hold.go:116-163`; snapshot `nil` → `PR not found` via
@@ -161,8 +177,10 @@ and `ui/` in different hunks; keep edits in those files local to the lines named
   reason change emits again; a repeated round with the same reason emits nothing; a retried post or replay is a
   duplicate.
 - R3 (playlist-tech/metronome): the record clears with a `promotion_failure_cleared` event when the PR leaves draft,
-  closes, merges, gets a new head, the promotion succeeds, the slice leaves `pr_open`, or the effective setting
-  becomes `off`.
+  closes, merges, gets a new head, the promotion succeeds, the PR turns out converted to draft, promotion stops being
+  eligible, the slice leaves `pr_open`, or the effective setting becomes `off`. Every record and clear bumps a per-slice
+  generation that is part of the request ID, so repeated state changes on the same head are never dropped as
+  duplicates.
 - R4 (playlist-tech/metronome): in `ask`, once the record is older than `ask_after`, one `promotion` ask is raised to
   the item owner via the flag mechanism (reaches Slack like other asks), naming the PR, the reason and the two ways
   forward; it has no answer timeout, cannot be answered, and closes when the record clears.
@@ -199,12 +217,15 @@ All checks run in `playlist-tech/metronome`. Test names are created by this chan
   `DraftPromoter`: history error and mark error each produce exactly one `promotion_failure_recorded` across three
   rounds; changing the error text produces a second event; converted-to-draft produces none; existing notes are
   unchanged.
-- A4 — R2 — level 1 — `go test ./internal/flow -run 'TestPromotionFailureRecordIdempotent' -count=1` — the same
-  request ID posted twice is a duplicate; a reason over 300 runes or empty is refused; `Since` is preserved on reason
-  change; replay (reload from store) gives the same slice state.
+- A4 — R2, R3 — level 1 — `go test ./internal/flow -run 'TestPromotionFailureRecordIdempotent' -count=1` — the same
+  request (same Gen) posted twice is a duplicate with no new event; a stale Gen is a conflict; a reason over 300 runes
+  or empty is refused; `Since` is preserved on reason change; reason A→B→A on the same head emits three
+  `promotion_failure_recorded` events and the record shows A; record → setting off (clear) → setting on → the same
+  failure records again; record → clear → re-record → the same clear reason clears again; replay (reload from store)
+  gives the same slice state including `PromotionFailureGen`.
 - A5 — R3 — level 1 — `go test ./internal/github ./internal/flow -run 'TestPromotionFailureClears' -count=1` — each
-  clear path (left draft, closed, merged, new head, promoted, slice left pr_open, setting turned off via set and via
-  inherit) emits one `promotion_failure_cleared` and removes the record.
+  clear path (left draft, closed, merged, new head, promoted, converted to draft, no longer eligible because checks
+  went red on the same head, slice left pr_open, setting turned off via set and via inherit) emits one `promotion_failure_cleared` and removes the record.
 - A6 — R4 — level 1 — `go test ./internal/flow -run 'TestPromotionFailureAsk' -count=1` — in `ask`, a tick before
   `ask_after` raises nothing; after, exactly one `promotion` flag for the item owner whose question contains
   `owner/repo#N`, the reason, "access" and "ready"; a later tick raises no second ask; answering is refused; clearing

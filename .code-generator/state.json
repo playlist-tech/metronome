@@ -34,14 +34,22 @@
     "Record keeps Since across reason changes for the same PR/head; at most one ask per record",
     "Reason = promoter error (GH.call-redacted) + githubapp.Redact, one line, capped at 300 runes; engine refuses longer",
     "No instance-config wiring in this PR; no ui/ changes",
-    "No CODEOWNERS file exists; the requester's 'code owner approves' step is theirs"
+    "No CODEOWNERS file exists; the requester's 'code owner approves' step is theirs",
+    "A record also clears when the PR turns out converted to draft or promotion stops being eligible, so an ask never points at the wrong cause"
   ],
-  "spec_rounds": 1,
+  "spec_rounds": 2,
   "spec_tests": [
     {
       "round": 1,
       "traceability": "pass: R1-R9 each have >=1 check (R1:A1,A2 R2:A3,A4 R3:A5 R4:A6 R5:A3 R6:A7 R7:A8 R8:A9 R9:A10); every check names a requirement and playlist-tech/metronome",
       "grounding": "pass: all named existing files/symbols found by grep at 75c5d61 (see investigation.facts); new files/tests/routes/events marked as created by this change",
+      "review": "CHANGES_REQUESTED (task-10588b74): blocking \u2014 record/clear request IDs lacked a generation so A->B->A, off->on->same failure and repeated clears would dedupe; minor \u2014 record goes stale when promotion stops being eligible"
+    },
+    {
+      "round": 2,
+      "fixes": "added Slice.PromotionFailureGen in requests and request IDs with conflict on stale Gen; clears for converted-to-draft and no-longer-eligible; A4/A5 extended with A->B->A, off->on, re-clear and red-checks sequences",
+      "traceability": "pass: R1:A1,A2 R2:A3,A4 R3:A4,A5 R4:A6 R5:A3 R6:A7 R7:A8 R8:A9 R9:A10",
+      "grounding": "pass: added refs engine.go:366,515 executeScoped/requestStart, state.go:319 ReviewHoldGen, draft_promotion.go:59-76 draftPromotionEligible verified by grep",
       "review": "pending"
     }
   ],
