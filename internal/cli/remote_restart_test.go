@@ -303,8 +303,8 @@ func TestServeRemotePlanRestart(t *testing.T) {
 			if outcome == "execute-dispatcher" || outcome == "superseded-offline" {
 				waitFor(t, func() bool {
 					var board api.Board
-					return client.Get(t.Context(), "/v1/board", &board) == nil && len(board.Loops) == 1 &&
-						(strings.Contains(board.Loops[0].Summary, "paused") || strings.Contains(log.String(), "no work ("))
+					return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 &&
+						(strings.Contains(configLoops(board)[0].Summary, "paused") || strings.Contains(log.String(), "no work ("))
 				})
 				stop()
 				if fileExists(filepath.Join(dir, "resumed-status")) || strings.Contains(log.String(), "resumed polling") {
@@ -429,7 +429,7 @@ func TestServeRemoteReleaseRestart(t *testing.T) {
 				wantRenewals = 0
 				waitFor(t, func() bool {
 					var board api.Board
-					return client.Get(t.Context(), "/v1/board", &board) == nil && len(board.Loops) == 1 && strings.Contains(board.Loops[0].Summary, "paused")
+					return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && strings.Contains(configLoops(board)[0].Summary, "paused")
 				})
 				if fileExists(filepath.Join(dir, "resumed-brief")) || strings.Contains(log.String(), "resumed polling") {
 					t.Fatal("polled a release superseded offline: ", log.String())
@@ -1071,9 +1071,9 @@ func TestServeRemoteMissingStatusCommandDoesNotExposeArgv(t *testing.T) {
 	seedRemoteRestart(t, client, 1)
 	var board api.Board
 	waitFor(t, func() bool {
-		return client.Get(t.Context(), "/v1/board", &board) == nil && len(board.Loops) == 1 && strings.Contains(board.Loops[0].LastError, "status command could not be started")
+		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && strings.Contains(configLoops(board)[0].LastError, "status command could not be started")
 	})
-	for _, diagnostic := range []string{log.String(), board.Loops[0].LastError, remoteRestartRun(t, client, "R1").LastNote} {
+	for _, diagnostic := range []string{log.String(), configLoops(board)[0].LastError, remoteRestartRun(t, client, "R1").LastNote} {
 		if !strings.Contains(diagnostic, "status command could not be started") || strings.Contains(diagnostic, "private-status-") {
 			t.Fatalf("unexpected diagnostic: %s", diagnostic)
 		}

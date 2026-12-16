@@ -1,6 +1,6 @@
 import { Box, Button, IconButton, Popover, Stack, Tooltip, Typography } from '@mui/material';
 import { useEffect, useId, useRef, useState } from 'react';
-import { readUnroutable, type Board, type Loop, type TeamNotifyUnroutable } from './api';
+import { readUnroutable, type Board, type FlowHealthCheck, type Loop, type TeamNotifyUnroutable } from './api';
 import type { Stage } from './derive';
 import type { Tone } from './theme';
 
@@ -20,7 +20,7 @@ function loopDuration(value?: string) {
 }
 
 function loopName(loop: Loop) {
-  return loop.kind === 'github_poll' ? 'GitHub polling' : loop.target ? `${loop.kind} ${loop.target}` : loop.kind;
+  return loop.kind === 'github_poll' ? 'GitHub polling' : loop.kind === 'flow_health' ? 'flow health' : loop.target ? `${loop.kind} ${loop.target}` : loop.kind;
 }
 
 export function loopBinding(loop: Loop) {
@@ -37,6 +37,20 @@ function loopHealth(loop: Loop): { tone: Tone; label: string; sentence: string }
     case 'stopped': return { tone: 'warn', label: 'Stopped', sentence: `${name} stopped ${loopDuration(loop.stopped_at)} ago${error}` };
     default: return { tone: 'info', label: 'Not run yet', sentence: `${name} ${loop.running ? 'is running its first round' : 'has not run yet'}` };
   }
+}
+
+export const flowCheckMode = (check: FlowHealthCheck) => !check.enabled ? 'off' : check.open_item ? 'opens Backlog items' : 'notifies only';
+
+export function flowCheckLine(check: FlowHealthCheck) {
+  const findings = check.findings.map(finding => `${finding.summary} (tier ${finding.tier})`).join('; ');
+  return `${check.name}: ${flowCheckMode(check)}${check.enabled ? `, ${check.findings.length} ${check.findings.length === 1 ? 'finding' : 'findings'}${findings ? `: ${findings}` : ''}` : ''}`;
+}
+
+function FlowHealthChecks({ checks }: { checks: FlowHealthCheck[] }) {
+  return <Box component="ul" data-flow-health-checks sx={{ m: 0, mt: 0.25, pl: 3 }}>
+    {checks.map(check => <Typography component="li" variant="body2" key={check.name} data-flow-check={check.name} data-flow-check-enabled={check.enabled || undefined}
+      sx={{ fontSize: '0.75rem', color: 'text.secondary' }}>{flowCheckLine(check)}</Typography>)}
+  </Box>;
 }
 
 function worstLoop(loops: Loop[]) {
@@ -163,6 +177,7 @@ export function WorkstreamHealth({ board, name }: { board: Board; name: string }
         {loops.map((loop, index) => {
           const entry = loopHealth(loop);
           return <Box component="li" key={index}><Typography variant="body2"><Dot tone={entry.tone} /><strong>{entry.label}</strong> · {entry.sentence}</Typography>
+            {loop.flow_health && loop.flow_health.length > 0 && <FlowHealthChecks checks={loop.flow_health} />}
             {loop.unroutable && Boolean(loop.unroutable.count) && <UnroutableDetails key={name + JSON.stringify(loop.unroutable)} preview={loop.unroutable} />}</Box>;
         })}
       </Stack>

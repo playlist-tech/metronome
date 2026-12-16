@@ -332,6 +332,9 @@ func (s *State) applyFinding(e Event) error {
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return err
 		}
+		if ws := s.Workstreams[p.Workstream]; ws != nil && p.Source == FlowHealthSource {
+			ws.recordFlowHealthDrop(p, e.At)
+		}
 		if p.ItemID == "" {
 			if ws := s.Workstreams[p.Workstream]; ws != nil && ws.Sources[p.Source] != nil {
 				source := *ws.Sources[p.Source]

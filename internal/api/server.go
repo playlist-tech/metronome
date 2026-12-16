@@ -652,6 +652,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("POST /v1/workstreams/{name}/notify", command(func(r *http.Request, c call, req WorkstreamNotifyRequest) (flow.Result, error) {
 		return eng.SetWorkstreamNotify(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.Targets)
 	}))
+	mux.HandleFunc("POST /v1/workstreams/{name}/flow-health", command(func(r *http.Request, c call, req flow.PartialFlowHealth) (flow.Result, error) {
+		return eng.SetWorkstreamFlowHealth(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
+	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/merge", command(func(r *http.Request, c call, req flow.PartialMergeSettings) (flow.Result, error) {
 		return eng.SetMergeSettings(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
 	}))

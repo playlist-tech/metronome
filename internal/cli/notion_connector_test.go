@@ -158,8 +158,8 @@ func TestServePairedNotionSource(t *testing.T) {
 			}
 			if !paired {
 				board := notionGet[api.Board](t, client, "/v1/board")
-				if len(board.Loops) != 1 || board.Loops[0].Kind != "intake" || strings.Contains(log.String(), "stored publish") {
-					t.Fatalf("intake only started more than intake: %+v", board.Loops)
+				if len(configLoops(board)) != 1 || configLoops(board)[0].Kind != "intake" || strings.Contains(log.String(), "stored publish") {
+					t.Fatalf("intake only started more than intake: %+v", configLoops(board))
 				}
 				return
 			}
@@ -285,7 +285,7 @@ func TestServeNotionMissingToken(t *testing.T) {
 				if requests.Load() != 0 {
 					t.Fatal("source with an unsupported bearer contacted Notion")
 				}
-				loops := notionGet[api.Board](t, client, "/v1/board").Loops
+				loops := configLoops(notionGet[api.Board](t, client, "/v1/board"))
 				return len(loops) == 2 && !slices.ContainsFunc(loops, func(loop supervise.LoopStatus) bool {
 					return loop.State != "stopped" || loop.LastError != tc.diagnostic
 				})
@@ -375,7 +375,7 @@ esac`)
 	})
 	runLoopCLI(t, client, 0, "dispatcher", "remove", "default", dispatcher.Name)
 	waitFor(t, func() bool {
-		return !slices.ContainsFunc(notionGet[api.Board](t, client, "/v1/board").Loops, func(loop supervise.LoopStatus) bool {
+		return !slices.ContainsFunc(configLoops(notionGet[api.Board](t, client, "/v1/board")), func(loop supervise.LoopStatus) bool {
 			return loop.Name == "stored dispatch default/"+dispatcher.Name
 		})
 	})
@@ -384,7 +384,7 @@ esac`)
 	waitFor(t, func() bool {
 		board := notionGet[api.Board](t, client, "/v1/board")
 		var pollRedacted, publisherRefused bool
-		for _, loop := range board.Loops {
+		for _, loop := range configLoops(board) {
 			pollRedacted = pollRedacted || (loop.Name == "github poll" && strings.Contains(loop.LastError, "gh diagnostic [redacted]"))
 			publisherRefused = publisherRefused || (loop.Name == "stored publish default/notion" && strings.Contains(loop.LastError, "publisher state contains the configured bearer token; cursor stays at 0"))
 			if strings.Contains(loop.LastError, notionToken) {
@@ -435,7 +435,7 @@ func TestServeNotionRefusesBearerInIntake(t *testing.T) {
 		if len(board.Items) != 0 {
 			t.Fatal("intake synced output containing the bearer")
 		}
-		return len(board.Loops) == 1 && board.Loops[0].LastError == "source output contains the configured bearer token; nothing synced"
+		return len(configLoops(board)) == 1 && configLoops(board)[0].LastError == "source output contains the configured bearer token; nothing synced"
 	})
 	if strings.Contains(log.String(), notionToken) {
 		t.Fatal("intake diagnostics disclosed the bearer")

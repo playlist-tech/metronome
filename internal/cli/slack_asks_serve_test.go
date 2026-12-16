@@ -220,7 +220,7 @@ func TestServeConfigSlackAsks(t *testing.T) {
 	completedSlackRound := func(ctx context.Context) time.Time {
 		var board api.Board
 		if client.Get(ctx, "/v1/board", &board) == nil {
-			for _, loop := range board.Loops {
+			for _, loop := range configLoops(board) {
 				if loop.Name == "slack" {
 					return loop.LastSuccessAt
 				}
@@ -667,7 +667,7 @@ func TestServeConfigSlackAskStartupGates(t *testing.T) {
 				client := api.Client{BaseURL: address}
 				var board api.Board
 				waitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil })
-				for _, loop := range board.Loops {
+				for _, loop := range configLoops(board) {
 					if loop.Kind == "slack" {
 						t.Fatalf("started Slack loop without configuration: %+v", loop)
 					}

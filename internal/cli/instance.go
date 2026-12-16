@@ -350,6 +350,9 @@ func (a *app) instanceLoops(cfg instance.Config) []supervise.Loop {
 				return local.publishOnce(ctx, ws.Name, pub.Name, pub.GitHubOwner, pub.GitHubPermissions, pub.BatchSize(), pub.Command.Command, notice)
 			})
 		}
+		if a.flowHealth != nil {
+			add(supervise.Loop{Name: "flow-health " + ws.Name, Kind: "flow_health", Workstream: ws.Name, RetryOnSchedule: true}, instance.Schedule{Every: flowHealthEvery, Actor: cfg.Actor}, flowHealthRound(ws.Name, a.flowHealth, flowHealthChecks))
+		}
 	}
 	if notify := cfg.TeamNotify; notify != nil {
 		add(supervise.Loop{Name: "team notify", Kind: "team_notify"}, notify.Schedule, teamNotifyRound(cfg))

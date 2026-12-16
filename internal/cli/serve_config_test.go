@@ -306,7 +306,7 @@ func TestServeRestartWithChangedDefaultsWritesNoEvents(t *testing.T) {
 		}
 		var inherited []string
 		for field := range want.Sources {
-			if slices.Contains([]string{"merge.auto_tiers", "merge.approvers", "merge.auto_merge_delay", "merge.land_before_dependents", "merge.classic_protection", "release.slice_gate", "release.deploy", "release.finish", "release.rollout_person_tiers", "release.cleanup_soak", "review.approval_covers_bot_summaries", "review.ai_reviewer_aliases", "review.ai_reviewer_check_runs", "review.approval_checks", "stages", "limits.refine"}, field) {
+			if slices.Contains([]string{"merge.auto_tiers", "merge.approvers", "merge.auto_merge_delay", "merge.land_before_dependents", "merge.classic_protection", "release.slice_gate", "release.deploy", "release.finish", "release.rollout_person_tiers", "release.cleanup_soak", "review.approval_covers_bot_summaries", "review.ai_reviewer_aliases", "review.ai_reviewer_check_runs", "review.approval_checks", "stages", "limits.refine"}, field) || strings.HasPrefix(field, "flow_health.") {
 				want.Sources[field] = flow.SettingSourceBuiltIn
 				continue
 			}
@@ -655,10 +655,10 @@ func TestServeAnonymousDispatchDiagnostic(t *testing.T) {
 			anonymous := api.Client{BaseURL: address}
 			var board api.Board
 			waitFor(t, func() bool {
-				return anonymous.Get(ctx, "/v1/board", &board) == nil && len(board.Loops) == 1 && board.Loops[0].State == "stopped"
+				return anonymous.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].State == "stopped"
 			})
 			want := "stopped after 1 consecutive failed runs; last: R1 (" + test.detail + "); fix the command and restart"
-			if got := board.Loops[0].LastError; got != want {
+			if got := configLoops(board)[0].LastError; got != want {
 				t.Fatalf("anonymous board LastError = %q, want %q", got, want)
 			}
 		})
@@ -1064,12 +1064,12 @@ func TestServeConfigLoopHealth(t *testing.T) {
 		client := api.Client{BaseURL: address, Actor: "pat"}
 		var board api.Board
 		waitFor(t, func() bool {
-			return client.Get(ctx, "/v1/board", &board) == nil && len(board.Loops) == 3 &&
-				board.Loops[0].State == "healthy" && board.Loops[1].State == "failing" && board.Loops[2].State == "healthy"
+			return client.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 3 &&
+				configLoops(board)[0].State == "healthy" && configLoops(board)[1].State == "failing" && configLoops(board)[2].State == "healthy"
 		})
-		if board.LoopsSince == nil || *board.LoopsSince != now || board.Loops[0].Summary != wantSummary ||
-			board.Loops[1].LastError != "command exited 1; nothing synced" || board.Loops[1].FailingSince != now ||
-			board.Loops[2].Summary != "nothing to publish" || len(board.Items) != 2 {
+		if board.LoopsSince == nil || *board.LoopsSince != now || configLoops(board)[0].Summary != wantSummary ||
+			configLoops(board)[1].LastError != "command exited 1; nothing synced" || configLoops(board)[1].FailingSince != now ||
+			configLoops(board)[2].Summary != "nothing to publish" || len(board.Items) != 2 {
 			t.Fatalf("unexpected board health: %+v", board)
 		}
 		var out, errOut bytes.Buffer
@@ -1223,7 +1223,7 @@ func TestServeStoredSource(t *testing.T) {
 		t.Helper()
 		var revision int64
 		waitFor(t, func() bool {
-			for _, row := range read().Loops {
+			for _, row := range configLoops(read()) {
 				if row.Target == name && row.Origin == "stored" && row.State == state && row.Revision > after {
 					revision = row.Revision
 					return state != "failing" || strings.Contains(row.LastError, "nothing synced")
@@ -1354,7 +1354,7 @@ func TestServeStoredSource(t *testing.T) {
 	health("alpha", "healthy", rev)
 	runLoopCLI(t, client, 0, "source", "remove", "default", "alpha")
 	waitFor(t, func() bool {
-		for _, row := range read().Loops {
+		for _, row := range configLoops(read()) {
 			if row.Origin == "stored" && row.Target == "alpha" {
 				return false
 			}
@@ -1424,9 +1424,9 @@ func TestServeStoredDispatcherRelease(t *testing.T) {
 	waitFor(t, func() bool {
 		board = api.Board{}
 		return client.Get(ctx, "/v1/board", &board) == nil && len(board.Items) == 1 && board.Items[0].LastRelease != nil &&
-			len(board.Loops) == 1 && board.Loops[0].State == "healthy"
+			len(configLoops(board)) == 1 && configLoops(board)[0].State == "healthy"
 	})
-	loop := board.Loops[0]
+	loop := configLoops(board)[0]
 	if loop.Name != "stored dispatch default/deploy" || loop.Kind != "dispatch" || loop.Origin != "stored" || loop.Stage != "release" || loop.Failures != 0 {
 		t.Fatalf("release dispatcher health = %+v", loop)
 	}
@@ -1441,7 +1441,7 @@ func TestServeStoredDispatcherRelease(t *testing.T) {
 		t.Fatalf("no pending owner sign-off in %+v", board.Flags)
 	}
 	runLoopCLI(t, client, 0, "dispatcher", "remove", "default", "deploy")
-	waitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(board.Loops) == 0 })
+	waitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 0 })
 	var events []flow.Event
 	if err := client.Get(ctx, "/v1/events", &events); err != nil {
 		t.Fatal(err)
@@ -1607,11 +1607,11 @@ func TestServeStoredOwnersRestartAndClash(t *testing.T) {
 	runLoopCLI(t, client, 1, "source", "add", "default", "beta", "--command", "backlog", "--param", "set=beta")
 	var board api.Board
 	waitFor(t, func() bool {
-		if client.Get(ctx, "/v1/board", &board) != nil || len(board.Loops) != 3 {
+		if client.Get(ctx, "/v1/board", &board) != nil || len(configLoops(board)) != 3 {
 			return false
 		}
 		var alphaRan, betaHealthy bool
-		for _, row := range board.Loops {
+		for _, row := range configLoops(board) {
 			if row.Origin == "config" && row.State == "healthy" {
 				alphaRan = alphaRan || row.Target == "alpha" && !row.LastRunAt.IsZero()
 				betaHealthy = betaHealthy || row.Target == "beta"
@@ -1619,13 +1619,13 @@ func TestServeStoredOwnersRestartAndClash(t *testing.T) {
 		}
 		return alphaRan && betaHealthy
 	})
-	idx := slices.IndexFunc(board.Loops, func(row supervise.LoopStatus) bool {
+	idx := slices.IndexFunc(configLoops(board), func(row supervise.LoopStatus) bool {
 		return row.Origin == "stored" && row.Target == "alpha"
 	})
 	if idx < 0 {
 		t.Fatal("stored alpha missing from loop health")
 	}
-	row := board.Loops[idx]
+	row := configLoops(board)[idx]
 	if row.State != "stopped" || !row.LastRunAt.IsZero() || !strings.Contains(row.LastError, "a configured loop named alpha") {
 		t.Fatalf("stored clash ran or lost its explanation: %+v", row)
 	}
@@ -1875,9 +1875,9 @@ func waitManagerState(t *testing.T, client api.Client, ws, state string) api.Boa
 	waitFor(t, func() bool {
 		board = api.Board{}
 		return client.Get(t.Context(), "/v1/board?workstream="+ws, &board) == nil &&
-			len(board.Loops) == 1 && board.Loops[0].State == state
+			len(configLoops(board)) == 1 && configLoops(board)[0].State == state
 	})
-	loop := board.Loops[0]
+	loop := configLoops(board)[0]
 	if loop.Kind != "manager" || loop.Name != "manager "+ws || loop.Workstream != ws {
 		t.Fatalf("unexpected loop: %+v", loop)
 	}
@@ -1920,8 +1920,8 @@ func TestServeConfigManagers(t *testing.T) {
 		items             int
 	}{{"example", "acme/app", "example ranked 1", 1}, {"team", "acme/api", "team labelled 0", 0}} {
 		board := waitManagerState(t, client, tt.ws, "healthy")
-		if board.Loops[0].Summary != tt.summary {
-			t.Fatal(board.Loops[0])
+		if configLoops(board)[0].Summary != tt.summary {
+			t.Fatal(configLoops(board)[0])
 		}
 		env, err := os.ReadFile(filepath.Join(dir, tt.ws+".env"))
 		if err != nil || string(env) != tt.ws {
@@ -1966,7 +1966,7 @@ func TestServeConfigManagerOutput(t *testing.T) {
 		{"app", "failing", "", "command output contains the GitHub App token"},
 	} {
 		board := waitManagerState(t, client, tt.ws, tt.state)
-		loop := board.Loops[0]
+		loop := configLoops(board)[0]
 		if loop.Summary != tt.summary || !strings.Contains(loop.LastError, tt.failure) {
 			t.Fatal(loop)
 		}
@@ -1994,7 +1994,7 @@ func TestServeConfigManagerSummaryDisplay(t *testing.T) {
 	}
 	client, log := startManagerServe(t, ":memory:",
 		scheduledManager("example", "1h", 3, `printf '%s' "$1"`, string(report)))
-	summary := waitManagerState(t, client, "example", "healthy").Loops[0].Summary
+	summary := configLoops(waitManagerState(t, client, "example", "healthy"))[0].Summary
 	if n := utf8.RuneCountInString(summary); n != 300 {
 		t.Errorf("summary has %d characters, want 300 including the truncation marker", n)
 	}
@@ -2016,7 +2016,7 @@ func TestServeConfigManagerFailureCap(t *testing.T) {
 			count=$(wc -l < "$1")
 			test "$((count % 3))" -eq 0`, resetCount),
 	)
-	stopped := waitManagerState(t, client, "example", "stopped").Loops[0]
+	stopped := configLoops(waitManagerState(t, client, "example", "stopped"))[0]
 	if stopped.Failures != 2 || stopped.Running || !stopped.NextRunAt.IsZero() ||
 		!strings.Contains(stopped.LastError, "stopped after 2 consecutive failed rounds") {
 		t.Fatal(stopped)
@@ -2025,10 +2025,10 @@ func TestServeConfigManagerFailureCap(t *testing.T) {
 	waitFor(t, func() bool {
 		count, err := os.ReadFile(resetCount)
 		return err == nil && bytes.Count(count, []byte("\n")) >= 7 &&
-			client.Get(t.Context(), "/v1/board?workstream=team", &board) == nil && len(board.Loops) == 1 &&
-			board.Loops[0].LastSuccessAt.After(stopped.StoppedAt.Add(100*time.Millisecond))
+			client.Get(t.Context(), "/v1/board?workstream=team", &board) == nil && len(configLoops(board)) == 1 &&
+			configLoops(board)[0].LastSuccessAt.After(stopped.StoppedAt.Add(100*time.Millisecond))
 	})
-	if loop := board.Loops[0]; loop.State == "stopped" || loop.Failures > 2 {
+	if loop := configLoops(board)[0]; loop.State == "stopped" || loop.Failures > 2 {
 		t.Fatal(loop)
 	}
 	if count, err := os.ReadFile(stoppedCount); err != nil || string(count) != "run\nrun\n" {
@@ -2041,6 +2041,10 @@ func TestServeConfigManagerRetriesOnSchedule(t *testing.T) {
 	var mu sync.Mutex
 	var delays []time.Duration
 	deps := cli.Deps{Wait: func(ctx context.Context, delay time.Duration) error {
+		if delay <= 2*time.Minute {
+			<-ctx.Done()
+			return ctx.Err()
+		}
 		mu.Lock()
 		delays = append(delays, delay)
 		mu.Unlock()
@@ -2048,7 +2052,7 @@ func TestServeConfigManagerRetriesOnSchedule(t *testing.T) {
 	}}
 	client, log := startManagerServeWith(t, ":memory:", deps,
 		scheduledManager("example", "1h", 3, `echo run >> "$1"; exit 1`, countFile))
-	stopped := waitManagerState(t, client, "example", "stopped").Loops[0]
+	stopped := configLoops(waitManagerState(t, client, "example", "stopped"))[0]
 	if stopped.Failures != 3 || !strings.Contains(stopped.LastError, "stopped after 3 consecutive failed rounds") {
 		t.Fatal(stopped)
 	}

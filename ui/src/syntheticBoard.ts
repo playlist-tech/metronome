@@ -17,7 +17,7 @@ export type DeployEntry = { entry: Item | Slice; status: StageStatus };
 
 export type Monitor = {
   id: string; name: string; watches: string; cadence: string; lastRun: string; findings: number;
-  state: 'healthy' | 'failing' | 'alerting'; stage: string; targets: string[]; notifyError?: string;
+  state: 'healthy' | 'failing' | 'alerting'; stage: string; targets: string[]; notifyError?: string; checks?: string[];
 };
 
 const minute = 60_000;

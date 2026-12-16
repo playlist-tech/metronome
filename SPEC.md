@@ -477,6 +477,46 @@ merge requirement.
   the trailing 30 days, hypotheses proved versus not proved, escaped defects, and rework rate (items that took
   a backward transition as a share of items finished). Counts of PRs merged, tokens spent or agents running
   are secondary and are never the headline.
+- Flow health (below) is Metronome's own monitor of its flow: it watches the loops and stages of a workstream
+  rather than the system the team builds, and reports through the same finding and notification path as a
+  watcher.
+
+#### Flow health
+
+Flow health (Decided 2026-12-16; framework built, no check fires yet): `serve` runs one built-in loop of kind
+`flow_health` per workstream in the instance file, named `flow-health NAME`, every minute. A watcher command
+cannot see Metronome's own flow, so this loop runs inside `serve` and reads loop health, the engine's state and
+its run history directly. It has three checks, each off unless turned on:
+
+- `stopped_loops`: a loop of the workstream has stopped.
+- `stage_age`: work has waited in a stage too long.
+- `drop_streak`: work keeps being dropped.
+
+Each check has two settings, `flow_health.CHECK.enabled` and `flow_health.CHECK.open_item`, both false by
+default. Each resolves like the other inherited workstream settings: the workstream's own value, else
+`workstream_defaults.flow_health` in the instance file, else built-in off. `metronome workstream set NAME
+--flow-health CHECK=on|off --flow-health-open-item CHECK=on|off` (or `POST /v1/workstreams/{name}/flow-health`
+with a partial `{"CHECK":{"enabled":BOOL,"open_item":BOOL}}`) sets the workstream's own values, recording a
+`workstream_flow_health_set` event with only the submitted fields; `--inherit flow_health.CHECK.enabled` clears
+one. `workstream list --json` reports the effective `flow_health` and each field's source.
+
+A check that fires reports findings, each with a dedupe key and a tier. The loop records them through the
+engine's finding path as source `metronome:flow_health` with the workstream name as the component and
+`CHECK.KEY` as the dedupe key value, then calls the workstream's registered notification targets
+(`workstream set NAME --notify`). Notifications follow the watcher rules for a watcher with the default window and no rate limit: once per
+component and key within 24 hours, a target's `on` triggers, muting through a reaction on an opened item's
+finding, and the same 30-second budget for every notifier in a round. A notifier that fails is counted in the loop's
+`notifications` on loop health and never fails the round. With `open_item` false, the default, a finding only
+notifies: it opens no Backlog item and takes no Ready capacity. With `open_item` true it also opens or joins a
+Backlog item like a watcher finding, owned by the workstream's first owner, and is dropped while Ready is full.
+A finding whose summary and tier match the last one on its open item within the 24-hour window is not recorded
+again, so a lasting condition adds one finding per window rather than one per round; a higher tier or a changed
+summary is recorded as usual. A finding that would be dropped (Ready is full or its item holds 500 findings) is
+dropped once per key per window: later rounds within 24 hours of that drop record no further `findings_dropped`.
+Loop health and the Monitors dialog show each check's settings and the findings it holds after the latest
+round; a check that reports nothing is clear. In this release no check fires, so turning a check on changes only
+what loop health shows. `workstream_flow_health_set` is forward-only; rollback requires restoring a
+pre-upgrade backup.
 
 ## 3. Orchestrator and WIP limits
 

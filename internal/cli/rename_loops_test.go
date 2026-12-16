@@ -80,10 +80,10 @@ esac
 			}
 			healthy := func() bool {
 				b := board()
-				if len(b.Loops) != wantLoops || len(b.Items) != 1 {
+				if len(configLoops(b)) != wantLoops || len(b.Items) != 1 {
 					return false
 				}
-				for _, loop := range b.Loops {
+				for _, loop := range configLoops(b) {
 					if loop.State != "healthy" {
 						return false
 					}
@@ -106,10 +106,10 @@ esac
 			waitServeReady(t, client)
 			waitFor(t, func() bool {
 				b := board()
-				if len(b.Loops) != wantLoops {
+				if len(configLoops(b)) != wantLoops {
 					return false
 				}
-				for _, loop := range b.Loops {
+				for _, loop := range configLoops(b) {
 					if loop.State != "stopped" || !strings.Contains(loop.LastError, "not registered") {
 						return false
 					}
@@ -129,10 +129,10 @@ esac
 			client.Actor = "operator"
 			waitFor(t, func() bool {
 				b := board()
-				if len(b.Loops) != wantLoops {
+				if len(configLoops(b)) != wantLoops {
 					return false
 				}
-				for _, loop := range b.Loops {
+				for _, loop := range configLoops(b) {
 					if loop.State != "stopped" || !strings.Contains(loop.LastError, "not allowed") {
 						return false
 					}
@@ -140,8 +140,8 @@ esac
 				return true
 			})
 			disabled := board()
-			for _, loop := range disabled.Loops {
-				if loop.Revision <= before.Loops[0].Revision {
+			for _, loop := range configLoops(disabled) {
+				if loop.Revision <= configLoops(before)[0].Revision {
 					t.Fatal("rename did not replace revision", loop)
 				}
 			}
@@ -173,7 +173,7 @@ esac
 				t.Fatal(after.Items, log.String())
 			}
 			var sources []api.SourceView
-			if err := client.Get(t.Context(), "/v1/workstreams/default/sources", &sources); err != nil || len(sources) != 1 || sources[0].Params["repo"] != "beta/newapp" || sources[0].Revision < disabled.Loops[0].Revision || strings.Contains(mode, "project") && (sources[0].Params["project"] != "beta/3" || sources[0].Revision == disabled.Loops[0].Revision) {
+			if err := client.Get(t.Context(), "/v1/workstreams/default/sources", &sources); err != nil || len(sources) != 1 || sources[0].Params["repo"] != "beta/newapp" || sources[0].Revision < configLoops(disabled)[0].Revision || strings.Contains(mode, "project") && (sources[0].Params["project"] != "beta/3" || sources[0].Revision == configLoops(disabled)[0].Revision) {
 				t.Fatal(sources, err)
 			}
 			var events []flow.Event
@@ -264,11 +264,11 @@ func TestRepoRenameMaintenanceFileLoops(t *testing.T) {
 	}
 	healthy := func() bool {
 		b := board()
-		if len(b.Loops) != 4 || len(b.Items) != 1 {
+		if len(configLoops(b)) != 4 || len(b.Items) != 1 {
 			return false
 		}
 		kinds := map[string]bool{}
-		for _, loop := range b.Loops {
+		for _, loop := range configLoops(b) {
 			if loop.State != "healthy" || loop.LastSuccessAt.IsZero() {
 				return false
 			}
@@ -313,8 +313,8 @@ func TestRepoRenameMaintenanceFileLoops(t *testing.T) {
 		if b.Cursor != cursorBefore || !bytes.Equal(b.State, stateBefore) || len(b.Transitions) != 0 {
 			t.Fatalf("maintenance changed cursor/state: before=%d %s after=%+v", cursorBefore, stateBefore, b)
 		}
-		if b := board(); len(b.Loops) != 0 {
-			t.Fatal("maintenance loops", b.Loops)
+		if b := board(); len(configLoops(b)) != 0 {
+			t.Fatal("maintenance loops", configLoops(b))
 		}
 	}
 	unchanged()

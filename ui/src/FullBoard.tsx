@@ -8,7 +8,7 @@ import { donePage, Finished as FinishedAt } from './DoneView';
 import { useFinished } from './finished';
 import { useRefineRunners, type RefineRunnersRead } from './refineRunners';
 import { boardStages, capacity, chosenStages, hasCapacity, sliceColumn, stageFull, stagesOffFromList, stagesOffFromSearch, stages as loopStages, type BoardStage, type Lookup, type Stage } from './derive';
-import { loopEmptyStage, StageHealthDot, stageLoops, workstreamLoops } from './Health';
+import { flowCheckLine, loopEmptyStage, StageHealthDot, stageLoops, workstreamLoops } from './Health';
 import type { Selection } from './route';
 import { boardDisplay, isBoardDisplayKey, saveBoardDisplay, type BoardDisplay } from './display';
 import { BoardLink } from './Rail';
@@ -88,7 +88,26 @@ type Carry = { kind: 'release' | 'deploy'; id: string; title: string; ok: boolea
 const notifyWhen = (on: NotifyTarget['on']) =>
   on?.includes('escalation') ? on.includes('new_cluster') ? 'a new cluster or tier escalation' : 'a tier escalation' : 'a new cluster';
 
+function flowHealthMonitors(board: Board, workstream: string | undefined): Monitor[] {
+  return (board.loops ?? []).filter(loop => loop.kind === 'flow_health' && !!workstream && loop.workstream === workstream).map((loop, index) => {
+    const checks = loop.flow_health ?? [];
+    const findings = checks.reduce((sum, check) => sum + check.findings.length, 0);
+    return {
+      id: `F${index}`, name: 'Flow health', watches: 'stopped loops, stage age and drop streaks in this workstream',
+      cadence: 'every minute', lastRun: loop.last_run_at ? new Date(loop.last_run_at).toLocaleTimeString() : 'not run yet', findings,
+      state: loop.state === 'failing' ? 'failing' : loop.state === 'stopped' || findings > 0 ? 'alerting' : 'healthy', stage: 'Flow',
+      targets: (loop.notify_targets ?? []).map(target => `${target.notifier} → ${target.destination} on ${notifyWhen(target.on)}`),
+      notifyError: loop.notifications?.failed ? loop.notifications.last_error : undefined,
+      checks: checks.map(flowCheckLine),
+    };
+  });
+}
+
 function monitorsFromWatchers(board: Board, workstream: string | undefined): Monitor[] {
+  return [...watcherMonitors(board, workstream), ...flowHealthMonitors(board, workstream)];
+}
+
+function watcherMonitors(board: Board, workstream: string | undefined): Monitor[] {
   return (board.loops ?? []).filter(loop => loop.watcher && !!workstream && loop.workstream === workstream).map((loop, index) => ({
     id: `L${index}`, name: loop.target ?? loop.name ?? 'watcher', watches: loop.summary ?? 'watcher',
     cadence: 'on its schedule', lastRun: loop.last_run_at ? new Date(loop.last_run_at).toLocaleTimeString() : 'not run yet', findings: 0,
@@ -306,8 +325,11 @@ function MonitorsDialog({ open, monitors, onClose, onExited }: { open: boolean; 
           </Stack>
           <Typography variant="body2" color="text.secondary" sx={{ fontSize: '0.75rem' }}>Watches: {monitor.watches} · {monitor.cadence}</Typography>
           <Typography variant="body2" sx={{ fontSize: '0.75rem' }}>
-            Last run {monitor.lastRun} · {monitor.findings} {monitor.findings === 1 ? 'finding' : 'findings'} in Backlog
+            Last run {monitor.lastRun} · {monitor.findings} {monitor.findings === 1 ? 'finding' : 'findings'} {monitor.checks ? 'now' : 'in Backlog'}
           </Typography>
+          {monitor.checks && <Box component="ul" data-monitor-checks={monitor.checks.length} sx={{ m: 0, pl: 2.5 }}>
+            {monitor.checks.map(line => <Typography component="li" variant="body2" key={line} sx={{ fontSize: '0.75rem' }}>{line}</Typography>)}
+          </Box>}
           <Typography variant="body2" color="text.secondary" data-monitor-targets={monitor.targets.length} sx={{ fontSize: '0.75rem' }}>
             Notifies: {monitor.targets.length ? monitor.targets.join('; ') : 'nobody'}
           </Typography>

@@ -101,12 +101,12 @@ func TestServeTuningStoppedDispatcherWaitsForOtherRunsToDrain(t *testing.T) {
 	writeServeConfig(t, filepath.Join(dir, "fail"), "")
 	var board api.Board
 	waitFor(t, func() bool {
-		return client.Get(t.Context(), "/v1/board", &board) == nil && len(board.Loops) == 1 && board.Loops[0].State == "stopped"
+		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].State == "stopped"
 	})
-	revision := board.Loops[0].Revision
+	revision := configLoops(board)[0].Revision
 	runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--every", "1m")
 	waitFor(t, func() bool {
-		return client.Get(t.Context(), "/v1/board", &board) == nil && len(board.Loops) == 1 && board.Loops[0].EverySeconds == 60
+		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].EverySeconds == 60
 	})
 	runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--link-template", "https://example.com/{task}")
 	if got := remoteRestartRun(t, client, "R2"); got.Closed || len(attempts()) != 2 {
@@ -168,7 +168,7 @@ func TestServeStoredDispatcherTunesConcurrencyWithoutReclaim(t *testing.T) {
 	}
 	var board api.Board
 	waitFor(t, func() bool {
-		return client.Get(t.Context(), "/v1/board", &board) == nil && len(board.Loops) == 1 && board.Loops[0].EverySeconds == 60
+		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].EverySeconds == 60
 	})
 	set(flow.DispatcherPatch{Concurrency: new(1)}, []string{"R1", "R2", "R3"})
 	for _, id := range []string{"R1", "R2"} {
@@ -285,7 +285,7 @@ func TestServeTuningRestartsStoppedDispatcherWithoutRevisionChange(t *testing.T)
 	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--max-failures", "1", "--idle", "5ms", "--max-idle", "10ms")
 	var board api.Board
 	stopped := func() bool {
-		return client.Get(t.Context(), "/v1/board", &board) == nil && len(board.Loops) == 1 && board.Loops[0].State == "stopped"
+		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].State == "stopped"
 	}
 	waitFor(t, stopped)
 	var defs []api.DispatcherView

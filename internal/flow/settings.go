@@ -12,11 +12,12 @@ import (
 )
 
 type WorkstreamDefaults struct {
-	Review   PartialReviewSettings
-	Merge    PartialMergeSettings
-	Release  PartialReleaseSettings
-	PlanGate *PlanGate
-	Limits   PartialLimits
+	Review     PartialReviewSettings
+	Merge      PartialMergeSettings
+	Release    PartialReleaseSettings
+	PlanGate   *PlanGate
+	Limits     PartialLimits
+	FlowHealth PartialFlowHealth
 }
 
 func (d WorkstreamDefaults) Canonical() (WorkstreamDefaults, error) {
@@ -62,11 +63,12 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 		return WorkstreamDefaults{}
 	}
 	return WorkstreamDefaults{
-		Review:   selectSettings(reviewFields, d.Review, review),
-		Merge:    selectSettings(mergeFields, d.Merge, merge),
-		Release:  selectSettings(releaseFields, d.Release, resolveSettings(releaseFields, defaultReleaseSettings, d.Release)),
-		PlanGate: gate,
-		Limits:   selectSettings(limitFields, d.Limits, limits),
+		Review:     selectSettings(reviewFields, d.Review, review),
+		Merge:      selectSettings(mergeFields, d.Merge, merge),
+		Release:    selectSettings(releaseFields, d.Release, resolveSettings(releaseFields, defaultReleaseSettings, d.Release)),
+		PlanGate:   gate,
+		Limits:     selectSettings(limitFields, d.Limits, limits),
+		FlowHealth: selectSettings(flowHealthFields, d.FlowHealth, resolveSettings(flowHealthFields, FlowHealthSettings{}, d.FlowHealth)),
 	}
 }
 
@@ -315,6 +317,7 @@ func (ws *Workstream) visitSettings(visit func(string, string, func())) {
 	visitSettingGroup(releaseFields, &ws.OwnRelease, defaults.Release, visit)
 	visitSettingGroup(planGateFields, &ws.OwnPlanGate, defaults.PlanGate, visit)
 	visitSettingGroup(limitFields, &ws.OwnLimits, defaults.Limits, visit)
+	visitSettingGroup(flowHealthFields, &ws.OwnFlowHealth, defaults.FlowHealth, visit)
 	stages := SettingSourceBuiltIn
 	if ws.OwnStages != nil {
 		stages = SettingSourceWorkstream

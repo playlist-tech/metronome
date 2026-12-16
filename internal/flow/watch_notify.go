@@ -210,7 +210,7 @@ func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID stri
 	}
 	window := b.spec.WindowDuration()
 	since := b.d.now.Add(-window)
-	marks := slices.Concat(b.d.s.Workstreams[b.workstream].Sources[b.source].notices, b.notices)
+	marks := slices.Concat(b.d.s.noticeMarks(b.workstream, b.source), b.notices)
 	if trigger == NotifyNewCluster && slices.ContainsFunc(marks, func(m noticeMark) bool {
 		return m.Component == key.component && m.Key == key.key && m.At.After(since)
 	}) {
@@ -266,6 +266,10 @@ func (s *State) applyWatchNotify(e Event) error {
 		return err
 	}
 	ws := s.Workstreams[p.Workstream]
+	if ws != nil && p.Source == FlowHealthSource {
+		ws.recordFlowHealthNotice(p, e.At)
+		return nil
+	}
 	if ws == nil || ws.Sources[p.Source] == nil {
 		return errUnknown("source", p.Source)
 	}
