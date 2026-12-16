@@ -506,3 +506,62 @@ func TestPromotionFailureOffUnchanged(t *testing.T) {
 		})
 	}
 }
+
+type failingClearTransport struct {
+	handlerTransport
+	failures int
+	clears   int
+}
+
+func (ft *failingClearTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == "/v1/github/promotion-failure-cleared" {
+		ft.clears++
+		if ft.failures > 0 {
+			ft.failures--
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+		}
+	}
+	return ft.handlerTransport.RoundTrip(r)
+}
+
+func TestPromotionFailureClearRetriedAfterFailedPost(t *testing.T) {
+	for _, scenario := range []struct {
+		name, reason string
+		change       func(*github.Snapshot, *fakePromoter)
+	}{
+		{"converted to draft", flow.PromotionFailureBackToDraft, func(_ *github.Snapshot, promoter *fakePromoter) {
+			promoter.markErr, promoter.converted = nil, true
+		}},
+		{"promoted", flow.PromotionFailureNotDraft, func(_ *github.Snapshot, promoter *fakePromoter) { promoter.markErr = nil }},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			snap := greenDraft()
+			promoter := &fakePromoter{snap: snap, markErr: errors.New("Resource not accessible by integration")}
+			rig := newPromotionFailureRig(t, recordMode(), snap, promoter)
+			transport := &failingClearTransport{handlerTransport: handlerTransport{api.Handler(rig.eng)}, failures: 1}
+			rig.poller.Client.HTTP = &http.Client{Transport: transport}
+			rig.poll(t)
+			if slice(t, rig.eng).PromotionFailure == nil {
+				t.Fatal("no record")
+			}
+			scenario.change(snap, promoter)
+			res, err := rig.poller.Once(context.Background())
+			if err != nil || len(res.Errors) == 0 || transport.clears != 1 {
+				t.Fatalf("failed clear round: err %v, errors %v, clears %d", err, res.Errors, transport.clears)
+			}
+			if slice(t, rig.eng).PromotionFailure == nil {
+				t.Fatal("record cleared by a failed post")
+			}
+			rig.poll(t)
+			rig.poll(t)
+			cleared := rig.events(flow.EvPromotionFailureCleared)
+			var req flow.ClearPromotionFailureRequest
+			if len(cleared) != 1 || json.Unmarshal(cleared[0].Data, &req) != nil || req.Reason != scenario.reason {
+				t.Fatalf("cleared %d events, %+v, clears posted %d", len(cleared), req, transport.clears)
+			}
+			if f := slice(t, rig.eng).PromotionFailure; f.SamePR("acme/app", 7, "aaa") {
+				t.Fatalf("stale record %+v", f)
+			}
+		})
+	}
+}

@@ -109,8 +109,9 @@ func (p Poller) promoteDraft(ctx context.Context, sl flow.Slice, snap *Snapshot,
 		return
 	}
 	if converted {
-		p.DraftPromotions.settle(key)
-		p.clearPromotionFailure(ctx, sl, flow.PromotionFailureBackToDraft, res)
+		if p.clearPromotionFailure(ctx, sl, flow.PromotionFailureBackToDraft, res) {
+			p.DraftPromotions.settle(key)
+		}
 		return
 	}
 	if err := p.Drafts.MarkReadyForReview(ctx, snap.Repo, snap.Number); err != nil {
@@ -133,13 +134,14 @@ func (p Poller) recordPromotionFailure(ctx context.Context, sl flow.Slice, path 
 	p.postReviewHold(ctx, sl.ID, "promotion-failure", req.RequestID(), req, res)
 }
 
-func (p Poller) clearPromotionFailure(ctx context.Context, sl flow.Slice, reason string, res *PollResult) {
+func (p Poller) clearPromotionFailure(ctx context.Context, sl flow.Slice, reason string, res *PollResult) bool {
 	f := sl.PromotionFailure
 	if f == nil {
-		return
+		return true
 	}
 	req := flow.ClearPromotionFailureRequest{SliceID: sl.ID, Repo: f.Repo, Number: f.Number, Head: f.Head, Gen: sl.PromotionFailureGen, Reason: reason}
-	p.postReviewHold(ctx, sl.ID, "promotion-failure-cleared", req.RequestID(), req, res)
+	_, ok := p.postReviewHold(ctx, sl.ID, "promotion-failure-cleared", req.RequestID(), req, res)
+	return ok
 }
 
 func (p Poller) endPromotionFailure(ctx context.Context, sl flow.Slice, snap *Snapshot, res *PollResult) {
