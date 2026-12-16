@@ -196,3 +196,69 @@ func TestFlowFindingsOpenItemDropsAPersistentFindingOncePerWindowWhileReadyIsFul
 	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Ready: intp(5)}))
 	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", merge)), flow.EvItemAdded, flow.EvFindingRecorded)
 }
+
+func TestFlowFindingsRenotifyOnlyWhenAskedAndCarryEvidence(t *testing.T) {
+	h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = notifyTestPolicy{} })
+	h.ok(h.eng.SetWorkstreamNotify(ctx(), "operator", "", "default", []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}}))
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StoppedLoops: flow.PartialFlowHealthCheck{Enabled: new(true)}}))
+	stopped := flowFinding(flow.FlowCheckStoppedLoops, "manager default", "stopped after 3 failures: boom")
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{stopped})), flow.EvWatchNotified)
+	h.clock.advance(time.Minute)
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{stopped})))
+
+	stopped.Renotify = true
+	result := h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{stopped}))
+	wantEventTypes(t, result, flow.EvWatchNotified)
+	if got := notices(t, result); got[0].Key != "stopped_loops.manager default" {
+		t.Fatalf("notice = %+v", got)
+	}
+	h.eng = h.reload()
+	h.clock.advance(time.Minute)
+	stopped.Renotify = false
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{stopped})))
+}
+
+func TestFlowFindingsRenotifyWithOpenItem(t *testing.T) {
+	h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = notifyTestPolicy{} })
+	h.ok(h.eng.SetWorkstreamNotify(ctx(), "operator", "", "default", []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}}))
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StoppedLoops: flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}}))
+	stopped := flowFinding(flow.FlowCheckStoppedLoops, "manager default", "stopped after 3 failures: boom")
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{stopped})), flow.EvItemAdded, flow.EvFindingRecorded, flow.EvWatchNotified)
+	h.clock.advance(time.Minute)
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{stopped})))
+
+	stopped.Renotify = true
+	result := h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{stopped}))
+	wantEventTypes(t, result, flow.EvWatchNotified)
+	if got := notices(t, result); got[0].Key != "stopped_loops.manager default" || got[0].ItemID != "I1" {
+		t.Fatalf("notice = %+v", got)
+	}
+	if got := len(h.item("I1").Watch.Findings); got != 1 {
+		t.Fatalf("findings on item = %d, want the repeat left unrecorded", got)
+	}
+	h.eng = h.reload()
+	h.clock.advance(time.Minute)
+	stopped.Renotify = false
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{stopped})))
+
+	stopped.Renotify, stopped.Summary = true, "stopped after 4 failures: boom"
+	result = h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{stopped}))
+	wantEventTypes(t, result, flow.EvFindingRecorded, flow.EvWatchNotified)
+	if got := notices(t, result); len(got) != 1 || got[0].ItemID != "I1" {
+		t.Fatalf("notices = %+v", got)
+	}
+}
+
+func TestFlowFindingsKeepEvidenceOnTheOpenItem(t *testing.T) {
+	h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = notifyTestPolicy{} })
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StoppedLoops: flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}}))
+	finding := flowFinding(flow.FlowCheckStoppedLoops, "manager default", "stopped after 3 failures: boom")
+	finding.Evidence = []string{"https://board.example.com/?workstream=default"}
+	h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{finding}))
+	if got := h.item("I1").Watch.Findings[0].Evidence; len(got) != 1 || got[0] != finding.Evidence[0] {
+		t.Fatalf("evidence = %v", got)
+	}
+	finding.Key, finding.Evidence = "notify default", []string{"not a url"}
+	_, err := h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{finding})
+	wantCode(t, err, flow.CodeInvalid)
+}

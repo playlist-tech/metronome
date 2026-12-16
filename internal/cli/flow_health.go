@@ -3,6 +3,9 @@ package cli
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -10,7 +13,14 @@ import (
 	"github.com/jystringfellow/metronome/internal/supervise"
 )
 
-const flowHealthEvery = "1m"
+const (
+	flowHealthEvery = "1m"
+
+	stoppedLoopsTier         = 2
+	flowFindingSummaryBudget = 200
+)
+
+var stoppedLoopKinds = []string{"intake", "manager", "notify", "dispatch", "publish"}
 
 type flowHealthDeps struct {
 	eng      *flow.Engine
@@ -24,6 +34,7 @@ type flowHealthInput struct {
 	loops      []supervise.LoopStatus
 	eng        *flow.Engine
 	now        time.Time
+	boardURL   string
 }
 
 type flowHealthCheck struct {
@@ -33,13 +44,45 @@ type flowHealthCheck struct {
 
 func neverFires(flowHealthInput) []flow.FlowFinding { return nil }
 
+func stoppedLoops(input flowHealthInput) []flow.FlowFinding {
+	var findings []flow.FlowFinding
+	for _, loop := range input.loops {
+		if loop.Workstream != input.workstream || !slices.Contains(stoppedLoopKinds, loop.Kind) || (loop.State != "stopped" && loop.State != "failing") {
+			continue
+		}
+		finding := flow.FlowFinding{Key: loop.Name, Summary: stoppedLoopSummary(loop), Tier: stoppedLoopsTier}
+		if board := strings.TrimRight(input.boardURL, "/"); board != "" {
+			finding.Evidence = []string{board + "/?workstream=" + url.QueryEscape(input.workstream)}
+		}
+		findings = append(findings, finding)
+	}
+	return findings
+}
+
+func stoppedLoopSummary(loop supervise.LoopStatus) string {
+	reason := loop.State
+	if loop.State == "stopped" && loop.Failures > 0 {
+		reason = fmt.Sprintf("stopped after %d failures", loop.Failures)
+	}
+	summary := reason + ": " + oneLine(loop.LastError)
+	if loop.LastError == "" {
+		summary = reason
+	}
+	if len(summary) > flowFindingSummaryBudget {
+		summary = strings.ToValidUTF8(summary[:flowFindingSummaryBudget-len("…")], "") + "…"
+	}
+	return summary
+}
+
 var flowHealthChecks = []flowHealthCheck{
-	{name: flow.FlowCheckStoppedLoops, fire: neverFires},
+	{name: flow.FlowCheckStoppedLoops, fire: stoppedLoops},
 	{name: flow.FlowCheckStageAge, fire: neverFires},
 	{name: flow.FlowCheckDropStreak, fire: neverFires},
 }
 
 func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealthCheck) func(context.Context, *app) error {
+	held := map[string]bool{}
+	cleared := map[string]bool{}
 	return func(ctx context.Context, local *app) error {
 		reporter := supervise.ReporterFrom(ctx)
 		var settings flow.FlowHealthSettings
@@ -61,8 +104,9 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 			reporter.Summarize("workstream is not active; no checks ran")
 			return nil
 		}
-		input := flowHealthInput{workstream: workstream, loops: deps.health.Snapshot().Loops, eng: deps.eng, now: local.now()}
+		input := flowHealthInput{workstream: workstream, loops: deps.health.Snapshot().Loops, eng: deps.eng, now: local.now(), boardURL: deps.boardURL}
 		var findings []flow.FlowFinding
+		firing := map[string]bool{}
 		statuses := make([]supervise.FlowHealthCheck, 0, len(checks))
 		enabled := 0
 		for _, check := range checks {
@@ -72,6 +116,9 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 				enabled++
 				for _, finding := range check.fire(input) {
 					finding.Check = check.name
+					id := check.name + "." + strings.TrimSpace(finding.Key)
+					finding.Renotify = cleared[id]
+					firing[id] = true
 					findings = append(findings, finding)
 					status.Findings = append(status.Findings, supervise.FlowHealthFinding{Key: finding.Key, Summary: finding.Summary, Tier: finding.Tier})
 				}
@@ -85,8 +132,17 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 			if err != nil {
 				return err
 			}
+			for id := range firing {
+				delete(cleared, id)
+			}
 			local.notifyWatch(ctx, deps.registry, deps.boardURL, res)
 		}
+		for id := range held {
+			if !firing[id] {
+				cleared[id] = true
+			}
+		}
+		held = firing
 		reporter.Summarize(fmt.Sprintf("%d of %d checks on, %d findings", enabled, len(checks), len(findings)))
 		return nil
 	}

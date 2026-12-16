@@ -483,12 +483,17 @@ merge requirement.
 
 #### Flow health
 
-Flow health (Decided 2026-12-16; framework built, no check fires yet): `serve` runs one built-in loop of kind
+Flow health (Decided 2026-12-16; `stopped_loops` fires, `stage_age` and `drop_streak` do not yet): `serve` runs one built-in loop of kind
 `flow_health` per workstream in the instance file, named `flow-health NAME`, every minute. A watcher command
 cannot see Metronome's own flow, so this loop runs inside `serve` and reads loop health, the engine's state and
 its run history directly. It has three checks, each off unless turned on:
 
-- `stopped_loops`: a loop of the workstream has stopped.
+- `stopped_loops`: a loop of the workstream has stopped or is failing. It covers the workstream's intake,
+  dispatcher and publisher loops (configured or stored), its manager loop and its notify loop, read from loop
+  health, including a loop that stopped after `max_failures`. One finding per such loop: the dedupe key is the loop's
+  name, the tier is 2, and the summary says why it fired (`stopped after 3 failures: LAST ERROR`, `stopped: LAST
+  ERROR` or `failing: LAST ERROR`) using the loop's already redacted last error, cut to one line of at most 200 bytes.
+  The finding's evidence link is the workstream's board (`board_url`) where loop health shows the loop.
 - `stage_age`: work has waited in a stage too long.
 - `drop_streak`: work keeps being dropped.
 
@@ -514,9 +519,12 @@ again, so a lasting condition adds one finding per window rather than one per ro
 summary is recorded as usual. A finding that would be dropped (Ready is full or its item holds 500 findings) is
 dropped once per key per window: later rounds within 24 hours of that drop record no further `findings_dropped`.
 Loop health and the Monitors dialog show each check's settings and the findings it holds after the latest
-round; a check that reports nothing is clear. In this release no check fires, so turning a check on changes only
-what loop health shows. `workstream_flow_health_set` is forward-only; rollback requires restoring a
-pre-upgrade backup.
+round; a check that reports nothing is clear. A `stopped_loops` finding clears when its loop runs again and is
+healthy. While the loop stays stopped or failing the finding notifies once per window, as above; once it has cleared
+and fires again, that finding notifies again without waiting out the window. The loop remembers what cleared in
+memory only, so a restart of `serve` does not by itself renotify a lasting finding. `stage_age` and `drop_streak`
+do not fire yet, so turning them on changes only what loop health shows. `workstream_flow_health_set` is
+forward-only; rollback requires restoring a pre-upgrade backup.
 
 ## 3. Orchestrator and WIP limits
 
