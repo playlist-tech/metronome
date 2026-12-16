@@ -203,3 +203,17 @@ func TestReworkGuardActsOnUnrecordedRedHead(t *testing.T) {
 		t.Fatal(step)
 	}
 }
+
+// A released slice is claimable; a still-red head a person pushes to it is not one a run produced, so the guard stays quiet.
+func TestReworkGuardIgnoresPushedHeadOfReleasedSlice(t *testing.T) {
+	sl, snap, now := guardFixture()
+	sl.FailedHead = "aaa"
+	snap.HeadSHA = "bbb"
+	sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", At: now.Add(-time.Hour), Guard: flow.ReworkGuardRerun, Resolved: true, ReleasedAt: now}
+	if sl.ReworkGuardHeld() || sl.ReworkGuardHead("bbb") {
+		t.Fatal("fixture must be released")
+	}
+	if step := ReworkGuardStep(sl, snap, now.Add(time.Minute)); step.Kind != "" {
+		t.Fatalf("a manual push to a released slice must not rerun or ask: %v", step)
+	}
+}

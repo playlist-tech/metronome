@@ -342,3 +342,25 @@ func TestReworkGuardReleaseAtUnrecordedPushedHead(t *testing.T) {
 		t.Fatal("released slice was not claimable")
 	}
 }
+
+// Once the guard has released the slice, a head the provider reports that no run produced (a person pushing a still-red
+// head to the claimable rework slice) is not a head the guard may decide at.
+func TestReworkGuardIgnoresPushedHeadOfReleasedSlice(t *testing.T) {
+	h, id, head := finishedRework(t)
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardRelease, Detail: "required checks no longer fail at the held head"}))
+	pushed := "sha-person"
+	sl := h.slice(id)
+	if sl.ReworkGuardHeld() || sl.ReworkGuardHead(pushed) || !sl.ReworkGuardHead(head) {
+		t.Fatalf("a released slice must follow only its recorded head: %+v", sl.ReworkGuard)
+	}
+	for _, kind := range []string{flow.ReworkGuardRerun, flow.ReworkGuardAsk, flow.ReworkGuardRelease} {
+		_, err := h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: pushed, Kind: kind, Detail: "test"})
+		wantCode(t, err, flow.CodeConflict)
+	}
+	if n := openGuardAsks(h, id); n != 0 {
+		t.Fatalf("an ask was raised at a head no run produced: %d", n)
+	}
+	if h.claim("fixer").SliceID != id {
+		t.Fatal("released slice was not claimable")
+	}
+}

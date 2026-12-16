@@ -323,3 +323,25 @@ func TestPollReworkGuardFailsClosedAtPushedRedHead(t *testing.T) {
 		t.Fatalf("an unreadable required set at the pushed head must fail closed and say so: %+v", res)
 	}
 }
+
+// After the guard releases the slice, a person pushing a still-red head to it is no run's result: the poller neither
+// re-runs nor asks at that head, and the slice stays claimable.
+func TestPollReworkGuardIgnoresPushedHeadOfReleasedSlice(t *testing.T) {
+	fixture := guardedFixture(t)
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	fixture.now = fixture.now.Add(github.AttemptGrace)
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	if current := slice(t, fixture.engine); current.ReworkGuardHeld() {
+		t.Fatal(current.ReworkGuard)
+	}
+	fixture.head = "bbb"
+	fixture.checks("FAILURE", "2026-12-01T09:01:30Z")
+	wantRecorded(t, pollMerge(t, fixture.poller))
+	current := slice(t, fixture.engine)
+	if fixture.merges.reruns != 1 || openAsks(fixture) != 0 || current.ReworkGuardHeld() {
+		t.Fatal(fixture.merges, openAsks(fixture), current.ReworkGuard)
+	}
+	if _, ok := claimGuarded(t, fixture); !ok {
+		t.Fatal("released slice must stay claimable after a person's push")
+	}
+}

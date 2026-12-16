@@ -2774,9 +2774,9 @@ failing required checks, once per no-commit run; an open ask holds the slice. An
 also ends with no new commit on the same red head, the slice is held again and a fresh ask is raised, so rework never repeats unattended
 while the head and failure are unchanged. The guard acts on the head the provider reports, not only the recorded head: reconcile
 records a new head during rework only once its checks are green, so a run that pushed a still-red head and then ended leaves the
-recorded head at the head rework was sent back for. While that is so, the tracker treats the provider's head as the head the run
+recorded head at the head rework was sent back for. While the slice is held for that finished run (or its rerun at the provider's head is in flight), the tracker treats the provider's head as the head the run
 finished on: it holds the slice and reruns once, asks once, or releases at that head exactly as above, rather than holding with
-nothing able to decide. When the required set or rerun capability cannot be read, no
+nothing able to decide. Once the hold is lifted the slice is claimable and the guard follows only the recorded head: a still-red head a person pushes to it afterwards is not a run's result, so it triggers no rerun and no ask. When the required set or rerun capability cannot be read, no
 rerun and no ask fire, the slice stays held and the poll health notice records the incomplete read (fail closed). The after-approval rerun policy and its record are unchanged.
 
 `merge.approvers` is an owner-authored deterministic delegation rule, consistent with “rules decide

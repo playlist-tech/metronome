@@ -31,14 +31,21 @@ func (sl *Slice) ReworkRunFinished() bool {
 	return sl.StalledAt.After(sl.ReworkAt)
 }
 
-// ReworkGuardHead reports whether the loop guard may act on head: the recorded head, or, while the recorded head is still
-// the red head rework was sent back for, the head the provider reports. Reconcile records a new head during rework only
-// once its checks are green, so a run that pushed a still-red head leaves the recorded head behind.
+// ReworkGuardHead reports whether the loop guard may act on head: the recorded head, or, only while the guard holds the
+// slice for a finished run, the head the provider reports instead. Reconcile records a new head during rework only once
+// its checks are green, so a run that pushed a still-red head leaves the recorded head behind. Once the hold is lifted
+// no run produced the provider's head, so a person's push to a released, claimable slice is not acted on.
 func (sl *Slice) ReworkGuardHead(head string) bool {
 	if sl.PR == nil || head == "" {
 		return false
 	}
-	return head == sl.PR.HeadSHA || sl.FailedHead == sl.PR.HeadSHA
+	if head == sl.PR.HeadSHA {
+		return true
+	}
+	if attempt := sl.ReworkGuard; attempt != nil && attempt.HeadSHA == head && sl.reworkGuardRerunHeld() {
+		return true
+	}
+	return sl.ReworkGuardPending()
 }
 
 // ReworkGuardHeld reports whether the loop guard keeps the slice from being claimed: a failed-check re-run is in flight
@@ -50,7 +57,8 @@ func (sl *Slice) ReworkGuardHeld() bool {
 
 func (sl *Slice) reworkGuardRerunHeld() bool {
 	attempt := sl.ReworkGuard
-	return sl.Rework && sl.PR != nil && attempt != nil && attempt.Guard == ReworkGuardRerun && !attempt.Resolved && sl.ReworkGuardHead(attempt.HeadSHA)
+	return sl.Rework && sl.PR != nil && attempt != nil && attempt.Guard == ReworkGuardRerun && !attempt.Resolved &&
+		(attempt.HeadSHA == sl.PR.HeadSHA || sl.FailedHead == sl.PR.HeadSHA)
 }
 
 // ReworkGuardPending reports whether the latest rework run finished while the recorded head is still the red head it was
