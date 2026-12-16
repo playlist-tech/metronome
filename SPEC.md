@@ -532,7 +532,8 @@ the wait model) on the slice, or on its item, suppresses the finding; a review w
 slice's stage is its board column: Execute while it runs, is flagged or stalled, or is queued holding an
 Execute slot (Up next is no stage); Test while submitted or with its PR open, or Review while the workstream
 has Test off; Review while in review or approved. An item is checked on its own in Backlog (ready, not
-shelved), Refine, Plan, Deploy and Release; while it executes, its slices are checked instead. Time in a stage
+shelved), Refine, Plan, Deploy and Release; while it executes, its slices are checked instead. An item that
+flow health opened (source `metronome:flow_health`) is never checked, nor are its slices. Time in a stage
 counts from the event that put the item or slice there and is rebuilt from the event log on replay. A finding's
 key is the item or slice ID, so its dedupe key value is `stage_age.ID`; its tier is 1; its summary says why it
 fired, for example `acme/app#7 slice 2 in Review for 9h, threshold 4h, no open ask`; and its notification

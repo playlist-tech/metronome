@@ -238,7 +238,7 @@ func (s *State) StageAgeFindings(workstream string, now time.Time) []FlowFinding
 	add := func(id string, it *Item, slice *Slice, mark stageMark) {
 		threshold, on := thresholds.Threshold(mark.Stage)
 		age := now.Sub(mark.At)
-		if !on || age <= threshold || asked[id] || asked[it.ID] {
+		if !on || age <= threshold || asked[id] || asked[it.ID] || it.Source == FlowHealthSource {
 			return
 		}
 		subject := stageAgeRef(it)

@@ -1607,8 +1607,9 @@ leaves Open, and the check never reads that timeout.
 - **Stage.** A slice is in its board column: Execute while it runs, is flagged or stalled, or holds an Execute
   slot while queued (Up next counts as no stage); Test while submitted or with its PR open, or Review when the
   workstream has Test off; Review while in review or approved. An item is checked itself in Backlog (ready, not
-  shelved), Refine, Plan, Deploy and Release; while it executes, its slices are checked instead. Time counts from
-  the event that moved it into the stage.
+  shelved), Refine, Plan, Deploy and Release; while it executes, its slices are checked instead. An item that
+  flow health opened, and its slices, are never checked, so the check does not report on its own items. Time
+  counts from the event that moved it into the stage.
 - **Asks.** An open ask with an owner on the slice, or on its item, accounts for the wait and suppresses the
   finding. A review waiting on its approvers is not an ask.
 - **Finding.** The key is the item or slice ID (dedupe key value `stage_age.ID`), the tier is 1 and the summary

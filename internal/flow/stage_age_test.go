@@ -195,6 +195,32 @@ func TestStageAgeOpenItemOpensOneBacklogItemPerEpisode(t *testing.T) {
 	}
 }
 
+func TestStageAgeIgnoresTheBacklogItemsItOpened(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h")})
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{OpenItem: new(true)}}}))
+	h.backlog(1)
+	h.clock.advance(2 * time.Hour)
+	result := h.stageAgeRound()
+	wantEventTypes(t, result, flow.EvItemAdded, flow.EvFindingRecorded, flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+	if got := notices(t, result); got[0].ItemID != "I2" || got[0].Subject != "I1" {
+		t.Fatalf("notice = %+v", got)
+	}
+	if source := h.item("I2").Source; source != flow.FlowHealthSource {
+		t.Fatalf("opened item source = %q", source)
+	}
+
+	for range 3 {
+		h.clock.advance(2 * time.Hour)
+		if keys := findingKeys(h.stageAgeFindings()); len(keys) != 1 || keys[0] != "I1" {
+			t.Fatalf("findings = %v", keys)
+		}
+		wantEventTypes(t, h.stageAgeRound())
+	}
+	if n := workstreamView(h.eng, "default").Usage.Ready; n != 2 {
+		t.Fatalf("Ready = %d, want the stuck card and the one item opened for it", n)
+	}
+}
+
 func TestStageAgeFindingThatReachesNoTargetIsNotHeldAndFiresOnALaterRound(t *testing.T) {
 	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h")})
 	h.ok(h.eng.SetWorkstreamNotify(ctx(), "operator", "", "default", nil))
