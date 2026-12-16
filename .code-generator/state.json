@@ -43,6 +43,14 @@
   }
  ],
  "spec_reopened": false,
- "builders": [],
+ "builders": [
+  {
+   "repo": "playlist-tech/metronome",
+   "task": "task-24dfd45b",
+   "branch": "code-generator/cg-d1d837d1-metronome",
+   "dependsOn": "",
+   "deadline": "2026-12-16T21:53:31Z"
+  }
+ ],
  "pull_requests": []
 }
