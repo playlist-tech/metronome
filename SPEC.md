@@ -2768,7 +2768,7 @@ rather than finished, so the guard does not count it. If the provider says the f
 not been rerun, the tracker records the attempt in the slice's own per-head guard record, reruns once and holds the slice from claims. That record is separate from the after-approval re-run's, so neither spends the other's one attempt at a head. A
 repeat failure at that head, or no new result within 15 minutes, releases the hold and rework queues as before. The hold is also released
 when the slice leaves that rework: it returns to review (for example on the rerun's green result), or rework for another reason or after
-approval is queued, so later rework at the same head stays claimable. If a rerun is not possible,
+approval is queued, or the slice is parked, so later rework at the same head stays claimable. If a rerun is not possible,
 or the head's one rerun is spent and a further no-commit rework run follows, the tracker raises a `decide` ask to the item owner naming the
 failing required checks, once per no-commit run; an open ask holds the slice. Answering the ask lets one more rework run start; if it
 also ends with no new commit on the same red head, the slice is held again and a fresh ask is raised, so rework never repeats unattended

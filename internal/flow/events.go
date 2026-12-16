@@ -1516,6 +1516,7 @@ func (s *State) apply(e Event) error {
 			sl.Resume = ResumeAskTimedOut
 		}
 		sl.Status, sl.HoldsExecute, sl.HoldsReview, sl.Front, sl.StalledAt = SliceQueued, false, false, true, time.Time{}
+		sl.endReworkGuardHold(e.At)
 		sl.holdSavedReview = false
 		sl.MergeHold, sl.mergeHoldHandoff, sl.MergeHoldBypassHead = nil, nil, ""
 		sl.Version++

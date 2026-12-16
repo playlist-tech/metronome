@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -382,5 +383,26 @@ func TestReworkGuardReleasesRerunHoldAtHeadPushedDuringRerun(t *testing.T) {
 	}
 	if h.claim("fixer").SliceID != id {
 		t.Fatal("released slice was not claimable")
+	}
+}
+
+// The stall sweep parks a slice the guard's re-run still holds; parking ends the finished rework, so it releases the hold.
+func TestReworkGuardRerunHoldReleasedOnSliceParked(t *testing.T) {
+	state := flow.NewState()
+	head := "head-a"
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	sl := &flow.Slice{ID: "I1.1", Status: flow.SliceStalled, Rework: true, FailedHead: head, StalledAt: at.Add(-time.Hour),
+		PR:          &flow.PR{Repo: "acme/app", Number: 7, HeadSHA: head},
+		ReworkGuard: &flow.HeadAttempt{HeadSHA: head, Guard: flow.ReworkGuardRerun, At: at.Add(-time.Minute)}}
+	state.Slices[sl.ID] = sl
+	if !sl.ReworkGuardHeld() {
+		t.Fatalf("fixture must be held by the guard's re-run: %+v", sl.ReworkGuard)
+	}
+	if err := state.Apply(flow.Event{Type: flow.EvSliceParked, At: at, Data: json.RawMessage(`{"slice_id":"I1.1"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	sl = state.Slices[sl.ID]
+	if sl.Status != flow.SliceQueued || sl.ReworkGuardHeld() || !sl.ReworkGuard.Resolved || !sl.ReworkGuard.ReleasedAt.Equal(at) {
+		t.Fatalf("parking must release the guard's re-run hold: %s %+v", sl.Status, sl.ReworkGuard)
 	}
 }
