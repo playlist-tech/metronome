@@ -77,6 +77,8 @@ Single repository; no ordering.
   - `internal/github/merge_pr.go`, `internal/flow/merge.go`, `internal/github/human_review.go` and the review settings files are byte-identical to main by blob SHA.
 
 ## Acceptance checks
+Test names `TestReleaseSliceGateInherit`, `TestSliceReleaseGateOnThroughSetter` and `TestReleaseTextNoDependents` are CREATED by this change (builder may choose equivalent names and must report them). All other names exist at main 659fb46.
+
 - A1 (R1, metronome, level 1) `go test ./internal/flow -run 'TestReleaseSliceGateSetting|TestReleaseSliceGateInherit' -count=1` (T1, T3) → PASS. Against unchanged release.go → FAIL, with the "not yet implemented" error captured.
 - A2 (R1, metronome, level 1) `go test ./internal/cli -run TestWorkstreamSetReleaseSliceGate -count=1` (T2) → PASS; failed first.
 - A3 (R1, metronome, level 1) `go test ./internal/instance -run TestReleaseSliceGateConfig -count=1` (T4) → PASS; failed first.
