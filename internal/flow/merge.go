@@ -41,6 +41,35 @@ type MergeSettings struct {
 	ClassicProtection string `json:"classic_protection,omitempty"`
 	// "rework" is stored empty and omitted for the same byte-identical replay.
 	OnRedBeforeApproval string `json:"on_red_before_approval,omitempty"`
+	// The defaults (2 runs, no budget, 24h window) are stored as zero values and omitted for the same byte-identical replay.
+	ReworkRunCap       int    `json:"rework_run_cap,omitempty"`
+	ReworkBudget       int    `json:"rework_budget,omitempty"`
+	ReworkBudgetWindow string `json:"rework_budget_window,omitempty"`
+}
+
+const (
+	DefaultReworkRunCap       = 2
+	DefaultReworkBudgetWindow = 24 * time.Hour
+	maxReworkRuns             = 100
+	maxReworkBudgetWindow     = 30 * 24 * time.Hour
+)
+
+// ReworkRunLimit is how many consecutive rework runs may leave the same required checks failing with the same failure
+// signature before Metronome stops queuing rework for them.
+func (s MergeSettings) ReworkRunLimit() int {
+	if s.ReworkRunCap <= 0 {
+		return DefaultReworkRunCap
+	}
+	return s.ReworkRunCap
+}
+
+// ReworkBudgetLimit is how many rework runs a slice may start within the rolling window; zero means no budget.
+func (s MergeSettings) ReworkBudgetLimit() (int, time.Duration) {
+	window := DefaultReworkBudgetWindow
+	if duration, err := time.ParseDuration(s.ReworkBudgetWindow); err == nil && duration > 0 {
+		window = duration
+	}
+	return s.ReworkBudget, window
 }
 
 func DefaultMergeSettings() MergeSettings {
@@ -107,6 +136,9 @@ type PartialMergeSettings struct {
 	LandBeforeDependents *bool     `json:"land_before_dependents,omitempty"`
 	ClassicProtection    *string   `json:"classic_protection,omitempty"`
 	OnRedBeforeApproval  *string   `json:"on_red_before_approval,omitempty"`
+	ReworkRunCap         *int      `json:"rework_run_cap,omitempty"`
+	ReworkBudget         *int      `json:"rework_budget,omitempty"`
+	ReworkBudgetWindow   *string   `json:"rework_budget_window,omitempty"`
 }
 
 func (p PartialMergeSettings) Merge(settings MergeSettings) (MergeSettings, error) {
@@ -190,6 +222,40 @@ func (p PartialMergeSettings) MergeWith(settings MergeSettings, issues *validati
 			}
 		}
 	}
+	if p.ReworkRunCap != nil {
+		switch runs := *p.ReworkRunCap; {
+		case runs < 1 || runs > maxReworkRuns:
+			if issues.Add(validation.Path(path, "rework_run_cap"), fail(CodeInvalid, "invalid rework_run_cap: must be from 1 to %d", maxReworkRuns)) {
+				return settings
+			}
+		case runs == DefaultReworkRunCap:
+			settings.ReworkRunCap = 0
+		default:
+			settings.ReworkRunCap = runs
+		}
+	}
+	if p.ReworkBudget != nil {
+		if budget := *p.ReworkBudget; budget < 0 || budget > maxReworkRuns {
+			if issues.Add(validation.Path(path, "rework_budget"), fail(CodeInvalid, "invalid rework_budget: must be from 0 (off) to %d", maxReworkRuns)) {
+				return settings
+			}
+		} else {
+			settings.ReworkBudget = budget
+		}
+	}
+	if p.ReworkBudgetWindow != nil {
+		duration, err := time.ParseDuration(*p.ReworkBudgetWindow)
+		switch {
+		case err != nil || duration < time.Minute || duration > maxReworkBudgetWindow || duration%time.Second != 0:
+			if issues.Add(validation.Path(path, "rework_budget_window"), fail(CodeInvalid, "invalid rework_budget_window: must be a whole-second duration from 1m to 720h")) {
+				return settings
+			}
+		case duration == DefaultReworkBudgetWindow:
+			settings.ReworkBudgetWindow = ""
+		default:
+			settings.ReworkBudgetWindow = duration.String()
+		}
+	}
 	if p.HoldTimeout != nil {
 		duration, err := time.ParseDuration(*p.HoldTimeout)
 		if err != nil || duration <= 0 || duration > 7*24*time.Hour || duration%time.Second != 0 {
@@ -262,15 +328,16 @@ type HeadAttempt struct {
 }
 
 type mergeRequest struct {
-	SliceID    string    `json:"slice_id"`
-	HeadSHA    string    `json:"head_sha"`
-	FailedAt   time.Time `json:"failed_at,omitzero"`
-	Reason     string    `json:"reason,omitempty"`
-	Detail     string    `json:"detail,omitempty"`
-	BaseSHA    string    `json:"base_sha,omitempty"`
-	Attempt    int       `json:"attempt,omitempty"`
-	Permission bool      `json:"permission,omitempty"`
-	TimedOut   bool      `json:"timed_out,omitempty"`
+	SliceID    string         `json:"slice_id"`
+	HeadSHA    string         `json:"head_sha"`
+	FailedAt   time.Time      `json:"failed_at,omitzero"`
+	Reason     string         `json:"reason,omitempty"`
+	Detail     string         `json:"detail,omitempty"`
+	BaseSHA    string         `json:"base_sha,omitempty"`
+	Attempt    int            `json:"attempt,omitempty"`
+	Permission bool           `json:"permission,omitempty"`
+	TimedOut   bool           `json:"timed_out,omitempty"`
+	Failing    *FailingChecks `json:"failing,omitempty"`
 }
 
 func (d *decider) mergeHead(sliceID, headSHA string) (*Slice, error) {
@@ -329,6 +396,9 @@ func (e *Engine) ChecksRerunRequested(ctx context.Context, actor, requestID, sli
 		if sl.ChecksRerun != nil && sl.ChecksRerun.HeadSHA == headSHA {
 			return fail(CodeConflict, "already attempted at this head")
 		}
+		if sl.BaseRedHeld(headSHA) {
+			return fail(CodeConflict, "required checks at %s are also red on the base branch; a re-run cannot help", headSHA)
+		}
 		d.emit(EvChecksRerunRequested, mergeRequest{SliceID: sliceID, HeadSHA: headSHA, FailedAt: failedAt})
 		return nil
 	})
@@ -350,7 +420,7 @@ type ReworkOutcome struct {
 	TimedOut   bool
 }
 
-func (e *Engine) PRRework(ctx context.Context, actor, requestID, sliceID, headSHA, reason, detail string, outcome ReworkOutcome) (Result, error) {
+func (e *Engine) PRRework(ctx context.Context, actor, requestID, sliceID, headSHA, reason, detail string, outcome ReworkOutcome, failing ...*FailingChecks) (Result, error) {
 	ctx = e.requirePermission(ctx, "github", Subject{}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		sl, err := d.mergeHead(sliceID, headSHA)
@@ -378,11 +448,18 @@ func (e *Engine) PRRework(ctx context.Context, actor, requestID, sliceID, headSH
 		if reason == ResumeChecksFailedAfterApproval && !approvedFailure(sl) {
 			return fail(CodeConflict, "head is not approved with failing checks")
 		}
+		if reason == ResumeChecksFailedAfterApproval && sl.BaseRedHeld(headSHA) {
+			return fail(CodeConflict, "required checks at %s are also red on the base branch; no rework is queued while the base stays red", headSHA)
+		}
+		var observed *FailingChecks
+		if len(failing) > 0 && reason == ResumeChecksFailedAfterApproval {
+			observed = normalizeFailing(failing[0])
+		}
 		if err := ValidateReplyNotes([]ReviewReply{{Note: detail}}); err != nil {
 			return err
 		}
 		request := mergeRequest{SliceID: sliceID, HeadSHA: headSHA, Reason: reason, Detail: detail,
-			BaseSHA: outcome.BaseSHA, Attempt: outcome.Attempt, Permission: outcome.Permission, TimedOut: outcome.TimedOut}
+			BaseSHA: outcome.BaseSHA, Attempt: outcome.Attempt, Permission: outcome.Permission, TimedOut: outcome.TimedOut, Failing: observed}
 		baseCapped := outcome.BaseSHA != "" && slices.Contains(sl.PermissionReworkBases, outcome.BaseSHA)
 		if (outcome.Permission && outcome.BaseSHA == "") || (baseCapped && (outcome.Permission || outcome.TimedOut)) {
 			d.emit(EvBranchUpdateRefused, request)

@@ -1359,7 +1359,10 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   is settled: a complete read, no pending replies, and no unanswered trusted review thread. A rework event ID
   binds a request to restoring that occurrence at the recorded head; a manual restore without one targets the current
   occurrence. Metronome reruns checks at most once per head, whether the re-run happened before approval
-  under `merge.on_red_before_approval: rerun_then_rework` (section 7) or after it.
+  under `merge.on_red_before_approval: rerun_then_rework` (section 7) or after it. A head whose failing
+  required checks are also red on the base branch is neither re-run nor reworked while the base stays red,
+  and an unreadable base result holds both; rework also stops at `merge.rework_run_cap` runs with an
+  unchanged failure and at the `merge.rework_budget` cap, each with one ask to the item owner (section 7).
   With `merge.on_behind: update`, `merge.update_behind` defaults to `approved`: the tracker allows a
   branch update only after approval. `always` also allows updates before approval. In `approved` mode a
   mergeable BEHIND PR can be ready for human review but is not ready to merge. Red checks after approval
@@ -2867,7 +2870,39 @@ rerun capability cannot be read, no re-run happens and no rework is queued for t
 health notice records the incomplete read (fail closed) until a later read decides. Draft PRs and approved heads are unaffected;
 `merge.on_red_after_approval` still governs approved heads. Non-Actions suites (commit statuses and other apps' check runs) are not
 re-requested on either path: the provider reports them as not rerunnable and the head goes to rework with that reason. This decides
-the earlier open question of whether non-Actions suites should be re-requested.
+the earlier open question of whether non-Actions suites should be re-requested; the open item recorded in the frozen DECISIONS.md is
+superseded by this decision.
+
+**Base-red checks (checks provider reports, tracker decides).** For each failing required check at an open PR's head, the provider
+also reports that same check's latest result on the PR's base branch: the base branch's current head commit and, per failing check,
+whether the same check (matched by kind, workflow, name or status context) is red, green, running or absent there. GitHub Actions
+reads it from the base ref's head commit (`pullRequest.baseRef.target` and its `statusCheckRollup`). The tracker classifies the
+failure: when every failing required check is also red on the base, a re-run cannot help and rework cannot fix it, so the tracker
+raises one `decide` ask to the item owner naming the checks, the head and the base head, records no failed checks, and refuses every
+re-run (before or after approval, and the rework loop guard's) and every checks rework for that head while it stays red; a checks
+rework already queued at that head is held from claims. The ask is deduplicated per base head and check: further polls of the same
+red base raise nothing, and a new base head that is still red replaces the ask with one for that base head. The ask clears when a
+failing check turns green or absent on the base, or when the PR head moves. A check red on the head but green or absent on the base
+is the PR's: the head follows the ordinary re-run and rework paths above, as does a mixed set in which at least one failing check is
+green or absent on the base. While a failing check's base result is still running, nothing is re-run, reworked or asked. When the
+base result cannot be read (the read fails, the base ref is missing, or the provider does not report base results), no re-run and no
+classification happen, nothing is recorded for that head and the poll health notice names the PR (fail closed) until a later read
+decides.
+
+**Rework run cap and rework budget.** Each provider-reported failure carries the failing required checks and a failure signature
+(each check's conclusion or status state). The tracker counts the rework runs started for failing checks since that failing set and
+signature were first seen, whether those runs pushed commits or ended without one. When `merge.rework_run_cap` consecutive runs
+(default 2, stored empty; 1 to 100) have left the same required checks failing with the same signature, no further rework run can be
+claimed and the tracker raises one `decide` ask to the item owner naming the failing checks, the signature, the head and how many
+runs have gone. The ask is not raised while the rework loop guard holds the slice or another ask holds it, so a slice carries one
+such ask at a time. It clears, and the count restarts, when the failing set or signature changes, when the required checks turn
+green, or when the owner answers (an answer to any `decide` ask on the slice restarts the count). `merge.rework_budget` (default 0,
+off) caps the rework runs of any reason a slice may start within the rolling `merge.rework_budget_window` (default 24h, stored empty;
+1m to 720h), however those runs end. At the cap no further rework run can be claimed and the tracker raises one ask per window; only
+the owner's answer clears it, and runs before the answer no longer count. When the failure signature cannot be read (the required
+set was unreadable) after a counted rework run, or the run count cannot be read (a rework run started before the slice's failures
+carried provider reports), no further rework is queued and one ask is raised (fail closed). A failure recorded without a provider
+report starts no count.
 
 `merge.approvers` is an owner-authored deterministic delegation rule, consistent with “rules decide
 approvals”. Prefer rules-gated approvers that enforce repository policy; advisory AI reviewers alone

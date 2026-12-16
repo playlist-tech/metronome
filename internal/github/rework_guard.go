@@ -35,6 +35,12 @@ func ReworkGuardStep(sl flow.Slice, snap *Snapshot, now time.Time) Step {
 	}
 	attempt := sl.ReworkGuard
 	atHead := attempt != nil && attempt.HeadSHA == snap.HeadSHA
+	if snap.HeadChecks == ChecksFailure && snap.BaseHold != "" {
+		if !sl.ReworkGuardHeld() {
+			return Step{}
+		}
+		return Step{Kind: "wait", Detail: "rework loop guard held: base-branch results hold re-runs and rework (" + snap.BaseHold + ")"}
+	}
 	if attempt != nil && attempt.Guard == flow.ReworkGuardRerun && !attempt.Resolved && !atHead && sl.ReworkGuardHeld() {
 		// The provider's head moved while the re-run was in flight (a person pushed), so the re-run no longer describes
 		// the live head and its result would never arrive; lift the hold rather than leave the slice unclaimable.

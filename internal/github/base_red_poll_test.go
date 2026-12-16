@@ -1,0 +1,291 @@
+package github_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/github"
+)
+
+func baseBuild(result string) string {
+	return fmt.Sprintf(`{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":%q,"startedAt":"2026-12-01T08:00:00Z","checkSuite":{"workflowRun":{"databaseId":9,"workflow":{"name":"CI"}}}}`, result)
+}
+
+func checksFailures(t *testing.T, eng *flow.Engine) []json.RawMessage {
+	t.Helper()
+	var failing []json.RawMessage
+	for _, event := range eng.EventsAfter(0, 0) {
+		if event.Type != flow.EvChecksCompleted {
+			continue
+		}
+		var data struct {
+			Success bool            `json:"success"`
+			Failing json.RawMessage `json:"failing"`
+		}
+		if err := json.Unmarshal(event.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		if !data.Success {
+			failing = append(failing, data.Failing)
+		}
+	}
+	return failing
+}
+
+func TestPollBaseRedRaisesOneAskWithoutRerunOrRework(t *testing.T) {
+	for _, rerunFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rerun before approval %v", rerunFirst), func(t *testing.T) {
+			fixture := newChecksPollFixture(t)
+			if rerunFirst {
+				rerunBeforeApproval(t, fixture)
+			}
+			fixture.checks("FAILURE", buildFailureAt)
+			fixture.baseNodes = baseBuild("FAILURE")
+			first := pollMerge(t, fixture.poller)
+			wantRecorded(t, first, "pr-opened", "base-checks")
+			if !strings.Contains(strings.Join(first.Notes, "\n"), "also red on the base branch") {
+				t.Fatal(first.Notes)
+			}
+			current := slice(t, fixture.engine)
+			if current.Status != flow.SlicePROpen || current.Rework || current.ChecksRerun != nil || fixture.merges.reruns != 0 {
+				t.Fatalf("base-red head was re-run or sent to rework: %s rework=%v merges=%+v", current.Status, current.Rework, fixture.merges)
+			}
+			if current.BaseRed == nil || current.BaseRed.BaseSHA != baseHeadSHA || !slices.Equal(current.BaseRed.Checks, []string{"build"}) || openAsks(fixture) != 1 {
+				t.Fatalf("want one base-red ask, got %+v and %d asks", current.BaseRed, openAsks(fixture))
+			}
+			for range 2 {
+				fixture.now = fixture.now.Add(time.Hour)
+				wantRecorded(t, pollMerge(t, fixture.poller))
+			}
+			if openAsks(fixture) != 1 || fixture.merges.reruns != 0 || len(checksFailures(t, fixture.engine)) != 0 || slice(t, fixture.engine).Rework {
+				t.Fatal("a still-red base must not raise another ask, re-run or rework", openAsks(fixture), fixture.merges)
+			}
+
+			fixture.baseHead = strings.Repeat("c", 40)
+			wantRecorded(t, pollMerge(t, fixture.poller), "base-checks")
+			if openAsks(fixture) != 1 || slice(t, fixture.engine).BaseRed.BaseSHA != fixture.baseHead {
+				t.Fatal("a new base head that is still red replaces the ask")
+			}
+		})
+	}
+}
+
+func TestPollBaseRedClearsWhenBaseTurnsGreen(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("FAILURE", buildFailureAt)
+	fixture.baseNodes = baseBuild("FAILURE")
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "base-checks")
+	fixture.baseNodes = baseBuild("SUCCESS")
+	wantRecorded(t, pollMerge(t, fixture.poller), "base-checks", "checks")
+	current := slice(t, fixture.engine)
+	if openAsks(fixture) != 0 || current.BaseRed != nil {
+		t.Fatalf("base-green must clear the ask: %+v", current.BaseRed)
+	}
+	if current.Status != flow.SliceStalled || !current.Rework || current.ReworkReason != flow.ResumeChecksFailed {
+		t.Fatalf("a check green on the base is the PR's and follows the ordinary rework path: %s %v", current.Status, current.Rework)
+	}
+}
+
+func TestPollBaseRedClearsWhenHeadMoves(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("FAILURE", buildFailureAt)
+	fixture.baseNodes = baseBuild("FAILURE")
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "base-checks")
+	fixture.head = "ddd"
+	fixture.checks("SUCCESS", fixture.now.Format(time.RFC3339))
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks", "ready-for-review")
+	if current := slice(t, fixture.engine); openAsks(fixture) != 0 || current.BaseRed != nil || current.PR.HeadSHA != "ddd" {
+		t.Fatalf("head move must clear the base-red ask: %+v", current.BaseRed)
+	}
+}
+
+func TestPollRedOnHeadOnlyFollowsOrdinaryPath(t *testing.T) {
+	for name, base := range map[string]string{"green on base": baseBuild("SUCCESS"), "absent on base": ""} {
+		t.Run(name, func(t *testing.T) {
+			fixture := newChecksPollFixture(t)
+			fixture.checks("FAILURE", buildFailureAt)
+			fixture.baseNodes = base
+			wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
+			wantChecksRework(t, fixture.engine, "")
+			if fixture.baseReads != 1 || openAsks(fixture) != 0 {
+				t.Fatal(fixture.baseReads, openAsks(fixture))
+			}
+			failing := checksFailures(t, fixture.engine)
+			if len(failing) != 1 || string(failing[0]) != `{"checks":["build"],"signature":"build=FAILURE"}` {
+				t.Fatalf("the failure must carry the provider's failing checks and signature: %s", failing)
+			}
+		})
+	}
+}
+
+func TestPollBaseRedWaitsWhileBaseIsRunning(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("FAILURE", buildFailureAt)
+	fixture.baseNodes = `{"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","startedAt":"2026-12-01T08:00:00Z","checkSuite":{"workflowRun":{"databaseId":9,"workflow":{"name":"CI"}}}}`
+	res := pollMerge(t, fixture.poller)
+	wantRecorded(t, res, "pr-opened")
+	if !strings.Contains(strings.Join(res.Notes, "\n"), "still running on the base branch") || slice(t, fixture.engine).Rework || openAsks(fixture) != 0 {
+		t.Fatal(res.Notes)
+	}
+}
+
+func TestPollUnreadableBaseFailsClosed(t *testing.T) {
+	for _, rerunFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rerun before approval %v", rerunFirst), func(t *testing.T) {
+			fixture := newChecksPollFixture(t)
+			if rerunFirst {
+				rerunBeforeApproval(t, fixture)
+			}
+			fixture.checks("FAILURE", buildFailureAt)
+			fixture.baseError = fmt.Errorf("read failed: ghs_%s", strings.Repeat("x", 36))
+			res := pollMerge(t, fixture.poller)
+			wantRecorded(t, res, "pr-opened")
+			notes := strings.Join(res.Notes, "\n")
+			if !slices.Equal(res.BaseChecksUnavailable, []string{"acme/app#7"}) || !strings.Contains(notes, "no re-run, no rework") || strings.Contains(notes, "ghs_") {
+				t.Fatal(res.BaseChecksUnavailable, notes)
+			}
+			current := slice(t, fixture.engine)
+			if current.Status != flow.SlicePROpen || current.Rework || current.ChecksRerun != nil || fixture.merges.reruns != 0 || openAsks(fixture) != 0 {
+				t.Fatalf("an unreadable base result must fire neither re-run nor rework: %s %v %+v", current.Status, current.Rework, fixture.merges)
+			}
+			fixture.baseError = nil
+			if rerunFirst {
+				wantRecorded(t, pollMerge(t, fixture.poller), "checks-rerun")
+			} else {
+				wantRecorded(t, pollMerge(t, fixture.poller), "checks")
+			}
+		})
+	}
+}
+
+func TestPollProviderWithoutBaseResultsFailsClosed(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.poller.Source = struct {
+		branchOnlySource
+		github.RequiredCheckReader
+	}{branchOnlySource{fixture.gh}, fixture.gh}
+	fixture.checks("FAILURE", buildFailureAt)
+	res := pollMerge(t, fixture.poller)
+	wantRecorded(t, res, "pr-opened")
+	if !slices.Equal(res.BaseChecksUnavailable, []string{"acme/app#7"}) || slice(t, fixture.engine).Rework {
+		t.Fatal(res.BaseChecksUnavailable, res.Notes)
+	}
+}
+
+func TestPollReworkGuardDoesNotRerunBaseRedHead(t *testing.T) {
+	fixture := guardedFixture(t)
+	fixture.baseNodes = baseBuild("FAILURE")
+	res := pollMerge(t, fixture.poller)
+	wantRecorded(t, res, "base-checks")
+	if fixture.merges.reruns != 0 || !strings.Contains(strings.Join(res.Notes, "\n"), "rework loop guard held: base-branch results hold") {
+		t.Fatal(fixture.merges, res.Notes)
+	}
+	if _, ok := claimGuarded(t, fixture); ok {
+		t.Fatal("rework claimed at a base-red head")
+	}
+	fixture.baseNodes = baseBuild("SUCCESS")
+	wantRecorded(t, pollMerge(t, fixture.poller), "base-checks", "rework-guard")
+	if fixture.merges.reruns != 1 || openAsks(fixture) != 0 {
+		t.Fatal("once the base is green the guard decides as before", fixture.merges, openAsks(fixture))
+	}
+}
+
+func TestPollUnreadRequiredSetReportsUnreadSignature(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("FAILURE", buildFailureAt)
+	fixture.unavailable = true
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
+	failing := checksFailures(t, fixture.engine)
+	if len(failing) != 1 || string(failing[0]) != `{}` || fixture.baseReads != 0 {
+		t.Fatalf("an unread required set must report no failure signature: %s", failing)
+	}
+	if streak := slice(t, fixture.engine).ChecksStreak; streak == nil || streak.Unread == "" {
+		t.Fatal(streak)
+	}
+}
+
+func TestBaseChecksRead(t *testing.T) {
+	required := `{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-01T09:00:00Z","isRequired":true,"checkSuite":{"workflowRun":{"databaseId":1,"workflow":{"name":"CI"}}}},` +
+		`{"__typename":"StatusContext","context":"policy","state":"ERROR","createdAt":"2026-12-01T09:00:00Z","isRequired":true},` +
+		`{"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-01T09:00:00Z","isRequired":false,"checkSuite":{"workflowRun":{"databaseId":2,"workflow":{"name":"CI"}}}}`
+	read := func(base string) (*github.Snapshot, error) {
+		var queries []string
+		gh := github.GH{Run: func(_ context.Context, args ...string) ([]byte, error) {
+			query := strings.Join(args, " ")
+			queries = append(queries, query)
+			if strings.Contains(query, "isRequired") {
+				return requiredNodesPage("aaa", required), nil
+			}
+			return []byte(base), nil
+		}}
+		snap := &github.Snapshot{Repo: "acme/app", Number: 7, HeadSHA: "aaa"}
+		if err := gh.RequiredChecks(t.Context(), snap); err != nil {
+			t.Fatal(err)
+		}
+		if snap.FailureSignature != "build=FAILURE, policy=ERROR" || !slices.Equal(snap.FailingChecks, []string{"build", "policy"}) {
+			t.Fatal(snap.FailureSignature, snap.FailingChecks)
+		}
+		err := gh.BaseChecks(t.Context(), snap)
+		if len(queries) != 2 || !strings.Contains(queries[1], "baseRef{target{oid") {
+			t.Fatal(queries)
+		}
+		return snap, err
+	}
+	snap, err := read(string(baseNodesPage("aaa", baseHeadSHA, baseBuild("FAILURE")+`,{"__typename":"StatusContext","context":"policy","state":"SUCCESS","createdAt":"2026-12-01T08:00:00Z"}`)))
+	want := []flow.BaseCheck{{Name: "build", State: flow.BaseCheckFailure}, {Name: "policy", State: flow.BaseCheckSuccess}}
+	if err != nil || !snap.BaseBranchRead || snap.BaseBranchHead != baseHeadSHA || !slices.Equal(snap.BaseBranchChecks, want) {
+		t.Fatal(snap.BaseBranchChecks, err)
+	}
+	snap, err = read(`{"data":{"repository":{"pullRequest":{"headRefOid":"aaa","baseRef":{"target":{"oid":"` + baseHeadSHA + `","statusCheckRollup":null}}}}}}`)
+	want = []flow.BaseCheck{{Name: "build", State: flow.BaseCheckAbsent}, {Name: "policy", State: flow.BaseCheckAbsent}}
+	if err != nil || !snap.BaseBranchRead || !slices.Equal(snap.BaseBranchChecks, want) {
+		t.Fatal("a base head with no checks reports every check absent", snap.BaseBranchChecks, err)
+	}
+	for name, response := range map[string]string{
+		"no base ref":   `{"data":{"repository":{"pullRequest":{"headRefOid":"aaa","baseRef":null}}}}`,
+		"head moved":    string(baseNodesPage("bbb", baseHeadSHA, "")),
+		"graphql error": `{"errors":[{"message":"boom"}]}`,
+		"no rollup":     `{"data":{"repository":{"pullRequest":{"headRefOid":"aaa","baseRef":{"target":{"oid":"` + baseHeadSHA + `"}}}}}}`,
+		"bad base oid":  string(baseNodesPage("aaa", "not-a-sha", "")),
+		"truncated":     `{"data":{"repository":{"pullRequest":{"headRefOid":"aaa","baseRef":{"target":{"oid":"` + baseHeadSHA + `","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true},"nodes":[]}}}}}}}}`,
+	} {
+		if snap, err := read(response); err == nil || snap.BaseBranchRead {
+			t.Fatalf("%s: want an unreadable base result, got %+v", name, snap.BaseBranchChecks)
+		}
+	}
+}
+
+func TestPollReworkRunCapStopsPushedRunsWithUnchangedFailures(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("FAILURE", buildFailureAt)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
+	for _, head := range []string{"bbb", "ccc"} {
+		claim, ok := claimGuarded(t, fixture)
+		if !ok {
+			t.Fatalf("rework run before %s was not claimable", head)
+		}
+		fixture.now = fixture.now.Add(time.Minute)
+		res, err := fixture.engine.Submit(t.Context(), "laptop", "", claim.RunID, "metronome/I1.1")
+		must(t, res, err)
+		fixture.head = head
+		fixture.checks("FAILURE", fixture.now.Format(time.RFC3339))
+		wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
+	}
+	if streak := slice(t, fixture.engine).ChecksStreak; streak == nil || streak.Runs != 2 || streak.Signature != "build=FAILURE" {
+		t.Fatalf("want two counted runs with an unchanged signature, got %+v", streak)
+	}
+	if _, ok := claimGuarded(t, fixture); ok {
+		t.Fatal("a third rework run started with the same required checks failing")
+	}
+	result, err := fixture.engine.Tick(t.Context())
+	must(t, result, err)
+	if openAsks(fixture) != 1 {
+		t.Fatalf("want one ask at the run cap, got %d", openAsks(fixture))
+	}
+}

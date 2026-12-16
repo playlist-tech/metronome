@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/githubapp"
 	"github.com/jystringfellow/metronome/internal/processenv"
 )
@@ -75,25 +76,33 @@ type Snapshot struct {
 	FailedAt              time.Time
 	Unrerunnable          []string
 	FailingChecks         []string
-	Repo                  string
-	Number                int
-	WebURL                string
-	HeadSHA               string
-	BaseSHA               string
-	ChangedFiles          *int
-	HeadAuthor            string
-	Draft                 bool
-	State                 PRState
-	HeadChecks            Checks
-	ChecksGreenAt         time.Time
-	Reviews               []Review
-	ReviewsIncomplete     bool
-	ReviewsGap            Gap
-	MergedBy              string
-	MergeCommit           string
-	MergedAt              time.Time
-	ClosedAt              time.Time
-	UpdatedAt             time.Time
+	FailureSignature      string
+	failingKeys           map[[4]string]string
+	// BaseBranchRead, BaseBranchHead and BaseBranchChecks carry the base branch's latest result for each failing
+	// required check; BaseHold is "unread", "wait" or "red" while those results hold re-runs and rework.
+	BaseBranchRead    bool
+	BaseBranchHead    string
+	BaseBranchChecks  []flow.BaseCheck
+	BaseHold          string
+	Repo              string
+	Number            int
+	WebURL            string
+	HeadSHA           string
+	BaseSHA           string
+	ChangedFiles      *int
+	HeadAuthor        string
+	Draft             bool
+	State             PRState
+	HeadChecks        Checks
+	ChecksGreenAt     time.Time
+	Reviews           []Review
+	ReviewsIncomplete bool
+	ReviewsGap        Gap
+	MergedBy          string
+	MergeCommit       string
+	MergedAt          time.Time
+	ClosedAt          time.Time
+	UpdatedAt         time.Time
 }
 
 type Source interface {

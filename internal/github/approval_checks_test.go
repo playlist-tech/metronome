@@ -35,6 +35,12 @@ func (source *approvalCheckSource) RequiredChecks(ctx context.Context, snap *git
 	return github.GH{Run: func(context.Context, ...string) ([]byte, error) { return []byte(page), nil }}.RequiredChecks(ctx, snap)
 }
 
+func (source *approvalCheckSource) BaseChecks(ctx context.Context, snap *github.Snapshot) error {
+	return github.GH{Run: func(context.Context, ...string) ([]byte, error) {
+		return baseNodesPage(snap.HeadSHA, baseHeadSHA, ""), nil
+	}}.BaseChecks(ctx, snap)
+}
+
 func approvalChecksSetting(t *testing.T, eng *flow.Engine) {
 	t.Helper()
 	r, err := eng.SetReviewSettings(t.Context(), "operator", "", "default", flow.PartialReviewSettings{ApprovalChecks: new([]string{"Approval count", "Required review"})})

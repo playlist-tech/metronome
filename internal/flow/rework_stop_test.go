@@ -1,0 +1,234 @@
+package flow_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jystringfellow/metronome/internal/flow"
+)
+
+var buildFailing = &flow.FailingChecks{Checks: []string{"build"}, Signature: "build=FAILURE"}
+
+func failChecks(h *harness, id, head string, failing *flow.FailingChecks) {
+	h.t.Helper()
+	h.ok(h.eng.ChecksCompletedObserved(ctx(), "github", "", id, head, false, false, "", failing))
+}
+
+// pushedRework claims the slice's rework run, which pushes head and ends; the new head's checks then fail as reported.
+func pushedRework(h *harness, id, head string, failing *flow.FailingChecks) {
+	h.t.Helper()
+	run := h.claim("fixer")
+	if run.SliceID != id {
+		h.t.Fatalf("claimed %s, want %s", run.SliceID, id)
+	}
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.Submit(ctx(), "fixer", "", run.RunID, "metronome/"+id))
+	h.newHead(id, head)
+	failChecks(h, id, head, failing)
+}
+
+func claimRefused(h *harness) bool {
+	h.t.Helper()
+	r, err := h.eng.Claim(ctx(), "fixer", "", "fixer", "", "")
+	if err != nil {
+		return flow.CodeOf(err) == flow.CodeNoWork || flow.CodeOf(err) == flow.CodeConflict
+	}
+	_, ok := flow.ClaimFrom(r)
+	return !ok
+}
+
+func TestReworkRunCapStopsPushedRunsWithUnchangedFailures(t *testing.T) {
+	h, id, head := inReview(t)
+	failChecks(h, id, head, buildFailing)
+	pushedRework(h, id, "sha-2", buildFailing)
+	if sl := h.slice(id); sl.ChecksStreak == nil || sl.ChecksStreak.Runs != 1 || reworkStop(h, id) != "" {
+		t.Fatalf("one run must not stop rework: %+v", sl.ChecksStreak)
+	}
+	pushedRework(h, id, "sha-3", buildFailing)
+	if stop := reworkStop(h, id); stop != flow.ReworkStopRunCap {
+		t.Fatalf("two runs with the same failing set must stop rework, got %q", stop)
+	}
+	if !claimRefused(h) {
+		t.Fatal("a third rework run started")
+	}
+	h.ok(h.eng.Tick(ctx()))
+	h.ok(h.eng.Tick(ctx()))
+	asks := openDecideAsks(h, id)
+	if len(asks) != 1 || asks[0].Owner != "pat" {
+		t.Fatalf("want exactly one ask to the owner, got %+v", asks)
+	}
+	for _, want := range []string{"2 rework runs", "acme/app#10", "sha-3", "build", "build=FAILURE"} {
+		if !strings.Contains(asks[0].Question, want) {
+			t.Fatalf("ask %q does not name %q", asks[0].Question, want)
+		}
+	}
+
+	failChecks(h, id, "sha-3", &flow.FailingChecks{Checks: []string{"build", "lint"}, Signature: "build=FAILURE, lint=FAILURE"})
+	if asks := openDecideAsks(h, id); len(asks) != 0 || reworkStop(h, id) != "" {
+		t.Fatalf("a changed failing set must clear the ask and allow rework: %+v", asks)
+	}
+	if h.claim("fixer").SliceID != id {
+		t.Fatal("rework did not resume after the failing set changed")
+	}
+}
+
+func TestReworkRunCapCountsNoCommitRuns(t *testing.T) {
+	h, id, head := inReview(t)
+	failChecks(h, id, head, buildFailing)
+	for range 2 {
+		run := h.claim("fixer")
+		h.clock.advance(time.Minute)
+		h.ok(h.eng.ReleaseRun(ctx(), "fixer", "", run.RunID))
+		h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardRelease, Detail: "re-run reported no new result within 15m"}))
+	}
+	if stop := reworkStop(h, id); stop != flow.ReworkStopRunCap || !claimRefused(h) {
+		t.Fatalf("two no-commit runs at an unchanged red head must stop rework, got %q", stop)
+	}
+	h.ok(h.eng.Tick(ctx()))
+	asks := openDecideAsks(h, id)
+	if len(asks) != 1 {
+		t.Fatalf("want one ask, got %+v", asks)
+	}
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", asks[0].ID, "try once more"))
+	if sl := h.slice(id); sl.ChecksStreak.Runs != 0 || reworkStop(h, id) != "" {
+		t.Fatalf("the owner's answer must clear the stop: %+v", sl.ChecksStreak)
+	}
+	if h.claim("fixer").SliceID != id {
+		t.Fatal("rework did not resume after the owner answered")
+	}
+}
+
+func TestReworkRunCapIsConfigurable(t *testing.T) {
+	h, id, head := inReview(t)
+	runs := 3
+	h.ok(h.eng.SetMergeSettings(ctx(), "operator", "", "default", flow.PartialMergeSettings{ReworkRunCap: &runs}))
+	failChecks(h, id, head, buildFailing)
+	pushedRework(h, id, "sha-2", buildFailing)
+	pushedRework(h, id, "sha-3", buildFailing)
+	if reworkStop(h, id) != "" {
+		t.Fatal("a cap of 3 stopped after 2 runs")
+	}
+	pushedRework(h, id, "sha-4", buildFailing)
+	if reworkStop(h, id) != flow.ReworkStopRunCap {
+		t.Fatal("a cap of 3 did not stop after 3 runs")
+	}
+}
+
+func TestReworkRunCapClearsWhenChecksTurnGreen(t *testing.T) {
+	h, id, head := inReview(t)
+	failChecks(h, id, head, buildFailing)
+	pushedRework(h, id, "sha-2", buildFailing)
+	pushedRework(h, id, "sha-3", buildFailing)
+	h.ok(h.eng.Tick(ctx()))
+	if len(openDecideAsks(h, id)) != 1 {
+		t.Fatal("no ask at the cap")
+	}
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-3", true))
+	if asks := openDecideAsks(h, id); len(asks) != 0 || h.slice(id).ChecksStreak != nil {
+		t.Fatalf("green checks must clear the ask and the count: %+v %+v", asks, h.slice(id).ChecksStreak)
+	}
+}
+
+func TestReworkStopFailsClosedOnUnreadSignature(t *testing.T) {
+	h, id, head := inReview(t)
+	failChecks(h, id, head, buildFailing)
+	pushedRework(h, id, "sha-2", &flow.FailingChecks{})
+	if stop := reworkStop(h, id); stop != flow.ReworkStopUnread || !claimRefused(h) {
+		t.Fatalf("an unread failure signature after a rework run must stop rework, got %q", stop)
+	}
+	h.ok(h.eng.Tick(ctx()))
+	if asks := openDecideAsks(h, id); len(asks) != 1 || !strings.Contains(asks[0].Question, "failure signature") {
+		t.Fatalf("want one ask naming the unread signature, got %+v", asks)
+	}
+}
+
+func TestReworkStopFailsClosedOnUnreadRunCount(t *testing.T) {
+	h, id, head := inReview(t)
+	// A failure recorded without a provider report leaves the run it queues uncounted.
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, head, false))
+	pushedRework(h, id, "sha-2", buildFailing)
+	sl := h.slice(id)
+	if sl.ChecksStreak == nil || sl.ChecksStreak.Unread != "run count" {
+		t.Fatalf("want an unread run count, got %+v", sl.ChecksStreak)
+	}
+	if stop := reworkStop(h, id); stop != flow.ReworkStopUnread || !claimRefused(h) {
+		t.Fatalf("an unread run count must stop rework, got %q", stop)
+	}
+	h.ok(h.eng.Tick(ctx()))
+	h.ok(h.eng.Tick(ctx()))
+	asks := openDecideAsks(h, id)
+	if len(asks) != 1 || !strings.Contains(asks[0].Question, "run count") {
+		t.Fatalf("want one ask naming the unread run count, got %+v", asks)
+	}
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", asks[0].ID, "go ahead"))
+	if reworkStop(h, id) != "" {
+		t.Fatal("the owner's answer did not clear the stop")
+	}
+}
+
+func TestReworkBudgetCapsRunsPerWindow(t *testing.T) {
+	h, id, head := inReview(t)
+	budget, window := 2, "1h"
+	h.ok(h.eng.SetMergeSettings(ctx(), "operator", "", "default", flow.PartialMergeSettings{ReworkBudget: &budget, ReworkBudgetWindow: &window}))
+	failChecks(h, id, head, buildFailing)
+	for i := 2; i <= 3; i++ {
+		// A different failure each time keeps the run cap out of the way.
+		pushedRework(h, id, fmt.Sprintf("sha-%d", i), &flow.FailingChecks{Checks: []string{"build"}, Signature: fmt.Sprintf("build=FAILURE#%d", i)})
+	}
+	if stop := reworkStop(h, id); stop != flow.ReworkStopBudget || !claimRefused(h) {
+		t.Fatalf("two rework runs within the window must stop rework at a budget of 2, got %q", stop)
+	}
+	h.ok(h.eng.Tick(ctx()))
+	h.ok(h.eng.Tick(ctx()))
+	asks := openDecideAsks(h, id)
+	if len(asks) != 1 || !strings.Contains(asks[0].Question, "rework budget") {
+		t.Fatalf("want one budget ask, got %+v", asks)
+	}
+	h.clock.advance(2 * time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	if len(openDecideAsks(h, id)) != 1 || !claimRefused(h) {
+		t.Fatal("the budget ask must hold until the owner answers")
+	}
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", asks[0].ID, "two more"))
+	if reworkStop(h, id) != "" {
+		t.Fatal("the owner's answer did not reopen the budget")
+	}
+	pushedRework(h, id, "sha-4", &flow.FailingChecks{Checks: []string{"build"}, Signature: "build=FAILURE#4"})
+	pushedRework(h, id, "sha-5", &flow.FailingChecks{Checks: []string{"build"}, Signature: "build=FAILURE#5"})
+	h.ok(h.eng.Tick(ctx()))
+	if stop, again := reworkStop(h, id), openDecideAsks(h, id); stop != flow.ReworkStopBudget || len(again) != 1 || again[0].ID == asks[0].ID {
+		t.Fatalf("a spent budget after the answer must raise one new ask: %q %+v", stop, again)
+	}
+}
+
+func TestReworkStopSettings(t *testing.T) {
+	defaults := flow.DefaultMergeSettings()
+	if defaults.ReworkRunLimit() != 2 {
+		t.Fatal(defaults.ReworkRunLimit())
+	}
+	if budget, window := defaults.ReworkBudgetLimit(); budget != 0 || window != 24*time.Hour {
+		t.Fatal(budget, window)
+	}
+	two, five, zero, day, hour := 2, 5, 0, "24h", "1h"
+	got, err := (flow.PartialMergeSettings{ReworkRunCap: &two, ReworkBudget: &zero, ReworkBudgetWindow: &day}).Merge(defaults)
+	if err != nil || got.ReworkRunCap != 0 || got.ReworkBudgetWindow != "" {
+		t.Fatal("defaults must be stored empty", got, err)
+	}
+	got, err = (flow.PartialMergeSettings{ReworkRunCap: &five, ReworkBudget: &five, ReworkBudgetWindow: &hour}).Merge(defaults)
+	if budget, window := got.ReworkBudgetLimit(); err != nil || got.ReworkRunLimit() != 5 || budget != 5 || window != time.Hour {
+		t.Fatal(got, err)
+	}
+	for _, partial := range []flow.PartialMergeSettings{
+		{ReworkRunCap: new(0)}, {ReworkRunCap: new(101)}, {ReworkBudget: new(-1)}, {ReworkBudgetWindow: new("30s")}, {ReworkBudgetWindow: new("1.5s")}, {ReworkBudgetWindow: new("721h")},
+	} {
+		_, err := partial.Merge(defaults)
+		wantCode(t, err, flow.CodeInvalid)
+	}
+	encoded, err := json.Marshal(defaults)
+	if err != nil || strings.Contains(string(encoded), "rework_") {
+		t.Fatal("the defaults must be omitted so existing merge-setting events replay unchanged", string(encoded), err)
+	}
+}

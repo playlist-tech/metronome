@@ -124,6 +124,9 @@ func (fixture *reviewPollFixture) run(_ context.Context, args ...string) ([]byte
 		"statusCheckRollup":[%s]}]`,
 			fixture.number, fixture.head, fixture.number, fixture.prState, fixture.draft, fixture.mergeable, fixture.state, fixture.decision, fixture.reviews, fixture.rollup), nil
 	case "api graphql":
+		if strings.Contains(strings.Join(args, " "), "baseRef{") {
+			return baseNodesPage(fixture.head, baseHeadSHA, ""), nil
+		}
 		if strings.Contains(strings.Join(args, " "), "isRequired") {
 			return requiredNodesPage(fixture.head, fixture.requiredNodes), fixture.checksError
 		}
@@ -140,6 +143,12 @@ func (fixture *reviewPollFixture) run(_ context.Context, args ...string) ([]byte
 		fixture.t.Fatalf("unexpected GitHub call: %v", args)
 		return nil, nil
 	}
+}
+
+const baseHeadSHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+func baseNodesPage(head, base, nodes string) []byte {
+	return fmt.Appendf(nil, `{"data":{"repository":{"pullRequest":{"headRefOid":%q,"baseRef":{"target":{"oid":%q,"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}}}}}}}`, head, base, nodes)
 }
 
 func requiredNodesPage(head, nodes string) []byte {
