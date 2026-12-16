@@ -84,3 +84,84 @@ func TestPollReworkGuardFailsClosedWhenRequiredSetUnreadable(t *testing.T) {
 		t.Fatal(res, fixture.merges)
 	}
 }
+
+func claimGuarded(t *testing.T, fixture *checksPollFixture) (flow.Claim, bool) {
+	t.Helper()
+	res, err := fixture.engine.Claim(t.Context(), "laptop", "", "laptop", "", "")
+	if err != nil {
+		return flow.Claim{}, false
+	}
+	return flow.ClaimFrom(res)
+}
+
+// The dispatcher ticks before the poller: the finished no-commit run is not claimed again before the guard records.
+func TestPollReworkGuardHoldsFinishedRunBeforeThePollerActs(t *testing.T) {
+	fixture := guardedFixture(t)
+	if claim, ok := claimGuarded(t, fixture); ok {
+		t.Fatalf("no-commit rework run re-claimed before the guard recorded: %+v", claim)
+	}
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	if current := slice(t, fixture.engine); fixture.merges.reruns != 1 || current.ReworkGuard == nil || current.ReworkGuard.Guard != flow.ReworkGuardRerun {
+		t.Fatal(current.ReworkGuard, fixture.merges)
+	}
+}
+
+// An answered ask lets one rework run start; when it also ends without a commit at the same red head the guard asks
+// again instead of letting rework repeat.
+func TestPollReworkGuardAsksAgainAfterAnsweredAsk(t *testing.T) {
+	fixture := guardedFixture(t)
+	fixture.rollup += `,{"__typename":"StatusContext","context":"policy","state":"FAILURE"}`
+	fixture.nodes += `,{"__typename":"StatusContext","context":"policy","state":"FAILURE","isRequired":true}`
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	var flagID string
+	fixture.engine.View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if !f.Closed && f.Subject.ID == "I1.1" && f.Ask == flow.AskDecide {
+				flagID = f.ID
+			}
+		}
+	})
+	fixture.now = fixture.now.Add(time.Minute)
+	res, err := fixture.engine.ResolveFlag(t.Context(), "owner", "", flagID, "try once more")
+	must(t, res, err)
+	claim, ok := claimGuarded(t, fixture)
+	if !ok {
+		t.Fatal("an answered ask must let one rework run start")
+	}
+	fixture.now = fixture.now.Add(time.Minute)
+	res, err = fixture.engine.ReleaseRun(t.Context(), "laptop", "", claim.RunID)
+	must(t, res, err)
+	if _, ok := claimGuarded(t, fixture); ok {
+		t.Fatal("rework resumed at the same red head after the answered ask")
+	}
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	if openAsks(fixture) != 1 || fixture.merges.reruns != 0 {
+		t.Fatal(openAsks(fixture), fixture.merges)
+	}
+	if _, ok := claimGuarded(t, fixture); ok {
+		t.Fatal("rework claimed while the fresh ask is open")
+	}
+	wantRecorded(t, pollMerge(t, fixture.poller))
+	if openAsks(fixture) != 1 {
+		t.Fatal(openAsks(fixture))
+	}
+}
+
+// The guard's re-run passes and the slice returns to review at the same head: the re-run hold is released, so a later
+// changes-requested rework at that head is claimable.
+func TestPollReworkGuardRerunPassReleasesHold(t *testing.T) {
+	fixture := guardedFixture(t)
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	fixture.now = fixture.now.Add(time.Minute)
+	fixture.checks("SUCCESS", "2026-12-01T09:03:00Z")
+	pollMerge(t, fixture.poller)
+	current := slice(t, fixture.engine)
+	if current.Status != flow.SliceInReview || current.ReworkGuard == nil || !current.ReworkGuard.Resolved || current.ReworkGuardHeld() {
+		t.Fatal(current.Status, current.ReworkGuard)
+	}
+	res, err := fixture.engine.PRChangesRequested(t.Context(), "github", "", "I1.1", "rev")
+	must(t, res, err)
+	if claim, ok := claimGuarded(t, fixture); !ok || claim.SliceID != "I1.1" {
+		t.Fatal("changes-requested rework at the guard's re-run head could not be claimed")
+	}
+}

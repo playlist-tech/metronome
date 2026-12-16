@@ -122,7 +122,11 @@ func (s *State) blockMessage(sl *Slice, detailed bool) string {
 		if hold != "" {
 			hold += ", "
 		}
-		hold += "held: waiting for a re-run of the failed checks"
+		if sl.ReworkGuardPending() {
+			hold += "held: waiting for the rework loop guard to decide on the rework run that ended without a new commit"
+		} else {
+			hold += "held: waiting for a re-run of the failed checks"
+		}
 	}
 	if wait != "" && hold != "" {
 		return wait + ", " + hold

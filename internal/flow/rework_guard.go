@@ -16,9 +16,10 @@ const (
 )
 
 // ReworkRunFinished reports whether a rework run for failing checks ended without moving the head: the slice waits
-// for rework again (stalled), a run released it after the rework began, and no new head has been recorded since.
+// for rework again (stalled), a run released it after the rework began, and no new head has been recorded since. A run
+// released by a handoff moved to another runner rather than finished.
 func (sl *Slice) ReworkRunFinished() bool {
-	if sl.PR == nil || !sl.Rework || sl.Status != SliceStalled {
+	if sl.PR == nil || !sl.Rework || sl.Status != SliceStalled || sl.HandedOff {
 		return false
 	}
 	if sl.ReworkReason != ResumeChecksFailed && sl.ReworkReason != ResumeChecksFailedAfterApproval {
@@ -30,11 +31,43 @@ func (sl *Slice) ReworkRunFinished() bool {
 	return sl.StalledAt.After(sl.ReworkAt)
 }
 
-// ReworkGuardHeld reports whether the loop guard has a failed-check re-run in flight at the recorded head, which keeps
-// the slice from being claimed until the re-run reports or the grace period lapses.
+// ReworkGuardHeld reports whether the loop guard keeps the slice from being claimed: a failed-check re-run is in flight
+// at the recorded head, or a rework run ended without a new commit on the still-red head and the guard has not yet
+// recorded its decision for that run.
 func (sl *Slice) ReworkGuardHeld() bool {
+	return sl.reworkGuardRerunHeld() || sl.ReworkGuardPending()
+}
+
+func (sl *Slice) reworkGuardRerunHeld() bool {
 	attempt := sl.ReworkGuard
 	return sl.Rework && sl.PR != nil && attempt != nil && attempt.Guard == ReworkGuardRerun && !attempt.Resolved && attempt.HeadSHA == sl.PR.HeadSHA
+}
+
+// ReworkGuardPending reports whether the latest rework run finished without moving the red head it was sent back for
+// and the guard has recorded nothing for that run yet. Holding the slice until then means a dispatcher that ticks faster
+// than the GitHub poller cannot start another no-commit run first.
+func (sl *Slice) ReworkGuardPending() bool {
+	if !sl.ReworkRunFinished() || sl.PR.ChecksGreen || sl.FailedHead != sl.PR.HeadSHA {
+		return false
+	}
+	attempt := sl.ReworkGuard
+	if attempt == nil || attempt.HeadSHA != sl.PR.HeadSHA {
+		return true
+	}
+	if !attempt.ReleasedAt.IsZero() && !sl.StalledAt.After(attempt.ReleasedAt) {
+		return false
+	}
+	return attempt.At.Before(sl.StalledAt)
+}
+
+// endReworkGuardHold releases an unresolved guard re-run once the slice leaves the finished no-commit rework it was
+// recorded for, so later rework at the same head stays claimable.
+func (sl *Slice) endReworkGuardHold(at time.Time) {
+	if attempt := sl.ReworkGuard; attempt != nil && attempt.Guard == ReworkGuardRerun && !attempt.Resolved {
+		released := *attempt
+		released.Resolved, released.ReleasedAt = true, at
+		sl.ReworkGuard = &released
+	}
 }
 
 // ReworkGuardRequest records one loop-guard decision for a slice whose rework run finished without a new commit.
@@ -71,8 +104,8 @@ func (e *Engine) ReworkGuard(ctx context.Context, actor, requestID string, req R
 				return fail(CodeConflict, "no re-run is waiting at this head")
 			}
 		case ReworkGuardAsk:
-			if atHead && attempt.Guard == ReworkGuardAsk {
-				return fail(CodeConflict, "already asked at this head")
+			if atHead && attempt.Guard == ReworkGuardAsk && !sl.StalledAt.After(attempt.At) {
+				return fail(CodeConflict, "already asked for this rework run at this head")
 			}
 			if req.Detail == "" {
 				return fail(CodeInvalid, "an ask needs the failing checks")
@@ -109,11 +142,7 @@ func (s *State) applyReworkGuarded(sl *Slice, e Event, p mergeRequest) {
 		at := e.At
 		sl.ReworkGuard = &HeadAttempt{HeadSHA: p.HeadSHA, At: at, FailedAt: p.FailedAt, Guard: ReworkGuardAsk, Resolved: true, Detail: p.Detail}
 	case ReworkGuardRelease:
-		if attempt := sl.ReworkGuard; attempt != nil {
-			released := *attempt
-			released.Resolved, released.ReleasedAt = true, e.At
-			sl.ReworkGuard = &released
-		}
+		sl.endReworkGuardHold(e.At)
 	}
 	sl.Version++
 }

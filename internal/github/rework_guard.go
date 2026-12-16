@@ -14,8 +14,9 @@ import (
 // ReworkGuardStep decides what to do when a rework run for failing checks ended without a new commit and the same head
 // is still red. The provider reports checks and rerun capability; the tracker decides. It returns a Step of kind
 // "rerun" (re-run the failed required checks once for this head), "release" (the re-run failed again or went quiet, so
-// rework may queue as before), "ask" (no re-run is possible, or the one re-run is spent), "wait", or "unread" (the
-// required set or rerun capability could not be read, so nothing fires).
+// rework may queue as before), "ask" (no re-run is possible, the one re-run is spent, or another no-commit run ended
+// after an answered ask at this head), "wait", or "unread" (the required set or rerun capability could not be read, so
+// nothing fires and the slice stays held).
 func ReworkGuardStep(sl flow.Slice, snap *Snapshot, now time.Time) Step {
 	if snap == nil || snap.State != PROpen || snap.Draft || sl.PR == nil || sl.PR.HeadSHA != snap.HeadSHA ||
 		sl.PR.Repo != snap.Repo || sl.PR.Number != snap.Number || !sl.ReworkRunFinished() {
@@ -41,12 +42,15 @@ func ReworkGuardStep(sl flow.Slice, snap *Snapshot, now time.Time) Step {
 	if atHead && !attempt.ReleasedAt.IsZero() && !sl.StalledAt.After(attempt.ReleasedAt) {
 		return Step{}
 	}
-	if atHead && attempt.Guard == flow.ReworkGuardAsk {
+	if atHead && attempt.Guard == flow.ReworkGuardAsk && !sl.StalledAt.After(attempt.At) {
 		return Step{}
 	}
 	failing := strings.Join(snap.FailingChecks, ", ")
 	if failing == "" {
 		failing = "required checks"
+	}
+	if atHead && attempt.Guard == flow.ReworkGuardAsk {
+		return Step{Kind: "ask", Detail: failing + " (rework ended again without a new commit after the last ask at this head)"}
 	}
 	if atHead {
 		return Step{Kind: "ask", Detail: failing + " (already re-run once at this head)"}
@@ -93,7 +97,7 @@ func (p Poller) reworkGuard(ctx context.Context, sl flow.Slice, snap *Snapshot, 
 	}
 	post := func(kind, detail string) bool {
 		req := api.GitHubRequest{SliceID: sl.ID, Repo: snap.Repo, Number: snap.Number, HeadSHA: snap.HeadSHA, Reason: kind, Detail: mergeDetail(detail), FailedAt: snap.rerunBaseline()}
-		action := Action{Event: "rework-guard", RequestID: fmt.Sprintf("github:%s:%s#%d:rework-guard:%s:%s", sl.ID, snap.Repo, snap.Number, kind, snap.HeadSHA), Request: req}
+		action := Action{Event: "rework-guard", RequestID: fmt.Sprintf("github:%s:%s#%d:rework-guard:%s:%s:%d", sl.ID, snap.Repo, snap.Number, kind, snap.HeadSHA, current.StalledAt.UnixNano()), Request: req}
 		var out flow.Result
 		if !p.postMergeAction(ctx, action, &out, res) {
 			return false

@@ -1569,6 +1569,8 @@ for replanning, not active answers on the board or in MCP; this history retires 
   dialog only asks for acknowledgement; the stored notice is unchanged.
 - Test fails: returns to Execute on the same slice, which keeps its Execute slot and its Review reservation. Automatic.
   A slice waiting for rework after failed checks returns to review when the same head turns green on a rerun.
+  A rework run for failed checks that ends with no new commit while that head is still red is not offered again
+  until the rework loop guard (section 7) records its decision for that run.
 - Conflict fixed outside a run: a queued or stalled `conflicts_with_base` rework clears into `pr_open`
   when its recorded open, non-draft PR has a head different from the conflict-causing head (`FailedHead`,
   falling back to the recorded head) and GitHub reports `MERGEABLE`, neither mergeability field `UNKNOWN`,
@@ -2753,12 +2755,19 @@ How a tier is set:
 **Rework loop guard (checks provider reports, tracker decides).** The check provider reports each required check's state, the
 failing required checks and whether they can be rerun. The tracker alone decides what follows. When a rework run for failed
 checks (`checks_failed` or `checks_failed_after_approval`) finishes with no new commit and the head's required checks are still red,
-reconcile does not leave rework to be offered again. If the provider says the failed required Actions runs can be rerun and the head has
+reconcile does not leave rework to be offered again. From the moment the run is released or its lease expires, the slice is held from
+claims until the guard records its decision for that run, so a dispatcher that ticks before the GitHub poll cannot start another
+no-commit run first; green checks recorded at the head also lift that hold. A run released by a handoff to another runner moved
+rather than finished, so the guard does not count it. If the provider says the failed required Actions runs can be rerun and the head has
 not been rerun, the tracker records the attempt in the slice's own per-head guard record, reruns once and holds the slice from claims. That record is separate from the after-approval re-run's, so neither spends the other's one attempt at a head. A
-repeat failure at that head, or no new result within 15 minutes, releases the hold and rework queues as before. If a rerun is not possible,
-or the head's one rerun is spent and a further no-commit rework run follows, the tracker raises one `decide` ask to the item owner naming the
-failing required checks, deduplicated per head; an open ask holds the slice. When the required set or rerun capability cannot be read, no
-rerun and no ask fire and the poll health notice records the incomplete read (fail closed). The after-approval rerun policy and its record are unchanged.
+repeat failure at that head, or no new result within 15 minutes, releases the hold and rework queues as before. The hold is also released
+when the slice leaves that rework: it returns to review (for example on the rerun's green result), or rework for another reason or after
+approval is queued, so later rework at the same head stays claimable. If a rerun is not possible,
+or the head's one rerun is spent and a further no-commit rework run follows, the tracker raises a `decide` ask to the item owner naming the
+failing required checks, once per no-commit run; an open ask holds the slice. Answering the ask lets one more rework run start; if it
+also ends with no new commit on the same red head, the slice is held again and a fresh ask is raised, so rework never repeats unattended
+while the head and failure are unchanged. When the required set or rerun capability cannot be read, no
+rerun and no ask fire, the slice stays held and the poll health notice records the incomplete read (fail closed). The after-approval rerun policy and its record are unchanged.
 
 `merge.approvers` is an owner-authored deterministic delegation rule, consistent with “rules decide
 approvals”. Prefer rules-gated approvers that enforce repository policy; advisory AI reviewers alone

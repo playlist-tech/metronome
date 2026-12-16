@@ -1,6 +1,7 @@
 package github
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -48,9 +49,14 @@ func TestReworkGuardRerunsOnceThenReleases(t *testing.T) {
 	if step := ReworkGuardStep(sl, snap, now.Add(2*time.Hour)); step.Kind != "ask" {
 		t.Fatal(step)
 	}
-	sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", Guard: flow.ReworkGuardAsk, Resolved: true}
-	if step := ReworkGuardStep(sl, snap, now.Add(2*time.Hour)); step.Kind != "" {
-		t.Fatalf("ask must be raised once per head: %v", step)
+	sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", At: now.Add(2 * time.Hour), Guard: flow.ReworkGuardAsk, Resolved: true}
+	if step := ReworkGuardStep(sl, snap, now.Add(3*time.Hour)); step.Kind != "" {
+		t.Fatalf("ask must be raised once per no-commit run: %v", step)
+	}
+	// The ask was answered and another rework run ended without a commit at the same red head: ask again.
+	sl.StalledAt = now.Add(3 * time.Hour)
+	if step := ReworkGuardStep(sl, snap, now.Add(4*time.Hour)); step.Kind != "ask" || !strings.Contains(step.Detail, "after the last ask") {
+		t.Fatalf("an answered ask must not let no-commit rework repeat: %v", step)
 	}
 	sl.ReworkGuard.HeadSHA = "older"
 	if step := ReworkGuardStep(sl, snap, now); step.Kind != "rerun" {

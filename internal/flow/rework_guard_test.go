@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -26,8 +27,8 @@ func finishedRework(t *testing.T) (*harness, string, string) {
 func TestReworkGuardRerunOncePerHeadThenRelease(t *testing.T) {
 	h, id, head := finishedRework(t)
 	sl := h.slice(id)
-	if !sl.ReworkRunFinished() || sl.ReworkGuardHeld() {
-		t.Fatalf("rework run did not read as finished: %+v", sl)
+	if !sl.ReworkRunFinished() || !sl.ReworkGuardPending() || !sl.ReworkGuardHeld() {
+		t.Fatalf("finished no-commit rework run must be held until the guard records: %+v", sl)
 	}
 	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardRerun, FailedAt: h.clock.Now()}))
 	if sl := h.slice(id); !sl.ReworkGuardHeld() || sl.ReworkGuard.Guard != flow.ReworkGuardRerun {
@@ -115,5 +116,143 @@ func TestReworkGuardRecordIsSeparateFromAfterApprovalRerun(t *testing.T) {
 	sl := h.slice(id)
 	if !sl.ReworkGuardHeld() || sl.ChecksRerun != before {
 		t.Fatalf("guard re-run was refused or rewrote the after-approval record: %+v %+v", sl.ReworkGuard, sl.ChecksRerun)
+	}
+}
+
+func noClaim(t *testing.T, h *harness, why string) {
+	t.Helper()
+	if r, err := h.eng.Claim(ctx(), "fixer", "", "fixer", "", ""); err == nil {
+		if _, ok := flow.ClaimFrom(r); ok {
+			t.Fatal(why)
+		}
+	}
+}
+
+func openGuardAsks(h *harness, id string) (n int) {
+	h.eng.View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if !f.Closed && f.Subject.ID == id && f.Ask == flow.AskDecide {
+				n++
+			}
+		}
+	})
+	return n
+}
+
+// A dispatcher that ticks before the GitHub poller must not start another no-commit run on the unchanged red head.
+func TestReworkGuardHoldsFinishedRunUntilGuardRecords(t *testing.T) {
+	h, id, head := finishedRework(t)
+	noClaim(t, h, "a finished no-commit rework run was re-claimed before the guard recorded its decision")
+	if sl := h.slice(id); sl.Status != flow.SliceStalled || !sl.ReworkRunFinished() {
+		t.Fatalf("the claim attempt must leave the run finished for the guard: %+v", sl)
+	}
+	if _, err := h.eng.Claim(ctx(), "fixer", "", "fixer", "", id); err == nil || !strings.Contains(err.Error(), "rework loop guard") {
+		t.Fatalf("a named claim must be refused with the guard hold: %v", err)
+	}
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardRerun, FailedAt: h.clock.Now()}))
+	if sl := h.slice(id); sl.ReworkGuardPending() || !sl.ReworkGuardHeld() {
+		t.Fatalf("a recorded re-run must replace the pending hold with the re-run hold: %+v", sl.ReworkGuard)
+	}
+}
+
+// Green checks at the head lift the pending hold even though the guard records nothing.
+func TestReworkGuardPendingLiftsOnGreenChecks(t *testing.T) {
+	h, id, head := finishedRework(t)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, head, true))
+	if sl := h.slice(id); sl.ReworkGuardHeld() {
+		t.Fatalf("green checks must lift the pending hold: %+v", sl)
+	}
+}
+
+// Answering the ask lets one more rework run start; if that run also ends without a commit, the guard holds the slice
+// and asks again rather than letting no-commit runs repeat at the same red head.
+func TestReworkGuardAnsweredAskDoesNotResumeLoop(t *testing.T) {
+	h, id, head := finishedRework(t)
+	ask := flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardAsk, Detail: "lint (cannot re-run)"}
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", ask))
+	var flagID string
+	h.eng.View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if !f.Closed && f.Subject.ID == id && f.Ask == flow.AskDecide {
+				flagID = f.ID
+			}
+		}
+	})
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.ResolveFlag(ctx(), "owner", "", flagID, "try again with the lint config"))
+	run := h.claim("fixer")
+	if run.SliceID != id {
+		t.Fatal("an answered ask must let one rework run start")
+	}
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.ReleaseRun(ctx(), "fixer", "", run.RunID))
+	if sl := h.slice(id); !sl.ReworkGuardPending() {
+		t.Fatalf("a no-commit run after the answered ask must be held for the guard: %+v", sl.ReworkGuard)
+	}
+	noClaim(t, h, "rework resumed at the same red head after the ask was answered")
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", ask))
+	if n := openGuardAsks(h, id); n != 1 {
+		t.Fatalf("want a fresh ask for the new no-commit run, got %d open", n)
+	}
+	noClaim(t, h, "rework was claimed while the second ask is open")
+	_, err := h.eng.ReworkGuard(ctx(), "github", "", ask)
+	wantCode(t, err, flow.CodeConflict)
+}
+
+// A re-run hold ends when the slice leaves the finished no-commit rework, so later rework at the same head is claimable.
+func TestReworkGuardRerunHoldReleasedForLaterRework(t *testing.T) {
+	h, id, head := finishedRework(t)
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardRerun, FailedAt: h.clock.Now()}))
+	h.clock.advance(time.Minute)
+	// The re-run passes: the slice returns to review at the same head.
+	h.ok(h.eng.ReworkFixed(ctx(), "github", "", id, "acme/app", 10, head, ""))
+	sl := h.slice(id)
+	if sl.Status != flow.SliceInReview || sl.ReworkGuard == nil || !sl.ReworkGuard.Resolved || sl.ReworkGuard.ReleasedAt.IsZero() {
+		t.Fatalf("returning to review must release the guard's re-run: %s %+v", sl.Status, sl.ReworkGuard)
+	}
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.PRChangesRequested(ctx(), "github", "", id, "rev"))
+	if sl := h.slice(id); sl.ReworkGuardHeld() || sl.PR.HeadSHA != head {
+		t.Fatalf("changes requested at the same head must be claimable: %+v", sl.ReworkGuard)
+	}
+	if h.claim("fixer").SliceID != id {
+		t.Fatal("rework requested at the same head after a guard re-run could not be claimed")
+	}
+}
+
+// After the guard's re-run passes and the slice is approved at the same head, after-approval rework stays claimable.
+func TestReworkGuardRerunHoldReleasedForAfterApprovalRework(t *testing.T) {
+	h, id, head := finishedRework(t)
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardRerun, FailedAt: h.clock.Now()}))
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.ReworkFixed(ctx(), "github", "", id, "acme/app", 10, head, ""))
+	h.ok(h.eng.PRApproved(ctx(), "github", "", id, head, "rev"))
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, head, false))
+	h.ok(h.eng.ChecksRerunRequested(ctx(), "github", "", id, head, h.clock.Now()))
+	h.ok(h.eng.PRRework(ctx(), "github", "after-approval", id, head, flow.ResumeChecksFailedAfterApproval, "", flow.ReworkOutcome{}))
+	if sl := h.slice(id); sl.ReworkGuardHeld() || sl.PR.HeadSHA != head {
+		t.Fatalf("after-approval rework at the same head must not be held by the earlier re-run: %+v", sl.ReworkGuard)
+	}
+	if h.claim("fixer").SliceID != id {
+		t.Fatal("after-approval rework at the same head could not be claimed")
+	}
+}
+
+// A rework run released by a handoff moved to another runner rather than finished, so the handoff target claims it at once.
+func TestReworkGuardIgnoresHandoffRelease(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("runner").SliceID
+	h.toReview(id)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-"+id, false))
+	h.ok(h.eng.Claim(ctx(), "pat", "", "laptop", "", id))
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.HandOff(ctx(), "pat", "", "laptop", "cloud", "", "", true))
+	if sl := h.slice(id); sl.Status != flow.SliceStalled || !sl.HandedOff || sl.ReworkRunFinished() || sl.ReworkGuardHeld() {
+		t.Fatalf("a handoff release must not read as a finished no-commit run: %s %+v", sl.Status, sl.ReworkGuard)
+	}
+	if c, ok := flow.ClaimFrom(h.ok(h.eng.Claim(ctx(), "pat", "", "cloud", "", ""))); !ok || c.SliceID != id {
+		t.Fatal("the handoff target could not claim the released rework")
 	}
 }
