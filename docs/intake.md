@@ -221,6 +221,19 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   already recorded. The watcher's loop health counts sent and failed notifications in `notifications`, with
   the last failure, and lists the watcher's `notify_targets`. A notification decided in a round is sent once;
   a failed one is not retried.
+- **Flow health.** The built-in [flow-health loop](configuration.md#flow-health) watches Metronome's own flow
+  rather than a system the team runs, so it has no watcher command. Its findings take the same path as a
+  watcher's, as watcher `metronome:flow_health` with the workstream's name as the component, and notify the
+  workstream's default targets set with `workstream set NAME --notify`, which pass the same validation and
+  credential check. The rules above apply as for a watcher with the default 24-hour window and no rate limit,
+  including the 30 second budget per round and counting failures in the loop's `notifications`. A flow-health
+  check opens no Backlog item unless its `open_item` setting is on: by default a finding only notifies, with
+  `item_id` empty, `opened_item` false and text that says flow health opened no Backlog item. With `open_item`
+  on, a finding with the same summary and tier as the last one on its open item within the window is not recorded
+  again, and a finding dropped because Ready or its item is full is dropped once per key per window. The
+  `stopped_loops` check uses the loop's name as the key. Its notification is sent once per window while the loop
+  stays stopped or failing, and sent again when the finding has cleared, because the loop ran again, and then fires
+  once more, even inside the window. See [stopped loops](configuration.md#stopped-loops).
 
 ### Migrate open items to a stored source
 

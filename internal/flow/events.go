@@ -457,6 +457,8 @@ func (s *State) apply(e Event) error {
 		return s.applyFindingReaction(e)
 	case EvWatchNotified, EvWorkstreamNotifySet:
 		return s.applyWatchNotify(e)
+	case EvWorkstreamFlowHealthSet:
+		return s.applyFlowHealth(e)
 	case EvTriageAskRecorded, EvTriageAskCleared:
 		return s.applyTriageAsk(e)
 	case EvReviewHoldRecorded, EvReviewHoldCleared:
@@ -736,7 +738,7 @@ func (s *State) apply(e Event) error {
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return err
 		}
-		return s.applyOwnerChange(p, e.Seq)
+		return s.applyOwnerChange(p, e.Seq, e.At)
 	case EvItemAssigned:
 		var p itemAssigned
 		if err := json.Unmarshal(e.Data, &p); err != nil {
@@ -1470,7 +1472,7 @@ func (s *State) apply(e Event) error {
 				}
 			}
 		}
-		sl.RunID = ""
+		sl.RunID, sl.HandedOff = "", false
 		sl.Version++
 		if p.Reason == CloseSubmitted {
 			sl.ReviewCommands = slices.DeleteFunc(sl.ReviewCommands, func(cmd RecordedCommand) bool {
@@ -1499,6 +1501,7 @@ func (s *State) apply(e Event) error {
 		case CloseReleased:
 			sl.Status, sl.StalledAt = SliceStalled, e.At
 			sl.Resume = ResumeDropped
+			sl.HandedOff = p.Via == opHandoff
 		case CloseLeaseExpired:
 			sl.Status, sl.StalledAt = SliceStalled, r.LeaseUntil
 			sl.Resume = ResumeLeaseExpired
@@ -1515,6 +1518,7 @@ func (s *State) apply(e Event) error {
 			sl.Resume = ResumeAskTimedOut
 		}
 		sl.Status, sl.HoldsExecute, sl.HoldsReview, sl.Front, sl.StalledAt = SliceQueued, false, false, true, time.Time{}
+		sl.endReworkGuardHold(e.At)
 		sl.holdSavedReview = false
 		sl.MergeHold, sl.mergeHoldHandoff, sl.MergeHoldBypassHead = nil, nil, ""
 		sl.Version++
@@ -1648,6 +1652,7 @@ func (s *State) apply(e Event) error {
 		if !p.Success && (sl.Status == SlicePROpen || sl.Status == SliceSubmitted || sl.Status == SliceInReview) {
 			sl.clearKeptApproval()
 			sl.startReworkCycle()
+			sl.endReworkGuardHold(e.At)
 			sl.ReworkAt = e.At
 			sl.Status, sl.Rework, sl.StalledAt = SliceStalled, true, e.At
 			sl.Resume, sl.ReworkReason = ResumeChecksFailed, ResumeChecksFailed
@@ -1663,6 +1668,7 @@ func (s *State) apply(e Event) error {
 			return errUnknown("slice PR", p.SliceID)
 		}
 		sl.clearKeptApproval()
+		sl.endReworkGuardHold(e.At)
 		sl.PR.TriageSince = time.Time{}
 		sl.Status, sl.HoldsReview = SlicePROpen, true
 		sl.Rework, sl.Front, sl.StalledAt = false, false, time.Time{}
@@ -1683,6 +1689,7 @@ func (s *State) apply(e Event) error {
 		sl.clearKeptApproval()
 		sl.PR.TriageSince = time.Time{}
 		sl.PR.FeedbackAnyTime = sl.PR.FeedbackAnyTime || p.AnyTime
+		sl.endReworkGuardHold(e.At)
 		s.startReviewWait(sl, e)
 		if sl.ReworkReason == ResumeReviewCommand {
 			sl.endReworkCycle(true)
@@ -1799,7 +1806,7 @@ func (s *State) apply(e Event) error {
 				sib.holdSavedReview = false
 			}
 		}
-	case EvBranchUpdateRequested, EvBranchUpdateRefused, EvChecksRerunRequested, EvPRReworkRequested:
+	case EvBranchUpdateRequested, EvBranchUpdateRefused, EvChecksRerunRequested, EvPRReworkRequested, EvReworkGuarded:
 		var p mergeRequest
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return err
@@ -1820,6 +1827,8 @@ func (s *State) apply(e Event) error {
 				refused.Refused, refused.Detail = true, p.Detail
 				sl.BranchUpdate = &refused
 			}
+		case EvReworkGuarded:
+			s.applyReworkGuarded(sl, e, p)
 		case EvChecksRerunRequested:
 			sl.ChecksRerun = &HeadAttempt{HeadSHA: p.HeadSHA, At: e.At, FailedAt: p.FailedAt}
 		case EvPRReworkRequested:
@@ -1852,6 +1861,7 @@ func (s *State) apply(e Event) error {
 			sl.PR.ApprovedAt = time.Time{}
 			sl.PR.TriageSince = time.Time{}
 			sl.startReworkCycle()
+			sl.endReworkGuardHold(e.At)
 			sl.Status, sl.Rework = SliceQueued, true
 			sl.Resume, sl.ReworkReason = p.Reason, p.Reason
 			sl.FailedHead, sl.ChangesRequestedBy = p.HeadSHA, ""
@@ -1880,6 +1890,7 @@ func (s *State) apply(e Event) error {
 		sl.Status, sl.Rework = SliceQueued, true
 		sl.Resume, sl.ReworkReason = ResumeChangesRequested, ResumeChangesRequested
 		sl.startReworkCycle()
+		sl.endReworkGuardHold(e.At)
 		sl.ChangesRequestedBy, sl.FailedHead = p.By, ""
 		sl.ReworkAt = e.At
 		sl.ReviewComments, sl.ReviewTrigger, sl.ReworkBy = p.Comments, "changes_requested", p.By
@@ -1948,6 +1959,7 @@ func (s *State) apply(e Event) error {
 			sl.Resume, sl.ReworkReason = ResumeReviewTriage, ResumeReviewTriage
 		}
 		sl.startReworkCycle()
+		sl.endReworkGuardHold(e.At)
 		if p.Trigger == "command" {
 			sl.Resume, sl.ReworkReason = ResumeReviewCommand, ResumeReviewCommand
 		}
@@ -2157,6 +2169,10 @@ func (s *State) apply(e Event) error {
 		it.ReleaseVerified = false
 	case EvWaitsNotified:
 		return s.applyWaitsNotified(e)
+	case EvWaitsReminded:
+		return s.applyWaitsReminded(e)
+	case EvWaitsEscalated:
+		return s.applyWaitsEscalated(e)
 	case EvRuleAdded, EvRuleRemoved, EvRuleShared, EvRuleUnshared, EvRuleMatchesNotified:
 		return s.applyRuleEvent(e)
 	case EvPREnded:

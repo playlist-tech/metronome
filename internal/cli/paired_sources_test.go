@@ -544,18 +544,18 @@ func TestServeLegacyPairedSourceUpgrade(t *testing.T) {
 		return result
 	}
 	waitFor(t, func() bool {
-		return slices.ContainsFunc(board().Loops, func(loop supervise.LoopStatus) bool {
+		return slices.ContainsFunc(configLoops(board()), func(loop supervise.LoopStatus) bool {
 			return loop.Target == "gh" && (loop.State == "healthy" || loop.State == "stopped")
 		})
 	})
-	for _, loop := range board().Loops {
+	for _, loop := range configLoops(board()) {
 		if loop.Target == "gh" && loop.State == "stopped" {
 			t.Fatalf("unchanged legacy pair stopped: %+v", loop)
 		}
 	}
 	waitFor(t, func() bool {
 		count := 0
-		for _, loop := range board().Loops {
+		for _, loop := range configLoops(board()) {
 			if loop.Target == "gh" && loop.State == "healthy" {
 				count++
 			}
@@ -570,7 +570,7 @@ func TestServeLegacyPairedSourceUpgrade(t *testing.T) {
 	}) {
 		t.Fatalf("legacy Ready item did not reconcile in place: %+v; %s", current.Items, log.String())
 	}
-	for _, loop := range current.Loops {
+	for _, loop := range configLoops(current) {
 		if loop.Target == "gh" && loop.Revision != seed[0].Seq {
 			t.Fatalf("identical save replaced the legacy source: %+v", loop)
 		}
@@ -676,7 +676,7 @@ func TestServePairedSources(t *testing.T) {
 	var azureHealth map[string]string
 	waitFor(t, func() bool {
 		azureHealth = map[string]string{}
-		for _, loop := range board().Loops {
+		for _, loop := range configLoops(board()) {
 			if loop.Target == "az" && loop.State == "healthy" {
 				azureHealth[loop.Kind] = loop.Summary
 			}
@@ -715,9 +715,9 @@ func TestServePairedSources(t *testing.T) {
 	runLoopCLI(t, client, 0, "source", "set", "default", "gh", "--param", "repo=acme/app", "--param", "project=acme/3", "--param", "owner=owner")
 	waitFor(t, func() bool {
 		current := board()
-		return slices.ContainsFunc(current.Loops, func(loop supervise.LoopStatus) bool {
+		return slices.ContainsFunc(configLoops(current), func(loop supervise.LoopStatus) bool {
 			return loop.Name == "stored publish default/gh" && loop.State == "healthy" &&
-				slices.ContainsFunc(current.Loops, func(intake supervise.LoopStatus) bool {
+				slices.ContainsFunc(configLoops(current), func(intake supervise.LoopStatus) bool {
 					return intake.Target == "gh" && intake.Kind == "intake" && intake.Revision == loop.Revision && intake.State == "healthy"
 				})
 		})
@@ -771,7 +771,7 @@ func TestServePairedSources(t *testing.T) {
 	ghRun, claimSeq := claim(ghItem)
 	azRun, azClaimSeq := claim(azItem)
 	waitFor(t, func() bool {
-		for _, loop := range board().Loops {
+		for _, loop := range configLoops(board()) {
 			if loop.Name == "stored publish default/gh" && loop.State == "failing" {
 				return strings.Contains(loop.LastError, "same transitions will be offered again")
 			}
@@ -793,7 +793,7 @@ func TestServePairedSources(t *testing.T) {
 	firstSuccess := map[string]time.Time{}
 	waitFor(t, func() bool {
 		completed := 0
-		for _, loop := range board().Loops {
+		for _, loop := range configLoops(board()) {
 			if (loop.Target != "gh" && loop.Target != "az") || loop.Kind != "intake" || loop.State != "healthy" || !loop.LastSuccessAt.After(afterClaim) {
 				continue
 			}
@@ -955,7 +955,7 @@ func TestServePairedSources(t *testing.T) {
 	client, _, stop = startStoredLoopService(t, db, config, data, deps)
 	waitFor(t, func() bool {
 		count := 0
-		for _, loop := range board().Loops {
+		for _, loop := range configLoops(board()) {
 			if loop.Origin == "stored" && loop.Target == "gh" && loop.State == "stopped" && strings.Contains(loop.LastError, "configured loop named gh") {
 				count++
 			}
@@ -972,7 +972,7 @@ func TestServePairedSources(t *testing.T) {
 	prior := read("calls")
 	client, _, stop = startStoredLoopService(t, db, config, data, deps)
 	waitFor(t, func() bool {
-		rows := board().Loops
+		rows := configLoops(board())
 		return len(rows) == 2 && rows[0].State == "stopped" && rows[1].State == "stopped" &&
 			strings.Contains(rows[0].LastError, "repository or project is not allowed") && rows[0].LastError == rows[1].LastError
 	})
@@ -984,7 +984,7 @@ func TestServePairedSources(t *testing.T) {
 	profiles[0].Instance = "replacement"
 	client, _, stop = startStoredLoopService(t, db, config, data, deps)
 	waitFor(t, func() bool {
-		rows := board().Loops
+		rows := configLoops(board())
 		return len(rows) == 2 && rows[0].State == "stopped" && rows[1].State == "stopped" &&
 			strings.Contains(rows[0].LastError, "connector target changed") && rows[0].LastError == rows[1].LastError
 	})

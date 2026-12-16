@@ -50,6 +50,10 @@ func newWatchNotification(boardURL string, notice flow.WatchNotice, target flow.
 		}
 	}
 	switch {
+	case notice.Source == flow.FlowHealthSource && n.ItemID == "":
+		n.Text = fmt.Sprintf("%s: %s (tier %d). Flow health opened no Backlog item.", n.Component, n.Title, n.Tier)
+	case notice.Source == flow.FlowHealthSource && n.Trigger != flow.NotifyEscalation:
+		n.Text = fmt.Sprintf("%s: %s (tier %d). Flow health opened Backlog item %s.", n.Component, n.Title, n.Tier, n.ItemID)
 	case n.ItemID == "":
 		n.Text = fmt.Sprintf("%s: %s (tier %d). Backlog is full, so watcher %s opened no item.", n.Component, n.Title, n.Tier, n.Watcher)
 	case n.Trigger == flow.NotifyEscalation:

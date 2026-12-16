@@ -26,11 +26,42 @@ type WaitPair struct {
 	SliceID string    `json:"slice_id,omitempty"`
 	FlagID  string    `json:"flag_id,omitempty"`
 	Ask     AskType   `json:"ask,omitempty"`
+
+	Reminder      int    `json:"reminder,omitempty"`
+	EscalatedFrom string `json:"escalated_from,omitempty"`
+	Escalation    int    `json:"escalation,omitempty"`
+}
+
+func (pair WaitPair) notified() NotifiedPair {
+	return NotifiedPair{Wait: pair.Wait, Person: pair.Person, Reminder: pair.Reminder, EscalatedFrom: pair.EscalatedFrom, Escalation: pair.Escalation}
 }
 
 type NotifiedPair struct {
-	Wait   string `json:"wait"`
-	Person string `json:"person"`
+	Wait          string `json:"wait"`
+	Person        string `json:"person"`
+	Reminder      int    `json:"reminder,omitempty"`
+	EscalatedFrom string `json:"escalated_from,omitempty"`
+	Escalation    int    `json:"escalation,omitempty"`
+}
+
+func (pair NotifiedPair) key() string {
+	switch {
+	case pair.EscalatedFrom != "":
+		return escalationPairKey(pair.Wait, pair.Person, pair.EscalatedFrom, pair.Escalation)
+	case pair.Reminder > 0:
+		return reminderPairKey(pair.Wait, pair.Person, pair.Reminder)
+	}
+	return notifyPairKey(pair.Wait, pair.Person)
+}
+
+func (pair NotifiedPair) valid() bool {
+	if pair.Reminder < 0 || pair.Escalation < 0 {
+		return false
+	}
+	if pair.Reminder > 0 && (pair.EscalatedFrom != "" || pair.Escalation != 0) {
+		return false
+	}
+	return (pair.EscalatedFrom == "") == (pair.Escalation == 0) && (pair.EscalatedFrom == "" || ValidIdentity(pair.EscalatedFrom))
 }
 
 type waitsNotified struct {
@@ -39,9 +70,9 @@ type waitsNotified struct {
 
 func notifyPairKey(wait, person string) string { return wait + "\x00" + person }
 
-func WaitPairID(wait, person string) string {
-	return fmt.Sprintf("n-%x", sha256.Sum256([]byte(notifyPairKey(wait, person))))
-}
+func pairID(key string) string { return fmt.Sprintf("n-%x", sha256.Sum256([]byte(key))) }
+
+func WaitPairID(wait, person string) string { return pairID(notifyPairKey(wait, person)) }
 
 func reviewWaitKey(sliceID string, seq int64) string {
 	return "review:" + sliceID + "@" + strconv.FormatInt(seq, 10)
@@ -71,8 +102,54 @@ func (s *State) waitSubject(subject Subject) (string, *Item) {
 func (s *State) Waits(ws string) []WaitPair {
 	waits := []WaitPair{}
 	add := func(pair WaitPair) {
-		if _, recorded := s.notified[notifyPairKey(pair.Wait, pair.Person)]; pair.Person != "" && !recorded {
-			pair.ID = WaitPairID(pair.Wait, pair.Person)
+		key := pair.notified().key()
+		if _, recorded := s.notified[key]; pair.Person != "" && !recorded {
+			pair.ID = pairID(key)
+			waits = append(waits, pair)
+		}
+	}
+	for _, pair := range s.openWaits(ws) {
+		add(pair)
+		state, _, open := s.reminderState(pair.Wait, pair.Person)
+		if !open {
+			continue
+		}
+		if state.count > 0 {
+			reminder := pair
+			reminder.Reminder = state.number
+			add(reminder)
+		}
+		if state.escalated {
+			for _, target := range state.escalatedTo {
+				escalation := pair
+				escalation.Person, escalation.EscalatedFrom, escalation.Escalation = target, pair.Person, state.escalations
+				add(escalation)
+			}
+		}
+	}
+	sort.Slice(waits, func(left, right int) bool {
+		first, second := waits[left], waits[right]
+		if !first.Since.Equal(second.Since) {
+			return first.Since.Before(second.Since)
+		}
+		if first.Wait != second.Wait {
+			return first.Wait < second.Wait
+		}
+		if first.Person != second.Person {
+			return first.Person < second.Person
+		}
+		if first.Reminder != second.Reminder {
+			return first.Reminder < second.Reminder
+		}
+		return first.EscalatedFrom < second.EscalatedFrom
+	})
+	return waits
+}
+
+func (s *State) openWaits(ws string) []WaitPair {
+	waits := []WaitPair{}
+	add := func(pair WaitPair) {
+		if pair.Person != "" {
 			waits = append(waits, pair)
 		}
 	}
@@ -145,7 +222,7 @@ func (s *State) NotifyBatch(ws string, carry []string, limit int) []WaitPair {
 		if !ValidIdentity(pair.Person) || !validWaitKey(pair.Wait) {
 			return true
 		}
-		encoded, _ := json.Marshal(NotifiedPair{Wait: pair.Wait, Person: pair.Person})
+		encoded, _ := json.Marshal(pair.notified())
 		size := len(encoded) + 1
 		if size > maxPairBytes {
 			return true
@@ -222,7 +299,14 @@ func (e *Engine) RecordWaitsNotified(ctx context.Context, actor, ws string, pair
 			if pair.Person == "" || !ValidIdentity(pair.Person) {
 				return &Error{Code: CodeInvalid, Message: "invalid wait person"}
 			}
-			key := notifyPairKey(pair.Wait, pair.Person)
+			if !pair.valid() {
+				return &Error{Code: CodeInvalid, Message: "invalid reminder or escalation"}
+			}
+			if pair.Reminder > d.s.reminders[notifyPairKey(pair.Wait, pair.Person)].number ||
+				(pair.EscalatedFrom != "" && pair.Escalation > d.s.reminders[notifyPairKey(pair.Wait, pair.EscalatedFrom)].escalations) {
+				return &Error{Code: CodeInvalid, Message: "reminder or escalation was not recorded"}
+			}
+			key := pair.key()
 			if _, recorded := d.s.notified[key]; !recorded && !seen[key] {
 				seen[key] = true
 				event.Waits = append(event.Waits, pair)
@@ -246,7 +330,10 @@ func (s *State) applyWaitsNotified(event Event) error {
 		return fmt.Errorf("invalid waits_notified payload")
 	}
 	for _, pair := range payload.Waits {
-		s.notified[notifyPairKey(pair.Wait, pair.Person)] = event.At
+		if !pair.valid() {
+			return fmt.Errorf("invalid waits_notified pair")
+		}
+		s.notified[pair.key()] = event.At
 	}
 	return nil
 }

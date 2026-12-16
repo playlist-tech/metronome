@@ -38,8 +38,8 @@ func TestDispatcherPausePersistsAcrossServeRestart(t *testing.T) {
 	client, log, _ := startStoredLoopService(t, db, config, data, cli.Deps{})
 	waitFor(t, func() bool { return strings.Count(log.String(), "dispatcher paused; waiting") >= 3 })
 	var board api.Board
-	if err := client.Get(t.Context(), "/v1/board", &board); err != nil || len(board.Loops) != 1 || board.Loops[0].Summary != "paused; 0 open runs" {
-		t.Fatalf("restarted board health: %+v, %v", board.Loops, err)
+	if err := client.Get(t.Context(), "/v1/board", &board); err != nil || len(configLoops(board)) != 1 || configLoops(board)[0].Summary != "paused; 0 open runs" {
+		t.Fatalf("restarted board health: %+v, %v", configLoops(board), err)
 	}
 	for _, ev := range remoteRestartEvents(t, client) {
 		if ev.Type == flow.EvSliceClaimed {
@@ -88,11 +88,11 @@ func TestDispatcherPauseReportsHealthAtCapacityAndDrains(t *testing.T) {
 			if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
 				t.Fatal(err)
 			}
-			if len(board.Loops) == 1 && board.Loops[0].Summary == summary {
+			if len(configLoops(board)) == 1 && configLoops(board)[0].Summary == summary {
 				return
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("health did not refresh to %q at capacity: %+v", summary, board.Loops)
+				t.Fatalf("health did not refresh to %q at capacity: %+v", summary, configLoops(board))
 			}
 			time.Sleep(5 * time.Millisecond)
 		}

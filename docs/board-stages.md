@@ -40,9 +40,10 @@ like real ones, add their findings to Backlog.
   shelved" disclosure that lists shelved items, when there are any; shelved items do not count toward Backlog.
 - The toolbar holds the synthetic-data chip, the Monitors button, a chip for each monitor's name, the Columns
   menu and the density toggle (Compact or Comfortable).
-- A monitor is one of the workstream's own watcher sources, which add findings to Backlog. A plain intake
-  source, which fills Backlog from a tracker, is not a monitor, and neither is a dispatcher, a publisher or an
-  instance-wide loop; they show in loop health.
+- A monitor is one of the workstream's own watcher sources, which add findings to Backlog, or the workstream's
+  built-in [flow-health loop](configuration.md#flow-health), listed after the watchers as "Flow health". A plain
+  intake source, which fills Backlog from a tracker, is not a monitor, and neither is a dispatcher, a publisher
+  or an instance-wide loop; they show in loop health.
 - With no monitors, the Monitors button reads "Monitors" in a muted, dashed style. With monitors, it reads
   "Monitors N", plus " · K need attention" when any are alerting or failing.
 - The Monitors button opens the Monitors dialog. It opens with one line: "A monitor keeps watching one part of
@@ -53,6 +54,12 @@ like real ones, add their findings to Backlog.
     and whether it fires on a new cluster, a tier escalation or both, or "Notifies: nobody"), with the last
     notifier failure when one failed, followed by Add a monitor. See
     [watcher notifications](intake.md#watcher-notifications).
+  - Flow health shows the same fields, with its findings as "N findings now" rather than in Backlog, and one line
+    per check: `CHECK: off`, or `CHECK: notifies only` or `CHECK: opens Backlog items` followed by its count of
+    current findings and each finding's summary and tier. It is alerting while any check holds a finding, and
+    has no column badge. A `stopped_loops` finding names the stopped or failing loop and why, for example
+    `stopped_loops: notifies only, 1 finding: stopped after 3 failures: LAST ERROR (tier 2)`, and disappears once
+    that loop runs again.
   - With none, it shows three sections: Ideas (error budget, dependency drift, flaky tests, support inbox and
     release hypotheses, each with one line), What a monitor is not (not a replacement for your observability, though
     it can notify through a notifier your team registers; not your tracker sync, not a runner, and never past
@@ -101,7 +108,10 @@ the item's `skipped_stages` records one. Each stage's one-line description uses 
   watching · 7"). The row is absent when there are none.
 - The loop health dot appears when a loop applicable to the workstream matches the stage: intake for Backlog,
   dispatchers for Plan, Execute and Release by stage, and GitHub polling for Review. It shows the worst matching
-  state; hover or focus summarizes the loops and activating it opens details for each.
+  state; hover or focus summarizes the loops and activating it opens details for each. The flow-health loop
+  matches no stage, so it adds no dot; it shows in the workstream's loop health list as "flow health", with one
+  line under it per check in the same form as the Monitors dialog. `metronome board` prints the same lines
+  under the loop.
 - The capacity chip shows the stage's used/limit: Backlog shows the Ready limit, and Refine, Plan, Execute, Review
   and Release show their own. Refine has a limit, and a chip, only in a workstream that lists it. Test, Deploy
   and Done have no limit and no chip. Usage above the limit reads "Over
@@ -285,4 +295,4 @@ the same shapes so the components do not change.
 | `PlannedRelease`, `ReleaseMember` | Release column, release tags on cards | planned releases: `releases` on `/v1/board` (real) |
 | `Finished` | Done column and page | `GET /v1/board/finished`, a paged read of recently finished items |
 | `RefineRunner` | Runner picker | cloud dispatchers and runner check-ins: `GET /v1/board/refine-runners` (real) |
-| `Monitor` | Monitors dialog, toolbar chips and column badges | the workstream's watcher sources |
+| `Monitor` | Monitors dialog, toolbar chips and column badges | the workstream's watcher sources and its flow-health loop (`flow_health` on its `/v1/board` loop) |

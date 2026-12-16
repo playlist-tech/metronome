@@ -44,12 +44,27 @@ type Config struct {
 	WorkstreamDefaults *WorkstreamDefaults `json:"workstream_defaults,omitempty"`
 }
 
+func (cfg Config) ReminderConfig() flow.ReminderConfig {
+	reminders := flow.ReminderConfig{Workstreams: map[string]flow.PartialReminders{}}
+	if cfg.WorkstreamDefaults != nil && cfg.WorkstreamDefaults.Reminders != nil {
+		reminders.Defaults = *cfg.WorkstreamDefaults.Reminders
+	}
+	for _, ws := range cfg.Workstreams {
+		if ws.Reminders != nil {
+			reminders.Workstreams[ws.Name] = *ws.Reminders
+		}
+	}
+	return reminders
+}
+
 type WorkstreamDefaults struct {
-	Review   *ReviewConfig                `json:"review"`
-	Merge    *flow.PartialMergeSettings   `json:"merge"`
-	Release  *flow.PartialReleaseSettings `json:"release"`
-	PlanGate *flow.PlanGate               `json:"plan_gate"`
-	Limits   flow.PartialLimits           `json:"limits"`
+	Review     *ReviewConfig                `json:"review"`
+	Merge      *flow.PartialMergeSettings   `json:"merge"`
+	Release    *flow.PartialReleaseSettings `json:"release"`
+	PlanGate   *flow.PlanGate               `json:"plan_gate"`
+	Limits     flow.PartialLimits           `json:"limits"`
+	Reminders  *flow.PartialReminders       `json:"reminders"`
+	FlowHealth *flow.PartialFlowHealth      `json:"flow_health"`
 }
 
 func (defaults *WorkstreamDefaults) UnmarshalJSON(data []byte) error {
@@ -76,6 +91,9 @@ func (defaults *WorkstreamDefaults) Flow() (flow.WorkstreamDefaults, error) {
 	if defaults.Merge != nil {
 		settings.Merge = *defaults.Merge
 	}
+	if defaults.FlowHealth != nil {
+		settings.FlowHealth = *defaults.FlowHealth
+	}
 	return settings.Canonical()
 }
 
@@ -87,7 +105,7 @@ func (defaults *WorkstreamDefaults) canonical() (*WorkstreamDefaults, error) {
 	if err != nil {
 		return nil, err
 	}
-	result := &WorkstreamDefaults{PlanGate: settings.PlanGate, Limits: settings.Limits}
+	result := &WorkstreamDefaults{PlanGate: settings.PlanGate, Limits: settings.Limits, Reminders: defaults.Reminders}
 	if defaults.Release != nil {
 		result.Release = &settings.Release
 	}
@@ -96,6 +114,9 @@ func (defaults *WorkstreamDefaults) canonical() (*WorkstreamDefaults, error) {
 	}
 	if defaults.Merge != nil {
 		result.Merge = &settings.Merge
+	}
+	if defaults.FlowHealth != nil {
+		result.FlowHealth = &settings.FlowHealth
 	}
 	return result, nil
 }
@@ -120,6 +141,7 @@ type Workstream struct {
 	Intake        *Command                     `json:"intake"`
 	Manager       *Manager                     `json:"manager"`
 	Notify        *Notify                      `json:"notify,omitempty"`
+	Reminders     *flow.PartialReminders       `json:"reminders"`
 	Publish       []Publisher                  `json:"publish"`
 	Dispatch      []Dispatcher                 `json:"dispatch"`
 }
@@ -511,6 +533,11 @@ func (defaults *WorkstreamDefaults) check(issues *validation.Issues) {
 		return
 	}
 	checks := issues.Scope("workstream_defaults", "workstream_defaults")
+	if defaults.Reminders != nil {
+		if key, err := defaults.Reminders.Check(); checks.Add(key, err) {
+			return
+		}
+	}
 	if issues.All {
 		settings := flow.WorkstreamDefaults{PlanGate: defaults.PlanGate, Limits: defaults.Limits}
 		if defaults.Release != nil {
@@ -518,6 +545,9 @@ func (defaults *WorkstreamDefaults) check(issues *validation.Issues) {
 		}
 		if defaults.Merge != nil {
 			settings.Merge = *defaults.Merge
+		}
+		if defaults.FlowHealth != nil {
+			settings.FlowHealth = *defaults.FlowHealth
 		}
 		settings.CanonicalWith(checks)
 		return
@@ -668,6 +698,11 @@ func (cfg Config) Check(data []byte, issues *validation.Issues) {
 		ws.Limits.Check(checks)
 		if issues.Stopped() {
 			return
+		}
+		if ws.Reminders != nil {
+			if key, err := ws.Reminders.Check(); checks.Add(key, err) {
+				return
+			}
 		}
 		if ws.RunAs != nil && strings.ContainsFunc(*ws.RunAs, unicode.IsControl) {
 			if issues.Add(validation.Path(path, "run_as"), fmt.Errorf("workstream %s: invalid run_as", ws.Name)) {

@@ -1776,6 +1776,13 @@ func TestNextReworkAfterFailedChecks(t *testing.T) {
 		t.Fatalf("history = %#v, want %#v", history, want)
 	}
 	e.ok("cloud", "drop", "R2")
+	// The dropped run left the red head unchanged, so the loop guard decides before rework is offered again.
+	client := &api.Client{BaseURL: "http://metronome.test", Actor: "github", HTTP: e.http}
+	for _, kind := range []string{flow.ReworkGuardRerun, flow.ReworkGuardRelease} {
+		if err := client.Post(t.Context(), "/v1/github/rework-guard", "guard-"+kind, api.GitHubRequest{SliceID: "I1.1", HeadSHA: "abc123", Reason: kind}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	want["reason"], want["previous_run"] = "dropped", "R2"
 	history = e.resumedBrief("after-drop", "resume:    run R2 was dropped\n", "rework:    checks failed on abc123\n")
 	if !reflect.DeepEqual(history, want) {

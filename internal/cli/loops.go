@@ -560,3 +560,23 @@ func loopParamsText(params map[string]string) string {
 	}
 	return strings.Join(fields, ",")
 }
+
+func setFlowHealthFlag(settings *flow.PartialFlowHealth, value string, field func(*flow.PartialFlowHealthCheck) **bool) error {
+	name, state, ok := strings.Cut(value, "=")
+	if !ok || (state != "on" && state != "off") {
+		return errors.New("expected CHECK=on|off")
+	}
+	var check *flow.PartialFlowHealthCheck
+	switch name {
+	case flow.FlowCheckStoppedLoops:
+		check = &settings.StoppedLoops
+	case flow.FlowCheckStageAge:
+		check = &settings.StageAge
+	case flow.FlowCheckDropStreak:
+		check = &settings.DropStreak
+	default:
+		return fmt.Errorf("unknown flow-health check %q; expected %s", name, strings.Join(flow.FlowHealthChecks, ", "))
+	}
+	*field(check) = new(state == "on")
+	return nil
+}

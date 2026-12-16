@@ -553,8 +553,9 @@ for chart checks and image upgrades.
   and `require_email_verified: true`. An auth-disabling override rejects the config. No token belongs in
   this block; `serve` requires `METRONOME_SLACK_BOT_TOKEN` when Slack is configured. The optional
   `METRONOME_SLACK_APP_TOKEN` enables Socket Mode and buttons on eligible new DMs after the first `hello`.
-- `workstream_defaults`: optional object with `review`, `merge`, `release`, `plan_gate` and `limits`, using
-  the same fields and validation as workstream entries. Unknown fields are refused, including inside
+- `workstream_defaults`: optional object with `review`, `merge`, `release`, `plan_gate`, `limits`, `reminders` and
+  `flow_health`, using the same fields and validation as workstream entries. `flow_health` is set per workstream
+  at runtime only; see [flow health](#flow-health). Unknown fields are refused, including inside
   `review` and other nested settings. Workstream-only fields such as `name`, `owners`, `members`, `collaborators`, `run_as`,
   `adopt_label`, `owner_on_claim`, `repos`, `groups`, `stages` and `stage_skips` are not allowed. Each field resolves from the workstream's own
   value, then the instance default, then the built-in value. This applies to file-declared and runtime-created
@@ -649,6 +650,8 @@ for chart checks and image upgrades.
   tier above the workstream's `refine_confirm_above` (default 1) wait for a person; see
   [runners](runners.md#refine). `refine_confirm_above` is set at runtime only, with
   `metronome workstream set NAME --refine-confirm-above N`.
+- `flow_health`: not a workstream entry field. A workstream's [flow-health](#flow-health) checks are set at
+  runtime, and inherit from `workstream_defaults.flow_health`.
 - `review`: optional partial settings for reviews and rework. `changes_requested` defaults to true, `fix_command`
   to `/metronome fix` (empty disables), `quiet_period` to `10m` (`0` disables automatic triage; whole seconds up to seven
   days). `trust` accepts `auto`, `all`, `write`, `approvers` or an array of logins. `auto` counts people on
@@ -975,6 +978,19 @@ for chart checks and image upgrades.
   same command for [personal rule matches](notify.md#personal-rules). Only operators who control the
   instance file can configure or disable delivery; there is no HTTP management or suppression route.
   `github_owner` and `github_permissions` are not accepted.
+- `reminders`: optional [reminder and escalation policy](notify.md#reminders-and-escalation) for waits
+  left open, with `remind_after` (a Go duration from `1m` to `8760h`, or `0s` for off; default off),
+  `max_reminders` (0 to 10, default 1) and `escalate_to` (`approvers`, the default, `owner` or `none`).
+  Each field inherits independently from `workstream_defaults.reminders`, then the built-in value, for
+  file-declared and runtime-created workstreams. Unknown fields are refused. Reminders reach people through
+  the workstream's `notify` command and the native [Slack sender](slack.md#ask-dms); escalations go
+  through the `notify` command. The policy is instance-file only: `workstream set` and the HTTP API do not change it. For example:
+
+  ```json
+  {"version": 1, "workstream_defaults": {"reminders": {"remind_after": "24h"}},
+   "workstreams": [{"name": "default", "owners": ["pat"], "reminders": {"max_reminders": 2, "escalate_to": "owner"}}]}
+  ```
+
 - `publish`: optional list of publishers, each with `every`, `command` and optional `actor`, `github_owner` and `github_permissions` as for intake,
   a unique `name` within its workstream (same naming rule), and `batch` (default 100, range 1–1000).
   With `github_permissions` unset, a recognized built-in GitHub publisher gets the full grant; explicit `read` overrides it.
@@ -1531,6 +1547,58 @@ ref/adoption/code scopes. Individual resolution and retirement remove attributed
 or whole-code resolution clears aggregate scopes while other items remain tracked. Attribution yields
 byte space to durable work. Unattributed counts remain
 conservative until their tracking envelope is cleaned up.
+
+## Flow health
+
+`serve` runs a built-in `flow-health NAME` loop, of kind `flow_health`, every minute for each workstream in the
+instance file. It checks Metronome's own flow for the workstream with three checks: `stopped_loops`,
+`stage_age` and `drop_streak`. Each check has two settings, both off by default:
+
+- `enabled`: run the check.
+- `open_item`: also open a Backlog item for a finding. Off means a finding only notifies the workstream's
+  default notification targets and takes no Ready capacity. On means a finding that repeats the summary and
+  tier of the last one on its open item within 24 hours is not recorded again; a higher tier or a new summary is. A finding dropped because Ready is full or its item
+  is full is dropped once per key per 24 hours, not once per round.
+
+Each of the six settings, named `flow_health.CHECK.enabled` and `flow_health.CHECK.open_item`, resolves from the
+workstream's own value, then `workstream_defaults.flow_health`, then the built-in off:
+
+```json
+{"version": 1, "workstream_defaults": {"flow_health": {"stopped_loops": {"enabled": true}, "stage_age": {"enabled": true, "open_item": true}}}}
+```
+
+A workstream sets its own values at runtime:
+
+```sh
+metronome workstream set NAME --flow-health stopped_loops=on --flow-health stage_age=off --flow-health-open-item stopped_loops=on
+```
+
+Both flags repeat and combine with each other, but not with other settings. Over HTTP, post the same partial
+object to `POST /v1/workstreams/{name}/flow-health`, for example `{"stage_age": {"enabled": false}}`. A field
+left out keeps its current value. `metronome workstream set NAME --inherit flow_health.stage_age.enabled`
+returns one field to the default. `workstream list --json` reports the effective `flow_health` object and each
+field's source in `sources`. Notifications follow the [watcher rules](intake.md#watcher-notifications), and loop
+health and the [Monitors dialog](board-stages.md) show each check's settings and current findings.
+
+### Stopped loops
+
+`stopped_loops` fires for each of the workstream's intake, dispatcher and publisher loops (configured or from a
+stored source), its manager loop and its notify loop that loop health reports as `stopped` or `failing`. That
+includes a manager loop stopped after its `max_failures` consecutive failed rounds. Loops of other workstreams and
+instance-wide loops are not checked. Each firing loop is one finding:
+
+- The dedupe key is the loop's name, such as `manager default`, and the component is the workstream.
+- The tier is 2.
+- The summary says why, for example `stopped after 3 failures: LAST ERROR`, `stopped: LAST ERROR` or `failing:
+  LAST ERROR`. The last error is the loop's diagnostic as loop health already redacts it (see
+  [Startup and supervision](#startup-and-supervision)), cut to one line of at most 200 bytes. The check adds no
+  redaction of its own.
+- When `board_url` is set, the finding's evidence link is the workstream's board, where loop health lists the loop.
+
+The finding clears when the loop runs again and is healthy. A loop that stays stopped or failing notifies once per
+24 hours. After it clears and fires again it notifies again at once. With `open_item` off, the default, the finding
+only notifies and opens no Backlog item. A notifier that fails is counted in the flow-health loop's
+`notifications` and does not fail the round.
 
 ## Archived workstreams
 

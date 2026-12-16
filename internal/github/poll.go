@@ -689,6 +689,13 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 		}
 		p.mergeEffects(ctx, current, snap, settings, res, &read)
 	}
+	if ok && snap != nil && !merged {
+		if current, err := p.cachedSlice(ctx, res, sl.ID); err != nil {
+			res.Errors = append(res.Errors, err.Error())
+		} else {
+			p.reworkGuard(ctx, current, snap, res)
+		}
+	}
 	reconciled = ok && !merged && !replacement
 	if !deferred && !merged && (sl.MergeAsk != nil || sl.AutoMergeHold != nil || (ok && snap != nil && !read.Truncated && snap.readyToMerge(sl.Approvers))) {
 		p.recordMergeReadiness(ctx, sl.ID, snap, review, &read, false, res)

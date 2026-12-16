@@ -24,7 +24,7 @@ import (
 func waitForSourceAdoptIntake(t *testing.T, client api.Client, name string) {
 	t.Helper()
 	waitFor(t, func() bool {
-		return slices.ContainsFunc(notionGet[api.Board](t, client, "/v1/board").Loops, func(loop supervise.LoopStatus) bool {
+		return slices.ContainsFunc(configLoops(notionGet[api.Board](t, client, "/v1/board")), func(loop supervise.LoopStatus) bool {
 			return loop.Target == name && loop.Kind == "intake" && loop.State == "healthy"
 		})
 	})

@@ -326,6 +326,12 @@ type Slice struct {
 	ItemDependencies        []ItemDependency      `json:"item_dependencies,omitempty"`
 	BranchUpdate            *HeadAttempt          `json:"branch_update,omitempty"`
 	ChecksRerun             *HeadAttempt          `json:"checks_rerun,omitempty"`
+	// ReworkGuard is the rework loop guard's own per-head record, kept apart from ChecksRerun so the guard and the
+	// after-approval re-run each get their one attempt per head.
+	ReworkGuard *HeadAttempt `json:"rework_guard,omitempty"`
+	// HandedOff marks the last run as released by a handoff to another runner, which the loop guard does not count
+	// as a finished rework run.
+	HandedOff bool `json:"handed_off,omitempty"`
 
 	BranchUpdates         int      `json:"branch_updates,omitempty"`
 	PermissionReworkBases []string `json:"permission_rework_bases,omitempty"`
@@ -411,7 +417,7 @@ func (sl *Slice) clearKeptApproval() {
 }
 
 func (s *Slice) claimable() bool {
-	return !s.AmendHold && (s.Status == SliceQueued || s.Status == SliceStalled) && len(s.WaitsOn) == 0
+	return !s.AmendHold && (s.Status == SliceQueued || s.Status == SliceStalled) && len(s.WaitsOn) == 0 && !s.ReworkGuardHeld()
 }
 
 type Dependency struct {
@@ -564,6 +570,8 @@ type Flag struct {
 	AnsweredBy              string                `json:"answered_by,omitempty"`
 	AnsweredAt              time.Time             `json:"answered_at,omitzero"`
 	DroppedPR               *DroppedPRObservation `json:"dropped_pr,omitempty"`
+	Reminders               int                   `json:"reminders,omitempty"`
+	EscalatedAt             time.Time             `json:"escalated_at,omitzero"`
 }
 
 func (f *Flag) answerTimedOut(now time.Time) bool {
@@ -599,6 +607,9 @@ type State struct {
 	inReviewAt      map[string]time.Time
 	waitWorkstream  map[string]string
 	notified        map[string]time.Time
+	reminders       map[string]waitReminderState
+	itemOwnerAt     map[string]time.Time
+	flagOwnedAt     map[string]time.Time
 	rules           map[string]*Rule
 	liveRules       map[ruleIndex][]string
 	rulePending     map[string]RuleMatch
@@ -636,6 +647,9 @@ func NewState() *State {
 		inReviewAt:     map[string]time.Time{},
 		waitWorkstream: map[string]string{},
 		notified:       map[string]time.Time{},
+		reminders:      map[string]waitReminderState{},
+		itemOwnerAt:    map[string]time.Time{},
+		flagOwnedAt:    map[string]time.Time{},
 		rules:          map[string]*Rule{},
 		liveRules:      map[ruleIndex][]string{},
 		rulePending:    map[string]RuleMatch{},
@@ -1240,11 +1254,14 @@ type Workstream struct {
 	ArchivedAt          time.Time `json:"archived_at,omitzero"`
 	defaults            *settingDefaults
 	stored              storedSettings
+	flowHealthNotices   []noticeMark
+	flowHealthDrops     []noticeMark
 	OwnPlanGate         *PlanGate                    `json:"-"`
 	OwnRelease          PartialReleaseSettings       `json:"-"`
 	OwnMerge            PartialMergeSettings         `json:"-"`
 	OwnReview           PartialReviewSettings        `json:"-"`
 	OwnLimits           PartialLimits                `json:"-"`
+	OwnFlowHealth       PartialFlowHealth            `json:"-"`
 	OwnStages           []string                     `json:"-"`
 	StageSkips          []StageSkipRule              `json:"-"`
 	Owners              []string                     `json:"owners,omitempty"`
@@ -1279,38 +1296,39 @@ func (s *State) StageUsage(ws string) StageUsage {
 }
 
 type WorkstreamView struct {
-	Collaborators    []string          `json:"collaborators"`
-	Archived         bool              `json:"archived,omitempty"`
-	ArchivedAt       time.Time         `json:"archived_at,omitzero"`
-	Sources          map[string]string `json:"sources"`
-	PlanGate         PlanGate          `json:"plan_gate"`
-	Owners           []string          `json:"owners,omitempty"`
-	Members          []MemberView      `json:"members"`
-	AccessRequesters []string          `json:"access_requesters,omitempty"`
-	AccessPending    int               `json:"access_pending,omitempty"`
-	Release          ReleaseSettings   `json:"release"`
-	Repos            []string          `json:"repos,omitempty"`
-	Groups           []string          `json:"groups,omitempty"`
-	Merge            MergeSettings     `json:"merge"`
-	Review           ReviewSettings    `json:"review"`
-	RunAs            string            `json:"run_as,omitempty"`
-	OwnerOnClaim     string            `json:"owner_on_claim"`
-	PlanAutoStart    bool              `json:"plan_auto_start"`
-	RankConfirmAbove int               `json:"rank_confirm_above"`
-	RefineConfirm    int               `json:"refine_confirm_above"`
-	Notify           []NotifyTarget    `json:"notify,omitempty"`
-	AdoptLabel       string            `json:"adopt_label,omitempty"`
-	Name             string            `json:"name"`
-	Limits           StageLimits       `json:"limits"`
-	Usage            StageUsage        `json:"usage"`
-	Stages           []string          `json:"stages"`
-	StageSkips       []StageSkipRule   `json:"stage_skips,omitempty"`
+	Collaborators    []string           `json:"collaborators"`
+	Archived         bool               `json:"archived,omitempty"`
+	ArchivedAt       time.Time          `json:"archived_at,omitzero"`
+	Sources          map[string]string  `json:"sources"`
+	PlanGate         PlanGate           `json:"plan_gate"`
+	Owners           []string           `json:"owners,omitempty"`
+	Members          []MemberView       `json:"members"`
+	AccessRequesters []string           `json:"access_requesters,omitempty"`
+	AccessPending    int                `json:"access_pending,omitempty"`
+	Release          ReleaseSettings    `json:"release"`
+	Repos            []string           `json:"repos,omitempty"`
+	Groups           []string           `json:"groups,omitempty"`
+	Merge            MergeSettings      `json:"merge"`
+	Review           ReviewSettings     `json:"review"`
+	RunAs            string             `json:"run_as,omitempty"`
+	OwnerOnClaim     string             `json:"owner_on_claim"`
+	PlanAutoStart    bool               `json:"plan_auto_start"`
+	RankConfirmAbove int                `json:"rank_confirm_above"`
+	RefineConfirm    int                `json:"refine_confirm_above"`
+	Notify           []NotifyTarget     `json:"notify,omitempty"`
+	AdoptLabel       string             `json:"adopt_label,omitempty"`
+	Name             string             `json:"name"`
+	Limits           StageLimits        `json:"limits"`
+	FlowHealth       FlowHealthSettings `json:"flow_health"`
+	Usage            StageUsage         `json:"usage"`
+	Stages           []string           `json:"stages"`
+	StageSkips       []StageSkipRule    `json:"stage_skips,omitempty"`
 }
 
 func (s *State) WorkstreamViews() []WorkstreamView {
 	out := make([]WorkstreamView, 0, len(s.Workstreams))
 	for name, ws := range s.Workstreams {
-		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), RefineConfirm: ws.RefineConfirmAboveTier(), Notify: slices.Clone(ws.Notify), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings(), Stages: ws.Stages(), StageSkips: slices.Clone(ws.StageSkips)})
+		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), FlowHealth: ws.FlowHealthSettings(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), RefineConfirm: ws.RefineConfirmAboveTier(), Notify: slices.Clone(ws.Notify), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings(), Stages: ws.Stages(), StageSkips: slices.Clone(ws.StageSkips)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

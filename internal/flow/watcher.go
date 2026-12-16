@@ -217,6 +217,7 @@ type findingBatch struct {
 	tiers       map[string]int
 	notices     []noticeMark
 	noticesHeld int
+	renotify    map[clusterKey]bool
 }
 
 func newFindingBatch(d *decider, workstream, source string, spec WatchSpec) *findingBatch {
@@ -331,6 +332,9 @@ func (s *State) applyFinding(e Event) error {
 		var p findingsDropped
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return err
+		}
+		if ws := s.Workstreams[p.Workstream]; ws != nil && p.Source == FlowHealthSource {
+			ws.recordFlowHealthDrop(p, e.At)
 		}
 		if p.ItemID == "" {
 			if ws := s.Workstreams[p.Workstream]; ws != nil && ws.Sources[p.Source] != nil {

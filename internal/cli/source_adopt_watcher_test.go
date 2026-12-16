@@ -30,7 +30,7 @@ func TestSourceAdoptRefusesAWatcherSourceThatRepliesWithFindings(t *testing.T) {
 	events := func() []flow.Event { return notionGet[[]flow.Event](t, client, "/v1/events") }
 	waitFor(t, func() bool {
 		polled := 0
-		for _, loop := range notionGet[api.Board](t, client, "/v1/board").Loops {
+		for _, loop := range configLoops(notionGet[api.Board](t, client, "/v1/board")) {
 			if (loop.Target == "checkout-watch" || loop.Target == "plain") && !loop.Running && !loop.LastRunAt.IsZero() {
 				polled++
 			}

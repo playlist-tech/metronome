@@ -7,7 +7,7 @@ ask addressed to a person has key `ask:<flagID>`. A slice waiting for review has
 `review:<sliceID>@<event-seq>`, where the sequence identifies the entry into `in_review`. Review waits
 go to the distinct named approvers, or, if there are none, to the item's approver or owner. A head-only
 update during review does not start a new round. Moving an open ask to a different person gives the
-new addressee a separate wait/person pair. There are no reminders.
+new addressee a separate wait/person pair. A workstream can also [remind and escalate](#reminders-and-escalation).
 
 ## Command input and report
 
@@ -36,7 +36,8 @@ a private temporary directory, removed when the command finishes. For example:
 `ref` is optional. `slice_id` is present for review waits and slice asks; `flag_id` and `ask` apply to
 asks. There are no message bodies or delivery targets in the input; the adapter decides what to send
 and where. The stable `id` is `n-` followed by the SHA-256 hex digest of the wait key, one NUL byte and
-the person, in that order.
+the person, in that order. Reminder and escalation pairs carry their own `id`; see
+[reminders and escalation](#reminders-and-escalation).
 
 Deliver idempotently by `id`. If you have already delivered an ID, do not send it again: include it
 in the report as delivered. On success, exit zero and write one UTF-8 JSON object to stdout:
@@ -50,6 +51,50 @@ or trailing data are accepted. The entire stdout report, including whitespace, i
 overflow terminates the command's process group. A nonzero exit, invalid or incomplete report, or
 record failure leaves the entire batch unacknowledged. Use durable adapter-side deduplication: even
 after a successful send, Metronome may fail before its delivery record is written.
+
+## Reminders and escalation
+
+A workstream's `reminders` policy, set in the instance file and inherited field by field from
+`workstream_defaults.reminders` (see [configuration](configuration.md)), reminds people about waits they
+leave open. It is off by default:
+
+- `remind_after`: how long a wait stays open with its person before the first reminder, and between
+  reminders. A Go duration from `1m` to `8760h`; `0s` (the default) turns reminders off.
+- `max_reminders`: reminders per person before the wait escalates, 0 to 10 (default 1).
+- `escalate_to`: `approvers` (default), `owner` or `none`. `approvers` notifies the item's approver, or
+  its owner when it has no approver. When that is the person the wait already belongs to, as for an
+  unapproved plan or a review wait without named approvers, it notifies the workstream owners instead.
+  `owner` always notifies the workstream owners. Nobody is escalated to about their own wait.
+
+The service's housekeeping tick records each due reminder as a `waits_reminded` event and each
+escalation as a `waits_escalated` event. A tick records at most one step per wait and person, so a
+service that was down catches up with one reminder, not a burst. Escalation happens once, one
+`remind_after` after the last reminder, and does not change who the wait belongs to; a person reassigns
+it by moving the ask or changing the item owner. Answering, moving or closing a wait stops its
+reminders. A moved wait starts the new person's schedule from the move, and a review wait without
+named approvers starts again from a change of the item's owner or approver.
+
+A reminder is a new wait/person pair for the same person, with `"reminder": N` (1 for the first reminder,
+counting every reminder that person has had for the wait). Its `id` is `n-` followed by the SHA-256 hex
+digest of the wait key, one NUL byte, the person, one NUL byte and the decimal reminder number. An
+escalation is a pair for the person notified, with `"escalated_from"` naming the person the wait belongs
+to and `"escalation": N`. Its `id` is `n-` followed by the SHA-256 hex digest of the wait key, NUL, the
+notified person, NUL, `escalation`, NUL, the escalated-from person, NUL and the decimal escalation number.
+These ids never equal a first notice's id, so deduplicate them exactly as first notices and do not treat
+them as a repeat delivery. For example:
+
+```json
+{"id":"n-<sha256 hex>","wait":"ask:F3","kind":"ask","person":"pat","since":"2026-12-02T16:00:00Z",
+ "item_id":"I1","flag_id":"F3","ask":"answer","reminder":1}
+{"id":"n-<sha256 hex>","wait":"review:I1.1@42","kind":"review","person":"sam","since":"2026-12-02T16:00:00Z",
+ "item_id":"I1","slice_id":"I1.1","escalated_from":"pat","escalation":1}
+```
+
+Only the latest recorded reminder for a person is offered; one that was never delivered before a later
+reminder was recorded is dropped as stale. The ask's `reminders` count and `escalated_at` time appear on
+the ask in the board API and `my_inbox`, alongside its `raised_at`. Reminder counts reset when an ask moves.
+Personal Slack settings do not change the command's reminders; see [Slack ask DMs](slack.md#ask-dms) for the
+native sender.
 
 ## Batching and privacy
 
@@ -81,7 +126,9 @@ posts with an oldest-first summary of open, unexpired asks across workstreams: u
 mode or changing the interval starts a full wait; empty inboxes send nothing. See [Slack receipt
 handling](slack.md#ask-dms) for retries and why a late receipt does not reset a newer schedule.
 The sender still edits previously sent individual DMs on moves and closes, without answer text, but does
-not edit digests or send separate reminders. Digest asks do not count as skips. These personal settings
+not edit digests. In `each` mode it sends a workstream's [reminders](#reminders-and-escalation) for an ask as
+a new DM in the same channel; `off` sends none, and a digest lists reminded asks with their reminder count and
+age instead of sending separate reminder DMs. Digest asks do not count as skips. These personal settings
 are an exception to F129(7) for native Slack asks only.
 They change neither proposal notices nor this command's protocol, schedules, or receipts. Operators still
 configure the instance and control the notify command.
@@ -201,6 +248,11 @@ tick response contains only housekeeping events. A repeat tick does not bind the
 it still checks for housekeeping. A no-op removal, share or unshare does not bind an ID.
 An exact copy retry returns the original event without
 incrementing the count, even if the source is now unshared or removed.
+
+`waits_reminded` and `waits_escalated` are forward-only events whose payloads contain only the
+workstream, wait keys, people and reminder or escalation numbers. `waits_notified` pairs may carry
+`reminder`, `escalated_from` and `escalation`. To roll back to a binary that predates them, restore a
+backup from before the first of those records.
 
 Design decision (2026-12-03): `rule_added`, `rule_removed` and `rule_matches_notified` are
 forward-only events. The record payload contains only match keys and people. Disabling delivery

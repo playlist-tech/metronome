@@ -1,0 +1,128 @@
+version: 1
+mode: active
+
+use:
+  - policy: standard-guards@v1
+    with:
+      max_effective_lines: 800
+      sensitive_paths: ['internal/store/**', '**/*.sql',
+                        'internal/oidc/**', 'internal/identity/**', 'internal/githubapp/**', 'internal/secretenv/**',
+                        '**/*auth*.go', '**/*session*.go', '**/*permission*.go', '**/*token*.go', '**/*credential*',
+                        '**/*login*.go', '**/*collaborator*.go', '**/*member*.go', '**/*access*.go', '**/owner*.go',
+                        '**/*approv*.go', '**/*merge*.go', '**/*review*.go', '**/*required_check*.go',
+                        'internal/flow/plangate.go', 'internal/flow/rules.go', 'internal/api/server.go', 'internal/api/web.go',
+                        'internal/skill/**', '**/*redact*.go',
+                        'ui/src/session*.ts', 'ui/src/SignIn*', 'ui/src/**/*SignIn*', 'ui/src/**/*Auth*', 'ui/src/**/*Login*',
+                        'Dockerfile', 'deploy/**', '.github/release/**', 'scripts/release/**',
+                        'go.mod', 'go.sum', 'ui/package.json', 'ui/package-lock.json', 'ui/.nvmrc']
+  - policy: council-approval@v1
+  - policy: docs-only@v2
+    with: { max_lines: 200 }
+
+rules:
+  - name: maintainer-documents
+    kind: guard
+    match:
+      paths: ['ARCHITECTURE.md', 'docs/board-stages.md', 'CONTRIBUTING.md', 'LICENSE']
+    checks:
+      - name: maintainer-decides
+        expr: "false"
+        message: The architecture, board contract, contribution rules and licence change only with the maintainer
+  - name: agent-instructions
+    kind: guard
+    match:
+      paths: ['AGENTS.md', 'CLAUDE.md', '**/AGENTS.md', '**/CLAUDE.md', 'SPEC.md', 'docs/runners.md']
+    checks:
+      - name: person-reviews
+        expr: "false"
+        message: The instructions agents follow and the spec they cite change only after a person reviews them
+
+tests:
+  - name: a small reviewed change is approved
+    facts:
+      pr: { title: "Note the poll budget in loop health", effective_changed_lines: 120 }
+      files: [{ path: internal/flow/loops.go, status: modified }]
+    expect: { decision: approve, approved_by: council-approval.approve }
+  - name: schema changes need a person
+    facts:
+      pr: { title: "Add a column", effective_changed_lines: 40 }
+      files: [{ path: internal/store/postgres.go, status: modified }]
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: sign-in changes need a person
+    facts:
+      pr: { title: "Accept another issuer", effective_changed_lines: 40 }
+      files: [{ path: internal/oidc/verify.go, status: modified }]
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: flat auth, session and permission files need a person
+    facts:
+      pr: { title: "Refresh board sessions sooner", effective_changed_lines: 30 }
+      files:
+        - { path: internal/api/auth.go, status: modified }
+        - { path: internal/api/session_refresh.go, status: modified }
+        - { path: internal/flow/permissions.go, status: modified }
+        - { path: internal/cli/serve_auth.go, status: modified }
+        - { path: internal/flow/run_token.go, status: modified }
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: login, membership, access, approval and merge code needs a person
+    facts:
+      pr: { title: "Tidy access checks", effective_changed_lines: 20 }
+      files:
+        - { path: internal/cli/login_loopback.go, status: modified }
+        - { path: internal/flow/collaborators.go, status: modified }
+        - { path: internal/flow/access_requests.go, status: modified }
+        - { path: internal/github/auto_merge_approval.go, status: modified }
+        - { path: internal/flow/plangate.go, status: modified }
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: board sign-in UI needs a person
+    facts:
+      pr: { title: "Skip the sign-in prompt", effective_changed_lines: 12 }
+      files: [{ path: ui/src/SignIn.tsx, status: modified }]
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: release scripts and dependencies need a person
+    facts:
+      pr: { title: "Bump a module", effective_changed_lines: 6 }
+      files:
+        - { path: go.mod, status: modified }
+        - { path: go.sum, status: modified }
+        - { path: .github/release/stamps.sh, status: modified }
+        - { path: scripts/release/publish.go, status: modified }
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: review, required-check and route-access code needs a person
+    facts:
+      pr: { title: "Loosen the verdict check", effective_changed_lines: 20 }
+      files:
+        - { path: internal/github/human_review.go, status: modified }
+        - { path: internal/github/review_verdict.go, status: modified }
+        - { path: internal/github/review_status.go, status: modified }
+        - { path: internal/github/required_checks.go, status: modified }
+        - { path: internal/flow/human_review.go, status: modified }
+        - { path: internal/flow/rules.go, status: modified }
+        - { path: internal/api/server.go, status: modified }
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: CSP, skill archive and redaction code needs a person
+    facts:
+      pr: { title: "Allow inline scripts", effective_changed_lines: 10 }
+      files:
+        - { path: internal/api/web.go, status: modified }
+        - { path: internal/skill/unpack.go, status: modified }
+        - { path: internal/skill/archive.go, status: modified }
+        - { path: internal/cli/redact_env.go, status: modified }
+        - { path: internal/cli/health_redact.go, status: modified }
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: deployment chart defaults need a person
+    facts:
+      pr: { title: "Trust another proxy range", effective_changed_lines: 4 }
+      files: [{ path: deploy/helm/metronome/values.yaml, status: modified }]
+    expect: { decision: human_review, failed: [standard-guards.sensitive-paths/no-sensitive-paths] }
+  - name: agent instructions need a person even when docs-only
+    facts:
+      pr: { title: "Relax the review rule", effective_changed_lines: 8, types: [docs_only] }
+      files:
+        - { path: AGENTS.md, status: modified }
+        - { path: docs/runners.md, status: modified }
+    expect: { decision: human_review, failed: [agent-instructions/person-reviews] }
+  - name: the board contract needs the maintainer
+    facts:
+      pr: { title: "Move the Review column", effective_changed_lines: 10, types: [docs_only] }
+      files: [{ path: docs/board-stages.md, status: modified }]
+    expect: { decision: human_review, failed: [maintainer-documents/maintainer-decides] }

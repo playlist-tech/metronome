@@ -38,6 +38,7 @@ type Config struct {
 	CriteriaSyncActor  string              `json:"-"`
 	Forks              map[string]string   `json:"-"`
 	WorkstreamDefaults WorkstreamDefaults  `json:"-"`
+	Reminders          ReminderConfig      `json:"-"`
 	Operators          []string            `json:"-"`
 	IntakeActors       []string            `json:"-"`
 	Members            map[string][]string `json:"-"`

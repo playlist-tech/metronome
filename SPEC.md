@@ -477,6 +477,54 @@ merge requirement.
   the trailing 30 days, hypotheses proved versus not proved, escaped defects, and rework rate (items that took
   a backward transition as a share of items finished). Counts of PRs merged, tokens spent or agents running
   are secondary and are never the headline.
+- Flow health (below) is Metronome's own monitor of its flow: it watches the loops and stages of a workstream
+  rather than the system the team builds, and reports through the same finding and notification path as a
+  watcher.
+
+#### Flow health
+
+Flow health (Decided 2026-12-16; `stopped_loops` fires, `stage_age` and `drop_streak` do not yet): `serve` runs one built-in loop of kind
+`flow_health` per workstream in the instance file, named `flow-health NAME`, every minute. A watcher command
+cannot see Metronome's own flow, so this loop runs inside `serve` and reads loop health, the engine's state and
+its run history directly. It has three checks, each off unless turned on:
+
+- `stopped_loops`: a loop of the workstream has stopped or is failing. It covers the workstream's intake,
+  dispatcher and publisher loops (configured or stored), its manager loop and its notify loop, read from loop
+  health, including a loop that stopped after `max_failures`. One finding per such loop: the dedupe key is the loop's
+  name, the tier is 2, and the summary says why it fired (`stopped after 3 failures: LAST ERROR`, `stopped: LAST
+  ERROR` or `failing: LAST ERROR`) using the loop's already redacted last error, cut to one line of at most 200 bytes.
+  The finding's evidence link is the workstream's board (`board_url`) where loop health shows the loop.
+- `stage_age`: work has waited in a stage too long.
+- `drop_streak`: work keeps being dropped.
+
+Each check has two settings, `flow_health.CHECK.enabled` and `flow_health.CHECK.open_item`, both false by
+default. Each resolves like the other inherited workstream settings: the workstream's own value, else
+`workstream_defaults.flow_health` in the instance file, else built-in off. `metronome workstream set NAME
+--flow-health CHECK=on|off --flow-health-open-item CHECK=on|off` (or `POST /v1/workstreams/{name}/flow-health`
+with a partial `{"CHECK":{"enabled":BOOL,"open_item":BOOL}}`) sets the workstream's own values, recording a
+`workstream_flow_health_set` event with only the submitted fields; `--inherit flow_health.CHECK.enabled` clears
+one. `workstream list --json` reports the effective `flow_health` and each field's source.
+
+A check that fires reports findings, each with a dedupe key and a tier. The loop records them through the
+engine's finding path as source `metronome:flow_health` with the workstream name as the component and
+`CHECK.KEY` as the dedupe key value, then calls the workstream's registered notification targets
+(`workstream set NAME --notify`). Notifications follow the watcher rules for a watcher with the default window and no rate limit: once per
+component and key within 24 hours, a target's `on` triggers, muting through a reaction on an opened item's
+finding, and the same 30-second budget for every notifier in a round. A notifier that fails is counted in the loop's
+`notifications` on loop health and never fails the round. With `open_item` false, the default, a finding only
+notifies: it opens no Backlog item and takes no Ready capacity. With `open_item` true it also opens or joins a
+Backlog item like a watcher finding, owned by the workstream's first owner, and is dropped while Ready is full.
+A finding whose summary and tier match the last one on its open item within the 24-hour window is not recorded
+again, so a lasting condition adds one finding per window rather than one per round; a higher tier or a changed
+summary is recorded as usual. A finding that would be dropped (Ready is full or its item holds 500 findings) is
+dropped once per key per window: later rounds within 24 hours of that drop record no further `findings_dropped`.
+Loop health and the Monitors dialog show each check's settings and the findings it holds after the latest
+round; a check that reports nothing is clear. A `stopped_loops` finding clears when its loop runs again and is
+healthy. While the loop stays stopped or failing the finding notifies once per window, as above; once it has cleared
+and fires again, that finding notifies again without waiting out the window. The loop remembers what cleared in
+memory only, so a restart of `serve` does not by itself renotify a lasting finding. `stage_age` and `drop_streak`
+do not fire yet, so turning them on changes only what loop health shows. `workstream_flow_health_set` is
+forward-only; rollback requires restoring a pre-upgrade backup.
 
 ## 3. Orchestrator and WIP limits
 
@@ -1400,7 +1448,7 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
 - Run: one claim attempt on a slice by a runner, with a lease and a bundle hash. The run holds the lease. The slice holds its Execute slot until its PR moves into review, and its Review reservation from claim. A poller-proposed `ready-for-review` waits for green checks and settled review activity on the recorded, non-draft PR and head. Operator `ready-for-review` and `rework-fixed` do not wait on this hold. Metronome does not move a draft PR into review unless the workstream sets `review.promote_drafts: checks_green` (default `off`). Then the poller marks the slice's recorded, open draft PR ready for review on GitHub once checks are recorded green at the recorded head and live checks are green, the slice is `pr_open`, not adopted, with no run in flight and no review-entry hold, merge ask or hold, auto-merge hold or veto, open triage ask, amend hold or open review ask, and the PR's timeline has no convert-to-draft event. A PR moved back to draft is never promoted again. Promotion adds no flow event: the next poll records the now non-draft PR through this same `ready-for-review` path. A failed promotion is a poll note, retried on a later round, never twice in one round.
 - Waiting states (Decided), for items and slices alike:
   - Flagged: waiting on a human ask. Keeps every slot it holds.
-  - Stalled: its run's lease expired. Keeps every slot it holds, and another runner can claim it unless it is held. A stall that lasts past the stall timeout (Open) parks it.
+  - Stalled: its run's lease expired. Keeps every slot it holds, and another runner can claim it unless it is held. A stall that lasts past the stall timeout (Open) parks it, unless the rework loop guard (section 7) holds it.
   - Held: a queued or stalled slice with an open decide, answer, approve or verify ask (`metronome ask --slice`).
     Claims skip it until the ask is answered (`metronome answer`). A timed-out answer ask lifts its hold;
     a decide ask does not time out. Merge and review asks never hold a slice. A hold keeps any slots the
@@ -1569,6 +1617,10 @@ for replanning, not active answers on the board or in MCP; this history retires 
   dialog only asks for acknowledgement; the stored notice is unchanged.
 - Test fails: returns to Execute on the same slice, which keeps its Execute slot and its Review reservation. Automatic.
   A slice waiting for rework after failed checks returns to review when the same head turns green on a rerun.
+  A rework run for failed checks that ends with no new commit while that head is still red is not offered again
+  until the rework loop guard (section 7) records its decision for that run, or the provider reports that head's required
+  checks no longer fail. The guard applies to draft PRs as well. A run that pushes a new head that is still red, and then
+  ends, is guarded the same way at that new head, since reconcile records a new rework head only once it is green.
 - Conflict fixed outside a run: a queued or stalled `conflicts_with_base` rework clears into `pr_open`
   when its recorded open, non-draft PR has a head different from the conflict-causing head (`FailedHead`,
   falling back to the recorded head) and GitHub reports `MERGEABLE`, neither mergeability field `UNKNOWN`,
@@ -1585,7 +1637,7 @@ for replanning, not active answers on the board or in MCP; this history retires 
 - A recorded, uncarried fix command on a `pr_open` slice whose checks are pending, missing, not recorded or failing starts a `command` rework without waiting for green checks; automatic triage of other comments still waits for green checks (Default).
 - UAT fails: returns to Execute for a defect, or to Plan if the intent was wrong. Frees its Release slot. Decided by the UAT owner.
 - Rollout or monitor breach: rolls back through the expedite lane, becomes a backlog item, and holds its Release slot until rolled back. Decided by on-call.
-- Lease expires: the run is closed and the slice becomes stalled, keeping its Execute slot and Review reservation until another runner claims it or the stall timeout parks it. Automatic.
+- Lease expires: the run is closed and the slice becomes stalled, keeping its Execute slot and Review reservation until another runner claims it or the stall timeout parks it. The stall timeout does not park a slice the rework loop guard (section 7) holds. Automatic.
 
 ### Runner identity and reply conventions
 
@@ -1848,6 +1900,23 @@ Humans are a flag and an inbox, not a stage.
   plan owner-only. The current-owner guard still applies to approvals of plans proposed with a run token.
 - Ask types: Decide (priorities, rollback or fix forward), Answer (open questions, unblocking a runner), Approve (plans, PRs, rollouts), Verify (UAT, things automation cannot judge), and automatic Reply (reply to or resolve held review threads on GitHub). Reply asks close automatically, have no timeout and cannot be answered in Metronome.
 - The inbox is a query per person, oldest first, not a column.
+- Reminders and escalation: an instance-file `reminders` policy per workstream, inherited field by field
+  from `workstream_defaults.reminders`, sets `remind_after` (off by default), `max_reminders` (default 1)
+  and `escalate_to` (`approvers` by default, `owner` or `none`). A wait that stays open with its person
+  for `remind_after` gets a reminder, then another after each further `remind_after`, up to `max_reminders`;
+  one `remind_after` later it escalates once. `approvers` notifies the item's approver or owner, or the
+  workstream owners when that is the waiting person; `owner` notifies the workstream owners. So an
+  unapproved plan escalates to the workstream owner, and a review wait on named reviewers to the item's
+  approver or owner, who may reassign the reviewer. Escalation never changes who the wait belongs to.
+  Answering, moving or closing a wait stops its reminders, and a move starts the new person's schedule.
+  The housekeeping tick records reminders and escalations as forward-only `waits_reminded` and
+  `waits_escalated` events, at most one step per wait and person per tick, so the board and `my_inbox`
+  show each ask's `reminders` and `escalated_at` next to `raised_at`. Reminders reach the same person
+  through the notify command, as a new wait/person pair whose stable `id` is derived from the wait key,
+  the person and the reminder number, and through the native Slack sender as a new DM. Escalations are
+  pairs for the notified person derived from the wait key, that person, the escalated-from person and the
+  escalation number; they go through the notify command only. Personal Slack settings still apply:
+  `off` sends no reminder DMs, and a digest lists reminded asks with their reminder count and age instead.
 - Answer asks have a timeout: remind, then reassign, then park. Asks on a deploying item have none. A GitHub review ask is an automatic,
   non-answerable notice to the item owner (or the configured fallbacks for an ownerless item). It requires
   green checks and complete current-head readiness evidence and exists only while that PR is in review.
@@ -2163,7 +2232,8 @@ only if its `basis_seq` still matches the current schedule. Wait a full interval
 inboxes do not send or advance the basis. A digest covers open, unexpired asks from all workstreams, oldest
 first, with no more than 20 ask lines and 3,500 escaped UTF-8 bytes including an overflow count and
 `board_url` link. Recheck the rendered inbox and basis before posting; if either changed, defer to a later
-poll. There are no digest edits, separate reminders or catch-up bursts. Receipts store only
+poll. There are no digest edits or catch-up bursts, and digest mode sends no separate reminder DMs: a
+reminded ask's line shows its reminder count and age. Receipts store only
 person, basis sequence, channel, timestamp, and listed and overflow counts. No individual ask or
 notify-command receipt is written. After a Slack acknowledgement, retry recording the exact receipt under
 `slack-digest:<person>:<basis_seq>`. While it is pending, do not post another digest for that person, even
@@ -2523,11 +2593,11 @@ Touchpoints by stage, with what the agent does while waiting and what happens wi
 
 - Backlog, Decide: the human sets the top of the ranked list and kills items. The agent keeps discovering and scoring. The queue stays as ranked.
 - Plan, Answer: the human resolves open questions from /refine. The agent drafts slices for the confident parts. The item parks, freeing its Plan slot.
-- Plan, Approve: the human signs off the plan and slices. The agent does nothing, since work is gated. Reminder, then escalate to the workstream owner.
+- Plan, Approve: the human signs off the plan and slices. The agent does nothing, since work is gated. Reminder, then escalate to the workstream owner (with a workstream `reminders` policy).
 - Execute, Answer: the human unblocks a runner that hit ambiguity. The run is released and the agent may claim another slice, while the flagged slice keeps its slots. The slice parks.
 - Test, Verify: the human judges what automation cannot, such as UX feel. The agent runs remaining checks. The item stays red and does not advance.
-- Review, Approve: tiers 2 and 3, the human approves the PR after reading ranked findings. Tier 1, the human skims ranked findings and merges, unless the owner explicitly opts into auto-merge. Tier 0, the human can veto the automated approval before the auto-merge. The fixer repairs CI, conflicts, and feedback, 3 passes max. Reminder, then reassign the reviewer.
-- Review, Answer: the human takes over after the fixer hits its cap, or settles a gap between predicted and effective tier. The agent holds the PR and logs the gap. Reminder, then reassign the reviewer.
+- Review, Approve: tiers 2 and 3, the human approves the PR after reading ranked findings. Tier 1, the human skims ranked findings and merges, unless the owner explicitly opts into auto-merge. Tier 0, the human can veto the automated approval before the auto-merge. The fixer repairs CI, conflicts, and feedback, 3 passes max. Reminder, then escalate to the item's approver or owner, who may reassign the reviewer (with a workstream `reminders` policy).
+- Review, Answer: the human takes over after the fixer hits its cap, or settles a gap between predicted and effective tier. The agent holds the PR and logs the gap. Reminder, then escalate to the item's approver or owner, who may reassign the reviewer (with a workstream `reminders` policy).
 - Release, Verify: tiers 2 and 3, the human runs UAT and signs off. The agent prepares GTM drafts. The rollout does not start.
 - Release, Approve: tiers 2 and 3, the human approves the rollout through a hook. Tiers 0 and 1, the human is notified and can veto, otherwise the rollout proceeds once review is approved. The agent holds at the gate. For tiers 2 and 3 the rollout does not start without approval.
 - Monitor, Decide: the human chooses to roll back, fix forward, or accept. The agent gathers evidence and proposes an option. On no answer, page on-call per policy.
@@ -2749,6 +2819,38 @@ How a tier is set:
   failed audit doubles that change type's rate, up to 100%, until 5 consecutive audits are clean.
 
 ## 7. Review: one contract, swappable reviewers
+
+**Rework loop guard (checks provider reports, tracker decides).** The check provider reports each required check's state, the
+failing required checks and whether they can be rerun. The tracker alone decides what follows. When a rework run for failed
+checks (`checks_failed` or `checks_failed_after_approval`) finishes with no new commit and the head's required checks are still red,
+reconcile does not leave rework to be offered again. From the moment the run is released or its lease expires, the slice is held from
+claims until the guard records its decision for that run, so a dispatcher that ticks before the GitHub poll cannot start another
+no-commit run first; green checks recorded at the head also lift that hold. When the provider reads the held head's required checks
+and none fails any more, with no guard rerun in flight, the tracker records a release for that head and rework is claimable again,
+even where reconcile records no green checks for the stalled slice (for example after-approval rework deferred by a conflict); while
+those checks are still running the hold stays. Draft PRs are guarded like any other open PR, since checks-failed rework is queued
+for drafts too. A run released by a handoff to another runner moved
+rather than finished, so the guard does not count it; a run the handoff target then claims is counted as usual when it ends,
+including when its lease expires. If the provider says the failed required Actions runs can be rerun and the head has
+not been rerun, the tracker records the attempt in the slice's own per-head guard record, reruns once and holds the slice from claims. That record is separate from the after-approval re-run's, so neither spends the other's one attempt at a head. A
+repeat failure at that head, or no new result within 15 minutes, releases the hold and rework queues as before. The hold is also released
+when the slice leaves that rework: it returns to review (for example on the rerun's green result), or rework for another reason or after
+approval is queued, or the slice is parked for another reason, so later rework at the same head stays claimable. The stall timeout
+does not park a slice while the guard holds it (no decision recorded for the finished run yet, or its rerun in flight), including a
+run whose lease expired long enough ago that the same tick would park it: parking would end the finished run with no decision and
+free another no-commit run at the unchanged red head, so the hold lasts until the guard decides or the
+head's required checks stop failing. A guard decision needs an open PR, so when the provider reports the PR closed or merged
+while the guard holds the slice, the tracker records a release and the stall timeout parks the slice as usual. Once the guard has recorded an ask, the stall timeout parks the slice as usual and the open ask keeps holding it. If a rerun is not possible,
+or the head's one rerun is spent and a further no-commit rework run follows, the tracker raises a `decide` ask to the item owner naming the
+failing required checks, once per no-commit run; an open ask holds the slice. Like every `decide` ask it has no answer timeout,
+so it closes only when a person answers it. Answering the ask lets one more rework run start; if it
+also ends with no new commit on the same red head, the slice is held again and a fresh ask is raised, so rework never repeats unattended
+while the head and failure are unchanged. The guard acts on the head the provider reports, not only the recorded head: reconcile
+records a new head during rework only once its checks are green, so a run that pushed a still-red head and then ended leaves the
+recorded head at the head rework was sent back for. While the slice is held for that finished run (or its rerun at the provider's head is in flight), the tracker treats the provider's head as the head the run
+finished on: it holds the slice and reruns once, asks once, or releases at that head exactly as above, rather than holding with
+nothing able to decide. If a person pushes a different head while a rerun is in flight, that rerun no longer describes the live head, so the guard releases the hold at once rather than waiting out the grace period; the slice becomes claimable and the pushed head triggers no rerun and no ask. Once the hold is lifted the slice is claimable and the guard follows only the recorded head: a still-red head a person pushes to it afterwards is not a run's result, so it triggers no rerun and no ask. When the required set or rerun capability cannot be read, no
+rerun and no ask fire, the slice stays held and the poll health notice records the incomplete read (fail closed). The after-approval rerun policy and its record are unchanged.
 
 `merge.approvers` is an owner-authored deterministic delegation rule, consistent with “rules decide
 approvals”. Prefer rules-gated approvers that enforce repository policy; advisory AI reviewers alone

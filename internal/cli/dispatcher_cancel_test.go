@@ -207,8 +207,8 @@ func TestServePartialCancelKeepsUncancelledRunsOpen(t *testing.T) {
 		t.Fatalf("uncancelled run closed: %+v", run)
 	}
 	var board api.Board
-	if err := client.Get(t.Context(), "/v1/board", &board); err != nil || len(board.Loops) != 1 || board.Loops[0].State == "stopped" {
-		t.Fatalf("a run whose task was cancelled must not count as a dispatch failure, but partial cancel tripped max_failures: %+v, %v", board.Loops, err)
+	if err := client.Get(t.Context(), "/v1/board", &board); err != nil || len(configLoops(board)) != 1 || configLoops(board)[0].State == "stopped" {
+		t.Fatalf("a run whose task was cancelled must not count as a dispatch failure, but partial cancel tripped max_failures: %+v, %v", configLoops(board), err)
 	}
 	noVerificationHolds(t, client)
 	writeServeConfig(t, filepath.Join(dir, "R2.done"), "")

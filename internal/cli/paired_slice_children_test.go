@@ -249,7 +249,7 @@ func (h *pairedADOHarness) planTwoSlices(item flow.Item) (string, int64) {
 
 func (h *pairedADOHarness) publishRevision() int64 {
 	h.t.Helper()
-	for _, loop := range h.board().Loops {
+	for _, loop := range configLoops(h.board()) {
 		if loop.Name == "stored publish default/az" {
 			return loop.Revision
 		}
@@ -260,7 +260,7 @@ func (h *pairedADOHarness) publishRevision() int64 {
 func (h *pairedADOHarness) waitHealthyAfter(revision int64) {
 	h.t.Helper()
 	waitFor(h.t, func() bool {
-		return slices.ContainsFunc(h.board().Loops, func(loop supervise.LoopStatus) bool {
+		return slices.ContainsFunc(configLoops(h.board()), func(loop supervise.LoopStatus) bool {
 			return loop.Name == "stored publish default/az" && loop.Revision > revision && loop.State == "healthy"
 		})
 	})
@@ -269,7 +269,7 @@ func (h *pairedADOHarness) waitHealthyAfter(revision int64) {
 func (h *pairedADOHarness) waitHealthy() {
 	h.t.Helper()
 	waitFor(h.t, func() bool {
-		return slices.ContainsFunc(h.board().Loops, func(loop supervise.LoopStatus) bool {
+		return slices.ContainsFunc(configLoops(h.board()), func(loop supervise.LoopStatus) bool {
 			return loop.Name == "stored publish default/az" && loop.State == "healthy"
 		})
 	})
@@ -454,7 +454,7 @@ func TestServePairedADOSliceIdleHousekeeping(t *testing.T) {
 		count := len(mirroredRounds(h))
 		var seen []time.Time
 		waitFor(t, func() bool {
-			for _, loop := range h.board().Loops {
+			for _, loop := range configLoops(h.board()) {
 				if loop.Name == "stored publish default/az" && !loop.LastSuccessAt.IsZero() && !slices.Contains(seen, loop.LastSuccessAt) {
 					seen = append(seen, loop.LastSuccessAt)
 				}
