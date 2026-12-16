@@ -169,6 +169,7 @@ func reviewTrustField() settingField[PartialReviewSettings, ReviewSettings] {
 var reviewFields = []settingField[PartialReviewSettings, ReviewSettings]{
 	scalarSetting("review.ready_requires", func(p *PartialReviewSettings) **string { return &p.ReadyRequires }, func(s *ReviewSettings) *string { return &s.ReadyRequires }),
 	scalarSetting("review.promote_drafts", func(p *PartialReviewSettings) **string { return &p.PromoteDrafts }, func(s *ReviewSettings) *string { return &s.PromoteDrafts }),
+	scalarSetting("review.promotion_failures", func(p *PartialReviewSettings) **string { return &p.PromotionFailures }, func(s *ReviewSettings) *string { return &s.PromotionFailures }),
 	scalarSetting("review.resolve", func(p *PartialReviewSettings) **string { return &p.Resolve }, func(s *ReviewSettings) *string { return &s.Resolve }),
 	scalarSetting("review.changes_requested", func(p *PartialReviewSettings) **bool { return &p.ChangesRequested }, func(s *ReviewSettings) *bool { return &s.ChangesRequested }),
 	scalarSetting("review.approval_covers_bot_summaries", func(p *PartialReviewSettings) **bool { return &p.ApprovalCoversBotSummaries }, func(s *ReviewSettings) *bool { return &s.ApprovalCoversBotSummaries }),
@@ -386,6 +387,9 @@ func (e *Engine) InheritWorkstreamSettings(ctx context.Context, actor, requestID
 		}
 		if after.ReviewSettings().HoldAskAfterSeconds == 0 {
 			d.closeWorkstreamReplyAsks(workstream)
+		}
+		if after.ReviewSettings().PromotionFailureMode() == PromotionFailuresOff {
+			d.clearWorkstreamPromotionFailures(workstream)
 		}
 		if reviewAskSettingsChanged(ws.ReviewSettings(), after.ReviewSettings()) {
 			d.closeWorkstreamReviewAsks(workstream, "review settings changed")

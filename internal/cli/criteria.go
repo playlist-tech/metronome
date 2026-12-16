@@ -8,6 +8,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jystringfellow/metronome/internal/api"
@@ -198,6 +199,9 @@ func (a *app) status(ctx context.Context, args []string) error {
 	writeSync := func(sl flow.Slice) {
 		if sl.ReviewHold != nil {
 			fmt.Fprintln(&text, a.redact(reviewHoldLine(sl.ID, sl.ReviewHold, reviewHoldCommand(board, sl.Workstream))))
+		}
+		if f := sl.PromotionFailure; f != nil {
+			fmt.Fprintln(&text, a.redact(fmt.Sprintf("%s: draft promotion failing since %s: %s (%s#%d)", sl.ID, f.Since.UTC().Format(time.RFC3339), f.Reason, f.Repo, f.Number)))
 		}
 		if sl.MergeAsk != nil {
 			fmt.Fprintf(&text, "merge ask %s: raised revision %d, current %d; out of date: %t\n", sl.MergeAsk.ID, sl.MergeAsk.CriteriaRevision, sl.MergeAsk.CurrentCriteriaRevision, sl.MergeAsk.CriteriaOutOfDate)

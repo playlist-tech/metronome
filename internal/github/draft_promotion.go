@@ -74,29 +74,119 @@ func draftPromotionEligible(sl flow.Slice, snap *Snapshot, askIDs []string) bool
 	return true
 }
 
+func draftPromotionWaitsOnChecks(sl flow.Slice, snap *Snapshot, askIDs []string) bool {
+	if snap == nil || sl.PR == nil || sl.PR.HeadSHA != snap.HeadSHA {
+		return false
+	}
+	pr, green := *sl.PR, *snap
+	pr.ChecksRecorded, pr.ChecksGreen, green.HeadChecks = true, true, ChecksSuccess
+	sl.PR = &pr
+	return draftPromotionEligible(sl, &green, askIDs)
+}
+
 func (p Poller) promoteDraft(ctx context.Context, sl flow.Slice, snap *Snapshot, review flow.ReviewSettings, askIDs []string, res *PollResult) {
-	if p.Drafts == nil || review.PromoteDrafts != flow.PromoteDraftsChecksGreen || !draftPromotionEligible(sl, snap, askIDs) {
+	if p.Drafts == nil || review.PromoteDrafts != flow.PromoteDraftsChecksGreen {
+		p.clearPromotionFailure(ctx, sl, flow.PromotionFailureNotEligible, res)
+		return
+	}
+	if !draftPromotionEligible(sl, snap, askIDs) {
+		if !draftPromotionWaitsOnChecks(sl, snap, askIDs) {
+			p.clearPromotionFailure(ctx, sl, flow.PromotionFailureNotEligible, res)
+		}
 		return
 	}
 	key := draftPromotionKey(sl, snap)
 	if !p.DraftPromotions.begin(key, res.pollID) {
 		return
 	}
+	recording := review.PromotionFailureMode() == flow.PromotionFailuresRecord
 	converted, err := p.Drafts.DraftHistory(ctx, snap.Repo, snap.Number)
 	if err != nil {
 		res.Notes = append(res.Notes, fmt.Sprintf("%s: draft promotion held: timeline unavailable: %s", sl.ID, err))
+		if recording {
+			p.recordPromotionFailure(ctx, sl, flow.PromotionFailureHistory, err, res)
+		}
 		return
 	}
 	if converted {
-		p.DraftPromotions.settle(key)
+		if p.clearPromotionFailure(ctx, sl, flow.PromotionFailureBackToDraft, res) {
+			p.DraftPromotions.settle(key)
+		}
 		return
 	}
 	if err := p.Drafts.MarkReadyForReview(ctx, snap.Repo, snap.Number); err != nil {
 		res.Notes = append(res.Notes, fmt.Sprintf("%s: draft promotion failed: %s", sl.ID, err))
+		if recording {
+			p.recordPromotionFailure(ctx, sl, flow.PromotionFailureMark, err, res)
+		}
 		return
 	}
 	p.DraftPromotions.settle(key)
 	res.Notes = append(res.Notes, fmt.Sprintf("%s: marked draft %s ready for review on green checks at %s", sl.ID, FormatPRRef(snap.Repo, snap.Number), short(snap.HeadSHA)))
+	p.clearPromotionFailure(ctx, sl, flow.PromotionFailurePromoted, res)
+}
+
+func (p Poller) recordPromotionFailure(ctx context.Context, sl flow.Slice, path string, failure error, res *PollResult) {
+	req := flow.RecordPromotionFailureRequest{SliceID: sl.ID, Repo: sl.PR.Repo, Number: sl.PR.Number, Head: sl.PR.HeadSHA, Gen: sl.PromotionFailureGen, Path: path, Reason: flow.PromotionFailureReason(failure.Error())}
+	if f := sl.PromotionFailure; f.SamePR(req.Repo, req.Number, req.Head) && f.Path == req.Path && f.Reason == req.Reason {
+		return
+	}
+	p.postReviewHold(ctx, sl.ID, "promotion-failure", req.RequestID(), req, res)
+}
+
+func (p Poller) clearPromotionFailure(ctx context.Context, sl flow.Slice, reason string, res *PollResult) bool {
+	f := sl.PromotionFailure
+	if f == nil {
+		return true
+	}
+	req := flow.ClearPromotionFailureRequest{SliceID: sl.ID, Repo: f.Repo, Number: f.Number, Head: f.Head, Gen: sl.PromotionFailureGen, Reason: reason}
+	_, ok := p.postReviewHold(ctx, sl.ID, "promotion-failure-cleared", req.RequestID(), req, res)
+	return ok
+}
+
+func (p Poller) endPromotionFailure(ctx context.Context, sl flow.Slice, snap *Snapshot, res *PollResult) {
+	f := sl.PromotionFailure
+	current, err := p.cachedSlice(ctx, res, sl.ID)
+	if err != nil {
+		res.Errors = append(res.Errors, err.Error())
+		return
+	}
+	if current.PromotionFailure == nil || current.PromotionFailureGen != sl.PromotionFailureGen {
+		return
+	}
+	if snap == nil || snap.Repo != f.Repo || snap.Number != f.Number {
+		if p.Adopt == nil {
+			return
+		}
+		pr, err := p.Adopt.PR(ctx, f.Repo, f.Number)
+		if err != nil {
+			res.repoError(f.Repo, sl.ID, err)
+			return
+		}
+		snap = nil
+		if pr != nil {
+			snap = &pr.Snapshot
+			if snap.Repo != f.Repo || snap.Number != f.Number {
+				return
+			}
+		}
+	}
+	var reason string
+	switch {
+	case snap == nil:
+		reason = flow.PromotionFailurePRMissing
+	case snap.State == PRMerged:
+		reason = flow.PromotionFailurePRMerged
+	case snap.State == PRClosed:
+		reason = flow.PromotionFailurePRClosed
+	case !snap.Draft:
+		reason = flow.PromotionFailureNotDraft
+	case snap.HeadSHA != f.Head:
+		reason = flow.PromotionFailureNewHead
+	default:
+		return
+	}
+	p.clearPromotionFailure(ctx, current, reason, res)
 }
 
 func (g GH) DraftHistory(ctx context.Context, repo string, number int) (bool, error) {
