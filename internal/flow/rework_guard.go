@@ -54,8 +54,8 @@ func (sl *Slice) reworkGuardRerunHeld() bool {
 }
 
 // ReworkGuardPending reports whether the latest rework run finished while the recorded head is still the red head it was
-// sent back for, and the guard has recorded nothing for that run yet, at whichever head the provider reports. Holding the slice until then means a dispatcher that ticks faster
-// than the GitHub poller cannot start another no-commit run first.
+// sent back for, and the guard has recorded nothing for that run yet, at whichever head the provider reports. Holding the
+// slice until then means a dispatcher that ticks faster than the GitHub poller cannot start another no-commit run first.
 func (sl *Slice) ReworkGuardPending() bool {
 	if !sl.ReworkRunFinished() || sl.PR.ChecksGreen || sl.FailedHead != sl.PR.HeadSHA {
 		return false

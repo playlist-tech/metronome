@@ -314,7 +314,7 @@ func TestPollReworkGuardPushedRedHeadGoesGreen(t *testing.T) {
 	}
 }
 
-func TestPollReworkGuardPushedHeadChecksRunningKeepHold(t *testing.T) {
+func TestPollReworkGuardFailsClosedAtPushedRedHead(t *testing.T) {
 	fixture := pushedRedHead(t)
 	fixture.unavailable = true
 	res := pollMerge(t, fixture.poller)
