@@ -369,3 +369,47 @@ func TestPollReworkGuardReleasesRerunWhenPersonPushesDuringRerun(t *testing.T) {
 		t.Fatal("slice must be claimable once the hold is released")
 	}
 }
+
+// An unreadable required set holds the slice past the stall timeout: the stall sweep does not park it free of the guard.
+func TestPollReworkGuardUnreadableHoldSurvivesStallSweep(t *testing.T) {
+	fixture := guardedFixture(t)
+	fixture.unavailable = true
+	wantRecorded(t, pollMerge(t, fixture.poller))
+	fixture.now = fixture.now.Add(3 * time.Hour)
+	res, err := fixture.engine.Tick(t.Context())
+	must(t, res, err)
+	if current := slice(t, fixture.engine); current.Status != flow.SliceStalled || !current.ReworkGuardPending() {
+		t.Fatalf("the stall sweep freed a slice the guard holds: %s %+v", current.Status, current.ReworkGuard)
+	}
+	if claim, ok := claimGuarded(t, fixture); ok {
+		t.Fatalf("rework claimed at the unchanged red head after the stall sweep: %+v", claim)
+	}
+	poll := pollMerge(t, fixture.poller)
+	wantRecorded(t, poll)
+	if fixture.merges.reruns != 0 || openAsks(fixture) != 0 || len(poll.RequiredChecksUnavailable) != 1 {
+		t.Fatal(poll, fixture.merges)
+	}
+}
+
+// The guard's decide ask does not time out: a day later the slice is still held and no rework run starts unattended.
+func TestPollReworkGuardAskOutlastsAskTimeout(t *testing.T) {
+	fixture := guardedFixture(t)
+	fixture.rollup += `,{"__typename":"StatusContext","context":"policy","state":"FAILURE"}`
+	fixture.nodes += `,{"__typename":"StatusContext","context":"policy","state":"FAILURE","isRequired":true}`
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	for range 2 {
+		fixture.now = fixture.now.Add(25 * time.Hour)
+		res, err := fixture.engine.Tick(t.Context())
+		must(t, res, err)
+	}
+	if openAsks(fixture) != 1 {
+		t.Fatalf("the guard's ask closed unanswered: %d open", openAsks(fixture))
+	}
+	if claim, ok := claimGuarded(t, fixture); ok {
+		t.Fatalf("rework claimed at the unchanged red head while the guard's ask is unanswered: %+v", claim)
+	}
+	wantRecorded(t, pollMerge(t, fixture.poller))
+	if fixture.merges.reruns != 0 || openAsks(fixture) != 1 {
+		t.Fatal(fixture.merges, openAsks(fixture))
+	}
+}

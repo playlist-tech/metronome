@@ -386,7 +386,7 @@ func TestReworkGuardReleasesRerunHoldAtHeadPushedDuringRerun(t *testing.T) {
 	}
 }
 
-// The stall sweep parks a slice the guard's re-run still holds; parking ends the finished rework, so it releases the hold.
+// Any park of a slice the guard's re-run still holds (the stall sweep skips them) ends the finished rework, so it releases the hold.
 func TestReworkGuardRerunHoldReleasedOnSliceParked(t *testing.T) {
 	state := flow.NewState()
 	head := "head-a"
@@ -404,5 +404,75 @@ func TestReworkGuardRerunHoldReleasedOnSliceParked(t *testing.T) {
 	sl = state.Slices[sl.ID]
 	if sl.Status != flow.SliceQueued || sl.ReworkGuardHeld() || !sl.ReworkGuard.Resolved || !sl.ReworkGuard.ReleasedAt.Equal(at) {
 		t.Fatalf("parking must release the guard's re-run hold: %s %+v", sl.Status, sl.ReworkGuard)
+	}
+}
+
+// The stall sweep must not park a slice the guard still holds: parking would end the finished run with no guard decision
+// and free another no-commit rework run at the unchanged red head.
+func TestReworkGuardStallSweepKeepsPendingHold(t *testing.T) {
+	h, id, _ := finishedRework(t)
+	h.clock.advance(h.cfg.StallTimeout + time.Minute)
+	h.ok(h.eng.Tick(ctx()))
+	if sl := h.slice(id); sl.Status != flow.SliceStalled || !sl.ReworkGuardPending() {
+		t.Fatalf("the stall sweep dropped the guard's pending hold: %s %+v", sl.Status, sl.ReworkGuard)
+	}
+	noClaim(t, h, "rework was claimed at the unchanged red head after the stall sweep")
+}
+
+func TestReworkGuardStallSweepKeepsRerunHold(t *testing.T) {
+	h, id, head := finishedRework(t)
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardRerun, FailedAt: h.clock.Now()}))
+	h.clock.advance(h.cfg.StallTimeout + time.Minute)
+	h.ok(h.eng.Tick(ctx()))
+	if sl := h.slice(id); sl.Status != flow.SliceStalled || !sl.ReworkGuardHeld() || sl.ReworkGuard.Resolved {
+		t.Fatalf("the stall sweep released the guard's re-run hold: %s %+v", sl.Status, sl.ReworkGuard)
+	}
+	noClaim(t, h, "rework was claimed while the guard's re-run is in flight")
+}
+
+// A rework run whose lease expires long enough ago that the same tick would also park the slice is held for the guard.
+func TestReworkGuardLeaseExpiryParkKeepsPendingHold(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("runner").SliceID
+	h.toReview(id)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-"+id, false))
+	h.claim("fixer")
+	h.clock.advance(h.cfg.Lease + h.cfg.StallTimeout + time.Minute)
+	h.ok(h.eng.Tick(ctx()))
+	if sl := h.slice(id); sl.Status != flow.SliceStalled || sl.Resume != flow.ResumeLeaseExpired || !sl.ReworkGuardPending() {
+		t.Fatalf("a lease-expired no-commit rework run was parked past the guard: %s %s %+v", sl.Status, sl.Resume, sl.ReworkGuard)
+	}
+	noClaim(t, h, "rework was claimed at the unchanged red head after the lease expired")
+}
+
+// The guard's ask is a decide ask, which never times out, so only a person's answer lets another rework run start at the
+// red head; the stall sweep parking the slice meanwhile leaves the open ask holding it.
+func TestReworkGuardAskDoesNotTimeOutUnattended(t *testing.T) {
+	h, id, head := finishedRework(t)
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardAsk, Detail: "lint (cannot re-run)"}))
+	var flagID string
+	h.eng.View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if !f.Closed && f.Subject.ID == id && f.Ask == flow.AskDecide {
+				flagID = f.ID
+			}
+		}
+	})
+	for range 3 {
+		h.clock.advance(h.cfg.AskTimeout + h.cfg.StallTimeout)
+		h.ok(h.eng.Tick(ctx()))
+	}
+	if sl := h.slice(id); sl.Status != flow.SliceQueued || sl.ReworkGuardHeld() {
+		t.Fatalf("with the guard's decision recorded, the stall sweep parks the slice as before: %s %+v", sl.Status, sl.ReworkGuard)
+	}
+	if n := openGuardAsks(h, id); n != 1 {
+		t.Fatalf("the guard's ask closed without an answer: %d open", n)
+	}
+	noClaim(t, h, "rework was claimed at the unchanged red head while the guard's ask is unanswered")
+	h.ok(h.eng.ResolveFlag(ctx(), "owner", "", flagID, "rerun with the fixed lint config"))
+	if h.claim("fixer").SliceID != id {
+		t.Fatal("an answered ask must let one rework run start")
 	}
 }

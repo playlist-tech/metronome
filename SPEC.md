@@ -1400,7 +1400,7 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
 - Run: one claim attempt on a slice by a runner, with a lease and a bundle hash. The run holds the lease. The slice holds its Execute slot until its PR moves into review, and its Review reservation from claim. A poller-proposed `ready-for-review` waits for green checks and settled review activity on the recorded, non-draft PR and head. Operator `ready-for-review` and `rework-fixed` do not wait on this hold. Metronome does not move a draft PR into review unless the workstream sets `review.promote_drafts: checks_green` (default `off`). Then the poller marks the slice's recorded, open draft PR ready for review on GitHub once checks are recorded green at the recorded head and live checks are green, the slice is `pr_open`, not adopted, with no run in flight and no review-entry hold, merge ask or hold, auto-merge hold or veto, open triage ask, amend hold or open review ask, and the PR's timeline has no convert-to-draft event. A PR moved back to draft is never promoted again. Promotion adds no flow event: the next poll records the now non-draft PR through this same `ready-for-review` path. A failed promotion is a poll note, retried on a later round, never twice in one round.
 - Waiting states (Decided), for items and slices alike:
   - Flagged: waiting on a human ask. Keeps every slot it holds.
-  - Stalled: its run's lease expired. Keeps every slot it holds, and another runner can claim it unless it is held. A stall that lasts past the stall timeout (Open) parks it.
+  - Stalled: its run's lease expired. Keeps every slot it holds, and another runner can claim it unless it is held. A stall that lasts past the stall timeout (Open) parks it, unless the rework loop guard (section 7) holds it.
   - Held: a queued or stalled slice with an open decide, answer, approve or verify ask (`metronome ask --slice`).
     Claims skip it until the ask is answered (`metronome answer`). A timed-out answer ask lifts its hold;
     a decide ask does not time out. Merge and review asks never hold a slice. A hold keeps any slots the
@@ -1589,7 +1589,7 @@ for replanning, not active answers on the board or in MCP; this history retires 
 - A recorded, uncarried fix command on a `pr_open` slice whose checks are pending, missing, not recorded or failing starts a `command` rework without waiting for green checks; automatic triage of other comments still waits for green checks (Default).
 - UAT fails: returns to Execute for a defect, or to Plan if the intent was wrong. Frees its Release slot. Decided by the UAT owner.
 - Rollout or monitor breach: rolls back through the expedite lane, becomes a backlog item, and holds its Release slot until rolled back. Decided by on-call.
-- Lease expires: the run is closed and the slice becomes stalled, keeping its Execute slot and Review reservation until another runner claims it or the stall timeout parks it. Automatic.
+- Lease expires: the run is closed and the slice becomes stalled, keeping its Execute slot and Review reservation until another runner claims it or the stall timeout parks it. The stall timeout does not park a slice the rework loop guard (section 7) holds. Automatic.
 
 ### Runner identity and reply conventions
 
@@ -2768,9 +2768,14 @@ rather than finished, so the guard does not count it. If the provider says the f
 not been rerun, the tracker records the attempt in the slice's own per-head guard record, reruns once and holds the slice from claims. That record is separate from the after-approval re-run's, so neither spends the other's one attempt at a head. A
 repeat failure at that head, or no new result within 15 minutes, releases the hold and rework queues as before. The hold is also released
 when the slice leaves that rework: it returns to review (for example on the rerun's green result), or rework for another reason or after
-approval is queued, or the slice is parked, so later rework at the same head stays claimable. If a rerun is not possible,
+approval is queued, or the slice is parked for another reason, so later rework at the same head stays claimable. The stall timeout
+does not park a slice while the guard holds it (no decision recorded for the finished run yet, or its rerun in flight), including a
+run whose lease expired long enough ago that the same tick would park it: parking would end the finished run with no decision and
+free another no-commit run at the unchanged red head, so the hold lasts until the guard decides or the
+head's required checks stop failing. Once the guard has recorded an ask, the stall timeout parks the slice as usual and the open ask keeps holding it. If a rerun is not possible,
 or the head's one rerun is spent and a further no-commit rework run follows, the tracker raises a `decide` ask to the item owner naming the
-failing required checks, once per no-commit run; an open ask holds the slice. Answering the ask lets one more rework run start; if it
+failing required checks, once per no-commit run; an open ask holds the slice. Like every `decide` ask it has no answer timeout,
+so it closes only when a person answers it. Answering the ask lets one more rework run start; if it
 also ends with no new commit on the same red head, the slice is held again and a fresh ask is raised, so rework never repeats unattended
 while the head and failure are unchanged. The guard acts on the head the provider reports, not only the recorded head: reconcile
 records a new head during rework only once its checks are green, so a run that pushed a still-red head and then ended leaves the

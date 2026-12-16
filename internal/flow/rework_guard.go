@@ -73,6 +73,14 @@ func (sl *Slice) ReworkGuardPending() bool {
 	return attempt.At.Before(sl.StalledAt)
 }
 
+// reworkGuardHeldAfterLeaseExpiry reports whether the guard would hold the slice once its run's lease-expiry close,
+// emitted earlier in the same tick but not yet applied, leaves it stalled at leaseUntil.
+func (sl *Slice) reworkGuardHeldAfterLeaseExpiry(leaseUntil time.Time) bool {
+	closed := *sl
+	closed.Status, closed.StalledAt, closed.Resume = SliceStalled, leaseUntil, ResumeLeaseExpired
+	return closed.ReworkGuardHeld()
+}
+
 // endReworkGuardHold releases an unresolved guard re-run once the slice leaves the finished no-commit rework it was
 // recorded for, so later rework at the same head stays claimable.
 func (sl *Slice) endReworkGuardHold(at time.Time) {
