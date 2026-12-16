@@ -115,8 +115,8 @@ func (e *Engine) RecordPromotionFailure(ctx context.Context, actor, requestID st
 		if req.Path != PromotionFailureHistory && req.Path != PromotionFailureMark {
 			return fail(CodeInvalid, "promotion failure path must be history or mark")
 		}
-		reason := githubapp.Redact(req.Reason)
-		if strings.TrimSpace(reason) == "" || utf8.RuneCountInString(reason) > PromotionFailureReasonLimit {
+		reason := strings.Join(strings.Fields(githubapp.Redact(req.Reason)), " ")
+		if reason == "" || utf8.RuneCountInString(reason) > PromotionFailureReasonLimit {
 			return fail(CodeInvalid, "promotion failure reason must be 1 to %d characters", PromotionFailureReasonLimit)
 		}
 		record := PromotionFailure{Repo: req.Repo, Number: req.Number, Head: req.Head, Path: req.Path, Reason: reason, Since: d.now}

@@ -115,7 +115,7 @@ func TestPromotionFailureRecordIdempotent(t *testing.T) {
 
 	h.clock.advance(time.Minute)
 	secret := req
-	secret.Reason = "token ghp_abcdefghijklmnopqrstuvwxyz0123 rejected"
+	secret.Reason = "token ghp_abcdefghijklmnopqrstuvwxyz0123\n\trejected"
 	wantEventTypes(t, h.recordPromotionFailure(secret), flow.EvPromotionFailureRecorded)
 	if f := h.slice(id).PromotionFailure; f.Reason != "token [redacted] rejected" || !f.Since.Equal(start) {
 		t.Fatalf("record %+v", f)
