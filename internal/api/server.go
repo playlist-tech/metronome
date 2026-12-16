@@ -394,6 +394,7 @@ type GitHubRequest struct {
 	FailedAt         time.Time            `json:"failed_at,omitzero"`
 	Failing          *flow.FailingChecks  `json:"failing,omitempty"`
 	BaseChecks       []flow.BaseCheck     `json:"base_checks,omitempty"`
+	BaseWaitingSince time.Time            `json:"base_waiting_since,omitzero"`
 	Trigger          string               `json:"trigger,omitempty"`
 	Comments         []flow.ReviewComment `json:"comments,omitempty"`
 	SliceID          string               `json:"slice_id"`
@@ -892,7 +893,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 				BaseSHA: req.BaseSHA, Attempt: req.Attempt, Permission: req.Permission, TimedOut: req.TimedOut,
 			}, req.Failing)
 		case "base-checks":
-			return eng.BaseChecksObserved(ctx, c.actor, c.requestID, flow.BaseChecksRequest{SliceID: req.SliceID, HeadSHA: req.HeadSHA, BaseSHA: req.BaseSHA, Checks: req.BaseChecks})
+			return eng.BaseChecksObserved(ctx, c.actor, c.requestID, flow.BaseChecksRequest{SliceID: req.SliceID, HeadSHA: req.HeadSHA, BaseSHA: req.BaseSHA, Checks: req.BaseChecks, WaitingSince: req.BaseWaitingSince})
 		case "pr-opened":
 			return eng.PROpened(ctx, c.actor, c.requestID, req.SliceID, req.Repo, req.Number, req.HeadSHA)
 		case "checks":

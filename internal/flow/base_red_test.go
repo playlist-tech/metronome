@@ -1,8 +1,10 @@
 package flow_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jystringfellow/metronome/internal/flow"
 )
@@ -51,7 +53,7 @@ func TestClassifyBaseChecks(t *testing.T) {
 		{[]flow.BaseCheck{{"build", flow.BaseCheckFailure}, {"api", flow.BaseCheckFailure}}, flow.BaseVerdictRed, []string{"api", "build"}},
 		{[]flow.BaseCheck{{"build", flow.BaseCheckFailure}, {"api", flow.BaseCheckSuccess}}, flow.BaseVerdictOwn, nil},
 		{[]flow.BaseCheck{{"build", flow.BaseCheckAbsent}}, flow.BaseVerdictOwn, nil},
-		{[]flow.BaseCheck{{"build", flow.BaseCheckFailure}, {"api", flow.BaseCheckPending}}, flow.BaseVerdictWait, nil},
+		{[]flow.BaseCheck{{"build", flow.BaseCheckFailure}, {"api", flow.BaseCheckPending}}, flow.BaseVerdictWait, []string{"api"}},
 		{[]flow.BaseCheck{{"build", flow.BaseCheckPending}, {"api", flow.BaseCheckAbsent}}, flow.BaseVerdictOwn, nil},
 	} {
 		verdict, red, err := flow.ClassifyBaseChecks(test.checks)
@@ -166,5 +168,66 @@ func TestBaseRedDoesNotHoldNonChecksRework(t *testing.T) {
 	}
 	if asks := openDecideAsks(h, id); len(asks) != 1 {
 		t.Fatalf("the base-red ask stays open for the owner: %+v", asks)
+	}
+}
+
+func baseWaitReport(id, head, base string, since time.Time) flow.BaseChecksRequest {
+	req := baseRedReport(id, head, base, "build", flow.BaseCheckPending, "lint", flow.BaseCheckFailure)
+	req.WaitingSince = since
+	return req
+}
+
+func TestBaseWaitPastGraceRaisesOneAskAndHolds(t *testing.T) {
+	h, id, head := inReview(t)
+	for _, since := range []time.Time{{}, h.clock.Now().Add(-time.Minute), h.clock.Now().Add(1 - flow.BaseWaitGrace)} {
+		_, err := h.eng.BaseChecksObserved(ctx(), "github", "", baseWaitReport(id, head, baseA, since))
+		wantCode(t, err, flow.CodeConflict)
+	}
+	if asks := openDecideAsks(h, id); len(asks) != 0 || h.slice(id).BaseRed != nil {
+		t.Fatalf("a brief base wait must hold quietly: %+v", asks)
+	}
+
+	since := h.clock.Now().Add(-flow.BaseWaitGrace)
+	wantEventTypes(t, h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseWaitReport(id, head, baseA, since))), flow.EvFlagRaised, flow.EvBaseRedRaised)
+	asks := openDecideAsks(h, id)
+	if len(asks) != 1 || asks[0].Owner != "pat" || !strings.Contains(asks[0].Question, "running since") || !strings.Contains(asks[0].Question, ": build.") {
+		t.Fatalf("want one base-wait ask to the owner, got %+v", asks)
+	}
+	if sl := h.slice(id); sl.BaseRed == nil || !sl.BaseRed.Waiting || !sl.BaseRedHeld(head) || !slices.Equal(sl.BaseRed.Checks, []string{"build"}) {
+		t.Fatal(sl.BaseRed)
+	}
+	_, err := h.eng.BaseChecksObserved(ctx(), "github", "", baseWaitReport(id, head, baseA, since.Add(-time.Hour)))
+	wantCode(t, err, flow.CodeConflict)
+	_, err = h.eng.ChecksCompletedObserved(ctx(), "github", "", id, head, false, false, "", &flow.FailingChecks{Checks: []string{"build"}, Signature: "build=FAILURE"})
+	wantCode(t, err, flow.CodeConflict)
+	_, err = h.eng.ChecksRerunRequested(ctx(), "github", "", id, head, h.clock.Now())
+	wantCode(t, err, flow.CodeConflict)
+	h.ok(h.eng.Tick(ctx()))
+	if sl := h.slice(id); len(openDecideAsks(h, id)) != 1 || sl.Rework || sl.ChecksRerun != nil {
+		t.Fatalf("a prolonged base wait must keep one ask and queue nothing: rework=%v rerun=%+v", sl.Rework, sl.ChecksRerun)
+	}
+
+	wantEventTypes(t, h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, head, baseA, "build", flow.BaseCheckFailure))),
+		flow.EvFlagResolved, flow.EvBaseRedCleared, flow.EvFlagRaised, flow.EvBaseRedRaised)
+	if sl := h.slice(id); len(openDecideAsks(h, id)) != 1 || sl.BaseRed.Waiting {
+		t.Fatalf("a base result that turns red must replace the wait ask with the base-red ask: %+v", sl.BaseRed)
+	}
+}
+
+func TestBaseWaitAskClears(t *testing.T) {
+	for name, resolve := range map[string]func(h *harness, id, head string){
+		"base turns green": func(h *harness, id, head string) {
+			h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, head, baseA, "build", flow.BaseCheckSuccess)))
+		},
+		"head moves": func(h *harness, id, _ string) { h.newHead(id, "sha-next") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, id, head := inReview(t)
+			h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseWaitReport(id, head, baseA, h.clock.Now().Add(-time.Hour))))
+			resolve(h, id, head)
+			if asks := openDecideAsks(h, id); len(asks) != 0 || h.slice(id).BaseRed != nil {
+				t.Fatalf("the base-wait ask must clear: %+v %+v", asks, h.slice(id).BaseRed)
+			}
+		})
 	}
 }

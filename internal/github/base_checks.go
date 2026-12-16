@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -81,7 +82,7 @@ func (snap *Snapshot) classifyBase() {
 }
 
 func (g GH) BaseChecks(ctx context.Context, snap *Snapshot) error {
-	snap.BaseBranchRead, snap.BaseBranchHead, snap.BaseBranchChecks = false, "", nil
+	snap.BaseBranchRead, snap.BaseBranchHead, snap.BaseBranchChecks, snap.BaseWaitingSince = false, "", nil, time.Time{}
 	if len(snap.failingKeys) == 0 {
 		return nil
 	}
@@ -97,6 +98,7 @@ func (g GH) BaseChecks(ctx context.Context, snap *Snapshot) error {
 	}
 	latest := latestChecks(obs)
 	checks := make([]flow.BaseCheck, 0, len(snap.failingKeys))
+	var waitingSince time.Time
 	for key, label := range snap.failingKeys {
 		state := flow.BaseCheckAbsent
 		if check, ok := latest[key]; ok {
@@ -105,6 +107,7 @@ func (g GH) BaseChecks(ctx context.Context, snap *Snapshot) error {
 				state = flow.BaseCheckFailure
 			case ChecksPending:
 				state = flow.BaseCheckPending
+				waitingSince = laterOf(waitingSince, laterOf(snap.FailedAt, check.started))
 			default:
 				state = flow.BaseCheckSuccess
 			}
@@ -112,8 +115,15 @@ func (g GH) BaseChecks(ctx context.Context, snap *Snapshot) error {
 		checks = append(checks, flow.BaseCheck{Name: label, State: state})
 	}
 	slices.SortFunc(checks, func(left, right flow.BaseCheck) int { return strings.Compare(left.Name, right.Name) })
-	snap.BaseBranchRead, snap.BaseBranchHead, snap.BaseBranchChecks = true, base, checks
+	snap.BaseBranchRead, snap.BaseBranchHead, snap.BaseBranchChecks, snap.BaseWaitingSince = true, base, checks, waitingSince
 	return nil
+}
+
+func laterOf(left, right time.Time) time.Time {
+	if right.After(left) {
+		return right
+	}
+	return left
 }
 
 type baseCheckPage struct {
@@ -245,11 +255,23 @@ func (p Poller) baseRed(ctx context.Context, sl flow.Slice, snap *Snapshot, res 
 	case baseHoldUnread:
 		return
 	case baseHoldWait:
-		res.Notes = append(res.Notes, fmt.Sprintf("%s: failing required checks at %s are still running on the base branch at %s; no re-run, no rework yet",
-			sl.ID, short(snap.HeadSHA), short(snap.BaseBranchHead)))
-		return
+		since := snap.BaseWaitingSince
+		if !since.IsZero() && p.now().Sub(since) < flow.BaseWaitGrace {
+			res.Notes = append(res.Notes, fmt.Sprintf("%s: failing required checks at %s are still running on the base branch at %s; no re-run, no rework yet",
+				sl.ID, short(snap.HeadSHA), short(snap.BaseBranchHead)))
+			return
+		}
+		ref := FormatPRRef(snap.Repo, snap.Number)
+		if !slices.Contains(res.BaseChecksStalled, ref) {
+			res.BaseChecksStalled = append(res.BaseChecksStalled, ref)
+			res.Notes = append(res.Notes, fmt.Sprintf("%s: base-branch results for %s at %s still running past the %s grace; failing required checks at %s held: no re-run, no rework",
+				sl.ID, ref, short(snap.BaseBranchHead), flow.BaseWaitGrace, short(snap.HeadSHA)))
+		}
+		if !since.IsZero() && (!sl.BaseRedHeld(snap.HeadSHA) || !sl.BaseRed.Waiting || sl.BaseRed.BaseSHA != snap.BaseBranchHead || baseHeldGrew(sl.BaseRed, snap.BaseBranchChecks)) {
+			p.postBaseChecks(ctx, sl, snap, res)
+		}
 	case baseHoldRed:
-		if !sl.BaseRedHeld(snap.HeadSHA) || sl.BaseRed.BaseSHA != snap.BaseBranchHead || baseRedGrew(sl.BaseRed, snap.BaseBranchChecks) {
+		if !sl.BaseRedHeld(snap.HeadSHA) || sl.BaseRed.Waiting || sl.BaseRed.BaseSHA != snap.BaseBranchHead || baseHeldGrew(sl.BaseRed, snap.BaseBranchChecks) {
 			p.postBaseChecks(ctx, sl, snap, res)
 		}
 		res.Notes = append(res.Notes, fmt.Sprintf("%s: failing required checks at %s are also red on the base branch at %s; no re-run, no rework",
@@ -257,9 +279,9 @@ func (p Poller) baseRed(ctx context.Context, sl flow.Slice, snap *Snapshot, res 
 	}
 }
 
-func baseRedGrew(held *flow.BaseRed, checks []flow.BaseCheck) bool {
-	_, red, err := flow.ClassifyBaseChecks(checks)
-	return err == nil && slices.ContainsFunc(red, func(name string) bool { return !slices.Contains(held.Checks, name) })
+func baseHeldGrew(held *flow.BaseRed, checks []flow.BaseCheck) bool {
+	_, names, err := flow.ClassifyBaseChecks(checks)
+	return err == nil && slices.ContainsFunc(names, func(name string) bool { return !slices.Contains(held.Checks, name) })
 }
 
 func (p Poller) postBaseChecks(ctx context.Context, sl flow.Slice, snap *Snapshot, res *PollResult) {
@@ -268,7 +290,7 @@ func (p Poller) postBaseChecks(ctx context.Context, sl flow.Slice, snap *Snapsho
 		states = append(states, check.Name+"="+check.State)
 	}
 	req := api.GitHubRequest{SliceID: sl.ID, Repo: snap.Repo, Number: snap.Number, HeadSHA: snap.HeadSHA, BaseSHA: snap.BaseBranchHead,
-		BaseChecks: slices.Clone(snap.BaseBranchChecks)}
+		BaseChecks: slices.Clone(snap.BaseBranchChecks), BaseWaitingSince: snap.BaseWaitingSince}
 	action := Action{Event: "base-checks", RequestID: fmt.Sprintf("github:%s:%s#%d:base-checks:%s:%s:v%d:%s", sl.ID, snap.Repo, snap.Number,
 		snap.HeadSHA, snap.BaseBranchHead, sl.Version, strings.Join(states, ",")), Request: req}
 	var out flow.Result

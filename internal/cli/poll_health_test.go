@@ -301,3 +301,10 @@ func TestPollNoticeReportsBaseChecksUnavailable(t *testing.T) {
 		t.Fatal(notice)
 	}
 }
+
+func TestPollNoticeReportsBaseChecksStalled(t *testing.T) {
+	notice := pollNotice(github.PollResult{BaseChecksStalled: []string{"acme/app#7"}})
+	if notice != "; base-branch check results still running past the grace for acme/app#7" {
+		t.Fatal(notice)
+	}
+}

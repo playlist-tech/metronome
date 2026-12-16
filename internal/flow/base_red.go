@@ -24,6 +24,10 @@ const (
 	BaseVerdictWait = "wait"
 	// BaseVerdictOwn: at least one failing required check is green or absent on the base, so the failure is the PR's.
 	BaseVerdictOwn = "own"
+
+	// BaseWaitGrace is how long a failing required check's base result may stay running before the wait is treated
+	// as an incomplete read of the base and raises an ask.
+	BaseWaitGrace = 15 * time.Minute
 )
 
 // BaseCheck is a provider's report of one failing required check's latest result on the PR's base branch.
@@ -37,15 +41,17 @@ type BaseRed struct {
 	HeadSHA string    `json:"head_sha"`
 	BaseSHA string    `json:"base_sha"`
 	Checks  []string  `json:"checks"`
+	Waiting bool      `json:"waiting,omitempty"`
 	FlagID  string    `json:"flag_id"`
 	At      time.Time `json:"at"`
 }
 
 type BaseChecksRequest struct {
-	SliceID string      `json:"slice_id"`
-	HeadSHA string      `json:"head_sha"`
-	BaseSHA string      `json:"base_sha"`
-	Checks  []BaseCheck `json:"checks"`
+	SliceID      string      `json:"slice_id"`
+	HeadSHA      string      `json:"head_sha"`
+	BaseSHA      string      `json:"base_sha"`
+	Checks       []BaseCheck `json:"checks"`
+	WaitingSince time.Time   `json:"waiting_since,omitzero"`
 }
 
 type baseRedRaised struct {
@@ -53,6 +59,7 @@ type baseRedRaised struct {
 	HeadSHA string   `json:"head_sha"`
 	BaseSHA string   `json:"base_sha"`
 	Checks  []string `json:"checks"`
+	Waiting bool     `json:"waiting,omitempty"`
 	FlagID  string   `json:"flag_id"`
 }
 
@@ -62,13 +69,14 @@ type baseRedCleared struct {
 }
 
 // ClassifyBaseChecks decides how failing required checks relate to the base branch, given each one's base result.
-// It returns the verdict and, for BaseVerdictRed, the checks red on both.
+// It returns the verdict and, for BaseVerdictRed, the checks red on both or, for BaseVerdictWait, the checks still
+// running on the base.
 func ClassifyBaseChecks(checks []BaseCheck) (string, []string, error) {
 	if len(checks) == 0 {
 		return "", nil, fail(CodeInvalid, "base results need at least one failing required check")
 	}
-	var red []string
-	own, pending := false, false
+	var red, pending []string
+	own := false
 	for _, check := range checks {
 		if strings.TrimSpace(check.Name) == "" {
 			return "", nil, fail(CodeInvalid, "a base result needs the check name")
@@ -77,7 +85,7 @@ func ClassifyBaseChecks(checks []BaseCheck) (string, []string, error) {
 		case BaseCheckFailure:
 			red = append(red, check.Name)
 		case BaseCheckPending:
-			pending = true
+			pending = append(pending, check.Name)
 		case BaseCheckSuccess, BaseCheckAbsent:
 			own = true
 		default:
@@ -87,8 +95,9 @@ func ClassifyBaseChecks(checks []BaseCheck) (string, []string, error) {
 	switch {
 	case own:
 		return BaseVerdictOwn, nil, nil
-	case pending:
-		return BaseVerdictWait, nil, nil
+	case len(pending) > 0:
+		slices.Sort(pending)
+		return BaseVerdictWait, slices.Compact(pending), nil
 	}
 	slices.Sort(red)
 	return BaseVerdictRed, slices.Compact(red), nil
@@ -113,25 +122,26 @@ func (e *Engine) BaseChecksObserved(ctx context.Context, actor, requestID string
 		if req.HeadSHA == "" || req.HeadSHA != sl.PR.HeadSHA {
 			return fail(CodeConflict, "base results are for %s but the PR head is %s", req.HeadSHA, sl.PR.HeadSHA)
 		}
-		verdict, red, err := ClassifyBaseChecks(req.Checks)
+		verdict, names, err := ClassifyBaseChecks(req.Checks)
 		if err != nil {
 			return err
 		}
-		switch verdict {
-		case BaseVerdictOwn:
+		waiting := verdict == BaseVerdictWait
+		switch {
+		case verdict == BaseVerdictOwn:
 			if sl.BaseRed == nil {
 				return fail(CodeConflict, "no base-red ask to clear")
 			}
 			d.clearBaseRed(sl, "a failing required check is green or absent on the base branch")
 			return nil
-		case BaseVerdictWait:
+		case waiting && (req.WaitingSince.IsZero() || d.now.Sub(req.WaitingSince) < BaseWaitGrace):
 			return fail(CodeConflict, "base results are still running")
 		}
 		if req.BaseSHA == "" {
 			return fail(CodeInvalid, "a base-red report needs the base head")
 		}
-		if held := sl.BaseRed; held != nil && held.HeadSHA == req.HeadSHA && held.BaseSHA == req.BaseSHA &&
-			!slices.ContainsFunc(red, func(name string) bool { return !slices.Contains(held.Checks, name) }) {
+		if held := sl.BaseRed; held != nil && held.HeadSHA == req.HeadSHA && held.BaseSHA == req.BaseSHA && held.Waiting == waiting &&
+			!slices.ContainsFunc(names, func(name string) bool { return !slices.Contains(held.Checks, name) }) {
 			return fail(CodeConflict, "already asked about these checks at this base head")
 		}
 		d.clearBaseRed(sl, "superseded by a newer base-red report")
@@ -139,12 +149,20 @@ func (e *Engine) BaseChecksObserved(ctx context.Context, actor, requestID string
 		if it := d.s.Items[sl.ItemID]; it != nil {
 			owner = it.Owner
 		}
-		id := d.raiseFlag(Subject{Kind: SubjectSlice, ID: sl.ID}, AskDecide, owner, fmt.Sprintf(
+		question := fmt.Sprintf(
 			"Required checks on %s#%d fail at %s and also fail on the base branch at %s: %s. "+
 				"A re-run cannot help and rework cannot fix this, so Metronome queues neither while the base stays red. "+
 				"This ask clears when the base check turns green or the PR head moves.",
-			sl.PR.Repo, sl.PR.Number, shortSHA(req.HeadSHA), shortSHA(req.BaseSHA), strings.Join(red, ", ")))
-		d.emit(EvBaseRedRaised, baseRedRaised{SliceID: sl.ID, HeadSHA: req.HeadSHA, BaseSHA: req.BaseSHA, Checks: red, FlagID: id})
+			sl.PR.Repo, sl.PR.Number, shortSHA(req.HeadSHA), shortSHA(req.BaseSHA), strings.Join(names, ", "))
+		if waiting {
+			question = fmt.Sprintf(
+				"Required checks on %s#%d fail at %s, and their results on the base branch at %s have been running since %s: %s. "+
+					"Metronome cannot tell whether the failure is the PR's, so it queues no re-run and no rework until the base result completes. "+
+					"This ask clears when the base result completes or the PR head moves.",
+				sl.PR.Repo, sl.PR.Number, shortSHA(req.HeadSHA), shortSHA(req.BaseSHA), req.WaitingSince.UTC().Format(time.RFC3339), strings.Join(names, ", "))
+		}
+		id := d.raiseFlag(Subject{Kind: SubjectSlice, ID: sl.ID}, AskDecide, owner, question)
+		d.emit(EvBaseRedRaised, baseRedRaised{SliceID: sl.ID, HeadSHA: req.HeadSHA, BaseSHA: req.BaseSHA, Checks: names, Waiting: waiting, FlagID: id})
 		return nil
 	})
 }
@@ -190,7 +208,7 @@ func (s *State) applyBaseRed(e Event) error {
 		if sl == nil {
 			return errUnknown("slice", p.SliceID)
 		}
-		sl.BaseRed = &BaseRed{HeadSHA: p.HeadSHA, BaseSHA: p.BaseSHA, Checks: slices.Clone(p.Checks), FlagID: p.FlagID, At: e.At}
+		sl.BaseRed = &BaseRed{HeadSHA: p.HeadSHA, BaseSHA: p.BaseSHA, Checks: slices.Clone(p.Checks), Waiting: p.Waiting, FlagID: p.FlagID, At: e.At}
 		sl.Version++
 	case EvBaseRedCleared:
 		var p baseRedCleared

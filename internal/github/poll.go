@@ -141,6 +141,7 @@ type PollResult struct {
 	mergeIdentities           map[mergePRKey]mergeObservation
 	RequiredChecksUnavailable []string
 	BaseChecksUnavailable     []string
+	BaseChecksStalled         []string
 	pollID                    string
 	mergeSettings             map[string]flow.MergeSettings
 	baseHeads                 map[string]string

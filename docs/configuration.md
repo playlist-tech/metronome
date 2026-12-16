@@ -790,7 +790,8 @@ for chart checks and image upgrades.
   base head and check, and queues no rerun and no checks rework while the base stays red; rework for conflicts, a
   stale base or requested changes is not held by that ask. The ask clears when the base check turns green or the PR
   head moves. An unreadable base result reruns nothing, queues nothing and is noted in poll
-  health. `rework_run_cap` (default `2`, stored empty; 1 to 100) is how many consecutive rework runs may leave the
+  health; a base result still running 15 minutes after the hold began is held the same way, raises one `decide` ask
+  to the item owner and is noted in poll health until it completes or the PR head moves. `rework_run_cap` (default `2`, stored empty; 1 to 100) is how many consecutive rework runs may leave the
   same required checks failing with the same failure signature, whether or not they pushed commits (a claim that
   continues a run handed off to another runner is not counted again), before rework
   stops with one ask that clears when the failing set changes, the checks go green or the owner answers.

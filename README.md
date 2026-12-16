@@ -268,6 +268,8 @@ names the PR.
 If a failing required check is also red on the PR's base branch, Metronome raises one ask to the item owner per base
 head and check and queues no rerun and no rework while the base stays red; the ask clears when the base check turns
 green or the PR head moves. If the base result cannot be read, nothing is rerun or queued and poll health names the PR.
+A base result still running 15 minutes after the hold began gets the same hold and one ask to the owner, and poll
+health names the PR until the base result completes or the PR head moves.
 After `--rework-run-cap` rework runs (default 2) leave the same required checks failing with the same failure
 signature, pushed commits or not, Metronome queues no further rework and asks the owner once; `--rework-budget N`
 with `--rework-budget-window DURATION` (default off, 24h) caps the rework runs a slice may start in a rolling window.

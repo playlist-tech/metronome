@@ -1361,7 +1361,7 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   occurrence. Metronome reruns checks at most once per head, whether the re-run happened before approval
   under `merge.on_red_before_approval: rerun_then_rework` (section 7) or after it. A head whose failing
   required checks are also red on the base branch is neither re-run nor reworked while the base stays red,
-  and an unreadable base result holds both; rework also stops at `merge.rework_run_cap` runs with an
+  an unreadable base result holds both, and a base result still running after 15 minutes holds both with one ask; rework also stops at `merge.rework_run_cap` runs with an
   unchanged failure and at the `merge.rework_budget` cap, each with one ask to the item owner (section 7).
   With `merge.on_behind: update`, `merge.update_behind` defaults to `approved`: the tracker allows a
   branch update only after approval. `always` also allows updates before approval. In `approved` mode a
@@ -2886,7 +2886,12 @@ red base raise nothing, and a new base head that is still red, or another failin
 replaces the ask with one naming them. The ask clears when a failing check turns green or absent on the base, when the head's
 required checks turn green, or when the PR head moves. A check red on the head but green or absent on the base
 is the PR's: the head follows the ordinary re-run and rework paths above, as does a mixed set in which at least one failing check is
-green or absent on the base. While a failing check's base result is still running, nothing is re-run, reworked or asked. When the
+green or absent on the base. While a failing check's base result is still running, nothing is re-run or reworked; the provider
+reports when that wait began (the later of the head failure and the base check's start), and once it has lasted 15 minutes the
+tracker treats it as an incomplete read of the base and fails closed: it raises one `decide` ask to the item owner naming the
+running checks, holds re-runs and checks rework as for a red base, and poll health names the PR each round it stays running. That
+ask is deduplicated per base head and check like the base-red ask, is replaced by the base-red ask if the base result turns red,
+and clears when it turns green or absent or the PR head moves. When the
 base result cannot be read (the read fails, the base ref is missing, or the provider does not report base results), no re-run and no
 classification happen, nothing is recorded for that head and the poll health notice names the PR (fail closed) until a later read
 decides.

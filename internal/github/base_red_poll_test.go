@@ -332,3 +332,78 @@ func TestPollReworkRunCapStopsPushedRunsWithUnchangedFailures(t *testing.T) {
 		t.Fatalf("want one ask at the run cap, got %d", openAsks(fixture))
 	}
 }
+
+func TestPollBaseWaitPastGraceRaisesOneAskInPollHealth(t *testing.T) {
+	running := map[string]string{
+		"in progress": `{"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","startedAt":"2026-12-01T08:00:00Z","checkSuite":{"workflowRun":{"databaseId":9,"workflow":{"name":"CI"}}}}`,
+		"queued":      `{"__typename":"CheckRun","name":"build","status":"QUEUED","checkSuite":{"workflowRun":{"databaseId":9,"workflow":{"name":"CI"}}}}`,
+	}
+	resolutions := map[string]func(fixture *checksPollFixture) []string{
+		"base turns green": func(fixture *checksPollFixture) []string {
+			fixture.baseNodes = baseBuild("SUCCESS")
+			return []string{"base-checks", "checks"}
+		},
+		"base turns red": func(fixture *checksPollFixture) []string {
+			fixture.baseNodes = baseBuild("FAILURE")
+			return []string{"base-checks"}
+		},
+		"head moves": func(fixture *checksPollFixture) []string {
+			fixture.head = "ddd"
+			fixture.checks("SUCCESS", fixture.now.Format(time.RFC3339))
+			return []string{"pr-opened", "checks", "ready-for-review"}
+		},
+	}
+	for runningName, base := range running {
+		for resolution, resolve := range resolutions {
+			t.Run(runningName+", "+resolution, func(t *testing.T) {
+				fixture := newChecksPollFixture(t)
+				fixture.checks("FAILURE", buildFailureAt)
+				fixture.baseNodes = base
+				brief := pollMerge(t, fixture.poller)
+				wantRecorded(t, brief, "pr-opened")
+				if len(brief.BaseChecksStalled) != 0 || openAsks(fixture) != 0 {
+					t.Fatal("a brief base wait must hold quietly", brief.BaseChecksStalled)
+				}
+
+				fixture.now = fixture.now.Add(flow.BaseWaitGrace)
+				stalled := pollMerge(t, fixture.poller)
+				wantRecorded(t, stalled, "base-checks")
+				if !slices.Equal(stalled.BaseChecksStalled, []string{"acme/app#7"}) || !strings.Contains(strings.Join(stalled.Notes, "\n"), "still running past the 15m0s grace") {
+					t.Fatal(stalled.BaseChecksStalled, stalled.Notes)
+				}
+				current := slice(t, fixture.engine)
+				if current.BaseRed == nil || !current.BaseRed.Waiting || openAsks(fixture) != 1 {
+					t.Fatalf("want one base-wait ask, got %+v and %d asks", current.BaseRed, openAsks(fixture))
+				}
+				for range 2 {
+					fixture.now = fixture.now.Add(time.Hour)
+					again := pollMerge(t, fixture.poller)
+					wantRecorded(t, again)
+					if !slices.Equal(again.BaseChecksStalled, []string{"acme/app#7"}) {
+						t.Fatal("a still-stalled base wait must stay in poll health", again.BaseChecksStalled)
+					}
+				}
+				if current := slice(t, fixture.engine); openAsks(fixture) != 1 || fixture.merges.reruns != 0 || len(checksFailures(t, fixture.engine)) != 0 || current.Rework {
+					t.Fatal("a stalled base wait must keep one ask and queue no re-run or rework", openAsks(fixture), fixture.merges)
+				}
+
+				want := resolve(fixture)
+				resolved := pollMerge(t, fixture.poller)
+				wantRecorded(t, resolved, want...)
+				if len(resolved.BaseChecksStalled) != 0 {
+					t.Fatal(resolved.BaseChecksStalled)
+				}
+				current = slice(t, fixture.engine)
+				if resolution == "base turns red" {
+					if current.BaseRed == nil || current.BaseRed.Waiting || openAsks(fixture) != 1 {
+						t.Fatalf("a base that turns red must hold one base-red ask: %+v, %d asks", current.BaseRed, openAsks(fixture))
+					}
+					return
+				}
+				if current.BaseRed != nil || openAsks(fixture) != 0 {
+					t.Fatalf("the base-wait ask must clear: %+v, %d asks", current.BaseRed, openAsks(fixture))
+				}
+			})
+		}
+	}
+}
