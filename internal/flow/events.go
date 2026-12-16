@@ -738,7 +738,7 @@ func (s *State) apply(e Event) error {
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return err
 		}
-		return s.applyOwnerChange(p, e.Seq)
+		return s.applyOwnerChange(p, e.Seq, e.At)
 	case EvItemAssigned:
 		var p itemAssigned
 		if err := json.Unmarshal(e.Data, &p); err != nil {
@@ -2159,6 +2159,10 @@ func (s *State) apply(e Event) error {
 		it.ReleaseVerified = false
 	case EvWaitsNotified:
 		return s.applyWaitsNotified(e)
+	case EvWaitsReminded:
+		return s.applyWaitsReminded(e)
+	case EvWaitsEscalated:
+		return s.applyWaitsEscalated(e)
 	case EvRuleAdded, EvRuleRemoved, EvRuleShared, EvRuleUnshared, EvRuleMatchesNotified:
 		return s.applyRuleEvent(e)
 	case EvPREnded:

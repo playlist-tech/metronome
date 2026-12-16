@@ -528,7 +528,7 @@ func TestSlackDigestMessageBounds(t *testing.T) {
 			for index := range asks {
 				asks[index] = flow.SlackAsk{Ref: fmt.Sprintf("ACME-%03d", index), Title: "one\ntitle", Ask: flow.AskDecide, Question: test.preview}
 			}
-			text, listed := digestMessage(board, asks)
+			text, listed := digestMessage(board, asks, time.Now())
 			if len(text) > digestByteBudget || !utf8.ValidString(text) || listed <= 0 || listed > flow.SlackDigestMaxLines || listed >= test.size ||
 				strings.Count(text, "\n• ") != listed || !strings.Contains(text, fmt.Sprintf("\nand %d more\n", test.size-listed)) ||
 				!strings.HasSuffix(text, "<https://board.example.com/a%7Cb/|Open on the board>") || strings.Contains(text, "<!here>") {
@@ -546,7 +546,7 @@ func TestSlackDigestMessageBounds(t *testing.T) {
 	}
 	for _, unsafe := range []string{"javascript:alert(1)", "https://user@board.example.com/", "https://board.example.com/" + strings.Repeat("x", digestByteBudget)} {
 		board, _ := url.Parse(unsafe)
-		if text, listed := digestMessage(board, []flow.SlackAsk{{ItemID: "I1", Ask: flow.AskDecide}}); text != "" || listed != 0 {
+		if text, listed := digestMessage(board, []flow.SlackAsk{{ItemID: "I1", Ask: flow.AskDecide}}, time.Now()); text != "" || listed != 0 {
 			t.Fatal("invalid framing or link accepted")
 		}
 	}
@@ -632,5 +632,20 @@ func TestSlackDigestReceiptSizeIndependentOfInbox(t *testing.T) {
 	}
 	if sizes[1]-sizes[0] != 3 {
 		t.Fatalf("receipt grew by more than the width of the counts: %v", sizes)
+	}
+}
+
+func TestDigestListsRemindedAsksWithAge(t *testing.T) {
+	board, _ := url.Parse("https://board.example.com/")
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	text, listed := digestMessage(board, []flow.SlackAsk{
+		{ItemID: "I1", Ref: "ACME-1", Title: "Export", Ask: flow.AskDecide, Question: "Which first?", Reminders: 2, Since: now.Add(-3 * time.Hour)},
+		{ItemID: "I2", Ref: "ACME-2", Title: "Import", Ask: flow.AskAnswer, Question: "Why?", Since: now.Add(-time.Hour)},
+		{ItemID: "I3", Ref: "ACME-3", Title: "Sync", Ask: flow.AskAnswer, Reminders: 1, Since: now.Add(-72 * time.Hour)},
+	}, now)
+	lines := strings.Split(text, "\n")
+	if listed != 3 || lines[1] != "• ACME-1 — Export (decide) [reminded 2×, open 3h]: Which first?" ||
+		lines[2] != "• ACME-2 — Import (answer): Why?" || lines[3] != "• ACME-3 — Sync (answer) [reminded 1×, open 3d]" {
+		t.Fatalf("digest:\n%s", text)
 	}
 }

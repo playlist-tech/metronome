@@ -94,6 +94,9 @@ func askMessage(board *url.URL, ask flow.SlackAsk) string {
 	if status != "" {
 		status += "."
 	}
+	if ask.Op == flow.SlackAskRemind {
+		status = fmt.Sprintf("Reminder: this ask has been waiting since %s.", ask.Since.UTC().Format("2006-01-02 15:04 MST"))
+	}
 	if ask.Op == flow.SlackAskDisable && (ask.PlanRevision > 0 || ask.AmendRevision > 0) {
 		status = "Buttons disabled — review on the board."
 	}
@@ -132,6 +135,10 @@ func askMessage(board *url.URL, ask flow.SlackAsk) string {
 	if ask.SliceID != "" {
 		subject = "slice " + askText(ask.SliceID, 80)
 	}
+	if ask.Op == flow.SlackAskRemind {
+		return fmt.Sprintf("%s\nMetronome: %s — %s (%s, %s ask %s)\n%s\n%s <%s|Open on the board>", status, askText(ask.Ref, 160), askText(ask.Title, 160), subject, ask.Ask, flag,
+			askText(ask.Question, askPreviewSize), hint, strings.ReplaceAll(link.String(), "&", "&amp;"))
+	}
 	if status != "" {
 		return fmt.Sprintf("%s\nMetronome: %s — %s (%s, %s ask %s)\n%s\n<%s|Open on the board>", status, askText(ask.Ref, 160), askText(ask.Title, 160), subject, ask.Ask, flag, askText(ask.Question, askPreviewSize), escapedLink)
 	}
@@ -141,7 +148,7 @@ func askMessage(board *url.URL, ask flow.SlackAsk) string {
 }
 
 func askKey(ask flow.SlackAsk) string {
-	return (flow.SlackAskMessage{SlackAskSpan: ask.SlackAskSpan, Op: ask.Op}).RequestID()
+	return (flow.SlackAskMessage{SlackAskSpan: ask.SlackAskSpan, Op: ask.Op, Reminder: ask.Reminder}).RequestID()
 }
 
 func compareAskSpans(left, right flow.SlackAskSpan) int {
@@ -203,7 +210,10 @@ func (sender *AskSender) write(ctx, phaseCtx context.Context, eng *flow.Engine, 
 		return
 	}
 	buttons := dmButtons{}
-	message := flow.SlackAskMessage{SlackAskSpan: ask.SlackAskSpan, Op: ask.Op, SlackAskCoordinates: coords}
+	if ask.Op == flow.SlackAskRemind {
+		coords.TS = ""
+	}
+	message := flow.SlackAskMessage{SlackAskSpan: ask.SlackAskSpan, Op: ask.Op, Reminder: ask.Reminder, SlackAskCoordinates: coords}
 	if ask.Op == flow.SlackAskPost {
 		limit := 160
 		if ask.Action == "approve" {
@@ -229,7 +239,7 @@ func (sender *AskSender) write(ctx, phaseCtx context.Context, eng *flow.Engine, 
 	coords.TS = ts
 	message.SlackAskCoordinates = coords
 	sender.pending[key] = askReceipt{ask: message}
-	if ask.Op == flow.SlackAskPost {
+	if ask.Op == flow.SlackAskPost || ask.Op == flow.SlackAskRemind {
 		counts.Posted++
 	} else {
 		counts.Updated++

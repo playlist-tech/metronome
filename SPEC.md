@@ -1888,6 +1888,23 @@ Humans are a flag and an inbox, not a stage.
   plan owner-only. The current-owner guard still applies to approvals of plans proposed with a run token.
 - Ask types: Decide (priorities, rollback or fix forward), Answer (open questions, unblocking a runner), Approve (plans, PRs, rollouts), Verify (UAT, things automation cannot judge), and automatic Reply (reply to or resolve held review threads on GitHub). Reply asks close automatically, have no timeout and cannot be answered in Metronome.
 - The inbox is a query per person, oldest first, not a column.
+- Reminders and escalation: an instance-file `reminders` policy per workstream, inherited field by field
+  from `workstream_defaults.reminders`, sets `remind_after` (off by default), `max_reminders` (default 1)
+  and `escalate_to` (`approvers` by default, `owner` or `none`). A wait that stays open with its person
+  for `remind_after` gets a reminder, then another after each further `remind_after`, up to `max_reminders`;
+  one `remind_after` later it escalates once. `approvers` notifies the item's approver or owner, or the
+  workstream owners when that is the waiting person; `owner` notifies the workstream owners. So an
+  unapproved plan escalates to the workstream owner, and a review wait on named reviewers to the item's
+  approver or owner, who may reassign the reviewer. Escalation never changes who the wait belongs to.
+  Answering, moving or closing a wait stops its reminders, and a move starts the new person's schedule.
+  The housekeeping tick records reminders and escalations as forward-only `waits_reminded` and
+  `waits_escalated` events, at most one step per wait and person per tick, so the board and `my_inbox`
+  show each ask's `reminders` and `escalated_at` next to `raised_at`. Reminders reach the same person
+  through the notify command, as a new wait/person pair whose stable `id` is derived from the wait key,
+  the person and the reminder number, and through the native Slack sender as a new DM. Escalations are
+  pairs for the notified person derived from the wait key, that person, the escalated-from person and the
+  escalation number; they go through the notify command only. Personal Slack settings still apply:
+  `off` sends no reminder DMs, and a digest lists reminded asks with their reminder count and age instead.
 - Answer asks have a timeout: remind, then reassign, then park. Asks on a deploying item have none. A GitHub review ask is an automatic,
   non-answerable notice to the item owner (or the configured fallbacks for an ownerless item). It requires
   green checks and complete current-head readiness evidence and exists only while that PR is in review.
@@ -2203,7 +2220,8 @@ only if its `basis_seq` still matches the current schedule. Wait a full interval
 inboxes do not send or advance the basis. A digest covers open, unexpired asks from all workstreams, oldest
 first, with no more than 20 ask lines and 3,500 escaped UTF-8 bytes including an overflow count and
 `board_url` link. Recheck the rendered inbox and basis before posting; if either changed, defer to a later
-poll. There are no digest edits, separate reminders or catch-up bursts. Receipts store only
+poll. There are no digest edits or catch-up bursts, and digest mode sends no separate reminder DMs: a
+reminded ask's line shows its reminder count and age. Receipts store only
 person, basis sequence, channel, timestamp, and listed and overflow counts. No individual ask or
 notify-command receipt is written. After a Slack acknowledgement, retry recording the exact receipt under
 `slack-digest:<person>:<basis_seq>`. While it is pending, do not post another digest for that person, even
@@ -2563,11 +2581,11 @@ Touchpoints by stage, with what the agent does while waiting and what happens wi
 
 - Backlog, Decide: the human sets the top of the ranked list and kills items. The agent keeps discovering and scoring. The queue stays as ranked.
 - Plan, Answer: the human resolves open questions from /refine. The agent drafts slices for the confident parts. The item parks, freeing its Plan slot.
-- Plan, Approve: the human signs off the plan and slices. The agent does nothing, since work is gated. Reminder, then escalate to the workstream owner.
+- Plan, Approve: the human signs off the plan and slices. The agent does nothing, since work is gated. Reminder, then escalate to the workstream owner (with a workstream `reminders` policy).
 - Execute, Answer: the human unblocks a runner that hit ambiguity. The run is released and the agent may claim another slice, while the flagged slice keeps its slots. The slice parks.
 - Test, Verify: the human judges what automation cannot, such as UX feel. The agent runs remaining checks. The item stays red and does not advance.
-- Review, Approve: tiers 2 and 3, the human approves the PR after reading ranked findings. Tier 1, the human skims ranked findings and merges, unless the owner explicitly opts into auto-merge. Tier 0, the human can veto the automated approval before the auto-merge. The fixer repairs CI, conflicts, and feedback, 3 passes max. Reminder, then reassign the reviewer.
-- Review, Answer: the human takes over after the fixer hits its cap, or settles a gap between predicted and effective tier. The agent holds the PR and logs the gap. Reminder, then reassign the reviewer.
+- Review, Approve: tiers 2 and 3, the human approves the PR after reading ranked findings. Tier 1, the human skims ranked findings and merges, unless the owner explicitly opts into auto-merge. Tier 0, the human can veto the automated approval before the auto-merge. The fixer repairs CI, conflicts, and feedback, 3 passes max. Reminder, then escalate to the item's approver or owner, who may reassign the reviewer (with a workstream `reminders` policy).
+- Review, Answer: the human takes over after the fixer hits its cap, or settles a gap between predicted and effective tier. The agent holds the PR and logs the gap. Reminder, then escalate to the item's approver or owner, who may reassign the reviewer (with a workstream `reminders` policy).
 - Release, Verify: tiers 2 and 3, the human runs UAT and signs off. The agent prepares GTM drafts. The rollout does not start.
 - Release, Approve: tiers 2 and 3, the human approves the rollout through a hook. Tiers 0 and 1, the human is notified and can veto, otherwise the rollout proceeds once review is approved. The agent holds at the gate. For tiers 2 and 3 the rollout does not start without approval.
 - Monitor, Decide: the human chooses to roll back, fix forward, or accept. The agent gathers evidence and proposes an option. On no answer, page on-call per policy.

@@ -100,7 +100,16 @@ By default, a decide, answer, approve, verify, merge, or review ask flag gets on
 contains the item ref and title, slice or item-level label, ask type, up to 240 characters of the
 normalized question, a next-step hint, and an item link. Unlike proposal notices, these messages disclose
 a question preview to Slack; do not put secrets in questions. Merge and review hints point to GitHub.
-Generic PR review waits are not ask flags and are neither sent nor counted as skips. There are no reminders.
+Generic PR review waits are not ask flags and are neither sent nor counted as skips.
+
+When the ask's workstream has a [reminder policy](notify.md#reminders-and-escalation), each recorded
+reminder for the current owner is sent as a new, buttonless DM in the channel of that owner's first DM,
+starting “Reminder: this ask has been waiting since …” and followed by the usual header, question preview,
+hint and link. Only a span whose first DM was sent gets reminders, and only for reminders recorded after
+that DM. When several are pending, only the latest is sent. Its receipt is a `slack_ask_message` with
+`op` `remind` and the reminder number, keyed `slack-ask:<flag>:<person>:<owned_seq>:remind:<N>`, so it is
+never confused with the first notice. Reminders are not edited on moves or closes. Escalations go only to
+the notify command.
 
 When the ask moves, the old DM is edited to name the next owner (or say it is no longer assigned).
 The new owner gets a new DM if the ask is still open, even when it returns to a previous owner. A later
@@ -117,7 +126,7 @@ item the edit is status only. Explicitly empty posted fields stay empty. There i
 the original workspace and continue even after the recipient opts out.
 
 `metronome settings show` shows your effective preference. `metronome settings slack off` stops new
-ask posts to you; `metronome settings slack each` (the default) enables posts for open spans without
+ask posts and reminder DMs to you; `metronome settings slack each` (the default) enables posts for open spans without
 individual receipts. `metronome settings slack digest --every 1h|4h|24h` switches to a periodic inbox DM.
 The corresponding API is `GET /v1/me/settings` and `POST /v1/me/settings/notify-slack` with `{"mode":"off"}`,
 `{"mode":"each"}`, or `{"mode":"digest","every":"4h"}` (also accepts `1h` and `24h`). `every` is required
@@ -134,8 +143,9 @@ to 20 single-line summaries with bounded question previews and no answers. The c
 within 3,500 UTF-8 bytes, including the `and N more` count when truncated and a link to `board_url`. Digests
 have no buttons and are not edited when asks close, move or expire. The sender rechecks the rendered inbox
 and schedule before posting; if they changed, it leaves delivery to a later poll. A later scheduled digest
-may include asks that are still open, but there are no separate reminders or catch-up bursts. Individual DMs
-already sent still get move/close edits.
+may include asks that are still open, but there are no catch-up bursts. In digest mode no separate reminder
+DMs are sent: a reminded ask's line adds `[reminded N×, open AGE]`, with its reminder count and how long ago
+it was raised (in minutes, hours, or days from 48 hours). Individual DMs already sent still get move/close edits.
 
 In `/healthz`, `slack_asks.skipped` gives last-observed counts of open asks whose current owner has not
 received a DM. Digest-mode asks are excluded, even if Slack identity lookup would fail. Posts with a receipt

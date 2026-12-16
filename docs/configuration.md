@@ -553,7 +553,7 @@ for chart checks and image upgrades.
   and `require_email_verified: true`. An auth-disabling override rejects the config. No token belongs in
   this block; `serve` requires `METRONOME_SLACK_BOT_TOKEN` when Slack is configured. The optional
   `METRONOME_SLACK_APP_TOKEN` enables Socket Mode and buttons on eligible new DMs after the first `hello`.
-- `workstream_defaults`: optional object with `review`, `merge`, `release`, `plan_gate`, `limits` and
+- `workstream_defaults`: optional object with `review`, `merge`, `release`, `plan_gate`, `limits`, `reminders` and
   `flow_health`, using the same fields and validation as workstream entries. `flow_health` is set per workstream
   at runtime only; see [flow health](#flow-health). Unknown fields are refused, including inside
   `review` and other nested settings. Workstream-only fields such as `name`, `owners`, `members`, `collaborators`, `run_as`,
@@ -978,6 +978,19 @@ for chart checks and image upgrades.
   same command for [personal rule matches](notify.md#personal-rules). Only operators who control the
   instance file can configure or disable delivery; there is no HTTP management or suppression route.
   `github_owner` and `github_permissions` are not accepted.
+- `reminders`: optional [reminder and escalation policy](notify.md#reminders-and-escalation) for waits
+  left open, with `remind_after` (a Go duration from `1m` to `8760h`, or `0s` for off; default off),
+  `max_reminders` (0 to 10, default 1) and `escalate_to` (`approvers`, the default, `owner` or `none`).
+  Each field inherits independently from `workstream_defaults.reminders`, then the built-in value, for
+  file-declared and runtime-created workstreams. Unknown fields are refused. Reminders reach people through
+  the workstream's `notify` command and the native [Slack sender](slack.md#ask-dms); escalations go
+  through the `notify` command. The policy is instance-file only: `workstream set` and the HTTP API do not change it. For example:
+
+  ```json
+  {"version": 1, "workstream_defaults": {"reminders": {"remind_after": "24h"}},
+   "workstreams": [{"name": "default", "owners": ["pat"], "reminders": {"max_reminders": 2, "escalate_to": "owner"}}]}
+  ```
+
 - `publish`: optional list of publishers, each with `every`, `command` and optional `actor`, `github_owner` and `github_permissions` as for intake,
   a unique `name` within its workstream (same naming rule), and `batch` (default 100, range 1–1000).
   With `github_permissions` unset, a recognized built-in GitHub publisher gets the full grant; explicit `read` overrides it.

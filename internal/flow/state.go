@@ -564,6 +564,8 @@ type Flag struct {
 	AnsweredBy              string                `json:"answered_by,omitempty"`
 	AnsweredAt              time.Time             `json:"answered_at,omitzero"`
 	DroppedPR               *DroppedPRObservation `json:"dropped_pr,omitempty"`
+	Reminders               int                   `json:"reminders,omitempty"`
+	EscalatedAt             time.Time             `json:"escalated_at,omitzero"`
 }
 
 func (f *Flag) answerTimedOut(now time.Time) bool {
@@ -599,6 +601,9 @@ type State struct {
 	inReviewAt      map[string]time.Time
 	waitWorkstream  map[string]string
 	notified        map[string]time.Time
+	reminders       map[string]waitReminderState
+	itemOwnerAt     map[string]time.Time
+	flagOwnedAt     map[string]time.Time
 	rules           map[string]*Rule
 	liveRules       map[ruleIndex][]string
 	rulePending     map[string]RuleMatch
@@ -636,6 +641,9 @@ func NewState() *State {
 		inReviewAt:     map[string]time.Time{},
 		waitWorkstream: map[string]string{},
 		notified:       map[string]time.Time{},
+		reminders:      map[string]waitReminderState{},
+		itemOwnerAt:    map[string]time.Time{},
+		flagOwnedAt:    map[string]time.Time{},
 		rules:          map[string]*Rule{},
 		liveRules:      map[ruleIndex][]string{},
 		rulePending:    map[string]RuleMatch{},

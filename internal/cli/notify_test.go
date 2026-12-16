@@ -361,7 +361,7 @@ func (h *notifyHarness) recorded(wants []flow.WaitPair) {
 	}
 	var pairs []flow.NotifiedPair
 	for _, wait := range wants {
-		pairs = append(pairs, flow.NotifiedPair{Wait: wait.Wait, Person: wait.Person})
+		pairs = append(pairs, flow.NotifiedPair{Wait: wait.Wait, Person: wait.Person, Reminder: wait.Reminder, EscalatedFrom: wait.EscalatedFrom, Escalation: wait.Escalation})
 	}
 	if !reflect.DeepEqual(data.Waits, pairs) {
 		h.t.Fatalf("recorded %+v, want %+v", data.Waits, pairs)
@@ -427,6 +427,33 @@ func TestNotifyRound(t *testing.T) {
 		}
 		h.recorded(nil)
 	})
+}
+
+func TestNotifyRoundDeliversReminderPairs(t *testing.T) {
+	h := newNotifyHarness(t)
+	cfg := flow.DefaultConfig()
+	after, none := "1h", flow.EscalateNone
+	cfg.Reminders = flow.ReminderConfig{Defaults: flow.PartialReminders{RemindAfter: &after, EscalateTo: &none}}
+	engine, err := flow.NewEngine(t.Context(), cfg, h.storage, func() time.Time { return h.clock })
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.engine = engine
+	service := api.NewService()
+	service.Ready(engine, h.storage)
+	h.client = &api.Client{BaseURL: "http://127.0.0.1", HTTP: api.LocalHTTP(service), Actor: "instance"}
+	h.seedItems("pat")
+	h.ask("I1", "pat")
+	h.clock = h.clock.Add(time.Hour)
+	h.must(h.engine.Tick(t.Context()))
+	h.start("ok", 100)
+	h.finish(nil, "notified 2 wait(s)")
+	attempt := h.attempt()
+	if len(attempt.Waits) != 2 || attempt.Waits[0].ID != flow.WaitPairID("ask:F1", "pat") ||
+		attempt.Waits[1].ID != flow.ReminderPairID("ask:F1", "pat", 1) || attempt.Waits[1].Reminder != 1 || attempt.Waits[1].Person != "pat" {
+		t.Fatalf("waits: %+v", attempt.Waits)
+	}
+	h.recorded(attempt.Waits)
 }
 
 func TestNotifyRoundRecordsIssuedPairsAfterStateChanges(t *testing.T) {

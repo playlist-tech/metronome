@@ -20,6 +20,7 @@ const (
 	SlackAskMove    = "move"
 	SlackAskClose   = "close"
 	SlackAskDisable = "disable"
+	SlackAskRemind  = "remind"
 )
 
 type SlackAskSpan struct {
@@ -47,10 +48,14 @@ type SlackAskMessage struct {
 	Tier          *int    `json:"tier,omitempty"`
 	PostedRef     *string `json:"posted_ref,omitempty"`
 	PostedTitle   *string `json:"posted_title,omitempty"`
+	Reminder      int     `json:"reminder,omitempty"`
 	SlackAskCoordinates
 }
 
 func (m SlackAskMessage) RequestID() string {
+	if m.Reminder > 0 {
+		return fmt.Sprintf("slack-ask:%s:%s:%d:%s:%d", m.FlagID, m.Person, m.OwnedSeq, m.Op, m.Reminder)
+	}
 	return fmt.Sprintf("slack-ask:%s:%s:%d:%s", m.FlagID, m.Person, m.OwnedSeq, m.Op)
 }
 
@@ -69,6 +74,8 @@ type slackAskOwner struct {
 	fallbackRef, fallbackTitle  *string
 	person                      string
 	seq                         int64
+	postSeq                     int64
+	reminded                    int
 	post                        SlackAskCoordinates
 	recipient, action           string
 	planRevision, amendRevision int64
@@ -89,6 +96,8 @@ type SlackAsk struct {
 	Signoff, Off, Digest                  bool
 	Op, NextOwner, Resolution, Resolver   string
 	Post                                  SlackAskCoordinates
+	Reminder, Reminders                   int
+	Since                                 time.Time
 }
 
 func (a SlackAsk) Equal(b SlackAsk) bool { return reflect.DeepEqual(a, b) }
@@ -176,8 +185,22 @@ func (s *State) slackAsk(f *Flag, index int, now time.Time) (SlackAsk, bool) {
 		view.Signoff = item.ReleaseSignoff == f.ID
 		mode := s.PersonSettings(owner.person).NotifySlack.Mode
 		view.Off, view.Digest = mode == "off", mode == "digest"
+		view.Reminders, view.Since = f.Reminders, f.RaisedAt
 	}
 	return view, true
+}
+
+func (s *State) slackAskRemind(view *SlackAsk, f *Flag, owner *slackAskOwner) {
+	if view.Op != SlackAskPost || view.Off || view.Digest || owner.post == (SlackAskCoordinates{}) {
+		return
+	}
+	state, _, open := s.reminderState("ask:"+f.ID, owner.person)
+	if !open || state.count == 0 || state.lastSeq <= owner.seq || state.lastSeq <= owner.postSeq || state.number <= owner.reminded {
+		return
+	}
+	view.Op, view.Reminder, view.Post = SlackAskRemind, state.number, owner.post
+	view.Action, view.Tier, view.SliceCount, view.PlanRevision, view.AmendRevision = "", 0, 0, 0, 0
+	view.Decisions, view.Affected = nil, nil
 }
 
 func (e *Engine) SlackAsks() []SlackAsk {
@@ -192,6 +215,7 @@ func (e *Engine) SlackAsks() []SlackAsk {
 				if view, ok := s.slackAsk(flag, index, now); ok && !view.Digest {
 					e.slackAskAction(&view, flag, now)
 					e.slackAskDisable(&view, &s.slackAskOwners[flag.ID][index])
+					s.slackAskRemind(&view, flag, &s.slackAskOwners[flag.ID][index])
 					asks = append(asks, view)
 				}
 			}
@@ -215,6 +239,7 @@ func (e *Engine) SlackAsk(span SlackAskSpan) (SlackAsk, bool) {
 				if ok {
 					e.slackAskAction(&view, flag, now)
 					e.slackAskDisable(&view, &s.slackAskOwners[flag.ID][index])
+					s.slackAskRemind(&view, flag, &s.slackAskOwners[flag.ID][index])
 				}
 			}
 		}
@@ -242,6 +267,9 @@ func (s *State) validateSlackAskMessage(m SlackAskMessage) (*slackAskOwner, erro
 	if !standard && (m.Op != SlackAskPost || !(approvalLayout || answer || approval)) {
 		return nil, fail(CodeConflict, "invalid Slack ask action receipt")
 	}
+	if (m.Op == SlackAskRemind) != (m.Reminder > 0) {
+		return nil, fail(CodeConflict, "invalid Slack ask reminder receipt")
+	}
 	if flag != nil && m.Person != "" && m.OwnedSeq > 0 && m.OwnedSeq <= s.lastSeq &&
 		slackAskSlackID.MatchString(m.Team) && slackAskSlackID.MatchString(m.Channel) && slackAskTimestamp.MatchString(m.TS) {
 		if index, ok := s.slackAskOwner(m.SlackAskSpan); ok {
@@ -249,7 +277,9 @@ func (s *State) validateSlackAskMessage(m SlackAskMessage) (*slackAskOwner, erro
 			if m.Op == SlackAskPost && owner.post == (SlackAskCoordinates{}) ||
 				m.Op == SlackAskDisable && (owner.action == "approve" || owner.action == "answer") && !owner.disabled && owner.post == m.SlackAskCoordinates ||
 				(m.Op == SlackAskMove || m.Op == SlackAskClose) && !owner.edited &&
-					owner.post == m.SlackAskCoordinates && m.Op == s.slackAskTerminal(flag, index) {
+					owner.post == m.SlackAskCoordinates && m.Op == s.slackAskTerminal(flag, index) ||
+				m.Op == SlackAskRemind && owner.post != (SlackAskCoordinates{}) && owner.post.Team == m.Team && owner.post.Channel == m.Channel &&
+					m.Reminder > owner.reminded && m.Reminder <= s.reminders[notifyPairKey("ask:"+m.FlagID, m.Person)].number {
 				return owner, nil
 			}
 		}
@@ -283,6 +313,9 @@ func (s *State) applySlackAskMessage(event Event) error {
 		}
 		owner.tier = cloneSlackTier(m.Tier)
 		owner.recipient, owner.action, owner.planRevision, owner.amendRevision = m.Recipient, m.Action, m.PlanRevision, m.AmendRevision
+		owner.postSeq = event.Seq
+	} else if m.Op == SlackAskRemind {
+		owner.reminded = m.Reminder
 	} else if m.Op == SlackAskDisable {
 		owner.disabled = true
 	} else {
