@@ -495,15 +495,16 @@ its run history directly. It has three checks, each off unless turned on:
   including its slice release runs, form one lineage; an item's own plan, refine and release runs form another;
   deploy runs, which carry several items, are not counted. A run closed as `released` (the runner or a
   dispatcher cancel gave the claim back, including a remote release run reported as cancelled with
-  `remote_terminated`), `lease_expired`, `superseded` or `slice_dropped` is a drop. A run closed as `submitted`,
+  `remote_terminated`), `lease_expired` or `slice_dropped` is a drop. A run closed as `submitted`,
   `reported` (a release or refine report, failed or not), `proposed` or `flagged` is a report and ends
-  the streak. A done or dropped item, a dropped slice and a merged slice with no pending release are not
+  the streak. A run closed as `superseded` (a plan proposed by hand, a PR merged during rework, a superseded
+  slice release run) moved the work forward, so it neither counts as a drop nor ends the streak. A done or dropped item, a dropped slice and a merged slice with no pending release are not
   checked. The finding's key is the slice or item ID, its tier is 2, its summary reads `slice I1.2: runs dropped
   3 times in a row, no report since TIME` (TIME is the last report, or the first run's start when none
   reported), its details list the latest dropped runs, and its notification links to the item on the board.
   It clears when a run reports. With `open_item` false it notifies once per streak: it does not notify again
   while the same streak lasts, even past the 24-hour window, and a streak that clears and fires again
-  notifies again, even within the window.
+  notifies again, even within the window, once the earlier notice was delivered.
 
 Each check has two settings, `flow_health.CHECK.enabled` and `flow_health.CHECK.open_item`, both false by
 default; `drop_streak` also has `flow_health.drop_streak.threshold`, 3 by default. Each resolves like the other inherited workstream settings: the workstream's own value, else
@@ -532,7 +533,8 @@ round; a check that reports nothing is clear. In this release only `drop_streak`
 `stopped_loops` or `stage_age` changes only what loop health shows. `workstream_flow_health_set` is forward-only; rollback requires restoring a
 pre-upgrade backup. A notify-only `drop_streak` finding notifies once per streak, and the streak counts as notified
 only after a notifier delivers it to at least one target, which the loop records as `flow_health_notified`; a round
-whose notifiers all fail leaves no mark, so the next round notifies again. `flow_health_notified` is forward-only too.
+whose notifiers all fail leaves no `flow_health_notified`, but its 24-hour window mark holds back further notices
+for that key, so it notifies again once the window ends rather than every round. `flow_health_notified` is forward-only too.
 
 ## 3. Orchestrator and WIP limits
 

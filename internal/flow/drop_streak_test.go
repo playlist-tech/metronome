@@ -109,7 +109,7 @@ func TestDropStreakNotifiesOncePerStreakAcrossRounds(t *testing.T) {
 	wantEventTypes(t, round())
 }
 
-func TestDropStreakNotifiesAgainUntilDeliveryIsRecorded(t *testing.T) {
+func TestAnUndeliveredDropStreakNotifiesOncePerWindow(t *testing.T) {
 	h := dropStreakHarness(t)
 	h.backlog(1)
 	h.approvedItem("I1", 1)
@@ -121,20 +121,59 @@ func TestDropStreakNotifiesAgainUntilDeliveryIsRecorded(t *testing.T) {
 	if len(first) != 1 {
 		t.Fatalf("first round = %+v", first)
 	}
-	// The notifier failed, so nothing records the delivery and the streak fires again, even after a restart.
-	h.clock.advance(time.Minute)
-	second := notices(t, round())
-	h.eng = h.reload()
-	third := notices(t, round())
-	if len(second) != 1 || len(third) != 1 || second[0].Occurrence != first[0].Occurrence || third[0].Occurrence != first[0].Occurrence {
-		t.Fatalf("an undelivered streak = %+v then %+v", second, third)
+	// The notifier keeps failing, so nothing records the delivery; the window mark still holds the notice back,
+	// a restart included, until the window ends.
+	for minute := range 120 {
+		h.clock.advance(time.Minute)
+		if minute == 60 {
+			h.eng = h.reload()
+		}
+		wantEventTypes(t, round())
 	}
-	n := third[0]
+	h.clock.advance(flow.DefaultWatchWindow)
+	retry := notices(t, round())
+	if len(retry) != 1 || retry[0].Occurrence != first[0].Occurrence {
+		t.Fatalf("an undelivered streak after the window = %+v", retry)
+	}
+	h.clock.advance(time.Minute)
+	wantEventTypes(t, round())
+	n := retry[0]
 	wantEventTypes(t, h.ok(h.eng.RecordFlowHealthNotified(ctx(), n.Workstream, n.Component, n.Key, n.Occurrence)), flow.EvFlowHealthNotified)
 	wantEventTypes(t, h.ok(h.eng.RecordFlowHealthNotified(ctx(), n.Workstream, n.Component, n.Key, n.Occurrence)))
 	wantEventTypes(t, round())
+	h.clock.advance(flow.DefaultWatchWindow + time.Hour)
 	h.eng = h.reload()
 	wantEventTypes(t, round())
+}
+
+func TestAnUndeliveredDropStreakHoldsBackARefiredStreakWithinTheWindow(t *testing.T) {
+	h := dropStreakHarness(t)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	for range 3 {
+		h.dropSliceRun()
+	}
+	round := func() flow.Result { return h.ok(h.eng.RecordFlowFindings(ctx(), "default", h.dropStreakFindings())) }
+	first := notices(t, round())
+	if len(first) != 1 {
+		t.Fatalf("first round = %+v", first)
+	}
+	c := h.claim("runner")
+	h.ok(h.eng.Submit(ctx(), "runner", "", c.RunID, "metronome/I1.1"))
+	h.ok(h.eng.PROpened(ctx(), "github", "", "I1.1", "acme/app", 10, "sha-1"))
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", "I1.1", "sha-1", false))
+	for range 3 {
+		h.dropSliceRun()
+	}
+	if got := h.dropStreakFindings(); len(got) != 1 || got[0].Occurrence == first[0].Occurrence {
+		t.Fatalf("refired findings = %+v", got)
+	}
+	wantEventTypes(t, round())
+	h.clock.advance(flow.DefaultWatchWindow)
+	again := notices(t, round())
+	if len(again) != 1 || again[0].Occurrence == first[0].Occurrence {
+		t.Fatalf("a refired undelivered streak after the window = %+v", again)
+	}
 }
 
 func TestRecordFlowHealthNotifiedValidatesItsInput(t *testing.T) {

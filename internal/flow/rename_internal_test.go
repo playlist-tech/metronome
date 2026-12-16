@@ -436,7 +436,7 @@ func renameFieldClassification() map[string]string {
 			AccessRequest.Status AccessRequest.Workstream State.accessRequests{key}
 			Finding.ID Finding.Attributes{key} FindingReaction.By FindingReaction.Reaction ItemWatch.Source
 			Ranking.Actor Ranking.By Ranking.ConfirmedBy WatchSpec.DedupeKey WatchSpec.Owner WatchSpec.Window
-			NotifyTarget.Notifier NotifyTarget.On[] occurrenceMark.Occurrence
+			NotifyTarget.Notifier NotifyTarget.On[] noticeMark.Occurrence occurrenceMark.Occurrence
 			Item.RefineRunID Item.Refinement{struct} RefineDecision.Outcome RefineDecision.Owner Refinement.AcceptedBy
 			Refinement.Ask Refinement.DecidedBy Refinement.RefineDecision{struct} Refinement.RunID
 			Item.refineSentBack{struct} Item.lastRefineRunID RefineHistory.PreviousRun RefineHistory.SentBack{struct}

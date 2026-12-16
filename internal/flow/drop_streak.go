@@ -19,7 +19,7 @@ const (
 
 func dropStreakDrops(reason string) bool {
 	switch reason {
-	case CloseReleased, CloseLeaseExpired, CloseSliceDropped, CloseSuperseded:
+	case CloseReleased, CloseLeaseExpired, CloseSliceDropped:
 		return true
 	}
 	return false
@@ -92,6 +92,7 @@ func (s *State) DropStreakFindings(workstream string) []FlowFinding {
 	slices.SortFunc(runs, func(a, b closedRun) int {
 		return cmp.Or(a.run.ClosedAt.Compare(b.run.ClosedAt), cmp.Compare(runNumber(a.run.ID), runNumber(b.run.ID)))
 	})
+	// A superseded close is forward progress, not a stall, so it neither extends nor ends a streak.
 	for _, c := range runs {
 		r, l := c.run, c.lineage
 		if l.since.IsZero() {

@@ -282,10 +282,10 @@ func (s *State) noticeMarks(workstream, source string) []noticeMark {
 	return nil
 }
 
-// recordFlowHealthNotice stores the window mark when a notice is decided. The occurrence mark that dedupes a
-// streak is stored separately, by recordFlowHealthOccurrence, once a notifier has delivered the notice.
+// recordFlowHealthNotice stores the window mark, with its occurrence, when a notice is decided. The occurrence mark
+// that dedupes a streak is stored separately, by recordFlowHealthOccurrence, once a notifier has delivered the notice.
 func (ws *Workstream) recordFlowHealthNotice(p WatchNotice, at time.Time) {
-	ws.flowHealthNotices = appendFlowHealthMark(ws.flowHealthNotices, noticeMark{Component: p.Component, Key: p.Key, At: at})
+	ws.flowHealthNotices = appendFlowHealthMark(ws.flowHealthNotices, noticeMark{Component: p.Component, Key: p.Key, Occurrence: p.Occurrence, At: at})
 }
 
 func (ws *Workstream) recordFlowHealthOccurrence(p flowHealthNotified) {
@@ -307,7 +307,7 @@ type flowHealthNotified struct {
 
 // RecordFlowHealthNotified marks a notify-only finding's occurrence as delivered, so later rounds stop
 // notifying about it. The caller records it only after a notifier has sent the notice: a notice whose
-// delivery failed leaves no mark and fires again on the next round.
+// delivery failed leaves no mark and fires again once its 24-hour window mark expires.
 func (e *Engine) RecordFlowHealthNotified(ctx context.Context, workstream, component, key, occurrence string) (Result, error) {
 	return e.execute(ctx, SystemActor, "", func(d *decider) error {
 		ws := d.s.Workstreams[workstream]

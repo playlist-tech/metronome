@@ -14,7 +14,7 @@ import (
 	"github.com/jystringfellow/metronome/internal/supervise"
 )
 
-func flowHealthHarness(t *testing.T) (*app, *flowHealthDeps) {
+func flowHealthHarness(t *testing.T, clock func() time.Time) (*app, *flowHealthDeps) {
 	t.Helper()
 	cfg, err := instance.ParseWith([]byte(`{"version":1,"actor":"example","commands":[` +
 		`{"name":"chat","kind":"notify","command":["true"]},` +
@@ -28,11 +28,14 @@ func flowHealthHarness(t *testing.T) (*app, *flowHealthDeps) {
 	}
 	engineConfig := flow.DefaultConfig()
 	engineConfig.Operators, engineConfig.Loops = []string{"operator"}, registry
-	eng, err := flow.NewEngine(t.Context(), engineConfig, store.NewMemory(), nil)
+	eng, err := flow.NewEngine(t.Context(), engineConfig, store.NewMemory(), clock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &app{out: io.Discard, errOut: io.Discard, now: time.Now, client: &api.Client{}}
+	if clock == nil {
+		clock = time.Now
+	}
+	a := &app{out: io.Discard, errOut: io.Discard, now: clock, client: &api.Client{}}
 	return a, &flowHealthDeps{eng: eng, health: supervise.NewHealth(nil, nil), registry: registry}
 }
 
@@ -50,7 +53,7 @@ func runFlowHealthLoop(t *testing.T, a *app, deps *flowHealthDeps, loop supervis
 }
 
 func TestInstanceLoopsAddAFlowHealthLoopPerWorkstream(t *testing.T) {
-	a, deps := flowHealthHarness(t)
+	a, deps := flowHealthHarness(t, nil)
 	cfg := instance.Config{Actor: "example", Workstreams: []instance.Workstream{{Name: "default"}}}
 	if loops := a.instanceLoops(cfg); len(loops) != 0 {
 		t.Fatalf("loops without serve deps = %d", len(loops))
@@ -78,7 +81,7 @@ func TestInstanceLoopsAddAFlowHealthLoopPerWorkstream(t *testing.T) {
 }
 
 func TestFlowHealthRoundNotifiesAfterRecordingAndCountsFailedNotifiers(t *testing.T) {
-	a, deps := flowHealthHarness(t)
+	a, deps := flowHealthHarness(t, nil)
 	ctx := t.Context()
 	targets := []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}, {Notifier: "broken", Destination: "#oncall"}}
 	if _, err := deps.eng.SetWorkstreamNotify(ctx, "operator", "", "default", targets); err != nil {
@@ -161,9 +164,9 @@ func TestFlowHealthBoardLines(t *testing.T) {
 
 // droppedSliceFixture builds a workstream whose only slice has dropped three runs in a row, with drop_streak on
 // and the given notify targets, and returns the loop that runs the flow-health round.
-func droppedSliceFixture(t *testing.T, targets []flow.NotifyTarget) (*app, *flowHealthDeps, supervise.Loop) {
+func droppedSliceFixture(t *testing.T, targets []flow.NotifyTarget, clock func() time.Time) (*app, *flowHealthDeps, supervise.Loop) {
 	t.Helper()
-	a, deps := flowHealthHarness(t)
+	a, deps := flowHealthHarness(t, clock)
 	ctx := t.Context()
 	eng := deps.eng
 	must := func(_ flow.Result, err error) {
@@ -195,7 +198,7 @@ func droppedSliceFixture(t *testing.T, targets []flow.NotifyTarget) (*app, *flow
 
 func TestFlowHealthRoundRunsTheDropStreakCheckAndRecordsNotifierFailures(t *testing.T) {
 	targets := []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}, {Notifier: "broken", Destination: "#oncall"}}
-	a, deps, loop := droppedSliceFixture(t, targets)
+	a, deps, loop := droppedSliceFixture(t, targets, nil)
 	eng := deps.eng
 	status := runFlowHealthLoop(t, a, deps, loop)
 	if status.State != "healthy" || status.Summary != "1 of 3 checks on, 1 findings" || status.Notices == nil || status.Notices.Sent != 1 || status.Notices.Failed != 1 ||
@@ -219,28 +222,42 @@ func TestFlowHealthRoundRunsTheDropStreakCheckAndRecordsNotifierFailures(t *test
 	}
 }
 
-func TestFlowHealthRoundRetriesADropStreakUntilANotifierDeliversIt(t *testing.T) {
-	a, deps, loop := droppedSliceFixture(t, []flow.NotifyTarget{{Notifier: "broken", Destination: "#oncall"}})
+func TestFlowHealthRoundRetriesAnUndeliveredDropStreakOncePerWindow(t *testing.T) {
+	now := time.Now()
+	a, deps, loop := droppedSliceFixture(t, []flow.NotifyTarget{{Notifier: "broken", Destination: "#oncall"}}, func() time.Time { return now })
 	eng := deps.eng
-	for round := 1; round <= 2; round++ {
+	count := func() (notices int) {
+		for _, e := range eng.EventsAfter(0, 10000) {
+			if e.Type == flow.EvWatchNotified {
+				notices++
+			}
+		}
+		return notices
+	}
+	status := runFlowHealthLoop(t, a, deps, loop)
+	if status.State != "healthy" || status.Notices == nil || status.Notices.Sent != 0 || status.Notices.Failed != 1 || count() != 1 {
+		t.Fatalf("first round with a failing notifier = %+v notices %+v, %d watch_notified", status, status.Notices, count())
+	}
+	for round := 2; round <= 30; round++ {
+		now = now.Add(time.Minute)
 		seq := eng.LastSeq()
-		status := runFlowHealthLoop(t, a, deps, loop)
-		if status.State != "healthy" || status.Notices == nil || status.Notices.Sent != 0 || status.Notices.Failed != round || eng.LastSeq() == seq {
+		status = runFlowHealthLoop(t, a, deps, loop)
+		if status.State != "healthy" || status.Notices.Failed != 1 || eng.LastSeq() != seq {
 			t.Fatalf("round %d with a failing notifier = %+v notices %+v seq %d -> %d", round, status, status.Notices, seq, eng.LastSeq())
 		}
 	}
-	var fired int
-	eng.View(func(s *flow.State) { fired = len(s.DropStreakFindings("default")) })
-	if fired != 1 {
-		t.Fatalf("the streak stopped firing after failed deliveries: %d findings", fired)
+	if count() != 1 || len(status.FlowHealth[2].Findings) != 1 {
+		t.Fatalf("a failing notifier produced %d watch_notified; findings %+v", count(), status.FlowHealth[2])
 	}
 	if _, err := eng.SetWorkstreamNotify(t.Context(), "operator", "", "default", []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}}); err != nil {
 		t.Fatal(err)
 	}
-	status := runFlowHealthLoop(t, a, deps, loop)
-	if status.Notices == nil || status.Notices.Sent != 1 {
-		t.Fatalf("round with a working notifier = %+v notices %+v", status, status.Notices)
+	now = now.Add(flow.DefaultWatchWindow)
+	status = runFlowHealthLoop(t, a, deps, loop)
+	if status.Notices == nil || status.Notices.Sent != 1 || count() != 2 {
+		t.Fatalf("round after the window with a working notifier = %+v notices %+v, %d watch_notified", status, status.Notices, count())
 	}
+	now = now.Add(flow.DefaultWatchWindow + time.Hour)
 	seq := eng.LastSeq()
 	status = runFlowHealthLoop(t, a, deps, loop)
 	if status.State != "healthy" || eng.LastSeq() != seq || status.Notices.Sent != 1 {

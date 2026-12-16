@@ -78,9 +78,10 @@ type WatchNotice struct {
 }
 
 type noticeMark struct {
-	Component string
-	Key       string
-	At        time.Time
+	Component  string
+	Key        string
+	Occurrence string
+	At         time.Time
 }
 
 type workstreamNotifySet struct {
@@ -217,8 +218,14 @@ func (b *findingBatch) notifyAbout(trigger NotifyTrigger, key clusterKey, itemID
 	window := b.spec.WindowDuration()
 	since := b.d.now.Add(-window)
 	marks := slices.Concat(b.d.s.noticeMarks(b.workstream, b.source), b.notices)
-	if trigger == NotifyNewCluster && occurrence == "" && slices.ContainsFunc(marks, func(m noticeMark) bool {
-		return m.Component == key.component && m.Key == key.key && m.At.After(since)
+	var delivered string
+	if occurrence != "" {
+		delivered = b.d.s.flowHealthNotifiedOccurrence(b.workstream, key)
+	}
+	// An occurrence notice passes only the window marks of the occurrence a notifier delivered, so a notice
+	// that no notifier delivers is repeated once per window rather than once per round.
+	if trigger == NotifyNewCluster && slices.ContainsFunc(marks, func(m noticeMark) bool {
+		return m.Component == key.component && m.Key == key.key && m.At.After(since) && (occurrence == "" || m.Occurrence != delivered)
 	}) {
 		return
 	}
@@ -238,7 +245,7 @@ func (b *findingBatch) notifyAbout(trigger NotifyTrigger, key clusterKey, itemID
 		Workstream: b.workstream, Source: b.source, Component: key.component, Key: key.key, ItemID: itemID,
 		Trigger: trigger, Title: f.Summary, Tier: tier, Targets: targets, AboutItem: aboutItem, Occurrence: occurrence,
 	})
-	b.notices = append(b.notices, noticeMark{Component: key.component, Key: key.key, At: b.d.now})
+	b.notices = append(b.notices, noticeMark{Component: key.component, Key: key.key, Occurrence: occurrence, At: b.d.now})
 }
 
 func (b *findingBatch) muted(itemID string) bool {
