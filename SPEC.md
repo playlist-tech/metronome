@@ -2875,7 +2875,10 @@ superseded by this decision.
 
 **Base-red checks (checks provider reports, tracker decides).** For each failing required check at an open PR's head, the provider
 also reports that same check's latest result on the PR's base branch: the base branch's current head commit and, per failing check,
-whether the same check (matched by kind, workflow, name or status context) is red, green, running or absent there. GitHub Actions
+whether the same check (matched by kind, workflow, name or status context) is red, green, running or absent there. Only a
+conclusive failure is red: a check run that concluded `FAILURE` or `STARTUP_FAILURE`, or a commit status in `FAILURE`. A base run
+that was cancelled, timed out, went stale or needs action, or a commit status in `ERROR`, says nothing about the base's code, so the
+provider reports that check as absent on the base and the PR's failure takes the ordinary re-run and rework paths. GitHub Actions
 reads it from the base ref's head commit (`pullRequest.baseRef.target` and its `statusCheckRollup`). The tracker classifies the
 failure: when every failing required check is also red on the base, a re-run cannot help and rework cannot fix it, so the tracker
 raises one `decide` ask to the item owner naming the checks, the head and the base head, records no failed checks, and refuses every
@@ -2886,8 +2889,10 @@ red base raise nothing, and a new base head that is still red, or another failin
 replaces the ask with one naming them. The ask clears when a failing check turns green or absent on the base, when the head's
 required checks turn green, or when the PR head moves. A check red on the head but green or absent on the base
 is the PR's: the head follows the ordinary re-run and rework paths above, as does a mixed set in which at least one failing check is
-green or absent on the base. While a failing check's base result is still running, nothing is re-run or reworked; the provider
-reports when that wait began (the later of the head failure and the base check's start), and once it has lasted 15 minutes the
+green or absent on the base. While a failing check's base result is still running, nothing is re-run or reworked; the tracker
+records when it first sees that base result running for the head, base head and failing set, and measures the wait from that first
+observation, not from when the head or base check started, so a long head job does not shorten it. A new base head or a changed
+failing set starts the wait again, and it ends when the base result completes or the head moves. Once it has lasted 15 minutes the
 tracker treats it as an incomplete read of the base and fails closed: it raises one `decide` ask to the item owner naming the
 running checks, holds re-runs and checks rework as for a red base, and poll health names the PR each round it stays running. That
 ask is deduplicated per base head and check like the base-red ask, is replaced by the base-red ask if the base result turns red,
@@ -2899,7 +2904,8 @@ decides.
 **Rework run cap and rework budget.** Each provider-reported failure carries the failing required checks and a failure signature
 (each check's conclusion or status state). The tracker counts the rework runs started for failing checks since that failing set and
 signature were first seen, whether those runs pushed commits or ended without one; a claim that continues a run handed off
-to another runner is not counted again. When `merge.rework_run_cap` consecutive runs
+to another runner is not counted again, and neither the run cap, an unread count nor the rework budget stops it, since it starts
+no new run. When `merge.rework_run_cap` consecutive runs
 (default 2, stored empty; 1 to 100) have left the same required checks failing with the same signature, no further rework run can be
 claimed and the tracker raises one `decide` ask to the item owner naming the failing checks, the signature, the head and how many
 runs have gone. The ask is not raised while the rework loop guard holds the slice or another ask holds it, so a slice carries one

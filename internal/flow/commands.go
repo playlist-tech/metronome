@@ -1839,6 +1839,7 @@ func (e *Engine) PROpened(ctx context.Context, actor, requestID, sliceID, repo s
 		d.closeReplyAsks(sl.ID, reason)
 		if sl.PR != nil && (sl.PR.Repo != repo || sl.PR.Number != number || sl.PR.HeadSHA != headSHA) {
 			d.clearBaseRed(sl, "PR head moved")
+			d.clearBaseWait(sl, "PR head moved")
 			if autoMergeInFlight(sl) {
 				d.finishAutoMergeHold(sl, reason)
 			}
@@ -1907,6 +1908,7 @@ func (e *Engine) ChecksCompletedObserved(ctx context.Context, actor, requestID, 
 		if success {
 			d.checksTurnedGreen(sl)
 			d.clearBaseRed(sl, "required checks are green")
+			d.clearBaseWait(sl, "required checks are green")
 		} else {
 			d.observeFailingChecks(sl, headSHA, failing)
 		}

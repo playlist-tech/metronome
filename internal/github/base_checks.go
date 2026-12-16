@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -82,7 +81,7 @@ func (snap *Snapshot) classifyBase() {
 }
 
 func (g GH) BaseChecks(ctx context.Context, snap *Snapshot) error {
-	snap.BaseBranchRead, snap.BaseBranchHead, snap.BaseBranchChecks, snap.BaseWaitingSince = false, "", nil, time.Time{}
+	snap.BaseBranchRead, snap.BaseBranchHead, snap.BaseBranchChecks = false, "", nil
 	if len(snap.failingKeys) == 0 {
 		return nil
 	}
@@ -98,16 +97,16 @@ func (g GH) BaseChecks(ctx context.Context, snap *Snapshot) error {
 	}
 	latest := latestChecks(obs)
 	checks := make([]flow.BaseCheck, 0, len(snap.failingKeys))
-	var waitingSince time.Time
 	for key, label := range snap.failingKeys {
 		state := flow.BaseCheckAbsent
 		if check, ok := latest[key]; ok {
 			switch check.result() {
 			case ChecksFailure:
-				state = flow.BaseCheckFailure
+				if check.conclusivelyFailed() {
+					state = flow.BaseCheckFailure
+				}
 			case ChecksPending:
 				state = flow.BaseCheckPending
-				waitingSince = laterOf(waitingSince, laterOf(snap.FailedAt, check.started))
 			default:
 				state = flow.BaseCheckSuccess
 			}
@@ -115,15 +114,17 @@ func (g GH) BaseChecks(ctx context.Context, snap *Snapshot) error {
 		checks = append(checks, flow.BaseCheck{Name: label, State: state})
 	}
 	slices.SortFunc(checks, func(left, right flow.BaseCheck) int { return strings.Compare(left.Name, right.Name) })
-	snap.BaseBranchRead, snap.BaseBranchHead, snap.BaseBranchChecks, snap.BaseWaitingSince = true, base, checks, waitingSince
+	snap.BaseBranchRead, snap.BaseBranchHead, snap.BaseBranchChecks = true, base, checks
 	return nil
 }
 
-func laterOf(left, right time.Time) time.Time {
-	if right.After(left) {
-		return right
+// conclusivelyFailed reports whether a completed check failed on its merits; a cancelled, timed-out, stale,
+// action-required or errored result says nothing about the code it ran on.
+func (check checkObs) conclusivelyFailed() bool {
+	if check.typename == "StatusContext" {
+		return check.state == "FAILURE"
 	}
-	return left
+	return check.status == "COMPLETED" && (check.conclusion == "FAILURE" || check.conclusion == "STARTUP_FAILURE")
 }
 
 type baseCheckPage struct {
@@ -240,7 +241,7 @@ func (p Poller) clearBaseRed(ctx context.Context, sl flow.Slice, snap *Snapshot,
 	if snap == nil || snap.State != PROpen || !sl.MatchesPR(snap.Repo, snap.Number) || sl.PR.HeadSHA != snap.HeadSHA {
 		return
 	}
-	if snap.BaseHold == "" && sl.BaseRed != nil && snap.baseApplicable() && snap.BaseBranchRead {
+	if snap.BaseHold == "" && (sl.BaseRed != nil || sl.BaseWait != nil) && snap.baseApplicable() && snap.BaseBranchRead {
 		p.postBaseChecks(ctx, sl, snap, res)
 	}
 }
@@ -255,8 +256,11 @@ func (p Poller) baseRed(ctx context.Context, sl flow.Slice, snap *Snapshot, res 
 	case baseHoldUnread:
 		return
 	case baseHoldWait:
-		since := snap.BaseWaitingSince
-		if !since.IsZero() && p.now().Sub(since) < flow.BaseWaitGrace {
+		since, seen := sl.BaseWaitSince(snap.HeadSHA, snap.BaseBranchHead, snap.BaseBranchChecks)
+		if !seen {
+			p.postBaseChecks(ctx, sl, snap, res)
+		}
+		if !seen || p.now().Sub(since) < flow.BaseWaitGrace {
 			res.Notes = append(res.Notes, fmt.Sprintf("%s: failing required checks at %s are still running on the base branch at %s; no re-run, no rework yet",
 				sl.ID, short(snap.HeadSHA), short(snap.BaseBranchHead)))
 			return
@@ -267,11 +271,11 @@ func (p Poller) baseRed(ctx context.Context, sl flow.Slice, snap *Snapshot, res 
 			res.Notes = append(res.Notes, fmt.Sprintf("%s: base-branch results for %s at %s still running past the %s grace; failing required checks at %s held: no re-run, no rework",
 				sl.ID, ref, short(snap.BaseBranchHead), flow.BaseWaitGrace, short(snap.HeadSHA)))
 		}
-		if !since.IsZero() && (!sl.BaseRedHeld(snap.HeadSHA) || !sl.BaseRed.Waiting || sl.BaseRed.BaseSHA != snap.BaseBranchHead || baseHeldGrew(sl.BaseRed, snap.BaseBranchChecks)) {
+		if !sl.BaseRedHeld(snap.HeadSHA) || !sl.BaseRed.Waiting || sl.BaseRed.BaseSHA != snap.BaseBranchHead || baseHeldGrew(sl.BaseRed, snap.BaseBranchChecks) {
 			p.postBaseChecks(ctx, sl, snap, res)
 		}
 	case baseHoldRed:
-		if !sl.BaseRedHeld(snap.HeadSHA) || sl.BaseRed.Waiting || sl.BaseRed.BaseSHA != snap.BaseBranchHead || baseHeldGrew(sl.BaseRed, snap.BaseBranchChecks) {
+		if sl.BaseWait != nil || !sl.BaseRedHeld(snap.HeadSHA) || sl.BaseRed.Waiting || sl.BaseRed.BaseSHA != snap.BaseBranchHead || baseHeldGrew(sl.BaseRed, snap.BaseBranchChecks) {
 			p.postBaseChecks(ctx, sl, snap, res)
 		}
 		res.Notes = append(res.Notes, fmt.Sprintf("%s: failing required checks at %s are also red on the base branch at %s; no re-run, no rework",
@@ -290,7 +294,7 @@ func (p Poller) postBaseChecks(ctx context.Context, sl flow.Slice, snap *Snapsho
 		states = append(states, check.Name+"="+check.State)
 	}
 	req := api.GitHubRequest{SliceID: sl.ID, Repo: snap.Repo, Number: snap.Number, HeadSHA: snap.HeadSHA, BaseSHA: snap.BaseBranchHead,
-		BaseChecks: slices.Clone(snap.BaseBranchChecks), BaseWaitingSince: snap.BaseWaitingSince}
+		BaseChecks: slices.Clone(snap.BaseBranchChecks)}
 	action := Action{Event: "base-checks", RequestID: fmt.Sprintf("github:%s:%s#%d:base-checks:%s:%s:v%d:%s", sl.ID, snap.Repo, snap.Number,
 		snap.HeadSHA, snap.BaseBranchHead, sl.Version, strings.Join(states, ",")), Request: req}
 	var out flow.Result

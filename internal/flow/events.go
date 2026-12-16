@@ -1640,7 +1640,7 @@ func (s *State) apply(e Event) error {
 		if sl.Status == SliceSubmitted {
 			sl.Status = SlicePROpen
 		}
-	case EvBaseRedRaised, EvBaseRedCleared:
+	case EvBaseRedRaised, EvBaseRedCleared, EvBaseWaitSeen, EvBaseWaitEnded:
 		if err := s.applyBaseRed(e); err != nil {
 			return err
 		}

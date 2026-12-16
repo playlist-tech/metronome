@@ -329,3 +329,35 @@ func TestReworkRunCapDoesNotCountHandoffReclaim(t *testing.T) {
 		t.Fatalf("the next run counts: %+v", sl.ChecksStreak)
 	}
 }
+
+func TestReworkRunCapLetsHandoffTargetContinueRunAtCap(t *testing.T) {
+	h, id, head := inReview(t)
+	failChecks(h, id, head, buildFailing)
+	pushedRework(h, id, "sha-2", buildFailing)
+	h.ok(h.eng.Claim(ctx(), "pat", "", "laptop", "", id))
+	if sl := h.slice(id); sl.ChecksStreak == nil || sl.ChecksStreak.Runs != 2 {
+		t.Fatalf("the fixture needs the handed-off run to be the one that reaches the cap: %+v", sl.ChecksStreak)
+	}
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.HandOff(ctx(), "pat", "", "laptop", "cloud", "", "", true))
+	if stop := reworkStop(h, id); stop != "" {
+		t.Fatalf("continuing a handed-off run starts no new run, got stop %q", stop)
+	}
+	h.ok(h.eng.Tick(ctx()))
+	if asks := openDecideAsks(h, id); len(asks) != 0 {
+		t.Fatalf("no stop ask may be raised for a run still in flight after a handoff: %+v", asks)
+	}
+	if c, ok := flow.ClaimFrom(h.ok(h.eng.Claim(ctx(), "pat", "", "cloud", "", ""))); !ok || c.SliceID != id {
+		t.Fatal("the handoff target could not continue the run at the cap")
+	}
+	if sl := h.slice(id); sl.ChecksStreak.Runs != 2 {
+		t.Fatalf("the continuation must not be counted again: %+v", sl.ChecksStreak)
+	}
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.Submit(ctx(), "cloud", "", h.slice(id).RunID, "metronome/"+id))
+	h.newHead(id, "sha-3")
+	failChecks(h, id, "sha-3", buildFailing)
+	if stop := reworkStop(h, id); stop != flow.ReworkStopRunCap {
+		t.Fatalf("once the continued run ends the cap applies, got %q", stop)
+	}
+}

@@ -172,9 +172,53 @@ func TestPollBaseRedWaitsWhileBaseIsRunning(t *testing.T) {
 	fixture.checks("FAILURE", buildFailureAt)
 	fixture.baseNodes = `{"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","startedAt":"2026-12-01T08:00:00Z","checkSuite":{"workflowRun":{"databaseId":9,"workflow":{"name":"CI"}}}}`
 	res := pollMerge(t, fixture.poller)
-	wantRecorded(t, res, "pr-opened")
+	wantRecorded(t, res, "pr-opened", "base-checks")
 	if !strings.Contains(strings.Join(res.Notes, "\n"), "still running on the base branch") || slice(t, fixture.engine).Rework || openAsks(fixture) != 0 {
 		t.Fatal(res.Notes)
+	}
+	fixture.now = fixture.now.Add(time.Minute)
+	wantRecorded(t, pollMerge(t, fixture.poller))
+}
+
+func TestPollBaseWaitGraceStartsAtFirstObservation(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.now = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	fixture.checks("FAILURE", buildFailureAt)
+	fixture.baseNodes = `{"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","startedAt":"2026-12-01T08:00:00Z","checkSuite":{"workflowRun":{"databaseId":9,"workflow":{"name":"CI"}}}}`
+	first := pollMerge(t, fixture.poller)
+	wantRecorded(t, first, "pr-opened", "base-checks")
+	if len(first.BaseChecksStalled) != 0 || openAsks(fixture) != 0 {
+		t.Fatal("a head job that ran past the grace must not pre-age the base wait", first.BaseChecksStalled, first.Notes)
+	}
+	if wait := slice(t, fixture.engine).BaseWait; wait == nil || !wait.Since.Equal(fixture.now) {
+		t.Fatalf("the base wait must start at the first poll that sees it running: %+v", wait)
+	}
+	fixture.now = fixture.now.Add(flow.BaseWaitGrace - time.Second)
+	quiet := pollMerge(t, fixture.poller)
+	wantRecorded(t, quiet)
+	if len(quiet.BaseChecksStalled) != 0 || openAsks(fixture) != 0 {
+		t.Fatal("the base wait must hold quietly for the full grace", quiet.BaseChecksStalled)
+	}
+	fixture.now = fixture.now.Add(time.Second)
+	stalled := pollMerge(t, fixture.poller)
+	wantRecorded(t, stalled, "base-checks")
+	if !slices.Equal(stalled.BaseChecksStalled, []string{"acme/app#7"}) || openAsks(fixture) != 1 {
+		t.Fatal("the ask fires once the grace has passed since the first observation", stalled.BaseChecksStalled, openAsks(fixture))
+	}
+}
+
+func TestPollInconclusiveBaseResultIsNotBaseRed(t *testing.T) {
+	for _, conclusion := range []string{"CANCELLED", "TIMED_OUT", "STALE", "ACTION_REQUIRED"} {
+		t.Run(conclusion, func(t *testing.T) {
+			fixture := newChecksPollFixture(t)
+			fixture.checks("FAILURE", buildFailureAt)
+			fixture.baseNodes = baseBuild(conclusion)
+			wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
+			wantChecksRework(t, fixture.engine, "")
+			if current := slice(t, fixture.engine); current.BaseRed != nil || openAsks(fixture) != 0 {
+				t.Fatalf("an inconclusive base run must not hide the PR's failure: %+v, %d asks", current.BaseRed, openAsks(fixture))
+			}
+		})
 	}
 }
 
@@ -285,6 +329,18 @@ func TestBaseChecksRead(t *testing.T) {
 	if err != nil || !snap.BaseBranchRead || snap.BaseBranchHead != baseHeadSHA || !slices.Equal(snap.BaseBranchChecks, want) {
 		t.Fatal(snap.BaseBranchChecks, err)
 	}
+	for _, inconclusive := range []string{"CANCELLED", "TIMED_OUT", "STALE", "ACTION_REQUIRED"} {
+		snap, err = read(string(baseNodesPage("aaa", baseHeadSHA, baseBuild(inconclusive)+`,{"__typename":"StatusContext","context":"policy","state":"ERROR","createdAt":"2026-12-01T08:00:00Z"}`)))
+		want = []flow.BaseCheck{{Name: "build", State: flow.BaseCheckAbsent}, {Name: "policy", State: flow.BaseCheckAbsent}}
+		if err != nil || !slices.Equal(snap.BaseBranchChecks, want) {
+			t.Fatalf("an inconclusive %s base run or errored status must not read as red: %+v %v", inconclusive, snap.BaseBranchChecks, err)
+		}
+	}
+	snap, err = read(string(baseNodesPage("aaa", baseHeadSHA, baseBuild("STARTUP_FAILURE")+`,{"__typename":"StatusContext","context":"policy","state":"FAILURE","createdAt":"2026-12-01T08:00:00Z"}`)))
+	want = []flow.BaseCheck{{Name: "build", State: flow.BaseCheckFailure}, {Name: "policy", State: flow.BaseCheckFailure}}
+	if err != nil || !slices.Equal(snap.BaseBranchChecks, want) {
+		t.Fatal("a conclusive base failure reads as red", snap.BaseBranchChecks, err)
+	}
 	snap, err = read(`{"data":{"repository":{"pullRequest":{"headRefOid":"aaa","baseRef":{"target":{"oid":"` + baseHeadSHA + `","statusCheckRollup":null}}}}}}`)
 	want = []flow.BaseCheck{{Name: "build", State: flow.BaseCheckAbsent}, {Name: "policy", State: flow.BaseCheckAbsent}}
 	if err != nil || !snap.BaseBranchRead || !slices.Equal(snap.BaseBranchChecks, want) {
@@ -360,7 +416,7 @@ func TestPollBaseWaitPastGraceRaisesOneAskInPollHealth(t *testing.T) {
 				fixture.checks("FAILURE", buildFailureAt)
 				fixture.baseNodes = base
 				brief := pollMerge(t, fixture.poller)
-				wantRecorded(t, brief, "pr-opened")
+				wantRecorded(t, brief, "pr-opened", "base-checks")
 				if len(brief.BaseChecksStalled) != 0 || openAsks(fixture) != 0 {
 					t.Fatal("a brief base wait must hold quietly", brief.BaseChecksStalled)
 				}

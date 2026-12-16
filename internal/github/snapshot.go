@@ -79,13 +79,11 @@ type Snapshot struct {
 	FailureSignature      string
 	failingKeys           map[[4]string]string
 	// BaseBranchRead, BaseBranchHead and BaseBranchChecks carry the base branch's latest result for each failing
-	// required check; BaseHold is "unread", "wait" or "red" while those results hold re-runs and rework, and
-	// BaseWaitingSince dates the hold on base results that are still running.
+	// required check; BaseHold is "unread", "wait" or "red" while those results hold re-runs and rework.
 	BaseBranchRead    bool
 	BaseBranchHead    string
 	BaseBranchChecks  []flow.BaseCheck
 	BaseHold          string
-	BaseWaitingSince  time.Time
 	Repo              string
 	Number            int
 	WebURL            string

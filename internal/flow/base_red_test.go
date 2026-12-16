@@ -109,10 +109,11 @@ func TestBaseRedRaisesOneAskAndQueuesNoRerunOrRework(t *testing.T) {
 func TestBaseRedClearsWhenBaseTurnsGreen(t *testing.T) {
 	h, id, head := inReview(t)
 	h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, head, baseA, "build", flow.BaseCheckFailure)))
+	wantEventTypes(t, h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, head, baseA, "build", flow.BaseCheckPending))), flow.EvBaseWaitSeen)
 	_, err := h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, head, baseA, "build", flow.BaseCheckPending))
 	wantCode(t, err, flow.CodeConflict)
 	wantEventTypes(t, h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, head, baseB, "build", flow.BaseCheckSuccess))),
-		flow.EvFlagResolved, flow.EvBaseRedCleared)
+		flow.EvFlagResolved, flow.EvBaseRedCleared, flow.EvBaseWaitEnded)
 	if asks := openDecideAsks(h, id); len(asks) != 0 || h.slice(id).BaseRed != nil {
 		t.Fatal(asks, h.slice(id).BaseRed)
 	}
@@ -171,32 +172,44 @@ func TestBaseRedDoesNotHoldNonChecksRework(t *testing.T) {
 	}
 }
 
-func baseWaitReport(id, head, base string, since time.Time) flow.BaseChecksRequest {
-	req := baseRedReport(id, head, base, "build", flow.BaseCheckPending, "lint", flow.BaseCheckFailure)
-	req.WaitingSince = since
-	return req
+func baseWaitReport(id, head, base string) flow.BaseChecksRequest {
+	return baseRedReport(id, head, base, "build", flow.BaseCheckPending, "lint", flow.BaseCheckFailure)
+}
+
+// startBaseWait reports a base result still running and lets the grace pass from that first observation.
+func startBaseWait(h *harness, id, head string) {
+	h.t.Helper()
+	h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseWaitReport(id, head, baseA)))
+	h.clock.advance(flow.BaseWaitGrace)
 }
 
 func TestBaseWaitPastGraceRaisesOneAskAndHolds(t *testing.T) {
 	h, id, head := inReview(t)
-	for _, since := range []time.Time{{}, h.clock.Now().Add(-time.Minute), h.clock.Now().Add(1 - flow.BaseWaitGrace)} {
-		_, err := h.eng.BaseChecksObserved(ctx(), "github", "", baseWaitReport(id, head, baseA, since))
+	firstSeen := h.clock.Now()
+	wantEventTypes(t, h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseWaitReport(id, head, baseA))), flow.EvBaseWaitSeen)
+	sl := h.slice(id)
+	if since, ok := sl.BaseWaitSince(head, baseA, baseWaitReport(id, head, baseA).Checks); !ok || !since.Equal(firstSeen) {
+		t.Fatalf("the wait must start when the tracker first sees the base running: %v %v", since, ok)
+	}
+	for _, step := range []time.Duration{time.Minute, flow.BaseWaitGrace - time.Minute - time.Second} {
+		h.clock.advance(step)
+		_, err := h.eng.BaseChecksObserved(ctx(), "github", "", baseWaitReport(id, head, baseA))
 		wantCode(t, err, flow.CodeConflict)
 	}
 	if asks := openDecideAsks(h, id); len(asks) != 0 || h.slice(id).BaseRed != nil {
 		t.Fatalf("a brief base wait must hold quietly: %+v", asks)
 	}
 
-	since := h.clock.Now().Add(-flow.BaseWaitGrace)
-	wantEventTypes(t, h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseWaitReport(id, head, baseA, since))), flow.EvFlagRaised, flow.EvBaseRedRaised)
+	h.clock.advance(time.Second)
+	wantEventTypes(t, h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseWaitReport(id, head, baseA))), flow.EvFlagRaised, flow.EvBaseRedRaised)
 	asks := openDecideAsks(h, id)
-	if len(asks) != 1 || asks[0].Owner != "pat" || !strings.Contains(asks[0].Question, "running since") || !strings.Contains(asks[0].Question, ": build.") {
-		t.Fatalf("want one base-wait ask to the owner, got %+v", asks)
+	if len(asks) != 1 || asks[0].Owner != "pat" || !strings.Contains(asks[0].Question, "running since "+firstSeen.UTC().Format(time.RFC3339)) || !strings.Contains(asks[0].Question, ": build.") {
+		t.Fatalf("want one base-wait ask to the owner dated from the first observation, got %+v", asks)
 	}
 	if sl := h.slice(id); sl.BaseRed == nil || !sl.BaseRed.Waiting || !sl.BaseRedHeld(head) || !slices.Equal(sl.BaseRed.Checks, []string{"build"}) {
 		t.Fatal(sl.BaseRed)
 	}
-	_, err := h.eng.BaseChecksObserved(ctx(), "github", "", baseWaitReport(id, head, baseA, since.Add(-time.Hour)))
+	_, err := h.eng.BaseChecksObserved(ctx(), "github", "", baseWaitReport(id, head, baseA))
 	wantCode(t, err, flow.CodeConflict)
 	_, err = h.eng.ChecksCompletedObserved(ctx(), "github", "", id, head, false, false, "", &flow.FailingChecks{Checks: []string{"build"}, Signature: "build=FAILURE"})
 	wantCode(t, err, flow.CodeConflict)
@@ -208,9 +221,52 @@ func TestBaseWaitPastGraceRaisesOneAskAndHolds(t *testing.T) {
 	}
 
 	wantEventTypes(t, h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, head, baseA, "build", flow.BaseCheckFailure))),
-		flow.EvFlagResolved, flow.EvBaseRedCleared, flow.EvFlagRaised, flow.EvBaseRedRaised)
-	if sl := h.slice(id); len(openDecideAsks(h, id)) != 1 || sl.BaseRed.Waiting {
-		t.Fatalf("a base result that turns red must replace the wait ask with the base-red ask: %+v", sl.BaseRed)
+		flow.EvBaseWaitEnded, flow.EvFlagResolved, flow.EvBaseRedCleared, flow.EvFlagRaised, flow.EvBaseRedRaised)
+	if sl := h.slice(id); len(openDecideAsks(h, id)) != 1 || sl.BaseRed.Waiting || sl.BaseWait != nil {
+		t.Fatalf("a base result that turns red must replace the wait ask with the base-red ask: %+v %+v", sl.BaseRed, sl.BaseWait)
+	}
+}
+
+func TestBaseWaitRestartsWhenBaseHeadOrFailingSetChanges(t *testing.T) {
+	for name, next := range map[string]flow.BaseChecksRequest{
+		"base head moves":     baseWaitReport("I1.1", "sha-I1.1", baseB),
+		"failing set changes": baseRedReport("I1.1", "sha-I1.1", baseA, "build", flow.BaseCheckPending, "lint", flow.BaseCheckFailure, "test", flow.BaseCheckFailure),
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, id, head := inReview(t)
+			h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseWaitReport(id, head, baseA)))
+			h.clock.advance(flow.BaseWaitGrace - time.Minute)
+			restarted := h.clock.Now()
+			wantEventTypes(t, h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", next)), flow.EvBaseWaitSeen)
+			h.clock.advance(time.Minute)
+			_, err := h.eng.BaseChecksObserved(ctx(), "github", "", next)
+			wantCode(t, err, flow.CodeConflict)
+			h.clock.advance(flow.BaseWaitGrace - time.Minute)
+			h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", next))
+			if asks := openDecideAsks(h, id); len(asks) != 1 || !strings.Contains(asks[0].Question, "running since "+restarted.UTC().Format(time.RFC3339)) {
+				t.Fatalf("the wait must restart at the new observation: %+v", asks)
+			}
+		})
+	}
+}
+
+func TestBaseWaitRecordClearsWithoutAsk(t *testing.T) {
+	for name, resolve := range map[string]func(h *harness, id, head string){
+		"base turns green": func(h *harness, id, head string) {
+			h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, head, baseA, "build", flow.BaseCheckSuccess)))
+		},
+		"head checks turn green": func(h *harness, id, head string) { h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, head, true)) },
+		"head moves":             func(h *harness, id, _ string) { h.newHead(id, "sha-next") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, id, head := inReview(t)
+			h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseWaitReport(id, head, baseA)))
+			resolve(h, id, head)
+			h.ok(h.eng.Tick(ctx()))
+			if sl := h.slice(id); sl.BaseWait != nil || sl.BaseRed != nil || len(openDecideAsks(h, id)) != 0 {
+				t.Fatalf("the base-wait record must clear: %+v %+v", sl.BaseWait, sl.BaseRed)
+			}
+		})
 	}
 }
 
@@ -223,7 +279,8 @@ func TestBaseWaitAskClears(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, id, head := inReview(t)
-			h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseWaitReport(id, head, baseA, h.clock.Now().Add(-time.Hour))))
+			startBaseWait(h, id, head)
+			h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseWaitReport(id, head, baseA)))
 			resolve(h, id, head)
 			if asks := openDecideAsks(h, id); len(asks) != 0 || h.slice(id).BaseRed != nil {
 				t.Fatalf("the base-wait ask must clear: %+v %+v", asks, h.slice(id).BaseRed)

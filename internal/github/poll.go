@@ -532,7 +532,7 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 			snap.ReviewDecisionUnknown = true
 		}
 	}
-	if sl.BaseRed != nil {
+	if sl.BaseRed != nil || sl.BaseWait != nil {
 		p.clearBaseRed(ctx, sl, snap, res)
 		if current, err := p.cachedSlice(ctx, res, sl.ID); err == nil {
 			sl = current

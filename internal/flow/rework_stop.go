@@ -121,7 +121,8 @@ func (d *decider) checksTurnedGreen(sl *Slice) {
 	}
 }
 
-// ReworkStop reports why no further rework run may start for the slice now, or "" when one may.
+// ReworkStop reports why no further rework run may start for the slice now, or "" when one may. A claim that
+// continues a handed-off run starts no new run, as countReworkRun does not count it, so only a red base stops it.
 func (s *State) ReworkStop(sl *Slice, now time.Time) string {
 	if sl == nil || !sl.Rework || (sl.Status != SliceQueued && sl.Status != SliceStalled) {
 		return ""
@@ -130,10 +131,13 @@ func (s *State) ReworkStop(sl *Slice, now time.Time) string {
 	if ws := s.Workstreams[sl.Workstream]; ws != nil {
 		settings = ws.MergeSettings()
 	}
+	if checksRework(sl.ReworkReason) && sl.BaseRedHeld(sl.FailedHead) {
+		return ReworkStopBaseRed
+	}
+	if sl.HandedOff {
+		return ""
+	}
 	if checksRework(sl.ReworkReason) {
-		if sl.BaseRedHeld(sl.FailedHead) {
-			return ReworkStopBaseRed
-		}
 		if streak := sl.ChecksStreak; streak != nil {
 			if streak.Unread != "" && streak.Runs >= 1 {
 				return ReworkStopUnread
