@@ -186,6 +186,7 @@ The `history.reason` field explains why work is available again:
 | `behind_base` | Merge the base branch into the recorded PR branch, run tests and push. |
 | `branch_update_failed` | GitHub could not update the branch; merge the base in, resolve conflicts, run tests and push. |
 | `checks_failed_after_approval` | Approval was withdrawn after failed checks; a green rerun of the failed head can restore approval while rework is unclaimed, or queue command rework if there are uncarried commands. Otherwise, fix the failure and push. |
+| `dropped` or `lease_expired` on a `checks_failed` or `checks_failed_after_approval` rework at an unchanged red head | Loop guard: the previous run changed nothing. Metronome reruns the failed required checks once for this head, or asks the item owner; it queues no further rework run at this head until the rerun reports or the ask is answered. |
 | `changes_requested` | Review requested changes; `changes_requested_by` names the reviewer if recorded. |
 | `review_command` | A trusted reviewer issued the configured command. |
 | `review_comments` | New trusted review comments remained unresolved after the quiet period. |
@@ -668,6 +669,8 @@ acknowledged, a failed board read is reported but the GitHub action and any resu
 a successful read proving changed state still prevents them. Fail-safe merge-ask withdrawals need no
 further board read: the tracker conditions them on the recorded PR head and ask ID. These checks preserve a read-to-action window;
 they do not make the action atomic with tracker changes.
+
+**Rework loop guard.** When a rework run for failed checks ends without a new commit and the required checks are still red at the same head, Metronome does not offer rework again. The provider reports the failing required checks and whether they can be rerun; the tracker decides. If the failed required Actions runs can be rerun and this head has not been rerun yet, it reruns them once and holds the slice. A repeat failure at that head, or no new result within 15 minutes, releases the hold and rework queues as before. If a rerun is not possible (a failing required check is not an Actions run, or no required Actions run exists), or the one rerun is spent, it raises one `decide` ask to the item owner naming the failing required checks, once per head; the slice stays held while that ask is open. If the required set or rerun capability cannot be read, nothing fires and the poll notice reports the incomplete read.
 
 If recording an attempt fails, the poller does not call GitHub. It retries an unrecorded attempt with the same
 request ID if the head and base are unchanged. If the tracker recorded the attempt but its acknowledgment was

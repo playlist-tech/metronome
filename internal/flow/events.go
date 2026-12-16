@@ -1799,7 +1799,7 @@ func (s *State) apply(e Event) error {
 				sib.holdSavedReview = false
 			}
 		}
-	case EvBranchUpdateRequested, EvBranchUpdateRefused, EvChecksRerunRequested, EvPRReworkRequested:
+	case EvBranchUpdateRequested, EvBranchUpdateRefused, EvChecksRerunRequested, EvPRReworkRequested, EvReworkGuarded:
 		var p mergeRequest
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return err
@@ -1820,6 +1820,8 @@ func (s *State) apply(e Event) error {
 				refused.Refused, refused.Detail = true, p.Detail
 				sl.BranchUpdate = &refused
 			}
+		case EvReworkGuarded:
+			s.applyReworkGuarded(sl, e, p)
 		case EvChecksRerunRequested:
 			sl.ChecksRerun = &HeadAttempt{HeadSHA: p.HeadSHA, At: e.At, FailedAt: p.FailedAt}
 		case EvPRReworkRequested:

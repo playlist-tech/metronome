@@ -454,7 +454,7 @@ func renameFieldClassification() map[string]string {
 			DroppedPRObservation.SliceID Flag.AnsweredBy Flag.Ask Flag.ID
 			Flag.Outcome Flag.Owner Flag.resolution Flag.itemID Handoff.By
 			Handoff.From Handoff.ID Handoff.Items[] Handoff.Previous{key}
-			Handoff.To Handoff.Workstream HeadAttempt.BaseSHA HeadAttempt.HeadSHA
+			Handoff.To Handoff.Workstream HeadAttempt.BaseSHA HeadAttempt.Guard HeadAttempt.HeadSHA
 			HeldThread.ID HeldThread.Path HistoryAsk.AnsweredBy HistoryAsk.ID
 			HistoryAsk.Type HistoryCommand.Author HistoryCommand.CommandID HistoryCommand.EntryID
 			HistoryCommand.Kind HistoryHandoff.By HistoryHandoff.ID HistoryPR.HeadSHA

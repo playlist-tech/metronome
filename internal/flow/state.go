@@ -411,7 +411,7 @@ func (sl *Slice) clearKeptApproval() {
 }
 
 func (s *Slice) claimable() bool {
-	return !s.AmendHold && (s.Status == SliceQueued || s.Status == SliceStalled) && len(s.WaitsOn) == 0
+	return !s.AmendHold && (s.Status == SliceQueued || s.Status == SliceStalled) && len(s.WaitsOn) == 0 && !s.ReworkGuardHeld()
 }
 
 type Dependency struct {

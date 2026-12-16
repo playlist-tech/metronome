@@ -1,0 +1,92 @@
+package github
+
+import (
+	"testing"
+	"time"
+
+	"github.com/jystringfellow/metronome/internal/flow"
+)
+
+func guardFixture() (flow.Slice, *Snapshot, time.Time) {
+	t0 := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	sl := flow.Slice{
+		ID: "S1", Status: flow.SliceStalled, Rework: true, Resume: flow.ResumeDropped, ReworkReason: flow.ResumeChecksFailed,
+		ReworkAt: t0, StalledAt: t0.Add(time.Minute), PR: &flow.PR{Repo: "acme/app", Number: 1, HeadSHA: "aaa"},
+	}
+	snap := &Snapshot{Repo: "acme/app", Number: 1, HeadSHA: "aaa", State: PROpen, HeadChecks: ChecksFailure, ChecksRead: true,
+		AnyRequired: true, FailedAt: t0, FailingChecks: []string{"test"}, RerunScope: RerunScope{Scoped: true, Runs: []int64{7}}}
+	return sl, snap, t0.Add(2 * time.Minute)
+}
+
+func TestReworkGuardRerunsOnceThenReleases(t *testing.T) {
+	sl, snap, now := guardFixture()
+	if step := ReworkGuardStep(sl, snap, now); step.Kind != "rerun" {
+		t.Fatal(step)
+	}
+	sl.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", At: now, FailedAt: snap.FailedAt, Guard: flow.ReworkGuardRerun}
+	if !sl.ReworkGuardHeld() {
+		t.Fatal("a re-run in flight must hold the slice")
+	}
+	if step := ReworkGuardStep(sl, snap, now.Add(AttemptGrace-time.Second)); step.Kind != "wait" {
+		t.Fatal(step)
+	}
+	if step := ReworkGuardStep(sl, snap, now.Add(AttemptGrace)); step.Kind != "release" {
+		t.Fatal(step)
+	}
+	snap.FailedAt = now.Add(time.Second)
+	if step := ReworkGuardStep(sl, snap, now.Add(time.Second)); step.Kind != "release" || step.Detail != "failed again after re-run" {
+		t.Fatal(step)
+	}
+	// Released and rework has not run again yet: nothing more fires.
+	sl.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", At: now, Guard: flow.ReworkGuardRerun, Resolved: true, ReleasedAt: now.Add(time.Minute)}
+	sl.StalledAt = now
+	if step := ReworkGuardStep(sl, snap, now.Add(time.Hour)); step.Kind != "" {
+		t.Fatal(step)
+	}
+	// A second no-commit rework run at the same head then raises the ask.
+	sl.StalledAt = now.Add(time.Hour)
+	if step := ReworkGuardStep(sl, snap, now.Add(2*time.Hour)); step.Kind != "ask" {
+		t.Fatal(step)
+	}
+	sl.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", Guard: flow.ReworkGuardAsk, Resolved: true}
+	if step := ReworkGuardStep(sl, snap, now.Add(2*time.Hour)); step.Kind != "" {
+		t.Fatalf("ask must be raised once per head: %v", step)
+	}
+	sl.ChecksRerun.HeadSHA = "older"
+	if step := ReworkGuardStep(sl, snap, now); step.Kind != "rerun" {
+		t.Fatalf("an attempt at another head must not count: %v", step)
+	}
+}
+
+func TestReworkGuardAsksWhenNoRerunAvailable(t *testing.T) {
+	sl, snap, now := guardFixture()
+	snap.Unrerunnable = []string{"policy"}
+	if step := ReworkGuardStep(sl, snap, now); step.Kind != "ask" {
+		t.Fatal(step)
+	}
+	snap.Unrerunnable, snap.RerunScope = nil, RerunScope{Scoped: true}
+	if step := ReworkGuardStep(sl, snap, now); step.Kind != "ask" {
+		t.Fatal(step)
+	}
+}
+
+func TestReworkGuardFailsClosedWhenChecksUnread(t *testing.T) {
+	sl, snap, now := guardFixture()
+	snap.ChecksRead = false
+	if step := ReworkGuardStep(sl, snap, now); step.Kind != "unread" {
+		t.Fatal(step)
+	}
+}
+
+func TestReworkGuardIgnoresOtherStates(t *testing.T) {
+	sl, snap, now := guardFixture()
+	snap.HeadSHA = "bbb"
+	if step := ReworkGuardStep(sl, snap, now); step.Kind != "" {
+		t.Fatalf("a new head is not a no-commit run: %v", step)
+	}
+	sl, snap, now = guardFixture()
+	sl.Resume = flow.ResumeChecksFailed
+	if step := ReworkGuardStep(sl, snap, now); step.Kind != "" {
+		t.Fatalf("rework that no run has finished must proceed: %v", step)
+	}
+}

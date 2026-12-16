@@ -214,6 +214,8 @@ PR by a named person while the slice is queued, stalled or running for rework. T
 entered by hand with `metronome github rework-fixed` or `metronome github merged` (for a rework merge,
 give `--repo`, `--number`, `--head` and `--by`).
 
+A rework run that ends with no new commit on a head whose required checks are still red does not trigger another rework run: Metronome reruns the failed required checks once per head, or raises one ask to the item owner when no rerun is possible (see [Runners](docs/runners.md)).
+
 SQLite is the default for a laptop or a single small host and remains fully supported. PostgreSQL is the
 recommended default for hosted instances. Choose a file path or PostgreSQL URL with `serve --db`, or read the
 value from an environment variable with `--db-env NAME`. Run one writer per instance; PostgreSQL enforces

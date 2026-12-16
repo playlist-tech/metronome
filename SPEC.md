@@ -2750,6 +2750,17 @@ How a tier is set:
 
 ## 7. Review: one contract, swappable reviewers
 
+**Rework loop guard (checks provider reports, tracker decides).** The check provider reports each required check's state, the
+failing required checks and whether they can be rerun. The tracker alone decides what follows. When a rework run for failed
+checks (`checks_failed` or `checks_failed_after_approval`) finishes with no new commit and the head's required checks are still red,
+reconcile does not leave rework to be offered again. If the provider says the failed required Actions runs can be rerun and the head has
+not been rerun, the tracker records the attempt in the slice's per-head rerun record, reruns once and holds the slice from claims. A
+repeat failure at that head, or no new result within 15 minutes, releases the hold and rework queues as before. If a rerun is not possible,
+or the head's one rerun is spent and a further no-commit rework run follows, the tracker raises one `decide` ask to the item owner naming the
+failing required checks, deduplicated per head; an open ask holds the slice. When the required set or rerun capability cannot be read, no
+rerun and no ask fire and the poll health notice records the incomplete read (fail closed). The after-approval rerun policy is unchanged.
+
+
 `merge.approvers` is an owner-authored deterministic delegation rule, consistent with “rules decide
 approvals”. Prefer rules-gated approvers that enforce repository policy; advisory AI reviewers alone
 should not be granted approval authority. Explicit auto-tier policy overrides the tier defaults below.

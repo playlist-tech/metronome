@@ -199,6 +199,8 @@ that keep failing do not qualify. Later flips are not recorded while the issue i
 stop future reruns or their cost. Non-Actions checks (including other apps' checks and commit statuses),
 cross-run comparison, test-level keys, and actively rerunning jobs to look for flakes are not covered.
 
+The rework loop guard also reruns failed Actions jobs: once per head, when a rework run ended without a new commit and the required checks are still red. When no rerun is possible it raises one `decide` ask to the item owner per head instead of queuing another rework run.
+
 To run both filing commands in one manager, merge their JSON output into one result. For a scheduled wrapper,
 set `"github_permissions": "write"`:
 

@@ -1,0 +1,121 @@
+package github
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"context"
+
+	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/flow"
+)
+
+// ReworkGuardStep decides what to do when a rework run for failing checks ended without a new commit and the same head
+// is still red. The provider reports checks and rerun capability; the tracker decides. It returns a Step of kind
+// "rerun" (re-run the failed required checks once for this head), "release" (the re-run failed again or went quiet, so
+// rework may queue as before), "ask" (no re-run is possible, or the one re-run is spent), "wait", or "unread" (the
+// required set or rerun capability could not be read, so nothing fires).
+func ReworkGuardStep(sl flow.Slice, snap *Snapshot, now time.Time) Step {
+	if snap == nil || snap.State != PROpen || snap.Draft || sl.PR == nil || sl.PR.HeadSHA != snap.HeadSHA ||
+		sl.PR.Repo != snap.Repo || sl.PR.Number != snap.Number || !sl.ReworkRunFinished() {
+		return Step{}
+	}
+	attempt := sl.ChecksRerun
+	atHead := attempt != nil && attempt.HeadSHA == snap.HeadSHA
+	if atHead && attempt.Guard == flow.ReworkGuardRerun && !attempt.Resolved {
+		if snap.ChecksRead && snap.HeadChecks == ChecksFailure && snap.FailedAt.After(attempt.FailedAt) {
+			return Step{Kind: "release", Detail: "failed again after re-run"}
+		}
+		if now.Sub(attempt.At) >= AttemptGrace {
+			return Step{Kind: "release", Detail: "re-run reported no new result within 15m"}
+		}
+		return Step{Kind: "wait", Detail: "waiting for re-run result"}
+	}
+	if snap.HeadChecks != ChecksFailure {
+		return Step{}
+	}
+	if !snap.ChecksRead {
+		return Step{Kind: "unread", Detail: "required checks or re-run capability could not be read"}
+	}
+	if atHead && !attempt.ReleasedAt.IsZero() && !sl.StalledAt.After(attempt.ReleasedAt) {
+		return Step{}
+	}
+	if atHead && attempt.Guard == flow.ReworkGuardAsk {
+		return Step{}
+	}
+	failing := strings.Join(snap.FailingChecks, ", ")
+	if failing == "" {
+		failing = "required checks"
+	}
+	if atHead {
+		return Step{Kind: "ask", Detail: failing + " (already re-run once at this head)"}
+	}
+	if len(snap.Unrerunnable) > 0 {
+		return Step{Kind: "ask", Detail: failing + " (cannot re-run: " + strings.Join(snap.Unrerunnable, ", ") + " are not GitHub Actions runs)"}
+	}
+	if snap.RerunScope.Scoped && len(snap.RerunScope.Runs) == 0 {
+		return Step{Kind: "ask", Detail: failing + " (cannot re-run: no required GitHub Actions run)"}
+	}
+	return Step{Kind: "rerun"}
+}
+
+func (p Poller) reworkGuard(ctx context.Context, sl flow.Slice, snap *Snapshot, res *PollResult) {
+	now := time.Now()
+	if p.Now != nil {
+		now = p.Now()
+	}
+	step := ReworkGuardStep(sl, snap, now)
+	switch step.Kind {
+	case "":
+		return
+	case "wait":
+		res.Notes = append(res.Notes, sl.ID+": "+step.Detail)
+		return
+	case "unread":
+		ref := FormatPRRef(snap.Repo, snap.Number)
+		listed := false
+		for _, have := range res.RequiredChecksUnavailable {
+			listed = listed || have == ref
+		}
+		if !listed {
+			res.RequiredChecksUnavailable = append(res.RequiredChecksUnavailable, ref)
+		}
+		res.Notes = append(res.Notes, fmt.Sprintf("%s: rework loop guard held at %s: %s; no re-run, no ask", sl.ID, short(snap.HeadSHA), step.Detail))
+		return
+	}
+	current, ok := p.preflight(ctx, sl, res)
+	if !ok {
+		return
+	}
+	if next := ReworkGuardStep(current, snap, now); next != step {
+		return
+	}
+	post := func(kind, detail string) bool {
+		req := api.GitHubRequest{SliceID: sl.ID, Repo: snap.Repo, Number: snap.Number, HeadSHA: snap.HeadSHA, Reason: kind, Detail: mergeDetail(detail), FailedAt: snap.rerunBaseline()}
+		action := Action{Event: "rework-guard", RequestID: fmt.Sprintf("github:%s:%s#%d:rework-guard:%s:%s", sl.ID, snap.Repo, snap.Number, kind, snap.HeadSHA), Request: req}
+		var out flow.Result
+		if !p.postMergeAction(ctx, action, &out, res) {
+			return false
+		}
+		res.Recorded = append(res.Recorded, action)
+		return true
+	}
+	if step.Kind != "rerun" {
+		post(step.Kind, step.Detail)
+		return
+	}
+	if !post("rerun", "") {
+		return
+	}
+	var err error
+	if p.Merges == nil {
+		err = fmt.Errorf("GitHub merge actions unavailable")
+	} else {
+		err = p.Merges.RerunFailedChecks(ctx, snap.Repo, snap.HeadSHA, snap.RerunScope)
+	}
+	if err != nil {
+		failing := strings.Join(snap.FailingChecks, ", ")
+		post("ask", failing+" (re-run failed: "+err.Error()+")")
+	}
+}
