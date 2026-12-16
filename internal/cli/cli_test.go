@@ -1512,6 +1512,39 @@ func TestWorkstreamClassicProtectionFlag(t *testing.T) {
 	check("", "built_in")
 }
 
+func TestWorkstreamOnRedBeforeApprovalFlag(t *testing.T) {
+	e := newEnv(t)
+	check := func(value, source string) {
+		t.Helper()
+		var views []flow.WorkstreamView
+		if err := json.Unmarshal([]byte(e.ok("pat", "workstream", "list", "--json")), &views); err != nil || len(views) != 1 {
+			t.Fatal(views, err)
+		}
+		if views[0].Merge.OnRedBeforeApproval != value || views[0].Sources["merge.on_red_before_approval"] != source {
+			t.Fatal(views[0])
+		}
+	}
+	check("", "built_in")
+	e.ok("operator", "workstream", "set", "default", "--on-red-before-approval", "rerun_then_rework")
+	check("rerun_then_rework", "workstream")
+	e.ok("operator", "workstream", "set", "default", "--on-red-before-approval", "rework")
+	check("", "workstream")
+	e.ok("operator", "workstream", "set", "default", "--inherit", "merge.on_red_before_approval")
+	check("", "built_in")
+	for _, args := range [][]string{{"--on-red-before-approval", "other"}, {"--on-red-before-approval", ""}, {"--on-red-before-approval", "rerun_then_rework", "--execute", "1"},
+		{"--inherit", "merge.on_red_before_approval", "--on-red-before-approval", "rerun_then_rework"}} {
+		if output, code := e.run("operator", append([]string{"workstream", "set", "default"}, args...)...); code == 0 {
+			t.Fatal(output)
+		} else if args[1] == "other" && !strings.Contains(output, "on-red-before-approval must be rework or rerun_then_rework") {
+			t.Fatal(output)
+		}
+	}
+	if output, _ := e.run("operator", "help"); !strings.Contains(output, "--on-red-before-approval rework|rerun_then_rework") {
+		t.Fatal(output)
+	}
+	check("", "built_in")
+}
+
 func TestBoardLabels(t *testing.T) {
 	e := newEnv(t)
 	items := []flow.BacklogItem{

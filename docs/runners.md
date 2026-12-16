@@ -29,7 +29,7 @@ returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, o
   `review.trusted_bots`, `review.required_ai_reviewers`, `review.ai_reviewer_aliases`, `review.ai_reviewer_check_runs`, `review.fallback_approvers`, `review.reply_footer`, `review.pr_footer`, `review.ready_requires`, `review.promote_drafts`
 - `merge.on_conflict`, `merge.on_behind`, `merge.on_red_after_approval`, `merge.update_behind`,
   `merge.land_older_first`, `merge.hold_timeout`, `merge.auto_tiers`, `merge.approvers`, `merge.auto_merge_delay`,
-  `merge.land_before_dependents`, `merge.classic_protection`
+  `merge.land_before_dependents`, `merge.classic_protection`, `merge.on_red_before_approval`
 - `release.claim_tiers`, `release.slice_gate`, `release.finish`, `release.rollout_person_tiers`, `release.cleanup_soak`
   and `plan_gate.approval` (including the human approval tier)
 - `limits.ready`, `limits.plan`, `limits.execute`, `limits.review`, `limits.release`
@@ -577,6 +577,7 @@ Workstreams choose these readiness policies with `workstream set`:
 - `--on-behind update|rework|ignore` (default `update`): act only on GitHub's `BEHIND` status for mergeable PRs, not every branch behind its base.
 - `--update-behind approved|always` (default `approved`): with `--on-behind update`, wait until the slice is approved. `always` also updates open PRs before approval. With the defaults, an otherwise reviewable BEHIND PR can raise or keep a human-review ask, but cannot raise a merge ask.
 - `--on-red-after-approval rerun_then_rework|rework` (default `rerun_then_rework`): rerun failed jobs once in the Actions runs with failing required checks; if they fail again or cannot be rerun, withdraw approval and queue rework. A known scope never widens to other runs.
+- `--on-red-before-approval rework|rerun_then_rework` (default `rework`): with `rework`, failing required checks before approval queue `checks_failed` rework at once. With `rerun_then_rework`, Metronome first reruns the failed jobs once per head in the Actions runs with failing required checks, using the same per-head record as the after-approval rerun, so a head is never rerun twice. A repeat failure, no new result within 15 minutes, a failed rerun request, or a failing required check that is not a GitHub Actions run queues the same `checks_failed` rework, with the reason in the recorded checks event. If the required checks or rerun capability cannot be read, nothing is rerun or queued and poll health names the PR until a later read decides. Draft PRs keep the `rework` behaviour.
 - `--land-older-first on|off` (default `off`): prioritize `conflicts_with_base` rework and hold newer overlapping PRs within the same workstream and repository.
 - `--hold-timeout DURATION` (default `4h0m0s`): a positive whole-second Go duration up to seven days.
   Changing the blocking PR does not extend the timeout.
