@@ -12,7 +12,13 @@ import (
 // guardedFixture reaches a red head whose rework run was claimed and released without a new commit.
 func guardedFixture(t *testing.T) *checksPollFixture {
 	t.Helper()
+	return guardedFixtureDraft(t, false)
+}
+
+func guardedFixtureDraft(t *testing.T, draft bool) *checksPollFixture {
+	t.Helper()
 	fixture := newChecksPollFixture(t)
+	fixture.draft = draft
 	fixture.checks("FAILURE", buildFailureAt)
 	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
 	if got := slice(t, fixture.engine); got.Status != flow.SliceStalled || !got.Rework {
@@ -163,5 +169,69 @@ func TestPollReworkGuardRerunPassReleasesHold(t *testing.T) {
 	must(t, res, err)
 	if claim, ok := claimGuarded(t, fixture); !ok || claim.SliceID != "I1.1" {
 		t.Fatal("changes-requested rework at the guard's re-run head could not be claimed")
+	}
+}
+
+// Checks-failed rework is queued for draft PRs too, so the guard must act on them rather than hold silently.
+func TestPollReworkGuardRerunsOnceOnDraftPR(t *testing.T) {
+	fixture := guardedFixtureDraft(t, true)
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	if current := slice(t, fixture.engine); fixture.merges.reruns != 1 || current.ReworkGuard == nil || current.ReworkGuard.Guard != flow.ReworkGuardRerun {
+		t.Fatal(current.ReworkGuard, fixture.merges)
+	}
+	fixture.now = fixture.now.Add(github.AttemptGrace)
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	if current := slice(t, fixture.engine); current.ReworkGuardHeld() || openAsks(fixture) != 0 {
+		t.Fatal(current.ReworkGuard)
+	}
+}
+
+func TestPollReworkGuardAsksOnceOnDraftPRWhenNoRerunIsPossible(t *testing.T) {
+	fixture := guardedFixtureDraft(t, true)
+	fixture.rollup += `,{"__typename":"StatusContext","context":"policy","state":"FAILURE"}`
+	fixture.nodes += `,{"__typename":"StatusContext","context":"policy","state":"FAILURE","isRequired":true}`
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	wantRecorded(t, pollMerge(t, fixture.poller))
+	if fixture.merges.reruns != 0 || openAsks(fixture) != 1 {
+		t.Fatal(fixture.merges, openAsks(fixture))
+	}
+}
+
+// After-approval rework whose head later goes green while the PR conflicts: reconcile defers the rework-fixed path, so
+// no green checks are recorded for the stalled slice, and the guard releases the hold instead of leaving it with no ask
+// and no release.
+func TestPollReworkGuardReleasesHoldWhenHeadGoesGreen(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("SUCCESS", buildFailureAt)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks", "ready-for-review")
+	fixture.approve(t)
+	wantRecorded(t, pollMerge(t, fixture.poller), "merge-ready")
+	fixture.checks("FAILURE", "2026-12-01T09:01:30Z")
+	fixture.rollup += `,{"__typename":"StatusContext","context":"policy","state":"FAILURE"}`
+	fixture.nodes += `,{"__typename":"StatusContext","context":"policy","state":"FAILURE","isRequired":true}`
+	pollMerge(t, fixture.poller)
+	if got := slice(t, fixture.engine); got.ReworkReason != flow.ResumeChecksFailedAfterApproval || !got.Rework {
+		t.Fatal(got.Status, got.ReworkReason)
+	}
+	claim, ok := claimGuarded(t, fixture)
+	if !ok {
+		t.Fatal("after-approval rework was not claimable")
+	}
+	fixture.now = fixture.now.Add(time.Minute)
+	res, err := fixture.engine.ReleaseRun(t.Context(), "laptop", "", claim.RunID)
+	must(t, res, err)
+	if got := slice(t, fixture.engine); !got.ReworkGuardPending() {
+		t.Fatalf("finished no-commit run must be held: %+v", got)
+	}
+	fixture.conflicting = true
+	fixture.now = fixture.now.Add(time.Minute)
+	fixture.checks("SUCCESS", "2026-12-01T09:05:00Z")
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	current := slice(t, fixture.engine)
+	if current.PR.ChecksGreen || current.ReworkGuardHeld() || current.ReworkGuard == nil || current.ReworkGuard.Guard != flow.ReworkGuardRelease {
+		t.Fatal(current.PR.ChecksGreen, current.ReworkGuard)
+	}
+	if _, ok := claimGuarded(t, fixture); !ok {
+		t.Fatal("released slice must be claimable")
 	}
 }

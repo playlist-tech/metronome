@@ -121,3 +121,50 @@ func TestReworkGuardAndAfterApprovalRerunAreIndependent(t *testing.T) {
 		t.Fatalf("an after-approval attempt consumed the guard's re-run: %v", step)
 	}
 }
+
+func TestReworkGuardActsOnDraftPR(t *testing.T) {
+	sl, snap, now := guardFixture()
+	snap.Draft = true
+	if step := ReworkGuardStep(sl, snap, now); step.Kind != "rerun" {
+		t.Fatalf("a draft PR with a no-commit red-head rework run must re-run: %v", step)
+	}
+	snap.Unrerunnable = []string{"policy"}
+	if step := ReworkGuardStep(sl, snap, now); step.Kind != "ask" {
+		t.Fatalf("a draft PR with no re-run available must ask: %v", step)
+	}
+}
+
+func TestReworkGuardReleasesPendingHoldWhenHeadNoLongerFails(t *testing.T) {
+	sl, snap, now := guardFixture()
+	sl.FailedHead = "aaa"
+	if !sl.ReworkGuardPending() {
+		t.Fatal("fixture must start held")
+	}
+	snap.HeadChecks, snap.FailingChecks = ChecksPending, nil
+	if step := ReworkGuardStep(sl, snap, now); step.Kind != "wait" {
+		t.Fatalf("running checks keep the hold: %v", step)
+	}
+	snap.ChecksRead = false
+	if step := ReworkGuardStep(sl, snap, now); step.Kind != "unread" {
+		t.Fatalf("an unread required set must fail closed: %v", step)
+	}
+	for _, checks := range []Checks{ChecksSuccess, ChecksNone} {
+		snap.HeadChecks, snap.ChecksRead = checks, true
+		if step := ReworkGuardStep(sl, snap, now); step.Kind != "release" {
+			t.Fatalf("%s checks must release the pending hold: %v", checks, step)
+		}
+	}
+	sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", At: now, Guard: flow.ReworkGuardRelease, Resolved: true, ReleasedAt: now}
+	if sl.ReworkGuardPending() {
+		t.Fatal("a recorded release must lift the pending hold")
+	}
+	if step := ReworkGuardStep(sl, snap, now.Add(time.Minute)); step.Kind != "" {
+		t.Fatalf("a released hold must not release again: %v", step)
+	}
+	// The head fails again and another no-commit run ends: a green-head release does not spend the one re-run.
+	snap.HeadChecks, snap.FailingChecks = ChecksFailure, []string{"test"}
+	sl.StalledAt = now.Add(time.Hour)
+	if step := ReworkGuardStep(sl, snap, now.Add(2*time.Hour)); step.Kind != "rerun" {
+		t.Fatal(step)
+	}
+}

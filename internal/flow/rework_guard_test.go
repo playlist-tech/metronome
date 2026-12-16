@@ -256,3 +256,34 @@ func TestReworkGuardIgnoresHandoffRelease(t *testing.T) {
 		t.Fatal("the handoff target could not claim the released rework")
 	}
 }
+
+// The poller reports the held head's required checks no longer fail although no green checks were recorded: the
+// release lifts the pending hold, and a later failure at the head still gets its one re-run.
+func TestReworkGuardReleasesPendingHoldWithoutRerun(t *testing.T) {
+	h, id, head := finishedRework(t)
+	noClaim(t, h, "a finished no-commit rework run was claimed before the guard recorded")
+	release := flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardRelease, Detail: "required checks no longer fail at the held head"}
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", release))
+	if sl := h.slice(id); sl.ReworkGuardHeld() || sl.ReworkGuard == nil || sl.ReworkGuard.Guard != flow.ReworkGuardRelease || sl.ReworkGuard.ReleasedAt.IsZero() {
+		t.Fatalf("release did not lift the pending hold: %+v", sl.ReworkGuard)
+	}
+	_, err := h.eng.ReworkGuard(ctx(), "github", "", release)
+	wantCode(t, err, flow.CodeConflict)
+	run := h.claim("fixer")
+	if run.SliceID != id {
+		t.Fatal("released slice was not claimable")
+	}
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.ReleaseRun(ctx(), "fixer", "", run.RunID))
+	if sl := h.slice(id); !sl.ReworkGuardPending() {
+		t.Fatalf("a later no-commit run at the red head must be held again: %+v", sl.ReworkGuard)
+	}
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardRerun, FailedAt: h.clock.Now()}))
+}
+
+func TestReworkGuardReleaseNeedsAHold(t *testing.T) {
+	h, id, head := finishedRework(t)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, head, true))
+	_, err := h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardRelease})
+	wantCode(t, err, flow.CodeConflict)
+}

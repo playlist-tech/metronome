@@ -96,12 +96,12 @@ func (e *Engine) ReworkGuard(ctx context.Context, actor, requestID string, req R
 		}
 		switch req.Kind {
 		case ReworkGuardRerun:
-			if atHead {
+			if atHead && attempt.Guard != ReworkGuardRelease {
 				return fail(CodeConflict, "already attempted at this head")
 			}
 		case ReworkGuardRelease:
-			if !atHead || attempt.Guard != ReworkGuardRerun || attempt.Resolved {
-				return fail(CodeConflict, "no re-run is waiting at this head")
+			if !sl.reworkGuardRerunHeld() && !sl.ReworkGuardPending() {
+				return fail(CodeConflict, "no re-run is waiting and no rework run is held at this head")
 			}
 		case ReworkGuardAsk:
 			if atHead && attempt.Guard == ReworkGuardAsk && !sl.StalledAt.After(attempt.At) {
@@ -142,7 +142,16 @@ func (s *State) applyReworkGuarded(sl *Slice, e Event, p mergeRequest) {
 		at := e.At
 		sl.ReworkGuard = &HeadAttempt{HeadSHA: p.HeadSHA, At: at, FailedAt: p.FailedAt, Guard: ReworkGuardAsk, Resolved: true, Detail: p.Detail}
 	case ReworkGuardRelease:
-		sl.endReworkGuardHold(e.At)
+		switch attempt := sl.ReworkGuard; {
+		case attempt != nil && attempt.Guard == ReworkGuardRerun && !attempt.Resolved:
+			sl.endReworkGuardHold(e.At)
+		case attempt != nil && attempt.HeadSHA == p.HeadSHA:
+			released := *attempt
+			released.ReleasedAt = e.At
+			sl.ReworkGuard = &released
+		default:
+			sl.ReworkGuard = &HeadAttempt{HeadSHA: p.HeadSHA, At: e.At, FailedAt: p.FailedAt, Guard: ReworkGuardRelease, Resolved: true, ReleasedAt: e.At}
+		}
 	}
 	sl.Version++
 }

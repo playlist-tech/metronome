@@ -237,7 +237,7 @@ type HeadAttempt struct {
 	Detail   string    `json:"detail,omitempty"`
 	At       time.Time `json:"at"`
 	FailedAt time.Time `json:"failed_at,omitzero"`
-	// Guard marks an attempt as the rework loop guard's: "rerun" or "ask". Only Slice.ReworkGuard holds such attempts.
+	// Guard marks an attempt as the rework loop guard's: "rerun", "ask" or "release". Only Slice.ReworkGuard holds such attempts.
 	Guard      string    `json:"guard,omitempty"`
 	ReleasedAt time.Time `json:"released_at,omitzero"`
 }
