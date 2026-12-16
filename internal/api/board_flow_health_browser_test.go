@@ -18,7 +18,7 @@ func TestBoardPageFlowHealthInMonitorsAndLoopHealth(t *testing.T) {
 	supervise.Run(t.Context(), []supervise.Loop{{Name: "flow-health default", Kind: "flow_health", Workstream: "default", Every: time.Hour, Round: func(ctx context.Context) error {
 		reporter := supervise.ReporterFrom(ctx)
 		reporter.FlowHealthChecks([]supervise.FlowHealthCheck{
-			{Name: flow.FlowCheckStoppedLoops, Enabled: true, Findings: []supervise.FlowHealthFinding{{Key: "intake", Summary: "intake default/backlog stopped", Tier: 2}}},
+			{Name: flow.FlowCheckStoppedLoops, Enabled: true, Findings: []supervise.FlowHealthFinding{{Key: "manager default", Summary: "stopped after 3 failures: boom", Tier: 2}}},
 			{Name: flow.FlowCheckStageAge, Enabled: true, OpenItem: true, Findings: []supervise.FlowHealthFinding{}},
 			{Name: flow.FlowCheckDropStreak, Findings: []supervise.FlowHealthFinding{}},
 		})
@@ -42,7 +42,7 @@ func TestBoardPageFlowHealthInMonitorsAndLoopHealth(t *testing.T) {
 		const checks = [...monitors[0].querySelectorAll('[data-monitor-checks] li')].map(node => node.textContent);
 		return monitors.length === 1 && text.startsWith('Flow health') && monitors[0].querySelector('.MuiChip-label').textContent === 'alerting' &&
 			text.includes('1 finding now') && text.includes('Notifies: chat → #flow on a new cluster') &&
-			checks.join('|') === 'stopped_loops: notifies only, 1 finding: intake default/backlog stopped (tier 2)|stage_age: opens Backlog items, 0 findings|drop_streak: off';
+			checks.join('|') === 'stopped_loops: notifies only, 1 finding: stopped after 3 failures: boom (tier 2)|stage_age: opens Backlog items, 0 findings|drop_streak: off';
 	})()`)
 	page.click(`[data-key="monitors-close"]`)
 	page.waitFor(`!document.querySelector('[role="dialog"]')`)
@@ -55,6 +55,6 @@ func TestBoardPageFlowHealthInMonitorsAndLoopHealth(t *testing.T) {
 		return health.textContent.includes('flow health ran') && health.textContent.includes('2 of 3 checks on, 1 findings') &&
 			checks.map(node => node.dataset.flowCheck).join() === 'stopped_loops,stage_age,drop_streak' &&
 			checks[0].hasAttribute('data-flow-check-enabled') && !checks[2].hasAttribute('data-flow-check-enabled') &&
-			checks[0].textContent === 'stopped_loops: notifies only, 1 finding: intake default/backlog stopped (tier 2)';
+			checks[0].textContent === 'stopped_loops: notifies only, 1 finding: stopped after 3 failures: boom (tier 2)';
 	})()`)
 }

@@ -126,13 +126,15 @@ func (s *State) applyFlowHealth(e Event) error {
 }
 
 type FlowFinding struct {
-	Check   string    `json:"check"`
-	Key     string    `json:"key"`
-	Summary string    `json:"summary"`
-	Details string    `json:"details,omitempty"`
-	Tier    int       `json:"tier"`
-	ItemID  string    `json:"item_id,omitempty"`
-	Since   time.Time `json:"since,omitzero"`
+	Check    string    `json:"check"`
+	Key      string    `json:"key"`
+	Summary  string    `json:"summary"`
+	Details  string    `json:"details,omitempty"`
+	Tier     int       `json:"tier"`
+	Evidence []string  `json:"evidence,omitempty"`
+	Renotify bool      `json:"renotify,omitempty"`
+	ItemID   string    `json:"item_id,omitempty"`
+	Since    time.Time `json:"since,omitzero"`
 }
 
 func (s *State) flowHealthSpec(d *decider, workstream string) WatchSpec {
@@ -182,9 +184,11 @@ func (d *decider) newFlowRecorder(workstream string) (*flowRecorder, error) {
 		return nil, err
 	}
 	spec := d.s.flowHealthSpec(d, workstream)
+	batch := newFindingBatch(d, workstream, FlowHealthSource, spec)
+	batch.renotify = map[clusterKey]bool{}
 	return &flowRecorder{
 		d: d, workstream: workstream, settings: ws.FlowHealthSettings(), spec: spec,
-		batch: newFindingBatch(d, workstream, FlowHealthSource, spec), recorded: map[clusterKey]Finding{}, dropped: map[clusterKey]bool{},
+		batch: batch, recorded: map[clusterKey]Finding{}, dropped: map[clusterKey]bool{},
 	}, nil
 }
 
@@ -209,7 +213,7 @@ func (r *flowRecorder) record(i int, ff FlowFinding) (bool, error) {
 	}
 	d, batch, workstream := r.d, r.batch, r.workstream
 	tier := ff.Tier
-	f := Finding{Component: workstream, Summary: ff.Summary, Details: ff.Details, Tier: &tier, Attributes: map[string]string{
+	f := Finding{Component: workstream, Summary: ff.Summary, Details: ff.Details, Evidence: ff.Evidence, Tier: &tier, Attributes: map[string]string{
 		FlowHealthDedupeKey: flowHealthKey(ff), "check": ff.Check,
 	}}
 	if ff.ItemID != "" {
@@ -219,20 +223,30 @@ func (r *flowRecorder) record(i int, ff FlowFinding) (bool, error) {
 		return false, fail(CodeInvalid, "finding %d: %s", i+1, err.(*Error).Message)
 	}
 	key := clusterKey{component: workstream, key: f.Attributes[FlowHealthDedupeKey]}
+	batch.renotify[key] = ff.Renotify
 	if !check.OpenItem {
 		return batch.notify(NotifyNewCluster, key, "", f, tier), nil
 	}
-	if batch.repeatsLastFinding(key, f, r.recorded) {
-		return true, nil
-	}
-	if batch.wouldDrop(key) {
-		if r.dropped[key] || d.s.flowHealthDroppedRecently(workstream, key, d.now, r.spec.WindowDuration()) {
-			return false, nil
-		}
+	acted := batch.repeatsLastFinding(key, f, r.recorded)
+	skip := acted
+	if !skip && batch.wouldDrop(key) {
+		skip = r.dropped[key] || d.s.flowHealthDroppedRecently(workstream, key, d.now, r.spec.WindowDuration())
 		r.dropped[key] = true
 	}
-	acted := batch.record(f)
-	r.recorded[key] = f
+	if !skip {
+		acted = batch.record(f)
+		r.recorded[key] = f
+	}
+	// A skipped repeat or a joined item never reaches notify through record; a notice record already sent this batch dedupes this one.
+	if ff.Renotify {
+		itemID := batch.opened[key]
+		if it := d.s.findingCluster(workstream, FlowHealthSource, key, d.now, r.spec.WindowDuration()); itemID == "" && it != nil {
+			itemID = it.ID
+		}
+		if batch.notify(NotifyNewCluster, key, itemID, f, tier) {
+			acted = true
+		}
+	}
 	return acted, nil
 }
 

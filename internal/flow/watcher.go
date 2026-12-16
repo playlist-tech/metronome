@@ -217,6 +217,7 @@ type findingBatch struct {
 	tiers       map[string]int
 	notices     []noticeMark
 	noticesHeld int
+	renotify    map[clusterKey]bool
 }
 
 func newFindingBatch(d *decider, workstream, source string, spec WatchSpec) *findingBatch {

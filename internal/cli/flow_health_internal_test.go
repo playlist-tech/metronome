@@ -3,12 +3,15 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -308,5 +311,194 @@ func TestFlowHealthStageAgeNoticeThatEveryNotifierFailsIsRetriedNextRound(t *tes
 	now = now.Add(time.Minute)
 	if status = runFlowHealthLoop(t, a, deps, loops[0]); status.Notices.Sent != 1 {
 		t.Fatalf("a held finding notified again: %+v", status.Notices)
+	}
+}
+
+const stoppedLoopsSecret = "connector-secret-value-0123456789"
+
+func registerLoop(t *testing.T, a *app, deps *flowHealthDeps, loop supervise.Loop, round func(context.Context) error) supervise.LoopStatus {
+	t.Helper()
+	loop.Every = time.Minute
+	loop.Redact = a.healthRedactor([]string{stoppedLoopsSecret})
+	loop.Round = round
+	deps.health.Unregister(loop.Name)
+	deps.health.Register([]supervise.Loop{loop})
+	return runFlowHealthLoop(t, a, deps, loop)
+}
+
+func healthyRound(context.Context) error { return nil }
+
+func failingRound(message string) func(context.Context) error {
+	return func(context.Context) error { return errors.New(message) }
+}
+
+func stoppedAfterFailuresRound(failures int, message string) func(context.Context) error {
+	return func(ctx context.Context) error {
+		reporter := supervise.ReporterFrom(ctx)
+		for range failures {
+			reporter.Failed(errors.New(message))
+		}
+		reporter.Stopped(fmt.Errorf("stopped after %d consecutive failed rounds; last: %s", failures, message))
+		return nil
+	}
+}
+
+func stoppedLoopsInput(deps *flowHealthDeps, workstream string) flowHealthInput {
+	return flowHealthInput{workstream: workstream, loops: deps.health.Snapshot().Loops, eng: deps.eng, boardURL: "https://board.example.com/", now: time.Now()}
+}
+
+func TestStoppedLoopsFiresForAnyStoppedOrFailingLoopOfTheWorkstream(t *testing.T) {
+	a, deps := flowHealthHarness(t)
+	registerLoop(t, a, deps, supervise.Loop{Name: "intake default", Kind: "intake", Workstream: "default"}, healthyRound)
+	registerLoop(t, a, deps, supervise.Loop{Name: "manager default", Kind: "manager", Workstream: "default"}, stoppedAfterFailuresRound(3, "round failed with "+stoppedLoopsSecret))
+	registerLoop(t, a, deps, supervise.Loop{Name: "notify default", Kind: "notify", Workstream: "default"}, failingRound("notifier command exited 1"))
+	registerLoop(t, a, deps, supervise.Loop{Name: "dispatch default/builder", Kind: "dispatch", Workstream: "default", Target: "builder"}, failingRound("runner crashed"))
+	registerLoop(t, a, deps, supervise.Loop{Name: "stored intake default/tracker", Kind: "intake", Workstream: "default", Origin: "stored"}, failingRound("tracker unreachable"))
+	registerLoop(t, a, deps, supervise.Loop{Name: "publish default/board", Kind: "publish", Workstream: "default", Target: "board"}, healthyRound)
+	registerLoop(t, a, deps, supervise.Loop{Name: "intake other", Kind: "intake", Workstream: "other"}, failingRound("other workstream"))
+	registerLoop(t, a, deps, supervise.Loop{Name: "github poll", Kind: "github_poll"}, failingRound("poll failed"))
+	deps.health.Disable(supervise.Loop{Name: "publish default/old", Kind: "publish", Workstream: "default", Target: "old"}, "publisher disabled")
+
+	got := map[string]flow.FlowFinding{}
+	for _, finding := range stoppedLoops(stoppedLoopsInput(deps, "default")) {
+		got[finding.Key] = finding
+	}
+	want := map[string]string{
+		"manager default":               "stopped after 3 failures: stopped after 3 consecutive failed rounds; last: round failed with [redacted]",
+		"notify default":                "failing: notifier command exited 1",
+		"dispatch default/builder":      "failing: runner crashed",
+		"stored intake default/tracker": "failing: tracker unreachable",
+		"publish default/old":           "stopped: publisher disabled",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("findings = %+v", got)
+	}
+	for key, summary := range want {
+		finding, ok := got[key]
+		if !ok || finding.Summary != summary || finding.Tier != stoppedLoopsTier || len(finding.Evidence) != 1 || finding.Evidence[0] != "https://board.example.com/?workstream=default" {
+			t.Fatalf("%s = %+v, want summary %q", key, finding, summary)
+		}
+		if strings.Contains(finding.Summary, stoppedLoopsSecret) {
+			t.Fatalf("%s leaks a secret: %q", key, finding.Summary)
+		}
+	}
+}
+
+func TestStoppedLoopsSummaryIsOneBoundedLine(t *testing.T) {
+	long := "first line\n" + strings.Repeat("é", 300)
+	summary := stoppedLoopSummary(supervise.LoopStatus{State: "failing", LastError: long})
+	if len(summary) > flowFindingSummaryBudget || strings.ContainsAny(summary, "\n\r") || !strings.HasPrefix(summary, "failing: first line; ") || !utf8.ValidString(summary) {
+		t.Fatalf("summary = %q (%d bytes)", summary, len(summary))
+	}
+	if got := stoppedLoopSummary(supervise.LoopStatus{State: "stopped"}); got != "stopped" {
+		t.Fatalf("no error = %q", got)
+	}
+	if got := stoppedLoops(flowHealthInput{workstream: "default", loops: []supervise.LoopStatus{{Name: "intake default", Kind: "intake", Workstream: "default", State: "failing", LastError: "x"}}}); len(got) != 1 || got[0].Evidence != nil {
+		t.Fatalf("without a board URL = %+v", got)
+	}
+}
+
+func stoppedLoopsHarness(t *testing.T, notifier string) (*app, *flowHealthDeps, func() supervise.LoopStatus) {
+	t.Helper()
+	a, deps := flowHealthHarness(t)
+	if _, err := deps.eng.SetWorkstreamNotify(t.Context(), "operator", "", "default", []flow.NotifyTarget{{Notifier: notifier, Destination: "#flow"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deps.eng.SetWorkstreamFlowHealth(t.Context(), "operator", "", "default", flow.PartialFlowHealth{StoppedLoops: flow.PartialFlowHealthCheck{Enabled: new(true)}}); err != nil {
+		t.Fatal(err)
+	}
+	deps.boardURL = "https://board.example.com"
+	round := flowHealthRound("default", deps, flowHealthChecks)
+	loop := supervise.Loop{Name: "flow-health default", Kind: "flow_health", Workstream: "default", Every: time.Minute}
+	loop.Round = func(ctx context.Context) error { return round(ctx, a) }
+	deps.health.Register([]supervise.Loop{loop})
+	return a, deps, func() supervise.LoopStatus { return runFlowHealthLoop(t, a, deps, loop) }
+}
+
+func TestStoppedLoopsNotifiesOnceClearsWhenTheLoopRunsAgainAndNotifiesAfterItFiresAgain(t *testing.T) {
+	a, deps, round := stoppedLoopsHarness(t, "chat")
+	manager := supervise.Loop{Name: "manager default", Kind: "manager", Workstream: "default"}
+	registerLoop(t, a, deps, manager, stoppedAfterFailuresRound(3, "boom"))
+
+	status := round()
+	finding := supervise.FlowHealthFinding{Key: "manager default", Summary: "stopped after 3 failures: stopped after 3 consecutive failed rounds; last: boom", Tier: stoppedLoopsTier}
+	if status.State != "healthy" || status.Notices == nil || status.Notices.Sent != 1 || len(status.FlowHealth[0].Findings) != 1 || status.FlowHealth[0].Findings[0] != finding {
+		t.Fatalf("first round = %+v notices %+v", status, status.Notices)
+	}
+	seq := deps.eng.LastSeq()
+	for range 3 {
+		status = round()
+		if status.Notices.Sent != 1 || len(status.FlowHealth[0].Findings) != 1 || deps.eng.LastSeq() != seq {
+			t.Fatalf("a lasting stop notified again: %+v notices %+v seq %d -> %d", status.FlowHealth, status.Notices, seq, deps.eng.LastSeq())
+		}
+	}
+
+	registerLoop(t, a, deps, manager, healthyRound)
+	status = round()
+	if status.Notices.Sent != 1 || len(status.FlowHealth[0].Findings) != 0 || status.FlowHealth[0].Findings == nil {
+		t.Fatalf("after the loop ran again = %+v notices %+v", status.FlowHealth, status.Notices)
+	}
+
+	registerLoop(t, a, deps, manager, stoppedAfterFailuresRound(3, "boom"))
+	status = round()
+	if status.Notices.Sent != 2 || len(status.FlowHealth[0].Findings) != 1 {
+		t.Fatalf("after firing again = %+v notices %+v", status.FlowHealth, status.Notices)
+	}
+	status = round()
+	if status.Notices.Sent != 2 {
+		t.Fatalf("a second round after refiring notified again: %+v", status.Notices)
+	}
+}
+
+func TestStoppedLoopsDedupesAcrossRoundsByLoopName(t *testing.T) {
+	a, deps, round := stoppedLoopsHarness(t, "chat")
+	registerLoop(t, a, deps, supervise.Loop{Name: "dispatch default/a", Kind: "dispatch", Workstream: "default"}, failingRound("one"))
+	registerLoop(t, a, deps, supervise.Loop{Name: "dispatch default/b", Kind: "dispatch", Workstream: "default"}, failingRound("two"))
+	if status := round(); status.Notices.Sent != 2 || len(status.FlowHealth[0].Findings) != 2 {
+		t.Fatalf("two loops = %+v notices %+v", status.FlowHealth, status.Notices)
+	}
+	registerLoop(t, a, deps, supervise.Loop{Name: "dispatch default/a", Kind: "dispatch", Workstream: "default"}, failingRound("one, with a new error"))
+	if status := round(); status.Notices.Sent != 2 || len(status.FlowHealth[0].Findings) != 2 {
+		t.Fatalf("same loop, new error = %+v notices %+v", status.FlowHealth, status.Notices)
+	}
+	registerLoop(t, a, deps, supervise.Loop{Name: "dispatch default/c", Kind: "dispatch", Workstream: "default"}, failingRound("three"))
+	if status := round(); status.Notices.Sent != 3 || len(status.FlowHealth[0].Findings) != 3 {
+		t.Fatalf("third loop = %+v notices %+v", status.FlowHealth, status.Notices)
+	}
+}
+
+func TestStoppedLoopsFindingNeverBlocksTheRoundOpensNoItemAndNotifierFailuresAreRecorded(t *testing.T) {
+	a, deps, round := stoppedLoopsHarness(t, "broken")
+	registerLoop(t, a, deps, supervise.Loop{Name: "publish default/board", Kind: "publish", Workstream: "default"}, failingRound("publisher failed with "+stoppedLoopsSecret))
+
+	status := round()
+	if status.State != "healthy" || status.Failures != 0 || status.Notices == nil || status.Notices.Sent != 0 || status.Notices.Failed != 1 ||
+		!strings.Contains(status.Notices.LastError, "notifier broken for #flow") {
+		t.Fatalf("status = %+v notices %+v", status, status.Notices)
+	}
+	if findings := status.FlowHealth[0].Findings; len(findings) != 1 || findings[0].Summary != "failing: publisher failed with [redacted]" {
+		t.Fatalf("findings = %+v", findings)
+	}
+	var items int
+	deps.eng.View(func(s *flow.State) { items = len(s.Items) })
+	if items != 0 {
+		t.Fatalf("a notify-only finding opened %d items", items)
+	}
+	if status = round(); status.State != "healthy" || status.Notices.Failed != 1 {
+		t.Fatalf("second round = %+v notices %+v", status, status.Notices)
+	}
+}
+
+func TestStoppedLoopsOffByDefaultFiresNothing(t *testing.T) {
+	a, deps := flowHealthHarness(t)
+	registerLoop(t, a, deps, supervise.Loop{Name: "manager default", Kind: "manager", Workstream: "default"}, failingRound("boom"))
+	round := flowHealthRound("default", deps, flowHealthChecks)
+	loop := supervise.Loop{Name: "flow-health default", Kind: "flow_health", Workstream: "default", Every: time.Minute}
+	loop.Round = func(ctx context.Context) error { return round(ctx, a) }
+	deps.health.Register([]supervise.Loop{loop})
+	seq := deps.eng.LastSeq()
+	status := runFlowHealthLoop(t, a, deps, loop)
+	if status.Summary != "0 of 3 checks on, 0 findings" || status.FlowHealth[0].Enabled || len(status.FlowHealth[0].Findings) != 0 || deps.eng.LastSeq() != seq {
+		t.Fatalf("status = %+v", status)
 	}
 }

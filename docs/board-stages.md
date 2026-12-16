@@ -57,7 +57,9 @@ like real ones, add their findings to Backlog.
   - Flow health shows the same fields, with its findings as "N findings now" rather than in Backlog, and one line
     per check: `CHECK: off`, or `CHECK: notifies only` or `CHECK: opens Backlog items` followed by its count of
     current findings and each finding's summary and tier. It is alerting while any check holds a finding, and
-    has no column badge. A [stage-age](configuration.md#stage-age) finding names the item or slice, its stage, how long it
+    has no column badge. A `stopped_loops` finding names the stopped or failing loop and why, for example
+    `stopped_loops: notifies only, 1 finding: stopped after 3 failures: LAST ERROR (tier 2)`, and disappears once
+    that loop runs again. A [stage-age](configuration.md#stage-age) finding names the item or slice, its stage, how long it
     has been there and the stage's threshold, for example `stage_age: notifies only, 1 finding: acme/app#7 slice
     2 in Review for 9h, threshold 4h, no open ask (tier 1)`. The stage is the column the card is in, Up next
     excepted, and its threshold is set per stage, apart from the stall timeout. The finding stays listed while
