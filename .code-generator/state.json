@@ -1,7 +1,7 @@
 {
   "request": "cg-d0c99493",
   "status": "running",
-  "ask": "Build PART B3 (final part) of the opt-in per-slice release gate in playlist-tech/metronome off main 659fb46 as ONE DRAFT PR, AB#1604044: make the setter accept release.slice_gate: true everywhere; drop empty dependents line in CLI release text; docs describe gate as settable opt-in default false; failing-first tests; goldens byte-identical; <=300 non-generated lines; stay out of merge_pr.go, merge settings in flow/merge.go, human_review.go, review settings; leave as draft.",
+  "ask": "Build PART B3 (final part) of the opt-in per-slice release gate in playlist-tech/metronome off main 659fb46 as ONE DRAFT PR, AB#1604044: make the setter accept release.slice_gate: true everywhere; drop empty dependents line in CLI release text; docs describe gate as settable opt-in default false; failing-first tests; goldens byte-identical; <=300 non-generated lines; stay out of merge_pr.go, merge settings in flow/merge.go, human_review.go, review settings; leave as draft. | Item 2 verbatim: 'Either omit the line entirely or print \"none\" \u2014 your choice, pick whichever reads better next to the surrounding output and say which you chose and why.'",
   "investigation": {
     "playlist-tech/metronome": {
       "ci": "GitHub Actions .github/workflows/ci.yml (gofmt, go vet, go test -race ./..., postgres, helm, ui bundle, browser)",
@@ -25,15 +25,18 @@
     "AS3 fix stale CLI help line and test-helper comments; keep helper bodies",
     "AS4 invert four existing refusal tests as failing-first evidence",
     "AS5 SPEC.md/docs/runners.md trip PR Sentry person-review guard; accepted",
-    "AS6 reference commits are intent only"
+    "AS6 reference commits are intent only",
+    "AS7 mid-flight switching composes (probe); pinned by T9/T10; auto-merge readiness edge reported not fixed",
+    "AS8 review settings = internal/flow/review.go; merge settings = internal/flow/merge.go"
   ],
-  "spec_rounds": 1,
+  "spec_rounds": 2,
   "spec_tests": [
     {
       "round": 1,
       "traceability": "pass: R1-R7 each have >=1 check; A1-A12 each name a requirement and playlist-tech/metronome",
       "grounding": "pass: release.go:66 Check, settings.go:50/206/355, instance/config.go:463 ParseWith/:562/:575 Check/:680, cli/release.go:64, cli.go:119, flow/config.go:40 WorkstreamDefaults, state.go:51 AskDecide, engine_test.go:33 newHarness, auto_merge_hold_test.go:48 identicalReplay, slice_release_gate_test.go:391 claimSliceRelease, cli_test.go:113 newEnvWithStore, rename_internal_test.go:567, docs lines verified, merge_pr.go/merge.go/human_review.go exist",
-      "review": "pending"
+      "review": "task-68700b7a CHANGES_REQUESTED: (B) AS1 'none' vs drop \u2014 resolved: ask explicitly allows 'none', ask text now verbatim; (B) in-flight switching uncovered \u2014 resolved via probe + AS7/R8/T9/T10/A13; (m) A5 grep widened; (m) review settings named as internal/flow/review.go in A12",
+      "result": "fail"
     }
   ],
   "spec_reopened": false,
