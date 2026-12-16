@@ -57,7 +57,12 @@ like real ones, add their findings to Backlog.
   - Flow health shows the same fields, with its findings as "N findings now" rather than in Backlog, and one line
     per check: `CHECK: off`, or `CHECK: notifies only` or `CHECK: opens Backlog items` followed by its count of
     current findings and each finding's summary and tier. It is alerting while any check holds a finding, and
-    has no column badge.
+    has no column badge. A [stage-age](configuration.md#stage-age) finding names the item or slice, its stage, how long it
+    has been there and the stage's threshold, for example `stage_age: notifies only, 1 finding: acme/app#7 slice
+    2 in Review for 9h, threshold 4h, no open ask (tier 1)`. The stage is the column the card is in, Up next
+    excepted, and its threshold is set per stage, apart from the stall timeout. The finding stays listed while
+    the card stays in that column past the threshold with no open ask, and is gone after the first round once
+    it moves.
   - With none, it shows three sections: Ideas (error budget, dependency drift, flaky tests, support inbox and
     release hypotheses, each with one line), What a monitor is not (not a replacement for your observability, though
     it can notify through a notifier your team registers; not your tracker sync, not a runner, and never past

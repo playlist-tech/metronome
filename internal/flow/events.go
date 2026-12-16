@@ -390,6 +390,7 @@ func (s *State) Apply(e Event) error {
 			sl.ReviewHoldGen++
 		}
 	}
+	s.markStages(e.At)
 	s.seen[e.ID] = struct{}{}
 	s.lastEvent = e
 	if e.Seq > s.lastSeq {
@@ -459,6 +460,8 @@ func (s *State) apply(e Event) error {
 		return s.applyWatchNotify(e)
 	case EvWorkstreamFlowHealthSet:
 		return s.applyFlowHealth(e)
+	case EvFlowFindingsHeld:
+		return s.applyFlowFindingsHeld(e)
 	case EvTriageAskRecorded, EvTriageAskCleared:
 		return s.applyTriageAsk(e)
 	case EvReviewHoldRecorded, EvReviewHoldCleared:

@@ -650,8 +650,8 @@ for chart checks and image upgrades.
   tier above the workstream's `refine_confirm_above` (default 1) wait for a person; see
   [runners](runners.md#refine). `refine_confirm_above` is set at runtime only, with
   `metronome workstream set NAME --refine-confirm-above N`.
-- `flow_health`: not a workstream entry field. A workstream's [flow-health](#flow-health) checks are set at
-  runtime, and inherit from `workstream_defaults.flow_health`.
+- `flow_health`: not a workstream entry field. A workstream's [flow-health](#flow-health) checks and stage-age
+  thresholds are set at runtime, and inherit from `workstream_defaults.flow_health`.
 - `review`: optional partial settings for reviews and rework. `changes_requested` defaults to true, `fix_command`
   to `/metronome fix` (empty disables), `quiet_period` to `10m` (`0` disables automatic triage; whole seconds up to seven
   days). `trust` accepts `auto`, `all`, `write`, `approvers` or an array of logins. `auto` counts people on
@@ -1552,7 +1552,7 @@ conservative until their tracking envelope is cleaned up.
 
 `serve` runs a built-in `flow-health NAME` loop, of kind `flow_health`, every minute for each workstream in the
 instance file. It checks Metronome's own flow for the workstream with three checks: `stopped_loops`,
-`stage_age` and `drop_streak`. Each check has two settings, both off by default:
+`stage_age` and `drop_streak`. Only `stage_age` fires so far. Each check has two settings, both off by default:
 
 - `enabled`: run the check.
 - `open_item`: also open a Backlog item for a finding. Off means a finding only notifies the workstream's
@@ -1578,8 +1578,46 @@ object to `POST /v1/workstreams/{name}/flow-health`, for example `{"stage_age": 
 left out keeps its current value. `metronome workstream set NAME --inherit flow_health.stage_age.enabled`
 returns one field to the default. `workstream list --json` reports the effective `flow_health` object and each
 field's source in `sources`. Notifications follow the [watcher rules](intake.md#watcher-notifications), and loop
-health and the [Monitors dialog](board-stages.md) show each check's settings and current findings. No check
-fires yet, so turning one on changes only what loop health shows.
+health and the [Monitors dialog](board-stages.md) show each check's settings and current findings.
+`stopped_loops` and `drop_streak` do not fire yet, so turning either on changes only what loop health shows.
+
+### Stage age
+
+`stage_age` fires for an item or slice that has stayed in a stage longer than that stage's threshold, with no
+open ask that accounts for the wait. Each stage has its own threshold, and every threshold is off until you set
+it, so turning the check on does nothing until at least one stage has a threshold:
+
+```json
+{"version": 1, "workstream_defaults": {"flow_health": {"stage_age": {"enabled": true, "thresholds": {"review": "4h", "plan": "24h"}}}}}
+```
+
+A threshold is `off` or a whole-minute duration from `1m` to `720h` in Go's form, so a day is `24h`. The stages are `backlog`, `refine`, `plan`, `execute`, `test`, `review`, `deploy` and
+`release`, and each threshold is its own setting, `flow_health.stage_age.thresholds.STAGE`, resolved from the
+workstream, then `workstream_defaults.flow_health`, then off. Set or turn off one at runtime:
+
+```sh
+metronome workstream set NAME --flow-health stage_age=on --flow-health-stage-age review=4h --flow-health-stage-age backlog=off
+metronome workstream set NAME --inherit flow_health.stage_age.thresholds.review
+```
+
+Over HTTP the same thresholds go in `{"stage_age": {"thresholds": {"review": "4h"}}}`. Values are stored and
+listed as Go prints them, for example `4h0m0s`. A threshold is not the stall timeout that SPEC.md section 12
+leaves Open, and the check never reads that timeout.
+
+- **Stage.** A slice is in its board column: Execute while it runs, is flagged or stalled, or holds an Execute
+  slot while queued (Up next counts as no stage); Test while submitted or with its PR open, or Review when the
+  workstream has Test off; Review while in review or approved. An item is checked itself in Backlog (ready, not
+  shelved), Refine, Plan, Deploy and Release; while it executes, its slices are checked instead. Time counts from
+  the event that moved it into the stage.
+- **Asks.** An open ask with an owner on the slice, or on its item, accounts for the wait and suppresses the
+  finding. A review waiting on its approvers is not an ask.
+- **Finding.** The key is the item or slice ID (dedupe key value `stage_age.ID`), the tier is 1 and the summary
+  says why, for example `acme/app#7 slice 2 in Review for 9h, threshold 4h, no open ask`. The notification's
+  `link` is the item's board page, `BOARD_URL/items/ITEM`, for an item or any of its slices.
+- **Held and cleared.** While the finding keeps firing it is held: no further notification or finding, even
+  after 24 hours. It clears when the item or slice leaves the stage, an ask that accounts for the wait opens, or
+  the check is turned off; the next time it fires it notifies again. With `open_item` on, a finding within 24
+  hours of the last one for the same key joins the Backlog item opened before.
 
 ## Archived workstreams
 

@@ -69,6 +69,7 @@ type WatchNotice struct {
 	Component  string         `json:"component"`
 	Key        string         `json:"key"`
 	ItemID     string         `json:"item_id,omitempty"`
+	Subject    string         `json:"subject_item,omitempty"`
 	Trigger    NotifyTrigger  `json:"trigger"`
 	Title      string         `json:"title"`
 	Tier       int            `json:"tier"`
@@ -228,10 +229,14 @@ func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID stri
 			return
 		}
 	}
-	b.d.emit(EvWatchNotified, WatchNotice{
+	notice := WatchNotice{
 		Workstream: b.workstream, Source: b.source, Component: key.component, Key: key.key, ItemID: itemID,
 		Trigger: trigger, Title: f.Summary, Tier: tier, Targets: targets,
-	})
+	}
+	if b.source == FlowHealthSource {
+		notice.Subject = f.Attributes[FlowHealthItemAttribute]
+	}
+	b.d.emit(EvWatchNotified, notice)
 	b.notices = append(b.notices, noticeMark{Component: key.component, Key: key.key, At: b.d.now})
 }
 

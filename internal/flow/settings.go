@@ -59,6 +59,10 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 		copy := *d.PlanGate
 		gate = &copy
 	}
+	flowHealth := d.FlowHealth
+	if issues.Add("flow_health.stage_age.thresholds", flowHealth.StageAge.Thresholds.normalise()) {
+		return WorkstreamDefaults{}
+	}
 	if issues.Count() != before {
 		return WorkstreamDefaults{}
 	}
@@ -68,7 +72,7 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 		Release:    selectSettings(releaseFields, d.Release, resolveSettings(releaseFields, defaultReleaseSettings, d.Release)),
 		PlanGate:   gate,
 		Limits:     selectSettings(limitFields, d.Limits, limits),
-		FlowHealth: selectSettings(flowHealthFields, d.FlowHealth, resolveSettings(flowHealthFields, FlowHealthSettings{}, d.FlowHealth)),
+		FlowHealth: selectSettings(flowHealthFields, flowHealth, resolveSettings(flowHealthFields, FlowHealthSettings{}, flowHealth)),
 	}
 }
 

@@ -1,0 +1,196 @@
+package flow_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/jystringfellow/metronome/internal/flow"
+)
+
+func stageAgeHarness(t *testing.T, thresholds flow.PartialStageAgeThresholds) *harness {
+	t.Helper()
+	h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = notifyTestPolicy{} })
+	h.ok(h.eng.SetWorkstreamNotify(ctx(), "operator", "", "default", []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}}))
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{
+		PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(true)}, Thresholds: thresholds,
+	}}))
+	return h
+}
+
+func (h *harness) stageAgeFindings() []flow.FlowFinding {
+	var findings []flow.FlowFinding
+	h.eng.View(func(s *flow.State) { findings = s.StageAgeFindings("default", h.clock.Now()) })
+	return findings
+}
+
+func (h *harness) stageAgeRound() flow.Result {
+	h.t.Helper()
+	return h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, h.stageAgeFindings()))
+}
+
+func findingKeys(findings []flow.FlowFinding) []string {
+	keys := []string{}
+	for _, f := range findings {
+		keys = append(keys, f.Key)
+	}
+	return keys
+}
+
+func TestStageAgeThresholdsAreOffByDefaultInheritAndValidate(t *testing.T) {
+	h := newHarness(t, func(cfg *flow.Config) {
+		cfg.WorkstreamDefaults.FlowHealth.StageAge.Thresholds.Review = new("4h0m0s")
+	})
+	view := workstreamView(h.eng, "default")
+	if view.FlowHealth.StageAge.Enabled || view.FlowHealth.StageAge.Thresholds != (flow.StageAgeThresholds{Review: "4h0m0s"}) ||
+		view.Sources["flow_health.stage_age.thresholds.review"] != flow.SettingSourceDefaults || view.Sources["flow_health.stage_age.thresholds.plan"] != flow.SettingSourceBuiltIn {
+		t.Fatalf("defaults = %+v %v", view.FlowHealth.StageAge, view.Sources)
+	}
+	if _, on := view.FlowHealth.StageAge.Thresholds.Threshold(flow.StagePlan); on {
+		t.Fatal("an unset stage has a threshold")
+	}
+
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{
+		Thresholds: flow.PartialStageAgeThresholds{Review: new("OFF"), Plan: new("90m")},
+	}}))
+	view = workstreamView(h.reload(), "default")
+	plan, planOn := view.FlowHealth.StageAge.Thresholds.Threshold(flow.StagePlan)
+	if _, reviewOn := view.FlowHealth.StageAge.Thresholds.Threshold(flow.StageReview); reviewOn || !planOn || plan != 90*time.Minute ||
+		view.FlowHealth.StageAge.Thresholds != (flow.StageAgeThresholds{Review: "off", Plan: "1h30m0s"}) || view.Sources["flow_health.stage_age.thresholds.review"] != flow.SettingSourceWorkstream {
+		t.Fatalf("own = %+v %v", view.FlowHealth.StageAge, view.Sources)
+	}
+
+	for _, bad := range []string{"30s", "721h", "90s", "soon", ""} {
+		_, err := h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{Thresholds: flow.PartialStageAgeThresholds{Execute: new(bad)}}})
+		wantCode(t, err, flow.CodeInvalid)
+	}
+	_, err := (flow.WorkstreamDefaults{FlowHealth: flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{Thresholds: flow.PartialStageAgeThresholds{Backlog: new("1s")}}}}).Canonical()
+	wantCode(t, err, flow.CodeInvalid)
+
+	h.ok(h.eng.InheritWorkstreamSettings(ctx(), "operator", "", "default", []string{"flow_health.stage_age.thresholds.review"}))
+	if view = workstreamView(h.reload(), "default"); view.FlowHealth.StageAge.Thresholds.Review != "4h0m0s" {
+		t.Fatalf("inherited = %+v", view.FlowHealth.StageAge)
+	}
+}
+
+func TestStageAgeFindingFiresClearsAndDedupesBySliceAndCheck(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Review: new("4h")})
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	h.claim("runner")
+	h.toReview("I1.1")
+
+	h.clock.advance(3 * time.Hour)
+	wantEventTypes(t, h.stageAgeRound())
+
+	h.clock.advance(6 * time.Hour)
+	findings := h.stageAgeFindings()
+	if len(findings) != 1 || findings[0].Key != "I1.1" || findings[0].ItemID != "I1" || findings[0].Tier != 1 ||
+		findings[0].Summary != "ACME-1 slice 1 in Review for 9h, threshold 4h, no open ask" {
+		t.Fatalf("findings = %+v", findings)
+	}
+	result := h.stageAgeRound()
+	wantEventTypes(t, result, flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+	got := notices(t, result)
+	if got[0].Source != flow.FlowHealthSource || got[0].Component != "default" || got[0].Key != "stage_age.I1.1" || got[0].Subject != "I1" || got[0].ItemID != "" ||
+		got[0].Title != findings[0].Summary || len(got[0].Targets) != 1 {
+		t.Fatalf("notice = %+v", got)
+	}
+	if n := workstreamView(h.eng, "default").Usage.Ready; n != 0 {
+		t.Fatalf("a notify-only finding took Ready: %d", n)
+	}
+
+	h.clock.advance(time.Hour)
+	wantEventTypes(t, h.stageAgeRound())
+	h.eng = h.reload()
+	h.clock.advance(time.Hour)
+	wantEventTypes(t, h.stageAgeRound())
+
+	h.ok(h.eng.PRChangesRequested(ctx(), "github", "", "I1.1", "rev"))
+	if findings := h.stageAgeFindings(); len(findings) != 0 {
+		t.Fatalf("findings after leaving Review = %+v", findings)
+	}
+	wantEventTypes(t, h.stageAgeRound(), flow.EvFlowFindingsHeld)
+	wantEventTypes(t, h.stageAgeRound())
+
+	h.claim("runner")
+	h.ok(h.eng.Submit(ctx(), "runner", "", h.slice("I1.1").RunID, "metronome/I1.1"))
+	h.newHead("I1.1", "sha-2")
+	h.clock.advance(5 * time.Hour)
+	result = h.stageAgeRound()
+	wantEventTypes(t, result, flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+	if got := notices(t, result); got[0].Title != "ACME-1 slice 1 in Review for 5h, threshold 4h, no open ask" {
+		t.Fatalf("refired = %+v", got)
+	}
+
+	h.clock.advance(flow.DefaultWatchWindow + time.Hour)
+	wantEventTypes(t, h.stageAgeRound())
+}
+
+func TestStageAgeOpenAskAccountsForTheWait(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h"), Review: new("4h")})
+	h.backlog(3)
+	h.approvedItem("I3", 1)
+	h.claim("runner")
+	h.toReview("I3.1")
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskDecide, "Which first?", ""))
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectSlice, ID: "I3.1"}, flow.AskAnswer, "Which format?", ""))
+
+	h.clock.advance(5 * time.Hour)
+	if keys := findingKeys(h.stageAgeFindings()); len(keys) != 1 || keys[0] != "I2" {
+		t.Fatalf("findings = %v", keys)
+	}
+	wantEventTypes(t, h.stageAgeRound(), flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+
+	var sliceAsk string
+	h.eng.View(func(s *flow.State) {
+		for id, flag := range s.Flags {
+			if !flag.Closed && flag.Subject.ID == "I3.1" {
+				sliceAsk = id
+			}
+		}
+	})
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", sliceAsk, "CSV"))
+	findings := h.stageAgeFindings()
+	if keys := findingKeys(findings); len(keys) != 2 || keys[0] != "I2" || keys[1] != "I3.1" {
+		t.Fatalf("findings after the slice ask closed = %v", keys)
+	}
+	result := h.stageAgeRound()
+	wantEventTypes(t, result, flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+	if got := notices(t, result); got[0].Key != "stage_age.I3.1" {
+		t.Fatalf("notice = %+v", got)
+	}
+}
+
+func TestStageAgeCheckOffReportsNothingAndClearsWhatItHeld(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h")})
+	h.backlog(1)
+	h.clock.advance(2 * time.Hour)
+	wantEventTypes(t, h.stageAgeRound(), flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(false)}}}))
+	_, err := h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, h.stageAgeFindings())
+	wantCode(t, err, flow.CodeInvalid)
+	wantEventTypes(t, h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, nil)), flow.EvFlowFindingsHeld)
+	wantEventTypes(t, h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, nil)))
+	if !flow.KnownEventType(flow.EvFlowFindingsHeld) {
+		t.Fatal("event type unknown to replay")
+	}
+}
+
+func TestStageAgeOpenItemOpensOneBacklogItemPerEpisode(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Plan: new("2h")})
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{OpenItem: new(true)}}}))
+	h.backlog(1)
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+	h.clock.advance(3 * time.Hour)
+	result := h.stageAgeRound()
+	wantEventTypes(t, result, flow.EvItemAdded, flow.EvFindingRecorded, flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+	if got := notices(t, result); got[0].ItemID != "I2" || got[0].Subject != "I1" || got[0].Title != "ACME-1 in Plan for 3h, threshold 2h, no open ask" {
+		t.Fatalf("notice = %+v", got)
+	}
+	h.clock.advance(2 * time.Hour)
+	wantEventTypes(t, h.stageAgeRound())
+	if n := len(h.item("I2").Watch.Findings); n != 1 {
+		t.Fatalf("findings on the opened item = %d", n)
+	}
+}

@@ -361,6 +361,8 @@ func renameFieldClassification() map[string]string {
 			Workstream.OwnFlowHealth{struct} Workstream.flowHealthNotices[]{struct} Workstream.flowHealthDrops[]{struct}
 			WorkstreamDefaults.FlowHealth{struct}
 			PartialFlowHealth.StoppedLoops{struct} PartialFlowHealth.StageAge{struct} PartialFlowHealth.DropStreak{struct}
+			PartialStageAgeCheck.PartialFlowHealthCheck{struct} PartialStageAgeCheck.Thresholds{struct}
+			State.itemStages{value}{struct} State.sliceStages{value}{struct}
 		`,
 
 		"identity": `
@@ -545,6 +547,9 @@ func renameFieldClassification() map[string]string {
 			RunnerCheckIn.Owner RunnerCheckIn.Runner RunnerCheckIn.Stage RunnerCheckIn.Workstream State.checkIns{key}{struct} State.checkIns{value}{struct}
 			checkInKey.owner checkInKey.runner checkInKey.stage checkInKey.workstream
 			State.itemOwnerAt{key} State.flagOwnedAt{key} State.reminders{key} State.reminders{value}{struct} waitReminderState.escalatedTo[]
+			PartialStageAgeThresholds.Backlog PartialStageAgeThresholds.Refine PartialStageAgeThresholds.Plan PartialStageAgeThresholds.Execute
+			PartialStageAgeThresholds.Test PartialStageAgeThresholds.Review PartialStageAgeThresholds.Deploy PartialStageAgeThresholds.Release
+			State.itemStages{key} State.sliceStages{key} stageMark.Stage Workstream.flowHealthHeld{key}
 		`,
 	} {
 		for _, field := range strings.Fields(fields) {

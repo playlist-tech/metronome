@@ -2,7 +2,10 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -49,7 +52,7 @@ func runFlowHealthLoop(t *testing.T, a *app, deps *flowHealthDeps, loop supervis
 	return supervise.LoopStatus{}
 }
 
-func TestInstanceLoopsAddAFlowHealthLoopPerWorkstreamThatNeverFiresYet(t *testing.T) {
+func TestInstanceLoopsAddAFlowHealthLoopPerWorkstream(t *testing.T) {
 	a, deps := flowHealthHarness(t)
 	cfg := instance.Config{Actor: "example", Workstreams: []instance.Workstream{{Name: "default"}}}
 	if loops := a.instanceLoops(cfg); len(loops) != 0 {
@@ -61,7 +64,7 @@ func TestInstanceLoopsAddAFlowHealthLoopPerWorkstreamThatNeverFiresYet(t *testin
 		t.Fatalf("loops = %+v", loops)
 	}
 	all := flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}
-	if _, err := deps.eng.SetWorkstreamFlowHealth(t.Context(), "operator", "", "default", flow.PartialFlowHealth{StoppedLoops: all, StageAge: all, DropStreak: all}); err != nil {
+	if _, err := deps.eng.SetWorkstreamFlowHealth(t.Context(), "operator", "", "default", flow.PartialFlowHealth{StoppedLoops: all, StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: all}, DropStreak: all}); err != nil {
 		t.Fatal(err)
 	}
 	seq := deps.eng.LastSeq()
@@ -147,6 +150,23 @@ func TestFlowHealthFlagParsing(t *testing.T) {
 	}
 }
 
+func TestStageAgeThresholdFlagParsing(t *testing.T) {
+	var settings flow.PartialFlowHealth
+	for _, value := range []string{"review=4h", "Backlog=off"} {
+		if err := setStageAgeThresholdFlag(&settings, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if thresholds := settings.StageAge.Thresholds; thresholds.Review == nil || *thresholds.Review != "4h" || thresholds.Backlog == nil || *thresholds.Backlog != "off" || thresholds.Plan != nil {
+		t.Fatalf("thresholds = %+v", thresholds)
+	}
+	for _, value := range []string{"review", "review=", "queue=4h"} {
+		if err := setStageAgeThresholdFlag(&settings, value); err == nil {
+			t.Fatalf("%s accepted", value)
+		}
+	}
+}
+
 func TestFlowHealthBoardLines(t *testing.T) {
 	lines := flowHealthLines(supervise.LoopStatus{FlowHealth: []supervise.FlowHealthCheck{
 		{Name: flow.FlowCheckStoppedLoops, Enabled: true, Findings: []supervise.FlowHealthFinding{{Key: "intake", Summary: "intake default stopped", Tier: 2}}},
@@ -156,5 +176,80 @@ func TestFlowHealthBoardLines(t *testing.T) {
 	want := []string{"stopped_loops: notifies only, 1 finding: intake default stopped (tier 2)", "stage_age: opens Backlog items, 0 findings", "drop_streak: off"}
 	if strings.Join(lines, "|") != strings.Join(want, "|") {
 		t.Fatalf("lines = %q", lines)
+	}
+}
+
+func TestFlowHealthStageAgeRoundNotifiesOnceWithAnItemLinkAndRecordsAFailedNotifier(t *testing.T) {
+	sink := filepath.Join(t.TempDir(), "notice.json")
+	cfg, err := instance.ParseWith([]byte(`{"version":1,"actor":"example","commands":[` +
+		`{"name":"chat","kind":"notify","command":["sh","-c","cat > ` + sink + `"]},` +
+		`{"name":"broken","kind":"notify","command":["false"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := cfg.LoopPolicy(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	engineConfig := flow.DefaultConfig()
+	engineConfig.Operators, engineConfig.Loops = []string{"operator"}, registry
+	eng, err := flow.NewEngine(t.Context(), engineConfig, store.NewMemory(), clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{out: io.Discard, errOut: io.Discard, now: clock, client: &api.Client{}}
+	deps := &flowHealthDeps{eng: eng, health: supervise.NewHealth(nil, nil), registry: registry, boardURL: "https://board.example.com"}
+	ctx := t.Context()
+	if _, err := eng.SetWorkstreamNotify(ctx, "operator", "", "default", []flow.NotifyTarget{{Notifier: "broken", Destination: "#oncall"}, {Notifier: "chat", Destination: "#flow"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.SetWorkstreamFlowHealth(ctx, "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{
+		PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(true)}, Thresholds: flow.PartialStageAgeThresholds{Backlog: new("4h")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.SyncBacklog(ctx, "test", "", "", []flow.BacklogItem{{Ref: "acme/app#7", Title: "Export", Owner: "pat"}}); err != nil {
+		t.Fatal(err)
+	}
+	loops := a.instanceLoops(instance.Config{Actor: "example", Workstreams: []instance.Workstream{{Name: "default"}}})
+	if len(loops) != 0 {
+		t.Fatalf("loops without serve deps = %d", len(loops))
+	}
+	a.flowHealth = deps
+	loops = a.instanceLoops(instance.Config{Actor: "example", Workstreams: []instance.Workstream{{Name: "default"}}})
+	deps.health.Register(loops)
+
+	now = now.Add(9 * time.Hour)
+	status := runFlowHealthLoop(t, a, deps, loops[0])
+	stageAge := status.FlowHealth[1]
+	if status.State != "healthy" || status.Summary != "1 of 3 checks on, 1 findings" || stageAge.Name != flow.FlowCheckStageAge || len(stageAge.Findings) != 1 ||
+		stageAge.Findings[0].Key != "I1" || stageAge.Findings[0].Summary != "acme/app#7 in Backlog for 9h, threshold 4h, no open ask" {
+		t.Fatalf("status = %+v", status)
+	}
+	if status.Notices == nil || status.Notices.Sent != 1 || status.Notices.Failed != 1 || !strings.Contains(status.Notices.LastError, "notifier broken for #oncall") {
+		t.Fatalf("notices = %+v", status.Notices)
+	}
+	var sent watchNotification
+	if data, err := os.ReadFile(sink); err != nil || json.Unmarshal(data, &sent) != nil {
+		t.Fatal(string(data), err)
+	}
+	if sent.Link != "https://board.example.com/items/I1" || sent.OpenedItem || sent.Watcher != flow.FlowHealthSource ||
+		sent.Text != "default: acme/app#7 in Backlog for 9h, threshold 4h, no open ask (tier 1). Flow health opened no Backlog item. https://board.example.com/items/I1" {
+		t.Fatalf("notification = %+v", sent)
+	}
+
+	now = now.Add(time.Hour)
+	status = runFlowHealthLoop(t, a, deps, loops[0])
+	if len(status.FlowHealth[1].Findings) != 1 || status.Notices.Sent != 1 || status.Notices.Failed != 1 {
+		t.Fatalf("a held finding notified again: %+v %+v", status.FlowHealth[1], status.Notices)
+	}
+	if _, err := eng.StartPlan(ctx, "test", "", "", "I1"); err != nil {
+		t.Fatal(err)
+	}
+	status = runFlowHealthLoop(t, a, deps, loops[0])
+	if len(status.FlowHealth[1].Findings) != 0 || status.State != "healthy" {
+		t.Fatalf("after leaving Backlog = %+v", status)
 	}
 }

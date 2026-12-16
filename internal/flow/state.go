@@ -599,6 +599,8 @@ type State struct {
 	proposalEvents  map[string]string
 	inReviewSeq     map[string]int64
 	inReviewAt      map[string]time.Time
+	itemStages      map[string]stageMark
+	sliceStages     map[string]stageMark
 	waitWorkstream  map[string]string
 	notified        map[string]time.Time
 	reminders       map[string]waitReminderState
@@ -639,6 +641,8 @@ func NewState() *State {
 		proposalEvents: map[string]string{},
 		inReviewSeq:    map[string]int64{},
 		inReviewAt:     map[string]time.Time{},
+		itemStages:     map[string]stageMark{},
+		sliceStages:    map[string]stageMark{},
 		waitWorkstream: map[string]string{},
 		notified:       map[string]time.Time{},
 		reminders:      map[string]waitReminderState{},
@@ -1250,6 +1254,7 @@ type Workstream struct {
 	stored              storedSettings
 	flowHealthNotices   []noticeMark
 	flowHealthDrops     []noticeMark
+	flowHealthHeld      map[string]time.Time
 	OwnPlanGate         *PlanGate                    `json:"-"`
 	OwnRelease          PartialReleaseSettings       `json:"-"`
 	OwnMerge            PartialMergeSettings         `json:"-"`

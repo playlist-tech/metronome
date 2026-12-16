@@ -1,0 +1,416 @@
+package flow
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	EvFlowFindingsHeld = "flow_findings_held"
+
+	StageAgeOff = "off"
+
+	minStageAgeThreshold = time.Minute
+	maxStageAgeThreshold = 720 * time.Hour
+	maxStageAgeRefBytes  = 100
+)
+
+type StageAgeThresholds struct {
+	Backlog string `json:"backlog,omitempty"`
+	Refine  string `json:"refine,omitempty"`
+	Plan    string `json:"plan,omitempty"`
+	Execute string `json:"execute,omitempty"`
+	Test    string `json:"test,omitempty"`
+	Review  string `json:"review,omitempty"`
+	Deploy  string `json:"deploy,omitempty"`
+	Release string `json:"release,omitempty"`
+}
+
+type PartialStageAgeThresholds struct {
+	Backlog *string `json:"backlog,omitempty"`
+	Refine  *string `json:"refine,omitempty"`
+	Plan    *string `json:"plan,omitempty"`
+	Execute *string `json:"execute,omitempty"`
+	Test    *string `json:"test,omitempty"`
+	Review  *string `json:"review,omitempty"`
+	Deploy  *string `json:"deploy,omitempty"`
+	Release *string `json:"release,omitempty"`
+}
+
+type StageAgeCheck struct {
+	FlowHealthCheck
+	Thresholds StageAgeThresholds `json:"thresholds"`
+}
+
+type PartialStageAgeCheck struct {
+	PartialFlowHealthCheck
+	Thresholds PartialStageAgeThresholds `json:"thresholds,omitzero"`
+}
+
+func (t *StageAgeThresholds) stage(name string) *string {
+	switch name {
+	case StageBacklog:
+		return &t.Backlog
+	case StageRefine:
+		return &t.Refine
+	case StagePlan:
+		return &t.Plan
+	case StageExecute:
+		return &t.Execute
+	case StageTest:
+		return &t.Test
+	case StageReview:
+		return &t.Review
+	case StageDeploy:
+		return &t.Deploy
+	case StageRelease:
+		return &t.Release
+	}
+	return nil
+}
+
+func (t *PartialStageAgeThresholds) stage(name string) **string {
+	switch name {
+	case StageBacklog:
+		return &t.Backlog
+	case StageRefine:
+		return &t.Refine
+	case StagePlan:
+		return &t.Plan
+	case StageExecute:
+		return &t.Execute
+	case StageTest:
+		return &t.Test
+	case StageReview:
+		return &t.Review
+	case StageDeploy:
+		return &t.Deploy
+	case StageRelease:
+		return &t.Release
+	}
+	return nil
+}
+
+func (t StageAgeThresholds) Threshold(stage string) (time.Duration, bool) {
+	value := t.stage(stage)
+	if value == nil || *value == "" || *value == StageAgeOff {
+		return 0, false
+	}
+	threshold, err := time.ParseDuration(*value)
+	return threshold, err == nil && threshold > 0
+}
+
+func stageAgeThresholdFields() []settingField[PartialFlowHealth, FlowHealthSettings] {
+	fields := make([]settingField[PartialFlowHealth, FlowHealthSettings], 0, len(StageVocabulary))
+	for _, stage := range StageVocabulary {
+		fields = append(fields, scalarSetting("flow_health.stage_age.thresholds."+stage,
+			func(p *PartialFlowHealth) **string { return p.StageAge.Thresholds.stage(stage) },
+			func(s *FlowHealthSettings) *string { return s.StageAge.Thresholds.stage(stage) }))
+	}
+	return fields
+}
+
+func (t *PartialStageAgeThresholds) normalise() error {
+	for _, stage := range StageVocabulary {
+		value := t.stage(stage)
+		if *value == nil {
+			continue
+		}
+		normal, err := normaliseStageAgeThreshold(**value)
+		if err != nil {
+			return fail(CodeInvalid, "flow_health.stage_age.thresholds.%s %s", stage, err)
+		}
+		*value = &normal
+	}
+	return nil
+}
+
+func normaliseStageAgeThreshold(value string) (string, error) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == StageAgeOff {
+		return StageAgeOff, nil
+	}
+	threshold, err := time.ParseDuration(value)
+	if err != nil || threshold < minStageAgeThreshold || threshold > maxStageAgeThreshold || threshold%time.Minute != 0 {
+		return "", fmt.Errorf("must be off or a whole-minute duration from 1m to 720h")
+	}
+	return threshold.String(), nil
+}
+
+type stageMark struct {
+	Stage string
+	At    time.Time
+}
+
+func (s *State) itemBoardStage(it *Item) string {
+	switch it.Status {
+	case ItemReady:
+		return StageBacklog
+	case ItemRefining:
+		return StageRefine
+	case ItemPlanning:
+		return StagePlan
+	case ItemDeploying:
+		return StageDeploy
+	case ItemAwaitingRelease:
+		if s.usesStage(it.Workstream, StageDeploy) {
+			return StageDeploy
+		}
+		return StageRelease
+	case ItemReleasing:
+		return StageRelease
+	}
+	return ""
+}
+
+func (s *State) sliceBoardStage(sl *Slice) string {
+	switch sl.Status {
+	case SliceRunning, SliceFlagged, SliceStalled:
+		return StageExecute
+	case SliceQueued:
+		if sl.HoldsExecute {
+			return StageExecute
+		}
+	case SliceSubmitted, SlicePROpen:
+		if s.usesStage(sl.Workstream, StageTest) {
+			return StageTest
+		}
+		return StageReview
+	case SliceInReview, SliceApproved:
+		return StageReview
+	}
+	return ""
+}
+
+func (s *State) markStages(at time.Time) {
+	for id, it := range s.Items {
+		markStage(s.itemStages, id, s.itemBoardStage(it), at)
+	}
+	for id, sl := range s.Slices {
+		markStage(s.sliceStages, id, s.sliceBoardStage(sl), at)
+	}
+	for id := range s.itemStages {
+		if s.Items[id] == nil {
+			delete(s.itemStages, id)
+		}
+	}
+	for id := range s.sliceStages {
+		if s.Slices[id] == nil {
+			delete(s.sliceStages, id)
+		}
+	}
+}
+
+func markStage(marks map[string]stageMark, id, stage string, at time.Time) {
+	if stage == "" {
+		delete(marks, id)
+		return
+	}
+	if marks[id].Stage != stage {
+		marks[id] = stageMark{Stage: stage, At: at}
+	}
+}
+
+func (s *State) StageAgeFindings(workstream string, now time.Time) []FlowFinding {
+	ws := s.Workstreams[workstream]
+	if ws == nil {
+		return nil
+	}
+	thresholds := ws.FlowHealthSettings().StageAge.Thresholds
+	asked := map[string]bool{}
+	for _, wait := range s.openWaits(workstream) {
+		if wait.Kind != "ask" {
+			continue
+		}
+		if wait.SliceID != "" {
+			asked[wait.SliceID] = true
+		} else {
+			asked[wait.ItemID] = true
+		}
+	}
+	var findings []FlowFinding
+	add := func(id string, it *Item, slice *Slice, mark stageMark) {
+		threshold, on := thresholds.Threshold(mark.Stage)
+		age := now.Sub(mark.At)
+		if !on || age <= threshold || asked[id] || asked[it.ID] {
+			return
+		}
+		subject := stageAgeRef(it)
+		details := fmt.Sprintf("Item %s has been in %s since %s.", it.ID, stageTitle(mark.Stage), mark.At.UTC().Format(time.RFC3339))
+		if slice != nil {
+			subject += fmt.Sprintf(" slice %d", slice.Seq)
+			details = fmt.Sprintf("Slice %s of item %s has been in %s since %s.", slice.ID, it.ID, stageTitle(mark.Stage), mark.At.UTC().Format(time.RFC3339))
+		}
+		findings = append(findings, FlowFinding{
+			Check: FlowCheckStageAge, Key: id, Tier: 1, ItemID: it.ID, Since: mark.At,
+			Summary: fmt.Sprintf("%s in %s for %s, threshold %s, no open ask", subject, stageTitle(mark.Stage), shortDuration(age), shortDuration(threshold)),
+			Details: details + " No open ask on it accounts for the wait.",
+		})
+	}
+	for id, mark := range s.itemStages {
+		if it := s.Items[id]; it != nil && it.Workstream == workstream {
+			add(id, it, nil, mark)
+		}
+	}
+	for id, mark := range s.sliceStages {
+		if sl := s.Slices[id]; sl != nil && sl.Workstream == workstream {
+			if it := s.Items[sl.ItemID]; it != nil {
+				add(id, it, sl, mark)
+			}
+		}
+	}
+	slices.SortFunc(findings, func(a, b FlowFinding) int {
+		if c := a.Since.Compare(b.Since); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Key, b.Key)
+	})
+	return findings
+}
+
+func stageAgeRef(it *Item) string {
+	ref := it.Ref
+	if ref == "" {
+		ref = it.ID
+	}
+	if len(ref) <= maxStageAgeRefBytes {
+		return ref
+	}
+	cut := maxStageAgeRefBytes
+	for cut > 0 && !utf8.RuneStart(ref[cut]) {
+		cut--
+	}
+	return ref[:cut] + "…"
+}
+
+func stageTitle(stage string) string {
+	if stage == "" {
+		return stage
+	}
+	return strings.ToUpper(stage[:1]) + stage[1:]
+}
+
+func shortDuration(d time.Duration) string {
+	d = d.Truncate(time.Minute)
+	hours, minutes := int(d/time.Hour), int(d%time.Hour/time.Minute)
+	switch {
+	case hours > 0 && minutes > 0:
+		return fmt.Sprintf("%dh%dm", hours, minutes)
+	case hours > 0:
+		return fmt.Sprintf("%dh", hours)
+	}
+	return fmt.Sprintf("%dm", minutes)
+}
+
+type heldFlowFinding struct {
+	Key   string    `json:"key"`
+	Since time.Time `json:"since"`
+}
+
+type flowFindingsHeld struct {
+	Workstream string            `json:"workstream"`
+	Held       []heldFlowFinding `json:"held,omitempty"`
+	Cleared    []string          `json:"cleared,omitempty"`
+}
+
+func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check string, findings []FlowFinding) (Result, error) {
+	return e.execute(ctx, SystemActor, "", func(d *decider) error {
+		r, err := d.newFlowRecorder(workstream)
+		if err != nil {
+			return err
+		}
+		setting, known := r.settings.Check(check)
+		if !known {
+			return fail(CodeInvalid, "unknown flow-health check %q", check)
+		}
+		current := map[string]FlowFinding{}
+		var order []string
+		for i, ff := range findings {
+			if ff.Check != check {
+				return fail(CodeInvalid, "finding %d: check %q is not %s", i+1, ff.Check, check)
+			}
+			if _, err := r.check(i, ff); err != nil {
+				return err
+			}
+			key := flowHealthKey(ff)
+			if _, seen := current[key]; !seen {
+				current[key] = ff
+				order = append(order, key)
+			}
+		}
+		event := flowFindingsHeld{Workstream: workstream}
+		ws := d.s.Workstreams[workstream]
+		for _, key := range slices.Sorted(maps.Keys(ws.flowHealthHeld)) {
+			if !strings.HasPrefix(key, check+".") {
+				continue
+			}
+			ff, firing := current[key]
+			if !firing || !setting.Enabled || !ff.Since.Equal(ws.flowHealthHeld[key]) {
+				event.Cleared = append(event.Cleared, key)
+			}
+			delete(current, key)
+		}
+		reported := 0
+		for i, key := range order {
+			ff, fresh := current[key]
+			if !fresh || reported >= maxFindingsPerBatch {
+				continue
+			}
+			if err := r.record(i, ff); err != nil {
+				return err
+			}
+			reported++
+			event.Held = append(event.Held, heldFlowFinding{Key: key, Since: ff.Since})
+		}
+		r.finish()
+		if len(event.Held) > 0 || len(event.Cleared) > 0 {
+			d.emit(EvFlowFindingsHeld, event)
+		}
+		return nil
+	})
+}
+
+func (s *State) HoldsFlowFindings(workstream, check string) bool {
+	ws := s.Workstreams[workstream]
+	if ws == nil {
+		return false
+	}
+	for key := range ws.flowHealthHeld {
+		if strings.HasPrefix(key, check+".") {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *State) applyFlowFindingsHeld(e Event) error {
+	var p flowFindingsHeld
+	if err := json.Unmarshal(e.Data, &p); err != nil {
+		return err
+	}
+	ws := s.Workstreams[p.Workstream]
+	if ws == nil {
+		return errUnknown("workstream", p.Workstream)
+	}
+	held := maps.Clone(ws.flowHealthHeld)
+	if held == nil {
+		held = map[string]time.Time{}
+	}
+	for _, key := range p.Cleared {
+		delete(held, key)
+		cleared := func(m noticeMark) bool { return m.Component == p.Workstream && m.Key == key }
+		ws.flowHealthNotices = slices.DeleteFunc(slices.Clone(ws.flowHealthNotices), cleared)
+		ws.flowHealthDrops = slices.DeleteFunc(slices.Clone(ws.flowHealthDrops), cleared)
+	}
+	for _, h := range p.Held {
+		held[h.Key] = h.Since
+	}
+	ws.flowHealthHeld = held
+	return nil
+}

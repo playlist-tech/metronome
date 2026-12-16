@@ -33,7 +33,7 @@ func TestFlowHealthSettingsInheritOwnThenDefaultsThenBuiltIn(t *testing.T) {
 		t.Fatalf("from defaults = %+v %v", view.FlowHealth, view.Sources)
 	}
 
-	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialFlowHealthCheck{Enabled: new(false)}, DropStreak: flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}}))
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(false)}}, DropStreak: flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}}))
 	view = workstreamView(h.reload(), "default")
 	if view.FlowHealth.StageAge.Enabled || view.Sources["flow_health.stage_age.enabled"] != flow.SettingSourceWorkstream ||
 		view.FlowHealth.DropStreak != (flow.FlowHealthCheck{Enabled: true, OpenItem: true}) || view.Sources["flow_health.drop_streak.open_item"] != flow.SettingSourceWorkstream {

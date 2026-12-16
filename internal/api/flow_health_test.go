@@ -39,7 +39,7 @@ func TestWorkstreamFlowHealthRoute(t *testing.T) {
 		t.Fatal(views, err)
 	}
 	view := views[0]
-	if view.FlowHealth != (flow.FlowHealthSettings{StageAge: flow.FlowHealthCheck{Enabled: true}}) ||
+	if view.FlowHealth != (flow.FlowHealthSettings{StageAge: flow.StageAgeCheck{FlowHealthCheck: flow.FlowHealthCheck{Enabled: true}}}) ||
 		view.Sources["flow_health.stage_age.enabled"] != flow.SettingSourceWorkstream || view.Sources["flow_health.stage_age.open_item"] != flow.SettingSourceBuiltIn ||
 		view.Sources["flow_health.stopped_loops.enabled"] != flow.SettingSourceBuiltIn {
 		t.Fatalf("view = %+v %v", view.FlowHealth, view.Sources)

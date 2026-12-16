@@ -43,7 +43,9 @@ func newWatchNotification(boardURL string, notice flow.WatchNotice, target flow.
 		Trigger: notice.Trigger, ItemID: notice.ItemID, OpenedItem: notice.ItemID != "", Destination: target.Destination,
 	}
 	if board := strings.TrimRight(boardURL, "/"); board != "" {
-		if n.ItemID != "" {
+		if notice.Subject != "" {
+			n.Link = board + "/items/" + url.PathEscape(notice.Subject)
+		} else if n.ItemID != "" {
 			n.Link = board + "/items/" + url.PathEscape(n.ItemID)
 		} else {
 			n.Link = board + "/?workstream=" + url.QueryEscape(n.Workstream)

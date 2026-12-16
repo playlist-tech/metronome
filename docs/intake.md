@@ -230,7 +230,11 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   check opens no Backlog item unless its `open_item` setting is on: by default a finding only notifies, with
   `item_id` empty, `opened_item` false and text that says flow health opened no Backlog item. With `open_item`
   on, a finding with the same summary and tier as the last one on its open item within the window is not recorded
-  again, and a finding dropped because Ready or its item is full is dropped once per key per window.
+  again, and a finding dropped because Ready or its item is full is dropped once per key per window. A
+  [stage-age](configuration.md#stage-age) finding is held instead while it keeps firing: it notifies once and
+  is not recorded again, even after the window, until the item or slice leaves the stage or an ask accounts for
+  the wait. Clearing forgets its notification marks, so it notifies again the next time it fires. Its
+  notification's `link` is the board page of the item it is about, not the workstream's board.
 
 ### Migrate open items to a stored source
 

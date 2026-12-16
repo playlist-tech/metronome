@@ -483,13 +483,14 @@ merge requirement.
 
 #### Flow health
 
-Flow health (Decided 2026-12-16; framework built, no check fires yet): `serve` runs one built-in loop of kind
+Flow health (Decided 2026-12-16; framework and `stage_age` built, `stopped_loops` and `drop_streak` not yet firing): `serve` runs one built-in loop of kind
 `flow_health` per workstream in the instance file, named `flow-health NAME`, every minute. A watcher command
 cannot see Metronome's own flow, so this loop runs inside `serve` and reads loop health, the engine's state and
 its run history directly. It has three checks, each off unless turned on:
 
 - `stopped_loops`: a loop of the workstream has stopped.
-- `stage_age`: work has waited in a stage too long.
+- `stage_age`: an item or slice has waited in a stage longer than that stage's threshold, with no open ask
+  that accounts for the wait (below).
 - `drop_streak`: work keeps being dropped.
 
 Each check has two settings, `flow_health.CHECK.enabled` and `flow_health.CHECK.open_item`, both false by
@@ -514,9 +515,36 @@ again, so a lasting condition adds one finding per window rather than one per ro
 summary is recorded as usual. A finding that would be dropped (Ready is full or its item holds 500 findings) is
 dropped once per key per window: later rounds within 24 hours of that drop record no further `findings_dropped`.
 Loop health and the Monitors dialog show each check's settings and the findings it holds after the latest
-round; a check that reports nothing is clear. In this release no check fires, so turning a check on changes only
-what loop health shows. `workstream_flow_health_set` is forward-only; rollback requires restoring a
-pre-upgrade backup.
+round; a check that reports nothing is clear. `stopped_loops` and `drop_streak` do not fire yet, so turning
+either on changes only what loop health shows. `workstream_flow_health_set` and `flow_findings_held` are
+forward-only; rollback requires restoring a pre-upgrade backup.
+
+Stage age: besides its two settings, `stage_age` has one threshold per stage,
+`flow_health.stage_age.thresholds.STAGE` for each of backlog, refine, plan, execute, test, review, deploy and
+release. Each is unset, which is off, by default and resolves like the other flow-health settings; a value is
+`off` or a whole-minute duration from 1m to 720h, stored as Go prints it (`4h0m0s`). `metronome workstream set
+NAME --flow-health-stage-age STAGE=DURATION|off` (or `{"stage_age":{"thresholds":{"review":"4h"}}}` on the same
+route) sets one, and `--inherit flow_health.stage_age.thresholds.STAGE` clears it. A threshold is its own
+setting: it is not, and never reads, the stall timeout that section 12 leaves Open, so a stage is checked only
+after someone turns its threshold on. The check fires for an item or slice that has been in a stage longer than
+that stage's threshold unless an open ask accounts for the wait: an open ask with an owner (an `ask:` wait in
+the wait model) on the slice, or on its item, suppresses the finding; a review wait on approvers does not. A
+slice's stage is its board column: Execute while it runs, is flagged or stalled, or is queued holding an
+Execute slot (Up next is no stage); Test while submitted or with its PR open, or Review while the workstream
+has Test off; Review while in review or approved. An item is checked on its own in Backlog (ready, not
+shelved), Refine, Plan, Deploy and Release; while it executes, its slices are checked instead. Time in a stage
+counts from the event that put the item or slice there and is rebuilt from the event log on replay. A finding's
+key is the item or slice ID, so its dedupe key value is `stage_age.ID`; its tier is 1; its summary says why it
+fired, for example `acme/app#7 slice 2 in Review for 9h, threshold 4h, no open ask`; and its notification
+links to the item's board page (`BOARD_URL/items/ITEM`) for an item or one of its slices, even when the
+finding also opened a Backlog item. A stage-age finding is held while it keeps firing: later rounds neither
+notify nor record it again, including after the 24-hour window. It clears, recorded in a `flow_findings_held`
+event, when the item or slice leaves the stage, when an ask that accounts for the wait opens, or when the check
+is turned off. Clearing also forgets the finding's notification and drop marks, so when it next fires it
+notifies again; with `open_item` on, a finding within 24 hours of the last one for that key joins the item it
+opened before and notifies only on a tier escalation. An item or slice that moves straight to another stage it
+has also outstayed clears in one round and fires in the next. Each round sends at most 100 new stage-age
+findings, oldest first; the rest fire in later rounds.
 
 ## 3. Orchestrator and WIP limits
 
