@@ -1,13 +1,50 @@
 {
   "request": "cg-4db04a32",
   "status": "running",
-  "ask": "AB#1606145 — make failed draft promotions visible (opt-in) in playlist-tech/metronome; one draft PR off main at 75c5d61.",
-  "investigation": {},
+  "ask": "AB#1606145 \u2014 make failed draft promotions visible (opt-in) in playlist-tech/metronome; one draft PR off main at 75c5d61; requester merges.",
+  "investigation": {
+    "playlist-tech/metronome": {
+      "default_branch": "main",
+      "head": "75c5d61",
+      "build": "Go module (go.mod), go1.26; CI GitHub Actions .github/workflows/ci.yml: gofmt -l, go vet ./..., go test -race ./... (ubuntu+macos), postgres job, windows subset",
+      "codeowners": "no CODEOWNERS file at repo root or .github/",
+      "ci": "GitHub Actions",
+      "facts": [
+        "promoteDraft internal/github/draft_promotion.go:77-101; failure notes at :87 (history) and :96 (mark); called from internal/github/poll.go:607",
+        "review settings: internal/flow/review.go:299-332 (ReviewSettings, DefaultReviewSettings), :404-420 PartialReviewSettings, :573 MergeWith promote_drafts, :704 hold_ask_after range, :727-746 SetReviewSettings",
+        "settings registry reviewFields internal/flow/settings.go:171; inherit path closes reply asks at :385-387",
+        "workstream_review_set replay defaults internal/flow/events.go:603-616; golden event bytes in internal/flow/ai_reviewer_check_runs_test.go:53-78 (TestAIReviewerCheckRunsReplay)",
+        "analogue: ReviewHold record/clear/ask internal/flow/review_hold.go and internal/github/review_hold.go; routes internal/api/server.go:829-836",
+        "AskType constants internal/flow/state.go:49-58; Slice.ReviewHold state.go:318",
+        "tick internal/flow/commands.go:2536, reply-ask closure :2637-2645, raiseFlag :2690-2696, closeOpenFlags :2714",
+        "status SLICE internal/cli/criteria.go:125-201; board JSON api.Board.Slices []flow.Slice internal/api/server.go:39",
+        "GH.call redacts errors internal/github/project.go:46-61; githubapp.Redact internal/githubapp/app.go:639",
+        "rename inventory internal/flow/rename.go:262, tests internal/flow/rename_internal_test.go:50,298,567",
+        "AskIDs only from AskReview (poll.go:340-345, item_dependencies.go:259-266) so a new ask type does not block promotion",
+        "PR #667 touches SPEC.md, docs/runners.md (release sections), internal/api/server.go (releaseHistory), internal/cli release files, ui/"
+      ]
+    }
+  },
   "questions": [],
   "answers": null,
-  "assumptions": [],
-  "spec_rounds": 0,
-  "spec_tests": [],
+  "assumptions": [
+    "Settings named review.promotion_failures (off|record|ask) and review.promotion_failure_ask_after (default 15m, 1m-7d); zero values mean defaults so off-path event bytes are unchanged",
+    "New ask type 'promotion' (AskReply cannot be reused: the tick closes reply asks when ReviewHold is nil); no timeout, not answerable, closes itself",
+    "Ask raised by the engine tick; tick also clears stale records as a safety net",
+    "Record keeps Since across reason changes for the same PR/head; at most one ask per record",
+    "Reason = promoter error (GH.call-redacted) + githubapp.Redact, one line, capped at 300 runes; engine refuses longer",
+    "No instance-config wiring in this PR; no ui/ changes",
+    "No CODEOWNERS file exists; the requester's 'code owner approves' step is theirs"
+  ],
+  "spec_rounds": 1,
+  "spec_tests": [
+    {
+      "round": 1,
+      "traceability": "pass: R1-R9 each have >=1 check (R1:A1,A2 R2:A3,A4 R3:A5 R4:A6 R5:A3 R6:A7 R7:A8 R8:A9 R9:A10); every check names a requirement and playlist-tech/metronome",
+      "grounding": "pass: all named existing files/symbols found by grep at 75c5d61 (see investigation.facts); new files/tests/routes/events marked as created by this change",
+      "review": "pending"
+    }
+  ],
   "spec_reopened": false,
   "builders": [],
   "pull_requests": []
