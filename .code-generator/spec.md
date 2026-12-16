@@ -173,8 +173,18 @@ and `ui/` in different hunks; keep edits in those files local to the lines named
   `/v1/board` slice JSON.
 - R8 (playlist-tech/metronome): docs updated (`docs/configuration.md`, `docs/runners.md` sources list and Draft
   promotion section, `SPEC.md:1448`); rename inventory covers the new repo-bearing field.
-- R9 (playlist-tech/metronome): repository CI passes (gofmt, vet, race tests); one draft PR whose body follows the
-  ask's rules; ≤1000 non-generated changed lines (aim ≤600).
+- R9 (playlist-tech/metronome): repository CI passes (gofmt, vet, race tests) and the `CONTRIBUTING.md` "Before you
+  push" checks pass (`gofmt -l .`, `go build ./...`, `go vet ./...`, `go test` of `./internal/flow ./internal/api
+  ./internal/github ./internal/instance` plus every touched package); ≤1000 non-generated changed lines (aim ≤600;
+  over 1000 → propose a `record`-first / `ask`-second split and stop before pushing). ONE PR, opened as a draft at
+  creation and never re-drafted or otherwise state-changed afterwards. Body written from
+  `.github/PULL_REQUEST_TEMPLATE.md` keeping all its headings (Summary, Files Changed, Security Impact, Decisions,
+  Open questions); Summary cites AB#1606145, what it adds, that it is off by default and that a workstream owner turns
+  it on with a workstream setting change; the heading is exactly `## Security Impact` with the option
+  `- [x] The security impact is documented below` ticked and the other unticked, documenting that GitHub error text
+  is stored in state and shown in status/board/ask text, redacted and capped at 300 runes; any "user confirms at
+  review" line goes under the heading; no Slack links; nothing organisation-specific (AGENTS.md "Keep it generic");
+  no new code comments beyond AGENTS.md's rule.
 
 ## Acceptance checks
 
@@ -212,7 +222,8 @@ All checks run in `playlist-tech/metronome`. Test names are created by this chan
   docs/runners.md SPEC.md` finds each file.
 - A10 — R9 — level 2 — `test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...` (the `ci.yml` steps) pass
   locally, and the PR's GitHub Actions `ci.yml` checks are green; `git diff --stat origin/main` shows ≤1000
-  non-generated lines; the PR is a draft and its body has the exact `## Security Impact` heading.
+  non-generated lines; the PR is a draft; its body has every template heading, the exact `## Security Impact`
+  heading with only the second option ticked, a Decisions and an Open questions section, and no Slack link.
 
 ## Out of scope
 
