@@ -152,6 +152,7 @@ func (e *Engine) RecordFlowFindings(ctx context.Context, workstream string, find
 		settings := ws.FlowHealthSettings()
 		spec := d.s.flowHealthSpec(d, workstream)
 		batch := newFindingBatch(d, workstream, FlowHealthSource, spec)
+		recorded := map[clusterKey]Finding{}
 		for i, ff := range findings {
 			check, known := settings.Check(ff.Check)
 			if !known {
@@ -170,11 +171,15 @@ func (e *Engine) RecordFlowFindings(ctx context.Context, workstream string, find
 			if err := f.validate(spec); err != nil {
 				return fail(CodeInvalid, "finding %d: %s", i+1, err.(*Error).Message)
 			}
+			key := clusterKey{component: workstream, key: f.Attributes[FlowHealthDedupeKey]}
 			if check.OpenItem {
+				if batch.repeatsLastFinding(key, f, recorded) {
+					continue
+				}
 				batch.record(f)
+				recorded[key] = f
 				continue
 			}
-			key := clusterKey{component: workstream, key: f.Attributes[FlowHealthDedupeKey]}
 			batch.notify(NotifyNewCluster, key, "", f, tier)
 		}
 		if batch.readyFull > 0 {
@@ -182,6 +187,18 @@ func (e *Engine) RecordFlowFindings(ctx context.Context, workstream string, find
 		}
 		return nil
 	})
+}
+
+func (b *findingBatch) repeatsLastFinding(key clusterKey, f Finding, recorded map[clusterKey]Finding) bool {
+	last, ok := recorded[key]
+	if !ok {
+		it := b.d.s.findingCluster(b.workstream, b.source, key, b.d.now, b.spec.WindowDuration())
+		if it == nil || len(it.Watch.Findings) == 0 {
+			return false
+		}
+		last = it.Watch.Findings[len(it.Watch.Findings)-1]
+	}
+	return last.Summary == f.Summary && findingTier(last) == findingTier(f)
 }
 
 func (s *State) noticeMarks(workstream, source string) []noticeMark {

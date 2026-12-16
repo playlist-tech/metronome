@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -115,4 +116,55 @@ func TestFlowFindingsOpenItemsWhenTheCheckAsks(t *testing.T) {
 	wantCode(t, err, flow.CodeInvalid)
 	_, err = h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{{Check: flow.FlowCheckDropStreak, Summary: "no key"}})
 	wantCode(t, err, flow.CodeInvalid)
+}
+
+func TestFlowFindingsOpenItemRecordsAPersistentFindingOncePerWindow(t *testing.T) {
+	h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = notifyTestPolicy{} })
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StoppedLoops: flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}}))
+	stopped := []flow.FlowFinding{flowFinding(flow.FlowCheckStoppedLoops, "intake", "intake stopped")}
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", stopped)), flow.EvItemAdded, flow.EvFindingRecorded)
+	for range 5 {
+		h.clock.advance(time.Minute)
+		wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", stopped)))
+	}
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{stopped[0], stopped[0]})))
+	h.eng = h.reload()
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", stopped)))
+	if n := len(h.item("I1").Watch.Findings); n != 1 {
+		t.Fatalf("findings = %d", n)
+	}
+
+	escalated := flowFinding(flow.FlowCheckStoppedLoops, "intake", "intake stopped")
+	escalated.Tier = 3
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{escalated, escalated})), flow.EvFindingRecorded)
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{escalated})))
+	if it := h.item("I1"); len(it.Watch.Findings) != 2 || it.PredictedTier != 3 {
+		t.Fatalf("after escalation = %d findings, tier %d", len(it.Watch.Findings), it.PredictedTier)
+	}
+
+	h.clock.advance(flow.DefaultWatchWindow + time.Minute)
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{escalated})), flow.EvItemAdded, flow.EvFindingRecorded)
+	if it := h.item("I2"); it.Watch == nil || len(it.Watch.Findings) != 1 {
+		t.Fatalf("after window = %+v", it)
+	}
+}
+
+func TestFlowFindingsOpenItemDoesNotRepeatDropsOnceTheItemIsFull(t *testing.T) {
+	h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = notifyTestPolicy{} })
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{DropStreak: flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}}))
+	for round := range 5 {
+		batch := make([]flow.FlowFinding, 100)
+		for i := range batch {
+			batch[i] = flowFinding(flow.FlowCheckDropStreak, "ready", fmt.Sprintf("drop streak %d", round*100+i))
+		}
+		h.ok(h.eng.RecordFlowFindings(ctx(), "default", batch))
+	}
+	if n := len(h.item("I1").Watch.Findings); n != 500 {
+		t.Fatalf("findings = %d", n)
+	}
+	full := []flow.FlowFinding{flowFinding(flow.FlowCheckDropStreak, "ready", "drop streak past full")}
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", full)), flow.EvFindingsDropped)
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{flowFinding(flow.FlowCheckDropStreak, "ready", "drop streak 499")})))
+	h.clock.advance(time.Minute)
+	wantEventTypes(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{flowFinding(flow.FlowCheckDropStreak, "ready", "drop streak 499")})))
 }

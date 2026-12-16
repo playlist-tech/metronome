@@ -228,7 +228,9 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   credential check. The rules above apply as for a watcher with the default 24-hour window and no rate limit,
   including the 30 second budget per round and counting failures in the loop's `notifications`. A flow-health
   check opens no Backlog item unless its `open_item` setting is on: by default a finding only notifies, with
-  `item_id` empty, `opened_item` false and text that says flow health opened no Backlog item.
+  `item_id` empty, `opened_item` false and text that says flow health opened no Backlog item. With `open_item`
+  on, a finding with the same summary and tier as the last one on its open item within the window is not recorded
+  again.
 
 ### Migrate open items to a stored source
 
