@@ -1,0 +1,14 @@
+{
+  "request": "cg-4db04a32",
+  "status": "running",
+  "ask": "AB#1606145 — make failed draft promotions visible (opt-in) in playlist-tech/metronome; one draft PR off main at 75c5d61.",
+  "investigation": {},
+  "questions": [],
+  "answers": null,
+  "assumptions": [],
+  "spec_rounds": 0,
+  "spec_tests": [],
+  "spec_reopened": false,
+  "builders": [],
+  "pull_requests": []
+}
