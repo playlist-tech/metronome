@@ -217,3 +217,23 @@ func TestReworkGuardIgnoresPushedHeadOfReleasedSlice(t *testing.T) {
 		t.Fatalf("a manual push to a released slice must not rerun or ask: %v", step)
 	}
 }
+
+// A person pushes a still-red head while a re-run at the recorded head is in flight: the re-run no longer describes the
+// live head, so the guard releases the hold instead of leaving the slice unclaimable with nothing able to decide.
+func TestReworkGuardReleasesRerunWhenHeadMovesDuringRerun(t *testing.T) {
+	sl, snap, now := guardFixture()
+	sl.FailedHead = "aaa"
+	sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", At: now, FailedAt: snap.FailedAt, Guard: flow.ReworkGuardRerun}
+	snap.HeadSHA = "bbb"
+	if !sl.ReworkGuardHeld() {
+		t.Fatal("fixture must hold the slice for the in-flight re-run")
+	}
+	step := ReworkGuardStep(sl, snap, now.Add(time.Second))
+	if step.Kind != "release" || !strings.Contains(step.Detail, "head moved") {
+		t.Fatalf("a head pushed during the re-run must release the hold: %v", step)
+	}
+	snap.ChecksRead = false
+	if step := ReworkGuardStep(sl, snap, now.Add(time.Second)); step.Kind != "release" {
+		t.Fatalf("an unreadable required set must not keep a stale re-run hold: %v", step)
+	}
+}

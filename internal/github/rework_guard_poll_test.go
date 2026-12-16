@@ -345,3 +345,27 @@ func TestPollReworkGuardIgnoresPushedHeadOfReleasedSlice(t *testing.T) {
 		t.Fatal("released slice must stay claimable after a person's push")
 	}
 }
+
+// A person pushes a still-red head while the guard's re-run at the recorded head is in flight: the poller releases the
+// hold at the pushed head rather than leaving the slice unclaimable, and does not re-run or ask at that head.
+func TestPollReworkGuardReleasesRerunWhenPersonPushesDuringRerun(t *testing.T) {
+	fixture := guardedFixture(t)
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	if current := slice(t, fixture.engine); !current.ReworkGuardHeld() || fixture.merges.reruns != 1 {
+		t.Fatal(current.ReworkGuard, fixture.merges)
+	}
+	if _, ok := claimGuarded(t, fixture); ok {
+		t.Fatal("slice claimed while the guard's re-run is in flight")
+	}
+	fixture.head = "bbb"
+	fixture.checks("FAILURE", "2026-12-01T09:01:30Z")
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	current := slice(t, fixture.engine)
+	if current.ReworkGuardHeld() || fixture.merges.reruns != 1 || openAsks(fixture) != 0 {
+		t.Fatal(current.ReworkGuard, fixture.merges, openAsks(fixture))
+	}
+	wantRecorded(t, pollMerge(t, fixture.poller))
+	if _, ok := claimGuarded(t, fixture); !ok {
+		t.Fatal("slice must be claimable once the hold is released")
+	}
+}

@@ -14,7 +14,7 @@ import (
 // ReworkGuardStep decides what to do when a rework run for failing checks ended and the head the provider reports is
 // still red: the recorded head, or a new head the run pushed that reconcile has not recorded because it is not green.
 // The provider reports the head, checks and rerun capability; the tracker decides. It returns a Step of kind
-// "rerun" (re-run the failed required checks once for this head), "release" (the re-run failed again or went quiet, or
+// "rerun" (re-run the failed required checks once for this head), "release" (the re-run failed again or went quiet, the head moved while it was in flight, or
 // the held head's required checks no longer fail, so rework may queue as before), "ask" (no re-run is possible, the one re-run is spent, or another no-commit run ended
 // after an answered ask at this head), "wait", or "unread" (the required set or rerun capability could not be read, so
 // nothing fires and the slice stays held). Draft PRs are guarded like any other open PR.
@@ -25,6 +25,11 @@ func ReworkGuardStep(sl flow.Slice, snap *Snapshot, now time.Time) Step {
 	}
 	attempt := sl.ReworkGuard
 	atHead := attempt != nil && attempt.HeadSHA == snap.HeadSHA
+	if attempt != nil && attempt.Guard == flow.ReworkGuardRerun && !attempt.Resolved && !atHead && sl.ReworkGuardHeld() {
+		// The provider's head moved while the re-run was in flight (a person pushed), so the re-run no longer describes
+		// the live head and its result would never arrive; lift the hold rather than leave the slice unclaimable.
+		return Step{Kind: "release", Detail: "head moved while the re-run was in flight"}
+	}
 	if atHead && attempt.Guard == flow.ReworkGuardRerun && !attempt.Resolved {
 		if snap.ChecksRead && snap.HeadChecks == ChecksFailure && snap.FailedAt.After(attempt.FailedAt) {
 			return Step{Kind: "release", Detail: "failed again after re-run"}

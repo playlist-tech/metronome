@@ -2776,7 +2776,7 @@ while the head and failure are unchanged. The guard acts on the head the provide
 records a new head during rework only once its checks are green, so a run that pushed a still-red head and then ended leaves the
 recorded head at the head rework was sent back for. While the slice is held for that finished run (or its rerun at the provider's head is in flight), the tracker treats the provider's head as the head the run
 finished on: it holds the slice and reruns once, asks once, or releases at that head exactly as above, rather than holding with
-nothing able to decide. Once the hold is lifted the slice is claimable and the guard follows only the recorded head: a still-red head a person pushes to it afterwards is not a run's result, so it triggers no rerun and no ask. When the required set or rerun capability cannot be read, no
+nothing able to decide. If a person pushes a different head while a rerun is in flight, that rerun no longer describes the live head, so the guard releases the hold at once rather than waiting out the grace period; the slice becomes claimable and the pushed head triggers no rerun and no ask. Once the hold is lifted the slice is claimable and the guard follows only the recorded head: a still-red head a person pushes to it afterwards is not a run's result, so it triggers no rerun and no ask. When the required set or rerun capability cannot be read, no
 rerun and no ask fire, the slice stays held and the poll health notice records the incomplete read (fail closed). The after-approval rerun policy and its record are unchanged.
 
 `merge.approvers` is an owner-authored deterministic delegation rule, consistent with “rules decide

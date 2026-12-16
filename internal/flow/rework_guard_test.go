@@ -364,3 +364,23 @@ func TestReworkGuardIgnoresPushedHeadOfReleasedSlice(t *testing.T) {
 		t.Fatal("released slice was not claimable")
 	}
 }
+
+// A person pushing a still-red head while a re-run at the recorded head is in flight leaves that re-run describing a head
+// that is no longer the provider's; the guard must be able to decide at the pushed head so the hold can be lifted.
+func TestReworkGuardReleasesRerunHoldAtHeadPushedDuringRerun(t *testing.T) {
+	h, id, head := finishedRework(t)
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: head, Kind: flow.ReworkGuardRerun, FailedAt: h.clock.Now()}))
+	pushed := "sha-person"
+	sl := h.slice(id)
+	if !sl.ReworkGuardHeld() || sl.ReworkGuardPending() || !sl.ReworkGuardHead(pushed) {
+		t.Fatalf("an in-flight re-run must let the guard decide at the pushed head: %+v", sl.ReworkGuard)
+	}
+	noClaim(t, h, "claimed while the re-run is in flight")
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: pushed, Kind: flow.ReworkGuardRelease, Detail: "head moved while the re-run was in flight"}))
+	if sl := h.slice(id); sl.ReworkGuardHeld() || sl.ReworkGuardHead(pushed) {
+		t.Fatalf("the release must lift the hold and stop following the pushed head: %+v", sl.ReworkGuard)
+	}
+	if h.claim("fixer").SliceID != id {
+		t.Fatal("released slice was not claimable")
+	}
+}
