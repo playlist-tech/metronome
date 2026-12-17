@@ -91,3 +91,101 @@ func TestBoardSlicesCarryCycleTimeSplit(t *testing.T) {
 		t.Fatalf("incomplete-read slice cycle time = %+v", got)
 	}
 }
+
+type cycleBoard struct {
+	t      *testing.T
+	now    time.Time
+	client api.Client
+}
+
+func newCycleBoard(t *testing.T) *cycleBoard {
+	t.Helper()
+	b := &cycleBoard{t: t, now: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
+	cfg := operatedConfig()
+	cfg.Lease = time.Hour
+	eng, err := flow.NewEngine(t.Context(), cfg, store.NewMemory(), func() time.Time { return b.now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(api.Handler(eng))
+	t.Cleanup(server.Close)
+	b.client = api.Client{BaseURL: server.URL, HTTP: server.Client(), Actor: "github"}
+	return b
+}
+
+func (b *cycleBoard) post(path string, body any) {
+	b.t.Helper()
+	var result flow.Result
+	if err := b.client.Post(b.t.Context(), path, "", body, &result); err != nil {
+		b.t.Fatal(path, err)
+	}
+}
+
+func (b *cycleBoard) cycle(id string) *flow.CycleTime {
+	b.t.Helper()
+	var board api.Board
+	if err := b.client.Get(b.t.Context(), "/v1/board", &board); err != nil {
+		b.t.Fatal(err)
+	}
+	for _, sl := range board.Slices {
+		if sl.ID == id {
+			return sl.CycleTime
+		}
+	}
+	b.t.Fatalf("slice %s not on the board", id)
+	return nil
+}
+
+func TestBoardAdoptedSliceHasNoCycleTimeAfterReworkPush(t *testing.T) {
+	b := newCycleBoard(t)
+	b.post("/v1/github/adopt", api.AdoptRequest{Repo: "acme/app", Number: 12, HeadRepo: "acme/app", Branch: "feature-x", HeadSHA: "abc", Author: "pat", Title: "Export"})
+	pr := api.GitHubRequest{SliceID: "I1.1", Repo: "acme/app", Number: 12, HeadSHA: "abc", Success: true, Ready: true}
+	b.post("/v1/github/checks", pr)
+	b.post("/v1/github/ready-for-review", pr)
+	pr.Success, pr.Ready = false, false
+	b.post("/v1/github/checks", pr)
+	b.post("/v1/claims", api.ClaimRequest{RunnerID: "fixer"})
+	b.now = b.now.Add(10 * time.Minute)
+	b.post("/v1/runs/R1/submit", api.SubmitRequest{Branch: "feature-x"})
+	pr.HeadSHA = "def"
+	b.post("/v1/github/pr-opened", pr)
+	if got := b.cycle("I1.1"); got != nil {
+		t.Fatalf("adopted slice reports a cycle time from a rework push after review: %+v", got)
+	}
+}
+
+func TestBoardBaseRedClearDuringGuardAskStaysUnattributed(t *testing.T) {
+	b := newCycleBoard(t)
+	b.post("/v1/backlog/sync", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat"}}})
+	b.post("/v1/plan/start", api.PlanStartRequest{ItemID: "I1"})
+	b.client.Actor = "planner"
+	b.post("/v1/items/I1/plan/propose", api.ProposeRequest{Approver: "merger", Slices: []flow.SliceSpec{{Title: "Export", Repo: "acme/app"}}})
+	b.client.Actor = "github"
+	b.post("/v1/items/I1/plan/approve", api.ApproveRequest{})
+	b.post("/v1/claims", api.ClaimRequest{RunnerID: "runner"})
+	b.post("/v1/runs/R1/submit", api.SubmitRequest{Branch: "export"})
+	pr := api.GitHubRequest{SliceID: "I1.1", Repo: "acme/app", Number: 7, HeadSHA: "aaa"}
+	b.post("/v1/github/pr-opened", pr)
+	b.now = b.now.Add(3 * time.Minute)
+	b.post("/v1/github/checks", pr)
+	b.post("/v1/claims", api.ClaimRequest{RunnerID: "fixer"})
+	b.now = b.now.Add(7 * time.Minute)
+	b.post("/v1/runs/R2/release", api.ReleaseRequest{})
+	ask := pr
+	ask.Reason, ask.Detail = flow.ReworkGuardAsk, "lint (cannot re-run)"
+	b.post("/v1/github/rework-guard", ask)
+	b.now = b.now.Add(5 * time.Minute)
+	base := pr
+	base.BaseSHA, base.BaseChecks = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", []flow.BaseCheck{{Name: "lint", State: flow.BaseCheckFailure}}
+	b.post("/v1/github/base-checks", base)
+	b.now = b.now.Add(4 * time.Minute)
+	base.BaseSHA, base.BaseChecks = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", []flow.BaseCheck{{Name: "lint", State: flow.BaseCheckSuccess}}
+	b.post("/v1/github/base-checks", base)
+	b.now = b.now.Add(6 * time.Minute)
+	b.post("/v1/github/checks", pr)
+
+	got := b.cycle("I1.1")
+	if got == nil || got.WaitingOnCISeconds != 3*60 || got.ReworkRunsSeconds != 7*60 || got.RerunsSeconds != 0 || got.UnattributedSeconds != 15*60 {
+		t.Fatalf("guard-ask time moved out of unattributed when the base-red hold cleared: %+v", got)
+	}
+}

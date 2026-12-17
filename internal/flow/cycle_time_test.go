@@ -140,3 +140,79 @@ func TestCycleTimeNotMeasuredWithoutAnObservedOpen(t *testing.T) {
 		t.Fatalf("same-instant open and ready must measure zero: %+v", c)
 	}
 }
+
+func TestCycleTimeNotStartedForAdoptedPROrPushAfterReview(t *testing.T) {
+	h := newHarness(t, nil)
+	req := adoption()
+	h.ok(h.eng.AdoptPR(ctx(), "github", "", req))
+	h.ok(h.eng.PROpened(ctx(), "github", "", "I1.1", req.Repo, req.Number, "abd"))
+	if c := sliceCycle(t, h.eng, "I1.1"); c != nil {
+		t.Fatalf("an adopted PR has no observed open, so a push to it must not start the clock: %+v", c)
+	}
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", "I1.1", "abd", true))
+	h.ok(h.eng.ReadyForReview(ctx(), "github", "", "I1.1"))
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", "I1.1", "abd", false))
+	claim := h.claim("example")
+	h.clock.advance(10 * time.Minute)
+	h.ok(h.eng.Submit(ctx(), "agent", "", claim.RunID, req.Branch))
+	h.ok(h.eng.PROpened(ctx(), "github", "", "I1.1", req.Repo, req.Number, "def"))
+	if sl := h.slice("I1.1"); sl.Status != flow.SlicePROpen {
+		t.Fatalf("rework push must reopen the slice for this test to mean anything: %s", sl.Status)
+	}
+	if c := sliceCycle(t, h.eng, "I1.1"); c != nil {
+		t.Fatalf("a rework push after review started a measurement: %+v", c)
+	}
+	h.eng = h.reload()
+	if c := sliceCycle(t, h.eng, "I1.1"); c != nil {
+		t.Fatalf("replay started a measurement: %+v", c)
+	}
+}
+
+func TestCycleTimeBaseRedClearDuringGuardAskStaysUnattributed(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("runner").SliceID
+	h.ok(h.eng.Submit(ctx(), "runner", "", h.slice(id).RunID, "metronome/"+id))
+	h.ok(h.eng.PROpened(ctx(), "github", "", id, "acme/app", 10, "sha-1"))
+	h.clock.advance(3 * time.Minute)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-1", false))
+	run := h.claim("fixer")
+	h.clock.advance(7 * time.Minute)
+	h.ok(h.eng.ReleaseRun(ctx(), "fixer", "", run.RunID))
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: "sha-1", Kind: flow.ReworkGuardAsk, Detail: "lint (cannot re-run)"}))
+	h.clock.advance(5 * time.Minute)
+	h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, "sha-1", baseA, "lint", flow.BaseCheckFailure)))
+	h.clock.advance(4 * time.Minute)
+	h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, "sha-1", baseB, "lint", flow.BaseCheckSuccess)))
+	if asks := openDecideAsks(h, id); len(asks) != 1 || h.slice(id).BaseRed != nil {
+		t.Fatalf("want the guard's ask still open after the base-red hold cleared: %+v", asks)
+	}
+	h.clock.advance(6 * time.Minute)
+	c := sliceCycle(t, h.eng, id)
+	if c.Phase != flow.CyclePhaseWaiting {
+		t.Fatalf("clearing the base-red hold left the guard's ask: %+v", c)
+	}
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-1", false))
+	wantCycleSplit(t, sliceCycle(t, h.eng, id), 3*time.Minute, 7*time.Minute, 0, 15*time.Minute)
+}
+
+func TestCycleTimeBaseRedClearWithoutAskReturnsToCI(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("runner").SliceID
+	h.ok(h.eng.Submit(ctx(), "runner", "", h.slice(id).RunID, "metronome/"+id))
+	h.ok(h.eng.PROpened(ctx(), "github", "", id, "acme/app", 10, "sha-1"))
+	h.clock.advance(2 * time.Minute)
+	h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, "sha-1", baseA, "build", flow.BaseCheckFailure)))
+	h.clock.advance(5 * time.Minute)
+	h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, "sha-1", baseB, "build", flow.BaseCheckSuccess)))
+	h.clock.advance(4 * time.Minute)
+	c := sliceCycle(t, h.eng, id)
+	if c.Phase != flow.CyclePhaseWaitingOnCI {
+		t.Fatalf("a cleared base-red hold with no ask open must return to waiting on CI: %+v", c)
+	}
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-1", true))
+	wantCycleSplit(t, sliceCycle(t, h.eng, id), 6*time.Minute, 0, 0, 5*time.Minute)
+}

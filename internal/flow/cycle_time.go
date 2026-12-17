@@ -27,7 +27,10 @@ type CycleTime struct {
 	UnattributedSeconds int64     `json:"unattributed_seconds"`
 	IncompleteRead      bool      `json:"incomplete_read,omitempty"`
 
-	head         string
+	head string
+	// asked is set while the rework loop guard's ask is the latest thing the slice waits on. A base-red hold or an
+	// incomplete report raised over the ask shares its unattributed time, and clearing either returns to the ask.
+	asked        bool
 	ci           time.Duration
 	rework       time.Duration
 	rerun        time.Duration
@@ -62,6 +65,22 @@ func (c *CycleTime) enter(phase string, at time.Time) {
 	c.UnattributedSeconds = int64(c.unattributed / time.Second)
 }
 
+// move enters a phase that replaces whatever the slice was waiting on, including an open loop-guard ask.
+func (c *CycleTime) move(phase string, at time.Time) {
+	c.asked = false
+	c.enter(phase, at)
+}
+
+// resume leaves a base-red hold or an incomplete report: back to the loop guard's ask while it is still open,
+// otherwise back to waiting on CI.
+func (c *CycleTime) resume(at time.Time) {
+	if c.asked {
+		c.enter(CyclePhaseWaiting, at)
+		return
+	}
+	c.enter(CyclePhaseWaitingOnCI, at)
+}
+
 func (c *CycleTime) finish(at time.Time, ready bool) {
 	c.enter("", at)
 	c.PhaseSince = time.Time{}
@@ -93,6 +112,11 @@ func (s *State) clockCycle(e Event) {
 			}
 		}
 	}
+	for _, sl := range s.Slices {
+		if sl.Status == SliceInReview || sl.Status == SliceApproved {
+			sl.reviewed = true
+		}
+	}
 	for id := range s.openCycles {
 		sl := s.Slices[id]
 		if sl == nil || !sl.cycle.open() {
@@ -112,7 +136,9 @@ func (s *State) clockCycle(e Event) {
 
 func (s *State) stepCycle(sl *Slice, e Event, head string, success bool, reason string) {
 	if e.Type == EvPROpened && sl.cycle == nil {
-		if sl.Status != SlicePROpen {
+		// Only a PR seen opening before the slice ever reached review starts the clock. An adopted PR has no observed
+		// open, and a push after review is rework, not an open.
+		if sl.Status != SlicePROpen || sl.Adopted != nil || sl.reviewed {
 			return
 		}
 		sl.cycle = &CycleTime{OpenedAt: e.At, PhaseSince: e.At, Phase: CyclePhaseWaitingOnCI, head: head}
@@ -127,41 +153,42 @@ func (s *State) stepCycle(sl *Slice, e Event, head string, success bool, reason 
 	case EvPROpened:
 		if head != c.head {
 			c.head = head
-			c.enter(CyclePhaseWaitingOnCI, e.At)
+			c.move(CyclePhaseWaitingOnCI, e.At)
 		}
 	case EvChecksCompleted:
 		switch {
 		case success:
-			c.enter(CyclePhaseWaiting, e.At)
+			c.move(CyclePhaseWaiting, e.At)
 		case sl.Rework:
-			c.enter(CyclePhaseReworkRun, e.At)
+			c.move(CyclePhaseReworkRun, e.At)
 		default:
-			c.enter(CyclePhaseWaiting, e.At)
+			c.move(CyclePhaseWaiting, e.At)
 		}
 	case EvChecksRerunRequested:
-		c.enter(CyclePhaseRerun, e.At)
+		c.move(CyclePhaseRerun, e.At)
 	case EvReworkGuarded:
 		switch reason {
 		case ReworkGuardRerun:
-			c.enter(CyclePhaseRerun, e.At)
+			c.move(CyclePhaseRerun, e.At)
 		case ReworkGuardRelease:
-			c.enter(CyclePhaseReworkRun, e.At)
+			c.move(CyclePhaseReworkRun, e.At)
 		default:
-			c.enter(CyclePhaseWaiting, e.At)
+			c.move(CyclePhaseWaiting, e.At)
+			c.asked = reason == ReworkGuardAsk
 		}
 	case EvPRReworkRequested:
-		c.enter(CyclePhaseReworkRun, e.At)
+		c.move(CyclePhaseReworkRun, e.At)
 	case EvChecksIncompleteRaised:
 		c.enter(CyclePhaseUnread, e.At)
 	case EvChecksIncompleteCleared:
 		if c.Phase == CyclePhaseUnread {
-			c.enter(CyclePhaseWaitingOnCI, e.At)
+			c.resume(e.At)
 		}
 	case EvBaseRedRaised:
 		c.enter(CyclePhaseWaiting, e.At)
 	case EvBaseRedCleared:
 		if c.Phase == CyclePhaseWaiting {
-			c.enter(CyclePhaseWaitingOnCI, e.At)
+			c.resume(e.At)
 		}
 	}
 }

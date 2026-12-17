@@ -424,6 +424,8 @@ type Slice struct {
 	// CycleTime is set only on the board's slice view, from cycle.
 	CycleTime *CycleTime `json:"cycle_time,omitempty"`
 	cycle     *CycleTime
+	// reviewed is set once the slice has been in review or approved, so a later push never starts a cycle time.
+	reviewed bool
 	// ChecksGreenRun is the slice's last run when green checks last cleared the streak.
 	ChecksGreenRun    string      `json:"checks_green_run,omitempty"`
 	ReworkBudgetAsk   string      `json:"rework_budget_ask,omitempty"`
