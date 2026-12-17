@@ -176,7 +176,12 @@ func (a *app) releaseSkillFailure(ctx context.Context, b brief) error {
 	client := *a.client
 	client.ExplicitActor = false
 	client.Token = func(context.Context) (string, error) { return b.runToken, nil }
-	if err := client.Post(ctx, "/v1/runs/"+escapePathSegment(b.Claim.RunID)+"/release", "", api.ReleaseRequest{SkillFetchError: skillDeliveryFailed, GiveUpReason: skillDeliveryFailed, ActNext: flow.ActNextRunner}, nil); err != nil {
+	path := "/v1/runs/" + escapePathSegment(b.Claim.RunID) + "/release"
+	err := client.Post(ctx, path, "", api.ReleaseRequest{SkillFetchError: skillDeliveryFailed, GiveUpReason: skillDeliveryFailed, ActNext: flow.ActNextRunner}, nil)
+	if flow.CodeOf(err) == flow.CodeInvalid {
+		err = client.Post(ctx, path, "", api.ReleaseRequest{SkillFetchError: skillDeliveryFailed}, nil)
+	}
+	if err != nil {
 		return errors.New("skill failure release failed")
 	}
 	return nil
