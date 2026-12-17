@@ -217,23 +217,22 @@ func (b *findingBatch) notifyAbout(trigger NotifyTrigger, key clusterKey, itemID
 	}
 	window := b.spec.WindowDuration()
 	since := b.d.now.Add(-window)
-	var delivered string
-	if occurrence != "" {
-		delivered = b.d.s.flowHealthNotifiedOccurrence(b.workstream, key)
+	delivered := func(m noticeMark) bool {
+		return occurrence != "" && b.d.s.flowHealthDelivered(b.workstream, key, m.Occurrence)
 	}
 	stored := b.d.s.noticeMarks(b.workstream, b.source)
-	// A renotified occurrence notice clears only the delivered occurrence's marks: an undelivered earlier
+	// A renotified occurrence notice clears only delivered occurrences' marks: an undelivered earlier
 	// notice keeps its window mark, so the refire still waits out that window.
-	if b.renotify[key] && (occurrence == "" || delivered != "") {
+	if b.renotify[key] {
 		stored = slices.DeleteFunc(slices.Clone(stored), func(m noticeMark) bool {
-			return m.Component == key.component && m.Key == key.key && (occurrence == "" || m.Occurrence == delivered)
+			return m.Component == key.component && m.Key == key.key && (occurrence == "" || delivered(m))
 		})
 	}
 	marks := slices.Concat(stored, b.notices)
-	// An occurrence notice passes only the window marks of the occurrence a notifier delivered, so a notice
+	// An occurrence notice passes only the window marks of occurrences a notifier delivered, so a notice
 	// that no notifier delivers is repeated once per window rather than once per round.
 	if trigger == NotifyNewCluster && slices.ContainsFunc(marks, func(m noticeMark) bool {
-		return m.Component == key.component && m.Key == key.key && m.At.After(since) && (occurrence == "" || m.Occurrence != delivered)
+		return m.Component == key.component && m.Key == key.key && m.At.After(since) && (occurrence == "" || !delivered(m))
 	}) {
 		return
 	}
@@ -291,7 +290,7 @@ func (s *State) applyWatchNotify(e Event) error {
 		if ws == nil {
 			return errUnknown("workstream", p.Workstream)
 		}
-		ws.recordFlowHealthOccurrence(p)
+		ws.recordFlowHealthOccurrence(p, e.At)
 		return nil
 	}
 	var p WatchNotice
