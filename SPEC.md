@@ -309,7 +309,9 @@ merge requirement.
   is refused. A `waiting` report closes the run, frees the item's Release slot for the next waiting item, records
   the wake time on the item (`release_wake`) and raises no ask; the item stays `releasing` and no claim takes it
   until the wake time passes. A claim after the wake takes a free Release slot again and clears the wake; while
-  every slot is held the claim is refused, and the slot is not reserved for the woken item. A `needs_person`
+  every slot is held the claim is refused, and the slot is not reserved for the woken item. Ticks fill freed slots
+  only from the waiting queue, so in a busy workstream a woken release can be passed over until a claim finds a
+  slot free; it can still be finished by hand. A `needs_person`
   report closes the run and raises one decide ask to the item owner that is not a failed-release ask: it offers no
   failed-release choices, and if the item already has an open ask no second ask is raised. The item keeps its
   slot, as after a failure, and the release is claimed again once the ask is answered. Neither outcome counts as
@@ -318,7 +320,9 @@ merge requirement.
   `released` and `failed`. Two rules differ from Deploy on purpose: a `needs_person` release keeps its slot,
   because Release holds a WIP slot and Deploy does not, and a woken release competes for a slot rather than
   being claimable at once. The new report fields and the `release_reported` `wake_at` field are forward-only
-  additions; a log written without them replays to the same state.
+  additions; a log written without them replays to the same state. An older binary replays a `waiting` or
+  `needs_person` report as a successful one, so rolling back across them needs a pre-upgrade backup
+  (see [operations](docs/operations.md)).
   Remote status `succeeded` collects a release file and counts any
   reported outcome as dispatch success. Platform failure, cancellation, and invalid reports drop the run
   as a dispatch failure. Manual `release-done` is allowed only for the owner of the open ask linked by

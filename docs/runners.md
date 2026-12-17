@@ -2877,7 +2877,9 @@ keeps its slot and is claimed again once the ask is answered. If the item alread
 ask is raised. Neither outcome is a failed release: there is no failed-release ask or choice menu, no stall
 is counted, nothing is signed off and the item does not finish. Neither records an approval of the external
 gate. The board shows a waiting release as `waiting` in `release_wait`, and `metronome board` as
-`release waiting until TIME` or `release needs a person: ASK`.
+`release waiting until TIME` or `release needs a person: ASK`. The board's **Next step** offers
+`metronome release-done ITEM` until the wake time and the release claim command after it, with finishing by
+hand as the alternative, and the activity feed shows the report as waiting or as needing a person.
 
 Any recorded outcome counts as a successful dispatch operation; the release itself may still have
 failed. A nonzero exit or an empty or invalid file drops the run. In [remote mode](#run-on-a-remote-execution-platform),

@@ -192,6 +192,12 @@ run, are also forward-only: an older binary replays them as the item's own relea
 state. They are written only while `release.slice_gate` is on. To roll back across that event boundary,
 stop the upgraded service and restore a pre-upgrade backup before starting the older binary.
 
+`release_reported` with outcome `waiting` or `needs_person` is also forward-only: an older binary replays it
+without error as a successful report, so a waiting release looks released and a `needs_person` ask becomes the
+release sign-off ask, which finishes the release as signed off when answered. Upgrade standby readers before a
+release runner can report either outcome. To roll back across that event boundary, stop the upgraded service and
+restore a pre-upgrade backup before starting the older binary.
+
 `finding_recorded`, `findings_dropped`, `finding_reacted`, `item_ranked`, `item_rank_proposed` and
 `workstream_rank_confirm_set` are also forward-only: an older binary fails replay with an "unknown event
 type" error once a watcher records or drops a finding, a person reacts to one, an item is ranked or a rank is
