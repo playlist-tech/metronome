@@ -189,6 +189,7 @@ type Item struct {
 	Slices              []string            `json:"slices"`
 	AddedAt             time.Time           `json:"added_at"`
 	Finish              *ItemFinish         `json:"-"`
+	FinishBasis         string              `json:"finish_basis,omitempty"`
 
 	ProposalRevision int64 `json:"proposal_revision,omitempty"`
 	ApprovedRevision int64 `json:"-"`
@@ -213,13 +214,79 @@ type Item struct {
 	fixedForwardDeployAttempts int
 	deployFailedAt             time.Time
 	deployRepairedAt           time.Time
+
+	// Slices from a revert's start up to the next follow-up's start belong to that revert.
+	followUps []followUp
+	// pendingRevert marks the open amend as the revert's own proposal until it is approved or declined.
+	pendingRevert bool
 }
 
 const (
+	FinishMerged   = "merged"
 	FinishDeployed = "deployed"
 	FinishReleased = "released"
 	FinishDropped  = "dropped"
 )
+
+const (
+	BasisMergedOnly        = "merged-only"
+	BasisConfirmedByPerson = "confirmed-by-person"
+	BasisVerifiedByRunner  = "verified-by-runner"
+)
+
+func FinishBasis(it *Item, slices []*Slice) string {
+	finish := it.Finish
+	if finish == nil || finish.How == FinishDropped {
+		return ""
+	}
+	deploy := it.Deploy
+	if deploy != nil && deploy.Verdict == VerdictDone && !deploy.Manual {
+		return BasisVerifiedByRunner
+	}
+	if finish.How == FinishReleased && finish.Release != "" && finish.Release == it.LastReleaseRun && it.LastRelease != nil && it.LastRelease.Outcome == "released" {
+		return BasisVerifiedByRunner
+	}
+	if deploy != nil && deploy.Manual || finish.How == FinishReleased {
+		return BasisConfirmedByPerson
+	}
+	if basis := sliceReleaseBasis(slices); basis != "" {
+		return basis
+	}
+	return BasisMergedOnly
+}
+
+func sliceReleaseBasis(slices []*Slice) string {
+	basis := ""
+	for _, sl := range slices {
+		if sl == nil || !sl.Released || sl.Status == SliceDropped {
+			continue
+		}
+		if sl.LastRelease == nil || sl.LastRelease.Outcome != "released" {
+			return BasisConfirmedByPerson
+		}
+		basis = BasisVerifiedByRunner
+	}
+	return basis
+}
+
+func FinishHow(it *Item, slices []*Slice) string {
+	deployed := it.Deploy != nil && (it.Deploy.Manual || it.Deploy.Verdict == VerdictDone)
+	if it.Finish.How != FinishDeployed || deployed {
+		return it.Finish.How
+	}
+	if sliceReleaseBasis(slices) != "" {
+		return FinishReleased
+	}
+	return FinishMerged
+}
+
+func (s *State) FinishBasis(it *Item) string {
+	return FinishBasis(it, s.itemSlices(it.ID))
+}
+
+func (s *State) FinishHow(it *Item) string {
+	return FinishHow(it, s.itemSlices(it.ID))
+}
 
 type ItemFinish struct {
 	At          time.Time `json:"at"`

@@ -251,7 +251,7 @@ func (d *decider) fixForward(it *Item, failure *Flag, text string) error {
 	event.Gate, event.SliceID = d.fixForwardGate(it)
 	d.emit(EvReleaseFixForward, event)
 	if event.Gate == nil {
-		d.proposeFixForward(it, spec)
+		d.proposeFixForward(it, spec, "fix-forward")
 	}
 	d.fillReleaseSlot(it.Workstream)
 	return nil
@@ -283,12 +283,15 @@ func (d *decider) fixForwardRepo(it *Item, failure *Flag) (string, error) {
 	return repo, nil
 }
 
-func fixForwardSpec(reason, repo, notes string) SliceSpec {
-	title := "Fix forward: " + reason
+func followUpTitle(title string) string {
 	if utf8.RuneCountInString(title) > 100 {
-		title = string([]rune(title)[:97]) + "..."
+		return string([]rune(title)[:97]) + "..."
 	}
-	return SliceSpec{Title: title, Repo: repo, Notes: notes, Criteria: []string{"The failure recorded in the slice notes no longer occurs."}}
+	return title
+}
+
+func fixForwardSpec(reason, repo, notes string) SliceSpec {
+	return SliceSpec{Title: followUpTitle("Fix forward: " + reason), Repo: repo, Notes: notes, Criteria: []string{"The failure recorded in the slice notes no longer occurs."}}
 }
 
 func (d *decider) fixForwardGate(it *Item) (*PlanGate, string) {
@@ -299,15 +302,15 @@ func (d *decider) fixForwardGate(it *Item) (*PlanGate, string) {
 	return &gate, fmt.Sprintf("%s.%d", it.ID, len(it.Slices)+1)
 }
 
-func (d *decider) proposeFixForward(it *Item, spec SliceSpec) {
+func (d *decider) proposeFixForward(it *Item, spec SliceSpec, kind string) {
 	gate := d.s.Workstreams[it.Workstream].PlanGateSetting()
 	actor := d.actor
 	d.actor = SystemActor
 	d.emit(EvAmendQueued, amendQueued{ItemID: it.ID})
 	d.emit(EvAmendProposed, planProposed{ItemID: it.ID, Slices: []SliceSpec{spec}, Approver: it.Owner, Source: proposalFixForward})
 	d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskApprove, it.Owner, fmt.Sprintf(
-		"Approve the fix-forward slice for %s? The workstream's plan gate (%s) needs a person to approve it at tier %d before it runs. Use the amend revision from the board or my_inbox to approve or decline: metronome plan approve %s --revision N.",
-		it.Title, gate, it.ConfirmedTier, it.ID))
+		"Approve the %s slice for %s? The workstream's plan gate (%s) needs a person to approve it at tier %d before it runs. Use the amend revision from the board or my_inbox to approve or decline: metronome plan approve %s --revision N.",
+		kind, it.Title, gate, it.ConfirmedTier, it.ID))
 	d.actor = actor
 }
 
@@ -328,6 +331,7 @@ func (s *State) applyReleaseFixForward(e Event) error {
 		return errUnknown("item", p.ItemID)
 	}
 	if p.Gate != nil {
+		it.followUps = append(it.followUps, followUp{from: len(it.Slices)})
 		s.addFixForwardSlice(it, e, p.SliceID, p.Title, p.Repo, p.Notes, p.Criteria)
 	}
 	it.Status, it.HoldsRelease, it.SliceReleaseSlot = ItemExecuting, false, false

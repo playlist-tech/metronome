@@ -11,11 +11,12 @@ import (
 const (
 	DeployChoiceRunAgain   = "run-again"
 	DeployChoiceFixForward = "fix-forward"
+	DeployChoiceRevert     = "revert"
 	DeployChoiceDeployDone = "deploy-done"
 	DeployChoiceDrop       = "drop"
 )
 
-var DeployChoices = []string{DeployChoiceRunAgain, DeployChoiceFixForward, DeployChoiceDeployDone, DeployChoiceDrop}
+var DeployChoices = []string{DeployChoiceRunAgain, DeployChoiceFixForward, DeployChoiceRevert, DeployChoiceDeployDone, DeployChoiceDrop}
 
 var deployChoicesWithoutRunAgain = DeployChoices[1:]
 
@@ -76,7 +77,7 @@ func (s *State) raisedForFailedDeploy(flagID string) bool {
 }
 
 func knownDeployChoice(choice string) bool {
-	return choice == DeployChoiceFixForward || choice == DeployChoiceDeployDone || choice == DeployChoiceDrop
+	return choice == DeployChoiceFixForward || choice == DeployChoiceRevert || choice == DeployChoiceDeployDone || choice == DeployChoiceDrop
 }
 
 func (e *Engine) ResolveDeployFailure(ctx context.Context, actor, requestID, flagID, choice, text, owner string) (Result, error) {
@@ -105,8 +106,23 @@ func (e *Engine) ResolveDeployFailure(ctx context.Context, actor, requestID, fla
 		return Result{}, ownerErr
 	}
 	ctx = e.requirePermission(ctx, "deploy-choice", Subject{Kind: SubjectItem, ID: itemID}, "")
-	eventTypes := map[string]string{DeployChoiceFixForward: EvDeployFixForward, DeployChoiceDeployDone: EvDeployRecorded, DeployChoiceDrop: EvItemDropped}
-	check := commandCheck{
+	return e.executeChecked(ctx, actor, requestID, e.deployChoiceCheck(itemID, choice), func(d *decider) error {
+		if !d.s.isDeployFailureAsk(flagID) {
+			return fail(CodeConflict, "item %s has no failed deploy waiting for a decision", itemID)
+		}
+		if err := checkDeployChoiceOwner(d.s.Flags[flagID], owner); err != nil {
+			return err
+		}
+		if err := checkDeployChoice(choice, text); err != nil {
+			return err
+		}
+		return d.applyDeployChoice(d.s.Items[itemID], d.s.Flags[flagID], choice, text, "", nil)
+	})
+}
+
+func (e *Engine) deployChoiceCheck(itemID, choice string) commandCheck {
+	eventTypes := map[string]string{DeployChoiceFixForward: EvDeployFixForward, DeployChoiceRevert: EvDeployRevert, DeployChoiceDeployDone: EvDeployRecorded, DeployChoiceDrop: EvItemDropped}
+	return commandCheck{
 		precheck: func(s *State, actor string) error {
 			it := s.Items[itemID]
 			if it == nil {
@@ -126,17 +142,32 @@ func (e *Engine) ResolveDeployFailure(ctx context.Context, actor, requestID, fla
 			return false
 		},
 	}
-	return e.executeChecked(ctx, actor, requestID, check, func(d *decider) error {
-		if !d.s.isDeployFailureAsk(flagID) {
+}
+
+// FixDeploy adds a fix-forward or revert slice to an item whose failed deploy waits for a decision.
+func (e *Engine) FixDeploy(ctx context.Context, actor, requestID, itemID, choice, reason string) (Result, error) {
+	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
+		return Result{}, fail(CodeForbidden, "a run token cannot choose how a failed deploy continues; requires an item owner, recorded distinct approver or operator")
+	}
+	if choice == "" {
+		choice = DeployChoiceFixForward
+	}
+	if choice != DeployChoiceFixForward && choice != DeployChoiceRevert {
+		return Result{}, fail(CodeInvalid, "a deploy fix is %s or %s, not %q", DeployChoiceFixForward, DeployChoiceRevert, choice)
+	}
+	ctx = e.requirePermission(ctx, "deploy-choice", Subject{Kind: SubjectItem, ID: itemID}, "")
+	return e.executeChecked(ctx, actor, requestID, e.deployChoiceCheck(itemID, choice), func(d *decider) error {
+		it := d.s.Items[itemID]
+		if it == nil {
+			return errUnknown("item", itemID)
+		}
+		if it.Deploy == nil || !d.s.isDeployFailureAsk(it.Deploy.Failure) {
 			return fail(CodeConflict, "item %s has no failed deploy waiting for a decision", itemID)
 		}
-		if err := checkDeployChoiceOwner(d.s.Flags[flagID], owner); err != nil {
+		if err := checkDeployChoice(choice, reason); err != nil {
 			return err
 		}
-		if err := checkDeployChoice(choice, text); err != nil {
-			return err
-		}
-		return d.applyDeployChoice(d.s.Items[itemID], d.s.Flags[flagID], choice, text, "", nil)
+		return d.applyDeployChoice(it, d.s.Flags[it.Deploy.Failure], choice, reason, "", nil)
 	})
 }
 
@@ -149,7 +180,13 @@ func checkDeployChoiceOwner(f *Flag, owner string) error {
 }
 
 func checkDeployChoice(choice, text string) error {
-	return checkReleaseChoiceText(choice, text)
+	if err := checkReleaseChoiceText(choice, text); err != nil {
+		return err
+	}
+	if choice == DeployChoiceRevert && strings.TrimSpace(text) == "" {
+		return fail(CodeInvalid, "revert needs a reason")
+	}
+	return nil
 }
 
 func (d *decider) applyDeployChoice(it *Item, f *Flag, choice, text, owner string, audit *SlackDecisionAudit) error {
@@ -157,6 +194,9 @@ func (d *decider) applyDeployChoice(it *Item, f *Flag, choice, text, owner strin
 	d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Owner: owner, Answer: releaseChoiceAnswer(choice, text), Resolution: flagAnswered, SlackDecisionAudit: audit})
 	if choice == DeployChoiceFixForward {
 		return d.deployFixForward(it, f, text)
+	}
+	if choice == DeployChoiceRevert {
+		return d.deployRevert(it, f, text)
 	}
 	if choice == DeployChoiceDeployDone {
 		d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "deploy finished by hand")
@@ -180,6 +220,7 @@ type deployFixForward struct {
 	Notes    string    `json:"notes"`
 	Criteria []string  `json:"criteria,omitempty"`
 	Reason   string    `json:"reason"`
+	Reverts  []string  `json:"reverts,omitempty"`
 }
 
 func (d *decider) deployFixForward(it *Item, failure *Flag, text string) error {
@@ -190,17 +231,7 @@ func (d *decider) deployFixForward(it *Item, failure *Flag, text string) error {
 	rec := it.Deploy
 	var notes strings.Builder
 	fmt.Fprintf(&notes, "Fix forward from the failed deploy of %s (deploy attempt %d).\n", it.Title, rec.Attempts)
-	fmt.Fprintf(&notes, "Deploy summary: %s\n", rec.Summary)
-	if rec.Build != "" {
-		fmt.Fprintf(&notes, "Build: %s\n", rec.Build)
-	}
-	if rec.Status.Link != "" {
-		fmt.Fprintf(&notes, "Deploy link: %s\n", rec.Status.Link)
-	}
-	for _, link := range rec.Evidence {
-		fmt.Fprintf(&notes, "Evidence: %s\n", link)
-	}
-	fmt.Fprintf(&notes, "Owner's text (%s): %s\n", d.actor, text)
+	d.writeDeployFailureNotes(&notes, rec, text)
 	notes.WriteString("Every earlier slice of this item has merged. Fix the failure on top of them; the item returns to Deploy when this slice merges.")
 	spec := fixForwardSpec(rec.Summary, repo, notes.String())
 	event := deployFixForward{
@@ -210,9 +241,103 @@ func (d *decider) deployFixForward(it *Item, failure *Flag, text string) error {
 	event.Gate, event.SliceID = d.fixForwardGate(it)
 	d.emit(EvDeployFixForward, event)
 	if event.Gate == nil {
-		d.proposeFixForward(it, spec)
+		d.proposeFixForward(it, spec, "fix-forward")
 	}
 	return nil
+}
+
+func (d *decider) writeDeployFailureNotes(notes *strings.Builder, rec *DeployRecord, text string) {
+	fmt.Fprintf(notes, "Deploy summary: %s\n", rec.Summary)
+	if rec.Build != "" {
+		fmt.Fprintf(notes, "Build: %s\n", rec.Build)
+	}
+	if rec.Status.Link != "" {
+		fmt.Fprintf(notes, "Deploy link: %s\n", rec.Status.Link)
+	}
+	for _, link := range rec.Evidence {
+		fmt.Fprintf(notes, "Evidence: %s\n", link)
+	}
+	fmt.Fprintf(notes, "Owner's text (%s): %s\n", d.actor, text)
+}
+
+func (d *decider) deployRevert(it *Item, failure *Flag, text string) error {
+	repo, err := d.fixForwardRepo(it, failure)
+	if err != nil {
+		return err
+	}
+	var merged []*PR
+	var reverts []string
+	for i, id := range it.Slices {
+		if sl := d.s.Slices[id]; sl.Status == SliceMerged && sl.PR != nil && !it.isRevertSlice(i) && !d.s.undoneByRevert(it, i) {
+			merged = append(merged, sl.PR)
+			reverts = append(reverts, fmt.Sprintf("%s#%d", sl.PR.Repo, sl.PR.Number))
+		}
+	}
+	if len(merged) == 0 {
+		return fail(CodeConflict, "item %s has no merged pull request to revert", it.ID)
+	}
+	rec := it.Deploy
+	var notes strings.Builder
+	fmt.Fprintf(&notes, "Revert the merged pull requests of %s after its failed deploy (deploy attempt %d).\n", it.Title, rec.Attempts)
+	for _, pr := range merged {
+		fmt.Fprintf(&notes, "Revert pull request: %s#%d https://github.com/%s/pull/%d", pr.Repo, pr.Number, pr.Repo, pr.Number)
+		if pr.MergeCommit != "" {
+			fmt.Fprintf(&notes, " (merge commit %s)", pr.MergeCommit)
+		}
+		notes.WriteString("\n")
+	}
+	d.writeDeployFailureNotes(&notes, rec, text)
+	notes.WriteString("Revert every pull request listed above; the item returns to Deploy when this slice merges.")
+	spec := revertSpec(rec.Summary, repo, notes.String())
+	event := deployFixForward{
+		ItemID: it.ID, By: d.actor, FlagID: failure.ID,
+		Title: spec.Title, Repo: spec.Repo, Notes: spec.Notes, Criteria: spec.Criteria, Reason: text, Reverts: reverts,
+	}
+	event.Gate, event.SliceID = d.fixForwardGate(it)
+	d.emit(EvDeployRevert, event)
+	if event.Gate == nil {
+		d.proposeFixForward(it, spec, "revert")
+	}
+	return nil
+}
+
+type followUp struct {
+	from   int
+	revert bool
+}
+
+func (it *Item) isRevertSlice(index int) bool {
+	revert := false
+	for _, f := range it.followUps {
+		if f.from <= index {
+			revert = f.revert
+		}
+	}
+	return revert
+}
+
+// undoneByRevert reports whether a revert that starts after the slice has already merged to undo it.
+// A revert whose slices were all dropped undid nothing, so the slices before it are still deployed.
+func (s *State) undoneByRevert(it *Item, index int) bool {
+	for k, f := range it.followUps {
+		if !f.revert || f.from <= index {
+			continue
+		}
+		end := len(it.Slices)
+		if k+1 < len(it.followUps) {
+			end = it.followUps[k+1].from
+		}
+		for j := f.from; j < end && j < len(it.Slices); j++ {
+			if sl := s.Slices[it.Slices[j]]; sl != nil && sl.Status == SliceMerged {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func revertSpec(summary, repo, notes string) SliceSpec {
+	return SliceSpec{Title: followUpTitle("Revert: " + summary), Repo: repo, Notes: notes, Criteria: []string{"The changes of the pull requests named in the slice notes are reverted."}}
 }
 
 func (s *State) applyDeployFixForward(e Event) error {
@@ -225,7 +350,10 @@ func (s *State) applyDeployFixForward(e Event) error {
 		return errUnknown("item", p.ItemID)
 	}
 	if p.Gate != nil {
+		it.followUps = append(it.followUps, followUp{from: len(it.Slices), revert: e.Type == EvDeployRevert})
 		s.addFixForwardSlice(it, e, p.SliceID, p.Title, p.Repo, p.Notes, p.Criteria)
+	} else {
+		it.pendingRevert = e.Type == EvDeployRevert
 	}
 	it.Status, it.DeployRunID = ItemExecuting, ""
 	it.fixedForwardDeployAttempts = it.Deploy.Attempts

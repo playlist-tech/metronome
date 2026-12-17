@@ -3089,7 +3089,7 @@ func TestBoardPageFailedDeployNextStep(t *testing.T) {
 	}{
 		{"I1", "F1", flow.DeployChoices, flow.StageStatus{State: flow.StageFailed, Line: "Schema publish failed", By: "pat"}},
 		{"I2", "", nil, flow.StageStatus{State: flow.StageNeedsPerson, Line: "Approve the window", By: "pat"}},
-		{"I3", "F3", []string{flow.DeployChoiceFixForward, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop}, flow.StageStatus{State: flow.StageFailed, Line: "Schema publish failed", By: "pat"}},
+		{"I3", "F3", []string{flow.DeployChoiceFixForward, flow.DeployChoiceRevert, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop}, flow.StageStatus{State: flow.StageFailed, Line: "Schema publish failed", By: "pat"}},
 	} {
 		status := it.status
 		snapshot.Items = append(snapshot.Items, flow.Item{ID: it.id, Workstream: "example", Status: flow.ItemDeploying, Title: "Deploy item " + it.id,
@@ -3102,7 +3102,7 @@ func TestBoardPageFailedDeployNextStep(t *testing.T) {
 		{"I1", `Deploy failed: Schema publish failed. Waiting for pat to choose on F1: run-again (a plain answer), fix-forward, deploy-done or drop (metronome answer --choice CHOICE F1 "TEXT").`,
 			`metronome answer F1 "ANSWER"`, `metronome answer --choice deploy-done F1 "TEXT"`},
 		{"I2", "Waiting for pat to respond.", `metronome answer F2 "ANSWER"`, ""},
-		{"I3", `Deploy failed again with the same result: Schema publish failed. run-again is withdrawn; waiting for pat to choose on F3: fix-forward, deploy-done, drop (metronome answer --choice CHOICE F3 "TEXT").`,
+		{"I3", `Deploy failed again with the same result: Schema publish failed. run-again is withdrawn; waiting for pat to choose on F3: fix-forward, revert, deploy-done, drop (metronome answer --choice CHOICE F3 "TEXT").`,
 			`metronome answer --choice deploy-done F3 "TEXT"`, ""},
 	} {
 		page.open("/items/" + step.id + "?workstream=example")

@@ -13,7 +13,7 @@ import (
 	"github.com/jystringfellow/metronome/internal/store"
 )
 
-var choicesWithoutRunAgain = []string{flow.DeployChoiceFixForward, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop}
+var choicesWithoutRunAgain = []string{flow.DeployChoiceFixForward, flow.DeployChoiceRevert, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop}
 
 func (h *harness) deployChoices(id string) (choices []string) {
 	h.eng.View(func(s *flow.State) { choices = s.ItemView(id).DeployChoices })
@@ -104,7 +104,7 @@ func TestDeployRetryLimitWithdrawsRunAgain(t *testing.T) {
 		t.Fatal(got)
 	}
 	question := h.deployQuestion(second)
-	for _, want := range []string{"failed 2 times in a row with the same result: Schema publish failed", "run-again is withdrawn", "fix-forward, deploy-done, drop"} {
+	for _, want := range []string{"failed 2 times in a row with the same result: Schema publish failed", "run-again is withdrawn", "fix-forward, revert, deploy-done, drop"} {
 		if !strings.Contains(question, want) {
 			t.Fatalf("question %q lacks %q", question, want)
 		}
@@ -333,7 +333,7 @@ func TestDeployRetryLimitKeepsFixForward(t *testing.T) {
 	h := newHarness(t, nil)
 	h.failedDeploy()
 	flag := h.failAgain(deployFailed)
-	if q := h.deployQuestion(flag); !strings.HasSuffix(q, "choose how to continue: fix-forward, deploy-done, drop. Answer with --choice CHOICE.") {
+	if q := h.deployQuestion(flag); !strings.HasSuffix(q, "choose how to continue: fix-forward, revert, deploy-done, drop. Answer with --choice CHOICE.") {
 		t.Fatalf("question %q", q)
 	}
 	h.wantRunAgainWithdrawn(flag)
@@ -373,7 +373,7 @@ func (h *harness) preChangeRepeatedDeployLog() string {
 		h.t.Fatal(err)
 	}
 	h.eng = h.reload()
-	if q := h.deployQuestion(flag); flag == "F2" || !strings.Contains(q, "run-again, fix-forward, deploy-done, drop") || !strings.Contains(q, "a plain answer queues the deploy again") {
+	if q := h.deployQuestion(flag); flag == "F2" || !strings.Contains(q, "run-again, fix-forward, revert, deploy-done, drop") || !strings.Contains(q, "a plain answer queues the deploy again") {
 		h.t.Fatalf("%s is not a second pre-change failed-deploy ask: %q", flag, h.deployQuestion(flag))
 	}
 	return flag
