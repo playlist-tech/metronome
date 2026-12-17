@@ -329,7 +329,7 @@ func TestMergeEffectsPreflight(t *testing.T) {
 				now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 				sl := roundSlice(now)
 				current := copyRoundSlice(sl)
-				snap := &Snapshot{Repo: "acme/app", Number: 1, HeadSHA: "head", State: PROpen, HeadChecks: ChecksSuccess, Mergeable: "MERGEABLE", MergeState: "BEHIND", FailedAt: now}
+				snap := &Snapshot{Repo: "acme/app", Number: 1, HeadSHA: "head", State: PROpen, HeadChecks: ChecksSuccess, ChecksRead: true, Mergeable: "MERGEABLE", MergeState: "BEHIND", FailedAt: now}
 				if kind == "rerun" {
 					snap.MergeState = "UNSTABLE"
 					snap.HeadChecks = ChecksFailure

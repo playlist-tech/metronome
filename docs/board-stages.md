@@ -59,7 +59,17 @@ like real ones, add their findings to Backlog.
     current findings and each finding's summary and tier. It is alerting while any check holds a finding, and
     has no column badge. A `stopped_loops` finding names the stopped or failing loop and why, for example
     `stopped_loops: notifies only, 1 finding: stopped after 3 failures: LAST ERROR (tier 2)`, and disappears once
-    that loop runs again. A `drop_streak` finding's summary names the slice or item and why it fired, for example
+    that loop runs again. A [stage-age](configuration.md#stage-age) finding names the item or slice, its stage, how long it
+    has been there and the stage's threshold, for example `stage_age: notifies only, 1 finding: acme/app#7 slice
+    2 in Review for 9h, threshold 4h, no open ask (tier 1)`. The stage is the column the card is in, Up next
+    excepted, and its threshold is set per stage, apart from the stall timeout. The finding stays listed while
+    the card stays in that column past the threshold with no open ask, and is gone after the first round once
+    it moves, unless it has already outstayed its new column by then, when that round lists it for the new column
+    and notifies again. While every notifier fails for a stage-age finding, the loop retries it with a growing back-off
+    and the loop's health lists it as a `flow_health_notice` gap until a notifier delivers it, or a retry sends
+    nothing because the targets were removed or the item was muted. With `open_item` on, a full Ready delays
+    only its Backlog item, which opens once Ready has room.
+    A `drop_streak` finding's summary names the slice or item and why it fired, for example
     `slice I1.2: runs dropped 3 times in a row, no report since 2026-12-16T09:00:00Z (tier 2)`, and it clears
     once a run of that slice or item reports or is superseded.
   - With none, it shows three sections: Ideas (error budget, dependency drift, flaky tests, support inbox and
@@ -195,6 +205,23 @@ choices once, saves them for the workstream and drops them from the address bar 
 | Release | One card per planned release that is not done, then items holding item-level Release | Release card: items, a bar of deployed items, hypothesis and where it came from, status, "Sign off" when it waits on a person |
 | Done | Items finished in the last 30 days, from `GET /v1/board/finished` | Ref, when it finished, title, how it finished |
 
+A slice card waiting on a dependency also names what its wait chain ends at, from `blockers` on `/v1/board`:
+"blocked by slice I1.1 · waiting for its run to finish · owner pat · moved 2h 0m ago · 2 slices wait behind it".
+The line follows the chain through sibling slices and item dependencies (see
+[blocker chains](configuration.md#blocker-chains)). A chain that loops or names a slice Metronome does not hold reads
+"blocked: I1.1 waits on itself in a cycle (I1.2 → I1.1)" or "blocked: slice I1.9 is not in Metronome (I1.9)". It
+adds a line to the card and changes nothing else.
+
+A slice card held by an open ask says "held: F4 waiting on pat". When a timed-out answer ask parked the slice
+and keeps holding it, the line adds how long the ask has waited and "parked after the ask timed out, held until
+it is answered"; the card shows no slots, and the line goes away once the ask is answered or closes because the
+criteria or plan changed.
+
+An item waiting on a timed-out answer ask raised during planning or an amend is parked the same way: it leaves
+Plan, keeps its place at the front of its queue, and cannot be claimed. Its ask stays open in the inbox and
+the board's ask list with how long it has waited, marked as parked after the ask timed out, until it is
+answered or the criteria or plan change.
+
 Deploy and Release statuses use one vocabulary: in progress, queued, needs a person, failed and done, with a
 line of text, who acts, and an "Open ↗" link to the pipeline or rollout run when there is one.
 
@@ -204,13 +231,25 @@ line of text, who acts, and an "Open ↗" link to the pipeline or rollout run wh
   and "Search all done items" once everything loaded is shown. On real data the count is every finish in the last
   30 days, and "Show N more" fetches the next page of `GET /v1/board/finished`.
 - The Done page is a third view, next to Board and Flow. It shows a table of when each item finished, the item,
-  how it finished and the owner, with search, a filter for All, Deployed, Released and Dropped, and "Load N more".
+  how it finished and the owner, with search, a filter for All, Merged, Deployed, Released and Dropped, and "Load N more".
   Times under a day are relative; older ones are dates. A row opens the item dialog.
 - On real data the search and filter are sent to the read, so they cover every finish in the window rather than the
-  rows already loaded, and "Load N more" fetches the next page. How it finished reads "Deployed"; "Released with
-  RUN · signed off by NAME", "Released with RUN" when the run's report finished it without a sign-off, or
-  "Released · signed off by NAME" when no release run finished it; or "Dropped by NAME
+  rows already loaded, and "Load N more" fetches the next page. How it finished reads "Merged" when the item
+  finished on its last merge with no recorded deploy, never "Deployed"; "Deployed" only when a recorded deploy
+  finished it; "Released with RUN · signed off by NAME", "Released with RUN" when the run's report finished it
+  without a sign-off, "Released · signed off by NAME" when no release run finished it, or "Released" when the
+  per-slice release gate finished it with no recorded deploy; or "Dropped by NAME
   · REASON", without the reason when none was given. With `fill=1` both use the synthetic finishes instead.
+- Every finish that is not a drop also has an evidence basis, what Done rests on: `verified-by-runner` when a
+  runner recorded a successful check (a deploy watcher's done verdict, or a release run's `released` report that
+  finished the release), `confirmed-by-person` when a person recorded the deploy by hand or finished or signed off
+  the release without a successful runner report, and `merged-only` otherwise. An item the per-slice release gate
+  finished rests on its released slices: `verified-by-runner` when each one's last release report was `released`,
+  `confirmed-by-person` when a person finished any of them by hand. A failed release report is never a
+  runner's check. The basis is its own `basis` field on each `GET /v1/board/finished` entry and `finish_basis` on
+  the item in `GET /v1/board`, separate from how it finished and from who signed off, and the read filters by it
+  server-side (`basis=`), before paging, as it does by `how=`. `metronome finished` prints the same value. See
+  [SPEC.md](../SPEC.md) for the read.
 
 ## Finishing from the board
 
@@ -297,4 +336,5 @@ the same shapes so the components do not change.
 | `PlannedRelease`, `ReleaseMember` | Release column, release tags on cards | planned releases: `releases` on `/v1/board` (real) |
 | `Finished` | Done column and page | `GET /v1/board/finished`, a paged read of recently finished items |
 | `RefineRunner` | Runner picker | cloud dispatchers and runner check-ins: `GET /v1/board/refine-runners` (real) |
+| `Blocker` | The blocker line on waiting slice cards | the end of each waiting slice's wait chain: `blockers` on `/v1/board` (real) |
 | `Monitor` | Monitors dialog, toolbar chips and column badges | the workstream's watcher sources and its flow-health loop (`flow_health` on its `/v1/board` loop) |

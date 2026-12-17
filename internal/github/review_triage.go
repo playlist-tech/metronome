@@ -341,3 +341,38 @@ func (p Poller) endTriageAsk(ctx context.Context, sl flow.Slice, snap *Snapshot,
 	}
 	return current, true
 }
+
+func (p Poller) carryChecksFeedback(ctx context.Context, sl flow.Slice, snap *Snapshot, read *ActivityRead, res *PollResult) {
+	if !sl.WaitsOnChecksRework() || snap == nil || snap.State != PROpen || snap.Draft || !matchesMergeHead(sl, snap) || sl.FailedHead != snap.HeadSHA {
+		return
+	}
+	settings, ok := res.settings[sl.Workstream]
+	if !ok {
+		settings = flow.DefaultReviewSettings()
+	}
+	if settings.QuietSeconds == 0 {
+		return
+	}
+	since := sl
+	since.ReworkAt = time.Time{}
+	f := p.feedback(ctx, since, snap, read, res)
+	if !f.Known {
+		return
+	}
+	if deadline := f.LatestAt.Add(time.Duration(settings.QuietSeconds) * time.Second); f.pending() && p.now().Before(deadline) {
+		res.Notes = append(res.Notes, fmt.Sprintf("%s: review comments join the failed-checks rework after %s", sl.ID, deadline.Format(time.RFC3339)))
+		return
+	}
+	if sameReviewComments(sl.ReviewComments, f.Comments) {
+		return
+	}
+	if _, ok := p.preflight(ctx, sl, res); !ok {
+		return
+	}
+	req := api.GitHubRequest{SliceID: sl.ID, Repo: snap.Repo, Number: snap.Number, HeadSHA: snap.HeadSHA, Trigger: flow.ReviewTriggerChecks, Comments: f.Comments, Overflow: f.Overflow, OverflowOmitted: f.Omitted}
+	p.recordActionsAcknowledged(ctx, []Action{{Event: "review-rework", RequestID: fmt.Sprintf("github:%s:checks-feedback:%s:v%d", sl.ID, f.LatestID, sl.Version), Request: req}}, snap, read, res)
+}
+
+func sameReviewComments(stored, gathered []flow.ReviewComment) bool {
+	return slices.EqualFunc(stored, gathered, func(a, b flow.ReviewComment) bool { return a.ID == b.ID && a.Text == b.Text })
+}

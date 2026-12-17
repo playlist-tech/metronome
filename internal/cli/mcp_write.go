@@ -51,7 +51,7 @@ type inboxAskInput struct {
 type answerAskInput struct {
 	AskID  string `json:"ask_id"`
 	Answer string `json:"answer"`
-	Choice string `json:"choice,omitempty" jsonschema:"failed-deploy asks only: run-again, fix-forward, deploy-done or drop; omit for a plain answer, which queues the deploy again"`
+	Choice string `json:"choice,omitempty" jsonschema:"failed-deploy asks only: run-again, fix-forward, revert, deploy-done or drop; omit for a plain answer, which queues the deploy again"`
 }
 
 type approvePlanInput struct {
@@ -90,7 +90,7 @@ func (s *mcpSession) registerInboxWrites(server *mcp.Server) {
 		confirmedTool(s, "drop_slice", prepareDropSlice, commitDropSlice))
 	destructive := true
 	annotations := &mcp.ToolAnnotations{DestructiveHint: &destructive}
-	mcp.AddTool(server, &mcp.Tool{Name: "answer_ask", Description: "Answer an open ask in my_inbox after the person confirms. On a failed-deploy ask, choice picks run-again, fix-forward, deploy-done or drop.", Annotations: annotations},
+	mcp.AddTool(server, &mcp.Tool{Name: "answer_ask", Description: "Answer an open ask in my_inbox after the person confirms. On a failed-deploy ask, choice picks run-again, fix-forward, revert, deploy-done or drop.", Annotations: annotations},
 		confirmedTool(s, "answer_ask", prepareAnswer, commitAnswer))
 	mcp.AddTool(server, &mcp.Tool{Name: "approve_plan", Description: "After the person confirms, approve a proposed plan at the displayed revision and tier or approve a pending patch at its exact amend revision.", Annotations: annotations},
 		confirmedTool(s, "approve_plan", prepareApproval, commitApproval))
@@ -200,6 +200,9 @@ func prepareAnswer(ctx context.Context, client api.Client, actor string, input a
 		if !slices.Contains(flow.DeployChoices, choice) {
 			return confirmation[askPin]{}, fmt.Errorf("unknown deploy choice %q; use %s", choice, strings.Join(flow.DeployChoices, ", "))
 		}
+	}
+	if item != nil && item.DeployFailure == flag.ID && (choice == "" || choice == flow.DeployChoiceRunAgain) && len(item.DeployChoices) > 0 && !slices.Contains(item.DeployChoices, flow.DeployChoiceRunAgain) {
+		return confirmation[askPin]{}, &flow.Error{Code: flow.CodeConflict, Message: fmt.Sprintf("%s is withdrawn from ask %s after repeated identical deploy failures; choose %s", flow.DeployChoiceRunAgain, flag.ID, strings.Join(item.DeployChoices, ", "))}
 	}
 	_, otherTools, revision := inboxTools(board, flag, item)
 	message := fmt.Sprintf("Answer ask %s?\nQuestion: %q", flag.ID, inboxQuestion(flag, item, otherTools))
@@ -486,7 +489,7 @@ func mcpCommitResult(result flow.Result) map[string]any {
 		flow.EvPlanDeclined:    "plan_declined", flow.EvPlanSentBack: "sent_back", flow.EvAmendDeclined: "amend_declined",
 		flow.EvPlanStarted: "planning_started", flow.EvPlanDropped: "dropped",
 		flow.EvItemHandedOff: "handed_off", flow.EvItemHandoffTakenBack: "taken_back",
-		flow.EvItemOwnerChanged: "owner_changed", flow.EvReleaseDone: "released", flow.EvDeployRecorded: "deployed", flow.EvReleaseFixForward: "fix_forwarded",
+		flow.EvItemOwnerChanged: "owner_changed", flow.EvReleaseDone: "released", flow.EvDeployRecorded: "deployed", flow.EvReleaseFixForward: "fix_forwarded", flow.EvDeployFixForward: "fix_forwarded", flow.EvDeployRevert: "revert_added",
 		flow.EvItemAssigned: "assigned", flow.EvItemUnassigned: "unassigned",
 		flow.EvActionProposed: "proposed", flow.EvActionConfirmed: "confirmed",
 		flow.EvRuleAdded: "added", flow.EvRuleRemoved: "removed", flow.EvRuleShared: "shared", flow.EvRuleUnshared: "unshared",

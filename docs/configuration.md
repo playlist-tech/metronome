@@ -554,9 +554,11 @@ for chart checks and image upgrades.
   and `require_email_verified: true`. An auth-disabling override rejects the config. No token belongs in
   this block; `serve` requires `METRONOME_SLACK_BOT_TOKEN` when Slack is configured. The optional
   `METRONOME_SLACK_APP_TOKEN` enables Socket Mode and buttons on eligible new DMs after the first `hello`.
-- `workstream_defaults`: optional object with `review`, `merge`, `release`, `plan_gate`, `limits`, `reminders` and
-  `flow_health`, using the same fields and validation as workstream entries. `flow_health` is set per workstream
-  at runtime only; see [flow health](#flow-health). Unknown fields are refused, including inside
+- `workstream_defaults`: optional object with `review`, `merge`, `release`, `plan_gate`, `limits`, `reminders`,
+  `flow_health`, `branch_check` and `feature_flag`, using the same fields and validation as workstream entries. `flow_health` and
+  `branch_check` are set per workstream at runtime only; see [flow health](#flow-health) and
+  [submitted branch check](#submitted-branch-check). So is `feature_flag`; see
+  [feature flag providers](#feature-flag-providers). Unknown fields are refused, including inside
   `review` and other nested settings. Workstream-only fields such as `name`, `owners`, `members`, `collaborators`, `run_as`,
   `adopt_label`, `owner_on_claim`, `repos`, `groups`, `stages` and `stage_skips` are not allowed. Each field resolves from the workstream's own
   value, then the instance default, then the built-in value. This applies to file-declared and runtime-created
@@ -651,8 +653,10 @@ for chart checks and image upgrades.
   tier above the workstream's `refine_confirm_above` (default 1) wait for a person; see
   [runners](runners.md#refine). `refine_confirm_above` is set at runtime only, with
   `metronome workstream set NAME --refine-confirm-above N`.
-- `flow_health`: not a workstream entry field. A workstream's [flow-health](#flow-health) checks are set at
-  runtime, and inherit from `workstream_defaults.flow_health`.
+- `flow_health`: not a workstream entry field. A workstream's [flow-health](#flow-health) checks and stage-age
+  thresholds are set at runtime, and inherit from `workstream_defaults.flow_health`.
+- `branch_check`: not a workstream entry field. A workstream's [submitted branch check](#submitted-branch-check)
+  is set at runtime, and inherits from `workstream_defaults.branch_check`.
 - `review`: optional partial settings for reviews and rework. `changes_requested` defaults to true, `fix_command`
   to `/metronome fix` (empty disables), `quiet_period` to `10m` (`0` disables automatic triage; whole seconds up to seven
   days). `trust` accepts `auto`, `all`, `write`, `approvers` or an array of logins. `auto` counts people on
@@ -802,14 +806,22 @@ for chart checks and image upgrades.
   head moves. An unreadable base result reruns nothing, queues nothing and is noted in poll
   health; only a conclusive base failure counts as red (a cancelled, timed-out, stale or action-required base run, or an
   errored status, does not), and a base result seen still running for 15 minutes from the first poll that saw it is held the same way, raises one `decide` ask
-  to the item owner and is noted in poll health until it completes or the PR head moves. `rework_run_cap` (default `2`, stored empty; 1 to 100) is how many consecutive rework runs may leave the
+  to the item owner and is noted in poll health until it completes or the PR head moves.
+  Settle rule (not configurable): A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR.
+  `rework_run_cap` (default `2`, stored empty; 1 to 100) is how many consecutive rework runs may leave the
   same required checks failing with the same failure signature, whether or not they pushed commits (a claim that
   continues a run handed off to another runner is not counted again, and is not stopped by the cap or budget), before rework
   stops with one ask that clears when the failing set changes, the checks go green or the owner answers.
+  `rework_run_cap` does not apply to `conflicts_with_base` or `behind_base` rework, which has a fixed cap that is
+  not a setting: the first run and one retry at the same head. When the retry also ends with the PR still
+  conflicting with or behind its base at that head, no further run starts there and the item owner gets one
+  `decide` ask saying so and how many runs tried; the ask closes on an answer, a new head, or a base change that
+  resolves the conflict. While a PR that last read as conflicting or behind reports mergeability `UNKNOWN`, the
+  slice does not move into review or approval at that head.
   `rework_budget` (default `0`, off; up to 100) caps the rework runs of any reason a slice may start within the
   rolling `rework_budget_window` (default `24h`, stored empty; whole seconds from `1m` to `720h`); at the cap
   rework stops with one ask per window that only the owner's answer clears. An unreadable run count or failure
-  signature after a counted rework run also stops rework with one ask.
+  signature after a counted rework run also stops rework with one ask. On a rework path the settle rule holds an unreadable required set before any failure is recorded, so that hold raises no ask and poll health names the PR.
   `land_older_first` is a boolean (default `false`). When enabled, `conflicts_with_base` rework runs first
   within that workstream, oldest by first PR observation, then by PR number. `hold_timeout` is a Go duration
   string (default `4h0m0s`), from `1s` through `168h` in whole seconds, stored in canonical form.
@@ -961,6 +973,19 @@ for chart checks and image upgrades.
   instead of Release or finishing at merge; see [Deploy work](runners.md#deploy-work). It is read when the
   last PR merges, so items already waiting for or holding Release keep that path. Recording
   `release.deploy` is forward-only in the same way as `release.slice_gate`.
+  `deploy_retry_limit` (default `2`, setting `release.deploy_retry_limit`) is how many failed deploy results in a
+  row with the same summary on the same build withdraw `run-again` from the failed-deploy ask; `0` turns the bound
+  off, and the most is `20`. It is the deploy counterpart of the no-progress limit on repeated rework runs, with the
+  same meaning and default; when that limit is added, the two share one setting. Set it with
+  `metronome workstream set NAME --release-deploy-retry-limit N`; see
+  [Choosing how a failed deploy continues](runners.md#choosing-how-a-failed-deploy-continues). Recording it is
+  forward-only, like `slice_gate`.
+  `deploy_auto_run_again` (default `false`, setting `release.deploy_auto_run_again`) lets Metronome accept
+  `run-again` on a failed deploy itself when the deploy watcher's result recommends `run-again`, at most once per
+  merged build, recording each acceptance with the recommending run; with it off nothing is accepted automatically.
+  Set it with `metronome workstream set NAME --release-deploy-auto-run-again true|false`; see
+  [Choosing how a failed deploy continues](runners.md#choosing-how-a-failed-deploy-continues). Recording it is
+  forward-only, like `slice_gate`.
   Three settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
   settings JSON while unset: `finish` (`deploy`, the default, or `release`) says whether items in a planned
   release finish on the item-level path or when their release is signed off; `rollout_person_tiers` (`none`,
@@ -1577,11 +1602,43 @@ or whole-code resolution clears aggregate scopes while other items remain tracke
 byte space to durable work. Unattributed counts remain
 conservative until their tracking envelope is cleaned up.
 
+## Submitted branch check
+
+The GitHub poller checks that a slice submitted without a PR actually has its branch in the slice's repository. A
+missing branch that stays missing past the grace raises one `decide` ask to the item owner, like the base-red ask
+under `merge` above; see [submit](runners.md#submit) for what the poller reads and how the ask clears. The check has
+two settings:
+
+- `enabled`: run the check (default on).
+- `grace`: how long the branch may be read as missing, from the first poll that saw it missing, before the owner is
+  asked. A Go duration from `1m` to `168h`, default `15m`. It is this check's own setting, separate from the
+  base-wait grace and from any stall timeout.
+
+Each setting, named `branch_check.enabled` and `branch_check.grace`, resolves from the workstream's own value, then
+`workstream_defaults.branch_check`, then the built-in value:
+
+```json
+{"version": 1, "workstream_defaults": {"branch_check": {"grace": "30m"}}}
+```
+
+A workstream sets its own values at runtime:
+
+```sh
+metronome workstream set NAME --branch-check off
+metronome workstream set NAME --branch-check on --branch-check-grace 1h
+```
+
+The two flags combine with each other, but not with other settings. Over HTTP, post the same partial object to
+`POST /v1/workstreams/{name}/branch-check`, for example `{"enabled": false}` or `{"grace": "1h"}`. A field left
+out keeps its current value. `metronome workstream set NAME --inherit branch_check.enabled,branch_check.grace`
+returns the fields to the defaults. `workstream list --json` reports the effective `branch_check` object and each
+field's source in `sources`. Turning the check off clears any open ask on the next tick.
+
 ## Flow health
 
 `serve` runs a built-in `flow-health NAME` loop, of kind `flow_health`, every minute for each workstream in the
 instance file. It checks Metronome's own flow for the workstream with three checks: `stopped_loops`,
-`stage_age` and `drop_streak`. Each check has two settings, both off by default:
+`stage_age` and `drop_streak`, and all three fire. Each check has two settings, both off by default:
 
 - `enabled`: run the check.
 - `open_item`: also open a Backlog item for a finding. Off means a finding only notifies the workstream's
@@ -1613,12 +1670,12 @@ object to `POST /v1/workstreams/{name}/flow-health`, for example `{"stage_age": 
 left out keeps its current value. `metronome workstream set NAME --inherit flow_health.stage_age.enabled`
 returns one field to the default. `workstream list --json` reports the effective `flow_health` object and each
 field's source in `sources`. Notifications follow the [watcher rules](intake.md#watcher-notifications), and loop
-health and the [Monitors dialog](board-stages.md) show each check's settings and current findings. `stage_age`
-does not fire yet; turning it on changes only what loop health shows. A round records and notifies at most 100
-findings; when the checks report more, `drop_streak` findings are held back first so other checks' findings,
-such as stopped loops, always go out. Among streaks, those a notifier has already delivered are held back before
-undelivered ones, so a streak past the first 100 still notifies. Loop health lists every finding, and the round's
-summary counts the findings held back.
+health and the [Monitors dialog](board-stages.md) show each check's settings and current findings. Apart
+from `stage_age`, which sends its own findings in a separate batch (see [stage age](#stage-age)), a round
+records and notifies at most 100 findings; when the checks report more, `drop_streak` findings are held back
+first so other checks' findings, such as stopped loops, always go out. Among streaks, those a notifier has
+already delivered are held back before undelivered ones, so a streak past the first 100 still notifies. Loop
+health lists every finding, and the round's summary counts the findings held back.
 
 ### Stopped loops
 
@@ -1640,6 +1697,70 @@ The finding clears when the loop runs again and is healthy. A loop that stays st
 only notifies and opens no Backlog item. A notifier that fails is counted in the flow-health loop's
 `notifications` and does not fail the round.
 
+### Stage age
+
+`stage_age` fires for an item or slice that has stayed in a stage longer than that stage's threshold, with no
+open ask that accounts for the wait. Each stage has its own threshold, and every threshold is off until you set
+it, so turning the check on does nothing until at least one stage has a threshold:
+
+```json
+{"version": 1, "workstream_defaults": {"flow_health": {"stage_age": {"enabled": true, "thresholds": {"review": "4h", "plan": "24h"}}}}}
+```
+
+A threshold is `off` or a whole-minute duration from `1m` to `720h` in Go's form, so a day is `24h`. The stages are `backlog`, `refine`, `plan`, `execute`, `test`, `review`, `deploy` and
+`release`, and each threshold is its own setting, `flow_health.stage_age.thresholds.STAGE`, resolved from the
+workstream, then `workstream_defaults.flow_health`, then off. Set or turn off one at runtime:
+
+```sh
+metronome workstream set NAME --flow-health stage_age=on --flow-health-stage-age review=4h --flow-health-stage-age backlog=off
+metronome workstream set NAME --inherit flow_health.stage_age.thresholds.review
+```
+
+Over HTTP the same thresholds go in `{"stage_age": {"thresholds": {"review": "4h"}}}`. Values are stored and
+listed as Go prints them, for example `4h0m0s`. A threshold is not the stall timeout that SPEC.md section 12
+leaves Open, and the check never reads that timeout.
+
+- **Stage.** A slice is in its board column: Execute while it runs, is flagged or stalled, or holds an Execute
+  slot while queued (Up next counts as no stage); Test while submitted or with its PR open, or Review when the
+  workstream has Test off; Review while in review or approved. An item is checked itself in Backlog (ready, not
+  shelved), Refine, Plan, Deploy and Release; while it executes, its slices are checked instead. An item that
+  flow health opened, and its slices, are never checked, so the check does not report on its own items. Time
+  counts from the event that moved it into the stage.
+- **Asks.** An open ask with an owner on the slice, or on its item, accounts for the wait and suppresses the
+  finding. A review waiting on its approvers is not an ask.
+- **Finding.** The key is the item or slice ID (dedupe key value `stage_age.ID`), the tier is 1 and the summary
+  says why, for example `acme/app#7 slice 2 in Review for 9h, threshold 4h, no open ask`. The notification's
+  `link` is the item's board page, `BOARD_URL/items/ITEM`, for an item or any of its slices, even when the finding
+  opened a Backlog item; other checks link to the item they opened.
+- **Held.** A finding has two outcomes, each held on its own once done: its notification, once a notifier has
+  delivered it, and, with `open_item` on, its Backlog item, once the item exists. Once every outcome it needs is
+  done, the finding is held while it keeps firing: no further notification or finding, even after 24 hours. Until
+  then each round does only what is still missing, never opening a second item or resending a delivered
+  notification. A notification is held only after delivery, so a restart before a notifier delivers it means the
+  next round notifies again. While Ready is full, the notification still goes out, saying no item was opened, and
+  the item opens without a second notification on the first round Ready has room. A finding with no valid target,
+  or whose item is muted, sends nothing and writes no events, and is tried again on a later round.
+- **Back-off.** When every notifier fails for a finding's notification, the loop waits before trying it again: 2
+  minutes, then twice as long after each further failure, up to 1 hour. A round still waiting sends no
+  notification for that finding and writes nothing to the event log for it, except to open its Backlog item once
+  Ready has room: the wait delays only the notification, never the item, and the notification a later try sends
+  names that item. While it waits, loop health lists a `flow_health_notice` gap for the finding
+  with the last notifier error and the next try, and the round's summary ends with `N undelivered notices
+  waiting to retry`. Once a notifier works again, the notification is delivered once at its next try and held. A
+  retry that sends nothing, because the targets were removed or the item was muted, ends the wait, and loop health
+  stops showing the gap. The back-off lives in memory: a restart forgets it, so the first round after one tries
+  again. A stage-age finding that cannot be recorded is reported as the round's error without stopping the
+  round's other findings.
+- **Clearing.** It clears when the item or slice leaves the stage, an ask that accounts for the wait opens, or
+  the check is turned off; the next time it fires it notifies again. With `open_item` on, a finding within 24
+  hours of the last one for the same key joins the Backlog item opened before. An item or slice that has
+  already outstayed the next stage it moved to by the following round clears and notifies again in that one
+  round, without a round in between.
+- **Cap.** A round works on at most 100 stage-age findings that write something, oldest first, and the rest go
+  out in later rounds; the round's summary ends with `N held back by the 100-per-round cap`. A finding that
+  writes nothing, because it has no valid target or its item is muted and its Backlog item is open or waiting
+  for Ready room, does not count toward the 100, so it cannot keep newer findings from going out.
+
 ### Drop streak
 
 `drop_streak` fires for a slice or item whose latest closed runs dropped `threshold` times in a row without a
@@ -1655,11 +1776,79 @@ failed release), `proposed` and `flagged`. A `superseded` close (a plan proposed
 rework, a superseded slice release run) means the work moved on, so it ends the streak too. Done and dropped items, dropped slices and merged slices with no
 pending release are not checked. A finding is keyed by the slice or item ID, has tier 2, and reads, for
 example, `slice I1.2: runs dropped 3 times in a row, no report since 2026-12-16T09:00:00Z`; its details list
-the latest dropped runs and its notification links to the item at `board_url` + `/items/ID`. The time is the
+the latest dropped runs, for example `- R12 released at 2026-12-16T09:05:00Z: Blocked on access to acme/app (act
+next: operator)`, with the run's [give-up reason](runners.md#drop) redacted and cut to 240 runes, and its notification links to the item at `board_url` + `/items/ID`, or to the Backlog item
+it opened when it opened one. The time is the
 last report or superseded close, or the first run's start when there was none. It clears when a run reports or is
 superseded. With `open_item` off, a streak notifies once: it does not notify again while it lasts, even after
 24 hours, and a streak that clears and fires again notifies again even within 24 hours once the earlier notice
 was delivered.
+
+### Blocker chains
+
+The board shows, for each slice waiting on a dependency, the first unfinished dependency in its wait chain that
+can be acted on. There is no setting: it is not a check, opens no finding and sends no notification.
+`GET /v1/board` lists one entry per waiting slice under `blockers`; MCP `list_work` gives the same entry as each
+slice's `blocker`; `metronome board` prints a line under the slice table, for example
+`I1.3: blocked by slice I1.1 waiting for its run to finish, owner pat, last moved 2h0m0s ago, 2 slices waiting behind it`.
+
+The chain follows the slice's first unmet dependency, slice to slice through `after` and item to item through
+`after` and `after_items`, until it reaches a node that is not waiting. That node's entry gives:
+
+| Field | Meaning |
+|---|---|
+| `slice_id` | The waiting slice |
+| `kind`, `id`, `ref`, `item_id`, `title`, `status` | The blocker: a `slice` or an `item` |
+| `owner` | The blocker's item owner, or for a slice whose item has no owner, its plan approver |
+| `waiting_for` | What the blocker waits on, worded to follow "waiting for": for example `its run to finish`, `release`, `review`, `a runner to claim it`, `its hold to clear (held: F4 waiting on pat)`, `someone to start it`, or `its claim by NAME in the source to end` |
+| `last_moved` | When the blocker entered its board stage, or when its status last changed if it is in no stage; it does not change between reads |
+| `behind` | How many waiting slices in the workstream end at this blocker |
+| `chain` | The IDs followed from the waiting slice to the blocker |
+| `end` | `actionable`, or `cycle` when the chain returns to a node already on it, or `missing` when it names a slice Metronome does not hold |
+
+A dependency the slice does not wait on, such as a done or dropped item, is not followed. See SPEC.md section 2.7
+for the resolution order.
+
+## Feature flag providers
+
+A feature flag provider is a `publish` command the operator registers, and a workstream binds it with one stored
+publisher whose `stage` is `feature_flag`. The command and its credential stay in the instance file; the
+workstream only names the command. The provider contract is in SPEC.md, "feature_flag provider contract".
+
+```json
+"commands": [{
+  "name": "acme-flags", "kind": "publish", "github_owner": "acme",
+  "command": ["/opt/metronome/acme-flags"],
+  "params": [{"name": "project", "pattern": "[a-z0-9-]+", "required": true}]
+}]
+```
+
+```sh
+metronome publisher add example flags --command acme-flags --stage feature_flag --param project=web
+```
+
+A `feature_flag` publisher starts no loop. A workstream binds at most one, and a paused one counts as none bound.
+
+Each of the four actions, `create`, `read`, `change` and `archive`, is off by default and has five settings:
+
+| Field | Meaning |
+|---|---|
+| `enabled` | the action may run |
+| `at` | the existing workflow point where it runs: `refine`, `plan`, `execute`, `test`, `review`, `deploy` or `release`; required when `enabled` |
+| `environments` | the environments it may touch, at most 20, matched exactly; production must be listed to be reached |
+| `confirm` | a person confirms before it runs |
+| `dependents_wait` | dependent work waits for it |
+
+Each field, such as `feature_flag.change.environments`, resolves from the workstream's own value, then
+`workstream_defaults.feature_flag`, then off or empty, and `workstream list --json` reports its source. A
+workstream owner or operator sets them with `POST /v1/workstreams/NAME/feature_flag`, for example
+`{"change": {"enabled": true, "at": "release", "environments": ["staging", "production"], "confirm": true}}`, and
+clears one with `metronome workstream set NAME --inherit feature_flag.change.confirm`.
+
+`feature_flag.create.enabled` cannot be turned on yet: every flag Metronome creates must come with a cleanup item,
+and that cleanup rule is not in place. An action the workstream has left off, an environment it has not listed, a
+request naming no environment, or a provider it has not bound is refused before the provider is called and
+recorded as a `feature_flag_refused` event.
 
 ## Archived workstreams
 

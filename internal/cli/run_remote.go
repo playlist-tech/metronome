@@ -296,7 +296,13 @@ func (a *app) finishRemoteTask(ctx context.Context, b brief, runner, branchPath 
 	result.remoteTerminated = outcome.succeeded || outcome.platformState == "failed" || outcome.platformState == "cancelled"
 	lease := monitor.stop()
 	var branch string
+	var refusal string
 	if outcome.succeeded {
+		result.ask, refusal = a.collectRunAsk(b, branchPath)
+	}
+	if refusal != "" {
+		outcome.reason, outcome.code = refusal, 1
+	} else if outcome.succeeded && result.ask == nil {
 		switch {
 		case b.Plan != nil:
 			branch = branchPath
@@ -313,6 +319,8 @@ func (a *app) finishRemoteTask(ctx context.Context, b brief, runner, branchPath 
 			if refused {
 				outcome.reason = refusedBranchReason
 				outcome.code = 1
+			} else if branch != "" {
+				result.head = a.readHead(filepath.Join(filepath.Dir(branchPath), "head"))
 			}
 		}
 	}

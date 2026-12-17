@@ -115,6 +115,7 @@ type BranchPRCandidate struct {
 	Number              int
 	State               string
 	UpdatedAt, MergedAt time.Time
+	ClosedAt            time.Time
 	HeadRef, HeadRepo   string
 	HeadSHA             string
 }
@@ -128,6 +129,7 @@ func ParseBranchPRCandidates(data []byte) ([]BranchPRCandidate, error) {
 			State     string
 			UpdatedAt time.Time `json:"updated_at"`
 			MergedAt  time.Time `json:"merged_at"`
+			ClosedAt  time.Time `json:"closed_at"`
 			Head      struct {
 				Ref  string
 				SHA  string
@@ -151,7 +153,7 @@ func ParseBranchPRCandidates(data []byte) ([]BranchPRCandidate, error) {
 				return nil, fmt.Errorf("gh api pulls output: expected a positive PR number")
 			}
 			candidates = append(candidates, BranchPRCandidate{
-				Number: entry.Number, State: entry.State, UpdatedAt: entry.UpdatedAt, MergedAt: entry.MergedAt,
+				Number: entry.Number, State: entry.State, UpdatedAt: entry.UpdatedAt, MergedAt: entry.MergedAt, ClosedAt: entry.ClosedAt,
 				HeadRef: entry.Head.Ref, HeadRepo: entry.Head.Repo.FullName, HeadSHA: entry.Head.SHA,
 			})
 		}

@@ -44,6 +44,7 @@ type Board struct {
 	Proposals    map[string]BoardProposal   `json:"proposals,omitempty"`
 	ReviewReads  map[string]BoardReviewRead `json:"review_reads"`
 	Releases     []flow.BoardRelease        `json:"releases,omitempty"`
+	Blockers     []flow.SliceBlocker        `json:"blockers,omitempty"`
 }
 
 func (b Board) ItemOwner(itemID string) string {
@@ -298,6 +299,11 @@ type FixForwardRequest struct {
 	Reason string `json:"reason"`
 }
 
+type DeployFixRequest struct {
+	Choice string `json:"choice,omitempty"`
+	Reason string `json:"reason"`
+}
+
 type ReleaseDoneRequest struct {
 	ExpectedWait *flow.ReleaseWaitRef `json:"expected_wait,omitempty"`
 }
@@ -441,6 +447,10 @@ type SliceDropRequest struct {
 	flow.SliceDropPreconditions
 }
 
+type SliceRetryRequest struct {
+	Reason string `json:"reason"`
+}
+
 type server struct {
 	eng           *flow.Engine
 	health        *supervise.Health
@@ -470,6 +480,12 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "drop reason must not contain credentials"}
 		}
 		return eng.DropSliceExpected(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Reason, req.SliceDropPreconditions)
+	}))
+	mux.HandleFunc("POST /v1/slices/{id}/retry", command(func(r *http.Request, c call, req SliceRetryRequest) (flow.Result, error) {
+		if flow.HoldsRunToken(req.Reason) || githubapp.Redact(req.Reason) != req.Reason {
+			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "retry reason must not contain credentials"}
+		}
+		return eng.RetrySlice(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Reason)
 	}))
 	mux.HandleFunc("POST /v1/release/claims", command(func(r *http.Request, c call, req ReleaseClaimRequest) (flow.Result, error) {
 		return eng.ClaimRelease(r.Context(), c.actor, c.requestID, req)
@@ -657,11 +673,17 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("POST /v1/workstreams/{name}/flow-health", command(func(r *http.Request, c call, req flow.PartialFlowHealth) (flow.Result, error) {
 		return eng.SetWorkstreamFlowHealth(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
 	}))
+	mux.HandleFunc("POST /v1/workstreams/{name}/branch-check", command(func(r *http.Request, c call, req flow.PartialBranchCheck) (flow.Result, error) {
+		return eng.SetWorkstreamBranchCheck(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
+	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/merge", command(func(r *http.Request, c call, req flow.PartialMergeSettings) (flow.Result, error) {
 		return eng.SetMergeSettings(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
 	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/plan-gate", command(func(r *http.Request, c call, req flow.PlanGate) (flow.Result, error) {
 		return eng.SetPlanGate(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
+	}))
+	mux.HandleFunc("POST /v1/workstreams/{name}/feature_flag", command(func(r *http.Request, c call, req flow.PartialFeatureFlagSettings) (flow.Result, error) {
+		return eng.SetFeatureFlagSettings(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
 	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/release", command(func(r *http.Request, c call, req flow.PartialReleaseSettings) (flow.Result, error) {
 		return eng.SetReleaseSettings(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
@@ -759,6 +781,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("POST /v1/items/{id}/release-fix", command(func(r *http.Request, c call, req FixForwardRequest) (flow.Result, error) {
 		return eng.FixForward(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Reason)
 	}))
+	mux.HandleFunc("POST /v1/items/{id}/deploy-fix", command(func(r *http.Request, c call, req DeployFixRequest) (flow.Result, error) {
+		return eng.FixDeploy(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Choice, req.Reason)
+	}))
 	mux.HandleFunc("POST /v1/flags", command(func(r *http.Request, c call, req FlagRequest) (flow.Result, error) {
 		return eng.RaiseFlag(r.Context(), c.actor, c.requestID, req.Subject, req.Ask, req.Question, req.Owner)
 	}))
@@ -790,10 +815,8 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		return s.submit(r, c, req)
 	}))
 	mux.HandleFunc("POST /v1/runs/{id}/release", command(func(r *http.Request, c call, req ReleaseRequest) (flow.Result, error) {
-		if req.Interrupted {
-			return eng.ReleaseRunInterrupted(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.RemoteTerminated, req.SkillFetchError)
-		}
-		return eng.ReleaseRunWith(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.RemoteTerminated, req.SkillFetchError)
+		giveUp := flow.GiveUp{Reason: req.GiveUpReason, ActNext: req.ActNext}
+		return eng.ReleaseRunGivingUp(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.RemoteTerminated, req.Interrupted, giveUp, req.SkillFetchError)
 	}))
 	mux.HandleFunc("POST /v1/github/adopt", command(func(r *http.Request, c call, req AdoptRequest) (flow.Result, error) {
 		return eng.AdoptPR(r.Context(), c.actor, c.requestID, req)
@@ -827,6 +850,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	}))
 	mux.HandleFunc("POST /v1/github/criteria-synced", command(func(r *http.Request, c call, req flow.CriteriaPRSyncedRequest) (flow.Result, error) {
 		return eng.CriteriaPRSynced(r.Context(), c.actor, c.requestID, req)
+	}))
+	mux.HandleFunc("POST /v1/github/submitted-branch", command(func(r *http.Request, c call, req flow.SubmittedBranchRequest) (flow.Result, error) {
+		return eng.SubmittedBranchObserved(r.Context(), c.actor, c.requestID, req)
 	}))
 	mux.HandleFunc("POST /v1/github/review-replies", command(func(r *http.Request, c call, req flow.ReviewRepliesRequest) (flow.Result, error) {
 		return eng.ReviewRepliesPosted(r.Context(), c.actor, c.requestID, req)
@@ -934,7 +960,12 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 			cmd := *req.Command
 			cmd.Repo, cmd.Number = req.Repo, req.Number
 			return eng.ReviewCommandRecorded(ctx, c.actor, c.requestID, req.SliceID, cmd)
+		case "base-rework-settled":
+			return eng.BaseReworkSettled(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA)
 		case "rework-cleared":
+			if req.Reason == flow.ConflictClearedByBase {
+				return eng.ClearConflictReworkAtHead(ctx, c.actor, c.requestID, req.SliceID, req.Repo, req.Number, req.HeadSHA)
+			}
 			return eng.ClearConflictRework(ctx, c.actor, c.requestID, req.SliceID, req.Repo, req.Number, req.ExpectedHeadSHA, req.HeadSHA, req.By)
 		case "rework-fixed":
 			return eng.ReworkFixedWith(ctx, c.actor, c.requestID, req.SliceID, req.Repo, req.Number, req.HeadSHA, req.By, req.ReworkEvent, req.ReviewDecision)
@@ -1194,6 +1225,13 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 			b.Slices = append(b.Slices, st.SliceView(sl.ID))
 			if note, ok := s.reviewReads.view(sl, st.Items[sl.ItemID]); ok {
 				b.ReviewReads[sl.ID] = note
+			}
+		}
+		for _, view := range b.Workstreams {
+			for _, blocker := range st.SliceBlockers(view.Name) {
+				if keptSlices[blocker.SliceID] {
+					b.Blockers = append(b.Blockers, blocker)
+				}
 			}
 		}
 		for _, r := range st.Runs {
@@ -1699,6 +1737,8 @@ type ReleaseRequest struct {
 	RemoteTerminated bool   `json:"remote_terminated,omitempty"`
 	Interrupted      bool   `json:"interrupted,omitempty"`
 	SkillFetchError  string `json:"skill_fetch_error,omitempty"`
+	GiveUpReason     string `json:"give_up_reason,omitempty"`
+	ActNext          string `json:"act_next,omitempty"`
 }
 
 func (req *ReleaseRequest) UnmarshalJSON(data []byte) error {

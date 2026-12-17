@@ -58,13 +58,15 @@ func (cfg Config) ReminderConfig() flow.ReminderConfig {
 }
 
 type WorkstreamDefaults struct {
-	Review     *ReviewConfig                `json:"review"`
-	Merge      *flow.PartialMergeSettings   `json:"merge"`
-	Release    *flow.PartialReleaseSettings `json:"release"`
-	PlanGate   *flow.PlanGate               `json:"plan_gate"`
-	Limits     flow.PartialLimits           `json:"limits"`
-	Reminders  *flow.PartialReminders       `json:"reminders"`
-	FlowHealth *flow.PartialFlowHealth      `json:"flow_health"`
+	Review      *ReviewConfig                    `json:"review"`
+	Merge       *flow.PartialMergeSettings       `json:"merge"`
+	Release     *flow.PartialReleaseSettings     `json:"release"`
+	PlanGate    *flow.PlanGate                   `json:"plan_gate"`
+	Limits      flow.PartialLimits               `json:"limits"`
+	Reminders   *flow.PartialReminders           `json:"reminders"`
+	FlowHealth  *flow.PartialFlowHealth          `json:"flow_health"`
+	FeatureFlag *flow.PartialFeatureFlagSettings `json:"feature_flag"`
+	BranchCheck *flow.PartialBranchCheck         `json:"branch_check"`
 }
 
 func (defaults *WorkstreamDefaults) UnmarshalJSON(data []byte) error {
@@ -94,6 +96,12 @@ func (defaults *WorkstreamDefaults) Flow() (flow.WorkstreamDefaults, error) {
 	if defaults.FlowHealth != nil {
 		settings.FlowHealth = *defaults.FlowHealth
 	}
+	if defaults.BranchCheck != nil {
+		settings.BranchCheck = *defaults.BranchCheck
+	}
+	if defaults.FeatureFlag != nil {
+		settings.FeatureFlag = *defaults.FeatureFlag
+	}
 	return settings.Canonical()
 }
 
@@ -117,6 +125,12 @@ func (defaults *WorkstreamDefaults) canonical() (*WorkstreamDefaults, error) {
 	}
 	if defaults.FlowHealth != nil {
 		result.FlowHealth = &settings.FlowHealth
+	}
+	if defaults.BranchCheck != nil {
+		result.BranchCheck = &settings.BranchCheck
+	}
+	if defaults.FeatureFlag != nil {
+		result.FeatureFlag = &settings.FeatureFlag
 	}
 	return result, nil
 }
@@ -549,6 +563,12 @@ func (defaults *WorkstreamDefaults) check(issues *validation.Issues) {
 		if defaults.FlowHealth != nil {
 			settings.FlowHealth = *defaults.FlowHealth
 		}
+		if defaults.BranchCheck != nil {
+			settings.BranchCheck = *defaults.BranchCheck
+		}
+		if defaults.FeatureFlag != nil {
+			settings.FeatureFlag = *defaults.FeatureFlag
+		}
 		settings.CanonicalWith(checks)
 		return
 	}
@@ -560,6 +580,11 @@ func (defaults *WorkstreamDefaults) check(issues *validation.Issues) {
 	}
 	if defaults.Release != nil {
 		if key, err := defaults.Release.Check(); checks.Add(key, err) {
+			return
+		}
+	}
+	if defaults.FeatureFlag != nil {
+		if key, err := defaults.FeatureFlag.Check(); checks.Add(key, err) {
 			return
 		}
 	}

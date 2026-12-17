@@ -10,14 +10,15 @@ import (
 )
 
 const (
-	EvPlanDecided    = "plan_decided"
-	EvAmendQueued    = "amend_queued"
-	EvAmendStarted   = "amend_started"
-	EvAmendProposed  = "amend_proposed"
-	EvAmendApproved  = "amend_approved"
-	EvAmendDeclined  = "amend_declined"
-	EvAmendParked    = "amend_parked"
-	EvAmendCancelled = "amend_cancelled"
+	EvPlanDecided     = "plan_decided"
+	EvAmendQueued     = "amend_queued"
+	EvAmendStarted    = "amend_started"
+	EvAmendProposed   = "amend_proposed"
+	EvAmendApproved   = "amend_approved"
+	EvAmendDeclined   = "amend_declined"
+	EvAmendParked     = "amend_parked"
+	EvAmendParkedHeld = "amend_parked_held"
+	EvAmendCancelled  = "amend_cancelled"
 )
 
 type DecisionChange struct {
@@ -85,6 +86,11 @@ type amendQueued struct {
 	Affected []int            `json:"affected"`
 	Changes  []DecisionChange `json:"changes"`
 	KeepSlot bool             `json:"keep_slot,omitempty"`
+}
+
+type amendParkedHeld struct {
+	amendConfirmation
+	FlagID string `json:"flag_id,omitempty"`
 }
 
 type amendConfirmation struct {
@@ -397,7 +403,7 @@ func (s *State) applyAmend(e Event) error {
 				answer := &it.Decisions[change.Decision-1]
 				answer.Answer, answer.AnsweredBy, answer.AnsweredAt = change.Answer, e.Actor, e.At
 			}
-			it.DecisionRevision = e.Seq
+			it.DecisionRevision, it.planChangedSeq = e.Seq, e.Seq
 		}
 	case EvAmendQueued:
 		var payload amendQueued
@@ -421,23 +427,35 @@ func (s *State) applyAmend(e Event) error {
 		it.Amend.Phase, it.Amend.Revision, it.Amend.Patch = "proposed", e.Seq, payload.Slices
 		it.Amend.ProposedBy, it.Amend.Source, it.Amend.Approver, it.Amend.RunID = e.Actor, payload.Source, payload.Approver, payload.RunID
 	case EvAmendApproved:
+		it.followUps = append(it.followUps, followUp{from: len(it.Slices), revert: it.pendingRevert})
+		it.pendingRevert = false
 		s.applyAmendPatch(it, e)
-		it.Amend, it.HoldsPlan = nil, false
+		it.Amend, it.HoldsPlan, it.planChangedSeq = nil, false, e.Seq
 	case EvAmendCancelled:
+		it.pendingRevert = false
 		it.withdrawnDecisions = it.Decisions
 		for _, position := range it.Amend.Affected {
 			s.Slices[it.Slices[position-1]].AmendHold = false
 		}
 		it.Amend = nil
-	case EvAmendDeclined, EvAmendParked:
-		var payload amendConfirmation
+	case EvAmendDeclined, EvAmendParked, EvAmendParkedHeld:
+		var payload amendParkedHeld
 		if err := json.Unmarshal(e.Data, &payload); err != nil {
 			return err
 		}
+		if e.Type == EvAmendParkedHeld {
+			if err := s.parkAskHeld(payload.FlagID, it.ID, e.At); err != nil {
+				return err
+			}
+			if it.Amend == nil || !it.HoldsPlan {
+				return nil
+			}
+		}
+		it.pendingRevert = false
 		amend := it.Amend
-		it.Amend = &PlanAmend{Affected: amend.Affected, Changes: amend.Changes, Phase: "queued", Reason: payload.Reason, Front: e.Type == EvAmendParked}
+		it.Amend = &PlanAmend{Affected: amend.Affected, Changes: amend.Changes, Phase: "queued", Reason: payload.Reason, Front: e.Type != EvAmendDeclined}
 		it.PlanStalledAt = time.Time{}
-		if e.Type == EvAmendParked {
+		if e.Type != EvAmendDeclined {
 			it.HoldsPlan = false
 		}
 	}

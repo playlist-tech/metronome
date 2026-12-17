@@ -142,9 +142,11 @@ type PollResult struct {
 	RequiredChecksUnavailable []string
 	BaseChecksUnavailable     []string
 	BaseChecksStalled         []string
+	RequiredChecksRunning     []string
 	pollID                    string
 	mergeSettings             map[string]flow.MergeSettings
 	baseHeads                 map[string]string
+	branchChecks              map[string]flow.BranchCheckSettings
 	Recorded                  []Action
 	Holds                     []flow.Event
 	Held                      map[string]HeldReview
@@ -165,8 +167,10 @@ func (res *PollResult) reviewSettings(board api.Board) {
 	res.mergeSettings = map[string]flow.MergeSettings{}
 	res.baseHeads = map[string]string{}
 	res.permissions = map[string]bool{}
+	res.branchChecks = map[string]flow.BranchCheckSettings{}
 	res.readItemOwners(board)
 	for _, ws := range board.Workstreams {
+		res.branchChecks[ws.Name] = ws.BranchCheck
 		res.settings[ws.Name] = ws.Review
 		res.mergeSettings[ws.Name] = ws.Merge
 		res.MergeOrdering = res.MergeOrdering || ws.Merge.LandOlderFirst
@@ -440,6 +444,8 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 		}
 		if pr != nil {
 			snap, discovered = &pr.Snapshot, true
+		} else if err == nil {
+			p.checkSubmittedBranch(ctx, sl, res)
 		}
 	} else {
 		snap, err = p.Source.PRForBranch(ctx, sl.Repo, sl.Branch)
@@ -540,6 +546,14 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 	}
 	actions, notes := reconcileInPhase(sl, snap, settings, review, discovered, phaseLifecycle)
 	res.Notes = append(res.Notes, notes...)
+	if snap != nil && snap.State == PROpen && !snap.ChecksRead && snap.behind() && settings.OnBehind == "rework" {
+		if ref := FormatPRRef(snap.Repo, snap.Number); !slices.Contains(res.RequiredChecksUnavailable, ref) {
+			res.RequiredChecksUnavailable = append(res.RequiredChecksUnavailable, ref)
+		}
+	}
+	if snap != nil && snap.pushHeldRunning {
+		res.holdRunning(snap)
+	}
 	open := snap != nil && snap.State == PROpen
 	var held *Action
 	for index, action := range actions {
@@ -702,6 +716,13 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 			return
 		}
 		p.mergeEffects(ctx, current, snap, settings, res, &read)
+	}
+	if ok && open && !snap.Draft {
+		if current, err := p.cachedSlice(ctx, res, sl.ID); err != nil {
+			res.Errors = append(res.Errors, err.Error())
+		} else {
+			p.carryChecksFeedback(ctx, current, snap, &read, res)
+		}
 	}
 	if ok && snap != nil && !merged {
 		if current, err := p.cachedSlice(ctx, res, sl.ID); err != nil {

@@ -12,8 +12,9 @@ const (
 	EvWorkstreamFlowHealthSet = "workstream_flow_health_set"
 	EvFlowHealthNotified      = "flow_health_notified"
 
-	FlowHealthSource    = "metronome:flow_health"
-	FlowHealthDedupeKey = "flow_key"
+	FlowHealthSource        = "metronome:flow_health"
+	FlowHealthDedupeKey     = "flow_key"
+	FlowHealthItemAttribute = "item_id"
 
 	FlowCheckStoppedLoops = "stopped_loops"
 	FlowCheckStageAge     = "stage_age"
@@ -34,7 +35,7 @@ type DropStreakCheck struct {
 
 type FlowHealthSettings struct {
 	StoppedLoops FlowHealthCheck `json:"stopped_loops"`
-	StageAge     FlowHealthCheck `json:"stage_age"`
+	StageAge     StageAgeCheck   `json:"stage_age"`
 	DropStreak   DropStreakCheck `json:"drop_streak"`
 }
 
@@ -45,7 +46,7 @@ func (s FlowHealthSettings) Check(name string) (FlowHealthCheck, bool) {
 	case FlowCheckStoppedLoops:
 		return s.StoppedLoops, true
 	case FlowCheckStageAge:
-		return s.StageAge, true
+		return s.StageAge.FlowHealthCheck, true
 	case FlowCheckDropStreak:
 		return s.DropStreak.FlowHealthCheck, true
 	}
@@ -64,7 +65,7 @@ type PartialDropStreakCheck struct {
 
 type PartialFlowHealth struct {
 	StoppedLoops PartialFlowHealthCheck `json:"stopped_loops,omitzero"`
-	StageAge     PartialFlowHealthCheck `json:"stage_age,omitzero"`
+	StageAge     PartialStageAgeCheck   `json:"stage_age,omitzero"`
 	DropStreak   PartialDropStreakCheck `json:"drop_streak,omitzero"`
 }
 
@@ -84,7 +85,8 @@ func flowHealthCheckFields(name string, own func(*PartialFlowHealth) *PartialFlo
 
 var flowHealthFields = slices.Concat(
 	flowHealthCheckFields(FlowCheckStoppedLoops, func(p *PartialFlowHealth) *PartialFlowHealthCheck { return &p.StoppedLoops }, func(s *FlowHealthSettings) *FlowHealthCheck { return &s.StoppedLoops }),
-	flowHealthCheckFields(FlowCheckStageAge, func(p *PartialFlowHealth) *PartialFlowHealthCheck { return &p.StageAge }, func(s *FlowHealthSettings) *FlowHealthCheck { return &s.StageAge }),
+	flowHealthCheckFields(FlowCheckStageAge, func(p *PartialFlowHealth) *PartialFlowHealthCheck { return &p.StageAge.PartialFlowHealthCheck }, func(s *FlowHealthSettings) *FlowHealthCheck { return &s.StageAge.FlowHealthCheck }),
+	stageAgeThresholdFields(),
 	flowHealthCheckFields(FlowCheckDropStreak, func(p *PartialFlowHealth) *PartialFlowHealthCheck { return &p.DropStreak.PartialFlowHealthCheck }, func(s *FlowHealthSettings) *FlowHealthCheck { return &s.DropStreak.FlowHealthCheck }),
 	[]settingField[PartialFlowHealth, FlowHealthSettings]{
 		scalarSetting("flow_health.drop_streak.threshold", func(p *PartialFlowHealth) **int { return &p.DropStreak.Threshold }, func(s *FlowHealthSettings) *int { return &s.DropStreak.Threshold }),
@@ -110,6 +112,9 @@ func (e *Engine) SetWorkstreamFlowHealth(ctx context.Context, actor, requestID, 
 			return fail(CodeInvalid, "give at least one flow-health setting")
 		}
 		if _, err := settings.Check(); err != nil {
+			return err
+		}
+		if err := settings.StageAge.Thresholds.normalise(); err != nil {
 			return err
 		}
 		submitted := resolveSettings(flowHealthFields, FlowHealthSettings{}, settings)
@@ -150,14 +155,15 @@ func (s *State) applyFlowHealth(e Event) error {
 const MaxFlowFindingsPerBatch = maxFindingsPerBatch
 
 type FlowFinding struct {
-	Check    string   `json:"check"`
-	Key      string   `json:"key"`
-	Summary  string   `json:"summary"`
-	Details  string   `json:"details,omitempty"`
-	Tier     int      `json:"tier"`
-	ItemID   string   `json:"item_id,omitempty"`
-	Evidence []string `json:"evidence,omitempty"`
-	Renotify bool     `json:"renotify,omitempty"`
+	Check    string    `json:"check"`
+	Key      string    `json:"key"`
+	Summary  string    `json:"summary"`
+	Details  string    `json:"details,omitempty"`
+	Tier     int       `json:"tier"`
+	ItemID   string    `json:"item_id,omitempty"`
+	Evidence []string  `json:"evidence,omitempty"`
+	Renotify bool      `json:"renotify,omitempty"`
+	Since    time.Time `json:"since,omitzero"`
 	// A notify-only finding with an Occurrence notifies once per occurrence rather than once per window.
 	Occurrence string `json:"occurrence,omitempty"`
 }
@@ -173,76 +179,135 @@ func (s *State) flowHealthSpec(d *decider, workstream string) WatchSpec {
 
 func (e *Engine) RecordFlowFindings(ctx context.Context, workstream string, findings []FlowFinding) (Result, error) {
 	return e.execute(ctx, SystemActor, "", func(d *decider) error {
-		ws := d.s.Workstreams[workstream]
-		if ws == nil {
-			return errUnknown("workstream", workstream)
-		}
-		if err := archivedConflict(ws); err != nil {
+		r, err := d.newFlowRecorder(workstream)
+		if err != nil {
 			return err
 		}
 		if len(findings) > maxFindingsPerBatch {
 			return fail(CodeInvalid, "at most %d findings per report", maxFindingsPerBatch)
 		}
-		settings := ws.FlowHealthSettings()
-		spec := d.s.flowHealthSpec(d, workstream)
-		batch := newFindingBatch(d, workstream, FlowHealthSource, spec)
-		batch.renotify = map[clusterKey]bool{}
-		recorded := map[clusterKey]Finding{}
-		dropped := map[clusterKey]bool{}
-		occurred := map[clusterKey]string{}
 		for i, ff := range findings {
-			check, known := settings.Check(ff.Check)
-			if !known {
-				return fail(CodeInvalid, "finding %d: unknown flow-health check %q", i+1, ff.Check)
+			if err := r.record(i, ff); err != nil {
+				return err
 			}
-			if !check.Enabled {
-				return fail(CodeInvalid, "finding %d: flow-health check %s is off", i+1, ff.Check)
-			}
-			if strings.TrimSpace(ff.Key) == "" {
-				return fail(CodeInvalid, "finding %d: a flow-health finding needs a dedupe key", i+1)
-			}
-			tier := ff.Tier
-			f := Finding{Component: workstream, Summary: ff.Summary, Details: ff.Details, Evidence: ff.Evidence, Tier: &tier, Attributes: map[string]string{
-				FlowHealthDedupeKey: ff.Check + "." + strings.TrimSpace(ff.Key), "check": ff.Check,
-			}}
-			if err := f.validate(spec); err != nil {
-				return fail(CodeInvalid, "finding %d: %s", i+1, err.(*Error).Message)
-			}
-			key := clusterKey{component: workstream, key: f.Attributes[FlowHealthDedupeKey]}
-			batch.renotify[key] = ff.Renotify
-			if check.OpenItem {
-				skip := batch.repeatsLastFinding(key, f, recorded)
-				if !skip && batch.wouldDrop(key) {
-					skip = dropped[key] || d.s.flowHealthDroppedRecently(workstream, key, d.now, spec.WindowDuration())
-					dropped[key] = true
-				}
-				if !skip {
-					batch.record(f)
-					recorded[key] = f
-				}
-				// A skipped repeat or a joined item never reaches notify through record; a notice record already sent this batch dedupes this one.
-				if ff.Renotify {
-					itemID := batch.opened[key]
-					if it := d.s.findingCluster(workstream, FlowHealthSource, key, d.now, spec.WindowDuration()); itemID == "" && it != nil {
-						itemID = it.ID
-					}
-					batch.notify(NotifyNewCluster, key, itemID, f, tier)
-				}
-				continue
-			}
-			if ff.Occurrence != "" {
-				if occurred[key] == ff.Occurrence || d.s.flowHealthNotifiedOccurrence(workstream, key) == ff.Occurrence {
-					continue
-				}
-				occurred[key] = ff.Occurrence
-			}
-			batch.notifyAbout(NotifyNewCluster, key, "", f, tier, ff.ItemID, ff.Occurrence)
 		}
-		if batch.readyFull > 0 {
-			d.note("%d flow-health findings would have opened items while Ready is full; dropped", batch.readyFull)
-		}
+		r.finish()
 		return nil
 	})
+}
+
+type flowRecorder struct {
+	d          *decider
+	workstream string
+	settings   FlowHealthSettings
+	spec       WatchSpec
+	batch      *findingBatch
+	recorded   map[clusterKey]Finding
+	dropped    map[clusterKey]bool
+	occurred   map[clusterKey]string
+}
+
+func (d *decider) newFlowRecorder(workstream string) (*flowRecorder, error) {
+	ws := d.s.Workstreams[workstream]
+	if ws == nil {
+		return nil, errUnknown("workstream", workstream)
+	}
+	if err := archivedConflict(ws); err != nil {
+		return nil, err
+	}
+	spec := d.s.flowHealthSpec(d, workstream)
+	batch := newFindingBatch(d, workstream, FlowHealthSource, spec)
+	batch.renotify = map[clusterKey]bool{}
+	batch.silenced = map[clusterKey]bool{}
+	return &flowRecorder{
+		d: d, workstream: workstream, settings: ws.FlowHealthSettings(), spec: spec,
+		batch: batch, recorded: map[clusterKey]Finding{}, dropped: map[clusterKey]bool{}, occurred: map[clusterKey]string{},
+	}, nil
+}
+
+func (r *flowRecorder) check(i int, ff FlowFinding) (FlowHealthCheck, error) {
+	check, known := r.settings.Check(ff.Check)
+	if !known {
+		return check, fail(CodeInvalid, "finding %d: unknown flow-health check %q", i+1, ff.Check)
+	}
+	if !check.Enabled {
+		return check, fail(CodeInvalid, "finding %d: flow-health check %s is off", i+1, ff.Check)
+	}
+	if strings.TrimSpace(ff.Key) == "" {
+		return check, fail(CodeInvalid, "finding %d: a flow-health finding needs a dedupe key", i+1)
+	}
+	return check, nil
+}
+
+func (r *flowRecorder) finding(i int, ff FlowFinding) (FlowHealthCheck, Finding, clusterKey, error) {
+	check, err := r.check(i, ff)
+	if err != nil {
+		return check, Finding{}, clusterKey{}, err
+	}
+	tier := ff.Tier
+	f := Finding{Component: r.workstream, Summary: ff.Summary, Details: ff.Details, Evidence: ff.Evidence, Tier: &tier, Attributes: map[string]string{
+		FlowHealthDedupeKey: flowHealthKey(ff), "check": ff.Check,
+	}}
+	if ff.ItemID != "" {
+		f.Attributes[FlowHealthItemAttribute] = ff.ItemID
+	}
+	if err := f.validate(r.spec); err != nil {
+		return check, f, clusterKey{}, fail(CodeInvalid, "finding %d: %s", i+1, err.(*Error).Message)
+	}
+	return check, f, clusterKey{component: r.workstream, key: f.Attributes[FlowHealthDedupeKey]}, nil
+}
+
+func (r *flowRecorder) record(i int, ff FlowFinding) error {
+	check, f, key, err := r.finding(i, ff)
+	if err != nil {
+		return err
+	}
+	d, batch, workstream, tier := r.d, r.batch, r.workstream, ff.Tier
+	batch.renotify[key] = ff.Renotify
+	if !check.OpenItem {
+		if ff.Occurrence != "" {
+			if r.occurred[key] == ff.Occurrence || d.s.flowHealthDelivered(workstream, key, ff.Occurrence) {
+				return nil
+			}
+			r.occurred[key] = ff.Occurrence
+		}
+		batch.notifyAbout(NotifyNewCluster, key, "", f, tier, ff.ItemID, ff.Occurrence)
+		return nil
+	}
+	skip := batch.repeatsLastFinding(key, f, r.recorded)
+	if !skip && batch.wouldDrop(key) {
+		skip = r.dropped[key] || d.s.flowHealthDroppedRecently(workstream, key, d.now, r.spec.WindowDuration())
+		r.dropped[key] = true
+	}
+	if !skip {
+		batch.record(f)
+		r.recorded[key] = f
+	}
+	// A skipped repeat or a joined item never reaches notify through record; a notice record already sent this batch dedupes this one.
+	if ff.Renotify {
+		batch.notify(NotifyNewCluster, key, r.clusterItem(key), f, tier)
+	}
+	return nil
+}
+
+func (r *flowRecorder) clusterItem(key clusterKey) string {
+	if itemID := r.batch.opened[key]; itemID != "" {
+		return itemID
+	}
+	if it := r.d.s.findingCluster(r.workstream, FlowHealthSource, key, r.d.now, r.spec.WindowDuration()); it != nil {
+		return it.ID
+	}
+	return ""
+}
+
+func (r *flowRecorder) finish() {
+	if r.batch.readyFull > 0 {
+		r.d.note("%d flow-health findings would have opened items while Ready is full; dropped", r.batch.readyFull)
+	}
+}
+
+func flowHealthKey(ff FlowFinding) string {
+	return ff.Check + "." + strings.TrimSpace(ff.Key)
 }
 
 func (b *findingBatch) repeatsLastFinding(key clusterKey, f Finding, recorded map[clusterKey]Finding) bool {
@@ -301,10 +366,12 @@ func (ws *Workstream) recordFlowHealthNotice(p WatchNotice, at time.Time) {
 	ws.flowHealthNotices = appendFlowHealthMark(ws.flowHealthNotices, noticeMark{Component: p.Component, Key: p.Key, Occurrence: p.Occurrence, At: at})
 }
 
-func (ws *Workstream) recordFlowHealthOccurrence(p flowHealthNotified) {
-	mark := occurrenceMark{Component: p.Component, Key: p.Key, Occurrence: p.Occurrence}
-	marks := slices.DeleteFunc(slices.Clone(ws.flowHealthFired), func(m occurrenceMark) bool { return m.Component == p.Component && m.Key == p.Key })
-	marks = append(marks, mark)
+func (ws *Workstream) recordFlowHealthOccurrence(p flowHealthNotified, at time.Time) {
+	since := at.Add(-DefaultWatchWindow)
+	marks := slices.DeleteFunc(slices.Clone(ws.flowHealthFired), func(m occurrenceMark) bool {
+		return m.Component == p.Component && m.Key == p.Key && (m.Occurrence == p.Occurrence || !m.At.After(since))
+	})
+	marks = append(marks, occurrenceMark{Component: p.Component, Key: p.Key, Occurrence: p.Occurrence, At: at})
 	if len(marks) > maxNoticeMarks {
 		marks = marks[len(marks)-maxNoticeMarks:]
 	}
@@ -333,7 +400,7 @@ func (e *Engine) RecordFlowHealthNotified(ctx context.Context, workstream, compo
 		if strings.TrimSpace(key) == "" || occurrence == "" {
 			return fail(CodeInvalid, "a delivered flow-health notice needs a key and an occurrence")
 		}
-		if d.s.flowHealthNotifiedOccurrence(workstream, clusterKey{component: component, key: key}) == occurrence {
+		if d.s.flowHealthDelivered(workstream, clusterKey{component: component, key: key}, occurrence) {
 			return nil
 		}
 		d.emit(EvFlowHealthNotified, flowHealthNotified{Workstream: workstream, Component: component, Key: key, Occurrence: occurrence})
@@ -345,19 +412,28 @@ type occurrenceMark struct {
 	Component  string
 	Key        string
 	Occurrence string
+	At         time.Time
 }
 
-func (s *State) flowHealthNotifiedOccurrence(workstream string, key clusterKey) string {
+func (s *State) flowHealthDelivered(workstream string, key clusterKey, occurrence string) bool {
+	ws := s.Workstreams[workstream]
+	if ws == nil || occurrence == "" {
+		return false
+	}
+	return slices.ContainsFunc(ws.flowHealthFired, func(m occurrenceMark) bool {
+		return m.Component == key.component && m.Key == key.key && m.Occurrence == occurrence
+	})
+}
+
+// flowHealthNoticeDeliveredSince reports whether a notifier delivered a notice for the key at or after since.
+func (s *State) flowHealthNoticeDeliveredSince(workstream string, key clusterKey, since time.Time) bool {
 	ws := s.Workstreams[workstream]
 	if ws == nil {
-		return ""
+		return false
 	}
-	for _, m := range ws.flowHealthFired {
-		if m.Component == key.component && m.Key == key.key {
-			return m.Occurrence
-		}
-	}
-	return ""
+	return slices.ContainsFunc(ws.flowHealthFired, func(m occurrenceMark) bool {
+		return m.Component == key.component && m.Key == key.key && !m.At.Before(since)
+	})
 }
 
 // FlowFindingDelivered reports whether a notifier has already delivered the finding's occurrence.
@@ -366,7 +442,7 @@ func (s *State) FlowFindingDelivered(workstream string, f FlowFinding) bool {
 		return false
 	}
 	key := clusterKey{component: workstream, key: f.Check + "." + strings.TrimSpace(f.Key)}
-	return s.flowHealthNotifiedOccurrence(workstream, key) == f.Occurrence
+	return s.flowHealthDelivered(workstream, key, f.Occurrence)
 }
 
 func (ws *Workstream) recordFlowHealthDrop(p findingsDropped, at time.Time) {

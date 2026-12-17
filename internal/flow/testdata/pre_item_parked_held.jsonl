@@ -1,0 +1,7 @@
+{"seq":1,"id":"d1116917ccb744d6c4c68a94","type":"item_added","at":"2026-11-26T09:00:00Z","actor":"test","data":{"workstream":"default","item_id":"I1","ref":"ACME-1","title":"item 1","intent":"","owner":"pat","value":0,"predicted_tier":2,"rank":1}}
+{"seq":2,"id":"9a3d45176f9d4a9ccf0f5a7b","type":"plan_started","at":"2026-11-26T09:00:00Z","actor":"planner","data":{"item_id":"I1"}}
+{"seq":3,"id":"0c74de8d0fdb3ba80e8305a9","type":"plan_claimed","at":"2026-11-26T09:00:00Z","actor":"planner","data":{"bundle_hash":"sha256:0b0e4df8d2b8b8f092165d3c484816a386558e5e0a5214f0ae6b566511c8c407","token_hash":"15dc0eeae52d650cbb9037cfb9b13d46a5a2b48b65064155b27fbf6d13b406e2","workstream":"default","run_id":"R1","item_id":"I1","runner_id":"laptop","lease_until":"2026-11-26T09:15:00Z"}}
+{"seq":4,"id":"a5bf70de0a04507eb42fc47a","type":"run_closed","at":"2026-11-26T09:00:00Z","actor":"planner","data":{"run_id":"R1","reason":"flagged"}}
+{"seq":5,"id":"23e28d580afbd009e5a5f3a4","type":"flag_raised","at":"2026-11-26T09:00:00Z","actor":"planner","data":{"flag_id":"F1","subject":{"kind":"item","id":"I1"},"ask":"answer","question":"Which format?","owner":"pat","timeout_at":"2026-11-27T09:00:00Z"}}
+{"seq":6,"id":"a21b70da50a33bfed94aee6f","type":"flag_timed_out","at":"2026-11-27T09:00:00Z","actor":"metronome","data":{"flag_id":"F1"}}
+{"seq":7,"id":"a5ebfb5151cce3a5ea37c2cd","type":"item_parked","at":"2026-11-27T09:00:00Z","actor":"metronome","data":{"item_id":"I1"}}

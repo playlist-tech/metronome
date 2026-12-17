@@ -139,6 +139,9 @@ func (s *State) ReworkStop(sl *Slice, now time.Time) string {
 	if sl.HandedOff {
 		return ""
 	}
+	if sl.BaseReworkCapped() {
+		return ReworkStopBaseRetries
+	}
 	if checksRework(sl.ReworkReason) {
 		if streak := sl.ChecksStreak; streak != nil {
 			if streak.Unread != "" && streak.Runs >= 1 {
@@ -175,6 +178,8 @@ func reworkStopMessage(kind string) string {
 		return "held: consecutive rework runs left the same required checks failing"
 	case ReworkStopBudget:
 		return "held: the slice's rework budget is spent for this window"
+	case ReworkStopBaseRetries:
+		return "held: rework runs at this head left the PR conflicting with or behind its base"
 	}
 	return ""
 }
@@ -187,10 +192,12 @@ func (d *decider) raiseReworkStops() {
 		if kind == "" || kind == ReworkStopBaseRed || sl.ReworkGuardHeld() || len(d.s.holdAsks(sl)) > 0 {
 			continue
 		}
-		if kind == ReworkStopBudget && sl.ReworkBudgetAsk != "" {
+		switch {
+		case kind == ReworkStopBudget && sl.ReworkBudgetAsk != "":
 			continue
-		}
-		if kind != ReworkStopBudget && sl.ChecksStreak.AskID != "" {
+		case kind == ReworkStopBaseRetries && sl.BaseRework.AskID != "":
+			continue
+		case kind != ReworkStopBudget && kind != ReworkStopBaseRetries && sl.ChecksStreak.AskID != "":
 			continue
 		}
 		owner := ""
@@ -220,6 +227,10 @@ func (d *decider) raiseReworkStops() {
 			}
 			question = fmt.Sprintf("Metronome cannot read the %s of the rework runs on %s at %s (%s failing, %d runs counted), "+
 				"so it queues no further rework until you answer.", streak.Unread, ref, shortSHA(head), failing, streak.Runs)
+		case ReworkStopBaseRetries:
+			question = fmt.Sprintf("%s %s at %s after %d rework runs at this head ended without changing that. "+
+				"Metronome starts no further rework run at this head until you answer; the ask closes if the head changes "+
+				"or the PR stops needing this rework.", ref, baseReworkState(sl.BaseRework.Reason), shortSHA(head), sl.BaseRework.Runs)
 		case ReworkStopBudget:
 			budget, window := d.s.Workstreams[sl.Workstream].MergeSettings().ReworkBudgetLimit()
 			question = fmt.Sprintf("Slice %s on %s at %s has started %d rework runs within %s, its rework budget. "+
@@ -242,6 +253,10 @@ func (s *State) applyReworkStopped(e Event) error {
 	switch {
 	case p.Kind == ReworkStopBudget:
 		sl.ReworkBudgetAsk = p.FlagID
+	case p.Kind == ReworkStopBaseRetries && sl.BaseRework != nil:
+		runs := *sl.BaseRework
+		runs.AskID = p.FlagID
+		sl.BaseRework = &runs
 	case sl.ChecksStreak != nil:
 		streak := *sl.ChecksStreak
 		streak.AskID = p.FlagID
@@ -263,6 +278,7 @@ func (sl *Slice) reworkStopAnswered(flag *Flag, answered bool, at time.Time) {
 	if sl.ReworkBudgetAsk == flagID {
 		sl.ReworkBudgetAsk, sl.ReworkBudgetSince = "", at
 	}
+	sl.baseReworkAskClosed(flagID)
 }
 
 // countReworkRun counts a claimed rework run. A claim after a handoff release continues the handed-off run, which the
@@ -273,6 +289,7 @@ func (sl *Slice) countReworkRun(at time.Time) {
 	}
 	sl.ReworkStarts = slices.DeleteFunc(slices.Clone(sl.ReworkStarts), func(start time.Time) bool { return !start.After(at.Add(-maxReworkBudgetWindow)) })
 	sl.ReworkStarts = append(sl.ReworkStarts, at)
+	sl.countBaseReworkRun()
 	if !checksRework(sl.ReworkReason) || sl.ChecksStreak == nil {
 		return
 	}

@@ -182,6 +182,37 @@ take over a log containing it. Take a backup and upgrade standby readers before 
 back across that event boundary, stop the upgraded service and restore a pre-upgrade backup before starting
 the older binary, losing subsequent writes.
 
+`slice_parked_held {slice_id, flag_id}` is also forward-only: an older binary fails replay with an "unknown
+event type" error, and an older standby reader cannot take over a log containing it. No setting turns it on:
+the tick writes it whenever an answer ask on a flagged slice times out and parks the slice while keeping the
+ask open. Take a backup and upgrade standby readers before upgrading the writer. To roll back across that event
+boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
+subsequent writes.
+
+`slice_retried {slice_id, flag_ids, reason}` is also forward-only: an older binary fails replay with an
+"unknown event type" error, and an older standby reader cannot take over a log containing it. No setting turns
+it on: the item owner or an operator writes it with `metronome slice retry SLICE_ID --reason TEXT`
+(`POST /v1/slices/{id}/retry`), which lifts the hold on a parked-held slice behind a timed-out answer ask. The
+reason is trimmed; the actor and time are taken from the event itself. Take a backup and upgrade standby
+readers before upgrading the writer. To roll back across that event boundary, stop the upgraded service and
+restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
+
+`item_parked_held {item_id, flag_id}` and `amend_parked_held {item_id, flag_id, reason}` are also forward-only: an
+older binary fails replay with an "unknown event type" error, and an older standby reader cannot take over a log
+containing either. No setting turns them on: the tick writes one whenever an answer ask raised while an item is
+planning (no proposal yet) or amending (no pending amend proposal) times out, parking the work while keeping the
+ask open. Take a backup and upgrade standby readers before upgrading the writer. To roll back across that event
+boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
+subsequent writes.
+
+`base_rework_settled {slice_id, head_sha}` is also forward-only: an older binary fails replay with an "unknown
+event type" error, and an older standby reader cannot take over a log containing it. No setting turns it on: the
+GitHub poller writes it when a PR that last read as conflicting with or behind its base reads mergeable again at
+the same head. The same release adds `run_cap` to `pr_rework_requested` and a `base_retries` kind on
+`rework_stopped`; an older binary ignores the field and replays the stop without its hold. Take a backup and
+upgrade standby readers before upgrading the writer. To roll back across that event boundary, stop the upgraded
+service and restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
+
 `slice_release_pending`, `slice_release_done`, `release_slot_held` and `release_slot_freed` are also
 forward-only: an older binary fails replay with an "unknown event type" error once any of them is recorded.
 They are written only while `release.slice_gate` is on. To roll back across that event boundary, stop the upgraded service and
@@ -191,6 +222,20 @@ restore a pre-upgrade backup before starting the older binary.
 run, are also forward-only: an older binary replays them as the item's own release and rebuilds different
 state. They are written only while `release.slice_gate` is on. To roll back across that event boundary,
 stop the upgraded service and restore a pre-upgrade backup before starting the older binary.
+
+`release_reported` with outcome `waiting` or `needs_person` is also forward-only: an older binary replays it
+without error as a successful report, so a waiting release looks released and a `needs_person` ask becomes the
+release sign-off ask, which finishes the release as signed off when answered. Upgrade standby readers before a
+release runner can report either outcome. To roll back across that event boundary, stop the upgraded service and
+restore a pre-upgrade backup before starting the older binary.
+
+`review_rework_requested` carrying `trigger: checks_failed`, written when the GitHub poller adds open trusted review
+feedback to a waiting failed-checks rework, is also forward-only: an older binary replays it as an ordinary
+`review_comments` rework, which drops the slice's failed-checks reason, failed head and loop-guard state, and rebuilds
+different state without an error. No setting turns it on; the poller writes it whenever a failed-checks rework waits
+with open trusted feedback. Take a backup and upgrade standby readers before upgrading the writer. To roll back across
+that event boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary,
+losing subsequent writes.
 
 `finding_recorded`, `findings_dropped`, `finding_reacted`, `item_ranked`, `item_rank_proposed` and
 `workstream_rank_confirm_set` are also forward-only: an older binary fails replay with an "unknown event
@@ -203,6 +248,16 @@ starting the older binary, losing subsequent writes.
 `watch_notified`, `flow_health_notified` and `workstream_notify_set` are also forward-only: an older binary fails replay once a
 watcher decides to send a notification or a workstream registers default notification targets. Take a backup
 and upgrade standby readers before registering a notifier; to roll back, restore a pre-upgrade backup.
+
+`workstream_branch_check_set`, `submitted_branch_missing_seen`, `submitted_branch_missing_raised`,
+`submitted_branch_missing_cleared` and `submitted_branch_missing_sent_back` are also forward-only: an older
+binary fails replay with an "unknown event type" error once any of them is recorded, and an older standby reader
+cannot take over a log containing them. The check is on by default (`branch_check.enabled`), so with no opt-in
+the poller writes them after upgrade once a slice submitted without a PR has its branch read as missing. Take a
+backup and upgrade standby readers before upgrading the writer. To keep the check from writing them, set
+`workstream_defaults.branch_check.enabled` to `false` in the instance config. To roll back across that event
+boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
+subsequent writes.
 
 Dropping a slice records `slice_dropped` and, when no non-dropped slices remain, `item_dropped`.
 An active slice lease is closed first in the same transaction. These events are forward-only: an
@@ -1238,7 +1293,7 @@ Recover items with unroled intake owners through a workstream owner/operator ass
 Failed-release `release fix`, `answer --choice fix-forward|release-done|drop`, MCP `fix_forward_release`
 and Slack choices require an active item owner, distinct recorded item approver or operator. An unroled
 ask addressee can still answer normally or choose `run-again`. Failed-deploy `answer --choice
-fix-forward|deploy-done|drop`, MCP `answer_ask` with a `choice` and Slack choices follow the same rule. Audit these callers before upgrading;
+fix-forward|revert|deploy-done|drop`, `deploy fix`, MCP `answer_ask` with a `choice`, MCP `fix_deploy` and Slack choices follow the same rule. Audit these callers before upgrading;
 local-loop context grants no extra authority, and revoked-authority retries return 403 without events.
 
 Service identity and runtime `run_as` collisions suspend collaborators without deleting records. This is

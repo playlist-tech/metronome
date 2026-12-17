@@ -469,7 +469,7 @@ func (fixture *teamNotifyFixture) add(repo string, number int, draft bool, check
 func (fixture *teamNotifyFixture) addTo(workstream, repo string, number int, draft bool, checks github.Checks) *github.PullRequest {
 	fixture.t.Helper()
 	key := github.FormatPRRef(repo, number)
-	pr := &github.PullRequest{Snapshot: github.Snapshot{State: github.PROpen, Draft: draft, HeadChecks: checks, Repo: repo, Number: number, HeadSHA: testTeamHead}, URL: "https://example.com/pull/" + key}
+	pr := &github.PullRequest{Snapshot: github.Snapshot{State: github.PROpen, Draft: draft, HeadChecks: checks, ChecksRead: true, Repo: repo, Number: number, HeadSHA: testTeamHead}, URL: "https://example.com/pull/" + key}
 	fixture.source.prs[key] = pr
 	if _, err := fixture.engine.AdoptPR(fixture.t.Context(), "instance", "", flow.Adoption{
 		Workstream: workstream, Repo: repo, Number: number, HeadRepo: repo, Branch: fmt.Sprintf("example-%d", number), HeadSHA: testTeamHead, Author: "pat", Title: "Example PR",

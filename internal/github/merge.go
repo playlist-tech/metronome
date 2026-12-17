@@ -250,11 +250,29 @@ type Step struct {
 	Reason      string
 	Detail      string
 	RecordRerun bool
+	Running     bool
 	Base        string
 	Attempt     int
 }
 
+// MergeStep decides the next merge-time action for a slice. A rework or branch-update push waits until the required
+// checks at the head are terminal, unless every failing one is already known to need a code change; when the required
+// set cannot be read it is held as "settle-unread".
 func MergeStep(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings, now time.Time, base func() string) Step {
+	step := mergeStep(sl, snap, settings, now, base)
+	if step.Kind != "rework" && step.Kind != "update" {
+		return step
+	}
+	switch verdict, detail := snap.settle(sl); verdict {
+	case flow.SettleWait:
+		return Step{Kind: "wait", Detail: "push held at " + short(snap.HeadSHA) + ": " + detail, Running: snap.settleRunning(verdict)}
+	case flow.SettleUnread:
+		return Step{Kind: "settle-unread", Detail: detail}
+	}
+	return step
+}
+
+func mergeStep(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings, now time.Time, base func() string) Step {
 	if snap == nil || snap.State != PROpen || snap.Draft || snap.unknown() || (snap.conflicting() && settings.OnConflict == "rework") || sl.PR == nil || sl.PR.HeadSHA != snap.HeadSHA || sl.PR.Repo != snap.Repo || sl.PR.Number != snap.Number {
 		return Step{}
 	}
@@ -371,6 +389,9 @@ func (p Poller) mergeEffects(ctx context.Context, sl flow.Slice, snap *Snapshot,
 		return
 	}
 	if step.Kind == "wait" {
+		if step.Running {
+			res.holdRunning(snap)
+		}
 		res.Notes = append(res.Notes, sl.ID+": "+step.Detail)
 		return
 	}
@@ -380,6 +401,14 @@ func (p Poller) mergeEffects(ctx context.Context, sl flow.Slice, snap *Snapshot,
 			res.RequiredChecksUnavailable = append(res.RequiredChecksUnavailable, ref)
 		}
 		res.Notes = append(res.Notes, fmt.Sprintf("%s: failing checks before approval held at %s: %s; no re-run, no rework", sl.ID, short(snap.HeadSHA), step.Detail))
+		return
+	}
+	if step.Kind == "settle-unread" {
+		ref := FormatPRRef(snap.Repo, snap.Number)
+		if !slices.Contains(res.RequiredChecksUnavailable, ref) {
+			res.RequiredChecksUnavailable = append(res.RequiredChecksUnavailable, ref)
+		}
+		res.Notes = append(res.Notes, fmt.Sprintf("%s: rework or branch-update push held at %s: %s; no push", sl.ID, short(snap.HeadSHA), step.Detail))
 		return
 	}
 	current, ok := p.preflight(ctx, sl, res)
@@ -535,7 +564,11 @@ func (p Poller) mergeEffects(ctx context.Context, sl flow.Slice, snap *Snapshot,
 }
 
 func (p Poller) postMergeAction(ctx context.Context, action Action, out *flow.Result, res *PollResult) bool {
-	if err := p.trackerPost(ctx, "/v1/github/"+action.Event, action.RequestID, action.Request, out, res); err != nil {
+	return p.postMergeActionTo(ctx, "/v1/github/"+action.Event, action, action.Request, out, res)
+}
+
+func (p Poller) postMergeActionTo(ctx context.Context, path string, action Action, body any, out *flow.Result, res *PollResult) bool {
+	if err := p.trackerPost(ctx, path, action.RequestID, body, out, res); err != nil {
 		var refusal *flow.Error
 		var status *api.StatusError
 		if !(errors.As(err, &refusal) && refusal.Code == flow.CodeConflict) && !(errors.As(err, &status) && status.Code == http.StatusConflict) {
@@ -599,7 +632,8 @@ func (p Poller) permissionDetail(ctx context.Context, snap *Snapshot, base, mess
 
 func reworkFact(sl flow.Slice, reason, head string) string {
 	fact := "rework:" + reason + ":" + head
-	if reason == flow.ResumeChecksFailedAfterApproval {
+	switch reason {
+	case flow.ResumeChecksFailedAfterApproval, flow.ResumeConflictsWithBase, flow.ResumeBehindBase:
 		fact += fmt.Sprintf(":v%d", sl.Version)
 	}
 	return fact

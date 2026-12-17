@@ -74,6 +74,7 @@ export function lookupBoard(board: Board, events: EventState) {
     workstreams: new Map(board.workstreams.map(stream => [stream.name, stream])),
     itemSlices: groupBy(board.slices, slice => slice.item_id),
     reviewReads: new Map(Object.entries(board.review_reads ?? {})),
+    blockers: new Map((board.blockers ?? []).map(blocker => [blocker.slice_id, blocker])),
     itemFlags: groupBy(board.flags, flag => subjectItem(flag.subject, bySubject)?.id),
     leaseSeconds: board.lease_seconds ?? 0,
     openRuns: new Map(board.runs.map(run => [run.slice_id, run])),

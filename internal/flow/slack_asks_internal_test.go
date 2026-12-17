@@ -13,7 +13,7 @@ func TestSlackTickInvalidationParity(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Operators = []string{"pat"}
 	boundary := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	for _, kind := range []string{"planning", "planning run", "planning stall", "amend run", "amend queued", "amend pending", "amend parked", "slice run", "slice stalled", "slice flagged", "slice review"} {
+	for _, kind := range []string{"planning", "planning run", "planning stall", "planning remote", "amend run", "amend remote", "amend queued", "amend pending", "amend parked", "slice run", "slice stalled", "slice flagged", "slice review"} {
 		for _, delta := range []time.Duration{-time.Nanosecond, 0, time.Nanosecond} {
 			for _, answer := range []bool{false, true} {
 				for _, flagSet := range []int{0, 1, 2} {
@@ -32,7 +32,7 @@ func TestSlackTickInvalidationParity(t *testing.T) {
 							s.Runs["R1"] = &Run{ID: "R1", Stage: "plan", ItemID: it.ID, LeaseUntil: boundary.Add(-cfg.StallTimeout)}
 						case "planning stall":
 							it.PlanStalledAt = boundary.Add(-cfg.StallTimeout)
-						case "amend run", "amend queued", "amend pending", "amend parked":
+						case "amend run", "amend remote", "amend queued", "amend pending", "amend parked":
 							it.Status = ItemExecuting
 							it.Amend = &PlanAmend{Phase: "queued"}
 							it.PlanStalledAt = boundary.Add(-cfg.StallTimeout)
@@ -64,6 +64,9 @@ func TestSlackTickInvalidationParity(t *testing.T) {
 							case "slice review":
 								sl.Status = SlicePROpen
 							}
+						}
+						if kind == "planning remote" || kind == "amend remote" {
+							s.Flags["remote"] = &Flag{ID: "remote", Subject: subject, Ask: AskVerify, Owner: "pat", UnconfirmedRemote: &UnconfirmedRemoteHold{RunID: "R9"}}
 						}
 						// The auto-approval notice and an unrelated slice flag survive amend parking.
 						for i, ask := range []AskType{AskDecide, AskApprove, AskReview, AskMerge, AskReply, AskVerify} {
@@ -114,9 +117,9 @@ func TestSlackTickInvalidationParity(t *testing.T) {
 									t.Fatal(err)
 								}
 								actual[p.FlagID] = true
-							case EvItemParked:
+							case EvItemParked, EvItemParkedHeld:
 								itemParked = true
-							case EvAmendParked:
+							case EvAmendParked, EvAmendParkedHeld:
 								amendParked = true
 							}
 						}

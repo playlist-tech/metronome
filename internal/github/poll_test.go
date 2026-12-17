@@ -149,6 +149,9 @@ func TestPollDiscoversOpenPRAfterEmptyAndClosedOnlyRounds(t *testing.T) {
 			if args[1] == "graphql" {
 				return requiredNodesPage("abc", `{"__typename":"StatusContext","context":"CI","state":"SUCCESS","isRequired":true}`), nil
 			}
+			if args[1] == "repos/acme/app/git/ref/heads/metronome/I1.1" {
+				return []byte(`{"object":{"sha":"` + strings.Repeat("a", 40) + `"}}`), nil
+			}
 			listCalls++
 			return []byte(listing), nil
 		case "pr":
@@ -1218,6 +1221,18 @@ func TestPollMissingReviewThread(t *testing.T) {
 	}
 }
 
+type readsRequiredChecks struct{ github.Source }
+
+func (readsRequiredChecks) RequiredChecks(_ context.Context, snap *github.Snapshot) error {
+	snap.ChecksRead = true
+	return nil
+}
+
+func (fakeGitHub) RequiredChecks(_ context.Context, snap *github.Snapshot) error {
+	snap.ChecksRead = true
+	return nil
+}
+
 func (f fakeGitHub) PRForBranch(_ context.Context, repo, branch string) (*github.Snapshot, error) {
 	if strings.EqualFold(repo, "nobody/app") {
 		return nil, &githubapp.NotInstalledError{Owner: "nobody"}
@@ -1225,7 +1240,13 @@ func (f fakeGitHub) PRForBranch(_ context.Context, repo, branch string) (*github
 	if branch == "metronome/broken" {
 		return nil, errors.New("gh is not signed in")
 	}
-	return f[repo+" "+branch], nil
+	snap := f[repo+" "+branch]
+	if snap == nil {
+		return nil, nil
+	}
+	// A real Source builds a fresh snapshot per read; pollers write to it, so concurrent polls must not share one.
+	fresh := *snap
+	return &fresh, nil
 }
 
 type missingAdoption struct {

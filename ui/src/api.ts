@@ -2,7 +2,7 @@ import type { StageStatus } from './syntheticBoard';
 import { useEffect, useRef, useState } from 'react';
 import { boardChanges, type Stage } from './derive';
 import { emptyEvents, readEvents, type EventState } from './events';
-import type { PlannedRelease } from './syntheticBoard';
+import type { Blocker, PlannedRelease } from './syntheticBoard';
 import { autoSignInSuppressed, boardPost, requestID, suppressAutoSignIn, verificationLink,
   clearSessionInstance, explicitlySignedOut, markSignedOut, markRestartRetry, readSessionInstance, restartRetryUsed,
   storeSessionInstance, validSessionInstance, type SessionInstance } from './session';
@@ -49,7 +49,7 @@ export async function readUnroutable(after: NonNullable<TeamNotifyUnroutable['ne
 export type MergeHold = { repo: string; pr_number: number; head_sha: string; waits_on_pr: number;
   waits_on_slice: string; reason: string; held_at: string; expires_at: string };
 export type ItemDependency = { ref: string; status: string; waiting: boolean; reason?: string };
-export type ReleaseWait = { kind: string; run_id?: string; runner?: string; flag_id?: string; owner?: string; text: string };
+export type ReleaseWait = { kind: 'slice' | 'waiting' | 'run' | 'verify' | 'blocked' | 'unclaimed'; run_id?: string; runner?: string; flag_id?: string; owner?: string; wake_at?: string; link?: string; text: string };
 type ProposedSlice = { title: string; repo?: string; notes?: string; criteria?: string[]; approvers?: string[]; after?: number[]; after_items?: string[]; replaces?: number };
 export type PlanDecision = { question: string; options?: string[]; assumed: string; affects?: number[] };
 export type DecisionAnswer = { question: string; assumed: string; answer: string; answered_by: string; answered_at: string; affects?: number[] };
@@ -80,8 +80,9 @@ export type Item = CriteriaMetadata & {
   dropped_slices?: string[];
   skipped_stages?: { stage: string; rule: StageSkipRule }[];
   release_wait?: ReleaseWait;
-  last_release?: { outcome: string; reason?: string; summary?: string; evidence?: string };
-  deploy?: StageStatus; deploy_run?: string; deploy_failure?: string;
+  last_release?: { outcome: string; reason?: string; summary?: string; evidence?: string; ask?: string; link?: string };
+  release_wake?: string;
+  deploy?: StageStatus; deploy_run?: string; deploy_failure?: string; deploy_choices?: string[];
 };
 export type ApprovalEvidence = { slice_id: string; review_id: string; by: string; kind: string; author_type: string; head_sha: string; can_write: boolean };
 export type AutoMergeHold = { repo: string; number: number; head_sha: string; generation: number; started_at: string; expires_at: string;
@@ -112,7 +113,7 @@ export type Slice = CriteriaMetadata & {
 export type Run = { id: string; runner_id: string; lease_until: string; item_id?: string; slice_id: string; release_slice?: string;
   started_at?: string; last_note?: string; remote_url?: string; skill_pin?: SkillPin };
 export type Subject = { kind: string; id: string };
-export type Ask = { criteria_revision?: number; current_criteria_revision?: number; criteria_out_of_date?: boolean; id: string; owner: string; question: string; subject: Subject; ask?: string; raised_at?: string };
+export type Ask = { criteria_revision?: number; current_criteria_revision?: number; criteria_out_of_date?: boolean; id: string; owner: string; question: string; subject: Subject; ask?: string; raised_at?: string; parked_at?: string };
 export type Proposal = { source: string; hand_proposer?: string; revision: number };
 export type ReviewReadPart = {
   part: string; complete: boolean; read?: number; total?: number; threads?: number; reason?: string; observed_at: string;
@@ -126,6 +127,7 @@ export type Board = {
   loops?: Loop[]; loops_since?: string; lease_seconds?: number;
   limits?: { per_approver: number }; usage?: { per_approver: Record<string, number> };
   releases?: PlannedRelease[];
+  blockers?: Blocker[];
 };
 
 export type Session = { operator: boolean; can_create_workstream: boolean; session: true; actor: string; session_expires: string; instance_id?: string };

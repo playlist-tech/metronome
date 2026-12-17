@@ -233,14 +233,27 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   again, and a finding dropped because Ready or its item is full is dropped once per key per window. The
   `stopped_loops` check uses the loop's name as the key. Its notification is sent once per window while the loop
   stays stopped or failing, and sent again when the finding has cleared, because the loop ran again, and then fires
-  once more, even inside the window. See [stopped loops](configuration.md#stopped-loops).
-  A notify-only [`drop_streak`](configuration.md#drop-streak) finding is the one exception to once per window:
+  once more, even inside the window. See [stopped loops](configuration.md#stopped-loops). A
+  [stage-age](configuration.md#stage-age) finding is held instead while it keeps firing: it notifies once and
+  is not recorded again, even after the window, until the item or slice leaves the stage or an ask accounts for
+  the wait. Its notification is held only once a notifier has delivered it, and its Backlog item, with
+  `open_item` on, only once the item exists, so a full Ready or a failed notifier leaves the missing outcome to a
+  later round without repeating the other. If every notifier fails, the loop backs off before retrying the
+  notification, from 2 minutes doubling up to 1 hour, writes no events while it waits other than
+  opening a Backlog item Ready has made room for, and shows the outage on loop health until a notifier delivers
+  it once, or until a retry sends nothing because the targets were removed or the item was muted. See
+  [stage age](configuration.md#stage-age). Clearing forgets its notification marks, so it notifies again the
+  next time it fires, in the same round when the item or slice has already outstayed the stage it moved to. A
+  round sends at most 100 new stage-age findings and the rest go out in later rounds. Its
+  notification's `link` is the board page of the item it is about, not the workstream's board.
+  A notify-only [`drop_streak`](configuration.md#drop-streak) finding is another exception to once per window:
   it notifies once per streak, so a streak that lasts past 24 hours does not notify again and one that clears
-  when a run reports or is superseded and then fires again notifies again within 24 hours. A streak counts as notified only
+  when a run reports or is superseded and then fires again notifies again within 24 hours, each time it fires again, once the earlier streaks' notices were delivered. A streak counts as notified only
   once a notifier has delivered it to at least one target, recorded as `flow_health_notified`; if every
   notifier fails, it notifies again once 24 hours have passed since that notice, not every round, until
   one delivers; a streak that clears and fires again within those 24 hours waits for them too. Its notification's `link` is the
-  board page of the item the slice or item belongs to, `item_id` stays empty and `opened_item` false.
+  board page of the item the slice or item belongs to, `item_id` stays empty and `opened_item` false. With
+  `open_item` on, a streak that opened a Backlog item links to that item instead.
 
 ### Migrate open items to a stored source
 
@@ -1143,7 +1156,7 @@ explicitly abandoned work; it does not say that those slices merged.
 | `pr_open`, `in_review`, `approved`, `merged` | PR stages, including return to PR open on approval withdrawal and return to review after a fix outside a run. |
 | `rework` | Failed checks, requested changes, a trusted command, new review comments after the quiet period, conflicts, a behind branch requiring rework, a failed branch update or failed checks after approval. |
 | `stalled`, `parked`, `flagged` | Slice waiting, returned to queue, or flagged. |
-| `asked`, `answered`, `ask_timed_out` | Human ask raised, resolved or timed out. |
+| `asked`, `answered`, `ask_timed_out` | Human ask raised, resolved or timed out. A timed-out answer ask on a flagged slice, or on an item that is planning or amending, stays open after `ask_timed_out` and is followed by `answered` when someone answers it. |
 
 See [review comments](runners.md#review-comments) for per-workstream trigger, trust and reply footer settings, including
 the visibility-based `auto` default and explicit bot allowlist. If review activity is incomplete or a

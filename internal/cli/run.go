@@ -52,12 +52,13 @@ type runOptions struct {
 }
 
 type runResult struct {
-	branch, action                                    string
+	branch, head, action                              string
 	stderr, remoteState, remoteReason                 string
 	remoteTerminated                                  bool
 	leftOpen                                          bool
 	stoppedByServer, childExitedZero, supersededClose bool
 	closedReason                                      string
+	ask                                               *api.FlagRequest
 	wrapperErr                                        error
 }
 
@@ -277,6 +278,15 @@ func (a *app) prepareRun(ctx context.Context, b brief, options runOptions) (_ ru
 	if err := os.WriteFile(branchPath, nil, 0o600); err != nil {
 		return files, nil, nil, err
 	}
+	if err := os.WriteFile(askPath(branchPath), nil, 0o600); err != nil {
+		return files, nil, nil, err
+	}
+	headPath := filepath.Join(dir, "head")
+	if !b.itemRun() {
+		if err := os.WriteFile(headPath, nil, 0o600); err != nil {
+			return files, nil, nil, err
+		}
+	}
 	files.dir, files.branch = dir, branchPath
 	env := append(withoutMetronomeCredentials(githubapp.WithoutAppSettings(a.secretFileEnv(a.withAmbientGitHub(a.inheritedEnviron())))),
 		"METRONOME_RUN_ID="+b.Claim.RunID,
@@ -285,7 +295,9 @@ func (a *app) prepareRun(ctx context.Context, b brief, options runOptions) (_ ru
 		"METRONOME_RUNNER="+options.runner,
 		"METRONOME_BRIEF="+briefPath,
 		"METRONOME_BRANCH_FILE="+branchPath,
+		"METRONOME_HEAD_FILE="+headPath,
 		"METRONOME_REPLIES_FILE="+repliesPath,
+		"METRONOME_ASK_FILE="+askPath(branchPath),
 		"METRONOME_URL="+a.runnerURL(),
 		"METRONOME_ACTOR="+a.client.Actor,
 	)
@@ -298,7 +310,9 @@ func (a *app) prepareRun(ctx context.Context, b brief, options runOptions) (_ ru
 		switch key {
 		case "METRONOME_SUMMARY_FILE", "METRONOME_STAGE", "METRONOME_ITEM_ID", "METRONOME_PLAN_FILE", "METRONOME_RELEASE_FILE", "METRONOME_REFINE_FILE":
 			return true
-		case "METRONOME_BRANCH_FILE", "METRONOME_REPLIES_FILE", "METRONOME_TASK":
+		case "METRONOME_ASK_FILE":
+			return entry != "METRONOME_ASK_FILE="+askPath(branchPath)
+		case "METRONOME_BRANCH_FILE", "METRONOME_HEAD_FILE", "METRONOME_REPLIES_FILE", "METRONOME_TASK":
 			return b.itemRun()
 		default:
 			return false
@@ -507,6 +521,11 @@ func (a *app) executeClaim(ctx context.Context, b brief, options runOptions, res
 	if !lease.closed {
 		var branch, reason string
 		if code == 0 {
+			result.ask, reason = a.collectRunAsk(b, branchPath)
+		}
+		if code == 0 && reason != "" {
+			code = 1
+		} else if code == 0 && result.ask == nil {
 			if b.Plan != nil {
 				branch = branchPath
 				reason = "no plan in $METRONOME_PLAN_FILE"
@@ -523,9 +542,11 @@ func (a *app) executeClaim(ctx context.Context, b brief, options runOptions, res
 				if refused {
 					reason = refusedBranchReason
 					code = 1
+				} else if branch != "" {
+					result.head = a.readHead(filepath.Join(files.dir, "head"))
 				}
 			}
-		} else {
+		} else if code != 0 {
 			reason = exitStatus(code).Error()
 		}
 		if err := a.closeAfterExit(ctx, b, runner, branch, reason, lease.until, signals, result, "", filepath.Join(files.dir, "replies.json")); err != nil && code == 0 {
@@ -745,6 +766,25 @@ func (a *app) readBranch(path, runToken string) (branch string, refused bool) {
 	return branch, false
 }
 
+func (a *app) readHead(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			fmt.Fprintf(a.errOut, "metronome run: read head: %v\n", err)
+		}
+		return ""
+	}
+	head := strings.TrimSpace(string(data))
+	if head == "" {
+		return ""
+	}
+	if !flow.ValidHeadSHA(head) {
+		fmt.Fprintln(a.errOut, "metronome run: $METRONOME_HEAD_FILE must hold a full commit SHA in hexadecimal; not submitting a head")
+		return ""
+	}
+	return head
+}
+
 func waitDelay(ctx context.Context, delay time.Duration) error {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
@@ -757,8 +797,8 @@ func waitDelay(ctx context.Context, delay time.Duration) error {
 }
 
 type runClose struct {
-	runID, action, target, wanted, message string
-	body                                   any
+	runID, action, target, wanted, message, reason string
+	body                                           any
 }
 
 func newRunClose(runID, branch, reason string) runClose {
@@ -766,7 +806,12 @@ func newRunClose(runID, branch, reason string) runClose {
 		return runClose{runID: runID, action: "submit", target: runID + " on " + branch, wanted: "submit on " + branch,
 			message: fmt.Sprintf("submitted %s on %s", runID, branch), body: api.SubmitRequest{Branch: branch}}
 	}
-	return runClose{runID: runID, action: "release", target: runID, wanted: "drop", message: fmt.Sprintf("dropped %s (%s)", runID, reason)}
+	return runClose{runID: runID, action: "release", target: runID, wanted: "drop", message: fmt.Sprintf("dropped %s (%s)", runID, reason), reason: reason}
+}
+
+func (a *app) giveUpRelease(close runClose, remoteTerminated bool) api.ReleaseRequest {
+	giveUp := flow.AutomaticGiveUp(a.redact(close.reason), func(value string) bool { return !a.unsafeArtifact(value) })
+	return api.ReleaseRequest{RemoteTerminated: remoteTerminated, GiveUpReason: giveUp.Reason, ActNext: giveUp.ActNext}
 }
 
 func (a *app) closeAttempt(ctx context.Context, close runClose, requestID string) error {
@@ -778,6 +823,21 @@ func (a *app) closeAttempt(ctx context.Context, close runClose, requestID string
 		response = &result
 	}
 	err := a.client.Post(ctx, "/v1/runs/"+escapePathSegment(close.runID)+"/"+close.action, requestID, close.body, response)
+	// The service checks reasons against secrets this process cannot see; a refused reason must never keep the run open.
+	if body, ok := close.body.(api.ReleaseRequest); ok && body.GiveUpReason != "" && flow.CodeOf(err) == flow.CodeInvalid {
+		for _, giveUp := range []string{flow.GiveUpReasonWithheld, ""} {
+			if giveUp == body.GiveUpReason {
+				continue
+			}
+			retry := api.ReleaseRequest{RemoteTerminated: body.RemoteTerminated, Interrupted: body.Interrupted, SkillFetchError: body.SkillFetchError, GiveUpReason: giveUp}
+			if giveUp != "" {
+				retry.ActNext = body.ActNext
+			}
+			if err = a.client.Post(ctx, "/v1/runs/"+escapePathSegment(close.runID)+"/"+close.action, requestID, retry, response); flow.CodeOf(err) != flow.CodeInvalid {
+				break
+			}
+		}
+	}
 	if err == nil {
 		if close.action == "submit" {
 			for _, note := range result.Notes {
@@ -816,7 +876,7 @@ func (a *app) closeRun(ctx context.Context, runID, branch, reason string) error 
 func (a *app) closeRunWith(ctx context.Context, runID, branch, reason string, remoteTerminated bool) error {
 	close := newRunClose(runID, branch, reason)
 	if close.action == "release" {
-		close.body = api.ReleaseRequest{RemoteTerminated: remoteTerminated}
+		close.body = a.giveUpRelease(close, remoteTerminated)
 	}
 	return a.reportCloseError(close, a.closeAttempt(context.WithoutCancel(ctx), close, ""))
 }
@@ -872,7 +932,10 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 	}()
 	operation := newRunClose(b.Claim.RunID, branch, reason)
 	var replyErr error
-	if b.Release != nil {
+	if result.ask != nil {
+		operation = flagClose(b.Claim.RunID, *result.ask)
+		branch = ""
+	} else if b.Release != nil {
 		operation = newRunClose(b.Claim.RunID, "", reason)
 		if branch != "" {
 			report, err := readReleaseReport(branch, a.unsafeArtifact)
@@ -943,6 +1006,7 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 	}
 	switch body := operation.body.(type) {
 	case api.SubmitRequest:
+		body.Head = result.head
 		body.RemoteTerminated = result.remoteTerminated
 		operation.body = body
 	case api.RunProposeRequest:
@@ -956,7 +1020,7 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 		operation.body = body
 	}
 	if operation.action == "release" {
-		operation.body = api.ReleaseRequest{RemoteTerminated: result.remoteTerminated}
+		operation.body = a.giveUpRelease(operation, result.remoteTerminated)
 	}
 	attemptCtx := ctx
 	usedRunToken := false
@@ -971,7 +1035,7 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 			attemptCtx = withHeldRunToken(ctx, b.runToken)
 			usedRunToken = true
 		}
-	} else if (operation.action == "release-report" || operation.action == "refine") && b.runToken != "" && oidc.SecureURL(a.client.BaseURL) {
+	} else if (operation.action == "release-report" || operation.action == "refine" || operation.action == "flag") && b.runToken != "" && oidc.SecureURL(a.client.BaseURL) {
 		attemptCtx = withHeldRunToken(ctx, b.runToken)
 		usedRunToken = true
 	}
@@ -1001,7 +1065,7 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 			if operation.action == "propose" && status.Code == http.StatusUnauthorized {
 				return errors.Join(replyErr, a.reconcileProposal(ctx, b, runner, branch, err, usedRunToken, result))
 			}
-			if (operation.action == "release-report" || operation.action == "refine") && status.Code == http.StatusUnauthorized && usedRunToken && replyErr == nil {
+			if (operation.action == "release-report" || operation.action == "refine" || operation.action == "flag") && status.Code == http.StatusUnauthorized && usedRunToken && replyErr == nil {
 				a.confirmSuperseded(ctx, b.Claim.RunID, result)
 			}
 			if operation.action == "release-report" && flow.CodeOf(err) == flow.CodeInvalid {
@@ -1010,6 +1074,11 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 			}
 			if operation.action == "refine" && flow.CodeOf(err) == flow.CodeInvalid {
 				_ = a.closeRunWith(ctx, b.Claim.RunID, "", "invalid refine decision", result.remoteTerminated)
+				return err
+			}
+			if operation.action == "flag" && flow.CodeOf(err) == flow.CodeInvalid {
+				_ = a.reportCloseError(operation, err)
+				_ = a.closeRunWith(ctx, b.Claim.RunID, "", "invalid ask", result.remoteTerminated)
 				return err
 			}
 			if operation.action == "refine" && flow.CodeOf(err) == flow.CodeForbidden {
@@ -1049,7 +1118,7 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 				}
 				if readErr == nil && run.ClosedReason == flow.CloseLeaseExpired {
 					a.reportExpired(b, runner, branch, run.LeaseUntil)
-					if branch == "" && operation.action != "release-report" && operation.action != "refine" {
+					if branch == "" && operation.action != "release-report" && operation.action != "refine" && operation.action != "flag" {
 						return nil
 					}
 					return err
@@ -1097,7 +1166,9 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 		}
 		elapsed := a.now().Sub(started).Round(time.Second)
 		deadline := leaseUntil.UTC().Format(time.RFC3339)
-		if b.Release != nil && operation.action == "release-report" {
+		if operation.action == "flag" {
+			fmt.Fprintf(a.errOut, "metronome run: gave up raising the ask on run %s after %s (%s); until %s run metronome ask --run %s with the same question\n", b.Claim.RunID, elapsed, cause, deadline, b.Claim.RunID)
+		} else if b.Release != nil && operation.action == "release-report" {
 			fmt.Fprintf(a.errOut, "metronome run: gave up reporting release for %s after %s (%s); retry release report under run %s before %s\n", b.Claim.ItemID, elapsed, cause, b.Claim.RunID, deadline)
 		} else if b.Refine != nil && operation.action == "refine" {
 			fmt.Fprintf(a.errOut, "metronome run: gave up recording the refine decision for %s after %s (%s); retry refine decide --run %s before %s\n", b.Claim.ItemID, elapsed, cause, b.Claim.RunID, deadline)

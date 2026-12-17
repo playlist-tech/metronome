@@ -580,10 +580,18 @@ func TestSlackAskParkEditsSentSpanAndDoesNotPostExpiredAsk(t *testing.T) {
 			t.Fatalf("fixture did not park item: %+v", state.Items["I1"])
 		}
 	})
-	if counts := f.deliver(); counts.Posted != 0 || counts.Updated != 1 || len(f.fake.writes) != 2 {
-		t.Fatalf("expected one park edit and no expired ask post: %+v", counts)
+	// The timed-out answer ask stays open and holds the parked item, so it is delivered once, still answerable.
+	// Only the approval ask goes with the parked work.
+	if counts := f.deliver(); counts.Posted != 1 || counts.Updated != 1 || len(f.fake.writes) != 3 {
+		t.Fatalf("expected one park edit and one post of the held ask: %+v", counts)
 	}
-	post, edit := f.fake.writes[0], f.fake.writes[1]
+	post := f.fake.writes[0]
+	var edit askWrite
+	for _, write := range f.fake.writes[1:] {
+		if write.method == "chat.update" {
+			edit = write
+		}
+	}
 	if edit.method != "chat.update" || edit.channel != post.channel || edit.ts != post.ts || !strings.HasPrefix(edit.text, "Closed without answer by metronome.\nMetronome:") {
 		t.Fatalf("wrong park edit: %+v", edit)
 	}

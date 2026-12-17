@@ -40,6 +40,12 @@ func boardItem(board api.Board, id string) *flow.Item {
 	return &board.Items[index]
 }
 
+func boardItemAskHeld(board api.Board, itemID string) bool {
+	return slices.ContainsFunc(board.Flags, func(f flow.Flag) bool {
+		return !f.Closed && !f.ParkedAt.IsZero() && f.Subject == flow.Subject{Kind: flow.SubjectItem, ID: itemID}
+	})
+}
+
 func inboxSlice(board api.Board, id string) *flow.Slice {
 	index := slices.IndexFunc(board.Slices, func(slice flow.Slice) bool { return slice.ID == id })
 	if index < 0 {
@@ -107,6 +113,10 @@ type inboxAsk struct {
 	RaisedAt                time.Time       `json:"raised_at"`
 	Reminders               int             `json:"reminders,omitempty"`
 	EscalatedAt             time.Time       `json:"escalated_at,omitzero"`
+	Waited                  string          `json:"waited"`
+	ParkedAt                time.Time       `json:"parked_at,omitzero"`
+	SliceParkedHeld         bool            `json:"slice_parked_held,omitempty"`
+	ItemWorkHeld            bool            `json:"item_work_held,omitempty"`
 	ItemID                  string          `json:"item_id"`
 	SliceID                 string          `json:"slice_id"`
 	Tool                    string          `json:"tool,omitempty"`
@@ -144,12 +154,15 @@ func (s *mcpSession) myInbox(ctx context.Context, _ *mcp.CallToolRequest, _ stru
 		if flag.Closed || flag.Owner != actor {
 			continue
 		}
-		ask := inboxAsk{CriteriaRevision: flag.CriteriaRevision, CurrentCriteriaRevision: flag.CurrentCriteriaRevision, CriteriaOutOfDate: flag.CriteriaOutOfDate, ID: flag.ID, Type: flag.Ask, Subject: flag.Subject, Question: flag.Question, RaisedAt: flag.RaisedAt, Reminders: flag.Reminders, EscalatedAt: flag.EscalatedAt}
+		ask := inboxAsk{CriteriaRevision: flag.CriteriaRevision, CurrentCriteriaRevision: flag.CurrentCriteriaRevision, CriteriaOutOfDate: flag.CriteriaOutOfDate, ID: flag.ID, Type: flag.Ask, Subject: flag.Subject, Question: flag.Question, RaisedAt: flag.RaisedAt, Reminders: flag.Reminders, EscalatedAt: flag.EscalatedAt,
+			Waited: waitedSince(s.app.now(), flag.RaisedAt), ParkedAt: flag.ParkedAt}
 		switch flag.Subject.Kind {
 		case flow.SubjectItem:
 			ask.ItemID = flag.Subject.ID
+			ask.ItemWorkHeld = !flag.ParkedAt.IsZero()
 		case flow.SubjectSlice:
 			ask.SliceID = flag.Subject.ID
+			ask.SliceParkedHeld = !flag.ParkedAt.IsZero()
 			if slice := inboxSlice(board, ask.SliceID); slice != nil {
 				ask.ItemID = slice.ItemID
 			}
