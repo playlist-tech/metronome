@@ -87,6 +87,12 @@ Answers: none (no questions were asked).
     the requester's.
 12. #683 edits `internal/cli/cli.go` usage near line 116 and `docs/configuration.md`/`docs/runners.md` in other
     sections; keep edits local to the lines named below to avoid conflicts.
+13. (Spec reopen, builder evidence) On a draft PR no review hold survives to `promoteDraft` in a poll round:
+    `endReviewHold` clears any hold with reason `PR is a draft` (`internal/github/review_hold.go:151`) at
+    `internal/github/poll.go:567`, before `promoteDraft` at `poll.go:610`, and holds are recorded only off drafts.
+    Merge asks are raised only for slices ready to merge (`internal/flow/merge.go:492`), not `pr_open`, and the
+    tick clears such records as `slice left pr_open` first. So the two carried-over clear tests are written at the
+    `promoteDraft` level (A8), not as full poll rounds, and no poller code changes to make them reachable.
 
 ## Repository: playlist-tech/metronome (only repository)
 
@@ -143,7 +149,8 @@ for `record` is kept and the new text reads consistently with it.
 `internal/flow/promotion_failure.go`, `internal/flow/promotion_failure_test.go`, `internal/flow/state.go`,
 `internal/flow/events.go`, `internal/flow/review.go`, `internal/flow/settings.go`, `internal/flow/commands.go`,
 `internal/flow/slack_asks.go`, `internal/flow/proposals.go`, `internal/flow/rename_internal_test.go`,
-`internal/github/draft_promotion.go`, `internal/github/draft_promotion_test.go`, `internal/cli/cli.go`,
+`internal/github/draft_promotion.go`, `internal/github/draft_promotion_test.go`,
+`internal/github/draft_promotion_internal_test.go`, `internal/cli/cli.go`,
 `internal/cli/mcp_write.go`, `internal/cli/mcp_inbox.go`, `internal/cli/promotion_failure_test.go`,
 `internal/cli/serve_config_test.go`, `internal/slack/asks.go`, `internal/slack/asks_test.go`,
 `docs/configuration.md`, `docs/runners.md`, `SPEC.md`. Not `ui/`, not `internal/instance/`.
@@ -171,8 +178,8 @@ Single repository; no ordering. Sequencing note only: the PR goes into review af
 - R6 (playlist-tech/metronome): the ask closes itself (flag resolved, closed without answer) on every clear path:
   every reason accepted by `ClearPromotionFailure`, the tick safety-net clears, and the setting turned off via set
   and via inherit.
-- R7 (playlist-tech/metronome): the "draft promotion not eligible" clear is tested for a REVIEW-HOLD and for a
-  MERGE-ASK making promotion ineligible.
+- R7 (playlist-tech/metronome): the "draft promotion not eligible" clear in `promoteDraft` is tested for a
+  REVIEW-HOLD and for a MERGE-ASK making promotion ineligible (test only; no poller change).
 - R8 (playlist-tech/metronome): with `off` or `record`, behaviour, emitted event bytes and replay are byte-identical
   to `main` at `c22b99c`, pinned by a test. Part 1's existing tests keep every assertion except exactly these, which
   asserted the part-1-only refusals this change lifts (the "Permitted part-1 test edits"):
@@ -236,11 +243,18 @@ new test fails before the change (compile failure on new symbols or assertion fa
   `InheritWorkstreamSettings`: one `promotion_failure_cleared` and the flag resolved closed-without-answer; in the
   github package, at least the poller clear paths (left draft, closed, promoted, converted to draft) close the ask
   end to end.
-- A8 — R7 — level 1 — `go test ./internal/github -run 'TestPromotionFailureClearsWhenNotEligible' -count=1` — with
-  `promote_drafts: checks_green` and a recorded failure: (a) a review hold that the poller keeps across the round
-  (e.g. an unresolved-threads hold backed by the snapshot, not one `endReviewHold` drops) and (b) an open merge ask
-  on the slice, each produce exactly one `promotion_failure_cleared` with reason `draft promotion not eligible`
-  and remove the record.
+- A8 — R7 — level 1 — `go test ./internal/github -run 'TestPromoteDraftNotEligibleClears' -count=1` — a
+  package-internal test (in `internal/github/draft_promotion_internal_test.go`, beside `TestPromoteDraftEligibility`,
+  which already drives `promoteDraft` directly with its `"review hold"` and `"merge ask"` cases) calls
+  `Poller.promoteDraft` with `promote_drafts: checks_green`, the eligible slice from `eligibleDraftSlice()` plus a
+  `PromotionFailure` record for `acme/app#7` head `aaa` and a `PromotionFailureGen`, and (a) `sl.ReviewHold` set,
+  (b) `sl.MergeAsk` set. For each: no `DraftHistory`/`MarkReadyForReview` call, and exactly one POST to
+  `/v1/github/promotion-failure-cleared` (recorded through the poller's `Client`, e.g. an `api.Client` on an
+  `httptest` server or recording transport) whose body is a `ClearPromotionFailureRequest` with reason
+  `draft promotion not eligible`, the record's repo/number/head and the slice's gen. The test exercises the
+  shipped clear at `internal/github/draft_promotion.go:92-94` and fails if that clear is removed or its reason
+  changed. (A full poll round cannot reach either state on a draft PR — see Assumption 13 — so the check is at the
+  `promoteDraft` level, the same level as part 1's eligibility tests.)
 - A9 — R8 — level 1 — `go test ./internal/flow ./internal/github -run 'TestPromotionFailureRecordModeBytesUnchanged|TestPromotionFailureOffUnchanged|TestPromotionFailureRecords|TestPromotionFailureClears|TestPromotionFailureRecordIdempotent|TestPromotionFailureClearsInEngine' -count=1` —
   the new test, in `record` mode, records then clears a failure across ticks far past 15m and asserts the exact
   JSON bytes of the `promotion_failure_recorded` and `promotion_failure_cleared` event data against fixed expected

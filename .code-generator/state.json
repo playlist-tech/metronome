@@ -34,7 +34,7 @@
  "assumptions": [
   "See spec.md Assumptions 1-12: zero-value ask_after=15m with validation on the partial (60..604800s); AskID on the record set when applying flag_raised; tick raises once per record only while ChecksGreen and owner set; ask->record closes the ask; both clear paths close the ask; poller records in record and ask; no CODEOWNERS file; edits kept local because of #683."
  ],
- "spec_rounds": 2,
+ "spec_rounds": 3,
  "spec_tests": [
   {
    "round": 1,
@@ -48,9 +48,16 @@
    "traceability": "pass: R1:A1,A3 R2:A2,A3 R3:A4 R4:A5,A10 R5:A6 R6:A7 R7:A8 R8:A9 R9:A11 R10:A12",
    "grounding": "pass: promotion_failure_test.go:78-89 and cli/promotion_failure_test.go:29-40 verified; no other test asserts ask refusal (grep)",
    "review": "APPROVE (task-3818b5a6): no blocking; 3 minor folded into spec 'Builder notes' (A5 proposal refusal with verified sign-in; close old ask when record replaced for new PR/head; AskID carried only in ask mode so record-mode bytes unchanged)"
+  },
+  {
+   "round": "reopen-1",
+   "fixes": "R7/A8 restated as a package-internal promoteDraft test (review hold, merge ask) asserting one not-eligible clear post, no promoter calls; Assumption 13 records builder evidence; draft_promotion_internal_test.go added to files and to A9's lines-only check",
+   "traceability": "pass: R1:A1,A3 R2:A2,A3 R3:A4 R4:A5,A10 R5:A6 R6:A7 R7:A8 R8:A9 R9:A11 R10:A12",
+   "grounding": "pass: review_hold.go:151, poll.go:567/:610, merge.go:492, draft_promotion.go:92-94, draft_promotion_internal_test.go TestPromoteDraftEligibility/eligibleDraftSlice, Poller.Client poll.go:37 verified",
+   "review": "pending"
   }
  ],
- "spec_reopened": false,
+ "spec_reopened": true,
  "builders": [
   {
    "repo": "playlist-tech/metronome",
@@ -58,7 +65,10 @@
    "branch": "code-generator/cg-8975b245-metronome",
    "dependsOn": "",
    "deadline": "2026-12-17T04:49:39Z",
-   "result": "running"
+   "result": "failed",
+   "action": "spec-issue",
+   "levels_reached": [],
+   "note": "A8(a)/(b) unreachable in a full poll round on a draft PR (endReviewHold clears holds first; merge asks only off pr_open); nothing committed, branch at c22b99c"
   }
  ],
  "pull_requests": []
