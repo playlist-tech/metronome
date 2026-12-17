@@ -184,3 +184,90 @@ func TestFeatureFlagExposureWaitIsAReportedSettingOnlyOwnersChange(t *testing.T)
 		t.Fatalf("inherited exposure_wait = %t from %q", view.FeatureFlag.ExposureWait, view.Sources["feature_flag.exposure_wait"])
 	}
 }
+
+func TestRolloutExposureReadsAgainAfterAReadThatRanBeforeTheRunnerExposedTheStep(t *testing.T) {
+	x := startExposureRollout(t, true)
+	h := x.h
+	x.fake.states["new-checkout"] = "off"
+	if x.runReads() != 1 {
+		t.Fatal("the step's read did not run")
+	}
+	x.wantWaiting("right after the early read")
+	if len(x.runs()) != 1 {
+		t.Fatalf("runs = %+v, want no re-read before the retry interval", x.runs())
+	}
+	h.clock.advance(5 * time.Minute)
+	x.wantWaiting("with the re-read queued")
+	reread, ok := x.runs()["FF2"]
+	if !ok || reread.Request.IdempotencyKey != x.runs()["FF1"].Request.IdempotencyKey+"/2" || reread.Occurrence != "step-1" || reread.Request.Environment != "production" {
+		t.Fatalf("runs = %+v, want a fresh read of step 1", x.runs())
+	}
+	if open := h.openFlags(); open != 0 {
+		t.Fatalf("open asks = %d after one early read, want none", open)
+	}
+	x.fake.states["new-checkout"] = "internal"
+	if x.runReads() != 1 {
+		t.Fatal("the re-read did not run")
+	}
+	h.ok(h.eng.Tick(ctx()))
+	started := h.clock.Now()
+	if r := h.release("REL1"); r.Phase != flow.RolloutObserving || !r.WakeAt.Equal(started.Add(time.Hour)) {
+		t.Fatalf("release = %s wake %s, want observing for an hour", r.Phase, r.WakeAt)
+	}
+	h.eng = h.reload()
+	if r := h.release("REL1"); r.Phase != flow.RolloutObserving || !r.WakeAt.Equal(started.Add(time.Hour)) || len(x.runs()) != 2 {
+		t.Fatalf("replayed release = %s wake %s with runs %d", r.Phase, r.WakeAt, len(x.runs()))
+	}
+}
+
+func TestRolloutExposureReadThatKeepsReportingAnotherExposureAsksTheOwnerOnce(t *testing.T) {
+	x := startExposureRollout(t, true)
+	h := x.h
+	x.fake.states["new-checkout"] = "off"
+	for read := 1; read <= 3; read++ {
+		if x.runReads() != 1 {
+			t.Fatalf("read %d did not run", read)
+		}
+		h.clock.advance(5 * time.Minute)
+		x.wantWaiting("after a read reporting off")
+	}
+	runs := x.runs()
+	if len(runs) != 4 || runs["FF1"].StepFlag != "" || runs["FF2"].StepFlag == "" || runs["FF3"].StepFlag != runs["FF2"].StepFlag {
+		t.Fatalf("runs = %+v, want re-reads sharing one step ask", runs)
+	}
+	if open := h.openFlags(); open != 1 {
+		t.Fatalf("open asks = %d, want one for the step", open)
+	}
+	h.eng = h.reload()
+	x.wantWaiting("after replay")
+	if open := h.openFlags(); open != 1 || len(x.runs()) != 4 {
+		t.Fatalf("replayed open asks = %d with runs %d", open, len(x.runs()))
+	}
+}
+
+func TestRolloutExposureWaitFromWorkstreamDefaultsNeedsTheWorkstreamsReadAtRolloutStep(t *testing.T) {
+	for name, own := range map[string]flow.PartialFeatureFlagAction{
+		"read off":        {Enabled: new(false)},
+		"read at another": {At: new(flow.FeatureFlagAtReleaseFinished)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := startExposureRollout(t, false, func(h *harness) {
+				h.ok(h.eng.SetFeatureFlagSettings(ctx(), "owner", "", "default", flow.PartialFeatureFlagSettings{Read: own}))
+				h.cfg.WorkstreamDefaults.FeatureFlag = flow.PartialFeatureFlagSettings{Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtRolloutStep), Environments: &[]string{"production"}}, ExposureWait: new(true)}
+				h.eng = h.reload()
+				if view := workstreamView(h.eng, "default"); !view.FeatureFlag.ExposureWait || view.Sources["feature_flag.exposure_wait"] != flow.SettingSourceDefaults {
+					t.Fatalf("exposure_wait = %t from %q, want on from the defaults", view.FeatureFlag.ExposureWait, view.Sources["feature_flag.exposure_wait"])
+				}
+			})
+			h := x.h
+			if r := h.release("REL1"); r.Phase != flow.RolloutObserving || !r.WakeAt.Equal(h.clock.Now().Add(time.Hour)) {
+				t.Fatalf("release = %s wake %s, want observing for an hour", r.Phase, r.WakeAt)
+			}
+			for _, event := range h.eng.EventsAfter(0, 100000) {
+				if event.Type == flow.EvRolloutExposureAwaited {
+					t.Fatalf("a workstream with no read at rollout_step wrote %s", event.Type)
+				}
+			}
+		})
+	}
+}

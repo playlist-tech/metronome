@@ -260,7 +260,7 @@ func (d *decider) queueFeatureFlags() {
 				if action == FeatureFlagCreate && it.Rollout != nil && it.Rollout.Flag == key {
 					request.Variations = slices.Clone(it.Rollout.Variations)
 				}
-				p := featureFlagQueued{ID: fmt.Sprintf("FF%d", len(d.s.FeatureFlagRuns)+len(queued)), Workstream: it.Workstream, ItemID: it.ID, Point: point.point, Occurrence: point.occurrence, Request: request, DependentsWait: setting.DependentsWait}
+				p := featureFlagQueued{ID: d.nextFeatureFlagRunID(), Workstream: it.Workstream, ItemID: it.ID, Point: point.point, Occurrence: point.occurrence, Request: request, DependentsWait: setting.DependentsWait}
 				if ws.featureFlagConfirm(action, environment) {
 					p.ConfirmFlag = d.raiseFlagUntil(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, fmt.Sprintf(
 						"Confirm feature_flag %s of %s in %s (%s, %s) before the provider is called. Answer %s to run it; any other answer stops it.", action, key, environment, point.point, point.occurrence, FeatureFlagConfirmAnswer), time.Time{})
@@ -269,6 +269,17 @@ func (d *decider) queueFeatureFlags() {
 			}
 		}
 	}
+}
+
+// nextFeatureFlagRunID numbers the next action after those stored and those this decision has queued already.
+func (d *decider) nextFeatureFlagRunID() string {
+	queued := 0
+	for _, ev := range d.events {
+		if ev.Type == EvFeatureFlagQueued {
+			queued++
+		}
+	}
+	return fmt.Sprintf("FF%d", len(d.s.FeatureFlagRuns)+queued+1)
 }
 
 func (s *State) featureFlagRunFor(idempotency string) *FeatureFlagRun {
@@ -512,7 +523,13 @@ func (e *Engine) ReportFeatureFlag(ctx context.Context, actor, requestID, id, pr
 		result = featureFlagTargetingChecked(provider, result, nil)
 		reported := featureFlagReported{ID: id, Provider: provider, Result: result, ConfirmedBy: by, Refused: refusal}
 		if it := d.s.Items[run.ItemID]; it != nil && result.Succeeded() && result.State == FeatureFlagUnsummarised {
-			reported.StepFlag = d.featureFlagStepFlag(it, run)
+			reported.StepFlag = d.featureFlagStepFlag(it, run, fmt.Sprintf(
+				"feature_flag %s read of %s in %s (%s, %s): exposure %s, because of targeting Metronome did not add. Confirm the step once you have checked exposure yourself.",
+				run.ID, run.Request.Key, run.Request.Environment, run.Point, run.Occurrence, FeatureFlagUnsummarised))
+		} else if it != nil {
+			if mismatch := d.s.exposureRereadMismatch(it, run, result); mismatch != "" {
+				reported.StepFlag = d.featureFlagStepFlag(it, run, mismatch)
+			}
 		}
 		if it := d.s.Items[run.ItemID]; it != nil && !result.Succeeded() {
 			reported.FailureFlag = d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, fmt.Sprintf(
@@ -523,17 +540,16 @@ func (e *Engine) ReportFeatureFlag(ctx context.Context, actor, requestID, id, pr
 	})
 }
 
-// featureFlagStepFlag returns the one owner confirmation for run's step when a read cannot be summarised as audience
-// and percentage, raising it only if no action of the same step has raised it, so repeats add no ask.
-func (d *decider) featureFlagStepFlag(it *Item, run *FeatureFlagRun) string {
+// featureFlagStepFlag returns the one owner ask for run's step when a read cannot be summarised as audience and
+// percentage, or a re-read still reports another exposure, raising it only if no action of the same step has raised
+// it, so repeats add no ask.
+func (d *decider) featureFlagStepFlag(it *Item, run *FeatureFlagRun, text string) string {
 	for _, other := range d.s.sortedFeatureFlagRuns() {
 		if other.StepFlag != "" && other.Workstream == run.Workstream && other.ItemID == run.ItemID && other.Point == run.Point && other.Occurrence == run.Occurrence {
 			return other.StepFlag
 		}
 	}
-	return d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, fmt.Sprintf(
-		"feature_flag %s read of %s in %s (%s, %s): exposure %s, because of targeting Metronome did not add. Confirm the step once you have checked exposure yourself.",
-		run.ID, run.Request.Key, run.Request.Environment, run.Point, run.Occurrence, FeatureFlagUnsummarised))
+	return d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, text)
 }
 
 func (s *State) applyFeatureFlagRun(e Event) error {

@@ -1063,8 +1063,10 @@ func (d *decider) tickPlannedReleases() {
 				d.countRolloutSlot(r)
 			}
 			d.emit(EvRolloutStepWoken, rolloutStepWoken{ReleaseID: r.ID, Step: r.Step + 1, TakesSlot: takes})
-		case r.Status == PlannedReleaseRolling && r.Phase == RolloutExposure && (!d.s.Workstreams[r.Workstream].FeatureFlagSettings().ExposureWait || d.s.rolloutExposureReached(r)):
+		case r.Status == PlannedReleaseRolling && r.Phase == RolloutExposure && (!d.s.Workstreams[r.Workstream].FeatureFlagSettings().exposureWaits() || d.s.rolloutExposureReached(r)):
 			d.emit(EvRolloutExposureReached, releaseRef{ReleaseID: r.ID, Step: r.Step + 1})
+		case r.Status == PlannedReleaseRolling && r.Phase == RolloutExposure:
+			d.rereadRolloutExposure(r)
 		case r.Status == PlannedReleaseRolling && r.Phase == RolloutQueued && !d.rolloutSlotTaken[r.ID] && slotFree(r.Workstream):
 			d.takeRolloutSlot(r)
 		case r.Status == PlannedReleaseRolling && r.Phase == RolloutChecking && !d.now.Before(r.CheckingSince.Add(d.cfg.StallTimeout)):

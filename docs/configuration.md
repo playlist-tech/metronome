@@ -2007,12 +2007,15 @@ clears one with `metronome workstream set NAME --inherit feature_flag.change.con
 
 `feature_flag.exposure_wait` (off by default, a workstream-wide field that resolves and reports its source the same
 way) makes each planned release rollout step wait until the provider reports the step's exposure before its
-observation window starts. It needs `read` on at `rollout_step`, for example `{"read": {"enabled": true, "at":
+observation window starts. It needs `read` on at `rollout_step`; a wait that `workstream_defaults` turns on for a
+workstream whose own read is off or at another point does nothing, and its steps keep their timer. For example `{"read": {"enabled": true, "at":
 "rollout_step", "environments": ["production"]}, "exposure_wait": true}`. The step's release shows `phase`
-`exposure` until every read of the step reports `done` with the step's audience as its `state` (`everyone` and
-`100%` match each other); a read that is missing, pending, failed, incomplete or unsummarised, or that reports
-another state, keeps the step waiting and its window unstarted. Each read runs once, so turn the option off to
-start a step whose read reported something else; a waiting step then starts its window at the next tick.
+`exposure` until each environment's latest read of the step reports `done` with the step's audience as its `state`
+(`everyone` and `100%` match each other); a read that is missing, pending, failed, incomplete or unsummarised, or
+that reports another state, keeps the step waiting and its window unstarted. A read that reported another state,
+which happens when it ran before the runner exposed the step, is read again five minutes after it reported; a
+re-read that still reports another state raises one ask to the item owner for the step. Turning the option off
+starts a waiting step's window at the next tick.
 
 `feature_flag.create.enabled` cannot be turned on yet: every flag Metronome creates must come with a cleanup item,
 and that cleanup rule is not in place. An action the workstream has left off, an environment it has not listed, a

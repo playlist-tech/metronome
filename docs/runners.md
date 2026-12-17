@@ -3665,7 +3665,9 @@ the state `cannot be summarised as audience and percentage` and raises one ask t
 step; other reads of the same step reuse it. An item's rollout may name `variations` (none, or 2 to 20 distinct),
 and a create for its flag carries them. With `feature_flag.exposure_wait` on, a read at `rollout_step` reports the
 step's exposure: a `done` read whose `state` is the step's audience starts the step's observation window, and any
-other result keeps the step waiting. See
+other result keeps the step waiting. A `done` read reporting another state is queued again five minutes after it
+reported, with the first read's idempotency key suffixed `/2`, `/3` and so on, so a read that ran before the
+rollout runner exposed the step does not strand it. See
 [feature flag providers](configuration.md#feature-flag-providers) and SPEC.md, "feature_flag provider run".
 
 ### Record a deploy by hand
