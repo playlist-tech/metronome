@@ -5,7 +5,7 @@ import { ActionScope, useActionScope, type BoardActions } from './BoardActions';
 import { CapacityChip, ItemCard, SlotHolders } from './Columns';
 import { deploysOf } from './deploys';
 import { donePage, Finished as FinishedAt } from './DoneView';
-import { useFinished } from './finished';
+import { basisLabel, useFinished } from './finished';
 import { useRefineRunners, type RefineRunnersRead } from './refineRunners';
 import { boardStages, capacity, chosenStages, hasCapacity, sliceColumn, stageFull, stagesOffFromList, stagesOffFromSearch, stages as loopStages, type BoardStage, type Lookup, type Stage } from './derive';
 import { flowCheckLine, loopEmptyStage, StageHealthDot, stageLoops, workstreamLoops } from './Health';
@@ -117,13 +117,14 @@ function watcherMonitors(board: Board, workstream: string | undefined): Monitor[
   }));
 }
 
-const stageTone: Record<StageState, Tone | undefined> = { moving: 'info', queued: undefined, 'needs-person': 'warn', failed: 'danger', done: 'ok' };
-const stageLabel: Record<StageState, string> = { moving: 'in progress', queued: 'queued', 'needs-person': 'needs a person', failed: 'failed', done: 'done' };
+const stageTone: Record<StageState, Tone | undefined> = { moving: 'info', queued: undefined, waiting: 'info', 'needs-person': 'warn', failed: 'danger', done: 'ok' };
+const stageLabel: Record<StageState, string> = { moving: 'in progress', queued: 'queued', waiting: 'waiting', 'needs-person': 'needs a person', failed: 'failed', done: 'done' };
 const phaseLabel = { textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 700, color: 'var(--muted)', flex: 'none' } as const;
 const chipSx = { height: 20, fontSize: '0.6875rem', flex: 'none' };
 
-function StageStatusView({ status, compact }: { status: StageStatus; compact?: boolean }) {
-  const chip = <Chip size="small" data-tone={stageTone[status.state]} label={stageLabel[status.state]} sx={chipSx} />;
+function StageStatusView({ status, compact, signoff }: { status: StageStatus; compact?: boolean; signoff?: boolean }) {
+  const label = signoff && status.state === 'needs-person' ? 'waiting for sign-off' : stageLabel[status.state];
+  const chip = <Chip size="small" data-tone={stageTone[status.state]} label={label} sx={chipSx} />;
   if (compact) return <Tooltip title={status.by ? `${status.line} · ${status.by}` : status.line}>{chip}</Tooltip>;
   return <Stack gap={0.25} data-stage-status={status.state} sx={{ minWidth: 0 }}>
     <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap">
@@ -165,7 +166,7 @@ function ReleaseCard({ release, selection, compact, onSignOff }: { release: Plan
       <Typography variant="caption" color="text.secondary" noWrap>{readiness}</Typography>
       <Typography sx={{ fontSize: '0.75rem', fontWeight: 700, lineHeight: 1.3 }}>{release.name}</Typography>
       <MemberBar release={release} />
-      <Box><StageStatusView status={release.status} compact /></Box>
+      <Box><StageStatusView status={release.status} signoff={!!release.signoff} compact /></Box>
     </BoardLink>
   </Card>;
   return <Card component="article" variant="outlined" data-release={release.id} data-release-state={release.status.state} sx={{ overflowWrap: 'anywhere', borderColor }}>
@@ -187,7 +188,7 @@ function ReleaseCard({ release, selection, compact, onSignOff }: { release: Plan
       <Typography variant="body2" sx={{ fontSize: '0.75rem' }}>
         <Box component="span" sx={{ color: 'var(--muted)' }}>Hypothesis, from {release.hypothesisFrom}: </Box>{release.hypothesis}
       </Typography>
-      <StageStatusView status={release.status} />
+      <StageStatusView status={release.status} signoff={!!release.signoff} />
       {release.signoff && <Button size="small" variant="outlined" sx={{ alignSelf: 'flex-start', minHeight: 0, py: 0.25, px: 0.75, fontSize: '0.75rem' }}
         onClick={onSignOff} data-key={`signoff:${release.id}`}>Sign off</Button>}
       <Typography variant="caption" color="text.secondary">Members finish when this release completes.</Typography>
@@ -249,6 +250,11 @@ function DoneCard({ entry, item, selection, compact }: { entry: Finished; item: 
       <Typography sx={{ fontSize: '0.75rem', fontWeight: 700, lineHeight: 1.3, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
         title={item.title}>{item.title}</Typography>
       {!compact && <Typography variant="caption" sx={{ color: entry.how === 'dropped' ? 'var(--muted)' : 'var(--ok)' }}>{entry.line}</Typography>}
+      {!compact && (entry.basis || entry.signedOffBy) && <Typography variant="caption" color="text.secondary">
+        {entry.basis && <span data-basis={entry.basis}>{basisLabel[entry.basis]}</span>}
+        {entry.basis && entry.signedOffBy && ' · '}
+        {entry.signedOffBy && <span data-signed-off-by={entry.signedOffBy}>Signed off by {entry.signedOffBy}</span>}
+      </Typography>}
     </BoardLink>
   </Card>;
 }
@@ -392,7 +398,7 @@ export function FullBoard({ board, full, lookup, selection, changes, framed, syn
   const [initialDisplay] = useState(() => boardDisplay(displayKey));
   const [choices, setChoices] = useState(() => choicesFrom(initialDisplay));
   const [doneShown, setDoneShown] = useState(donePage);
-  const finishedRead = useFinished(synthetic ? undefined : selection.workstream, selection.label, 'all', '', revision, actions);
+  const finishedRead = useFinished(synthetic ? undefined : selection.workstream, selection.label, 'all', 'all', '', revision, actions);
   const [carrying, setCarrying] = useState<Carry>();
   const [confirming, setConfirming] = useState<Carry>();
   const [compactChosen, setCompactChosen] = useState(initialDisplay.compact);
