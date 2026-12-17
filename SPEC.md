@@ -282,6 +282,12 @@ merge requirement.
 - Context: approved plan, AGENTS.md and repo skills, tool access and sandbox, work claimed through the claim protocol.
 - The execution brief has a top-level `decisions` list, empty when there are none, with approved answers
   snapshotted at slice claim. Follow them like answered asks, subject to authored guidance and higher-priority rules.
+- For an item whose ref is a GitHub issue (`OWNER/NAME#N`), the execution brief's `slice.source_issue` gives the
+  issue `ref`, `last_open` and the exact PR-description line `pr_line`: `Closes OWNER/NAME#N` when every other
+  non-dropped slice of the item is merged or dropped, and `Part of OWNER/NAME#N` otherwise, so an early slice's PR
+  does not close the issue. The line always uses the full reference, including when the push repository differs
+  from the issue's repository. It is derived from current board state each time the brief is read, so rework
+  briefs recompute it; no event records it. Other refs, including legacy `MET-NN` refs, give `null`.
 - Exit gate: runner self-checks pass. A draft PR links back to the work item and plan.
 
 ### 2.4 Test

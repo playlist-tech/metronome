@@ -121,6 +121,7 @@ metronome next --runner laptop --json
     "after": [],
     "notes": "",
     "adopted": null,
+    "source_issue": null,
     "item_dependencies": []
   },
   "item": {
@@ -170,6 +171,13 @@ metronome next --runner laptop --json
   `item_dependencies` lists the item-level and slice-specific prerequisites with `ref`, `item_id`, `status`
   and optional `reason` when a prerequisite is no longer waited on. A successful claim has no waiting
   prerequisites. Text briefs give them on an `after:` line, for example `ACME-1 (done)`.
+  `source_issue` is `null` unless the item's `ref` is a GitHub issue (`OWNER/NAME#N`); a legacy `MET-NN` ref
+  is not. Otherwise it has the issue `ref`, `last_open` and `pr_line`. `last_open` is true when every other
+  non-dropped slice of the item is merged or dropped. Put `pr_line` on its own line in the PR description: it is
+  `Closes OWNER/NAME#N` for the last open slice and `Part of OWNER/NAME#N` otherwise, always with the full
+  reference so it holds when `push_repo` or `repo` differs from the issue's repository. It is computed from the
+  board when the brief is read, so a rework brief reflects slices merged, added or dropped since the first run.
+  Text briefs give it on a `pr line:` line, for example `Part of acme/app#7 (last open slice: false)`.
 - `item`: the parent item's ID, backlog reference, title, intent and labels.
   `details` holds longer source context, capped at 4000 runes.
   `criteria` holds item acceptance criteria, `owner` names the owner, and `notice` identifies untrusted source text.

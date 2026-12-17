@@ -89,3 +89,16 @@ func TestPlanningBriefRendersMissingDependencyReason(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestExecutionBriefTextRendersPRLine(t *testing.T) {
+	var out strings.Builder
+	b := brief{Brief: api.Brief{Slice: api.BriefSlice{SourceIssue: &api.BriefSourceIssue{Ref: "acme/app#7", PRLine: "Part of acme/app#7"}}}}
+	if err := b.writeText(&out); err != nil || !strings.Contains(out.String(), "pr line:   Part of acme/app#7 (last open slice: false)\n") {
+		t.Fatal(out.String(), err)
+	}
+	out.Reset()
+	b.Slice.SourceIssue = nil
+	if err := b.writeText(&out); err != nil || strings.Contains(out.String(), "pr line:") {
+		t.Fatal(out.String(), err)
+	}
+}
