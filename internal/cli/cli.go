@@ -2107,6 +2107,9 @@ func (b brief) writeText(w io.Writer) error {
 		fmt.Fprintf(&text, "adopted:   PR %s#%d by %s on branch %s; others may push to it: bring it up to date with the branch's latest commits first, and ask if that is not clean\n", pr.Repo, pr.Number, pr.Author, pr.Branch)
 	}
 	fmt.Fprintf(&text, "item:      %s %s (%s)\n", b.Item.Ref, b.Item.Title, b.Item.ID)
+	if issue := b.Slice.SourceIssue; issue != nil {
+		fmt.Fprintf(&text, "pr line:   %s (last open slice: %t)\n", issue.PRLine, issue.LastOpen)
+	}
 	intent := b.Item.Intent
 	if intent == "" {
 		intent = "none given"
