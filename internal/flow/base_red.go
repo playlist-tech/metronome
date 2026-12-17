@@ -160,7 +160,7 @@ func (e *Engine) BaseChecksObserved(ctx context.Context, actor, requestID string
 		if sl.Status == SliceMerged {
 			return fail(CodeConflict, "slice %s has already merged", sl.ID)
 		}
-		if req.HeadSHA == "" || req.HeadSHA != sl.PR.HeadSHA {
+		if req.HeadSHA == "" || (req.HeadSHA != sl.PR.HeadSHA && !sl.ReworkGuardHeld()) {
 			return fail(CodeConflict, "base results are for %s but the PR head is %s", req.HeadSHA, sl.PR.HeadSHA)
 		}
 		verdict, names, err := ClassifyBaseChecks(req.Checks)
@@ -168,6 +168,17 @@ func (e *Engine) BaseChecksObserved(ctx context.Context, actor, requestID string
 			return err
 		}
 		waiting := verdict == BaseVerdictWait
+		if req.HeadSHA != sl.PR.HeadSHA {
+			// At a head reconcile has not recorded, only the first sight of a running base is kept; the rework guard asks.
+			if !waiting || req.BaseSHA == "" {
+				return fail(CodeConflict, "base results are for %s but the PR head is %s", req.HeadSHA, sl.PR.HeadSHA)
+			}
+			if _, seen := sl.BaseWaitSince(req.HeadSHA, req.BaseSHA, req.Checks); seen {
+				return fail(CodeConflict, "base results are still running")
+			}
+			d.emit(EvBaseWaitSeen, baseWaitSeen{SliceID: sl.ID, HeadSHA: req.HeadSHA, BaseSHA: req.BaseSHA, Checks: baseCheckNames(req.Checks)})
+			return nil
+		}
 		if verdict == BaseVerdictOwn {
 			if sl.BaseRed == nil && sl.BaseWait == nil {
 				return fail(CodeConflict, "no base-red ask to clear")
@@ -256,7 +267,7 @@ func (d *decider) tickBaseRed() {
 			switch {
 			case sl.Status == SliceMerged || sl.Status == SliceDropped:
 				d.clearBaseWait(sl, "slice is "+string(sl.Status))
-			case sl.PR == nil || sl.PR.HeadSHA != sl.BaseWait.HeadSHA:
+			case sl.PR == nil || (sl.PR.HeadSHA != sl.BaseWait.HeadSHA && !sl.ReworkGuardHeld()):
 				d.clearBaseWait(sl, "PR head moved")
 			}
 		}

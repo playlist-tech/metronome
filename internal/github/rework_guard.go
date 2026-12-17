@@ -48,8 +48,11 @@ func ReworkGuardStep(sl flow.Slice, snap *Snapshot, now time.Time) Step {
 			switch {
 			case snap.BaseHold == baseHoldRed:
 				return Step{Kind: "ask", Detail: failing + " (also red on the base branch at " + short(snap.BaseBranchHead) + "; a re-run cannot help)"}
-			case snap.BaseHold == baseHoldWait && now.Sub(sl.StalledAt) >= flow.BaseWaitGrace:
-				return Step{Kind: "ask", Detail: failing + " (still running on the base branch at " + short(snap.BaseBranchHead) + " past the " + flow.BaseWaitGrace.String() + " grace)"}
+			case snap.BaseHold == baseHoldWait:
+				// The grace runs from the tracker's first sight of the base still running, not from when the run ended.
+				if since, seen := sl.BaseWaitSince(snap.HeadSHA, snap.BaseBranchHead, snap.BaseBranchChecks); seen && now.Sub(since) >= flow.BaseWaitGrace {
+					return Step{Kind: "ask", Detail: failing + " (still running on the base branch at " + short(snap.BaseBranchHead) + " past the " + flow.BaseWaitGrace.String() + " grace)"}
+				}
 			}
 		}
 		return Step{Kind: "wait", Detail: "rework loop guard held: base-branch results hold re-runs and rework (" + snap.BaseHold + ")"}
@@ -116,6 +119,11 @@ func (p Poller) reworkGuard(ctx context.Context, sl flow.Slice, snap *Snapshot, 
 		return
 	case "wait":
 		res.Notes = append(res.Notes, sl.ID+": "+step.Detail)
+		if snap.BaseHold == baseHoldWait && snap.HeadChecks == ChecksFailure && snap.HeadSHA != sl.PR.HeadSHA && sl.ReworkGuardHeld() {
+			if _, seen := sl.BaseWaitSince(snap.HeadSHA, snap.BaseBranchHead, snap.BaseBranchChecks); !seen {
+				p.postBaseChecks(ctx, sl, snap, res)
+			}
+		}
 		return
 	case "unread":
 		ref := FormatPRRef(snap.Repo, snap.Number)

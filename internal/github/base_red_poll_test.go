@@ -626,7 +626,7 @@ func TestPollReworkGuardAsksAtPushedRedHeadOnceBaseWaitPassesGrace(t *testing.T)
 	fixture := pushedRedHead(t)
 	fixture.baseNodes = `{"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","startedAt":"2026-12-01T08:00:00Z","checkSuite":{"workflowRun":{"databaseId":9,"workflow":{"name":"CI"}}}}`
 	quiet := pollMerge(t, fixture.poller)
-	wantRecorded(t, quiet)
+	wantRecorded(t, quiet, "base-checks")
 	if openAsks(fixture) != 0 || !strings.Contains(strings.Join(quiet.Notes, "\n"), "base-branch results hold re-runs and rework (wait)") {
 		t.Fatal("a running base must hold quietly within the grace", quiet.Notes)
 	}
@@ -639,5 +639,29 @@ func TestPollReworkGuardAsksAtPushedRedHeadOnceBaseWaitPassesGrace(t *testing.T)
 	wantRecorded(t, pollMerge(t, fixture.poller))
 	if openAsks(fixture) != 1 {
 		t.Fatal("a later poll must not ask again", openAsks(fixture))
+	}
+}
+
+func TestPollReworkGuardPushedHeadBaseWaitGraceRunsFromFirstObservation(t *testing.T) {
+	fixture := pushedRedHead(t)
+	runEnded := slice(t, fixture.engine).StalledAt
+	fixture.baseNodes = `{"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","startedAt":"2026-12-01T09:18:00Z","checkSuite":{"workflowRun":{"databaseId":9,"workflow":{"name":"CI"}}}}`
+	fixture.now = runEnded.Add(flow.BaseWaitGrace + 5*time.Minute)
+	first := pollMerge(t, fixture.poller)
+	wantRecorded(t, first, "base-checks")
+	current := slice(t, fixture.engine)
+	since, seen := current.BaseWaitSince("bbb", current.BaseWait.BaseSHA, []flow.BaseCheck{{Name: "build", State: flow.BaseCheckPending}})
+	if openAsks(fixture) != 0 || !seen || !since.Equal(fixture.now) || !current.ReworkGuardHeld() {
+		t.Fatalf("a base first seen running after the run ended must hold without an ask, its grace starting now: %v %v %d %+v", since, seen, openAsks(fixture), current.BaseWait)
+	}
+	fixture.now = since.Add(flow.BaseWaitGrace - time.Minute)
+	wantRecorded(t, pollMerge(t, fixture.poller))
+	if held := slice(t, fixture.engine); openAsks(fixture) != 0 || !held.ReworkGuardHeld() {
+		t.Fatal("no ask before the grace from the first observation has passed", openAsks(fixture))
+	}
+	fixture.now = since.Add(flow.BaseWaitGrace)
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	if fixture.merges.reruns != 0 || openAsks(fixture) != 1 {
+		t.Fatalf("a base still running a grace after its first observation must ask once: %v %d", fixture.merges, openAsks(fixture))
 	}
 }
