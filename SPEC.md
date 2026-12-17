@@ -490,7 +490,8 @@ merge requirement.
   merge commits, rollout plan and links (also in text), and it returns a structured result: `done` with
   evidence, `failed`, `needs_person` with an ask for the owner, or `waiting` with a wake condition, plus
   optional follow-up items. The verdict and evidence apply to every item in the build. `waiting` closes
-  the run and releases the lease; the item is not claimable until the wake time. `failed` and
+  the run and releases the lease; the item is not claimable until the wake time, and its board status is
+  `waiting` with the wake time until a watcher claims it again, a state apart from `failed`. `failed` and
   `needs_person` raise a decide ask for each item owner. The `failed` ask offers `run-again`, `fix-forward`,
   `revert`, `deploy-done` and `drop`, with no default; after `release.deploy_retry_limit` (default 2) failures in a row with
   the same summary on the same build, `run-again` is withdrawn and the other four stay; see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues).
@@ -547,10 +548,10 @@ merge requirement.
 
 #### Flow health
 
-Flow health (Decided 2026-12-16; `stopped_loops`, `stage_age` and `drop_streak` fire): `serve` runs one built-in loop of kind
+Flow health (Decided 2026-12-16; `stopped_loops`, `stage_age`, `drop_streak` and `no_runner` fire): `serve` runs one built-in loop of kind
 `flow_health` per workstream in the instance file, named `flow-health NAME`, every minute. A watcher command
 cannot see Metronome's own flow, so this loop runs inside `serve` and reads loop health, the engine's state and
-its run history directly. It has three checks, each off unless turned on:
+its run history directly. It has four checks, each off unless turned on:
 
 - `stopped_loops`: a loop of the workstream has stopped or is failing. It covers the workstream's intake,
   dispatcher and publisher loops (configured or stored), its manager loop and its notify loop, read from loop
@@ -578,6 +579,7 @@ its run history directly. It has three checks, each off unless turned on:
   It clears when a run reports or is superseded. With `open_item` false it notifies once per streak: it does not notify again
   while the same streak lasts, even past the 24-hour window, and a streak that clears and fires again
   notifies again, even within the window, once every earlier streak's notice in the window was delivered.
+- `no_runner`: a queued or parked slice that nothing holds and nothing could claim (below).
 
 Each check has two settings, `flow_health.CHECK.enabled` and `flow_health.CHECK.open_item`, both false by
 default; `drop_streak` also has `flow_health.drop_streak.threshold`, 3 by default. Each resolves like the other inherited workstream settings: the workstream's own value, else
@@ -669,6 +671,30 @@ episode and records and notifies the new one. Each round works on at most 100 st
 event, oldest first; a finding that writes nothing, because its notice has no valid target or its item is muted
 and its Backlog item is open or waiting for Ready room, does not count, so it never keeps a newer finding out. The
 rest fire in later rounds, and the round's summary counts those held back by the cap.
+
+No runner: `no_runner` has only its two settings and is computed each round from the engine's state; it adds no
+event type. It fires for a slice that is queued or parked, read from the slice's status alone: stalled, or queued
+(the summary says `queued` for one queued holding an Execute slot and `parked` otherwise), whose item is open and
+was not opened by flow health, when nothing gates the slice and nothing could claim it. Nothing gates it when it
+has no unmet slice or item dependency (it is the end of its own wait chain, see Blocker chains), no hold (a hold
+ask, an amend hold, the rework loop guard or a rework stop) and no open ask on the slice or its item. Something
+could claim it when an Execute-stage dispatcher of the workstream (stored, or in the instance file) or a runner
+that has checked in for Execute in the workstream or for every workstream would take it under the claim rules:
+for an item assigned to runner R, a dispatcher whose runner is R or a check-in by R; for an unassigned item, a
+dispatcher that does not take assigned work only, or any check-in, because a check-in does not say whether its
+runner asks only for assigned work. A check-in counts however old it is. Capacity is never counted against a
+claimant: a full Execute or Review stage, a dispatcher at its concurrency, a paused dispatcher and the
+workstream's own WIP limits are waits that end on their own, so a slice they alone stop is not reported. The
+check is not, and never reads, the stall timeout that section 12 leaves Open: a stalled slice is checked from
+the round it stalls, and a slice parked by that timeout is checked like any queued slice. A finding's key is the
+slice ID, so its dedupe key value is `no_runner.SLICE`; because a slice that waits on another is gated, a chain
+of waiting slices raises one finding, on the slice at its end. Its tier is 1; its summary names the slice and
+why nothing claims it, for example `acme/app#7 slice 1 parked and unassigned, and every Execute dispatcher takes
+assigned work only; 3 waiting behind it`, where the count is the slices whose wait chain ends at it (cut to 200
+bytes); its details list those slices; and its notification links to the workstream's board, or, when the
+finding opened a Backlog item, to that item. It is held, retried and capped like a stage-age finding and starts
+its episode at the slice's last status change. It clears when the slice is claimed, leaves queued or parked,
+becomes gated, or something that could claim it is set up, resumes taking unassigned work, or checks in.
 
 #### Blocker chains
 
@@ -824,6 +850,14 @@ reclassifying it. The finish is recorded from the event that finished the item, 
 when read from the item's finish, deploy record, last release report and its slices' last release reports, which no event field adds to, so replaying
 an unchanged log rebuilds the same values. A release report recorded before reports carried an evidence link is
 classified by its outcome alone. Drops recorded before drop events carried a reason show no reason.
+
+The board's Done column and Done page read this endpoint. They show how it finished ("Merged", never "Deployed",
+for a merge-only finish; "Deployed"; "Released with RUN" or "Released"; or "Dropped by NAME · REASON"), the basis
+as "Merged only", "Confirmed by a person" or "Verified by a runner", and who signed off as its own "Signed off by
+NAME", never folded into the basis or how it finished. The Done page filters by `how` and by `basis` through the
+read, so both filters cover every finish in the window across pages. Deploy and Release cards show a deploy whose
+watcher returned `waiting` as waiting and a release waiting for its owner's sign-off as waiting for sign-off,
+apart from failed; a release that reported `waiting` shows its `release_wait` line, not failed. See [the board stages](docs/board-stages.md#done).
 Without a saved choice, the board follows `prefers-color-scheme` and leaves `data-theme` unset on the document root.
 The Light/Dark switch stores `light` or `dark` in `localStorage` under `metronome.theme` and sets `data-theme` to
 that choice, including on reload. The switch labels the mode it will select.

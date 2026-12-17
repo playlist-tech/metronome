@@ -3302,7 +3302,7 @@ The result is one JSON object:
 | `done` | `summary` and at least one `evidence` link; no `ask` | The item finishes and records the same evidence |
 | `failed` | `summary` naming what failed | The item shows `failed` and its owner gets a decide ask offering `run-again`, `fix-forward`, `revert`, `deploy-done` and `drop`; a plain answer queues the deploy again, until `release.deploy_retry_limit` identical failures in a row withdraw `run-again` (see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues)) |
 | `needs_person` | `ask` for the owner | The item shows `needs-person` and its owner gets a decide ask with that question |
-| `waiting` | `wake`: exactly one of `at` (RFC 3339) or `after` (a duration such as `30m`), between 1 minute and 30 days away; no `ask` or follow-ups | The run closes; the item shows `queued` with the wake time and is claimable again after it |
+| `waiting` | `wake`: exactly one of `at` (RFC 3339) or `after` (a duration such as `30m`), between 1 minute and 30 days away; no `ask` or follow-ups | The run closes; the item shows `waiting` with the wake time, never `failed`, and is claimable again after it |
 
 `build`, `link` and `ask` are optional elsewhere. `follow_ups` (at most 5, each with a `title` and an optional
 `intent`) adds Backlog items owned by the first item's owner, with source `deploy`. A `failed` result may also carry
@@ -3319,7 +3319,8 @@ lines without control characters or Unicode line or paragraph separators (summar
 most 500 bytes, and at most 10 evidence links. Unknown fields are refused.
 
 The item's Deploy status uses the board's `StageStatus` shape, in `/v1/board` as `deploy` on each item:
-`state` (`moving`, `queued`, `needs-person`, `failed` or `done`), `line`, `by` (who acts) and `link` (the
+`state` (`moving`, `queued`, `waiting`, `needs-person`, `failed` or `done`; `waiting`
+after a `waiting` verdict until a watcher claims the deploy again, never `failed`), `line`, `by` (who acts) and `link` (the
 result's `link`, else its first evidence link, for example the pipeline run). The open run is `deploy_run`.
 Asks and the `deploying`, `asked` and `done` transitions reach the notifier and every publisher, so each
 adapter is observed the same way.

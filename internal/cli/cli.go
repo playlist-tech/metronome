@@ -113,7 +113,7 @@ Workstreams:
         default notification targets that new watchers in this workstream copy; see docs/intake.md#watcher-notifications
   workstream set NAME --refine-confirm-above N  a person accepts Refine decisions for tiers above N (-1 to 3, default 1)
   workstream set NAME --flow-health CHECK=on|off ... --flow-health-open-item CHECK=on|off ... --flow-health-threshold drop_streak=N
-        turn flow-health checks (stopped_loops, stage_age, drop_streak) on or off, choose whether a finding also opens a Backlog item, and set how many dropped runs in a row fire drop_streak (default 3); see docs/configuration.md#flow-health
+        turn flow-health checks (stopped_loops, stage_age, drop_streak, no_runner) on or off, choose whether a finding also opens a Backlog item, and set how many dropped runs in a row fire drop_streak (default 3); see docs/configuration.md#flow-health
   workstream set NAME --flow-health-stage-age STAGE=DURATION|off ...
         set the stage_age check's threshold for one stage (off by default); see docs/configuration.md#flow-health
   workstream set NAME --branch-check on|off --branch-check-grace DURATION
@@ -1040,7 +1040,7 @@ func (a *app) serve(parent context.Context) (result error) {
 		}
 	}
 	if *configPath != "" {
-		a.flowHealth = &flowHealthDeps{eng: eng, health: health, registry: registry, boardURL: cfg.BoardURL}
+		a.flowHealth = &flowHealthDeps{eng: eng, health: health, registry: registry, boardURL: cfg.BoardURL, dispatchers: fileDispatcherSpecs(cfg)}
 		loops = serveInstanceLoops(a, cfg)
 		if cfg.Slack != nil && cfg.Auth != nil {
 			loops = append(loops, a.slackLoops(cfg, eng, slackToken, slackAppToken)...)

@@ -2,7 +2,7 @@ import type { Ask, Board, Item, MergeHold, Run, Slice } from './api';
 
 export const syntheticHost = 'https://runner.example';
 
-export type StageState = 'moving' | 'queued' | 'needs-person' | 'failed' | 'done';
+export type StageState = 'moving' | 'queued' | 'waiting' | 'needs-person' | 'failed' | 'done';
 
 export type StageStatus = { state: StageState; line: string; by?: string; link?: string };
 
@@ -48,7 +48,8 @@ const titles = [
 ];
 
 export type RefineRunner = { name: string; where: 'cloud' | 'local'; note: string };
-export type Finished = { itemId: string; at: string; how: 'merged' | 'deployed' | 'released' | 'dropped'; line: string };
+export type FinishBasis = 'merged-only' | 'confirmed-by-person' | 'verified-by-runner';
+export type Finished = { itemId: string; at: string; how: 'merged' | 'deployed' | 'released' | 'dropped'; basis?: FinishBasis; signedOffBy?: string; line: string };
 export type SyntheticBoard = {
   board: Board; releases: PlannedRelease[]; deploys: DeployEntry[]; releaseOf: Record<string, string>; monitors: Monitor[]; runners: RefineRunner[]; finished: Finished[];
 };
@@ -167,8 +168,8 @@ export function syntheticBoard(base: Board, workstream: string): SyntheticBoard 
   slice(manual, 'merged');
   const canaryBlueGreen = item('awaiting_release', { title: 'Replace the polling loop in the notifications worker with a queue consumer' });
   slice(canaryBlueGreen, 'merged');
-  const queuedDeploy = item('awaiting_release', { title: 'Cache the pricing lookup' });
-  slice(queuedDeploy, 'merged');
+  const waitingDeploy = item('awaiting_release', { title: 'Cache the pricing lookup' });
+  slice(waitingDeploy, 'merged');
 
   const bulk = item('in_progress', { title: 'Bulk archive for enterprise workspaces' });
   const bulkFirst = slice(bulk, 'merged', { title: 'Archive API' });
@@ -191,7 +192,7 @@ export function syntheticBoard(base: Board, workstream: string): SyntheticBoard 
     { entry: bulkSecond, status: { state: 'moving', line: 'Started on merge · green is live, blue kept for 30 minutes', by: 'CI/CD', link: pipeline(bulkSecond.id) } },
     { entry: manual, status: { state: 'needs-person', line: 'Merged 40 minutes ago · ada runs this deploy by hand', by: 'ada' } },
     { entry: canaryBlueGreen, status: { state: 'failed', line: 'Canary errors rose above baseline · traffic switched back to blue', by: 'CI/CD', link: pipeline(canaryBlueGreen.id) } },
-    { entry: queuedDeploy, status: { state: 'queued', line: 'Queued behind 2 deploys', by: 'deploy-runner' } },
+    { entry: waitingDeploy, status: { state: 'waiting', line: `Waiting until ${at(45).slice(0, 19)}Z: the production deploy waits for an approval`, by: 'deploy watcher', link: pipeline(waitingDeploy.id) } },
   ];
 
   const member = (entry: Item | Slice, stage: string, joined?: string): ReleaseMember => {
@@ -220,13 +221,17 @@ export function syntheticBoard(base: Board, workstream: string): SyntheticBoard 
 
   const pastReleases = [['Saved filters', 'ada'], ['Faster search', 'linus'], ['Team billing', 'grace'], ['Audit export v2', 'margaret']];
   const finished: Finished[] = Array.from({ length: 57 }, (_, index) => {
-    const how: Finished['how'] = index % 9 === 4 ? 'dropped' : index % 3 === 1 ? 'released' : 'deployed';
+    const how: Finished['how'] = index % 9 === 4 ? 'dropped' : index % 3 === 1 ? 'released' : index % 4 === 0 ? 'deployed' : 'merged';
     const made = item(how === 'dropped' ? 'dropped' : 'done');
     const [release, signer] = pastReleases[index % pastReleases.length];
-    const line = how === 'dropped' ? `Dropped by ${made.owner} · covered by another item`
-      : how === 'released' ? `Released with ${release} · signed off by ${signer}`
-      : index % 5 === 0 ? `Deployed by hand · ${made.owner}` : 'Deployed by CI/CD';
-    return { itemId: made.id, at: at(-(18 + index * 731 + (index * 37) % 200)), how, line };
+    const runnerChecked = index % 2 === 0;
+    const when = at(-(18 + index * 731 + (index * 37) % 200));
+    if (how === 'dropped') return { itemId: made.id, at: when, how, line: `Dropped by ${made.owner} · covered by another item` };
+    if (how === 'released') return { itemId: made.id, at: when, how, basis: runnerChecked ? 'verified-by-runner' : 'confirmed-by-person', signedOffBy: signer,
+      line: runnerChecked ? `Released with ${release}` : 'Released' };
+    if (how === 'deployed') return { itemId: made.id, at: when, how, basis: index % 8 === 0 ? 'confirmed-by-person' : 'verified-by-runner',
+      line: index % 8 === 0 ? `Deployed by hand · ${made.owner}` : 'Deployed by CI/CD' };
+    return { itemId: made.id, at: when, how, basis: 'merged-only', line: 'Merged' };
   });
 
   const monitors: Monitor[] = [

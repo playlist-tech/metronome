@@ -64,3 +64,39 @@ func TestBoardPageStagesDeployOffersNoBoardRecordForRealItems(t *testing.T) {
 			!column.querySelector('[data-key^="mark-deployed:"]');
 	})()`)
 }
+
+func TestBoardPageStagesDeployShowsWaitingApartFromFailed(t *testing.T) {
+	boardBrowserPath(t)
+	for _, verdict := range []flow.AdapterVerdict{flow.VerdictWaiting, flow.VerdictFailed} {
+		t.Run(string(verdict), func(t *testing.T) {
+			eng, svc := mergedDeployBoard(t)
+			ok, ctx := boardRequireResult(t), t.Context()
+			claim, err := eng.ClaimDeploy(ctx, "pat", "", flow.DeployClaimRequest{Runner: "watcher"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, _, _ := flow.DeployClaimFrom(claim)
+			grant, err := eng.RunGrant(claim.RunToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := flow.DeployResult{Verdict: verdict, Summary: "Production deploy waits for an approval"}
+			if verdict == flow.VerdictWaiting {
+				result.Wake = &flow.WakeCondition{After: "30m"}
+			}
+			ok(eng.ReportDeploy(flow.WithRunGrant(ctx, grant), "pat", "", run.RunID, result, false))
+			want, other, line := flow.StageWaiting, flow.StageFailed, ` && status.textContent.includes('Waiting until') && status.textContent.includes('Production deploy waits for an approval')`
+			if verdict == flow.VerdictFailed {
+				want, other, line = flow.StageFailed, flow.StageWaiting, ""
+			}
+			page := openBoardBrowser(t, svc)
+			page.open("/?workstream=default")
+			page.waitFor(`document.querySelector('[data-stage="deploy"]:not([data-collapsed]) [data-id="I1"]')`)
+			page.check(`(() => {
+				const column = document.querySelector('[data-stage="deploy"]');
+				const status = column.querySelector('[data-stage-status="` + want + `"]');
+				return status && status.textContent.startsWith('` + want + `') && !column.querySelector('[data-stage-status="` + other + `"]')` + line + `;
+			})()`)
+		})
+	}
+}

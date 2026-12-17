@@ -19,9 +19,10 @@ const (
 	FlowCheckStoppedLoops = "stopped_loops"
 	FlowCheckStageAge     = "stage_age"
 	FlowCheckDropStreak   = "drop_streak"
+	FlowCheckNoRunner     = "no_runner"
 )
 
-var FlowHealthChecks = []string{FlowCheckStoppedLoops, FlowCheckStageAge, FlowCheckDropStreak}
+var FlowHealthChecks = []string{FlowCheckStoppedLoops, FlowCheckStageAge, FlowCheckDropStreak, FlowCheckNoRunner}
 
 type FlowHealthCheck struct {
 	Enabled  bool `json:"enabled"`
@@ -37,6 +38,7 @@ type FlowHealthSettings struct {
 	StoppedLoops FlowHealthCheck `json:"stopped_loops"`
 	StageAge     StageAgeCheck   `json:"stage_age"`
 	DropStreak   DropStreakCheck `json:"drop_streak"`
+	NoRunner     FlowHealthCheck `json:"no_runner"`
 }
 
 var defaultFlowHealthSettings = FlowHealthSettings{DropStreak: DropStreakCheck{Threshold: DefaultDropStreakThreshold}}
@@ -49,6 +51,8 @@ func (s FlowHealthSettings) Check(name string) (FlowHealthCheck, bool) {
 		return s.StageAge.FlowHealthCheck, true
 	case FlowCheckDropStreak:
 		return s.DropStreak.FlowHealthCheck, true
+	case FlowCheckNoRunner:
+		return s.NoRunner, true
 	}
 	return FlowHealthCheck{}, false
 }
@@ -67,6 +71,7 @@ type PartialFlowHealth struct {
 	StoppedLoops PartialFlowHealthCheck `json:"stopped_loops,omitzero"`
 	StageAge     PartialStageAgeCheck   `json:"stage_age,omitzero"`
 	DropStreak   PartialDropStreakCheck `json:"drop_streak,omitzero"`
+	NoRunner     PartialFlowHealthCheck `json:"no_runner,omitzero"`
 }
 
 func (p PartialFlowHealth) Check() (string, error) {
@@ -91,6 +96,7 @@ var flowHealthFields = slices.Concat(
 	[]settingField[PartialFlowHealth, FlowHealthSettings]{
 		scalarSetting("flow_health.drop_streak.threshold", func(p *PartialFlowHealth) **int { return &p.DropStreak.Threshold }, func(s *FlowHealthSettings) *int { return &s.DropStreak.Threshold }),
 	},
+	flowHealthCheckFields(FlowCheckNoRunner, func(p *PartialFlowHealth) *PartialFlowHealthCheck { return &p.NoRunner }, func(s *FlowHealthSettings) *FlowHealthCheck { return &s.NoRunner }),
 )
 
 func (p PartialFlowHealth) empty() bool {
