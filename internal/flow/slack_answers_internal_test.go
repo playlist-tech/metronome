@@ -72,21 +72,29 @@ func TestSlackAnswerTierAndBoardOnlyKinds(t *testing.T) {
 			for _, tier := range []int{-1, 0, 1, 2, 3, 9} {
 				for _, defaulted := range []bool{false, true} {
 					for _, signoff := range []bool{false, true} {
-						it.PredictedTier, it.ConfirmedTier, it.TierDefaulted, it.tierConfirmed = tier, 0, defaulted, false
-						it.ReleaseSignoff = ""
-						if signoff {
-							it.ReleaseSignoff = f.ID
-						}
-						allowed := tier >= 0 && tier < 3 && !defaulted && !signoff && (ask == AskDecide || ask == AskAnswer || ask == AskVerify || (ask == AskApprove && subject.Kind == SubjectSlice))
-						view := SlackAsk{SlackAskSpan: span, Op: SlackAskPost}
-						eng.slackAskAction(&view, f, eng.clock())
-						if (view.Action == "answer") != allowed {
-							t.Fatalf("%v %s tier=%d defaulted=%t signoff=%t: %+v", subject, ask, tier, defaulted, signoff, view)
-						}
-						if !allowed {
-							before := eng.LastSeq()
-							if _, err := eng.AnswerSlackAsk(t.Context(), "pat", f.ID, 1, "ok", SlackDecision{Team: "T1", User: "U1", Channel: "D1", TS: "123.1"}); err == nil || eng.LastSeq() != before {
-								t.Fatal("forged answer accepted")
+						for _, confirm := range []bool{false, true} {
+							it.PredictedTier, it.ConfirmedTier, it.TierDefaulted, it.tierConfirmed = tier, 0, defaulted, false
+							it.ReleaseSignoff = ""
+							if signoff {
+								it.ReleaseSignoff = f.ID
+							}
+							eng.state.FeatureFlagRuns = nil
+							if confirm {
+								eng.state.FeatureFlagRuns = map[string]*FeatureFlagRun{"FF1": {ID: "FF1", ItemID: it.ID, Workstream: DefaultWorkstream, ConfirmFlag: f.ID}}
+							}
+							allowed := tier >= 0 && tier < 3 && !defaulted && !signoff && !confirm && (ask == AskDecide || ask == AskAnswer || ask == AskVerify || (ask == AskApprove && subject.Kind == SubjectSlice))
+							view := SlackAsk{SlackAskSpan: span, Op: SlackAskPost}
+							eng.slackAskAction(&view, f, eng.clock())
+							if (view.Action == "answer") != allowed {
+								t.Fatalf("%v %s tier=%d defaulted=%t signoff=%t confirm=%t: %+v", subject, ask, tier, defaulted, signoff, confirm, view)
+							}
+							if !allowed {
+								for _, answer := range []string{"ok", FeatureFlagConfirmAnswer} {
+									before := eng.LastSeq()
+									if _, err := eng.AnswerSlackAsk(t.Context(), "pat", f.ID, 1, answer, SlackDecision{Team: "T1", User: "U1", Channel: "D1", TS: "123.1"}); err == nil || eng.LastSeq() != before {
+										t.Fatalf("forged answer %q accepted", answer)
+									}
+								}
 							}
 						}
 					}

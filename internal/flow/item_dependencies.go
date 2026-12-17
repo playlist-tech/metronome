@@ -47,6 +47,9 @@ func (s *State) resolveItems(it *Item, refs []string) []ItemDependency {
 			default:
 				dep.Waiting = true
 			}
+			if run := s.featureFlagHold(target.ID); run != nil && !dep.Waiting && dep.Reason == "" {
+				dep.Waiting, dep.Reason = true, featureFlagHoldReason(run)
+			}
 		}
 		deps = append(deps, dep)
 	}
@@ -139,6 +142,12 @@ func (s *State) blockMessage(sl *Slice, detailed bool) string {
 			hold += "held: waiting for a re-run of the failed checks"
 		}
 	}
+	if run := s.featureFlagHold(sl.ItemID); run != nil {
+		if hold != "" {
+			hold += ", "
+		}
+		hold += "held: " + featureFlagHoldReason(run)
+	}
 	if wait != "" && hold != "" {
 		return wait + ", " + hold
 	}
@@ -162,6 +171,10 @@ func (s *State) ItemView(id string) Item {
 	it.CriteriaMetadata = it.CriteriaMetadata.Clone()
 	it.RetiredCriteria = cloneRetiredCriteria(it.RetiredCriteria)
 	it.SendBacks = slices.Clone(it.SendBacks)
+	if it.IntentionalWait != nil {
+		wait := *it.IntentionalWait
+		it.IntentionalWait = &wait
+	}
 	if it.Amend != nil {
 		amend := *it.Amend
 		it.Amend = &amend
@@ -221,9 +234,17 @@ func (s *State) SliceView(id string) Slice {
 		veto := *sl.AutoMergeVeto
 		sl.AutoMergeVeto = &veto
 	}
+	if sl.IntentionalWait != nil {
+		wait := *sl.IntentionalWait
+		sl.IntentionalWait = &wait
+	}
 	if f := s.lastAsk(id, AskAutoMergeHold); f != nil && !f.Closed {
 		copy := *f
 		sl.AutoMergeHoldAsk = &copy
+	}
+	if sl.cycle != nil {
+		cycle := *sl.cycle
+		sl.CycleTime = &cycle
 	}
 	if sl.DroppedPRMerged != nil {
 		observed := *sl.DroppedPRMerged
@@ -300,6 +321,9 @@ func (s *State) SliceView(id string) Slice {
 	if sl.Status == SliceQueued || sl.Status == SliceStalled {
 		sl.WaitsOnItems = s.waitsOnItems(&sl)
 		sl.HoldAsks = s.holdAsks(&sl)
+		if run := s.featureFlagHold(sl.ItemID); run != nil {
+			sl.FeatureFlagHold = featureFlagHoldReason(run)
+		}
 	}
 	return sl
 }

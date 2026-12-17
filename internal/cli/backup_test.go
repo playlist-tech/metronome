@@ -15,6 +15,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/store"
 )
@@ -28,8 +29,8 @@ func TestBackupAndRestoreFromTheCommandLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	e := newEnvWithStore(t, db)
-	client := &api.Client{BaseURL: "http://example.com", Actor: "pat", HTTP: e.http}
+	e := clienv.NewEnvWithStore(t, db)
+	client := &api.Client{BaseURL: "http://example.com", Actor: "pat", HTTP: e.HTTP}
 	started, stop := make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
@@ -91,7 +92,7 @@ func TestBackupAndRestoreFromTheCommandLine(t *testing.T) {
 	if _, err := mem.Append(ctx, all[:len(snapshot)]); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := newEnvWithStore(t, restored).board(), newEnvWithStore(t, mem).board(); !reflect.DeepEqual(got, want) {
+	if got, want := clienv.NewEnvWithStore(t, restored).Board(), clienv.NewEnvWithStore(t, mem).Board(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("restored board differs: %+v vs %+v", got, want)
 	}
 	if code := cli.Run(ctx, []string{"backup", "--db", src, "--to", dest}, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "already exists") {

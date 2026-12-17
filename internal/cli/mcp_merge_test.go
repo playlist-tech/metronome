@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -83,18 +84,18 @@ func (fake *fakeMergeGH) replace(fixture, old, new string) error {
 
 func seedMergeAsk(t *testing.T, e *env) flow.Flag {
 	t.Helper()
-	e.approvedItem(flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat"},
+	approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat"},
 		[]flow.SliceSpec{{Title: "Export", Repo: "acme/app", Approvers: []string{"rev"}}})
-	e.ok("runner", "next", "--runner", "runner")
-	e.ok("runner", "submit", "R1", "--branch", "export")
-	client := api.Client{BaseURL: e.serverURL(), HTTP: e.http, Actor: "github"}
+	e.OK("runner", "next", "--runner", "runner")
+	e.OK("runner", "submit", "R1", "--branch", "export")
+	client := api.Client{BaseURL: e.ServerURL(), HTTP: e.HTTP, Actor: "github"}
 	pr := api.GitHubRequest{SliceID: "I1.1", Repo: "acme/app", Number: 7, HeadSHA: mcpMergeHead, Success: true, By: "rev", URL: "https://hostile.example.com/acme/app/pull/7"}
 	for _, event := range []string{"pr-opened", "checks", "ready-for-review", "approved", "merge-ready"} {
 		if err := client.Post(t.Context(), "/v1/github/"+event, "", pr, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	flags := e.board().Flags
+	flags := e.Board().Flags
 	if len(flags) != 1 || flags[0].Ask != flow.AskMerge || !strings.Contains(flags[0].Question, "https://hostile.example.com/") {
 		t.Fatal(flags)
 	}
@@ -116,7 +117,7 @@ func TestMCPMergePinsLiveDetails(t *testing.T) {
 				scenario := writeFixture(t, "merge_pr")
 				before := scenario.engine.LastSeq()
 				var confirmed atomic.Bool
-				peer := startMCPWith(t, scenario.env.deps(), mcpClientOptions{version: version,
+				peer := startMCPWith(t, scenario.env.Deps(), mcpClientOptions{version: version,
 					elicit: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 						if err := scenario.fake.replace(test.fixture, test.from, test.to); err != nil {
 							return nil, err
@@ -153,7 +154,7 @@ func TestMCPMergeEnvironment(t *testing.T) {
 			args := mcpArgs("pat", "--write")
 			args[1] = "http://127.0.0.1"
 			before := scenario.engine.LastSeq()
-			peer := startMCPWith(t, scenario.env.deps(), mcpClientOptions{elicit: acceptMCP}, args...)
+			peer := startMCPWith(t, scenario.env.Deps(), mcpClientOptions{elicit: acceptMCP}, args...)
 			var output map[string]any
 			peer.ok("merge_pr", scenario.args, &output)
 			assertConfirmedWrite(t, scenario, "merge_pr", before, output)
@@ -196,7 +197,7 @@ func TestMCPMergePinsTrackerApproval(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			scenario := writeFixture(t, "merge_pr")
-			board := scenario.env.board()
+			board := scenario.env.Board()
 			board.Items[0].PlanConfirmedTier = true
 			board.Workstreams[0].Merge.AutoTiers = []int{board.Items[0].ConfirmedTier}
 			board.Workstreams[0].Merge.Approvers = []string{"team"}
@@ -220,8 +221,8 @@ func TestMCPMergePinsTrackerApproval(t *testing.T) {
 			var changed atomic.Bool
 			changed.Store(!test.drift)
 			underlying := api.Handler(scenario.engine)
-			deps := scenario.env.deps()
-			deps.HTTP = &http.Client{Transport: handlerTransport{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			deps := scenario.env.Deps()
+			deps.HTTP = &http.Client{Transport: clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/v1/board" {
 					underlying.ServeHTTP(w, r)
 					return
@@ -271,7 +272,7 @@ func TestMCPMergeAskRefusals(t *testing.T) {
 			case "other owner":
 				actor = "sam"
 			case "closed":
-				client := api.Client{BaseURL: scenario.env.serverURL(), HTTP: scenario.env.http, Actor: "github"}
+				client := api.Client{BaseURL: scenario.env.ServerURL(), HTTP: scenario.env.HTTP, Actor: "github"}
 				if err := client.Post(t.Context(), "/v1/github/merge-ready", "", api.GitHubRequest{SliceID: "I1.1", Repo: "acme/app", Number: 7, HeadSHA: mcpMergeHead}, nil); err != nil {
 					t.Fatal(err)
 				}
@@ -279,7 +280,7 @@ func TestMCPMergeAskRefusals(t *testing.T) {
 				scenario.args["head_sha"] = strings.Repeat("c", 40)
 			}
 			before := scenario.engine.LastSeq()
-			peer := startMCPWith(t, scenario.env.deps(), mcpClientOptions{elicit: acceptMCP}, mcpArgs(actor, "--write")...)
+			peer := startMCPWith(t, scenario.env.Deps(), mcpClientOptions{elicit: acceptMCP}, mcpArgs(actor, "--write")...)
 			peer.fails("merge_pr", scenario.args)
 			assertNoWrite(t, scenario, before)
 			if scenario.fake.log(t) != "" {
@@ -291,7 +292,7 @@ func TestMCPMergeAskRefusals(t *testing.T) {
 		for _, phase := range []string{"prepare", "confirm"} {
 			t.Run(event+"/"+phase, func(t *testing.T) {
 				scenario, request := mergeHoldWriteFixture(t)
-				client := api.Client{BaseURL: scenario.env.serverURL(), HTTP: scenario.env.http, Actor: "github"}
+				client := api.Client{BaseURL: scenario.env.ServerURL(), HTTP: scenario.env.HTTP, Actor: "github"}
 				withdraw := func(ctx context.Context) error {
 					return client.Post(ctx, "/v1/github/"+event, "withdraw-ask", request, nil)
 				}
@@ -303,7 +304,7 @@ func TestMCPMergeAskRefusals(t *testing.T) {
 					}
 					before = scenario.engine.LastSeq()
 				}
-				peer := startMCPWith(t, scenario.env.deps(), mcpClientOptions{elicit: func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+				peer := startMCPWith(t, scenario.env.Deps(), mcpClientOptions{elicit: func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 					if phase != "confirm" {
 						t.Error("withdrawn ask should not reach confirmation")
 						return nil, fmt.Errorf("unexpected confirmation")
@@ -350,7 +351,7 @@ func mergeHoldWriteFixture(t *testing.T) (writeScenario, api.GitHubRequest) {
 	check(eng.SetMergeSettings(ctx, "operator", "", "default", flow.PartialMergeSettings{LandOlderFirst: &on}))
 	check(eng.PRApproved(ctx, "github", "", "I2.1", mcpMergeHead, "rev"))
 	check(eng.MergeReadiness(ctx, "github", "seed-merge-ask", "I2.1", "acme/app", 7, mcpMergeHead, "", true, ""))
-	flags := env.board().Flags
+	flags := env.Board().Flags
 	if len(flags) != 1 || flags[0].Ask != flow.AskMerge {
 		t.Fatalf("no open merge ask: %+v", flags)
 	}
@@ -361,29 +362,29 @@ func mergeHoldWriteFixture(t *testing.T) (writeScenario, api.GitHubRequest) {
 
 func TestMergeHoldBoardAndReleaseCLI(t *testing.T) {
 	scenario, request := mergeHoldWriteFixture(t)
-	client := api.Client{BaseURL: scenario.env.serverURL(), HTTP: scenario.env.http, Actor: "github"}
+	client := api.Client{BaseURL: scenario.env.ServerURL(), HTTP: scenario.env.HTTP, Actor: "github"}
 	if err := client.Post(t.Context(), "/v1/github/merge-hold", "publish-hold", request, nil); err != nil {
 		t.Fatal(err)
 	}
-	output := scenario.env.ok("pat", "board")
+	output := scenario.env.OK("pat", "board")
 	if !strings.Contains(output, "merge held: waits on #6") || strings.Contains(output, "ready to merge") {
 		t.Fatal(output)
 	}
-	if output, code := scenario.env.run("pat", "merge-hold", "release", "I2.1"); code == 0 {
+	if output, code := scenario.env.Run("pat", "merge-hold", "release", "I2.1"); code == 0 {
 		t.Fatalf("non-manager released hold: %s", output)
 	}
 	t.Setenv("METRONOME_TOKEN", "operator-token")
 	t.Setenv("METRONOME_RUN_TOKEN", "mrt_inherited")
-	scenario.env.url = "https://metronome.test"
-	transport := scenario.env.http.Transport
-	scenario.env.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	scenario.env.URL = "https://metronome.test"
+	transport := scenario.env.HTTP.Transport
+	scenario.env.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Path == "/v1/slices/I2.1/merge-hold/release" && req.Header.Get("Authorization") != "Bearer operator-token" {
 			t.Fatal("release did not use operator credentials")
 		}
 		return transport.RoundTrip(req)
 	})
-	scenario.env.ok("operator", "merge-hold", "release", "I2.1")
-	board := scenario.env.ok("operator", "board", "--json")
+	scenario.env.OK("operator", "merge-hold", "release", "I2.1")
+	board := scenario.env.OK("operator", "board", "--json")
 	if strings.Contains(board, `"merge_hold"`) || strings.Contains(board, "MergeHoldBypassHead") {
 		t.Fatal(board)
 	}
@@ -403,7 +404,7 @@ func TestMCPMergeClassicProtection(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			scenario := writeFixture(t, "merge_pr")
 			if test.setting != "" {
-				scenario.env.ok("operator", "workstream", "set", "default", "--classic-protection", test.setting)
+				scenario.env.OK("operator", "workstream", "set", "default", "--classic-protection", test.setting)
 			}
 			if !test.unprotected {
 				if err := scenario.fake.replace("branches", "false", "true"); err != nil {
@@ -411,10 +412,10 @@ func TestMCPMergeClassicProtection(t *testing.T) {
 				}
 			}
 			confirmed := false
-			peer := startMCPWith(t, scenario.env.deps(), mcpClientOptions{elicit: func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			peer := startMCPWith(t, scenario.env.Deps(), mcpClientOptions{elicit: func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 				confirmed = true
 				if test.switchTo != "" {
-					scenario.env.ok("operator", "workstream", "set", "default", "--classic-protection", test.switchTo)
+					scenario.env.OK("operator", "workstream", "set", "default", "--classic-protection", test.switchTo)
 				}
 				return acceptMCP(ctx, req)
 			}}, mcpArgs("pat", "--write")...)
@@ -446,7 +447,7 @@ func TestMCPMergeUnknownOutcome(t *testing.T) {
 	if err := os.Remove(filepath.Join(scenario.fake.dir, "merge_put.json")); err != nil {
 		t.Fatal(err)
 	}
-	peer := startMCPWith(t, scenario.env.deps(), mcpClientOptions{elicit: acceptMCP}, mcpArgs("pat", "--write")...)
+	peer := startMCPWith(t, scenario.env.Deps(), mcpClientOptions{elicit: acceptMCP}, mcpArgs("pat", "--write")...)
 	peer.fails("merge_pr", scenario.args, "outcome unknown", "check the PR")
 	if count := strings.Count(scenario.fake.log(t), "<-X>|<PUT>"); count != 1 {
 		t.Fatalf("want a single PUT, got %d", count)
@@ -472,7 +473,7 @@ func TestMCPMergeUsesLiveDelegatePolicy(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			scenario := writeFixture(t, "merge_pr")
-			board := scenario.env.board()
+			board := scenario.env.Board()
 			tiers, logins := []int{}, []string{}
 			if test.auto {
 				tiers = []int{board.Items[0].ConfirmedTier}
@@ -506,7 +507,7 @@ func TestMCPMergeUsesLiveDelegatePolicy(t *testing.T) {
 				}
 			}
 			confirmed := false
-			peer := startMCPWith(t, scenario.env.deps(), mcpClientOptions{elicit: func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			peer := startMCPWith(t, scenario.env.Deps(), mcpClientOptions{elicit: func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 				confirmed = true
 				return acceptMCP(ctx, req)
 			}}, mcpArgs("pat", "--write")...)

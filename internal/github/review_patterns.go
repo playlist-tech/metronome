@@ -46,3 +46,37 @@ func IsNoFindings(settings flow.ReviewSettings, body string) bool {
 	leftover := strings.FieldsFunc(rest, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
 	return matched && clear && (sawZero || len(leftover) == 0)
 }
+
+const ciCommandReason = "CI command: it asks CI to run again, not for a change, so it does not start rework"
+const noFindingsReason = "no-findings summary from a trusted bot: it reports nothing to fix, so it does not start rework"
+
+// ignoredConversation reads the no-findings rule only for bot authors and only once the workstream lists
+// a no-findings pattern, so empty lists leave every comment counted as before.
+func ignoredConversation(comment Comment, settings flow.ReviewSettings) string {
+	if matched, _ := commandBody(comment.Body, settings.Command); matched {
+		return ""
+	}
+	if IsCICommand(settings, comment.Body) {
+		return ciCommandReason
+	}
+	if len(settings.NoFindingsPatterns) > 0 && isBotAuthor(comment.Author) && IsNoFindings(settings, comment.Body) {
+		return noFindingsReason
+	}
+	return ""
+}
+
+func ignoredReview(review ReviewBody, settings flow.ReviewSettings, activity *Activity) string {
+	if review.State == ReviewChangesRequested {
+		return ""
+	}
+	if matched, _ := commandBody(review.Body, settings.Command); matched || len(settings.NoFindingsPatterns) == 0 || !isBotAuthor(review.Author) || !IsNoFindings(settings, review.Body) {
+		return ""
+	}
+	author := flow.NormalizeBotLogin(review.Author.Login)
+	for _, thread := range activity.Threads {
+		if !thread.Resolved && slices.ContainsFunc(thread.Comments, func(c Comment) bool { return flow.NormalizeBotLogin(c.Author.Login) == author }) {
+			return ""
+		}
+	}
+	return noFindingsReason
+}

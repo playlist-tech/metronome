@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/github"
 	"github.com/jystringfellow/metronome/internal/instance"
@@ -354,7 +355,7 @@ func newTeamNotifyFixture(t *testing.T, batch int) *teamNotifyFixture {
 	fixture.flowConfig.Operators = []string{"operator"}
 	fixture.source = &teamPRReads{prs: map[string]*github.PullRequest{}, fails: map[string]bool{}}
 	var err error
-	fixture.storage, err = openFixtureSQLite(t, filepath.Join(fixture.dir, "team.db"))
+	fixture.storage, err = clitest.OpenFixtureSQLite(t, filepath.Join(fixture.dir, "team.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

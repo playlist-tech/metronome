@@ -174,6 +174,7 @@ type Item struct {
 	Ranking             *Ranking            `json:"ranking,omitempty"`
 	PendingRank         *Ranking            `json:"pending_rank,omitempty"`
 	Watch               *ItemWatch          `json:"watch,omitempty"`
+	IntentionalWait     *IntentionalWait    `json:"intentional_wait,omitempty"`
 	Status              ItemStatus          `json:"status"`
 	ShelvedReason       string              `json:"shelved_reason,omitempty"`
 	ClaimedBy           string              `json:"claimed_by,omitempty"`
@@ -386,6 +387,7 @@ type Slice struct {
 	AutoMergeHoldGen     int                   `json:"auto_merge_hold_gen,omitempty"`
 	AutoMergeHoldAsk     *Flag                 `json:"auto_merge_hold_ask,omitempty"`
 	AutoMergeVeto        *AutoMergeVeto        `json:"auto_merge_veto,omitempty"`
+	IntentionalWait      *IntentionalWait      `json:"intentional_wait,omitempty"`
 	AutoMergeManualHead  string                `json:"auto_merge_manual_head,omitempty"`
 	DroppedPRMerged      *DroppedPRObservation `json:"dropped_pr_merged,omitempty"`
 	DroppedBy            string                `json:"dropped_by,omitempty"`
@@ -422,6 +424,11 @@ type Slice struct {
 	BranchMissing *BranchMissing  `json:"branch_missing,omitempty"`
 	ChecksStreak  *ChecksStreak   `json:"checks_streak,omitempty"`
 	BaseRework    *BaseReworkRuns `json:"base_rework,omitempty"`
+	// CycleTime is set only on the board's slice view, from cycle.
+	CycleTime *CycleTime `json:"cycle_time,omitempty"`
+	cycle     *CycleTime
+	// reviewed is set once the slice has been in review or approved, so a later push never starts a cycle time.
+	reviewed bool
 	// ChecksGreenRun is the slice's last run when green checks last cleared the streak.
 	ChecksGreenRun    string      `json:"checks_green_run,omitempty"`
 	ReworkBudgetAsk   string      `json:"rework_budget_ask,omitempty"`
@@ -492,6 +499,7 @@ type Slice struct {
 	ReplyAsks           []Flag `json:"reply_asks,omitempty"`
 	LastReplyAskID      string `json:"last_reply_ask_id,omitempty"`
 	HoldAsks            []Flag `json:"hold_asks,omitempty"`
+	FeatureFlagHold     string `json:"feature_flag_hold,omitempty"`
 	ReviewAskHead       string `json:"review_ask_head,omitempty"`
 
 	ReviewCommands  []RecordedCommand `json:"review_commands,omitempty"`
@@ -788,6 +796,7 @@ type State struct {
 	Handoffs          map[string]*Handoff        `json:"handoffs"`
 	Proposals         map[string]*Proposal       `json:"-"`
 	PlannedReleases   map[string]*PlannedRelease `json:"planned_releases,omitempty"`
+	FeatureFlagRuns   map[string]*FeatureFlagRun `json:"feature_flag_runs,omitempty"`
 
 	personSettings  map[string]PersonSettings
 	slackDigests    map[string]slackDigestBasis
@@ -797,6 +806,7 @@ type State struct {
 	inReviewAt      map[string]time.Time
 	itemStages      map[string]stageMark
 	sliceStages     map[string]stageMark
+	openCycles      map[string]struct{}
 	itemMoves       map[string]statusMark
 	sliceMoves      map[string]statusMark
 	waitWorkstream  map[string]string
@@ -841,6 +851,7 @@ func NewState() *State {
 		inReviewAt:     map[string]time.Time{},
 		itemStages:     map[string]stageMark{},
 		sliceStages:    map[string]stageMark{},
+		openCycles:     map[string]struct{}{},
 		itemMoves:      map[string]statusMark{},
 		sliceMoves:     map[string]statusMark{},
 		waitWorkstream: map[string]string{},
@@ -1305,12 +1316,15 @@ func (s *State) itemsByPriority(include func(*Item) bool) []*Item {
 	return out
 }
 
+func (s *State) heldFromClaim(sl *Slice) bool {
+	return len(s.waitsOnItems(sl)) > 0 || s.featureFlagHold(sl.ItemID) != nil || len(s.holdAsks(sl)) > 0
+}
+
 func (s *State) claimableByPriority(runner string, assigned bool) []*Slice {
 	queues := map[string][]*Slice{}
 	count := 0
 	for _, sl := range s.Slices {
-		if sl.claimable() && assignmentBlock(s.Items[sl.ItemID], runner, assigned) == "" &&
-			len(s.waitsOnItems(sl)) == 0 && len(s.holdAsks(sl)) == 0 {
+		if sl.claimable() && assignmentBlock(s.Items[sl.ItemID], runner, assigned) == "" && !s.heldFromClaim(sl) {
 			queues[sl.Workstream] = append(queues[sl.Workstream], sl)
 			count++
 		}

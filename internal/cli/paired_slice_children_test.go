@@ -12,6 +12,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/instance"
 	"github.com/jystringfellow/metronome/internal/supervise"
@@ -43,7 +44,7 @@ func startPairedADOBoard(t *testing.T, parents map[int]string, boardURL string) 
 	h := &pairedADOHarness{t: t, dir: dir}
 	h.write("az", "#!/bin/sh\nexec \"$EXAMPLE_TEST_BIN\" fake-az \"$@\"\n", 0700)
 	for id, kind := range parents {
-		data, err := json.Marshal(fakeAzureItem{ID: id, Rev: 1, Fields: map[string]any{"System.TeamProject": "Team", "System.WorkItemType": kind, "System.State": "New", "System.Tags": "", "System.Title": "Example"}})
+		data, err := json.Marshal(clitest.FakeAzureItem{ID: id, Rev: 1, Fields: map[string]any{"System.TeamProject": "Team", "System.WorkItemType": kind, "System.State": "New", "System.Tags": "", "System.Title": "Example"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,9 +80,9 @@ func (h *pairedADOHarness) read(name string) string {
 	return string(data)
 }
 
-func (h *pairedADOHarness) item(id int) fakeAzureItem {
+func (h *pairedADOHarness) item(id int) clitest.FakeAzureItem {
 	h.t.Helper()
-	var item fakeAzureItem
+	var item clitest.FakeAzureItem
 	if data := h.read(fmt.Sprintf("azure-%d.json", id)); data != "" {
 		if err := json.Unmarshal([]byte(data), &item); err != nil {
 			h.t.Fatal(err)
@@ -183,14 +184,14 @@ func (h *pairedADOHarness) mirror(name string) publisherMirror {
 	return state
 }
 
-func (h *pairedADOHarness) rounds() []connectorRound {
+func (h *pairedADOHarness) rounds() []clitest.ConnectorRound {
 	h.t.Helper()
-	var rounds []connectorRound
+	var rounds []clitest.ConnectorRound
 	for _, line := range strings.Split(strings.TrimSpace(h.read("rounds")), "\n") {
 		if line == "" {
 			continue
 		}
-		var round connectorRound
+		var round clitest.ConnectorRound
 		if err := json.Unmarshal([]byte(line), &round); err != nil {
 			h.t.Fatal(err)
 		}
@@ -199,8 +200,8 @@ func (h *pairedADOHarness) rounds() []connectorRound {
 	return rounds
 }
 
-func (h *pairedADOHarness) publishRounds() []connectorRound {
-	return slices.DeleteFunc(h.rounds(), func(round connectorRound) bool { return round.Kind != "publish" })
+func (h *pairedADOHarness) publishRounds() []clitest.ConnectorRound {
+	return slices.DeleteFunc(h.rounds(), func(round clitest.ConnectorRound) bool { return round.Kind != "publish" })
 }
 
 func (h *pairedADOHarness) item10() flow.Item {
@@ -383,8 +384,8 @@ func TestServePairedADOSliceIdleHousekeeping(t *testing.T) {
 		}
 		return tags
 	}
-	mirroredRounds := func(h *pairedADOHarness) []connectorRound {
-		return slices.DeleteFunc(h.publishRounds(), func(round connectorRound) bool {
+	mirroredRounds := func(h *pairedADOHarness) []clitest.ConnectorRound {
+		return slices.DeleteFunc(h.publishRounds(), func(round clitest.ConnectorRound) bool {
 			return round.Target != "Team" || !slices.Contains(round.Args, "--slice-type=Product Backlog Item")
 		})
 	}

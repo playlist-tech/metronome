@@ -1628,7 +1628,7 @@ func TestReleaseSliceGateConfigAcceptsTrue(t *testing.T) {
 }
 
 func TestFeatureFlagDefaultsConfig(t *testing.T) {
-	body := []byte(`{"version":1,"actor":"example","workstream_defaults":{"feature_flag":{"create":{"enabled":true,"at":"plan"}}}}`)
+	body := []byte(`{"version":1,"actor":"example","workstream_defaults":{"feature_flag":{"create":{"enabled":true,"at":"plan_approved"}}}}`)
 	cfg, err := Decode(body)
 	if err != nil {
 		t.Fatal(err)
@@ -1641,7 +1641,7 @@ func TestFeatureFlagDefaultsConfig(t *testing.T) {
 	if _, err := ParseWith(body); err == nil || !strings.Contains(err.Error(), "cleanup rule") {
 		t.Fatal("startup accepted feature_flag create", err)
 	}
-	body = []byte(`{"version":1,"actor":"example","workstream_defaults":{"feature_flag":{"change":{"enabled":true,"at":"release","environments":["staging"]}}}}`)
+	body = []byte(`{"version":1,"actor":"example","workstream_defaults":{"feature_flag":{"change":{"enabled":true,"at":"release_finished","environments":["staging"]}}}}`)
 	parsed, err := ParseWith(body)
 	if err != nil {
 		t.Fatal(err)

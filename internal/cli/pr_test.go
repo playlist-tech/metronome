@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/github"
 	"github.com/jystringfellow/metronome/internal/store"
@@ -34,11 +36,11 @@ func TestRunForkPR(t *testing.T) {
 	for _, fork := range []string{"acme/app-fork", "example/app"} {
 		for _, mode := range []string{"create", "open", "closed", "merged", "race", "failure", "lookup failure"} {
 			t.Run(fork+"/"+mode, func(t *testing.T) {
-				cfg := operatedConfig()
+				cfg := clienv.OperatedConfig()
 				owner, name, _ := strings.Cut(fork, "/")
 				cfg.Forks = map[string]string{"acme/app": fork}
-				e := newEnvWithConfig(t, store.NewMemory(), nil, cfg)
-				e.approvedItem(flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
+				e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
+				approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
 				creates, reads := 0, 0
 				gh := github.GH{Run: func(_ context.Context, args ...string) ([]byte, error) {
 					switch {
@@ -79,10 +81,10 @@ func TestRunForkPR(t *testing.T) {
 						return nil, nil
 					}
 				}}
-				deps := e.deps()
+				deps := e.Deps()
 				deps.GitHub, deps.PROpener = gh, gh
 				var output bytes.Buffer
-				code := cli.RunWithDeps(t.Context(), as("laptop", "run", "--runner", "example", "--open-pr", "--pr-base", "trunk", "--", "sh", "-ec", `echo topic > "$METRONOME_BRANCH_FILE"`), &output, &output, deps)
+				code := cli.RunWithDeps(t.Context(), clienv.As("laptop", "run", "--runner", "example", "--open-pr", "--pr-base", "trunk", "--", "sh", "-ec", `echo topic > "$METRONOME_BRANCH_FILE"`), &output, &output, deps)
 				wantCode, wantCreates, wantReads := 0, 1, 1
 				if mode == "closed" || mode == "merged" || mode == "failure" || mode == "lookup failure" {
 					wantCode = 1
@@ -137,9 +139,9 @@ func TestRunPR(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			e := newBriefEnv(t)
 			footer := "Written by example.\nReviewed by pat."
-			e.ok("operator", "workstream", "set", "default", "--pr-footer", footer)
+			e.OK("operator", "workstream", "set", "default", "--pr-footer", footer)
 			source := new(recordingPR)
-			deps := e.deps()
+			deps := e.Deps()
 			deps.PROpener, deps.GitHub = source, source
 			args := []string{"run", "--runner", "example", "--open-pr"}
 			script := `printf '%s' 'summary @pat <!-- metronome:reply -->' > "$METRONOME_SUMMARY_FILE"; echo example > "$METRONOME_BRANCH_FILE"`
@@ -160,7 +162,7 @@ func TestRunPR(t *testing.T) {
 				source.createErr = errors.New("unavailable")
 				want = 1
 			case "footer failure":
-				original := e.http.Transport
+				original := e.HTTP.Transport
 				deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.Path == "/v1/workstreams" {
 						return nil, errors.New("unavailable")
@@ -179,7 +181,7 @@ func TestRunPR(t *testing.T) {
 				want = 1
 			}
 			var output bytes.Buffer
-			code := cli.RunWithDeps(t.Context(), as("laptop", append(args, "--", "sh", "-ec", script)...), &output, &output, deps)
+			code := cli.RunWithDeps(t.Context(), clienv.As("laptop", append(args, "--", "sh", "-ec", script)...), &output, &output, deps)
 			if code != want || source.creates != creates || source.reads != reads {
 				t.Fatalf("code %d, source %+v: %s", code, source, output.String())
 			}
@@ -215,7 +217,7 @@ func TestRunPR(t *testing.T) {
 func TestRunPRFlagsBeforeClaim(t *testing.T) {
 	for _, opts := range [][]string{{"--draft"}, {"--pr-base", "trunk"}, {"--stage", "plan", "--open-pr"}, {"--open-pr"}} {
 		e := newBriefEnv(t)
-		deps := e.deps()
+		deps := e.Deps()
 		deps.Getenv = func(key string) string {
 			if key == "METRONOME_GITHUB_APP_ID" {
 				return "broken"
@@ -224,7 +226,7 @@ func TestRunPRFlagsBeforeClaim(t *testing.T) {
 		}
 		var output bytes.Buffer
 		args := append([]string{"run", "--runner", "example"}, opts...)
-		if code := cli.RunWithDeps(t.Context(), append(args, "--", "true"), &output, &output, deps); code != 2 || len(e.board().Runs) != 0 {
+		if code := cli.RunWithDeps(t.Context(), append(args, "--", "true"), &output, &output, deps); code != 2 || len(e.Board().Runs) != 0 {
 			t.Fatal(code, output.String())
 		}
 	}
@@ -233,25 +235,28 @@ func TestRunPRFlagsBeforeClaim(t *testing.T) {
 func TestRunNoPRAfterAskOrExpiry(t *testing.T) {
 	for _, reason := range []string{flow.CloseFlagged, flow.CloseLeaseExpired} {
 		t.Run(reason, func(t *testing.T) {
-			clock := newRunClock()
+			clock := clienv.NewRunClock()
 			e := newBriefEnvWithClock(t, clock)
-			deps := e.deps()
+			deps := e.Deps()
 			source := new(recordingPR)
 			deps.GitHub, deps.PROpener = source, source
 			var output runOutputBuffer
-			args := append([]string{"run", "--runner", "example", "--open-pr", "--"}, helper(t, "wait", filepath.Join(e.dir, "ready"), filepath.Join(e.dir, "go"), "branch", "example")...)
+			args := append([]string{"run", "--runner", "example", "--open-pr", "--"}, clitest.Helper(t, "wait", filepath.Join(e.Dir, "ready"), filepath.Join(e.Dir, "go"), "branch", "example")...)
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan struct{})
 			var code int
-			go func() { defer close(done); code = cli.RunWithDeps(ctx, as("laptop", args...), &output, &output, deps) }()
+			go func() {
+				defer close(done)
+				code = cli.RunWithDeps(ctx, clienv.As("laptop", args...), &output, &output, deps)
+			}()
 			defer func() { cancel(); <-done }()
-			waitFor(t, func() bool { return fileExists(filepath.Join(e.dir, "ready")) })
+			waitFor(t, func() bool { return clitest.FileExists(filepath.Join(e.Dir, "ready")) })
 			want := 0
 			if reason == flow.CloseFlagged {
-				e.ok("pat", "ask", "--run", "R1", "--type", "answer", "--question", "Which format?")
+				e.OK("pat", "ask", "--run", "R1", "--type", "answer", "--question", "Which format?")
 			} else {
-				clock.advance(flow.DefaultConfig().Lease + time.Second)
-				e.ok("pat", "tick")
+				clock.Advance(flow.DefaultConfig().Lease + time.Second)
+				e.OK("pat", "tick")
 				want = 1
 			}
 			writeRemote(e, "go", "")
@@ -266,12 +271,12 @@ func TestRunNoPRAfterAskOrExpiry(t *testing.T) {
 
 func TestRemotePRUsesStatusSummary(t *testing.T) {
 	e := newBriefEnv(t)
-	deps := e.deps()
+	deps := e.Deps()
 	source := new(recordingPR)
 	deps.PROpener, deps.GitHub = source, source
-	task := e.file("task.json", map[string]any{"task": "example", "status": []string{"sh", "-ec", `echo remote-summary > "$METRONOME_SUMMARY_FILE"; echo example > "$METRONOME_BRANCH_FILE"; echo succeeded`}})
+	task := e.File("task.json", map[string]any{"task": "example", "status": []string{"sh", "-ec", `echo remote-summary > "$METRONOME_SUMMARY_FILE"; echo example > "$METRONOME_BRANCH_FILE"; echo succeeded`}})
 	var output bytes.Buffer
-	code := cli.RunWithDeps(t.Context(), as("laptop", "run", "--runner", "example", "--open-pr", "--remote", "--poll", "1ms", "--", "cat", task), &output, &output, deps)
+	code := cli.RunWithDeps(t.Context(), clienv.As("laptop", "run", "--runner", "example", "--open-pr", "--remote", "--poll", "1ms", "--", "cat", task), &output, &output, deps)
 	if code != 0 || source.creates != 1 || !strings.Contains(source.pr.Body, "remote-summary") {
 		t.Fatal(code, source.pr, output.String())
 	}
@@ -283,14 +288,14 @@ func TestRunPRUsesFreshCriteriaWithoutChangingIssuedBrief(t *testing.T) {
 			failBrief := strings.Contains(mode, "failed")
 			fork := strings.Contains(mode, "fork")
 			identityMismatch := mode == "fork mismatched push repo" || mode == "fork omitted push repo"
-			cfg := operatedConfig()
+			cfg := clienv.OperatedConfig()
 			if fork {
 				cfg.Forks = map[string]string{"acme/app": "example/app"}
 			}
-			e := newEnvWithConfig(t, store.NewMemory(), nil, cfg)
-			e.approvedItem(flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app", Criteria: []string{"GET /export returns CSV"}}})
+			e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
+			approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app", Criteria: []string{"GET /export returns CSV"}}})
 			source := new(recordingPR)
-			deps := e.deps()
+			deps := e.Deps()
 			deps.PROpener, deps.GitHub = source, source
 			if fork {
 				deps.GitHub = recordingForkPR{source}
@@ -305,7 +310,7 @@ func TestRunPRUsesFreshCriteriaWithoutChangingIssuedBrief(t *testing.T) {
 				}
 			}
 			source.beforeCreate = checkIssued
-			transport := e.http.Transport
+			transport := e.HTTP.Transport
 			freshReads := 0
 			deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/submit") {
@@ -318,7 +323,7 @@ func TestRunPRUsesFreshCriteriaWithoutChangingIssuedBrief(t *testing.T) {
 					if err != nil {
 						return nil, err
 					}
-					e.ok("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "learned during execution", "--criterion", "current requirement")
+					e.OK("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "learned during execution", "--criterion", "current requirement")
 				}
 				if req.Method == http.MethodGet && req.URL.Path == "/v1/runs/R1/brief" {
 					freshReads++
@@ -359,7 +364,7 @@ func TestRunPRUsesFreshCriteriaWithoutChangingIssuedBrief(t *testing.T) {
 			snapshot := filepath.Join(t.TempDir(), "issued.json")
 			script := `printf %s "$METRONOME_BRIEF" > "` + briefLocation + `"; cp "$METRONOME_BRIEF" '` + snapshot + `'; printf example > "$METRONOME_BRANCH_FILE"`
 			var output bytes.Buffer
-			code := cli.RunWithDeps(t.Context(), as("laptop", "run", "--runner", "example", "--open-pr", "--", "sh", "-ec", script), &output, &output, deps)
+			code := cli.RunWithDeps(t.Context(), clienv.As("laptop", "run", "--runner", "example", "--open-pr", "--", "sh", "-ec", script), &output, &output, deps)
 			if freshReads != 1 {
 				t.Fatal(freshReads, output.String())
 			}
@@ -396,30 +401,30 @@ func TestRunPRUsesFreshCriteriaWithoutChangingIssuedBrief(t *testing.T) {
 func TestRunPRRefusesSubmitThenDrop(t *testing.T) {
 	for _, fork := range []bool{false, true} {
 		t.Run(fmt.Sprint(fork), func(t *testing.T) {
-			cfg := operatedConfig()
+			cfg := clienv.OperatedConfig()
 			if fork {
 				cfg.Forks = map[string]string{"acme/app": "example/app"}
 			}
-			e := newEnvWithConfig(t, store.NewMemory(), nil, cfg)
-			e.approvedItem(flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
+			e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
+			approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
 			source := new(recordingPR)
-			deps := e.deps()
+			deps := e.Deps()
 			deps.PROpener, deps.GitHub = source, source
 			if fork {
 				deps.GitHub = recordingForkPR{source}
 			}
-			transport := e.http.Transport
+			transport := e.HTTP.Transport
 			dropped := false
 			deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				response, err := transport.RoundTrip(req)
 				if err == nil && req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/submit") && response.StatusCode == 200 {
-					e.ok("pat", "slice", "drop", "I1.1", "--reason", "Refile")
+					e.OK("pat", "slice", "drop", "I1.1", "--reason", "Refile")
 					dropped = true
 				}
 				return response, err
 			})}
 			var output bytes.Buffer
-			code := cli.RunWithDeps(t.Context(), as("laptop", "run", "--runner", "example", "--open-pr", "--", "sh", "-ec", `echo topic > "$METRONOME_BRANCH_FILE"`), &output, &output, deps)
+			code := cli.RunWithDeps(t.Context(), clienv.As("laptop", "run", "--runner", "example", "--open-pr", "--", "sh", "-ec", `echo topic > "$METRONOME_BRANCH_FILE"`), &output, &output, deps)
 			if !dropped || code != 1 || !strings.Contains(output.String(), "slice I1.1 is dropped") || source.reads != 0 || source.creates != 0 || source.defaults != 0 {
 				t.Fatal(code, source, output.String())
 			}

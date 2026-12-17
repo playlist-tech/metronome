@@ -111,6 +111,14 @@ When a rollout reaches 100% and a soak period passes (`release.cleanup_soak`, a 
 follow-up item in Backlog to remove the flag and the old code path, naming both. It is ordinary code work and goes
 through the normal line, so flags do not accumulate.
 
+### Feature flag actions
+
+A workstream that binds a feature flag provider can run its create, read, change and archive actions at points the
+line already has: plan approved, a slice started or merged, deploy finished, each rollout step, release finished, and, for
+archive, the flag cleanup item finishing. An action is not a stage and adds no board column. It runs once per
+occurrence through the provider's registered command, may first ask a person, may hold dependent work until it
+reports, and raises one ask to the owner when it fails. See SPEC.md, "feature_flag provider run".
+
 ## The board
 
 [board-stages.md](board-stages.md) describes the full-stage board. People act on the board only where a person is
@@ -156,7 +164,8 @@ An adapter connects an existing tool or skill to a stage. It is a runner command
 | Notifications | the adapter posts nothing itself; Metronome's notifier and publishers post from the result, so every adapter is observable the same way |
 | Credentials | declared by the adapter and supplied through stored publishers, not baked in |
 
-The deploy watcher, the blind verifier, the prioritizer and the rollout runner are all adapters of this shape.
+The deploy watcher, the blind verifier, the prioritizer, the rollout runner and a feature flag provider are all
+adapters of this shape.
 
 ## Line view
 

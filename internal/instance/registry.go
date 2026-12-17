@@ -23,6 +23,7 @@ type RegisteredCommand struct {
 	GitHubPermissions  string       `json:"github_permissions,omitempty"`
 	Params             []Parameter  `json:"params"`
 	DestinationPattern string       `json:"destination_pattern,omitempty"`
+	CredentialEnv      string       `json:"credential_env,omitempty"`
 }
 
 type Parameter struct {
@@ -117,6 +118,14 @@ func (cfg Config) compileCommands(issues *validation.Issues) map[string]register
 		if (cmd.Kind == "dispatch" || cmd.Kind == "notify") && cmd.GitHubPermissions != "" {
 			if issues.Add(path+".github_permissions", fmt.Errorf("registered command %s: github_permissions requires intake or publish", cmd.Name)) {
 				return nil
+			}
+		}
+		if cmd.CredentialEnv != "" {
+			provider := flow.FeatureFlagProvider{Name: cmd.Name, CredentialEnv: cmd.CredentialEnv, Actions: flow.FeatureFlagActions}
+			if cmd.Kind != "publish" || provider.Validate() != nil || !configuredTokenEnv(cmd.CredentialEnv) {
+				if issues.Add(path+".credential_env", fmt.Errorf("registered command %s: credential_env requires publish and names an unreserved environment variable such as ACME_FLAGS_TOKEN", cmd.Name)) {
+					return nil
+				}
 			}
 		}
 		if cmd.Cancel != nil {

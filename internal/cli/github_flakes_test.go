@@ -12,14 +12,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
 const flakeCLIResponse = `{"number":12,"node_id":"issue","html_url":"https://example.com/acme/app/issues/12","created_at":"2026-12-01T13:00:00Z","assignees":[{"login":"pat"}],"labels":[{"name":"metronome"}]}`
 
 func TestGitHubManagerHelpDescriptions(t *testing.T) {
-	env := newEnv(t)
-	out, _ := env.run("pat", "--help")
+	env := clienv.NewEnv(t)
+	out, _ := env.Run("pat", "--help")
 	lines := strings.Split(out, "\n")
 	for _, entry := range []struct{ command, description string }{
 		{"github follow-ups", "file marked Open bullets as issues under a backlog manager; see docs/manager.md"},
@@ -35,14 +36,14 @@ func TestGitHubManagerHelpDescriptions(t *testing.T) {
 }
 
 func TestGitHubFlakesManagerAndIssuesIntake(t *testing.T) {
-	env := newEnv(t)
+	env := clienv.NewEnv(t)
 	for _, name := range []string{"ID", "INSTALLATION_ID", "PRIVATE_KEY", "PRIVATE_KEY_FILE"} {
 		t.Setenv("METRONOME_GITHUB_APP_"+name, "")
 	}
 	t.Setenv("METRONOME_CONTEXT", "")
 	t.Setenv("METRONOME_TEST_HELPER", "1")
-	t.Setenv("PATH", env.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("FLAKE_TEST_DIR", env.dir)
+	t.Setenv("PATH", env.Dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FLAKE_TEST_DIR", env.Dir)
 	t.Setenv("FLAKE_WORKFLOW", "ci")
 	t.Setenv("FLAKE_PATH", ".github/workflows/ci.yml")
 	t.Setenv("FLAKE_FAILURE", "")
@@ -83,13 +84,13 @@ esac
 `
 	write := func(name, text string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(env.dir, name), []byte(text), 0700); err != nil {
+		if err := os.WriteFile(filepath.Join(env.Dir, name), []byte(text), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	read := func(name string) string {
 		t.Helper()
-		data, err := os.ReadFile(filepath.Join(env.dir, name))
+		data, err := os.ReadFile(filepath.Join(env.Dir, name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,10 +99,10 @@ esac
 	write("gh", fixture)
 	write("history", "[]")
 	command := []string{"github", "flakes", "--repo", "acme/app", "--assignee", "pat"}
-	if out, stderr, code := env.runOutput("pat", command...); code != 1 || out != "" || !strings.Contains(stderr, "metronome manage") {
+	if out, stderr, code := env.RunOutput("pat", command...); code != 1 || out != "" || !strings.Contains(stderr, "metronome manage") {
 		t.Fatal(code, out, stderr)
 	}
-	t.Setenv("METRONOME_CONTEXT", filepath.Join(env.dir, "unused-context.json"))
+	t.Setenv("METRONOME_CONTEXT", filepath.Join(env.Dir, "unused-context.json"))
 	for _, args := range [][]string{
 		command[:2], command[:4], {"github", "flakes", "--assignee", "pat"},
 		{"--repo", "acme/app/extra"}, {"--assignee", "not a login"}, {"--days", "0"}, {"--min-flips", "0"}, {"--project", "acme/0"}, {"--rank-field", "Rank"}, {"--force"}, {"extra"},
@@ -109,21 +110,21 @@ esac
 		if args[0] != "github" {
 			args = append(slices.Clone(command), args...)
 		}
-		if output, code := env.run("pat", args...); code != 2 {
+		if output, code := env.Run("pat", args...); code != 2 {
 			t.Fatalf("%q: exit %d, output %s", args, code, output)
 		}
 	}
 	t.Run("loads App credentials", func(t *testing.T) {
 		t.Setenv("METRONOME_GITHUB_APP_ID", "1")
-		if out, code := env.run("pat", command...); code != 2 || !strings.Contains(out, "METRONOME_GITHUB_APP_PRIVATE_KEY") {
+		if out, code := env.Run("pat", command...); code != 2 || !strings.Contains(out, "METRONOME_GITHUB_APP_PRIVATE_KEY") {
 			t.Fatal(code, out)
 		}
 	})
-	if _, err := os.Stat(filepath.Join(env.dir, "calls")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(env.Dir, "calls")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("gh called before validation", err)
 	}
 	manager := append([]string{"manage", "--workstream", "default", "--", os.Args[0], "metronome"}, command...)
-	if output := env.ok("pat", manager...); !strings.Contains(output, "summary: filed 1 flaky check") || !strings.Contains(output, "note: filed acme/app#12") {
+	if output := env.OK("pat", manager...); !strings.Contains(output, "summary: filed 1 flaky check") || !strings.Contains(output, "note: filed acme/app#12") {
 		t.Fatal(output)
 	}
 	originalBody := read("body")
@@ -132,7 +133,7 @@ esac
 		t.Fatal(originalBody)
 	}
 	write("history", fmt.Sprintf(`[{"number":4,"state":"closed","closed_at":"2026-12-01T12:00:01Z","body":%q}]`, marker+suffix))
-	out, stderr, code := env.runOutput("pat", command...)
+	out, stderr, code := env.RunOutput("pat", command...)
 	var result struct {
 		Summary string
 		Notes   []string
@@ -180,7 +181,7 @@ esac
 				first = "acme/app#2"
 			}
 			var intake struct{ Items []flow.BacklogItem }
-			if err := json.Unmarshal([]byte(env.ok("pat", args...)), &intake); err != nil || len(intake.Items) != 3 || intake.Items[0].Ref != first {
+			if err := json.Unmarshal([]byte(env.OK("pat", args...)), &intake); err != nil || len(intake.Items) != 3 || intake.Items[0].Ref != first {
 				t.Fatal(intake, err)
 			}
 			item := intake.Items[2]
@@ -192,7 +193,7 @@ esac
 	}
 	delete(created, "assignees")
 	writeIntake()
-	if out, stderr, code := env.runOutput("pat", issueCommand...); code != 1 || out != "" || !strings.Contains(stderr, "acme/app#12 has no assignee") {
+	if out, stderr, code := env.RunOutput("pat", issueCommand...); code != 1 || out != "" || !strings.Contains(stderr, "acme/app#12 has no assignee") {
 		t.Fatal(code, out, stderr)
 	}
 	for _, test := range []struct {
@@ -209,14 +210,14 @@ esac
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("FLAKE_WORKFLOW", test.workflow)
 			t.Setenv("FLAKE_PATH", test.path)
-			out := env.ok("pat", append(slices.Clone(command), test.flags...)...)
+			out := env.OK("pat", append(slices.Clone(command), test.flags...)...)
 			if err := json.NewDecoder(bytes.NewBufferString(out)).Decode(&result); err != nil || result.Summary != test.want {
 				t.Fatal(out, err)
 			}
 		})
 	}
 	t.Setenv("FLAKE_FAILURE", "list")
-	if out, stderr, code := env.runOutput("pat", command...); code != 1 || out != "" || !strings.Contains(stderr, "list existing flaky issues") {
+	if out, stderr, code := env.RunOutput("pat", command...); code != 1 || out != "" || !strings.Contains(stderr, "list existing flaky issues") {
 		t.Fatal(code, out, stderr)
 	}
 }

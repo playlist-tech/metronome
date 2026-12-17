@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/store"
 )
@@ -13,7 +14,7 @@ import (
 func TestMCPListWorkShowsWhichFeedbackRuleASliceIsOnAndShowsTheMoveOnceItHasRun(t *testing.T) {
 	ctx := t.Context()
 	original := store.NewMemory()
-	first, err := flow.NewEngine(ctx, operatedConfig(), original, nil)
+	first, err := flow.NewEngine(ctx, clienv.OperatedConfig(), original, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,12 +41,12 @@ func TestMCPListWorkShowsWhichFeedbackRuleASliceIsOnAndShowsTheMoveOnceItHasRun(
 	if _, err := legacy.Append(ctx, events); err != nil {
 		t.Fatal(err)
 	}
-	eng, err := flow.NewEngine(ctx, operatedConfig(), legacy, nil)
+	eng, err := flow.NewEngine(ctx, clienv.OperatedConfig(), legacy, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, http: &http.Client{Transport: handlerTransport{api.Handler(eng)}}, dir: t.TempDir()}
-	p := startMCP(t, e.deps(), mcpArgs("pat")...)
+	e := &env{T: t, HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: api.Handler(eng)}}, Dir: t.TempDir()}
+	p := startMCP(t, e.Deps(), mcpArgs("pat")...)
 	rule := func() string {
 		t.Helper()
 		var work struct {

@@ -88,6 +88,10 @@ type approvalPin struct {
 func (s *mcpSession) registerInboxWrites(server *mcp.Server) {
 	mcp.AddTool(server, confirmedWriteTool("drop_slice", "Drop a slice and close its active run after the person confirms."),
 		confirmedTool(s, "drop_slice", prepareDropSlice, commitDropSlice))
+	mcp.AddTool(server, confirmedWriteTool("set_intentional_wait", "After the person confirms, record that an item's or slice's wait is intentional, with a reason and a future revisit date; no_runner and submitted_no_pr raise nothing for it until then."),
+		confirmedTool(s, "set_intentional_wait", prepareSetIntentionalWait, commitSetIntentionalWait))
+	mcp.AddTool(server, confirmedWriteTool("clear_intentional_wait", "After the person confirms, clear an item's or slice's intentional wait so its findings can raise again."),
+		confirmedTool(s, "clear_intentional_wait", prepareClearIntentionalWait, commitClearIntentionalWait))
 	destructive := true
 	annotations := &mcp.ToolAnnotations{DestructiveHint: &destructive}
 	mcp.AddTool(server, &mcp.Tool{Name: "answer_ask", Description: "Answer an open ask in my_inbox after the person confirms. On a failed-deploy ask, choice picks run-again, fix-forward, revert, deploy-done or drop.", Annotations: annotations},
@@ -484,9 +488,10 @@ func postMCPRecord(ctx context.Context, client api.Client, path, nonce string, p
 func mcpCommitResult(result flow.Result) map[string]any {
 	primary := map[string]string{
 		flow.EvCollaboratorAdded: "collaborator_added", flow.EvCollaboratorRemoved: "collaborator_removed",
-		flow.EvCriteriaRevised: "criteria_revised",
-		flow.EvSliceDropped:    "dropped",
-		flow.EvPlanDeclined:    "plan_declined", flow.EvPlanSentBack: "sent_back", flow.EvAmendDeclined: "amend_declined",
+		flow.EvCriteriaRevised:   "criteria_revised",
+		flow.EvSliceDropped:      "dropped",
+		flow.EvFlowWaitAnnotated: "wait_annotated", flow.EvFlowWaitCleared: "wait_cleared",
+		flow.EvPlanDeclined: "plan_declined", flow.EvPlanSentBack: "sent_back", flow.EvAmendDeclined: "amend_declined",
 		flow.EvPlanStarted: "planning_started", flow.EvPlanDropped: "dropped",
 		flow.EvItemHandedOff: "handed_off", flow.EvItemHandoffTakenBack: "taken_back",
 		flow.EvItemOwnerChanged: "owner_changed", flow.EvReleaseDone: "released", flow.EvDeployRecorded: "deployed", flow.EvReleaseFixForward: "fix_forwarded", flow.EvDeployFixForward: "fix_forwarded", flow.EvDeployRevert: "revert_added",

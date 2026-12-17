@@ -30,7 +30,7 @@ func (e *Engine) canAnswerSlackFlag(f *Flag, span SlackAskSpan, now time.Time) b
 		return false
 	}
 	_, it := e.state.waitSubject(f.Subject)
-	if it == nil || it.ReleaseSignoff == f.ID {
+	if it == nil || it.ReleaseSignoff == f.ID || e.state.featureFlagConfirmAsk(f.ID) {
 		return false
 	}
 	tier, known := e.state.slackFlagTier(f)

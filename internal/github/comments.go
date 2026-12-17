@@ -864,6 +864,7 @@ type reviewEntryScope struct {
 	openThread    func(Thread) bool
 	cover         approvalCover
 	verdicts      map[string]verdictFeedback
+	ignoreChecked bool
 }
 
 func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity *Activity, canWrite func(string) (bool, error), scope reviewEntryScope) ([]reviewEntry, flow.ReviewComment, error) {
@@ -961,7 +962,7 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 		return nil
 	}
 	for _, comment := range activity.Conversation {
-		if scope.cover.coversConversation(comment, settings) {
+		if scope.cover.coversConversation(comment, settings) || (!scope.ignoreChecked && ignoredConversation(comment, settings) != "") {
 			continue
 		}
 		if err := addComment(comment, "conversation", true, false); err != nil {
@@ -972,8 +973,10 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 		if matched, _ := commandBody(review.Body, settings.Command); (sl.Status == flow.SliceApproved && review.State == ReviewApproved && !matched) || scope.cover.coversApprovedBody(review, settings, scope.head) {
 			continue
 		}
-		if err := addComment(review.Comment, "review", review.CommitSHA == scope.head, false); err != nil {
-			return nil, bareCommand, err
+		if scope.ignoreChecked || ignoredReview(review, settings, activity) == "" {
+			if err := addComment(review.Comment, "review", review.CommitSHA == scope.head, false); err != nil {
+				return nil, bareCommand, err
+			}
 		}
 		if verdict, ok := verdicts[review.ID]; ok && verdict.startsRework() && !slices.ContainsFunc(entries, func(e reviewEntry) bool { return e.comment.ID == review.ID }) {
 			if err := addComment(review.Comment, "review", true, true); err != nil {

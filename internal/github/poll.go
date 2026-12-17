@@ -511,6 +511,7 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 			p.readBaseChecks(ctx, sl, snap, res)
 		}
 	}
+	p.noteEarlyClose(ctx, sl, snap, res)
 	settings := res.mergeSettings[sl.Workstream].Normalized()
 	if snap != nil {
 		copy := *snap

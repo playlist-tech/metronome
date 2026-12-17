@@ -21,9 +21,9 @@ func TestClaimGitHubLoginInputs(t *testing.T) {
 				if explicit && mode != "mcp" {
 					want = "example-runner"
 				}
-				transport := e.http.Transport
+				transport := e.HTTP.Transport
 				claims := 0
-				e.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.Path == "/v1/claims" {
 						claims++
 						data, err := io.ReadAll(req.Body)
@@ -45,27 +45,27 @@ func TestClaimGitHubLoginInputs(t *testing.T) {
 				switch mode {
 				case "next":
 					args := append([]string{"next", "--runner", "laptop"}, flag...)
-					out := e.ok("laptop", args...)
+					out := e.OK("laptop", args...)
 					if !strings.Contains(out, "claimed slice") {
 						t.Fatal(out)
 					}
 				case "run":
 					args := append([]string{"run", "--runner", "laptop"}, flag...)
 					args = append(args, "--", "sh", "-c", `printf '%s\n' topic > "$METRONOME_BRANCH_FILE"`)
-					e.ok("laptop", args...)
+					e.OK("laptop", args...)
 				case "dispatch":
 					args := append([]string{"dispatch", "--runner", "laptop", "--max-failures", "1"}, flag...)
 					args = append(args, "--", "false")
-					e.run("laptop", args...)
+					e.Run("laptop", args...)
 				case "profile":
 					stage := map[string]any{"command": []string{"false"}, "max_failures": 1}
 					if explicit {
 						stage["github_login"] = "example-runner"
 					}
 					file := profileFile(e, map[string]any{"execute": stage})
-					e.run("laptop", "dispatch", "--profile", file)
+					e.Run("laptop", "dispatch", "--profile", file)
 				case "mcp":
-					peer := startMCP(t, e.deps(), mcpArgs("laptop", "--runner", "laptop")...)
+					peer := startMCP(t, e.Deps(), mcpArgs("laptop", "--runner", "laptop")...)
 					args := map[string]any{"slice": "I1.1"}
 					if explicit {
 						args["github_login"] = "sam"
@@ -88,10 +88,10 @@ func TestClaimGitHubLoginInputs(t *testing.T) {
 
 func TestRunnerNotesInJSONAndTextBriefs(t *testing.T) {
 	e := newBriefEnv(t)
-	e.submittedBrief()
-	e.ok("github", "github", "checks", "--slice", "I1.1", "--head", "abc123", "--success")
-	e.ok("github", "github", "ready-for-review", "--slice", "I1.1")
-	client := api.Client{BaseURL: e.serverURL(), Actor: "github", HTTP: e.http}
+	submittedBrief(e)
+	e.OK("github", "github", "checks", "--slice", "I1.1", "--head", "abc123", "--success")
+	e.OK("github", "github", "ready-for-review", "--slice", "I1.1")
+	client := api.Client{BaseURL: e.ServerURL(), Actor: "github", HTTP: e.HTTP}
 	req := api.GitHubRequest{SliceID: "I1.1", HeadSHA: "abc123", Trigger: "comments"}
 	if err := json.Unmarshal([]byte(`{"comments":[{"kind":"thread","id":"T1","text":"Review question"}],"runner_notes":[{"kind":"conversation","id":"self","author":"pat","text":"Earlier explanation"}]}`), &req); err != nil {
 		t.Fatal(err)
@@ -100,17 +100,17 @@ func TestRunnerNotesInJSONAndTextBriefs(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := []string{"--request-id", "notes-brief", "next", "--runner", "laptop", "--slice", "I1.1"}
-	text := e.ok("laptop", args...)
+	text := e.OK("laptop", args...)
 	if !strings.Contains(text, "runner's own notes") || !strings.Contains(text, "> Earlier explanation") {
 		t.Fatal(text)
 	}
-	data := e.ok("laptop", append(args, "--json")...)
+	data := e.OK("laptop", append(args, "--json")...)
 	var brief api.Brief
 	if err := json.Unmarshal([]byte(data), &brief); err != nil || len(brief.History.RunnerNotes) != 1 || len(brief.History.ReviewComments) != 1 || brief.History.ReviewComments[0].ID != "T1" {
 		t.Fatal(data, err)
 	}
-	file := e.file("reply.json", []map[string]any{{"comment": "self", "addressed": true, "note": "Already answered"}})
-	if out, code := e.run("laptop", "submit", brief.Claim.RunID, "--branch", "metronome/I1.1", "--replies", file); code != 1 || !strings.Contains(out, "reply does not name a brief comment") {
+	file := e.File("reply.json", []map[string]any{{"comment": "self", "addressed": true, "note": "Already answered"}})
+	if out, code := e.Run("laptop", "submit", brief.Claim.RunID, "--branch", "metronome/I1.1", "--replies", file); code != 1 || !strings.Contains(out, "reply does not name a brief comment") {
 		t.Fatal(out, code)
 	}
 }

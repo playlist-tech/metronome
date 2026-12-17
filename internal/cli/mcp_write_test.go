@@ -18,13 +18,14 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestMCPWriteToolSurface(t *testing.T) {
-	peer := startMCP(t, newEnv(t).deps(), mcpArgs("pat", "--write")...)
+	peer := startMCP(t, clienv.NewEnv(t).Deps(), mcpArgs("pat", "--write")...)
 	result, err := peer.session.ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +33,7 @@ func TestMCPWriteToolSurface(t *testing.T) {
 	confirmed := []string{"add_collaborator", "remove_collaborator", "add_dispatcher", "set_dispatcher", "remove_dispatcher", "pause_dispatcher", "resume_dispatcher", "add_publisher", "set_publisher", "remove_publisher", "pause_publisher", "resume_publisher", "add_rule", "answer_ask", "approve_plan", "ask_question", "assign_runner", "change_owner",
 		"confirm_proposal", "copy_rule", "decline_proposal", "drop_plan", "drop_slice", "finish_release", "fix_deploy", "fix_forward_release", "hand_off", "merge_pr",
 		"propose_action", "record_deploy", "remove_rule", "revise_criteria", "send_back_plan", "share_rule", "sign_off_release", "start_plan",
-		"take_back_handoff", "unassign_runner", "unshare_rule", "withdraw_proposal"}
+		"take_back_handoff", "unassign_runner", "unshare_rule", "withdraw_proposal", "set_intentional_wait", "clear_intentional_wait"}
 	readOnly := []string{"list_proposals", "get_proposal", "list_rules"}
 	var got []string
 	for _, tool := range result.Tools {
@@ -88,7 +89,7 @@ func TestMCPWriteStartupRefusals(t *testing.T) {
 			}
 			fake := setupFakeMergeGH(t)
 			e, eng := newWriteEnv(t)
-			deps := e.deps()
+			deps := e.Deps()
 			deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				t.Errorf("unexpected tracker request: %s %s", req.Method, req.URL.Path)
 				return nil, fmt.Errorf("unexpected tracker request")
@@ -104,7 +105,7 @@ func TestMCPWriteStartupRefusals(t *testing.T) {
 	}
 	t.Run("read only with run token", func(t *testing.T) {
 		t.Setenv("METRONOME_RUN_TOKEN", "present")
-		peer := startMCP(t, newEnv(t).deps(), mcpArgs("pat")...)
+		peer := startMCP(t, clienv.NewEnv(t).Deps(), mcpArgs("pat")...)
 		peer.ok("my_inbox", nil, nil)
 		if code := peer.close(); code != 0 {
 			t.Fatal(code, peer.stderr.String())
@@ -125,7 +126,7 @@ func newWriteEnvAt(t *testing.T, now func() time.Time) (*env, *flow.Engine) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{t: t, http: &http.Client{Transport: handlerTransport{api.Handler(engine)}}, dir: t.TempDir()}, engine
+	return &env{T: t, HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: api.Handler(engine)}}, Dir: t.TempDir()}, engine
 }
 
 type writeScenario struct {
@@ -177,8 +178,8 @@ func TestMCPHandoffConfirmation(t *testing.T) {
 					wantBody = `{"expected":{"items":["I1"]}}`
 				}
 				var posts atomic.Int32
-				transport := env.http.Transport
-				env.http.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				transport := env.HTTP.Transport
+				env.HTTP.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
 					if request.Method == http.MethodGet && strings.Contains(request.URL.Path, "handoffs") && request.URL.Query().Has("note") {
 						t.Error("preview sent the note")
 					}
@@ -216,7 +217,7 @@ func TestMCPHandoffConfirmation(t *testing.T) {
 					options.caps, options.elicit = nil, nil
 				}
 				before := engine.LastSeq()
-				peer := startMCPWith(t, env.deps(), options, mcpArgs("pat", "--write")...)
+				peer := startMCPWith(t, env.Deps(), options, mcpArgs("pat", "--write")...)
 				result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
 				if err != nil {
 					t.Fatal(err)
@@ -245,7 +246,7 @@ func TestMCPHandoffConfirmation(t *testing.T) {
 						t.Fatal(output)
 					}
 				case "take back":
-					if output["status"] != "taken_back" || len(output["restored_items"].([]any)) != 1 || env.board().Items[0].Assignment != nil {
+					if output["status"] != "taken_back" || len(output["restored_items"].([]any)) != 1 || env.Board().Items[0].Assignment != nil {
 						t.Fatal(output)
 					}
 				}
@@ -257,8 +258,8 @@ func TestMCPHandoffConfirmation(t *testing.T) {
 func TestMCPHandoffNoteRefusals(t *testing.T) {
 	env, engine := newWriteEnv(t)
 	var reads, posts atomic.Int32
-	transport := env.http.Transport
-	env.http.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+	transport := env.HTTP.Transport
+	env.HTTP.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if request.Method == http.MethodPost {
 			posts.Add(1)
 		} else {
@@ -271,7 +272,7 @@ func TestMCPHandoffNoteRefusals(t *testing.T) {
 			t.Error("unexpected confirmation")
 			return nil, fmt.Errorf("unexpected confirmation")
 		}}
-	peer := startMCPWith(t, env.deps(), options, mcpArgs("pat", "--write")...)
+	peer := startMCPWith(t, env.Deps(), options, mcpArgs("pat", "--write")...)
 	for _, note := range []string{"line\nbreak", strings.Repeat("x", 501), "ghp_" + strings.Repeat("x", 36)} {
 		text := peer.fails("hand_off", map[string]any{"from": "laptop", "to": "cloud", "note": note}, "handoff note")
 		if strings.Contains(text, note) || reads.Load() != 0 || posts.Load() != 0 {
@@ -321,8 +322,8 @@ func TestMCPHandoffAndPlanStartPostReadRaces(t *testing.T) {
 			}
 			var posts, status atomic.Int32
 			var racedSeq atomic.Int64
-			transport := env.http.Transport
-			env.http.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			transport := env.HTTP.Transport
+			env.HTTP.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
 				if request.Method != http.MethodPost || request.URL.Path != path {
 					return transport.RoundTrip(request)
 				}
@@ -367,7 +368,7 @@ func TestMCPHandoffAndPlanStartPostReadRaces(t *testing.T) {
 				elicit: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 					return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
 				}}
-			peer := startMCPWith(t, env.deps(), options, mcpArgs("pat", "--write")...)
+			peer := startMCPWith(t, env.Deps(), options, mcpArgs("pat", "--write")...)
 			result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
 			assertToolError(t, result, err, "conflict", 409)
 			if posts.Load() != 1 || status.Load() != 409 || engine.LastSeq() != racedSeq.Load() {
@@ -405,10 +406,10 @@ func writeFixture(t *testing.T, tool string) writeScenario {
 		return writeScenario{env: e, engine: eng, args: map[string]any{"slice_id": "I1.1"}}
 	}
 	if tool == "review" || tool == "reply" {
-		e.approvedItem(flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat"},
+		approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat"},
 			[]flow.SliceSpec{{Title: "Export", Repo: "acme/app", Approvers: []string{"rev"}}})
-		e.ok("runner", "next", "--runner", "runner")
-		e.ok("runner", "submit", "R1", "--branch", "export")
+		e.OK("runner", "next", "--runner", "runner")
+		e.OK("runner", "submit", "R1", "--branch", "export")
 		req := flow.HumanReviewRaise{SliceID: "I1.1", Repo: "acme/app", Number: 7, HeadSHA: "head", Reviewers: []string{"ai"}}
 		check(eng.SetReviewSettings(ctx, "operator", "review-settings", "default", flow.PartialReviewSettings{RequiredAIReviewers: &req.Reviewers}))
 		check(eng.PROpened(ctx, "github", "pr-opened", req.SliceID, req.Repo, req.Number, req.HeadSHA))
@@ -422,7 +423,7 @@ func writeFixture(t *testing.T, tool string) writeScenario {
 			target.Gen++
 			ask := flow.HoldAskRequest{ReviewHoldTarget: target}
 			check(eng.HoldAskNeeded(ctx, "github", ask.RequestID(), ask))
-			flags := e.board().Flags
+			flags := e.Board().Flags
 			if len(flags) != 1 || flags[0].Ask != flow.AskReply {
 				t.Fatal(flags)
 			}
@@ -432,7 +433,7 @@ func writeFixture(t *testing.T, tool string) writeScenario {
 		check(eng.ReadyForReview(ctx, "github", "ready-for-review", req.SliceID))
 		key := flow.HumanReviewRaiseID(req.SliceID, req.Repo, req.Number, req.HeadSHA, req.Reviewers, req.AfterAskID)
 		check(eng.HumanReviewNeeded(ctx, "github", key, req))
-		flags := e.board().Flags
+		flags := e.Board().Flags
 		if len(flags) != 1 || flags[0].Ask != flow.AskReview {
 			t.Fatal(flags)
 		}
@@ -447,10 +448,10 @@ func writeFixture(t *testing.T, tool string) writeScenario {
 		return scenario
 	}
 	if tool == "sign_off_release" {
-		seedRelease(e)
-		e.ok("releaser", "next", "--stage", "release", "--runner", "laptop", "--item", "I1")
-		e.ok("releaser", "release", "report", "--run", "R2", "--outcome", "released", "--summary", "Verified", "--evidence", "https://example.com/releases/42")
-		item := e.board().Items[0]
+		clienv.SeedRelease(e)
+		e.OK("releaser", "next", "--stage", "release", "--runner", "laptop", "--item", "I1")
+		e.OK("releaser", "release", "report", "--run", "R2", "--outcome", "released", "--summary", "Verified", "--evidence", "https://example.com/releases/42")
+		item := e.Board().Items[0]
 		scenario.target, scenario.args, scenario.event = item.ReleaseSignoff, map[string]any{"ask_id": item.ReleaseSignoff}, flow.EvFlagResolved
 		scenario.msg = fmt.Sprintf("Sign off release for \"Export\" (I1), ask %s?\nOutcome: \"released\"\nSummary: \"Verified\"\nEvidence: \"https://example.com/releases/42\"\nCriteria revision 0: [\"Records exported\"]", item.ReleaseSignoff)
 		return scenario
@@ -460,7 +461,7 @@ func writeFixture(t *testing.T, tool string) writeScenario {
 		{Ref: "ACME-2", Title: "Foundation", Owner: "pat"},
 	}))
 	if tool == "start_plan" {
-		stream := e.board().Workstreams[0]
+		stream := e.Board().Workstreams[0]
 		scenario.args = map[string]any{"item_id": "I1"}
 		scenario.msg = fmt.Sprintf("Start planning \"Export\" (I1)?\nRef: ACME-1\nWorkstream: default\nOwner: pat\nPredicted tier: 2\nPlan usage: 0/%d", stream.Limits.Plan)
 		return scenario
@@ -474,7 +475,7 @@ func writeFixture(t *testing.T, tool string) writeScenario {
 	if tool == "answer_ask" {
 		result, err := eng.RaiseFlag(ctx, "planner", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which format?", "pat")
 		check(result, err)
-		flag := e.board().Flags[0]
+		flag := e.Board().Flags[0]
 		scenario.target, scenario.args, scenario.event, scenario.edit = flag.ID, map[string]any{"ask_id": flag.ID, "answer": "Draft"}, flow.EvFlagResolved, "answer"
 		scenario.msg = fmt.Sprintf("Answer ask %s?\nQuestion: \"Which format?\"", flag.ID)
 		return scenario
@@ -482,7 +483,7 @@ func writeFixture(t *testing.T, tool string) writeScenario {
 	if tool == "approve_plan" || tool == "pending_decline" {
 		check(eng.StartPlan(ctx, "pat", "", "", "I1"))
 		check(eng.ProposePlan(ctx, "planner", "", "I1", writeSpec, ""))
-		item := e.board().Items[0]
+		item := e.Board().Items[0]
 		scenario.target, scenario.args, scenario.event = item.ID, map[string]any{"item_id": item.ID, "revision": item.ProposalRevision}, flow.EvPlanApproved
 		scenario.msg = fmt.Sprintf("Approve plan for \"Export\" (I1)?\nRevision: %d\nTier: 2", item.ProposalRevision) +
 			"\n\nSlice 1: \"Export API\"\nRepo: acme/app\nCriteria: [\"Exports records\"]\nNotes: \"Use CSV\"\nApprovers: [\"rev\"]\nAfter: []\nAfter items: [\"ACME-2\"]" +
@@ -513,14 +514,14 @@ func writeFixture(t *testing.T, tool string) writeScenario {
 	if tool == "send_back_pr" || tool == "notice_with_pr" {
 		check(eng.PROpened(ctx, "github", "pr-opened", "I1.1", "acme/app", 7, "head"))
 	}
-	item := e.board().Items[0]
+	item := e.Board().Items[0]
 	if item.AutoApproval == nil {
 		t.Fatal(item)
 	}
 	materialised := "\n\nSlice 1: \"Export API\"\nRepo: acme/app\nCriteria: [\"Exports records\"]\nNotes: \"Use CSV\"\nApprovers: [\"rev\"]\nWaits on: []\nWaits on items: [\"ACME-2\"]" +
 		"\n\nSlice 2: \"Docs\"\nRepo: acme/docs\nCriteria: [\"Document CSV\"]\nNotes: \"Include examples\"\nApprovers: [\"sam\"]\nWaits on: [\"I1.1\"]\nWaits on items: []"
 	if tool == "notice" || tool == "notice_with_pr" {
-		flag := e.board().Flags[0]
+		flag := e.Board().Flags[0]
 		scenario.target, scenario.args, scenario.event, scenario.edit = flag.ID, map[string]any{"ask_id": flag.ID, "answer": "Draft"}, flow.EvFlagResolved, "answer"
 		question := flag.Question
 		if tool == "notice_with_pr" {
@@ -583,7 +584,7 @@ func TestMCPConfirmedWrites(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						for _, flag := range scenario.env.board().Flags {
+						for _, flag := range scenario.env.Board().Flags {
 							if flag.Subject.ID == "I2" {
 								sibling = flag.ID
 							}
@@ -618,7 +619,7 @@ func TestMCPConfirmedWrites(t *testing.T) {
 						options.caps.Elicitation.URL = &mcp.URLElicitationCapabilities{}
 					}
 					before := scenario.engine.LastSeq()
-					peer := startMCPWith(t, scenario.env.deps(), options, mcpArgs("pat", "--write")...)
+					peer := startMCPWith(t, scenario.env.Deps(), options, mcpArgs("pat", "--write")...)
 					wantVersion := version
 					if wantVersion == "" {
 						wantVersion = "2026-07-28"
@@ -663,7 +664,7 @@ func TestMCPConfirmedWrites(t *testing.T) {
 					switch kind {
 					case "start_plan":
 						assertPlanToolEvents(t, scenario.engine, before, structured, "planning_started", flow.EvPlanStarted)
-						board := scenario.env.board()
+						board := scenario.env.Board()
 						if item := board.Items[0]; item.Status != flow.ItemPlanning || !item.HoldsPlan || item.PlanRunID != "" || len(board.PlanRuns) != 0 || strings.Contains(fmt.Sprint(structured), "token") {
 							t.Fatal(item, board.PlanRuns, structured)
 						}
@@ -671,7 +672,7 @@ func TestMCPConfirmedWrites(t *testing.T) {
 						return
 					case "drop_plan":
 						assertPlanToolEvents(t, scenario.engine, before, structured, "dropped", flow.EvPlanDropped)
-						if item := scenario.env.board().Items[0]; item.Status != flow.ItemDropped {
+						if item := scenario.env.Board().Items[0]; item.Status != flow.ItemDropped {
 							t.Fatal(item)
 						}
 						return
@@ -682,7 +683,7 @@ func TestMCPConfirmedWrites(t *testing.T) {
 					}
 					assertConfirmedWrite(t, scenario, kind, before, structured)
 					if sibling != "" {
-						flags := scenario.env.board().Flags
+						flags := scenario.env.Board().Flags
 						if len(flags) != 1 || flags[0].ID != sibling {
 							t.Fatal(flags)
 						}
@@ -711,7 +712,7 @@ func assertPlanToolEvents(t *testing.T, engine *flow.Engine, after int64, output
 
 func assertPendingDeclined(t *testing.T, scenario writeScenario, after int64, reason string, revision int64) {
 	t.Helper()
-	board := scenario.env.board()
+	board := scenario.env.Board()
 	item := board.Items[0]
 	if item.Status != flow.ItemPlanning || len(item.Proposal) != 0 || len(board.Slices) != 0 || !item.PlanSentBack || item.SendBackReason != reason || item.PlanRunID != "" {
 		t.Fatal(item, board.Slices)
@@ -765,13 +766,13 @@ func TestMCPPlanStartAndDropPostReadRaces(t *testing.T) {
 					check(engine.ProposePlan(ctx, "planner", "", "I1", spec, ""))
 				}
 			}
-			item := env.board().Items[0]
+			item := env.Board().Items[0]
 			want := flow.PlanPreconditions{ExpectedStatus: &item.Status, ExpectedRevision: &item.ProposalRevision, ExpectedPlanRun: &item.PlanRunID}
 			var posts, status atomic.Int32
 			var racedSeq atomic.Int64
 			var racedBoard atomic.Pointer[api.Board]
-			transport := env.http.Transport
-			env.http.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			transport := env.HTTP.Transport
+			env.HTTP.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
 				if request.Method != http.MethodPost || request.URL.Path != path {
 					return transport.RoundTrip(request)
 				}
@@ -804,7 +805,7 @@ func TestMCPPlanStartAndDropPostReadRaces(t *testing.T) {
 					return nil, err
 				}
 				racedSeq.Store(engine.LastSeq())
-				board := env.board()
+				board := env.Board()
 				racedBoard.Store(&board)
 				response, err := transport.RoundTrip(request)
 				if response != nil {
@@ -812,13 +813,13 @@ func TestMCPPlanStartAndDropPostReadRaces(t *testing.T) {
 				}
 				return response, err
 			})
-			peer := startMCPWith(t, env.deps(), mcpClientOptions{elicit: acceptMCP}, mcpArgs("pat", "--write")...)
+			peer := startMCPWith(t, env.Deps(), mcpClientOptions{elicit: acceptMCP}, mcpArgs("pat", "--write")...)
 			result, err := peer.session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"item_id": "I1"}})
 			assertToolError(t, result, err, "conflict", 409)
 			if posts.Load() != 1 || status.Load() != 409 || engine.LastSeq() != racedSeq.Load() {
 				t.Fatal(posts.Load(), status.Load(), engine.EventsAfter(racedSeq.Load(), 0))
 			}
-			before, after := racedBoard.Load(), env.board()
+			before, after := racedBoard.Load(), env.Board()
 			if variant == "drop replaced run" {
 				replaced := before.Items[0]
 				if item.PlanRunID == "" || replaced.PlanRunID == "" || replaced.PlanRunID == item.PlanRunID ||
@@ -895,23 +896,23 @@ func TestMCPPlanStartAndDropVariants(t *testing.T) {
 					if variant == "drop pending" {
 						check(engine.StartPlan(ctx, "pat", "", "", "I1"))
 						check(engine.ProposePlan(ctx, "planner", "", "I1", writeSpec, ""))
-						board := env.board()
+						board := env.Board()
 						formText = []string{fmt.Sprintf("Pending proposal revision: %d", board.Items[0].ProposalRevision), board.Flags[0].ID, board.Flags[0].Question}
 					} else {
 						check(engine.ClaimPlan(ctx, "planner", "", "laptop", "", "I1"))
-						formText = []string{"Planning run to close: " + env.board().Items[0].PlanRunID}
+						formText = []string{"Planning run to close: " + env.Board().Items[0].PlanRunID}
 					}
 				}
 				before := engine.LastSeq()
 				var forms, posts atomic.Int32
-				transport := env.http.Transport
-				env.http.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				transport := env.HTTP.Transport
+				env.HTTP.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
 					if request.Method == http.MethodPost {
 						posts.Add(1)
 					}
 					return transport.RoundTrip(request)
 				})
-				peer := startMCPWith(t, env.deps(), mcpClientOptions{version: version, elicit: func(ctx context.Context, request *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+				peer := startMCPWith(t, env.Deps(), mcpClientOptions{version: version, elicit: func(ctx context.Context, request *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 					forms.Add(1)
 					if diagnostic != "" {
 						t.Error("ineligible item opened a form")
@@ -934,7 +935,7 @@ func TestMCPPlanStartAndDropVariants(t *testing.T) {
 				}
 				var output map[string]any
 				peer.ok(tool, args, &output)
-				board := env.board()
+				board := env.Board()
 				switch variant {
 				case "backlog":
 					assertPlanToolEvents(t, engine, before, output, "planning_started", flow.EvPlanStarted, flow.EvPlanProposed, flow.EvFlagRaised)
@@ -975,7 +976,7 @@ func TestMCPInboxPendingSendBackEligibility(t *testing.T) {
 			result, err := engine.SyncBacklog(t.Context(), "pat", "", "", []flow.BacklogItem{entry})
 			mustWrite(t, result, err)
 			forms := 0
-			peer := startMCPWith(t, env.deps(), mcpClientOptions{elicit: func(ctx context.Context, request *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			peer := startMCPWith(t, env.Deps(), mcpClientOptions{elicit: func(ctx context.Context, request *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 				forms++
 				return acceptMCP(ctx, request)
 			}}, mcpArgs("pat", "--write")...)
@@ -995,7 +996,7 @@ func TestMCPInboxPendingSendBackEligibility(t *testing.T) {
 				}
 			}
 			peer.ok("my_inbox", nil, &inbox)
-			revision := env.board().Items[0].ProposalRevision
+			revision := env.Board().Items[0].ProposalRevision
 			if len(inbox.Asks) != 1 || inbox.Asks[0].ItemID != "I1" || inbox.Asks[0].Tool != "approve_plan" ||
 				revision <= 0 || inbox.Asks[0].Revision != revision {
 				t.Fatalf("missing revision-pinned approval in inbox: %+v", inbox.Asks)
@@ -1035,7 +1036,7 @@ func TestMCPPendingSendBackEligibility(t *testing.T) {
 				actor, diagnostic := "pat", "authored in its backlog item"
 				if variant == "claimant proposer" {
 					check(engine.ClaimPlan(ctx, "pat", "", "laptop", "", "I1"))
-					check(engine.ProposePlanForRun(ctx, "pat", "", env.board().Items[0].PlanRunID, "I1", specs))
+					check(engine.ProposePlanForRun(ctx, "pat", "", env.Board().Items[0].PlanRunID, "I1", specs))
 					diagnostic = "proposed this plan and cannot decline it"
 				} else {
 					check(engine.StartPlan(ctx, "pat", "", "", "I1"))
@@ -1054,7 +1055,7 @@ func TestMCPPendingSendBackEligibility(t *testing.T) {
 					actor, diagnostic = "sam", ""
 					check(engine.RaiseFlag(ctx, "planner", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Separate question", "pat"))
 				}
-				board := env.board()
+				board := env.Board()
 				revision := board.Items[0].ProposalRevision
 				if variant == "backlog slices" {
 					delete(board.Proposals, "I1")
@@ -1063,7 +1064,7 @@ func TestMCPPendingSendBackEligibility(t *testing.T) {
 					board.Items[0].PlannedSlices = nil
 				}
 				before := engine.LastSeq()
-				deps := env.deps()
+				deps := env.Deps()
 				transport := deps.HTTP.Transport
 				deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.Method == http.MethodPost && diagnostic != "" {
@@ -1092,7 +1093,7 @@ func TestMCPPendingSendBackEligibility(t *testing.T) {
 				peer.ok("send_back_plan", args, &output)
 				assertPlanToolEvents(t, engine, before, output, "plan_declined", flow.EvFlagResolved, flow.EvPlanDeclined)
 				assertPendingDeclined(t, writeScenario{env: env, engine: engine}, before, "Needs more detail", revision)
-				if flags := env.board().Flags; len(flags) != 1 || flags[0].Question != "Separate question" {
+				if flags := env.Board().Flags; len(flags) != 1 || flags[0].Question != "Separate question" {
 					t.Fatal(flags)
 				}
 			})
@@ -1138,17 +1139,17 @@ func TestMCPPlanningConfirmationConflicts(t *testing.T) {
 				if variant == "pending send-back revision" {
 					tool, args["reason"] = "send_back_plan", "Needs detail"
 				}
-				oldRevision := env.board().Items[0].ProposalRevision
+				oldRevision := env.Board().Items[0].ProposalRevision
 				var changed atomic.Bool
 				var afterChange atomic.Int64
-				deps := env.deps()
+				deps := env.Deps()
 				transport := deps.HTTP.Transport
 				deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.Method == http.MethodPost {
 						t.Errorf("stale confirmation sent POST %s", req.URL.Path)
 					}
 					if strings.HasPrefix(variant, "authored ") && variant != "authored intake" && req.URL.Path == "/v1/board" && changed.Load() {
-						board := env.board()
+						board := env.Board()
 						switch variant {
 						case "authored scope":
 							board.Items[0].PlannedSlices[0].Criteria[0] = "Sort records"
@@ -1189,12 +1190,12 @@ func TestMCPPlanningConfirmationConflicts(t *testing.T) {
 					t.Fatal("stale confirmation wrote or did not prompt")
 				}
 				if variant == "authored intake" {
-					if item := env.board().Items[0]; item.Status != flow.ItemReady || len(item.PRs) != 1 || len(item.Proposal) != 0 {
+					if item := env.Board().Items[0]; item.Status != flow.ItemReady || len(item.PRs) != 1 || len(item.Proposal) != 0 {
 						t.Fatal(item)
 					}
 				}
 				if strings.HasSuffix(variant, "revision") {
-					if item := env.board().Items[0]; item.ProposalRevision <= oldRevision || item.Status != flow.ItemPlanning || len(item.Proposal) != 1 {
+					if item := env.Board().Items[0]; item.ProposalRevision <= oldRevision || item.Status != flow.ItemPlanning || len(item.Proposal) != 1 {
 						t.Fatal(item)
 					}
 				}
@@ -1225,13 +1226,13 @@ func TestMCPPendingSendBackClosesOpenPlanningRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			scenario.engine = engine
-			scenario.env.http = &http.Client{Transport: handlerTransport{api.Handler(engine)}}
-			board := scenario.env.board()
+			scenario.env.HTTP = &http.Client{Transport: clienv.HandlerTransport{Handler: api.Handler(engine)}}
+			board := scenario.env.Board()
 			if len(board.PlanRuns) != 1 || board.Items[0].PlanRunID != "R1" || len(board.Flags) != 1 {
 				t.Fatal(board.PlanRuns, board.Items[0], board.Flags)
 			}
 			before := engine.LastSeq()
-			peer := startMCPWith(t, scenario.env.deps(), mcpClientOptions{version: version, elicit: acceptMCP}, mcpArgs("pat", "--write")...)
+			peer := startMCPWith(t, scenario.env.Deps(), mcpClientOptions{version: version, elicit: acceptMCP}, mcpArgs("pat", "--write")...)
 			var output map[string]any
 			peer.ok("send_back_plan", scenario.args, &output)
 			assertPlanToolEvents(t, engine, before, output, "plan_declined", flow.EvRunClosed, flow.EvFlagResolved, flow.EvPlanDeclined)
@@ -1261,7 +1262,7 @@ func TestMCPWriteConflicts(t *testing.T) {
 				}
 				scenario := writeFixture(t, tool)
 				eng := scenario.engine
-				deps := scenario.env.deps()
+				deps := scenario.env.Deps()
 				var checkpoint atomic.Int64
 				checkpoint.Store(eng.LastSeq())
 				var replacement atomic.Value
@@ -1275,14 +1276,14 @@ func TestMCPWriteConflicts(t *testing.T) {
 							}
 						}
 					}
-					return scenario.env.http.Transport.RoundTrip(request)
+					return scenario.env.HTTP.Transport.RoundTrip(request)
 				})}
 				if test == "stale approval" {
 					scenario.args["revision"] = scenario.args["revision"].(int64) + 1
 				} else if test == "send-back re-proposed" {
 					delete(scenario.args, "revision")
 				}
-				original := scenario.env.board().Items[0].AutoApproval
+				original := scenario.env.Board().Items[0].AutoApproval
 				peer := startMCPWith(t, deps, mcpClientOptions{version: version,
 					elicit: func(ctx context.Context, request *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 						switch test {
@@ -1329,12 +1330,12 @@ func TestMCPWriteConflicts(t *testing.T) {
 						t.Fatal(out.Content)
 					}
 				case "owner moves at POST":
-					flags := scenario.env.board().Flags
+					flags := scenario.env.Board().Flags
 					if resolves.Load() != 1 || len(flags) != 1 || flags[0].ID != scenario.target || flags[0].Owner != "sam" {
 						t.Fatal(flags, resolves.Load())
 					}
 				case "sign-off replaced":
-					flags := scenario.env.board().Flags
+					flags := scenario.env.Board().Flags
 					if resolves.Load() != 0 || len(flags) != 1 || flags[0].ID != replacement.Load() || flags[0].ID == scenario.target {
 						t.Fatal(flags, replacement.Load(), resolves.Load())
 					}
@@ -1374,10 +1375,10 @@ func TestMCPAnswerAndSendBackRefusals(t *testing.T) {
 						args = scenario.args
 					}
 				} else if test.kind == "approve_plan" {
-					args["ask_id"] = scenario.env.board().Flags[0].ID
+					args["ask_id"] = scenario.env.Board().Flags[0].ID
 				}
 				before := scenario.engine.LastSeq()
-				deps := scenario.env.deps()
+				deps := scenario.env.Deps()
 				transport := deps.HTTP.Transport
 				deps.HTTP = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 					if request.Method == http.MethodPost {
@@ -1400,20 +1401,20 @@ func TestMCPAnswerAndSendBackRefusals(t *testing.T) {
 func TestReplyAskInboxAndCLIAnswer(t *testing.T) {
 	scenario := writeFixture(t, "reply")
 	env := scenario.env
-	inbox := env.ok("pat", "inbox", "pat")
+	inbox := env.OK("pat", "inbox", "pat")
 	for _, text := range []string{scenario.target, "reply", "https://example.com/acme/app/pull/7#first", "https://example.com/acme/app/pull/7#second"} {
 		if !strings.Contains(inbox, text) {
 			t.Fatal(inbox)
 		}
 	}
 	before := scenario.engine.LastSeq()
-	if output, code := env.run("pat", "answer", scenario.target, "done"); code != 1 || !strings.Contains(output, flow.ReplyAskRefusal("/metronome fix")) || scenario.engine.LastSeq() != before {
+	if output, code := env.Run("pat", "answer", scenario.target, "done"); code != 1 || !strings.Contains(output, flow.ReplyAskRefusal("/metronome fix")) || scenario.engine.LastSeq() != before {
 		t.Fatal(output, code)
 	}
-	if output := env.ok("operator", "workstream", "set", "default", "--hold-ask-after", "0"); !strings.Contains(output, `"answer":"hold asks turned off"`) {
+	if output := env.OK("operator", "workstream", "set", "default", "--hold-ask-after", "0"); !strings.Contains(output, `"answer":"hold asks turned off"`) {
 		t.Fatal(output)
 	}
-	if inbox := env.ok("pat", "inbox", "pat"); strings.Contains(inbox, scenario.target) || strings.Contains(inbox, "https://example.com/") {
+	if inbox := env.OK("pat", "inbox", "pat"); strings.Contains(inbox, scenario.target) || strings.Contains(inbox, "https://example.com/") {
 		t.Fatal(inbox)
 	}
 }
@@ -1451,7 +1452,7 @@ func assertConfirmedWrite(t *testing.T, scenario writeScenario, kind string, aft
 			t.Fatal(payload)
 		}
 		if kind == "notice" {
-			item := scenario.env.board().Items[0]
+			item := scenario.env.Board().Items[0]
 			if item.AutoApproval == nil {
 				t.Fatal("answering notice removed auto-approval")
 			}
@@ -1461,7 +1462,7 @@ func assertConfirmedWrite(t *testing.T, scenario writeScenario, kind string, aft
 			}
 		}
 	case "sign_off_release":
-		if payload["answer"] != "Signed off" || scenario.env.board().Items[0].Status != flow.ItemDone {
+		if payload["answer"] != "Signed off" || scenario.env.Board().Items[0].Status != flow.ItemDone {
 			t.Fatal(payload)
 		}
 	case "approve_plan", "send_back_plan":
@@ -1478,7 +1479,7 @@ func TestMCPInvalidConfirmation(t *testing.T) {
 		for _, test := range []string{"missing", "false", "string", "unknown", "no state", "reused", "changed args"} {
 			t.Run(tool+"/"+test, func(t *testing.T) {
 				scenario := writeFixture(t, tool)
-				peer := startMCPWith(t, scenario.env.deps(), mcpClientOptions{disableMRTR: true,
+				peer := startMCPWith(t, scenario.env.Deps(), mcpClientOptions{disableMRTR: true,
 					caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}}, mcpArgs("pat", "--write")...)
 				before := scenario.engine.LastSeq()
 				params := &mcp.CallToolParams{Name: tool, Arguments: scenario.args}
@@ -1525,7 +1526,7 @@ func TestMCPInvalidConfirmation(t *testing.T) {
 	t.Run("legacy handler missing confirmation", func(t *testing.T) {
 		scenario := writeFixture(t, "answer_ask")
 		before := scenario.engine.LastSeq()
-		peer := startMCPWith(t, scenario.env.deps(), mcpClientOptions{version: "2025-11-25",
+		peer := startMCPWith(t, scenario.env.Deps(), mcpClientOptions{version: "2025-11-25",
 			elicit: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 				return &mcp.ElicitResult{Action: "accept", Content: map[string]any{}}, nil
 			}}, mcpArgs("pat", "--write")...)
@@ -1544,7 +1545,7 @@ func TestMCPInbox(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			peer := startMCP(t, scenario.env.deps(), mcpArgs("pat")...)
+			peer := startMCP(t, scenario.env.Deps(), mcpArgs("pat")...)
 			var output struct {
 				Actor, Notice string
 				Asks          []struct {
@@ -1562,7 +1563,7 @@ func TestMCPInbox(t *testing.T) {
 				}
 			}
 			peer.ok("my_inbox", nil, &output)
-			board := scenario.env.board()
+			board := scenario.env.Board()
 			index := slices.IndexFunc(board.Flags, func(flag flow.Flag) bool { return flag.Owner == "pat" })
 			if index < 0 || output.Actor != "pat" || len(output.Asks) != 1 || !strings.Contains(output.Notice, "--write") {
 				t.Fatal(output, board.Flags)
@@ -1602,14 +1603,14 @@ func TestMCPInbox(t *testing.T) {
 		})
 	}
 	t.Run("escaped actor", func(t *testing.T) {
-		e := newEnv(t)
-		deps := e.deps()
+		e := clienv.NewEnv(t)
+		deps := e.Deps()
 		paths := make(chan string, 1)
 		deps.HTTP = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 			if strings.HasPrefix(request.URL.Path, "/v1/inbox/") {
 				paths <- request.URL.EscapedPath()
 			}
-			return e.http.Transport.RoundTrip(request)
+			return e.HTTP.Transport.RoundTrip(request)
 		})}
 		peer := startMCP(t, deps, mcpArgs("pat/../x")...)
 		peer.ok("my_inbox", nil, nil)
@@ -1633,7 +1634,7 @@ func TestMCPAutoMergeHoldIsInformational(t *testing.T) {
 	scenario := writeFixture(t, "review")
 	scenario.engine.View(func(s *flow.State) { s.Flags[scenario.target].Ask = flow.AskAutoMergeHold })
 	scenario.advanceBoard(t)
-	peer := startMCPWith(t, scenario.env.deps(), mcpClientOptions{elicit: acceptMCP}, mcpArgs("pat", "--write")...)
+	peer := startMCPWith(t, scenario.env.Deps(), mcpClientOptions{elicit: acceptMCP}, mcpArgs("pat", "--write")...)
 	var output struct {
 		Asks []struct {
 			ID   string
@@ -1662,7 +1663,7 @@ func TestMCPDropPlanListsAutoMergeHold(t *testing.T) {
 	})
 	scenario.advanceBoard(t)
 	seen := false
-	peer := startMCPWith(t, scenario.env.deps(), mcpClientOptions{elicit: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	peer := startMCPWith(t, scenario.env.Deps(), mcpClientOptions{elicit: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		seen = true
 		if !strings.Contains(req.Params.Message, "Ask to close: "+scenario.target+" (auto_merge_hold, slice/I1.1") {
 			t.Error(req.Params.Message)
@@ -1683,7 +1684,7 @@ func TestMCPContributorAnswersAnotherPersonsAsk(t *testing.T) {
 	if _, err := scenario.engine.AddCollaborator(t.Context(), "operator", "", "default", "sam"); err != nil {
 		t.Fatal(err)
 	}
-	deps := scenario.env.deps()
+	deps := scenario.env.Deps()
 	transport := deps.HTTP.Transport
 	var owner string
 	deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -1722,7 +1723,7 @@ func TestMCPContributorCannotMergeOrSignoffOthersAsk(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := scenario.engine.LastSeq()
-			peer := startMCPWith(t, scenario.env.deps(), mcpClientOptions{elicit: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			peer := startMCPWith(t, scenario.env.Deps(), mcpClientOptions{elicit: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 				t.Fatal("opened confirmation for someone else's ask")
 				return nil, nil
 			}}, mcpArgs("sam", "--write")...)
@@ -1741,7 +1742,7 @@ func TestMCPFixForwardReleasePermissions(t *testing.T) {
 			var offset atomic.Int64
 			clock := func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }
 			e, eng := newWriteEnvAt(t, clock)
-			seedReleaseWithApprover(e, "approver")
+			clienv.SeedReleaseWithApprover(e, "approver")
 			check := func(result flow.Result, err error) { t.Helper(); mustWrite(t, result, err) }
 			check(eng.ClaimRelease(t.Context(), "runner", "", flow.ReleaseClaimRequest{Runner: "release", Item: "I1"}))
 			check(eng.ReportRelease(t.Context(), "runner", "", "R2", flow.ReleaseReport{Outcome: "failed", Reason: "Health check failed"}))
@@ -1765,7 +1766,7 @@ func TestMCPFixForwardReleasePermissions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			e.http = &http.Client{Transport: handlerTransport{api.Handler(eng)}}
+			e.HTTP = &http.Client{Transport: clienv.HandlerTransport{Handler: api.Handler(eng)}}
 			actor := map[string]string{"visitor": "visitor", "collaborator": "sam", "other workstream": "lee", "named approver": "approver", "operator": "operator"}[role]
 			if actor == "" {
 				actor = "pat"
@@ -1787,7 +1788,7 @@ func TestMCPFixForwardReleasePermissions(t *testing.T) {
 				before.Store(eng.LastSeq())
 				state.Store(snapshot())
 			}, nil)
-			peer := startMCPWith(t, e.deps(), options, mcpArgs(actor, "--write")...)
+			peer := startMCPWith(t, e.Deps(), options, mcpArgs(actor, "--write")...)
 			result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "fix_forward_release", Arguments: map[string]any{"item_id": "I1", "reason": "Patch the failure"}})
 			if role == "active owner" || role == "named approver" || role == "operator" {
 				if err != nil || result.IsError || eng.LastSeq() == before.Load() {
@@ -1816,7 +1817,7 @@ func TestMCPFixDeployPermissions(t *testing.T) {
 			e, eng := newWriteEnvAt(t, clock)
 			check := func(result flow.Result, err error) { t.Helper(); mustWrite(t, result, err) }
 			check(eng.SetReleaseSettings(t.Context(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{Deploy: new(true)}))
-			seedReleaseWithApprover(e, "approver")
+			clienv.SeedReleaseWithApprover(e, "approver")
 			check(eng.ClaimDeploy(t.Context(), "runner", "", flow.DeployClaimRequest{Runner: "watcher", Item: "I1"}))
 			check(eng.ReportDeploy(t.Context(), "runner", "", "R2", flow.DeployResult{Verdict: flow.VerdictFailed, Summary: "Schema publish failed"}, false))
 			check(eng.AddCollaborator(t.Context(), "operator", "", "default", "sam"))
@@ -1839,7 +1840,7 @@ func TestMCPFixDeployPermissions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			e.http = &http.Client{Transport: handlerTransport{api.Handler(eng)}}
+			e.HTTP = &http.Client{Transport: clienv.HandlerTransport{Handler: api.Handler(eng)}}
 			actor := map[string]string{"visitor": "visitor", "collaborator": "sam", "other workstream": "lee", "named approver": "approver", "operator": "operator"}[role]
 			if actor == "" {
 				actor = "pat"
@@ -1861,7 +1862,7 @@ func TestMCPFixDeployPermissions(t *testing.T) {
 				before.Store(eng.LastSeq())
 				state.Store(snapshot())
 			}, nil)
-			peer := startMCPWith(t, e.deps(), options, mcpArgs(actor, "--write")...)
+			peer := startMCPWith(t, e.Deps(), options, mcpArgs(actor, "--write")...)
 			result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "fix_deploy", Arguments: map[string]any{"item_id": "I1", "reason": "Roll back", "revert": true}})
 			if role == "active owner" || role == "named approver" || role == "operator" {
 				if err != nil || result.IsError || eng.LastSeq() == before.Load() {
@@ -1886,14 +1887,14 @@ func TestMCPFixDeployRunTokenRefused(t *testing.T) {
 	e, eng := newWriteEnv(t)
 	res, err := eng.SetReleaseSettings(t.Context(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{Deploy: new(true)})
 	mustWrite(t, res, err)
-	seedRelease(e)
+	clienv.SeedRelease(e)
 	claim, err := eng.ClaimDeploy(t.Context(), "runner", "", flow.DeployClaimRequest{Runner: "watcher", Item: "I1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("METRONOME_RUN_TOKEN", claim.RunToken)
 	before := eng.LastSeq()
-	peer := startMCP(t, e.deps(), mcpArgs("runner")...)
+	peer := startMCP(t, e.Deps(), mcpArgs("runner")...)
 	result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "fix_deploy", Arguments: map[string]any{"item_id": "I1", "reason": "Roll back", "revert": true}})
 	if err == nil && (result == nil || !result.IsError) {
 		t.Fatal("run token reached fix_deploy", result)
@@ -1905,14 +1906,14 @@ func TestMCPFixDeployRunTokenRefused(t *testing.T) {
 
 func TestMCPFixForwardReleaseRunTokenRefused(t *testing.T) {
 	e, eng := newWriteEnv(t)
-	seedRelease(e)
+	clienv.SeedRelease(e)
 	claim, err := eng.ClaimRelease(t.Context(), "runner", "", flow.ReleaseClaimRequest{Runner: "release", Item: "I1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("METRONOME_RUN_TOKEN", claim.RunToken)
 	before := eng.LastSeq()
-	peer := startMCP(t, e.deps(), mcpArgs("runner")...)
+	peer := startMCP(t, e.Deps(), mcpArgs("runner")...)
 	result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "fix_forward_release", Arguments: map[string]any{"item_id": "I1", "reason": "Patch the failure"}})
 	if err == nil && (result == nil || !result.IsError) {
 		t.Fatal("run token reached fix_forward_release", result)

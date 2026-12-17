@@ -261,6 +261,21 @@ starting the older binary, losing subsequent writes.
 watcher decides to send a notification or a workstream registers default notification targets. Take a backup
 and upgrade standby readers before registering a notifier; to roll back, restore a pre-upgrade backup.
 
+`feature_flag_queued` and `feature_flag_reported` are also forward-only: an older binary fails replay with an
+"unknown event type" error once a feature_flag action is queued or reported, and an older standby reader cannot
+take over a log containing either. They are written only while a workstream binds a `feature_flag` provider and
+turns an action on; a log written before them replays unchanged. Take a backup and upgrade standby readers before
+turning an action on. To roll back across that event boundary, stop the upgraded service and restore a
+pre-upgrade backup before starting the older binary, losing subsequent writes.
+
+A `workstream_feature_flag_set` event whose `at` names one of the workflow points listed under [feature flag
+providers](configuration.md#feature-flag-providers) is also forward-only: an older binary checks `at` against
+the stage names again on replay and fails with "feature_flag <action> at must be one of refine, plan, execute,
+test, review, deploy, release", and an older standby reader cannot take over a log containing it. An `at` that
+still names a stage replays unchanged on either binary. Take a backup and upgrade standby readers before setting
+`at` to a workflow point. To roll back across that event boundary, stop the upgraded service and restore a
+pre-upgrade backup before starting the older binary, losing subsequent writes.
+
 `workstream_branch_check_set`, `submitted_branch_missing_seen`, `submitted_branch_missing_raised`,
 `submitted_branch_missing_cleared` and `submitted_branch_missing_sent_back` are also forward-only: an older
 binary fails replay with an "unknown event type" error once any of them is recorded, and an older standby reader
@@ -1321,3 +1336,18 @@ recomputed immediately and on restart. An unseeded configured collaborator colli
 `run_as` seeds inactive; clear the collision or remove the record. Poll, publisher, manager, notify, team-notify
 and Slack receipt service identities are reserved. Back up before upgrade: collaborator events remain a
 forward-only rollback boundary; restore a compatible backup and binary instead of editing the event log.
+
+## Intentional waits and rollback
+
+[Intentional waits](configuration.md#intentional-waits) add two forward-only events: `flow_wait_annotated`, written
+when someone records that a slice's or item's wait is intentional, and `flow_wait_cleared`, written when they
+clear it. Both are additive: an event log written before this version replays to the same state, and no existing
+event changes shape. A binary that predates them fails replay with `unknown event type "flow_wait_annotated"`
+once one is in the log, and clearing the annotation does not restore compatibility, because the earlier event
+stays in the log. Take and verify a pre-upgrade backup before the first annotation if rollback may be needed; to
+roll back, stop the new service and restore a compatible pre-event backup with the previous binary, losing
+subsequent writes. Rehearse on a disposable copy of the database, and never open one SQLite store with both
+binaries at once.
+
+Until someone records an annotation, the new binary writes neither event, and flow health reports exactly what
+the previous binary did.

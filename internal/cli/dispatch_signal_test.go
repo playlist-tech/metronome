@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/jystringfellow/metronome/internal/clitest"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -23,8 +24,8 @@ func dispatchSignal(t *testing.T) {
 
 func TestDispatchFirstSignalDrains(t *testing.T) {
 	e := newBriefEnv(t)
-	cmd := startRun(e, append(dispatchArgs("--"), helper(t, "wait", filepath.Join(e.dir, "ready"), filepath.Join(e.dir, "go"), "branch", "example")...)...)
-	waitFor(t, func() bool { return fileExists(filepath.Join(e.dir, "ready")) })
+	cmd := startRun(e, append(dispatchArgs("--"), clitest.Helper(t, "wait", filepath.Join(e.Dir, "ready"), filepath.Join(e.Dir, "go"), "branch", "example")...)...)
+	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(e.Dir, "ready")) })
 	dispatchSignal(t)
 	waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "waiting for 1 running") })
 	writeRemote(e, "go", "")
@@ -39,20 +40,20 @@ func TestDispatchSignalsReachGrandchildAndClose(t *testing.T) {
 	for _, abort := range []bool{false, true} {
 		e := newBriefEnv(t)
 		if abort {
-			transport := e.http.Transport
-			e.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			transport := e.HTTP.Transport
+			e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if isCloseRequest(req) {
 					return nil, errors.New("unavailable")
 				}
 				return transport.RoundTrip(req)
 			})
 		}
-		cmd := startRun(e, dispatchArgs("--", "sh", "-c", `trap ':' TERM; "$1" trap "$2/ready" "$2/signal"; exit 7`, "sh", helper(t)[0], e.dir)...)
-		waitFor(t, func() bool { return fileExists(filepath.Join(e.dir, "ready")) })
+		cmd := startRun(e, dispatchArgs("--", "sh", "-c", `trap ':' TERM; "$1" trap "$2/ready" "$2/signal"; exit 7`, "sh", clitest.Helper(t)[0], e.Dir)...)
+		waitFor(t, func() bool { return clitest.FileExists(filepath.Join(e.Dir, "ready")) })
 		dispatchSignal(t)
 		waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "waiting for 1 running") })
 		dispatchSignal(t)
-		waitFor(t, func() bool { return fileExists(filepath.Join(e.dir, "signal")) })
+		waitFor(t, func() bool { return clitest.FileExists(filepath.Join(e.Dir, "signal")) })
 		if abort {
 			waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "retrying in") })
 			dispatchSignal(t)

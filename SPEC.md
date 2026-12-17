@@ -282,6 +282,19 @@ merge requirement.
 - Context: approved plan, AGENTS.md and repo skills, tool access and sandbox, work claimed through the claim protocol.
 - The execution brief has a top-level `decisions` list, empty when there are none, with approved answers
   snapshotted at slice claim. Follow them like answered asks, subject to authored guidance and higher-priority rules.
+- For an item whose ref is a GitHub issue (`OWNER/NAME#N`), the execution brief's `slice.source_issue` gives the
+  issue `ref`, `last_open` and the exact PR-description line `pr_line`: `Closes OWNER/NAME#N` when every other
+  non-dropped slice of the item is merged or dropped, and `Part of OWNER/NAME#N` otherwise, so an early slice's PR
+  does not close the issue. The line always uses the full reference, including when the push repository differs
+  from the issue's repository. It is derived from current board state each time the brief is read, so rework
+  briefs recompute it; no event records it. Other refs, including legacy `MET-NN` refs, give `null`.
+- Before merge, the GitHub poll reads each open slice PR's closing issue references (GraphQL
+  `closingIssuesReferences`). When the slice is not the last open one on a GitHub-issue item, its open PR has a
+  closing reference to the item's source issue, and at least one other non-dropped sibling slice is neither merged
+  nor dropped, the poll reports a slice-level note naming the source issue and the unfinished siblings. The note is
+  informational: it does not edit the PR description, block the merge, raise a flag or change any board column. A PR
+  that says `Part of OWNER/NAME#N`, or that has no closing references, gets no note. It is derived each round from the
+  live PR and current board state; no event or stored field records it, so earlier logs replay unchanged.
 - Exit gate: runner self-checks pass. A draft PR links back to the work item and plan.
 
 ### 2.4 Test
@@ -299,8 +312,11 @@ merge requirement.
 - AI reviewer check runs: with the off-by-default workstream switch `review.ai_reviewer_check_runs` (`ai_reviewer_check_runs`), set by a workstream owner or instance operator and turned off with `--ai-reviewer-check-runs off` or `--inherit review.ai_reviewer_check_runs`, a completed `success` or `neutral` check run on the current head posted by the GitHub App whose slug is a required AI reviewer's login or alias counts as that reviewer's review for readiness only; it is never an approval, never matched by check name, and never counts from `github-actions`. See [AI reviewer check runs](docs/review.md#ai-reviewer-check-runs).
 - Approving summaries: with the off-by-default workstream switch `review.approval_covers_bot_summaries`, an approval at the current head by a required AI reviewer or a recorded approver, with no change request at that head, keeps earlier trusted bot summaries and approval bodies from starting rework; fix commands, review threads and change requests still do.
 - Verdict-only blockers: when the latest verdict of a required AI reviewer (a bot account) on the current head lists blockers that no covering thread matches (a covering thread carries a comment Metronome acts on, so an untrusted comment cannot suppress a blocker, and is either unresolved or resolved by a Metronome no-code-change answer posted after the verdict; matched by path and current, original or ranged line where given, otherwise by finding text; placeholder items such as "None" are not blockers), a MEDIUM or higher blocker starts rework like a trusted thread, with the verdict summary as the feedback, and a LOW blocker is shown in the review status comment without starting rework. Verdicts on an older head are ignored. See [blockers listed only in a verdict summary](docs/runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up).
+- Comments that ask for nothing: two workstream lists, both empty by default, mark comments that are not feedback. A conversation comment whose whole trimmed body is one line equal to a `review.ci_command_prefixes` entry, or starting with one followed by a space, asks CI to run again. Once `review.no_findings_patterns` lists at least one phrase, a conversation comment or review body from a bot account whose whole text only says nothing was found (no finding severity, and nothing but all-clear wording or a listed phrase) is a no-findings summary; a person's comment is never read this way. Such a comment never starts a rework, never counts toward or extends the quiet period, never raises a triage ask and never blocks merge readiness, and the review status comment lists it under "Not acting on, and why" with its reason. A CI command with other text, a no-findings summary that also lists a finding, a no-findings review whose author has an unresolved review thread on the PR, and any change request still count, and a fix command starts rework whatever else was posted. See [what counts as trusted feedback](docs/runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up).
 - Blocking findings after approval: a comment, review body or review thread from a bot named in `review.trusted_bots`, posted after the slice's approval on an unmerged slice, whose body carries a MEDIUM, HIGH or CRITICAL severity (see [blocking findings](docs/runners.md#blocking-findings-after-approval)) skips the quiet period. With `review.quiet_period` above `0` it starts a rework at once, which drops the approval; with `0` it raises the triage ask to the item owner, worded as a blocking finding after approval. Lower severities, untrusted authors and merged PRs keep the existing behaviour.
 - Review status: on each PR whose slice is in review, approved or queued for rework, the poller keeps one viewer-marked conversation comment, edited in place, that lists the feedback it is acting on and the feedback it is not acting on with the reason its own decision applied. It is written only from a complete activity read at the recorded head, never repeats comment text, never counts as feedback, adds no flow event, and a failed write is a poll note reported once without holding rework. See [the review status comment](docs/runners.md#the-review-status-comment).
+- Time to ready for review: the time from PR open to the first move into review, split into waiting on CI, rework
+  runs and reruns, is measured per slice as described under PR cycle time in section 2.7.
 - Exit gate: every acceptance criterion of the item has recorded evidence, the verdict is approve, or a human approves per tier, and the PR has merged. An evidence link is attached to the item. Approval waits for the evidence, and an approved slice is not ready to merge while a criterion added after approval has none (see [Review evidence](docs/review.md#evidence-for-each-acceptance-criterion)). Merging is the last step of Review: when every PR of an item is approved, the item takes a Release slot and its PRs merge. If no Release slot is free, the last approved PR keeps its Review slot until one frees, so a full Release stage backs up into Review and the wait is counted.
 
 ### 2.6 Release
@@ -542,6 +558,26 @@ merge requirement.
   a later attempt of the same run, then breaking ties by check key. Checks held back remain eligible in later
   rounds while their evidence is in the configured window. Filing does not trigger retries or change Ready limits.
   With a GitHub App, the manager must set `github_permissions: write` to file issues.
+- PR cycle time (Decided 2026-12-17, computed and exposed, not yet rendered): for each slice Metronome measures the
+  time from its PR being recorded open (the first `pr_opened` while the slice is `pr_open`) to its first move into
+  human review (`pr_ready_for_review`, or approval, whichever comes first), and splits it into waiting on CI,
+  rework runs and reruns. The split is derived on replay from events already in the log, so a standby replica and a
+  replayed log compute the same value; no event type is added and the state written by replay is unchanged. Time
+  waiting on CI runs from a PR head being recorded to that head's checks result; a rework run from red checks or a
+  rework request (`checks_completed` failing, `pr_rework_requested`, the loop guard's release) to the next head, or
+  to `rework_cleared` at the same head, which returns the slice to waiting on CI; a rerun from
+  `checks_rerun_requested` or the loop guard's rerun to the next checks result or head. Every other span is
+  unattributed rather than guessed: an incomplete check report (`checks_incomplete_raised` until cleared), a
+  base-red hold, a loop-guard ask, and green checks waiting for review readiness. When a base-red hold or an
+  incomplete report clears, the clock returns to an open loop-guard ask, else to an incomplete report or base-red
+  hold still raised, else to the rework run or rerun the hold interrupted, and only otherwise to waiting on CI. An
+  incomplete read marks the
+  measurement `incomplete_read` and adds nothing to the split. A slice first seen in review, or one merged or
+  dropped before review, keeps no ready time. Later rework after review does not change the measurement. The
+  board's slice data carries it as `cycle_time` (`opened_at`, `ready_at`, the current `phase` and `phase_since`
+  while open, `waiting_on_ci_seconds`, `rework_runs_seconds`, `reruns_seconds`, `unattributed_seconds`,
+  `incomplete_read`). What the board renders from it is a change to the board contract in
+  [docs/board-stages.md](docs/board-stages.md) and is Open: ask the maintainer.
 - Recurring findings (Default, not yet built): when the same reviewer-contract finding category appears on
   a second PR in the same repo within 30 days, /learn files a backlog item to add a rule, linter or check
   rather than another fix to the output. The item is `generated` for intent provenance.
@@ -687,7 +723,9 @@ event type. It fires for a slice that is queued or parked, read from the slice's
 (the summary says `queued` for one queued holding an Execute slot and `parked` otherwise), whose item is open and
 was not opened by flow health, when nothing gates the slice and nothing could claim it. Nothing gates it when it
 has no unmet slice or item dependency (it is the end of its own wait chain, see Blocker chains), no hold (a hold
-ask, an amend hold, the rework loop guard or a rework stop) and no open ask on the slice or its item. Something
+ask, an amend hold, the rework loop guard, a rework stop or an unfinished `dependents_wait` feature_flag action
+on its item, see feature_flag provider run), no open ask on the slice or its item, and no
+intentional wait (below) on the slice or its item whose revisit date is still ahead. Something
 could claim it when an Execute-stage dispatcher of the workstream (stored, or in the instance file) or a runner
 that has checked in for Execute in the workstream or for every workstream would take it under the claim rules:
 for an item assigned to runner R, a dispatcher whose runner is R or a check-in by R; for an unassigned item, a
@@ -713,8 +751,8 @@ submitted_no_pr=DURATION|off` sets it and `--inherit flow_health.submitted_no_pr
 and never reads, the stall timeout that section 12 leaves Open. A submitted slice (status `submitted`) with no
 recorded PR is one whose run reported its branch before GitHub polling has observed the PR; once a PR is recorded
 it moves to `pr_open`. Both states share the Test column (Review with Test off), so `stage_age` alone cannot
-tell them apart. The check fires for a slice that is `submitted`, has no recorded PR, and whose item was not opened
-by flow health, once the time since the event that moved it into `submitted` exceeds the threshold; that time is
+tell them apart. The check fires for a slice that is `submitted`, has no recorded PR, whose item was not opened
+by flow health, and that carries no intentional wait (below) still before its revisit date, once the time since the event that moved it into `submitted` exceeds the threshold; that time is
 rebuilt from the event log on replay, so a slice resubmitted in rework on an already-recorded PR is not checked. It
 is computed each round from the engine's state and adds no event type. A finding's key is the slice ID, so its
 dedupe key value is `submitted_no_pr.SLICE`; its tier is 1; its summary reads `acme/app#7 slice 1 submitted 6h ago
@@ -723,6 +761,30 @@ Backlog item, to that item. It is a separate check from `stage_age`: different c
 and threshold, so one slice can hold both findings and neither suppresses, dedupes or clears the other. It is held,
 retried and capped like a stage-age finding, starting its episode at the slice's move into `submitted`, and clears
 when a PR is recorded for the slice, the slice leaves `submitted`, or the check is turned off.
+
+Intentional waits (Decided 2026-12-17): a person can record that a slice's or an item's wait is intentional, with a
+reason and a revisit date, so flow health does not report a wait somebody already chose. The annotation is stored
+on the slice or item as `intentional_wait` (`by`, `reason`, `at`, `revisit_at`); one on an item covers each of its
+slices. While `revisit_at` is after the check's time, `no_runner` and `submitted_no_pr` skip the slice exactly as
+they skip one gated by an open ask; `no_runner` raises its one finding per chain on the blocking slice, so the
+blocker, or its item, is what to annotate. At or after `revisit_at` the annotation suppresses nothing, so the check
+fires again and, because the held finding cleared while it was suppressed, notifies as a new episode. It does not
+change blocker-chain resolution, and `stage_age`, `drop_streak` and `stopped_loops` ignore it. It is set with
+`metronome wait SLICE|ITEM --reason TEXT --revisit DATE`, `POST /v1/slices/{id}/intentional-wait` or
+`POST /v1/items/{id}/intentional-wait`, or MCP `set_intentional_wait`, and cleared with `--clear`, the matching
+`/clear` route or `clear_intentional_wait`. All of them apply one check: the item owner (with an active workstream
+role under sign-in), the item's recorded approver or one of the slice's named approvers (each with a workstream
+role under sign-in), a workstream owner or an instance operator may set or clear it; run tokens are refused and
+anyone else gets 403, the same set that may veto auto-merge. The reason is required single-line UTF-8 of at most
+500 bytes without a run credential, and the revisit date must be in the future; a done or dropped item, a merged or
+dropped slice and an archived workstream are refused with 409. Setting the same reason and date again writes
+nothing, a request-ID retry returns the original result, and clearing an absent annotation writes nothing.
+
+Setting writes the forward-only event `flow_wait_annotated` (`subject`, `wait`), which replaces any earlier
+annotation on that subject; clearing writes `flow_wait_cleared` (`subject`). Applying them is the only way the
+annotation changes, so replay rebuilds the same annotations, and the suppression is a pure function of those
+annotations and the check's time. An event log written before this change replays to the same state; new events
+are forward-only: a binary that predates them fails replay of a log that contains one.
 
 #### Blocker chains
 
@@ -2096,8 +2158,9 @@ The triage and standing-approval rules below extend these conventions to held an
   or answered, including an addressed reply on a thread `review.resolve` left open. A fix command counts once, deduplicated by comment or review ID: a command already in the
   slice's recorded review commands, or carried by an earlier rework (`carried_commands`, set from the
   rework's `command_id`), does not trigger again; any other is carried by the next rework regardless of its
-  age. Plain comments without the command never trigger rework, untrusted authors are ignored, and the
-  claiming run's own comments follow the self-comment window. Threads, fix commands and the merge gate all use
+  age. A plain trusted comment or review body without the command starts rework only through the quiet period, and
+  only when it is new since the last head or rework; CI-command comments and trusted-bot no-findings summaries (see
+  section 2.5) never do. Untrusted authors are ignored, and the claiming run's own comments follow the self-comment window. Threads, fix commands and the merge gate all use
   the single `Counted` trust rule (people per `review.trust`, bots only if in `review.trusted_bots`). The time
   cutoff (`reviewTriggerFloor`: later of submit, head recording and last rework) remains only for PR records
   from logs written before this change, which lack the `feedback_any_time` marker; replay of those logs yields
@@ -3380,6 +3443,8 @@ Tier to policy mapping (Default, a draft, written for a rules-gated approver wit
 
 **Settle rule (merge readiness).** A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, or the provider's report of a failing required check is incomplete, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR. A slice is merge-ready only on terminal green required checks, so holding a push for running checks never delays a merge that would otherwise have been ready.
 
+**Cycle time (merge readiness).** The tracker, not the provider, measures each slice's time from PR open to ready for human review and attributes it to waiting on CI, rework runs and reruns, identically for every provider (see PR cycle time in section 2.7). The measurement is read-only: it never changes merge readiness, the rerun budget, the loop guard, the base-red ask or the settle rule. Time while the provider's report is incomplete is left unattributed, so an unreadable report never adds time to any part of the split.
+
 ## 8. Runners: local and cloud
 
 Both models run at the same time through one claim protocol.
@@ -4262,7 +4327,7 @@ tool: review the PR on GitHub, and the tracker closes the ask. Opt in with `metr
 expose `answer_ask`, `approve_plan`, `send_back_plan`, `start_plan`, `drop_plan`, `drop_slice`, `sign_off_release`,
 `merge_pr`, `change_owner`, `finish_release`, `assign_runner`, `unassign_runner`, `ask_question`,
 `hand_off`, `take_back_handoff`, `add_dispatcher`, `set_dispatcher`, `remove_dispatcher`,
-`pause_dispatcher` and `resume_dispatcher`.
+`pause_dispatcher`, `resume_dispatcher`, `set_intentional_wait` and `clear_intentional_wait`.
 A session with a runner, a run token, or a held run cannot use these writes. The MCP client
 must support form elicitation:
 the person confirms the shown details, and a decline, cancellation, stale target or invalid confirmation
@@ -5001,8 +5066,8 @@ The board's next-step line for a failed release shows the `answer --choice` comm
 A feature_flag provider is an adapter for the feature flag system a workstream already uses, in the same style as
 the deploy adapter: one JSON request in and exactly one structured JSON result out. The name is `feature_flag`
 throughout, because `flag` already means an ask. Registration, settings and gating are in
-[feature_flag settings, registration and gating](#feature_flag-settings-registration-and-gating); nothing runs a
-provider command yet.
+[feature_flag settings, registration and gating](#feature_flag-settings-registration-and-gating), and how an action
+runs is in [feature_flag provider run](#feature_flag-provider-run).
 
 - Actions: exactly four, `create`, `read`, `change` and `archive`. A provider declares the subset it supports
   (at least one, each once). Asking for an action outside that subset never reaches the provider and has no side
@@ -5035,13 +5100,19 @@ provider command yet.
   `github_owner`, `github_permissions` and `params` as for any publisher. A workstream owner or operator binds it
   with a stored publisher whose `stage` is `feature_flag` (`metronome publisher add NAME PUBLISHER --command
   COMMAND --stage feature_flag`). A workstream binds at most one such publisher, paused or not; it names the
-  command and cannot register or change it. A `feature_flag` publisher starts no scheduled loop and reads no
-  transition stream. Its credential stays in the command's environment and is never given to a stage agent or a
-  run credential.
+  command and cannot register or change it. The command names its credential with `credential_env` (a `publish`
+  command only, an unreserved environment variable such as `ACME_FLAGS_TOKEN`). `serve` captures that variable like
+  its other secrets, so no other child process inherits it, and hands it only to the provider command; it is never
+  given to a stage agent or a run credential. A `feature_flag` publisher runs a loop on its `every` schedule that
+  runs queued actions and reads no transition stream.
 - Settings: `feature_flag.ACTION.enabled`, `.at`, `.environments`, `.confirm` and `.dependents_wait` for each of
   `create`, `read`, `change` and `archive`. Every action is off by default and each is turned on separately. `at`
-  is the existing workflow point where the action runs (`refine`, `plan`, `execute`, `test`, `review`, `deploy`
-  or `release`) and is required when the action is on. `environments` lists at most 20 environment names
+  is the existing workflow point where the action runs and is required when the action is on: `plan_approved`,
+  `slice_started`, `slice_merged`, `deploy_finished`, `rollout_step` or `release_finished` for `create`, `read` and
+  `change`, and `cleanup_deployed` for `archive`. The stage names `at` took before (`refine`, `plan`, `execute`, `test`,
+  `review`, `deploy` and `release`) are still accepted everywhere, including logs and
+  `workstream_defaults`, but name no workflow point, so such an action runs nowhere, as before, until `at` names one.
+  `environments` lists at most 20 environment names
   (lowercase workstream-name format, each once) and matches exactly, so production is reached only when it is
   listed. `confirm` says a person confirms first, and `dependents_wait` says dependent work waits for the action.
   No stage or board column is added.
@@ -5061,3 +5132,57 @@ provider command yet.
   credentials cannot call a provider.
 - With no provider bound or every action off, a workstream behaves exactly as before.
   `workstream_feature_flag_set` and `feature_flag_refused` are forward-only.
+
+### feature_flag provider run
+
+- Workflow points: an action runs when its item reaches the point its `at` names. `plan_approved` is the item's
+  plan being approved (each approved proposal is an occurrence); `slice_started` and `slice_merged` are each of the
+  item's slices first being claimed for Execute and having its PR merge; `deploy_finished` is a done deploy result or a
+  deploy recorded by hand (each deploy attempt is an occurrence); `rollout_step` is each step of the item's planned
+  release starting its observation window; `release_finished` is the item's Release finishing, or its planned
+  release being signed off. `archive` runs at `cleanup_deployed`: the flag cleanup item filed for a planned release
+  finishing, which is when its work has merged and, with Deploy on, deployed. No stage and no board column is added.
+- What runs: the action is queued once per occurrence and per listed environment, as `feature_flag_queued` with an
+  ID (`FF1`, ...) and the idempotency key `metronome/WORKSTREAM/SCOPE/ACTION/POINT/OCCURRENCE/ENVIRONMENT`, where
+  the scope is the planned release for rollout steps and a signed-off release, and the item otherwise. The request
+  names the item's rollout `flag` (or its planned release's flag) as `key` and the publisher's `project` param;
+  `change` turns the flag on. An item with no flag named queues nothing. Release-scoped actions belong to the
+  release's first live member item, including `release_finished` when a planned release is signed off. Actions are queued only while the workstream binds a provider.
+- Running: the publisher's loop runs each queued action through the registered command, the same registered-command
+  path as a deploy adapter: the request is written to `METRONOME_FEATURE_FLAG_REQUEST`, the command writes one
+  result to `METRONOME_FEATURE_FLAG_FILE` and exits zero, with its credential under `credential_env`, its params and
+  GitHub token as for any publisher, no Metronome credentials, and its output discarded. A command that exits
+  nonzero, runs past 2 minutes or writes no result fails. Gating runs first, so a refused action never reaches
+  the command; the refusal is recorded on its `feature_flag_reported` event as `refused`. A round whose
+  `credential_env` is empty or unset runs nothing and leaves its actions queued, and a round stopped by shutdown or a
+  publisher change reports nothing for the action it was running. Dropping an item, or withdrawing its approved plan for a `plan_approved` action, stops every action of it not yet
+  reported, whether it waits on a confirmation, was already confirmed or needs none, recorded as stopped because the
+  item was dropped and raising no ask; such an action never reaches the command. An action whose command has
+  already started when the item is dropped finishes and reports the command's own result.
+- Confirm first: with `confirm` on, the item owner gets a decide ask before the provider is called, and the action
+  waits until a person answers. With sign-in on, only the item owner with an active workstream role can answer it,
+  as with release sign-off, and like release sign-off it is answered on the board, not from Slack. A production change (`create`, `change` or `archive` in `production`) asks the
+  same way unless the workstream or `workstream_defaults` explicitly sets `confirm` to false. Only answering
+  `confirm` runs it. Any other answer is a decline, recorded with who answered. While the item goes on (a deploy
+  recorded by hand, a release signed off), the ask stays open and the
+  action stays queued. Dropping the item closes the ask and stops the action, recorded as stopped because the item
+  was dropped, not as a decline. Withdrawing or sending back the approved plan does the same for the actions that
+  plan's approval queued (`plan_approved`), recorded as stopped because the plan was withdrawn, so the item can be
+  planned again with no ask left over; actions at other points are untouched, and the next approval queues its own. An ask that closes any other way stops it as closed without an answer. A stopped
+  action is reported failed. The
+  ask is an ordinary item ask, so stages that already wait on an item's open asks, such as Deploy and Release
+  claims, wait for it too.
+- Dependents wait: with `dependents_wait` on, the item's queued slices and items that list it in `After:` wait,
+  shown as `waiting for feature_flag FF1 ...`, until the action reports done, or, after a failure, until its ask is
+  closed. An action not yet reported holds nothing while the workstream binds no unpaused provider, because nothing
+  could report it. With it off, dependent work proceeds.
+- Run once: an action is reported once, as `feature_flag_reported`, under the request ID
+  `metronome-feature-flag-ID-report`, so a retried report replays and a second report is refused. A run interrupted
+  before its report runs again with the same idempotency key, so the provider applies it once.
+- Failure: a failed, unsupported, refused, timed-out, mismatched, incomplete or unreadable result, or a stopped
+  confirmation, is recorded failed and raises exactly one decide ask to the item owner naming the action, the flag,
+  the environment and the summary. A failed action does not run again, and repeats add no ask.
+- Record: `feature_flag_queued` and `feature_flag_reported` record who queued and reported the action and when,
+  the provider, the result and who confirmed it. The credential appears in no event, log line, ask or brief.
+  `feature_flag_queued` and `feature_flag_reported` are forward-only events: an older binary cannot replay a log
+  that contains them, and a log written before them replays unchanged.
