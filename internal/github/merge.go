@@ -632,7 +632,8 @@ func (p Poller) permissionDetail(ctx context.Context, snap *Snapshot, base, mess
 
 func reworkFact(sl flow.Slice, reason, head string) string {
 	fact := "rework:" + reason + ":" + head
-	if reason == flow.ResumeChecksFailedAfterApproval {
+	switch reason {
+	case flow.ResumeChecksFailedAfterApproval, flow.ResumeConflictsWithBase, flow.ResumeBehindBase:
 		fact += fmt.Sprintf(":v%d", sl.Version)
 	}
 	return fact

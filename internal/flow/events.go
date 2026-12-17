@@ -1747,6 +1747,19 @@ func (s *State) apply(e Event) error {
 			sl.Resume, sl.ReworkReason = ResumeChecksFailed, ResumeChecksFailed
 			sl.FailedHead, sl.ChangesRequestedBy = p.HeadSHA, ""
 		}
+	case EvBaseReworkSettled:
+		var p baseReworkSettled
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		sl := s.Slices[p.SliceID]
+		if sl == nil {
+			return errUnknown("slice", p.SliceID)
+		}
+		if sl.BaseReworkAt(p.HeadSHA) != "" {
+			sl.settleBaseRework()
+		}
+		sl.Version++
 	case EvReworkCleared:
 		var p reworkFixed
 		if err := json.Unmarshal(e.Data, &p); err != nil {
@@ -1758,6 +1771,7 @@ func (s *State) apply(e Event) error {
 		}
 		sl.clearKeptApproval()
 		sl.endReworkGuardHold(e.At)
+		sl.settleBaseRework()
 		sl.PR.TriageSince = time.Time{}
 		sl.Status, sl.HoldsReview = SlicePROpen, true
 		sl.Rework, sl.Front, sl.StalledAt = false, false, time.Time{}
@@ -1779,6 +1793,7 @@ func (s *State) apply(e Event) error {
 		sl.PR.TriageSince = time.Time{}
 		sl.PR.FeedbackAnyTime = sl.PR.FeedbackAnyTime || p.AnyTime
 		sl.endReworkGuardHold(e.At)
+		sl.settleBaseRework()
 		s.startReviewWait(sl, e)
 		if sl.ReworkReason == ResumeReviewCommand {
 			sl.endReworkCycle(true)
@@ -1813,6 +1828,7 @@ func (s *State) apply(e Event) error {
 		}
 		s.startReviewWait(sl, e)
 		sl.resetReworkMarks()
+		sl.settleBaseRework()
 		sl.Status, sl.HoldsExecute = SliceInReview, false
 		if sl.CommandTracking != nil {
 			sl.CommandTracking.Held = false
@@ -1961,6 +1977,7 @@ func (s *State) apply(e Event) error {
 			sl.RunnerNotes = nil
 			sl.clearReviewOverflow()
 			sl.ReworkAt = e.At
+			sl.trackBaseRework(p.Reason, p.HeadSHA, p.RunCap)
 			sl.Version++
 		}
 	case EvPRChangesRequested:
