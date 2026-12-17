@@ -1,6 +1,6 @@
 {
  "request": "cg-8975b245",
- "status": "running",
+ "status": "needs-human",
  "ask": "playlist-tech/metronome: AB#1606145 part 2 of 2 \u2014 promotion_failures `ask` mode, review.promotion_failure_ask_after (15m default, 1m\u20137d), AskPromotion ask raised by tick, auto-close on clear, spec R4/A6, review-hold and merge-ask not-eligible clear tests; one draft PR off main@c22b99c.",
  "started_at": "2026-12-16T23:38:29Z",
  "investigation": {
@@ -76,9 +76,37 @@
    "branch": "code-generator/cg-8975b245-metronome",
    "dependsOn": "",
    "deadline": "2026-12-17T05:08:29Z",
-   "result": "running",
-   "restart_after": "spec reopen"
+   "result": "completed",
+   "restart_after": "spec reopen",
+   "action": "draft",
+   "levels_reached": [
+    1,
+    2
+   ],
+   "pull_request": "https://github.com/playlist-tech/metronome/pull/685"
   }
  ],
- "pull_requests": []
+ "pull_requests": [
+  {
+   "repo": "playlist-tech/metronome",
+   "url": "https://github.com/playlist-tech/metronome/pull/685",
+   "number": 685,
+   "action": "draft",
+   "levels_reached": [
+    1,
+    2
+   ],
+   "draft": true,
+   "head": "2ea5af6",
+   "ci": "7/7 green",
+   "size": "+794/-61 (855 lines, 24 files)"
+  }
+ ],
+ "gaps": [
+  "builder returned action draft (PR must stay draft per the ask; requester marks it ready after #683)",
+  "diff 855 non-generated lines: under 1000 gate, over 600 target",
+  "builder note 2 (close ask when record replaced for new PR/head) implemented without a dedicated test: the tick clears such records first",
+  "pre-existing sandbox-only local failures (cmd/metronome TestHelmChart/standby_off_golden; internal/cli TestServeEnvironmentVetoes, TestServeRefusedNotionProfileKeepsEnvironment) also fail on main; CI green",
+  "first builder run (task-b8ca906c) returned spec-issue on A8; spec reopened once and approved"
+ ]
 }
