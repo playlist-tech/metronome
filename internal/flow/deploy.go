@@ -27,6 +27,7 @@ const (
 
 	StageMoving         = "moving"
 	StageQueued         = "queued"
+	StageWaiting        = "waiting"
 	StageNeedsPerson    = "needs-person"
 	StageFailed         = "failed"
 	StageDone           = "done"
@@ -375,7 +376,7 @@ func (s *State) DeployStatusOf(it *Item) *StageStatus {
 		}
 		status.By = it.Owner
 	case rec.Verdict == VerdictWaiting && !rec.Wake.IsZero():
-		status = StageStatus{State: StageQueued, Line: fmt.Sprintf("Waiting until %s: %s", rec.Wake.UTC().Format(time.RFC3339), rec.Status.Line), By: deployWatcherActor, Link: rec.Status.Link}
+		status = StageStatus{State: StageWaiting, Line: fmt.Sprintf("Waiting until %s: %s", rec.Wake.UTC().Format(time.RFC3339), rec.Status.Line), By: deployWatcherActor, Link: rec.Status.Link}
 	default:
 		status = StageStatus{State: StageQueued, Line: deployQueuedLine, By: deployWatcherActor, Link: rec.Status.Link}
 		switch {

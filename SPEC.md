@@ -490,7 +490,8 @@ merge requirement.
   merge commits, rollout plan and links (also in text), and it returns a structured result: `done` with
   evidence, `failed`, `needs_person` with an ask for the owner, or `waiting` with a wake condition, plus
   optional follow-up items. The verdict and evidence apply to every item in the build. `waiting` closes
-  the run and releases the lease; the item is not claimable until the wake time. `failed` and
+  the run and releases the lease; the item is not claimable until the wake time, and its board status is
+  `waiting` with the wake time until a watcher claims it again, a state apart from `failed`. `failed` and
   `needs_person` raise a decide ask for each item owner. The `failed` ask offers `run-again`, `fix-forward`,
   `revert`, `deploy-done` and `drop`, with no default; after `release.deploy_retry_limit` (default 2) failures in a row with
   the same summary on the same build, `run-again` is withdrawn and the other four stay; see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues).
@@ -849,6 +850,14 @@ reclassifying it. The finish is recorded from the event that finished the item, 
 when read from the item's finish, deploy record, last release report and its slices' last release reports, which no event field adds to, so replaying
 an unchanged log rebuilds the same values. A release report recorded before reports carried an evidence link is
 classified by its outcome alone. Drops recorded before drop events carried a reason show no reason.
+
+The board's Done column and Done page read this endpoint. They show how it finished ("Merged", never "Deployed",
+for a merge-only finish; "Deployed"; "Released with RUN" or "Released"; or "Dropped by NAME · REASON"), the basis
+as "Merged only", "Confirmed by a person" or "Verified by a runner", and who signed off as its own "Signed off by
+NAME", never folded into the basis or how it finished. The Done page filters by `how` and by `basis` through the
+read, so both filters cover every finish in the window across pages. Deploy and Release cards show a deploy whose
+watcher returned `waiting` as waiting and a release waiting for its owner's sign-off as waiting for sign-off,
+apart from failed; a release that reported `waiting` shows its `release_wait` line, not failed. See [the board stages](docs/board-stages.md#done).
 Without a saved choice, the board follows `prefers-color-scheme` and leaves `data-theme` unset on the document root.
 The Light/Dark switch stores `light` or `dark` in `localStorage` under `metronome.theme` and sets `data-theme` to
 that choice, including on reload. The switch labels the mode it will select.

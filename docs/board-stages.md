@@ -213,7 +213,7 @@ choices once, saves them for the workstream and drops them from the address bar 
 | Review | Slices `in_review` or `approved`, and `submitted` or `pr_open` while Test is turned off | Slice card |
 | Deploy | Items `deploying`, with their deploy status, then items `awaiting_release` that do not hold Release | Card with the deploy status; "Finishes when deployed" unless in a release; "Mark deployed" when a person runs the deploy, on synthetic data or for a signed-in person |
 | Release | One card per planned release that is not done, then items holding item-level Release | Release card: items, a bar of deployed items, hypothesis and where it came from, status, "Sign off" when it waits on a person |
-| Done | Items finished in the last 30 days, from `GET /v1/board/finished` | Ref, when it finished, title, how it finished |
+| Done | Items finished in the last 30 days, from `GET /v1/board/finished` | Ref, when it finished, title, how it finished, what Done rests on, and who signed off when someone did |
 
 A slice card waiting on a dependency also names what its wait chain ends at, from `blockers` on `/v1/board`:
 "blocked by slice I1.1 · waiting for its run to finish · owner pat · moved 2h 0m ago · 2 slices wait behind it".
@@ -232,8 +232,18 @@ Plan, keeps its place at the front of its queue, and cannot be claimed. Its ask 
 the board's ask list with how long it has waited, marked as parked after the ask timed out, until it is
 answered or the criteria or plan change.
 
-Deploy and Release statuses use one vocabulary: in progress, queued, needs a person, failed and done, with a
-line of text, who acts, and an "Open ↗" link to the pipeline or rollout run when there is one.
+Deploy and Release statuses use one vocabulary: in progress, queued, waiting, needs a person, failed and done, with a
+line of text, who acts, and an "Open ↗" link to the pipeline or rollout run when there is one. Waiting is never
+shown as failed:
+
+- A deploy whose watcher returned a `waiting` verdict, for example while the deploy waits for an approval, shows
+  "waiting" with "Waiting until TIME: SUMMARY", and its `deploy` status on `/v1/board` has state `waiting`
+  until a watcher claims it again, as a release that reported `waiting` does; the line keeps the wake time. A
+  failed verdict shows "failed" (state `failed`). A deploy merged and not yet checked by a watcher stays "queued".
+- A release that waits for its owner's sign-off shows "waiting for sign-off". Its status on `/v1/board` keeps
+  state `needs-person`, since the sign-off is a person's to give. A release whose run reported `waiting` stays in
+  Release with its `release_wait` line, "Release is waiting; it can be claimed again from TIME", never "failed";
+  only a failed rollout shows "failed".
 
 ## Done
 
@@ -241,15 +251,16 @@ line of text, who acts, and an "Open ↗" link to the pipeline or rollout run wh
   and "Search all done items" once everything loaded is shown. On real data the count is every finish in the last
   30 days, and "Show N more" fetches the next page of `GET /v1/board/finished`.
 - The Done page is a third view, next to Board and Flow. It shows a table of when each item finished, the item,
-  how it finished and the owner, with search, a filter for All, Merged, Deployed, Released and Dropped, and "Load N more".
-  Times under a day are relative; older ones are dates. A row opens the item dialog.
-- On real data the search and filter are sent to the read, so they cover every finish in the window rather than the
-  rows already loaded, and "Load N more" fetches the next page. How it finished reads "Merged" when the item
-  finished on its last merge with no recorded deploy, never "Deployed"; "Deployed" only when a recorded deploy
-  finished it; "Released with RUN · signed off by NAME", "Released with RUN" when the run's report finished it
-  without a sign-off, "Released · signed off by NAME" when no release run finished it, or "Released" when the
-  per-slice release gate finished it with no recorded deploy; or "Dropped by NAME
-  · REASON", without the reason when none was given. With `fill=1` both use the synthetic finishes instead.
+  how it finished, what Done rests on, who signed off and the owner, with search, a filter for All, Merged,
+  Deployed, Released and Dropped, a filter for Any basis, Merged only, Confirmed by a person and Verified by a
+  runner, and "Load N more". Times under a day are relative; older ones are dates. A row opens the item dialog.
+- On real data the search and both filters are sent to the read (`q`, `how` and `basis`), so they cover every
+  finish in the window rather than the rows already loaded, and "Load N more" fetches the next page. How it
+  finished reads "Merged" when the item finished on its last merge with no recorded deploy, never "Deployed";
+  "Deployed" only when a recorded deploy finished it; "Released with RUN" when a release run finished it, or
+  "Released" when no release run did or the per-slice release gate finished it with no recorded deploy; or
+  "Dropped by NAME · REASON", without the reason when none was given. With `fill=1` both use the synthetic
+  finishes instead.
 - Every finish that is not a drop also has an evidence basis, what Done rests on: `verified-by-runner` when a
   runner recorded a successful check (a deploy watcher's done verdict, or a release run's `released` report that
   finished the release), `confirmed-by-person` when a person recorded the deploy by hand or finished or signed off
@@ -260,6 +271,11 @@ line of text, who acts, and an "Open ↗" link to the pipeline or rollout run wh
   the item in `GET /v1/board`, separate from how it finished and from who signed off, and the read filters by it
   server-side (`basis=`), before paging, as it does by `how=`. `metronome finished` prints the same value. See
   [SPEC.md](../SPEC.md) for the read.
+- The Done column card and the Done page show the basis as "Merged only", "Confirmed by a person" or "Verified by
+  a runner", and a drop shows none. Who signed off is shown on its own, as "Signed off by NAME" on the card and
+  in the Signed off by column on the page, from `released.signed_off_by`; it is never part of the basis label or
+  of how it finished. A release a runner verified and a person then signed off reads "Verified by a runner" and
+  "Signed off by NAME".
 
 ## Finishing from the board
 
@@ -277,7 +293,7 @@ Every other drag is refused. Done shows a dashed grey border and the reason:
 - a failed rollout: fix forward or roll back first;
 - a release waiting for its items to deploy;
 - a deploy run by CI/CD: it finishes when the pipeline reports;
-- a failed or queued deploy;
+- a failed, queued or waiting deploy;
 - a deploy of an item in a release: it finishes with the release;
 - a real deploy that needs a person while no one is signed in: the reason asks the person to sign in, or names
   `metronome deploy record` (see [Record a deploy by hand](runners.md#record-a-deploy-by-hand)).

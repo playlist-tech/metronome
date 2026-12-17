@@ -106,6 +106,15 @@ func TestBoardPageStagesDone(t *testing.T) {
 	page.waitFor(`document.querySelector('[data-stage="done"][data-collapsed]')?.getAttribute('aria-label').startsWith('Done: 57')`)
 	page.click(`[data-stage="done"]`)
 	page.waitFor(`document.querySelectorAll('[data-done-card]').length === 20`)
+	page.check(`(() => {
+		const cards = [...document.querySelectorAll('[data-done-card]')];
+		const merged = cards.find(card => card.querySelector('[data-basis="merged-only"]'));
+		const signed = cards.find(card => card.querySelector('[data-basis="verified-by-runner"]') && card.querySelector('[data-signed-off-by]'));
+		return merged && merged.textContent.includes('Merged only') && !merged.textContent.includes('Deployed') &&
+			signed && signed.textContent.includes('Verified by a runner') && signed.textContent.includes('Signed off by') &&
+			!signed.querySelector('[data-basis]').textContent.includes('Signed off') &&
+			cards.some(card => card.querySelector('[data-basis="confirmed-by-person"]')?.textContent === 'Confirmed by a person');
+	})()`)
 	page.click(`[data-key="done-more-column"]`)
 	page.waitFor(`document.querySelectorAll('[data-done-card]').length === 40 && document.querySelector('[data-key="done-more-column"]').textContent === 'Show 17 more'`)
 	page.click(`[data-key="done-all"]`)
@@ -114,6 +123,17 @@ func TestBoardPageStagesDone(t *testing.T) {
 	page.waitFor(`document.querySelectorAll('[data-done-row]').length === 40`)
 	page.click(`[data-key="done-filter:released"]`)
 	page.waitFor(`document.querySelectorAll('[data-done-row]').length === 13 && document.querySelector('[data-done-view] [role="status"]').textContent === 'Showing 13 of 13'`)
+	page.check(`[...document.querySelectorAll('[data-done-row]')].every(row => row.querySelector('[data-signed-off-by]').textContent && !row.cells[2].textContent.includes('signed off'))`)
+	page.click(`[data-key="done-basis:verified-by-runner"]`)
+	page.waitFor(`document.querySelectorAll('[data-done-row]').length === 6 && [...document.querySelectorAll('[data-done-row]')].every(row => row.querySelector('[data-basis="verified-by-runner"]'))`)
+	page.click(`[data-key="done-filter:all"]`)
+	page.waitFor(`document.querySelector('[data-done-view] [role="status"]').textContent === 'Showing 10 of 10' && [...document.querySelectorAll('[data-done-row]')].every(row => row.querySelector('[data-basis="verified-by-runner"]'))`)
+	page.click(`[data-key="done-basis:merged-only"]`)
+	page.waitFor(`document.querySelector('[data-done-view] [role="status"]').textContent === 'Showing 20 of 28' && [...document.querySelectorAll('[data-done-row]')].every(row => row.querySelector('[data-basis="merged-only"]') && row.cells[2].textContent.includes('Merged') && !row.cells[2].textContent.includes('Deployed'))`)
+	page.click(`[data-key="done-basis:confirmed-by-person"]`)
+	page.waitFor(`document.querySelector('[data-done-view] [role="status"]').textContent === 'Showing 13 of 13'`)
+	page.click(`[data-key="done-basis:all"]`)
+	page.waitFor(`document.querySelector('[data-done-view] [role="status"]').textContent === 'Showing 20 of 57'`)
 	page.click(`[data-done-row] a`)
 	page.waitFor(`document.querySelector('[role="dialog"]')?.textContent.includes('done')`)
 }
@@ -146,6 +166,24 @@ func TestBoardPageStagesViewStateSurvivesNavigation(t *testing.T) {
 	page.check(`document.querySelector('[data-synthetic-label]')`)
 	page.open("/?workstream=default&fill=1&off=test")
 	page.waitFor(`document.querySelector('[data-synthetic-label]') && ` + kept + ` && ` + restored)
+}
+
+func TestBoardPageStagesWaitingIsDistinctFromFailed(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-stage="deploy"] [data-stage-status="waiting"]')`)
+	page.check(`(() => {
+		const deploy = document.querySelector('[data-stage="deploy"]');
+		const waiting = deploy.querySelector('[data-stage-status="waiting"]');
+		const failed = deploy.querySelector('[data-stage-status="failed"]');
+		const signoff = document.querySelector('[data-release="R5"]');
+		const rollout = document.querySelector('[data-release="R3"]');
+		return waiting.textContent.startsWith('waiting') && waiting.textContent.includes('Waiting until') && !waiting.textContent.includes('failed') &&
+			waiting.querySelector('[data-tone]').dataset.tone !== failed.querySelector('[data-tone]').dataset.tone &&
+			failed.textContent.startsWith('failed') &&
+			signoff.textContent.includes('waiting for sign-off') && !signoff.textContent.includes('failed') && signoff.dataset.releaseState === 'needs-person' &&
+			rollout.dataset.releaseState === 'failed' && !rollout.textContent.includes('waiting for sign-off');
+	})()`)
 }
 
 func TestBoardPageStagesFinishByDrag(t *testing.T) {
