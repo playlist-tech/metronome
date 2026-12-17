@@ -1,0 +1,198 @@
+package api_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/oidc"
+	"github.com/jystringfellow/metronome/internal/oidc/oidctest"
+	"github.com/jystringfellow/metronome/internal/store"
+)
+
+func failedDeployEngine(t *testing.T, cfg flow.Config, storage flow.Store, clock func() time.Time) (*flow.Engine, string) {
+	t.Helper()
+	eng, err := flow.NewEngine(t.Context(), cfg, storage, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	must := boardRequireResult(t)
+	must(eng.SetReleaseSettings(t.Context(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{Deploy: new(true)}))
+	must(eng.SyncBacklog(t.Context(), "operator", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: new(2)}}))
+	must(eng.StartPlan(t.Context(), "planner", "", "", "I1"))
+	must(eng.ProposePlan(t.Context(), "planner", "", "I1", []flow.SliceSpec{{Title: "Example", Repo: "acme/app", Approvers: []string{"rev"}}}, "approver"))
+	must(eng.ApprovePlan(t.Context(), "pat", "", "I1", new(2)))
+	must(eng.Claim(t.Context(), "runner", "", "runner", "", "I1.1"))
+	must(eng.Submit(t.Context(), "runner", "", "R1", "example"))
+	must(eng.PROpened(t.Context(), "github", "", "I1.1", "acme/app", 1, "head"))
+	must(eng.ChecksCompleted(t.Context(), "github", "", "I1.1", "head", true))
+	must(eng.ReadyForReview(t.Context(), "github", "", "I1.1"))
+	must(eng.PRApproved(t.Context(), "github", "", "I1.1", "head", "rev"))
+	must(eng.PRMerged(t.Context(), "github", "", "I1.1", "rev"))
+	must(eng.ClaimDeploy(t.Context(), "runner", "", flow.DeployClaimRequest{Runner: "watcher", Item: "I1"}))
+	must(eng.ReportDeploy(t.Context(), "runner", "", "R2", flow.DeployResult{Verdict: flow.VerdictFailed, Summary: "Schema publish failed"}, false))
+	flag := ""
+	eng.View(func(st *flow.State) { flag = st.ItemView("I1").DeployFailure })
+	if flag == "" {
+		t.Fatal("no failed-deploy ask")
+	}
+	return eng, flag
+}
+
+func TestFailedDeployChoiceRoute(t *testing.T) {
+	for _, c := range []struct {
+		body   string
+		code   int
+		status flow.ItemStatus
+	}{
+		{`{"answer":"try again"}`, http.StatusOK, flow.ItemDeploying},
+		{`{"choice":"run-again","answer":"try again"}`, http.StatusOK, flow.ItemDeploying},
+		{`{"choice":"fix-forward","answer":"patch it"}`, http.StatusConflict, flow.ItemDeploying},
+		{`{"choice":"deploy-done","answer":"ran it by hand"}`, http.StatusOK, flow.ItemDone},
+		{`{"choice":"drop","answer":"not needed"}`, http.StatusOK, flow.ItemDropped},
+		{`{"choice":"release-done","answer":"x"}`, http.StatusBadRequest, flow.ItemDeploying},
+		{`{"choice":"nonsense","answer":"x"}`, http.StatusBadRequest, flow.ItemDeploying},
+	} {
+		t.Run(c.body, func(t *testing.T) {
+			eng, flag := failedDeployEngine(t, operatedConfig(), store.NewMemory(), nil)
+			before := eng.LastSeq()
+			req := httptest.NewRequest("POST", "/v1/flags/"+flag+"/resolve", strings.NewReader(c.body))
+			req.Header.Set(api.HeaderActor, "pat")
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			api.Handler(eng).ServeHTTP(rec, req)
+			if rec.Code != c.code {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+			var status flow.ItemStatus
+			var open bool
+			eng.View(func(st *flow.State) { status, open = st.Items["I1"].Status, !st.Flags[flag].Closed })
+			if status != c.status || open != (c.code != http.StatusOK) {
+				t.Fatal(status, open)
+			}
+			if c.code != http.StatusOK && eng.LastSeq() != before {
+				t.Fatal("a refused choice wrote events")
+			}
+		})
+	}
+}
+
+func TestFailedDeployChoicePermissionHTTP(t *testing.T) {
+	for _, choice := range []string{flow.DeployChoiceDeployDone, flow.DeployChoiceDrop} {
+		for _, allowed := range []string{"pat", "approver", "operator"} {
+			t.Run(choice+"/"+allowed, func(t *testing.T) {
+				issuer := oidctest.New(t)
+				cfg := flow.DefaultConfig()
+				cfg.Operators = []string{"operator"}
+				storage := store.NewMemory()
+				now := time.Now()
+				clock := func() time.Time { return now }
+				eng, flag := failedDeployEngine(t, cfg, storage, clock)
+				must := boardRequireResult(t)
+				must(eng.AddCollaborator(t.Context(), "operator", "", "default", "pat"))
+				must(eng.AddCollaborator(t.Context(), "operator", "", "default", "sam"))
+				must(eng.CreateWorkstream(t.Context(), "other-owner", "", "other", flow.PartialLimits{}))
+				must(eng.AddCollaborator(t.Context(), "other-owner", "", "other", "lee"))
+				must(eng.SyncBacklog(t.Context(), "operator", "", "other", []flow.BacklogItem{{Ref: "ACME-2", Title: "Other", Owner: "other-owner"}}))
+				claim, err := eng.ClaimPlan(t.Context(), "lee", "", "planner", "other", "I2")
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg.SignIn = true
+				eng, err = flow.NewEngine(t.Context(), cfg, storage, clock)
+				if err != nil {
+					t.Fatal(err)
+				}
+				svc := api.NewService(api.AuthOptions{Authenticator: oidc.Issuers{issuer.URL: {Keys: &oidc.KeySet{Issuer: issuer.URL}, Audience: "metronome", Mapping: oidc.Mapping{Claim: "preferred_username"}}}})
+				svc.Ready(eng, storage)
+				post := func(actor, key, body string, want int) {
+					t.Helper()
+					token := claim.RunToken
+					if actor != "run-token" {
+						token = oidctest.Sign(t, "RS256", "first", map[string]any{"iss": issuer.URL, "aud": "metronome", "exp": time.Now().Add(time.Hour).Unix(), "sub": actor + "-id", "preferred_username": actor})
+					}
+					var snapshot, after []byte
+					eng.View(func(st *flow.State) { snapshot, _ = json.Marshal(st) })
+					before := eng.LastSeq()
+					req := httptest.NewRequest("POST", "/v1/flags/"+flag+"/resolve", strings.NewReader(body))
+					req.Header.Set("Authorization", "Bearer "+token)
+					req.Header.Set(api.HeaderRequestID, key)
+					rec := httptest.NewRecorder()
+					svc.ServeHTTP(rec, req)
+					if rec.Code != want {
+						t.Fatalf("%s: %d %s", actor, rec.Code, rec.Body)
+					}
+					if want == http.StatusForbidden {
+						eng.View(func(st *flow.State) { after, _ = json.Marshal(st) })
+						if eng.LastSeq() != before || string(snapshot) != string(after) {
+							t.Fatal("refusal changed state or expired a lease")
+						}
+						if actor != "run-token" && !strings.Contains(rec.Body.String(), "role") {
+							t.Fatal("refusal omitted required role", rec.Body)
+						}
+					}
+				}
+				chosen := `{"choice":"` + choice + `","answer":"decided"}`
+				if allowed == "pat" {
+					post("run-token", "choose", chosen, http.StatusForbidden)
+					post("run-token", "choose", `{"choice":"run-again","answer":"again"}`, http.StatusForbidden)
+					must(eng.RemoveCollaborator(t.Context(), "operator", "", "default", "pat"))
+					now = now.Add(2 * cfg.Lease)
+					for _, actor := range []string{"visitor", "sam", "lee", "pat"} {
+						post(actor, "choose", chosen, http.StatusForbidden)
+					}
+					must(eng.AddCollaborator(t.Context(), "operator", "", "default", "pat"))
+				}
+				post(allowed, "choose", chosen, http.StatusOK)
+				post(allowed, "choose", chosen, http.StatusOK)
+				if allowed == "pat" {
+					must(eng.RemoveCollaborator(t.Context(), "operator", "", "default", "pat"))
+					post(allowed, "choose", chosen, http.StatusForbidden)
+				}
+			})
+		}
+	}
+}
+
+func TestFailedDeployChoiceRouteStaleOwnerPin(t *testing.T) {
+	for _, c := range []struct {
+		body   string
+		code   int
+		status flow.ItemStatus
+	}{
+		{`{"owner":"pat","choice":"deploy-done","answer":"ran it by hand"}`, http.StatusConflict, flow.ItemDeploying},
+		{`{"owner":"pat","choice":"drop","answer":"not needed"}`, http.StatusConflict, flow.ItemDeploying},
+		{`{"owner":"pat","choice":"run-again","answer":"try again"}`, http.StatusConflict, flow.ItemDeploying},
+		{`{"owner":"grace","choice":"deploy-done","answer":"ran it by hand"}`, http.StatusOK, flow.ItemDone},
+		{`{"owner":"grace","choice":"drop","answer":"not needed"}`, http.StatusOK, flow.ItemDropped},
+		{`{"choice":"deploy-done","answer":"ran it by hand"}`, http.StatusOK, flow.ItemDone},
+	} {
+		t.Run(c.body, func(t *testing.T) {
+			eng, flag := failedDeployEngine(t, operatedConfig(), store.NewMemory(), nil)
+			boardRequireResult(t)(eng.SetOwner(t.Context(), "pat", "", "I1", "grace"))
+			before := eng.LastSeq()
+			req := httptest.NewRequest("POST", "/v1/flags/"+flag+"/resolve", strings.NewReader(c.body))
+			req.Header.Set(api.HeaderActor, "operator")
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			api.Handler(eng).ServeHTTP(rec, req)
+			if rec.Code != c.code {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+			var status flow.ItemStatus
+			var open bool
+			eng.View(func(st *flow.State) { status, open = st.Items["I1"].Status, !st.Flags[flag].Closed })
+			if status != c.status || open != (c.code != http.StatusOK) {
+				t.Fatal(status, open)
+			}
+			if c.code != http.StatusOK && eng.LastSeq() != before {
+				t.Fatal("a stale confirmation wrote events")
+			}
+		})
+	}
+}

@@ -50,6 +50,9 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 	if path, err := d.Release.Check(); issues.Add(path, err) {
 		return WorkstreamDefaults{}
 	}
+	if path, err := d.FlowHealth.Check(); issues.Add(path, err) {
+		return WorkstreamDefaults{}
+	}
 	var gate *PlanGate
 	if d.PlanGate != nil {
 		d.PlanGate.Check(issues.Scope("plan_gate", ""))
@@ -68,7 +71,7 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 		Release:    selectSettings(releaseFields, d.Release, resolveSettings(releaseFields, defaultReleaseSettings, d.Release)),
 		PlanGate:   gate,
 		Limits:     selectSettings(limitFields, d.Limits, limits),
-		FlowHealth: selectSettings(flowHealthFields, d.FlowHealth, resolveSettings(flowHealthFields, FlowHealthSettings{}, d.FlowHealth)),
+		FlowHealth: selectSettings(flowHealthFields, d.FlowHealth, resolveSettings(flowHealthFields, defaultFlowHealthSettings, d.FlowHealth)),
 	}
 }
 

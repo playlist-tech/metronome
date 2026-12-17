@@ -672,8 +672,8 @@ func TestAskAnswerUserCapPreservesSubmissionAndReplay(t *testing.T) {
 	}
 }
 
-func TestAnswerModalOffersReleaseChoicesOnlyWhenAsked(t *testing.T) {
-	for _, choices := range []bool{false, true} {
+func TestAnswerModalOffersChoicesOnlyWhenAskedAndPreselectsNone(t *testing.T) {
+	for _, choices := range [][]string{nil, flow.ReleaseChoices, flow.DeployChoices} {
 		var captured string
 		client := NewWithTransport("test", askTransport(func(req *http.Request) (*http.Response, error) {
 			body, err := io.ReadAll(req.Body)
@@ -707,7 +707,10 @@ func TestAnswerModalOffersReleaseChoicesOnlyWhenAsked(t *testing.T) {
 			t.Fatal(err)
 		}
 		blocks := body.View.Blocks
-		if !choices {
+		if strings.Contains(captured, "initial_option") {
+			t.Fatal("a choice is preselected", captured)
+		}
+		if choices == nil {
 			if len(blocks) != 2 || blocks[1].BlockID != answerBlock {
 				t.Fatal("plain modal changed", captured)
 			}
@@ -721,7 +724,7 @@ func TestAnswerModalOffersReleaseChoicesOnlyWhenAsked(t *testing.T) {
 		for _, option := range menu.Options {
 			got = append(got, option.Value)
 		}
-		if menu.Type != "static_select" || menu.ActionID != choiceInput || menu.InitialOption.Value != flow.ReleaseChoiceRunAgain || !reflect.DeepEqual(got, flow.ReleaseChoices) {
+		if menu.Type != "static_select" || menu.ActionID != choiceInput || menu.InitialOption.Value != "" || !reflect.DeepEqual(got, choices) {
 			t.Fatal(menu)
 		}
 	}
@@ -751,20 +754,26 @@ func TestAnswerSubmissionChoiceShapeAndEngineGuard(t *testing.T) {
 	principal := flow.SlackDecision{Team: "T123", User: "U123", Channel: "D123", TS: "123.0001"}
 	for _, c := range []struct {
 		name    string
-		choices bool
+		choices []string
 		submit  func(t *testing.T, handle string) interaction
 		want    string
 	}{
-		{"menu shown, no choice sent", true, func(t *testing.T, h string) interaction { return answerSubmission(t, h, "x") }, refusedReply},
-		{"menu not shown, choice sent", false, func(t *testing.T, h string) interaction {
+		{"menu shown, no choice sent", flow.ReleaseChoices, func(t *testing.T, h string) interaction { return answerSubmission(t, h, "x") }, refusedReply},
+		{"menu not shown, choice sent", nil, func(t *testing.T, h string) interaction {
 			return choiceSubmission(t, h, flow.ReleaseChoiceRunAgain, "x")
 		}, refusedReply},
-		{"fix forward on an ask that is not a failed release", true, func(t *testing.T, h string) interaction {
+		{"fix forward on an ask that is not a failed release", flow.ReleaseChoices, func(t *testing.T, h string) interaction {
 			return choiceSubmission(t, h, flow.ReleaseChoiceFixForward, "x")
 		}, refusedReply},
-		{"drop on an ask that is not a failed release", true, func(t *testing.T, h string) interaction { return choiceSubmission(t, h, flow.ReleaseChoiceDrop, "x") }, refusedReply},
-		{"unknown choice", true, func(t *testing.T, h string) interaction { return choiceSubmission(t, h, "nonsense", "x") }, refusedReply},
-		{"run again is a plain answer", true, func(t *testing.T, h string) interaction {
+		{"drop on an ask that is not a failed release", flow.ReleaseChoices, func(t *testing.T, h string) interaction { return choiceSubmission(t, h, flow.ReleaseChoiceDrop, "x") }, refusedReply},
+		{"deploy done on an ask that is not a failed deploy", flow.DeployChoices, func(t *testing.T, h string) interaction {
+			return choiceSubmission(t, h, flow.DeployChoiceDeployDone, "x")
+		}, refusedReply},
+		{"a choice the menu did not offer", flow.ReleaseChoices, func(t *testing.T, h string) interaction {
+			return choiceSubmission(t, h, flow.DeployChoiceDeployDone, "x")
+		}, refusedReply},
+		{"unknown choice", flow.ReleaseChoices, func(t *testing.T, h string) interaction { return choiceSubmission(t, h, "nonsense", "x") }, refusedReply},
+		{"run again is a plain answer", flow.ReleaseChoices, func(t *testing.T, h string) interaction {
 			return choiceSubmission(t, h, flow.ReleaseChoiceRunAgain, "x")
 		}, ""},
 	} {
@@ -951,5 +960,113 @@ func TestSlackUnroledFailedReleaseOwnerCanRunAgain(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func deployAskFixture(t *testing.T, result flow.DeployResult) (*deliveryFixture, flow.SlackAsk) {
+	t.Helper()
+	f := newDeliveryFixture(t, "pat")
+	ctx := t.Context()
+	f.ok(f.engine.SetReleaseSettings(ctx, "pat", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{Deploy: new(true)}))
+	f.ok(f.engine.StartPlan(ctx, "test", "", "", "I1"))
+	f.ok(f.engine.ProposePlan(ctx, "test", "", "I1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, ""))
+	tier := 2
+	f.ok(f.engine.ApprovePlan(ctx, "pat", "", "I1", &tier))
+	claim, ok := flow.ClaimFrom(f.ok(f.engine.Claim(ctx, "laptop", "", "laptop", "", "")))
+	if !ok {
+		t.Fatal("no slice claimed")
+	}
+	slice := claim.SliceID
+	f.ok(f.engine.Submit(ctx, "runner", "", claim.RunID, "metronome/"+slice))
+	f.ok(f.engine.PROpened(ctx, "github", "", slice, "acme/app", 10, "sha"))
+	f.ok(f.engine.ChecksCompleted(ctx, "github", "", slice, "sha", true))
+	f.ok(f.engine.ReadyForReview(ctx, "github", "", slice))
+	f.ok(f.engine.PRApproved(ctx, "github", "", slice, "sha", "rev"))
+	f.ok(f.engine.PRMerged(ctx, "github", "", slice, ""))
+	for _, other := range f.engine.SlackAsks() {
+		f.ok(f.engine.ResolveFlag(ctx, "pat", "", other.FlagID, "answered on the board"))
+	}
+	deploy, _, ok := flow.DeployClaimFrom(f.ok(f.engine.ClaimDeploy(ctx, "runner", "", flow.DeployClaimRequest{Runner: "watcher"})))
+	if !ok {
+		t.Fatal("no deploy run")
+	}
+	f.ok(f.engine.ReportDeploy(ctx, "runner", "", deploy.RunID, result, false))
+	for _, ask := range f.engine.SlackAsks() {
+		if ask.Action == "answer" {
+			return f, ask
+		}
+	}
+	t.Fatal("the deploy ask is not offered in Slack")
+	return nil, flow.SlackAsk{}
+}
+
+var slackDeployFailed = flow.DeployResult{Verdict: flow.VerdictFailed, Summary: "Schema publish failed"}
+
+func TestSlackFailedDeployAskOffersAndAppliesChoices(t *testing.T) {
+	for _, choice := range flow.DeployChoices {
+		t.Run(choice, func(t *testing.T) {
+			f, ask := deployAskFixture(t, slackDeployFailed)
+			recordAnswer(f, ask)
+			wire := newSocketWire(t, f)
+			if got := wire.bot.decide(t.Context(), f.engine, f.config, answerClick(t, ask)); got != "" {
+				t.Fatal(got)
+			}
+			body := receive(t, wire.ctx, wire.views)
+			view := string(body["view"])
+			if !strings.Contains(view, choiceInput) || !strings.Contains(view, flow.DeployChoiceDeployDone) || strings.Contains(view, flow.ReleaseChoiceReleaseDone) {
+				t.Fatal("the modal has no deploy choice menu", view)
+			}
+			if strings.Contains(view, "initial_option") {
+				t.Fatal("a deploy choice is preselected", view)
+			}
+			before := f.engine.LastSeq()
+			submit := choiceSubmission(t, openedHandle(t, body), choice, "the reason")
+			got := wire.bot.decide(t.Context(), f.engine, f.config, submit)
+			var item flow.Item
+			var open bool
+			f.engine.View(func(s *flow.State) {
+				item = *s.Items["I1"]
+				open = !s.Flags[ask.FlagID].Closed
+			})
+			switch choice {
+			case flow.DeployChoiceRunAgain:
+				if got != "" || item.Status != flow.ItemDeploying || open {
+					t.Fatal(got, item.Status, open)
+				}
+				f.ok(f.engine.ClaimDeploy(t.Context(), "runner", "", flow.DeployClaimRequest{Runner: "watcher"}))
+			case flow.DeployChoiceFixForward:
+				if got != refusedReply || item.Status != flow.ItemDeploying || !open || f.engine.LastSeq() != before {
+					t.Fatal(got, item.Status, open)
+				}
+			case flow.DeployChoiceDeployDone:
+				if got != "" || item.Status != flow.ItemDone || open {
+					t.Fatal(got, item.Status, open)
+				}
+			case flow.DeployChoiceDrop:
+				if got != "" || item.Status != flow.ItemDropped || open {
+					t.Fatal(got, item.Status, open)
+				}
+			}
+		})
+	}
+}
+
+func TestSlackDeployAskThatIsNotAFailureHasNoMenu(t *testing.T) {
+	f, ask := deployAskFixture(t, flow.DeployResult{Verdict: flow.VerdictNeedsPerson, Ask: "Approve the production window"})
+	recordAnswer(f, ask)
+	wire := newSocketWire(t, f)
+	if got := wire.bot.decide(t.Context(), f.engine, f.config, answerClick(t, ask)); got != "" {
+		t.Fatal(got)
+	}
+	body := receive(t, wire.ctx, wire.views)
+	if view := string(body["view"]); strings.Contains(view, choiceInput) {
+		t.Fatal("a needs-person deploy ask shows the choice menu", view)
+	}
+	before := f.engine.LastSeq()
+	principal := flow.SlackDecision{Team: "T123", User: "U123", Channel: "D123", TS: "123.0001"}
+	for _, choice := range []string{flow.DeployChoiceDeployDone, flow.DeployChoiceDrop, flow.DeployChoiceFixForward} {
+		if _, err := f.engine.AnswerSlackAskChoice(t.Context(), "pat", ask.FlagID, ask.OwnedSeq, choice, "x", principal); err == nil || f.engine.LastSeq() != before {
+			t.Fatal("a deploy choice was accepted on an ask that is not a failed deploy", choice, err)
+		}
 	}
 }

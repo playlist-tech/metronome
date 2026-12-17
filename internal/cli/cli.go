@@ -109,8 +109,8 @@ Workstreams:
   workstream set NAME --notify NOTIFIER=DESTINATION[@new_cluster|@escalation|@both] ... | --no-notify
         default notification targets that new watchers in this workstream copy; see docs/intake.md#watcher-notifications
   workstream set NAME --refine-confirm-above N  a person accepts Refine decisions for tiers above N (-1 to 3, default 1)
-  workstream set NAME --flow-health CHECK=on|off ... --flow-health-open-item CHECK=on|off ...
-        turn flow-health checks (stopped_loops, stage_age, drop_streak) on or off, and choose whether a finding also opens a Backlog item; see docs/configuration.md#flow-health
+  workstream set NAME --flow-health CHECK=on|off ... --flow-health-open-item CHECK=on|off ... --flow-health-threshold drop_streak=N
+        turn flow-health checks (stopped_loops, stage_age, drop_streak) on or off, choose whether a finding also opens a Backlog item, and set how many dropped runs in a row fire drop_streak (default 3); see docs/configuration.md#flow-health
   workstream set NAME --repos OWNER/NAME,... set or clear planning repositories
   workstream set NAME --groups NAME,...      set or clear workstream groups
   workstream set NAME --stages STAGE,... [--stage-skips "STAGE:max_tier=N,label=NAME,criteria=present|none;..."]
@@ -260,6 +260,7 @@ People:
   handoff take-back H             restore the previous assignments from handoff H
   owner ITEM WHO                  change an item's owner (current owner or instance operator); open asks to the old owner move
   answer [--choice CHOICE] FLAG TEXT   CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
+                                CHOICE (failed-deploy asks): run-again, fix-forward, deploy-done, drop
   proposal answer FLAG TEXT [--note TEXT]
   proposal approve-plan ITEM [--tier N] [--note TEXT]
   proposal list [--all] | show ID | confirm ID [--yes]
@@ -2272,13 +2273,35 @@ func (a *app) submit(ctx context.Context, args []string) error {
 }
 
 func (a *app) answer(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("answer", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	choice := fs.String("choice", "", "failed-release choice: "+strings.Join(flow.ReleaseChoices, ", "))
-	if err := fs.Parse(args); err != nil || fs.NArg() != 2 {
+	fs := newFlags("answer")
+	choice := fs.String("choice", "", "failed-release choice: "+strings.Join(flow.ReleaseChoices, ", ")+"; failed-deploy choice: "+strings.Join(flow.DeployChoices, ", "))
+	if err := fs.Parse(args); err != nil {
 		return usagef("usage: answer [--choice CHOICE] FLAG TEXT")
 	}
-	return a.post(ctx, "/v1/flags/"+escapePathSegment(fs.Arg(0))+"/resolve", api.AnswerRequest{Answer: fs.Arg(1), Choice: *choice})
+	rest := fs.Args()
+	if len(rest) > 1 && *choice == "" {
+		if value, tail, ok := choiceAfterFlag(rest[1:]); ok {
+			*choice, rest = value, append([]string{rest[0]}, tail...)
+		}
+	}
+	if len(rest) != 2 {
+		return usagef("usage: answer [--choice CHOICE] FLAG TEXT")
+	}
+	return a.post(ctx, "/v1/flags/"+escapePathSegment(rest[0])+"/resolve", api.AnswerRequest{Answer: rest[1], Choice: *choice})
+}
+
+func choiceAfterFlag(args []string) (string, []string, bool) {
+	switch {
+	case args[0] == "-choice" || args[0] == "--choice":
+		if len(args) < 2 {
+			return "", nil, false
+		}
+		return args[1], args[2:], true
+	case strings.HasPrefix(args[0], "-choice=") || strings.HasPrefix(args[0], "--choice="):
+		_, value, _ := strings.Cut(args[0], "=")
+		return value, args[1:], true
+	}
+	return "", nil, false
 }
 
 func (a *app) runOnly(ctx context.Context, args []string, name, action string) error {
@@ -2752,6 +2775,9 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		fs.Func("flow-health-open-item", "", func(value string) error {
 			return setFlowHealthFlag(&flowHealth, value, func(check *flow.PartialFlowHealthCheck) **bool { return &check.OpenItem })
 		})
+		fs.Func("flow-health-threshold", "", func(value string) error {
+			return setFlowHealthThresholdFlag(&flowHealth, value)
+		})
 		repos = fs.String("repos", "", "")
 		groups = fs.String("groups", "", "")
 		stages = fs.String("stages", "", "")
@@ -2811,13 +2837,13 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			rankConfirmSet = rankConfirmSet || f.Name == "rank-confirm-above"
 			refineConfirmSet = refineConfirmSet || f.Name == "refine-confirm-above"
 			notifySet = notifySet || f.Name == "notify" || f.Name == "no-notify"
-			if f.Name == "flow-health" || f.Name == "flow-health-open-item" {
+			if f.Name == "flow-health" || f.Name == "flow-health-open-item" || f.Name == "flow-health-threshold" {
 				flowHealthFlags++
 			}
 		})
 		if flowHealthFlags > 0 {
 			if fs.NFlag() != flowHealthFlags {
-				return usagef("--flow-health and --flow-health-open-item cannot be combined with other settings")
+				return usagef("--flow-health, --flow-health-open-item and --flow-health-threshold cannot be combined with other settings")
 			}
 			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/flow-health", flowHealth)
 		}

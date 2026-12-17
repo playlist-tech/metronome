@@ -234,6 +234,13 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   `stopped_loops` check uses the loop's name as the key. Its notification is sent once per window while the loop
   stays stopped or failing, and sent again when the finding has cleared, because the loop ran again, and then fires
   once more, even inside the window. See [stopped loops](configuration.md#stopped-loops).
+  A notify-only [`drop_streak`](configuration.md#drop-streak) finding is the one exception to once per window:
+  it notifies once per streak, so a streak that lasts past 24 hours does not notify again and one that clears
+  when a run reports or is superseded and then fires again notifies again within 24 hours. A streak counts as notified only
+  once a notifier has delivered it to at least one target, recorded as `flow_health_notified`; if every
+  notifier fails, it notifies again once 24 hours have passed since that notice, not every round, until
+  one delivers; a streak that clears and fires again within those 24 hours waits for them too. Its notification's `link` is the
+  board page of the item the slice or item belongs to, `item_id` stays empty and `opened_item` false.
 
 ### Migrate open items to a stored source
 

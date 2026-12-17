@@ -457,7 +457,7 @@ func (s *State) apply(e Event) error {
 		return s.applyFinding(e)
 	case EvFindingReacted:
 		return s.applyFindingReaction(e)
-	case EvWatchNotified, EvWorkstreamNotifySet:
+	case EvWatchNotified, EvWorkstreamNotifySet, EvFlowHealthNotified:
 		return s.applyWatchNotify(e)
 	case EvWorkstreamFlowHealthSet:
 		return s.applyFlowHealth(e)
@@ -1155,6 +1155,12 @@ func (s *State) apply(e Event) error {
 			s.Flags[p.FlagID].DroppedPR = &observation
 		}
 		s.slackAskOwners[p.FlagID] = []slackAskOwner{{person: p.Owner, seq: e.Seq}}
+		if p.Subject.Kind == SubjectItem && p.Ask == AskDecide {
+			if it := s.Items[p.Subject.ID]; it != nil && it.Status == ItemDeploying && it.Deploy != nil && it.Deploy.failurePending {
+				it.Deploy.Failure, it.Deploy.failurePending = p.FlagID, false
+				s.Flags[p.FlagID].deployFailure = true
+			}
+		}
 		if p.Subject.Kind == SubjectItem && p.Ask == AskApprove && s.lastEvent.Type == EvPlanProposed {
 			var plan planProposed
 			if err := json.Unmarshal(s.lastEvent.Data, &plan); err != nil {
@@ -1213,6 +1219,9 @@ func (s *State) apply(e Event) error {
 			it := s.Items[f.Subject.ID]
 			if it != nil && it.ReleaseFailure == f.ID {
 				it.ReleaseFailure = ""
+			}
+			if it != nil && it.Deploy != nil && it.Deploy.Failure == f.ID {
+				it.Deploy.Failure = ""
 			}
 			if it != nil && it.Status == ItemDeploying && it.Deploy != nil && p.Resolution == flagAnswered {
 				it.Deploy.Answered = true
