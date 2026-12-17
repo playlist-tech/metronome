@@ -73,6 +73,10 @@ function nextStepAction(item: Item, slices: Slice[], flags: Ask[], lookup: Looku
   }
   if (item.status === 'deploying' && answerable && answerable.id === item.deploy_failure) {
     const flag = shellArg(answerable.id);
+    if (item.deploy_choices && !item.deploy_choices.includes('run-again')) {
+      return [`metronome answer --choice deploy-done ${flag} "TEXT"`,
+        `Deploy failed again with the same result: ${item.deploy?.line || 'no summary given'}. run-again is withdrawn; waiting for ${answerable.owner} to choose on ${answerable.id}: ${item.deploy_choices.join(', ')} (metronome answer --choice CHOICE ${flag} "TEXT").`];
+    }
     return [`metronome answer ${flag} "ANSWER"`,
       `Deploy failed: ${item.deploy?.line || 'no summary given'}. Waiting for ${answerable.owner} to choose on ${answerable.id}: run-again (a plain answer), fix-forward, deploy-done or drop (metronome answer --choice CHOICE ${flag} "TEXT").`,
       `metronome answer --choice deploy-done ${flag} "TEXT"`];

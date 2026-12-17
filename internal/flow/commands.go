@@ -1297,6 +1297,9 @@ func (d *decider) resolveFlag(f *Flag, answer, owner string) error {
 	if owner != "" && f.Owner != owner {
 		return fail(CodeConflict, "flag %s is owned by %s, not %s", f.ID, f.Owner, owner)
 	}
+	if err := d.s.checkDeployRunAgain(f.ID); err != nil {
+		return err
+	}
 	if sl := d.s.Slices[f.Subject.ID]; f.Subject.Kind == SubjectSlice && sl != nil && sl.TriageAsk != nil && sl.TriageAsk.FlagID == f.ID && !sl.TriageAsk.Closed {
 		if sl.TriageAsk.HasThreads {
 			return fail(CodeConflict, "%s", ReplyAskRefusal(d.s.Workstreams[sl.Workstream].ReviewSettings().Command))

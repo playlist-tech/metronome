@@ -194,7 +194,7 @@ func (c *Client) answerAsk(ctx context.Context, eng *flow.Engine, cfg instance.C
 	case eng.IsReleaseFailureAsk(receipt.FlagID):
 		modal.Choices = flow.ReleaseChoices
 	case eng.IsDeployFailureAsk(receipt.FlagID):
-		modal.Choices = flow.DeployChoices
+		modal.Choices = eng.DeployFailureChoices(receipt.FlagID)
 	}
 	handle, ok := c.allocateAnswerModal(modal)
 	if !ok {

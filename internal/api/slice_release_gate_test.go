@@ -36,7 +36,7 @@ func TestReleaseSettingsRoutePartial(t *testing.T) {
 		t.Fatal(err)
 	}
 	var streams []flow.WorkstreamView
-	if err := client.Get(t.Context(), "/v1/workstreams", &streams); err != nil || len(streams) != 1 || streams[0].Release != (flow.ReleaseSettings{ClaimTiers: "all"}) {
+	if err := client.Get(t.Context(), "/v1/workstreams", &streams); err != nil || len(streams) != 1 || streams[0].Release != (flow.ReleaseSettings{ClaimTiers: "all", DeployRetryLimit: flow.DefaultDeployRetryLimit}) {
 		t.Fatal(streams, err)
 	}
 	if streams[0].Sources["release.claim_tiers"] != flow.SettingSourceWorkstream || streams[0].Sources["release.slice_gate"] != flow.SettingSourceWorkstream {
@@ -46,7 +46,7 @@ func TestReleaseSettingsRoutePartial(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not yet implemented") {
 		t.Fatal(err)
 	}
-	if err := client.Get(t.Context(), "/v1/workstreams", &streams); err != nil || len(streams) != 1 || streams[0].Release != (flow.ReleaseSettings{ClaimTiers: "all"}) {
+	if err := client.Get(t.Context(), "/v1/workstreams", &streams); err != nil || len(streams) != 1 || streams[0].Release != (flow.ReleaseSettings{ClaimTiers: "all", DeployRetryLimit: flow.DefaultDeployRetryLimit}) {
 		t.Fatal(streams, err)
 	}
 }

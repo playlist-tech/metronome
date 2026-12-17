@@ -437,7 +437,8 @@ merge requirement.
   optional follow-up items. The verdict and evidence apply to every item in the build. `waiting` closes
   the run and releases the lease; the item is not claimable until the wake time. `failed` and
   `needs_person` raise a decide ask for each item owner. The `failed` ask offers `run-again`, `fix-forward`,
-  `deploy-done` and `drop`, with no default; see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues).
+  `deploy-done` and `drop`, with no default; after `release.deploy_retry_limit` (default 2) failures in a row with
+  the same summary on the same build, `run-again` is withdrawn and the other three stay; see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues).
   `fix-forward` adds one follow-up slice through the plan gate and moves the item back to Executing; when it
   merges the item deploys again (forward-only `deploy_fix_forward` event). A run released or expired without a verdict counts
   a stall on each item; at 2 stalls the owner gets a decide ask and the build is not claimed again until it
@@ -4476,6 +4477,26 @@ refused with a conflict.
 
 `deploy_fix_forward` is a forward-only event: an older binary cannot replay a log that contains it. Logs written
 before it replay to identical state.
+
+Repeated identical failures are bounded by `release.deploy_retry_limit` (default `2`, `0` turns the bound off, at
+most `20`). Each `deploy_reported` event with verdict `failed` records, per item, how many failed results in a
+row the item's build has had with the same `summary`, including this one, in its `failed_repeats` data. The count
+starts again at 1 when the result's `build` or `summary` differs from the previous result's, and a result that is
+not a failure (or a new `deploy_started`, which starts a new deploy record) ends the run. Once the count reaches
+the limit, `run-again` is withdrawn from the failed-deploy ask: the ask names the count and the repeated summary
+and offers only `fix-forward`, `deploy-done` and `drop`; a plain answer and `run-again` are refused with a conflict
+through the CLI, `POST /v1/flags/{id}/resolve`, MCP `answer_ask` and Slack, whose Answer modal leaves `run-again`
+out; `/v1/board` lists the ask's remaining choices in `deploy_choices`, and the board's Deploy item shows
+`metronome answer --choice deploy-done FLAG "TEXT"` as the next step with the remaining choices in the explanation. A count that cannot be read (a
+`failed_repeats` value that is not a map of counts, or an entry that is missing or below 1) withdraws `run-again` too, and keeps it withdrawn for the next
+identical failure; this is the fail-closed rule the rework loop guard uses for an incomplete read. A
+`deploy_reported` event written before the count was recorded carries no `failed_repeats` and adds nothing to the
+count, so an old log replays to the same asks and items, and its open failed-deploy ask accepts a plain answer and
+every choice however many identical failures it ends with. Only failures recorded with `failed_repeats` count: the
+next identical failure after an old one counts 1. The limit is read when the ask is answered, so raising it or turning
+it off gives `run-again` back to an open ask, and lowering it withdraws `run-again` from an open ask whose question,
+fixed when it was raised, still offers it. The setting has the same meaning and default as the no-progress limit on
+repeated rework runs: when that limit is added, the two share one setting.
 
 ### Deploy repair time
 

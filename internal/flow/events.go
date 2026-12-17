@@ -580,7 +580,7 @@ func (s *State) apply(e Event) error {
 		}
 		s.Publishers[key] = cursor
 	case EvWorkstreamReleaseSet:
-		var p releaseSettingsSet
+		p := releaseSettingsSet{Settings: ReleaseSettings{DeployRetryLimit: DefaultDeployRetryLimit}}
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return err
 		}
