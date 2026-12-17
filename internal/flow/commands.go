@@ -1745,19 +1745,27 @@ func (e *Engine) ReleaseRun(ctx context.Context, actor, requestID, runID string,
 }
 
 func (e *Engine) ReleaseRunWith(ctx context.Context, actor, requestID, runID string, remoteTerminated bool, skillError ...string) (Result, error) {
-	return e.releaseRunWith(ctx, actor, requestID, runID, remoteTerminated, false, skillError...)
+	return e.releaseRunWith(ctx, actor, requestID, runID, remoteTerminated, false, GiveUp{}, skillError...)
+}
+
+func (e *Engine) ReleaseRunGivingUp(ctx context.Context, actor, requestID, runID string, remoteTerminated, interrupted bool, giveUp GiveUp, skillError ...string) (Result, error) {
+	return e.releaseRunWith(ctx, actor, requestID, runID, remoteTerminated, interrupted, giveUp, skillError...)
 }
 
 // ReleaseRunInterrupted releases a deploy run whose adapter was stopped by its own shutdown, so it is not counted as a stall.
 func (e *Engine) ReleaseRunInterrupted(ctx context.Context, actor, requestID, runID string, remoteTerminated bool, skillError ...string) (Result, error) {
-	return e.releaseRunWith(ctx, actor, requestID, runID, remoteTerminated, true, skillError...)
+	return e.releaseRunWith(ctx, actor, requestID, runID, remoteTerminated, true, GiveUp{}, skillError...)
 }
 
-func (e *Engine) releaseRunWith(ctx context.Context, actor, requestID, runID string, remoteTerminated, interrupted bool, skillError ...string) (Result, error) {
+func (e *Engine) releaseRunWith(ctx context.Context, actor, requestID, runID string, remoteTerminated, interrupted bool, giveUp GiveUp, skillError ...string) (Result, error) {
 	ctx = e.requirePermission(ctx, "run", Subject{ID: runID}, "")
 	message := ""
 	if len(skillError) > 0 {
 		message = skillError[0]
+	}
+	giveUp, err := giveUp.normalise(e.cfg.SafeIdentity)
+	if err != nil {
+		return Result{}, err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1791,7 +1799,7 @@ func (e *Engine) releaseRunWith(ctx context.Context, actor, requestID, runID str
 		if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
 			confirmed = false
 		}
-		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseReleased, RemoteTerminated: confirmed, Interrupted: interrupted})
+		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseReleased, RemoteTerminated: confirmed, Interrupted: interrupted, GiveUpReason: giveUp.Reason, ActNext: giveUp.ActNext})
 		if !interrupted {
 			d.noteDeployStall(r)
 		}

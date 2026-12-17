@@ -1,0 +1,49 @@
+package cli_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/jystringfellow/metronome/internal/flow"
+)
+
+func TestDropRecordsGiveUpReason(t *testing.T) {
+	e := newBriefEnv(t)
+	e.ok("sam", "next", "--runner", "laptop")
+	token := flow.RunTokenPrefix + "R1_" + strings.Repeat("a", 43)
+	for _, args := range [][]string{
+		{"--reason", strings.Repeat("x", 501)},
+		{"--reason", "two\nlines"},
+		{"--reason", "use " + token},
+		{"--reason", "ghp_" + strings.Repeat("A", 36)},
+		{"--reason", "fine", "--act-next", "reviewer"},
+	} {
+		out, code := e.run("sam", append([]string{"drop", "R1"}, args...)...)
+		if code == 0 {
+			t.Fatalf("drop %q succeeded: %s", args, out)
+		}
+		if strings.Contains(out, token) || strings.Contains(out, "ghp_") {
+			t.Fatalf("rejection reflected the credential: %s", out)
+		}
+		if run := e.runRecord("R1"); run.Closed {
+			t.Fatalf("rejected drop %q closed the run: %+v", args, run)
+		}
+	}
+	e.ok("sam", "drop", "R1", "--reason", "Needs a person to pick the schema", "--act-next", "owner")
+	if run := e.runRecord("R1"); !run.Closed || run.ClosedReason != flow.CloseReleased || run.GiveUpReason != "Needs a person to pick the schema" || run.ActNext != flow.ActNextOwner {
+		t.Fatalf("drop with reason: %+v", run)
+	}
+	e.ok("sam", "next", "--runner", "laptop")
+	e.ok("sam", "drop", "--act-next", "operator", "R2")
+	if run := e.runRecord("R2"); !run.Closed || run.GiveUpReason != "" || run.ActNext != flow.ActNextOperator {
+		t.Fatalf("drop with act-next only: %+v", run)
+	}
+	e.ok("sam", "next", "--runner", "laptop")
+	e.ok("sam", "drop", "R3")
+	if run := e.runRecord("R3"); !run.Closed || run.GiveUpReason != "" || run.ActNext != flow.ActNextRunner {
+		t.Fatalf("drop without flags: %+v", run)
+	}
+	if out, code := e.run("sam", "drop"); code != 2 || !strings.Contains(out, "usage: drop RUN [--reason TEXT]") {
+		t.Fatalf("drop usage: %d %s", code, out)
+	}
+}
