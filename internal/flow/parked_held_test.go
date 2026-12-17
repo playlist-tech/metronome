@@ -161,9 +161,7 @@ func TestParkedHeldAskLiftsWhenCriteriaChange(t *testing.T) {
 			if next.SliceID != c.SliceID {
 				t.Fatal(next)
 			}
-			if history := h.history(next.RunID); len(history.Asks) != 0 {
-				t.Fatalf("closed-without-answer ask carried into the brief: %+v", history.Asks)
-			}
+			wantLiftedAsk(t, h.history(next.RunID), id, "Which endpoint?", "criteria or plan changed")
 		})
 	}
 }
@@ -185,6 +183,84 @@ func TestParkedHeldAskLiftsWhenThePlanDecisionChanges(t *testing.T) {
 	}
 	if sl := h.slice(c.SliceID); sl.Status != flow.SliceQueued {
 		t.Fatal(sl)
+	}
+	next := h.claim("cloud")
+	if next.SliceID != c.SliceID {
+		t.Fatal(next)
+	}
+	wantLiftedAsk(t, h.history(next.RunID), id, "Which endpoint?", "criteria or plan changed")
+}
+
+// wantLiftedAsk checks that a run's brief history carries exactly the one previously timed-out question, with
+// the cause that lifted its hold recorded as the answer.
+func wantLiftedAsk(t *testing.T, history flow.SliceHistory, id, question, cause string) {
+	t.Helper()
+	if history.Reason != flow.ResumeAskTimedOut || len(history.Asks) != 1 {
+		t.Fatalf("history = %+v, want one carried ask", history)
+	}
+	ask := history.Asks[0]
+	if ask.ID != id || ask.Type != flow.AskAnswer || ask.Question != question || !strings.Contains(ask.Answer, cause) || ask.AnsweredAt.IsZero() {
+		t.Fatalf("ask = %+v, want %s %q lifted by %q", ask, id, question, cause)
+	}
+}
+
+func TestParkedHeldAskLiftedByARetryReasonIsCarriedIntoTheNextBrief(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	c, id := timedOutAnswerAsk(h)
+	h.ok(h.eng.Tick(ctx()))
+	wantParkedHeld(h, c.SliceID, id)
+	// The retry command is a separate change; its lift is recorded as a flag_resolved that closes the ask
+	// without an answer and carries the reason, so the state is built from that event directly.
+	reason := "retry: the v2 endpoint is the one to use"
+	data, err := json.Marshal(map[string]string{"flag_id": id, "answer": reason, "resolution": "closed_without_answer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.Append(ctx(), []flow.Event{{ID: "retry-lift", Type: flow.EvFlagResolved, At: h.clock.Now(), Actor: "pat", Data: data}}); err != nil {
+		t.Fatal(err)
+	}
+	h.eng = h.reload()
+	next := h.claim("cloud")
+	if next.SliceID != c.SliceID {
+		t.Fatal(next)
+	}
+	wantLiftedAsk(t, h.history(next.RunID), id, "Which endpoint?", reason)
+	if ask := h.history(next.RunID).Asks[0]; ask.AnsweredBy != "pat" {
+		t.Fatalf("ask = %+v", ask)
+	}
+}
+
+func TestParkedHeldAskLiftedByAnAnswerIsCarriedIntoTheNextBrief(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	c, id := timedOutAnswerAsk(h)
+	h.ok(h.eng.Tick(ctx()))
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", id, "the v2 one"))
+	next := h.claim("cloud")
+	if next.SliceID != c.SliceID {
+		t.Fatal(next)
+	}
+	wantLiftedAsk(t, h.history(next.RunID), id, "Which endpoint?", "the v2 one")
+}
+
+func TestTimedOutAskThatNeverHeldTheSliceIsStillLeftOutOfTheBrief(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	c, _ := timedOutAnswerAsk(h)
+	h.clock.advance(-time.Second)
+	h.ok(h.eng.ReviseCriteria(ctx(), "pat", "", criteriaRequest("I1.1", 0, "the v2 endpoint is used")))
+	h.clock.advance(time.Second)
+	h.ok(h.eng.Tick(ctx()))
+	next := h.claim("cloud")
+	if next.SliceID != c.SliceID {
+		t.Fatal(next)
+	}
+	if history := h.history(next.RunID); len(history.Asks) != 0 {
+		t.Fatalf("timed-out ask carried into the brief: %+v", history.Asks)
 	}
 }
 
@@ -384,5 +460,58 @@ func TestEarlierAskWithAMovedBasisLetsALaterHeldAskLiftWhenItsBasisMoves(t *test
 	}
 	if next := h.claim("cloud"); next.SliceID != c.SliceID {
 		t.Fatal(next)
+	}
+}
+
+func TestLogBeforeLiftedAskBriefReplaysUnchanged(t *testing.T) {
+	file, err := os.Open("testdata/pre_parked_lift_brief.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	state := flow.NewState()
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 1<<20), 1<<20)
+	var lastRun string
+	for scanner.Scan() {
+		var event flow.Event
+		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
+			t.Fatal(err)
+		}
+		if err := state.Apply(event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Type == flow.EvSliceClaimed {
+			var claimed struct {
+				RunID string `json:"run_id"`
+			}
+			if err := json.Unmarshal(event.Data, &claimed); err != nil {
+				t.Fatal(err)
+			}
+			lastRun = claimed.RunID
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile("testdata/pre_parked_lift_brief.golden.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(append(got, '\n'), want) {
+		t.Fatalf("old log replayed to a different state:\n%s", got)
+	}
+	// The log holds one answered ask and one that timed out the old way (flag_timed_out, slice_parked): the
+	// last claim's brief carries the first and still leaves out the second.
+	asks := state.Runs[lastRun].History.Asks
+	if len(asks) != 1 || asks[0].Question != "Which endpoint?" || asks[0].Answer != "the v2 one" || asks[0].AnsweredBy != "pat" {
+		t.Fatalf("asks = %+v", asks)
+	}
+	if f := state.Flags["F3"]; f == nil || f.Outcome != "timed_out" || !f.ParkedAt.IsZero() {
+		t.Fatalf("flag = %+v", f)
 	}
 }

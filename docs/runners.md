@@ -200,7 +200,7 @@ The `history.reason` field explains why work is available again:
 | `lease_expired` | The previous run's lease expired. |
 | `dropped` | The previous run was dropped. |
 | `answered_ask` | The last open ask on the flagged slice was answered. |
-| `ask_timed_out` | An ask timed out and the slice parked. For an answer ask raised from a run, the slice stayed held until the ask was answered (the answer is in `asks`) or closed because the criteria or plan changed. |
+| `ask_timed_out` | An ask timed out and the slice parked. For an answer ask raised from a run, the slice stayed held until the ask was answered, retried with a reason, or closed because the criteria or plan changed. The question and what lifted the hold are in `asks`. |
 
 `rework` is true after failed checks, merge-related rework or review rework. `rework_reason` and its associated `failed_head`
 or `changes_requested_by` persist until the next submit or return to review after a fix outside a run, even if
@@ -209,6 +209,11 @@ a subsequent interruption changes `reason`.
 `pr` contains `repo`, `number` and `head_sha` for the recorded PR, or is `null` when absent. `asks` lists
 resolved asks on this slice in raised order, with `id`, `type`, `question`, `answer`, `answered_by` (empty
 if not recorded) and `answered_at` (RFC 3339 UTC). Open asks, timed-out asks, merge asks and item-level asks are excluded.
+The one exception is an answer ask that timed out and kept the slice parked and held. Once the hold lifts, the
+next brief for the resumed slice (`reason` is `ask_timed_out`) lists that question in `asks` with what lifted it
+in `answer`: the answer text when it was answered, the recorded reason when a retry lifted it, or
+`closed: the acceptance criteria or plan changed after the ask was raised` when a criteria or plan change did.
+Read it before starting; the question is the one the previous run was blocked on.
 Text output shows the resume reason and, when applicable, rework, previous work and answered asks.
 
 The brief is not the full context bundle. If `next` claims a slice but cannot read the brief, it fails and names the run.

@@ -608,6 +608,14 @@ func (f *Flag) answerTimedOut(now time.Time) bool {
 	return !f.Closed && f.Ask == AskAnswer && f.ParkedAt.IsZero() && !f.TimeoutAt.IsZero() && !now.Before(f.TimeoutAt)
 }
 
+// liftedParkedHold reports whether f is an answer ask that timed out, parked its slice and kept holding it
+// (slice_parked_held), and was then closed without an answer: by a retry with a reason or by a change to the
+// criteria or plan. Its recorded resolution is the cause that lifted the hold, and the next run's brief carries
+// it in place of an answer. A log written before slice_parked_held has no parked_at, so nothing changes for it.
+func (f *Flag) liftedParkedHold() bool {
+	return f.Ask == AskAnswer && !f.ParkedAt.IsZero() && f.Closed && f.resolution == flagClosedWithoutAnswer
+}
+
 func (s *State) askBasisMoved(f *Flag) bool {
 	sl := s.Slices[f.Subject.ID]
 	if f.Subject.Kind != SubjectSlice || sl == nil {
@@ -774,7 +782,7 @@ func (s *State) sliceHistory(sl *Slice, recorded *ReviewSettings) SliceHistory {
 	}
 	var flags []*Flag
 	for _, flag := range s.Flags {
-		if flag.resolution != flagClosedWithoutAnswer && !flag.withdrawn && flag.Subject.Kind == SubjectSlice && flag.Subject.ID == sl.ID && flag.Outcome == "resolved" && flag.Ask != AskAutoMergeHold && flag.Ask != AskMerge && flag.Ask != AskReview && flag.Ask != AskReply {
+		if (flag.resolution != flagClosedWithoutAnswer || flag.liftedParkedHold()) && !flag.withdrawn && flag.Subject.Kind == SubjectSlice && flag.Subject.ID == sl.ID && flag.Outcome == "resolved" && flag.Ask != AskAutoMergeHold && flag.Ask != AskMerge && flag.Ask != AskReview && flag.Ask != AskReply {
 			flags = append(flags, flag)
 		}
 	}
