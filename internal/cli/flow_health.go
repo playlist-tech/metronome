@@ -89,6 +89,7 @@ var flowHealthChecks = []flowHealthCheck{
 	{name: flow.FlowCheckStageAge, fire: stageAgeFindings, clears: true},
 	{name: flow.FlowCheckDropStreak, fire: dropStreakFires},
 	{name: flow.FlowCheckNoRunner, fire: noRunnerFires, clears: true},
+	{name: flow.FlowCheckSubmittedNoPR, fire: submittedNoPRFires, clears: true},
 }
 
 func dropStreakFires(input flowHealthInput) []flow.FlowFinding {
@@ -100,6 +101,12 @@ func dropStreakFires(input flowHealthInput) []flow.FlowFinding {
 func noRunnerFires(input flowHealthInput) []flow.FlowFinding {
 	var findings []flow.FlowFinding
 	input.eng.View(func(s *flow.State) { findings = s.NoRunnerFindings(input.workstream, input.now, input.dispatchers) })
+	return findings
+}
+
+func submittedNoPRFires(input flowHealthInput) []flow.FlowFinding {
+	var findings []flow.FlowFinding
+	input.eng.View(func(s *flow.State) { findings = s.SubmittedNoPRFindings(input.workstream, input.now) })
 	return findings
 }
 

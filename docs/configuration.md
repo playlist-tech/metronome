@@ -1637,8 +1637,9 @@ field's source in `sources`. Turning the check off clears any open ask on the ne
 ## Flow health
 
 `serve` runs a built-in `flow-health NAME` loop, of kind `flow_health`, every minute for each workstream in the
-instance file. It checks Metronome's own flow for the workstream with four checks: `stopped_loops`,
-`stage_age`, `drop_streak` and `no_runner`, and all four fire. Each check has two settings, both off by default:
+instance file. It checks Metronome's own flow for the workstream with five checks: `stopped_loops`,
+`stage_age`, `drop_streak`, `no_runner` and `submitted_no_pr`, and all five fire. Each check has two settings, both
+off by default:
 
 - `enabled`: run the check.
 - `open_item`: also open a Backlog item for a finding. Off means a finding only notifies the workstream's
@@ -1647,11 +1648,13 @@ instance file. It checks Metronome's own flow for the workstream with four check
   is full is dropped once per key per 24 hours, not once per round.
 
 `drop_streak` has a third setting, `threshold`: how many runs in a row must drop before it fires, 1 to 100,
-default 3.
+default 3. `submitted_no_pr` has a third setting too, `threshold`: how long a slice may stay submitted with no PR
+before it fires, off by default (see [submitted with no PR](#submitted-with-no-pr)).
 
-Each of the nine settings, named `flow_health.CHECK.enabled`, `flow_health.CHECK.open_item` and
-`flow_health.drop_streak.threshold`, resolves from the workstream's own value, then
-`workstream_defaults.flow_health`, then the built-in value (off, or 3 for the threshold):
+Each of these settings, named `flow_health.CHECK.enabled`, `flow_health.CHECK.open_item`,
+`flow_health.drop_streak.threshold` and `flow_health.submitted_no_pr.threshold`, resolves from the workstream's
+own value, then `workstream_defaults.flow_health`, then the built-in value (off, or 3 for the drop-streak
+threshold):
 
 ```json
 {"version": 1, "workstream_defaults": {"flow_health": {"stopped_loops": {"enabled": true}, "drop_streak": {"enabled": true, "threshold": 4}}}}
@@ -1663,16 +1666,17 @@ A workstream sets its own values at runtime:
 metronome workstream set NAME --flow-health stopped_loops=on --flow-health stage_age=off --flow-health-open-item stopped_loops=on
 metronome workstream set NAME --flow-health drop_streak=on --flow-health-threshold drop_streak=5
 metronome workstream set NAME --flow-health no_runner=on
+metronome workstream set NAME --flow-health submitted_no_pr=on --flow-health-threshold submitted_no_pr=4h
 ```
 
 The three flags repeat and combine with each other, but not with other settings. Over HTTP, post the same partial
-object to `POST /v1/workstreams/{name}/flow-health`, for example `{"stage_age": {"enabled": false}}` or
-`{"drop_streak": {"threshold": 5}}`. A field
+object to `POST /v1/workstreams/{name}/flow-health`, for example `{"stage_age": {"enabled": false}}`,
+`{"drop_streak": {"threshold": 5}}` or `{"submitted_no_pr": {"threshold": "4h"}}`. A field
 left out keeps its current value. `metronome workstream set NAME --inherit flow_health.stage_age.enabled`
 returns one field to the default. `workstream list --json` reports the effective `flow_health` object and each
 field's source in `sources`. Notifications follow the [watcher rules](intake.md#watcher-notifications), and loop
 health and the [Monitors dialog](board-stages.md) show each check's settings and current findings. Apart
-from `stage_age` and `no_runner`, which each send their own findings in a separate batch (see [stage age](#stage-age)), a round
+from `stage_age`, `no_runner` and `submitted_no_pr`, which each send their own findings in a separate batch (see [stage age](#stage-age)), a round
 records and notifies at most 100 findings; when the checks report more, `drop_streak` findings are held back
 first so other checks' findings, such as stopped loops, always go out. Among streaks, those a notifier has
 already delivered are held back before undelivered ones, so a streak past the first 100 still notifies. Loop
@@ -1761,6 +1765,44 @@ leaves Open, and the check never reads that timeout.
   out in later rounds; the round's summary ends with `N held back by the 100-per-round cap`. A finding that
   writes nothing, because it has no valid target or its item is muted and its Backlog item is open or waiting
   for Ready room, does not count toward the 100, so it cannot keep newer findings from going out.
+
+### Submitted with no PR
+
+`submitted_no_pr` fires for a slice that has stayed submitted, with no PR recorded for it, longer than its
+threshold. A submitted slice is one whose run reported its branch; it stays submitted until GitHub polling records
+the PR, which moves it to `pr_open`. Both states sit in the same Test column (or Review with Test off), so
+`stage_age` times them together and cannot tell a slice still waiting for its PR from one whose PR is open. This
+check can. Its threshold is off until you set it, so turning the check on does nothing until it has one:
+
+```json
+{"version": 1, "workstream_defaults": {"flow_health": {"submitted_no_pr": {"enabled": true, "threshold": "4h"}}}}
+```
+
+The threshold, `flow_health.submitted_no_pr.threshold`, is `off` or a whole-minute duration from `1m` to `720h`
+in Go's form, the same bounds as a stage-age threshold, and resolves from the workstream, then
+`workstream_defaults.flow_health`, then off. Set it at runtime with
+`metronome workstream set NAME --flow-health-threshold submitted_no_pr=4h` (or `=off`), or over HTTP with
+`{"submitted_no_pr": {"threshold": "4h"}}`, and return it to the default with
+`--inherit flow_health.submitted_no_pr.threshold`. Values are stored and listed as Go prints them, for example
+`4h0m0s`. It is not the stall timeout that SPEC.md section 12 leaves Open, and the check never reads that timeout.
+
+- **Which slices.** A slice whose status is `submitted` and which has no recorded PR. A slice resubmitted during
+  rework on a PR already recorded is not checked, and neither is a slice of an item flow health opened. Time counts
+  from the event that moved the slice into `submitted`, rebuilt from the event log on replay, not from the wall
+  clock at the time of the check.
+- **Finding.** The key is the slice ID (dedupe key value `submitted_no_pr.SLICE`), the tier is 1 and the summary
+  reads, for example, `acme/app#7 slice 1 submitted 6h ago with no PR, threshold 4h`. Its notification links to
+  the workstream's board, or to the Backlog item it opened when it opened one.
+- **Separate from stage age.** It has its own check name, dedupe key, summary and threshold, so a slice past both
+  its Test (or Review) stage-age threshold and this one raises both findings, and neither suppresses, dedupes or
+  clears the other. Recording the PR clears this finding and leaves a stage-age finding firing while the slice
+  stays in the column.
+- **Held, retried, capped.** Like a `stage_age` finding, it notifies once while it lasts, even past 24 hours, is
+  retried with back-off when every notifier fails, and each round works on at most 100 of them. The usual
+  notification rules, 24-hour window, muting and notify-only default apply.
+- **Clearing.** It clears when a PR is recorded for the slice (it moves to `pr_open`), when the slice leaves
+  `submitted` any other way, or when the check is turned off; the next time it fires it notifies again. The check
+  adds no event type: it is computed each round from the engine's state.
 
 ### Drop streak
 

@@ -79,6 +79,9 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 	if issues.Add("flow_health.stage_age.thresholds", flowHealth.StageAge.Thresholds.normalise()) {
 		return WorkstreamDefaults{}
 	}
+	if issues.Add("flow_health.submitted_no_pr.threshold", flowHealth.SubmittedNoPR.normalise()) {
+		return WorkstreamDefaults{}
+	}
 	if issues.Count() != before {
 		return WorkstreamDefaults{}
 	}

@@ -262,6 +262,14 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   blocking slice, so one blocker is one finding however many slices wait behind it, and it is held, retried and
   cleared like a stage-age finding. Its notification's `link` is the workstream's board, or the Backlog item it
   opened when `open_item` is on.
+  A [`submitted_no_pr`](configuration.md#submitted-with-no-pr) finding, off by default and inherited from
+  `workstream_defaults.flow_health` like the other checks, fires for a slice that has stayed submitted with no
+  recorded PR longer than `flow_health.submitted_no_pr.threshold`, which is off until set and takes the same values
+  as a stage-age threshold. It is timed from the slice's move into submitted and clears once a PR is recorded or
+  the slice leaves submitted. It is its own finding, keyed `submitted_no_pr.SLICE`, so a slice can raise it and a
+  `stage_age` finding at once without either hiding the other. It is held, retried and cleared like a stage-age
+  finding, and its notification's `link` is the workstream's board, or the Backlog item it opened when
+  `open_item` is on.
 
 ### Migrate open items to a stored source
 

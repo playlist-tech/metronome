@@ -82,6 +82,12 @@ like real ones, add their findings to Backlog.
     listed there, and parked is read from the slice's status, not from the stall timeout. The finding is gone
     after the first round once the slice is claimed, held, or something that could claim it is set up or
     checks in.
+    A [`submitted_no_pr`](configuration.md#submitted-with-no-pr) line reads `submitted_no_pr: off`,
+    `submitted_no_pr: notifies only` or `submitted_no_pr: opens Backlog items`, and each finding names a slice in
+    the Test column (or Review with Test off) that has been submitted longer than the check's threshold with no PR
+    recorded, for example `submitted_no_pr: notifies only, 1 finding: acme/app#7 slice 1 submitted 6h ago with no
+    PR, threshold 4h (tier 1)`. The same card can also be listed under `stage_age`; the two are separate findings.
+    The finding is gone after the first round once the slice's PR is recorded or it leaves submitted.
   - With none, it shows three sections: Ideas (error budget, dependency drift, flaky tests, support inbox and
     release hypotheses, each with one line), What a monitor is not (not a replacement for your observability, though
     it can notify through a notifier your team registers; not your tracker sync, not a runner, and never past

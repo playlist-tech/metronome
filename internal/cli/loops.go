@@ -577,6 +577,8 @@ func setFlowHealthFlag(settings *flow.PartialFlowHealth, value string, field fun
 		check = &settings.DropStreak.PartialFlowHealthCheck
 	case flow.FlowCheckNoRunner:
 		check = &settings.NoRunner
+	case flow.FlowCheckSubmittedNoPR:
+		check = &settings.SubmittedNoPR.PartialFlowHealthCheck
 	default:
 		return fmt.Errorf("unknown flow-health check %q; expected %s", name, strings.Join(flow.FlowHealthChecks, ", "))
 	}
@@ -605,12 +607,21 @@ func setStageAgeThresholdFlag(settings *flow.PartialFlowHealth, value string) er
 
 func setFlowHealthThresholdFlag(settings *flow.PartialFlowHealth, value string) error {
 	name, text, ok := strings.Cut(value, "=")
-	threshold, err := strconv.Atoi(text)
-	if !ok || err != nil {
-		return errors.New("expected drop_streak=N")
+	switch {
+	case !ok:
+		return errors.New("expected drop_streak=N or submitted_no_pr=DURATION|off")
+	case name == flow.FlowCheckSubmittedNoPR:
+		if strings.TrimSpace(text) == "" {
+			return errors.New("expected submitted_no_pr=DURATION|off")
+		}
+		settings.SubmittedNoPR.Threshold = &text
+		return nil
+	case name != flow.FlowCheckDropStreak:
+		return fmt.Errorf("flow-health check %q has no threshold; only %s and %s do", name, flow.FlowCheckDropStreak, flow.FlowCheckSubmittedNoPR)
 	}
-	if name != flow.FlowCheckDropStreak {
-		return fmt.Errorf("flow-health check %q has no threshold; only %s does", name, flow.FlowCheckDropStreak)
+	threshold, err := strconv.Atoi(text)
+	if err != nil {
+		return errors.New("expected drop_streak=N")
 	}
 	settings.DropStreak.Threshold = &threshold
 	return nil
