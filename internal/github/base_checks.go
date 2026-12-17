@@ -30,7 +30,9 @@ const (
 )
 
 func (snap *Snapshot) baseApplicable() bool {
-	return snap.ChecksRead && snap.HeadChecks == ChecksFailure && len(snap.failingKeys) > 0
+	return snap.ChecksRead && snap.HeadChecks == ChecksFailure && slices.ContainsFunc(snap.CheckReports, func(report flow.CheckReport) bool {
+		return report.Required && report.State == flow.BaseCheckFailure && report.Name != ""
+	})
 }
 
 // failingReport is the provider's report of the head's failing required checks and their failure signature; the

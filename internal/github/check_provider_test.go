@@ -188,13 +188,13 @@ func TestFileFlakesReadSignaturesFromTheRepositoryRuleSource(t *testing.T) {
 
 func TestGHRerunChecksIsIdempotentAtAHead(t *testing.T) {
 	var posts int
-	runs := `{"total_count":1,"workflow_runs":[{"id":12,"status":"completed","conclusion":"failure"}]}`
+	runs := `{"total_count":1,"workflow_runs":[{"id":12,"status":"completed","conclusion":"failure","run_attempt":1}]}`
 	gh := GH{Run: func(_ context.Context, args ...string) ([]byte, error) {
 		if args[2] == "GET" {
 			return []byte(runs), nil
 		}
 		posts++
-		runs = `{"total_count":1,"workflow_runs":[{"id":12,"status":"queued","conclusion":null}]}`
+		runs = `{"total_count":1,"workflow_runs":[{"id":12,"status":"queued","conclusion":null,"run_attempt":2}]}`
 		return nil, nil
 	}}
 	req := RerunRequest{Repo: "acme/app", HeadSHA: "aaa", Scope: RerunScope{Scoped: true, Runs: []int64{12}},
@@ -206,5 +206,23 @@ func TestGHRerunChecksIsIdempotentAtAHead(t *testing.T) {
 	}
 	if posts != 1 {
 		t.Fatalf("a repeated request while the run re-runs must not re-run it again: %d posts", posts)
+	}
+}
+
+func TestGHRerunChecksRefusesAFirstAttemptStillRunning(t *testing.T) {
+	var posts int
+	runs := `{"total_count":2,"workflow_runs":[{"id":12,"status":"in_progress","conclusion":null,"run_attempt":1},{"id":13,"status":"completed","conclusion":"success","run_attempt":1}]}`
+	gh := GH{Run: func(_ context.Context, args ...string) ([]byte, error) {
+		if args[2] == "GET" {
+			return []byte(runs), nil
+		}
+		posts++
+		return nil, nil
+	}}
+	req := RerunRequest{Repo: "acme/app", HeadSHA: "aaa", Scope: RerunScope{Scoped: true, Runs: []int64{12, 13}},
+		Checks: []flow.CheckReport{{Name: "test (macos)", Required: true, State: flow.BaseCheckFailure, Rerun: flow.RerunCapable, Actions: true}}}
+	err := gh.RerunChecks(t.Context(), req)
+	if err == nil || err.Error() != "no failed GitHub Actions run of a required check on aaa to re-run" || posts != 0 {
+		t.Fatalf("a failed job whose run has not completed and was never re-run is no re-run in flight: %v, %d posts", err, posts)
 	}
 }

@@ -144,7 +144,11 @@ func TestPollMergePolicies(t *testing.T) {
 			if tc.fail {
 				merges.err = errors.New("permission denied\n" + "ghs_" + strings.Repeat("a", 20))
 			}
-			poller := github.Poller{Client: client, Source: fakeGitHub{"acme/app metronome/I1.1": snap}, Merges: merges, Now: func() time.Time { return clock }, Reviews: settledReviews(snap)}
+			var source github.Source = fakeGitHub{"acme/app metronome/I1.1": snap}
+			if tc.external {
+				source = baseGreenSource{fakeGitHub{"acme/app metronome/I1.1": snap}}
+			}
+			poller := github.Poller{Client: client, Source: source, Merges: merges, Now: func() time.Time { return clock }, Reviews: settledReviews(snap)}
 			poll := func() github.PollResult {
 				return pollMerge(t, poller)
 			}
@@ -2114,4 +2118,11 @@ func TestPollBranchUpdateHeldWhileRequiredChecksRunIsOnPollHealth(t *testing.T) 
 	if len(settled.RequiredChecksRunning) != 0 || fixture.merges.updates != 1 {
 		t.Fatal(settled, fixture.merges)
 	}
+}
+
+type baseGreenSource struct{ fakeGitHub }
+
+func (baseGreenSource) BaseChecks(_ context.Context, snap *github.Snapshot) error {
+	reportBase(snap, flow.BaseCheckSuccess)
+	return nil
 }

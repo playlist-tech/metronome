@@ -14,9 +14,11 @@ import (
 
 type reportingProvider struct {
 	github.Source
-	reports  []flow.CheckReport
-	failedAt time.Time
-	requests []github.RerunRequest
+	reports   []flow.CheckReport
+	failedAt  time.Time
+	requests  []github.RerunRequest
+	baseState string
+	baseErr   error
 }
 
 func (provider *reportingProvider) RequiredChecks(_ context.Context, snap *github.Snapshot) error {
@@ -31,7 +33,22 @@ func (provider *reportingProvider) RequiredChecks(_ context.Context, snap *githu
 	return nil
 }
 
-func (provider *reportingProvider) BaseChecks(context.Context, *github.Snapshot) error { return nil }
+func (provider *reportingProvider) BaseChecks(_ context.Context, snap *github.Snapshot) error {
+	if provider.baseErr != nil {
+		return provider.baseErr
+	}
+	reportBase(snap, provider.baseState)
+	return nil
+}
+
+func reportBase(snap *github.Snapshot, state string) {
+	snap.BaseBranchRead, snap.BaseBranchHead, snap.BaseBranchChecks = true, baseHeadSHA, nil
+	for _, report := range snap.CheckReports {
+		if report.Required && report.State == flow.BaseCheckFailure {
+			snap.BaseBranchChecks = append(snap.BaseBranchChecks, flow.BaseCheck{Name: report.Name, State: state})
+		}
+	}
+}
 
 func (provider *reportingProvider) RerunChecks(_ context.Context, req github.RerunRequest) error {
 	provider.requests = append(provider.requests, req)
@@ -43,7 +60,8 @@ func providerFixture(t *testing.T, report flow.CheckReport) (*checksPollFixture,
 	fixture := newChecksPollFixture(t)
 	fixture.checks("FAILURE", buildFailureAt)
 	report.Required, report.State = true, flow.BaseCheckFailure
-	provider := &reportingProvider{Source: branchOnlySource{fixture.gh}, reports: []flow.CheckReport{report}, failedAt: fixture.now.Add(-time.Minute)}
+	provider := &reportingProvider{Source: branchOnlySource{fixture.gh}, reports: []flow.CheckReport{report}, failedAt: fixture.now.Add(-time.Minute),
+		baseState: flow.BaseCheckSuccess}
 	fixture.poller.Source = provider
 	return fixture, provider
 }
@@ -150,5 +168,53 @@ func TestPollUnreadableSignatureRulesAskOnceAndActNot(t *testing.T) {
 	wantChecksRework(t, fixture.engine, "")
 	if openAsks(fixture) != 0 {
 		t.Fatal("a complete report clears the ask")
+	}
+}
+
+func TestPollProviderBaseRedHoldsAndAsksOnce(t *testing.T) {
+	fixture, provider := providerFixture(t, flow.CheckReport{Name: "external-ci", Signature: "FAILURE", Rerun: flow.RerunCapable})
+	rerunBeforeApproval(t, fixture)
+	provider.baseState = flow.BaseCheckFailure
+	res := pollMerge(t, fixture.poller)
+	wantRecorded(t, res, "pr-opened", "base-checks")
+	current := slice(t, fixture.engine)
+	if current.BaseRed == nil || !slices.Equal(current.BaseRed.Checks, []string{"external-ci"}) || openAsks(fixture) != 1 {
+		t.Fatalf("a provider's base-red check must raise the base-red ask: %+v, %d asks", current.BaseRed, openAsks(fixture))
+	}
+	if current.Rework || current.ChecksRerun != nil || len(provider.requests) != 0 || fixture.merges.reruns != 0 {
+		t.Fatalf("a check also red on the base must be neither re-run nor reworked: %+v %+v", current, provider.requests)
+	}
+}
+
+func TestPollProviderUnreadBaseAsksAndActsNot(t *testing.T) {
+	fixture, provider := providerFixture(t, flow.CheckReport{Name: "external-ci", Signature: "FAILURE", Rerun: flow.RerunCapable})
+	rerunBeforeApproval(t, fixture)
+	provider.baseErr = errors.New("external base results unavailable")
+	res := pollMerge(t, fixture.poller)
+	wantRecorded(t, res, "pr-opened", "checks-incomplete")
+	current := slice(t, fixture.engine)
+	if !slices.Equal(res.BaseChecksUnavailable, []string{"acme/app#7"}) || !current.ChecksIncompleteAt("aaa") || openAsks(fixture) != 1 {
+		t.Fatalf("an unread base for a provider's report must ask once: %v %+v %d asks", res.BaseChecksUnavailable, current.ChecksIncomplete, openAsks(fixture))
+	}
+	if current.Rework || current.ChecksRerun != nil || len(provider.requests) != 0 {
+		t.Fatalf("an unread base must fire no re-run and no rework: %+v %+v", current, provider.requests)
+	}
+}
+
+func TestPollIncompleteReportAsksAgainAfterAClearAtTheSameHead(t *testing.T) {
+	fixture, provider := providerFixture(t, flow.CheckReport{Name: "external-ci", Signature: "FAILURE", Rerun: flow.RerunCapable})
+	rerunBeforeApproval(t, fixture)
+	provider.baseErr = errors.New("external base results unavailable")
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks-incomplete")
+	provider.baseErr, provider.baseState = nil, flow.BaseCheckFailure
+	wantRecorded(t, pollMerge(t, fixture.poller), "base-checks", "checks-complete")
+	if slice(t, fixture.engine).ChecksIncomplete != nil {
+		t.Fatal("a complete report clears the incomplete ask")
+	}
+	provider.baseErr = errors.New("external base results unavailable")
+	wantRecorded(t, pollMerge(t, fixture.poller), "checks-incomplete")
+	current := slice(t, fixture.engine)
+	if !current.ChecksIncompleteAt("aaa") || current.Rework || len(provider.requests) != 0 {
+		t.Fatalf("an incomplete report after a clear at the same head must raise a new ask: %+v", current.ChecksIncomplete)
 	}
 }

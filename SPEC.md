@@ -2996,9 +2996,9 @@ Rules:
   rework loop guard the tracker raises its `decide` ask, each with the provider's reason recorded.
 - Incomplete fails closed. When the provider reads the required set but cannot report a failing required check's
   failure signature, its rerun capability or its base-branch result, the tracker takes no automatic action for that
-  head (no re-run, no rework, no push) and raises one `decide` ask to the item owner naming what is unread. The ask
-  is raised once per head and clears when a later report is complete, the head's required checks turn green, the PR
-  head moves or the slice ends. A required set that cannot be read at all keeps its own rule: nothing fires, no ask
+  head (no re-run, no rework, no push) and raises one `decide` ask to the item owner naming what is unread. At
+  most one such ask is open per head; it clears when a later report is complete, the head's required checks turn
+  green, the PR head moves or the slice ends, and a later incomplete report at the same head raises it again. A required set that cannot be read at all keeps its own rule: nothing fires, no ask
   is raised and poll health names the PR.
 - Failure signatures are a deterministic per-repository rule. The repository's check rules live in
   `.metronome/checks.json` on its default branch: `failure_signatures`, each with an `id`, the `check` name, an

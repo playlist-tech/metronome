@@ -214,6 +214,7 @@ func (g GH) RerunFailedChecks(ctx context.Context, repo, head string, scope Reru
 			ID         int64  `json:"id"`
 			Status     string `json:"status"`
 			Conclusion string `json:"conclusion"`
+			Attempt    int    `json:"run_attempt"`
 		} `json:"workflow_runs"`
 		Total int `json:"total_count"`
 	}
@@ -229,7 +230,7 @@ func (g GH) RerunFailedChecks(ctx context.Context, repo, head string, scope Reru
 			continue
 		}
 		if run.Status != "completed" {
-			inFlight = inFlight || scope.Scoped
+			inFlight = inFlight || (scope.Scoped && run.Attempt > 1)
 			continue
 		}
 		if run.Conclusion == "success" || run.Conclusion == "neutral" || run.Conclusion == "skipped" {

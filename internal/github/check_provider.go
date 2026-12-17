@@ -336,7 +336,7 @@ func (p Poller) checksIncomplete(ctx context.Context, sl flow.Slice, snap *Snaps
 			return
 		}
 		req.Detail = mergeDetail(detail)
-		action = Action{Event: "checks-incomplete", RequestID: prefix + "checks-incomplete:" + snap.HeadSHA, Request: req}
+		action = Action{Event: "checks-incomplete", RequestID: fmt.Sprintf("%schecks-incomplete:%s:v%d", prefix, snap.HeadSHA, sl.Version), Request: req}
 	case sl.ChecksIncompleteAt(snap.HeadSHA) && snap.ChecksRead:
 		action = Action{Event: "checks-complete", RequestID: fmt.Sprintf("%schecks-complete:%s:v%d", prefix, snap.HeadSHA, sl.Version), Request: req}
 	default:
