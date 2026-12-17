@@ -449,6 +449,11 @@ func (g GH) FileFlakes(ctx context.Context, opts FlakeOptions) (FlakeReport, err
 		return report, fmt.Errorf("list existing flaky issues in %s: %w", opts.Repo, err)
 	}
 	rules, err := g.CheckRules(ctx, opts.Repo)
+	if err != nil && strings.Contains(err.Error(), "HTTP 403") {
+		// Flake filing needs no Contents permission, so a denied rules read degrades to the --- FAIL: scan.
+		rules, err = CheckRules{}, nil
+		report.Notes = append(report.Notes, fmt.Sprintf("the failure-signature rules of %s (%s) are not readable with this installation's permissions; failure lines use the --- FAIL: scan", opts.Repo, CheckRulesPath))
+	}
 	if err != nil {
 		return report, fmt.Errorf("read the failure-signature rules of %s: %w", opts.Repo, err)
 	}

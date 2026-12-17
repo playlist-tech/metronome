@@ -315,8 +315,12 @@ func (p Poller) rerunChecks(ctx context.Context, snap *Snapshot) error {
 
 // incompleteWithholds reports whether the incomplete report holds back an automatic action at this head: a step the
 // rework guard, merge step or failing-checks rework would take once the report is complete. It evaluates those
-// paths with an unread base treated as read, since the unread base is part of the incomplete report.
+// paths with an unread base treated as read, since the unread base is part of the incomplete report. A red or
+// still-running base already holds every one of those paths, so the report withholds nothing behind it.
 func (p Poller) incompleteWithholds(ctx context.Context, sl flow.Slice, snap *Snapshot, settings flow.MergeSettings, res *PollResult) bool {
+	if snap.BaseHold != "" && snap.BaseHold != baseHoldUnread {
+		return false
+	}
 	complete := *snap
 	if complete.BaseHold == baseHoldUnread {
 		complete.BaseHold = ""

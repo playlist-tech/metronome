@@ -114,6 +114,41 @@ func TestChecksIncompleteRaisesOneAskPerHead(t *testing.T) {
 	}
 }
 
+func TestChecksIncompleteDoesNotHoldNonChecksRework(t *testing.T) {
+	for _, reason := range []string{flow.ResumeConflictsWithBase, flow.ResumeBehindBase} {
+		t.Run(reason, func(t *testing.T) {
+			h, id, head := inReview(t)
+			h.ok(h.eng.ChecksReportIncomplete(ctx(), "github", "", flow.ChecksIncompleteRequest{SliceID: id, HeadSHA: head, Detail: "the failure-signature rules could not be read"}))
+			h.ok(h.eng.PRRework(ctx(), "github", "", id, head, reason, "rework", flow.ReworkOutcome{}))
+			var view flow.Slice
+			h.eng.View(func(s *flow.State) { view = s.SliceView(id) })
+			if !view.Rework || view.ReworkReason != reason || len(view.HoldAsks) != 0 {
+				t.Fatalf("the incomplete-report ask must not hold %s rework: rework=%v %s %+v", reason, view.Rework, view.ReworkReason, view.HoldAsks)
+			}
+			if h.claim("fixer").SliceID != id {
+				t.Fatalf("%s rework must stay claimable while the report is incomplete", reason)
+			}
+			if asks := openDecideAsks(h, id); len(asks) != 1 {
+				t.Fatalf("the incomplete-report ask stays open for the owner: %+v", asks)
+			}
+		})
+	}
+}
+
+func TestChecksIncompleteHoldsQueuedChecksRework(t *testing.T) {
+	h, id, head := inReview(t)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, head, false))
+	h.ok(h.eng.ChecksReportIncomplete(ctx(), "github", "", flow.ChecksIncompleteRequest{SliceID: id, HeadSHA: head, Detail: "the failure-signature rules could not be read"}))
+	flagID := h.slice(id).ChecksIncomplete.FlagID
+	var view flow.Slice
+	h.eng.View(func(s *flow.State) { view = s.SliceView(id) })
+	if !view.Rework || view.ReworkReason != flow.ResumeChecksFailed || len(view.HoldAsks) != 1 || view.HoldAsks[0].ID != flagID {
+		t.Fatalf("the incomplete-report ask must hold checks rework: rework=%v %s %+v", view.Rework, view.ReworkReason, view.HoldAsks)
+	}
+	_, err := h.eng.Claim(ctx(), "fixer", "", "fixer", "", "")
+	wantCode(t, err, flow.CodeNoWork)
+}
+
 func TestSignatureMatchedFailureRerunsOncePerHeadWithReworkSetting(t *testing.T) {
 	h, id, head := inReview(t)
 	failedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)

@@ -186,6 +186,25 @@ func TestFileFlakesReadSignaturesFromTheRepositoryRuleSource(t *testing.T) {
 	}
 }
 
+func TestFileFlakesFallBackToTheFailScanWhenTheRuleSourceIsForbidden(t *testing.T) {
+	fake := newFlakeFake(t)
+	fake.rules = "x"
+	fake.fails["rules"] = errors.New("gh: Resource not accessible by integration (HTTP 403)")
+	fake.data["101/logs"] = "--- FAIL: TestLogin (0.01s)\n"
+	report, err := fake.file(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := fake.body(); !strings.Contains(body, "— failing tests: `TestLogin`\n") || filedFlakeIntent(body) == "" {
+		t.Fatalf("a forbidden rule source must still file with the --- FAIL: scan:\n%s", body)
+	}
+	if !slices.ContainsFunc(report.Notes, func(note string) bool {
+		return strings.Contains(note, "not readable with this installation's permissions")
+	}) {
+		t.Fatalf("the degraded rules read must be noted: %q", report.Notes)
+	}
+}
+
 func TestGHRerunChecksIsIdempotentAtAHead(t *testing.T) {
 	var posts int
 	runs := `{"total_count":1,"workflow_runs":[{"id":12,"status":"completed","conclusion":"failure","run_attempt":1}]}`

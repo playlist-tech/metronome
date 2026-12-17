@@ -171,6 +171,34 @@ func TestPollUnreadableSignatureRulesAskOnceAndActNot(t *testing.T) {
 	}
 }
 
+func TestPollUnreadableSignatureRulesBehindABaseHoldAskNoIncompleteReport(t *testing.T) {
+	running := `{"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","startedAt":"2026-12-01T08:00:00Z","checkSuite":{"workflowRun":{"databaseId":9,"workflow":{"name":"CI"}}}}`
+	for _, test := range []struct {
+		name, base string
+		asks       int
+	}{
+		{"base red", baseBuild("FAILURE"), 1},
+		{"base running", running, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newChecksPollFixture(t)
+			fixture.rulesError = errors.New("gh: Server Error (HTTP 500)")
+			fixture.checks("FAILURE", buildFailureAt)
+			fixture.baseNodes = test.base
+			wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "base-checks")
+			current := slice(t, fixture.engine)
+			if current.ChecksIncomplete != nil || openAsks(fixture) != test.asks {
+				t.Fatalf("a base hold already withholds every action, so the incomplete report must not ask too: %+v, %d asks", current.ChecksIncomplete, openAsks(fixture))
+			}
+			if current.Rework || current.PR.ChecksRecorded || fixture.merges.reruns != 0 {
+				t.Fatalf("the base hold must still fire no re-run and no rework: %+v", current)
+			}
+			fixture.now = fixture.now.Add(time.Minute)
+			wantRecorded(t, pollMerge(t, fixture.poller))
+		})
+	}
+}
+
 func TestPollProviderBaseRedHoldsAndAsksOnce(t *testing.T) {
 	fixture, provider := providerFixture(t, flow.CheckReport{Name: "external-ci", Signature: "FAILURE", Rerun: flow.RerunCapable})
 	rerunBeforeApproval(t, fixture)
