@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -87,27 +88,29 @@ func TestDispatchSupervisionDiagnostics(t *testing.T) {
 	const clean = "open config.yaml: no such file"
 	const secret = "example-secret-value"
 	t.Setenv("EXAMPLE_DIAGNOSTIC", secret)
+	const localGiveUp = "; gave up: command exited 3"
 	for _, test := range []struct {
-		name, script, status, ref, detail, note string
-		remote, stored, stop                    bool
+		name, script, status, ref, detail, giveUp, note string
+		remote, stored, stop, capped                    bool
 	}{
-		{name: "local", script: `echo first >&2; echo "open config.yaml: no such file" >&2; exit 3`, detail: localBaseline + ": " + clean, stop: true},
-		{name: "loop redaction", script: `echo 'push to acme/widgets refused' >&2; exit 3`, detail: localBaseline, stored: true},
-		{name: "env redaction", script: `echo first >&2; echo 'example-secret-value' >&2; exit 3`, detail: localBaseline},
-		{name: "no stderr", script: `exit 3`, detail: localBaseline},
-		{name: "failed", remote: true, status: `echo 'failed HTTP 403 from platform'`, detail: "released, remote task failed: HTTP 403 from platform", note: "remote task T1 failed: HTTP 403 from platform"},
-		{name: "cancelled", remote: true, status: `echo 'cancelled REASON'`, detail: "released, remote task cancelled: REASON", note: "remote task T1 cancelled: REASON"},
-		{name: "long reference", remote: true, ref: strings.Repeat("t", 256), status: `echo 'failed HTTP 403 from platform'`, detail: "released, remote task failed: HTTP 403 from platform", note: "remote task " + strings.Repeat("t", 256) + " failed: HTTP 403 from platform"},
-		{name: "remote env redaction", remote: true, status: `printf 'failed denied %s\n' "$EXAMPLE_DIAGNOSTIC"`, detail: remoteBaseline, note: "remote task T1 failed: denied [redacted]"},
-		{name: "submit stderr", remote: true, script: `echo 'HTTP 403 from platform API' >&2; exit 4`, detail: "released, command exited 4: HTTP 403 from platform API"},
-		{name: "status stderr on failure", remote: true, status: `echo 'ignored status stderr' >&2; echo 'failed X'`, detail: "released, remote task failed: X", note: "remote task T1 failed: X"},
-		{name: "status stderr after five errors", remote: true, status: `echo 'ignored status stderr' >&2; exit 3`, detail: remoteBaseline, note: "remote task T1 status command failed 5 times: exit status 3"},
+		{name: "local", script: `echo first >&2; echo "open config.yaml: no such file" >&2; exit 3`, detail: localBaseline + ": " + clean, giveUp: localGiveUp, stop: true},
+		{name: "loop redaction", script: `echo 'push to acme/widgets refused' >&2; exit 3`, detail: localBaseline, giveUp: localGiveUp, stored: true},
+		{name: "env redaction", script: `echo first >&2; echo 'example-secret-value' >&2; exit 3`, detail: localBaseline, giveUp: localGiveUp},
+		{name: "no stderr", script: `exit 3`, detail: localBaseline, giveUp: localGiveUp},
+		{name: "failed", remote: true, status: `echo 'failed HTTP 403 from platform'`, detail: "released, remote task failed: HTTP 403 from platform", giveUp: "; gave up: remote task T1 failed: HTTP 403 from platform", note: "remote task T1 failed: HTTP 403 from platform"},
+		{name: "cancelled", remote: true, status: `echo 'cancelled REASON'`, detail: "released, remote task cancelled: REASON", giveUp: "; gave up: remote task T1 cancelled: REASON", note: "remote task T1 cancelled: REASON"},
+		{name: "long reference", remote: true, ref: strings.Repeat("t", 256), status: `echo 'failed HTTP 403 from platform'`, detail: "released, remote task failed: HTTP 403 from platform", giveUp: "; gave up: remote task ttt", capped: true, note: "remote task " + strings.Repeat("t", 256) + " failed: HTTP 403 from platform"},
+		{name: "remote env redaction", remote: true, status: `printf 'failed denied %s\n' "$EXAMPLE_DIAGNOSTIC"`, detail: remoteBaseline, giveUp: "; gave up: remote task T1 failed: denied [redacted]", note: "remote task T1 failed: denied [redacted]"},
+		{name: "submit stderr", remote: true, script: `echo 'HTTP 403 from platform API' >&2; exit 4`, detail: "released, command exited 4: HTTP 403 from platform API", giveUp: "; gave up: command exited 4"},
+		{name: "status stderr on failure", remote: true, status: `echo 'ignored status stderr' >&2; echo 'failed X'`, detail: "released, remote task failed: X", giveUp: "; gave up: remote task T1 failed: X", note: "remote task T1 failed: X"},
+		{name: "status stderr after five errors", remote: true, status: `echo 'ignored status stderr' >&2; exit 3`, detail: remoteBaseline, giveUp: "; gave up: remote task T1 status command failed 5 times: exit status 3", note: "remote task T1 status command failed 5 times: exit status 3"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			engine := diagnosticEngine(t, time.Now, false)
 			var log bytes.Buffer
 			backoff, proceed := make(chan struct{}), make(chan struct{})
+			var backoffDelay time.Duration
 			const poll = 10 * time.Millisecond
 			local := app{client: &api.Client{BaseURL: "http://example.com", Actor: "pat", HTTP: api.LocalHTTP(api.Handler(engine))},
 				out: &log, errOut: &log, now: time.Now, random: func() float64 { return 0 }, envSecrets: []string{secret},
@@ -115,6 +118,7 @@ func TestDispatchSupervisionDiagnostics(t *testing.T) {
 					if test.remote && delay == poll {
 						return waitDelay(ctx, delay)
 					}
+					backoffDelay = delay
 					close(backoff)
 					select {
 					case <-proceed:
@@ -150,9 +154,17 @@ func TestDispatchSupervisionDiagnostics(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("dispatcher did not back off")
 			}
-			want := fmt.Sprintf("run R1 failed (%s); 1/2 consecutive failures", test.detail)
-			if got := health.Snapshot().Loops[0]; got.State != "failing" || got.Failures != 1 || got.LastError != want {
+			want := fmt.Sprintf("run R1 failed (%s%s); 1/2 consecutive failures", test.detail, test.giveUp)
+			got := health.Snapshot().Loops[0]
+			if test.capped && utf8.RuneCountInString(got.LastError) == 300 && strings.HasPrefix(got.LastError, "run R1 failed ("+test.detail+test.giveUp) &&
+				strings.HasSuffix(got.LastError, "t…); 1/2 consecutive failures") {
+				want = got.LastError
+			}
+			if got.State != "failing" || got.Failures != 1 || got.LastError != want {
 				t.Fatalf("got %+v, want %q", got, want)
+			}
+			if idle, _ := time.ParseDuration(dispatcher.Idle); backoffDelay != idle/2 {
+				t.Fatalf("backoff %s, want %s", backoffDelay, idle/2)
 			}
 			if test.stop {
 				close(proceed)
@@ -161,15 +173,19 @@ func TestDispatchSupervisionDiagnostics(t *testing.T) {
 						t.Fatal("dispatcher did not stop")
 					}
 				}
-				if got := health.Snapshot().Loops[0]; got.Failures != 2 || !strings.Contains(got.LastError, "last: R2 ("+test.detail+"); fix the command and restart") {
+				got := health.Snapshot().Loops[0]
+				if got.Failures != 2 || !strings.Contains(got.LastError, "last: R2 ("+test.detail+test.giveUp+"); fix the command and restart") {
 					t.Fatal(got)
+				}
+				if summary := stoppedLoopSummary(got); !strings.HasPrefix(summary, "stopped after 2 failures: stopped after 2 consecutive failed runs; last: R2 (") || !strings.Contains(summary, test.giveUp) {
+					t.Fatal(summary)
 				}
 			}
 			cancel()
 			<-done
 			if test.stop {
 				for _, line := range []string{"R1: first\n", "R1: " + clean + "\n", "metronome dispatch: run R1 failed (" + localBaseline + "); 1/2 consecutive failures\n",
-					"metronome dispatch: stopped dispatching for runner planner (plan) after 2 consecutive failed runs; last: R2 (" + localBaseline + "); fix the command and start dispatch again\n"} {
+					"metronome dispatch: stopped dispatching for runner planner (plan) after 2 consecutive failed runs; last: R2 (" + localBaseline + localGiveUp + "); fix the command and start dispatch again\n"} {
 					if !strings.Contains(log.String(), line) {
 						t.Errorf("missing log line %q:\n%s", line, log.String())
 					}

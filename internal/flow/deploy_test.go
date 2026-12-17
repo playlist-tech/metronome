@@ -81,7 +81,7 @@ func TestDeployWaitingReleasesLeaseAndWakesOnCondition(t *testing.T) {
 	h.ok(h.eng.ReportDeploy(flow.WithRunGrant(ctx(), grant), "pat", "", run.RunID, waiting, false))
 	_, err := h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"})
 	wantCode(t, err, flow.CodeNoWork)
-	if status := h.deployStatus("I1"); status.State != flow.StageQueued {
+	if status := h.deployStatus("I1"); status.State != flow.StageWaiting || !strings.HasPrefix(status.Line, "Waiting until ") {
 		t.Fatalf("waiting status = %+v", status)
 	}
 	h.clock.advance(31 * time.Minute)

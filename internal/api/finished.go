@@ -24,6 +24,7 @@ const (
 type FinishedRelease struct {
 	Run         string `json:"run,omitempty"`
 	SignedOffBy string `json:"signed_off_by,omitempty"`
+	SignoffLink string `json:"signoff_link,omitempty"`
 }
 
 type FinishedDrop struct {
@@ -35,6 +36,7 @@ type FinishedEntry struct {
 	Item     flow.Item        `json:"item"`
 	At       time.Time        `json:"at"`
 	How      string           `json:"how"`
+	Basis    string           `json:"basis,omitempty"`
 	By       string           `json:"by,omitempty"`
 	Released *FinishedRelease `json:"released,omitempty"`
 	Dropped  *FinishedDrop    `json:"dropped,omitempty"`
@@ -73,8 +75,8 @@ func finishedNewerFirst(a, b FinishedEntry) int {
 	return cmp.Or(b.At.Compare(a.At), strings.Compare(a.Item.ID, b.Item.ID))
 }
 
-func finishedMatches(entry FinishedEntry, how, needle string) bool {
-	if how != "" && entry.How != how {
+func finishedMatches(entry FinishedEntry, how, basis, needle string) bool {
+	if how != "" && entry.How != how || basis != "" && entry.Basis != basis {
 		return false
 	}
 	if needle == "" {
@@ -121,9 +123,18 @@ func (s *server) finished(w http.ResponseWriter, r *http.Request) {
 	switch how {
 	case "", "all":
 		how = ""
-	case flow.FinishDeployed, flow.FinishReleased, flow.FinishDropped:
+	case flow.FinishMerged, flow.FinishDeployed, flow.FinishReleased, flow.FinishDropped:
 	default:
-		writeError(w, &flow.Error{Code: flow.CodeInvalid, Message: "how must be all, deployed, released or dropped"})
+		writeError(w, &flow.Error{Code: flow.CodeInvalid, Message: "how must be all, merged, deployed, released or dropped"})
+		return
+	}
+	basis := values.Get("basis")
+	switch basis {
+	case "", "all":
+		basis = ""
+	case flow.BasisMergedOnly, flow.BasisConfirmedByPerson, flow.BasisVerifiedByRunner:
+	default:
+		writeError(w, &flow.Error{Code: flow.CodeInvalid, Message: "basis must be all, merged-only, confirmed-by-person or verified-by-runner"})
 		return
 	}
 	query := strings.TrimSpace(values.Get("q"))
@@ -140,7 +151,7 @@ func (s *server) finished(w http.ResponseWriter, r *http.Request) {
 		}
 		after = &cursor
 	}
-	page, found := s.finishedPage(boardQueryKey{archived: archived, workstream: ws, group: group, label: label}, how, strings.ToLower(query), limit, after, s.eng.Now())
+	page, found := s.finishedPage(boardQueryKey{archived: archived, workstream: ws, group: group, label: label}, how, basis, strings.ToLower(query), limit, after, s.eng.Now())
 	if !found {
 		writeError(w, &flow.Error{Code: flow.CodeNotFound, Message: "unknown workstream " + ws})
 		return
@@ -148,7 +159,7 @@ func (s *server) finished(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, page)
 }
 
-func (s *server) finishedPage(query boardQueryKey, how, needle string, limit int, after *finishedCursor, now time.Time) (FinishedPage, bool) {
+func (s *server) finishedPage(query boardQueryKey, how, basis, needle string, limit int, after *finishedCursor, now time.Time) (FinishedPage, bool) {
 	page := FinishedPage{Finished: []FinishedEntry{}}
 	var entries []FinishedEntry
 	found := false
@@ -173,7 +184,7 @@ func (s *server) finishedPage(query boardQueryKey, how, needle string, limit int
 			}
 			view := st.ItemView(it.ID)
 			view.Watch = view.Watch.Summary()
-			entries = append(entries, finishedEntry(view))
+			entries = append(entries, finishedEntry(st, view))
 		}
 	})
 	if !found {
@@ -182,7 +193,7 @@ func (s *server) finishedPage(query boardQueryKey, how, needle string, limit int
 	page.Total = len(entries)
 	slices.SortFunc(entries, finishedNewerFirst)
 	for _, entry := range entries {
-		if !finishedMatches(entry, how, needle) {
+		if !finishedMatches(entry, how, basis, needle) {
 			continue
 		}
 		page.Matching++
@@ -198,12 +209,12 @@ func (s *server) finishedPage(query boardQueryKey, how, needle string, limit int
 	return page, true
 }
 
-func finishedEntry(item flow.Item) FinishedEntry {
+func finishedEntry(st *flow.State, item flow.Item) FinishedEntry {
 	finish := *item.Finish
-	entry := FinishedEntry{Item: item, At: finish.At, How: finish.How, By: finish.By}
+	entry := FinishedEntry{Item: item, At: finish.At, How: st.FinishHow(&item), Basis: st.FinishBasis(&item), By: finish.By}
 	switch finish.How {
 	case flow.FinishReleased:
-		entry.Released = &FinishedRelease{Run: finish.Release, SignedOffBy: finish.SignedOffBy}
+		entry.Released = &FinishedRelease{Run: finish.Release, SignedOffBy: finish.SignedOffBy, SignoffLink: finish.SignoffLink}
 	case flow.FinishDropped:
 		entry.Dropped = &FinishedDrop{By: finish.By, Reason: finish.Reason}
 	}

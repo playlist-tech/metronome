@@ -618,6 +618,7 @@ or management authority. An unauthorized write returns a role-specific 403 witho
 | Record a manual deploy (`POST /v1/items/{id}/deploy-done`, `deploy record`, MCP `record_deploy`, board Mark deployed or drop on Done) | Active item owner, distinct recorded item approver or operator; no run tokens |
 | Planned-release health-check reports (`POST /v1/releases/{id}/steps`) | Release owner, workstream owner, operator or trusted in-process loop; no run tokens |
 | Failed-release `release fix`, `answer --choice fix-forward/release-done/drop`, MCP `fix_forward_release`, and Slack choices | Active item owner, distinct recorded item approver or operator; Slack also requires the delivered ask addressee. No run tokens or local-loop exception |
+| Failed-deploy `answer --choice fix-forward/revert/deploy-done/drop`, the same `choice` on `POST /v1/flags/{id}/resolve` and MCP `answer_ask`, `deploy fix`, `POST /v1/items/{id}/deploy-fix`, MCP `fix_deploy`, and Slack choices | Active item owner, distinct recorded item approver or operator; Slack also requires the delivered ask addressee. No run tokens or local-loop exception |
 | Revise criteria / permanently drop slice | Active item owner; slice drop also permits workstream owner/operator |
 | Limits, inherit, settings, repos, groups, sources, dispatchers, owners, collaborators, members, merge-hold release | Workstream owner/operator |
 | Request collaborator access | Verified person with no role on that workstream; withdraw is requester-only |
@@ -635,8 +636,9 @@ hold decisions. Hand-proposed plans now require the active item owner or distinc
 preserving the separate-person rule. Contribution never grants arbitrary plan or PR approval.
 A pending amend nomination grants plan-decision powers only; veto/clear and manual release use the
 recorded item approver, never the pending amend approver. The same recorded-approver rule applies to
-failed-release choices. An unroled failed-release ask owner can answer normally or choose `run-again`,
-but cannot choose fix-forward, release-done or drop.
+failed-release and failed-deploy choices. An unroled failed-release ask owner can answer normally or choose
+`run-again`, but cannot choose fix-forward, release-done or drop; an unroled failed-deploy ask owner likewise
+cannot choose fix-forward, revert, deploy-done or drop.
 
 Run callbacks (heartbeat, flag, submit, release, release-report and propose) accept a run's own token
 or trusted local loop for a dispatcher run. Other runs require current contribution eligibility; bearer

@@ -26,9 +26,11 @@ import (
 	"github.com/jystringfellow/metronome/internal/instance"
 )
 
+var appKey = sync.OnceValues(func() (*rsa.PrivateKey, error) { return rsa.GenerateKey(rand.Reader, 2048) })
+
 func appFixture(t *testing.T) *atomic.Int32 {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := appKey()
 	if err != nil {
 		t.Fatal(err)
 	}

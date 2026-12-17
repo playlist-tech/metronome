@@ -89,6 +89,14 @@ func (s *State) holdAsks(sl *Slice) []Flag {
 		if flag.Closed || flag.withdrawn || (flag.Subject != subject && !parentHold) {
 			continue
 		}
+		// A red base cannot block rework for conflicts, a stale base or review changes; checks rework has its own stop.
+		if sl.BaseRed != nil && flag.ID == sl.BaseRed.FlagID && !checksRework(sl.ReworkReason) {
+			continue
+		}
+		// The incomplete-report ask withholds only re-runs and checks rework, so it cannot block other rework either.
+		if sl.ChecksIncomplete != nil && flag.ID == sl.ChecksIncomplete.FlagID && !checksRework(sl.ReworkReason) {
+			continue
+		}
 		switch flag.Ask {
 		case AskDecide, AskAnswer, AskApprove, AskVerify:
 			asks = append(asks, *flag)
@@ -107,6 +115,9 @@ func HoldMessage(asks []Flag) string {
 		part := ask.ID
 		if ask.Owner != "" {
 			part += " waiting on " + ask.Owner
+		}
+		if !ask.ParkedAt.IsZero() {
+			part += " (parked after the ask timed out)"
 		}
 		parts = append(parts, part)
 	}
@@ -159,7 +170,9 @@ func (s *State) ItemView(id string) Item {
 	if it.Finish != nil {
 		finish := *it.Finish
 		it.Finish = &finish
+		it.FinishSignedOffBy, it.FinishSignoffLink = finish.SignedOffBy, finish.SignoffLink
 	}
+	it.FinishBasis = s.FinishBasis(&it)
 	if it.Watch != nil {
 		watch := *it.Watch
 		watch.Count = len(watch.Findings)
@@ -172,6 +185,11 @@ func (s *State) ItemView(id string) Item {
 	it.Dependencies = s.ItemDependenciesOf(id)
 	it.ReleaseWait = s.releaseWait(&it)
 	it.DeployStatus = s.DeployStatusOf(&it)
+	it.DeployRepair = it.deployRepair()
+	if it.Deploy != nil && s.isDeployFailureAsk(it.Deploy.Failure) {
+		it.DeployFailure = it.Deploy.Failure
+		it.DeployChoices = s.deployFailureChoices(it.Deploy.Failure)
+	}
 	it.EarlierWork = it.hasEarlierWork()
 	it.ImportPending = it.pendingImport()
 	return it

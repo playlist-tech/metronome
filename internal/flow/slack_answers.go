@@ -111,11 +111,16 @@ func (e *Engine) AnswerSlackAskChoice(ctx context.Context, actor, flagID string,
 	if choice == ReleaseChoiceRunAgain {
 		choice = ""
 	}
-	if choice != "" && choice != ReleaseChoiceFixForward && choice != ReleaseChoiceReleaseDone && choice != ReleaseChoiceDrop {
-		return Result{}, fail(CodeInvalid, "unknown release choice %q", choice)
-	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	deploy := e.state.raisedForFailedDeploy(flagID)
+	switch {
+	case choice == "":
+	case deploy && !knownDeployChoice(choice):
+		return Result{}, fail(CodeInvalid, "unknown deploy choice %q", choice)
+	case !deploy && choice != ReleaseChoiceFixForward && choice != ReleaseChoiceReleaseDone && choice != ReleaseChoiceDrop:
+		return Result{}, fail(CodeInvalid, "unknown release choice %q", choice)
+	}
 	if err := checkSlackAnswerContext(ctx); err != nil {
 		return Result{}, err
 	}
@@ -124,7 +129,11 @@ func (e *Engine) AnswerSlackAskChoice(ctx context.Context, actor, flagID string,
 		if f := e.state.Flags[flagID]; f != nil && f.Subject.Kind == SubjectItem {
 			itemID = f.Subject.ID
 		}
-		if err := e.checkPermission(e.requirePermission(ctx, "release-choice", Subject{Kind: SubjectItem, ID: itemID}, ""), actor); err != nil {
+		kind := "release-choice"
+		if deploy {
+			kind = "deploy-choice"
+		}
+		if err := e.checkPermission(e.requirePermission(ctx, kind, Subject{Kind: SubjectItem, ID: itemID}, ""), actor); err != nil {
 			return Result{}, err
 		}
 	}
@@ -158,12 +167,27 @@ func (e *Engine) AnswerSlackAskChoice(ctx context.Context, actor, flagID string,
 	}
 	d := e.newDecider(now, actor, requestID)
 	if choice == "" {
+		if err := d.s.checkDeployRunAgain(flagID); err != nil {
+			return Result{}, err
+		}
 		f := d.s.Flags[flagID]
 		sl := d.s.Slices[f.Subject.ID]
 		triage := f.Subject.Kind == SubjectSlice && sl != nil && sl.TriageAsk != nil && sl.TriageAsk.FlagID == f.ID && !sl.TriageAsk.Closed
 		d.emit(EvFlagResolved, flagResolved{FlagID: flagID, Owner: actor, Answer: answer, Resolution: flagAnswered, SlackDecisionAudit: &audit})
 		if triage {
 			d.emit(EvTriageAskCleared, TriageAskRequest{SliceID: sl.ID, TriageAsk: *sl.TriageAsk})
+		}
+		d.sendBackMissingBranch(f)
+	} else if deploy {
+		if !d.s.isDeployFailureAsk(flagID) {
+			return Result{}, fail(CodeConflict, "flag %s has no failed deploy waiting for a decision", flagID)
+		}
+		if err := checkDeployChoice(choice, answer); err != nil {
+			return Result{}, err
+		}
+		f := d.s.Flags[flagID]
+		if err := d.applyDeployChoice(d.s.Items[f.Subject.ID], f, choice, answer, actor, &audit); err != nil {
+			return Result{}, err
 		}
 	} else {
 		if !d.s.isReleaseFailureAsk(flagID) {

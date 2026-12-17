@@ -3,6 +3,7 @@ package flow
 import (
 	"cmp"
 	"container/heap"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -107,6 +108,9 @@ type Item struct {
 	DeployRunID         string                     `json:"deploy_run,omitempty"`
 	Deploy              *DeployRecord              `json:"-"`
 	DeployStatus        *StageStatus               `json:"deploy,omitempty"`
+	DeployFailure       string                     `json:"deploy_failure,omitempty"`
+	DeployChoices       []string                   `json:"deploy_choices,omitempty"`
+	DeployRepair        *DeployRepair              `json:"deploy_repair,omitempty"`
 	Rollout             *RolloutPlan               `json:"rollout,omitempty"`
 	ReleaseAttempts     int                        `json:"release_attempts,omitempty"`
 	FixForwards         int                        `json:"fix_forwards,omitempty"`
@@ -115,6 +119,7 @@ type Item struct {
 	ReleaseSignoff      string                     `json:"release_signoff,omitempty"`
 	ReleaseWait         *ReleaseWait               `json:"release_wait,omitempty"`
 	ReleaseFailure      string                     `json:"release_failure,omitempty"`
+	ReleaseWake         time.Time                  `json:"release_wake,omitzero"`
 	PlannedRelease      string                     `json:"planned_release,omitempty"`
 	ProposedRelease     *ReleaseChoice             `json:"proposed_release,omitempty"`
 	LastReleaseRun      string                     `json:"-"`
@@ -187,6 +192,9 @@ type Item struct {
 	Slices              []string            `json:"slices"`
 	AddedAt             time.Time           `json:"added_at"`
 	Finish              *ItemFinish         `json:"-"`
+	FinishBasis         string              `json:"finish_basis,omitempty"`
+	FinishSignedOffBy   string              `json:"finish_signed_off_by,omitempty"`
+	FinishSignoffLink   string              `json:"finish_signoff_link,omitempty"`
 
 	ProposalRevision int64 `json:"proposal_revision,omitempty"`
 	ApprovedRevision int64 `json:"-"`
@@ -204,15 +212,86 @@ type Item struct {
 
 	sourceAdoptedSeq int64
 	takeoverSeq      int64
+	planChangedSeq   int64
 	planGen          int
 	importOffered    []SliceSpec
+
+	fixedForwardDeployAttempts int
+	deployFailedAt             time.Time
+	deployRepairedAt           time.Time
+
+	// Slices from a revert's start up to the next follow-up's start belong to that revert.
+	followUps []followUp
+	// pendingRevert marks the open amend as the revert's own proposal until it is approved or declined.
+	pendingRevert bool
 }
 
 const (
+	FinishMerged   = "merged"
 	FinishDeployed = "deployed"
 	FinishReleased = "released"
 	FinishDropped  = "dropped"
 )
+
+const (
+	BasisMergedOnly        = "merged-only"
+	BasisConfirmedByPerson = "confirmed-by-person"
+	BasisVerifiedByRunner  = "verified-by-runner"
+)
+
+func FinishBasis(it *Item, slices []*Slice) string {
+	finish := it.Finish
+	if finish == nil || finish.How == FinishDropped {
+		return ""
+	}
+	deploy := it.Deploy
+	if deploy != nil && deploy.Verdict == VerdictDone && !deploy.Manual {
+		return BasisVerifiedByRunner
+	}
+	if finish.How == FinishReleased && finish.Release != "" && finish.Release == it.LastReleaseRun && it.LastRelease != nil && it.LastRelease.Outcome == "released" {
+		return BasisVerifiedByRunner
+	}
+	if deploy != nil && deploy.Manual || finish.How == FinishReleased {
+		return BasisConfirmedByPerson
+	}
+	if basis := sliceReleaseBasis(slices); basis != "" {
+		return basis
+	}
+	return BasisMergedOnly
+}
+
+func sliceReleaseBasis(slices []*Slice) string {
+	basis := ""
+	for _, sl := range slices {
+		if sl == nil || !sl.Released || sl.Status == SliceDropped {
+			continue
+		}
+		if sl.LastRelease == nil || sl.LastRelease.Outcome != "released" {
+			return BasisConfirmedByPerson
+		}
+		basis = BasisVerifiedByRunner
+	}
+	return basis
+}
+
+func FinishHow(it *Item, slices []*Slice) string {
+	deployed := it.Deploy != nil && (it.Deploy.Manual || it.Deploy.Verdict == VerdictDone)
+	if it.Finish.How != FinishDeployed || deployed {
+		return it.Finish.How
+	}
+	if sliceReleaseBasis(slices) != "" {
+		return FinishReleased
+	}
+	return FinishMerged
+}
+
+func (s *State) FinishBasis(it *Item) string {
+	return FinishBasis(it, s.itemSlices(it.ID))
+}
+
+func (s *State) FinishHow(it *Item) string {
+	return FinishHow(it, s.itemSlices(it.ID))
+}
 
 type ItemFinish struct {
 	At          time.Time `json:"at"`
@@ -220,6 +299,7 @@ type ItemFinish struct {
 	By          string    `json:"by,omitempty"`
 	Release     string    `json:"release,omitempty"`
 	SignedOffBy string    `json:"signed_off_by,omitempty"`
+	SignoffLink string    `json:"signoff_link,omitempty"`
 	Reason      string    `json:"reason,omitempty"`
 }
 
@@ -332,6 +412,21 @@ type Slice struct {
 	// ReworkGuard is the rework loop guard's own per-head record, kept apart from ChecksRerun so the guard and the
 	// after-approval re-run each get their one attempt per head.
 	ReworkGuard *HeadAttempt `json:"rework_guard,omitempty"`
+	// BaseRed is set while the head's failing required checks are also red on the base branch.
+	BaseRed *BaseRed `json:"base_red,omitempty"`
+	// BaseWait is set while the head's failing required checks are still running on the base branch.
+	BaseWait *BaseWait `json:"base_wait,omitempty"`
+	// ChecksIncomplete is set while the provider's report of the head's failing required checks is incomplete.
+	ChecksIncomplete *ChecksIncomplete `json:"checks_incomplete,omitempty"`
+	// BranchMissing is set while a submitted slice's branch is read as missing from its repository.
+	BranchMissing *BranchMissing  `json:"branch_missing,omitempty"`
+	ChecksStreak  *ChecksStreak   `json:"checks_streak,omitempty"`
+	BaseRework    *BaseReworkRuns `json:"base_rework,omitempty"`
+	// ChecksGreenRun is the slice's last run when green checks last cleared the streak.
+	ChecksGreenRun    string      `json:"checks_green_run,omitempty"`
+	ReworkBudgetAsk   string      `json:"rework_budget_ask,omitempty"`
+	ReworkBudgetSince time.Time   `json:"rework_budget_since,omitzero"`
+	ReworkStarts      []time.Time `json:"rework_starts,omitempty"`
 	// HandedOff marks the last run as released by a handoff to another runner, which the loop guard does not count
 	// as a finished rework run.
 	HandedOff bool `json:"handed_off,omitempty"`
@@ -486,6 +581,8 @@ type Run struct {
 	Closed       bool         `json:"closed"`
 	ClosedReason string       `json:"closed_reason,omitempty"`
 	LastNote     string       `json:"last_note,omitempty"`
+	GiveUpReason string       `json:"give_up_reason,omitempty"`
+	ActNext      string       `json:"act_next,omitempty"`
 }
 
 const (
@@ -510,6 +607,8 @@ type SliceHistory struct {
 	FailedHead          string          `json:"failed_head"`
 	ChangesRequestedBy  string          `json:"changes_requested_by"`
 	PreviousRun         string          `json:"previous_run"`
+	GiveUpReason        string          `json:"give_up_reason,omitempty"`
+	ActNext             string          `json:"act_next,omitempty"`
 	Branch              string          `json:"branch"`
 	PR                  *HistoryPR      `json:"pr"`
 	Asks                []HistoryAsk    `json:"asks"`
@@ -558,6 +657,7 @@ type Flag struct {
 	CurrentCriteriaRevision int64 `json:"current_criteria_revision"`
 	CriteriaOutOfDate       bool  `json:"criteria_out_of_date,omitempty"`
 	closedRevision          int64
+	deployFailure           bool
 	resolution              flagResolution
 	withdrawn               bool
 	ID                      string                `json:"id"`
@@ -575,10 +675,97 @@ type Flag struct {
 	DroppedPR               *DroppedPRObservation `json:"dropped_pr,omitempty"`
 	Reminders               int                   `json:"reminders,omitempty"`
 	EscalatedAt             time.Time             `json:"escalated_at,omitzero"`
+	ParkedAt                time.Time             `json:"parked_at,omitzero"`
+	Retry                   *FlagRetry            `json:"retry,omitempty"`
+	raisedBasis             askBasis
+}
+
+type askBasis struct {
+	seq           int64
+	sliceCriteria int64
+	itemCriteria  int64
 }
 
 func (f *Flag) answerTimedOut(now time.Time) bool {
-	return !f.Closed && f.Ask == AskAnswer && !f.TimeoutAt.IsZero() && !now.Before(f.TimeoutAt)
+	return !f.Closed && f.Ask == AskAnswer && f.ParkedAt.IsZero() && !f.TimeoutAt.IsZero() && !now.Before(f.TimeoutAt)
+}
+
+// liftedParkedHold reports whether f is an answer ask that timed out, parked its slice and kept holding it
+// (slice_parked_held), and was then closed without an answer: by a retry with a reason or by a change to the
+// criteria or plan. Its recorded resolution is the cause that lifted the hold, and the next run's brief carries
+// it in place of an answer. A log written before slice_parked_held has no parked_at, so nothing changes for it.
+func (f *Flag) liftedParkedHold() bool {
+	return f.Ask == AskAnswer && !f.ParkedAt.IsZero() && f.Closed && f.resolution == flagClosedWithoutAnswer
+}
+
+func (s *State) askBasisMoved(f *Flag) bool {
+	switch f.Subject.Kind {
+	case SubjectSlice:
+		sl := s.Slices[f.Subject.ID]
+		if sl == nil {
+			return false
+		}
+		it := s.Items[sl.ItemID]
+		return sl.CriteriaRevision != f.raisedBasis.sliceCriteria || it.CriteriaRevision != f.raisedBasis.itemCriteria ||
+			it.planChangedSeq > f.raisedBasis.seq
+	case SubjectItem:
+		it := s.Items[f.Subject.ID]
+		return it != nil && (it.CriteriaRevision != f.raisedBasis.itemCriteria || it.planChangedSeq > f.raisedBasis.seq)
+	}
+	return false
+}
+
+func (s *State) parkAskHeld(flagID, itemID string, at time.Time) error {
+	f := s.Flags[flagID]
+	if f == nil {
+		return errUnknown("flag", flagID)
+	}
+	if f.Subject != (Subject{Kind: SubjectItem, ID: itemID}) {
+		return fmt.Errorf("flag %s is not an ask on item %s", flagID, itemID)
+	}
+	f.ParkedAt = at
+	return nil
+}
+
+// itemAskHeld reports whether the item's work is parked behind an open answer ask.
+func (s *State) itemAskHeld(it *Item) bool {
+	return s.itemHoldingAsk(it) != nil
+}
+
+func (s *State) itemHoldingAsk(it *Item) *Flag {
+	for _, f := range s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID}) {
+		if !f.ParkedAt.IsZero() {
+			return f
+		}
+	}
+	return nil
+}
+
+// itemAskHolds reports whether f is an answer ask that holds its item's work: already parked behind
+// the item, or timed out and about to be.
+func (s *State) itemAskHolds(f *Flag, now time.Time) bool {
+	return !f.Closed && f.Ask == AskAnswer && f.Subject.Kind == SubjectItem && (!f.ParkedAt.IsZero() || f.answerTimedOut(now)) && s.itemAskParksHeld(f)
+}
+
+// itemAskParksHeld reports whether a timed-out answer ask on an item parks the item's plan or amend work
+// behind the ask instead of closing it.
+func (s *State) itemAskParksHeld(f *Flag) bool {
+	if f.Subject.Kind != SubjectItem || s.askBasisMoved(f) {
+		return false
+	}
+	it := s.Items[f.Subject.ID]
+	if it == nil {
+		return false
+	}
+	switch it.Status {
+	case ItemPlanning:
+		return len(it.Proposal) == 0
+	case ItemExecuting:
+		return it.Amend != nil && !it.AmendPending()
+	case ItemReady:
+		return s.itemAskHeld(it)
+	}
+	return false
 }
 
 type State struct {
@@ -608,6 +795,10 @@ type State struct {
 	proposalEvents  map[string]string
 	inReviewSeq     map[string]int64
 	inReviewAt      map[string]time.Time
+	itemStages      map[string]stageMark
+	sliceStages     map[string]stageMark
+	itemMoves       map[string]statusMark
+	sliceMoves      map[string]statusMark
 	waitWorkstream  map[string]string
 	notified        map[string]time.Time
 	reminders       map[string]waitReminderState
@@ -648,6 +839,10 @@ func NewState() *State {
 		proposalEvents: map[string]string{},
 		inReviewSeq:    map[string]int64{},
 		inReviewAt:     map[string]time.Time{},
+		itemStages:     map[string]stageMark{},
+		sliceStages:    map[string]stageMark{},
+		itemMoves:      map[string]statusMark{},
+		sliceMoves:     map[string]statusMark{},
 		waitWorkstream: map[string]string{},
 		notified:       map[string]time.Time{},
 		reminders:      map[string]waitReminderState{},
@@ -685,6 +880,7 @@ func (s *State) sliceHistory(sl *Slice, recorded *ReviewSettings) SliceHistory {
 		Handoff:   s.historyHandoff(item),
 		Decisions: slices.Clone(item.Decisions),
 	}
+	history.GiveUpReason, history.ActNext = s.giveUpOf(sl.LastRunID)
 	for index := range history.Decisions {
 		history.Decisions[index].Affects = slices.Clone(history.Decisions[index].Affects)
 	}
@@ -737,7 +933,7 @@ func (s *State) sliceHistory(sl *Slice, recorded *ReviewSettings) SliceHistory {
 	}
 	var flags []*Flag
 	for _, flag := range s.Flags {
-		if flag.resolution != flagClosedWithoutAnswer && !flag.withdrawn && flag.Subject.Kind == SubjectSlice && flag.Subject.ID == sl.ID && flag.Outcome == "resolved" && flag.Ask != AskAutoMergeHold && flag.Ask != AskMerge && flag.Ask != AskReview && flag.Ask != AskReply && flag.Ask != AskPromotion {
+		if (flag.resolution != flagClosedWithoutAnswer || flag.liftedParkedHold()) && !flag.withdrawn && flag.Subject.Kind == SubjectSlice && flag.Subject.ID == sl.ID && flag.Outcome == "resolved" && flag.Ask != AskAutoMergeHold && flag.Ask != AskMerge && flag.Ask != AskReview && flag.Ask != AskReply && flag.Ask != AskPromotion {
 			flags = append(flags, flag)
 		}
 	}
@@ -1259,12 +1455,16 @@ type Workstream struct {
 	stored              storedSettings
 	flowHealthNotices   []noticeMark
 	flowHealthDrops     []noticeMark
+	flowHealthHeld      map[string]flowHold
+	flowHealthFired     []occurrenceMark
 	OwnPlanGate         *PlanGate                    `json:"-"`
 	OwnRelease          PartialReleaseSettings       `json:"-"`
 	OwnMerge            PartialMergeSettings         `json:"-"`
 	OwnReview           PartialReviewSettings        `json:"-"`
 	OwnLimits           PartialLimits                `json:"-"`
 	OwnFlowHealth       PartialFlowHealth            `json:"-"`
+	OwnBranchCheck      PartialBranchCheck           `json:"-"`
+	OwnFeatureFlag      PartialFeatureFlagSettings   `json:"-"`
 	OwnStages           []string                     `json:"-"`
 	StageSkips          []StageSkipRule              `json:"-"`
 	Owners              []string                     `json:"owners,omitempty"`
@@ -1299,39 +1499,41 @@ func (s *State) StageUsage(ws string) StageUsage {
 }
 
 type WorkstreamView struct {
-	Collaborators    []string           `json:"collaborators"`
-	Archived         bool               `json:"archived,omitempty"`
-	ArchivedAt       time.Time          `json:"archived_at,omitzero"`
-	Sources          map[string]string  `json:"sources"`
-	PlanGate         PlanGate           `json:"plan_gate"`
-	Owners           []string           `json:"owners,omitempty"`
-	Members          []MemberView       `json:"members"`
-	AccessRequesters []string           `json:"access_requesters,omitempty"`
-	AccessPending    int                `json:"access_pending,omitempty"`
-	Release          ReleaseSettings    `json:"release"`
-	Repos            []string           `json:"repos,omitempty"`
-	Groups           []string           `json:"groups,omitempty"`
-	Merge            MergeSettings      `json:"merge"`
-	Review           ReviewSettings     `json:"review"`
-	RunAs            string             `json:"run_as,omitempty"`
-	OwnerOnClaim     string             `json:"owner_on_claim"`
-	PlanAutoStart    bool               `json:"plan_auto_start"`
-	RankConfirmAbove int                `json:"rank_confirm_above"`
-	RefineConfirm    int                `json:"refine_confirm_above"`
-	Notify           []NotifyTarget     `json:"notify,omitempty"`
-	AdoptLabel       string             `json:"adopt_label,omitempty"`
-	Name             string             `json:"name"`
-	Limits           StageLimits        `json:"limits"`
-	FlowHealth       FlowHealthSettings `json:"flow_health"`
-	Usage            StageUsage         `json:"usage"`
-	Stages           []string           `json:"stages"`
-	StageSkips       []StageSkipRule    `json:"stage_skips,omitempty"`
+	Collaborators    []string            `json:"collaborators"`
+	Archived         bool                `json:"archived,omitempty"`
+	ArchivedAt       time.Time           `json:"archived_at,omitzero"`
+	Sources          map[string]string   `json:"sources"`
+	PlanGate         PlanGate            `json:"plan_gate"`
+	Owners           []string            `json:"owners,omitempty"`
+	Members          []MemberView        `json:"members"`
+	AccessRequesters []string            `json:"access_requesters,omitempty"`
+	AccessPending    int                 `json:"access_pending,omitempty"`
+	Release          ReleaseSettings     `json:"release"`
+	Repos            []string            `json:"repos,omitempty"`
+	Groups           []string            `json:"groups,omitempty"`
+	Merge            MergeSettings       `json:"merge"`
+	Review           ReviewSettings      `json:"review"`
+	RunAs            string              `json:"run_as,omitempty"`
+	OwnerOnClaim     string              `json:"owner_on_claim"`
+	PlanAutoStart    bool                `json:"plan_auto_start"`
+	RankConfirmAbove int                 `json:"rank_confirm_above"`
+	RefineConfirm    int                 `json:"refine_confirm_above"`
+	Notify           []NotifyTarget      `json:"notify,omitempty"`
+	AdoptLabel       string              `json:"adopt_label,omitempty"`
+	Name             string              `json:"name"`
+	Limits           StageLimits         `json:"limits"`
+	FlowHealth       FlowHealthSettings  `json:"flow_health"`
+	BranchCheck      BranchCheckSettings `json:"branch_check"`
+	FeatureFlag      FeatureFlagSettings `json:"feature_flag"`
+	Usage            StageUsage          `json:"usage"`
+	Stages           []string            `json:"stages"`
+	StageSkips       []StageSkipRule     `json:"stage_skips,omitempty"`
 }
 
 func (s *State) WorkstreamViews() []WorkstreamView {
 	out := make([]WorkstreamView, 0, len(s.Workstreams))
 	for name, ws := range s.Workstreams {
-		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), FlowHealth: ws.FlowHealthSettings(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), RefineConfirm: ws.RefineConfirmAboveTier(), Notify: slices.Clone(ws.Notify), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings(), Stages: ws.Stages(), StageSkips: slices.Clone(ws.StageSkips)})
+		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), FlowHealth: ws.FlowHealthSettings(), FeatureFlag: ws.FeatureFlagSettings(), BranchCheck: ws.BranchCheckSettings(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), RefineConfirm: ws.RefineConfirmAboveTier(), Notify: slices.Clone(ws.Notify), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings(), Stages: ws.Stages(), StageSkips: slices.Clone(ws.StageSkips)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

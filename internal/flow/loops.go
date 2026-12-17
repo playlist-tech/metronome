@@ -333,8 +333,8 @@ func managementWorkstream(ev Event) string {
 	switch ev.Type {
 	case EvWorkstreamArchived, EvWorkstreamUnarchived, EvOwnerAdded, EvOwnerRemoved, EvOwnersSeeded, EvMemberAdded, EvMemberRemoved, EvCollaboratorAdded, EvCollaboratorRemoved, EvCollaboratorsSeeded, EvSourceSet, EvSourceRemoved, EvDispatcherSet, EvDispatcherTuned, EvDispatcherUpdatePending, EvDispatcherCancelRecorded, EvDispatcherRemoved,
 		EvDispatcherPaused, EvDispatcherResumed, EvPublisherSet, EvPublisherRemoved, EvPublisherPaused, EvPublisherResumed, EvWorkstreamPlanGateSet,
-		EvWorkstreamLimitsSet, EvWorkstreamAdoptLabelSet, EvWorkstreamRunAsSet, EvWorkstreamOwnerOnClaimSet, EvWorkstreamPlanAutoStartSet, EvWorkstreamRankConfirmSet, EvWorkstreamNotifySet, EvWorkstreamRefineConfirmSet, EvWorkstreamFlowHealthSet, EvWorkstreamMergeSet, EvWorkstreamReposSet, EvWorkstreamGroupsSet, EvWorkstreamStagesSet,
-		EvWorkstreamReleaseSet, EvWorkstreamReviewSet, EvWorkstreamSettingsInherited, EvItemSourceAdopted:
+		EvWorkstreamLimitsSet, EvWorkstreamAdoptLabelSet, EvWorkstreamRunAsSet, EvWorkstreamOwnerOnClaimSet, EvWorkstreamPlanAutoStartSet, EvWorkstreamRankConfirmSet, EvWorkstreamNotifySet, EvWorkstreamRefineConfirmSet, EvWorkstreamFlowHealthSet, EvWorkstreamBranchCheckSet, EvWorkstreamMergeSet, EvWorkstreamReposSet, EvWorkstreamGroupsSet, EvWorkstreamStagesSet,
+		EvWorkstreamReleaseSet, EvWorkstreamReviewSet, EvWorkstreamSettingsInherited, EvItemSourceAdopted, EvWorkstreamFeatureFlagSet, EvFeatureFlagRefused:
 		var ref loopRef
 		// Replay has already validated the payload.
 		_ = json.Unmarshal(ev.Data, &ref)

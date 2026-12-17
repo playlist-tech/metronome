@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/skill"
 )
@@ -164,6 +165,8 @@ func discardSkillCache(path string, opened fs.FileInfo) {
 	}
 }
 
+const skillDeliveryFailed = "runner skill delivery failed"
+
 func (a *app) releaseSkillFailure(ctx context.Context, b brief) error {
 	if b.runToken == "" {
 		return errors.New("cannot report skill failure without run token")
@@ -173,7 +176,12 @@ func (a *app) releaseSkillFailure(ctx context.Context, b brief) error {
 	client := *a.client
 	client.ExplicitActor = false
 	client.Token = func(context.Context) (string, error) { return b.runToken, nil }
-	if err := client.Post(ctx, "/v1/runs/"+escapePathSegment(b.Claim.RunID)+"/release", "", map[string]string{"skill_fetch_error": "runner skill delivery failed"}, nil); err != nil {
+	path := "/v1/runs/" + escapePathSegment(b.Claim.RunID) + "/release"
+	err := client.Post(ctx, path, "", api.ReleaseRequest{SkillFetchError: skillDeliveryFailed, GiveUpReason: skillDeliveryFailed, ActNext: flow.ActNextRunner}, nil)
+	if flow.CodeOf(err) == flow.CodeInvalid {
+		err = client.Post(ctx, path, "", api.ReleaseRequest{SkillFetchError: skillDeliveryFailed}, nil)
+	}
+	if err != nil {
 		return errors.New("skill failure release failed")
 	}
 	return nil

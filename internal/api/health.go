@@ -49,6 +49,7 @@ type Service struct {
 	heldLimit     int
 	bodyTimeout   time.Duration
 	heldBodies    chan struct{}
+	holdTimerHook func(*time.Timer)
 }
 
 type teamNotifyScope struct {

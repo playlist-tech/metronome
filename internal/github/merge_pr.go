@@ -145,7 +145,7 @@ func (g GH) manualMergeChecks(ctx context.Context, target MergeTarget, snap *Sna
 				matching = append(matching, check)
 			}
 		}
-		state, _, _, _ := foldChecks(latestChecks(matching), func(check checkObs) bool { return check.required })
+		state, _, _ := foldChecks(latestChecks(matching), func(check checkObs) bool { return check.required })
 		if state != ChecksSuccess {
 			return fmt.Errorf("%w: required check %q has no complete green evidence on the current head", ErrMergeRefused, requirement.Context)
 		}

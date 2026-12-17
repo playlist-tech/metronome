@@ -83,7 +83,7 @@ var (
 	flakeMarker          = regexp.MustCompile(`<!--\s*metronome:flake\s+([0-9a-f]{16})\s*-->`)
 	flakeMarkerParagraph = regexp.MustCompile("^" + flakeMarker.String() + "$")
 	flakeIntro           = regexp.MustCompile("^" + flakeIntroPrefix + " .+$")
-	flakeRow             = regexp.MustCompile(`^- Commit [0-9a-f]{40}(?:[0-9a-f]{24})?, run [0-9]+ attempt [0-9]+ failed, attempt [0-9]+ passed at [0-9TZ:+-]+: \S.* — (?:failing tests: .+|no --- FAIL: lines in the log|failing tests unknown \(log unavailable\))$`)
+	flakeRow             = regexp.MustCompile(`^- Commit [0-9a-f]{40}(?:[0-9a-f]{24})?, run [0-9]+ attempt [0-9]+ failed, attempt [0-9]+ passed at [0-9TZ:+-]+: \S.* — (?:failing tests: .+|no --- FAIL: lines in the log|no failure-signature lines in the log|failing tests unknown \(log unavailable\))$`)
 	flakeMore            = regexp.MustCompile(`^- and [1-9][0-9]* more commits$`)
 	flakePrevious        = regexp.MustCompile(`^Previously filed as [^\s]+#[1-9][0-9]*\.$`)
 	flakeTest            = regexp.MustCompile(`(?m)^(?:\d{4}-\d\d-\d\dT[0-9:.]+Z )?\s*--- FAIL: (\S+) \(`)
@@ -305,10 +305,20 @@ func flakePlain(log []byte) string {
 	return flakeEscapes.ReplaceAllString(strings.ToValidUTF8(string(log), "�"), "")
 }
 
-func flakeNames(log []byte) []string {
+// flakeNames lists the failing tests a job log names, using the repository's failure-signature patterns for the job
+// when it has any and the Go test pattern otherwise.
+func flakeNames(log []byte, patterns ...*regexp.Regexp) []string {
+	if len(patterns) == 0 {
+		patterns = []*regexp.Regexp{flakeTest}
+	}
+	plain := flakePlain(log)
+	var matches [][]string
+	for _, pattern := range patterns {
+		matches = append(matches, pattern.FindAllStringSubmatch(plain, -1)...)
+	}
 	var names []string
 	seen := map[string]bool{}
-	for _, match := range flakeTest.FindAllStringSubmatch(flakePlain(log), -1) {
+	for _, match := range matches {
 		runes := []rune(flakeText(match[1]))
 		name := string(runes[:min(len(runes), 200)])
 		if name == "" || seen[name] {
@@ -323,16 +333,20 @@ func flakeNames(log []byte) []string {
 	return names
 }
 
-func (g GH) flakeBody(ctx context.Context, opts FlakeOptions, key string, evidence []flakeTransition, previous int) string {
+func (g GH) flakeBody(ctx context.Context, opts FlakeOptions, rules CheckRules, key string, evidence []flakeTransition, previous int) string {
 	rows := []string{"Evidence:"}
 	var tests []string
 	for _, transition := range evidence[:min(10, len(evidence))] {
 		failed, passed, run := transition.failure, transition.pass, transition.run
 		log, err := g.call(ctx, opts.Repo, "api", "--allow-escape-sequences", fmt.Sprintf("repos/%s/actions/jobs/%d/logs", opts.Repo, failed.ID))
 		state := "failing tests unknown (log unavailable)"
+		patterns := rules.logPatterns(failed.Name)
 		if err == nil {
 			state = "no --- FAIL: lines in the log"
-			if names := flakeNames(log); len(names) > 0 {
+			if len(patterns) > 0 {
+				state = "no failure-signature lines in the log"
+			}
+			if names := flakeNames(log, patterns...); len(names) > 0 {
 				for index, name := range names {
 					name = flakeCode(name)
 					names[index] = name
@@ -434,6 +448,15 @@ func (g GH) FileFlakes(ctx context.Context, opts FlakeOptions) (FlakeReport, err
 	if err != nil {
 		return report, fmt.Errorf("list existing flaky issues in %s: %w", opts.Repo, err)
 	}
+	rules, err := g.CheckRules(ctx, opts.Repo)
+	if err != nil && strings.Contains(err.Error(), "HTTP 403") {
+		// Flake filing needs no Contents permission, so a denied rules read degrades to the --- FAIL: scan.
+		rules, err = CheckRules{}, nil
+		report.Notes = append(report.Notes, fmt.Sprintf("the failure-signature rules of %s (%s) are not readable with this installation's permissions; failure lines use the --- FAIL: scan", opts.Repo, CheckRulesPath))
+	}
+	if err != nil {
+		return report, fmt.Errorf("read the failure-signature rules of %s: %w", opts.Repo, err)
+	}
 	var candidates []flakeCandidate
 	for _, key := range slices.Sorted(maps.Keys(transitions)) {
 		ordered, previous := transitions[key], history[key]
@@ -477,7 +500,7 @@ func (g GH) FileFlakes(ctx context.Context, opts FlakeOptions) (FlakeReport, err
 	}
 	bodies := make([]string, 0, len(selected))
 	for _, candidate := range selected {
-		bodies = append(bodies, g.flakeBody(ctx, opts, candidate.key, candidate.evidence, candidate.previous))
+		bodies = append(bodies, g.flakeBody(ctx, opts, rules, candidate.key, candidate.evidence, candidate.previous))
 	}
 	for index, candidate := range selected {
 		if err := ctx.Err(); err != nil {

@@ -123,7 +123,7 @@ func TestMergeReconcile(t *testing.T) {
 				sl.Version++
 				again, _ := ReconcileWith(sl, snap, settings)
 				versioned := again[len(again)-1].RequestID != last.RequestID
-				if versioned != (test.reason == flow.ResumeChecksFailedAfterApproval) {
+				if !versioned {
 					t.Fatalf("unexpected request ID behavior for %s: %q then %q", test.reason, last.RequestID, again[len(again)-1].RequestID)
 				}
 			}
@@ -372,11 +372,11 @@ func TestMergeStepGraceAndPrecedence(t *testing.T) {
 	if step := MergeStep(sl, snap, settings, t0, resolveBase); step.Kind != "rerun" {
 		t.Fatal(step)
 	}
-	snap.Unrerunnable = []string{"policy"}
+	snap.SetCheckReports(notRerunnable("policy"))
 	if step := MergeStep(sl, snap, settings, t0, resolveBase); step.Kind != "rework" || !step.RecordRerun {
 		t.Fatal(step)
 	}
-	snap.Unrerunnable = nil
+	snap.SetCheckReports(nil)
 	sl.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", At: t0, FailedAt: t0}
 	if step := MergeStep(sl, snap, settings, t0.Add(AttemptGrace-time.Second), resolveBase); step.Kind != "wait" {
 		t.Fatal(step)

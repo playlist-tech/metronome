@@ -99,7 +99,7 @@ func TestMergeEffectsBoardReadFailure(t *testing.T) {
 					}
 				}
 				sl := view()
-				snap := &Snapshot{Repo: "acme/app", Number: 1, HeadSHA: "head", State: PROpen, HeadChecks: ChecksSuccess, Mergeable: "MERGEABLE", MergeState: "BEHIND", FailedAt: now, RerunScope: RerunScope{Scoped: true, Runs: []int64{42}}}
+				snap := &Snapshot{Repo: "acme/app", Number: 1, HeadSHA: "head", State: PROpen, HeadChecks: ChecksSuccess, ChecksRead: true, Mergeable: "MERGEABLE", MergeState: "BEHIND", FailedAt: now, RerunScope: RerunScope{Scoped: true, Runs: []int64{42}}}
 				if kind == "rerun" {
 					snap.HeadChecks, snap.MergeState = ChecksFailure, "UNSTABLE"
 				}
@@ -195,7 +195,7 @@ func TestMergeEffectsReworkAfterIntent(t *testing.T) {
 					}
 				}
 				sl := view()
-				snap := &Snapshot{Repo: "acme/app", Number: 1, HeadSHA: "head", State: PROpen, HeadChecks: ChecksSuccess, Mergeable: "MERGEABLE", MergeState: "BEHIND", FailedAt: now}
+				snap := &Snapshot{Repo: "acme/app", Number: 1, HeadSHA: "head", State: PROpen, HeadChecks: ChecksSuccess, ChecksRead: true, Mergeable: "MERGEABLE", MergeState: "BEHIND", FailedAt: now}
 				kind, intent, reason := "update", "branch-update", flow.ResumeBranchUpdateFailed
 				if !isUpdate {
 					kind, intent, reason = "rerun", "checks-rerun", flow.ResumeChecksFailedAfterApproval
@@ -205,8 +205,8 @@ func TestMergeEffectsReworkAfterIntent(t *testing.T) {
 				wantDetail := "specific GitHub failure"
 				switch outcome {
 				case "record rerun":
-					snap.Unrerunnable = []string{"external-check"}
-					wantDetail = "re-run not possible: external-check are not GitHub Actions runs"
+					snap.SetCheckReports(notRerunnable("external-check"))
+					wantDetail = "re-run not possible: external-check: not a GitHub Actions run"
 				case "update refused":
 					merges.outcome = UpdateOutcome{Status: "refused", Message: "cannot update (HTTP 422)"}
 					wantDetail = "GitHub refused the branch update: cannot update (HTTP 422)"

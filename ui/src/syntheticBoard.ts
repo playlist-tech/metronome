@@ -2,7 +2,7 @@ import type { Ask, Board, Item, MergeHold, Run, Slice } from './api';
 
 export const syntheticHost = 'https://runner.example';
 
-export type StageState = 'moving' | 'queued' | 'needs-person' | 'failed' | 'done';
+export type StageState = 'moving' | 'queued' | 'waiting' | 'needs-person' | 'failed' | 'done';
 
 export type StageStatus = { state: StageState; line: string; by?: string; link?: string };
 
@@ -14,6 +14,11 @@ export type PlannedRelease = {
 };
 
 export type DeployEntry = { entry: Item | Slice; status: StageStatus };
+
+export type Blocker = {
+  slice_id: string; kind: 'slice' | 'item'; id: string; ref?: string; item_id?: string; title?: string; status?: string; owner?: string;
+  waiting_for: string; last_moved?: string; behind: number; chain: string[]; end: 'actionable' | 'cycle' | 'missing';
+};
 
 export type Monitor = {
   id: string; name: string; watches: string; cadence: string; lastRun: string; findings: number;
@@ -43,7 +48,8 @@ const titles = [
 ];
 
 export type RefineRunner = { name: string; where: 'cloud' | 'local'; note: string };
-export type Finished = { itemId: string; at: string; how: 'deployed' | 'released' | 'dropped'; line: string };
+export type FinishBasis = 'merged-only' | 'confirmed-by-person' | 'verified-by-runner';
+export type Finished = { itemId: string; at: string; how: 'merged' | 'deployed' | 'released' | 'dropped'; basis?: FinishBasis; signedOffBy?: string; line: string };
 export type SyntheticBoard = {
   board: Board; releases: PlannedRelease[]; deploys: DeployEntry[]; releaseOf: Record<string, string>; monitors: Monitor[]; runners: RefineRunner[]; finished: Finished[];
 };
@@ -107,7 +113,9 @@ export function syntheticBoard(base: Board, workstream: string): SyntheticBoard 
   const running = item('in_progress');
   const executing = slice(running, 'running', { holds_execute: true, holds_review: true });
   claim(executing, 'cloud-runner-a', true, 'Running the unit tests for the dispatcher');
-  slice(running, 'queued', { waits_on: [executing.id] });
+  const waiting = slice(running, 'queued', { waits_on: [executing.id] });
+  const blockers: Blocker[] = [{ slice_id: waiting.id, kind: 'slice', id: executing.id, ref: running.ref, item_id: running.id, title: executing.title, status: 'running',
+    owner: running.owner, waiting_for: 'its run to finish', last_moved: at(-41), behind: 1, chain: [executing.id], end: 'actionable' }];
   const running2 = item('in_progress');
   const local = slice(running2, 'running', { holds_execute: true, holds_review: true });
   claim(local, 'laptop-runner', false);
@@ -160,8 +168,8 @@ export function syntheticBoard(base: Board, workstream: string): SyntheticBoard 
   slice(manual, 'merged');
   const canaryBlueGreen = item('awaiting_release', { title: 'Replace the polling loop in the notifications worker with a queue consumer' });
   slice(canaryBlueGreen, 'merged');
-  const queuedDeploy = item('awaiting_release', { title: 'Cache the pricing lookup' });
-  slice(queuedDeploy, 'merged');
+  const waitingDeploy = item('awaiting_release', { title: 'Cache the pricing lookup' });
+  slice(waitingDeploy, 'merged');
 
   const bulk = item('in_progress', { title: 'Bulk archive for enterprise workspaces' });
   const bulkFirst = slice(bulk, 'merged', { title: 'Archive API' });
@@ -184,7 +192,7 @@ export function syntheticBoard(base: Board, workstream: string): SyntheticBoard 
     { entry: bulkSecond, status: { state: 'moving', line: 'Started on merge · green is live, blue kept for 30 minutes', by: 'CI/CD', link: pipeline(bulkSecond.id) } },
     { entry: manual, status: { state: 'needs-person', line: 'Merged 40 minutes ago · ada runs this deploy by hand', by: 'ada' } },
     { entry: canaryBlueGreen, status: { state: 'failed', line: 'Canary errors rose above baseline · traffic switched back to blue', by: 'CI/CD', link: pipeline(canaryBlueGreen.id) } },
-    { entry: queuedDeploy, status: { state: 'queued', line: 'Queued behind 2 deploys', by: 'deploy-runner' } },
+    { entry: waitingDeploy, status: { state: 'waiting', line: `Waiting until ${at(45).slice(0, 19)}Z: the production deploy waits for an approval`, by: 'deploy watcher', link: pipeline(waitingDeploy.id) } },
   ];
 
   const member = (entry: Item | Slice, stage: string, joined?: string): ReleaseMember => {
@@ -213,13 +221,17 @@ export function syntheticBoard(base: Board, workstream: string): SyntheticBoard 
 
   const pastReleases = [['Saved filters', 'ada'], ['Faster search', 'linus'], ['Team billing', 'grace'], ['Audit export v2', 'margaret']];
   const finished: Finished[] = Array.from({ length: 57 }, (_, index) => {
-    const how: Finished['how'] = index % 9 === 4 ? 'dropped' : index % 3 === 1 ? 'released' : 'deployed';
+    const how: Finished['how'] = index % 9 === 4 ? 'dropped' : index % 3 === 1 ? 'released' : index % 4 === 0 ? 'deployed' : 'merged';
     const made = item(how === 'dropped' ? 'dropped' : 'done');
     const [release, signer] = pastReleases[index % pastReleases.length];
-    const line = how === 'dropped' ? `Dropped by ${made.owner} · covered by another item`
-      : how === 'released' ? `Released with ${release} · signed off by ${signer}`
-      : index % 5 === 0 ? `Deployed by hand · ${made.owner}` : 'Deployed by CI/CD';
-    return { itemId: made.id, at: at(-(18 + index * 731 + (index * 37) % 200)), how, line };
+    const runnerChecked = index % 2 === 0;
+    const when = at(-(18 + index * 731 + (index * 37) % 200));
+    if (how === 'dropped') return { itemId: made.id, at: when, how, line: `Dropped by ${made.owner} · covered by another item` };
+    if (how === 'released') return { itemId: made.id, at: when, how, basis: runnerChecked ? 'verified-by-runner' : 'confirmed-by-person', signedOffBy: signer,
+      line: runnerChecked ? `Released with ${release}` : 'Released' };
+    if (how === 'deployed') return { itemId: made.id, at: when, how, basis: index % 8 === 0 ? 'confirmed-by-person' : 'verified-by-runner',
+      line: index % 8 === 0 ? `Deployed by hand · ${made.owner}` : 'Deployed by CI/CD' };
+    return { itemId: made.id, at: when, how, basis: 'merged-only', line: 'Merged' };
   });
 
   const monitors: Monitor[] = [
@@ -232,7 +244,7 @@ export function syntheticBoard(base: Board, workstream: string): SyntheticBoard 
 
   const usage = { execute: slices.filter(made => made.holds_execute).length, review: slices.filter(made => made.holds_review).length };
   const workstreams = base.workstreams.map(stream => stream.name === workstream ? { ...stream, usage: { ...stream.usage, ...usage } } : stream);
-  return { board: { ...base, workstreams, items, slices, runs, plan_runs: planRuns, release_runs: [], flags, review_reads: {}, lease_seconds: 600 }, releases, deploys, releaseOf, monitors, finished,
+  return { board: { ...base, workstreams, items, slices, runs, plan_runs: planRuns, release_runs: [], flags, review_reads: {}, lease_seconds: 600, blockers }, releases, deploys, releaseOf, monitors, finished,
     runners: [
       { name: 'cloud-runner', where: 'cloud', note: 'Cloud dispatcher · 2 of 3 slots free' },
       { name: 'cloud-runner-large', where: 'cloud', note: 'Cloud dispatcher for long refinements · 1 of 1 free' },

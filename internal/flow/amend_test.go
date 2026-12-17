@@ -426,7 +426,9 @@ func TestAmendLifecycle(t *testing.T) {
 				}
 			}
 			parked := h.ok(h.eng.Tick(ctx()))
-			if !slices.ContainsFunc(parked.Events, func(event flow.Event) bool { return event.Type == flow.EvAmendParked }) {
+			if !slices.ContainsFunc(parked.Events, func(event flow.Event) bool {
+				return event.Type == flow.EvAmendParked || (path == "ask timeout" && event.Type == flow.EvAmendParkedHeld)
+			}) {
 				t.Fatal(parked)
 			}
 			if it := h.item("I1"); it.HoldsPlan || it.Status != flow.ItemExecuting || !it.Amend.Front || !h.slice("I1.1").AmendHold {
@@ -440,6 +442,17 @@ func TestAmendLifecycle(t *testing.T) {
 					t.Fatal("parking closed automatic approval notice")
 				}
 			})
+			if path == "ask timeout" {
+				var held string
+				h.eng.View(func(st *flow.State) {
+					for _, flag := range st.Inbox("pat") {
+						if flag.Ask == flow.AskAnswer {
+							held = flag.ID
+						}
+					}
+				})
+				h.ok(h.eng.ResolveFlag(ctx(), "pat", "", held, "Use an example record"))
+			}
 			claimAmend(h, "planner", "", "")
 		})
 	}

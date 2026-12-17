@@ -214,7 +214,7 @@ func (d *decider) applyReleaseChoice(it *Item, f *Flag, choice, text, owner stri
 		return d.fixForward(it, f, text)
 	case ReleaseChoiceReleaseDone:
 		d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "release finished by hand")
-		d.finishRelease(it, "", "", nil)
+		d.finishRelease(it, "", "", "", nil)
 	default:
 		d.closeSliceReleaseRuns(it, "item dropped")
 		d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "item dropped")
@@ -225,17 +225,50 @@ func (d *decider) applyReleaseChoice(it *Item, f *Flag, choice, text, owner stri
 }
 
 func (d *decider) fixForward(it *Item, failure *Flag, text string) error {
+	repo, err := d.fixForwardRepo(it, failure)
+	if err != nil {
+		return err
+	}
+	var failed ReleaseReport
+	runID := it.LastReleaseRun
+	if it.LastRelease != nil {
+		failed = it.LastRelease.ReleaseReport
+	}
+	reason := failed.Reason
+	var notes strings.Builder
+	fmt.Fprintf(&notes, "Fix forward from the failed release of %s (release run %s).\n", it.Title, runID)
+	fmt.Fprintf(&notes, "Failure reason: %s\n", reason)
+	if failed.Evidence != "" {
+		fmt.Fprintf(&notes, "Runner evidence: %s\n", failed.Evidence)
+	}
+	fmt.Fprintf(&notes, "Owner's text (%s): %s\n", d.actor, text)
+	notes.WriteString("Every earlier slice of this item has merged. Fix the failure on top of them; the item returns to Release when this slice merges.")
+	spec := fixForwardSpec(reason, repo, notes.String())
+	event := releaseFixForward{
+		ItemID: it.ID, By: d.actor, FlagID: failure.ID, ReleaseRunID: runID,
+		Title: spec.Title, Repo: spec.Repo, Notes: spec.Notes, Criteria: spec.Criteria, Reason: text,
+	}
+	event.Gate, event.SliceID = d.fixForwardGate(it)
+	d.emit(EvReleaseFixForward, event)
+	if event.Gate == nil {
+		d.proposeFixForward(it, spec, "fix-forward")
+	}
+	d.fillReleaseSlot(it.Workstream)
+	return nil
+}
+
+func (d *decider) fixForwardRepo(it *Item, failure *Flag) (string, error) {
 	if it.Amend != nil {
-		return fail(CodeConflict, "item %s has an amend in progress; finish or decline it before fixing forward", it.ID)
+		return "", fail(CodeConflict, "item %s has an amend in progress; finish or decline it before fixing forward", it.ID)
 	}
 	for _, id := range it.Slices {
 		if sl := d.s.Slices[id]; sl.AutoMergeHold != nil || sl.Status == SliceRunning {
-			return fail(CodeConflict, "slice %s of item %s has an auto-merge hold or a running attempt; wait for it to end before fixing forward", id, it.ID)
+			return "", fail(CodeConflict, "slice %s of item %s has an auto-merge hold or a running attempt; wait for it to end before fixing forward", id, it.ID)
 		}
 	}
 	for _, flag := range d.s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID}) {
 		if flag.ID != failure.ID {
-			return fail(CodeConflict, "item %s waits on ask %s; resolve it before fixing forward", it.ID, flag.ID)
+			return "", fail(CodeConflict, "item %s waits on ask %s; resolve it before fixing forward", it.ID, flag.ID)
 		}
 	}
 	repo := ""
@@ -245,48 +278,47 @@ func (d *decider) fixForward(it *Item, failure *Flag, text string) error {
 		}
 	}
 	if repo == "" {
-		return fail(CodeConflict, "item %s has no merged slice to take a repository from", it.ID)
+		return "", fail(CodeConflict, "item %s has no merged slice to take a repository from", it.ID)
 	}
-	var failed ReleaseReport
-	runID := it.LastReleaseRun
-	if it.LastRelease != nil {
-		failed = it.LastRelease.ReleaseReport
-	}
-	reason := failed.Reason
-	title := "Fix forward: " + reason
+	return repo, nil
+}
+
+func followUpTitle(title string) string {
 	if utf8.RuneCountInString(title) > 100 {
-		title = string([]rune(title)[:97]) + "..."
+		return string([]rune(title)[:97]) + "..."
 	}
-	var notes strings.Builder
-	fmt.Fprintf(&notes, "Fix forward from the failed release of %s (release run %s).\n", it.Title, runID)
-	fmt.Fprintf(&notes, "Failure reason: %s\n", reason)
-	if failed.Evidence != "" {
-		fmt.Fprintf(&notes, "Runner evidence: %s\n", failed.Evidence)
-	}
-	fmt.Fprintf(&notes, "Owner's text (%s): %s\n", d.actor, text)
-	notes.WriteString("Every earlier slice of this item has merged. Fix the failure on top of them; the item returns to Release when this slice merges.")
-	spec := SliceSpec{Title: title, Repo: repo, Notes: notes.String(), Criteria: []string{"The failure recorded in the slice notes no longer occurs."}}
-	event := releaseFixForward{
-		ItemID: it.ID, By: d.actor, FlagID: failure.ID, ReleaseRunID: runID,
-		Title: spec.Title, Repo: spec.Repo, Notes: spec.Notes, Criteria: spec.Criteria, Reason: text,
-	}
+	return title
+}
+
+func fixForwardSpec(reason, repo, notes string) SliceSpec {
+	return SliceSpec{Title: followUpTitle("Fix forward: " + reason), Repo: repo, Notes: notes, Criteria: []string{"The failure recorded in the slice notes no longer occurs."}}
+}
+
+func (d *decider) fixForwardGate(it *Item) (*PlanGate, string) {
 	gate := d.s.Workstreams[it.Workstream].PlanGateSetting()
-	if !gate.needsHuman(it.ConfirmedTier) {
-		event.Gate, event.SliceID = &gate, fmt.Sprintf("%s.%d", it.ID, len(it.Slices)+1)
+	if gate.needsHuman(it.ConfirmedTier) {
+		return nil, ""
 	}
-	d.emit(EvReleaseFixForward, event)
-	if event.Gate == nil {
-		actor := d.actor
-		d.actor = SystemActor
-		d.emit(EvAmendQueued, amendQueued{ItemID: it.ID})
-		d.emit(EvAmendProposed, planProposed{ItemID: it.ID, Slices: []SliceSpec{spec}, Approver: it.Owner, Source: proposalFixForward})
-		d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskApprove, it.Owner, fmt.Sprintf(
-			"Approve the fix-forward slice for %s? The workstream's plan gate (%s) needs a person to approve it at tier %d before it runs. Use the amend revision from the board or my_inbox to approve or decline: metronome plan approve %s --revision N.",
-			it.Title, gate, it.ConfirmedTier, it.ID))
-		d.actor = actor
-	}
-	d.fillReleaseSlot(it.Workstream)
-	return nil
+	return &gate, fmt.Sprintf("%s.%d", it.ID, len(it.Slices)+1)
+}
+
+func (d *decider) proposeFixForward(it *Item, spec SliceSpec, kind string) {
+	gate := d.s.Workstreams[it.Workstream].PlanGateSetting()
+	actor := d.actor
+	d.actor = SystemActor
+	d.emit(EvAmendQueued, amendQueued{ItemID: it.ID})
+	d.emit(EvAmendProposed, planProposed{ItemID: it.ID, Slices: []SliceSpec{spec}, Approver: it.Owner, Source: proposalFixForward})
+	d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskApprove, it.Owner, fmt.Sprintf(
+		"Approve the %s slice for %s? The workstream's plan gate (%s) needs a person to approve it at tier %d before it runs. Use the amend revision from the board or my_inbox to approve or decline: metronome plan approve %s --revision N.",
+		kind, it.Title, gate, it.ConfirmedTier, it.ID))
+	d.actor = actor
+}
+
+func (s *State) addFixForwardSlice(it *Item, e Event, sliceID, title, repo, notes string, criteria []string) {
+	it.Slices = append(it.Slices, sliceID)
+	sl := &Slice{ID: sliceID, ItemID: it.ID, Workstream: it.Workstream, Seq: len(it.Slices), Status: SliceQueued, Title: title, Repo: repo, Notes: notes, Criteria: criteria, planGen: it.planGen, createdSeq: e.Seq}
+	s.restoreCriteriaGeneration(it, sl, e)
+	s.Slices[sl.ID] = sl
 }
 
 func (s *State) applyReleaseFixForward(e Event) error {
@@ -299,10 +331,8 @@ func (s *State) applyReleaseFixForward(e Event) error {
 		return errUnknown("item", p.ItemID)
 	}
 	if p.Gate != nil {
-		it.Slices = append(it.Slices, p.SliceID)
-		sl := &Slice{ID: p.SliceID, ItemID: it.ID, Workstream: it.Workstream, Seq: len(it.Slices), Status: SliceQueued, Title: p.Title, Repo: p.Repo, Notes: p.Notes, Criteria: p.Criteria, planGen: it.planGen, createdSeq: e.Seq}
-		s.restoreCriteriaGeneration(it, sl, e)
-		s.Slices[sl.ID] = sl
+		it.followUps = append(it.followUps, followUp{from: len(it.Slices)})
+		s.addFixForwardSlice(it, e, p.SliceID, p.Title, p.Repo, p.Notes, p.Criteria)
 	}
 	it.Status, it.HoldsRelease, it.SliceReleaseSlot = ItemExecuting, false, false
 	it.ReleaseSignoff, it.ReleaseFailure, it.ReleaseVerified = "", "", false

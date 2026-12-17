@@ -59,7 +59,35 @@ like real ones, add their findings to Backlog.
     current findings and each finding's summary and tier. It is alerting while any check holds a finding, and
     has no column badge. A `stopped_loops` finding names the stopped or failing loop and why, for example
     `stopped_loops: notifies only, 1 finding: stopped after 3 failures: LAST ERROR (tier 2)`, and disappears once
-    that loop runs again.
+    that loop runs again. A [stage-age](configuration.md#stage-age) finding names the item or slice, its stage, how long it
+    has been there and the stage's threshold, for example `stage_age: notifies only, 1 finding: acme/app#7 slice
+    2 in Review for 9h, threshold 4h, no open ask (tier 1)`. The stage is the column the card is in, Up next
+    excepted, and its threshold is set per stage, apart from the stall timeout. The finding stays listed while
+    the card stays in that column past the threshold with no open ask, and is gone after the first round once
+    it moves, unless it has already outstayed its new column by then, when that round lists it for the new column
+    and notifies again. While every notifier fails for a stage-age finding, the loop retries it with a growing back-off
+    and the loop's health lists it as a `flow_health_notice` gap until a notifier delivers it, or a retry sends
+    nothing because the targets were removed or the item was muted. With `open_item` on, a full Ready delays
+    only its Backlog item, which opens once Ready has room.
+    A `drop_streak` finding's summary names the slice or item and why it fired, for example
+    `slice I1.2: runs dropped 3 times in a row, no report since 2026-12-16T09:00:00Z (tier 2)`, and it clears
+    once a run of that slice or item reports or is superseded.
+    A [`no_runner`](configuration.md#no-runner) line reads `no_runner: off`, `no_runner: notifies only` or
+    `no_runner: opens Backlog items`, and each finding names a queued or parked slice that nothing holds and no
+    runner can claim, and why, for example `no_runner: notifies only, 1 finding: acme/app#7 slice 1 parked and
+    unassigned, and every Execute dispatcher takes assigned work only; 3 waiting behind it (tier 1)`; the other
+    reasons are `unassigned, and the workstream has no Execute dispatcher` and `assigned to runner R, and no
+    Execute dispatcher or checked-in runner is R`. One blocking slice is one finding, however many slices wait
+    behind it. A full Execute or Review column, a paused dispatcher and the workstream's own limits are never
+    listed there, and parked is read from the slice's status, not from the stall timeout. The finding is gone
+    after the first round once the slice is claimed, held, or something that could claim it is set up or
+    checks in.
+    A [`submitted_no_pr`](configuration.md#submitted-with-no-pr) line reads `submitted_no_pr: off`,
+    `submitted_no_pr: notifies only` or `submitted_no_pr: opens Backlog items`, and each finding names a slice in
+    the Test column (or Review with Test off) that has been submitted longer than the check's threshold with no PR
+    recorded, for example `submitted_no_pr: notifies only, 1 finding: acme/app#7 slice 1 submitted 6h ago with no
+    PR, threshold 4h (tier 1)`. The same card can also be listed under `stage_age`; the two are separate findings.
+    The finding is gone after the first round once the slice's PR is recorded or it leaves submitted.
   - With none, it shows three sections: Ideas (error budget, dependency drift, flaky tests, support inbox and
     release hypotheses, each with one line), What a monitor is not (not a replacement for your observability, though
     it can notify through a notifier your team registers; not your tracker sync, not a runner, and never past
@@ -191,10 +219,37 @@ choices once, saves them for the workstream and drops them from the address bar 
 | Review | Slices `in_review` or `approved`, and `submitted` or `pr_open` while Test is turned off | Slice card |
 | Deploy | Items `deploying`, with their deploy status, then items `awaiting_release` that do not hold Release | Card with the deploy status; "Finishes when deployed" unless in a release; "Mark deployed" when a person runs the deploy, on synthetic data or for a signed-in person |
 | Release | One card per planned release that is not done, then items holding item-level Release | Release card: items, a bar of deployed items, hypothesis and where it came from, status, "Sign off" when it waits on a person |
-| Done | Items finished in the last 30 days, from `GET /v1/board/finished` | Ref, when it finished, title, how it finished |
+| Done | Items finished in the last 30 days, from `GET /v1/board/finished` | Ref, when it finished, title, how it finished, what Done rests on, and who signed off when someone did |
 
-Deploy and Release statuses use one vocabulary: in progress, queued, needs a person, failed and done, with a
-line of text, who acts, and an "Open ↗" link to the pipeline or rollout run when there is one.
+A slice card waiting on a dependency also names what its wait chain ends at, from `blockers` on `/v1/board`:
+"blocked by slice I1.1 · waiting for its run to finish · owner pat · moved 2h 0m ago · 2 slices wait behind it".
+The line follows the chain through sibling slices and item dependencies (see
+[blocker chains](configuration.md#blocker-chains)). A chain that loops or names a slice Metronome does not hold reads
+"blocked: I1.1 waits on itself in a cycle (I1.2 → I1.1)" or "blocked: slice I1.9 is not in Metronome (I1.9)". It
+adds a line to the card and changes nothing else.
+
+A slice card held by an open ask says "held: F4 waiting on pat". When a timed-out answer ask parked the slice
+and keeps holding it, the line adds how long the ask has waited and "parked after the ask timed out, held until
+it is answered"; the card shows no slots, and the line goes away once the ask is answered or closes because the
+criteria or plan changed.
+
+An item waiting on a timed-out answer ask raised during planning or an amend is parked the same way: it leaves
+Plan, keeps its place at the front of its queue, and cannot be claimed. Its ask stays open in the inbox and
+the board's ask list with how long it has waited, marked as parked after the ask timed out, until it is
+answered or the criteria or plan change.
+
+Deploy and Release statuses use one vocabulary: in progress, queued, waiting, needs a person, failed and done, with a
+line of text, who acts, and an "Open ↗" link to the pipeline or rollout run when there is one. Waiting is never
+shown as failed:
+
+- A deploy whose watcher returned a `waiting` verdict, for example while the deploy waits for an approval, shows
+  "waiting" with "Waiting until TIME: SUMMARY", and its `deploy` status on `/v1/board` has state `waiting`
+  until a watcher claims it again, as a release that reported `waiting` does; the line keeps the wake time. A
+  failed verdict shows "failed" (state `failed`). A deploy merged and not yet checked by a watcher stays "queued".
+- A release that waits for its owner's sign-off shows "waiting for sign-off". Its status on `/v1/board` keeps
+  state `needs-person`, since the sign-off is a person's to give. A release whose run reported `waiting` stays in
+  Release with its `release_wait` line, "Release is waiting; it can be claimed again from TIME", never "failed";
+  only a failed rollout shows "failed".
 
 ## Done
 
@@ -202,13 +257,32 @@ line of text, who acts, and an "Open ↗" link to the pipeline or rollout run wh
   and "Search all done items" once everything loaded is shown. On real data the count is every finish in the last
   30 days, and "Show N more" fetches the next page of `GET /v1/board/finished`.
 - The Done page is a third view, next to Board and Flow. It shows a table of when each item finished, the item,
-  how it finished and the owner, with search, a filter for All, Deployed, Released and Dropped, and "Load N more".
-  Times under a day are relative; older ones are dates. A row opens the item dialog.
-- On real data the search and filter are sent to the read, so they cover every finish in the window rather than the
-  rows already loaded, and "Load N more" fetches the next page. How it finished reads "Deployed"; "Released with
-  RUN · signed off by NAME", "Released with RUN" when the run's report finished it without a sign-off, or
-  "Released · signed off by NAME" when no release run finished it; or "Dropped by NAME
-  · REASON", without the reason when none was given. With `fill=1` both use the synthetic finishes instead.
+  how it finished, what Done rests on, who signed off and the owner, with search, a filter for All, Merged,
+  Deployed, Released and Dropped, a filter for Any basis, Merged only, Confirmed by a person and Verified by a
+  runner, and "Load N more". Times under a day are relative; older ones are dates. A row opens the item dialog.
+- On real data the search and both filters are sent to the read (`q`, `how` and `basis`), so they cover every
+  finish in the window rather than the rows already loaded, and "Load N more" fetches the next page. How it
+  finished reads "Merged" when the item finished on its last merge with no recorded deploy, never "Deployed";
+  "Deployed" only when a recorded deploy finished it; "Released with RUN" when a release run finished it, or
+  "Released" when no release run did or the per-slice release gate finished it with no recorded deploy; or
+  "Dropped by NAME · REASON", without the reason when none was given. With `fill=1` both use the synthetic
+  finishes instead.
+- Every finish that is not a drop also has an evidence basis, what Done rests on: `verified-by-runner` when a
+  runner recorded a successful check (a deploy watcher's done verdict, or a release run's `released` report that
+  finished the release), `confirmed-by-person` when a person recorded the deploy by hand or finished or signed off
+  the release without a successful runner report, and `merged-only` otherwise. An item the per-slice release gate
+  finished rests on its released slices: `verified-by-runner` when each one's last release report was `released`,
+  `confirmed-by-person` when a person finished any of them by hand. A failed release report is never a
+  runner's check. The basis is its own `basis` field on each `GET /v1/board/finished` entry and `finish_basis` on
+  the item in `GET /v1/board`, separate from how it finished and from who signed off, and the read filters by it
+  server-side (`basis=`), before paging, as it does by `how=`. `metronome finished` prints the same value. See
+  [SPEC.md](../SPEC.md) for the read.
+- The Done column card and the Done page show the basis as "Merged only", "Confirmed by a person" or "Verified by
+  a runner", and a drop shows none. Who signed off is shown on its own, as "Signed off by NAME" on the card and
+  in the Signed off by column on the page, from `released.signed_off_by`; it is never part of the basis label or
+  of how it finished. The evidence link a person sent with the sign-off is its own value too, `released.signoff_link`
+  on the entry and `finish_signoff_link` beside `finish_signed_off_by` on the item, and never changes the basis. A release a runner verified and a person then signed off reads "Verified by a runner" and
+  "Signed off by NAME".
 
 ## Finishing from the board
 
@@ -226,7 +300,7 @@ Every other drag is refused. Done shows a dashed grey border and the reason:
 - a failed rollout: fix forward or roll back first;
 - a release waiting for its items to deploy;
 - a deploy run by CI/CD: it finishes when the pipeline reports;
-- a failed or queued deploy;
+- a failed, queued or waiting deploy;
 - a deploy of an item in a release: it finishes with the release;
 - a real deploy that needs a person while no one is signed in: the reason asks the person to sign in, or names
   `metronome deploy record` (see [Record a deploy by hand](runners.md#record-a-deploy-by-hand)).
@@ -237,7 +311,8 @@ deployed buttons open the same confirmation.
 On real data, confirming acts as the signed-in person through the same routes, and the same permission checks, as
 the CLI and MCP: a release is signed off with `POST /v1/releases/{id}/signoff` and the note, and a deploy is recorded
 with `POST /v1/items/{id}/deploy-done`, sending a note that is a single `http(s)` URL as the deploy link and any other
-note as the note. On success the card moves to Done. A refusal, such as a person who is not the release owner, shows
+note as the note. Both routes also take an optional evidence `link`, an absolute `http(s)` URL without credentials;
+the board sends none for a release sign-off. On success the card moves to Done. A refusal, such as a person who is not the release owner, shows
 the server's reason followed by "Nothing changed.", and the board does not change. Without a board session,
 confirming a sign-off says to sign in and changes nothing. See [authentication](authentication.md#permission-matrix).
 
@@ -295,4 +370,5 @@ the same shapes so the components do not change.
 | `PlannedRelease`, `ReleaseMember` | Release column, release tags on cards | planned releases: `releases` on `/v1/board` (real) |
 | `Finished` | Done column and page | `GET /v1/board/finished`, a paged read of recently finished items |
 | `RefineRunner` | Runner picker | cloud dispatchers and runner check-ins: `GET /v1/board/refine-runners` (real) |
+| `Blocker` | The blocker line on waiting slice cards | the end of each waiting slice's wait chain: `blockers` on `/v1/board` (real) |
 | `Monitor` | Monitors dialog, toolbar chips and column badges | the workstream's watcher sources and its flow-health loop (`flow_health` on its `/v1/board` loop) |

@@ -1,12 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Item } from './api';
 import { reportDenied, type SessionChecks } from './session';
-import type { Finished } from './syntheticBoard';
+import type { FinishBasis, Finished } from './syntheticBoard';
 
 export type FinishedHow = Finished['how'];
 
+export const basisLabel: Record<FinishBasis, string> = {
+  'merged-only': 'Merged only',
+  'confirmed-by-person': 'Confirmed by a person',
+  'verified-by-runner': 'Verified by a runner',
+};
+
 type FinishedEntry = {
-  item: Item; at: string; how: FinishedHow; by?: string;
+  item: Item; at: string; how: FinishedHow; basis?: FinishBasis; by?: string;
   released?: { run?: string; signed_off_by?: string };
   dropped?: { by?: string; reason?: string };
 };
@@ -17,7 +23,8 @@ export type FinishedRead = { entries: Finished[]; items: Map<string, Item>; tota
 
 function line(entry: FinishedEntry) {
   if (entry.how === 'dropped') return [`Dropped${entry.dropped?.by ? ` by ${entry.dropped.by}` : ''}`, entry.dropped?.reason].filter(Boolean).join(' · ');
-  if (entry.how === 'released') return [entry.released?.run ? `Released with ${entry.released.run}` : 'Released', entry.released?.signed_off_by && `signed off by ${entry.released.signed_off_by}`].filter(Boolean).join(' · ');
+  if (entry.how === 'released') return entry.released?.run ? `Released with ${entry.released.run}` : 'Released';
+  if (entry.how === 'merged') return 'Merged';
   return 'Deployed';
 }
 
@@ -26,8 +33,8 @@ type State = { key: string; entries: FinishedEntry[]; total: number; matching: n
 const pageSize = 20;
 const searchDelay = 250;
 
-export function useFinished(workstream: string | undefined, label: string | undefined, how: 'all' | FinishedHow, query: string, revision: unknown, session?: SessionChecks): FinishedRead {
-  const key = workstream === undefined ? '' : JSON.stringify([workstream, label, how, query]);
+export function useFinished(workstream: string | undefined, label: string | undefined, how: 'all' | FinishedHow, basis: 'all' | FinishBasis, query: string, revision: unknown, session?: SessionChecks): FinishedRead {
+  const key = workstream === undefined ? '' : JSON.stringify([workstream, label, how, basis, query]);
   const [state, setState] = useState<State>({ key: '', entries: [], total: 0, matching: 0 });
   const wanted = useRef(pageSize);
   const loading = useRef<AbortController>(null);
@@ -41,6 +48,7 @@ export function useFinished(workstream: string | undefined, label: string | unde
     const params = new URLSearchParams({ workstream: workstream!, limit: String(limit) });
     if (label) params.set('label', label);
     if (how !== 'all') params.set('how', how);
+    if (basis !== 'all') params.set('basis', basis);
     if (query) params.set('q', query);
     if (cursor) params.set('cursor', cursor);
     const response = await fetch(`/v1/board/finished?${params}`, { cache: 'no-store', signal });
@@ -92,7 +100,7 @@ export function useFinished(workstream: string | undefined, label: string | unde
 
   const shown: State = key && state.key === key ? state : { key, entries: [], total: 0, matching: 0 };
   return {
-    entries: shown.entries.map(entry => ({ itemId: entry.item.id, at: entry.at, how: entry.how, line: line(entry) })),
+    entries: shown.entries.map(entry => ({ itemId: entry.item.id, at: entry.at, how: entry.how, basis: entry.basis, signedOffBy: entry.released?.signed_off_by, line: line(entry) })),
     items: new Map(shown.entries.map(entry => [entry.item.id, entry.item])),
     total: shown.total,
     matching: shown.matching,

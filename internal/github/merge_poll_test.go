@@ -2,6 +2,7 @@ package github_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -109,7 +110,7 @@ func TestPollMergePolicies(t *testing.T) {
 		{name: "red rerun", mergeable: "MERGEABLE", state: "UNSTABLE", red: true, reruns: 1},
 		{name: "red before behind", mergeable: "MERGEABLE", state: "BEHIND", red: true, reruns: 1},
 		{name: "red rerun failure", mergeable: "MERGEABLE", state: "UNSTABLE", red: true, reruns: 1, fail: true, reason: flow.ResumeChecksFailedAfterApproval, detail: "permission denied [redacted]"},
-		{name: "external failure", mergeable: "MERGEABLE", state: "UNSTABLE", red: true, external: true, reason: flow.ResumeChecksFailedAfterApproval, detail: "re-run not possible: policy are not GitHub Actions runs"},
+		{name: "external failure", mergeable: "MERGEABLE", state: "UNSTABLE", red: true, external: true, reason: flow.ResumeChecksFailedAfterApproval, detail: "re-run not possible: policy: not a GitHub Actions run"},
 		{name: "unknown", mergeable: "UNKNOWN", state: "BEHIND", red: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -136,13 +137,18 @@ func TestPollMergePolicies(t *testing.T) {
 				snap.FailedAt = clock
 			}
 			if tc.external {
-				snap.Unrerunnable = []string{"policy"}
+				snap.SetCheckReports([]flow.CheckReport{{Name: "policy", Required: true, State: flow.BaseCheckFailure, Signature: "FAILURE",
+					Rerun: flow.RerunNotCapable, RerunReason: "not a GitHub Actions run"}})
 			}
 			merges := &fakeMerges{}
 			if tc.fail {
 				merges.err = errors.New("permission denied\n" + "ghs_" + strings.Repeat("a", 20))
 			}
-			poller := github.Poller{Client: client, Source: fakeGitHub{"acme/app metronome/I1.1": snap}, Merges: merges, Now: func() time.Time { return clock }, Reviews: settledReviews(snap)}
+			var source github.Source = fakeGitHub{"acme/app metronome/I1.1": snap}
+			if tc.external {
+				source = baseGreenSource{fakeGitHub{"acme/app metronome/I1.1": snap}}
+			}
+			poller := github.Poller{Client: client, Source: source, Merges: merges, Now: func() time.Time { return clock }, Reviews: settledReviews(snap)}
 			poll := func() github.PollResult {
 				return pollMerge(t, poller)
 			}
@@ -221,14 +227,31 @@ type checksPollFixture struct {
 	rollup, nodes string
 	response      []byte
 	unavailable   bool
+	baseNodes     string
+	baseHead      string
+	baseError     error
+	baseReads     int
+	rules         string
+	rulesError    error
 	approved      bool
 	draft         bool
+	unknown       bool
 	conflicting   bool
+	behind        bool
 	head          string
 	state         string
 	engine        *flow.Engine
 	merges        *fakeMerges
 	poller        github.Poller
+	gh            github.GH
+}
+
+// checkRulesFile answers a contents read of the repository's check rules: absent when rules is empty.
+func checkRulesFile(rules string) ([]byte, error) {
+	if rules == "" {
+		return nil, errors.New("gh: Not Found (HTTP 404)")
+	}
+	return fmt.Appendf(nil, `{"type":"file","encoding":"base64","content":%q}`, base64.StdEncoding.EncodeToString([]byte(rules))), nil
 }
 
 const buildFailureAt = "2026-12-01T09:00:00Z"
@@ -255,12 +278,29 @@ func newChecksPollFixture(t *testing.T) *checksPollFixture {
 			if fixture.conflicting {
 				mergeable, mergeState = "CONFLICTING", "DIRTY"
 			}
+			if fixture.behind {
+				mergeState = "BEHIND"
+			}
+			if fixture.unknown {
+				mergeable, mergeState = "UNKNOWN", "UNKNOWN"
+			}
 			state := fixture.state
 			if state == "" {
 				state = "OPEN"
 			}
 			return fmt.Appendf(nil, `[{"number":7,"reviewDecision":"","headRefOid":%q,"state":%q,"isDraft":%t,"mergeable":%q,"mergeStateStatus":%q,"statusCheckRollup":[%s],"reviews":[%s]}]`, fixture.head, state, fixture.draft, mergeable, mergeState, fixture.rollup, reviews), nil
 		case "graphql":
+			if strings.Contains(strings.Join(args, " "), "baseRef{") {
+				fixture.baseReads++
+				if fixture.baseError != nil {
+					return nil, fixture.baseError
+				}
+				base := fixture.baseHead
+				if base == "" {
+					base = baseHeadSHA
+				}
+				return baseNodesPage(fixture.head, base, fixture.baseNodes), nil
+			}
 			if fixture.unavailable {
 				return nil, fmt.Errorf("read failed: ghs_%s\n", strings.Repeat("x", 36))
 			}
@@ -268,6 +308,11 @@ func newChecksPollFixture(t *testing.T) *checksPollFixture {
 				return fixture.response, nil
 			}
 			return requiredNodesPage(fixture.head, fixture.nodes), nil
+		case "repos/acme/app/contents/" + github.CheckRulesPath:
+			if fixture.rulesError != nil {
+				return nil, fixture.rulesError
+			}
+			return checkRulesFile(fixture.rules)
 		default:
 			t.Fatalf("unexpected gh args %q", args)
 			return nil, nil
@@ -276,7 +321,9 @@ func newChecksPollFixture(t *testing.T) *checksPollFixture {
 	source := struct {
 		branchOnlySource
 		github.RequiredCheckReader
-	}{branchOnlySource{gh}, gh}
+		github.BaseCheckReader
+	}{branchOnlySource{gh}, gh, gh}
+	fixture.gh = gh
 	reviews := settledReviews(&github.Snapshot{})
 	reviews.head = func() string { return fixture.head }
 	fixture.poller = github.Poller{Client: mergePollClient(fixture.engine), Source: source, Merges: fixture.merges, Now: now,
@@ -350,6 +397,14 @@ func TestPollRequiredCheckRerunModeSwitch(t *testing.T) {
 				} else {
 					fixture.now = current.ChecksRerun.At.Add(github.AttemptGrace)
 				}
+				if scopedFirst {
+					held := pollMerge(t, fixture.poller)
+					wantRecorded(t, held)
+					if !slices.Equal(held.RequiredChecksUnavailable, []string{"acme/app#7"}) || !strings.Contains(strings.Join(held.Notes, "\n"), "no push") {
+						t.Fatal(held)
+					}
+					fixture.unavailable = false
+				}
 				wantRecorded(t, pollMerge(t, fixture.poller), "pr-rework")
 				wantMergeRework(t, fixture.engine, flow.ResumeChecksFailedAfterApproval, detail)
 				if fixture.merges.reruns != 1 {
@@ -374,18 +429,10 @@ func TestPollRecoversApprovalAfterOptionalFailureInFallback(t *testing.T) {
 		t.Fatal(first, fixture.merges)
 	}
 	fixture.now = fixture.now.Add(github.AttemptGrace)
-	wantRecorded(t, pollMerge(t, fixture.poller), "pr-rework")
-	if waiting := slice(t, fixture.engine); waiting.Resume != flow.ResumeChecksFailedAfterApproval || waiting.ReworkEvent == "" {
-		t.Fatal(waiting)
-	}
-	fixture.unavailable = false
-	recovered := pollMerge(t, fixture.poller)
-	wantRecorded(t, recovered, "rework-fixed", "merge-ready")
-	if !strings.Contains(recovered.Recorded[0].RequestID, "checks-recovered:aaa") {
-		t.Fatal(recovered)
-	}
-	if approved := slice(t, fixture.engine); approved.Status != flow.SliceApproved || approved.PR.ApprovedBy != "rev" || fixture.merges.reruns != 1 {
-		t.Fatal(approved, fixture.merges)
+	held := pollMerge(t, fixture.poller)
+	wantRecorded(t, held)
+	if !strings.Contains(strings.Join(held.Notes, "\n"), "no push") || slice(t, fixture.engine).Status != flow.SliceApproved {
+		t.Fatal(held)
 	}
 }
 
@@ -398,8 +445,11 @@ func TestPollNonActionsFailureCountsOnlyInFallback(t *testing.T) {
 	fixture.approve(t)
 	wantRecorded(t, pollMerge(t, fixture.poller), "merge-ready")
 	fixture.unavailable = true
-	wantRecorded(t, pollMerge(t, fixture.poller), "checks", "checks-rerun", "pr-rework")
-	wantMergeRework(t, fixture.engine, flow.ResumeChecksFailedAfterApproval, "re-run not possible: policy are not GitHub Actions runs")
+	held := pollMerge(t, fixture.poller)
+	wantRecorded(t, held, "checks")
+	if !strings.Contains(strings.Join(held.Notes, "\n"), "no push") || slice(t, fixture.engine).Status != flow.SliceApproved {
+		t.Fatal(held)
+	}
 	if fixture.merges.reruns != 0 {
 		t.Fatal(fixture.merges)
 	}
@@ -2010,4 +2060,73 @@ func TestPollTopLevelFixDoesNotExemptMergeThreads(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPollBehindBaseReworkWaitsForRequiredChecks(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("SUCCESS", buildFailureAt)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks", "ready-for-review")
+	policy := "rework"
+	result, err := fixture.engine.SetMergeSettings(t.Context(), "operator", "", "default", flow.PartialMergeSettings{OnBehind: &policy})
+	must(t, result, err)
+	fixture.behind = true
+
+	fixture.unavailable = true
+	unread := pollMerge(t, fixture.poller)
+	wantRecorded(t, unread)
+	if !slices.Equal(unread.RequiredChecksUnavailable, []string{"acme/app#7"}) || len(unread.RequiredChecksRunning) != 0 || !strings.Contains(strings.Join(unread.Notes, "\n"), "rework push held") || !strings.Contains(strings.Join(unread.Notes, "\n"), "no push") {
+		t.Fatal(unread)
+	}
+
+	fixture.unavailable = false
+	saved := fixture.nodes
+	fixture.nodes = `{"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","startedAt":"2026-12-01T09:00:00Z","isRequired":true,"checkSuite":{"workflowRun":{"databaseId":47120291675,"workflow":{"name":"CI"}}}}`
+	running := pollMerge(t, fixture.poller)
+	wantRecorded(t, running)
+	if len(running.RequiredChecksUnavailable) != 0 || !slices.Equal(running.RequiredChecksRunning, []string{"acme/app#7"}) || !strings.Contains(strings.Join(running.Notes, "\n"), "still running (build)") {
+		t.Fatal(running)
+	}
+	if current := slice(t, fixture.engine); current.Status != flow.SliceInReview {
+		t.Fatal(current)
+	}
+
+	fixture.nodes = saved
+	settled := pollMerge(t, fixture.poller)
+	wantRecorded(t, settled, "pr-rework")
+	if len(settled.RequiredChecksRunning) != 0 {
+		t.Fatal(settled.RequiredChecksRunning)
+	}
+	if current := slice(t, fixture.engine); current.Status != flow.SliceQueued || current.ReworkReason != flow.ResumeBehindBase {
+		t.Fatal(current)
+	}
+}
+
+func TestPollBranchUpdateHeldWhileRequiredChecksRunIsOnPollHealth(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("SUCCESS", buildFailureAt)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks", "ready-for-review")
+	update, always := "update", "always"
+	result, err := fixture.engine.SetMergeSettings(t.Context(), "operator", "", "default", flow.PartialMergeSettings{OnBehind: &update, UpdateBehind: &always})
+	must(t, result, err)
+	fixture.behind = true
+
+	saved := fixture.nodes
+	fixture.nodes = `{"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","startedAt":"2026-12-01T09:00:00Z","isRequired":true,"checkSuite":{"workflowRun":{"databaseId":47120291675,"workflow":{"name":"CI"}}}}`
+	running := pollMerge(t, fixture.poller)
+	if !slices.Equal(running.RequiredChecksRunning, []string{"acme/app#7"}) || fixture.merges.updates != 0 || !strings.Contains(strings.Join(running.Notes, "\n"), "push held at aaa: required checks are still running (build)") {
+		t.Fatal(running, fixture.merges)
+	}
+
+	fixture.nodes = saved
+	settled := pollMerge(t, fixture.poller)
+	if len(settled.RequiredChecksRunning) != 0 || fixture.merges.updates != 1 {
+		t.Fatal(settled, fixture.merges)
+	}
+}
+
+type baseGreenSource struct{ fakeGitHub }
+
+func (baseGreenSource) BaseChecks(_ context.Context, snap *github.Snapshot) error {
+	reportBase(snap, flow.BaseCheckSuccess)
+	return nil
 }

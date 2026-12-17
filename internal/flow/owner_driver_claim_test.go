@@ -367,6 +367,8 @@ func TestOwnerDriverOnceAcrossParkingAndReplay(t *testing.T) {
 			if got := h.item("I1"); got.Status != flow.ItemReady || got.Owner != item.Owner || !got.OwnerDriven || !got.OwnerFromSource {
 				t.Fatal(got)
 			}
+			// The timed-out ask holds the item until it is answered.
+			h.ok(h.eng.ResolveFlag(ctx(), "alice", "", "F1", "acme"))
 			var result flow.Result
 			if mode == "start" {
 				result = h.ok(h.eng.StartPlan(proposalAuth("bob"), "bob", "", "", "I1"))

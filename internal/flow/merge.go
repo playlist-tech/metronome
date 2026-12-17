@@ -23,6 +23,7 @@ const (
 	ResumeBranchUpdateFailed        = "branch_update_failed"
 	ResumeChecksFailedAfterApproval = "checks_failed_after_approval"
 	defaultMergeHoldTimeout         = 4 * time.Hour
+	rerunReasonSignature            = "failure_signature"
 )
 
 type MergeSettings struct {
@@ -41,6 +42,35 @@ type MergeSettings struct {
 	ClassicProtection string `json:"classic_protection,omitempty"`
 	// "rework" is stored empty and omitted for the same byte-identical replay.
 	OnRedBeforeApproval string `json:"on_red_before_approval,omitempty"`
+	// The defaults (2 runs, no budget, 24h window) are stored as zero values and omitted for the same byte-identical replay.
+	ReworkRunCap       int    `json:"rework_run_cap,omitempty"`
+	ReworkBudget       int    `json:"rework_budget,omitempty"`
+	ReworkBudgetWindow string `json:"rework_budget_window,omitempty"`
+}
+
+const (
+	DefaultReworkRunCap       = 2
+	DefaultReworkBudgetWindow = 24 * time.Hour
+	maxReworkRuns             = 100
+	maxReworkBudgetWindow     = 30 * 24 * time.Hour
+)
+
+// ReworkRunLimit is how many consecutive rework runs may leave the same required checks failing with the same failure
+// signature before Metronome stops queuing rework for them.
+func (s MergeSettings) ReworkRunLimit() int {
+	if s.ReworkRunCap <= 0 {
+		return DefaultReworkRunCap
+	}
+	return s.ReworkRunCap
+}
+
+// ReworkBudgetLimit is how many rework runs a slice may start within the rolling window; zero means no budget.
+func (s MergeSettings) ReworkBudgetLimit() (int, time.Duration) {
+	window := DefaultReworkBudgetWindow
+	if duration, err := time.ParseDuration(s.ReworkBudgetWindow); err == nil && duration > 0 {
+		window = duration
+	}
+	return s.ReworkBudget, window
 }
 
 func DefaultMergeSettings() MergeSettings {
@@ -107,6 +137,9 @@ type PartialMergeSettings struct {
 	LandBeforeDependents *bool     `json:"land_before_dependents,omitempty"`
 	ClassicProtection    *string   `json:"classic_protection,omitempty"`
 	OnRedBeforeApproval  *string   `json:"on_red_before_approval,omitempty"`
+	ReworkRunCap         *int      `json:"rework_run_cap,omitempty"`
+	ReworkBudget         *int      `json:"rework_budget,omitempty"`
+	ReworkBudgetWindow   *string   `json:"rework_budget_window,omitempty"`
 }
 
 func (p PartialMergeSettings) Merge(settings MergeSettings) (MergeSettings, error) {
@@ -190,6 +223,40 @@ func (p PartialMergeSettings) MergeWith(settings MergeSettings, issues *validati
 			}
 		}
 	}
+	if p.ReworkRunCap != nil {
+		switch runs := *p.ReworkRunCap; {
+		case runs < 1 || runs > maxReworkRuns:
+			if issues.Add(validation.Path(path, "rework_run_cap"), fail(CodeInvalid, "invalid rework_run_cap: must be from 1 to %d", maxReworkRuns)) {
+				return settings
+			}
+		case runs == DefaultReworkRunCap:
+			settings.ReworkRunCap = 0
+		default:
+			settings.ReworkRunCap = runs
+		}
+	}
+	if p.ReworkBudget != nil {
+		if budget := *p.ReworkBudget; budget < 0 || budget > maxReworkRuns {
+			if issues.Add(validation.Path(path, "rework_budget"), fail(CodeInvalid, "invalid rework_budget: must be from 0 (off) to %d", maxReworkRuns)) {
+				return settings
+			}
+		} else {
+			settings.ReworkBudget = budget
+		}
+	}
+	if p.ReworkBudgetWindow != nil {
+		duration, err := time.ParseDuration(*p.ReworkBudgetWindow)
+		switch {
+		case err != nil || duration < time.Minute || duration > maxReworkBudgetWindow || duration%time.Second != 0:
+			if issues.Add(validation.Path(path, "rework_budget_window"), fail(CodeInvalid, "invalid rework_budget_window: must be a whole-second duration from 1m to 720h")) {
+				return settings
+			}
+		case duration == DefaultReworkBudgetWindow:
+			settings.ReworkBudgetWindow = ""
+		default:
+			settings.ReworkBudgetWindow = duration.String()
+		}
+	}
 	if p.HoldTimeout != nil {
 		duration, err := time.ParseDuration(*p.HoldTimeout)
 		if err != nil || duration <= 0 || duration > 7*24*time.Hour || duration%time.Second != 0 {
@@ -259,18 +326,23 @@ type HeadAttempt struct {
 	// Guard marks an attempt as the rework loop guard's: "rerun", "ask" or "release". Only Slice.ReworkGuard holds such attempts.
 	Guard      string    `json:"guard,omitempty"`
 	ReleasedAt time.Time `json:"released_at,omitzero"`
+	// Signatures marks a re-run made because every failing required check matched a repository failure-signature rule.
+	Signatures bool `json:"signatures,omitempty"`
 }
 
 type mergeRequest struct {
-	SliceID    string    `json:"slice_id"`
-	HeadSHA    string    `json:"head_sha"`
-	FailedAt   time.Time `json:"failed_at,omitzero"`
-	Reason     string    `json:"reason,omitempty"`
-	Detail     string    `json:"detail,omitempty"`
-	BaseSHA    string    `json:"base_sha,omitempty"`
-	Attempt    int       `json:"attempt,omitempty"`
-	Permission bool      `json:"permission,omitempty"`
-	TimedOut   bool      `json:"timed_out,omitempty"`
+	SliceID    string         `json:"slice_id"`
+	HeadSHA    string         `json:"head_sha"`
+	FailedAt   time.Time      `json:"failed_at,omitzero"`
+	Reason     string         `json:"reason,omitempty"`
+	Detail     string         `json:"detail,omitempty"`
+	BaseSHA    string         `json:"base_sha,omitempty"`
+	Attempt    int            `json:"attempt,omitempty"`
+	Permission bool           `json:"permission,omitempty"`
+	TimedOut   bool           `json:"timed_out,omitempty"`
+	Failing    *FailingChecks `json:"failing,omitempty"`
+	// RunCap is omitted on requests that do not count base rework runs, so logs written before it replay unchanged.
+	RunCap int `json:"run_cap,omitempty"`
 }
 
 func (d *decider) mergeHead(sliceID, headSHA string) (*Slice, error) {
@@ -317,19 +389,34 @@ func approvedFailure(sl *Slice) bool {
 }
 
 func (e *Engine) ChecksRerunRequested(ctx context.Context, actor, requestID, sliceID, headSHA string, failedAt time.Time) (Result, error) {
+	return e.ChecksRerunForSignatures(ctx, actor, requestID, sliceID, headSHA, failedAt, nil)
+}
+
+// ChecksRerunForSignatures records the one re-run at a head. With signature rules named, every failing required check
+// matched one of the repository's failure-signature rules, so the head is re-run once before approval whatever
+// merge.on_red_before_approval says.
+func (e *Engine) ChecksRerunForSignatures(ctx context.Context, actor, requestID, sliceID, headSHA string, failedAt time.Time, signatures []string) (Result, error) {
 	ctx = e.requirePermission(ctx, "github", Subject{}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		sl, err := d.mergeHead(sliceID, headSHA)
 		if err != nil {
 			return err
 		}
-		if !approvedFailure(sl) && !d.rerunsBeforeApproval(sl) {
-			return fail(CodeConflict, "head is not approved with failing checks, and re-run before approval is off")
+		matched := len(signatures) > 0 && (sl.Status == SlicePROpen || sl.Status == SliceInReview)
+		if !approvedFailure(sl) && !d.rerunsBeforeApproval(sl) && !matched {
+			return fail(CodeConflict, "head is not approved with failing checks, re-run before approval is off and no failure-signature rule matched")
 		}
 		if sl.ChecksRerun != nil && sl.ChecksRerun.HeadSHA == headSHA {
 			return fail(CodeConflict, "already attempted at this head")
 		}
-		d.emit(EvChecksRerunRequested, mergeRequest{SliceID: sliceID, HeadSHA: headSHA, FailedAt: failedAt})
+		if sl.BaseRedHeld(headSHA) {
+			return fail(CodeConflict, "required checks at %s are also red on the base branch; a re-run cannot help", headSHA)
+		}
+		request := mergeRequest{SliceID: sliceID, HeadSHA: headSHA, FailedAt: failedAt}
+		if matched {
+			request.Reason, request.Detail = rerunReasonSignature, strings.Join(signatures, ", ")
+		}
+		d.emit(EvChecksRerunRequested, request)
 		return nil
 	})
 }
@@ -350,7 +437,7 @@ type ReworkOutcome struct {
 	TimedOut   bool
 }
 
-func (e *Engine) PRRework(ctx context.Context, actor, requestID, sliceID, headSHA, reason, detail string, outcome ReworkOutcome) (Result, error) {
+func (e *Engine) PRRework(ctx context.Context, actor, requestID, sliceID, headSHA, reason, detail string, outcome ReworkOutcome, failing ...*FailingChecks) (Result, error) {
 	ctx = e.requirePermission(ctx, "github", Subject{}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		sl, err := d.mergeHead(sliceID, headSHA)
@@ -378,11 +465,21 @@ func (e *Engine) PRRework(ctx context.Context, actor, requestID, sliceID, headSH
 		if reason == ResumeChecksFailedAfterApproval && !approvedFailure(sl) {
 			return fail(CodeConflict, "head is not approved with failing checks")
 		}
+		if reason == ResumeChecksFailedAfterApproval && sl.BaseRedHeld(headSHA) {
+			return fail(CodeConflict, "required checks at %s are also red on the base branch; no rework is queued while the base stays red", headSHA)
+		}
+		var observed *FailingChecks
+		if len(failing) > 0 && reason == ResumeChecksFailedAfterApproval {
+			observed = normalizeFailing(failing[0])
+		}
 		if err := ValidateReplyNotes([]ReviewReply{{Note: detail}}); err != nil {
 			return err
 		}
 		request := mergeRequest{SliceID: sliceID, HeadSHA: headSHA, Reason: reason, Detail: detail,
-			BaseSHA: outcome.BaseSHA, Attempt: outcome.Attempt, Permission: outcome.Permission, TimedOut: outcome.TimedOut}
+			BaseSHA: outcome.BaseSHA, Attempt: outcome.Attempt, Permission: outcome.Permission, TimedOut: outcome.TimedOut, Failing: observed}
+		if retriedBaseRework(reason) {
+			request.RunCap = 1 + BaseReworkRetries
+		}
 		baseCapped := outcome.BaseSHA != "" && slices.Contains(sl.PermissionReworkBases, outcome.BaseSHA)
 		if (outcome.Permission && outcome.BaseSHA == "") || (baseCapped && (outcome.Permission || outcome.TimedOut)) {
 			d.emit(EvBranchUpdateRefused, request)
@@ -390,6 +487,10 @@ func (e *Engine) PRRework(ctx context.Context, actor, requestID, sliceID, headSH
 		}
 		if sl.Status == SliceApproved || sl.keptApproval.Standing {
 			d.withdrawApproval(sl, headSHA)
+		}
+		d.observeFailingChecks(sl, headSHA, observed)
+		if runs := sl.BaseRework; runs != nil && (runs.Reason != reason || runs.HeadSHA != headSHA) {
+			d.closeBaseReworkAsk(sl, "closed: rework was requested for another head or reason")
 		}
 		d.closeTriageAsk(sl, reason)
 		d.closeReviewAsks(sl.ID, reason)
@@ -648,8 +749,19 @@ func (s MergeSettings) ApprovalKind(it Item, review ReviewSettings, approvers []
 	return "", true
 }
 
-// ClearConflictRework records a fix outside a run without asserting checks or review readiness.
+// ClearConflictRework records a fix outside a run without asserting checks or review readiness. It also releases
+// behind_base rework held at its run cap once the PR head moves.
 func (e *Engine) ClearConflictRework(ctx context.Context, actor, requestID, sliceID, repo string, number int, expectedHeadSHA, headSHA, by string) (Result, error) {
+	return e.clearConflictRework(ctx, actor, requestID, sliceID, repo, number, expectedHeadSHA, headSHA, by, false)
+}
+
+// ClearConflictReworkAtHead records that the PR no longer conflicts at the head it was sent back for, as after a base
+// change, without asserting checks or review readiness.
+func (e *Engine) ClearConflictReworkAtHead(ctx context.Context, actor, requestID, sliceID, repo string, number int, headSHA string) (Result, error) {
+	return e.clearConflictRework(ctx, actor, requestID, sliceID, repo, number, headSHA, headSHA, "", true)
+}
+
+func (e *Engine) clearConflictRework(ctx context.Context, actor, requestID, sliceID, repo string, number int, expectedHeadSHA, headSHA, by string, atHead bool) (Result, error) {
 	ctx = e.requirePermission(ctx, "github", Subject{}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		repo = d.s.CanonicalRepo(repo)
@@ -661,7 +773,8 @@ func (e *Engine) ClearConflictRework(ctx context.Context, actor, requestID, slic
 		if repo == "" || number <= 0 || expectedHeadSHA == "" || headSHA == "" {
 			return fail(CodeInvalid, "a conflict fix needs a repo, a number, an expected prior head SHA and a head SHA")
 		}
-		if (sl.Status != SliceQueued && sl.Status != SliceStalled) || !sl.Rework || sl.ReworkReason != ResumeConflictsWithBase {
+		heldBehind := !atHead && sl.ReworkReason == ResumeBehindBase && sl.BaseReworkCapped()
+		if (sl.Status != SliceQueued && sl.Status != SliceStalled) || !sl.Rework || (sl.ReworkReason != ResumeConflictsWithBase && !heldBehind) {
 			return fail(CodeConflict, "slice %s is not waiting for conflicts_with_base rework (queued or stalled)", sl.ID)
 		}
 		if repo != sl.PR.Repo || number != sl.PR.Number {
@@ -674,12 +787,16 @@ func (e *Engine) ClearConflictRework(ctx context.Context, actor, requestID, slic
 		if conflictHead == "" {
 			conflictHead = sl.PR.HeadSHA
 		}
-		if headSHA == conflictHead {
+		if atHead && (headSHA != conflictHead || headSHA != sl.PR.HeadSHA) {
+			return fail(CodeConflict, "the head %s is not the one sent back for conflict rework", headSHA)
+		}
+		if !atHead && headSHA == conflictHead {
 			return fail(CodeConflict, "the head %s is the one sent back for conflict rework", headSHA)
 		}
 		if headSHA != sl.PR.HeadSHA {
 			d.emit(EvPROpened, prOpened{SliceID: sl.ID, Repo: repo, Number: number, HeadSHA: headSHA, AnyTime: true})
 		}
+		d.closeBaseReworkAsk(sl, "closed: the conflict was cleared outside a run")
 		d.emit(EvReworkCleared, reworkFixed{SliceID: sl.ID, HeadSHA: headSHA, By: by})
 		return nil
 	})

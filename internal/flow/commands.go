@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -710,7 +711,7 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 				if workstream != "" && candidate.Workstream != workstream {
 					continue
 				}
-				if d.s.needsRefine(candidate) {
+				if d.s.needsRefine(candidate) || d.s.itemAskHeld(candidate) {
 					continue
 				}
 				if err := fits(candidate); err != nil {
@@ -741,6 +742,9 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 			}
 			if it.Status != ItemReady && !it.waitsForPlan() {
 				return fail(CodeConflict, "item %s is %s, not ready", it.ID, it.Status)
+			}
+			if ask := d.s.itemHoldingAsk(it); ask != nil {
+				return fail(CodeConflict, "item %s waits on ask %s", it.ID, ask.ID)
 			}
 			if d.s.needsRefine(it) && it.Status == ItemReady {
 				return fail(CodeConflict, "item %s is refined before planning in workstream %s: metronome refine start %s", it.ID, it.Workstream, it.ID)
@@ -1247,6 +1251,10 @@ func (e *Engine) ResolveFlag(ctx context.Context, actor, requestID, flagID, answ
 }
 
 func (e *Engine) ResolveFlagAsOwner(ctx context.Context, actor, requestID, flagID, answer, owner string) (Result, error) {
+	return e.ResolveFlagWithLink(ctx, actor, requestID, flagID, answer, owner, "")
+}
+
+func (e *Engine) ResolveFlagWithLink(ctx context.Context, actor, requestID, flagID, answer, owner, link string) (Result, error) {
 	ctx = e.requirePermission(ctx, "answer", Subject{ID: flagID}, "")
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1277,7 +1285,7 @@ func (e *Engine) ResolveFlagAsOwner(ctx context.Context, actor, requestID, flagI
 		if f == nil {
 			return errUnknown("flag", flagID)
 		}
-		return d.resolveFlag(f, answer, owner)
+		return d.resolveFlagWithLink(f, answer, owner, link)
 	})
 	if owner == "" {
 		return res, err
@@ -1288,14 +1296,27 @@ func (e *Engine) ResolveFlagAsOwner(ctx context.Context, actor, requestID, flagI
 }
 
 func (d *decider) resolveFlag(f *Flag, answer, owner string) error {
+	return d.resolveFlagWithLink(f, answer, owner, "")
+}
+
+func (d *decider) resolveFlagWithLink(f *Flag, answer, owner, link string) error {
 	if err := d.s.checkRemoteHoldResolver(d.cfg, f, d.actor); err != nil {
 		return err
 	}
 	if f.Closed {
 		return fail(CodeConflict, "flag %s is already closed (%s)", f.ID, f.Outcome)
 	}
+	if err := checkSignoffLink(link); err != nil {
+		return err
+	}
+	if it := d.s.Items[f.Subject.ID]; link != "" && (f.Subject.Kind != SubjectItem || it == nil || it.ReleaseSignoff != f.ID) {
+		return fail(CodeInvalid, "flag %s is not a release sign-off; only a sign-off takes an evidence link", f.ID)
+	}
 	if owner != "" && f.Owner != owner {
 		return fail(CodeConflict, "flag %s is owned by %s, not %s", f.ID, f.Owner, owner)
+	}
+	if err := d.s.checkDeployRunAgain(f.ID); err != nil {
+		return err
 	}
 	if sl := d.s.Slices[f.Subject.ID]; f.Subject.Kind == SubjectSlice && sl != nil && sl.TriageAsk != nil && sl.TriageAsk.FlagID == f.ID && !sl.TriageAsk.Closed {
 		if sl.TriageAsk.HasThreads {
@@ -1342,11 +1363,12 @@ func (d *decider) resolveFlag(f *Flag, answer, owner string) error {
 				return fail(CodeInvalid, "sign-off %s needs the answer %q; rejecting a reported release is not supported yet, so the ask stays open (finish by hand with release-done)", f.ID, SignoffAnswer)
 			}
 			d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: answer, Resolution: flagAnswered, Owner: owner})
-			d.finishRelease(it, it.LastReleaseRun, f.ID, nil)
+			d.finishRelease(it, it.LastReleaseRun, f.ID, link, nil)
 			return nil
 		}
 	}
 	d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: answer, Resolution: flagAnswered, Owner: owner})
+	d.sendBackMissingBranch(f)
 	return nil
 }
 
@@ -1432,6 +1454,9 @@ func (e *Engine) claimSlice(ctx context.Context, actor, requestID, runnerID, wor
 			if message := d.s.blockMessage(chosen, true); message != "" {
 				return fail(CodeConflict, "slice %s %s", chosen.ID, message)
 			}
+			if stop := d.s.ReworkStop(chosen, d.now); stop != "" {
+				return fail(CodeConflict, "slice %s %s", chosen.ID, reworkStopMessage(stop))
+			}
 			if err := fits(chosen); err != nil {
 				return err
 			}
@@ -1443,6 +1468,9 @@ func (e *Engine) claimSlice(ctx context.Context, actor, requestID, runnerID, wor
 					continue
 				}
 				if workstream != "" && sl.Workstream != workstream {
+					continue
+				}
+				if d.s.ReworkStop(sl, d.now) != "" {
 					continue
 				}
 				err := fits(sl)
@@ -1469,6 +1497,8 @@ func (e *Engine) claimSlice(ctx context.Context, actor, requestID, runnerID, wor
 								}
 							} else if message := d.s.blockMessage(sl, false); message != "" {
 								waiting = append(waiting, sl.ID+" "+message)
+							} else if stop := d.s.ReworkStop(sl, d.now); stop != "" {
+								waiting = append(waiting, sl.ID+" "+reworkStopMessage(stop))
 							}
 						}
 					}
@@ -1661,7 +1691,7 @@ func (e *Engine) SubmitHeadWithConfirmation(ctx context.Context, actor, requestI
 		if branch == "" {
 			return fail(CodeInvalid, "submit needs the branch the work will be shipped to")
 		}
-		if head != "" && !validHeadSHA(head) {
+		if head != "" && !ValidHeadSHA(head) {
 			return fail(CodeInvalid, "submit head must be a full commit SHA in hexadecimal")
 		}
 		if HoldsRunToken(branch) {
@@ -1726,6 +1756,15 @@ func (e *Engine) SubmitHeadWithConfirmation(ctx context.Context, actor, requestI
 		if (r.History.ReviewTrigger != "" || baseRework(r.History.ReworkReason) || r.History.ReworkReason == ResumeAutoMergeVeto) && r.History.Branch != "" && branch != r.History.Branch {
 			return fail(CodeConflict, "rework must be submitted on the recorded PR branch")
 		}
+		if head != "" && (len(pending.Comments) == 0 || r.History.ReviewTrigger == "") && sl.Rework && checksRework(sl.ReworkReason) && strings.EqualFold(head, sl.FailedHead) {
+			d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseReleased, RemoteTerminated: confirmedDispatcherTermination(ctx, r, remoteTerminated, false)})
+			if len(pending.Comments) > 0 {
+				pending.Head = sl.FailedHead
+				d.emit(EvReviewRepliesSubmitted, reviewRepliesSubmitted{r.SliceID, pending})
+			}
+			d.note("run %s reported %s, the commit whose required checks already failed, so no new commit was pushed; the rework loop guard holds slice %s instead of returning it to review", r.ID, shortSHA(head), r.SliceID)
+			return nil
+		}
 		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseSubmitted, Branch: branch, Head: head, RemoteTerminated: confirmedDispatcherTermination(ctx, r, remoteTerminated, false)})
 		if len(pending.Comments) > 0 {
 			d.emit(EvReviewRepliesSubmitted, reviewRepliesSubmitted{r.SliceID, pending})
@@ -1740,19 +1779,27 @@ func (e *Engine) ReleaseRun(ctx context.Context, actor, requestID, runID string,
 }
 
 func (e *Engine) ReleaseRunWith(ctx context.Context, actor, requestID, runID string, remoteTerminated bool, skillError ...string) (Result, error) {
-	return e.releaseRunWith(ctx, actor, requestID, runID, remoteTerminated, false, skillError...)
+	return e.releaseRunWith(ctx, actor, requestID, runID, remoteTerminated, false, GiveUp{}, skillError...)
+}
+
+func (e *Engine) ReleaseRunGivingUp(ctx context.Context, actor, requestID, runID string, remoteTerminated, interrupted bool, giveUp GiveUp, skillError ...string) (Result, error) {
+	return e.releaseRunWith(ctx, actor, requestID, runID, remoteTerminated, interrupted, giveUp, skillError...)
 }
 
 // ReleaseRunInterrupted releases a deploy run whose adapter was stopped by its own shutdown, so it is not counted as a stall.
 func (e *Engine) ReleaseRunInterrupted(ctx context.Context, actor, requestID, runID string, remoteTerminated bool, skillError ...string) (Result, error) {
-	return e.releaseRunWith(ctx, actor, requestID, runID, remoteTerminated, true, skillError...)
+	return e.releaseRunWith(ctx, actor, requestID, runID, remoteTerminated, true, GiveUp{}, skillError...)
 }
 
-func (e *Engine) releaseRunWith(ctx context.Context, actor, requestID, runID string, remoteTerminated, interrupted bool, skillError ...string) (Result, error) {
+func (e *Engine) releaseRunWith(ctx context.Context, actor, requestID, runID string, remoteTerminated, interrupted bool, giveUp GiveUp, skillError ...string) (Result, error) {
 	ctx = e.requirePermission(ctx, "run", Subject{ID: runID}, "")
 	message := ""
 	if len(skillError) > 0 {
 		message = skillError[0]
+	}
+	giveUp, err := giveUp.normalise(e.cfg.SafeIdentity)
+	if err != nil {
+		return Result{}, err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1786,7 +1833,7 @@ func (e *Engine) releaseRunWith(ctx context.Context, actor, requestID, runID str
 		if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
 			confirmed = false
 		}
-		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseReleased, RemoteTerminated: confirmed, Interrupted: interrupted})
+		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseReleased, RemoteTerminated: confirmed, Interrupted: interrupted, GiveUpReason: giveUp.Reason, ActNext: giveUp.ActNext})
 		if !interrupted {
 			d.noteDeployStall(r)
 		}
@@ -1833,6 +1880,11 @@ func (e *Engine) PROpened(ctx context.Context, actor, requestID, sliceID, repo s
 		d.closeReviewAsks(sl.ID, reason)
 		d.closeReplyAsks(sl.ID, reason)
 		if sl.PR != nil && (sl.PR.Repo != repo || sl.PR.Number != number || sl.PR.HeadSHA != headSHA) {
+			d.clearBaseRed(sl, "PR head moved")
+			d.clearBaseWait(sl, "PR head moved")
+			if !sl.ChecksIncompleteAt(headSHA) {
+				d.clearChecksIncomplete(sl, "PR head moved")
+			}
 			if autoMergeInFlight(sl) {
 				d.finishAutoMergeHold(sl, reason)
 			}
@@ -1874,13 +1926,19 @@ func (e *Engine) ChecksCompletedWith(ctx context.Context, actor, requestID, slic
 }
 
 func (e *Engine) ChecksCompletedWithDetail(ctx context.Context, actor, requestID, sliceID, headSHA string, success, ready bool, detail string) (Result, error) {
+	return e.ChecksCompletedObserved(ctx, actor, requestID, sliceID, headSHA, success, ready, detail, nil)
+}
+
+// ChecksCompletedObserved records the head's check result with the provider's report of the failing required checks
+// and their failure signature, which the rework run cap compares across rework runs.
+func (e *Engine) ChecksCompletedObserved(ctx context.Context, actor, requestID, sliceID, headSHA string, success, ready bool, detail string, failing *FailingChecks) (Result, error) {
 	ctx = e.requirePermission(ctx, "github", Subject{}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		sl, err := d.sliceWithPR(sliceID)
 		if err != nil {
 			return err
 		}
-		if detail != "" && success {
+		if (detail != "" || failing != nil) && success {
 			return fail(CodeInvalid, "a checks detail needs failing checks")
 		}
 		if err := ValidateReplyNotes([]ReviewReply{{Note: detail}}); err != nil {
@@ -1888,6 +1946,17 @@ func (e *Engine) ChecksCompletedWithDetail(ctx context.Context, actor, requestID
 		}
 		if headSHA != sl.PR.HeadSHA {
 			return fail(CodeConflict, "checks are for %s but the PR head is %s", headSHA, sl.PR.HeadSHA)
+		}
+		if !success && sl.BaseRedHeld(headSHA) {
+			return fail(CodeConflict, "required checks at %s are also red on the base branch; no rework is queued while the base stays red", headSHA)
+		}
+		if success {
+			d.checksTurnedGreen(sl)
+			d.clearBaseRed(sl, "required checks are green")
+			d.clearBaseWait(sl, "required checks are green")
+			d.clearChecksIncomplete(sl, "required checks are green")
+		} else {
+			d.observeFailingChecks(sl, headSHA, failing)
 		}
 		if !success {
 			if sl.keptApproval.Standing {
@@ -1898,7 +1967,7 @@ func (e *Engine) ChecksCompletedWithDetail(ctx context.Context, actor, requestID
 			d.closeReplyAsks(sl.ID, "PR checks failed")
 			d.closeTriageAsk(sl, "PR checks failed")
 		}
-		d.emit(EvChecksCompleted, checksCompleted{SliceID: sl.ID, HeadSHA: headSHA, Success: success, Ready: success && ready, Detail: detail})
+		d.emit(EvChecksCompleted, checksCompleted{SliceID: sl.ID, HeadSHA: headSHA, Success: success, Ready: success && ready, Detail: detail, Failing: normalizeFailing(failing)})
 		return nil
 	})
 }
@@ -1970,6 +2039,7 @@ func (e *Engine) ReworkFixedWith(ctx context.Context, actor, requestID, sliceID,
 			if by != "" {
 				return fail(CodeConflict, "nothing was pushed to %s; a green rerun on the failed head returns slice %s to review without a pusher, so leave out --by", headSHA, sl.ID)
 			}
+			d.checksTurnedGreen(sl)
 			d.emit(EvChecksCompleted, checksCompleted{SliceID: sl.ID, HeadSHA: headSHA, Success: true})
 			d.emit(EvReworkFixed, reworkFixed{SliceID: sl.ID, HeadSHA: headSHA, AnyTime: true})
 			return nil
@@ -1978,6 +2048,7 @@ func (e *Engine) ReworkFixedWith(ctx context.Context, actor, requestID, sliceID,
 			d.withdrawApproval(sl, headSHA)
 		}
 		d.closeTriageAsk(sl, "rework fixed")
+		d.checksTurnedGreen(sl)
 		d.emit(EvPROpened, prOpened{SliceID: sl.ID, Repo: repo, Number: number, HeadSHA: headSHA, AnyTime: true})
 		d.emit(EvChecksCompleted, checksCompleted{SliceID: sl.ID, HeadSHA: headSHA, Success: true})
 		d.emit(EvReworkFixed, reworkFixed{SliceID: sl.ID, HeadSHA: headSHA, By: by})
@@ -2012,6 +2083,7 @@ func (d *decider) restoreApproval(sl *Slice, headSHA, by, reworkEvent string, ke
 		return fmt.Errorf("verify kept approval (retry): %w", verificationErr)
 	}
 
+	d.checksTurnedGreen(sl)
 	d.emit(EvChecksCompleted, checksCompleted{SliceID: sl.ID, HeadSHA: headSHA, Success: true})
 	d.emit(EvReworkFixed, reworkFixed{SliceID: sl.ID, HeadSHA: headSHA, AnyTime: true})
 	var latest RecordedCommand
@@ -2443,7 +2515,7 @@ func (e *Engine) ReleaseDoneIf(ctx context.Context, actor, requestID, itemID str
 			d.emit(EvRunClosed, runClosed{RunID: it.ReleaseRunID, Reason: CloseSuperseded})
 		}
 		d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "release finished by hand")
-		d.finishRelease(it, "", "", expected)
+		d.finishRelease(it, "", "", "", expected)
 		return nil
 	})
 	if expected == nil {
@@ -2461,6 +2533,7 @@ func (d *decider) fillReleaseSlots(ws string, free int) {
 	if d.holdRelease || free <= 0 {
 		return
 	}
+	free = d.takeWokenReleaseSlots(ws, free)
 	free = d.takeQueuedRolloutSlots(ws, free)
 	var waiting []*Item
 	for _, w := range d.s.Items {
@@ -2473,8 +2546,33 @@ func (d *decider) fillReleaseSlots(ws string, free int) {
 	}
 }
 
+func (d *decider) takeWokenReleaseSlots(ws string, free int) int {
+	var woken []*Item
+	for _, w := range d.s.Items {
+		if w.Workstream == ws && d.wokenRelease(w) {
+			woken = append(woken, w)
+		}
+	}
+	sort.Slice(woken, func(i, j int) bool {
+		if !woken[i].ReleaseWake.Equal(woken[j].ReleaseWake) {
+			return woken[i].ReleaseWake.Before(woken[j].ReleaseWake)
+		}
+		return woken[i].ID < woken[j].ID
+	})
+	for _, it := range woken[:min(max(free, 0), len(woken))] {
+		d.takeReleaseSlot(it)
+		free--
+	}
+	return free
+}
+
+func (d *decider) wokenRelease(it *Item) bool {
+	return it.Status == ItemReleasing && !it.HoldsRelease && it.ReleaseRunID == "" && !it.ReleaseWake.IsZero() &&
+		!d.now.Before(it.ReleaseWake) && !d.releaseFinished[it.ID] && !d.releaseSlotTaken[it.ID]
+}
+
 func (d *decider) takeReleaseSlot(it *Item) {
-	if it.Status == ItemAwaitingRelease {
+	if it.Status == ItemAwaitingRelease || it.Status == ItemReleasing {
 		if d.releaseSlotTaken == nil {
 			d.releaseSlotTaken = map[string]bool{}
 		}
@@ -2547,6 +2645,11 @@ func (d *decider) approve(sl *Slice, headSHA, by string, kinds ...string) bool {
 }
 
 func (d *decider) tick() {
+	d.tickBaseRed()
+	d.tickChecksIncomplete()
+	d.tickBranchMissing()
+	d.raiseReworkStops()
+	d.closeSettledBaseReworkAsks()
 	for _, sl := range sortedSlices(d.s) {
 		if ask := sl.TriageAsk; ask != nil && !ask.Closed && ((sl.Status != SliceApproved && sl.Status != SlicePROpen) || !sl.MatchesPR(ask.Repo, ask.Number) || sl.PR.HeadSHA != ask.HeadSHA) {
 			d.closeTriageAsk(sl, "review triage target changed")
@@ -2585,7 +2688,40 @@ func (d *decider) tick() {
 			d.emit(EvAmendParked, amendConfirmation{ItemID: it.ID, Reason: reason})
 		}
 	}
-	park := func(sl *Slice) {
+	heldSupersededRun := func(it *Item) *Run {
+		if parked[it.ID] || it.Status != ItemExecuting || it.Amend == nil || !it.HoldsPlan {
+			return nil
+		}
+		if run := d.s.Runs[it.PlanRunID]; run != nil && d.now.Before(run.LeaseUntil) {
+			return run
+		}
+		return nil
+	}
+	parkItemHeld := func(it *Item, f *Flag) {
+		if !parked[it.ID] {
+			if run := heldSupersededRun(it); run != nil {
+				d.emit(EvRunClosed, runClosed{RunID: run.ID, Reason: CloseSuperseded})
+			}
+			parked[it.ID] = true
+			// The held ask stays open; any other ask on the item goes with the parked work.
+			for _, other := range d.s.openFlagsFor(f.Subject) {
+				if other.ID == f.ID || d.s.itemAskHolds(other, d.now) || other.UnconfirmedRemote != nil || other.DroppedPR != nil || d.closedFlags[other.ID] {
+					continue
+				}
+				if it.Amend != nil && it.AutoApproval != nil && it.AutoApproval.NoticeID == other.ID {
+					continue
+				}
+				d.markClosed(other.ID)
+				d.emit(EvFlagResolved, flagResolved{FlagID: other.ID, Answer: itemParkedAnswer, Resolution: flagClosedWithoutAnswer})
+			}
+		}
+		if it.Amend != nil {
+			d.emit(EvAmendParkedHeld, amendParkedHeld{amendConfirmation: amendConfirmation{ItemID: it.ID, Reason: "an amend ask timed out"}, FlagID: f.ID})
+			return
+		}
+		d.emit(EvItemParkedHeld, itemParkedHeld{ItemID: it.ID, FlagID: f.ID})
+	}
+	parkAs := func(sl *Slice, event string, payload any) {
 		if !parked[sl.ID] && !d.remoteHoldPending(Subject{Kind: SubjectSlice, ID: sl.ID}) {
 			parked[sl.ID] = true
 			d.closeReviewAsks(sl.ID, "slice parked")
@@ -2595,16 +2731,27 @@ func (d *decider) tick() {
 				d.withdrawApproval(sl, sl.PR.HeadSHA)
 			}
 			d.closeTriageAsk(sl, "slice parked")
-			d.emit(EvSliceParked, sliceRef{SliceID: sl.ID})
+			d.emit(event, payload)
 			d.closeOpenFlags(Subject{Kind: SubjectSlice, ID: sl.ID}, AskMerge, "slice parked")
 		}
+	}
+	park := func(sl *Slice) { parkAs(sl, EvSliceParked, sliceRef{SliceID: sl.ID}) }
+	parkHeld := func(sl *Slice, f *Flag) {
+		payload := sliceParkedHeld{SliceID: sl.ID, FlagID: f.ID}
+		if parked[sl.ID] {
+			d.emit(EvSliceParkedHeld, payload)
+			return
+		}
+		parkAs(sl, EvSliceParkedHeld, payload)
 	}
 	runs := sortedRuns(d.s)
 	for _, r := range runs {
 		if r.Closed || d.now.Before(r.LeaseUntil) {
 			continue
 		}
-		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseLeaseExpired, Note: r.remoteTaskNote("lease expired")})
+		note := r.remoteTaskNote("lease expired")
+		giveUp := AutomaticGiveUp(cmp.Or(note, "lease expired before the run reported"), d.cfg.SafeIdentity)
+		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseLeaseExpired, Note: note, GiveUpReason: giveUp.Reason, ActNext: giveUp.ActNext})
 		d.noteDeployStall(r)
 		if r.Stage == "release" || r.Stage == "deploy" || r.Stage == StageRefine {
 			continue
@@ -2658,8 +2805,25 @@ func (d *decider) tick() {
 			}
 		}
 		d.tickPromotionAsk(f)
+		if !f.Closed && !f.ParkedAt.IsZero() && !d.closedFlags[f.ID] && d.s.askBasisMoved(f) {
+			d.markClosed(f.ID)
+			d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: parkedAskSuperseded, Resolution: flagClosedWithoutAnswer})
+			continue
+		}
 		if d.closedFlags[f.ID] || !f.answerTimedOut(d.now) {
 			continue
+		}
+		if sl := d.s.Slices[f.Subject.ID]; f.Subject.Kind == SubjectSlice && sl != nil && sl.Status == SliceFlagged && !d.s.askBasisMoved(f) {
+			parkHeld(sl, f)
+			continue
+		}
+		if f.Subject.Kind == SubjectItem && d.s.itemAskParksHeld(f) && !d.remoteHoldPending(f.Subject) {
+			it := d.s.Items[f.Subject.ID]
+			// Superseding a run whose remote task is pending must keep the Plan slot until it is confirmed, so the ask times out instead.
+			if run := heldSupersededRun(it); run == nil || !d.needsRemoteHold(run, runClosed{RunID: run.ID, Reason: CloseSuperseded}) {
+				parkItemHeld(it, f)
+				continue
+			}
 		}
 		d.markClosed(f.ID)
 		d.emit(EvFlagTimedOut, flagRef{FlagID: f.ID})
@@ -2691,12 +2855,17 @@ func (d *decider) tick() {
 	for _, it := range d.s.Items {
 		if d.holdsReleaseSlot(it) || d.releaseSlotTaken[it.ID] {
 			held[it.Workstream]++
+		} else if d.wokenRelease(it) {
+			if _, ok := waiting[it.Workstream]; !ok {
+				waiting[it.Workstream] = nil
+			}
 		} else if ((it.Status == ItemAwaitingRelease && !d.s.finishesWithRelease(it)) || d.wantsReleaseSlot(it)) && !parked[it.ID] {
 			waiting[it.Workstream] = append(waiting[it.Workstream], it)
 		}
 	}
 	for _, ws := range slices.Sorted(maps.Keys(waiting)) {
-		for _, it := range takeReleaseSlots(waiting[ws], d.s.Workstreams[ws].Limits().Release-held[ws]-d.s.rolloutSlots(ws)-d.rolloutTaken[ws]) {
+		free := d.takeWokenReleaseSlots(ws, d.s.Workstreams[ws].Limits().Release-held[ws]-d.s.rolloutSlots(ws)-d.rolloutTaken[ws])
+		for _, it := range takeReleaseSlots(waiting[ws], free) {
 			d.takeReleaseSlot(it)
 		}
 	}
@@ -2809,7 +2978,7 @@ func sortedFlags(s *State) []*Flag {
 	return out
 }
 
-func validHeadSHA(head string) bool {
+func ValidHeadSHA(head string) bool {
 	if len(head) != 40 && len(head) != 64 {
 		return false
 	}

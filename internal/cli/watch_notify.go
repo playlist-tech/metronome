@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"net/url"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,8 +45,8 @@ func newWatchNotification(boardURL string, notice flow.WatchNotice, target flow.
 		Trigger: notice.Trigger, ItemID: notice.ItemID, OpenedItem: notice.ItemID != "", Destination: target.Destination,
 	}
 	if board := strings.TrimRight(boardURL, "/"); board != "" {
-		if n.ItemID != "" {
-			n.Link = board + "/items/" + url.PathEscape(n.ItemID)
+		if item := cmp.Or(notice.Subject, n.ItemID, notice.AboutItem); item != "" {
+			n.Link = board + "/items/" + url.PathEscape(item)
 		} else {
 			n.Link = board + "/?workstream=" + url.QueryEscape(n.Workstream)
 		}
@@ -68,16 +70,65 @@ func newWatchNotification(boardURL string, notice flow.WatchNotice, target flow.
 }
 
 func (a *app) notifyWatch(ctx context.Context, registry *instance.LoopRegistry, boardURL string, res flow.Result) {
-	sent, failures := a.sendWatchNotifications(ctx, registry, boardURL, res)
+	sent, failures, _ := a.deliverWatchNotifications(ctx, registry, boardURL, res)
 	supervise.ReporterFrom(ctx).Notified(sent, failures)
 }
 
+// notifyFlowHealth sends a flow-health round's notices, then records each notify-only occurrence a notifier
+// delivered. An occurrence whose every target failed is left unrecorded, so the next round notifies again.
+func (a *app) notifyFlowHealth(ctx context.Context, eng *flow.Engine, registry *instance.LoopRegistry, boardURL string, res flow.Result) {
+	sent, failures, delivered := a.deliverWatchNotifications(ctx, registry, boardURL, res)
+	for _, notice := range delivered {
+		if notice.Source != flow.FlowHealthSource || notice.Occurrence == "" {
+			continue
+		}
+		if _, err := eng.RecordFlowHealthNotified(ctx, notice.Workstream, notice.Component, notice.Key, notice.Occurrence); err != nil {
+			failures = append(failures, fmt.Sprintf("recording the delivered notice for %s: %s", notice.Key, err))
+			fmt.Fprintf(a.errOut, "flow health %s: recording the delivered notice for %s failed: %s\n", notice.Workstream, notice.Key, a.redact(err.Error()))
+		}
+	}
+	supervise.ReporterFrom(ctx).Notified(sent, failures)
+}
+
+type undeliveredNotice struct {
+	notice flow.WatchNotice
+	reason string
+}
+
+// notifyHeld sends a held check's notices and splits them into those a notifier delivered and those none did.
+func (a *app) notifyHeld(ctx context.Context, registry *instance.LoopRegistry, boardURL string, res flow.Result) ([]flow.WatchNotice, []undeliveredNotice) {
+	sent, failures, delivered := a.deliverWatchNotifications(ctx, registry, boardURL, res)
+	supervise.ReporterFrom(ctx).Notified(sent, failures)
+	reason := "no notify target"
+	if len(failures) > 0 {
+		reason = failures[len(failures)-1]
+	}
+	var undelivered []undeliveredNotice
+	for _, ev := range res.Events {
+		var notice flow.WatchNotice
+		if ev.Type != flow.EvWatchNotified || json.Unmarshal(ev.Data, &notice) != nil {
+			continue
+		}
+		if !slices.ContainsFunc(delivered, func(d flow.WatchNotice) bool { return d.Component == notice.Component && d.Key == notice.Key }) {
+			undelivered = append(undelivered, undeliveredNotice{notice: notice, reason: reason})
+		}
+	}
+	return delivered, undelivered
+}
+
 func (a *app) sendWatchNotifications(ctx context.Context, registry *instance.LoopRegistry, boardURL string, res flow.Result) (int, []string) {
+	sent, failures, _ := a.deliverWatchNotifications(ctx, registry, boardURL, res)
+	return sent, failures
+}
+
+// deliverWatchNotifications also returns the notices at least one of whose targets was sent.
+func (a *app) deliverWatchNotifications(ctx context.Context, registry *instance.LoopRegistry, boardURL string, res flow.Result) (int, []string, []flow.WatchNotice) {
 	// One budget for every notifier in the round, so a hung notifier cannot hold off the next intake round.
 	round, cancel := context.WithTimeout(ctx, notifyRoundTimeout)
 	defer cancel()
 	sent := 0
 	var failures []string
+	var delivered []flow.WatchNotice
 	for _, ev := range res.Events {
 		if ev.Type != flow.EvWatchNotified {
 			continue
@@ -87,6 +138,7 @@ func (a *app) sendWatchNotifications(ctx context.Context, registry *instance.Loo
 			failures = append(failures, "unreadable notification: "+err.Error())
 			continue
 		}
+		reached := false
 		for _, target := range notice.Targets {
 			var err error
 			if round.Err() != nil {
@@ -100,9 +152,13 @@ func (a *app) sendWatchNotifications(ctx context.Context, registry *instance.Loo
 				continue
 			}
 			sent++
+			reached = true
+		}
+		if reached {
+			delivered = append(delivered, notice)
 		}
 	}
-	return sent, failures
+	return sent, failures, delivered
 }
 
 func (a *app) runNotifier(ctx context.Context, registry *instance.LoopRegistry, n watchNotification, notifier string) error {

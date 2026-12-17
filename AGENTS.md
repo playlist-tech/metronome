@@ -11,6 +11,9 @@ do not add to it.
 - Do not guess at anything SPEC.md marks Open or Unverified. Ask the maintainer.
 - When a decision changes how Metronome behaves, update SPEC.md and the docs where that behaviour is described,
   in the same PR.
+- When a change adds an event type, or adds a value to an existing event that an older binary cannot replay the
+  same way, update the upgrade and rollback notes in [docs/operations.md](docs/operations.md) in the same PR.
+  `go test ./internal/flow` fails for an event type that docs/operations.md does not name.
 - Write every PR description from the [pull request template](.github/PULL_REQUEST_TEMPLATE.md), keeping all its
   headings, and tick exactly one Security Impact option, documenting the impact when it is not "no impact".
 - Record the PR's other decisions in its description under a Decisions heading, and its open questions under an

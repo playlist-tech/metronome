@@ -58,13 +58,15 @@ func (cfg Config) ReminderConfig() flow.ReminderConfig {
 }
 
 type WorkstreamDefaults struct {
-	Review     *ReviewConfig                `json:"review"`
-	Merge      *flow.PartialMergeSettings   `json:"merge"`
-	Release    *flow.PartialReleaseSettings `json:"release"`
-	PlanGate   *flow.PlanGate               `json:"plan_gate"`
-	Limits     flow.PartialLimits           `json:"limits"`
-	Reminders  *flow.PartialReminders       `json:"reminders"`
-	FlowHealth *flow.PartialFlowHealth      `json:"flow_health"`
+	Review      *ReviewConfig                    `json:"review"`
+	Merge       *flow.PartialMergeSettings       `json:"merge"`
+	Release     *flow.PartialReleaseSettings     `json:"release"`
+	PlanGate    *flow.PlanGate                   `json:"plan_gate"`
+	Limits      flow.PartialLimits               `json:"limits"`
+	Reminders   *flow.PartialReminders           `json:"reminders"`
+	FlowHealth  *flow.PartialFlowHealth          `json:"flow_health"`
+	FeatureFlag *flow.PartialFeatureFlagSettings `json:"feature_flag"`
+	BranchCheck *flow.PartialBranchCheck         `json:"branch_check"`
 }
 
 func (defaults *WorkstreamDefaults) UnmarshalJSON(data []byte) error {
@@ -94,6 +96,12 @@ func (defaults *WorkstreamDefaults) Flow() (flow.WorkstreamDefaults, error) {
 	if defaults.FlowHealth != nil {
 		settings.FlowHealth = *defaults.FlowHealth
 	}
+	if defaults.BranchCheck != nil {
+		settings.BranchCheck = *defaults.BranchCheck
+	}
+	if defaults.FeatureFlag != nil {
+		settings.FeatureFlag = *defaults.FeatureFlag
+	}
 	return settings.Canonical()
 }
 
@@ -117,6 +125,12 @@ func (defaults *WorkstreamDefaults) canonical() (*WorkstreamDefaults, error) {
 	}
 	if defaults.FlowHealth != nil {
 		result.FlowHealth = &settings.FlowHealth
+	}
+	if defaults.BranchCheck != nil {
+		result.BranchCheck = &settings.BranchCheck
+	}
+	if defaults.FeatureFlag != nil {
+		result.FeatureFlag = &settings.FeatureFlag
 	}
 	return result, nil
 }
@@ -232,6 +246,8 @@ type reviewWire struct {
 	RequiredAIReviewers *[]string         `json:"required_ai_reviewers"`
 	FallbackApprovers   *[]string         `json:"fallback_approvers"`
 	ApprovalChecks      *[]string         `json:"approval_checks"`
+	CICommandPrefixes   *[]string         `json:"ci_command_prefixes"`
+	NoFindingsPatterns  *[]string         `json:"no_findings_patterns"`
 	ReplyFooter         *flow.ReplyFooter `json:"reply_footer"`
 	PRFooter            *flow.ReplyFooter `json:"pr_footer"`
 
@@ -254,6 +270,7 @@ func (config *ReviewConfig) UnmarshalJSON(data []byte) error {
 		ChangesRequested: wire.ChangesRequested, ApprovalCoversBotSummaries: wire.ApprovalCovers, Command: wire.Command, TrustedBots: wire.TrustedBots,
 		RequiredAIReviewers: wire.RequiredAIReviewers, AIReviewerAliases: wire.AIReviewerAliases, AIReviewerCheckRuns: wire.AIReviewerCheckRuns, FallbackApprovers: wire.FallbackApprovers,
 		ReplyFooter: wire.ReplyFooter, PRFooter: wire.PRFooter, ApprovalChecks: wire.ApprovalChecks,
+		CICommandPrefixes: wire.CICommandPrefixes, NoFindingsPatterns: wire.NoFindingsPatterns,
 	}
 	if wire.Quiet != nil {
 		duration, err := time.ParseDuration(*wire.Quiet)
@@ -549,6 +566,12 @@ func (defaults *WorkstreamDefaults) check(issues *validation.Issues) {
 		if defaults.FlowHealth != nil {
 			settings.FlowHealth = *defaults.FlowHealth
 		}
+		if defaults.BranchCheck != nil {
+			settings.BranchCheck = *defaults.BranchCheck
+		}
+		if defaults.FeatureFlag != nil {
+			settings.FeatureFlag = *defaults.FeatureFlag
+		}
 		settings.CanonicalWith(checks)
 		return
 	}
@@ -560,6 +583,11 @@ func (defaults *WorkstreamDefaults) check(issues *validation.Issues) {
 	}
 	if defaults.Release != nil {
 		if key, err := defaults.Release.Check(); checks.Add(key, err) {
+			return
+		}
+	}
+	if defaults.FeatureFlag != nil {
+		if key, err := defaults.FeatureFlag.Check(); checks.Add(key, err) {
 			return
 		}
 	}

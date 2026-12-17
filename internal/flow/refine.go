@@ -95,9 +95,11 @@ type RefineSendBack struct {
 }
 
 type RefineHistory struct {
-	PreviousRun string          `json:"previous_run,omitempty"`
-	SentBack    *RefineSendBack `json:"sent_back,omitempty"`
-	Asks        []HistoryAsk    `json:"asks"`
+	PreviousRun  string          `json:"previous_run,omitempty"`
+	GiveUpReason string          `json:"give_up_reason,omitempty"`
+	ActNext      string          `json:"act_next,omitempty"`
+	SentBack     *RefineSendBack `json:"sent_back,omitempty"`
+	Asks         []HistoryAsk    `json:"asks"`
 }
 
 func (s *State) RefineHistoryOf(runID string) (RefineHistory, bool) {
@@ -109,6 +111,7 @@ func (s *State) RefineHistoryOf(runID string) (RefineHistory, bool) {
 
 func (s *State) refineHistory(it *Item) RefineHistory {
 	h := RefineHistory{PreviousRun: it.lastRefineRunID, Asks: s.answeredItemAsks(it.ID)}
+	h.GiveUpReason, h.ActNext = s.giveUpOf(it.lastRefineRunID)
 	if it.refineSentBack != nil {
 		sentBack := *it.refineSentBack
 		sentBack.Decision.Criteria = slices.Clone(sentBack.Decision.Criteria)
@@ -513,7 +516,7 @@ func (e *Engine) DecideRefine(ctx context.Context, actor, requestID, runID strin
 			return err
 		}
 		if decision.Outcome == RefineGo && decision.Owner != it.Owner && !ownerCandidateAllowed(d.s, d.cfg, it, decision.Owner) {
-			return fail(CodeForbidden, "new item owner requires a workstream collaborator, owner or operator role")
+			return fail(CodeForbidden, "new item owner %q requires a workstream collaborator, owner or operator role", decision.Owner)
 		}
 		gate := refineGateFor(it, decision, d.s.Workstreams[it.Workstream].RefineConfirmAboveTier())
 		payload := refineDecided{RunID: r.ID, ItemID: it.ID, Decision: decision}
@@ -625,7 +628,7 @@ func (d *decider) refineAcceptable(it *Item) error {
 		return fail(CodeForbidden, "the refine decision moves %s to owner %s; only the item's owner (%s) or an instance operator can accept it", it.ID, decision.Owner, it.Owner)
 	}
 	if !ownerCandidateAllowed(d.s, d.cfg, it, decision.Owner) {
-		return fail(CodeForbidden, "new item owner requires a workstream collaborator, owner or operator role")
+		return fail(CodeForbidden, "new item owner %q requires a workstream collaborator, owner or operator role", decision.Owner)
 	}
 	return nil
 }

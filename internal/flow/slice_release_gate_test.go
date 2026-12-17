@@ -106,12 +106,15 @@ func TestReleaseSliceGateSetting(t *testing.T) {
 		t.Fatal(got)
 	}
 	before := eventCount(h, flow.EvWorkstreamReleaseSet)
-	_, err := h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{SliceGate: new(true)})
-	wantCode(t, err, flow.CodeInvalid)
-	if !strings.Contains(err.Error(), "not yet implemented") || eventCount(h, flow.EvWorkstreamReleaseSet) != before {
-		t.Fatal(err)
+	own, set := payload(h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{SliceGate: new(true)})))
+	if !slices.Equal(own, []string{"release.slice_gate"}) || set["slice_gate"] != true || !settings().SliceGate || eventCount(h, flow.EvWorkstreamReleaseSet) != before+1 {
+		t.Fatal(own, set, settings())
 	}
-	own, set := payload(h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{SliceGate: new(false)})))
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{SliceGate: new(true)}))
+	if eventCount(h, flow.EvWorkstreamReleaseSet) != before+1 {
+		t.Fatal("setting the gate on again recorded an event")
+	}
+	own, set = payload(h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{SliceGate: new(false)})))
 	if !slices.Equal(own, []string{"release.slice_gate"}) || set["slice_gate"] != nil || set["claim_tiers"] != "2_and_3" {
 		t.Fatal(own, set)
 	}
@@ -143,6 +146,159 @@ func TestReleaseSliceGateSetting(t *testing.T) {
 			t.Fatalf("workstream %s shows slice_gate: %s", view.Name, data)
 		}
 	}
+}
+
+func TestReleaseSliceGateInherit(t *testing.T) {
+	h := newHarness(t, func(c *flow.Config) {
+		c.WorkstreamDefaults = flow.WorkstreamDefaults{Release: flow.PartialReleaseSettings{SliceGate: new(true)}}
+	})
+	gate := func() (bool, string) {
+		var on bool
+		var source string
+		h.eng.View(func(s *flow.State) {
+			ws := s.Workstreams[flow.DefaultWorkstream]
+			on, source = ws.ReleaseSettings().SliceGate, ws.SourcesForSettings()["release.slice_gate"]
+		})
+		return on, source
+	}
+	if on, source := gate(); !on || source != flow.SettingSourceDefaults {
+		t.Fatal(on, source)
+	}
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{SliceGate: new(false)}))
+	if on, source := gate(); on || source != flow.SettingSourceWorkstream {
+		t.Fatal(on, source)
+	}
+	before := eventCount(h, flow.EvWorkstreamReleaseSet, flow.EvWorkstreamSettingsInherited)
+	h.ok(h.eng.InheritWorkstreamSettings(ctx(), "operator", "", flow.DefaultWorkstream, []string{"release.slice_gate"}))
+	if on, source := gate(); !on || source == flow.SettingSourceWorkstream {
+		t.Fatal(on, source)
+	}
+	if n := eventCount(h, flow.EvWorkstreamReleaseSet, flow.EvWorkstreamSettingsInherited); n != before+1 {
+		t.Fatalf("inheriting the gate recorded %d events, want 1", n-before)
+	}
+}
+
+func (h *harness) setSliceGate(on bool) {
+	h.t.Helper()
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{SliceGate: new(on)}))
+}
+
+func TestSliceReleaseGateOnThroughSetter(t *testing.T) {
+	merged := func(t *testing.T) *harness {
+		h := gateHarness(t)
+		h.setSliceGate(true)
+		h.backlog(1)
+		h.planGated("I1", 0, gateChain(true, false))
+		h.approveNext("I1.1", 11)
+		h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+		h.wantWaits("I1.2", "I1.1")
+		_, err := h.eng.Claim(ctx(), "runner", "", "runner", "", "I1.2")
+		h.wantConflictNaming(err, "I1.1")
+		return h
+	}
+	t.Run("released frees dependents", func(t *testing.T) {
+		h := merged(t)
+		claim, scoped := h.claimSliceRelease("")
+		h.wantSliceReleaseRun(claim, "I1.1")
+		h.ok(h.eng.ReportRelease(scoped, "pat", "", claim.RunID, released))
+		h.wantWaits("I1.2")
+		if claim := h.claim("runner"); claim.SliceID != "I1.2" {
+			t.Fatal(claim)
+		}
+		identicalReplay(h, "I1.2")
+	})
+	t.Run("failed raises a decide ask", func(t *testing.T) {
+		h := merged(t)
+		_, failure := h.failSliceRelease()
+		flag := h.gateFlag(failure)
+		if flag.Ask != flow.AskDecide || flag.Subject != (flow.Subject{Kind: flow.SubjectSlice, ID: "I1.1"}) || !strings.Contains(flag.Question, "run-again, release-done, drop") {
+			t.Fatal(flag)
+		}
+		identicalReplay(h, "I1.1")
+	})
+}
+
+func TestSliceGateTurnedOnAfterApproval(t *testing.T) {
+	h := sliceGateHarness(t, 0, gateChain(true, false))
+	h.approveNext("I1.1", 11)
+	if h.item("I1").HoldsRelease || h.releaseUsage() != 0 {
+		t.Fatal(h.item("I1"), h.usage())
+	}
+	h.setSliceGate(true)
+	h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+	if sl := h.slice("I1.1"); !sl.ReleasePending {
+		t.Fatal(sl)
+	}
+	h.wantWaits("I1.2", "I1.1")
+	if !h.item("I1").HoldsRelease || h.releaseUsage() != 1 {
+		t.Fatal(h.item("I1"), h.usage())
+	}
+	claim, scoped := h.claimSliceRelease("")
+	h.wantSliceReleaseRun(claim, "I1.1")
+	h.ok(h.eng.ReportRelease(scoped, "pat", "", claim.RunID, released))
+	h.wantWaits("I1.2")
+	if h.item("I1").HoldsRelease || h.releaseUsage() != 0 {
+		t.Fatal(h.item("I1"), h.usage())
+	}
+	identicalReplay(h, "I1.2")
+}
+
+func TestSliceGateTurnedOnTakesFreeReleaseSlot(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		on   func(h *harness)
+	}{
+		{"setter", func(h *harness) { h.setSliceGate(true) }},
+		{"inherit", func(h *harness) {
+			h.ok(h.eng.InheritWorkstreamSettings(ctx(), "operator", "", flow.DefaultWorkstream, []string{"release.slice_gate"}))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, func(c *flow.Config) {
+				c.ApprovalVerifier = approvalVerifierFunc(verifiedApproval)
+				c.WorkstreamDefaults = flow.WorkstreamDefaults{Release: flow.PartialReleaseSettings{SliceGate: new(true)}}
+			})
+			h.setSliceGate(false)
+			h.ok(h.eng.SetMergeSettings(ctx(), "operator", "", "default", flow.PartialMergeSettings{AutoTiers: new([]int{0}), LandBeforeDependents: new(true)}))
+			h.backlog(1)
+			h.planGated("I1", 0, gateChain(true, false))
+			h.approveNext("I1.1", 11)
+			if h.item("I1").HoldsRelease || h.releaseUsage() != 0 {
+				t.Fatal(h.item("I1"), h.usage())
+			}
+			tc.on(h)
+			if reason := flow.MergeReadinessBlocker(h.eng, "I1.1"); reason != "" || !h.item("I1").HoldsRelease || h.releaseUsage() != 1 {
+				t.Fatal(reason, h.item("I1"), h.usage())
+			}
+			h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+			if !h.slice("I1.1").ReleasePending || h.releaseUsage() != 1 || eventCount(h, flow.EvReleaseSlotHeld) != 1 {
+				t.Fatal(h.slice("I1.1"), h.usage())
+			}
+			identicalReplay(h, "I1.1")
+		})
+	}
+}
+
+func TestSliceGateTurnedOffWhilePending(t *testing.T) {
+	h := gateHarness(t)
+	h.setSliceGate(true)
+	h.backlog(1)
+	h.planGated("I1", 0, gateChain(true, false))
+	h.approveNext("I1.1", 11)
+	h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+	h.setSliceGate(false)
+	if sl := h.slice("I1.1"); !sl.ReleasePending {
+		t.Fatal(sl)
+	}
+	h.wantWaits("I1.2", "I1.1")
+	claim, scoped := h.claimSliceRelease("")
+	h.wantSliceReleaseRun(claim, "I1.1")
+	h.ok(h.eng.ReportRelease(scoped, "pat", "", claim.RunID, released))
+	h.wantWaits("I1.2")
+	if h.item("I1").HoldsRelease || h.releaseUsage() != 0 {
+		t.Fatal(h.item("I1"), h.usage())
+	}
+	identicalReplay(h, "I1.2")
 }
 
 func TestSliceReleaseMarkProposalAndAmend(t *testing.T) {
@@ -305,7 +461,7 @@ func TestSliceReleaseGateReplay(t *testing.T) {
 			t.Fatalf("old log replayed to a different state:\n%s", got)
 		}
 		ws := state.Workstreams[flow.DefaultWorkstream]
-		if settings := ws.ReleaseSettings(); !reflect.DeepEqual(settings, flow.ReleaseSettings{ClaimTiers: "2_and_3"}) {
+		if settings := ws.ReleaseSettings(); !reflect.DeepEqual(settings, flow.ReleaseSettings{ClaimTiers: "2_and_3", DeployRetryLimit: flow.DefaultDeployRetryLimit}) {
 			t.Fatal(settings)
 		}
 		if sources := ws.SourcesForSettings(); sources["release.claim_tiers"] != flow.SettingSourceBuiltIn || sources["release.slice_gate"] != flow.SettingSourceBuiltIn {
@@ -321,7 +477,7 @@ func TestSliceReleaseGateReplay(t *testing.T) {
 
 var sliceReleaseEvents = []string{flow.EvSliceReleasePending, flow.EvSliceReleaseDone, flow.EvReleaseSlotHeld, flow.EvReleaseSlotFreed}
 
-// enableSliceGate records the gate as on by rewriting the log; the setter refuses true.
+// enableSliceGate records the gate as on by rewriting the log.
 func (h *harness) enableSliceGate() {
 	h.t.Helper()
 	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{SliceGate: new(false)}))
@@ -1276,7 +1432,7 @@ func signedOffAfter(t *testing.T, beforeSignOff func(*harness, flow.ReleaseClaim
 	h.rolloutThroughStep(3)
 	claim, scoped := h.claimSliceRelease("")
 	beforeSignOff(h, claim, scoped)
-	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""))
+	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", "", ""))
 	h.wantDone("I1")
 	return h, claim, scoped
 }

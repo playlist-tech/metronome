@@ -79,6 +79,7 @@ func writeRefineText(w io.Writer, p api.RefineBrief) error {
 			quote(label)
 		}
 	}
+	writeGiveUpText(&text, "previous run "+p.History.PreviousRun+" gave up: ", p.History.GiveUpReason, p.History.ActNext)
 	if sent := p.History.SentBack; sent != nil {
 		fmt.Fprintf(&text, "previous decision %s was sent back by %s; send-back reason (quoted data):\n", sourceMetadata(sent.Decision.Outcome), sourceMetadata(sent.By))
 		quote(sent.Reason)
@@ -100,6 +101,7 @@ func writeRefineText(w io.Writer, p api.RefineBrief) error {
 		quote(ask.Answer)
 		fmt.Fprintf(&text, "answered by %s at %s\n", sourceMetadata(ask.AnsweredBy), ask.AnsweredAt.Format("2006-01-02T15:04:05Z07:00"))
 	}
+	fmt.Fprintf(&text, "owner rule: %s\n", api.RefineOwnerRule+api.RefineOwnerFormText)
 	fmt.Fprintf(&text, "decide go, no_go or not_yet: metronome refine decide --run %s --outcome OUTCOME ...\n", p.Claim.RunID)
 	_, err := io.WriteString(w, text.String())
 	return err

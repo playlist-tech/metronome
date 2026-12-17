@@ -1688,7 +1688,7 @@ func TestNextIncludesLabels(t *testing.T) {
 }
 
 func emptyHistory() map[string]any {
-	return map[string]any{"reason": "", "rework": false, "rework_reason": "", "failed_head": "", "changes_requested_by": "", "previous_run": "", "branch": "", "pr": nil, "asks": []any{}, "review_trigger": "", "rework_by": "", "review_comments": []any{}, "runner_notes": []any{}, "review_commands": []any{}, "review_commands_omitted": float64(0), "review_comments_omitted": float64(0), "review_comments_notice": "", "handoff": nil}
+	return map[string]any{"reason": "", "rework": false, "rework_reason": "", "failed_head": "", "changes_requested_by": "", "previous_run": "", "give_up_reason": "", "act_next": "", "branch": "", "pr": nil, "asks": []any{}, "review_trigger": "", "rework_by": "", "review_comments": []any{}, "runner_notes": []any{}, "review_commands": []any{}, "review_commands_omitted": float64(0), "review_comments_omitted": float64(0), "review_comments_notice": "", "handoff": nil}
 }
 
 func (e *env) resumedBrief(requestID string, wantText ...string) map[string]any {
@@ -1816,8 +1816,8 @@ func TestNextReworkAfterFailedChecks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want["reason"], want["previous_run"] = "dropped", "R2"
-	history = e.resumedBrief("after-drop", "resume:    run R2 was dropped\n", "rework:    checks failed on abc123\n")
+	want["reason"], want["previous_run"], want["act_next"] = "dropped", "R2", flow.ActNextRunner
+	history = e.resumedBrief("after-drop", "resume:    run R2 was dropped\n", "rework:    checks failed on abc123\n", "gave up:   no reason given (act next: runner)\n")
 	if !reflect.DeepEqual(history, want) {
 		t.Fatalf("history = %#v, want %#v", history, want)
 	}
@@ -2200,6 +2200,33 @@ func TestWorkstreamApprovalChecksFlag(t *testing.T) {
 	}
 }
 
+func TestWorkstreamReviewPatternFlags(t *testing.T) {
+	e := newEnv(t)
+	check := func(prefixes, patterns []string) {
+		t.Helper()
+		out := e.ok("pat", "workstream", "list", "--json")
+		var views []flow.WorkstreamView
+		if err := json.Unmarshal([]byte(out), &views); err != nil || len(views) != 1 || !reflect.DeepEqual(views[0].Review.CICommandPrefixes, prefixes) || !reflect.DeepEqual(views[0].Review.NoFindingsPatterns, patterns) {
+			t.Fatal(out, err)
+		}
+	}
+	e.ok("operator", "workstream", "set", "default", "--ci-command-prefixes", "/retest,/ci run", "--no-findings-patterns", "All clear")
+	check([]string{"/retest", "/ci run"}, []string{"All clear"})
+	for _, args := range [][]string{{"--ci-command-prefixes", "/retest,"}, {"--no-findings-patterns", "All clear,"}} {
+		if out, code := e.run("operator", append([]string{"workstream", "set", "default"}, args...)...); code == 0 {
+			t.Fatal(args, out)
+		}
+	}
+	check([]string{"/retest", "/ci run"}, []string{"All clear"})
+	e.ok("operator", "workstream", "set", "default", "--ci-command-prefixes", "")
+	check(nil, []string{"All clear"})
+	e.ok("operator", "workstream", "set", "default", "--inherit", "review.no_findings_patterns")
+	check(nil, nil)
+	if out := e.ok("pat", "help"); !strings.Contains(out, "--ci-command-prefixes") || !strings.Contains(out, "--no-findings-patterns") {
+		t.Fatal(out)
+	}
+}
+
 func TestWorkstreamSetResolveFlag(t *testing.T) {
 	env := newEnv(t)
 	check := func(want, source string) {
@@ -2227,5 +2254,34 @@ func TestWorkstreamSetResolveFlag(t *testing.T) {
 	check(flow.ResolveAll, flow.SettingSourceBuiltIn)
 	if help := env.ok("pat", "help"); !strings.Contains(help, "--resolve all|bots|none") {
 		t.Fatal("usage does not list --resolve")
+	}
+}
+
+func TestWorkstreamReworkStopFlags(t *testing.T) {
+	e := newEnv(t)
+	view := func() flow.WorkstreamView {
+		t.Helper()
+		var views []flow.WorkstreamView
+		if err := json.Unmarshal([]byte(e.ok("pat", "workstream", "list", "--json")), &views); err != nil || len(views) != 1 {
+			t.Fatal(views, err)
+		}
+		return views[0]
+	}
+	if got := view(); got.Merge.ReworkRunLimit() != 2 || got.Sources["merge.rework_run_cap"] != "built_in" {
+		t.Fatal(got.Merge, got.Sources)
+	}
+	e.ok("operator", "workstream", "set", "default", "--rework-run-cap", "3", "--rework-budget", "6", "--rework-budget-window", "12h")
+	got := view()
+	budget, window := got.Merge.ReworkBudgetLimit()
+	if got.Merge.ReworkRunLimit() != 3 || budget != 6 || window != 12*time.Hour || got.Sources["merge.rework_budget"] != "workstream" {
+		t.Fatal(got.Merge, got.Sources)
+	}
+	for _, args := range [][]string{{"--rework-run-cap", "two"}, {"--rework-run-cap", "0"}, {"--rework-budget", "-1"}, {"--rework-budget-window", "1s"}} {
+		if output, code := e.run("operator", append([]string{"workstream", "set", "default"}, args...)...); code == 0 {
+			t.Fatal(args, output)
+		}
+	}
+	if output, _ := e.run("operator", "help"); !strings.Contains(output, "--rework-run-cap N") || !strings.Contains(output, "--rework-budget-window DURATION") {
+		t.Fatal(output)
 	}
 }

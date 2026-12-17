@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"crypto/rand"
-	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -20,7 +18,7 @@ import (
 )
 
 func TestPairedPublisherDiscoveryOwner(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := appKey()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +90,7 @@ func TestPairedPublisherDiscoveryOwner(t *testing.T) {
 }
 
 func TestPairedPublisherInferredOwnerNamedRepoIsLiteral(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := appKey()
 	if err != nil {
 		t.Fatal(err)
 	}

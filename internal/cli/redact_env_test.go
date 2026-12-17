@@ -84,6 +84,20 @@ func TestEnvironmentSecretsAreRedacted(t *testing.T) {
 			t.Errorf("%q lost %q", got, kept)
 		}
 	}
+	other := []string{"ACME_TOKEN=tok-0987654321", "HOME=/home/pat/project"}
+	for _, env := range [][]string{environ, environ, other, environ, {}, {}} {
+		want := scanEnvironmentSecrets(env)
+		secrets := environmentSecrets(slices.Clone(env))
+		if secrets == nil || !slices.Equal(secrets, want) {
+			t.Fatalf("environmentSecrets(%q) = %q, want %q", env, secrets, want)
+		}
+		if len(secrets) != 0 {
+			secrets[0] = "changed"
+		}
+		if again := environmentSecrets(env); !slices.Equal(again, want) {
+			t.Fatalf("a caller's change to the secrets reached the next call: %q, want %q", again, want)
+		}
+	}
 }
 
 func TestAppRedactCoversTheProcessEnvironment(t *testing.T) {

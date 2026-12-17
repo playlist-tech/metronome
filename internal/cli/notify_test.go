@@ -186,10 +186,16 @@ type notifyHarness struct {
 	recordedAfter int64
 }
 
+// openFixtureSQLite opens a store that lives only as long as the test process, so commits skip the fsync
+// that only power-loss durability needs.
+func openFixtureSQLite(t *testing.T, path string) (*store.SQLite, error) {
+	return store.OpenSQLite(t.Context(), path+"?_pragma=synchronous(OFF)")
+}
+
 func newNotifyHarness(t *testing.T) *notifyHarness {
 	t.Helper()
 	dir := t.TempDir()
-	sqlite, err := store.OpenSQLite(t.Context(), filepath.Join(dir, "notify.db"))
+	sqlite, err := openFixtureSQLite(t, filepath.Join(dir, "notify.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

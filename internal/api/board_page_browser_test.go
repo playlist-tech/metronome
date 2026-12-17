@@ -944,9 +944,51 @@ func TestBoardPageReleaseWaitCards(t *testing.T) {
 
 func TestBoardPageReleaseWaitNextStep(t *testing.T) {
 	boardBrowserPath(t)
-	page := openBoardBrowser(t, boardSnapshotServer(t, nil, boardReleaseWaitBoard()))
+	snapshot := boardReleaseWaitBoard()
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, waiting := range []struct {
+		id   string
+		wake time.Time
+	}{{"I9", now.Add(time.Hour)}, {"I10", now.Add(-time.Minute)}} {
+		wait := flow.ReleaseWait{Kind: flow.ReleaseWaitWaiting, WakeAt: waiting.wake, Text: "Release of " + waiting.id + " is waiting"}
+		snapshot.Items = append(snapshot.Items, flow.Item{ID: waiting.id, Ref: waiting.id, Workstream: "example", Status: flow.ItemReleasing,
+			Title: "Waiting release " + waiting.id, Owner: "pat", Slices: []string{waiting.id + ".1"}, ReleaseWake: waiting.wake, ReleaseWait: &wait})
+		snapshot.Slices = append(snapshot.Slices, flow.Slice{ID: waiting.id + ".1", ItemID: waiting.id, Status: flow.SliceMerged, Title: "Merged slice"})
+	}
+	base := boardSnapshotServer(t, nil, snapshot)
+	reports := []map[string]any{
+		{"item_id": "I9", "run_id": "R9", "outcome": "waiting", "wake_at": now.Add(time.Hour).Format(time.RFC3339), "summary": "Approval gate open"},
+		{"item_id": "I9", "run_id": "R9", "outcome": "needs_person", "ask": "Approve the production gate"},
+	}
+	page := openBoardBrowser(t, eventTailFromPages(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/events" {
+			base.ServeHTTP(w, r)
+			return
+		}
+		after, _ := strconv.Atoi(r.URL.Query().Get("after"))
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		events := []map[string]any{}
+		for i, data := range reports {
+			if i+1 > after && len(events) < limit {
+				events = append(events, map[string]any{"id": fmt.Sprintf("report-%d", i), "seq": i + 1, "at": now, "actor": "releaser", "type": flow.EvReleaseReported, "data": data})
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(events); err != nil {
+			t.Error(err)
+		}
+	})))
 	const nextStep = `Array.from(document.querySelectorAll('[role="dialog"] section')).find(section => section.querySelector('h3')?.textContent === 'Next step')`
+	page.open("/items/I9?workstream=example")
+	page.waitFor(`document.querySelector('[data-history]')?.textContent.includes('needs a person')`)
+	page.check(fmt.Sprintf(`(() => {
+		const history = document.querySelector('[data-history]').textContent;
+		return history.includes(%q) && history.includes(%q) && !history.includes('undefined');
+	})()`, "releaser reported release of I9 “Waiting release I9” waiting until "+now.Add(time.Hour).Format(time.RFC3339)+": Approval gate open",
+		"releaser reported release of I9 “Waiting release I9” needs a person: Approve the production gate"))
 	for _, step := range []struct{ id, explanation, command, alternative string }{
+		{"I9", "Release of I9 is waiting", "metronome release-done I9", ""},
+		{"I10", "Release of I10 is waiting", "metronome next --stage release --runner NAME --item I10", "metronome release-done I10"},
 		{"I1", "Release run R1 by team-releaser", "metronome release-done I1", ""},
 		{"I2", "Release run R2 by other-releaser", "metronome release-done I2", ""},
 		{"I3", "Verify ask F8 waiting on pat", `metronome answer F8 "Signed off"`, "metronome release-done I3"},
@@ -3069,4 +3111,46 @@ func serveEmptyFinished(t *testing.T, w http.ResponseWriter, r *http.Request) bo
 		t.Error(err)
 	}
 	return true
+}
+
+func TestBoardPageFailedDeployNextStep(t *testing.T) {
+	boardBrowserPath(t)
+	snapshot := api.Board{
+		Workstreams:  []flow.WorkstreamView{{Name: "example", Limits: flow.DefaultConfig().Limits.Stages()}},
+		LeaseSeconds: 900,
+		Flags: []flow.Flag{
+			{ID: "F1", Subject: flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, Ask: flow.AskDecide, Owner: "pat", Question: "Deploy of I1 failed: Schema publish failed"},
+			{ID: "F2", Subject: flow.Subject{Kind: flow.SubjectItem, ID: "I2"}, Ask: flow.AskDecide, Owner: "pat", Question: "Deploy of I2 needs you: Approve the window"},
+			{ID: "F3", Subject: flow.Subject{Kind: flow.SubjectItem, ID: "I3"}, Ask: flow.AskDecide, Owner: "pat", Question: "Deploy of I3 failed 2 times in a row with the same result: Schema publish failed"},
+		},
+	}
+	for _, it := range []struct {
+		id, failure string
+		choices     []string
+		status      flow.StageStatus
+	}{
+		{"I1", "F1", flow.DeployChoices, flow.StageStatus{State: flow.StageFailed, Line: "Schema publish failed", By: "pat"}},
+		{"I2", "", nil, flow.StageStatus{State: flow.StageNeedsPerson, Line: "Approve the window", By: "pat"}},
+		{"I3", "F3", []string{flow.DeployChoiceFixForward, flow.DeployChoiceRevert, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop}, flow.StageStatus{State: flow.StageFailed, Line: "Schema publish failed", By: "pat"}},
+	} {
+		status := it.status
+		snapshot.Items = append(snapshot.Items, flow.Item{ID: it.id, Workstream: "example", Status: flow.ItemDeploying, Title: "Deploy item " + it.id,
+			Owner: "pat", Slices: []string{it.id + ".1"}, DeployStatus: &status, DeployFailure: it.failure, DeployChoices: it.choices})
+		snapshot.Slices = append(snapshot.Slices, flow.Slice{ID: it.id + ".1", ItemID: it.id, Status: flow.SliceMerged, Title: "Merged slice"})
+	}
+	page := openBoardBrowser(t, boardSnapshotServer(t, nil, snapshot))
+	const nextStep = `Array.from(document.querySelectorAll('[role="dialog"] section')).find(section => section.querySelector('h3')?.textContent === 'Next step')`
+	for _, step := range []struct{ id, explanation, command, alternative string }{
+		{"I1", `Deploy failed: Schema publish failed. Waiting for pat to choose on F1: run-again (a plain answer), fix-forward, deploy-done or drop (metronome answer --choice CHOICE F1 "TEXT").`,
+			`metronome answer F1 "ANSWER"`, `metronome answer --choice deploy-done F1 "TEXT"`},
+		{"I2", "Waiting for pat to respond.", `metronome answer F2 "ANSWER"`, ""},
+		{"I3", `Deploy failed again with the same result: Schema publish failed. run-again is withdrawn; waiting for pat to choose on F3: fix-forward, revert, deploy-done, drop (metronome answer --choice CHOICE F3 "TEXT").`,
+			`metronome answer --choice deploy-done F3 "TEXT"`, ""},
+	} {
+		page.open("/items/" + step.id + "?workstream=example")
+		page.waitFor(nextStep)
+		page.check(fmt.Sprintf(`(%s).querySelector('h3 + p')?.textContent === %q`, nextStep, step.explanation))
+		page.check(fmt.Sprintf(`(%s).querySelector('pre code')?.textContent === %q`, nextStep, step.command))
+		page.check(fmt.Sprintf(`((%s).querySelectorAll('pre code')[1]?.textContent ?? '') === %q`, nextStep, step.alternative))
+	}
 }

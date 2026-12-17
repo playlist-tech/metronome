@@ -52,6 +52,7 @@ func TestGitHubFlakesManagerAndIssuesIntake(t *testing.T) {
 printf '%s\n' "$1 $2" >> "$FLAKE_TEST_DIR/calls"
 case "$*" in
   'api repos/acme/app/labels/metronome'|'api repos/acme/app/assignees/pat') exit 0;;
+  'api repos/acme/app/contents/.metronome/checks.json') echo 'gh: Not Found (HTTP 404)' >&2; exit 1;;
   'api --paginate repos/acme/app/actions/runs?'*)
     printf '{"total_count":2,"workflow_runs":['
     for id in 1 2; do

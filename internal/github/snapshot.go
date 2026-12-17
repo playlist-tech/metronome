@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/githubapp"
 	"github.com/jystringfellow/metronome/internal/processenv"
 )
@@ -67,6 +69,10 @@ type Snapshot struct {
 	ApprovalWaiting    []string
 	CheckRunApps       bool
 	HeadCheckRuns      []CheckRunEvidence
+	// CheckReports is the check provider's per-check report at the head; CheckRulesErr is set when the repository's
+	// check rules could not be read for its failing required checks.
+	CheckReports  []flow.CheckReport
+	CheckRulesErr string
 
 	Mergeable             string
 	MergeState            string
@@ -75,25 +81,35 @@ type Snapshot struct {
 	FailedAt              time.Time
 	Unrerunnable          []string
 	FailingChecks         []string
-	Repo                  string
-	Number                int
-	WebURL                string
-	HeadSHA               string
-	BaseSHA               string
-	ChangedFiles          *int
-	HeadAuthor            string
-	Draft                 bool
-	State                 PRState
-	HeadChecks            Checks
-	ChecksGreenAt         time.Time
-	Reviews               []Review
-	ReviewsIncomplete     bool
-	ReviewsGap            Gap
-	MergedBy              string
-	MergeCommit           string
-	MergedAt              time.Time
-	ClosedAt              time.Time
-	UpdatedAt             time.Time
+	RequiredPending       []string
+	pushHeldRunning       bool
+	FailureSignature      string
+	failingKeys           map[[4]string]string
+	// BaseBranchRead, BaseBranchHead and BaseBranchChecks carry the base branch's latest result for each failing
+	// required check; BaseHold is "unread", "wait" or "red" while those results hold re-runs and rework.
+	BaseBranchRead    bool
+	BaseBranchHead    string
+	BaseBranchChecks  []flow.BaseCheck
+	BaseHold          string
+	Repo              string
+	Number            int
+	WebURL            string
+	HeadSHA           string
+	BaseSHA           string
+	ChangedFiles      *int
+	HeadAuthor        string
+	Draft             bool
+	State             PRState
+	HeadChecks        Checks
+	ChecksGreenAt     time.Time
+	Reviews           []Review
+	ReviewsIncomplete bool
+	ReviewsGap        Gap
+	MergedBy          string
+	MergeCommit       string
+	MergedAt          time.Time
+	ClosedAt          time.Time
+	UpdatedAt         time.Time
 }
 
 type Source interface {
@@ -264,7 +280,13 @@ func snapshotOf(repo string, p ghPR) *Snapshot {
 			status: c.Status, conclusion: c.Conclusion, state: c.State, started: c.StartedAt, completed: completed})
 	}
 	latest := latestChecks(obs)
-	snap.HeadChecks, snap.FailedAt, snap.Unrerunnable, _ = foldChecks(latest, nil)
+	snap.HeadChecks, snap.FailedAt, _ = foldChecks(latest, nil)
+	reports := make([]flow.CheckReport, 0, len(latest))
+	for _, check := range latest {
+		reports = append(reports, check.report(true))
+	}
+	slices.SortFunc(reports, func(left, right flow.CheckReport) int { return strings.Compare(left.Name, right.Name) })
+	snap.SetCheckReports(reports)
 	if snap.HeadChecks == ChecksSuccess {
 		snap.ChecksGreenAt = checksCompletion(latest)
 	}

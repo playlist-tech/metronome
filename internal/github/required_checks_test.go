@@ -24,7 +24,8 @@ func checkPage(oid string, next bool, checks ...string) string {
 func TestGHRequiredChecks(t *testing.T) {
 	const wantQuery = `query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt isRequired(pullRequestNumber:$number) checkSuite{workflowRun{databaseId workflow{name}}}} ... on StatusContext{context state createdAt isRequired(pullRequestNumber:$number)}}}}}}}}}}`
 	gh, done := exchanges(t, []ghExchange{{args: []string{"api", "graphql", "--paginate", "-f", "query=" + wantQuery,
-		"-f", "owner=acme", "-f", "name=app", "-F", "number=7"}, response: checkPage("aaa", false, requiredFailure, optionalFailure, optionalStatus)}})
+		"-f", "owner=acme", "-f", "name=app", "-F", "number=7"}, response: checkPage("aaa", false, requiredFailure, optionalFailure, optionalStatus)},
+		{args: []string{"api", "repos/acme/app/contents/" + CheckRulesPath}, err: errors.New("gh: Not Found (HTTP 404)")}})
 	snap := open("aaa", ChecksPending)
 	if err := gh.RequiredChecks(t.Context(), snap); err != nil {
 		t.Fatal(err)

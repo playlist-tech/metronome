@@ -12,12 +12,14 @@ import (
 )
 
 type WorkstreamDefaults struct {
-	Review     PartialReviewSettings
-	Merge      PartialMergeSettings
-	Release    PartialReleaseSettings
-	PlanGate   *PlanGate
-	Limits     PartialLimits
-	FlowHealth PartialFlowHealth
+	Review      PartialReviewSettings
+	Merge       PartialMergeSettings
+	Release     PartialReleaseSettings
+	PlanGate    *PlanGate
+	Limits      PartialLimits
+	FlowHealth  PartialFlowHealth
+	BranchCheck PartialBranchCheck
+	FeatureFlag PartialFeatureFlagSettings
 }
 
 func (d WorkstreamDefaults) Canonical() (WorkstreamDefaults, error) {
@@ -50,6 +52,20 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 	if path, err := d.Release.Check(); issues.Add(path, err) {
 		return WorkstreamDefaults{}
 	}
+	if path, err := d.FlowHealth.Check(); issues.Add(path, err) {
+		return WorkstreamDefaults{}
+	}
+	if path, err := d.BranchCheck.Check(); issues.Add(path, err) {
+		return WorkstreamDefaults{}
+	}
+	featureFlag := resolveSettings(featureFlagFields, defaultFeatureFlagSettings, d.FeatureFlag)
+	path, err := d.FeatureFlag.Check()
+	if err == nil {
+		path, err = "feature_flag", featureFlag.Validate()
+	}
+	if issues.Add(path, err) {
+		return WorkstreamDefaults{}
+	}
 	var gate *PlanGate
 	if d.PlanGate != nil {
 		d.PlanGate.Check(issues.Scope("plan_gate", ""))
@@ -59,16 +75,25 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 		copy := *d.PlanGate
 		gate = &copy
 	}
+	flowHealth := d.FlowHealth
+	if issues.Add("flow_health.stage_age.thresholds", flowHealth.StageAge.Thresholds.normalise()) {
+		return WorkstreamDefaults{}
+	}
+	if issues.Add("flow_health.submitted_no_pr.threshold", flowHealth.SubmittedNoPR.normalise()) {
+		return WorkstreamDefaults{}
+	}
 	if issues.Count() != before {
 		return WorkstreamDefaults{}
 	}
 	return WorkstreamDefaults{
-		Review:     selectSettings(reviewFields, d.Review, review),
-		Merge:      selectSettings(mergeFields, d.Merge, merge),
-		Release:    selectSettings(releaseFields, d.Release, resolveSettings(releaseFields, defaultReleaseSettings, d.Release)),
-		PlanGate:   gate,
-		Limits:     selectSettings(limitFields, d.Limits, limits),
-		FlowHealth: selectSettings(flowHealthFields, d.FlowHealth, resolveSettings(flowHealthFields, FlowHealthSettings{}, d.FlowHealth)),
+		Review:      selectSettings(reviewFields, d.Review, review),
+		Merge:       selectSettings(mergeFields, d.Merge, merge),
+		Release:     selectSettings(releaseFields, d.Release, resolveSettings(releaseFields, defaultReleaseSettings, d.Release)),
+		PlanGate:    gate,
+		Limits:      selectSettings(limitFields, d.Limits, limits),
+		FlowHealth:  selectSettings(flowHealthFields, flowHealth, resolveSettings(flowHealthFields, defaultFlowHealthSettings, flowHealth)),
+		BranchCheck: selectSettings(branchCheckFields, d.BranchCheck, resolveSettings(branchCheckFields, defaultBranchCheckSettings, d.BranchCheck)),
+		FeatureFlag: selectSettings(featureFlagFields, d.FeatureFlag, featureFlag),
 	}
 }
 
@@ -102,11 +127,12 @@ func (ws Workstream) settingDefaults() *settingDefaults {
 }
 
 type storedSettings struct {
-	review   *ReviewSettings
-	merge    *MergeSettings
-	release  *ReleaseSettings
-	planGate *PlanGate
-	limits   *StageLimits
+	review      *ReviewSettings
+	merge       *MergeSettings
+	release     *ReleaseSettings
+	planGate    *PlanGate
+	limits      *StageLimits
+	featureFlag *FeatureFlagSettings
 }
 
 type settingField[Partial, Value any] struct {
@@ -135,6 +161,29 @@ func setting[Partial, Value, Field any](name string, own func(*Partial) **Field,
 
 func scalarSetting[Partial, Value any, Field comparable](name string, own func(*Partial) **Field, value func(*Value) *Field) settingField[Partial, Value] {
 	return setting(name, own, value, func(before, after Field) bool { return before == after })
+}
+
+// storedDefaultSetting stores its default as the zero value but selects it as the effective value, which validates again.
+func storedDefaultSetting[Partial, Value any, Field comparable](name string, own func(*Partial) **Field, value func(*Value) *Field, effective Field) settingField[Partial, Value] {
+	field := scalarSetting(name, own, value)
+	var stored Field
+	field.save = func(partial *Partial, snapshot *Value) {
+		saved := *value(snapshot)
+		if saved == stored {
+			saved = effective
+		}
+		*own(partial) = &saved
+	}
+	field.overlay = func(snapshot *Value, partial *Partial) {
+		if set := *own(partial); set != nil {
+			overlaid := *set
+			if overlaid == effective {
+				overlaid = stored
+			}
+			*value(snapshot) = overlaid
+		}
+	}
+	return field
 }
 
 func reviewTrustField() settingField[PartialReviewSettings, ReviewSettings] {
@@ -184,6 +233,8 @@ var reviewFields = []settingField[PartialReviewSettings, ReviewSettings]{
 	scalarSetting("review.ai_reviewer_check_runs", func(p *PartialReviewSettings) **bool { return &p.AIReviewerCheckRuns }, func(s *ReviewSettings) *bool { return &s.AIReviewerCheckRuns }),
 	setting("review.fallback_approvers", func(p *PartialReviewSettings) **[]string { return &p.FallbackApprovers }, func(s *ReviewSettings) *[]string { return &s.FallbackApprovers }, slices.Equal[[]string]),
 	setting("review.approval_checks", func(p *PartialReviewSettings) **[]string { return &p.ApprovalChecks }, func(s *ReviewSettings) *[]string { return &s.ApprovalChecks }, slices.Equal[[]string]),
+	setting("review.ci_command_prefixes", func(p *PartialReviewSettings) **[]string { return &p.CICommandPrefixes }, func(s *ReviewSettings) *[]string { return &s.CICommandPrefixes }, slices.Equal[[]string]),
+	setting("review.no_findings_patterns", func(p *PartialReviewSettings) **[]string { return &p.NoFindingsPatterns }, func(s *ReviewSettings) *[]string { return &s.NoFindingsPatterns }, slices.Equal[[]string]),
 	scalarSetting("review.reply_footer", func(p *PartialReviewSettings) **ReplyFooter { return &p.ReplyFooter }, func(s *ReviewSettings) *ReplyFooter { return (*ReplyFooter)(&s.ReplyFooter) }),
 	scalarSetting("review.pr_footer", func(p *PartialReviewSettings) **ReplyFooter { return &p.PRFooter }, func(s *ReviewSettings) *ReplyFooter { return (*ReplyFooter)(&s.PRFooter) }),
 }
@@ -201,6 +252,9 @@ var mergeFields = []settingField[PartialMergeSettings, MergeSettings]{
 	scalarSetting("merge.hold_timeout", func(p *PartialMergeSettings) **string { return &p.HoldTimeout }, func(s *MergeSettings) *string { return &s.HoldTimeout }),
 	scalarSetting("merge.land_before_dependents", func(p *PartialMergeSettings) **bool { return &p.LandBeforeDependents }, func(s *MergeSettings) *bool { return &s.LandBeforeDependents }),
 	scalarSetting("merge.classic_protection", func(p *PartialMergeSettings) **string { return &p.ClassicProtection }, func(s *MergeSettings) *string { return &s.ClassicProtection }),
+	storedDefaultSetting("merge.rework_run_cap", func(p *PartialMergeSettings) **int { return &p.ReworkRunCap }, func(s *MergeSettings) *int { return &s.ReworkRunCap }, DefaultReworkRunCap),
+	scalarSetting("merge.rework_budget", func(p *PartialMergeSettings) **int { return &p.ReworkBudget }, func(s *MergeSettings) *int { return &s.ReworkBudget }),
+	storedDefaultSetting("merge.rework_budget_window", func(p *PartialMergeSettings) **string { return &p.ReworkBudgetWindow }, func(s *MergeSettings) *string { return &s.ReworkBudgetWindow }, DefaultReworkBudgetWindow.String()),
 }
 
 var releaseFields = []settingField[PartialReleaseSettings, ReleaseSettings]{
@@ -210,6 +264,8 @@ var releaseFields = []settingField[PartialReleaseSettings, ReleaseSettings]{
 	scalarSetting("release.rollout_person_tiers", func(p *PartialReleaseSettings) **string { return &p.RolloutPersonTiers }, func(s *ReleaseSettings) *string { return &s.RolloutPersonTiers }),
 	scalarSetting("release.cleanup_soak", func(p *PartialReleaseSettings) **string { return &p.CleanupSoak }, func(s *ReleaseSettings) *string { return &s.CleanupSoak }),
 	scalarSetting("release.deploy", func(p *PartialReleaseSettings) **bool { return &p.Deploy }, func(s *ReleaseSettings) *bool { return &s.Deploy }),
+	scalarSetting("release.deploy_retry_limit", func(p *PartialReleaseSettings) **int { return &p.DeployRetryLimit }, func(s *ReleaseSettings) *int { return &s.DeployRetryLimit }),
+	scalarSetting("release.deploy_auto_run_again", func(p *PartialReleaseSettings) **bool { return &p.DeployAutoRunAgain }, func(s *ReleaseSettings) *bool { return &s.DeployAutoRunAgain }),
 }
 
 var planGateFields = []settingField[*PlanGate, PlanGate]{
@@ -321,6 +377,8 @@ func (ws *Workstream) visitSettings(visit func(string, string, func())) {
 	visitSettingGroup(planGateFields, &ws.OwnPlanGate, defaults.PlanGate, visit)
 	visitSettingGroup(limitFields, &ws.OwnLimits, defaults.Limits, visit)
 	visitSettingGroup(flowHealthFields, &ws.OwnFlowHealth, defaults.FlowHealth, visit)
+	visitSettingGroup(branchCheckFields, &ws.OwnBranchCheck, defaults.BranchCheck, visit)
+	visitSettingGroup(featureFlagFields, &ws.OwnFeatureFlag, defaults.FeatureFlag, visit)
 	stages := SettingSourceBuiltIn
 	if ws.OwnStages != nil {
 		stages = SettingSourceWorkstream
@@ -375,6 +433,12 @@ func (e *Engine) InheritWorkstreamSettings(ctx context.Context, actor, requestID
 		if err := after.inheritSettings(cleared); err != nil {
 			return err
 		}
+		isFeatureFlag := func(field string) bool { return strings.HasPrefix(field, "feature_flag.") }
+		if slices.ContainsFunc(cleared, isFeatureFlag) {
+			if err := after.FeatureFlagSettings().Validate(); err != nil {
+				return err
+			}
+		}
 		d.emit(EvWorkstreamSettingsInherited, settingsInherited{Workstream: workstream, Fields: cleared})
 		d.cancelIneligibleAutoHolds(workstream, after.MergeSettings())
 		for _, field := range cleared {
@@ -400,6 +464,9 @@ func (e *Engine) InheritWorkstreamSettings(ctx context.Context, actor, requestID
 			if limit > ws.Limits().Release {
 				d.fillReleaseSlots(workstream, limit-d.s.StageUsage(workstream).Release)
 			}
+		}
+		if !ws.ReleaseSettings().SliceGate && after.ReleaseSettings().SliceGate {
+			d.fillReleaseSlotsAs(after)
 		}
 		return nil
 	})

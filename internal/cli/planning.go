@@ -86,7 +86,7 @@ func readPlan(path string, checks ...func(string) bool) (planFile, error) {
 }
 
 func (a *app) reportPlanFailure(ctx context.Context, runID string, err error) {
-	note := a.redact(err.Error())
+	note := flow.RedactRunTokens(a.redact(err.Error()))
 	fmt.Fprintln(a.errOut, "metronome run: invalid plan:", note)
 	if len(note) > 500 {
 		note = strings.ToValidUTF8(note[:500], "")
@@ -307,6 +307,7 @@ func writePlanningText(w io.Writer, p planningBrief) error {
 		resume += " (" + p.History.PreviousRun + ")"
 	}
 	fmt.Fprintf(&text, "resume: %s\n", resume)
+	writeGiveUpText(&text, "gave up: ", p.History.GiveUpReason, p.History.ActNext)
 	if p.History.Reason == "amend" {
 		fmt.Fprintf(&text, "affected positions: %v\nbaseline slices (quoted JSON data):\n", p.History.Affected)
 		for _, spec := range p.History.Baseline {

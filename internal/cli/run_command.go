@@ -278,6 +278,9 @@ func validateRunArtifacts(b brief, path, replies string, a *app) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	if ask, err := checkRunAsk(b, path, a.runTokenArtifact(b)); err != nil || ask != nil {
+		return err
+	}
 
 	if b.Plan != nil {
 		_, err := readPlan(path, a.unsafeArtifact)

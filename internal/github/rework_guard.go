@@ -35,6 +35,28 @@ func ReworkGuardStep(sl flow.Slice, snap *Snapshot, now time.Time) Step {
 	}
 	attempt := sl.ReworkGuard
 	atHead := attempt != nil && attempt.HeadSHA == snap.HeadSHA
+	failing := strings.Join(snap.FailingChecks, ", ")
+	if failing == "" {
+		failing = "required checks"
+	}
+	if snap.HeadChecks == ChecksFailure && snap.BaseHold != "" {
+		if !sl.ReworkGuardHeld() {
+			return Step{}
+		}
+		// The base-red ask is raised only at the recorded head, so a held head reconcile has not recorded asks here.
+		if snap.HeadSHA != sl.PR.HeadSHA {
+			switch {
+			case snap.BaseHold == baseHoldRed:
+				return Step{Kind: "ask", Detail: failing + " (also red on the base branch at " + short(snap.BaseBranchHead) + "; a re-run cannot help)"}
+			case snap.BaseHold == baseHoldWait:
+				// The grace runs from the tracker's first sight of the base still running, not from when the run ended.
+				if since, seen := sl.BaseWaitSince(snap.HeadSHA, snap.BaseBranchHead, snap.BaseBranchChecks); seen && now.Sub(since) >= flow.BaseWaitGrace {
+					return Step{Kind: "ask", Detail: failing + " (still running on the base branch at " + short(snap.BaseBranchHead) + " past the " + flow.BaseWaitGrace.String() + " grace)"}
+				}
+			}
+		}
+		return Step{Kind: "wait", Detail: "rework loop guard held: base-branch results hold re-runs and rework (" + snap.BaseHold + ")"}
+	}
 	if attempt != nil && attempt.Guard == flow.ReworkGuardRerun && !attempt.Resolved && !atHead && sl.ReworkGuardHeld() {
 		// The provider's head moved while the re-run was in flight (a person pushed), so the re-run no longer describes
 		// the live head and its result would never arrive; lift the hold rather than leave the slice unclaimable.
@@ -71,20 +93,19 @@ func ReworkGuardStep(sl flow.Slice, snap *Snapshot, now time.Time) Step {
 	if atHead && attempt.Guard == flow.ReworkGuardAsk && !sl.StalledAt.After(attempt.At) {
 		return Step{}
 	}
-	failing := strings.Join(snap.FailingChecks, ", ")
-	if failing == "" {
-		failing = "required checks"
-	}
 	if atHead && attempt.Guard == flow.ReworkGuardAsk {
 		return Step{Kind: "ask", Detail: failing + " (rework ended again without a new commit after the last ask at this head)"}
 	}
 	if atHead && attempt.Guard == flow.ReworkGuardRerun {
 		return Step{Kind: "ask", Detail: failing + " (already re-run once at this head)"}
 	}
-	if len(snap.Unrerunnable) > 0 {
-		return Step{Kind: "ask", Detail: failing + " (cannot re-run: " + strings.Join(snap.Unrerunnable, ", ") + " are not GitHub Actions runs)"}
+	if detail := snap.incompleteReport(); detail != "" {
+		return Step{Kind: "incomplete", Detail: detail}
 	}
-	if snap.RerunScope.Scoped && len(snap.RerunScope.Runs) == 0 {
+	if decision := snap.rerunDecision(); decision.Kind == flow.RerunDecisionNotCapable {
+		return Step{Kind: "ask", Detail: failing + " (cannot re-run: " + strings.TrimPrefix(decision.Reason, "re-run not possible: ") + ")"}
+	}
+	if snap.actionsRunMissing() {
 		return Step{Kind: "ask", Detail: failing + " (cannot re-run: no required GitHub Actions run)"}
 	}
 	return Step{Kind: "rerun"}
@@ -101,6 +122,14 @@ func (p Poller) reworkGuard(ctx context.Context, sl flow.Slice, snap *Snapshot, 
 		return
 	case "wait":
 		res.Notes = append(res.Notes, sl.ID+": "+step.Detail)
+		if snap.BaseHold == baseHoldWait && snap.HeadChecks == ChecksFailure && snap.HeadSHA != sl.PR.HeadSHA && sl.ReworkGuardHeld() {
+			if _, seen := sl.BaseWaitSince(snap.HeadSHA, snap.BaseBranchHead, snap.BaseBranchChecks); !seen {
+				p.postBaseChecks(ctx, sl, snap, res)
+			}
+		}
+		return
+	case "incomplete":
+		res.Notes = append(res.Notes, fmt.Sprintf("%s: rework loop guard held at %s: incomplete check report: %s; no re-run", sl.ID, short(snap.HeadSHA), step.Detail))
 		return
 	case "unread":
 		ref := FormatPRRef(snap.Repo, snap.Number)
@@ -138,13 +167,7 @@ func (p Poller) reworkGuard(ctx context.Context, sl flow.Slice, snap *Snapshot, 
 	if !post("rerun", "") {
 		return
 	}
-	var err error
-	if p.Merges == nil {
-		err = fmt.Errorf("GitHub merge actions unavailable")
-	} else {
-		err = p.Merges.RerunFailedChecks(ctx, snap.Repo, snap.HeadSHA, snap.RerunScope)
-	}
-	if err != nil {
+	if err := p.rerunChecks(ctx, snap); err != nil {
 		failing := strings.Join(snap.FailingChecks, ", ")
 		post("ask", failing+" (re-run failed: "+err.Error()+")")
 	}

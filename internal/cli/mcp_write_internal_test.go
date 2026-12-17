@@ -70,6 +70,7 @@ func TestMCPHeldRunRefusesEveryInboxWrite(t *testing.T) {
 	check(confirmedTool(session, "change_owner", prepareChangeOwner, commitChangeOwner)(ctx, request, changeOwnerInput{}))
 	check(confirmedTool(session, "finish_release", prepareFinishRelease, commitFinishRelease)(ctx, request, itemInput{}))
 	check(confirmedTool(session, "fix_forward_release", prepareFixForward, commitFixForward)(ctx, request, fixForwardInput{}))
+	check(confirmedTool(session, "fix_deploy", prepareFixDeploy, commitFixDeploy)(ctx, request, fixDeployInput{}))
 	check(confirmedTool(session, "assign_runner", prepareAssignRunner, commitAssignment)(ctx, request, assignRunnerInput{}))
 	check(confirmedTool(session, "unassign_runner", prepareUnassignRunner, commitAssignment)(ctx, request, itemInput{}))
 	check(confirmedTool(session, "ask_question", prepareAskQuestion, commitAskQuestion)(ctx, request, askQuestionInput{}))
@@ -92,6 +93,7 @@ func TestMCPCommitResult(t *testing.T) {
 		{"owner_changed", []string{flow.EvItemOwnerChanged, flow.EvActionClosed}},
 		{"owner_changed", []string{flow.EvActionClosed, flow.EvItemOwnerChanged}},
 		{"released", []string{flow.EvRunClosed, flow.EvFlagResolved, flow.EvReleaseDone}},
+		{"revert_added", []string{flow.EvFlagResolved, flow.EvDeployRevert, flow.EvAmendQueued, flow.EvAmendProposed, flow.EvFlagRaised}},
 		{"assigned", []string{flow.EvItemAssigned}},
 		{"unassigned", []string{flow.EvItemUnassigned}},
 	} {
@@ -252,6 +254,42 @@ func TestMCPAnswerTriageBeforeConfirmation(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestMCPAnswerFailedDeployAgainstAServerWithoutDeployChoices(t *testing.T) {
+	withdrawn := []string{flow.DeployChoiceFixForward, flow.DeployChoiceRevert, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop}
+	for name, c := range map[string]struct {
+		choices []string
+		refused bool
+	}{
+		"absent, as an older server sends it": {choices: nil},
+		"every choice":                        {choices: flow.DeployChoices},
+		"run-again withdrawn":                 {choices: withdrawn, refused: true},
+	} {
+		for _, choice := range []string{"", flow.DeployChoiceRunAgain} {
+			t.Run(name+"/choice "+choice, func(t *testing.T) {
+				flag := flow.Flag{ID: "F1", Ask: flow.AskDecide, Owner: "pat", Subject: flow.Subject{Kind: flow.SubjectItem, ID: "I1"}}
+				item := flow.Item{ID: "I1", Status: flow.ItemDeploying, DeployFailure: "F1", DeployChoices: c.choices}
+				board := api.Board{Flags: []flow.Flag{flag}, Items: []flow.Item{item}}
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodGet {
+						t.Error("prepare wrote before confirmation")
+					}
+					json.NewEncoder(w).Encode(board)
+				}))
+				defer server.Close()
+				client := api.Client{BaseURL: server.URL, Actor: "pat", HTTP: server.Client()}
+				_, err := prepareAnswer(t.Context(), client, "pat", answerAskInput{AskID: "F1", Answer: "try again", Choice: choice})
+				if c.refused {
+					if flow.CodeOf(err) != flow.CodeConflict || !strings.Contains(err.Error(), "run-again is withdrawn") || !strings.Contains(err.Error(), "fix-forward, revert, deploy-done, drop") {
+						t.Fatal(err)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
 	}
 }
 
