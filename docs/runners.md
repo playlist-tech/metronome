@@ -1574,7 +1574,9 @@ such as after a rename or transfer.
 Otherwise, the slice stays in Review and the poller keeps looking.
 
 When a poll finds no PR, it also reads whether the submitted branch exists in `slice.repo`, using the same GitHub
-access (fork slices, adopted slices, rework and slices with a recorded PR are not read). If the branch is missing,
+access (fork slices, adopted slices, rework and slices with a recorded PR are not read). This includes a poll that
+reports only a stale merged or closed PR on a reused name, or the branch only under a different repository name:
+the poll keeps that note and still checks `slice.repo`, and searches no other repository. If the branch is missing,
 the poll records when it first saw it missing and asks nothing yet; a later poll that still reads it missing after
 the workstream's [`branch_check.grace`](configuration.md#submitted-branch-check) (default 15 minutes) raises one
 `decide` ask to the item owner naming the slice, repository and branch. Each poll adds a note while it waits. A read
@@ -3346,7 +3348,9 @@ most 200 each, and none or 2 to 20 distinct nonempty `variations` of at most 100
 follows the source's rollout on every item that has not finished, including deploying and releasing items, so
 a brief always carries the source's current plan. The release brief carries the same `item.rollout` and a
 `links` list. The text form prints the repositories, each PR with its merge commit, the rollout plan and the
-links.
+links. In the deploy and release text briefs the rollout plan prints each field it names on its own line, in the order
+`flag`, `audiences`, `variations`, `health check`, `observation`, `rollback`, with `audiences` and `variations` joined by
+commas; a field the plan leaves empty is not printed.
 
 The result is one JSON object:
 

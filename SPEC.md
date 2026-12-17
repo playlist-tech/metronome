@@ -260,6 +260,9 @@ merge requirement.
   see, and a branch deleted after a PR on it closed or merged; unknown records nothing and never asks (fail closed).
   Only a PR that ended after the slice was claimed, at the submitted head when one is recorded, makes the read
   unknown; an earlier PR on a reused branch name leaves the read missing.
+  Branch discovery that finds only an older merged or closed PR reusing the branch name, or finds the branch only
+  under a different repository, still notes that and still reaches this check, so a missing branch gets the same
+  owner ask after the grace; the check reads only `slice.repo` and searches no other repository.
   A slice that has a recorded or adopted PR, is in rework or has merged is never read, so a branch deleted after its
   PR merged or closed raises nothing. The first missing read records when the branch was first seen missing and asks
   nothing. A missing read once `branch_check.grace` (default 15 minutes, a setting of its own, not a stall timeout or

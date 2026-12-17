@@ -308,7 +308,7 @@ func writeShipText(text *strings.Builder, rollout *flow.RolloutPlan, links []api
 		fmt.Fprintln(text, "rollout: none")
 	} else {
 		fmt.Fprintln(text, "rollout (quoted data):")
-		for _, field := range [][2]string{{"flag", rollout.Flag}, {"audiences", strings.Join(rollout.Audiences, ", ")}, {"health check", rollout.HealthCheck}, {"observation", rollout.Observation}, {"rollback", rollout.Rollback}} {
+		for _, field := range [][2]string{{"flag", rollout.Flag}, {"audiences", strings.Join(rollout.Audiences, ", ")}, {"variations", strings.Join(rollout.Variations, ", ")}, {"health check", rollout.HealthCheck}, {"observation", rollout.Observation}, {"rollback", rollout.Rollback}} {
 			if field[1] != "" {
 				quote(field[0] + ": " + field[1])
 			}
