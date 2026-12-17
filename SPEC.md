@@ -4441,7 +4441,7 @@ runs one or gates work on one yet, and no event type is written.
   credentials; `link` and each of at most 10 `evidence` links are absolute HTTP(S) URLs without credentials.
 - Verdicts: `done`, `failed` or `unsupported`. `done` on `read` reports the flag's `state`; `failed` and
   `unsupported` carry a summary naming what failed. Only a valid `done` counts as success. `unsupported`, `failed`
-  and anything incomplete or unreadable count as failed: empty or truncated output, more than one JSON value,
+  and anything incomplete or unreadable count as failed: empty or truncated output, more than one JSON value or other trailing data,
   unknown fields, another verdict, a result for another action, or a result that fails validation each become a
   `failed` result naming the provider and the action.
 - Credential: a provider names its credential by an environment variable (for example `ACME_FLAGS_TOKEN`, upper

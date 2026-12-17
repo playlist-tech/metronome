@@ -195,17 +195,21 @@ func TestFeatureFlagCredentialNeverReachesResult(t *testing.T) {
 
 func TestFeatureFlagUnreadableOrInvalidResultIsFailed(t *testing.T) {
 	for name, output := range map[string]string{
-		"empty":           ``,
-		"truncated":       `{"action":"read","verdict":"done"`,
-		"two results":     `{"action":"read","verdict":"done","state":"on"}{"action":"read","verdict":"done","state":"on"}`,
-		"unknown field":   `{"action":"read","verdict":"done","state":"on","extra":1}`,
-		"unknown verdict": `{"action":"read","verdict":"ok","state":"on"}`,
-		"other action":    `{"action":"archive","verdict":"done"}`,
-		"read no state":   `{"action":"read","verdict":"done"}`,
-		"multi-line":      `{"action":"read","verdict":"done","state":"on\noff"}`,
-		"relative link":   `{"action":"read","verdict":"done","state":"on","link":"/flags/new-export"}`,
-		"link with user":  `{"action":"read","verdict":"done","state":"on","link":"https://pat:pw@flags.example.com/"}`,
-		"failed no why":   `{"action":"read","verdict":"failed"}`,
+		"empty":              ``,
+		"truncated":          `{"action":"read","verdict":"done"`,
+		"two results":        `{"action":"read","verdict":"done","state":"on"}{"action":"read","verdict":"done","state":"on"}`,
+		"stray brace":        `{"action":"read","verdict":"done","state":"on"}}`,
+		"stray bracket":      `{"action":"read","verdict":"done","state":"on"}]`,
+		"bracket then value": `{"action":"read","verdict":"done","state":"on"}] {"action":"read","verdict":"done","state":"on"}`,
+		"trailing value":     `{"action":"read","verdict":"done","state":"on"} 1`,
+		"unknown field":      `{"action":"read","verdict":"done","state":"on","extra":1}`,
+		"unknown verdict":    `{"action":"read","verdict":"ok","state":"on"}`,
+		"other action":       `{"action":"archive","verdict":"done"}`,
+		"read no state":      `{"action":"read","verdict":"done"}`,
+		"multi-line":         `{"action":"read","verdict":"done","state":"on\noff"}`,
+		"relative link":      `{"action":"read","verdict":"done","state":"on","link":"/flags/new-export"}`,
+		"link with user":     `{"action":"read","verdict":"done","state":"on","link":"https://pat:pw@flags.example.com/"}`,
+		"failed no why":      `{"action":"read","verdict":"failed"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			result := flow.FeatureFlagResultFrom("acme-flags", flow.FeatureFlagRead, []byte(output))
@@ -216,6 +220,9 @@ func TestFeatureFlagUnreadableOrInvalidResultIsFailed(t *testing.T) {
 	}
 	if result := flow.FeatureFlagResultFrom("acme-flags", flow.FeatureFlagRead, []byte(`{"action":"read","verdict":"done","state":"on","link":"https://flags.example.com/new-export"}`)); !result.Succeeded() {
 		t.Fatalf("valid result = %+v", result)
+	}
+	if result := flow.FeatureFlagResultFrom("acme-flags", flow.FeatureFlagRead, []byte("{\"action\":\"read\",\"verdict\":\"done\",\"state\":\"on\"}\n")); !result.Succeeded() {
+		t.Fatalf("valid result with trailing newline = %+v", result)
 	}
 }
 

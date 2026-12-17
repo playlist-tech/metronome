@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -251,7 +252,9 @@ func FeatureFlagResultFrom(provider string, action FeatureFlagAction, output []b
 	decoder := json.NewDecoder(bytes.NewReader(output))
 	decoder.DisallowUnknownFields()
 	var result FeatureFlagResult
-	if err := decoder.Decode(&result); err != nil || decoder.More() {
+	if err := decoder.Decode(&result); err != nil {
+		return featureFlagFailed(action, fmt.Sprintf("feature_flag provider %s returned an unreadable result for %s", provider, action), secrets)
+	} else if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
 		return featureFlagFailed(action, fmt.Sprintf("feature_flag provider %s returned an unreadable result for %s", provider, action), secrets)
 	}
 	if featureFlagHolds(result, secrets) {
