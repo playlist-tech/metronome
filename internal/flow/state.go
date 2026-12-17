@@ -107,6 +107,7 @@ type Item struct {
 	Deploy              *DeployRecord              `json:"-"`
 	DeployStatus        *StageStatus               `json:"deploy,omitempty"`
 	DeployFailure       string                     `json:"deploy_failure,omitempty"`
+	DeployRepair        *DeployRepair              `json:"deploy_repair,omitempty"`
 	Rollout             *RolloutPlan               `json:"rollout,omitempty"`
 	ReleaseAttempts     int                        `json:"release_attempts,omitempty"`
 	FixForwards         int                        `json:"fix_forwards,omitempty"`
@@ -208,6 +209,8 @@ type Item struct {
 	importOffered    []SliceSpec
 
 	fixedForwardDeployAttempts int
+	deployFailedAt             time.Time
+	deployRepairedAt           time.Time
 }
 
 const (
