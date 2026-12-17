@@ -214,7 +214,7 @@ func (d *decider) applyReleaseChoice(it *Item, f *Flag, choice, text, owner stri
 		return d.fixForward(it, f, text)
 	case ReleaseChoiceReleaseDone:
 		d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "release finished by hand")
-		d.finishRelease(it, "", "", nil)
+		d.finishRelease(it, "", "", "", nil)
 	default:
 		d.closeSliceReleaseRuns(it, "item dropped")
 		d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "item dropped")

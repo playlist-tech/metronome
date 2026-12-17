@@ -253,6 +253,7 @@ type AnswerRequest struct {
 	Answer string `json:"answer"`
 	Choice string `json:"choice,omitempty"`
 	Owner  string `json:"owner,omitempty"`
+	Link   string `json:"link,omitempty"`
 }
 
 type ClaimRequest struct {
@@ -318,6 +319,7 @@ type RolloutStepRequest struct {
 
 type ReleaseSignOffRequest struct {
 	Note string `json:"note,omitempty"`
+	Link string `json:"link,omitempty"`
 }
 
 func (req *ItemOwnerRequest) UnmarshalJSON(data []byte) error {
@@ -529,7 +531,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		return eng.ResumeRollout(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Step)
 	}))
 	mux.HandleFunc("POST /v1/releases/{id}/signoff", command(func(r *http.Request, c call, req ReleaseSignOffRequest) (flow.Result, error) {
-		return eng.SignOffPlannedRelease(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Note)
+		return eng.SignOffPlannedRelease(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Note, req.Link)
 	}))
 	mux.HandleFunc("POST /v1/plan/claims", command(func(r *http.Request, c call, req PlanClaimRequest) (flow.Result, error) {
 		if req.Assigned {
@@ -788,13 +790,16 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		return eng.RaiseFlag(r.Context(), c.actor, c.requestID, req.Subject, req.Ask, req.Question, req.Owner)
 	}))
 	mux.HandleFunc("POST /v1/flags/{id}/resolve", command(func(r *http.Request, c call, req AnswerRequest) (flow.Result, error) {
+		if req.Link != "" && req.Choice != "" {
+			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "an evidence link is taken only when signing off a release, not with a choice"}
+		}
 		if req.Choice != "" && eng.RaisedForFailedDeploy(r.PathValue("id")) {
 			return eng.ResolveDeployFailure(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Choice, req.Answer, req.Owner)
 		}
 		if req.Choice != "" {
 			return eng.ResolveReleaseFailure(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Choice, req.Answer)
 		}
-		return eng.ResolveFlagAsOwner(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Answer, req.Owner)
+		return eng.ResolveFlagWithLink(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Answer, req.Owner, req.Link)
 	}))
 	mux.HandleFunc("POST /v1/claims", command(func(r *http.Request, c call, req ClaimRequest) (flow.Result, error) {
 		if req.Assigned {

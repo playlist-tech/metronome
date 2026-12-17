@@ -166,6 +166,7 @@ func (s *State) ItemView(id string) Item {
 	if it.Finish != nil {
 		finish := *it.Finish
 		it.Finish = &finish
+		it.FinishSignedOffBy, it.FinishSignoffLink = finish.SignedOffBy, finish.SignoffLink
 	}
 	it.FinishBasis = s.FinishBasis(&it)
 	if it.Watch != nil {

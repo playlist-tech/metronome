@@ -112,15 +112,23 @@ func checkDeployText(name, text string, limit int) error {
 }
 
 func checkDeployLink(name, link string) error {
+	return checkEvidenceLink("deploy "+name, link)
+}
+
+func checkSignoffLink(link string) error {
+	return checkEvidenceLink("sign-off link", link)
+}
+
+func checkEvidenceLink(name, link string) error {
 	if link == "" {
 		return nil
 	}
 	if len(link) > 500 || !deployLineText(link) || HoldsRunToken(link) {
-		return fail(CodeInvalid, "deploy %s must be an absolute HTTP(S) URL without credentials of at most 500 bytes", name)
+		return fail(CodeInvalid, "%s must be an absolute HTTP(S) URL without credentials of at most 500 bytes", name)
 	}
 	parsed, err := url.Parse(link)
 	if err != nil || parsed.Hostname() == "" || parsed.User != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") {
-		return fail(CodeInvalid, "deploy %s must be an absolute HTTP(S) URL without credentials", name)
+		return fail(CodeInvalid, "%s must be an absolute HTTP(S) URL without credentials", name)
 	}
 	return nil
 }
