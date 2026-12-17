@@ -187,6 +187,7 @@ type Item struct {
 	Slices              []string            `json:"slices"`
 	AddedAt             time.Time           `json:"added_at"`
 	Finish              *ItemFinish         `json:"-"`
+	FinishBasis         string              `json:"finish_basis,omitempty"`
 
 	ProposalRevision int64 `json:"proposal_revision,omitempty"`
 	ApprovedRevision int64 `json:"-"`
@@ -211,10 +212,42 @@ type Item struct {
 }
 
 const (
+	FinishMerged   = "merged"
 	FinishDeployed = "deployed"
 	FinishReleased = "released"
 	FinishDropped  = "dropped"
 )
+
+const (
+	BasisMergedOnly        = "merged-only"
+	BasisConfirmedByPerson = "confirmed-by-person"
+	BasisVerifiedByRunner  = "verified-by-runner"
+)
+
+func FinishBasis(it *Item) string {
+	finish := it.Finish
+	if finish == nil || finish.How == FinishDropped {
+		return ""
+	}
+	deploy := it.Deploy
+	if deploy != nil && deploy.Verdict == VerdictDone && !deploy.Manual {
+		return BasisVerifiedByRunner
+	}
+	if finish.How == FinishReleased && finish.Release != "" && finish.Release == it.LastReleaseRun && it.LastRelease != nil && it.LastRelease.Outcome == "released" {
+		return BasisVerifiedByRunner
+	}
+	if deploy != nil && deploy.Manual || finish.How == FinishReleased {
+		return BasisConfirmedByPerson
+	}
+	return BasisMergedOnly
+}
+
+func FinishHow(it *Item) string {
+	if it.Finish.How == FinishDeployed && FinishBasis(it) == BasisMergedOnly {
+		return FinishMerged
+	}
+	return it.Finish.How
+}
 
 type ItemFinish struct {
 	At          time.Time `json:"at"`

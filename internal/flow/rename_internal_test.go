@@ -473,7 +473,7 @@ func renameFieldClassification() map[string]string {
 			RolloutPlan.Audiences[] RolloutPlan.Flag RolloutPlan.HealthCheck RolloutPlan.Observation RolloutPlan.Rollback
 			StageStatus.By StageStatus.Line StageStatus.Link StageStatus.State
 			Item.SourceTargetID Item.Started Item.Status Item.Workstream
-			ItemFinish.By ItemFinish.How ItemFinish.Release ItemFinish.SignedOffBy
+			ItemFinish.By ItemFinish.How ItemFinish.Release ItemFinish.SignedOffBy Item.FinishBasis
 			ItemDependency.ItemID ItemDependency.Reason ItemDependency.Status ItemDependency.Workstream
 			MergeHold.HeadSHA MergeHold.Reason MergeHold.WaitsOnSlice MergeSettings.Approvers[]
 			MergeSettings.AutoMergeDelay MergeSettings.ClassicProtection MergeSettings.OnRedBeforeApproval MergeSettings.ReworkBudgetWindow MergeSettings.HoldTimeout MergeSettings.OnBehind MergeSettings.OnConflict

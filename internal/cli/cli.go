@@ -87,6 +87,9 @@ Looking:
   version [--json]                show this CLI and the server's /healthz build without sending credentials
   board [--workstream NAME] [--group NAME] [--label L] [--archived] [--json]  limits, usage, items, slices, open runs, asks and loop health
         [--all-unroutable]  list all active unroutable PRs
+  finished [--workstream NAME] [--group NAME] [--label L] [--archived] [--how all|merged|deployed|released|dropped]
+        [--basis all|merged-only|confirmed-by-person|verified-by-runner] [--q TEXT] [--json]
+                                items finished in the last 30 days, with how they finished and what Done is based on
   inbox OWNER                     open asks for one person, oldest first
   status ITEM|SLICE [--json]      current criteria, revision history and pending PR sync
   criteria revise ITEM|SLICE --revision N --reason TEXT [--criterion TEXT | --file FILE]
@@ -620,6 +623,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.status(ctx, args)
 	case "board":
 		return a.board(ctx, args)
+	case "finished":
+		return a.finished(ctx, args)
 	case "merge":
 		return a.mergeVeto(ctx, args)
 	case "merge-hold":

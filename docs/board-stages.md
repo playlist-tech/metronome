@@ -204,13 +204,22 @@ line of text, who acts, and an "Open ↗" link to the pipeline or rollout run wh
   and "Search all done items" once everything loaded is shown. On real data the count is every finish in the last
   30 days, and "Show N more" fetches the next page of `GET /v1/board/finished`.
 - The Done page is a third view, next to Board and Flow. It shows a table of when each item finished, the item,
-  how it finished and the owner, with search, a filter for All, Deployed, Released and Dropped, and "Load N more".
+  how it finished and the owner, with search, a filter for All, Merged, Deployed, Released and Dropped, and "Load N more".
   Times under a day are relative; older ones are dates. A row opens the item dialog.
 - On real data the search and filter are sent to the read, so they cover every finish in the window rather than the
-  rows already loaded, and "Load N more" fetches the next page. How it finished reads "Deployed"; "Released with
-  RUN · signed off by NAME", "Released with RUN" when the run's report finished it without a sign-off, or
-  "Released · signed off by NAME" when no release run finished it; or "Dropped by NAME
+  rows already loaded, and "Load N more" fetches the next page. How it finished reads "Merged" when the item
+  finished on its last merge with no recorded deploy, never "Deployed"; "Deployed" only when a recorded deploy
+  finished it; "Released with RUN · signed off by NAME", "Released with RUN" when the run's report finished it
+  without a sign-off, or "Released · signed off by NAME" when no release run finished it; or "Dropped by NAME
   · REASON", without the reason when none was given. With `fill=1` both use the synthetic finishes instead.
+- Every finish that is not a drop also has an evidence basis, what Done rests on: `verified-by-runner` when a
+  runner recorded a successful check (a deploy watcher's done verdict, or a release run's `released` report that
+  finished the release), `confirmed-by-person` when a person recorded the deploy by hand or finished or signed off
+  the release without a successful runner report, and `merged-only` otherwise. A failed release report is never a
+  runner's check. The basis is its own `basis` field on each `GET /v1/board/finished` entry and `finish_basis` on
+  the item in `GET /v1/board`, separate from how it finished and from who signed off, and the read filters by it
+  server-side (`basis=`), before paging, as it does by `how=`. `metronome finished` prints the same value. See
+  [SPEC.md](../SPEC.md) for the read.
 
 ## Finishing from the board
 
