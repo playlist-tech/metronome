@@ -227,7 +227,7 @@ const (
 	BasisVerifiedByRunner  = "verified-by-runner"
 )
 
-func FinishBasis(it *Item) string {
+func FinishBasis(it *Item, slices []*Slice) string {
 	finish := it.Finish
 	if finish == nil || finish.How == FinishDropped {
 		return ""
@@ -242,14 +242,43 @@ func FinishBasis(it *Item) string {
 	if deploy != nil && deploy.Manual || finish.How == FinishReleased {
 		return BasisConfirmedByPerson
 	}
+	if basis := sliceReleaseBasis(slices); basis != "" {
+		return basis
+	}
 	return BasisMergedOnly
 }
 
-func FinishHow(it *Item) string {
-	if it.Finish.How == FinishDeployed && FinishBasis(it) == BasisMergedOnly {
-		return FinishMerged
+func sliceReleaseBasis(slices []*Slice) string {
+	basis := ""
+	for _, sl := range slices {
+		if sl == nil || !sl.Released || sl.Status == SliceDropped {
+			continue
+		}
+		if sl.LastRelease == nil || sl.LastRelease.Outcome != "released" {
+			return BasisConfirmedByPerson
+		}
+		basis = BasisVerifiedByRunner
 	}
-	return it.Finish.How
+	return basis
+}
+
+func FinishHow(it *Item, slices []*Slice) string {
+	deployed := it.Deploy != nil && (it.Deploy.Manual || it.Deploy.Verdict == VerdictDone)
+	if it.Finish.How != FinishDeployed || deployed {
+		return it.Finish.How
+	}
+	if sliceReleaseBasis(slices) != "" {
+		return FinishReleased
+	}
+	return FinishMerged
+}
+
+func (s *State) FinishBasis(it *Item) string {
+	return FinishBasis(it, s.itemSlices(it.ID))
+}
+
+func (s *State) FinishHow(it *Item) string {
+	return FinishHow(it, s.itemSlices(it.ID))
 }
 
 type ItemFinish struct {

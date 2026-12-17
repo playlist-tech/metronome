@@ -210,12 +210,15 @@ line of text, who acts, and an "Open ↗" link to the pipeline or rollout run wh
   rows already loaded, and "Load N more" fetches the next page. How it finished reads "Merged" when the item
   finished on its last merge with no recorded deploy, never "Deployed"; "Deployed" only when a recorded deploy
   finished it; "Released with RUN · signed off by NAME", "Released with RUN" when the run's report finished it
-  without a sign-off, or "Released · signed off by NAME" when no release run finished it; or "Dropped by NAME
+  without a sign-off, "Released · signed off by NAME" when no release run finished it, or "Released" when the
+  per-slice release gate finished it with no recorded deploy; or "Dropped by NAME
   · REASON", without the reason when none was given. With `fill=1` both use the synthetic finishes instead.
 - Every finish that is not a drop also has an evidence basis, what Done rests on: `verified-by-runner` when a
   runner recorded a successful check (a deploy watcher's done verdict, or a release run's `released` report that
   finished the release), `confirmed-by-person` when a person recorded the deploy by hand or finished or signed off
-  the release without a successful runner report, and `merged-only` otherwise. A failed release report is never a
+  the release without a successful runner report, and `merged-only` otherwise. An item the per-slice release gate
+  finished rests on its released slices: `verified-by-runner` when each one's last release report was `released`,
+  `confirmed-by-person` when a person finished any of them by hand. A failed release report is never a
   runner's check. The basis is its own `basis` field on each `GET /v1/board/finished` entry and `finish_basis` on
   the item in `GET /v1/board`, separate from how it finished and from who signed off, and the read filters by it
   server-side (`basis=`), before paging, as it does by `how=`. `metronome finished` prints the same value. See

@@ -164,7 +164,7 @@ func (s *State) ItemView(id string) Item {
 		finish := *it.Finish
 		it.Finish = &finish
 	}
-	it.FinishBasis = FinishBasis(&it)
+	it.FinishBasis = s.FinishBasis(&it)
 	if it.Watch != nil {
 		watch := *it.Watch
 		watch.Count = len(watch.Findings)

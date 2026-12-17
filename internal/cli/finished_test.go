@@ -76,7 +76,7 @@ func TestFinishedCLIPrintsTheServedBasis(t *testing.T) {
 	eng.View(func(s *flow.State) {
 		for id := range s.Items {
 			view := s.ItemView(id)
-			served[id] = flow.FinishBasis(&view)
+			served[id] = s.FinishBasis(&view)
 		}
 	})
 	want := map[string]string{"I1": "merged/merged-only", "I2": "released/confirmed-by-person", "I3": "deployed/confirmed-by-person", "I4": "dropped/"}

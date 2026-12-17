@@ -183,7 +183,7 @@ func (s *server) finishedPage(query boardQueryKey, how, basis, needle string, li
 			}
 			view := st.ItemView(it.ID)
 			view.Watch = view.Watch.Summary()
-			entries = append(entries, finishedEntry(view))
+			entries = append(entries, finishedEntry(st, view))
 		}
 	})
 	if !found {
@@ -208,9 +208,9 @@ func (s *server) finishedPage(query boardQueryKey, how, basis, needle string, li
 	return page, true
 }
 
-func finishedEntry(item flow.Item) FinishedEntry {
+func finishedEntry(st *flow.State, item flow.Item) FinishedEntry {
 	finish := *item.Finish
-	entry := FinishedEntry{Item: item, At: finish.At, How: flow.FinishHow(&item), Basis: flow.FinishBasis(&item), By: finish.By}
+	entry := FinishedEntry{Item: item, At: finish.At, How: st.FinishHow(&item), Basis: st.FinishBasis(&item), By: finish.By}
 	switch finish.How {
 	case flow.FinishReleased:
 		entry.Released = &FinishedRelease{Run: finish.Release, SignedOffBy: finish.SignedOffBy}

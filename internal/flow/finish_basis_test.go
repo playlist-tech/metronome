@@ -24,14 +24,20 @@ func (h *harness) wantFinish(id, how, basis string) {
 	h.t.Helper()
 	for _, eng := range []*flow.Engine{h.eng, h.reload()} {
 		var view flow.Item
-		eng.View(func(s *flow.State) { view = s.ItemView(id) })
+		var gotHow, gotBasis string
+		eng.View(func(s *flow.State) {
+			view = s.ItemView(id)
+			if view.Finish != nil {
+				gotHow, gotBasis = s.FinishHow(&view), s.FinishBasis(&view)
+			}
+		})
 		if view.Finish == nil {
 			h.t.Fatalf("%s has not finished: %s", id, view.Status)
 		}
-		if got := flow.FinishHow(&view); got != how {
+		if got := gotHow; got != how {
 			h.t.Fatalf("%s how = %q, want %q", id, got, how)
 		}
-		if got := flow.FinishBasis(&view); got != basis || view.FinishBasis != basis {
+		if got := gotBasis; got != basis || view.FinishBasis != basis {
 			h.t.Fatalf("%s basis = %q (view %q), want %q", id, got, view.FinishBasis, basis)
 		}
 	}
@@ -191,11 +197,74 @@ func TestFinishBasisRules(t *testing.T) {
 		{"release after a watcher deploy", flow.Item{Finish: &flow.ItemFinish{How: flow.FinishReleased, SignedOffBy: "pat"}, Deploy: &flow.DeployRecord{Verdict: flow.VerdictDone}}, flow.FinishReleased, flow.BasisVerifiedByRunner},
 		{"dropped", flow.Item{Finish: &flow.ItemFinish{How: flow.FinishDropped}, Deploy: &flow.DeployRecord{Verdict: flow.VerdictDone}}, flow.FinishDropped, ""},
 	} {
-		if how, basis := flow.FinishHow(&test.item), flow.FinishBasis(&test.item); how != test.how || basis != test.basis {
+		if how, basis := flow.FinishHow(&test.item, nil), flow.FinishBasis(&test.item, nil); how != test.how || basis != test.basis {
 			t.Errorf("%s: how %q basis %q, want %q %q", test.name, how, basis, test.how, test.basis)
 		}
 	}
-	if basis := flow.FinishBasis(&flow.Item{}); basis != "" {
+	if basis := flow.FinishBasis(&flow.Item{}, nil); basis != "" {
 		t.Fatalf("unfinished item basis %q", basis)
 	}
+}
+
+func TestFinishBasisSliceReleaseRules(t *testing.T) {
+	merged := flow.Item{Finish: &flow.ItemFinish{How: flow.FinishDeployed}}
+	reported := func(outcome string) *flow.ReleaseOutcome {
+		return &flow.ReleaseOutcome{ReleaseReport: flow.ReleaseReport{Outcome: outcome}}
+	}
+	for _, test := range []struct {
+		name   string
+		item   flow.Item
+		slices []*flow.Slice
+		how    string
+		basis  string
+	}{
+		{"no release slices", merged, []*flow.Slice{{Status: flow.SliceMerged}}, flow.FinishMerged, flow.BasisMergedOnly},
+		{"release slice reported released", merged, []*flow.Slice{{Status: flow.SliceMerged}, {Status: flow.SliceMerged, Release: true, Released: true, LastRelease: reported("released")}}, flow.FinishReleased, flow.BasisVerifiedByRunner},
+		{"release slice finished by hand after a failure", merged, []*flow.Slice{{Status: flow.SliceMerged, Release: true, Released: true, LastRelease: reported("failed")}}, flow.FinishReleased, flow.BasisConfirmedByPerson},
+		{"one of two release slices finished by hand", merged, []*flow.Slice{{Status: flow.SliceMerged, Release: true, Released: true, LastRelease: reported("released")}, {Status: flow.SliceMerged, Release: true, Released: true, LastRelease: reported("dropped")}}, flow.FinishReleased, flow.BasisConfirmedByPerson},
+		{"dropped release slice", merged, []*flow.Slice{{Status: flow.SliceDropped, Release: true, Released: true}}, flow.FinishMerged, flow.BasisMergedOnly},
+		{"release slice not yet released", merged, []*flow.Slice{{Status: flow.SliceMerged, Release: true, LastRelease: reported("failed")}}, flow.FinishMerged, flow.BasisMergedOnly},
+		{"watcher deploy after a hand slice release", flow.Item{Finish: &flow.ItemFinish{How: flow.FinishDeployed}, Deploy: &flow.DeployRecord{Verdict: flow.VerdictDone}}, []*flow.Slice{{Status: flow.SliceMerged, Release: true, Released: true}}, flow.FinishDeployed, flow.BasisVerifiedByRunner},
+		{"hand deploy after a runner slice release", flow.Item{Finish: &flow.ItemFinish{How: flow.FinishDeployed}, Deploy: &flow.DeployRecord{Verdict: flow.VerdictDone, Manual: true}}, []*flow.Slice{{Status: flow.SliceMerged, Release: true, Released: true, LastRelease: reported("released")}}, flow.FinishDeployed, flow.BasisConfirmedByPerson},
+	} {
+		if how, basis := flow.FinishHow(&test.item, test.slices), flow.FinishBasis(&test.item, test.slices); how != test.how || basis != test.basis {
+			t.Errorf("%s: how %q basis %q, want %q %q", test.name, how, basis, test.how, test.basis)
+		}
+	}
+}
+
+func TestFinishBasisSliceReleasedByRunnerIsVerifiedByRunner(t *testing.T) {
+	h := gatedHarness(t, 0, gateChain(false, true))
+	h.releaseFinalSlice()
+	h.wantDone("I1")
+	if view := h.finishView("I1"); view.Deploy != nil || view.LastRelease != nil || view.Finish.How != flow.FinishDeployed {
+		t.Fatalf("not a slice-gate finish: %+v", view)
+	}
+	h.wantFinish("I1", flow.FinishReleased, flow.BasisVerifiedByRunner)
+}
+
+func TestFinishBasisSliceReleaseFinishedByHandIsConfirmedByPerson(t *testing.T) {
+	h := gatedHarness(t, 0, gateChain(false, true))
+	h.approveNext("I1.1", 11)
+	h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+	h.approveNext("I1.2", 12)
+	h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.2", "pat"))
+	run, scoped := h.claimSliceRelease("")
+	if run.SliceID != "I1.2" {
+		t.Fatal(run)
+	}
+	failure := raisedFlagID(t, h.ok(h.eng.ReportRelease(scoped, "pat", "", run.RunID, releaseFailed)))
+	h.ok(h.eng.ResolveReleaseFailure(ctx(), "pat", "", failure, flow.ReleaseChoiceReleaseDone, "verified by hand"))
+	h.wantDone("I1")
+	h.wantFinish("I1", flow.FinishReleased, flow.BasisConfirmedByPerson)
+}
+
+func TestFinishBasisSliceGateWithoutReleaseSliceIsMergedOnly(t *testing.T) {
+	h := gatedHarness(t, 0, gateChain(false, false))
+	h.approveNext("I1.1", 11)
+	h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+	h.approveNext("I1.2", 12)
+	h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.2", "pat"))
+	h.wantDone("I1")
+	h.wantFinish("I1", flow.FinishMerged, flow.BasisMergedOnly)
 }

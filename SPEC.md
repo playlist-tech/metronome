@@ -656,7 +656,8 @@ item as `/v1/board` shows it, `at`, `how`, `basis`, `by`, and either `released` 
 one, and `signed_off_by`, the person who signed it off or finished it by hand, absent when the run's report finished
 it with no sign-off asked) or `dropped` (`by` and `reason`). An item is merged when it finishes on its last merge with
 no recorded deploy, deployed only when a recorded deploy finished it (a deploy watcher's done verdict or a deploy
-recorded by hand), released when its release finishes by sign-off, report or by hand, and dropped when its last
+recorded by hand), released when its release finishes by sign-off, report or by hand or, under the per-slice release
+gate, when it finishes on its last merge with no recorded deploy after its release slices were released, and dropped when its last
 slice, its plan, its failed release or its archived workstream drops it. `how` changed: a merge-only finish used to
 read `deployed` and now reads `merged`, for items finished before and after the change alike, so `how=deployed` no
 longer matches merge-only finishes.
@@ -665,12 +666,15 @@ longer matches merge-only finishes.
 a successful check: a deploy watcher's done verdict, or a release run whose report outcome was `released` and which
 finished the release (with or without a sign-off after it). It is `confirmed-by-person` when a person recorded the
 deploy by hand, or finished or signed off the release with no successful runner report behind it; a failed release
-report never counts as a runner's check. Otherwise it is `merged-only`. `basis` is separate from `how` (which stage
+report never counts as a runner's check. An item the per-slice release gate finished, with no recorded deploy and no
+item release, rests on its released slices that were not dropped: `verified-by-runner` when each slice's last release
+report outcome was `released`, and `confirmed-by-person` when a person finished any of them by hand after a failed or
+missing report. Otherwise it is `merged-only`. `basis` is separate from `how` (which stage
 finished the item) and from `signed_off_by` (who signed): it never names a person, and a release a runner verified
 and a person then signed off has `basis` `verified-by-runner` and `signed_off_by` set. Items on `/v1/board` carry the
 same value as `finish_basis`, from the same derivation, and `metronome finished` prints the served value without
 reclassifying it. The finish is recorded from the event that finished the item, and `how` and `basis` are derived
-when read from the item's finish, deploy record and last release report, which no event field adds to, so replaying
+when read from the item's finish, deploy record, last release report and its slices' last release reports, which no event field adds to, so replaying
 an unchanged log rebuilds the same values. A release report recorded before reports carried an evidence link is
 classified by its outcome alone. Drops recorded before drop events carried a reason show no reason.
 Without a saved choice, the board follows `prefers-color-scheme` and leaves `data-theme` unset on the document root.
