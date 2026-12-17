@@ -511,7 +511,7 @@ its run history directly. It has three checks, each off unless turned on:
   there was none), its details list the latest dropped runs, and its notification links to the item on the board.
   It clears when a run reports or is superseded. With `open_item` false it notifies once per streak: it does not notify again
   while the same streak lasts, even past the 24-hour window, and a streak that clears and fires again
-  notifies again, even within the window, once the earlier notice was delivered.
+  notifies again, even within the window, once every earlier streak's notice in the window was delivered.
 
 Each check has two settings, `flow_health.CHECK.enabled` and `flow_health.CHECK.open_item`, both false by
 default; `drop_streak` also has `flow_health.drop_streak.threshold`, 3 by default. Each resolves like the other inherited workstream settings: the workstream's own value, else
@@ -544,9 +544,10 @@ healthy. While the loop stays stopped or failing the finding notifies once per w
 and fires again, that finding notifies again without waiting out the window. The loop remembers what cleared in
 memory only, so a restart of `serve` does not by itself renotify a lasting finding. A notify-only `drop_streak`
 finding notifies once per streak, and the streak counts as notified only after a notifier delivers it to at least
-one target, which the loop records as `flow_health_notified`; a round whose notifiers all fail leaves no
-`flow_health_notified`, but its 24-hour window mark holds back further notices for that key, so it notifies again
-once the window ends rather than every round. `stage_age` does not fire yet, so turning it on changes only what
+one target, which the loop records as `flow_health_notified`. Every earlier streak whose notice was delivered lets a
+later streak for the same key notify within the 24-hour window, however many streaks the window holds. A round whose
+notifiers all fail leaves no `flow_health_notified`, but its 24-hour window mark holds back further notices for that
+key, that streak's and any later one's, so it notifies again once the window ends rather than every round. `stage_age` does not fire yet, so turning it on changes only what
 loop health shows. `workstream_flow_health_set` and `flow_health_notified` are forward-only; rollback requires
 restoring a pre-upgrade backup.
 
