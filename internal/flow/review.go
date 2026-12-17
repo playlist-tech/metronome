@@ -323,6 +323,8 @@ type ReviewSettings struct {
 	RequiredAIReviewers        []string `json:"required_ai_reviewers"`
 	FallbackApprovers          []string `json:"fallback_approvers"`
 	ApprovalChecks             []string `json:"approval_checks,omitempty"`
+	CICommandPrefixes          []string `json:"ci_command_prefixes,omitempty"`
+	NoFindingsPatterns         []string `json:"no_findings_patterns,omitempty"`
 	ReplyFooter                string   `json:"reply_footer"`
 	PRFooter                   string   `json:"pr_footer"`
 
@@ -390,6 +392,8 @@ func (settings ReviewSettings) clone() ReviewSettings {
 	settings.AIReviewerAliases = cloneAIReviewerAliases(settings.AIReviewerAliases)
 	settings.FallbackApprovers = slices.Clone(settings.FallbackApprovers)
 	settings.ApprovalChecks = slices.Clone(settings.ApprovalChecks)
+	settings.CICommandPrefixes = slices.Clone(settings.CICommandPrefixes)
+	settings.NoFindingsPatterns = slices.Clone(settings.NoFindingsPatterns)
 	return settings
 }
 
@@ -418,6 +422,8 @@ type PartialReviewSettings struct {
 	RequiredAIReviewers        *[]string    `json:"required_ai_reviewers,omitempty"`
 	FallbackApprovers          *[]string    `json:"fallback_approvers,omitempty"`
 	ApprovalChecks             *[]string    `json:"approval_checks,omitempty"`
+	CICommandPrefixes          *[]string    `json:"ci_command_prefixes,omitempty"`
+	NoFindingsPatterns         *[]string    `json:"no_findings_patterns,omitempty"`
 	ReplyFooter                *ReplyFooter `json:"reply_footer,omitempty"`
 	PRFooter                   *ReplyFooter `json:"pr_footer,omitempty"`
 
@@ -547,6 +553,75 @@ func normalizeApprovalChecks(values []string, issues *validation.Issues) []strin
 		}
 		if err != nil {
 			if issues.Add(validation.Path("", index), err, "invalid approval check") {
+				return nil
+			}
+			continue
+		}
+		result = append(result, value)
+	}
+	return result
+}
+
+const (
+	MaxCICommandPrefixes       = 20
+	MaxCICommandPrefixLength   = 100
+	MaxNoFindingsPatterns      = 20
+	MaxNoFindingsPatternLength = 255
+)
+
+func normalizeCICommandPrefixes(values []string, issues *validation.Issues) []string {
+	if len(values) > MaxCICommandPrefixes {
+		issues.Add("", fail(CodeInvalid, "at most %d CI command prefixes", MaxCICommandPrefixes))
+		return nil
+	}
+	invalidCharacter := func(char rune) bool {
+		return unicode.IsControl(char) || unicode.Is(unicode.Cf, char) || (unicode.IsSpace(char) && char != ' ')
+	}
+	result := []string{}
+	for index, value := range values {
+		var err error
+		switch {
+		case strings.TrimSpace(value) == "":
+			err = fail(CodeInvalid, "CI command prefix must not be empty")
+		case len(value) > MaxCICommandPrefixLength:
+			err = fail(CodeInvalid, "CI command prefix is longer than %d bytes", MaxCICommandPrefixLength)
+		case !utf8.ValidString(value) || strings.TrimSpace(value) != value || strings.ContainsFunc(value, invalidCharacter):
+			err = fail(CodeInvalid, "invalid CI command prefix %q", value)
+		case slices.Contains(result, value):
+			err = fail(CodeInvalid, "CI command prefix %q is listed twice", value)
+		}
+		if err != nil {
+			if issues.Add(validation.Path("", index), err, "invalid CI command prefix") {
+				return nil
+			}
+			continue
+		}
+		result = append(result, value)
+	}
+	return result
+}
+
+func normalizeNoFindingsPatterns(values []string, issues *validation.Issues) []string {
+	if len(values) > MaxNoFindingsPatterns {
+		issues.Add("", fail(CodeInvalid, "at most %d no-findings patterns", MaxNoFindingsPatterns))
+		return nil
+	}
+	invalidCharacter := func(char rune) bool { return unicode.IsControl(char) || unicode.Is(unicode.Cf, char) }
+	result := []string{}
+	for index, value := range values {
+		var err error
+		switch {
+		case strings.TrimSpace(value) == "":
+			err = fail(CodeInvalid, "no-findings pattern must not be empty")
+		case len(value) > MaxNoFindingsPatternLength:
+			err = fail(CodeInvalid, "no-findings pattern is longer than %d bytes", MaxNoFindingsPatternLength)
+		case !utf8.ValidString(value) || strings.TrimSpace(value) != value || strings.ContainsFunc(value, invalidCharacter):
+			err = fail(CodeInvalid, "invalid no-findings pattern %q", value)
+		case slices.ContainsFunc(result, func(seen string) bool { return strings.EqualFold(seen, value) }):
+			err = fail(CodeInvalid, "no-findings pattern %q is listed twice", value)
+		}
+		if err != nil {
+			if issues.Add(validation.Path("", index), err, "invalid no-findings pattern") {
 				return nil
 			}
 			continue
@@ -692,6 +767,20 @@ func (p PartialReviewSettings) MergeWith(settings ReviewSettings, issues *valida
 			return settings
 		}
 		settings.ApprovalChecks = checks
+	}
+	if p.CICommandPrefixes != nil {
+		prefixes := normalizeCICommandPrefixes(*p.CICommandPrefixes, issues.Scope(validation.Path(path, "ci_command_prefixes"), ""))
+		if issues.Stopped() {
+			return settings
+		}
+		settings.CICommandPrefixes = prefixes
+	}
+	if p.NoFindingsPatterns != nil {
+		patterns := normalizeNoFindingsPatterns(*p.NoFindingsPatterns, issues.Scope(validation.Path(path, "no_findings_patterns"), ""))
+		if issues.Stopped() {
+			return settings
+		}
+		settings.NoFindingsPatterns = patterns
 	}
 	if p.ReplyFooter != nil {
 		settings.ReplyFooter = string(*p.ReplyFooter)

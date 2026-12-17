@@ -26,7 +26,8 @@ Use `metronome workstream list --json` for the complete CLI settings view. Its `
 returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, or `built_in` for each of:
 
 - `review.changes_requested`, `review.approval_covers_bot_summaries`, `review.fix_command`, `review.quiet_period`, `review.hold_ask_after`, `review.trust` (including its login list),
-  `review.trusted_bots`, `review.required_ai_reviewers`, `review.ai_reviewer_aliases`, `review.ai_reviewer_check_runs`, `review.fallback_approvers`, `review.reply_footer`, `review.pr_footer`, `review.ready_requires`, `review.promote_drafts`, `review.promotion_failures`
+  `review.trusted_bots`, `review.required_ai_reviewers`, `review.ai_reviewer_aliases`, `review.ai_reviewer_check_runs`, `review.fallback_approvers`, `review.reply_footer`, `review.pr_footer`, `review.ready_requires`, `review.promote_drafts`, `review.promotion_failures`,
+  `review.ci_command_prefixes`, `review.no_findings_patterns`
 - `merge.on_conflict`, `merge.on_behind`, `merge.on_red_after_approval`, `merge.update_behind`,
   `merge.land_older_first`, `merge.hold_timeout`, `merge.auto_tiers`, `merge.approvers`, `merge.auto_merge_delay`,
   `merge.land_before_dependents`, `merge.classic_protection`, `merge.on_red_before_approval`, `merge.rework_run_cap`,

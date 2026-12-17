@@ -2251,3 +2251,21 @@ func TestApprovalChecksConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewPatternSettingsConfig(t *testing.T) {
+	cfg, err := Parse(strings.NewReader(`{"version":1,"workstreams":[{"name":"example","review":{"ci_command_prefixes":["/retest","/ci run"],"no_findings_patterns":["All clear"]}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := cfg.Workstreams[0].Review
+	if review == nil || review.CICommandPrefixes == nil || !slices.Equal(*review.CICommandPrefixes, []string{"/retest", "/ci run"}) || review.NoFindingsPatterns == nil || !slices.Equal(*review.NoFindingsPatterns, []string{"All clear"}) {
+		t.Fatal(review)
+	}
+	for field, want := range map[string]string{"ci_command_prefixes": "CI command prefix", "no_findings_patterns": "no-findings pattern"} {
+		for _, invalid := range []string{`[""]`, `["x\u0000y"]`} {
+			if _, err := Parse(strings.NewReader(`{"version":1,"workstreams":[{"name":"example","review":{"` + field + `":` + invalid + `}}]}`)); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s accepted %s: %v", field, invalid, err)
+			}
+		}
+	}
+}

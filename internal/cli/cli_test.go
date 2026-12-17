@@ -2200,6 +2200,33 @@ func TestWorkstreamApprovalChecksFlag(t *testing.T) {
 	}
 }
 
+func TestWorkstreamReviewPatternFlags(t *testing.T) {
+	e := newEnv(t)
+	check := func(prefixes, patterns []string) {
+		t.Helper()
+		out := e.ok("pat", "workstream", "list", "--json")
+		var views []flow.WorkstreamView
+		if err := json.Unmarshal([]byte(out), &views); err != nil || len(views) != 1 || !reflect.DeepEqual(views[0].Review.CICommandPrefixes, prefixes) || !reflect.DeepEqual(views[0].Review.NoFindingsPatterns, patterns) {
+			t.Fatal(out, err)
+		}
+	}
+	e.ok("operator", "workstream", "set", "default", "--ci-command-prefixes", "/retest,/ci run", "--no-findings-patterns", "All clear")
+	check([]string{"/retest", "/ci run"}, []string{"All clear"})
+	for _, args := range [][]string{{"--ci-command-prefixes", "/retest,"}, {"--no-findings-patterns", "All clear,"}} {
+		if out, code := e.run("operator", append([]string{"workstream", "set", "default"}, args...)...); code == 0 {
+			t.Fatal(args, out)
+		}
+	}
+	check([]string{"/retest", "/ci run"}, []string{"All clear"})
+	e.ok("operator", "workstream", "set", "default", "--ci-command-prefixes", "")
+	check(nil, []string{"All clear"})
+	e.ok("operator", "workstream", "set", "default", "--inherit", "review.no_findings_patterns")
+	check(nil, nil)
+	if out := e.ok("pat", "help"); !strings.Contains(out, "--ci-command-prefixes") || !strings.Contains(out, "--no-findings-patterns") {
+		t.Fatal(out)
+	}
+}
+
 func TestWorkstreamSetResolveFlag(t *testing.T) {
 	env := newEnv(t)
 	check := func(want, source string) {

@@ -229,6 +229,8 @@ var reviewFields = []settingField[PartialReviewSettings, ReviewSettings]{
 	scalarSetting("review.ai_reviewer_check_runs", func(p *PartialReviewSettings) **bool { return &p.AIReviewerCheckRuns }, func(s *ReviewSettings) *bool { return &s.AIReviewerCheckRuns }),
 	setting("review.fallback_approvers", func(p *PartialReviewSettings) **[]string { return &p.FallbackApprovers }, func(s *ReviewSettings) *[]string { return &s.FallbackApprovers }, slices.Equal[[]string]),
 	setting("review.approval_checks", func(p *PartialReviewSettings) **[]string { return &p.ApprovalChecks }, func(s *ReviewSettings) *[]string { return &s.ApprovalChecks }, slices.Equal[[]string]),
+	setting("review.ci_command_prefixes", func(p *PartialReviewSettings) **[]string { return &p.CICommandPrefixes }, func(s *ReviewSettings) *[]string { return &s.CICommandPrefixes }, slices.Equal[[]string]),
+	setting("review.no_findings_patterns", func(p *PartialReviewSettings) **[]string { return &p.NoFindingsPatterns }, func(s *ReviewSettings) *[]string { return &s.NoFindingsPatterns }, slices.Equal[[]string]),
 	scalarSetting("review.reply_footer", func(p *PartialReviewSettings) **ReplyFooter { return &p.ReplyFooter }, func(s *ReviewSettings) *ReplyFooter { return (*ReplyFooter)(&s.ReplyFooter) }),
 	scalarSetting("review.pr_footer", func(p *PartialReviewSettings) **ReplyFooter { return &p.PRFooter }, func(s *ReviewSettings) *ReplyFooter { return (*ReplyFooter)(&s.PRFooter) }),
 }
