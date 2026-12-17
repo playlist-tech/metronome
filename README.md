@@ -276,7 +276,7 @@ A repository's check rules live in `.metronome/checks.json` on its default branc
 check provider and the flake manager:
 
 ```json
-{"failure_signatures": [{"id": "go-test-flake", "check": "test", "conclusion": "FAILURE", "log": "^\\s*--- FAIL: (\\S+) \\("}]}
+{"failure_signatures": [{"id": "go-test-flake", "check": "test", "conclusion": "FAILURE", "log": "^(?:\\d{4}-\\d\\d-\\d\\dT[0-9:.]+Z )?\\s*--- FAIL: (\\S+) \\("}]}
 ```
 
 Each failure signature names a check and optionally its outcome (a check run's conclusion or a commit status's state)
