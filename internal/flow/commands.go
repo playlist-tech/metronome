@@ -2626,7 +2626,7 @@ func (d *decider) tick() {
 			d.emit(EvAmendParked, amendConfirmation{ItemID: it.ID, Reason: reason})
 		}
 	}
-	park := func(sl *Slice) {
+	parkAs := func(sl *Slice, event string, payload any) {
 		if !parked[sl.ID] && !d.remoteHoldPending(Subject{Kind: SubjectSlice, ID: sl.ID}) {
 			parked[sl.ID] = true
 			d.closeReviewAsks(sl.ID, "slice parked")
@@ -2636,9 +2636,18 @@ func (d *decider) tick() {
 				d.withdrawApproval(sl, sl.PR.HeadSHA)
 			}
 			d.closeTriageAsk(sl, "slice parked")
-			d.emit(EvSliceParked, sliceRef{SliceID: sl.ID})
+			d.emit(event, payload)
 			d.closeOpenFlags(Subject{Kind: SubjectSlice, ID: sl.ID}, AskMerge, "slice parked")
 		}
+	}
+	park := func(sl *Slice) { parkAs(sl, EvSliceParked, sliceRef{SliceID: sl.ID}) }
+	parkHeld := func(sl *Slice, f *Flag) {
+		payload := sliceParkedHeld{SliceID: sl.ID, FlagID: f.ID}
+		if parked[sl.ID] {
+			d.emit(EvSliceParkedHeld, payload)
+			return
+		}
+		parkAs(sl, EvSliceParkedHeld, payload)
 	}
 	runs := sortedRuns(d.s)
 	for _, r := range runs {
@@ -2698,7 +2707,16 @@ func (d *decider) tick() {
 				d.closeReplyAsks(sl.ID, holdAsksTurnedOff)
 			}
 		}
+		if !f.Closed && !f.ParkedAt.IsZero() && !d.closedFlags[f.ID] && d.s.askBasisMoved(f) {
+			d.markClosed(f.ID)
+			d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: parkedAskSuperseded, Resolution: flagClosedWithoutAnswer})
+			continue
+		}
 		if d.closedFlags[f.ID] || !f.answerTimedOut(d.now) {
+			continue
+		}
+		if sl := d.s.Slices[f.Subject.ID]; f.Subject.Kind == SubjectSlice && sl != nil && sl.Status == SliceFlagged && !d.s.askBasisMoved(f) {
+			parkHeld(sl, f)
 			continue
 		}
 		d.markClosed(f.ID)

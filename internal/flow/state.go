@@ -205,6 +205,7 @@ type Item struct {
 
 	sourceAdoptedSeq int64
 	takeoverSeq      int64
+	planChangedSeq   int64
 	planGen          int
 	importOffered    []SliceSpec
 
@@ -593,10 +594,28 @@ type Flag struct {
 	DroppedPR               *DroppedPRObservation `json:"dropped_pr,omitempty"`
 	Reminders               int                   `json:"reminders,omitempty"`
 	EscalatedAt             time.Time             `json:"escalated_at,omitzero"`
+	ParkedAt                time.Time             `json:"parked_at,omitzero"`
+	raisedBasis             askBasis
+}
+
+type askBasis struct {
+	seq           int64
+	sliceCriteria int64
+	itemCriteria  int64
 }
 
 func (f *Flag) answerTimedOut(now time.Time) bool {
-	return !f.Closed && f.Ask == AskAnswer && !f.TimeoutAt.IsZero() && !now.Before(f.TimeoutAt)
+	return !f.Closed && f.Ask == AskAnswer && f.ParkedAt.IsZero() && !f.TimeoutAt.IsZero() && !now.Before(f.TimeoutAt)
+}
+
+func (s *State) askBasisMoved(f *Flag) bool {
+	sl := s.Slices[f.Subject.ID]
+	if f.Subject.Kind != SubjectSlice || sl == nil {
+		return false
+	}
+	it := s.Items[sl.ItemID]
+	return sl.CriteriaRevision != f.raisedBasis.sliceCriteria || it.CriteriaRevision != f.raisedBasis.itemCriteria ||
+		it.planChangedSeq > f.raisedBasis.seq
 }
 
 type State struct {
