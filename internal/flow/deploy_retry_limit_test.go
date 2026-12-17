@@ -442,3 +442,42 @@ func TestPreChangeDeployLogKeepsItsChoices(t *testing.T) {
 		h.wantRunAgainWithdrawn(h.failAgain(deployFailed))
 	})
 }
+
+// After an upgrade, the open ask of a pre-change log ending in two identical failures keeps both answers that queue
+// the deploy again, and only failures recorded after the upgrade count towards the limit.
+func TestPreChangeDeployLogEndingInRepeatsAnswersRunAgain(t *testing.T) {
+	for name, answer := range map[string]func(h *harness, flag string) (flow.Result, error){
+		"a plain answer": func(h *harness, flag string) (flow.Result, error) {
+			return h.eng.ResolveFlag(ctx(), "pat", "", flag, "try again")
+		},
+		"run-again": func(h *harness, flag string) (flow.Result, error) {
+			return h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceRunAgain, "try again", "")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			flag := h.preChangeRepeatedDeployLog()
+			h.eng = h.reload()
+			h.wantRunAgain(flag)
+			h.ok(answer(h, flag))
+			before := h.eng.LastSeq()
+			h.reportDeploy(deployFailed)
+			if got := reportedRepeats(t, h.eng.EventsAfter(before, 0)); got["I1"] != 1 {
+				t.Fatalf("first identical failure after the upgrade counted %v, want 1", got)
+			}
+			flag = h.deployFailure("I1")
+			if q := h.deployQuestion(flag); !strings.Contains(q, "a plain answer queues the deploy again") {
+				t.Fatal(q)
+			}
+			h.eng = h.reload()
+			h.wantRunAgain(flag)
+			h.ok(answer(h, flag))
+			before = h.eng.LastSeq()
+			h.reportDeploy(deployFailed)
+			if got := reportedRepeats(t, h.eng.EventsAfter(before, 0)); got["I1"] != 2 {
+				t.Fatalf("second identical failure after the upgrade counted %v, want 2", got)
+			}
+			h.wantRunAgainWithdrawn(h.deployFailure("I1"))
+		})
+	}
+}
