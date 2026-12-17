@@ -22,6 +22,7 @@ type HowFilter = 'all' | Finished['how'];
 
 const howFilters: { value: HowFilter; label: string }[] = [
   { value: 'all', label: 'All' },
+  { value: 'merged', label: 'Merged' },
   { value: 'deployed', label: 'Deployed' },
   { value: 'released', label: 'Released' },
   { value: 'dropped', label: 'Dropped' },

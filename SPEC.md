@@ -728,16 +728,36 @@ The board turns off transitions and animations when the browser prefers reduced 
 It takes the same `workstream`, `group`, `label` and `archived` parameters as `GET /v1/board`, returns 404 for an
 unknown workstream, and is open to exactly the readers of `/v1/board`: bearer readers, board sessions and anonymous
 readers when `anonymous_reads` is enabled. Run tokens cannot read it. A page holds 20 entries unless `limit` (1 to
-100) says otherwise, and `next`, when present, is the `cursor` for the following page. `how` (`all`, `deployed`,
-`released` or `dropped`) and `q` (case-insensitive text matched against the item's ID, ref, title and owner and
-the finish's actor, release run and drop reason) filter before paging, so they apply across pages. `total` counts
-every finish in the window and `matching` counts those that pass the filters. Each entry carries the item as
-`/v1/board` shows it, `at`, `how`, `by`, and either `released` (`run`, the release run when there is one, and
-`signed_off_by`, the person who signed it off or finished it by hand, absent when the run's report finished it with
-no sign-off asked) or `dropped` (`by` and `reason`). An item is deployed when it finishes without a release, released
-when its release finishes by sign-off, report or by hand, and dropped when its last slice, its plan, its failed
-release or its archived workstream drops it. The finish is recorded from the event that finished the item, so
-replaying the log rebuilds it. Drops recorded before drop events carried a reason show no reason.
+100) says otherwise, and `next`, when present, is the `cursor` for the following page. `how` (`all`, `merged`,
+`deployed`, `released` or `dropped`), `basis` (`all`, `merged-only`, `confirmed-by-person` or `verified-by-runner`)
+and `q` (case-insensitive text matched against the item's ID, ref, title and owner and the finish's actor, release
+run and drop reason) filter before paging, so they apply across pages; any other `how` or `basis` is refused with 400.
+`total` counts every finish in the window and `matching` counts those that pass the filters. Each entry carries the
+item as `/v1/board` shows it, `at`, `how`, `basis`, `by`, and either `released` (`run`, the release run when there is
+one, and `signed_off_by`, the person who signed it off or finished it by hand, absent when the run's report finished
+it with no sign-off asked) or `dropped` (`by` and `reason`). An item is merged when it finishes on its last merge with
+no recorded deploy, deployed only when a recorded deploy finished it (a deploy watcher's done verdict or a deploy
+recorded by hand), released when its release finishes by sign-off, report or by hand or, under the per-slice release
+gate, when it finishes on its last merge with no recorded deploy after its release slices were released, and dropped when its last
+slice, its plan, its failed release or its archived workstream drops it. `how` changed: a merge-only finish used to
+read `deployed` and now reads `merged`, for items finished before and after the change alike, so `how=deployed` no
+longer matches merge-only finishes.
+
+`basis` says what Done rests on, and is absent on dropped finishes. It is `verified-by-runner` when a runner recorded
+a successful check: a deploy watcher's done verdict, or a release run whose report outcome was `released` and which
+finished the release (with or without a sign-off after it). It is `confirmed-by-person` when a person recorded the
+deploy by hand, or finished or signed off the release with no successful runner report behind it; a failed release
+report never counts as a runner's check. An item the per-slice release gate finished, with no recorded deploy and no
+item release, rests on its released slices that were not dropped: `verified-by-runner` when each slice's last release
+report outcome was `released`, and `confirmed-by-person` when a person finished any of them by hand after a failed or
+missing report. Otherwise it is `merged-only`. `basis` is separate from `how` (which stage
+finished the item) and from `signed_off_by` (who signed): it never names a person, and a release a runner verified
+and a person then signed off has `basis` `verified-by-runner` and `signed_off_by` set. Items on `/v1/board` carry the
+same value as `finish_basis`, from the same derivation, and `metronome finished` prints the served value without
+reclassifying it. The finish is recorded from the event that finished the item, and `how` and `basis` are derived
+when read from the item's finish, deploy record, last release report and its slices' last release reports, which no event field adds to, so replaying
+an unchanged log rebuilds the same values. A release report recorded before reports carried an evidence link is
+classified by its outcome alone. Drops recorded before drop events carried a reason show no reason.
 Without a saved choice, the board follows `prefers-color-scheme` and leaves `data-theme` unset on the document root.
 The Light/Dark switch stores `light` or `dark` in `localStorage` under `metronome.theme` and sets `data-theme` to
 that choice, including on reload. The switch labels the mode it will select.
@@ -4639,8 +4659,9 @@ The board's next-step line for a failed release shows the `answer --choice` comm
 
 A feature_flag provider is an adapter for the feature flag system a workstream already uses, in the same style as
 the deploy adapter: one JSON request in and exactly one structured JSON result out. The name is `feature_flag`
-throughout, because `flag` already means an ask. This section is the contract only: nothing registers a provider,
-runs one or gates work on one yet, and no event type is written.
+throughout, because `flag` already means an ask. Registration, settings and gating are in
+[feature_flag settings, registration and gating](#feature_flag-settings-registration-and-gating); nothing runs a
+provider command yet.
 
 - Actions: exactly four, `create`, `read`, `change` and `archive`. A provider declares the subset it supports
   (at least one, each once). Asking for an action outside that subset never reaches the provider and has no side
@@ -4666,3 +4687,36 @@ runs one or gates work on one yet, and no event type is written.
   case letters, digits and underscores). The credential is handed only to the provider command, never placed in the
   request. A result holding the credential anywhere is replaced by a `failed` result without it, and the credential
   and any run credential are redacted from every failure summary, including the command's own error.
+
+### feature_flag settings, registration and gating
+
+- Registration: a provider is a `publish` command the operator registers in the instance file's `commands[]`, with
+  `github_owner`, `github_permissions` and `params` as for any publisher. A workstream owner or operator binds it
+  with a stored publisher whose `stage` is `feature_flag` (`metronome publisher add NAME PUBLISHER --command
+  COMMAND --stage feature_flag`). A workstream binds at most one such publisher, paused or not; it names the
+  command and cannot register or change it. A `feature_flag` publisher starts no scheduled loop and reads no
+  transition stream. Its credential stays in the command's environment and is never given to a stage agent or a
+  run credential.
+- Settings: `feature_flag.ACTION.enabled`, `.at`, `.environments`, `.confirm` and `.dependents_wait` for each of
+  `create`, `read`, `change` and `archive`. Every action is off by default and each is turned on separately. `at`
+  is the existing workflow point where the action runs (`refine`, `plan`, `execute`, `test`, `review`, `deploy`
+  or `release`) and is required when the action is on. `environments` lists at most 20 environment names
+  (lowercase workstream-name format, each once) and matches exactly, so production is reached only when it is
+  listed. `confirm` says a person confirms first, and `dependents_wait` says dependent work waits for the action.
+  No stage or board column is added.
+- Each field resolves like the other inherited workstream settings: the workstream's own value, then
+  `workstream_defaults.feature_flag`, then built-in, and `/v1/workstreams` and `workstream list --json` report the
+  effective `feature_flag` object and each field's source. Only a workstream owner or operator changes them,
+  through `POST /v1/workstreams/{name}/feature_flag` (run credentials are refused), which writes
+  `workstream_feature_flag_set` with the submitted fields; `workstream set NAME --inherit feature_flag.ACTION.FIELD`
+  clears one, and is refused when it would leave an action on without `at`.
+- Cleanup rule: every flag Metronome creates files a cleanup item, and a workstream that turns on `create` cannot
+  turn that off. Until that rule is in place, `feature_flag.create.enabled` cannot be turned on, at runtime or in
+  `workstream_defaults`.
+- Gating: before a provider is called, an action is refused when the workstream binds no provider (or its
+  publisher is paused), the provider is not the bound command, the action is off, or the request's environment is
+  missing or not listed for that action. A refusal returns a `failed` result, never reaches the provider, and is
+  recorded as `feature_flag_refused` with the workstream, provider, action, flag key, environment and reason. Run
+  credentials cannot call a provider.
+- With no provider bound or every action off, a workstream behaves exactly as before.
+  `workstream_feature_flag_set` and `feature_flag_refused` are forward-only.

@@ -46,7 +46,7 @@ func TestBoardPageFinishedFromTheRead(t *testing.T) {
 	page.check(`document.querySelector('[data-done-card="I25"]').textContent.includes('Dropped by pat')`)
 	page.click(`[data-key="done-more-column"]`)
 	page.waitFor(`document.querySelectorAll('[data-done-card]').length === 25 && !document.querySelector('[data-key="done-more-column"]') && document.querySelector('[data-key="done-all-footer"]')`)
-	page.check(`document.querySelector('[data-done-card="I1"]').textContent.includes('Deployed')`)
+	page.check(`document.querySelector('[data-done-card="I1"]').textContent.includes('Merged') && !document.querySelector('[data-done-card="I1"]').textContent.includes('Deployed')`)
 
 	page.click(`[data-key="done-all"]`)
 	status := `document.querySelector('[data-done-view] [role="status"]')?.textContent`
@@ -54,8 +54,10 @@ func TestBoardPageFinishedFromTheRead(t *testing.T) {
 	page.check(`document.querySelector('[data-key="done-more"]').textContent === 'Load 5 more'`)
 	page.click(`[data-key="done-more"]`)
 	page.waitFor(`document.querySelectorAll('[data-done-row]').length === 25 && ` + status + ` === 'Showing 25 of 25' && !document.querySelector('[data-key="done-more"]')`)
-	page.click(`[data-key="done-filter:deployed"]`)
+	page.click(`[data-key="done-filter:merged"]`)
 	page.waitFor(`document.querySelectorAll('[data-done-row]').length === 1 && document.querySelector('[data-done-row="I1"]') && ` + status + ` === 'Showing 1 of 1'`)
+	page.click(`[data-key="done-filter:deployed"]`)
+	page.waitFor(status + ` === 'Showing 0 of 0'`)
 	page.click(`[data-key="done-filter:released"]`)
 	page.waitFor(status + ` === 'Showing 0 of 0'`)
 	page.click(`[data-key="done-filter:all"]`)
