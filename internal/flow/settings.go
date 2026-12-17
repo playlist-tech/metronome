@@ -262,6 +262,7 @@ var releaseFields = []settingField[PartialReleaseSettings, ReleaseSettings]{
 	scalarSetting("release.finish", func(p *PartialReleaseSettings) **string { return &p.Finish }, func(s *ReleaseSettings) *string { return &s.Finish }),
 	scalarSetting("release.rollout_person_tiers", func(p *PartialReleaseSettings) **string { return &p.RolloutPersonTiers }, func(s *ReleaseSettings) *string { return &s.RolloutPersonTiers }),
 	scalarSetting("release.cleanup_soak", func(p *PartialReleaseSettings) **string { return &p.CleanupSoak }, func(s *ReleaseSettings) *string { return &s.CleanupSoak }),
+	scalarSetting("release.cleanup_to_top", func(p *PartialReleaseSettings) **bool { return &p.CleanupToTop }, func(s *ReleaseSettings) *bool { return &s.CleanupToTop }),
 	scalarSetting("release.deploy", func(p *PartialReleaseSettings) **bool { return &p.Deploy }, func(s *ReleaseSettings) *bool { return &s.Deploy }),
 	scalarSetting("release.deploy_retry_limit", func(p *PartialReleaseSettings) **int { return &p.DeployRetryLimit }, func(s *ReleaseSettings) *int { return &s.DeployRetryLimit }),
 	scalarSetting("release.deploy_auto_run_again", func(p *PartialReleaseSettings) **bool { return &p.DeployAutoRunAgain }, func(s *ReleaseSettings) *bool { return &s.DeployAutoRunAgain }),

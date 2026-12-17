@@ -2843,6 +2843,7 @@ func (d *decider) tick() {
 		}
 	}
 	d.tickPlannedReleases()
+	d.tickFeatureFlagCleanups()
 	if d.holdRelease {
 		return
 	}

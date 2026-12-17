@@ -1007,12 +1007,14 @@ for chart checks and image upgrades.
   Set it with `metronome workstream set NAME --release-deploy-auto-run-again true|false`; see
   [Choosing how a failed deploy continues](runners.md#choosing-how-a-failed-deploy-continues). Recording it is
   forward-only, like `slice_gate`.
-  Three settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
+  Four settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
   settings JSON while unset: `finish` (`deploy`, the default, or `release`) says whether items in a planned
   release finish on the item-level path or when their release is signed off; `rollout_person_tiers` (`none`,
   the default, `3`, `2_and_3` or `all`) names the release tiers at which a passing rollout step waits for the
   release owner to advance it; and `cleanup_soak` (a Go duration, `168h` by default) is how long after a rollout
-  completes its flag-cleanup item is filed. Recording any of them is forward-only, like `slice_gate`.
+  completes its flag-cleanup item is filed, and how long after a flag Metronome created is fully rolled out its
+  held cleanup item becomes ready. `cleanup_to_top` (off by default) puts such a held cleanup item at the top of
+  the Backlog when it becomes ready. Recording any of them is forward-only, like `slice_gate`.
 - `plan_gate`: optional plan approval policy, for example `{"approval":"human_from_tier","human_from_tier":2}`.
   `approval` can also be `always` or `never`; omit `human_from_tier` for those modes. With
   `human_from_tier` approval, the tier must be 1–3. Omitting `plan_gate` leaves the existing override alone.
@@ -1995,8 +1997,15 @@ workstream owner or operator sets them with `POST /v1/workstreams/NAME/feature_f
 `{"change": {"enabled": true, "at": "release_finished", "environments": ["staging", "production"], "confirm": true}}`, and
 clears one with `metronome workstream set NAME --inherit feature_flag.change.confirm`.
 
-`feature_flag.create.enabled` cannot be turned on yet: every flag Metronome creates must come with a cleanup item,
-and that cleanup rule is not in place. An action the workstream has left off, an environment it has not listed, a
+Every flag a `create` action creates files one held cleanup item in the Backlog straight away, and no setting turns
+that off. The item stays shelved until the flag is fully rolled out (its planned release finishes its rollout, or
+with no release a `production` `read` reports `everyone` or `100%`, or the owner says so with
+`POST /v1/items/ITEM/feature-flag-rolled-out`) and `release.cleanup_soak` has passed; `release.cleanup_to_top`
+puts it at the top of the Backlog when it becomes ready. If the work is dropped or its release abandoned first,
+the owner gets one ask: answer `clean up now`, or anything else to keep the flag and leave the item on hold. See
+SPEC.md, "feature_flag cleanup lifecycle".
+
+An action the workstream has left off, an environment it has not listed, a
 request naming no environment, or a provider it has not bound is refused before the provider is called and
 recorded as a `feature_flag_refused` event.
 

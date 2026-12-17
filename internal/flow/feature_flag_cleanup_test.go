@@ -1,0 +1,233 @@
+package flow_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jystringfellow/metronome/internal/flow"
+)
+
+func createFlagProvider(t *testing.T, environments ...string) *featureFlagProvider {
+	t.Helper()
+	return newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Create: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &environments, Confirm: new(false)},
+		Read:   flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtSliceMerged), Environments: &[]string{"production"}},
+	})
+}
+
+func (p *featureFlagProvider) cleanupItems() []flow.Item {
+	var out []flow.Item
+	p.h.eng.View(func(s *flow.State) {
+		for _, it := range s.Items {
+			if len(it.Labels) == 1 && it.Labels[0] == "flag-cleanup" {
+				out = append(out, *it)
+			}
+		}
+	})
+	return out
+}
+
+func (p *featureFlagProvider) events(kind string) int {
+	count := 0
+	for _, event := range p.h.eng.EventsAfter(0, 100000) {
+		if event.Type == kind {
+			count++
+		}
+	}
+	return count
+}
+
+func (p *featureFlagProvider) wantHeld(id string) {
+	p.t.Helper()
+	if it := p.h.item(id); it.Status != flow.ItemShelved || !strings.Contains(it.ShelvedReason, "on hold until flag") {
+		p.t.Fatalf("cleanup item %s = %s %q, want held", id, it.Status, it.ShelvedReason)
+	}
+}
+
+func (p *featureFlagProvider) createdItem(ref, flag string, slices int) {
+	p.t.Helper()
+	p.h.ok(p.h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: ref, Title: "Export " + ref, Owner: "pat", PredictedTier: intp(1), Rollout: &flow.RolloutPlan{Flag: flag}}}))
+	approveFeatureFlagItem(p.h, "I1", slices)
+	if p.run() == 0 {
+		p.t.Fatal("create did not run")
+	}
+}
+
+func TestFeatureFlagCreateFilesOneHeldCleanupItemAndRepeatsFileNothing(t *testing.T) {
+	p := createFlagProvider(t, "staging", "production")
+	p.createdItem("ACME-1", "new-export", 2)
+	runs := p.runs()
+	if runs["FF1"].Request.Action != flow.FeatureFlagCreate || runs["FF2"].Request.Action != flow.FeatureFlagCreate || runs["FF1"].Cleanup == nil || runs["FF2"].Cleanup != nil {
+		t.Fatalf("create runs = %+v", runs)
+	}
+	cleanup := p.cleanupItems()
+	if len(cleanup) != 1 || cleanup[0].ID != runs["FF1"].Cleanup.ItemID || cleanup[0].Ref != "FF1-flag-cleanup" || cleanup[0].Owner != "pat" ||
+		cleanup[0].Title != "Remove flag new-export and the old path that flag new-export guards in ACME-1" ||
+		!strings.Contains(cleanup[0].ShelvedReason, "the provider reports everyone in production or the owner says so") {
+		t.Fatalf("cleanup items = %+v", cleanup)
+	}
+	p.wantHeld(cleanup[0].ID)
+	if _, err := p.h.eng.StartPlan(ctx(), "test", "", "", cleanup[0].ID); err == nil {
+		t.Fatal("a held cleanup item could be planned")
+	}
+	done := flow.FeatureFlagResult{Action: flow.FeatureFlagCreate, Verdict: flow.VerdictDone, Summary: "applied"}
+	if res := p.h.ok(p.h.eng.ReportFeatureFlag(ctx(), "flags-loop", "metronome-feature-flag-FF1-report", "FF1", "acme-flags", done, "")); !res.Duplicate {
+		t.Fatalf("a repeated create report was not replayed: %+v", res)
+	}
+	if _, err := p.h.eng.ReportFeatureFlag(ctx(), "flags-loop", "again", "FF1", "acme-flags", done, ""); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatalf("a second create report: %v", err)
+	}
+	p.h.clock.advance(time.Hour)
+	p.h.ok(p.h.eng.Tick(ctx()))
+	if len(p.cleanupItems()) != 1 || p.events(flow.EvFeatureFlagCleanupFiled) != 1 || p.run() != 0 {
+		t.Fatalf("repeats filed more: %d items, %d filed events", len(p.cleanupItems()), p.events(flow.EvFeatureFlagCleanupFiled))
+	}
+	p.wantHeld(cleanup[0].ID)
+	p.wantNoSecret()
+}
+
+func TestFeatureFlagCleanupBecomesReadyWhenTheProviderReadsEveryoneInProduction(t *testing.T) {
+	p := createFlagProvider(t, "staging")
+	soak := "48h"
+	p.h.ok(p.h.eng.SetReleaseSettings(ctx(), "operator", "", "default", flow.PartialReleaseSettings{CleanupSoak: &soak, CleanupToTop: new(true)}))
+	p.createdItem("ACME-1", "new-export", 1)
+	cleanup := p.runs()["FF1"].Cleanup.ItemID
+	p.h.ok(p.h.eng.PRMerged(ctx(), "github", "", p.h.claimAndApprove(), ""))
+	p.mode("everyone")
+	if p.run() != 1 || p.runs()["FF2"].Result.State != "everyone" {
+		t.Fatalf("the production read = %+v", p.runs()["FF2"])
+	}
+	p.h.clock.advance(47 * time.Hour)
+	p.h.ok(p.h.eng.Tick(ctx()))
+	p.wantHeld(cleanup)
+	p.h.clock.advance(time.Hour)
+	p.h.ok(p.h.eng.Tick(ctx()))
+	it := p.h.item(cleanup)
+	if it.Status != flow.ItemReady || !it.Front || it.ShelvedReason != "" || !strings.Contains(p.runs()["FF1"].Cleanup.Ready, "the provider read everyone in production") {
+		t.Fatalf("cleanup item = %s front %v, ready %q", it.Status, it.Front, p.runs()["FF1"].Cleanup.Ready)
+	}
+}
+
+func TestFeatureFlagCleanupWaitsForAProductionReadOfEveryone(t *testing.T) {
+	p := createFlagProvider(t, "staging")
+	p.createdItem("ACME-1", "new-export", 1)
+	p.h.ok(p.h.eng.PRMerged(ctx(), "github", "", p.h.claimAndApprove(), ""))
+	if p.run() != 1 || p.runs()["FF2"].Result.State != "on" {
+		t.Fatalf("the production read = %+v", p.runs()["FF2"])
+	}
+	p.h.clock.advance(30 * 24 * time.Hour)
+	p.h.ok(p.h.eng.Tick(ctx()))
+	p.wantHeld(p.runs()["FF1"].Cleanup.ItemID)
+}
+
+func TestFeatureFlagCleanupBecomesReadyWhenTheOwnerSaysItIsRolledOut(t *testing.T) {
+	p := createFlagProvider(t, "staging")
+	soak := "0s"
+	p.h.ok(p.h.eng.SetReleaseSettings(ctx(), "operator", "", "default", flow.PartialReleaseSettings{CleanupSoak: &soak}))
+	p.createdItem("ACME-1", "new-export", 1)
+	cleanup := p.runs()["FF1"].Cleanup.ItemID
+	p.h.ok(p.h.eng.Tick(ctx()))
+	p.wantHeld(cleanup)
+	if _, err := p.h.eng.ReportFeatureFlagRolledOut(ctx(), "stranger", "", cleanup); flow.CodeOf(err) != flow.CodeForbidden {
+		t.Fatalf("a stranger said the flag is rolled out: %v", err)
+	}
+	if _, err := p.h.eng.ReportFeatureFlagRolledOut(ctx(), "pat", "", "I1"); flow.CodeOf(err) != flow.CodeNotFound {
+		t.Fatalf("an item that is no cleanup item: %v", err)
+	}
+	p.h.ok(p.h.eng.ReportFeatureFlagRolledOut(ctx(), "pat", "", cleanup))
+	if _, err := p.h.eng.ReportFeatureFlagRolledOut(ctx(), "pat", "", cleanup); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatalf("saying it twice: %v", err)
+	}
+	p.h.ok(p.h.eng.Tick(ctx()))
+	if it := p.h.item(cleanup); it.Status != flow.ItemReady || it.Front || !strings.Contains(p.runs()["FF1"].Cleanup.Ready, "the owner pat said it is fully rolled out") {
+		t.Fatalf("cleanup item = %s front %v ready %q", it.Status, it.Front, p.runs()["FF1"].Cleanup.Ready)
+	}
+}
+
+func TestFeatureFlagCreatedInsideAPlannedReleaseGetsOneCleanupReadyAfterTheRollout(t *testing.T) {
+	for _, createFirst := range []bool{true, false} {
+		t.Run(map[bool]string{true: "created before the release", false: "created after the release"}[createFirst], func(t *testing.T) {
+			p := createFlagProvider(t, "staging")
+			h := p.h
+			h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Checkout", Owner: "pat", PredictedTier: intp(1), Rollout: &flow.RolloutPlan{Flag: "new-checkout"}}}))
+			approveFeatureFlagItem(h, "I1", 1)
+			if createFirst {
+				p.run()
+			}
+			h.mergeItem("I1", 80)
+			h.sharedRelease(checkoutRollout, "I1")
+			if !createFirst {
+				p.run()
+			}
+			cleanup := p.runs()["FF1"].Cleanup
+			if cleanup == nil || len(p.cleanupItems()) != 1 {
+				t.Fatalf("cleanup = %+v items %+v", cleanup, p.cleanupItems())
+			}
+			if !createFirst && (cleanup.ReleaseID != "REL1" || h.release("REL1").CleanupItem != cleanup.ItemID || p.h.item(cleanup.ItemID).Owner != "grace" ||
+				p.h.item(cleanup.ItemID).Title != "Remove flag new-checkout and the old path checkout/legacy_totals.go") {
+				t.Fatalf("cleanup in release = %+v, item %+v", cleanup, p.h.item(cleanup.ItemID))
+			}
+			h.ok(h.eng.Tick(ctx()))
+			h.rolloutThroughStep(3)
+			h.clock.advance(167 * time.Hour)
+			h.ok(h.eng.Tick(ctx()))
+			p.wantHeld(cleanup.ItemID)
+			h.clock.advance(2 * time.Hour)
+			h.ok(h.eng.Tick(ctx()))
+			h.clock.advance(24 * time.Hour)
+			h.ok(h.eng.Tick(ctx()))
+			if it := h.item(cleanup.ItemID); it.Status != flow.ItemReady || !strings.Contains(p.runs()["FF1"].Cleanup.Ready, "release REL1 finished its rollout") {
+				t.Fatalf("cleanup item = %s, ready %q", it.Status, p.runs()["FF1"].Cleanup.Ready)
+			}
+			if items := p.cleanupItems(); len(items) != 1 || h.events(flow.EvFlagCleanupFiled) != 0 {
+				t.Fatalf("a created flag in a release got %d cleanup items: %+v", len(items), items)
+			}
+		})
+	}
+}
+
+func (h *harness) events(kind string) int {
+	return (&featureFlagProvider{h: h}).events(kind)
+}
+
+func TestFeatureFlagDroppedWorkAsksTheOwnerOnce(t *testing.T) {
+	for _, answer := range []string{"keep", "Clean up now"} {
+		t.Run(answer, func(t *testing.T) {
+			p := createFlagProvider(t, "staging")
+			p.createdItem("ACME-1", "new-export", 1)
+			cleanup := p.runs()["FF1"].Cleanup.ItemID
+			p.h.ok(p.h.eng.Tick(ctx()))
+			if asks := p.openAsks(flow.AskDecide); len(asks) != 0 {
+				t.Fatalf("asks before the drop = %+v", asks)
+			}
+			p.h.ok(p.h.eng.DropSlice(ctx(), "pat", "", "I1.1", "not needed"))
+			if p.h.itemStatus("I1") != flow.ItemDropped {
+				t.Fatal("I1 was not dropped")
+			}
+			for range 3 {
+				p.h.clock.advance(time.Hour)
+				p.h.ok(p.h.eng.Tick(ctx()))
+			}
+			asks := p.openAsks(flow.AskDecide)
+			if len(asks) != 1 || asks[0].Subject.ID != cleanup || asks[0].Owner != "pat" || !strings.Contains(asks[0].Question, "ACME-1 (I1) was dropped") ||
+				!strings.Contains(asks[0].Question, `"clean up now"`) || p.events(flow.EvFeatureFlagCleanupAsked) != 1 {
+				t.Fatalf("asks after the drop = %+v", asks)
+			}
+			p.wantHeld(cleanup)
+			p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", asks[0].ID, answer))
+			for range 3 {
+				p.h.clock.advance(time.Hour)
+				p.h.ok(p.h.eng.Tick(ctx()))
+			}
+			if answer == "keep" {
+				p.wantHeld(cleanup)
+			} else if it := p.h.item(cleanup); it.Status != flow.ItemReady || !strings.Contains(p.runs()["FF1"].Cleanup.Ready, "pat chose to clean up now") {
+				t.Fatalf("cleanup item = %s ready %q", it.Status, p.runs()["FF1"].Cleanup.Ready)
+			}
+			if len(p.openAsks(flow.AskDecide)) != 0 || p.events(flow.EvFeatureFlagCleanupAsked) != 1 {
+				t.Fatalf("the owner was asked again: %+v", p.openAsks(flow.AskDecide))
+			}
+		})
+	}
+}

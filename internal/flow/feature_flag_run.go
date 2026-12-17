@@ -21,23 +21,24 @@ const (
 
 // FeatureFlagRun is one action queued at one occurrence of its workflow point; it runs at most once.
 type FeatureFlagRun struct {
-	ID             string             `json:"id"`
-	Workstream     string             `json:"workstream"`
-	ItemID         string             `json:"item_id"`
-	Point          string             `json:"point"`
-	Occurrence     string             `json:"occurrence"`
-	Request        FeatureFlagRequest `json:"request"`
-	ConfirmFlag    string             `json:"confirm_flag,omitempty"`
-	DependentsWait bool               `json:"dependents_wait,omitempty"`
-	QueuedBy       string             `json:"queued_by"`
-	QueuedAt       time.Time          `json:"queued_at"`
-	Provider       string             `json:"provider,omitempty"`
-	Result         *FeatureFlagResult `json:"result,omitempty"`
-	ConfirmedBy    string             `json:"confirmed_by,omitempty"`
-	Refused        string             `json:"refused,omitempty"`
-	ReportedBy     string             `json:"reported_by,omitempty"`
-	ReportedAt     time.Time          `json:"reported_at,omitzero"`
-	FailureFlag    string             `json:"failure_flag,omitempty"`
+	ID             string              `json:"id"`
+	Workstream     string              `json:"workstream"`
+	ItemID         string              `json:"item_id"`
+	Point          string              `json:"point"`
+	Occurrence     string              `json:"occurrence"`
+	Request        FeatureFlagRequest  `json:"request"`
+	ConfirmFlag    string              `json:"confirm_flag,omitempty"`
+	DependentsWait bool                `json:"dependents_wait,omitempty"`
+	QueuedBy       string              `json:"queued_by"`
+	QueuedAt       time.Time           `json:"queued_at"`
+	Provider       string              `json:"provider,omitempty"`
+	Result         *FeatureFlagResult  `json:"result,omitempty"`
+	ConfirmedBy    string              `json:"confirmed_by,omitempty"`
+	Refused        string              `json:"refused,omitempty"`
+	ReportedBy     string              `json:"reported_by,omitempty"`
+	ReportedAt     time.Time           `json:"reported_at,omitzero"`
+	FailureFlag    string              `json:"failure_flag,omitempty"`
+	Cleanup        *FeatureFlagCleanup `json:"cleanup,omitempty"`
 }
 
 type featureFlagQueued struct {
@@ -502,6 +503,9 @@ func (e *Engine) ReportFeatureFlag(ctx context.Context, actor, requestID, id, pr
 				"feature_flag %s %s of %s in %s (%s, %s) failed: %s. It does not run again; answer once you have handled it.", id, run.Request.Action, run.Request.Key, run.Request.Environment, run.Point, run.Occurrence, result.Summary))
 		}
 		d.emit(EvFeatureFlagReported, reported)
+		if run.Request.Action == FeatureFlagCreate && result.Succeeded() {
+			d.fileCreatedFlagCleanup(run)
+		}
 		return nil
 	})
 }

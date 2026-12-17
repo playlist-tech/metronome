@@ -115,9 +115,6 @@ func (p PartialFeatureFlagSettings) Check() (string, error) {
 	for _, action := range FeatureFlagActions {
 		settings := p.action(action)
 		prefix := "feature_flag." + string(action) + "."
-		if action == FeatureFlagCreate && settings.Enabled != nil && *settings.Enabled {
-			return prefix + "enabled", fail(CodeInvalid, "feature_flag create cannot be turned on: every flag Metronome creates must file a cleanup item under the feature_flag cleanup rule, which is not yet implemented; a later change enables it")
-		}
 		if at := settings.At; at != nil && *at != "" && !slices.Contains(featureFlagPointsFor(action), *at) && !slices.Contains(featureFlagStagePoints, *at) {
 			return prefix + "at", fail(CodeInvalid, "feature_flag %s at must be one of %s", action, strings.Join(featureFlagPointsFor(action), ", "))
 		}
