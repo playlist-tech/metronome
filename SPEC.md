@@ -436,7 +436,8 @@ merge requirement.
   evidence, `failed`, `needs_person` with an ask for the owner, or `waiting` with a wake condition, plus
   optional follow-up items. The verdict and evidence apply to every item in the build. `waiting` closes
   the run and releases the lease; the item is not claimable until the wake time. `failed` and
-  `needs_person` raise a decide ask for each item owner. A run released or expired without a verdict counts
+  `needs_person` raise a decide ask for each item owner. The `failed` ask offers `run-again`, `fix-forward`,
+  `deploy-done` and `drop`, with no default; see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues). A run released or expired without a verdict counts
   a stall on each item; at 2 stalls the owner gets a decide ask and the build is not claimed again until it
   is answered or closed. An ask on a deploying item, whether a verdict's, a stall's or the watcher's own
   question, has no ask timeout: past the usual timeout it stays open, the item stays in Deploy waiting on
@@ -4245,6 +4246,44 @@ table owner; a pre-created SELECT/INSERT-only table fails at the first durable w
 `migrate-store` copies events and verified skills, excluding sessions. Whole-database restores revive stored
 sessions until expiry or encryption-key rotation when durable sessions are enabled.
 
+### Choosing how a failed deploy continues
+
+A `failed` deploy result raises a decide ask for each item owner in the build. The ask offers four choices, picked
+the same way as on a failed release, with `metronome answer --choice CHOICE FLAG TEXT` (the flag may also follow
+`FLAG`) and `choice` on `POST /v1/flags/{id}/resolve`:
+
+- `run-again`: queues the deploy again. A plain answer with no `--choice` means the same, exactly as before.
+- `fix-forward`: accepted as a choice, but it does not add a follow-up slice to a failed deploy yet. It is refused
+  with a conflict and the ask stays open, so the owner picks another choice.
+- `deploy-done`: records the deploy as done by hand (a `deploy_recorded` event by the chooser, like
+  `metronome deploy record`), closes the item's other open asks and finishes the item, or moves it to wait for its
+  planned release's sign-off under `release.finish: release`.
+- `drop`: closes the item's open asks and drops the item, with the text as the reason.
+
+No choice is the default. An unanswered failed-deploy ask has no timeout and changes nothing: the item stays in
+Deploy waiting on a person and no watcher can claim it. The text is recorded as the ask's answer, prefixed with the
+choice for `deploy-done` and `drop`. MCP `answer_ask` takes the same `choice` on a failed-deploy ask and refuses one
+on any other ask before asking to confirm. In Slack the Answer modal on a failed-deploy ask shows the four choices,
+with none preselected, above the text field. The board's Deploy item shows the plain answer as the next step and
+`metronome answer --choice deploy-done FLAG "TEXT"` as the alternative, with all four choices in the explanation.
+`/v1/board` marks the item with `deploy_failure`, the ID of its open failed-deploy ask.
+
+The engine refuses `fix-forward`, `deploy-done` and `drop` with a conflict on any ask that is not the open ask
+raised by a `failed` result: a `needs_person` ask, a stall ask, an ask raised by hand and a failed-release ask
+are all refused, and a release choice such as `release-done` on a failed-deploy ask is refused as unknown.
+Failed-release asks keep their own choices and refusals unchanged.
+
+In sign-in mode, `deploy-done` and `drop` (and `fix-forward`, before its conflict) need the same authority as the
+failed-release choices: the item owner with an active workstream role, a distinct recorded item approver, or an
+instance operator, through the `deploy-choice` permission. Run tokens are refused for every choice, including
+`run-again` and a plain answer through the choice path. An ask addressee without that authority may still answer
+normally or choose `run-again`. Authority is checked before request-ID replay, and an authorized same-request-ID
+retry adds nothing.
+
+No new event type is written. The ask is recognised from the events already in the log: the decide ask raised in
+the same request as a `deploy_reported` event with verdict `failed`. A log written before this change therefore
+replays to the same state, and its open failed-deploy asks accept every choice and every plain answer.
+
 ### Fixing forward from a failed release
 
 A failed release report raises a decide ask for the item owner. The ask offers four choices, picked with
@@ -4256,9 +4295,10 @@ A failed release report raises a decide ask for the item owner. The ask offers f
 - `release-done`: finishes the release by hand, like `metronome release-done`.
 - `drop`: drops the item.
 
-In Slack, the Answer button on the failed-release ask opens a modal with a menu of the four choices (run-again is
-preselected) above the text field; the menu appears on this ask only, and the engine refuses a choice on any other
-ask. A Slack answer follows the same rules and the same request-ID replay as any Slack answer, and records the
+In Slack, the Answer button on the failed-release ask opens a modal with a menu of the four choices above the text
+field. No choice is preselected: the menu stays empty until the person picks one, and Slack will not submit the
+modal without a pick. The menu appears on this ask and on a failed-deploy ask only, and the engine refuses a
+release choice on any other ask. A Slack answer follows the same rules and the same request-ID replay as any Slack answer, and records the
 Slack decision audit. The board shows the commands rather than a button.
 
 The text is recorded as the ask's answer, prefixed with the choice for the last three, and appears in

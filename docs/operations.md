@@ -1237,7 +1237,8 @@ Ordinary flag answers and hand-proposed plan approval now require the documented
 Recover items with unroled intake owners through a workstream owner/operator assigning an eligible owner.
 Failed-release `release fix`, `answer --choice fix-forward|release-done|drop`, MCP `fix_forward_release`
 and Slack choices require an active item owner, distinct recorded item approver or operator. An unroled
-ask addressee can still answer normally or choose `run-again`. Audit these callers before upgrading;
+ask addressee can still answer normally or choose `run-again`. Failed-deploy `answer --choice
+fix-forward|deploy-done|drop`, MCP `answer_ask` with a `choice` and Slack choices follow the same rule. Audit these callers before upgrading;
 local-loop context grants no extra authority, and revoked-authority retries return 403 without events.
 
 Service identity and runtime `run_as` collisions suspend collaborators without deleting records. This is

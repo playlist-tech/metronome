@@ -258,6 +258,7 @@ People:
   handoff take-back H             restore the previous assignments from handoff H
   owner ITEM WHO                  change an item's owner (current owner or instance operator); open asks to the old owner move
   answer [--choice CHOICE] FLAG TEXT   CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
+                                CHOICE (failed-deploy asks): run-again, fix-forward, deploy-done, drop
   proposal answer FLAG TEXT [--note TEXT]
   proposal approve-plan ITEM [--tier N] [--note TEXT]
   proposal list [--all] | show ID | confirm ID [--yes]
@@ -2270,13 +2271,35 @@ func (a *app) submit(ctx context.Context, args []string) error {
 }
 
 func (a *app) answer(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("answer", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	choice := fs.String("choice", "", "failed-release choice: "+strings.Join(flow.ReleaseChoices, ", "))
-	if err := fs.Parse(args); err != nil || fs.NArg() != 2 {
+	fs := newFlags("answer")
+	choice := fs.String("choice", "", "failed-release choice: "+strings.Join(flow.ReleaseChoices, ", ")+"; failed-deploy choice: "+strings.Join(flow.DeployChoices, ", "))
+	if err := fs.Parse(args); err != nil {
 		return usagef("usage: answer [--choice CHOICE] FLAG TEXT")
 	}
-	return a.post(ctx, "/v1/flags/"+escapePathSegment(fs.Arg(0))+"/resolve", api.AnswerRequest{Answer: fs.Arg(1), Choice: *choice})
+	rest := fs.Args()
+	if len(rest) > 1 && *choice == "" {
+		if value, tail, ok := choiceAfterFlag(rest[1:]); ok {
+			*choice, rest = value, append([]string{rest[0]}, tail...)
+		}
+	}
+	if len(rest) != 2 {
+		return usagef("usage: answer [--choice CHOICE] FLAG TEXT")
+	}
+	return a.post(ctx, "/v1/flags/"+escapePathSegment(rest[0])+"/resolve", api.AnswerRequest{Answer: rest[1], Choice: *choice})
+}
+
+func choiceAfterFlag(args []string) (string, []string, bool) {
+	switch {
+	case args[0] == "-choice" || args[0] == "--choice":
+		if len(args) < 2 {
+			return "", nil, false
+		}
+		return args[1], args[2:], true
+	case strings.HasPrefix(args[0], "-choice=") || strings.HasPrefix(args[0], "--choice="):
+		_, value, _ := strings.Cut(args[0], "=")
+		return value, args[1:], true
+	}
+	return "", nil, false
 }
 
 func (a *app) runOnly(ctx context.Context, args []string, name, action string) error {
