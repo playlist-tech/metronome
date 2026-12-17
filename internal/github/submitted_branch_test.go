@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -286,5 +288,141 @@ func TestPollSkipsBranchReadWhenCheckIsOff(t *testing.T) {
 	pollWithoutWrites(t, bp.eng, bp.transport, func() github.PollResult { return bp.poll(t) })
 	if bp.fake.refReads != 0 {
 		t.Fatalf("read the branch %d times with the check off", bp.fake.refReads)
+	}
+}
+
+type readableDiscoverySource struct {
+	*discoverySource
+	presence github.BranchPresence
+	reads    []string
+}
+
+func (source *readableDiscoverySource) SubmittedBranch(_ context.Context, repo, branch string, _ github.BranchPRScope) (github.BranchPresence, error) {
+	source.reads = append(source.reads, repo+" "+branch)
+	return source.presence, nil
+}
+
+func newDiscoveryBranchPoll(t *testing.T, source github.Source) *branchPoll {
+	t.Helper()
+	bp := &branchPoll{now: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
+	clock := func() time.Time { return bp.now }
+	bp.eng = discoveryEngineWithConfig(t, operatedConfig(), clock, flow.SliceSpec{Title: "Example", Repo: "acme/app"})
+	bp.transport = &countingTransport{handlerTransport: handlerTransport{api.Handler(bp.eng)}}
+	bp.poller = github.Poller{Client: &api.Client{BaseURL: "http://example.com", Actor: "github", HTTP: &http.Client{Transport: bp.transport}},
+		Source: source, Now: clock, Reviews: settledReviews(&github.Snapshot{HeadSHA: "abc"})}
+	return bp
+}
+
+func discoveryErrors() map[string]struct {
+	err  error
+	note string
+} {
+	return map[string]struct {
+		err  error
+		note string
+	}{
+		"reused name": {
+			err:  &github.StaleBranchPRError{Repo: "acme/app", Branch: "metronome/I1.1", Stale: []github.StalePR{{Number: 7, Reason: "merged long ago"}}},
+			note: "I1.1: not adopting stale merged PR acme/app#7",
+		},
+		"different repository": {
+			err:  &github.BranchRepoMismatchError{Repo: "acme/app", Branch: "metronome/I1.1", Found: []string{"acme/renamed"}},
+			note: "acme/renamed",
+		},
+	}
+}
+
+func hasNote(res github.PollResult, note string) bool {
+	return slices.ContainsFunc(res.Notes, func(n string) bool { return strings.Contains(n, note) })
+}
+
+func TestPollAsksAboutMissingBranchWhenDiscoveryFindsAnotherPROnTheName(t *testing.T) {
+	for name, tc := range discoveryErrors() {
+		t.Run(name, func(t *testing.T) {
+			var lookup *github.PullRequest
+			source := &readableDiscoverySource{presence: github.BranchMissing, discoverySource: &discoverySource{lookup: func(_, _ string) (*github.PullRequest, error) {
+				if lookup != nil {
+					return lookup, nil
+				}
+				return nil, tc.err
+			}}}
+			bp := newDiscoveryBranchPoll(t, source)
+			res := bp.poll(t)
+			wantRecorded(t, res, "submitted-branch")
+			if !hasNote(res, tc.note) || slice(t, bp.eng).BranchMissing == nil || len(bp.openAsks()) != 0 {
+				t.Fatalf("first missing read: %+v %+v", res, slice(t, bp.eng).BranchMissing)
+			}
+			bp.now = bp.now.Add(10 * time.Minute)
+			res = pollWithoutWrites(t, bp.eng, bp.transport, func() github.PollResult { return bp.poll(t) })
+			if !hasNote(res, tc.note) || !hasNote(res, "grace") {
+				t.Fatalf("within grace: %v", res.Notes)
+			}
+			bp.now = bp.now.Add(5 * time.Minute)
+			res = bp.poll(t)
+			wantRecorded(t, res, "submitted-branch")
+			asks := bp.openAsks()
+			if len(asks) != 1 || !strings.Contains(asks[0].Question, "metronome/I1.1") || !hasNote(res, tc.note) {
+				t.Fatalf("want one ask after the grace, got %+v (notes %v)", asks, res.Notes)
+			}
+			for range 3 {
+				bp.now = bp.now.Add(time.Hour)
+				pollWithoutWrites(t, bp.eng, bp.transport, func() github.PollResult { return bp.poll(t) })
+			}
+			if len(bp.openAsks()) != 1 || len(source.reads) != 6 {
+				t.Fatalf("repeated rounds: asks %+v, reads %v", bp.openAsks(), source.reads)
+			}
+
+			lookup = &github.PullRequest{Snapshot: github.Snapshot{Repo: "acme/app", Number: 8, HeadSHA: "abc", State: github.PROpen}}
+			res = bp.poll(t)
+			wantRecorded(t, res, "pr-opened")
+			if _, err := bp.eng.Tick(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if after := slice(t, bp.eng); len(bp.openAsks()) != 0 || after.BranchMissing != nil || after.PR == nil || after.PR.Number != 8 || len(source.reads) != 6 {
+				t.Fatalf("ask not closed when the PR appeared: asks %+v, slice %+v", bp.openAsks(), after)
+			}
+		})
+	}
+}
+
+func TestPollClosesTheAskWhenTheBranchReappearsDespiteAnotherPROnTheName(t *testing.T) {
+	for name, tc := range discoveryErrors() {
+		t.Run(name, func(t *testing.T) {
+			source := &readableDiscoverySource{presence: github.BranchMissing, discoverySource: &discoverySource{lookup: func(_, _ string) (*github.PullRequest, error) { return nil, tc.err }}}
+			bp := newDiscoveryBranchPoll(t, source)
+			bp.poll(t)
+			bp.now = bp.now.Add(20 * time.Minute)
+			bp.poll(t)
+			if len(bp.openAsks()) != 1 {
+				t.Fatalf("want one ask, got %+v", bp.openAsks())
+			}
+			source.presence = github.BranchPresent
+			res := bp.poll(t)
+			wantRecorded(t, res, "submitted-branch")
+			if len(bp.openAsks()) != 0 || slice(t, bp.eng).BranchMissing != nil || !hasNote(res, tc.note) {
+				t.Fatalf("ask not closed when the branch reappeared: %+v %v", bp.openAsks(), res.Notes)
+			}
+			pollWithoutWrites(t, bp.eng, bp.transport, func() github.PollResult { return bp.poll(t) })
+		})
+	}
+}
+
+func TestPollRaisesNoAskWhenTheBranchExistsDespiteAnotherPROnTheName(t *testing.T) {
+	for name, tc := range discoveryErrors() {
+		t.Run(name, func(t *testing.T) {
+			source := &readableDiscoverySource{presence: github.BranchPresent, discoverySource: &discoverySource{lookup: func(_, _ string) (*github.PullRequest, error) { return nil, tc.err }}}
+			bp := newDiscoveryBranchPoll(t, source)
+			before := slice(t, bp.eng)
+			for range 3 {
+				res := pollWithoutWrites(t, bp.eng, bp.transport, func() github.PollResult { return bp.poll(t) })
+				if len(res.Errors) != 0 || len(res.Notes) != 1 || !strings.Contains(res.Notes[0], tc.note) {
+					t.Fatalf("notes %v, errors %v", res.Notes, res.Errors)
+				}
+				bp.now = bp.now.Add(time.Hour)
+			}
+			if after := slice(t, bp.eng); after.BranchMissing != nil || len(bp.openAsks()) != 0 || !reflect.DeepEqual(after, before) || len(source.reads) != 3 {
+				t.Fatalf("present branch: asks %+v, slice %+v, reads %v", bp.openAsks(), after, source.reads)
+			}
+		})
 	}
 }
