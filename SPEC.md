@@ -318,8 +318,8 @@ merge requirement.
   reserves Release capacity for tiers 2 and 3, `all` covers all tiers, and `none` skips Release so every
   tier finishes at its last merge. Switching to `none` leaves items in or waiting for Release on their
   existing path. An open release run can still report and raise its sign-off ask.
-  A tick fills free Release slots from each workstream's waiting queue in rank order, breaking ties by
-  item ID. This applies to scheduled, explicit, and pre-command ticks, and to items already waiting even
+  A tick fills free Release slots first from woken releases (see `waiting` below), then from each
+  workstream's waiting queue in rank order, breaking ties by item ID. This applies to scheduled, explicit, and pre-command ticks, and to items already waiting even
   if the current policy is `none`. Lowering a limit never revokes a slot. At runtime, an explicit increase,
   including one from clearing an override, fills in the settings command's commit.
   Once all PRs merge, a local or remote runner can claim an item holding a slot with a renewable lease
@@ -333,18 +333,23 @@ merge requirement.
   link (an absolute HTTP(S) URL without credentials, at most 500 bytes); an ask, link or wake on any other outcome
   is refused. A `waiting` report closes the run, frees the item's Release slot for the next waiting item, records
   the wake time on the item (`release_wake`) and raises no ask; the item stays `releasing` and no claim takes it
-  until the wake time passes. A claim after the wake takes a free Release slot again and clears the wake; while
-  every slot is held the claim is refused, and the slot is not reserved for the woken item. Ticks fill freed slots
-  only from the waiting queue, so in a busy workstream a woken release can be passed over until a claim finds a
-  slot free; it can still be finished by hand. A `needs_person`
+  until the wake time passes. Once the wake has passed, a woken release is offered a freed or free Release slot
+  before any item that has not started releasing, whether awaiting Release or an executing item that wants a
+  slot for a slice release or merge. When a slot frees, and on each tick, woken releases take free slots first,
+  in ascending wake-time order with ties broken by item ID, then the waiting queue fills what is left. The grant
+  is a `release_slot_taken` event, so it never exceeds the Release limit and adds no event type. A woken release
+  holding its slot keeps the wake until it is claimed; the claim clears it. A claim after the wake can also take
+  a free slot itself; while every slot is held the claim is refused, and the item's `release_wait` stays
+  `waiting` and says it is waiting for a free Release slot. A release whose wake has not passed holds no slot,
+  is never offered one and does not count toward Release usage. It can still be finished by hand. A `needs_person`
   report closes the run and raises one decide ask to the item owner that is not a failed-release ask: it offers no
   failed-release choices, and if the item already has an open ask no second ask is raised. The item keeps its
   slot, as after a failure, and the release is claimed again once the ask is answered. Neither outcome counts as
   a failure: it sets no `release_failure`, raises no failed-release ask and counts no stall. Neither signs the
   release off, finishes the item, or records an approval of the external gate. Slice releases accept only
   `released` and `failed`. Two rules differ from Deploy on purpose: a `needs_person` release keeps its slot,
-  because Release holds a WIP slot and Deploy does not, and a woken release competes for a slot rather than
-  being claimable at once. The new report fields and the `release_reported` `wake_at` field are forward-only
+  because Release holds a WIP slot and Deploy does not, and a woken release needs a Release slot rather than
+  being claimable at once, though it is offered a freed slot before an item that has not started releasing. The new report fields and the `release_reported` `wake_at` field are forward-only
   additions; a log written without them replays to the same state. An older binary replays a `waiting` or
   `needs_person` report as a successful one, so rolling back across them needs a pre-upgrade backup
   (see [operations](docs/operations.md)).

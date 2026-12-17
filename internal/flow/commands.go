@@ -2505,6 +2505,7 @@ func (d *decider) fillReleaseSlots(ws string, free int) {
 	if d.holdRelease || free <= 0 {
 		return
 	}
+	free = d.takeWokenReleaseSlots(ws, free)
 	free = d.takeQueuedRolloutSlots(ws, free)
 	var waiting []*Item
 	for _, w := range d.s.Items {
@@ -2517,8 +2518,33 @@ func (d *decider) fillReleaseSlots(ws string, free int) {
 	}
 }
 
+func (d *decider) takeWokenReleaseSlots(ws string, free int) int {
+	var woken []*Item
+	for _, w := range d.s.Items {
+		if w.Workstream == ws && d.wokenRelease(w) {
+			woken = append(woken, w)
+		}
+	}
+	sort.Slice(woken, func(i, j int) bool {
+		if !woken[i].ReleaseWake.Equal(woken[j].ReleaseWake) {
+			return woken[i].ReleaseWake.Before(woken[j].ReleaseWake)
+		}
+		return woken[i].ID < woken[j].ID
+	})
+	for _, it := range woken[:min(max(free, 0), len(woken))] {
+		d.takeReleaseSlot(it)
+		free--
+	}
+	return free
+}
+
+func (d *decider) wokenRelease(it *Item) bool {
+	return it.Status == ItemReleasing && !it.HoldsRelease && it.ReleaseRunID == "" && !it.ReleaseWake.IsZero() &&
+		!d.now.Before(it.ReleaseWake) && !d.releaseFinished[it.ID] && !d.releaseSlotTaken[it.ID]
+}
+
 func (d *decider) takeReleaseSlot(it *Item) {
-	if it.Status == ItemAwaitingRelease {
+	if it.Status == ItemAwaitingRelease || it.Status == ItemReleasing {
 		if d.releaseSlotTaken == nil {
 			d.releaseSlotTaken = map[string]bool{}
 		}
@@ -2757,12 +2783,17 @@ func (d *decider) tick() {
 	for _, it := range d.s.Items {
 		if d.holdsReleaseSlot(it) || d.releaseSlotTaken[it.ID] {
 			held[it.Workstream]++
+		} else if d.wokenRelease(it) {
+			if _, ok := waiting[it.Workstream]; !ok {
+				waiting[it.Workstream] = nil
+			}
 		} else if ((it.Status == ItemAwaitingRelease && !d.s.finishesWithRelease(it)) || d.wantsReleaseSlot(it)) && !parked[it.ID] {
 			waiting[it.Workstream] = append(waiting[it.Workstream], it)
 		}
 	}
 	for _, ws := range slices.Sorted(maps.Keys(waiting)) {
-		for _, it := range takeReleaseSlots(waiting[ws], d.s.Workstreams[ws].Limits().Release-held[ws]-d.s.rolloutSlots(ws)-d.rolloutTaken[ws]) {
+		free := d.takeWokenReleaseSlots(ws, d.s.Workstreams[ws].Limits().Release-held[ws]-d.s.rolloutSlots(ws)-d.rolloutTaken[ws])
+		for _, it := range takeReleaseSlots(waiting[ws], free) {
 			d.takeReleaseSlot(it)
 		}
 	}

@@ -324,7 +324,11 @@ func (s *State) releaseWait(it *Item) *ReleaseWait {
 		return &ReleaseWait{Kind: "slice", Text: "Waiting on the release of slice " + pending[0].ID}
 	}
 	if it.Status == ItemReleasing && !it.ReleaseWake.IsZero() && it.ReleaseRunID == "" {
-		wait := &ReleaseWait{Kind: ReleaseWaitWaiting, WakeAt: it.ReleaseWake, Text: "Release is waiting; it can be claimed again from " + it.ReleaseWake.UTC().Format(time.RFC3339)}
+		wake := it.ReleaseWake.UTC().Format(time.RFC3339)
+		wait := &ReleaseWait{Kind: ReleaseWaitWaiting, WakeAt: it.ReleaseWake, Text: "Release is waiting; it can be claimed again from " + wake}
+		if ws := s.Workstreams[it.Workstream]; !it.HoldsRelease && ws != nil && s.StageUsage(it.Workstream).Release >= ws.Limits().Release {
+			wait.Text = "Release is waiting for a free Release slot; it is offered the next one freed from " + wake
+		}
 		if last := it.LastRelease; last != nil {
 			wait.Link = last.Link
 			if last.Summary != "" {
