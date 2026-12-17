@@ -703,16 +703,36 @@ The board turns off transitions and animations when the browser prefers reduced 
 It takes the same `workstream`, `group`, `label` and `archived` parameters as `GET /v1/board`, returns 404 for an
 unknown workstream, and is open to exactly the readers of `/v1/board`: bearer readers, board sessions and anonymous
 readers when `anonymous_reads` is enabled. Run tokens cannot read it. A page holds 20 entries unless `limit` (1 to
-100) says otherwise, and `next`, when present, is the `cursor` for the following page. `how` (`all`, `deployed`,
-`released` or `dropped`) and `q` (case-insensitive text matched against the item's ID, ref, title and owner and
-the finish's actor, release run and drop reason) filter before paging, so they apply across pages. `total` counts
-every finish in the window and `matching` counts those that pass the filters. Each entry carries the item as
-`/v1/board` shows it, `at`, `how`, `by`, and either `released` (`run`, the release run when there is one, and
-`signed_off_by`, the person who signed it off or finished it by hand, absent when the run's report finished it with
-no sign-off asked) or `dropped` (`by` and `reason`). An item is deployed when it finishes without a release, released
-when its release finishes by sign-off, report or by hand, and dropped when its last slice, its plan, its failed
-release or its archived workstream drops it. The finish is recorded from the event that finished the item, so
-replaying the log rebuilds it. Drops recorded before drop events carried a reason show no reason.
+100) says otherwise, and `next`, when present, is the `cursor` for the following page. `how` (`all`, `merged`,
+`deployed`, `released` or `dropped`), `basis` (`all`, `merged-only`, `confirmed-by-person` or `verified-by-runner`)
+and `q` (case-insensitive text matched against the item's ID, ref, title and owner and the finish's actor, release
+run and drop reason) filter before paging, so they apply across pages; any other `how` or `basis` is refused with 400.
+`total` counts every finish in the window and `matching` counts those that pass the filters. Each entry carries the
+item as `/v1/board` shows it, `at`, `how`, `basis`, `by`, and either `released` (`run`, the release run when there is
+one, and `signed_off_by`, the person who signed it off or finished it by hand, absent when the run's report finished
+it with no sign-off asked) or `dropped` (`by` and `reason`). An item is merged when it finishes on its last merge with
+no recorded deploy, deployed only when a recorded deploy finished it (a deploy watcher's done verdict or a deploy
+recorded by hand), released when its release finishes by sign-off, report or by hand or, under the per-slice release
+gate, when it finishes on its last merge with no recorded deploy after its release slices were released, and dropped when its last
+slice, its plan, its failed release or its archived workstream drops it. `how` changed: a merge-only finish used to
+read `deployed` and now reads `merged`, for items finished before and after the change alike, so `how=deployed` no
+longer matches merge-only finishes.
+
+`basis` says what Done rests on, and is absent on dropped finishes. It is `verified-by-runner` when a runner recorded
+a successful check: a deploy watcher's done verdict, or a release run whose report outcome was `released` and which
+finished the release (with or without a sign-off after it). It is `confirmed-by-person` when a person recorded the
+deploy by hand, or finished or signed off the release with no successful runner report behind it; a failed release
+report never counts as a runner's check. An item the per-slice release gate finished, with no recorded deploy and no
+item release, rests on its released slices that were not dropped: `verified-by-runner` when each slice's last release
+report outcome was `released`, and `confirmed-by-person` when a person finished any of them by hand after a failed or
+missing report. Otherwise it is `merged-only`. `basis` is separate from `how` (which stage
+finished the item) and from `signed_off_by` (who signed): it never names a person, and a release a runner verified
+and a person then signed off has `basis` `verified-by-runner` and `signed_off_by` set. Items on `/v1/board` carry the
+same value as `finish_basis`, from the same derivation, and `metronome finished` prints the served value without
+reclassifying it. The finish is recorded from the event that finished the item, and `how` and `basis` are derived
+when read from the item's finish, deploy record, last release report and its slices' last release reports, which no event field adds to, so replaying
+an unchanged log rebuilds the same values. A release report recorded before reports carried an evidence link is
+classified by its outcome alone. Drops recorded before drop events carried a reason show no reason.
 Without a saved choice, the board follows `prefers-color-scheme` and leaves `data-theme` unset on the document root.
 The Light/Dark switch stores `light` or `dark` in `localStorage` under `metronome.theme` and sets `data-theme` to
 that choice, including on reload. The switch labels the mode it will select.

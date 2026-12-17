@@ -43,7 +43,7 @@ const titles = [
 ];
 
 export type RefineRunner = { name: string; where: 'cloud' | 'local'; note: string };
-export type Finished = { itemId: string; at: string; how: 'deployed' | 'released' | 'dropped'; line: string };
+export type Finished = { itemId: string; at: string; how: 'merged' | 'deployed' | 'released' | 'dropped'; line: string };
 export type SyntheticBoard = {
   board: Board; releases: PlannedRelease[]; deploys: DeployEntry[]; releaseOf: Record<string, string>; monitors: Monitor[]; runners: RefineRunner[]; finished: Finished[];
 };

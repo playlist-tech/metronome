@@ -172,16 +172,16 @@ func TestFinishedEachWayOfFinishing(t *testing.T) {
 	for _, entry := range page.Finished {
 		byID[entry.Item.ID] = entry
 	}
-	if e := byID["I1"]; e.How != "deployed" || !e.At.Equal(deployedAt) || e.Item.Ref != "ACME-1" || e.Item.Status != flow.ItemDone || e.Released != nil || e.Dropped != nil {
+	if e := byID["I1"]; e.How != "merged" || e.Basis != flow.BasisMergedOnly || !e.At.Equal(deployedAt) || e.Item.Ref != "ACME-1" || e.Item.Status != flow.ItemDone || e.Released != nil || e.Dropped != nil {
 		t.Fatalf("deployed entry: %+v", e)
 	}
-	if e := byID["I2"]; e.How != "released" || !e.At.Equal(releasedAt) || e.Released == nil || e.Released.Run != run || e.Released.SignedOffBy != "pat" || e.Dropped != nil {
+	if e := byID["I2"]; e.How != "released" || e.Basis != flow.BasisVerifiedByRunner || !e.At.Equal(releasedAt) || e.Released == nil || e.Released.Run != run || e.Released.SignedOffBy != "pat" || e.Dropped != nil {
 		t.Fatalf("released entry: %+v", e)
 	}
-	if e := byID["I6"]; e.How != "released" || e.Released == nil || e.Released.Run != "" || e.Released.SignedOffBy != "operator" {
+	if e := byID["I6"]; e.How != "released" || e.Basis != flow.BasisConfirmedByPerson || e.Released == nil || e.Released.Run != "" || e.Released.SignedOffBy != "operator" {
 		t.Fatalf("released by hand entry: %+v", e)
 	}
-	if e := byID["I3"]; e.How != "dropped" || e.Item.Status != flow.ItemDropped || e.Dropped == nil || e.Dropped.By != "pat" || e.Dropped.Reason != "covered by ACME-1" || e.Released != nil {
+	if e := byID["I3"]; e.How != "dropped" || e.Basis != "" || e.Item.Status != flow.ItemDropped || e.Dropped == nil || e.Dropped.By != "pat" || e.Dropped.Reason != "covered by ACME-1" || e.Released != nil {
 		t.Fatalf("dropped slice entry: %+v", e)
 	}
 	if e := byID["I4"]; e.How != "dropped" || e.Dropped == nil || e.Dropped.By != "operator" || e.Dropped.Reason != "" {
@@ -191,7 +191,7 @@ func TestFinishedEachWayOfFinishing(t *testing.T) {
 		t.Fatalf("dropped release entry: %+v", e)
 	}
 
-	for how, want := range map[string]string{"deployed": "[I1]", "released": "[I6 I2]", "dropped": "[I5 I4 I3]", "all": "[I6 I5 I4 I3 I2 I1]"} {
+	for how, want := range map[string]string{"merged": "[I1]", "deployed": "[]", "released": "[I6 I2]", "dropped": "[I5 I4 I3]", "all": "[I6 I5 I4 I3 I2 I1]"} {
 		_, filtered, _ := getFinished(t, svc, url.Values{"workstream": {"default"}, "how": {how}}, nil)
 		var ids []string
 		for _, entry := range filtered.Finished {
@@ -201,8 +201,127 @@ func TestFinishedEachWayOfFinishing(t *testing.T) {
 			t.Fatalf("how=%s: %v total %d matching %d", how, ids, filtered.Total, filtered.Matching)
 		}
 	}
+	for basis, want := range map[string]string{flow.BasisMergedOnly: "[I1]", flow.BasisConfirmedByPerson: "[I6]", flow.BasisVerifiedByRunner: "[I2]", "all": "[I6 I5 I4 I3 I2 I1]"} {
+		_, filtered, _ := getFinished(t, svc, url.Values{"workstream": {"default"}, "basis": {basis}}, nil)
+		var ids []string
+		for _, entry := range filtered.Finished {
+			ids = append(ids, entry.Item.ID)
+		}
+		if fmt.Sprint(ids) != want || filtered.Total != 6 || filtered.Matching != len(ids) {
+			t.Fatalf("basis=%s: %v total %d matching %d", basis, ids, filtered.Total, filtered.Matching)
+		}
+	}
+	wantBasisParity(t, svc, page)
 	if _, searched, _ := getFinished(t, svc, url.Values{"workstream": {"default"}, "q": {"COVERED by"}}, nil); searched.Matching != 1 || searched.Finished[0].Item.ID != "I3" {
 		t.Fatalf("search by drop reason: %+v", searched)
+	}
+
+	replayed, err := flow.NewEngine(ctx, operatedConfig(), f.storage, func() time.Time { return f.now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay := api.NewService()
+	replay.Ready(replayed, f.storage)
+	_, again, _ := getFinished(t, replay, url.Values{"workstream": {"default"}}, nil)
+	first, _ := json.Marshal(page)
+	second, _ := json.Marshal(again)
+	if string(first) != string(second) {
+		t.Fatalf("replay changed the read:\n%s\n%s", first, second)
+	}
+}
+
+func wantBasisParity(t *testing.T, handler http.Handler, page api.FinishedPage) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/board?workstream=default", nil))
+	var board api.Board
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &board) != nil {
+		t.Fatalf("board: %d %s", rec.Code, rec.Body)
+	}
+	items := map[string]flow.Item{}
+	for _, it := range board.Items {
+		items[it.ID] = it
+	}
+	for _, entry := range page.Finished {
+		if it, found := items[entry.Item.ID]; !found || it.FinishBasis != entry.Basis || entry.Item.FinishBasis != entry.Basis {
+			t.Fatalf("%s basis: finished %q, finished item %q, board %q", entry.Item.ID, entry.Basis, entry.Item.FinishBasis, it.FinishBasis)
+		}
+	}
+}
+
+func TestFinishedBasisFromDeploys(t *testing.T) {
+	f := newFinishedFixture(t)
+	ctx := t.Context()
+	one := 1
+	var backlog []flow.BacklogItem
+	for n := 1; n <= 5; n++ {
+		backlog = append(backlog, flow.BacklogItem{Ref: fmt.Sprintf("ACME-%d", n), Title: "Deployed work", Owner: "pat", PredictedTier: &one, Slices: []flow.SliceSpec{{Title: "API", Repo: "acme/app"}}})
+	}
+	f.ok(f.eng.SyncBacklog(ctx, "pat", "", "default", backlog))
+	f.ok(f.eng.PRMerged(ctx, "github", "", f.approved("I1", 1), "rev"))
+	f.tick()
+	f.ok(f.eng.SetReleaseSettings(ctx, "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{Deploy: new(true)}))
+	for n := 2; n <= 5; n++ {
+		f.ok(f.eng.PRMerged(ctx, "github", "", f.approved(fmt.Sprintf("I%d", n), n), "rev"))
+	}
+	f.ok(f.eng.RecordDeploy(ctx, "pat", "", "I2", "https://example.com/deploys/2", ""))
+	f.tick()
+	f.ok(f.eng.RecordDeploy(ctx, "pat", "", "I3", "", "ran the script"))
+	f.tick()
+	claim := f.must(f.eng.ClaimDeploy(ctx, "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+	run, items, found := flow.DeployClaimFrom(claim)
+	if !found || len(items) != 2 {
+		t.Fatalf("deploy claim: %+v %v", run, items)
+	}
+	grant, err := f.eng.RunGrant(claim.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := flow.DeployResult{Verdict: flow.VerdictDone, Summary: "Build 41 is healthy", Build: "41", Link: "https://example.com/pipelines/41", Evidence: []string{"https://example.com/pipelines/41/health"}}
+	f.ok(f.eng.ReportDeploy(flow.WithRunGrant(ctx, grant), "pat", "", run.RunID, result, false))
+
+	svc := finishedService(f)
+	_, page, body := getFinished(t, svc, url.Values{"workstream": {"default"}}, nil)
+	got := map[string]string{}
+	for _, entry := range page.Finished {
+		got[entry.Item.ID] = entry.How + "/" + entry.Basis
+	}
+	want := map[string]string{"I1": "merged/merged-only", "I2": "deployed/confirmed-by-person", "I3": "deployed/confirmed-by-person", "I4": "deployed/verified-by-runner", "I5": "deployed/verified-by-runner"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("finishes %v, want %v: %s", got, want, body)
+	}
+	wantBasisParity(t, svc, page)
+
+	for _, test := range []struct {
+		query url.Values
+		want  string
+	}{
+		{url.Values{"how": {"deployed"}, "basis": {flow.BasisConfirmedByPerson}}, "[I3 I2]"},
+		{url.Values{"how": {"deployed"}}, "[I4 I5 I3 I2]"},
+		{url.Values{"basis": {flow.BasisVerifiedByRunner}}, "[I4 I5]"},
+		{url.Values{"how": {"merged"}, "basis": {flow.BasisVerifiedByRunner}}, "[]"},
+	} {
+		test.query.Set("workstream", "default")
+		test.query.Set("limit", "1")
+		var ids []string
+		matching := -1
+		for {
+			_, page, body := getFinished(t, svc, test.query, nil)
+			if matching >= 0 && page.Matching != matching {
+				t.Fatalf("%v: matching changed across pages: %s", test.query, body)
+			}
+			matching = page.Matching
+			for _, entry := range page.Finished {
+				ids = append(ids, entry.Item.ID)
+			}
+			if page.Next == "" {
+				break
+			}
+			test.query.Set("cursor", page.Next)
+		}
+		if fmt.Sprint(ids) != test.want || matching != len(ids) {
+			t.Errorf("%v: %v matching %d, want %s", test.query, ids, matching, test.want)
+		}
 	}
 
 	replayed, err := flow.NewEngine(ctx, operatedConfig(), f.storage, func() time.Time { return f.now })
@@ -236,7 +355,7 @@ func TestFinishedRunReportWithoutSignoff(t *testing.T) {
 	if code != http.StatusOK || len(page.Finished) != 1 {
 		t.Fatalf("%d %s", code, body)
 	}
-	if e := page.Finished[0]; e.How != "released" || e.Released == nil || e.Released.Run != run || e.Released.SignedOffBy != "" || e.By != "releaser" {
+	if e := page.Finished[0]; e.How != "released" || e.Basis != flow.BasisVerifiedByRunner || e.Released == nil || e.Released.Run != run || e.Released.SignedOffBy != "" || e.By != "releaser" {
 		t.Fatalf("run-finished entry claims a sign-off: %s", body)
 	}
 }
@@ -309,7 +428,7 @@ func TestFinishedPaging(t *testing.T) {
 		t.Fatalf("search across pages: %v", needles)
 	}
 
-	for _, query := range []url.Values{{"limit": {"0"}}, {"limit": {"101"}}, {"limit": {"x"}}, {"cursor": {"not-a-cursor"}}, {"how": {"shipped"}}} {
+	for _, query := range []url.Values{{"limit": {"0"}}, {"limit": {"101"}}, {"limit": {"x"}}, {"cursor": {"not-a-cursor"}}, {"how": {"shipped"}}, {"how": {"merged-only"}}, {"basis": {"merged"}}, {"basis": {"deployed"}}} {
 		if code, _, body := getFinished(t, svc, query, nil); code != http.StatusBadRequest {
 			t.Errorf("%v: %d %s", query, code, body)
 		}
