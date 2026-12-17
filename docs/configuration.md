@@ -971,6 +971,12 @@ for chart checks and image upgrades.
   `metronome workstream set NAME --release-deploy-retry-limit N`; see
   [Choosing how a failed deploy continues](runners.md#choosing-how-a-failed-deploy-continues). Recording it is
   forward-only, like `slice_gate`.
+  `deploy_auto_run_again` (default `false`, setting `release.deploy_auto_run_again`) lets Metronome accept
+  `run-again` on a failed deploy itself when the deploy watcher's result recommends `run-again`, at most once per
+  merged build, recording each acceptance with the recommending run; with it off nothing is accepted automatically.
+  Set it with `metronome workstream set NAME --release-deploy-auto-run-again true|false`; see
+  [Choosing how a failed deploy continues](runners.md#choosing-how-a-failed-deploy-continues). Recording it is
+  forward-only, like `slice_gate`.
   Three settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
   settings JSON while unset: `finish` (`deploy`, the default, or `release`) says whether items in a planned
   release finish on the item-level path or when their release is signed off; `rollout_person_tiers` (`none`,

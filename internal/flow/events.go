@@ -2208,7 +2208,7 @@ func (s *State) apply(e Event) error {
 			sl.HoldsReview, sl.HoldsExecute = false, false
 			sl.holdSavedReview = false
 		}
-	case EvDeployStarted, EvDeployClaimed, EvDeployReported, EvDeployRecorded, EvItemRolloutUpdated:
+	case EvDeployStarted, EvDeployClaimed, EvDeployReported, EvDeployRecorded, EvDeployRunAgainAccepted, EvItemRolloutUpdated:
 		return s.applyDeploy(e)
 	case EvReleaseReported:
 		return s.applyReleaseReported(e)

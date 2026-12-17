@@ -124,6 +124,7 @@ Workstreams:
   workstream set NAME --release-slice-gate true|false  reserved for the slice release gate; true is refused for now
   workstream set NAME --release-deploy true|false      serve Release through the Deploy stage (see docs/runners.md#deploy-work)
   workstream set NAME --release-deploy-retry-limit N   withdraw run-again after N identical failed deploys of one build (default 2, 0 turns it off)
+  workstream set NAME --release-deploy-auto-run-again true|false  accept a deploy watcher's run-again recommendation once per build (default false)
   workstream set NAME --inherit FIELD,...  clear workstream overrides
   workstream set NAME --plan-approval always|never|human-from-tier:N  set the plan gate
   workstream set NAME --changes-requested on|off --fix-command TEXT --quiet-period 10m --trust auto|all|write|approvers|LOGIN,... --trusted-bots LOGIN,...
@@ -2779,7 +2780,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	mergeCounts := map[string]**int{"rework-run-cap": &merge.ReworkRunCap, "rework-budget": &merge.ReworkBudget}
 	mergeCountFlags := map[string]*string{}
 	var landOlderFirst, landBeforeDependents *string
-	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, releaseDeployRetryLimit, planApproval, inherit, readyRequires, promoteDrafts, promotionFailures, resolve *string
+	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, releaseDeployRetryLimit, releaseDeployAutoRunAgain, planApproval, inherit, readyRequires, promoteDrafts, promotionFailures, resolve *string
 	reviewLists := map[string]**[]string{
 		"trusted-bots": &settings.TrustedBots, "required-ai-reviewers": &settings.RequiredAIReviewers, "fallback-approvers": &settings.FallbackApprovers,
 		"approval-checks": &settings.ApprovalChecks,
@@ -2794,6 +2795,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		releaseSliceGate = fs.String("release-slice-gate", "", "")
 		releaseDeploy = fs.String("release-deploy", "", "")
 		releaseDeployRetryLimit = fs.String("release-deploy-retry-limit", "", "")
+		releaseDeployAutoRunAgain = fs.String("release-deploy-auto-run-again", "", "")
 		planApproval = fs.String("plan-approval", "", "")
 		for name := range mergeValues {
 			mergeFlags[name] = fs.String(name, "", "")
@@ -2885,6 +2887,9 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 					limit = -1
 				}
 				release.DeployRetryLimit = &limit
+			case "release-deploy-auto-run-again":
+				releaseFlags++
+				release.DeployAutoRunAgain = new(*releaseDeployAutoRunAgain == "true")
 			}
 			planGateSet = planGateSet || f.Name == "plan-approval"
 			inheritSet = inheritSet || f.Name == "inherit"
@@ -2963,10 +2968,13 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		}
 		if releaseFlags > 0 {
 			if fs.NFlag() != releaseFlags {
-				return usagef("--release-claim-tiers, --release-slice-gate, --release-deploy and --release-deploy-retry-limit cannot be combined with other settings")
+				return usagef("--release-claim-tiers, --release-slice-gate, --release-deploy, --release-deploy-retry-limit and --release-deploy-auto-run-again cannot be combined with other settings")
 			}
 			if release.Deploy != nil && *releaseDeploy != "true" && *releaseDeploy != "false" {
 				return usagef("--release-deploy must be true or false")
+			}
+			if release.DeployAutoRunAgain != nil && *releaseDeployAutoRunAgain != "true" && *releaseDeployAutoRunAgain != "false" {
+				return usagef("--release-deploy-auto-run-again must be true or false")
 			}
 			if release.SliceGate != nil && *releaseSliceGate != "true" && *releaseSliceGate != "false" {
 				return usagef("--release-slice-gate must be true or false")
