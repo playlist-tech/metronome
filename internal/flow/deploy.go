@@ -244,6 +244,32 @@ type DeployRecord struct {
 	failurePending bool
 }
 
+// DeployRepair is the time from an item's first failed deploy result to the next done deploy.
+type DeployRepair struct {
+	FailedAt   time.Time `json:"failed_at"`
+	RepairedAt time.Time `json:"repaired_at"`
+	Seconds    int64     `json:"seconds"`
+}
+
+func (it *Item) deployRepair() *DeployRepair {
+	if it.deployFailedAt.IsZero() || it.deployRepairedAt.IsZero() {
+		return nil
+	}
+	return &DeployRepair{FailedAt: it.deployFailedAt, RepairedAt: it.deployRepairedAt, Seconds: int64(it.deployRepairedAt.Sub(it.deployFailedAt) / time.Second)}
+}
+
+func (it *Item) noteDeployVerdict(verdict AdapterVerdict, at time.Time) {
+	if !it.deployRepairedAt.IsZero() {
+		return
+	}
+	switch {
+	case verdict == VerdictFailed && it.deployFailedAt.IsZero():
+		it.deployFailedAt = at
+	case verdict == VerdictDone && !it.deployFailedAt.IsZero():
+		it.deployRepairedAt = at
+	}
+}
+
 func (s *State) deployOn(workstream string) bool {
 	ws := s.Workstreams[workstream]
 	return ws != nil && ws.ReleaseSettings().Deploy
@@ -636,6 +662,7 @@ func (s *State) applyDeploy(e Event) error {
 			rec.Verdict, rec.Summary, rec.Build, rec.Evidence, rec.At = p.Result.Verdict, p.Result.Summary, p.Result.Build, slices.Clone(p.Result.Evidence), e.At
 			rec.Stalls, rec.Wake, rec.Manual, rec.Answered, rec.By = 0, p.WakeAt, false, false, ""
 			rec.Failure, rec.failurePending = "", p.Result.Verdict == VerdictFailed
+			it.noteDeployVerdict(p.Result.Verdict, e.At)
 			by := ""
 			if run := s.Runs[p.RunID]; run != nil {
 				by = run.RunnerID
@@ -668,6 +695,7 @@ func (s *State) applyDeploy(e Event) error {
 			rec.Evidence = []string{p.Link}
 		}
 		rec.Status = StageStatus{State: StageDone, Line: line, By: p.By, Link: p.Link}
+		it.noteDeployVerdict(VerdictDone, e.At)
 	}
 	return nil
 }
