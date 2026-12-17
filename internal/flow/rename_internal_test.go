@@ -311,7 +311,7 @@ func renameFieldClassification() map[string]string {
 			Slice.AutoMergeHoldAsk{struct} Slice.AutoMergeHold{struct} Slice.AutoMergeVeto{struct}
 			AutoApproval.Gate{struct} BaselineSlice.SliceSpec{struct} CriteriaChange.Target{struct}
 			CriteriaMetadata.CriteriaHistory[]{struct} DispatcherSpec.DispatcherSettings{struct} DispatcherSpec.SourceSpec{struct}
-			Event.Auth{struct} Flag.DroppedPR{struct} Flag.Subject{struct} Flag.raisedBasis{struct} Handoff.Previous{value}{struct}
+			Event.Auth{struct} Flag.DroppedPR{struct} Flag.Retry{struct} Flag.Subject{struct} Flag.raisedBasis{struct} Handoff.Previous{value}{struct}
 			Item.Amend{struct} Item.ApprovalOverrides[]{struct} Item.Assignment{struct}
 			Item.AutoApproval{struct} Item.CriteriaMetadata{struct} Item.Decisions[]{struct}
 			Item.Dependencies[]{struct} Item.LastRelease{struct} Slice.LastRelease{struct} Item.PRObserved[]{struct}
@@ -407,7 +407,7 @@ func renameFieldClassification() map[string]string {
 			AutoMergeVeto.Reason SliceHistory.AutoMergeVetoReason
 			CriteriaChange.Criteria[] CriteriaChange.PreviousCriteria[] CriteriaChange.Reason CriteriaMetadata.CriteriaRevisedReason
 			DecisionAnswer.Answer DecisionAnswer.Assumed DecisionAnswer.Question DecisionChange.Answer
-			DecisionChange.Previous DecisionOverride.Answer Flag.Answer Flag.Question
+			DecisionChange.Previous DecisionOverride.Answer Flag.Answer Flag.Question FlagRetry.Reason
 			Handoff.Note HeadAttempt.Detail HeldThread.URL HistoryAsk.Answer
 			HistoryAsk.Question HistoryCommand.Text HistoryCommand.URL HistoryHandoff.Note
 			Item.Criteria[] Item.Details Item.Intent Item.SendBackReason Item.SendBacks[]{struct}
@@ -457,7 +457,7 @@ func renameFieldClassification() map[string]string {
 			CriteriaChange.Origin CriteriaMetadata.CriteriaRevisedBy DecisionAnswer.AnsweredBy DispatcherRef.Name
 			PendingDispatcherUpdate.AffectedRuns[] DispatcherCancellation.RunID DispatcherCancellation.Task DispatcherCancellation.State DispatcherCancellation.Detail UnconfirmedRemoteHold.RunID UnconfirmedRemoteHold.Task DispatcherRef.Origin DispatcherRef.Workstream DispatcherSettings.Idle DispatcherSettings.MaxIdle
 			DispatcherSettings.PRBase DispatcherSettings.Poll DispatcherSettings.Runner DispatcherSettings.Stage PublisherSpec.Stage
-			DroppedPRObservation.SliceID Flag.AnsweredBy Flag.Ask Flag.ID
+			DroppedPRObservation.SliceID Flag.AnsweredBy Flag.Ask Flag.ID FlagRetry.By
 			Flag.Outcome Flag.Owner Flag.resolution Flag.itemID Handoff.By
 			Handoff.From Handoff.ID Handoff.Items[] Handoff.Previous{key}
 			Handoff.To Handoff.Workstream HeadAttempt.BaseSHA HeadAttempt.Guard HeadAttempt.HeadSHA
