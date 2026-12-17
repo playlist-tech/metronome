@@ -354,7 +354,7 @@ func newTeamNotifyFixture(t *testing.T, batch int) *teamNotifyFixture {
 	fixture.flowConfig.Operators = []string{"operator"}
 	fixture.source = &teamPRReads{prs: map[string]*github.PullRequest{}, fails: map[string]bool{}}
 	var err error
-	fixture.storage, err = store.OpenSQLite(t.Context(), filepath.Join(fixture.dir, "team.db"))
+	fixture.storage, err = openFixtureSQLite(t, filepath.Join(fixture.dir, "team.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
