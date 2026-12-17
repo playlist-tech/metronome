@@ -712,6 +712,14 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 		}
 		p.mergeEffects(ctx, current, snap, settings, res, &read)
 	}
+	if ok && open && !snap.Draft {
+		current, err := p.cachedSlice(ctx, res, sl.ID)
+		if err != nil {
+			res.Errors = append(res.Errors, err.Error())
+			return
+		}
+		p.carryChecksFeedback(ctx, current, snap, &read, res)
+	}
 	if ok && snap != nil && !merged {
 		if current, err := p.cachedSlice(ctx, res, sl.ID); err != nil {
 			res.Errors = append(res.Errors, err.Error())

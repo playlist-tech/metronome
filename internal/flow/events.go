@@ -2012,6 +2012,12 @@ func (s *State) apply(e Event) error {
 		if sl == nil {
 			return errUnknown("slice", p.SliceID)
 		}
+		if p.Trigger == ReviewTriggerChecks {
+			sl.ReviewComments = p.Comments
+			sl.setReviewOverflow(p.Overflow, p.OverflowOmitted)
+			sl.Version++
+			break
+		}
 		if sl.Status == SliceApproved {
 			sl.keptApproval = keptApproval{Head: sl.PR.ApprovedSHA, By: sl.PR.ApprovedBy, Kind: sl.PR.ApprovedKind, Standing: true}
 		} else if !sl.keptApproval.Standing {
