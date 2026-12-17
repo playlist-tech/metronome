@@ -235,7 +235,7 @@ func (d *decider) deployRevert(it *Item, failure *Flag, text string) error {
 	var merged []*PR
 	var reverts []string
 	for i, id := range it.Slices {
-		if sl := d.s.Slices[id]; sl.Status == SliceMerged && sl.PR != nil && !it.isRevertSlice(i) {
+		if sl := d.s.Slices[id]; sl.Status == SliceMerged && sl.PR != nil && !it.isRevertSlice(i) && !it.undoneByRevert(i) {
 			merged = append(merged, sl.PR)
 			reverts = append(reverts, fmt.Sprintf("%s#%d", sl.PR.Repo, sl.PR.Number))
 		}
@@ -281,6 +281,17 @@ func (it *Item) isRevertSlice(index int) bool {
 		}
 	}
 	return revert
+}
+
+// undoneByRevert reports whether a revert that starts after the slice has already merged to undo it.
+// A deploy only fails again once every slice has merged, so each revert covered every slice before its start.
+func (it *Item) undoneByRevert(index int) bool {
+	for _, f := range it.followUps {
+		if f.revert && f.from > index {
+			return true
+		}
+	}
+	return false
 }
 
 func revertSpec(summary, repo, notes string) SliceSpec {
