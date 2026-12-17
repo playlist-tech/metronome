@@ -121,6 +121,37 @@ func TestFeatureFlagCleanupWaitsForAProductionReadOfEveryone(t *testing.T) {
 	p.wantHeld(p.runs()["FF1"].Cleanup.ItemID)
 }
 
+func TestFeatureFlagCleanupRestartsTheWaitWhenAProductionReadShowsARollback(t *testing.T) {
+	p := createFlagProvider(t, "staging")
+	soak := "48h"
+	p.h.ok(p.h.eng.SetReleaseSettings(ctx(), "operator", "", "default", flow.PartialReleaseSettings{CleanupSoak: &soak}))
+	p.createdItem("ACME-1", "new-export", 3)
+	cleanup := p.runs()["FF1"].Cleanup.ItemID
+	read := func(mode, id, state string) {
+		t.Helper()
+		p.mode(mode)
+		p.h.ok(p.h.eng.PRMerged(ctx(), "github", "", p.h.claimAndApprove(), ""))
+		if p.run() != 1 || p.runs()[id].Request.Action != flow.FeatureFlagRead || p.runs()[id].Request.Environment != "production" || p.runs()[id].Result.State != state {
+			t.Fatalf("the production read %s = %+v", id, p.runs()[id])
+		}
+	}
+	read("everyone", "FF2", "everyone")
+	p.h.clock.advance(24 * time.Hour)
+	read("done", "FF3", "on")
+	p.h.clock.advance(24 * time.Hour)
+	p.h.ok(p.h.eng.Tick(ctx()))
+	p.wantHeld(cleanup)
+	read("everyone", "FF4", "everyone")
+	p.h.clock.advance(47 * time.Hour)
+	p.h.ok(p.h.eng.Tick(ctx()))
+	p.wantHeld(cleanup)
+	p.h.clock.advance(time.Hour)
+	p.h.ok(p.h.eng.Tick(ctx()))
+	if it := p.h.item(cleanup); it.Status != flow.ItemReady || !strings.Contains(p.runs()["FF1"].Cleanup.Ready, "the provider read everyone in production (FF4)") {
+		t.Fatalf("cleanup item = %s, ready %q", it.Status, p.runs()["FF1"].Cleanup.Ready)
+	}
+}
+
 func TestFeatureFlagCleanupBecomesReadyWhenTheOwnerSaysItIsRolledOut(t *testing.T) {
 	p := createFlagProvider(t, "staging")
 	soak := "0s"
@@ -192,8 +223,9 @@ func (h *harness) events(kind string) int {
 }
 
 func TestFeatureFlagDroppedWorkAsksTheOwnerOnce(t *testing.T) {
-	for _, answer := range []string{"keep", "Clean up now"} {
-		t.Run(answer, func(t *testing.T) {
+	for _, tc := range []struct{ answer, by string }{{"keep", "pat"}, {"Clean up now", "pat"}, {"Clean up now", "operator"}, {"clean up now", "sam"}} {
+		answer := tc.answer
+		t.Run(answer+" by "+tc.by, func(t *testing.T) {
 			p := createFlagProvider(t, "staging")
 			p.createdItem("ACME-1", "new-export", 1)
 			cleanup := p.runs()["FF1"].Cleanup.ItemID
@@ -215,14 +247,14 @@ func TestFeatureFlagDroppedWorkAsksTheOwnerOnce(t *testing.T) {
 				t.Fatalf("asks after the drop = %+v", asks)
 			}
 			p.wantHeld(cleanup)
-			p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", asks[0].ID, answer))
+			p.h.ok(p.h.eng.ResolveFlag(ctx(), tc.by, "", asks[0].ID, answer))
 			for range 3 {
 				p.h.clock.advance(time.Hour)
 				p.h.ok(p.h.eng.Tick(ctx()))
 			}
-			if answer == "keep" {
+			if answer == "keep" || tc.by == "sam" {
 				p.wantHeld(cleanup)
-			} else if it := p.h.item(cleanup); it.Status != flow.ItemReady || !strings.Contains(p.runs()["FF1"].Cleanup.Ready, "pat chose to clean up now") {
+			} else if it := p.h.item(cleanup); it.Status != flow.ItemReady || !strings.Contains(p.runs()["FF1"].Cleanup.Ready, tc.by+" chose to clean up now") {
 				t.Fatalf("cleanup item = %s ready %q", it.Status, p.runs()["FF1"].Cleanup.Ready)
 			}
 			if len(p.openAsks(flow.AskDecide)) != 0 || p.events(flow.EvFeatureFlagCleanupAsked) != 1 {

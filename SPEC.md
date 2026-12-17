@@ -5164,14 +5164,15 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
 - Ready: a tick makes the item ready once the flag is fully rolled out and `release.cleanup_soak` (default
   `168h`) has passed since then, and records `feature_flag_cleanup_ready` with the reason. Fully rolled out is the
   earliest signal at or after the `create` reported done: its planned release, unless abandoned, finishing a
-  rollout whose last step reaches everyone; a done `read` in `production` whose state is `everyone` or `100%`; or
+  rollout whose last step reaches everyone; a done `read` in `production` whose state is `everyone` or `100%`,
+  counted from the first such read since the latest `production` read of any other state, which resets the wait; or
   the cleanup item's owner (or an instance operator who is not the owner) saying so through
   `POST /v1/items/{id}/feature-flag-rolled-out`, recorded as `feature_flag_rolled_out`. With
   `release.cleanup_to_top` on, a ready item goes to the top of the Backlog.
 - Dropped work: if the item that created the flag is dropped, or its planned release is abandoned, while the
   cleanup item is still held, a tick raises exactly one decide ask to the cleanup item's owner, recorded as
-  `feature_flag_cleanup_asked`. Answering `clean up now` makes the item ready; any other answer keeps the flag
-  and leaves the item on hold, and nothing asks again. An ask still open when the item becomes ready is closed.
+  `feature_flag_cleanup_asked`. Answering `clean up now` makes the item ready when the answerer is the item's
+  owner or an instance operator; any other answer, or any other answerer, keeps the flag and leaves the item on hold, and nothing asks again. An ask still open when the item becomes ready is closed.
 - Flags Metronome did not create keep the planned release rule: one `REL1-flag-cleanup` item after the rollout
   reaches everyone and soaks. A planned release whose flag Metronome created files no second item.
 - The four cleanup events are forward-only; a log written before them replays unchanged.

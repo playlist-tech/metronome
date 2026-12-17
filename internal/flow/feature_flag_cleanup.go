@@ -110,7 +110,8 @@ func (d *decider) fileCreatedFlagCleanup(run *FeatureFlagRun) {
 }
 
 // featureFlagRolledOut is when the created flag was first fully rolled out since it was created, and how: the
-// earliest of its release finishing its rollout, the provider reading everyone in production, or the owner saying so.
+// earliest of its release finishing its rollout, the provider reading everyone in production since its last rollback,
+// or the owner saying so.
 func (s *State) featureFlagRolledOut(run *FeatureFlagRun) (time.Time, string) {
 	var at time.Time
 	how := ""
@@ -123,14 +124,24 @@ func (s *State) featureFlagRolledOut(run *FeatureFlagRun) (time.Time, string) {
 	if r := s.flagRelease(run); r != nil && r.Rollout.reachesEveryone() && r.Status != PlannedReleaseAbandoned {
 		consider(r.RolledOutAt, "release "+r.ID+" finished its rollout")
 	}
+	// Only the latest run of production reads of everyone counts: a later read of anything else is a rollback and
+	// restarts the wait from the next read of everyone.
+	var everyone *FeatureFlagRun
 	for _, read := range s.sortedFeatureFlagRuns() {
 		if read.Workstream == run.Workstream && read.Request.Key == run.Request.Key && read.Request.Action == FeatureFlagRead &&
-			read.Request.Environment == "production" && read.Result != nil && read.Result.Succeeded() {
+			read.Request.Environment == "production" && read.Result != nil && read.Result.Succeeded() && !read.ReportedAt.Before(run.ReportedAt) {
 			switch strings.ToLower(strings.TrimSpace(read.Result.State)) {
 			case "everyone", "100%":
-				consider(read.ReportedAt, "the provider read everyone in production ("+read.ID+")")
+				if everyone == nil {
+					everyone = read
+				}
+			default:
+				everyone = nil
 			}
 		}
+	}
+	if everyone != nil {
+		consider(everyone.ReportedAt, "the provider read everyone in production ("+everyone.ID+")")
 	}
 	return at, how
 }
@@ -147,7 +158,7 @@ func (s *State) featureFlagWorkDropped(run *FeatureFlagRun) string {
 }
 
 // tickFeatureFlagCleanups makes a held cleanup item ready once its flag is fully rolled out and soaked, or once its
-// owner chose to clean up now, and asks the owner once when the work is dropped before that.
+// owner or an instance operator chose to clean up now, and asks the owner once when the work is dropped before that.
 func (d *decider) tickFeatureFlagCleanups() {
 	for _, run := range d.s.sortedFeatureFlagRuns() {
 		c := run.Cleanup
@@ -160,7 +171,8 @@ func (d *decider) tickFeatureFlagCleanups() {
 		}
 		settings := ws.ReleaseSettings()
 		reason := ""
-		if f := d.s.Flags[c.DroppedAsk]; f != nil && f.Closed && f.resolution == flagAnswered && strings.EqualFold(strings.TrimSpace(f.Answer), FeatureFlagCleanupNowAnswer) {
+		if f := d.s.Flags[c.DroppedAsk]; f != nil && f.Closed && f.resolution == flagAnswered && strings.EqualFold(strings.TrimSpace(f.Answer), FeatureFlagCleanupNowAnswer) &&
+			(canActAsItemOwner(d.s, d.cfg, it, f.AnsweredBy) || d.cfg.isOperator(f.AnsweredBy)) {
 			reason = fmt.Sprintf("%s chose to clean up now", f.AnsweredBy)
 		} else if at, how := d.s.featureFlagRolledOut(run); !at.IsZero() && !d.now.Before(at.Add(settings.cleanupSoak())) {
 			reason = fmt.Sprintf("%s on %s and soaked for %s", how, at.UTC().Format(time.RFC3339), settings.cleanupSoak())
