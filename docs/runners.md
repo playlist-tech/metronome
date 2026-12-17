@@ -3267,8 +3267,9 @@ with the answer `run-again: accepted automatically on the recommendation of depl
 `deploy_run_again_accepted` event naming the item (`item_id`), the ask (`flag_id`), the recommending run
 (`run_id`), the result's `build` and the `reason`. The deploy is queued again exactly as after the owner's answer,
 and the Deploy card shows `Queued again automatically on the recommendation of deploy run RUN`. It accepts at most
-once per merged build: a later `failed` result with the same `build` before the item next merges waits for the
-owner, and so does a result whose repeated failures have withdrawn `run-again` under `release.deploy_retry_limit`.
+once per merged build: after one automatic acceptance, every later `failed` result waits for the owner until the
+item next merges and starts deploying again, whatever `build` the result reports, and so does a result whose
+repeated failures have withdrawn `run-again` under `release.deploy_retry_limit`.
 Each item of a build is accepted on its own. Every other recommendation, and every result while the setting is off,
 is left to the owner. Set it with `metronome workstream set NAME --release-deploy-auto-run-again true|false`,
 `{"deploy_auto_run_again": true}` on `POST /v1/workstreams/{name}/release`, or `"release":

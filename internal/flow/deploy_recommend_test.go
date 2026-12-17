@@ -223,9 +223,24 @@ func TestDeployAutoRunAgainAcceptsOncePerBuild(t *testing.T) {
 
 	rebuilt := transient
 	rebuilt.Build = "42"
+	_, res = h.reportDeployRun(rebuilt)
+	if acceptedRunAgain(t, res.Events) != nil {
+		t.Fatal("a new build string re-queued the same merge automatically")
+	}
+	flag = h.deployFailure("I1")
+	if flag == "" || !h.flagOpen(flag) {
+		t.Fatal("a renamed build did not wait for the owner")
+	}
+
+	h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceFixForward, "fix the schema", ""))
+	h.approveFixForward()
+	h.mergeFollowUp(11)
+	if h.itemStatus("I1") != flow.ItemDeploying {
+		t.Fatal(h.item("I1"))
+	}
 	runID, res = h.reportDeployRun(rebuilt)
 	if accepted := acceptedRunAgain(t, res.Events); len(accepted) != 1 || accepted[0].RunID != runID || accepted[0].Build != "42" {
-		t.Fatalf("a new build was not accepted: %+v", accepted)
+		t.Fatalf("the next merge was not accepted: %+v", accepted)
 	}
 	if got := acceptedRunAgain(t, h.eng.EventsAfter(0, 0)); len(got) != 2 {
 		t.Fatalf("%+v", got)

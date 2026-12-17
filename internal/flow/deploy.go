@@ -270,9 +270,9 @@ type DeployRecord struct {
 	RecommendReason string
 	AutoRunAgain    string
 
-	failurePending     bool
-	repeatsUnread      bool
-	autoRunAgainBuilds []string
+	failurePending       bool
+	repeatsUnread        bool
+	autoRunAgainAccepted bool
 }
 
 // DeployRepair is the time from an item's first failed deploy result to the next done deploy.
@@ -608,7 +608,7 @@ func (s *State) deployAutoRunAgain(it *Item, result DeployResult, repeats int) b
 	ws := s.Workstreams[it.Workstream]
 	return ws != nil && ws.ReleaseSettings().DeployAutoRunAgain && result.Verdict == VerdictFailed &&
 		result.Recommend == DeployChoiceRunAgain && !retryLimitReached(s.deployRetryLimit(it), repeats, repeats < 1) &&
-		!slices.Contains(it.Deploy.autoRunAgainBuilds, result.Build)
+		!it.Deploy.autoRunAgainAccepted
 }
 
 func (d *decider) acceptDeployRunAgain(it *Item, flagID, runID string, result DeployResult) {
@@ -865,7 +865,7 @@ func (s *State) applyDeploy(e Event) error {
 			return errUnknown("item", p.ItemID)
 		}
 		it.Deploy.AutoRunAgain = p.RunID
-		it.Deploy.autoRunAgainBuilds = append(it.Deploy.autoRunAgainBuilds, p.Build)
+		it.Deploy.autoRunAgainAccepted = true
 	}
 	return nil
 }
