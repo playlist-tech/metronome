@@ -127,56 +127,113 @@ func stripReviewPatternFields(value any) any {
 			typed[key] = stripReviewPatternFields(nested)
 		}
 	case []any:
-		for i, nested := range typed {
-			typed[i] = stripReviewPatternFields(nested)
+		kept := typed[:0]
+		for _, nested := range typed {
+			if nested == "review.ci_command_prefixes" || nested == "review.no_findings_patterns" {
+				continue
+			}
+			kept = append(kept, stripReviewPatternFields(nested))
 		}
+		return kept
 	}
 	return value
 }
 
 func TestLogWithoutReviewPatternFieldsReplaysToIdenticalState(t *testing.T) {
-	h := newHarness(t, nil)
-	h.ok(h.eng.CreateWorkstream(ctx(), "operator", "", "example", flow.PartialLimits{}))
-	h.ok(h.eng.SetReviewSettings(ctx(), "operator", "", "default", flow.PartialReviewSettings{TrustedBots: &[]string{"example-bot"}, ApprovalChecks: &[]string{"Approval count"}}))
-	h.ok(h.eng.SetReviewSettings(ctx(), "operator", "", "example", flow.PartialReviewSettings{Resolve: new(flow.ResolveBots)}))
-	h.ok(h.eng.InheritWorkstreamSettings(ctx(), "operator", "", "default", []string{"review.trusted_bots"}))
-	h.backlog(1)
-	h.approvedItem("I1", 1)
-	h.toReview(h.claim("example").SliceID)
+	build := func(withPatterns bool) *harness {
+		h := newHarness(t, nil)
+		defaultReview := flow.PartialReviewSettings{TrustedBots: &[]string{"example-bot"}, ApprovalChecks: &[]string{"Approval count"}}
+		exampleReview := flow.PartialReviewSettings{Resolve: new(flow.ResolveBots)}
+		if withPatterns {
+			defaultReview.CICommandPrefixes = &[]string{"/retest", "/ci run"}
+			defaultReview.NoFindingsPatterns = &[]string{"All clear from example-reviewer"}
+			exampleReview.CICommandPrefixes = &[]string{"/rerun"}
+			exampleReview.NoFindingsPatterns = &[]string{"Nothing to flag"}
+		}
+		h.ok(h.eng.CreateWorkstream(ctx(), "operator", "", "example", flow.PartialLimits{}))
+		h.ok(h.eng.SetReviewSettings(ctx(), "operator", "", "default", defaultReview))
+		h.ok(h.eng.SetReviewSettings(ctx(), "operator", "", "example", exampleReview))
+		h.ok(h.eng.InheritWorkstreamSettings(ctx(), "operator", "", "default", []string{"review.trusted_bots"}))
+		h.backlog(1)
+		h.approvedItem("I1", 1)
+		h.toReview(h.claim("example").SliceID)
+		return h
+	}
 	snapshot := func(eng *flow.Engine) []byte {
 		t.Helper()
 		var data []byte
 		eng.View(func(s *flow.State) {
 			var err error
-			if data, err = json.Marshal(s); err != nil {
+			if data, err = json.Marshal(struct {
+				State       *flow.State
+				Workstreams []flow.WorkstreamView
+			}{s, s.WorkstreamViews()}); err != nil {
 				t.Fatal(err)
 			}
 		})
 		return data
 	}
-	want := snapshot(h.reload())
+	strip := func(events []flow.Event) (stripped []string) {
+		t.Helper()
+		for i := range events {
+			var data any
+			if err := json.Unmarshal(events[i].Data, &data); err != nil {
+				t.Fatal(err)
+			}
+			before, _ := json.Marshal(data)
+			after, err := json.Marshal(stripReviewPatternFields(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(before) != string(after) {
+				stripped = append(stripped, events[i].Type)
+			}
+			events[i].Data = after
+		}
+		return stripped
+	}
+
+	baseline := build(false)
+	want := snapshot(baseline.reload())
+	baselineEvents, err := baseline.store.Load(ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stripped := strip(baselineEvents); len(stripped) != 0 {
+		t.Fatalf("events %v carried the new fields while they were empty, so a pre-change log is not byte-identical", stripped)
+	}
+
+	h := build(true)
+	if string(snapshot(h.reload())) == string(want) {
+		t.Fatal("pattern settings did not change state, so stripping them proves nothing")
+	}
 	events, err := h.store.Load(ctx())
 	if err != nil {
 		t.Fatal(err)
 	}
-	stripped := 0
-	for i := range events {
-		var data any
-		if err := json.Unmarshal(events[i].Data, &data); err != nil {
+	carried := 0
+	for _, event := range events {
+		if event.Type != flow.EvWorkstreamReviewSet {
+			continue
+		}
+		var payload struct {
+			Settings struct {
+				CICommandPrefixes  []string `json:"ci_command_prefixes"`
+				NoFindingsPatterns []string `json:"no_findings_patterns"`
+			} `json:"settings"`
+		}
+		if err := json.Unmarshal(event.Data, &payload); err != nil {
 			t.Fatal(err)
 		}
-		before, _ := json.Marshal(data)
-		after, err := json.Marshal(stripReviewPatternFields(data))
-		if err != nil {
-			t.Fatal(err)
+		if len(payload.Settings.CICommandPrefixes) != 0 && len(payload.Settings.NoFindingsPatterns) != 0 {
+			carried++
 		}
-		if string(before) != string(after) {
-			stripped++
-		}
-		events[i].Data = after
 	}
-	if stripped != 0 {
-		t.Fatalf("%d events carried the new fields while they were empty, so a pre-change log is not byte-identical", stripped)
+	if carried != 2 {
+		t.Fatalf("%d %s events carried both pattern lists; want 2", carried, flow.EvWorkstreamReviewSet)
+	}
+	if stripped := strip(events); !slices.Equal(stripped, []string{flow.EvWorkstreamReviewSet, flow.EvWorkstreamReviewSet}) {
+		t.Fatalf("stripped events = %v; want only the two %s events", stripped, flow.EvWorkstreamReviewSet)
 	}
 	h.store = store.NewMemory()
 	if _, err := h.store.Append(ctx(), events); err != nil {
