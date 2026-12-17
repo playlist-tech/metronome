@@ -100,7 +100,8 @@ func TestReconcileHoldsReworkWhileRequiredChecksRun(t *testing.T) {
 			s.FailingChecks, s.RequiredPending, s.Unrerunnable = []string{"policy"}, []string{"build"}, []string{"policy"}
 		}, []string{"checks", "pr-rework"}},
 		{"required set terminal", func(s *Snapshot) { s.FailingChecks = []string{"unit"} }, []string{"checks", "pr-rework"}},
-		{"unreadable required set", func(s *Snapshot) { s.ChecksRead = false }, nil},
+		// Recording the failure is not the push: an unreadable set holds the push in MergeStep, not this record.
+		{"unreadable required set", func(s *Snapshot) { s.ChecksRead = false }, []string{"checks", "pr-rework"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			sl := inReview("aaa")
