@@ -346,7 +346,7 @@ function Details({ item, lookup, events, selection, actions, unavailable }: {
       '& pre': { m: 0, p: '6px 12px', bgcolor: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 'var(--radius-s)', fontSize: '0.8125rem', whiteSpace: 'pre-wrap', flex: '0 1 auto' } }}>
       <Typography component="h3" sx={{ fontSize: '0.6875rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--muted)' }}>Next step</Typography>
       <Typography variant="body2" sx={{ flex: '1 1 260px', minWidth: 0 }}>{explanation}</Typography>
-      {command && <Command key={command} command={command} alternative={alternative} release={item.holds_release} />}
+      {command && <Command key={command} command={command} alternative={alternative} release={item.holds_release || item.release_wait?.kind === 'waiting'} />}
       {pr && <PRLink pr={pr} ask={prAsk} linkKey="detail:next:pr" />}
 
     </Box>
