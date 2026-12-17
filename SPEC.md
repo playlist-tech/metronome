@@ -1498,7 +1498,10 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
     `amend_parked_held` (amend) event, frees the Plan slot, closes any other ask on the item (the automatic
     approval notice stays) and leaves the answer ask open. No plain, explicit, assigned or automatic planning
     or amend claim takes the item until the ask is answered or the item's criteria or plan decisions change,
-    and a run token cannot answer it. The next planning brief carries the question and its answer. A stall park
+    and a run token cannot answer it. The next planning brief carries the question and its answer. The item hold
+    lifts only on an answer or on a criteria or plan change (an amend approval or a plan-decision answer).
+    Unlike the slice case, it has no explicit operator or owner retry-with-reason lift, because metronome has no
+    item-level retry command; the slice-level retry lift is tracked separately. A stall park
     (lease and stall timeout with no open ask) is unchanged: it closes the item's asks and stays claimable. Logs
     written before these events replay unchanged.
 
