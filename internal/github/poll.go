@@ -567,6 +567,9 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 	if ok && observed.ReviewHold != nil && !p.endReviewHold(ctx, observed, snap, res) {
 		return
 	}
+	if ok && observed.PromotionFailure != nil {
+		p.endPromotionFailure(ctx, observed, snap, res)
+	}
 	admitted := false
 	if held != nil {
 		if ok {

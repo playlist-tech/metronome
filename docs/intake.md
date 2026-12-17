@@ -238,6 +238,13 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   is not recorded again, even after the window, until the item or slice leaves the stage or an ask accounts for
   the wait. Clearing forgets its notification marks, so it notifies again the next time it fires. Its
   notification's `link` is the board page of the item it is about, not the workstream's board.
+  A notify-only [`drop_streak`](configuration.md#drop-streak) finding is another exception to once per window:
+  it notifies once per streak, so a streak that lasts past 24 hours does not notify again and one that clears
+  when a run reports or is superseded and then fires again notifies again within 24 hours. A streak counts as notified only
+  once a notifier has delivered it to at least one target, recorded as `flow_health_notified`; if every
+  notifier fails, it notifies again once 24 hours have passed since that notice, not every round, until
+  one delivers; a streak that clears and fires again within those 24 hours waits for them too. Its notification's `link` is the
+  board page of the item the slice or item belongs to, `item_id` stays empty and `opened_item` false.
 
 ### Migrate open items to a stored source
 

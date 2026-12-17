@@ -3070,3 +3070,40 @@ func serveEmptyFinished(t *testing.T, w http.ResponseWriter, r *http.Request) bo
 	}
 	return true
 }
+
+func TestBoardPageFailedDeployNextStep(t *testing.T) {
+	boardBrowserPath(t)
+	snapshot := api.Board{
+		Workstreams:  []flow.WorkstreamView{{Name: "example", Limits: flow.DefaultConfig().Limits.Stages()}},
+		LeaseSeconds: 900,
+		Flags: []flow.Flag{
+			{ID: "F1", Subject: flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, Ask: flow.AskDecide, Owner: "pat", Question: "Deploy of I1 failed: Schema publish failed"},
+			{ID: "F2", Subject: flow.Subject{Kind: flow.SubjectItem, ID: "I2"}, Ask: flow.AskDecide, Owner: "pat", Question: "Deploy of I2 needs you: Approve the window"},
+		},
+	}
+	for _, it := range []struct {
+		id, failure string
+		status      flow.StageStatus
+	}{
+		{"I1", "F1", flow.StageStatus{State: flow.StageFailed, Line: "Schema publish failed", By: "pat"}},
+		{"I2", "", flow.StageStatus{State: flow.StageNeedsPerson, Line: "Approve the window", By: "pat"}},
+	} {
+		status := it.status
+		snapshot.Items = append(snapshot.Items, flow.Item{ID: it.id, Workstream: "example", Status: flow.ItemDeploying, Title: "Deploy item " + it.id,
+			Owner: "pat", Slices: []string{it.id + ".1"}, DeployStatus: &status, DeployFailure: it.failure})
+		snapshot.Slices = append(snapshot.Slices, flow.Slice{ID: it.id + ".1", ItemID: it.id, Status: flow.SliceMerged, Title: "Merged slice"})
+	}
+	page := openBoardBrowser(t, boardSnapshotServer(t, nil, snapshot))
+	const nextStep = `Array.from(document.querySelectorAll('[role="dialog"] section')).find(section => section.querySelector('h3')?.textContent === 'Next step')`
+	for _, step := range []struct{ id, explanation, command, alternative string }{
+		{"I1", `Deploy failed: Schema publish failed. Waiting for pat to choose on F1: run-again (a plain answer), fix-forward, deploy-done or drop (metronome answer --choice CHOICE F1 "TEXT").`,
+			`metronome answer F1 "ANSWER"`, `metronome answer --choice deploy-done F1 "TEXT"`},
+		{"I2", "Waiting for pat to respond.", `metronome answer F2 "ANSWER"`, ""},
+	} {
+		page.open("/items/" + step.id + "?workstream=example")
+		page.waitFor(nextStep)
+		page.check(fmt.Sprintf(`(%s).querySelector('h3 + p')?.textContent === %q`, nextStep, step.explanation))
+		page.check(fmt.Sprintf(`(%s).querySelector('pre code')?.textContent === %q`, nextStep, step.command))
+		page.check(fmt.Sprintf(`((%s).querySelectorAll('pre code')[1]?.textContent ?? '') === %q`, nextStep, step.alternative))
+	}
+}

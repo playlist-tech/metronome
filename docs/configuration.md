@@ -41,7 +41,8 @@ signal drain. See [operations](operations.md) for shutdown budgets and rollout p
       "run_as": "svc-example",
       "review": {"changes_requested": true, "fix_command": "/metronome fix", "quiet_period": "10m", "hold_ask_after": "30m", "trust": "auto", "trusted_bots": [], "required_ai_reviewers": [], "fallback_approvers": [], "reply_footer": "Written by an automated agent.", "pr_footer": "Prepared for the example project."},
       "merge": {"on_conflict": "rework", "on_behind": "update", "on_red_after_approval": "rerun_then_rework", "update_behind": "approved",
-        "land_older_first": false, "hold_timeout": "4h", "land_before_dependents": false, "classic_protection": "refuse"},
+        "land_older_first": false, "hold_timeout": "4h", "land_before_dependents": false, "classic_protection": "refuse",
+        "on_red_before_approval": "rework"},
       "intake": {
         "every": "10m",
         "command": ["metronome", "github", "issues", "--repo", "acme/app", "--project", "acme/3", "--instance", "hosted", "--owner", "pat"]
@@ -720,6 +721,16 @@ for chart checks and image upgrades.
   GitHub identity and needs pull-request write. See [draft promotion](runners.md#draft-promotion). Set it with
   `workstream set NAME --promote-drafts VALUE` or restore inheritance with
   `workstream set NAME --inherit review.promote_drafts`.
+  `promotion_failures` decides whether a failed draft promotion is recorded on the slice. `off` (default)
+  keeps a failure as a poll note only. `record` also stores the failure on the slice as `promotion_failure`
+  (PR, head, `history` or `mark` path, the GitHub error text redacted and capped at 300 characters, and since
+  when), emits `promotion_failure_recorded` the first time and again only when the reason changes, and shows it
+  in `metronome status SLICE` and the board JSON. The record clears with `promotion_failure_cleared` when the
+  promotion succeeds, the PR leaves draft, closes, merges, gets a new head or turns out moved back to draft,
+  promotion stops being eligible for a reason other than checks, the slice leaves `pr_open`, or the setting
+  becomes `off`. Any other value is refused. It is a workstream setting only: set it with
+  `workstream set NAME --promotion-failures VALUE` or restore inheritance with
+  `workstream set NAME --inherit review.promotion_failures`.
   `resolve` decides which effectively addressed review threads the GitHub poller resolves after posting
   its addressed reply. `all` (default) resolves every one. `bots` resolves a thread only when its opening
   comment's author is a bot: a `trusted_bots` or `required_ai_reviewers` login (or an `ai_reviewer_aliases`
@@ -777,7 +788,11 @@ for chart checks and image upgrades.
   Omitted fields leave existing settings unmanaged. See [review comments](runners.md#review-comments).
 - `merge`: optional partial settings for PR merge readiness. `on_conflict` is `rework` (default) or `ignore`;
   `on_behind` is `update` (default), `rework` or `ignore`; `on_red_after_approval` is `rerun_then_rework`
-  (default) or `rework`. `update_behind` is `approved` (default, wait for approval before updating) or `always`
+  (default) or `rework`. `on_red_before_approval` is `rework` (default, stored empty: failing required checks
+  before approval queue `checks_failed` rework at once) or `rerun_then_rework` (rerun failed required Actions jobs
+  once per head first, then queue the same rework on a repeat failure, no new result within 15 minutes, or a failing
+  required check that cannot be rerun, with the reason recorded; an unreadable required set reruns nothing, queues
+  nothing and is noted in poll health). `update_behind` is `approved` (default, wait for approval before updating) or `always`
   (can update before approval). With `on_behind: update` and `update_behind: approved`, a mergeable BEHIND PR
   can be ready for human review but not for merge. Omitted fields leave existing settings unmanaged. A permission
   403 queues rework at most once per observed base head, and a timeout respects that cap.
@@ -1560,26 +1575,36 @@ instance file. It checks Metronome's own flow for the workstream with three chec
   tier of the last one on its open item within 24 hours is not recorded again; a higher tier or a new summary is. A finding dropped because Ready is full or its item
   is full is dropped once per key per 24 hours, not once per round.
 
-Each of the six settings, named `flow_health.CHECK.enabled` and `flow_health.CHECK.open_item`, resolves from the
-workstream's own value, then `workstream_defaults.flow_health`, then the built-in off:
+`drop_streak` has a third setting, `threshold`: how many runs in a row must drop before it fires, 1 to 100,
+default 3.
+
+Each of the seven settings, named `flow_health.CHECK.enabled`, `flow_health.CHECK.open_item` and
+`flow_health.drop_streak.threshold`, resolves from the workstream's own value, then
+`workstream_defaults.flow_health`, then the built-in value (off, or 3 for the threshold):
 
 ```json
-{"version": 1, "workstream_defaults": {"flow_health": {"stopped_loops": {"enabled": true}, "stage_age": {"enabled": true, "open_item": true}}}}
+{"version": 1, "workstream_defaults": {"flow_health": {"stopped_loops": {"enabled": true}, "drop_streak": {"enabled": true, "threshold": 4}}}}
 ```
 
 A workstream sets its own values at runtime:
 
 ```sh
 metronome workstream set NAME --flow-health stopped_loops=on --flow-health stage_age=off --flow-health-open-item stopped_loops=on
+metronome workstream set NAME --flow-health drop_streak=on --flow-health-threshold drop_streak=5
 ```
 
-Both flags repeat and combine with each other, but not with other settings. Over HTTP, post the same partial
-object to `POST /v1/workstreams/{name}/flow-health`, for example `{"stage_age": {"enabled": false}}`. A field
+The three flags repeat and combine with each other, but not with other settings. Over HTTP, post the same partial
+object to `POST /v1/workstreams/{name}/flow-health`, for example `{"stage_age": {"enabled": false}}` or
+`{"drop_streak": {"threshold": 5}}`. A field
 left out keeps its current value. `metronome workstream set NAME --inherit flow_health.stage_age.enabled`
 returns one field to the default. `workstream list --json` reports the effective `flow_health` object and each
 field's source in `sources`. Notifications follow the [watcher rules](intake.md#watcher-notifications), and loop
-health and the [Monitors dialog](board-stages.md) show each check's settings and current findings.
-`drop_streak` does not fire yet, so turning it on changes only what loop health shows.
+health and the [Monitors dialog](board-stages.md) show each check's settings and current findings. Apart
+from `stage_age`, which sends its own findings in a separate batch (see [stage age](#stage-age)), a round
+records and notifies at most 100 findings; when the checks report more, `drop_streak` findings are held back
+first so other checks' findings, such as stopped loops, always go out. Among streaks, those a notifier has
+already delivered are held back before undelivered ones, so a streak past the first 100 still notifies. Loop
+health lists every finding, and the round's summary counts the findings held back.
 
 ### Stopped loops
 
@@ -1641,6 +1666,27 @@ leaves Open, and the check never reads that timeout.
   and is tried again on a later round. It clears when the item or slice leaves the stage, an ask that accounts for the wait opens, or
   the check is turned off; the next time it fires it notifies again. With `open_item` on, a finding within 24
   hours of the last one for the same key joins the Backlog item opened before.
+
+### Drop streak
+
+`drop_streak` fires for a slice or item whose latest closed runs dropped `threshold` times in a row without a
+report. A slice's runs, including its slice release runs, count together; an item's own plan, refine and
+release runs count together; deploy runs are not counted. These closes are drops:
+
+- `released`: the runner gave the claim back, or a dispatcher cancel or remote termination ended the run,
+  including a remote release run that was cancelled;
+- `lease_expired` and `slice_dropped`.
+
+These closes are reports and end the streak: `submitted`, `reported` (a release or refine report, including a
+failed release), `proposed` and `flagged`. A `superseded` close (a plan proposed by hand, a PR merged during
+rework, a superseded slice release run) means the work moved on, so it ends the streak too. Done and dropped items, dropped slices and merged slices with no
+pending release are not checked. A finding is keyed by the slice or item ID, has tier 2, and reads, for
+example, `slice I1.2: runs dropped 3 times in a row, no report since 2026-12-16T09:00:00Z`; its details list
+the latest dropped runs and its notification links to the item at `board_url` + `/items/ID`. The time is the
+last report or superseded close, or the first run's start when there was none. It clears when a run reports or is
+superseded. With `open_item` off, a streak notifies once: it does not notify again while it lasts, even after
+24 hours, and a streak that clears and fires again notifies again even within 24 hours once the earlier notice
+was delivered.
 
 ## Archived workstreams
 

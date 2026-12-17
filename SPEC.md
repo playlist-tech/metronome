@@ -320,9 +320,9 @@ merge requirement.
   if a release run is open, otherwise sign-off, an answerable ask, or claiming a release run, in that order.
   With `release.slice_gate` on (not yet settable), a merged slice planned with `release: true` is release
   pending and its dependents wait. A release claim takes it before the item-level release as a slice release
-  run. `released` clears the dependents' waits and finishes an item that needs no item-level Release;
-  `failed` raises a decide ask on the slice for the item owner, and its release cannot be claimed again until
-  that ask is answered.
+  run whose brief lists only that slice's PR and history. `released` clears the dependents' waits and
+  finishes an item that needs no item-level Release; `failed` raises a decide ask on the slice for the item
+  owner, and its release cannot be claimed again until that ask is answered.
 - Planned releases (Decided): a planned release groups the items and slices of one feature with the
   feature's hypothesis and an optional rollout plan, as proposed in [stages, rollout and watchers](docs/stages-design.md#planned-releases).
   Everything above is the item-level Release, which keeps working unchanged for workstreams and items that
@@ -436,7 +436,8 @@ merge requirement.
   evidence, `failed`, `needs_person` with an ask for the owner, or `waiting` with a wake condition, plus
   optional follow-up items. The verdict and evidence apply to every item in the build. `waiting` closes
   the run and releases the lease; the item is not claimable until the wake time. `failed` and
-  `needs_person` raise a decide ask for each item owner. A run released or expired without a verdict counts
+  `needs_person` raise a decide ask for each item owner. The `failed` ask offers `run-again`, `fix-forward`,
+  `deploy-done` and `drop`, with no default; see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues). A run released or expired without a verdict counts
   a stall on each item; at 2 stalls the owner gets a decide ask and the build is not claimed again until it
   is answered or closed. An ask on a deploying item, whether a verdict's, a stall's or the watcher's own
   question, has no ask timeout: past the usual timeout it stays open, the item stays in Deploy waiting on
@@ -483,7 +484,7 @@ merge requirement.
 
 #### Flow health
 
-Flow health (Decided 2026-12-16; `stopped_loops` and `stage_age` fire, `drop_streak` does not yet): `serve` runs one built-in loop of kind
+Flow health (Decided 2026-12-16; `stopped_loops`, `stage_age` and `drop_streak` fire): `serve` runs one built-in loop of kind
 `flow_health` per workstream in the instance file, named `flow-health NAME`, every minute. A watcher command
 cannot see Metronome's own flow, so this loop runs inside `serve` and reads loop health, the engine's state and
 its run history directly. It has three checks, each off unless turned on:
@@ -496,13 +497,29 @@ its run history directly. It has three checks, each off unless turned on:
   The finding's evidence link is the workstream's board (`board_url`) where loop health shows the loop.
 - `stage_age`: an item or slice has waited in a stage longer than that stage's threshold, with no open ask
   that accounts for the wait (below).
-- `drop_streak`: work keeps being dropped.
+- `drop_streak`: work keeps being dropped. It fires for a slice or item whose latest closed runs dropped
+  `flow_health.drop_streak.threshold` times in a row (default 3, 1 to 100) without a report. A slice's runs,
+  including its slice release runs, form one lineage; an item's own plan, refine and release runs form another;
+  deploy runs, which carry several items, are not counted. A run closed as `released` (the runner or a
+  dispatcher cancel gave the claim back, including a remote release run reported as cancelled with
+  `remote_terminated`), `lease_expired` or `slice_dropped` is a drop. A run closed as `submitted`,
+  `reported` (a release or refine report, failed or not), `proposed` or `flagged` is a report and ends
+  the streak. A run closed as `superseded` (a plan proposed by hand, a PR merged during rework, a superseded
+  slice release run) means the work moved on without it, so it also ends the streak: drops before it never
+  count toward a later streak. A done or dropped item, a dropped slice and a merged slice with no pending release are not
+  checked. The finding's key is the slice or item ID, its tier is 2, its summary reads `slice I1.2: runs dropped
+  3 times in a row, no report since TIME` (TIME is the last report or superseded close, or the first run's start when
+  there was none), its details list the latest dropped runs, and its notification links to the item on the board.
+  It clears when a run reports or is superseded. With `open_item` false it notifies once per streak: it does not notify again
+  while the same streak lasts, even past the 24-hour window, and a streak that clears and fires again
+  notifies again, even within the window, once the earlier notice was delivered.
 
 Each check has two settings, `flow_health.CHECK.enabled` and `flow_health.CHECK.open_item`, both false by
-default. Each resolves like the other inherited workstream settings: the workstream's own value, else
-`workstream_defaults.flow_health` in the instance file, else built-in off. `metronome workstream set NAME
---flow-health CHECK=on|off --flow-health-open-item CHECK=on|off` (or `POST /v1/workstreams/{name}/flow-health`
-with a partial `{"CHECK":{"enabled":BOOL,"open_item":BOOL}}`) sets the workstream's own values, recording a
+default; `drop_streak` also has `flow_health.drop_streak.threshold`, 3 by default. Each resolves like the other inherited workstream settings: the workstream's own value, else
+`workstream_defaults.flow_health` in the instance file, else built-in. `metronome workstream set NAME
+--flow-health CHECK=on|off --flow-health-open-item CHECK=on|off --flow-health-threshold drop_streak=N` (or
+`POST /v1/workstreams/{name}/flow-health` with a partial `{"CHECK":{"enabled":BOOL,"open_item":BOOL}}`, plus
+`"threshold":N` for `drop_streak`) sets the workstream's own values, recording a
 `workstream_flow_health_set` event with only the submitted fields; `--inherit flow_health.CHECK.enabled` clears
 one. `workstream list --json` reports the effective `flow_health` and each field's source.
 
@@ -512,7 +529,10 @@ engine's finding path as source `metronome:flow_health` with the workstream name
 (`workstream set NAME --notify`). Notifications follow the watcher rules for a watcher with the default window and no rate limit: once per
 component and key within 24 hours, a target's `on` triggers, muting through a reaction on an opened item's
 finding, and the same 30-second budget for every notifier in a round. A notifier that fails is counted in the loop's
-`notifications` on loop health and never fails the round. With `open_item` false, the default, a finding only
+`notifications` on loop health and never fails the round. A round records at most 100 findings; when its checks
+report more, `drop_streak` findings are cut first so the other checks' findings are always recorded and notified,
+streaks a notifier has already delivered are cut before undelivered ones so a held-back streak gets a slot ahead of them,
+loop health still lists every finding, and the round's summary counts those held back. With `open_item` false, the default, a finding only
 notifies: it opens no Backlog item and takes no Ready capacity. With `open_item` true it also opens or joins a
 Backlog item like a watcher finding, owned by the workstream's first owner, and is dropped while Ready is full.
 A finding whose summary and tier match the last one on its open item within the 24-hour window is not recorded
@@ -523,9 +543,13 @@ Loop health and the Monitors dialog show each check's settings and the findings 
 round; a check that reports nothing is clear. A `stopped_loops` finding clears when its loop runs again and is
 healthy. While the loop stays stopped or failing the finding notifies once per window, as above; once it has cleared
 and fires again, that finding notifies again without waiting out the window. The loop remembers what cleared in
-memory only, so a restart of `serve` does not by itself renotify a lasting finding. `drop_streak` does not
-fire yet, so turning it on changes only what loop health shows. `workstream_flow_health_set` and
-`flow_findings_held` are forward-only; rollback requires restoring a pre-upgrade backup.
+memory only, so a restart of `serve` does not by itself renotify a lasting finding. A notify-only `drop_streak`
+finding notifies once per streak, and the streak counts as notified only after a notifier delivers it to at least
+one target, which the loop records as `flow_health_notified`; a round whose notifiers all fail leaves no
+`flow_health_notified`, but its 24-hour window mark holds back further notices for that key, so it notifies again
+once the window ends rather than every round.
+`workstream_flow_health_set`, `flow_health_notified` and `flow_findings_held` are forward-only; rollback requires
+restoring a pre-upgrade backup.
 
 Stage age: besides its two settings, `stage_age` has one threshold per stage,
 `flow_health.stage_age.thresholds.STAGE` for each of backlog, refine, plan, execute, test, review, deploy and
@@ -1391,7 +1415,8 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   protocol. A merge ask returns only when the usual readiness gates pass and review activity on the current head
   is settled: a complete read, no pending replies, and no unanswered trusted review thread. A rework event ID
   binds a request to restoring that occurrence at the recorded head; a manual restore without one targets the current
-  occurrence. Metronome reruns checks at most once per head.
+  occurrence. Metronome reruns checks at most once per head, whether the re-run happened before approval
+  under `merge.on_red_before_approval: rerun_then_rework` (section 7) or after it.
   With `merge.on_behind: update`, `merge.update_behind` defaults to `approved`: the tracker allows a
   branch update only after approval. `always` also allows updates before approval. In `approved` mode a
   mergeable BEHIND PR can be ready for human review but is not ready to merge. Red checks after approval
@@ -1478,7 +1503,7 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   `metronome merge-hold release SLICE_ID` or `POST /v1/slices/{id}/merge-hold/release`, not a run token or
   browser board action. Parking or replacement PR identity clears the clock and bypass. An ordinary lift does not reopen
   an ask. The board API, CLI and UI show `waits on #A`; GitHub polling health counts active holds.
-- Run: one claim attempt on a slice by a runner, with a lease and a bundle hash. The run holds the lease. The slice holds its Execute slot until its PR moves into review, and its Review reservation from claim. A poller-proposed `ready-for-review` waits for green checks and settled review activity on the recorded, non-draft PR and head. Operator `ready-for-review` and `rework-fixed` do not wait on this hold. Metronome does not move a draft PR into review unless the workstream sets `review.promote_drafts: checks_green` (default `off`). Then the poller marks the slice's recorded, open draft PR ready for review on GitHub once checks are recorded green at the recorded head and live checks are green, the slice is `pr_open`, not adopted, with no run in flight and no review-entry hold, merge ask or hold, auto-merge hold or veto, open triage ask, amend hold or open review ask, and the PR's timeline has no convert-to-draft event. A PR moved back to draft is never promoted again. Promotion adds no flow event: the next poll records the now non-draft PR through this same `ready-for-review` path. A failed promotion is a poll note, retried on a later round, never twice in one round.
+- Run: one claim attempt on a slice by a runner, with a lease and a bundle hash. The run holds the lease. The slice holds its Execute slot until its PR moves into review, and its Review reservation from claim. A poller-proposed `ready-for-review` waits for green checks and settled review activity on the recorded, non-draft PR and head. Operator `ready-for-review` and `rework-fixed` do not wait on this hold. Metronome does not move a draft PR into review unless the workstream sets `review.promote_drafts: checks_green` (default `off`). Then the poller marks the slice's recorded, open draft PR ready for review on GitHub once checks are recorded green at the recorded head and live checks are green, the slice is `pr_open`, not adopted, with no run in flight and no review-entry hold, merge ask or hold, auto-merge hold or veto, open triage ask, amend hold or open review ask, and the PR's timeline has no convert-to-draft event. A PR moved back to draft is never promoted again. Promotion adds no flow event: the next poll records the now non-draft PR through this same `ready-for-review` path. A failed promotion is a poll note, retried on a later round, never twice in one round. With the opt-in `review.promotion_failures: record` (default `off`), the poller also records the failure on the slice, redacted and capped at 300 characters, with `promotion_failure_recorded` once per reason, and clears it with `promotion_failure_cleared` once promotion succeeds, the PR leaves draft, closes, merges or gets a new head, promotion stops being eligible for a reason other than checks, the slice leaves `pr_open`, or the setting is turned off.
 - Waiting states (Decided), for items and slices alike:
   - Flagged: waiting on a human ask. Keeps every slot it holds.
   - Stalled: its run's lease expired. Keeps every slot it holds, and another runner can claim it unless it is held. A stall that lasts past the stall timeout (Open) parks it, unless the rework loop guard (section 7) holds it.
@@ -2885,6 +2910,22 @@ finished on: it holds the slice and reruns once, asks once, or releases at that 
 nothing able to decide. If a person pushes a different head while a rerun is in flight, that rerun no longer describes the live head, so the guard releases the hold at once rather than waiting out the grace period; the slice becomes claimable and the pushed head triggers no rerun and no ask. Once the hold is lifted the slice is claimable and the guard follows only the recorded head: a still-red head a person pushes to it afterwards is not a run's result, so it triggers no rerun and no ask. When the required set or rerun capability cannot be read, no
 rerun and no ask fire, the slice stays held and the poll health notice records the incomplete read (fail closed). The after-approval rerun policy and its record are unchanged.
 
+**Failed required checks before approval (checks provider reports, tracker decides).** By default a failing required check on
+an open or in-review head, before approval, records failed checks and queues `checks_failed` rework at once. A workstream that sets
+`merge.on_red_before_approval: rerun_then_rework` (default `rework`, stored empty) first reruns once: when the provider reads the
+head's required checks, reports them rerunnable (no failing required check outside GitHub Actions, and a known required scope has
+at least one Actions run) and the head has no recorded re-run, the tracker records the attempt in the slice's per-head re-run record
+(the same record the after-approval re-run uses, so a head gets one such re-run in total; the rework loop guard keeps its own) and the
+failed required Actions jobs are rerun once, without recording failed checks. A green result moves the slice into review as usual. A
+repeat failure at that head (a failure newer than the one recorded with the attempt), no new result within 15 minutes, a failed
+re-run request, or a failing required check the provider cannot rerun records failed checks with the reason in the event's
+`detail` and queues `checks_failed` rework exactly as with the setting off; nothing is skipped silently. When the required set or
+rerun capability cannot be read, no re-run happens and no rework is queued for that head, the slice stays where it is and the poll
+health notice records the incomplete read (fail closed) until a later read decides. Draft PRs and approved heads are unaffected;
+`merge.on_red_after_approval` still governs approved heads. Non-Actions suites (commit statuses and other apps' check runs) are not
+re-requested on either path: the provider reports them as not rerunnable and the head goes to rework with that reason. This decides
+the earlier open question of whether non-Actions suites should be re-requested.
+
 `merge.approvers` is an owner-authored deterministic delegation rule, consistent with “rules decide
 approvals”. Prefer rules-gated approvers that enforce repository policy; advisory AI reviewers alone
 should not be granted approval authority. Explicit auto-tier policy overrides the tier defaults below.
@@ -4261,6 +4302,44 @@ table owner; a pre-created SELECT/INSERT-only table fails at the first durable w
 `migrate-store` copies events and verified skills, excluding sessions. Whole-database restores revive stored
 sessions until expiry or encryption-key rotation when durable sessions are enabled.
 
+### Choosing how a failed deploy continues
+
+A `failed` deploy result raises a decide ask for each item owner in the build. The ask offers four choices, picked
+the same way as on a failed release, with `metronome answer --choice CHOICE FLAG TEXT` (the flag may also follow
+`FLAG`) and `choice` on `POST /v1/flags/{id}/resolve`:
+
+- `run-again`: queues the deploy again. A plain answer with no `--choice` means the same, exactly as before.
+- `fix-forward`: accepted as a choice, but it does not add a follow-up slice to a failed deploy yet. It is refused
+  with a conflict and the ask stays open, so the owner picks another choice.
+- `deploy-done`: records the deploy as done by hand (a `deploy_recorded` event by the chooser, like
+  `metronome deploy record`), closes the item's other open asks and finishes the item, or moves it to wait for its
+  planned release's sign-off under `release.finish: release`.
+- `drop`: closes the item's open asks and drops the item, with the text as the reason.
+
+No choice is the default. An unanswered failed-deploy ask has no timeout and changes nothing: the item stays in
+Deploy waiting on a person and no watcher can claim it. The text is recorded as the ask's answer, prefixed with the
+choice for `deploy-done` and `drop`. MCP `answer_ask` takes the same `choice` on a failed-deploy ask and refuses one
+on any other ask before asking to confirm. In Slack the Answer modal on a failed-deploy ask shows the four choices,
+with none preselected, above the text field. The board's Deploy item shows the plain answer as the next step and
+`metronome answer --choice deploy-done FLAG "TEXT"` as the alternative, with all four choices in the explanation.
+`/v1/board` marks the item with `deploy_failure`, the ID of its open failed-deploy ask.
+
+The engine refuses `fix-forward`, `deploy-done` and `drop` with a conflict on any ask that is not the open ask
+raised by a `failed` result: a `needs_person` ask, a stall ask, an ask raised by hand and a failed-release ask
+are all refused, and a release choice such as `release-done` on a failed-deploy ask is refused as unknown.
+Failed-release asks keep their own choices and refusals unchanged.
+
+In sign-in mode, `deploy-done` and `drop` (and `fix-forward`, before its conflict) need the same authority as the
+failed-release choices: the item owner with an active workstream role, a distinct recorded item approver, or an
+instance operator, through the `deploy-choice` permission. Run tokens are refused for every choice, including
+`run-again` and a plain answer through the choice path. An ask addressee without that authority may still answer
+normally or choose `run-again`. Authority is checked before request-ID replay, and an authorized same-request-ID
+retry adds nothing.
+
+No new event type is written. The ask is recognised from the events already in the log: the decide ask raised in
+the same request as a `deploy_reported` event with verdict `failed`. A log written before this change therefore
+replays to the same state, and its open failed-deploy asks accept every choice and every plain answer.
+
 ### Fixing forward from a failed release
 
 A failed release report raises a decide ask for the item owner. The ask offers four choices, picked with
@@ -4272,9 +4351,10 @@ A failed release report raises a decide ask for the item owner. The ask offers f
 - `release-done`: finishes the release by hand, like `metronome release-done`.
 - `drop`: drops the item.
 
-In Slack, the Answer button on the failed-release ask opens a modal with a menu of the four choices (run-again is
-preselected) above the text field; the menu appears on this ask only, and the engine refuses a choice on any other
-ask. A Slack answer follows the same rules and the same request-ID replay as any Slack answer, and records the
+In Slack, the Answer button on the failed-release ask opens a modal with a menu of the four choices above the text
+field. No choice is preselected: the menu stays empty until the person picks one, and Slack will not submit the
+modal without a pick. The menu appears on this ask and on a failed-deploy ask only, and the engine refuses a
+release choice on any other ask. A Slack answer follows the same rules and the same request-ID replay as any Slack answer, and records the
 Slack decision audit. The board shows the commands rather than a button.
 
 The text is recorded as the ask's answer, prefixed with the choice for the last three, and appears in

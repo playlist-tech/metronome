@@ -50,6 +50,9 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 	if path, err := d.Release.Check(); issues.Add(path, err) {
 		return WorkstreamDefaults{}
 	}
+	if path, err := d.FlowHealth.Check(); issues.Add(path, err) {
+		return WorkstreamDefaults{}
+	}
 	var gate *PlanGate
 	if d.PlanGate != nil {
 		d.PlanGate.Check(issues.Scope("plan_gate", ""))
@@ -72,7 +75,7 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 		Release:    selectSettings(releaseFields, d.Release, resolveSettings(releaseFields, defaultReleaseSettings, d.Release)),
 		PlanGate:   gate,
 		Limits:     selectSettings(limitFields, d.Limits, limits),
-		FlowHealth: selectSettings(flowHealthFields, flowHealth, resolveSettings(flowHealthFields, FlowHealthSettings{}, flowHealth)),
+		FlowHealth: selectSettings(flowHealthFields, flowHealth, resolveSettings(flowHealthFields, defaultFlowHealthSettings, flowHealth)),
 	}
 }
 
@@ -173,6 +176,7 @@ func reviewTrustField() settingField[PartialReviewSettings, ReviewSettings] {
 var reviewFields = []settingField[PartialReviewSettings, ReviewSettings]{
 	scalarSetting("review.ready_requires", func(p *PartialReviewSettings) **string { return &p.ReadyRequires }, func(s *ReviewSettings) *string { return &s.ReadyRequires }),
 	scalarSetting("review.promote_drafts", func(p *PartialReviewSettings) **string { return &p.PromoteDrafts }, func(s *ReviewSettings) *string { return &s.PromoteDrafts }),
+	scalarSetting("review.promotion_failures", func(p *PartialReviewSettings) **string { return &p.PromotionFailures }, func(s *ReviewSettings) *string { return &s.PromotionFailures }),
 	scalarSetting("review.resolve", func(p *PartialReviewSettings) **string { return &p.Resolve }, func(s *ReviewSettings) *string { return &s.Resolve }),
 	scalarSetting("review.changes_requested", func(p *PartialReviewSettings) **bool { return &p.ChangesRequested }, func(s *ReviewSettings) *bool { return &s.ChangesRequested }),
 	scalarSetting("review.approval_covers_bot_summaries", func(p *PartialReviewSettings) **bool { return &p.ApprovalCoversBotSummaries }, func(s *ReviewSettings) *bool { return &s.ApprovalCoversBotSummaries }),
@@ -197,6 +201,7 @@ var mergeFields = []settingField[PartialMergeSettings, MergeSettings]{
 	scalarSetting("merge.on_conflict", func(p *PartialMergeSettings) **string { return &p.OnConflict }, func(s *MergeSettings) *string { return &s.OnConflict }),
 	scalarSetting("merge.on_behind", func(p *PartialMergeSettings) **string { return &p.OnBehind }, func(s *MergeSettings) *string { return &s.OnBehind }),
 	scalarSetting("merge.on_red_after_approval", func(p *PartialMergeSettings) **string { return &p.OnRedAfterApproval }, func(s *MergeSettings) *string { return &s.OnRedAfterApproval }),
+	scalarSetting("merge.on_red_before_approval", func(p *PartialMergeSettings) **string { return &p.OnRedBeforeApproval }, func(s *MergeSettings) *string { return &s.OnRedBeforeApproval }),
 	scalarSetting("merge.update_behind", func(p *PartialMergeSettings) **string { return &p.UpdateBehind }, func(s *MergeSettings) *string { return &s.UpdateBehind }),
 	scalarSetting("merge.land_older_first", func(p *PartialMergeSettings) **bool { return &p.LandOlderFirst }, func(s *MergeSettings) *bool { return &s.LandOlderFirst }),
 	scalarSetting("merge.hold_timeout", func(p *PartialMergeSettings) **string { return &p.HoldTimeout }, func(s *MergeSettings) *string { return &s.HoldTimeout }),
@@ -389,6 +394,9 @@ func (e *Engine) InheritWorkstreamSettings(ctx context.Context, actor, requestID
 		}
 		if after.ReviewSettings().HoldAskAfterSeconds == 0 {
 			d.closeWorkstreamReplyAsks(workstream)
+		}
+		if after.ReviewSettings().PromotionFailureMode() == PromotionFailuresOff {
+			d.clearWorkstreamPromotionFailures(workstream)
 		}
 		if reviewAskSettingsChanged(ws.ReviewSettings(), after.ReviewSettings()) {
 			d.closeWorkstreamReviewAsks(workstream, "review settings changed")

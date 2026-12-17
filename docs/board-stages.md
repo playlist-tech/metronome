@@ -65,6 +65,9 @@ like real ones, add their findings to Backlog.
     excepted, and its threshold is set per stage, apart from the stall timeout. The finding stays listed while
     the card stays in that column past the threshold with no open ask, and is gone after the first round once
     it moves.
+    A `drop_streak` finding's summary names the slice or item and why it fired, for example
+    `slice I1.2: runs dropped 3 times in a row, no report since 2026-12-16T09:00:00Z (tier 2)`, and it clears
+    once a run of that slice or item reports or is superseded.
   - With none, it shows three sections: Ideas (error budget, dependency drift, flaky tests, support inbox and
     release hypotheses, each with one line), What a monitor is not (not a replacement for your observability, though
     it can notify through a notifier your team registers; not your tracker sync, not a runner, and never past

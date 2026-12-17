@@ -106,6 +106,7 @@ type Item struct {
 	DeployRunID         string                     `json:"deploy_run,omitempty"`
 	Deploy              *DeployRecord              `json:"-"`
 	DeployStatus        *StageStatus               `json:"deploy,omitempty"`
+	DeployFailure       string                     `json:"deploy_failure,omitempty"`
 	Rollout             *RolloutPlan               `json:"rollout,omitempty"`
 	ReleaseAttempts     int                        `json:"release_attempts,omitempty"`
 	FixForwards         int                        `json:"fix_forwards,omitempty"`
@@ -317,6 +318,8 @@ type Slice struct {
 	CriteriaSyncComments    []string              `json:"criteria_sync_comments,omitempty"`
 	ReviewHold              *ReviewHold           `json:"review_hold,omitempty"`
 	ReviewHoldGen           int                   `json:"review_hold_gen,omitempty"`
+	PromotionFailure        *PromotionFailure     `json:"promotion_failure,omitempty"`
+	PromotionFailureGen     int                   `json:"promotion_failure_gen,omitempty"`
 	AmendHold               bool                  `json:"amend_hold,omitempty"`
 	Notes                   string                `json:"notes,omitempty"`
 	SourceRef               string                `json:"source_ref,omitempty"`
@@ -555,6 +558,7 @@ type Flag struct {
 	CurrentCriteriaRevision int64 `json:"current_criteria_revision"`
 	CriteriaOutOfDate       bool  `json:"criteria_out_of_date,omitempty"`
 	closedRevision          int64
+	deployFailure           bool
 	resolution              flagResolution
 	withdrawn               bool
 	ID                      string                `json:"id"`
@@ -1261,6 +1265,7 @@ type Workstream struct {
 	flowHealthNotices   []noticeMark
 	flowHealthDrops     []noticeMark
 	flowHealthHeld      map[string]time.Time
+	flowHealthFired     []occurrenceMark
 	OwnPlanGate         *PlanGate                    `json:"-"`
 	OwnRelease          PartialReleaseSettings       `json:"-"`
 	OwnMerge            PartialMergeSettings         `json:"-"`

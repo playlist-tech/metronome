@@ -65,7 +65,7 @@ func TestRenameStructuredStateInventory(t *testing.T) {
 	deps := func() []ItemDependency { return []ItemDependency{{Ref: ref, ItemID: "I1", Workstream: "default"}} }
 	s.Items["I1"] = &Item{ID: "I1", Workstream: "default", Status: ItemExecuting, Ref: ref, Title: from, Intent: from, Details: from, Criteria: []string{from}, PRs: []string{ref}, PRObserved: []PRObservation{{Ref: ref, State: "OPEN"}}, After: []string{ref}, Dependencies: deps(), PlannedSlices: []SliceSpec{spec()}, Proposal: []SliceSpec{spec()}, Amend: &PlanAmend{Patch: []SliceSpec{spec()}}, SourceTarget: target, SourceTargetID: SourceTargetID(target), Slices: []string{"I1.1"}}
 	s.byRef[ref] = "I1"
-	s.Slices["I1.1"] = &Slice{ID: "I1.1", ItemID: "I1", Workstream: "default", Status: SlicePROpen, Repo: from, PushRepo: from, Notes: from, Criteria: []string{from}, DroppedPRMerged: &DroppedPRObservation{SliceID: "I1.1", Repo: from, Number: 7}, PR: &PR{Repo: from, Number: 7, HeadSHA: "abc", ApprovedSHA: "abc", ApprovedBy: "rev"}, Adopted: &AdoptedPR{Repo: from, Number: 7}, AfterItems: []string{ref}, WaitsOnItems: []string{ref}, ItemDependencies: deps(), CommandTracking: &CommandTracking{Repo: from, Number: 7}, ReviewCommands: []RecordedCommand{{Repo: from, Number: 7, HistoryCommand: HistoryCommand{URL: "https://github.com/acme/app/pull/7", Text: from}}}, ReviewOverflowPR: &HistoryPR{Repo: from, Number: 7}, PendingReplies: []PendingReplies{{Repo: from, Number: 7}}, PendingCriteriaSync: []PendingCriteriaSync{{Repo: from, Number: 7}}, ReviewHold: &ReviewHold{Repo: from, Number: 7, Head: "abc", Kind: ReviewHoldThreads, Threads: []HeldThread{{ID: "thread", URL: "https://github.com/acme/app/pull/7"}}}, MergeHold: &MergeHold{Repo: from, PRNumber: 7, HeadSHA: "abc", HeldAt: now, ExpiresAt: now.Add(time.Hour)}, mergeHoldHandoff: &MergeHold{Repo: from}, ReviewComments: []ReviewComment{{URL: "https://github.com/acme/app/pull/7", Text: from}}, ReviewRequestIDs: []string{"github:I1.1:acme/app#7:review:R1/0"}}
+	s.Slices["I1.1"] = &Slice{ID: "I1.1", ItemID: "I1", Workstream: "default", Status: SlicePROpen, Repo: from, PushRepo: from, Notes: from, Criteria: []string{from}, DroppedPRMerged: &DroppedPRObservation{SliceID: "I1.1", Repo: from, Number: 7}, PR: &PR{Repo: from, Number: 7, HeadSHA: "abc", ApprovedSHA: "abc", ApprovedBy: "rev"}, Adopted: &AdoptedPR{Repo: from, Number: 7}, AfterItems: []string{ref}, WaitsOnItems: []string{ref}, ItemDependencies: deps(), CommandTracking: &CommandTracking{Repo: from, Number: 7}, ReviewCommands: []RecordedCommand{{Repo: from, Number: 7, HistoryCommand: HistoryCommand{URL: "https://github.com/acme/app/pull/7", Text: from}}}, ReviewOverflowPR: &HistoryPR{Repo: from, Number: 7}, PendingReplies: []PendingReplies{{Repo: from, Number: 7}}, PendingCriteriaSync: []PendingCriteriaSync{{Repo: from, Number: 7}}, ReviewHold: &ReviewHold{Repo: from, Number: 7, Head: "abc", Kind: ReviewHoldThreads, Threads: []HeldThread{{ID: "thread", URL: "https://github.com/acme/app/pull/7"}}}, PromotionFailure: &PromotionFailure{Repo: from, Number: 7, Head: "abc", Path: PromotionFailureMark, Reason: "denied"}, MergeHold: &MergeHold{Repo: from, PRNumber: 7, HeadSHA: "abc", HeldAt: now, ExpiresAt: now.Add(time.Hour)}, mergeHoldHandoff: &MergeHold{Repo: from}, ReviewComments: []ReviewComment{{URL: "https://github.com/acme/app/pull/7", Text: from}}, ReviewRequestIDs: []string{"github:I1.1:acme/app#7:review:R1/0"}}
 	s.Runs["R1"] = &Run{ID: "R1", Closed: true, History: SliceHistory{PR: &HistoryPR{Repo: from}, reviewScope: &ReviewScope{Repo: from}, Asks: []HistoryAsk{{Question: from, Answer: from}}, ReviewCommands: []HistoryCommand{{URL: "https://github.com/acme/app/pull/7", Text: from}}, ReviewComments: []ReviewComment{{URL: "https://github.com/acme/app/pull/7", Text: from}}}, PlanHistory: PlanHistory{Baseline: []BaselineSlice{{SliceSpec: spec()}}, Asks: []HistoryAsk{{Question: from}}}}
 	s.Flags["F1"] = &Flag{ID: "F1", Closed: true, Question: from, Answer: from, DroppedPR: &DroppedPRObservation{SliceID: "I1.1", Repo: from, Number: 7}}
 	params := map[string]string{"repo": from, "project": "acme/3"}
@@ -334,7 +334,7 @@ func renameFieldClassification() map[string]string {
 			Slice.HoldAsks[]{struct} Slice.ItemDependencies[]{struct} Slice.MergeAsk{struct}
 			Slice.MergeHold{struct} Slice.PR{struct} Slice.PendingCriteriaSync[]{struct}
 			Slice.PendingReplies[]{struct} Slice.ReplyAsks[]{struct} Slice.ReviewAsks[]{struct}
-			Slice.ReviewCommands[]{struct} Slice.ReviewComments[]{struct} Slice.ReviewHold{struct}
+			Slice.ReviewCommands[]{struct} Slice.ReviewComments[]{struct} Slice.ReviewHold{struct} Slice.PromotionFailure{struct}
 			Slice.ReviewOverflowPR{struct} Slice.ReviewOverflow[]{struct} Slice.keptApproval{struct}
 			Slice.mergeHoldHandoff{struct} SliceHistory.Asks[]{struct} SliceHistory.Decisions[]{struct}
 			SliceHistory.Handoff{struct} SliceHistory.Overflow[]{struct} SliceHistory.PR{struct}
@@ -359,6 +359,7 @@ func renameFieldClassification() map[string]string {
 			Finding.Reactions[]{struct} SourceSpec.Watch{struct}
 			WatchSpec.Notify[]{struct} Workstream.Notify[]{struct} StoredSource.notices[]{struct}
 			Workstream.OwnFlowHealth{struct} Workstream.flowHealthNotices[]{struct} Workstream.flowHealthDrops[]{struct}
+			Workstream.flowHealthFired[]{struct} PartialDropStreakCheck.PartialFlowHealthCheck{struct}
 			WorkstreamDefaults.FlowHealth{struct}
 			PartialFlowHealth.StoppedLoops{struct} PartialFlowHealth.StageAge{struct} PartialFlowHealth.DropStreak{struct}
 			PartialStageAgeCheck.PartialFlowHealthCheck{struct} PartialStageAgeCheck.Thresholds{struct}
@@ -371,7 +372,7 @@ func renameFieldClassification() map[string]string {
 			AutoMergeHold.Repo AutoMergeVeto.Repo
 			AdoptedPR.Repo CommandTracking.Repo DroppedPRObservation.Repo HistoryPR.Repo
 			MergeHold.Repo PR.Repo PendingCriteriaSync.Repo PendingReplies.Repo
-			RecordedCommand.Repo ReviewHold.Repo ReviewScope.Repo Slice.PushRepo
+			RecordedCommand.Repo ReviewHold.Repo PromotionFailure.Repo ReviewScope.Repo Slice.PushRepo
 			Slice.Repo SliceSpec.Repo State.repoRenames{value} State.repoTargets{value}
 		`,
 		"lowercase": `
@@ -415,7 +416,7 @@ func renameFieldClassification() map[string]string {
 			PlanDecision.Options[] PlanDecision.Question PlanHistory.AmendReason PlanHistory.SendBackReason PlanHistory.SendBacks[]{struct}
 			Proposal.Note Proposal.Reason RegisteredPR.SliceTitle ReleaseReport.Evidence
 			ReleaseReport.Reason ReleaseReport.Summary ReleaseWait.Text RetiredCriteria.Criteria[]
-			ReviewComment.Text ReviewComment.URL ReviewHold.Reason ReviewReply.Note
+			ReviewComment.Text ReviewComment.URL ReviewHold.Reason PromotionFailure.Reason ReviewReply.Note
 			ReviewReply.Reason Slice.Criteria[] Slice.DroppedReason Slice.Notes
 			ItemFinish.Reason
 			Slice.Title SliceSpec.Criteria[] SliceSpec.Notes SliceSpec.Title
@@ -428,7 +429,7 @@ func renameFieldClassification() map[string]string {
 			RolloutStepResult.Audience RolloutStepResult.Evidence RolloutStepResult.Reason RolloutStepResult.Summary
 			Finding.Summary Finding.Details Finding.Evidence[] Finding.Attributes{value} Finding.Component
 			ItemWatch.Component ItemWatch.Key Ranking.Reason Ranking.Ask Ranking.Evidence[] WatchSpec.Component
-			NotifyTarget.Destination noticeMark.Component noticeMark.Key
+			NotifyTarget.Destination noticeMark.Component noticeMark.Key occurrenceMark.Component occurrenceMark.Key
 			RefineDecision.Criteria[] RefineDecision.Reason RefineDecision.Evidence[]
 			RefineSendBack.Reason SendBack.Reason
 		`,
@@ -437,7 +438,7 @@ func renameFieldClassification() map[string]string {
 			AccessRequest.Status AccessRequest.Workstream State.accessRequests{key}
 			Finding.ID Finding.Attributes{key} FindingReaction.By FindingReaction.Reaction ItemWatch.Source
 			Ranking.Actor Ranking.By Ranking.ConfirmedBy WatchSpec.DedupeKey WatchSpec.Owner WatchSpec.Window
-			NotifyTarget.Notifier NotifyTarget.On[]
+			NotifyTarget.Notifier NotifyTarget.On[] noticeMark.Occurrence occurrenceMark.Occurrence
 			Item.RefineRunID Item.Refinement{struct} RefineDecision.Outcome RefineDecision.Owner Refinement.AcceptedBy
 			Refinement.Ask Refinement.DecidedBy Refinement.RefineDecision{struct} Refinement.RunID
 			Item.refineSentBack{struct} Item.lastRefineRunID RefineHistory.PreviousRun RefineHistory.SentBack{struct}
@@ -470,20 +471,20 @@ func renameFieldClassification() map[string]string {
 			Item.ProposalRunner Item.ProposalSource Item.ProposedBy Item.ReleaseFailure
 			Item.ReleaseReporter Item.ReleaseRunID Item.ReleaseSignoff Item.RetiredCriteria{key}
 			Item.ShelvedReason Item.Slices[] Item.Source Item.SourceOwner
-			DeployRecord.Build DeployRecord.By DeployRecord.Evidence[] DeployRecord.Verdict Item.DeployRunID Run.DeployItems[]
+			DeployRecord.Build DeployRecord.By DeployRecord.Evidence[] DeployRecord.Failure DeployRecord.Verdict Item.DeployFailure Item.DeployRunID Run.DeployItems[]
 			RolloutPlan.Audiences[] RolloutPlan.Flag RolloutPlan.HealthCheck RolloutPlan.Observation RolloutPlan.Rollback
 			StageStatus.By StageStatus.Line StageStatus.Link StageStatus.State
 			Item.SourceTargetID Item.Started Item.Status Item.Workstream
 			ItemFinish.By ItemFinish.How ItemFinish.Release ItemFinish.SignedOffBy
 			ItemDependency.ItemID ItemDependency.Reason ItemDependency.Status ItemDependency.Workstream
 			MergeHold.HeadSHA MergeHold.Reason MergeHold.WaitsOnSlice MergeSettings.Approvers[]
-			MergeSettings.AutoMergeDelay MergeSettings.ClassicProtection MergeSettings.HoldTimeout MergeSettings.OnBehind MergeSettings.OnConflict
+			MergeSettings.AutoMergeDelay MergeSettings.ClassicProtection MergeSettings.OnRedBeforeApproval MergeSettings.HoldTimeout MergeSettings.OnBehind MergeSettings.OnConflict
 			MergeSettings.OnRedAfterApproval MergeSettings.UpdateBehind PR.ApprovedBy PR.ApprovedKind
 			PR.Approvals[] PR.ReviewDecision PR.ApprovedSHA PR.HeadSHA PR.MergeCommit PR.inReviewSHA
 			PRObservation.State PRRouted.Base PRRouted.Head PRRouted.Teams[]
-			PRUnroutable.Reason PartialMergeSettings.Approvers[] PartialMergeSettings.AutoMergeDelay PartialMergeSettings.ClassicProtection PartialMergeSettings.HoldTimeout
+			PRUnroutable.Reason PartialMergeSettings.Approvers[] PartialMergeSettings.AutoMergeDelay PartialMergeSettings.ClassicProtection PartialMergeSettings.OnRedBeforeApproval PartialMergeSettings.HoldTimeout
 			PartialMergeSettings.OnBehind PartialMergeSettings.OnConflict PartialMergeSettings.OnRedAfterApproval PartialMergeSettings.UpdateBehind PartialReleaseSettings.ClaimTiers
-			PartialReviewSettings.ApprovalChecks[] PartialReviewSettings.FallbackApprovers[] PartialReviewSettings.Logins[] PartialReviewSettings.PromoteDrafts PartialReviewSettings.Resolve PartialReviewSettings.ReadyRequires PartialReviewSettings.RequiredAIReviewers[]
+			PartialReviewSettings.ApprovalChecks[] PartialReviewSettings.FallbackApprovers[] PartialReviewSettings.Logins[] PartialReviewSettings.PromoteDrafts PartialReviewSettings.PromotionFailures PartialReviewSettings.Resolve PartialReviewSettings.ReadyRequires PartialReviewSettings.RequiredAIReviewers[]
 			PartialReviewSettings.AIReviewerAliases{key} PartialReviewSettings.AIReviewerAliases{value}[]
 			PartialReviewSettings.Trust PartialReviewSettings.TrustedBots[] PendingReplies.Head PendingReplies.RunID
 			PendingReplies.StartHead PlanAmend.Approver PlanAmend.Flag PlanAmend.Phase
@@ -497,10 +498,10 @@ func renameFieldClassification() map[string]string {
 			RegisteredPR.threads{key} RegisteredPR.threads{value} ReleaseReport.Outcome ReleaseSettings.ClaimTiers
 			ReleaseWait.FlagID ReleaseWait.Kind ReleaseWait.Owner ReleaseWait.RunID
 			ReleaseWait.Runner ReviewComment.Author ReviewComment.ID ReviewComment.Kind
-			ReviewComment.Path ReviewHold.Head ReviewHold.Kind ReviewReply.Comment
+			ReviewComment.Path ReviewHold.Head ReviewHold.Kind PromotionFailure.Head PromotionFailure.Path ReviewReply.Comment
 			ReviewScope.Approvers[] ReviewScope.Handled[] ReviewScope.HeadSHA ReviewScope.Owned[]
 			AnsweredThread.Reply AnsweredThread.Thread ReviewScope.Replies[] ReviewScope.SliceID ReviewScope.Stored[] ReviewSettings.ApprovalChecks[] ReviewSettings.FallbackApprovers[]
-			ReviewSettings.Logins[] ReviewSettings.PromoteDrafts ReviewSettings.Resolve ReviewSettings.ReadyRequires ReviewSettings.RequiredAIReviewers[] ReviewSettings.Trust
+			ReviewSettings.Logins[] ReviewSettings.PromoteDrafts ReviewSettings.PromotionFailures ReviewSettings.Resolve ReviewSettings.ReadyRequires ReviewSettings.RequiredAIReviewers[] ReviewSettings.Trust
 			ReviewSettings.AIReviewerAliases{key} ReviewSettings.AIReviewerAliases{value}[]
 			ReviewSettings.TrustedBots[] Rule.ID Rule.Owner Rule.Trigger
 			Rule.Workstream Rule.keys[] RuleMatch.Rule RuleMatch.Workstream

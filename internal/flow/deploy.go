@@ -230,6 +230,9 @@ type DeployRecord struct {
 	Answered bool
 	By       string
 	At       time.Time
+	Failure  string
+
+	failurePending bool
 }
 
 func (s *State) deployOn(workstream string) bool {
@@ -446,7 +449,7 @@ func deployQuestion(it *Item, result DeployResult) string {
 	if result.Link != "" {
 		question += " (" + result.Link + ")"
 	}
-	return question + ". Answer to queue the deploy again."
+	return question + fmt.Sprintf(". Choose how to continue: %s. Answer with --choice CHOICE; a plain answer queues the deploy again.", strings.Join(DeployChoices, ", "))
 }
 
 // ReportDeploy records a deploy watcher's verdict for every item of its run.
@@ -608,6 +611,7 @@ func (s *State) applyDeploy(e Event) error {
 			it.DeployRunID = r.ID
 			it.Deploy.Attempts++
 			it.Deploy.Wake = time.Time{}
+			it.Deploy.failurePending = false
 		}
 	case EvDeployReported:
 		var p deployReported
@@ -622,6 +626,7 @@ func (s *State) applyDeploy(e Event) error {
 			rec := it.Deploy
 			rec.Verdict, rec.Build, rec.Evidence, rec.At = p.Result.Verdict, p.Result.Build, slices.Clone(p.Result.Evidence), e.At
 			rec.Stalls, rec.Wake, rec.Manual, rec.Answered, rec.By = 0, p.WakeAt, false, false, ""
+			rec.Failure, rec.failurePending = "", p.Result.Verdict == VerdictFailed
 			by := ""
 			if run := s.Runs[p.RunID]; run != nil {
 				by = run.RunnerID
@@ -648,6 +653,7 @@ func (s *State) applyDeploy(e Event) error {
 			line += " · " + p.Note
 		}
 		rec.Verdict, rec.Manual, rec.By, rec.At, rec.Wake = VerdictDone, true, p.By, e.At, time.Time{}
+		rec.Failure, rec.failurePending = "", false
 		rec.Evidence = nil
 		if p.Link != "" {
 			rec.Evidence = []string{p.Link}

@@ -306,7 +306,7 @@ func TestServeRestartWithChangedDefaultsWritesNoEvents(t *testing.T) {
 		}
 		var inherited []string
 		for field := range want.Sources {
-			if slices.Contains([]string{"merge.auto_tiers", "merge.approvers", "merge.auto_merge_delay", "merge.land_before_dependents", "merge.classic_protection", "release.slice_gate", "release.deploy", "release.finish", "release.rollout_person_tiers", "release.cleanup_soak", "review.approval_covers_bot_summaries", "review.ai_reviewer_aliases", "review.ai_reviewer_check_runs", "review.approval_checks", "stages", "limits.refine"}, field) || strings.HasPrefix(field, "flow_health.") {
+			if slices.Contains([]string{"merge.auto_tiers", "merge.approvers", "merge.auto_merge_delay", "merge.land_before_dependents", "merge.classic_protection", "merge.on_red_before_approval", "release.slice_gate", "release.deploy", "release.finish", "release.rollout_person_tiers", "release.cleanup_soak", "review.approval_covers_bot_summaries", "review.ai_reviewer_aliases", "review.ai_reviewer_check_runs", "review.approval_checks", "review.promotion_failures", "stages", "limits.refine"}, field) || strings.HasPrefix(field, "flow_health.") {
 				want.Sources[field] = flow.SettingSourceBuiltIn
 				continue
 			}

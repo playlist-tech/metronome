@@ -172,6 +172,9 @@ func (s *State) ItemView(id string) Item {
 	it.Dependencies = s.ItemDependenciesOf(id)
 	it.ReleaseWait = s.releaseWait(&it)
 	it.DeployStatus = s.DeployStatusOf(&it)
+	if it.Deploy != nil && s.isDeployFailureAsk(it.Deploy.Failure) {
+		it.DeployFailure = it.Deploy.Failure
+	}
 	it.EarlierWork = it.hasEarlierWork()
 	it.ImportPending = it.pendingImport()
 	return it
@@ -223,6 +226,10 @@ func (s *State) SliceView(id string) Slice {
 		if pr.FeedbackAnyTime {
 			sl.FeedbackRule = FeedbackRuleAnyTime
 		}
+	}
+	if sl.PromotionFailure != nil {
+		record := *sl.PromotionFailure
+		sl.PromotionFailure = &record
 	}
 	if sl.ReviewHold != nil {
 		hold := *sl.ReviewHold

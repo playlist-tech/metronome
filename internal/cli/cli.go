@@ -109,8 +109,8 @@ Workstreams:
   workstream set NAME --notify NOTIFIER=DESTINATION[@new_cluster|@escalation|@both] ... | --no-notify
         default notification targets that new watchers in this workstream copy; see docs/intake.md#watcher-notifications
   workstream set NAME --refine-confirm-above N  a person accepts Refine decisions for tiers above N (-1 to 3, default 1)
-  workstream set NAME --flow-health CHECK=on|off ... --flow-health-open-item CHECK=on|off ...
-        turn flow-health checks (stopped_loops, stage_age, drop_streak) on or off, and choose whether a finding also opens a Backlog item; see docs/configuration.md#flow-health
+  workstream set NAME --flow-health CHECK=on|off ... --flow-health-open-item CHECK=on|off ... --flow-health-threshold drop_streak=N
+        turn flow-health checks (stopped_loops, stage_age, drop_streak) on or off, choose whether a finding also opens a Backlog item, and set how many dropped runs in a row fire drop_streak (default 3); see docs/configuration.md#flow-health
   workstream set NAME --flow-health-stage-age STAGE=DURATION|off ...
         set the stage_age check's threshold for one stage (off by default); see docs/configuration.md#flow-health
   workstream set NAME --repos OWNER/NAME,... set or clear planning repositories
@@ -131,6 +131,7 @@ Workstreams:
   workstream set NAME --approval-checks "CONTEXT,..."  leave approval-gate checks out of green checks; merges still need them
   workstream set NAME --ready-requires checks|complete_activity|no_open_threads
   workstream set NAME --promote-drafts off|checks_green  mark a slice's draft PR ready for review on green checks
+  workstream set NAME --promotion-failures off|record  record a failing draft promotion on the slice
   workstream set NAME --resolve all|bots|none  which addressed review threads Metronome resolves after replying
   workstream set NAME --reply-footer TEXT    set or clear the review reply footer
   workstream set NAME --pr-footer TEXT       set or clear the PR attribution footer
@@ -139,6 +140,7 @@ Workstreams:
   workstream set NAME --land-older-first on|off --hold-timeout DURATION
   workstream set NAME --land-before-dependents on|off  raise a slice's merge ask before siblings that wait on it
   workstream set NAME --classic-protection refuse|evaluate  evaluate classic branch protection before merging
+  workstream set NAME --on-red-before-approval rework|rerun_then_rework  re-run failed required checks once per head before approval
   merge-hold release SLICE_ID  release the merge hold for the current PR head
   workstream archive|unarchive NAME [--json]  operator-only; archive drops Ready/shelved items and releases refs
         Idle keeps the queue. Archive retires it; --archived includes active and archived streams.
@@ -258,6 +260,7 @@ People:
   handoff take-back H             restore the previous assignments from handoff H
   owner ITEM WHO                  change an item's owner (current owner or instance operator); open asks to the old owner move
   answer [--choice CHOICE] FLAG TEXT   CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
+                                CHOICE (failed-deploy asks): run-again, fix-forward, deploy-done, drop
   proposal answer FLAG TEXT [--note TEXT]
   proposal approve-plan ITEM [--tier N] [--note TEXT]
   proposal list [--all] | show ID | confirm ID [--yes]
@@ -2270,13 +2273,35 @@ func (a *app) submit(ctx context.Context, args []string) error {
 }
 
 func (a *app) answer(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("answer", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	choice := fs.String("choice", "", "failed-release choice: "+strings.Join(flow.ReleaseChoices, ", "))
-	if err := fs.Parse(args); err != nil || fs.NArg() != 2 {
+	fs := newFlags("answer")
+	choice := fs.String("choice", "", "failed-release choice: "+strings.Join(flow.ReleaseChoices, ", ")+"; failed-deploy choice: "+strings.Join(flow.DeployChoices, ", "))
+	if err := fs.Parse(args); err != nil {
 		return usagef("usage: answer [--choice CHOICE] FLAG TEXT")
 	}
-	return a.post(ctx, "/v1/flags/"+escapePathSegment(fs.Arg(0))+"/resolve", api.AnswerRequest{Answer: fs.Arg(1), Choice: *choice})
+	rest := fs.Args()
+	if len(rest) > 1 && *choice == "" {
+		if value, tail, ok := choiceAfterFlag(rest[1:]); ok {
+			*choice, rest = value, append([]string{rest[0]}, tail...)
+		}
+	}
+	if len(rest) != 2 {
+		return usagef("usage: answer [--choice CHOICE] FLAG TEXT")
+	}
+	return a.post(ctx, "/v1/flags/"+escapePathSegment(rest[0])+"/resolve", api.AnswerRequest{Answer: rest[1], Choice: *choice})
+}
+
+func choiceAfterFlag(args []string) (string, []string, bool) {
+	switch {
+	case args[0] == "-choice" || args[0] == "--choice":
+		if len(args) < 2 {
+			return "", nil, false
+		}
+		return args[1], args[2:], true
+	case strings.HasPrefix(args[0], "-choice=") || strings.HasPrefix(args[0], "--choice="):
+		_, value, _ := strings.Cut(args[0], "=")
+		return value, args[1:], true
+	}
+	return "", nil, false
 }
 
 func (a *app) runOnly(ctx context.Context, args []string, name, action string) error {
@@ -2699,9 +2724,9 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	var merge flow.PartialMergeSettings
 	var autoTiers, mergeApprovers, aiReviewerAliases *string
 	mergeFlags := map[string]*string{}
-	mergeValues := map[string]**string{"on-conflict": &merge.OnConflict, "on-behind": &merge.OnBehind, "on-red-after-approval": &merge.OnRedAfterApproval, "update-behind": &merge.UpdateBehind, "hold-timeout": &merge.HoldTimeout, "auto-merge-delay": &merge.AutoMergeDelay, "classic-protection": &merge.ClassicProtection}
+	mergeValues := map[string]**string{"on-conflict": &merge.OnConflict, "on-behind": &merge.OnBehind, "on-red-after-approval": &merge.OnRedAfterApproval, "update-behind": &merge.UpdateBehind, "hold-timeout": &merge.HoldTimeout, "auto-merge-delay": &merge.AutoMergeDelay, "classic-protection": &merge.ClassicProtection, "on-red-before-approval": &merge.OnRedBeforeApproval}
 	var landOlderFirst, landBeforeDependents *string
-	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, planApproval, inherit, readyRequires, promoteDrafts, resolve *string
+	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, planApproval, inherit, readyRequires, promoteDrafts, promotionFailures, resolve *string
 	reviewLists := map[string]**[]string{
 		"trusted-bots": &settings.TrustedBots, "required-ai-reviewers": &settings.RequiredAIReviewers, "fallback-approvers": &settings.FallbackApprovers,
 		"approval-checks": &settings.ApprovalChecks,
@@ -2742,6 +2767,9 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		fs.Func("flow-health-stage-age", "", func(value string) error {
 			return setStageAgeThresholdFlag(&flowHealth, value)
 		})
+		fs.Func("flow-health-threshold", "", func(value string) error {
+			return setFlowHealthThresholdFlag(&flowHealth, value)
+		})
 		repos = fs.String("repos", "", "")
 		groups = fs.String("groups", "", "")
 		stages = fs.String("stages", "", "")
@@ -2754,6 +2782,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		trust = fs.String("trust", "", "")
 		readyRequires = fs.String("ready-requires", "", "")
 		promoteDrafts = fs.String("promote-drafts", "", "")
+		promotionFailures = fs.String("promotion-failures", "", "")
 		resolve = fs.String("resolve", "", "")
 		for name := range reviewLists {
 			fs.String(name, "", "")
@@ -2800,13 +2829,13 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			rankConfirmSet = rankConfirmSet || f.Name == "rank-confirm-above"
 			refineConfirmSet = refineConfirmSet || f.Name == "refine-confirm-above"
 			notifySet = notifySet || f.Name == "notify" || f.Name == "no-notify"
-			if f.Name == "flow-health" || f.Name == "flow-health-open-item" || f.Name == "flow-health-stage-age" {
+			if f.Name == "flow-health" || f.Name == "flow-health-open-item" || f.Name == "flow-health-stage-age" || f.Name == "flow-health-threshold" {
 				flowHealthFlags++
 			}
 		})
 		if flowHealthFlags > 0 {
 			if fs.NFlag() != flowHealthFlags {
-				return usagef("--flow-health, --flow-health-open-item and --flow-health-stage-age cannot be combined with other settings")
+				return usagef("--flow-health, --flow-health-open-item, --flow-health-stage-age and --flow-health-threshold cannot be combined with other settings")
 			}
 			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/flow-health", flowHealth)
 		}
@@ -2934,6 +2963,9 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			if value := *mergeFlags[f.Name]; f.Name == "classic-protection" && value != "refuse" && value != "evaluate" {
 				settingErr = usagef("classic-protection must be refuse or evaluate")
 			}
+			if value := *mergeFlags[f.Name]; f.Name == "on-red-before-approval" && value != "rework" && value != "rerun_then_rework" {
+				settingErr = usagef("on-red-before-approval must be rework or rerun_then_rework")
+			}
 		} else if f.Name == "auto-tiers" {
 			tiers := []int{}
 			if *autoTiers != "" {
@@ -3015,6 +3047,8 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			settings.ReadyRequires = readyRequires
 		} else if f.Name == "promote-drafts" {
 			settings.PromoteDrafts = promoteDrafts
+		} else if f.Name == "promotion-failures" {
+			settings.PromotionFailures = promotionFailures
 		} else if f.Name == "resolve" {
 			settings.Resolve = resolve
 		} else if target := reviewLists[f.Name]; target != nil {

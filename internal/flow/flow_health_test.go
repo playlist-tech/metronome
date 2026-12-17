@@ -11,7 +11,7 @@ import (
 func TestFlowHealthChecksAreOffByDefault(t *testing.T) {
 	h := newHarness(t, nil)
 	view := workstreamView(h.eng, "default")
-	if view.FlowHealth != (flow.FlowHealthSettings{}) {
+	if view.FlowHealth != (flow.FlowHealthSettings{DropStreak: flow.DropStreakCheck{Threshold: flow.DefaultDropStreakThreshold}}) {
 		t.Fatalf("flow health = %+v", view.FlowHealth)
 	}
 	for _, check := range flow.FlowHealthChecks {
@@ -33,17 +33,17 @@ func TestFlowHealthSettingsInheritOwnThenDefaultsThenBuiltIn(t *testing.T) {
 		t.Fatalf("from defaults = %+v %v", view.FlowHealth, view.Sources)
 	}
 
-	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(false)}}, DropStreak: flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}}))
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(false)}}, DropStreak: flow.PartialDropStreakCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}}}))
 	view = workstreamView(h.reload(), "default")
 	if view.FlowHealth.StageAge.Enabled || view.Sources["flow_health.stage_age.enabled"] != flow.SettingSourceWorkstream ||
-		view.FlowHealth.DropStreak != (flow.FlowHealthCheck{Enabled: true, OpenItem: true}) || view.Sources["flow_health.drop_streak.open_item"] != flow.SettingSourceWorkstream {
+		view.FlowHealth.DropStreak.FlowHealthCheck != (flow.FlowHealthCheck{Enabled: true, OpenItem: true}) || view.Sources["flow_health.drop_streak.open_item"] != flow.SettingSourceWorkstream {
 		t.Fatalf("own = %+v %v", view.FlowHealth, view.Sources)
 	}
 
 	h.ok(h.eng.InheritWorkstreamSettings(ctx(), "operator", "", "default", []string{"flow_health.stage_age.enabled", "flow_health.drop_streak.enabled", "flow_health.drop_streak.open_item"}))
 	view = workstreamView(h.reload(), "default")
 	if !view.FlowHealth.StageAge.Enabled || view.Sources["flow_health.stage_age.enabled"] != flow.SettingSourceDefaults ||
-		view.FlowHealth.DropStreak != (flow.FlowHealthCheck{}) || view.Sources["flow_health.drop_streak.enabled"] != flow.SettingSourceBuiltIn {
+		view.FlowHealth.DropStreak.FlowHealthCheck != (flow.FlowHealthCheck{}) || view.Sources["flow_health.drop_streak.enabled"] != flow.SettingSourceBuiltIn {
 		t.Fatalf("inherited = %+v %v", view.FlowHealth, view.Sources)
 	}
 }
@@ -104,7 +104,7 @@ func TestFlowFindingsNotifyWithoutOpeningItemsByDefault(t *testing.T) {
 
 func TestFlowFindingsOpenItemsWhenTheCheckAsks(t *testing.T) {
 	h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = notifyTestPolicy{} })
-	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{DropStreak: flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}}))
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{DropStreak: flow.PartialDropStreakCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}}}))
 	result := h.ok(h.eng.RecordFlowFindings(ctx(), "default", []flow.FlowFinding{flowFinding(flow.FlowCheckDropStreak, "ready", "five drops in a row")}))
 	wantEventTypes(t, result, flow.EvItemAdded, flow.EvFindingRecorded)
 	it := h.item("I1")
@@ -151,7 +151,7 @@ func TestFlowFindingsOpenItemRecordsAPersistentFindingOncePerWindow(t *testing.T
 
 func TestFlowFindingsOpenItemDoesNotRepeatDropsOnceTheItemIsFull(t *testing.T) {
 	h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = notifyTestPolicy{} })
-	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{DropStreak: flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}}))
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{DropStreak: flow.PartialDropStreakCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}}}))
 	for round := range 5 {
 		batch := make([]flow.FlowFinding, 100)
 		for i := range batch {

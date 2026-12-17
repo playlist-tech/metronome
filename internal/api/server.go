@@ -761,6 +761,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		return eng.RaiseFlag(r.Context(), c.actor, c.requestID, req.Subject, req.Ask, req.Question, req.Owner)
 	}))
 	mux.HandleFunc("POST /v1/flags/{id}/resolve", command(func(r *http.Request, c call, req AnswerRequest) (flow.Result, error) {
+		if req.Choice != "" && eng.RaisedForFailedDeploy(r.PathValue("id")) {
+			return eng.ResolveDeployFailure(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Choice, req.Answer, req.Owner)
+		}
 		if req.Choice != "" {
 			return eng.ResolveReleaseFailure(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Choice, req.Answer)
 		}
@@ -832,6 +835,12 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("POST /v1/github/review-hold-cleared", command(func(r *http.Request, c call, req flow.ClearReviewHoldRequest) (flow.Result, error) {
 		return eng.ClearReviewHold(r.Context(), c.actor, req.RequestID(), req)
 	}))
+	mux.HandleFunc("POST /v1/github/promotion-failure", command(func(r *http.Request, c call, req flow.RecordPromotionFailureRequest) (flow.Result, error) {
+		return eng.RecordPromotionFailure(r.Context(), c.actor, req.RequestID(), req)
+	}))
+	mux.HandleFunc("POST /v1/github/promotion-failure-cleared", command(func(r *http.Request, c call, req flow.ClearPromotionFailureRequest) (flow.Result, error) {
+		return eng.ClearPromotionFailure(r.Context(), c.actor, req.RequestID(), req)
+	}))
 	mux.HandleFunc("POST /v1/github/hold-ask", command(func(r *http.Request, c call, req flow.HoldAskRequest) (flow.Result, error) {
 		return eng.HoldAskNeeded(r.Context(), c.actor, req.RequestID(), req)
 	}))
@@ -892,7 +901,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		case "pr-opened":
 			return eng.PROpened(ctx, c.actor, c.requestID, req.SliceID, req.Repo, req.Number, req.HeadSHA)
 		case "checks":
-			return eng.ChecksCompletedWith(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA, req.Success, req.Ready)
+			return eng.ChecksCompletedWithDetail(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA, req.Success, req.Ready, req.Detail)
 		case "ready-for-review":
 			return eng.ReadyForReviewWithDecision(ctx, c.actor, c.requestID, req.SliceID, req.Repo, req.Number, req.HeadSHA, req.ReviewHoldGen, req.ReviewDecision, req.ChangesRequested)
 		case "review-approvals":
@@ -1325,7 +1334,14 @@ func (s *server) rankBrief(w http.ResponseWriter, r *http.Request) {
 func (s *server) releaseHistory(w http.ResponseWriter, r *http.Request) {
 	var history *flow.ReleaseHistory
 	s.eng.View(func(st *flow.State) {
-		if snapshot, ok := st.ReleaseHistoryOf(r.PathValue("id")); ok {
+		snapshot, ok := st.ReleaseHistoryOf(r.PathValue("id"))
+		if slice := r.URL.Query().Get("slice"); slice != "" {
+			if sl := st.Slices[slice]; sl == nil || sl.ItemID != r.PathValue("id") {
+				return
+			}
+			snapshot, ok = st.SliceReleaseHistoryOf(slice)
+		}
+		if ok {
 			history = &snapshot
 		}
 	})
@@ -1476,7 +1492,7 @@ func releaseRunBrief(st *flow.State, run *flow.Run) (*Brief, error) {
 		return nil, &flow.Error{Code: flow.CodeNotFound, Message: "item " + run.ItemID + " missing from board"}
 	}
 	it := st.ItemView(run.ItemID)
-	claim := flow.ReleaseClaim{SkillPin: run.SkillPin, BundleHash: run.BundleHash, Stage: "release", RunID: run.ID, ItemID: run.ItemID, Workstream: it.Workstream, RunAs: run.RunAs, AssignedTo: run.AssignedTo, AssignedBy: run.AssignedBy, LeaseUntil: run.LeaseUntil.UTC()}
+	claim := flow.ReleaseClaim{SkillPin: run.SkillPin, BundleHash: run.BundleHash, Stage: "release", RunID: run.ID, ItemID: run.ItemID, SliceID: run.ReleaseSlice, Workstream: it.Workstream, RunAs: run.RunAs, AssignedTo: run.AssignedTo, AssignedBy: run.AssignedBy, LeaseUntil: run.LeaseUntil.UTC()}
 	if claim.Workstream == "" {
 		claim.Workstream = flow.DefaultWorkstream
 	}
@@ -1487,6 +1503,9 @@ func releaseRunBrief(st *flow.State, run *flow.Run) (*Brief, error) {
 		}
 	}
 	history, _ := st.ReleaseHistoryOf(it.ID)
+	if run.ReleaseSlice != "" {
+		history, _ = st.SliceReleaseHistoryOf(run.ReleaseSlice)
+	}
 	p, err := ReleaseContext(claim, []flow.Item{it}, slices, history)
 	if err != nil {
 		return nil, &flow.Error{Code: flow.CodeNotFound, Message: err.Error()}

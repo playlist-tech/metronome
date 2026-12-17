@@ -42,11 +42,20 @@ export function nextStep(item: Item, slices: Slice[], flags: Ask[], lookup: Look
 
 function nextStepAction(item: Item, slices: Slice[], flags: Ask[], lookup: Lookup, now: number, actor?: string): [string, string, (string | false)?, PR?, Ask?] {
   slices = slices.filter(slice => slice.status !== 'dropped');
+  const raised = flags;
   flags = flags.filter(flag => !['dropped', 'merged'].includes(lookup.slices.get(flag.subject.id)?.status ?? ''));
   const id = shellArg(item.id), ws = shellArg(item.workstream), runner = shellArg(item.assignment?.runner || 'NAME');
   const workstream = lookup.workstreams.get(item.workstream);
   const planRun = lookup.openPlans.get(item.id);
   const answerable = flags.find(flag => flag.id !== item.auto_approval?.notice_id && canAnswerAsk(flag));
+  const pending = ['executing', 'releasing'].includes(item.status) ? slices.find(slice => slice.release_pending) : undefined;
+  if (pending) {
+    const run = lookup.openSliceReleases.get(pending.id);
+    if (run) return ['', `Release run ${run.id} of slice ${pending.id} is claimed by ${run.runner_id}.`];
+    const ask = raised.find(flag => flag.subject.id === pending.id && canAnswerAsk(flag)) ?? flags.find(flag => flag.subject.kind === 'item' && flag.id !== item.auto_approval?.notice_id && canAnswerAsk(flag));
+    if (ask) return [`metronome answer ${shellArg(ask.id)} "ANSWER"`, `Waiting for ${ask.owner} to answer ${ask.id}.`];
+    return [`metronome next --stage release --runner ${runner} --item ${id}`, `Claim the release of slice ${pending.id}; its dependents wait on it.`];
+  }
   if (item.holds_release && slices.length > 0 && slices.every(slice => slice.status === 'merged')) {
     const manual = `metronome release-done ${id}`;
     const wait = item.release_wait;
@@ -61,6 +70,12 @@ function nextStepAction(item: Item, slices: Slice[], flags: Ask[], lookup: Looku
     if (answerable) return [`metronome answer ${shellArg(answerable.id)} "ANSWER"`, `Waiting for ${answerable.owner} to answer ${answerable.id}.`, manual];
     return [`metronome next --stage release --runner ${runner} --item ${id}`,
       wait?.kind === 'unclaimed' ? wait.text : 'Waiting for a release runner.', manual];
+  }
+  if (item.status === 'deploying' && answerable && answerable.id === item.deploy_failure) {
+    const flag = shellArg(answerable.id);
+    return [`metronome answer ${flag} "ANSWER"`,
+      `Deploy failed: ${item.deploy?.line || 'no summary given'}. Waiting for ${answerable.owner} to choose on ${answerable.id}: run-again (a plain answer), fix-forward, deploy-done or drop (metronome answer --choice CHOICE ${flag} "TEXT").`,
+      `metronome answer --choice deploy-done ${flag} "TEXT"`];
   }
   slices = slices.filter(slice => slice.status !== 'merged');
   if (answerable) return [`metronome answer ${shellArg(answerable.id)} "ANSWER"`, `Waiting for ${answerable.owner} to respond.`];
