@@ -111,12 +111,23 @@ func (d *decider) featureFlagPointsIn(events []Event) []featureFlagPoint {
 			}
 		}
 	}
-	for _, ev := range events {
+	// A proposal emitted in this decision is not applied yet; its revision is the seq it will be stored at.
+	proposed := map[string]int64{}
+	for index, ev := range events {
 		switch ev.Type {
+		case EvPlanProposed:
+			var p planProposed
+			if json.Unmarshal(ev.Data, &p) == nil {
+				proposed[p.ItemID] = d.s.lastSeq + int64(index) + 1
+			}
 		case EvPlanApproved:
 			var p planApproved
 			if json.Unmarshal(ev.Data, &p) == nil && d.s.Items[p.ItemID] != nil {
-				item(p.ItemID, FeatureFlagAtPlanApproved, fmt.Sprintf("plan-%d", d.s.Items[p.ItemID].ProposalRevision))
+				revision, ok := proposed[p.ItemID]
+				if !ok {
+					revision = d.s.Items[p.ItemID].ProposalRevision
+				}
+				item(p.ItemID, FeatureFlagAtPlanApproved, fmt.Sprintf("plan-%d", revision))
 			}
 		case EvSliceClaimed, EvPRMerged:
 			var p struct {
@@ -134,7 +145,7 @@ func (d *decider) featureFlagPointsIn(events []Event) []featureFlagPoint {
 			if json.Unmarshal(ev.Data, &p) == nil && p.Result.Verdict == VerdictDone {
 				for _, id := range p.Items {
 					if it := d.s.Items[id]; it != nil && it.Deploy != nil {
-						item(id, FeatureFlagAtDeploy, fmt.Sprintf("deploy-%d", it.Deploy.Attempts))
+						item(id, FeatureFlagAtDeployFinished, fmt.Sprintf("deploy-%d", it.Deploy.Attempts))
 					}
 				}
 			}
@@ -142,7 +153,7 @@ func (d *decider) featureFlagPointsIn(events []Event) []featureFlagPoint {
 			var p deployRecorded
 			if json.Unmarshal(ev.Data, &p) == nil {
 				if it := d.s.Items[p.ItemID]; it != nil && it.Deploy != nil {
-					item(p.ItemID, FeatureFlagAtDeploy, fmt.Sprintf("deploy-%d", it.Deploy.Attempts))
+					item(p.ItemID, FeatureFlagAtDeployFinished, fmt.Sprintf("deploy-%d", it.Deploy.Attempts))
 				}
 			}
 		case EvPlannedReleaseStarted:
@@ -271,6 +282,15 @@ func (s *State) sortedFeatureFlagRuns() []*FeatureFlagRun {
 		return 1
 	})
 	return runs
+}
+
+func (s *State) featureFlagConfirmAsk(flagID string) bool {
+	for _, run := range s.FeatureFlagRuns {
+		if run.ConfirmFlag == flagID {
+			return true
+		}
+	}
+	return false
 }
 
 // featureFlagConfirmation reports who confirmed run, whether a person declined it, and whether it still waits for one.

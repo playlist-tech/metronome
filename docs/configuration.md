@@ -1767,7 +1767,7 @@ Each of the four actions, `create`, `read`, `change` and `archive`, is off by de
 | Field | Meaning |
 |---|---|
 | `enabled` | the action may run |
-| `at` | the existing workflow point where it runs: `plan_approved`, `slice_started`, `slice_merged`, `deploy`, `rollout_step` or `release_finished`, and `cleanup_deployed` for `archive`; required when `enabled`. A stage name such as `release` is still accepted but names no point, so the action does not run |
+| `at` | the existing workflow point where it runs: `plan_approved`, `slice_started`, `slice_merged`, `deploy_finished`, `rollout_step` or `release_finished`, and `cleanup_deployed` for `archive`; required when `enabled`. A stage name such as `deploy` or `release` is still accepted but names no point, so the action does not run |
 | `environments` | the environments it may touch, at most 20, matched exactly; production must be listed to be reached |
 | `confirm` | a person answers `confirm` before it runs, and any other answer stops it; a production change asks unless this is explicitly `false` |
 | `dependents_wait` | dependent work waits for it |

@@ -4712,9 +4712,9 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
 - Settings: `feature_flag.ACTION.enabled`, `.at`, `.environments`, `.confirm` and `.dependents_wait` for each of
   `create`, `read`, `change` and `archive`. Every action is off by default and each is turned on separately. `at`
   is the existing workflow point where the action runs and is required when the action is on: `plan_approved`,
-  `slice_started`, `slice_merged`, `deploy`, `rollout_step` or `release_finished` for `create`, `read` and
+  `slice_started`, `slice_merged`, `deploy_finished`, `rollout_step` or `release_finished` for `create`, `read` and
   `change`, and `cleanup_deployed` for `archive`. The stage names `at` took before (`refine`, `plan`, `execute`, `test`,
-  `review`, `deploy` for `archive`, and `release`) are still accepted everywhere, including logs and
+  `review`, `deploy` and `release`) are still accepted everywhere, including logs and
   `workstream_defaults`, but name no workflow point, so such an action runs nowhere, as before, until `at` names one.
   `environments` lists at most 20 environment names
   (lowercase workstream-name format, each once) and matches exactly, so production is reached only when it is
@@ -4741,7 +4741,7 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
 
 - Workflow points: an action runs when its item reaches the point its `at` names. `plan_approved` is the item's
   plan being approved (each approved proposal is an occurrence); `slice_started` and `slice_merged` are each of the
-  item's slices first being claimed for Execute and having its PR merge; `deploy` is a done deploy result or a
+  item's slices first being claimed for Execute and having its PR merge; `deploy_finished` is a done deploy result or a
   deploy recorded by hand (each deploy attempt is an occurrence); `rollout_step` is each step of the item's planned
   release starting its observation window; `release_finished` is the item's Release finishing, or its planned
   release being signed off. `archive` runs at `cleanup_deployed`: the flag cleanup item filed for a planned release
@@ -4761,7 +4761,8 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   `credential_env` is empty or unset runs nothing and leaves its actions queued, and a round stopped by shutdown or a
   publisher change reports nothing for the action it was running.
 - Confirm first: with `confirm` on, the item owner gets a decide ask before the provider is called, and the action
-  waits until a person answers. A production change (`create`, `change` or `archive` in `production`) asks the
+  waits until a person answers. With sign-in on, only the item owner with an active workstream role can answer it,
+  as with release sign-off. A production change (`create`, `change` or `archive` in `production`) asks the
   same way unless the workstream or `workstream_defaults` explicitly sets `confirm` to false. Answering `confirm`
   runs it; any other answer, or the ask closing without an answer, stops it, and a stopped action is reported
   failed. The

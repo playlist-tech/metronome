@@ -44,7 +44,7 @@ func TestPreFeatureFlagRunLogReplaysUnchanged(t *testing.T) {
 		t.Fatalf("old log replayed to a different state:\n%s", got)
 	}
 	settings := state.Workstreams[DefaultWorkstream].FeatureFlagSettings()
-	if settings.Change.At != StageRelease || settings.Read.At != StagePlan || settings.Archive.At != StageDeploy || len(state.FeatureFlagRuns) != 0 {
+	if settings.Change.At != StageRelease || settings.Read.At != StageDeploy || settings.Archive.At != StageDeploy || len(state.FeatureFlagRuns) != 0 {
 		t.Fatalf("old settings replayed as %+v with runs %v", settings, state.FeatureFlagRuns)
 	}
 	if err := settings.Validate(); err != nil {

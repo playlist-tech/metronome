@@ -20,13 +20,13 @@ const (
 	FeatureFlagAtPlanApproved    = "plan_approved"
 	FeatureFlagAtSliceStarted    = "slice_started"
 	FeatureFlagAtSliceMerged     = "slice_merged"
-	FeatureFlagAtDeploy          = "deploy"
+	FeatureFlagAtDeployFinished  = "deploy_finished"
 	FeatureFlagAtRolloutStep     = "rollout_step"
 	FeatureFlagAtReleaseFinished = "release_finished"
 	FeatureFlagAtCleanupDeployed = "cleanup_deployed"
 )
 
-var FeatureFlagPoints = []string{FeatureFlagAtPlanApproved, FeatureFlagAtSliceStarted, FeatureFlagAtSliceMerged, FeatureFlagAtDeploy, FeatureFlagAtRolloutStep, FeatureFlagAtReleaseFinished}
+var FeatureFlagPoints = []string{FeatureFlagAtPlanApproved, FeatureFlagAtSliceStarted, FeatureFlagAtSliceMerged, FeatureFlagAtDeployFinished, FeatureFlagAtRolloutStep, FeatureFlagAtReleaseFinished}
 
 // featureFlagStagePoints are the stage names at took before workflow points; they stay valid but name no point.
 var featureFlagStagePoints = []string{StageRefine, StagePlan, StageExecute, StageTest, StageReview, StageDeploy, StageRelease}

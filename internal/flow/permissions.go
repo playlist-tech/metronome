@@ -214,6 +214,12 @@ func (e *Engine) requirePermission(ctx context.Context, kind string, subject Sub
 					}
 					return fail(CodeForbidden, "release sign-off requires the item owner with an active workstream role")
 				}
+				if item := st.Items[f.Subject.ID]; item != nil && st.featureFlagConfirmAsk(f.ID) {
+					if canActAsItemOwner(st, e.cfg, item, actor) {
+						return nil
+					}
+					return fail(CodeForbidden, "feature_flag confirmation requires the item owner with an active workstream role")
+				}
 			}
 			if canAnswerAsk(st, e.cfg, f, actor) {
 				return nil

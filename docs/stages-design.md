@@ -114,7 +114,7 @@ through the normal line, so flags do not accumulate.
 ### Feature flag actions
 
 A workstream that binds a feature flag provider can run its create, read, change and archive actions at points the
-line already has: plan approved, a slice started or merged, deploy, each rollout step, release finished, and, for
+line already has: plan approved, a slice started or merged, deploy finished, each rollout step, release finished, and, for
 archive, the flag cleanup item finishing. An action is not a stage and adds no board column. It runs once per
 occurrence through the provider's registered command, may first ask a person, may hold dependent work until it
 reports, and raises one ask to the owner when it fails. See SPEC.md, "feature_flag provider run".

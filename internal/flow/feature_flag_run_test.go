@@ -212,6 +212,64 @@ func TestFeatureFlagActionRunsTheRegisteredCommandAtItsWorkflowPoint(t *testing.
 	p.wantNoSecret()
 }
 
+func TestFeatureFlagAutoApprovedPlanIsKeyedByTheApprovedProposal(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}},
+	})
+	p.h.ok(p.h.eng.SetPlanGate(ctx(), "operator", "", "default", flow.PlanGate{Approval: "never"}))
+	p.item("ACME-1")
+	claim := claimGatePlan(p.h)
+	grant, err := p.h.eng.RunGrant(claim.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.h.ok(p.h.eng.ProposeRunPlan(flow.WithRunGrant(ctx(), grant), grant.Actor, "", claim.RunID, "I1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, nil))
+	revision := p.h.item("I1").ProposalRevision
+	if p.h.item("I1").AutoApproval == nil || revision == 0 {
+		t.Fatalf("the proposal was not approved automatically: %+v", p.h.item("I1"))
+	}
+	runs := p.runs()
+	if len(runs) != 1 || runs["FF1"].Occurrence != fmt.Sprintf("plan-%d", revision) {
+		t.Fatalf("runs after the automatic approval of revision %d = %+v", revision, runs)
+	}
+	if p.run() != 1 || len(p.lines("calls")) != 1 || !strings.Contains(p.lines("calls")[0], fmt.Sprintf("/read/plan_approved/plan-%d/", revision)) {
+		t.Fatalf("provider calls = %v", p.lines("calls"))
+	}
+}
+
+func TestFeatureFlagLegacyDeployStageRunsNothingWhileTheDeployFinishedPointRuns(t *testing.T) {
+	legacy := flow.StageDeploy
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Read:   flow.PartialFeatureFlagAction{Enabled: new(true), At: &legacy, Environments: &[]string{"staging"}},
+		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: &legacy, Environments: &[]string{"staging"}},
+	})
+	p.h.ok(p.h.eng.SetReleaseSettings(ctx(), "operator", "", "default", flow.PartialReleaseSettings{Deploy: new(true)}))
+	deploy := func(ref, id string) {
+		t.Helper()
+		p.item(ref)
+		approveFeatureFlagItem(p.h, id, 1)
+		p.h.ok(p.h.eng.PRMerged(ctx(), "github", "", p.h.claimAndApprove(), ""))
+		if got := p.h.itemStatus(id); got != flow.ItemDeploying {
+			t.Fatalf("%s is %s, want deploying", id, got)
+		}
+		p.h.ok(p.h.eng.RecordDeploy(ctx(), "pat", "", id, "", ""))
+	}
+	deploy("ACME-1", "I1")
+	if p.run() != 0 || len(p.runs()) != 0 || len(p.lines("calls")) != 0 {
+		t.Fatalf("read and change at the stage name deploy ran at a deploy: runs %+v calls %v", p.runs(), p.lines("calls"))
+	}
+	p.h.ok(p.h.eng.SetFeatureFlagSettings(ctx(), "owner", "", "default", flow.PartialFeatureFlagSettings{Read: flow.PartialFeatureFlagAction{At: new(flow.FeatureFlagAtDeployFinished)}}))
+	deploy("ACME-2", "I2")
+	runs := p.runs()
+	if len(runs) != 1 || runs["FF1"].Point != flow.FeatureFlagAtDeployFinished || runs["FF1"].ItemID != "I2" || runs["FF1"].Request.Action != flow.FeatureFlagRead {
+		t.Fatalf("runs after the deploy_finished deploy = %+v", runs)
+	}
+	if p.run() != 1 || len(p.lines("calls")) != 1 || !strings.Contains(p.lines("calls")[0], "/read/deploy_finished/") {
+		t.Fatalf("the deploy_finished read did not reach the provider: %v", p.lines("calls"))
+	}
+	p.wantNoSecret()
+}
+
 func TestFeatureFlagConfirmFirstAsksAPersonBeforeTheProviderIsCalled(t *testing.T) {
 	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
 		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging", "production"}},
@@ -225,7 +283,14 @@ func TestFeatureFlagConfirmFirstAsksAPersonBeforeTheProviderIsCalled(t *testing.
 	if p.run() != 1 || len(p.lines("calls")) != 1 || !strings.Contains(p.lines("calls")[0], `"environment":"staging"`) {
 		t.Fatalf("calls before confirmation = %v", p.lines("calls"))
 	}
+	p.h.ok(p.h.eng.AddCollaborator(ctx(), "owner", "", "default", "pat"))
+	p.h.cfg.SignIn = true
+	p.h.eng = p.h.reload()
+	_, err := p.h.eng.ResolveFlag(ctx(), "owner", "", asks[0].ID, "Confirm")
+	wantCode(t, err, flow.CodeForbidden)
 	p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", asks[0].ID, "Confirm"))
+	p.h.cfg.SignIn = false
+	p.h.eng = p.h.reload()
 	if p.run() != 1 || len(p.lines("calls")) != 2 {
 		t.Fatalf("the confirmed production change did not run: %v", p.lines("calls"))
 	}
