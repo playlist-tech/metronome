@@ -42,6 +42,9 @@ func baselineFailure(result finishedRun, failures, limit int) (string, string) {
 	if result.err != nil {
 		detail += ", " + result.err.Error()
 	}
+	if reason := flow.DisplayGiveUpReason(result.giveUpReason); reason != "" {
+		detail += "; gave up: " + reason
+	}
 	return fmt.Sprintf("run %s failed (%s); %d/%d consecutive failures", result.id, detail, failures, limit),
 		fmt.Sprintf("stopped after %d consecutive failed runs; last: %s (%s); fix the command and restart", failures, result.id, detail)
 }
@@ -106,6 +109,65 @@ func assertBaselineFailure(t *testing.T, reporter *supervise.Reporter, redact fu
 	failing, stopped := failureMessages(reporter, redact, result, 1, 2)
 	if failing != wantFailing || stopped != wantStopped {
 		t.Fatalf("got %q and %q; want %q and %q", failing, stopped, wantFailing, wantStopped)
+	}
+}
+
+func TestFailureMessagesWithoutGiveUpReason(t *testing.T) {
+	reporter := diagnosticReporter(t, nil)
+	redact := func(text string) string { return text }
+	for _, test := range []struct {
+		result           finishedRun
+		failing, stopped string
+	}{
+		{finishedRun{id: "R1", reason: "released", err: exitStatus(3), stderr: "open config.yaml: no such file"},
+			"run R1 failed (released, command exited 3: open config.yaml: no such file); 1/2 consecutive failures",
+			"stopped after 1 consecutive failed runs; last: R1 (released, command exited 3: open config.yaml: no such file); fix the command and restart"},
+		{finishedRun{id: "R1", reason: "released", remoteState: "failed", remoteReason: "HTTP 403 from platform"},
+			"run R1 failed (released, remote task failed: HTTP 403 from platform); 1/2 consecutive failures",
+			"stopped after 1 consecutive failed runs; last: R1 (released, remote task failed: HTTP 403 from platform); fix the command and restart"},
+		{finishedRun{id: "R1", reason: "released", giveUpReason: " \t\n "},
+			"run R1 failed (released); 1/2 consecutive failures",
+			"stopped after 1 consecutive failed runs; last: R1 (released); fix the command and restart"},
+	} {
+		failing, stopped := failureMessages(reporter, redact, test.result, 1, 2)
+		if failing != test.failing || stopped != test.stopped {
+			t.Fatalf("got %q and %q; want %q and %q", failing, stopped, test.failing, test.stopped)
+		}
+	}
+}
+
+func TestFailureMessagesGiveUpReason(t *testing.T) {
+	reporter := diagnosticReporter(t, nil)
+	redact := func(text string) string { return text }
+	result := finishedRun{id: "R1", reason: "released", err: exitStatus(3), stderr: "stderr diagnostic", remoteReason: "remote detail",
+		giveUpReason: "tests\nfailed  in\tpkg"}
+	failing, stopped := failureMessages(reporter, redact, result, 1, 2)
+	if want := "run R1 failed (released, command exited 3: stderr diagnostic; gave up: tests failed in pkg); 1/2 consecutive failures"; failing != want {
+		t.Fatalf("got %q, want %q", failing, want)
+	}
+	if want := "stopped after 1 consecutive failed runs; last: R1 (released, command exited 3: stderr diagnostic; gave up: tests failed in pkg); fix the command and restart"; stopped != want {
+		t.Fatalf("got %q, want %q", stopped, want)
+	}
+	remote := finishedRun{id: "R1", reason: "released", remoteState: "failed", remoteReason: "HTTP 403", giveUpReason: "remote task T1 failed: HTTP 403"}
+	if failing, _ := failureMessages(reporter, redact, remote, 1, 2); failing != "run R1 failed (released, remote task failed: HTTP 403; gave up: remote task T1 failed: HTTP 403); 1/2 consecutive failures" {
+		t.Fatal(failing)
+	}
+
+	for _, result := range []finishedRun{
+		{id: "R9223372036854775807", reason: "released", err: exitStatus(255), giveUpReason: strings.Repeat("界", 500)},
+		{id: "R9223372036854775807", reason: "released", err: exitStatus(255), stderr: strings.Repeat("x", 400), giveUpReason: strings.Repeat("界", 500)},
+		{id: "R9223372036854775807", reason: "released", remoteState: "failed", remoteReason: strings.Repeat("y", 400), giveUpReason: strings.Repeat("界", 500)},
+	} {
+		failing, stopped := failureMessages(reporter, redact, result, math.MaxInt, math.MaxInt)
+		counts := fmt.Sprintf("; %d/%d consecutive failures", math.MaxInt, math.MaxInt)
+		if utf8.RuneCountInString(failing) != 300 || !strings.HasPrefix(failing, "run "+result.id+" failed (") ||
+			!strings.HasSuffix(failing, "界…)"+counts) || !reporter.Shows(failing, failing) {
+			t.Fatal(failing)
+		}
+		if utf8.RuneCountInString(stopped) != 300 || !strings.HasPrefix(stopped, fmt.Sprintf("stopped after %d consecutive failed runs; last: %s (", math.MaxInt, result.id)) ||
+			!strings.HasSuffix(stopped, "界…); fix the command and restart") || !reporter.Shows(stopped, stopped) {
+			t.Fatal(stopped)
+		}
 	}
 }
 
@@ -187,7 +249,8 @@ func TestDispatchChildDiagnosticRealExit(t *testing.T) {
 			}
 			if test.name == "nonzero exit" {
 				failing, _ := failureMessages(reporter, local.redact, result, 1, 2)
-				if result.stderr != "boom" || failing != "run R1 failed (released, command exited 3: boom); 1/2 consecutive failures" {
+				if result.stderr != "boom" || result.giveUpReason != "command exited 3" ||
+					failing != "run R1 failed (released, command exited 3: boom; gave up: command exited 3); 1/2 consecutive failures" {
 					t.Fatal(result, failing)
 				}
 			} else {
@@ -329,8 +392,12 @@ func TestDispatchChildDiagnosticRemoteClosure(t *testing.T) {
 					t.Fatalf("note attempts: %+v; want %+v", attempts, want)
 				}
 				failing, _ := failureMessages(reporter, local.redact, result, 1, 2)
-				if want := "run R1 failed (" + test.reason + ", remote task failed: X); 1/2 consecutive failures"; failing != want {
-					t.Fatalf("got %q, want %q", failing, want)
+				wantFailing := "run R1 failed (" + test.reason + ", remote task failed: X); 1/2 consecutive failures"
+				if test.expire {
+					wantFailing = "run R1 failed (" + test.reason + ", remote task failed: X; gave up: lease expired before the run reported); 1/2 consecutive failures"
+				}
+				if test.expire == (result.giveUpReason == "") || failing != wantFailing {
+					t.Fatalf("got %q (give-up reason %q), want %q", failing, result.giveUpReason, wantFailing)
 				}
 			} else {
 				if len(attempts) != 0 || result.remoteState != "" || result.remoteReason != "" {
