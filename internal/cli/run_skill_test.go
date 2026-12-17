@@ -440,8 +440,8 @@ func TestRunnerSkillFailureReleasesBeforeChild(t *testing.T) {
 						w.WriteHeader(http.StatusBadRequest)
 						return
 					}
-					if len(req) != 1 || req["skill_fetch_error"] != "runner skill delivery failed" {
-						t.Error("release must contain exactly the sanitized failure reason")
+					if len(req) != 3 || req["skill_fetch_error"] != "runner skill delivery failed" || req["give_up_reason"] != "runner skill delivery failed" || req["act_next"] != "runner" {
+						t.Error("release must contain exactly the sanitized failure reason, as the give-up reason with act_next runner", req)
 					}
 					_, _ = io.WriteString(w, `{"events":[]}`)
 				default:
