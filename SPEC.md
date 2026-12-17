@@ -570,12 +570,22 @@ counts from the event that put the item or slice there and is rebuilt from the e
 key is the item or slice ID, so its dedupe key value is `stage_age.ID`; its tier is 1; its summary says why it
 fired, for example `acme/app#7 slice 2 in Review for 9h, threshold 4h, no open ask`; and its notification
 links to the item's board page (`BOARD_URL/items/ITEM`) for an item or one of its slices, even when the
-finding also opened a Backlog item. A stage-age finding is held once a round has acted on it, by sending
-its notification to at least one notifier or by recording it on a Backlog item; while held and still firing,
-later rounds neither notify nor record it again, including after the 24-hour window. A finding that reached
-no notifier and recorded no item (no valid target, a mute, the rate limit, a full Ready or item, or every
-notifier failing at send time) is not held, so a later round tries it again; the failures still count on the
-loop's health and do not stop the round. It clears, recorded in a `flow_findings_held`
+finding also opened a Backlog item. A stage-age finding is held once it has been acted on: a finding recorded on
+a Backlog item is held in the same event, and a notify-only finding is held, in its own `flow_findings_held`
+event, only after a notifier has delivered its notification to at least one target. While held and still firing,
+later rounds neither notify nor record it again, including after the 24-hour window. Because the hold is written
+only after delivery, a restart or a cancelled round between a notice and its delivery leaves the finding unheld,
+and the next round notifies about it again; a restart after delivery but before the hold is written can repeat
+the notice once. A finding that reached no notifier and recorded no item (no valid target, a mute, the rate
+limit, or a full Ready or item) is not held, so a later round tries it again. When every notifier fails for a
+notify-only finding, the loop backs off before trying that finding again: 2 minutes after the first failure,
+doubling after each further failure up to 1 hour. A round still waiting to retry writes no events for it. The
+back-off is held in memory, so a restart forgets it and the next round tries again. For as long as the outage
+lasts, the loop's health lists each waiting finding as a `flow_health_notice` gap naming the last notifier
+failure and the next try, its summary counts the findings waiting to retry, and its notification counts carry
+each failed attempt; none of this stops the round. Once a notifier works again, the finding is delivered once,
+at its next try, and held. A held check that fails to record its findings does not stop the round's other
+checks; the round still records and notifies them, then reports the failure. It clears, recorded in a `flow_findings_held`
 event, when the item or slice leaves the stage, when an ask that accounts for the wait opens, or when the check
 is turned off. Clearing also forgets the finding's notification and drop marks, so when it next fires it
 notifies again; with `open_item` on, a finding within 24 hours of the last one for that key joins the item it

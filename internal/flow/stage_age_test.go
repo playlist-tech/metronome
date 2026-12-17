@@ -23,9 +23,22 @@ func (h *harness) stageAgeFindings() []flow.FlowFinding {
 	return findings
 }
 
+// stageAgeRound records the stage-age findings and holds every notice as delivered, as a round whose notifier works does.
 func (h *harness) stageAgeRound() flow.Result {
 	h.t.Helper()
-	return h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, h.stageAgeFindings()))
+	findings := h.stageAgeFindings()
+	result := h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, findings))
+	var delivered []flow.FlowFinding
+	for _, notice := range notices(h.t, result) {
+		for _, f := range findings {
+			if notice.Key == flow.FlowCheckStageAge+"."+f.Key {
+				delivered = append(delivered, f)
+			}
+		}
+	}
+	held := h.ok(h.eng.HoldDeliveredFlowFindings(ctx(), "default", flow.FlowCheckStageAge, delivered))
+	result.Events = append(result.Events, held.Events...)
+	return result
 }
 
 func findingKeys(findings []flow.FlowFinding) []string {
@@ -238,15 +251,17 @@ func TestStageAgeFindingThatReachesNoTargetIsNotHeldAndFiresOnALaterRound(t *tes
 	wantEventTypes(t, h.stageAgeRound())
 }
 
-func TestStageAgeReleasedFindingNotifiesAgain(t *testing.T) {
+func TestStageAgeNoticeIsHeldOnlyOnceDeliveredSoARestartBeforeDeliveryNotifiesAgain(t *testing.T) {
 	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h")})
 	h.backlog(1)
 	h.clock.advance(2 * time.Hour)
-	wantEventTypes(t, h.stageAgeRound(), flow.EvWatchNotified, flow.EvFlowFindingsHeld)
-	wantEventTypes(t, h.stageAgeRound())
+	wantEventTypes(t, h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, h.stageAgeFindings())), flow.EvWatchNotified)
+	holding := true
+	h.eng.View(func(s *flow.State) { holding = s.HoldsFlowFindings("default", flow.FlowCheckStageAge) })
+	if holding {
+		t.Fatal("a notice no notifier has delivered is held")
+	}
 
-	wantEventTypes(t, h.ok(h.eng.ReleaseHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, []string{"stage_age.I1", "stage_age.I1", "stage_age.I9", "drop_streak.I1"})), flow.EvFlowFindingsHeld)
-	wantEventTypes(t, h.ok(h.eng.ReleaseHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, []string{"stage_age.I1"})))
 	h.eng = h.reload()
 	h.clock.advance(time.Minute)
 	result := h.stageAgeRound()
@@ -254,7 +269,22 @@ func TestStageAgeReleasedFindingNotifiesAgain(t *testing.T) {
 	if got := notices(t, result); got[0].Title != "ACME-1 in Backlog for 2h1m, threshold 1h, no open ask" {
 		t.Fatalf("notice = %+v", got)
 	}
+	h.eng = h.reload()
 	wantEventTypes(t, h.stageAgeRound())
+	wantEventTypes(t, h.ok(h.eng.HoldDeliveredFlowFindings(ctx(), "default", flow.FlowCheckStageAge, h.stageAgeFindings())))
+	_, err := h.eng.HoldDeliveredFlowFindings(ctx(), "default", flow.FlowCheckStageAge, []flow.FlowFinding{{Check: flow.FlowCheckDropStreak, Key: "I1"}})
+	wantCode(t, err, flow.CodeInvalid)
+}
+
+func TestStageAgeRefWithControlCharactersStillReports(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h")})
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-1\tsplit\nline", Title: "item", Owner: "pat", PredictedTier: intp(2)}}))
+	h.clock.advance(2 * time.Hour)
+	findings := h.stageAgeFindings()
+	if len(findings) != 1 || findings[0].Summary != "ACME-1 split line in Backlog for 2h, threshold 1h, no open ask" {
+		t.Fatalf("findings = %+v", findings)
+	}
+	wantEventTypes(t, h.stageAgeRound(), flow.EvWatchNotified, flow.EvFlowFindingsHeld)
 }
 
 func TestStageAgeOpenItemDroppedWhileReadyIsFullIsNotHeldAndOpensItsItemLater(t *testing.T) {

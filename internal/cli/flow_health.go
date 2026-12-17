@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -96,6 +97,7 @@ func dropStreakFires(input flowHealthInput) []flow.FlowFinding {
 func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealthCheck) func(context.Context, *app) error {
 	open := map[string]bool{}
 	cleared := map[string]bool{}
+	retries := noticeRetries{}
 	return func(ctx context.Context, local *app) error {
 		reporter := supervise.ReporterFrom(ctx)
 		var settings flow.FlowHealthSettings
@@ -112,6 +114,8 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 			}
 		})
 		if !active {
+			clear(retries)
+			reporter.SetGaps(nil)
 			reporter.FlowHealthChecks(nil)
 			reporter.NotifyTargets(nil)
 			reporter.Summarize("workstream is not active; no checks ran")
@@ -149,31 +153,22 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 		}
 		reporter.FlowHealthChecks(statuses)
 		reporter.NotifyTargets(targets)
+		var heldErrs []error
 		for _, check := range checks {
 			if !check.clears {
 				continue
 			}
+			due := retries.due(check.name, clearing[check.name], input.now)
 			holding := false
 			deps.eng.View(func(s *flow.State) { holding = s.HoldsFlowFindings(workstream, check.name) })
-			if len(clearing[check.name]) == 0 && !holding {
+			if len(due) == 0 && !holding {
 				continue
 			}
-			res, err := deps.eng.RecordHeldFlowFindings(ctx, workstream, check.name, clearing[check.name])
-			if err != nil {
-				return err
-			}
-			var unsent []string
-			for _, notice := range local.notifyHeld(ctx, deps.registry, deps.boardURL, res) {
-				if notice.ItemID == "" {
-					unsent = append(unsent, notice.Key)
-				}
-			}
-			if len(unsent) > 0 {
-				if _, err := deps.eng.ReleaseHeldFlowFindings(ctx, workstream, check.name, unsent); err != nil {
-					return err
-				}
+			if err := local.notifyHeldCheck(ctx, deps, workstream, check.name, due, retries, input.now); err != nil {
+				heldErrs = append(heldErrs, fmt.Errorf("flow-health check %s: %w", check.name, err))
 			}
 		}
+		reporter.SetGaps(retries.gaps())
 		var batch []flow.FlowFinding
 		var held int
 		deps.eng.View(func(s *flow.State) {
@@ -182,7 +177,7 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 		if len(batch) > 0 {
 			res, err := deps.eng.RecordFlowFindings(ctx, workstream, batch)
 			if err != nil {
-				return err
+				return errors.Join(append(heldErrs, err)...)
 			}
 			for _, finding := range batch {
 				delete(cleared, finding.Check+"."+strings.TrimSpace(finding.Key))
@@ -199,9 +194,107 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 		if held > 0 {
 			summary += fmt.Sprintf(", %d held back by the %d-per-round cap", held, flow.MaxFlowFindingsPerBatch)
 		}
+		if waiting := len(retries); waiting > 0 {
+			summary += fmt.Sprintf(", %d undelivered notices waiting to retry", waiting)
+		}
 		reporter.Summarize(summary)
+		return errors.Join(heldErrs...)
+	}
+}
+
+// notifyHeldCheck records a held check's due findings, sends their notices and holds those a notifier delivered.
+// A notify-only finding no notifier delivered stays unheld and backs off before its next attempt.
+func (a *app) notifyHeldCheck(ctx context.Context, deps *flowHealthDeps, workstream, check string, due []flow.FlowFinding, retries noticeRetries, now time.Time) error {
+	res, err := deps.eng.RecordHeldFlowFindings(ctx, workstream, check, due)
+	if err != nil {
+		return err
+	}
+	delivered, undelivered := a.notifyHeld(ctx, deps.registry, deps.boardURL, res)
+	byKey := map[string]flow.FlowFinding{}
+	for _, finding := range due {
+		byKey[check+"."+strings.TrimSpace(finding.Key)] = finding
+	}
+	var hold []flow.FlowFinding
+	for _, notice := range delivered {
+		if finding, ok := byKey[notice.Key]; ok {
+			delete(retries, notice.Key)
+			if notice.ItemID == "" {
+				hold = append(hold, finding)
+			}
+		}
+	}
+	for _, failed := range undelivered {
+		if _, ok := byKey[failed.notice.Key]; ok && failed.notice.ItemID == "" {
+			retries.failed(check, failed.notice.Key, byKey[failed.notice.Key].Since, failed.reason, now)
+		}
+	}
+	if len(hold) == 0 {
 		return nil
 	}
+	_, err = deps.eng.HoldDeliveredFlowFindings(ctx, workstream, check, hold)
+	return err
+}
+
+const (
+	flowHealthRetryFirst = 2 * time.Minute
+	flowHealthRetryMax   = time.Hour
+	flowHealthRetryGap   = "flow_health_notice"
+)
+
+type noticeRetry struct {
+	check  string
+	since  time.Time
+	wait   time.Duration
+	at     time.Time
+	first  time.Time
+	reason string
+}
+
+// noticeRetries tracks, in memory, the notify-only findings no notifier delivered. A restart forgets them, so the
+// next round after one notifies about each again.
+type noticeRetries map[string]noticeRetry
+
+// due drops retries for findings that stopped firing or started a new episode, and returns the findings whose
+// back-off has ended.
+func (r noticeRetries) due(check string, findings []flow.FlowFinding, now time.Time) []flow.FlowFinding {
+	firing := map[string]flow.FlowFinding{}
+	for _, finding := range findings {
+		firing[check+"."+strings.TrimSpace(finding.Key)] = finding
+	}
+	for key, retry := range r {
+		if finding, ok := firing[key]; retry.check == check && (!ok || !finding.Since.Equal(retry.since)) {
+			delete(r, key)
+		}
+	}
+	var due []flow.FlowFinding
+	for _, finding := range findings {
+		if retry, waiting := r[check+"."+strings.TrimSpace(finding.Key)]; !waiting || !now.Before(retry.at) {
+			due = append(due, finding)
+		}
+	}
+	return due
+}
+
+func (r noticeRetries) failed(check, key string, since time.Time, reason string, now time.Time) {
+	retry, seen := r[key]
+	if !seen {
+		retry = noticeRetry{check: check, since: since, first: now}
+	}
+	retry.wait = min(max(2*retry.wait, flowHealthRetryFirst), flowHealthRetryMax)
+	retry.at, retry.reason = now.Add(retry.wait), reason
+	r[key] = retry
+}
+
+func (r noticeRetries) gaps() []supervise.LoopGap {
+	gaps := make([]supervise.LoopGap, 0, len(r))
+	for key, retry := range r {
+		gaps = append(gaps, supervise.LoopGap{
+			Kind: flowHealthRetryGap, Target: key, RecordedAt: retry.first,
+			Reason: fmt.Sprintf("no notifier delivered the notice since %s (%s); next try at %s",
+				retry.first.UTC().Format(time.RFC3339), retry.reason, retry.at.UTC().Format(time.RFC3339)),
+		})
+	}
+	return gaps
 }
 
 // capFlowFindings fits one round's findings into a single RecordFlowFindings batch. Drop-streak findings go last and

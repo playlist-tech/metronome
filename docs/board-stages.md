@@ -64,7 +64,8 @@ like real ones, add their findings to Backlog.
     2 in Review for 9h, threshold 4h, no open ask (tier 1)`. The stage is the column the card is in, Up next
     excepted, and its threshold is set per stage, apart from the stall timeout. The finding stays listed while
     the card stays in that column past the threshold with no open ask, and is gone after the first round once
-    it moves.
+    it moves. While every notifier fails for a stage-age finding, the loop retries it with a growing back-off
+    and the loop's health lists it as a `flow_health_notice` gap until a notifier delivers it.
     A `drop_streak` finding's summary names the slice or item and why it fired, for example
     `slice I1.2: runs dropped 3 times in a row, no report since 2026-12-16T09:00:00Z (tier 2)`, and it clears
     once a run of that slice or item reports or is superseded.

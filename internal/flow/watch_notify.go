@@ -254,7 +254,7 @@ func (b *findingBatch) notifyAbout(trigger NotifyTrigger, key clusterKey, itemID
 		Workstream: b.workstream, Source: b.source, Component: key.component, Key: key.key, ItemID: itemID,
 		Trigger: trigger, Title: f.Summary, Tier: tier, Targets: targets, AboutItem: aboutItem, Occurrence: occurrence,
 	}
-	if b.source == FlowHealthSource {
+	if b.source == FlowHealthSource && f.Attributes["check"] == FlowCheckStageAge {
 		notice.Subject = f.Attributes[FlowHealthItemAttribute]
 	}
 	b.d.emit(EvWatchNotified, notice)

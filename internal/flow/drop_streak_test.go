@@ -83,7 +83,7 @@ func TestDropStreakNotifiesOncePerStreakAcrossRounds(t *testing.T) {
 	round := func() flow.Result { return h.ok(h.eng.RecordFlowFindings(ctx(), "default", h.dropStreakFindings())) }
 	notifiedAt := h.clock.now
 	first := notices(t, round())
-	if len(first) != 1 || first[0].Key != "drop_streak.I1.1" || first[0].Component != "default" || first[0].AboutItem != "I1" || first[0].ItemID != "" || first[0].Occurrence == "" {
+	if len(first) != 1 || first[0].Key != "drop_streak.I1.1" || first[0].Component != "default" || first[0].AboutItem != "I1" || first[0].ItemID != "" || first[0].Subject != "" || first[0].Occurrence == "" {
 		t.Fatalf("first round = %+v", first)
 	}
 	delivered := func(n flow.WatchNotice) {
@@ -297,5 +297,19 @@ func TestDropStreakThresholdIsValidated(t *testing.T) {
 	view := workstreamView(h.eng, "default")
 	if view.FlowHealth.DropStreak.Threshold != flow.DefaultDropStreakThreshold || view.Sources["flow_health.drop_streak.threshold"] != flow.SettingSourceBuiltIn {
 		t.Fatalf("threshold = %+v %v", view.FlowHealth.DropStreak, view.Sources)
+	}
+}
+
+func TestDropStreakThatOpensAnItemNamesNoSubjectSoItsLinkIsTheOpenedItem(t *testing.T) {
+	h := dropStreakHarness(t)
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{DropStreak: flow.PartialDropStreakCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{OpenItem: new(true)}}}))
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	for range 3 {
+		h.dropSliceRun()
+	}
+	got := notices(t, h.ok(h.eng.RecordFlowFindings(ctx(), "default", h.dropStreakFindings())))
+	if len(got) != 1 || got[0].ItemID == "" || got[0].ItemID == "I1" || got[0].Subject != "" {
+		t.Fatalf("notice = %+v", got)
 	}
 }

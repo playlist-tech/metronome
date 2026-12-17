@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -275,8 +276,13 @@ func (s *State) StageAgeFindings(workstream string, now time.Time) []FlowFinding
 }
 
 func stageAgeRef(it *Item) string {
-	ref := it.Ref
-	if ref == "" {
+	ref := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, it.Ref))
+	if ref == "" || HoldsRunToken(ref) {
 		ref = it.ID
 	}
 	if len(ref) <= maxStageAgeRefBytes {
@@ -319,6 +325,9 @@ type flowFindingsHeld struct {
 	Cleared    []string          `json:"cleared,omitempty"`
 }
 
+// RecordHeldFlowFindings records a held check's current findings and clears the holds of those that stopped firing.
+// A finding that opens or joins a Backlog item is held at once. A notify-only finding is held only once
+// HoldDeliveredFlowFindings reports its notice delivered, so until then every call notifies about it again.
 func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check string, findings []FlowFinding) (Result, error) {
 	return e.execute(ctx, SystemActor, "", func(d *decider) error {
 		r, err := d.newFlowRecorder(workstream)
@@ -362,12 +371,13 @@ func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check s
 			if !fresh || reported >= maxFindingsPerBatch {
 				continue
 			}
+			ff.Renotify = !setting.OpenItem
 			acted, err := r.record(i, ff)
 			if err != nil {
 				return err
 			}
 			reported++
-			if acted {
+			if acted && setting.OpenItem {
 				event.Held = append(event.Held, heldFlowFinding{Key: key, Since: ff.Since})
 			}
 		}
@@ -379,19 +389,29 @@ func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check s
 	})
 }
 
-func (e *Engine) ReleaseHeldFlowFindings(ctx context.Context, workstream, check string, keys []string) (Result, error) {
+// HoldDeliveredFlowFindings holds the findings a notifier delivered, so later rounds stop notifying about them.
+func (e *Engine) HoldDeliveredFlowFindings(ctx context.Context, workstream, check string, findings []FlowFinding) (Result, error) {
 	return e.execute(ctx, SystemActor, "", func(d *decider) error {
 		ws := d.s.Workstreams[workstream]
 		if ws == nil {
 			return errUnknown("workstream", workstream)
 		}
-		event := flowFindingsHeld{Workstream: workstream}
-		for _, key := range keys {
-			if _, held := ws.flowHealthHeld[key]; held && strings.HasPrefix(key, check+".") && !slices.Contains(event.Cleared, key) {
-				event.Cleared = append(event.Cleared, key)
-			}
+		if err := archivedConflict(ws); err != nil {
+			return err
 		}
-		if len(event.Cleared) > 0 {
+		event := flowFindingsHeld{Workstream: workstream}
+		for i, ff := range findings {
+			if ff.Check != check {
+				return fail(CodeInvalid, "finding %d: check %q is not %s", i+1, ff.Check, check)
+			}
+			key := flowHealthKey(ff)
+			since, held := ws.flowHealthHeld[key]
+			if (held && since.Equal(ff.Since)) || slices.ContainsFunc(event.Held, func(h heldFlowFinding) bool { return h.Key == key }) {
+				continue
+			}
+			event.Held = append(event.Held, heldFlowFinding{Key: key, Since: ff.Since})
+		}
+		if len(event.Held) > 0 {
 			d.emit(EvFlowFindingsHeld, event)
 		}
 		return nil

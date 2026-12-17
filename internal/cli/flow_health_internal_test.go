@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -260,7 +261,7 @@ func TestFlowHealthStageAgeRoundNotifiesOnceWithAnItemLinkAndRecordsAFailedNotif
 	}
 }
 
-func TestFlowHealthStageAgeNoticeThatEveryNotifierFailsIsRetriedNextRound(t *testing.T) {
+func TestFlowHealthStageAgeNoticeThatEveryNotifierFailsBacksOffWithoutWritingAndIsDeliveredOnceWhenANotifierWorks(t *testing.T) {
 	a, deps := flowHealthHarness(t, nil)
 	now := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
@@ -286,34 +287,138 @@ func TestFlowHealthStageAgeNoticeThatEveryNotifierFailsIsRetriedNextRound(t *tes
 	a.flowHealth = deps
 	loops := a.instanceLoops(instance.Config{Actor: "example", Workstreams: []instance.Workstream{{Name: "default"}}})
 	deps.health.Register(loops)
+	notified := func() (n int) {
+		for _, e := range eng.EventsAfter(0, 10000) {
+			if e.Type == flow.EvWatchNotified {
+				n++
+			}
+		}
+		return n
+	}
+	holds := func() (holding bool) {
+		eng.View(func(s *flow.State) { holding = s.HoldsFlowFindings("default", flow.FlowCheckStageAge) })
+		return holding
+	}
+	outage := func(status supervise.LoopStatus) bool {
+		return len(status.Gaps) == 1 && status.Gaps[0].Kind == flowHealthRetryGap && status.Gaps[0].Target == "stage_age.I1" &&
+			strings.Contains(status.Gaps[0].Reason, "notifier broken for #oncall") && strings.HasSuffix(status.Summary, ", 1 undelivered notices waiting to retry")
+	}
 
 	now = now.Add(9 * time.Hour)
+	start := now
 	status := runFlowHealthLoop(t, a, deps, loops[0])
 	if status.State != "healthy" || status.Notices == nil || status.Notices.Sent != 0 || status.Notices.Failed != 1 ||
-		!strings.Contains(status.Notices.LastError, "notifier broken for #oncall") {
-		t.Fatalf("status = %+v notices %+v", status, status.Notices)
+		!strings.Contains(status.Notices.LastError, "notifier broken for #oncall") || !outage(status) || holds() || notified() != 1 {
+		t.Fatalf("first attempt = %+v notices %+v", status, status.Notices)
 	}
-	holding := true
-	eng.View(func(s *flow.State) { holding = s.HoldsFlowFindings("default", flow.FlowCheckStageAge) })
-	if holding {
-		t.Fatal("a finding no notifier delivered is held")
+	for _, retry := range []struct {
+		after  time.Duration
+		failed int
+	}{{2 * time.Minute, 2}, {6 * time.Minute, 3}, {14 * time.Minute, 4}} {
+		for now.Before(start.Add(retry.after - time.Minute)) {
+			now = now.Add(time.Minute)
+			seq := eng.LastSeq()
+			status = runFlowHealthLoop(t, a, deps, loops[0])
+			if status.State != "healthy" || eng.LastSeq() != seq || status.Notices.Failed != retry.failed-1 || !outage(status) {
+				t.Fatalf("backing off at %s = %+v notices %+v, seq %d -> %d", now.Sub(start), status, status.Notices, seq, eng.LastSeq())
+			}
+		}
+		now = start.Add(retry.after)
+		status = runFlowHealthLoop(t, a, deps, loops[0])
+		if status.Notices.Failed != retry.failed || !outage(status) || holds() || notified() != retry.failed {
+			t.Fatalf("retry at %s = %+v notices %+v, %d watch_notified", retry.after, status, status.Notices, notified())
+		}
 	}
 
 	if _, err := eng.SetWorkstreamNotify(ctx, "operator", "", "default", []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}}); err != nil {
 		t.Fatal(err)
 	}
+	now = now.Add(15 * time.Minute)
+	seq := eng.LastSeq()
+	if status = runFlowHealthLoop(t, a, deps, loops[0]); eng.LastSeq() != seq || status.Notices.Sent != 0 || !outage(status) {
+		t.Fatalf("a working notifier was tried before the back-off ended: %+v notices %+v", status, status.Notices)
+	}
 	now = now.Add(time.Minute)
 	status = runFlowHealthLoop(t, a, deps, loops[0])
-	if status.State != "healthy" || status.Notices.Sent != 1 || status.Notices.Failed != 1 {
-		t.Fatalf("retry = %+v notices %+v", status, status.Notices)
+	if status.Notices.Sent != 1 || status.Notices.Failed != 4 || len(status.Gaps) != 0 || status.Summary != "1 of 3 checks on, 1 findings" || !holds() || notified() != 5 {
+		t.Fatalf("retry with a working notifier = %+v notices %+v, %d watch_notified", status, status.Notices, notified())
 	}
-	eng.View(func(s *flow.State) { holding = s.HoldsFlowFindings("default", flow.FlowCheckStageAge) })
-	if !holding {
-		t.Fatal("a delivered finding is not held")
+	for range 3 {
+		now = now.Add(time.Hour)
+		seq := eng.LastSeq()
+		if status = runFlowHealthLoop(t, a, deps, loops[0]); status.Notices.Sent != 1 || eng.LastSeq() != seq {
+			t.Fatalf("a delivered finding notified again: %+v", status.Notices)
+		}
 	}
+}
+
+func TestFlowHealthNoticeBackOffGrowsToItsMaximum(t *testing.T) {
+	retries := noticeRetries{}
+	now := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
+	var waits []time.Duration
+	for range 8 {
+		retries.failed(flow.FlowCheckStageAge, "stage_age.I1", now, "notifier broken", now)
+		waits = append(waits, retries["stage_age.I1"].wait)
+		now = retries["stage_age.I1"].at
+	}
+	want := []time.Duration{2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 32 * time.Minute, time.Hour, time.Hour, time.Hour}
+	if !slices.Equal(waits, want) {
+		t.Fatalf("waits = %v, want %v", waits, want)
+	}
+	finding := flow.FlowFinding{Check: flow.FlowCheckStageAge, Key: "I1", Since: now}
+	if due := retries.due(flow.FlowCheckStageAge, []flow.FlowFinding{finding}, now); len(due) != 1 || len(retries) != 0 {
+		t.Fatalf("a new episode kept its back-off: due %v retries %v", due, retries)
+	}
+}
+
+func TestFlowHealthRestartForgetsTheBackOffAndNotifiesAnUnheldFindingAgain(t *testing.T) {
+	a, deps := flowHealthHarness(t, nil)
+	now := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	engineConfig := flow.DefaultConfig()
+	engineConfig.Operators, engineConfig.Loops = []string{"operator"}, deps.registry
+	mem := store.NewMemory()
+	eng, err := flow.NewEngine(t.Context(), engineConfig, mem, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.now, deps.eng = clock, eng
+	ctx := t.Context()
+	if _, err := eng.SetWorkstreamNotify(ctx, "operator", "", "default", []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.SetWorkstreamFlowHealth(ctx, "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{
+		PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(true)}, Thresholds: flow.PartialStageAgeThresholds{Backlog: new("4h")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.SyncBacklog(ctx, "test", "", "", []flow.BacklogItem{{Ref: "acme/app#7", Title: "Export", Owner: "pat"}}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(9 * time.Hour)
+	if _, err := eng.RecordHeldFlowFindings(ctx, "default", flow.FlowCheckStageAge, stageAgeFindings(flowHealthInput{workstream: "default", eng: eng, now: now})); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted, err := flow.NewEngine(t.Context(), engineConfig, mem, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps.eng = restarted
+	a.flowHealth = deps
+	loops := a.instanceLoops(instance.Config{Actor: "example", Workstreams: []instance.Workstream{{Name: "default"}}})
+	deps.health.Register(loops)
 	now = now.Add(time.Minute)
-	if status = runFlowHealthLoop(t, a, deps, loops[0]); status.Notices.Sent != 1 {
-		t.Fatalf("a held finding notified again: %+v", status.Notices)
+	status := runFlowHealthLoop(t, a, deps, loops[0])
+	holding := false
+	restarted.View(func(s *flow.State) { holding = s.HoldsFlowFindings("default", flow.FlowCheckStageAge) })
+	if status.Notices == nil || status.Notices.Sent != 1 || !holding {
+		t.Fatalf("after a restart between recording and delivery = %+v notices %+v held %v", status, status.Notices, holding)
+	}
+	seq := restarted.LastSeq()
+	now = now.Add(time.Minute)
+	if status = runFlowHealthLoop(t, a, deps, loops[0]); status.Notices.Sent != 1 || restarted.LastSeq() != seq {
+		t.Fatalf("a delivered finding notified again: %+v", status.Notices)
 	}
 }
 
@@ -429,6 +534,10 @@ func TestFlowHealthNotificationLinksTheItemItIsAbout(t *testing.T) {
 	notice.ItemID = "I9"
 	if n := newWatchNotification("https://board.example.com", notice, target); n.Link != "https://board.example.com/items/I9" {
 		t.Fatalf("opened item link = %+v", n)
+	}
+	notice.Subject = "I1"
+	if n := newWatchNotification("https://board.example.com", notice, target); n.Link != "https://board.example.com/items/I1" {
+		t.Fatalf("stage-age link = %+v", n)
 	}
 }
 
@@ -604,6 +713,29 @@ func TestStoppedLoopsFindingNeverBlocksTheRoundOpensNoItemAndNotifierFailuresAre
 	}
 	if status = round(); status.State != "healthy" || status.Notices.Failed != 1 {
 		t.Fatalf("second round = %+v notices %+v", status, status.Notices)
+	}
+}
+
+func TestFlowHealthHeldCheckThatFailsToRecordDoesNotSilenceTheOtherChecks(t *testing.T) {
+	a, deps, _ := stoppedLoopsHarness(t, "chat")
+	if _, err := deps.eng.SetWorkstreamFlowHealth(t.Context(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(true)}}}); err != nil {
+		t.Fatal(err)
+	}
+	registerLoop(t, a, deps, supervise.Loop{Name: "manager default", Kind: "manager", Workstream: "default"}, stoppedAfterFailuresRound(3, "boom"))
+	unrecordable := func(flowHealthInput) []flow.FlowFinding {
+		return []flow.FlowFinding{{Key: " ", Summary: "bad", Tier: 1}}
+	}
+	round := flowHealthRound("default", deps, []flowHealthCheck{
+		{name: flow.FlowCheckStoppedLoops, fire: stoppedLoops},
+		{name: flow.FlowCheckStageAge, fire: unrecordable, clears: true},
+	})
+	loop := supervise.Loop{Name: "flow-health default", Kind: "flow_health", Workstream: "default", Every: time.Minute}
+	loop.Round = func(ctx context.Context) error { return round(ctx, a) }
+	deps.health.Unregister(loop.Name)
+	deps.health.Register([]supervise.Loop{loop})
+	status := runFlowHealthLoop(t, a, deps, loop)
+	if status.State == "healthy" || !strings.Contains(status.LastError, "flow-health check stage_age") || status.Notices == nil || status.Notices.Sent != 1 {
+		t.Fatalf("status = %+v notices %+v", status, status.Notices)
 	}
 }
 

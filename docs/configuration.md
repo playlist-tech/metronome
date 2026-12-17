@@ -1581,7 +1581,7 @@ conservative until their tracking envelope is cleaned up.
 
 `serve` runs a built-in `flow-health NAME` loop, of kind `flow_health`, every minute for each workstream in the
 instance file. It checks Metronome's own flow for the workstream with three checks: `stopped_loops`,
-`stage_age` and `drop_streak`. `stopped_loops` and `stage_age` fire; `drop_streak` does not yet. Each check has two settings, both off by default:
+`stage_age` and `drop_streak`, and all three fire. Each check has two settings, both off by default:
 
 - `enabled`: run the check.
 - `open_item`: also open a Backlog item for a finding. Off means a finding only notifies the workstream's
@@ -1675,9 +1675,17 @@ leaves Open, and the check never reads that timeout.
   says why, for example `acme/app#7 slice 2 in Review for 9h, threshold 4h, no open ask`. The notification's
   `link` is the item's board page, `BOARD_URL/items/ITEM`, for an item or any of its slices.
 - **Held and cleared.** Once a notifier has delivered the finding, or it is recorded on a Backlog item, it is
-  held while it keeps firing: no further notification or finding, even after 24 hours. A finding that reached
-  no notifier and opened no item, for example because every notifier failed or Ready was full, is not held
-  and is tried again on a later round. It clears when the item or slice leaves the stage, an ask that accounts for the wait opens, or
+  held while it keeps firing: no further notification or finding, even after 24 hours. A notify-only finding is
+  held only after delivery, so a restart before a notifier delivers it means the next round notifies again. A
+  finding that reached no notifier and opened no item, for example because Ready was full, is not held and is
+  tried again on a later round.
+- **Back-off.** When every notifier fails for a notify-only finding, the loop waits before trying it again: 2
+  minutes, then twice as long after each further failure, up to 1 hour. A round still waiting writes nothing to
+  the event log for that finding. While it waits, loop health lists a `flow_health_notice` gap for the finding
+  with the last notifier error and the next try, and the round's summary ends with `N undelivered notices
+  waiting to retry`. Once a notifier works again, the finding is delivered once at its next try and held. The
+  back-off lives in memory: a restart forgets it, so the first round after one tries again.
+- **Clearing.** It clears when the item or slice leaves the stage, an ask that accounts for the wait opens, or
   the check is turned off; the next time it fires it notifies again. With `open_item` on, a finding within 24
   hours of the last one for the same key joins the Backlog item opened before.
 

@@ -236,7 +236,11 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   once more, even inside the window. See [stopped loops](configuration.md#stopped-loops). A
   [stage-age](configuration.md#stage-age) finding is held instead while it keeps firing: it notifies once and
   is not recorded again, even after the window, until the item or slice leaves the stage or an ask accounts for
-  the wait. Clearing forgets its notification marks, so it notifies again the next time it fires. Its
+  the wait. A notify-only stage-age finding is held only once a notifier has delivered it; if every notifier
+  fails, the loop backs off before retrying it, from 2 minutes doubling up to 1 hour, writes no events while it
+  waits, and shows the outage on loop health until a notifier delivers it once. See
+  [stage age](configuration.md#stage-age). Clearing forgets its notification marks, so it notifies again the
+  next time it fires. Its
   notification's `link` is the board page of the item it is about, not the workstream's board.
   A notify-only [`drop_streak`](configuration.md#drop-streak) finding is another exception to once per window:
   it notifies once per streak, so a streak that lasts past 24 hours does not notify again and one that clears

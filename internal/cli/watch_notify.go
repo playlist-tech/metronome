@@ -90,21 +90,30 @@ func (a *app) notifyFlowHealth(ctx context.Context, eng *flow.Engine, registry *
 	supervise.ReporterFrom(ctx).Notified(sent, failures)
 }
 
-// notifyHeld sends a held check's notices and returns those no notifier delivered, so the caller can release their hold.
-func (a *app) notifyHeld(ctx context.Context, registry *instance.LoopRegistry, boardURL string, res flow.Result) []flow.WatchNotice {
+type undeliveredNotice struct {
+	notice flow.WatchNotice
+	reason string
+}
+
+// notifyHeld sends a held check's notices and splits them into those a notifier delivered and those none did.
+func (a *app) notifyHeld(ctx context.Context, registry *instance.LoopRegistry, boardURL string, res flow.Result) ([]flow.WatchNotice, []undeliveredNotice) {
 	sent, failures, delivered := a.deliverWatchNotifications(ctx, registry, boardURL, res)
 	supervise.ReporterFrom(ctx).Notified(sent, failures)
-	var undelivered []flow.WatchNotice
+	reason := "no notify target"
+	if len(failures) > 0 {
+		reason = failures[len(failures)-1]
+	}
+	var undelivered []undeliveredNotice
 	for _, ev := range res.Events {
 		var notice flow.WatchNotice
 		if ev.Type != flow.EvWatchNotified || json.Unmarshal(ev.Data, &notice) != nil {
 			continue
 		}
 		if !slices.ContainsFunc(delivered, func(d flow.WatchNotice) bool { return d.Component == notice.Component && d.Key == notice.Key }) {
-			undelivered = append(undelivered, notice)
+			undelivered = append(undelivered, undeliveredNotice{notice: notice, reason: reason})
 		}
 	}
-	return undelivered
+	return delivered, undelivered
 }
 
 func (a *app) sendWatchNotifications(ctx context.Context, registry *instance.LoopRegistry, boardURL string, res flow.Result) (int, []string) {
