@@ -214,6 +214,11 @@ type Item struct {
 	fixedForwardDeployAttempts int
 	deployFailedAt             time.Time
 	deployRepairedAt           time.Time
+
+	// Slices from a revert's start up to the next follow-up's start belong to that revert.
+	followUps []followUp
+	// pendingRevert marks the open amend as the revert's own proposal until it is approved or declined.
+	pendingRevert bool
 }
 
 const (

@@ -60,6 +60,14 @@ func TestDeployFailureChoices(t *testing.T) {
 			t.Fatal(it)
 		}
 	})
+	t.Run("revert", func(t *testing.T) {
+		h := newHarness(t, nil)
+		flag := h.failedDeploy()
+		h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceRevert, "roll back", ""))
+		if it := h.item("I1"); it.Status != flow.ItemExecuting || h.flagOpen(flag) || it.DeployFailure != "" || !it.AmendPending() {
+			t.Fatal(it)
+		}
+	})
 	t.Run("fix-forward needs text", func(t *testing.T) {
 		h := newHarness(t, nil)
 		flag := h.failedDeploy()
@@ -150,7 +158,7 @@ func TestDeployFailureHasNoDefault(t *testing.T) {
 }
 
 func TestDeployChoicesAreRefusedOnOtherAsks(t *testing.T) {
-	choices := []string{flow.DeployChoiceFixForward, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop}
+	choices := []string{flow.DeployChoiceFixForward, flow.DeployChoiceRevert, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop}
 	refused := func(t *testing.T, h *harness, flag string) {
 		t.Helper()
 		if h.eng.IsDeployFailureAsk(flag) {
@@ -206,6 +214,8 @@ func TestDeployChoicesAreRefusedOnOtherAsks(t *testing.T) {
 		wantCode(t, err, flow.CodeConflict)
 		_, err = h.eng.ResolveReleaseFailure(ctx(), "pat", "", flag, flow.DeployChoiceDeployDone, "x")
 		wantCode(t, err, flow.CodeInvalid)
+		_, err = h.eng.ResolveReleaseFailure(ctx(), "pat", "", flag, flow.DeployChoiceRevert, "x")
+		wantCode(t, err, flow.CodeInvalid)
 		if !h.flagOpen(flag) {
 			t.Fatal("the failed-deploy ask closed")
 		}
@@ -223,7 +233,7 @@ func signedInFailedDeploy(t *testing.T) (*harness, string) {
 }
 
 func TestDeployFailureChoiceAuthority(t *testing.T) {
-	choices := []string{flow.DeployChoiceDeployDone, flow.DeployChoiceDrop}
+	choices := []string{flow.DeployChoiceRevert, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop}
 	for _, actor := range []string{"pat", "approver", "operator"} {
 		for _, choice := range choices {
 			t.Run(actor+" "+choice, func(t *testing.T) {
@@ -244,6 +254,10 @@ func TestDeployFailureChoiceAuthority(t *testing.T) {
 		for _, actor := range []string{"sam", "stranger", "pat"} {
 			for _, choice := range append(choices, flow.DeployChoiceFixForward) {
 				_, err := h.eng.ResolveDeployFailure(ctx(), actor, "", flag, choice, "x", "")
+				wantCode(t, err, flow.CodeForbidden)
+			}
+			for _, choice := range []string{flow.DeployChoiceFixForward, flow.DeployChoiceRevert} {
+				_, err := h.eng.FixDeploy(ctx(), actor, "", "I1", choice, "x")
 				wantCode(t, err, flow.CodeForbidden)
 			}
 		}
@@ -268,6 +282,10 @@ func TestDeployFailureChoiceAuthority(t *testing.T) {
 			_, err := h.eng.ResolveDeployFailure(scoped, "pat", "", flag, choice, "x", "")
 			wantCode(t, err, flow.CodeForbidden)
 		}
+		for _, choice := range []string{flow.DeployChoiceFixForward, flow.DeployChoiceRevert} {
+			_, err := h.eng.FixDeploy(scoped, "pat", "", "I1", choice, "x")
+			wantCode(t, err, flow.CodeForbidden)
+		}
 		if h.eng.LastSeq() != before || !h.flagOpen(flag) {
 			t.Fatal("a run token changed state")
 		}
@@ -275,8 +293,10 @@ func TestDeployFailureChoiceAuthority(t *testing.T) {
 	for _, choice := range []string{"", flow.DeployChoiceRunAgain} {
 		t.Run("an unroled addressee can still run again "+choice, func(t *testing.T) {
 			h, flag := signedInFailedDeploy(t)
-			_, err := h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceDeployDone, "x", "")
-			wantCode(t, err, flow.CodeForbidden)
+			for _, refused := range []string{flow.DeployChoiceDeployDone, flow.DeployChoiceRevert} {
+				_, err := h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, refused, "x", "")
+				wantCode(t, err, flow.CodeForbidden)
+			}
 			h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, choice, "try again", ""))
 			if h.flagOpen(flag) || h.itemStatus("I1") != flow.ItemDeploying {
 				t.Fatal(h.item("I1"))
