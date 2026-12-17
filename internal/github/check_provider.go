@@ -326,14 +326,16 @@ func (p Poller) incompleteWithholds(ctx context.Context, sl flow.Slice, snap *Sn
 	if acts(ReworkGuardStep(sl, &complete, now).Kind) {
 		return true
 	}
-	if complete.Draft || complete.unknown() || sl.PR == nil || sl.PR.HeadSHA != complete.HeadSHA {
+	if sl.PR == nil || sl.PR.HeadSHA != complete.HeadSHA {
 		return false
 	}
-	if acts(MergeStep(sl, &complete, settings, now, func() string { return p.observedBase(ctx, sl, snap, res) }).Kind) {
+	mergeable := !complete.Draft && !complete.unknown()
+	if mergeable && acts(MergeStep(sl, &complete, settings, now, func() string { return p.observedBase(ctx, sl, snap, res) }).Kind) {
 		return true
 	}
-	reworks := ((sl.Status == flow.SlicePROpen || sl.Status == flow.SliceInReview) && !complete.rerunsFirst(sl, settings)) ||
-		(sl.Status == flow.SliceApproved && settings.OnRedAfterApproval == "rework")
+	// Mirrors reconcile: a draft skips the re-run step and still queues checks-failed rework before approval.
+	reworks := ((sl.Status == flow.SlicePROpen || sl.Status == flow.SliceInReview) && (complete.Draft || !complete.rerunsFirst(sl, settings))) ||
+		(sl.Status == flow.SliceApproved && mergeable && settings.OnRedAfterApproval == "rework")
 	if !reworks {
 		return false
 	}
@@ -343,7 +345,8 @@ func (p Poller) incompleteWithholds(ctx context.Context, sl flow.Slice, snap *Sn
 
 // checksIncomplete raises the tracker's one ask for a head whose failing required checks the provider reported
 // incompletely while that report withholds an automatic action, and clears it once a complete report is read at that
-// head or the report no longer withholds one.
+// head. A round that withholds nothing while the report is still incomplete, such as a transient UNKNOWN
+// mergeability, keeps the ask open so the head gets one ask.
 func (p Poller) checksIncomplete(ctx context.Context, sl flow.Slice, snap *Snapshot, settings flow.MergeSettings, res *PollResult) {
 	if snap == nil || snap.State != PROpen || !sl.MatchesPR(snap.Repo, snap.Number) {
 		return
@@ -369,10 +372,7 @@ func (p Poller) checksIncomplete(ctx context.Context, sl flow.Slice, snap *Snaps
 		}
 		req.Detail = mergeDetail(detail)
 		action = Action{Event: "checks-incomplete", RequestID: fmt.Sprintf("%schecks-incomplete:%s:v%d", prefix, snap.HeadSHA, sl.Version), Request: req}
-	case sl.ChecksIncompleteAt(snap.HeadSHA) && snap.ChecksRead:
-		if detail != "" {
-			req.Reason = "the incomplete check report no longer withholds an automatic action"
-		}
+	case sl.ChecksIncompleteAt(snap.HeadSHA) && snap.ChecksRead && detail == "":
 		action = Action{Event: "checks-complete", RequestID: fmt.Sprintf("%schecks-complete:%s:v%d", prefix, snap.HeadSHA, sl.Version), Request: req}
 	default:
 		return

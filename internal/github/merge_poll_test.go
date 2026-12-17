@@ -235,6 +235,7 @@ type checksPollFixture struct {
 	rulesError    error
 	approved      bool
 	draft         bool
+	unknown       bool
 	conflicting   bool
 	behind        bool
 	head          string
@@ -279,6 +280,9 @@ func newChecksPollFixture(t *testing.T) *checksPollFixture {
 			}
 			if fixture.behind {
 				mergeState = "BEHIND"
+			}
+			if fixture.unknown {
+				mergeable, mergeState = "UNKNOWN", "UNKNOWN"
 			}
 			state := fixture.state
 			if state == "" {
