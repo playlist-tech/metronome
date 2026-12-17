@@ -1385,10 +1385,26 @@ suppression and the distinction between paired `claim_released` and legacy `stal
 
 ```sh
 metronome drop R1
+metronome drop R1 --reason "Needs write access to acme/app" --act-next operator
 ```
 
 Drop a run you cannot finish and do not need to ask about. It closes the run and leaves the slice stalled,
 holding its slots. Another claim can resume it. Do not keep working under the old run ID.
+
+`drop` posts to `POST /v1/runs/{id}/release`. You can say why you gave up and who acts next:
+
+- `--reason TEXT` (HTTP `give_up_reason`, MCP `drop_work` `reason`) is optional. It must be one UTF-8 line
+  of at most 500 bytes after surrounding spaces are trimmed, without control characters, run tokens, GitHub
+  credentials or anything the instance's identity check refuses. Metronome rejects an invalid reason without
+  echoing it and leaves the run open, so you can retry with a corrected reason or none.
+- `--act-next runner|owner|operator` (HTTP and MCP `act_next`) names who should act next. It defaults to
+  `runner`; any other value is rejected and the run stays open.
+
+Both are stored on the run as `give_up_reason` and `act_next`, and the reason is passed through credential
+redaction when stored and when read back from `GET /v1/runs/{id}`. They are information only: the slice
+resumes, holds its slots and passes its gates exactly as a drop without them. A drop with neither, including
+one from an older client with no body, records an empty reason and `act_next` `runner`.
+`metronome release report --reason` is a separate Release-stage outcome and is not a give-up reason.
 
 An item owner, workstream owner or operator can instead permanently drop a slice:
 
@@ -1721,7 +1737,7 @@ either, `next_work` explains how to set one. The flag wins over the environment.
 | `report` | Records a progress note and renews the lease. |
 | `ask_human` | Asks a person; the run closes as flagged, like `ask --run`. |
 | `submit_work` | Submits a pushed branch. Review replies are checked against the run's history first; invalid ones leave the run open. |
-| `drop_work` | Gives up a held run. |
+| `drop_work` | Gives up a held run, with an optional `reason` and `act_next` (`runner`, `owner` or `operator`; default `runner`) as for [`metronome drop`](#drop). |
 | `propose_plan` | Proposes slices and optional decisions with assumed answers for a held planning run. The workstream's plan gate may approve it automatically. |
 
 By default, including with `--runner`, no inbox write tools are listed. There are no arbitrary command
@@ -3181,6 +3197,20 @@ refused with a conflict.
 
 `deploy_fix_forward` is a forward-only event: an older binary cannot replay a log that contains it. Logs written
 before it replay to identical state.
+
+### Deploy repair time
+
+Each item on `GET /v1/board` and each entry of `GET /v1/board/finished` carries `deploy_repair` once a failed
+deploy has been repaired: `failed_at`, `repaired_at` and `seconds` between them. `failed_at` is the time of the item's first
+`deploy_reported` event with verdict `failed`. `repaired_at` is the time of the next done deploy after it: a
+`deploy_reported` event with verdict `done`, or a `deploy_recorded` event (a deploy recorded by hand, including the
+`deploy-done` choice). Later failures before that done do not restart the clock, and the clock runs across a fix
+forward, since the item's own events carry it. Only the first repair is measured.
+
+An item with an incomplete read shows no `deploy_repair` and contributes no time: a done with no failed result
+before it, a failed result with no done after it, and an item dropped or still waiting after a failure. The value
+is derived from events already in the log, so it adds no event, and replaying a log written before it reproduces
+it exactly. How the board's Deploy card shows it is not yet part of the board contract.
 
 ### Run an adapter
 
