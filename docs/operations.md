@@ -277,6 +277,14 @@ report's `step_flag` is lost, so the run no longer links the owner ask raised to
 a roll back, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
 subsequent writes.
 
+`rollout_exposure_awaited` and `rollout_exposure_reached` are also forward-only: an older binary fails replay with
+an "unknown event type" error once a rollout step waits for its feature_flag exposure, and an older standby reader
+cannot take over a log containing either. They are written only while a workstream turns on
+`feature_flag.exposure_wait`; a log written before them replays unchanged. A `workstream_feature_flag_set` event
+carrying `exposure_wait` replays on an older binary without it, with no error or warning. Take a backup and upgrade
+standby readers before turning `exposure_wait` on. To roll back across that event boundary, stop the upgraded
+service and restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
+
 A `workstream_feature_flag_set` event whose `at` names one of the workflow points listed under [feature flag
 providers](configuration.md#feature-flag-providers) is also forward-only: an older binary checks `at` against
 the stage names again on replay and fails with "feature_flag <action> at must be one of refine, plan, execute,

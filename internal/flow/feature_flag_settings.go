@@ -47,10 +47,11 @@ type FeatureFlagActionSettings struct {
 }
 
 type FeatureFlagSettings struct {
-	Create  FeatureFlagActionSettings `json:"create"`
-	Read    FeatureFlagActionSettings `json:"read"`
-	Change  FeatureFlagActionSettings `json:"change"`
-	Archive FeatureFlagActionSettings `json:"archive"`
+	Create       FeatureFlagActionSettings `json:"create"`
+	Read         FeatureFlagActionSettings `json:"read"`
+	Change       FeatureFlagActionSettings `json:"change"`
+	Archive      FeatureFlagActionSettings `json:"archive"`
+	ExposureWait bool                      `json:"exposure_wait"`
 }
 
 type PartialFeatureFlagAction struct {
@@ -62,10 +63,11 @@ type PartialFeatureFlagAction struct {
 }
 
 type PartialFeatureFlagSettings struct {
-	Create  PartialFeatureFlagAction `json:"create,omitzero"`
-	Read    PartialFeatureFlagAction `json:"read,omitzero"`
-	Change  PartialFeatureFlagAction `json:"change,omitzero"`
-	Archive PartialFeatureFlagAction `json:"archive,omitzero"`
+	Create       PartialFeatureFlagAction `json:"create,omitzero"`
+	Read         PartialFeatureFlagAction `json:"read,omitzero"`
+	Change       PartialFeatureFlagAction `json:"change,omitzero"`
+	Archive      PartialFeatureFlagAction `json:"archive,omitzero"`
+	ExposureWait *bool                    `json:"exposure_wait,omitempty"`
 }
 
 func (s *FeatureFlagSettings) action(action FeatureFlagAction) *FeatureFlagActionSettings {
@@ -106,7 +108,7 @@ var featureFlagFields = func() []settingField[PartialFeatureFlagSettings, Featur
 			scalarSetting(prefix+"dependents_wait", func(p *P) **bool { return &own(p).DependentsWait }, func(s *V) *bool { return &value(s).DependentsWait }),
 		)
 	}
-	return fields
+	return append(fields, scalarSetting("feature_flag.exposure_wait", func(p *P) **bool { return &p.ExposureWait }, func(s *V) *bool { return &s.ExposureWait }))
 }()
 
 var defaultFeatureFlagSettings FeatureFlagSettings
@@ -156,6 +158,9 @@ func (s FeatureFlagSettings) Validate() error {
 		if settings.Enabled && settings.At == "" {
 			return fail(CodeInvalid, "feature_flag %s is on and needs at, the workflow point where it runs", action)
 		}
+	}
+	if s.ExposureWait && (!s.Read.Enabled || s.Read.At != FeatureFlagAtRolloutStep) {
+		return fail(CodeInvalid, "feature_flag exposure_wait needs read on at rollout_step, the read that reports each step's exposure")
 	}
 	return nil
 }

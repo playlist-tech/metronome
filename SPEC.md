@@ -5133,7 +5133,8 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   `environments` lists at most 20 environment names
   (lowercase workstream-name format, each once) and matches exactly, so production is reached only when it is
   listed. `confirm` says a person confirms first, and `dependents_wait` says dependent work waits for the action.
-  No stage or board column is added.
+  `feature_flag.exposure_wait` (off by default) makes each planned release rollout step wait for its exposure; it
+  can be on only while `read` is on at `rollout_step`. No stage or board column is added.
 - Each field resolves like the other inherited workstream settings: the workstream's own value, then
   `workstream_defaults.feature_flag`, then built-in, and `/v1/workstreams` and `workstream list --json` report the
   effective `feature_flag` object and each field's source. Only a workstream owner or operator changes them,
@@ -5157,7 +5158,7 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   plan being approved (each approved proposal is an occurrence); `slice_started` and `slice_merged` are each of the
   item's slices first being claimed for Execute and having its PR merge; `deploy_finished` is a done deploy result or a
   deploy recorded by hand (each deploy attempt is an occurrence); `rollout_step` is each step of the item's planned
-  release starting its observation window; `release_finished` is the item's Release finishing, or its planned
+  release starting (its observation window, or with `exposure_wait` on, its wait for exposure); `release_finished` is the item's Release finishing, or its planned
   release being signed off. `archive` runs at `cleanup_deployed`: the flag cleanup item filed for a planned release
   finishing, which is when its work has merged and, with Deploy on, deployed. No stage and no board column is added.
 - What runs: the action is queued once per occurrence and per listed environment, as `feature_flag_queued` with an
@@ -5200,6 +5201,17 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
 - Failure: a failed, unsupported, refused, timed-out, mismatched, incomplete or unreadable result, or a stopped
   confirmation, is recorded failed and raises exactly one decide ask to the item owner naming the action, the flag,
   the environment and the summary. A failed action does not run again, and repeats add no ask.
+- Exposure wait: with `feature_flag.exposure_wait` on, a planned release rollout step that starts (the release
+  starting, a passed check moving to the next step, or the owner advancing it) records `rollout_exposure_awaited`
+  and its release's `phase` is `exposure`, with no `wake_at`, instead of `observing`. A tick starts the step's
+  observation window, recording `rollout_exposure_reached`, only once the step's `read` actions exist and every one
+  reported `done` with the step's audience as its `state` (ignoring case and surrounding spaces; `everyone` and
+  `100%` match each other). It fails closed: a read that is not queued, not yet reported, failed, incomplete,
+  unreadable, reports another state or cannot be summarised leaves the step waiting, holding no Release slot, and
+  the board shows it waiting for the read to report the audience. Each read runs once, so a step whose read reported
+  anything else waits until the option is turned off. Turning the option off starts a waiting step's window at the
+  next tick. Resuming a paused step restarts its window directly, since its exposure was already reached. With the
+  option off, steps keep their timer and neither event is written. Both events are forward-only.
 - Unsummarised read: a `read` reported `done` whose state is `cannot be summarised as audience and percentage`
   raises one decide ask to the item owner to confirm the step, recorded as `step_flag` on `feature_flag_reported`.
   The step is the item, workflow point and occurrence: every other read of the same step (another environment, a

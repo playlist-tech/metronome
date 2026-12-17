@@ -2629,7 +2629,9 @@ A [planned release](../SPEC.md#26-release) with a rollout plan is not claimed li
 runner reads `GET /v1/releases?workstream=NAME` and acts on each release whose `status` is `rolling_out`. It reports
 as the release owner, a workstream owner or an instance operator; other contributors and run tokens are refused:
 
-- at the start of each step (`phase` `observing`), expose the step's `audience` with the plan's `flag`;
+- at the start of each step (`phase` `observing`, or `exposure` when the workstream turns on
+  `feature_flag.exposure_wait`), expose the step's `audience` with the plan's `flag`; in `exposure` the
+  observation window starts only once the step's feature_flag `read` reports that audience as the flag's `state`;
 - when `phase` is `checking`, the observation window has passed and the release holds a Release slot: run the
   step's `health_check` and report `POST /v1/releases/{id}/steps` with `{"step":N,"outcome":"passed","summary":…,"evidence":…}`
   or `{"step":N,"outcome":"failed","reason":…}`, where `N` is `step + 1`; any `evidence` is an absolute HTTP(S) URL without credentials;
@@ -3661,7 +3663,9 @@ updates targeting only on flags Metronome created and never creates or edits a s
 segment. A done change reporting `foreign` or `segment` is recorded failed. A done read reporting `foreign` records
 the state `cannot be summarised as audience and percentage` and raises one ask to the item owner to confirm the
 step; other reads of the same step reuse it. An item's rollout may name `variations` (none, or 2 to 20 distinct),
-and a create for its flag carries them. See
+and a create for its flag carries them. With `feature_flag.exposure_wait` on, a read at `rollout_step` reports the
+step's exposure: a `done` read whose `state` is the step's audience starts the step's observation window, and any
+other result keeps the step waiting. See
 [feature flag providers](configuration.md#feature-flag-providers) and SPEC.md, "feature_flag provider run".
 
 ### Record a deploy by hand
