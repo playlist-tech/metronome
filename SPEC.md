@@ -1482,10 +1482,18 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   - Flagged: waiting on a human ask. Keeps every slot it holds.
   - Stalled: its run's lease expired. Keeps every slot it holds, and another runner can claim it unless it is held. A stall that lasts past the stall timeout (Open) parks it, unless the rework loop guard (section 7) holds it.
   - Held: a queued or stalled slice with an open decide, answer, approve or verify ask (`metronome ask --slice`).
-    Claims skip it until the ask is answered (`metronome answer`). A timed-out answer ask lifts its hold;
-    a decide ask does not time out. Merge and review asks never hold a slice. A hold keeps any slots the
-    slice already has and does not stop a stall from parking it.
+    Claims skip it until the ask is answered (`metronome answer`). A timed-out answer ask on a queued or stalled
+    slice lifts its hold; a decide ask does not time out. Merge and review asks never hold a slice. A hold keeps
+    any slots the slice already has and does not stop a stall from parking it.
   - Parked: an ask or a stall timed out. Frees every slot it holds and returns to the front of its stage's queue with handoff notes.
+    A stall park leaves the slice claimable. When an answer ask on a flagged slice times out, the housekeeping tick
+    parks the slice with the forward-only `slice_parked_held` event and leaves the ask open, so the slice is parked
+    and held: no plain, explicit, assigned or automatic claim takes it until the ask is answered, or until the
+    slice's or item's acceptance criteria or the item's plan decisions or amends change after the ask was raised.
+    That change closes the ask without an answer on the next tick. A run token cannot answer it. The ask's
+    `parked_at` records the park; the ask times out at most once and its `raised_at`, reminders and escalation are
+    unchanged. If the criteria or plan already changed when the ask times out, the slice parks claimable and the ask
+    closes as `timed_out`. Logs written before `slice_parked_held` replay unchanged.
 
 Backward transitions (Decided). Rework outranks new pulls for the next free Execute slot (Default, watch for starvation of new work).
 
@@ -1949,7 +1957,9 @@ Humans are a flag and an inbox, not a stage.
   pairs for the notified person derived from the wait key, that person, the escalated-from person and the
   escalation number; they go through the notify command only. Personal Slack settings still apply:
   `off` sends no reminder DMs, and a digest lists reminded asks with their reminder count and age instead.
-- Answer asks have a timeout: remind, then reassign, then park. Asks on a deploying item have none. A GitHub review ask is an automatic,
+- Answer asks have a timeout: remind, then reassign, then park. A timed-out answer ask on a flagged slice
+  parks the slice but stays open and keeps holding it (section 4); reminders and escalation continue under the
+  workstream's policy until it is answered. Asks on a deploying item have none. A GitHub review ask is an automatic,
   non-answerable notice to the item owner (or the configured fallbacks for an ownerless item). It requires
   green checks and complete current-head readiness evidence and exists only while that PR is in review.
   A mergeable `UNSTABLE` PR is ready for human review only when a complete read proves that at least one
@@ -2851,6 +2861,14 @@ How a tier is set:
   failed audit doubles that change type's rate, up to 100%, until 5 consecutive audits are clean.
 
 ## 7. Review: one contract, swappable reviewers
+
+**Reported head.** An execute run may report the commit it pushed in `METRONOME_HEAD_FILE`, beside `METRONOME_BRANCH_FILE`; the file is
+recreated empty for every attempt and exists only for execute runs. `metronome run` validates it as a full hexadecimal commit SHA (a bad
+value is refused with a message and not submitted) and submits it as `submit --head` does, so the slice's submitted head is recorded; an
+empty file submits the branch alone. A reported head that differs from the head GitHub shows for the PR is surfaced as a poll note, and
+none is asserted until GitHub's head is observed. A rework run for failed checks that reports the head whose checks failed pushed
+nothing: the submission ends the run without a new commit, so the rework loop guard below holds the slice at once. Logs written before
+this existed replay to the same state.
 
 **Rework loop guard (checks provider reports, tracker decides).** The check provider reports each required check's state, the
 failing required checks and whether they can be rerun. The tracker alone decides what follows. When a rework run for failed
@@ -4492,3 +4510,35 @@ any hold or attempt, so this refusal guards against state no current command pro
 hold and the usual veto and hold rules apply to it. The event is
 forward-only: logs written before it replay unchanged, and old failed-release asks keep working with any answer.
 The board's next-step line for a failed release shows the `answer --choice` command and names the four choices; MCP offers `fix_forward_release`.
+
+### feature_flag provider contract
+
+A feature_flag provider is an adapter for the feature flag system a workstream already uses, in the same style as
+the deploy adapter: one JSON request in and exactly one structured JSON result out. The name is `feature_flag`
+throughout, because `flag` already means an ask. This section is the contract only: nothing registers a provider,
+runs one or gates work on one yet, and no event type is written.
+
+- Actions: exactly four, `create`, `read`, `change` and `archive`. A provider declares the subset it supports
+  (at least one, each once). Asking for an action outside that subset never reaches the provider and has no side
+  effect: the result is `unsupported`, naming the action and the provider. A provider asked directly for an action it
+  does not handle answers `unsupported` the same way.
+- Request: `action`, `idempotency_key`, the flag `key`, and optionally the provider `project` and an `environment`.
+  `create` may carry `variations`, none or between 2 and 20 distinct names. `change` names one environment and a
+  `change` that either sets `on` to true or false, or gives one `variation` to a named `audience` at a `percentage`
+  from 0 to 100. Every text field is single-line, without control characters or run credentials, and bounded.
+  A request that breaks these rules is refused as `failed` before the provider is called.
+- Idempotency: every request carries an idempotency key. The provider applies a request once per key: repeating the
+  same key with the same arguments returns the first result with no second effect, and the same key with different
+  arguments is refused as `failed` with no effect.
+- Result: `action`, `verdict`, and optional `summary`, `state`, `link` and `evidence` links, validated like a deploy
+  result. `summary` (500 bytes) and `state` (200 bytes) are single-line text without control characters or run
+  credentials; `link` and each of at most 10 `evidence` links are absolute HTTP(S) URLs without credentials.
+- Verdicts: `done`, `failed` or `unsupported`. `done` on `read` reports the flag's `state`; `failed` and
+  `unsupported` carry a summary naming what failed. Only a valid `done` counts as success. `unsupported`, `failed`
+  and anything incomplete or unreadable count as failed: empty or truncated output, more than one JSON value or other trailing data,
+  unknown fields, another verdict, a result for another action, or a result that fails validation each become a
+  `failed` result naming the provider and the action.
+- Credential: a provider names its credential by an environment variable (for example `ACME_FLAGS_TOKEN`, upper
+  case letters, digits and underscores). The credential is handed only to the provider command, never placed in the
+  request. A result holding the credential anywhere is replaced by a `failed` result without it, and the credential
+  and any run credential are redacted from every failure summary, including the command's own error.

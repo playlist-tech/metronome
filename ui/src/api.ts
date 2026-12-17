@@ -112,7 +112,7 @@ export type Slice = CriteriaMetadata & {
 export type Run = { id: string; runner_id: string; lease_until: string; item_id?: string; slice_id: string; release_slice?: string;
   started_at?: string; last_note?: string; remote_url?: string; skill_pin?: SkillPin };
 export type Subject = { kind: string; id: string };
-export type Ask = { criteria_revision?: number; current_criteria_revision?: number; criteria_out_of_date?: boolean; id: string; owner: string; question: string; subject: Subject; ask?: string; raised_at?: string };
+export type Ask = { criteria_revision?: number; current_criteria_revision?: number; criteria_out_of_date?: boolean; id: string; owner: string; question: string; subject: Subject; ask?: string; raised_at?: string; parked_at?: string };
 export type Proposal = { source: string; hand_proposer?: string; revision: number };
 export type ReviewReadPart = {
   part: string; complete: boolean; read?: number; total?: number; threads?: number; reason?: string; observed_at: string;

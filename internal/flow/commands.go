@@ -1669,7 +1669,7 @@ func (e *Engine) SubmitHeadWithConfirmation(ctx context.Context, actor, requestI
 		if branch == "" {
 			return fail(CodeInvalid, "submit needs the branch the work will be shipped to")
 		}
-		if head != "" && !validHeadSHA(head) {
+		if head != "" && !ValidHeadSHA(head) {
 			return fail(CodeInvalid, "submit head must be a full commit SHA in hexadecimal")
 		}
 		if HoldsRunToken(branch) {
@@ -1733,6 +1733,11 @@ func (e *Engine) SubmitHeadWithConfirmation(ctx context.Context, actor, requestI
 		}
 		if (r.History.ReviewTrigger != "" || baseRework(r.History.ReworkReason) || r.History.ReworkReason == ResumeAutoMergeVeto) && r.History.Branch != "" && branch != r.History.Branch {
 			return fail(CodeConflict, "rework must be submitted on the recorded PR branch")
+		}
+		if head != "" && len(pending.Comments) == 0 && sl.Rework && checksRework(sl.ReworkReason) && strings.EqualFold(head, sl.FailedHead) {
+			d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseReleased, RemoteTerminated: confirmedDispatcherTermination(ctx, r, remoteTerminated, false)})
+			d.note("run %s reported %s, the commit whose required checks already failed, so no new commit was pushed; the rework loop guard holds slice %s instead of returning it to review", r.ID, shortSHA(head), r.SliceID)
+			return nil
 		}
 		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseSubmitted, Branch: branch, Head: head, RemoteTerminated: confirmedDispatcherTermination(ctx, r, remoteTerminated, false)})
 		if len(pending.Comments) > 0 {
@@ -2624,7 +2629,7 @@ func (d *decider) tick() {
 			d.emit(EvAmendParked, amendConfirmation{ItemID: it.ID, Reason: reason})
 		}
 	}
-	park := func(sl *Slice) {
+	parkAs := func(sl *Slice, event string, payload any) {
 		if !parked[sl.ID] && !d.remoteHoldPending(Subject{Kind: SubjectSlice, ID: sl.ID}) {
 			parked[sl.ID] = true
 			d.closeReviewAsks(sl.ID, "slice parked")
@@ -2634,9 +2639,18 @@ func (d *decider) tick() {
 				d.withdrawApproval(sl, sl.PR.HeadSHA)
 			}
 			d.closeTriageAsk(sl, "slice parked")
-			d.emit(EvSliceParked, sliceRef{SliceID: sl.ID})
+			d.emit(event, payload)
 			d.closeOpenFlags(Subject{Kind: SubjectSlice, ID: sl.ID}, AskMerge, "slice parked")
 		}
+	}
+	park := func(sl *Slice) { parkAs(sl, EvSliceParked, sliceRef{SliceID: sl.ID}) }
+	parkHeld := func(sl *Slice, f *Flag) {
+		payload := sliceParkedHeld{SliceID: sl.ID, FlagID: f.ID}
+		if parked[sl.ID] {
+			d.emit(EvSliceParkedHeld, payload)
+			return
+		}
+		parkAs(sl, EvSliceParkedHeld, payload)
 	}
 	runs := sortedRuns(d.s)
 	for _, r := range runs {
@@ -2696,7 +2710,16 @@ func (d *decider) tick() {
 				d.closeReplyAsks(sl.ID, holdAsksTurnedOff)
 			}
 		}
+		if !f.Closed && !f.ParkedAt.IsZero() && !d.closedFlags[f.ID] && d.s.askBasisMoved(f) {
+			d.markClosed(f.ID)
+			d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: parkedAskSuperseded, Resolution: flagClosedWithoutAnswer})
+			continue
+		}
 		if d.closedFlags[f.ID] || !f.answerTimedOut(d.now) {
+			continue
+		}
+		if sl := d.s.Slices[f.Subject.ID]; f.Subject.Kind == SubjectSlice && sl != nil && sl.Status == SliceFlagged && !d.s.askBasisMoved(f) {
+			parkHeld(sl, f)
 			continue
 		}
 		d.markClosed(f.ID)
@@ -2847,7 +2870,7 @@ func sortedFlags(s *State) []*Flag {
 	return out
 }
 
-func validHeadSHA(head string) bool {
+func ValidHeadSHA(head string) bool {
 	if len(head) != 40 && len(head) != 64 {
 		return false
 	}

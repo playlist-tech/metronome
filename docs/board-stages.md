@@ -195,6 +195,11 @@ choices once, saves them for the workstream and drops them from the address bar 
 | Release | One card per planned release that is not done, then items holding item-level Release | Release card: items, a bar of deployed items, hypothesis and where it came from, status, "Sign off" when it waits on a person |
 | Done | Items finished in the last 30 days, from `GET /v1/board/finished` | Ref, when it finished, title, how it finished |
 
+A slice card held by an open ask says "held: F4 waiting on pat". When a timed-out answer ask parked the slice
+and keeps holding it, the line adds how long the ask has waited and "parked after the ask timed out, held until
+it is answered"; the card shows no slots, and the line goes away once the ask is answered or closes because the
+criteria or plan changed.
+
 Deploy and Release statuses use one vocabulary: in progress, queued, needs a person, failed and done, with a
 line of text, who acts, and an "Open ↗" link to the pipeline or rollout run when there is one.
 
