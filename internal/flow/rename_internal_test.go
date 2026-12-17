@@ -317,6 +317,7 @@ func renameFieldClassification() map[string]string {
 			Item.Dependencies[]{struct} Item.LastRelease{struct} Slice.LastRelease{struct} Item.PRObserved[]{struct}
 			Item.PlannedSlices[]{struct} Item.ProposalDecisions[]{struct} Item.Proposal[]{struct} Item.importOffered[]{struct}
 			Item.ReleaseWait{struct} Item.RetiredCriteria{value}{struct} Item.Takeover{struct}
+			ReleaseReport.Wake{struct}
 			DeployRecord.Status{struct} Item.Deploy{struct} Item.DeployStatus{struct} Item.DeployRepair{struct} Item.Rollout{struct}
 			Item.withdrawnDecisions[]{struct} Item.followUps[]{struct} PRRouted.Unroutable{struct} PendingCriteriaSync.CriteriaChange{struct}
 			PendingReplies.Comments[]{struct} PendingReplies.Replies[]{struct} PersonSettings.NotifySlack{struct}
@@ -419,6 +420,7 @@ func renameFieldClassification() map[string]string {
 			PlanDecision.Options[] PlanDecision.Question PlanHistory.AmendReason PlanHistory.SendBackReason PlanHistory.SendBacks[]{struct}
 			Proposal.Note Proposal.Reason RegisteredPR.SliceTitle ReleaseReport.Evidence
 			ReleaseReport.Reason ReleaseReport.Summary ReleaseWait.Text RetiredCriteria.Criteria[]
+			ReleaseReport.Ask ReleaseReport.Link ReleaseWait.Link
 			ReviewComment.Text ReviewComment.URL ReviewHold.Reason PromotionFailure.Reason ReviewReply.Note
 			ReviewReply.Reason Slice.Criteria[] Slice.DroppedReason Slice.Notes
 			ItemFinish.Reason
@@ -478,6 +480,7 @@ func renameFieldClassification() map[string]string {
 			DeployRecord.Build DeployRecord.Summary DeployRecord.By DeployRecord.Evidence[] DeployRecord.Failure DeployRecord.Verdict Item.DeployChoices[] Item.DeployFailure Item.DeployRunID Run.DeployItems[]
 			RolloutPlan.Audiences[] RolloutPlan.Flag RolloutPlan.HealthCheck RolloutPlan.Observation RolloutPlan.Rollback
 			StageStatus.By StageStatus.Line StageStatus.Link StageStatus.State
+			WakeCondition.After
 			Item.SourceTargetID Item.Started Item.Status Item.Workstream
 			ItemFinish.By ItemFinish.How ItemFinish.Release ItemFinish.SignedOffBy Item.FinishBasis
 			ItemDependency.ItemID ItemDependency.Reason ItemDependency.Status ItemDependency.Workstream

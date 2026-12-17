@@ -79,6 +79,8 @@ func TestRunRemoteReleaseResults(t *testing.T) {
 	}{
 		{name: "released", status: "succeeded", report: remoteReleaseReport, outcome: "released", ask: flow.AskVerify},
 		{name: "reported failure", status: "succeeded", report: `{"outcome":"failed","reason":"Unhealthy"}`, outcome: "failed", ask: flow.AskDecide},
+		{name: "reported waiting", status: "succeeded", report: releaseWaitingReport, outcome: "waiting"},
+		{name: "reported needs person", status: "succeeded", report: releaseNeedsPersonReport, outcome: "needs_person", ask: flow.AskDecide},
 		{name: "empty", status: "succeeded", note: "invalid release report"},
 		{name: "invalid", status: "succeeded", report: `{"outcome":"released"}`, note: "invalid release report"},
 		{name: "platform failure", status: "failed Unavailable", report: remoteReleaseReport, note: "remote task T1 failed: Unavailable"},
@@ -99,9 +101,18 @@ func TestRunRemoteReleaseResults(t *testing.T) {
 				t.Fatalf("unexpected release history: %+v, %v", history, err)
 			}
 			if tc.outcome != "" {
-				if code != 0 || run.ClosedReason != flow.CloseReported || history.Attempts[0].Outcome != tc.outcome ||
-					len(board.Flags) != 1 || board.Flags[0].Ask != tc.ask || board.Flags[0].Owner != "pat" {
+				asked := len(board.Flags) == 1 && board.Flags[0].Ask == tc.ask && board.Flags[0].Owner == "pat"
+				if tc.ask == "" {
+					asked = len(board.Flags) == 0
+				}
+				if code != 0 || run.ClosedReason != flow.CloseReported || history.Attempts[0].Outcome != tc.outcome || !asked {
 					t.Fatalf("exit %d, run %+v, asks %+v: %s", code, run, board.Flags, out)
+				}
+				switch tc.outcome {
+				case flow.ReleaseOutcomeWaiting:
+					wantReleaseWaiting(t, e)
+				case flow.ReleaseOutcomeNeedsPerson:
+					wantReleaseNeedsPerson(t, e)
 				}
 			} else if code != 1 || run.ClosedReason != flow.CloseReleased || history.Attempts[0].Outcome != "dropped" ||
 				len(board.Flags) != 0 || !strings.Contains(out, tc.note) || !strings.Contains(run.LastNote, tc.note) {

@@ -236,6 +236,8 @@ Runners (the connector operations):
   run --stage release --runner ID [--assigned] [--item I] -- CMD [ARGS...]  report from METRONOME_RELEASE_FILE
   release report --run RUN --outcome released --summary TEXT --evidence URL
   release report --run RUN --outcome failed --reason TEXT
+  release report --run RUN --outcome waiting (--wake-after 30m | --wake-at TIME) [--summary TEXT] [--link URL]
+  release report --run RUN --outcome needs_person --ask TEXT [--summary TEXT] [--link URL]
   run --runner ID [--assigned] [--github-login LOGIN] [--workstream NAME] [--slice S] [--every 5m] -- CMD [ARGS...]  claim, run CMD with its brief, renew, submit or drop
   run --runner ID [--stage execute|refine|plan|release] --remote [--poll 30s] -- SUBMIT [ARGS...]
       Remote release: status writes METRONOME_RELEASE_FILE before succeeded; failed/cancelled REASON drops the run
@@ -1608,6 +1610,14 @@ func itemStatus(it flow.Item, releaseRun flow.Run) string {
 		switch it.LastRelease.Outcome {
 		case "failed":
 			parts = append(parts, "release failed: "+sourceMetadata(it.LastRelease.Reason))
+		case flow.ReleaseOutcomeWaiting:
+			if !it.ReleaseWake.IsZero() {
+				parts = append(parts, "release waiting until "+it.ReleaseWake.UTC().Format(time.RFC3339))
+			} else {
+				parts = append(parts, "release waited")
+			}
+		case flow.ReleaseOutcomeNeedsPerson:
+			parts = append(parts, "release needs a person: "+sourceMetadata(it.LastRelease.Ask))
 		case "released":
 			if it.ReleaseSignoff != "" {
 				parts = append(parts, "released, awaiting sign-off "+it.ReleaseSignoff)
