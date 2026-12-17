@@ -112,8 +112,8 @@ Workstreams:
   workstream set NAME --notify NOTIFIER=DESTINATION[@new_cluster|@escalation|@both] ... | --no-notify
         default notification targets that new watchers in this workstream copy; see docs/intake.md#watcher-notifications
   workstream set NAME --refine-confirm-above N  a person accepts Refine decisions for tiers above N (-1 to 3, default 1)
-  workstream set NAME --flow-health CHECK=on|off ... --flow-health-open-item CHECK=on|off ... --flow-health-threshold drop_streak=N
-        turn flow-health checks (stopped_loops, stage_age, drop_streak, no_runner) on or off, choose whether a finding also opens a Backlog item, and set how many dropped runs in a row fire drop_streak (default 3); see docs/configuration.md#flow-health
+  workstream set NAME --flow-health CHECK=on|off ... --flow-health-open-item CHECK=on|off ... --flow-health-threshold drop_streak=N|submitted_no_pr=DURATION|off
+        turn flow-health checks (stopped_loops, stage_age, drop_streak, no_runner, submitted_no_pr) on or off, choose whether a finding also opens a Backlog item, set how many dropped runs in a row fire drop_streak (default 3) and how long a slice may stay submitted with no PR before submitted_no_pr fires (off by default); see docs/configuration.md#flow-health
   workstream set NAME --flow-health-stage-age STAGE=DURATION|off ...
         set the stage_age check's threshold for one stage (off by default); see docs/configuration.md#flow-health
   workstream set NAME --branch-check on|off --branch-check-grace DURATION
@@ -123,7 +123,7 @@ Workstreams:
   workstream set NAME --stages STAGE,... [--stage-skips "STAGE:max_tier=N,label=NAME,criteria=present|none;..."]
                                              choose the stages the workstream uses and the rules that skip refine, test or release
   workstream set NAME --release-claim-tiers 2_and_3|all|none  choose which tiers require release
-  workstream set NAME --release-slice-gate true|false  reserved for the slice release gate; true is refused for now
+  workstream set NAME --release-slice-gate true|false  turn the opt-in per-slice release gate on or off (default false)
   workstream set NAME --release-deploy true|false      serve Release through the Deploy stage (see docs/runners.md#deploy-work)
   workstream set NAME --release-deploy-retry-limit N   withdraw run-again after N identical failed deploys of one build (default 2, 0 turns it off)
   workstream set NAME --release-deploy-auto-run-again true|false  accept a deploy watcher's run-again recommendation once per build (default false)

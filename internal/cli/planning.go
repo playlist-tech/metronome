@@ -86,7 +86,7 @@ func readPlan(path string, checks ...func(string) bool) (planFile, error) {
 }
 
 func (a *app) reportPlanFailure(ctx context.Context, runID string, err error) {
-	note := a.redact(err.Error())
+	note := flow.RedactRunTokens(a.redact(err.Error()))
 	fmt.Fprintln(a.errOut, "metronome run: invalid plan:", note)
 	if len(note) > 500 {
 		note = strings.ToValidUTF8(note[:500], "")

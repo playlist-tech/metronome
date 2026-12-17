@@ -101,6 +101,7 @@ func writeRefineText(w io.Writer, p api.RefineBrief) error {
 		quote(ask.Answer)
 		fmt.Fprintf(&text, "answered by %s at %s\n", sourceMetadata(ask.AnsweredBy), ask.AnsweredAt.Format("2006-01-02T15:04:05Z07:00"))
 	}
+	fmt.Fprintf(&text, "owner rule: %s\n", api.RefineOwnerRule+api.RefineOwnerFormText)
 	fmt.Fprintf(&text, "decide go, no_go or not_yet: metronome refine decide --run %s --outcome OUTCOME ...\n", p.Claim.RunID)
 	_, err := io.WriteString(w, text.String())
 	return err

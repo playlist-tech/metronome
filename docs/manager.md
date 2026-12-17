@@ -170,8 +170,15 @@ failing test names found in each failed attempt's log. Workflow, job and test na
 as code, with `@` replaced by `＠` to prevent mentions. Missing logs do not prevent filing.
 
 Log downloads use `gh api --allow-escape-sequences` (gh 2.97.0 or later; included in the shipped image).
-The command strips terminal escape sequences, then matches only lines beginning with `--- FAIL:` after
-any Actions timestamp and indentation. A row reports an unavailable log when retrieval fails, for example
+The command strips terminal escape sequences, then names failing tests from the repository's failure-signature
+rules: the `log` patterns in `.metronome/checks.json` on the default branch whose `check` is the job's name, the same
+per-repository rules the check provider reads (see [SPEC section 7](../SPEC.md)). A job with no such pattern falls back
+to lines beginning with `--- FAIL:` after any Actions timestamp and indentation. A row reports `no failure-signature
+lines in the log` when the job's patterns matched nothing, and `no --- FAIL: lines in the log` when the fallback did.
+If the rules file cannot be decoded (unknown fields, more than one JSON value, an invalid rule) or is otherwise
+unreadable, the command files nothing. A permission-denied (HTTP 403) rules read, for example when the installation
+lacks Contents read, instead degrades to the `--- FAIL:` scan and records a per-run note. The command never adds a signature: an agent
+may propose one in a pull request to that file, and it applies once merged. A row reports an unavailable log when retrieval fails, for example
 if the log expired or was deleted, the token lacks Actions read, GitHub's log host is unreachable through
 network egress, or `gh` is too old.
 
@@ -201,7 +208,7 @@ cross-run comparison, test-level keys, and actively rerunning jobs to look for f
 
 The rework loop guard also reruns failed Actions jobs: once per head, when a rework run ended without a new commit and the required checks are still red. The slice is held from claims until the guard records its decision, so a dispatcher that ticks faster than the poller cannot start another no-commit run. When no rerun is possible, or the rerun is spent, it raises a `decide` ask to the item owner instead of queuing another rework run; each further no-commit run at that head, including one after the ask is answered, raises a fresh ask. The rerun hold ends when the slice returns to review or other rework is queued at that head. The stall timeout does not park a slice the guard holds, and the guard's `decide` ask has no answer timeout, so a held slice stays held until the guard decides, its required checks stop failing or a person answers the ask. If the PR is closed or merged while the slice is held, the guard releases the hold and the stall timeout parks the slice as usual. Draft PRs are guarded the same way, and a held slice is released once the poller reads its head's required checks as no longer failing. A run that pushed a new, still-red head before it ended is guarded at the head GitHub reports, so a partial fix followed by a dropped run is rerun, asked about or released rather than left held. If a person pushes a different head while the rerun is in flight, the hold is released at once instead of waiting out the 15-minute grace.
 
-A workstream with `merge.on_red_before_approval: rerun_then_rework` also reruns failed required Actions jobs once per head before approval, so a flaky required job on an open or in-review PR can flip green within the same run and count for flake detection. With the default `rework`, a failing required check before approval goes straight to rework and is not rerun by Metronome.
+A workstream with `merge.on_red_before_approval: rerun_then_rework` also reruns failed required Actions jobs once per head before approval, so a flaky required job on an open or in-review PR can flip green within the same run and count for flake detection. With the default `rework`, a failing required check before approval goes straight to rework and is not rerun by Metronome, unless every failing required check matches one of the repository's failure signatures, in which case the head is rerun once first.
 
 A failing required check that is also red on the PR's base branch is never rerun by Metronome and never sent to rework while the base stays red: the item owner gets one `decide` ask per base head and check instead, and the ask clears once the base check is green or the PR head moves. Only a conclusive base failure counts as red; a cancelled, timed-out or stale base run does not hide the PR's own failure. A base result Metronome has seen still running for 15 minutes, counted from the first poll that saw it rather than from when the checks started, is held the same way with one ask, and poll health names the PR. Flake detection therefore sees no Metronome rerun for such a check. Rework itself stops after `merge.rework_run_cap` runs (default 2) leave the same required checks failing with the same signature, and after `merge.rework_budget` runs in `merge.rework_budget_window` when a budget is set, each with one ask to the owner; a handoff target continuing a handed-off run is not stopped, since that run is not a new one.
 

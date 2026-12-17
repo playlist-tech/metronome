@@ -869,6 +869,14 @@ func (a *app) reportCloseError(close runClose, err error) error {
 	return err
 }
 
+func refusalReason(kind string, err error) string {
+	var refusal *flow.Error
+	if errors.As(err, &refusal) && refusal.Message != "" {
+		return kind + ": " + refusal.Message
+	}
+	return kind
+}
+
 func (a *app) closeRun(ctx context.Context, runID, branch, reason string) error {
 	return a.closeRunWith(ctx, runID, branch, reason, false)
 }
@@ -1069,25 +1077,25 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 				a.confirmSuperseded(ctx, b.Claim.RunID, result)
 			}
 			if operation.action == "release-report" && flow.CodeOf(err) == flow.CodeInvalid {
-				_ = a.closeRunWith(ctx, b.Claim.RunID, "", "invalid release report", result.remoteTerminated)
+				_ = a.closeRunWith(ctx, b.Claim.RunID, "", refusalReason("invalid release report", err), result.remoteTerminated)
 				return err
 			}
 			if operation.action == "refine" && flow.CodeOf(err) == flow.CodeInvalid {
-				_ = a.closeRunWith(ctx, b.Claim.RunID, "", "invalid refine decision", result.remoteTerminated)
+				_ = a.closeRunWith(ctx, b.Claim.RunID, "", refusalReason("invalid refine decision", err), result.remoteTerminated)
 				return err
 			}
 			if operation.action == "flag" && flow.CodeOf(err) == flow.CodeInvalid {
 				_ = a.reportCloseError(operation, err)
-				_ = a.closeRunWith(ctx, b.Claim.RunID, "", "invalid ask", result.remoteTerminated)
+				_ = a.closeRunWith(ctx, b.Claim.RunID, "", refusalReason("invalid ask", err), result.remoteTerminated)
 				return err
 			}
 			if operation.action == "refine" && flow.CodeOf(err) == flow.CodeForbidden {
-				_ = a.closeRunWith(ctx, b.Claim.RunID, "", "refused refine decision", result.remoteTerminated)
+				_ = a.closeRunWith(ctx, b.Claim.RunID, "", refusalReason("refused refine decision", err), result.remoteTerminated)
 				return err
 			}
 			if b.Plan != nil && operation.action == "propose" && flow.CodeOf(err) == flow.CodeInvalid {
 				a.reportPlanFailure(ctx, b.Claim.RunID, err)
-				_ = a.closeRunWith(ctx, b.Claim.RunID, "", "invalid plan", result.remoteTerminated)
+				_ = a.closeRunWith(ctx, b.Claim.RunID, "", refusalReason("invalid plan", err), result.remoteTerminated)
 				return err
 			}
 			if b.Plan != nil && operation.action == "propose" && flow.CodeOf(err) == flow.CodeNotFound {

@@ -232,20 +232,27 @@ func TestPollUnreadableBaseFailsClosed(t *testing.T) {
 			fixture.checks("FAILURE", buildFailureAt)
 			fixture.baseError = fmt.Errorf("read failed: ghs_%s", strings.Repeat("x", 36))
 			res := pollMerge(t, fixture.poller)
-			wantRecorded(t, res, "pr-opened")
+			wantRecorded(t, res, "pr-opened", "checks-incomplete")
 			notes := strings.Join(res.Notes, "\n")
 			if !slices.Equal(res.BaseChecksUnavailable, []string{"acme/app#7"}) || !strings.Contains(notes, "no re-run, no rework") || strings.Contains(notes, "ghs_") {
 				t.Fatal(res.BaseChecksUnavailable, notes)
 			}
 			current := slice(t, fixture.engine)
-			if current.Status != flow.SlicePROpen || current.Rework || current.ChecksRerun != nil || fixture.merges.reruns != 0 || openAsks(fixture) != 0 {
-				t.Fatalf("an unreadable base result must fire neither re-run nor rework: %s %v %+v", current.Status, current.Rework, fixture.merges)
+			if current.Status != flow.SlicePROpen || current.Rework || current.ChecksRerun != nil || fixture.merges.reruns != 0 || openAsks(fixture) != 1 || !current.ChecksIncompleteAt("aaa") {
+				t.Fatalf("an unreadable base result must fire neither re-run nor rework, and ask once: %s %v %+v", current.Status, current.Rework, fixture.merges)
+			}
+			wantRecorded(t, pollMerge(t, fixture.poller))
+			if openAsks(fixture) != 1 {
+				t.Fatalf("a second unreadable round asked again: %d asks", openAsks(fixture))
 			}
 			fixture.baseError = nil
 			if rerunFirst {
-				wantRecorded(t, pollMerge(t, fixture.poller), "checks-rerun")
+				wantRecorded(t, pollMerge(t, fixture.poller), "checks-rerun", "checks-complete")
 			} else {
-				wantRecorded(t, pollMerge(t, fixture.poller), "checks")
+				wantRecorded(t, pollMerge(t, fixture.poller), "checks", "checks-complete")
+			}
+			if current := slice(t, fixture.engine); current.ChecksIncomplete != nil || openAsks(fixture) != 0 {
+				t.Fatalf("a complete report must clear the ask: %+v, %d asks", current.ChecksIncomplete, openAsks(fixture))
 			}
 		})
 	}
@@ -259,8 +266,8 @@ func TestPollProviderWithoutBaseResultsFailsClosed(t *testing.T) {
 	}{branchOnlySource{fixture.gh}, fixture.gh}
 	fixture.checks("FAILURE", buildFailureAt)
 	res := pollMerge(t, fixture.poller)
-	wantRecorded(t, res, "pr-opened")
-	if !slices.Equal(res.BaseChecksUnavailable, []string{"acme/app#7"}) || slice(t, fixture.engine).Rework {
+	wantRecorded(t, res, "pr-opened", "checks-incomplete")
+	if !slices.Equal(res.BaseChecksUnavailable, []string{"acme/app#7"}) || slice(t, fixture.engine).Rework || openAsks(fixture) != 1 {
 		t.Fatal(res.BaseChecksUnavailable, res.Notes)
 	}
 }
@@ -311,6 +318,9 @@ func TestBaseChecksRead(t *testing.T) {
 			if strings.Contains(query, "isRequired") {
 				return requiredNodesPage("aaa", required), nil
 			}
+			if args[1] == "repos/acme/app/contents/"+github.CheckRulesPath {
+				return checkRulesFile("")
+			}
 			return []byte(base), nil
 		}}
 		snap := &github.Snapshot{Repo: "acme/app", Number: 7, HeadSHA: "aaa"}
@@ -321,7 +331,7 @@ func TestBaseChecksRead(t *testing.T) {
 			t.Fatal(snap.FailureSignature, snap.FailingChecks)
 		}
 		err := gh.BaseChecks(t.Context(), snap)
-		if len(queries) != 2 || !strings.Contains(queries[1], "baseRef{target{oid") {
+		if len(queries) != 3 || queries[1] != "api repos/acme/app/contents/"+github.CheckRulesPath || !strings.Contains(queries[2], "baseRef{target{oid") {
 			t.Fatal(queries)
 		}
 		return snap, err

@@ -793,21 +793,26 @@ for chart checks and image upgrades.
 - `merge`: optional partial settings for PR merge readiness. `on_conflict` is `rework` (default) or `ignore`;
   `on_behind` is `update` (default), `rework` or `ignore`; `on_red_after_approval` is `rerun_then_rework`
   (default) or `rework`. `on_red_before_approval` is `rework` (default, stored empty: failing required checks
-  before approval queue `checks_failed` rework at once) or `rerun_then_rework` (rerun failed required Actions jobs
-  once per head first, then queue the same rework on a repeat failure, no new result within 15 minutes, or a failing
-  required check that cannot be rerun, with the reason recorded; an unreadable required set reruns nothing, queues
-  nothing and is noted in poll health). `update_behind` is `approved` (default, wait for approval before updating) or `always`
+  before approval queue `checks_failed` rework at once) or `rerun_then_rework` (ask the check provider to rerun the
+  failing required checks once per head first, then queue the same rework on a repeat failure, no new result within
+  15 minutes, or a failing required check the provider reports it cannot rerun, with the provider's reason recorded;
+  an unreadable required set reruns nothing, queues nothing and is noted in poll health). Either way, a head whose
+  failing required checks all match the repository's failure-signature rules in `.metronome/checks.json` on the repository's
+  default branch (the check-provider contract in [SPEC section 7](../SPEC.md)) is rerun once first. When the provider reads the required set but not a failing
+  check's failure signature, rerun capability or base result, nothing is rerun, queued or pushed for that head and
+  the item owner gets one `decide` ask, cleared once a complete report is read, the checks turn green or the head
+  moves. `update_behind` is `approved` (default, wait for approval before updating) or `always`
   (can update before approval). With `on_behind: update` and `update_behind: approved`, a mergeable BEHIND PR
   can be ready for human review but not for merge. Omitted fields leave existing settings unmanaged. A permission
   403 queues rework at most once per observed base head, and a timeout respects that cap.
   A failing required check that is also red on the PR's base branch raises one `decide` ask to the item owner per
   base head and check, and queues no rerun and no checks rework while the base stays red; rework for conflicts, a
   stale base or requested changes is not held by that ask. The ask clears when the base check turns green or the PR
-  head moves. An unreadable base result reruns nothing, queues nothing and is noted in poll
-  health; only a conclusive base failure counts as red (a cancelled, timed-out, stale or action-required base run, or an
+  head moves. An unreadable base result reruns nothing, queues nothing, is noted in poll
+  health and raises the one incomplete-report ask; only a conclusive base failure counts as red (a cancelled, timed-out, stale or action-required base run, or an
   errored status, does not), and a base result seen still running for 15 minutes from the first poll that saw it is held the same way, raises one `decide` ask
   to the item owner and is noted in poll health until it completes or the PR head moves.
-  Settle rule (not configurable): A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR.
+  Settle rule (not configurable): A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, or the provider's report of a failing required check is incomplete, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR.
   `rework_run_cap` (default `2`, stored empty; 1 to 100) is how many consecutive rework runs may leave the
   same required checks failing with the same failure signature, whether or not they pushed commits (a claim that
   continues a run handed off to another runner is not counted again, and is not stopped by the cap or budget), before rework
@@ -959,13 +964,13 @@ for chart checks and image upgrades.
 - `release`: optional settings for release claims. `"claim_tiers": "2_and_3"` is the default;
   `"claim_tiers": "all"` also sends tier 0 and 1 items through Release, and `"claim_tiers": "none"`
   finishes every tier at its last merge. The setting is evaluated at final PR approval and does not
-  reroute items already in Release. `slice_gate` (default `false`) is reserved for a per-slice release gate
-  for slices planned with `"release": true`; that gate is not yet implemented, so `"slice_gate": true` is
-  refused for now, and a later change enables it. `claim_tiers` and `slice_gate` are separate settings
+  reroute items already in Release. `slice_gate` (default `false`) is an opt-in per-slice release gate
+  for slices planned with `"release": true`; setting it to `true` turns it on.
+  `claim_tiers` and `slice_gate` are separate settings
   (`release.claim_tiers`, `release.slice_gate`): either key may be given alone, each inherits on its own, and
   `slice_gate` is omitted from settings JSON and recorded policy while it is `false`. Omitting `release`
   leaves the existing settings unmanaged. Recording `release.slice_gate` is forward-only: once it is set to
-  `false`, inherited, or pinned as `"slice_gate": false` in the instance file, the `workstream_release_set`
+  `true` or `false`, inherited, or pinned in the instance file, the `workstream_release_set`
   event names it, and older binaries fail replay with `invalid owned setting`. Rolling back the image alone
   then fails; restore the pre-upgrade backup before starting the older binary. What the gate records once
   it is on is described in [slice releases](runners.md#slice-releases).
@@ -1637,8 +1642,9 @@ field's source in `sources`. Turning the check off clears any open ask on the ne
 ## Flow health
 
 `serve` runs a built-in `flow-health NAME` loop, of kind `flow_health`, every minute for each workstream in the
-instance file. It checks Metronome's own flow for the workstream with four checks: `stopped_loops`,
-`stage_age`, `drop_streak` and `no_runner`, and all four fire. Each check has two settings, both off by default:
+instance file. It checks Metronome's own flow for the workstream with five checks: `stopped_loops`,
+`stage_age`, `drop_streak`, `no_runner` and `submitted_no_pr`, and all five fire. Each check has two settings, both
+off by default:
 
 - `enabled`: run the check.
 - `open_item`: also open a Backlog item for a finding. Off means a finding only notifies the workstream's
@@ -1647,11 +1653,13 @@ instance file. It checks Metronome's own flow for the workstream with four check
   is full is dropped once per key per 24 hours, not once per round.
 
 `drop_streak` has a third setting, `threshold`: how many runs in a row must drop before it fires, 1 to 100,
-default 3.
+default 3. `submitted_no_pr` has a third setting too, `threshold`: how long a slice may stay submitted with no PR
+before it fires, off by default (see [submitted with no PR](#submitted-with-no-pr)).
 
-Each of the nine settings, named `flow_health.CHECK.enabled`, `flow_health.CHECK.open_item` and
-`flow_health.drop_streak.threshold`, resolves from the workstream's own value, then
-`workstream_defaults.flow_health`, then the built-in value (off, or 3 for the threshold):
+Each of these settings, named `flow_health.CHECK.enabled`, `flow_health.CHECK.open_item`,
+`flow_health.drop_streak.threshold` and `flow_health.submitted_no_pr.threshold`, resolves from the workstream's
+own value, then `workstream_defaults.flow_health`, then the built-in value (off, or 3 for the drop-streak
+threshold):
 
 ```json
 {"version": 1, "workstream_defaults": {"flow_health": {"stopped_loops": {"enabled": true}, "drop_streak": {"enabled": true, "threshold": 4}}}}
@@ -1663,16 +1671,17 @@ A workstream sets its own values at runtime:
 metronome workstream set NAME --flow-health stopped_loops=on --flow-health stage_age=off --flow-health-open-item stopped_loops=on
 metronome workstream set NAME --flow-health drop_streak=on --flow-health-threshold drop_streak=5
 metronome workstream set NAME --flow-health no_runner=on
+metronome workstream set NAME --flow-health submitted_no_pr=on --flow-health-threshold submitted_no_pr=4h
 ```
 
 The three flags repeat and combine with each other, but not with other settings. Over HTTP, post the same partial
-object to `POST /v1/workstreams/{name}/flow-health`, for example `{"stage_age": {"enabled": false}}` or
-`{"drop_streak": {"threshold": 5}}`. A field
+object to `POST /v1/workstreams/{name}/flow-health`, for example `{"stage_age": {"enabled": false}}`,
+`{"drop_streak": {"threshold": 5}}` or `{"submitted_no_pr": {"threshold": "4h"}}`. A field
 left out keeps its current value. `metronome workstream set NAME --inherit flow_health.stage_age.enabled`
 returns one field to the default. `workstream list --json` reports the effective `flow_health` object and each
 field's source in `sources`. Notifications follow the [watcher rules](intake.md#watcher-notifications), and loop
 health and the [Monitors dialog](board-stages.md) show each check's settings and current findings. Apart
-from `stage_age` and `no_runner`, which each send their own findings in a separate batch (see [stage age](#stage-age)), a round
+from `stage_age`, `no_runner` and `submitted_no_pr`, which each send their own findings in a separate batch (see [stage age](#stage-age)), a round
 records and notifies at most 100 findings; when the checks report more, `drop_streak` findings are held back
 first so other checks' findings, such as stopped loops, always go out. Among streaks, those a notifier has
 already delivered are held back before undelivered ones, so a streak past the first 100 still notifies. Loop
@@ -1761,6 +1770,44 @@ leaves Open, and the check never reads that timeout.
   out in later rounds; the round's summary ends with `N held back by the 100-per-round cap`. A finding that
   writes nothing, because it has no valid target or its item is muted and its Backlog item is open or waiting
   for Ready room, does not count toward the 100, so it cannot keep newer findings from going out.
+
+### Submitted with no PR
+
+`submitted_no_pr` fires for a slice that has stayed submitted, with no PR recorded for it, longer than its
+threshold. A submitted slice is one whose run reported its branch; it stays submitted until GitHub polling records
+the PR, which moves it to `pr_open`. Both states sit in the same Test column (or Review with Test off), so
+`stage_age` times them together and cannot tell a slice still waiting for its PR from one whose PR is open. This
+check can. Its threshold is off until you set it, so turning the check on does nothing until it has one:
+
+```json
+{"version": 1, "workstream_defaults": {"flow_health": {"submitted_no_pr": {"enabled": true, "threshold": "4h"}}}}
+```
+
+The threshold, `flow_health.submitted_no_pr.threshold`, is `off` or a whole-minute duration from `1m` to `720h`
+in Go's form, the same bounds as a stage-age threshold, and resolves from the workstream, then
+`workstream_defaults.flow_health`, then off. Set it at runtime with
+`metronome workstream set NAME --flow-health-threshold submitted_no_pr=4h` (or `=off`), or over HTTP with
+`{"submitted_no_pr": {"threshold": "4h"}}`, and return it to the default with
+`--inherit flow_health.submitted_no_pr.threshold`. Values are stored and listed as Go prints them, for example
+`4h0m0s`. It is not the stall timeout that SPEC.md section 12 leaves Open, and the check never reads that timeout.
+
+- **Which slices.** A slice whose status is `submitted` and which has no recorded PR. A slice resubmitted during
+  rework on a PR already recorded is not checked, and neither is a slice of an item flow health opened. Time counts
+  from the event that moved the slice into `submitted`, rebuilt from the event log on replay, not from the wall
+  clock at the time of the check.
+- **Finding.** The key is the slice ID (dedupe key value `submitted_no_pr.SLICE`), the tier is 1 and the summary
+  reads, for example, `acme/app#7 slice 1 submitted 6h ago with no PR, threshold 4h`. Its notification links to
+  the workstream's board, or to the Backlog item it opened when it opened one.
+- **Separate from stage age.** It has its own check name, dedupe key, summary and threshold, so a slice past both
+  its Test (or Review) stage-age threshold and this one raises both findings, and neither suppresses, dedupes or
+  clears the other. Recording the PR clears this finding and leaves a stage-age finding firing while the slice
+  stays in the column.
+- **Held, retried, capped.** Like a `stage_age` finding, it notifies once while it lasts, even past 24 hours, is
+  retried with back-off when every notifier fails, and each round works on at most 100 of them. The usual
+  notification rules, 24-hour window, muting and notify-only default apply.
+- **Clearing.** It clears when a PR is recorded for the slice (it moves to `pr_open`), when the slice leaves
+  `submitted` any other way, or when the check is turned off; the next time it fires it notifies again. The check
+  adds no event type: it is computed each round from the engine's state.
 
 ### Drop streak
 

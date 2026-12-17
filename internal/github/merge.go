@@ -214,6 +214,7 @@ func (g GH) RerunFailedChecks(ctx context.Context, repo, head string, scope Reru
 			ID         int64  `json:"id"`
 			Status     string `json:"status"`
 			Conclusion string `json:"conclusion"`
+			Attempt    int    `json:"run_attempt"`
 		} `json:"workflow_runs"`
 		Total int `json:"total_count"`
 	}
@@ -223,18 +224,25 @@ func (g GH) RerunFailedChecks(ctx context.Context, repo, head string, scope Reru
 	if response.Total > len(response.Runs) {
 		return errors.New("incomplete GitHub Actions run list")
 	}
-	found := false
+	found, inFlight := false, false
 	for _, run := range response.Runs {
 		if scope.Scoped && !slices.Contains(scope.Runs, run.ID) {
 			continue
 		}
-		if run.Status != "completed" || run.Conclusion == "success" || run.Conclusion == "neutral" || run.Conclusion == "skipped" {
+		if run.Status != "completed" {
+			inFlight = inFlight || (scope.Scoped && run.Attempt > 1)
+			continue
+		}
+		if run.Conclusion == "success" || run.Conclusion == "neutral" || run.Conclusion == "skipped" {
 			continue
 		}
 		found = true
 		if _, err := g.call(ctx, repo, "api", "-X", "POST", fmt.Sprintf("repos/%s/actions/runs/%d/rerun-failed-jobs", repo, run.ID)); err != nil {
 			return err
 		}
+	}
+	if !found && inFlight {
+		return nil
 	}
 	if !found {
 		if scope.Scoped {
@@ -279,7 +287,7 @@ func mergeStep(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings, now t
 	if sl.Status != flow.SlicePROpen && sl.Status != flow.SliceInReview && sl.Status != flow.SliceApproved {
 		return Step{}
 	}
-	if snap.HeadChecks == ChecksFailure && snap.BaseHold != "" && sl.Status != flow.SliceApproved && settings.RerunsBeforeApproval() {
+	if snap.HeadChecks == ChecksFailure && snap.BaseHold != "" && sl.Status != flow.SliceApproved && snap.rerunsFirst(sl, settings) {
 		return Step{}
 	}
 	if sl.Status == flow.SliceApproved && snap.HeadChecks == ChecksFailure {
@@ -291,8 +299,11 @@ func mergeStep(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings, now t
 		}
 		attempt := sl.ChecksRerun
 		if attempt == nil || attempt.HeadSHA != snap.HeadSHA {
-			if len(snap.Unrerunnable) > 0 {
-				return Step{Kind: "rework", Reason: flow.ResumeChecksFailedAfterApproval, Detail: "re-run not possible: " + strings.Join(snap.Unrerunnable, ", ") + " are not GitHub Actions runs", RecordRerun: true}
+			if detail := snap.incompleteReport(); detail != "" {
+				return Step{Kind: "incomplete", Detail: detail}
+			}
+			if decision := snap.rerunDecision(); decision.Kind == flow.RerunDecisionNotCapable {
+				return Step{Kind: "rework", Reason: flow.ResumeChecksFailedAfterApproval, Detail: decision.Reason, RecordRerun: true}
 			}
 			return Step{Kind: "rerun"}
 		}
@@ -304,7 +315,7 @@ func mergeStep(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings, now t
 		}
 		return Step{Kind: "wait", Detail: "waiting for re-run result"}
 	}
-	if sl.Status != flow.SliceApproved && snap.HeadChecks == ChecksFailure && settings.RerunsBeforeApproval() {
+	if sl.Status != flow.SliceApproved && snap.HeadChecks == ChecksFailure && snap.rerunsFirst(sl, settings) {
 		return beforeApprovalRedStep(sl, snap, now)
 	}
 	if snap.behind() && settings.OnBehind == "update" {
@@ -343,13 +354,28 @@ func beforeApprovalRedStep(sl flow.Slice, snap *Snapshot, now time.Time) Step {
 		}
 		return Step{Kind: "wait", Detail: "waiting for re-run result"}
 	}
-	if len(snap.Unrerunnable) > 0 {
-		return Step{Kind: "rework", Reason: flow.ResumeChecksFailed, Detail: "re-run not possible: " + strings.Join(snap.Unrerunnable, ", ") + " are not GitHub Actions runs"}
+	if detail := snap.incompleteReport(); detail != "" {
+		return Step{Kind: "incomplete", Detail: detail}
 	}
-	if snap.RerunScope.Scoped && len(snap.RerunScope.Runs) == 0 {
+	if decision := snap.rerunDecision(); decision.Kind == flow.RerunDecisionNotCapable {
+		return Step{Kind: "rework", Reason: flow.ResumeChecksFailed, Detail: decision.Reason}
+	}
+	if snap.actionsRunMissing() {
 		return Step{Kind: "rework", Reason: flow.ResumeChecksFailed, Detail: "re-run not possible: no required GitHub Actions run"}
 	}
 	return Step{Kind: "rerun"}
+}
+
+// rerunsFirst reports whether a failing head before approval is re-run once before rework: when the workstream asks
+// for it, or when every failing required check matches one of the repository's failure-signature rules.
+func (snap *Snapshot) rerunsFirst(sl flow.Slice, settings flow.MergeSettings) bool {
+	if settings.RerunsBeforeApproval() {
+		return true
+	}
+	if attempt := sl.ChecksRerun; attempt != nil && attempt.HeadSHA == snap.HeadSHA && attempt.Signatures {
+		return true
+	}
+	return !snap.Draft && len(flow.SignatureRules(snap.CheckReports)) > 0
 }
 
 func mergeDetail(text string) string {
@@ -401,6 +427,10 @@ func (p Poller) mergeEffects(ctx context.Context, sl flow.Slice, snap *Snapshot,
 			res.RequiredChecksUnavailable = append(res.RequiredChecksUnavailable, ref)
 		}
 		res.Notes = append(res.Notes, fmt.Sprintf("%s: failing checks before approval held at %s: %s; no re-run, no rework", sl.ID, short(snap.HeadSHA), step.Detail))
+		return
+	}
+	if step.Kind == "incomplete" {
+		res.Notes = append(res.Notes, fmt.Sprintf("%s: failing required checks held at %s: incomplete check report: %s; no re-run, no rework", sl.ID, short(snap.HeadSHA), step.Detail))
 		return
 	}
 	if step.Kind == "settle-unread" {
@@ -509,6 +539,9 @@ func (p Poller) mergeEffects(ctx context.Context, sl flow.Slice, snap *Snapshot,
 		}
 		// Record all-check timing so a later round in either mode needs a newer failure.
 		base.FailedAt = snap.rerunBaseline()
+		if sl.Status != flow.SliceApproved && !settings.RerunsBeforeApproval() {
+			base.Signatures = flow.SignatureRules(snap.CheckReports)
+		}
 	}
 	action := Action{Event: event, RequestID: prefix + kind + ":" + snap.HeadSHA, Request: base}
 	if kind == "update" {
@@ -538,7 +571,7 @@ func (p Poller) mergeEffects(ctx context.Context, sl flow.Slice, snap *Snapshot,
 	switch {
 	case step.RecordRerun:
 		err = errors.New(step.Detail)
-	case p.Merges == nil:
+	case step.Kind == "update" && p.Merges == nil:
 		err = errors.New("GitHub merge actions unavailable")
 	case step.Kind == "update":
 		outcome, updateErr := p.Merges.UpdateBranch(ctx, snap.Repo, snap.Number, snap.HeadSHA)
@@ -556,7 +589,7 @@ func (p Poller) mergeEffects(ctx context.Context, sl flow.Slice, snap *Snapshot,
 			res.Notes = append(res.Notes, fmt.Sprintf("%s: branch update outcome unknown at %s: %s; will recover after 15m if the head does not move", sl.ID, short(snap.HeadSHA), mergeDetail(outcome.Message)))
 		}
 	default:
-		err = p.Merges.RerunFailedChecks(ctx, snap.Repo, snap.HeadSHA, snap.RerunScope)
+		err = p.rerunChecks(ctx, snap)
 	}
 	if err != nil {
 		rework(reason, err.Error(), false)

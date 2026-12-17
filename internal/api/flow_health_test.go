@@ -57,6 +57,31 @@ func TestWorkstreamFlowHealthRoute(t *testing.T) {
 	}
 }
 
+func TestWorkstreamFlowHealthRouteSetsTheSubmittedNoPRThreshold(t *testing.T) {
+	server := testServer(t, store.NewMemory())
+	client := api.Client{BaseURL: server.URL, HTTP: server.Client(), Actor: "operator"}
+	path := "/v1/workstreams/default/flow-health"
+	var result flow.Result
+	if err := client.Post(t.Context(), path, "", map[string]any{"submitted_no_pr": map[string]any{"enabled": true, "threshold": "4h"}}, &result); err != nil || len(result.Events) != 1 {
+		t.Fatal(result, err)
+	}
+	var status *api.StatusError
+	if err := client.Post(t.Context(), path, "", map[string]any{"submitted_no_pr": map[string]any{"threshold": "10s"}}, nil); !asStatus(err, &status) || status.Code != http.StatusBadRequest ||
+		!strings.Contains(status.Error(), "flow_health.submitted_no_pr.threshold") {
+		t.Fatalf("bad threshold: %v", err)
+	}
+	var raw []map[string]any
+	if err := client.Get(t.Context(), "/v1/workstreams", &raw); err != nil {
+		t.Fatal(err)
+	}
+	settings, _ := raw[0]["flow_health"].(map[string]any)
+	check, _ := settings["submitted_no_pr"].(map[string]any)
+	sources, _ := raw[0]["sources"].(map[string]any)
+	if check["enabled"] != true || check["open_item"] != false || check["threshold"] != "4h0m0s" || sources["flow_health.submitted_no_pr.threshold"] != flow.SettingSourceWorkstream {
+		t.Fatalf("flow_health json = %v %v", settings, sources)
+	}
+}
+
 func asStatus(err error, target **api.StatusError) bool { return errors.As(err, target) }
 
 func TestDropStreakThresholdRouteAndRunsReleasedOverHTTP(t *testing.T) {

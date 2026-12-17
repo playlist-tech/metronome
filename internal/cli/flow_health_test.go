@@ -34,7 +34,15 @@ func TestCLIWorkstreamSetFlowHealth(t *testing.T) {
 	if err := json.Unmarshal([]byte(e.ok("operator", "workstream", "list", "--json")), &views); err != nil || views[0].FlowHealth.DropStreak.Threshold != 5 || views[0].Sources["flow_health.drop_streak.threshold"] != flow.SettingSourceWorkstream {
 		t.Fatal(views, err)
 	}
-	for _, value := range []string{"stage_age=2", "drop_streak=many"} {
+	e.ok("operator", "workstream", "set", "default", "--flow-health", "submitted_no_pr=on", "--flow-health-threshold", "submitted_no_pr=6h")
+	if err := json.Unmarshal([]byte(e.ok("operator", "workstream", "list", "--json")), &views); err != nil || !views[0].FlowHealth.SubmittedNoPR.Enabled ||
+		views[0].FlowHealth.SubmittedNoPR.Threshold != "6h0m0s" || views[0].Sources["flow_health.submitted_no_pr.threshold"] != flow.SettingSourceWorkstream {
+		t.Fatal(views, err)
+	}
+	if out, code := e.run("operator", "workstream", "set", "default", "--flow-health-threshold", "submitted_no_pr=10s"); code == 0 || !strings.Contains(out, "flow_health.submitted_no_pr.threshold") {
+		t.Fatalf("bad submitted_no_pr threshold: %d %s", code, out)
+	}
+	for _, value := range []string{"stage_age=2", "drop_streak=many", "submitted_no_pr="} {
 		if out, code := e.run("operator", "workstream", "set", "default", "--flow-health-threshold", value); code != 2 {
 			t.Fatalf("threshold %s: %d %s", value, code, out)
 		}

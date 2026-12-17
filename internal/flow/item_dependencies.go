@@ -96,6 +96,10 @@ func (s *State) holdAsks(sl *Slice) []Flag {
 		if sl.BaseRed != nil && flag.ID == sl.BaseRed.FlagID && !checksRework(sl.ReworkReason) {
 			continue
 		}
+		// The incomplete-report ask withholds only re-runs and checks rework, so it cannot block other rework either.
+		if sl.ChecksIncomplete != nil && flag.ID == sl.ChecksIncomplete.FlagID && !checksRework(sl.ReworkReason) {
+			continue
+		}
 		switch flag.Ask {
 		case AskDecide, AskAnswer, AskApprove, AskVerify:
 			asks = append(asks, *flag)

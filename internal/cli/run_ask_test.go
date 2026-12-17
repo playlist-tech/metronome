@@ -129,7 +129,7 @@ func TestRunAskFileFollowsTheServerAskRules(t *testing.T) {
 			e := newBriefEnv(t)
 			stage := askStages()[0]
 			out, code := e.run(stage.actor, stage.command(t, "ask-file", ask)...)
-			if code == 0 || !strings.Contains(out, "dropped R1 (invalid ask)") || len(e.board().Flags) != 0 {
+			if code == 0 || !strings.Contains(out, "dropped R1 (invalid ask") || len(e.board().Flags) != 0 {
 				t.Fatal(code, out)
 			}
 			assertRunClosed(e, flow.CloseReleased, "")

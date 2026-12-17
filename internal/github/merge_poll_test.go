@@ -2,6 +2,7 @@ package github_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -109,7 +110,7 @@ func TestPollMergePolicies(t *testing.T) {
 		{name: "red rerun", mergeable: "MERGEABLE", state: "UNSTABLE", red: true, reruns: 1},
 		{name: "red before behind", mergeable: "MERGEABLE", state: "BEHIND", red: true, reruns: 1},
 		{name: "red rerun failure", mergeable: "MERGEABLE", state: "UNSTABLE", red: true, reruns: 1, fail: true, reason: flow.ResumeChecksFailedAfterApproval, detail: "permission denied [redacted]"},
-		{name: "external failure", mergeable: "MERGEABLE", state: "UNSTABLE", red: true, external: true, reason: flow.ResumeChecksFailedAfterApproval, detail: "re-run not possible: policy are not GitHub Actions runs"},
+		{name: "external failure", mergeable: "MERGEABLE", state: "UNSTABLE", red: true, external: true, reason: flow.ResumeChecksFailedAfterApproval, detail: "re-run not possible: policy: not a GitHub Actions run"},
 		{name: "unknown", mergeable: "UNKNOWN", state: "BEHIND", red: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -136,13 +137,18 @@ func TestPollMergePolicies(t *testing.T) {
 				snap.FailedAt = clock
 			}
 			if tc.external {
-				snap.Unrerunnable = []string{"policy"}
+				snap.SetCheckReports([]flow.CheckReport{{Name: "policy", Required: true, State: flow.BaseCheckFailure, Signature: "FAILURE",
+					Rerun: flow.RerunNotCapable, RerunReason: "not a GitHub Actions run"}})
 			}
 			merges := &fakeMerges{}
 			if tc.fail {
 				merges.err = errors.New("permission denied\n" + "ghs_" + strings.Repeat("a", 20))
 			}
-			poller := github.Poller{Client: client, Source: fakeGitHub{"acme/app metronome/I1.1": snap}, Merges: merges, Now: func() time.Time { return clock }, Reviews: settledReviews(snap)}
+			var source github.Source = fakeGitHub{"acme/app metronome/I1.1": snap}
+			if tc.external {
+				source = baseGreenSource{fakeGitHub{"acme/app metronome/I1.1": snap}}
+			}
+			poller := github.Poller{Client: client, Source: source, Merges: merges, Now: func() time.Time { return clock }, Reviews: settledReviews(snap)}
 			poll := func() github.PollResult {
 				return pollMerge(t, poller)
 			}
@@ -225,8 +231,11 @@ type checksPollFixture struct {
 	baseHead      string
 	baseError     error
 	baseReads     int
+	rules         string
+	rulesError    error
 	approved      bool
 	draft         bool
+	unknown       bool
 	conflicting   bool
 	behind        bool
 	head          string
@@ -235,6 +244,14 @@ type checksPollFixture struct {
 	merges        *fakeMerges
 	poller        github.Poller
 	gh            github.GH
+}
+
+// checkRulesFile answers a contents read of the repository's check rules: absent when rules is empty.
+func checkRulesFile(rules string) ([]byte, error) {
+	if rules == "" {
+		return nil, errors.New("gh: Not Found (HTTP 404)")
+	}
+	return fmt.Appendf(nil, `{"type":"file","encoding":"base64","content":%q}`, base64.StdEncoding.EncodeToString([]byte(rules))), nil
 }
 
 const buildFailureAt = "2026-12-01T09:00:00Z"
@@ -264,6 +281,9 @@ func newChecksPollFixture(t *testing.T) *checksPollFixture {
 			if fixture.behind {
 				mergeState = "BEHIND"
 			}
+			if fixture.unknown {
+				mergeable, mergeState = "UNKNOWN", "UNKNOWN"
+			}
 			state := fixture.state
 			if state == "" {
 				state = "OPEN"
@@ -288,6 +308,11 @@ func newChecksPollFixture(t *testing.T) *checksPollFixture {
 				return fixture.response, nil
 			}
 			return requiredNodesPage(fixture.head, fixture.nodes), nil
+		case "repos/acme/app/contents/" + github.CheckRulesPath:
+			if fixture.rulesError != nil {
+				return nil, fixture.rulesError
+			}
+			return checkRulesFile(fixture.rules)
 		default:
 			t.Fatalf("unexpected gh args %q", args)
 			return nil, nil
@@ -2097,4 +2122,11 @@ func TestPollBranchUpdateHeldWhileRequiredChecksRunIsOnPollHealth(t *testing.T) 
 	if len(settled.RequiredChecksRunning) != 0 || fixture.merges.updates != 1 {
 		t.Fatal(settled, fixture.merges)
 	}
+}
+
+type baseGreenSource struct{ fakeGitHub }
+
+func (baseGreenSource) BaseChecks(_ context.Context, snap *github.Snapshot) error {
+	reportBase(snap, flow.BaseCheckSuccess)
+	return nil
 }

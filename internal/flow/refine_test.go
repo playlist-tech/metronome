@@ -758,3 +758,60 @@ func TestDeferredItemsCountAsReadyOnceRefineIsOff(t *testing.T) {
 		t.Fatalf("plan claim = %+v", plan)
 	}
 }
+
+func TestRefineOwnerWithoutARoleIsRefusedNamingTheOwnerAndChangesNothing(t *testing.T) {
+	h := refineHarness(t, flow.PartialLimits{})
+	id := h.stageItem("team", "ACME-1", 1)
+	claim := h.claimRefine(id)
+	h.cfg.Operators = []string{"refiner"}
+	h.cfg.SignIn = true
+	h.eng = h.reload()
+	before := h.item(id)
+	logBefore, err := h.store.Load(ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = h.eng.DecideRefine(ctx(), "refiner", "", claim.RunID, flow.RefineDecision{Outcome: flow.RefineGo, Criteria: []string{"Exports CSV"}, Owner: "stranger", Tier: intp(1)}, false)
+	wantCode(t, err, flow.CodeForbidden)
+	if !strings.Contains(err.Error(), `"stranger"`) || !strings.Contains(err.Error(), "collaborator, owner or operator role") {
+		t.Fatalf("refusal = %v", err)
+	}
+
+	after := h.item(id)
+	if after.Owner != before.Owner || !slices.Equal(after.Criteria, before.Criteria) || after.PredictedTier != before.PredictedTier || after.Status != before.Status || after.Refinement != nil {
+		t.Fatalf("item changed by the refused decision: before %+v after %+v", before, after)
+	}
+	logAfter, err := h.store.Load(ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logAfter) != len(logBefore) {
+		t.Fatalf("the refused decision wrote %d events", len(logAfter)-len(logBefore))
+	}
+	for _, ev := range logAfter {
+		if ev.Type == flow.EvRefineDecided {
+			t.Fatalf("refused decision recorded %s", ev.Type)
+		}
+	}
+}
+
+func TestRefineHistoryCarriesTheRecordedRefusalAcrossReplay(t *testing.T) {
+	h := refineHarness(t, flow.PartialLimits{})
+	id := h.stageItem("team", "ACME-1", 1)
+	first := h.claimRefine(id)
+	reason := `refused refine decision: new item owner "stranger" requires a workstream collaborator, owner or operator role`
+	h.ok(h.eng.ReleaseRunGivingUp(ctx(), "refiner", "", first.RunID, false, false, flow.GiveUp{Reason: reason}))
+	second := h.claimRefine(id)
+
+	check := func(label string) {
+		var history flow.RefineHistory
+		h.eng.View(func(s *flow.State) { history, _ = s.RefineHistoryOf(second.RunID) })
+		if history.PreviousRun != first.RunID || history.GiveUpReason != reason || history.ActNext != flow.ActNextRunner {
+			t.Fatalf("history %s = %+v", label, history)
+		}
+	}
+	check("before replay")
+	h.eng = h.reload()
+	check("after replay")
+}
