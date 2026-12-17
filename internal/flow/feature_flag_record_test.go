@@ -200,22 +200,44 @@ func TestPlannedReleaseKeepsItsFirstFeatureFlagAndReapprovalKeepsTheKnownState(t
 }
 
 func TestReapprovedPlanWithTheSameFeatureFlagKeepsTheItemsKnownState(t *testing.T) {
-	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
-		Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}},
-	})
-	p.h.ok(proposeWithFeatureFlag(p, nil, &flow.FeatureFlagDeclaration{Key: "new-checkout"}))
-	p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
-	p.mode("linked")
-	if p.run() != 1 {
-		t.Fatal("the read did not run")
-	}
-	known := *p.h.item("I1").FeatureFlag
-	p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", "I1", "rework the slices"))
-	p.h.ok(p.h.eng.ProposePlanWithFeatureFlag(ctx(), "test", "", "I1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, nil, "", nil, &flow.FeatureFlagDeclaration{Key: "new-checkout"}))
-	p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
-	got := p.h.item("I1").FeatureFlag
-	if got == nil || got.State != known.State || got.Link != known.Link || got.Action != known.Action {
-		t.Fatalf("re-approval blanked the record: %+v, want state and link of %+v", got, known)
+	for name, tc := range map[string]struct {
+		first, again string
+		carried      bool
+	}{
+		"same key, no project":               {carried: true},
+		"same key, same project":             {first: "web", again: "web", carried: true},
+		"same key, another project":          {first: "web", again: "other"},
+		"same key, a project named only now": {again: "web"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+				Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}},
+			})
+			p.h.ok(proposeWithFeatureFlag(p, nil, &flow.FeatureFlagDeclaration{Key: "new-checkout", Project: tc.first}))
+			p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+			p.mode("linked")
+			if p.run() != 1 {
+				t.Fatal("the read did not run")
+			}
+			known := *p.h.item("I1").FeatureFlag
+			if known.State == "" || known.Link == "" || known.Action == "" {
+				t.Fatalf("the read left no known state: %+v", known)
+			}
+			p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", "I1", "rework the slices"))
+			p.h.ok(p.h.eng.ProposePlanWithFeatureFlag(ctx(), "test", "", "I1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, nil, "", nil, &flow.FeatureFlagDeclaration{Key: "new-checkout", Project: tc.again}))
+			p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+			got := p.h.item("I1").FeatureFlag
+			if got == nil || got.Key != "new-checkout" || got.Project != tc.again {
+				t.Fatalf("re-approval recorded %+v, want new-checkout in project %q", got, tc.again)
+			}
+			if tc.carried {
+				if got.State != known.State || got.Link != known.Link || got.Action != known.Action || got.UpdatedBy != known.UpdatedBy || !got.UpdatedAt.Equal(known.UpdatedAt) {
+					t.Fatalf("re-approval blanked the record: %+v, want state and link of %+v", got, known)
+				}
+			} else if got.State != "" || got.Link != "" || got.Action != "" || got.UpdatedBy != "" || !got.UpdatedAt.IsZero() {
+				t.Fatalf("the same key in another project kept the old project's state: %+v", got)
+			}
+		})
 	}
 }
 
@@ -463,4 +485,41 @@ func TestPlannedReleaseShowsItsMembersCurrentFeatureFlag(t *testing.T) {
 		t.Fatalf("listed releases = %+v", listed)
 	}
 	p.wantNoSecret()
+}
+
+func TestItemFeatureFlagActionsUseTheItemsRolloutFlagThenItsPlannedReleasesThenItsRecordedKey(t *testing.T) {
+	for name, tc := range map[string]struct {
+		own       *flow.RolloutPlan
+		inRelease bool
+		release   *flow.ReleaseRollout
+		want      string
+		project   string
+	}{
+		"item rollout flag":                  {own: &flow.RolloutPlan{Flag: "new-export"}, inRelease: true, release: checkoutRollout, want: "new-export"},
+		"planned release's rollout flag":     {inRelease: true, release: checkoutRollout, want: "new-checkout"},
+		"recorded key, no rollout release":   {want: "new-basket", project: "web"},
+		"recorded key, release with no flag": {inRelease: true, want: "new-basket", project: "web"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+				Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtSliceMerged), Environments: &[]string{"staging"}},
+			})
+			p.h.ok(p.h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Basket", Owner: "pat", PredictedTier: intp(1), Rollout: tc.own}}))
+			p.h.ok(p.h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+			var release *flow.ReleaseChoice
+			if tc.inRelease {
+				release = &flow.ReleaseChoice{New: &flow.ReleaseSpec{Name: "Basket", Owner: "pat", Hypothesis: "a faster basket sells more", PlannedIn: "refine", Rollout: tc.release}}
+			}
+			p.h.ok(p.h.eng.ProposePlanWithFeatureFlag(ctx(), "test", "", "I1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, nil, "", release, &flow.FeatureFlagDeclaration{Key: "new-basket", Project: "web"}))
+			p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+			if release != nil && p.h.item("I1").PlannedRelease == "" {
+				t.Fatalf("I1 = %+v; want it in a planned release", p.h.item("I1"))
+			}
+			p.h.ok(p.h.eng.PRMerged(ctx(), "github", "", p.h.claimAndApprove(), ""))
+			queued, ok := p.runs()["FF1"]
+			if !ok || queued.ItemID != "I1" || queued.Point != flow.FeatureFlagAtSliceMerged || queued.Request.Key != tc.want || queued.Request.Project != tc.project {
+				t.Fatalf("queued = %+v (found %t); want the change on %q in project %q", queued, ok, tc.want, tc.project)
+			}
+		})
+	}
 }

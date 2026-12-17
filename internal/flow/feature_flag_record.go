@@ -143,9 +143,10 @@ func (s *State) applyFeatureFlagRecorded(e Event) error {
 }
 
 // carryFeatureFlagState is record with the known state and link, and the action that set them, of current when
-// current names the same key, so recording the same flag again does not forget what the provider last reported.
+// current names the same key in the same project, so recording the same flag again does not forget what the provider
+// last reported, while the same key in another project starts with no known state.
 func carryFeatureFlagState(record FeatureFlagRecord, current *FeatureFlagRecord) *FeatureFlagRecord {
-	if current != nil && current.Key == record.Key {
+	if current != nil && current.Key == record.Key && current.Project == record.Project {
 		record.State, record.Link = current.State, current.Link
 		record.Action, record.UpdatedBy, record.UpdatedAt = current.Action, current.UpdatedBy, current.UpdatedAt
 	}

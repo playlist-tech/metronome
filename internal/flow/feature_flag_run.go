@@ -233,10 +233,6 @@ func (d *decider) queueFeatureFlags() {
 		if it.Rollout != nil {
 			key = it.Rollout.Flag
 		}
-		declared := d.featureFlagOf(it)
-		if key == "" && declared != nil {
-			key = declared.Key
-		}
 		if r == nil {
 			r = d.s.plannedReleaseOf(it)
 		} else if point.point != FeatureFlagAtCleanupDeployed {
@@ -244,6 +240,12 @@ func (d *decider) queueFeatureFlags() {
 		}
 		if r != nil && r.Rollout != nil && (key == "" || scope == r.ID || point.point == FeatureFlagAtCleanupDeployed) {
 			key = r.Rollout.Flag
+		}
+		// The item's own rollout flag comes first, then its planned release's; only an item with neither uses the
+		// key its feature_flag records.
+		declared := d.featureFlagOf(it)
+		if key == "" && declared != nil {
+			key = declared.Key
 		}
 		if key == "" {
 			continue
