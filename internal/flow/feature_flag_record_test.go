@@ -35,13 +35,16 @@ func TestPlanFeatureFlagIsRecordedOnTheItemAndItsPlannedReleaseAndFollowsTheLate
 		t.Fatalf("release record = %+v", r.FeatureFlag)
 	}
 	runs := p.runs()
-	if len(runs) != 1 || runs["FF1"].Request.Key != "new-checkout" || runs["FF1"].Request.Project != "web" {
-		t.Fatalf("the declared flag did not reach the provider: %+v", runs)
+	if len(runs) != 1 || runs["FF1"].Request.Key != "new-checkout" || runs["FF1"].Request.Project != "" || runs["FF1"].DeclaredProject {
+		t.Fatalf("the declared flag was not queued: %+v", runs)
 	}
 
 	p.mode("linked")
 	if p.run() != 1 {
 		t.Fatal("the read did not run")
+	}
+	if project := calledProjects(t, p); len(project) != 1 || project[0] != "web" {
+		t.Fatalf("the declared flag did not reach the provider's project: %v", project)
 	}
 	for _, record := range []*flow.FeatureFlagRecord{p.h.item("I1").FeatureFlag, p.h.release(r.ID).FeatureFlag} {
 		if record == nil || record.State != "on in staging" || record.Link != "https://flags.example.com/acme/new-checkout" || record.Action != "FF1" || record.UpdatedBy != "flags-loop" || record.UpdatedAt.IsZero() || record.RecordedBy != "pat" {
@@ -379,27 +382,59 @@ func TestPlanGateLeavesAFeatureFlagItsProposerCannotChooseToTheOwner(t *testing.
 	})
 }
 
-func TestPlanFeatureFlagWithoutAProjectTakesTheProvidersProjectWhenQueued(t *testing.T) {
-	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
-		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtSliceMerged), Environments: &[]string{"staging"}},
-	})
-	p.h.ok(proposeWithFeatureFlag(p, nil, &flow.FeatureFlagDeclaration{Key: "new-checkout"}))
-	p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
-	if record := p.h.item("I1").FeatureFlag; record == nil || record.Project != "" {
-		t.Fatalf("record = %+v; want no project stored when the plan names none", record)
+// calledProjects is the project of each request the provider command received, in order.
+func calledProjects(t *testing.T, p *featureFlagProvider) []string {
+	t.Helper()
+	var projects []string
+	for _, call := range p.lines("calls") {
+		var request flow.FeatureFlagRequest
+		if err := json.Unmarshal([]byte(call), &request); err != nil {
+			t.Fatal(err)
+		}
+		projects = append(projects, request.Project)
 	}
-	params := map[string]string{"project": "shop"}
-	p.h.ok(p.h.eng.SetPublisher(ctx(), "owner", "", "default", "flags", flow.PublisherPatch{SourcePatch: flow.SourcePatch{Params: &params}}))
-	p.h.ok(p.h.eng.PRMerged(ctx(), "github", "", p.h.claimAndApprove(), ""))
-	p.mode("linked")
-	if p.run() != 1 {
-		t.Fatal("the change was not reported")
+	return projects
+}
+
+func TestQueuedFeatureFlagActionWithoutADeclaredProjectRunsAgainstTheProjectBoundWhenItRuns(t *testing.T) {
+	for name, tc := range map[string]struct {
+		declared *flow.FeatureFlagDeclaration
+		refused  bool
+	}{
+		"no project named": {declared: &flow.FeatureFlagDeclaration{Key: "new-checkout"}},
+		"declared project": {declared: &flow.FeatureFlagDeclaration{Key: "new-checkout", Project: "web"}, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+				Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtSliceMerged), Environments: &[]string{"staging"}},
+			})
+			p.h.ok(proposeWithFeatureFlag(p, nil, tc.declared))
+			p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+			if record := p.h.item("I1").FeatureFlag; record == nil || record.Project != tc.declared.Project {
+				t.Fatalf("record = %+v; want only the plan's own project stored", record)
+			}
+			p.h.ok(p.h.eng.PRMerged(ctx(), "github", "", p.h.claimAndApprove(), ""))
+			queued := p.runs()["FF1"]
+			if queued.Result != nil || queued.Request.Project != tc.declared.Project || queued.DeclaredProject != tc.refused {
+				t.Fatalf("queued = %+v; want the plan's own project, if any, stored", queued)
+			}
+			params := map[string]string{"project": "shop"}
+			p.h.ok(p.h.eng.SetPublisher(ctx(), "owner", "", "default", "flags", flow.PublisherPatch{SourcePatch: flow.SourcePatch{Params: &params}}))
+			p.mode("linked")
+			if p.run() != 1 {
+				t.Fatal("the queued change was not reported")
+			}
+			run := p.runs()["FF1"]
+			if tc.refused {
+				if calls := p.lines("calls"); len(calls) != 0 || run.Result.Succeeded() || !strings.Contains(run.Refused, `project "web" is not the project "shop" bound`) {
+					t.Fatalf("run = %+v calls = %v; want a declared project other than the bound one refused", run, calls)
+				}
+			} else if projects := calledProjects(t, p); len(projects) != 1 || projects[0] != "shop" || run.Refused != "" || !run.Result.Succeeded() || run.Request.Project != "" {
+				t.Fatalf("run = %+v projects = %v; want it run against the re-bound project", run, projects)
+			}
+			p.wantNoSecret()
+		})
 	}
-	run := p.runs()["FF1"]
-	if run.Request.Project != "shop" || run.Refused != "" || !run.Result.Succeeded() {
-		t.Fatalf("run = %+v; want it queued for and run against the re-bound project", run)
-	}
-	p.wantNoSecret()
 }
 
 func TestPlannedReleaseShowsItsMembersCurrentFeatureFlag(t *testing.T) {

@@ -5184,10 +5184,12 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   that join, leave, are sent back or are re-approved with another key. Recording the same key again on an item
   keeps the known `state`, `link`, `action`, `updated_by` and `updated_at`. An item with no rollout `flag` uses
   the recorded key for its feature_flag actions, with the recorded project when the plan named one and otherwise
-  the bound provider's `project` param at the time each action is queued, so re-binding the provider's project
-  does not refuse work already in progress. A declared
-  project never redirects the provider: a queued action whose project is not the bound provider's `project`
-  param is refused before the provider is called, recorded as `refused` on its `feature_flag_reported` event.
+  the bound provider's `project` param at the time each action runs. A queued action stores a project in its
+  request, and marks it `declared_project`, only when the plan named one; any other queued action, including one
+  for a rollout `flag`, is sent with the provider's `project` param as it stands when the action runs, so
+  re-binding the provider's project never refuses an action already queued. A declared project never redirects
+  the provider: a queued action whose declared project is not the bound provider's `project` param when it runs
+  is refused before the provider is called, recorded as `refused` on its `feature_flag_reported` event.
 - Latest state: each done action on the record's key, reported as `feature_flag_reported`, sets `state` and `link`
   when the result gives them, and `action`, `updated_by` and `updated_at` to the action and who reported it and
   when, on the item, and so on a planned release that shows it. A failed, refused or stopped action leaves the

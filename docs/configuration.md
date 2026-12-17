@@ -2009,9 +2009,9 @@ A plan may declare one feature flag, or none, beside its slices:
 ```
 
 `key` is required and `owner` defaults to the item owner. `project` is recorded only when the plan names one;
-otherwise each action takes the provider's `project` param when it is queued, so changing that param does not
-break items already in progress. An action whose project is not the provider's bound `project` param is refused
-before the provider is called. With sign-in on, the plan gate approves a plan that declares a flag only when its
+otherwise each action takes the provider's `project` param when it runs, so changing that param does not
+break actions already queued. An action whose plan named a project other than the provider's bound `project`
+param when it runs is refused before the provider is called. With sign-in on, the plan gate approves a plan that declares a flag only when its
 proposer is the item owner or an instance operator; otherwise the plan waits for a person, and its approval ask
 names the flag's key, project and owner. When the plan is approved, the flag is recorded on the item as a
 `feature_flag_recorded` event; recording the same key again keeps its known state and link. A planned release
