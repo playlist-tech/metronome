@@ -241,6 +241,92 @@ func TestARenotifiedRefireWaitsOutAnUndeliveredNoticesWindow(t *testing.T) {
 	}
 }
 
+func (h *harness) clearAndRefireDropStreak() {
+	h.t.Helper()
+	c := h.claim("runner")
+	h.ok(h.eng.Submit(ctx(), "runner", "", c.RunID, "metronome/I1.1"))
+	h.ok(h.eng.PROpened(ctx(), "github", "", "I1.1", "acme/app", 10, "sha-1"))
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", "I1.1", "sha-1", false))
+	if got := h.dropStreakFindings(); len(got) != 0 {
+		h.t.Fatalf("cleared streak still fires: %+v", got)
+	}
+	for range 3 {
+		h.dropSliceRun()
+	}
+}
+
+func TestEveryDeliveredDropStreakLetsALaterStreakNotifyWithinTheWindow(t *testing.T) {
+	h := dropStreakHarness(t)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	for range 3 {
+		h.dropSliceRun()
+	}
+	round := func() flow.Result { return h.ok(h.eng.RecordFlowFindings(ctx(), "default", h.dropStreakFindings())) }
+	start := h.clock.now
+	seen := map[string]bool{}
+	for streak := range 3 {
+		if streak > 0 {
+			h.clearAndRefireDropStreak()
+		}
+		if streak == 2 {
+			h.eng = h.reload()
+		}
+		got := notices(t, round())
+		if len(got) != 1 || got[0].Key != "drop_streak.I1.1" || seen[got[0].Occurrence] {
+			t.Fatalf("streak %d = %+v", streak+1, got)
+		}
+		seen[got[0].Occurrence] = true
+		n := got[0]
+		wantEventTypes(t, h.ok(h.eng.RecordFlowHealthNotified(ctx(), n.Workstream, n.Component, n.Key, n.Occurrence)), flow.EvFlowHealthNotified)
+		h.clock.advance(time.Minute)
+		wantEventTypes(t, round())
+	}
+	if !h.clock.now.Before(start.Add(flow.DefaultWatchWindow)) {
+		t.Fatalf("streaks spanned %s", h.clock.now.Sub(start))
+	}
+	h.eng = h.reload()
+	wantEventTypes(t, round())
+	h.clock.advance(flow.DefaultWatchWindow + time.Hour)
+	wantEventTypes(t, round())
+}
+
+func TestAnUndeliveredDropStreakBetweenDeliveredOnesHoldsBackTheNextOncePerWindow(t *testing.T) {
+	h := dropStreakHarness(t)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	for range 3 {
+		h.dropSliceRun()
+	}
+	round := func() flow.Result { return h.ok(h.eng.RecordFlowFindings(ctx(), "default", h.dropStreakFindings())) }
+	first := notices(t, round())
+	if len(first) != 1 {
+		t.Fatalf("first streak = %+v", first)
+	}
+	n := first[0]
+	wantEventTypes(t, h.ok(h.eng.RecordFlowHealthNotified(ctx(), n.Workstream, n.Component, n.Key, n.Occurrence)), flow.EvFlowHealthNotified)
+	h.clearAndRefireDropStreak()
+	second := notices(t, round())
+	if len(second) != 1 || second[0].Occurrence == n.Occurrence {
+		t.Fatalf("second streak = %+v", second)
+	}
+	h.clearAndRefireDropStreak()
+	for minute := range 120 {
+		h.clock.advance(time.Minute)
+		if minute == 60 {
+			h.eng = h.reload()
+		}
+		wantEventTypes(t, round())
+	}
+	h.clock.advance(flow.DefaultWatchWindow)
+	third := notices(t, round())
+	if len(third) != 1 || third[0].Occurrence == n.Occurrence || third[0].Occurrence == second[0].Occurrence {
+		t.Fatalf("third streak after the undelivered one's window = %+v", third)
+	}
+	h.clock.advance(time.Minute)
+	wantEventTypes(t, round())
+}
+
 func TestRecordFlowHealthNotifiedValidatesItsInput(t *testing.T) {
 	h := dropStreakHarness(t)
 	for _, c := range []struct{ workstream, key, occurrence string }{{"missing", "k", "R1"}, {"default", " ", "R1"}, {"default", "k", ""}} {

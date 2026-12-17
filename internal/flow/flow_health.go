@@ -258,7 +258,7 @@ func (r *flowRecorder) record(i int, ff FlowFinding) (bool, error) {
 	batch.renotify[key] = ff.Renotify
 	if !check.OpenItem {
 		if ff.Occurrence != "" {
-			if r.occurred[key] == ff.Occurrence || d.s.flowHealthNotifiedOccurrence(workstream, key) == ff.Occurrence {
+			if r.occurred[key] == ff.Occurrence || d.s.flowHealthDelivered(workstream, key, ff.Occurrence) {
 				return true, nil
 			}
 			r.occurred[key] = ff.Occurrence
@@ -354,10 +354,12 @@ func (ws *Workstream) recordFlowHealthNotice(p WatchNotice, at time.Time) {
 	ws.flowHealthNotices = appendFlowHealthMark(ws.flowHealthNotices, noticeMark{Component: p.Component, Key: p.Key, Occurrence: p.Occurrence, At: at})
 }
 
-func (ws *Workstream) recordFlowHealthOccurrence(p flowHealthNotified) {
-	mark := occurrenceMark{Component: p.Component, Key: p.Key, Occurrence: p.Occurrence}
-	marks := slices.DeleteFunc(slices.Clone(ws.flowHealthFired), func(m occurrenceMark) bool { return m.Component == p.Component && m.Key == p.Key })
-	marks = append(marks, mark)
+func (ws *Workstream) recordFlowHealthOccurrence(p flowHealthNotified, at time.Time) {
+	since := at.Add(-DefaultWatchWindow)
+	marks := slices.DeleteFunc(slices.Clone(ws.flowHealthFired), func(m occurrenceMark) bool {
+		return m.Component == p.Component && m.Key == p.Key && (m.Occurrence == p.Occurrence || !m.At.After(since))
+	})
+	marks = append(marks, occurrenceMark{Component: p.Component, Key: p.Key, Occurrence: p.Occurrence, At: at})
 	if len(marks) > maxNoticeMarks {
 		marks = marks[len(marks)-maxNoticeMarks:]
 	}
@@ -386,7 +388,7 @@ func (e *Engine) RecordFlowHealthNotified(ctx context.Context, workstream, compo
 		if strings.TrimSpace(key) == "" || occurrence == "" {
 			return fail(CodeInvalid, "a delivered flow-health notice needs a key and an occurrence")
 		}
-		if d.s.flowHealthNotifiedOccurrence(workstream, clusterKey{component: component, key: key}) == occurrence {
+		if d.s.flowHealthDelivered(workstream, clusterKey{component: component, key: key}, occurrence) {
 			return nil
 		}
 		d.emit(EvFlowHealthNotified, flowHealthNotified{Workstream: workstream, Component: component, Key: key, Occurrence: occurrence})
@@ -398,19 +400,17 @@ type occurrenceMark struct {
 	Component  string
 	Key        string
 	Occurrence string
+	At         time.Time
 }
 
-func (s *State) flowHealthNotifiedOccurrence(workstream string, key clusterKey) string {
+func (s *State) flowHealthDelivered(workstream string, key clusterKey, occurrence string) bool {
 	ws := s.Workstreams[workstream]
-	if ws == nil {
-		return ""
+	if ws == nil || occurrence == "" {
+		return false
 	}
-	for _, m := range ws.flowHealthFired {
-		if m.Component == key.component && m.Key == key.key {
-			return m.Occurrence
-		}
-	}
-	return ""
+	return slices.ContainsFunc(ws.flowHealthFired, func(m occurrenceMark) bool {
+		return m.Component == key.component && m.Key == key.key && m.Occurrence == occurrence
+	})
 }
 
 // FlowFindingDelivered reports whether a notifier has already delivered the finding's occurrence.
@@ -419,7 +419,7 @@ func (s *State) FlowFindingDelivered(workstream string, f FlowFinding) bool {
 		return false
 	}
 	key := clusterKey{component: workstream, key: f.Check + "." + strings.TrimSpace(f.Key)}
-	return s.flowHealthNotifiedOccurrence(workstream, key) == f.Occurrence
+	return s.flowHealthDelivered(workstream, key, f.Occurrence)
 }
 
 func (ws *Workstream) recordFlowHealthDrop(p findingsDropped, at time.Time) {

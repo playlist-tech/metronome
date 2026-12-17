@@ -471,7 +471,7 @@ func renameFieldClassification() map[string]string {
 			Item.ProposalRunner Item.ProposalSource Item.ProposedBy Item.ReleaseFailure
 			Item.ReleaseReporter Item.ReleaseRunID Item.ReleaseSignoff Item.RetiredCriteria{key}
 			Item.ShelvedReason Item.Slices[] Item.Source Item.SourceOwner
-			DeployRecord.Build DeployRecord.By DeployRecord.Evidence[] DeployRecord.Failure DeployRecord.Verdict Item.DeployFailure Item.DeployRunID Run.DeployItems[]
+			DeployRecord.Build DeployRecord.Summary DeployRecord.By DeployRecord.Evidence[] DeployRecord.Failure DeployRecord.Verdict Item.DeployFailure Item.DeployRunID Run.DeployItems[]
 			RolloutPlan.Audiences[] RolloutPlan.Flag RolloutPlan.HealthCheck RolloutPlan.Observation RolloutPlan.Rollback
 			StageStatus.By StageStatus.Line StageStatus.Link StageStatus.State
 			Item.SourceTargetID Item.Started Item.Status Item.Workstream

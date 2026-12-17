@@ -2,6 +2,8 @@ package flow
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -70,7 +72,7 @@ func (e *Engine) ResolveDeployFailure(ctx context.Context, actor, requestID, fla
 		return Result{}, ownerErr
 	}
 	ctx = e.requirePermission(ctx, "deploy-choice", Subject{Kind: SubjectItem, ID: itemID}, "")
-	eventTypes := map[string]string{DeployChoiceDeployDone: EvDeployRecorded, DeployChoiceDrop: EvItemDropped}
+	eventTypes := map[string]string{DeployChoiceFixForward: EvDeployFixForward, DeployChoiceDeployDone: EvDeployRecorded, DeployChoiceDrop: EvItemDropped}
 	check := commandCheck{
 		precheck: func(s *State, actor string) error {
 			it := s.Items[itemID]
@@ -114,15 +116,15 @@ func checkDeployChoiceOwner(f *Flag, owner string) error {
 }
 
 func checkDeployChoice(choice, text string) error {
-	if choice == DeployChoiceFixForward {
-		return fail(CodeConflict, "fix-forward does not add a follow-up slice to a failed deploy yet; choose %s, %s or %s", DeployChoiceRunAgain, DeployChoiceDeployDone, DeployChoiceDrop)
-	}
 	return checkReleaseChoiceText(choice, text)
 }
 
 func (d *decider) applyDeployChoice(it *Item, f *Flag, choice, text, owner string, audit *SlackDecisionAudit) error {
 	d.markClosed(f.ID)
 	d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Owner: owner, Answer: releaseChoiceAnswer(choice, text), Resolution: flagAnswered, SlackDecisionAudit: audit})
+	if choice == DeployChoiceFixForward {
+		return d.deployFixForward(it, f, text)
+	}
 	if choice == DeployChoiceDeployDone {
 		d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "deploy finished by hand")
 		d.emit(EvDeployRecorded, deployRecorded{ItemID: it.ID, By: d.actor})
@@ -131,5 +133,69 @@ func (d *decider) applyDeployChoice(it *Item, f *Flag, choice, text, owner strin
 	}
 	d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "item dropped")
 	d.emit(EvItemDropped, itemDone{ItemID: it.ID, DroppedSlices: d.s.droppedSlices(it, ""), Reason: strings.TrimSpace(text)})
+	return nil
+}
+
+type deployFixForward struct {
+	ItemID   string    `json:"item_id"`
+	By       string    `json:"by"`
+	FlagID   string    `json:"flag_id"`
+	SliceID  string    `json:"slice_id,omitempty"`
+	Gate     *PlanGate `json:"gate,omitempty"`
+	Title    string    `json:"title"`
+	Repo     string    `json:"repo"`
+	Notes    string    `json:"notes"`
+	Criteria []string  `json:"criteria,omitempty"`
+	Reason   string    `json:"reason"`
+}
+
+func (d *decider) deployFixForward(it *Item, failure *Flag, text string) error {
+	repo, err := d.fixForwardRepo(it, failure)
+	if err != nil {
+		return err
+	}
+	rec := it.Deploy
+	var notes strings.Builder
+	fmt.Fprintf(&notes, "Fix forward from the failed deploy of %s (deploy attempt %d).\n", it.Title, rec.Attempts)
+	fmt.Fprintf(&notes, "Deploy summary: %s\n", rec.Summary)
+	if rec.Build != "" {
+		fmt.Fprintf(&notes, "Build: %s\n", rec.Build)
+	}
+	if rec.Status.Link != "" {
+		fmt.Fprintf(&notes, "Deploy link: %s\n", rec.Status.Link)
+	}
+	for _, link := range rec.Evidence {
+		fmt.Fprintf(&notes, "Evidence: %s\n", link)
+	}
+	fmt.Fprintf(&notes, "Owner's text (%s): %s\n", d.actor, text)
+	notes.WriteString("Every earlier slice of this item has merged. Fix the failure on top of them; the item returns to Deploy when this slice merges.")
+	spec := fixForwardSpec(rec.Summary, repo, notes.String())
+	event := deployFixForward{
+		ItemID: it.ID, By: d.actor, FlagID: failure.ID,
+		Title: spec.Title, Repo: spec.Repo, Notes: spec.Notes, Criteria: spec.Criteria, Reason: text,
+	}
+	event.Gate, event.SliceID = d.fixForwardGate(it)
+	d.emit(EvDeployFixForward, event)
+	if event.Gate == nil {
+		d.proposeFixForward(it, spec)
+	}
+	return nil
+}
+
+func (s *State) applyDeployFixForward(e Event) error {
+	var p deployFixForward
+	if err := json.Unmarshal(e.Data, &p); err != nil {
+		return err
+	}
+	it := s.Items[p.ItemID]
+	if it == nil || it.Deploy == nil {
+		return errUnknown("item", p.ItemID)
+	}
+	if p.Gate != nil {
+		s.addFixForwardSlice(it, e, p.SliceID, p.Title, p.Repo, p.Notes, p.Criteria)
+	}
+	it.Status, it.DeployRunID = ItemExecuting, ""
+	it.fixedForwardDeployAttempts = it.Deploy.Attempts
+	it.Deploy = nil
 	return nil
 }
