@@ -1744,7 +1744,7 @@ workstream only names the command. The provider contract is in SPEC.md, "feature
 
 ```json
 "commands": [{
-  "name": "acme-flags", "kind": "publish", "github_owner": "acme",
+  "name": "acme-flags", "kind": "publish", "github_owner": "acme", "credential_env": "ACME_FLAGS_TOKEN",
   "command": ["/opt/metronome/acme-flags"],
   "params": [{"name": "project", "pattern": "[a-z0-9-]+", "required": true}]
 }]
@@ -1754,22 +1754,27 @@ workstream only names the command. The provider contract is in SPEC.md, "feature
 metronome publisher add example flags --command acme-flags --stage feature_flag --param project=web
 ```
 
-A `feature_flag` publisher starts no loop. A workstream binds at most one, and a paused one counts as none bound.
+`credential_env` names the variable holding the provider's credential. Only a `publish` command takes it, and it
+must be an unreserved environment variable name. `serve` captures it with its other secrets, so no other child
+process inherits it, and passes it only to the provider command. A `feature_flag` publisher runs a loop on its
+`every` schedule (5 minutes by default) that runs the workstream's queued actions; see
+[runners](runners.md#run-an-adapter-from-a-stored-publisher). A workstream binds at most one, and a paused one
+counts as none bound: while it is paused, queued actions wait.
 
 Each of the four actions, `create`, `read`, `change` and `archive`, is off by default and has five settings:
 
 | Field | Meaning |
 |---|---|
 | `enabled` | the action may run |
-| `at` | the existing workflow point where it runs: `refine`, `plan`, `execute`, `test`, `review`, `deploy` or `release`; required when `enabled` |
+| `at` | the existing workflow point where it runs: `plan_approved`, `slice_started`, `slice_merged`, `deploy`, `rollout_step` or `release_finished`, and `cleanup_deployed` for `archive`; required when `enabled` |
 | `environments` | the environments it may touch, at most 20, matched exactly; production must be listed to be reached |
-| `confirm` | a person confirms before it runs |
+| `confirm` | a person confirms before it runs; a production change asks unless this is explicitly `false` |
 | `dependents_wait` | dependent work waits for it |
 
 Each field, such as `feature_flag.change.environments`, resolves from the workstream's own value, then
 `workstream_defaults.feature_flag`, then off or empty, and `workstream list --json` reports its source. A
 workstream owner or operator sets them with `POST /v1/workstreams/NAME/feature_flag`, for example
-`{"change": {"enabled": true, "at": "release", "environments": ["staging", "production"], "confirm": true}}`, and
+`{"change": {"enabled": true, "at": "release_finished", "environments": ["staging", "production"], "confirm": true}}`, and
 clears one with `metronome workstream set NAME --inherit feature_flag.change.confirm`.
 
 `feature_flag.create.enabled` cannot be turned on yet: every flag Metronome creates must come with a cleanup item,

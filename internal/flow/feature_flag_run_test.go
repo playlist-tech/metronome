@@ -1,0 +1,391 @@
+package flow_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/instance"
+)
+
+const featureFlagSecret = "s3cret-acme-flags-token"
+
+const featureFlagProviderScript = `#!/bin/sh
+set -eu
+request=$(cat "$METRONOME_FEATURE_FLAG_REQUEST")
+printf '%s\n' "$request" >> "$ACME_DIR/calls"
+[ "${ACME_FLAGS_TOKEN:-}" = "` + featureFlagSecret + `" ] || { echo "no credential" >&2; exit 3; }
+action=$(printf '%s' "$request" | sed -n 's/.*"action":"\([a-z]*\)".*/\1/p')
+key=$(printf '%s' "$request" | sed -n 's/.*"idempotency_key":"\([^"]*\)".*/\1/p')
+if ! grep -qxF "$key" "$ACME_DIR/seen" 2>/dev/null; then
+	printf '%s\n' "$key" >> "$ACME_DIR/seen"
+	echo effect >> "$ACME_DIR/effects"
+fi
+mode=$(cat "$ACME_DIR/mode" 2>/dev/null || echo done)
+case "$mode" in
+done) printf '{"action":"%s","verdict":"done","summary":"applied","state":"on"}' "$action" ;;
+refuse) printf '{"action":"%s","verdict":"failed","summary":"the provider refused the change"}' "$action" ;;
+leak) printf '{"action":"%s","verdict":"done","summary":"used %s"}' "$action" "$ACME_FLAGS_TOKEN" ;;
+garbage) printf '{"action":' ;;
+mismatch) printf '{"action":"archive","verdict":"done","summary":"archived"}' ;;
+slow) sleep 5 ;;
+crash) echo "crashed holding $ACME_FLAGS_TOKEN" >&2; exit 4 ;;
+esac > "$METRONOME_FEATURE_FLAG_FILE"
+`
+
+type featureFlagProvider struct {
+	t       *testing.T
+	h       *harness
+	dir     string
+	timeout time.Duration
+}
+
+func newFeatureFlagProvider(t *testing.T, settings flow.PartialFeatureFlagSettings) *featureFlagProvider {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the provider test command is a shell script")
+	}
+	registry, err := (instance.Config{
+		Commands: []instance.RegisteredCommand{{Name: "acme-flags", Kind: "publish", Command: []string{"acme-flags"}, CredentialEnv: "ACME_FLAGS_TOKEN",
+			Params: []instance.Parameter{{Name: "project", Pattern: "[a-z]+", Required: true}}}},
+		Workstreams: []instance.Workstream{{Name: "default"}},
+	}).LoopPolicy(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = registry })
+	h.ok(h.eng.SeedOwners(ctx(), "operator", map[string][]string{"default": {"owner"}}))
+	spec := flagProviderPublisher("flags")
+	spec.Params = map[string]string{"project": "web"}
+	h.ok(h.eng.AddPublisher(ctx(), "owner", "", "default", spec))
+	h.ok(h.eng.SetFeatureFlagSettings(ctx(), "owner", "", "default", settings))
+	p := &featureFlagProvider{t: t, h: h, dir: t.TempDir(), timeout: 10 * time.Second}
+	if err := os.WriteFile(filepath.Join(p.dir, "acme-flags"), []byte(featureFlagProviderScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func (p *featureFlagProvider) mode(mode string) {
+	if err := os.WriteFile(filepath.Join(p.dir, "mode"), []byte(mode), 0o600); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func (p *featureFlagProvider) command() func([]byte, string) ([]byte, error) {
+	env := []string{"PATH=" + os.Getenv("PATH"), "ACME_DIR=" + p.dir, "ACME_FLAGS_TOKEN=stale-ambient-value"}
+	return instance.FeatureFlagCommand(context.Background(), []string{filepath.Join(p.dir, "acme-flags")}, "ACME_FLAGS_TOKEN", env, p.timeout)
+}
+
+func (p *featureFlagProvider) run() int {
+	p.t.Helper()
+	provider := flow.FeatureFlagProvider{Name: "acme-flags", CredentialEnv: "ACME_FLAGS_TOKEN", Actions: flow.FeatureFlagActions}
+	reported, err := p.h.eng.RunFeatureFlags(ctx(), "flags-loop", "default", provider, featureFlagSecret, p.command())
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return reported
+}
+
+func (p *featureFlagProvider) lines(name string) []string {
+	data, _ := os.ReadFile(filepath.Join(p.dir, name))
+	return strings.Fields(string(data))
+}
+
+func (p *featureFlagProvider) runs() map[string]flow.FeatureFlagRun {
+	out := map[string]flow.FeatureFlagRun{}
+	p.h.eng.View(func(s *flow.State) {
+		for id, run := range s.FeatureFlagRuns {
+			out[id] = *run
+		}
+	})
+	return out
+}
+
+func (p *featureFlagProvider) openAsks(ask flow.AskType) []flow.Flag {
+	var out []flow.Flag
+	for _, f := range p.h.engFlags() {
+		if !f.Closed && f.Ask == ask {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (p *featureFlagProvider) item(ref string) {
+	p.t.Helper()
+	p.h.ok(p.h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: ref, Title: "Export " + ref, Owner: "pat", PredictedTier: intp(1), Rollout: &flow.RolloutPlan{Flag: "new-export"}}}))
+}
+
+// wantNoSecret checks the credential is absent from every event, the state (runs, asks, item views) and any extra text.
+func (p *featureFlagProvider) wantNoSecret(extra ...string) {
+	p.t.Helper()
+	texts := extra
+	for _, event := range p.h.eng.EventsAfter(0, 100000) {
+		texts = append(texts, string(event.Data))
+	}
+	p.h.eng.View(func(s *flow.State) {
+		state, err := json.Marshal(s)
+		if err != nil {
+			p.t.Fatal(err)
+		}
+		texts = append(texts, string(state))
+	})
+	for _, text := range texts {
+		if strings.Contains(text, featureFlagSecret) {
+			p.t.Fatalf("the credential leaked into %s", text)
+		}
+	}
+}
+
+func approveFeatureFlagItem(h *harness, id string, slices int) {
+	h.t.Helper()
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", id))
+	var specs []flow.SliceSpec
+	for i := range slices {
+		specs = append(specs, flow.SliceSpec{Title: "slice " + string(rune('1'+i)), Repo: "acme/app", Approvers: []string{"rev"}})
+	}
+	h.ok(h.eng.ProposePlan(ctx(), "test", "", id, specs, ""))
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", id, intp(1)))
+}
+
+func TestFeatureFlagActionRunsTheRegisteredCommandAtItsWorkflowPoint(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Read:   flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}},
+		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtSliceMerged), Environments: &[]string{"staging"}},
+	})
+	if p.run() != 0 || len(p.runs()) != 0 {
+		t.Fatal("an action ran before its workflow point")
+	}
+	p.item("ACME-1")
+	approveFeatureFlagItem(p.h, "I1", 1)
+	runs := p.runs()
+	if len(runs) != 1 || runs["FF1"].Point != flow.FeatureFlagAtPlanApproved || runs["FF1"].Request.Action != flow.FeatureFlagRead || runs["FF1"].Result != nil {
+		t.Fatalf("runs after plan approval = %+v", runs)
+	}
+	if p.run() != 1 {
+		t.Fatal("the plan-approved read did not run")
+	}
+	calls := p.lines("calls")
+	var request flow.FeatureFlagRequest
+	if len(calls) != 1 || json.Unmarshal([]byte(calls[0]), &request) != nil {
+		t.Fatalf("provider calls = %v", calls)
+	}
+	if request.Key != "new-export" || request.Project != "web" || request.Environment != "staging" || request.IdempotencyKey != "metronome/default/I1/read/plan_approved/plan-0/staging" {
+		t.Fatalf("request = %+v", request)
+	}
+	read := p.runs()["FF1"]
+	if read.Result == nil || !read.Result.Succeeded() || read.Result.State != "on" || read.ReportedBy != "flags-loop" || read.Provider != "acme-flags" || read.ReportedAt.IsZero() || read.QueuedBy == "" {
+		t.Fatalf("recorded read = %+v", read)
+	}
+	reported := 0
+	for _, event := range p.h.eng.EventsAfter(0, 100000) {
+		if event.Type == flow.EvFeatureFlagReported {
+			reported++
+			if event.Actor != "flags-loop" || event.At.IsZero() || !strings.Contains(string(event.Data), `"provider":"acme-flags"`) {
+				t.Fatalf("reported event = %+v %s", event, event.Data)
+			}
+		}
+	}
+	if reported != 1 {
+		t.Fatalf("reported events = %d", reported)
+	}
+	p.h.ok(p.h.eng.PRMerged(ctx(), "github", "", p.h.claimAndApprove(), ""))
+	if change := p.runs()["FF2"]; change.Point != flow.FeatureFlagAtSliceMerged || change.Occurrence != "I1.1" || change.Request.Change == nil || *change.Request.Change.On != true {
+		t.Fatalf("merge queued %+v", change)
+	}
+	if p.run() != 1 || len(p.lines("calls")) != 2 || len(p.lines("effects")) != 2 {
+		t.Fatalf("calls after merge = %v", p.lines("calls"))
+	}
+	p.h.ok(p.h.eng.Tick(ctx()))
+	if p.run() != 0 || len(p.lines("calls")) != 2 || len(p.runs()) != 2 {
+		t.Fatal("a reported action ran again on a later round")
+	}
+	p.wantNoSecret()
+}
+
+func TestFeatureFlagConfirmFirstAsksAPersonBeforeTheProviderIsCalled(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging", "production"}},
+	})
+	p.item("ACME-1")
+	approveFeatureFlagItem(p.h, "I1", 1)
+	asks := p.openAsks(flow.AskDecide)
+	if len(asks) != 1 || asks[0].Owner != "pat" || asks[0].Subject.ID != "I1" || !strings.Contains(asks[0].Question, "production") {
+		t.Fatalf("production change asks = %+v", asks)
+	}
+	if p.run() != 1 || len(p.lines("calls")) != 1 || !strings.Contains(p.lines("calls")[0], `"environment":"staging"`) {
+		t.Fatalf("calls before confirmation = %v", p.lines("calls"))
+	}
+	p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", asks[0].ID, "yes"))
+	if p.run() != 1 || len(p.lines("calls")) != 2 {
+		t.Fatalf("the confirmed production change did not run: %v", p.lines("calls"))
+	}
+	if prod := p.runs()["FF2"]; !prod.Result.Succeeded() || prod.ConfirmedBy != "pat" || prod.Request.Environment != "production" {
+		t.Fatalf("confirmed run = %+v", prod)
+	}
+
+	p.h.ok(p.h.eng.SetFeatureFlagSettings(ctx(), "owner", "", "default", flow.PartialFeatureFlagSettings{Change: flow.PartialFeatureFlagAction{Confirm: new(false)}}))
+	p.item("ACME-2")
+	approveFeatureFlagItem(p.h, "I2", 1)
+	if len(p.openAsks(flow.AskDecide)) != 0 || p.run() != 2 || len(p.lines("calls")) != 4 {
+		t.Fatalf("with confirm turned off explicitly a person was asked: calls %v", p.lines("calls"))
+	}
+
+	p.h.ok(p.h.eng.SetFeatureFlagSettings(ctx(), "owner", "", "default", flow.PartialFeatureFlagSettings{Change: flow.PartialFeatureFlagAction{Confirm: new(true), Environments: &[]string{"staging"}}}))
+	p.item("ACME-3")
+	approveFeatureFlagItem(p.h, "I3", 1)
+	asks = p.openAsks(flow.AskDecide)
+	if len(asks) != 1 || p.run() != 0 {
+		t.Fatalf("confirm on did not hold the staging change: %+v", asks)
+	}
+	p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", asks[0].ID, "no"))
+	if p.run() != 1 || len(p.lines("calls")) != 4 {
+		t.Fatal("a declined change reached the provider")
+	}
+	if declined := p.runs()["FF5"]; declined.Result.Succeeded() || !strings.Contains(declined.Result.Summary, "not confirmed") || len(p.openAsks(flow.AskDecide)) != 1 {
+		t.Fatalf("declined run = %+v", declined)
+	}
+	p.wantNoSecret()
+}
+
+func TestFeatureFlagDependentsWaitHoldsDependentWorkUntilTheActionReports(t *testing.T) {
+	for _, wait := range []bool{true, false} {
+		p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+			Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}, DependentsWait: new(wait)},
+		})
+		p.item("ACME-1")
+		approveFeatureFlagItem(p.h, "I1", 1)
+		_, err := p.h.eng.Claim(ctx(), "laptop", "", "laptop", "", "")
+		if !wait {
+			if err != nil {
+				t.Fatalf("dependent work waited with dependents_wait off: %v", err)
+			}
+			continue
+		}
+		if flow.CodeOf(err) != flow.CodeNoWork {
+			t.Fatalf("a slice was claimed while its feature_flag action was pending: %v", err)
+		}
+		var held flow.Slice
+		p.h.eng.View(func(s *flow.State) { held = s.SliceView("I1.1") })
+		if len(held.WaitsOnItems) != 1 || !strings.Contains(held.WaitsOnItems[0], "feature_flag FF1 read") {
+			t.Fatalf("held slice shows %+v", held.WaitsOnItems)
+		}
+		p.run()
+		claim := p.h.claim("laptop")
+		var brief api.Brief
+		p.h.eng.View(func(s *flow.State) {
+			brief = api.ExecutionBrief(claim, s.SliceView(claim.SliceID), nil, s.ItemView("I1"), s.Runs[claim.RunID].History)
+		})
+		text, err := json.Marshal(brief)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.wantNoSecret(string(text))
+	}
+}
+
+func TestFeatureFlagActionRunsOnceAcrossRetriesAndRestarts(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}},
+	})
+	p.item("ACME-1")
+	approveFeatureFlagItem(p.h, "I1", 1)
+	queued := p.runs()["FF1"]
+	provider := flow.FeatureFlagProvider{Name: "acme-flags", CredentialEnv: "ACME_FLAGS_TOKEN", Actions: flow.FeatureFlagActions}
+	if first := flow.CallFeatureFlag(provider, queued.Request, featureFlagSecret, p.command()); !first.Succeeded() {
+		t.Fatalf("first call = %+v", first)
+	}
+	p.h.eng = p.h.reload()
+	if p.run() != 1 || len(p.lines("calls")) != 2 || len(p.lines("effects")) != 1 {
+		t.Fatalf("the run interrupted before its report had %d effects", len(p.lines("effects")))
+	}
+	before := len(p.h.eng.EventsAfter(0, 100000))
+	result := p.runs()["FF1"].Result
+	replayed := p.h.ok(p.h.eng.ReportFeatureFlag(ctx(), "flags-loop", "metronome-feature-flag-FF1-report", "FF1", "acme-flags", *result, ""))
+	if !replayed.Duplicate {
+		t.Fatal("a retried report was not replayed by its request ID")
+	}
+	_, err := p.h.eng.ReportFeatureFlag(ctx(), "flags-loop", "another-request", "FF1", "acme-flags", *result, "")
+	wantCode(t, err, flow.CodeConflict)
+	p.h.eng = p.h.reload()
+	for range 3 {
+		p.h.ok(p.h.eng.Tick(ctx()))
+		p.run()
+	}
+	if after := len(p.h.eng.EventsAfter(0, 100000)); after != before || len(p.runs()) != 1 || len(p.lines("effects")) != 1 {
+		t.Fatalf("retries and restarts added %d events and %d effects", after-before, len(p.lines("effects")))
+	}
+}
+
+func TestFeatureFlagFailureRaisesOneAskToTheOwner(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}},
+	})
+	p.timeout = time.Second
+	modes := []struct{ mode, summary string }{
+		{"refuse", "the provider refused the change"},
+		{"garbage", "unreadable result"},
+		{"mismatch", "result for another action"},
+		{"slow", "timed out"},
+		{"crash", "exit status 4"},
+		{"leak", "holding its credential"},
+		{"gate", "is off for this workstream"},
+	}
+	for i, c := range modes {
+		ref := "ACME-" + string(rune('1'+i))
+		p.item(ref)
+		id := "I" + string(rune('1'+i))
+		approveFeatureFlagItem(p.h, id, 1)
+		p.mode(c.mode)
+		if c.mode == "gate" {
+			p.h.ok(p.h.eng.SetFeatureFlagSettings(ctx(), "owner", "", "default", flow.PartialFeatureFlagSettings{Change: flow.PartialFeatureFlagAction{Enabled: new(false)}}))
+		}
+		calls := len(p.lines("calls"))
+		if p.run() != 1 {
+			t.Fatalf("%s: nothing ran", c.mode)
+		}
+		var run flow.FeatureFlagRun
+		for _, r := range p.runs() {
+			if r.ItemID == id {
+				run = r
+			}
+		}
+		if run.Result == nil || run.Result.Succeeded() || !strings.Contains(run.Result.Summary, c.summary) || run.FailureFlag == "" {
+			t.Fatalf("%s: recorded %+v", c.mode, run.Result)
+		}
+		if c.mode == "gate" && len(p.lines("calls")) != calls {
+			t.Fatal("a refused action reached the provider")
+		}
+		var asks []flow.Flag
+		for _, f := range p.openAsks(flow.AskDecide) {
+			if f.Subject.ID == id {
+				asks = append(asks, f)
+			}
+		}
+		if len(asks) != 1 || asks[0].ID != run.FailureFlag || asks[0].Owner != "pat" || !strings.Contains(asks[0].Question, c.summary) {
+			t.Fatalf("%s: asks = %+v", c.mode, asks)
+		}
+	}
+	asks := len(p.openAsks(flow.AskDecide))
+	p.h.eng = p.h.reload()
+	p.run()
+	for id := range p.runs() {
+		_, err := p.h.eng.ReportFeatureFlag(ctx(), "flags-loop", "", id, "acme-flags", flow.FeatureFlagResult{Action: flow.FeatureFlagChange, Verdict: flow.VerdictFailed, Summary: "again"}, "")
+		wantCode(t, err, flow.CodeConflict)
+	}
+	if got := len(p.openAsks(flow.AskDecide)); got != asks || asks != len(modes) {
+		t.Fatalf("repeats changed the asks from %d to %d", asks, got)
+	}
+	if refused := refusedFeatureFlagEvents(p.h); len(refused) != 1 || !strings.Contains(refused[0], "is off") {
+		t.Fatalf("refusals = %v", refused)
+	}
+	p.wantNoSecret()
+}

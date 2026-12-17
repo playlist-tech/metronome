@@ -173,11 +173,19 @@ func TokenEnvNames(data []byte) []string {
 			TokenEnv  string   `json:"token_env"`
 			TokenEnvs []string `json:"token_envs"`
 		} `json:"connectors"`
+		Commands []struct {
+			CredentialEnv string `json:"credential_env"`
+		} `json:"commands"`
 	}
 	if json.Unmarshal(data, &wire) != nil {
 		return nil
 	}
 	names := map[string]struct{}{}
+	for _, cmd := range wire.Commands {
+		if configuredTokenEnv(cmd.CredentialEnv) {
+			names[cmd.CredentialEnv] = struct{}{}
+		}
+	}
 	for _, s := range wire.SkillSources {
 		if configuredTokenEnv(s.TokenEnv) {
 			names[s.TokenEnv] = struct{}{}

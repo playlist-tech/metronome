@@ -14,7 +14,7 @@ func TestWorkstreamFeatureFlagRoute(t *testing.T) {
 	server := testServer(t, store.NewMemory())
 	client := api.Client{BaseURL: server.URL, HTTP: server.Client(), Actor: "operator"}
 	path := "/v1/workstreams/default/feature_flag"
-	change := map[string]any{"change": map[string]any{"enabled": true, "at": "release", "environments": []string{"staging"}}}
+	change := map[string]any{"change": map[string]any{"enabled": true, "at": "release_finished", "environments": []string{"staging"}}}
 	var result flow.Result
 	if err := client.Post(t.Context(), path, "", change, &result); err != nil || len(result.Events) != 1 || result.Events[0].Type != flow.EvWorkstreamFeatureFlagSet {
 		t.Fatal(result, err)
@@ -23,7 +23,7 @@ func TestWorkstreamFeatureFlagRoute(t *testing.T) {
 	if err := client.Post(t.Context(), path, "", map[string]any{"change": map[string]any{"enabld": true}}, nil); !asStatus(err, &status) || status.Code != http.StatusBadRequest {
 		t.Fatalf("unknown field: %v", err)
 	}
-	create := map[string]any{"create": map[string]any{"enabled": true, "at": "plan"}}
+	create := map[string]any{"create": map[string]any{"enabled": true, "at": "plan_approved"}}
 	if err := client.Post(t.Context(), path, "", create, nil); !asStatus(err, &status) || status.Code != http.StatusBadRequest || !strings.Contains(err.Error(), "cleanup rule") {
 		t.Fatalf("create: %v", err)
 	}
@@ -40,7 +40,7 @@ func TestWorkstreamFeatureFlagRoute(t *testing.T) {
 	changed, _ := settings["change"].(map[string]any)
 	read, _ := settings["read"].(map[string]any)
 	sources, _ := raw[0]["sources"].(map[string]any)
-	if changed["enabled"] != true || changed["at"] != "release" || read["enabled"] != false || settings["create"] == nil || settings["archive"] == nil ||
+	if changed["enabled"] != true || changed["at"] != "release_finished" || read["enabled"] != false || settings["create"] == nil || settings["archive"] == nil ||
 		sources["feature_flag.change.environments"] != flow.SettingSourceWorkstream || sources["feature_flag.read.enabled"] != flow.SettingSourceBuiltIn {
 		t.Fatalf("feature_flag json = %v sources = %v", raw[0]["feature_flag"], sources)
 	}

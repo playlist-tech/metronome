@@ -476,6 +476,8 @@ func (s *State) apply(e Event) error {
 		return s.applyFlowFindingsHeld(e)
 	case EvWorkstreamFeatureFlagSet, EvFeatureFlagRefused:
 		return s.applyFeatureFlag(e)
+	case EvFeatureFlagQueued, EvFeatureFlagReported:
+		return s.applyFeatureFlagRun(e)
 	case EvTriageAskRecorded, EvTriageAskCleared:
 		return s.applyTriageAsk(e)
 	case EvReviewHoldRecorded, EvReviewHoldCleared:

@@ -565,6 +565,7 @@ func (e *Engine) commit(ctx context.Context, d *decider) (Result, error) {
 	if e.uncertainSlackReceipt != nil {
 		return Result{}, fail(CodeConflict, "unresolved Slack receipt before commit")
 	}
+	d.queueFeatureFlags()
 	d.protectPendingClosures()
 	if len(d.events) == 0 {
 		if !d.promotingDispatcher {

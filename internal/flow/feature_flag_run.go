@@ -1,0 +1,413 @@
+package flow
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	EvFeatureFlagQueued   = "feature_flag_queued"
+	EvFeatureFlagReported = "feature_flag_reported"
+)
+
+// FeatureFlagRun is one action queued at one occurrence of its workflow point; it runs at most once.
+type FeatureFlagRun struct {
+	ID             string             `json:"id"`
+	Workstream     string             `json:"workstream"`
+	ItemID         string             `json:"item_id"`
+	Point          string             `json:"point"`
+	Occurrence     string             `json:"occurrence"`
+	Request        FeatureFlagRequest `json:"request"`
+	ConfirmFlag    string             `json:"confirm_flag,omitempty"`
+	DependentsWait bool               `json:"dependents_wait,omitempty"`
+	QueuedBy       string             `json:"queued_by"`
+	QueuedAt       time.Time          `json:"queued_at"`
+	Provider       string             `json:"provider,omitempty"`
+	Result         *FeatureFlagResult `json:"result,omitempty"`
+	ConfirmedBy    string             `json:"confirmed_by,omitempty"`
+	ReportedBy     string             `json:"reported_by,omitempty"`
+	ReportedAt     time.Time          `json:"reported_at,omitzero"`
+	FailureFlag    string             `json:"failure_flag,omitempty"`
+}
+
+type featureFlagQueued struct {
+	ID             string             `json:"id"`
+	Workstream     string             `json:"workstream"`
+	ItemID         string             `json:"item_id"`
+	Point          string             `json:"point"`
+	Occurrence     string             `json:"occurrence"`
+	Request        FeatureFlagRequest `json:"request"`
+	ConfirmFlag    string             `json:"confirm_flag,omitempty"`
+	DependentsWait bool               `json:"dependents_wait,omitempty"`
+}
+
+type featureFlagReported struct {
+	ID          string            `json:"id"`
+	Provider    string            `json:"provider"`
+	Result      FeatureFlagResult `json:"result"`
+	ConfirmedBy string            `json:"confirmed_by,omitempty"`
+	FailureFlag string            `json:"failure_flag,omitempty"`
+}
+
+type featureFlagPoint struct {
+	item       *Item
+	release    *PlannedRelease
+	point      string
+	occurrence string
+}
+
+func (s *State) plannedReleaseOf(it *Item) *PlannedRelease {
+	for _, r := range s.sortedPlannedReleases() {
+		if r.member(it.ID) != nil {
+			return r
+		}
+	}
+	return nil
+}
+
+func (s *State) cleanupReleaseOf(itemID string) *PlannedRelease {
+	for _, r := range s.sortedPlannedReleases() {
+		if r.CleanupItem == itemID {
+			return r
+		}
+	}
+	return nil
+}
+
+func (s *State) releaseLead(r *PlannedRelease) *Item {
+	if live := s.liveMembers(r); len(live) > 0 {
+		return s.Items[live[0].ItemID]
+	}
+	return nil
+}
+
+// featureFlagPointsIn lists the workflow points the decision's events reach.
+func (d *decider) featureFlagPointsIn(events []Event) []featureFlagPoint {
+	var points []featureFlagPoint
+	item := func(id string, point, occurrence string) {
+		if it := d.s.Items[id]; it != nil {
+			points = append(points, featureFlagPoint{item: it, point: point, occurrence: occurrence})
+		}
+	}
+	step := func(releaseID string, step int) {
+		if r := d.s.PlannedReleases[releaseID]; r != nil && r.Rollout != nil && step <= len(r.Rollout.Steps) {
+			if lead := d.s.releaseLead(r); lead != nil {
+				points = append(points, featureFlagPoint{item: lead, release: r, point: FeatureFlagAtRolloutStep, occurrence: fmt.Sprintf("step-%d", step)})
+			}
+		}
+	}
+	finished := func(id string) {
+		if r := d.s.cleanupReleaseOf(id); r != nil && r.Rollout != nil {
+			if it := d.s.Items[id]; it != nil {
+				points = append(points, featureFlagPoint{item: it, release: r, point: FeatureFlagAtCleanupDeployed, occurrence: "cleanup"})
+			}
+		}
+	}
+	for _, ev := range events {
+		switch ev.Type {
+		case EvPlanApproved:
+			var p planApproved
+			if json.Unmarshal(ev.Data, &p) == nil {
+				item(p.ItemID, FeatureFlagAtPlanApproved, fmt.Sprintf("plan-%d", p.Revision))
+			}
+		case EvSliceClaimed, EvPRMerged:
+			var p struct {
+				SliceID string `json:"slice_id"`
+			}
+			if json.Unmarshal(ev.Data, &p) == nil && d.s.Slices[p.SliceID] != nil {
+				point := FeatureFlagAtSliceStarted
+				if ev.Type == EvPRMerged {
+					point = FeatureFlagAtSliceMerged
+				}
+				item(d.s.Slices[p.SliceID].ItemID, point, p.SliceID)
+			}
+		case EvDeployReported:
+			var p deployReported
+			if json.Unmarshal(ev.Data, &p) == nil && p.Result.Verdict == VerdictDone {
+				for _, id := range p.Items {
+					if it := d.s.Items[id]; it != nil && it.Deploy != nil {
+						item(id, FeatureFlagAtDeploy, fmt.Sprintf("deploy-%d", it.Deploy.Attempts))
+					}
+				}
+			}
+		case EvDeployRecorded:
+			var p deployRecorded
+			if json.Unmarshal(ev.Data, &p) == nil {
+				if it := d.s.Items[p.ItemID]; it != nil && it.Deploy != nil {
+					item(p.ItemID, FeatureFlagAtDeploy, fmt.Sprintf("deploy-%d", it.Deploy.Attempts))
+				}
+			}
+		case EvPlannedReleaseStarted:
+			var p releaseRef
+			if json.Unmarshal(ev.Data, &p) == nil {
+				step(p.ReleaseID, 1)
+			}
+		case EvRolloutAdvanced:
+			var p releaseRef
+			if json.Unmarshal(ev.Data, &p) == nil {
+				step(p.ReleaseID, p.Step)
+			}
+		case EvRolloutStepReported:
+			var p rolloutStepReported
+			if json.Unmarshal(ev.Data, &p) == nil && p.Next == RolloutObserving {
+				step(p.ReleaseID, p.Step+1)
+			}
+		case EvReleaseDone:
+			var p releaseDone
+			if json.Unmarshal(ev.Data, &p) == nil {
+				if it := d.s.Items[p.ItemID]; it != nil {
+					points = append(points, featureFlagPoint{item: it, release: d.s.PlannedReleases[p.PlannedRelease], point: FeatureFlagAtReleaseFinished, occurrence: "release"})
+				}
+				finished(p.ItemID)
+			}
+		case EvItemDone:
+			var p itemDone
+			if json.Unmarshal(ev.Data, &p) == nil {
+				finished(p.ItemID)
+			}
+		}
+	}
+	return points
+}
+
+func (ws *Workstream) featureFlagConfirm(action FeatureFlagAction, environment string) bool {
+	settings := ws.FeatureFlagSettings()
+	if settings.action(action).Confirm {
+		return true
+	}
+	explicit := ws.OwnFeatureFlag.action(action).Confirm != nil || ws.settingDefaults().FeatureFlag.action(action).Confirm != nil
+	return environment == "production" && action != FeatureFlagRead && !explicit
+}
+
+// queueFeatureFlags queues each enabled action whose at is a point this decision reached, once per occurrence and environment.
+func (d *decider) queueFeatureFlags() {
+	bound := false
+	for _, ws := range d.s.Workstreams {
+		bound = bound || ws.featureFlagPublisher() != nil
+	}
+	if !bound {
+		return
+	}
+	queued := map[string]bool{}
+	for _, point := range d.featureFlagPointsIn(slices.Clone(d.events)) {
+		it, r := point.item, point.release
+		ws := d.s.Workstreams[it.Workstream]
+		publisher := ws.featureFlagPublisher()
+		if publisher == nil {
+			continue
+		}
+		key, scope := "", it.ID
+		if it.Rollout != nil {
+			key = it.Rollout.Flag
+		}
+		if r == nil {
+			r = d.s.plannedReleaseOf(it)
+		} else if point.point != FeatureFlagAtCleanupDeployed {
+			scope = r.ID
+		}
+		if r != nil && r.Rollout != nil && (key == "" || scope == r.ID || point.point == FeatureFlagAtCleanupDeployed) {
+			key = r.Rollout.Flag
+		}
+		if key == "" {
+			continue
+		}
+		settings := ws.FeatureFlagSettings()
+		for _, action := range FeatureFlagActions {
+			setting := settings.action(action)
+			if !setting.Enabled || setting.At != point.point {
+				continue
+			}
+			for _, environment := range setting.Environments {
+				idempotency := strings.Join([]string{"metronome", it.Workstream, scope, string(action), point.point, point.occurrence, environment}, "/")
+				if queued[idempotency] || d.s.featureFlagRunFor(idempotency) != nil {
+					continue
+				}
+				queued[idempotency] = true
+				request := FeatureFlagRequest{Action: action, IdempotencyKey: idempotency, Key: key, Project: publisher.Params["project"], Environment: environment}
+				if action == FeatureFlagChange {
+					request.Change = &FeatureFlagChangeSpec{On: new(true)}
+				}
+				p := featureFlagQueued{ID: fmt.Sprintf("FF%d", len(d.s.FeatureFlagRuns)+len(queued)), Workstream: it.Workstream, ItemID: it.ID, Point: point.point, Occurrence: point.occurrence, Request: request, DependentsWait: setting.DependentsWait}
+				if ws.featureFlagConfirm(action, environment) {
+					p.ConfirmFlag = d.raiseFlagUntil(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, fmt.Sprintf(
+						"Confirm feature_flag %s of %s in %s (%s, %s) before the provider is called. Answer to run it, or answer no to stop it.", action, key, environment, point.point, point.occurrence), time.Time{})
+				}
+				d.emit(EvFeatureFlagQueued, p)
+			}
+		}
+	}
+}
+
+func (s *State) featureFlagRunFor(idempotency string) *FeatureFlagRun {
+	for _, run := range s.FeatureFlagRuns {
+		if run.Request.IdempotencyKey == idempotency {
+			return run
+		}
+	}
+	return nil
+}
+
+func (s *State) sortedFeatureFlagRuns() []*FeatureFlagRun {
+	runs := make([]*FeatureFlagRun, 0, len(s.FeatureFlagRuns))
+	for _, run := range s.FeatureFlagRuns {
+		runs = append(runs, run)
+	}
+	slices.SortFunc(runs, func(left, right *FeatureFlagRun) int {
+		if flagIDLess(left.ID, right.ID) {
+			return -1
+		}
+		return 1
+	})
+	return runs
+}
+
+// featureFlagConfirmation reports who confirmed run, whether a person declined it, and whether it still waits for one.
+func (s *State) featureFlagConfirmation(run *FeatureFlagRun) (by string, declined, waiting bool) {
+	if run.ConfirmFlag == "" {
+		return "", false, false
+	}
+	f := s.Flags[run.ConfirmFlag]
+	if f == nil || !f.Closed {
+		return "", false, true
+	}
+	if f.resolution == flagAnswered && !strings.EqualFold(strings.TrimSpace(f.Answer), "no") {
+		return f.AnsweredBy, false, false
+	}
+	return f.AnsweredBy, true, false
+}
+
+// featureFlagHold is the first action holding work that depends on itemID: it waits for dependents and has not
+// succeeded, and any failure ask it raised is still open.
+func (s *State) featureFlagHold(itemID string) *FeatureFlagRun {
+	for _, run := range s.sortedFeatureFlagRuns() {
+		if run.ItemID != itemID || !run.DependentsWait || run.Result != nil && run.Result.Succeeded() {
+			continue
+		}
+		if f := s.Flags[run.FailureFlag]; run.Result == nil || f != nil && !f.Closed {
+			return run
+		}
+	}
+	return nil
+}
+
+func featureFlagHoldReason(run *FeatureFlagRun) string {
+	return fmt.Sprintf("waiting for feature_flag %s %s of %s", run.ID, run.Request.Action, run.Request.Key)
+}
+
+type featureFlagReady struct {
+	run         FeatureFlagRun
+	refusal     string
+	confirmedBy string
+	declined    bool
+}
+
+// RunFeatureFlags runs every queued action of the workstream that needs no more confirmation through run, the
+// provider's registered command, and reports each under a request ID derived from the action, so a retry replays.
+func (e *Engine) RunFeatureFlags(ctx context.Context, actor, workstream string, provider FeatureFlagProvider, credential string, run func(request []byte, credential string) ([]byte, error)) (int, error) {
+	var ready []featureFlagReady
+	e.View(func(s *State) {
+		ws := s.Workstreams[workstream]
+		if ws == nil {
+			return
+		}
+		for _, r := range s.sortedFeatureFlagRuns() {
+			if r.Workstream != workstream || r.Result != nil {
+				continue
+			}
+			if by, declined, waiting := s.featureFlagConfirmation(r); !waiting {
+				ready = append(ready, featureFlagReady{run: *r, refusal: ws.featureFlagRefusal(provider.Name, r.Request), confirmedBy: by, declined: declined})
+			}
+		}
+	})
+	for i, next := range ready {
+		action := next.run.Request.Action
+		var result FeatureFlagResult
+		switch {
+		case next.declined:
+			result = featureFlagFailed(action, fmt.Sprintf("feature_flag %s %s was not confirmed by a person", next.run.ID, action), nil)
+		case next.refusal != "":
+			result = featureFlagFailed(action, next.refusal, []string{credential})
+		default:
+			result = CallFeatureFlag(provider, next.run.Request, credential, run)
+		}
+		if _, err := e.ReportFeatureFlag(ctx, actor, "metronome-feature-flag-"+next.run.ID+"-report", next.run.ID, provider.Name, result, next.refusal); err != nil {
+			return i, err
+		}
+	}
+	return len(ready), nil
+}
+
+// ReportFeatureFlag records an action's one result; anything but a valid done raises one ask to the item owner.
+func (e *Engine) ReportFeatureFlag(ctx context.Context, actor, requestID, id, provider string, result FeatureFlagResult, refusal string) (Result, error) {
+	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
+		return Result{}, fail(CodeForbidden, "a run token cannot report a feature_flag action")
+	}
+	check := commandCheck{
+		precheck: func(s *State, _ string) error {
+			if s.FeatureFlagRuns[id] == nil {
+				return errUnknown("feature_flag action", id)
+			}
+			return nil
+		},
+		matchRetry: func(events []Event, actor string) bool {
+			return matchesCommandEvent(events, actor, []string{EvFeatureFlagReported}, func(p featureFlagReported) bool { return p.ID == id })
+		},
+	}
+	return e.executeChecked(ctx, actor, requestID, check, func(d *decider) error {
+		run := d.s.FeatureFlagRuns[id]
+		if run.Result != nil {
+			return fail(CodeConflict, "feature_flag action %s already reported %s", id, run.Result.Verdict)
+		}
+		by, declined, waiting := d.s.featureFlagConfirmation(run)
+		if waiting {
+			return fail(CodeConflict, "feature_flag action %s waits for a person to confirm it", id)
+		}
+		if result.Action != run.Request.Action || result.Validate() != nil || declined && result.Verdict == VerdictDone {
+			result = featureFlagFailed(run.Request.Action, fmt.Sprintf("feature_flag provider %s returned an incomplete or mismatched result for %s", provider, id), nil)
+		}
+		if refusal != "" {
+			d.emit(EvFeatureFlagRefused, featureFlagRefused{Workstream: run.Workstream, Provider: provider, Action: run.Request.Action, Key: run.Request.Key, Environment: run.Request.Environment, Reason: refusal})
+		}
+		reported := featureFlagReported{ID: id, Provider: provider, Result: result, ConfirmedBy: by}
+		if it := d.s.Items[run.ItemID]; it != nil && !result.Succeeded() {
+			reported.FailureFlag = d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, fmt.Sprintf(
+				"feature_flag %s %s of %s in %s (%s, %s) failed: %s. It does not run again; answer once you have handled it.", id, run.Request.Action, run.Request.Key, run.Request.Environment, run.Point, run.Occurrence, result.Summary))
+		}
+		d.emit(EvFeatureFlagReported, reported)
+		return nil
+	})
+}
+
+func (s *State) applyFeatureFlagRun(e Event) error {
+	if s.FeatureFlagRuns == nil {
+		s.FeatureFlagRuns = map[string]*FeatureFlagRun{}
+	}
+	switch e.Type {
+	case EvFeatureFlagQueued:
+		var p featureFlagQueued
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		if s.Items[p.ItemID] == nil {
+			return errUnknown("item", p.ItemID)
+		}
+		s.FeatureFlagRuns[p.ID] = &FeatureFlagRun{ID: p.ID, Workstream: p.Workstream, ItemID: p.ItemID, Point: p.Point, Occurrence: p.Occurrence, Request: p.Request,
+			ConfirmFlag: p.ConfirmFlag, DependentsWait: p.DependentsWait, QueuedBy: e.Actor, QueuedAt: e.At}
+	case EvFeatureFlagReported:
+		var p featureFlagReported
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		run := s.FeatureFlagRuns[p.ID]
+		if run == nil {
+			return errUnknown("feature_flag action", p.ID)
+		}
+		result := p.Result
+		run.Result, run.Provider, run.ConfirmedBy, run.FailureFlag, run.ReportedBy, run.ReportedAt = &result, p.Provider, p.ConfirmedBy, p.FailureFlag, e.Actor, e.At
+	}
+	return nil
+}

@@ -57,11 +57,11 @@ func TestFeatureFlagSettingsOffByDefaultOverrideAndInheritance(t *testing.T) {
 			}
 		}
 	}
-	read := flow.PartialFeatureFlagSettings{Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.StageRelease), Environments: &[]string{"staging", "production"}, DependentsWait: new(true)}}
+	read := flow.PartialFeatureFlagSettings{Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtReleaseFinished), Environments: &[]string{"staging", "production"}, DependentsWait: new(true)}}
 	h.ok(h.eng.SetFeatureFlagSettings(ctx(), "operator", "", "default", read))
 	h.eng = h.reload()
 	view = workstreamView(h.eng, "default")
-	want := flow.FeatureFlagActionSettings{Enabled: true, At: flow.StageRelease, Environments: []string{"staging", "production"}, DependentsWait: true}
+	want := flow.FeatureFlagActionSettings{Enabled: true, At: flow.FeatureFlagAtReleaseFinished, Environments: []string{"staging", "production"}, DependentsWait: true}
 	if !reflect.DeepEqual(view.FeatureFlag.Read, want) || view.FeatureFlag.Change.Enabled || view.Sources["feature_flag.read.environments"] != flow.SettingSourceWorkstream || view.Sources["feature_flag.read.confirm"] != flow.SettingSourceBuiltIn {
 		t.Fatalf("view = %+v sources = %v", view.FeatureFlag, view.Sources)
 	}
@@ -85,7 +85,7 @@ func TestFeatureFlagSettingsFromInstanceDefaults(t *testing.T) {
 	if !reflect.DeepEqual(view.FeatureFlag.Change.Environments, []string{"staging"}) || view.Sources["feature_flag.change.environments"] != flow.SettingSourceDefaults || view.FeatureFlag.Change.Enabled {
 		t.Fatal(view)
 	}
-	change := flow.PartialFeatureFlagSettings{Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.StageRelease), Environments: &[]string{"staging", "production"}}}
+	change := flow.PartialFeatureFlagSettings{Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtReleaseFinished), Environments: &[]string{"staging", "production"}}}
 	h.ok(h.eng.SetFeatureFlagSettings(ctx(), "operator", "", "default", change))
 	view = workstreamView(h.reload(), "default")
 	if !reflect.DeepEqual(view.FeatureFlag.Change.Environments, []string{"staging", "production"}) || view.Sources["feature_flag.change.environments"] != flow.SettingSourceWorkstream {
@@ -100,7 +100,7 @@ func TestFeatureFlagSettingsFromInstanceDefaults(t *testing.T) {
 
 func TestFeatureFlagInconsistencyOnlyBlocksFeatureFlagInherits(t *testing.T) {
 	h := newHarness(t, func(cfg *flow.Config) {
-		cfg.WorkstreamDefaults.FeatureFlag.Read.At = new(flow.StageRelease)
+		cfg.WorkstreamDefaults.FeatureFlag.Read.At = new(flow.FeatureFlagAtReleaseFinished)
 	})
 	h.ok(h.eng.SetFeatureFlagSettings(ctx(), "operator", "", "default", flow.PartialFeatureFlagSettings{Read: flow.PartialFeatureFlagAction{Enabled: new(true), Environments: &[]string{"staging"}}}))
 	h.ok(h.eng.SetMergeSettings(ctx(), "operator", "", "default", flow.PartialMergeSettings{ClassicProtection: new("evaluate")}))
@@ -121,7 +121,7 @@ func TestFeatureFlagInconsistencyOnlyBlocksFeatureFlagInherits(t *testing.T) {
 
 func TestFeatureFlagCreateCannotBeTurnedOnBeforeTheCleanupRule(t *testing.T) {
 	h := newHarness(t, nil)
-	create := flow.PartialFeatureFlagSettings{Create: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.StagePlan), Environments: &[]string{"staging"}}}
+	create := flow.PartialFeatureFlagSettings{Create: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}}}
 	before := h.eng.LastSeq()
 	_, err := h.eng.SetFeatureFlagSettings(ctx(), "operator", "", "default", create)
 	if flow.CodeOf(err) != flow.CodeInvalid || !strings.Contains(err.Error(), "cleanup rule") || h.eng.LastSeq() != before {
@@ -145,7 +145,7 @@ func TestFeatureFlagSettingsRefuseInvalidValuesAndOtherActors(t *testing.T) {
 			return h.eng.SetFeatureFlagSettings(ctx(), "operator", "", "default", partial)
 		})
 	}
-	read := flow.PartialFeatureFlagSettings{Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.StageRelease)}}
+	read := flow.PartialFeatureFlagSettings{Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtReleaseFinished)}}
 	refused(h, flow.CodeForbidden, "owner or operator", func() (flow.Result, error) {
 		return h.eng.SetFeatureFlagSettings(ctx(), "stranger", "", "default", read)
 	})
@@ -208,8 +208,8 @@ func TestFeatureFlagActionIsRefusedBeforeTheProviderIsCalled(t *testing.T) {
 		t.Fatalf("an action left off ran: %+v", result)
 	}
 	h.ok(h.eng.SetFeatureFlagSettings(ctx(), "owner", "", "default", flow.PartialFeatureFlagSettings{
-		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.StageRelease), Environments: &[]string{"staging"}},
-		Read:   flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.StageRelease), Environments: &[]string{"staging"}},
+		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtReleaseFinished), Environments: &[]string{"staging"}},
+		Read:   flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtReleaseFinished), Environments: &[]string{"staging"}},
 	}))
 	if result := call(provider, change("production")); result.Succeeded() || !strings.Contains(result.Summary, "production") {
 		t.Fatalf("production was reached without being listed: %+v", result)
@@ -267,7 +267,7 @@ func TestFeatureFlagRefusalHoldsWhenTheRequestIDIsReused(t *testing.T) {
 		return result
 	}
 	staging := func(environments ...string) flow.PartialFeatureFlagSettings {
-		return flow.PartialFeatureFlagSettings{Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.StageRelease), Environments: &environments}}
+		return flow.PartialFeatureFlagSettings{Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtReleaseFinished), Environments: &environments}}
 	}
 	h.ok(h.eng.AddPublisher(ctx(), "owner", "", "default", flagProviderPublisher("flags")))
 	if result := call("rq-off", change("staging")); result.Succeeded() {

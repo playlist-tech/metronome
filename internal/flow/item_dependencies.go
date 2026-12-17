@@ -47,6 +47,9 @@ func (s *State) resolveItems(it *Item, refs []string) []ItemDependency {
 			default:
 				dep.Waiting = true
 			}
+			if run := s.featureFlagHold(target.ID); run != nil && !dep.Waiting && dep.Reason == "" {
+				dep.Waiting, dep.Reason = true, featureFlagHoldReason(run)
+			}
 		}
 		deps = append(deps, dep)
 	}
@@ -74,6 +77,9 @@ func (s *State) waitsOnItems(sl *Slice) []string {
 		if dep.Waiting {
 			refs = append(refs, dep.Ref)
 		}
+	}
+	if run := s.featureFlagHold(sl.ItemID); run != nil {
+		refs = append(refs, featureFlagHoldReason(run))
 	}
 	return refs
 }

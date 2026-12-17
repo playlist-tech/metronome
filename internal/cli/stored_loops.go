@@ -179,7 +179,7 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 				}
 			}
 			for _, entry := range ws.Publishers {
-				if !entry.Paused && entry.Stage != flow.PublisherStageFeatureFlag {
+				if !entry.Paused {
 					desired[api.StoredPublisherLoopName(name, entry.Name)] = desiredLoop{ws: name, spec: entry.SourceSpec, stored: entry, revision: entry.Revision}
 				}
 			}
@@ -309,6 +309,11 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 			ws, publisher := entry.ws, spec.Name
 			round = func(ctx context.Context, local *app) error {
 				return local.deployPublisherRound(ctx, ws, publisher, cmd, env)
+			}
+		} else if entry.stored != nil && entry.stored.Stage == flow.PublisherStageFeatureFlag {
+			ws, publisher := entry.ws, spec.Name
+			round = func(ctx context.Context, local *app) error {
+				return local.featureFlagPublisherRound(ctx, s.eng, ws, publisher, cmd, env)
 			}
 		} else if entry.stored != nil {
 			path := "/v1/workstreams/" + url.PathEscape(entry.ws) + "/publishers/" + url.PathEscape(spec.Name)

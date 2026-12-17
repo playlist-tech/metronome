@@ -715,6 +715,7 @@ type State struct {
 	Handoffs          map[string]*Handoff        `json:"handoffs"`
 	Proposals         map[string]*Proposal       `json:"-"`
 	PlannedReleases   map[string]*PlannedRelease `json:"planned_releases,omitempty"`
+	FeatureFlagRuns   map[string]*FeatureFlagRun `json:"feature_flag_runs,omitempty"`
 
 	personSettings  map[string]PersonSettings
 	slackDigests    map[string]slackDigestBasis
