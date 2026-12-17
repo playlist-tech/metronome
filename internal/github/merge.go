@@ -261,7 +261,13 @@ func MergeStep(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings, now t
 	if sl.Status != flow.SlicePROpen && sl.Status != flow.SliceInReview && sl.Status != flow.SliceApproved {
 		return Step{}
 	}
+	if snap.HeadChecks == ChecksFailure && snap.BaseHold != "" && sl.Status != flow.SliceApproved && settings.RerunsBeforeApproval() {
+		return Step{}
+	}
 	if sl.Status == flow.SliceApproved && snap.HeadChecks == ChecksFailure {
+		if snap.BaseHold != "" {
+			return Step{}
+		}
 		if settings.OnRedAfterApproval != "rerun_then_rework" {
 			return Step{}
 		}
@@ -422,6 +428,7 @@ func (p Poller) mergeEffects(ctx context.Context, sl flow.Slice, snap *Snapshot,
 		if reason == flow.ResumeChecksFailed {
 			req := base
 			req.Detail = mergeDetail(detail)
+			req.Failing = snap.failingReport()
 			action := Action{Event: "checks", RequestID: prefix + fmt.Sprintf("checks:%s:%s:v%d", snap.HeadSHA, ChecksFailure, current.Version), Request: req}
 			var out flow.Result
 			if p.postMergeAction(ctx, action, &out, res) {
@@ -431,6 +438,9 @@ func (p Poller) mergeEffects(ctx context.Context, sl flow.Slice, snap *Snapshot,
 		}
 		req := base
 		req.Reason, req.Detail = reason, mergeDetail(detail)
+		if reason == flow.ResumeChecksFailedAfterApproval {
+			req.Failing = snap.failingReport()
+		}
 		fact := reworkFact(sl, reason, snap.HeadSHA)
 		if reason == flow.ResumeBranchUpdateFailed {
 			req.BaseSHA, req.Attempt, req.Permission = step.Base, step.Attempt, permission

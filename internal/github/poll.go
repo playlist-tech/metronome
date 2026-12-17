@@ -140,6 +140,8 @@ type PollResult struct {
 	mergeObservations         map[string]mergeObservation
 	mergeIdentities           map[mergePRKey]mergeObservation
 	RequiredChecksUnavailable []string
+	BaseChecksUnavailable     []string
+	BaseChecksStalled         []string
 	pollID                    string
 	mergeSettings             map[string]flow.MergeSettings
 	baseHeads                 map[string]string
@@ -495,9 +497,12 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 				res.RequiredChecksUnavailable = append(res.RequiredChecksUnavailable, ref)
 				res.Notes = append(res.Notes, fmt.Sprintf("%s: required-check data unavailable for %s; counting every check this round: %s", sl.ID, ref, mergeDetail(err.Error())))
 			}
-		} else if len(snap.NonRequiredFailing) > 0 {
-			res.Notes = append(res.Notes, fmt.Sprintf("%s: non-required checks failing on %s (no rework, no re-run): %s",
-				sl.ID, short(snap.HeadSHA), mergeDetail(strings.Join(snap.NonRequiredFailing, ", "))))
+		} else {
+			if len(snap.NonRequiredFailing) > 0 {
+				res.Notes = append(res.Notes, fmt.Sprintf("%s: non-required checks failing on %s (no rework, no re-run): %s",
+					sl.ID, short(snap.HeadSHA), mergeDetail(strings.Join(snap.NonRequiredFailing, ", "))))
+			}
+			p.readBaseChecks(ctx, sl, snap, res)
 		}
 	}
 	settings := res.mergeSettings[sl.Workstream].Normalized()
@@ -525,6 +530,12 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 		p.completeReviews(ctx, snap, &read, &coverage)
 		if read.Truncated || read.Err != nil {
 			snap.ReviewDecisionUnknown = true
+		}
+	}
+	if sl.BaseRed != nil || sl.BaseWait != nil {
+		p.clearBaseRed(ctx, sl, snap, res)
+		if current, err := p.cachedSlice(ctx, res, sl.ID); err == nil {
+			sl = current
 		}
 	}
 	actions, notes := reconcileInPhase(sl, snap, settings, review, discovered, phaseLifecycle)
@@ -697,6 +708,11 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 			res.Errors = append(res.Errors, err.Error())
 		} else {
 			p.reworkGuard(ctx, current, snap, res)
+		}
+		if current, err := p.cachedSlice(ctx, res, sl.ID); err != nil {
+			res.Errors = append(res.Errors, err.Error())
+		} else {
+			p.baseRed(ctx, current, snap, res)
 		}
 	}
 	reconciled = ok && !merged && !replacement

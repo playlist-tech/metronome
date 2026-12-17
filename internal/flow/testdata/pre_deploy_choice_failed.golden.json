@@ -47,6 +47,7 @@
       "push_repo": "acme/app",
       "criteria_revision": 0,
       "criteria_pr_body_synced_rev": 0,
+      "checks_green_run": "R1",
       "workstream": "default",
       "id": "I1.1",
       "item_id": "I1",

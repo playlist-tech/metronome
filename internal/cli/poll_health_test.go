@@ -294,3 +294,17 @@ func TestReviewHoldStatusAndBoardGuidance(t *testing.T) {
 		}
 	}
 }
+
+func TestPollNoticeReportsBaseChecksUnavailable(t *testing.T) {
+	notice := pollNotice(github.PollResult{RequiredChecksUnavailable: []string{"acme/app#6"}, BaseChecksUnavailable: []string{"acme/app#7"}})
+	if notice != "; required-check data unavailable for acme/app#6; base-branch check results unavailable for acme/app#7" {
+		t.Fatal(notice)
+	}
+}
+
+func TestPollNoticeReportsBaseChecksStalled(t *testing.T) {
+	notice := pollNotice(github.PollResult{BaseChecksStalled: []string{"acme/app#7"}})
+	if notice != "; base-branch check results still running past the grace for acme/app#7" {
+		t.Fatal(notice)
+	}
+}

@@ -335,11 +335,12 @@ type prOpened struct {
 }
 
 type checksCompleted struct {
-	SliceID string `json:"slice_id"`
-	HeadSHA string `json:"head_sha"`
-	Success bool   `json:"success"`
-	Ready   bool   `json:"ready,omitempty"`
-	Detail  string `json:"detail,omitempty"`
+	SliceID string         `json:"slice_id"`
+	HeadSHA string         `json:"head_sha"`
+	Success bool           `json:"success"`
+	Ready   bool           `json:"ready,omitempty"`
+	Detail  string         `json:"detail,omitempty"`
+	Failing *FailingChecks `json:"failing,omitempty"`
 }
 
 type prApproved struct {
@@ -1197,6 +1198,11 @@ func (s *State) apply(e Event) error {
 		f.closedRevision = e.Seq
 		f.AnsweredBy, f.AnsweredAt = e.Actor, e.At
 		f.resolution = p.Resolution
+		if f.Subject.Kind == SubjectSlice {
+			if sl := s.Slices[f.Subject.ID]; sl != nil {
+				sl.reworkStopAnswered(f, p.Resolution == flagAnswered, e.At)
+			}
+		}
 		if p.Resolution == flagAnswered && f.Subject.Kind == SubjectSlice {
 			if sl := s.Slices[f.Subject.ID]; sl != nil && sl.TriageAsk != nil && sl.TriageAsk.FlagID == f.ID && !sl.TriageAsk.HasThreads {
 				sl.ReviewHandled = append(sl.ReviewHandled, sl.TriageAsk.CommentIDs...)
@@ -1333,6 +1339,7 @@ func (s *State) apply(e Event) error {
 			login, _ = NormalizeGitHubLogin(p.RunAs)
 		}
 		sl.RunWindows = append(sl.RunWindows, RunWindow{RunID: p.RunID, Login: login, Start: e.At})
+		sl.countReworkRun(e.At)
 		s.Runs[p.RunID] = &Run{GitHubLogin: login, ID: p.RunID, SliceID: p.SliceID, RunnerID: p.RunnerID, RunAs: p.RunAs, AssignedTo: p.AssignedTo, AssignedBy: p.AssignedBy, StartedAt: e.At, LeaseUntil: p.LeaseUntil, History: s.sliceHistory(sl, p.ReviewSettings), CriteriaRevision: sl.CriteriaRevision, TokenHash: p.TokenHash, Claimant: e.Actor, ClaimAuth: e.Auth, Dispatcher: p.Dispatcher, SkillPin: p.SkillPin, BundleHash: p.BundleHash}
 		carried := map[string]bool{}
 		for _, cmd := range s.Runs[p.RunID].History.ReviewCommands {
@@ -1647,6 +1654,14 @@ func (s *State) apply(e Event) error {
 		if sl.Status == SliceSubmitted {
 			sl.Status = SlicePROpen
 		}
+	case EvBaseRedRaised, EvBaseRedCleared, EvBaseWaitSeen, EvBaseWaitEnded:
+		if err := s.applyBaseRed(e); err != nil {
+			return err
+		}
+	case EvReworkStopped:
+		if err := s.applyReworkStopped(e); err != nil {
+			return err
+		}
 	case EvChecksCompleted:
 		var p checksCompleted
 		if err := json.Unmarshal(e.Data, &p); err != nil {
@@ -1657,6 +1672,11 @@ func (s *State) apply(e Event) error {
 			return errUnknown("slice PR", p.SliceID)
 		}
 		sl.PR.HeadSHA, sl.PR.ChecksGreen, sl.PR.ChecksRecorded = p.HeadSHA, p.Success, true
+		if p.Success {
+			sl.ChecksStreak, sl.ChecksGreenRun = nil, sl.LastRunID
+		} else {
+			sl.ChecksStreak = nextChecksStreak(sl.ChecksStreak, p.HeadSHA, p.Failing, s.uncountedReworkRun(sl))
+		}
 		if p.Success && p.Ready && sl.Status == SlicePROpen && sl.PR.ReadySince.IsZero() {
 			sl.PR.ReadySince = e.At
 		}
@@ -1875,6 +1895,9 @@ func (s *State) apply(e Event) error {
 			sl.PR.ApprovedSHA, sl.PR.ApprovedBy, sl.PR.ApprovedKind = "", "", ""
 			sl.PR.ApprovedAt = time.Time{}
 			sl.PR.TriageSince = time.Time{}
+			if p.Reason == ResumeChecksFailedAfterApproval && p.Failing != nil {
+				sl.ChecksStreak = nextChecksStreak(sl.ChecksStreak, p.HeadSHA, p.Failing, s.uncountedReworkRun(sl))
+			}
 			sl.startReworkCycle()
 			sl.endReworkGuardHold(e.At)
 			sl.Status, sl.Rework = SliceQueued, true
