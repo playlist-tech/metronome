@@ -361,3 +361,40 @@ func TestReworkRunCapLetsHandoffTargetContinueRunAtCap(t *testing.T) {
 		t.Fatalf("once the continued run ends the cap applies, got %q", stop)
 	}
 }
+
+func TestReworkRunCapKeepsRunsCountedWhileSignatureWasUnread(t *testing.T) {
+	h, id, head := inReview(t)
+	failChecks(h, id, head, &flow.FailingChecks{})
+	pushedRework(h, id, "sha-2", buildFailing)
+	if sl := h.slice(id); sl.ChecksStreak == nil || sl.ChecksStreak.Runs != 1 || sl.ChecksStreak.Unread != "" || sl.ChecksStreak.Signature != "build=FAILURE" {
+		t.Fatalf("the first readable signature must keep the run counted while it was unread: %+v", sl.ChecksStreak)
+	}
+	pushedRework(h, id, "sha-3", buildFailing)
+	if stop := reworkStop(h, id); stop != flow.ReworkStopRunCap || !claimRefused(h) {
+		t.Fatalf("two runs with the same failure must stop rework, got %q", stop)
+	}
+}
+
+func TestReworkUnreadStopAskStaysOpenWhenSignatureBecomesReadable(t *testing.T) {
+	h, id, head := inReview(t)
+	failChecks(h, id, head, &flow.FailingChecks{})
+	pushedRework(h, id, "sha-2", &flow.FailingChecks{})
+	h.ok(h.eng.Tick(ctx()))
+	asks := openDecideAsks(h, id)
+	if len(asks) != 1 || !strings.Contains(asks[0].Question, "failure signature") {
+		t.Fatalf("want the unread-signature ask, got %+v", asks)
+	}
+	failChecks(h, id, "sha-2", buildFailing)
+	if sl, again := h.slice(id), openDecideAsks(h, id); sl.ChecksStreak.Runs != 1 || len(again) != 1 || again[0].ID != asks[0].ID || !claimRefused(h) {
+		t.Fatalf("a readable signature must not close the unanswered ask or forget the run: %+v %+v", sl.ChecksStreak, again)
+	}
+}
+
+func TestReworkStreakResetsWhenUnreadFailingSetChanges(t *testing.T) {
+	h, id, head := inReview(t)
+	failChecks(h, id, head, &flow.FailingChecks{Checks: []string{"lint"}})
+	pushedRework(h, id, "sha-2", buildFailing)
+	if sl := h.slice(id); sl.ChecksStreak == nil || sl.ChecksStreak.Runs != 0 || reworkStop(h, id) != "" {
+		t.Fatalf("a different failing set starts a fresh streak: %+v", sl.ChecksStreak)
+	}
+}

@@ -60,7 +60,8 @@ func normalizeFailing(observed *FailingChecks) *FailingChecks {
 
 // nextChecksStreak folds a provider's failing-checks report into the streak. A result recorded without a report leaves
 // the streak as it is. A first report after a rework run Metronome did not count starts the streak with an unread
-// run count.
+// run count. The first readable signature after a streak that never had one keeps its counted runs, unless the streak
+// named a different failing set.
 func nextChecksStreak(prev *ChecksStreak, head string, observed *FailingChecks, uncounted bool) *ChecksStreak {
 	observed = normalizeFailing(observed)
 	if observed == nil {
@@ -78,9 +79,10 @@ func nextChecksStreak(prev *ChecksStreak, head string, observed *FailingChecks, 
 		next.HeadSHA, next.Unread = head, streakUnreadSignature
 		return &next
 	}
-	if prev != nil && prev.Signature == observed.Signature && slices.Equal(prev.Checks, observed.Checks) {
+	unreadMatch := prev != nil && prev.Signature == "" && (len(prev.Checks) == 0 || slices.Equal(prev.Checks, observed.Checks))
+	if unreadMatch || prev != nil && prev.Signature == observed.Signature && slices.Equal(prev.Checks, observed.Checks) {
 		next := *prev
-		next.HeadSHA = head
+		next.Checks, next.Signature, next.HeadSHA = observed.Checks, observed.Signature, head
 		if next.Unread == streakUnreadSignature {
 			next.Unread = ""
 		}

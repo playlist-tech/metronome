@@ -95,7 +95,7 @@ func (g GH) BaseChecks(ctx context.Context, snap *Snapshot) error {
 	if err != nil {
 		return err
 	}
-	latest := latestChecks(obs)
+	latest := latestBaseChecks(obs)
 	checks := make([]flow.BaseCheck, 0, len(snap.failingKeys))
 	for key, label := range snap.failingKeys {
 		state := flow.BaseCheckAbsent
@@ -116,6 +116,30 @@ func (g GH) BaseChecks(ctx context.Context, snap *Snapshot) error {
 	slices.SortFunc(checks, func(left, right flow.BaseCheck) int { return strings.Compare(left.Name, right.Name) })
 	snap.BaseBranchRead, snap.BaseBranchHead, snap.BaseBranchChecks = true, base, checks
 	return nil
+}
+
+// latestBaseChecks picks each base check's latest run. A run that has not completed wins over a completed run that did
+// not start after it, since a queued re-run reports no start time until it runs.
+func latestBaseChecks(obs []checkObs) map[[4]string]checkObs {
+	latest := make(map[[4]string]checkObs)
+	for _, check := range obs {
+		key := [4]string{check.typename, check.workflow, check.name, check.context}
+		if prev, ok := latest[key]; !ok || check.supersedesOnBase(prev) {
+			latest[key] = check
+		}
+	}
+	return latest
+}
+
+func (check checkObs) supersedesOnBase(prev checkObs) bool {
+	pending, prevPending := check.result() == ChecksPending, prev.result() == ChecksPending
+	switch {
+	case pending && !prevPending:
+		return check.started.IsZero() || !check.started.Before(prev.started)
+	case prevPending && !pending:
+		return !prev.started.IsZero() && prev.started.Before(check.started)
+	}
+	return !check.started.Before(prev.started)
 }
 
 // conclusivelyFailed reports whether a completed check failed on its merits; a cancelled, timed-out, stale,

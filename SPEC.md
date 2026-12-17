@@ -2875,7 +2875,9 @@ superseded by this decision.
 
 **Base-red checks (checks provider reports, tracker decides).** For each failing required check at an open PR's head, the provider
 also reports that same check's latest result on the PR's base branch: the base branch's current head commit and, per failing check,
-whether the same check (matched by kind, workflow, name or status context) is red, green, running or absent there. Only a
+whether the same check (matched by kind, workflow, name or status context) is red, green, running or absent there. A run of that
+check that has not completed, such as a queued re-run that reports no start time yet, is its latest result over a completed run
+that did not start after it, so a re-run of a failed base check reads as running rather than red. Only a
 conclusive failure is red: a check run that concluded `FAILURE` or `STARTUP_FAILURE`, or a commit status in `FAILURE`. A base run
 that was cancelled, timed out, went stale or needs action, or a commit status in `ERROR`, says nothing about the base's code, so the
 provider reports that check as absent on the base and the PR's failure takes the ordinary re-run and rework paths. GitHub Actions
@@ -2896,7 +2898,10 @@ failing set starts the wait again, and it ends when the base result completes or
 tracker treats it as an incomplete read of the base and fails closed: it raises one `decide` ask to the item owner naming the
 running checks, holds re-runs and checks rework as for a red base, and poll health names the PR each round it stays running. That
 ask is deduplicated per base head and check like the base-red ask, is replaced by the base-red ask if the base result turns red,
-and clears when it turns green or absent or the PR head moves. When the
+and clears when it turns green or absent or the PR head moves. A rework run that pushed a still-red head and ended leaves that
+head unrecorded, so no base-red or base-wait ask can name it; instead the rework loop guard raises its one `decide` ask for that run
+at the pushed head, naming the checks and the base head: at once when they are red on the base, and once the base result has been
+running for 15 minutes since the run ended when it is still running. When the
 base result cannot be read (the read fails, the base ref is missing, or the provider does not report base results), no re-run and no
 classification happen, nothing is recorded for that head and the poll health notice names the PR (fail closed) until a later read
 decides.
@@ -2915,7 +2920,9 @@ off) caps the rework runs of any reason a slice may start within the rolling `me
 1m to 720h), however those runs end. At the cap no further rework run can be claimed and the tracker raises one ask per window; only
 the owner's answer clears it, and runs before the answer no longer count. When the failure signature cannot be read (the required
 set was unreadable) after a counted rework run, or the run count cannot be read (a rework run started before the slice's failures
-carried provider reports), no further rework is queued and one ask is raised (fail closed). A failure recorded without a provider
+carried provider reports), no further rework is queued and one ask is raised (fail closed). When the signature is first read after
+a count that never had one, the runs already counted carry over to it unless the count named a different failing set, and an ask
+raised for the unread signature stays open until answered. A failure recorded without a provider
 report starts no count, and a failure after the required checks turned green starts a fresh count.
 
 `merge.approvers` is an owner-authored deterministic delegation rule, consistent with “rules decide

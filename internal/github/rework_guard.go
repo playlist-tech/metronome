@@ -35,9 +35,22 @@ func ReworkGuardStep(sl flow.Slice, snap *Snapshot, now time.Time) Step {
 	}
 	attempt := sl.ReworkGuard
 	atHead := attempt != nil && attempt.HeadSHA == snap.HeadSHA
+	failing := strings.Join(snap.FailingChecks, ", ")
+	if failing == "" {
+		failing = "required checks"
+	}
 	if snap.HeadChecks == ChecksFailure && snap.BaseHold != "" {
 		if !sl.ReworkGuardHeld() {
 			return Step{}
+		}
+		// The base-red ask is raised only at the recorded head, so a held head reconcile has not recorded asks here.
+		if snap.HeadSHA != sl.PR.HeadSHA {
+			switch {
+			case snap.BaseHold == baseHoldRed:
+				return Step{Kind: "ask", Detail: failing + " (also red on the base branch at " + short(snap.BaseBranchHead) + "; a re-run cannot help)"}
+			case snap.BaseHold == baseHoldWait && now.Sub(sl.StalledAt) >= flow.BaseWaitGrace:
+				return Step{Kind: "ask", Detail: failing + " (still running on the base branch at " + short(snap.BaseBranchHead) + " past the " + flow.BaseWaitGrace.String() + " grace)"}
+			}
 		}
 		return Step{Kind: "wait", Detail: "rework loop guard held: base-branch results hold re-runs and rework (" + snap.BaseHold + ")"}
 	}
@@ -76,10 +89,6 @@ func ReworkGuardStep(sl flow.Slice, snap *Snapshot, now time.Time) Step {
 	}
 	if atHead && attempt.Guard == flow.ReworkGuardAsk && !sl.StalledAt.After(attempt.At) {
 		return Step{}
-	}
-	failing := strings.Join(snap.FailingChecks, ", ")
-	if failing == "" {
-		failing = "required checks"
 	}
 	if atHead && attempt.Guard == flow.ReworkGuardAsk {
 		return Step{Kind: "ask", Detail: failing + " (rework ended again without a new commit after the last ask at this head)"}

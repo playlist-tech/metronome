@@ -536,3 +536,108 @@ func TestPollUnreadSignatureAfterReworkFailsClosed(t *testing.T) {
 		t.Fatalf("want one ask naming the unread signature, got %d: %q", n, question)
 	}
 }
+
+func TestBaseChecksPreferUnfinishedRerunOverOlderCompletedRun(t *testing.T) {
+	required := `{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-01T09:00:00Z","isRequired":true,"checkSuite":{"workflowRun":{"databaseId":1,"workflow":{"name":"CI"}}}}`
+	read := func(base string) []flow.BaseCheck {
+		gh := github.GH{Run: func(_ context.Context, args ...string) ([]byte, error) {
+			if strings.Contains(strings.Join(args, " "), "isRequired") {
+				return requiredNodesPage("aaa", required), nil
+			}
+			return baseNodesPage("aaa", baseHeadSHA, base), nil
+		}}
+		snap := &github.Snapshot{Repo: "acme/app", Number: 7, HeadSHA: "aaa"}
+		if err := gh.RequiredChecks(t.Context(), snap); err != nil {
+			t.Fatal(err)
+		}
+		if err := gh.BaseChecks(t.Context(), snap); err != nil {
+			t.Fatal(err)
+		}
+		return snap.BaseBranchChecks
+	}
+	run := func(status, startedAt string) string {
+		started := ""
+		if startedAt != "" {
+			started = fmt.Sprintf(`,"startedAt":%q`, startedAt)
+		}
+		return fmt.Sprintf(`{"__typename":"CheckRun","name":"build","status":%q%s,"checkSuite":{"workflowRun":{"databaseId":9,"workflow":{"name":"CI"}}}}`, status, started)
+	}
+	for name, tc := range map[string]struct {
+		nodes string
+		want  string
+	}{
+		"queued re-run without a start, listed after":  {baseBuild("FAILURE") + "," + run("QUEUED", ""), flow.BaseCheckPending},
+		"queued re-run without a start, listed before": {run("QUEUED", "") + "," + baseBuild("FAILURE"), flow.BaseCheckPending},
+		"re-run in progress since the failure":         {baseBuild("FAILURE") + "," + run("IN_PROGRESS", "2026-12-01T08:30:00Z"), flow.BaseCheckPending},
+		"stuck run older than the failure":             {run("IN_PROGRESS", "2026-12-01T07:00:00Z") + "," + baseBuild("FAILURE"), flow.BaseCheckFailure},
+		"completed re-run after the failure":           {baseBuild("FAILURE") + "," + strings.Replace(baseBuild("SUCCESS"), "08:00:00", "08:30:00", 1), flow.BaseCheckSuccess},
+	} {
+		if got := read(tc.nodes); len(got) != 1 || got[0].State != tc.want {
+			t.Fatalf("%s: want build %s on the base, got %+v", name, tc.want, got)
+		}
+	}
+}
+
+func TestPollQueuedBaseRerunWaitsInsteadOfBaseRed(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("FAILURE", buildFailureAt)
+	fixture.baseNodes = baseBuild("FAILURE") + `,{"__typename":"CheckRun","name":"build","status":"QUEUED","checkSuite":{"workflowRun":{"databaseId":9,"workflow":{"name":"CI"}}}}`
+	res := pollMerge(t, fixture.poller)
+	wantRecorded(t, res, "pr-opened", "base-checks")
+	if current := slice(t, fixture.engine); current.BaseRed != nil || current.BaseWait == nil || openAsks(fixture) != 0 ||
+		!strings.Contains(strings.Join(res.Notes, "\n"), "still running on the base branch") {
+		t.Fatalf("a queued base re-run must hold the quiet base wait, not raise a base-red ask: %+v %+v %v", current.BaseRed, current.BaseWait, res.Notes)
+	}
+}
+
+func TestPollReworkGuardAsksOnceAtPushedRedHeadWhenBaseIsRed(t *testing.T) {
+	fixture := pushedRedHead(t)
+	fixture.baseNodes = baseBuild("FAILURE")
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	if fixture.merges.reruns != 0 || openAsks(fixture) != 1 {
+		t.Fatalf("a pushed red head with a red base must ask once without a re-run: %v %d", fixture.merges, openAsks(fixture))
+	}
+	question := ""
+	fixture.engine.View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if !f.Closed && f.Subject.ID == "I1.1" {
+				question = f.Question
+			}
+		}
+	})
+	for _, want := range []string{"pushed a new head and ended", "bbb", "also red on the base branch at bbbbbbb"} {
+		if !strings.Contains(question, want) {
+			t.Fatalf("ask %q does not name %q", question, want)
+		}
+	}
+	for range 2 {
+		fixture.now = fixture.now.Add(time.Hour)
+		wantRecorded(t, pollMerge(t, fixture.poller))
+	}
+	if fixture.merges.reruns != 0 || openAsks(fixture) != 1 {
+		t.Fatal("later polls must not ask again or re-run", fixture.merges, openAsks(fixture))
+	}
+	if _, ok := claimGuarded(t, fixture); ok {
+		t.Fatal("rework claimed while the ask is open")
+	}
+}
+
+func TestPollReworkGuardAsksAtPushedRedHeadOnceBaseWaitPassesGrace(t *testing.T) {
+	fixture := pushedRedHead(t)
+	fixture.baseNodes = `{"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","startedAt":"2026-12-01T08:00:00Z","checkSuite":{"workflowRun":{"databaseId":9,"workflow":{"name":"CI"}}}}`
+	quiet := pollMerge(t, fixture.poller)
+	wantRecorded(t, quiet)
+	if openAsks(fixture) != 0 || !strings.Contains(strings.Join(quiet.Notes, "\n"), "base-branch results hold re-runs and rework (wait)") {
+		t.Fatal("a running base must hold quietly within the grace", quiet.Notes)
+	}
+	fixture.now = fixture.now.Add(flow.BaseWaitGrace)
+	wantRecorded(t, pollMerge(t, fixture.poller), "rework-guard")
+	if fixture.merges.reruns != 0 || openAsks(fixture) != 1 {
+		t.Fatalf("a base still running past the grace must ask once: %v %d", fixture.merges, openAsks(fixture))
+	}
+	fixture.now = fixture.now.Add(time.Hour)
+	wantRecorded(t, pollMerge(t, fixture.poller))
+	if openAsks(fixture) != 1 {
+		t.Fatal("a later poll must not ask again", openAsks(fixture))
+	}
+}
