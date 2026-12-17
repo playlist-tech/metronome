@@ -1104,7 +1104,8 @@ func (e *Engine) reviewReworkFenced(ctx context.Context, actor, requestID, slice
 		}
 		held := sl.Status == SlicePROpen && sl.ReviewHold != nil && sl.ReviewHold.Kind == ReviewHoldThreads && sl.ReviewHold.ThreadsCurrent && gen != nil && *gen == sl.ReviewHoldGen
 		eligible := sl.Status == SliceInReview || ((trigger == "triage" || trigger == "command") && (sl.Status == SliceApproved || held)) ||
-			(trigger == "command" && sl.Status == SlicePROpen && sl.recordedCommandPending(commandID))
+			(trigger == "command" && sl.Status == SlicePROpen && sl.recordedCommandPending(commandID)) ||
+			(trigger == "triage" && d.unheldVerdictTriage(sl, gen))
 		if !eligible || sl.PR.HeadSHA != headSHA {
 			return fail(CodeConflict, "review rework requires the current head in review")
 		}
@@ -1129,6 +1130,15 @@ func (e *Engine) reviewReworkFenced(ctx context.Context, actor, requestID, slice
 			RunnerNotes: notesFrom(runnerNotes), Comments: comments, Overflow: overflow.Entries, OverflowOmitted: overflow.Omitted, CommandID: commandID})
 		return nil
 	})
+}
+
+func (d *decider) unheldVerdictTriage(sl *Slice, gen *int) bool {
+	ws := d.s.Workstreams[sl.Workstream]
+	if ws == nil || sl.Status != SlicePROpen || sl.ReviewHold != nil || gen == nil || *gen != sl.ReviewHoldGen || !sl.PR.ChecksRecorded || !sl.PR.ChecksGreen {
+		return false
+	}
+	settings := ws.ReviewSettings()
+	return len(settings.RequiredAIReviewers) > 0 && settings.QuietSeconds != 0
 }
 
 func pendingRepliesAtHead(pending []PendingReplies, repo string, number int, head string) []PendingReplies {

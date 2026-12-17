@@ -940,7 +940,10 @@ still lists. Of the blockers left:
 
 - A MEDIUM or higher blocker is review feedback like a thread from a trusted reviewer, whoever the author is: the
   verdict summary is carried as the feedback, follows the quiet period (or the owner ask when `quiet_period` is
-  `0`), is deduplicated by the review's ID, and is not carried twice when the reviewer is also a trusted bot.
+  `0`), is deduplicated by the review's ID, and is not carried twice when the reviewer is also a trusted bot. A slice
+  still in `pr_open` with green checks and no review hold, which has no thread to wait on, starts this triage too
+  when `quiet_period` is not `0`; there it is the blocker alone that starts rework, and other pending feedback on
+  the PR is carried with it but never starts rework by itself.
 - A LOW blocker never starts rework. The review status comment lists it under "Not acting on, and why" so whoever
   merges sees it and can file it.
 

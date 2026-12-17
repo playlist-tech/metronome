@@ -21,6 +21,7 @@ type feedbackAssessment struct {
 	LatestAt           time.Time
 	Command            *Action
 	Blocking           map[string]bool
+	VerdictRework      bool
 }
 
 func (f feedbackAssessment) pending() bool { return len(f.Comments) > 0 }
@@ -138,6 +139,9 @@ func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, s
 	rankReviewEntries(entries)
 	for _, entry := range entries {
 		result.IDs = append(result.IDs, entry.comment.ID)
+		if verdict, found := verdicts[entry.comment.ID]; found && verdict.startsRework() {
+			result.VerdictRework = true
+		}
 	}
 	result.Comments, result.Overflow, result.Omitted = reviewBrief(entries, false, nil)
 	commandSlice := sl
@@ -204,7 +208,8 @@ func (p Poller) feedback(ctx context.Context, sl flow.Slice, snap *Snapshot, rea
 }
 
 func (p Poller) triage(ctx context.Context, sl flow.Slice, snap *Snapshot, settings flow.ReviewSettings, read *ActivityRead, res *PollResult) {
-	eligible := sl.Status == flow.SliceApproved || (sl.Status == flow.SlicePROpen && sl.ReviewHold != nil && sl.ReviewHold.Kind == flow.ReviewHoldThreads && sl.ReviewHold.ThreadsCurrent)
+	unheld := sl.Status == flow.SlicePROpen && sl.ReviewHold == nil && len(settings.RequiredAIReviewers) > 0 && settings.QuietSeconds != 0
+	eligible := sl.Status == flow.SliceApproved || (sl.Status == flow.SlicePROpen && sl.ReviewHold != nil && sl.ReviewHold.Kind == flow.ReviewHoldThreads && sl.ReviewHold.ThreadsCurrent) || unheld
 	if sl.PR == nil || !sl.PR.ChecksRecorded || !sl.PR.ChecksGreen || (snap != nil && snap.HeadChecks == ChecksFailure) {
 		if sl.Status == flow.SlicePROpen {
 			p.commandRework(ctx, sl, snap, read, res)
@@ -218,7 +223,7 @@ func (p Poller) triage(ctx context.Context, sl flow.Slice, snap *Snapshot, setti
 		return
 	}
 	f := p.feedback(ctx, sl, snap, read, res)
-	if !f.Known {
+	if !f.Known || (unheld && !f.VerdictRework) {
 		return
 	}
 	if sl.Status == flow.SlicePROpen {
