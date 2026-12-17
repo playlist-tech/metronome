@@ -1520,7 +1520,26 @@ instance's merged PR. Pass `--head` on submit so the poller can also tell this r
 a reused name.
 For same-repository slices, it also reports PRs found on that branch only under a different repository name,
 such as after a rename or transfer.
-Otherwise, the slice stays in Review and the poller keeps looking. A change request that sends the slice back
+Otherwise, the slice stays in Review and the poller keeps looking.
+
+When a poll finds no PR, it also reads whether the submitted branch exists in `slice.repo`, using the same GitHub
+access (fork slices, adopted slices, rework and slices with a recorded PR are not read). If the branch is missing,
+the poll records when it first saw it missing and asks nothing yet; a later poll that still reads it missing after
+the workstream's [`branch_check.grace`](configuration.md#submitted-branch-check) (default 15 minutes) raises one
+`decide` ask to the item owner naming the slice, repository and branch. Each poll adds a note while it waits. A read
+that fails, is rate limited, cannot see the repository or the App installation, or finds a closed or merged PR on
+the deleted branch records nothing and never asks. Only a PR that closed or merged after the slice was claimed, at the
+submitted head when one is recorded, counts; a PR from earlier work on a reused branch name does not stop the ask. The ask is not raised again by later polls or a restart. It closes
+by itself when the branch is next read in the repository, and on the next tick when a PR is recorded or adopted,
+the slice resubmits, merges or is dropped, or the check is turned off. If the ask closes without an answer while
+the slice still waits, the next tick clears its record, and a later missing read waits out the grace again and
+raises a fresh ask. To correct the submission, push the work to
+that branch in `slice.repo`, or open its PR there; the poller then links the PR as above. To send the slice back to a
+runner instead, answer the ask (from the CLI, MCP or Slack): the slice returns to Execute as `stalled` (`resume: answered_ask`) for another
+claim, and keeps its events, runs, branch and history. Metronome never moves the slice to another repository or
+searches other repositories for the branch.
+
+A change request that sends the slice back
 to Execute makes it available for another claim as rework. The new brief identifies who requested changes in
 `history.changes_requested_by`.
 The runner must not enter GitHub events by hand.
@@ -1601,6 +1620,7 @@ tokens with a fresh scoped App token. This is an inheritance rule, not same-UID 
 | `METRONOME_HEAD_FILE` | Execute only: absolute path to an initially empty file for the commit the run pushed. Optional; see [Reporting the pushed commit](#reporting-the-pushed-commit). |
 | `METRONOME_SUMMARY_FILE` | Execute only: write optional plain text into this initially empty file for the PR body. Write in place, rather than replacing the file. |
 | `METRONOME_REPLIES_FILE` | Execute only: absolute path to an initially empty file for the JSON review replies. |
+| `METRONOME_ASK_FILE` | Execute, plan, refine and release: absolute path to an initially empty file, beside the stage's output file, for one question to raise on the run instead of that output. See [Asking through a file](#asking-through-a-file). |
 | `METRONOME_URL` | Service URL in effect. |
 | `METRONOME_ACTOR` | Actor in effect. |
 
@@ -1966,8 +1986,10 @@ or `next` output. Do not copy it into logs or work artifacts. The wrapper only p
 or loopback service URLs; unauthenticated runners do not need it. `GET /v1/runs/{id}/brief` returns the same
 JSON as `next --json` for an execution, planning or release run, read with that run's token while the run is open or
 with the wrapper's credentials.
-After hosted remote recovery, the host status command gets no run token. The remote agent can still
-use the original token it received at submit to ask on the same open run.
+After hosted remote recovery, the host status command gets no run token. It can still ask on the run by
+writing the question to `METRONOME_ASK_FILE`, which the wrapper raises as the original claimant; see
+[Asking through a file](#asking-through-a-file). The remote agent can also use the original token it
+received at submit to ask on the same open run.
 
 Run, dispatch, intake, publish and remote status children do not inherit `METRONOME_TOKEN`,
 `METRONOME_SLACK_BOT_TOKEN` or `METRONOME_SLACK_APP_TOKEN` and get `METRONOME_CREDENTIALS=none` to skip
@@ -2387,7 +2409,8 @@ created or joined only when the plan is approved. A plan naming a release that d
 the wrapper exits nonzero, drops the run and preserves the plan as it does for a conflict. With sign-in on, the plan gate does not approve a release
 choice for a planner that could not add the item to a release itself; such a plan waits for the item owner. If `history.reason` is `amend`, write only the patch, with
 `replaces` on every replacement and no new decisions.
-If blocked, use `metronome ask --run` and exit zero after the ask succeeds; the run closes as flagged.
+If blocked, use `metronome ask --run` and exit zero after the ask succeeds, or write the question to
+`METRONOME_ASK_FILE` and exit zero; either way the run closes as flagged.
 Without an ask or a proposal, empty output or a nonzero exit drops the run, recording why as its
 `give_up_reason` with `act_next` `runner`.
 
@@ -2398,7 +2421,8 @@ recorded decisions like answered asks. The command gets
 `METRONOME_STAGE=execute`, `METRONOME_ITEM_ID`, `METRONOME_SLICE_ID`, `METRONOME_BRANCH_FILE`,
 `METRONOME_HEAD_FILE`, `METRONOME_SUMMARY_FILE`, and `METRONOME_REPLIES_FILE`. Write the branch name to `METRONOME_BRANCH_FILE`
 and exit zero to submit; push it first when using [`open_pr`](#open-the-pr). Use `metronome ask --run`
-and exit zero after a successful ask to flag the run instead. Otherwise, a missing branch or nonzero
+and exit zero after a successful ask, or write the question to `METRONOME_ASK_FILE` and exit zero, to flag
+the run instead. Otherwise, a missing branch or nonzero
 exit drops the run, recording why (for example `command exited 3`) as its `give_up_reason` with `act_next`
 `runner`.
 
@@ -2418,11 +2442,14 @@ and resolved failure asks). The command gets `METRONOME_STAGE=release`,
 `METRONOME_ITEM_ID`, and `METRONOME_RELEASE_FILE` alongside `METRONOME_BRIEF`. It gets no branch,
 replies, plan or summary file.
 
-Write one `{"outcome":"released","summary":"…","evidence":"…"}` or `{"outcome":"failed","reason":"…"}`
-object to `METRONOME_RELEASE_FILE` and exit zero. In remote mode the status adapter writes the file
-before returning `succeeded`. Either recorded outcome counts as dispatch success.
+Write one `{"outcome":"released","summary":"…","evidence":"…"}`, `{"outcome":"failed","reason":"…"}`,
+`{"outcome":"waiting","wake":{"after":"30m"},"summary":"…","link":"…"}` or
+`{"outcome":"needs_person","ask":"…","link":"…"}` object to `METRONOME_RELEASE_FILE` and exit zero. In
+remote mode the status adapter writes the file before returning `succeeded`. Any recorded outcome counts as
+dispatch success; see [release work](#release-work) for what `waiting` and `needs_person` do.
 A nonzero exit or an empty or invalid file drops the run, recording why as its `give_up_reason` with
-`act_next` `runner`. A `released` report for tier 2 or 3 raises
+`act_next` `runner`, unless the command wrote a question to `METRONOME_ASK_FILE` instead, which flags the
+run. A `released` report for tier 2 or 3 raises
 a verify ask for the item owner. Runners must not sign off or use `metronome release-done`.
 
 ### `refine`
@@ -2445,7 +2472,8 @@ details, criteria and labels), `repos` (the workstream's repositories), `confirm
 answer on the next claim), and after a send-back holds `sent_back`: the `reason`, who sent it back (`by`, `at`) and
 the `decision` they rejected. Address the send-back reason in your next decision. The command gets `METRONOME_STAGE=refine`,
 `METRONOME_ITEM_ID` and `METRONOME_REFINE_FILE` alongside `METRONOME_BRIEF`. It gets no branch, replies,
-plan or summary file. Write one decision object to `METRONOME_REFINE_FILE` and exit zero:
+plan or summary file. Write one decision object to `METRONOME_REFINE_FILE` and exit zero, or write a question
+to `METRONOME_ASK_FILE` instead and exit zero to flag the run:
 
 ```json
 {"outcome":"go","criteria":["Exports CSV"],"owner":"ada","tier":1,"reason":"small and clear"}
@@ -2488,6 +2516,32 @@ On the full-stage board, a person moves a Backlog item into Refine by dropping i
 choosing who refines it: the first free refine runner (the item is left unassigned, clearing any earlier
 assignment), a refine dispatcher, or one of their own runners that [checked in](#runner-check-ins). Choosing a
 runner assigns the item to it, so only that runner's claims take it.
+
+### Asking through a file
+
+Execute, plan, refine and release commands also get `METRONOME_ASK_FILE`, an absolute path to an initially
+empty `ask.json` beside the stage's output file, created afresh for each attempt, including a resumed remote
+run. To ask instead of producing the stage's output, write one JSON object with the fields `metronome ask
+--run` takes and exit zero (in remote mode, the status command writes it before printing `succeeded`):
+
+```json
+{"ask":"answer","question":"Should the export include archived records?","owner":"ada"}
+```
+
+`ask` is `decide`, `answer`, `approve` or `verify`, and `owner` is optional. The wrapper raises the ask with
+`POST /v1/runs/{id}/flag` as the original claimant, using the run token when it holds one and its own
+credentials after a restart, so the service applies the same kinds, limits, validation and owner routing as
+`metronome ask --run`. The run closes as flagged and counts as dispatch success.
+
+The wrapper refuses the file and drops the run without asking, recording why as its `give_up_reason`, when
+it is not one JSON object with only those fields, is not valid UTF-8, is larger than 64 KiB, or contains a
+credential such as a run token or GitHub token; the diagnostic never prints the credential. It also refuses
+an ask written together with the stage's output (`METRONOME_BRANCH_FILE`, `METRONOME_PLAN_FILE`,
+`METRONOME_REFINE_FILE` or `METRONOME_RELEASE_FILE`) and names both files: a run either asks or reports its
+output. The service refusing the ask as invalid also drops the run. An ask for a run that is already closed,
+expired or superseded records nothing, and a retried ask reuses the run's close request ID, so it cannot
+raise a second ask. An empty or missing file changes nothing: commands that call `metronome ask` themselves
+or never write the file behave as before.
 
 ### Rollout runners
 
@@ -2592,8 +2646,8 @@ Hosted remote execute, planning, and release dispatchers can opt in to restart r
 on shutdown. Standalone wrappers do not record recovery information.
 The service stores the task reference and status arguments before polling. The status command must be able to
 run from a fresh run directory with the rebuilt stage-specific brief and current dispatcher environment. Use
-the new `$METRONOME_BRANCH_FILE` for a shipped branch, `$METRONOME_PLAN_FILE` for a plan, or
-`$METRONOME_RELEASE_FILE` for a release report. Do not embed temporary
+the new `$METRONOME_BRANCH_FILE` for a shipped branch, `$METRONOME_PLAN_FILE` for a plan,
+`$METRONOME_RELEASE_FILE` for a release report, or `$METRONOME_ASK_FILE` for a question. Do not embed temporary
 run paths in the task reference or argument vector. Neither may contain a run token, GitHub token or other secret. The
 event log and backups contain the private arguments, but API event views and command results omit them.
 If recovery is refused because the task reference contains a credential or run directory, wrapper
@@ -2610,9 +2664,11 @@ After service restart, matching dispatchers adopt recorded, open runs with a liv
 claiming more work. The stage, actor, workstream, dispatcher name and origin (file or stored) must match,
 as must the revision for a stored dispatcher. The service renews the lease and polls the same task
 without another claim, submit or Metronome run-token issuance. Opted-in dispatchers mint a fresh scoped
-GitHub token for each resumed status poll. The resumed status command cannot raise a run-scoped ask
-itself: it receives no `METRONOME_RUN_TOKEN`. An ask from the remote agent with its original token still flags
-the original run and stops polling. Unmatched runs are left for normal lease expiry; if the task was recorded,
+GitHub token for each resumed status poll. The resumed status command receives no `METRONOME_RUN_TOKEN`;
+to ask on the run it writes the question to `$METRONOME_ASK_FILE` and prints `succeeded`, and the wrapper
+raises the ask on the original run with claimant provenance (see [Asking through a file](#asking-through-a-file)).
+The run closes as flagged and does not count toward `max_failures`. An ask from the remote agent with its
+original token still flags the original run and stops polling. Unmatched runs are left for normal lease expiry; if the task was recorded,
 the close note names it.
 
 For each status call, exit zero and write one line:
@@ -2911,7 +2967,35 @@ Write exactly one of these reports to the release file and exit zero:
 {"outcome":"failed","reason":"Deployment did not pass its health check"}
 ```
 
-Either recorded outcome counts as a successful dispatch operation; the release itself may still have
+When the release stops at a gate the runner cannot pass, such as a manual approval, report that it is
+waiting or that it needs a person instead of reporting a failure:
+
+```json
+{"outcome":"waiting","summary":"Waiting at the production approval gate","link":"https://example.com/pipelines/42/approvals","wake":{"after":"30m"}}
+```
+
+```json
+{"outcome":"needs_person","ask":"Approve the production gate","link":"https://example.com/pipelines/42/approvals"}
+```
+
+These follow Deploy's `waiting` and `needs_person` rules. `wake` holds exactly one of `at` (an RFC 3339
+time) and `after` (a Go duration such as `30m`), between 1 minute and 30 days from the report. `ask` is
+required for `needs_person`. `link` is optional on both, an absolute HTTP(S) URL without credentials of at
+most 500 bytes. `ask`, `link` and `wake` are refused on `released` and `failed`, and slice releases accept
+only `released` and `failed`.
+
+A `waiting` report closes the run, raises no ask and frees the item's Release slot. The item is not
+claimable until the wake time; a claim after it takes a free Release slot again, and is refused while every
+slot is held. A `needs_person` report closes the run and raises one decide ask to the item owner; the item
+keeps its slot and is claimed again once the ask is answered. If the item already has an open ask, no second
+ask is raised. Neither outcome is a failed release: there is no failed-release ask or choice menu, no stall
+is counted, nothing is signed off and the item does not finish. Neither records an approval of the external
+gate. The board shows a waiting release as `waiting` in `release_wait`, and `metronome board` as
+`release waiting until TIME` or `release needs a person: ASK`. The board's **Next step** offers
+`metronome release-done ITEM` until the wake time and the release claim command after it, with finishing by
+hand as the alternative, and the activity feed shows the report as waiting or as needing a person.
+
+Any recorded outcome counts as a successful dispatch operation; the release itself may still have
 failed. A nonzero exit or an empty or invalid file drops the run. In [remote mode](#run-on-a-remote-execution-platform),
 the status adapter writes the report to the current `METRONOME_RELEASE_FILE` before printing `succeeded`.
 The platform statuses `failed REASON` and `cancelled REASON` instead drop the run and count as dispatch
@@ -2920,7 +3004,11 @@ failures, even if the adapter wrote a report. Release does not support `--open-p
 ```sh
 metronome release report --run R7 --outcome released --summary "Deployment verified" --evidence https://example.com/deployments/42
 metronome release report --run R7 --outcome failed --reason "Deployment did not pass its health check"
+metronome release report --run R7 --outcome waiting --wake-after 30m --summary "Waiting at the production approval gate" --link https://example.com/pipelines/42/approvals
+metronome release report --run R7 --outcome needs_person --ask "Approve the production gate" --link https://example.com/pipelines/42/approvals
 ```
+
+`--wake-at TIME` (RFC 3339) replaces `--wake-after` for an absolute wake time.
 
 The wrapper sends `release report` with the fresh claim token on HTTPS or loopback when available.
 After hosted recovery it reports as the original claimant, without a run token or a new claim.

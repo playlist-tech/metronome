@@ -672,6 +672,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("POST /v1/workstreams/{name}/flow-health", command(func(r *http.Request, c call, req flow.PartialFlowHealth) (flow.Result, error) {
 		return eng.SetWorkstreamFlowHealth(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
 	}))
+	mux.HandleFunc("POST /v1/workstreams/{name}/branch-check", command(func(r *http.Request, c call, req flow.PartialBranchCheck) (flow.Result, error) {
+		return eng.SetWorkstreamBranchCheck(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
+	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/merge", command(func(r *http.Request, c call, req flow.PartialMergeSettings) (flow.Result, error) {
 		return eng.SetMergeSettings(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
 	}))
@@ -846,6 +849,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	}))
 	mux.HandleFunc("POST /v1/github/criteria-synced", command(func(r *http.Request, c call, req flow.CriteriaPRSyncedRequest) (flow.Result, error) {
 		return eng.CriteriaPRSynced(r.Context(), c.actor, c.requestID, req)
+	}))
+	mux.HandleFunc("POST /v1/github/submitted-branch", command(func(r *http.Request, c call, req flow.SubmittedBranchRequest) (flow.Result, error) {
+		return eng.SubmittedBranchObserved(r.Context(), c.actor, c.requestID, req)
 	}))
 	mux.HandleFunc("POST /v1/github/review-replies", command(func(r *http.Request, c call, req flow.ReviewRepliesRequest) (flow.Result, error) {
 		return eng.ReviewRepliesPosted(r.Context(), c.actor, c.requestID, req)

@@ -252,6 +252,31 @@ merge requirement.
   blocker metadata cannot establish closure or merge and cannot lift a hold; replacements reset PR-specific
   readiness and must pass current-head checks, review and merge-order evaluation.
   The fork setting grants no permission and does not change review trust or approval rules.
+- Submitted branch check: while a slice is `submitted` with no recorded PR, no adopted PR and no rework, each poll
+  that finds no PR on its branch also reads whether that branch (`slice.branch`) exists in the slice's own
+  repository (`slice.repo`), through the poller's existing GitHub access; a slice pushed to a configured fork is not
+  read. The read is present, missing or unknown.
+  Unknown covers a provider error, a rate limit, an App not installed on the owner, a repository the poller cannot
+  see, and a branch deleted after a PR on it closed or merged; unknown records nothing and never asks (fail closed).
+  Only a PR that ended after the slice was claimed, at the submitted head when one is recorded, makes the read
+  unknown; an earlier PR on a reused branch name leaves the read missing.
+  A slice that has a recorded or adopted PR, is in rework or has merged is never read, so a branch deleted after its
+  PR merged or closed raises nothing. The first missing read records when the branch was first seen missing and asks
+  nothing. A missing read once `branch_check.grace` (default 15 minutes, a setting of its own, not a stall timeout or
+  the base-wait grace) has passed since then raises one `decide` ask to the item owner naming the slice, repository
+  and branch. A present read before then clears the marker without an ask. The ask is one per slice and branch:
+  later rounds and restarts raise no second ask, because the tracker refuses a repeat and replays the marker and its
+  ask from events. It closes by itself, and the marker clears so a later missing read starts again, when the branch
+  is next read as present, and on the housekeeping tick when a PR is recorded or adopted, the slice resubmits on
+  another branch, merges or is dropped, or `branch_check.enabled` is turned off. When the ask closes without an
+  answer (closed by another path or timed out) while the slice still waits for its PR, the next tick clears the
+  marker the same way, so a later missing read starts the grace again and raises a fresh ask. The owner corrects the submission by
+  pushing the work to that branch in that repository or opening its PR there, or answers the ask (from any answer path, including Slack) to send the slice
+  back to Execute as `stalled` with `resume: answered_ask` for another claim. Neither path discards events, runs,
+  the recorded branch or slice history, moves the slice to another repository or searches any other repository.
+  The `workstream_branch_check_set` and `submitted_branch_missing_seen`, `_raised`, `_cleared` and `_sent_back`
+  events are forward-only: a log written before them replays unchanged and raises nothing until a poll reads a
+  branch.
 - Purpose: runners, local or cloud, deliver each slice in isolation.
 - Skills: /build plans first, then implements. /isolate gives each slice its own workspace. /handoff writes progress notes.
 - Context: approved plan, AGENTS.md and repo skills, tool access and sandbox, work claimed through the claim protocol.
@@ -300,7 +325,30 @@ merge requirement.
   Once all PRs merge, a local or remote runner can claim an item holding a slot with a renewable lease
   and report a release with evidence or a failure with a reason. Success needs a separate owner's sign-off
   at tiers 2 and 3; opted-in lower tiers finish on a successful report. Failures, drops and expired
-  leases leave the item holding its slot. Remote status `succeeded` collects a release file and counts either
+  leases leave the item holding its slot. A runner stopped at a gate it cannot pass, such as a manual approval,
+  reports one of two more outcomes, which mirror Deploy's `waiting` and `needs_person` verdicts and reuse their
+  rules. `waiting` carries a wake condition with exactly one of `at` (a time) and `after` (a delay), which must
+  fall between 1 minute and 30 days from the report; the server checks it against its own clock. `needs_person`
+  carries an `ask` for the owner. Either may carry a `link` to the approval or pipeline run, checked like Deploy's
+  link (an absolute HTTP(S) URL without credentials, at most 500 bytes); an ask, link or wake on any other outcome
+  is refused. A `waiting` report closes the run, frees the item's Release slot for the next waiting item, records
+  the wake time on the item (`release_wake`) and raises no ask; the item stays `releasing` and no claim takes it
+  until the wake time passes. A claim after the wake takes a free Release slot again and clears the wake; while
+  every slot is held the claim is refused, and the slot is not reserved for the woken item. Ticks fill freed slots
+  only from the waiting queue, so in a busy workstream a woken release can be passed over until a claim finds a
+  slot free; it can still be finished by hand. A `needs_person`
+  report closes the run and raises one decide ask to the item owner that is not a failed-release ask: it offers no
+  failed-release choices, and if the item already has an open ask no second ask is raised. The item keeps its
+  slot, as after a failure, and the release is claimed again once the ask is answered. Neither outcome counts as
+  a failure: it sets no `release_failure`, raises no failed-release ask and counts no stall. Neither signs the
+  release off, finishes the item, or records an approval of the external gate. Slice releases accept only
+  `released` and `failed`. Two rules differ from Deploy on purpose: a `needs_person` release keeps its slot,
+  because Release holds a WIP slot and Deploy does not, and a woken release competes for a slot rather than
+  being claimable at once. The new report fields and the `release_reported` `wake_at` field are forward-only
+  additions; a log written without them replays to the same state. An older binary replays a `waiting` or
+  `needs_person` report as a successful one, so rolling back across them needs a pre-upgrade backup
+  (see [operations](docs/operations.md)).
+  Remote status `succeeded` collects a release file and counts any
   reported outcome as dispatch success. Platform failure, cancellation, and invalid reports drop the run
   as a dispatch failure. Manual `release-done` is allowed only for the owner of the open ask linked by
   `Item.ReleaseSignoff` or an instance operator. Without an open linked sign-off, the active item owner, distinct recorded
@@ -314,7 +362,9 @@ merge requirement.
   no PR, without creating a run; an automatic claim skips it and claims the next eligible item in the same pass.
   For fully merged items holding a slot, `/v1/board` includes `release_wait`: the open release run,
   the open sign-off ask, `blocked` with the reason the release brief cannot be built, or the fallback that
-  no release runner is dispatching for the workstream. MCP `list_work` shows the blocked reason as the
+  no release runner is dispatching for the workstream. A release that reported `waiting` shows `waiting` with
+  `wake_at`, the report's `link` and summary until it is claimed again, whether or not it holds a slot; the
+  board keeps it in the Release column and the CLI board shows `release waiting until TIME`. MCP `list_work` shows the blocked reason as the
   item's `release_blocked`. The reason is derived from current state, so it needs no event and replay is unchanged.
   The board's Release card shows that line. For those items, the drawer's next step is manual completion
   if a release run is open, otherwise sign-off, an answerable ask, or claiming a release run, in that order.
@@ -3122,6 +3172,12 @@ Both models run at the same time through one claim protocol.
 
 - Cloud runners are dispatched work when the orchestrator claims a free slot on their behalf. Local runners pull work from the engineer's own agent tool.
 - Claim protocol calls: claim (checks the stage WIP limit, grants a lease with a runner id, takes a slot), get_context (returns the context bundle), heartbeat (renews the lease and records progress), flag (sets needs-human with an ask type and question, the slot is kept), submit (links the branch or PR and evidence, moves the item toward Test), release (ends the run on abandon; the slice's slots are freed only when it parks).
+- `metronome run` and `dispatch` give execute, plan, refine and release commands `METRONOME_ASK_FILE`, an
+  initially empty file for one `{"ask","question","owner"}` object. When the command succeeds having written
+  only that file, the wrapper raises the ask through the run's flag call as the original claimant, so the
+  run closes as flagged exactly as after `metronome ask --run`. A malformed, oversized or credential-bearing
+  file, or one written together with a branch, plan, refine decision or release report, is refused and the
+  run is dropped without an ask; an ask for a closed run records nothing.
 - Execution claims skip held slices. An explicit slice claim conflicts and names the open holds and their
   owners. `no_work` lists held slices as `I1.2 held: F4 waiting on pat`.
 - Keeping the tracker current: state comes from runner reports (proposals only), from git and GitHub events (a branch name or a Work-Item commit trailer ties a PR to an item, and PR opened, CI results, and review events move the item), and from leases and timers (a missed heartbeat expires the lease and the slice becomes stalled, as defined in section 4).
@@ -3138,7 +3194,9 @@ Both models run at the same time through one claim protocol.
   issuing a new run token. A resumed planning result is proposed on the original run with claimant provenance,
   without automatic approval or an extra plan revision. A resumed release result uses the original run and
   claimant provenance; a sign-off owner must be distinct from the claimant and reporter. The host status
-  command has no run token and cannot ask on the run; the remote agent can still ask with the original token.
+  command has no run token; it asks on the run by writing the question to `METRONOME_ASK_FILE`, which the
+  wrapper raises on the original run with claimant provenance, closing it as flagged without counting a
+  dispatcher failure. The remote agent can still ask with the original token.
   A superseded run cannot record a late result,
   and counts as a dispatcher failure if already adopted. Unmatched runs expire normally. Removing
   a stored dispatcher releases its recorded runs in the tracker transaction and names the remote task in each

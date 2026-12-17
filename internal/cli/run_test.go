@@ -115,6 +115,16 @@ func runHelper(args []string) (int, error) {
 				return 0, err
 			}
 			args = args[2:]
+		case "refine-decision":
+			if err := os.WriteFile(os.Getenv("METRONOME_REFINE_FILE"), []byte(args[1]), 0o600); err != nil {
+				return 0, err
+			}
+			args = args[2:]
+		case "ask-file":
+			if err := os.WriteFile(os.Getenv("METRONOME_ASK_FILE"), []byte(args[1]), 0o600); err != nil {
+				return 0, err
+			}
+			args = args[2:]
 		case "ask":
 			code := cli.Run(context.Background(), []string{"--server", os.Getenv("METRONOME_URL"), "--as", os.Getenv("METRONOME_ACTOR"), "ask", "--run", os.Getenv("METRONOME_RUN_ID"), "--type", "answer", "--question", args[1]}, os.Stdout, os.Stderr)
 			if code != 0 {

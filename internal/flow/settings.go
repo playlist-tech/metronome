@@ -18,6 +18,7 @@ type WorkstreamDefaults struct {
 	PlanGate    *PlanGate
 	Limits      PartialLimits
 	FlowHealth  PartialFlowHealth
+	BranchCheck PartialBranchCheck
 	FeatureFlag PartialFeatureFlagSettings
 }
 
@@ -54,6 +55,9 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 	if path, err := d.FlowHealth.Check(); issues.Add(path, err) {
 		return WorkstreamDefaults{}
 	}
+	if path, err := d.BranchCheck.Check(); issues.Add(path, err) {
+		return WorkstreamDefaults{}
+	}
 	featureFlag := resolveSettings(featureFlagFields, defaultFeatureFlagSettings, d.FeatureFlag)
 	path, err := d.FeatureFlag.Check()
 	if err == nil {
@@ -85,6 +89,7 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 		PlanGate:    gate,
 		Limits:      selectSettings(limitFields, d.Limits, limits),
 		FlowHealth:  selectSettings(flowHealthFields, flowHealth, resolveSettings(flowHealthFields, defaultFlowHealthSettings, flowHealth)),
+		BranchCheck: selectSettings(branchCheckFields, d.BranchCheck, resolveSettings(branchCheckFields, defaultBranchCheckSettings, d.BranchCheck)),
 		FeatureFlag: selectSettings(featureFlagFields, d.FeatureFlag, featureFlag),
 	}
 }
@@ -366,6 +371,7 @@ func (ws *Workstream) visitSettings(visit func(string, string, func())) {
 	visitSettingGroup(planGateFields, &ws.OwnPlanGate, defaults.PlanGate, visit)
 	visitSettingGroup(limitFields, &ws.OwnLimits, defaults.Limits, visit)
 	visitSettingGroup(flowHealthFields, &ws.OwnFlowHealth, defaults.FlowHealth, visit)
+	visitSettingGroup(branchCheckFields, &ws.OwnBranchCheck, defaults.BranchCheck, visit)
 	visitSettingGroup(featureFlagFields, &ws.OwnFeatureFlag, defaults.FeatureFlag, visit)
 	stages := SettingSourceBuiltIn
 	if ws.OwnStages != nil {
