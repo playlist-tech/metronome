@@ -1481,7 +1481,8 @@ the poll records when it first saw it missing and asks nothing yet; a later poll
 the workstream's [`branch_check.grace`](configuration.md#submitted-branch-check) (default 15 minutes) raises one
 `decide` ask to the item owner naming the slice, repository and branch. Each poll adds a note while it waits. A read
 that fails, is rate limited, cannot see the repository or the App installation, or finds a closed or merged PR on
-the deleted branch records nothing and never asks. The ask is not raised again by later polls or a restart. It closes
+the deleted branch records nothing and never asks. Only a PR that closed or merged after the slice was claimed, at the
+submitted head when one is recorded, counts; a PR from earlier work on a reused branch name does not stop the ask. The ask is not raised again by later polls or a restart. It closes
 by itself when the branch is next read in the repository, and on the next tick when a PR is recorded or adopted,
 the slice resubmits, merges or is dropped, or the check is turned off. To correct the submission, push the work to
 that branch in `slice.repo`, or open its PR there; the poller then links the PR as above. To send the slice back to a

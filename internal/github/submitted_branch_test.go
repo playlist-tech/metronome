@@ -75,9 +75,42 @@ func TestSubmittedBranchReadOutcomes(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fake := &branchFake{ref: test.ref, closed: test.closed}
-			got, err := fake.gh(t).SubmittedBranch(t.Context(), "acme/app", "metronome/I1.1")
+			got, err := fake.gh(t).SubmittedBranch(t.Context(), "acme/app", "metronome/I1.1", github.BranchPRScope{})
 			var terminal *github.TerminalBranchPRError
 			if got != test.want || (err != nil) != test.wantErr || errors.As(err, &terminal) != test.terminal {
+				t.Fatalf("SubmittedBranch = %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestSubmittedBranchCountsOnlyThisSubmissionsClosedPRAsTerminal(t *testing.T) {
+	claimed := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	head := strings.Repeat("b", 40)
+	scope := github.BranchPRScope{Since: claimed, Head: head}
+	pr := func(fields, sha string) func() ([]byte, error) {
+		return func() ([]byte, error) {
+			return []byte(`[{"number":6,"state":"closed",` + fields + `"head":{"ref":"metronome/I1.1","sha":"` + sha + `","repo":{"full_name":"acme/app"}}}]`), nil
+		}
+	}
+	for _, test := range []struct {
+		name     string
+		closed   func() ([]byte, error)
+		want     github.BranchPresence
+		terminal bool
+	}{
+		{"merged after the claim at the submitted head", pr(`"merged_at":"2026-12-01T10:00:00Z","closed_at":"2026-12-01T10:00:00Z",`, head), github.BranchUnknown, true},
+		{"closed unmerged after the claim at the submitted head", pr(`"closed_at":"2026-12-01T10:00:00Z",`, head), github.BranchUnknown, true},
+		{"reused name merged before the claim", pr(`"merged_at":"2026-11-01T00:00:00Z","closed_at":"2026-11-01T00:00:00Z",`, head), github.BranchMissing, false},
+		{"reused name closed unmerged before the claim", pr(`"closed_at":"2026-11-01T00:00:00Z",`, head), github.BranchMissing, false},
+		{"reused name with another head", pr(`"merged_at":"2026-12-01T10:00:00Z","closed_at":"2026-12-01T10:00:00Z",`, strings.Repeat("c", 40)), github.BranchMissing, false},
+		{"closed with no close time", pr(``, head), github.BranchMissing, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fake := &branchFake{ref: notFound, closed: test.closed}
+			got, err := fake.gh(t).SubmittedBranch(t.Context(), "acme/app", "metronome/I1.1", scope)
+			var terminal *github.TerminalBranchPRError
+			if got != test.want || errors.As(err, &terminal) != test.terminal || (err != nil) != test.terminal {
 				t.Fatalf("SubmittedBranch = %q, %v", got, err)
 			}
 		})
@@ -187,7 +220,7 @@ func TestPollRecordsNothingWhenBranchReadIsUnknown(t *testing.T) {
 func TestPollRaisesNothingForBranchDeletedAfterItsPRClosed(t *testing.T) {
 	bp := newBranchPoll(t)
 	bp.fake.closed = func() ([]byte, error) {
-		return []byte(`[{"number":6,"state":"closed","head":{"ref":"metronome/I1.1","repo":{"full_name":"acme/app"}}}]`), nil
+		return []byte(`[{"number":6,"state":"closed","closed_at":"2026-12-01T09:30:00Z","head":{"ref":"metronome/I1.1","repo":{"full_name":"acme/app"}}}]`), nil
 	}
 	for range 3 {
 		res := pollWithoutWrites(t, bp.eng, bp.transport, func() github.PollResult { return bp.poll(t) })
@@ -195,6 +228,22 @@ func TestPollRaisesNothingForBranchDeletedAfterItsPRClosed(t *testing.T) {
 			t.Fatalf("notes = %v", res.Notes)
 		}
 		bp.now = bp.now.Add(time.Hour)
+	}
+}
+
+func TestPollAsksAboutMissingBranchDespiteAnEarlierPROnTheReusedName(t *testing.T) {
+	bp := newBranchPoll(t)
+	bp.fake.closed = func() ([]byte, error) {
+		return []byte(`[{"number":6,"state":"closed","merged_at":"2026-11-01T00:00:00Z","closed_at":"2026-11-01T00:00:00Z","head":{"ref":"metronome/I1.1","repo":{"full_name":"acme/app"}}}]`), nil
+	}
+	bp.poll(t)
+	if slice(t, bp.eng).BranchMissing == nil {
+		t.Fatal("a stale PR on the reused branch name kept the missing branch from being recorded")
+	}
+	bp.now = bp.now.Add(20 * time.Minute)
+	bp.poll(t)
+	if asks := bp.openAsks(); len(asks) != 1 {
+		t.Fatalf("want one ask, got %+v", asks)
 	}
 }
 

@@ -258,6 +258,8 @@ merge requirement.
   read. The read is present, missing or unknown.
   Unknown covers a provider error, a rate limit, an App not installed on the owner, a repository the poller cannot
   see, and a branch deleted after a PR on it closed or merged; unknown records nothing and never asks (fail closed).
+  Only a PR that ended after the slice was claimed, at the submitted head when one is recorded, makes the read
+  unknown; an earlier PR on a reused branch name leaves the read missing.
   A slice that has a recorded or adopted PR, is in rework or has merged is never read, so a branch deleted after its
   PR merged or closed raises nothing. The first missing read records when the branch was first seen missing and asks
   nothing. A missing read once `branch_check.grace` (default 15 minutes, a setting of its own, not a stall timeout or

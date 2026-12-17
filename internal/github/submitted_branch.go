@@ -22,7 +22,7 @@ const (
 )
 
 type BranchReader interface {
-	SubmittedBranch(ctx context.Context, repo, branch string) (BranchPresence, error)
+	SubmittedBranch(ctx context.Context, repo, branch string, scope BranchPRScope) (BranchPresence, error)
 }
 
 type TerminalBranchPRError struct {
@@ -35,7 +35,7 @@ func (e *TerminalBranchPRError) Error() string {
 }
 
 // SubmittedBranch reads whether branch exists in repo. Any read it cannot complete is BranchUnknown with the error.
-func (g GH) SubmittedBranch(ctx context.Context, repo, branch string) (BranchPresence, error) {
+func (g GH) SubmittedBranch(ctx context.Context, repo, branch string, scope BranchPRScope) (BranchPresence, error) {
 	if !ValidRepo(repo) || branch == "" {
 		return BranchUnknown, errors.New("invalid repository or branch")
 	}
@@ -64,11 +64,19 @@ func (g GH) SubmittedBranch(ctx context.Context, repo, branch string) (BranchPre
 		return BranchUnknown, err
 	}
 	for _, candidate := range candidates {
-		if candidate.HeadRef == branch && strings.EqualFold(candidate.HeadRepo, repo) {
+		if candidate.HeadRef == branch && strings.EqualFold(candidate.HeadRepo, repo) && endedForSubmission(candidate, scope) {
 			return BranchUnknown, &TerminalBranchPRError{Repo: repo, Branch: branch, Number: candidate.Number}
 		}
 	}
 	return BranchMissing, nil
+}
+
+func endedForSubmission(candidate BranchPRCandidate, scope BranchPRScope) bool {
+	ended := candidate.MergedAt
+	if ended.IsZero() {
+		ended = candidate.ClosedAt
+	}
+	return staleMerged(BranchPRCandidate{MergedAt: ended, HeadSHA: candidate.HeadSHA}, scope) == ""
 }
 
 func (p Poller) checkSubmittedBranch(ctx context.Context, sl flow.Slice, res *PollResult) {
@@ -80,7 +88,7 @@ func (p Poller) checkSubmittedBranch(ctx context.Context, sl flow.Slice, res *Po
 	if !settings.Enabled || !readable || !sl.BranchCheckApplies() {
 		return
 	}
-	presence, err := reader.SubmittedBranch(ctx, sl.Repo, sl.Branch)
+	presence, err := reader.SubmittedBranch(ctx, sl.Repo, sl.Branch, branchScope(sl))
 	if errors.Is(err, githubapp.ErrNotInstalled) {
 		res.repoError(sl.Repo, sl.ID, err)
 		return
