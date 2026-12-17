@@ -15,6 +15,11 @@ export type PlannedRelease = {
 
 export type DeployEntry = { entry: Item | Slice; status: StageStatus };
 
+export type Blocker = {
+  slice_id: string; kind: 'slice' | 'item'; id: string; ref?: string; item_id?: string; title?: string; status?: string; owner?: string;
+  waiting_for: string; last_moved?: string; behind: number; chain: string[]; end: 'actionable' | 'cycle' | 'missing';
+};
+
 export type Monitor = {
   id: string; name: string; watches: string; cadence: string; lastRun: string; findings: number;
   state: 'healthy' | 'failing' | 'alerting'; stage: string; targets: string[]; notifyError?: string; checks?: string[];
@@ -108,7 +113,9 @@ export function syntheticBoard(base: Board, workstream: string): SyntheticBoard 
   const running = item('in_progress');
   const executing = slice(running, 'running', { holds_execute: true, holds_review: true });
   claim(executing, 'cloud-runner-a', true, 'Running the unit tests for the dispatcher');
-  slice(running, 'queued', { waits_on: [executing.id] });
+  const waiting = slice(running, 'queued', { waits_on: [executing.id] });
+  const blockers: Blocker[] = [{ slice_id: waiting.id, kind: 'slice', id: executing.id, ref: running.ref, item_id: running.id, title: executing.title, status: 'running',
+    owner: running.owner, waiting_for: 'its run to finish', last_moved: at(-41), behind: 1, chain: [executing.id], end: 'actionable' }];
   const running2 = item('in_progress');
   const local = slice(running2, 'running', { holds_execute: true, holds_review: true });
   claim(local, 'laptop-runner', false);
@@ -237,7 +244,7 @@ export function syntheticBoard(base: Board, workstream: string): SyntheticBoard 
 
   const usage = { execute: slices.filter(made => made.holds_execute).length, review: slices.filter(made => made.holds_review).length };
   const workstreams = base.workstreams.map(stream => stream.name === workstream ? { ...stream, usage: { ...stream.usage, ...usage } } : stream);
-  return { board: { ...base, workstreams, items, slices, runs, plan_runs: planRuns, release_runs: [], flags, review_reads: {}, lease_seconds: 600 }, releases, deploys, releaseOf, monitors, finished,
+  return { board: { ...base, workstreams, items, slices, runs, plan_runs: planRuns, release_runs: [], flags, review_reads: {}, lease_seconds: 600, blockers }, releases, deploys, releaseOf, monitors, finished,
     runners: [
       { name: 'cloud-runner', where: 'cloud', note: 'Cloud dispatcher · 2 of 3 slots free' },
       { name: 'cloud-runner-large', where: 'cloud', note: 'Cloud dispatcher for long refinements · 1 of 1 free' },

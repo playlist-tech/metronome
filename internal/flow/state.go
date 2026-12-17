@@ -790,6 +790,8 @@ type State struct {
 	inReviewAt      map[string]time.Time
 	itemStages      map[string]stageMark
 	sliceStages     map[string]stageMark
+	itemMoves       map[string]statusMark
+	sliceMoves      map[string]statusMark
 	waitWorkstream  map[string]string
 	notified        map[string]time.Time
 	reminders       map[string]waitReminderState
@@ -832,6 +834,8 @@ func NewState() *State {
 		inReviewAt:     map[string]time.Time{},
 		itemStages:     map[string]stageMark{},
 		sliceStages:    map[string]stageMark{},
+		itemMoves:      map[string]statusMark{},
+		sliceMoves:     map[string]statusMark{},
 		waitWorkstream: map[string]string{},
 		notified:       map[string]time.Time{},
 		reminders:      map[string]waitReminderState{},

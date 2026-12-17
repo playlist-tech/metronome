@@ -67,6 +67,9 @@ func (a Action) String() string {
 		if r.Trigger == "command" {
 			return fmt.Sprintf("%s rework requested by %s with %s", r.SliceID, r.By, a.CommandText)
 		}
+		if r.Trigger == flow.ReviewTriggerChecks {
+			return fmt.Sprintf("%s failed-checks rework carries %d review comments", r.SliceID, len(r.Comments))
+		}
 		return fmt.Sprintf("%s rework after %d quiet comments", r.SliceID, len(r.Comments))
 	case "review-command":
 		return fmt.Sprintf("%s review command %s by %s recorded", r.SliceID, r.Command.CommandID, r.Command.Author)
