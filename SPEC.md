@@ -5078,6 +5078,24 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   `change` that either sets `on` to true or false, or gives one `variation` to a named `audience` at a `percentage`
   from 0 to 100. Every text field is single-line, without control characters or run credentials, and bounded.
   A request that breaks these rules is refused as `failed` before the provider is called.
+- Audiences: the audience is the name a rollout step already uses (a planned release step's `audience`, an item
+  rollout's `audiences`). The provider's settings map each audience name once, to a group that already exists in the
+  flag system, such as a segment, and every later flag reuses that mapping: the bound `feature_flag` publisher's
+  `audiences` param, a JSON object such as `{"beta":"segment-beta-testers"}` with at most 20 names, each once.
+  The param is read with the provider's audiences limits (at most 20 names, each name and group non-empty,
+  single-line text without control characters or run credentials, at most 200 bytes), so a param breaking them is
+  unreadable as a whole and no mapping from it reaches the provider. Metronome adds the mapped `group` to the
+  targeted `change` it sends. A targeted change whose audience has no mapping, or whose mapping is unreadable, is
+  `failed` before the provider is called; reads, creates, on or off changes and archives, which name no audience,
+  run as before. Metronome never creates or edits a group.
+- Targeting: on a flag Metronome created, the provider adds or updates the targeting for a matched audience itself,
+  with no person involved beyond the confirmations the workstream keeps. A `read` or `change` result may report
+  `targeting`: `added` (only targeting Metronome added), `foreign` (targeting someone else added) or, on `change`
+  only, `segment` (the change would edit a segment). Metronome never alters targeting it did not add: a `done`
+  change reporting `foreign` or `segment` is recorded `failed`, naming the provider. A `done` read reporting
+  `foreign` has its `state` replaced with `cannot be summarised as audience and percentage`.
+- Variations: an item's rollout plan may name `variations`, none or between 2 and 20 distinct nonempty names of at
+  most 100 bytes, and a `create` queued for that flag carries them, so create can set up more than two.
 - Idempotency: every request carries an idempotency key. The provider applies a request once per key: repeating the
   same key with the same arguments returns the first result with no second effect, and the same key with different
   arguments is refused as `failed` with no effect.
@@ -5182,6 +5200,10 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
 - Failure: a failed, unsupported, refused, timed-out, mismatched, incomplete or unreadable result, or a stopped
   confirmation, is recorded failed and raises exactly one decide ask to the item owner naming the action, the flag,
   the environment and the summary. A failed action does not run again, and repeats add no ask.
+- Unsummarised read: a `read` reported `done` whose state is `cannot be summarised as audience and percentage`
+  raises one decide ask to the item owner to confirm the step, recorded as `step_flag` on `feature_flag_reported`.
+  The step is the item, workflow point and occurrence: every other read of the same step (another environment, a
+  replay, a retried report) reuses that ask, so a step gets exactly one. The ask is an ordinary item ask.
 - Record: `feature_flag_queued` and `feature_flag_reported` record who queued and reported the action and when,
   the provider, the result and who confirmed it. The credential appears in no event, log line, ask or brief.
   `feature_flag_queued` and `feature_flag_reported` are forward-only events: an older binary cannot replay a log

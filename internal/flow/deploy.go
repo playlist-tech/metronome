@@ -58,6 +58,7 @@ type StageStatus struct {
 type RolloutPlan struct {
 	Flag        string   `json:"flag,omitempty"`
 	Audiences   []string `json:"audiences,omitempty"`
+	Variations  []string `json:"variations,omitempty"`
 	HealthCheck string   `json:"health_check,omitempty"`
 	Observation string   `json:"observation,omitempty"`
 	Rollback    string   `json:"rollback,omitempty"`
@@ -781,6 +782,7 @@ func (s *State) applyDeploy(e Event) error {
 		} else {
 			plan := *p.Rollout
 			plan.Audiences = slices.Clone(plan.Audiences)
+			plan.Variations = slices.Clone(plan.Variations)
 			it.Rollout = &plan
 		}
 	case EvDeployStarted:

@@ -444,7 +444,7 @@ func renameFieldClassification() map[string]string {
 			RefineDecision.Criteria[] RefineDecision.Reason RefineDecision.Evidence[]
 			RefineSendBack.Reason SendBack.Reason
 			State.FeatureFlagRuns{value}{struct} FeatureFlagRun.Request{struct} FeatureFlagRun.Result{struct} FeatureFlagRequest.Change{struct}
-			FeatureFlagRequest.Key FeatureFlagRequest.Project FeatureFlagRequest.Variations[] FeatureFlagChangeSpec.Audience FeatureFlagChangeSpec.Variation
+			FeatureFlagRequest.Key FeatureFlagRequest.Project FeatureFlagRequest.Variations[] FeatureFlagChangeSpec.Audience FeatureFlagChangeSpec.Group FeatureFlagChangeSpec.Variation
 			FeatureFlagResult.Summary FeatureFlagResult.State FeatureFlagResult.Link FeatureFlagResult.Evidence[] FeatureFlagRun.Refused
 		`,
 		"metadata": `
@@ -488,7 +488,7 @@ func renameFieldClassification() map[string]string {
 			Item.ReleaseReporter Item.ReleaseRunID Item.ReleaseSignoff Item.RetiredCriteria{key}
 			Item.ShelvedReason Item.Slices[] Item.Source Item.SourceOwner
 			DeployRecord.Build DeployRecord.Summary DeployRecord.Recommend DeployRecord.RecommendReason DeployRecord.AutoRunAgain DeployRecord.By DeployRecord.Evidence[] DeployRecord.Failure DeployRecord.Verdict Item.DeployChoices[] Item.DeployFailure Item.DeployRunID Run.DeployItems[]
-			RolloutPlan.Audiences[] RolloutPlan.Flag RolloutPlan.HealthCheck RolloutPlan.Observation RolloutPlan.Rollback
+			RolloutPlan.Audiences[] RolloutPlan.Variations[] RolloutPlan.Flag RolloutPlan.HealthCheck RolloutPlan.Observation RolloutPlan.Rollback
 			StageStatus.By StageStatus.Line StageStatus.Link StageStatus.State
 			WakeCondition.After
 			Item.SourceTargetID Item.Started Item.Status Item.Workstream
@@ -572,8 +572,8 @@ func renameFieldClassification() map[string]string {
 			PartialSubmittedNoPRCheck.Threshold
 			State.itemStages{key} State.sliceStages{key} stageMark.Stage Workstream.flowHealthHeld{key} Workstream.flowHealthHeld{value}{struct} flowHold.ItemID
 			Slice.FeatureFlagHold State.FeatureFlagRuns{key} FeatureFlagRun.ID FeatureFlagRun.Workstream FeatureFlagRun.ItemID FeatureFlagRun.Point FeatureFlagRun.Occurrence
-			FeatureFlagRun.ConfirmFlag FeatureFlagRun.ConfirmedBy FeatureFlagRun.FailureFlag FeatureFlagRun.Provider FeatureFlagRun.QueuedBy FeatureFlagRun.ReportedBy
-			FeatureFlagRequest.Action FeatureFlagRequest.Environment FeatureFlagRequest.IdempotencyKey FeatureFlagResult.Action FeatureFlagResult.Verdict
+			FeatureFlagRun.ConfirmFlag FeatureFlagRun.ConfirmedBy FeatureFlagRun.FailureFlag FeatureFlagRun.StepFlag FeatureFlagRun.Provider FeatureFlagRun.QueuedBy FeatureFlagRun.ReportedBy
+			FeatureFlagRequest.Action FeatureFlagRequest.Environment FeatureFlagRequest.IdempotencyKey FeatureFlagResult.Action FeatureFlagResult.Verdict FeatureFlagResult.Targeting
 			State.itemMoves{key} State.sliceMoves{key} statusMark.Status
 		`,
 	} {

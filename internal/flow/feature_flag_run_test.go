@@ -55,7 +55,7 @@ func newFeatureFlagProvider(t *testing.T, settings flow.PartialFeatureFlagSettin
 	}
 	registry, err := (instance.Config{
 		Commands: []instance.RegisteredCommand{{Name: "acme-flags", Kind: "publish", Command: []string{"acme-flags"}, CredentialEnv: "ACME_FLAGS_TOKEN",
-			Params: []instance.Parameter{{Name: "project", Pattern: "[a-z]+", Required: true}}}},
+			Params: []instance.Parameter{{Name: "project", Pattern: "[a-z]+", Required: true}, {Name: "audiences", Pattern: ".+"}}}},
 		Workstreams: []instance.Workstream{{Name: "default"}},
 	}).LoopPolicy(nil)
 	if err != nil {
@@ -844,4 +844,131 @@ func TestFeatureFlagConfirmFirstActionNeverRunsWithoutConfirm(t *testing.T) {
 			p.wantNoSecret()
 		})
 	}
+}
+
+func TestFeatureFlagUnsummarisedReadRaisesOneConfirmationForTheStep(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging", "production"}},
+	})
+	fake := newFakeFeatureFlags(flow.FeatureFlagActions...)
+	fake.foreign["new-export"] = true
+	runFake := func() int {
+		reported, err := p.h.eng.RunFeatureFlags(ctx(), "flags-loop", "default", allFeatureFlagActions, featureFlagSecret, fake.run)
+		p.h.ok(flow.Result{}, err)
+		return reported
+	}
+	p.item("ACME-1")
+	approveFeatureFlagItem(p.h, "I1", 1)
+	if runFake() != 2 {
+		t.Fatal("the two reads did not run")
+	}
+	confirmations := func() []flow.Flag {
+		var out []flow.Flag
+		for _, f := range p.openAsks(flow.AskDecide) {
+			if f.Subject.ID == "I1" && strings.Contains(f.Question, flow.FeatureFlagUnsummarised) {
+				out = append(out, f)
+			}
+		}
+		return out
+	}
+	asks := confirmations()
+	if len(asks) != 1 || asks[0].Owner != "pat" || len(p.openAsks(flow.AskDecide)) != 1 {
+		t.Fatalf("confirmations = %+v, open asks = %+v", asks, p.openAsks(flow.AskDecide))
+	}
+	for id, run := range p.runs() {
+		if run.Result == nil || !run.Result.Succeeded() || run.Result.State != flow.FeatureFlagUnsummarised || run.StepFlag != asks[0].ID || run.FailureFlag != "" {
+			t.Fatalf("%s recorded %+v (result %+v)", id, run, run.Result)
+		}
+	}
+	p.h.eng = p.h.reload()
+	if runFake() != 0 || len(confirmations()) != 1 || p.runs()["FF2"].StepFlag != asks[0].ID {
+		t.Fatal("replay or a later round changed the step's confirmation")
+	}
+	_, err := p.h.eng.ReportFeatureFlag(ctx(), "flags-loop", "", "FF1", "acme-flags", flow.FeatureFlagResult{Action: flow.FeatureFlagRead, Verdict: flow.VerdictDone, State: "on", Targeting: flow.FeatureFlagTargetingForeign}, "")
+	wantCode(t, err, flow.CodeConflict)
+	if len(confirmations()) != 1 {
+		t.Fatal("a repeated report added an ask")
+	}
+
+	delete(fake.foreign, "new-export")
+	fake.states["new-export"] = "on"
+	p.item("ACME-2")
+	approveFeatureFlagItem(p.h, "I2", 1)
+	if runFake() != 2 {
+		t.Fatal("the reads of a summarisable flag did not run")
+	}
+	for _, f := range p.openAsks(flow.AskDecide) {
+		if f.Subject.ID == "I2" {
+			t.Fatalf("a summarisable read raised %+v", f)
+		}
+	}
+}
+
+func TestFeatureFlagBadAudiencesSettingLeavesUntargetedActionsRunning(t *testing.T) {
+	for name, text := range badFeatureFlagAudiences {
+		t.Run(name, func(t *testing.T) {
+			p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+				Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging", "production"}},
+			})
+			p.h.ok(p.h.eng.SetPublisher(ctx(), "owner", "", "default", "flags", flow.PublisherPatch{SourcePatch: flow.SourcePatch{Params: &map[string]string{"project": "web", "audiences": text}}}))
+			fake := newFakeFeatureFlags(flow.FeatureFlagActions...)
+			fake.states["new-export"] = "on"
+			p.item("ACME-1")
+			approveFeatureFlagItem(p.h, "I1", 1)
+			reported, err := p.h.eng.RunFeatureFlags(ctx(), "flags-loop", "default", allFeatureFlagActions, featureFlagSecret, fake.run)
+			p.h.ok(flow.Result{}, err)
+			if reported != 2 || len(fake.calls) != 2 {
+				t.Fatalf("reported %d, calls %+v", reported, fake.calls)
+			}
+			for id, run := range p.runs() {
+				if run.Result == nil || !run.Result.Succeeded() || run.FailureFlag != "" {
+					t.Fatalf("%s, a read naming no audience, recorded %+v", id, run.Result)
+				}
+			}
+			if asks := p.openAsks(flow.AskDecide); len(asks) != 0 {
+				t.Fatalf("a bad audiences setting raised %+v", asks)
+			}
+		})
+	}
+}
+
+func TestFeatureFlagRolloutPlanNamesItsVariations(t *testing.T) {
+	h := newHarness(t, nil)
+	rollout := &flow.RolloutPlan{Flag: "new-export", Variations: []string{"off", "csv", "xlsx"}}
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat", Rollout: rollout}}))
+	if got := h.item("I1").Rollout; got == nil || strings.Join(got.Variations, ",") != "off,csv,xlsx" {
+		t.Fatalf("rollout = %+v", got)
+	}
+	h.eng = h.reload()
+	if got := h.item("I1").Rollout; got == nil || strings.Join(got.Variations, ",") != "off,csv,xlsx" {
+		t.Fatalf("replayed rollout = %+v", got)
+	}
+	for _, variations := range [][]string{{"on"}, {"on", "on"}, {"on", ""}} {
+		_, err := h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-2", Title: "Export", Owner: "pat", Rollout: &flow.RolloutPlan{Flag: "f", Variations: variations}}})
+		wantCode(t, err, flow.CodeInvalid)
+	}
+}
+
+func TestFeatureFlagRolloutVariationLimitMatchesTheCreateRequest(t *testing.T) {
+	h := newHarness(t, nil)
+	// 50 two-byte characters is 100 bytes: the most a create request takes.
+	widest := strings.Repeat("é", 50)
+	rollout := &flow.RolloutPlan{Flag: "new-export", Variations: []string{"off", widest}}
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat", Rollout: rollout}}))
+	got := h.item("I1").Rollout
+	if got == nil || len(got.Variations) != 2 || got.Variations[1] != widest {
+		t.Fatalf("rollout = %+v", got)
+	}
+	request := flow.FeatureFlagRequest{Action: flow.FeatureFlagCreate, IdempotencyKey: "I1/create", Key: got.Flag, Variations: got.Variations}
+	if err := request.Validate(); err != nil {
+		t.Fatalf("create request from an accepted rollout: %v", err)
+	}
+	// 51 two-byte characters is 51 characters but 102 bytes: the request refuses
+	// it, so intake must too.
+	over := strings.Repeat("é", 51)
+	if err := (flow.FeatureFlagRequest{Action: flow.FeatureFlagCreate, IdempotencyKey: "I2/create", Key: "f", Variations: []string{"off", over}}).Validate(); err == nil {
+		t.Fatal("create request accepted a 102-byte variation")
+	}
+	_, err := h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-2", Title: "Export", Owner: "pat", Rollout: &flow.RolloutPlan{Flag: "f", Variations: []string{"off", over}}}})
+	wantCode(t, err, flow.CodeInvalid)
 }
