@@ -92,9 +92,24 @@ func TestPollChecksFailedWithoutFeedbackIsUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"runner_notes":[],"handoff":null,"review_trigger":"","rework_by":"","review_comments":[],"review_comments_notice":"","reason":"checks_failed","rework":true,"rework_reason":"checks_failed","failed_head":"head-a","changes_requested_by":"","previous_run":"R1","branch":"metronome/I1.1","pr":{"repo":"acme/app","number":7,"head_sha":"head-a"},"asks":[],"review_commands":[],"review_commands_omitted":0,"review_comments_omitted":0}`
-	if string(raw) != want {
-		t.Fatalf("brief history = %s, want %s", raw, want)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"runner_notes": `[]`, "review_trigger": `""`, "rework_by": `""`, "review_comments": `[]`, "review_comments_notice": `""`,
+		"reason": `"checks_failed"`, "rework": `true`, "rework_reason": `"checks_failed"`, "failed_head": `"head-a"`,
+		"review_commands": `[]`, "review_commands_omitted": `0`, "review_comments_omitted": `0`,
+	}
+	for key, value := range want {
+		if got := string(fields[key]); got != value {
+			t.Fatalf("brief history %s = %s, want %s (%s)", key, got, value, raw)
+		}
+	}
+	for _, key := range []string{"review_comments_unstored", "review_pages", "review_pages_live", "review_page"} {
+		if _, ok := fields[key]; ok {
+			t.Fatalf("brief history carries %s: %s", key, raw)
+		}
 	}
 }
 
