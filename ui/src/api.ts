@@ -49,7 +49,7 @@ export async function readUnroutable(after: NonNullable<TeamNotifyUnroutable['ne
 export type MergeHold = { repo: string; pr_number: number; head_sha: string; waits_on_pr: number;
   waits_on_slice: string; reason: string; held_at: string; expires_at: string };
 export type ItemDependency = { ref: string; status: string; waiting: boolean; reason?: string };
-export type ReleaseWait = { kind: string; run_id?: string; runner?: string; flag_id?: string; owner?: string; text: string };
+export type ReleaseWait = { kind: 'slice' | 'waiting' | 'run' | 'verify' | 'blocked' | 'unclaimed'; run_id?: string; runner?: string; flag_id?: string; owner?: string; wake_at?: string; link?: string; text: string };
 type ProposedSlice = { title: string; repo?: string; notes?: string; criteria?: string[]; approvers?: string[]; after?: number[]; after_items?: string[]; replaces?: number };
 export type PlanDecision = { question: string; options?: string[]; assumed: string; affects?: number[] };
 export type DecisionAnswer = { question: string; assumed: string; answer: string; answered_by: string; answered_at: string; affects?: number[] };
@@ -80,7 +80,8 @@ export type Item = CriteriaMetadata & {
   dropped_slices?: string[];
   skipped_stages?: { stage: string; rule: StageSkipRule }[];
   release_wait?: ReleaseWait;
-  last_release?: { outcome: string; reason?: string; summary?: string; evidence?: string };
+  last_release?: { outcome: string; reason?: string; summary?: string; evidence?: string; ask?: string; link?: string };
+  release_wake?: string;
   deploy?: StageStatus; deploy_run?: string; deploy_failure?: string; deploy_choices?: string[];
 };
 export type ApprovalEvidence = { slice_id: string; review_id: string; by: string; kind: string; author_type: string; head_sha: string; can_write: boolean };

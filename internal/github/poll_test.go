@@ -149,6 +149,9 @@ func TestPollDiscoversOpenPRAfterEmptyAndClosedOnlyRounds(t *testing.T) {
 			if args[1] == "graphql" {
 				return requiredNodesPage("abc", `{"__typename":"StatusContext","context":"CI","state":"SUCCESS","isRequired":true}`), nil
 			}
+			if args[1] == "repos/acme/app/git/ref/heads/metronome/I1.1" {
+				return []byte(`{"object":{"sha":"` + strings.Repeat("a", 40) + `"}}`), nil
+			}
 			listCalls++
 			return []byte(listing), nil
 		case "pr":

@@ -116,6 +116,8 @@ Workstreams:
         turn flow-health checks (stopped_loops, stage_age, drop_streak) on or off, choose whether a finding also opens a Backlog item, and set how many dropped runs in a row fire drop_streak (default 3); see docs/configuration.md#flow-health
   workstream set NAME --flow-health-stage-age STAGE=DURATION|off ...
         set the stage_age check's threshold for one stage (off by default); see docs/configuration.md#flow-health
+  workstream set NAME --branch-check on|off --branch-check-grace DURATION
+        turn the submitted-branch check on or off (default on) and set how long a submitted branch may be missing from the slice's repository before the item owner is asked (default 15m); see docs/configuration.md#submitted-branch-check
   workstream set NAME --repos OWNER/NAME,... set or clear planning repositories
   workstream set NAME --groups NAME,...      set or clear workstream groups
   workstream set NAME --stages STAGE,... [--stage-skips "STAGE:max_tier=N,label=NAME,criteria=present|none;..."]
@@ -236,6 +238,8 @@ Runners (the connector operations):
   run --stage release --runner ID [--assigned] [--item I] -- CMD [ARGS...]  report from METRONOME_RELEASE_FILE
   release report --run RUN --outcome released --summary TEXT --evidence URL
   release report --run RUN --outcome failed --reason TEXT
+  release report --run RUN --outcome waiting (--wake-after 30m | --wake-at TIME) [--summary TEXT] [--link URL]
+  release report --run RUN --outcome needs_person --ask TEXT [--summary TEXT] [--link URL]
   run --runner ID [--assigned] [--github-login LOGIN] [--workstream NAME] [--slice S] [--every 5m] -- CMD [ARGS...]  claim, run CMD with its brief, renew, submit or drop
   run --runner ID [--stage execute|refine|plan|release] --remote [--poll 30s] -- SUBMIT [ARGS...]
       Remote release: status writes METRONOME_RELEASE_FILE before succeeded; failed/cancelled REASON drops the run
@@ -1615,6 +1619,14 @@ func itemStatus(it flow.Item, releaseRun flow.Run) string {
 		switch it.LastRelease.Outcome {
 		case "failed":
 			parts = append(parts, "release failed: "+sourceMetadata(it.LastRelease.Reason))
+		case flow.ReleaseOutcomeWaiting:
+			if !it.ReleaseWake.IsZero() {
+				parts = append(parts, "release waiting until "+it.ReleaseWake.UTC().Format(time.RFC3339))
+			} else {
+				parts = append(parts, "release waited")
+			}
+		case flow.ReleaseOutcomeNeedsPerson:
+			parts = append(parts, "release needs a person: "+sourceMetadata(it.LastRelease.Ask))
 		case "released":
 			if it.ReleaseSignoff != "" {
 				parts = append(parts, "released, awaiting sign-off "+it.ReleaseSignoff)
@@ -2174,6 +2186,20 @@ func describeHistory(h briefHistory, reason string) string {
 	}
 }
 
+func writeGiveUpText(text *strings.Builder, label, reason, actNext string) {
+	reason = flow.DisplayGiveUpReason(reason)
+	if reason == "" && actNext == "" {
+		return
+	}
+	if reason == "" {
+		reason = "no reason given"
+	}
+	if actNext != "" {
+		reason += " (act next: " + actNext + ")"
+	}
+	fmt.Fprintf(text, "%s%s\n", label, reason)
+}
+
 func writeHistoryText(text *strings.Builder, h briefHistory) {
 	fmt.Fprintf(text, "resume:    %s\n", describeHistory(h, h.Reason))
 	if h.Rework {
@@ -2249,6 +2275,7 @@ func writeHistoryText(text *strings.Builder, h briefHistory) {
 	if len(previous) > 0 {
 		fmt.Fprintf(text, "previous:  %s\n", strings.Join(previous, ", "))
 	}
+	writeGiveUpText(text, "gave up:   ", h.GiveUpReason, h.ActNext)
 	if len(h.Asks) > 0 {
 		fmt.Fprintln(text, "asks:")
 		for _, ask := range h.Asks {
@@ -2790,6 +2817,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	var rankConfirmAbove, refineConfirmAbove *int
 	var notifyTargets []flow.NotifyTarget
 	var flowHealth flow.PartialFlowHealth
+	var branchCheck flow.PartialBranchCheck
 	noNotify := new(bool)
 	var settings flow.PartialReviewSettings
 	var merge flow.PartialMergeSettings
@@ -2847,6 +2875,17 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		fs.Func("flow-health-threshold", "", func(value string) error {
 			return setFlowHealthThresholdFlag(&flowHealth, value)
 		})
+		fs.Func("branch-check", "", func(value string) error {
+			if value != "on" && value != "off" {
+				return fmt.Errorf("branch-check must be on or off")
+			}
+			branchCheck.Enabled = new(value == "on")
+			return nil
+		})
+		fs.Func("branch-check-grace", "", func(value string) error {
+			branchCheck.Grace = &value
+			return nil
+		})
 		repos = fs.String("repos", "", "")
 		groups = fs.String("groups", "", "")
 		stages = fs.String("stages", "", "")
@@ -2881,6 +2920,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		reposSet, groupsSet, planGateSet, inheritSet, ownerOnClaimSet, planAutoStartSet, rankConfirmSet := false, false, false, false, false, false, false
 		stagesSet, stageSkipsSet, refineConfirmSet, notifySet := false, false, false, false
 		flowHealthFlags := 0
+		branchCheckFlags := 0
 		releaseFlags := 0
 		var release flow.PartialReleaseSettings
 		fs.Visit(func(f *flag.Flag) {
@@ -2916,7 +2956,16 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			if f.Name == "flow-health" || f.Name == "flow-health-open-item" || f.Name == "flow-health-stage-age" || f.Name == "flow-health-threshold" {
 				flowHealthFlags++
 			}
+			if f.Name == "branch-check" || f.Name == "branch-check-grace" {
+				branchCheckFlags++
+			}
 		})
+		if branchCheckFlags > 0 {
+			if fs.NFlag() != branchCheckFlags {
+				return usagef("--branch-check and --branch-check-grace cannot be combined with other settings")
+			}
+			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/branch-check", branchCheck)
+		}
 		if flowHealthFlags > 0 {
 			if fs.NFlag() != flowHealthFlags {
 				return usagef("--flow-health, --flow-health-open-item, --flow-health-stage-age and --flow-health-threshold cannot be combined with other settings")

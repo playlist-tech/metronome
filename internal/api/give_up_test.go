@@ -94,3 +94,95 @@ func TestReleaseRouteRecordsGiveUpReason(t *testing.T) {
 		t.Fatalf("empty release: %+v", r)
 	}
 }
+
+func TestNextBriefHistoryAndRunReadsCarryTheLatestGiveUp(t *testing.T) {
+	eng, err := flow.NewEngine(t.Context(), operatedConfig(), store.NewMemory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(api.Handler(eng))
+	t.Cleanup(server.Close)
+	client := api.Client{BaseURL: server.URL, HTTP: server.Client(), Actor: "runner"}
+	get := func(path string) map[string]any {
+		t.Helper()
+		var out map[string]any
+		if err := client.Get(t.Context(), path, &out); err != nil {
+			t.Fatal(path, err)
+		}
+		return out
+	}
+	giveUp := func(path string, value map[string]any, reason, actNext string) {
+		t.Helper()
+		if value["give_up_reason"] != reason || value["act_next"] != actNext {
+			t.Fatalf("%s: give_up_reason %v act_next %v, want %q %q", path, value["give_up_reason"], value["act_next"], reason, actNext)
+		}
+	}
+	if _, err := eng.SyncBacklog(t.Context(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "item", Owner: "pat", PredictedTier: new(2)}}); err != nil {
+		t.Fatal(err)
+	}
+	claimPlan := func() string {
+		t.Helper()
+		result, err := eng.ClaimPlan(t.Context(), "runner", "", "runner", "", "I1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, ok := flow.PlanClaimFrom(result)
+		if !ok {
+			t.Fatal(result)
+		}
+		return c.RunID
+	}
+	first := claimPlan()
+	if _, err := eng.ReleaseRunGivingUp(t.Context(), "runner", "", first, false, false, flow.GiveUp{Reason: "Need the schema owner to pick a format", ActNext: flow.ActNextOwner}); err != nil {
+		t.Fatal(err)
+	}
+	second := claimPlan()
+	brief := get("/v1/runs/" + second + "/brief")
+	history, _ := brief["history"].(map[string]any)
+	if history["previous_run"] != first {
+		t.Fatalf("plan brief history = %v", history)
+	}
+	giveUp("plan brief", history, "Need the schema owner to pick a format", flow.ActNextOwner)
+	giveUp("plan history", get("/v1/runs/"+second+"/plan-history"), "Need the schema owner to pick a format", flow.ActNextOwner)
+	giveUp("plan run", get("/v1/runs/"+first), "Need the schema owner to pick a format", flow.ActNextOwner)
+	if _, err := eng.ReleaseRun(t.Context(), "runner", "", second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.ProposePlan(t.Context(), "test", "", "I1", []flow.SliceSpec{{Title: "slice", Repo: "acme/app", Approvers: []string{"rev"}}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.ApprovePlan(t.Context(), "pat", "", "I1", nil); err != nil {
+		t.Fatal(err)
+	}
+	claim := func() string {
+		t.Helper()
+		result, err := eng.Claim(t.Context(), "runner", "", "runner", "", "I1.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, ok := flow.ClaimFrom(result)
+		if !ok {
+			t.Fatal(result)
+		}
+		return c.RunID
+	}
+	dropped := claim()
+	if _, err := eng.ReleaseRunGivingUp(t.Context(), "runner", "", dropped, false, false, flow.GiveUp{Reason: "Blocked on access to acme/app", ActNext: flow.ActNextOperator}); err != nil {
+		t.Fatal(err)
+	}
+	next := claim()
+	brief = get("/v1/runs/" + next + "/brief")
+	history, _ = brief["history"].(map[string]any)
+	if history["previous_run"] != dropped || history["reason"] != flow.ResumeDropped {
+		t.Fatalf("execution brief history = %v", history)
+	}
+	giveUp("execution brief", history, "Blocked on access to acme/app", flow.ActNextOperator)
+	giveUp("run history", get("/v1/runs/"+next+"/history"), "Blocked on access to acme/app", flow.ActNextOperator)
+	giveUp("dropped run", get("/v1/runs/"+dropped), "Blocked on access to acme/app", flow.ActNextOperator)
+	if _, err := eng.ReleaseRun(t.Context(), "runner", "", next); err != nil {
+		t.Fatal(err)
+	}
+	last := claim()
+	history, _ = get("/v1/runs/" + last + "/brief")["history"].(map[string]any)
+	giveUp("brief after a release without a reason", history, "", flow.ActNextRunner)
+}

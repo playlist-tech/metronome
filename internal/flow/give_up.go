@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"unicode"
@@ -66,4 +67,28 @@ func AutomaticGiveUp(text string, safe func(string) bool) GiveUp {
 		return GiveUp{Reason: GiveUpReasonWithheld, ActNext: ActNextRunner}
 	}
 	return giveUp
+}
+
+func DisplayGiveUpReason(reason string) string {
+	reason = strings.Map(func(char rune) rune {
+		if unicode.IsControl(char) || char == '\u2028' || char == '\u2029' {
+			return ' '
+		}
+		return char
+	}, strings.ToValidUTF8(reason, ""))
+	return strings.Join(strings.Fields(redactGiveUpReason(reason)), " ")
+}
+
+func (s *State) giveUpOf(runID string) (reason, actNext string) {
+	if r := s.Runs[runID]; r != nil && r.Closed {
+		return DisplayGiveUpReason(r.GiveUpReason), r.ActNext
+	}
+	return "", ""
+}
+
+func (r Run) MarshalJSON() ([]byte, error) {
+	type plain Run
+	shown := plain(r)
+	shown.GiveUpReason = DisplayGiveUpReason(shown.GiveUpReason)
+	return json.Marshal(shown)
 }

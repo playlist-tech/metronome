@@ -553,6 +553,16 @@ type itemView struct {
 	Item   itemDetail   `json:"item"`
 	Slices []flow.Slice `json:"slices"`
 	Asks   []askWork    `json:"asks"`
+	GaveUp []runGiveUp  `json:"gave_up"`
+}
+
+type runGiveUp struct {
+	RunID        string `json:"run_id"`
+	SliceID      string `json:"slice_id,omitempty"`
+	Stage        string `json:"stage,omitempty"`
+	ClosedReason string `json:"closed_reason"`
+	GiveUpReason string `json:"give_up_reason"`
+	ActNext      string `json:"act_next"`
 }
 
 func (s *mcpSession) getItem(ctx context.Context, _ *mcp.CallToolRequest, in itemInput) (*mcp.CallToolResult, any, error) {
@@ -597,6 +607,24 @@ func (s *mcpSession) getItem(ctx context.Context, _ *mcp.CallToolRequest, in ite
 		if !flag.Closed && (flag.Subject == (flow.Subject{Kind: flow.SubjectItem, ID: item.ID}) ||
 			flag.Subject.Kind == flow.SubjectSlice && sliceIDs[flag.Subject.ID]) {
 			view.Asks = append(view.Asks, askWork{ID: flag.ID, Type: flag.Ask, Owner: flag.Owner, Subject: flag.Subject, Question: flag.Question})
+		}
+	}
+	runIDs := []string{item.LastPlanRunID}
+	for _, slice := range view.Slices {
+		runIDs = append(runIDs, slice.LastRunID)
+	}
+	view.GaveUp = []runGiveUp{}
+	for _, id := range runIDs {
+		if id == "" {
+			continue
+		}
+		var run flow.Run
+		if err := s.app.client.Get(ctx, "/v1/runs/"+url.PathEscape(id), &run); err != nil {
+			return s.fail(err)
+		}
+		if run.Closed && (run.GiveUpReason != "" || run.ActNext != "") {
+			view.GaveUp = append(view.GaveUp, runGiveUp{RunID: run.ID, SliceID: run.SliceID, Stage: run.Stage, ClosedReason: run.ClosedReason,
+				GiveUpReason: flow.DisplayGiveUpReason(run.GiveUpReason), ActNext: run.ActNext})
 		}
 	}
 	return s.reply(view)

@@ -117,6 +117,7 @@ type Item struct {
 	ReleaseSignoff      string                     `json:"release_signoff,omitempty"`
 	ReleaseWait         *ReleaseWait               `json:"release_wait,omitempty"`
 	ReleaseFailure      string                     `json:"release_failure,omitempty"`
+	ReleaseWake         time.Time                  `json:"release_wake,omitzero"`
 	PlannedRelease      string                     `json:"planned_release,omitempty"`
 	ProposedRelease     *ReleaseChoice             `json:"proposed_release,omitempty"`
 	LastReleaseRun      string                     `json:"-"`
@@ -409,8 +410,10 @@ type Slice struct {
 	// BaseRed is set while the head's failing required checks are also red on the base branch.
 	BaseRed *BaseRed `json:"base_red,omitempty"`
 	// BaseWait is set while the head's failing required checks are still running on the base branch.
-	BaseWait     *BaseWait     `json:"base_wait,omitempty"`
-	ChecksStreak *ChecksStreak `json:"checks_streak,omitempty"`
+	BaseWait *BaseWait `json:"base_wait,omitempty"`
+	// BranchMissing is set while a submitted slice's branch is read as missing from its repository.
+	BranchMissing *BranchMissing `json:"branch_missing,omitempty"`
+	ChecksStreak  *ChecksStreak  `json:"checks_streak,omitempty"`
 	// ChecksGreenRun is the slice's last run when green checks last cleared the streak.
 	ChecksGreenRun    string      `json:"checks_green_run,omitempty"`
 	ReworkBudgetAsk   string      `json:"rework_budget_ask,omitempty"`
@@ -596,6 +599,8 @@ type SliceHistory struct {
 	FailedHead          string          `json:"failed_head"`
 	ChangesRequestedBy  string          `json:"changes_requested_by"`
 	PreviousRun         string          `json:"previous_run"`
+	GiveUpReason        string          `json:"give_up_reason,omitempty"`
+	ActNext             string          `json:"act_next,omitempty"`
 	Branch              string          `json:"branch"`
 	PR                  *HistoryPR      `json:"pr"`
 	Asks                []HistoryAsk    `json:"asks"`
@@ -807,6 +812,7 @@ func (s *State) sliceHistory(sl *Slice, recorded *ReviewSettings) SliceHistory {
 		Handoff:   s.historyHandoff(item),
 		Decisions: slices.Clone(item.Decisions),
 	}
+	history.GiveUpReason, history.ActNext = s.giveUpOf(sl.LastRunID)
 	for index := range history.Decisions {
 		history.Decisions[index].Affects = slices.Clone(history.Decisions[index].Affects)
 	}
@@ -1389,6 +1395,7 @@ type Workstream struct {
 	OwnReview           PartialReviewSettings        `json:"-"`
 	OwnLimits           PartialLimits                `json:"-"`
 	OwnFlowHealth       PartialFlowHealth            `json:"-"`
+	OwnBranchCheck      PartialBranchCheck           `json:"-"`
 	OwnFeatureFlag      PartialFeatureFlagSettings   `json:"-"`
 	OwnStages           []string                     `json:"-"`
 	StageSkips          []StageSkipRule              `json:"-"`
@@ -1448,6 +1455,7 @@ type WorkstreamView struct {
 	Name             string              `json:"name"`
 	Limits           StageLimits         `json:"limits"`
 	FlowHealth       FlowHealthSettings  `json:"flow_health"`
+	BranchCheck      BranchCheckSettings `json:"branch_check"`
 	FeatureFlag      FeatureFlagSettings `json:"feature_flag"`
 	Usage            StageUsage          `json:"usage"`
 	Stages           []string            `json:"stages"`
@@ -1457,7 +1465,7 @@ type WorkstreamView struct {
 func (s *State) WorkstreamViews() []WorkstreamView {
 	out := make([]WorkstreamView, 0, len(s.Workstreams))
 	for name, ws := range s.Workstreams {
-		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), FlowHealth: ws.FlowHealthSettings(), FeatureFlag: ws.FeatureFlagSettings(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), RefineConfirm: ws.RefineConfirmAboveTier(), Notify: slices.Clone(ws.Notify), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings(), Stages: ws.Stages(), StageSkips: slices.Clone(ws.StageSkips)})
+		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), FlowHealth: ws.FlowHealthSettings(), FeatureFlag: ws.FeatureFlagSettings(), BranchCheck: ws.BranchCheckSettings(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), RefineConfirm: ws.RefineConfirmAboveTier(), Notify: slices.Clone(ws.Notify), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings(), Stages: ws.Stages(), StageSkips: slices.Clone(ws.StageSkips)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
