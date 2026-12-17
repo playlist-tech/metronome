@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/instance"
 	"github.com/jystringfellow/metronome/internal/store"
@@ -24,9 +25,9 @@ func TestStatusAndListWorkShowTheRecordedFeatureFlagWithoutTheCredential(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := operatedConfig()
+	cfg := clienv.OperatedConfig()
 	cfg.Loops = registry
-	clock := newRunClock()
+	clock := clienv.NewRunClock()
 	eng, err := flow.NewEngine(ctx, cfg, store.NewMemory(), clock.Now)
 	if err != nil {
 		t.Fatal(err)
@@ -58,13 +59,13 @@ func TestStatusAndListWorkShowTheRecordedFeatureFlagWithoutTheCredential(t *test
 		t.Fatal(reported, err)
 	}
 
-	e := &env{t: t, http: &http.Client{Transport: handlerTransport{api.Handler(eng)}}, dir: t.TempDir(), clock: clock}
+	e := &env{T: t, HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: api.Handler(eng)}}, Dir: t.TempDir(), Clock: clock}
 	const shown = "new-checkout in web owned by pat, on in qa, https://flags.example.com/acme/new-checkout"
-	board, status, statusJSON := e.ok("pat", "board"), e.ok("pat", "status", "I1"), e.ok("pat", "status", "I1", "--json")
+	board, status, statusJSON := e.OK("pat", "board"), e.OK("pat", "status", "I1"), e.OK("pat", "status", "I1", "--json")
 	if !strings.Contains(board, "feature_flag "+shown) || !strings.Contains(status, "feature_flag: "+shown+"\n") || !strings.Contains(statusJSON, `"feature_flag":{"key":"new-checkout","project":"web","owner":"pat","state":"on in qa"`) {
 		t.Fatalf("the feature_flag is missing:\n%s\n%s\n%s", board, status, statusJSON)
 	}
-	p := startMCP(t, e.deps(), mcpArgs("pat")...)
+	p := startMCP(t, e.Deps(), mcpArgs("pat")...)
 	var work struct {
 		Items []struct {
 			ID          string                  `json:"id"`
