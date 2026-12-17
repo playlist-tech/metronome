@@ -1072,7 +1072,7 @@ func (d *decider) tickPlannedReleases() {
 			d.fillReleaseSlot(r.Workstream)
 		}
 		if r.Rollout != nil && r.Rollout.reachesEveryone() && r.CleanupItem == "" && !r.RolledOutAt.IsZero() && r.Status != PlannedReleaseAbandoned &&
-			d.s.createdFlagCleanup(r.Workstream, r.Rollout.Flag) == nil &&
+			d.s.createdFlagCleanup(r.Workstream, r.Rollout.Flag, false) == nil &&
 			!d.now.Before(r.RolledOutAt.Add(d.s.Workstreams[r.Workstream].ReleaseSettings().cleanupSoak())) {
 			d.fileFlagCleanup(r)
 		}

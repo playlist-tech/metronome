@@ -231,3 +231,80 @@ func TestFeatureFlagDroppedWorkAsksTheOwnerOnce(t *testing.T) {
 		})
 	}
 }
+
+func TestFeatureFlagCleanupBecomesReadyFromAProductionReadAfterItsReleaseIsAbandoned(t *testing.T) {
+	p := createFlagProvider(t, "staging")
+	h := p.h
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Checkout", Owner: "pat", PredictedTier: intp(1), Rollout: &flow.RolloutPlan{Flag: "new-checkout"}}}))
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+	h.ok(h.eng.ProposePlan(ctx(), "test", "", "I1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, ""))
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(2)))
+	p.run()
+	cleanup := p.runs()["FF1"].Cleanup.ItemID
+	p.mode("everyone")
+	h.mergeItem("I1", 80)
+	if p.run() != 1 || p.runs()["FF2"].Result.State != "everyone" {
+		t.Fatalf("the production read = %+v", p.runs()["FF2"])
+	}
+	run := h.claimRelease("runner", "")
+	h.ok(h.eng.ReportRelease(ctx(), "runner", "", run.RunID, releaseFailed))
+	h.sharedRelease(checkoutRollout, "I1")
+	h.ok(h.eng.Tick(ctx()))
+	h.ok(h.eng.ResolveReleaseFailure(ctx(), "pat", "", h.item("I1").ReleaseFailure, flow.ReleaseChoiceDrop, "not needed"))
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Status != flow.PlannedReleaseAbandoned {
+		t.Fatalf("REL1 = %s, want abandoned", r.Status)
+	}
+	p.wantHeld(cleanup)
+	h.clock.advance(168 * time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	if it := h.item(cleanup); it.Status != flow.ItemReady || !strings.Contains(p.runs()["FF1"].Cleanup.Ready, "the provider read everyone in production (FF2)") {
+		t.Fatalf("cleanup item = %s, ready %q", it.Status, p.runs()["FF1"].Cleanup.Ready)
+	}
+}
+
+func TestFeatureFlagRolledOutAcceptsAnOperatorWhoIsNotTheOwnerWithSignIn(t *testing.T) {
+	p := createFlagProvider(t, "staging")
+	p.createdItem("ACME-1", "new-export", 1)
+	cleanup := p.runs()["FF1"].Cleanup.ItemID
+	p.h.cfg.SignIn = true
+	p.h.eng = p.h.reload()
+	if _, err := p.h.eng.ReportFeatureFlagRolledOut(ctx(), "stranger", "", cleanup); flow.CodeOf(err) != flow.CodeForbidden {
+		t.Fatalf("a stranger said the flag is rolled out: %v", err)
+	}
+	p.h.ok(p.h.eng.ReportFeatureFlagRolledOut(ctx(), "operator", "", cleanup))
+	if c := p.runs()["FF1"].Cleanup; c.RolledOutBy != "operator" || c.RolledOutAt.IsZero() {
+		t.Fatalf("cleanup = %+v", c)
+	}
+}
+
+func TestFeatureFlagRecreatedAfterItsCleanupIsDoneFilesANewCleanup(t *testing.T) {
+	p := createFlagProvider(t, "staging")
+	h := p.h
+	soak := "0s"
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", "default", flow.PartialReleaseSettings{CleanupSoak: &soak}))
+	p.createdItem("ACME-1", "new-export", 1)
+	first := p.runs()["FF1"].Cleanup.ItemID
+	h.ok(h.eng.ReportFeatureFlagRolledOut(ctx(), "pat", "", first))
+	h.ok(h.eng.Tick(ctx()))
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-2", Title: "Export again", Owner: "pat", PredictedTier: intp(1), Rollout: &flow.RolloutPlan{Flag: "new-export"}}}))
+	approveFeatureFlagItem(h, h.itemByRef("ACME-2"), 1)
+	p.run()
+	if items := p.cleanupItems(); len(items) != 1 || p.events(flow.EvFeatureFlagCleanupFiled) != 1 {
+		t.Fatalf("a re-create while the first cleanup is open filed more: %+v", items)
+	}
+	approveFeatureFlagItem(h, first, 1)
+	for _, criterion := range h.item(first).Criteria {
+		h.ok(h.eng.RecordCriterionEvidence(ctx(), "pat", "", flow.CriterionEvidenceRequest{ItemID: first, Criterion: criterion, Evidence: "https://ci.example.com/run/1", Source: "ci"}))
+	}
+	h.mergeItem(first, 81)
+	if h.itemStatus(first) != flow.ItemDone {
+		t.Fatalf("first cleanup item is %s", h.itemStatus(first))
+	}
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-3", Title: "Export once more", Owner: "pat", PredictedTier: intp(1), Rollout: &flow.RolloutPlan{Flag: "new-export"}}}))
+	approveFeatureFlagItem(h, h.itemByRef("ACME-3"), 1)
+	p.run()
+	if items := p.cleanupItems(); len(items) != 2 || p.events(flow.EvFeatureFlagCleanupFiled) != 2 {
+		t.Fatalf("a re-create after the first cleanup was done filed %d cleanup items", len(items))
+	}
+}

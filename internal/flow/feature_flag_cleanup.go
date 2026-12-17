@@ -41,10 +41,14 @@ type featureFlagCleanupRef struct {
 	Front  bool   `json:"front,omitempty"`
 }
 
-// createdFlagCleanup is the action whose created flag key in workstream already has its cleanup item.
-func (s *State) createdFlagCleanup(workstream, key string) *FeatureFlagRun {
+// createdFlagCleanup is the action whose created flag key in workstream has a cleanup item; with open, only one that
+// is not yet done or dropped.
+func (s *State) createdFlagCleanup(workstream, key string, open bool) *FeatureFlagRun {
 	for _, run := range s.sortedFeatureFlagRuns() {
 		if run.Cleanup != nil && run.Workstream == workstream && run.Request.Key == key {
+			if it := s.Items[run.Cleanup.ItemID]; open && it != nil && (it.Status == ItemDone || it.Status == ItemDropped) {
+				continue
+			}
 			return run
 		}
 	}
@@ -84,12 +88,12 @@ func (d *decider) fileCreatedFlagCleanup(run *FeatureFlagRun) {
 	key := run.Request.Key
 	it := d.s.Items[run.ItemID]
 	r := d.s.flagRelease(run)
-	if it == nil || d.s.createdFlagCleanup(run.Workstream, key) != nil || r != nil && r.CleanupItem != "" {
+	if it == nil || d.s.createdFlagCleanup(run.Workstream, key, true) != nil || r != nil && r.CleanupItem != "" {
 		return
 	}
 	owner, oldPath, releaseID, waits := it.Owner, fmt.Sprintf("that flag %s guards in %s", key, it.Ref), "", "the provider reports everyone in production or the owner says so"
 	if r != nil {
-		owner, oldPath, releaseID, waits = r.Owner, r.Rollout.OldPath, r.ID, fmt.Sprintf("release %s finishes its rollout or the owner says so", r.ID)
+		owner, oldPath, releaseID, waits = r.Owner, r.Rollout.OldPath, r.ID, fmt.Sprintf("release %s finishes its rollout, the provider reports everyone in production or the owner says so", r.ID)
 	}
 	soak := d.s.Workstreams[run.Workstream].ReleaseSettings().cleanupSoak()
 	itemID := d.addFlagCleanupItem(run.Workstream, "feature_flag:"+run.ID, run.ID+"-flag-cleanup", owner, key, oldPath,
@@ -99,8 +103,8 @@ func (d *decider) fileCreatedFlagCleanup(run *FeatureFlagRun) {
 	d.emit(EvFeatureFlagCleanupFiled, featureFlagCleanupFiled{RunID: run.ID, ItemID: itemID, ReleaseID: releaseID})
 }
 
-// featureFlagRolledOut is when the created flag was first fully rolled out, and how: its release finished its
-// rollout, or with no release the provider read everyone in production, or the owner said so.
+// featureFlagRolledOut is when the created flag was first fully rolled out, and how: the earliest of its release
+// finishing its rollout, the provider reading everyone in production, or the owner saying so.
 func (s *State) featureFlagRolledOut(run *FeatureFlagRun) (time.Time, string) {
 	var at time.Time
 	how := ""
@@ -110,11 +114,8 @@ func (s *State) featureFlagRolledOut(run *FeatureFlagRun) (time.Time, string) {
 		}
 	}
 	consider(run.Cleanup.RolledOutAt, "the owner "+run.Cleanup.RolledOutBy+" said it is fully rolled out")
-	if r := s.flagRelease(run); r != nil {
-		if r.Rollout.reachesEveryone() && r.Status != PlannedReleaseAbandoned {
-			consider(r.RolledOutAt, "release "+r.ID+" finished its rollout")
-		}
-		return at, how
+	if r := s.flagRelease(run); r != nil && r.Rollout.reachesEveryone() && r.Status != PlannedReleaseAbandoned {
+		consider(r.RolledOutAt, "release "+r.ID+" finished its rollout")
 	}
 	for _, read := range s.sortedFeatureFlagRuns() {
 		if read.Workstream == run.Workstream && read.Request.Key == run.Request.Key && read.Request.Action == FeatureFlagRead &&
@@ -181,7 +182,7 @@ func (e *Engine) ReportFeatureFlagRolledOut(ctx context.Context, actor, requestI
 	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
 		return Result{}, fail(CodeForbidden, "a run token cannot report a feature_flag rollout")
 	}
-	ctx = e.requirePermission(ctx, "item-owner", Subject{Kind: SubjectItem, ID: itemID}, "")
+	ctx = e.requirePermission(ctx, "flag-rolled-out", Subject{Kind: SubjectItem, ID: itemID}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		run := d.s.featureFlagCleanupRun(itemID)
 		if run == nil {

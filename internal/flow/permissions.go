@@ -172,7 +172,7 @@ func (e *Engine) requirePermission(ctx context.Context, kind string, subject Sub
 				return nil
 			}
 			return fail(CodeForbidden, "run callbacks require a contributor claimant or workstream owner/operator")
-		case "approve", "send-back", "item-owner", "release-done", "release-choice", "deploy-choice", "set-owner", "evidence":
+		case "approve", "send-back", "item-owner", "release-done", "release-choice", "deploy-choice", "set-owner", "evidence", "flag-rolled-out":
 			allowed := canActAsItemOwner(st, e.cfg, it, actor)
 			if kind == "approve" {
 				allowed = canApprovePlan(st, e.cfg, it, actor)
@@ -182,6 +182,9 @@ func (e *Engine) requirePermission(ctx context.Context, kind string, subject Sub
 			}
 			if kind == "release-done" || kind == "evidence" {
 				allowed = allowed || recordedDistinctApprover(it, actor) || e.cfg.isOperator(actor)
+			}
+			if kind == "flag-rolled-out" {
+				allowed = allowed || e.cfg.isOperator(actor)
 			}
 			if kind == "release-choice" {
 				allowed = canChooseReleaseFailure(st, e.cfg, it, actor)
