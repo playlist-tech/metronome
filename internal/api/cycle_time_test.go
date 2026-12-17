@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -71,24 +72,79 @@ func TestBoardSlicesCarryCycleTimeSplit(t *testing.T) {
 	now = now.Add(2 * time.Minute)
 	post("/v1/github/ready-for-review", red)
 
-	var board api.Board
-	if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
-		t.Fatal(err)
+	board := func() (map[string]*flow.CycleTime, *flow.CycleTimeCounts) {
+		t.Helper()
+		var board api.Board
+		if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
+			t.Fatal(err)
+		}
+		cycles := map[string]*flow.CycleTime{}
+		for _, sl := range board.Slices {
+			cycles[sl.ID] = sl.CycleTime
+		}
+		return cycles, board.CycleTimes
 	}
-	cycles := map[string]*flow.CycleTime{}
-	for _, sl := range board.Slices {
-		cycles[sl.ID] = sl.CycleTime
+	cycles, counts := board()
+	if got := cycles["I1.1"]; got == nil || got.Phase != flow.CyclePhaseWaitingForReviewer || got.Split != nil || !got.ReadyAt.IsZero() || counts != nil {
+		t.Fatalf("an unmerged slice in review must keep its clock running with no split: %+v %+v", got, counts)
 	}
+	if got := cycles["I1.2"]; got == nil || !got.IncompleteRead || got.Split != nil || got.Phase != flow.CyclePhaseWaiting ||
+		!got.PhaseSince.Equal(now.Add(-2*time.Minute)) {
+		t.Fatalf("incomplete-read slice cycle time = %+v", got)
+	}
+
+	now = now.Add(30 * time.Minute)
+	red.By = "merger"
+	post("/v1/github/approved", red)
+	now = now.Add(15 * time.Minute)
+	post("/v1/github/merged", red)
+	unread.By = "pat"
+	post("/v1/github/merged", unread)
+
+	cycles, counts = board()
 	got := cycles["I1.1"]
-	if got == nil || got.WaitingOnCISeconds != 18*60 || got.ReworkRunsSeconds != 20*60 || got.RerunsSeconds != 4*60 ||
-		got.UnattributedSeconds != 2*60 || got.ReadyAt.Sub(got.OpenedAt) != 44*time.Minute || got.IncompleteRead {
+	want := flow.CycleSplit{TotalSeconds: 89 * 60, WaitingOnCISeconds: 18 * 60,
+		FixingFailedChecks:        flow.FailedChecksSplit{Seconds: 24 * 60, ReworkRunsSeconds: 20 * 60, RerunsSeconds: 4 * 60},
+		WaitingForReviewerSeconds: 30 * 60, WaitingForMergeSeconds: 15 * 60, OtherSeconds: 2 * 60}
+	if got == nil || got.Split == nil || *got.Split != want || got.ReadyAt.Sub(got.OpenedAt) != 44*time.Minute ||
+		got.MergedAt.Sub(got.OpenedAt) != 89*time.Minute || got.IncompleteRead || got.Excluded != nil {
 		t.Fatalf("red slice cycle time = %+v", got)
 	}
 	got = cycles["I1.2"]
-	if got == nil || got.WaitingOnCISeconds != 22*60 || got.ReworkRunsSeconds != 0 || got.RerunsSeconds != 0 ||
-		got.UnattributedSeconds != 20*60 || !got.IncompleteRead || !got.ReadyAt.IsZero() ||
-		got.Phase != flow.CyclePhaseWaiting || !got.PhaseSince.Equal(now.Add(-2*time.Minute)) {
-		t.Fatalf("incomplete-read slice cycle time = %+v", got)
+	if got == nil || got.Split != nil || got.Excluded == nil || *got.Excluded != (flow.CycleExclusion{Reason: flow.CycleExcludedUnreadable, Event: flow.EvChecksCompleted}) {
+		t.Fatalf("incomplete-read slice must be excluded, naming the unreadable event: %+v", got)
+	}
+	if counts == nil || counts.Measured != 1 || counts.Excluded != 1 || counts.Unreadable[flow.EvChecksCompleted] != 1 || len(counts.Missing) != 0 {
+		t.Fatalf("board counts = %+v", counts)
+	}
+}
+
+func TestBoardCarriesExactlyOneOpenToMergeMeasurement(t *testing.T) {
+	split := reflect.TypeFor[flow.CycleSplit]()
+	var paths []string
+	var walk func(reflect.Type, string, map[reflect.Type]bool)
+	walk = func(typ reflect.Type, path string, seen map[reflect.Type]bool) {
+		for typ.Kind() == reflect.Pointer || typ.Kind() == reflect.Slice || typ.Kind() == reflect.Array || typ.Kind() == reflect.Map {
+			typ = typ.Elem()
+		}
+		if typ == split {
+			paths = append(paths, path)
+			return
+		}
+		if typ.Kind() != reflect.Struct || seen[typ] {
+			return
+		}
+		seen[typ] = true
+		defer delete(seen, typ)
+		for i := range typ.NumField() {
+			if field := typ.Field(i); field.IsExported() {
+				walk(field.Type, path+"."+field.Name, seen)
+			}
+		}
+	}
+	walk(reflect.TypeFor[api.Board](), "Board", map[reflect.Type]bool{})
+	if len(paths) != 1 || paths[0] != "Board.Slices.CycleTime.Split" {
+		t.Fatalf("the board must carry the open-to-merge split once, on each slice: %v", paths)
 	}
 }
 
@@ -182,10 +238,14 @@ func TestBoardBaseRedClearDuringGuardAskStaysUnattributed(t *testing.T) {
 	base.BaseSHA, base.BaseChecks = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", []flow.BaseCheck{{Name: "lint", State: flow.BaseCheckSuccess}}
 	b.post("/v1/github/base-checks", base)
 	b.now = b.now.Add(6 * time.Minute)
+	pr.Success = true
 	b.post("/v1/github/checks", pr)
+	pr.By = "pat"
+	b.post("/v1/github/merged", pr)
 
 	got := b.cycle("I1.1")
-	if got == nil || got.WaitingOnCISeconds != 3*60 || got.ReworkRunsSeconds != 7*60 || got.RerunsSeconds != 0 || got.UnattributedSeconds != 15*60 {
-		t.Fatalf("guard-ask time moved out of unattributed when the base-red hold cleared: %+v", got)
+	want := flow.CycleSplit{TotalSeconds: 25 * 60, WaitingOnCISeconds: 3 * 60, FixingFailedChecks: flow.FailedChecksSplit{Seconds: 7 * 60, ReworkRunsSeconds: 7 * 60}, OtherSeconds: 15 * 60}
+	if got == nil || got.Split == nil || *got.Split != want {
+		t.Fatalf("guard-ask time moved out of other when the base-red hold cleared: %+v", got)
 	}
 }
