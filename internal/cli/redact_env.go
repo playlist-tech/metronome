@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/jystringfellow/metronome/internal/instance"
 	"github.com/jystringfellow/metronome/internal/processenv"
@@ -75,7 +77,24 @@ func (a *app) captureNotionTokens(profiles []instance.Connector, getenv func(str
 	return tokens
 }
 
+var lastEnvironmentSecrets struct {
+	sync.Mutex
+	environ, secrets []string
+}
+
 func environmentSecrets(environ []string) []string {
+	last := &lastEnvironmentSecrets
+	last.Lock()
+	defer last.Unlock()
+	if last.environ != nil && slices.Equal(environ, last.environ) {
+		return slices.Clone(last.secrets)
+	}
+	secrets := scanEnvironmentSecrets(environ)
+	last.environ, last.secrets = slices.Clone(environ), slices.Clone(secrets)
+	return secrets
+}
+
+func scanEnvironmentSecrets(environ []string) []string {
 	secrets := []string{}
 	for _, entry := range environ {
 		name, secret, ok := strings.Cut(entry, "=")

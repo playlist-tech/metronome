@@ -3,8 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -50,7 +48,7 @@ func (f *repoOwnerApp) minted() map[string][]map[string]string {
 
 func newRepoOwnerApp(t *testing.T, installed map[string]string) *repoOwnerApp {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := appKey()
 	if err != nil {
 		t.Fatal(err)
 	}
