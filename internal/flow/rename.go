@@ -233,6 +233,9 @@ func (s *State) visitRepoFields(visit func(*string, repoFieldKind), seq int64) {
 		if sl.DroppedPRMerged != nil {
 			visit(&sl.DroppedPRMerged.Repo, repoIdentity)
 		}
+		if sl.BranchMissing != nil {
+			visit(&sl.BranchMissing.Repo, repoIdentity)
+		}
 		if sl.Adopted != nil {
 			visit(&sl.Adopted.Repo, repoIdentity)
 		}

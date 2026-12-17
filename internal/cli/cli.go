@@ -116,6 +116,8 @@ Workstreams:
         turn flow-health checks (stopped_loops, stage_age, drop_streak) on or off, choose whether a finding also opens a Backlog item, and set how many dropped runs in a row fire drop_streak (default 3); see docs/configuration.md#flow-health
   workstream set NAME --flow-health-stage-age STAGE=DURATION|off ...
         set the stage_age check's threshold for one stage (off by default); see docs/configuration.md#flow-health
+  workstream set NAME --branch-check on|off --branch-check-grace DURATION
+        turn the submitted-branch check on or off (default on) and set how long a submitted branch may be missing from the slice's repository before the item owner is asked (default 15m); see docs/configuration.md#submitted-branch-check
   workstream set NAME --repos OWNER/NAME,... set or clear planning repositories
   workstream set NAME --groups NAME,...      set or clear workstream groups
   workstream set NAME --stages STAGE,... [--stage-skips "STAGE:max_tier=N,label=NAME,criteria=present|none;..."]
@@ -2780,6 +2782,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	var rankConfirmAbove, refineConfirmAbove *int
 	var notifyTargets []flow.NotifyTarget
 	var flowHealth flow.PartialFlowHealth
+	var branchCheck flow.PartialBranchCheck
 	noNotify := new(bool)
 	var settings flow.PartialReviewSettings
 	var merge flow.PartialMergeSettings
@@ -2837,6 +2840,17 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		fs.Func("flow-health-threshold", "", func(value string) error {
 			return setFlowHealthThresholdFlag(&flowHealth, value)
 		})
+		fs.Func("branch-check", "", func(value string) error {
+			if value != "on" && value != "off" {
+				return fmt.Errorf("branch-check must be on or off")
+			}
+			branchCheck.Enabled = new(value == "on")
+			return nil
+		})
+		fs.Func("branch-check-grace", "", func(value string) error {
+			branchCheck.Grace = &value
+			return nil
+		})
 		repos = fs.String("repos", "", "")
 		groups = fs.String("groups", "", "")
 		stages = fs.String("stages", "", "")
@@ -2871,6 +2885,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		reposSet, groupsSet, planGateSet, inheritSet, ownerOnClaimSet, planAutoStartSet, rankConfirmSet := false, false, false, false, false, false, false
 		stagesSet, stageSkipsSet, refineConfirmSet, notifySet := false, false, false, false
 		flowHealthFlags := 0
+		branchCheckFlags := 0
 		releaseFlags := 0
 		var release flow.PartialReleaseSettings
 		fs.Visit(func(f *flag.Flag) {
@@ -2906,7 +2921,16 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			if f.Name == "flow-health" || f.Name == "flow-health-open-item" || f.Name == "flow-health-stage-age" || f.Name == "flow-health-threshold" {
 				flowHealthFlags++
 			}
+			if f.Name == "branch-check" || f.Name == "branch-check-grace" {
+				branchCheckFlags++
+			}
 		})
+		if branchCheckFlags > 0 {
+			if fs.NFlag() != branchCheckFlags {
+				return usagef("--branch-check and --branch-check-grace cannot be combined with other settings")
+			}
+			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/branch-check", branchCheck)
+		}
 		if flowHealthFlags > 0 {
 			if fs.NFlag() != flowHealthFlags {
 				return usagef("--flow-health, --flow-health-open-item, --flow-health-stage-age and --flow-health-threshold cannot be combined with other settings")

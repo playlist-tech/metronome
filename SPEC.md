@@ -252,6 +252,31 @@ merge requirement.
   blocker metadata cannot establish closure or merge and cannot lift a hold; replacements reset PR-specific
   readiness and must pass current-head checks, review and merge-order evaluation.
   The fork setting grants no permission and does not change review trust or approval rules.
+- Submitted branch check: while a slice is `submitted` with no recorded PR, no adopted PR and no rework, each poll
+  that finds no PR on its branch also reads whether that branch (`slice.branch`) exists in the slice's own
+  repository (`slice.repo`), through the poller's existing GitHub access; a slice pushed to a configured fork is not
+  read. The read is present, missing or unknown.
+  Unknown covers a provider error, a rate limit, an App not installed on the owner, a repository the poller cannot
+  see, and a branch deleted after a PR on it closed or merged; unknown records nothing and never asks (fail closed).
+  Only a PR that ended after the slice was claimed, at the submitted head when one is recorded, makes the read
+  unknown; an earlier PR on a reused branch name leaves the read missing.
+  A slice that has a recorded or adopted PR, is in rework or has merged is never read, so a branch deleted after its
+  PR merged or closed raises nothing. The first missing read records when the branch was first seen missing and asks
+  nothing. A missing read once `branch_check.grace` (default 15 minutes, a setting of its own, not a stall timeout or
+  the base-wait grace) has passed since then raises one `decide` ask to the item owner naming the slice, repository
+  and branch. A present read before then clears the marker without an ask. The ask is one per slice and branch:
+  later rounds and restarts raise no second ask, because the tracker refuses a repeat and replays the marker and its
+  ask from events. It closes by itself, and the marker clears so a later missing read starts again, when the branch
+  is next read as present, and on the housekeeping tick when a PR is recorded or adopted, the slice resubmits on
+  another branch, merges or is dropped, or `branch_check.enabled` is turned off. When the ask closes without an
+  answer (closed by another path or timed out) while the slice still waits for its PR, the next tick clears the
+  marker the same way, so a later missing read starts the grace again and raises a fresh ask. The owner corrects the submission by
+  pushing the work to that branch in that repository or opening its PR there, or answers the ask (from any answer path, including Slack) to send the slice
+  back to Execute as `stalled` with `resume: answered_ask` for another claim. Neither path discards events, runs,
+  the recorded branch or slice history, moves the slice to another repository or searches any other repository.
+  The `workstream_branch_check_set` and `submitted_branch_missing_seen`, `_raised`, `_cleared` and `_sent_back`
+  events are forward-only: a log written before them replays unchanged and raises nothing until a poll reads a
+  branch.
 - Purpose: runners, local or cloud, deliver each slice in isolation.
 - Skills: /build plans first, then implements. /isolate gives each slice its own workspace. /handoff writes progress notes.
 - Context: approved plan, AGENTS.md and repo skills, tool access and sandbox, work claimed through the claim protocol.

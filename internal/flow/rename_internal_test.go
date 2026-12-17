@@ -362,6 +362,7 @@ func renameFieldClassification() map[string]string {
 			Workstream.OwnFlowHealth{struct} Workstream.flowHealthNotices[]{struct} Workstream.flowHealthDrops[]{struct}
 			Workstream.flowHealthFired[]{struct} PartialDropStreakCheck.PartialFlowHealthCheck{struct}
 			WorkstreamDefaults.FlowHealth{struct}
+			Slice.BranchMissing{struct} Workstream.OwnBranchCheck{struct} WorkstreamDefaults.BranchCheck{struct}
 			PartialFlowHealth.StoppedLoops{struct} PartialFlowHealth.StageAge{struct} PartialFlowHealth.DropStreak{struct}
 			PartialStageAgeCheck.PartialFlowHealthCheck{struct} PartialStageAgeCheck.Thresholds{struct}
 			State.itemStages{value}{struct} State.sliceStages{value}{struct}
@@ -374,7 +375,7 @@ func renameFieldClassification() map[string]string {
 			TriageAsk.Repo
  AutoMergeStart.Repo
 			AutoMergeHold.Repo AutoMergeVeto.Repo
-			AdoptedPR.Repo CommandTracking.Repo DroppedPRObservation.Repo HistoryPR.Repo
+			AdoptedPR.Repo CommandTracking.Repo DroppedPRObservation.Repo HistoryPR.Repo BranchMissing.Repo
 			MergeHold.Repo PR.Repo PendingCriteriaSync.Repo PendingReplies.Repo
 			RecordedCommand.Repo ReviewHold.Repo PromotionFailure.Repo ReviewScope.Repo Slice.PushRepo
 			Slice.Repo SliceSpec.Repo State.repoRenames{value} State.repoTargets{value}
@@ -449,7 +450,7 @@ func renameFieldClassification() map[string]string {
 			Refinement.Ask Refinement.DecidedBy Refinement.RefineDecision{struct} Refinement.RunID
 			Item.refineSentBack{struct} Item.lastRefineRunID RefineHistory.PreviousRun RefineHistory.SentBack{struct}
 			RefineSendBack.By RefineSendBack.Decision{struct} SendBack.By SendBack.Kind
-			Slice.FeedbackRule Slice.KeptApprovalHead Slice.ReworkBudgetAsk BaseRed.BaseSHA BaseRed.Checks[] BaseRed.FlagID BaseRed.HeadSHA BaseWait.BaseSHA BaseWait.Checks[] BaseWait.HeadSHA ChecksStreak.AskID ChecksStreak.Checks[] ChecksStreak.HeadSHA ChecksStreak.Signature ChecksStreak.Unread TriageAsk.CommentIDs[] TriageAsk.FlagID TriageAsk.HeadSHA TriageAsk.LatestCommentID
+			Slice.FeedbackRule Slice.KeptApprovalHead Slice.ReworkBudgetAsk BranchMissing.Branch BranchMissing.FlagID BaseRed.BaseSHA BaseRed.Checks[] BaseRed.FlagID BaseRed.HeadSHA BaseWait.BaseSHA BaseWait.Checks[] BaseWait.HeadSHA ChecksStreak.AskID ChecksStreak.Checks[] ChecksStreak.HeadSHA ChecksStreak.Signature ChecksStreak.Unread TriageAsk.CommentIDs[] TriageAsk.FlagID TriageAsk.HeadSHA TriageAsk.LatestCommentID
  AutoMergeAttempt.Outcome AutoMergeHold.AttemptID AutoMergeRecord.ApprovedBy AutoMergeRecord.ApprovedKind
  AutoMergeStart.AttemptID AutoMergeStart.HeadSHA AutoMergeStart.HoldID AutoMergeStart.Method AutoMergeStart.SliceID
 			Run.GitHubLogin RunWindow.Login RunWindow.RunID
@@ -489,7 +490,7 @@ func renameFieldClassification() map[string]string {
 			MergeSettings.OnRedAfterApproval MergeSettings.UpdateBehind PR.ApprovedBy PR.ApprovedKind
 			PR.Approvals[] PR.ReviewDecision PR.ApprovedSHA PR.HeadSHA PR.MergeCommit PR.inReviewSHA
 			PRObservation.State PRRouted.Base PRRouted.Head PRRouted.Teams[]
-			PRUnroutable.Reason PartialMergeSettings.Approvers[] PartialMergeSettings.AutoMergeDelay PartialMergeSettings.ClassicProtection PartialMergeSettings.OnRedBeforeApproval PartialMergeSettings.ReworkBudgetWindow PartialMergeSettings.HoldTimeout
+			PRUnroutable.Reason PartialMergeSettings.Approvers[] PartialMergeSettings.AutoMergeDelay PartialMergeSettings.ClassicProtection PartialMergeSettings.OnRedBeforeApproval PartialMergeSettings.ReworkBudgetWindow PartialMergeSettings.HoldTimeout PartialBranchCheck.Grace
 			PartialMergeSettings.OnBehind PartialMergeSettings.OnConflict PartialMergeSettings.OnRedAfterApproval PartialMergeSettings.UpdateBehind PartialReleaseSettings.ClaimTiers
 			PartialReviewSettings.ApprovalChecks[] PartialReviewSettings.FallbackApprovers[] PartialReviewSettings.Logins[] PartialReviewSettings.PromoteDrafts PartialReviewSettings.PromotionFailures PartialReviewSettings.Resolve PartialReviewSettings.ReadyRequires PartialReviewSettings.RequiredAIReviewers[]
 			PartialReviewSettings.AIReviewerAliases{key} PartialReviewSettings.AIReviewerAliases{value}[]

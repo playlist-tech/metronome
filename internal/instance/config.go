@@ -66,6 +66,7 @@ type WorkstreamDefaults struct {
 	Reminders   *flow.PartialReminders           `json:"reminders"`
 	FlowHealth  *flow.PartialFlowHealth          `json:"flow_health"`
 	FeatureFlag *flow.PartialFeatureFlagSettings `json:"feature_flag"`
+	BranchCheck *flow.PartialBranchCheck         `json:"branch_check"`
 }
 
 func (defaults *WorkstreamDefaults) UnmarshalJSON(data []byte) error {
@@ -95,6 +96,9 @@ func (defaults *WorkstreamDefaults) Flow() (flow.WorkstreamDefaults, error) {
 	if defaults.FlowHealth != nil {
 		settings.FlowHealth = *defaults.FlowHealth
 	}
+	if defaults.BranchCheck != nil {
+		settings.BranchCheck = *defaults.BranchCheck
+	}
 	if defaults.FeatureFlag != nil {
 		settings.FeatureFlag = *defaults.FeatureFlag
 	}
@@ -121,6 +125,9 @@ func (defaults *WorkstreamDefaults) canonical() (*WorkstreamDefaults, error) {
 	}
 	if defaults.FlowHealth != nil {
 		result.FlowHealth = &settings.FlowHealth
+	}
+	if defaults.BranchCheck != nil {
+		result.BranchCheck = &settings.BranchCheck
 	}
 	if defaults.FeatureFlag != nil {
 		result.FeatureFlag = &settings.FeatureFlag
@@ -555,6 +562,9 @@ func (defaults *WorkstreamDefaults) check(issues *validation.Issues) {
 		}
 		if defaults.FlowHealth != nil {
 			settings.FlowHealth = *defaults.FlowHealth
+		}
+		if defaults.BranchCheck != nil {
+			settings.BranchCheck = *defaults.BranchCheck
 		}
 		if defaults.FeatureFlag != nil {
 			settings.FeatureFlag = *defaults.FeatureFlag
