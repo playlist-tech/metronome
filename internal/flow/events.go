@@ -314,6 +314,8 @@ type runClosed struct {
 	ItemID           string             `json:"item_id,omitempty"`
 	HandoffID        string             `json:"handoff_id,omitempty"`
 	Head             string             `json:"head_sha,omitempty"`
+	GiveUpReason     string             `json:"give_up_reason,omitempty"`
+	ActNext          string             `json:"act_next,omitempty"`
 }
 
 type sliceRef struct {
@@ -1406,6 +1408,9 @@ func (s *State) apply(e Event) error {
 		r.ClosedAt = e.At
 		if p.Note != "" {
 			r.LastNote = p.Note
+		}
+		if p.Reason == CloseReleased {
+			r.GiveUpReason, r.ActNext = redactGiveUpReason(p.GiveUpReason), p.ActNext
 		}
 		if r.Stage == "deploy" {
 			if err := s.applyDeployRunClosed(r, p.Reason, p.Interrupted); err != nil {

@@ -3568,6 +3568,17 @@ including before replay resolution. The run must be skill-bound. Text must be va
 it. A successful report releases the run and records a digest-deduplicated `skill_fetch_failed` in
 one batch. Existing empty/bodyless releases remain valid. Released work can be claimed again.
 
+`POST /v1/runs/{id}/release` also accepts an optional `give_up_reason` and `act_next` from any caller
+allowed to release the run; `metronome drop RUN --reason TEXT --act-next VALUE` and MCP `drop_work`
+`reason`/`act_next` post them. The reason is trimmed and must then be one UTF-8 line of at most 500
+bytes without control characters, run tokens, GitHub credentials (it must pass credential redaction
+unchanged) or values the configured identity check refuses. `act_next` is `runner`, `owner` or
+`operator`, defaulting to `runner`. Either failing is a 400 that never reflects the text and leaves the
+run open. Both ride on the `run_closed` event as omitempty `give_up_reason`/`act_next` and are stored on
+the run, redacted again on store, so a run read returns them redacted. A release with neither records an
+empty reason and `runner`; a `run_closed` event recorded without them replays unchanged. They are
+information only and change no resume, slot, hold or gate behaviour.
+
 Runners use a capped streaming HTTP client with HTTPS credential rules and no redirects. The
 compressed cache publishes atomically by digest after validation; every hit revalidates content.
 `internal/skill` validates and unpacks a fresh directory per run with compressed/expanded/entry caps.

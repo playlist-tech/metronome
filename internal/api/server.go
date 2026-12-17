@@ -790,10 +790,8 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		return s.submit(r, c, req)
 	}))
 	mux.HandleFunc("POST /v1/runs/{id}/release", command(func(r *http.Request, c call, req ReleaseRequest) (flow.Result, error) {
-		if req.Interrupted {
-			return eng.ReleaseRunInterrupted(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.RemoteTerminated, req.SkillFetchError)
-		}
-		return eng.ReleaseRunWith(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.RemoteTerminated, req.SkillFetchError)
+		giveUp := flow.GiveUp{Reason: req.GiveUpReason, ActNext: req.ActNext}
+		return eng.ReleaseRunGivingUp(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.RemoteTerminated, req.Interrupted, giveUp, req.SkillFetchError)
 	}))
 	mux.HandleFunc("POST /v1/github/adopt", command(func(r *http.Request, c call, req AdoptRequest) (flow.Result, error) {
 		return eng.AdoptPR(r.Context(), c.actor, c.requestID, req)
@@ -1699,6 +1697,8 @@ type ReleaseRequest struct {
 	RemoteTerminated bool   `json:"remote_terminated,omitempty"`
 	Interrupted      bool   `json:"interrupted,omitempty"`
 	SkillFetchError  string `json:"skill_fetch_error,omitempty"`
+	GiveUpReason     string `json:"give_up_reason,omitempty"`
+	ActNext          string `json:"act_next,omitempty"`
 }
 
 func (req *ReleaseRequest) UnmarshalJSON(data []byte) error {
