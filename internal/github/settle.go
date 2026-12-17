@@ -51,3 +51,16 @@ func (snap *Snapshot) settled(sl flow.Slice, status flow.SliceStatus, mergeable 
 	note("checks failed on %s; rework push held: %s", short(snap.HeadSHA), detail)
 	return false
 }
+
+func (snap *Snapshot) behindSettled(sl flow.Slice, note func(string, ...any)) bool {
+	verdict, detail := snap.settle(sl)
+	switch verdict {
+	case flow.SettleWait:
+		note("behind base at %s; rework push held: %s", short(snap.HeadSHA), detail)
+		return false
+	case flow.SettleUnread:
+		note("behind base at %s; rework push held: %s; no push", short(snap.HeadSHA), detail)
+		return false
+	}
+	return true
+}

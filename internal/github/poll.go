@@ -540,6 +540,11 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 	}
 	actions, notes := reconcileInPhase(sl, snap, settings, review, discovered, phaseLifecycle)
 	res.Notes = append(res.Notes, notes...)
+	if snap != nil && snap.State == PROpen && !snap.ChecksRead && snap.behind() && settings.OnBehind == "rework" {
+		if ref := FormatPRRef(snap.Repo, snap.Number); !slices.Contains(res.RequiredChecksUnavailable, ref) {
+			res.RequiredChecksUnavailable = append(res.RequiredChecksUnavailable, ref)
+		}
+	}
 	open := snap != nil && snap.State == PROpen
 	var held *Action
 	for index, action := range actions {

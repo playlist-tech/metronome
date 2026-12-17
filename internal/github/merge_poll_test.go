@@ -228,6 +228,7 @@ type checksPollFixture struct {
 	approved      bool
 	draft         bool
 	conflicting   bool
+	behind        bool
 	head          string
 	state         string
 	engine        *flow.Engine
@@ -259,6 +260,9 @@ func newChecksPollFixture(t *testing.T) *checksPollFixture {
 			mergeable, mergeState := "MERGEABLE", "UNSTABLE"
 			if fixture.conflicting {
 				mergeable, mergeState = "CONFLICTING", "DIRTY"
+			}
+			if fixture.behind {
+				mergeState = "BEHIND"
 			}
 			state := fixture.state
 			if state == "" {
@@ -2030,5 +2034,40 @@ func TestPollTopLevelFixDoesNotExemptMergeThreads(t *testing.T) {
 				t.Fatal(sl)
 			}
 		})
+	}
+}
+
+func TestPollBehindBaseReworkWaitsForRequiredChecks(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("SUCCESS", buildFailureAt)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks", "ready-for-review")
+	policy := "rework"
+	result, err := fixture.engine.SetMergeSettings(t.Context(), "operator", "", "default", flow.PartialMergeSettings{OnBehind: &policy})
+	must(t, result, err)
+	fixture.behind = true
+
+	fixture.unavailable = true
+	unread := pollMerge(t, fixture.poller)
+	wantRecorded(t, unread)
+	if !slices.Equal(unread.RequiredChecksUnavailable, []string{"acme/app#7"}) || !strings.Contains(strings.Join(unread.Notes, "\n"), "rework push held") || !strings.Contains(strings.Join(unread.Notes, "\n"), "no push") {
+		t.Fatal(unread)
+	}
+
+	fixture.unavailable = false
+	saved := fixture.nodes
+	fixture.nodes = `{"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","startedAt":"2026-12-01T09:00:00Z","isRequired":true,"checkSuite":{"workflowRun":{"databaseId":47120291675,"workflow":{"name":"CI"}}}}`
+	running := pollMerge(t, fixture.poller)
+	wantRecorded(t, running)
+	if len(running.RequiredChecksUnavailable) != 0 || !strings.Contains(strings.Join(running.Notes, "\n"), "still running (build)") {
+		t.Fatal(running)
+	}
+	if current := slice(t, fixture.engine); current.Status != flow.SliceInReview {
+		t.Fatal(current)
+	}
+
+	fixture.nodes = saved
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-rework")
+	if current := slice(t, fixture.engine); current.Status != flow.SliceQueued || current.ReworkReason != flow.ResumeBehindBase {
+		t.Fatal(current)
 	}
 }

@@ -268,11 +268,12 @@ names the PR.
 If a failing required check is also red on the PR's base branch, Metronome raises one ask to the item owner per base
 head and check and queues no rerun and no rework while the base stays red; the ask clears when the base check turns
 green or the PR head moves. If the base result cannot be read, nothing is rerun or queued and poll health names the PR.
-
-A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. A base-red hold is never pushed past. If the required set cannot be read, no push starts and poll health names the PR.
 Only a conclusive base failure counts as red; a cancelled, timed-out or stale base run does not hold the PR's failure.
 A base result Metronome has seen still running for 15 minutes, counted from the first poll that saw it, gets the same hold and one ask to the owner, and poll
 health names the PR until the base result completes or the PR head moves.
+
+A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. A base-red hold is never pushed past. If the required set cannot be read, no push starts and poll health names the PR.
+
 After `--rework-run-cap` rework runs (default 2) leave the same required checks failing with the same failure
 signature, pushed commits or not, Metronome queues no further rework and asks the owner once; `--rework-budget N`
 with `--rework-budget-window DURATION` (default off, 24h) caps the rework runs a slice may start in a rolling window.

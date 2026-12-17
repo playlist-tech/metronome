@@ -1,6 +1,8 @@
 package github
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -131,4 +133,56 @@ func TestApplyRequiredChecksReportsRunningRequiredChecks(t *testing.T) {
 	if !snap.ChecksRead || snap.HeadChecks != ChecksFailure || strings.Join(snap.RequiredPending, ",") != "build" || strings.Join(snap.FailingChecks, ",") != "unit" {
 		t.Fatal(snap)
 	}
+}
+
+func TestReconcileHoldsBehindBaseReworkUntilRequiredChecksSettle(t *testing.T) {
+	settings := flow.MergeSettings{OnConflict: "rework", OnBehind: "rework", OnRedAfterApproval: "rework"}
+	for _, approved := range []bool{false, true} {
+		for _, test := range []struct {
+			name   string
+			checks Checks
+			edit   func(*Snapshot)
+			rework bool
+			held   string
+		}{
+			{"required check running", ChecksPending, func(s *Snapshot) { s.RequiredPending = []string{"build"} }, false, "build"},
+			{"required set terminal", ChecksSuccess, func(*Snapshot) {}, true, ""},
+			{"unreadable required set", ChecksSuccess, func(s *Snapshot) { s.ChecksRead = false }, false, "no push"},
+		} {
+			t.Run(fmt.Sprintf("approved=%t/%s", approved, test.name), func(t *testing.T) {
+				sl := inReview("aaa")
+				if approved {
+					sl.Status, sl.PR.ApprovedSHA = flow.SliceApproved, "aaa"
+				}
+				snap := settleSnap(test.checks, nil, nil, nil)
+				test.edit(snap)
+				actions, notes := ReconcileWith(sl, snap, settings)
+				if got := slices.Contains(events(actions), "pr-rework"); got != test.rework {
+					t.Fatal(actions, notes)
+				}
+				if test.rework && actions[len(actions)-1].Request.Reason != flow.ResumeBehindBase {
+					t.Fatal(actions)
+				}
+				joined := strings.Join(notes, "\n")
+				if !test.rework && (!strings.Contains(joined, "behind base at aaa; rework push held") || !strings.Contains(joined, test.held)) {
+					t.Fatal(notes)
+				}
+			})
+		}
+	}
+
+	t.Run("every failure is the code's", func(t *testing.T) {
+		snap := settleSnap(ChecksFailure, []string{"policy"}, []string{"build"}, []string{"policy"})
+		actions, notes := ReconcileWith(inReview("aaa"), snap, settings)
+		if len(actions) != 1 || actions[0].Event != "pr-rework" || actions[0].Request.Reason != flow.ResumeBehindBase {
+			t.Fatal(actions, notes)
+		}
+	})
+	t.Run("a re-runnable failure waits for running checks", func(t *testing.T) {
+		snap := settleSnap(ChecksFailure, []string{"unit"}, []string{"build"}, nil)
+		actions, notes := ReconcileWith(inReview("aaa"), snap, settings)
+		if len(actions) != 0 || !strings.Contains(strings.Join(notes, "\n"), "rework push held") {
+			t.Fatal(actions, notes)
+		}
+	})
 }
