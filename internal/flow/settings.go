@@ -140,6 +140,29 @@ func scalarSetting[Partial, Value any, Field comparable](name string, own func(*
 	return setting(name, own, value, func(before, after Field) bool { return before == after })
 }
 
+// storedDefaultSetting stores its default as the zero value but selects it as the effective value, which validates again.
+func storedDefaultSetting[Partial, Value any, Field comparable](name string, own func(*Partial) **Field, value func(*Value) *Field, effective Field) settingField[Partial, Value] {
+	field := scalarSetting(name, own, value)
+	var stored Field
+	field.save = func(partial *Partial, snapshot *Value) {
+		saved := *value(snapshot)
+		if saved == stored {
+			saved = effective
+		}
+		*own(partial) = &saved
+	}
+	field.overlay = func(snapshot *Value, partial *Partial) {
+		if set := *own(partial); set != nil {
+			overlaid := *set
+			if overlaid == effective {
+				overlaid = stored
+			}
+			*value(snapshot) = overlaid
+		}
+	}
+	return field
+}
+
 func reviewTrustField() settingField[PartialReviewSettings, ReviewSettings] {
 	trust := scalarSetting("review.trust", func(p *PartialReviewSettings) **string { return &p.Trust }, func(s *ReviewSettings) *string { return &s.Trust })
 	logins := setting("", func(p *PartialReviewSettings) **[]string { return &p.Logins }, func(s *ReviewSettings) *[]string { return &s.Logins }, slices.Equal[[]string])
@@ -203,6 +226,9 @@ var mergeFields = []settingField[PartialMergeSettings, MergeSettings]{
 	scalarSetting("merge.hold_timeout", func(p *PartialMergeSettings) **string { return &p.HoldTimeout }, func(s *MergeSettings) *string { return &s.HoldTimeout }),
 	scalarSetting("merge.land_before_dependents", func(p *PartialMergeSettings) **bool { return &p.LandBeforeDependents }, func(s *MergeSettings) *bool { return &s.LandBeforeDependents }),
 	scalarSetting("merge.classic_protection", func(p *PartialMergeSettings) **string { return &p.ClassicProtection }, func(s *MergeSettings) *string { return &s.ClassicProtection }),
+	storedDefaultSetting("merge.rework_run_cap", func(p *PartialMergeSettings) **int { return &p.ReworkRunCap }, func(s *MergeSettings) *int { return &s.ReworkRunCap }, DefaultReworkRunCap),
+	scalarSetting("merge.rework_budget", func(p *PartialMergeSettings) **int { return &p.ReworkBudget }, func(s *MergeSettings) *int { return &s.ReworkBudget }),
+	storedDefaultSetting("merge.rework_budget_window", func(p *PartialMergeSettings) **string { return &p.ReworkBudgetWindow }, func(s *MergeSettings) *string { return &s.ReworkBudgetWindow }, DefaultReworkBudgetWindow.String()),
 }
 
 var releaseFields = []settingField[PartialReleaseSettings, ReleaseSettings]{

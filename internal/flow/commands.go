@@ -1429,6 +1429,9 @@ func (e *Engine) claimSlice(ctx context.Context, actor, requestID, runnerID, wor
 			if message := d.s.blockMessage(chosen, true); message != "" {
 				return fail(CodeConflict, "slice %s %s", chosen.ID, message)
 			}
+			if stop := d.s.ReworkStop(chosen, d.now); stop != "" {
+				return fail(CodeConflict, "slice %s %s", chosen.ID, reworkStopMessage(stop))
+			}
 			if err := fits(chosen); err != nil {
 				return err
 			}
@@ -1440,6 +1443,9 @@ func (e *Engine) claimSlice(ctx context.Context, actor, requestID, runnerID, wor
 					continue
 				}
 				if workstream != "" && sl.Workstream != workstream {
+					continue
+				}
+				if d.s.ReworkStop(sl, d.now) != "" {
 					continue
 				}
 				err := fits(sl)
@@ -1466,6 +1472,8 @@ func (e *Engine) claimSlice(ctx context.Context, actor, requestID, runnerID, wor
 								}
 							} else if message := d.s.blockMessage(sl, false); message != "" {
 								waiting = append(waiting, sl.ID+" "+message)
+							} else if stop := d.s.ReworkStop(sl, d.now); stop != "" {
+								waiting = append(waiting, sl.ID+" "+reworkStopMessage(stop))
 							}
 						}
 					}
@@ -1830,6 +1838,8 @@ func (e *Engine) PROpened(ctx context.Context, actor, requestID, sliceID, repo s
 		d.closeReviewAsks(sl.ID, reason)
 		d.closeReplyAsks(sl.ID, reason)
 		if sl.PR != nil && (sl.PR.Repo != repo || sl.PR.Number != number || sl.PR.HeadSHA != headSHA) {
+			d.clearBaseRed(sl, "PR head moved")
+			d.clearBaseWait(sl, "PR head moved")
 			if autoMergeInFlight(sl) {
 				d.finishAutoMergeHold(sl, reason)
 			}
@@ -1871,13 +1881,19 @@ func (e *Engine) ChecksCompletedWith(ctx context.Context, actor, requestID, slic
 }
 
 func (e *Engine) ChecksCompletedWithDetail(ctx context.Context, actor, requestID, sliceID, headSHA string, success, ready bool, detail string) (Result, error) {
+	return e.ChecksCompletedObserved(ctx, actor, requestID, sliceID, headSHA, success, ready, detail, nil)
+}
+
+// ChecksCompletedObserved records the head's check result with the provider's report of the failing required checks
+// and their failure signature, which the rework run cap compares across rework runs.
+func (e *Engine) ChecksCompletedObserved(ctx context.Context, actor, requestID, sliceID, headSHA string, success, ready bool, detail string, failing *FailingChecks) (Result, error) {
 	ctx = e.requirePermission(ctx, "github", Subject{}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		sl, err := d.sliceWithPR(sliceID)
 		if err != nil {
 			return err
 		}
-		if detail != "" && success {
+		if (detail != "" || failing != nil) && success {
 			return fail(CodeInvalid, "a checks detail needs failing checks")
 		}
 		if err := ValidateReplyNotes([]ReviewReply{{Note: detail}}); err != nil {
@@ -1885,6 +1901,16 @@ func (e *Engine) ChecksCompletedWithDetail(ctx context.Context, actor, requestID
 		}
 		if headSHA != sl.PR.HeadSHA {
 			return fail(CodeConflict, "checks are for %s but the PR head is %s", headSHA, sl.PR.HeadSHA)
+		}
+		if !success && sl.BaseRedHeld(headSHA) {
+			return fail(CodeConflict, "required checks at %s are also red on the base branch; no rework is queued while the base stays red", headSHA)
+		}
+		if success {
+			d.checksTurnedGreen(sl)
+			d.clearBaseRed(sl, "required checks are green")
+			d.clearBaseWait(sl, "required checks are green")
+		} else {
+			d.observeFailingChecks(sl, headSHA, failing)
 		}
 		if !success {
 			if sl.keptApproval.Standing {
@@ -1895,7 +1921,7 @@ func (e *Engine) ChecksCompletedWithDetail(ctx context.Context, actor, requestID
 			d.closeReplyAsks(sl.ID, "PR checks failed")
 			d.closeTriageAsk(sl, "PR checks failed")
 		}
-		d.emit(EvChecksCompleted, checksCompleted{SliceID: sl.ID, HeadSHA: headSHA, Success: success, Ready: success && ready, Detail: detail})
+		d.emit(EvChecksCompleted, checksCompleted{SliceID: sl.ID, HeadSHA: headSHA, Success: success, Ready: success && ready, Detail: detail, Failing: normalizeFailing(failing)})
 		return nil
 	})
 }
@@ -1967,6 +1993,7 @@ func (e *Engine) ReworkFixedWith(ctx context.Context, actor, requestID, sliceID,
 			if by != "" {
 				return fail(CodeConflict, "nothing was pushed to %s; a green rerun on the failed head returns slice %s to review without a pusher, so leave out --by", headSHA, sl.ID)
 			}
+			d.checksTurnedGreen(sl)
 			d.emit(EvChecksCompleted, checksCompleted{SliceID: sl.ID, HeadSHA: headSHA, Success: true})
 			d.emit(EvReworkFixed, reworkFixed{SliceID: sl.ID, HeadSHA: headSHA, AnyTime: true})
 			return nil
@@ -1975,6 +2002,7 @@ func (e *Engine) ReworkFixedWith(ctx context.Context, actor, requestID, sliceID,
 			d.withdrawApproval(sl, headSHA)
 		}
 		d.closeTriageAsk(sl, "rework fixed")
+		d.checksTurnedGreen(sl)
 		d.emit(EvPROpened, prOpened{SliceID: sl.ID, Repo: repo, Number: number, HeadSHA: headSHA, AnyTime: true})
 		d.emit(EvChecksCompleted, checksCompleted{SliceID: sl.ID, HeadSHA: headSHA, Success: true})
 		d.emit(EvReworkFixed, reworkFixed{SliceID: sl.ID, HeadSHA: headSHA, By: by})
@@ -2009,6 +2037,7 @@ func (d *decider) restoreApproval(sl *Slice, headSHA, by, reworkEvent string, ke
 		return fmt.Errorf("verify kept approval (retry): %w", verificationErr)
 	}
 
+	d.checksTurnedGreen(sl)
 	d.emit(EvChecksCompleted, checksCompleted{SliceID: sl.ID, HeadSHA: headSHA, Success: true})
 	d.emit(EvReworkFixed, reworkFixed{SliceID: sl.ID, HeadSHA: headSHA, AnyTime: true})
 	var latest RecordedCommand
@@ -2544,6 +2573,8 @@ func (d *decider) approve(sl *Slice, headSHA, by string, kinds ...string) bool {
 }
 
 func (d *decider) tick() {
+	d.tickBaseRed()
+	d.raiseReworkStops()
 	for _, sl := range sortedSlices(d.s) {
 		if ask := sl.TriageAsk; ask != nil && !ask.Closed && ((sl.Status != SliceApproved && sl.Status != SlicePROpen) || !sl.MatchesPR(ask.Repo, ask.Number) || sl.PR.HeadSHA != ask.HeadSHA) {
 			d.closeTriageAsk(sl, "review triage target changed")

@@ -381,14 +381,21 @@ func reconcileInPhase(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings
 	switch snap.HeadChecks {
 	case ChecksSuccess, ChecksFailure:
 		success := snap.HeadChecks == ChecksSuccess
+		if !success && snap.BaseHold != "" {
+			note("checks failed on %s; base-branch results hold re-runs and rework (%s)", short(snap.HeadSHA), snap.BaseHold)
+			return actions, notes
+		}
 		if !success && !snap.Draft && (status == flow.SlicePROpen || status == flow.SliceInReview) && settings.RerunsBeforeApproval() {
 			note("checks failed on %s before approval; the re-run step decides between one re-run and rework", short(snap.HeadSHA))
 			return actions, notes
 		}
-		if !recorded.ChecksRecorded || recorded.ChecksGreen != success {
+		if !recorded.ChecksRecorded || recorded.ChecksGreen != success || (success && (sl.BaseRed != nil || sl.BaseWait != nil)) {
 			req := base
 			req.Success = success
 			req.Ready = success && !snap.Draft
+			if !success {
+				req.Failing = snap.failingReport()
+			}
 			add("checks", fmt.Sprintf("checks:%s:%s:v%d", snap.HeadSHA, snap.HeadChecks, sl.Version), req)
 			recorded.ChecksRecorded, recorded.ChecksGreen = true, success
 		}
