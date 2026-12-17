@@ -358,12 +358,13 @@ func (e *SkippedFlowFindings) Unwrap() []error { return e.Errs }
 // exists, and its notice once HoldDeliveredFlowFindings reports it delivered. Each call works only on the outcomes
 // still missing. A finding named in waiting has its notice in back-off, so only its item is worked on. At most
 // maxFindingsPerBatch findings that write an event are worked on per call, oldest first; the result counts the
-// findings left for a later call in FlowFindingsHeldBack.
+// findings left for a later call in FlowFindingsHeldBack. FlowFindingsUnworked keys those and the findings skipped.
 func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check string, findings []FlowFinding, waiting []string) (Result, error) {
 	var skipped []error
 	var heldBack int
+	var unworked []string
 	res, err := e.execute(ctx, SystemActor, "", func(d *decider) error {
-		skipped, heldBack = nil, 0
+		skipped, heldBack, unworked = nil, 0, nil
 		r, err := d.newFlowRecorder(workstream)
 		if err != nil {
 			return err
@@ -417,12 +418,14 @@ func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check s
 			}
 			if reported >= maxFindingsPerBatch {
 				heldBack++
+				unworked = append(unworked, key)
 				continue
 			}
 			wrote := len(d.events)
 			itemID, item, notice, err := r.recordHeld(i, ff, hold.ItemID, needItem, needNotice)
 			if err != nil {
 				skipped = append(skipped, err)
+				unworked = append(unworked, key)
 				continue
 			}
 			// A finding that wrote nothing, being muted, without a target or waiting on Ready, leaves its place to later ones.
@@ -443,7 +446,7 @@ func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check s
 		return nil
 	})
 	if err == nil {
-		res.FlowFindingsHeldBack = heldBack
+		res.FlowFindingsHeldBack, res.FlowFindingsUnworked = heldBack, unworked
 	}
 	if err != nil || len(skipped) == 0 {
 		return res, err

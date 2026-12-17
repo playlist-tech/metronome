@@ -379,6 +379,9 @@ func TestStageAgeFindingThatCannotBeRecordedDoesNotStopTheOthers(t *testing.T) {
 	if got := notices(t, result); got[0].Key != "stage_age.I1" {
 		t.Fatalf("notice = %+v", got)
 	}
+	if !slices.Equal(result.FlowFindingsUnworked, []string{"stage_age."}) {
+		t.Fatalf("unworked = %v, want only the finding that could not be recorded", result.FlowFindingsUnworked)
+	}
 }
 
 func TestStageAgeFindingWaitingToRetryIsNeitherNotifiedNorCleared(t *testing.T) {
@@ -421,10 +424,13 @@ func TestStageAgeFindingsThatWriteNothingLeaveTheCapToLaterFindings(t *testing.T
 	if keys := noticed(result); result.FlowFindingsHeldBack != 1 || len(keys) != flow.MaxFlowFindingsPerBatch || slices.Contains(keys, newest) {
 		t.Fatalf("first round held back %d, noticed %d, newest noticed %v", result.FlowFindingsHeldBack, len(keys), slices.Contains(keys, newest))
 	}
+	if !slices.Equal(result.FlowFindingsUnworked, []string{newest}) {
+		t.Fatalf("first round unworked = %v, want [%s]", result.FlowFindingsUnworked, newest)
+	}
 	h.clock.advance(time.Minute)
 	result = h.stageAgeRound()
-	if keys := noticed(result); result.FlowFindingsHeldBack != 0 || len(keys) != 1 || keys[0] != newest {
-		t.Fatalf("Ready-full findings starved the newest: held back %d, noticed %v", result.FlowFindingsHeldBack, keys)
+	if keys := noticed(result); result.FlowFindingsHeldBack != 0 || len(keys) != 1 || keys[0] != newest || len(result.FlowFindingsUnworked) != 0 {
+		t.Fatalf("Ready-full findings starved the newest: held back %d, noticed %v, unworked %v", result.FlowFindingsHeldBack, keys, result.FlowFindingsUnworked)
 	}
 	h.clock.advance(time.Minute)
 	if result = h.stageAgeRound(); result.FlowFindingsHeldBack != 0 || len(result.Events) != 0 {

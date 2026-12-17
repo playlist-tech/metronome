@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -360,5 +361,95 @@ func retriedNoticeNamesItsItem(t *testing.T, ready int) {
 	}
 	if sent, _ := f.notified(); sent != 1 || last.ItemID != itemID || last.Subject == "" {
 		t.Fatalf("sent %d; retried notice %+v, want item_id %s and a subject item", sent, last, itemID)
+	}
+}
+
+func TestFlowHealthFindingsTheCapHeldBackKeepTheirBackOff(t *testing.T) {
+	f := newStageAgeFixture(t, false, 0, "broken")
+	f.setReady(2 * flow.MaxFlowFindingsPerBatch)
+	items := []flow.BacklogItem{{Ref: "acme/app#7", Title: "Export", Owner: "pat"}}
+	for i := range flow.MaxFlowFindingsPerBatch {
+		items = append(items, flow.BacklogItem{Ref: fmt.Sprintf("acme/app#%d", 100+i), Title: "Card", Owner: "pat"})
+	}
+	if _, err := f.deps.eng.SyncBacklog(t.Context(), "test", "", "", items); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(5 * time.Hour)
+	all := len(items)
+	round := func(gaps int) map[string]supervise.LoopGap {
+		t.Helper()
+		status := runFlowHealthLoop(t, f.a, f.deps, f.loop)
+		byTarget := map[string]supervise.LoopGap{}
+		for _, gap := range status.Gaps {
+			if gap.Kind == flowHealthRetryGap {
+				byTarget[gap.Target] = gap
+			}
+		}
+		// Loop health lists at most 100 gaps; the summary counts every waiting notice.
+		if len(byTarget) != min(gaps, 100) || !strings.Contains(status.Summary, fmt.Sprintf(", %d undelivered notices waiting to retry", gaps)) {
+			t.Fatalf("want %d outage gaps waiting; got %d gaps, summary %q", gaps, len(byTarget), status.Summary)
+		}
+		return byTarget
+	}
+	failedIn := func(gaps int) int {
+		t.Helper()
+		_, before := f.notified()
+		round(gaps)
+		_, after := f.notified()
+		return after - before
+	}
+
+	tried := round(all - 1)
+	var newest string
+	for _, finding := range stageAgeFindings(flowHealthInput{workstream: "default", eng: f.deps.eng, now: f.now}) {
+		if key := flow.FlowCheckStageAge + "." + finding.Key; tried[key].Target == "" {
+			newest = key
+		}
+	}
+	if newest == "" {
+		t.Fatal("no finding was held back by the cap")
+	}
+	f.now = f.now.Add(time.Minute)
+	if n := failedIn(all); n != 1 {
+		t.Fatalf("round retrying only %s failed %d notices", newest, n)
+	}
+	// Every finding is due again; the cap holds the newest back while its notice is still undelivered.
+	f.now = f.now.Add(time.Hour)
+	if n := failedIn(all); n != flow.MaxFlowFindingsPerBatch {
+		t.Fatalf("round with every finding due failed %d notices", n)
+	}
+	f.now = f.now.Add(time.Minute)
+	if n := failedIn(all); n != 1 {
+		t.Fatalf("round retrying the held-back %s failed %d notices", newest, n)
+	}
+	// Its back-off doubled to 4m; a back-off restarted at 2m would make it due again now.
+	f.now = f.now.Add(flowHealthRetryFirst)
+	if n := failedIn(all); n != 0 {
+		t.Fatalf("held-back finding's back-off restarted instead of doubling: %d notices failed", n)
+	}
+}
+
+func TestFlowHealthFindingThatCannotBeRecordedKeepsItsBackOff(t *testing.T) {
+	f := newStageAgeFixture(t, false, 0, "broken")
+	firing := stageAgeFindings(flowHealthInput{workstream: "default", eng: f.deps.eng, now: f.now})
+	if len(firing) != 1 {
+		t.Fatalf("firing = %+v", firing)
+	}
+	for i := range firing {
+		firing[i].Check = flow.FlowCheckStageAge
+	}
+	bad := flow.FlowFinding{Check: flow.FlowCheckStageAge, Key: " ", Summary: "bad", Tier: 1, Since: f.now.Add(-time.Hour)}
+	retries := noticeRetries{}
+	retries.failed(flow.FlowCheckStageAge, "stage_age.", bad.Since, "notifier broken", f.now.Add(-flowHealthRetryFirst))
+	before := retries["stage_age."]
+	findings := append([]flow.FlowFinding{bad}, firing...)
+	if _, err := f.a.notifyHeldCheck(t.Context(), f.deps, "default", flow.FlowCheckStageAge, findings, findings, retries, f.now); err == nil {
+		t.Fatal("recording a blank key did not fail")
+	}
+	if got, ok := retries["stage_age."]; !ok || got != before {
+		t.Fatalf("skipped finding's back-off = %+v (kept %v), want %+v", got, ok, before)
+	}
+	if _, ok := retries["stage_age.I1"]; !ok {
+		t.Fatalf("recorded finding's failed notice has no back-off: %+v", retries)
 	}
 }

@@ -227,6 +227,9 @@ func (a *app) notifyHeldCheck(ctx context.Context, deps *flowHealthDeps, workstr
 		return 0, recordErr
 	}
 	delivered, undelivered := a.notifyHeld(ctx, deps.registry, deps.boardURL, res)
+	for _, key := range res.FlowFindingsUnworked {
+		delete(byKey, key)
+	}
 	hold := retries.settle(check, byKey, delivered, undelivered, now)
 	if len(hold) > 0 {
 		if _, err := deps.eng.HoldDeliveredFlowFindings(ctx, workstream, check, hold); err != nil {
@@ -278,7 +281,8 @@ func (r noticeRetries) due(check string, findings []flow.FlowFinding, now time.T
 
 // settle ends the back-off of each due finding whose notice a notifier delivered, and returns those findings to hold.
 // It extends the back-off of each whose notice no notifier delivered, and drops it for each that sent no notice at
-// all, because it has no target, is muted or is rate limited, so loop health shows no outage for it.
+// all, because it has no target, is muted or is rate limited, so loop health shows no outage for it. due holds only
+// the findings the engine worked on, so one the cap held back or a recording error skipped keeps its back-off.
 func (r noticeRetries) settle(check string, due map[string]flow.FlowFinding, delivered []flow.WatchNotice, undelivered []undeliveredNotice, now time.Time) []flow.FlowFinding {
 	noticed := map[string]bool{}
 	var hold []flow.FlowFinding
