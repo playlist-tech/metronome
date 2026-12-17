@@ -2,8 +2,6 @@ package cli
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -92,7 +90,7 @@ func skillAppFixtureAt(t *testing.T, installations map[string]string, apiURL str
 		_ = json.NewEncoder(w).Encode(map[string]any{"token": fmt.Sprintf("install-secret-%s-%d", owner, len(rec.requests)), "expires_at": time.Now().Add(time.Hour), "permissions": body.Permissions, "repository_selection": "selected", "repositories": repos})
 	}))
 	t.Cleanup(server.Close)
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := appKey()
 	if err != nil {
 		t.Fatal(err)
 	}
