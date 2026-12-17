@@ -1481,10 +1481,18 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   - Flagged: waiting on a human ask. Keeps every slot it holds.
   - Stalled: its run's lease expired. Keeps every slot it holds, and another runner can claim it unless it is held. A stall that lasts past the stall timeout (Open) parks it, unless the rework loop guard (section 7) holds it.
   - Held: a queued or stalled slice with an open decide, answer, approve or verify ask (`metronome ask --slice`).
-    Claims skip it until the ask is answered (`metronome answer`). A timed-out answer ask lifts its hold;
-    a decide ask does not time out. Merge and review asks never hold a slice. A hold keeps any slots the
-    slice already has and does not stop a stall from parking it.
+    Claims skip it until the ask is answered (`metronome answer`). A timed-out answer ask on a queued or stalled
+    slice lifts its hold; a decide ask does not time out. Merge and review asks never hold a slice. A hold keeps
+    any slots the slice already has and does not stop a stall from parking it.
   - Parked: an ask or a stall timed out. Frees every slot it holds and returns to the front of its stage's queue with handoff notes.
+    A stall park leaves the slice claimable. When an answer ask on a flagged slice times out, the housekeeping tick
+    parks the slice with the forward-only `slice_parked_held` event and leaves the ask open, so the slice is parked
+    and held: no plain, explicit, assigned or automatic claim takes it until the ask is answered, or until the
+    slice's or item's acceptance criteria or the item's plan decisions or amends change after the ask was raised.
+    That change closes the ask without an answer on the next tick. A run token cannot answer it. The ask's
+    `parked_at` records the park; the ask times out at most once and its `raised_at`, reminders and escalation are
+    unchanged. If the criteria or plan already changed when the ask times out, the slice parks claimable and the ask
+    closes as `timed_out`. Logs written before `slice_parked_held` replay unchanged.
 
 Backward transitions (Decided). Rework outranks new pulls for the next free Execute slot (Default, watch for starvation of new work).
 
@@ -1948,7 +1956,9 @@ Humans are a flag and an inbox, not a stage.
   pairs for the notified person derived from the wait key, that person, the escalated-from person and the
   escalation number; they go through the notify command only. Personal Slack settings still apply:
   `off` sends no reminder DMs, and a digest lists reminded asks with their reminder count and age instead.
-- Answer asks have a timeout: remind, then reassign, then park. Asks on a deploying item have none. A GitHub review ask is an automatic,
+- Answer asks have a timeout: remind, then reassign, then park. A timed-out answer ask on a flagged slice
+  parks the slice but stays open and keeps holding it (section 4); reminders and escalation continue under the
+  workstream's policy until it is answered. Asks on a deploying item have none. A GitHub review ask is an automatic,
   non-answerable notice to the item owner (or the configured fallbacks for an ownerless item). It requires
   green checks and complete current-head readiness evidence and exists only while that PR is in review.
   A mergeable `UNSTABLE` PR is ready for human review only when a complete read proves that at least one

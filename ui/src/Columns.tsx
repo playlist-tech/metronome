@@ -128,7 +128,7 @@ export function SliceState({ slice, lookup, claimed, dialog }: { slice: Slice; l
       {slice.waits_on.some(id => lookup.slices.get(id)?.status === 'dropped') && '; a person must decide how to change the plan.'}
     </Typography>}
     {!!slice.hold_asks?.length && <Typography variant="body2" color="text.secondary">
-      held: {slice.hold_asks.map(ask => ask.owner ? `${ask.id} waiting on ${ask.owner}` : ask.id).join(', ')}
+      held: {slice.hold_asks.map(ask => holdAskText(ask, now)).join(', ')}
     </Typography>}
     {slice.item_dependencies?.map(dependency => {
       const waiting = slice.waits_on_items?.includes(dependency.ref);
@@ -139,6 +139,13 @@ export function SliceState({ slice, lookup, claimed, dialog }: { slice: Slice; l
     })}
     {!!slice.approvers?.length && <Typography variant="body2" color="text.secondary">Approvers: {slice.approvers.join(', ')}</Typography>}
   </>;
+}
+
+function holdAskText(ask: Ask, now: number) {
+  const text = ask.owner ? `${ask.id} waiting on ${ask.owner}` : ask.id;
+  if (!ask.parked_at) return text;
+  const waited = ask.raised_at ? ` for ${duration((now - Date.parse(ask.raised_at)) / 1000)}` : '';
+  return `${text}${waited} · parked after the ask timed out, held until it is answered`;
 }
 
 export function prChips(pr: PR, slice: Slice) {
