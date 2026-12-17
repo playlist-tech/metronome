@@ -324,6 +324,46 @@ func TestCycleTimeBaseRedClearWithoutAskReturnsToCI(t *testing.T) {
 	wantSplit(t, h.merge(id), parts{ci: 6 * time.Minute, other: 5 * time.Minute})
 }
 
+func TestCycleTimeBaseRedClearAfterGreenChecksKeepsReviewAndMergeWaits(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("runner").SliceID
+	h.ok(h.eng.Submit(ctx(), "runner", "", h.slice(id).RunID, "metronome/"+id))
+	h.ok(h.eng.PROpened(ctx(), "github", "", id, "acme/app", 10, "sha-1"))
+	h.clock.advance(3 * time.Minute)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-1", false))
+	h.clock.advance(5 * time.Minute)
+	h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, "sha-1", baseA, "build", flow.BaseCheckFailure)))
+	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseHeld {
+		t.Fatalf("base-red hold not tracked: %+v", c)
+	}
+	h.clock.advance(4 * time.Minute)
+	// A fix pushed outside a run moves the head while the base-red hold is still raised: the fix records green checks
+	// itself, so the track is plain waiting and the poller sends no further checks_completed at sha-2.
+	wantEventTypes(t, h.ok(h.eng.ReworkFixed(ctx(), "github", "fixed", id, "acme/app", 10, "sha-2", "sam")), flow.EvPROpened, flow.EvChecksCompleted, flow.EvReworkFixed)
+	if sl := h.slice(id); sl.BaseRed == nil || sl.Status != flow.SliceInReview || !sl.PR.ChecksRecorded || !sl.PR.ChecksGreen {
+		t.Fatalf("the fix must leave the base-red hold raised and the slice in review with green checks for this test to mean anything: %+v", sl)
+	}
+	h.clock.advance(time.Minute)
+	wantEventTypes(t, h.ok(h.eng.Tick(ctx())), flow.EvFlagResolved, flow.EvBaseRedCleared)
+	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseWaitingForReviewer {
+		t.Fatalf("a base-red clear after green checks must not wait on CI: %+v", c)
+	}
+	h.clock.advance(29 * time.Minute)
+	h.ok(h.eng.PRApproved(ctx(), "github", "", id, "sha-2", "rev"))
+	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseWaitingForMerge {
+		t.Fatalf("approval after a base-red clear must wait for merge: %+v", c)
+	}
+	h.clock.advance(20 * time.Minute)
+	before := h.merge(id)
+	wantSplit(t, before, parts{ci: 3 * time.Minute, rework: 5 * time.Minute, other: 4 * time.Minute, reviewer: 30 * time.Minute, merge: 20 * time.Minute})
+	h.eng = h.reload()
+	if got := sliceCycle(t, h.eng, id); !reflect.DeepEqual(got, before) {
+		t.Fatalf("replay derived a different measurement: %+v, want %+v", got, before)
+	}
+}
+
 func TestCycleTimeConflictReworkCountsAsFixingBaseConflicts(t *testing.T) {
 	h := newHarness(t, nil)
 	h.backlog(1)

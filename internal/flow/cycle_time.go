@@ -369,7 +369,9 @@ func (s *State) stepCycle(sl *Slice, e Event, head string, success bool, reason,
 	case EvBaseRedRaised:
 		c.hold(CyclePhaseHeld)
 	case EvBaseRedCleared:
-		if c.track == CyclePhaseHeld || c.track == CyclePhaseWaiting {
+		// Only a track the hold still holds resumes: one that checks or a fix outside a run already moved on, to plain
+		// waiting or anywhere else, is left where it is.
+		if c.track == CyclePhaseHeld {
 			c.resume(sl)
 		}
 	}
