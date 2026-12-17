@@ -122,6 +122,9 @@ func (e *Engine) ReworkGuard(ctx context.Context, actor, requestID string, req R
 			if atHead && attempt.Guard != ReworkGuardRelease {
 				return fail(CodeConflict, "already attempted at this head")
 			}
+			if sl.BaseRedHeld(req.HeadSHA) {
+				return fail(CodeConflict, "required checks at %s are also red on the base branch; a re-run cannot help", req.HeadSHA)
+			}
 		case ReworkGuardRelease:
 			if !sl.reworkGuardRerunHeld() && !sl.ReworkGuardPending() {
 				return fail(CodeConflict, "no re-run is waiting and no rework run is held at this head")

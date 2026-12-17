@@ -1019,7 +1019,6 @@ func TestSlackFailedDeployAskOffersAndAppliesChoices(t *testing.T) {
 			if strings.Contains(view, "initial_option") {
 				t.Fatal("a deploy choice is preselected", view)
 			}
-			before := f.engine.LastSeq()
 			submit := choiceSubmission(t, openedHandle(t, body), choice, "the reason")
 			got := wire.bot.decide(t.Context(), f.engine, f.config, submit)
 			var item flow.Item
@@ -1035,7 +1034,7 @@ func TestSlackFailedDeployAskOffersAndAppliesChoices(t *testing.T) {
 				}
 				f.ok(f.engine.ClaimDeploy(t.Context(), "runner", "", flow.DeployClaimRequest{Runner: "watcher"}))
 			case flow.DeployChoiceFixForward:
-				if got != refusedReply || item.Status != flow.ItemDeploying || !open || f.engine.LastSeq() != before {
+				if got != "" || item.Status != flow.ItemExecuting || open || len(item.Slices) != 1 || item.Amend == nil {
 					t.Fatal(got, item.Status, open)
 				}
 			case flow.DeployChoiceDeployDone:

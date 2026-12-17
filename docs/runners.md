@@ -29,7 +29,8 @@ returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, o
   `review.trusted_bots`, `review.required_ai_reviewers`, `review.ai_reviewer_aliases`, `review.ai_reviewer_check_runs`, `review.fallback_approvers`, `review.reply_footer`, `review.pr_footer`, `review.ready_requires`, `review.promote_drafts`, `review.promotion_failures`
 - `merge.on_conflict`, `merge.on_behind`, `merge.on_red_after_approval`, `merge.update_behind`,
   `merge.land_older_first`, `merge.hold_timeout`, `merge.auto_tiers`, `merge.approvers`, `merge.auto_merge_delay`,
-  `merge.land_before_dependents`, `merge.classic_protection`, `merge.on_red_before_approval`
+  `merge.land_before_dependents`, `merge.classic_protection`, `merge.on_red_before_approval`, `merge.rework_run_cap`,
+  `merge.rework_budget`, `merge.rework_budget_window`
 - `release.claim_tiers`, `release.slice_gate`, `release.deploy`, `release.deploy_retry_limit`, `release.finish`, `release.rollout_person_tiers`, `release.cleanup_soak`
   and `plan_gate.approval` (including the human approval tier)
 - `limits.ready`, `limits.plan`, `limits.execute`, `limits.review`, `limits.release`
@@ -578,6 +579,9 @@ Workstreams choose these readiness policies with `workstream set`:
 - `--update-behind approved|always` (default `approved`): with `--on-behind update`, wait until the slice is approved. `always` also updates open PRs before approval. With the defaults, an otherwise reviewable BEHIND PR can raise or keep a human-review ask, but cannot raise a merge ask.
 - `--on-red-after-approval rerun_then_rework|rework` (default `rerun_then_rework`): rerun failed jobs once in the Actions runs with failing required checks; if they fail again or cannot be rerun, withdraw approval and queue rework. A known scope never widens to other runs.
 - `--on-red-before-approval rework|rerun_then_rework` (default `rework`): with `rework`, failing required checks before approval queue `checks_failed` rework at once. With `rerun_then_rework`, Metronome first reruns the failed jobs once per head in the Actions runs with failing required checks, using the same per-head record as the after-approval rerun, so a head is never rerun twice. A repeat failure, no new result within 15 minutes, a failed rerun request, or a failing required check that is not a GitHub Actions run queues the same `checks_failed` rework, with the reason in the recorded checks event. If the required checks or rerun capability cannot be read, nothing is rerun or queued and poll health names the PR until a later read decides. Draft PRs keep the `rework` behaviour.
+- Base-red checks (always on): when every failing required check at the head is also red on the PR's base branch, Metronome raises one `decide` ask to the item owner, deduplicated per base head and check (another check turning red on both replaces it with one naming all of them), and queues no rerun and no rework while the base stays red. The ask clears when the base check turns green or absent, the head's required checks turn green, or the PR head moves. A check red on the head but green or absent on the base is the PR's and takes the usual rerun and rework paths; only a conclusive base failure counts as red, so a base run that was cancelled, timed out, went stale or needs action (or a commit status in `ERROR`) leaves the PR's failure on those usual paths. A base result that is still running waits, and once Metronome has seen it running for 15 minutes, counted from the first poll that saw it at that base head (not from when the head or base check started), Metronome holds the head as for a red base, raises one `decide` ask to the item owner naming the running checks (replaced by the base-red ask if the base turns red, cleared when it turns green or absent or the head moves) and poll health names the PR. A queued or running re-run of a failed base check counts as running, not red. When a rework run pushed a still-red head and ended, the rework loop guard raises its one `decide` ask for that head instead: at once if the base is red, or after the base has been running for 15 minutes since the run ended. If the base result cannot be read, nothing is rerun or queued and poll health names the PR.
+- `--rework-run-cap N` (default `2`): after N consecutive rework runs leave the same required checks failing with the same failure signature, whether or not they pushed commits, no further rework run is claimed and the item owner gets one `decide` ask naming the checks, the signature, the head and the run count. It clears when the failing set changes, the checks go green or the owner answers. If the failure signature or run count cannot be read after a counted run, rework stops with one ask as well; once the signature is read again, the runs already counted carry over unless the failing set changed.
+- `--rework-budget N` and `--rework-budget-window DURATION` (default `0`, off, and `24h`): at most N rework runs of any reason may start per slice within the rolling window, however they end. At the cap no further rework run is claimed and the owner gets one ask per window; answering it starts a fresh count.
 - `--land-older-first on|off` (default `off`): prioritize `conflicts_with_base` rework and hold newer overlapping PRs within the same workstream and repository.
 - `--hold-timeout DURATION` (default `4h0m0s`): a positive whole-second Go duration up to seven days.
   Changing the blocking PR does not extend the timeout.
@@ -671,7 +675,7 @@ a successful read proving changed state still prevents them. Fail-safe merge-ask
 further board read: the tracker conditions them on the recorded PR head and ask ID. These checks preserve a read-to-action window;
 they do not make the action atomic with tracker changes.
 
-**Rework loop guard.** When a rework run for failed checks ends without a new commit and the required checks are still red at the same head, Metronome does not offer rework again: the slice is held from claims as soon as the run is released or its lease expires, until the guard records its decision for that run (or green checks are recorded at the head), and the claim refusal names the rework loop guard. Draft PRs are guarded the same way. If the poller reads the held head's required checks and none fails any more, it releases the hold so rework is claimable again, even when the slice stays waiting for rework (for example after-approval rework that a conflict keeps from returning to review); while those checks are still running the slice stays held. A run released by `metronome handoff --release-running` is not counted: the handoff target can claim it at once. The handoff target's own run is counted as usual when it ends, including on lease expiry. The provider reports the failing required checks and whether they can be rerun; the tracker decides. If the failed required Actions runs can be rerun and this head has not been rerun yet, it reruns them once and holds the slice. A repeat failure at that head, or no new result within 15 minutes, releases the hold and rework queues as before. The hold is also released when the slice leaves that rework, for example when the rerun goes green and the slice returns to review, so a later changes-requested or after-approval rework at the same head is claimable. If a rerun is not possible (a failing required check is not an Actions run, or no required Actions run exists), or the one rerun is spent, it raises a `decide` ask to the item owner naming the failing required checks, once per no-commit run; the slice stays held while that ask is open, and the ask has no answer timeout. The stall timeout does not park a slice the guard holds (no decision recorded yet, or its rerun in flight), because parking would free another no-commit run at the unchanged red head; once an ask is raised the slice may park as usual and the open ask still holds it. If the PR is closed or merged while the slice is held, no decision can follow, so the guard releases the hold and the stall timeout parks the slice as usual. Answering lets one more rework run start; if that run also ends without a new commit on the same red head, the slice is held again and a fresh ask is raised. A run that pushes a new head whose required checks are still red, then drops or lets its lease expire, is guarded the same way at that new head: Metronome records a new rework head only once it is green, so the guard acts on the head GitHub reports and reruns, asks or releases there rather than leaving the slice held with nothing to decide. If a person pushes a different head while the guard's rerun is in flight, the rerun no longer describes the live head: the guard releases the hold at once, and the pushed head triggers no further rerun or ask. If the required set or rerun capability cannot be read, nothing fires, the slice stays held and the poll notice reports the incomplete read.
+**Rework loop guard.** When a rework run for failed checks ends without a new commit and the required checks are still red at the same head, Metronome does not offer rework again: the slice is held from claims as soon as the run is released or its lease expires, until the guard records its decision for that run (or green checks are recorded at the head), and the claim refusal names the rework loop guard. Draft PRs are guarded the same way. If the poller reads the held head's required checks and none fails any more, it releases the hold so rework is claimable again, even when the slice stays waiting for rework (for example after-approval rework that a conflict keeps from returning to review); while those checks are still running the slice stays held. A run released by `metronome handoff --release-running` is not counted: the handoff target can claim it at once, even when that run reached `merge.rework_run_cap` or the rework budget, because continuing it starts no new rework run. The handoff target's own run is counted as usual when it ends, including on lease expiry. The provider reports the failing required checks and whether they can be rerun; the tracker decides. If the failed required Actions runs can be rerun and this head has not been rerun yet, it reruns them once and holds the slice. A repeat failure at that head, or no new result within 15 minutes, releases the hold and rework queues as before. The hold is also released when the slice leaves that rework, for example when the rerun goes green and the slice returns to review, so a later changes-requested or after-approval rework at the same head is claimable. If a rerun is not possible (a failing required check is not an Actions run, or no required Actions run exists), or the one rerun is spent, it raises a `decide` ask to the item owner naming the failing required checks, once per no-commit run; the slice stays held while that ask is open, and the ask has no answer timeout. The stall timeout does not park a slice the guard holds (no decision recorded yet, or its rerun in flight), because parking would free another no-commit run at the unchanged red head; once an ask is raised the slice may park as usual and the open ask still holds it. If the PR is closed or merged while the slice is held, no decision can follow, so the guard releases the hold and the stall timeout parks the slice as usual. Answering lets one more rework run start; if that run also ends without a new commit on the same red head, the slice is held again and a fresh ask is raised. A run that pushes a new head whose required checks are still red, then drops or lets its lease expire, is guarded the same way at that new head: Metronome records a new rework head only once it is green, so the guard acts on the head GitHub reports and reruns, asks or releases there rather than leaving the slice held with nothing to decide. If a person pushes a different head while the guard's rerun is in flight, the rerun no longer describes the live head: the guard releases the hold at once, and the pushed head triggers no further rerun or ask. If the required set or rerun capability cannot be read, nothing fires, the slice stays held and the poll notice reports the incomplete read.
 
 If recording an attempt fails, the poller does not call GitHub. It retries an unrecorded attempt with the same
 request ID if the head and base are unchanged. If the tracker recorded the attempt but its acknowledgment was
@@ -3120,8 +3124,8 @@ the same way as on a failed release, with `metronome answer --choice CHOICE FLAG
 `FLAG`) and `choice` on `POST /v1/flags/{id}/resolve`:
 
 - `run-again`: queues the deploy again. A plain answer with no `--choice` means the same, exactly as before.
-- `fix-forward`: accepted as a choice, but it does not add a follow-up slice to a failed deploy yet. It is refused
-  with a conflict and the ask stays open, so the owner picks another choice.
+- `fix-forward`: adds one follow-up slice to the same item and moves the item back to Executing (see
+  [Fixing forward from a failed deploy](#fixing-forward-from-a-failed-deploy)). The text is required.
 - `deploy-done`: records the deploy as done by hand (a `deploy_recorded` event by the chooser, like
   `metronome deploy record`), closes the item's other open asks and finishes the item, or moves it to wait for its
   planned release's sign-off under `release.finish: release`.
@@ -3129,7 +3133,7 @@ the same way as on a failed release, with `metronome answer --choice CHOICE FLAG
 
 No choice is the default. An unanswered failed-deploy ask has no timeout and changes nothing: the item stays in
 Deploy waiting on a person and no watcher can claim it. The text is recorded as the ask's answer, prefixed with the
-choice for `deploy-done` and `drop`. MCP `answer_ask` takes the same `choice` on a failed-deploy ask and refuses one
+choice for `fix-forward`, `deploy-done` and `drop`. MCP `answer_ask` takes the same `choice` on a failed-deploy ask and refuses one
 on any other ask before asking to confirm. In Slack the Answer modal on a failed-deploy ask shows the four choices,
 with none preselected, above the text field. The board's Deploy item shows the plain answer as the next step and
 `metronome answer --choice deploy-done FLAG "TEXT"` as the alternative, with all four choices in the explanation.
@@ -3140,16 +3144,43 @@ raised by a `failed` result: a `needs_person` ask, a stall ask, an ask raised by
 are all refused, and a release choice such as `release-done` on a failed-deploy ask is refused as unknown.
 Failed-release asks keep their own choices and refusals unchanged.
 
-In sign-in mode, `deploy-done` and `drop` (and `fix-forward`, before its conflict) need the same authority as the
+In sign-in mode, `fix-forward`, `deploy-done` and `drop` need the same authority as the
 failed-release choices: the item owner with an active workstream role, a distinct recorded item approver, or an
 instance operator, through the `deploy-choice` permission. Run tokens are refused for every choice, including
 `run-again` and a plain answer through the choice path. An ask addressee without that authority may still answer
 normally or choose `run-again`. Authority is checked before request-ID replay, and an authorized same-request-ID
 retry adds nothing.
 
-No new event type is written. The ask is recognised from the events already in the log: the decide ask raised in
-the same request as a `deploy_reported` event with verdict `failed`. A log written before this change therefore
-replays to the same state, and its open failed-deploy asks accept every choice and every plain answer.
+The ask is recognised from the events already in the log: the decide ask raised in the same request as a
+`deploy_reported` event with verdict `failed`. A log written before failed-deploy choices therefore replays to the
+same state, and its open failed-deploy asks accept every choice and every plain answer. Only `fix-forward` writes a
+new event type, `deploy_fix_forward`.
+
+### Fixing forward from a failed deploy
+
+Fix forward adds exactly one slice to the item (`deploy_fix_forward` event). Its notes carry the deploy result's
+summary, its build, link and evidence links, and the owner's text with the chooser's name. Its title is
+`Fix forward: SUMMARY` and its one criterion is generic: the failure recorded in the slice notes no longer occurs.
+The slice repeats the repository of the item's last merged slice, as a release fix forward does. Fix forward does
+not depend on any recommendation in the deploy result; the owner's text is what the slice records.
+
+The slice goes through the workstream's plan gate at the item's confirmed tier, exactly like a release fix forward.
+When the gate approves automatically at that tier, the slice is queued at once. Otherwise it is proposed as an amend
+with source `fix_forward` and the owner gets an approve ask; approving it queues the slice, and sending it back
+queues an amend plan run. Nothing waits on Backlog intake, refine or a separate plan run.
+
+The item returns to Executing at once: its Deploy status and failed-deploy ask clear, and no deploy watcher can
+claim it. When the new slice merges, the item returns to `deploying` through the normal merge path, the Deploy card
+shows it queued for a watcher again, and the next deploy brief lists every merged PR of the item, including the
+new one. The deploy attempt count carries over, so the brief's `attempts` includes the earlier attempts.
+
+Fix forward is refused with a conflict while the item has an amend in progress, another open ask, or a slice with
+an auto-merge hold or a running attempt, and when the item has no merged slice to take a repository from. The
+same request ID retried adds no second slice; a new request ID after the item has left the failed deploy is
+refused with a conflict.
+
+`deploy_fix_forward` is a forward-only event: an older binary cannot replay a log that contains it. Logs written
+before it replay to identical state.
 
 Repeated identical failures are bounded by `release.deploy_retry_limit` (default `2`, `0` turns the bound off, at
 most `20`). Each `deploy_reported` event with verdict `failed` records, per item, how many failed results in a
@@ -3286,7 +3317,7 @@ card on Done, opens a confirmation that calls the route above as that person, un
 Without a board session, the board shows the status only; record the deploy with the command, route or MCP tool
 above. See [Finishing from the board](board-stages.md#finishing-from-the-board).
 
-`deploy_started`, `deploy_claimed`, `deploy_reported`, `deploy_recorded` and `item_rollout_updated` are forward-only events: an older
+`deploy_started`, `deploy_claimed`, `deploy_reported`, `deploy_recorded`, `deploy_fix_forward` and `item_rollout_updated` are forward-only events: an older
 binary cannot replay a log that contains them.
 
 ## Rules for agents

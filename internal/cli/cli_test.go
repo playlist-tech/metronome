@@ -2229,3 +2229,32 @@ func TestWorkstreamSetResolveFlag(t *testing.T) {
 		t.Fatal("usage does not list --resolve")
 	}
 }
+
+func TestWorkstreamReworkStopFlags(t *testing.T) {
+	e := newEnv(t)
+	view := func() flow.WorkstreamView {
+		t.Helper()
+		var views []flow.WorkstreamView
+		if err := json.Unmarshal([]byte(e.ok("pat", "workstream", "list", "--json")), &views); err != nil || len(views) != 1 {
+			t.Fatal(views, err)
+		}
+		return views[0]
+	}
+	if got := view(); got.Merge.ReworkRunLimit() != 2 || got.Sources["merge.rework_run_cap"] != "built_in" {
+		t.Fatal(got.Merge, got.Sources)
+	}
+	e.ok("operator", "workstream", "set", "default", "--rework-run-cap", "3", "--rework-budget", "6", "--rework-budget-window", "12h")
+	got := view()
+	budget, window := got.Merge.ReworkBudgetLimit()
+	if got.Merge.ReworkRunLimit() != 3 || budget != 6 || window != 12*time.Hour || got.Sources["merge.rework_budget"] != "workstream" {
+		t.Fatal(got.Merge, got.Sources)
+	}
+	for _, args := range [][]string{{"--rework-run-cap", "two"}, {"--rework-run-cap", "0"}, {"--rework-budget", "-1"}, {"--rework-budget-window", "1s"}} {
+		if output, code := e.run("operator", append([]string{"workstream", "set", "default"}, args...)...); code == 0 {
+			t.Fatal(args, output)
+		}
+	}
+	if output, _ := e.run("operator", "help"); !strings.Contains(output, "--rework-run-cap N") || !strings.Contains(output, "--rework-budget-window DURATION") {
+		t.Fatal(output)
+	}
+}

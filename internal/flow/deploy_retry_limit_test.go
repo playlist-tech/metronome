@@ -66,10 +66,6 @@ func (h *harness) wantRunAgainWithdrawn(flag string) {
 	wantCode(h.t, err, flow.CodeConflict)
 	_, err = h.eng.ResolveFlagAsOwner(ctx(), "pat", "", flag, "try again", "pat")
 	wantCode(h.t, err, flow.CodeConflict)
-	_, err = h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceFixForward, "patch it", "")
-	if err == nil || strings.Contains(err.Error(), flow.DeployChoiceRunAgain) {
-		h.t.Fatalf("the fix-forward refusal offers run-again: %v", err)
-	}
 	if h.eng.LastSeq() != before || !h.flagOpen(flag) || h.itemStatus("I1") != flow.ItemDeploying {
 		h.t.Fatal("a withdrawn run-again changed state")
 	}

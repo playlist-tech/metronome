@@ -14,10 +14,11 @@ import (
 )
 
 const (
-	EvDeployStarted  = "deploy_started"
-	EvDeployClaimed  = "deploy_claimed"
-	EvDeployReported = "deploy_reported"
-	EvDeployRecorded = "deploy_recorded"
+	EvDeployStarted    = "deploy_started"
+	EvDeployClaimed    = "deploy_claimed"
+	EvDeployReported   = "deploy_reported"
+	EvDeployRecorded   = "deploy_recorded"
+	EvDeployFixForward = "deploy_fix_forward"
 
 	EvItemRolloutUpdated = "item_rollout_updated"
 
@@ -224,6 +225,7 @@ func (w WakeCondition) resolve(now time.Time) (time.Time, error) {
 type DeployRecord struct {
 	Status   StageStatus
 	Verdict  AdapterVerdict
+	Summary  string
 	Build    string
 	Evidence []string
 	Wake     time.Time
@@ -234,7 +236,6 @@ type DeployRecord struct {
 	By       string
 	At       time.Time
 	Failure  string
-	Summary  string
 	// FailedRepeats counts the consecutive failed results with this Summary on this Build, including the latest.
 	FailedRepeats int
 
@@ -653,7 +654,7 @@ func (s *State) applyDeploy(e Event) error {
 			return err
 		}
 		it.Status, it.HoldsRelease, it.SliceReleaseSlot = ItemDeploying, false, false
-		it.Deploy = &DeployRecord{Status: StageStatus{State: StageQueued, Line: deployQueuedLine, By: deployWatcherActor}, At: e.At}
+		it.Deploy = &DeployRecord{Status: StageStatus{State: StageQueued, Line: deployQueuedLine, By: deployWatcherActor}, At: e.At, Attempts: it.fixedForwardDeployAttempts}
 		for _, sl := range s.itemSlices(it.ID) {
 			sl.HoldsReview, sl.HoldsExecute = false, false
 			sl.holdSavedReview = false
@@ -728,7 +729,7 @@ func (s *State) applyDeploy(e Event) error {
 		if p.Note != "" {
 			line += " · " + p.Note
 		}
-		rec.Verdict, rec.Manual, rec.By, rec.At, rec.Wake = VerdictDone, true, p.By, e.At, time.Time{}
+		rec.Verdict, rec.Summary, rec.Manual, rec.By, rec.At, rec.Wake = VerdictDone, "", true, p.By, e.At, time.Time{}
 		rec.Failure, rec.failurePending = "", false
 		rec.Evidence = nil
 		if p.Link != "" {

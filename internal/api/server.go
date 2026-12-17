@@ -392,6 +392,8 @@ type GitHubRequest struct {
 	ReworkEvent      string               `json:"rework_event,omitempty"`
 	Detail           string               `json:"detail,omitempty"`
 	FailedAt         time.Time            `json:"failed_at,omitzero"`
+	Failing          *flow.FailingChecks  `json:"failing,omitempty"`
+	BaseChecks       []flow.BaseCheck     `json:"base_checks,omitempty"`
 	Trigger          string               `json:"trigger,omitempty"`
 	Comments         []flow.ReviewComment `json:"comments,omitempty"`
 	SliceID          string               `json:"slice_id"`
@@ -897,11 +899,13 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		case "pr-rework":
 			return eng.PRRework(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA, req.Reason, req.Detail, flow.ReworkOutcome{
 				BaseSHA: req.BaseSHA, Attempt: req.Attempt, Permission: req.Permission, TimedOut: req.TimedOut,
-			})
+			}, req.Failing)
+		case "base-checks":
+			return eng.BaseChecksObserved(ctx, c.actor, c.requestID, flow.BaseChecksRequest{SliceID: req.SliceID, HeadSHA: req.HeadSHA, BaseSHA: req.BaseSHA, Checks: req.BaseChecks})
 		case "pr-opened":
 			return eng.PROpened(ctx, c.actor, c.requestID, req.SliceID, req.Repo, req.Number, req.HeadSHA)
 		case "checks":
-			return eng.ChecksCompletedWithDetail(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA, req.Success, req.Ready, req.Detail)
+			return eng.ChecksCompletedObserved(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA, req.Success, req.Ready, req.Detail, req.Failing)
 		case "ready-for-review":
 			return eng.ReadyForReviewWithDecision(ctx, c.actor, c.requestID, req.SliceID, req.Repo, req.Number, req.HeadSHA, req.ReviewHoldGen, req.ReviewDecision, req.ChangesRequested)
 		case "review-approvals":

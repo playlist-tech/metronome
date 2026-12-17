@@ -181,7 +181,7 @@ func (e *Engine) AnswerSlackAskChoice(ctx context.Context, actor, flagID string,
 		if !d.s.isDeployFailureAsk(flagID) {
 			return Result{}, fail(CodeConflict, "flag %s has no failed deploy waiting for a decision", flagID)
 		}
-		if err := checkDeployChoice(d.s.deployFailureChoices(flagID), choice, answer); err != nil {
+		if err := checkDeployChoice(choice, answer); err != nil {
 			return Result{}, err
 		}
 		f := d.s.Flags[flagID]
