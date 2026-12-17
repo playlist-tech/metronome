@@ -1728,7 +1728,8 @@ failed release), `proposed` and `flagged`. A `superseded` close (a plan proposed
 rework, a superseded slice release run) means the work moved on, so it ends the streak too. Done and dropped items, dropped slices and merged slices with no
 pending release are not checked. A finding is keyed by the slice or item ID, has tier 2, and reads, for
 example, `slice I1.2: runs dropped 3 times in a row, no report since 2026-12-16T09:00:00Z`; its details list
-the latest dropped runs and its notification links to the item at `board_url` + `/items/ID`, or to the Backlog item
+the latest dropped runs, for example `- R12 released at 2026-12-16T09:05:00Z: Blocked on access to acme/app (act
+next: operator)`, with the run's [give-up reason](runners.md#drop) redacted and cut to 240 runes, and its notification links to the item at `board_url` + `/items/ID`, or to the Backlog item
 it opened when it opened one. The time is the
 last report or superseded close, or the first run's start when there was none. It clears when a run reports or is
 superseded. With `open_item` off, a streak notifies once: it does not notify again while it lasts, even after

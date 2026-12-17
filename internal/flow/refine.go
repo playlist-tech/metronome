@@ -95,9 +95,11 @@ type RefineSendBack struct {
 }
 
 type RefineHistory struct {
-	PreviousRun string          `json:"previous_run,omitempty"`
-	SentBack    *RefineSendBack `json:"sent_back,omitempty"`
-	Asks        []HistoryAsk    `json:"asks"`
+	PreviousRun  string          `json:"previous_run,omitempty"`
+	GiveUpReason string          `json:"give_up_reason,omitempty"`
+	ActNext      string          `json:"act_next,omitempty"`
+	SentBack     *RefineSendBack `json:"sent_back,omitempty"`
+	Asks         []HistoryAsk    `json:"asks"`
 }
 
 func (s *State) RefineHistoryOf(runID string) (RefineHistory, bool) {
@@ -109,6 +111,7 @@ func (s *State) RefineHistoryOf(runID string) (RefineHistory, bool) {
 
 func (s *State) refineHistory(it *Item) RefineHistory {
 	h := RefineHistory{PreviousRun: it.lastRefineRunID, Asks: s.answeredItemAsks(it.ID)}
+	h.GiveUpReason, h.ActNext = s.giveUpOf(it.lastRefineRunID)
 	if it.refineSentBack != nil {
 		sentBack := *it.refineSentBack
 		sentBack.Decision.Criteria = slices.Clone(sentBack.Decision.Criteria)

@@ -512,7 +512,8 @@ its run history directly. It has three checks, each off unless turned on:
   count toward a later streak. A done or dropped item, a dropped slice and a merged slice with no pending release are not
   checked. The finding's key is the slice or item ID, its tier is 2, its summary reads `slice I1.2: runs dropped
   3 times in a row, no report since TIME` (TIME is the last report or superseded close, or the first run's start when
-  there was none), its details list the latest dropped runs, and its notification links to the item on the board, or, when the
+  there was none), its details list the latest dropped runs, each as `- R12 released at TIME`, followed, when the run
+  recorded one, by `: GIVE-UP REASON` (redacted, cut to 240 runes) and ` (act next: owner)`, and its notification links to the item on the board, or, when the
   finding opened a Backlog item, to that opened item; only `stage_age` links to the stuck item instead.
   It clears when a run reports or is superseded. With `open_item` false it notifies once per streak: it does not notify again
   while the same streak lasts, even past the 24-hour window, and a streak that clears and fires again
@@ -3685,6 +3686,17 @@ the run, redacted again on store, so a run read returns them redacted. A release
 empty reason and `runner`; a `run_closed` event recorded without them replays unchanged. They are
 information only and change no resume, slot, hold or gate behaviour.
 
+The next claim and the run's readers show them. An execution brief's `history` and `GET /v1/runs/{id}/history`,
+a plan brief's `history` and `GET /v1/runs/{id}/plan-history`, and a refine brief's `history` carry the
+`previous_run`'s `give_up_reason` and `act_next`; each attempt in a release brief's `history` and in `GET
+/v1/items/{id}/release-history` carries its own. The execution brief always has both fields, `""` when the
+previous run recorded none; the other histories omit them then. MCP `get_item` lists, under `gave_up`, the latest
+run of the item's plan lineage and of each of its slices when that run recorded either field (`run_id`,
+`slice_id`, `stage`, `closed_reason`, `give_up_reason`, `act_next`). Text briefs print a `gave up:` line. Every
+one of these, the run JSON (`GET /v1/runs/{id}`, the board's run lists) and the `drop_streak` details pass
+the reason through credential redaction again on the way out, so a reason a store holds unredacted still shows
+as `[redacted]`. Showing them only reads stored state: an event log replays to the same state as before.
+
 Metronome also writes a give-up reason itself, with `act_next` `runner`, whenever work ends without a
 report. `metronome run` and `dispatch` send the reason they already print with the drop: `command exited N`,
 `no branch in $METRONOME_BRANCH_FILE` and the other missing or invalid output reasons, or `remote task T
@@ -3934,7 +3946,8 @@ Behavior:
   writes and rules still decide approvals; the person's own local MCP session can ask them to confirm
   inbox actions, not grant them new privileges.
 
-`get_item` reads one item by ID with its slices, their open asks, and any pending or recorded decisions.
+`get_item` reads one item by ID with its slices, their open asks, any pending or recorded decisions, and
+under `gave_up` the latest plan or slice runs that recorded a give-up reason or `act_next`.
 It and `my_inbox` are available on every local stdio MCP session. `my_inbox` lists human review and reply asks without an action
 tool: review the PR on GitHub, and the tracker closes the ask. Opt in with `metronome mcp --write` to also
 expose `answer_ask`, `approve_plan`, `send_back_plan`, `start_plan`, `drop_plan`, `drop_slice`, `sign_off_release`,

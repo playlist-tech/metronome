@@ -33,12 +33,16 @@ func TestDropRecordsGiveUpReason(t *testing.T) {
 	if run := e.runRecord("R1"); !run.Closed || run.ClosedReason != flow.CloseReleased || run.GiveUpReason != "Needs a person to pick the schema" || run.ActNext != flow.ActNextOwner {
 		t.Fatalf("drop with reason: %+v", run)
 	}
-	e.ok("sam", "next", "--runner", "laptop")
+	if out := e.ok("sam", "next", "--runner", "laptop"); !strings.Contains(out, "previous:  run R1\ngave up:   Needs a person to pick the schema (act next: owner)\n") {
+		t.Fatalf("next text brief after a drop with reason:\n%s", out)
+	}
 	e.ok("sam", "drop", "--act-next", "operator", "R2")
 	if run := e.runRecord("R2"); !run.Closed || run.GiveUpReason != "" || run.ActNext != flow.ActNextOperator {
 		t.Fatalf("drop with act-next only: %+v", run)
 	}
-	e.ok("sam", "next", "--runner", "laptop")
+	if out := e.ok("sam", "next", "--runner", "laptop"); !strings.Contains(out, "gave up:   no reason given (act next: operator)\n") {
+		t.Fatalf("next text brief after a drop with act-next only:\n%s", out)
+	}
 	e.ok("sam", "drop", "R3")
 	if run := e.runRecord("R3"); !run.Closed || run.GiveUpReason != "" || run.ActNext != flow.ActNextRunner {
 		t.Fatalf("drop without flags: %+v", run)

@@ -2130,6 +2130,20 @@ func describeHistory(h briefHistory, reason string) string {
 	}
 }
 
+func writeGiveUpText(text *strings.Builder, label, reason, actNext string) {
+	reason = flow.DisplayGiveUpReason(reason)
+	if reason == "" && actNext == "" {
+		return
+	}
+	if reason == "" {
+		reason = "no reason given"
+	}
+	if actNext != "" {
+		reason += " (act next: " + actNext + ")"
+	}
+	fmt.Fprintf(text, "%s%s\n", label, reason)
+}
+
 func writeHistoryText(text *strings.Builder, h briefHistory) {
 	fmt.Fprintf(text, "resume:    %s\n", describeHistory(h, h.Reason))
 	if h.Rework {
@@ -2205,6 +2219,7 @@ func writeHistoryText(text *strings.Builder, h briefHistory) {
 	if len(previous) > 0 {
 		fmt.Fprintf(text, "previous:  %s\n", strings.Join(previous, ", "))
 	}
+	writeGiveUpText(text, "gave up:   ", h.GiveUpReason, h.ActNext)
 	if len(h.Asks) > 0 {
 		fmt.Fprintln(text, "asks:")
 		for _, ask := range h.Asks {
