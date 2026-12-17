@@ -8,6 +8,7 @@ import { autoMergeHoldText, mergeHoldText, proposalText, reviewHoldReleaseHint }
 import { BoardLink, Navigation } from './Rail';
 import { boardURL } from './route';
 import type { Selection } from './route';
+import type { Blocker } from './syntheticBoard';
 import type { Tone } from './theme';
 
 export function statusText(status: string) {
@@ -108,6 +109,7 @@ export function SliceState({ slice, lookup, claimed, dialog }: { slice: Slice; l
     {slice.dropped_reason && <> · {slice.dropped_reason}</>}
   </Typography>;
   const reviewRead = lookup.reviewReads.get(slice.id);
+  const blocker = lookup.blockers.get(slice.id);
   const hold = slice.review_hold;
   const slots = [slice.holds_execute && 'Execute', slice.holds_review && 'Review'].filter(Boolean);
   return <>
@@ -127,6 +129,10 @@ export function SliceState({ slice, lookup, claimed, dialog }: { slice: Slice; l
       waits on {slice.waits_on.map(id => slice.waits_for?.includes(`release of ${id}`) ? `release of ${id}` : `${id} (${lookup.slices.get(id)?.status ?? 'unknown'})`).join(', ')}
       {slice.waits_on.some(id => lookup.slices.get(id)?.status === 'dropped') && '; a person must decide how to change the plan.'}
     </Typography>}
+    {blocker && <Typography variant="body2" color="text.secondary" data-blocker={blocker.id}>
+      {blockerText(blocker)}{blocker.end === 'actionable' && blocker.last_moved && <> · moved <RelativeTime at={blocker.last_moved} /></>}
+      {blocker.end === 'actionable' && ` · ${blocker.behind} ${blocker.behind === 1 ? 'slice waits' : 'slices wait'} behind it`}
+    </Typography>}
     {!!slice.hold_asks?.length && <Typography variant="body2" color="text.secondary">
       held: {slice.hold_asks.map(ask => holdAskText(ask, now)).join(', ')}
     </Typography>}
@@ -139,6 +145,14 @@ export function SliceState({ slice, lookup, claimed, dialog }: { slice: Slice; l
     })}
     {!!slice.approvers?.length && <Typography variant="body2" color="text.secondary">Approvers: {slice.approvers.join(', ')}</Typography>}
   </>;
+}
+
+export function blockerText(blocker: Blocker) {
+  const chain = blocker.chain.join(' → ');
+  if (blocker.end === 'cycle') return `blocked: ${blocker.id} waits on itself in a cycle (${chain})`;
+  if (blocker.end === 'missing') return `blocked: ${blocker.kind} ${blocker.id} is not in Metronome (${chain})`;
+  const name = blocker.kind === 'item' && blocker.ref ? `item ${blocker.id} (${blocker.ref})` : `${blocker.kind} ${blocker.id}`;
+  return `blocked by ${name} · waiting for ${blocker.waiting_for}${blocker.owner ? ` · owner ${blocker.owner}` : ''}`;
 }
 
 function holdAskText(ask: Ask, now: number) {

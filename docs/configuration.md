@@ -555,8 +555,9 @@ for chart checks and image upgrades.
   this block; `serve` requires `METRONOME_SLACK_BOT_TOKEN` when Slack is configured. The optional
   `METRONOME_SLACK_APP_TOKEN` enables Socket Mode and buttons on eligible new DMs after the first `hello`.
 - `workstream_defaults`: optional object with `review`, `merge`, `release`, `plan_gate`, `limits`, `reminders`,
-  `flow_health` and `feature_flag`, using the same fields and validation as workstream entries. `flow_health` is set per workstream
-  at runtime only; see [flow health](#flow-health). So is `feature_flag`; see
+  `flow_health`, `branch_check` and `feature_flag`, using the same fields and validation as workstream entries. `flow_health` and
+  `branch_check` are set per workstream at runtime only; see [flow health](#flow-health) and
+  [submitted branch check](#submitted-branch-check). So is `feature_flag`; see
   [feature flag providers](#feature-flag-providers). Unknown fields are refused, including inside
   `review` and other nested settings. Workstream-only fields such as `name`, `owners`, `members`, `collaborators`, `run_as`,
   `adopt_label`, `owner_on_claim`, `repos`, `groups`, `stages` and `stage_skips` are not allowed. Each field resolves from the workstream's own
@@ -654,6 +655,8 @@ for chart checks and image upgrades.
   `metronome workstream set NAME --refine-confirm-above N`.
 - `flow_health`: not a workstream entry field. A workstream's [flow-health](#flow-health) checks and stage-age
   thresholds are set at runtime, and inherit from `workstream_defaults.flow_health`.
+- `branch_check`: not a workstream entry field. A workstream's [submitted branch check](#submitted-branch-check)
+  is set at runtime, and inherits from `workstream_defaults.branch_check`.
 - `review`: optional partial settings for reviews and rework. `changes_requested` defaults to true, `fix_command`
   to `/metronome fix` (empty disables), `quiet_period` to `10m` (`0` disables automatic triage; whole seconds up to seven
   days). `trust` accepts `auto`, `all`, `write`, `approvers` or an array of logins. `auto` counts people on
@@ -969,6 +972,12 @@ for chart checks and image upgrades.
   off, and the most is `20`. It is the deploy counterpart of the no-progress limit on repeated rework runs, with the
   same meaning and default; when that limit is added, the two share one setting. Set it with
   `metronome workstream set NAME --release-deploy-retry-limit N`; see
+  [Choosing how a failed deploy continues](runners.md#choosing-how-a-failed-deploy-continues). Recording it is
+  forward-only, like `slice_gate`.
+  `deploy_auto_run_again` (default `false`, setting `release.deploy_auto_run_again`) lets Metronome accept
+  `run-again` on a failed deploy itself when the deploy watcher's result recommends `run-again`, at most once per
+  merged build, recording each acceptance with the recommending run; with it off nothing is accepted automatically.
+  Set it with `metronome workstream set NAME --release-deploy-auto-run-again true|false`; see
   [Choosing how a failed deploy continues](runners.md#choosing-how-a-failed-deploy-continues). Recording it is
   forward-only, like `slice_gate`.
   Three settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
@@ -1587,6 +1596,38 @@ or whole-code resolution clears aggregate scopes while other items remain tracke
 byte space to durable work. Unattributed counts remain
 conservative until their tracking envelope is cleaned up.
 
+## Submitted branch check
+
+The GitHub poller checks that a slice submitted without a PR actually has its branch in the slice's repository. A
+missing branch that stays missing past the grace raises one `decide` ask to the item owner, like the base-red ask
+under `merge` above; see [submit](runners.md#submit) for what the poller reads and how the ask clears. The check has
+two settings:
+
+- `enabled`: run the check (default on).
+- `grace`: how long the branch may be read as missing, from the first poll that saw it missing, before the owner is
+  asked. A Go duration from `1m` to `168h`, default `15m`. It is this check's own setting, separate from the
+  base-wait grace and from any stall timeout.
+
+Each setting, named `branch_check.enabled` and `branch_check.grace`, resolves from the workstream's own value, then
+`workstream_defaults.branch_check`, then the built-in value:
+
+```json
+{"version": 1, "workstream_defaults": {"branch_check": {"grace": "30m"}}}
+```
+
+A workstream sets its own values at runtime:
+
+```sh
+metronome workstream set NAME --branch-check off
+metronome workstream set NAME --branch-check on --branch-check-grace 1h
+```
+
+The two flags combine with each other, but not with other settings. Over HTTP, post the same partial object to
+`POST /v1/workstreams/{name}/branch-check`, for example `{"enabled": false}` or `{"grace": "1h"}`. A field left
+out keeps its current value. `metronome workstream set NAME --inherit branch_check.enabled,branch_check.grace`
+returns the fields to the defaults. `workstream list --json` reports the effective `branch_check` object and each
+field's source in `sources`. Turning the check off clears any open ask on the next tick.
+
 ## Flow health
 
 `serve` runs a built-in `flow-health NAME` loop, of kind `flow_health`, every minute for each workstream in the
@@ -1729,12 +1770,38 @@ failed release), `proposed` and `flagged`. A `superseded` close (a plan proposed
 rework, a superseded slice release run) means the work moved on, so it ends the streak too. Done and dropped items, dropped slices and merged slices with no
 pending release are not checked. A finding is keyed by the slice or item ID, has tier 2, and reads, for
 example, `slice I1.2: runs dropped 3 times in a row, no report since 2026-12-16T09:00:00Z`; its details list
-the latest dropped runs and its notification links to the item at `board_url` + `/items/ID`, or to the Backlog item
+the latest dropped runs, for example `- R12 released at 2026-12-16T09:05:00Z: Blocked on access to acme/app (act
+next: operator)`, with the run's [give-up reason](runners.md#drop) redacted and cut to 240 runes, and its notification links to the item at `board_url` + `/items/ID`, or to the Backlog item
 it opened when it opened one. The time is the
 last report or superseded close, or the first run's start when there was none. It clears when a run reports or is
 superseded. With `open_item` off, a streak notifies once: it does not notify again while it lasts, even after
 24 hours, and a streak that clears and fires again notifies again even within 24 hours once the earlier notice
 was delivered.
+
+### Blocker chains
+
+The board shows, for each slice waiting on a dependency, the first unfinished dependency in its wait chain that
+can be acted on. There is no setting: it is not a check, opens no finding and sends no notification.
+`GET /v1/board` lists one entry per waiting slice under `blockers`; MCP `list_work` gives the same entry as each
+slice's `blocker`; `metronome board` prints a line under the slice table, for example
+`I1.3: blocked by slice I1.1 waiting for its run to finish, owner pat, last moved 2h0m0s ago, 2 slices waiting behind it`.
+
+The chain follows the slice's first unmet dependency, slice to slice through `after` and item to item through
+`after` and `after_items`, until it reaches a node that is not waiting. That node's entry gives:
+
+| Field | Meaning |
+|---|---|
+| `slice_id` | The waiting slice |
+| `kind`, `id`, `ref`, `item_id`, `title`, `status` | The blocker: a `slice` or an `item` |
+| `owner` | The blocker's item owner, or for a slice whose item has no owner, its plan approver |
+| `waiting_for` | What the blocker waits on, worded to follow "waiting for": for example `its run to finish`, `release`, `review`, `a runner to claim it`, `its hold to clear (held: F4 waiting on pat)`, `someone to start it`, or `its claim by NAME in the source to end` |
+| `last_moved` | When the blocker entered its board stage, or when its status last changed if it is in no stage; it does not change between reads |
+| `behind` | How many waiting slices in the workstream end at this blocker |
+| `chain` | The IDs followed from the waiting slice to the blocker |
+| `end` | `actionable`, or `cycle` when the chain returns to a node already on it, or `missing` when it names a slice Metronome does not hold |
+
+A dependency the slice does not wait on, such as a done or dropped item, is not followed. See SPEC.md section 2.7
+for the resolution order.
 
 ## Feature flag providers
 

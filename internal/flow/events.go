@@ -55,6 +55,7 @@ const (
 	EvPlanApproved              = "plan_approved"
 	EvPlanDropped               = "plan_dropped"
 	EvItemParked                = "item_parked"
+	EvItemParkedHeld            = "item_parked_held"
 	EvFlagRaised                = "flag_raised"
 	EvActionProposed            = "action_proposed"
 	EvActionConfirmed           = "action_confirmed"
@@ -325,6 +326,11 @@ type sliceRef struct {
 	SliceID string `json:"slice_id"`
 }
 
+type itemParkedHeld struct {
+	ItemID string `json:"item_id"`
+	FlagID string `json:"flag_id"`
+}
+
 type sliceParkedHeld struct {
 	SliceID string `json:"slice_id"`
 	FlagID  string `json:"flag_id,omitempty"`
@@ -403,6 +409,7 @@ func (s *State) Apply(e Event) error {
 		}
 	}
 	s.markStages(e.At)
+	s.markMoves(e.At)
 	s.seen[e.ID] = struct{}{}
 	s.lastEvent = e
 	if e.Seq > s.lastSeq {
@@ -472,6 +479,8 @@ func (s *State) apply(e Event) error {
 		return s.applyWatchNotify(e)
 	case EvWorkstreamFlowHealthSet:
 		return s.applyFlowHealth(e)
+	case EvWorkstreamBranchCheckSet, EvSubmittedBranchMissingSeen, EvSubmittedBranchMissingRaised, EvSubmittedBranchMissingCleared, EvSubmittedBranchMissingSentBack:
+		return s.applySubmittedBranch(e)
 	case EvFlowFindingsHeld:
 		return s.applyFlowFindingsHeld(e)
 	case EvWorkstreamFeatureFlagSet, EvFeatureFlagRefused:
@@ -486,7 +495,7 @@ func (s *State) apply(e Event) error {
 		return s.applyPromotionFailure(e)
 	case EvTickRequestBound:
 		return nil
-	case EvPlanDecided, EvAmendQueued, EvAmendStarted, EvAmendProposed, EvAmendApproved, EvAmendDeclined, EvAmendParked, EvAmendCancelled:
+	case EvPlanDecided, EvAmendQueued, EvAmendStarted, EvAmendProposed, EvAmendApproved, EvAmendDeclined, EvAmendParked, EvAmendParkedHeld, EvAmendCancelled:
 		return s.applyAmend(e)
 	case EvActionProposed, EvActionConfirmed, EvActionClosed:
 		return s.applyProposal(e)
@@ -1125,10 +1134,22 @@ func (s *State) apply(e Event) error {
 		it.ApprovedRevision = 0
 		it.ProposalSource, it.HandProposer, it.ProposalRunner = "", "", ""
 		it.PlanStalledAt = time.Time{}
-	case EvItemParked:
+	case EvItemParked, EvItemParkedHeld:
 		it, err := s.itemFor(e.Data)
 		if err != nil {
 			return err
+		}
+		if e.Type == EvItemParkedHeld {
+			var p itemParkedHeld
+			if err := json.Unmarshal(e.Data, &p); err != nil {
+				return err
+			}
+			if err := s.parkAskHeld(p.FlagID, it.ID, e.At); err != nil {
+				return err
+			}
+			if it.Status != ItemPlanning {
+				return nil
+			}
 		}
 		it.Status, it.HoldsPlan, it.Front, it.Proposal = ItemReady, false, true, nil
 		it.ProposedRelease = nil
@@ -1170,6 +1191,9 @@ func (s *State) apply(e Event) error {
 		}
 		if sl := s.Slices[p.Subject.ID]; p.Subject.Kind == SubjectSlice && sl != nil && s.Items[sl.ItemID] != nil {
 			s.Flags[p.FlagID].raisedBasis = askBasis{seq: e.Seq, sliceCriteria: sl.CriteriaRevision, itemCriteria: s.Items[sl.ItemID].CriteriaRevision}
+		}
+		if it := s.Items[p.Subject.ID]; p.Subject.Kind == SubjectItem && it != nil {
+			s.Flags[p.FlagID].raisedBasis = askBasis{seq: e.Seq, itemCriteria: it.CriteriaRevision}
 		}
 		if p.DroppedPR != nil {
 			observation := *p.DroppedPR
@@ -1331,7 +1355,7 @@ func (s *State) apply(e Event) error {
 		if e.Type == EvReleaseClaimed {
 			r.Stage = "release"
 			r.CriteriaRevision = it.CriteriaRevision
-			it.ReleaseRunID = r.ID
+			it.ReleaseRunID, it.ReleaseWake = r.ID, time.Time{}
 			it.ReleaseAttempts++
 			break
 		}
@@ -2014,6 +2038,12 @@ func (s *State) apply(e Event) error {
 		if sl == nil {
 			return errUnknown("slice", p.SliceID)
 		}
+		if p.Trigger == ReviewTriggerChecks {
+			sl.ReviewComments = p.Comments
+			sl.setReviewOverflow(p.Overflow, p.OverflowOmitted)
+			sl.Version++
+			break
+		}
 		if sl.Status == SliceApproved {
 			sl.keptApproval = keptApproval{Head: sl.PR.ApprovedSHA, By: sl.PR.ApprovedBy, Kind: sl.PR.ApprovedKind, Standing: true}
 		} else if !sl.keptApproval.Standing {
@@ -2195,7 +2225,7 @@ func (s *State) apply(e Event) error {
 		it.HoldsRefine, it.RefineRunID = false, ""
 		it.ProposedRelease = nil
 		it.Finish = &ItemFinish{At: e.At, How: FinishDropped, By: e.Actor, Reason: p.Reason}
-		it.ReleaseSignoff, it.ReleaseFailure = "", ""
+		it.ReleaseSignoff, it.ReleaseFailure, it.ReleaseWake = "", "", time.Time{}
 		it.ReleaseVerified = false
 		it.PlanResume, it.PlanStalledAt = "", time.Time{}
 		it.Amend = nil
@@ -2210,7 +2240,7 @@ func (s *State) apply(e Event) error {
 			sl.HoldsReview, sl.HoldsExecute = false, false
 			sl.holdSavedReview = false
 		}
-	case EvDeployStarted, EvDeployClaimed, EvDeployReported, EvDeployRecorded, EvItemRolloutUpdated:
+	case EvDeployStarted, EvDeployClaimed, EvDeployReported, EvDeployRecorded, EvDeployRunAgainAccepted, EvItemRolloutUpdated:
 		return s.applyDeploy(e)
 	case EvReleaseReported:
 		return s.applyReleaseReported(e)
@@ -2239,7 +2269,7 @@ func (s *State) apply(e Event) error {
 		if p.Signoff != "" || p.RunID == "" {
 			it.Finish.SignedOffBy = p.By
 		}
-		it.ReleaseSignoff, it.ReleaseFailure = "", ""
+		it.ReleaseSignoff, it.ReleaseFailure, it.ReleaseWake = "", "", time.Time{}
 		it.ReleaseVerified = false
 	case EvWaitsNotified:
 		return s.applyWaitsNotified(e)

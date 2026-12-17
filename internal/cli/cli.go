@@ -116,6 +116,8 @@ Workstreams:
         turn flow-health checks (stopped_loops, stage_age, drop_streak) on or off, choose whether a finding also opens a Backlog item, and set how many dropped runs in a row fire drop_streak (default 3); see docs/configuration.md#flow-health
   workstream set NAME --flow-health-stage-age STAGE=DURATION|off ...
         set the stage_age check's threshold for one stage (off by default); see docs/configuration.md#flow-health
+  workstream set NAME --branch-check on|off --branch-check-grace DURATION
+        turn the submitted-branch check on or off (default on) and set how long a submitted branch may be missing from the slice's repository before the item owner is asked (default 15m); see docs/configuration.md#submitted-branch-check
   workstream set NAME --repos OWNER/NAME,... set or clear planning repositories
   workstream set NAME --groups NAME,...      set or clear workstream groups
   workstream set NAME --stages STAGE,... [--stage-skips "STAGE:max_tier=N,label=NAME,criteria=present|none;..."]
@@ -124,6 +126,7 @@ Workstreams:
   workstream set NAME --release-slice-gate true|false  reserved for the slice release gate; true is refused for now
   workstream set NAME --release-deploy true|false      serve Release through the Deploy stage (see docs/runners.md#deploy-work)
   workstream set NAME --release-deploy-retry-limit N   withdraw run-again after N identical failed deploys of one build (default 2, 0 turns it off)
+  workstream set NAME --release-deploy-auto-run-again true|false  accept a deploy watcher's run-again recommendation once per build (default false)
   workstream set NAME --inherit FIELD,...  clear workstream overrides
   workstream set NAME --plan-approval always|never|human-from-tier:N  set the plan gate
   workstream set NAME --changes-requested on|off --fix-command TEXT --quiet-period 10m --trust auto|all|write|approvers|LOGIN,... --trusted-bots LOGIN,...
@@ -236,6 +239,8 @@ Runners (the connector operations):
   run --stage release --runner ID [--assigned] [--item I] -- CMD [ARGS...]  report from METRONOME_RELEASE_FILE
   release report --run RUN --outcome released --summary TEXT --evidence URL
   release report --run RUN --outcome failed --reason TEXT
+  release report --run RUN --outcome waiting (--wake-after 30m | --wake-at TIME) [--summary TEXT] [--link URL]
+  release report --run RUN --outcome needs_person --ask TEXT [--summary TEXT] [--link URL]
   run --runner ID [--assigned] [--github-login LOGIN] [--workstream NAME] [--slice S] [--every 5m] -- CMD [ARGS...]  claim, run CMD with its brief, renew, submit or drop
   run --runner ID [--stage execute|refine|plan|release] --remote [--poll 30s] -- SUBMIT [ARGS...]
       Remote release: status writes METRONOME_RELEASE_FILE before succeeded; failed/cancelled REASON drops the run
@@ -1381,6 +1386,10 @@ func (a *app) board(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintln(tw, "\nSLICE\tSTATUS\tSLOTS\tRUN\tPR\tTITLE")
 		var reviewNotes []string
+		blockers := map[string]flow.SliceBlocker{}
+		for _, blocker := range b.Blockers {
+			blockers[blocker.SliceID] = blocker
+		}
 		for _, sl := range b.Slices {
 			if sl.Workstream != ws.Name {
 				continue
@@ -1398,6 +1407,9 @@ func (a *app) board(ctx context.Context, args []string) error {
 			}
 			if hold := sl.ReviewHold; hold != nil {
 				reviewNotes = append(reviewNotes, reviewHoldLine(sl.ID, hold, ws.Review.Command))
+			}
+			if blocker, ok := blockers[sl.ID]; ok {
+				reviewNotes = append(reviewNotes, blockerLine(blocker, now))
 			}
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", sl.ID, sliceStatus(sl, incomplete), slots(sl), dash(sl.RunID), pr, sl.Title)
 		}
@@ -1608,6 +1620,14 @@ func itemStatus(it flow.Item, releaseRun flow.Run) string {
 		switch it.LastRelease.Outcome {
 		case "failed":
 			parts = append(parts, "release failed: "+sourceMetadata(it.LastRelease.Reason))
+		case flow.ReleaseOutcomeWaiting:
+			if !it.ReleaseWake.IsZero() {
+				parts = append(parts, "release waiting until "+it.ReleaseWake.UTC().Format(time.RFC3339))
+			} else {
+				parts = append(parts, "release waited")
+			}
+		case flow.ReleaseOutcomeNeedsPerson:
+			parts = append(parts, "release needs a person: "+sourceMetadata(it.LastRelease.Ask))
 		case "released":
 			if it.ReleaseSignoff != "" {
 				parts = append(parts, "released, awaiting sign-off "+it.ReleaseSignoff)
@@ -1645,6 +1665,34 @@ func dash(s string) string {
 	return s
 }
 
+func blockerLine(b flow.SliceBlocker, now time.Time) string {
+	switch b.End {
+	case flow.BlockerCycle:
+		return fmt.Sprintf("%s: blocked: %s waits on itself in a cycle (%s)", b.SliceID, b.ID, strings.Join(b.Chain, " -> "))
+	case flow.BlockerMissing:
+		name := b.ID
+		if name == "" {
+			name = b.Ref
+		}
+		return fmt.Sprintf("%s: blocked: %s %s is not in Metronome (%s)", b.SliceID, b.Kind, name, strings.Join(b.Chain, " -> "))
+	}
+	text := fmt.Sprintf("%s: blocked by %s %s", b.SliceID, b.Kind, b.ID)
+	if b.Kind == flow.BlockerItem && b.Ref != "" {
+		text += " (" + b.Ref + ")"
+	}
+	text += " waiting for " + b.WaitingFor
+	if b.Owner != "" {
+		text += ", owner " + b.Owner
+	}
+	if !b.LastMoved.IsZero() {
+		text += ", last moved " + waitedSince(now, b.LastMoved) + " ago"
+	}
+	if b.Behind == 1 {
+		return text + ", 1 slice waiting behind it"
+	}
+	return text + fmt.Sprintf(", %d slices waiting behind it", b.Behind)
+}
+
 func waitedSince(now, since time.Time) string {
 	return now.Sub(since).Round(time.Minute).String()
 }
@@ -1652,6 +1700,9 @@ func waitedSince(now, since time.Time) string {
 func askWaited(now time.Time, f flow.Flag) string {
 	if f.ParkedAt.IsZero() {
 		return waitedSince(now, f.RaisedAt)
+	}
+	if f.Subject.Kind == flow.SubjectItem {
+		return waitedSince(now, f.RaisedAt) + " (plan or amend work parked, held)"
 	}
 	return waitedSince(now, f.RaisedAt) + " (slice parked, held)"
 }
@@ -2139,6 +2190,20 @@ func describeHistory(h briefHistory, reason string) string {
 	}
 }
 
+func writeGiveUpText(text *strings.Builder, label, reason, actNext string) {
+	reason = flow.DisplayGiveUpReason(reason)
+	if reason == "" && actNext == "" {
+		return
+	}
+	if reason == "" {
+		reason = "no reason given"
+	}
+	if actNext != "" {
+		reason += " (act next: " + actNext + ")"
+	}
+	fmt.Fprintf(text, "%s%s\n", label, reason)
+}
+
 func writeHistoryText(text *strings.Builder, h briefHistory) {
 	fmt.Fprintf(text, "resume:    %s\n", describeHistory(h, h.Reason))
 	if h.Rework {
@@ -2214,6 +2279,7 @@ func writeHistoryText(text *strings.Builder, h briefHistory) {
 	if len(previous) > 0 {
 		fmt.Fprintf(text, "previous:  %s\n", strings.Join(previous, ", "))
 	}
+	writeGiveUpText(text, "gave up:   ", h.GiveUpReason, h.ActNext)
 	if len(h.Asks) > 0 {
 		fmt.Fprintln(text, "asks:")
 		for _, ask := range h.Asks {
@@ -2755,6 +2821,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	var rankConfirmAbove, refineConfirmAbove *int
 	var notifyTargets []flow.NotifyTarget
 	var flowHealth flow.PartialFlowHealth
+	var branchCheck flow.PartialBranchCheck
 	noNotify := new(bool)
 	var settings flow.PartialReviewSettings
 	var merge flow.PartialMergeSettings
@@ -2764,7 +2831,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	mergeCounts := map[string]**int{"rework-run-cap": &merge.ReworkRunCap, "rework-budget": &merge.ReworkBudget}
 	mergeCountFlags := map[string]*string{}
 	var landOlderFirst, landBeforeDependents *string
-	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, releaseDeployRetryLimit, planApproval, inherit, readyRequires, promoteDrafts, promotionFailures, resolve *string
+	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, releaseDeployRetryLimit, releaseDeployAutoRunAgain, planApproval, inherit, readyRequires, promoteDrafts, promotionFailures, resolve *string
 	reviewLists := map[string]**[]string{
 		"trusted-bots": &settings.TrustedBots, "required-ai-reviewers": &settings.RequiredAIReviewers, "fallback-approvers": &settings.FallbackApprovers,
 		"approval-checks": &settings.ApprovalChecks,
@@ -2779,6 +2846,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		releaseSliceGate = fs.String("release-slice-gate", "", "")
 		releaseDeploy = fs.String("release-deploy", "", "")
 		releaseDeployRetryLimit = fs.String("release-deploy-retry-limit", "", "")
+		releaseDeployAutoRunAgain = fs.String("release-deploy-auto-run-again", "", "")
 		planApproval = fs.String("plan-approval", "", "")
 		for name := range mergeValues {
 			mergeFlags[name] = fs.String(name, "", "")
@@ -2811,6 +2879,17 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		})
 		fs.Func("flow-health-threshold", "", func(value string) error {
 			return setFlowHealthThresholdFlag(&flowHealth, value)
+		})
+		fs.Func("branch-check", "", func(value string) error {
+			if value != "on" && value != "off" {
+				return fmt.Errorf("branch-check must be on or off")
+			}
+			branchCheck.Enabled = new(value == "on")
+			return nil
+		})
+		fs.Func("branch-check-grace", "", func(value string) error {
+			branchCheck.Grace = &value
+			return nil
 		})
 		repos = fs.String("repos", "", "")
 		groups = fs.String("groups", "", "")
@@ -2846,6 +2925,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		reposSet, groupsSet, planGateSet, inheritSet, ownerOnClaimSet, planAutoStartSet, rankConfirmSet := false, false, false, false, false, false, false
 		stagesSet, stageSkipsSet, refineConfirmSet, notifySet := false, false, false, false
 		flowHealthFlags := 0
+		branchCheckFlags := 0
 		releaseFlags := 0
 		var release flow.PartialReleaseSettings
 		fs.Visit(func(f *flag.Flag) {
@@ -2870,6 +2950,9 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 					limit = -1
 				}
 				release.DeployRetryLimit = &limit
+			case "release-deploy-auto-run-again":
+				releaseFlags++
+				release.DeployAutoRunAgain = new(*releaseDeployAutoRunAgain == "true")
 			}
 			planGateSet = planGateSet || f.Name == "plan-approval"
 			inheritSet = inheritSet || f.Name == "inherit"
@@ -2881,7 +2964,16 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			if f.Name == "flow-health" || f.Name == "flow-health-open-item" || f.Name == "flow-health-stage-age" || f.Name == "flow-health-threshold" {
 				flowHealthFlags++
 			}
+			if f.Name == "branch-check" || f.Name == "branch-check-grace" {
+				branchCheckFlags++
+			}
 		})
+		if branchCheckFlags > 0 {
+			if fs.NFlag() != branchCheckFlags {
+				return usagef("--branch-check and --branch-check-grace cannot be combined with other settings")
+			}
+			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/branch-check", branchCheck)
+		}
 		if flowHealthFlags > 0 {
 			if fs.NFlag() != flowHealthFlags {
 				return usagef("--flow-health, --flow-health-open-item, --flow-health-stage-age and --flow-health-threshold cannot be combined with other settings")
@@ -2948,10 +3040,13 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		}
 		if releaseFlags > 0 {
 			if fs.NFlag() != releaseFlags {
-				return usagef("--release-claim-tiers, --release-slice-gate, --release-deploy and --release-deploy-retry-limit cannot be combined with other settings")
+				return usagef("--release-claim-tiers, --release-slice-gate, --release-deploy, --release-deploy-retry-limit and --release-deploy-auto-run-again cannot be combined with other settings")
 			}
 			if release.Deploy != nil && *releaseDeploy != "true" && *releaseDeploy != "false" {
 				return usagef("--release-deploy must be true or false")
+			}
+			if release.DeployAutoRunAgain != nil && *releaseDeployAutoRunAgain != "true" && *releaseDeployAutoRunAgain != "false" {
+				return usagef("--release-deploy-auto-run-again must be true or false")
 			}
 			if release.SliceGate != nil && *releaseSliceGate != "true" && *releaseSliceGate != "false" {
 				return usagef("--release-slice-gate must be true or false")

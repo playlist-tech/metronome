@@ -44,6 +44,7 @@ type Board struct {
 	Proposals    map[string]BoardProposal   `json:"proposals,omitempty"`
 	ReviewReads  map[string]BoardReviewRead `json:"review_reads"`
 	Releases     []flow.BoardRelease        `json:"releases,omitempty"`
+	Blockers     []flow.SliceBlocker        `json:"blockers,omitempty"`
 }
 
 func (b Board) ItemOwner(itemID string) string {
@@ -672,6 +673,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("POST /v1/workstreams/{name}/flow-health", command(func(r *http.Request, c call, req flow.PartialFlowHealth) (flow.Result, error) {
 		return eng.SetWorkstreamFlowHealth(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
 	}))
+	mux.HandleFunc("POST /v1/workstreams/{name}/branch-check", command(func(r *http.Request, c call, req flow.PartialBranchCheck) (flow.Result, error) {
+		return eng.SetWorkstreamBranchCheck(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
+	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/merge", command(func(r *http.Request, c call, req flow.PartialMergeSettings) (flow.Result, error) {
 		return eng.SetMergeSettings(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
 	}))
@@ -846,6 +850,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	}))
 	mux.HandleFunc("POST /v1/github/criteria-synced", command(func(r *http.Request, c call, req flow.CriteriaPRSyncedRequest) (flow.Result, error) {
 		return eng.CriteriaPRSynced(r.Context(), c.actor, c.requestID, req)
+	}))
+	mux.HandleFunc("POST /v1/github/submitted-branch", command(func(r *http.Request, c call, req flow.SubmittedBranchRequest) (flow.Result, error) {
+		return eng.SubmittedBranchObserved(r.Context(), c.actor, c.requestID, req)
 	}))
 	mux.HandleFunc("POST /v1/github/review-replies", command(func(r *http.Request, c call, req flow.ReviewRepliesRequest) (flow.Result, error) {
 		return eng.ReviewRepliesPosted(r.Context(), c.actor, c.requestID, req)
@@ -1213,6 +1220,13 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 			b.Slices = append(b.Slices, st.SliceView(sl.ID))
 			if note, ok := s.reviewReads.view(sl, st.Items[sl.ItemID]); ok {
 				b.ReviewReads[sl.ID] = note
+			}
+		}
+		for _, view := range b.Workstreams {
+			for _, blocker := range st.SliceBlockers(view.Name) {
+				if keptSlices[blocker.SliceID] {
+					b.Blockers = append(b.Blockers, blocker)
+				}
 			}
 		}
 		for _, r := range st.Runs {

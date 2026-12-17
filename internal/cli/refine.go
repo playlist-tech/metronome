@@ -79,6 +79,7 @@ func writeRefineText(w io.Writer, p api.RefineBrief) error {
 			quote(label)
 		}
 	}
+	writeGiveUpText(&text, "previous run "+p.History.PreviousRun+" gave up: ", p.History.GiveUpReason, p.History.ActNext)
 	if sent := p.History.SentBack; sent != nil {
 		fmt.Fprintf(&text, "previous decision %s was sent back by %s; send-back reason (quoted data):\n", sourceMetadata(sent.Decision.Outcome), sourceMetadata(sent.By))
 		quote(sent.Reason)

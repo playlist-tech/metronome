@@ -18,6 +18,7 @@ type WorkstreamDefaults struct {
 	PlanGate    *PlanGate
 	Limits      PartialLimits
 	FlowHealth  PartialFlowHealth
+	BranchCheck PartialBranchCheck
 	FeatureFlag PartialFeatureFlagSettings
 }
 
@@ -54,6 +55,9 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 	if path, err := d.FlowHealth.Check(); issues.Add(path, err) {
 		return WorkstreamDefaults{}
 	}
+	if path, err := d.BranchCheck.Check(); issues.Add(path, err) {
+		return WorkstreamDefaults{}
+	}
 	featureFlag := resolveSettings(featureFlagFields, defaultFeatureFlagSettings, d.FeatureFlag)
 	path, err := d.FeatureFlag.Check()
 	if err == nil {
@@ -85,6 +89,7 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 		PlanGate:    gate,
 		Limits:      selectSettings(limitFields, d.Limits, limits),
 		FlowHealth:  selectSettings(flowHealthFields, flowHealth, resolveSettings(flowHealthFields, defaultFlowHealthSettings, flowHealth)),
+		BranchCheck: selectSettings(branchCheckFields, d.BranchCheck, resolveSettings(branchCheckFields, defaultBranchCheckSettings, d.BranchCheck)),
 		FeatureFlag: selectSettings(featureFlagFields, d.FeatureFlag, featureFlag),
 	}
 }
@@ -254,6 +259,7 @@ var releaseFields = []settingField[PartialReleaseSettings, ReleaseSettings]{
 	scalarSetting("release.cleanup_soak", func(p *PartialReleaseSettings) **string { return &p.CleanupSoak }, func(s *ReleaseSettings) *string { return &s.CleanupSoak }),
 	scalarSetting("release.deploy", func(p *PartialReleaseSettings) **bool { return &p.Deploy }, func(s *ReleaseSettings) *bool { return &s.Deploy }),
 	scalarSetting("release.deploy_retry_limit", func(p *PartialReleaseSettings) **int { return &p.DeployRetryLimit }, func(s *ReleaseSettings) *int { return &s.DeployRetryLimit }),
+	scalarSetting("release.deploy_auto_run_again", func(p *PartialReleaseSettings) **bool { return &p.DeployAutoRunAgain }, func(s *ReleaseSettings) *bool { return &s.DeployAutoRunAgain }),
 }
 
 var planGateFields = []settingField[*PlanGate, PlanGate]{
@@ -365,6 +371,7 @@ func (ws *Workstream) visitSettings(visit func(string, string, func())) {
 	visitSettingGroup(planGateFields, &ws.OwnPlanGate, defaults.PlanGate, visit)
 	visitSettingGroup(limitFields, &ws.OwnLimits, defaults.Limits, visit)
 	visitSettingGroup(flowHealthFields, &ws.OwnFlowHealth, defaults.FlowHealth, visit)
+	visitSettingGroup(branchCheckFields, &ws.OwnBranchCheck, defaults.BranchCheck, visit)
 	visitSettingGroup(featureFlagFields, &ws.OwnFeatureFlag, defaults.FeatureFlag, visit)
 	stages := SettingSourceBuiltIn
 	if ws.OwnStages != nil {

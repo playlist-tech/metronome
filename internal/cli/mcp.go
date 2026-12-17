@@ -436,7 +436,7 @@ func (s *mcpSession) register(server *mcp.Server) {
 		s.registerRuleTools(server, readOnly)
 	}
 	mcp.AddTool(server, &mcp.Tool{Name: "list_work", Annotations: readOnly,
-		Description: "List workstreams with their groups, limits and usage, open items and slices, and open asks. The tracker decides eligibility when you claim."}, s.listWork)
+		Description: "List workstreams with their groups, limits and usage, open items and slices with the blocker each waiting slice resolves to, and open asks. The tracker decides eligibility when you claim."}, s.listWork)
 	mcp.AddTool(server, &mcp.Tool{Name: "get_item", Annotations: readOnly,
 		Description: "Read one item, its slices, and their open asks by item ID."}, s.getItem)
 	mcp.AddTool(server, &mcp.Tool{Name: "get_brief", Annotations: readOnly,
@@ -490,18 +490,19 @@ type itemWork struct {
 }
 
 type sliceWork struct {
-	ID           string           `json:"id"`
-	ItemID       string           `json:"item_id"`
-	Title        string           `json:"title"`
-	Repo         string           `json:"repo"`
-	Status       flow.SliceStatus `json:"status"`
-	WaitsOn      []string         `json:"waits_on"`
-	WaitsOnItems []string         `json:"waits_on_items"`
-	WaitsFor     []string         `json:"waits_for,omitempty"`
-	HoldAsks     []holdAskWork    `json:"hold_asks,omitempty"`
-	Rework       bool             `json:"rework"`
-	RunID        string           `json:"run_id,omitempty"`
-	FeedbackRule string           `json:"feedback_rule,omitempty"`
+	ID           string             `json:"id"`
+	ItemID       string             `json:"item_id"`
+	Title        string             `json:"title"`
+	Repo         string             `json:"repo"`
+	Status       flow.SliceStatus   `json:"status"`
+	WaitsOn      []string           `json:"waits_on"`
+	WaitsOnItems []string           `json:"waits_on_items"`
+	WaitsFor     []string           `json:"waits_for,omitempty"`
+	HoldAsks     []holdAskWork      `json:"hold_asks,omitempty"`
+	Rework       bool               `json:"rework"`
+	RunID        string             `json:"run_id,omitempty"`
+	FeedbackRule string             `json:"feedback_rule,omitempty"`
+	Blocker      *flow.SliceBlocker `json:"blocker,omitempty"`
 }
 
 type holdAskWork struct {
@@ -552,6 +553,16 @@ type itemView struct {
 	Item   itemDetail   `json:"item"`
 	Slices []flow.Slice `json:"slices"`
 	Asks   []askWork    `json:"asks"`
+	GaveUp []runGiveUp  `json:"gave_up"`
+}
+
+type runGiveUp struct {
+	RunID        string `json:"run_id"`
+	SliceID      string `json:"slice_id,omitempty"`
+	Stage        string `json:"stage,omitempty"`
+	ClosedReason string `json:"closed_reason"`
+	GiveUpReason string `json:"give_up_reason"`
+	ActNext      string `json:"act_next"`
 }
 
 func (s *mcpSession) getItem(ctx context.Context, _ *mcp.CallToolRequest, in itemInput) (*mcp.CallToolResult, any, error) {
@@ -598,6 +609,24 @@ func (s *mcpSession) getItem(ctx context.Context, _ *mcp.CallToolRequest, in ite
 			view.Asks = append(view.Asks, askWork{ID: flag.ID, Type: flag.Ask, Owner: flag.Owner, Subject: flag.Subject, Question: flag.Question})
 		}
 	}
+	runIDs := []string{item.LastPlanRunID}
+	for _, slice := range view.Slices {
+		runIDs = append(runIDs, slice.LastRunID)
+	}
+	view.GaveUp = []runGiveUp{}
+	for _, id := range runIDs {
+		if id == "" {
+			continue
+		}
+		var run flow.Run
+		if err := s.app.client.Get(ctx, "/v1/runs/"+url.PathEscape(id), &run); err != nil {
+			return s.fail(err)
+		}
+		if run.Closed && (run.GiveUpReason != "" || run.ActNext != "") {
+			view.GaveUp = append(view.GaveUp, runGiveUp{RunID: run.ID, SliceID: run.SliceID, Stage: run.Stage, ClosedReason: run.ClosedReason,
+				GiveUpReason: flow.DisplayGiveUpReason(run.GiveUpReason), ActNext: run.ActNext})
+		}
+	}
 	return s.reply(view)
 }
 
@@ -634,6 +663,10 @@ func (s *mcpSession) listWork(ctx context.Context, _ *mcp.CallToolRequest, in li
 		}
 		view.Items = append(view.Items, work)
 	}
+	blockers := map[string]flow.SliceBlocker{}
+	for _, blocker := range board.Blockers {
+		blockers[blocker.SliceID] = blocker
+	}
 	for _, sl := range board.Slices {
 		if sl.Status == flow.SliceMerged || sl.Status == flow.SliceDropped {
 			continue
@@ -642,6 +675,9 @@ func (s *mcpSession) listWork(ctx context.Context, _ *mcp.CallToolRequest, in li
 			WaitsOn: append([]string{}, sl.WaitsOn...), WaitsOnItems: append([]string{}, sl.WaitsOnItems...), WaitsFor: sl.WaitsFor, Rework: sl.Rework, RunID: sl.RunID, FeedbackRule: sl.FeedbackRule}
 		for _, ask := range sl.HoldAsks {
 			work.HoldAsks = append(work.HoldAsks, holdAskWork{ID: ask.ID, Ask: ask.Ask, Owner: ask.Owner, Question: ask.Question})
+		}
+		if blocker, ok := blockers[sl.ID]; ok {
+			work.Blocker = &blocker
 		}
 		view.Slices = append(view.Slices, work)
 	}

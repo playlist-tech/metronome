@@ -2,6 +2,7 @@ package flow
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -134,6 +135,65 @@ func TestRemoteVerificationCapturesCriteriaRevision(t *testing.T) {
 		}
 		if raised.CriteriaRevision != want || s.FlagView(flag).CriteriaOutOfDate {
 			t.Fatalf("%s: %+v", stage, s.FlagView(flag))
+		}
+	}
+}
+
+func TestAmendAskTimeoutKeepsPlanSlotWhileRemoteRunPending(t *testing.T) {
+	now := time.Now()
+	cfg := DefaultConfig()
+	for _, remote := range []bool{false, true} {
+		s := NewState()
+		it := &Item{ID: "I1", Owner: "pat", Status: ItemExecuting, Workstream: DefaultWorkstream, PlanRunID: "R1", HoldsPlan: true, Amend: &PlanAmend{Phase: "running"}}
+		s.Items[it.ID] = it
+		ref := DispatcherRef{Workstream: DefaultWorkstream, Name: "build", Origin: "stored", Revision: 1}
+		dispatcher := &StoredDispatcher{}
+		if remote {
+			dispatcher.Pending = &PendingDispatcherUpdate{AffectedRuns: []string{"R1"}}
+		}
+		s.Workstreams[DefaultWorkstream].Dispatchers = map[string]*StoredDispatcher{"build": dispatcher}
+		s.Runs["R1"] = &Run{ID: "R1", Stage: "plan", ItemID: it.ID, LeaseUntil: now.Add(time.Hour), Dispatcher: &ref}
+		answer := &Flag{ID: "F1", Subject: Subject{Kind: SubjectItem, ID: it.ID}, Ask: AskAnswer, Owner: "pat", TimeoutAt: now.Add(-time.Second)}
+		s.Flags[answer.ID] = answer
+		predicted := s.tickWouldCloseFlag(answer, now, cfg)
+		d := &decider{s: s, cfg: cfg, now: now, actor: "metronome"}
+		d.tick()
+		d.protectPendingClosures()
+		counts := map[string]int{}
+		timedOut := false
+		for _, ev := range d.events {
+			counts[ev.Type]++
+			if ev.Type == EvFlagTimedOut {
+				var p flagRef
+				if err := json.Unmarshal(ev.Data, &p); err != nil {
+					t.Fatal(err)
+				}
+				timedOut = timedOut || p.FlagID == answer.ID
+			}
+		}
+		if predicted != timedOut {
+			t.Fatalf("remote=%v: Slack predicted close=%v, tick timed out=%v: %+v", remote, predicted, timedOut, d.events)
+		}
+		if counts[EvRunClosed] != 1 || counts[EvAmendParked] != 0 {
+			t.Fatalf("remote=%v: events=%+v", remote, d.events)
+		}
+		if remote && (counts[EvAmendParkedHeld] != 0 || !timedOut || counts[EvFlagRaised] != 1) {
+			t.Fatalf("remote run pending: events=%+v", d.events)
+		}
+		if !remote && (counts[EvAmendParkedHeld] != 1 || timedOut) {
+			t.Fatalf("local run: events=%+v", d.events)
+		}
+		for i, ev := range d.events {
+			ev.ID, ev.Seq = fmt.Sprintf("e%d", i), int64(i+1)
+			if err := s.Apply(ev); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := s.Items[it.ID].HoldsPlan; got != remote {
+			t.Fatalf("remote=%v: HoldsPlan=%v", remote, got)
+		}
+		if got := s.StageUsage(DefaultWorkstream).Plan; (got == 1) != remote {
+			t.Fatalf("remote=%v: Plan usage=%d", remote, got)
 		}
 	}
 }

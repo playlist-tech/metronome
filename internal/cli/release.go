@@ -106,7 +106,10 @@ func writeReleaseText(w io.Writer, p releaseBrief) error {
 		fmt.Fprintln(&text, "earlier attempts (quoted data):")
 		for _, attempt := range p.History.Attempts {
 			fmt.Fprintf(&text, "  %s (%s): %s, %s to %s\n", attempt.RunID, sourceMetadata(attempt.Runner), attempt.Outcome, attempt.ClaimedAt.UTC().Format(time.RFC3339), attempt.ClosedAt.UTC().Format(time.RFC3339))
-			for _, value := range []string{attempt.Summary, attempt.Evidence, attempt.Reason} {
+			if attempt.Wake != nil {
+				fmt.Fprintf(&text, "  waited until %s\n", releaseWakeText(attempt.Wake))
+			}
+			for _, value := range []string{attempt.Summary, attempt.Evidence, attempt.Reason, attempt.Ask, attempt.Link} {
 				if value != "" {
 					quote(value)
 				}
@@ -121,12 +124,19 @@ func writeReleaseText(w io.Writer, p releaseBrief) error {
 	return err
 }
 
+func releaseWakeText(wake *flow.WakeCondition) string {
+	if wake.After != "" {
+		return wake.After + " after the report"
+	}
+	return wake.At.UTC().Format(time.RFC3339)
+}
+
 func (a *app) release(ctx context.Context, args []string) error {
 	if len(args) > 0 && args[0] == "fix" {
 		return a.releaseFix(ctx, args[1:])
 	}
 	if len(args) == 0 || args[0] != "report" {
-		return usagef("usage: release report --run RUN --outcome released|failed | release fix ITEM --reason TEXT")
+		return usagef("usage: release report --run RUN --outcome released|failed|waiting|needs_person | release fix ITEM --reason TEXT")
 	}
 	fs := newFlags("release report")
 	run := fs.String("run", "", "")
@@ -135,11 +145,25 @@ func (a *app) release(ctx context.Context, args []string) error {
 	fs.StringVar(&report.Summary, "summary", "", "")
 	fs.StringVar(&report.Evidence, "evidence", "", "")
 	fs.StringVar(&report.Reason, "reason", "", "")
+	fs.StringVar(&report.Ask, "ask", "", "")
+	fs.StringVar(&report.Link, "link", "", "")
+	wakeAt := fs.String("wake-at", "", "")
+	wakeAfter := fs.String("wake-after", "", "")
 	if err := parse(fs, args[1:], 0); err != nil {
 		return err
 	}
 	if *run == "" {
 		return usagef("--run RUN is required")
+	}
+	if *wakeAt != "" || *wakeAfter != "" {
+		report.Wake = &flow.WakeCondition{After: *wakeAfter}
+		if *wakeAt != "" {
+			at, err := time.Parse(time.RFC3339, *wakeAt)
+			if err != nil {
+				return usagef("--wake-at must be an RFC 3339 time")
+			}
+			report.Wake.At = at
+		}
 	}
 	if err := report.Validate(); err != nil {
 		return usagef("%s", err)

@@ -711,7 +711,7 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 				if workstream != "" && candidate.Workstream != workstream {
 					continue
 				}
-				if d.s.needsRefine(candidate) {
+				if d.s.needsRefine(candidate) || d.s.itemAskHeld(candidate) {
 					continue
 				}
 				if err := fits(candidate); err != nil {
@@ -742,6 +742,9 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 			}
 			if it.Status != ItemReady && !it.waitsForPlan() {
 				return fail(CodeConflict, "item %s is %s, not ready", it.ID, it.Status)
+			}
+			if ask := d.s.itemHoldingAsk(it); ask != nil {
+				return fail(CodeConflict, "item %s waits on ask %s", it.ID, ask.ID)
 			}
 			if d.s.needsRefine(it) && it.Status == ItemReady {
 				return fail(CodeConflict, "item %s is refined before planning in workstream %s: metronome refine start %s", it.ID, it.Workstream, it.ID)
@@ -1348,6 +1351,7 @@ func (d *decider) resolveFlag(f *Flag, answer, owner string) error {
 		}
 	}
 	d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: answer, Resolution: flagAnswered, Owner: owner})
+	d.sendBackMissingBranch(f)
 	return nil
 }
 
@@ -1735,8 +1739,12 @@ func (e *Engine) SubmitHeadWithConfirmation(ctx context.Context, actor, requestI
 		if (r.History.ReviewTrigger != "" || baseRework(r.History.ReworkReason) || r.History.ReworkReason == ResumeAutoMergeVeto) && r.History.Branch != "" && branch != r.History.Branch {
 			return fail(CodeConflict, "rework must be submitted on the recorded PR branch")
 		}
-		if head != "" && len(pending.Comments) == 0 && sl.Rework && checksRework(sl.ReworkReason) && strings.EqualFold(head, sl.FailedHead) {
+		if head != "" && (len(pending.Comments) == 0 || r.History.ReviewTrigger == "") && sl.Rework && checksRework(sl.ReworkReason) && strings.EqualFold(head, sl.FailedHead) {
 			d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseReleased, RemoteTerminated: confirmedDispatcherTermination(ctx, r, remoteTerminated, false)})
+			if len(pending.Comments) > 0 {
+				pending.Head = sl.FailedHead
+				d.emit(EvReviewRepliesSubmitted, reviewRepliesSubmitted{r.SliceID, pending})
+			}
 			d.note("run %s reported %s, the commit whose required checks already failed, so no new commit was pushed; the rework loop guard holds slice %s instead of returning it to review", r.ID, shortSHA(head), r.SliceID)
 			return nil
 		}
@@ -2504,6 +2512,7 @@ func (d *decider) fillReleaseSlots(ws string, free int) {
 	if d.holdRelease || free <= 0 {
 		return
 	}
+	free = d.takeWokenReleaseSlots(ws, free)
 	free = d.takeQueuedRolloutSlots(ws, free)
 	var waiting []*Item
 	for _, w := range d.s.Items {
@@ -2516,8 +2525,33 @@ func (d *decider) fillReleaseSlots(ws string, free int) {
 	}
 }
 
+func (d *decider) takeWokenReleaseSlots(ws string, free int) int {
+	var woken []*Item
+	for _, w := range d.s.Items {
+		if w.Workstream == ws && d.wokenRelease(w) {
+			woken = append(woken, w)
+		}
+	}
+	sort.Slice(woken, func(i, j int) bool {
+		if !woken[i].ReleaseWake.Equal(woken[j].ReleaseWake) {
+			return woken[i].ReleaseWake.Before(woken[j].ReleaseWake)
+		}
+		return woken[i].ID < woken[j].ID
+	})
+	for _, it := range woken[:min(max(free, 0), len(woken))] {
+		d.takeReleaseSlot(it)
+		free--
+	}
+	return free
+}
+
+func (d *decider) wokenRelease(it *Item) bool {
+	return it.Status == ItemReleasing && !it.HoldsRelease && it.ReleaseRunID == "" && !it.ReleaseWake.IsZero() &&
+		!d.now.Before(it.ReleaseWake) && !d.releaseFinished[it.ID] && !d.releaseSlotTaken[it.ID]
+}
+
 func (d *decider) takeReleaseSlot(it *Item) {
-	if it.Status == ItemAwaitingRelease {
+	if it.Status == ItemAwaitingRelease || it.Status == ItemReleasing {
 		if d.releaseSlotTaken == nil {
 			d.releaseSlotTaken = map[string]bool{}
 		}
@@ -2591,6 +2625,7 @@ func (d *decider) approve(sl *Slice, headSHA, by string, kinds ...string) bool {
 
 func (d *decider) tick() {
 	d.tickBaseRed()
+	d.tickBranchMissing()
 	d.raiseReworkStops()
 	for _, sl := range sortedSlices(d.s) {
 		if ask := sl.TriageAsk; ask != nil && !ask.Closed && ((sl.Status != SliceApproved && sl.Status != SlicePROpen) || !sl.MatchesPR(ask.Repo, ask.Number) || sl.PR.HeadSHA != ask.HeadSHA) {
@@ -2629,6 +2664,39 @@ func (d *decider) tick() {
 			d.closeAmendAsks(it, "closed: the amend was parked")
 			d.emit(EvAmendParked, amendConfirmation{ItemID: it.ID, Reason: reason})
 		}
+	}
+	heldSupersededRun := func(it *Item) *Run {
+		if parked[it.ID] || it.Status != ItemExecuting || it.Amend == nil || !it.HoldsPlan {
+			return nil
+		}
+		if run := d.s.Runs[it.PlanRunID]; run != nil && d.now.Before(run.LeaseUntil) {
+			return run
+		}
+		return nil
+	}
+	parkItemHeld := func(it *Item, f *Flag) {
+		if !parked[it.ID] {
+			if run := heldSupersededRun(it); run != nil {
+				d.emit(EvRunClosed, runClosed{RunID: run.ID, Reason: CloseSuperseded})
+			}
+			parked[it.ID] = true
+			// The held ask stays open; any other ask on the item goes with the parked work.
+			for _, other := range d.s.openFlagsFor(f.Subject) {
+				if other.ID == f.ID || d.s.itemAskHolds(other, d.now) || other.UnconfirmedRemote != nil || other.DroppedPR != nil || d.closedFlags[other.ID] {
+					continue
+				}
+				if it.Amend != nil && it.AutoApproval != nil && it.AutoApproval.NoticeID == other.ID {
+					continue
+				}
+				d.markClosed(other.ID)
+				d.emit(EvFlagResolved, flagResolved{FlagID: other.ID, Answer: itemParkedAnswer, Resolution: flagClosedWithoutAnswer})
+			}
+		}
+		if it.Amend != nil {
+			d.emit(EvAmendParkedHeld, amendParkedHeld{amendConfirmation: amendConfirmation{ItemID: it.ID, Reason: "an amend ask timed out"}, FlagID: f.ID})
+			return
+		}
+		d.emit(EvItemParkedHeld, itemParkedHeld{ItemID: it.ID, FlagID: f.ID})
 	}
 	parkAs := func(sl *Slice, event string, payload any) {
 		if !parked[sl.ID] && !d.remoteHoldPending(Subject{Kind: SubjectSlice, ID: sl.ID}) {
@@ -2725,6 +2793,14 @@ func (d *decider) tick() {
 			parkHeld(sl, f)
 			continue
 		}
+		if f.Subject.Kind == SubjectItem && d.s.itemAskParksHeld(f) && !d.remoteHoldPending(f.Subject) {
+			it := d.s.Items[f.Subject.ID]
+			// Superseding a run whose remote task is pending must keep the Plan slot until it is confirmed, so the ask times out instead.
+			if run := heldSupersededRun(it); run == nil || !d.needsRemoteHold(run, runClosed{RunID: run.ID, Reason: CloseSuperseded}) {
+				parkItemHeld(it, f)
+				continue
+			}
+		}
 		d.markClosed(f.ID)
 		d.emit(EvFlagTimedOut, flagRef{FlagID: f.ID})
 		switch f.Subject.Kind {
@@ -2755,12 +2831,17 @@ func (d *decider) tick() {
 	for _, it := range d.s.Items {
 		if d.holdsReleaseSlot(it) || d.releaseSlotTaken[it.ID] {
 			held[it.Workstream]++
+		} else if d.wokenRelease(it) {
+			if _, ok := waiting[it.Workstream]; !ok {
+				waiting[it.Workstream] = nil
+			}
 		} else if ((it.Status == ItemAwaitingRelease && !d.s.finishesWithRelease(it)) || d.wantsReleaseSlot(it)) && !parked[it.ID] {
 			waiting[it.Workstream] = append(waiting[it.Workstream], it)
 		}
 	}
 	for _, ws := range slices.Sorted(maps.Keys(waiting)) {
-		for _, it := range takeReleaseSlots(waiting[ws], d.s.Workstreams[ws].Limits().Release-held[ws]-d.s.rolloutSlots(ws)-d.rolloutTaken[ws]) {
+		free := d.takeWokenReleaseSlots(ws, d.s.Workstreams[ws].Limits().Release-held[ws]-d.s.rolloutSlots(ws)-d.rolloutTaken[ws])
+		for _, it := range takeReleaseSlots(waiting[ws], free) {
 			d.takeReleaseSlot(it)
 		}
 	}
