@@ -5156,16 +5156,17 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   without a release the path the flag guards in the item that created it. The owner is the release owner, or
   the item owner. No setting turns this off. A flag that already has a cleanup item that is not done or dropped,
   from any `create` of the same key in the workstream (another environment, another occurrence, a repeated or
-  replayed report), or that its planned release has a cleanup item for, files nothing more. A key created again
-  after its earlier cleanup item is done or dropped files a new one.
+  replayed report), or whose planned release has a cleanup item that is not done or dropped, files nothing more.
+  A key created again after its earlier cleanup item is done or dropped files a new one.
 - Held: the item is shelved straight away, with a shelved reason saying it waits until the flag is fully rolled
   out and has soaked. A shelved item is not claimed, planned or counted toward refill. No status, stage or board
   column is added.
 - Ready: a tick makes the item ready once the flag is fully rolled out and `release.cleanup_soak` (default
   `168h`) has passed since then, and records `feature_flag_cleanup_ready` with the reason. Fully rolled out is the
-  earliest of: its planned release, unless abandoned, finishing a rollout whose last step reaches everyone; a done
-  `read` in `production` whose state is `everyone` or `100%`; or the cleanup item's owner (or an instance operator
-  who is not the owner) saying so through `POST /v1/items/{id}/feature-flag-rolled-out`, recorded as `feature_flag_rolled_out`. With
+  earliest signal at or after the `create` reported done: its planned release, unless abandoned, finishing a
+  rollout whose last step reaches everyone; a done `read` in `production` whose state is `everyone` or `100%`; or
+  the cleanup item's owner (or an instance operator who is not the owner) saying so through
+  `POST /v1/items/{id}/feature-flag-rolled-out`, recorded as `feature_flag_rolled_out`. With
   `release.cleanup_to_top` on, a ready item goes to the top of the Backlog.
 - Dropped work: if the item that created the flag is dropped, or its planned release is abandoned, while the
   cleanup item is still held, a tick raises exactly one decide ask to the cleanup item's owner, recorded as

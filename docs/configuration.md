@@ -1999,9 +1999,9 @@ clears one with `metronome workstream set NAME --inherit feature_flag.change.con
 
 Every flag a `create` action creates files one held cleanup item in the Backlog straight away, and no setting turns
 that off, unless the key already has a cleanup item that is not done or dropped. The item stays shelved until the
-flag is fully rolled out, at the earliest of its planned release finishing its rollout, a `production` `read`
-reporting `everyone` or `100%`, or the owner or an instance operator saying so with
-`POST /v1/items/ITEM/feature-flag-rolled-out`, and `release.cleanup_soak` has passed; `release.cleanup_to_top`
+flag is fully rolled out and `release.cleanup_soak` has passed. Fully rolled out is the earliest signal after the
+create: its planned release finishes its rollout, a `production` `read` reports `everyone` or `100%`, or the owner
+or an instance operator says so with `POST /v1/items/ITEM/feature-flag-rolled-out`. `release.cleanup_to_top`
 puts it at the top of the Backlog when it becomes ready. If the work is dropped or its release abandoned first,
 the owner gets one ask: answer `clean up now`, or anything else to keep the flag and leave the item on hold. See
 SPEC.md, "feature_flag cleanup lifecycle".

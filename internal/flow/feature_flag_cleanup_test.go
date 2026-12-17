@@ -285,8 +285,15 @@ func TestFeatureFlagRecreatedAfterItsCleanupIsDoneFilesANewCleanup(t *testing.T)
 	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", "default", flow.PartialReleaseSettings{CleanupSoak: &soak}))
 	p.createdItem("ACME-1", "new-export", 1)
 	first := p.runs()["FF1"].Cleanup.ItemID
-	h.ok(h.eng.ReportFeatureFlagRolledOut(ctx(), "pat", "", first))
+	p.mode("everyone")
+	h.ok(h.eng.PRMerged(ctx(), "github", "", h.claimAndApprove(), ""))
+	if p.run() != 1 || p.runs()["FF2"].Result.State != "everyone" {
+		t.Fatalf("the production read = %+v", p.runs()["FF2"])
+	}
 	h.ok(h.eng.Tick(ctx()))
+	if h.itemStatus(first) != flow.ItemReady {
+		t.Fatalf("first cleanup item is %s", h.itemStatus(first))
+	}
 	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-2", Title: "Export again", Owner: "pat", PredictedTier: intp(1), Rollout: &flow.RolloutPlan{Flag: "new-export"}}}))
 	approveFeatureFlagItem(h, h.itemByRef("ACME-2"), 1)
 	p.run()
@@ -301,10 +308,52 @@ func TestFeatureFlagRecreatedAfterItsCleanupIsDoneFilesANewCleanup(t *testing.T)
 	if h.itemStatus(first) != flow.ItemDone {
 		t.Fatalf("first cleanup item is %s", h.itemStatus(first))
 	}
+	h.clock.advance(time.Hour)
 	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-3", Title: "Export once more", Owner: "pat", PredictedTier: intp(1), Rollout: &flow.RolloutPlan{Flag: "new-export"}}}))
 	approveFeatureFlagItem(h, h.itemByRef("ACME-3"), 1)
 	p.run()
-	if items := p.cleanupItems(); len(items) != 2 || p.events(flow.EvFeatureFlagCleanupFiled) != 2 {
+	items := p.cleanupItems()
+	if len(items) != 2 || p.events(flow.EvFeatureFlagCleanupFiled) != 2 {
 		t.Fatalf("a re-create after the first cleanup was done filed %d cleanup items", len(items))
+	}
+	second := ""
+	for _, run := range p.runs() {
+		if run.Cleanup != nil && run.Cleanup.ItemID != first {
+			second = run.Cleanup.ItemID
+		}
+	}
+	h.ok(h.eng.Tick(ctx()))
+	p.wantHeld(second)
+}
+
+func TestFeatureFlagRecreatedAfterItsReleaseCleanupIsDoneFilesANewCleanup(t *testing.T) {
+	p := createFlagProvider(t, "staging")
+	h := p.h
+	soak := "0s"
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", "default", flow.PartialReleaseSettings{CleanupSoak: &soak}))
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Checkout", Owner: "pat", PredictedTier: intp(1), Rollout: &flow.RolloutPlan{Flag: "new-checkout"}}}))
+	approveFeatureFlagItem(h, "I1", 1)
+	h.mergeItem("I1", 80)
+	h.sharedRelease(checkoutRollout, "I1")
+	p.run()
+	first := p.runs()["FF1"].Cleanup.ItemID
+	if h.release("REL1").CleanupItem != first {
+		t.Fatalf("REL1 cleanup = %q, want %s", h.release("REL1").CleanupItem, first)
+	}
+	h.ok(h.eng.ReportFeatureFlagRolledOut(ctx(), "grace", "", first))
+	h.ok(h.eng.Tick(ctx()))
+	approveFeatureFlagItem(h, first, 1)
+	for _, criterion := range h.item(first).Criteria {
+		h.ok(h.eng.RecordCriterionEvidence(ctx(), "grace", "", flow.CriterionEvidenceRequest{ItemID: first, Criterion: criterion, Evidence: "https://ci.example.com/run/1", Source: "ci"}))
+	}
+	h.mergeItem(first, 81)
+	if h.itemStatus(first) != flow.ItemDone {
+		t.Fatalf("first cleanup item is %s", h.itemStatus(first))
+	}
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-2", Title: "Checkout again", Owner: "pat", PredictedTier: intp(1), Rollout: &flow.RolloutPlan{Flag: "new-checkout"}}}))
+	approveFeatureFlagItem(h, h.itemByRef("ACME-2"), 1)
+	p.run()
+	if items := p.cleanupItems(); len(items) != 2 || p.events(flow.EvFeatureFlagCleanupFiled) != 2 {
+		t.Fatalf("a re-create after the release cleanup was done filed %d cleanup items", len(items))
 	}
 }

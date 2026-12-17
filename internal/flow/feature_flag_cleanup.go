@@ -88,8 +88,14 @@ func (d *decider) fileCreatedFlagCleanup(run *FeatureFlagRun) {
 	key := run.Request.Key
 	it := d.s.Items[run.ItemID]
 	r := d.s.flagRelease(run)
-	if it == nil || d.s.createdFlagCleanup(run.Workstream, key, true) != nil || r != nil && r.CleanupItem != "" {
+	if it == nil || d.s.createdFlagCleanup(run.Workstream, key, true) != nil {
 		return
+	}
+	if r != nil && r.CleanupItem != "" {
+		if c := d.s.Items[r.CleanupItem]; c == nil || c.Status != ItemDone && c.Status != ItemDropped {
+			return
+		}
+		r = nil
 	}
 	owner, oldPath, releaseID, waits := it.Owner, fmt.Sprintf("that flag %s guards in %s", key, it.Ref), "", "the provider reports everyone in production or the owner says so"
 	if r != nil {
@@ -103,13 +109,13 @@ func (d *decider) fileCreatedFlagCleanup(run *FeatureFlagRun) {
 	d.emit(EvFeatureFlagCleanupFiled, featureFlagCleanupFiled{RunID: run.ID, ItemID: itemID, ReleaseID: releaseID})
 }
 
-// featureFlagRolledOut is when the created flag was first fully rolled out, and how: the earliest of its release
-// finishing its rollout, the provider reading everyone in production, or the owner saying so.
+// featureFlagRolledOut is when the created flag was first fully rolled out since it was created, and how: the
+// earliest of its release finishing its rollout, the provider reading everyone in production, or the owner saying so.
 func (s *State) featureFlagRolledOut(run *FeatureFlagRun) (time.Time, string) {
 	var at time.Time
 	how := ""
 	consider := func(when time.Time, why string) {
-		if !when.IsZero() && (at.IsZero() || when.Before(at)) {
+		if !when.IsZero() && !when.Before(run.ReportedAt) && (at.IsZero() || when.Before(at)) {
 			at, how = when, why
 		}
 	}
