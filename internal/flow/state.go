@@ -115,6 +115,7 @@ type Item struct {
 	ReleaseSignoff      string                     `json:"release_signoff,omitempty"`
 	ReleaseWait         *ReleaseWait               `json:"release_wait,omitempty"`
 	ReleaseFailure      string                     `json:"release_failure,omitempty"`
+	ReleaseWake         time.Time                  `json:"release_wake,omitzero"`
 	PlannedRelease      string                     `json:"planned_release,omitempty"`
 	ProposedRelease     *ReleaseChoice             `json:"proposed_release,omitempty"`
 	LastReleaseRun      string                     `json:"-"`

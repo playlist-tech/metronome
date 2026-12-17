@@ -163,20 +163,11 @@ func (r DeployResult) Validate() error {
 			return fail(CodeInvalid, "a needs_person verdict needs an ask for the owner")
 		}
 	case VerdictWaiting:
-		if r.Wake == nil || (r.Wake.At.IsZero()) == (r.Wake.After == "") {
-			return fail(CodeInvalid, "a waiting verdict needs a wake condition with exactly one of at and after")
+		if err := checkWake(r.Wake, "a waiting verdict"); err != nil {
+			return err
 		}
 		if r.Ask != "" || len(r.FollowUps) > 0 {
 			return fail(CodeInvalid, "a waiting verdict carries no ask or follow-up items")
-		}
-		if r.Wake.After != "" {
-			delay, err := time.ParseDuration(r.Wake.After)
-			if err != nil {
-				return fail(CodeInvalid, "wake after must be a duration such as 30m")
-			}
-			if delay < minDeployWake || delay > maxDeployWake {
-				return fail(CodeInvalid, "a wake condition must fall between 1 minute and 30 days from now")
-			}
 		}
 	default:
 		return fail(CodeInvalid, "deploy verdict must be done, failed, needs_person or waiting")
@@ -186,6 +177,22 @@ func (r DeployResult) Validate() error {
 	}
 	if r.Wake != nil && r.Verdict != VerdictWaiting {
 		return fail(CodeInvalid, "only a waiting verdict carries a wake condition")
+	}
+	return nil
+}
+
+func checkWake(w *WakeCondition, subject string) error {
+	if w == nil || (w.At.IsZero()) == (w.After == "") {
+		return fail(CodeInvalid, "%s needs a wake condition with exactly one of at and after", subject)
+	}
+	if w.After != "" {
+		delay, err := time.ParseDuration(w.After)
+		if err != nil {
+			return fail(CodeInvalid, "wake after must be a duration such as 30m")
+		}
+		if delay < minDeployWake || delay > maxDeployWake {
+			return fail(CodeInvalid, "a wake condition must fall between 1 minute and 30 days from now")
+		}
 	}
 	return nil
 }

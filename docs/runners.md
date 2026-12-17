@@ -2348,9 +2348,11 @@ and resolved failure asks). The command gets `METRONOME_STAGE=release`,
 `METRONOME_ITEM_ID`, and `METRONOME_RELEASE_FILE` alongside `METRONOME_BRIEF`. It gets no branch,
 replies, plan or summary file.
 
-Write one `{"outcome":"released","summary":"…","evidence":"…"}` or `{"outcome":"failed","reason":"…"}`
-object to `METRONOME_RELEASE_FILE` and exit zero. In remote mode the status adapter writes the file
-before returning `succeeded`. Either recorded outcome counts as dispatch success.
+Write one `{"outcome":"released","summary":"…","evidence":"…"}`, `{"outcome":"failed","reason":"…"}`,
+`{"outcome":"waiting","wake":{"after":"30m"},"summary":"…","link":"…"}` or
+`{"outcome":"needs_person","ask":"…","link":"…"}` object to `METRONOME_RELEASE_FILE` and exit zero. In
+remote mode the status adapter writes the file before returning `succeeded`. Any recorded outcome counts as
+dispatch success; see [release work](#release-work) for what `waiting` and `needs_person` do.
 A nonzero exit or an empty or invalid file drops the run. A `released` report for tier 2 or 3 raises
 a verify ask for the item owner. Runners must not sign off or use `metronome release-done`.
 
@@ -2835,7 +2837,33 @@ Write exactly one of these reports to the release file and exit zero:
 {"outcome":"failed","reason":"Deployment did not pass its health check"}
 ```
 
-Either recorded outcome counts as a successful dispatch operation; the release itself may still have
+When the release stops at a gate the runner cannot pass, such as a manual approval, report that it is
+waiting or that it needs a person instead of reporting a failure:
+
+```json
+{"outcome":"waiting","summary":"Waiting at the production approval gate","link":"https://example.com/pipelines/42/approvals","wake":{"after":"30m"}}
+```
+
+```json
+{"outcome":"needs_person","ask":"Approve the production gate","link":"https://example.com/pipelines/42/approvals"}
+```
+
+These follow Deploy's `waiting` and `needs_person` rules. `wake` holds exactly one of `at` (an RFC 3339
+time) and `after` (a Go duration such as `30m`), between 1 minute and 30 days from the report. `ask` is
+required for `needs_person`. `link` is optional on both, an absolute HTTP(S) URL without credentials of at
+most 500 bytes. `ask`, `link` and `wake` are refused on `released` and `failed`, and slice releases accept
+only `released` and `failed`.
+
+A `waiting` report closes the run, raises no ask and frees the item's Release slot. The item is not
+claimable until the wake time; a claim after it takes a free Release slot again, and is refused while every
+slot is held. A `needs_person` report closes the run and raises one decide ask to the item owner; the item
+keeps its slot and is claimed again once the ask is answered. If the item already has an open ask, no second
+ask is raised. Neither outcome is a failed release: there is no failed-release ask or choice menu, no stall
+is counted, nothing is signed off and the item does not finish. Neither records an approval of the external
+gate. The board shows a waiting release as `waiting` in `release_wait`, and `metronome board` as
+`release waiting until TIME` or `release needs a person: ASK`.
+
+Any recorded outcome counts as a successful dispatch operation; the release itself may still have
 failed. A nonzero exit or an empty or invalid file drops the run. In [remote mode](#run-on-a-remote-execution-platform),
 the status adapter writes the report to the current `METRONOME_RELEASE_FILE` before printing `succeeded`.
 The platform statuses `failed REASON` and `cancelled REASON` instead drop the run and count as dispatch
@@ -2844,7 +2872,11 @@ failures, even if the adapter wrote a report. Release does not support `--open-p
 ```sh
 metronome release report --run R7 --outcome released --summary "Deployment verified" --evidence https://example.com/deployments/42
 metronome release report --run R7 --outcome failed --reason "Deployment did not pass its health check"
+metronome release report --run R7 --outcome waiting --wake-after 30m --summary "Waiting at the production approval gate" --link https://example.com/pipelines/42/approvals
+metronome release report --run R7 --outcome needs_person --ask "Approve the production gate" --link https://example.com/pipelines/42/approvals
 ```
+
+`--wake-at TIME` (RFC 3339) replaces `--wake-after` for an absolute wake time.
 
 The wrapper sends `release report` with the fresh claim token on HTTPS or loopback when available.
 After hosted recovery it reports as the original claimant, without a run token or a new claim.

@@ -56,6 +56,7 @@ function nextStepAction(item: Item, slices: Slice[], flags: Ask[], lookup: Looku
     if (ask) return [`metronome answer ${shellArg(ask.id)} "ANSWER"`, `Waiting for ${ask.owner} to answer ${ask.id}.`];
     return [`metronome next --stage release --runner ${runner} --item ${id}`, `Claim the release of slice ${pending.id}; its dependents wait on it.`];
   }
+  if (item.release_wait?.kind === 'waiting') return ['', item.release_wait.text, `metronome release-done ${id}`];
   if (item.holds_release && slices.length > 0 && slices.every(slice => slice.status === 'merged')) {
     const manual = `metronome release-done ${id}`;
     const wait = item.release_wait;
