@@ -129,6 +129,7 @@ type PlannedRelease struct {
 	SignedOffBy    string              `json:"signed_off_by,omitempty"`
 	SignoffNote    string              `json:"signoff_note,omitempty"`
 	SignoffLink    string              `json:"signoff_link,omitempty"`
+	AbandonedAt    time.Time           `json:"abandoned_at,omitzero"`
 	CleanupItem    string              `json:"cleanup_item,omitempty"`
 }
 
@@ -1250,7 +1251,7 @@ func (s *State) applyRollout(e Event, r *PlannedRelease, p rolloutStepReported) 
 		}
 		r.Status, r.SignedOffAt, r.SignedOffBy, r.SignoffNote, r.SignoffLink = PlannedReleaseDone, e.At, e.Actor, signed.Note, signed.Link
 	case EvPlannedReleaseAbandoned:
-		r.Status, r.Phase, r.WakeAt, r.HoldsRelease, r.CheckingSince = PlannedReleaseAbandoned, "", time.Time{}, false, time.Time{}
+		r.Status, r.Phase, r.WakeAt, r.HoldsRelease, r.CheckingSince, r.AbandonedAt = PlannedReleaseAbandoned, "", time.Time{}, false, time.Time{}, e.At
 	case EvFlagCleanupFiled:
 		var filed flagCleanupFiled
 		if err := json.Unmarshal(e.Data, &filed); err != nil {

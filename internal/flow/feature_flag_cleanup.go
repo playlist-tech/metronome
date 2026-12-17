@@ -65,29 +65,50 @@ func (s *State) featureFlagCleanupRun(itemID string) *FeatureFlagRun {
 }
 
 // flagRelease is the planned release that rolls out the created flag: the one recorded at filing, else the item's
-// release or any release in the workstream naming the same flag.
-func (s *State) flagRelease(run *FeatureFlagRun) *PlannedRelease {
+// release or any release in the workstream naming the same flag, as long as it can still roll out the flag created
+// at created.
+func (s *State) flagRelease(run *FeatureFlagRun, created time.Time) *PlannedRelease {
 	if run.Cleanup != nil && run.Cleanup.ReleaseID != "" {
 		return s.PlannedReleases[run.Cleanup.ReleaseID]
 	}
 	if it := s.Items[run.ItemID]; it != nil {
-		if r := s.plannedReleaseOf(it); r != nil && r.Rollout != nil && r.Rollout.Flag == run.Request.Key {
+		if r := s.plannedReleaseOf(it); r != nil && s.canRollOutCreatedFlag(r, run, created) {
 			return r
 		}
 	}
 	for _, r := range s.sortedPlannedReleases() {
-		if r.Workstream == run.Workstream && r.Rollout != nil && r.Rollout.Flag == run.Request.Key {
+		if r.Workstream == run.Workstream && s.canRollOutCreatedFlag(r, run, created) {
 			return r
 		}
 	}
 	return nil
 }
 
+// canRollOutCreatedFlag says whether release r can still roll out the flag run created: it names the flag, was not
+// abandoned or finished before the create, and is not tied to an earlier create of the same key.
+func (s *State) canRollOutCreatedFlag(r *PlannedRelease, run *FeatureFlagRun, created time.Time) bool {
+	if r.Rollout == nil || r.Rollout.Flag != run.Request.Key {
+		return false
+	}
+	if r.Status == PlannedReleaseAbandoned && (r.AbandonedAt.IsZero() || r.AbandonedAt.Before(created)) {
+		return false
+	}
+	if !r.RolledOutAt.IsZero() && r.RolledOutAt.Before(created) || r.Status == PlannedReleaseDone && r.SignedOffAt.Before(created) {
+		return false
+	}
+	if r.CleanupItem != "" {
+		if other := s.featureFlagCleanupRun(r.CleanupItem); other != nil && other != run {
+			return false
+		}
+	}
+	return true
+}
+
 // fileCreatedFlagCleanup files the created flag's one cleanup item, on hold, unless the flag already has one.
 func (d *decider) fileCreatedFlagCleanup(run *FeatureFlagRun) {
 	key := run.Request.Key
 	it := d.s.Items[run.ItemID]
-	r := d.s.flagRelease(run)
+	r := d.s.flagRelease(run, d.now)
 	if it == nil || d.s.createdFlagCleanup(run.Workstream, key, true) != nil {
 		return
 	}
@@ -121,7 +142,7 @@ func (s *State) featureFlagRolledOut(run *FeatureFlagRun) (time.Time, string) {
 		}
 	}
 	consider(run.Cleanup.RolledOutAt, "the owner "+run.Cleanup.RolledOutBy+" said it is fully rolled out")
-	if r := s.flagRelease(run); r != nil && r.Rollout.reachesEveryone() && r.Status != PlannedReleaseAbandoned {
+	if r := s.flagRelease(run, run.ReportedAt); r != nil && r.Rollout.reachesEveryone() && r.Status != PlannedReleaseAbandoned {
 		consider(r.RolledOutAt, "release "+r.ID+" finished its rollout")
 	}
 	// Only the latest run of production reads of everyone counts: a later read of anything else is a rollback and
@@ -151,7 +172,7 @@ func (s *State) featureFlagWorkDropped(run *FeatureFlagRun) string {
 	if it := s.Items[run.ItemID]; it != nil && it.Status == ItemDropped {
 		return fmt.Sprintf("%s (%s) was dropped", it.Ref, it.ID)
 	}
-	if r := s.flagRelease(run); r != nil && r.Status == PlannedReleaseAbandoned {
+	if r := s.flagRelease(run, run.ReportedAt); r != nil && r.Status == PlannedReleaseAbandoned {
 		return fmt.Sprintf("release %s was abandoned", r.ID)
 	}
 	return ""

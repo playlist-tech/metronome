@@ -5152,7 +5152,9 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
 - File on create: when a `create` action reports done, the same decision files one Backlog item for the flag,
   `FF1-flag-cleanup` with source `feature_flag:FF1`, labelled `flag-cleanup` at tier 1, whose title names the flag
   and the old path, and records `feature_flag_cleanup_filed` linking the action, the item and, when the flag is
-  the rollout flag of a planned release, that release. The old path is the release's `rollout.old_path`, or
+  the rollout flag of a planned release that can still roll it out, that release. A release can still roll it out
+  when it was not abandoned and had not finished its rollout or been signed off before the `create`, and is not
+  already tied to an earlier `create` of the same key; with none, the item is filed without a release. The old path is the release's `rollout.old_path`, or
   without a release the path the flag guards in the item that created it. The owner is the release owner, or
   the item owner. No setting turns this off. A flag that already has a cleanup item that is not done or dropped,
   from any `create` of the same key in the workstream (another environment, another occurrence, a repeated or
