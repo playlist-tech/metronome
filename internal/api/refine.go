@@ -59,7 +59,14 @@ type RefineBrief struct {
 	Repos        []string           `json:"repos"`
 	ConfirmAbove int                `json:"confirm_above"`
 	History      flow.RefineHistory `json:"history"`
+	OwnerRule    string             `json:"owner_rule"`
 }
+
+const RefineOwnerRule = "keep the owner as it is unless there is a reason to change it; a new owner needs a workstream role (collaborator, owner or operator)"
+
+const refineOwnerFormJSON = "; write a new owner in the same form as item.owner"
+
+const RefineOwnerFormText = "; write a new owner in the same form as the owner line above"
 
 // RefineBriefClaim is the claim section a refine brief has before its context is read.
 func RefineBriefClaim(c flow.RefineClaim) Brief {
@@ -68,7 +75,7 @@ func RefineBriefClaim(c flow.RefineClaim) Brief {
 
 // RefineContext projects the claimed item and the workstream's repositories and automatic-acceptance tier.
 func RefineContext(c flow.RefineClaim, items []flow.Item, workstreams []flow.WorkstreamView) (RefineBrief, error) {
-	p := RefineBrief{Claim: c, Repos: []string{}, ConfirmAbove: flow.DefaultRefineConfirmAbove, History: flow.RefineHistory{Asks: []flow.HistoryAsk{}}}
+	p := RefineBrief{Claim: c, Repos: []string{}, ConfirmAbove: flow.DefaultRefineConfirmAbove, History: flow.RefineHistory{Asks: []flow.HistoryAsk{}}, OwnerRule: RefineOwnerRule + refineOwnerFormJSON}
 	for _, ws := range workstreams {
 		if ws.Name == c.Workstream {
 			p.ConfirmAbove = ws.RefineConfirm

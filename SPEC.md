@@ -3910,7 +3910,13 @@ report. `metronome run` and `dispatch` send the reason they already print with t
 `no branch in $METRONOME_BRANCH_FILE` and the other missing or invalid output reasons, or `remote task T
 failed: REASON` / `cancelled: REASON` from the status adapter. The engine records `lease expired before the
 run reported` (or the remote-task lease note) on `lease_expired` closes, and a stored dispatcher draining a
-cancelled remote task records its cancel note. An automatic reason never keeps a run open: it is collapsed to
+cancelled remote task records its cancel note. When the service refuses a refine decision (invalid or
+forbidden), a plan proposal, a release report or an ask raised through the run as invalid, the wrapper records
+the kind of refusal (`refused refine decision`, `invalid refine decision`, `invalid plan`, `invalid release
+report` or `invalid ask`), a colon and the service's message, so the next refine brief's `history.give_up_reason`
+says why. No new event or stored field carries it. The refine brief also states the owner rule: keep the owner
+unless there is a reason to change it, a new owner needs a workstream role (collaborator, owner or operator), and
+it is written in the same form as the item's current owner. An automatic reason never keeps a run open: it is collapsed to
 one line, redacted (GitHub credentials, run tokens and the wrapper's known secrets become `[redacted]`) and
 cut to 500 bytes; if it is then empty or still refused by the identity check it is replaced by `reason
 withheld: it contained a credential`. If the service still refuses the reason, the wrapper retries the drop
