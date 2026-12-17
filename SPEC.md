@@ -288,6 +288,13 @@ merge requirement.
   does not close the issue. The line always uses the full reference, including when the push repository differs
   from the issue's repository. It is derived from current board state each time the brief is read, so rework
   briefs recompute it; no event records it. Other refs, including legacy `MET-NN` refs, give `null`.
+- Before merge, the GitHub poll reads each open slice PR's closing issue references (GraphQL
+  `closingIssuesReferences`). When the slice is not the last open one on a GitHub-issue item, its open PR has a
+  closing reference to the item's source issue, and at least one other non-dropped sibling slice is neither merged
+  nor dropped, the poll reports a slice-level note naming the source issue and the unfinished siblings. The note is
+  informational: it does not edit the PR description, block the merge, raise a flag or change any board column. A PR
+  that says `Part of OWNER/NAME#N`, or that has no closing references, gets no note. It is derived each round from the
+  live PR and current board state; no event or stored field records it, so earlier logs replay unchanged.
 - Exit gate: runner self-checks pass. A draft PR links back to the work item and plan.
 
 ### 2.4 Test
