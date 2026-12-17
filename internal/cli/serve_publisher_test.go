@@ -80,7 +80,16 @@ func TestServeStoredPublisherLifecycle(t *testing.T) {
 	}
 
 	runLoopCLI(t, client, 0, "publisher", "resume", "default", "chat")
-	waitFor(t, func() bool { return published("ACME-2") > 0 })
+	// The command writes its output before publishBatch posts /advance, so output
+	// alone does not mean the cursor was saved. Wait for the saved position to
+	// pass ACME-2 before replacing the publisher, which restarts from that cursor.
+	waitFor(t, func() bool {
+		var batch api.PublishBatch
+		if client.Get(ctx, "/v1/workstreams/default/publishers/chat/batch?limit=100", &batch) != nil {
+			return false
+		}
+		return batch.Cursor > 0 && published("ACME-2") > 0 && !slices.ContainsFunc(batch.Transitions, func(row flow.Transition) bool { return row.Ref == "ACME-2" })
+	})
 	if got := published("ACME-1"); got != first {
 		t.Fatalf("resumed publisher started over: ACME-1 published %d times, want %d", got, first)
 	}
