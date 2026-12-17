@@ -4416,3 +4416,35 @@ any hold or attempt, so this refusal guards against state no current command pro
 hold and the usual veto and hold rules apply to it. The event is
 forward-only: logs written before it replay unchanged, and old failed-release asks keep working with any answer.
 The board's next-step line for a failed release shows the `answer --choice` command and names the four choices; MCP offers `fix_forward_release`.
+
+### feature_flag provider contract
+
+A feature_flag provider is an adapter for the feature flag system a workstream already uses, in the same style as
+the deploy adapter: one JSON request in and exactly one structured JSON result out. The name is `feature_flag`
+throughout, because `flag` already means an ask. This section is the contract only: nothing registers a provider,
+runs one or gates work on one yet, and no event type is written.
+
+- Actions: exactly four, `create`, `read`, `change` and `archive`. A provider declares the subset it supports
+  (at least one, each once). Asking for an action outside that subset never reaches the provider and has no side
+  effect: the result is `unsupported`, naming the action and the provider. A provider asked directly for an action it
+  does not handle answers `unsupported` the same way.
+- Request: `action`, `idempotency_key`, the flag `key`, and optionally the provider `project` and an `environment`.
+  `create` may carry `variations`, none or between 2 and 20 distinct names. `change` names one environment and a
+  `change` that either sets `on` to true or false, or gives one `variation` to a named `audience` at a `percentage`
+  from 0 to 100. Every text field is single-line, without control characters or run credentials, and bounded.
+  A request that breaks these rules is refused as `failed` before the provider is called.
+- Idempotency: every request carries an idempotency key. The provider applies a request once per key: repeating the
+  same key with the same arguments returns the first result with no second effect, and the same key with different
+  arguments is refused as `failed` with no effect.
+- Result: `action`, `verdict`, and optional `summary`, `state`, `link` and `evidence` links, validated like a deploy
+  result. `summary` (500 bytes) and `state` (200 bytes) are single-line text without control characters or run
+  credentials; `link` and each of at most 10 `evidence` links are absolute HTTP(S) URLs without credentials.
+- Verdicts: `done`, `failed` or `unsupported`. `done` on `read` reports the flag's `state`; `failed` and
+  `unsupported` carry a summary naming what failed. Only a valid `done` counts as success. `unsupported`, `failed`
+  and anything incomplete or unreadable count as failed: empty or truncated output, more than one JSON value,
+  unknown fields, another verdict, a result for another action, or a result that fails validation each become a
+  `failed` result naming the provider and the action.
+- Credential: a provider names its credential by an environment variable (for example `ACME_FLAGS_TOKEN`, upper
+  case letters, digits and underscores). The credential is handed only to the provider command, never placed in the
+  request. A result holding the credential anywhere is replaced by a `failed` result without it, and the credential
+  and any run credential are redacted from every failure summary, including the command's own error.
