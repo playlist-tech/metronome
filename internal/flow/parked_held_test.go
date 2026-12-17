@@ -301,3 +301,88 @@ func TestLogBeforeParkedHeldReplaysUnchanged(t *testing.T) {
 		t.Fatalf("flag = %+v", f)
 	}
 }
+
+func TestEarlierAskWithAMovedBasisDoesNotDropTheHeldParkOfALaterAsk(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	c := h.claim("laptop")
+	h.ok(h.eng.FlagRun(ctx(), "laptop", "", c.RunID, flow.AskAnswer, "Which endpoint?", ""))
+	h.ok(h.eng.ReviseCriteria(ctx(), "pat", "", criteriaRequest(c.SliceID, 0, "the v2 endpoint is used")))
+	h.ok(h.eng.RaiseFlag(ctx(), "laptop", "", flow.Subject{Kind: flow.SubjectSlice, ID: c.SliceID}, flow.AskAnswer, "Which version?", ""))
+	var moved, held string
+	h.eng.View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if f.Subject.ID != c.SliceID || f.Ask != flow.AskAnswer {
+				continue
+			}
+			if f.Question == "Which endpoint?" {
+				moved = f.ID
+			} else {
+				held = f.ID
+			}
+		}
+	})
+	if moved == "" || held == "" {
+		t.Fatalf("asks = %q, %q", moved, held)
+	}
+	h.clock.advance(h.cfg.AskTimeout)
+	wantEventTypes(t, h.ok(h.eng.Tick(ctx())), flow.EvFlagTimedOut, flow.EvSliceParked, flow.EvSliceParkedHeld)
+	if flag := heldFlag(h, moved); !flag.Closed || flag.Outcome != "timed_out" || !flag.ParkedAt.IsZero() {
+		t.Fatal(flag)
+	}
+	wantParkedHeld(h, c.SliceID, held)
+	if flag := heldFlag(h, held); !flag.ParkedAt.Equal(h.clock.now) {
+		t.Fatal(flag)
+	}
+
+	flags := 0
+	h.eng.View(func(s *flow.State) { flags = len(s.Flags) })
+	h.clock.advance(h.cfg.AskTimeout + h.cfg.StallTimeout)
+	wantEventTypes(t, h.ok(h.eng.Tick(ctx())))
+	h.eng = h.reload()
+	wantEventTypes(t, h.ok(h.eng.Tick(ctx())))
+	wantParkedHeld(h, c.SliceID, held)
+	h.eng.View(func(s *flow.State) {
+		if len(s.Flags) != flags {
+			t.Fatalf("flags = %d, want %d", len(s.Flags), flags)
+		}
+	})
+	if n := countEvents(h, flow.EvSliceParkedHeld); n != 1 {
+		t.Fatalf("slice_parked_held events = %d", n)
+	}
+
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", held, "v2"))
+	if next := h.claim("cloud"); next.SliceID != c.SliceID {
+		t.Fatal(next)
+	}
+}
+
+func TestEarlierAskWithAMovedBasisLetsALaterHeldAskLiftWhenItsBasisMoves(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	c := h.claim("laptop")
+	h.ok(h.eng.FlagRun(ctx(), "laptop", "", c.RunID, flow.AskAnswer, "Which endpoint?", ""))
+	h.ok(h.eng.ReviseCriteria(ctx(), "pat", "", criteriaRequest(c.SliceID, 0, "the v2 endpoint is used")))
+	h.ok(h.eng.RaiseFlag(ctx(), "laptop", "", flow.Subject{Kind: flow.SubjectSlice, ID: c.SliceID}, flow.AskAnswer, "Which version?", ""))
+	h.clock.advance(h.cfg.AskTimeout)
+	h.ok(h.eng.Tick(ctx()))
+	var held string
+	h.eng.View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if f.Subject.ID == c.SliceID && f.Ask == flow.AskAnswer && !f.Closed {
+				held = f.ID
+			}
+		}
+	})
+	wantParkedHeld(h, c.SliceID, held)
+	h.ok(h.eng.ReviseCriteria(ctx(), "pat", "", criteriaRequest(c.SliceID, 1, "the v3 endpoint is used")))
+	wantEventTypes(t, h.ok(h.eng.Tick(ctx())), flow.EvFlagResolved)
+	if flag := heldFlag(h, held); !flag.Closed || !strings.Contains(flag.Answer, "criteria or plan changed") {
+		t.Fatal(flag)
+	}
+	if next := h.claim("cloud"); next.SliceID != c.SliceID {
+		t.Fatal(next)
+	}
+}

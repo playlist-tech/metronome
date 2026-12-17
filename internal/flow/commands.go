@@ -2628,17 +2628,13 @@ func (d *decider) tick() {
 		}
 	}
 	park := func(sl *Slice) { parkAs(sl, EvSliceParked, sliceRef{SliceID: sl.ID}) }
-	heldParks := map[string]bool{}
 	parkHeld := func(sl *Slice, f *Flag) {
 		payload := sliceParkedHeld{SliceID: sl.ID, FlagID: f.ID}
-		if heldParks[sl.ID] {
+		if parked[sl.ID] {
 			d.emit(EvSliceParkedHeld, payload)
 			return
 		}
-		if !parked[sl.ID] {
-			parkAs(sl, EvSliceParkedHeld, payload)
-			heldParks[sl.ID] = parked[sl.ID]
-		}
+		parkAs(sl, EvSliceParkedHeld, payload)
 	}
 	runs := sortedRuns(d.s)
 	for _, r := range runs {
