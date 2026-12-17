@@ -488,3 +488,74 @@ func TestFeatureFlagRecreatedAfterAFinishedReleaseIsNotLinkedToIt(t *testing.T) 
 	p.finishCleanup(first)
 	p.recreateWithoutRelease("REL1")
 }
+
+func TestFeatureFlagCleanupWaitsWhenTheLatestReportedProductionReadIsARollback(t *testing.T) {
+	p := createFlagProvider(t, "staging")
+	soak := "48h"
+	p.h.ok(p.h.eng.SetReleaseSettings(ctx(), "operator", "", "default", flow.PartialReleaseSettings{CleanupSoak: &soak}))
+	p.createdItem("ACME-1", "new-export", 2)
+	cleanup := p.runs()["FF1"].Cleanup.ItemID
+	p.h.ok(p.h.eng.PRMerged(ctx(), "github", "", p.h.claimAndApprove(), ""))
+	p.h.ok(p.h.eng.PRMerged(ctx(), "github", "", p.h.claimAndApprove(), ""))
+	for _, id := range []string{"FF2", "FF3"} {
+		if run := p.runs()[id]; run.Request.Action != flow.FeatureFlagRead || run.Request.Environment != "production" || run.Result != nil {
+			t.Fatalf("the queued production read %s = %+v", id, run)
+		}
+	}
+	report := func(id, state string) {
+		t.Helper()
+		result := flow.FeatureFlagResult{Action: flow.FeatureFlagRead, Verdict: flow.VerdictDone, Summary: "read", State: state}
+		p.h.ok(p.h.eng.ReportFeatureFlag(ctx(), "flags-loop", "report-"+id, id, "acme-flags", result, ""))
+	}
+	// The read queued later reports everyone first; the read queued earlier reports a rollback after it.
+	report("FF3", "everyone")
+	p.h.clock.advance(24 * time.Hour)
+	report("FF2", "on")
+	if later, earlier := p.runs()["FF2"], p.runs()["FF3"]; !later.ReportedAt.After(earlier.ReportedAt) {
+		t.Fatalf("FF2 reported at %s, FF3 at %s; want FF2 later", later.ReportedAt, earlier.ReportedAt)
+	}
+	p.h.clock.advance(30 * 24 * time.Hour)
+	p.h.ok(p.h.eng.Tick(ctx()))
+	p.wantHeld(cleanup)
+}
+
+func TestReleaseFilesItsCleanupWhenAnEarlierCreatedCleanupOfTheSameFlagIsDone(t *testing.T) {
+	p := createFlagProvider(t, "staging")
+	h := p.h
+	soak := "0s"
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", "default", flow.PartialReleaseSettings{CleanupSoak: &soak}))
+	p.createdItem("ACME-1", "new-checkout", 1)
+	first := p.runs()["FF1"].Cleanup.ItemID
+	h.ok(h.eng.ReportFeatureFlagRolledOut(ctx(), "pat", "", first))
+	h.ok(h.eng.Tick(ctx()))
+	p.finishCleanup(first)
+	created := p.events(flow.EvFeatureFlagCleanupFiled)
+	// The same key comes back as a flag Metronome does not create, rolled out by a planned release.
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-2", Title: "Checkout", Owner: "pat", PredictedTier: intp(1)}}))
+	second := h.itemByRef("ACME-2")
+	approveFeatureFlagItem(h, second, 1)
+	h.mergeItem(second, 82)
+	h.ok(h.eng.CreatePlannedRelease(ctx(), "pat", "", flow.CreateReleaseRequest{Workstream: "default", Items: []string{second},
+		ReleaseSpec: flow.ReleaseSpec{Name: "New checkout totals", Owner: "grace", Hypothesis: "Checkout conversion rises 0.2pp.", PlannedIn: "refine", Rollout: checkoutRollout}}))
+	h.ok(h.eng.Tick(ctx()))
+	h.rolloutThroughStep(3)
+	h.clock.advance(time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	r := h.release("REL1")
+	if r.RolledOutAt.IsZero() || r.CleanupItem == "" || h.item(r.CleanupItem).Ref != "REL1-flag-cleanup" {
+		t.Fatalf("release = %s rolled out %s cleanup %q, want its own cleanup filed", r.Status, r.RolledOutAt, r.CleanupItem)
+	}
+	h.clock.advance(time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	count := 0
+	h.eng.View(func(s *flow.State) {
+		for _, it := range s.Items {
+			if it.Ref == "REL1-flag-cleanup" {
+				count++
+			}
+		}
+	})
+	if count != 1 || p.events(flow.EvFeatureFlagCleanupFiled) != created {
+		t.Fatalf("filed %d release cleanup items and %d created-flag cleanups, want 1 and %d", count, p.events(flow.EvFeatureFlagCleanupFiled), created)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -146,19 +147,25 @@ func (s *State) featureFlagRolledOut(run *FeatureFlagRun) (time.Time, string) {
 		consider(r.RolledOutAt, "release "+r.ID+" finished its rollout")
 	}
 	// Only the latest run of production reads of everyone counts: a later read of anything else is a rollback and
-	// restarts the wait from the next read of everyone.
-	var everyone *FeatureFlagRun
+	// restarts the wait from the next read of everyone. Later means reported later, not queued later: a read can wait
+	// on a confirmation and report after one queued behind it.
+	var reads []*FeatureFlagRun
 	for _, read := range s.sortedFeatureFlagRuns() {
 		if read.Workstream == run.Workstream && read.Request.Key == run.Request.Key && read.Request.Action == FeatureFlagRead &&
 			read.Request.Environment == "production" && read.Result != nil && read.Result.Succeeded() && !read.ReportedAt.Before(run.ReportedAt) {
-			switch strings.ToLower(strings.TrimSpace(read.Result.State)) {
-			case "everyone", "100%":
-				if everyone == nil {
-					everyone = read
-				}
-			default:
-				everyone = nil
+			reads = append(reads, read)
+		}
+	}
+	slices.SortStableFunc(reads, func(left, right *FeatureFlagRun) int { return left.ReportedAt.Compare(right.ReportedAt) })
+	var everyone *FeatureFlagRun
+	for _, read := range reads {
+		switch strings.ToLower(strings.TrimSpace(read.Result.State)) {
+		case "everyone", "100%":
+			if everyone == nil {
+				everyone = read
 			}
+		default:
+			everyone = nil
 		}
 	}
 	if everyone != nil {
