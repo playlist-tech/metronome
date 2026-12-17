@@ -3645,8 +3645,11 @@ the same idempotency key. A round whose `credential_env` is empty or unset runs 
 started without calling the command; one whose command is already running finishes and reports. A failed action raises one ask to the item owner and never runs again.
 
 The publisher's `audiences` param maps each rollout audience name once to a group that already exists in the flag
-system, for example `{"beta":"segment-beta-testers","internal":"segment-staff"}`. A targeted change carries the
-audience and its mapped `group`; an audience with no mapping fails before the command runs. The command adds or
+system, for example `{"beta":"segment-beta-testers","internal":"segment-staff"}`, with at most 20 names, each
+name and group non-empty single-line text of at most 200 bytes. A param breaking those limits is unreadable as a
+whole: targeted changes fail before the command runs, and reads, creates, on or off changes and archives run as
+before. A targeted change carries the audience and its mapped `group`; an audience with no mapping fails before the
+command runs. The command adds or
 updates targeting only on flags Metronome created and never creates or edits a segment. Its result may report
 `targeting`: `added`, `foreign` when someone else's targeting is involved, or `segment` when a change would edit a
 segment. A done change reporting `foreign` or `segment` is recorded failed. A done read reporting `foreign` records

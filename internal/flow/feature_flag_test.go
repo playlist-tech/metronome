@@ -336,6 +336,24 @@ func TestFeatureFlagChangeNeverAltersTargetingMetronomeDidNotAdd(t *testing.T) {
 	}
 }
 
+// badFeatureFlagAudiences are audiences settings of the right shape that break the provider's audiences limits.
+var badFeatureFlagAudiences = map[string]string{
+	"21 names":    featureFlagAudiencesText(21),
+	"empty group": `{"beta":" "}`,
+	"empty name":  `{"":"segment-beta-testers"}`,
+	"multi-line":  `{"be\nta":"segment-beta-testers"}`,
+	"long group":  `{"beta":"` + strings.Repeat("g", 201) + `"}`,
+}
+
+// featureFlagAudiencesText is an audiences setting mapping n distinct names to one group.
+func featureFlagAudiencesText(n int) string {
+	names := make([]string, n)
+	for i := range names {
+		names[i] = fmt.Sprintf(`"a%d":"g"`, i)
+	}
+	return "{" + strings.Join(names, ",") + "}"
+}
+
 func TestFeatureFlagAudiencesSettingMapsEachNameOnce(t *testing.T) {
 	audiences, err := flow.ParseFeatureFlagAudiences(`{"beta":"segment-beta-testers","internal":"segment-staff"}`)
 	if err != nil || len(audiences) != 2 || audiences["beta"] != "segment-beta-testers" {
@@ -345,6 +363,15 @@ func TestFeatureFlagAudiencesSettingMapsEachNameOnce(t *testing.T) {
 		if _, err := flow.ParseFeatureFlagAudiences(text); err == nil {
 			t.Fatalf("%s was accepted", text)
 		}
+	}
+	// The setting is held to the provider's audiences limits when it is read, so it never reaches the provider.
+	for name, text := range badFeatureFlagAudiences {
+		if audiences, err := flow.ParseFeatureFlagAudiences(text); flow.CodeOf(err) != flow.CodeInvalid || audiences != nil {
+			t.Fatalf("%s: %s = %v, %v", name, text, audiences, err)
+		}
+	}
+	if audiences, err := flow.ParseFeatureFlagAudiences(featureFlagAudiencesText(20)); err != nil || len(audiences) != 20 {
+		t.Fatalf("20 audiences = %v, %v", audiences, err)
 	}
 	if err := (flow.FeatureFlagProvider{Name: "acme-flags", Actions: flow.FeatureFlagActions, Audiences: map[string]string{"beta": ""}}).Validate(); err == nil {
 		t.Fatal("an audience mapped to no group was accepted")

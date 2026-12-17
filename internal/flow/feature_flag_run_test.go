@@ -55,7 +55,7 @@ func newFeatureFlagProvider(t *testing.T, settings flow.PartialFeatureFlagSettin
 	}
 	registry, err := (instance.Config{
 		Commands: []instance.RegisteredCommand{{Name: "acme-flags", Kind: "publish", Command: []string{"acme-flags"}, CredentialEnv: "ACME_FLAGS_TOKEN",
-			Params: []instance.Parameter{{Name: "project", Pattern: "[a-z]+", Required: true}}}},
+			Params: []instance.Parameter{{Name: "project", Pattern: "[a-z]+", Required: true}, {Name: "audiences", Pattern: ".+"}}}},
 		Workstreams: []instance.Workstream{{Name: "default"}},
 	}).LoopPolicy(nil)
 	if err != nil {
@@ -901,6 +901,34 @@ func TestFeatureFlagUnsummarisedReadRaisesOneConfirmationForTheStep(t *testing.T
 		if f.Subject.ID == "I2" {
 			t.Fatalf("a summarisable read raised %+v", f)
 		}
+	}
+}
+
+func TestFeatureFlagBadAudiencesSettingLeavesUntargetedActionsRunning(t *testing.T) {
+	for name, text := range badFeatureFlagAudiences {
+		t.Run(name, func(t *testing.T) {
+			p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+				Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging", "production"}},
+			})
+			p.h.ok(p.h.eng.SetPublisher(ctx(), "owner", "", "default", "flags", flow.PublisherPatch{SourcePatch: flow.SourcePatch{Params: &map[string]string{"project": "web", "audiences": text}}}))
+			fake := newFakeFeatureFlags(flow.FeatureFlagActions...)
+			fake.states["new-export"] = "on"
+			p.item("ACME-1")
+			approveFeatureFlagItem(p.h, "I1", 1)
+			reported, err := p.h.eng.RunFeatureFlags(ctx(), "flags-loop", "default", allFeatureFlagActions, featureFlagSecret, fake.run)
+			p.h.ok(flow.Result{}, err)
+			if reported != 2 || len(fake.calls) != 2 {
+				t.Fatalf("reported %d, calls %+v", reported, fake.calls)
+			}
+			for id, run := range p.runs() {
+				if run.Result == nil || !run.Result.Succeeded() || run.FailureFlag != "" {
+					t.Fatalf("%s, a read naming no audience, recorded %+v", id, run.Result)
+				}
+			}
+			if asks := p.openAsks(flow.AskDecide); len(asks) != 0 {
+				t.Fatalf("a bad audiences setting raised %+v", asks)
+			}
+		})
 	}
 }
 

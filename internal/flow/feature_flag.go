@@ -111,17 +111,23 @@ func (p FeatureFlagProvider) Validate() error {
 			return fail(CodeInvalid, "feature_flag provider %s lists %s twice", p.Name, action)
 		}
 	}
-	if len(p.Audiences) > maxFeatureFlagAudiences {
-		return fail(CodeInvalid, "feature_flag provider %s maps at most %d audiences", p.Name, maxFeatureFlagAudiences)
+	return checkFeatureFlagAudiences("feature_flag provider "+p.Name, p.Audiences)
+}
+
+// checkFeatureFlagAudiences holds an audiences mapping to its limits: at most maxFeatureFlagAudiences names, each
+// mapped to a group by name, both bounded single-line text. Provider validation and the audiences setting share it.
+func checkFeatureFlagAudiences(owner string, audiences map[string]string) error {
+	if len(audiences) > maxFeatureFlagAudiences {
+		return fail(CodeInvalid, "%s maps at most %d audiences", owner, maxFeatureFlagAudiences)
 	}
-	for _, audience := range slices.Sorted(maps.Keys(p.Audiences)) {
-		if strings.TrimSpace(audience) == "" || strings.TrimSpace(p.Audiences[audience]) == "" {
-			return fail(CodeInvalid, "feature_flag provider %s maps each audience to a group by name", p.Name)
+	for _, audience := range slices.Sorted(maps.Keys(audiences)) {
+		if strings.TrimSpace(audience) == "" || strings.TrimSpace(audiences[audience]) == "" {
+			return fail(CodeInvalid, "%s maps each audience to a group by name", owner)
 		}
 		if err := checkFeatureFlagText("audience", audience, 200); err != nil {
 			return err
 		}
-		if err := checkFeatureFlagText("group", p.Audiences[audience], 200); err != nil {
+		if err := checkFeatureFlagText("group", audiences[audience], 200); err != nil {
 			return err
 		}
 	}
@@ -129,7 +135,8 @@ func (p FeatureFlagProvider) Validate() error {
 }
 
 // ParseFeatureFlagAudiences reads a provider's audiences setting, a JSON object naming each audience once with the
-// group in the flag system it maps to.
+// group in the flag system it maps to. A setting that breaks the provider's audiences limits is refused here, so it
+// never reaches a provider whose validation would then fail every action.
 func ParseFeatureFlagAudiences(text string) (map[string]string, error) {
 	if strings.TrimSpace(text) == "" {
 		return nil, nil
@@ -159,6 +166,9 @@ func ParseFeatureFlagAudiences(text string) (map[string]string, error) {
 		return nil, invalid
 	} else if _, err := decoder.Token(); err != io.EOF {
 		return nil, invalid
+	}
+	if err := checkFeatureFlagAudiences("feature_flag audiences", audiences); err != nil {
+		return nil, err
 	}
 	return audiences, nil
 }

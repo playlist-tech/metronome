@@ -5050,9 +5050,12 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   rollout's `audiences`). The provider's settings map each audience name once, to a group that already exists in the
   flag system, such as a segment, and every later flag reuses that mapping: the bound `feature_flag` publisher's
   `audiences` param, a JSON object such as `{"beta":"segment-beta-testers"}` with at most 20 names, each once.
-  Metronome adds the mapped `group` to the targeted `change` it sends. A targeted change whose audience has no
-  mapping, or whose mapping is unreadable, is `failed` before the provider is called. Metronome never creates or
-  edits a group.
+  The param is read with the provider's audiences limits (at most 20 names, each name and group non-empty,
+  single-line text without control characters or run credentials, at most 200 bytes), so a param breaking them is
+  unreadable as a whole and no mapping from it reaches the provider. Metronome adds the mapped `group` to the
+  targeted `change` it sends. A targeted change whose audience has no mapping, or whose mapping is unreadable, is
+  `failed` before the provider is called; reads, creates, on or off changes and archives, which name no audience,
+  run as before. Metronome never creates or edits a group.
 - Targeting: on a flag Metronome created, the provider adds or updates the targeting for a matched audience itself,
   with no person involved beyond the confirmations the workstream keeps. A `read` or `change` result may report
   `targeting`: `added` (only targeting Metronome added), `foreign` (targeting someone else added) or, on `change`
