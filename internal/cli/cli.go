@@ -251,7 +251,7 @@ Runners (the connector operations):
   submit RUN --branch BRANCH [--head SHA] [--replies FILE]  submit work and review replies
       use each brief comment ID at most once; invalid IDs leave the claim open for correction
   slice drop SLICE_ID [--reason TEXT]  drop a slice and close its active run
-  drop RUN                        give the run up; the slice keeps its slots
+  drop RUN [--reason TEXT] [--act-next runner|owner|operator]  give the run up; the slice keeps its slots
 
 People:
   assign ITEM --runner NAME       run planning and every slice of ITEM on NAME, as you
@@ -684,7 +684,7 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 	case "slice":
 		return a.slice(ctx, args)
 	case "drop":
-		return a.runOnly(ctx, args, "drop", "release")
+		return a.drop(ctx, args)
 	case "answer":
 		return a.answer(ctx, args)
 	case "proposal":
@@ -2308,11 +2308,18 @@ func choiceAfterFlag(args []string) (string, []string, bool) {
 	return "", nil, false
 }
 
-func (a *app) runOnly(ctx context.Context, args []string, name, action string) error {
-	if len(args) != 1 {
-		return usagef("usage: %s RUN", name)
+func (a *app) drop(ctx context.Context, args []string) error {
+	fs := newFlags("drop")
+	var req api.ReleaseRequest
+	fs.StringVar(&req.GiveUpReason, "reason", "", "")
+	fs.StringVar(&req.ActNext, "act-next", "", "")
+	if err := parse(fs, args, 1); err != nil {
+		return usagef("usage: drop RUN [--reason TEXT] [--act-next runner|owner|operator]")
 	}
-	return a.post(useRunToken(ctx), "/v1/runs/"+escapePathSegment(args[0])+"/"+action, nil)
+	if req.ActNext != "" && !slices.Contains(flow.ActNextValues, req.ActNext) {
+		return usagef("--act-next must be one of %s", strings.Join(flow.ActNextValues, ", "))
+	}
+	return a.post(useRunToken(ctx), "/v1/runs/"+escapePathSegment(fs.Arg(0))+"/release", req)
 }
 
 func (a *app) itemOnly(ctx context.Context, args []string, name, suffix string) error {

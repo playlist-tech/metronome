@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -376,5 +377,48 @@ func TestRevertOnAFailedDeployListsEveryMergedPRInTheNextDeployBrief(t *testing.
 	}
 	if len(prs) != 2 || prs[0] != 1 || prs[1] != 2 || got.Attempts != 2 {
 		t.Fatalf("deploy brief PRs %v attempts %d", prs, got.Attempts)
+	}
+}
+
+func TestBoardReadsShowTheDeployRepairTime(t *testing.T) {
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	failedAt := now
+	eng, flag := failedDeployEngine(t, operatedConfig(), store.NewMemory(), func() time.Time { return now })
+	handler := api.Handler(eng)
+	get := func(path string, out any) {
+		t.Helper()
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set(api.HeaderActor, "pat")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), out) != nil {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	var board struct{ Items []map[string]any }
+	get("/v1/board", &board)
+	if _, present := board.Items[0]["deploy_repair"]; present || len(board.Items) != 1 {
+		t.Fatal("an unrepaired failure shows a repair time", board.Items)
+	}
+	now = now.Add(25 * time.Minute)
+	req := httptest.NewRequest("POST", "/v1/flags/"+flag+"/resolve", strings.NewReader(`{"choice":"deploy-done","answer":"ran it by hand"}`))
+	req.Header.Set(api.HeaderActor, "pat")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatal(rec.Code, rec.Body)
+	}
+	want := map[string]any{"failed_at": failedAt.Format(time.RFC3339), "repaired_at": now.Format(time.RFC3339), "seconds": float64(1500)}
+	get("/v1/board", &board)
+	if got := board.Items[0]["deploy_repair"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("board deploy_repair = %v, want %v", got, want)
+	}
+	var finished struct {
+		Finished []struct{ Item map[string]any }
+	}
+	get("/v1/board/finished", &finished)
+	if len(finished.Finished) != 1 || !reflect.DeepEqual(finished.Finished[0].Item["deploy_repair"], want) {
+		t.Fatalf("finished entries = %+v", finished.Finished)
 	}
 }
