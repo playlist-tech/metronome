@@ -923,7 +923,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		case "checks-incomplete":
 			return eng.ChecksReportIncomplete(ctx, c.actor, c.requestID, flow.ChecksIncompleteRequest{SliceID: req.SliceID, HeadSHA: req.HeadSHA, Detail: req.Detail})
 		case "checks-complete":
-			return eng.ChecksReportComplete(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA)
+			return eng.ChecksReportComplete(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA, req.Reason)
 		case "rework-guard":
 			return eng.ReworkGuard(ctx, c.actor, c.requestID, flow.ReworkGuardRequest{SliceID: req.SliceID, HeadSHA: req.HeadSHA, Kind: req.Reason, Detail: req.Detail, FailedAt: req.FailedAt})
 		case "pr-rework":

@@ -184,8 +184,13 @@ func (e *Engine) ChecksReportIncomplete(ctx context.Context, actor, requestID st
 	})
 }
 
-// ChecksReportComplete clears the incomplete-report ask once the provider reads a complete report at its head.
-func (e *Engine) ChecksReportComplete(ctx context.Context, actor, requestID, sliceID, headSHA string) (Result, error) {
+// ChecksReportComplete clears the incomplete-report ask once the provider reads a complete report at its head, or
+// once the report no longer withholds an automatic action, as reason says.
+func (e *Engine) ChecksReportComplete(ctx context.Context, actor, requestID, sliceID, headSHA, reason string) (Result, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "a complete check report was read"
+	}
 	ctx = e.requirePermission(ctx, "github", Subject{}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		sl, err := d.sliceWithPR(sliceID)
@@ -195,7 +200,7 @@ func (e *Engine) ChecksReportComplete(ctx context.Context, actor, requestID, sli
 		if !sl.ChecksIncompleteAt(headSHA) {
 			return fail(CodeConflict, "no incomplete check report to clear at %s", headSHA)
 		}
-		d.clearChecksIncomplete(sl, "a complete check report was read")
+		d.clearChecksIncomplete(sl, reason)
 		return nil
 	})
 }

@@ -84,12 +84,21 @@ func TestChecksIncompleteRaisesOneAskPerHead(t *testing.T) {
 		t.Fatal("a repeated incomplete report must not ask again")
 	}
 
-	h.ok(h.eng.ChecksReportComplete(ctx(), "github", "", id, head))
+	h.ok(h.eng.ChecksReportComplete(ctx(), "github", "", id, head, ""))
 	if len(openDecideAsks(h, id)) != 0 || h.slice(id).ChecksIncomplete != nil {
 		t.Fatal("a complete report must clear the ask")
 	}
-	_, err = h.eng.ChecksReportComplete(ctx(), "github", "", id, head)
+	_, err = h.eng.ChecksReportComplete(ctx(), "github", "", id, head, "")
 	wantCode(t, err, flow.CodeConflict)
+
+	h.ok(h.eng.ChecksReportIncomplete(ctx(), "github", "", report))
+	flagID := h.slice(id).ChecksIncomplete.FlagID
+	h.ok(h.eng.ChecksReportComplete(ctx(), "github", "", id, head, "no automatic action withheld"))
+	var answer string
+	h.eng.View(func(s *flow.State) { answer = s.Flags[flagID].Answer })
+	if h.slice(id).ChecksIncomplete != nil || !strings.Contains(answer, "no automatic action withheld") {
+		t.Fatalf("a clear must close the ask with the reason given: %q", answer)
+	}
 
 	h.ok(h.eng.ChecksReportIncomplete(ctx(), "github", "", report))
 	h.newHead(id, "sha-next")

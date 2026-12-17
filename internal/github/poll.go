@@ -731,7 +731,7 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 		if current, err := p.cachedSlice(ctx, res, sl.ID); err != nil {
 			res.Errors = append(res.Errors, err.Error())
 		} else {
-			p.checksIncomplete(ctx, current, snap, res)
+			p.checksIncomplete(ctx, current, snap, settings, res)
 		}
 	}
 	reconciled = ok && !merged && !replacement

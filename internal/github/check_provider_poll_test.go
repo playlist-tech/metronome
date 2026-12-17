@@ -218,3 +218,52 @@ func TestPollIncompleteReportAsksAgainAfterAClearAtTheSameHead(t *testing.T) {
 		t.Fatalf("an incomplete report after a clear at the same head must raise a new ask: %+v", current.ChecksIncomplete)
 	}
 }
+
+func TestPollIncompleteReportOnADraftAsksNotAndClearsWhenDrafted(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.rulesError = errors.New("gh: Server Error (HTTP 500)")
+	fixture.checks("FAILURE", buildFailureAt)
+	fixture.draft = true
+	res := pollMerge(t, fixture.poller)
+	wantRecorded(t, res, "pr-opened")
+	if current := slice(t, fixture.engine); current.ChecksIncomplete != nil || openAsks(fixture) != 0 || current.Rework || fixture.merges.reruns != 0 {
+		t.Fatalf("a draft fires no automatic action, so an incomplete report withholds none and asks nothing: %+v %d asks", current.ChecksIncomplete, openAsks(fixture))
+	}
+	if !slices.Equal(res.RequiredChecksUnavailable, []string{"acme/app#7"}) {
+		t.Fatal("the incomplete report is still reported as unavailable", res.RequiredChecksUnavailable)
+	}
+	fixture.draft = false
+	wantRecorded(t, pollMerge(t, fixture.poller), "checks-incomplete")
+	if current := slice(t, fixture.engine); !current.ChecksIncompleteAt("aaa") || openAsks(fixture) != 1 {
+		t.Fatalf("marked ready, the withheld rework asks once: %+v %d asks", current.ChecksIncomplete, openAsks(fixture))
+	}
+	fixture.draft = true
+	wantRecorded(t, pollMerge(t, fixture.poller), "checks-complete")
+	if current := slice(t, fixture.engine); current.ChecksIncomplete != nil || openAsks(fixture) != 0 {
+		t.Fatalf("an open ask clears once the head is a draft again: %+v %d asks", current.ChecksIncomplete, openAsks(fixture))
+	}
+	closed := ""
+	fixture.engine.View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if f.Subject.ID == "I1.1" && f.Closed {
+				closed = f.Answer
+			}
+		}
+	})
+	if !strings.Contains(closed, "no longer withholds") {
+		t.Fatalf("the clear must not claim a complete report was read: %q", closed)
+	}
+	wantRecorded(t, pollMerge(t, fixture.poller))
+}
+
+func TestPollIncompleteReportWhileInReworkAsksNot(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("FAILURE", buildFailureAt)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
+	wantChecksRework(t, fixture.engine, "")
+	fixture.rulesError = errors.New("gh: Server Error (HTTP 500)")
+	wantRecorded(t, pollMerge(t, fixture.poller))
+	if current := slice(t, fixture.engine); current.ChecksIncomplete != nil || openAsks(fixture) != 0 {
+		t.Fatalf("a slice already queued for rework has no action at the head for the report to withhold: %+v %d asks", current.ChecksIncomplete, openAsks(fixture))
+	}
+}
