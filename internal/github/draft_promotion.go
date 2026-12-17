@@ -99,7 +99,7 @@ func (p Poller) promoteDraft(ctx context.Context, sl flow.Slice, snap *Snapshot,
 	if !p.DraftPromotions.begin(key, res.pollID) {
 		return
 	}
-	recording := review.PromotionFailureMode() == flow.PromotionFailuresRecord
+	recording := review.PromotionFailureMode() != flow.PromotionFailuresOff
 	converted, err := p.Drafts.DraftHistory(ctx, snap.Repo, snap.Number)
 	if err != nil {
 		res.Notes = append(res.Notes, fmt.Sprintf("%s: draft promotion held: timeline unavailable: %s", sl.ID, err))

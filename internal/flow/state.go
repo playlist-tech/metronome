@@ -56,6 +56,7 @@ const (
 	AskAutoMergeHold AskType = "auto_merge_hold"
 	AskReview        AskType = "review"
 	AskReply         AskType = "reply"
+	AskPromotion     AskType = "promotion"
 )
 
 func (a AskType) Valid() bool {
@@ -736,7 +737,7 @@ func (s *State) sliceHistory(sl *Slice, recorded *ReviewSettings) SliceHistory {
 	}
 	var flags []*Flag
 	for _, flag := range s.Flags {
-		if flag.resolution != flagClosedWithoutAnswer && !flag.withdrawn && flag.Subject.Kind == SubjectSlice && flag.Subject.ID == sl.ID && flag.Outcome == "resolved" && flag.Ask != AskAutoMergeHold && flag.Ask != AskMerge && flag.Ask != AskReview && flag.Ask != AskReply {
+		if flag.resolution != flagClosedWithoutAnswer && !flag.withdrawn && flag.Subject.Kind == SubjectSlice && flag.Subject.ID == sl.ID && flag.Outcome == "resolved" && flag.Ask != AskAutoMergeHold && flag.Ask != AskMerge && flag.Ask != AskReview && flag.Ask != AskReply && flag.Ask != AskPromotion {
 			flags = append(flags, flag)
 		}
 	}

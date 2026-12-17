@@ -1154,6 +1154,7 @@ func (s *State) apply(e Event) error {
 			s.Flags[p.FlagID].DroppedPR = &observation
 		}
 		s.slackAskOwners[p.FlagID] = []slackAskOwner{{person: p.Owner, seq: e.Seq}}
+		s.notePromotionAsk(p)
 		if p.Subject.Kind == SubjectItem && p.Ask == AskApprove && s.lastEvent.Type == EvPlanProposed {
 			var plan planProposed
 			if err := json.Unmarshal(s.lastEvent.Data, &plan); err != nil {

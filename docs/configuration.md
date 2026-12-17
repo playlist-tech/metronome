@@ -728,9 +728,18 @@ for chart checks and image upgrades.
   in `metronome status SLICE` and the board JSON. The record clears with `promotion_failure_cleared` when the
   promotion succeeds, the PR leaves draft, closes, merges, gets a new head or turns out moved back to draft,
   promotion stops being eligible for a reason other than checks, the slice leaves `pr_open`, or the setting
-  becomes `off`. Any other value is refused. It is a workstream setting only: set it with
-  `workstream set NAME --promotion-failures VALUE` or restore inheritance with
+  becomes `off`. `ask` also raises one `promotion` ask to the item owner once the record is older than
+  `promotion_failure_ask_after` and the slice's recorded checks are green. The ask names `owner/repo#N`, the
+  redacted reason and the two ways forward (fix the Metronome App's access to the repository, or mark the PR
+  ready for review by hand). It reaches Slack like other asks, has no answer timeout, cannot be answered, does
+  not block promotion or change the slice's status, and closes by itself when the record clears or the setting
+  leaves `ask`; the record keeps at most one ask. Any other value is refused. It is a workstream setting only:
+  set it with `workstream set NAME --promotion-failures VALUE` or restore inheritance with
   `workstream set NAME --inherit review.promotion_failures`.
+  `promotion_failure_ask_after` is how long a recorded promotion failure waits before the `ask` mode raises its
+  ask: a duration from one minute to seven days, default 15 minutes. It may be set in any mode and is used only
+  in `ask`. It is a workstream setting only: set it with `workstream set NAME --promotion-failure-ask-after
+  DURATION` or restore inheritance with `workstream set NAME --inherit review.promotion_failure_ask_after`.
   `resolve` decides which effectively addressed review threads the GitHub poller resolves after posting
   its addressed reply. `all` (default) resolves every one. `bots` resolves a thread only when its opening
   comment's author is a bot: a `trusted_bots` or `required_ai_reviewers` login (or an `ai_reviewer_aliases`

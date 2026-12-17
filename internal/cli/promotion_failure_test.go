@@ -1,11 +1,14 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -26,8 +29,8 @@ func TestWorkstreamSetPromotionFailuresFlag(t *testing.T) {
 	check(flow.PromotionFailuresOff, flow.SettingSourceBuiltIn)
 	env.ok("operator", "workstream", "set", "default", "--promotion-failures", flow.PromotionFailuresRecord)
 	check(flow.PromotionFailuresRecord, flow.SettingSourceWorkstream)
-	for _, value := range []string{"ask", "bogus"} {
-		if out, code := env.run("operator", "workstream", "set", "default", "--promotion-failures", value); code == 0 || !strings.Contains(out, "promotion_failures must be off or record") {
+	for _, value := range []string{"bogus"} {
+		if out, code := env.run("operator", "workstream", "set", "default", "--promotion-failures", value); code == 0 || !strings.Contains(out, "promotion_failures must be off, record or ask") {
 			t.Fatalf("invalid promotion_failures %q: code %d, output %q", value, code, out)
 		}
 	}
@@ -35,8 +38,8 @@ func TestWorkstreamSetPromotionFailuresFlag(t *testing.T) {
 	env.ok("operator", "workstream", "set", "default", "--inherit", "review.promotion_failures")
 	check(flow.PromotionFailuresOff, flow.SettingSourceBuiltIn)
 	help := env.ok("pat", "help")
-	if !strings.Contains(help, "--promotion-failures off|record") || strings.Contains(help, "ask_after") || strings.Contains(help, "promotion-failure-ask") {
-		t.Fatal("usage does not list --promotion-failures off|record alone")
+	if !strings.Contains(help, "--promotion-failures off|record|ask") || !strings.Contains(help, "--promotion-failure-ask-after") {
+		t.Fatal("usage does not list --promotion-failures off|record|ask and --promotion-failure-ask-after")
 	}
 }
 
@@ -77,5 +80,65 @@ func TestStatusShowsPromotionFailure(t *testing.T) {
 		if !strings.Contains(out, `"promotion_failure"`) || !strings.Contains(out, `"reason":`) || !strings.Contains(out, `"since":`) || !strings.Contains(out, "Resource not accessible by integration") {
 			t.Fatal(out)
 		}
+	}
+}
+
+type postRecorder struct {
+	handlerTransport
+	posts []string
+}
+
+func (pr *postRecorder) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method != http.MethodGet && r.Body != nil {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		pr.posts = append(pr.posts, r.URL.Path+" "+strings.TrimSpace(string(body)))
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	return pr.handlerTransport.RoundTrip(r)
+}
+
+func TestWorkstreamSetPromotionFailureAskFlags(t *testing.T) {
+	eng, err := flow.NewEngine(context.Background(), operatedConfig(), store.NewMemory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := &postRecorder{handlerTransport: handlerTransport{api.Handler(eng)}}
+	env := &env{t: t, http: &http.Client{Transport: recorder}, dir: t.TempDir()}
+	run := func(want string, args ...string) {
+		t.Helper()
+		recorder.posts = nil
+		env.ok("operator", append([]string{"workstream", "set", "default"}, args...)...)
+		if len(recorder.posts) != 1 || !strings.HasSuffix(recorder.posts[0], " "+want) {
+			t.Fatalf("%v posted %v, want %s", args, recorder.posts, want)
+		}
+	}
+	run(`{"promotion_failures":"ask"}`, "--promotion-failures", "ask")
+	run(`{"promotion_failure_ask_after_seconds":60}`, "--promotion-failure-ask-after", "1m")
+	var views []flow.WorkstreamView
+	if err := json.Unmarshal([]byte(env.ok("pat", "workstream", "list", "--json")), &views); err != nil || len(views) != 1 ||
+		views[0].Review.PromotionFailureMode() != flow.PromotionFailuresAsk || views[0].Review.PromotionFailureAskAfter() != time.Minute ||
+		views[0].Sources["review.promotion_failure_ask_after"] != flow.SettingSourceWorkstream {
+		t.Fatalf("views %+v (%v)", views, err)
+	}
+	recorder.posts = nil
+	if out, code := env.run("operator", "workstream", "set", "default", "--promotion-failure-ask-after", "soon"); code != 2 || len(recorder.posts) != 0 {
+		t.Fatalf("unparsable duration: code %d, output %q, posts %v", code, out, recorder.posts)
+	}
+	recorder.posts = nil
+	env.ok("operator", "workstream", "set", "default", "--inherit", "review.promotion_failure_ask_after")
+	if len(recorder.posts) != 1 || !strings.Contains(recorder.posts[0], "review.promotion_failure_ask_after") {
+		t.Fatalf("inherit posted %v", recorder.posts)
+	}
+	views = nil
+	if err := json.Unmarshal([]byte(env.ok("pat", "workstream", "list", "--json")), &views); err != nil ||
+		views[0].Review.PromotionFailureAskAfter() != 15*time.Minute || views[0].Sources["review.promotion_failure_ask_after"] != flow.SettingSourceBuiltIn {
+		t.Fatalf("views %+v (%v)", views, err)
+	}
+	help := env.ok("pat", "help")
+	if !strings.Contains(help, "--promotion-failures off|record|ask") || !strings.Contains(help, "--promotion-failure-ask-after") {
+		t.Fatal(help)
 	}
 }

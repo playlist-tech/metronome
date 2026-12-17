@@ -26,7 +26,7 @@ Use `metronome workstream list --json` for the complete CLI settings view. Its `
 returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, or `built_in` for each of:
 
 - `review.changes_requested`, `review.approval_covers_bot_summaries`, `review.fix_command`, `review.quiet_period`, `review.hold_ask_after`, `review.trust` (including its login list),
-  `review.trusted_bots`, `review.required_ai_reviewers`, `review.ai_reviewer_aliases`, `review.ai_reviewer_check_runs`, `review.fallback_approvers`, `review.reply_footer`, `review.pr_footer`, `review.ready_requires`, `review.promote_drafts`, `review.promotion_failures`
+  `review.trusted_bots`, `review.required_ai_reviewers`, `review.ai_reviewer_aliases`, `review.ai_reviewer_check_runs`, `review.fallback_approvers`, `review.reply_footer`, `review.pr_footer`, `review.ready_requires`, `review.promote_drafts`, `review.promotion_failures`, `review.promotion_failure_ask_after`
 - `merge.on_conflict`, `merge.on_behind`, `merge.on_red_after_approval`, `merge.update_behind`,
   `merge.land_older_first`, `merge.hold_timeout`, `merge.auto_tiers`, `merge.approvers`, `merge.auto_merge_delay`,
   `merge.land_before_dependents`, `merge.classic_protection`, `merge.on_red_before_approval`
@@ -1234,6 +1234,14 @@ and `metronome status SLICE` prints `draft promotion failing since <time>: <reas
 clears with `promotion_failure_cleared` on a successful promotion, a PR that leaves draft, closes, merges, gets
 a new head or was moved back to draft, a slice that stops being eligible for a reason other than its checks or
 leaves `pr_open`, and when the setting is turned off. Waiting for checks on the same head keeps it.
+
+With `review.promotion_failures: ask` (`workstream set NAME --promotion-failures ask`), the poller records
+failures exactly as with `record`, and once a record is older than `review.promotion_failure_ask_after`
+(default 15m, one minute to seven days) while the slice's recorded checks are green, Metronome raises one
+`promotion` ask to the item owner. It names `owner/repo#N`, the redacted reason, and the two ways forward: fix
+the Metronome App's access to the repository, or mark the PR ready for review by hand. The ask has no answer
+timeout and cannot be answered; it closes by itself whenever the record clears, and when the setting leaves
+`ask` the record stays and the ask closes.
 
 Promotion records nothing by itself. On the next poll the PR is no longer a draft, and the usual
 `ready-for-review` path, with its review-entry hold, records it. Review asks, required AI reviews, merge

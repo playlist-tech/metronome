@@ -734,3 +734,15 @@ func TestSlackAskReminderIsANewDMInTheSameChannel(t *testing.T) {
 		t.Fatalf("recorded reminder sent again: %+v", f.fake.writes)
 	}
 }
+
+func TestPromotionAskSlackHint(t *testing.T) {
+	board, _ := url.Parse("https://board.example.com/")
+	question := flow.PromotionAskQuestion(flow.PromotionFailure{Repo: "acme/app", Number: 7, Reason: "Resource not accessible by integration", Since: time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)})
+	for _, op := range []string{flow.SlackAskPost, flow.SlackAskRemind} {
+		ask := flow.SlackAsk{SlackAskSpan: flow.SlackAskSpan{FlagID: "F1", Person: "pat"}, Op: op, Ask: flow.AskPromotion, ItemID: "I1", SliceID: "I1.1", Ref: "ACME-1", Title: "Example", Question: question}
+		text := askMessage(board, ask)
+		if !strings.Contains(text, "this ask closes by itself") || strings.Contains(text, "metronome answer") || !strings.Contains(text, "acme/app#7") {
+			t.Fatal(text)
+		}
+	}
+}
