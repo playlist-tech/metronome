@@ -53,7 +53,7 @@ func newReleaseServiceEnv(t *testing.T) *env {
 	if err := os.WriteFile(config, []byte(`{"version":1,"actor":"metronome","operators":["operator"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var log runOutputBuffer
+	var log clienv.RunOutputBuffer
 	go func() {
 		done <- cli.Run(ctx, []string{"serve", "--addr", "127.0.0.1:0", "--db", filepath.Join(dir, "metronome.db"), "--config", config}, serveOutput{&log, started}, &log)
 	}()
@@ -103,11 +103,11 @@ func startConfiguredReleaseService(t *testing.T, db, config string) (api.Client,
 	return client, stop
 }
 
-func startConfiguredService(t *testing.T, db, config string) (api.Client, *runOutputBuffer, func()) {
+func startConfiguredService(t *testing.T, db, config string) (api.Client, *clienv.RunOutputBuffer, func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	started, done := make(chan string, 1), make(chan int, 1)
-	var log runOutputBuffer
+	var log clienv.RunOutputBuffer
 	go func() {
 		done <- cli.Run(ctx, []string{"serve", "--config", config, "--addr", "127.0.0.1:0", "--db", db, "--tick", "1h"},
 			serveOutput{&log, started}, &log)
@@ -131,7 +131,7 @@ func startConfiguredService(t *testing.T, db, config string) (api.Client, *runOu
 	case <-probe.Done():
 		t.Fatalf("serve did not start: %s", log.String())
 	}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		var readiness struct{ Status string }
 		return client.Get(probe, "/readyz", &readiness) == nil && readiness.Status == "ready"
 	})
@@ -517,7 +517,7 @@ func TestServeConfigDispatcher(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	started := make(chan string, 1)
 	done := make(chan struct{})
-	var log runOutputBuffer
+	var log clienv.RunOutputBuffer
 	var code int
 	go func() {
 		defer close(done)
@@ -532,10 +532,10 @@ func TestServeConfigDispatcher(t *testing.T) {
 		t.Fatal(log.String())
 	}
 	client := api.Client{BaseURL: address, Token: func(context.Context) (string, error) { return userToken, nil }}
-	waitFor(t, func() bool { return strings.Contains(log.String(), "no work (") })
+	clienv.WaitFor(t, func() bool { return strings.Contains(log.String(), "no work (") })
 	items := []flow.BacklogItem{
-		{Ref: "ACME-1", Title: "Unassigned", Owner: "pat", PredictedTier: intp(1), Slices: []flow.SliceSpec{{Title: "Unassigned", Repo: "acme/app"}}},
-		{Ref: "ACME-2", Title: "Assigned", Owner: "pat", PredictedTier: intp(1), Slices: []flow.SliceSpec{{Title: "First", Repo: "acme/app"}, {Title: "Second", Repo: "acme/app"}}},
+		{Ref: "ACME-1", Title: "Unassigned", Owner: "pat", PredictedTier: clienv.Intp(1), Slices: []flow.SliceSpec{{Title: "Unassigned", Repo: "acme/app"}}},
+		{Ref: "ACME-2", Title: "Assigned", Owner: "pat", PredictedTier: clienv.Intp(1), Slices: []flow.SliceSpec{{Title: "First", Repo: "acme/app"}, {Title: "Second", Repo: "acme/app"}}},
 	}
 	for _, step := range []struct {
 		path string
@@ -556,7 +556,7 @@ func TestServeConfigDispatcher(t *testing.T) {
 			t.Fatalf("%s noted %v", step.path, res.Notes)
 		}
 	}
-	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "ready")) })
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "ready")) })
 	var run flow.Run
 	if err := client.Get(ctx, "/v1/runs/R1", &run); err != nil || run.SliceID != "I2.1" || !run.Closed || run.ClosedReason != flow.CloseSubmitted {
 		t.Fatalf("configured child did not submit assigned work: %+v, %v", run, err)
@@ -632,7 +632,7 @@ func TestServeAnonymousDispatchDiagnostic(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			started, done := make(chan string, 1), make(chan int, 1)
-			var log runOutputBuffer
+			var log clienv.RunOutputBuffer
 			go func() {
 				done <- cli.Run(ctx, []string{"serve", "--config", config, "--addr", "127.0.0.1:0", "--db", filepath.Join(dir, "tracker.db"),
 					"--auth-issuer", issuer.URL, "--auth-audience", "metronome", "--auth-client-id", "example-cli", "--auth-actor-claim", "preferred_username", "--auth-anonymous-reads"}, serveOutput{&log, started}, &log)
@@ -649,14 +649,14 @@ func TestServeAnonymousDispatchDiagnostic(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal(log.String())
 			}
-			waitFor(t, func() bool { return strings.Contains(log.String(), "no work (") })
+			clienv.WaitFor(t, func() bool { return strings.Contains(log.String(), "no work (") })
 			owner := api.Client{BaseURL: address, Token: func(context.Context) (string, error) { return token, nil }}
 			if err := owner.Post(ctx, "/v1/backlog/sync", "", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Example", Owner: "pat"}}}, nil); err != nil {
 				t.Fatal(err)
 			}
 			anonymous := api.Client{BaseURL: address}
 			var board api.Board
-			waitFor(t, func() bool {
+			clienv.WaitFor(t, func() bool {
 				return anonymous.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].State == "stopped"
 			})
 			want := "stopped after 1 consecutive failed runs; last: R1 (" + test.detail + "; gave up: command exited 3); fix the command and restart"
@@ -696,7 +696,7 @@ func testServeConfigPlanningDispatcher(t *testing.T, signIn bool) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	started, done := make(chan string, 1), make(chan struct{})
-	var log runOutputBuffer
+	var log clienv.RunOutputBuffer
 	var code int
 	go func() {
 		defer close(done)
@@ -708,11 +708,11 @@ func testServeConfigPlanningDispatcher(t *testing.T, signIn bool) {
 	case <-ctx.Done():
 		t.Fatal(log.String())
 	}
-	waitFor(t, func() bool { return strings.Contains(log.String(), "no work (") })
+	clienv.WaitFor(t, func() bool { return strings.Contains(log.String(), "no work (") })
 	if err := client.Post(ctx, "/v1/backlog/sync", "", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat"}}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return strings.Contains(log.String(), "proposed plan for I1") })
+	clienv.WaitFor(t, func() bool { return strings.Contains(log.String(), "proposed plan for I1") })
 	if err := client.Post(ctx, "/v1/items/I1/plan/approve", "approve", api.ApproveRequest{}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -759,7 +759,7 @@ func TestServeGitHubPollAdoptsConfiguredForks(t *testing.T) {
 	}
 	linked.Number, linked.HeadRef, linked.Labels = 13, "linked", nil
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	var log runOutputBuffer
+	var log clienv.RunOutputBuffer
 	started := make(chan string, 1)
 	done := make(chan int, 1)
 	go func() {
@@ -781,11 +781,11 @@ func TestServeGitHubPollAdoptsConfiguredForks(t *testing.T) {
 		t.Fatal("serve did not start")
 	}
 	client := api.Client{BaseURL: address, Actor: "pat"}
-	waitFor(t, func() bool { return client.Get(ctx, "/v1/board", new(api.Board)) == nil })
+	clienv.WaitFor(t, func() bool { return client.Get(ctx, "/v1/board", new(api.Board)) == nil })
 	e := &env{T: t, Dir: dir, URL: address}
 	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat", PRs: []string{"acme/app#13"}}}})
 	e.OK("pat", "backlog", "sync", backlog)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		board := e.Board()
 		if len(board.Slices) != 2 {
 			return false
@@ -806,7 +806,7 @@ func TestServeGitHubPollDiscoversUnlinkedBranchPR(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	var log runOutputBuffer
+	var log clienv.RunOutputBuffer
 	started := make(chan string, 1)
 	done := make(chan int, 1)
 	source := discoveringPRs{calls: make(chan string, 1)}
@@ -829,7 +829,7 @@ func TestServeGitHubPollDiscoversUnlinkedBranchPR(t *testing.T) {
 		t.Fatal("serve did not start")
 	}
 	client := api.Client{BaseURL: address, Actor: "pat"}
-	waitFor(t, func() bool { return client.Get(ctx, "/v1/board", new(api.Board)) == nil })
+	clienv.WaitFor(t, func() bool { return client.Get(ctx, "/v1/board", new(api.Board)) == nil })
 	e := &env{T: t, Dir: dir, URL: address}
 	submitBranchWithoutPR(e)
 	select {
@@ -840,7 +840,7 @@ func TestServeGitHubPollDiscoversUnlinkedBranchPR(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("supervised poll did not use branch discovery")
 	}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		board := e.Board()
 		return len(board.Slices) == 1 && board.Slices[0].PR != nil && board.Slices[0].PR.Number == 42
 	})
@@ -1046,7 +1046,7 @@ func TestServeConfigLoopHealth(t *testing.T) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		started, done := make(chan string, 1), make(chan int, 1)
-		var output runOutputBuffer
+		var output clienv.RunOutputBuffer
 		go func() {
 			done <- cli.RunWithDeps(ctx, []string{"--as", "pat", "serve", "--addr", "127.0.0.1:0", "--db", db, "--config", config, "--tick", "1h"},
 				serveOutput{&output, started}, &output, cli.Deps{Now: func() time.Time { return now }})
@@ -1065,7 +1065,7 @@ func TestServeConfigLoopHealth(t *testing.T) {
 		}
 		client := api.Client{BaseURL: address, Actor: "pat"}
 		var board api.Board
-		waitFor(t, func() bool {
+		clienv.WaitFor(t, func() bool {
 			return client.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 3 &&
 				configLoops(board)[0].State == "healthy" && configLoops(board)[1].State == "failing" && configLoops(board)[2].State == "healthy"
 		})
@@ -1101,7 +1101,7 @@ func TestServeConfigLoopHealth(t *testing.T) {
 	start(now.Add(time.Minute), "found nothing new")
 }
 
-func startStoredLoopService(t *testing.T, db, config string, data map[string]any, deps cli.Deps, extraArgs ...string) (api.Client, *runOutputBuffer, func()) {
+func startStoredLoopService(t *testing.T, db, config string, data map[string]any, deps cli.Deps, extraArgs ...string) (api.Client, *clienv.RunOutputBuffer, func()) {
 	t.Helper()
 	body, err := json.Marshal(data)
 	if err != nil {
@@ -1112,7 +1112,7 @@ func startStoredLoopService(t *testing.T, db, config string, data map[string]any
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	started, done := make(chan string, 1), make(chan int, 1)
-	var log runOutputBuffer
+	var log clienv.RunOutputBuffer
 	go func() {
 		done <- cli.RunWithDeps(ctx, append([]string{"serve", "--config", config, "--addr", "127.0.0.1:0", "--db", db, "--tick", "1h"}, extraArgs...),
 			serveOutput{&log, started}, &log, deps)
@@ -1127,7 +1127,7 @@ func startStoredLoopService(t *testing.T, db, config string, data map[string]any
 	select {
 	case address := <-started:
 		client := api.Client{BaseURL: address, Actor: "owner"}
-		waitFor(t, func() bool { return client.Get(ctx, "/v1/board", new(api.Board)) == nil })
+		clienv.WaitFor(t, func() bool { return client.Get(ctx, "/v1/board", new(api.Board)) == nil })
 		return client, &log, stop
 	case code := <-done:
 		done <- code
@@ -1163,7 +1163,7 @@ func serveSecretFile(t *testing.T, name, value string) {
 
 func waitServeReady(t *testing.T, client api.Client) {
 	t.Helper()
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		var status struct{ Status string }
 		return client.Get(t.Context(), "/readyz", &status) == nil && status.Status == "ready"
 	})
@@ -1224,7 +1224,7 @@ func TestServeStoredSource(t *testing.T) {
 	health := func(name, state string, after int64) int64 {
 		t.Helper()
 		var revision int64
-		waitFor(t, func() bool {
+		clienv.WaitFor(t, func() bool {
 			for _, row := range configLoops(read()) {
 				if row.Target == name && row.Origin == "stored" && row.State == state && row.Revision > after {
 					revision = row.Revision
@@ -1235,7 +1235,7 @@ func TestServeStoredSource(t *testing.T) {
 		})
 		return revision
 	}
-	waitFor(t, func() bool { return len(read().Items) == 1 })
+	clienv.WaitFor(t, func() bool { return len(read().Items) == 1 })
 	runLoopCLI(t, client, 2, "source", "add", "default", "alpha", "--", "printf")
 	runLoopCLI(t, client, 2, "source", "add", "default", "alpha", "--command", "backlog", "--param", "set=alpha", "--no-params")
 	runLoopCLI(t, client, 1, "source", "add", "default", "alpha", "--command", "missing")
@@ -1355,7 +1355,7 @@ func TestServeStoredSource(t *testing.T) {
 	post(path+"/alpha", map[string]any{"params": map[string]string{"set": "changed"}})
 	health("alpha", "healthy", rev)
 	runLoopCLI(t, client, 0, "source", "remove", "default", "alpha")
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		for _, row := range configLoops(read()) {
 			if row.Origin == "stored" && row.Target == "alpha" {
 				return false
@@ -1379,7 +1379,7 @@ func TestServeStoredSource(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "alpha.next"), []byte("removed-probe\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return calls("beta") >= betaCalls+4 })
+	clienv.WaitFor(t, func() bool { return calls("beta") >= betaCalls+4 })
 	if got := calls("alpha"); got != alphaCalls {
 		t.Fatalf("removed source invoked again: %d to %d calls", alphaCalls, got)
 	}
@@ -1423,7 +1423,7 @@ func TestServeStoredDispatcherRelease(t *testing.T) {
 	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "deploy", "--command", "deployment", "--runner", runner, "--stage", "release")
 	ctx := t.Context()
 	var board api.Board
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		board = api.Board{}
 		return client.Get(ctx, "/v1/board", &board) == nil && len(board.Items) == 1 && board.Items[0].LastRelease != nil &&
 			len(configLoops(board)) == 1 && configLoops(board)[0].State == "healthy"
@@ -1443,7 +1443,7 @@ func TestServeStoredDispatcherRelease(t *testing.T) {
 		t.Fatalf("no pending owner sign-off in %+v", board.Flags)
 	}
 	runLoopCLI(t, client, 0, "dispatcher", "remove", "default", "deploy")
-	waitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 0 })
+	clienv.WaitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 0 })
 	var events []flow.Event
 	if err := client.Get(ctx, "/v1/events", &events); err != nil {
 		t.Fatal(err)
@@ -1564,7 +1564,7 @@ func TestServeStoredDispatcherOpensPR(t *testing.T) {
 		list[0].PRBase != "stable" || !list[0].Remote || list[0].Poll != "7ms" || list[0].Stage != "execute" || list[0].Every != "17s" {
 		t.Fatalf("remote and PR settings did not round-trip: %s; %v", got, err)
 	}
-	waitFor(t, func() bool { return strings.Contains(log.String(), "opened PR acme/app#4") })
+	clienv.WaitFor(t, func() bool { return strings.Contains(log.String(), "opened PR acme/app#4") })
 	var run flow.Run
 	if err := client.Get(ctx, "/v1/runs/R1", &run); err != nil || !run.Closed || run.ClosedReason != flow.CloseSubmitted ||
 		!clitest.FileExists(filepath.Join(dir, "polls")) {
@@ -1608,7 +1608,7 @@ func TestServeStoredOwnersRestartAndClash(t *testing.T) {
 	runLoopCLI(t, client, 0, "workstream", "owners", "add", "default", "owner")
 	runLoopCLI(t, client, 1, "source", "add", "default", "beta", "--command", "backlog", "--param", "set=beta")
 	var board api.Board
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		if client.Get(ctx, "/v1/board", &board) != nil || len(configLoops(board)) != 3 {
 			return false
 		}
@@ -1834,12 +1834,12 @@ func scheduledManager(name, every string, cap int, script string, args ...string
 	}}
 }
 
-func startManagerServe(t *testing.T, db string, streams ...map[string]any) (api.Client, *runOutputBuffer) {
+func startManagerServe(t *testing.T, db string, streams ...map[string]any) (api.Client, *clienv.RunOutputBuffer) {
 	t.Helper()
 	return startManagerServeWith(t, db, cli.Deps{}, streams...)
 }
 
-func startManagerServeWith(t *testing.T, db string, deps cli.Deps, streams ...map[string]any) (api.Client, *runOutputBuffer) {
+func startManagerServeWith(t *testing.T, db string, deps cli.Deps, streams ...map[string]any) (api.Client, *clienv.RunOutputBuffer) {
 	t.Helper()
 	config := filepath.Join(t.TempDir(), "config.json")
 	data, err := json.Marshal(map[string]any{"version": 1, "actor": "pat", "workstreams": streams})
@@ -1851,7 +1851,7 @@ func startManagerServeWith(t *testing.T, db string, deps cli.Deps, streams ...ma
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	started, done := make(chan string, 1), make(chan int, 1)
-	var log runOutputBuffer
+	var log clienv.RunOutputBuffer
 	go func() {
 		done <- cli.RunWithDeps(ctx, []string{"serve", "--config", config, "--addr", "127.0.0.1:0", "--db", db, "--tick", "1h"},
 			serveOutput{&log, started}, &log, deps)
@@ -1874,7 +1874,7 @@ func startManagerServeWith(t *testing.T, db string, deps cli.Deps, streams ...ma
 func waitManagerState(t *testing.T, client api.Client, ws, state string) api.Board {
 	t.Helper()
 	var board api.Board
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		board = api.Board{}
 		return client.Get(t.Context(), "/v1/board?workstream="+ws, &board) == nil &&
 			len(configLoops(board)) == 1 && configLoops(board)[0].State == state
@@ -2024,7 +2024,7 @@ func TestServeConfigManagerFailureCap(t *testing.T) {
 		t.Fatal(stopped)
 	}
 	var board api.Board
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		count, err := os.ReadFile(resetCount)
 		return err == nil && bytes.Count(count, []byte("\n")) >= 7 &&
 			client.Get(t.Context(), "/v1/board?workstream=team", &board) == nil && len(configLoops(board)) == 1 &&
@@ -2058,7 +2058,7 @@ func TestServeConfigManagerRetriesOnSchedule(t *testing.T) {
 	if stopped.Failures != 3 || !strings.Contains(stopped.LastError, "stopped after 3 consecutive failed rounds") {
 		t.Fatal(stopped)
 	}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return strings.Contains(log.String(), "manager example: round 3 failed")
 	})
 	if logs := log.String(); strings.Count(logs, "retrying in") != 2 ||

@@ -33,8 +33,8 @@ func boardItem(t *testing.T, b api.Board, id string) flow.Item {
 
 func TestCLIRefineClaimDecideAndAccept(t *testing.T) {
 	e := refineEnv(t,
-		flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: intp(1)},
-		flow.BacklogItem{Ref: "ACME-2", Title: "Import", Owner: "pat", Intent: "Load records", PredictedTier: intp(1)})
+		flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1)},
+		flow.BacklogItem{Ref: "ACME-2", Title: "Import", Owner: "pat", Intent: "Load records", PredictedTier: clienv.Intp(1)})
 	if out, code := e.Run("pat", "plan", "start", "I1"); code == 0 || !strings.Contains(out, "refined before planning") {
 		t.Fatalf("plan start: %d %s", code, out)
 	}
@@ -114,7 +114,7 @@ func TestRunClosesARefusedRefineRun(t *testing.T) {
 		{http.StatusConflict, flow.CodeConflict},
 	} {
 		t.Run(string(test.code), func(t *testing.T) {
-			e := refineEnv(t, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: intp(1)})
+			e := refineEnv(t, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1)})
 			real := e.HTTP
 			e.HTTP = &http.Client{Transport: refuseRefine{next: real.Transport, status: test.status, code: test.code}}
 			if out, code := e.Run("refiner", "run", "--stage", "refine", "--runner", "laptop", "--item", "I1", "--", "sh", "-ec",
@@ -122,7 +122,7 @@ func TestRunClosesARefusedRefineRun(t *testing.T) {
 				t.Fatalf("refused decision exited 0: %s", out)
 			}
 			e.HTTP = real
-			if run := runRecord(e, "R1"); !run.Closed {
+			if run := clienv.RunRecord(e, "R1"); !run.Closed {
 				t.Fatalf("refused refine run left open: %+v", run)
 			}
 			if it := boardItem(t, e.Board(), "I1"); it.Status != flow.ItemRefining || it.RefineRunID != "" {
@@ -139,14 +139,14 @@ func TestRunClosesARefusedRefineRun(t *testing.T) {
 
 func TestDispatchRefineStageRecordsTheDecision(t *testing.T) {
 	e := refineEnv(t,
-		flow.BacklogItem{Ref: "ACME-1", Title: "Duplicate export", Owner: "pat", Intent: "Save records", PredictedTier: intp(1)})
+		flow.BacklogItem{Ref: "ACME-1", Title: "Duplicate export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1)})
 	cmd := startRun(e, dispatchArgs("--stage", "refine", "--idle", "5ms", "--max-idle", "10ms", "--", "sh", "-ec",
 		`test "$METRONOME_STAGE" = refine
 test "$METRONOME_ITEM_ID" = I1
 test "$METRONOME_REFINE_FILE" = "${METRONOME_BRIEF%/*}/refine.json"
 printf '%s\n' '{"outcome":"no_go","reason":"duplicate of ACME-7","tier":1}' > "$METRONOME_REFINE_FILE"`)...)
-	waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "metronome dispatch: run R1 reported") })
-	waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "no work") })
+	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "metronome dispatch: run R1 reported") })
+	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "no work") })
 	cmd.cancel()
 	cmd.expectExit(t, 0)
 	if log := cmd.errOut.String(); !strings.Contains(log, "decided no_go for I1") {
@@ -160,34 +160,34 @@ printf '%s\n' '{"outcome":"no_go","reason":"duplicate of ACME-7","tier":1}' > "$
 
 func TestMCPDecideRefine(t *testing.T) {
 	e := refineEnv(t,
-		flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: intp(1)})
-	p := startMCP(t, e.Deps(), mcpArgs("agent", "--runner", "laptop")...)
-	var claimed mcpBrief
-	p.ok("next_work", map[string]any{"stage": "refine", "item": "I1"}, &claimed)
+		flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1)})
+	p := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("agent", "--runner", "laptop")...)
+	var claimed clienv.MCPBrief
+	p.OK("next_work", map[string]any{"stage": "refine", "item": "I1"}, &claimed)
 	if claimed.Brief.Claim.Stage != flow.StageRefine || claimed.Brief.Claim.ItemID != "I1" || claimed.Brief.Claim.RunID == "" {
 		t.Fatalf("next_work: %+v", claimed)
 	}
 	var change struct {
 		Status string `json:"status"`
 	}
-	p.ok("decide_refine", map[string]any{"run_id": claimed.Brief.Claim.RunID, "outcome": "go", "criteria": []string{"Exports CSV"}, "owner": "pat", "tier": 1}, &change)
+	p.OK("decide_refine", map[string]any{"run_id": claimed.Brief.Claim.RunID, "outcome": "go", "criteria": []string{"Exports CSV"}, "owner": "pat", "tier": 1}, &change)
 	if change.Status != "decided go" {
 		t.Fatalf("decide_refine: %+v", change)
 	}
 	if it := boardItem(t, e.Board(), "I1"); it.Status != flow.ItemPlanning || !it.Refined {
 		t.Fatalf("I1 = %s", it.Status)
 	}
-	if code := p.close(); code != 0 {
-		t.Fatal(code, p.stderr.String())
+	if code := p.Close(); code != 0 {
+		t.Fatal(code, p.Stderr.String())
 	}
 }
 
 func TestMCPDecideRefineWaitsOnlyForItsOwnAsk(t *testing.T) {
 	e := refineEnv(t,
-		flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: intp(1),
+		flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1),
 			Slices: []flow.SliceSpec{{Title: "Export API", Repo: "acme/app", Criteria: []string{"Records can be saved"}, Approvers: []string{"rev"}}}},
-		flow.BacklogItem{Ref: "ACME-2", Title: "Import", Owner: "pat", Intent: "Load records", PredictedTier: intp(1)})
-	p := startMCP(t, e.Deps(), mcpArgs("agent", "--runner", "laptop")...)
+		flow.BacklogItem{Ref: "ACME-2", Title: "Import", Owner: "pat", Intent: "Load records", PredictedTier: clienv.Intp(1)})
+	p := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("agent", "--runner", "laptop")...)
 	var change struct {
 		Status string `json:"status"`
 	}
@@ -199,9 +199,9 @@ func TestMCPDecideRefineWaitsOnlyForItsOwnAsk(t *testing.T) {
 		{"I1", 1, "decided go"},
 		{"I2", 3, "decided go; waits for a person to agree"},
 	} {
-		var claimed mcpBrief
-		p.ok("next_work", map[string]any{"stage": "refine", "item": test.item}, &claimed)
-		p.ok("decide_refine", map[string]any{"run_id": claimed.Brief.Claim.RunID, "outcome": "go", "criteria": []string{"Works"}, "owner": "pat", "tier": test.tier}, &change)
+		var claimed clienv.MCPBrief
+		p.OK("next_work", map[string]any{"stage": "refine", "item": test.item}, &claimed)
+		p.OK("decide_refine", map[string]any{"run_id": claimed.Brief.Claim.RunID, "outcome": "go", "criteria": []string{"Works"}, "owner": "pat", "tier": test.tier}, &change)
 		if change.Status != test.want {
 			t.Fatalf("%s: %+v", test.item, change)
 		}
@@ -212,8 +212,8 @@ func TestMCPDecideRefineWaitsOnlyForItsOwnAsk(t *testing.T) {
 	if it := boardItem(t, e.Board(), "I2"); it.Status != flow.ItemRefining || !it.Refinement.Pending() {
 		t.Fatalf("I2 = %s", it.Status)
 	}
-	if code := p.close(); code != 0 {
-		t.Fatal(code, p.stderr.String())
+	if code := p.Close(); code != 0 {
+		t.Fatal(code, p.Stderr.String())
 	}
 }
 

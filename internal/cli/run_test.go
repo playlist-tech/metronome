@@ -18,7 +18,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -108,7 +107,7 @@ func TestRunReleaseReportUsesClaimToken(t *testing.T) {
 			e.URL = "http://127.0.0.1"
 			var reportToken string
 			var reports int
-			e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				bearer := req.Header.Get("Authorization")
 				switch req.URL.Path {
 				case "/v1/release/claims":
@@ -216,37 +215,8 @@ func TestReleaseWrappersRefuseOpenPR(t *testing.T) {
 	}
 }
 
-func waitFor(t *testing.T, cond func() bool) {
-	t.Helper()
-	// Generous bound: -race x30 on loaded macOS runners can stall a single poll window past 10s.
-	deadline := time.Now().Add(60 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for condition")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
-type runOutputBuffer struct {
-	mu   sync.Mutex
-	data bytes.Buffer
-}
-
-func (buf *runOutputBuffer) Write(data []byte) (int, error) {
-	buf.mu.Lock()
-	defer buf.mu.Unlock()
-	return buf.data.Write(data)
-}
-
-func (buf *runOutputBuffer) String() string {
-	buf.mu.Lock()
-	defer buf.mu.Unlock()
-	return buf.data.String()
-}
-
 type runningCommand struct {
-	out, errOut runOutputBuffer
+	out, errOut clienv.RunOutputBuffer
 	code        int
 	done        chan struct{}
 	cancel      context.CancelFunc
@@ -303,7 +273,7 @@ func TestRunRejectsCredentialInBranchFile(t *testing.T) {
 		{name: "private-key", branch: "-----BEGIN PRIVATE KEY-----\nexample\n-----END PRIVATE KEY-----"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newBriefEnv(t)
+			e := clienv.NewBriefEnv(t)
 			t.Setenv("METRONOME_TOKEN", tc.bearer)
 			var stdout, stderr bytes.Buffer
 			code := cli.RunWithDeps(t.Context(), []string{"--server", "https://metronome.example.com", "--as", "pat",
@@ -387,7 +357,7 @@ func TestRunClosesOnCommandExit(t *testing.T) {
 		{"multiline branch", []string{"branch", "first\nsecond"}, 0, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newBriefEnv(t)
+			e := clienv.NewBriefEnv(t)
 			out, errOut, code := e.RunOutput("laptop", append([]string{"run", "--runner", "laptop", "--"}, clitest.Helper(t, tc.args...)...)...)
 			if code != tc.code || !strings.Contains(errOut, "run R1 claimed slice I1.1") {
 				t.Fatalf("run exited %d, stdout %q, stderr %q", code, out, errOut)
@@ -424,10 +394,10 @@ func TestRunAssignedUsesCapturedAssigner(t *testing.T) {
 			output := `printf '%s\n' example > "$METRONOME_BRANCH_FILE"`
 			if stage == "plan" {
 				e = clienv.NewEnv(t)
-				seedPlanning(e)
+				clienv.SeedPlanning(e)
 				output = `printf '%s\n' '[{"title":"Export","repo":"acme/app"}]' > "$METRONOME_PLAN_FILE"`
 			} else {
-				e = newBriefEnv(t)
+				e = clienv.NewBriefEnv(t)
 			}
 			e.OK("operator", "workstream", "set", "default", "--run-as", "svc-example")
 			e.OK("operator", "workstream", "owners", "add", "default", "pat@example.com")
@@ -450,7 +420,7 @@ func TestRunAssignedUsesCapturedAssigner(t *testing.T) {
 }
 
 func checkRunEnvironment(t *testing.T, identity string) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	t.Setenv("METRONOME_RUN_AS", "stale")
 	e.OK("operator", "workstream", "set", "default", "--run-as", identity)
 	t.Setenv("METRONOME_GITHUB_APP_PRIVATE_KEY", "private-fixture")
@@ -517,7 +487,7 @@ func checkRunEnvironment(t *testing.T, identity string) {
 }
 
 func TestRunInvalidReviewRepliesStillSubmits(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	output, code := e.Run("laptop", "run", "--runner", "laptop", "--", "sh", "-c", `test -f "$METRONOME_REPLIES_FILE" && test ! -s "$METRONOME_REPLIES_FILE" && printf '%s' 'invalid json' > "$METRONOME_REPLIES_FILE" && printf '%s\n' metronome/I1.1 > "$METRONOME_BRANCH_FILE"`)
 	if code != 1 || !strings.Contains(output, "invalid replies file") {
 		t.Fatal(code, output)
@@ -532,7 +502,7 @@ func reviewReworkEnv(t *testing.T) *env {
 
 func reviewReworkEnvWithOverflow(t *testing.T, overflow flow.ReviewOverflow) *env {
 	t.Helper()
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	submittedBrief(e)
 	e.OK("github", "github", "checks", "--slice", "I1.1", "--head", "abc123", "--success")
 	e.OK("github", "github", "ready-for-review", "--slice", "I1.1")
@@ -640,7 +610,7 @@ func TestReviewRepliesAndQuotedBrief(t *testing.T) {
 }
 
 func TestSubmitMissingExplicitReplies(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	e.OK("laptop", "next", "--runner", "laptop")
 	path := filepath.Join(e.Dir, "missing-replies.json")
 	_, stderr, code := e.RunOutput("laptop", "submit", "R1", "--branch", "metronome/I1.1", "--replies", path)
@@ -651,7 +621,7 @@ func TestSubmitMissingExplicitReplies(t *testing.T) {
 }
 
 func TestRunPreservesOutputFiles(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	output, err := os.Create(filepath.Join(e.Dir, "output"))
 	if err != nil {
 		t.Fatal(err)
@@ -665,12 +635,12 @@ func TestRunPreservesOutputFiles(t *testing.T) {
 }
 
 func TestRunRenewsWhileCommandRuns(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	pathReady, pathRelease := filepath.Join(e.Dir, "ready"), filepath.Join(e.Dir, "release")
 	cmd := startRun(e, append([]string{"--request-id", "q1", "run", "--runner", "laptop", "--every", "20ms", "--"}, clitest.Helper(t, "wait", pathReady, pathRelease, "branch", "metronome/I1.1")...)...)
-	waitFor(t, func() bool { return clitest.FileExists(pathReady) })
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(pathReady) })
 	var claimLease time.Time
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		count := 0
 		for _, event := range runEvents(e) {
 			switch event.kind {
@@ -702,13 +672,13 @@ func TestRunCommandClosesRun(t *testing.T) {
 		{"ask", "5m", "already closed", flow.CloseFlagged, "", []string{"ask", "--run", "R1", "--type", "answer", "--question", "CSV or JSON?"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newBriefEnv(t)
+			e := clienv.NewBriefEnv(t)
 			pathReady, pathRelease := filepath.Join(e.Dir, "ready"), filepath.Join(e.Dir, "release")
 			cmd := startRun(e, append([]string{"run", "--runner", "laptop", "--every", tc.every, "--"}, clitest.Helper(t, "wait", pathReady, pathRelease, "branch", "other/branch", "stdout", "finished")...)...)
-			waitFor(t, func() bool { return clitest.FileExists(pathReady) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(pathReady) })
 			e.OK("laptop", tc.action...)
 			if tc.name == "submit" {
-				waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), tc.message) })
+				clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), tc.message) })
 			}
 			if err := os.WriteFile(pathRelease, nil, 0o600); err != nil {
 				t.Fatal(err)
@@ -737,10 +707,10 @@ func TestRunForwardsSignals(t *testing.T) {
 		{"cancellation with terminal", true, nil, syscall.SIGTERM},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newBriefEnv(t)
+			e := clienv.NewBriefEnv(t)
 			pathReady, pathSignal := filepath.Join(e.Dir, "ready"), filepath.Join(e.Dir, "signal")
 			cmd := startRunWithTerminal(e, tc.terminal, append([]string{"run", "--runner", "laptop", "--"}, clitest.Helper(t, "trap", pathReady, pathSignal)...)...)
-			waitFor(t, func() bool { return clitest.FileExists(pathReady) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(pathReady) })
 			if tc.sig == nil {
 				cmd.cancel()
 			} else {
@@ -778,7 +748,7 @@ func TestRunForwardsSignals(t *testing.T) {
 }
 
 func TestRunSignalExitStatus(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	out, code := e.Run("laptop", "run", "--runner", "laptop", "--", "sh", "-c", "kill -TERM $$")
 	if code != 128+int(syscall.SIGTERM) {
 		t.Fatalf("run exited %d: %s", code, out)
@@ -787,7 +757,7 @@ func TestRunSignalExitStatus(t *testing.T) {
 }
 
 func TestRunUsageAndClaimErrors(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	for _, args := range [][]string{
 		{"run", "--runner", "laptop"},
 		{"run", "--runner", "laptop", "--"},
@@ -811,7 +781,7 @@ func TestRunUsageAndClaimErrors(t *testing.T) {
 				for index := 0; index <= flow.DefaultConfig().Limits.Execute; index++ {
 					specs = append(specs, flow.SliceSpec{Title: fmt.Sprintf("Slice %d", index), Repo: "acme/app"})
 				}
-				approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Add export", Owner: "pat"}, specs)
+				clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Add export", Owner: "pat"}, specs)
 				for index := 0; index < flow.DefaultConfig().Limits.Execute; index++ {
 					e.OK("laptop", "next", "--runner", "laptop")
 				}
@@ -826,7 +796,7 @@ func TestRunUsageAndClaimErrors(t *testing.T) {
 }
 
 func TestRunDropsIfBriefCannotBeRead(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
 	e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/board" {
@@ -845,7 +815,7 @@ func TestRunDropsIfBriefCannotBeRead(t *testing.T) {
 }
 
 func TestRunDropsIfCommandCannotStart(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	out, code := e.Run("laptop", "run", "--runner", "laptop", "--", filepath.Join(e.Dir, "missing-command"))
 	if code != 1 || !strings.Contains(out, "missing-command") {
 		t.Fatalf("run exited %d: %s", code, out)
@@ -854,7 +824,7 @@ func TestRunDropsIfCommandCannotStart(t *testing.T) {
 }
 
 func TestRunRetriesRenewalErrors(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
 	var attempts atomic.Int32
 	e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -866,8 +836,8 @@ func TestRunRetriesRenewalErrors(t *testing.T) {
 	})}
 	pathReady, pathRelease := filepath.Join(e.Dir, "ready"), filepath.Join(e.Dir, "release")
 	cmd := startRun(e, append([]string{"run", "--runner", "laptop", "--every", "20ms", "--"}, clitest.Helper(t, "wait", pathReady, pathRelease)...)...)
-	waitFor(t, func() bool { return clitest.FileExists(pathReady) })
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(pathReady) })
+	clienv.WaitFor(t, func() bool {
 		return strings.Contains(e.OK("pat", "events"), "\t"+flow.EvHeartbeat+"\t")
 	})
 	if err := os.WriteFile(pathRelease, nil, 0o600); err != nil {
@@ -883,7 +853,7 @@ func TestRunRetriesRenewalErrors(t *testing.T) {
 func TestRunClosingFailureIsNotClean(t *testing.T) {
 	for _, code := range []int{0, 3} {
 		t.Run(strconv.Itoa(code), func(t *testing.T) {
-			e := newBriefEnvWithClock(t, clienv.NewRunClock())
+			e := clienv.NewBriefEnvWithClock(t, clienv.NewRunClock())
 			handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
 			e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/v1/claims" && r.Header.Get(api.HeaderRequestID) == "q1" {
@@ -905,12 +875,6 @@ func TestRunClosingFailureIsNotClean(t *testing.T) {
 	}
 }
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (transport roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return transport(req)
-}
-
 func isCloseRequest(req *http.Request) bool {
 	return req.URL.Path == "/v1/runs/R1/submit" || req.URL.Path == "/v1/runs/R1/release"
 }
@@ -927,10 +891,10 @@ func TestRunCloseRecovers(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clock := clienv.NewRunClock()
-			e := newBriefEnvWithClock(t, clock)
+			e := clienv.NewBriefEnvWithClock(t, clock)
 			original := e.HTTP.Transport
 			attempts := 0
-			e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if isCloseRequest(req) {
 					attempts++
 					if attempts <= 3 {
@@ -979,7 +943,7 @@ func TestRunCloseRecoversAfterExpiry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			clock := clienv.NewRunClock()
 			deadline := clock.Now().Add(flow.DefaultConfig().Lease)
-			e := newBriefEnvWithClock(t, clock)
+			e := clienv.NewBriefEnvWithClock(t, clock)
 			handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
 			attempts, reads := 0, 0
 			e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1015,7 +979,7 @@ const runChildBound = time.Minute
 
 func runWithin(e *env, bound time.Duration, as string, args ...string) (string, int) {
 	e.T.Helper()
-	var out, errOut runOutputBuffer
+	var out, errOut clienv.RunOutputBuffer
 	done := make(chan int, 1)
 	go func() {
 		done <- cli.RunWithDeps(context.Background(), append([]string{"--server", e.ServerURL(), "--as", as}, args...), &out, &errOut, e.Deps())
@@ -1048,7 +1012,7 @@ func runWithin(e *env, bound time.Duration, as string, args ...string) (string, 
 func TestRunCloseNeverRecovers(t *testing.T) {
 	clock := clienv.NewRunClock()
 	start := clock.Now()
-	e := newBriefEnvWithClock(t, clock)
+	e := clienv.NewBriefEnvWithClock(t, clock)
 	original := e.HTTP.Transport.(clienv.HandlerTransport)
 	e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isCloseRequest(r) {
@@ -1081,7 +1045,7 @@ func TestRunCloseNeverRecovers(t *testing.T) {
 
 func TestRunCloseLostResponse(t *testing.T) {
 	clock := clienv.NewRunClock()
-	e := newBriefEnvWithClock(t, clock)
+	e := clienv.NewBriefEnvWithClock(t, clock)
 	handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
 	var ids []string
 	e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1108,7 +1072,7 @@ func TestRunCloseLostResponse(t *testing.T) {
 
 func TestRunCloseDoesNotRetryInvalid(t *testing.T) {
 	clock := clienv.NewRunClock()
-	e := newBriefEnvWithClock(t, clock)
+	e := clienv.NewBriefEnvWithClock(t, clock)
 	handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
 	attempts := 0
 	e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1130,11 +1094,11 @@ func TestRunPlanningCloseGiveUpAndExpiryPreservePlan(t *testing.T) {
 	for _, test := range []struct {
 		name, plan        string
 		expire, reachable bool
-	}{{"give up", plan, false, false}, {"expire while unreachable", plan, true, false}, {"expired by service", plan, true, true}, {"recover decisions object", decisionPlan, true, true}, {"empty give up", "", false, false}} {
+	}{{"give up", plan, false, false}, {"expire while unreachable", plan, true, false}, {"expired by service", plan, true, true}, {"recover decisions object", clienv.DecisionPlan, true, true}, {"empty give up", "", false, false}} {
 		t.Run(test.name, func(t *testing.T) {
 			clock := clienv.NewRunClock()
 			e := clienv.NewEnvWithClock(t, store.NewMemory(), clock)
-			seedPlanning(e)
+			clienv.SeedPlanning(e)
 			t.Setenv("TMPDIR", e.Dir)
 			original := e.HTTP.Transport.(clienv.HandlerTransport)
 			e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1192,7 +1156,7 @@ func TestRunPlanningCloseGiveUpAndExpiryPreservePlan(t *testing.T) {
 			if err != nil || len(paths) != 0 {
 				t.Fatal(paths, err)
 			}
-			if test.plan == decisionPlan {
+			if test.plan == clienv.DecisionPlan {
 				e.HTTP.Transport = original
 				brief := decodeBrief(t, e.OK("planner", "next", "--stage", "plan", "--runner", "laptop", "--item", "I1", "--json"))
 				runID, ok := brief["claim"]["run_id"].(string)
@@ -1229,7 +1193,7 @@ func TestRunPlanningCloseReplayAndUnauthorized(t *testing.T) {
 			clock := clienv.NewRunClock()
 			log := store.NewMemory()
 			e := clienv.NewEnvWithClock(t, log, clock)
-			seedPlanning(e)
+			clienv.SeedPlanning(e)
 			t.Setenv("TMPDIR", e.Dir)
 			issuer := oidctest.New(t)
 			personToken := oidctest.Sign(t, "RS256", "first", map[string]any{
@@ -1257,7 +1221,7 @@ func TestRunPlanningCloseReplayAndUnauthorized(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				auth := req.Header.Get("Authorization")
 				switch req.URL.Path {
 				case "/v1/plan/claims":
@@ -1406,7 +1370,7 @@ func TestRunPlanningCloseReplayAndUnauthorized(t *testing.T) {
 func TestRunCloseUsesRenewedLease(t *testing.T) {
 	clock := clienv.NewRunClock()
 	start := clock.Now()
-	e := newBriefEnvWithClock(t, clock)
+	e := clienv.NewBriefEnvWithClock(t, clock)
 	handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
 	recoverAt := start.Add(flow.DefaultConfig().Lease + 2*time.Minute)
 	e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1418,9 +1382,9 @@ func TestRunCloseUsesRenewedLease(t *testing.T) {
 	})}
 	pathReady, pathRelease := filepath.Join(e.Dir, "ready"), filepath.Join(e.Dir, "release")
 	cmd := startRun(e, append([]string{"run", "--runner", "laptop", "--every", "20ms", "--"}, clitest.Helper(t, "wait", pathReady, pathRelease, "branch", "metronome/I1.1")...)...)
-	waitFor(t, func() bool { return clitest.FileExists(pathReady) })
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(pathReady) })
 	clock.Advance(5 * time.Minute)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		for _, event := range runEvents(e) {
 			if event.kind == flow.EvHeartbeat && event.data.LeaseUntil.After(recoverAt) {
 				return true
@@ -1447,7 +1411,7 @@ func TestRunRefusedReworkSubmitDoesNotReportClosed(t *testing.T) {
 					cfg.Forks = map[string]string{"acme/app": fork}
 				}
 				e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
-				approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
+				clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: clienv.Intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
 				submittedBrief(e)
 				client := api.Client{BaseURL: e.ServerURL(), Actor: "github", HTTP: e.HTTP}
 				if err := client.Post(t.Context(), "/v1/github/pr-rework", "", api.GitHubRequest{SliceID: "I1.1", HeadSHA: "abc123", Reason: flow.ResumeConflictsWithBase}, nil); err != nil {
@@ -1455,7 +1419,7 @@ func TestRunRefusedReworkSubmitDoesNotReportClosed(t *testing.T) {
 				}
 				original := e.HTTP.Transport
 				reads := 0
-				e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.Method == http.MethodGet && req.URL.Path == "/v1/runs/R2" {
 						reads++
 						if readFails {

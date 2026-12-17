@@ -140,7 +140,7 @@ func TestServeResumesRemoteRun(t *testing.T) {
 			if origin == "stored" {
 				runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "10ms", "--idle", "5ms", "--max-idle", "10ms")
 			}
-			waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "status-blocked")) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "status-blocked")) })
 			if origin == "stored" {
 				runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--link-template", "https://example.com/tasks/{task}")
 				var board api.Board
@@ -179,7 +179,7 @@ func TestServeResumesRemoteRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			client, log, _ := startStoredLoopService(t, db, config, data, deps)
-			waitFor(t, func() bool {
+			clienv.WaitFor(t, func() bool {
 				return strings.Contains(log.String(), "resumed polling remote task T1 after service restart")
 			})
 			if run := remoteRestartRun(t, client, "R1"); run.Closed || run.LastNote != "resumed polling remote task T1 after service restart" {
@@ -287,7 +287,7 @@ func TestServeRemotePlanRestart(t *testing.T) {
 			client, firstLog, stop := startStoredLoopService(t, db, config, data, cli.Deps{})
 			seedRemotePlanRestart(t, client)
 
-			waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "status-blocked")) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "status-blocked")) })
 			if outcome != "execute-dispatcher" {
 				runLoopCLI(t, client, 0, "dispatcher", "pause", "default", "build")
 			}
@@ -311,7 +311,7 @@ func TestServeRemotePlanRestart(t *testing.T) {
 			t.Setenv("METRONOME_SLACK_APP_TOKEN", "example-slack-app-token")
 			client, log, stop := startStoredLoopService(t, db, config, data, cli.Deps{})
 			if outcome == "execute-dispatcher" || outcome == "superseded-offline" {
-				waitFor(t, func() bool {
+				clienv.WaitFor(t, func() bool {
 					var board api.Board
 					return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 &&
 						(strings.Contains(configLoops(board)[0].Summary, "paused") || strings.Contains(log.String(), "no work ("))
@@ -323,7 +323,7 @@ func TestServeRemotePlanRestart(t *testing.T) {
 				return
 			}
 			briefPath := filepath.Join(dir, "resumed-brief")
-			waitFor(t, func() bool { return clitest.FileExists(briefPath) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(briefPath) })
 			assertResumedPlanningBrief(t, briefPath)
 			if run := remoteRestartRun(t, client, "R1"); run.Closed || (!blocked && !strings.Contains(run.LastNote, "resumed polling remote task T1")) {
 				t.Fatalf("resumed run = %+v", run)
@@ -363,7 +363,7 @@ func TestServeRemotePlanRestart(t *testing.T) {
 			if wantReason == flow.CloseSuperseded {
 				wantLog = "after 1 consecutive failed runs; last: R1 (superseded"
 			}
-			waitFor(t, func() bool { return strings.Contains(log.String(), wantLog) })
+			clienv.WaitFor(t, func() bool { return strings.Contains(log.String(), wantLog) })
 			if diagnostic := strings.Contains(log.String(), `result from remote task "T1" was not collected`); diagnostic != (wantReason == flow.CloseSuperseded) {
 				t.Fatal(log.String())
 			}
@@ -416,7 +416,7 @@ func TestServeRemoteReleaseRestart(t *testing.T) {
 			}
 			client, firstLog, stop := startStoredLoopService(t, db, config, data, cli.Deps{})
 			clienv.SeedRelease(&env{T: t, Dir: dir, URL: client.BaseURL})
-			waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "status-blocked")) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "status-blocked")) })
 			runLoopCLI(t, client, 0, "dispatcher", "pause", "default", "build")
 			stop()
 			if !strings.Contains(firstLog.String(), "left run R2 open for remote task T1") {
@@ -442,7 +442,7 @@ func TestServeRemoteReleaseRestart(t *testing.T) {
 			}
 			if outcome == "superseded-offline" {
 				wantRenewals = 0
-				waitFor(t, func() bool {
+				clienv.WaitFor(t, func() bool {
 					var board api.Board
 					return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && strings.Contains(configLoops(board)[0].Summary, "paused")
 				})
@@ -451,7 +451,7 @@ func TestServeRemoteReleaseRestart(t *testing.T) {
 				}
 			} else {
 				briefPath := filepath.Join(dir, "resumed-brief")
-				waitFor(t, func() bool { return clitest.FileExists(briefPath) })
+				clienv.WaitFor(t, func() bool { return clitest.FileExists(briefPath) })
 				body, err := os.ReadFile(briefPath)
 				if err != nil {
 					t.Fatal(err)
@@ -468,7 +468,7 @@ func TestServeRemoteReleaseRestart(t *testing.T) {
 				}
 				writeServeConfig(t, filepath.Join(dir, "finish"), "")
 				if wantClose == flow.CloseSuperseded {
-					waitFor(t, func() bool {
+					clienv.WaitFor(t, func() bool {
 						return strings.Contains(log.String(), "after 1 consecutive failed runs; last: R2 (superseded")
 					})
 					if !strings.Contains(log.String(), `result from remote task "T1" was not collected: run superseded`) ||
@@ -476,7 +476,7 @@ func TestServeRemoteReleaseRestart(t *testing.T) {
 						t.Fatal(log.String())
 					}
 				} else {
-					waitFor(t, func() bool { return strings.Contains(log.String(), "run R2 reported") })
+					clienv.WaitFor(t, func() bool { return strings.Contains(log.String(), "run R2 reported") })
 				}
 			}
 			if run := remoteRestartRun(t, client, "R2"); run.ClosedReason != wantClose {
@@ -586,10 +586,10 @@ func TestServeRemoteReleaseUnrecordedDrops(t *testing.T) {
 			clienv.SeedRelease(&env{T: t, Dir: dir, URL: client.BaseURL})
 			marker := filepath.Join(dir, "status-blocked")
 			if tc.polls {
-				waitFor(t, func() bool { return clitest.FileExists(marker) })
+				clienv.WaitFor(t, func() bool { return clitest.FileExists(marker) })
 				runLoopCLI(t, client, 0, "dispatcher", "pause", "default", "build")
 			} else {
-				waitFor(t, func() bool { return strings.Contains(log.String(), "after 1 consecutive failed runs") })
+				clienv.WaitFor(t, func() bool { return strings.Contains(log.String(), "after 1 consecutive failed runs") })
 			}
 			stop()
 			if clitest.FileExists(marker) != tc.polls || !strings.Contains(log.String(), tc.diagnostic) || strings.Contains(log.String(), "left run R2 open") {
@@ -687,7 +687,7 @@ func assertRemotePlanEvents(t *testing.T, client api.Client, dir string, wantPro
 
 func assertRemoteRestartSubmitted(t *testing.T, client api.Client, dir, origin string) {
 	t.Helper()
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		var run flow.Run
 		return client.Get(t.Context(), "/v1/runs/R1", &run) == nil && run.Closed
 	})
@@ -741,7 +741,7 @@ func TestServeRecoversRemoteRunAfterCrash(t *testing.T) {
 	argv := clitest.Helper(t, "metronome", "serve", "--addr", "127.0.0.1:0", "--db", db, "--config", config, "--tick", "1h")
 	cmd := exec.Command(argv[0], argv[1:]...)
 	started := make(chan string, 1)
-	var log runOutputBuffer
+	var log clienv.RunOutputBuffer
 	cmd.Stdout, cmd.Stderr = serveOutput{&log, started}, &log
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -762,9 +762,9 @@ func TestServeRecoversRemoteRunAfterCrash(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal(log.String())
 	}
-	waitFor(t, func() bool { return client.Get(t.Context(), "/v1/board", new(api.Board)) == nil })
+	clienv.WaitFor(t, func() bool { return client.Get(t.Context(), "/v1/board", new(api.Board)) == nil })
 	seedRemoteRestart(t, client, 1)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		for _, event := range remoteRestartEvents(t, client) {
 			if event.Type == flow.EvRemoteTaskRecorded {
 				return true
@@ -783,16 +783,16 @@ func TestServeRemoteAdoptionRespectsLowerConcurrency(t *testing.T) {
 	db, config := filepath.Join(dir, "tracker.db"), filepath.Join(dir, "config.json")
 	client, _, stop := startStoredLoopService(t, db, config, remoteRestartConfig(dir, "config", "10ms", "true", 2, nil), cli.Deps{})
 	seedRemoteRestart(t, client, 3)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return clitest.FileExists(filepath.Join(dir, "R1.token")) && clitest.FileExists(filepath.Join(dir, "R2.token"))
 	})
 	stop()
 	client, _, _ = startStoredLoopService(t, db, config, remoteRestartConfig(dir, "config", "10ms", "true", 1, nil), cli.Deps{})
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return strings.HasPrefix(remoteRestartRun(t, client, "R1").LastNote, "resumed") && strings.HasPrefix(remoteRestartRun(t, client, "R2").LastNote, "resumed")
 	})
 	writeServeConfig(t, filepath.Join(dir, "R1.done"), "")
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		var run flow.Run
 		return client.Get(t.Context(), "/v1/runs/R1", &run) == nil && run.Closed
 	})
@@ -800,9 +800,9 @@ func TestServeRemoteAdoptionRespectsLowerConcurrency(t *testing.T) {
 		t.Fatalf("claimed with one adopted run still running: %q, %v", data, err)
 	}
 	writeServeConfig(t, filepath.Join(dir, "R2.done"), "")
-	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R3.token")) })
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R3.token")) })
 	writeServeConfig(t, filepath.Join(dir, "R3.done"), "")
-	waitFor(t, func() bool { return remoteRestartRun(t, client, "R3").Closed })
+	clienv.WaitFor(t, func() bool { return remoteRestartRun(t, client, "R3").Closed })
 	for _, id := range []string{"R1", "R2", "R3"} {
 		if run := remoteRestartRun(t, client, id); run.ClosedReason != flow.CloseSubmitted {
 			t.Fatalf("run = %+v", run)
@@ -828,7 +828,7 @@ func TestServeRemoteStoredDefinitionChangeBeforeShutdown(t *testing.T) {
 			client, _, stop := startStoredLoopService(t, db, config, data, cli.Deps{})
 			seedRemoteRestart(t, client, 1)
 			runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "10ms", "--idle", "5ms", "--max-idle", "10ms")
-			waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "status-blocked")) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "status-blocked")) })
 			hold.Store(true)
 			path := "/v1/workstreams/default/dispatchers/build"
 			var body any = flow.DispatcherPatch{Assigned: new(true)}
@@ -853,7 +853,7 @@ func TestServeRemoteStoredDefinitionChangeBeforeShutdown(t *testing.T) {
 				stop()
 				hold.Store(false)
 				client, log, _ := startStoredLoopService(t, db, config, data, cli.Deps{})
-				waitFor(t, func() bool { return strings.Contains(log.String(), "resumed polling") })
+				clienv.WaitFor(t, func() bool { return strings.Contains(log.String(), "resumed polling") })
 				var board api.Board
 				if err := client.Get(t.Context(), "/v1/board", &board); err != nil || len(board.Runs) != 1 || board.Runs[0].RemoteURL != "https://example.com/pending/T1" {
 					t.Fatalf("pending template lost on restart: %+v %v", board.Runs, err)
@@ -901,7 +901,7 @@ func TestServeRemoteDoesNotAdoptDifferentDispatcher(t *testing.T) {
 			if origin == "stored" {
 				runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "10ms", "--idle", "5ms", "--max-idle", "10ms")
 			}
-			waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.token")) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.token")) })
 			stop()
 			data := remoteRestartConfig(dir, "config", "10ms", "true", 1, nil)
 			dispatcher := data["workstreams"].([]any)[0].(map[string]any)["dispatch"].([]any)[0].(map[string]any)
@@ -915,7 +915,7 @@ func TestServeRemoteDoesNotAdoptDifferentDispatcher(t *testing.T) {
 				dispatcher["stage"] = "plan"
 			}
 			client, log, _ := startStoredLoopService(t, db, config, data, cli.Deps{})
-			waitFor(t, func() bool { return strings.Contains(log.String(), "no work (") })
+			clienv.WaitFor(t, func() bool { return strings.Contains(log.String(), "no work (") })
 			if run := remoteRestartRun(t, client, "R1"); run.Closed || run.LastNote != "" || strings.Contains(log.String(), "resumed polling") {
 				t.Fatalf("mismatched run = %+v\n%s", run, log.String())
 			}
@@ -931,7 +931,7 @@ func TestServeRemoteNonResumableDropsOnShutdown(t *testing.T) {
 			writeServeConfig(t, filepath.Join(dir, "block"), "")
 			client, _, stop := startStoredLoopService(t, db, config, remoteRestartConfig(dir, "config", "10ms", value, 1, nil), cli.Deps{})
 			seedRemoteRestart(t, client, 1)
-			waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "status-blocked")) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "status-blocked")) })
 			stop()
 			client, _, _ = startStoredLoopService(t, db, config, remoteRestartConfig(dir, "stored", "10ms", value, 1, nil), cli.Deps{})
 			if run := remoteRestartRun(t, client, "R1"); run.ClosedReason != flow.CloseReleased || !strings.Contains(run.LastNote, "stopped waiting for remote task T1") {
@@ -977,7 +977,7 @@ func TestServeRemotePlanNonResumableDropsOnShutdown(t *testing.T) {
 			client, log, stop := startStoredLoopService(t, db, config, data, cli.Deps{})
 			seedRemotePlanRestart(t, client)
 			if strings.HasPrefix(refusal, "credential-") {
-				waitFor(t, func() bool {
+				clienv.WaitFor(t, func() bool {
 					var run flow.Run
 					return client.Get(t.Context(), "/v1/runs/R1", &run) == nil && run.Closed
 				})
@@ -993,7 +993,7 @@ func TestServeRemotePlanNonResumableDropsOnShutdown(t *testing.T) {
 				stop()
 				return
 			}
-			waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "status-blocked")) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "status-blocked")) })
 			stop()
 			if refusal != "opt-out" {
 				value, err := os.ReadFile(filepath.Join(dir, "private-ref"))
@@ -1049,7 +1049,7 @@ func TestServeRemoteRefusedRunDirectoryStaysPrivate(t *testing.T) {
 			client, log, stop := startStoredLoopService(t, db, config, data, cli.Deps{})
 			seedRemoteRestart(t, client, 1)
 			var actual string
-			waitFor(t, func() bool {
+			clienv.WaitFor(t, func() bool {
 				path, _ := os.ReadFile(filepath.Join(dir, "status-blocked"))
 				actual = strings.TrimSpace(string(path))
 				return actual != ""
@@ -1085,7 +1085,7 @@ func TestServeRemoteMissingStatusCommandDoesNotExposeArgv(t *testing.T) {
 	client, log, _ := startStoredLoopService(t, db, config, data, cli.Deps{})
 	seedRemoteRestart(t, client, 1)
 	var board api.Board
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && strings.Contains(configLoops(board)[0].LastError, "status command could not be started")
 	})
 	for _, diagnostic := range []string{log.String(), configLoops(board)[0].LastError, remoteRestartRun(t, client, "R1").LastNote} {
@@ -1116,7 +1116,7 @@ func TestServePendingRemoteCrashWithoutRecoveryRecord(t *testing.T) {
 			argv := clitest.Helper(t, "metronome", "serve", "--addr", "127.0.0.1:0", "--db", db, "--config", config, "--tick", "1h")
 			cmd := exec.Command(argv[0], argv[1:]...)
 			started := make(chan string, 1)
-			var log runOutputBuffer
+			var log clienv.RunOutputBuffer
 			cmd.Stdout, cmd.Stderr = serveOutput{&log, started}, &log
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
@@ -1130,7 +1130,7 @@ func TestServePendingRemoteCrashWithoutRecoveryRecord(t *testing.T) {
 				}
 				if scenario == "mid-submit" {
 					writeServeConfig(t, filepath.Join(dir, "submit-exit"), "")
-					waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "submit-ended")) })
+					clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "submit-ended")) })
 				}
 			})
 			t.Cleanup(kill)
@@ -1141,14 +1141,14 @@ func TestServePendingRemoteCrashWithoutRecoveryRecord(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal(log.String())
 			}
-			waitFor(t, func() bool { return client.Get(t.Context(), "/v1/board", new(api.Board)) == nil })
+			clienv.WaitFor(t, func() bool { return client.Get(t.Context(), "/v1/board", new(api.Board)) == nil })
 			seedRemoteRestart(t, client, 1)
 			runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
 			marker := "polling"
 			if scenario == "mid-submit" {
 				marker = "platform-task"
 			}
-			waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, marker)) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, marker)) })
 			runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--runner", "next")
 			var original []api.DispatcherView
 			if err := client.Get(t.Context(), "/v1/workstreams/default/dispatchers", &original); err != nil {
@@ -1193,7 +1193,7 @@ func TestServePendingRemoteCrashWithoutRecoveryRecord(t *testing.T) {
 				}
 			})
 			runLoopCLI(t, client, 0, "tick")
-			waitFor(t, func() bool { return remoteRestartRun(t, client, "R1").Closed })
+			clienv.WaitFor(t, func() bool { return remoteRestartRun(t, client, "R1").Closed })
 			run := remoteRestartRun(t, client, "R1")
 			if run.ClosedReason != flow.CloseLeaseExpired {
 				t.Fatalf("crash recovery: %+v", run)
@@ -1217,7 +1217,7 @@ func TestServePendingRemoteCrashWithoutRecoveryRecord(t *testing.T) {
 				t.Fatalf("crashed task reclaimed: %v %+v", err, result)
 			}
 			var defs []api.DispatcherView
-			waitFor(t, func() bool {
+			clienv.WaitFor(t, func() bool {
 				return client.Get(t.Context(), "/v1/workstreams/default/dispatchers", &defs) == nil && len(defs) == 1 && defs[0].Pending == nil
 			})
 			if defs[0].Runner != "next" || defs[0].Revision == revision {

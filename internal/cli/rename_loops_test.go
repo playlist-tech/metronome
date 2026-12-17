@@ -11,6 +11,7 @@ import (
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
 	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/instance"
 )
@@ -91,7 +92,7 @@ esac
 				}
 				return true
 			}
-			waitFor(t, healthy)
+			clienv.WaitFor(t, healthy)
 			before := board()
 			if err := client.Post(t.Context(), "/v1/plan/start", "", api.PlanStartRequest{Workstream: "default", ItemID: "I1"}, nil); err != nil {
 				t.Fatal(err)
@@ -105,7 +106,7 @@ esac
 			client, log, stop = startStoredLoopService(t, db, config, data, deps)
 			client.Actor = "operator"
 			waitServeReady(t, client)
-			waitFor(t, func() bool {
+			clienv.WaitFor(t, func() bool {
 				b := board()
 				if len(configLoops(b)) != wantLoops {
 					return false
@@ -128,7 +129,7 @@ esac
 			data["connectors"] = []instance.Connector{profile}
 			client, log, stop = startStoredLoopService(t, db, config, data, deps)
 			client.Actor = "operator"
-			waitFor(t, func() bool {
+			clienv.WaitFor(t, func() bool {
 				b := board()
 				if len(configLoops(b)) != wantLoops {
 					return false
@@ -168,7 +169,7 @@ esac
 				}
 				runLoopCLI(t, client, 0, setArgs...)
 			}
-			waitFor(t, healthy)
+			clienv.WaitFor(t, healthy)
 			after := board()
 			if after.Items[0].ID != before.Items[0].ID || after.Items[0].Ref != "beta/newapp#1" {
 				t.Fatal(after.Items, log.String())
@@ -285,11 +286,11 @@ func TestRepoRenameMaintenanceFileLoops(t *testing.T) {
 		}
 		return b
 	}
-	waitFor(t, healthy)
+	clienv.WaitFor(t, healthy)
 	if err := client.Post(t.Context(), "/v1/plan/start", "", api.PlanStartRequest{Workstream: "default", ItemID: "I1"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		b := batch()
 		return b.Cursor > 0 && len(b.Transitions) == 0 && string(b.State) == `{"phase":"before"}`
 	})
@@ -334,12 +335,12 @@ func TestRepoRenameMaintenanceFileLoops(t *testing.T) {
 	data["github_poll"] = map[string]any{"every": "20ms"}
 	client, log, stop = startStoredLoopService(t, db, config, data, cli.Deps{})
 	client.Actor = "operator"
-	waitFor(t, healthy)
+	clienv.WaitFor(t, healthy)
 	// A file publisher runs its command only when a lifecycle transition is pending.
 	if err := client.Post(t.Context(), "/v1/items/I1/plan/drop", "", struct{}{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		b := batch()
 		return b.Cursor > cursorBefore && len(b.Transitions) == 0 && string(b.State) == `{"phase":"restored"}`
 	})

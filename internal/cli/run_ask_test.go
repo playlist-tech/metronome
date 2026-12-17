@@ -24,14 +24,14 @@ type askStage struct {
 
 func askStages() []askStage {
 	return []askStage{
-		{name: "execute", actor: "laptop", runID: "R1", args: []string{"run", "--runner", "laptop"}, setup: newBriefEnv,
+		{name: "execute", actor: "laptop", runID: "R1", args: []string{"run", "--runner", "laptop"}, setup: clienv.NewBriefEnv,
 			outputVerb: "branch", output: "example/branch", outputVar: "$METRONOME_BRANCH_FILE"},
 		{name: "plan", actor: "planner", runID: "R1", args: []string{"run", "--stage", "plan", "--runner", "laptop"},
-			setup:      func(t *testing.T) *env { e := clienv.NewEnv(t); seedPlanning(e); return e },
+			setup:      func(t *testing.T) *env { e := clienv.NewEnv(t); clienv.SeedPlanning(e); return e },
 			outputVerb: "plan", output: `[{"title":"Export","repo":"acme/app"}]`, outputVar: "$METRONOME_PLAN_FILE"},
 		{name: "refine", actor: "refiner", runID: "R1", args: []string{"run", "--stage", "refine", "--runner", "laptop", "--item", "I1"},
 			setup: func(t *testing.T) *env {
-				return refineEnv(t, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: intp(1)})
+				return refineEnv(t, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1)})
 			},
 			outputVerb: "refine-decision", output: `{"outcome":"go","criteria":["Works"],"owner":"pat","tier":1}`, outputVar: "$METRONOME_REFINE_FILE"},
 		{name: "release", actor: "releaser", runID: "R2", args: []string{"run", "--stage", "release", "--runner", "laptop"},
@@ -104,7 +104,7 @@ func TestRunAskFileRaisesTheAskAsDirectAskDoes(t *testing.T) {
 				t.Fatalf("file ask %+v differs from direct ask %+v", got[0], want[0])
 			}
 			for _, e := range []*env{direct, file} {
-				if run := runRecord(e, stage.runID); !run.Closed || run.ClosedReason != flow.CloseFlagged {
+				if run := clienv.RunRecord(e, stage.runID); !run.Closed || run.ClosedReason != flow.CloseFlagged {
 					t.Fatalf("run = %+v", run)
 				}
 			}
@@ -114,7 +114,7 @@ func TestRunAskFileRaisesTheAskAsDirectAskDoes(t *testing.T) {
 
 func TestRunAskFileFollowsTheServerAskRules(t *testing.T) {
 	t.Run("owner", func(t *testing.T) {
-		e := newBriefEnv(t)
+		e := clienv.NewBriefEnv(t)
 		stage := askStages()[0]
 		if out, code := e.Run(stage.actor, stage.command(t, "ask-file", `{"ask":"decide","question":"Which store?","owner":"sam"}`)...); code != 0 {
 			t.Fatal(code, out)
@@ -128,7 +128,7 @@ func TestRunAskFileFollowsTheServerAskRules(t *testing.T) {
 		"empty question": `{"ask":"answer","question":""}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := newBriefEnv(t)
+			e := clienv.NewBriefEnv(t)
 			stage := askStages()[0]
 			out, code := e.Run(stage.actor, stage.command(t, "ask-file", ask)...)
 			if code == 0 || !strings.Contains(out, "dropped R1 (invalid ask") || len(e.Board().Flags) != 0 {
@@ -144,7 +144,7 @@ func TestRunAskFileFollowsTheServerAskRules(t *testing.T) {
 		if code == 0 || !strings.Contains(out, "planning approval is requested by proposing a plan") || len(e.Board().Flags) != 0 {
 			t.Fatal(code, out)
 		}
-		if run := runRecord(e, "R1"); !run.Closed || run.ClosedReason == flow.CloseFlagged {
+		if run := clienv.RunRecord(e, "R1"); !run.Closed || run.ClosedReason == flow.CloseFlagged {
 			t.Fatalf("run = %+v", run)
 		}
 	})
@@ -164,7 +164,7 @@ func TestRunAskFileRefusesBadFiles(t *testing.T) {
 		{"credential", `{"ask":"answer","question":"Use ` + credential + `"}`, "ask file contained a credential", "$METRONOME_ASK_FILE contains a credential"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newBriefEnv(t)
+			e := clienv.NewBriefEnv(t)
 			stage := askStages()[0]
 			out, code := e.Run(stage.actor, stage.command(t, "ask-file", tc.data)...)
 			if code != 1 || !strings.Contains(out, tc.message) || !strings.Contains(out, "dropped R1 ("+tc.reason+")") {
@@ -193,7 +193,7 @@ func TestRunAskFileWithAnotherOutputIsRefused(t *testing.T) {
 			if len(e.Board().Flags) != 0 {
 				t.Fatal("refused ask was raised")
 			}
-			if run := runRecord(e, stage.runID); !run.Closed || run.ClosedReason != flow.CloseReleased {
+			if run := clienv.RunRecord(e, stage.runID); !run.Closed || run.ClosedReason != flow.CloseReleased {
 				t.Fatalf("run = %+v", run)
 			}
 		})
@@ -232,7 +232,7 @@ func (transport *askTransport) RoundTrip(req *http.Request) (*http.Response, err
 }
 
 func TestRunAskFileOnClosedRunRecordsNothing(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	real := e.HTTP
 	transport := &askTransport{next: real.Transport}
 	transport.before = func() {
@@ -249,13 +249,13 @@ func TestRunAskFileOnClosedRunRecordsNothing(t *testing.T) {
 	if open, raised := askFlags(e); open != 0 || raised != 0 {
 		t.Fatal("an ask was recorded for a closed run")
 	}
-	if run := runRecord(e, "R1"); run.ClosedReason != flow.CloseReleased {
+	if run := clienv.RunRecord(e, "R1"); run.ClosedReason != flow.CloseReleased {
 		t.Fatalf("run = %+v", run)
 	}
 }
 
 func TestRunAskFileReplayRaisesOneAsk(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	transport := &askTransport{next: e.HTTP.Transport, replay: true}
 	real := e.HTTP
 	e.HTTP = &http.Client{Transport: transport}
@@ -268,7 +268,7 @@ func TestRunAskFileReplayRaisesOneAsk(t *testing.T) {
 	if open, raised := askFlags(e); open != 1 || raised != 1 {
 		t.Fatalf("replayed ask: %d open, %d raised", open, raised)
 	}
-	if run := runRecord(e, "R1"); run.ClosedReason != flow.CloseFlagged {
+	if run := clienv.RunRecord(e, "R1"); run.ClosedReason != flow.CloseFlagged {
 		t.Fatalf("run = %+v", run)
 	}
 }
@@ -281,7 +281,7 @@ func TestRunWithoutAskFileKeepsItsOutput(t *testing.T) {
 			if code != 0 || strings.Contains(out, "METRONOME_ASK_FILE") {
 				t.Fatalf("exit %d: %s", code, out)
 			}
-			if run := runRecord(e, stage.runID); !run.Closed || run.ClosedReason == flow.CloseFlagged || run.ClosedReason == flow.CloseReleased {
+			if run := clienv.RunRecord(e, stage.runID); !run.Closed || run.ClosedReason == flow.CloseFlagged || run.ClosedReason == flow.CloseReleased {
 				t.Fatalf("run = %+v", run)
 			}
 		})
