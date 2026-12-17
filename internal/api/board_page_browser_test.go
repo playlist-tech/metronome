@@ -944,9 +944,51 @@ func TestBoardPageReleaseWaitCards(t *testing.T) {
 
 func TestBoardPageReleaseWaitNextStep(t *testing.T) {
 	boardBrowserPath(t)
-	page := openBoardBrowser(t, boardSnapshotServer(t, nil, boardReleaseWaitBoard()))
+	snapshot := boardReleaseWaitBoard()
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, waiting := range []struct {
+		id   string
+		wake time.Time
+	}{{"I9", now.Add(time.Hour)}, {"I10", now.Add(-time.Minute)}} {
+		wait := flow.ReleaseWait{Kind: flow.ReleaseWaitWaiting, WakeAt: waiting.wake, Text: "Release of " + waiting.id + " is waiting"}
+		snapshot.Items = append(snapshot.Items, flow.Item{ID: waiting.id, Ref: waiting.id, Workstream: "example", Status: flow.ItemReleasing,
+			Title: "Waiting release " + waiting.id, Owner: "pat", Slices: []string{waiting.id + ".1"}, ReleaseWake: waiting.wake, ReleaseWait: &wait})
+		snapshot.Slices = append(snapshot.Slices, flow.Slice{ID: waiting.id + ".1", ItemID: waiting.id, Status: flow.SliceMerged, Title: "Merged slice"})
+	}
+	base := boardSnapshotServer(t, nil, snapshot)
+	reports := []map[string]any{
+		{"item_id": "I9", "run_id": "R9", "outcome": "waiting", "wake_at": now.Add(time.Hour).Format(time.RFC3339), "summary": "Approval gate open"},
+		{"item_id": "I9", "run_id": "R9", "outcome": "needs_person", "ask": "Approve the production gate"},
+	}
+	page := openBoardBrowser(t, eventTailFromPages(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/events" {
+			base.ServeHTTP(w, r)
+			return
+		}
+		after, _ := strconv.Atoi(r.URL.Query().Get("after"))
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		events := []map[string]any{}
+		for i, data := range reports {
+			if i+1 > after && len(events) < limit {
+				events = append(events, map[string]any{"id": fmt.Sprintf("report-%d", i), "seq": i + 1, "at": now, "actor": "releaser", "type": flow.EvReleaseReported, "data": data})
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(events); err != nil {
+			t.Error(err)
+		}
+	})))
 	const nextStep = `Array.from(document.querySelectorAll('[role="dialog"] section')).find(section => section.querySelector('h3')?.textContent === 'Next step')`
+	page.open("/items/I9?workstream=example")
+	page.waitFor(`document.querySelector('[data-history]')?.textContent.includes('needs a person')`)
+	page.check(fmt.Sprintf(`(() => {
+		const history = document.querySelector('[data-history]').textContent;
+		return history.includes(%q) && history.includes(%q) && !history.includes('undefined');
+	})()`, "releaser reported release of I9 “Waiting release I9” waiting until "+now.Add(time.Hour).Format(time.RFC3339)+": Approval gate open",
+		"releaser reported release of I9 “Waiting release I9” needs a person: Approve the production gate"))
 	for _, step := range []struct{ id, explanation, command, alternative string }{
+		{"I9", "Release of I9 is waiting", "metronome release-done I9", ""},
+		{"I10", "Release of I10 is waiting", "metronome next --stage release --runner NAME --item I10", "metronome release-done I10"},
 		{"I1", "Release run R1 by team-releaser", "metronome release-done I1", ""},
 		{"I2", "Release run R2 by other-releaser", "metronome release-done I2", ""},
 		{"I3", "Verify ask F8 waiting on pat", `metronome answer F8 "Signed off"`, "metronome release-done I3"},
