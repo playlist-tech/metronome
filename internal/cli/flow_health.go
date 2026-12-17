@@ -154,6 +154,7 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 		reporter.FlowHealthChecks(statuses)
 		reporter.NotifyTargets(targets)
 		var heldErrs []error
+		var heldBack int
 		for _, check := range checks {
 			if !check.clears {
 				continue
@@ -167,7 +168,9 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 			if len(due) == 0 && !holding && !(setting.OpenItem && len(firing) > 0) {
 				continue
 			}
-			if err := local.notifyHeldCheck(ctx, deps, workstream, check.name, firing, due, retries, input.now); err != nil {
+			n, err := local.notifyHeldCheck(ctx, deps, workstream, check.name, firing, due, retries, input.now)
+			heldBack += n
+			if err != nil {
 				heldErrs = append(heldErrs, fmt.Errorf("flow-health check %s: %w", check.name, err))
 			}
 		}
@@ -194,7 +197,7 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 		}
 		open = firing
 		summary := fmt.Sprintf("%d of %d checks on, %d findings", enabled, len(checks), total)
-		if held > 0 {
+		if held += heldBack; held > 0 {
 			summary += fmt.Sprintf(", %d held back by the %d-per-round cap", held, flow.MaxFlowFindingsPerBatch)
 		}
 		if waiting := len(retries); waiting > 0 {
@@ -205,8 +208,9 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 	}
 }
 
-// notifyHeldCheck records a held check's due findings, sends their notices and holds those a notifier delivered.
-func (a *app) notifyHeldCheck(ctx context.Context, deps *flowHealthDeps, workstream, check string, firing, due []flow.FlowFinding, retries noticeRetries, now time.Time) error {
+// notifyHeldCheck records a held check's due findings, sends their notices and holds those a notifier delivered. It
+// returns how many findings the per-round cap held back.
+func (a *app) notifyHeldCheck(ctx context.Context, deps *flowHealthDeps, workstream, check string, firing, due []flow.FlowFinding, retries noticeRetries, now time.Time) (int, error) {
 	byKey := map[string]flow.FlowFinding{}
 	for _, finding := range due {
 		byKey[check+"."+strings.TrimSpace(finding.Key)] = finding
@@ -220,16 +224,16 @@ func (a *app) notifyHeldCheck(ctx context.Context, deps *flowHealthDeps, workstr
 	res, recordErr := deps.eng.RecordHeldFlowFindings(ctx, workstream, check, firing, waiting)
 	var skipped *flow.SkippedFlowFindings
 	if recordErr != nil && !errors.As(recordErr, &skipped) {
-		return recordErr
+		return 0, recordErr
 	}
 	delivered, undelivered := a.notifyHeld(ctx, deps.registry, deps.boardURL, res)
 	hold := retries.settle(check, byKey, delivered, undelivered, now)
 	if len(hold) > 0 {
 		if _, err := deps.eng.HoldDeliveredFlowFindings(ctx, workstream, check, hold); err != nil {
-			return errors.Join(recordErr, err)
+			return res.FlowFindingsHeldBack, errors.Join(recordErr, err)
 		}
 	}
-	return recordErr
+	return res.FlowFindingsHeldBack, recordErr
 }
 
 const (

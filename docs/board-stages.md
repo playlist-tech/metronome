@@ -64,7 +64,8 @@ like real ones, add their findings to Backlog.
     2 in Review for 9h, threshold 4h, no open ask (tier 1)`. The stage is the column the card is in, Up next
     excepted, and its threshold is set per stage, apart from the stall timeout. The finding stays listed while
     the card stays in that column past the threshold with no open ask, and is gone after the first round once
-    it moves. While every notifier fails for a stage-age finding, the loop retries it with a growing back-off
+    it moves, unless it has already outstayed its new column by then, when that round lists it for the new column
+    and notifies again. While every notifier fails for a stage-age finding, the loop retries it with a growing back-off
     and the loop's health lists it as a `flow_health_notice` gap until a notifier delivers it, or a retry sends
     nothing because the targets were removed or the item was muted. With `open_item` on, a full Ready delays
     only its Backlog item, which opens once Ready has room.

@@ -907,3 +907,56 @@ func TestFlowHealthRoundHoldsBackARefiredUndeliveredStreakWithinTheWindow(t *tes
 		t.Fatalf("after the window = %+v", all)
 	}
 }
+
+func TestFlowHealthStageAgeRoundCountsFindingsTheCapHeldBackAndReachesThemOnceTheOlderOnesWriteNothing(t *testing.T) {
+	now := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
+	a, deps := flowHealthHarness(t, func() time.Time { return now })
+	ctx := t.Context()
+	if _, err := deps.eng.SetWorkstreamNotify(ctx, "operator", "", "default", []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deps.eng.SetWorkstreamFlowHealth(ctx, "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{
+		PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}, Thresholds: flow.PartialStageAgeThresholds{Backlog: new("1h")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	stuck := flow.MaxFlowFindingsPerBatch + 1
+	if _, err := deps.eng.SetWorkstreamLimits(ctx, "operator", "", "default", flow.PartialLimits{Ready: new(2 * stuck)}); err != nil {
+		t.Fatal(err)
+	}
+	items := make([]flow.BacklogItem, stuck)
+	for i := range items {
+		items[i] = flow.BacklogItem{Ref: fmt.Sprintf("acme/app#%d", i+1), Title: "Export", Owner: "pat"}
+	}
+	if _, err := deps.eng.SyncBacklog(ctx, "test", "", "", items); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deps.eng.SetWorkstreamLimits(ctx, "operator", "", "default", flow.PartialLimits{Ready: new(1)}); err != nil {
+		t.Fatal(err)
+	}
+	loop := supervise.Loop{Name: "flow-health default", Kind: "flow_health", Workstream: "default", Every: time.Minute}
+	round := flowHealthRound("default", deps, flowHealthChecks)
+	loop.Round = func(ctx context.Context) error { return round(ctx, a) }
+	deps.health.Register([]supervise.Loop{loop})
+
+	now = now.Add(2 * time.Hour)
+	seq := deps.eng.LastSeq()
+	status := runFlowHealthLoop(t, a, deps, loop)
+	want := fmt.Sprintf("1 of 3 checks on, %d findings, 1 held back by the %d-per-round cap", stuck, flow.MaxFlowFindingsPerBatch)
+	if first := flowHealthNotices(t, deps.eng, seq); status.Summary != want || len(first) != flow.MaxFlowFindingsPerBatch {
+		t.Fatalf("first round = %q, %d notified", status.Summary, len(first))
+	}
+
+	now = now.Add(time.Minute)
+	seq = deps.eng.LastSeq()
+	status = runFlowHealthLoop(t, a, deps, loop)
+	second := flowHealthNotices(t, deps.eng, seq)
+	if want := fmt.Sprintf("1 of 3 checks on, %d findings", stuck); status.Summary != want || len(second) != 1 {
+		t.Fatalf("second round = %q, notified %+v", status.Summary, second)
+	}
+	now = now.Add(time.Minute)
+	seq = deps.eng.LastSeq()
+	if status = runFlowHealthLoop(t, a, deps, loop); len(flowHealthNotices(t, deps.eng, seq)) != 0 || strings.Contains(status.Summary, "held back") {
+		t.Fatalf("third round = %q", status.Summary)
+	}
+}

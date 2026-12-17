@@ -356,11 +356,14 @@ func (e *SkippedFlowFindings) Unwrap() []error { return e.Errs }
 // RecordHeldFlowFindings records a held check's firing findings and clears the holds of those that stopped firing.
 // A finding has two outcomes, each held on its own once done: its Backlog item, when open_item is on, once the item
 // exists, and its notice once HoldDeliveredFlowFindings reports it delivered. Each call works only on the outcomes
-// still missing. A finding named in waiting has its notice in back-off, so only its item is worked on.
+// still missing. A finding named in waiting has its notice in back-off, so only its item is worked on. At most
+// maxFindingsPerBatch findings that write an event are worked on per call, oldest first; the result counts the
+// findings left for a later call in FlowFindingsHeldBack.
 func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check string, findings []FlowFinding, waiting []string) (Result, error) {
 	var skipped []error
+	var heldBack int
 	res, err := e.execute(ctx, SystemActor, "", func(d *decider) error {
-		skipped = nil
+		skipped, heldBack = nil, 0
 		r, err := d.newFlowRecorder(workstream)
 		if err != nil {
 			return err
@@ -396,9 +399,6 @@ func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check s
 		}
 		reported := 0
 		for i, key := range order {
-			if reported >= maxFindingsPerBatch {
-				continue
-			}
 			ff := current[key]
 			hold := ws.flowHealthHeld[key]
 			if !hold.Since.Equal(ff.Since) {
@@ -415,12 +415,20 @@ func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check s
 				}
 				needNotice = false
 			}
+			if reported >= maxFindingsPerBatch {
+				heldBack++
+				continue
+			}
+			wrote := len(d.events)
 			itemID, item, notice, err := r.recordHeld(i, ff, hold.ItemID, needItem, needNotice)
 			if err != nil {
 				skipped = append(skipped, err)
 				continue
 			}
-			reported++
+			// A finding that wrote nothing, being muted, without a target or waiting on Ready, leaves its place to later ones.
+			if len(d.events) > wrote {
+				reported++
+			}
 			switch {
 			case item && notice && !deferred:
 				event.Held = append(event.Held, heldFlowFinding{Key: key, Since: ff.Since, ItemID: itemID})
@@ -434,6 +442,9 @@ func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check s
 		}
 		return nil
 	})
+	if err == nil {
+		res.FlowFindingsHeldBack = heldBack
+	}
 	if err != nil || len(skipped) == 0 {
 		return res, err
 	}

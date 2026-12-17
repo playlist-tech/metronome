@@ -602,8 +602,11 @@ event, when the item or slice leaves the stage, when an ask that accounts for th
 is turned off. Clearing also forgets the finding's notification and drop marks, so when it next fires it
 notifies again; with `open_item` on, a finding within 24 hours of the last one for that key joins the item it
 opened before and notifies only on a tier escalation. An item or slice that moves straight to another stage it
-has also outstayed clears in one round and fires in the next. Each round sends at most 100 new stage-age
-findings, oldest first; the rest fire in later rounds.
+has also outstayed by the next round keeps its key with a new start time, so that one round clears the old
+episode and records and notifies the new one. Each round works on at most 100 stage-age findings that write an
+event, oldest first; a finding that writes nothing, because its notice has no valid target or its item is muted
+and its Backlog item is open or waiting for Ready room, does not count, so it never keeps a newer finding out. The
+rest fire in later rounds, and the round's summary counts those held back by the cap.
 
 ## 3. Orchestrator and WIP limits
 

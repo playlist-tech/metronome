@@ -2,6 +2,7 @@ package flow_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -394,4 +395,56 @@ func TestStageAgeFindingWaitingToRetryIsNeitherNotifiedNorCleared(t *testing.T) 
 	if got := notices(t, result); got[0].ItemID != "I2" {
 		t.Fatalf("retried notice = %+v", got)
 	}
+}
+
+func TestStageAgeFindingsThatWriteNothingLeaveTheCapToLaterFindings(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h")})
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{OpenItem: new(true)}}}))
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Ready: intp(2 * flow.MaxFlowFindingsPerBatch)}))
+	h.backlog(flow.MaxFlowFindingsPerBatch + 1)
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Ready: intp(1)}))
+	h.clock.advance(2 * time.Hour)
+	findings := h.stageAgeFindings()
+	if len(findings) != flow.MaxFlowFindingsPerBatch+1 {
+		t.Fatalf("findings = %d", len(findings))
+	}
+	newest := flow.FlowCheckStageAge + "." + findings[len(findings)-1].Key
+	noticed := func(result flow.Result) []string {
+		keys := []string{}
+		for _, notice := range notices(t, result) {
+			keys = append(keys, notice.Key)
+		}
+		return keys
+	}
+
+	result := h.stageAgeRound()
+	if keys := noticed(result); result.FlowFindingsHeldBack != 1 || len(keys) != flow.MaxFlowFindingsPerBatch || slices.Contains(keys, newest) {
+		t.Fatalf("first round held back %d, noticed %d, newest noticed %v", result.FlowFindingsHeldBack, len(keys), slices.Contains(keys, newest))
+	}
+	h.clock.advance(time.Minute)
+	result = h.stageAgeRound()
+	if keys := noticed(result); result.FlowFindingsHeldBack != 0 || len(keys) != 1 || keys[0] != newest {
+		t.Fatalf("Ready-full findings starved the newest: held back %d, noticed %v", result.FlowFindingsHeldBack, keys)
+	}
+	h.clock.advance(time.Minute)
+	if result = h.stageAgeRound(); result.FlowFindingsHeldBack != 0 || len(result.Events) != 0 {
+		t.Fatalf("a round with nothing left to do = held back %d, %d events", result.FlowFindingsHeldBack, len(result.Events))
+	}
+}
+
+func TestStageAgeFindingThatMovesStraightToAnotherOutstayedStageClearsAndFiresInOneRound(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h"), Plan: new("1h")})
+	h.backlog(1)
+	h.clock.advance(2 * time.Hour)
+	wantEventTypes(t, h.stageAgeRound(), flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+	h.clock.advance(2 * time.Hour)
+	result := h.stageAgeRound()
+	wantEventTypes(t, result, flow.EvWatchNotified, flow.EvFlowFindingsHeld, flow.EvFlowFindingsHeld)
+	if got := notices(t, result); got[0].Key != "stage_age.I1" || got[0].Title != "ACME-1 in Plan for 2h, threshold 1h, no open ask" {
+		t.Fatalf("notice = %+v", got)
+	}
+	h.clock.advance(time.Minute)
+	wantEventTypes(t, h.stageAgeRound())
 }

@@ -243,7 +243,8 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   opening a Backlog item Ready has made room for, and shows the outage on loop health until a notifier delivers
   it once, or until a retry sends nothing because the targets were removed or the item was muted. See
   [stage age](configuration.md#stage-age). Clearing forgets its notification marks, so it notifies again the
-  next time it fires. Its
+  next time it fires, in the same round when the item or slice has already outstayed the stage it moved to. A
+  round sends at most 100 new stage-age findings and the rest go out in later rounds. Its
   notification's `link` is the board page of the item it is about, not the workstream's board.
   A notify-only [`drop_streak`](configuration.md#drop-streak) finding is another exception to once per window:
   it notifies once per streak, so a streak that lasts past 24 hours does not notify again and one that clears

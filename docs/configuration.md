@@ -1696,7 +1696,13 @@ leaves Open, and the check never reads that timeout.
   round's other findings.
 - **Clearing.** It clears when the item or slice leaves the stage, an ask that accounts for the wait opens, or
   the check is turned off; the next time it fires it notifies again. With `open_item` on, a finding within 24
-  hours of the last one for the same key joins the Backlog item opened before.
+  hours of the last one for the same key joins the Backlog item opened before. An item or slice that has
+  already outstayed the next stage it moved to by the following round clears and notifies again in that one
+  round, without a round in between.
+- **Cap.** A round works on at most 100 stage-age findings that write something, oldest first, and the rest go
+  out in later rounds; the round's summary ends with `N held back by the 100-per-round cap`. A finding that
+  writes nothing, because it has no valid target or its item is muted and its Backlog item is open or waiting
+  for Ready room, does not count toward the 100, so it cannot keep newer findings from going out.
 
 ### Drop streak
 
