@@ -131,21 +131,28 @@ func (d *decider) fileCreatedFlagCleanup(run *FeatureFlagRun) {
 	d.emit(EvFeatureFlagCleanupFiled, featureFlagCleanupFiled{RunID: run.ID, ItemID: itemID, ReleaseID: releaseID})
 }
 
-// linkCreatedFlagCleanup records release r as the release of a created flag whose open cleanup item was filed before
-// r named the flag, so that item is r's cleanup and r files none of its own.
+// linkCreatedFlagCleanup records the open cleanup item of a created flag that release r rolls out as r's cleanup, so
+// r files none of its own: on the created flag's action when it has no release yet, else on r alone.
 func (d *decider) linkCreatedFlagCleanup(r *PlannedRelease) bool {
 	if r.Rollout == nil || r.CleanupItem != "" {
 		return false
 	}
 	for _, run := range d.s.sortedFeatureFlagRuns() {
 		c := run.Cleanup
-		if c == nil || c.ReleaseID != "" || run.Workstream != r.Workstream || run.Request.Key != r.Rollout.Flag {
+		if c == nil || c.ReleaseID == r.ID || run.Workstream != r.Workstream || run.Request.Key != r.Rollout.Flag {
 			continue
 		}
-		if it := d.s.Items[c.ItemID]; it == nil || it.Status == ItemDone || it.Status == ItemDropped || d.s.flagRelease(run, run.ReportedAt) != r {
+		if it := d.s.Items[c.ItemID]; it == nil || it.Status == ItemDone || it.Status == ItemDropped {
 			continue
 		}
-		d.emit(EvFeatureFlagCleanupFiled, featureFlagCleanupFiled{RunID: run.ID, ItemID: c.ItemID, ReleaseID: r.ID})
+		switch {
+		case c.ReleaseID == "" && d.s.flagRelease(run, run.ReportedAt) == r:
+			d.emit(EvFeatureFlagCleanupFiled, featureFlagCleanupFiled{RunID: run.ID, ItemID: c.ItemID, ReleaseID: r.ID})
+		case c.ReleaseID != "" && d.s.canRollOutCreatedFlag(r, run, run.ReportedAt):
+			d.emit(EvFlagCleanupFiled, flagCleanupFiled{ReleaseID: r.ID, ItemID: c.ItemID})
+		default:
+			continue
+		}
 		return true
 	}
 	return false

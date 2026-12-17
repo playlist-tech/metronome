@@ -621,36 +621,26 @@ func createdFlagInARelease(t *testing.T, createFirst bool) (*featureFlagProvider
 	if r := h.release("REL1"); r.RolledOutAt.IsZero() || h.itemStatus(cleanup.ItemID) != flow.ItemReady {
 		t.Fatalf("REL1 = %s rolled out %v, created cleanup %s", r.Status, r.RolledOutAt, h.itemStatus(cleanup.ItemID))
 	}
-	p.finishCleanup(cleanup.ItemID)
-	for range 3 {
-		h.clock.advance(24 * time.Hour)
-		h.ok(h.eng.Tick(ctx()))
-	}
 	return p, cleanup.ItemID
 }
 
-func TestReleaseOfACreatedFlagFilesNoCleanupAfterTheCreatedCleanupIsDone(t *testing.T) {
-	for _, createFirst := range []bool{true, false} {
-		t.Run(map[bool]string{true: "created before the release", false: "created after the release"}[createFirst], func(t *testing.T) {
-			p, cleanup := createdFlagInARelease(t, createFirst)
-			if refs := p.releaseCleanupItems(); len(refs) != 0 || p.h.events(flow.EvFlagCleanupFiled) != 0 || len(p.cleanupItems()) != 1 {
-				t.Fatalf("a created flag whose cleanup is done got release cleanups %v and %d cleanup items", refs, len(p.cleanupItems()))
-			}
-			if got := p.h.release("REL1").CleanupItem; got != cleanup {
-				t.Fatalf("REL1 cleanup = %q, want %s", got, cleanup)
-			}
-		})
+func (p *featureFlagProvider) finishAndTick(id string) {
+	p.t.Helper()
+	p.finishCleanup(id)
+	for range 3 {
+		p.h.clock.advance(24 * time.Hour)
+		p.h.ok(p.h.eng.Tick(ctx()))
 	}
 }
 
-func TestReleaseReusingADoneCreatedFlagKeyWithoutACreateFilesItsOwnCleanup(t *testing.T) {
-	p, _ := createdFlagInARelease(t, true)
+// secondRelease rolls out the created key again in REL2 from ACME-2, an item with no rollout plan of its own.
+func (p *featureFlagProvider) secondRelease() *flow.PlannedRelease {
+	p.t.Helper()
 	h := p.h
 	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-2", Title: "Checkout again", Owner: "pat", PredictedTier: intp(1)}}))
 	second := h.itemByRef("ACME-2")
 	approveFeatureFlagItem(h, second, 1)
 	h.mergeItem(second, 82)
-	created := p.filedCleanups()
 	h.sharedRelease(checkoutRollout, second)
 	h.ok(h.eng.Tick(ctx()))
 	for step := 1; step <= 3; step++ {
@@ -665,10 +655,48 @@ func TestReleaseReusingADoneCreatedFlagKeyWithoutACreateFilesItsOwnCleanup(t *te
 		h.ok(h.eng.Tick(ctx()))
 	}
 	r := h.release("REL2")
-	if r.RolledOutAt.IsZero() || r.CleanupItem == "" || h.item(r.CleanupItem).Ref != "REL2-flag-cleanup" {
-		t.Fatalf("REL2 = %s rolled out %v cleanup %q, want its own cleanup", r.Status, r.RolledOutAt, r.CleanupItem)
+	if r.RolledOutAt.IsZero() {
+		p.t.Fatalf("REL2 = %s, want rolled out", r.Status)
+	}
+	return &r
+}
+
+func TestReleaseOfACreatedFlagFilesNoCleanupAfterTheCreatedCleanupIsDone(t *testing.T) {
+	for _, createFirst := range []bool{true, false} {
+		t.Run(map[bool]string{true: "created before the release", false: "created after the release"}[createFirst], func(t *testing.T) {
+			p, cleanup := createdFlagInARelease(t, createFirst)
+			p.finishAndTick(cleanup)
+			if refs := p.releaseCleanupItems(); len(refs) != 0 || p.h.events(flow.EvFlagCleanupFiled) != 0 || len(p.cleanupItems()) != 1 {
+				t.Fatalf("a created flag whose cleanup is done got release cleanups %v and %d cleanup items", refs, len(p.cleanupItems()))
+			}
+			if got := p.h.release("REL1").CleanupItem; got != cleanup {
+				t.Fatalf("REL1 cleanup = %q, want %s", got, cleanup)
+			}
+		})
+	}
+}
+
+func TestReleaseReusingADoneCreatedFlagKeyWithoutACreateFilesItsOwnCleanup(t *testing.T) {
+	p, cleanup := createdFlagInARelease(t, true)
+	p.finishAndTick(cleanup)
+	created := p.filedCleanups()
+	r := p.secondRelease()
+	if r.CleanupItem == "" || p.h.item(r.CleanupItem).Ref != "REL2-flag-cleanup" {
+		t.Fatalf("REL2 cleanup %q, want its own cleanup", r.CleanupItem)
 	}
 	if refs := p.releaseCleanupItems(); len(refs) != 1 || p.filedCleanups() != created {
 		t.Fatalf("release cleanups %v, created cleanups %d want %d", refs, p.filedCleanups(), created)
+	}
+}
+
+func TestSecondReleaseOfAnOpenCreatedFlagFilesNoCleanupOfItsOwn(t *testing.T) {
+	p, cleanup := createdFlagInARelease(t, false)
+	r := p.secondRelease()
+	if r.CleanupItem != cleanup || p.runs()["FF1"].Cleanup.ReleaseID != "REL1" {
+		t.Fatalf("REL2 cleanup %q, created cleanup release %q; want %s and REL1", r.CleanupItem, p.runs()["FF1"].Cleanup.ReleaseID, cleanup)
+	}
+	p.finishAndTick(cleanup)
+	if refs := p.releaseCleanupItems(); len(refs) != 0 || len(p.cleanupItems()) != 1 {
+		t.Fatalf("a second release of a created flag got release cleanups %v and %d cleanup items", refs, len(p.cleanupItems()))
 	}
 }
