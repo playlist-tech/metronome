@@ -267,7 +267,7 @@ merge requirement.
   ask from events. It closes by itself, and the marker clears so a later missing read starts again, when the branch
   is next read as present, and on the housekeeping tick when a PR is recorded or adopted, the slice resubmits on
   another branch, merges or is dropped, or `branch_check.enabled` is turned off. The owner corrects the submission by
-  pushing the work to that branch in that repository or opening its PR there, or answers the ask to send the slice
+  pushing the work to that branch in that repository or opening its PR there, or answers the ask (from any answer path, including Slack) to send the slice
   back to Execute as `stalled` with `resume: answered_ask` for another claim. Neither path discards events, runs,
   the recorded branch or slice history, moves the slice to another repository or searches any other repository.
   The `workstream_branch_check_set` and `submitted_branch_missing_seen`, `_raised`, `_cleared` and `_sent_back`

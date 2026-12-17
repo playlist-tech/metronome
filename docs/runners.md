@@ -1485,7 +1485,7 @@ the deleted branch records nothing and never asks. The ask is not raised again b
 by itself when the branch is next read in the repository, and on the next tick when a PR is recorded or adopted,
 the slice resubmits, merges or is dropped, or the check is turned off. To correct the submission, push the work to
 that branch in `slice.repo`, or open its PR there; the poller then links the PR as above. To send the slice back to a
-runner instead, answer the ask: the slice returns to Execute as `stalled` (`resume: answered_ask`) for another
+runner instead, answer the ask (from the CLI, MCP or Slack): the slice returns to Execute as `stalled` (`resume: answered_ask`) for another
 claim, and keeps its events, runs, branch and history. Metronome never moves the slice to another repository or
 searches other repositories for the branch.
 

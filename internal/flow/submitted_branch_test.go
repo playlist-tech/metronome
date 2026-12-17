@@ -268,3 +268,27 @@ func TestAnsweringBranchAskSendsSliceBackKeepingHistory(t *testing.T) {
 		t.Fatalf("replayed slice = %+v", sl)
 	}
 }
+
+func TestAnsweringBranchAskFromSlackSendsSliceBack(t *testing.T) {
+	h, id := submittedWithoutPR(t, func(cfg *flow.Config) { cfg.Operators = []string{"operator", "pat"} })
+	flagID := raiseBranchAsk(t, h, id)
+	var message flow.SlackAskMessage
+	for _, view := range h.eng.SlackAsks() {
+		if view.FlagID == flagID {
+			message = flow.SlackAskMessage{SlackAskSpan: view.SlackAskSpan, Op: flow.SlackAskPost, Action: "answer", Recipient: askPrincipal.User,
+				SlackAskCoordinates: flow.SlackAskCoordinates{Team: askPrincipal.Team, Channel: askPrincipal.Channel, TS: askPrincipal.TS}}
+		}
+	}
+	if message.FlagID == "" {
+		t.Fatal("branch ask not offered to Slack")
+	}
+	h.ok(h.eng.RecordSlackAskMessage(ctx(), message))
+	wantEventTypes(t, h.ok(h.eng.AnswerSlackAsk(ctx(), message.Person, message.FlagID, message.OwnedSeq, "run it again", askPrincipal)),
+		flow.EvFlagResolved, flow.EvSubmittedBranchMissingSentBack)
+	if sl := h.slice(id); sl.Status != flow.SliceStalled || sl.Resume != flow.ResumeAnswered || sl.BranchMissing != nil {
+		t.Fatalf("Slack answer did not send the slice back: %+v", sl)
+	}
+	if res := h.ok(h.eng.Tick(ctx())); len(res.Events) != 0 {
+		t.Fatalf("tick after the send-back wrote %v", res.Events)
+	}
+}

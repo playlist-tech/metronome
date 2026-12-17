@@ -218,6 +218,10 @@ func (d *decider) tickBranchMissing() {
 		if sl.BranchMissing == nil {
 			continue
 		}
+		if f := d.s.Flags[sl.BranchMissing.FlagID]; f != nil && f.Closed && f.resolution == flagAnswered && sl.BranchCheckApplies() {
+			d.sendBackMissingBranch(f)
+			continue
+		}
 		switch {
 		case sl.Status == SliceMerged || sl.Status == SliceDropped:
 			d.clearBranchMissing(sl, "slice is "+string(sl.Status))
