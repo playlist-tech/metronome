@@ -1925,7 +1925,7 @@ Each of the four actions, `create`, `read`, `change` and `archive`, is off by de
 | `enabled` | the action may run |
 | `at` | the existing workflow point where it runs: `plan_approved`, `slice_started`, `slice_merged`, `deploy_finished`, `rollout_step` or `release_finished`, and `cleanup_deployed` for `archive`; required when `enabled`. A stage name such as `deploy` or `release` is still accepted but names no point, so the action does not run |
 | `environments` | the environments it may touch, at most 20, matched exactly; production must be listed to be reached |
-| `confirm` | a person answers `confirm` before it runs, and any other answer is a decline that stops it; the ask stays open while the item goes on, and dropping the item stops the action as dropped; a production change asks unless this is explicitly `false` |
+| `confirm` | a person answers `confirm` before it runs, and any other answer is a decline that stops it; the ask stays open while the item goes on, and dropping the item, or withdrawing the plan a `plan_approved` action was queued for, stops the action without a failure ask; a production change asks unless this is explicitly `false` |
 | `dependents_wait` | dependent work waits for it |
 
 Each field, such as `feature_flag.change.environments`, resolves from the workstream's own value, then

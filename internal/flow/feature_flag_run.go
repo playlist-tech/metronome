@@ -15,7 +15,8 @@ const (
 
 	FeatureFlagConfirmAnswer = "confirm"
 
-	featureFlagItemDropped = "item dropped"
+	featureFlagItemDropped   = "item dropped"
+	featureFlagPlanWithdrawn = "plan withdrawn"
 )
 
 // FeatureFlagRun is one action queued at one occurrence of its workflow point; it runs at most once.
@@ -337,13 +338,30 @@ func (d *decider) stopDroppedFeatureFlags(calling map[string]bool) {
 		if !dropped[run.ItemID] || run.Result != nil || calling[run.ID] {
 			continue
 		}
-		if f := d.s.Flags[run.ConfirmFlag]; f != nil && !f.Closed && !d.closedFlags[f.ID] {
-			d.markClosed(f.ID)
-			d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: featureFlagItemDropped, Resolution: flagClosedWithoutAnswer})
-		}
-		d.emit(EvFeatureFlagReported, featureFlagReported{ID: run.ID, Result: featureFlagFailed(run.Request.Action,
-			fmt.Sprintf("feature_flag %s %s was stopped: item %s was dropped", run.ID, run.Request.Action, run.ItemID), nil)})
+		d.stopFeatureFlag(run, featureFlagItemDropped, fmt.Sprintf("item %s was dropped", run.ItemID))
 	}
+}
+
+// stopPlanApprovedFeatureFlags stops every not-yet-reported action an item's plan approval queued, because the plan
+// was withdrawn or sent back and no longer applies. Like a drop it closes the confirmation and raises no ask, so the
+// item can be planned again; the next approval queues its own actions. An action whose provider call has already
+// started is left to report what the provider did.
+func (d *decider) stopPlanApprovedFeatureFlags(itemID string, calling map[string]bool) {
+	for _, run := range d.s.sortedFeatureFlagRuns() {
+		if run.ItemID == itemID && run.Point == FeatureFlagAtPlanApproved && run.Result == nil && !calling[run.ID] {
+			d.stopFeatureFlag(run, featureFlagPlanWithdrawn, "the plan it was queued for was withdrawn")
+		}
+	}
+}
+
+// stopFeatureFlag closes run's confirmation if still open and records run as stopped for reason, without a failure ask.
+func (d *decider) stopFeatureFlag(run *FeatureFlagRun, answer, reason string) {
+	if f := d.s.Flags[run.ConfirmFlag]; f != nil && !f.Closed && !d.closedFlags[f.ID] {
+		d.markClosed(f.ID)
+		d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: answer, Resolution: flagClosedWithoutAnswer})
+	}
+	d.emit(EvFeatureFlagReported, featureFlagReported{ID: run.ID, Result: featureFlagFailed(run.Request.Action,
+		fmt.Sprintf("feature_flag %s %s was stopped: %s", run.ID, run.Request.Action, reason), nil)})
 }
 
 // featureFlagHold is the first action holding work that depends on itemID: it waits for dependents and has not

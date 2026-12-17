@@ -609,35 +609,73 @@ func TestFeatureFlagConfirmationStaysPendingWhenAReleaseIsSignedOff(t *testing.T
 	p.wantConfirmedRun(ask)
 }
 
-func TestFeatureFlagConfirmationStaysPendingWhenThePlanIsApprovedAgain(t *testing.T) {
-	p, ask := confirmFirstItem(t, nil)
-	p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", "I1", "Needs more detail"))
-	p.h.ok(p.h.eng.ProposePlan(ctx(), "test", "", "I1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, ""))
-	p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
-	if len(p.runs()) != 2 || p.runs()["FF2"].ConfirmFlag == "" {
-		t.Fatalf("the second approval did not queue its own confirmed action: %+v", p.runs())
+// wantStoppedAsPlanWithdrawn checks FF1 was stopped without reaching the provider, its confirm ask closed, and no ask left.
+func (p *featureFlagProvider) wantStoppedAsPlanWithdrawn(ask flow.Flag) {
+	p.t.Helper()
+	if p.run() != 0 || len(p.lines("calls")) != 0 || len(p.lines("effects")) != 0 {
+		p.t.Fatalf("a withdrawn plan's action reached the provider: %v", p.lines("calls"))
 	}
-	p.wantConfirmationPending(ask)
-	p.wantConfirmedRun(ask)
+	run := p.runs()["FF1"]
+	if run.Result == nil || run.Result.Succeeded() || !strings.Contains(run.Result.Summary, "the plan it was queued for was withdrawn") || run.ConfirmedBy != "" || run.FailureFlag != "" {
+		p.t.Fatalf("the withdrawn plan's action = %+v", run.Result)
+	}
+	for _, f := range p.h.engFlags() {
+		if f.ID == ask.ID && (!f.Closed || f.Answer != "plan withdrawn") {
+			p.t.Fatalf("the confirm ask = %+v", f)
+		}
+	}
+	if asks := p.openAsks(flow.AskDecide); len(asks) != 0 {
+		p.t.Fatalf("withdrawing the plan left or raised asks %+v", asks)
+	}
+	if n := p.reportedEvents(); n != 1 {
+		p.t.Fatalf("reported events = %d, want one", n)
+	}
+	p.wantNoSecret()
 }
 
-func TestFeatureFlagConfirmationStaysPendingWhenTheItemIsParked(t *testing.T) {
+func TestFeatureFlagConfirmationStopsWhenThePlanIsSentBackAndTheItemCanBePlannedAgain(t *testing.T) {
 	p, ask := confirmFirstItem(t, nil)
 	p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", "I1", "Needs more detail"))
-	p.h.ok(p.h.eng.RaiseFlag(ctx(), "planner", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which export format?", "pat"))
-	p.h.clock.advance(48 * time.Hour)
-	wantEventTypes(t, p.h.ok(p.h.eng.Tick(ctx())), flow.EvItemParkedHeld)
-	p.wantConfirmationPending(ask)
-	p.wantConfirmedRun(ask)
+	p.wantStoppedAsPlanWithdrawn(ask)
+	// The item is claimable for planning again: no ask on it blocks the claim, and the next approval queues its own action.
+	p.h.ok(p.h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "", "I1"))
+	p.h.ok(p.h.eng.ProposePlan(ctx(), "planner", "", "I1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, ""))
+	p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+	second := p.runs()["FF2"]
+	if len(p.runs()) != 2 || second.ConfirmFlag == "" || second.Result != nil {
+		t.Fatalf("the second approval did not queue its own confirmed action: %+v", p.runs())
+	}
+	p.wantNoSecret()
+}
+
+func TestFeatureFlagConfirmedActionNotYetRunStopsWhenThePlanIsSentBack(t *testing.T) {
+	p, ask := confirmFirstItem(t, nil)
+	p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", ask.ID, "confirm"))
+	p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", "I1", "Needs more detail"))
+	run := p.runs()["FF1"]
+	if run.Result == nil || run.Result.Succeeded() || !strings.Contains(run.Result.Summary, "withdrawn") || p.run() != 0 || len(p.lines("calls")) != 0 {
+		t.Fatalf("the confirmed action of a withdrawn plan = %+v, calls %v", run.Result, p.lines("calls"))
+	}
+}
+
+func TestFeatureFlagConfirmationOfAnotherPointSurvivesAPlanSendBack(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtSliceMerged), Environments: &[]string{"staging"}, Confirm: new(true)},
+	})
+	p.item("ACME-1")
+	approveFeatureFlagItem(p.h, "I1", 1)
+	if len(p.runs()) != 0 {
+		t.Fatalf("approval queued %+v", p.runs())
+	}
+	p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", "I1", "Needs more detail"))
+	if len(p.runs()) != 0 || p.reportedEvents() != 0 {
+		t.Fatalf("a send-back touched actions of another point: %+v", p.runs())
+	}
 }
 
 func TestFeatureFlagConfirmationStopsAsDroppedWhenTheItemIsDropped(t *testing.T) {
 	for name, drop := range map[string]func(p *featureFlagProvider){
 		"slice": func(p *featureFlagProvider) { p.h.ok(p.h.eng.DropSlice(ctx(), "pat", "", "I1.1", "not needed")) },
-		"plan": func(p *featureFlagProvider) {
-			p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", "I1", "Needs more detail"))
-			p.h.ok(p.h.eng.DropPlan(ctx(), "pat", "", "I1"))
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p, ask := confirmFirstItem(t, nil)

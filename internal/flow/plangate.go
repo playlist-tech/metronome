@@ -343,6 +343,7 @@ func (e *Engine) SendBackPlanWithCriteria(ctx context.Context, actor, requestID,
 			return err
 		}
 		d.closePlanGateNotice(it, SendBackSummary(reason))
+		d.stopPlanApprovedFeatureFlags(it.ID, e.featureFlagsCalling)
 		if it.Amend != nil {
 			if it.PlanRunID != "" {
 				d.emit(EvRunClosed, runClosed{RunID: it.PlanRunID, Reason: CloseSuperseded})

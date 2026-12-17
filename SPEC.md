@@ -5084,7 +5084,7 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   nonzero, runs past 2 minutes or writes no result fails. Gating runs first, so a refused action never reaches
   the command; the refusal is recorded on its `feature_flag_reported` event as `refused`. A round whose
   `credential_env` is empty or unset runs nothing and leaves its actions queued, and a round stopped by shutdown or a
-  publisher change reports nothing for the action it was running. Dropping an item stops every action of it not yet
+  publisher change reports nothing for the action it was running. Dropping an item, or withdrawing its approved plan for a `plan_approved` action, stops every action of it not yet
   reported, whether it waits on a confirmation, was already confirmed or needs none, recorded as stopped because the
   item was dropped and raising no ask; such an action never reaches the command. An action whose command has
   already started when the item is dropped finishes and reports the command's own result.
@@ -5093,9 +5093,11 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   as with release sign-off, and like release sign-off it is answered on the board, not from Slack. A production change (`create`, `change` or `archive` in `production`) asks the
   same way unless the workstream or `workstream_defaults` explicitly sets `confirm` to false. Only answering
   `confirm` runs it. Any other answer is a decline, recorded with who answered. While the item goes on (a deploy
-  recorded by hand, a release signed off, a plan approved again, the item parked), the ask stays open and the
+  recorded by hand, a release signed off), the ask stays open and the
   action stays queued. Dropping the item closes the ask and stops the action, recorded as stopped because the item
-  was dropped, not as a decline. An ask that closes any other way stops it as closed without an answer. A stopped
+  was dropped, not as a decline. Withdrawing or sending back the approved plan does the same for the actions that
+  plan's approval queued (`plan_approved`), recorded as stopped because the plan was withdrawn, so the item can be
+  planned again with no ask left over; actions at other points are untouched, and the next approval queues its own. An ask that closes any other way stops it as closed without an answer. A stopped
   action is reported failed. The
   ask is an ordinary item ask, so stages that already wait on an item's open asks, such as Deploy and Release
   claims, wait for it too.
