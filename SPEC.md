@@ -3542,6 +3542,12 @@ standby readers and runner/dispatcher binaries first, then upgrade the active se
 switch: the default active service accepts authorized drops immediately on startup.
 Remote `slice_dropped` runs report the uncollected task and count toward dispatch `--max-failures`;
 stopping polling does not cancel the platform task.
+A failed dispatched run's loop error and, at the failure limit, the dispatcher's stop message, its `stopped
+dispatching` stderr line and its profile stop record append `; gave up: REASON` with the run's stored give-up
+reason as the board displays it, read from the run record rather than from command stderr. Loop health keeps each
+message within 300 runes by shortening that reason with `…`, never the run ID or failure counts, so the
+`stopped_loops` finding and dispatcher health show it. A run that recorded no give-up reason leaves the messages
+unchanged. Failure accounting, the failure limit and backoff are unchanged.
 The live execution brief includes `slice.status`. Before opening a submitted PR, the wrapper refreshes
 that brief and refuses a dropped slice before GitHub lookup or creation. This covers drops between submit
 and the live read; remote PR creation cannot be atomic with a later tracker drop.
