@@ -435,12 +435,12 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 		var stale *StaleBranchPRError
 		if errors.As(err, &stale) {
 			res.Notes = append(res.Notes, sl.ID+": "+stale.Error())
-			return
+			err = nil
 		}
 		var mismatch *BranchRepoMismatchError
 		if errors.As(err, &mismatch) {
 			res.Notes = append(res.Notes, sl.ID+": "+mismatch.Error())
-			return
+			err = nil
 		}
 		if pr != nil {
 			snap, discovered = &pr.Snapshot, true
