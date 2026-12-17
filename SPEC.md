@@ -324,7 +324,10 @@ merge requirement.
   including one from clearing an override, fills in the settings command's commit.
   Once all PRs merge, a local or remote runner can claim an item holding a slot with a renewable lease
   and report a release with evidence or a failure with a reason. Success needs a separate owner's sign-off
-  at tiers 2 and 3; opted-in lower tiers finish on a successful report. Failures, drops and expired
+  at tiers 2 and 3; opted-in lower tiers finish on a successful report. The owner signs off by answering the
+  verify ask through `POST /v1/flags/{id}/resolve`, which takes an optional evidence `link` beside the answer:
+  an absolute `http(s)` URL without credentials of at most 500 bytes, checked like a deploy link. A malformed link, or a link sent on any ask that is not a release sign-off or together
+  with a `choice`, is refused as invalid and changes nothing; omitting it signs off exactly as before. Failures, drops and expired
   leases leave the item holding its slot. A runner stopped at a gate it cannot pass, such as a manual approval,
   reports one of two more outcomes, which mirror Deploy's `waiting` and `needs_person` verdicts and reuse their
   rules. `waiting` carries a wake condition with exactly one of `at` (a time) and `after` (a delay), which must
@@ -451,7 +454,9 @@ merge requirement.
     frees any Release slot it holds, wakes no further step, is never paused as stalled, files no flag cleanup, and
     can no longer be joined or signed off. `GET /v1/releases` still lists it with that status.
   - When the rollout completes the release waits for its owner, or an instance operator, to
-    `POST /v1/releases/{id}/signoff` with an optional note. Sign-off finishes every deployed member that is
+    `POST /v1/releases/{id}/signoff` with an optional note and an optional evidence `link`, an absolute `http(s)` URL without credentials of at most 500 bytes, checked like a deploy link;
+    a malformed link is refused as invalid and signs nothing off, and omitting it changes nothing else. The
+    release keeps the link as `signoff_link` beside `signed_off_by` and `signoff_note`. Sign-off finishes every deployed member that is
     not yet done with a `release_done` event naming the release, superseding any open item-level release run
     and closing the member's open asks. A member that is in item-level Release (releasing, or with an open release
     sign-off ask) is finished only if the signing actor could finish it by hand: an instance operator, the open
@@ -490,7 +495,8 @@ merge requirement.
   merge commits, rollout plan and links (also in text), and it returns a structured result: `done` with
   evidence, `failed`, `needs_person` with an ask for the owner, or `waiting` with a wake condition, plus
   optional follow-up items. The verdict and evidence apply to every item in the build. `waiting` closes
-  the run and releases the lease; the item is not claimable until the wake time. `failed` and
+  the run and releases the lease; the item is not claimable until the wake time, and its board status is
+  `waiting` with the wake time until a watcher claims it again, a state apart from `failed`. `failed` and
   `needs_person` raise a decide ask for each item owner. The `failed` ask offers `run-again`, `fix-forward`,
   `revert`, `deploy-done` and `drop`, with no default; after `release.deploy_retry_limit` (default 2) failures in a row with
   the same summary on the same build, `run-again` is withdrawn and the other four stay; see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues).
@@ -517,7 +523,9 @@ merge requirement.
   as the adapter with the credentials that command declares (GitHub App owner and permissions, and
   params). The item owner, a distinct recorded approver or an operator can record a deploy run by hand,
   with an optional link, through `POST /v1/items/{id}/deploy-done`, `metronome deploy record` and MCP
-  `record_deploy`; that takes only that item out of an open build run, which stays open for the others. A
+  `record_deploy`. The link is an absolute `http(s)` URL without credentials of at most 500 bytes; any other link
+  is refused as invalid and records nothing, and omitting it changes nothing else about the finish. Recording
+  the deploy takes only that item out of an open build run, which stays open for the others. A
   signed-in person can record it from the full-stage board too, through the same route and permission check
   (see [Finishing from the board](docs/board-stages.md#finishing-from-the-board)). An item finishes when its deploy succeeds, unless it is in a planned release under
   `release.finish: release`; then it waits for that release's sign-off. `/v1/board` carries each deploying item's status in the board's `StageStatus` shape, which the
@@ -547,10 +555,10 @@ merge requirement.
 
 #### Flow health
 
-Flow health (Decided 2026-12-16; `stopped_loops`, `stage_age` and `drop_streak` fire): `serve` runs one built-in loop of kind
+Flow health (Decided 2026-12-16; `stopped_loops`, `stage_age`, `drop_streak` and `no_runner` fire): `serve` runs one built-in loop of kind
 `flow_health` per workstream in the instance file, named `flow-health NAME`, every minute. A watcher command
 cannot see Metronome's own flow, so this loop runs inside `serve` and reads loop health, the engine's state and
-its run history directly. It has three checks, each off unless turned on:
+its run history directly. It has four checks, each off unless turned on:
 
 - `stopped_loops`: a loop of the workstream has stopped or is failing. It covers the workstream's intake,
   dispatcher and publisher loops (configured or stored), its manager loop and its notify loop, read from loop
@@ -578,6 +586,7 @@ its run history directly. It has three checks, each off unless turned on:
   It clears when a run reports or is superseded. With `open_item` false it notifies once per streak: it does not notify again
   while the same streak lasts, even past the 24-hour window, and a streak that clears and fires again
   notifies again, even within the window, once every earlier streak's notice in the window was delivered.
+- `no_runner`: a queued or parked slice that nothing holds and nothing could claim (below).
 
 Each check has two settings, `flow_health.CHECK.enabled` and `flow_health.CHECK.open_item`, both false by
 default; `drop_streak` also has `flow_health.drop_streak.threshold`, 3 by default. Each resolves like the other inherited workstream settings: the workstream's own value, else
@@ -669,6 +678,30 @@ episode and records and notifies the new one. Each round works on at most 100 st
 event, oldest first; a finding that writes nothing, because its notice has no valid target or its item is muted
 and its Backlog item is open or waiting for Ready room, does not count, so it never keeps a newer finding out. The
 rest fire in later rounds, and the round's summary counts those held back by the cap.
+
+No runner: `no_runner` has only its two settings and is computed each round from the engine's state; it adds no
+event type. It fires for a slice that is queued or parked, read from the slice's status alone: stalled, or queued
+(the summary says `queued` for one queued holding an Execute slot and `parked` otherwise), whose item is open and
+was not opened by flow health, when nothing gates the slice and nothing could claim it. Nothing gates it when it
+has no unmet slice or item dependency (it is the end of its own wait chain, see Blocker chains), no hold (a hold
+ask, an amend hold, the rework loop guard or a rework stop) and no open ask on the slice or its item. Something
+could claim it when an Execute-stage dispatcher of the workstream (stored, or in the instance file) or a runner
+that has checked in for Execute in the workstream or for every workstream would take it under the claim rules:
+for an item assigned to runner R, a dispatcher whose runner is R or a check-in by R; for an unassigned item, a
+dispatcher that does not take assigned work only, or any check-in, because a check-in does not say whether its
+runner asks only for assigned work. A check-in counts however old it is. Capacity is never counted against a
+claimant: a full Execute or Review stage, a dispatcher at its concurrency, a paused dispatcher and the
+workstream's own WIP limits are waits that end on their own, so a slice they alone stop is not reported. The
+check is not, and never reads, the stall timeout that section 12 leaves Open: a stalled slice is checked from
+the round it stalls, and a slice parked by that timeout is checked like any queued slice. A finding's key is the
+slice ID, so its dedupe key value is `no_runner.SLICE`; because a slice that waits on another is gated, a chain
+of waiting slices raises one finding, on the slice at its end. Its tier is 1; its summary names the slice and
+why nothing claims it, for example `acme/app#7 slice 1 parked and unassigned, and every Execute dispatcher takes
+assigned work only; 3 waiting behind it`, where the count is the slices whose wait chain ends at it (cut to 200
+bytes); its details list those slices; and its notification links to the workstream's board, or, when the
+finding opened a Backlog item, to that item. It is held, retried and capped like a stage-age finding and starts
+its episode at the slice's last status change. It clears when the slice is claimed, leaves queued or parked,
+becomes gated, or something that could claim it is set up, resumes taking unassigned work, or checks in.
 
 #### Blocker chains
 
@@ -800,8 +833,8 @@ and `q` (case-insensitive text matched against the item's ID, ref, title and own
 run and drop reason) filter before paging, so they apply across pages; any other `how` or `basis` is refused with 400.
 `total` counts every finish in the window and `matching` counts those that pass the filters. Each entry carries the
 item as `/v1/board` shows it, `at`, `how`, `basis`, `by`, and either `released` (`run`, the release run when there is
-one, and `signed_off_by`, the person who signed it off or finished it by hand, absent when the run's report finished
-it with no sign-off asked) or `dropped` (`by` and `reason`). An item is merged when it finishes on its last merge with
+one, `signed_off_by`, the person who signed it off or finished it by hand, absent when the run's report finished
+it with no sign-off asked, and `signoff_link`, the evidence link sent with the sign-off, absent when none was) or `dropped` (`by` and `reason`). An item is merged when it finishes on its last merge with
 no recorded deploy, deployed only when a recorded deploy finished it (a deploy watcher's done verdict or a deploy
 recorded by hand), released when its release finishes by sign-off, report or by hand or, under the per-slice release
 gate, when it finishes on its last merge with no recorded deploy after its release slices were released, and dropped when its last
@@ -818,12 +851,24 @@ item release, rests on its released slices that were not dropped: `verified-by-r
 report outcome was `released`, and `confirmed-by-person` when a person finished any of them by hand after a failed or
 missing report. Otherwise it is `merged-only`. `basis` is separate from `how` (which stage
 finished the item) and from `signed_off_by` (who signed): it never names a person, and a release a runner verified
-and a person then signed off has `basis` `verified-by-runner` and `signed_off_by` set. Items on `/v1/board` carry the
-same value as `finish_basis`, from the same derivation, and `metronome finished` prints the served value without
+and a person then signed off has `basis` `verified-by-runner` and `signed_off_by` set. The sign-off's evidence link
+is likewise its own value and never changes `basis`: a person's link does not make a finish `verified-by-runner`.
+Items on `/v1/board` carry the same values as `finish_basis`, `finish_signed_off_by` and `finish_signoff_link`, from the same derivation, and `metronome finished` prints the served value without
 reclassifying it. The finish is recorded from the event that finished the item, and `how` and `basis` are derived
 when read from the item's finish, deploy record, last release report and its slices' last release reports, which no event field adds to, so replaying
 an unchanged log rebuilds the same values. A release report recorded before reports carried an evidence link is
-classified by its outcome alone. Drops recorded before drop events carried a reason show no reason.
+classified by its outcome alone. Drops recorded before drop events carried a reason show no reason. The sign-off
+link is recorded forward only, on the `release_done` event (`signoff_link`) and on `planned_release_signed_off`
+(`link`), and applied from them on replay: a sign-off recorded before those events carried a link replays to the
+same state with no link.
+
+The board's Done column and Done page read this endpoint. They show how it finished ("Merged", never "Deployed",
+for a merge-only finish; "Deployed"; "Released with RUN" or "Released"; or "Dropped by NAME · REASON"), the basis
+as "Merged only", "Confirmed by a person" or "Verified by a runner", and who signed off as its own "Signed off by
+NAME", never folded into the basis or how it finished. The Done page filters by `how` and by `basis` through the
+read, so both filters cover every finish in the window across pages. Deploy and Release cards show a deploy whose
+watcher returned `waiting` as waiting and a release waiting for its owner's sign-off as waiting for sign-off,
+apart from failed; a release that reported `waiting` shows its `release_wait` line, not failed. See [the board stages](docs/board-stages.md#done).
 Without a saved choice, the board follows `prefers-color-scheme` and leaves `data-theme` unset on the document root.
 The Light/Dark switch stores `light` or `dark` in `localStorage` under `metronome.theme` and sets `data-theme` to
 that choice, including on reload. The switch labels the mode it will select.

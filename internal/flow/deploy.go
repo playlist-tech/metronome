@@ -27,6 +27,7 @@ const (
 
 	StageMoving         = "moving"
 	StageQueued         = "queued"
+	StageWaiting        = "waiting"
 	StageNeedsPerson    = "needs-person"
 	StageFailed         = "failed"
 	StageDone           = "done"
@@ -111,15 +112,23 @@ func checkDeployText(name, text string, limit int) error {
 }
 
 func checkDeployLink(name, link string) error {
+	return checkEvidenceLink("deploy "+name, link)
+}
+
+func checkSignoffLink(link string) error {
+	return checkEvidenceLink("sign-off link", link)
+}
+
+func checkEvidenceLink(name, link string) error {
 	if link == "" {
 		return nil
 	}
 	if len(link) > 500 || !deployLineText(link) || HoldsRunToken(link) {
-		return fail(CodeInvalid, "deploy %s must be an absolute HTTP(S) URL without credentials of at most 500 bytes", name)
+		return fail(CodeInvalid, "%s must be an absolute HTTP(S) URL without credentials of at most 500 bytes", name)
 	}
 	parsed, err := url.Parse(link)
 	if err != nil || parsed.Hostname() == "" || parsed.User != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") {
-		return fail(CodeInvalid, "deploy %s must be an absolute HTTP(S) URL without credentials", name)
+		return fail(CodeInvalid, "%s must be an absolute HTTP(S) URL without credentials", name)
 	}
 	return nil
 }
@@ -375,7 +384,7 @@ func (s *State) DeployStatusOf(it *Item) *StageStatus {
 		}
 		status.By = it.Owner
 	case rec.Verdict == VerdictWaiting && !rec.Wake.IsZero():
-		status = StageStatus{State: StageQueued, Line: fmt.Sprintf("Waiting until %s: %s", rec.Wake.UTC().Format(time.RFC3339), rec.Status.Line), By: deployWatcherActor, Link: rec.Status.Link}
+		status = StageStatus{State: StageWaiting, Line: fmt.Sprintf("Waiting until %s: %s", rec.Wake.UTC().Format(time.RFC3339), rec.Status.Line), By: deployWatcherActor, Link: rec.Status.Link}
 	default:
 		status = StageStatus{State: StageQueued, Line: deployQueuedLine, By: deployWatcherActor, Link: rec.Status.Link}
 		switch {

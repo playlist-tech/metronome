@@ -128,6 +128,7 @@ type PlannedRelease struct {
 	SignedOffAt    time.Time           `json:"signed_off_at,omitzero"`
 	SignedOffBy    string              `json:"signed_off_by,omitempty"`
 	SignoffNote    string              `json:"signoff_note,omitempty"`
+	SignoffLink    string              `json:"signoff_link,omitempty"`
 	CleanupItem    string              `json:"cleanup_item,omitempty"`
 }
 
@@ -193,6 +194,7 @@ type rolloutStepReported struct {
 type plannedReleaseSignedOff struct {
 	ReleaseID string   `json:"release_id"`
 	Note      string   `json:"note,omitempty"`
+	Link      string   `json:"link,omitempty"`
 	Finished  []string `json:"finished,omitempty"`
 }
 
@@ -926,9 +928,12 @@ func (e *Engine) ResumeRollout(ctx context.Context, actor, requestID, releaseID 
 	})
 }
 
-func (e *Engine) SignOffPlannedRelease(ctx context.Context, actor, requestID, releaseID, note string) (Result, error) {
+func (e *Engine) SignOffPlannedRelease(ctx context.Context, actor, requestID, releaseID, note, link string) (Result, error) {
 	return e.releaseCommand(ctx, actor, requestID, releaseID, true, func(d *decider, r *PlannedRelease) error {
 		if err := releaseText("note", note, 500, false); err != nil {
+			return err
+		}
+		if err := checkSignoffLink(link); err != nil {
 			return err
 		}
 		if r.Status != PlannedReleaseRolledOut {
@@ -954,7 +959,7 @@ func (e *Engine) SignOffPlannedRelease(ctx context.Context, actor, requestID, re
 		for i, it := range finishing {
 			finished[i] = it.ID
 		}
-		d.emit(EvPlannedReleaseSignedOff, plannedReleaseSignedOff{ReleaseID: r.ID, Note: note, Finished: finished})
+		d.emit(EvPlannedReleaseSignedOff, plannedReleaseSignedOff{ReleaseID: r.ID, Note: note, Link: link, Finished: finished})
 		freed := 0
 		if d.releaseFinished == nil {
 			d.releaseFinished = map[string]bool{}
@@ -969,7 +974,7 @@ func (e *Engine) SignOffPlannedRelease(ctx context.Context, actor, requestID, re
 			}
 			d.closeSliceReleaseRuns(it, "release "+r.ID+" signed off")
 			d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "release "+r.ID+" signed off")
-			d.emit(EvReleaseDone, releaseDone{ItemID: it.ID, By: d.actor, PlannedRelease: r.ID, DroppedSlices: d.s.droppedSlices(it, "")})
+			d.emit(EvReleaseDone, releaseDone{ItemID: it.ID, By: d.actor, PlannedRelease: r.ID, SignoffLink: link, DroppedSlices: d.s.droppedSlices(it, "")})
 		}
 		if freed > 0 {
 			d.fillReleaseSlots(r.Workstream, d.s.Workstreams[r.Workstream].Limits().Release-d.s.StageUsage(r.Workstream).Release+freed)
@@ -1236,7 +1241,7 @@ func (s *State) applyRollout(e Event, r *PlannedRelease, p rolloutStepReported) 
 		if err := json.Unmarshal(e.Data, &signed); err != nil {
 			return err
 		}
-		r.Status, r.SignedOffAt, r.SignedOffBy, r.SignoffNote = PlannedReleaseDone, e.At, e.Actor, signed.Note
+		r.Status, r.SignedOffAt, r.SignedOffBy, r.SignoffNote, r.SignoffLink = PlannedReleaseDone, e.At, e.Actor, signed.Note, signed.Link
 	case EvPlannedReleaseAbandoned:
 		r.Status, r.Phase, r.WakeAt, r.HoldsRelease, r.CheckingSince = PlannedReleaseAbandoned, "", time.Time{}, false, time.Time{}
 	case EvFlagCleanupFiled:

@@ -24,18 +24,20 @@ const (
 var stoppedLoopKinds = []string{"intake", "manager", "notify", "dispatch", "publish"}
 
 type flowHealthDeps struct {
-	eng      *flow.Engine
-	health   *supervise.Health
-	registry *instance.LoopRegistry
-	boardURL string
+	eng         *flow.Engine
+	health      *supervise.Health
+	registry    *instance.LoopRegistry
+	boardURL    string
+	dispatchers map[string][]flow.DispatcherSpec
 }
 
 type flowHealthInput struct {
-	workstream string
-	loops      []supervise.LoopStatus
-	eng        *flow.Engine
-	now        time.Time
-	boardURL   string
+	workstream  string
+	loops       []supervise.LoopStatus
+	eng         *flow.Engine
+	now         time.Time
+	boardURL    string
+	dispatchers []flow.DispatcherSpec
 }
 
 type flowHealthCheck struct {
@@ -86,11 +88,18 @@ var flowHealthChecks = []flowHealthCheck{
 	{name: flow.FlowCheckStoppedLoops, fire: stoppedLoops},
 	{name: flow.FlowCheckStageAge, fire: stageAgeFindings, clears: true},
 	{name: flow.FlowCheckDropStreak, fire: dropStreakFires},
+	{name: flow.FlowCheckNoRunner, fire: noRunnerFires, clears: true},
 }
 
 func dropStreakFires(input flowHealthInput) []flow.FlowFinding {
 	var findings []flow.FlowFinding
 	input.eng.View(func(s *flow.State) { findings = s.DropStreakFindings(input.workstream) })
+	return findings
+}
+
+func noRunnerFires(input flowHealthInput) []flow.FlowFinding {
+	var findings []flow.FlowFinding
+	input.eng.View(func(s *flow.State) { findings = s.NoRunnerFindings(input.workstream, input.now, input.dispatchers) })
 	return findings
 }
 
@@ -121,7 +130,7 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 			reporter.Summarize("workstream is not active; no checks ran")
 			return nil
 		}
-		input := flowHealthInput{workstream: workstream, loops: deps.health.Snapshot().Loops, eng: deps.eng, now: local.now(), boardURL: deps.boardURL}
+		input := flowHealthInput{workstream: workstream, loops: deps.health.Snapshot().Loops, eng: deps.eng, now: local.now(), boardURL: deps.boardURL, dispatchers: deps.dispatchers[workstream]}
 		var findings []flow.FlowFinding
 		clearing := map[string][]flow.FlowFinding{}
 		firing := map[string]bool{}
@@ -350,4 +359,17 @@ func capFlowFindings(findings []flow.FlowFinding, delivered func(flow.FlowFindin
 	}
 	batch = slices.Concat(batch, pending, notified)
 	return batch[:flow.MaxFlowFindingsPerBatch], len(batch) - flow.MaxFlowFindingsPerBatch
+}
+
+func fileDispatcherSpecs(cfg instance.Config) map[string][]flow.DispatcherSpec {
+	out := map[string][]flow.DispatcherSpec{}
+	for _, ws := range cfg.Workstreams {
+		for _, d := range ws.Dispatch {
+			out[ws.Name] = append(out[ws.Name], flow.DispatcherSpec{
+				SourceSpec:         flow.SourceSpec{Name: d.Name},
+				DispatcherSettings: flow.DispatcherSettings{Runner: d.Runner, Stage: d.Stage, Assigned: d.Assigned, Concurrency: d.Concurrency},
+			})
+		}
+	}
+	return out
 }

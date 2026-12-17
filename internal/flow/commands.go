@@ -1251,6 +1251,10 @@ func (e *Engine) ResolveFlag(ctx context.Context, actor, requestID, flagID, answ
 }
 
 func (e *Engine) ResolveFlagAsOwner(ctx context.Context, actor, requestID, flagID, answer, owner string) (Result, error) {
+	return e.ResolveFlagWithLink(ctx, actor, requestID, flagID, answer, owner, "")
+}
+
+func (e *Engine) ResolveFlagWithLink(ctx context.Context, actor, requestID, flagID, answer, owner, link string) (Result, error) {
 	ctx = e.requirePermission(ctx, "answer", Subject{ID: flagID}, "")
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1281,7 +1285,7 @@ func (e *Engine) ResolveFlagAsOwner(ctx context.Context, actor, requestID, flagI
 		if f == nil {
 			return errUnknown("flag", flagID)
 		}
-		return d.resolveFlag(f, answer, owner)
+		return d.resolveFlagWithLink(f, answer, owner, link)
 	})
 	if owner == "" {
 		return res, err
@@ -1292,11 +1296,21 @@ func (e *Engine) ResolveFlagAsOwner(ctx context.Context, actor, requestID, flagI
 }
 
 func (d *decider) resolveFlag(f *Flag, answer, owner string) error {
+	return d.resolveFlagWithLink(f, answer, owner, "")
+}
+
+func (d *decider) resolveFlagWithLink(f *Flag, answer, owner, link string) error {
 	if err := d.s.checkRemoteHoldResolver(d.cfg, f, d.actor); err != nil {
 		return err
 	}
 	if f.Closed {
 		return fail(CodeConflict, "flag %s is already closed (%s)", f.ID, f.Outcome)
+	}
+	if err := checkSignoffLink(link); err != nil {
+		return err
+	}
+	if it := d.s.Items[f.Subject.ID]; link != "" && (f.Subject.Kind != SubjectItem || it == nil || it.ReleaseSignoff != f.ID) {
+		return fail(CodeInvalid, "flag %s is not a release sign-off; only a sign-off takes an evidence link", f.ID)
 	}
 	if owner != "" && f.Owner != owner {
 		return fail(CodeConflict, "flag %s is owned by %s, not %s", f.ID, f.Owner, owner)
@@ -1346,7 +1360,7 @@ func (d *decider) resolveFlag(f *Flag, answer, owner string) error {
 				return fail(CodeInvalid, "sign-off %s needs the answer %q; rejecting a reported release is not supported yet, so the ask stays open (finish by hand with release-done)", f.ID, SignoffAnswer)
 			}
 			d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: answer, Resolution: flagAnswered, Owner: owner})
-			d.finishRelease(it, it.LastReleaseRun, f.ID, nil)
+			d.finishRelease(it, it.LastReleaseRun, f.ID, link, nil)
 			return nil
 		}
 	}
@@ -2494,7 +2508,7 @@ func (e *Engine) ReleaseDoneIf(ctx context.Context, actor, requestID, itemID str
 			d.emit(EvRunClosed, runClosed{RunID: it.ReleaseRunID, Reason: CloseSuperseded})
 		}
 		d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "release finished by hand")
-		d.finishRelease(it, "", "", expected)
+		d.finishRelease(it, "", "", "", expected)
 		return nil
 	})
 	if expected == nil {

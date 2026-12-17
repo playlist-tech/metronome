@@ -575,6 +575,8 @@ func setFlowHealthFlag(settings *flow.PartialFlowHealth, value string, field fun
 		check = &settings.StageAge.PartialFlowHealthCheck
 	case flow.FlowCheckDropStreak:
 		check = &settings.DropStreak.PartialFlowHealthCheck
+	case flow.FlowCheckNoRunner:
+		check = &settings.NoRunner
 	default:
 		return fmt.Errorf("unknown flow-health check %q; expected %s", name, strings.Join(flow.FlowHealthChecks, ", "))
 	}

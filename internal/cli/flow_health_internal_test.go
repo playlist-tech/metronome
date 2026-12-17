@@ -71,13 +71,13 @@ func TestInstanceLoopsAddAFlowHealthLoopPerWorkstream(t *testing.T) {
 		t.Fatalf("loops = %+v", loops)
 	}
 	all := flow.PartialFlowHealthCheck{Enabled: new(true), OpenItem: new(true)}
-	if _, err := deps.eng.SetWorkstreamFlowHealth(t.Context(), "operator", "", "default", flow.PartialFlowHealth{StoppedLoops: all, StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: all}, DropStreak: flow.PartialDropStreakCheck{PartialFlowHealthCheck: all}}); err != nil {
+	if _, err := deps.eng.SetWorkstreamFlowHealth(t.Context(), "operator", "", "default", flow.PartialFlowHealth{StoppedLoops: all, StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: all}, DropStreak: flow.PartialDropStreakCheck{PartialFlowHealthCheck: all}, NoRunner: all}); err != nil {
 		t.Fatal(err)
 	}
 	seq := deps.eng.LastSeq()
 	deps.health.Register(loops)
 	status := runFlowHealthLoop(t, a, deps, loops[0])
-	if status.State != "healthy" || status.Summary != "3 of 3 checks on, 0 findings" || len(status.FlowHealth) != 3 || deps.eng.LastSeq() != seq {
+	if status.State != "healthy" || status.Summary != "4 of 4 checks on, 0 findings" || len(status.FlowHealth) != 4 || deps.eng.LastSeq() != seq {
 		t.Fatalf("status = %+v", status)
 	}
 	for index, name := range flow.FlowHealthChecks {
@@ -142,12 +142,13 @@ func TestFlowHealthNotificationText(t *testing.T) {
 func TestFlowHealthFlagParsing(t *testing.T) {
 	var settings flow.PartialFlowHealth
 	enabled := func(check *flow.PartialFlowHealthCheck) **bool { return &check.Enabled }
-	for _, value := range []string{"stage_age=on", "drop_streak=off"} {
+	for _, value := range []string{"stage_age=on", "drop_streak=off", "no_runner=on"} {
 		if err := setFlowHealthFlag(&settings, value, enabled); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if settings.StageAge.Enabled == nil || !*settings.StageAge.Enabled || settings.DropStreak.Enabled == nil || *settings.DropStreak.Enabled || settings.StoppedLoops.Enabled != nil {
+	if settings.StageAge.Enabled == nil || !*settings.StageAge.Enabled || settings.DropStreak.Enabled == nil || *settings.DropStreak.Enabled || settings.StoppedLoops.Enabled != nil ||
+		settings.NoRunner.Enabled == nil || !*settings.NoRunner.Enabled {
 		t.Fatalf("settings = %+v", settings)
 	}
 	for _, value := range []string{"stage_age", "stage_age=yes", "queue_depth=on"} {
@@ -231,7 +232,7 @@ func TestFlowHealthStageAgeRoundNotifiesOnceWithAnItemLinkAndRecordsAFailedNotif
 	now = now.Add(9 * time.Hour)
 	status := runFlowHealthLoop(t, a, deps, loops[0])
 	stageAge := status.FlowHealth[1]
-	if status.State != "healthy" || status.Summary != "1 of 3 checks on, 1 findings" || stageAge.Name != flow.FlowCheckStageAge || len(stageAge.Findings) != 1 ||
+	if status.State != "healthy" || status.Summary != "1 of 4 checks on, 1 findings" || stageAge.Name != flow.FlowCheckStageAge || len(stageAge.Findings) != 1 ||
 		stageAge.Findings[0].Key != "I1" || stageAge.Findings[0].Summary != "acme/app#7 in Backlog for 9h, threshold 4h, no open ask" {
 		t.Fatalf("status = %+v", status)
 	}
@@ -340,7 +341,7 @@ func TestFlowHealthStageAgeNoticeThatEveryNotifierFailsBacksOffWithoutWritingAnd
 	}
 	now = now.Add(time.Minute)
 	status = runFlowHealthLoop(t, a, deps, loops[0])
-	if status.Notices.Sent != 1 || status.Notices.Failed != 4 || len(status.Gaps) != 0 || status.Summary != "1 of 3 checks on, 1 findings" || !holds() || notified() != 5 {
+	if status.Notices.Sent != 1 || status.Notices.Failed != 4 || len(status.Gaps) != 0 || status.Summary != "1 of 4 checks on, 1 findings" || !holds() || notified() != 5 {
 		t.Fatalf("retry with a working notifier = %+v notices %+v, %d watch_notified", status, status.Notices, notified())
 	}
 	for range 3 {
@@ -461,7 +462,7 @@ func TestFlowHealthRoundRunsTheDropStreakCheckAndRecordsNotifierFailures(t *test
 	a, deps, loop := droppedSliceFixture(t, targets, nil)
 	eng := deps.eng
 	status := runFlowHealthLoop(t, a, deps, loop)
-	if status.State != "healthy" || status.Summary != "1 of 3 checks on, 1 findings" || status.Notices == nil || status.Notices.Sent != 1 || status.Notices.Failed != 1 ||
+	if status.State != "healthy" || status.Summary != "1 of 4 checks on, 1 findings" || status.Notices == nil || status.Notices.Sent != 1 || status.Notices.Failed != 1 ||
 		!strings.Contains(status.Notices.LastError, "notifier broken for #oncall") {
 		t.Fatalf("status = %+v notices %+v", status, status.Notices)
 	}
@@ -748,7 +749,7 @@ func TestStoppedLoopsOffByDefaultFiresNothing(t *testing.T) {
 	deps.health.Register([]supervise.Loop{loop})
 	seq := deps.eng.LastSeq()
 	status := runFlowHealthLoop(t, a, deps, loop)
-	if status.Summary != "0 of 3 checks on, 0 findings" || status.FlowHealth[0].Enabled || len(status.FlowHealth[0].Findings) != 0 || deps.eng.LastSeq() != seq {
+	if status.Summary != "0 of 4 checks on, 0 findings" || status.FlowHealth[0].Enabled || len(status.FlowHealth[0].Findings) != 0 || deps.eng.LastSeq() != seq {
 		t.Fatalf("status = %+v", status)
 	}
 }
@@ -942,7 +943,7 @@ func TestFlowHealthStageAgeRoundCountsFindingsTheCapHeldBackAndReachesThemOnceTh
 	now = now.Add(2 * time.Hour)
 	seq := deps.eng.LastSeq()
 	status := runFlowHealthLoop(t, a, deps, loop)
-	want := fmt.Sprintf("1 of 3 checks on, %d findings, 1 held back by the %d-per-round cap", stuck, flow.MaxFlowFindingsPerBatch)
+	want := fmt.Sprintf("1 of 4 checks on, %d findings, 1 held back by the %d-per-round cap", stuck, flow.MaxFlowFindingsPerBatch)
 	if first := flowHealthNotices(t, deps.eng, seq); status.Summary != want || len(first) != flow.MaxFlowFindingsPerBatch {
 		t.Fatalf("first round = %q, %d notified", status.Summary, len(first))
 	}
@@ -951,12 +952,100 @@ func TestFlowHealthStageAgeRoundCountsFindingsTheCapHeldBackAndReachesThemOnceTh
 	seq = deps.eng.LastSeq()
 	status = runFlowHealthLoop(t, a, deps, loop)
 	second := flowHealthNotices(t, deps.eng, seq)
-	if want := fmt.Sprintf("1 of 3 checks on, %d findings", stuck); status.Summary != want || len(second) != 1 {
+	if want := fmt.Sprintf("1 of 4 checks on, %d findings", stuck); status.Summary != want || len(second) != 1 {
 		t.Fatalf("second round = %q, notified %+v", status.Summary, second)
 	}
 	now = now.Add(time.Minute)
 	seq = deps.eng.LastSeq()
 	if status = runFlowHealthLoop(t, a, deps, loop); len(flowHealthNotices(t, deps.eng, seq)) != 0 || strings.Contains(status.Summary, "held back") {
 		t.Fatalf("third round = %q", status.Summary)
+	}
+}
+
+func TestFlowHealthNoRunnerRoundNotifiesOnceOpensNoItemAndClearsWhenAnInstanceFileDispatcherCanClaim(t *testing.T) {
+	sink := filepath.Join(t.TempDir(), "notice.json")
+	cfg, err := instance.ParseWith([]byte(`{"version":1,"actor":"example","commands":[` +
+		`{"name":"chat","kind":"notify","command":["sh","-c","cat > ` + sink + `"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := cfg.LoopPolicy(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	engineConfig := flow.DefaultConfig()
+	engineConfig.Operators, engineConfig.Loops = []string{"operator"}, registry
+	eng, err := flow.NewEngine(t.Context(), engineConfig, store.NewMemory(), clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{out: io.Discard, errOut: io.Discard, now: clock, client: &api.Client{}}
+	assignedOnly := instance.Config{Workstreams: []instance.Workstream{{Name: "default", Dispatch: []instance.Dispatcher{{Name: "hosted", Runner: "platform", Stage: "execute", Assigned: true}}}}}
+	deps := &flowHealthDeps{eng: eng, health: supervise.NewHealth(nil, nil), registry: registry, boardURL: "https://board.example.com", dispatchers: fileDispatcherSpecs(assignedOnly)}
+	ctx := t.Context()
+	if _, err := eng.SetWorkstreamNotify(ctx, "operator", "", "default", []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.SetWorkstreamFlowHealth(ctx, "operator", "", "default", flow.PartialFlowHealth{NoRunner: flow.PartialFlowHealthCheck{Enabled: new(true)}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.SyncBacklog(ctx, "test", "", "", []flow.BacklogItem{{Ref: "acme/app#7", Title: "Export", Owner: "pat"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.StartPlan(ctx, "test", "", "", "I1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.ProposePlan(ctx, "test", "", "I1", []flow.SliceSpec{{Title: "one", Repo: "acme/app", Approvers: []string{"rev"}}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.ApprovePlan(ctx, "pat", "", "I1", nil); err != nil {
+		t.Fatal(err)
+	}
+	a.flowHealth = deps
+	loops := a.instanceLoops(instance.Config{Actor: "example", Workstreams: []instance.Workstream{{Name: "default"}}})
+	deps.health.Register(loops)
+
+	status := runFlowHealthLoop(t, a, deps, loops[0])
+	check := status.FlowHealth[3]
+	summary := "acme/app#7 slice 1 parked and unassigned, and every Execute dispatcher takes assigned work only"
+	if status.State != "healthy" || status.Summary != "1 of 4 checks on, 1 findings" || check.Name != flow.FlowCheckNoRunner || len(check.Findings) != 1 ||
+		check.Findings[0].Key != "I1.1" || check.Findings[0].Summary != summary || check.Findings[0].Tier != 1 {
+		t.Fatalf("status = %+v", status)
+	}
+	if status.Notices == nil || status.Notices.Sent != 1 {
+		t.Fatalf("notices = %+v", status.Notices)
+	}
+	var sent watchNotification
+	if data, err := os.ReadFile(sink); err != nil || json.Unmarshal(data, &sent) != nil {
+		t.Fatal(string(data), err)
+	}
+	if sent.Watcher != flow.FlowHealthSource || sent.Component != "default" || sent.OpenedItem || sent.Link != "https://board.example.com/?workstream=default" ||
+		sent.Text != "default: "+summary+" (tier 1). Flow health opened no Backlog item. https://board.example.com/?workstream=default" {
+		t.Fatalf("notification = %+v", sent)
+	}
+
+	now = now.Add(time.Hour)
+	status = runFlowHealthLoop(t, a, deps, loops[0])
+	if len(status.FlowHealth[3].Findings) != 1 || status.Notices.Sent != 1 {
+		t.Fatalf("a held finding notified again: %+v %+v", status.FlowHealth[3], status.Notices)
+	}
+	var items int
+	eng.View(func(s *flow.State) { items = len(s.Items) })
+	if items != 1 {
+		t.Fatalf("a notify-only no_runner finding opened %d items", items-1)
+	}
+
+	assignedOnly.Workstreams[0].Dispatch[0].Assigned = false
+	deps.dispatchers = fileDispatcherSpecs(assignedOnly)
+	status = runFlowHealthLoop(t, a, deps, loops[0])
+	if len(status.FlowHealth[3].Findings) != 0 || status.State != "healthy" {
+		t.Fatalf("after an instance-file dispatcher can claim = %+v", status)
+	}
+	held := true
+	eng.View(func(s *flow.State) { held = s.HoldsFlowFindings("default", flow.FlowCheckNoRunner) })
+	if held {
+		t.Fatal("the cleared finding is still held")
 	}
 }

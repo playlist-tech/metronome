@@ -669,6 +669,7 @@ type releaseDone struct {
 	By             string          `json:"by"`
 	RunID          string          `json:"run_id,omitempty"`
 	Signoff        string          `json:"signoff,omitempty"`
+	SignoffLink    string          `json:"signoff_link,omitempty"`
 	PlannedRelease string          `json:"planned_release,omitempty"`
 	ExpectedWait   *ReleaseWaitRef `json:"expected_wait,omitempty"`
 }
@@ -745,7 +746,7 @@ func (e *Engine) ReportReleaseWithConfirmation(ctx context.Context, actor, reque
 			}
 		case report.paused():
 		default:
-			d.finishRelease(it, r.ID, "", nil)
+			d.finishRelease(it, r.ID, "", "", nil)
 		}
 		return nil
 	})
@@ -794,8 +795,8 @@ func (d *decider) reportSliceRelease(ctx context.Context, r *Run, report Release
 	return nil
 }
 
-func (d *decider) finishRelease(it *Item, runID, signoff string, expected *ReleaseWaitRef) {
-	d.emit(EvReleaseDone, releaseDone{ItemID: it.ID, By: d.actor, RunID: runID, Signoff: signoff, ExpectedWait: expected, DroppedSlices: d.s.droppedSlices(it, "")})
+func (d *decider) finishRelease(it *Item, runID, signoff, signoffLink string, expected *ReleaseWaitRef) {
+	d.emit(EvReleaseDone, releaseDone{ItemID: it.ID, By: d.actor, RunID: runID, Signoff: signoff, SignoffLink: signoffLink, ExpectedWait: expected, DroppedSlices: d.s.droppedSlices(it, "")})
 	if it.HoldsRelease || it.ReleaseWake.IsZero() {
 		d.fillReleaseSlot(it.Workstream)
 	}

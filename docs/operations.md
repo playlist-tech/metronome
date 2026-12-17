@@ -229,6 +229,13 @@ release sign-off ask, which finishes the release as signed off when answered. Up
 release runner can report either outcome. To roll back across that event boundary, stop the upgraded service and
 restore a pre-upgrade backup before starting the older binary.
 
+`release_done` carrying `signoff_link` and `planned_release_signed_off` carrying `link`, written when an owner sends
+an evidence link with a release sign-off (`POST /v1/flags/{id}/resolve` or `POST /v1/releases/{id}/signoff`), are
+also forward-only: an older binary ignores the field and replays the sign-off without its link, so the finish, who
+signed and the basis are unchanged and only the link is lost. Nothing writes the field unless a link is sent. To keep
+the links across a roll back, stop the upgraded service and restore a pre-upgrade backup before starting the older
+binary, losing subsequent writes.
+
 `review_rework_requested` carrying `trigger: checks_failed`, written when the GitHub poller adds open trusted review
 feedback to a waiting failed-checks rework, is also forward-only: an older binary replays it as an ordinary
 `review_comments` rework, which drops the slice's failed-checks reason, failed head and loop-guard state, and rebuilds

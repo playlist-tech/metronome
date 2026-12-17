@@ -24,6 +24,7 @@ const (
 type FinishedRelease struct {
 	Run         string `json:"run,omitempty"`
 	SignedOffBy string `json:"signed_off_by,omitempty"`
+	SignoffLink string `json:"signoff_link,omitempty"`
 }
 
 type FinishedDrop struct {
@@ -213,7 +214,7 @@ func finishedEntry(st *flow.State, item flow.Item) FinishedEntry {
 	entry := FinishedEntry{Item: item, At: finish.At, How: st.FinishHow(&item), Basis: st.FinishBasis(&item), By: finish.By}
 	switch finish.How {
 	case flow.FinishReleased:
-		entry.Released = &FinishedRelease{Run: finish.Release, SignedOffBy: finish.SignedOffBy}
+		entry.Released = &FinishedRelease{Run: finish.Release, SignedOffBy: finish.SignedOffBy, SignoffLink: finish.SignoffLink}
 	case flow.FinishDropped:
 		entry.Dropped = &FinishedDrop{By: finish.By, Reason: finish.Reason}
 	}
