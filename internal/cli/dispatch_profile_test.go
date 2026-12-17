@@ -538,7 +538,8 @@ func TestDispatchProfileFailureLimitNamesThresholdRun(t *testing.T) {
 	})
 	writeRemote(e, "R2-go", "")
 	waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "execute stopped itself: ") })
-	if record := profileStopRecord(t, cmd.errOut.String(), "execute"); !strings.HasPrefix(record, "failure limit reached by run R2 (1/1") || !strings.HasSuffix(record, "; 1 runs still running") {
+	if record := profileStopRecord(t, cmd.errOut.String(), "execute"); !strings.HasPrefix(record, "failure limit reached by run R2 (1/1") ||
+		!strings.HasSuffix(record, "; gave up: command exited 1); 1 runs still running") {
 		t.Fatal(record)
 	}
 	assertProfileRunning(t, cmd)

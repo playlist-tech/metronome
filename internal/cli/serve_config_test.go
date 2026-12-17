@@ -657,7 +657,7 @@ func TestServeAnonymousDispatchDiagnostic(t *testing.T) {
 			waitFor(t, func() bool {
 				return anonymous.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].State == "stopped"
 			})
-			want := "stopped after 1 consecutive failed runs; last: R1 (" + test.detail + "); fix the command and restart"
+			want := "stopped after 1 consecutive failed runs; last: R1 (" + test.detail + "; gave up: command exited 3); fix the command and restart"
 			if got := configLoops(board)[0].LastError; got != want {
 				t.Fatalf("anonymous board LastError = %q, want %q", got, want)
 			}

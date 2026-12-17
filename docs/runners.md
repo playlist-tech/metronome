@@ -2066,9 +2066,18 @@ After `--max-failures` consecutive failures (default 3), stop taking
 work, drain outstanding runs and exit 1. Fix the command before restarting. Under [serve](configuration.md),
 that dispatcher stays stopped until service restart or a changed stored setting after its runs drain; other loops continue.
 
+When the failed run recorded a give-up reason, the loop error (`run RN failed (CLOSE, DETAIL; gave up: REASON);
+N/M consecutive failures`), the stop message (`stopped after N consecutive failed runs; last: RN (CLOSE, DETAIL;
+gave up: REASON); fix the command and restart`) and the `stopped dispatching for runner ...` stderr line all show
+it. The reason is the run's stored, redacted give-up reason, the same text the board shows for that run, not a
+re-reading of command stderr. Loop health keeps each message within 300 runes by shortening the reason, ending it
+with `…`; the run ID and failure counts always stay visible. A failed run with no recorded reason keeps the
+messages without `; gave up: ...`. The reason does not change which runs count as failures, the failure limit or
+the backoff between claims.
+
 For a dispatched run's real nonzero exit, loop health can show the last non-blank stderr line. Redaction
 checks the whole line and omits it if it contains a secret. The displayed diagnostic is at most 160 runes,
-including any truncation ellipsis. It is visible to anonymous board readers when anonymous reads are on.
+including any truncation ellipsis, and leaves room for a recorded give-up reason. It is visible to anonymous board readers when anonymous reads are on.
 Command stderr does not reach the event log.
 
 SIGINT or SIGTERM stops new claims and drains children, including an in-flight claim. Signal again to send
@@ -2398,12 +2407,13 @@ terminates child process groups and stops remote polling, and the third stops cl
 Each self-stopped stage immediately writes one stderr record with secrets redacted, for example:
 
 ```text
-execute: metronome dispatch: stage execute stopped itself: failure limit reached by run R2 (3/3 consecutive failures; last: released); 1 runs still running
+execute: metronome dispatch: stage execute stopped itself: failure limit reached by run R2 (3/3 consecutive failures; last: released, command exited 1; gave up: command exited 1); 1 runs still running
 execute: metronome dispatch: stage execute stopped itself: claim refused (POST /v1/claims: 403 Forbidden); this claim returned no run; 0 runs still running
 ```
 
 The named run is the completion that crossed the failure limit in the order dispatch processed completions,
-which can differ from the order children exited. The running count excludes that completion.
+which can differ from the order children exited. The running count excludes that completion. `last:` gives that
+run's close reason and error, followed by `; gave up: REASON` when the run recorded a give-up reason.
 
 After all stages finish, dispatch writes one unprefixed stderr summary in stage order (`plan`, `execute`,
 `release`), omitting unconfigured stages:

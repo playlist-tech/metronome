@@ -301,6 +301,27 @@ type finishedRun struct {
 	closed, leftOpen                     bool
 	stoppedByServer, supersededCleanExit bool
 	stderr, remoteState, remoteReason    string
+	giveUpReason                         string
+}
+
+const (
+	dispatchGiveUpLabel        = "; gave up: "
+	dispatchMessageRunes       = 300
+	dispatchGiveUpReserveRunes = 80
+)
+
+func capGiveUpReason(reason string, room int) string {
+	if runes := []rune(reason); len(runes) > room {
+		return string(runes[:room-1]) + "…"
+	}
+	return reason
+}
+
+func withGiveUpReason(detail, reason string) string {
+	if reason == "" {
+		return detail
+	}
+	return detail + dispatchGiveUpLabel + reason
 }
 
 func failureMessages(reporter *supervise.Reporter, redact func(string) string, result finishedRun, failures, maxFailures int) (failing, stopped string) {
@@ -315,15 +336,22 @@ func failureMessages(reporter *supervise.Reporter, redact func(string) string, r
 	} else if status, ok := result.err.(exitStatus); ok && status > 0 {
 		lead, raw = ": ", result.stderr
 	}
+	giveUp := flow.DisplayGiveUpReason(result.giveUpReason)
+	reserve := 0
+	if giveUp != "" {
+		reserve = utf8.RuneCountInString(dispatchGiveUpLabel) + min(utf8.RuneCountInString(giveUp), dispatchGiveUpReserveRunes)
+	}
 	withDiagnostic := func(format func(string) string) string {
-		budget := min(160-utf8.RuneCountInString(prefix), 300-utf8.RuneCountInString(format(baseDetail))-utf8.RuneCountInString(lead))
-		if diagnostic, ok := reporter.Diagnostic(raw, budget); ok {
-			message := format(baseDetail + lead + diagnostic)
-			if reporter.Shows(message, ": "+diagnostic+")") {
-				return message
-			}
+		shown := detail
+		budget := min(160-utf8.RuneCountInString(prefix), dispatchMessageRunes-utf8.RuneCountInString(format(baseDetail))-utf8.RuneCountInString(lead)-reserve)
+		if diagnostic, ok := reporter.Diagnostic(raw, budget); ok && reporter.Shows(format(baseDetail+lead+diagnostic), ": "+diagnostic+")") {
+			shown = baseDetail + lead + diagnostic
 		}
-		return format(detail)
+		room := dispatchMessageRunes - utf8.RuneCountInString(format(shown+dispatchGiveUpLabel))
+		if giveUp == "" || room < 2 {
+			return format(shown)
+		}
+		return format(withGiveUpReason(shown, capGiveUpReason(giveUp, room)))
 	}
 	return withDiagnostic(func(detail string) string {
 			return fmt.Sprintf("run %s failed (%s); %d/%d consecutive failures", result.id, detail, failures, maxFailures)
@@ -372,7 +400,7 @@ func (a app) dispatchRun(ctx context.Context, id string, runChild func(*app) (ru
 	}
 	return finishedRun{id: id, reason: reason, err: err, closed: run.Closed || result.action != "",
 		supersededCleanExit: result.childExitedZero && result.supersededClose && result.wrapperErr == nil && flushErr == nil && readErr == nil && run.ID == id && run.Closed,
-		stderr:              result.stderr, remoteState: result.remoteState, remoteReason: result.remoteReason}
+		stderr:              result.stderr, remoteState: result.remoteState, remoteReason: result.remoteReason, giveUpReason: run.GiveUpReason}
 }
 
 func (a app) dispatchRuns(ctx context.Context, config instance.Dispatcher, options runOptions, signals <-chan os.Signal, hooks *stageHooks) error {
@@ -515,9 +543,10 @@ func (a app) dispatchRuns(ctx context.Context, config instance.Dispatcher, optio
 		}
 		if failures >= config.MaxFailures {
 			reason := "failure limit reached by run " + result.id
-			stop(stopFailureLimit, reason, fmt.Sprintf("%s (%d/%d consecutive failures; last: %s); %d runs still running", reason, failures, config.MaxFailures, detail, running))
+			last := withGiveUpReason(detail, flow.DisplayGiveUpReason(result.giveUpReason))
+			stop(stopFailureLimit, reason, fmt.Sprintf("%s (%d/%d consecutive failures; last: %s); %d runs still running", reason, failures, config.MaxFailures, last, running))
 			reporter.Stopped(errors.New(stopped))
-			fmt.Fprintf(a.errOut, "metronome dispatch: stopped dispatching for runner %s (%s) after %d consecutive failed runs; last: %s (%s); fix the command and start dispatch again\n", options.runner, options.stage, failures, result.id, detail)
+			fmt.Fprintf(a.errOut, "metronome dispatch: stopped dispatching for runner %s (%s) after %d consecutive failed runs; last: %s (%s); fix the command and start dispatch again\n", options.runner, options.stage, failures, result.id, last)
 			stopErr = errors.Join(errDispatchStopped, exitStatus(1))
 			return
 		}
