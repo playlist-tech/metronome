@@ -2626,6 +2626,19 @@ func (d *decider) tick() {
 			d.emit(EvAmendParked, amendConfirmation{ItemID: it.ID, Reason: reason})
 		}
 	}
+	parkItemHeld := func(it *Item, f *Flag) {
+		if it.Status == ItemExecuting && it.Amend != nil && it.HoldsPlan {
+			if run := d.s.Runs[it.PlanRunID]; run != nil && d.now.Before(run.LeaseUntil) {
+				d.emit(EvRunClosed, runClosed{RunID: run.ID, Reason: CloseSuperseded})
+			}
+		}
+		parked[it.ID] = true
+		if it.Amend != nil {
+			d.emit(EvAmendParkedHeld, amendParkedHeld{amendConfirmation: amendConfirmation{ItemID: it.ID, Reason: "an amend ask timed out"}, FlagID: f.ID})
+			return
+		}
+		d.emit(EvItemParkedHeld, itemParkedHeld{ItemID: it.ID, FlagID: f.ID})
+	}
 	parkAs := func(sl *Slice, event string, payload any) {
 		if !parked[sl.ID] && !d.remoteHoldPending(Subject{Kind: SubjectSlice, ID: sl.ID}) {
 			parked[sl.ID] = true
@@ -2718,6 +2731,12 @@ func (d *decider) tick() {
 		if sl := d.s.Slices[f.Subject.ID]; f.Subject.Kind == SubjectSlice && sl != nil && sl.Status == SliceFlagged && !d.s.askBasisMoved(f) {
 			parkHeld(sl, f)
 			continue
+		}
+		if f.Subject.Kind == SubjectItem && d.s.itemAskParksHeld(f) {
+			if it := d.s.Items[f.Subject.ID]; !parked[it.ID] && !d.remoteHoldPending(f.Subject) {
+				parkItemHeld(it, f)
+				continue
+			}
 		}
 		d.markClosed(f.ID)
 		d.emit(EvFlagTimedOut, flagRef{FlagID: f.ID})

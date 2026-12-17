@@ -387,6 +387,9 @@ func (s *State) tickWouldCloseFlag(f *Flag, now time.Time, cfg Config) bool {
 		return true
 	}
 	if f.answerTimedOut(now) {
+		if f.Subject.Kind == SubjectItem && s.itemAskParksHeld(f) {
+			return false
+		}
 		sl := s.Slices[f.Subject.ID]
 		return f.Subject.Kind != SubjectSlice || sl == nil || sl.Status != SliceFlagged || s.askBasisMoved(f)
 	}

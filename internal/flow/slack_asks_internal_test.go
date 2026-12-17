@@ -114,9 +114,9 @@ func TestSlackTickInvalidationParity(t *testing.T) {
 									t.Fatal(err)
 								}
 								actual[p.FlagID] = true
-							case EvItemParked:
+							case EvItemParked, EvItemParkedHeld:
 								itemParked = true
-							case EvAmendParked:
+							case EvAmendParked, EvAmendParkedHeld:
 								amendParked = true
 							}
 						}

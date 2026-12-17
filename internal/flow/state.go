@@ -3,6 +3,7 @@ package flow
 import (
 	"cmp"
 	"container/heap"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -609,13 +610,63 @@ func (f *Flag) answerTimedOut(now time.Time) bool {
 }
 
 func (s *State) askBasisMoved(f *Flag) bool {
-	sl := s.Slices[f.Subject.ID]
-	if f.Subject.Kind != SubjectSlice || sl == nil {
+	switch f.Subject.Kind {
+	case SubjectSlice:
+		sl := s.Slices[f.Subject.ID]
+		if sl == nil {
+			return false
+		}
+		it := s.Items[sl.ItemID]
+		return sl.CriteriaRevision != f.raisedBasis.sliceCriteria || it.CriteriaRevision != f.raisedBasis.itemCriteria ||
+			it.planChangedSeq > f.raisedBasis.seq
+	case SubjectItem:
+		it := s.Items[f.Subject.ID]
+		return it != nil && (it.CriteriaRevision != f.raisedBasis.itemCriteria || it.planChangedSeq > f.raisedBasis.seq)
+	}
+	return false
+}
+
+func (s *State) parkAskHeld(flagID, itemID string, at time.Time) error {
+	f := s.Flags[flagID]
+	if f == nil {
+		return errUnknown("flag", flagID)
+	}
+	if f.Subject != (Subject{Kind: SubjectItem, ID: itemID}) {
+		return fmt.Errorf("flag %s is not an ask on item %s", flagID, itemID)
+	}
+	f.ParkedAt = at
+	return nil
+}
+
+// itemAskHeld reports whether the item's work is parked behind an open answer ask.
+func (s *State) itemAskHeld(it *Item) bool {
+	for _, f := range s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID}) {
+		if !f.ParkedAt.IsZero() {
+			return true
+		}
+	}
+	return false
+}
+
+// itemAskParksHeld reports whether a timed-out answer ask on an item parks the item's plan or amend work
+// behind the ask instead of closing it.
+func (s *State) itemAskParksHeld(f *Flag) bool {
+	if f.Subject.Kind != SubjectItem || s.askBasisMoved(f) {
 		return false
 	}
-	it := s.Items[sl.ItemID]
-	return sl.CriteriaRevision != f.raisedBasis.sliceCriteria || it.CriteriaRevision != f.raisedBasis.itemCriteria ||
-		it.planChangedSeq > f.raisedBasis.seq
+	it := s.Items[f.Subject.ID]
+	if it == nil {
+		return false
+	}
+	switch it.Status {
+	case ItemPlanning:
+		return len(it.Proposal) == 0
+	case ItemExecuting:
+		return it.Amend != nil && !it.AmendPending()
+	case ItemReady:
+		return s.itemAskHeld(it)
+	}
+	return false
 }
 
 type State struct {
