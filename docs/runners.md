@@ -2987,13 +2987,16 @@ most 500 bytes. `ask`, `link` and `wake` are refused on `released` and `failed`,
 only `released` and `failed`.
 
 A `waiting` report closes the run, raises no ask and frees the item's Release slot. The item is not
-claimable until the wake time; a claim after it takes a free Release slot again, and is refused while every
-slot is held. A `needs_person` report closes the run and raises one decide ask to the item owner; the item
+claimable until the wake time. Once the wake has passed, the item is offered the next freed or free Release
+slot before any item that has not started releasing; several woken releases are served in ascending wake-time
+order, ties broken by item ID, and never beyond the Release limit. A claim after the wake can also take a free
+slot itself, and is refused while every slot is held. A `needs_person` report closes the run and raises one decide ask to the item owner; the item
 keeps its slot and is claimed again once the ask is answered. If the item already has an open ask, no second
 ask is raised. Neither outcome is a failed release: there is no failed-release ask or choice menu, no stall
 is counted, nothing is signed off and the item does not finish. Neither records an approval of the external
 gate. The board shows a waiting release as `waiting` in `release_wait`, and `metronome board` as
-`release waiting until TIME` or `release needs a person: ASK`. The board's **Next step** offers
+`release waiting until TIME` or `release needs a person: ASK`. While every Release slot is held and the
+item holds none, the `release_wait` text says it is waiting for a free Release slot; its kind stays `waiting`. The board's **Next step** offers
 `metronome release-done ITEM` until the wake time and the release claim command after it, with finishing by
 hand as the alternative, and the activity feed shows the report as waiting or as needing a person.
 
@@ -3026,7 +3029,8 @@ through Release too; they finish on a successful release report without sign-off
 items at their last merge. Final PR approval fixes the path: switching to `none` leaves items already
 in or waiting for Release on that path. Open release runs can still report and raise the owner's sign-off
 ask at tiers 2 and 3. Switching away from `none` does not reroute items approved under it.
-A tick fills free Release slots from items already awaiting Release, ordered by rank and then item ID.
+A tick fills free Release slots first from woken releases, ordered by wake time and then item ID, and then
+from items already awaiting Release, ordered by rank and then item ID.
 Startup application holds admission until the first tick after startup completes, whether scheduled,
 explicit, or implicit before a command such as a claim. At runtime, raising a workstream's Release limit
 explicitly, including by inheriting a higher limit, fills slots in that command. Lowering the limit does
