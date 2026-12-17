@@ -205,6 +205,14 @@ ask open. Take a backup and upgrade standby readers before upgrading the writer.
 boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
 subsequent writes.
 
+`base_rework_settled {slice_id, head_sha}` is also forward-only: an older binary fails replay with an "unknown
+event type" error, and an older standby reader cannot take over a log containing it. No setting turns it on: the
+GitHub poller writes it when a PR that last read as conflicting with or behind its base reads mergeable again at
+the same head. The same release adds `run_cap` to `pr_rework_requested` and a `base_retries` kind on
+`rework_stopped`; an older binary ignores the field and replays the stop without its hold. Take a backup and
+upgrade standby readers before upgrading the writer. To roll back across that event boundary, stop the upgraded
+service and restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
+
 `slice_release_pending`, `slice_release_done`, `release_slot_held` and `release_slot_freed` are also
 forward-only: an older binary fails replay with an "unknown event type" error once any of them is recorded.
 They are written only while `release.slice_gate` is on. To roll back across that event boundary, stop the upgraded service and
