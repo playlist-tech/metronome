@@ -40,6 +40,7 @@ type FeatureFlagRun struct {
 	ReportedBy      string             `json:"reported_by,omitempty"`
 	ReportedAt      time.Time          `json:"reported_at,omitzero"`
 	FailureFlag     string             `json:"failure_flag,omitempty"`
+	StepFlag        string             `json:"step_flag,omitempty"`
 }
 
 type featureFlagQueued struct {
@@ -60,6 +61,7 @@ type featureFlagReported struct {
 	Result      FeatureFlagResult `json:"result"`
 	ConfirmedBy string            `json:"confirmed_by,omitempty"`
 	FailureFlag string            `json:"failure_flag,omitempty"`
+	StepFlag    string            `json:"step_flag,omitempty"`
 	Refused     string            `json:"refused,omitempty"`
 }
 
@@ -268,6 +270,9 @@ func (d *decider) queueFeatureFlags() {
 				if action == FeatureFlagChange {
 					request.Change = &FeatureFlagChangeSpec{On: new(true)}
 				}
+				if action == FeatureFlagCreate && it.Rollout != nil && it.Rollout.Flag == key {
+					request.Variations = slices.Clone(it.Rollout.Variations)
+				}
 				p := featureFlagQueued{ID: fmt.Sprintf("FF%d", len(d.s.FeatureFlagRuns)+len(queued)), Workstream: it.Workstream, ItemID: it.ID, Point: point.point, Occurrence: point.occurrence, Request: request, DependentsWait: setting.DependentsWait, DeclaredProject: declaredProject}
 				if ws.featureFlagConfirm(action, environment) {
 					p.ConfirmFlag = d.raiseFlagUntil(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, fmt.Sprintf(
@@ -415,10 +420,15 @@ type featureFlagReady struct {
 // provider's registered command, and reports each under a request ID derived from the action, so a retry replays.
 func (e *Engine) RunFeatureFlags(ctx context.Context, actor, workstream string, provider FeatureFlagProvider, credential string, run func(request []byte, credential string) ([]byte, error)) (int, error) {
 	var ready []featureFlagReady
+	var audiencesErr error
 	e.View(func(s *State) {
 		ws := s.Workstreams[workstream]
 		if ws == nil {
 			return
+		}
+		// The bound publisher's audiences param is the provider's settings mapping each audience to an existing group.
+		if bound := ws.featureFlagPublisher(); bound != nil && provider.Audiences == nil {
+			provider.Audiences, audiencesErr = ParseFeatureFlagAudiences(bound.Params["audiences"])
 		}
 		for _, r := range s.sortedFeatureFlagRuns() {
 			if r.Workstream != workstream || r.Result != nil || s.featureFlagItemDropped(r) {
@@ -443,6 +453,9 @@ func (e *Engine) RunFeatureFlags(ctx context.Context, actor, workstream string, 
 		} else {
 			if ws := e.state.Workstreams[workstream]; ws != nil {
 				next.run.Request, next.refusal = ws.featureFlagRunRequest(provider.Name, *current)
+			}
+			if c := next.run.Request.Change; next.refusal == "" && audiencesErr != nil && c != nil && c.Audience != "" {
+				next.refusal = fmt.Sprintf("feature_flag provider %s audiences setting is unreadable: %v", provider.Name, audiencesErr)
 			}
 			if e.featureFlagsCalling == nil {
 				e.featureFlagsCalling = map[string]bool{}
@@ -511,7 +524,11 @@ func (e *Engine) ReportFeatureFlag(ctx context.Context, actor, requestID, id, pr
 		if result.Action != run.Request.Action || result.Validate() != nil || stopped != "" && result.Verdict == VerdictDone {
 			result = featureFlagFailed(run.Request.Action, fmt.Sprintf("feature_flag provider %s returned an incomplete or mismatched result for %s", provider, id), nil)
 		}
+		result = featureFlagTargetingChecked(provider, result, nil)
 		reported := featureFlagReported{ID: id, Provider: provider, Result: result, ConfirmedBy: by, Refused: refusal}
+		if it := d.s.Items[run.ItemID]; it != nil && result.Succeeded() && result.State == FeatureFlagUnsummarised {
+			reported.StepFlag = d.featureFlagStepFlag(it, run)
+		}
 		if it := d.s.Items[run.ItemID]; it != nil && !result.Succeeded() {
 			reported.FailureFlag = d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, fmt.Sprintf(
 				"feature_flag %s %s of %s in %s (%s, %s) failed: %s. It does not run again; answer once you have handled it.", id, run.Request.Action, run.Request.Key, run.Request.Environment, run.Point, run.Occurrence, result.Summary))
@@ -519,6 +536,19 @@ func (e *Engine) ReportFeatureFlag(ctx context.Context, actor, requestID, id, pr
 		d.emit(EvFeatureFlagReported, reported)
 		return nil
 	})
+}
+
+// featureFlagStepFlag returns the one owner confirmation for run's step when a read cannot be summarised as audience
+// and percentage, raising it only if no action of the same step has raised it, so repeats add no ask.
+func (d *decider) featureFlagStepFlag(it *Item, run *FeatureFlagRun) string {
+	for _, other := range d.s.sortedFeatureFlagRuns() {
+		if other.StepFlag != "" && other.Workstream == run.Workstream && other.ItemID == run.ItemID && other.Point == run.Point && other.Occurrence == run.Occurrence {
+			return other.StepFlag
+		}
+	}
+	return d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, fmt.Sprintf(
+		"feature_flag %s read of %s in %s (%s, %s): exposure %s, because of targeting Metronome did not add. Confirm the step once you have checked exposure yourself.",
+		run.ID, run.Request.Key, run.Request.Environment, run.Point, run.Occurrence, FeatureFlagUnsummarised))
 }
 
 func (s *State) applyFeatureFlagRun(e Event) error {
@@ -546,7 +576,7 @@ func (s *State) applyFeatureFlagRun(e Event) error {
 			return errUnknown("feature_flag action", p.ID)
 		}
 		result := p.Result
-		run.Result, run.Provider, run.ConfirmedBy, run.FailureFlag, run.Refused, run.ReportedBy, run.ReportedAt = &result, p.Provider, p.ConfirmedBy, p.FailureFlag, p.Refused, e.Actor, e.At
+		run.Result, run.Provider, run.ConfirmedBy, run.FailureFlag, run.StepFlag, run.Refused, run.ReportedBy, run.ReportedAt = &result, p.Provider, p.ConfirmedBy, p.FailureFlag, p.StepFlag, p.Refused, e.Actor, e.At
 		s.updateFeatureFlagRecords(run, e)
 	}
 	return nil

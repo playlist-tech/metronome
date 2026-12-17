@@ -410,6 +410,7 @@ func (s *State) Apply(e Event) error {
 			sl.ReviewHoldGen++
 		}
 	}
+	s.clockCycle(e)
 	s.markStages(e.At)
 	s.markMoves(e.At)
 	s.seen[e.ID] = struct{}{}

@@ -616,6 +616,7 @@ Workstreams choose these readiness policies with `workstream set`:
 - Base-red checks (always on): when every failing required check at the head is also red on the PR's base branch, Metronome raises one `decide` ask to the item owner, deduplicated per base head and check (another check turning red on both replaces it with one naming all of them), and queues no rerun and no rework while the base stays red. The ask clears when the base check turns green or absent, the head's required checks turn green, or the PR head moves. A check red on the head but green or absent on the base is the PR's and takes the usual rerun and rework paths; only a conclusive base failure counts as red, so a base run that was cancelled, timed out, went stale or needs action (or a commit status in `ERROR`) leaves the PR's failure on those usual paths. A base result that is still running waits, and once Metronome has seen it running for 15 minutes, counted from the first poll that saw it at that base head (not from when the head or base check started), Metronome holds the head as for a red base, raises one `decide` ask to the item owner naming the running checks (replaced by the base-red ask if the base turns red, cleared when it turns green or absent or the head moves) and poll health names the PR. A queued or running re-run of a failed base check counts as running, not red. When a rework run pushed a still-red head and ended, the rework loop guard raises its one `decide` ask for that head instead: at once if the base is red, or after the base has been running for 15 minutes since the run ended. If the base result cannot be read, nothing is rerun or queued, poll health names the PR and the item owner gets the one incomplete-report ask.
 
 - Settle rule (always on): A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, or the provider's report of a failing required check is incomplete, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR.
+- Cycle time (always on, read-only): each slice in the board data carries `cycle_time`, the time from its PR being recorded open to its first move into review, split into `waiting_on_ci_seconds` (a recorded head waiting for its checks result), `rework_runs_seconds` (from red checks or a rework request to the next head, or to the rework being cleared at the same head, which returns the slice to waiting on CI) and `reruns_seconds` (from a rerun request before review or by the rework loop guard to the next checks result or head). Time Metronome cannot attribute is kept in `unattributed_seconds` and never added to the split: while the provider's report of a failing required check is incomplete (which also sets `incomplete_read`), during a base-red hold or a loop-guard ask, and from green checks until review readiness. When a base-red hold or an incomplete report clears, the time goes back to an open loop-guard ask, else to an incomplete report or hold still raised, else to the rework run or rerun the hold interrupted, and only otherwise to waiting on CI. While a slice is not yet in review, `phase` and `phase_since` name what it is waiting on now. It is derived from events already in the log and changes no decision on this page. See PR cycle time in [SPEC section 2.7](../SPEC.md#27-monitor).
 - `--rework-run-cap N` (default `2`): after N consecutive rework runs leave the same required checks failing with the same failure signature, whether or not they pushed commits, no further rework run is claimed and the item owner gets one `decide` ask naming the checks, the signature, the head and the run count. It clears when the failing set changes, the checks go green or the owner answers. If the failure signature or run count cannot be read after a counted run, rework stops with one ask as well (on a rework path the settle rule holds an unreadable required set before any failure is recorded, so that hold raises no ask and poll health names the PR); once the signature is read again, the runs already counted carry over unless the failing set changed.
 - `--rework-budget N` and `--rework-budget-window DURATION` (default `0`, off, and `24h`): at most N rework runs of any reason may start per slice within the rolling window, however they end. At the cap no further rework run is claimed and the owner gets one ask per window; answering it starts a fresh count.
 - `--land-older-first on|off` (default `off`): prioritize `conflicts_with_base` rework and hold newer overlapping PRs within the same workstream and repository.
@@ -3337,10 +3338,10 @@ several merged items. The brief lists each of them:
 }
 ```
 
-`rollout` is present when the backlog item carries a `rollout` object (`flag`, `audiences`, `health_check`,
-`observation`, `rollback`). Its fields are single-line text without control characters: `flag` at most 200
-characters, `health_check`, `observation` and `rollback` at most 500, and at most 20 nonempty `audiences` of at
-most 200 each; intake refuses anything else, and an object with every field empty is stored as no plan. Intake
+`rollout` is present when the backlog item carries a `rollout` object (`flag`, `audiences`, `variations`,
+`health_check`, `observation`, `rollback`). Its fields are single-line text without control characters: `flag` at most 200
+characters, `health_check`, `observation` and `rollback` at most 500, at most 20 nonempty `audiences` of at
+most 200 each, and none or 2 to 20 distinct nonempty `variations` of at most 100 bytes each; intake refuses anything else, and an object with every field empty is stored as no plan. Intake
 follows the source's rollout on every item that has not finished, including deploying and releasing items, so
 a brief always carries the source's current plan. The release brief carries the same `item.rollout` and a
 `links` list. The text form prints the repositories, each PR with its merge commit, the rollout plan and the
@@ -3649,7 +3650,20 @@ stderr are discarded. A nonzero exit, a run over 2 minutes, or a missing or unre
 Each result is reported under the request ID `metronome-feature-flag-ID-report`, as a deploy report is, so a
 retried report replays; a round interrupted before its report, for example by shutdown, runs the action again with
 the same idempotency key. A round whose `credential_env` is empty or unset runs nothing. Dropping an item stops its actions that have not
-started without calling the command; one whose command is already running finishes and reports. A failed action raises one ask to the item owner and never runs again. See
+started without calling the command; one whose command is already running finishes and reports. A failed action raises one ask to the item owner and never runs again.
+
+The publisher's `audiences` param maps each rollout audience name once to a group that already exists in the flag
+system, for example `{"beta":"segment-beta-testers","internal":"segment-staff"}`, with at most 20 names, each
+name and group non-empty single-line text of at most 200 bytes. A param breaking those limits is unreadable as a
+whole: targeted changes fail before the command runs, and reads, creates, on or off changes and archives run as
+before. A targeted change carries the audience and its mapped `group`; an audience with no mapping fails before the
+command runs. The command adds or
+updates targeting only on flags Metronome created and never creates or edits a segment. Its result may report
+`targeting`: `added`, `foreign` when someone else's targeting is involved, or `segment` when a change would edit a
+segment. A done change reporting `foreign` or `segment` is recorded failed. A done read reporting `foreign` records
+the state `cannot be summarised as audience and percentage` and raises one ask to the item owner to confirm the
+step; other reads of the same step reuse it. An item's rollout may name `variations` (none, or 2 to 20 distinct),
+and a create for its flag carries them. See
 [feature flag providers](configuration.md#feature-flag-providers) and SPEC.md, "feature_flag provider run".
 
 ### Record a deploy by hand

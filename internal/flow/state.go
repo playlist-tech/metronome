@@ -425,6 +425,11 @@ type Slice struct {
 	BranchMissing *BranchMissing  `json:"branch_missing,omitempty"`
 	ChecksStreak  *ChecksStreak   `json:"checks_streak,omitempty"`
 	BaseRework    *BaseReworkRuns `json:"base_rework,omitempty"`
+	// CycleTime is set only on the board's slice view, from cycle.
+	CycleTime *CycleTime `json:"cycle_time,omitempty"`
+	cycle     *CycleTime
+	// reviewed is set once the slice has been in review or approved, so a later push never starts a cycle time.
+	reviewed bool
 	// ChecksGreenRun is the slice's last run when green checks last cleared the streak.
 	ChecksGreenRun    string      `json:"checks_green_run,omitempty"`
 	ReworkBudgetAsk   string      `json:"rework_budget_ask,omitempty"`
@@ -802,6 +807,7 @@ type State struct {
 	inReviewAt      map[string]time.Time
 	itemStages      map[string]stageMark
 	sliceStages     map[string]stageMark
+	openCycles      map[string]struct{}
 	itemMoves       map[string]statusMark
 	sliceMoves      map[string]statusMark
 	waitWorkstream  map[string]string
@@ -846,6 +852,7 @@ func NewState() *State {
 		inReviewAt:     map[string]time.Time{},
 		itemStages:     map[string]stageMark{},
 		sliceStages:    map[string]stageMark{},
+		openCycles:     map[string]struct{}{},
 		itemMoves:      map[string]statusMark{},
 		sliceMoves:     map[string]statusMark{},
 		waitWorkstream: map[string]string{},
