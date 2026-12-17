@@ -403,6 +403,7 @@ func (s *State) Apply(e Event) error {
 		}
 	}
 	s.markStages(e.At)
+	s.markMoves(e.At)
 	s.seen[e.ID] = struct{}{}
 	s.lastEvent = e
 	if e.Seq > s.lastSeq {

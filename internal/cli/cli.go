@@ -1372,6 +1372,10 @@ func (a *app) board(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintln(tw, "\nSLICE\tSTATUS\tSLOTS\tRUN\tPR\tTITLE")
 		var reviewNotes []string
+		blockers := map[string]flow.SliceBlocker{}
+		for _, blocker := range b.Blockers {
+			blockers[blocker.SliceID] = blocker
+		}
 		for _, sl := range b.Slices {
 			if sl.Workstream != ws.Name {
 				continue
@@ -1389,6 +1393,9 @@ func (a *app) board(ctx context.Context, args []string) error {
 			}
 			if hold := sl.ReviewHold; hold != nil {
 				reviewNotes = append(reviewNotes, reviewHoldLine(sl.ID, hold, ws.Review.Command))
+			}
+			if blocker, ok := blockers[sl.ID]; ok {
+				reviewNotes = append(reviewNotes, blockerLine(blocker, now))
 			}
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", sl.ID, sliceStatus(sl, incomplete), slots(sl), dash(sl.RunID), pr, sl.Title)
 		}
@@ -1634,6 +1641,34 @@ func dash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+func blockerLine(b flow.SliceBlocker, now time.Time) string {
+	switch b.End {
+	case flow.BlockerCycle:
+		return fmt.Sprintf("%s: blocked: %s waits on itself in a cycle (%s)", b.SliceID, b.ID, strings.Join(b.Chain, " -> "))
+	case flow.BlockerMissing:
+		name := b.ID
+		if name == "" {
+			name = b.Ref
+		}
+		return fmt.Sprintf("%s: blocked: %s %s is not in Metronome (%s)", b.SliceID, b.Kind, name, strings.Join(b.Chain, " -> "))
+	}
+	text := fmt.Sprintf("%s: blocked by %s %s", b.SliceID, b.Kind, b.ID)
+	if b.Kind == flow.BlockerItem && b.Ref != "" {
+		text += " (" + b.Ref + ")"
+	}
+	text += " waiting for " + b.WaitingFor
+	if b.Owner != "" {
+		text += ", owner " + b.Owner
+	}
+	if !b.LastMoved.IsZero() {
+		text += ", last moved " + waitedSince(now, b.LastMoved) + " ago"
+	}
+	if b.Behind == 1 {
+		return text + ", 1 slice waiting behind it"
+	}
+	return text + fmt.Sprintf(", %d slices waiting behind it", b.Behind)
 }
 
 func waitedSince(now, since time.Time) string {

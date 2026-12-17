@@ -2,7 +2,7 @@ import type { StageStatus } from './syntheticBoard';
 import { useEffect, useRef, useState } from 'react';
 import { boardChanges, type Stage } from './derive';
 import { emptyEvents, readEvents, type EventState } from './events';
-import type { PlannedRelease } from './syntheticBoard';
+import type { Blocker, PlannedRelease } from './syntheticBoard';
 import { autoSignInSuppressed, boardPost, requestID, suppressAutoSignIn, verificationLink,
   clearSessionInstance, explicitlySignedOut, markSignedOut, markRestartRetry, readSessionInstance, restartRetryUsed,
   storeSessionInstance, validSessionInstance, type SessionInstance } from './session';
@@ -126,6 +126,7 @@ export type Board = {
   loops?: Loop[]; loops_since?: string; lease_seconds?: number;
   limits?: { per_approver: number }; usage?: { per_approver: Record<string, number> };
   releases?: PlannedRelease[];
+  blockers?: Blocker[];
 };
 
 export type Session = { operator: boolean; can_create_workstream: boolean; session: true; actor: string; session_expires: string; instance_id?: string };

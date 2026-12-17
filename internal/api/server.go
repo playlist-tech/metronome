@@ -44,6 +44,7 @@ type Board struct {
 	Proposals    map[string]BoardProposal   `json:"proposals,omitempty"`
 	ReviewReads  map[string]BoardReviewRead `json:"review_reads"`
 	Releases     []flow.BoardRelease        `json:"releases,omitempty"`
+	Blockers     []flow.SliceBlocker        `json:"blockers,omitempty"`
 }
 
 func (b Board) ItemOwner(itemID string) string {
@@ -1205,6 +1206,13 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 			b.Slices = append(b.Slices, st.SliceView(sl.ID))
 			if note, ok := s.reviewReads.view(sl, st.Items[sl.ItemID]); ok {
 				b.ReviewReads[sl.ID] = note
+			}
+		}
+		for _, view := range b.Workstreams {
+			for _, blocker := range st.SliceBlockers(view.Name) {
+				if keptSlices[blocker.SliceID] {
+					b.Blockers = append(b.Blockers, blocker)
+				}
 			}
 		}
 		for _, r := range st.Runs {
