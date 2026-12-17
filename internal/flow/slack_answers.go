@@ -167,6 +167,9 @@ func (e *Engine) AnswerSlackAskChoice(ctx context.Context, actor, flagID string,
 	}
 	d := e.newDecider(now, actor, requestID)
 	if choice == "" {
+		if err := d.s.checkDeployRunAgain(flagID); err != nil {
+			return Result{}, err
+		}
 		f := d.s.Flags[flagID]
 		sl := d.s.Slices[f.Subject.ID]
 		triage := f.Subject.Kind == SubjectSlice && sl != nil && sl.TriageAsk != nil && sl.TriageAsk.FlagID == f.ID && !sl.TriageAsk.Closed
@@ -178,7 +181,7 @@ func (e *Engine) AnswerSlackAskChoice(ctx context.Context, actor, flagID string,
 		if !d.s.isDeployFailureAsk(flagID) {
 			return Result{}, fail(CodeConflict, "flag %s has no failed deploy waiting for a decision", flagID)
 		}
-		if err := checkDeployChoice(choice, answer); err != nil {
+		if err := checkDeployChoice(d.s.deployFailureChoices(flagID), choice, answer); err != nil {
 			return Result{}, err
 		}
 		f := d.s.Flags[flagID]

@@ -107,6 +107,7 @@ type Item struct {
 	Deploy              *DeployRecord              `json:"-"`
 	DeployStatus        *StageStatus               `json:"deploy,omitempty"`
 	DeployFailure       string                     `json:"deploy_failure,omitempty"`
+	DeployChoices       []string                   `json:"deploy_choices,omitempty"`
 	Rollout             *RolloutPlan               `json:"rollout,omitempty"`
 	ReleaseAttempts     int                        `json:"release_attempts,omitempty"`
 	FixForwards         int                        `json:"fix_forwards,omitempty"`

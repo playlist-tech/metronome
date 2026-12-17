@@ -947,6 +947,13 @@ for chart checks and image upgrades.
   instead of Release or finishing at merge; see [Deploy work](runners.md#deploy-work). It is read when the
   last PR merges, so items already waiting for or holding Release keep that path. Recording
   `release.deploy` is forward-only in the same way as `release.slice_gate`.
+  `deploy_retry_limit` (default `2`, setting `release.deploy_retry_limit`) is how many failed deploy results in a
+  row with the same summary on the same build withdraw `run-again` from the failed-deploy ask; `0` turns the bound
+  off, and the most is `20`. It is the deploy counterpart of the no-progress limit on repeated rework runs, with the
+  same meaning and default; when that limit is added, the two share one setting. Set it with
+  `metronome workstream set NAME --release-deploy-retry-limit N`; see
+  [Choosing how a failed deploy continues](runners.md#choosing-how-a-failed-deploy-continues). Recording it is
+  forward-only, like `slice_gate`.
   Three settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
   settings JSON while unset: `finish` (`deploy`, the default, or `release`) says whether items in a planned
   release finish on the item-level path or when their release is signed off; `rollout_person_tiers` (`none`,

@@ -2,6 +2,8 @@ package flow
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -13,6 +15,38 @@ const (
 )
 
 var DeployChoices = []string{DeployChoiceRunAgain, DeployChoiceFixForward, DeployChoiceDeployDone, DeployChoiceDrop}
+
+var deployChoicesWithoutRunAgain = DeployChoices[1:]
+
+// DeployFailureChoices lists the choices the failed-deploy ask flagID offers now.
+func (e *Engine) DeployFailureChoices(flagID string) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.state.deployFailureChoices(flagID)
+}
+
+func (s *State) deployFailureChoices(flagID string) []string {
+	if s.deployFailureRunAgainWithdrawn(flagID) {
+		return slices.Clone(deployChoicesWithoutRunAgain)
+	}
+	return slices.Clone(DeployChoices)
+}
+
+func (s *State) deployFailureRunAgainWithdrawn(flagID string) bool {
+	return s.isDeployFailureAsk(flagID) && s.deployRunAgainWithdrawn(s.Items[s.Flags[flagID].Subject.ID])
+}
+
+func (s *State) checkDeployRunAgain(flagID string) error {
+	if !s.deployFailureRunAgainWithdrawn(flagID) {
+		return nil
+	}
+	it := s.Items[s.Flags[flagID].Subject.ID]
+	repeats := "an unreadable number of"
+	if !it.Deploy.repeatsUnread {
+		repeats = fmt.Sprint(it.Deploy.FailedRepeats)
+	}
+	return fail(CodeConflict, "%s is withdrawn: the deploy of %s failed %s times in a row with the same result (%s), at release.deploy_retry_limit %d; choose %s", DeployChoiceRunAgain, it.ID, repeats, it.Deploy.Summary, s.deployRetryLimit(it), strings.Join(deployChoicesWithoutRunAgain, ", "))
+}
 
 func (e *Engine) IsDeployFailureAsk(flagID string) bool {
 	e.mu.Lock()
@@ -98,7 +132,7 @@ func (e *Engine) ResolveDeployFailure(ctx context.Context, actor, requestID, fla
 		if err := checkDeployChoiceOwner(d.s.Flags[flagID], owner); err != nil {
 			return err
 		}
-		if err := checkDeployChoice(choice, text); err != nil {
+		if err := checkDeployChoice(d.s.deployFailureChoices(flagID), choice, text); err != nil {
 			return err
 		}
 		return d.applyDeployChoice(d.s.Items[itemID], d.s.Flags[flagID], choice, text, "", nil)
@@ -113,9 +147,10 @@ func checkDeployChoiceOwner(f *Flag, owner string) error {
 	return nil
 }
 
-func checkDeployChoice(choice, text string) error {
+func checkDeployChoice(offered []string, choice, text string) error {
 	if choice == DeployChoiceFixForward {
-		return fail(CodeConflict, "fix-forward does not add a follow-up slice to a failed deploy yet; choose %s, %s or %s", DeployChoiceRunAgain, DeployChoiceDeployDone, DeployChoiceDrop)
+		others := slices.DeleteFunc(offered, func(c string) bool { return c == DeployChoiceFixForward })
+		return fail(CodeConflict, "fix-forward does not add a follow-up slice to a failed deploy yet; choose %s", strings.Join(others, ", "))
 	}
 	return checkReleaseChoiceText(choice, text)
 }

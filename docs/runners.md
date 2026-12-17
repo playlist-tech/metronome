@@ -30,7 +30,7 @@ returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, o
 - `merge.on_conflict`, `merge.on_behind`, `merge.on_red_after_approval`, `merge.update_behind`,
   `merge.land_older_first`, `merge.hold_timeout`, `merge.auto_tiers`, `merge.approvers`, `merge.auto_merge_delay`,
   `merge.land_before_dependents`, `merge.classic_protection`, `merge.on_red_before_approval`
-- `release.claim_tiers`, `release.slice_gate`, `release.finish`, `release.rollout_person_tiers`, `release.cleanup_soak`
+- `release.claim_tiers`, `release.slice_gate`, `release.deploy`, `release.deploy_retry_limit`, `release.finish`, `release.rollout_person_tiers`, `release.cleanup_soak`
   and `plan_gate.approval` (including the human approval tier)
 - `limits.ready`, `limits.plan`, `limits.execute`, `limits.review`, `limits.release`
 - `stages`, the workstream's stage list with its `stage_skips` rules, which is `workstream` or `built_in` only
@@ -3097,7 +3097,7 @@ The result is one JSON object:
 | Verdict | Needs | Effect on every item in the build |
 |---|---|---|
 | `done` | `summary` and at least one `evidence` link; no `ask` | The item finishes and records the same evidence |
-| `failed` | `summary` naming what failed | The item shows `failed` and its owner gets a decide ask offering `run-again`, `fix-forward`, `deploy-done` and `drop`; a plain answer queues the deploy again (see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues)) |
+| `failed` | `summary` naming what failed | The item shows `failed` and its owner gets a decide ask offering `run-again`, `fix-forward`, `deploy-done` and `drop`; a plain answer queues the deploy again, until `release.deploy_retry_limit` identical failures in a row withdraw `run-again` (see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues)) |
 | `needs_person` | `ask` for the owner | The item shows `needs-person` and its owner gets a decide ask with that question |
 | `waiting` | `wake`: exactly one of `at` (RFC 3339) or `after` (a duration such as `30m`), between 1 minute and 30 days away; no `ask` or follow-ups | The run closes; the item shows `queued` with the wake time and is claimable again after it |
 
@@ -3150,6 +3150,25 @@ retry adds nothing.
 No new event type is written. The ask is recognised from the events already in the log: the decide ask raised in
 the same request as a `deploy_reported` event with verdict `failed`. A log written before this change therefore
 replays to the same state, and its open failed-deploy asks accept every choice and every plain answer.
+
+Repeated identical failures are bounded by `release.deploy_retry_limit` (default `2`, `0` turns the bound off, at
+most `20`). Each `deploy_reported` event with verdict `failed` records, per item, how many failed results in a
+row the item's build has had with the same `summary`, including this one, in its `failed_repeats` data. The count
+starts again at 1 when the result's `build` or `summary` differs from the previous result's, and a result that is
+not a failure (or a new `deploy_started`, which starts a new deploy record) ends the run. Once the count reaches
+the limit, `run-again` is withdrawn from the failed-deploy ask: the ask names the count and the repeated summary
+and offers only `fix-forward`, `deploy-done` and `drop`; a plain answer and `run-again` are refused with a conflict
+through the CLI, `POST /v1/flags/{id}/resolve`, MCP `answer_ask` and Slack, whose Answer modal leaves `run-again`
+out; `/v1/board` lists the ask's remaining choices in `deploy_choices`, and the board's Deploy item shows
+`metronome answer --choice deploy-done FLAG "TEXT"` as the next step with the remaining choices in the explanation. A count that cannot be read (a
+`failed_repeats` entry that is missing or below 1) withdraws `run-again` too, and keeps it withdrawn for the next
+identical failure; this is the fail-closed rule the rework loop guard uses for an incomplete read. A
+`deploy_reported` event written before the count was recorded carries no `failed_repeats`; replay derives its
+count from the previous result by the same rule, so an old log replays to the same asks and its open failed-deploy
+ask keeps `run-again` after a single failure. The limit is read when the ask is answered, so raising it or turning
+it off gives `run-again` back to an open ask, and lowering it withdraws `run-again` from an open ask whose question,
+fixed when it was raised, still offers it. The setting has the same meaning and default as the no-progress limit on
+repeated rework runs: when that limit is added, the two share one setting.
 
 ### Run an adapter
 
