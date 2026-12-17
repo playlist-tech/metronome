@@ -36,6 +36,10 @@ func (snap *Snapshot) settle(sl flow.Slice) (string, string) {
 	})
 }
 
+func (snap *Snapshot) settleRunning(verdict string) bool {
+	return verdict == flow.SettleWait && snap.BaseHold == ""
+}
+
 func (snap *Snapshot) settled(sl flow.Slice, status flow.SliceStatus, mergeable bool, settings flow.MergeSettings, note func(string, ...any)) bool {
 	reworks := status == flow.SlicePROpen || status == flow.SliceInReview ||
 		(status == flow.SliceApproved && mergeable && settings.OnRedAfterApproval == "rework")
@@ -46,6 +50,7 @@ func (snap *Snapshot) settled(sl flow.Slice, status flow.SliceStatus, mergeable 
 	verdict, detail := snap.settle(sl)
 	switch verdict {
 	case flow.SettleWait:
+		snap.pushHeldRunning = snap.pushHeldRunning || snap.settleRunning(verdict)
 		note("checks failed on %s; rework push held: %s", short(snap.HeadSHA), detail)
 		return false
 	case flow.SettleUnread:
@@ -59,6 +64,7 @@ func (snap *Snapshot) behindSettled(sl flow.Slice, note func(string, ...any)) bo
 	verdict, detail := snap.settle(sl)
 	switch verdict {
 	case flow.SettleWait:
+		snap.pushHeldRunning = snap.pushHeldRunning || snap.settleRunning(verdict)
 		note("behind base at %s; rework push held: %s", short(snap.HeadSHA), detail)
 		return false
 	case flow.SettleUnread:
@@ -66,4 +72,10 @@ func (snap *Snapshot) behindSettled(sl flow.Slice, note func(string, ...any)) bo
 		return false
 	}
 	return true
+}
+
+func (res *PollResult) holdRunning(snap *Snapshot) {
+	if ref := FormatPRRef(snap.Repo, snap.Number); !slices.Contains(res.RequiredChecksRunning, ref) {
+		res.RequiredChecksRunning = append(res.RequiredChecksRunning, ref)
+	}
 }

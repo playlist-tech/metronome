@@ -250,6 +250,7 @@ type Step struct {
 	Reason      string
 	Detail      string
 	RecordRerun bool
+	Running     bool
 	Base        string
 	Attempt     int
 }
@@ -264,7 +265,7 @@ func MergeStep(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings, now t
 	}
 	switch verdict, detail := snap.settle(sl); verdict {
 	case flow.SettleWait:
-		return Step{Kind: "wait", Detail: "push held at " + short(snap.HeadSHA) + ": " + detail}
+		return Step{Kind: "wait", Detail: "push held at " + short(snap.HeadSHA) + ": " + detail, Running: snap.settleRunning(verdict)}
 	case flow.SettleUnread:
 		return Step{Kind: "settle-unread", Detail: detail}
 	}
@@ -388,6 +389,9 @@ func (p Poller) mergeEffects(ctx context.Context, sl flow.Slice, snap *Snapshot,
 		return
 	}
 	if step.Kind == "wait" {
+		if step.Running {
+			res.holdRunning(snap)
+		}
 		res.Notes = append(res.Notes, sl.ID+": "+step.Detail)
 		return
 	}

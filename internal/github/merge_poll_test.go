@@ -2049,7 +2049,7 @@ func TestPollBehindBaseReworkWaitsForRequiredChecks(t *testing.T) {
 	fixture.unavailable = true
 	unread := pollMerge(t, fixture.poller)
 	wantRecorded(t, unread)
-	if !slices.Equal(unread.RequiredChecksUnavailable, []string{"acme/app#7"}) || !strings.Contains(strings.Join(unread.Notes, "\n"), "rework push held") || !strings.Contains(strings.Join(unread.Notes, "\n"), "no push") {
+	if !slices.Equal(unread.RequiredChecksUnavailable, []string{"acme/app#7"}) || len(unread.RequiredChecksRunning) != 0 || !strings.Contains(strings.Join(unread.Notes, "\n"), "rework push held") || !strings.Contains(strings.Join(unread.Notes, "\n"), "no push") {
 		t.Fatal(unread)
 	}
 
@@ -2058,7 +2058,7 @@ func TestPollBehindBaseReworkWaitsForRequiredChecks(t *testing.T) {
 	fixture.nodes = `{"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","startedAt":"2026-12-01T09:00:00Z","isRequired":true,"checkSuite":{"workflowRun":{"databaseId":47120291675,"workflow":{"name":"CI"}}}}`
 	running := pollMerge(t, fixture.poller)
 	wantRecorded(t, running)
-	if len(running.RequiredChecksUnavailable) != 0 || !strings.Contains(strings.Join(running.Notes, "\n"), "still running (build)") {
+	if len(running.RequiredChecksUnavailable) != 0 || !slices.Equal(running.RequiredChecksRunning, []string{"acme/app#7"}) || !strings.Contains(strings.Join(running.Notes, "\n"), "still running (build)") {
 		t.Fatal(running)
 	}
 	if current := slice(t, fixture.engine); current.Status != flow.SliceInReview {
@@ -2066,8 +2066,35 @@ func TestPollBehindBaseReworkWaitsForRequiredChecks(t *testing.T) {
 	}
 
 	fixture.nodes = saved
-	wantRecorded(t, pollMerge(t, fixture.poller), "pr-rework")
+	settled := pollMerge(t, fixture.poller)
+	wantRecorded(t, settled, "pr-rework")
+	if len(settled.RequiredChecksRunning) != 0 {
+		t.Fatal(settled.RequiredChecksRunning)
+	}
 	if current := slice(t, fixture.engine); current.Status != flow.SliceQueued || current.ReworkReason != flow.ResumeBehindBase {
 		t.Fatal(current)
+	}
+}
+
+func TestPollBranchUpdateHeldWhileRequiredChecksRunIsOnPollHealth(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("SUCCESS", buildFailureAt)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks", "ready-for-review")
+	update, always := "update", "always"
+	result, err := fixture.engine.SetMergeSettings(t.Context(), "operator", "", "default", flow.PartialMergeSettings{OnBehind: &update, UpdateBehind: &always})
+	must(t, result, err)
+	fixture.behind = true
+
+	saved := fixture.nodes
+	fixture.nodes = `{"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","startedAt":"2026-12-01T09:00:00Z","isRequired":true,"checkSuite":{"workflowRun":{"databaseId":47120291675,"workflow":{"name":"CI"}}}}`
+	running := pollMerge(t, fixture.poller)
+	if !slices.Equal(running.RequiredChecksRunning, []string{"acme/app#7"}) || fixture.merges.updates != 0 || !strings.Contains(strings.Join(running.Notes, "\n"), "push held at aaa: required checks are still running (build)") {
+		t.Fatal(running, fixture.merges)
+	}
+
+	fixture.nodes = saved
+	settled := pollMerge(t, fixture.poller)
+	if len(settled.RequiredChecksRunning) != 0 || fixture.merges.updates != 1 {
+		t.Fatal(settled, fixture.merges)
 	}
 }

@@ -20,20 +20,27 @@ func TestMergeStepBranchUpdateWaitsForRunningRequiredChecks(t *testing.T) {
 	sl := inReview("aaa")
 	settings := flow.MergeSettings{OnBehind: "update", UpdateBehind: "always", OnRedAfterApproval: "rerun_then_rework"}
 	for _, test := range []struct {
-		name string
-		snap *Snapshot
-		want string
+		name    string
+		snap    *Snapshot
+		want    string
+		running bool
+		held    string
 	}{
-		{"required check running", settleSnap(ChecksPending, nil, []string{"build"}, nil), "wait"},
-		{"required set terminal", settleSnap(ChecksSuccess, nil, nil, nil), "update"},
-		{"unreadable required set", func() *Snapshot { s := settleSnap(ChecksSuccess, nil, nil, nil); s.ChecksRead = false; return s }(), "settle-unread"},
+		{"required check running", settleSnap(ChecksPending, nil, []string{"build"}, nil), "wait", true, "build"},
+		{"required set terminal", settleSnap(ChecksSuccess, nil, nil, nil), "update", false, ""},
+		{"unreadable required set", func() *Snapshot { s := settleSnap(ChecksSuccess, nil, nil, nil); s.ChecksRead = false; return s }(), "settle-unread", false, ""},
+		{"base-red hold is not a running-check hold", func() *Snapshot {
+			s := settleSnap(ChecksPending, nil, []string{"build"}, nil)
+			s.BaseHold = "red"
+			return s
+		}(), "wait", false, "base-branch"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			step := MergeStep(sl, test.snap, settings, t0, func() string { return "base" })
-			if step.Kind != test.want {
+			if step.Kind != test.want || step.Running != test.running {
 				t.Fatal(step)
 			}
-			if test.want == "wait" && !strings.Contains(step.Detail, "build") {
+			if test.want == "wait" && !strings.Contains(step.Detail, test.held) {
 				t.Fatal(step)
 			}
 		})
@@ -84,7 +91,7 @@ func TestMergeStepReworkWaitsUnlessEveryFailureIsTheCodes(t *testing.T) {
 		held.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", At: t0, FailedAt: t0}
 		snap := red([]string{"unit"}, []string{"build"}, nil)
 		step := MergeStep(held, snap, settings, t0.Add(AttemptGrace), func() string { return "base" })
-		if step.Kind != "wait" || !strings.Contains(step.Detail, "build") {
+		if step.Kind != "wait" || !step.Running || !strings.Contains(step.Detail, "build") {
 			t.Fatal(step)
 		}
 	})
@@ -126,6 +133,9 @@ func TestReconcileHoldsReworkWhileRequiredChecksRun(t *testing.T) {
 				joined := strings.Join(notes, "\n")
 				if test.want == nil && (!strings.Contains(joined, "checks failed on aaa; rework push held") || !strings.Contains(joined, test.held)) {
 					t.Fatal(notes)
+				}
+				if snap.pushHeldRunning != (test.held == "build") {
+					t.Fatal(snap.pushHeldRunning, notes)
 				}
 			})
 		}
@@ -177,6 +187,9 @@ func TestReconcileHoldsBehindBaseReworkUntilRequiredChecksSettle(t *testing.T) {
 				if !test.rework && (!strings.Contains(joined, "behind base at aaa; rework push held") || !strings.Contains(joined, test.held)) {
 					t.Fatal(notes)
 				}
+				if snap.pushHeldRunning != (test.held == "build") {
+					t.Fatal(snap.pushHeldRunning, notes)
+				}
 			})
 		}
 	}
@@ -191,7 +204,7 @@ func TestReconcileHoldsBehindBaseReworkUntilRequiredChecksSettle(t *testing.T) {
 	t.Run("a re-runnable failure waits for running checks", func(t *testing.T) {
 		snap := settleSnap(ChecksFailure, []string{"unit"}, []string{"build"}, nil)
 		actions, notes := ReconcileWith(inReview("aaa"), snap, settings)
-		if len(actions) != 0 || !strings.Contains(strings.Join(notes, "\n"), "rework push held") {
+		if len(actions) != 0 || !snap.pushHeldRunning || !strings.Contains(strings.Join(notes, "\n"), "rework push held") {
 			t.Fatal(actions, notes)
 		}
 	})

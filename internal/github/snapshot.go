@@ -77,6 +77,7 @@ type Snapshot struct {
 	Unrerunnable          []string
 	FailingChecks         []string
 	RequiredPending       []string
+	pushHeldRunning       bool
 	FailureSignature      string
 	failingKeys           map[[4]string]string
 	// BaseBranchRead, BaseBranchHead and BaseBranchChecks carry the base branch's latest result for each failing
