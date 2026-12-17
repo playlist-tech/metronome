@@ -498,6 +498,8 @@ type Run struct {
 	Closed       bool         `json:"closed"`
 	ClosedReason string       `json:"closed_reason,omitempty"`
 	LastNote     string       `json:"last_note,omitempty"`
+	GiveUpReason string       `json:"give_up_reason,omitempty"`
+	ActNext      string       `json:"act_next,omitempty"`
 }
 
 const (
