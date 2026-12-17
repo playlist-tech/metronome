@@ -212,6 +212,26 @@ func TestFeatureFlagActionRunsTheRegisteredCommandAtItsWorkflowPoint(t *testing.
 	p.wantNoSecret()
 }
 
+func TestFeatureFlagSliceStartedRunsOnlyAtASlicesFirstClaim(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtSliceStarted), Environments: &[]string{"staging"}},
+	})
+	p.item("ACME-1")
+	approveFeatureFlagItem(p.h, "I1", 1)
+	first := p.h.claim("laptop")
+	if runs := p.runs(); len(runs) != 1 || runs["FF1"].Point != flow.FeatureFlagAtSliceStarted || runs["FF1"].Occurrence != "I1.1" {
+		t.Fatalf("runs after the first claim = %+v", runs)
+	}
+	p.h.ok(p.h.eng.SetFeatureFlagSettings(ctx(), "owner", "", "default", flow.PartialFeatureFlagSettings{
+		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtSliceStarted), Environments: &[]string{"staging"}},
+	}))
+	p.h.ok(p.h.eng.ReleaseRun(ctx(), "laptop", "", first.RunID))
+	p.h.claim("laptop")
+	if runs := p.runs(); len(runs) != 1 {
+		t.Fatalf("a later claim of the same slice queued an action: %+v", runs)
+	}
+}
+
 func TestFeatureFlagAutoApprovedPlanIsKeyedByTheApprovedProposal(t *testing.T) {
 	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
 		Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}},
@@ -345,13 +365,13 @@ func TestFeatureFlagDependentsWaitHoldsDependentWorkUntilTheActionReports(t *tes
 		}
 		var held flow.Slice
 		p.h.eng.View(func(s *flow.State) { held = s.SliceView("I1.1") })
-		if len(held.WaitsOnItems) != 1 || !strings.Contains(held.WaitsOnItems[0], "feature_flag FF1 read") {
-			t.Fatalf("held slice shows %+v", held.WaitsOnItems)
+		if len(held.WaitsOnItems) != 0 || !strings.Contains(held.FeatureFlagHold, "waiting for feature_flag FF1 read") {
+			t.Fatalf("held slice shows waits on items %+v, feature_flag hold %q", held.WaitsOnItems, held.FeatureFlagHold)
 		}
 		p.h.ok(p.h.eng.PausePublisher(ctx(), "owner", "", "default", "flags"))
 		p.h.eng.View(func(s *flow.State) { held = s.SliceView("I1.1") })
-		if len(held.WaitsOnItems) != 0 {
-			t.Fatalf("a paused provider still holds dependent work: %+v", held.WaitsOnItems)
+		if held.FeatureFlagHold != "" {
+			t.Fatalf("a paused provider still holds dependent work: %q", held.FeatureFlagHold)
 		}
 		p.h.ok(p.h.eng.ResumePublisher(ctx(), "owner", "", "default", "flags"))
 		p.run()

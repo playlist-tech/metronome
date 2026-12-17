@@ -137,6 +137,8 @@ func (d *decider) featureFlagPointsIn(events []Event) []featureFlagPoint {
 				point := FeatureFlagAtSliceStarted
 				if ev.Type == EvPRMerged {
 					point = FeatureFlagAtSliceMerged
+				} else if len(d.s.Slices[p.SliceID].RunWindows) > 0 {
+					continue
 				}
 				item(d.s.Slices[p.SliceID].ItemID, point, p.SliceID)
 			}

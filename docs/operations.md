@@ -249,6 +249,13 @@ starting the older binary, losing subsequent writes.
 watcher decides to send a notification or a workstream registers default notification targets. Take a backup
 and upgrade standby readers before registering a notifier; to roll back, restore a pre-upgrade backup.
 
+`feature_flag_queued` and `feature_flag_reported` are also forward-only: an older binary fails replay with an
+"unknown event type" error once a feature_flag action is queued or reported, and an older standby reader cannot
+take over a log containing either. They are written only while a workstream binds a `feature_flag` provider and
+turns an action on; a log written before them replays unchanged. Take a backup and upgrade standby readers before
+turning an action on. To roll back across that event boundary, stop the upgraded service and restore a
+pre-upgrade backup before starting the older binary, losing subsequent writes.
+
 `workstream_branch_check_set`, `submitted_branch_missing_seen`, `submitted_branch_missing_raised`,
 `submitted_branch_missing_cleared` and `submitted_branch_missing_sent_back` are also forward-only: an older
 binary fails replay with an "unknown event type" error once any of them is recorded, and an older standby reader

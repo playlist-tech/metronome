@@ -78,9 +78,6 @@ func (s *State) waitsOnItems(sl *Slice) []string {
 			refs = append(refs, dep.Ref)
 		}
 	}
-	if run := s.featureFlagHold(sl.ItemID); run != nil {
-		refs = append(refs, featureFlagHoldReason(run))
-	}
 	return refs
 }
 
@@ -307,6 +304,9 @@ func (s *State) SliceView(id string) Slice {
 	if sl.Status == SliceQueued || sl.Status == SliceStalled {
 		sl.WaitsOnItems = s.waitsOnItems(&sl)
 		sl.HoldAsks = s.holdAsks(&sl)
+		if run := s.featureFlagHold(sl.ItemID); run != nil {
+			sl.FeatureFlagHold = featureFlagHoldReason(run)
+		}
 	}
 	return sl
 }
