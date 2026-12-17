@@ -189,6 +189,14 @@ ask open. Take a backup and upgrade standby readers before upgrading the writer.
 boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
 subsequent writes.
 
+`slice_retried {slice_id, flag_ids, reason}` is also forward-only: an older binary fails replay with an
+"unknown event type" error, and an older standby reader cannot take over a log containing it. No setting turns
+it on: the item owner or an operator writes it with `metronome slice retry SLICE_ID --reason TEXT`
+(`POST /v1/slices/{id}/retry`), which lifts the hold on a parked-held slice behind a timed-out answer ask. The
+reason is trimmed; the actor and time are taken from the event itself. Take a backup and upgrade standby
+readers before upgrading the writer. To roll back across that event boundary, stop the upgraded service and
+restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
+
 `item_parked_held {item_id, flag_id}` and `amend_parked_held {item_id, flag_id, reason}` are also forward-only: an
 older binary fails replay with an "unknown event type" error, and an older standby reader cannot take over a log
 containing either. No setting turns them on: the tick writes one whenever an answer ask raised while an item is

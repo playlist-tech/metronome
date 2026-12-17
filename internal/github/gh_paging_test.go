@@ -487,6 +487,10 @@ func (source branchSnapshot) PRForBranch(ctx context.Context, repo, branch strin
 	return source.gh.PRForBranch(ctx, repo, branch)
 }
 
+func (source branchSnapshot) RequiredChecks(ctx context.Context, snap *github.Snapshot) error {
+	return source.gh.RequiredChecks(ctx, snap)
+}
+
 func (source branchSnapshot) Reviews(ctx context.Context, repo string, number int, head string) (github.ReviewList, []github.Gap, error) {
 	return source.gh.Reviews(ctx, repo, number, head)
 }

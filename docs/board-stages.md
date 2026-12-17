@@ -59,7 +59,17 @@ like real ones, add their findings to Backlog.
     current findings and each finding's summary and tier. It is alerting while any check holds a finding, and
     has no column badge. A `stopped_loops` finding names the stopped or failing loop and why, for example
     `stopped_loops: notifies only, 1 finding: stopped after 3 failures: LAST ERROR (tier 2)`, and disappears once
-    that loop runs again. A `drop_streak` finding's summary names the slice or item and why it fired, for example
+    that loop runs again. A [stage-age](configuration.md#stage-age) finding names the item or slice, its stage, how long it
+    has been there and the stage's threshold, for example `stage_age: notifies only, 1 finding: acme/app#7 slice
+    2 in Review for 9h, threshold 4h, no open ask (tier 1)`. The stage is the column the card is in, Up next
+    excepted, and its threshold is set per stage, apart from the stall timeout. The finding stays listed while
+    the card stays in that column past the threshold with no open ask, and is gone after the first round once
+    it moves, unless it has already outstayed its new column by then, when that round lists it for the new column
+    and notifies again. While every notifier fails for a stage-age finding, the loop retries it with a growing back-off
+    and the loop's health lists it as a `flow_health_notice` gap until a notifier delivers it, or a retry sends
+    nothing because the targets were removed or the item was muted. With `open_item` on, a full Ready delays
+    only its Backlog item, which opens once Ready has room.
+    A `drop_streak` finding's summary names the slice or item and why it fired, for example
     `slice I1.2: runs dropped 3 times in a row, no report since 2026-12-16T09:00:00Z (tier 2)`, and it clears
     once a run of that slice or item reports or is superseded.
   - With none, it shows three sections: Ideas (error budget, dependency drift, flaky tests, support inbox and
