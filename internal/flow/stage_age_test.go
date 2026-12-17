@@ -3,6 +3,7 @@ package flow_test
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -447,7 +448,7 @@ func TestStageAgeFindingThatMovesStraightToAnotherOutstayedStageClearsAndFiresIn
 	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
 	h.clock.advance(2 * time.Hour)
 	result := h.stageAgeRound()
-	wantEventTypes(t, result, flow.EvWatchNotified, flow.EvFlowFindingsHeld, flow.EvFlowFindingsHeld)
+	wantEventTypes(t, result, flow.EvFlowFindingsHeld, flow.EvWatchNotified, flow.EvFlowFindingsHeld)
 	if got := notices(t, result); got[0].Key != "stage_age.I1" || got[0].Title != "ACME-1 in Plan for 2h, threshold 1h, no open ask" {
 		t.Fatalf("notice = %+v", got)
 	}
@@ -507,4 +508,32 @@ func TestStageAgeOpenItemEpisodeJoiningAnItemWhoseEarlierNoticeWasDeliveredSends
 	}
 	h.clock.advance(time.Minute)
 	wantEventTypes(t, h.stageAgeRound())
+}
+
+func TestStageAgeOpenItemEpisodeDroppedInTheRoundThatClearsTheLastOneIsDroppedOnce(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h"), Plan: new("1h")})
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{OpenItem: new(true)}}}))
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Ready: intp(2)}))
+	h.backlog(2)
+	h.clock.advance(2 * time.Hour)
+	h.stageAgeRound()
+
+	// The card outstays Plan after the first episode's item has left the clustering window, with Ready full, so the
+	// round that clears the first episode drops the second.
+	h.clock.advance(25 * time.Hour)
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Ready: intp(1)}))
+	h.clock.advance(2 * time.Hour)
+	drops := 0
+	for range 2 {
+		for _, e := range h.stageAgeRound().Events {
+			if e.Type == flow.EvFindingsDropped && strings.Contains(string(e.Data), `"key":"stage_age.I1"`) {
+				drops++
+			}
+		}
+		h.clock.advance(time.Minute)
+	}
+	if drops != 1 {
+		t.Fatalf("the second episode was dropped %d times, want once", drops)
+	}
 }

@@ -398,6 +398,11 @@ func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check s
 				event.Cleared = append(event.Cleared, key)
 			}
 		}
+		// The clears apply before a new episode's events, so they cannot delete the drop or notice marks it writes.
+		if len(event.Cleared) > 0 {
+			d.emit(EvFlowFindingsHeld, event)
+			event.Cleared = nil
+		}
 		reported := 0
 		for i, key := range order {
 			ff := current[key]
@@ -440,7 +445,7 @@ func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check s
 			}
 		}
 		r.finish()
-		if len(event.Held) > 0 || len(event.Cleared) > 0 {
+		if len(event.Held) > 0 {
 			d.emit(EvFlowFindingsHeld, event)
 		}
 		return nil
