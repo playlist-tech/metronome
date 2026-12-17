@@ -211,13 +211,24 @@ func (e *Engine) CallWorkstreamFeatureFlag(ctx context.Context, actor, requestID
 		return featureFlagFailed(request.Action, fmt.Sprintf("feature_flag request to %s refused: %v", provider.Name, err), secrets), nil
 	}
 	refusal := ""
-	if _, err := e.manage(ctx, actor, requestID, workstream, func(d *decider, ws *Workstream) error {
+	res, err := e.manage(ctx, actor, requestID, workstream, func(d *decider, ws *Workstream) error {
 		if refusal = ws.featureFlagRefusal(provider.Name, request); refusal != "" {
 			d.emit(EvFeatureFlagRefused, featureFlagRefused{Workstream: workstream, Provider: provider.Name, Action: request.Action, Key: request.Key, Environment: request.Environment, Reason: refusal})
 		}
 		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		return FeatureFlagResult{}, err
+	}
+	// A reused request ID replays its events without running the gate again, so the recorded refusal stands.
+	if res.Duplicate {
+		for _, ev := range res.Events {
+			var p featureFlagRefused
+			if ev.Type == EvFeatureFlagRefused && json.Unmarshal(ev.Data, &p) == nil {
+				return featureFlagFailed(request.Action, p.Reason, secrets), nil
+			}
+		}
+		return FeatureFlagResult{}, fail(CodeConflict, "request ID was already used by a different operation")
 	}
 	if refusal != "" {
 		return featureFlagFailed(request.Action, refusal, secrets), nil

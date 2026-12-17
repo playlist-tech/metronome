@@ -229,3 +229,64 @@ func TestFeatureFlagActionIsRefusedBeforeTheProviderIsCalled(t *testing.T) {
 		t.Fatalf("replayed refusals = %d", got)
 	}
 }
+
+func TestFeatureFlagRefusalHoldsWhenTheRequestIDIsReused(t *testing.T) {
+	h := featureFlagHarness(t, nil)
+	fake := newFakeFeatureFlags(flow.FeatureFlagActions...)
+	provider := allFeatureFlagActions
+	change := func(environment string) flow.FeatureFlagRequest {
+		return flow.FeatureFlagRequest{Action: flow.FeatureFlagChange, IdempotencyKey: "I1-" + environment, Key: "export", Environment: environment, Change: turnOn()}
+	}
+	call := func(requestID string, request flow.FeatureFlagRequest) flow.FeatureFlagResult {
+		t.Helper()
+		result, err := h.eng.CallWorkstreamFeatureFlag(ctx(), "operator", requestID, "default", provider, request, "s3cret", fake.run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	staging := func(environments ...string) flow.PartialFeatureFlagSettings {
+		return flow.PartialFeatureFlagSettings{Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.StageRelease), Environments: &environments}}
+	}
+	h.ok(h.eng.AddPublisher(ctx(), "owner", "", "default", flagProviderPublisher("flags")))
+	if result := call("rq-off", change("staging")); result.Succeeded() {
+		t.Fatalf("an action left off ran: %+v", result)
+	}
+	h.ok(h.eng.SetFeatureFlagSettings(ctx(), "owner", "", "default", staging("staging")))
+	if result := call("rq-off", change("staging")); result.Succeeded() || !strings.Contains(result.Summary, "is off") {
+		t.Fatalf("a retried off action ran: %+v", result)
+	}
+	if result := call("rq-prod", change("production")); result.Succeeded() {
+		t.Fatalf("production was reached without being listed: %+v", result)
+	}
+	h.ok(h.eng.SetFeatureFlagSettings(ctx(), "owner", "", "default", staging("staging", "production")))
+	if result := call("rq-prod", change("production")); result.Succeeded() || !strings.Contains(result.Summary, "production") {
+		t.Fatalf("a retried production refusal ran: %+v", result)
+	}
+	h.ok(h.eng.PausePublisher(ctx(), "owner", "", "default", "flags"))
+	if result := call("rq-paused", change("staging")); result.Succeeded() {
+		t.Fatalf("a paused provider ran: %+v", result)
+	}
+	h.ok(h.eng.ResumePublisher(ctx(), "owner", "", "default", "flags"))
+	if result := call("rq-paused", change("staging")); result.Succeeded() {
+		t.Fatalf("a retried paused refusal ran: %+v", result)
+	}
+	if len(fake.calls) != 0 {
+		t.Fatalf("retried refusals reached the provider: %+v", fake.calls)
+	}
+	if got := refusedFeatureFlagEvents(h); len(got) != 3 {
+		t.Fatalf("retries recorded new refusals: %v", got)
+	}
+	h.ok(h.eng.SetFeatureFlagSettings(ctx(), "owner", "rq-settings", "default", staging("staging")))
+	if _, err := h.eng.CallWorkstreamFeatureFlag(ctx(), "operator", "rq-settings", "default", provider, change("staging"), "s3cret", fake.run); err == nil || strings.Contains(err.Error(), "s3cret") || len(fake.calls) != 0 {
+		t.Fatalf("a request ID from another operation reached the provider: %v calls %d", err, len(fake.calls))
+	}
+	for range 2 {
+		if result := call("rq-ok", change("staging")); !result.Succeeded() {
+			t.Fatalf("permitted change = %+v", result)
+		}
+	}
+	if fake.effects != 1 {
+		t.Fatalf("a repeated permitted request had %d effects", fake.effects)
+	}
+}
