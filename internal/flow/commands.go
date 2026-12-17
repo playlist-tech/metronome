@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -2640,7 +2641,9 @@ func (d *decider) tick() {
 		if r.Closed || d.now.Before(r.LeaseUntil) {
 			continue
 		}
-		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseLeaseExpired, Note: r.remoteTaskNote("lease expired")})
+		note := r.remoteTaskNote("lease expired")
+		giveUp := AutomaticGiveUp(cmp.Or(note, "lease expired before the run reported"), d.cfg.SafeIdentity)
+		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseLeaseExpired, Note: note, GiveUpReason: giveUp.Reason, ActNext: giveUp.ActNext})
 		d.noteDeployStall(r)
 		if r.Stage == "release" || r.Stage == "deploy" || r.Stage == StageRefine {
 			continue

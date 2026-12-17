@@ -757,8 +757,8 @@ func waitDelay(ctx context.Context, delay time.Duration) error {
 }
 
 type runClose struct {
-	runID, action, target, wanted, message string
-	body                                   any
+	runID, action, target, wanted, message, reason string
+	body                                           any
 }
 
 func newRunClose(runID, branch, reason string) runClose {
@@ -766,7 +766,12 @@ func newRunClose(runID, branch, reason string) runClose {
 		return runClose{runID: runID, action: "submit", target: runID + " on " + branch, wanted: "submit on " + branch,
 			message: fmt.Sprintf("submitted %s on %s", runID, branch), body: api.SubmitRequest{Branch: branch}}
 	}
-	return runClose{runID: runID, action: "release", target: runID, wanted: "drop", message: fmt.Sprintf("dropped %s (%s)", runID, reason)}
+	return runClose{runID: runID, action: "release", target: runID, wanted: "drop", message: fmt.Sprintf("dropped %s (%s)", runID, reason), reason: reason}
+}
+
+func (a *app) giveUpRelease(close runClose, remoteTerminated bool) api.ReleaseRequest {
+	giveUp := flow.AutomaticGiveUp(a.redact(close.reason), func(value string) bool { return !a.unsafeArtifact(value) })
+	return api.ReleaseRequest{RemoteTerminated: remoteTerminated, GiveUpReason: giveUp.Reason, ActNext: giveUp.ActNext}
 }
 
 func (a *app) closeAttempt(ctx context.Context, close runClose, requestID string) error {
@@ -778,6 +783,21 @@ func (a *app) closeAttempt(ctx context.Context, close runClose, requestID string
 		response = &result
 	}
 	err := a.client.Post(ctx, "/v1/runs/"+escapePathSegment(close.runID)+"/"+close.action, requestID, close.body, response)
+	// The service checks reasons against secrets this process cannot see; a refused reason must never keep the run open.
+	if body, ok := close.body.(api.ReleaseRequest); ok && body.GiveUpReason != "" && flow.CodeOf(err) == flow.CodeInvalid {
+		for _, giveUp := range []string{flow.GiveUpReasonWithheld, ""} {
+			if giveUp == body.GiveUpReason {
+				continue
+			}
+			retry := api.ReleaseRequest{RemoteTerminated: body.RemoteTerminated, Interrupted: body.Interrupted, SkillFetchError: body.SkillFetchError, GiveUpReason: giveUp}
+			if giveUp != "" {
+				retry.ActNext = body.ActNext
+			}
+			if err = a.client.Post(ctx, "/v1/runs/"+escapePathSegment(close.runID)+"/"+close.action, requestID, retry, response); flow.CodeOf(err) != flow.CodeInvalid {
+				break
+			}
+		}
+	}
 	if err == nil {
 		if close.action == "submit" {
 			for _, note := range result.Notes {
@@ -816,7 +836,7 @@ func (a *app) closeRun(ctx context.Context, runID, branch, reason string) error 
 func (a *app) closeRunWith(ctx context.Context, runID, branch, reason string, remoteTerminated bool) error {
 	close := newRunClose(runID, branch, reason)
 	if close.action == "release" {
-		close.body = api.ReleaseRequest{RemoteTerminated: remoteTerminated}
+		close.body = a.giveUpRelease(close, remoteTerminated)
 	}
 	return a.reportCloseError(close, a.closeAttempt(context.WithoutCancel(ctx), close, ""))
 }
@@ -956,7 +976,7 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 		operation.body = body
 	}
 	if operation.action == "release" {
-		operation.body = api.ReleaseRequest{RemoteTerminated: result.remoteTerminated}
+		operation.body = a.giveUpRelease(operation, result.remoteTerminated)
 	}
 	attemptCtx := ctx
 	usedRunToken := false
