@@ -4404,6 +4404,20 @@ refused with a conflict.
 `deploy_fix_forward` is a forward-only event: an older binary cannot replay a log that contains it. Logs written
 before it replay to identical state.
 
+### Deploy repair time
+
+Each item on `GET /v1/board` and each entry of `GET /v1/board/finished` carries `deploy_repair` once a failed
+deploy has been repaired: `failed_at`, `repaired_at` and `seconds` between them. `failed_at` is the time of the item's first
+`deploy_reported` event with verdict `failed`. `repaired_at` is the time of the next done deploy after it: a
+`deploy_reported` event with verdict `done`, or a `deploy_recorded` event (a deploy recorded by hand, including the
+`deploy-done` choice). Later failures before that done do not restart the clock, and the clock runs across a fix
+forward, since the item's own events carry it. Only the first repair is measured.
+
+An item with an incomplete read shows no `deploy_repair` and contributes no time: a done with no failed result
+before it, a failed result with no done after it, and an item dropped or still waiting after a failure. The value
+is derived from events already in the log, so it adds no event, and replaying a log written before it reproduces
+it exactly. How the board's Deploy card shows it is not yet part of the board contract.
+
 ### Fixing forward from a failed release
 
 A failed release report raises a decide ask for the item owner. The ask offers four choices, picked with
