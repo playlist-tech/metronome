@@ -26,7 +26,7 @@ Use `metronome workstream list --json` for the complete CLI settings view. Its `
 returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, or `built_in` for each of:
 
 - `review.changes_requested`, `review.approval_covers_bot_summaries`, `review.fix_command`, `review.quiet_period`, `review.hold_ask_after`, `review.trust` (including its login list),
-  `review.trusted_bots`, `review.required_ai_reviewers`, `review.ai_reviewer_aliases`, `review.ai_reviewer_check_runs`, `review.fallback_approvers`, `review.reply_footer`, `review.pr_footer`, `review.ready_requires`, `review.promote_drafts`
+  `review.trusted_bots`, `review.required_ai_reviewers`, `review.ai_reviewer_aliases`, `review.ai_reviewer_check_runs`, `review.fallback_approvers`, `review.reply_footer`, `review.pr_footer`, `review.ready_requires`, `review.promote_drafts`, `review.promotion_failures`
 - `merge.on_conflict`, `merge.on_behind`, `merge.on_red_after_approval`, `merge.update_behind`,
   `merge.land_older_first`, `merge.hold_timeout`, `merge.auto_tiers`, `merge.approvers`, `merge.auto_merge_delay`,
   `merge.land_before_dependents`, `merge.classic_protection`, `merge.on_red_before_approval`, `merge.rework_run_cap`,
@@ -1229,6 +1229,15 @@ GitHub poller marks a slice's draft PR ready for review with GitHub's `markPullR
 Metronome never converts a PR to draft, so a convert-to-draft event means a person moved the PR back to draft
 after it was ready. That PR is never promoted again, whatever its checks. When the timeline cannot be read,
 promotion is held for that round and the poll reports `draft promotion held: timeline unavailable: <reason>`.
+
+A failed attempt is a poll note and is retried on a later round. With `review.promotion_failures: record`
+(`workstream set NAME --promotion-failures record`; `off` is the default), the poller also records the failure
+on the slice: the timeline read (`history`) or the mutation (`mark`), the redacted reason capped at 300
+characters, and since when. It emits `promotion_failure_recorded` once and again only when the reason changes,
+and `metronome status SLICE` prints `draft promotion failing since <time>: <reason> (owner/repo#N)`. The record
+clears with `promotion_failure_cleared` on a successful promotion, a PR that leaves draft, closes, merges, gets
+a new head or was moved back to draft, a slice that stops being eligible for a reason other than its checks or
+leaves `pr_open`, and when the setting is turned off. Waiting for checks on the same head keeps it.
 
 Promotion records nothing by itself. On the next poll the PR is no longer a draft, and the usual
 `ready-for-review` path, with its review-entry hold, records it. Review asks, required AI reviews, merge
@@ -2903,7 +2912,12 @@ slice, and the item's `release_wait` has kind `slice` and says `Waiting on the r
 A release claim, automatic or with `--item ITEM`, takes a pending slice release of an item that holds its
 Release slot before the item-level release, and records `release_claimed` with `slice_id`. With `--item`, when
 no pending slice release of the item can be claimed (it already has a run, or the slice or item waits on an
-ask), the claim is refused with `item I1 waits on the release of slice I1.1` and the reason.
+ask), the claim is refused with `item I1 waits on the release of slice I1.1` and the reason. The slice release
+brief has the item release brief's `claim`, `item`, `prs` and `history`, plus `slice` with its `id`,
+`title`, `repo`, `criteria` and the `dependents` that wait on it. `claim.slice_id` names the slice, `prs`
+holds only that slice's PR, and `history` lists only that slice's earlier attempts, which
+`GET /v1/items/{id}/release-history?slice=ID` returns (404 for a slice not on the item); the item's own
+release history leaves them out. Text output reads `run R2 claimed slice I1.1 of item I1 for release`.
 
 The run reports with `release report` as usual, and `release_reported` carries `slice_id`. `released` marks
 the slice `released`, clears it from its dependents' `waits_on` so they can be claimed, and, once no slice
@@ -2930,7 +2944,11 @@ of its slices has merged. A slot nothing needs any more, for example after the a
 dropped, is freed (`release_slot_freed`) and handed on.
 
 `/v1/board` and MCP `list_work` show `waits_for: ["release of I1.1"]` on a dependent whose predecessor merged
-and is release pending, and the board's slice line reads `waits on release of I1.1`.
+and is release pending, and the board's slice line reads `waits on release of I1.1`. The board's Release
+column lists an executing item with a pending slice release; an executing item that only holds the slot for an
+approved marked slice stays out of it. Its next step shows an open slice release run as the wait, otherwise
+`metronome next --stage release --runner R --item ID` naming the slice, and never `release-done`. MCP
+`finish_release` refuses such an item naming the slice.
 
 ### Fixing forward from a failed release
 

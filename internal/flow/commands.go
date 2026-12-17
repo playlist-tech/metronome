@@ -2675,6 +2675,7 @@ func (d *decider) tick() {
 			parkItem(it)
 		}
 	}
+	d.tickPromotionFailures()
 	for _, f := range sortedFlags(d.s) {
 		if !f.Closed && f.Ask == AskReply {
 			sl := d.s.Slices[f.Subject.ID]

@@ -317,6 +317,8 @@ type Slice struct {
 	CriteriaSyncComments    []string              `json:"criteria_sync_comments,omitempty"`
 	ReviewHold              *ReviewHold           `json:"review_hold,omitempty"`
 	ReviewHoldGen           int                   `json:"review_hold_gen,omitempty"`
+	PromotionFailure        *PromotionFailure     `json:"promotion_failure,omitempty"`
+	PromotionFailureGen     int                   `json:"promotion_failure_gen,omitempty"`
 	AmendHold               bool                  `json:"amend_hold,omitempty"`
 	Notes                   string                `json:"notes,omitempty"`
 	SourceRef               string                `json:"source_ref,omitempty"`
