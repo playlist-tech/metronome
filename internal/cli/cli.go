@@ -1401,7 +1401,7 @@ func (a *app) board(ctx context.Context, args []string) error {
 	if len(b.Flags) > 0 {
 		fmt.Fprintln(tw, "\nASK\tTYPE\tOWNER\tON\tWAITING\tQUESTION")
 		for _, f := range b.Flags {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", f.ID, f.Ask, f.Owner, f.Subject.ID, waiting(f.RaisedAt), f.Question)
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", f.ID, f.Ask, f.Owner, f.Subject.ID, askWaited(a.now(), f), f.Question)
 		}
 	}
 	return tw.Flush()
@@ -1642,8 +1642,15 @@ func dash(s string) string {
 	return s
 }
 
-func waiting(since time.Time) string {
-	return time.Since(since).Round(time.Minute).String()
+func waitedSince(now, since time.Time) string {
+	return now.Sub(since).Round(time.Minute).String()
+}
+
+func askWaited(now time.Time, f flow.Flag) string {
+	if f.ParkedAt.IsZero() {
+		return waitedSince(now, f.RaisedAt)
+	}
+	return waitedSince(now, f.RaisedAt) + " (slice parked, held)"
 }
 
 func (a *app) inbox(ctx context.Context, args []string) error {
@@ -1658,7 +1665,7 @@ func (a *app) inbox(ctx context.Context, args []string) error {
 	tw := tabwriter.NewWriter(a.out, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "ASK\tTYPE\tOWNER\tON\tWAITING\tQUESTION")
 	for _, f := range flags {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s %s\t%s\t%s\n", f.ID, f.Ask, f.Owner, f.Subject.Kind, f.Subject.ID, waiting(f.RaisedAt), f.Question)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s %s\t%s\t%s\n", f.ID, f.Ask, f.Owner, f.Subject.Kind, f.Subject.ID, askWaited(a.now(), f), f.Question)
 	}
 	return tw.Flush()
 }
