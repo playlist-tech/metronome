@@ -318,8 +318,9 @@ func (s *State) featureFlagConfirmation(run *FeatureFlagRun) (by, stopped string
 
 // stopDroppedFeatureFlags records every not-yet-reported action on an item this decision drops as stopped because the
 // item was dropped, closing its confirmation if still open, whether the action was unconfirmed, confirmed or needed no
-// confirmation; it raises no ask, since nothing about the dropped item is left to handle.
-func (d *decider) stopDroppedFeatureFlags() {
+// confirmation; it raises no ask, since nothing about the dropped item is left to handle. An action whose provider call
+// has already started is left to finish and report what the provider did.
+func (d *decider) stopDroppedFeatureFlags(calling map[string]bool) {
 	dropped := map[string]bool{}
 	for _, ev := range d.events {
 		if ev.Type == EvItemDropped || ev.Type == EvPlanDropped {
@@ -333,7 +334,7 @@ func (d *decider) stopDroppedFeatureFlags() {
 		return
 	}
 	for _, run := range d.s.sortedFeatureFlagRuns() {
-		if !dropped[run.ItemID] || run.Result != nil {
+		if !dropped[run.ItemID] || run.Result != nil || calling[run.ID] {
 			continue
 		}
 		if f := d.s.Flags[run.ConfirmFlag]; f != nil && !f.Closed && !d.closedFlags[f.ID] {
@@ -399,40 +400,54 @@ func (e *Engine) RunFeatureFlags(ctx context.Context, actor, workstream string, 
 	})
 	reported := 0
 	for _, next := range ready {
-		action := next.run.Request.Action
 		// Settings can change while earlier calls in this round run, so the gate is checked again before each call,
 		// and an action reported meanwhile, such as one stopped because its item was dropped, is not called.
+		// The check and the mark share one lock, so a drop either stops the action first or leaves it to report.
 		skip := false
-		e.View(func(s *State) {
-			if current := s.FeatureFlagRuns[next.run.ID]; current == nil || current.Result != nil || s.featureFlagItemDropped(current) {
-				skip = true
-				return
-			}
-			if ws := s.Workstreams[workstream]; ws != nil {
+		e.mu.Lock()
+		if current := e.state.FeatureFlagRuns[next.run.ID]; current == nil || current.Result != nil || e.state.featureFlagItemDropped(current) {
+			skip = true
+		} else {
+			if ws := e.state.Workstreams[workstream]; ws != nil {
 				next.refusal = ws.featureFlagRefusal(provider.Name, next.run.Request)
 			}
-		})
+			if e.featureFlagsCalling == nil {
+				e.featureFlagsCalling = map[string]bool{}
+			}
+			e.featureFlagsCalling[next.run.ID] = true
+		}
+		e.mu.Unlock()
 		if skip {
 			continue
 		}
-		var result FeatureFlagResult
-		switch {
-		case next.stopped != "":
-			result = featureFlagFailed(action, next.stopped, nil)
-		case next.refusal != "":
-			result = featureFlagFailed(action, next.refusal, []string{credential})
-		default:
-			result = CallFeatureFlag(provider, next.run.Request, credential, run)
-		}
-		if err := ctx.Err(); err != nil {
-			return reported, err
-		}
-		if _, err := e.ReportFeatureFlag(ctx, actor, "metronome-feature-flag-"+next.run.ID+"-report", next.run.ID, provider.Name, result, next.refusal); err != nil {
+		err := e.callAndReportFeatureFlag(ctx, actor, provider, credential, run, next)
+		e.mu.Lock()
+		delete(e.featureFlagsCalling, next.run.ID)
+		e.mu.Unlock()
+		if err != nil {
 			return reported, err
 		}
 		reported++
 	}
 	return reported, nil
+}
+
+func (e *Engine) callAndReportFeatureFlag(ctx context.Context, actor string, provider FeatureFlagProvider, credential string, run func(request []byte, credential string) ([]byte, error), next featureFlagReady) error {
+	action := next.run.Request.Action
+	var result FeatureFlagResult
+	switch {
+	case next.stopped != "":
+		result = featureFlagFailed(action, next.stopped, nil)
+	case next.refusal != "":
+		result = featureFlagFailed(action, next.refusal, []string{credential})
+	default:
+		result = CallFeatureFlag(provider, next.run.Request, credential, run)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := e.ReportFeatureFlag(ctx, actor, "metronome-feature-flag-"+next.run.ID+"-report", next.run.ID, provider.Name, result, next.refusal)
+	return err
 }
 
 // ReportFeatureFlag records an action's one result; anything but a valid done raises one ask to the item owner.

@@ -5086,10 +5086,11 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   `credential_env` is empty or unset runs nothing and leaves its actions queued, and a round stopped by shutdown or a
   publisher change reports nothing for the action it was running. Dropping an item stops every action of it not yet
   reported, whether it waits on a confirmation, was already confirmed or needs none, recorded as stopped because the
-  item was dropped and raising no ask; such an action never reaches the command.
+  item was dropped and raising no ask; such an action never reaches the command. An action whose command has
+  already started when the item is dropped finishes and reports the command's own result.
 - Confirm first: with `confirm` on, the item owner gets a decide ask before the provider is called, and the action
   waits until a person answers. With sign-in on, only the item owner with an active workstream role can answer it,
-  as with release sign-off. A production change (`create`, `change` or `archive` in `production`) asks the
+  as with release sign-off, and like release sign-off it is answered on the board, not from Slack. A production change (`create`, `change` or `archive` in `production`) asks the
   same way unless the workstream or `workstream_defaults` explicitly sets `confirm` to false. Only answering
   `confirm` runs it. Any other answer is a decline, recorded with who answered. While the item goes on (a deploy
   recorded by hand, a release signed off, a plan approved again, the item parked), the ask stays open and the

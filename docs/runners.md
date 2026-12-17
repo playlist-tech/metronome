@@ -3605,7 +3605,8 @@ publisher's `GH_TOKEN`, and its credential under `credential_env`, never Metrono
 stderr are discarded. A nonzero exit, a run over 2 minutes, or a missing or unreadable result fails the action.
 Each result is reported under the request ID `metronome-feature-flag-ID-report`, as a deploy report is, so a
 retried report replays; a round interrupted before its report, for example by shutdown, runs the action again with
-the same idempotency key. A round whose `credential_env` is empty or unset runs nothing. A failed action raises one ask to the item owner and never runs again. See
+the same idempotency key. A round whose `credential_env` is empty or unset runs nothing. Dropping an item stops its actions that have not
+started without calling the command; one whose command is already running finishes and reports. A failed action raises one ask to the item owner and never runs again. See
 [feature flag providers](configuration.md#feature-flag-providers) and SPEC.md, "feature_flag provider run".
 
 ### Record a deploy by hand

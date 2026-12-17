@@ -679,51 +679,97 @@ func TestFeatureFlagConfirmationStopsAsDroppedWhenTheItemIsDropped(t *testing.T)
 	}
 }
 
-func TestFeatureFlagActionOfADroppedItemNeverReachesTheProvider(t *testing.T) {
-	for name, queue := range map[string]func(t *testing.T) *featureFlagProvider{
-		"no-confirmation": func(t *testing.T) *featureFlagProvider {
-			p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
-				Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}, Confirm: new(false)},
-			})
-			p.item("ACME-1")
-			approveFeatureFlagItem(p.h, "I1", 1)
-			if run := p.runs()["FF1"]; run.ConfirmFlag != "" || run.Result != nil {
-				t.Fatalf("queued action = %+v", run)
-			}
-			return p
-		},
-		"confirmed": func(t *testing.T) *featureFlagProvider {
-			p, ask := confirmFirstItem(t, nil)
-			p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", ask.ID, "confirm"))
-			if run := p.runs()["FF1"]; run.Result != nil {
-				t.Fatalf("the confirmed action reported before it ran: %+v", run)
-			}
-			return p
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			p := queue(t)
-			p.h.ok(p.h.eng.DropSlice(ctx(), "pat", "", "I1.1", "not needed"))
-			if got := p.h.itemStatus("I1"); got != flow.ItemDropped {
-				t.Fatalf("I1 is %s, want dropped", got)
-			}
-			if p.run() != 0 || len(p.lines("calls")) != 0 || len(p.lines("effects")) != 0 {
-				t.Fatalf("a dropped item's action reached the provider: %v", p.lines("calls"))
-			}
-			run := p.runs()["FF1"]
-			if run.Result == nil || run.Result.Succeeded() || !strings.Contains(run.Result.Summary, "item I1 was dropped") || run.FailureFlag != "" {
-				t.Fatalf("the dropped action = %+v", run.Result)
-			}
-			if asks := p.openAsks(flow.AskDecide); len(asks) != 0 {
-				t.Fatalf("dropping the item left or raised asks %+v", asks)
-			}
-			p.h.ok(p.h.eng.Tick(ctx()))
-			if p.run() != 0 || len(p.lines("calls")) != 0 {
-				t.Fatal("a stopped action ran on a later round")
-			}
-			p.wantNoSecret()
-		})
+func queueUnconfirmedFeatureFlag(t *testing.T) *featureFlagProvider {
+	t.Helper()
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}, Confirm: new(false)},
+	})
+	p.item("ACME-1")
+	approveFeatureFlagItem(p.h, "I1", 1)
+	if run := p.runs()["FF1"]; run.ConfirmFlag != "" || run.Result != nil {
+		t.Fatalf("queued action = %+v", run)
 	}
+	return p
+}
+
+func (p *featureFlagProvider) reportedEvents() int {
+	reported := 0
+	for _, event := range p.h.eng.EventsAfter(0, 100000) {
+		if event.Type == flow.EvFeatureFlagReported {
+			reported++
+		}
+	}
+	return reported
+}
+
+func (p *featureFlagProvider) wantStoppedAsDropped() {
+	p.t.Helper()
+	p.h.ok(p.h.eng.DropSlice(ctx(), "pat", "", "I1.1", "not needed"))
+	if got := p.h.itemStatus("I1"); got != flow.ItemDropped {
+		p.t.Fatalf("I1 is %s, want dropped", got)
+	}
+	if p.run() != 0 || len(p.lines("calls")) != 0 || len(p.lines("effects")) != 0 {
+		p.t.Fatalf("a dropped item's action reached the provider: %v", p.lines("calls"))
+	}
+	run := p.runs()["FF1"]
+	if run.Result == nil || run.Result.Succeeded() || !strings.Contains(run.Result.Summary, "item I1 was dropped") || run.FailureFlag != "" {
+		p.t.Fatalf("the dropped action = %+v", run.Result)
+	}
+	if asks := p.openAsks(flow.AskDecide); len(asks) != 0 {
+		p.t.Fatalf("dropping the item left or raised asks %+v", asks)
+	}
+	if n := p.reportedEvents(); n != 1 {
+		p.t.Fatalf("reported events = %d, want one", n)
+	}
+	p.h.ok(p.h.eng.Tick(ctx()))
+	if p.run() != 0 || len(p.lines("calls")) != 0 {
+		p.t.Fatal("a stopped action ran on a later round")
+	}
+	p.wantNoSecret()
+}
+
+func TestFeatureFlagActionNeedingNoConfirmationStopsWhenItsItemIsDropped(t *testing.T) {
+	queueUnconfirmedFeatureFlag(t).wantStoppedAsDropped()
+}
+
+func TestFeatureFlagConfirmedActionNotYetRunStopsWhenItsItemIsDropped(t *testing.T) {
+	p, ask := confirmFirstItem(t, nil)
+	p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", ask.ID, "confirm"))
+	if run := p.runs()["FF1"]; run.Result != nil || run.ConfirmFlag != ask.ID {
+		t.Fatalf("the confirmed action reported before it ran: %+v", run)
+	}
+	p.wantStoppedAsDropped()
+}
+
+func TestFeatureFlagActionAlreadyCallingItsProviderReportsWhenItsItemIsDropped(t *testing.T) {
+	p := queueUnconfirmedFeatureFlag(t)
+	command := p.command()
+	dropMidCall := func(request []byte, credential string) ([]byte, error) {
+		p.h.ok(p.h.eng.DropSlice(ctx(), "pat", "", "I1.1", "not needed"))
+		if run := p.runs()["FF1"]; run.Result != nil {
+			t.Fatalf("dropping the item stopped an action its provider had started: %+v", run.Result)
+		}
+		return command(request, credential)
+	}
+	provider := flow.FeatureFlagProvider{Name: "acme-flags", CredentialEnv: "ACME_FLAGS_TOKEN", Actions: flow.FeatureFlagActions}
+	if reported, err := p.h.eng.RunFeatureFlags(ctx(), "flags-loop", "default", provider, featureFlagSecret, dropMidCall); err != nil || reported != 1 {
+		t.Fatalf("round reported %d: %v", reported, err)
+	}
+	if got := p.h.itemStatus("I1"); got != flow.ItemDropped {
+		t.Fatalf("I1 is %s, want dropped", got)
+	}
+	run := p.runs()["FF1"]
+	if run.Result == nil || !run.Result.Succeeded() || run.Result.Summary != "applied" || run.Provider != "acme-flags" {
+		t.Fatalf("the started action reported %+v, want the provider's own result", run.Result)
+	}
+	if len(p.lines("calls")) != 1 || len(p.lines("effects")) != 1 || p.reportedEvents() != 1 {
+		t.Fatalf("calls %v, effects %v, reported events %d", p.lines("calls"), p.lines("effects"), p.reportedEvents())
+	}
+	p.h.ok(p.h.eng.Tick(ctx()))
+	if p.run() != 0 || len(p.lines("calls")) != 1 {
+		t.Fatal("a reported action ran again")
+	}
+	p.wantNoSecret()
 }
 
 func TestFeatureFlagConfirmFirstActionNeverRunsWithoutConfirm(t *testing.T) {

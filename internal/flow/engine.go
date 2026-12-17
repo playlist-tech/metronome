@@ -119,6 +119,8 @@ type Engine struct {
 
 	uncertainSlackReceipt   *Event
 	uncertainSlackApprovals map[string]bool
+	// featureFlagsCalling holds the feature_flag actions whose provider call has started and not yet reported.
+	featureFlagsCalling map[string]bool
 }
 
 func NewEngine(ctx context.Context, cfg Config, store Store, clock func() time.Time) (*Engine, error) {
@@ -565,7 +567,7 @@ func (e *Engine) commit(ctx context.Context, d *decider) (Result, error) {
 	if e.uncertainSlackReceipt != nil {
 		return Result{}, fail(CodeConflict, "unresolved Slack receipt before commit")
 	}
-	d.stopDroppedFeatureFlags()
+	d.stopDroppedFeatureFlags(e.featureFlagsCalling)
 	d.queueFeatureFlags()
 	d.protectPendingClosures()
 	if len(d.events) == 0 {
