@@ -484,7 +484,7 @@ merge requirement.
 
 #### Flow health
 
-Flow health (Decided 2026-12-16; `stopped_loops` fires, `stage_age` and `drop_streak` do not yet): `serve` runs one built-in loop of kind
+Flow health (Decided 2026-12-16; `stopped_loops` and `drop_streak` fire, `stage_age` does not yet): `serve` runs one built-in loop of kind
 `flow_health` per workstream in the instance file, named `flow-health NAME`, every minute. A watcher command
 cannot see Metronome's own flow, so this loop runs inside `serve` and reads loop health, the engine's state and
 its run history directly. It has three checks, each off unless turned on:
@@ -496,13 +496,29 @@ its run history directly. It has three checks, each off unless turned on:
   ERROR` or `failing: LAST ERROR`) using the loop's already redacted last error, cut to one line of at most 200 bytes.
   The finding's evidence link is the workstream's board (`board_url`) where loop health shows the loop.
 - `stage_age`: work has waited in a stage too long.
-- `drop_streak`: work keeps being dropped.
+- `drop_streak`: work keeps being dropped. It fires for a slice or item whose latest closed runs dropped
+  `flow_health.drop_streak.threshold` times in a row (default 3, 1 to 100) without a report. A slice's runs,
+  including its slice release runs, form one lineage; an item's own plan, refine and release runs form another;
+  deploy runs, which carry several items, are not counted. A run closed as `released` (the runner or a
+  dispatcher cancel gave the claim back, including a remote release run reported as cancelled with
+  `remote_terminated`), `lease_expired` or `slice_dropped` is a drop. A run closed as `submitted`,
+  `reported` (a release or refine report, failed or not), `proposed` or `flagged` is a report and ends
+  the streak. A run closed as `superseded` (a plan proposed by hand, a PR merged during rework, a superseded
+  slice release run) means the work moved on without it, so it also ends the streak: drops before it never
+  count toward a later streak. A done or dropped item, a dropped slice and a merged slice with no pending release are not
+  checked. The finding's key is the slice or item ID, its tier is 2, its summary reads `slice I1.2: runs dropped
+  3 times in a row, no report since TIME` (TIME is the last report or superseded close, or the first run's start when
+  there was none), its details list the latest dropped runs, and its notification links to the item on the board.
+  It clears when a run reports or is superseded. With `open_item` false it notifies once per streak: it does not notify again
+  while the same streak lasts, even past the 24-hour window, and a streak that clears and fires again
+  notifies again, even within the window, once the earlier notice was delivered.
 
 Each check has two settings, `flow_health.CHECK.enabled` and `flow_health.CHECK.open_item`, both false by
-default. Each resolves like the other inherited workstream settings: the workstream's own value, else
-`workstream_defaults.flow_health` in the instance file, else built-in off. `metronome workstream set NAME
---flow-health CHECK=on|off --flow-health-open-item CHECK=on|off` (or `POST /v1/workstreams/{name}/flow-health`
-with a partial `{"CHECK":{"enabled":BOOL,"open_item":BOOL}}`) sets the workstream's own values, recording a
+default; `drop_streak` also has `flow_health.drop_streak.threshold`, 3 by default. Each resolves like the other inherited workstream settings: the workstream's own value, else
+`workstream_defaults.flow_health` in the instance file, else built-in. `metronome workstream set NAME
+--flow-health CHECK=on|off --flow-health-open-item CHECK=on|off --flow-health-threshold drop_streak=N` (or
+`POST /v1/workstreams/{name}/flow-health` with a partial `{"CHECK":{"enabled":BOOL,"open_item":BOOL}}`, plus
+`"threshold":N` for `drop_streak`) sets the workstream's own values, recording a
 `workstream_flow_health_set` event with only the submitted fields; `--inherit flow_health.CHECK.enabled` clears
 one. `workstream list --json` reports the effective `flow_health` and each field's source.
 
@@ -512,7 +528,10 @@ engine's finding path as source `metronome:flow_health` with the workstream name
 (`workstream set NAME --notify`). Notifications follow the watcher rules for a watcher with the default window and no rate limit: once per
 component and key within 24 hours, a target's `on` triggers, muting through a reaction on an opened item's
 finding, and the same 30-second budget for every notifier in a round. A notifier that fails is counted in the loop's
-`notifications` on loop health and never fails the round. With `open_item` false, the default, a finding only
+`notifications` on loop health and never fails the round. A round records at most 100 findings; when its checks
+report more, `drop_streak` findings are cut first so the other checks' findings are always recorded and notified,
+streaks a notifier has already delivered are cut before undelivered ones so a held-back streak gets a slot ahead of them,
+loop health still lists every finding, and the round's summary counts those held back. With `open_item` false, the default, a finding only
 notifies: it opens no Backlog item and takes no Ready capacity. With `open_item` true it also opens or joins a
 Backlog item like a watcher finding, owned by the workstream's first owner, and is dropped while Ready is full.
 A finding whose summary and tier match the last one on its open item within the 24-hour window is not recorded
@@ -523,9 +542,13 @@ Loop health and the Monitors dialog show each check's settings and the findings 
 round; a check that reports nothing is clear. A `stopped_loops` finding clears when its loop runs again and is
 healthy. While the loop stays stopped or failing the finding notifies once per window, as above; once it has cleared
 and fires again, that finding notifies again without waiting out the window. The loop remembers what cleared in
-memory only, so a restart of `serve` does not by itself renotify a lasting finding. `stage_age` and `drop_streak`
-do not fire yet, so turning them on changes only what loop health shows. `workstream_flow_health_set` is
-forward-only; rollback requires restoring a pre-upgrade backup.
+memory only, so a restart of `serve` does not by itself renotify a lasting finding. A notify-only `drop_streak`
+finding notifies once per streak, and the streak counts as notified only after a notifier delivers it to at least
+one target, which the loop records as `flow_health_notified`; a round whose notifiers all fail leaves no
+`flow_health_notified`, but its 24-hour window mark holds back further notices for that key, so it notifies again
+once the window ends rather than every round. `stage_age` does not fire yet, so turning it on changes only what
+loop health shows. `workstream_flow_health_set` and `flow_health_notified` are forward-only; rollback requires
+restoring a pre-upgrade backup.
 
 ## 3. Orchestrator and WIP limits
 

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -573,10 +574,23 @@ func setFlowHealthFlag(settings *flow.PartialFlowHealth, value string, field fun
 	case flow.FlowCheckStageAge:
 		check = &settings.StageAge
 	case flow.FlowCheckDropStreak:
-		check = &settings.DropStreak
+		check = &settings.DropStreak.PartialFlowHealthCheck
 	default:
 		return fmt.Errorf("unknown flow-health check %q; expected %s", name, strings.Join(flow.FlowHealthChecks, ", "))
 	}
 	*field(check) = new(state == "on")
+	return nil
+}
+
+func setFlowHealthThresholdFlag(settings *flow.PartialFlowHealth, value string) error {
+	name, text, ok := strings.Cut(value, "=")
+	threshold, err := strconv.Atoi(text)
+	if !ok || err != nil {
+		return errors.New("expected drop_streak=N")
+	}
+	if name != flow.FlowCheckDropStreak {
+		return fmt.Errorf("flow-health check %q has no threshold; only %s does", name, flow.FlowCheckDropStreak)
+	}
+	settings.DropStreak.Threshold = &threshold
 	return nil
 }

@@ -1260,6 +1260,7 @@ type Workstream struct {
 	stored              storedSettings
 	flowHealthNotices   []noticeMark
 	flowHealthDrops     []noticeMark
+	flowHealthFired     []occurrenceMark
 	OwnPlanGate         *PlanGate                    `json:"-"`
 	OwnRelease          PartialReleaseSettings       `json:"-"`
 	OwnMerge            PartialMergeSettings         `json:"-"`

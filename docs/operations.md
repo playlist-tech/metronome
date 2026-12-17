@@ -200,7 +200,7 @@ containing any of them. Take a backup and upgrade standby readers before adding 
 To roll back across that event boundary, stop the upgraded service and restore a pre-upgrade backup before
 starting the older binary, losing subsequent writes.
 
-`watch_notified` and `workstream_notify_set` are also forward-only: an older binary fails replay once a
+`watch_notified`, `flow_health_notified` and `workstream_notify_set` are also forward-only: an older binary fails replay once a
 watcher decides to send a notification or a workstream registers default notification targets. Take a backup
 and upgrade standby readers before registering a notifier; to roll back, restore a pre-upgrade backup.
 

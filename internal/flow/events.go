@@ -456,7 +456,7 @@ func (s *State) apply(e Event) error {
 		return s.applyFinding(e)
 	case EvFindingReacted:
 		return s.applyFindingReaction(e)
-	case EvWatchNotified, EvWorkstreamNotifySet:
+	case EvWatchNotified, EvWorkstreamNotifySet, EvFlowHealthNotified:
 		return s.applyWatchNotify(e)
 	case EvWorkstreamFlowHealthSet:
 		return s.applyFlowHealth(e)
