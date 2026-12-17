@@ -221,6 +221,14 @@ release sign-off ask, which finishes the release as signed off when answered. Up
 release runner can report either outcome. To roll back across that event boundary, stop the upgraded service and
 restore a pre-upgrade backup before starting the older binary.
 
+`review_rework_requested` carrying `trigger: checks_failed`, written when the GitHub poller adds open trusted review
+feedback to a waiting failed-checks rework, is also forward-only: an older binary replays it as an ordinary
+`review_comments` rework, which drops the slice's failed-checks reason, failed head and loop-guard state, and rebuilds
+different state without an error. No setting turns it on; the poller writes it whenever a failed-checks rework waits
+with open trusted feedback. Take a backup and upgrade standby readers before upgrading the writer. To roll back across
+that event boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary,
+losing subsequent writes.
+
 `finding_recorded`, `findings_dropped`, `finding_reacted`, `item_ranked`, `item_rank_proposed` and
 `workstream_rank_confirm_set` are also forward-only: an older binary fails replay with an "unknown event
 type" error once a watcher records or drops a finding, a person reacts to one, an item is ranked or a rank is

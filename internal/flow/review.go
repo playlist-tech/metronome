@@ -27,6 +27,7 @@ const (
 	ResumeReviewCommand      = "review_command"
 	ResumeReviewComments     = "review_comments"
 	ResumeReviewTriage       = "review_triage"
+	ReviewTriggerChecks      = "checks_failed"
 	ReviewPageLimit          = 100
 	ReviewOverflowLimit      = 100
 	ReviewOverflowTextRunes  = 1000
@@ -896,6 +897,11 @@ func (sl Slice) recordedCommandPending(commandID string) bool {
 	})
 }
 
+func (sl Slice) WaitsOnChecksRework() bool {
+	return sl.PR != nil && sl.Rework && (sl.Status == SliceStalled || sl.Status == SliceQueued) &&
+		(sl.ReworkReason == ResumeChecksFailed || sl.ReworkReason == ResumeChecksFailedAfterApproval)
+}
+
 func (sl *Slice) startReworkCycle() {
 	sl.ReworkCycle = true
 	for index := range sl.ReviewCommands {
@@ -992,6 +998,20 @@ func (e *Engine) reviewReworkFenced(ctx context.Context, actor, requestID, slice
 		}
 		if len(targets) > 0 && ((targets[0].Repo != "" && d.s.CanonicalRepo(targets[0].Repo) != sl.PR.Repo) || (targets[0].Number != 0 && targets[0].Number != sl.PR.Number)) {
 			return fail(CodeConflict, "review rework PR changed")
+		}
+		if trigger == ReviewTriggerChecks {
+			if !sl.WaitsOnChecksRework() || sl.PR.HeadSHA != headSHA || sl.FailedHead != headSHA {
+				return fail(CodeConflict, "review comments join only a failed-checks rework still waiting on the current head")
+			}
+			if err := validateComments(comments); err != nil {
+				return err
+			}
+			if err := validateOverflow(comments, overflow.Entries, overflow.Omitted); err != nil {
+				return err
+			}
+			d.emit(EvReviewReworkRequested, ReviewReworkRequest{SliceID: sliceID, HeadSHA: headSHA, Trigger: trigger,
+				Comments: comments, Overflow: overflow.Entries, OverflowOmitted: overflow.Omitted})
+			return nil
 		}
 		held := sl.Status == SlicePROpen && sl.ReviewHold != nil && sl.ReviewHold.Kind == ReviewHoldThreads && sl.ReviewHold.ThreadsCurrent && gen != nil && *gen == sl.ReviewHoldGen
 		eligible := sl.Status == SliceInReview || ((trigger == "triage" || trigger == "command") && (sl.Status == SliceApproved || held)) ||

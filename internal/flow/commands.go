@@ -1739,8 +1739,12 @@ func (e *Engine) SubmitHeadWithConfirmation(ctx context.Context, actor, requestI
 		if (r.History.ReviewTrigger != "" || baseRework(r.History.ReworkReason) || r.History.ReworkReason == ResumeAutoMergeVeto) && r.History.Branch != "" && branch != r.History.Branch {
 			return fail(CodeConflict, "rework must be submitted on the recorded PR branch")
 		}
-		if head != "" && len(pending.Comments) == 0 && sl.Rework && checksRework(sl.ReworkReason) && strings.EqualFold(head, sl.FailedHead) {
+		if head != "" && (len(pending.Comments) == 0 || r.History.ReviewTrigger == "") && sl.Rework && checksRework(sl.ReworkReason) && strings.EqualFold(head, sl.FailedHead) {
 			d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseReleased, RemoteTerminated: confirmedDispatcherTermination(ctx, r, remoteTerminated, false)})
+			if len(pending.Comments) > 0 {
+				pending.Head = sl.FailedHead
+				d.emit(EvReviewRepliesSubmitted, reviewRepliesSubmitted{r.SliceID, pending})
+			}
 			d.note("run %s reported %s, the commit whose required checks already failed, so no new commit was pushed; the rework loop guard holds slice %s instead of returning it to review", r.ID, shortSHA(head), r.SliceID)
 			return nil
 		}

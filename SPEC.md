@@ -1867,6 +1867,22 @@ for replanning, not active answers on the board or in MCP; this history retires 
   until the rework loop guard (section 7) records its decision for that run, or the provider reports that head's required
   checks no longer fail. The guard applies to draft PRs as well. A run that pushes a new head that is still red, and then
   ends, is guarded the same way at that new head, since reconcile records a new rework head only once it is green.
+  While a `checks_failed` or `checks_failed_after_approval` rework waits to be claimed at the failed head, the poller
+  also gathers the PR's open trusted feedback (unresolved trusted threads, conversation comments and review bodies) with
+  the same trust, handled-comment, overflow-cap and quiet-period rules as `review_comments` rework, counting comments on
+  that head since it was recorded rather than since the checks failed. It records them on the waiting rework as
+  `review_rework_requested` with `trigger: checks_failed`, which only replaces the waiting rework's review comments: the
+  reason, `failed_head`, status and rework time stay as the checks failure left them. Each poll refreshes the set until
+  the claim, and the claim copies it into the brief's `review_comments`; feedback that passes the quiet period after the
+  claim waits for a later round. The run replies to them as to any `review_comments` brief, so comments it answered do not
+  start another rework once checks are green. A run that carried such feedback and reports the still-red failed head
+  with no new commit is still released to the rework loop guard rather than returned to review; its replies are posted
+  as no-commit replies at that head. A red head with no open trusted feedback records nothing extra. Open
+  feedback on a head whose checks are pending or not recorded still starts no rework by itself (Default).
+  The `checks_failed` trigger value is forward-only: a binary from before it replays such an event as an ordinary
+  `review_comments` rework, clearing `failed_head` and the rework time and ending any loop-guard hold, so
+  successful decoding does not make a downgrade safe. Back up before upgrading; to roll back past it, restore that
+  backup rather than starting the older binary on a log that contains it.
 - Conflict fixed outside a run: a queued or stalled `conflicts_with_base` rework clears into `pr_open`
   when its recorded open, non-draft PR has a head different from the conflict-causing head (`FailedHead`,
   falling back to the recorded head) and GitHub reports `MERGEABLE`, neither mergeability field `UNKNOWN`,
