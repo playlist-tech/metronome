@@ -64,7 +64,6 @@ var eventTypesWithoutOperationsNote = []string{
 	"item_parked",
 	"item_prs_observed",
 	"item_restored",
-	"item_rollout_updated",
 	"item_shelved",
 	"item_source_adopted",
 	"item_unassigned",
