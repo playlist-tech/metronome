@@ -298,6 +298,18 @@ func normaliseRollout(ref string, plan *RolloutPlan) (*RolloutPlan, error) {
 		}
 		out.Audiences = append(out.Audiences, audience)
 	}
+	if len(plan.Variations) == 1 || len(plan.Variations) > maxFeatureFlagVariations {
+		return nil, fail(CodeInvalid, "backlog item %q rollout names no variations or between 2 and %d", ref, maxFeatureFlagVariations)
+	}
+	for i, variation := range plan.Variations {
+		if err := checkRolloutField(ref, "variation", variation, 100); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(variation) == "" || slices.Contains(plan.Variations[:i], variation) {
+			return nil, fail(CodeInvalid, "backlog item %q rollout variations must be distinct and not empty", ref)
+		}
+	}
+	out.Variations = slices.Clone(plan.Variations)
 	for _, field := range []struct {
 		name, value string
 		limit       int
@@ -306,7 +318,7 @@ func normaliseRollout(ref string, plan *RolloutPlan) (*RolloutPlan, error) {
 			return nil, err
 		}
 	}
-	if out.Flag == "" && len(out.Audiences) == 0 && out.HealthCheck == "" && out.Observation == "" && out.Rollback == "" {
+	if out.Flag == "" && len(out.Audiences) == 0 && len(out.Variations) == 0 && out.HealthCheck == "" && out.Observation == "" && out.Rollback == "" {
 		return nil, nil
 	}
 	return &out, nil
@@ -323,7 +335,7 @@ func sameRollout(a, b *RolloutPlan) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a.Flag == b.Flag && slices.Equal(a.Audiences, b.Audiences) && a.HealthCheck == b.HealthCheck && a.Observation == b.Observation && a.Rollback == b.Rollback
+	return a.Flag == b.Flag && slices.Equal(a.Audiences, b.Audiences) && slices.Equal(a.Variations, b.Variations) && a.HealthCheck == b.HealthCheck && a.Observation == b.Observation && a.Rollback == b.Rollback
 }
 
 func checkSourceField(ref, name, value string) error {

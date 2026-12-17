@@ -3330,10 +3330,10 @@ several merged items. The brief lists each of them:
 }
 ```
 
-`rollout` is present when the backlog item carries a `rollout` object (`flag`, `audiences`, `health_check`,
-`observation`, `rollback`). Its fields are single-line text without control characters: `flag` at most 200
-characters, `health_check`, `observation` and `rollback` at most 500, and at most 20 nonempty `audiences` of at
-most 200 each; intake refuses anything else, and an object with every field empty is stored as no plan. Intake
+`rollout` is present when the backlog item carries a `rollout` object (`flag`, `audiences`, `variations`,
+`health_check`, `observation`, `rollback`). Its fields are single-line text without control characters: `flag` at most 200
+characters, `health_check`, `observation` and `rollback` at most 500, at most 20 nonempty `audiences` of at
+most 200 each, and none or 2 to 20 distinct nonempty `variations` of at most 100 each; intake refuses anything else, and an object with every field empty is stored as no plan. Intake
 follows the source's rollout on every item that has not finished, including deploying and releasing items, so
 a brief always carries the source's current plan. The release brief carries the same `item.rollout` and a
 `links` list. The text form prints the repositories, each PR with its merge commit, the rollout plan and the
@@ -3642,7 +3642,17 @@ stderr are discarded. A nonzero exit, a run over 2 minutes, or a missing or unre
 Each result is reported under the request ID `metronome-feature-flag-ID-report`, as a deploy report is, so a
 retried report replays; a round interrupted before its report, for example by shutdown, runs the action again with
 the same idempotency key. A round whose `credential_env` is empty or unset runs nothing. Dropping an item stops its actions that have not
-started without calling the command; one whose command is already running finishes and reports. A failed action raises one ask to the item owner and never runs again. See
+started without calling the command; one whose command is already running finishes and reports. A failed action raises one ask to the item owner and never runs again.
+
+The publisher's `audiences` param maps each rollout audience name once to a group that already exists in the flag
+system, for example `{"beta":"segment-beta-testers","internal":"segment-staff"}`. A targeted change carries the
+audience and its mapped `group`; an audience with no mapping fails before the command runs. The command adds or
+updates targeting only on flags Metronome created and never creates or edits a segment. Its result may report
+`targeting`: `added`, `foreign` when someone else's targeting is involved, or `segment` when a change would edit a
+segment. A done change reporting `foreign` or `segment` is recorded failed. A done read reporting `foreign` records
+the state `cannot be summarised as audience and percentage` and raises one ask to the item owner to confirm the
+step; other reads of the same step reuse it. An item's rollout may name `variations` (none, or 2 to 20 distinct),
+and a create for its flag carries them. See
 [feature flag providers](configuration.md#feature-flag-providers) and SPEC.md, "feature_flag provider run".
 
 ### Record a deploy by hand

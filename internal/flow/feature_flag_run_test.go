@@ -845,3 +845,78 @@ func TestFeatureFlagConfirmFirstActionNeverRunsWithoutConfirm(t *testing.T) {
 		})
 	}
 }
+
+func TestFeatureFlagUnsummarisedReadRaisesOneConfirmationForTheStep(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging", "production"}},
+	})
+	fake := newFakeFeatureFlags(flow.FeatureFlagActions...)
+	fake.foreign["new-export"] = true
+	runFake := func() int {
+		reported, err := p.h.eng.RunFeatureFlags(ctx(), "flags-loop", "default", allFeatureFlagActions, featureFlagSecret, fake.run)
+		p.h.ok(flow.Result{}, err)
+		return reported
+	}
+	p.item("ACME-1")
+	approveFeatureFlagItem(p.h, "I1", 1)
+	if runFake() != 2 {
+		t.Fatal("the two reads did not run")
+	}
+	confirmations := func() []flow.Flag {
+		var out []flow.Flag
+		for _, f := range p.openAsks(flow.AskDecide) {
+			if f.Subject.ID == "I1" && strings.Contains(f.Question, flow.FeatureFlagUnsummarised) {
+				out = append(out, f)
+			}
+		}
+		return out
+	}
+	asks := confirmations()
+	if len(asks) != 1 || asks[0].Owner != "pat" || len(p.openAsks(flow.AskDecide)) != 1 {
+		t.Fatalf("confirmations = %+v, open asks = %+v", asks, p.openAsks(flow.AskDecide))
+	}
+	for id, run := range p.runs() {
+		if run.Result == nil || !run.Result.Succeeded() || run.Result.State != flow.FeatureFlagUnsummarised || run.StepFlag != asks[0].ID || run.FailureFlag != "" {
+			t.Fatalf("%s recorded %+v (result %+v)", id, run, run.Result)
+		}
+	}
+	p.h.eng = p.h.reload()
+	if runFake() != 0 || len(confirmations()) != 1 || p.runs()["FF2"].StepFlag != asks[0].ID {
+		t.Fatal("replay or a later round changed the step's confirmation")
+	}
+	_, err := p.h.eng.ReportFeatureFlag(ctx(), "flags-loop", "", "FF1", "acme-flags", flow.FeatureFlagResult{Action: flow.FeatureFlagRead, Verdict: flow.VerdictDone, State: "on", Targeting: flow.FeatureFlagTargetingForeign}, "")
+	wantCode(t, err, flow.CodeConflict)
+	if len(confirmations()) != 1 {
+		t.Fatal("a repeated report added an ask")
+	}
+
+	delete(fake.foreign, "new-export")
+	fake.states["new-export"] = "on"
+	p.item("ACME-2")
+	approveFeatureFlagItem(p.h, "I2", 1)
+	if runFake() != 2 {
+		t.Fatal("the reads of a summarisable flag did not run")
+	}
+	for _, f := range p.openAsks(flow.AskDecide) {
+		if f.Subject.ID == "I2" {
+			t.Fatalf("a summarisable read raised %+v", f)
+		}
+	}
+}
+
+func TestFeatureFlagRolloutPlanNamesItsVariations(t *testing.T) {
+	h := newHarness(t, nil)
+	rollout := &flow.RolloutPlan{Flag: "new-export", Variations: []string{"off", "csv", "xlsx"}}
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat", Rollout: rollout}}))
+	if got := h.item("I1").Rollout; got == nil || strings.Join(got.Variations, ",") != "off,csv,xlsx" {
+		t.Fatalf("rollout = %+v", got)
+	}
+	h.eng = h.reload()
+	if got := h.item("I1").Rollout; got == nil || strings.Join(got.Variations, ",") != "off,csv,xlsx" {
+		t.Fatalf("replayed rollout = %+v", got)
+	}
+	for _, variations := range [][]string{{"on"}, {"on", "on"}, {"on", ""}} {
+		_, err := h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-2", Title: "Export", Owner: "pat", Rollout: &flow.RolloutPlan{Flag: "f", Variations: variations}}})
+		wantCode(t, err, flow.CodeInvalid)
+	}
+}

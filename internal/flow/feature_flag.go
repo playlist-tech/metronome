@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -23,17 +24,29 @@ const (
 
 	maxFeatureFlagVariations = 20
 	maxFeatureFlagEvidence   = 10
+	maxFeatureFlagAudiences  = 20
+
+	// Targeting a provider reports for a read or change: only targeting Metronome added, targeting someone else
+	// added, or a change that would edit a group (such as a segment) in the flag system.
+	FeatureFlagTargetingAdded   = "added"
+	FeatureFlagTargetingForeign = "foreign"
+	FeatureFlagTargetingSegment = "segment"
+
+	// FeatureFlagUnsummarised is the state a read reports when targeting someone else added prevents a summary.
+	FeatureFlagUnsummarised = "cannot be summarised as audience and percentage"
 )
 
 var FeatureFlagActions = []FeatureFlagAction{FeatureFlagCreate, FeatureFlagRead, FeatureFlagChange, FeatureFlagArchive}
 
 var featureFlagCredentialEnv = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)
 
-// FeatureFlagProvider is an operator-registered provider: the actions it supports and the environment variable naming its credential.
+// FeatureFlagProvider is an operator-registered provider: the actions it supports, the environment variable naming its
+// credential, and its settings mapping each rollout audience name to a group that already exists in the flag system.
 type FeatureFlagProvider struct {
 	Name          string              `json:"name"`
 	CredentialEnv string              `json:"credential_env,omitempty"`
 	Actions       []FeatureFlagAction `json:"actions"`
+	Audiences     map[string]string   `json:"audiences,omitempty"`
 }
 
 // FeatureFlagChangeSpec either turns a flag on or off, or gives one variation to a named audience at a percentage.
@@ -41,6 +54,7 @@ type FeatureFlagChangeSpec struct {
 	On         *bool  `json:"on,omitempty"`
 	Variation  string `json:"variation,omitempty"`
 	Audience   string `json:"audience,omitempty"`
+	Group      string `json:"group,omitempty"`
 	Percentage int    `json:"percentage,omitempty"`
 }
 
@@ -55,12 +69,13 @@ type FeatureFlagRequest struct {
 }
 
 type FeatureFlagResult struct {
-	Action   FeatureFlagAction `json:"action"`
-	Verdict  AdapterVerdict    `json:"verdict"`
-	Summary  string            `json:"summary,omitempty"`
-	State    string            `json:"state,omitempty"`
-	Link     string            `json:"link,omitempty"`
-	Evidence []string          `json:"evidence,omitempty"`
+	Action    FeatureFlagAction `json:"action"`
+	Verdict   AdapterVerdict    `json:"verdict"`
+	Summary   string            `json:"summary,omitempty"`
+	State     string            `json:"state,omitempty"`
+	Targeting string            `json:"targeting,omitempty"`
+	Link      string            `json:"link,omitempty"`
+	Evidence  []string          `json:"evidence,omitempty"`
 }
 
 func (a FeatureFlagAction) known() bool { return slices.Contains(FeatureFlagActions, a) }
@@ -96,7 +111,56 @@ func (p FeatureFlagProvider) Validate() error {
 			return fail(CodeInvalid, "feature_flag provider %s lists %s twice", p.Name, action)
 		}
 	}
+	if len(p.Audiences) > maxFeatureFlagAudiences {
+		return fail(CodeInvalid, "feature_flag provider %s maps at most %d audiences", p.Name, maxFeatureFlagAudiences)
+	}
+	for _, audience := range slices.Sorted(maps.Keys(p.Audiences)) {
+		if strings.TrimSpace(audience) == "" || strings.TrimSpace(p.Audiences[audience]) == "" {
+			return fail(CodeInvalid, "feature_flag provider %s maps each audience to a group by name", p.Name)
+		}
+		if err := checkFeatureFlagText("audience", audience, 200); err != nil {
+			return err
+		}
+		if err := checkFeatureFlagText("group", p.Audiences[audience], 200); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// ParseFeatureFlagAudiences reads a provider's audiences setting, a JSON object naming each audience once with the
+// group in the flag system it maps to.
+func ParseFeatureFlagAudiences(text string) (map[string]string, error) {
+	if strings.TrimSpace(text) == "" {
+		return nil, nil
+	}
+	decoder := json.NewDecoder(strings.NewReader(text))
+	invalid := fail(CodeInvalid, "feature_flag audiences must be one JSON object mapping each audience name once to a group name")
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return nil, invalid
+	}
+	audiences := map[string]string{}
+	for decoder.More() {
+		key, err := decoder.Token()
+		name, ok := key.(string)
+		if err != nil || !ok {
+			return nil, invalid
+		}
+		var group string
+		if err := decoder.Decode(&group); err != nil {
+			return nil, invalid
+		}
+		if _, seen := audiences[name]; seen {
+			return nil, fail(CodeInvalid, "feature_flag audiences map %q twice", name)
+		}
+		audiences[name] = group
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+		return nil, invalid
+	} else if _, err := decoder.Token(); err != io.EOF {
+		return nil, invalid
+	}
+	return audiences, nil
 }
 
 func (p FeatureFlagProvider) Supports(action FeatureFlagAction) bool {
@@ -150,8 +214,11 @@ func (r FeatureFlagRequest) Validate() error {
 		if strings.TrimSpace(c.Variation) == "" || strings.TrimSpace(c.Audience) == "" || c.Percentage < 0 || c.Percentage > 100 {
 			return fail(CodeInvalid, "a targeted feature_flag change needs a variation, an audience and a percentage from 0 to 100")
 		}
-		for _, field := range []struct{ name, text string }{{"variation", c.Variation}, {"audience", c.Audience}} {
-			if err := checkFeatureFlagText(field.name, field.text, 100); err != nil {
+		for _, field := range []struct {
+			name, text string
+			limit      int
+		}{{"variation", c.Variation, 100}, {"audience", c.Audience, 200}, {"group", c.Group, 200}} {
+			if err := checkFeatureFlagText(field.name, field.text, field.limit); err != nil {
 				return err
 			}
 		}
@@ -184,6 +251,18 @@ func (r FeatureFlagResult) Validate() error {
 		if err := checkDeployLink("evidence", link); err != nil {
 			return err
 		}
+	}
+	switch r.Targeting {
+	case "", FeatureFlagTargetingAdded, FeatureFlagTargetingForeign:
+		if r.Targeting != "" && r.Action != FeatureFlagRead && r.Action != FeatureFlagChange {
+			return fail(CodeInvalid, "only read and change report targeting")
+		}
+	case FeatureFlagTargetingSegment:
+		if r.Action != FeatureFlagChange {
+			return fail(CodeInvalid, "only change reports a segment edit")
+		}
+	default:
+		return fail(CodeInvalid, "feature_flag targeting must be added, foreign or segment")
 	}
 	switch r.Verdict {
 	case VerdictDone:
@@ -232,7 +311,7 @@ func featureFlagHolds(result FeatureFlagResult, secrets []string) bool {
 		if secret == "" {
 			continue
 		}
-		for _, text := range append([]string{string(result.Action), string(result.Verdict), result.Summary, result.State, result.Link}, result.Evidence...) {
+		for _, text := range append([]string{string(result.Action), string(result.Verdict), result.Summary, result.State, result.Targeting, result.Link}, result.Evidence...) {
 			if strings.Contains(text, secret) {
 				return true
 			}
@@ -266,6 +345,23 @@ func FeatureFlagResultFrom(provider string, action FeatureFlagAction, output []b
 	if err := result.Validate(); err != nil {
 		return featureFlagFailed(action, fmt.Sprintf("feature_flag provider %s returned an invalid result for %s: %v", provider, action, err), secrets)
 	}
+	return featureFlagTargetingChecked(provider, result, secrets)
+}
+
+// featureFlagTargetingChecked enforces that Metronome never alters targeting it did not add: a change that touched
+// foreign targeting or a segment is failed, and a read blocked by foreign targeting reports it cannot be summarised.
+func featureFlagTargetingChecked(provider string, result FeatureFlagResult, secrets []string) FeatureFlagResult {
+	if result.Verdict != VerdictDone {
+		return result
+	}
+	switch {
+	case result.Action == FeatureFlagChange && result.Targeting == FeatureFlagTargetingForeign:
+		return featureFlagFailed(result.Action, fmt.Sprintf("feature_flag provider %s change would alter targeting Metronome did not add", provider), secrets)
+	case result.Action == FeatureFlagChange && result.Targeting == FeatureFlagTargetingSegment:
+		return featureFlagFailed(result.Action, fmt.Sprintf("feature_flag provider %s change would edit a segment; Metronome never creates or edits one", provider), secrets)
+	case result.Action == FeatureFlagRead && result.Targeting == FeatureFlagTargetingForeign:
+		result.State = FeatureFlagUnsummarised
+	}
 	return result
 }
 
@@ -281,6 +377,15 @@ func CallFeatureFlag(provider FeatureFlagProvider, request FeatureFlagRequest, c
 	}
 	if !provider.Supports(request.Action) {
 		return UnsupportedFeatureFlag(provider.Name, request.Action)
+	}
+	if c := request.Change; c != nil && c.Audience != "" {
+		group, ok := provider.Audiences[c.Audience]
+		if !ok {
+			return featureFlagFailed(request.Action, fmt.Sprintf("feature_flag provider %s has no group mapped for audience %q; Metronome never creates one", provider.Name, c.Audience), secrets)
+		}
+		change := *c
+		change.Group = group
+		request.Change = &change
 	}
 	body, err := json.Marshal(request)
 	if err != nil {
