@@ -812,6 +812,12 @@ for chart checks and image upgrades.
   same required checks failing with the same failure signature, whether or not they pushed commits (a claim that
   continues a run handed off to another runner is not counted again, and is not stopped by the cap or budget), before rework
   stops with one ask that clears when the failing set changes, the checks go green or the owner answers.
+  `rework_run_cap` does not apply to `conflicts_with_base` or `behind_base` rework, which has a fixed cap that is
+  not a setting: the first run and one retry at the same head. When the retry also ends with the PR still
+  conflicting with or behind its base at that head, no further run starts there and the item owner gets one
+  `decide` ask saying so and how many runs tried; the ask closes on an answer, a new head, or a base change that
+  resolves the conflict. While a PR that last read as conflicting or behind reports mergeability `UNKNOWN`, the
+  slice does not move into review or approval at that head.
   `rework_budget` (default `0`, off; up to 100) caps the rework runs of any reason a slice may start within the
   rolling `rework_budget_window` (default `24h`, stored empty; whole seconds from `1m` to `720h`); at the cap
   rework stops with one ask per window that only the owner's answer clears. An unreadable run count or failure

@@ -413,8 +413,9 @@ type Slice struct {
 	// BaseWait is set while the head's failing required checks are still running on the base branch.
 	BaseWait *BaseWait `json:"base_wait,omitempty"`
 	// BranchMissing is set while a submitted slice's branch is read as missing from its repository.
-	BranchMissing *BranchMissing `json:"branch_missing,omitempty"`
-	ChecksStreak  *ChecksStreak  `json:"checks_streak,omitempty"`
+	BranchMissing *BranchMissing  `json:"branch_missing,omitempty"`
+	ChecksStreak  *ChecksStreak   `json:"checks_streak,omitempty"`
+	BaseRework    *BaseReworkRuns `json:"base_rework,omitempty"`
 	// ChecksGreenRun is the slice's last run when green checks last cleared the streak.
 	ChecksGreenRun    string      `json:"checks_green_run,omitempty"`
 	ReworkBudgetAsk   string      `json:"rework_budget_ask,omitempty"`

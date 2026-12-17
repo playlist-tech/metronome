@@ -623,8 +623,10 @@ func TestConflictReworkEligibility(t *testing.T) {
 			switch mode {
 			case "same failed head":
 				snap.HeadSHA = "A"
+				want = []string{"rework-cleared", "ready-for-review"}
 			case "fallback same head":
 				sl.FailedHead, snap.HeadSHA = "", "A"
+				want = []string{"rework-cleared", "ready-for-review"}
 			case "recorded C observed C":
 				sl.PR.HeadSHA, snap.HeadSHA = "C", "C"
 				want = []string{"rework-cleared", "ready-for-review"}
@@ -660,6 +662,10 @@ func TestConflictReworkEligibility(t *testing.T) {
 				t.Fatal(notes)
 			}
 			if mode == "recorded C observed C" && actions[0].Request.ExpectedHeadSHA != "C" {
+				t.Fatal(actions)
+			}
+			if (mode == "same failed head" || mode == "fallback same head") &&
+				(actions[0].Request.Reason != flow.ConflictClearedByBase || actions[0].Request.ExpectedHeadSHA != "A" || actions[0].Request.By != "") {
 				t.Fatal(actions)
 			}
 		})
