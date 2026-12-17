@@ -2007,15 +2007,24 @@ clears one with `metronome workstream set NAME --inherit feature_flag.change.con
 
 `feature_flag.exposure_wait` (off by default, a workstream-wide field that resolves and reports its source the same
 way) makes each planned release rollout step wait until the provider reports the step's exposure before its
-observation window starts. It needs `read` on at `rollout_step`; a wait that `workstream_defaults` turns on for a
-workstream whose own read is off or at another point does nothing, and its steps keep their timer. For example `{"read": {"enabled": true, "at":
+observation window starts. It needs `read` on at `rollout_step` with at least one environment, so a read of each
+step can be queued: settings or `workstream_defaults` that turn it on otherwise are refused. A wait that
+`workstream_defaults` turns on for a workstream whose own read is off, at another point or lists no environment
+does nothing, its steps keep their timer, and each step records the refused wait as `feature_flag_refused` before
+any provider is called. For example `{"read": {"enabled": true, "at":
 "rollout_step", "environments": ["production"]}, "exposure_wait": true}`. The step's release shows `phase`
 `exposure` until each environment's latest read of the step reports `done` with the step's audience as its `state`
 (`everyone` and `100%` match each other); a read that is missing, pending, failed, incomplete or unsummarised, or
-that reports another state, keeps the step waiting and its window unstarted. A read that reported another state,
-which happens when it ran before the runner exposed the step, is read again five minutes after it reported; a
-re-read that still reports another state raises one ask to the item owner for the step. Turning the option off
-starts a waiting step's window at the next tick.
+that reports another state, keeps the step waiting and its window unstarted. An environment with no read of the
+step, as when no provider was bound when the step started, is read as soon as a provider is bound. A read that
+failed or reported another state, as when it ran before the runner exposed the step, is read again with backoff:
+five minutes after it reported, doubling with each retry up to an hour. A failed or unsummarised read of a waiting
+step raises no ask of its own. One hour after the step started waiting, or as soon as a read cannot be summarised,
+Metronome raises one ask to the release owner naming each environment's latest read and what it reported. Answer
+`wait` to keep waiting and reading, `advance` to start the step's observation window without a matching read, or
+`rollback` to record the step failed and pause the rollout so the plan's `rollback` can be applied; repeats add no
+ask. While the step waits, the release's `wake_at` is the next re-read or the deadline, and the board shows it as
+`next check`. Turning the option off starts a waiting step's window at the next tick.
 
 `feature_flag.create.enabled` cannot be turned on yet: every flag Metronome creates must come with a cleanup item,
 and that cleanup rule is not in place. An action the workstream has left off, an environment it has not listed, a

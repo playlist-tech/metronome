@@ -2631,7 +2631,8 @@ as the release owner, a workstream owner or an instance operator; other contribu
 
 - at the start of each step (`phase` `observing`, or `exposure` when the workstream turns on
   `feature_flag.exposure_wait`), expose the step's `audience` with the plan's `flag`; in `exposure` the
-  observation window starts only once the step's feature_flag `read` reports that audience as the flag's `state`;
+  observation window starts only once the step's feature_flag `read` reports that audience as the flag's `state`,
+  and `wake_at` is when Metronome next reads again or, until it asks the release owner, the wait's deadline;
 - when `phase` is `checking`, the observation window has passed and the release holds a Release slot: run the
   step's `health_check` and report `POST /v1/releases/{id}/steps` with `{"step":N,"outcome":"passed","summary":…,"evidence":…}`
   or `{"step":N,"outcome":"failed","reason":…}`, where `N` is `step + 1`; any `evidence` is an absolute HTTP(S) URL without credentials;
@@ -3665,9 +3666,12 @@ the state `cannot be summarised as audience and percentage` and raises one ask t
 step; other reads of the same step reuse it. An item's rollout may name `variations` (none, or 2 to 20 distinct),
 and a create for its flag carries them. With `feature_flag.exposure_wait` on, a read at `rollout_step` reports the
 step's exposure: a `done` read whose `state` is the step's audience starts the step's observation window, and any
-other result keeps the step waiting. A `done` read reporting another state is queued again five minutes after it
-reported, with the first read's idempotency key suffixed `/2`, `/3` and so on, so a read that ran before the
-rollout runner exposed the step does not strand it. See
+other result keeps the step waiting. A step with no read, as when no provider was bound as it started, is read once
+a provider is bound. A read that failed or reported another state is queued again with backoff, five minutes after
+it reported and doubling up to an hour, with the first read's idempotency key suffixed `/2`, `/3` and so on, so a
+read that ran before the rollout runner exposed the step, or hit a transient provider error, does not strand it.
+After an hour of waiting, or as soon as a read cannot be summarised, the release owner gets one ask to answer
+`wait`, `advance` or `rollback`. See
 [feature flag providers](configuration.md#feature-flag-providers) and SPEC.md, "feature_flag provider run".
 
 ### Record a deploy by hand

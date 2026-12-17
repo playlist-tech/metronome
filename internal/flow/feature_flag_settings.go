@@ -159,8 +159,8 @@ func (s FeatureFlagSettings) Validate() error {
 			return fail(CodeInvalid, "feature_flag %s is on and needs at, the workflow point where it runs", action)
 		}
 	}
-	if s.ExposureWait && (!s.Read.Enabled || s.Read.At != FeatureFlagAtRolloutStep) {
-		return fail(CodeInvalid, "feature_flag exposure_wait needs read on at rollout_step, the read that reports each step's exposure")
+	if refusal := s.exposureWaitRefusal(); refusal != "" {
+		return fail(CodeInvalid, "%s", refusal)
 	}
 	return nil
 }

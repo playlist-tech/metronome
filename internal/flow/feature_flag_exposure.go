@@ -3,7 +3,6 @@ package flow
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 )
@@ -11,20 +10,23 @@ import (
 const (
 	EvRolloutExposureAwaited = "rollout_exposure_awaited"
 	EvRolloutExposureReached = "rollout_exposure_reached"
+	EvRolloutExposureOverdue = "rollout_exposure_overdue"
 
 	RolloutExposure = "exposure"
 )
 
 // awaitRolloutExposure holds each rollout step this decision starts in a workstream with feature_flag.exposure_wait
-// on, so the step's observation window starts only once its reads report the step's audience.
+// on, so the step's observation window starts only once its reads report the step's audience. A wait whose resolved
+// read cannot be queued at rollout_step is refused before any provider is called, and the step keeps its timer.
 func (d *decider) awaitRolloutExposure() {
 	awaited := map[string]bool{}
 	for _, point := range d.featureFlagPointsIn(d.events) {
 		r := point.release
-		if r == nil || point.point != FeatureFlagAtRolloutStep || awaited[r.ID+"/"+point.occurrence] {
+		if r == nil || r.Rollout == nil || point.point != FeatureFlagAtRolloutStep || awaited[r.ID+"/"+point.occurrence] {
 			continue
 		}
-		if ws := d.s.Workstreams[r.Workstream]; ws == nil || !ws.FeatureFlagSettings().exposureWaits() {
+		ws := d.s.Workstreams[r.Workstream]
+		if ws == nil || !ws.FeatureFlagSettings().ExposureWait {
 			continue
 		}
 		var step int
@@ -32,91 +34,280 @@ func (d *decider) awaitRolloutExposure() {
 			continue
 		}
 		awaited[r.ID+"/"+point.occurrence] = true
-		d.emit(EvRolloutExposureAwaited, releaseRef{ReleaseID: r.ID, Step: step})
+		if refusal := ws.FeatureFlagSettings().exposureWaitRefusal(); refusal != "" {
+			provider := ""
+			if bound := ws.featureFlagPublisher(); bound != nil {
+				provider = bound.Command
+			}
+			d.emit(EvFeatureFlagRefused, featureFlagRefused{Workstream: r.Workstream, Provider: provider, Action: FeatureFlagRead, Key: r.Rollout.Flag,
+				Reason: fmt.Sprintf("release %s step %d keeps its timer: %s", r.ID, step, refusal)})
+			continue
+		}
+		d.emit(EvRolloutExposureAwaited, rolloutExposureEvent{ReleaseID: r.ID, Step: step})
 	}
 }
 
-// rolloutExposureReadRetry is how long after a done read that reported another exposure the step is read again.
-const rolloutExposureReadRetry = 5 * time.Minute
+const (
+	// rolloutExposureReadRetry is how long after the first read of a waiting step that failed or reported another
+	// exposure the step is read again; each later retry waits twice as long, up to rolloutExposureReadRetryMax.
+	rolloutExposureReadRetry    = 5 * time.Minute
+	rolloutExposureReadRetryMax = time.Hour
+	// rolloutExposureDeadline is how long a step waits for its exposure before the release owner is asked.
+	rolloutExposureDeadline = time.Hour
+)
 
-// exposureWaits is true only when exposure_wait is on and the resolved read runs at rollout_step, the read that can
-// report a step's exposure; workstream_defaults can turn the wait on for a workstream whose own read is elsewhere.
+const (
+	RolloutExposureWait     = "wait"
+	RolloutExposureAdvance  = "advance"
+	RolloutExposureRollBack = "rollback"
+)
+
+func rolloutExposureBackoff(reads int) time.Duration {
+	wait := rolloutExposureReadRetry
+	for range reads - 1 {
+		if wait >= rolloutExposureReadRetryMax {
+			break
+		}
+		wait *= 2
+	}
+	return min(wait, rolloutExposureReadRetryMax)
+}
+
+// exposureWaitRefusal is why the exposure wait cannot work with these settings, or "" when it is off or can: only a
+// read on at rollout_step with at least one environment can be queued to report a step's exposure.
+func (s FeatureFlagSettings) exposureWaitRefusal() string {
+	switch {
+	case !s.ExposureWait:
+		return ""
+	case !s.Read.Enabled || s.Read.At != FeatureFlagAtRolloutStep:
+		return "feature_flag exposure_wait needs read on at rollout_step, the read that reports each step's exposure"
+	case len(s.Read.Environments) == 0:
+		return "feature_flag exposure_wait needs read on at rollout_step with at least one environment, so a read of each step's exposure can be queued"
+	}
+	return ""
+}
+
 func (s FeatureFlagSettings) exposureWaits() bool {
-	return s.ExposureWait && s.Read.Enabled && s.Read.At == FeatureFlagAtRolloutStep
+	return s.ExposureWait && s.exposureWaitRefusal() == ""
+}
+
+func rolloutExposureKey(r *PlannedRelease, environment string) string {
+	return strings.Join([]string{"metronome", r.Workstream, r.ID, string(FeatureFlagRead), FeatureFlagAtRolloutStep, fmt.Sprintf("step-%d", r.Step+1), environment}, "/")
 }
 
 // rolloutExposureReads lists the reads of r's current step by environment, oldest first; a re-read appends to its
 // environment's list.
-func (s *State) rolloutExposureReads(r *PlannedRelease) (environments []string, reads map[string][]*FeatureFlagRun) {
-	prefix := strings.Join([]string{"metronome", r.Workstream, r.ID, string(FeatureFlagRead), FeatureFlagAtRolloutStep, fmt.Sprintf("step-%d", r.Step+1), ""}, "/")
-	reads = map[string][]*FeatureFlagRun{}
+func (s *State) rolloutExposureReads(r *PlannedRelease) map[string][]*FeatureFlagRun {
+	prefix := rolloutExposureKey(r, "")
+	reads := map[string][]*FeatureFlagRun{}
 	for _, run := range s.sortedFeatureFlagRuns() {
 		if run.Request.Action != FeatureFlagRead || !strings.HasPrefix(run.Request.IdempotencyKey, prefix) {
 			continue
 		}
-		if reads[run.Request.Environment] == nil {
-			environments = append(environments, run.Request.Environment)
-		}
 		reads[run.Request.Environment] = append(reads[run.Request.Environment], run)
 	}
-	return environments, reads
+	return reads
 }
 
-// rolloutExposureReached is true only when the step has reads and each environment's latest read reported done with
-// the step's audience as its state; a missing, pending, failed, incomplete or unsummarised read leaves the step waiting.
+func (s *State) rolloutExposureEnvironments(r *PlannedRelease) []string {
+	if ws := s.Workstreams[r.Workstream]; ws != nil {
+		return ws.FeatureFlagSettings().Read.Environments
+	}
+	return nil
+}
+
+// rolloutExposureReached is true only when each environment of the workstream's read has a latest read of the step
+// reported done with the step's audience as its state; a missing, pending, failed, incomplete or unsummarised read
+// leaves the step waiting.
 func (s *State) rolloutExposureReached(r *PlannedRelease) bool {
-	environments, reads := s.rolloutExposureReads(r)
+	environments, reads := s.rolloutExposureEnvironments(r), s.rolloutExposureReads(r)
 	for _, environment := range environments {
-		run := reads[environment][len(reads[environment])-1]
-		if run.Result == nil || !run.Result.Succeeded() || !exposureMatches(run.Result.State, r.step().Audience) {
+		runs := reads[environment]
+		if len(runs) == 0 {
+			return false
+		}
+		if run := runs[len(runs)-1]; run.Result == nil || !run.Result.Succeeded() || !exposureMatches(run.Result.State, r.step().Audience) {
 			return false
 		}
 	}
 	return len(environments) > 0
 }
 
-// rereadRolloutExposure queues a fresh read for each environment whose latest read of r's step reported done with
-// another exposure at least rolloutExposureReadRetry ago, since the runner may expose the audience after a read ran.
-// A failed or unsummarised read has already raised its ask and is not read again.
+// rolloutExposureRereads is true when run, the latest read of a waiting step, has reported and can be read again:
+// it failed, or reported done with another exposure. An unsummarised read has raised the step's ask instead.
+func rolloutExposureRereads(run *FeatureFlagRun, audience string) bool {
+	if run.Result == nil {
+		return false
+	}
+	return !run.Result.Succeeded() || run.Result.State != FeatureFlagUnsummarised && !exposureMatches(run.Result.State, audience)
+}
+
+// rereadRolloutExposure queues a read for each environment of the workstream's read that has no read of r's step,
+// such as when no provider was bound as the step started, and a fresh read for each whose latest read failed or
+// reported another exposure once its backoff has passed, since the runner may expose the audience after a read ran.
 func (d *decider) rereadRolloutExposure(r *PlannedRelease) {
 	ws := d.s.Workstreams[r.Workstream]
-	if ws == nil || ws.featureFlagPublisher() == nil {
+	if ws == nil || ws.featureFlagPublisher() == nil || r.Rollout == nil {
 		return
 	}
-	publisher := ws.featureFlagPublisher()
-	environments, reads := d.s.rolloutExposureReads(r)
-	for _, environment := range environments {
+	publisher, settings := ws.featureFlagPublisher(), ws.FeatureFlagSettings().Read
+	reads := d.s.rolloutExposureReads(r)
+	occurrence := fmt.Sprintf("step-%d", r.Step+1)
+	for _, environment := range settings.Environments {
 		runs := reads[environment]
-		run := runs[len(runs)-1]
-		if run.Result == nil || !run.Result.Succeeded() || run.Result.State == FeatureFlagUnsummarised || exposureMatches(run.Result.State, r.step().Audience) ||
-			d.now.Before(run.ReportedAt.Add(rolloutExposureReadRetry)) || d.s.Items[run.ItemID] == nil {
-			continue
+		var p featureFlagQueued
+		if len(runs) == 0 {
+			lead := d.s.releaseLead(r)
+			key := rolloutExposureKey(r, environment)
+			if lead == nil || d.s.featureFlagRunFor(key) != nil {
+				continue
+			}
+			p = featureFlagQueued{Workstream: r.Workstream, ItemID: lead.ID, Point: FeatureFlagAtRolloutStep, Occurrence: occurrence, DependentsWait: settings.DependentsWait,
+				Request: FeatureFlagRequest{Action: FeatureFlagRead, IdempotencyKey: key, Key: r.Rollout.Flag, Environment: environment}}
+		} else {
+			run := runs[len(runs)-1]
+			if !rolloutExposureRereads(run, r.step().Audience) || d.now.Before(run.ReportedAt.Add(rolloutExposureBackoff(len(runs)))) ||
+				d.s.Items[run.ItemID] == nil || d.s.featureFlagItemDropped(run) {
+				continue
+			}
+			p = featureFlagQueued{Workstream: run.Workstream, ItemID: run.ItemID, Point: run.Point, Occurrence: run.Occurrence, Request: run.Request, DependentsWait: run.DependentsWait}
+			p.Request.IdempotencyKey = fmt.Sprintf("%s/%d", runs[0].Request.IdempotencyKey, len(runs)+1)
 		}
-		request := run.Request
-		request.IdempotencyKey, request.Project = fmt.Sprintf("%s/%d", runs[0].Request.IdempotencyKey, len(runs)+1), publisher.Params["project"]
-		p := featureFlagQueued{ID: d.nextFeatureFlagRunID(), Workstream: run.Workstream, ItemID: run.ItemID, Point: run.Point, Occurrence: run.Occurrence, Request: request, DependentsWait: run.DependentsWait}
+		p.ID, p.Request.Project = d.nextFeatureFlagRunID(), publisher.Params["project"]
 		if ws.featureFlagConfirm(FeatureFlagRead, environment) {
-			p.ConfirmFlag = d.raiseFlagUntil(Subject{Kind: SubjectItem, ID: run.ItemID}, AskDecide, d.s.Items[run.ItemID].Owner, fmt.Sprintf(
-				"Confirm feature_flag %s of %s in %s (%s, %s) before the provider is called. Answer %s to run it; any other answer stops it.", FeatureFlagRead, request.Key, environment, run.Point, run.Occurrence, FeatureFlagConfirmAnswer), time.Time{})
+			p.ConfirmFlag = d.raiseFlagUntil(Subject{Kind: SubjectItem, ID: p.ItemID}, AskDecide, d.s.Items[p.ItemID].Owner, fmt.Sprintf(
+				"Confirm feature_flag %s of %s in %s (%s, %s) before the provider is called. Answer %s to run it; any other answer stops it.", FeatureFlagRead, p.Request.Key, environment, p.Point, p.Occurrence, FeatureFlagConfirmAnswer), time.Time{})
 		}
 		d.emit(EvFeatureFlagQueued, p)
 	}
 }
 
-// exposureRereadMismatch is the owner ask text when a re-read of a waiting step still reports another exposure, or ""
-// when run is not such a re-read; the earlier read of the same step and environment may only have raced the runner.
-func (s *State) exposureRereadMismatch(it *Item, run *FeatureFlagRun, result FeatureFlagResult) string {
+// tickRolloutExposure moves a step still waiting for its exposure: it acts on the owner's answer to the step's
+// deadline ask, reads again where a read is missing or due, and raises that ask once the deadline passes or a read
+// cannot be summarised.
+func (d *decider) tickRolloutExposure(r *PlannedRelease) {
+	if f := d.s.Flags[r.ExposureFlag]; f != nil && f.Closed && f.resolution == flagAnswered {
+		switch rolloutExposureAnswer(f.Answer) {
+		case RolloutExposureAdvance:
+			d.emit(EvRolloutExposureReached, rolloutExposureEvent{ReleaseID: r.ID, Step: r.Step + 1})
+			return
+		case RolloutExposureRollBack:
+			d.emit(EvRolloutStepReported, rolloutStepReported{ReleaseID: r.ID, Next: RolloutPaused, RolloutStepResult: RolloutStepResult{
+				Step: r.Step + 1, Audience: r.step().Audience, Outcome: "failed", By: f.AnsweredBy, At: d.now,
+				Reason: fmt.Sprintf("feature_flag reads did not report exposure %s and %s chose to roll back", r.step().Audience, f.AnsweredBy),
+			}})
+			return
+		}
+	}
+	d.rereadRolloutExposure(r)
+	if r.ExposureFlag != "" || d.now.Before(r.ExposureSince.Add(rolloutExposureDeadline)) && !d.s.rolloutExposureUnsummarised(r) {
+		return
+	}
+	lead := d.s.releaseLead(r)
+	if lead == nil {
+		return
+	}
+	flag := d.raiseFlag(Subject{Kind: SubjectItem, ID: lead.ID}, AskDecide, r.Owner, d.s.rolloutExposureOverdueQuestion(r))
+	d.emit(EvRolloutExposureOverdue, rolloutExposureEvent{ReleaseID: r.ID, Step: r.Step + 1, FlagID: flag})
+}
+
+// rolloutExposureUnsummarised is true when an environment's latest read of r's step cannot be summarised, which no
+// re-read changes, so the owner is asked without waiting for the deadline.
+func (s *State) rolloutExposureUnsummarised(r *PlannedRelease) bool {
+	for _, runs := range s.rolloutExposureReads(r) {
+		if run := runs[len(runs)-1]; run.Result != nil && run.Result.Succeeded() && run.Result.State == FeatureFlagUnsummarised {
+			return true
+		}
+	}
+	return false
+}
+
+// closeRolloutExposureAsk closes r's deadline ask, if still open, once the step stops waiting without it.
+func (d *decider) closeRolloutExposureAsk(r *PlannedRelease) {
+	if f := d.s.Flags[r.ExposureFlag]; f != nil && !f.Closed && !d.closedFlags[f.ID] {
+		d.markClosed(f.ID)
+		d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: "exposure reached", Resolution: flagClosedWithoutAnswer})
+	}
+}
+
+func rolloutExposureAnswer(answer string) string {
+	switch strings.NewReplacer(" ", "", "-", "", "_", "").Replace(strings.ToLower(strings.TrimSpace(answer))) {
+	case RolloutExposureAdvance:
+		return RolloutExposureAdvance
+	case RolloutExposureRollBack:
+		return RolloutExposureRollBack
+	}
+	return RolloutExposureWait
+}
+
+// rolloutExposureOverdueQuestion is the deadline ask: what each environment's latest read of the step is, and the
+// three answers.
+func (s *State) rolloutExposureOverdueQuestion(r *PlannedRelease) string {
+	reads := s.rolloutExposureReads(r)
+	var status []string
+	for _, environment := range s.rolloutExposureEnvironments(r) {
+		runs := reads[environment]
+		if len(runs) == 0 {
+			reason := "no read is queued"
+			if ws := s.Workstreams[r.Workstream]; ws == nil || ws.featureFlagPublisher() == nil {
+				reason += " because no feature_flag provider is bound"
+			}
+			status = append(status, environment+": "+reason)
+			continue
+		}
+		run := runs[len(runs)-1]
+		switch {
+		case run.Result == nil:
+			status = append(status, fmt.Sprintf("%s: read %s is not yet reported", environment, run.ID))
+		case !run.Result.Succeeded():
+			status = append(status, fmt.Sprintf("%s: read %s failed: %s", environment, run.ID, run.Result.Summary))
+		default:
+			status = append(status, fmt.Sprintf("%s: read %s reported exposure %s", environment, run.ID, run.Result.State))
+		}
+	}
+	audience := r.step().Audience
+	return fmt.Sprintf("Release %s step %d is still waiting for feature_flag reads of %s to report exposure %s (%s). Answer %s to keep waiting while Metronome reads again, %s to start the step's observation window without a matching read, or %s to pause the rollout at this step and roll back (%s).",
+		r.ID, r.Step+1, r.Rollout.Flag, audience, strings.Join(status, "; "), RolloutExposureWait, RolloutExposureAdvance, RolloutExposureRollBack, r.Rollout.Rollback)
+}
+
+// rolloutExposureRetries is true when run is a read of a step that waits for its exposure, so a failed or
+// unsummarised read is covered by the step's one deadline ask rather than raising an ask of its own.
+func (s *State) rolloutExposureRetries(run *FeatureFlagRun) bool {
+	it, ws := s.Items[run.ItemID], s.Workstreams[run.Workstream]
+	if it == nil || ws == nil || run.Request.Action != FeatureFlagRead || run.Point != FeatureFlagAtRolloutStep || !ws.FeatureFlagSettings().exposureWaits() {
+		return false
+	}
 	r := s.plannedReleaseOf(it)
-	if r == nil || run.Request.Action != FeatureFlagRead || run.Point != FeatureFlagAtRolloutStep || !result.Succeeded() || result.State == FeatureFlagUnsummarised ||
-		r.Status != PlannedReleaseRolling || r.Phase != RolloutExposure || run.Occurrence != fmt.Sprintf("step-%d", r.Step+1) || exposureMatches(result.State, r.step().Audience) {
-		return ""
+	return r != nil && r.Status == PlannedReleaseRolling && r.Phase == RolloutExposure && run.Occurrence == fmt.Sprintf("step-%d", r.Step+1)
+}
+
+// rolloutExposureWake is when a waiting step is next acted on: the earliest re-read due and, until its ask is raised,
+// the deadline.
+func (s *State) rolloutExposureWake(r *PlannedRelease) time.Time {
+	var wake time.Time
+	consider := func(at time.Time) {
+		if wake.IsZero() || at.Before(wake) {
+			wake = at
+		}
 	}
-	environments, reads := s.rolloutExposureReads(r)
-	if !slices.Contains(environments, run.Request.Environment) || reads[run.Request.Environment][0].ID == run.ID {
-		return ""
+	if r.ExposureFlag == "" {
+		consider(r.ExposureSince.Add(rolloutExposureDeadline))
 	}
-	return fmt.Sprintf("feature_flag %s read of %s in %s (%s, %s) still reports exposure %s, not the step's audience %s. The step does not observe until a read reports %s; Metronome reads again every %s. Answer once you have handled it.",
-		run.ID, run.Request.Key, run.Request.Environment, run.Point, run.Occurrence, result.State, r.step().Audience, r.step().Audience, rolloutExposureReadRetry)
+	for _, runs := range s.rolloutExposureReads(r) {
+		if run := runs[len(runs)-1]; rolloutExposureRereads(run, r.step().Audience) {
+			consider(run.ReportedAt.Add(rolloutExposureBackoff(len(runs))))
+		}
+	}
+	return wake
+}
+
+func (s *State) refreshRolloutExposureWake(run *FeatureFlagRun) {
+	if run.Point != FeatureFlagAtRolloutStep || s.Items[run.ItemID] == nil {
+		return
+	}
+	if r := s.plannedReleaseOf(s.Items[run.ItemID]); r != nil && r.Status == PlannedReleaseRolling && r.Phase == RolloutExposure {
+		r.WakeAt = s.rolloutExposureWake(r)
+	}
 }
 
 func exposureMatches(state, audience string) bool {
@@ -126,11 +317,24 @@ func exposureMatches(state, audience string) bool {
 }
 
 func rolloutExposureLine(r *PlannedRelease) string {
-	return fmt.Sprintf("Flag %s on for %s · waiting for the feature_flag read to report exposure %s before observing", r.Rollout.Flag, r.step().Audience, r.step().Audience)
+	line := fmt.Sprintf("Flag %s on for %s · waiting for the feature_flag read to report exposure %s before observing", r.Rollout.Flag, r.step().Audience, r.step().Audience)
+	if r.ExposureFlag != "" {
+		line += fmt.Sprintf(" · asked %s to keep waiting, advance or roll back", r.Owner)
+	}
+	if !r.WakeAt.IsZero() {
+		line += " · next check " + r.WakeAt.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	return line
+}
+
+type rolloutExposureEvent struct {
+	ReleaseID string `json:"release_id"`
+	Step      int    `json:"step,omitempty"`
+	FlagID    string `json:"flag_id,omitempty"`
 }
 
 func (s *State) applyRolloutExposure(e Event) error {
-	var p releaseRef
+	var p rolloutExposureEvent
 	if err := json.Unmarshal(e.Data, &p); err != nil {
 		return err
 	}
@@ -144,11 +348,17 @@ func (s *State) applyRolloutExposure(e Event) error {
 	switch e.Type {
 	case EvRolloutExposureAwaited:
 		if r.Phase == RolloutObserving {
-			r.Phase, r.WakeAt = RolloutExposure, time.Time{}
+			r.Phase, r.ExposureSince, r.ExposureFlag = RolloutExposure, e.At, ""
+			r.WakeAt = s.rolloutExposureWake(r)
 		}
 	case EvRolloutExposureReached:
 		if r.Phase == RolloutExposure {
-			r.Phase, r.WakeAt = RolloutObserving, e.At.Add(r.step().window())
+			r.Phase, r.WakeAt, r.ExposureSince, r.ExposureFlag = RolloutObserving, e.At.Add(r.step().window()), time.Time{}, ""
+		}
+	case EvRolloutExposureOverdue:
+		if r.Phase == RolloutExposure {
+			r.ExposureFlag = p.FlagID
+			r.WakeAt = s.rolloutExposureWake(r)
 		}
 	}
 	return nil

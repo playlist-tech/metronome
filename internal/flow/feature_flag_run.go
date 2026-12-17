@@ -522,16 +522,12 @@ func (e *Engine) ReportFeatureFlag(ctx context.Context, actor, requestID, id, pr
 		}
 		result = featureFlagTargetingChecked(provider, result, nil)
 		reported := featureFlagReported{ID: id, Provider: provider, Result: result, ConfirmedBy: by, Refused: refusal}
-		if it := d.s.Items[run.ItemID]; it != nil && result.Succeeded() && result.State == FeatureFlagUnsummarised {
+		if it := d.s.Items[run.ItemID]; it != nil && result.Succeeded() && result.State == FeatureFlagUnsummarised && !d.s.rolloutExposureRetries(run) {
 			reported.StepFlag = d.featureFlagStepFlag(it, run, fmt.Sprintf(
 				"feature_flag %s read of %s in %s (%s, %s): exposure %s, because of targeting Metronome did not add. Confirm the step once you have checked exposure yourself.",
 				run.ID, run.Request.Key, run.Request.Environment, run.Point, run.Occurrence, FeatureFlagUnsummarised))
-		} else if it != nil {
-			if mismatch := d.s.exposureRereadMismatch(it, run, result); mismatch != "" {
-				reported.StepFlag = d.featureFlagStepFlag(it, run, mismatch)
-			}
 		}
-		if it := d.s.Items[run.ItemID]; it != nil && !result.Succeeded() {
+		if it := d.s.Items[run.ItemID]; it != nil && !result.Succeeded() && !d.s.rolloutExposureRetries(run) {
 			reported.FailureFlag = d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, fmt.Sprintf(
 				"feature_flag %s %s of %s in %s (%s, %s) failed: %s. It does not run again; answer once you have handled it.", id, run.Request.Action, run.Request.Key, run.Request.Environment, run.Point, run.Occurrence, result.Summary))
 		}
@@ -567,6 +563,7 @@ func (s *State) applyFeatureFlagRun(e Event) error {
 		}
 		s.FeatureFlagRuns[p.ID] = &FeatureFlagRun{ID: p.ID, Workstream: p.Workstream, ItemID: p.ItemID, Point: p.Point, Occurrence: p.Occurrence, Request: p.Request,
 			ConfirmFlag: p.ConfirmFlag, DependentsWait: p.DependentsWait, QueuedBy: e.Actor, QueuedAt: e.At}
+		s.refreshRolloutExposureWake(s.FeatureFlagRuns[p.ID])
 	case EvFeatureFlagReported:
 		var p featureFlagReported
 		if err := json.Unmarshal(e.Data, &p); err != nil {
@@ -578,6 +575,7 @@ func (s *State) applyFeatureFlagRun(e Event) error {
 		}
 		result := p.Result
 		run.Result, run.Provider, run.ConfirmedBy, run.FailureFlag, run.StepFlag, run.Refused, run.ReportedBy, run.ReportedAt = &result, p.Provider, p.ConfirmedBy, p.FailureFlag, p.StepFlag, p.Refused, e.Actor, e.At
+		s.refreshRolloutExposureWake(run)
 	}
 	return nil
 }

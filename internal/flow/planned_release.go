@@ -119,6 +119,8 @@ type PlannedRelease struct {
 	Step           int                 `json:"step"`
 	Phase          string              `json:"phase,omitempty"`
 	WakeAt         time.Time           `json:"wake_at,omitzero"`
+	ExposureSince  time.Time           `json:"exposure_since,omitzero"`
+	ExposureFlag   string              `json:"exposure_flag,omitempty"`
 	HoldsRelease   bool                `json:"holds_release"`
 	CheckingSince  time.Time           `json:"checking_since,omitzero"`
 	Results        []RolloutStepResult `json:"results,omitempty"`
@@ -1064,9 +1066,10 @@ func (d *decider) tickPlannedReleases() {
 			}
 			d.emit(EvRolloutStepWoken, rolloutStepWoken{ReleaseID: r.ID, Step: r.Step + 1, TakesSlot: takes})
 		case r.Status == PlannedReleaseRolling && r.Phase == RolloutExposure && (!d.s.Workstreams[r.Workstream].FeatureFlagSettings().exposureWaits() || d.s.rolloutExposureReached(r)):
-			d.emit(EvRolloutExposureReached, releaseRef{ReleaseID: r.ID, Step: r.Step + 1})
+			d.closeRolloutExposureAsk(r)
+			d.emit(EvRolloutExposureReached, rolloutExposureEvent{ReleaseID: r.ID, Step: r.Step + 1})
 		case r.Status == PlannedReleaseRolling && r.Phase == RolloutExposure:
-			d.rereadRolloutExposure(r)
+			d.tickRolloutExposure(r)
 		case r.Status == PlannedReleaseRolling && r.Phase == RolloutQueued && !d.rolloutSlotTaken[r.ID] && slotFree(r.Workstream):
 			d.takeRolloutSlot(r)
 		case r.Status == PlannedReleaseRolling && r.Phase == RolloutChecking && !d.now.Before(r.CheckingSince.Add(d.cfg.StallTimeout)):
@@ -1203,7 +1206,7 @@ func (s *State) withdrawPlannedMembership(it *Item) {
 func (s *State) applyRollout(e Event, r *PlannedRelease, p rolloutStepReported) error {
 	observe := func(step int) {
 		r.Step, r.Phase, r.HoldsRelease = step, RolloutObserving, false
-		r.WakeAt = e.At.Add(r.step().window())
+		r.WakeAt, r.ExposureSince, r.ExposureFlag = e.At.Add(r.step().window()), time.Time{}, ""
 	}
 	switch e.Type {
 	case EvPlannedReleaseStarted:
@@ -1234,7 +1237,7 @@ func (s *State) applyRollout(e Event, r *PlannedRelease, p rolloutStepReported) 
 		case RolloutObserving:
 			observe(r.Step + 1)
 		default:
-			r.Phase, r.WakeAt = p.Next, time.Time{}
+			r.Phase, r.WakeAt, r.ExposureSince, r.ExposureFlag = p.Next, time.Time{}, time.Time{}, ""
 		}
 	case EvRolloutAdvanced:
 		observe(r.Step + 1)
@@ -1248,6 +1251,7 @@ func (s *State) applyRollout(e Event, r *PlannedRelease, p rolloutStepReported) 
 		r.Status, r.SignedOffAt, r.SignedOffBy, r.SignoffNote, r.SignoffLink = PlannedReleaseDone, e.At, e.Actor, signed.Note, signed.Link
 	case EvPlannedReleaseAbandoned:
 		r.Status, r.Phase, r.WakeAt, r.HoldsRelease, r.CheckingSince = PlannedReleaseAbandoned, "", time.Time{}, false, time.Time{}
+		r.ExposureSince, r.ExposureFlag = time.Time{}, ""
 	case EvFlagCleanupFiled:
 		var filed flagCleanupFiled
 		if err := json.Unmarshal(e.Data, &filed); err != nil {
