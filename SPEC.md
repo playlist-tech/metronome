@@ -3569,6 +3569,17 @@ including before replay resolution. The run must be skill-bound. Text must be va
 it. A successful report releases the run and records a digest-deduplicated `skill_fetch_failed` in
 one batch. Existing empty/bodyless releases remain valid. Released work can be claimed again.
 
+`POST /v1/runs/{id}/release` also accepts an optional `give_up_reason` and `act_next` from any caller
+allowed to release the run; `metronome drop RUN --reason TEXT --act-next VALUE` and MCP `drop_work`
+`reason`/`act_next` post them. The reason is trimmed and must then be one UTF-8 line of at most 500
+bytes without control characters, run tokens, GitHub credentials (it must pass credential redaction
+unchanged) or values the configured identity check refuses. `act_next` is `runner`, `owner` or
+`operator`, defaulting to `runner`. Either failing is a 400 that never reflects the text and leaves the
+run open. Both ride on the `run_closed` event as omitempty `give_up_reason`/`act_next` and are stored on
+the run, redacted again on store, so a run read returns them redacted. A release with neither records an
+empty reason and `runner`; a `run_closed` event recorded without them replays unchanged. They are
+information only and change no resume, slot, hold or gate behaviour.
+
 Runners use a capped streaming HTTP client with HTTPS credential rules and no redirects. The
 compressed cache publishes atomically by digest after validation; every hit revalidates content.
 `internal/skill` validates and unpacks a fresh directory per run with compressed/expanded/entry caps.
@@ -4413,6 +4424,20 @@ next identical failure after an old one counts 1. The limit is read when the ask
 it off gives `run-again` back to an open ask, and lowering it withdraws `run-again` from an open ask whose question,
 fixed when it was raised, still offers it. The setting has the same meaning and default as the no-progress limit on
 repeated rework runs: when that limit is added, the two share one setting.
+
+### Deploy repair time
+
+Each item on `GET /v1/board` and each entry of `GET /v1/board/finished` carries `deploy_repair` once a failed
+deploy has been repaired: `failed_at`, `repaired_at` and `seconds` between them. `failed_at` is the time of the item's first
+`deploy_reported` event with verdict `failed`. `repaired_at` is the time of the next done deploy after it: a
+`deploy_reported` event with verdict `done`, or a `deploy_recorded` event (a deploy recorded by hand, including the
+`deploy-done` choice). Later failures before that done do not restart the clock, and the clock runs across a fix
+forward, since the item's own events carry it. Only the first repair is measured.
+
+An item with an incomplete read shows no `deploy_repair` and contributes no time: a done with no failed result
+before it, a failed result with no done after it, and an item dropped or still waiting after a failure. The value
+is derived from events already in the log, so it adds no event, and replaying a log written before it reproduces
+it exactly. How the board's Deploy card shows it is not yet part of the board contract.
 
 ### Fixing forward from a failed release
 

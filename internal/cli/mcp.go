@@ -359,6 +359,8 @@ type runInput struct {
 
 type dropInput struct {
 	RunID     string `json:"run_id" jsonschema:"a run this session holds"`
+	Reason    string `json:"reason,omitempty" jsonschema:"optional single-line reason for giving up, at most 500 bytes, without credentials"`
+	ActNext   string `json:"act_next,omitempty" jsonschema:"who acts next: runner (default), owner or operator"`
 	RequestID string `json:"request_id,omitempty" jsonschema:"makes the call safe to repeat"`
 }
 
@@ -450,7 +452,7 @@ func (s *mcpSession) register(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{Name: "submit_work",
 		Description: "Submit a pushed branch for an execution run this session holds. Invalid review replies leave the run open."}, s.submitWork)
 	mcp.AddTool(server, &mcp.Tool{Name: "drop_work",
-		Description: "Give up a run this session holds."}, s.dropWork)
+		Description: "Give up a run this session holds, optionally with a reason and who acts next (runner, owner or operator)."}, s.dropWork)
 	mcp.AddTool(server, &mcp.Tool{Name: "propose_plan",
 		Description: "Propose slices for a planning run this session holds. The workstream's plan gate may approve it automatically; otherwise the item owner approves it."}, s.proposePlan)
 	mcp.AddTool(server, &mcp.Tool{Name: "decide_refine",
@@ -782,7 +784,7 @@ func (s *mcpSession) submitWork(ctx context.Context, _ *mcp.CallToolRequest, in 
 }
 
 func (s *mcpSession) dropWork(ctx context.Context, _ *mcp.CallToolRequest, in dropInput) (*mcp.CallToolResult, any, error) {
-	_, res, err := s.post(ctx, in.RunID, "release", in.RequestID, nil)
+	_, res, err := s.post(ctx, in.RunID, "release", in.RequestID, api.ReleaseRequest{GiveUpReason: in.Reason, ActNext: in.ActNext})
 	s.finish(in.RunID, err)
 	if err != nil {
 		return s.fail(err)

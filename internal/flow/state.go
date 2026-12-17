@@ -108,6 +108,7 @@ type Item struct {
 	DeployStatus        *StageStatus               `json:"deploy,omitempty"`
 	DeployFailure       string                     `json:"deploy_failure,omitempty"`
 	DeployChoices       []string                   `json:"deploy_choices,omitempty"`
+	DeployRepair        *DeployRepair              `json:"deploy_repair,omitempty"`
 	Rollout             *RolloutPlan               `json:"rollout,omitempty"`
 	ReleaseAttempts     int                        `json:"release_attempts,omitempty"`
 	FixForwards         int                        `json:"fix_forwards,omitempty"`
@@ -209,6 +210,8 @@ type Item struct {
 	importOffered    []SliceSpec
 
 	fixedForwardDeployAttempts int
+	deployFailedAt             time.Time
+	deployRepairedAt           time.Time
 }
 
 const (
@@ -499,6 +502,8 @@ type Run struct {
 	Closed       bool         `json:"closed"`
 	ClosedReason string       `json:"closed_reason,omitempty"`
 	LastNote     string       `json:"last_note,omitempty"`
+	GiveUpReason string       `json:"give_up_reason,omitempty"`
+	ActNext      string       `json:"act_next,omitempty"`
 }
 
 const (
