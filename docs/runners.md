@@ -2517,7 +2517,15 @@ the MCP `decide_refine` tool or `POST /v1/runs/{id}/refine`. A nonzero exit or a
 the run, recording why as its `give_up_reason` with `act_next` `runner`, and the item stays in Refine for the next claim. `metronome run` and `dispatch` also close the run when the
 service refuses the decision as invalid, forbidden (for example a new owner who is not a collaborator) or
 conflicting (for example another ask on the item is open), so the item can be claimed again without waiting for
-the lease.
+the lease. When the service refuses the decision as invalid or forbidden, the run's `give_up_reason` is `invalid refine decision:` or
+`refused refine decision:` followed by the service's message (for a new owner without a role, the message names that
+owner), and the next refine brief carries it in `history.give_up_reason`. A refused plan proposal, release report or
+ask records `invalid plan:`, `invalid release report:` or `invalid ask:` and the message the same way; the reason is
+collapsed to one line, redacted and cut to 500 bytes with that prefix kept first.
+
+The brief states the owner rule in `owner_rule` (JSON) and an `owner rule:` line (text): keep the owner as it is unless
+there is a reason to change it, a new owner needs a workstream role (collaborator, owner or operator), and a new owner
+is written in the same form as the owner shown in the brief (`item.owner`, or the `owner:` line).
 
 A decision is gated on the higher of the item's stored tier and the tier you report; a defaulted tier
 counts as its default, tier 1, and reporting below it lowers it. At or below the

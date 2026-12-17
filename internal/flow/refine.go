@@ -516,7 +516,7 @@ func (e *Engine) DecideRefine(ctx context.Context, actor, requestID, runID strin
 			return err
 		}
 		if decision.Outcome == RefineGo && decision.Owner != it.Owner && !ownerCandidateAllowed(d.s, d.cfg, it, decision.Owner) {
-			return fail(CodeForbidden, "new item owner requires a workstream collaborator, owner or operator role")
+			return fail(CodeForbidden, "new item owner %q requires a workstream collaborator, owner or operator role", decision.Owner)
 		}
 		gate := refineGateFor(it, decision, d.s.Workstreams[it.Workstream].RefineConfirmAboveTier())
 		payload := refineDecided{RunID: r.ID, ItemID: it.ID, Decision: decision}
@@ -628,7 +628,7 @@ func (d *decider) refineAcceptable(it *Item) error {
 		return fail(CodeForbidden, "the refine decision moves %s to owner %s; only the item's owner (%s) or an instance operator can accept it", it.ID, decision.Owner, it.Owner)
 	}
 	if !ownerCandidateAllowed(d.s, d.cfg, it, decision.Owner) {
-		return fail(CodeForbidden, "new item owner requires a workstream collaborator, owner or operator role")
+		return fail(CodeForbidden, "new item owner %q requires a workstream collaborator, owner or operator role", decision.Owner)
 	}
 	return nil
 }
