@@ -42,14 +42,17 @@ func (snap *Snapshot) settled(sl flow.Slice, status flow.SliceStatus, mergeable 
 	if !reworks {
 		return true
 	}
-	// Recording the failure only starts the rework, it is not the push. An unreadable required set is held where the
-	// push is sent (MergeStep); here it counts every check, as it always has, so adoption and review entry go on.
+	// MergeStep never gates these paths, so the failing-checks record is where an unreadable required set fails closed.
 	verdict, detail := snap.settle(sl)
-	if verdict != flow.SettleWait {
-		return true
+	switch verdict {
+	case flow.SettleWait:
+		note("checks failed on %s; rework push held: %s", short(snap.HeadSHA), detail)
+		return false
+	case flow.SettleUnread:
+		note("checks failed on %s; rework push held: %s; no push", short(snap.HeadSHA), detail)
+		return false
 	}
-	note("checks failed on %s; rework push held: %s", short(snap.HeadSHA), detail)
-	return false
+	return true
 }
 
 func (snap *Snapshot) behindSettled(sl flow.Slice, note func(string, ...any)) bool {

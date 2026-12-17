@@ -92,33 +92,43 @@ func TestMergeStepReworkWaitsUnlessEveryFailureIsTheCodes(t *testing.T) {
 
 func TestReconcileHoldsReworkWhileRequiredChecksRun(t *testing.T) {
 	settings := flow.MergeSettings{OnConflict: "rework", OnBehind: "update", OnRedAfterApproval: "rework"}
-	for _, test := range []struct {
-		name string
-		edit func(*Snapshot)
-		want []string
-	}{
-		{"required check running", func(s *Snapshot) { s.FailingChecks, s.RequiredPending = []string{"unit"}, []string{"build"} }, nil},
-		{"every failure is the code's", func(s *Snapshot) {
-			s.FailingChecks, s.RequiredPending, s.Unrerunnable = []string{"policy"}, []string{"build"}, []string{"policy"}
-		}, []string{"checks", "pr-rework"}},
-		{"required set terminal", func(s *Snapshot) { s.FailingChecks = []string{"unit"} }, []string{"checks", "pr-rework"}},
-		// Recording the failure is not the push: an unreadable set holds the push in MergeStep, not this record.
-		{"unreadable required set", func(s *Snapshot) { s.ChecksRead = false }, []string{"checks", "pr-rework"}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			sl := inReview("aaa")
-			sl.Status, sl.PR.ApprovedSHA = flow.SliceApproved, "aaa"
-			snap := open("aaa", ChecksFailure)
-			snap.Mergeable, snap.MergeState = "MERGEABLE", "UNSTABLE"
-			test.edit(snap)
-			actions, notes := ReconcileWith(sl, snap, settings)
-			if got := events(actions); len(got) != len(test.want) || strings.Join(got, ",") != strings.Join(test.want, ",") {
-				t.Fatal(actions, notes)
-			}
-			if test.want == nil && !strings.Contains(strings.Join(notes, "\n"), "rework push held") {
-				t.Fatal(notes)
-			}
-		})
+	for _, approved := range []bool{false, true} {
+		pushed := []string{"checks"}
+		if approved {
+			pushed = []string{"checks", "pr-rework"}
+		}
+		for _, test := range []struct {
+			name string
+			edit func(*Snapshot)
+			want []string
+			held string
+		}{
+			{"required check running", func(s *Snapshot) { s.FailingChecks, s.RequiredPending = []string{"unit"}, []string{"build"} }, nil, "build"},
+			{"every failure is the code's", func(s *Snapshot) {
+				s.FailingChecks, s.RequiredPending, s.Unrerunnable = []string{"policy"}, []string{"build"}, []string{"policy"}
+			}, pushed, ""},
+			{"required set terminal", func(s *Snapshot) { s.FailingChecks = []string{"unit"} }, pushed, ""},
+			// The record starts the rework and MergeStep never gates it, so an unreadable set fails closed here.
+			{"unreadable required set", func(s *Snapshot) { s.ChecksRead = false }, nil, "no push"},
+		} {
+			t.Run(fmt.Sprintf("approved=%t/%s", approved, test.name), func(t *testing.T) {
+				sl := inReview("aaa")
+				if approved {
+					sl.Status, sl.PR.ApprovedSHA = flow.SliceApproved, "aaa"
+				}
+				snap := open("aaa", ChecksFailure)
+				snap.Mergeable, snap.MergeState = "MERGEABLE", "UNSTABLE"
+				test.edit(snap)
+				actions, notes := ReconcileWith(sl, snap, settings)
+				if got := events(actions); strings.Join(got, ",") != strings.Join(test.want, ",") {
+					t.Fatal(actions, notes)
+				}
+				joined := strings.Join(notes, "\n")
+				if test.want == nil && (!strings.Contains(joined, "checks failed on aaa; rework push held") || !strings.Contains(joined, test.held)) {
+					t.Fatal(notes)
+				}
+			})
+		}
 	}
 }
 
