@@ -440,8 +440,8 @@ func TestRunnerSkillFailureReleasesBeforeChild(t *testing.T) {
 						w.WriteHeader(http.StatusBadRequest)
 						return
 					}
-					if len(req) != 1 || req["skill_fetch_error"] != "runner skill delivery failed" {
-						t.Error("release must contain exactly the sanitized failure reason")
+					if len(req) != 3 || req["skill_fetch_error"] != "runner skill delivery failed" || req["give_up_reason"] != "runner skill delivery failed" || req["act_next"] != "runner" {
+						t.Error("release must contain exactly the sanitized failure reason, as the give-up reason with act_next runner", req)
 					}
 					_, _ = io.WriteString(w, `{"events":[]}`)
 				default:
@@ -464,6 +464,33 @@ func TestRunnerSkillFailureReleasesBeforeChild(t *testing.T) {
 				t.Fatal("child started")
 			}
 		})
+	}
+}
+
+func TestRunnerSkillFailureReleaseRetriesWithoutRefusedReason(t *testing.T) {
+	var bodies []map[string]string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		bodies = append(bodies, req)
+		if req["give_up_reason"] != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"code":"invalid","message":"invalid release request"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"events":[]}`)
+	}))
+	defer server.Close()
+	a := app{out: io.Discard, errOut: io.Discard, client: &api.Client{BaseURL: server.URL}}
+	b := serverClosureBrief("execute")
+	b.runToken = "own-grant"
+	if err := a.releaseSkillFailure(t.Context(), b); err != nil {
+		t.Fatal("a refused give-up reason must not keep the skill-failure release from closing the run", err)
+	}
+	if len(bodies) != 2 || bodies[0]["give_up_reason"] != "runner skill delivery failed" || len(bodies[1]) != 1 || bodies[1]["skill_fetch_error"] != "runner skill delivery failed" {
+		t.Fatal("expected the reasoned release, then the bare skill failure release", bodies)
 	}
 }
 

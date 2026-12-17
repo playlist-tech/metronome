@@ -437,7 +437,8 @@ merge requirement.
   optional follow-up items. The verdict and evidence apply to every item in the build. `waiting` closes
   the run and releases the lease; the item is not claimable until the wake time. `failed` and
   `needs_person` raise a decide ask for each item owner. The `failed` ask offers `run-again`, `fix-forward`,
-  `deploy-done` and `drop`, with no default; see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues).
+  `deploy-done` and `drop`, with no default; after `release.deploy_retry_limit` (default 2) failures in a row with
+  the same summary on the same build, `run-again` is withdrawn and the other three stay; see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues).
   `fix-forward` adds one follow-up slice through the plan gate and moves the item back to Executing; when it
   merges the item deploys again (forward-only `deploy_fix_forward` event). A run released or expired without a verdict counts
   a stall on each item; at 2 stalls the owner gets a decide ask and the build is not claimed again until it
@@ -486,7 +487,7 @@ merge requirement.
 
 #### Flow health
 
-Flow health (Decided 2026-12-16; `stopped_loops` and `drop_streak` fire, `stage_age` does not yet): `serve` runs one built-in loop of kind
+Flow health (Decided 2026-12-16; `stopped_loops`, `stage_age` and `drop_streak` fire): `serve` runs one built-in loop of kind
 `flow_health` per workstream in the instance file, named `flow-health NAME`, every minute. A watcher command
 cannot see Metronome's own flow, so this loop runs inside `serve` and reads loop health, the engine's state and
 its run history directly. It has three checks, each off unless turned on:
@@ -497,7 +498,8 @@ its run history directly. It has three checks, each off unless turned on:
   name, the tier is 2, and the summary says why it fired (`stopped after 3 failures: LAST ERROR`, `stopped: LAST
   ERROR` or `failing: LAST ERROR`) using the loop's already redacted last error, cut to one line of at most 200 bytes.
   The finding's evidence link is the workstream's board (`board_url`) where loop health shows the loop.
-- `stage_age`: work has waited in a stage too long.
+- `stage_age`: an item or slice has waited in a stage longer than that stage's threshold, with no open ask
+  that accounts for the wait (below).
 - `drop_streak`: work keeps being dropped. It fires for a slice or item whose latest closed runs dropped
   `flow_health.drop_streak.threshold` times in a row (default 3, 1 to 100) without a report. A slice's runs,
   including its slice release runs, form one lineage; an item's own plan, refine and release runs form another;
@@ -510,7 +512,8 @@ its run history directly. It has three checks, each off unless turned on:
   count toward a later streak. A done or dropped item, a dropped slice and a merged slice with no pending release are not
   checked. The finding's key is the slice or item ID, its tier is 2, its summary reads `slice I1.2: runs dropped
   3 times in a row, no report since TIME` (TIME is the last report or superseded close, or the first run's start when
-  there was none), its details list the latest dropped runs, and its notification links to the item on the board.
+  there was none), its details list the latest dropped runs, and its notification links to the item on the board, or, when the
+  finding opened a Backlog item, to that opened item; only `stage_age` links to the stuck item instead.
   It clears when a run reports or is superseded. With `open_item` false it notifies once per streak: it does not notify again
   while the same streak lasts, even past the 24-hour window, and a streak that clears and fires again
   notifies again, even within the window, once every earlier streak's notice in the window was delivered.
@@ -549,9 +552,62 @@ finding notifies once per streak, and the streak counts as notified only after a
 one target, which the loop records as `flow_health_notified`. Every earlier streak whose notice was delivered lets a
 later streak for the same key notify within the 24-hour window, however many streaks the window holds. A round whose
 notifiers all fail leaves no `flow_health_notified`, but its 24-hour window mark holds back further notices for that
-key, that streak's and any later one's, so it notifies again once the window ends rather than every round. `stage_age` does not fire yet, so turning it on changes only what
-loop health shows. `workstream_flow_health_set` and `flow_health_notified` are forward-only; rollback requires
+key, that streak's and any later one's, so it notifies again once the window ends rather than every round.
+`workstream_flow_health_set`, `flow_health_notified` and `flow_findings_held` are forward-only; rollback requires
 restoring a pre-upgrade backup.
+
+Stage age: besides its two settings, `stage_age` has one threshold per stage,
+`flow_health.stage_age.thresholds.STAGE` for each of backlog, refine, plan, execute, test, review, deploy and
+release. Each is unset, which is off, by default and resolves like the other flow-health settings; a value is
+`off` or a whole-minute duration from 1m to 720h, stored as Go prints it (`4h0m0s`). `metronome workstream set
+NAME --flow-health-stage-age STAGE=DURATION|off` (or `{"stage_age":{"thresholds":{"review":"4h"}}}` on the same
+route) sets one, and `--inherit flow_health.stage_age.thresholds.STAGE` clears it. A threshold is its own
+setting: it is not, and never reads, the stall timeout that section 12 leaves Open, so a stage is checked only
+after someone turns its threshold on. The check fires for an item or slice that has been in a stage longer than
+that stage's threshold unless an open ask accounts for the wait: an open ask with an owner (an `ask:` wait in
+the wait model) on the slice, or on its item, suppresses the finding; a review wait on approvers does not. A
+slice's stage is its board column: Execute while it runs, is flagged or stalled, or is queued holding an
+Execute slot (Up next is no stage); Test while submitted or with its PR open, or Review while the workstream
+has Test off; Review while in review or approved. An item is checked on its own in Backlog (ready, not
+shelved), Refine, Plan, Deploy and Release; while it executes, its slices are checked instead. An item that
+flow health opened (source `metronome:flow_health`) is never checked, nor are its slices. Time in a stage
+counts from the event that put the item or slice there and is rebuilt from the event log on replay. A finding's
+key is the item or slice ID, so its dedupe key value is `stage_age.ID`; its tier is 1; its summary says why it
+fired, for example `acme/app#7 slice 2 in Review for 9h, threshold 4h, no open ask`; and its notification
+links to the item's board page (`BOARD_URL/items/ITEM`) for an item or one of its slices, even when the
+finding also opened a Backlog item. A stage-age finding has up to two outcomes, and each is held on its own, in a
+`flow_findings_held` event, once it is done: its notice once a notifier has delivered it to at least one target,
+and, with `open_item` on, its Backlog item once the item exists. The finding is fully held only when every outcome
+it needs is done; until then each round does only what is still missing, so an item is never opened twice and a
+delivered notice is never sent again. While fully held and still firing, later rounds neither notify nor record it
+again, including after the 24-hour window. Because a notice is held only after delivery, a restart or a cancelled
+round between a notice and its delivery leaves the notice unheld, and the next round notifies about it again; a
+restart after delivery but before the hold is written can repeat the notice once. A full Ready leaves the item
+undone: the finding's notice still goes out (saying no item was opened), and the item opens, without a second
+notice, on the first round Ready has room. A finding that sends no notice, because it has no valid target or its
+item is muted, leaves the notice undone and writes no events, so a later round tries again; flow health carries no
+rate limit. When every notifier fails for a finding's notice, the loop backs off before trying that notice again:
+2 minutes after the first failure, doubling after each further failure up to 1 hour. A round still waiting to
+retry sends no notice for it and writes no events for it, except to open its Backlog item when `open_item` is on,
+the item is not yet open and Ready has room: the back-off delays only the notice, never the item. The notice a
+later try sends names the item that opened, even after the 24-hour window. The back-off is held in memory, so a
+restart forgets it and the next round tries again. For as long as the outage lasts, the loop's health lists each waiting finding as a `flow_health_notice` gap
+naming the last notifier failure and the next try, its summary counts the findings waiting to retry, and its
+notification counts carry each failed attempt; none of this stops the round. Once a notifier works again, the
+notice is delivered once, at its next try, and held. A due retry that sends no notice, because the targets were
+removed or the item was muted, ends the back-off, so loop health shows no outage and no past retry time for it. A
+stage-age finding that cannot be recorded does not stop the round's other stage-age findings, and a held check
+that fails to record its findings does not stop the round's other
+checks; the round still records and notifies them, then reports the failure. It clears, recorded in a `flow_findings_held`
+event, when the item or slice leaves the stage, when an ask that accounts for the wait opens, or when the check
+is turned off. Clearing also forgets the finding's notification and drop marks, so when it next fires it
+notifies again; with `open_item` on, a finding within 24 hours of the last one for that key joins the item it
+opened before and notifies only on a tier escalation. An item or slice that moves straight to another stage it
+has also outstayed by the next round keeps its key with a new start time, so that one round clears the old
+episode and records and notifies the new one. Each round works on at most 100 stage-age findings that write an
+event, oldest first; a finding that writes nothing, because its notice has no valid target or its item is muted
+and its Backlog item is open or waiting for Ready room, does not count, so it never keeps a newer finding out. The
+rest fire in later rounds, and the round's summary counts those held back by the cap.
 
 ## 3. Orchestrator and WIP limits
 
@@ -822,6 +878,23 @@ Unauthenticated requests with sign-in configured require authentication; run tok
 board-action POSTs are refused. There is no browser drop action.
 Publishers acknowledge slice drops without changing external item status, claims, PR links or baseline;
 they also ignore slice-scoped `dropped` records in the same way.
+
+The item owner or an instance operator may retry a slice that is parked and held behind a timed-out answer
+ask, lifting the hold without answering it: `metronome slice retry SLICE_ID --reason TEXT`, or
+`POST /v1/slices/{id}/retry` with `{"reason": "..."}` on the default HTTP service. Workstream owners who do not
+own the item cannot retry. The reason is required and follows the slice-drop reason rules: it is trimmed, then must
+be a single line of valid UTF-8 without control characters and at most 500 bytes, and is refused if it holds a run
+token or a GitHub credential. Run tokens cannot retry slices, whether presented as the bearer or as the actor, and
+marked browser board-action POSTs are refused; there is no browser retry action. A slice with no open, parked answer
+ask on it (never parked, already answered, retried, or closed because the criteria or plan changed) refuses the
+retry as a conflict. Request IDs replay only the same actor and trimmed reason as a duplicate; a changed actor or
+reason conflicts. A retry appends the forward-only `slice_retried` event (`slice_id`, `flag_ids`, `reason`; the
+event records actor and time), then closes each parked ask with `flag_resolved` as closed without an answer,
+answered by the retrying person with the answer `closed: retried by ACTOR: REASON`. Replay records the retry on the
+ask as `flag.retry` (`by`, `at`, `reason`). The slice keeps its place at the front of the queue and is claimable
+again unless another ask, dependency or hold still applies; the next brief's `reason` stays `ask_timed_out`.
+Reminders and escalation stop as for any closed ask, and the ask's transition is `answered`. Logs written before
+`slice_retried` replay unchanged.
 
 If every slice is dropped, the item becomes dropped: its open plan and release runs and ordinary asks close, its
 Plan and Release reservations are freed, and a waiting Release slot is filled only if one was freed.
@@ -1507,12 +1580,20 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   - Parked: an ask or a stall timed out. Frees every slot it holds and returns to the front of its stage's queue with handoff notes.
     A stall park leaves the slice claimable. When an answer ask on a flagged slice times out, the housekeeping tick
     parks the slice with the forward-only `slice_parked_held` event and leaves the ask open, so the slice is parked
-    and held: no plain, explicit, assigned or automatic claim takes it until the ask is answered, or until the
-    slice's or item's acceptance criteria or the item's plan decisions or amends change after the ask was raised.
-    That change closes the ask without an answer on the next tick. A run token cannot answer it. The ask's
+    and held: no plain, explicit, assigned or automatic claim takes it until exactly one of three things happens:
+    the ask is answered; the item owner or an instance operator retries the slice
+    (`metronome slice retry SLICE_ID --reason TEXT`, below); or the slice's or item's acceptance criteria or the
+    item's plan decisions or amends change after the ask was raised. That change closes the ask without an answer
+    on the next tick. A run token can neither answer it nor retry the slice. The ask's
     `parked_at` records the park; the ask times out at most once and its `raised_at`, reminders and escalation are
     unchanged. If the criteria or plan already changed when the ask times out, the slice parks claimable and the ask
     closes as `timed_out`. Logs written before `slice_parked_held` replay unchanged.
+    The next run's brief carries the question the ask timed out on together with what lifted the hold, in the
+    brief's existing `asks` history: the final answer when it was answered, the recorded retry reason when a retry
+    lifted it, or the criteria or plan change when that closed it. The lift cause is the ask's `answer` and
+    `answered_by` is who or what recorded it. Nothing new is stored: the lift cause is the resolution the ask
+    already records, so logs written before this change replay to the same state and build the same briefs. An
+    ask that timed out without holding the slice stays out of the brief.
 
 Backward transitions (Decided). Rework outranks new pulls for the next free Execute slot (Default, watch for starvation of new work).
 
@@ -1958,6 +2039,10 @@ Humans are a flag and an inbox, not a stage.
   A later source owner change moves that routing but does not make direct approval of a backlog-authored
   plan owner-only. The current-owner guard still applies to approvals of plans proposed with a run token.
 - Ask types: Decide (priorities, rollback or fix forward), Answer (open questions, unblocking a runner), Approve (plans, PRs, rollouts), Verify (UAT, things automation cannot judge), and automatic Reply (reply to or resolve held review threads on GitHub). Reply asks close automatically, have no timeout and cannot be answered in Metronome.
+  An answer ask that timed out and still holds its parked slice can also be closed without an answer by the item
+  owner or an instance operator with `metronome slice retry SLICE_ID --reason TEXT` (`POST /v1/slices/{id}/retry`,
+  section 4), which records who retried, when and why; a run token cannot retry. Answering, retrying and a change
+  to the criteria or plan after the ask was raised are the only ways that hold lifts.
 - The inbox is a query per person, oldest first, not a column.
 - Reminders and escalation: an instance-file `reminders` policy per workstream, inherited field by field
   from `workstream_defaults.reminders`, sets `remind_after` (off by default), `max_reminders` (default 1)
@@ -1978,7 +2063,8 @@ Humans are a flag and an inbox, not a stage.
   `off` sends no reminder DMs, and a digest lists reminded asks with their reminder count and age instead.
 - Answer asks have a timeout: remind, then reassign, then park. A timed-out answer ask on a flagged slice
   parks the slice but stays open and keeps holding it (section 4); reminders and escalation continue under the
-  workstream's policy until it is answered. Asks on a deploying item have none. A GitHub review ask is an automatic,
+  workstream's policy until it is answered, retried with a reason, or closed by a criteria or plan change. The
+  next run's brief carries that question and what lifted the hold (section 4). Asks on a deploying item have none. A GitHub review ask is an automatic,
   non-answerable notice to the item owner (or the configured fallbacks for an ownerless item). It requires
   green checks and complete current-head readiness evidence and exists only while that PR is in review.
   A mergeable `UNSTABLE` PR is ready for human review only when a complete read proves that at least one
@@ -2985,7 +3071,7 @@ off) caps the rework runs of any reason a slice may start within the rolling `me
 1m to 720h), however those runs end. At the cap no further rework run can be claimed and the tracker raises one ask per window; only
 the owner's answer clears it, and runs before the answer no longer count. When the failure signature cannot be read (the required
 set was unreadable) after a counted rework run, or the run count cannot be read (a rework run started before the slice's failures
-carried provider reports), no further rework is queued and one ask is raised (fail closed). When the signature is first read after
+carried provider reports), no further rework is queued and one ask is raised (fail closed). On a rework path the settle rule holds an unreadable required set before any failure is recorded, so that hold raises no ask and poll health names the PR. When the signature is first read after
 a count that never had one, the runs already counted carry over to it unless the count named a different failing set, and an ask
 raised for the unread signature stays open until answered. A failure recorded without a provider
 report starts no count, and a failure after the required checks turned green starts a fresh count.
@@ -3021,6 +3107,8 @@ Tier to policy mapping (Default, a draft, written for a rules-gated approver wit
 - Tier 1: standard guards plus an allow rule on clean AI findings in active mode, no auto-merge, a human merges after skimming ranked findings.
 - Tier 2: guards on paths such as schemas and shared services, or the AI-findings allow rule in shadow, no auto-merge, one named approver.
 - Tier 3: always-human guards on payments, auth, migrations, and public API, AI review runs as advisory, no auto-merge, two approvers.
+
+**Settle rule (merge readiness).** A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR. A slice is merge-ready only on terminal green required checks, so holding a push for running checks never delays a merge that would otherwise have been ready.
 
 ## 8. Runners: local and cloud
 
@@ -3616,6 +3704,18 @@ run open. Both ride on the `run_closed` event as omitempty `give_up_reason`/`act
 the run, redacted again on store, so a run read returns them redacted. A release with neither records an
 empty reason and `runner`; a `run_closed` event recorded without them replays unchanged. They are
 information only and change no resume, slot, hold or gate behaviour.
+
+Metronome also writes a give-up reason itself, with `act_next` `runner`, whenever work ends without a
+report. `metronome run` and `dispatch` send the reason they already print with the drop: `command exited N`,
+`no branch in $METRONOME_BRANCH_FILE` and the other missing or invalid output reasons, or `remote task T
+failed: REASON` / `cancelled: REASON` from the status adapter. The engine records `lease expired before the
+run reported` (or the remote-task lease note) on `lease_expired` closes, and a stored dispatcher draining a
+cancelled remote task records its cancel note. An automatic reason never keeps a run open: it is collapsed to
+one line, redacted (GitHub credentials, run tokens and the wrapper's known secrets become `[redacted]`) and
+cut to 500 bytes; if it is then empty or still refused by the identity check it is replaced by `reason
+withheld: it contained a credential`. If the service still refuses the reason, the wrapper retries the drop
+with that generic reason and then with none, so the run closes either way. These reasons are information
+only, like a runner's.
 
 Runners use a capped streaming HTTP client with HTTPS credential rules and no redirects. The
 compressed cache publishes atomically by digest after validation; every hit revalidates content.
@@ -4441,6 +4541,26 @@ refused with a conflict.
 
 `deploy_fix_forward` is a forward-only event: an older binary cannot replay a log that contains it. Logs written
 before it replay to identical state.
+
+Repeated identical failures are bounded by `release.deploy_retry_limit` (default `2`, `0` turns the bound off, at
+most `20`). Each `deploy_reported` event with verdict `failed` records, per item, how many failed results in a
+row the item's build has had with the same `summary`, including this one, in its `failed_repeats` data. The count
+starts again at 1 when the result's `build` or `summary` differs from the previous result's, and a result that is
+not a failure (or a new `deploy_started`, which starts a new deploy record) ends the run. Once the count reaches
+the limit, `run-again` is withdrawn from the failed-deploy ask: the ask names the count and the repeated summary
+and offers only `fix-forward`, `deploy-done` and `drop`; a plain answer and `run-again` are refused with a conflict
+through the CLI, `POST /v1/flags/{id}/resolve`, MCP `answer_ask` and Slack, whose Answer modal leaves `run-again`
+out; `/v1/board` lists the ask's remaining choices in `deploy_choices`, and the board's Deploy item shows
+`metronome answer --choice deploy-done FLAG "TEXT"` as the next step with the remaining choices in the explanation. A count that cannot be read (a
+`failed_repeats` value that is not a map of counts, or an entry that is missing or below 1) withdraws `run-again` too, and keeps it withdrawn for the next
+identical failure; this is the fail-closed rule the rework loop guard uses for an incomplete read. A
+`deploy_reported` event written before the count was recorded carries no `failed_repeats` and adds nothing to the
+count, so an old log replays to the same asks and items, and its open failed-deploy ask accepts a plain answer and
+every choice however many identical failures it ends with. Only failures recorded with `failed_repeats` count: the
+next identical failure after an old one counts 1. The limit is read when the ask is answered, so raising it or turning
+it off gives `run-again` back to an open ask, and lowering it withdraws `run-again` from an open ask whose question,
+fixed when it was raised, still offers it. The setting has the same meaning and default as the no-progress limit on
+repeated rework runs: when that limit is added, the two share one setting.
 
 ### Deploy repair time
 

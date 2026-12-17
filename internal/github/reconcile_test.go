@@ -142,7 +142,7 @@ func reviewers(sl flow.Slice, names ...string) flow.Slice {
 }
 
 func open(head string, checks Checks, reviews ...Review) *Snapshot {
-	return &Snapshot{Repo: "acme/app", Number: 7, HeadSHA: head, State: PROpen, HeadChecks: checks, Reviews: reviews}
+	return &Snapshot{Repo: "acme/app", Number: 7, HeadSHA: head, State: PROpen, HeadChecks: checks, ChecksRead: true, Reviews: reviews}
 }
 
 func review(id, author string, state ReviewState, commit string, minute int) Review {

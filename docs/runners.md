@@ -31,7 +31,7 @@ returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, o
   `merge.land_older_first`, `merge.hold_timeout`, `merge.auto_tiers`, `merge.approvers`, `merge.auto_merge_delay`,
   `merge.land_before_dependents`, `merge.classic_protection`, `merge.on_red_before_approval`, `merge.rework_run_cap`,
   `merge.rework_budget`, `merge.rework_budget_window`
-- `release.claim_tiers`, `release.slice_gate`, `release.finish`, `release.rollout_person_tiers`, `release.cleanup_soak`
+- `release.claim_tiers`, `release.slice_gate`, `release.deploy`, `release.deploy_retry_limit`, `release.finish`, `release.rollout_person_tiers`, `release.cleanup_soak`
   and `plan_gate.approval` (including the human approval tier)
 - `limits.ready`, `limits.plan`, `limits.execute`, `limits.review`, `limits.release`
 - `stages`, the workstream's stage list with its `stage_skips` rules, which is `workstream` or `built_in` only
@@ -59,9 +59,10 @@ Open decide, answer, approve and verify asks prevent execution claims until answ
 `metronome answer FLAG 'go ahead'`. An answer ask on a queued or stalled slice also lifts its hold when it
 times out; a decide ask does not time out. An answer ask raised from a run (`metronome ask --run`) works the
 other way: when it times out, the slice gives up its Execute slot and Review reservation and returns to the
-front of the queue, but the ask stays open and keeps holding the slice until someone answers it, or until the
-slice's or item's acceptance criteria or the item's plan change. An explicit `--slice` claim conflicts and names
-each hold and its owner; `no_work` lists held slices as `I1.2 held: F4 waiting on pat`, adding
+front of the queue, but the ask stays open and keeps holding the slice until someone answers it, the item owner
+or an operator lifts the hold with `metronome slice retry I1.2 --reason 'go with v2'`, or the slice's or item's
+acceptance criteria or the item's plan change. A run token cannot retry a slice. An explicit `--slice` claim
+conflicts and names each hold and its owner; `no_work` lists held slices as `I1.2 held: F4 waiting on pat`, adding
 `(parked after the ask timed out)` for a parked, held slice. `metronome inbox` and the board's ask list show how
 long each ask has waited, marked `(slice parked, held)` for such an ask.
 If a previously missing prerequisite returns after a successful claim, an active slice does not become
@@ -200,7 +201,7 @@ The `history.reason` field explains why work is available again:
 | `lease_expired` | The previous run's lease expired. |
 | `dropped` | The previous run was dropped. |
 | `answered_ask` | The last open ask on the flagged slice was answered. |
-| `ask_timed_out` | An ask timed out and the slice parked. For an answer ask raised from a run, the slice stayed held until the ask was answered (the answer is in `asks`) or closed because the criteria or plan changed. |
+| `ask_timed_out` | An ask timed out and the slice parked. For an answer ask raised from a run, the slice stayed held until the ask was answered, retried with a reason, or closed because the criteria or plan changed. The question and what lifted the hold are in `asks`. |
 
 `rework` is true after failed checks, merge-related rework or review rework. `rework_reason` and its associated `failed_head`
 or `changes_requested_by` persist until the next submit or return to review after a fix outside a run, even if
@@ -209,6 +210,11 @@ a subsequent interruption changes `reason`.
 `pr` contains `repo`, `number` and `head_sha` for the recorded PR, or is `null` when absent. `asks` lists
 resolved asks on this slice in raised order, with `id`, `type`, `question`, `answer`, `answered_by` (empty
 if not recorded) and `answered_at` (RFC 3339 UTC). Open asks, timed-out asks, merge asks and item-level asks are excluded.
+The one exception is an answer ask that timed out and kept the slice parked and held. Once the hold lifts, the
+next brief for the resumed slice (`reason` is `ask_timed_out`) lists that question in `asks` with what lifted it
+in `answer`: the answer text when it was answered, the recorded reason when a retry lifted it, or
+`closed: the acceptance criteria or plan changed after the ask was raised` when a criteria or plan change did.
+Read it before starting; the question is the one the previous run was blocked on.
 Text output shows the resume reason and, when applicable, rework, previous work and answered asks.
 
 The brief is not the full context bundle. If `next` claims a slice but cannot read the brief, it fails and names the run.
@@ -585,7 +591,9 @@ Workstreams choose these readiness policies with `workstream set`:
 - `--on-red-after-approval rerun_then_rework|rework` (default `rerun_then_rework`): rerun failed jobs once in the Actions runs with failing required checks; if they fail again or cannot be rerun, withdraw approval and queue rework. A known scope never widens to other runs.
 - `--on-red-before-approval rework|rerun_then_rework` (default `rework`): with `rework`, failing required checks before approval queue `checks_failed` rework at once. With `rerun_then_rework`, Metronome first reruns the failed jobs once per head in the Actions runs with failing required checks, using the same per-head record as the after-approval rerun, so a head is never rerun twice. A repeat failure, no new result within 15 minutes, a failed rerun request, or a failing required check that is not a GitHub Actions run queues the same `checks_failed` rework, with the reason in the recorded checks event. If the required checks or rerun capability cannot be read, nothing is rerun or queued and poll health names the PR until a later read decides. Draft PRs keep the `rework` behaviour.
 - Base-red checks (always on): when every failing required check at the head is also red on the PR's base branch, Metronome raises one `decide` ask to the item owner, deduplicated per base head and check (another check turning red on both replaces it with one naming all of them), and queues no rerun and no rework while the base stays red. The ask clears when the base check turns green or absent, the head's required checks turn green, or the PR head moves. A check red on the head but green or absent on the base is the PR's and takes the usual rerun and rework paths; only a conclusive base failure counts as red, so a base run that was cancelled, timed out, went stale or needs action (or a commit status in `ERROR`) leaves the PR's failure on those usual paths. A base result that is still running waits, and once Metronome has seen it running for 15 minutes, counted from the first poll that saw it at that base head (not from when the head or base check started), Metronome holds the head as for a red base, raises one `decide` ask to the item owner naming the running checks (replaced by the base-red ask if the base turns red, cleared when it turns green or absent or the head moves) and poll health names the PR. A queued or running re-run of a failed base check counts as running, not red. When a rework run pushed a still-red head and ended, the rework loop guard raises its one `decide` ask for that head instead: at once if the base is red, or after the base has been running for 15 minutes since the run ended. If the base result cannot be read, nothing is rerun or queued and poll health names the PR.
-- `--rework-run-cap N` (default `2`): after N consecutive rework runs leave the same required checks failing with the same failure signature, whether or not they pushed commits, no further rework run is claimed and the item owner gets one `decide` ask naming the checks, the signature, the head and the run count. It clears when the failing set changes, the checks go green or the owner answers. If the failure signature or run count cannot be read after a counted run, rework stops with one ask as well; once the signature is read again, the runs already counted carry over unless the failing set changed.
+
+- Settle rule (always on): A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR.
+- `--rework-run-cap N` (default `2`): after N consecutive rework runs leave the same required checks failing with the same failure signature, whether or not they pushed commits, no further rework run is claimed and the item owner gets one `decide` ask naming the checks, the signature, the head and the run count. It clears when the failing set changes, the checks go green or the owner answers. If the failure signature or run count cannot be read after a counted run, rework stops with one ask as well (on a rework path the settle rule holds an unreadable required set before any failure is recorded, so that hold raises no ask and poll health names the PR); once the signature is read again, the runs already counted carry over unless the failing set changed.
 - `--rework-budget N` and `--rework-budget-window DURATION` (default `0`, off, and `24h`): at most N rework runs of any reason may start per slice within the rolling window, however they end. At the cap no further rework run is claimed and the owner gets one ask per window; answering it starts a fresh count.
 - `--land-older-first on|off` (default `off`): prioritize `conflicts_with_base` rework and hold newer overlapping PRs within the same workstream and repository.
 - `--hold-timeout DURATION` (default `4h0m0s`): a positive whole-second Go duration up to seven days.
@@ -1340,7 +1348,8 @@ metronome report R1 --note "Tests written"
 
 The note is optional. Reporting renews the lease, which is 15 minutes in the proof of concept. Report before
 each deadline. Once the lease expires, the next service tick closes the run with reason `lease_expired`
-(`serve --tick` defaults to 30 seconds). The slice is stalled and keeps its slots. Another runner can claim
+(`serve --tick` defaults to 30 seconds) and records `give_up_reason` `lease expired before the run reported`
+with `act_next` `runner`. The slice is stalled and keeps its slots. Another runner can claim
 it. After the stall timeout (currently two hours), an unclaimed stalled slice parks and frees its slots, unless the rework
 loop guard holds it while its PR is open.
 
@@ -1385,6 +1394,17 @@ stalled. A new claim can resume it with a new run ID. The answer is in the new b
 An unanswered `answer` ask times out after 24 hours in the proof of concept. The slice parks and frees its
 slots without an answer. Other ask types stay open past their timeout. A timeout is not a decision.
 
+When the ask was raised from a run, the parked slice stays held until the ask is answered. If nobody can answer
+it, the item owner or an instance operator can lift the hold without an answer, giving a single-line reason that
+is recorded with who retried and when:
+
+```sh
+metronome slice retry I1.1 --reason "the owner is away; go with CSV"
+```
+
+The ask closes without an answer (`closed: retried by pat: ...`), its reminders stop and the slice can be claimed
+again. Retry is refused for a slice that is not parked behind a timed-out answer ask, and run tokens cannot retry.
+
 ### Drop
 
 See [GitHub claim comments](intake.md#github-claim-comments) for external claim release, sibling
@@ -1411,6 +1431,15 @@ Both are stored on the run as `give_up_reason` and `act_next`, and the reason is
 redaction when stored and when read back from `GET /v1/runs/{id}`. They are information only: the slice
 resumes, holds its slots and passes its gates exactly as a drop without them. A drop with neither, including
 one from an older client with no body, records an empty reason and `act_next` `runner`.
+
+When work ends without a report, Metronome records the reason itself, always with `act_next` `runner`:
+`metronome run` and `dispatch` send the reason they print with the drop (for example `command exited 3`,
+`no branch in $METRONOME_BRANCH_FILE` or `remote task T1 failed: out of memory`), a lease expiry records
+`lease expired before the run reported`, and a stored dispatcher draining a cancelled remote task records its
+cancel note. These automatic reasons never keep the run open: Metronome collapses them to one line, redacts
+credentials, cuts them to 500 bytes and, if what is left is empty or still refused, records `reason withheld:
+it contained a credential` instead. If the service refuses the reason anyway, `metronome run` retries the drop
+with that generic reason and then with none.
 `metronome release report --reason` is a separate Release-stage outcome and is not a give-up reason.
 
 An item owner, workstream owner or operator can instead permanently drop a slice:
@@ -1609,6 +1638,9 @@ When the command exits, renewal stops before the wrapper closes the run:
 | Service unreachable until after the lease expired | Reports lease expiry and the branch to resubmit, if any. | 1 if the command succeeded, otherwise the command's code |
 | Submit refused because the lease expired | Reports lease expiry and the branch to resubmit. | 1 |
 | Drop refused because the lease expired | Reports lease expiry; the slice is already stalled or parked. | Command's code |
+
+Every drop the wrapper makes records the reason it prints (for example `command exited 3` or `no branch in
+$METRONOME_BRANCH_FILE`) as the run's `give_up_reason`, with `act_next` `runner`; see [Drop](#drop).
 
 The branch file must contain a single branch name. Surrounding whitespace is trimmed. The wrapper refuses a
 value containing a run token, a GitHub token shape or another credential known to the wrapper. Otherwise, a
@@ -2344,7 +2376,8 @@ the wrapper exits nonzero, drops the run and preserves the plan as it does for a
 choice for a planner that could not add the item to a release itself; such a plan waits for the item owner. If `history.reason` is `amend`, write only the patch, with
 `replaces` on every replacement and no new decisions.
 If blocked, use `metronome ask --run` and exit zero after the ask succeeds; the run closes as flagged.
-Without an ask or a proposal, empty output or a nonzero exit drops the run.
+Without an ask or a proposal, empty output or a nonzero exit drops the run, recording why as its
+`give_up_reason` with `act_next` `runner`.
 
 ### `execute`
 
@@ -2354,7 +2387,8 @@ recorded decisions like answered asks. The command gets
 `METRONOME_HEAD_FILE`, `METRONOME_SUMMARY_FILE`, and `METRONOME_REPLIES_FILE`. Write the branch name to `METRONOME_BRANCH_FILE`
 and exit zero to submit; push it first when using [`open_pr`](#open-the-pr). Use `metronome ask --run`
 and exit zero after a successful ask to flag the run instead. Otherwise, a missing branch or nonzero
-exit drops the run.
+exit drops the run, recording why (for example `command exited 3`) as its `give_up_reason` with `act_next`
+`runner`.
 
 For review rework, check `history.rework` and `history.rework_reason`. `history.review_trigger` identifies
 `changes_requested`, `command`, `comments`, or `triage`; older requests may instead only name
@@ -2375,7 +2409,8 @@ replies, plan or summary file.
 Write one `{"outcome":"released","summary":"…","evidence":"…"}` or `{"outcome":"failed","reason":"…"}`
 object to `METRONOME_RELEASE_FILE` and exit zero. In remote mode the status adapter writes the file
 before returning `succeeded`. Either recorded outcome counts as dispatch success.
-A nonzero exit or an empty or invalid file drops the run. A `released` report for tier 2 or 3 raises
+A nonzero exit or an empty or invalid file drops the run, recording why as its `give_up_reason` with
+`act_next` `runner`. A `released` report for tier 2 or 3 raises
 a verify ask for the item owner. Runners must not sign off or use `metronome release-done`.
 
 ### `refine`
@@ -2409,7 +2444,7 @@ plan or summary file. Write one decision object to `METRONOME_REFINE_FILE` and e
 `go` needs acceptance criteria, an owner and a tier (0 to 3); `no_go` and `not_yet` need a reason. `evidence`
 takes up to 20 HTTP(S) links. The same decision can be recorded with `metronome refine decide --run RUN ...`,
 the MCP `decide_refine` tool or `POST /v1/runs/{id}/refine`. A nonzero exit or an empty or invalid file drops
-the run and the item stays in Refine for the next claim. `metronome run` and `dispatch` also close the run when the
+the run, recording why as its `give_up_reason` with `act_next` `runner`, and the item stays in Refine for the next claim. `metronome run` and `dispatch` also close the run when the
 service refuses the decision as invalid, forbidden (for example a new owner who is not a collaborator) or
 conflicting (for example another ask on the item is open), so the item can be claimed again without waiting for
 the lease.
@@ -2576,8 +2611,8 @@ For each status call, exit zero and write one line:
 | `succeeded` (execute) | Submit the shipped branch from the host branch file; drop if empty or if it contains a credential, without printing that branch. | 0 on successful close; 1 if the branch contains a credential |
 | `succeeded` (plan) | Propose the plan from the host plan file; drop if empty or invalid. After restart, propose as the original claimant without automatic approval. | 0 on successful close; 1 for an invalid plan |
 | `succeeded` (release) | Record `released` or `failed` from the host release file on the current release run. Drop with `invalid release report` if the file is empty or invalid. After restart, report on the original run as the claimant. | 0 for either recorded outcome; 1 for an invalid report |
-| `failed REASON` | Record the failure and drop. | 1 |
-| `cancelled REASON` | Record the cancellation and drop. | 1 |
+| `failed REASON` | Record the failure and drop, with `remote task T failed: REASON` as the `give_up_reason` and `act_next` `runner`. | 1 |
+| `cancelled REASON` | Record the cancellation and drop, with `remote task T cancelled: REASON` as the `give_up_reason` and `act_next` `runner`. | 1 |
 
 | Other outcome | Action | Wrapper exit |
 | --- | --- | --- |
@@ -3128,7 +3163,7 @@ The result is one JSON object:
 | Verdict | Needs | Effect on every item in the build |
 |---|---|---|
 | `done` | `summary` and at least one `evidence` link; no `ask` | The item finishes and records the same evidence |
-| `failed` | `summary` naming what failed | The item shows `failed` and its owner gets a decide ask offering `run-again`, `fix-forward`, `deploy-done` and `drop`; a plain answer queues the deploy again (see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues)) |
+| `failed` | `summary` naming what failed | The item shows `failed` and its owner gets a decide ask offering `run-again`, `fix-forward`, `deploy-done` and `drop`; a plain answer queues the deploy again, until `release.deploy_retry_limit` identical failures in a row withdraw `run-again` (see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues)) |
 | `needs_person` | `ask` for the owner | The item shows `needs-person` and its owner gets a decide ask with that question |
 | `waiting` | `wake`: exactly one of `at` (RFC 3339) or `after` (a duration such as `30m`), between 1 minute and 30 days away; no `ask` or follow-ups | The run closes; the item shows `queued` with the wake time and is claimable again after it |
 
@@ -3208,6 +3243,26 @@ refused with a conflict.
 
 `deploy_fix_forward` is a forward-only event: an older binary cannot replay a log that contains it. Logs written
 before it replay to identical state.
+
+Repeated identical failures are bounded by `release.deploy_retry_limit` (default `2`, `0` turns the bound off, at
+most `20`). Each `deploy_reported` event with verdict `failed` records, per item, how many failed results in a
+row the item's build has had with the same `summary`, including this one, in its `failed_repeats` data. The count
+starts again at 1 when the result's `build` or `summary` differs from the previous result's, and a result that is
+not a failure (or a new `deploy_started`, which starts a new deploy record) ends the run. Once the count reaches
+the limit, `run-again` is withdrawn from the failed-deploy ask: the ask names the count and the repeated summary
+and offers only `fix-forward`, `deploy-done` and `drop`; a plain answer and `run-again` are refused with a conflict
+through the CLI, `POST /v1/flags/{id}/resolve`, MCP `answer_ask` and Slack, whose Answer modal leaves `run-again`
+out; `/v1/board` lists the ask's remaining choices in `deploy_choices`, and the board's Deploy item shows
+`metronome answer --choice deploy-done FLAG "TEXT"` as the next step with the remaining choices in the explanation. A count that cannot be read (a
+`failed_repeats` value that is not a map of counts, or an entry that is missing or below 1) withdraws `run-again` too, and keeps it withdrawn for the next
+identical failure; this is the fail-closed rule the rework loop guard uses for an incomplete read. A
+`deploy_reported` event written before the count was recorded carries no `failed_repeats` and adds nothing to the
+count, so an old log replays to the same asks and items, and its open failed-deploy ask accepts a plain answer and
+every choice however many identical failures it ends with. Only failures recorded with `failed_repeats` count: the
+next identical failure after an old one counts 1. The limit is read when the ask is answered, so raising it or turning
+it off gives `run-again` back to an open ask, and lowering it withdraws `run-again` from an open ask whose question,
+fixed when it was raised, still offers it. The setting has the same meaning and default as the no-progress limit on
+repeated rework runs: when that limit is added, the two share one setting.
 
 ### Deploy repair time
 
