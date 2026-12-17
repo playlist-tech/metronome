@@ -415,8 +415,11 @@ func (e *Engine) InheritWorkstreamSettings(ctx context.Context, actor, requestID
 		if err := after.inheritSettings(cleared); err != nil {
 			return err
 		}
-		if err := after.FeatureFlagSettings().Validate(); err != nil {
-			return err
+		isFeatureFlag := func(field string) bool { return strings.HasPrefix(field, "feature_flag.") }
+		if slices.ContainsFunc(cleared, isFeatureFlag) {
+			if err := after.FeatureFlagSettings().Validate(); err != nil {
+				return err
+			}
 		}
 		d.emit(EvWorkstreamSettingsInherited, settingsInherited{Workstream: workstream, Fields: cleared})
 		d.cancelIneligibleAutoHolds(workstream, after.MergeSettings())

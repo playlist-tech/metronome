@@ -98,6 +98,27 @@ func TestFeatureFlagSettingsFromInstanceDefaults(t *testing.T) {
 	}
 }
 
+func TestFeatureFlagInconsistencyOnlyBlocksFeatureFlagInherits(t *testing.T) {
+	h := newHarness(t, func(cfg *flow.Config) {
+		cfg.WorkstreamDefaults.FeatureFlag.Read.At = new(flow.StageRelease)
+	})
+	h.ok(h.eng.SetFeatureFlagSettings(ctx(), "operator", "", "default", flow.PartialFeatureFlagSettings{Read: flow.PartialFeatureFlagAction{Enabled: new(true), Environments: &[]string{"staging"}}}))
+	h.ok(h.eng.SetMergeSettings(ctx(), "operator", "", "default", flow.PartialMergeSettings{ClassicProtection: new("evaluate")}))
+	h.cfg.WorkstreamDefaults.FeatureFlag.Read.At = nil
+	h.eng = h.reload()
+	if view := workstreamView(h.eng, "default"); !view.FeatureFlag.Read.Enabled || view.FeatureFlag.Read.At != "" {
+		t.Fatalf("read = %+v, want on without at", view.FeatureFlag.Read)
+	}
+	h.ok(h.eng.InheritWorkstreamSettings(ctx(), "operator", "", "default", []string{"merge.classic_protection"}))
+	if view := workstreamView(h.eng, "default"); view.Sources["merge.classic_protection"] != flow.SettingSourceBuiltIn {
+		t.Fatalf("merge.classic_protection source = %q", view.Sources["merge.classic_protection"])
+	}
+	_, err := h.eng.InheritWorkstreamSettings(ctx(), "operator", "", "default", []string{"feature_flag.read.environments"})
+	if err == nil || !strings.Contains(err.Error(), "feature_flag read is on and needs at") {
+		t.Fatalf("inheriting a feature_flag field left read on without at: %v", err)
+	}
+}
+
 func TestFeatureFlagCreateCannotBeTurnedOnBeforeTheCleanupRule(t *testing.T) {
 	h := newHarness(t, nil)
 	create := flow.PartialFeatureFlagSettings{Create: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.StagePlan), Environments: &[]string{"staging"}}}
