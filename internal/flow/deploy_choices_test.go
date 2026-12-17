@@ -52,14 +52,22 @@ func TestDeployFailureChoices(t *testing.T) {
 			h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
 		})
 	}
-	t.Run("fix-forward is a known choice that changes nothing", func(t *testing.T) {
+	t.Run("fix-forward", func(t *testing.T) {
+		h := newHarness(t, nil)
+		flag := h.failedDeploy()
+		h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceFixForward, "patch it", ""))
+		if it := h.item("I1"); it.Status != flow.ItemExecuting || h.flagOpen(flag) || it.DeployFailure != "" || !it.AmendPending() {
+			t.Fatal(it)
+		}
+	})
+	t.Run("fix-forward needs text", func(t *testing.T) {
 		h := newHarness(t, nil)
 		flag := h.failedDeploy()
 		before := h.eng.LastSeq()
-		_, err := h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceFixForward, "patch it", "")
-		wantCode(t, err, flow.CodeConflict)
-		if h.eng.LastSeq() != before || !h.flagOpen(flag) || h.itemStatus("I1") != flow.ItemDeploying || len(h.item("I1").Slices) != 1 {
-			t.Fatal("fix-forward changed state", h.item("I1"))
+		_, err := h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceFixForward, "  ", "")
+		wantCode(t, err, flow.CodeInvalid)
+		if h.eng.LastSeq() != before || !h.flagOpen(flag) || h.itemStatus("I1") != flow.ItemDeploying {
+			t.Fatal("a refused fix-forward changed state", h.item("I1"))
 		}
 	})
 	t.Run("deploy-done", func(t *testing.T) {

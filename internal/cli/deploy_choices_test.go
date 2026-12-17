@@ -49,12 +49,10 @@ func TestAnswerChoiceOnAFailedDeploy(t *testing.T) {
 			}
 		})
 	}
-	t.Run("fix-forward is refused and the ask stays open", func(t *testing.T) {
+	t.Run("fix-forward moves the item back to Executing", func(t *testing.T) {
 		e, _, flag := failedDeployEnv(t)
-		if text, code := e.run("pat", "answer", flag, "--choice", flow.DeployChoiceFixForward, "patch it"); code == 0 || !strings.Contains(text, "fix-forward") {
-			t.Fatalf("fix-forward = %d %s", code, text)
-		}
-		if it := deployBoardItem(e, "I1"); it.Status != flow.ItemDeploying || it.DeployFailure != flag {
+		e.ok("pat", "answer", flag, "--choice", flow.DeployChoiceFixForward, "patch it")
+		if it := deployBoardItem(e, "I1"); it.Status != flow.ItemExecuting || it.DeployFailure != "" || !it.AmendPending() {
 			t.Fatalf("item = %s, failure ask %q", it.Status, it.DeployFailure)
 		}
 	})

@@ -52,7 +52,7 @@ func TestFailedDeployChoiceRoute(t *testing.T) {
 	}{
 		{`{"answer":"try again"}`, http.StatusOK, flow.ItemDeploying},
 		{`{"choice":"run-again","answer":"try again"}`, http.StatusOK, flow.ItemDeploying},
-		{`{"choice":"fix-forward","answer":"patch it"}`, http.StatusConflict, flow.ItemDeploying},
+		{`{"choice":"fix-forward","answer":"patch it"}`, http.StatusOK, flow.ItemExecuting},
 		{`{"choice":"deploy-done","answer":"ran it by hand"}`, http.StatusOK, flow.ItemDone},
 		{`{"choice":"drop","answer":"not needed"}`, http.StatusOK, flow.ItemDropped},
 		{`{"choice":"release-done","answer":"x"}`, http.StatusBadRequest, flow.ItemDeploying},
@@ -194,5 +194,54 @@ func TestFailedDeployChoiceRouteStaleOwnerPin(t *testing.T) {
 				t.Fatal("a stale confirmation wrote events")
 			}
 		})
+	}
+}
+
+func TestFixForwardOnAFailedDeployListsTheFixInTheNextDeployBrief(t *testing.T) {
+	ctx := t.Context()
+	eng, flag := failedDeployEngine(t, operatedConfig(), store.NewMemory(), nil)
+	must := func(result flow.Result, err error) flow.Result {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	must(eng.ResolveDeployFailure(ctx, "pat", "", flag, flow.DeployChoiceFixForward, "the schema needs a default", ""))
+	var item flow.Item
+	eng.View(func(st *flow.State) { item = st.ItemView("I1") })
+	if item.Status != flow.ItemExecuting || !item.AmendPending() {
+		t.Fatalf("%+v", item)
+	}
+	revision := item.Amend.Revision
+	must(eng.ApprovePlanAtRevision(ctx, "pat", "", "I1", nil, &revision))
+	claim, ok := flow.ClaimFrom(must(eng.Claim(ctx, "runner", "", "runner", "", "I1.2")))
+	if !ok {
+		t.Fatal("the fix-forward slice could not be claimed")
+	}
+	must(eng.Submit(ctx, "runner", "", claim.RunID, "example"))
+	must(eng.PROpened(ctx, "github", "", "I1.2", "acme/app", 2, "fix"))
+	must(eng.ChecksCompleted(ctx, "github", "", "I1.2", "fix", true))
+	must(eng.ReadyForReview(ctx, "github", "", "I1.2"))
+	must(eng.PRApproved(ctx, "github", "", "I1.2", "fix", "rev"))
+	must(eng.PRMerged(ctx, "github", "", "I1.2", "rev"))
+	deploy, _, ok := flow.DeployClaimFrom(must(eng.ClaimDeploy(ctx, "runner", "", flow.DeployClaimRequest{Runner: "watcher", Item: "I1"})))
+	if !ok {
+		t.Fatal("the item did not return to Deploy")
+	}
+	server := httptest.NewServer(api.Handler(eng))
+	t.Cleanup(server.Close)
+	resp, body := request(t, server, http.MethodGet, "/v1/runs/"+deploy.RunID+"/brief")
+	var brief api.DeployBrief
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &brief) != nil || len(brief.Items) != 1 {
+		t.Fatalf("brief = %d %s", resp.StatusCode, body)
+	}
+	got := brief.Items[0]
+	var prs []int
+	for _, pr := range got.PRs {
+		prs = append(prs, pr.Number)
+	}
+	if len(prs) != 2 || prs[0] != 1 || prs[1] != 2 || got.Attempts != 2 {
+		t.Fatalf("deploy brief PRs %v attempts %d", prs, got.Attempts)
 	}
 }
