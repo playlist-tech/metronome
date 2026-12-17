@@ -1995,6 +1995,19 @@ workstream owner or operator sets them with `POST /v1/workstreams/NAME/feature_f
 `{"change": {"enabled": true, "at": "release_finished", "environments": ["staging", "production"], "confirm": true}}`, and
 clears one with `metronome workstream set NAME --inherit feature_flag.change.confirm`.
 
+A plan may declare one feature flag, or none, beside its slices:
+
+```json
+{"slices": [{"title": "Checkout", "repo": "acme/app"}], "feature_flag": {"key": "new-checkout", "project": "web", "owner": "pat"}}
+```
+
+`key` is required; `project` defaults to the provider's `project` param and `owner` to the item owner. When the
+plan is approved, the flag is recorded on the item, and on its planned release when it has one, as a
+`feature_flag_recorded` event. Each done action on that key updates the recorded `state` and `link`, with who
+reported it and when. The record appears as `feature_flag` in `/v1/board`, `/v1/releases`, every brief's `item`,
+`metronome board`, `metronome status ITEM` and MCP `list_work`; it is absent when no flag is recorded. An item
+with no rollout `flag` uses the recorded key for its actions. See SPEC.md, "feature_flag record".
+
 `feature_flag.create.enabled` cannot be turned on yet: every flag Metronome creates must come with a cleanup item,
 and that cleanup rule is not in place. An action the workstream has left off, an environment it has not listed, a
 request naming no environment, or a provider it has not bound is refused before the provider is called and

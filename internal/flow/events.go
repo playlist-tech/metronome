@@ -235,6 +235,8 @@ type planProposed struct {
 	Decisions []PlanDecision `json:"decisions,omitempty"`
 	Approver  string         `json:"approver"`
 	Source    string         `json:"source,omitempty"`
+
+	FeatureFlag *FeatureFlagDeclaration `json:"feature_flag,omitempty"`
 }
 
 type planApproved struct {
@@ -487,6 +489,8 @@ func (s *State) apply(e Event) error {
 		return s.applyFeatureFlag(e)
 	case EvFeatureFlagQueued, EvFeatureFlagReported:
 		return s.applyFeatureFlagRun(e)
+	case EvFeatureFlagRecorded:
+		return s.applyFeatureFlagRecorded(e)
 	case EvTriageAskRecorded, EvTriageAskCleared:
 		return s.applyTriageAsk(e)
 	case EvReviewHoldRecorded, EvReviewHoldCleared:
@@ -931,6 +935,7 @@ func (s *State) apply(e Event) error {
 		it.ProposalSkill = p.Skill
 		it.Proposal, it.Approver = p.Slices, p.Approver
 		it.ProposalDecisions = p.Decisions
+		it.ProposedFeatureFlag = p.FeatureFlag
 		if p.Source == proposalImported {
 			it.importOffered = slices.Clone(p.Slices)
 		}

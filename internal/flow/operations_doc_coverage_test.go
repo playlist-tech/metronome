@@ -77,7 +77,6 @@ var eventTypesWithoutOperationsNote = []string{
 	"plan_decided",
 	"plan_declined",
 	"plan_dropped",
-	"plan_proposed",
 	"plan_sent_back",
 	"plan_started",
 	"planned_release_abandoned",

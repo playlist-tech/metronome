@@ -228,6 +228,10 @@ func (d *decider) queueFeatureFlags() {
 		if it.Rollout != nil {
 			key = it.Rollout.Flag
 		}
+		declared := d.featureFlagOf(it)
+		if key == "" && declared != nil {
+			key = declared.Key
+		}
 		if r == nil {
 			r = d.s.plannedReleaseOf(it)
 		} else if point.point != FeatureFlagAtCleanupDeployed {
@@ -252,6 +256,9 @@ func (d *decider) queueFeatureFlags() {
 				}
 				queued[idempotency] = true
 				request := FeatureFlagRequest{Action: action, IdempotencyKey: idempotency, Key: key, Project: publisher.Params["project"], Environment: environment}
+				if declared != nil && declared.Key == key && declared.Project != "" {
+					request.Project = declared.Project
+				}
 				if action == FeatureFlagChange {
 					request.Change = &FeatureFlagChangeSpec{On: new(true)}
 				}
@@ -532,6 +539,7 @@ func (s *State) applyFeatureFlagRun(e Event) error {
 		}
 		result := p.Result
 		run.Result, run.Provider, run.ConfirmedBy, run.FailureFlag, run.Refused, run.ReportedBy, run.ReportedAt = &result, p.Provider, p.ConfirmedBy, p.FailureFlag, p.Refused, e.Actor, e.At
+		s.updateFeatureFlagRecords(run, e)
 	}
 	return nil
 }

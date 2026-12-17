@@ -114,6 +114,7 @@ type PlannedRelease struct {
 	HypothesisFrom string              `json:"hypothesis_from"`
 	PlannedIn      string              `json:"planned_in"`
 	Rollout        *ReleaseRollout     `json:"rollout,omitempty"`
+	FeatureFlag    *FeatureFlagRecord  `json:"feature_flag,omitempty"`
 	Members        []ReleaseMember     `json:"members"`
 	Status         string              `json:"status"`
 	Step           int                 `json:"step"`
@@ -1171,6 +1172,10 @@ func (s *State) addReleaseMember(r *PlannedRelease, itemID string, sliceIDs []st
 	}
 	r.Members = append(r.Members, ReleaseMember{ItemID: itemID, SliceIDs: slices.Clone(sliceIDs), JoinedAt: at, AfterStart: r.started(), ViaPlan: viaPlan})
 	it.PlannedRelease, it.ProposedRelease = r.ID, nil
+	if it.FeatureFlag != nil && r.FeatureFlag == nil {
+		record := *it.FeatureFlag
+		r.FeatureFlag = &record
+	}
 	ids := sliceIDs
 	if len(ids) == 0 {
 		ids = it.Slices

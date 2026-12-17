@@ -446,6 +446,8 @@ func renameFieldClassification() map[string]string {
 			State.FeatureFlagRuns{value}{struct} FeatureFlagRun.Request{struct} FeatureFlagRun.Result{struct} FeatureFlagRequest.Change{struct}
 			FeatureFlagRequest.Key FeatureFlagRequest.Project FeatureFlagRequest.Variations[] FeatureFlagChangeSpec.Audience FeatureFlagChangeSpec.Variation
 			FeatureFlagResult.Summary FeatureFlagResult.State FeatureFlagResult.Link FeatureFlagResult.Evidence[] FeatureFlagRun.Refused
+			Item.FeatureFlag{struct} Item.ProposedFeatureFlag{struct} PlannedRelease.FeatureFlag{struct} FeatureFlagDeclaration.Key FeatureFlagDeclaration.Project
+			FeatureFlagRecord.Key FeatureFlagRecord.Project FeatureFlagRecord.State FeatureFlagRecord.Link
 		`,
 		"metadata": `
 			AccessRequest.Addressees[] AccessRequest.DecidedBy AccessRequest.ID AccessRequest.Requester
@@ -573,6 +575,7 @@ func renameFieldClassification() map[string]string {
 			Slice.FeatureFlagHold State.FeatureFlagRuns{key} FeatureFlagRun.ID FeatureFlagRun.Workstream FeatureFlagRun.ItemID FeatureFlagRun.Point FeatureFlagRun.Occurrence
 			FeatureFlagRun.ConfirmFlag FeatureFlagRun.ConfirmedBy FeatureFlagRun.FailureFlag FeatureFlagRun.Provider FeatureFlagRun.QueuedBy FeatureFlagRun.ReportedBy
 			FeatureFlagRequest.Action FeatureFlagRequest.Environment FeatureFlagRequest.IdempotencyKey FeatureFlagResult.Action FeatureFlagResult.Verdict
+			FeatureFlagDeclaration.Owner FeatureFlagRecord.Owner FeatureFlagRecord.RecordedBy FeatureFlagRecord.UpdatedBy FeatureFlagRecord.Action
 			State.itemMoves{key} State.sliceMoves{key} statusMark.Status
 		`,
 	} {

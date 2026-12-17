@@ -5152,3 +5152,27 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   the provider, the result and who confirmed it. The credential appears in no event, log line, ask or brief.
   `feature_flag_queued` and `feature_flag_reported` are forward-only events: an older binary cannot replay a log
   that contains them, and a log written before them replays unchanged.
+
+### feature_flag record
+
+- Declaring: a plan may declare one `feature_flag` or none, with the flag `key` and optionally the provider
+  `project` and an `owner`, in the plan object passed to `plan propose` or a planning run's propose
+  (`POST /v1/items/{id}/plan/propose` and `POST /v1/runs/{id}/propose`). Each field is single-line text without
+  control characters or run credentials, at most 200 bytes (100 for `owner`). The owner defaults to the item
+  owner, and another owner needs a role in the workstream when sign-in is on. An amend cannot declare one. The
+  declaration is held on the proposal and recorded only when that plan is approved, by hand or by the plan gate,
+  as `feature_flag_recorded` with who approved it and when. A later approved plan that declares none leaves the
+  record as it is.
+- Record: the item's `feature_flag` holds `key`, `project` (the bound provider's `project` param when the plan
+  names none), `owner`, `state`, `link`, `recorded_by` and `recorded_at`; when the item is in a planned release,
+  the release holds the same record, including when the item joins it later. An item with no rollout `flag` uses
+  the recorded key, and its project, for its feature_flag actions.
+- Latest state: each done action on the record's key, reported as `feature_flag_reported`, sets `state` and `link`
+  when the result gives them, and `action`, `updated_by` and `updated_at` to the action and who reported it and
+  when, on the item and its planned release. A failed, refused or stopped action leaves the record unchanged.
+  The provider credential never appears in the record, because a result holding it is replaced by a failed one.
+- Shown: the record is in `/v1/board` and `/v1/releases` items and releases, `item.feature_flag` in every brief,
+  `metronome board` and `metronome status ITEM` (text and `--json`), and MCP `list_work` items. The field is
+  additive and absent when no flag is recorded. The board page does not display it.
+- `feature_flag_recorded` is a forward-only event: an older binary cannot replay a log that contains it, and a log
+  written before it replays unchanged.
