@@ -535,7 +535,11 @@ func (p Poller) mergeEffects(ctx context.Context, sl flow.Slice, snap *Snapshot,
 }
 
 func (p Poller) postMergeAction(ctx context.Context, action Action, out *flow.Result, res *PollResult) bool {
-	if err := p.trackerPost(ctx, "/v1/github/"+action.Event, action.RequestID, action.Request, out, res); err != nil {
+	return p.postMergeActionTo(ctx, "/v1/github/"+action.Event, action, action.Request, out, res)
+}
+
+func (p Poller) postMergeActionTo(ctx context.Context, path string, action Action, body any, out *flow.Result, res *PollResult) bool {
+	if err := p.trackerPost(ctx, path, action.RequestID, body, out, res); err != nil {
 		var refusal *flow.Error
 		var status *api.StatusError
 		if !(errors.As(err, &refusal) && refusal.Code == flow.CodeConflict) && !(errors.As(err, &status) && status.Code == http.StatusConflict) {

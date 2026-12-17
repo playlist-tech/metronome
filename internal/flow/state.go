@@ -340,8 +340,10 @@ type Slice struct {
 	// BaseRed is set while the head's failing required checks are also red on the base branch.
 	BaseRed *BaseRed `json:"base_red,omitempty"`
 	// BaseWait is set while the head's failing required checks are still running on the base branch.
-	BaseWait     *BaseWait     `json:"base_wait,omitempty"`
-	ChecksStreak *ChecksStreak `json:"checks_streak,omitempty"`
+	BaseWait *BaseWait `json:"base_wait,omitempty"`
+	// BranchMissing is set while a submitted slice's branch is read as missing from its repository.
+	BranchMissing *BranchMissing `json:"branch_missing,omitempty"`
+	ChecksStreak  *ChecksStreak  `json:"checks_streak,omitempty"`
 	// ChecksGreenRun is the slice's last run when green checks last cleared the streak.
 	ChecksGreenRun    string      `json:"checks_green_run,omitempty"`
 	ReworkBudgetAsk   string      `json:"rework_budget_ask,omitempty"`
@@ -1284,6 +1286,7 @@ type Workstream struct {
 	OwnReview           PartialReviewSettings        `json:"-"`
 	OwnLimits           PartialLimits                `json:"-"`
 	OwnFlowHealth       PartialFlowHealth            `json:"-"`
+	OwnBranchCheck      PartialBranchCheck           `json:"-"`
 	OwnStages           []string                     `json:"-"`
 	StageSkips          []StageSkipRule              `json:"-"`
 	Owners              []string                     `json:"owners,omitempty"`
@@ -1318,39 +1321,40 @@ func (s *State) StageUsage(ws string) StageUsage {
 }
 
 type WorkstreamView struct {
-	Collaborators    []string           `json:"collaborators"`
-	Archived         bool               `json:"archived,omitempty"`
-	ArchivedAt       time.Time          `json:"archived_at,omitzero"`
-	Sources          map[string]string  `json:"sources"`
-	PlanGate         PlanGate           `json:"plan_gate"`
-	Owners           []string           `json:"owners,omitempty"`
-	Members          []MemberView       `json:"members"`
-	AccessRequesters []string           `json:"access_requesters,omitempty"`
-	AccessPending    int                `json:"access_pending,omitempty"`
-	Release          ReleaseSettings    `json:"release"`
-	Repos            []string           `json:"repos,omitempty"`
-	Groups           []string           `json:"groups,omitempty"`
-	Merge            MergeSettings      `json:"merge"`
-	Review           ReviewSettings     `json:"review"`
-	RunAs            string             `json:"run_as,omitempty"`
-	OwnerOnClaim     string             `json:"owner_on_claim"`
-	PlanAutoStart    bool               `json:"plan_auto_start"`
-	RankConfirmAbove int                `json:"rank_confirm_above"`
-	RefineConfirm    int                `json:"refine_confirm_above"`
-	Notify           []NotifyTarget     `json:"notify,omitempty"`
-	AdoptLabel       string             `json:"adopt_label,omitempty"`
-	Name             string             `json:"name"`
-	Limits           StageLimits        `json:"limits"`
-	FlowHealth       FlowHealthSettings `json:"flow_health"`
-	Usage            StageUsage         `json:"usage"`
-	Stages           []string           `json:"stages"`
-	StageSkips       []StageSkipRule    `json:"stage_skips,omitempty"`
+	Collaborators    []string            `json:"collaborators"`
+	Archived         bool                `json:"archived,omitempty"`
+	ArchivedAt       time.Time           `json:"archived_at,omitzero"`
+	Sources          map[string]string   `json:"sources"`
+	PlanGate         PlanGate            `json:"plan_gate"`
+	Owners           []string            `json:"owners,omitempty"`
+	Members          []MemberView        `json:"members"`
+	AccessRequesters []string            `json:"access_requesters,omitempty"`
+	AccessPending    int                 `json:"access_pending,omitempty"`
+	Release          ReleaseSettings     `json:"release"`
+	Repos            []string            `json:"repos,omitempty"`
+	Groups           []string            `json:"groups,omitempty"`
+	Merge            MergeSettings       `json:"merge"`
+	Review           ReviewSettings      `json:"review"`
+	RunAs            string              `json:"run_as,omitempty"`
+	OwnerOnClaim     string              `json:"owner_on_claim"`
+	PlanAutoStart    bool                `json:"plan_auto_start"`
+	RankConfirmAbove int                 `json:"rank_confirm_above"`
+	RefineConfirm    int                 `json:"refine_confirm_above"`
+	Notify           []NotifyTarget      `json:"notify,omitempty"`
+	AdoptLabel       string              `json:"adopt_label,omitempty"`
+	Name             string              `json:"name"`
+	Limits           StageLimits         `json:"limits"`
+	FlowHealth       FlowHealthSettings  `json:"flow_health"`
+	BranchCheck      BranchCheckSettings `json:"branch_check"`
+	Usage            StageUsage          `json:"usage"`
+	Stages           []string            `json:"stages"`
+	StageSkips       []StageSkipRule     `json:"stage_skips,omitempty"`
 }
 
 func (s *State) WorkstreamViews() []WorkstreamView {
 	out := make([]WorkstreamView, 0, len(s.Workstreams))
 	for name, ws := range s.Workstreams {
-		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), FlowHealth: ws.FlowHealthSettings(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), RefineConfirm: ws.RefineConfirmAboveTier(), Notify: slices.Clone(ws.Notify), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings(), Stages: ws.Stages(), StageSkips: slices.Clone(ws.StageSkips)})
+		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), FlowHealth: ws.FlowHealthSettings(), BranchCheck: ws.BranchCheckSettings(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), RefineConfirm: ws.RefineConfirmAboveTier(), Notify: slices.Clone(ws.Notify), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings(), Stages: ws.Stages(), StageSkips: slices.Clone(ws.StageSkips)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

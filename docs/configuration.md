@@ -554,9 +554,10 @@ for chart checks and image upgrades.
   and `require_email_verified: true`. An auth-disabling override rejects the config. No token belongs in
   this block; `serve` requires `METRONOME_SLACK_BOT_TOKEN` when Slack is configured. The optional
   `METRONOME_SLACK_APP_TOKEN` enables Socket Mode and buttons on eligible new DMs after the first `hello`.
-- `workstream_defaults`: optional object with `review`, `merge`, `release`, `plan_gate`, `limits`, `reminders` and
-  `flow_health`, using the same fields and validation as workstream entries. `flow_health` is set per workstream
-  at runtime only; see [flow health](#flow-health). Unknown fields are refused, including inside
+- `workstream_defaults`: optional object with `review`, `merge`, `release`, `plan_gate`, `limits`, `reminders`,
+  `flow_health` and `branch_check`, using the same fields and validation as workstream entries. `flow_health` and
+  `branch_check` are set per workstream at runtime only; see [flow health](#flow-health) and
+  [submitted branch check](#submitted-branch-check). Unknown fields are refused, including inside
   `review` and other nested settings. Workstream-only fields such as `name`, `owners`, `members`, `collaborators`, `run_as`,
   `adopt_label`, `owner_on_claim`, `repos`, `groups`, `stages` and `stage_skips` are not allowed. Each field resolves from the workstream's own
   value, then the instance default, then the built-in value. This applies to file-declared and runtime-created
@@ -653,6 +654,8 @@ for chart checks and image upgrades.
   `metronome workstream set NAME --refine-confirm-above N`.
 - `flow_health`: not a workstream entry field. A workstream's [flow-health](#flow-health) checks are set at
   runtime, and inherit from `workstream_defaults.flow_health`.
+- `branch_check`: not a workstream entry field. A workstream's [submitted branch check](#submitted-branch-check)
+  is set at runtime, and inherits from `workstream_defaults.branch_check`.
 - `review`: optional partial settings for reviews and rework. `changes_requested` defaults to true, `fix_command`
   to `/metronome fix` (empty disables), `quiet_period` to `10m` (`0` disables automatic triage; whole seconds up to seven
   days). `trust` accepts `auto`, `all`, `write`, `approvers` or an array of logins. `auto` counts people on
@@ -1576,6 +1579,38 @@ ref/adoption/code scopes. Individual resolution and retirement remove attributed
 or whole-code resolution clears aggregate scopes while other items remain tracked. Attribution yields
 byte space to durable work. Unattributed counts remain
 conservative until their tracking envelope is cleaned up.
+
+## Submitted branch check
+
+The GitHub poller checks that a slice submitted without a PR actually has its branch in the slice's repository. A
+missing branch that stays missing past the grace raises one `decide` ask to the item owner, like the base-red ask
+under `merge` above; see [submit](runners.md#submit) for what the poller reads and how the ask clears. The check has
+two settings:
+
+- `enabled`: run the check (default on).
+- `grace`: how long the branch may be read as missing, from the first poll that saw it missing, before the owner is
+  asked. A Go duration from `1m` to `168h`, default `15m`. It is this check's own setting, separate from the
+  base-wait grace and from any stall timeout.
+
+Each setting, named `branch_check.enabled` and `branch_check.grace`, resolves from the workstream's own value, then
+`workstream_defaults.branch_check`, then the built-in value:
+
+```json
+{"version": 1, "workstream_defaults": {"branch_check": {"grace": "30m"}}}
+```
+
+A workstream sets its own values at runtime:
+
+```sh
+metronome workstream set NAME --branch-check off
+metronome workstream set NAME --branch-check on --branch-check-grace 1h
+```
+
+The two flags combine with each other, but not with other settings. Over HTTP, post the same partial object to
+`POST /v1/workstreams/{name}/branch-check`, for example `{"enabled": false}` or `{"grace": "1h"}`. A field left
+out keeps its current value. `metronome workstream set NAME --inherit branch_check.enabled,branch_check.grace`
+returns the fields to the defaults. `workstream list --json` reports the effective `branch_check` object and each
+field's source in `sources`. Turning the check off clears any open ask on the next tick.
 
 ## Flow health
 
