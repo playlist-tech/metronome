@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -88,11 +89,52 @@ type BriefSlice struct {
 	Notes               string                     `json:"notes"`
 	ItemDependencies    []BriefItemDependency      `json:"item_dependencies"`
 	Adopted             *flow.AdoptedPR            `json:"adopted"`
+	SourceIssue         *BriefSourceIssue          `json:"source_issue"`
 	ID                  string                     `json:"id"`
 	Repo                string                     `json:"repo"`
 	Title               string                     `json:"title"`
 	Criteria            []string                   `json:"criteria"`
 	Approvers           []string                   `json:"approvers"`
+}
+
+type BriefSourceIssue struct {
+	Ref      string `json:"ref"`
+	LastOpen bool   `json:"last_open"`
+	PRLine   string `json:"pr_line"`
+}
+
+var githubIssueRef = regexp.MustCompile(`^[^/]+/[^/]+#\d+$`)
+
+// LastOpenSlice reports whether every other non-dropped slice of it is merged, judged by slices.
+// A sibling missing from slices counts as open.
+func LastOpenSlice(sliceID string, it flow.Item, slices []flow.Slice) bool {
+	byID := make(map[string]flow.Slice, len(slices))
+	for _, sl := range slices {
+		byID[sl.ID] = sl
+	}
+	for _, id := range it.Slices {
+		if id == sliceID {
+			continue
+		}
+		sibling, ok := byID[id]
+		if !ok || (sibling.Status != flow.SliceMerged && sibling.Status != flow.SliceDropped) {
+			return false
+		}
+	}
+	return true
+}
+
+func SourceIssue(sl flow.Slice, slices []flow.Slice, it flow.Item) *BriefSourceIssue {
+	if !githubIssueRef.MatchString(it.Ref) {
+		return nil
+	}
+	issue := &BriefSourceIssue{Ref: it.Ref, LastOpen: LastOpenSlice(sl.ID, it, slices)}
+	if issue.LastOpen {
+		issue.PRLine = "Closes " + it.Ref
+	} else {
+		issue.PRLine = "Part of " + it.Ref
+	}
+	return issue
 }
 
 type BriefItemDependency struct {
@@ -221,7 +263,7 @@ func slicePrerequisites(sl flow.Slice, all []flow.Slice) []flow.Dependency {
 }
 
 // ExecutionBrief projects an execution claim, its slice and item as /v1/board serves them, and the run's
-// claim-time history. slices needs to contain at least the slice's prerequisites.
+// claim-time history. slices needs to contain at least the slice's prerequisites and the item's slices.
 func ExecutionBrief(c flow.Claim, sl flow.Slice, slices []flow.Slice, it flow.Item, history flow.SliceHistory) Brief {
 	if sl.PushRepo == "" {
 		sl.PushRepo = sl.Repo
@@ -233,7 +275,7 @@ func ExecutionBrief(c flow.Claim, sl flow.Slice, slices []flow.Slice, it flow.It
 	}
 	return Brief{
 		Claim: NewBriefClaim(c),
-		Slice: BriefSlice{Status: sl.Status, PushRepo: sl.PushRepo, CriteriaMetadata: sl.CriteriaMetadata.Clone(), PendingCriteriaSync: sl.PendingCriteriaSync, After: slicePrerequisites(sl, slices), Notes: sl.Notes, ID: sl.ID, Repo: sl.Repo, Title: sl.Title, Adopted: sl.Adopted, ItemDependencies: briefDependencies(sl.ItemDependencies),
+		Slice: BriefSlice{Status: sl.Status, PushRepo: sl.PushRepo, CriteriaMetadata: sl.CriteriaMetadata.Clone(), PendingCriteriaSync: sl.PendingCriteriaSync, After: slicePrerequisites(sl, slices), Notes: sl.Notes, ID: sl.ID, Repo: sl.Repo, Title: sl.Title, Adopted: sl.Adopted, SourceIssue: SourceIssue(sl, slices, it), ItemDependencies: briefDependencies(sl.ItemDependencies),
 			Criteria: append([]string{}, sl.Criteria...), Approvers: append([]string{}, sl.Approvers...)},
 		Item:      makeBriefItem(it),
 		History:   newBriefHistory(history),

@@ -270,6 +270,12 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   `stage_age` finding at once without either hiding the other. It is held, retried and cleared like a stage-age
   finding, and its notification's `link` is the workstream's board, or the Backlog item it opened when
   `open_item` is on.
+  An [intentional wait](configuration.md#intentional-waits), recorded with `metronome wait SLICE|ITEM --reason
+  TEXT --revisit DATE` by the item's owner or approver, one of the slice's approvers, a workstream owner or an
+  operator, keeps `no_runner` and `submitted_no_pr` from firing for that slice, or every slice of that item, until
+  the revisit date. A finding already held clears on the next round and sends nothing; from the revisit date on it
+  fires again and notifies as a new episode, like any held finding that cleared. Muting, the 24-hour window and
+  `open_item` are unchanged, and the other checks ignore the annotation.
 
 ### Migrate open items to a stored source
 

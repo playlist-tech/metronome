@@ -714,8 +714,14 @@ for chart checks and image upgrades.
   reports no finding severity and, apart from matched phrases, holds nothing but the all-clear wording blocking
   findings already use, such as "No issues found." or "HIGH: 0". Each pattern must be non-empty, at most 255 bytes,
   without surrounding whitespace or control characters, and listed once ignoring case, with at most 20 patterns.
-  Both lists are validated and stored only: no review decision reads them yet, so plain comments are handled as
-  described under [review comments](runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up). Set them with
+  A matching CI-command conversation comment is not feedback. Once `no_findings_patterns` lists at least one
+  phrase, a no-findings conversation comment or review body from a bot account in `trusted_bots` is not feedback
+  either; a person's comment is never read this way, and with the list empty a bot's "No issues found." still counts.
+  A comment that is not feedback never starts rework, never extends the quiet period, never raises an owner ask
+  and never blocks merge readiness. The review status comment lists it with its reason. A CI command with other
+  text, a no-findings summary that lists a finding, a no-findings review whose author has an unresolved thread on
+  the PR, and a change request still count, and the fix command still starts rework. See
+  [review comments](runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up). Set them with
   `workstream set NAME --ci-command-prefixes "/retest,/ci run"` and
   `--no-findings-patterns "All clear"` (entries cannot contain commas there; `""` clears) or restore inheritance with
   `--inherit review.ci_command_prefixes,review.no_findings_patterns`.
@@ -1808,7 +1814,8 @@ in Go's form, the same bounds as a stage-age threshold, and resolves from the wo
 `4h0m0s`. It is not the stall timeout that SPEC.md section 12 leaves Open, and the check never reads that timeout.
 
 - **Which slices.** A slice whose status is `submitted` and which has no recorded PR. A slice resubmitted during
-  rework on a PR already recorded is not checked, and neither is a slice of an item flow health opened. Time counts
+  rework on a PR already recorded is not checked, and neither is a slice of an item flow health opened, nor a slice
+  that it or its item marks as an [intentional wait](#intentional-waits) until its revisit date. Time counts
   from the event that moved the slice into `submitted`, rebuilt from the event log on replay, not from the wall
   clock at the time of the check.
 - **Finding.** The key is the slice ID (dedupe key value `submitted_no_pr.SLICE`), the tier is 1 and the summary
@@ -1857,7 +1864,8 @@ writes no event of its own. A slice is checked while it is stalled or queued, an
 unless it is queued holding an Execute slot. It does not read the [stall timeout](../SPEC.md#12-status-of-defaults-and-open-items):
 a stalled slice is checked from the round it stalls. A slice is not checked while it waits on a slice or item
 dependency, while a hold ask, an amend hold, the rework loop guard or a rework stop holds it, while an ask on it
-or its item is open, or when its item is done, dropped or was opened by flow health.
+or its item is open, while it or its item carries an [intentional wait](#intentional-waits) whose revisit date is
+still ahead, or when its item is done, dropped or was opened by flow health.
 
 It fires when none of these would claim the slice:
 
@@ -1908,6 +1916,49 @@ The chain follows the slice's first unmet dependency, slice to slice through `af
 A dependency the slice does not wait on, such as a done or dropped item, is not followed. See SPEC.md section 2.7
 for the resolution order.
 
+### Intentional waits
+
+Some waits are deliberate: a slice parked until a vendor ships, or a branch whose PR opens after a design review.
+Record one as an intentional wait, with a reason and a date to look again, and `no_runner` and `submitted_no_pr`
+raise nothing for it until that date:
+
+```sh
+metronome wait I3.1 --reason "Opens its PR after the API review" --revisit 2026-12-24
+metronome wait I3 --reason "Starts after the release freeze" --revisit 2027-01-04T09:00:00Z
+metronome wait I3.1 --clear
+```
+
+The target is a slice (`I3.1`) or an item (`I3`); an annotation on an item covers every slice of it. `--revisit`
+takes a date, read as midnight UTC, or an RFC 3339 time. Over HTTP, post `{"reason": "…", "revisit_at":
+"2026-12-24T00:00:00Z"}` to `POST /v1/slices/{id}/intentional-wait` or `POST /v1/items/{id}/intentional-wait`,
+and clear with `POST /v1/slices/{id}/intentional-wait/clear` or `POST /v1/items/{id}/intentional-wait/clear`.
+`metronome mcp --write` offers the same as the confirmed tools `set_intentional_wait` and
+`clear_intentional_wait`. Each path runs the same check:
+
+- **Who.** The item's owner (with an active workstream role when sign-in is on), the item's recorded approver or,
+  for a slice, one of the slice's named approvers (each with a workstream role when sign-in is on), a workstream
+  owner, or an instance operator. A run token is refused, and anyone else gets 403. These are the people who may
+  veto auto-merge on the slice.
+- **What.** The reason is required, single-line UTF-8 text of at most 500 bytes, and must not contain a run
+  credential. The revisit date must be in the future. An item that is done or dropped, a slice that is merged or
+  dropped, and an archived workstream are refused with 409.
+- **Repeating.** Setting the same reason and revisit date again changes nothing; a new reason or date replaces
+  the annotation. A retry with the same request ID returns the original result, and a different command or
+  arguments on that ID return 409. Clearing an annotation that is not set changes nothing and succeeds, the same
+  as `merge veto --clear` with no veto.
+
+While the revisit date is in the future, the annotated slice, or every slice of the annotated item, is not
+checked by `no_runner` or `submitted_no_pr`. For `no_runner`, whose one finding sits on the end of a
+[blocker chain](#blocker-chains), annotate that blocking slice or its item; annotating a slice that waits behind
+it does not hide the blocker's finding. A finding the check already holds clears on the next round, the same as
+when its cause goes away. From the revisit date on, the annotation stops suppressing anything, so the finding
+fires again on the next round and, as a new episode, notifies again. The annotation stays on the slice or item,
+shown with its revisit date, until it is replaced or cleared. It does not change the blocker chain itself, and
+`stage_age`, `drop_streak` and `stopped_loops` ignore it.
+
+An annotation is recorded as a `flow_wait_annotated` event and cleared with `flow_wait_cleared`; see
+[operations](operations.md#intentional-waits-and-rollback) for rollback.
+
 ## Feature flag providers
 
 A feature flag provider is a `publish` command the operator registers, and a workstream binds it with one stored
@@ -1916,7 +1967,7 @@ workstream only names the command. The provider contract is in SPEC.md, "feature
 
 ```json
 "commands": [{
-  "name": "acme-flags", "kind": "publish", "github_owner": "acme",
+  "name": "acme-flags", "kind": "publish", "github_owner": "acme", "credential_env": "ACME_FLAGS_TOKEN",
   "command": ["/opt/metronome/acme-flags"],
   "params": [{"name": "project", "pattern": "[a-z0-9-]+", "required": true}]
 }]
@@ -1926,22 +1977,28 @@ workstream only names the command. The provider contract is in SPEC.md, "feature
 metronome publisher add example flags --command acme-flags --stage feature_flag --param project=web
 ```
 
-A `feature_flag` publisher starts no loop. A workstream binds at most one, and a paused one counts as none bound.
+`credential_env` names the variable holding the provider's credential. Only a `publish` command takes it, and it
+must be an unreserved environment variable name. `serve` captures it with its other secrets, so no other child
+process inherits it, and passes it only to the provider command. A `feature_flag` publisher runs a loop on its
+`every` schedule (5 minutes by default) that runs the workstream's queued actions; see
+[runners](runners.md#run-an-adapter-from-a-stored-publisher). A workstream binds at most one, and a paused one
+counts as none bound: while it is paused, queued actions wait and hold no dependent work. If `credential_env` is
+empty or unset, a round runs nothing and its actions stay queued.
 
 Each of the four actions, `create`, `read`, `change` and `archive`, is off by default and has five settings:
 
 | Field | Meaning |
 |---|---|
 | `enabled` | the action may run |
-| `at` | the existing workflow point where it runs: `refine`, `plan`, `execute`, `test`, `review`, `deploy` or `release`; required when `enabled` |
+| `at` | the existing workflow point where it runs: `plan_approved`, `slice_started`, `slice_merged`, `deploy_finished`, `rollout_step` or `release_finished`, and `cleanup_deployed` for `archive`; required when `enabled`. A stage name such as `deploy` or `release` is still accepted but names no point, so the action does not run |
 | `environments` | the environments it may touch, at most 20, matched exactly; production must be listed to be reached |
-| `confirm` | a person confirms before it runs |
+| `confirm` | a person answers `confirm` before it runs, and any other answer is a decline that stops it; the ask stays open while the item goes on, and dropping the item, or withdrawing the plan a `plan_approved` action was queued for, stops the action without a failure ask; a production change asks unless this is explicitly `false` |
 | `dependents_wait` | dependent work waits for it |
 
 Each field, such as `feature_flag.change.environments`, resolves from the workstream's own value, then
 `workstream_defaults.feature_flag`, then off or empty, and `workstream list --json` reports its source. A
 workstream owner or operator sets them with `POST /v1/workstreams/NAME/feature_flag`, for example
-`{"change": {"enabled": true, "at": "release", "environments": ["staging", "production"], "confirm": true}}`, and
+`{"change": {"enabled": true, "at": "release_finished", "environments": ["staging", "production"], "confirm": true}}`, and
 clears one with `metronome workstream set NAME --inherit feature_flag.change.confirm`.
 
 `feature_flag.create.enabled` cannot be turned on yet: every flag Metronome creates must come with a cleanup item,

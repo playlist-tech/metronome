@@ -226,7 +226,7 @@ func (s *State) amendAsks(it *Item) []*Flag {
 
 func (d *decider) closeAmendAsks(it *Item, why string) {
 	for _, flag := range d.s.amendAsks(it) {
-		if flag.UnconfirmedRemote == nil && flag.DroppedPR == nil && !d.closedFlags[flag.ID] {
+		if flag.UnconfirmedRemote == nil && flag.DroppedPR == nil && !d.closedFlags[flag.ID] && !d.s.featureFlagConfirmAsk(flag.ID) {
 			d.markClosed(flag.ID)
 			d.emit(EvFlagResolved, flagResolved{FlagID: flag.ID, Answer: why, Resolution: flagClosedWithoutAnswer})
 		}

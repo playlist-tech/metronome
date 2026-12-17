@@ -366,6 +366,11 @@ type AutoMergeVetoRequest struct {
 	Reason string `json:"reason"`
 }
 
+type IntentionalWaitRequest struct {
+	Reason    string    `json:"reason"`
+	RevisitAt time.Time `json:"revisit_at"`
+}
+
 type GitHubRequest struct {
 	ChangesRequested bool                 `json:"changes_requested,omitempty"`
 	ReviewDecision   *string              `json:"review_decision,omitempty"`
@@ -832,6 +837,18 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	}))
 	mux.HandleFunc("POST /v1/slices/{id}/auto-merge/veto/clear", command(func(r *http.Request, c call, _ struct{}) (flow.Result, error) {
 		return eng.ClearAutoMergeVeto(r.Context(), c.actor, c.requestID, r.PathValue("id"))
+	}))
+	mux.HandleFunc("POST /v1/items/{id}/intentional-wait", command(func(r *http.Request, c call, req IntentionalWaitRequest) (flow.Result, error) {
+		return eng.SetIntentionalWait(r.Context(), c.actor, c.requestID, flow.Subject{Kind: flow.SubjectItem, ID: r.PathValue("id")}, req.Reason, req.RevisitAt)
+	}))
+	mux.HandleFunc("POST /v1/items/{id}/intentional-wait/clear", command(func(r *http.Request, c call, _ struct{}) (flow.Result, error) {
+		return eng.ClearIntentionalWait(r.Context(), c.actor, c.requestID, flow.Subject{Kind: flow.SubjectItem, ID: r.PathValue("id")})
+	}))
+	mux.HandleFunc("POST /v1/slices/{id}/intentional-wait", command(func(r *http.Request, c call, req IntentionalWaitRequest) (flow.Result, error) {
+		return eng.SetIntentionalWait(r.Context(), c.actor, c.requestID, flow.Subject{Kind: flow.SubjectSlice, ID: r.PathValue("id")}, req.Reason, req.RevisitAt)
+	}))
+	mux.HandleFunc("POST /v1/slices/{id}/intentional-wait/clear", command(func(r *http.Request, c call, _ struct{}) (flow.Result, error) {
+		return eng.ClearIntentionalWait(r.Context(), c.actor, c.requestID, flow.Subject{Kind: flow.SubjectSlice, ID: r.PathValue("id")})
 	}))
 	mux.HandleFunc("POST /v1/github/auto-merge-start", command(func(r *http.Request, c call, req flow.AutoMergeStart) (flow.Result, error) {
 		return eng.StartAutoMerge(r.Context(), c.actor, c.requestID, req)
@@ -1495,17 +1512,17 @@ func executionBrief(st *flow.State, run *flow.Run) (*Brief, error) {
 	if st.Items[sl.ItemID] == nil {
 		return nil, &flow.Error{Code: flow.CodeNotFound, Message: "item " + sl.ItemID + " missing from board"}
 	}
-	var after []flow.Slice
-	for _, dep := range sl.After {
-		if other := st.Slices[dep]; other != nil {
-			after = append(after, *other)
+	var related []flow.Slice
+	for _, id := range slices.Concat(sl.After, st.Items[sl.ItemID].Slices) {
+		if other := st.Slices[id]; other != nil {
+			related = append(related, *other)
 		}
 	}
 	claim := flow.Claim{SkillPin: run.SkillPin, BundleHash: run.BundleHash, RunID: run.ID, SliceID: run.SliceID, Workstream: sl.Workstream, RunAs: run.RunAs, AssignedTo: run.AssignedTo, AssignedBy: run.AssignedBy, LeaseUntil: run.LeaseUntil, StartedAt: run.StartedAt}
 	if claim.Workstream == "" {
 		claim.Workstream = flow.DefaultWorkstream
 	}
-	b := ExecutionBrief(claim, st.SliceView(sl.ID), after, st.ItemView(sl.ItemID), run.History)
+	b := ExecutionBrief(claim, st.SliceView(sl.ID), related, st.ItemView(sl.ItemID), run.History)
 	return &b, nil
 }
 

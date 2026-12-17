@@ -91,7 +91,7 @@ func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, s
 		result.HasThreads = true
 	}
 	for _, c := range read.Activity.Conversation {
-		if cover.coversConversation(c, settings) {
+		if cover.coversConversation(c, settings) || ignoredConversation(c, settings) != "" {
 			continue
 		}
 		ok, err := eligible(c)
@@ -119,6 +119,7 @@ func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, s
 		if err != nil {
 			return result, err
 		}
+		ok = ok && ignoredReview(r, settings, read.Activity) == ""
 		if verdict, found := verdicts[r.ID]; found && verdict.startsRework() && !ok {
 			ok = !slices.Contains(sl.ReviewHandled, r.ID) && r.CreatedAt.After(anchor) && strings.TrimSpace(r.Body) != ""
 		}
@@ -130,7 +131,7 @@ func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, s
 			}
 		}
 	}
-	entries, _, err := collectReviewEntries(sl, settings, &activity, canWrite, reviewEntryScope{head: snap.HeadSHA, floor: anchor, cover: cover, verdicts: verdicts})
+	entries, _, err := collectReviewEntries(sl, settings, &activity, canWrite, reviewEntryScope{head: snap.HeadSHA, floor: anchor, cover: cover, verdicts: verdicts, ignoreChecked: true})
 	if err != nil {
 		return result, err
 	}

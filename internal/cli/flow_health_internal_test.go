@@ -1154,3 +1154,88 @@ func TestFlowHealthSubmittedNoPRRoundNotifiesOnceAndClearsWhenThePRIsRecorded(t 
 		t.Fatal("the cleared finding is still held")
 	}
 }
+
+func TestFlowHealthRoundSkipsAnIntentionalWaitUntilItsRevisitDate(t *testing.T) {
+	sink := filepath.Join(t.TempDir(), "notice.json")
+	cfg, err := instance.ParseWith([]byte(`{"version":1,"actor":"example","commands":[` +
+		`{"name":"chat","kind":"notify","command":["sh","-c","cat > ` + sink + `"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := cfg.LoopPolicy(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	engineConfig := flow.DefaultConfig()
+	engineConfig.Operators, engineConfig.Loops = []string{"operator"}, registry
+	eng, err := flow.NewEngine(t.Context(), engineConfig, store.NewMemory(), clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{out: io.Discard, errOut: io.Discard, now: clock, client: &api.Client{}}
+	deps := &flowHealthDeps{eng: eng, health: supervise.NewHealth(nil, nil), registry: registry, boardURL: "https://board.example.com"}
+	ctx := t.Context()
+	must := func(_ flow.Result, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(eng.SetWorkstreamNotify(ctx, "operator", "", "default", []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}}))
+	must(eng.SetWorkstreamFlowHealth(ctx, "operator", "", "default", flow.PartialFlowHealth{
+		NoRunner:      flow.PartialFlowHealthCheck{Enabled: new(true)},
+		SubmittedNoPR: flow.PartialSubmittedNoPRCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(true)}, Threshold: new("4h")},
+	}))
+	must(eng.SyncBacklog(ctx, "test", "", "", []flow.BacklogItem{{Ref: "acme/app#7", Title: "Export", Owner: "pat"}}))
+	must(eng.StartPlan(ctx, "test", "", "", "I1"))
+	must(eng.ProposePlan(ctx, "test", "", "I1", []flow.SliceSpec{{Title: "one", Repo: "acme/app", Approvers: []string{"rev"}}}, ""))
+	must(eng.ApprovePlan(ctx, "pat", "", "I1", nil))
+	must(eng.Claim(ctx, "runner", "", "runner", "", ""))
+	var runID string
+	eng.View(func(s *flow.State) { runID = s.Slices["I1.1"].RunID })
+	must(eng.Submit(ctx, "runner", "", runID, "metronome/I1.1"))
+	a.flowHealth = deps
+	loops := a.instanceLoops(instance.Config{Actor: "example", Workstreams: []instance.Workstream{{Name: "default"}}})
+	deps.health.Register(loops)
+	findings := func(status supervise.LoopStatus, name string) int {
+		t.Helper()
+		for _, check := range status.FlowHealth {
+			if check.Name == name {
+				return len(check.Findings)
+			}
+		}
+		t.Fatalf("no %s check in %+v", name, status.FlowHealth)
+		return 0
+	}
+
+	now = now.Add(6 * time.Hour)
+	if status := runFlowHealthLoop(t, a, deps, loops[0]); findings(status, flow.FlowCheckSubmittedNoPR) != 1 {
+		t.Fatalf("before the annotation = %+v", status.FlowHealth)
+	}
+	if err := os.Remove(sink); err != nil {
+		t.Fatal(err)
+	}
+
+	must(eng.SetIntentionalWait(ctx, "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, "PR opens after the API review", now.Add(24*time.Hour)))
+	now = now.Add(time.Minute)
+	if status := runFlowHealthLoop(t, a, deps, loops[0]); findings(status, flow.FlowCheckSubmittedNoPR) != 0 || findings(status, flow.FlowCheckNoRunner) != 0 {
+		t.Fatalf("an annotated wait was reported = %+v", status.FlowHealth)
+	}
+	held := true
+	eng.View(func(s *flow.State) { held = s.HoldsFlowFindings("default", flow.FlowCheckSubmittedNoPR) })
+	if held {
+		t.Fatal("the annotated finding is still held")
+	}
+
+	now = now.Add(24 * time.Hour)
+	status := runFlowHealthLoop(t, a, deps, loops[0])
+	if findings(status, flow.FlowCheckSubmittedNoPR) != 1 {
+		t.Fatalf("after the revisit date = %+v", status.FlowHealth)
+	}
+	var sent watchNotification
+	if data, err := os.ReadFile(sink); err != nil || json.Unmarshal(data, &sent) != nil || !strings.Contains(sent.Text, "submitted") {
+		t.Fatalf("the finding did not notify again after the revisit date: %s %v", data, err)
+	}
+}

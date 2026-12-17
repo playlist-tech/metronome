@@ -319,7 +319,8 @@ reply and reconciliation fence as direct approvals, so a lost acknowledgement ca
 Both answer phases share the bounded Socket Mode workers and early ACK/busy behavior. Generic refusal
 replies use only the handle's bound DM destination; unknown handles provide no trusted reply destination.
 
-Release sign-off needs deployment evidence and remains board/CLI-only. Merge asks stay on
+Release sign-off needs deployment evidence and remains board/CLI-only, as does confirming a feature_flag
+action, which only the item owner with an active workstream role may answer. Merge asks stay on
 the board/GitHub and review asks on GitHub, despite the broader issue's intent. Plan/amend declines,
 tier overrides and decision overrides also require the board/CLI. Manual approval flags and automatic
 approval notices confer no direct approval action. Bot-only and pre-hello DMs and digests remain

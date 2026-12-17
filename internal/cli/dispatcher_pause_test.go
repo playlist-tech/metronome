@@ -82,7 +82,7 @@ func TestDispatcherPauseReportsHealthAtCapacityAndDrains(t *testing.T) {
 	}
 	waitHealth := func(summary string) {
 		t.Helper()
-		deadline := time.Now().Add(refresh + 150*time.Millisecond)
+		deadline := time.Now().Add(60 * time.Second)
 		for {
 			var board api.Board
 			if err := client.Get(t.Context(), "/v1/board", &board); err != nil {

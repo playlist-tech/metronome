@@ -88,6 +88,12 @@ like real ones, add their findings to Backlog.
     recorded, for example `submitted_no_pr: notifies only, 1 finding: acme/app#7 slice 1 submitted 6h ago with no
     PR, threshold 4h (tier 1)`. The same card can also be listed under `stage_age`; the two are separate findings.
     The finding is gone after the first round once the slice's PR is recorded or it leaves submitted.
+    A slice or item carrying an [intentional wait](configuration.md#intentional-waits) is not listed under
+    `no_runner` or `submitted_no_pr` until its revisit date, and a finding already listed for it is gone after the
+    next round; from the revisit date it is listed again. The card itself does not change: the annotation is on
+    the slice or item as `intentional_wait` (`by`, `reason`, `at`, `revisit_at`) in `/v1/board`, and
+    `metronome board` prints it under the slice table, for example
+    `I3.1: waiting intentionally until 2026-12-24T00:00:00Z (set by pat): Opens its PR after the API review`.
   - With none, it shows three sections: Ideas (error budget, dependency drift, flaky tests, support inbox and
     release hypotheses, each with one line), What a monitor is not (not a replacement for your observability, though
     it can notify through a notifier your team registers; not your tracker sync, not a runner, and never past

@@ -141,7 +141,6 @@ var eventTypesWithoutOperationsNote = []string{
 	"workstream_dispatcher_set",
 	"workstream_dispatcher_tuned",
 	"workstream_dispatcher_update_pending",
-	"workstream_feature_flag_set",
 	"workstream_flow_health_set",
 	"workstream_limits_set",
 	"workstream_member_added",

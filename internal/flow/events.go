@@ -485,6 +485,8 @@ func (s *State) apply(e Event) error {
 		return s.applyFlowFindingsHeld(e)
 	case EvWorkstreamFeatureFlagSet, EvFeatureFlagRefused:
 		return s.applyFeatureFlag(e)
+	case EvFeatureFlagQueued, EvFeatureFlagReported:
+		return s.applyFeatureFlagRun(e)
 	case EvTriageAskRecorded, EvTriageAskCleared:
 		return s.applyTriageAsk(e)
 	case EvReviewHoldRecorded, EvReviewHoldCleared:
@@ -1632,6 +1634,8 @@ func (s *State) apply(e Event) error {
 		sl.Version++
 	case EvAutoMergeAttempted, EvAutoMergeSucceeded, EvAutoMergeFailed, EvAutoMergeUnknown, EvAutoMergeHoldStarted, EvAutoMergeHoldCancelled, EvAutoMergeHoldExpired, EvAutoMergeVetoed, EvAutoMergeVetoCleared:
 		return s.applyAutoMerge(e)
+	case EvFlowWaitAnnotated, EvFlowWaitCleared:
+		return s.applyFlowWait(e)
 	case EvPROpened:
 		var p prOpened
 		if err := json.Unmarshal(e.Data, &p); err != nil {

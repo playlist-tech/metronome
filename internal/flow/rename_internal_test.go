@@ -309,6 +309,7 @@ func renameFieldClassification() map[string]string {
 			ReviewScope.RunWindows[]{struct} ReviewScope.Answered[]{struct} Slice.ReviewAnswered[]{struct} Slice.RunWindows[]{struct} Slice.RunnerNotes[]{struct} SliceHistory.RunnerNotes[]{struct}
 			AutoMergeHold.Approvals[]{struct} AutoMergeHold.Policy{struct}
 			Slice.AutoMergeHoldAsk{struct} Slice.AutoMergeHold{struct} Slice.AutoMergeVeto{struct}
+			Item.IntentionalWait{struct} Slice.IntentionalWait{struct}
 			AutoApproval.Gate{struct} BaselineSlice.SliceSpec{struct} CriteriaChange.Target{struct}
 			CriteriaMetadata.CriteriaHistory[]{struct} DispatcherSpec.DispatcherSettings{struct} DispatcherSpec.SourceSpec{struct}
 			Event.Auth{struct} Flag.DroppedPR{struct} Flag.Retry{struct} Flag.Subject{struct} Flag.raisedBasis{struct} Handoff.Previous{value}{struct}
@@ -412,6 +413,7 @@ func renameFieldClassification() map[string]string {
 		"authored": `
 			AccessRequest.Message AccessRequest.Reason
 			AutoMergeVeto.Reason SliceHistory.AutoMergeVetoReason
+			IntentionalWait.Reason
 			CriteriaChange.Criteria[] CriteriaChange.PreviousCriteria[] CriteriaChange.Reason CriteriaMetadata.CriteriaRevisedReason
 			DecisionAnswer.Answer DecisionAnswer.Assumed DecisionAnswer.Question DecisionChange.Answer
 			DecisionChange.Previous DecisionOverride.Answer Flag.Answer Flag.Question FlagRetry.Reason
@@ -441,6 +443,9 @@ func renameFieldClassification() map[string]string {
 			NotifyTarget.Destination noticeMark.Component noticeMark.Key occurrenceMark.Component occurrenceMark.Key
 			RefineDecision.Criteria[] RefineDecision.Reason RefineDecision.Evidence[]
 			RefineSendBack.Reason SendBack.Reason
+			State.FeatureFlagRuns{value}{struct} FeatureFlagRun.Request{struct} FeatureFlagRun.Result{struct} FeatureFlagRequest.Change{struct}
+			FeatureFlagRequest.Key FeatureFlagRequest.Project FeatureFlagRequest.Variations[] FeatureFlagChangeSpec.Audience FeatureFlagChangeSpec.Variation
+			FeatureFlagResult.Summary FeatureFlagResult.State FeatureFlagResult.Link FeatureFlagResult.Evidence[] FeatureFlagRun.Refused
 		`,
 		"metadata": `
 			AccessRequest.Addressees[] AccessRequest.DecidedBy AccessRequest.ID AccessRequest.Requester
@@ -459,6 +464,7 @@ func renameFieldClassification() map[string]string {
 			ApprovalEvidence.AuthorType ApprovalEvidence.By ApprovalEvidence.HeadSHA ApprovalEvidence.Kind
 			ApprovalEvidence.ReviewID ApprovalEvidence.SliceID AutoMergeHold.HeadSHA
 			AutoMergeVeto.By AutoMergeVeto.HeadSHA Slice.AutoMergeManualHead
+			IntentionalWait.By
 			AdoptedPR.Author AdoptedPR.Branch Assignment.By Assignment.Issuer
 			Assignment.Runner Assignment.Subject AutoApproval.NoticeID AutoApproval.RunID
 			BaselineSlice.ID CommandTracking.Seen[] CriteriaChange.Actor CriteriaChange.EventID
@@ -564,6 +570,9 @@ func renameFieldClassification() map[string]string {
 			PartialStageAgeThresholds.Test PartialStageAgeThresholds.Review PartialStageAgeThresholds.Deploy PartialStageAgeThresholds.Release
 			PartialSubmittedNoPRCheck.Threshold
 			State.itemStages{key} State.sliceStages{key} stageMark.Stage Workstream.flowHealthHeld{key} Workstream.flowHealthHeld{value}{struct} flowHold.ItemID
+			Slice.FeatureFlagHold State.FeatureFlagRuns{key} FeatureFlagRun.ID FeatureFlagRun.Workstream FeatureFlagRun.ItemID FeatureFlagRun.Point FeatureFlagRun.Occurrence
+			FeatureFlagRun.ConfirmFlag FeatureFlagRun.ConfirmedBy FeatureFlagRun.FailureFlag FeatureFlagRun.Provider FeatureFlagRun.QueuedBy FeatureFlagRun.ReportedBy
+			FeatureFlagRequest.Action FeatureFlagRequest.Environment FeatureFlagRequest.IdempotencyKey FeatureFlagResult.Action FeatureFlagResult.Verdict
 			State.itemMoves{key} State.sliceMoves{key} statusMark.Status
 		`,
 	} {

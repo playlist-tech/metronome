@@ -121,6 +121,7 @@ metronome next --runner laptop --json
     "after": [],
     "notes": "",
     "adopted": null,
+    "source_issue": null,
     "item_dependencies": []
   },
   "item": {
@@ -170,6 +171,13 @@ metronome next --runner laptop --json
   `item_dependencies` lists the item-level and slice-specific prerequisites with `ref`, `item_id`, `status`
   and optional `reason` when a prerequisite is no longer waited on. A successful claim has no waiting
   prerequisites. Text briefs give them on an `after:` line, for example `ACME-1 (done)`.
+  `source_issue` is `null` unless the item's `ref` is a GitHub issue (`OWNER/NAME#N`); a legacy `MET-NN` ref
+  is not. Otherwise it has the issue `ref`, `last_open` and `pr_line`. `last_open` is true when every other
+  non-dropped slice of the item is merged or dropped. Put `pr_line` on its own line in the PR description: it is
+  `Closes OWNER/NAME#N` for the last open slice and `Part of OWNER/NAME#N` otherwise, always with the full
+  reference so it holds when `push_repo` or `repo` differs from the issue's repository. It is computed from the
+  board when the brief is read, so a rework brief reflects slices merged, added or dropped since the first run.
+  Text briefs give it on a `pr line:` line, for example `Part of acme/app#7 (last open slice: false)`.
 - `item`: the parent item's ID, backlog reference, title, intent and labels.
   `details` holds longer source context, capped at 4000 runes.
   `criteria` holds item acceptance criteria, `owner` names the owner, and `notice` identifies untrusted source text.
@@ -884,9 +892,23 @@ Thread state and command IDs decide what counts, not when a comment was posted. 
   review ID: if the ID is in the slice's recorded review commands, or a rework already carried it, it does
   not trigger again. Otherwise the next rework carries it. A command is never dropped for being older than
   the submit, the last head or the last rework.
-- Plain conversation comments and review bodies without the fix command never trigger rework on their own
-  (they still count toward the quiet period only when new since the last head or rework). Untrusted authors are
-  ignored everywhere. Comments written by the claiming run follow the same self-comment window as the rest of review
+- A plain conversation comment or review body from a trusted author, without the fix command, counts toward the
+  quiet period only when it is new since the last head or rework. Once `review.quiet_period` passes with no newer
+  counted feedback, the poller requests a rework that carries it (triage on an approved slice). With
+  `quiet_period` `0`, an approved slice raises an owner ask instead and a slice in review waits for a fix
+  command. A plain comment from before the last head or rework never starts rework on its own.
+- Two kinds of comment ask for nothing, so they are not feedback. The first is a conversation comment whose
+  whole body, trimmed, is one line equal to a `review.ci_command_prefixes` entry or starting with one followed
+  by a space. The second, once `review.no_findings_patterns` lists at least one phrase, is a conversation comment
+  or review body from a trusted bot that only says nothing was found: it reports no finding severity and holds
+  nothing but all-clear wording such as "No issues found." or a listed phrase. Neither starts a rework, counts
+  toward or extends the quiet period, raises an owner ask or blocks merge readiness, and the
+  [review status comment](#the-review-status-comment) lists each under "Not acting on, and why". These still count as
+  before: a CI command with any other text, a no-findings summary that also lists a finding, a no-findings
+  review whose author has an unresolved review thread on the PR, a change request whatever its body says, and a
+  person's comment whatever it says. A fix command starts rework even when every other comment is ignored.
+  Both lists are empty by default, and with empty lists every comment is handled as above.
+- Untrusted authors are ignored everywhere. Comments written by the claiming run follow the same self-comment window as the rest of review
   triage. With `review.approval_covers_bot_summaries` on, an approval at the current head by a required AI reviewer
   or a recorded approver, with no change request at that head, covers every earlier conversation comment from a
   trusted bot or required AI reviewer and those approvers' approval bodies; fix commands and threads still count.
@@ -1026,6 +1048,8 @@ A MEDIUM or higher one from a reviewer that is not a trusted bot gets a line tha
 | `blocking finding from a trusted bot after approval: starts a rework` / `: raises an ask for the approver` | Acting on | A trusted bot's MEDIUM-or-higher finding posted after approval, on an approved slice. `review.quiet_period` of `0` raises the ask; any other value starts the rework. | Nothing more. |
 | `waiting for the quiet period, which ends at HH:MM UTC` | Not acting on | Trusted feedback counted toward `review.quiet_period`. The time is the newest counted comment plus the quiet period. | Rework (or triage on an approved slice) starts at that time unless newer feedback resets it. Post the fix command to start at once. |
 | `covered by an approval at this head (<sha>)` | Not acting on | With `review.approval_covers_bot_summaries`, a trusted bot or required AI reviewer summary, or an approver's approval body, covered by an approval at the current head. | Post the fix command, open a review thread, or request changes. |
+| `CI command: it asks CI to run again, not for a change, so it does not start rework` | Not acting on | A trusted conversation comment whose whole body is one line matching a `review.ci_command_prefixes` entry. | Add the change you want to the comment, or post the fix command. |
+| `no-findings summary from a trusted bot: it reports nothing to fix, so it does not start rework` | Not acting on | A trusted bot's conversation comment or review body that only says nothing was found, on a workstream with `review.no_findings_patterns` set. | Nothing; a summary that lists a finding, an open thread or a change request still counts. |
 | `author is not a trusted reviewer on this workstream` | Not acting on | The author fails `review.trust`, or is a bot not named in `review.trusted_bots`. | A trusted reviewer posts the fix command or opens a thread, or an operator changes the trust settings. |
 | `comment by a run on this slice: a run's own notes never start rework` | Not acting on | Written by a run's GitHub identity during that run's window. | A person replies in its thread or posts the fix command. |
 | ``needs a `/metronome fix` command to start rework`` | Not acting on | A plain trusted comment that does not count toward the quiet period: posted before the current head or last rework, or `review.quiet_period` is `0`. | Put the fix command on the first line of a reply in its thread or of a new comment. If `review.command` is empty, the line says plain comments do not start rework on this workstream. |
@@ -1906,6 +1930,7 @@ specific item before managing its plan:
 | `send_back_plan` | The proposed or materialised slices, or the amend patch, at the shown revision, plus an editable reason. The owner or named approver can decline an eligible pending plan they did not propose, except a backlog-authored plan. Declining a patch requires its exact amend revision and requeues the amend. Baseline withdrawal is only for the owner of a non-backlog auto-approved plan before any slice is claimed or has a PR, and only while no patch is pending. The baseline verify notice is acknowledgement-only while a patch is pending; the amend approval ask is separate. |
 | `start_plan` | The explicitly specified ready item, its predicted tier, Plan usage and limit, and any backlog-authored slices that will be proposed. Refuses before confirmation at Plan capacity (including 0/0) or for a PR-backed item without earlier work. Rechecks eligibility, PR references and backlog scope before writing. Refuses omitted, empty and whitespace-only item IDs without selecting the next ready item. Does not claim a run. |
 | `drop_slice` | Slice ID/title, parent item, status, open execution run (or none), and open slice asks that will close, with an editable optional reason. Re-reads the board and posts `expected_status` and `expected_run` (explicitly empty if no run); merged, dropped, amend-held and stale targets are refused. |
+| `set_intentional_wait`, `clear_intentional_wait` | The item (`I3`) or slice (`I3.1`) by `target_id`, its title and status, the revisit date (`revisit`: `YYYY-MM-DD` as midnight UTC, or RFC 3339) and any annotation it replaces, with an editable reason; clearing shows the annotation that goes, or that none is set. Same authority, validation and request-ID replay as `metronome wait`; see [intentional waits](configuration.md#intentional-waits). |
 | `drop_plan` | The planning item, any pending proposal revision or open planning run, and the asks that will close. Re-reads these before writing and sends the confirmed status, revision and run to the tracker. |
 | `hand_off` | The explicit source and destination, each move and run release, skips and the note. A note requires a new move. The handoff sends no local signal; a later renewal observing released closure stops a local wrapper's command. A release-only result has no new handoff ID. |
 | `take_back_handoff` | The specified handoff, each item to restore and its prior assignment (or unassigned), and skips. Does not close destination claims. |
@@ -3608,8 +3633,17 @@ jq -n --arg url "$url" '{verdict:"done",summary:"The deploy workflow succeeded",
 ```
 
 A stored publisher with `stage` set to `feature_flag` binds its registered command as the workstream's feature
-flag provider instead, with the same credential declarations. It starts no loop; see
-[feature flag providers](configuration.md#feature-flag-providers).
+flag provider instead, with the same credential declarations plus `credential_env`, the variable naming the
+provider's own credential. Each round runs the workstream's queued feature_flag actions through that command,
+one request per run: the request is at `METRONOME_FEATURE_FLAG_REQUEST`, the command writes one result to
+`METRONOME_FEATURE_FLAG_FILE` and exits zero, and it gets `METRONOME_STAGE=feature_flag`, its params, the
+publisher's `GH_TOKEN`, and its credential under `credential_env`, never Metronome credentials. Its stdout and
+stderr are discarded. A nonzero exit, a run over 2 minutes, or a missing or unreadable result fails the action.
+Each result is reported under the request ID `metronome-feature-flag-ID-report`, as a deploy report is, so a
+retried report replays; a round interrupted before its report, for example by shutdown, runs the action again with
+the same idempotency key. A round whose `credential_env` is empty or unset runs nothing. Dropping an item stops its actions that have not
+started without calling the command; one whose command is already running finishes and reports. A failed action raises one ask to the item owner and never runs again. See
+[feature flag providers](configuration.md#feature-flag-providers) and SPEC.md, "feature_flag provider run".
 
 ### Record a deploy by hand
 
@@ -3632,7 +3666,8 @@ card on Done, opens a confirmation that calls the route above as that person, un
 Without a board session, the board shows the status only; record the deploy with the command, route or MCP tool
 above. See [Finishing from the board](board-stages.md#finishing-from-the-board).
 
-`deploy_started`, `deploy_claimed`, `deploy_reported`, `deploy_recorded`, `deploy_fix_forward`, `deploy_revert` and `item_rollout_updated` are forward-only events: an older
+`deploy_started`, `deploy_claimed`, `deploy_reported`, `deploy_recorded`, `deploy_fix_forward`, `deploy_revert`, `item_rollout_updated`,
+`feature_flag_queued` and `feature_flag_reported` are forward-only events: an older
 binary cannot replay a log that contains them.
 
 ## Rules for agents
