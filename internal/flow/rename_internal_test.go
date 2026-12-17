@@ -366,6 +366,7 @@ func renameFieldClassification() map[string]string {
 			PartialFlowHealth.StoppedLoops{struct} PartialFlowHealth.StageAge{struct} PartialFlowHealth.DropStreak{struct}
 			PartialStageAgeCheck.PartialFlowHealthCheck{struct} PartialStageAgeCheck.Thresholds{struct}
 			State.itemStages{value}{struct} State.sliceStages{value}{struct}
+			State.itemMoves{value}{struct} State.sliceMoves{value}{struct}
 			Workstream.OwnFeatureFlag{struct} WorkstreamDefaults.FeatureFlag{struct} storedSettings.featureFlag{struct}
 			FeatureFlagSettings.Create{struct} FeatureFlagSettings.Read{struct} FeatureFlagSettings.Change{struct} FeatureFlagSettings.Archive{struct}
 			PartialFeatureFlagSettings.Create{struct} PartialFeatureFlagSettings.Read{struct} PartialFeatureFlagSettings.Change{struct} PartialFeatureFlagSettings.Archive{struct}
@@ -561,6 +562,7 @@ func renameFieldClassification() map[string]string {
 			PartialStageAgeThresholds.Backlog PartialStageAgeThresholds.Refine PartialStageAgeThresholds.Plan PartialStageAgeThresholds.Execute
 			PartialStageAgeThresholds.Test PartialStageAgeThresholds.Review PartialStageAgeThresholds.Deploy PartialStageAgeThresholds.Release
 			State.itemStages{key} State.sliceStages{key} stageMark.Stage Workstream.flowHealthHeld{key} Workstream.flowHealthHeld{value}{struct} flowHold.ItemID
+			State.itemMoves{key} State.sliceMoves{key} statusMark.Status
 		`,
 	} {
 		for _, field := range strings.Fields(fields) {

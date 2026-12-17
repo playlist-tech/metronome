@@ -670,6 +670,36 @@ event, oldest first; a finding that writes nothing, because its notice has no va
 and its Backlog item is open or waiting for Ready room, does not count, so it never keeps a newer finding out. The
 rest fire in later rounds, and the round's summary counts those held back by the cap.
 
+#### Blocker chains
+
+Blocker chains (Decided 2026-12-17; read-side only, no flow-health check): for each slice waiting on a dependency,
+`GET /v1/board` lists under `blockers` the end of its wait chain, the first node in it that is not itself waiting.
+Resolution starts from the waiting slice and follows its first unmet dependency in a fixed order: its `after`
+slices in plan order, then the item dependencies it waits on (its item's `after`, then its own `after_items`), in
+order. A slice dependency is unmet unless it merged with no release pending; an item dependency is unmet while it
+is `waiting` in `item_dependencies`. Each step goes slice to slice, slice to item, or item to item through the
+item's own `after`. A node is waiting while it is a queued or stalled slice with an unmet dependency, or an item
+with one. The chain ends at:
+
+- `actionable`: the first node that is not waiting, such as a running slice, a queued slice that only needs a
+  runner or is held by an ask, a merged slice whose release is pending, a dropped prerequisite, or an item that
+  is ready, planning, executing or claimed in its source;
+- `cycle`: a node already on the chain, named as the blocker;
+- `missing`: a slice the chain names that Metronome does not hold.
+
+A dependency that the item view does not wait on (done, dropped, in another workstream, left the source or not in
+Metronome) is not followed. Each entry carries `slice_id` (the waiting slice), `kind` (`slice` or `item`), `id`,
+`ref`, `item_id`, `title`, `status`, `owner` (the blocker's item owner, or its plan approver when the item has no
+owner, for a slice; the item's owner for an item), `waiting_for` (what the blocker waits on, worded to follow
+"waiting for", such as `its run to finish`, `its hold to clear (held: …)` or `someone to start it`), `last_moved`, `behind`, `chain` (the IDs followed, ending at the blocker) and `end`.
+`last_moved` is when the blocker entered its board stage, from the same stage-entry marks `stage_age` reads, or,
+when it is in no stage, when its status last changed; both come from event times, so the value is the same on
+every read and after replay. `behind` counts the distinct waiting slices in the workstream whose chain ends at
+the same node. Entries are listed per workstream in item then slice order (`I2.1` before `I10.1`) and follow the board's `workstream`, `group`
+and `label` filters, while `behind` always counts the whole workstream. The field is additive: item and slice
+views keep their shape. MCP `list_work` carries each waiting slice's entry as `blocker`, `metronome board` prints
+one line per waiting slice under the slice table, and the web board shows it on the slice card.
+
 ## 3. Orchestrator and WIP limits
 
 Workstream `merge.auto_tiers`, `merge.approvers` and `merge.auto_merge_delay` opt into the fenced

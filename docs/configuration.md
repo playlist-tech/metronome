@@ -1778,6 +1778,31 @@ superseded. With `open_item` off, a streak notifies once: it does not notify aga
 24 hours, and a streak that clears and fires again notifies again even within 24 hours once the earlier notice
 was delivered.
 
+### Blocker chains
+
+The board shows, for each slice waiting on a dependency, the first unfinished dependency in its wait chain that
+can be acted on. There is no setting: it is not a check, opens no finding and sends no notification.
+`GET /v1/board` lists one entry per waiting slice under `blockers`; MCP `list_work` gives the same entry as each
+slice's `blocker`; `metronome board` prints a line under the slice table, for example
+`I1.3: blocked by slice I1.1 waiting for its run to finish, owner pat, last moved 2h0m0s ago, 2 slices waiting behind it`.
+
+The chain follows the slice's first unmet dependency, slice to slice through `after` and item to item through
+`after` and `after_items`, until it reaches a node that is not waiting. That node's entry gives:
+
+| Field | Meaning |
+|---|---|
+| `slice_id` | The waiting slice |
+| `kind`, `id`, `ref`, `item_id`, `title`, `status` | The blocker: a `slice` or an `item` |
+| `owner` | The blocker's item owner, or for a slice whose item has no owner, its plan approver |
+| `waiting_for` | What the blocker waits on, worded to follow "waiting for": for example `its run to finish`, `release`, `review`, `a runner to claim it`, `its hold to clear (held: F4 waiting on pat)`, `someone to start it`, or `its claim by NAME in the source to end` |
+| `last_moved` | When the blocker entered its board stage, or when its status last changed if it is in no stage; it does not change between reads |
+| `behind` | How many waiting slices in the workstream end at this blocker |
+| `chain` | The IDs followed from the waiting slice to the blocker |
+| `end` | `actionable`, or `cycle` when the chain returns to a node already on it, or `missing` when it names a slice Metronome does not hold |
+
+A dependency the slice does not wait on, such as a done or dropped item, is not followed. See SPEC.md section 2.7
+for the resolution order.
+
 ## Feature flag providers
 
 A feature flag provider is a `publish` command the operator registers, and a workstream binds it with one stored
