@@ -425,6 +425,17 @@ func (s *State) flowHealthDelivered(workstream string, key clusterKey, occurrenc
 	})
 }
 
+// flowHealthNoticeDeliveredSince reports whether a notifier delivered a notice for the key at or after since.
+func (s *State) flowHealthNoticeDeliveredSince(workstream string, key clusterKey, since time.Time) bool {
+	ws := s.Workstreams[workstream]
+	if ws == nil {
+		return false
+	}
+	return slices.ContainsFunc(ws.flowHealthFired, func(m occurrenceMark) bool {
+		return m.Component == key.component && m.Key == key.key && !m.At.Before(since)
+	})
+}
+
 // FlowFindingDelivered reports whether a notifier has already delivered the finding's occurrence.
 func (s *State) FlowFindingDelivered(workstream string, f FlowFinding) bool {
 	if f.Occurrence == "" {

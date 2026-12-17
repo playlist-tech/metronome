@@ -454,3 +454,57 @@ func TestStageAgeFindingThatMovesStraightToAnotherOutstayedStageClearsAndFiresIn
 	h.clock.advance(time.Minute)
 	wantEventTypes(t, h.stageAgeRound())
 }
+
+func TestStageAgeOpenItemEpisodeJoiningAnItemWhoseEarlierNoticeWasNeverDeliveredStillOwesItsNotice(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h"), Plan: new("1h")})
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{OpenItem: new(true)}}}))
+	h.backlog(1)
+	h.clock.advance(2 * time.Hour)
+	// Every notifier fails: the notice is decided but never delivered, so only the item is held.
+	result := h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, h.stageAgeFindings(), nil))
+	wantEventTypes(t, result, flow.EvItemAdded, flow.EvFindingRecorded, flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+	if got := notices(t, result); got[0].ItemID != "I2" {
+		t.Fatalf("first episode notice = %+v", got)
+	}
+
+	// The card moves on and outstays Plan within 24 hours, a new episode that joins the item the first one opened.
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+	h.clock.advance(2 * time.Hour)
+	result = h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, h.stageAgeFindings(), nil))
+	got := notices(t, result)
+	if len(got) != 1 || got[0].Key != "stage_age.I1" || got[0].ItemID != "I2" || got[0].Title != "ACME-1 in Plan for 2h, threshold 1h, no open ask" {
+		t.Fatalf("a joined episode whose earlier notice was never delivered sent notices %+v", got)
+	}
+	if n := len(h.item("I2").Watch.Findings); n != 2 {
+		t.Fatalf("findings on the joined item = %d", n)
+	}
+
+	// Still undelivered, the notice is owed again on the next round, and held once a notifier delivers it.
+	h.clock.advance(2 * time.Minute)
+	result = h.stageAgeRound()
+	if got := notices(t, result); len(got) != 1 || got[0].ItemID != "I2" {
+		t.Fatalf("retried notice = %+v", got)
+	}
+	h.clock.advance(time.Hour)
+	wantEventTypes(t, h.stageAgeRound())
+}
+
+func TestStageAgeOpenItemEpisodeJoiningAnItemWhoseEarlierNoticeWasDeliveredSendsNoNotice(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h"), Plan: new("1h")})
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{OpenItem: new(true)}}}))
+	h.backlog(1)
+	h.clock.advance(2 * time.Hour)
+	wantEventTypes(t, h.stageAgeRound(), flow.EvItemAdded, flow.EvFindingRecorded, flow.EvWatchNotified, flow.EvFlowFindingsHeld, flow.EvFlowFindingsHeld)
+
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+	h.clock.advance(2 * time.Hour)
+	result := h.stageAgeRound()
+	if got := notices(t, result); len(got) != 0 {
+		t.Fatalf("a joined episode whose earlier notice was delivered sent notices %+v", got)
+	}
+	if n := len(h.item("I2").Watch.Findings); n != 2 {
+		t.Fatalf("findings on the joined item = %d", n)
+	}
+	h.clock.advance(time.Minute)
+	wantEventTypes(t, h.stageAgeRound())
+}

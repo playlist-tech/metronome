@@ -455,8 +455,9 @@ func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check s
 }
 
 // recordHeld works on the outcomes a held finding still needs and reports those now done, with the item it opened or
-// joined. A notice is done only once delivered, except when the finding joins the item an earlier episode opened,
-// which notifies only on a tier escalation. A notice names heldItem, the item an earlier round opened, so a retry
+// joined. A notice is done only once delivered, except when the finding joins the item an earlier episode opened
+// and a notifier delivered that episode's notice, which notifies only on a tier escalation. A joined finding whose
+// earlier notice was never delivered still owes its notice. A notice names heldItem, the item an earlier round opened, so a retry
 // still links it after that item has aged out of the clustering window.
 func (r *flowRecorder) recordHeld(i int, ff FlowFinding, heldItem string, needItem, needNotice bool) (itemID string, item, notice bool, err error) {
 	_, f, key, err := r.finding(i, ff)
@@ -472,7 +473,13 @@ func (r *flowRecorder) recordHeld(i int, ff FlowFinding, heldItem string, needIt
 			if batch.stored(existing) < maxFindingsPerItem {
 				batch.record(f)
 			}
-			return existing, true, true, nil
+			// The notice is done only when a notifier delivered an earlier episode's. Otherwise it is still owed, and
+			// is sent now and held only once delivered, so an earlier episode's undelivered notice is not lost.
+			if !needNotice || r.d.s.flowHealthNoticeDeliveredSince(r.workstream, key, r.d.now.Add(-r.spec.WindowDuration())) {
+				return existing, true, true, nil
+			}
+			batch.notify(NotifyNewCluster, key, existing, f, ff.Tier)
+			return existing, true, false, nil
 		case batch.readyRoom <= 0:
 			if !r.dropped[key] && !r.d.s.flowHealthDroppedRecently(r.workstream, key, r.d.now, r.spec.WindowDuration()) {
 				batch.record(f)
@@ -566,6 +573,9 @@ func (s *State) applyFlowFindingsHeld(e Event) error {
 			hold.Item = true
 		case heldFlowNotice:
 			hold.Notice = true
+			// Cleared above when the episode ends, the hold forgets this delivery; the mark lets a later episode that
+			// joins the item this one opened tell its notice was delivered.
+			ws.recordFlowHealthOccurrence(flowHealthNotified{Workstream: p.Workstream, Component: p.Workstream, Key: h.Key, Occurrence: "episode " + h.Since.UTC().Format(time.RFC3339Nano)}, e.At)
 		default:
 			hold.Item, hold.Notice = true, true
 		}
