@@ -271,6 +271,9 @@ green or the PR head moves. If the base result cannot be read, nothing is rerun 
 Only a conclusive base failure counts as red; a cancelled, timed-out or stale base run does not hold the PR's failure.
 A base result Metronome has seen still running for 15 minutes, counted from the first poll that saw it, gets the same hold and one ask to the owner, and poll
 health names the PR until the base result completes or the PR head moves.
+
+A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR.
+
 After `--rework-run-cap` rework runs (default 2) leave the same required checks failing with the same failure
 signature, pushed commits or not, Metronome queues no further rework and asks the owner once; `--rework-budget N`
 with `--rework-budget-window DURATION` (default off, 24h) caps the rework runs a slice may start in a rolling window.

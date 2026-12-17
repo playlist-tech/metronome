@@ -802,14 +802,16 @@ for chart checks and image upgrades.
   head moves. An unreadable base result reruns nothing, queues nothing and is noted in poll
   health; only a conclusive base failure counts as red (a cancelled, timed-out, stale or action-required base run, or an
   errored status, does not), and a base result seen still running for 15 minutes from the first poll that saw it is held the same way, raises one `decide` ask
-  to the item owner and is noted in poll health until it completes or the PR head moves. `rework_run_cap` (default `2`, stored empty; 1 to 100) is how many consecutive rework runs may leave the
+  to the item owner and is noted in poll health until it completes or the PR head moves.
+  Settle rule (not configurable): A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR.
+  `rework_run_cap` (default `2`, stored empty; 1 to 100) is how many consecutive rework runs may leave the
   same required checks failing with the same failure signature, whether or not they pushed commits (a claim that
   continues a run handed off to another runner is not counted again, and is not stopped by the cap or budget), before rework
   stops with one ask that clears when the failing set changes, the checks go green or the owner answers.
   `rework_budget` (default `0`, off; up to 100) caps the rework runs of any reason a slice may start within the
   rolling `rework_budget_window` (default `24h`, stored empty; whole seconds from `1m` to `720h`); at the cap
   rework stops with one ask per window that only the owner's answer clears. An unreadable run count or failure
-  signature after a counted rework run also stops rework with one ask.
+  signature after a counted rework run also stops rework with one ask. On a rework path the settle rule holds an unreadable required set before any failure is recorded, so that hold raises no ask and poll health names the PR.
   `land_older_first` is a boolean (default `false`). When enabled, `conflicts_with_base` rework runs first
   within that workstream, oldest by first PR observation, then by PR number. `hold_timeout` is a Go duration
   string (default `4h0m0s`), from `1s` through `168h` in whole seconds, stored in canonical form.

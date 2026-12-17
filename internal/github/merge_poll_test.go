@@ -228,6 +228,7 @@ type checksPollFixture struct {
 	approved      bool
 	draft         bool
 	conflicting   bool
+	behind        bool
 	head          string
 	state         string
 	engine        *flow.Engine
@@ -259,6 +260,9 @@ func newChecksPollFixture(t *testing.T) *checksPollFixture {
 			mergeable, mergeState := "MERGEABLE", "UNSTABLE"
 			if fixture.conflicting {
 				mergeable, mergeState = "CONFLICTING", "DIRTY"
+			}
+			if fixture.behind {
+				mergeState = "BEHIND"
 			}
 			state := fixture.state
 			if state == "" {
@@ -368,6 +372,14 @@ func TestPollRequiredCheckRerunModeSwitch(t *testing.T) {
 				} else {
 					fixture.now = current.ChecksRerun.At.Add(github.AttemptGrace)
 				}
+				if scopedFirst {
+					held := pollMerge(t, fixture.poller)
+					wantRecorded(t, held)
+					if !slices.Equal(held.RequiredChecksUnavailable, []string{"acme/app#7"}) || !strings.Contains(strings.Join(held.Notes, "\n"), "no push") {
+						t.Fatal(held)
+					}
+					fixture.unavailable = false
+				}
 				wantRecorded(t, pollMerge(t, fixture.poller), "pr-rework")
 				wantMergeRework(t, fixture.engine, flow.ResumeChecksFailedAfterApproval, detail)
 				if fixture.merges.reruns != 1 {
@@ -392,18 +404,10 @@ func TestPollRecoversApprovalAfterOptionalFailureInFallback(t *testing.T) {
 		t.Fatal(first, fixture.merges)
 	}
 	fixture.now = fixture.now.Add(github.AttemptGrace)
-	wantRecorded(t, pollMerge(t, fixture.poller), "pr-rework")
-	if waiting := slice(t, fixture.engine); waiting.Resume != flow.ResumeChecksFailedAfterApproval || waiting.ReworkEvent == "" {
-		t.Fatal(waiting)
-	}
-	fixture.unavailable = false
-	recovered := pollMerge(t, fixture.poller)
-	wantRecorded(t, recovered, "rework-fixed", "merge-ready")
-	if !strings.Contains(recovered.Recorded[0].RequestID, "checks-recovered:aaa") {
-		t.Fatal(recovered)
-	}
-	if approved := slice(t, fixture.engine); approved.Status != flow.SliceApproved || approved.PR.ApprovedBy != "rev" || fixture.merges.reruns != 1 {
-		t.Fatal(approved, fixture.merges)
+	held := pollMerge(t, fixture.poller)
+	wantRecorded(t, held)
+	if !strings.Contains(strings.Join(held.Notes, "\n"), "no push") || slice(t, fixture.engine).Status != flow.SliceApproved {
+		t.Fatal(held)
 	}
 }
 
@@ -416,8 +420,11 @@ func TestPollNonActionsFailureCountsOnlyInFallback(t *testing.T) {
 	fixture.approve(t)
 	wantRecorded(t, pollMerge(t, fixture.poller), "merge-ready")
 	fixture.unavailable = true
-	wantRecorded(t, pollMerge(t, fixture.poller), "checks", "checks-rerun", "pr-rework")
-	wantMergeRework(t, fixture.engine, flow.ResumeChecksFailedAfterApproval, "re-run not possible: policy are not GitHub Actions runs")
+	held := pollMerge(t, fixture.poller)
+	wantRecorded(t, held, "checks")
+	if !strings.Contains(strings.Join(held.Notes, "\n"), "no push") || slice(t, fixture.engine).Status != flow.SliceApproved {
+		t.Fatal(held)
+	}
 	if fixture.merges.reruns != 0 {
 		t.Fatal(fixture.merges)
 	}
@@ -2027,5 +2034,67 @@ func TestPollTopLevelFixDoesNotExemptMergeThreads(t *testing.T) {
 				t.Fatal(sl)
 			}
 		})
+	}
+}
+
+func TestPollBehindBaseReworkWaitsForRequiredChecks(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("SUCCESS", buildFailureAt)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks", "ready-for-review")
+	policy := "rework"
+	result, err := fixture.engine.SetMergeSettings(t.Context(), "operator", "", "default", flow.PartialMergeSettings{OnBehind: &policy})
+	must(t, result, err)
+	fixture.behind = true
+
+	fixture.unavailable = true
+	unread := pollMerge(t, fixture.poller)
+	wantRecorded(t, unread)
+	if !slices.Equal(unread.RequiredChecksUnavailable, []string{"acme/app#7"}) || len(unread.RequiredChecksRunning) != 0 || !strings.Contains(strings.Join(unread.Notes, "\n"), "rework push held") || !strings.Contains(strings.Join(unread.Notes, "\n"), "no push") {
+		t.Fatal(unread)
+	}
+
+	fixture.unavailable = false
+	saved := fixture.nodes
+	fixture.nodes = `{"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","startedAt":"2026-12-01T09:00:00Z","isRequired":true,"checkSuite":{"workflowRun":{"databaseId":47120291675,"workflow":{"name":"CI"}}}}`
+	running := pollMerge(t, fixture.poller)
+	wantRecorded(t, running)
+	if len(running.RequiredChecksUnavailable) != 0 || !slices.Equal(running.RequiredChecksRunning, []string{"acme/app#7"}) || !strings.Contains(strings.Join(running.Notes, "\n"), "still running (build)") {
+		t.Fatal(running)
+	}
+	if current := slice(t, fixture.engine); current.Status != flow.SliceInReview {
+		t.Fatal(current)
+	}
+
+	fixture.nodes = saved
+	settled := pollMerge(t, fixture.poller)
+	wantRecorded(t, settled, "pr-rework")
+	if len(settled.RequiredChecksRunning) != 0 {
+		t.Fatal(settled.RequiredChecksRunning)
+	}
+	if current := slice(t, fixture.engine); current.Status != flow.SliceQueued || current.ReworkReason != flow.ResumeBehindBase {
+		t.Fatal(current)
+	}
+}
+
+func TestPollBranchUpdateHeldWhileRequiredChecksRunIsOnPollHealth(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.checks("SUCCESS", buildFailureAt)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks", "ready-for-review")
+	update, always := "update", "always"
+	result, err := fixture.engine.SetMergeSettings(t.Context(), "operator", "", "default", flow.PartialMergeSettings{OnBehind: &update, UpdateBehind: &always})
+	must(t, result, err)
+	fixture.behind = true
+
+	saved := fixture.nodes
+	fixture.nodes = `{"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","startedAt":"2026-12-01T09:00:00Z","isRequired":true,"checkSuite":{"workflowRun":{"databaseId":47120291675,"workflow":{"name":"CI"}}}}`
+	running := pollMerge(t, fixture.poller)
+	if !slices.Equal(running.RequiredChecksRunning, []string{"acme/app#7"}) || fixture.merges.updates != 0 || !strings.Contains(strings.Join(running.Notes, "\n"), "push held at aaa: required checks are still running (build)") {
+		t.Fatal(running, fixture.merges)
+	}
+
+	fixture.nodes = saved
+	settled := pollMerge(t, fixture.poller)
+	if len(settled.RequiredChecksRunning) != 0 || fixture.merges.updates != 1 {
+		t.Fatal(settled, fixture.merges)
 	}
 }

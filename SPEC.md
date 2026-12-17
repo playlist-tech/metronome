@@ -3021,7 +3021,7 @@ off) caps the rework runs of any reason a slice may start within the rolling `me
 1m to 720h), however those runs end. At the cap no further rework run can be claimed and the tracker raises one ask per window; only
 the owner's answer clears it, and runs before the answer no longer count. When the failure signature cannot be read (the required
 set was unreadable) after a counted rework run, or the run count cannot be read (a rework run started before the slice's failures
-carried provider reports), no further rework is queued and one ask is raised (fail closed). When the signature is first read after
+carried provider reports), no further rework is queued and one ask is raised (fail closed). On a rework path the settle rule holds an unreadable required set before any failure is recorded, so that hold raises no ask and poll health names the PR. When the signature is first read after
 a count that never had one, the runs already counted carry over to it unless the count named a different failing set, and an ask
 raised for the unread signature stays open until answered. A failure recorded without a provider
 report starts no count, and a failure after the required checks turned green starts a fresh count.
@@ -3057,6 +3057,8 @@ Tier to policy mapping (Default, a draft, written for a rules-gated approver wit
 - Tier 1: standard guards plus an allow rule on clean AI findings in active mode, no auto-merge, a human merges after skimming ranked findings.
 - Tier 2: guards on paths such as schemas and shared services, or the AI-findings allow rule in shadow, no auto-merge, one named approver.
 - Tier 3: always-human guards on payments, auth, migrations, and public API, AI review runs as advisory, no auto-merge, two approvers.
+
+**Settle rule (merge readiness).** A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR. A slice is merge-ready only on terminal green required checks, so holding a push for running checks never delays a merge that would otherwise have been ready.
 
 ## 8. Runners: local and cloud
 

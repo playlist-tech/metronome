@@ -2490,7 +2490,7 @@ func (a *app) pollOnce(ctx context.Context, p github.Poller) error {
 			return fmt.Errorf("%w%s%s%s; first: %s", err, mergeHolds, held, notice, res.Errors[0])
 		}
 		summary := "nothing new"
-		if len(res.Recorded)+len(res.Notes)-len(res.RequiredChecksUnavailable)-len(res.BaseChecksUnavailable)-len(res.BaseChecksStalled)-len(res.ReviewStatusFailures) > 0 {
+		if len(res.Recorded)+len(res.Notes)-len(res.RequiredChecksUnavailable)-len(res.BaseChecksUnavailable)-len(res.BaseChecksStalled)-len(res.RequiredChecksRunning)-len(res.ReviewStatusFailures) > 0 {
 			summary = fmt.Sprintf("recorded %d, %d notes", len(res.Recorded), len(res.Notes))
 		}
 		reporter.Summarize(summary + mergeHolds + held + notice)
@@ -2508,6 +2508,9 @@ func pollNotice(res github.PollResult) string {
 	}
 	if len(res.BaseChecksStalled) > 0 {
 		notice += "; base-branch check results still running past the grace for " + strings.Join(res.BaseChecksStalled, ", ")
+	}
+	if len(res.RequiredChecksRunning) > 0 {
+		notice += "; rework or branch-update push held while required checks run for " + strings.Join(res.RequiredChecksRunning, ", ")
 	}
 	if len(res.ReviewStatusFailures) > 0 {
 		notice += "; review status comment not written on " + strings.Join(res.ReviewStatusFailures, ", ")
