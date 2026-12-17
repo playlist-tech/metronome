@@ -9,7 +9,11 @@ import (
 	"unicode/utf8"
 )
 
-const noRunnerTier = 1
+const (
+	noRunnerTier = 1
+	// Slice IDs are engine-generated (I<n>.<m>), so this many keeps Details well inside the 4000-rune finding limit.
+	noRunnerDetailWaiters = 20
+)
 
 type executeClaimant struct {
 	runner   string
@@ -84,7 +88,12 @@ func (s *State) noRunnerCandidate(sl *Slice, now time.Time) bool {
 
 func (s *State) openAskOn(sl *Slice) bool {
 	slice, item := Subject{Kind: SubjectSlice, ID: sl.ID}, Subject{Kind: SubjectItem, ID: sl.ItemID}
+	it := s.Items[sl.ItemID]
 	for _, flag := range s.Flags {
+		// The plan gate's auto-approve notice is an acknowledgement, not a gate: it stays open until a slice is claimed.
+		if it != nil && it.AutoApproval != nil && flag.ID == it.AutoApproval.NoticeID {
+			continue
+		}
 		if !flag.Closed && !flag.withdrawn && (flag.Subject == slice || flag.Subject == item) {
 			return true
 		}
@@ -119,7 +128,11 @@ func (s *State) noRunnerFinding(it *Item, sl *Slice, reason string, waiters []st
 		sl.ID, it.ID, sl.Status, since.UTC().Format(time.RFC3339), reason)
 	if len(waiters) > 0 {
 		summary += fmt.Sprintf("; %d waiting behind it", len(waiters))
-		details += " Waiting behind it: " + strings.Join(waiters, ", ") + "."
+		details += " Waiting behind it: " + strings.Join(waiters[:min(len(waiters), noRunnerDetailWaiters)], ", ")
+		if more := len(waiters) - noRunnerDetailWaiters; more > 0 {
+			details += fmt.Sprintf(" and %d more", more)
+		}
+		details += "."
 	}
 	return FlowFinding{Check: FlowCheckNoRunner, Key: sl.ID, Summary: noRunnerSummary(summary), Details: details, Tier: noRunnerTier, ItemID: it.ID, Since: since}
 }

@@ -1,8 +1,10 @@
 package flow_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/jystringfellow/metronome/internal/flow"
 )
@@ -204,5 +206,55 @@ func TestNoRunnerSettingIsOffByDefaultAndInheritsFromWorkstreamDefaults(t *testi
 	h.ok(h.eng.InheritWorkstreamSettings(ctx(), "operator", "", "default", []string{"flow_health.no_runner.enabled"}))
 	if view = workstreamView(h.reload(), "default"); !view.FlowHealth.NoRunner.Enabled {
 		t.Fatalf("inherited = %+v", view.FlowHealth.NoRunner)
+	}
+}
+
+func TestNoRunnerBoundsTheWaitersListedInDetailsButCountsThemAll(t *testing.T) {
+	h := noRunnerHarness(t, nil)
+	h.backlog(1)
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+	specs := []flow.SliceSpec{{Title: "blocker", Repo: "acme/app", Approvers: []string{"rev"}}}
+	for i := 2; i <= 700; i++ {
+		specs = append(specs, flow.SliceSpec{Title: fmt.Sprintf("waiter %d", i), Repo: "acme/app", Approvers: []string{"rev"}, After: []int{1}})
+	}
+	h.ok(h.eng.ProposePlan(ctx(), "test", "", "I1", specs, ""))
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I1", nil))
+
+	got := h.noRunnerFindings()
+	if len(got) != 1 || got[0].Key != "I1.1" || !strings.HasSuffix(got[0].Summary, "; 699 waiting behind it") {
+		t.Fatalf("findings = %+v", got)
+	}
+	details := got[0].Details
+	if n := utf8.RuneCountInString(details); n > 4000 {
+		t.Fatalf("details are %d runes, over the finding limit", n)
+	}
+	if !strings.Contains(details, "Waiting behind it: I1.2, I1.3,") || !strings.HasSuffix(details, ", I1.21 and 679 more.") || strings.Contains(details, "I1.22") {
+		t.Fatalf("details = %q", details)
+	}
+	h.ok(h.eng.RecordFlowFindings(ctx(), "default", got))
+}
+
+func TestNoRunnerIgnoresThePlanGateAutoApproveNoticeButNotAGenuineAsk(t *testing.T) {
+	h := noRunnerHarness(t, nil)
+	h.backlog(1)
+	h.ok(h.eng.SetPlanGate(ctx(), "operator", "", "default", flow.PlanGate{Approval: "never"}))
+	proposeWithToken(h, claimGatePlan(h))
+	it := h.item("I1")
+	if it.AutoApproval == nil || it.AutoApproval.NoticeID == "" {
+		t.Fatalf("plan was not automatically approved: %+v", it)
+	}
+	var notice *flow.Flag
+	h.eng.View(func(s *flow.State) { notice = s.Flags[it.AutoApproval.NoticeID] })
+	if notice == nil || notice.Closed || notice.Ask != flow.AskVerify {
+		t.Fatalf("auto-approve notice = %+v", notice)
+	}
+	h.executeDispatcher("build", "platform", true)
+	if got := h.noRunnerFindings(); len(got) != 1 || got[0].Key != "I1.1" || !strings.Contains(got[0].Summary, "every Execute dispatcher takes assigned work only") {
+		t.Fatalf("the auto-approve notice suppressed the finding: %+v", got)
+	}
+
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectSlice, ID: "I1.1"}, flow.AskAnswer, "Which target?", "pat"))
+	if got := h.noRunnerFindings(); len(got) != 0 {
+		t.Fatalf("a genuine open ask did not suppress the finding: %+v", got)
 	}
 }
