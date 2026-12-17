@@ -803,6 +803,23 @@ board-action POSTs are refused. There is no browser drop action.
 Publishers acknowledge slice drops without changing external item status, claims, PR links or baseline;
 they also ignore slice-scoped `dropped` records in the same way.
 
+The item owner or an instance operator may retry a slice that is parked and held behind a timed-out answer
+ask, lifting the hold without answering it: `metronome slice retry SLICE_ID --reason TEXT`, or
+`POST /v1/slices/{id}/retry` with `{"reason": "..."}` on the default HTTP service. Workstream owners who do not
+own the item cannot retry. The reason is required and follows the slice-drop reason rules: it is trimmed, then must
+be a single line of valid UTF-8 without control characters and at most 500 bytes, and is refused if it holds a run
+token or a GitHub credential. Run tokens cannot retry slices, whether presented as the bearer or as the actor, and
+marked browser board-action POSTs are refused; there is no browser retry action. A slice with no open, parked answer
+ask on it (never parked, already answered, retried, or closed because the criteria or plan changed) refuses the
+retry as a conflict. Request IDs replay only the same actor and trimmed reason as a duplicate; a changed actor or
+reason conflicts. A retry appends the forward-only `slice_retried` event (`slice_id`, `flag_ids`, `reason`; the
+event records actor and time), then closes each parked ask with `flag_resolved` as closed without an answer,
+answered by the retrying person with the answer `closed: retried by ACTOR: REASON`. Replay records the retry on the
+ask as `flag.retry` (`by`, `at`, `reason`). The slice keeps its place at the front of the queue and is claimable
+again unless another ask, dependency or hold still applies; the next brief's `reason` stays `ask_timed_out`.
+Reminders and escalation stop as for any closed ask, and the ask's transition is `answered`. Logs written before
+`slice_retried` replay unchanged.
+
 If every slice is dropped, the item becomes dropped: its open plan and release runs and ordinary asks close, its
 Plan and Release reservations are freed, and a waiting Release slot is filled only if one was freed.
 Item-level `After:` dependencies no longer wait on it. Otherwise only the remaining slices count toward
@@ -1487,9 +1504,11 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   - Parked: an ask or a stall timed out. Frees every slot it holds and returns to the front of its stage's queue with handoff notes.
     A stall park leaves the slice claimable. When an answer ask on a flagged slice times out, the housekeeping tick
     parks the slice with the forward-only `slice_parked_held` event and leaves the ask open, so the slice is parked
-    and held: no plain, explicit, assigned or automatic claim takes it until the ask is answered, or until the
-    slice's or item's acceptance criteria or the item's plan decisions or amends change after the ask was raised.
-    That change closes the ask without an answer on the next tick. A run token cannot answer it. The ask's
+    and held: no plain, explicit, assigned or automatic claim takes it until exactly one of three things happens:
+    the ask is answered; the item owner or an instance operator retries the slice
+    (`metronome slice retry SLICE_ID --reason TEXT`, below); or the slice's or item's acceptance criteria or the
+    item's plan decisions or amends change after the ask was raised. That change closes the ask without an answer
+    on the next tick. A run token can neither answer it nor retry the slice. The ask's
     `parked_at` records the park; the ask times out at most once and its `raised_at`, reminders and escalation are
     unchanged. If the criteria or plan already changed when the ask times out, the slice parks claimable and the ask
     closes as `timed_out`. Logs written before `slice_parked_held` replay unchanged.
@@ -1938,6 +1957,10 @@ Humans are a flag and an inbox, not a stage.
   A later source owner change moves that routing but does not make direct approval of a backlog-authored
   plan owner-only. The current-owner guard still applies to approvals of plans proposed with a run token.
 - Ask types: Decide (priorities, rollback or fix forward), Answer (open questions, unblocking a runner), Approve (plans, PRs, rollouts), Verify (UAT, things automation cannot judge), and automatic Reply (reply to or resolve held review threads on GitHub). Reply asks close automatically, have no timeout and cannot be answered in Metronome.
+  An answer ask that timed out and still holds its parked slice can also be closed without an answer by the item
+  owner or an instance operator with `metronome slice retry SLICE_ID --reason TEXT` (`POST /v1/slices/{id}/retry`,
+  section 4), which records who retried, when and why; a run token cannot retry. Answering, retrying and a change
+  to the criteria or plan after the ask was raised are the only ways that hold lifts.
 - The inbox is a query per person, oldest first, not a column.
 - Reminders and escalation: an instance-file `reminders` policy per workstream, inherited field by field
   from `workstream_defaults.reminders`, sets `remind_after` (off by default), `max_reminders` (default 1)

@@ -261,6 +261,7 @@ People:
   owner ITEM WHO                  change an item's owner (current owner or instance operator); open asks to the old owner move
   answer [--choice CHOICE] FLAG TEXT   CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
                                 CHOICE (failed-deploy asks): run-again, fix-forward, deploy-done, drop
+  slice retry SLICE_ID --reason TEXT  lift a timed-out answer ask's hold on a parked slice (item owner or operator)
   proposal answer FLAG TEXT [--note TEXT]
   proposal approve-plan ITEM [--tier N] [--note TEXT]
   proposal list [--all] | show ID | confirm ID [--yes]
@@ -3235,8 +3236,19 @@ func writeJSON(w io.Writer, v any) error {
 }
 
 func (a *app) slice(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "retry" {
+		fs := newFlags("slice retry")
+		reason := fs.String("reason", "", "")
+		if err := parse(fs, args[1:], 1); err != nil {
+			return err
+		}
+		if strings.TrimSpace(*reason) == "" {
+			return usagef("slice retry needs --reason TEXT")
+		}
+		return a.post(ctx, "/v1/slices/"+url.PathEscape(fs.Arg(0))+"/retry", api.SliceRetryRequest{Reason: *reason})
+	}
 	if len(args) == 0 || args[0] != "drop" {
-		return usagef("usage: slice drop SLICE_ID [--reason TEXT]")
+		return usagef("usage: slice drop SLICE_ID [--reason TEXT] | slice retry SLICE_ID --reason TEXT")
 	}
 	fs := newFlags("slice drop")
 	reason := fs.String("reason", "", "")

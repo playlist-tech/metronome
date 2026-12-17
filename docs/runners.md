@@ -59,9 +59,10 @@ Open decide, answer, approve and verify asks prevent execution claims until answ
 `metronome answer FLAG 'go ahead'`. An answer ask on a queued or stalled slice also lifts its hold when it
 times out; a decide ask does not time out. An answer ask raised from a run (`metronome ask --run`) works the
 other way: when it times out, the slice gives up its Execute slot and Review reservation and returns to the
-front of the queue, but the ask stays open and keeps holding the slice until someone answers it, or until the
-slice's or item's acceptance criteria or the item's plan change. An explicit `--slice` claim conflicts and names
-each hold and its owner; `no_work` lists held slices as `I1.2 held: F4 waiting on pat`, adding
+front of the queue, but the ask stays open and keeps holding the slice until someone answers it, the item owner
+or an operator lifts the hold with `metronome slice retry I1.2 --reason 'go with v2'`, or the slice's or item's
+acceptance criteria or the item's plan change. A run token cannot retry a slice. An explicit `--slice` claim
+conflicts and names each hold and its owner; `no_work` lists held slices as `I1.2 held: F4 waiting on pat`, adding
 `(parked after the ask timed out)` for a parked, held slice. `metronome inbox` and the board's ask list show how
 long each ask has waited, marked `(slice parked, held)` for such an ask.
 If a previously missing prerequisite returns after a successful claim, an active slice does not become
@@ -1384,6 +1385,17 @@ Use the flag ID from the inbox. When the last open ask on the flagged slice is a
 stalled. A new claim can resume it with a new run ID. The answer is in the new brief's `history.asks`.
 An unanswered `answer` ask times out after 24 hours in the proof of concept. The slice parks and frees its
 slots without an answer. Other ask types stay open past their timeout. A timeout is not a decision.
+
+When the ask was raised from a run, the parked slice stays held until the ask is answered. If nobody can answer
+it, the item owner or an instance operator can lift the hold without an answer, giving a single-line reason that
+is recorded with who retried and when:
+
+```sh
+metronome slice retry I1.1 --reason "the owner is away; go with CSV"
+```
+
+The ask closes without an answer (`closed: retried by pat: ...`), its reminders stop and the slice can be claimed
+again. Retry is refused for a slice that is not parked behind a timed-out answer ask, and run tokens cannot retry.
 
 ### Drop
 
