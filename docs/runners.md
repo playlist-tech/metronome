@@ -1567,7 +1567,20 @@ from the conflict-causing head. GitHub must report `MERGEABLE`, with neither mer
 and merge state other than `DIRTY`; `BLOCKED` is allowed. Unknown or conflicting observations leave the
 slice waiting at its recorded head and retry on later polls, even when checks are green. Normal checks,
 review-entry holds and behind-base policy then apply. Any held Execute slot stays held until review entry;
-Review capacity is kept or restored. Running and flagged rework do not clear this way.
+Review capacity is kept or restored. Running and flagged rework do not clear this way. A base change that
+resolves the conflict clears it too: when the conflict-causing head is still the recorded head and GitHub
+reports it `MERGEABLE`, the rework clears at that head with no pusher.
+
+A `conflicts_with_base` or `behind_base` rework run that ends at the same head, whether it submitted without a
+new commit, was released or lost its lease, is queued once more at that head. When that retry also ends with
+the PR still conflicting with or behind its base, the slice stays in rework but cannot be claimed at that head:
+the claim is refused and the item owner gets one `decide` ask naming the PR, the head and how many runs tried.
+The ask closes, and runs may start again, when the owner answers, when a person's push or a base change clears
+the rework, or when the PR gets a new head: a new head that still conflicts queues fresh rework at that head, and
+a new head on held `behind_base` rework releases it to `pr_open` whatever its checks. This
+cap is fixed and separate from `merge.rework_run_cap`. While a PR that last read as conflicting with or behind
+its base reports mergeability `UNKNOWN`, the slice does not move into review or approval at that head; a later
+mergeable reading at that head ends the hold.
 
 A slice waiting for other rework (queued or stalled) whose recorded PR gets a new green head, for example when a
 person pushes a fix, returns to review without a runner and is no longer claimable. The poller records the

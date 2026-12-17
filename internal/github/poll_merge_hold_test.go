@@ -217,6 +217,8 @@ func TestPollMergeHoldOverlapAndDisjoint(t *testing.T) {
 				} else {
 					result, err := fixture.engine.PRRework(t.Context(), "github", "", "I1.1", "head", flow.ResumeConflictsWithBase, "", flow.ReworkOutcome{})
 					must(t, result, err)
+					result, err = fixture.engine.Claim(t.Context(), "laptop", "", "laptop", "", "I1.1")
+					must(t, result, err)
 				}
 				target := ""
 				if method == "follow" {
