@@ -491,7 +491,7 @@ merge requirement.
   evidence, `failed`, `needs_person` with an ask for the owner, or `waiting` with a wake condition, plus
   optional follow-up items. The verdict and evidence apply to every item in the build. `waiting` closes
   the run and releases the lease; the item is not claimable until the wake time, and its board status is
-  `waiting` with the wake time, a state apart from `failed`. `failed` and
+  `waiting` with the wake time until a watcher claims it again, a state apart from `failed`. `failed` and
   `needs_person` raise a decide ask for each item owner. The `failed` ask offers `run-again`, `fix-forward`,
   `revert`, `deploy-done` and `drop`, with no default; after `release.deploy_retry_limit` (default 2) failures in a row with
   the same summary on the same build, `run-again` is withdrawn and the other four stay; see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues).

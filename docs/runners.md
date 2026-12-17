@@ -3306,7 +3306,7 @@ most 500 bytes, and at most 10 evidence links. Unknown fields are refused.
 
 The item's Deploy status uses the board's `StageStatus` shape, in `/v1/board` as `deploy` on each item:
 `state` (`moving`, `queued`, `waiting`, `needs-person`, `failed` or `done`; `waiting`
-after a `waiting` verdict, never `failed`), `line`, `by` (who acts) and `link` (the
+after a `waiting` verdict until a watcher claims the deploy again, never `failed`), `line`, `by` (who acts) and `link` (the
 result's `link`, else its first evidence link, for example the pipeline run). The open run is `deploy_run`.
 Asks and the `deploying`, `asked` and `done` transitions reach the notifier and every publisher, so each
 adapter is observed the same way.

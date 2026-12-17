@@ -227,7 +227,8 @@ line of text, who acts, and an "Open ↗" link to the pipeline or rollout run wh
 shown as failed:
 
 - A deploy whose watcher returned a `waiting` verdict, for example while the deploy waits for an approval, shows
-  "waiting" with "Waiting until TIME: SUMMARY", and its `deploy` status on `/v1/board` has state `waiting`. A
+  "waiting" with "Waiting until TIME: SUMMARY", and its `deploy` status on `/v1/board` has state `waiting`
+  until a watcher claims it again, as a release that reported `waiting` does; the line keeps the wake time. A
   failed verdict shows "failed" (state `failed`). A deploy merged and not yet checked by a watcher stays "queued".
 - A release that waits for its owner's sign-off shows "waiting for sign-off". Its status on `/v1/board` keeps
   state `needs-person`, since the sign-off is a person's to give. A release whose run reported `waiting` stays in
