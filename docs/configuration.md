@@ -554,9 +554,10 @@ for chart checks and image upgrades.
   and `require_email_verified: true`. An auth-disabling override rejects the config. No token belongs in
   this block; `serve` requires `METRONOME_SLACK_BOT_TOKEN` when Slack is configured. The optional
   `METRONOME_SLACK_APP_TOKEN` enables Socket Mode and buttons on eligible new DMs after the first `hello`.
-- `workstream_defaults`: optional object with `review`, `merge`, `release`, `plan_gate`, `limits`, `reminders` and
-  `flow_health`, using the same fields and validation as workstream entries. `flow_health` is set per workstream
-  at runtime only; see [flow health](#flow-health). Unknown fields are refused, including inside
+- `workstream_defaults`: optional object with `review`, `merge`, `release`, `plan_gate`, `limits`, `reminders`,
+  `flow_health` and `feature_flag`, using the same fields and validation as workstream entries. `flow_health` is set per workstream
+  at runtime only; see [flow health](#flow-health). So is `feature_flag`; see
+  [feature flag providers](#feature-flag-providers). Unknown fields are refused, including inside
   `review` and other nested settings. Workstream-only fields such as `name`, `owners`, `members`, `collaborators`, `run_as`,
   `adopt_label`, `owner_on_claim`, `repos`, `groups`, `stages` and `stage_skips` are not allowed. Each field resolves from the workstream's own
   value, then the instance default, then the built-in value. This applies to file-declared and runtime-created
@@ -1660,6 +1661,47 @@ last report or superseded close, or the first run's start when there was none. I
 superseded. With `open_item` off, a streak notifies once: it does not notify again while it lasts, even after
 24 hours, and a streak that clears and fires again notifies again even within 24 hours once the earlier notice
 was delivered.
+
+## Feature flag providers
+
+A feature flag provider is a `publish` command the operator registers, and a workstream binds it with one stored
+publisher whose `stage` is `feature_flag`. The command and its credential stay in the instance file; the
+workstream only names the command. The provider contract is in SPEC.md, "feature_flag provider contract".
+
+```json
+"commands": [{
+  "name": "acme-flags", "kind": "publish", "github_owner": "acme",
+  "command": ["/opt/metronome/acme-flags"],
+  "params": [{"name": "project", "pattern": "[a-z0-9-]+", "required": true}]
+}]
+```
+
+```sh
+metronome publisher add example flags --command acme-flags --stage feature_flag --param project=web
+```
+
+A `feature_flag` publisher starts no loop. A workstream binds at most one, and a paused one counts as none bound.
+
+Each of the four actions, `create`, `read`, `change` and `archive`, is off by default and has five settings:
+
+| Field | Meaning |
+|---|---|
+| `enabled` | the action may run |
+| `at` | the existing workflow point where it runs: `refine`, `plan`, `execute`, `test`, `review`, `deploy` or `release`; required when `enabled` |
+| `environments` | the environments it may touch, at most 20, matched exactly; production must be listed to be reached |
+| `confirm` | a person confirms before it runs |
+| `dependents_wait` | dependent work waits for it |
+
+Each field, such as `feature_flag.change.environments`, resolves from the workstream's own value, then
+`workstream_defaults.feature_flag`, then off or empty, and `workstream list --json` reports its source. A
+workstream owner or operator sets them with `POST /v1/workstreams/NAME/feature_flag`, for example
+`{"change": {"enabled": true, "at": "release", "environments": ["staging", "production"], "confirm": true}}`, and
+clears one with `metronome workstream set NAME --inherit feature_flag.change.confirm`.
+
+`feature_flag.create.enabled` cannot be turned on yet: every flag Metronome creates must come with a cleanup item,
+and that cleanup rule is not in place. An action the workstream has left off, an environment it has not listed, a
+request naming no environment, or a provider it has not bound is refused before the provider is called and
+recorded as a `feature_flag_refused` event.
 
 ## Archived workstreams
 

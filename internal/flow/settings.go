@@ -12,12 +12,13 @@ import (
 )
 
 type WorkstreamDefaults struct {
-	Review     PartialReviewSettings
-	Merge      PartialMergeSettings
-	Release    PartialReleaseSettings
-	PlanGate   *PlanGate
-	Limits     PartialLimits
-	FlowHealth PartialFlowHealth
+	Review      PartialReviewSettings
+	Merge       PartialMergeSettings
+	Release     PartialReleaseSettings
+	PlanGate    *PlanGate
+	Limits      PartialLimits
+	FlowHealth  PartialFlowHealth
+	FeatureFlag PartialFeatureFlagSettings
 }
 
 func (d WorkstreamDefaults) Canonical() (WorkstreamDefaults, error) {
@@ -53,6 +54,14 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 	if path, err := d.FlowHealth.Check(); issues.Add(path, err) {
 		return WorkstreamDefaults{}
 	}
+	featureFlag := resolveSettings(featureFlagFields, defaultFeatureFlagSettings, d.FeatureFlag)
+	path, err := d.FeatureFlag.Check()
+	if err == nil {
+		path, err = "feature_flag", featureFlag.Validate()
+	}
+	if issues.Add(path, err) {
+		return WorkstreamDefaults{}
+	}
 	var gate *PlanGate
 	if d.PlanGate != nil {
 		d.PlanGate.Check(issues.Scope("plan_gate", ""))
@@ -66,12 +75,13 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 		return WorkstreamDefaults{}
 	}
 	return WorkstreamDefaults{
-		Review:     selectSettings(reviewFields, d.Review, review),
-		Merge:      selectSettings(mergeFields, d.Merge, merge),
-		Release:    selectSettings(releaseFields, d.Release, resolveSettings(releaseFields, defaultReleaseSettings, d.Release)),
-		PlanGate:   gate,
-		Limits:     selectSettings(limitFields, d.Limits, limits),
-		FlowHealth: selectSettings(flowHealthFields, d.FlowHealth, resolveSettings(flowHealthFields, defaultFlowHealthSettings, d.FlowHealth)),
+		Review:      selectSettings(reviewFields, d.Review, review),
+		Merge:       selectSettings(mergeFields, d.Merge, merge),
+		Release:     selectSettings(releaseFields, d.Release, resolveSettings(releaseFields, defaultReleaseSettings, d.Release)),
+		PlanGate:    gate,
+		Limits:      selectSettings(limitFields, d.Limits, limits),
+		FlowHealth:  selectSettings(flowHealthFields, d.FlowHealth, resolveSettings(flowHealthFields, defaultFlowHealthSettings, d.FlowHealth)),
+		FeatureFlag: selectSettings(featureFlagFields, d.FeatureFlag, featureFlag),
 	}
 }
 
@@ -105,11 +115,12 @@ func (ws Workstream) settingDefaults() *settingDefaults {
 }
 
 type storedSettings struct {
-	review   *ReviewSettings
-	merge    *MergeSettings
-	release  *ReleaseSettings
-	planGate *PlanGate
-	limits   *StageLimits
+	review      *ReviewSettings
+	merge       *MergeSettings
+	release     *ReleaseSettings
+	planGate    *PlanGate
+	limits      *StageLimits
+	featureFlag *FeatureFlagSettings
 }
 
 type settingField[Partial, Value any] struct {
@@ -349,6 +360,7 @@ func (ws *Workstream) visitSettings(visit func(string, string, func())) {
 	visitSettingGroup(planGateFields, &ws.OwnPlanGate, defaults.PlanGate, visit)
 	visitSettingGroup(limitFields, &ws.OwnLimits, defaults.Limits, visit)
 	visitSettingGroup(flowHealthFields, &ws.OwnFlowHealth, defaults.FlowHealth, visit)
+	visitSettingGroup(featureFlagFields, &ws.OwnFeatureFlag, defaults.FeatureFlag, visit)
 	stages := SettingSourceBuiltIn
 	if ws.OwnStages != nil {
 		stages = SettingSourceWorkstream
@@ -401,6 +413,9 @@ func (e *Engine) InheritWorkstreamSettings(ctx context.Context, actor, requestID
 		slices.Sort(cleared)
 		after := *ws
 		if err := after.inheritSettings(cleared); err != nil {
+			return err
+		}
+		if err := after.FeatureFlagSettings().Validate(); err != nil {
 			return err
 		}
 		d.emit(EvWorkstreamSettingsInherited, settingsInherited{Workstream: workstream, Fields: cleared})

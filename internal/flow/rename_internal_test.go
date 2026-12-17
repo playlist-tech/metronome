@@ -362,6 +362,9 @@ func renameFieldClassification() map[string]string {
 			Workstream.flowHealthFired[]{struct} PartialDropStreakCheck.PartialFlowHealthCheck{struct}
 			WorkstreamDefaults.FlowHealth{struct}
 			PartialFlowHealth.StoppedLoops{struct} PartialFlowHealth.StageAge{struct} PartialFlowHealth.DropStreak{struct}
+			Workstream.OwnFeatureFlag{struct} WorkstreamDefaults.FeatureFlag{struct} storedSettings.featureFlag{struct}
+			FeatureFlagSettings.Create{struct} FeatureFlagSettings.Read{struct} FeatureFlagSettings.Change{struct} FeatureFlagSettings.Archive{struct}
+			PartialFeatureFlagSettings.Create{struct} PartialFeatureFlagSettings.Read{struct} PartialFeatureFlagSettings.Change{struct} PartialFeatureFlagSettings.Archive{struct}
 		`,
 
 		"identity": `
@@ -538,6 +541,7 @@ func renameFieldClassification() map[string]string {
 			stageKey.Head stageKey.Stage
 			Item.PlannedRelease Item.ProposedRelease{struct} Slice.PlannedRelease ReleaseChoice.Release
 			PartialReleaseSettings.CleanupSoak PartialReleaseSettings.Finish ReleaseSettings.CleanupSoak ReleaseSettings.Finish ReleaseSettings.RolloutPersonTiers PartialReleaseSettings.RolloutPersonTiers
+			FeatureFlagActionSettings.At FeatureFlagActionSettings.Environments[] PartialFeatureFlagAction.At PartialFeatureFlagAction.Environments[]
 			PlannedRelease.CleanupItem PlannedRelease.HypothesisFrom PlannedRelease.ID PlannedRelease.Members[]{struct} PlannedRelease.Owner
 			PlannedRelease.Phase PlannedRelease.PlannedIn PlannedRelease.SignedOffBy PlannedRelease.Status PlannedRelease.Workstream
 			ReleaseMember.ItemID ReleaseMember.SliceIDs[] ReleaseSpec.HypothesisFrom ReleaseSpec.Owner ReleaseSpec.PlannedIn

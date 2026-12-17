@@ -463,6 +463,8 @@ func (s *State) apply(e Event) error {
 		return s.applyWatchNotify(e)
 	case EvWorkstreamFlowHealthSet:
 		return s.applyFlowHealth(e)
+	case EvWorkstreamFeatureFlagSet, EvFeatureFlagRefused:
+		return s.applyFeatureFlag(e)
 	case EvTriageAskRecorded, EvTriageAskCleared:
 		return s.applyTriageAsk(e)
 	case EvReviewHoldRecorded, EvReviewHoldCleared:
