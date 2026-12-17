@@ -486,7 +486,7 @@ merge requirement.
 
 #### Flow health
 
-Flow health (Decided 2026-12-16; `stopped_loops` and `drop_streak` fire, `stage_age` does not yet): `serve` runs one built-in loop of kind
+Flow health (Decided 2026-12-16; `stopped_loops`, `stage_age` and `drop_streak` fire): `serve` runs one built-in loop of kind
 `flow_health` per workstream in the instance file, named `flow-health NAME`, every minute. A watcher command
 cannot see Metronome's own flow, so this loop runs inside `serve` and reads loop health, the engine's state and
 its run history directly. It has three checks, each off unless turned on:
@@ -497,7 +497,8 @@ its run history directly. It has three checks, each off unless turned on:
   name, the tier is 2, and the summary says why it fired (`stopped after 3 failures: LAST ERROR`, `stopped: LAST
   ERROR` or `failing: LAST ERROR`) using the loop's already redacted last error, cut to one line of at most 200 bytes.
   The finding's evidence link is the workstream's board (`board_url`) where loop health shows the loop.
-- `stage_age`: work has waited in a stage too long.
+- `stage_age`: an item or slice has waited in a stage longer than that stage's threshold, with no open ask
+  that accounts for the wait (below).
 - `drop_streak`: work keeps being dropped. It fires for a slice or item whose latest closed runs dropped
   `flow_health.drop_streak.threshold` times in a row (default 3, 1 to 100) without a report. A slice's runs,
   including its slice release runs, form one lineage; an item's own plan, refine and release runs form another;
@@ -510,7 +511,8 @@ its run history directly. It has three checks, each off unless turned on:
   count toward a later streak. A done or dropped item, a dropped slice and a merged slice with no pending release are not
   checked. The finding's key is the slice or item ID, its tier is 2, its summary reads `slice I1.2: runs dropped
   3 times in a row, no report since TIME` (TIME is the last report or superseded close, or the first run's start when
-  there was none), its details list the latest dropped runs, and its notification links to the item on the board.
+  there was none), its details list the latest dropped runs, and its notification links to the item on the board, or, when the
+  finding opened a Backlog item, to that opened item; only `stage_age` links to the stuck item instead.
   It clears when a run reports or is superseded. With `open_item` false it notifies once per streak: it does not notify again
   while the same streak lasts, even past the 24-hour window, and a streak that clears and fires again
   notifies again, even within the window, once every earlier streak's notice in the window was delivered.
@@ -549,9 +551,62 @@ finding notifies once per streak, and the streak counts as notified only after a
 one target, which the loop records as `flow_health_notified`. Every earlier streak whose notice was delivered lets a
 later streak for the same key notify within the 24-hour window, however many streaks the window holds. A round whose
 notifiers all fail leaves no `flow_health_notified`, but its 24-hour window mark holds back further notices for that
-key, that streak's and any later one's, so it notifies again once the window ends rather than every round. `stage_age` does not fire yet, so turning it on changes only what
-loop health shows. `workstream_flow_health_set` and `flow_health_notified` are forward-only; rollback requires
+key, that streak's and any later one's, so it notifies again once the window ends rather than every round.
+`workstream_flow_health_set`, `flow_health_notified` and `flow_findings_held` are forward-only; rollback requires
 restoring a pre-upgrade backup.
+
+Stage age: besides its two settings, `stage_age` has one threshold per stage,
+`flow_health.stage_age.thresholds.STAGE` for each of backlog, refine, plan, execute, test, review, deploy and
+release. Each is unset, which is off, by default and resolves like the other flow-health settings; a value is
+`off` or a whole-minute duration from 1m to 720h, stored as Go prints it (`4h0m0s`). `metronome workstream set
+NAME --flow-health-stage-age STAGE=DURATION|off` (or `{"stage_age":{"thresholds":{"review":"4h"}}}` on the same
+route) sets one, and `--inherit flow_health.stage_age.thresholds.STAGE` clears it. A threshold is its own
+setting: it is not, and never reads, the stall timeout that section 12 leaves Open, so a stage is checked only
+after someone turns its threshold on. The check fires for an item or slice that has been in a stage longer than
+that stage's threshold unless an open ask accounts for the wait: an open ask with an owner (an `ask:` wait in
+the wait model) on the slice, or on its item, suppresses the finding; a review wait on approvers does not. A
+slice's stage is its board column: Execute while it runs, is flagged or stalled, or is queued holding an
+Execute slot (Up next is no stage); Test while submitted or with its PR open, or Review while the workstream
+has Test off; Review while in review or approved. An item is checked on its own in Backlog (ready, not
+shelved), Refine, Plan, Deploy and Release; while it executes, its slices are checked instead. An item that
+flow health opened (source `metronome:flow_health`) is never checked, nor are its slices. Time in a stage
+counts from the event that put the item or slice there and is rebuilt from the event log on replay. A finding's
+key is the item or slice ID, so its dedupe key value is `stage_age.ID`; its tier is 1; its summary says why it
+fired, for example `acme/app#7 slice 2 in Review for 9h, threshold 4h, no open ask`; and its notification
+links to the item's board page (`BOARD_URL/items/ITEM`) for an item or one of its slices, even when the
+finding also opened a Backlog item. A stage-age finding has up to two outcomes, and each is held on its own, in a
+`flow_findings_held` event, once it is done: its notice once a notifier has delivered it to at least one target,
+and, with `open_item` on, its Backlog item once the item exists. The finding is fully held only when every outcome
+it needs is done; until then each round does only what is still missing, so an item is never opened twice and a
+delivered notice is never sent again. While fully held and still firing, later rounds neither notify nor record it
+again, including after the 24-hour window. Because a notice is held only after delivery, a restart or a cancelled
+round between a notice and its delivery leaves the notice unheld, and the next round notifies about it again; a
+restart after delivery but before the hold is written can repeat the notice once. A full Ready leaves the item
+undone: the finding's notice still goes out (saying no item was opened), and the item opens, without a second
+notice, on the first round Ready has room. A finding that sends no notice, because it has no valid target or its
+item is muted, leaves the notice undone and writes no events, so a later round tries again; flow health carries no
+rate limit. When every notifier fails for a finding's notice, the loop backs off before trying that notice again:
+2 minutes after the first failure, doubling after each further failure up to 1 hour. A round still waiting to
+retry sends no notice for it and writes no events for it, except to open its Backlog item when `open_item` is on,
+the item is not yet open and Ready has room: the back-off delays only the notice, never the item. The notice a
+later try sends names the item that opened, even after the 24-hour window. The back-off is held in memory, so a
+restart forgets it and the next round tries again. For as long as the outage lasts, the loop's health lists each waiting finding as a `flow_health_notice` gap
+naming the last notifier failure and the next try, its summary counts the findings waiting to retry, and its
+notification counts carry each failed attempt; none of this stops the round. Once a notifier works again, the
+notice is delivered once, at its next try, and held. A due retry that sends no notice, because the targets were
+removed or the item was muted, ends the back-off, so loop health shows no outage and no past retry time for it. A
+stage-age finding that cannot be recorded does not stop the round's other stage-age findings, and a held check
+that fails to record its findings does not stop the round's other
+checks; the round still records and notifies them, then reports the failure. It clears, recorded in a `flow_findings_held`
+event, when the item or slice leaves the stage, when an ask that accounts for the wait opens, or when the check
+is turned off. Clearing also forgets the finding's notification and drop marks, so when it next fires it
+notifies again; with `open_item` on, a finding within 24 hours of the last one for that key joins the item it
+opened before and notifies only on a tier escalation. An item or slice that moves straight to another stage it
+has also outstayed by the next round keeps its key with a new start time, so that one round clears the old
+episode and records and notifies the new one. Each round works on at most 100 stage-age findings that write an
+event, oldest first; a finding that writes nothing, because its notice has no valid target or its item is muted
+and its Backlog item is open or waiting for Ready room, does not count, so it never keeps a newer finding out. The
+rest fire in later rounds, and the round's summary counts those held back by the cap.
 
 ## 3. Orchestrator and WIP limits
 

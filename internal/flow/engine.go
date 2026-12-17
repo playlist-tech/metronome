@@ -65,6 +65,10 @@ type Result struct {
 	Duplicate         bool              `json:"duplicate,omitempty"`
 	Notes             []string          `json:"notes,omitempty"`
 	RunToken          string            `json:"run_token,omitempty"`
+	// FlowFindingsHeldBack counts the held flow-health findings a per-round cap left for a later round.
+	FlowFindingsHeldBack int `json:"flow_findings_held_back,omitempty"`
+	// FlowFindingsUnworked keys the held flow-health findings left for a later round, by the cap or a recording error.
+	FlowFindingsUnworked []string `json:"-"`
 }
 
 var errWorkstreamReplay = fail(CodeForbidden, "request ID belongs to workstream management")

@@ -572,13 +572,32 @@ func setFlowHealthFlag(settings *flow.PartialFlowHealth, value string, field fun
 	case flow.FlowCheckStoppedLoops:
 		check = &settings.StoppedLoops
 	case flow.FlowCheckStageAge:
-		check = &settings.StageAge
+		check = &settings.StageAge.PartialFlowHealthCheck
 	case flow.FlowCheckDropStreak:
 		check = &settings.DropStreak.PartialFlowHealthCheck
 	default:
 		return fmt.Errorf("unknown flow-health check %q; expected %s", name, strings.Join(flow.FlowHealthChecks, ", "))
 	}
 	*field(check) = new(state == "on")
+	return nil
+}
+
+func setStageAgeThresholdFlag(settings *flow.PartialFlowHealth, value string) error {
+	stage, threshold, ok := strings.Cut(value, "=")
+	stage = strings.ToLower(strings.TrimSpace(stage))
+	if !ok || strings.TrimSpace(threshold) == "" {
+		return errors.New("expected STAGE=DURATION|off")
+	}
+	if !slices.Contains(flow.StageVocabulary, stage) {
+		return fmt.Errorf("unknown stage %q; expected %s", stage, strings.Join(flow.StageVocabulary, ", "))
+	}
+	thresholds := map[string]**string{
+		flow.StageBacklog: &settings.StageAge.Thresholds.Backlog, flow.StageRefine: &settings.StageAge.Thresholds.Refine,
+		flow.StagePlan: &settings.StageAge.Thresholds.Plan, flow.StageExecute: &settings.StageAge.Thresholds.Execute,
+		flow.StageTest: &settings.StageAge.Thresholds.Test, flow.StageReview: &settings.StageAge.Thresholds.Review,
+		flow.StageDeploy: &settings.StageAge.Thresholds.Deploy, flow.StageRelease: &settings.StageAge.Thresholds.Release,
+	}
+	*thresholds[stage] = &threshold
 	return nil
 }
 

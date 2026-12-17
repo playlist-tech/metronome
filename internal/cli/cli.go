@@ -111,6 +111,8 @@ Workstreams:
   workstream set NAME --refine-confirm-above N  a person accepts Refine decisions for tiers above N (-1 to 3, default 1)
   workstream set NAME --flow-health CHECK=on|off ... --flow-health-open-item CHECK=on|off ... --flow-health-threshold drop_streak=N
         turn flow-health checks (stopped_loops, stage_age, drop_streak) on or off, choose whether a finding also opens a Backlog item, and set how many dropped runs in a row fire drop_streak (default 3); see docs/configuration.md#flow-health
+  workstream set NAME --flow-health-stage-age STAGE=DURATION|off ...
+        set the stage_age check's threshold for one stage (off by default); see docs/configuration.md#flow-health
   workstream set NAME --repos OWNER/NAME,... set or clear planning repositories
   workstream set NAME --groups NAME,...      set or clear workstream groups
   workstream set NAME --stages STAGE,... [--stage-skips "STAGE:max_tier=N,label=NAME,criteria=present|none;..."]
@@ -2789,6 +2791,9 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		fs.Func("flow-health-open-item", "", func(value string) error {
 			return setFlowHealthFlag(&flowHealth, value, func(check *flow.PartialFlowHealthCheck) **bool { return &check.OpenItem })
 		})
+		fs.Func("flow-health-stage-age", "", func(value string) error {
+			return setStageAgeThresholdFlag(&flowHealth, value)
+		})
 		fs.Func("flow-health-threshold", "", func(value string) error {
 			return setFlowHealthThresholdFlag(&flowHealth, value)
 		})
@@ -2851,13 +2856,13 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			rankConfirmSet = rankConfirmSet || f.Name == "rank-confirm-above"
 			refineConfirmSet = refineConfirmSet || f.Name == "refine-confirm-above"
 			notifySet = notifySet || f.Name == "notify" || f.Name == "no-notify"
-			if f.Name == "flow-health" || f.Name == "flow-health-open-item" || f.Name == "flow-health-threshold" {
+			if f.Name == "flow-health" || f.Name == "flow-health-open-item" || f.Name == "flow-health-stage-age" || f.Name == "flow-health-threshold" {
 				flowHealthFlags++
 			}
 		})
 		if flowHealthFlags > 0 {
 			if fs.NFlag() != flowHealthFlags {
-				return usagef("--flow-health, --flow-health-open-item and --flow-health-threshold cannot be combined with other settings")
+				return usagef("--flow-health, --flow-health-open-item, --flow-health-stage-age and --flow-health-threshold cannot be combined with other settings")
 			}
 			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/flow-health", flowHealth)
 		}
