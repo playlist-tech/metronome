@@ -73,6 +73,9 @@ func (a Action) String() string {
 	case "review-replies":
 		return a.ReplyText
 	case "rework-cleared":
+		if r.Reason == flow.ConflictClearedByBase {
+			return fmt.Sprintf("%s conflict rework cleared at %s: the PR no longer conflicts with its base; awaiting checks and review", r.SliceID, short(r.HeadSHA))
+		}
 		text := fmt.Sprintf("%s conflict rework cleared at %s, awaiting checks and review", r.SliceID, short(r.HeadSHA))
 		if r.By != "" {
 			text += " by " + r.By
@@ -234,20 +237,29 @@ func reconcileInPhase(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings
 			if conflictHead == "" {
 				conflictHead = sl.PR.HeadSHA
 			}
-			if snap.Draft || snap.HeadSHA == "" || snap.HeadSHA == conflictHead {
+			if snap.Draft || snap.HeadSHA == "" {
 				return actions, notes
 			}
-			if snap.unknown() {
-				note("GitHub is still computing mergeability; retrying next round")
+			atHead := snap.HeadSHA == conflictHead
+			if snap.unknown() || (atHead && sl.PR.HeadSHA != conflictHead) {
+				if !atHead {
+					note("GitHub is still computing mergeability; retrying next round")
+				}
 				return actions, notes
 			}
-			if snap.Mergeable != "MERGEABLE" || snap.MergeState == "DIRTY" {
+			resolved := snap.Mergeable == "MERGEABLE" && snap.MergeState != "DIRTY"
+			if !resolved && (atHead || !sl.BaseReworkCapped()) {
 				return actions, notes
 			}
 			req := base
-			req.ExpectedHeadSHA, req.By = sl.PR.HeadSHA, snap.HeadAuthor
+			req.ExpectedHeadSHA = sl.PR.HeadSHA
+			if atHead {
+				req.Reason = flow.ConflictClearedByBase
+			} else {
+				req.By = snap.HeadAuthor
+			}
 			add("rework-cleared", fmt.Sprintf("conflict-cleared:%s:v%d", snap.HeadSHA, sl.Version), req)
-			if snap.HeadAuthor == "" {
+			if !atHead && snap.HeadAuthor == "" {
 				note("GitHub does not say who pushed %s; recorded without a pusher", short(snap.HeadSHA))
 			}
 			status = flow.SlicePROpen
@@ -359,6 +371,10 @@ func reconcileInPhase(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings
 	mergeable := !snap.Draft && !snap.unknown() && (status == flow.SlicePROpen || status == flow.SliceInReview || status == flow.SliceApproved)
 	if snap.unknown() {
 		note("GitHub is still computing mergeability; retrying next round")
+		if reason := sl.BaseReworkAt(snap.HeadSHA); reason != "" && status != flow.SliceApproved {
+			note("the PR last read as %s at %s; review and approval wait for GitHub to report it mergeable", strings.ReplaceAll(reason, "_", " "), short(snap.HeadSHA))
+			return actions, notes
+		}
 	}
 	rework := func(reason string) {
 		req := base

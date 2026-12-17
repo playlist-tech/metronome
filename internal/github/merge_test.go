@@ -123,7 +123,7 @@ func TestMergeReconcile(t *testing.T) {
 				sl.Version++
 				again, _ := ReconcileWith(sl, snap, settings)
 				versioned := again[len(again)-1].RequestID != last.RequestID
-				if versioned != (test.reason == flow.ResumeChecksFailedAfterApproval) {
+				if !versioned {
 					t.Fatalf("unexpected request ID behavior for %s: %q then %q", test.reason, last.RequestID, again[len(again)-1].RequestID)
 				}
 			}

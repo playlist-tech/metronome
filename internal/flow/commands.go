@@ -2597,6 +2597,7 @@ func (d *decider) tick() {
 	d.tickBaseRed()
 	d.tickBranchMissing()
 	d.raiseReworkStops()
+	d.closeSettledBaseReworkAsks()
 	for _, sl := range sortedSlices(d.s) {
 		if ask := sl.TriageAsk; ask != nil && !ask.Closed && ((sl.Status != SliceApproved && sl.Status != SlicePROpen) || !sl.MatchesPR(ask.Repo, ask.Number) || sl.PR.HeadSHA != ask.HeadSHA) {
 			d.closeTriageAsk(sl, "review triage target changed")
