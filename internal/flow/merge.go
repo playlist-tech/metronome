@@ -23,6 +23,7 @@ const (
 	ResumeBranchUpdateFailed        = "branch_update_failed"
 	ResumeChecksFailedAfterApproval = "checks_failed_after_approval"
 	defaultMergeHoldTimeout         = 4 * time.Hour
+	rerunReasonSignature            = "failure_signature"
 )
 
 type MergeSettings struct {
@@ -325,6 +326,8 @@ type HeadAttempt struct {
 	// Guard marks an attempt as the rework loop guard's: "rerun", "ask" or "release". Only Slice.ReworkGuard holds such attempts.
 	Guard      string    `json:"guard,omitempty"`
 	ReleasedAt time.Time `json:"released_at,omitzero"`
+	// Signatures marks a re-run made because every failing required check matched a repository failure-signature rule.
+	Signatures bool `json:"signatures,omitempty"`
 }
 
 type mergeRequest struct {
@@ -386,14 +389,22 @@ func approvedFailure(sl *Slice) bool {
 }
 
 func (e *Engine) ChecksRerunRequested(ctx context.Context, actor, requestID, sliceID, headSHA string, failedAt time.Time) (Result, error) {
+	return e.ChecksRerunForSignatures(ctx, actor, requestID, sliceID, headSHA, failedAt, nil)
+}
+
+// ChecksRerunForSignatures records the one re-run at a head. With signature rules named, every failing required check
+// matched one of the repository's failure-signature rules, so the head is re-run once before approval whatever
+// merge.on_red_before_approval says.
+func (e *Engine) ChecksRerunForSignatures(ctx context.Context, actor, requestID, sliceID, headSHA string, failedAt time.Time, signatures []string) (Result, error) {
 	ctx = e.requirePermission(ctx, "github", Subject{}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		sl, err := d.mergeHead(sliceID, headSHA)
 		if err != nil {
 			return err
 		}
-		if !approvedFailure(sl) && !d.rerunsBeforeApproval(sl) {
-			return fail(CodeConflict, "head is not approved with failing checks, and re-run before approval is off")
+		matched := len(signatures) > 0 && (sl.Status == SlicePROpen || sl.Status == SliceInReview)
+		if !approvedFailure(sl) && !d.rerunsBeforeApproval(sl) && !matched {
+			return fail(CodeConflict, "head is not approved with failing checks, re-run before approval is off and no failure-signature rule matched")
 		}
 		if sl.ChecksRerun != nil && sl.ChecksRerun.HeadSHA == headSHA {
 			return fail(CodeConflict, "already attempted at this head")
@@ -401,7 +412,11 @@ func (e *Engine) ChecksRerunRequested(ctx context.Context, actor, requestID, sli
 		if sl.BaseRedHeld(headSHA) {
 			return fail(CodeConflict, "required checks at %s are also red on the base branch; a re-run cannot help", headSHA)
 		}
-		d.emit(EvChecksRerunRequested, mergeRequest{SliceID: sliceID, HeadSHA: headSHA, FailedAt: failedAt})
+		request := mergeRequest{SliceID: sliceID, HeadSHA: headSHA, FailedAt: failedAt}
+		if matched {
+			request.Reason, request.Detail = rerunReasonSignature, strings.Join(signatures, ", ")
+		}
+		d.emit(EvChecksRerunRequested, request)
 		return nil
 	})
 }

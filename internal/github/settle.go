@@ -28,7 +28,7 @@ func (snap *Snapshot) codeFailing(sl flow.Slice) []string {
 // while required checks still run, or flow.SettleUnread when the required set cannot be read.
 func (snap *Snapshot) settle(sl flow.Slice) (string, string) {
 	return flow.Settle(flow.SettleInput{
-		Read:        snap.ChecksRead,
+		Read:        snap.ChecksRead && snap.incompleteReport() == "",
 		Pending:     snap.RequiredPending,
 		Failing:     snap.FailingChecks,
 		CodeFailing: snap.codeFailing(sl),

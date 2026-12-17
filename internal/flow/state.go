@@ -415,6 +415,8 @@ type Slice struct {
 	BaseRed *BaseRed `json:"base_red,omitempty"`
 	// BaseWait is set while the head's failing required checks are still running on the base branch.
 	BaseWait *BaseWait `json:"base_wait,omitempty"`
+	// ChecksIncomplete is set while the provider's report of the head's failing required checks is incomplete.
+	ChecksIncomplete *ChecksIncomplete `json:"checks_incomplete,omitempty"`
 	// BranchMissing is set while a submitted slice's branch is read as missing from its repository.
 	BranchMissing *BranchMissing  `json:"branch_missing,omitempty"`
 	ChecksStreak  *ChecksStreak   `json:"checks_streak,omitempty"`

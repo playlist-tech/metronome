@@ -427,7 +427,7 @@ func reconcileInPhase(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings
 			note("checks failed on %s; base-branch results hold re-runs and rework (%s)", short(snap.HeadSHA), snap.BaseHold)
 			return actions, notes
 		}
-		if !success && !snap.Draft && (status == flow.SlicePROpen || status == flow.SliceInReview) && settings.RerunsBeforeApproval() {
+		if !success && !snap.Draft && (status == flow.SlicePROpen || status == flow.SliceInReview) && snap.rerunsFirst(sl, settings) {
 			note("checks failed on %s before approval; the re-run step decides between one re-run and rework", short(snap.HeadSHA))
 			return actions, notes
 		}

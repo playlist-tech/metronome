@@ -12,7 +12,16 @@ import (
 func settleSnap(checks Checks, failing, pending, unrerunnable []string) *Snapshot {
 	snap := open("aaa", checks)
 	snap.Mergeable, snap.MergeState = "MERGEABLE", "BEHIND"
-	snap.FailingChecks, snap.RequiredPending, snap.Unrerunnable = failing, pending, unrerunnable
+	snap.FailingChecks, snap.RequiredPending = failing, pending
+	var reports []flow.CheckReport
+	for _, name := range failing {
+		report := flow.CheckReport{Name: name, Required: true, State: flow.BaseCheckFailure, Signature: "FAILURE", Rerun: flow.RerunCapable, Actions: true}
+		if slices.Contains(unrerunnable, name) {
+			report.Rerun, report.RerunReason, report.Actions = flow.RerunNotCapable, "not a GitHub Actions run", false
+		}
+		reports = append(reports, report)
+	}
+	snap.SetCheckReports(reports)
 	return snap
 }
 

@@ -199,7 +199,11 @@ configured publisher. Paired-source GitHub intake remains read-only.
 | Issues intake | Issues, Pull requests, Metadata: read | Projects: read if using `--project` |
 | Project publisher | Issues: read/write; Metadata: read | Projects: read/write; Members: read where needed for assignees |
 | Follow-up filing | Contents: read; Issues: read/write; Metadata: read | Projects: read/write |
-| Flake filing | Actions: read; Issues: read/write; Metadata: read | Projects: read/write if using --project |
+| Flake filing | Actions: read; Contents: read; Issues: read/write; Metadata: read | Projects: read/write if using --project |
+
+Flake filing reads the repository's failure-signature rules from `.metronome/checks.json` with Contents: read. If
+Contents read is not granted, the rules read returns HTTP 403 and flake filing degrades to the generic `--- FAIL:`
+scan, recording a per-run note, rather than failing the round.
 
 The poller adds an "eyes" reaction to feedback it picks up for triage or rework (see
 [what counts as trusted feedback](runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up)). It uses

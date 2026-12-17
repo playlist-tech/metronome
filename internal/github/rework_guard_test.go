@@ -66,11 +66,12 @@ func TestReworkGuardRerunsOnceThenReleases(t *testing.T) {
 
 func TestReworkGuardAsksWhenNoRerunAvailable(t *testing.T) {
 	sl, snap, now := guardFixture()
-	snap.Unrerunnable = []string{"policy"}
+	snap.SetCheckReports(notRerunnable("policy"))
 	if step := ReworkGuardStep(sl, snap, now); step.Kind != "ask" {
 		t.Fatal(step)
 	}
-	snap.Unrerunnable, snap.RerunScope = nil, RerunScope{Scoped: true}
+	snap.SetCheckReports(nil)
+	snap.RerunScope = RerunScope{Scoped: true}
 	if step := ReworkGuardStep(sl, snap, now); step.Kind != "ask" {
 		t.Fatal(step)
 	}
@@ -128,7 +129,7 @@ func TestReworkGuardActsOnDraftPR(t *testing.T) {
 	if step := ReworkGuardStep(sl, snap, now); step.Kind != "rerun" {
 		t.Fatalf("a draft PR with a no-commit red-head rework run must re-run: %v", step)
 	}
-	snap.Unrerunnable = []string{"policy"}
+	snap.SetCheckReports(notRerunnable("policy"))
 	if step := ReworkGuardStep(sl, snap, now); step.Kind != "ask" {
 		t.Fatalf("a draft PR with no re-run available must ask: %v", step)
 	}

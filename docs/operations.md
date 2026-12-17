@@ -266,6 +266,14 @@ backup and upgrade standby readers before upgrading the writer. To keep the chec
 boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
 subsequent writes.
 
+`checks_incomplete_raised` and `checks_incomplete_cleared` are also forward-only: an older binary fails replay
+with an "unknown event type" error once either is recorded, and an older standby reader cannot take over a log
+containing them. They are written in normal operation, with no opt-in, whenever a check provider's report of a
+head's failing required checks is incomplete (for example, a base result it could not read) and when that
+condition later clears. Take a backup and upgrade standby readers before upgrading the writer. To roll back
+across that event boundary, stop the upgraded service and restore a pre-upgrade backup before starting the
+older binary, losing subsequent writes.
+
 Dropping a slice records `slice_dropped` and, when no non-dropped slices remain, `item_dropped`.
 An active slice lease is closed first in the same transaction. These events are forward-only: an
 older standby reader that does not recognize either event cannot take over a log containing it.

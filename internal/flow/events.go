@@ -1712,6 +1712,10 @@ func (s *State) apply(e Event) error {
 		if err := s.applyBaseRed(e); err != nil {
 			return err
 		}
+	case EvChecksIncompleteRaised, EvChecksIncompleteCleared:
+		if err := s.applyChecksIncomplete(e); err != nil {
+			return err
+		}
 	case EvReworkStopped:
 		if err := s.applyReworkStopped(e); err != nil {
 			return err
@@ -1935,7 +1939,7 @@ func (s *State) apply(e Event) error {
 		case EvReworkGuarded:
 			s.applyReworkGuarded(sl, e, p)
 		case EvChecksRerunRequested:
-			sl.ChecksRerun = &HeadAttempt{HeadSHA: p.HeadSHA, At: e.At, FailedAt: p.FailedAt}
+			sl.ChecksRerun = &HeadAttempt{HeadSHA: p.HeadSHA, At: e.At, FailedAt: p.FailedAt, Signatures: p.Reason == rerunReasonSignature}
 		case EvPRReworkRequested:
 			if sl.PR != nil {
 				sl.PR.Approvals, sl.PR.ReviewDecision = nil, ""

@@ -111,6 +111,9 @@ func (fixture *reviewPollFixture) run(_ context.Context, args ...string) ([]byte
 	if args[0] == "api" && strings.HasSuffix(args[1], "/permission") {
 		return []byte(`{"permission":"write"}`), nil
 	}
+	if args[0] == "api" && strings.HasSuffix(args[1], "/contents/"+github.CheckRulesPath) {
+		return checkRulesFile("")
+	}
 	switch args[0] + " " + args[1] {
 	case "pr list":
 		if fixture.snapshotError != nil {

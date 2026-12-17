@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,6 +56,7 @@ type flakeFake struct {
 	data  map[string]string
 	fails map[string]error
 	calls [][]string
+	rules string
 }
 
 const flakeEndpoint = "repos/acme/app"
@@ -106,6 +108,12 @@ func (f *flakeFake) run(_ context.Context, args ...string) ([]byte, error) {
 		}
 	case len(args) >= 4 && slices.Equal(args[1:4], []string{"-X", "POST", flakeEndpoint + "/issues"}):
 		key, fallback = "create", flakeCreateResponse
+	case args[1] == flakeEndpoint+"/contents/"+CheckRulesPath:
+		key = "rules"
+		if f.rules == "" {
+			return nil, errors.New("gh: Not Found (HTTP 404)")
+		}
+		fallback = fmt.Sprintf(`{"type":"file","encoding":"base64","content":%q}`, base64.StdEncoding.EncodeToString([]byte(f.rules)))
 	case args[1] == flakeEndpoint+"/labels/metronome":
 		key = "label"
 	case args[1] == flakeEndpoint+"/assignees/pat":

@@ -30,7 +30,9 @@ const (
 )
 
 func (snap *Snapshot) baseApplicable() bool {
-	return snap.ChecksRead && snap.HeadChecks == ChecksFailure && len(snap.failingKeys) > 0
+	return snap.ChecksRead && snap.HeadChecks == ChecksFailure && slices.ContainsFunc(snap.CheckReports, func(report flow.CheckReport) bool {
+		return report.Required && report.State == flow.BaseCheckFailure && report.Name != ""
+	})
 }
 
 // failingReport is the provider's report of the head's failing required checks and their failure signature; the
@@ -257,6 +259,7 @@ func (p Poller) readBaseChecks(ctx context.Context, sl flow.Slice, snap *Snapsho
 		}
 	}
 	snap.classifyBase()
+	snap.applyBaseReports()
 }
 
 // clearBaseRed reports base results that no longer hold the recorded head's failing checks, before reconcile records
