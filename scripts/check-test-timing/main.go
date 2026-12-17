@@ -75,6 +75,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		times, err = parse(out)
 		if err != nil {
 			fmt.Fprintln(stderr, "check-test-timing:", err)
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			_, _ = io.Copy(io.Discard, out)
 			_ = cmd.Wait()
 			return 2
 		}
