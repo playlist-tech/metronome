@@ -8,17 +8,18 @@ import (
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/store"
 )
 
 func TestFinishedCLIPrintsTheServedBasis(t *testing.T) {
 	ctx := t.Context()
-	eng, err := flow.NewEngine(ctx, operatedConfig(), store.NewMemory(), nil)
+	eng, err := flow.NewEngine(ctx, clienv.OperatedConfig(), store.NewMemory(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, http: &http.Client{Transport: handlerTransport{api.Handler(eng)}}, dir: t.TempDir()}
+	e := &env{T: t, HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: api.Handler(eng)}}, Dir: t.TempDir()}
 	ok := func(_ flow.Result, err error) {
 		t.Helper()
 		if err != nil {
@@ -61,11 +62,11 @@ func TestFinishedCLIPrintsTheServedBasis(t *testing.T) {
 	ok(eng.DropPlan(ctx, "pat", "", "I4"))
 
 	var page api.FinishedPage
-	if err := json.Unmarshal([]byte(e.ok("operator", "finished", "--workstream", "default", "--json")), &page); err != nil {
+	if err := json.Unmarshal([]byte(e.OK("operator", "finished", "--workstream", "default", "--json")), &page); err != nil {
 		t.Fatal(err)
 	}
 	var board api.Board
-	if err := json.Unmarshal([]byte(e.ok("operator", "board", "--workstream", "default", "--json")), &board); err != nil {
+	if err := json.Unmarshal([]byte(e.OK("operator", "board", "--workstream", "default", "--json")), &board); err != nil {
 		t.Fatal(err)
 	}
 	detail := map[string]string{}
@@ -91,7 +92,7 @@ func TestFinishedCLIPrintsTheServedBasis(t *testing.T) {
 		t.Fatalf("finished %v, want %v", got, want)
 	}
 
-	text := e.ok("operator", "finished", "--workstream", "default")
+	text := e.OK("operator", "finished", "--workstream", "default")
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	if len(lines) != 5 || strings.Join(strings.Fields(lines[0]), " ") != "FINISHED ITEM REF HOW BASIS BY TITLE" {
 		t.Fatalf("text output:\n%s", text)
@@ -105,11 +106,11 @@ func TestFinishedCLIPrintsTheServedBasis(t *testing.T) {
 		t.Fatalf("printed %v, want %v:\n%s", printed, want, text)
 	}
 
-	filtered := e.ok("operator", "finished", "--workstream", "default", "--basis", flow.BasisConfirmedByPerson, "--how", "deployed")
+	filtered := e.OK("operator", "finished", "--workstream", "default", "--basis", flow.BasisConfirmedByPerson, "--how", "deployed")
 	if lines := strings.Split(strings.TrimSpace(filtered), "\n"); len(lines) != 2 || !strings.Contains(lines[1], "I3") {
 		t.Fatalf("filtered output:\n%s", filtered)
 	}
-	if out, code := e.run("operator", "finished", "--basis", "deployed"); code == 0 || !strings.Contains(out, "basis must be") {
+	if out, code := e.Run("operator", "finished", "--basis", "deployed"); code == 0 || !strings.Contains(out, "basis must be") {
 		t.Fatalf("invalid basis: %d %s", code, out)
 	}
 }

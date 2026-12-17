@@ -14,6 +14,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/github"
 )
@@ -139,28 +140,28 @@ func TestGitHubIssuesPlanTooManyCriteria(t *testing.T) {
 	}
 }
 
-func (e *env) intakeGitHubIssues(number int, body, links string, flags ...string) string {
-	e.t.Helper()
-	out, stderr, code := runGitHubIssues(e.t, []map[string]any{{"number": number, "title": "Export", "body": body}}, links, flags...)
+func intakeGitHubIssues(e *env, number int, body, links string, flags ...string) string {
+	e.T.Helper()
+	out, stderr, code := runGitHubIssues(e.T, []map[string]any{{"number": number, "title": "Export", "body": body}}, links, flags...)
 	if code != 0 || stderr != "" {
-		e.t.Fatal(code, stderr)
+		e.T.Fatal(code, stderr)
 	}
-	path := filepath.Join(e.dir, "github-issues.json")
+	path := filepath.Join(e.Dir, "github-issues.json")
 	if err := os.WriteFile(path, []byte(out), 0o600); err != nil {
-		e.t.Fatal(err)
+		e.T.Fatal(err)
 	}
-	return e.ok("pat", "intake", "--workstream", "default", "--", "cat", path)
+	return e.OK("pat", "intake", "--workstream", "default", "--", "cat", path)
 }
 
 func TestGitHubIssuesPlanIntakeAndPlanningBrief(t *testing.T) {
-	e := newEnv(t)
-	e.intakeGitHubIssues(2, planIssueBody, noLinkedIssues, "--plan")
+	e := clienv.NewEnv(t)
+	intakeGitHubIssues(e, 2, planIssueBody, noLinkedIssues, "--plan")
 	args := []string{"--request-id", "planning-brief", "next", "--stage", "plan", "--runner", "laptop"}
-	brief := decodeBrief(t, e.ok("planner", append(args, "--json")...))
+	brief := decodeBrief(t, e.OK("planner", append(args, "--json")...))
 	if brief["claim"]["item_id"] != "I1" || brief["item"]["details"] != planIssueDetails || !reflect.DeepEqual(brief["item"]["criteria"], []any{"CSV has headers", "Dates use ISO format"}) {
 		t.Fatal(brief)
 	}
-	text := e.ok("planner", args...)
+	text := e.OK("planner", args...)
 	for _, want := range []string{"claimed item I1 for planning", "details:\n> Exports have two problems:", "> - Rows lack headers.", "> - Dates are ambiguous.", "> Use ISO dates and include headers.", "> ```json\n> {\"date\":\"2026-01-01\"}\n> ```", "criteria:\n> CSV has headers\n> Dates use ISO format"} {
 		if !strings.Contains(text, want) {
 			t.Fatal(want, text)
@@ -169,14 +170,14 @@ func TestGitHubIssuesPlanIntakeAndPlanningBrief(t *testing.T) {
 }
 
 func TestGitHubIssuesPlanKeepsAuthoredSlice(t *testing.T) {
-	e := newEnv(t)
-	e.intakeGitHubIssues(2, planIssueBody, noLinkedIssues)
-	before := e.board().Items[0]
+	e := clienv.NewEnv(t)
+	intakeGitHubIssues(e, 2, planIssueBody, noLinkedIssues)
+	before := e.Board().Items[0]
 	if before.Status != flow.ItemReady || len(before.PlannedSlices) != 1 || !reflect.DeepEqual(before.PlannedSlices[0].Criteria, []string{"CSV has headers", "Dates use ISO format"}) {
 		t.Fatal(before)
 	}
-	result := e.intakeGitHubIssues(2, "Include stable identifiers.\n\n## Acceptance criteria\n- CSV has IDs", noLinkedIssues, "--plan")
-	after := e.board().Items[0]
+	result := intakeGitHubIssues(e, 2, "Include stable identifiers.\n\n## Acceptance criteria\n- CSV has IDs", noLinkedIssues, "--plan")
+	after := e.Board().Items[0]
 	if after.ID != before.ID || after.Status != flow.ItemReady || after.Details != "Include stable identifiers." || !reflect.DeepEqual(after.Criteria, []string{"CSV has IDs"}) || !reflect.DeepEqual(after.PlannedSlices, before.PlannedSlices) {
 		t.Fatal(before, after)
 	}
@@ -201,7 +202,7 @@ func TestGitHubIssuesPrintsAfterAndDependencyNotes(t *testing.T) {
 }
 
 func TestGitHubIssuesIntakeSkipsForeignClaim(t *testing.T) {
-	e := newEnv(t)
+	e := clienv.NewEnv(t)
 	gh := github.GH{Run: func(_ context.Context, args ...string) ([]byte, error) {
 		if args[1] == "graphql" {
 			return []byte(linkedJSON), nil
@@ -216,7 +217,7 @@ func TestGitHubIssuesIntakeSkipsForeignClaim(t *testing.T) {
 	if code := cli.RunWithDeps(t.Context(), args, &out, &notes, cli.Deps{Issues: gh}); code != 0 {
 		t.Fatal(code, notes.String())
 	}
-	if result := e.ok("pat", "intake", "--workstream", "default", "--", "echo", out.String()); !strings.Contains(result, "claimed by laptop-b") || len(e.board().Items) != 0 {
+	if result := e.OK("pat", "intake", "--workstream", "default", "--", "echo", out.String()); !strings.Contains(result, "claimed by laptop-b") || len(e.Board().Items) != 0 {
 		t.Fatal(result)
 	}
 	if code := cli.RunWithDeps(t.Context(), append(args, "--instance", "Bad"), &out, &notes, cli.Deps{Issues: gh}); code != 2 {
@@ -281,7 +282,7 @@ func TestGitHubIssuesPublisherAssignee(t *testing.T) {
 }
 
 func TestGitHubIssuesPrintsABacklogForIntake(t *testing.T) {
-	e := newEnv(t)
+	e := clienv.NewEnv(t)
 	var calls [][]string
 	gh := github.GH{Run: func(_ context.Context, args ...string) ([]byte, error) {
 		calls = append(calls, args)
@@ -294,7 +295,7 @@ func TestGitHubIssuesPrintsABacklogForIntake(t *testing.T) {
 		return []byte(issuesJSON), nil
 	}}
 	var out, stderr bytes.Buffer
-	code := cli.RunWithDeps(context.Background(), []string{"github", "issues", "--repo", "acme/app", "--project", "acme/3", "--rank-field", "Rank", "--owner", "pat"}, &out, &stderr, cli.Deps{HTTP: e.http, Issues: gh})
+	code := cli.RunWithDeps(context.Background(), []string{"github", "issues", "--repo", "acme/app", "--project", "acme/3", "--rank-field", "Rank", "--owner", "pat"}, &out, &stderr, cli.Deps{HTTP: e.HTTP, Issues: gh})
 	if code != 0 || stderr.Len() != 0 {
 		t.Fatal(code, stderr.String())
 	}
@@ -314,18 +315,18 @@ func TestGitHubIssuesPrintsABacklogForIntake(t *testing.T) {
 	if len(calls) != 3 || !reflect.DeepEqual(calls[0], []string{"api", "--paginate", "repos/acme/app/issues?direction=asc&labels=metronome&per_page=100&sort=created&state=open"}) || len(calls[2]) != 11 || !reflect.DeepEqual(calls[2][:4], []string{"api", "graphql", "--paginate", "-f"}) || !strings.HasPrefix(calls[2][4], "query=") || !reflect.DeepEqual(calls[2][5:], []string{"-f", "owner=acme", "-F", "number=3", "-f", "field=Rank"}) || !reflect.DeepEqual(items[0].PRs, []string{"acme/app#12"}) {
 		t.Fatal(calls)
 	}
-	file := filepath.Join(e.dir, "issues.json")
+	file := filepath.Join(e.Dir, "issues.json")
 	if err := os.WriteFile(file, out.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"intake", "--workstream", "default", "--", "cat", file}
-	if result := e.ok("pat", args...); strings.Count(result, "item_added") != 2 {
+	if result := e.OK("pat", args...); strings.Count(result, "item_added") != 2 {
 		t.Fatal(result)
 	}
-	if result := e.ok("pat", args...); !strings.Contains(result, "no change") {
+	if result := e.OK("pat", args...); !strings.Contains(result, "no change") {
 		t.Fatal(result)
 	}
-	board := e.board()
+	board := e.Board()
 	if len(board.Items) != 2 || board.Items[0].Ref != "MET-17" || board.Items[0].Details != "Export records." || board.Items[1].Ref != "acme/app#1" {
 		t.Fatal(board.Items)
 	}

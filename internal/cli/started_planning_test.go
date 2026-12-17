@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -21,15 +22,15 @@ func TestNextPlanningBriefFromHTTPBacklog(t *testing.T) {
 		{name: "unstarted"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			e := newEnv(t)
+			e := clienv.NewEnv(t)
 			body := `{"workstream":"default","items":[{"ref":"ACME-1","title":"Export","owner":"pat"` + test.fields + `}]}`
-			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, e.serverURL()+"/v1/backlog/intake", strings.NewReader(body))
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, e.ServerURL()+"/v1/backlog/intake", strings.NewReader(body))
 			if err != nil {
 				t.Fatal(err)
 			}
 			request.Header.Set(api.HeaderActor, "pat")
 			request.Header.Set("Content-Type", "application/json")
-			response, err := e.http.Do(request)
+			response, err := e.HTTP.Do(request)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -38,7 +39,7 @@ func TestNextPlanningBriefFromHTTPBacklog(t *testing.T) {
 				detail, _ := io.ReadAll(response.Body)
 				t.Fatalf("intake returned %s: %s", response.Status, detail)
 			}
-			output := e.ok("planner", "next", "--stage", "plan", "--runner", "laptop", "--json")
+			output := e.OK("planner", "next", "--stage", "plan", "--runner", "laptop", "--json")
 			var brief struct{ Item map[string]json.RawMessage }
 			if err := json.Unmarshal([]byte(output), &brief); err != nil {
 				t.Fatal(err)

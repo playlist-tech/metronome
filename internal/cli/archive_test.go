@@ -5,34 +5,35 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
 func TestArchiveCLIAndMCP(t *testing.T) {
-	e := newEnv(t)
-	e.ok("operator", "workstream", "create", "example")
-	file := e.file("backlog.json", map[string]any{"workstream": "example", "items": []flow.BacklogItem{{Ref: "ref", Title: "Old item", Owner: "operator"}}})
-	e.ok("operator", "backlog", "sync", file)
+	e := clienv.NewEnv(t)
+	e.OK("operator", "workstream", "create", "example")
+	file := e.File("backlog.json", map[string]any{"workstream": "example", "items": []flow.BacklogItem{{Ref: "ref", Title: "Old item", Owner: "operator"}}})
+	e.OK("operator", "backlog", "sync", file)
 	var result flow.Result
-	if text := e.ok("operator", "--request-id", "archive", "workstream", "archive", "example", "--json"); json.Unmarshal([]byte(text), &result) != nil || len(result.DroppedItems) != 1 {
+	if text := e.OK("operator", "--request-id", "archive", "workstream", "archive", "example", "--json"); json.Unmarshal([]byte(text), &result) != nil || len(result.DroppedItems) != 1 {
 		t.Fatal(text)
 	}
 	for _, args := range [][]string{{"workstream", "list", "--json"}, {"board", "--json"}} {
-		if text := e.ok("operator", args...); strings.Contains(text, `"name": "example"`) {
+		if text := e.OK("operator", args...); strings.Contains(text, `"name": "example"`) {
 			t.Fatal(text)
 		}
 	}
 	for _, args := range [][]string{{"workstream", "list", "--archived", "--json"}, {"board", "--archived", "--json"}, {"workstream", "show", "example", "--json"}} {
-		if text := e.ok("operator", args...); !strings.Contains(text, `"archived": true`) {
+		if text := e.OK("operator", args...); !strings.Contains(text, `"archived": true`) {
 			t.Fatal(text)
 		}
 	}
 	for _, args := range [][]string{{"workstream", "list", "--archived"}, {"board", "--archived"}} {
-		if text := e.ok("operator", args...); !strings.Contains(text, "archived") {
+		if text := e.OK("operator", args...); !strings.Contains(text, "archived") {
 			t.Fatal(text)
 		}
 	}
-	p := startMCP(t, e.deps(), "--server", e.url, "--as", "operator", "mcp")
+	p := startMCP(t, e.Deps(), "--server", e.URL, "--as", "operator", "mcp")
 	var work struct {
 		Workstreams []struct {
 			Name     string
@@ -52,12 +53,12 @@ func TestArchiveCLIAndMCP(t *testing.T) {
 	if item.Item.ID != "I1" || item.Item.Status != flow.ItemDropped {
 		t.Fatal(item)
 	}
-	e.ok("operator", "workstream", "unarchive", "example")
-	e.ok("operator", "backlog", "sync", file)
-	if text := e.ok("operator", "board", "--json"); !strings.Contains(text, `"id": "I2"`) {
+	e.OK("operator", "workstream", "unarchive", "example")
+	e.OK("operator", "backlog", "sync", file)
+	if text := e.OK("operator", "board", "--json"); !strings.Contains(text, `"id": "I2"`) {
 		t.Fatal(text)
 	}
-	text := e.ok("operator", "--request-id", "archive", "workstream", "archive", "example", "--json")
+	text := e.OK("operator", "--request-id", "archive", "workstream", "archive", "example", "--json")
 	if err := json.Unmarshal([]byte(text), &result); err != nil || !result.Duplicate || len(result.DroppedItems) != 1 || result.DroppedItems[0] != "I1" {
 		t.Fatal(text, err)
 	}
@@ -74,16 +75,16 @@ func TestArchiveCLIText(t *testing.T) {
 		{name: "multiple", items: []flow.BacklogItem{{Ref: "first", Title: "First", Owner: "operator"}, {Ref: "second", Title: "Second", Owner: "operator"}}, dropped: "I1, I2"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			e := newEnv(t)
-			e.ok("operator", "workstream", "create", "example")
+			e := clienv.NewEnv(t)
+			e.OK("operator", "workstream", "create", "example")
 			if len(test.items) > 0 {
-				file := e.file("backlog.json", map[string]any{"workstream": "example", "items": test.items})
-				e.ok("operator", "backlog", "sync", file)
+				file := e.File("backlog.json", map[string]any{"workstream": "example", "items": test.items})
+				e.OK("operator", "backlog", "sync", file)
 			}
-			if text := e.ok("operator", "workstream", "archive", "example"); text != "archive example; dropped items: "+test.dropped+"\n" {
+			if text := e.OK("operator", "workstream", "archive", "example"); text != "archive example; dropped items: "+test.dropped+"\n" {
 				t.Fatalf("archive output = %q", text)
 			}
-			if text := e.ok("operator", "workstream", "unarchive", "example"); text != "unarchive example\n" {
+			if text := e.OK("operator", "workstream", "unarchive", "example"); text != "unarchive example\n" {
 				t.Fatalf("unarchive output = %q", text)
 			}
 		})

@@ -15,6 +15,8 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -141,7 +143,7 @@ func TestServeStoredDispatcherTunesConcurrencyWithoutReclaim(t *testing.T) {
 		raw, _ := os.ReadFile(filepath.Join(dir, "submits"))
 		return strings.Fields(string(raw))
 	}
-	waitFor(t, func() bool { return fileExists(filepath.Join(dir, "R1.polls")) })
+	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polls")) })
 	var original flow.Run
 	if err := client.Get(t.Context(), "/v1/runs/R1", &original); err != nil {
 		t.Fatal(err)
@@ -162,7 +164,7 @@ func TestServeStoredDispatcherTunesConcurrencyWithoutReclaim(t *testing.T) {
 		}
 	}
 	set(flow.DispatcherPatch{Concurrency: new(3), SourcePatch: flow.SourcePatch{Every: new("1m")}}, []string{"R1"})
-	waitFor(t, func() bool { return len(submitted()) == 3 && fileExists(filepath.Join(dir, "R3.polls")) })
+	waitFor(t, func() bool { return len(submitted()) == 3 && clitest.FileExists(filepath.Join(dir, "R3.polls")) })
 	if got := remoteRestartRun(t, client, "R1"); got.Closed || got.ID != original.ID {
 		t.Fatalf("original run changed: %+v", got)
 	}
@@ -239,7 +241,7 @@ func TestServePendingRemoteUnconfirmedClosures(t *testing.T) {
 			if scenario == "started-submit-fails" || scenario == "invalid-submit-output" {
 				marker = "platform-task"
 			}
-			waitFor(t, func() bool { return fileExists(filepath.Join(dir, marker)) })
+			waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, marker)) })
 			runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--assigned")
 			if scenario == "non-resumable-shutdown" {
 				stop()
@@ -323,7 +325,7 @@ func TestDispatcherSetOutput(t *testing.T) {
 				runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
 				if outcome == "pending" || outcome == "applied_in_place" {
 					seedRemoteRestart(t, client, 1)
-					waitFor(t, func() bool { return fileExists(filepath.Join(dir, "polling")) })
+					waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "polling")) })
 				}
 				args := []string{"--server", client.BaseURL, "--as", client.Actor, "dispatcher", "set", "default", "build"}
 				switch outcome {
@@ -397,7 +399,7 @@ func testServeNonCancellablePendingCompletion(t *testing.T, outcome string) {
 	})
 	seedRemoteRestart(t, client, 2)
 	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
-	waitFor(t, func() bool { return fileExists(filepath.Join(dir, "polls")) })
+	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "polls")) })
 	var original []api.DispatcherView
 	if err := client.Get(t.Context(), "/v1/workstreams/default/dispatchers", &original); err != nil {
 		t.Fatal(err)
@@ -418,7 +420,7 @@ func testServeNonCancellablePendingCompletion(t *testing.T, outcome string) {
 		t.Fatalf("pending definition: %+v", pendingDefs)
 	}
 	raw, _ = os.ReadFile(filepath.Join(dir, "submits"))
-	if string(raw) != "R1\n" || fileExists(filepath.Join(dir, "signals")) {
+	if string(raw) != "R1\n" || clitest.FileExists(filepath.Join(dir, "signals")) {
 		t.Fatalf("drain interrupted or resubmitted: %q", raw)
 	}
 	for _, ev := range remoteRestartEvents(t, client) {
@@ -511,7 +513,7 @@ func TestServePendingSucceededPlanAndRelease(t *testing.T) {
 			if stage == "plan" {
 				seedRemotePlanRestart(t, client)
 			} else {
-				seedRelease(&env{t: t, dir: dir, url: client.BaseURL})
+				clienv.SeedRelease(&env{T: t, Dir: dir, URL: client.BaseURL})
 			}
 			runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--stage", stage, "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
 			var runID string

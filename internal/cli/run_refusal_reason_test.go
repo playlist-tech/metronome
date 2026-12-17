@@ -49,17 +49,17 @@ func (c refusalCase) run(t *testing.T, message string) (*env, flow.Run) {
 	t.Helper()
 	stage := askStages()[c.stage]
 	e := stage.setup(t)
-	real := e.http
-	e.http = &http.Client{Transport: refuseAt{next: real.Transport, suffix: c.suffix, status: c.status, code: c.code, message: message}}
+	real := e.HTTP
+	e.HTTP = &http.Client{Transport: refuseAt{next: real.Transport, suffix: c.suffix, status: c.status, code: c.code, message: message}}
 	verb, output := stage.outputVerb, stage.output
 	if c.verb != "" {
 		verb, output = c.verb, c.output
 	}
-	if out, code := e.run(stage.actor, stage.command(t, verb, output)...); code == 0 {
+	if out, code := e.Run(stage.actor, stage.command(t, verb, output)...); code == 0 {
 		t.Fatalf("refused close exited 0: %s", out)
 	}
-	e.http = real
-	run := e.runRecord(stage.runID)
+	e.HTTP = real
+	run := runRecord(e, stage.runID)
 	if !run.Closed {
 		t.Fatalf("refused run left open: %+v", run)
 	}
@@ -97,9 +97,9 @@ func TestRefusedCloseReasonNeverHoldsACredential(t *testing.T) {
 			if !strings.HasPrefix(run.GiveUpReason, c.prefix+": ") || !strings.Contains(run.GiveUpReason, "requires a role") {
 				t.Fatalf("give-up reason = %q", run.GiveUpReason)
 			}
-			seen := []string{run.GiveUpReason, e.ok("pat", "events")}
+			seen := []string{run.GiveUpReason, e.OK("pat", "events")}
 			if c.stage == 2 {
-				seen = append(seen, e.ok("refiner", "next", "--stage", "refine", "--runner", "laptop", "--item", "I1", "--json"))
+				seen = append(seen, e.OK("refiner", "next", "--stage", "refine", "--runner", "laptop", "--item", "I1", "--json"))
 			}
 			for _, text := range seen {
 				if strings.Contains(text, githubToken) || strings.Contains(text, runToken) {
@@ -114,7 +114,7 @@ func TestNextRefineBriefCarriesThePreviousRefusal(t *testing.T) {
 	const message = `new item owner "stranger" requires a workstream collaborator, owner or operator role`
 	c := refusalCases()[0]
 	e, _ := c.run(t, message)
-	out := e.ok("refiner", "next", "--stage", "refine", "--runner", "laptop", "--item", "I1", "--json")
+	out := e.OK("refiner", "next", "--stage", "refine", "--runner", "laptop", "--item", "I1", "--json")
 	var brief api.RefineBrief
 	if err := json.Unmarshal([]byte(out), &brief); err != nil || brief.History.PreviousRun != "R1" || brief.History.GiveUpReason != "refused refine decision: "+message {
 		t.Fatal(out, err)
@@ -128,7 +128,7 @@ func TestNextRefineBriefCarriesThePreviousRefusal(t *testing.T) {
 
 func TestRefineTextBriefStatesTheOwnerRule(t *testing.T) {
 	e := refineEnv(t, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: intp(1)})
-	text := e.ok("refiner", "next", "--stage", "refine", "--runner", "laptop", "--item", "I1")
+	text := e.OK("refiner", "next", "--stage", "refine", "--runner", "laptop", "--item", "I1")
 	for _, want := range []string{"owner: pat\n", "owner rule: keep the owner as it is unless there is a reason to change it", "workstream role (collaborator, owner or operator)", "same form as the owner line above"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("text brief lacks %q:\n%s", want, text)

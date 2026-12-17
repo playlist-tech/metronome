@@ -12,6 +12,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/instance"
 	"github.com/jystringfellow/metronome/internal/store"
@@ -42,7 +43,7 @@ func newPublisherEnv(t *testing.T) (*env, *flow.Engine) {
 	mustDispatch(t)(engine.AddCollaborator(t.Context(), "pat", "", "default", "lee"))
 	service := api.NewService()
 	service.Ready(engine, storage)
-	return &env{t: t, http: &http.Client{Transport: handlerTransport{service}}, dir: t.TempDir()}, engine
+	return &env{T: t, HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: service}}, Dir: t.TempDir()}, engine
 }
 
 func addChatPublisher(t *testing.T, engine *flow.Engine) {
@@ -67,28 +68,28 @@ func TestPublisherCLI(t *testing.T) {
 	for _, actor := range []string{"pat", "operator"} {
 		t.Run(actor, func(t *testing.T) {
 			env, engine := newPublisherEnv(t)
-			env.ok(actor, "publisher", "add", "default", "chat", "--command", "chat", "--every", "2m", "--batch", "20", "--github-owner", "example", "--param", "channel=team")
+			env.OK(actor, "publisher", "add", "default", "chat", "--command", "chat", "--every", "2m", "--batch", "20", "--github-owner", "example", "--param", "channel=team")
 			if p := storedChat(engine); p == nil || p.Command != "chat" || p.Every != "2m" || p.Batch != 20 || p.GitHubOwner != "example" || p.Params["channel"] != "team" || p.Paused {
 				t.Fatalf("added publisher: %+v", p)
 			}
-			text := env.ok(actor, "publisher", "list", "default")
+			text := env.OK(actor, "publisher", "list", "default")
 			if !strings.Contains(text, "NAME") || !strings.Contains(text, "chat  chat     channel=team  2m     20     example       false") {
 				t.Fatalf("publisher list:\n%s", text)
 			}
-			env.ok(actor, "publisher", "set", "default", "chat", "--batch", "5", "--no-params")
+			env.OK(actor, "publisher", "set", "default", "chat", "--batch", "5", "--no-params")
 			if p := storedChat(engine); p == nil || p.Batch != 5 || len(p.Params) != 0 || p.Every != "2m" || p.GitHubOwner != "example" {
 				t.Fatalf("set publisher: %+v", p)
 			}
-			env.ok(actor, "publisher", "pause", "default", "chat")
+			env.OK(actor, "publisher", "pause", "default", "chat")
 			if p := storedChat(engine); p == nil || !p.Paused {
 				t.Fatalf("paused publisher: %+v", p)
 			}
-			env.ok(actor, "publisher", "resume", "default", "chat")
+			env.OK(actor, "publisher", "resume", "default", "chat")
 			var views []flow.StoredPublisher
-			if err := json.Unmarshal([]byte(env.ok(actor, "publisher", "list", "default", "--json")), &views); err != nil || len(views) != 1 || views[0].Paused || views[0].Batch != 5 {
+			if err := json.Unmarshal([]byte(env.OK(actor, "publisher", "list", "default", "--json")), &views); err != nil || len(views) != 1 || views[0].Paused || views[0].Batch != 5 {
 				t.Fatalf("publisher list --json: %+v, %v", views, err)
 			}
-			env.ok(actor, "publisher", "remove", "default", "chat")
+			env.OK(actor, "publisher", "remove", "default", "chat")
 			if storedChat(engine) != nil {
 				t.Fatal("publisher not removed")
 			}
@@ -113,7 +114,7 @@ func TestPublisherCLIRefusals(t *testing.T) {
 		{"pat", []string{"publisher", "pause", "default", "board"}, "unknown publisher"},
 		{"pat", []string{"publisher", "add", "default", "other", "--command", "chat", "--github-owner", "acme"}, "command chat pins github_owner example"},
 	} {
-		if out, code := env.run(test.actor, test.args...); code == 0 || !strings.Contains(out, test.want) {
+		if out, code := env.Run(test.actor, test.args...); code == 0 || !strings.Contains(out, test.want) {
 			t.Errorf("%v: exit %d, %s", test.args, code, out)
 		}
 	}
@@ -126,7 +127,7 @@ func TestPublisherCLIRefusals(t *testing.T) {
 	}
 	for _, actor := range []string{"lee", "stranger"} {
 		for _, args := range writes {
-			if out, code := env.run(actor, args...); code != 1 || !strings.Contains(out, "owner or operator") {
+			if out, code := env.Run(actor, args...); code != 1 || !strings.Contains(out, "owner or operator") {
 				t.Errorf("%s %v: exit %d, %s", actor, args, code, out)
 			}
 		}
@@ -140,7 +141,7 @@ func TestPublisherCLIRefusals(t *testing.T) {
 	t.Setenv("METRONOME_TOKEN", claim.RunToken)
 	for _, args := range append(writes, []string{"publisher", "list", "default"}) {
 		var out bytes.Buffer
-		code := cli.RunWithDeps(t.Context(), append([]string{"--server", "http://127.0.0.1"}, args...), &out, &out, env.deps())
+		code := cli.RunWithDeps(t.Context(), append([]string{"--server", "http://127.0.0.1"}, args...), &out, &out, env.Deps())
 		if code == 0 || !strings.Contains(out.String(), "a run token") || strings.Contains(out.String(), claim.RunToken) {
 			t.Errorf("run token %v: exit %d, %s", args, code, out.String())
 		}
@@ -154,9 +155,9 @@ func TestMCPPublisherListMatchesCLI(t *testing.T) {
 	env, engine := newPublisherEnv(t)
 	addChatPublisher(t, engine)
 	mustDispatch(t)(engine.PausePublisher(t.Context(), "pat", "", "default", "chat"))
-	peer := startMCP(t, env.deps(), mcpArgs("reader")...)
+	peer := startMCP(t, env.Deps(), mcpArgs("reader")...)
 	list := peer.ok("list_publishers", map[string]any{"workstream": "default"}, nil)
-	cliList := env.ok("reader", "publisher", "list", "default", "--json")
+	cliList := env.OK("reader", "publisher", "list", "default", "--json")
 	if !reflect.DeepEqual(decodeAny(t, list), decodeAny(t, cliList)) {
 		t.Fatalf("list_publishers differs from the CLI:\nMCP: %s\nCLI: %s", list, cliList)
 	}
@@ -177,7 +178,7 @@ func TestMCPPublisherWriteGating(t *testing.T) {
 		if write {
 			args = mcpArgs("pat", "--write")
 		}
-		peer := startMCP(t, env.deps(), args...)
+		peer := startMCP(t, env.Deps(), args...)
 		result, err := peer.session.ListTools(t.Context(), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -314,8 +315,8 @@ func TestMCPPublisherWrites(t *testing.T) {
 					test.setup(t, engine)
 				}
 				var forms, posts atomic.Int32
-				transport := env.http.Transport
-				env.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				transport := env.HTTP.Transport
+				env.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.Method == http.MethodPost {
 						posts.Add(1)
 					}
@@ -349,7 +350,7 @@ func TestMCPPublisherWrites(t *testing.T) {
 				if variant == "no form" {
 					options = mcpClientOptions{}
 				}
-				peer := startMCPWith(t, env.deps(), options, mcpArgs(actor, "--write")...)
+				peer := startMCPWith(t, env.Deps(), options, mcpArgs(actor, "--write")...)
 				before := engine.LastSeq()
 				result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: test.tool, Arguments: test.args})
 				if err != nil {
@@ -395,7 +396,7 @@ func TestMCPPublisherValidation(t *testing.T) {
 	env, engine := newPublisherEnv(t)
 	addChatPublisher(t, engine)
 	var forms atomic.Int32
-	peer := startMCPWith(t, env.deps(), confirmingClient(t, func(*mcp.ElicitRequest) { forms.Add(1) }, nil), mcpArgs("pat", "--write")...)
+	peer := startMCPWith(t, env.Deps(), confirmingClient(t, func(*mcp.ElicitRequest) { forms.Add(1) }, nil), mcpArgs("pat", "--write")...)
 	base := func(extra map[string]any) map[string]any {
 		args := map[string]any{"workstream": "default", "name": "other", "command": "chat"}
 		for key, value := range extra {
@@ -443,7 +444,7 @@ func TestMCPPublisherRunTokenRefused(t *testing.T) {
 	}
 	t.Setenv("METRONOME_TOKEN", claim.RunToken)
 	before := engine.LastSeq()
-	peer := startMCP(t, env.deps(), "--server", "http://127.0.0.1", "mcp")
+	peer := startMCP(t, env.Deps(), "--server", "http://127.0.0.1", "mcp")
 	text := peer.fails("list_publishers", map[string]any{"workstream": "default"}, "a run token can only report, ask, submit, propose, drop or read its own run")
 	if strings.Contains(text, claim.RunToken) {
 		t.Fatal("run token echoed")

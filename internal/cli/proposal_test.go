@@ -17,6 +17,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/oidc"
 	"github.com/jystringfellow/metronome/internal/oidc/oidctest"
@@ -340,5 +341,5 @@ func proposalTestDeps(t *testing.T, proposal flow.Proposal, board api.Board) (cl
 			t.Fatal(err)
 		}
 	})
-	return cli.Deps{ConfigDir: t.TempDir(), Getenv: func(string) string { return "" }, HTTP: &http.Client{Transport: handlerTransport{h: handler}}}, &requests
+	return cli.Deps{ConfigDir: t.TempDir(), Getenv: func(string) string { return "" }, HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: handler}}}, &requests
 }

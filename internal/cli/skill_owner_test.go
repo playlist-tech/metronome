@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest"
 	"github.com/jystringfellow/metronome/internal/githubapp"
 	"github.com/jystringfellow/metronome/internal/instance"
 	"github.com/jystringfellow/metronome/internal/skill"
@@ -90,7 +91,7 @@ func skillAppFixtureAt(t *testing.T, installations map[string]string, apiURL str
 		_ = json.NewEncoder(w).Encode(map[string]any{"token": fmt.Sprintf("install-secret-%s-%d", owner, len(rec.requests)), "expires_at": time.Now().Add(time.Hour), "permissions": body.Permissions, "repository_selection": "selected", "repositories": repos})
 	}))
 	t.Cleanup(server.Close)
-	key, err := appKey()
+	key, err := clitest.AppKey()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,18 +5,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
 func TestSliceRetryLiftsTheParkedHold(t *testing.T) {
-	clock := newRunClock()
+	clock := clienv.NewRunClock()
 	e := newBriefEnvWithClock(t, clock)
-	e.ok("laptop", "next", "--runner", "laptop")
-	e.ok("laptop", "ask", "--run", "R1", "--type", "answer", "--question", "CSV or JSON?")
-	clock.advance(flow.DefaultConfig().AskTimeout + 30*time.Minute)
-	e.ok("pat", "tick")
+	e.OK("laptop", "next", "--runner", "laptop")
+	e.OK("laptop", "ask", "--run", "R1", "--type", "answer", "--question", "CSV or JSON?")
+	clock.Advance(flow.DefaultConfig().AskTimeout + 30*time.Minute)
+	e.OK("pat", "tick")
 	var ask flow.Flag
-	for _, f := range e.board().Flags {
+	for _, f := range e.Board().Flags {
 		if f.Ask == flow.AskAnswer {
 			ask = f
 		}
@@ -39,24 +40,24 @@ func TestSliceRetryLiftsTheParkedHold(t *testing.T) {
 		{"not held", "pat", []string{"slice", "retry", "I1.2", "--reason", "go"}, 1, "not parked and held"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if out, code := e.run(test.actor, test.args...); code != test.code || !strings.Contains(out, test.message) {
+			if out, code := e.Run(test.actor, test.args...); code != test.code || !strings.Contains(out, test.message) {
 				t.Fatal(code, out)
 			}
 		})
 	}
-	if out, code := e.run("cloud", "next", "--runner", "cloud", "--slice", "I1.1"); code == 0 || !strings.Contains(out, "I1.1 held: "+ask.ID) {
+	if out, code := e.Run("cloud", "next", "--runner", "cloud", "--slice", "I1.1"); code == 0 || !strings.Contains(out, "I1.1 held: "+ask.ID) {
 		t.Fatalf("next while held exited %d:\n%s", code, out)
 	}
 
-	if out := e.ok("pat", "slice", "retry", "I1.1", "--reason", "the owner is away; use CSV"); !strings.Contains(out, flow.EvSliceRetried) {
+	if out := e.OK("pat", "slice", "retry", "I1.1", "--reason", "the owner is away; use CSV"); !strings.Contains(out, flow.EvSliceRetried) {
 		t.Fatal(out)
 	}
-	for _, f := range e.board().Flags {
+	for _, f := range e.Board().Flags {
 		if f.ID == ask.ID {
 			t.Fatalf("retried ask still open: %+v", f)
 		}
 	}
-	if out := e.ok("cloud", "next", "--runner", "cloud", "--slice", "I1.1"); !strings.Contains(out, "claimed slice I1.1") {
+	if out := e.OK("cloud", "next", "--runner", "cloud", "--slice", "I1.1"); !strings.Contains(out, "claimed slice I1.1") {
 		t.Fatalf("next after the retry:\n%s", out)
 	}
 }

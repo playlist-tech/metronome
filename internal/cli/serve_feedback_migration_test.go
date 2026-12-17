@@ -8,6 +8,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/store"
 )
@@ -15,7 +16,7 @@ import (
 func TestServeMovesOpenSlicesOfAPreRuleLogOntoAnyTimeFeedbackRuleAndARestartMovesNothingMore(t *testing.T) {
 	ctx := t.Context()
 	original := store.NewMemory()
-	first, err := flow.NewEngine(ctx, operatedConfig(), original, nil)
+	first, err := flow.NewEngine(ctx, clienv.OperatedConfig(), original, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

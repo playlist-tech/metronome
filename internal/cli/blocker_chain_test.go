@@ -7,14 +7,15 @@ import (
 	"time"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/store"
 )
 
 func TestBoardAndListWorkShowTheBlockerChain(t *testing.T) {
 	ctx := t.Context()
-	clock := newRunClock()
-	eng, err := flow.NewEngine(ctx, operatedConfig(), store.NewMemory(), clock.Now)
+	clock := clienv.NewRunClock()
+	eng, err := flow.NewEngine(ctx, clienv.OperatedConfig(), store.NewMemory(), clock.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,16 +33,16 @@ func TestBoardAndListWorkShowTheBlockerChain(t *testing.T) {
 		check(eng.StartPlan(ctx, "pat", "", "", id))
 		check(eng.ApprovePlan(ctx, "pat", "", id, nil))
 	}
-	clock.advance(time.Hour)
+	clock.Advance(time.Hour)
 	check(eng.Claim(ctx, "runner", "", "runner", "", "I1.1"))
-	clock.advance(2 * time.Hour)
+	clock.Advance(2 * time.Hour)
 
-	e := &env{t: t, http: &http.Client{Transport: handlerTransport{api.Handler(eng)}}, dir: t.TempDir(), clock: clock}
-	board := e.board()
+	e := &env{T: t, HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: api.Handler(eng)}}, Dir: t.TempDir(), Clock: clock}
+	board := e.Board()
 	if len(board.Blockers) != 4 {
 		t.Fatalf("blockers = %+v", board.Blockers)
 	}
-	text := e.ok("pat", "board")
+	text := e.OK("pat", "board")
 	for _, line := range []string{
 		"I1.2: blocked by slice I1.1 waiting for its run to finish, owner pat, last moved 2h0m0s ago, 2 slices waiting behind it",
 		"I1.3: blocked by slice I1.1 waiting for its run to finish, owner pat, last moved 2h0m0s ago, 2 slices waiting behind it",
@@ -53,7 +54,7 @@ func TestBoardAndListWorkShowTheBlockerChain(t *testing.T) {
 		}
 	}
 
-	p := startMCP(t, e.deps(), mcpArgs("pat")...)
+	p := startMCP(t, e.Deps(), mcpArgs("pat")...)
 	var work struct {
 		Slices []struct {
 			ID      string             `json:"id"`
