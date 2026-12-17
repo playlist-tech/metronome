@@ -89,6 +89,10 @@ func (s *State) holdAsks(sl *Slice) []Flag {
 		if flag.Closed || flag.withdrawn || (flag.Subject != subject && !parentHold) {
 			continue
 		}
+		// A red base cannot block rework for conflicts, a stale base or review changes; checks rework has its own stop.
+		if sl.BaseRed != nil && flag.ID == sl.BaseRed.FlagID && !checksRework(sl.ReworkReason) {
+			continue
+		}
 		switch flag.Ask {
 		case AskDecide, AskAnswer, AskApprove, AskVerify:
 			asks = append(asks, *flag)

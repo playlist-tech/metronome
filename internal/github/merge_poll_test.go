@@ -221,6 +221,10 @@ type checksPollFixture struct {
 	rollup, nodes string
 	response      []byte
 	unavailable   bool
+	baseNodes     string
+	baseHead      string
+	baseError     error
+	baseReads     int
 	approved      bool
 	draft         bool
 	conflicting   bool
@@ -229,6 +233,7 @@ type checksPollFixture struct {
 	engine        *flow.Engine
 	merges        *fakeMerges
 	poller        github.Poller
+	gh            github.GH
 }
 
 const buildFailureAt = "2026-12-01T09:00:00Z"
@@ -261,6 +266,17 @@ func newChecksPollFixture(t *testing.T) *checksPollFixture {
 			}
 			return fmt.Appendf(nil, `[{"number":7,"reviewDecision":"","headRefOid":%q,"state":%q,"isDraft":%t,"mergeable":%q,"mergeStateStatus":%q,"statusCheckRollup":[%s],"reviews":[%s]}]`, fixture.head, state, fixture.draft, mergeable, mergeState, fixture.rollup, reviews), nil
 		case "graphql":
+			if strings.Contains(strings.Join(args, " "), "baseRef{") {
+				fixture.baseReads++
+				if fixture.baseError != nil {
+					return nil, fixture.baseError
+				}
+				base := fixture.baseHead
+				if base == "" {
+					base = baseHeadSHA
+				}
+				return baseNodesPage(fixture.head, base, fixture.baseNodes), nil
+			}
 			if fixture.unavailable {
 				return nil, fmt.Errorf("read failed: ghs_%s\n", strings.Repeat("x", 36))
 			}
@@ -276,7 +292,9 @@ func newChecksPollFixture(t *testing.T) *checksPollFixture {
 	source := struct {
 		branchOnlySource
 		github.RequiredCheckReader
-	}{branchOnlySource{gh}, gh}
+		github.BaseCheckReader
+	}{branchOnlySource{gh}, gh, gh}
+	fixture.gh = gh
 	reviews := settledReviews(&github.Snapshot{})
 	reviews.head = func() string { return fixture.head }
 	fixture.poller = github.Poller{Client: mergePollClient(fixture.engine), Source: source, Merges: fixture.merges, Now: now,
