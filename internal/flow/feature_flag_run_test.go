@@ -920,3 +920,27 @@ func TestFeatureFlagRolloutPlanNamesItsVariations(t *testing.T) {
 		wantCode(t, err, flow.CodeInvalid)
 	}
 }
+
+func TestFeatureFlagRolloutVariationLimitMatchesTheCreateRequest(t *testing.T) {
+	h := newHarness(t, nil)
+	// 50 two-byte characters is 100 bytes: the most a create request takes.
+	widest := strings.Repeat("é", 50)
+	rollout := &flow.RolloutPlan{Flag: "new-export", Variations: []string{"off", widest}}
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat", Rollout: rollout}}))
+	got := h.item("I1").Rollout
+	if got == nil || len(got.Variations) != 2 || got.Variations[1] != widest {
+		t.Fatalf("rollout = %+v", got)
+	}
+	request := flow.FeatureFlagRequest{Action: flow.FeatureFlagCreate, IdempotencyKey: "I1/create", Key: got.Flag, Variations: got.Variations}
+	if err := request.Validate(); err != nil {
+		t.Fatalf("create request from an accepted rollout: %v", err)
+	}
+	// 51 two-byte characters is 51 characters but 102 bytes: the request refuses
+	// it, so intake must too.
+	over := strings.Repeat("é", 51)
+	if err := (flow.FeatureFlagRequest{Action: flow.FeatureFlagCreate, IdempotencyKey: "I2/create", Key: "f", Variations: []string{"off", over}}).Validate(); err == nil {
+		t.Fatal("create request accepted a 102-byte variation")
+	}
+	_, err := h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-2", Title: "Export", Owner: "pat", Rollout: &flow.RolloutPlan{Flag: "f", Variations: []string{"off", over}}}})
+	wantCode(t, err, flow.CodeInvalid)
+}

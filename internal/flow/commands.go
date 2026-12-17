@@ -302,8 +302,8 @@ func normaliseRollout(ref string, plan *RolloutPlan) (*RolloutPlan, error) {
 		return nil, fail(CodeInvalid, "backlog item %q rollout names no variations or between 2 and %d", ref, maxFeatureFlagVariations)
 	}
 	for i, variation := range plan.Variations {
-		if err := checkRolloutField(ref, "variation", variation, 100); err != nil {
-			return nil, err
+		if checkFeatureFlagText("variation", variation, 100) != nil {
+			return nil, fail(CodeInvalid, "backlog item %q rollout variation must be single-line text without control characters of at most 100 bytes", ref)
 		}
 		if strings.TrimSpace(variation) == "" || slices.Contains(plan.Variations[:i], variation) {
 			return nil, fail(CodeInvalid, "backlog item %q rollout variations must be distinct and not empty", ref)

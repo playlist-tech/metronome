@@ -493,7 +493,7 @@ visible. If duplicate PRs appear, the second opener drops its run and explains o
 On every listed item that is not done or dropped, intake also follows the source's `rollout` plan, adding,
 changing or removing it, so deploy and release briefs carry the current plan. A rollout field must be
 single-line text (`flag` at most 200 characters; `health_check`, `observation` and `rollback` at most 500; at
-most 20 nonempty `audiences` of at most 200; none or 2 to 20 distinct nonempty `variations` of at most 100), or
+most 20 nonempty `audiences` of at most 200; none or 2 to 20 distinct nonempty `variations` of at most 100 bytes), or
 the intake is refused.
 
 An owner revision takes precedence over source criteria. `metronome criteria revise ITEM --revision N

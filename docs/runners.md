@@ -3333,7 +3333,7 @@ several merged items. The brief lists each of them:
 `rollout` is present when the backlog item carries a `rollout` object (`flag`, `audiences`, `variations`,
 `health_check`, `observation`, `rollback`). Its fields are single-line text without control characters: `flag` at most 200
 characters, `health_check`, `observation` and `rollback` at most 500, at most 20 nonempty `audiences` of at
-most 200 each, and none or 2 to 20 distinct nonempty `variations` of at most 100 each; intake refuses anything else, and an object with every field empty is stored as no plan. Intake
+most 200 each, and none or 2 to 20 distinct nonempty `variations` of at most 100 bytes each; intake refuses anything else, and an object with every field empty is stored as no plan. Intake
 follows the source's rollout on every item that has not finished, including deploying and releasing items, so
 a brief always carries the source's current plan. The release brief carries the same `item.rollout` and a
 `links` list. The text form prints the repositories, each PR with its merge commit, the rollout plan and the

@@ -5060,7 +5060,7 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   change reporting `foreign` or `segment` is recorded `failed`, naming the provider. A `done` read reporting
   `foreign` has its `state` replaced with `cannot be summarised as audience and percentage`.
 - Variations: an item's rollout plan may name `variations`, none or between 2 and 20 distinct nonempty names of at
-  most 100 characters, and a `create` queued for that flag carries them, so create can set up more than two.
+  most 100 bytes, and a `create` queued for that flag carries them, so create can set up more than two.
 - Idempotency: every request carries an idempotency key. The provider applies a request once per key: repeating the
   same key with the same arguments returns the first result with no second effect, and the same key with different
   arguments is refused as `failed` with no effect.
