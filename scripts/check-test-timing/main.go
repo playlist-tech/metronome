@@ -61,7 +61,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	} else {
-		cmd := exec.Command("go", append([]string{"test", "-race", "-json"}, packages...)...)
+		cmd := exec.Command("go", append([]string{"test", "-race", "-count=1", "-json"}, packages...)...)
 		cmd.Stderr = stderr
 		out, err := cmd.StdoutPipe()
 		if err != nil {

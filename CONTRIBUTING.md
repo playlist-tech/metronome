@@ -162,6 +162,19 @@ CI runs the full suite. Leave the Postgres-backed store tests, browser board tes
 `internal/cli` race suite to CI. Every CI job must be green before merge.
 [README.md](README.md#developing) covers the board UI and browser tests.
 
+`go test` gives each package 10 minutes before it panics with `test timed out`. When a change adds tests or
+test setup to a large package such as `internal/cli`, check how long each package takes:
+
+```sh
+go run ./scripts/check-test-timing                  # runs go test -race -count=1 -json ./...
+go run ./scripts/check-test-timing ./internal/cli   # runs it for the named packages only
+go run ./scripts/check-test-timing -input test.json # reads a saved go test -json stream instead
+```
+
+It prints the slowest packages by their package-level `elapsed` and exits non-zero when any package takes
+longer than 7 minutes (`-limit` changes the bound) or when `go test` fails. Keep packages under the limit by
+sharing or shrinking per-test setup, such as fixture keys and long-lived services, not by raising the timeout.
+
 ### Hand-written PRs
 
 Changes written by hand are welcome too. Open an issue first. Then push a branch to your configured fork or upstream, open the upstream PR
