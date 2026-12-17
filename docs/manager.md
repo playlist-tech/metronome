@@ -175,7 +175,9 @@ rules: the `log` patterns in `.metronome/checks.json` on the default branch whos
 per-repository rules the check provider reads (see [SPEC section 7](../SPEC.md)). A job with no such pattern falls back
 to lines beginning with `--- FAIL:` after any Actions timestamp and indentation. A row reports `no failure-signature
 lines in the log` when the job's patterns matched nothing, and `no --- FAIL: lines in the log` when the fallback did.
-If the rules file cannot be read or decoded, the command files nothing. The command never adds a signature: an agent
+If the rules file cannot be decoded (unknown fields, more than one JSON value, an invalid rule) or is otherwise
+unreadable, the command files nothing. A permission-denied (HTTP 403) rules read, for example when the installation
+lacks Contents read, instead degrades to the `--- FAIL:` scan and records a per-run note. The command never adds a signature: an agent
 may propose one in a pull request to that file, and it applies once merged. A row reports an unavailable log when retrieval fails, for example
 if the log expired or was deleted, the token lacks Actions read, GitHub's log host is unreachable through
 network egress, or `gh` is too old.
