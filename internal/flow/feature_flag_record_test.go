@@ -27,7 +27,7 @@ func TestPlanFeatureFlagIsRecordedOnTheItemAndItsPlannedReleaseAndFollowsTheLate
 	p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
 
 	recorded := p.h.item("I1").FeatureFlag
-	if recorded == nil || recorded.Key != "new-checkout" || recorded.Project != "web" || recorded.Owner != "pat" || recorded.State != "" || recorded.RecordedBy != "pat" || recorded.RecordedAt.IsZero() || p.h.item("I1").ProposedFeatureFlag != nil {
+	if recorded == nil || recorded.Key != "new-checkout" || recorded.Project != "" || recorded.Owner != "pat" || recorded.State != "" || recorded.RecordedBy != "pat" || recorded.RecordedAt.IsZero() || p.h.item("I1").ProposedFeatureFlag != nil {
 		t.Fatalf("item record = %+v", recorded)
 	}
 	r := p.h.release(p.h.item("I1").PlannedRelease)
@@ -189,7 +189,7 @@ func TestPlannedReleaseKeepsItsFirstFeatureFlagAndReapprovalKeepsTheKnownState(t
 	before, _ := json.Marshal(p.h.release(releaseID).FeatureFlag)
 	var after []byte
 	p.h.eng = p.h.reload()
-	p.h.eng.View(func(s *flow.State) { after, _ = json.Marshal(s.PlannedReleases[releaseID].FeatureFlag) })
+	after, _ = json.Marshal(p.h.release(releaseID).FeatureFlag)
 	if string(before) != string(after) {
 		t.Fatalf("replay gave %s, want %s", after, before)
 	}
@@ -341,4 +341,91 @@ func TestSentBackPlanMemberNoLongerSuppliesItsPlannedReleasesFeatureFlag(t *test
 		}
 		replayed(t, p, releaseID)
 	})
+}
+
+func TestPlanGateLeavesAFeatureFlagItsProposerCannotChooseToTheOwner(t *testing.T) {
+	propose := func(t *testing.T, featureFlag *flow.FeatureFlagDeclaration) *harness {
+		t.Helper()
+		h := permissionHarness(t)
+		h.ok(h.eng.SetPlanGate(ctx(), "operator", "", "team", flow.PlanGate{Approval: "never"}))
+		claimed := h.ok(h.eng.ClaimPlan(ctx(), "sam", "", "planner", "team", "I2"))
+		claim, _ := flow.PlanClaimFrom(claimed)
+		grant, err := h.eng.RunGrant(claimed.RunToken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		specs := []flow.SliceSpec{{Title: "API", Repo: "acme/app", Approvers: []string{"rev"}}}
+		h.ok(h.eng.ProposeRunPlanWithFeatureFlag(flow.WithRunGrant(ctx(), grant), "sam", "", claim.RunID, "I2", specs, nil, nil, featureFlag, false))
+		return h
+	}
+	t.Run("a declared flag waits for a person", func(t *testing.T) {
+		h := propose(t, &flow.FeatureFlagDeclaration{Key: "new-checkout", Project: "web"})
+		if it := h.item("I2"); it.Status != flow.ItemPlanning || it.AutoApproval != nil || it.FeatureFlag != nil || it.ProposedFeatureFlag == nil {
+			t.Fatalf("I2 = %s auto=%+v flag=%+v; want the plan waiting for its owner with the flag still proposed", it.Status, it.AutoApproval, it.FeatureFlag)
+		}
+		if question := h.openFlagQuestion("I2", flow.AskApprove); !strings.Contains(question, `records feature_flag "new-checkout" in project "web"`) {
+			t.Fatalf("the approval ask does not name the flag and its project: %q", question)
+		}
+		h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I2", nil))
+		if record := h.item("I2").FeatureFlag; record == nil || record.Key != "new-checkout" || record.RecordedBy != "pat" {
+			t.Fatalf("record = %+v after the owner approved", record)
+		}
+	})
+	t.Run("a plan without a flag is approved by the gate", func(t *testing.T) {
+		h := propose(t, nil)
+		if it := h.item("I2"); it.Status != flow.ItemExecuting || it.AutoApproval == nil {
+			t.Fatalf("I2 = %s auto=%+v; want the plan gate to approve it", it.Status, it.AutoApproval)
+		}
+	})
+}
+
+func TestPlanFeatureFlagWithoutAProjectTakesTheProvidersProjectWhenQueued(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtSliceMerged), Environments: &[]string{"staging"}},
+	})
+	p.h.ok(proposeWithFeatureFlag(p, nil, &flow.FeatureFlagDeclaration{Key: "new-checkout"}))
+	p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+	if record := p.h.item("I1").FeatureFlag; record == nil || record.Project != "" {
+		t.Fatalf("record = %+v; want no project stored when the plan names none", record)
+	}
+	params := map[string]string{"project": "shop"}
+	p.h.ok(p.h.eng.SetPublisher(ctx(), "owner", "", "default", "flags", flow.PublisherPatch{SourcePatch: flow.SourcePatch{Params: &params}}))
+	p.h.ok(p.h.eng.PRMerged(ctx(), "github", "", p.h.claimAndApprove(), ""))
+	p.mode("linked")
+	if p.run() != 1 {
+		t.Fatal("the change was not reported")
+	}
+	run := p.runs()["FF1"]
+	if run.Request.Project != "shop" || run.Refused != "" || !run.Result.Succeeded() {
+		t.Fatalf("run = %+v; want it queued for and run against the re-bound project", run)
+	}
+	p.wantNoSecret()
+}
+
+func TestPlannedReleaseShowsItsMembersCurrentFeatureFlag(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{})
+	p.h.ok(proposeWithFeatureFlag(p, nil, &flow.FeatureFlagDeclaration{Key: "new-checkout"}))
+	p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+	p.h.ok(p.h.eng.CreatePlannedRelease(ctx(), "pat", "", flow.CreateReleaseRequest{Workstream: "default", Items: []string{"I1"},
+		ReleaseSpec: flow.ReleaseSpec{Name: "Checkout", Owner: "pat", Hypothesis: "a faster checkout sells more"}}))
+	releaseID := p.h.item("I1").PlannedRelease
+	if got := p.h.release(releaseID).FeatureFlag; got == nil || got.Key != "new-checkout" {
+		t.Fatalf("release record = %+v, want the member's new-checkout", got)
+	}
+	p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", "I1", "rework the slices"))
+	p.h.ok(p.h.eng.ProposePlanWithFeatureFlag(ctx(), "test", "", "I1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, nil, "", nil, &flow.FeatureFlagDeclaration{Key: "new-basket"}))
+	p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+	if p.h.item("I1").PlannedRelease != releaseID {
+		t.Fatalf("I1 left %s", releaseID)
+	}
+	got := p.h.release(releaseID).FeatureFlag
+	if got == nil || *got != *p.h.item("I1").FeatureFlag || got.Key != "new-basket" {
+		t.Fatalf("release record = %+v, want I1's re-approved %+v", got, p.h.item("I1").FeatureFlag)
+	}
+	var listed []flow.PlannedRelease
+	p.h.eng.View(func(s *flow.State) { listed = s.PlannedReleasesIn("default") })
+	if len(listed) != 1 || listed[0].FeatureFlag == nil || listed[0].FeatureFlag.Key != "new-basket" {
+		t.Fatalf("listed releases = %+v", listed)
+	}
+	p.wantNoSecret()
 }

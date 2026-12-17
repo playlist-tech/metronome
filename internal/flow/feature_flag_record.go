@@ -2,6 +2,7 @@ package flow
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -74,20 +75,41 @@ func (d *decider) declareFeatureFlag(it *Item, declared *FeatureFlagDeclaration)
 	return nil
 }
 
-// recordFeatureFlag records the approved plan's feature_flag on the item, taking the provider project from the
-// workstream's bound provider when the plan names none.
-func (d *decider) recordFeatureFlag(it *Item) {
-	declared, ok := d.planFeatureFlags[it.ID]
-	if !ok {
-		declared = it.ProposedFeatureFlag
+// proposedFeatureFlag is the feature_flag the item's pending plan declares, including one this decision proposes.
+func (d *decider) proposedFeatureFlag(it *Item) *FeatureFlagDeclaration {
+	if declared, ok := d.planFeatureFlags[it.ID]; ok {
+		return declared
 	}
+	return it.ProposedFeatureFlag
+}
+
+// proposedFeatureFlagText names the declared flag and the provider project it resolves to in the plan's approval ask.
+func (d *decider) proposedFeatureFlagText(it *Item) string {
+	declared := d.proposedFeatureFlag(it)
+	if declared == nil {
+		return ""
+	}
+	project := "the provider's bound project"
+	if declared.Project != "" {
+		project = fmt.Sprintf("project %q", declared.Project)
+	} else if ws := d.s.Workstreams[it.Workstream]; ws != nil && ws.featureFlagPublisher() != nil && ws.featureFlagPublisher().Params["project"] != "" {
+		project = fmt.Sprintf("the provider's bound project %q", ws.featureFlagPublisher().Params["project"])
+	}
+	owner := declared.Owner
+	if owner == "" {
+		owner = it.Owner
+	}
+	return fmt.Sprintf(" Approving it records feature_flag %q in %s, owned by %s, for the workstream's feature_flag actions.", declared.Key, project, owner)
+}
+
+// recordFeatureFlag records the approved plan's feature_flag on the item. A project is recorded only when the plan
+// names one; otherwise each action takes the bound provider's project when it is queued.
+func (d *decider) recordFeatureFlag(it *Item) {
+	declared := d.proposedFeatureFlag(it)
 	if declared == nil {
 		return
 	}
 	flag := *declared
-	if ws := d.s.Workstreams[it.Workstream]; flag.Project == "" && ws != nil && ws.featureFlagPublisher() != nil {
-		flag.Project = ws.featureFlagPublisher().Params["project"]
-	}
 	d.emit(EvFeatureFlagRecorded, featureFlagRecorded{ItemID: it.ID, FeatureFlagDeclaration: flag})
 	if d.featureFlagRecords == nil {
 		d.featureFlagRecords = map[string]FeatureFlagDeclaration{}
@@ -117,9 +139,6 @@ func (s *State) applyFeatureFlagRecorded(e Event) error {
 	}
 	record := FeatureFlagRecord{Key: p.Key, Project: p.Project, Owner: p.Owner, RecordedBy: e.Actor, RecordedAt: e.At}
 	it.FeatureFlag, it.ProposedFeatureFlag = carryFeatureFlagState(record, it.FeatureFlag), nil
-	if r := s.PlannedReleases[it.PlannedRelease]; r != nil && (r.FeatureFlag == nil || r.FeatureFlag.Key == record.Key) {
-		r.FeatureFlag = carryFeatureFlagState(record, r.FeatureFlag)
-	}
 	return nil
 }
 
@@ -133,8 +152,8 @@ func carryFeatureFlagState(record FeatureFlagRecord, current *FeatureFlagRecord)
 	return &record
 }
 
-// updateFeatureFlagRecords carries a done action's state and link, and who reported it and when, onto the records
-// of its item and that item's planned release that name the action's key.
+// updateFeatureFlagRecords carries a done action's state and link, and who reported it and when, onto its item's
+// record when that names the action's key.
 func (s *State) updateFeatureFlagRecords(run *FeatureFlagRun, e Event) {
 	if run.Result == nil || !run.Result.Succeeded() {
 		return
@@ -158,7 +177,16 @@ func (s *State) updateFeatureFlagRecords(run *FeatureFlagRun, e Event) {
 		return
 	}
 	it.FeatureFlag = update(it.FeatureFlag)
-	if r := s.PlannedReleases[it.PlannedRelease]; r != nil {
-		r.FeatureFlag = update(r.FeatureFlag)
+}
+
+// releaseFeatureFlag is the feature_flag a planned release shows: a copy of the record of its first current member
+// that has one.
+func (s *State) releaseFeatureFlag(r *PlannedRelease) *FeatureFlagRecord {
+	for _, m := range r.Members {
+		if member := s.Items[m.ItemID]; member != nil && member.FeatureFlag != nil {
+			record := *member.FeatureFlag
+			return &record
+		}
 	}
+	return nil
 }

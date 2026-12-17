@@ -442,17 +442,24 @@ func (s *State) PlannedRelease(id string) (PlannedRelease, bool) {
 	if r == nil {
 		return PlannedRelease{}, false
 	}
-	return r.clone(), true
+	return s.releaseView(r), true
 }
 
 func (s *State) PlannedReleasesIn(workstream string) []PlannedRelease {
 	out := []PlannedRelease{}
 	for _, r := range s.sortedPlannedReleases() {
 		if workstream == "" || r.Workstream == workstream {
-			out = append(out, r.clone())
+			out = append(out, s.releaseView(r))
 		}
 	}
 	return out
+}
+
+// releaseView is a copy of r with the feature_flag its current members give it.
+func (s *State) releaseView(r *PlannedRelease) PlannedRelease {
+	c := r.clone()
+	c.FeatureFlag = s.releaseFeatureFlag(r)
+	return c
 }
 
 func (r *PlannedRelease) clone() PlannedRelease {
@@ -1172,10 +1179,6 @@ func (s *State) addReleaseMember(r *PlannedRelease, itemID string, sliceIDs []st
 	}
 	r.Members = append(r.Members, ReleaseMember{ItemID: itemID, SliceIDs: slices.Clone(sliceIDs), JoinedAt: at, AfterStart: r.started(), ViaPlan: viaPlan})
 	it.PlannedRelease, it.ProposedRelease = r.ID, nil
-	if it.FeatureFlag != nil && r.FeatureFlag == nil {
-		record := *it.FeatureFlag
-		r.FeatureFlag = &record
-	}
 	ids := sliceIDs
 	if len(ids) == 0 {
 		ids = it.Slices
@@ -1199,33 +1202,6 @@ func (s *State) withdrawPlannedMembership(it *Item) {
 	}
 	r.Members = slices.DeleteFunc(r.Members, func(m ReleaseMember) bool { return m.ItemID == it.ID })
 	it.PlannedRelease = ""
-	s.rederiveReleaseFeatureFlag(r)
-}
-
-// rederiveReleaseFeatureFlag keeps the release's feature_flag while a current member still carries its key, and
-// otherwise records a copy of the first current member's flag, or none, so the record never outlives its member.
-func (s *State) rederiveReleaseFeatureFlag(r *PlannedRelease) {
-	if r.FeatureFlag == nil {
-		return
-	}
-	var first *FeatureFlagRecord
-	for _, m := range r.Members {
-		member := s.Items[m.ItemID]
-		if member == nil || member.FeatureFlag == nil {
-			continue
-		}
-		if member.FeatureFlag.Key == r.FeatureFlag.Key {
-			return
-		}
-		if first == nil {
-			first = member.FeatureFlag
-		}
-	}
-	r.FeatureFlag = nil
-	if first != nil {
-		record := *first
-		r.FeatureFlag = &record
-	}
 }
 
 func (s *State) applyRollout(e Event, r *PlannedRelease, p rolloutStepReported) error {

@@ -5171,20 +5171,27 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   control characters or run credentials, at most 200 bytes (100 for `owner`). The owner defaults to the item
   owner, and another owner needs a role in the workstream when sign-in is on. An amend cannot declare one. The
   declaration is held on the proposal and recorded only when that plan is approved, by hand or by the plan gate,
-  as `feature_flag_recorded` with who approved it and when. A later approved plan that declares none leaves the
+  as `feature_flag_recorded` with who approved it and when. The plan approval ask names the flag's key, the
+  project it resolves to and its owner. Like a tagged release, the plan gate approves a plan that declares a
+  `feature_flag` only when the actor proposing it could add the item to a release directly (with sign-in on, the
+  item owner or an instance operator); otherwise the plan waits for a person, so a planner cannot choose which
+  provider flag the workstream's actions read and change unreviewed. A later approved plan that declares none leaves the
   record as it is. Declining, dropping or parking the proposal clears its declaration, so `proposed_feature_flag`
   is shown only while that proposal is pending.
-- Record: the item's `feature_flag` holds `key`, `project` (the bound provider's `project` param when the plan
-  names none), `owner`, `state`, `link`, `recorded_by` and `recorded_at`; when the item is in a planned release,
-  the release holds the same record, including when the item joins it later. A planned release holds one record:
-  the first one recorded on it stays, and a member recording another key leaves it unchanged. Recording the same
-  key again, on the item or its release, keeps the known `state`, `link`, `action`, `updated_by` and `updated_at`.
-  An item with no rollout `flag` uses the recorded key, and its project, for its feature_flag actions. A declared
+- Record: the item's `feature_flag` holds `key`, `project` (only when the plan names one), `owner`, `state`,
+  `link`, `recorded_by` and `recorded_at`. A planned release stores no record of its own: whenever it is read,
+  its `feature_flag` is a copy of the record of its first current member that has one, so it follows members
+  that join, leave, are sent back or are re-approved with another key. Recording the same key again on an item
+  keeps the known `state`, `link`, `action`, `updated_by` and `updated_at`. An item with no rollout `flag` uses
+  the recorded key for its feature_flag actions, with the recorded project when the plan named one and otherwise
+  the bound provider's `project` param at the time each action is queued, so re-binding the provider's project
+  does not refuse work already in progress. A declared
   project never redirects the provider: a queued action whose project is not the bound provider's `project`
   param is refused before the provider is called, recorded as `refused` on its `feature_flag_reported` event.
 - Latest state: each done action on the record's key, reported as `feature_flag_reported`, sets `state` and `link`
   when the result gives them, and `action`, `updated_by` and `updated_at` to the action and who reported it and
-  when, on the item and its planned release. A failed, refused or stopped action leaves the record unchanged.
+  when, on the item, and so on a planned release that shows it. A failed, refused or stopped action leaves the
+  record unchanged.
   The provider credential never appears in the record, because a result holding it is replaced by a failed one.
 - Shown: the record is in `/v1/board` and `/v1/releases` items and releases, `item.feature_flag` in every brief,
   `metronome board` and `metronome status ITEM` (text and `--json`), and MCP `list_work` items. The field is

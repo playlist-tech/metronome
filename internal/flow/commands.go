@@ -984,6 +984,7 @@ func (d *decider) proposePlan(it *Item, slices []SliceSpec, decisions []PlanDeci
 		question += fmt.Sprintf(" Runner %s proposed it under run %s.", d.s.Runs[runID].RunnerID, runID)
 	}
 	question += d.proposedReleaseText(it)
+	question += d.proposedFeatureFlagText(it)
 	personalProposal := source == proposalHand || source == proposalClaimant
 	if personalProposal {
 		question += fmt.Sprintf(" %s proposed it and cannot approve or decline it.", d.actor)

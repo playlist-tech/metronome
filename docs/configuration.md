@@ -2008,12 +2008,15 @@ A plan may declare one feature flag, or none, beside its slices:
 {"slices": [{"title": "Checkout", "repo": "acme/app"}], "feature_flag": {"key": "new-checkout", "project": "web", "owner": "pat"}}
 ```
 
-`key` is required; `project` defaults to the provider's `project` param and `owner` to the item owner. An action
-whose project is not the provider's bound `project` param is refused before the provider is called. When the
-plan is approved, the flag is recorded on the item, and on its planned release when it has one, as a
-`feature_flag_recorded` event. A planned release keeps the first flag recorded on it; recording the same key again
-keeps its known state and link. Each done action on that key updates the recorded `state` and `link`, with who
-reported it and when. The record appears as `feature_flag` in `/v1/board`, `/v1/releases`, every brief's `item`,
+`key` is required and `owner` defaults to the item owner. `project` is recorded only when the plan names one;
+otherwise each action takes the provider's `project` param when it is queued, so changing that param does not
+break items already in progress. An action whose project is not the provider's bound `project` param is refused
+before the provider is called. With sign-in on, the plan gate approves a plan that declares a flag only when its
+proposer is the item owner or an instance operator; otherwise the plan waits for a person, and its approval ask
+names the flag's key, project and owner. When the plan is approved, the flag is recorded on the item as a
+`feature_flag_recorded` event; recording the same key again keeps its known state and link. A planned release
+shows the flag of its first current member that has one, worked out each time it is read. Each done action on
+that key updates the recorded `state` and `link`, with who reported it and when. The record appears as `feature_flag` in `/v1/board`, `/v1/releases`, every brief's `item`,
 `metronome board`, `metronome status ITEM` and MCP `list_work`; it is absent when no flag is recorded. An item
 with no rollout `flag` uses the recorded key for its actions. See SPEC.md, "feature_flag record".
 

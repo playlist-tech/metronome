@@ -162,6 +162,9 @@ func (d *decider) planGateAllows(it *Item, source string) (PlanGate, bool) {
 	if d.releaseChoice(it) != nil && (d.mayEnroll(it) != nil || d.proposedReleaseRefusal(it) != nil) {
 		return gate, false
 	}
+	if d.proposedFeatureFlag(it) != nil && d.mayEnroll(it) != nil {
+		return gate, false
+	}
 	claimants := d.planningClaimants(it.ID)
 	subject := Subject{Kind: SubjectItem, ID: it.ID}
 	for _, flag := range d.s.Flags {
