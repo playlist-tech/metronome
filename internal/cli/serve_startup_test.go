@@ -91,7 +91,7 @@ func TestServeHandoffSeam(t *testing.T) {
 
 func TestServeEnvironmentVetoes(t *testing.T) {
 	cleanStartupEnv(t)
-	config := startupConfig(t, `{"version":1,"connectors":[`+
+	config := startupConfig(t, `{"version":1,"actor":"owner","connectors":[`+
 		`{"name":"feed","kind":"http","allowed_prefixes":["https://example.com/"],"token_envs":["EXAMPLE_BEARER"]},`+
 		`{"name":"notion","kind":"notion","token_env":"EXAMPLE_NOTION","databases":["00000000-0000-0000-0000-000000000001"]}]}`)
 	for _, name := range []string{"PATH", "LD_PRELOAD", "GOOGLE_SQL_URL", "DB_PROXY", "SSH_DB", "XDG_DB", "LC_DB", "GIT_DB", "GH_TOKEN", "METRONOME_GITHUB_APP_ID", "METRONOME_PARAM_X",
@@ -122,7 +122,7 @@ func TestServeEnvironmentVetoes(t *testing.T) {
 	}))
 	defer server.Close()
 	for _, name := range []string{"PATH", "LD_PRELOAD"} {
-		config := startupConfig(t, fmt.Sprintf(`{"version":1,"connectors":[{"name":"feed","kind":"http","allowed_prefixes":["%s/"],"token_envs":[%q]}]}`, server.URL, name))
+		config := startupConfig(t, fmt.Sprintf(`{"version":1,"actor":"owner","connectors":[{"name":"feed","kind":"http","allowed_prefixes":["%s/"],"token_envs":[%q]}]}`, server.URL, name))
 		var notes bytes.Buffer
 		if code := Run(t.Context(), []string{"serve", "--config=" + config}, io.Discard, &notes); code != 2 || !strings.Contains(notes.String(), "invalid HTTP token environment name") {
 			t.Fatalf("configured %s: exit %d, stderr %q", name, code, &notes)
