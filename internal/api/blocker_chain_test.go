@@ -81,9 +81,9 @@ func TestBoardShowsEachWaitingSlicesBlocker(t *testing.T) {
 		{SliceID: "I1.3", Kind: flow.BlockerSlice, ID: "I1.1", Ref: "ACME-1", ItemID: "I1", Title: "slice", Status: "running", Owner: "pat",
 			WaitingFor: "its run to finish", LastMoved: claimedAt, Behind: 2, Chain: []string{"I1.2", "I1.1"}, End: flow.BlockerActionable},
 		{SliceID: "I3.1", Kind: flow.BlockerItem, ID: "I2", Ref: "ACME-2", ItemID: "I2", Title: "prerequisite", Status: "ready", Owner: "kim",
-			WaitingFor: "to be started", LastMoved: intakeAt, Behind: 2, Chain: []string{"I2"}, End: flow.BlockerActionable},
+			WaitingFor: "someone to start it", LastMoved: intakeAt, Behind: 2, Chain: []string{"I2"}, End: flow.BlockerActionable},
 		{SliceID: "I3.2", Kind: flow.BlockerItem, ID: "I2", Ref: "ACME-2", ItemID: "I2", Title: "prerequisite", Status: "ready", Owner: "kim",
-			WaitingFor: "to be started", LastMoved: intakeAt, Behind: 2, Chain: []string{"I3.1", "I2"}, End: flow.BlockerActionable},
+			WaitingFor: "someone to start it", LastMoved: intakeAt, Behind: 2, Chain: []string{"I3.1", "I2"}, End: flow.BlockerActionable},
 	}
 	if !reflect.DeepEqual(board.Blockers, want) {
 		t.Fatalf("blockers = %+v\nwant %+v", board.Blockers, want)

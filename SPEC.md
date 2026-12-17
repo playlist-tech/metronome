@@ -630,12 +630,12 @@ with one. The chain ends at:
 A dependency that the item view does not wait on (done, dropped, in another workstream, left the source or not in
 Metronome) is not followed. Each entry carries `slice_id` (the waiting slice), `kind` (`slice` or `item`), `id`,
 `ref`, `item_id`, `title`, `status`, `owner` (the blocker's item owner, or its plan approver when the item has no
-owner, for a slice; the item's owner for an item), `waiting_for` (what the blocker waits on, in the board's
-status and reason words), `last_moved`, `behind`, `chain` (the IDs followed, ending at the blocker) and `end`.
+owner, for a slice; the item's owner for an item), `waiting_for` (what the blocker waits on, worded to follow
+"waiting for", such as `its run to finish`, `its hold to clear (held: …)` or `someone to start it`), `last_moved`, `behind`, `chain` (the IDs followed, ending at the blocker) and `end`.
 `last_moved` is when the blocker entered its board stage, from the same stage-entry marks `stage_age` reads, or,
 when it is in no stage, when its status last changed; both come from event times, so the value is the same on
 every read and after replay. `behind` counts the distinct waiting slices in the workstream whose chain ends at
-the same node. Entries are listed per workstream in slice ID order and follow the board's `workstream`, `group`
+the same node. Entries are listed per workstream in item then slice order (`I2.1` before `I10.1`) and follow the board's `workstream`, `group`
 and `label` filters, while `behind` always counts the whole workstream. The field is additive: item and slice
 views keep their shape. MCP `list_work` carries each waiting slice's entry as `blocker`, `metronome board` prints
 one line per waiting slice under the slice table, and the web board shows it on the slice card.

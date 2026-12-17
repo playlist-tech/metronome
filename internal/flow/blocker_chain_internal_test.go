@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -115,7 +116,7 @@ func TestSliceBlockerFollowsItemAndMixedChains(t *testing.T) {
 
 	got := s.blockers()
 	want := SliceBlocker{SliceID: "I5.2", Kind: BlockerItem, ID: "I4", Ref: "acme/app#4", ItemID: "I4", Title: "item I4", Status: "ready",
-		Owner: "lee", WaitingFor: "to be started", LastMoved: at, Behind: 3, Chain: []string{"I5.1", "I3", "I4"}, End: BlockerActionable}
+		Owner: "lee", WaitingFor: "someone to start it", LastMoved: at, Behind: 3, Chain: []string{"I5.1", "I3", "I4"}, End: BlockerActionable}
 	if !reflect.DeepEqual(got["I5.2"], want) {
 		t.Fatalf("mixed blocker = %+v, want %+v", got["I5.2"], want)
 	}
@@ -137,7 +138,7 @@ func TestSliceBlockerReportsItemClaimedInTheSource(t *testing.T) {
 	s.item("I1", "acme/app#1", "pat", ItemExecuting)
 	s.slice("I1.1", "I1", SliceQueued, nil, "acme/app#2")
 	b, ok := s.SliceBlockerOf("I1.1")
-	if !ok || b.ID != "I2" || b.WaitingFor != "claimed by other-instance in the source" || b.Owner != "kim" {
+	if !ok || b.ID != "I2" || b.WaitingFor != "its claim by other-instance in the source to end" || b.Owner != "kim" {
 		t.Fatalf("blocker = %+v, %v", b, ok)
 	}
 }
@@ -166,5 +167,33 @@ func TestSliceBlockerTerminatesOnCyclesAndMissingNodes(t *testing.T) {
 	delete(s.Items, "I3")
 	if b, ok := s.SliceBlockerOf("I4.1"); !ok || b.ID != "I2" || b.End != BlockerActionable {
 		t.Fatalf("a dependency on an item that left Metronome is not waited on: %+v", b)
+	}
+}
+
+func TestSliceBlockerWordingAndOrder(t *testing.T) {
+	s := newBlockerState()
+	s.item("I2", "acme/app#2", "pat", ItemExecuting)
+	s.item("I10", "acme/app#10", "pat", ItemExecuting)
+	held := s.slice("I2.1", "I2", SliceQueued, nil)
+	s.Flags["F4"] = &Flag{ID: "F4", Ask: AskAnswer, Owner: "kim", Subject: Subject{Kind: SubjectSlice, ID: "I2.1"}}
+	amended := s.slice("I2.2", "I2", SliceQueued, nil)
+	amended.AmendHold = true
+	for i := 3; i <= 10; i++ {
+		sl := s.slice(fmt.Sprintf("I2.%d", i), "I2", SliceQueued, []string{"I2.1"})
+		sl.Seq = i
+	}
+	held.Seq = 1
+	amended.Seq = 2
+	s.slice("I10.1", "I10", SliceQueued, []string{"I2.2"}).Seq = 1
+	got := s.SliceBlockers(DefaultWorkstream)
+	var order []string
+	for _, b := range got {
+		order = append(order, b.SliceID)
+	}
+	if want := []string{"I2.3", "I2.4", "I2.5", "I2.6", "I2.7", "I2.8", "I2.9", "I2.10", "I10.1"}; !reflect.DeepEqual(order, want) {
+		t.Fatalf("order = %v, want %v", order, want)
+	}
+	if got[0].WaitingFor != "its hold to clear (held: F4 waiting on kim)" || got[8].WaitingFor != "a plan amend" {
+		t.Fatalf("wording = %q, %q", got[0].WaitingFor, got[8].WaitingFor)
 	}
 }

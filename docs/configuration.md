@@ -1752,7 +1752,7 @@ The chain follows the slice's first unmet dependency, slice to slice through `af
 | `slice_id` | The waiting slice |
 | `kind`, `id`, `ref`, `item_id`, `title`, `status` | The blocker: a `slice` or an `item` |
 | `owner` | The blocker's item owner, or for a slice whose item has no owner, its plan approver |
-| `waiting_for` | What the blocker waits on, for example `its run to finish`, `release`, `review`, `a runner to claim it`, a `held:` line, or an item dependency's reason such as `claimed by NAME in the source` |
+| `waiting_for` | What the blocker waits on, worded to follow "waiting for": for example `its run to finish`, `release`, `review`, `a runner to claim it`, `its hold to clear (held: F4 waiting on pat)`, `someone to start it`, or `its claim by NAME in the source to end` |
 | `last_moved` | When the blocker entered its board stage, or when its status last changed if it is in no stage; it does not change between reads |
 | `behind` | How many waiting slices in the workstream end at this blocker |
 | `chain` | The IDs followed from the waiting slice to the blocker |

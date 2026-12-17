@@ -38,7 +38,6 @@ type statusMark struct {
 
 type waitNode struct {
 	kind, id, ref string
-	reason        string
 }
 
 func (n waitNode) key() string { return n.kind + " " + n.id }
@@ -88,7 +87,7 @@ func (s *State) waitEdges(n waitNode) ([]waitNode, bool) {
 		}
 		for _, dep := range s.ItemDependencies(sl.ID) {
 			if dep.Waiting {
-				edges = append(edges, waitNode{kind: BlockerItem, id: dep.ItemID, ref: dep.Ref, reason: dep.Reason})
+				edges = append(edges, waitNode{kind: BlockerItem, id: dep.ItemID, ref: dep.Ref})
 			}
 		}
 		return edges, true
@@ -99,7 +98,7 @@ func (s *State) waitEdges(n waitNode) ([]waitNode, bool) {
 		var edges []waitNode
 		for _, dep := range s.ItemDependenciesOf(n.id) {
 			if dep.Waiting {
-				edges = append(edges, waitNode{kind: BlockerItem, id: dep.ItemID, ref: dep.Ref, reason: dep.Reason})
+				edges = append(edges, waitNode{kind: BlockerItem, id: dep.ItemID, ref: dep.Ref})
 			}
 		}
 		return edges, true
@@ -159,10 +158,7 @@ func (s *State) describeBlocker(b *SliceBlocker, n waitNode) {
 	}
 	it := s.Items[n.id]
 	b.ItemID, b.Ref, b.Title, b.Status, b.Owner = it.ID, it.Ref, it.Title, string(it.Status), it.Owner
-	b.WaitingFor = n.reason
-	if b.WaitingFor == "" {
-		b.WaitingFor = itemWaitingFor(it.Status)
-	}
+	b.WaitingFor = itemWaitingFor(it)
 	b.LastMoved = s.itemStages[it.ID].At
 	if b.LastMoved.IsZero() {
 		b.LastMoved = s.itemMoves[it.ID].At
@@ -178,8 +174,11 @@ func (s *State) sliceWaitingFor(sl *Slice) string {
 	case SliceDropped:
 		return "a person to decide; the prerequisite was dropped"
 	case SliceQueued, SliceStalled:
+		if sl.AmendHold {
+			return "a plan amend"
+		}
 		if held := s.blockMessage(sl, false); held != "" {
-			return held
+			return "its hold to clear (" + held + ")"
 		}
 		if sl.Status == SliceStalled {
 			return "a runner to resume it"
@@ -199,12 +198,14 @@ func (s *State) sliceWaitingFor(sl *Slice) string {
 	return string(sl.Status)
 }
 
-func itemWaitingFor(status ItemStatus) string {
-	switch status {
+func itemWaitingFor(it *Item) string {
+	switch it.Status {
 	case ItemReady:
-		return "to be started"
+		return "someone to start it"
+	case ItemShelved:
+		return "its claim by " + it.ClaimedBy + " in the source to end"
 	case ItemRefining:
-		return "refining"
+		return "refining to finish"
 	case ItemPlanning:
 		return "a plan"
 	case ItemExecuting:
@@ -214,10 +215,10 @@ func itemWaitingFor(status ItemStatus) string {
 	case ItemDeploying:
 		return "deploy"
 	}
-	return string(status)
+	return string(it.Status)
 }
 
-// SliceBlockers resolves the blocker of every waiting slice in the workstream, ordered by slice ID. Behind counts
+// SliceBlockers resolves the blocker of every waiting slice in the workstream, ordered by item then slice. Behind counts
 // the distinct slices in the workstream whose chain ends at the same node.
 func (s *State) SliceBlockers(workstream string) []SliceBlocker {
 	var out []SliceBlocker
@@ -234,6 +235,12 @@ func (s *State) SliceBlockers(workstream string) []SliceBlocker {
 	for i := range out {
 		out[i].Behind = behind[out[i].End+" "+out[i].Kind+" "+out[i].ID]
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].SliceID < out[j].SliceID })
+	sort.Slice(out, func(i, j int) bool {
+		left, right := s.Slices[out[i].SliceID], s.Slices[out[j].SliceID]
+		if left.ItemID != right.ItemID {
+			return flagIDLess(left.ItemID, right.ItemID)
+		}
+		return left.Seq < right.Seq
+	})
 	return out
 }

@@ -45,8 +45,8 @@ func TestBoardAndListWorkShowTheBlockerChain(t *testing.T) {
 	for _, line := range []string{
 		"I1.2: blocked by slice I1.1 waiting for its run to finish, owner pat, last moved 2h0m0s ago, 2 slices waiting behind it",
 		"I1.3: blocked by slice I1.1 waiting for its run to finish, owner pat, last moved 2h0m0s ago, 2 slices waiting behind it",
-		"I4.1: blocked by item I2 (ACME-2) waiting for to be started, owner kim, last moved 3h0m0s ago, 2 slices waiting behind it",
-		"I4.2: blocked by item I2 (ACME-2) waiting for to be started, owner kim, last moved 3h0m0s ago, 2 slices waiting behind it",
+		"I4.1: blocked by item I2 (ACME-2) waiting for someone to start it, owner kim, last moved 3h0m0s ago, 2 slices waiting behind it",
+		"I4.2: blocked by item I2 (ACME-2) waiting for someone to start it, owner kim, last moved 3h0m0s ago, 2 slices waiting behind it",
 	} {
 		if !strings.Contains(text, line+"\n") {
 			t.Fatalf("board output lacks %q:\n%s", line, text)
@@ -69,7 +69,7 @@ func TestBoardAndListWorkShowTheBlockerChain(t *testing.T) {
 		t.Fatalf("running slice has a blocker: %+v", got["I1.1"])
 	}
 	mixed := got["I4.2"]
-	if mixed == nil || mixed.Kind != flow.BlockerItem || mixed.ID != "I2" || mixed.Owner != "kim" || mixed.WaitingFor != "to be started" ||
+	if mixed == nil || mixed.Kind != flow.BlockerItem || mixed.ID != "I2" || mixed.Owner != "kim" || mixed.WaitingFor != "someone to start it" ||
 		mixed.Behind != 2 || strings.Join(mixed.Chain, ",") != "I4.1,I3,I2" || !mixed.LastMoved.Equal(clock.Now().Add(-3*time.Hour)) {
 		t.Fatalf("mixed chain blocker = %+v", mixed)
 	}
