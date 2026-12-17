@@ -5236,10 +5236,10 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   re-binding the provider's project never refuses an action already queued. A declared project never redirects
   the provider: a queued action whose declared project is not the bound provider's `project` param when it runs
   is refused before the provider is called, recorded as `refused` on its `feature_flag_reported` event.
-- Latest state: each done action on the record's key, reported as `feature_flag_reported`, sets `state` and `link`
-  when the result gives them, and `action`, `updated_by` and `updated_at` to the action and who reported it and
-  when, on the item, and so on a planned release that shows it. A failed, refused or stopped action leaves the
-  record unchanged.
+- Latest state: each done action on the record's key in the record's project, reported as `feature_flag_reported`,
+  sets `state` and `link` when the result gives them, and `action`, `updated_by` and `updated_at` to the action
+  and who reported it and when, on the item, and so on a planned release that shows it. A failed, refused or stopped action leaves the
+  record unchanged, and so does an action queued without a declared project once the record names one.
   The provider credential never appears in the record, because a result holding it is replaced by a failed one.
 - Shown: the record is in `/v1/board` and `/v1/releases` items and releases, `item.feature_flag` in every brief,
   `metronome board` and `metronome status ITEM` (text and `--json`), and MCP `list_work` items. The field is

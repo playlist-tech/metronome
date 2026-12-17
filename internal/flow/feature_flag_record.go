@@ -154,13 +154,19 @@ func carryFeatureFlagState(record FeatureFlagRecord, current *FeatureFlagRecord)
 }
 
 // updateFeatureFlagRecords carries a done action's state and link, and who reported it and when, onto its item's
-// record when that names the action's key.
+// record when that names the action's key in the action's project. An action whose plan named no project only updates a
+// record that names none, so an action queued before the same key is recorded in another project never writes the old
+// project's state onto the new record.
 func (s *State) updateFeatureFlagRecords(run *FeatureFlagRun, e Event) {
 	if run.Result == nil || !run.Result.Succeeded() {
 		return
 	}
+	project := ""
+	if run.DeclaredProject {
+		project = run.Request.Project
+	}
 	update := func(current *FeatureFlagRecord) *FeatureFlagRecord {
-		if current == nil || current.Key != run.Request.Key {
+		if current == nil || current.Key != run.Request.Key || current.Project != project {
 			return current
 		}
 		next := *current

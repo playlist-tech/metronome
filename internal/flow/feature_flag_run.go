@@ -81,6 +81,30 @@ func (s *State) plannedReleaseOf(it *Item) *PlannedRelease {
 	return nil
 }
 
+// plannedReleaseOf is the item's planned release, including one it joins, or that is created with it, in this decision.
+func (d *decider) plannedReleaseOf(it *Item) *PlannedRelease {
+	if r := d.s.plannedReleaseOf(it); r != nil {
+		return r
+	}
+	for _, ev := range d.events {
+		switch ev.Type {
+		case EvPlannedReleaseJoined:
+			var p plannedReleaseJoined
+			if json.Unmarshal(ev.Data, &p) == nil && p.ItemID == it.ID {
+				if r := d.s.PlannedReleases[p.ReleaseID]; r != nil {
+					return r
+				}
+			}
+		case EvPlannedReleaseCreated:
+			var p plannedReleaseCreated
+			if json.Unmarshal(ev.Data, &p) == nil && slices.ContainsFunc(p.Members, func(m ReleaseMember) bool { return m.ItemID == it.ID }) {
+				return &PlannedRelease{ID: p.ReleaseID, Workstream: p.Workstream, Rollout: p.Rollout}
+			}
+		}
+	}
+	return nil
+}
+
 func (s *State) cleanupReleaseOf(itemID string) *PlannedRelease {
 	for _, r := range s.sortedPlannedReleases() {
 		if r.CleanupItem == itemID {
@@ -234,7 +258,7 @@ func (d *decider) queueFeatureFlags() {
 			key = it.Rollout.Flag
 		}
 		if r == nil {
-			r = d.s.plannedReleaseOf(it)
+			r = d.plannedReleaseOf(it)
 		} else if point.point != FeatureFlagAtCleanupDeployed {
 			scope = r.ID
 		}
