@@ -182,6 +182,13 @@ take over a log containing it. Take a backup and upgrade standby readers before 
 back across that event boundary, stop the upgraded service and restore a pre-upgrade backup before starting
 the older binary, losing subsequent writes.
 
+`slice_parked_held {slice_id, flag_id}` is also forward-only: an older binary fails replay with an "unknown
+event type" error, and an older standby reader cannot take over a log containing it. No setting turns it on:
+the tick writes it whenever an answer ask on a flagged slice times out and parks the slice while keeping the
+ask open. Take a backup and upgrade standby readers before upgrading the writer. To roll back across that event
+boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
+subsequent writes.
+
 `slice_release_pending`, `slice_release_done`, `release_slot_held` and `release_slot_freed` are also
 forward-only: an older binary fails replay with an "unknown event type" error once any of them is recorded.
 They are written only while `release.slice_gate` is on. To roll back across that event boundary, stop the upgraded service and
