@@ -75,6 +75,9 @@ func (a Action) String() string {
 	case "base-rework-settled":
 		return fmt.Sprintf("%s no longer %s at %s", r.SliceID, strings.ReplaceAll(r.Reason, "_", " "), short(r.HeadSHA))
 	case "rework-cleared":
+		if r.Reason == flow.ResumeBehindBase {
+			return fmt.Sprintf("%s held behind-base rework released at %s: the PR head moved", r.SliceID, short(r.HeadSHA))
+		}
 		if r.Reason == flow.ConflictClearedByBase {
 			return fmt.Sprintf("%s conflict rework cleared at %s: the PR no longer conflicts with its base; awaiting checks and review", r.SliceID, short(r.HeadSHA))
 		}
@@ -269,6 +272,13 @@ func reconcileInPhase(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings
 				recorded = flow.PR{Repo: snap.Repo, Number: snap.Number, HeadSHA: snap.HeadSHA}
 			}
 		} else {
+			if newReworkHead && !fixable && sl.ReworkReason == flow.ResumeBehindBase && sl.BaseReworkCapped() &&
+				snap.State == PROpen && !snap.Draft {
+				req := base
+				req.ExpectedHeadSHA, req.By, req.Reason = sl.PR.HeadSHA, snap.HeadAuthor, flow.ResumeBehindBase
+				add("rework-cleared", fmt.Sprintf("held-rework-released:%s:v%d", snap.HeadSHA, sl.Version), req)
+				return actions, notes
+			}
 			if fixable && snap.State == PROpen && !snap.Draft {
 				req := base
 				req.By = snap.HeadAuthor

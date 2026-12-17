@@ -734,7 +734,8 @@ func (s MergeSettings) ApprovalKind(it Item, review ReviewSettings, approvers []
 	return "", true
 }
 
-// ClearConflictRework records a fix outside a run without asserting checks or review readiness.
+// ClearConflictRework records a fix outside a run without asserting checks or review readiness. It also releases
+// behind_base rework held at its run cap once the PR head moves.
 func (e *Engine) ClearConflictRework(ctx context.Context, actor, requestID, sliceID, repo string, number int, expectedHeadSHA, headSHA, by string) (Result, error) {
 	return e.clearConflictRework(ctx, actor, requestID, sliceID, repo, number, expectedHeadSHA, headSHA, by, false)
 }
@@ -757,7 +758,8 @@ func (e *Engine) clearConflictRework(ctx context.Context, actor, requestID, slic
 		if repo == "" || number <= 0 || expectedHeadSHA == "" || headSHA == "" {
 			return fail(CodeInvalid, "a conflict fix needs a repo, a number, an expected prior head SHA and a head SHA")
 		}
-		if (sl.Status != SliceQueued && sl.Status != SliceStalled) || !sl.Rework || sl.ReworkReason != ResumeConflictsWithBase {
+		heldBehind := !atHead && sl.ReworkReason == ResumeBehindBase && sl.BaseReworkCapped()
+		if (sl.Status != SliceQueued && sl.Status != SliceStalled) || !sl.Rework || (sl.ReworkReason != ResumeConflictsWithBase && !heldBehind) {
 			return fail(CodeConflict, "slice %s is not waiting for conflicts_with_base rework (queued or stalled)", sl.ID)
 		}
 		if repo != sl.PR.Repo || number != sl.PR.Number {

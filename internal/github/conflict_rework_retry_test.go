@@ -320,6 +320,39 @@ func TestConflictReworkHoldClearsWhenFixedOutsideARun(t *testing.T) {
 	}
 }
 
+func TestHeldBehindBaseReworkIsReleasedByANewHead(t *testing.T) {
+	for _, checks := range []github.Checks{github.ChecksPending, github.ChecksFailure} {
+		t.Run(string(checks), func(t *testing.T) {
+			f := newBaseReworkRetry(t, flow.ResumeBehindBase)
+			f.end("submitted")
+			f.poll()
+			f.end("submitted")
+			f.poll()
+			f.poll()
+			if held := slice(t, f.eng); len(f.asks()) != 1 || !held.BaseReworkCapped() {
+				asks := f.asks()
+				t.Fatalf("no held rework to release: %+v", asks)
+			}
+			f.snap.HeadSHA, f.snap.HeadAuthor, f.snap.HeadChecks = "bbb", "sam", checks
+			res := f.poll()
+			released := false
+			for _, action := range res.Recorded {
+				released = released || (action.Event == "rework-cleared" && action.String() == "I1.1 held behind-base rework released at bbb: the PR head moved")
+			}
+			f.poll()
+			sl := slice(t, f.eng)
+			if !released || sl.BaseReworkCapped() || sl.PR.HeadSHA != "bbb" {
+				t.Fatalf("new head left behind-base rework held: recorded %v, slice %+v", res.Recorded, sl)
+			}
+			for _, ask := range f.asks() {
+				if !ask.Closed {
+					t.Fatalf("ask left open: %+v", ask)
+				}
+			}
+		})
+	}
+}
+
 func TestBaseReworkUnknownReadingDoesNotRestoreApproval(t *testing.T) {
 	for _, reason := range []string{flow.ResumeConflictsWithBase, flow.ResumeBehindBase} {
 		t.Run(reason, func(t *testing.T) {

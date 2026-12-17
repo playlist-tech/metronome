@@ -1851,8 +1851,9 @@ for replanning, not active answers on the board or in MCP; this history retires 
   base, rework is queued again but no further run can be claimed at that head, and the tracker raises one `decide`
   ask to the item owner saying the PR still conflicts with (or is still behind) its base and how many runs tried.
   The ask closes and the count restarts when the owner answers; it closes when a person's push or a base change
-  clears the rework, and a new head on the PR that still conflicts clears the held rework so fresh rework is
-  queued at that head. A slice whose PR last read as conflicting with or behind its base at a head does not move
+  clears the rework, and a new head on the PR clears held rework: a new head that still conflicts gets fresh rework
+  queued at that head, and a new head on held `behind_base` rework returns the slice to `pr_open` whatever its
+  checks, where the usual checks and behind policy apply. A slice whose PR last read as conflicting with or behind its base at a head does not move
   into review or approval at that head while GitHub reports mergeability `UNKNOWN`; it waits for a mergeable
   reading, or a new head. The poller records the first reading at that head that is mergeable, not `DIRTY`, and
   (for `behind_base`) not behind, as a `base_rework_settled` event, which ends the hold for later readings. `branch_update_failed` rework is unaffected: its request ID already names the update

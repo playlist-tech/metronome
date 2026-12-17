@@ -1561,7 +1561,8 @@ new commit, was released or lost its lease, is queued once more at that head. Wh
 the PR still conflicting with or behind its base, the slice stays in rework but cannot be claimed at that head:
 the claim is refused and the item owner gets one `decide` ask naming the PR, the head and how many runs tried.
 The ask closes, and runs may start again, when the owner answers, when a person's push or a base change clears
-the rework, or when the PR gets a new head that still conflicts, which queues fresh rework at that head. This
+the rework, or when the PR gets a new head: a new head that still conflicts queues fresh rework at that head, and
+a new head on held `behind_base` rework releases it to `pr_open` whatever its checks. This
 cap is fixed and separate from `merge.rework_run_cap`. While a PR that last read as conflicting with or behind
 its base reports mergeability `UNKNOWN`, the slice does not move into review or approval at that head; a later
 mergeable reading at that head ends the hold.
