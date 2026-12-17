@@ -216,3 +216,118 @@ func TestCycleTimeBaseRedClearWithoutAskReturnsToCI(t *testing.T) {
 	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-1", true))
 	wantCycleSplit(t, sliceCycle(t, h.eng, id), 6*time.Minute, 0, 0, 5*time.Minute)
 }
+
+func TestCycleTimeConflictReworkClearedAtHeadStopsReworkTime(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("runner").SliceID
+	h.ok(h.eng.Submit(ctx(), "runner", "", h.slice(id).RunID, "metronome/"+id))
+	h.ok(h.eng.PROpened(ctx(), "github", "", id, "acme/app", 10, "sha-1"))
+	h.clock.advance(2 * time.Minute)
+	h.ok(h.eng.PRRework(ctx(), "github", "", id, "sha-1", flow.ResumeConflictsWithBase, "", flow.ReworkOutcome{}))
+	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseReworkRun {
+		t.Fatalf("conflict rework did not start a rework run: %+v", c)
+	}
+	h.clock.advance(5 * time.Minute)
+	wantEventTypes(t, h.ok(h.eng.ClearConflictReworkAtHead(ctx(), "github", "", id, "acme/app", 10, "sha-1")), flow.EvReworkCleared)
+	if sl := h.slice(id); sl.Status != flow.SlicePROpen || sl.Rework {
+		t.Fatalf("clear at head must leave the slice open with no rework for this test to mean anything: %+v", sl)
+	}
+	c := sliceCycle(t, h.eng, id)
+	if c.Phase != flow.CyclePhaseWaitingOnCI {
+		t.Fatalf("a rework cleared at the same head must leave the rework run: %+v", c)
+	}
+	h.clock.advance(9 * time.Minute)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-1", true))
+	wantCycleSplit(t, sliceCycle(t, h.eng, id), 11*time.Minute, 5*time.Minute, 0, 0)
+	before := sliceCycle(t, h.eng, id)
+	h.eng = h.reload()
+	if got := sliceCycle(t, h.eng, id); !reflect.DeepEqual(got, before) {
+		t.Fatalf("replay derived a different measurement: %+v, want %+v", got, before)
+	}
+}
+
+func TestCycleTimeBaseRedClearDuringRunReturnsToRun(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		phase string
+		start func(h *harness, id string)
+	}{
+		{"rework run", flow.CyclePhaseReworkRun, func(h *harness, id string) {
+			h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-1", false))
+		}},
+		{"rerun", flow.CyclePhaseRerun, func(h *harness, id string) {
+			h.ok(h.eng.ChecksRerunRequested(ctx(), "github", "", id, "sha-1", h.clock.Now()))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, func(cfg *flow.Config) { cfg.Lease = time.Hour })
+			rerun := "rerun_then_rework"
+			h.ok(h.eng.SetMergeSettings(ctx(), "operator", "", "default", flow.PartialMergeSettings{OnRedBeforeApproval: &rerun}))
+			h.backlog(1)
+			h.approvedItem("I1", 1)
+			id := h.claim("runner").SliceID
+			h.ok(h.eng.Submit(ctx(), "runner", "", h.slice(id).RunID, "metronome/"+id))
+			h.ok(h.eng.PROpened(ctx(), "github", "", id, "acme/app", 10, "sha-1"))
+			h.clock.advance(3 * time.Minute)
+			tc.start(h, id)
+			if c := sliceCycle(t, h.eng, id); c.Phase != tc.phase {
+				t.Fatalf("run not tracked: %+v", c)
+			}
+			h.clock.advance(4 * time.Minute)
+			h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, "sha-1", baseA, "build", flow.BaseCheckFailure)))
+			if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseWaiting {
+				t.Fatalf("base-red hold not tracked: %+v", c)
+			}
+			h.clock.advance(5 * time.Minute)
+			h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, "sha-1", baseB, "build", flow.BaseCheckSuccess)))
+			if c := sliceCycle(t, h.eng, id); c.Phase != tc.phase {
+				t.Fatalf("a cleared base-red hold must return to the run it interrupted: %+v", c)
+			}
+			h.clock.advance(6 * time.Minute)
+			h.ok(h.eng.PROpened(ctx(), "github", "", id, "acme/app", 10, "sha-2"))
+			if tc.phase == flow.CyclePhaseReworkRun {
+				wantCycleSplit(t, sliceCycle(t, h.eng, id), 3*time.Minute, 10*time.Minute, 0, 5*time.Minute)
+			} else {
+				wantCycleSplit(t, sliceCycle(t, h.eng, id), 3*time.Minute, 0, 10*time.Minute, 5*time.Minute)
+			}
+			h.clock.advance(2 * time.Minute)
+			h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, "sha-2", baseA, "build", flow.BaseCheckFailure)))
+			h.clock.advance(time.Minute)
+			h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, "sha-2", baseB, "build", flow.BaseCheckSuccess)))
+			if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseWaitingOnCI {
+				t.Fatalf("a later hold over waiting on CI restored a stale run: %+v", c)
+			}
+		})
+	}
+}
+
+func TestCycleTimeBaseRedClearOverIncompleteReportStaysUnread(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("runner").SliceID
+	h.ok(h.eng.Submit(ctx(), "runner", "", h.slice(id).RunID, "metronome/"+id))
+	h.ok(h.eng.PROpened(ctx(), "github", "", id, "acme/app", 10, "sha-1"))
+	h.clock.advance(2 * time.Minute)
+	h.ok(h.eng.ChecksReportIncomplete(ctx(), "github", "", flow.ChecksIncompleteRequest{SliceID: id, HeadSHA: "sha-1", Detail: "base result unreadable"}))
+	h.clock.advance(3 * time.Minute)
+	h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, "sha-1", baseA, "build", flow.BaseCheckFailure)))
+	h.clock.advance(4 * time.Minute)
+	h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, "sha-1", baseB, "build", flow.BaseCheckSuccess)))
+	if h.slice(id).ChecksIncomplete == nil {
+		t.Fatal("the report must still be incomplete for this test to mean anything")
+	}
+	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseUnread || !c.IncompleteRead {
+		t.Fatalf("a cleared base-red hold over an incomplete report must stay unread: %+v", c)
+	}
+	h.clock.advance(5 * time.Minute)
+	h.ok(h.eng.ChecksReportComplete(ctx(), "github", "", id, "sha-1", "complete report read"))
+	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseWaitingOnCI {
+		t.Fatalf("a completed report with no hold left must return to waiting on CI: %+v", c)
+	}
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-1", true))
+	wantCycleSplit(t, sliceCycle(t, h.eng, id), 3*time.Minute, 0, 0, 12*time.Minute)
+}

@@ -550,10 +550,14 @@ merge requirement.
   rework runs and reruns. The split is derived on replay from events already in the log, so a standby replica and a
   replayed log compute the same value; no event type is added and the state written by replay is unchanged. Time
   waiting on CI runs from a PR head being recorded to that head's checks result; a rework run from red checks or a
-  rework request (`checks_completed` failing, `pr_rework_requested`, the loop guard's release) to the next head; a
-  rerun from `checks_rerun_requested` or the loop guard's rerun to the next checks result or head. Every other span
-  is unattributed rather than guessed: an incomplete check report (`checks_incomplete_raised` until cleared), a
-  base-red hold, a loop-guard ask, and green checks waiting for review readiness. An incomplete read marks the
+  rework request (`checks_completed` failing, `pr_rework_requested`, the loop guard's release) to the next head, or
+  to `rework_cleared` at the same head, which returns the slice to waiting on CI; a rerun from
+  `checks_rerun_requested` or the loop guard's rerun to the next checks result or head. Every other span is
+  unattributed rather than guessed: an incomplete check report (`checks_incomplete_raised` until cleared), a
+  base-red hold, a loop-guard ask, and green checks waiting for review readiness. When a base-red hold or an
+  incomplete report clears, the clock returns to an open loop-guard ask, else to an incomplete report or base-red
+  hold still raised, else to the rework run or rerun the hold interrupted, and only otherwise to waiting on CI. An
+  incomplete read marks the
   measurement `incomplete_read` and adds nothing to the split. A slice first seen in review, or one merged or
   dropped before review, keeps no ready time. Later rework after review does not change the measurement. The
   board's slice data carries it as `cycle_time` (`opened_at`, `ready_at`, the current `phase` and `phase_since`

@@ -452,7 +452,7 @@ func renameFieldClassification() map[string]string {
 			Refinement.Ask Refinement.DecidedBy Refinement.RefineDecision{struct} Refinement.RunID
 			Item.refineSentBack{struct} Item.lastRefineRunID RefineHistory.PreviousRun RefineHistory.SentBack{struct}
 			RefineSendBack.By RefineSendBack.Decision{struct} SendBack.By SendBack.Kind
-			CycleTime.Phase CycleTime.head State.openCycles{key} State.openCycles{value}{struct}
+			CycleTime.Phase CycleTime.head CycleTime.interrupted State.openCycles{key} State.openCycles{value}{struct}
 			Slice.FeedbackRule Slice.KeptApprovalHead Slice.ReworkBudgetAsk BranchMissing.Branch BranchMissing.FlagID BaseRed.BaseSHA BaseRed.Checks[] BaseRed.FlagID BaseRed.HeadSHA BaseWait.BaseSHA BaseWait.Checks[] BaseWait.HeadSHA ChecksIncomplete.FlagID ChecksIncomplete.HeadSHA ChecksStreak.AskID ChecksStreak.Checks[] ChecksStreak.HeadSHA ChecksStreak.Signature ChecksStreak.Unread BaseReworkRuns.AskID BaseReworkRuns.HeadSHA BaseReworkRuns.Reason TriageAsk.CommentIDs[] TriageAsk.FlagID TriageAsk.HeadSHA TriageAsk.LatestCommentID
  AutoMergeAttempt.Outcome AutoMergeHold.AttemptID AutoMergeRecord.ApprovedBy AutoMergeRecord.ApprovedKind
  AutoMergeStart.AttemptID AutoMergeStart.HeadSHA AutoMergeStart.HoldID AutoMergeStart.Method AutoMergeStart.SliceID

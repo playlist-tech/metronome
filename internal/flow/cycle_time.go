@@ -30,7 +30,10 @@ type CycleTime struct {
 	head string
 	// asked is set while the rework loop guard's ask is the latest thing the slice waits on. A base-red hold or an
 	// incomplete report raised over the ask shares its unattributed time, and clearing either returns to the ask.
-	asked        bool
+	asked bool
+	// interrupted is the rework run or re-run a base-red hold or an incomplete report was raised over, so that clearing
+	// the hold or the report returns the rest of the run to it rather than to waiting on CI.
+	interrupted  string
 	ci           time.Duration
 	rework       time.Duration
 	rerun        time.Duration
@@ -65,20 +68,40 @@ func (c *CycleTime) enter(phase string, at time.Time) {
 	c.UnattributedSeconds = int64(c.unattributed / time.Second)
 }
 
-// move enters a phase that replaces whatever the slice was waiting on, including an open loop-guard ask.
+// move enters a phase that replaces whatever the slice was waiting on, including an open loop-guard ask and any run a
+// hold interrupted.
 func (c *CycleTime) move(phase string, at time.Time) {
 	c.asked = false
+	c.interrupted = ""
 	c.enter(phase, at)
 }
 
-// resume leaves a base-red hold or an incomplete report: back to the loop guard's ask while it is still open,
-// otherwise back to waiting on CI.
-func (c *CycleTime) resume(at time.Time) {
-	if c.asked {
-		c.enter(CyclePhaseWaiting, at)
-		return
+// hold enters a base-red hold or an incomplete report, remembering a rework run or re-run it interrupts.
+func (c *CycleTime) hold(phase string, at time.Time) {
+	if c.Phase == CyclePhaseReworkRun || c.Phase == CyclePhaseRerun {
+		c.interrupted = c.Phase
 	}
-	c.enter(CyclePhaseWaitingOnCI, at)
+	c.enter(phase, at)
+}
+
+// resume leaves a base-red hold or an incomplete report. The loop guard's ask wins while it is still open; otherwise
+// a report still incomplete or a base-red hold still raised keeps the slice there, then the interrupted rework run
+// or re-run resumes, and only with none of those does the slice go back to waiting on CI.
+func (c *CycleTime) resume(sl *Slice, at time.Time) {
+	switch {
+	case c.asked:
+		c.enter(CyclePhaseWaiting, at)
+	case sl.ChecksIncomplete != nil:
+		c.enter(CyclePhaseUnread, at)
+	case sl.BaseRed != nil:
+		c.enter(CyclePhaseWaiting, at)
+	case c.interrupted != "":
+		phase := c.interrupted
+		c.interrupted = ""
+		c.enter(phase, at)
+	default:
+		c.enter(CyclePhaseWaitingOnCI, at)
+	}
 }
 
 func (c *CycleTime) finish(at time.Time, ready bool) {
@@ -92,7 +115,7 @@ func (c *CycleTime) finish(at time.Time, ready bool) {
 func cycleEvent(eventType string) bool {
 	switch eventType {
 	case EvPROpened, EvChecksCompleted, EvChecksRerunRequested, EvReworkGuarded, EvPRReworkRequested,
-		EvChecksIncompleteRaised, EvChecksIncompleteCleared, EvBaseRedRaised, EvBaseRedCleared:
+		EvChecksIncompleteRaised, EvChecksIncompleteCleared, EvBaseRedRaised, EvBaseRedCleared, EvReworkCleared:
 		return true
 	}
 	return false
@@ -178,17 +201,29 @@ func (s *State) stepCycle(sl *Slice, e Event, head string, success bool, reason 
 		}
 	case EvPRReworkRequested:
 		c.move(CyclePhaseReworkRun, e.At)
+	case EvReworkCleared:
+		// A conflict rework cleared at the same head emits no pr_opened: the slice is back to pr_open with no rework
+		// pending, so a rework run it was in, or one a hold interrupted, ends and the slice waits on CI again.
+		if head != c.head {
+			return
+		}
+		switch {
+		case c.Phase == CyclePhaseReworkRun:
+			c.move(CyclePhaseWaitingOnCI, e.At)
+		case c.interrupted == CyclePhaseReworkRun:
+			c.interrupted = ""
+		}
 	case EvChecksIncompleteRaised:
-		c.enter(CyclePhaseUnread, e.At)
+		c.hold(CyclePhaseUnread, e.At)
 	case EvChecksIncompleteCleared:
 		if c.Phase == CyclePhaseUnread {
-			c.resume(e.At)
+			c.resume(sl, e.At)
 		}
 	case EvBaseRedRaised:
-		c.enter(CyclePhaseWaiting, e.At)
+		c.hold(CyclePhaseWaiting, e.At)
 	case EvBaseRedCleared:
 		if c.Phase == CyclePhaseWaiting {
-			c.resume(e.At)
+			c.resume(sl, e.At)
 		}
 	}
 }
