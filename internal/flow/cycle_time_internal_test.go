@@ -185,7 +185,7 @@ func TestCycleTimeMeasuresPreChangeLogsWhichReplayUnchanged(t *testing.T) {
 			for id, sl := range state.Slices {
 				view := state.SliceView(id)
 				if sl.Status != SliceMerged || sl.PR == nil {
-					if view.CycleTime != nil && view.CycleTime.Split != nil {
+					if view.CycleTime != nil && (view.CycleTime.Split != nil || view.CycleTime.Counts != nil) {
 						t.Fatalf("unmerged slice %s measured: %+v", id, view.CycleTime)
 					}
 					continue
@@ -202,6 +202,10 @@ func TestCycleTimeMeasuresPreChangeLogsWhichReplayUnchanged(t *testing.T) {
 							s.WaitingForReviewerSeconds+s.WaitingForMergeSeconds+s.OtherSeconds != total {
 						t.Fatalf("merged slice %s split does not add up: %+v", id, *s)
 					}
+					if n := c.Counts; n == nil || n.ReviewRounds < 0 || n.BaseConflicts < 0 || n.ReviewRoundsWithCommit < 0 ||
+						n.ReviewRoundsReplyOnly < 0 || n.ReviewRoundsWithCommit+n.ReviewRoundsReplyOnly > n.ReviewRounds {
+						t.Fatalf("merged slice %s counts = %+v", id, c.Counts)
+					}
 				case c.Excluded == nil || c.Excluded.Event == "":
 					t.Fatalf("merged slice %s excluded without naming the event: %+v", id, c)
 				}
@@ -210,5 +214,25 @@ func TestCycleTimeMeasuresPreChangeLogsWhichReplayUnchanged(t *testing.T) {
 	}
 	if measured == 0 {
 		t.Fatal("no pre-change log measured a merged PR")
+	}
+}
+
+func TestCycleTimeCountsRequestsWithinOneRoundAndConflictsAtOneHeadOnce(t *testing.T) {
+	c := &CycleTime{head: "sha-1"}
+	c.countRework(ResumeChangesRequested, "sha-1")
+	c.countRework(ResumeReviewCommand, "sha-1")
+	c.closeRound(true)
+	c.head = "sha-2"
+	c.closeRound(false)
+	c.countRework(ResumeReviewTriage, "sha-2")
+	c.closeRound(false)
+	c.countRework(ResumeChecksFailed, "sha-2")
+	c.baseConflict("sha-2")
+	c.countRework(ResumeBranchUpdateFailed, "sha-2")
+	c.countRework(ResumeBehindBase, "")
+	c.countRework(ResumeConflictsWithBase, "sha-3")
+	want := CycleCounts{ReviewRounds: 2, ReviewRoundsWithCommit: 1, ReviewRoundsReplyOnly: 1, BaseConflicts: 2}
+	if c.counts != want {
+		t.Fatalf("counts = %+v, want %+v", c.counts, want)
 	}
 }

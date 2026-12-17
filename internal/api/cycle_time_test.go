@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"reflect"
 	"testing"
@@ -85,7 +86,7 @@ func TestBoardSlicesCarryCycleTimeSplit(t *testing.T) {
 		return cycles, board.CycleTimes
 	}
 	cycles, counts := board()
-	if got := cycles["I1.1"]; got == nil || got.Phase != flow.CyclePhaseWaitingForReviewer || got.Split != nil || !got.ReadyAt.IsZero() || counts != nil {
+	if got := cycles["I1.1"]; got == nil || got.Phase != flow.CyclePhaseWaitingForReviewer || got.Split != nil || got.Counts != nil || !got.ReadyAt.IsZero() || counts != nil {
 		t.Fatalf("an unmerged slice in review must keep its clock running with no split: %+v %+v", got, counts)
 	}
 	if got := cycles["I1.2"]; got == nil || !got.IncompleteRead || got.Split != nil || got.Phase != flow.CyclePhaseWaiting ||
@@ -110,8 +111,23 @@ func TestBoardSlicesCarryCycleTimeSplit(t *testing.T) {
 		got.MergedAt.Sub(got.OpenedAt) != 89*time.Minute || got.IncompleteRead || got.Excluded != nil {
 		t.Fatalf("red slice cycle time = %+v", got)
 	}
+	if got.Counts == nil || *got.Counts != (flow.CycleCounts{}) {
+		t.Fatalf("a merged PR with no review round or base conflict must report zero counts: %+v", got.Counts)
+	}
+	var raw struct {
+		Slices []struct {
+			CycleTime map[string]json.RawMessage `json:"cycle_time"`
+		} `json:"slices"`
+	}
+	if err := client.Get(t.Context(), "/v1/board", &raw); err != nil {
+		t.Fatal(err)
+	}
+	if len(raw.Slices) == 0 || string(raw.Slices[0].CycleTime["counts"]) !=
+		`{"review_rounds":0,"review_rounds_with_commit":0,"review_rounds_reply_only":0,"base_conflicts":0}` {
+		t.Fatalf("board counts JSON = %s", raw.Slices[0].CycleTime["counts"])
+	}
 	got = cycles["I1.2"]
-	if got == nil || got.Split != nil || got.Excluded == nil || *got.Excluded != (flow.CycleExclusion{Reason: flow.CycleExcludedUnreadable, Event: flow.EvChecksCompleted}) {
+	if got == nil || got.Split != nil || got.Counts != nil || got.Excluded == nil || *got.Excluded != (flow.CycleExclusion{Reason: flow.CycleExcludedUnreadable, Event: flow.EvChecksCompleted}) {
 		t.Fatalf("incomplete-read slice must be excluded, naming the unreadable event: %+v", got)
 	}
 	if counts == nil || counts.Measured != 1 || counts.Excluded != 1 || counts.Unreadable[flow.EvChecksCompleted] != 1 || len(counts.Missing) != 0 {
