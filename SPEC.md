@@ -687,7 +687,8 @@ event type. It fires for a slice that is queued or parked, read from the slice's
 (the summary says `queued` for one queued holding an Execute slot and `parked` otherwise), whose item is open and
 was not opened by flow health, when nothing gates the slice and nothing could claim it. Nothing gates it when it
 has no unmet slice or item dependency (it is the end of its own wait chain, see Blocker chains), no hold (a hold
-ask, an amend hold, the rework loop guard or a rework stop) and no open ask on the slice or its item. Something
+ask, an amend hold, the rework loop guard or a rework stop), no open ask on the slice or its item, and no
+intentional wait (below) on the slice or its item whose revisit date is still ahead. Something
 could claim it when an Execute-stage dispatcher of the workstream (stored, or in the instance file) or a runner
 that has checked in for Execute in the workstream or for every workstream would take it under the claim rules:
 for an item assigned to runner R, a dispatcher whose runner is R or a check-in by R; for an unassigned item, a
@@ -713,8 +714,8 @@ submitted_no_pr=DURATION|off` sets it and `--inherit flow_health.submitted_no_pr
 and never reads, the stall timeout that section 12 leaves Open. A submitted slice (status `submitted`) with no
 recorded PR is one whose run reported its branch before GitHub polling has observed the PR; once a PR is recorded
 it moves to `pr_open`. Both states share the Test column (Review with Test off), so `stage_age` alone cannot
-tell them apart. The check fires for a slice that is `submitted`, has no recorded PR, and whose item was not opened
-by flow health, once the time since the event that moved it into `submitted` exceeds the threshold; that time is
+tell them apart. The check fires for a slice that is `submitted`, has no recorded PR, whose item was not opened
+by flow health, and that carries no intentional wait (below) still before its revisit date, once the time since the event that moved it into `submitted` exceeds the threshold; that time is
 rebuilt from the event log on replay, so a slice resubmitted in rework on an already-recorded PR is not checked. It
 is computed each round from the engine's state and adds no event type. A finding's key is the slice ID, so its
 dedupe key value is `submitted_no_pr.SLICE`; its tier is 1; its summary reads `acme/app#7 slice 1 submitted 6h ago
@@ -723,6 +724,30 @@ Backlog item, to that item. It is a separate check from `stage_age`: different c
 and threshold, so one slice can hold both findings and neither suppresses, dedupes or clears the other. It is held,
 retried and capped like a stage-age finding, starting its episode at the slice's move into `submitted`, and clears
 when a PR is recorded for the slice, the slice leaves `submitted`, or the check is turned off.
+
+Intentional waits (Decided 2026-12-17): a person can record that a slice's or an item's wait is intentional, with a
+reason and a revisit date, so flow health does not report a wait somebody already chose. The annotation is stored
+on the slice or item as `intentional_wait` (`by`, `reason`, `at`, `revisit_at`); one on an item covers each of its
+slices. While `revisit_at` is after the check's time, `no_runner` and `submitted_no_pr` skip the slice exactly as
+they skip one gated by an open ask; `no_runner` raises its one finding per chain on the blocking slice, so the
+blocker, or its item, is what to annotate. At or after `revisit_at` the annotation suppresses nothing, so the check
+fires again and, because the held finding cleared while it was suppressed, notifies as a new episode. It does not
+change blocker-chain resolution, and `stage_age`, `drop_streak` and `stopped_loops` ignore it. It is set with
+`metronome wait SLICE|ITEM --reason TEXT --revisit DATE`, `POST /v1/slices/{id}/intentional-wait` or
+`POST /v1/items/{id}/intentional-wait`, or MCP `set_intentional_wait`, and cleared with `--clear`, the matching
+`/clear` route or `clear_intentional_wait`. All of them apply one check: the item owner (with an active workstream
+role under sign-in), the item's recorded approver or one of the slice's named approvers (each with a workstream
+role under sign-in), a workstream owner or an instance operator may set or clear it; run tokens are refused and
+anyone else gets 403, the same set that may veto auto-merge. The reason is required single-line UTF-8 of at most
+500 bytes without a run credential, and the revisit date must be in the future; a done or dropped item, a merged or
+dropped slice and an archived workstream are refused with 409. Setting the same reason and date again writes
+nothing, a request-ID retry returns the original result, and clearing an absent annotation writes nothing.
+
+Setting writes the forward-only event `flow_wait_annotated` (`subject`, `wait`), which replaces any earlier
+annotation on that subject; clearing writes `flow_wait_cleared` (`subject`). Applying them is the only way the
+annotation changes, so replay rebuilds the same annotations, and the suppression is a pure function of those
+annotations and the check's time. An event log written before this change replays to the same state; new events
+are forward-only: a binary that predates them fails replay of a log that contains one.
 
 #### Blocker chains
 
@@ -4256,7 +4281,7 @@ tool: review the PR on GitHub, and the tracker closes the ask. Opt in with `metr
 expose `answer_ask`, `approve_plan`, `send_back_plan`, `start_plan`, `drop_plan`, `drop_slice`, `sign_off_release`,
 `merge_pr`, `change_owner`, `finish_release`, `assign_runner`, `unassign_runner`, `ask_question`,
 `hand_off`, `take_back_handoff`, `add_dispatcher`, `set_dispatcher`, `remove_dispatcher`,
-`pause_dispatcher` and `resume_dispatcher`.
+`pause_dispatcher`, `resume_dispatcher`, `set_intentional_wait` and `clear_intentional_wait`.
 A session with a runner, a run token, or a held run cannot use these writes. The MCP client
 must support form elicitation:
 the person confirms the shown details, and a decline, cancellation, stale target or invalid confirmation

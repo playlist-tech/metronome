@@ -628,6 +628,7 @@ or management authority. An unauthorized write returns a role-specific 403 witho
 | Named-source intake, source publisher writes | Trusted in-process loop only |
 | GitHub reporting/poller writes, including PR approval/merge observations, review-approvals, approval-withdrawn, review-read, triage-ask, triage-ask-cleared and automated merge start/result/recovery | Operator or trusted in-process loop; adoption has the contributor exception |
 | Auto-merge veto/clear | Active item owner, recorded item/slice approver with current contribution on the workstream, workstream owner or operator |
+| Intentional wait set/clear | Active item owner, recorded item/slice approver with current contribution on the workstream, workstream owner or operator; run tokens refused |
 | MCP `merge_pr` | Exact merge-ask addressee, plus live GitHub merge gates; collaborator status alone grants nothing |
 | HTTP tick / CLI tick | Operator; trusted local-loop context alone does not qualify |
 

@@ -96,6 +96,10 @@ Looking:
                                 owner-only acceptance criteria revision
   criteria evidence ITEM (--criterion TEXT | --number N) --evidence TEXT --source test|ci|builder|reviewer
                                 record evidence for one acceptance criterion; Review needs it for each
+  wait ITEM|SLICE --reason TEXT --revisit YYYY-MM-DD|RFC3339
+                                record that a wait is intentional; no_runner and submitted_no_pr raise nothing
+                                for it until the revisit date (global --request-id makes a retry safe)
+  wait ITEM|SLICE --clear         clear an intentional wait; clearing one that is not set changes nothing
   events [--after SEQ]            the event log
 
 Repositories:
@@ -640,6 +644,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.finished(ctx, args)
 	case "merge":
 		return a.mergeVeto(ctx, args)
+	case "wait":
+		return a.intentionalWait(ctx, args)
 	case "merge-hold":
 		if len(args) != 2 || args[0] != "release" || args[1] == "" {
 			return usagef("usage: merge-hold release SLICE_ID")
@@ -1367,6 +1373,7 @@ func (a *app) board(ctx context.Context, args []string) error {
 		}
 		tw := tabwriter.NewWriter(a.out, 0, 2, 2, ' ', 0)
 		fmt.Fprintln(tw, "\nITEM\tSTATUS\tTIER\tOWNER\tLABELS\tASSIGNED\tTITLE")
+		var itemWaits []string
 		for _, it := range b.Items {
 			if it.Workstream != ws.Name {
 				continue
@@ -1383,9 +1390,12 @@ func (a *app) board(ctx context.Context, args []string) error {
 				owner = fmt.Sprintf("%s (was %s)", owner, it.PreviousOwner)
 			}
 			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", it.ID, itemStatus(it, releaseRuns[it.ReleaseRunID]), it.PredictedTier, owner, dash(strings.Join(it.Labels, ", ")), assigned, it.Title)
+			if it.IntentionalWait.ActiveAt(now) {
+				itemWaits = append(itemWaits, intentionalWaitLine(it.ID, it.IntentionalWait))
+			}
 		}
 		fmt.Fprintln(tw, "\nSLICE\tSTATUS\tSLOTS\tRUN\tPR\tTITLE")
-		var reviewNotes []string
+		reviewNotes := itemWaits
 		blockers := map[string]flow.SliceBlocker{}
 		for _, blocker := range b.Blockers {
 			blockers[blocker.SliceID] = blocker
@@ -1410,6 +1420,9 @@ func (a *app) board(ctx context.Context, args []string) error {
 			}
 			if blocker, ok := blockers[sl.ID]; ok {
 				reviewNotes = append(reviewNotes, blockerLine(blocker, now))
+			}
+			if sl.IntentionalWait.ActiveAt(now) {
+				reviewNotes = append(reviewNotes, intentionalWaitLine(sl.ID, sl.IntentionalWait))
 			}
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", sl.ID, sliceStatus(sl, incomplete), slots(sl), dash(sl.RunID), pr, sl.Title)
 		}
@@ -1691,6 +1704,10 @@ func blockerLine(b flow.SliceBlocker, now time.Time) string {
 		return text + ", 1 slice waiting behind it"
 	}
 	return text + fmt.Sprintf(", %d slices waiting behind it", b.Behind)
+}
+
+func intentionalWaitLine(id string, w *flow.IntentionalWait) string {
+	return fmt.Sprintf("%s: waiting intentionally until %s (set by %s): %s", id, w.RevisitAt.UTC().Format(time.RFC3339), w.By, w.Reason)
 }
 
 func waitedSince(now, since time.Time) string {
