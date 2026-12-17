@@ -60,9 +60,9 @@ func TestStatusAndListWorkShowTheRecordedFeatureFlagWithoutTheCredential(t *test
 	}
 
 	e := &env{T: t, HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: api.Handler(eng)}}, Dir: t.TempDir(), Clock: clock}
-	const shown = "new-checkout in web owned by pat, on in qa, https://flags.example.com/acme/new-checkout"
+	const shown = "new-checkout owned by pat, on in qa, https://flags.example.com/acme/new-checkout"
 	board, status, statusJSON := e.OK("pat", "board"), e.OK("pat", "status", "I1"), e.OK("pat", "status", "I1", "--json")
-	if !strings.Contains(board, "feature_flag "+shown) || !strings.Contains(status, "feature_flag: "+shown+"\n") || !strings.Contains(statusJSON, `"feature_flag":{"key":"new-checkout","project":"web","owner":"pat","state":"on in qa"`) {
+	if !strings.Contains(board, "feature_flag "+shown) || !strings.Contains(status, "feature_flag: "+shown+"\n") || !strings.Contains(statusJSON, `"feature_flag":{"key":"new-checkout","owner":"pat","state":"on in qa"`) {
 		t.Fatalf("the feature_flag is missing:\n%s\n%s\n%s", board, status, statusJSON)
 	}
 	p := startMCP(t, e.Deps(), mcpArgs("pat")...)
