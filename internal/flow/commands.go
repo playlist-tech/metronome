@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1296,6 +1297,9 @@ func (d *decider) resolveFlag(f *Flag, answer, owner string) error {
 	}
 	if owner != "" && f.Owner != owner {
 		return fail(CodeConflict, "flag %s is owned by %s, not %s", f.ID, f.Owner, owner)
+	}
+	if err := d.s.checkDeployRunAgain(f.ID); err != nil {
+		return err
 	}
 	if sl := d.s.Slices[f.Subject.ID]; f.Subject.Kind == SubjectSlice && sl != nil && sl.TriageAsk != nil && sl.TriageAsk.FlagID == f.ID && !sl.TriageAsk.Closed {
 		if sl.TriageAsk.HasThreads {
@@ -2626,7 +2630,7 @@ func (d *decider) tick() {
 			d.emit(EvAmendParked, amendConfirmation{ItemID: it.ID, Reason: reason})
 		}
 	}
-	park := func(sl *Slice) {
+	parkAs := func(sl *Slice, event string, payload any) {
 		if !parked[sl.ID] && !d.remoteHoldPending(Subject{Kind: SubjectSlice, ID: sl.ID}) {
 			parked[sl.ID] = true
 			d.closeReviewAsks(sl.ID, "slice parked")
@@ -2636,16 +2640,27 @@ func (d *decider) tick() {
 				d.withdrawApproval(sl, sl.PR.HeadSHA)
 			}
 			d.closeTriageAsk(sl, "slice parked")
-			d.emit(EvSliceParked, sliceRef{SliceID: sl.ID})
+			d.emit(event, payload)
 			d.closeOpenFlags(Subject{Kind: SubjectSlice, ID: sl.ID}, AskMerge, "slice parked")
 		}
+	}
+	park := func(sl *Slice) { parkAs(sl, EvSliceParked, sliceRef{SliceID: sl.ID}) }
+	parkHeld := func(sl *Slice, f *Flag) {
+		payload := sliceParkedHeld{SliceID: sl.ID, FlagID: f.ID}
+		if parked[sl.ID] {
+			d.emit(EvSliceParkedHeld, payload)
+			return
+		}
+		parkAs(sl, EvSliceParkedHeld, payload)
 	}
 	runs := sortedRuns(d.s)
 	for _, r := range runs {
 		if r.Closed || d.now.Before(r.LeaseUntil) {
 			continue
 		}
-		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseLeaseExpired, Note: r.remoteTaskNote("lease expired")})
+		note := r.remoteTaskNote("lease expired")
+		giveUp := AutomaticGiveUp(cmp.Or(note, "lease expired before the run reported"), d.cfg.SafeIdentity)
+		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseLeaseExpired, Note: note, GiveUpReason: giveUp.Reason, ActNext: giveUp.ActNext})
 		d.noteDeployStall(r)
 		if r.Stage == "release" || r.Stage == "deploy" || r.Stage == StageRefine {
 			continue
@@ -2698,7 +2713,16 @@ func (d *decider) tick() {
 				d.closeReplyAsks(sl.ID, holdAsksTurnedOff)
 			}
 		}
+		if !f.Closed && !f.ParkedAt.IsZero() && !d.closedFlags[f.ID] && d.s.askBasisMoved(f) {
+			d.markClosed(f.ID)
+			d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: parkedAskSuperseded, Resolution: flagClosedWithoutAnswer})
+			continue
+		}
 		if d.closedFlags[f.ID] || !f.answerTimedOut(d.now) {
+			continue
+		}
+		if sl := d.s.Slices[f.Subject.ID]; f.Subject.Kind == SubjectSlice && sl != nil && sl.Status == SliceFlagged && !d.s.askBasisMoved(f) {
+			parkHeld(sl, f)
 			continue
 		}
 		d.markClosed(f.ID)

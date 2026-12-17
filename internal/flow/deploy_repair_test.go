@@ -48,6 +48,7 @@ func TestDeployRepairTimeRunsFromTheFailedResultToTheNextDone(t *testing.T) {
 
 func TestDeployRepairTimeIsNotRestartedByRepeatedFailures(t *testing.T) {
 	h := newHarness(t, nil)
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{DeployRetryLimit: new(0)}))
 	h.mergedForDeploy(1)
 	failedAt := h.clock.Now()
 	h.reportDeploy(deployFailed)
