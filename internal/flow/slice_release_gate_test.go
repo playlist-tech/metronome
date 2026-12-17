@@ -243,6 +243,42 @@ func TestSliceGateTurnedOnAfterApproval(t *testing.T) {
 	identicalReplay(h, "I1.2")
 }
 
+func TestSliceGateTurnedOnTakesFreeReleaseSlot(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		on   func(h *harness)
+	}{
+		{"setter", func(h *harness) { h.setSliceGate(true) }},
+		{"inherit", func(h *harness) {
+			h.ok(h.eng.InheritWorkstreamSettings(ctx(), "operator", "", flow.DefaultWorkstream, []string{"release.slice_gate"}))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, func(c *flow.Config) {
+				c.ApprovalVerifier = approvalVerifierFunc(verifiedApproval)
+				c.WorkstreamDefaults = flow.WorkstreamDefaults{Release: flow.PartialReleaseSettings{SliceGate: new(true)}}
+			})
+			h.setSliceGate(false)
+			h.ok(h.eng.SetMergeSettings(ctx(), "operator", "", "default", flow.PartialMergeSettings{AutoTiers: new([]int{0}), LandBeforeDependents: new(true)}))
+			h.backlog(1)
+			h.planGated("I1", 0, gateChain(true, false))
+			h.approveNext("I1.1", 11)
+			if h.item("I1").HoldsRelease || h.releaseUsage() != 0 {
+				t.Fatal(h.item("I1"), h.usage())
+			}
+			tc.on(h)
+			if reason := flow.MergeReadinessBlocker(h.eng, "I1.1"); reason != "" || !h.item("I1").HoldsRelease || h.releaseUsage() != 1 {
+				t.Fatal(reason, h.item("I1"), h.usage())
+			}
+			h.ok(h.eng.PRMerged(ctx(), "github", "", "I1.1", "pat"))
+			if !h.slice("I1.1").ReleasePending || h.releaseUsage() != 1 || eventCount(h, flow.EvReleaseSlotHeld) != 1 {
+				t.Fatal(h.slice("I1.1"), h.usage())
+			}
+			identicalReplay(h, "I1.1")
+		})
+	}
+}
+
 func TestSliceGateTurnedOffWhilePending(t *testing.T) {
 	h := gateHarness(t)
 	h.setSliceGate(true)

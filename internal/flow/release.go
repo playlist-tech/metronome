@@ -87,9 +87,24 @@ func (e *Engine) SetReleaseSettings(ctx context.Context, actor, requestID, works
 		settings := resolveSettings(releaseFields, before, partial)
 		if own, changed := settingsUpdate(releaseFields, ws.OwnRelease, partial, before, settings); changed {
 			d.emit(EvWorkstreamReleaseSet, releaseSettingsSet{Workstream: workstream, Settings: settings, Own: own})
+			if !before.SliceGate && settings.SliceGate {
+				after := *ws
+				if err := replaySettings(releaseFields, &after.OwnRelease, &after.stored.release, defaultReleaseSettings, settings, own); err != nil {
+					return err
+				}
+				d.fillReleaseSlotsAs(after)
+			}
 		}
 		return nil
 	})
+}
+
+// fillReleaseSlotsAs fills free release slots under after's settings, which d.s does not hold until the decision commits.
+func (d *decider) fillReleaseSlotsAs(after Workstream) {
+	current := d.s.Workstreams[after.Name]
+	d.s.Workstreams[after.Name] = &after
+	defer func() { d.s.Workstreams[after.Name] = current }()
+	d.fillReleaseSlots(after.Name, after.Limits().Release-d.s.StageUsage(after.Name).Release)
 }
 
 func (d *decider) releaseRequired(it *Item) bool {

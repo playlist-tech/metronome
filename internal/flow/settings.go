@@ -400,6 +400,9 @@ func (e *Engine) InheritWorkstreamSettings(ctx context.Context, actor, requestID
 				d.fillReleaseSlots(workstream, limit-d.s.StageUsage(workstream).Release)
 			}
 		}
+		if !ws.ReleaseSettings().SliceGate && after.ReleaseSettings().SliceGate {
+			d.fillReleaseSlotsAs(after)
+		}
 		return nil
 	})
 }

@@ -934,9 +934,7 @@ for chart checks and image upgrades.
   `"claim_tiers": "all"` also sends tier 0 and 1 items through Release, and `"claim_tiers": "none"`
   finishes every tier at its last merge. The setting is evaluated at final PR approval and does not
   reroute items already in Release. `slice_gate` (default `false`) is an opt-in per-slice release gate
-  for slices planned with `"release": true`; setting it to `true` turns it on. Turning the gate on while a
-  release-marked slice is already approved and waiting in an auto-merge workstream leaves that slice showing
-  `waiting for a release slot` until a release slot frees up or a person merges it by hand.
+  for slices planned with `"release": true`; setting it to `true` turns it on.
   `claim_tiers` and `slice_gate` are separate settings
   (`release.claim_tiers`, `release.slice_gate`): either key may be given alone, each inherits on its own, and
   `slice_gate` is omitted from settings JSON and recorded policy while it is `false`. Omitting `release`
