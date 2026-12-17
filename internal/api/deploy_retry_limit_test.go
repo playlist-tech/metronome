@@ -34,6 +34,7 @@ func TestRepeatedFailedDeployWithdrawsRunAgainRoute(t *testing.T) {
 	}{
 		{`{"answer":"try again"}`, http.StatusConflict, flow.ItemDeploying},
 		{`{"choice":"run-again","answer":"try again"}`, http.StatusConflict, flow.ItemDeploying},
+		{`{"choice":"fix-forward","answer":"the schema needs a default"}`, http.StatusOK, flow.ItemExecuting},
 		{`{"choice":"deploy-done","answer":"ran it by hand"}`, http.StatusOK, flow.ItemDone},
 		{`{"choice":"drop","answer":"not needed"}`, http.StatusOK, flow.ItemDropped},
 	} {

@@ -300,7 +300,7 @@ func (h *harness) loadDeployLog(edit func(map[string]json.RawMessage)) {
 
 func TestDeployRetryCountThatCannotBeReadWithdrawsRunAgain(t *testing.T) {
 	const flag = "F2"
-	for name, repeats := range map[string]string{"zero": `{"I1":0}`, "missing item": `{"I9":1}`, "empty": `{}`} {
+	for name, repeats := range map[string]string{"zero": `{"I1":0}`, "missing item": `{"I9":1}`, "empty": `{}`, "null": `null`, "not a map": `"two"`, "a list": `[2]`} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, nil)
 			h.loadDeployLog(func(data map[string]json.RawMessage) { data["failed_repeats"] = json.RawMessage(repeats) })
@@ -329,18 +329,116 @@ func TestDeployRetryCountThatCannotBeReadWithdrawsRunAgain(t *testing.T) {
 	})
 }
 
-func TestPreChangeDeployLogCountsFromItsLastFailure(t *testing.T) {
-	const flag = "F2"
+func TestDeployRetryLimitKeepsFixForward(t *testing.T) {
 	h := newHarness(t, nil)
+	h.failedDeploy()
+	flag := h.failAgain(deployFailed)
+	if q := h.deployQuestion(flag); !strings.HasSuffix(q, "choose how to continue: fix-forward, deploy-done, drop. Answer with --choice CHOICE.") {
+		t.Fatalf("question %q", q)
+	}
+	h.wantRunAgainWithdrawn(flag)
+	res := h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceFixForward, "the schema needs a default", ""))
+	if releaseEventCount(res, flow.EvDeployFixForward) != 1 {
+		t.Fatal(res.Events)
+	}
+	if it := h.item("I1"); it.Status != flow.ItemExecuting || h.flagOpen(flag) || h.deployFailure("I1") != "" {
+		t.Fatalf("%+v", it)
+	}
+}
+
+// preChangeRepeatedDeployLog loads a log, written before counts were recorded, whose item failed twice in a row
+// with the same result and has the second failure's ask open.
+func (h *harness) preChangeRepeatedDeployLog() string {
+	h.t.Helper()
 	h.loadDeployLog(nil)
-	h.wantRunAgain(flag)
-	if q := h.deployQuestion(flag); !strings.HasSuffix(q, "Answer to queue the deploy again.") {
-		t.Fatalf("the old ask's question changed: %q", q)
+	flag := h.failAgain(deployFailed)
+	events := h.eng.EventsAfter(0, 0)
+	for i, event := range events {
+		if event.Type != flow.EvDeployReported {
+			continue
+		}
+		var data map[string]json.RawMessage
+		if err := json.Unmarshal(event.Data, &data); err != nil {
+			h.t.Fatal(err)
+		}
+		delete(data, "failed_repeats")
+		raw, err := json.Marshal(data)
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		events[i].Data = raw
 	}
-	before := h.eng.LastSeq()
-	next := h.failAgain(deployFailed)
-	if got := reportedRepeats(t, h.eng.EventsAfter(before, 0)); got["I1"] != 2 {
-		t.Fatal(got)
+	h.store = store.NewMemory()
+	if _, err := h.store.Append(ctx(), events); err != nil {
+		h.t.Fatal(err)
 	}
-	h.wantRunAgainWithdrawn(next)
+	h.eng = h.reload()
+	if q := h.deployQuestion(flag); flag == "F2" || !strings.Contains(q, "run-again, fix-forward, deploy-done, drop") || !strings.Contains(q, "a plain answer queues the deploy again") {
+		h.t.Fatalf("%s is not a second pre-change failed-deploy ask: %q", flag, h.deployQuestion(flag))
+	}
+	return flag
+}
+
+func TestPreChangeDeployLogKeepsItsChoices(t *testing.T) {
+	for name, answer := range map[string]func(h *harness, flag string) (flow.Result, error){
+		"a plain answer": func(h *harness, flag string) (flow.Result, error) {
+			return h.eng.ResolveFlag(ctx(), "pat", "", flag, "try again")
+		},
+		"run-again": func(h *harness, flag string) (flow.Result, error) {
+			return h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceRunAgain, "try again", "")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			flag := h.preChangeRepeatedDeployLog()
+			h.wantRunAgain(flag)
+			h.ok(answer(h, flag))
+			if h.flagOpen(flag) || h.itemStatus("I1") != flow.ItemDeploying {
+				t.Fatal(h.item("I1"))
+			}
+			h.ok(h.eng.ClaimDeploy(ctx(), "pat", "", flow.DeployClaimRequest{Runner: "watcher"}))
+		})
+	}
+	t.Run("replays to the same flags and items as the log with counts", func(t *testing.T) {
+		state := func(eng *flow.Engine) (out []byte) {
+			eng.View(func(s *flow.State) {
+				var err error
+				if out, err = json.Marshal([]any{s.Flags, s.Items, s.ItemView("I1")}); err != nil {
+					t.Fatal(err)
+				}
+			})
+			return out
+		}
+		counted := newHarness(t, nil)
+		counted.loadDeployLog(nil)
+		counted.failAgain(deployFailed)
+		old := newHarness(t, nil)
+		old.preChangeRepeatedDeployLog()
+		if got, want := state(old.eng), state(counted.reload()); !bytes.Equal(got, want) {
+			t.Fatalf("pre-change replay differs:\n%s\n%s", got, want)
+		}
+	})
+	t.Run("only failures recorded with a count reach the limit", func(t *testing.T) {
+		h := newHarness(t, nil)
+		h.preChangeRepeatedDeployLog()
+		before := h.eng.LastSeq()
+		flag := h.failAgain(deployFailed)
+		if got := reportedRepeats(t, h.eng.EventsAfter(before, 0)); got["I1"] != 1 {
+			t.Fatal(got)
+		}
+		h.wantRunAgain(flag)
+		before = h.eng.LastSeq()
+		flag = h.failAgain(deployFailed)
+		if got := reportedRepeats(t, h.eng.EventsAfter(before, 0)); got["I1"] != 2 {
+			t.Fatal(got)
+		}
+		h.wantRunAgainWithdrawn(flag)
+	})
+	t.Run("at a limit of 1 the next identical failure withdraws run-again", func(t *testing.T) {
+		h := newHarness(t, nil)
+		flag := h.preChangeRepeatedDeployLog()
+		h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{DeployRetryLimit: new(1)}))
+		h.wantRunAgain(flag)
+		h.wantRunAgainWithdrawn(h.failAgain(deployFailed))
+	})
 }

@@ -434,16 +434,30 @@ type deployReported struct {
 	WakeAt  time.Time    `json:"wake_at,omitzero"`
 	Result  DeployResult `json:"result"`
 	Flagged []string     `json:"flagged,omitempty"`
-	// A nil FailedRepeats means the report carried no count, and applyDeploy derives one.
-	FailedRepeats map[string]int `json:"failed_repeats,omitempty"`
+	// An absent FailedRepeats marks a report written before counts were recorded; it adds nothing to the count.
+	FailedRepeats json.RawMessage `json:"failed_repeats,omitempty"`
+}
+
+// reportedRepeats returns the count recorded for item id, 0 when it cannot be read, or ok false when the report
+// predates recorded counts.
+func (p deployReported) reportedRepeats(id string) (repeats int, ok bool) {
+	if p.FailedRepeats == nil {
+		return 0, false
+	}
+	var counts map[string]int
+	if err := json.Unmarshal(p.FailedRepeats, &counts); err != nil {
+		return 0, true
+	}
+	return counts[id], true
 }
 
 // nextFailedRepeats returns the count a failed result brings rec to, or 0 when the previous count is unreadable.
+// A previous failure without a recorded count is not counted.
 func nextFailedRepeats(rec *DeployRecord, result DeployResult) int {
 	if rec.Verdict != VerdictFailed || rec.Build != result.Build || rec.Summary != result.Summary {
 		return 1
 	}
-	if rec.repeatsUnread || rec.FailedRepeats < 1 {
+	if rec.repeatsUnread {
 		return 0
 	}
 	return rec.FailedRepeats + 1
@@ -556,7 +570,15 @@ func (e *Engine) ReportDeploy(ctx context.Context, actor, requestID, runID strin
 				repeats[it.ID] = nextFailedRepeats(it.Deploy, result)
 			}
 		}
-		d.emit(EvDeployReported, deployReported{RunID: r.ID, Items: ids, Source: source, WakeAt: wakeAt, Result: result, FailedRepeats: repeats})
+		reported := deployReported{RunID: r.ID, Items: ids, Source: source, WakeAt: wakeAt, Result: result}
+		if repeats != nil {
+			raw, err := json.Marshal(repeats)
+			if err != nil {
+				return err
+			}
+			reported.FailedRepeats = raw
+		}
+		d.emit(EvDeployReported, reported)
 		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseReported, RemoteTerminated: confirmedDispatcherTermination(ctx, r, remoteTerminated, true)})
 		lead := members[0]
 		if len(result.FollowUps) > 0 {
@@ -693,12 +715,9 @@ func (s *State) applyDeploy(e Event) error {
 			rec := it.Deploy
 			repeats, unread := 0, false
 			if p.Result.Verdict == VerdictFailed {
-				if p.FailedRepeats == nil {
-					repeats = nextFailedRepeats(rec, p.Result)
-				} else {
-					repeats = p.FailedRepeats[id]
-				}
-				unread = repeats < 1
+				var recorded bool
+				repeats, recorded = p.reportedRepeats(id)
+				unread = recorded && repeats < 1
 			}
 			rec.FailedRepeats, rec.repeatsUnread, rec.Summary = max(repeats, 0), unread, p.Result.Summary
 			rec.Verdict, rec.Build, rec.Evidence, rec.At = p.Result.Verdict, p.Result.Build, slices.Clone(p.Result.Evidence), e.At

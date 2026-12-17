@@ -4404,11 +4404,12 @@ and offers only `fix-forward`, `deploy-done` and `drop`; a plain answer and `run
 through the CLI, `POST /v1/flags/{id}/resolve`, MCP `answer_ask` and Slack, whose Answer modal leaves `run-again`
 out; `/v1/board` lists the ask's remaining choices in `deploy_choices`, and the board's Deploy item shows
 `metronome answer --choice deploy-done FLAG "TEXT"` as the next step with the remaining choices in the explanation. A count that cannot be read (a
-`failed_repeats` entry that is missing or below 1) withdraws `run-again` too, and keeps it withdrawn for the next
+`failed_repeats` value that is not a map of counts, or an entry that is missing or below 1) withdraws `run-again` too, and keeps it withdrawn for the next
 identical failure; this is the fail-closed rule the rework loop guard uses for an incomplete read. A
-`deploy_reported` event written before the count was recorded carries no `failed_repeats`; replay derives its
-count from the previous result by the same rule, so an old log replays to the same asks and its open failed-deploy
-ask keeps `run-again` after a single failure. The limit is read when the ask is answered, so raising it or turning
+`deploy_reported` event written before the count was recorded carries no `failed_repeats` and adds nothing to the
+count, so an old log replays to the same asks and items, and its open failed-deploy ask accepts a plain answer and
+every choice however many identical failures it ends with. Only failures recorded with `failed_repeats` count: the
+next identical failure after an old one counts 1. The limit is read when the ask is answered, so raising it or turning
 it off gives `run-again` back to an open ask, and lowering it withdraws `run-again` from an open ask whose question,
 fixed when it was raised, still offers it. The setting has the same meaning and default as the no-progress limit on
 repeated rework runs: when that limit is added, the two share one setting.
