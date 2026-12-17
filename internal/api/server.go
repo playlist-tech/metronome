@@ -298,6 +298,11 @@ type FixForwardRequest struct {
 	Reason string `json:"reason"`
 }
 
+type DeployFixRequest struct {
+	Choice string `json:"choice,omitempty"`
+	Reason string `json:"reason"`
+}
+
 type ReleaseDoneRequest struct {
 	ExpectedWait *flow.ReleaseWaitRef `json:"expected_wait,omitempty"`
 }
@@ -758,6 +763,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	}))
 	mux.HandleFunc("POST /v1/items/{id}/release-fix", command(func(r *http.Request, c call, req FixForwardRequest) (flow.Result, error) {
 		return eng.FixForward(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Reason)
+	}))
+	mux.HandleFunc("POST /v1/items/{id}/deploy-fix", command(func(r *http.Request, c call, req DeployFixRequest) (flow.Result, error) {
+		return eng.FixDeploy(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Choice, req.Reason)
 	}))
 	mux.HandleFunc("POST /v1/flags", command(func(r *http.Request, c call, req FlagRequest) (flow.Result, error) {
 		return eng.RaiseFlag(r.Context(), c.actor, c.requestID, req.Subject, req.Ask, req.Question, req.Owner)

@@ -1019,6 +1019,11 @@ func TestSlackFailedDeployAskOffersAndAppliesChoices(t *testing.T) {
 			if strings.Contains(view, "initial_option") {
 				t.Fatal("a deploy choice is preselected", view)
 			}
+			for _, offered := range []string{flow.DeployChoiceRunAgain, flow.DeployChoiceFixForward, flow.DeployChoiceRevert, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop} {
+				if !strings.Contains(view, `"value":"`+offered+`"`) {
+					t.Fatal("the modal does not offer", offered, view)
+				}
+			}
 			submit := choiceSubmission(t, openedHandle(t, body), choice, "the reason")
 			got := wire.bot.decide(t.Context(), f.engine, f.config, submit)
 			var item flow.Item
@@ -1035,6 +1040,10 @@ func TestSlackFailedDeployAskOffersAndAppliesChoices(t *testing.T) {
 				f.ok(f.engine.ClaimDeploy(t.Context(), "runner", "", flow.DeployClaimRequest{Runner: "watcher"}))
 			case flow.DeployChoiceFixForward:
 				if got != "" || item.Status != flow.ItemExecuting || open || len(item.Slices) != 1 || item.Amend == nil {
+					t.Fatal(got, item.Status, open)
+				}
+			case flow.DeployChoiceRevert:
+				if got != "" || item.Status != flow.ItemExecuting || open || len(item.Slices) != 1 || item.Amend == nil || !strings.Contains(item.Amend.Patch[0].Notes, "Revert pull request: ") {
 					t.Fatal(got, item.Status, open)
 				}
 			case flow.DeployChoiceDeployDone:
@@ -1063,9 +1072,62 @@ func TestSlackDeployAskThatIsNotAFailureHasNoMenu(t *testing.T) {
 	}
 	before := f.engine.LastSeq()
 	principal := flow.SlackDecision{Team: "T123", User: "U123", Channel: "D123", TS: "123.0001"}
-	for _, choice := range []string{flow.DeployChoiceDeployDone, flow.DeployChoiceDrop, flow.DeployChoiceFixForward} {
+	for _, choice := range []string{flow.DeployChoiceDeployDone, flow.DeployChoiceDrop, flow.DeployChoiceFixForward, flow.DeployChoiceRevert} {
 		if _, err := f.engine.AnswerSlackAskChoice(t.Context(), "pat", ask.FlagID, ask.OwnedSeq, choice, "x", principal); err == nil || f.engine.LastSeq() != before {
 			t.Fatal("a deploy choice was accepted on an ask that is not a failed deploy", choice, err)
 		}
 	}
+}
+
+func TestSlackFailedDeployRevertPermissions(t *testing.T) {
+	signedIn := func(t *testing.T) (*deliveryFixture, flow.SlackAsk, *flow.Engine) {
+		t.Helper()
+		f, ask := deployAskFixture(t, slackDeployFailed)
+		recordAnswer(f, ask)
+		cfg := flow.DefaultConfig()
+		cfg.SignIn = true
+		cfg.Operators = []string{"operator"}
+		eng, err := flow.NewEngine(t.Context(), cfg, f.storage, func() time.Time { return f.now })
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.engine = eng
+		return f, ask, eng
+	}
+	principal := flow.SlackDecision{Team: "T123", User: "U123", Channel: "D123", TS: "123.0001"}
+	t.Run("only an item owner with a role reverts", func(t *testing.T) {
+		f, ask, eng := signedIn(t)
+		f.ok(eng.AddCollaborator(t.Context(), "operator", "", "default", "sam"))
+		snapshot := func() string {
+			var data []byte
+			eng.View(func(st *flow.State) { data, _ = json.Marshal(st) })
+			return string(data)
+		}
+		before, state := eng.LastSeq(), snapshot()
+		for _, actor := range []string{"pat", "visitor", "sam"} {
+			r, err := eng.AnswerSlackAskChoice(t.Context(), actor, ask.FlagID, ask.OwnedSeq, flow.DeployChoiceRevert, "Roll back", principal)
+			if flow.CodeOf(err) != flow.CodeForbidden || len(r.Events) != 0 || eng.LastSeq() != before || snapshot() != state {
+				t.Fatal("unauthorized revert changed state", actor, r, err)
+			}
+		}
+		f.ok(eng.AddCollaborator(t.Context(), "operator", "", "default", "pat"))
+		f.ok(eng.AnswerSlackAskChoice(t.Context(), "pat", ask.FlagID, ask.OwnedSeq, flow.DeployChoiceRevert, "Roll back", principal))
+		if !f.ok(eng.AnswerSlackAskChoice(t.Context(), "pat", ask.FlagID, ask.OwnedSeq, flow.DeployChoiceRevert, "Roll back", principal)).Duplicate {
+			t.Fatal("authorized retry did not replay")
+		}
+		eng.View(func(st *flow.State) {
+			if it := st.Items["I1"]; it.Status != flow.ItemExecuting || len(it.Slices) != 1 || !it.AmendPending() {
+				t.Fatal(it)
+			}
+		})
+	})
+	t.Run("an unroled addressee can still run again", func(t *testing.T) {
+		f, ask, eng := signedIn(t)
+		f.ok(eng.AnswerSlackAskChoice(t.Context(), "pat", ask.FlagID, ask.OwnedSeq, flow.DeployChoiceRunAgain, "Try again", principal))
+		eng.View(func(st *flow.State) {
+			if it := st.Items["I1"]; it.Status != flow.ItemDeploying || !st.Flags[ask.FlagID].Closed {
+				t.Fatal(it)
+			}
+		})
+	})
 }

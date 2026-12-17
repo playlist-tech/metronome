@@ -19,6 +19,7 @@ const (
 	EvDeployReported   = "deploy_reported"
 	EvDeployRecorded   = "deploy_recorded"
 	EvDeployFixForward = "deploy_fix_forward"
+	EvDeployRevert     = "deploy_revert"
 
 	EvItemRolloutUpdated = "item_rollout_updated"
 

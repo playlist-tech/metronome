@@ -1238,7 +1238,7 @@ Recover items with unroled intake owners through a workstream owner/operator ass
 Failed-release `release fix`, `answer --choice fix-forward|release-done|drop`, MCP `fix_forward_release`
 and Slack choices require an active item owner, distinct recorded item approver or operator. An unroled
 ask addressee can still answer normally or choose `run-again`. Failed-deploy `answer --choice
-fix-forward|deploy-done|drop`, MCP `answer_ask` with a `choice` and Slack choices follow the same rule. Audit these callers before upgrading;
+fix-forward|revert|deploy-done|drop`, `deploy fix`, MCP `answer_ask` with a `choice`, MCP `fix_deploy` and Slack choices follow the same rule. Audit these callers before upgrading;
 local-loop context grants no extra authority, and revoked-authority retries return 403 without events.
 
 Service identity and runtime `run_as` collisions suspend collaborators without deleting records. This is
