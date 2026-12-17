@@ -99,10 +99,13 @@ func ReworkGuardStep(sl flow.Slice, snap *Snapshot, now time.Time) Step {
 	if atHead && attempt.Guard == flow.ReworkGuardRerun {
 		return Step{Kind: "ask", Detail: failing + " (already re-run once at this head)"}
 	}
-	if len(snap.Unrerunnable) > 0 {
-		return Step{Kind: "ask", Detail: failing + " (cannot re-run: " + strings.Join(snap.Unrerunnable, ", ") + " are not GitHub Actions runs)"}
+	if detail := snap.incompleteReport(); detail != "" {
+		return Step{Kind: "incomplete", Detail: detail}
 	}
-	if snap.RerunScope.Scoped && len(snap.RerunScope.Runs) == 0 {
+	if decision := snap.rerunDecision(); decision.Kind == flow.RerunDecisionNotCapable {
+		return Step{Kind: "ask", Detail: failing + " (cannot re-run: " + strings.TrimPrefix(decision.Reason, "re-run not possible: ") + ")"}
+	}
+	if snap.actionsRunMissing() {
 		return Step{Kind: "ask", Detail: failing + " (cannot re-run: no required GitHub Actions run)"}
 	}
 	return Step{Kind: "rerun"}
@@ -124,6 +127,9 @@ func (p Poller) reworkGuard(ctx context.Context, sl flow.Slice, snap *Snapshot, 
 				p.postBaseChecks(ctx, sl, snap, res)
 			}
 		}
+		return
+	case "incomplete":
+		res.Notes = append(res.Notes, fmt.Sprintf("%s: rework loop guard held at %s: incomplete check report: %s; no re-run", sl.ID, short(snap.HeadSHA), step.Detail))
 		return
 	case "unread":
 		ref := FormatPRRef(snap.Repo, snap.Number)
@@ -161,13 +167,7 @@ func (p Poller) reworkGuard(ctx context.Context, sl flow.Slice, snap *Snapshot, 
 	if !post("rerun", "") {
 		return
 	}
-	var err error
-	if p.Merges == nil {
-		err = fmt.Errorf("GitHub merge actions unavailable")
-	} else {
-		err = p.Merges.RerunFailedChecks(ctx, snap.Repo, snap.HeadSHA, snap.RerunScope)
-	}
-	if err != nil {
+	if err := p.rerunChecks(ctx, snap); err != nil {
 		failing := strings.Join(snap.FailingChecks, ", ")
 		post("ask", failing+" (re-run failed: "+err.Error()+")")
 	}

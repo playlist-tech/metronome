@@ -1,0 +1,154 @@
+package github_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/github"
+)
+
+type reportingProvider struct {
+	github.Source
+	reports  []flow.CheckReport
+	failedAt time.Time
+	requests []github.RerunRequest
+}
+
+func (provider *reportingProvider) RequiredChecks(_ context.Context, snap *github.Snapshot) error {
+	snap.ChecksRead, snap.AnyRequired, snap.HeadChecks, snap.FailedAt = true, true, github.ChecksFailure, provider.failedAt
+	snap.RerunScope = github.RerunScope{Scoped: true}
+	snap.FailingChecks, snap.RequiredPending, snap.FailureSignature = nil, nil, ""
+	for _, report := range provider.reports {
+		snap.FailingChecks = append(snap.FailingChecks, report.Name)
+		snap.FailureSignature = report.Name + "=" + report.Signature
+	}
+	snap.SetCheckReports(slices.Clone(provider.reports))
+	return nil
+}
+
+func (provider *reportingProvider) BaseChecks(context.Context, *github.Snapshot) error { return nil }
+
+func (provider *reportingProvider) RerunChecks(_ context.Context, req github.RerunRequest) error {
+	provider.requests = append(provider.requests, req)
+	return nil
+}
+
+func providerFixture(t *testing.T, report flow.CheckReport) (*checksPollFixture, *reportingProvider) {
+	t.Helper()
+	fixture := newChecksPollFixture(t)
+	fixture.checks("FAILURE", buildFailureAt)
+	report.Required, report.State = true, flow.BaseCheckFailure
+	provider := &reportingProvider{Source: branchOnlySource{fixture.gh}, reports: []flow.CheckReport{report}, failedAt: fixture.now.Add(-time.Minute)}
+	fixture.poller.Source = provider
+	return fixture, provider
+}
+
+func TestPollRerunsANonActionsCheckTheProviderReportsRerunnable(t *testing.T) {
+	fixture, provider := providerFixture(t, flow.CheckReport{Name: "external-ci", Signature: "FAILURE", Rerun: flow.RerunCapable})
+	rerunBeforeApproval(t, fixture)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks-rerun")
+	if len(provider.requests) != 1 || fixture.merges.reruns != 0 {
+		t.Fatalf("the provider's re-run action must be used, not the Actions fallback: %+v, %d", provider.requests, fixture.merges.reruns)
+	}
+	req := provider.requests[0]
+	if req.Repo != "acme/app" || req.HeadSHA != "aaa" || len(req.Checks) != 1 || req.Checks[0].Name != "external-ci" || req.Checks[0].Actions {
+		t.Fatalf("%+v", req)
+	}
+	if current := slice(t, fixture.engine); current.ChecksRerun == nil || current.ChecksRerun.HeadSHA != "aaa" || current.Rework {
+		t.Fatalf("the tracker must record its one re-run for the head: %+v", current.ChecksRerun)
+	}
+	wantRecorded(t, pollMerge(t, fixture.poller))
+	if len(provider.requests) != 1 {
+		t.Fatal("a head is re-run once")
+	}
+}
+
+func TestPollProviderThatCannotRerunQueuesReworkWithItsReason(t *testing.T) {
+	fixture, provider := providerFixture(t, flow.CheckReport{Name: "external-ci", Signature: "FAILURE", Rerun: flow.RerunNotCapable,
+		RerunReason: "the external suite offers no re-run"})
+	rerunBeforeApproval(t, fixture)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
+	wantChecksRework(t, fixture.engine, "re-run not possible: external-ci: the external suite offers no re-run")
+	if len(provider.requests) != 0 || fixture.merges.reruns != 0 {
+		t.Fatal("nothing may be re-run", provider.requests, fixture.merges.reruns)
+	}
+}
+
+func TestPollUnreadRerunCapabilityAsksOnceAndActsNot(t *testing.T) {
+	for _, rerunFirst := range []bool{false, true} {
+		fixture, provider := providerFixture(t, flow.CheckReport{Name: "external-ci", Signature: "FAILURE", Rerun: flow.RerunUnread})
+		if rerunFirst {
+			rerunBeforeApproval(t, fixture)
+		}
+		wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks-incomplete")
+		wantRecorded(t, pollMerge(t, fixture.poller))
+		current := slice(t, fixture.engine)
+		if current.Rework || current.ChecksRerun != nil || current.PR.ChecksRecorded || len(provider.requests) != 0 || openAsks(fixture) != 1 || !current.ChecksIncompleteAt("aaa") {
+			t.Fatalf("an unread capability must fire no re-run and no rework and ask once (rerun first %v): %+v %d asks", rerunFirst, current, openAsks(fixture))
+		}
+	}
+}
+
+func TestPollSignatureMatchedFailureRerunsOncePerHead(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.rules = `{"failure_signatures":[{"id":"build-flake","check":"build","conclusion":"FAILURE"}]}`
+	fixture.checks("FAILURE", buildFailureAt)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks-rerun")
+	current := slice(t, fixture.engine)
+	if fixture.merges.reruns != 1 || current.ChecksRerun == nil || !current.ChecksRerun.Signatures || current.Rework {
+		t.Fatalf("a failure matching the repository's signature rule must be re-run once with the default setting: %+v %d", current.ChecksRerun, fixture.merges.reruns)
+	}
+	wantRecorded(t, pollMerge(t, fixture.poller))
+	fixture.checks("FAILURE", "2026-12-01T09:05:00Z")
+	wantRecorded(t, pollMerge(t, fixture.poller), "checks")
+	wantChecksRework(t, fixture.engine, "failed again after re-run")
+	if fixture.merges.reruns != 1 {
+		t.Fatal("the head's one re-run is spent", fixture.merges.reruns)
+	}
+}
+
+func TestPollUnmatchedFailureKeepsTheReworkSetting(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.rules = `{"failure_signatures":[{"id":"lint-flake","check":"lint"}]}`
+	fixture.checks("FAILURE", buildFailureAt)
+	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
+	wantChecksRework(t, fixture.engine, "")
+	if fixture.merges.reruns != 0 {
+		t.Fatal("a failure no repository rule matches is not re-run under the default setting")
+	}
+}
+
+func TestPollUnreadableSignatureRulesAskOnceAndActNot(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	fixture.rulesError = errors.New("gh: Server Error (HTTP 500)")
+	fixture.checks("FAILURE", buildFailureAt)
+	res := pollMerge(t, fixture.poller)
+	wantRecorded(t, res, "pr-opened", "checks-incomplete")
+	if !slices.Equal(res.RequiredChecksUnavailable, []string{"acme/app#7"}) {
+		t.Fatal(res.RequiredChecksUnavailable, res.Notes)
+	}
+	asks := 0
+	fixture.engine.View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if !f.Closed && f.Subject.ID == "I1.1" && f.Ask == flow.AskDecide && strings.Contains(f.Question, "failure-signature rules could not be read") {
+				asks++
+			}
+		}
+	})
+	current := slice(t, fixture.engine)
+	if asks != 1 || current.Rework || current.PR.ChecksRecorded || fixture.merges.reruns != 0 {
+		t.Fatalf("an unreadable signature must fire no re-run and no rework and ask once: %d asks %+v", asks, current)
+	}
+	wantRecorded(t, pollMerge(t, fixture.poller))
+	fixture.rulesError = nil
+	wantRecorded(t, pollMerge(t, fixture.poller), "checks", "checks-complete")
+	wantChecksRework(t, fixture.engine, "")
+	if openAsks(fixture) != 0 {
+		t.Fatal("a complete report clears the ask")
+	}
+}

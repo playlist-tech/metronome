@@ -205,8 +205,8 @@ func TestMergeEffectsReworkAfterIntent(t *testing.T) {
 				wantDetail := "specific GitHub failure"
 				switch outcome {
 				case "record rerun":
-					snap.Unrerunnable = []string{"external-check"}
-					wantDetail = "re-run not possible: external-check are not GitHub Actions runs"
+					snap.SetCheckReports(notRerunnable("external-check"))
+					wantDetail = "re-run not possible: external-check: not a GitHub Actions run"
 				case "update refused":
 					merges.outcome = UpdateOutcome{Status: "refused", Message: "cannot update (HTTP 422)"}
 					wantDetail = "GitHub refused the branch update: cannot update (HTTP 422)"

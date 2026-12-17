@@ -257,6 +257,7 @@ func (p Poller) readBaseChecks(ctx context.Context, sl flow.Slice, snap *Snapsho
 		}
 	}
 	snap.classifyBase()
+	snap.applyBaseReports()
 }
 
 // clearBaseRed reports base results that no longer hold the recorded head's failing checks, before reconcile records

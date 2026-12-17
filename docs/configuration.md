@@ -790,21 +790,26 @@ for chart checks and image upgrades.
 - `merge`: optional partial settings for PR merge readiness. `on_conflict` is `rework` (default) or `ignore`;
   `on_behind` is `update` (default), `rework` or `ignore`; `on_red_after_approval` is `rerun_then_rework`
   (default) or `rework`. `on_red_before_approval` is `rework` (default, stored empty: failing required checks
-  before approval queue `checks_failed` rework at once) or `rerun_then_rework` (rerun failed required Actions jobs
-  once per head first, then queue the same rework on a repeat failure, no new result within 15 minutes, or a failing
-  required check that cannot be rerun, with the reason recorded; an unreadable required set reruns nothing, queues
-  nothing and is noted in poll health). `update_behind` is `approved` (default, wait for approval before updating) or `always`
+  before approval queue `checks_failed` rework at once) or `rerun_then_rework` (ask the check provider to rerun the
+  failing required checks once per head first, then queue the same rework on a repeat failure, no new result within
+  15 minutes, or a failing required check the provider reports it cannot rerun, with the provider's reason recorded;
+  an unreadable required set reruns nothing, queues nothing and is noted in poll health). Either way, a head whose
+  failing required checks all match the repository's failure-signature rules in `.metronome/checks.json` on the repository's
+  default branch (the check-provider contract in [SPEC section 7](../SPEC.md)) is rerun once first. When the provider reads the required set but not a failing
+  check's failure signature, rerun capability or base result, nothing is rerun, queued or pushed for that head and
+  the item owner gets one `decide` ask, cleared once a complete report is read, the checks turn green or the head
+  moves. `update_behind` is `approved` (default, wait for approval before updating) or `always`
   (can update before approval). With `on_behind: update` and `update_behind: approved`, a mergeable BEHIND PR
   can be ready for human review but not for merge. Omitted fields leave existing settings unmanaged. A permission
   403 queues rework at most once per observed base head, and a timeout respects that cap.
   A failing required check that is also red on the PR's base branch raises one `decide` ask to the item owner per
   base head and check, and queues no rerun and no checks rework while the base stays red; rework for conflicts, a
   stale base or requested changes is not held by that ask. The ask clears when the base check turns green or the PR
-  head moves. An unreadable base result reruns nothing, queues nothing and is noted in poll
-  health; only a conclusive base failure counts as red (a cancelled, timed-out, stale or action-required base run, or an
+  head moves. An unreadable base result reruns nothing, queues nothing, is noted in poll
+  health and raises the one incomplete-report ask; only a conclusive base failure counts as red (a cancelled, timed-out, stale or action-required base run, or an
   errored status, does not), and a base result seen still running for 15 minutes from the first poll that saw it is held the same way, raises one `decide` ask
   to the item owner and is noted in poll health until it completes or the PR head moves.
-  Settle rule (not configurable): A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR.
+  Settle rule (not configurable): A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, or the provider's report of a failing required check is incomplete, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR.
   `rework_run_cap` (default `2`, stored empty; 1 to 100) is how many consecutive rework runs may leave the
   same required checks failing with the same failure signature, whether or not they pushed commits (a claim that
   continues a run handed off to another runner is not counted again, and is not stopped by the cap or budget), before rework

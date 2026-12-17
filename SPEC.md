@@ -2965,7 +2965,60 @@ How a tier is set:
   The salt is never in runner-visible context. The first 5 changes of a new change type are always audited. A
   failed audit doubles that change type's rate, up to 100%, until 5 consecutive audits are clean.
 
-## 7. Review: one contract, swappable reviewers
+## 7. Review and checks: one contract per role, swappable reviewers and check providers
+
+**Check-provider contract (provider reports and acts, tracker decides).** A check provider is the role that reads the
+checks at a PR head and re-runs them; it decides nothing. GitHub Actions is the first provider. Every rule below that
+says "checks provider reports, tracker decides" reads the provider only through this contract, so the rerun budget per
+head, the rework loop guard, the base-red ask, the settle rule and the rework run cap and budget (the measurement) are
+decided identically whichever provider reported the checks.
+
+Check-provider contract inputs: pr_ref (repo, PR number and head SHA) and the repository's check rules (below).
+
+Reports, per check at the head: name; required (whether the check gates the head: the branch's required checks, or
+every check when none is required); state (failure, success, pending or none); start and completion times; failure
+signature (for a failing check, its outcome: a check run's conclusion or a commit status's state, plus the repository
+failure-signature rule it matches, if any); rerun capability (rerunnable, or not rerunnable with the provider's reason);
+and, for each failing required check, the same check's latest result on the base branch (failure, success, pending or
+none, as the base-red rule below reads it). A field the provider could not read is reported unread, never guessed.
+
+Acts: one re-run request at a given head, naming the failing required checks to re-run. The request is idempotent at
+that head: the tracker records its attempt before acting, so it asks at most once per head and record, and a repeated
+request while those checks are already re-running has no further effect.
+
+Rules:
+
+- The provider reports and acts; the tracker alone decides whether to re-run, ask or queue rework. A provider never
+  skips a check, retries on its own or chooses between re-run and rework.
+- The re-run action covers any check the provider reports rerunnable, whether or not it is a GitHub Actions run. A
+  check reported not rerunnable never blocks silently: before and after approval the head goes to rework, and in the
+  rework loop guard the tracker raises its `decide` ask, each with the provider's reason recorded.
+- Incomplete fails closed. When the provider reads the required set but cannot report a failing required check's
+  failure signature, its rerun capability or its base-branch result, the tracker takes no automatic action for that
+  head (no re-run, no rework, no push) and raises one `decide` ask to the item owner naming what is unread. The ask
+  is raised once per head and clears when a later report is complete, the head's required checks turn green, the PR
+  head moves or the slice ends. A required set that cannot be read at all keeps its own rule: nothing fires, no ask
+  is raised and poll health names the PR.
+- Failure signatures are a deterministic per-repository rule. The repository's check rules live in
+  `.metronome/checks.json` on its default branch: `failure_signatures`, each with an `id`, the `check` name, an
+  optional `conclusion` and an optional `log` pattern whose first group names a failing test. A repository without
+  the file has no rules; a file that cannot be read or decoded (unknown fields, more than one JSON value, an invalid
+  rule) is unreadable, so every failing required check's signature is unread. The rules are read from the default
+  branch only, so an agent may propose a signature in a pull request but does not decide it: it applies once a person
+  merges it. The provider and the flake manager read the same file.
+- When every failing required check at an open or in-review head matches a failure-signature rule, the tracker
+  re-runs the head once, whatever `merge.on_red_before_approval` says, using the same per-head re-run record as the
+  re-run before and after approval; a repeat failure, no new result within 15 minutes or a failed request then queues
+  `checks_failed` rework with the reason recorded. A failure no rule matches follows the workstream's setting.
+
+Providers (roles):
+
+- GitHub Actions: the generic connector. It reads required checks and base-branch results from GitHub's GraphQL
+  status rollup, reports Actions runs rerunnable and re-runs their failed jobs, and reports commit statuses and other
+  apps' check runs not rerunnable ("not a GitHub Actions run").
+- An organisation-specific suite provider: reports and re-runs checks outside GitHub Actions for a CI system an
+  organisation runs. It implements this contract in that organisation's own repository; nothing in this repository
+  names or registers one.
 
 **Reported head.** An execute run may report the commit it pushed in `METRONOME_HEAD_FILE`, beside `METRONOME_BRANCH_FILE`; the file is
 recreated empty for every attempt and exists only for execute runs. `metronome run` validates it as a full hexadecimal commit SHA (a bad
@@ -2986,7 +3039,7 @@ even where reconcile records no green checks for the stalled slice (for example 
 those checks are still running the hold stays. Draft PRs are guarded like any other open PR, since checks-failed rework is queued
 for drafts too. A run released by a handoff to another runner moved
 rather than finished, so the guard does not count it; a run the handoff target then claims is counted as usual when it ends,
-including when its lease expires. If the provider says the failed required Actions runs can be rerun and the head has
+including when its lease expires. If the provider reports every failing required check rerunnable and the head has
 not been rerun, the tracker records the attempt in the slice's own per-head guard record, reruns once and holds the slice from claims. That record is separate from the after-approval re-run's, so neither spends the other's one attempt at a head. A
 repeat failure at that head, or no new result within 15 minutes, releases the hold and rework queues as before. The hold is also released
 when the slice leaves that rework: it returns to review (for example on the rerun's green result), or rework for another reason or after
@@ -3004,25 +3057,29 @@ while the head and failure are unchanged. The guard acts on the head the provide
 records a new head during rework only once its checks are green, so a run that pushed a still-red head and then ended leaves the
 recorded head at the head rework was sent back for. While the slice is held for that finished run (or its rerun at the provider's head is in flight), the tracker treats the provider's head as the head the run
 finished on: it holds the slice and reruns once, asks once, or releases at that head exactly as above, rather than holding with
-nothing able to decide. If a person pushes a different head while a rerun is in flight, that rerun no longer describes the live head, so the guard releases the hold at once rather than waiting out the grace period; the slice becomes claimable and the pushed head triggers no rerun and no ask. Once the hold is lifted the slice is claimable and the guard follows only the recorded head: a still-red head a person pushes to it afterwards is not a run's result, so it triggers no rerun and no ask. When the required set or rerun capability cannot be read, no
-rerun and no ask fire, the slice stays held and the poll health notice records the incomplete read (fail closed). The after-approval rerun policy and its record are unchanged.
+nothing able to decide. If a person pushes a different head while a rerun is in flight, that rerun no longer describes the live head, so the guard releases the hold at once rather than waiting out the grace period; the slice becomes claimable and the pushed head triggers no rerun and no ask. Once the hold is lifted the slice is claimable and the guard follows only the recorded head: a still-red head a person pushes to it afterwards is not a run's result, so it triggers no rerun and no ask. When the required set cannot be read, no
+rerun and no ask fire, the slice stays held and the poll health notice records the incomplete read (fail closed); when the provider reports
+a failing check's failure signature or rerun capability unread, the slice stays held too and the tracker raises the check-provider
+contract's one incomplete-report ask instead of the guard's. The after-approval rerun policy and its record are unchanged.
 
 **Failed required checks before approval (checks provider reports, tracker decides).** By default a failing required check on
 an open or in-review head, before approval, records failed checks and queues `checks_failed` rework at once. A workstream that sets
 `merge.on_red_before_approval: rerun_then_rework` (default `rework`, stored empty) first reruns once: when the provider reads the
-head's required checks, reports them rerunnable (no failing required check outside GitHub Actions, and a known required scope has
-at least one Actions run) and the head has no recorded re-run, the tracker records the attempt in the slice's per-head re-run record
+head's required checks, reports every failing required check rerunnable (and, when every one of them is an Actions run, a known
+required scope has at least one Actions run) and the head has no recorded re-run, the tracker records the attempt in the slice's per-head re-run record
 (the same record the after-approval re-run uses, so a head gets one such re-run in total; the rework loop guard keeps its own) and the
-failed required Actions jobs are rerun once, without recording failed checks. A green result moves the slice into review as usual. A
+provider's re-run action is requested once for the failing required checks, without recording failed checks. A green result moves the slice into review as usual. A
 repeat failure at that head (a failure newer than the one recorded with the attempt), no new result within 15 minutes, a failed
 re-run request, or a failing required check the provider cannot rerun records failed checks with the reason in the event's
-`detail` and queues `checks_failed` rework exactly as with the setting off; nothing is skipped silently. When the required set or
-rerun capability cannot be read, no re-run happens and no rework is queued for that head, the slice stays where it is and the poll
-health notice records the incomplete read (fail closed) until a later read decides. Draft PRs and approved heads are unaffected;
-`merge.on_red_after_approval` still governs approved heads. Non-Actions suites (commit statuses and other apps' check runs) are not
-re-requested on either path: the provider reports them as not rerunnable and the head goes to rework with that reason. This decides
-the earlier open question of whether non-Actions suites should be re-requested; the open item recorded in the frozen DECISIONS.md is
-superseded by this decision.
+`detail` and queues `checks_failed` rework exactly as with the setting off; nothing is skipped silently. When the required set
+cannot be read, no re-run happens and no rework is queued for that head, the slice stays where it is and the poll health notice
+records the incomplete read (fail closed) until a later read decides; an unread failure signature or rerun capability holds the
+head the same way and raises the contract's one incomplete-report ask. Draft PRs and approved heads are unaffected;
+`merge.on_red_after_approval` still governs approved heads. Non-Actions suites are re-requested on every path exactly when the
+provider reports them rerunnable, through the provider's re-run action; a suite the provider reports not rerunnable (the GitHub
+Actions provider reports every commit status and other app's check run so) sends the head to rework, or the rework loop guard to its
+ask, with the provider's reason recorded. This decides the earlier open question of whether non-Actions suites should be
+re-requested; the open item recorded in the frozen DECISIONS.md is superseded by this decision.
 
 **Base-red checks (checks provider reports, tracker decides).** For each failing required check at an open PR's head, the provider
 also reports that same check's latest result on the PR's base branch: the base branch's current head commit and, per failing check,
@@ -3054,8 +3111,8 @@ head unrecorded, so no base-red or base-wait ask can name it; instead the rework
 at the pushed head, naming the checks and the base head: at once when they are red on the base, and once the base result has been
 running for 15 minutes since the run ended when it is still running. When the
 base result cannot be read (the read fails, the base ref is missing, or the provider does not report base results), no re-run and no
-classification happen, nothing is recorded for that head and the poll health notice names the PR (fail closed) until a later read
-decides.
+classification happen, no failed checks are recorded for that head and the poll health notice names the PR (fail closed) until a
+later read decides; the tracker raises the check-provider contract's one incomplete-report ask for that head.
 
 **Rework run cap and rework budget.** Each provider-reported failure carries the failing required checks and a failure signature
 (each check's conclusion or status state). The tracker counts the rework runs started for failing checks since that failing set and
@@ -3108,7 +3165,7 @@ Tier to policy mapping (Default, a draft, written for a rules-gated approver wit
 - Tier 2: guards on paths such as schemas and shared services, or the AI-findings allow rule in shadow, no auto-merge, one named approver.
 - Tier 3: always-human guards on payments, auth, migrations, and public API, AI review runs as advisory, no auto-merge, two approvers.
 
-**Settle rule (merge readiness).** A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR. A slice is merge-ready only on terminal green required checks, so holding a push for running checks never delays a merge that would otherwise have been ready.
+**Settle rule (merge readiness).** A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, or the provider's report of a failing required check is incomplete, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR. A slice is merge-ready only on terminal green required checks, so holding a push for running checks never delays a merge that would otherwise have been ready.
 
 ## 8. Runners: local and cloud
 

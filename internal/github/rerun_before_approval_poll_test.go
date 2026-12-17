@@ -110,7 +110,7 @@ func TestPollUnrerunnableRequiredCheckBeforeApprovalQueuesRework(t *testing.T) {
 	fixture.rollup += `,{"__typename":"StatusContext","context":"policy","state":"FAILURE"}`
 	fixture.nodes += `,{"__typename":"StatusContext","context":"policy","state":"FAILURE","isRequired":true}`
 	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
-	wantChecksRework(t, fixture.engine, "re-run not possible: policy are not GitHub Actions runs")
+	wantChecksRework(t, fixture.engine, "re-run not possible: policy: not a GitHub Actions run")
 	if fixture.merges.reruns != 0 || slice(t, fixture.engine).ChecksRerun != nil {
 		t.Fatal(fixture.merges)
 	}

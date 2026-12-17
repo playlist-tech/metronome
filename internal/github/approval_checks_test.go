@@ -32,7 +32,12 @@ func (source *approvalCheckSource) RequiredChecks(ctx context.Context, snap *git
 	source.seen = append(source.seen, slices.Clone(snap.ApprovalChecks))
 	page := fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"headRefOid":%q,"commits":{"nodes":[{"commit":{"oid":%q,"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":""},"nodes":[%s]}}}}]}}}}}`,
 		snap.HeadSHA, snap.HeadSHA, strings.Join(source.checks, ","))
-	return github.GH{Run: func(context.Context, ...string) ([]byte, error) { return []byte(page), nil }}.RequiredChecks(ctx, snap)
+	return github.GH{Run: func(_ context.Context, args ...string) ([]byte, error) {
+		if args[1] == "repos/acme/app/contents/"+github.CheckRulesPath {
+			return checkRulesFile("")
+		}
+		return []byte(page), nil
+	}}.RequiredChecks(ctx, snap)
 }
 
 func (source *approvalCheckSource) BaseChecks(ctx context.Context, snap *github.Snapshot) error {

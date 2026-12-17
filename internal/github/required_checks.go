@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jystringfellow/metronome/internal/flow"
 )
 
 const (
@@ -87,7 +89,7 @@ func checksCompletion(latest map[[4]string]checkObs) time.Time {
 	return completion
 }
 
-func foldChecks(latest map[[4]string]checkObs, include func(checkObs) bool) (state Checks, failedAt time.Time, unrerunnable []string, runs []int64) {
+func foldChecks(latest map[[4]string]checkObs, include func(checkObs) bool) (state Checks, failedAt time.Time, runs []int64) {
 	state = ChecksNone
 	for _, check := range latest {
 		if include != nil && !include(check) {
@@ -101,16 +103,12 @@ func foldChecks(latest map[[4]string]checkObs, include func(checkObs) bool) (sta
 		if check.started.After(failedAt) {
 			failedAt = check.started
 		}
-		if label := check.label(); label != "" && (check.typename == "StatusContext" || check.workflow == "") {
-			unrerunnable = append(unrerunnable, label)
-		}
 		if check.typename == "CheckRun" && check.runID != 0 {
 			runs = append(runs, check.runID)
 		}
 	}
-	slices.Sort(unrerunnable)
 	slices.Sort(runs)
-	return state, failedAt, unrerunnable, slices.Compact(runs)
+	return state, failedAt, slices.Compact(runs)
 }
 
 func (snap *Snapshot) rerunBaseline() time.Time {
@@ -131,6 +129,10 @@ func (g GH) RequiredChecks(ctx context.Context, snap *Snapshot) error {
 		return err
 	}
 	snap.applyRequiredChecks(obs)
+	if snap.failingReported() {
+		rules, err := g.CheckRules(ctx, snap.Repo)
+		snap.applyCheckRules(rules, err)
+	}
 	return nil
 }
 
@@ -193,7 +195,7 @@ func (snap *Snapshot) applyRequiredChecks(obs []checkObs) {
 	}
 	latest := latestChecks(obs)
 	waiting, setAside := snap.setAsideApprovalChecks(latest)
-	state, failedAt, unrerunnable, _ := foldChecks(latest, nil)
+	state, failedAt, _ := foldChecks(latest, nil)
 	if setAside && len(latest) == 0 {
 		state = ChecksSuccess
 	}
@@ -218,7 +220,7 @@ func (snap *Snapshot) applyRequiredChecks(obs []checkObs) {
 	var scope RerunScope
 	if anyRequired {
 		scope.Scoped = true
-		state, failedAt, unrerunnable, scope.Runs = foldChecks(latest, func(check checkObs) bool { return check.required })
+		state, failedAt, scope.Runs = foldChecks(latest, func(check checkObs) bool { return check.required })
 		slices.Sort(failing)
 		slices.Sort(pending)
 		maps.DeleteFunc(latest, func(_ [4]string, check checkObs) bool { return !check.required })
@@ -243,7 +245,14 @@ func (snap *Snapshot) applyRequiredChecks(obs []checkObs) {
 	slices.Sort(snap.RequiredPending)
 	snap.RequiredPending = slices.Compact(snap.RequiredPending)
 	snap.FailureSignature, snap.failingKeys = failureSignature(latest)
-	snap.HeadChecks, snap.FailedAt, snap.Unrerunnable = state, failedAt, unrerunnable
+	reports := make([]flow.CheckReport, 0, len(latest))
+	for _, check := range latest {
+		reports = append(reports, check.report(check.required || !anyRequired))
+	}
+	slices.SortFunc(reports, func(left, right flow.CheckReport) int { return strings.Compare(left.Name, right.Name) })
+	snap.SetCheckReports(reports)
+	snap.CheckRulesErr = ""
+	snap.HeadChecks, snap.FailedAt = state, failedAt
 	snap.ChecksRead, snap.AnyRequired, snap.RerunScope, snap.RerunBaseline = true, anyRequired, scope, baseline
 	snap.NonRequiredFailing, snap.NonRequiredPending = slices.Compact(failing), slices.Compact(pending)
 	snap.ApprovalWaiting = waiting

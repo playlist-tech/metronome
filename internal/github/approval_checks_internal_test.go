@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -20,7 +21,10 @@ var foundationApprovalChecks = []string{"Approval count", "Required review"}
 
 func readApprovalSnapshot(t *testing.T, approvalChecks []string, checks ...string) *Snapshot {
 	t.Helper()
-	gh := GH{Run: func(context.Context, ...string) ([]byte, error) {
+	gh := GH{Run: func(_ context.Context, args ...string) ([]byte, error) {
+		if args[1] == "repos/acme/app/contents/"+CheckRulesPath {
+			return nil, errors.New("gh: Not Found (HTTP 404)")
+		}
 		return []byte(checkPage("aaa", false, checks...)), nil
 	}}
 	snap := open("aaa", ChecksPending)

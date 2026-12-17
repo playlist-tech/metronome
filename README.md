@@ -256,23 +256,45 @@ Timeouts at an already capped base record a refusal instead of queuing rework ag
 Only required checks count when GitHub reports
 any; optional failures are poll notes, not review or merge blockers. If none are required or the read is
 unavailable, all checks count. An unavailable read is noted in poll health without itself failing the round.
-Metronome reruns failed jobs at most once per head, only in runs with failing required checks when any are
+Checks come from a check provider (GitHub Actions is the built-in one, see [SPEC section 7](SPEC.md)): it reports each
+check's state, failure signature, rerun capability and base-branch result and reruns what the tracker asks, and the
+tracker decides every rerun, ask and rework identically for every provider. Metronome reruns failed jobs at most once
+per head, only in runs with failing required checks when any are
 required and the read succeeds, or in all failed runs otherwise. Review and approval need current-head green.
 A green rerun after approval restores the recorded approval while rework is waiting, unless mergeability is
 unknown or an applicable conflict or behind policy is `rework`. The merge ask returns only when the usual gates pass.
 Before approval, failing required checks queue `checks_failed` rework at once by default. Set
 `--on-red-before-approval rerun_then_rework` to rerun them once per head first: a repeat failure, no new result
-within 15 minutes, or a failing required check that cannot be rerun (such as a commit status) then queues the same
-rework with the reason recorded. If the required checks cannot be read, nothing is rerun or queued and poll health
-names the PR.
+within 15 minutes, or a failing required check the provider reports it cannot rerun (the GitHub Actions provider
+reports commit statuses and other apps' check runs so) then queues the same rework with the provider's reason recorded.
+A check outside GitHub Actions that a provider reports rerunnable is rerun through that provider. If the required
+checks cannot be read, nothing is rerun or queued and poll health names the PR. If they are read but a failing check's
+failure signature, rerun capability or base result is not, nothing is rerun, queued or pushed for that head and the
+item owner gets one ask, which clears once a complete report is read or the head moves.
+
+A repository's check rules live in `.metronome/checks.json` on its default branch and are read by both the
+check provider and the flake manager:
+
+```json
+{"failure_signatures": [{"id": "go-test-flake", "check": "test", "conclusion": "FAILURE", "log": "^\\s*--- FAIL: (\\S+) \\("}]}
+```
+
+Each failure signature names a check and optionally its outcome (a check run's conclusion or a commit status's state)
+and a `log` pattern whose first group names a failing test. When every failing required check at an open or in-review
+head matches one, Metronome reruns the head once whatever `on_red_before_approval` says; a repeat failure then queues
+rework with the reason recorded. Rules apply only from the default branch, so an agent can propose a signature in a PR
+but only a person merging it decides it. A repository without the file has no rules. A file that cannot be read or
+decoded leaves every failing required check's signature unread.
+
 If a failing required check is also red on the PR's base branch, Metronome raises one ask to the item owner per base
 head and check and queues no rerun and no rework while the base stays red; the ask clears when the base check turns
-green or the PR head moves. If the base result cannot be read, nothing is rerun or queued and poll health names the PR.
+green or the PR head moves. If the base result cannot be read, nothing is rerun or queued, poll health names the PR
+and the item owner gets the one incomplete-report ask.
 Only a conclusive base failure counts as red; a cancelled, timed-out or stale base run does not hold the PR's failure.
 A base result Metronome has seen still running for 15 minutes, counted from the first poll that saw it, gets the same hold and one ask to the owner, and poll
 health names the PR until the base result completes or the PR head moves.
 
-A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR.
+A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, or the provider's report of a failing required check is incomplete, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR.
 
 After `--rework-run-cap` rework runs (default 2) leave the same required checks failing with the same failure
 signature, pushed commits or not, Metronome queues no further rework and asks the owner once; `--rework-budget N`

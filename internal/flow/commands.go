@@ -1857,6 +1857,9 @@ func (e *Engine) PROpened(ctx context.Context, actor, requestID, sliceID, repo s
 		if sl.PR != nil && (sl.PR.Repo != repo || sl.PR.Number != number || sl.PR.HeadSHA != headSHA) {
 			d.clearBaseRed(sl, "PR head moved")
 			d.clearBaseWait(sl, "PR head moved")
+			if !sl.ChecksIncompleteAt(headSHA) {
+				d.clearChecksIncomplete(sl, "PR head moved")
+			}
 			if autoMergeInFlight(sl) {
 				d.finishAutoMergeHold(sl, reason)
 			}
@@ -1926,6 +1929,7 @@ func (e *Engine) ChecksCompletedObserved(ctx context.Context, actor, requestID, 
 			d.checksTurnedGreen(sl)
 			d.clearBaseRed(sl, "required checks are green")
 			d.clearBaseWait(sl, "required checks are green")
+			d.clearChecksIncomplete(sl, "required checks are green")
 		} else {
 			d.observeFailingChecks(sl, headSHA, failing)
 		}
@@ -2591,6 +2595,7 @@ func (d *decider) approve(sl *Slice, headSHA, by string, kinds ...string) bool {
 
 func (d *decider) tick() {
 	d.tickBaseRed()
+	d.tickChecksIncomplete()
 	d.raiseReworkStops()
 	for _, sl := range sortedSlices(d.s) {
 		if ask := sl.TriageAsk; ask != nil && !ask.Closed && ((sl.Status != SliceApproved && sl.Status != SlicePROpen) || !sl.MatchesPR(ask.Repo, ask.Number) || sl.PR.HeadSHA != ask.HeadSHA) {

@@ -723,6 +723,11 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 		} else {
 			p.baseRed(ctx, current, snap, res)
 		}
+		if current, err := p.cachedSlice(ctx, res, sl.ID); err != nil {
+			res.Errors = append(res.Errors, err.Error())
+		} else {
+			p.checksIncomplete(ctx, current, snap, res)
+		}
 	}
 	reconciled = ok && !merged && !replacement
 	if !deferred && !merged && (sl.MergeAsk != nil || sl.AutoMergeHold != nil || (ok && snap != nil && !read.Truncated && snap.readyToMerge(sl.Approvers))) {

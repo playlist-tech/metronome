@@ -404,8 +404,10 @@ type Slice struct {
 	// BaseRed is set while the head's failing required checks are also red on the base branch.
 	BaseRed *BaseRed `json:"base_red,omitempty"`
 	// BaseWait is set while the head's failing required checks are still running on the base branch.
-	BaseWait     *BaseWait     `json:"base_wait,omitempty"`
-	ChecksStreak *ChecksStreak `json:"checks_streak,omitempty"`
+	BaseWait *BaseWait `json:"base_wait,omitempty"`
+	// ChecksIncomplete is set while the provider's report of the head's failing required checks is incomplete.
+	ChecksIncomplete *ChecksIncomplete `json:"checks_incomplete,omitempty"`
+	ChecksStreak     *ChecksStreak     `json:"checks_streak,omitempty"`
 	// ChecksGreenRun is the slice's last run when green checks last cleared the streak.
 	ChecksGreenRun    string      `json:"checks_green_run,omitempty"`
 	ReworkBudgetAsk   string      `json:"rework_budget_ask,omitempty"`
