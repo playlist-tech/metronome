@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -263,4 +264,31 @@ func TestPollChecksFailedRunRepliesAreNotReworkedAgain(t *testing.T) {
 			test.poll()
 		})
 	}
+}
+
+func TestPollChecksFailedCarriedRunWithoutCommitIsGuarded(t *testing.T) {
+	test := newCommandPoll(t, true)
+	head := strings.Repeat("b", 40)
+	test.snap.HeadSHA = head
+	test.poll("pr-opened", "checks")
+	test.clock = test.clock.Add(time.Minute)
+	test.reviews.activity.Conversation = []github.Comment{{ID: "C2", Author: github.Author{Login: "rev", Person: true}, Body: "Log the retry", CreatedAt: test.clock}}
+	test.failChecks("checks")
+	test.clock = test.clock.Add(10 * time.Minute)
+	test.poll("review-rework")
+	run := test.claim()
+	_, err := test.engine.SubmitHead(t.Context(), "runner", "", run.RunID, "metronome/I1.1", head, []flow.ReviewReply{{Comment: "C2", Reason: "unrelated to the failing check"}}, flow.LiveReplies{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.poll("review-replies", "review-rework", "rework-guard", "rework-guard")
+	sl := slice(t, test.engine)
+	if sl.Status != flow.SliceStalled || sl.ReworkReason != flow.ResumeChecksFailed || sl.ReworkGuard == nil || len(sl.ReviewComments) != 0 || !slices.Contains(sl.ReviewHandled, "C2") {
+		t.Fatalf("slice: %+v", sl)
+	}
+	if bodies := strings.Join(test.reviews.conversationBodies, "\n"); !strings.Contains(bodies, "<!-- metronome:reply "+run.RunID+" C2 -->") {
+		t.Fatalf("reply not posted: %s", bodies)
+	}
+	test.clock = test.clock.Add(10 * time.Minute)
+	test.poll()
 }

@@ -221,3 +221,40 @@ func (h *harness) preChecksFeedbackScenario() (reviewRun, checksRun, approvalRun
 	approval := h.claim("desk")
 	return review.RunID, checks.RunID, approval.RunID
 }
+
+func TestChecksFailedCarriedRunWithoutCommitStaysGuarded(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("laptop").SliceID
+	h.toReview(id)
+	head := strings.Repeat("a", 40)
+	h.newHead(id, head)
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, head, false))
+	comments := checksFeedbackComments(h.clock.Now())
+	h.ok(h.carryChecksFeedback(id, head, comments, flow.ReviewOverflow{}))
+	run := h.claim("laptop")
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.SubmitHead(ctx(), "laptop", "", run.RunID, h.history(run.RunID).Branch, head,
+		[]flow.ReviewReply{{Comment: "C9", Reason: "the failing check is unrelated to this comment"}}, flow.LiveReplies{}))
+	sl := h.slice(id)
+	if r := h.run(run.RunID); !r.Closed || r.ClosedReason != flow.CloseReleased {
+		t.Fatalf("a no-commit run at the failed head must be released to the loop guard: %+v", r)
+	}
+	if sl.Status != flow.SliceStalled || !sl.ReworkGuardPending() || sl.ReworkReason != flow.ResumeChecksFailed {
+		t.Fatalf("slice not held by the loop guard: %+v", sl)
+	}
+	if len(sl.PendingReplies) != 1 {
+		t.Fatalf("pending replies: %+v", sl.PendingReplies)
+	}
+	pending := sl.PendingReplies[0]
+	if pending.RunID != run.RunID || pending.Head != head || pending.StartHead != head || len(pending.Replies) != len(comments) {
+		t.Fatalf("pending replies: %+v", pending)
+	}
+	before := h.slice(id)
+	h.eng = h.reload()
+	if !reflect.DeepEqual(before, h.slice(id)) {
+		t.Fatal("guarded carry changed on replay")
+	}
+}

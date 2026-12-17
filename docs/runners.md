@@ -950,7 +950,8 @@ that passes the quiet period before the claim is in the brief; feedback that pas
 round. `history.reason` and `history.rework_reason` stay `checks_failed` (or `checks_failed_after_approval`), and
 `history.review_trigger` stays empty. Reply to these comments as to any `review_comments` brief: replies are posted and
 threads resolved by the usual `review.resolve` rule, and feedback the run answered does not start another rework when
-checks turn green. Feedback the run was not given is still picked up then. With `quiet_period` `0` nothing is added, and
+checks turn green. Reporting the failed head with no new commit still hands the slice to the rework loop guard (see the
+`dropped` row above); the replies are posted as no-commit replies at that head. Feedback the run was not given is still picked up then. With `quiet_period` `0` nothing is added, and
 a red head with no open trusted feedback gives exactly the brief it gave before.
 
 "Trusted" is one rule, `review.trust` for people and `review.trusted_bots` for bots, applied identically to
