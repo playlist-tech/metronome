@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,25 @@ func (p *featureFlagProvider) events(kind string) int {
 		}
 	}
 	return count
+}
+
+// filedCleanups counts the created-flag cleanup items filed, however often a filing is recorded again to link a
+// release.
+func (p *featureFlagProvider) filedCleanups() int {
+	p.t.Helper()
+	items := map[string]bool{}
+	for _, event := range p.h.eng.EventsAfter(0, 100000) {
+		if event.Type == flow.EvFeatureFlagCleanupFiled {
+			var filed struct {
+				ItemID string `json:"item_id"`
+			}
+			if err := json.Unmarshal(event.Data, &filed); err != nil {
+				p.t.Fatal(err)
+			}
+			items[filed.ItemID] = true
+		}
+	}
+	return len(items)
 }
 
 func (p *featureFlagProvider) wantHeld(id string) {
@@ -80,8 +100,8 @@ func TestFeatureFlagCreateFilesOneHeldCleanupItemAndRepeatsFileNothing(t *testin
 	}
 	p.h.clock.advance(time.Hour)
 	p.h.ok(p.h.eng.Tick(ctx()))
-	if len(p.cleanupItems()) != 1 || p.events(flow.EvFeatureFlagCleanupFiled) != 1 || p.run() != 0 {
-		t.Fatalf("repeats filed more: %d items, %d filed events", len(p.cleanupItems()), p.events(flow.EvFeatureFlagCleanupFiled))
+	if len(p.cleanupItems()) != 1 || p.filedCleanups() != 1 || p.run() != 0 {
+		t.Fatalf("repeats filed more: %d items, %d filed events", len(p.cleanupItems()), p.filedCleanups())
 	}
 	p.wantHeld(cleanup[0].ID)
 	p.wantNoSecret()
@@ -329,7 +349,7 @@ func TestFeatureFlagRecreatedAfterItsCleanupIsDoneFilesANewCleanup(t *testing.T)
 	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-2", Title: "Export again", Owner: "pat", PredictedTier: intp(1), Rollout: &flow.RolloutPlan{Flag: "new-export"}}}))
 	approveFeatureFlagItem(h, h.itemByRef("ACME-2"), 1)
 	p.run()
-	if items := p.cleanupItems(); len(items) != 1 || p.events(flow.EvFeatureFlagCleanupFiled) != 1 {
+	if items := p.cleanupItems(); len(items) != 1 || p.filedCleanups() != 1 {
 		t.Fatalf("a re-create while the first cleanup is open filed more: %+v", items)
 	}
 	approveFeatureFlagItem(h, first, 1)
@@ -345,7 +365,7 @@ func TestFeatureFlagRecreatedAfterItsCleanupIsDoneFilesANewCleanup(t *testing.T)
 	approveFeatureFlagItem(h, h.itemByRef("ACME-3"), 1)
 	p.run()
 	items := p.cleanupItems()
-	if len(items) != 2 || p.events(flow.EvFeatureFlagCleanupFiled) != 2 {
+	if len(items) != 2 || p.filedCleanups() != 2 {
 		t.Fatalf("a re-create after the first cleanup was done filed %d cleanup items", len(items))
 	}
 	second := ""
@@ -385,7 +405,7 @@ func TestFeatureFlagRecreatedAfterItsReleaseCleanupIsDoneFilesANewCleanup(t *tes
 	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-2", Title: "Checkout again", Owner: "pat", PredictedTier: intp(1), Rollout: &flow.RolloutPlan{Flag: "new-checkout"}}}))
 	approveFeatureFlagItem(h, h.itemByRef("ACME-2"), 1)
 	p.run()
-	if items := p.cleanupItems(); len(items) != 2 || p.events(flow.EvFeatureFlagCleanupFiled) != 2 {
+	if items := p.cleanupItems(); len(items) != 2 || p.filedCleanups() != 2 {
 		t.Fatalf("a re-create after the release cleanup was done filed %d cleanup items", len(items))
 	}
 }
@@ -419,7 +439,7 @@ func (p *featureFlagProvider) recreateWithoutRelease(earlier string) {
 			second = run.Cleanup
 		}
 	}
-	if second == nil || p.events(flow.EvFeatureFlagCleanupFiled) != 2 {
+	if second == nil || p.filedCleanups() != 2 {
 		p.t.Fatalf("the re-create filed no new cleanup: %+v", p.cleanupItems())
 	}
 	it := h.item(second.ItemID)
@@ -529,7 +549,7 @@ func TestReleaseFilesItsCleanupWhenAnEarlierCreatedCleanupOfTheSameFlagIsDone(t 
 	h.ok(h.eng.ReportFeatureFlagRolledOut(ctx(), "pat", "", first))
 	h.ok(h.eng.Tick(ctx()))
 	p.finishCleanup(first)
-	created := p.events(flow.EvFeatureFlagCleanupFiled)
+	created := p.filedCleanups()
 	// The same key comes back as a flag Metronome does not create, rolled out by a planned release.
 	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-2", Title: "Checkout", Owner: "pat", PredictedTier: intp(1)}}))
 	second := h.itemByRef("ACME-2")
@@ -555,7 +575,100 @@ func TestReleaseFilesItsCleanupWhenAnEarlierCreatedCleanupOfTheSameFlagIsDone(t 
 			}
 		}
 	})
-	if count != 1 || p.events(flow.EvFeatureFlagCleanupFiled) != created {
-		t.Fatalf("filed %d release cleanup items and %d created-flag cleanups, want 1 and %d", count, p.events(flow.EvFeatureFlagCleanupFiled), created)
+	if count != 1 || p.filedCleanups() != created {
+		t.Fatalf("filed %d release cleanup items and %d created-flag cleanups, want 1 and %d", count, p.filedCleanups(), created)
+	}
+}
+
+func (p *featureFlagProvider) releaseCleanupItems() []string {
+	var refs []string
+	p.h.eng.View(func(s *flow.State) {
+		for _, it := range s.Items {
+			if strings.HasPrefix(it.Ref, "REL") && strings.HasSuffix(it.Ref, "-flag-cleanup") {
+				refs = append(refs, it.Ref)
+			}
+		}
+	})
+	return refs
+}
+
+// createdFlagInARelease creates new-checkout for ACME-1 before or after REL1 exists, rolls REL1 out to everyone and
+// finishes the created flag's cleanup item.
+func createdFlagInARelease(t *testing.T, createFirst bool) (*featureFlagProvider, string) {
+	t.Helper()
+	p := createFlagProvider(t, "staging")
+	h := p.h
+	soak := "0s"
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", "default", flow.PartialReleaseSettings{CleanupSoak: &soak}))
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Checkout", Owner: "pat", PredictedTier: intp(1), Rollout: &flow.RolloutPlan{Flag: "new-checkout"}}}))
+	approveFeatureFlagItem(h, "I1", 1)
+	if createFirst {
+		p.run()
+	}
+	h.mergeItem("I1", 80)
+	h.sharedRelease(checkoutRollout, "I1")
+	if !createFirst {
+		p.run()
+	}
+	h.ok(h.eng.Tick(ctx()))
+	cleanup := p.runs()["FF1"].Cleanup
+	if cleanup == nil || cleanup.ReleaseID != "REL1" || h.release("REL1").CleanupItem != cleanup.ItemID {
+		t.Fatalf("created cleanup = %+v, REL1 cleanup %q", cleanup, h.release("REL1").CleanupItem)
+	}
+	h.rolloutThroughStep(3)
+	h.clock.advance(2 * time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.RolledOutAt.IsZero() || h.itemStatus(cleanup.ItemID) != flow.ItemReady {
+		t.Fatalf("REL1 = %s rolled out %v, created cleanup %s", r.Status, r.RolledOutAt, h.itemStatus(cleanup.ItemID))
+	}
+	p.finishCleanup(cleanup.ItemID)
+	for range 3 {
+		h.clock.advance(24 * time.Hour)
+		h.ok(h.eng.Tick(ctx()))
+	}
+	return p, cleanup.ItemID
+}
+
+func TestReleaseOfACreatedFlagFilesNoCleanupAfterTheCreatedCleanupIsDone(t *testing.T) {
+	for _, createFirst := range []bool{true, false} {
+		t.Run(map[bool]string{true: "created before the release", false: "created after the release"}[createFirst], func(t *testing.T) {
+			p, cleanup := createdFlagInARelease(t, createFirst)
+			if refs := p.releaseCleanupItems(); len(refs) != 0 || p.h.events(flow.EvFlagCleanupFiled) != 0 || len(p.cleanupItems()) != 1 {
+				t.Fatalf("a created flag whose cleanup is done got release cleanups %v and %d cleanup items", refs, len(p.cleanupItems()))
+			}
+			if got := p.h.release("REL1").CleanupItem; got != cleanup {
+				t.Fatalf("REL1 cleanup = %q, want %s", got, cleanup)
+			}
+		})
+	}
+}
+
+func TestReleaseReusingADoneCreatedFlagKeyWithoutACreateFilesItsOwnCleanup(t *testing.T) {
+	p, _ := createdFlagInARelease(t, true)
+	h := p.h
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-2", Title: "Checkout again", Owner: "pat", PredictedTier: intp(1)}}))
+	second := h.itemByRef("ACME-2")
+	approveFeatureFlagItem(h, second, 1)
+	h.mergeItem(second, 82)
+	created := p.filedCleanups()
+	h.sharedRelease(checkoutRollout, second)
+	h.ok(h.eng.Tick(ctx()))
+	for step := 1; step <= 3; step++ {
+		h.clock.advance(3 * time.Hour)
+		h.ok(h.eng.Tick(ctx()))
+		report := passedCheck
+		report.Step = step
+		h.ok(h.eng.ReportRolloutStep(ctx(), "operator", "", "REL2", report))
+	}
+	for range 3 {
+		h.clock.advance(24 * time.Hour)
+		h.ok(h.eng.Tick(ctx()))
+	}
+	r := h.release("REL2")
+	if r.RolledOutAt.IsZero() || r.CleanupItem == "" || h.item(r.CleanupItem).Ref != "REL2-flag-cleanup" {
+		t.Fatalf("REL2 = %s rolled out %v cleanup %q, want its own cleanup", r.Status, r.RolledOutAt, r.CleanupItem)
+	}
+	if refs := p.releaseCleanupItems(); len(refs) != 1 || p.filedCleanups() != created {
+		t.Fatalf("release cleanups %v, created cleanups %d want %d", refs, p.filedCleanups(), created)
 	}
 }

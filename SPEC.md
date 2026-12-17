@@ -491,7 +491,10 @@ merge requirement.
   - When a rollout whose last step reaches everyone has completed and `release.cleanup_soak` (default `168h`) has passed, a tick files one
     Backlog item, `REL1-flag-cleanup`, owned by the release owner at tier 1 and labelled `flag-cleanup`, whose
     title names the flag and the old path. It records source `release:REL1`, so no intake source reconciles it.
-    A release whose flag Metronome created files none: that flag already has its own held cleanup item.
+    A release whose flag Metronome created files none, while that flag's cleanup item is open or after it is done:
+    the release records that item as its cleanup, whether the flag was created before or after the release. A key
+    reused with no new `create` after an earlier created flag's cleanup item was done or dropped gets the release's
+    own cleanup item.
   - `/v1/board` lists the releases that have a member on the board and are not done or abandoned under `releases`, in the
     `PlannedRelease` shape of `ui/src/syntheticBoard.ts`.
   - Every planned-release event is forward-only: older binaries and standby readers cannot replay
@@ -5216,7 +5219,10 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   and the old path, and records `feature_flag_cleanup_filed` linking the action, the item and, when the flag is
   the rollout flag of a planned release that can still roll it out, that release. A release can still roll it out
   when it was not abandoned and had not finished its rollout or been signed off before the `create`, and is not
-  already tied to an earlier `create` of the same key; with none, the item is filed without a release. The old path is the release's `rollout.old_path`, or
+  already tied to an earlier `create` of the same key; with none, the item is filed without a release. When such a
+  release names the flag only after its item was filed, a tick records `feature_flag_cleanup_filed` again for the
+  same action and item with that release, while the item is not done or dropped; the item keeps its owner, old path
+  and state, and the release records it as its cleanup. The old path is the release's `rollout.old_path`, or
   without a release the path the flag guards in the item that created it. The owner is the release owner, or
   the item owner. No setting turns this off. A flag that already has a cleanup item that is not done or dropped,
   from any `create` of the same key in the workstream (another environment, another occurrence, a repeated or
@@ -5238,5 +5244,6 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   `feature_flag_cleanup_asked`. Answering `clean up now` makes the item ready when the answerer is the item's
   owner or an instance operator; any other answer, or any other answerer, keeps the flag and leaves the item on hold, and nothing asks again. An ask still open when the item becomes ready is closed.
 - Flags Metronome did not create keep the planned release rule: one `REL1-flag-cleanup` item after the rollout
-  reaches everyone and soaks. A planned release whose flag Metronome created files no second item.
+  reaches everyone and soaks. A planned release whose flag Metronome created files no second item, before or after
+  the created flag's cleanup item is done.
 - The four cleanup events are forward-only; a log written before them replays unchanged.

@@ -42,12 +42,12 @@ type featureFlagCleanupRef struct {
 	Front  bool   `json:"front,omitempty"`
 }
 
-// createdFlagCleanup is the action whose created flag key in workstream has a cleanup item; with open, only one that
-// is not yet done or dropped.
-func (s *State) createdFlagCleanup(workstream, key string, open bool) *FeatureFlagRun {
+// openCreatedFlagCleanup is the action whose created flag key in workstream has a cleanup item that is not yet done
+// or dropped.
+func (s *State) openCreatedFlagCleanup(workstream, key string) *FeatureFlagRun {
 	for _, run := range s.sortedFeatureFlagRuns() {
 		if run.Cleanup != nil && run.Workstream == workstream && run.Request.Key == key {
-			if it := s.Items[run.Cleanup.ItemID]; open && it != nil && (it.Status == ItemDone || it.Status == ItemDropped) {
+			if it := s.Items[run.Cleanup.ItemID]; it != nil && (it.Status == ItemDone || it.Status == ItemDropped) {
 				continue
 			}
 			return run
@@ -110,7 +110,7 @@ func (d *decider) fileCreatedFlagCleanup(run *FeatureFlagRun) {
 	key := run.Request.Key
 	it := d.s.Items[run.ItemID]
 	r := d.s.flagRelease(run, d.now)
-	if it == nil || d.s.createdFlagCleanup(run.Workstream, key, true) != nil {
+	if it == nil || d.s.openCreatedFlagCleanup(run.Workstream, key) != nil {
 		return
 	}
 	if r != nil && r.CleanupItem != "" {
@@ -129,6 +129,26 @@ func (d *decider) fileCreatedFlagCleanup(run *FeatureFlagRun) {
 			key, run.Request.Environment, it.Ref, run.ID, soak, key, oldPath))
 	d.emit(EvItemShelved, itemShelved{ItemID: itemID, Reason: fmt.Sprintf("on hold until flag %s is fully rolled out (%s) and has soaked for release.cleanup_soak", key, waits)})
 	d.emit(EvFeatureFlagCleanupFiled, featureFlagCleanupFiled{RunID: run.ID, ItemID: itemID, ReleaseID: releaseID})
+}
+
+// linkCreatedFlagCleanup records release r as the release of a created flag whose open cleanup item was filed before
+// r named the flag, so that item is r's cleanup and r files none of its own.
+func (d *decider) linkCreatedFlagCleanup(r *PlannedRelease) bool {
+	if r.Rollout == nil || r.CleanupItem != "" {
+		return false
+	}
+	for _, run := range d.s.sortedFeatureFlagRuns() {
+		c := run.Cleanup
+		if c == nil || c.ReleaseID != "" || run.Workstream != r.Workstream || run.Request.Key != r.Rollout.Flag {
+			continue
+		}
+		if it := d.s.Items[c.ItemID]; it == nil || it.Status == ItemDone || it.Status == ItemDropped || d.s.flagRelease(run, run.ReportedAt) != r {
+			continue
+		}
+		d.emit(EvFeatureFlagCleanupFiled, featureFlagCleanupFiled{RunID: run.ID, ItemID: c.ItemID, ReleaseID: r.ID})
+		return true
+	}
+	return false
 }
 
 // featureFlagRolledOut is when the created flag was first fully rolled out since it was created, and how: the
@@ -255,7 +275,11 @@ func (s *State) applyFeatureFlagCleanup(e Event) error {
 		if run == nil || s.Items[p.ItemID] == nil {
 			return errUnknown("feature_flag action", p.RunID)
 		}
-		run.Cleanup = &FeatureFlagCleanup{ItemID: p.ItemID, ReleaseID: p.ReleaseID}
+		if run.Cleanup != nil && run.Cleanup.ItemID == p.ItemID {
+			run.Cleanup.ReleaseID = p.ReleaseID
+		} else {
+			run.Cleanup = &FeatureFlagCleanup{ItemID: p.ItemID, ReleaseID: p.ReleaseID}
+		}
 		if p.ReleaseID != "" {
 			r := s.PlannedReleases[p.ReleaseID]
 			if r == nil {
