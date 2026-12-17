@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1296,6 +1297,9 @@ func (d *decider) resolveFlag(f *Flag, answer, owner string) error {
 	}
 	if owner != "" && f.Owner != owner {
 		return fail(CodeConflict, "flag %s is owned by %s, not %s", f.ID, f.Owner, owner)
+	}
+	if err := d.s.checkDeployRunAgain(f.ID); err != nil {
+		return err
 	}
 	if sl := d.s.Slices[f.Subject.ID]; f.Subject.Kind == SubjectSlice && sl != nil && sl.TriageAsk != nil && sl.TriageAsk.FlagID == f.ID && !sl.TriageAsk.Closed {
 		if sl.TriageAsk.HasThreads {
@@ -2654,7 +2658,9 @@ func (d *decider) tick() {
 		if r.Closed || d.now.Before(r.LeaseUntil) {
 			continue
 		}
-		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseLeaseExpired, Note: r.remoteTaskNote("lease expired")})
+		note := r.remoteTaskNote("lease expired")
+		giveUp := AutomaticGiveUp(cmp.Or(note, "lease expired before the run reported"), d.cfg.SafeIdentity)
+		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseLeaseExpired, Note: note, GiveUpReason: giveUp.Reason, ActNext: giveUp.ActNext})
 		d.noteDeployStall(r)
 		if r.Stage == "release" || r.Stage == "deploy" || r.Stage == StageRefine {
 			continue

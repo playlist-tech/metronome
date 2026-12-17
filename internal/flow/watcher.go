@@ -218,6 +218,7 @@ type findingBatch struct {
 	notices     []noticeMark
 	noticesHeld int
 	renotify    map[clusterKey]bool
+	silenced    map[clusterKey]bool
 }
 
 func newFindingBatch(d *decider, workstream, source string, spec WatchSpec) *findingBatch {
@@ -232,7 +233,7 @@ func newFindingBatch(d *decider, workstream, source string, spec WatchSpec) *fin
 	}
 }
 
-func (b *findingBatch) record(f Finding) {
+func (b *findingBatch) record(f Finding) bool {
 	component := strings.TrimSpace(f.Component)
 	if component == "" {
 		component = b.spec.Component
@@ -254,7 +255,7 @@ func (b *findingBatch) record(f Finding) {
 		if readyFull {
 			b.notify(NotifyNewCluster, key, "", f, findingTier(f))
 		}
-		return
+		return false
 	}
 	var trigger NotifyTrigger
 	if itemID == "" {
@@ -269,6 +270,7 @@ func (b *findingBatch) record(f Finding) {
 	if trigger != "" {
 		b.notify(trigger, key, itemID, f, b.tiers[itemID])
 	}
+	return true
 }
 
 func findingTier(f Finding) int {

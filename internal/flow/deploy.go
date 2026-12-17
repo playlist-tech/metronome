@@ -37,6 +37,9 @@ const (
 	deployResumeStalls  = 2
 	deployFollowUpScope = "deploy"
 	maxRolloutAudiences = 20
+
+	DefaultDeployRetryLimit = 2
+	maxDeployRetryLimit     = 20
 )
 
 // StageStatus is the one status vocabulary the board shows for Deploy and Release cards.
@@ -240,8 +243,11 @@ type DeployRecord struct {
 	By       string
 	At       time.Time
 	Failure  string
+	// FailedRepeats counts the consecutive failed results with this Summary on this Build, including the latest.
+	FailedRepeats int
 
 	failurePending bool
+	repeatsUnread  bool
 }
 
 // DeployRepair is the time from an item's first failed deploy result to the next done deploy.
@@ -461,6 +467,55 @@ type deployReported struct {
 	WakeAt  time.Time    `json:"wake_at,omitzero"`
 	Result  DeployResult `json:"result"`
 	Flagged []string     `json:"flagged,omitempty"`
+	// An absent FailedRepeats marks a report written before counts were recorded; it adds nothing to the count.
+	FailedRepeats json.RawMessage `json:"failed_repeats,omitempty"`
+}
+
+// reportedRepeats returns the count recorded for item id, 0 when it cannot be read, or ok false when the report
+// predates recorded counts.
+func (p deployReported) reportedRepeats(id string) (repeats int, ok bool) {
+	if p.FailedRepeats == nil {
+		return 0, false
+	}
+	var counts map[string]int
+	if err := json.Unmarshal(p.FailedRepeats, &counts); err != nil {
+		return 0, true
+	}
+	return counts[id], true
+}
+
+// nextFailedRepeats returns the count a failed result brings rec to, or 0 when the previous count is unreadable.
+// A previous failure without a recorded count is not counted.
+func nextFailedRepeats(rec *DeployRecord, result DeployResult) int {
+	if rec.Verdict != VerdictFailed || rec.Build != result.Build || rec.Summary != result.Summary {
+		return 1
+	}
+	if rec.repeatsUnread {
+		return 0
+	}
+	return rec.FailedRepeats + 1
+}
+
+func (s *State) deployRetryLimit(it *Item) int {
+	ws := s.Workstreams[it.Workstream]
+	if ws == nil {
+		return DefaultDeployRetryLimit
+	}
+	return ws.ReleaseSettings().DeployRetryLimit
+}
+
+// deployRunAgainWithdrawn reports whether the latest failed result repeats often enough, or its count cannot be read,
+// for run-again to leave the failed-deploy ask.
+func (s *State) deployRunAgainWithdrawn(it *Item) bool {
+	rec := it.Deploy
+	if rec == nil || rec.Verdict != VerdictFailed {
+		return false
+	}
+	return retryLimitReached(s.deployRetryLimit(it), rec.FailedRepeats, rec.repeatsUnread)
+}
+
+func retryLimitReached(limit, repeats int, unread bool) bool {
+	return limit != 0 && (unread || repeats >= limit)
 }
 
 func deployLine(result DeployResult) string {
@@ -473,9 +528,12 @@ func deployLine(result DeployResult) string {
 	return "Deploy checked"
 }
 
-func deployQuestion(it *Item, result DeployResult) string {
+func deployQuestion(it *Item, result DeployResult, repeats int, withdrawn bool) string {
 	if result.Verdict == VerdictNeedsPerson {
 		return fmt.Sprintf("Deploy of %s needs you: %s", it.ID, result.Ask)
+	}
+	if withdrawn {
+		return withdrawnDeployQuestion(it, result, repeats)
 	}
 	question := fmt.Sprintf("Deploy of %s failed: %s", it.ID, result.Summary)
 	if result.Ask != "" {
@@ -485,6 +543,20 @@ func deployQuestion(it *Item, result DeployResult) string {
 		question += " (" + result.Link + ")"
 	}
 	return question + fmt.Sprintf(". Choose how to continue: %s. Answer with --choice CHOICE; a plain answer queues the deploy again.", strings.Join(DeployChoices, ", "))
+}
+
+func withdrawnDeployQuestion(it *Item, result DeployResult, repeats int) string {
+	question := fmt.Sprintf("Deploy of %s failed %d times in a row with the same result: %s", it.ID, repeats, result.Summary)
+	if repeats < 1 {
+		question = fmt.Sprintf("Deploy of %s failed again with the same result, and how many times in a row could not be read: %s", it.ID, result.Summary)
+	}
+	if result.Ask != "" {
+		question += ". " + result.Ask
+	}
+	if result.Link != "" {
+		question += " (" + result.Link + ")"
+	}
+	return question + fmt.Sprintf(". %s is withdrawn for this build; choose how to continue: %s. Answer with --choice CHOICE.", DeployChoiceRunAgain, strings.Join(deployChoicesWithoutRunAgain, ", "))
 }
 
 // ReportDeploy records a deploy watcher's verdict for every item of its run.
@@ -521,10 +593,25 @@ func (e *Engine) ReportDeploy(ctx context.Context, actor, requestID, runID strin
 			source = proposalRun
 		}
 		ids := make([]string, len(members))
+		var repeats map[string]int
+		if result.Verdict == VerdictFailed {
+			repeats = make(map[string]int, len(members))
+		}
 		for i, it := range members {
 			ids[i] = it.ID
+			if repeats != nil {
+				repeats[it.ID] = nextFailedRepeats(it.Deploy, result)
+			}
 		}
-		d.emit(EvDeployReported, deployReported{RunID: r.ID, Items: ids, Source: source, WakeAt: wakeAt, Result: result})
+		reported := deployReported{RunID: r.ID, Items: ids, Source: source, WakeAt: wakeAt, Result: result}
+		if repeats != nil {
+			raw, err := json.Marshal(repeats)
+			if err != nil {
+				return err
+			}
+			reported.FailedRepeats = raw
+		}
+		d.emit(EvDeployReported, reported)
 		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseReported, RemoteTerminated: confirmedDispatcherTermination(ctx, r, remoteTerminated, true)})
 		lead := members[0]
 		if len(result.FollowUps) > 0 {
@@ -542,7 +629,7 @@ func (e *Engine) ReportDeploy(ctx context.Context, actor, requestID, runID strin
 			case VerdictDone:
 				d.finishDeployed(it)
 			case VerdictFailed, VerdictNeedsPerson:
-				d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, deployQuestion(it, result))
+				d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, deployQuestion(it, result, repeats[it.ID], retryLimitReached(d.s.deployRetryLimit(it), repeats[it.ID], repeats[it.ID] < 1)))
 			}
 		}
 		return nil
@@ -659,7 +746,14 @@ func (s *State) applyDeploy(e Event) error {
 				return errUnknown("item", id)
 			}
 			rec := it.Deploy
-			rec.Verdict, rec.Summary, rec.Build, rec.Evidence, rec.At = p.Result.Verdict, p.Result.Summary, p.Result.Build, slices.Clone(p.Result.Evidence), e.At
+			repeats, unread := 0, false
+			if p.Result.Verdict == VerdictFailed {
+				var recorded bool
+				repeats, recorded = p.reportedRepeats(id)
+				unread = recorded && repeats < 1
+			}
+			rec.FailedRepeats, rec.repeatsUnread, rec.Summary = max(repeats, 0), unread, p.Result.Summary
+			rec.Verdict, rec.Build, rec.Evidence, rec.At = p.Result.Verdict, p.Result.Build, slices.Clone(p.Result.Evidence), e.At
 			rec.Stalls, rec.Wake, rec.Manual, rec.Answered, rec.By = 0, p.WakeAt, false, false, ""
 			rec.Failure, rec.failurePending = "", p.Result.Verdict == VerdictFailed
 			it.noteDeployVerdict(p.Result.Verdict, e.At)

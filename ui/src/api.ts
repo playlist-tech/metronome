@@ -82,7 +82,7 @@ export type Item = CriteriaMetadata & {
   release_wait?: ReleaseWait;
   last_release?: { outcome: string; reason?: string; summary?: string; evidence?: string; ask?: string; link?: string };
   release_wake?: string;
-  deploy?: StageStatus; deploy_run?: string; deploy_failure?: string;
+  deploy?: StageStatus; deploy_run?: string; deploy_failure?: string; deploy_choices?: string[];
 };
 export type ApprovalEvidence = { slice_id: string; review_id: string; by: string; kind: string; author_type: string; head_sha: string; can_write: boolean };
 export type AutoMergeHold = { repo: string; number: number; head_sha: string; generation: number; started_at: string; expires_at: string;

@@ -285,6 +285,9 @@ func validReleaseSettings(p PartialReleaseSettings) (string, error) {
 			return "release.rollout_person_tiers", fail(CodeInvalid, "release rollout_person_tiers must be none, 3, 2_and_3 or all")
 		}
 	}
+	if p.DeployRetryLimit != nil && (*p.DeployRetryLimit < 0 || *p.DeployRetryLimit > maxDeployRetryLimit) {
+		return "release.deploy_retry_limit", fail(CodeInvalid, "release deploy_retry_limit must be 0 (off) or 1 to %d", maxDeployRetryLimit)
+	}
 	if p.CleanupSoak != nil {
 		if soak, err := time.ParseDuration(*p.CleanupSoak); err != nil || soak < 0 {
 			return "release.cleanup_soak", fail(CodeInvalid, "release cleanup_soak must be a nonnegative duration such as 168h")

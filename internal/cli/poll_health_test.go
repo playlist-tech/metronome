@@ -308,3 +308,10 @@ func TestPollNoticeReportsBaseChecksStalled(t *testing.T) {
 		t.Fatal(notice)
 	}
 }
+
+func TestPollNoticeReportsPushesHeldForRunningRequiredChecks(t *testing.T) {
+	notice := pollNotice(github.PollResult{RequiredChecksRunning: []string{"acme/app#7"}})
+	if notice != "; rework or branch-update push held while required checks run for acme/app#7" {
+		t.Fatal(notice)
+	}
+}

@@ -229,14 +229,19 @@ func (snap *Snapshot) applyRequiredChecks(obs []checkObs) {
 	if setAside && state == ChecksSuccess && len(latest) > 0 {
 		snap.ChecksGreenAt = checksCompletion(latest)
 	}
-	snap.FailingChecks = nil
+	snap.FailingChecks, snap.RequiredPending = nil, nil
 	for _, check := range latest {
-		if check.result() == ChecksFailure && check.label() != "" {
+		switch {
+		case check.result() == ChecksFailure && check.label() != "":
 			snap.FailingChecks = append(snap.FailingChecks, check.label())
+		case check.result() == ChecksPending:
+			snap.RequiredPending = append(snap.RequiredPending, check.label())
 		}
 	}
 	slices.Sort(snap.FailingChecks)
 	snap.FailingChecks = slices.Compact(snap.FailingChecks)
+	slices.Sort(snap.RequiredPending)
+	snap.RequiredPending = slices.Compact(snap.RequiredPending)
 	snap.FailureSignature, snap.failingKeys = failureSignature(latest)
 	snap.HeadChecks, snap.FailedAt, snap.Unrerunnable = state, failedAt, unrerunnable
 	snap.ChecksRead, snap.AnyRequired, snap.RerunScope, snap.RerunBaseline = true, anyRequired, scope, baseline

@@ -3121,18 +3121,21 @@ func TestBoardPageFailedDeployNextStep(t *testing.T) {
 		Flags: []flow.Flag{
 			{ID: "F1", Subject: flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, Ask: flow.AskDecide, Owner: "pat", Question: "Deploy of I1 failed: Schema publish failed"},
 			{ID: "F2", Subject: flow.Subject{Kind: flow.SubjectItem, ID: "I2"}, Ask: flow.AskDecide, Owner: "pat", Question: "Deploy of I2 needs you: Approve the window"},
+			{ID: "F3", Subject: flow.Subject{Kind: flow.SubjectItem, ID: "I3"}, Ask: flow.AskDecide, Owner: "pat", Question: "Deploy of I3 failed 2 times in a row with the same result: Schema publish failed"},
 		},
 	}
 	for _, it := range []struct {
 		id, failure string
+		choices     []string
 		status      flow.StageStatus
 	}{
-		{"I1", "F1", flow.StageStatus{State: flow.StageFailed, Line: "Schema publish failed", By: "pat"}},
-		{"I2", "", flow.StageStatus{State: flow.StageNeedsPerson, Line: "Approve the window", By: "pat"}},
+		{"I1", "F1", flow.DeployChoices, flow.StageStatus{State: flow.StageFailed, Line: "Schema publish failed", By: "pat"}},
+		{"I2", "", nil, flow.StageStatus{State: flow.StageNeedsPerson, Line: "Approve the window", By: "pat"}},
+		{"I3", "F3", []string{flow.DeployChoiceFixForward, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop}, flow.StageStatus{State: flow.StageFailed, Line: "Schema publish failed", By: "pat"}},
 	} {
 		status := it.status
 		snapshot.Items = append(snapshot.Items, flow.Item{ID: it.id, Workstream: "example", Status: flow.ItemDeploying, Title: "Deploy item " + it.id,
-			Owner: "pat", Slices: []string{it.id + ".1"}, DeployStatus: &status, DeployFailure: it.failure})
+			Owner: "pat", Slices: []string{it.id + ".1"}, DeployStatus: &status, DeployFailure: it.failure, DeployChoices: it.choices})
 		snapshot.Slices = append(snapshot.Slices, flow.Slice{ID: it.id + ".1", ItemID: it.id, Status: flow.SliceMerged, Title: "Merged slice"})
 	}
 	page := openBoardBrowser(t, boardSnapshotServer(t, nil, snapshot))
@@ -3141,6 +3144,8 @@ func TestBoardPageFailedDeployNextStep(t *testing.T) {
 		{"I1", `Deploy failed: Schema publish failed. Waiting for pat to choose on F1: run-again (a plain answer), fix-forward, deploy-done or drop (metronome answer --choice CHOICE F1 "TEXT").`,
 			`metronome answer F1 "ANSWER"`, `metronome answer --choice deploy-done F1 "TEXT"`},
 		{"I2", "Waiting for pat to respond.", `metronome answer F2 "ANSWER"`, ""},
+		{"I3", `Deploy failed again with the same result: Schema publish failed. run-again is withdrawn; waiting for pat to choose on F3: fix-forward, deploy-done, drop (metronome answer --choice CHOICE F3 "TEXT").`,
+			`metronome answer --choice deploy-done F3 "TEXT"`, ""},
 	} {
 		page.open("/items/" + step.id + "?workstream=example")
 		page.waitFor(nextStep)

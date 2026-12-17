@@ -311,7 +311,7 @@ func renameFieldClassification() map[string]string {
 			Slice.AutoMergeHoldAsk{struct} Slice.AutoMergeHold{struct} Slice.AutoMergeVeto{struct}
 			AutoApproval.Gate{struct} BaselineSlice.SliceSpec{struct} CriteriaChange.Target{struct}
 			CriteriaMetadata.CriteriaHistory[]{struct} DispatcherSpec.DispatcherSettings{struct} DispatcherSpec.SourceSpec{struct}
-			Event.Auth{struct} Flag.DroppedPR{struct} Flag.Subject{struct} Flag.raisedBasis{struct} Handoff.Previous{value}{struct}
+			Event.Auth{struct} Flag.DroppedPR{struct} Flag.Retry{struct} Flag.Subject{struct} Flag.raisedBasis{struct} Handoff.Previous{value}{struct}
 			Item.Amend{struct} Item.ApprovalOverrides[]{struct} Item.Assignment{struct}
 			Item.AutoApproval{struct} Item.CriteriaMetadata{struct} Item.Decisions[]{struct}
 			Item.Dependencies[]{struct} Item.LastRelease{struct} Slice.LastRelease{struct} Item.PRObserved[]{struct}
@@ -363,6 +363,8 @@ func renameFieldClassification() map[string]string {
 			Workstream.flowHealthFired[]{struct} PartialDropStreakCheck.PartialFlowHealthCheck{struct}
 			WorkstreamDefaults.FlowHealth{struct}
 			PartialFlowHealth.StoppedLoops{struct} PartialFlowHealth.StageAge{struct} PartialFlowHealth.DropStreak{struct}
+			PartialStageAgeCheck.PartialFlowHealthCheck{struct} PartialStageAgeCheck.Thresholds{struct}
+			State.itemStages{value}{struct} State.sliceStages{value}{struct}
 		`,
 
 		"identity": `
@@ -406,7 +408,7 @@ func renameFieldClassification() map[string]string {
 			AutoMergeVeto.Reason SliceHistory.AutoMergeVetoReason
 			CriteriaChange.Criteria[] CriteriaChange.PreviousCriteria[] CriteriaChange.Reason CriteriaMetadata.CriteriaRevisedReason
 			DecisionAnswer.Answer DecisionAnswer.Assumed DecisionAnswer.Question DecisionChange.Answer
-			DecisionChange.Previous DecisionOverride.Answer Flag.Answer Flag.Question
+			DecisionChange.Previous DecisionOverride.Answer Flag.Answer Flag.Question FlagRetry.Reason
 			Handoff.Note HeadAttempt.Detail HeldThread.URL HistoryAsk.Answer
 			HistoryAsk.Question HistoryCommand.Text HistoryCommand.URL HistoryHandoff.Note
 			Item.Criteria[] Item.Details Item.Intent Item.SendBackReason Item.SendBacks[]{struct}
@@ -457,7 +459,7 @@ func renameFieldClassification() map[string]string {
 			CriteriaChange.Origin CriteriaMetadata.CriteriaRevisedBy DecisionAnswer.AnsweredBy DispatcherRef.Name
 			PendingDispatcherUpdate.AffectedRuns[] DispatcherCancellation.RunID DispatcherCancellation.Task DispatcherCancellation.State DispatcherCancellation.Detail UnconfirmedRemoteHold.RunID UnconfirmedRemoteHold.Task DispatcherRef.Origin DispatcherRef.Workstream DispatcherSettings.Idle DispatcherSettings.MaxIdle
 			DispatcherSettings.PRBase DispatcherSettings.Poll DispatcherSettings.Runner DispatcherSettings.Stage PublisherSpec.Stage
-			DroppedPRObservation.SliceID Flag.AnsweredBy Flag.Ask Flag.ID
+			DroppedPRObservation.SliceID Flag.AnsweredBy Flag.Ask Flag.ID FlagRetry.By
 			Flag.Outcome Flag.Owner Flag.resolution Flag.itemID Handoff.By
 			Handoff.From Handoff.ID Handoff.Items[] Handoff.Previous{key}
 			Handoff.To Handoff.Workstream HeadAttempt.BaseSHA HeadAttempt.Guard HeadAttempt.HeadSHA
@@ -471,7 +473,7 @@ func renameFieldClassification() map[string]string {
 			Item.ProposalRunner Item.ProposalSource Item.ProposedBy Item.ReleaseFailure
 			Item.ReleaseReporter Item.ReleaseRunID Item.ReleaseSignoff Item.RetiredCriteria{key}
 			Item.ShelvedReason Item.Slices[] Item.Source Item.SourceOwner
-			DeployRecord.Build DeployRecord.Summary DeployRecord.By DeployRecord.Evidence[] DeployRecord.Failure DeployRecord.Verdict Item.DeployFailure Item.DeployRunID Run.DeployItems[]
+			DeployRecord.Build DeployRecord.Summary DeployRecord.By DeployRecord.Evidence[] DeployRecord.Failure DeployRecord.Verdict Item.DeployChoices[] Item.DeployFailure Item.DeployRunID Run.DeployItems[]
 			RolloutPlan.Audiences[] RolloutPlan.Flag RolloutPlan.HealthCheck RolloutPlan.Observation RolloutPlan.Rollback
 			StageStatus.By StageStatus.Line StageStatus.Link StageStatus.State
 			WakeCondition.After
@@ -549,6 +551,9 @@ func renameFieldClassification() map[string]string {
 			RunnerCheckIn.Owner RunnerCheckIn.Runner RunnerCheckIn.Stage RunnerCheckIn.Workstream State.checkIns{key}{struct} State.checkIns{value}{struct}
 			checkInKey.owner checkInKey.runner checkInKey.stage checkInKey.workstream
 			State.itemOwnerAt{key} State.flagOwnedAt{key} State.reminders{key} State.reminders{value}{struct} waitReminderState.escalatedTo[]
+			PartialStageAgeThresholds.Backlog PartialStageAgeThresholds.Refine PartialStageAgeThresholds.Plan PartialStageAgeThresholds.Execute
+			PartialStageAgeThresholds.Test PartialStageAgeThresholds.Review PartialStageAgeThresholds.Deploy PartialStageAgeThresholds.Release
+			State.itemStages{key} State.sliceStages{key} stageMark.Stage Workstream.flowHealthHeld{key} Workstream.flowHealthHeld{value}{struct} flowHold.ItemID
 		`,
 	} {
 		for _, field := range strings.Fields(fields) {
