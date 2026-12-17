@@ -1593,10 +1593,13 @@ func TestReleaseSettingsConfig(t *testing.T) {
 	}
 }
 
-func TestReleaseSliceGateConfigRefusesTrue(t *testing.T) {
-	for _, tc := range []struct{ prefix, path string }{
-		{`"workstream_defaults":{"release":%s}`, "workstream_defaults.release.slice_gate"},
-		{`"workstreams":[{"name":"example","release":%s}]`, "workstreams.0.release.slice_gate"},
+func TestReleaseSliceGateConfigAcceptsTrue(t *testing.T) {
+	for _, tc := range []struct {
+		prefix, path string
+		gate         func(Config) *bool
+	}{
+		{`"workstream_defaults":{"release":%s}`, "workstream_defaults.release.slice_gate", func(c Config) *bool { return c.WorkstreamDefaults.Release.SliceGate }},
+		{`"workstreams":[{"name":"example","release":%s}]`, "workstreams.0.release.slice_gate", func(c Config) *bool { return c.Workstreams[0].Release.SliceGate }},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			body := []byte(`{"version":1,"actor":"example",` + fmt.Sprintf(tc.prefix, `{"slice_gate":true}`) + `}`)
@@ -1606,11 +1609,15 @@ func TestReleaseSliceGateConfigRefusesTrue(t *testing.T) {
 			}
 			issues := &validation.Issues{All: true}
 			cfg.Check(body, issues)
-			if len(issues.List) != 1 || issues.List[0].Path != tc.path || !strings.Contains(issues.List[0].Err.Error(), "not yet implemented") {
-				t.Fatalf("config check accepted slice_gate true: %+v", issues.List)
+			if len(issues.List) != 0 {
+				t.Fatalf("config check refused slice_gate true: %+v", issues.List)
 			}
-			if _, err := ParseWith(body); err == nil || !strings.Contains(err.Error(), "not yet implemented") {
-				t.Fatal("startup accepted slice_gate true", err)
+			parsed, err := ParseWith(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if gate := tc.gate(parsed); gate == nil || !*gate {
+				t.Fatal("parsed slice_gate is not true", gate)
 			}
 			body = []byte(`{"version":1,"actor":"example",` + fmt.Sprintf(tc.prefix, `{"claim_tiers":"all","slice_gate":false}`) + `}`)
 			if _, err := ParseWith(body); err != nil {
