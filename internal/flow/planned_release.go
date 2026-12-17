@@ -1199,6 +1199,33 @@ func (s *State) withdrawPlannedMembership(it *Item) {
 	}
 	r.Members = slices.DeleteFunc(r.Members, func(m ReleaseMember) bool { return m.ItemID == it.ID })
 	it.PlannedRelease = ""
+	s.rederiveReleaseFeatureFlag(r)
+}
+
+// rederiveReleaseFeatureFlag keeps the release's feature_flag while a current member still carries its key, and
+// otherwise records a copy of the first current member's flag, or none, so the record never outlives its member.
+func (s *State) rederiveReleaseFeatureFlag(r *PlannedRelease) {
+	if r.FeatureFlag == nil {
+		return
+	}
+	var first *FeatureFlagRecord
+	for _, m := range r.Members {
+		member := s.Items[m.ItemID]
+		if member == nil || member.FeatureFlag == nil {
+			continue
+		}
+		if member.FeatureFlag.Key == r.FeatureFlag.Key {
+			return
+		}
+		if first == nil {
+			first = member.FeatureFlag
+		}
+	}
+	r.FeatureFlag = nil
+	if first != nil {
+		record := *first
+		r.FeatureFlag = &record
+	}
 }
 
 func (s *State) applyRollout(e Event, r *PlannedRelease, p rolloutStepReported) error {

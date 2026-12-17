@@ -253,3 +253,92 @@ func TestProposedFeatureFlagIsClearedWhenThePlanIsDeclinedDroppedOrParked(t *tes
 		})
 	}
 }
+
+func TestSentBackPlanMemberNoLongerSuppliesItsPlannedReleasesFeatureFlag(t *testing.T) {
+	setup := func(t *testing.T) (*featureFlagProvider, string, func(ref, id string, flag *flow.FeatureFlagDeclaration)) {
+		t.Helper()
+		p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{})
+		release := &flow.ReleaseChoice{New: &flow.ReleaseSpec{Name: "Checkout", Owner: "pat", Hypothesis: "a faster checkout sells more"}}
+		p.h.ok(proposeWithFeatureFlag(p, release, &flow.FeatureFlagDeclaration{Key: "new-checkout"}))
+		p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+		releaseID := p.h.item("I1").PlannedRelease
+		if got := p.h.release(releaseID).FeatureFlag; got == nil || got.Key != "new-checkout" {
+			t.Fatalf("release record = %+v", got)
+		}
+		join := func(ref, id string, flag *flow.FeatureFlagDeclaration) {
+			t.Helper()
+			p.h.ok(p.h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Checkout", Owner: "pat", PredictedTier: intp(1)}, {Ref: ref, Title: "Basket " + ref, Owner: "pat", PredictedTier: intp(1)}}))
+			p.h.ok(p.h.eng.StartPlan(ctx(), "test", "", "", id))
+			p.h.ok(p.h.eng.ProposePlanWithFeatureFlag(ctx(), "test", "", id, []flow.SliceSpec{{Title: "slice", Repo: "acme/app", Approvers: []string{"rev"}}}, nil, "", &flow.ReleaseChoice{Release: releaseID}, flag))
+			p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", id, intp(1)))
+			if p.h.item(id).PlannedRelease != releaseID {
+				t.Fatalf("%s did not join %s: %+v", id, releaseID, p.h.item(id))
+			}
+		}
+		return p, releaseID, join
+	}
+	sendBack := func(t *testing.T, p *featureFlagProvider, releaseID, id string) {
+		t.Helper()
+		p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", id, "rework the slices"))
+		if p.h.item(id).PlannedRelease != "" {
+			t.Fatalf("%s is still in %s", id, releaseID)
+		}
+		for _, m := range p.h.release(releaseID).Members {
+			if m.ItemID == id {
+				t.Fatalf("%s is still a member of %s", id, releaseID)
+			}
+		}
+	}
+	replayed := func(t *testing.T, p *featureFlagProvider, releaseID string) {
+		t.Helper()
+		before, _ := json.Marshal(p.h.release(releaseID).FeatureFlag)
+		p.h.eng = p.h.reload()
+		after, _ := json.Marshal(p.h.release(releaseID).FeatureFlag)
+		if string(before) != string(after) {
+			t.Fatalf("replay gave %s, want %s", after, before)
+		}
+		p.wantNoSecret()
+	}
+
+	t.Run("a later member's flag replaces the withdrawn one", func(t *testing.T) {
+		p, releaseID, join := setup(t)
+		sendBack(t, p, releaseID, "I1")
+		if got := p.h.release(releaseID).FeatureFlag; got != nil {
+			t.Fatalf("the release kept the withdrawn member's flag: %+v", got)
+		}
+		join("ACME-2", "I2", &flow.FeatureFlagDeclaration{Key: "new-basket"})
+		if got := p.h.release(releaseID).FeatureFlag; got == nil || got.Key != "new-basket" {
+			t.Fatalf("release record = %+v, want new-basket", got)
+		}
+		replayed(t, p, releaseID)
+	})
+	t.Run("a remaining member without a flag leaves none", func(t *testing.T) {
+		p, releaseID, join := setup(t)
+		join("ACME-2", "I2", nil)
+		sendBack(t, p, releaseID, "I1")
+		if got := p.h.release(releaseID).FeatureFlag; got != nil {
+			t.Fatalf("the release kept the withdrawn member's flag: %+v", got)
+		}
+		replayed(t, p, releaseID)
+	})
+	t.Run("a remaining member's flag is shown", func(t *testing.T) {
+		p, releaseID, join := setup(t)
+		join("ACME-2", "I2", &flow.FeatureFlagDeclaration{Key: "new-basket"})
+		sendBack(t, p, releaseID, "I1")
+		got := p.h.release(releaseID).FeatureFlag
+		if got == nil || *got != *p.h.item("I2").FeatureFlag {
+			t.Fatalf("release record = %+v, want I2's %+v", got, p.h.item("I2").FeatureFlag)
+		}
+		replayed(t, p, releaseID)
+	})
+	t.Run("withdrawing another member keeps the release's flag", func(t *testing.T) {
+		p, releaseID, join := setup(t)
+		known := *p.h.release(releaseID).FeatureFlag
+		join("ACME-2", "I2", &flow.FeatureFlagDeclaration{Key: "new-basket"})
+		sendBack(t, p, releaseID, "I2")
+		if got := p.h.release(releaseID).FeatureFlag; got == nil || *got != known {
+			t.Fatalf("release record = %+v, want %+v", got, known)
+		}
+		replayed(t, p, releaseID)
+	})
+}
