@@ -59,6 +59,7 @@ func TestIsNoFindings(t *testing.T) {
 		{name: "workstream-configured pattern beside a finding", settings: configured, body: "Looks good to me, ship it, once the race in example.go is fixed", want: false},
 		{name: "workstream-configured pattern beside a severity finding", settings: configured, body: "Looks good to me, ship it\n\nHIGH: 1", want: false},
 		{name: "longer workstream-configured pattern listed after a shorter one it contains", settings: nested, body: "All clear from example-reviewer", want: true},
+		{name: "workstream-configured pattern beside all-clear wording without a zero", settings: nested, body: "All clear from example-reviewer. Issues found.", want: false},
 		{name: "empty body", settings: configured, body: "  ", want: false},
 		{name: "wording without a zero", body: "Looks good", want: false},
 	} {

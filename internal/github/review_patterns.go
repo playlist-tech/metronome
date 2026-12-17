@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/jystringfellow/metronome/internal/flow"
 )
@@ -22,7 +23,7 @@ func IsCICommand(settings flow.ReviewSettings, body string) bool {
 }
 
 // IsNoFindings matches configured patterns as case-insensitive literal phrases; whatever text remains
-// around them must be all-clear vocabulary for the body to count.
+// around them must be all-clear vocabulary carrying a zero, or nothing at all, for the body to count.
 func IsNoFindings(settings flow.ReviewSettings, body string) bool {
 	if strings.TrimSpace(body) == "" || FindingSeverityOf(body) != SeverityNone {
 		return false
@@ -41,6 +42,7 @@ func IsNoFindings(settings flow.ReviewSettings, body string) bool {
 			rest, matched = strings.ReplaceAll(rest, pattern, " "), true
 		}
 	}
-	clear, _ := clearVocabulary(rest)
-	return matched && clear
+	clear, sawZero := clearVocabulary(rest)
+	leftover := strings.FieldsFunc(rest, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
+	return matched && clear && (sawZero || len(leftover) == 0)
 }
