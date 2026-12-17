@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -17,13 +18,13 @@ func TestDispatchProfileSignalsReachBothStages(t *testing.T) {
 	for _, name := range []string{"drain", "terminate"} {
 		t.Run(name, func(t *testing.T) {
 			e := newProfileEnv(t)
-			planReady, executeReady, proceed := filepath.Join(e.dir, "plan-ready"), filepath.Join(e.dir, "execute-ready"), filepath.Join(e.dir, "go")
+			planReady, executeReady, proceed := filepath.Join(e.Dir, "plan-ready"), filepath.Join(e.Dir, "execute-ready"), filepath.Join(e.Dir, "go")
 			path := profileFile(e, map[string]any{
-				"plan":    map[string]any{"command": helper(t, "wait", planReady, proceed, "plan", profilePlan), "workstream": "example"},
-				"execute": map[string]any{"command": helper(t, "wait", executeReady, proceed, "branch", "example")},
+				"plan":    map[string]any{"command": clitest.Helper(t, "wait", planReady, proceed, "plan", profilePlan), "workstream": "example"},
+				"execute": map[string]any{"command": clitest.Helper(t, "wait", executeReady, proceed, "branch", "example")},
 			})
 			cmd := startRun(e, "dispatch", "--profile", path)
-			waitFor(t, func() bool { return fileExists(planReady) && fileExists(executeReady) })
+			waitFor(t, func() bool { return clitest.FileExists(planReady) && clitest.FileExists(executeReady) })
 			dispatchSignal(t)
 			waitFor(t, func() bool {
 				out := cmd.errOut.String()
@@ -40,7 +41,7 @@ func TestDispatchProfileSignalsReachBothStages(t *testing.T) {
 				cmd.expectExit(t, 1)
 				wantPlan, wantExecute = flow.CloseReleased, flow.CloseReleased
 			}
-			client := api.Client{BaseURL: "http://metronome.test", Actor: "pat", HTTP: e.http}
+			client := api.Client{BaseURL: "http://metronome.test", Actor: "pat", HTTP: e.HTTP}
 			closed := map[string]string{}
 			for _, id := range []string{"R1", "R2"} {
 				var run flow.Run
@@ -49,7 +50,7 @@ func TestDispatchProfileSignalsReachBothStages(t *testing.T) {
 				}
 				closed[run.SliceID] = run.ClosedReason
 			}
-			if closed[""] != wantPlan || closed["I1.1"] != wantExecute || len(e.board().Runs) != 0 {
+			if closed[""] != wantPlan || closed["I1.1"] != wantExecute || len(e.Board().Runs) != 0 {
 				t.Fatalf("unexpected run state: %v\n%s", closed, cmd.errOut.String())
 			}
 		})
@@ -66,8 +67,8 @@ func TestDispatchProfileFailuresWhileDraining(t *testing.T) {
 			e := newProfileEnv(t)
 			stop := make(chan struct{})
 			unblock := sync.OnceFunc(func() { close(stop) })
-			transport := e.http.Transport
-			e.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			transport := e.HTTP.Transport
+			e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Path == "/v1/claims" {
 					if err := waitProfileBarrier(req.Context(), stop); err != nil {
 						return nil, err
@@ -76,14 +77,14 @@ func TestDispatchProfileFailuresWhileDraining(t *testing.T) {
 				}
 				return transport.RoundTrip(req)
 			})
-			ready, proceed := filepath.Join(e.dir, "plan-ready"), filepath.Join(e.dir, "go")
+			ready, proceed := filepath.Join(e.Dir, "plan-ready"), filepath.Join(e.Dir, "go")
 			path := profileWithMode(e, "exit", map[string]any{
-				"plan":    map[string]any{"command": helper(t, "wait", ready, proceed, "exit", "1"), "workstream": "example"},
+				"plan":    map[string]any{"command": clitest.Helper(t, "wait", ready, proceed, "exit", "1"), "workstream": "example"},
 				"execute": map[string]any{"command": []string{"true"}},
 			})
 			cmd := startRun(e, "dispatch", "--profile", path)
 			t.Cleanup(unblock)
-			waitFor(t, func() bool { return fileExists(ready) })
+			waitFor(t, func() bool { return clitest.FileExists(ready) })
 			unblock()
 			waitFor(t, func() bool {
 				return strings.Contains(cmd.errOut.String(), "execute: metronome dispatch: POST /v1/claims: 403 Forbidden")
@@ -102,7 +103,7 @@ func TestDispatchProfileFailuresWhileDraining(t *testing.T) {
 			out := cmd.errOut.String()
 			if terminate {
 				var run flow.Run
-				client := api.Client{BaseURL: e.serverURL(), Actor: "pat", HTTP: e.http}
+				client := api.Client{BaseURL: e.ServerURL(), Actor: "pat", HTTP: e.HTTP}
 				if err := client.Get(t.Context(), "/v1/runs/R1", &run); err != nil || !run.Closed || run.ClosedReason != flow.CloseReleased {
 					t.Fatalf("plan run not released after second signal: %+v, %v", run, err)
 				}

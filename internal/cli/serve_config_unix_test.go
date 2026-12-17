@@ -13,6 +13,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -26,9 +27,9 @@ func TestServeStoredDispatcher(t *testing.T) {
 				test "$METRONOME_STAGE" = plan
 				test "$METRONOME_PARAM_MODE" = live
 				printf '%s\n' "$$" > "$2/$METRONOME_RUN_ID.pid"
-				exec "$1" trap "$2/$METRONOME_RUN_ID.ready" "$2/$METRONOME_RUN_ID.signal"`, "sh", helper(t)[0], dir},
+				exec "$1" trap "$2/$METRONOME_RUN_ID.ready" "$2/$METRONOME_RUN_ID.signal"`, "sh", clitest.Helper(t)[0], dir},
 				"params": []any{map[string]any{"name": "mode", "pattern": "live", "required": true}}},
-			map[string]any{"name": "remote-worker", "kind": "dispatch", "actor": "builder", "command": []string{helper(t)[0], "remote-submit", dir}},
+			map[string]any{"name": "remote-worker", "kind": "dispatch", "actor": "builder", "command": []string{clitest.Helper(t)[0], "remote-submit", dir}},
 		},
 		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
 	}
@@ -67,7 +68,7 @@ func TestServeStoredDispatcher(t *testing.T) {
 			Concurrency: 2, Idle: "5ms", MaxIdle: "10ms", MaxFailures: 2}) {
 		t.Fatalf("dispatcher settings did not round-trip: %+v", first)
 	}
-	ready := func(id string) bool { return fileExists(filepath.Join(dir, id+".ready")) }
+	ready := func(id string) bool { return clitest.FileExists(filepath.Join(dir, id+".ready")) }
 	waitFor(t, func() bool { return ready("R1") && ready("R2") })
 	assertRun := func(id, runner string, closed bool) {
 		t.Helper()
@@ -131,7 +132,7 @@ func TestServeStoredDispatcher(t *testing.T) {
 	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "remote", "--command", "remote-worker",
 		"--runner", "second", "--stage", "plan", "--assigned", "--remote", "--poll", "5ms", "--max-failures", "1")
 	waitFor(t, func() bool {
-		return fileExists(filepath.Join(dir, "polls")) && client.Get(ctx, "/v1/board", &board) == nil &&
+		return clitest.FileExists(filepath.Join(dir, "polls")) && client.Get(ctx, "/v1/board", &board) == nil &&
 			len(configLoops(board)) == 1 && configLoops(board)[0].State == "stopped"
 	})
 	oldRevision := configLoops(board)[0].Revision

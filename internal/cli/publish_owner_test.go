@@ -13,12 +13,13 @@ import (
 	"time"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/instance"
 )
 
 func TestPairedPublisherDiscoveryOwner(t *testing.T) {
-	key, err := appKey()
+	key, err := clitest.AppKey()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +91,7 @@ func TestPairedPublisherDiscoveryOwner(t *testing.T) {
 }
 
 func TestPairedPublisherInferredOwnerNamedRepoIsLiteral(t *testing.T) {
-	key, err := appKey()
+	key, err := clitest.AppKey()
 	if err != nil {
 		t.Fatal(err)
 	}

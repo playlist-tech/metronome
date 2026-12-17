@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/instance"
 	"github.com/jystringfellow/metronome/internal/store"
@@ -58,7 +59,7 @@ func TestMCPSetDispatcherBindsSkillByReference(t *testing.T) {
 	service := api.NewService()
 	service.SkillAdmin(admin)
 	service.Ready(engine, storage)
-	env := &env{t: t, http: &http.Client{Transport: handlerTransport{service}}, dir: t.TempDir()}
+	env := &env{T: t, HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: service}}, Dir: t.TempDir()}
 	pin := func() (flow.SkillPin, string) {
 		var registered flow.SkillPin
 		var bound string
@@ -74,7 +75,7 @@ func TestMCPSetDispatcherBindsSkillByReference(t *testing.T) {
 	accept := func() *mcp.ElicitResult {
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}
 	}
-	peer := startMCPWith(t, env.deps(), confirmingClient(t, func(req *mcp.ElicitRequest) { message = req.Params.Message }, accept), mcpArgs("pat", "--write")...)
+	peer := startMCPWith(t, env.Deps(), confirmingClient(t, func(req *mcp.ElicitRequest) { message = req.Params.Message }, accept), mcpArgs("pat", "--write")...)
 	out := peer.ok("set_dispatcher", args, nil)
 	if !strings.Contains(message, "Skill: registers review from acme/skills//review@main at commit "+first) || !strings.Contains(message, "Changed: skill") {
 		t.Fatalf("confirmation lacks the pin:\n%s", message)
@@ -87,7 +88,7 @@ func TestMCPSetDispatcherBindsSkillByReference(t *testing.T) {
 	}
 
 	admin.commit = second
-	declined := startMCPWith(t, env.deps(), confirmingClient(t, func(req *mcp.ElicitRequest) { message = req.Params.Message }, func() *mcp.ElicitResult { return &mcp.ElicitResult{Action: "decline"} }), mcpArgs("pat", "--write")...)
+	declined := startMCPWith(t, env.Deps(), confirmingClient(t, func(req *mcp.ElicitRequest) { message = req.Params.Message }, func() *mcp.ElicitResult { return &mcp.ElicitResult{Action: "decline"} }), mcpArgs("pat", "--write")...)
 	before := engine.LastSeq()
 	text, _ := declined.call("set_dispatcher", args)
 	if !strings.Contains(message, "Skill: re-pins review from "+first+" to "+second) || !strings.Contains(message, "+new guidance") || !strings.Contains(text, "declined") {
@@ -117,7 +118,7 @@ func TestMCPSetDispatcherBindsSkillByReference(t *testing.T) {
 
 	before = engine.LastSeq()
 	peer.fails("set_dispatcher", map[string]any{"workstream": "default", "name": "build", "skill_ref": "other/skills//review@main"}, "not allowlisted")
-	stranger := startMCPWith(t, env.deps(), confirmingClient(t, nil, accept), mcpArgs("sam", "--write")...)
+	stranger := startMCPWith(t, env.Deps(), confirmingClient(t, nil, accept), mcpArgs("sam", "--write")...)
 	stranger.fails("set_dispatcher", args, "workstream management requires an owner or operator")
 	if engine.LastSeq() != before {
 		t.Fatal("a refused reference changed state")

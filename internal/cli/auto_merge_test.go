@@ -9,27 +9,28 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
 func TestMergeVetoClearRefusesMergedSliceCLI(t *testing.T) {
-	e := newEnv(t)
-	e.approvedItem(flow.BacklogItem{Ref: "EX-1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
-	e.ok("runner", "next", "--runner", "runner")
-	e.ok("runner", "submit", "R1", "--branch", "example-branch")
-	e.ok("github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "7", "--head", "head")
-	e.ok("github", "github", "checks", "--slice", "I1.1", "--head", "head", "--success")
-	e.ok("github", "github", "ready-for-review", "--slice", "I1.1")
-	e.ok("github", "github", "approved", "--slice", "I1.1", "--head", "head", "--by", "reviewer")
-	e.ok("pat", "merge", "veto", "I1.1", "--reason", "Please revise")
-	e.ok("github", "github", "merged", "--slice", "I1.1", "--repo", "acme/app", "--number", "7", "--head", "merged-head", "--by", "pat")
-	before := e.board()
+	e := clienv.NewEnv(t)
+	approvedItem(e, flow.BacklogItem{Ref: "EX-1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
+	e.OK("runner", "next", "--runner", "runner")
+	e.OK("runner", "submit", "R1", "--branch", "example-branch")
+	e.OK("github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "7", "--head", "head")
+	e.OK("github", "github", "checks", "--slice", "I1.1", "--head", "head", "--success")
+	e.OK("github", "github", "ready-for-review", "--slice", "I1.1")
+	e.OK("github", "github", "approved", "--slice", "I1.1", "--head", "head", "--by", "reviewer")
+	e.OK("pat", "merge", "veto", "I1.1", "--reason", "Please revise")
+	e.OK("github", "github", "merged", "--slice", "I1.1", "--repo", "acme/app", "--number", "7", "--head", "merged-head", "--by", "pat")
+	before := e.Board()
 	if len(before.Slices) != 1 || before.Slices[0].Status != flow.SliceMerged || before.Slices[0].AutoMergeVeto != nil {
 		t.Fatal("merge did not clear the veto", before.Slices)
 	}
-	transport := e.http.Transport
+	transport := e.HTTP.Transport
 	status := 0
-	e.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		resp, err := transport.RoundTrip(req)
 		if err == nil && req.URL.Path == "/v1/slices/I1.1/auto-merge/veto/clear" {
 			status = resp.StatusCode
@@ -38,11 +39,11 @@ func TestMergeVetoClearRefusesMergedSliceCLI(t *testing.T) {
 	})
 	for _, key := range []string{"clear-merged-1", "clear-merged-2"} {
 		status = 0
-		output, code := e.run("pat", "--request-id", key, "merge", "veto", "--clear", "I1.1")
+		output, code := e.Run("pat", "--request-id", key, "merge", "veto", "--clear", "I1.1")
 		if code != 1 || status != http.StatusConflict || !strings.Contains(output, "PR already merged") {
 			t.Fatal("merged clear should refuse", code, status, output)
 		}
-		if !reflect.DeepEqual(before, e.board()) {
+		if !reflect.DeepEqual(before, e.Board()) {
 			t.Fatal("refused clear changed the board")
 		}
 	}
@@ -51,7 +52,7 @@ func TestMergeVetoClearRefusesMergedSliceCLI(t *testing.T) {
 func TestMergeVetoCLI(t *testing.T) {
 	for _, args := range [][]string{{"merge", "veto", "I1.1", "--reason", "Please revise"}, {"merge", "veto", "--reason", "Please revise", "I1.1"}, {"merge", "veto", "--clear", "I1.1"}, {"merge", "veto", "I1.1", "--clear"}} {
 		t.Run(args[2], func(t *testing.T) {
-			env := newEnv(t)
+			env := clienv.NewEnv(t)
 			var path string
 			var body map[string]string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -66,9 +67,9 @@ func TestMergeVetoCLI(t *testing.T) {
 				_, _ = w.Write([]byte(`{"events":[]}`))
 			}))
 			defer server.Close()
-			env.url = server.URL
-			env.http = server.Client()
-			output, code := env.run("pat", args...)
+			env.URL = server.URL
+			env.HTTP = server.Client()
+			output, code := env.Run("pat", args...)
 			if code != 0 {
 				t.Fatal(output, code)
 			}
@@ -88,7 +89,7 @@ func TestMergeVetoCLI(t *testing.T) {
 		})
 	}
 	for _, args := range [][]string{{"merge", "veto", "--clear", "I1.1", "--reason", ""}, {"merge", "veto", "I1.1", "--reason", "", "--reason", "text"}, {"merge"}, {"merge", "veto"}, {"merge", "veto", "I1.1"}, {"merge", "veto", "--clear", "I1.1", "--reason", "no"}, {"merge", "veto", "I1.1", "I1.2", "--reason", "no"}, {"merge", "veto", "--reason"}} {
-		if output, code := newEnv(t).run("pat", args...); code != 2 {
+		if output, code := clienv.NewEnv(t).Run("pat", args...); code != 2 {
 			t.Fatal(args, output, code)
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -33,15 +34,15 @@ func requireInvalidReviewPage(t *testing.T, client *api.Client, path, message st
 
 func TestStoredReviewPagesAndOverflowVisibility(t *testing.T) {
 	e := overflowReviewEnv(t)
-	client := api.Client{BaseURL: e.serverURL(), Actor: "laptop", HTTP: e.http}
+	client := api.Client{BaseURL: e.ServerURL(), Actor: "laptop", HTTP: e.HTTP}
 	claim := []string{"--request-id", "paged-brief", "next", "--runner", "laptop", "--slice", "I1.1"}
 	const briefPath = "/v1/runs/R2/brief"
 	for _, submitted := range []bool{false, true} {
 		if submitted {
-			file := e.file("replies.json", []flow.ReviewReply{{Comment: "T2", Addressed: true}})
-			e.ok("laptop", "submit", "R2", "--branch", "metronome/I1.1", "--replies", file)
+			file := e.File("replies.json", []flow.ReviewReply{{Comment: "T2", Addressed: true}})
+			e.OK("laptop", "submit", "R2", "--branch", "metronome/I1.1", "--replies", file)
 		}
-		if text := e.ok("laptop", claim...); strings.Contains(text, overflowText) || !strings.Contains(text, "review_page=2") || !strings.Contains(text, "review_page=3") || !strings.Contains(text, "17 lower-ranked") {
+		if text := e.OK("laptop", claim...); strings.Contains(text, overflowText) || !strings.Contains(text, "review_page=2") || !strings.Contains(text, "review_page=3") || !strings.Contains(text, "17 lower-ranked") {
 			t.Fatal(text)
 		}
 		for _, path := range []string{"/v1/board", "/v1/runs/R2/history", briefPath} {
@@ -89,16 +90,16 @@ func TestReviewPageRejectsPlanAndRelease(t *testing.T) {
 			var e *env
 			run := "R1"
 			if stage == "plan" {
-				e = newEnv(t)
+				e = clienv.NewEnv(t)
 				seedPlanning(e)
 			} else {
 				e = newReleaseServiceEnv(t)
-				e.ok("operator", "workstream", "set", "default", "--release-claim-tiers", "all")
-				seedRelease(e)
+				e.OK("operator", "workstream", "set", "default", "--release-claim-tiers", "all")
+				clienv.SeedRelease(e)
 				run = "R2"
 			}
-			e.ok("laptop", "next", "--stage", stage, "--runner", "laptop", "--item", "I1")
-			client := api.Client{BaseURL: e.serverURL(), Actor: "laptop", HTTP: e.http}
+			e.OK("laptop", "next", "--stage", stage, "--runner", "laptop", "--item", "I1")
+			client := api.Client{BaseURL: e.ServerURL(), Actor: "laptop", HTTP: e.HTTP}
 			for _, page := range []string{"1", "2", "3"} {
 				requireInvalidReviewPage(t, &client, "/v1/runs/"+run+"/brief?review_page="+page, "execution briefs only")
 			}
@@ -108,9 +109,9 @@ func TestReviewPageRejectsPlanAndRelease(t *testing.T) {
 
 func TestReviewPageAndRepliesAfterPRReplacement(t *testing.T) {
 	e := overflowReviewEnv(t)
-	e.ok("github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "8", "--head", "replaced")
-	e.ok("laptop", "next", "--runner", "laptop", "--slice", "I1.1")
-	client := api.Client{BaseURL: e.serverURL(), Actor: "laptop", HTTP: e.http}
+	e.OK("github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "8", "--head", "replaced")
+	e.OK("laptop", "next", "--runner", "laptop", "--slice", "I1.1")
+	client := api.Client{BaseURL: e.ServerURL(), Actor: "laptop", HTTP: e.HTTP}
 	requireInvalidReviewPage(t, &client, "/v1/runs/R2/brief?review_page=2", "0 review comment entries are not stored")
 	var brief api.Brief
 	if err := client.Get(t.Context(), "/v1/runs/R2/brief", &brief); err != nil || brief.History.ReviewPages != 0 || brief.History.ReviewCommentsUnstored != 0 {
@@ -120,7 +121,7 @@ func TestReviewPageAndRepliesAfterPRReplacement(t *testing.T) {
 		body := api.SubmitRequest{Branch: "metronome/I1.1", Replies: []flow.ReviewReply{{Comment: id}}}
 		err := client.Post(t.Context(), "/v1/runs/R2/submit", "", body, nil)
 		var status *api.StatusError
-		if !errors.As(err, &status) || status.Code != http.StatusBadRequest || flow.CodeOf(err) != flow.CodeInvalid || e.runRecord("R2").Closed {
+		if !errors.As(err, &status) || status.Code != http.StatusBadRequest || flow.CodeOf(err) != flow.CodeInvalid || runRecord(e, "R2").Closed {
 			t.Fatalf("submit with old ID %s: %v", id, err)
 		}
 	}
@@ -128,7 +129,7 @@ func TestReviewPageAndRepliesAfterPRReplacement(t *testing.T) {
 
 func TestMCPReviewPageAndReplyValidation(t *testing.T) {
 	e := overflowReviewEnv(t)
-	peer := startMCP(t, e.deps(), "--server", e.serverURL(), "--as", "laptop", "mcp", "--runner", "laptop")
+	peer := startMCP(t, e.Deps(), "--server", e.ServerURL(), "--as", "laptop", "mcp", "--runner", "laptop")
 	peer.ok("next_work", map[string]any{"slice": "I1.1"}, nil)
 	first := peer.ok("get_brief", map[string]any{"run_id": "R2"}, nil)
 	second := peer.ok("get_brief", map[string]any{"run_id": "R2", "review_page": 2}, nil)
@@ -148,30 +149,30 @@ func TestMCPReviewPageAndReplyValidation(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			args["replies"] = test.replies
 			peer.fails("submit_work", args, test.want, "still open")
-			if e.runRecord("R2").Closed {
+			if runRecord(e, "R2").Closed {
 				t.Fatal("invalid reply ID closed the run")
 			}
 		})
 	}
 	args["replies"] = []flow.ReviewReply{{Comment: "not-in-brief"}}
 	peer.fails("submit_work", args, "no GitHub reader is configured")
-	if e.runRecord("R2").Closed {
+	if runRecord(e, "R2").Closed {
 		t.Fatal("unavailable live verification closed the run")
 	}
-	before := e.runEventKinds("R2")
+	before := runEventKinds(e, "R2")
 	for _, invalid := range []flow.ReviewReply{
 		{Comment: "T2", Addressed: true, Note: "two\nlines"},
 		{Comment: "T2", Reason: "two\nlines"},
 	} {
 		args["replies"] = []flow.ReviewReply{invalid}
 		peer.fails("submit_work", args, "must be single-line", "still open")
-		if e.runRecord("R2").Closed || !slices.Equal(e.runEventKinds("R2"), before) {
+		if runRecord(e, "R2").Closed || !slices.Equal(runEventKinds(e, "R2"), before) {
 			t.Fatal("invalid reply text emitted an event or closed the run")
 		}
 	}
 	args["replies"] = []flow.ReviewReply{{Comment: "T2", Addressed: true, Note: "Added a test"}}
 	peer.ok("submit_work", args, nil)
-	sl := e.board().Slices[0]
+	sl := e.Board().Slices[0]
 	if sl.Status != flow.SliceSubmitted || len(sl.PendingReplies) != 1 || len(sl.PendingReplies[0].Replies) != 3 ||
 		sl.PendingReplies[0].Replies[2] != (flow.ReviewReply{Comment: "T2", Addressed: true, Note: "Added a test"}) {
 		t.Fatal(sl)

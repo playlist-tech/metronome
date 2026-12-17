@@ -15,6 +15,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/oidc"
 	"github.com/jystringfellow/metronome/internal/oidc/oidctest"
@@ -178,7 +179,7 @@ func TestMCPProposalAndRuleToolsRefuseTrustedLocal(t *testing.T) {
 	for _, actor := range []string{"", "pat"} {
 		t.Run(actor, func(t *testing.T) {
 			env, engine := newWriteEnv(t)
-			deps := env.deps()
+			deps := env.Deps()
 			transport := deps.HTTP.Transport
 			deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.Method != http.MethodGet || (!strings.HasPrefix(req.URL.Path, "/v1/proposals") && req.URL.Path != "/v1/workstreams/default/rules") {
@@ -560,16 +561,16 @@ func TestMCPProposeActionSurfacesExcludedAskConflicts(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			fixture := newVerifiedMCP(t)
 			engine, ctx := fixture.engine, t.Context()
-			local := &env{t: t, http: &http.Client{Transport: handlerTransport{api.Handler(engine)}}, dir: t.TempDir()}
+			local := &env{T: t, HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: api.Handler(engine)}}, Dir: t.TempDir()}
 			var id, message string
 			switch kind {
 			case "merge":
 				id = seedMergeAsk(t, local).ID
 			case "review":
-				local.approvedItem(flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat"},
+				approvedItem(local, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat"},
 					[]flow.SliceSpec{{Title: "Export", Repo: "acme/app", Approvers: []string{"rev"}}})
-				local.ok("runner", "next", "--runner", "runner")
-				local.ok("runner", "submit", "R1", "--branch", "export")
+				local.OK("runner", "next", "--runner", "runner")
+				local.OK("runner", "submit", "R1", "--branch", "export")
 				req := flow.HumanReviewRaise{SliceID: "I1.1", Repo: "acme/app", Number: 7, HeadSHA: "head", Reviewers: []string{"ai"}}
 				check := func(result flow.Result, err error) { mustWrite(t, result, err) }
 				check(engine.SetReviewSettings(ctx, "operator", "", "default", flow.PartialReviewSettings{RequiredAIReviewers: &req.Reviewers}))
@@ -578,12 +579,12 @@ func TestMCPProposeActionSurfacesExcludedAskConflicts(t *testing.T) {
 				check(engine.ReadyForReview(ctx, "github", "", req.SliceID))
 				key := flow.HumanReviewRaiseID(req.SliceID, req.Repo, req.Number, req.HeadSHA, req.Reviewers, req.AfterAskID)
 				check(engine.HumanReviewNeeded(ctx, "github", key, req))
-				id = local.board().Flags[0].ID
+				id = local.Board().Flags[0].ID
 			case "release sign-off":
-				seedRelease(local)
-				local.ok("releaser", "next", "--stage", "release", "--runner", "laptop", "--item", "I1")
-				local.ok("releaser", "release", "report", "--run", "R2", "--outcome", "released", "--summary", "Verified", "--evidence", "https://example.com/releases/42")
-				id = local.board().Items[0].ReleaseSignoff
+				clienv.SeedRelease(local)
+				local.OK("releaser", "next", "--stage", "release", "--runner", "laptop", "--item", "I1")
+				local.OK("releaser", "release", "report", "--run", "R2", "--outcome", "released", "--summary", "Verified", "--evidence", "https://example.com/releases/42")
+				id = local.Board().Items[0].ReleaseSignoff
 			}
 			message = "flag " + id + " cannot take an answer proposal"
 			if kind == "release sign-off" {

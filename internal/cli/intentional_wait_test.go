@@ -7,24 +7,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestIntentionalWaitCLI(t *testing.T) {
-	e := newEnv(t)
-	e.approvedItem(flow.BacklogItem{Ref: "EX-1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app", Approvers: []string{"rev"}}})
+	e := clienv.NewEnv(t)
+	approvedItem(e, flow.BacklogItem{Ref: "EX-1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app", Approvers: []string{"rev"}}})
 	day := time.Now().UTC().AddDate(0, 0, 7).Format(time.DateOnly)
 	revisit, _ := time.Parse(time.DateOnly, day)
 
-	e.ok("pat", "--request-id", "wait-1", "wait", "I1.1", "--reason", "Waiting on the vendor", "--revisit", day)
-	e.ok("pat", "--request-id", "wait-1", "wait", "I1.1", "--reason", "Waiting on the vendor", "--revisit", day)
-	board := e.board()
+	e.OK("pat", "--request-id", "wait-1", "wait", "I1.1", "--reason", "Waiting on the vendor", "--revisit", day)
+	e.OK("pat", "--request-id", "wait-1", "wait", "I1.1", "--reason", "Waiting on the vendor", "--revisit", day)
+	board := e.Board()
 	if w := board.Slices[0].IntentionalWait; w == nil || w.By != "pat" || w.Reason != "Waiting on the vendor" || !w.RevisitAt.Equal(revisit) {
 		t.Fatalf("slice wait = %+v", w)
 	}
-	e.ok("operator", "wait", "I1", "--reason", "Item waits too", "--revisit", revisit.Add(time.Hour).Format(time.RFC3339))
-	text := e.ok("pat", "board")
+	e.OK("operator", "wait", "I1", "--reason", "Item waits too", "--revisit", revisit.Add(time.Hour).Format(time.RFC3339))
+	text := e.OK("pat", "board")
 	for _, want := range []string{
 		"I1: waiting intentionally until " + revisit.Add(time.Hour).Format(time.RFC3339) + " (set by operator): Item waits too",
 		"I1.1: waiting intentionally until " + revisit.Format(time.RFC3339) + " (set by pat): Waiting on the vendor",
@@ -33,20 +34,20 @@ func TestIntentionalWaitCLI(t *testing.T) {
 			t.Fatalf("board does not show %q:\n%s", want, text)
 		}
 	}
-	if output, code := e.run("stranger", "wait", "I1.1", "--clear"); code != 1 || !strings.Contains(output, "intentional wait requires") {
+	if output, code := e.Run("stranger", "wait", "I1.1", "--clear"); code != 1 || !strings.Contains(output, "intentional wait requires") {
 		t.Fatal(code, output)
 	}
-	if output, code := e.run("pat", "wait", "I1.1", "--reason", "Late", "--revisit", "2020-01-01"); code != 1 || !strings.Contains(output, "revisit date must be in the future") {
+	if output, code := e.Run("pat", "wait", "I1.1", "--reason", "Late", "--revisit", "2020-01-01"); code != 1 || !strings.Contains(output, "revisit date must be in the future") {
 		t.Fatal(code, output)
 	}
-	e.ok("pat", "wait", "I1.1", "--clear")
-	e.ok("pat", "wait", "I1.1", "--clear")
-	if board := e.board(); board.Slices[0].IntentionalWait != nil || board.Items[0].IntentionalWait == nil {
+	e.OK("pat", "wait", "I1.1", "--clear")
+	e.OK("pat", "wait", "I1.1", "--clear")
+	if board := e.Board(); board.Slices[0].IntentionalWait != nil || board.Items[0].IntentionalWait == nil {
 		t.Fatalf("after clear: slice %+v item %+v", board.Slices[0].IntentionalWait, board.Items[0].IntentionalWait)
 	}
 	for _, args := range [][]string{{"wait"}, {"wait", "I1.1"}, {"wait", "I1.1", "--reason", "x"}, {"wait", "I1.1", "--revisit", day}, {"wait", "I1.1", "--clear", "--reason", "x"},
 		{"wait", "I1.1", "--reason", "x", "--revisit", "next week"}, {"wait", "I1.1", "I1.2", "--clear"}} {
-		if output, code := e.run("pat", args...); code != 2 {
+		if output, code := e.Run("pat", args...); code != 2 {
 			t.Fatal(args, output, code)
 		}
 	}
@@ -77,7 +78,7 @@ func TestIntentionalWaitMCPTools(t *testing.T) {
 		return &mcp.ElicitResult{Action: "accept", Content: content}, nil
 	}}
 	revisit := time.Now().UTC().Add(72 * time.Hour).Truncate(time.Second)
-	peer := startMCPWith(t, e.deps(), options, mcpArgs("pat", "--write")...)
+	peer := startMCPWith(t, e.Deps(), options, mcpArgs("pat", "--write")...)
 	var out map[string]any
 	peer.ok("set_intentional_wait", map[string]any{"target_id": "I1.1", "reason": "Waiting", "revisit": revisit.Format(time.RFC3339)}, &out)
 	if out["status"] != "wait_annotated" || out["changed"] != true {
@@ -104,7 +105,7 @@ func TestIntentionalWaitMCPTools(t *testing.T) {
 		t.Fatal(out, messages[len(messages)-1])
 	}
 
-	stranger := startMCPWith(t, e.deps(), options, mcpArgs("stranger", "--write")...)
+	stranger := startMCPWith(t, e.Deps(), options, mcpArgs("stranger", "--write")...)
 	stranger.fails("set_intentional_wait", map[string]any{"target_id": "I1.1", "reason": "Waiting", "revisit": revisit.Format(time.RFC3339)}, "intentional wait requires")
 	stranger.fails("clear_intentional_wait", map[string]any{"target_id": "I1"}, "intentional wait requires")
 }

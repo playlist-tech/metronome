@@ -485,6 +485,10 @@ Activity follows the workstream or group and board filters. When there are no ma
 Recent activity shows only the empty summary.
 Item cards show PR check results and merge readiness as chips. Long run chips wrap, and item dialogs show label
 pills and inset cards for slices and asks.
+Each slice in the board data (`GET /v1/board`) carries `cycle_time`: the time from its PR being recorded open to its
+first move into human review, split into waiting on CI, rework runs and reruns, with any time Metronome could not
+attribute (an incomplete check report, a base-red hold, an ask) kept apart. The board page does not render it yet.
+See PR cycle time in [SPEC section 2.7](SPEC.md#27-monitor).
 Star workstreams for Favorites and enter your login, email or runner names in **Me** to see work that needs you.
 Each nonempty comma-separated name becomes a removable chip backed by `metronome.me`. Signed-in board sessions
 show a read-only identity instead and leave that preference untouched. Use Hide rail / Workstreams to toggle the

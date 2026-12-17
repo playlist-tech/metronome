@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/store"
 	"github.com/jystringfellow/metronome/internal/supervise"
@@ -346,9 +347,7 @@ func TestDispatchChildDiagnosticRemoteClosure(t *testing.T) {
 				write("trap", "")
 				ready = "ready"
 			}
-			t.Setenv("METRONOME_TEST_HELPER", "1")
-			t.Setenv("GORACE", os.Getenv("GORACE")+" atexit_sleep_ms=0")
-			argv := remoteDiagnosticCommand(t, "T1", []string{os.Args[0], "remote-status", dir})
+			argv := remoteDiagnosticCommand(t, "T1", clitest.Helper(t, "remote-status", dir))
 			options := runOptions{stage: "plan", runner: "example", every: test.every, poll: 10 * time.Millisecond, remote: true, args: argv}
 			done := make(chan struct{})
 			var result finishedRun

@@ -67,7 +67,8 @@ func testLoginLauncher(t *testing.T, mode string) {
 	marker := filepath.Join(dir, "exited")
 	writeBrowserLauncher(t, filepath.Join(dir, "xdg-open"), `echo launcher-secret
 echo launcher-secret >&2
-printf done > "$RESULT"
+printf done > "$RESULT.tmp"
+/bin/mv "$RESULT.tmp" "$RESULT"
 exit 19
 `)
 	t.Setenv("PATH", dir)
@@ -124,7 +125,7 @@ exit 19
 			t.Fatal("asynchronous launch failure cached credentials")
 		}
 		if got := browserResult(t, marker); got != "done" {
-			t.Fatal("launcher fixture did not run")
+			t.Fatalf("launcher fixture marker = %q, want %q", got, "done")
 		}
 	} else if code != 0 || strings.Count(errOut.String(), "Using device sign-in:") != 1 {
 		t.Fatalf("synchronous fallback contract: %d %s", code, errOut.String())

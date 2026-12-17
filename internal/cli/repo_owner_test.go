@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/instance"
 	"github.com/jystringfellow/metronome/internal/supervise"
@@ -48,7 +49,7 @@ func (f *repoOwnerApp) minted() map[string][]map[string]string {
 
 func newRepoOwnerApp(t *testing.T, installed map[string]string) *repoOwnerApp {
 	t.Helper()
-	key, err := appKey()
+	key, err := clitest.AppKey()
 	if err != nil {
 		t.Fatal(err)
 	}

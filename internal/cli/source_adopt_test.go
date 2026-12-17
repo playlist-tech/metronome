@@ -16,6 +16,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/instance"
 	"github.com/jystringfellow/metronome/internal/supervise"
@@ -106,7 +107,7 @@ func TestSourceAdoptCLIWithGitHubAndAzurePublishers(t *testing.T) {
 	decoder := json.NewDecoder(file)
 	var published []string
 	for decoder.More() {
-		var round connectorRound
+		var round clitest.ConnectorRound
 		if err := decoder.Decode(&round); err != nil {
 			t.Fatal(err)
 		}

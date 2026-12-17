@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -22,8 +23,8 @@ type recordedPost struct {
 
 func recordPosts(e *env) *[]recordedPost {
 	var posts []recordedPost
-	next := e.http.Transport
-	e.http = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	next := e.HTTP.Transport
+	e.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.Method == http.MethodPost && req.Body != nil {
 			body, err := io.ReadAll(req.Body)
 			if err != nil {
@@ -42,7 +43,7 @@ func recordPosts(e *env) *[]recordedPost {
 }
 
 func TestWorkstreamSetReleaseSliceGate(t *testing.T) {
-	e := newEnv(t)
+	e := clienv.NewEnv(t)
 	posts := recordPosts(e)
 	last := func() recordedPost {
 		t.Helper()
@@ -52,33 +53,33 @@ func TestWorkstreamSetReleaseSliceGate(t *testing.T) {
 		return (*posts)[len(*posts)-1]
 	}
 	release := "/v1/workstreams/default/release"
-	e.ok("operator", "workstream", "set", "default", "--release-slice-gate", "true")
+	e.OK("operator", "workstream", "set", "default", "--release-slice-gate", "true")
 	if len(*posts) != 1 || (*posts)[0].path != release || (*posts)[0].body != `{"slice_gate":true}` {
 		t.Fatal(*posts)
 	}
-	e.ok("operator", "workstream", "set", "default", "--release-slice-gate", "false")
+	e.OK("operator", "workstream", "set", "default", "--release-slice-gate", "false")
 	if got := last(); got.path != release || got.body != `{"slice_gate":false}` {
 		t.Fatal(got)
 	}
-	e.ok("operator", "workstream", "set", "default", "--release-claim-tiers", "none", "--release-slice-gate", "false")
+	e.OK("operator", "workstream", "set", "default", "--release-claim-tiers", "none", "--release-slice-gate", "false")
 	if got := last(); got.path != release || got.body != `{"claim_tiers":"none","slice_gate":false}` {
 		t.Fatal(got)
 	}
-	e.ok("operator", "workstream", "set", "default", "--inherit", "release.slice_gate")
+	e.OK("operator", "workstream", "set", "default", "--inherit", "release.slice_gate")
 	if got := last(); got.path != "/v1/workstreams/default/inherit" || got.body != `{"fields":["release.slice_gate"]}` {
 		t.Fatal(got)
 	}
 	count := len(*posts)
-	if text, code := e.run("operator", "workstream", "set", "default", "--release-slice-gate", "false", "--ready", "3"); code != 2 || !strings.Contains(text, "cannot be combined with other settings") {
+	if text, code := e.Run("operator", "workstream", "set", "default", "--release-slice-gate", "false", "--ready", "3"); code != 2 || !strings.Contains(text, "cannot be combined with other settings") {
 		t.Fatal(code, text)
 	}
-	if text, code := e.run("operator", "workstream", "set", "default", "--release-slice-gate", "maybe"); code != 2 || !strings.Contains(text, "true or false") {
+	if text, code := e.Run("operator", "workstream", "set", "default", "--release-slice-gate", "maybe"); code != 2 || !strings.Contains(text, "true or false") {
 		t.Fatal(code, text)
 	}
 	if len(*posts) != count {
 		t.Fatal("a usage error posted", (*posts)[count:])
 	}
-	if text := e.ok("owner", "help"); !strings.Contains(text, "--release-slice-gate true|false") {
+	if text := e.OK("owner", "help"); !strings.Contains(text, "--release-slice-gate true|false") {
 		t.Fatal(text)
 	}
 }
@@ -87,7 +88,7 @@ func TestWorkstreamSetReleaseSliceGate(t *testing.T) {
 func sliceGateStore(t *testing.T) *store.Memory {
 	t.Helper()
 	seed := store.NewMemory()
-	eng, err := flow.NewEngine(t.Context(), operatedConfig(), seed, nil)
+	eng, err := flow.NewEngine(t.Context(), clienv.OperatedConfig(), seed, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,16 +124,16 @@ func sliceGateStore(t *testing.T) *store.Memory {
 
 func mergedMarkedSliceEnv(t *testing.T, tier int, slices ...flow.SliceSpec) *env {
 	t.Helper()
-	e := newEnvWithStore(t, sliceGateStore(t))
-	e.ok("operator", "workstream", "set", "default", "--land-before-dependents", "on")
+	e := clienv.NewEnvWithStore(t, sliceGateStore(t))
+	e.OK("operator", "workstream", "set", "default", "--land-before-dependents", "on")
 	item := flow.BacklogItem{Ref: "ACME-1", Title: "Publish", Owner: "pat", PredictedTier: intp(tier), Slices: slices}
-	e.ok("pat", "backlog", "sync", e.file("gate-items.json", api.BacklogRequest{Items: []flow.BacklogItem{item}}))
-	e.ok("pat", "plan", "start", "I1")
-	e.ok("pat", "plan", "approve", "I1")
-	e.ok("builder", "next", "--runner", "builder")
-	e.ok("builder", "submit", "R1", "--branch", "feature")
-	e.ok("github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "42", "--head", "abc")
-	e.ok("github", "github", "merged", "--slice", "I1.1", "--by", "pat")
+	e.OK("pat", "backlog", "sync", e.File("gate-items.json", api.BacklogRequest{Items: []flow.BacklogItem{item}}))
+	e.OK("pat", "plan", "start", "I1")
+	e.OK("pat", "plan", "approve", "I1")
+	e.OK("builder", "next", "--runner", "builder")
+	e.OK("builder", "submit", "R1", "--branch", "feature")
+	e.OK("github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "42", "--head", "abc")
+	e.OK("github", "github", "merged", "--slice", "I1.1", "--by", "pat")
 	return e
 }
 
@@ -143,7 +144,7 @@ var publishThenConsume = []flow.SliceSpec{
 
 func TestListWorkNamesSliceReleaseWait(t *testing.T) {
 	e := mergedMarkedSliceEnv(t, 0, publishThenConsume...)
-	p := startMCP(t, e.deps(), mcpArgs("pat", "--runner", "r2")...)
+	p := startMCP(t, e.Deps(), mcpArgs("pat", "--runner", "r2")...)
 	var work struct {
 		Slices []struct {
 			ID       string   `json:"id"`
@@ -160,14 +161,14 @@ func TestListWorkNamesSliceReleaseWait(t *testing.T) {
 func TestNextSliceReleaseBrief(t *testing.T) {
 	e := mergedMarkedSliceEnv(t, 0, publishThenConsume...)
 	var gets []string
-	next := e.http.Transport
-	e.http = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	next := e.HTTP.Transport
+	e.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.Method == http.MethodGet {
 			gets = append(gets, req.URL.RequestURI())
 		}
 		return next.RoundTrip(req)
 	})}
-	out := e.ok("deploy", "--request-id", "slice-release", "next", "--stage", "release", "--runner", "deploy", "--json")
+	out := e.OK("deploy", "--request-id", "slice-release", "next", "--stage", "release", "--runner", "deploy", "--json")
 	var b api.ReleaseBrief
 	if err := json.Unmarshal([]byte(out), &b); err != nil || b.Claim.SliceID != "I1.1" || b.Slice == nil || b.Slice.ID != "I1.1" || len(b.PRs) != 1 || b.PRs[0].Number != 42 ||
 		!slices.Equal(b.Slice.Dependents, []string{"I1.2"}) || !slices.Equal(b.Slice.Criteria, []string{"Package published"}) {
@@ -176,8 +177,8 @@ func TestNextSliceReleaseBrief(t *testing.T) {
 	if !slices.Contains(gets, "/v1/items/I1/release-history?slice=I1.1") {
 		t.Fatal(gets)
 	}
-	e.requireServedBrief(out, e.claimToken("deploy", "/v1/release/claims", "slice-release", api.ReleaseClaimRequest{Runner: "deploy"}))
-	text := e.ok("deploy", "--request-id", "slice-release", "next", "--stage", "release", "--runner", "deploy")
+	requireServedBrief(e, out, claimToken(e, "deploy", "/v1/release/claims", "slice-release", api.ReleaseClaimRequest{Runner: "deploy"}))
+	text := e.OK("deploy", "--request-id", "slice-release", "next", "--stage", "release", "--runner", "deploy")
 	for _, want := range []string{"claimed slice I1.1 of item I1 for release", "dependents waiting on this release: I1.2"} {
 		if !strings.Contains(text, want) {
 			t.Fatal(want, text)
@@ -187,7 +188,7 @@ func TestNextSliceReleaseBrief(t *testing.T) {
 
 func TestReleaseTextNoDependents(t *testing.T) {
 	e := mergedMarkedSliceEnv(t, 0, flow.SliceSpec{Title: "Publish A", Repo: "acme/app", Release: true}, flow.SliceSpec{Title: "Publish B", Repo: "acme/app", Release: true})
-	text := e.ok("deploy", "next", "--stage", "release", "--runner", "deploy")
+	text := e.OK("deploy", "next", "--stage", "release", "--runner", "deploy")
 	for _, want := range []string{"claimed slice I1.1 of item I1 for release", "dependents waiting on this release: none\n"} {
 		if !strings.Contains(text, want) {
 			t.Fatal(want, text)

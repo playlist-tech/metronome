@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -136,11 +138,11 @@ func TestNotionIntakeCommandOwnerAndEmptyMirror(t *testing.T) {
 	})
 	t.Setenv("METRONOME_TEST_NOTION_URL", url)
 	t.Setenv("NOTION_TOKEN", notionToken)
-	child := helper(t, "notion-metronome", "notion", "items", "--database", notionSource, "--token-env", "NOTION_TOKEN", "--ready-statuses", "Ready", "--done-statuses", "Done", "--owner-property", "People")
+	child := clitest.Helper(t, "notion-metronome", "notion", "items", "--database", notionSource, "--token-env", "NOTION_TOKEN", "--ready-statuses", "Ready", "--done-statuses", "Done", "--owner-property", "People")
 	args := append([]string{"intake", "--workstream", "default", "--"}, child...)
-	e := newEnv(t)
-	e.ok("pat", args...)
-	items := e.board().Items
+	e := clienv.NewEnv(t)
+	e.OK("pat", args...)
+	items := e.Board().Items
 	if len(items) != 1 || items[0].Ref != "notion:"+notionPage || items[0].Title != "Assigned page" || items[0].Owner != "owner@example.com" || items[0].Status != flow.ItemReady {
 		t.Fatal(items)
 	}
@@ -158,8 +160,8 @@ func TestNotionIntakeCommandOwnerAndEmptyMirror(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &result); err != nil || code != 0 || result.Items == nil || len(result.Items) != 0 {
 		t.Fatal(code, out.String(), notes.String(), err)
 	}
-	e.ok("pat", args...)
-	items = e.board().Items
+	e.OK("pat", args...)
+	items = e.Board().Items
 	if len(items) != 1 || items[0].Status != flow.ItemShelved {
 		t.Fatal(items)
 	}

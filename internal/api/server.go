@@ -1515,17 +1515,17 @@ func executionBrief(st *flow.State, run *flow.Run) (*Brief, error) {
 	if st.Items[sl.ItemID] == nil {
 		return nil, &flow.Error{Code: flow.CodeNotFound, Message: "item " + sl.ItemID + " missing from board"}
 	}
-	var after []flow.Slice
-	for _, dep := range sl.After {
-		if other := st.Slices[dep]; other != nil {
-			after = append(after, *other)
+	var related []flow.Slice
+	for _, id := range slices.Concat(sl.After, st.Items[sl.ItemID].Slices) {
+		if other := st.Slices[id]; other != nil {
+			related = append(related, *other)
 		}
 	}
 	claim := flow.Claim{SkillPin: run.SkillPin, BundleHash: run.BundleHash, RunID: run.ID, SliceID: run.SliceID, Workstream: sl.Workstream, RunAs: run.RunAs, AssignedTo: run.AssignedTo, AssignedBy: run.AssignedBy, LeaseUntil: run.LeaseUntil, StartedAt: run.StartedAt}
 	if claim.Workstream == "" {
 		claim.Workstream = flow.DefaultWorkstream
 	}
-	b := ExecutionBrief(claim, st.SliceView(sl.ID), after, st.ItemView(sl.ItemID), run.History)
+	b := ExecutionBrief(claim, st.SliceView(sl.ID), related, st.ItemView(sl.ItemID), run.History)
 	return &b, nil
 }
 

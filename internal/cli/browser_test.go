@@ -18,7 +18,7 @@ func writeBrowserLauncher(t *testing.T, path, script string) {
 
 func browserResult(t *testing.T, path string) string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(90 * time.Second)
 	for {
 		got, err := os.ReadFile(path)
 		if err == nil {

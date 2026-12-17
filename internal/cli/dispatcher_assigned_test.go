@@ -46,21 +46,21 @@ func TestDispatcherAssignedOutcomeMatchesAcrossSurfaces(t *testing.T) {
 					if test.to {
 						flag = "--assigned"
 					}
-					out, errOut, code := env.runOutput("pat", "dispatcher", "set", "default", "build", flag, "--json")
+					out, errOut, code := env.RunOutput("pat", "dispatcher", "set", "default", "build", flag, "--json")
 					var result flow.Result
 					if code != 0 || json.Unmarshal([]byte(out), &result) != nil {
 						t.Fatalf("exit %d: %s%s", code, out, errOut)
 					}
 					change = result.Dispatcher
 				case "http":
-					client := api.Client{BaseURL: "http://metronome.test", Actor: "pat", HTTP: env.http}
+					client := api.Client{BaseURL: "http://metronome.test", Actor: "pat", HTTP: env.HTTP}
 					var result flow.Result
 					if err := client.Post(t.Context(), "/v1/workstreams/default/dispatchers/build", "", flow.DispatcherPatch{Assigned: new(test.to)}, &result); err != nil {
 						t.Fatal(err)
 					}
 					change = result.Dispatcher
 				case "mcp":
-					peer := startMCPWith(t, env.deps(), confirmingClient(t, nil, nil), mcpArgs("pat", "--write")...)
+					peer := startMCPWith(t, env.Deps(), confirmingClient(t, nil, nil), mcpArgs("pat", "--write")...)
 					result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "set_dispatcher", Arguments: map[string]any{"workstream": "default", "name": "build", "assigned": test.to}})
 					if err != nil || result.IsError {
 						t.Fatalf("set_dispatcher: %+v, %v", result, err)

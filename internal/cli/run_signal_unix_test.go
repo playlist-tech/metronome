@@ -14,20 +14,22 @@ import (
 	"time"
 
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 )
 
 func TestRunSignalStopsCloseRetry(t *testing.T) {
-	clock := newRunClock()
+	clock := clienv.NewRunClock()
 	e := newBriefEnvWithClock(t, clock)
-	handler := e.http.Transport.(handlerTransport).h
-	e.http.Transport = handlerTransport{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
+	e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isCloseRequest(r) {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		handler.ServeHTTP(w, r)
 	})}
-	deps := e.deps()
+	deps := e.Deps()
 	deps.Wait = func(ctx context.Context, delay time.Duration) error {
 		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 			t.Fatal(err)
@@ -41,7 +43,7 @@ func TestRunSignalStopsCloseRetry(t *testing.T) {
 		}
 	}
 	var out bytes.Buffer
-	args := append([]string{"--server", "http://metronome.test", "--as", "laptop", "run", "--runner", "laptop", "--"}, helper(t, "branch", "metronome/I1.1")...)
+	args := append([]string{"--server", "http://metronome.test", "--as", "laptop", "run", "--runner", "laptop", "--"}, clitest.Helper(t, "branch", "metronome/I1.1")...)
 	code := cli.RunWithDeps(context.Background(), args, &out, &out, deps)
 	if code != 1 || !strings.Contains(out.String(), "gave up submitting run R1 on branch metronome/I1.1") || !strings.Contains(out.String(), "(signal)") {
 		t.Fatalf("exit %d: %s", code, &out)

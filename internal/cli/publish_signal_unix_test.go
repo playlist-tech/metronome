@@ -15,6 +15,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 )
 
 func TestPublisherInterruptedRoundSavesState(t *testing.T) {
@@ -38,14 +39,14 @@ func testPublisherInterrupt(t *testing.T, flags []string, signalName string, wan
 	testSignals := make(chan os.Signal, 1)
 	signal.Notify(testSignals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(testSignals)
-	e := newEnv(t)
-	e.ok("pat", "intake", "--workstream", "default", "--", "echo", `{"items":[{"ref":"ACME-1","title":"first","owner":"pat"}]}`)
-	e.ok("pat", "plan", "start")
+	e := clienv.NewEnv(t)
+	e.OK("pat", "intake", "--workstream", "default", "--", "echo", `{"items":[{"ref":"ACME-1","title":"first","owner":"pat"}]}`)
+	e.OK("pat", "plan", "start")
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	transport := &http.Client{Transport: publisherTransport{underlying: e.http.Transport}}
+	transport := &http.Client{Transport: publisherTransport{underlying: e.HTTP.Transport}}
 	var output, stderr bytes.Buffer
-	fifo := filepath.Join(e.dir, "wait")
+	fifo := filepath.Join(e.Dir, "wait")
 	if err := syscall.Mkfifo(fifo, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func testPublisherInterrupt(t *testing.T, flags []string, signalName string, wan
 		t.Fatal(code, ctx.Err(), output.String(), stderr.String())
 	}
 	var batch api.PublishBatch
-	client := api.Client{BaseURL: "http://example.com", Actor: "pat", HTTP: e.http}
+	client := api.Client{BaseURL: "http://example.com", Actor: "pat", HTTP: e.HTTP}
 	if err := client.Get(t.Context(), "/v1/workstreams/default/publishers/board/batch", &batch); err != nil || batch.Cursor != 0 || string(batch.State) != `{"saved":true}` || len(batch.Transitions) != 1 {
 		t.Fatal(batch, err)
 	}

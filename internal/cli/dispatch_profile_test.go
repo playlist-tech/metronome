@@ -15,54 +15,56 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
 const profilePlan = `[{"title":"Example","repo":"acme/app"}]`
 
 func profileFile(e *env, stages map[string]any) string {
-	e.t.Helper()
-	return e.file("runner.json", map[string]any{"version": 1, "runner": "laptop", "stages": stages})
+	e.T.Helper()
+	return e.File("runner.json", map[string]any{"version": 1, "runner": "laptop", "stages": stages})
 }
 
 func newProfileEnv(t *testing.T, extraItems ...flow.BacklogItem) *env {
 	t.Helper()
-	e := newEnv(t)
+	e := clienv.NewEnv(t)
 	items := []flow.BacklogItem{
 		{Ref: "ACME-1", Title: "Execute", Owner: "pat", Slices: []flow.SliceSpec{{Title: "Slice", Repo: "acme/app"}}},
 		{Ref: "ACME-2", Title: "Plan elsewhere", Owner: "pat"},
 		{Ref: "ACME-3", Title: "Unassigned", Owner: "pat", Slices: []flow.SliceSpec{{Title: "Slice", Repo: "acme/app"}}},
 	}
-	e.ok("pat", "backlog", "sync", e.file("execute.json", api.BacklogRequest{Items: append(items, extraItems...)}))
-	e.ok("pat", "plan", "start", "I1")
-	e.ok("pat", "plan", "approve", "I1")
-	e.ok("pat", "plan", "start", "I3")
-	e.ok("pat", "plan", "approve", "I3")
-	e.ok("pat", "workstream", "create", "example")
-	e.ok("pat", "backlog", "sync", "--workstream", "example", e.file("plan.json", api.BacklogRequest{Items: []flow.BacklogItem{
+	e.OK("pat", "backlog", "sync", e.File("execute.json", api.BacklogRequest{Items: append(items, extraItems...)}))
+	e.OK("pat", "plan", "start", "I1")
+	e.OK("pat", "plan", "approve", "I1")
+	e.OK("pat", "plan", "start", "I3")
+	e.OK("pat", "plan", "approve", "I3")
+	e.OK("pat", "workstream", "create", "example")
+	e.OK("pat", "backlog", "sync", "--workstream", "example", e.File("plan.json", api.BacklogRequest{Items: []flow.BacklogItem{
 		{Ref: "ACME-4", Title: "Plan here", Owner: "pat"},
 	}}))
 	return e
 }
 
 func prepareProfileRelease(e *env, itemID string) {
-	e.t.Helper()
-	e.ok("pat", "plan", "start", itemID)
-	e.ok("pat", "plan", "approve", itemID)
+	e.T.Helper()
+	e.OK("pat", "plan", "start", itemID)
+	e.OK("pat", "plan", "approve", itemID)
 	sliceID := itemID + ".1"
 	var b struct{ Claim flow.Claim }
-	if err := json.Unmarshal([]byte(e.ok("builder", "next", "--runner", "builder", "--slice", sliceID, "--json")), &b); err != nil {
-		e.t.Fatal(err)
+	if err := json.Unmarshal([]byte(e.OK("builder", "next", "--runner", "builder", "--slice", sliceID, "--json")), &b); err != nil {
+		e.T.Fatal(err)
 	}
-	e.ok("builder", "submit", b.Claim.RunID, "--branch", "feature")
-	e.ok("github", "github", "pr-opened", "--slice", sliceID, "--repo", "acme/app", "--number", "42", "--head", "abc")
-	e.ok("github", "github", "merged", "--slice", sliceID, "--by", "pat", "--merge-commit", releaseTestCommit, "--merged-at", releaseTestMergeTime)
+	e.OK("builder", "submit", b.Claim.RunID, "--branch", "feature")
+	e.OK("github", "github", "pr-opened", "--slice", sliceID, "--repo", "acme/app", "--number", "42", "--head", "abc")
+	e.OK("github", "github", "merged", "--slice", sliceID, "--by", "pat", "--merge-commit", clienv.ReleaseTestCommit, "--merged-at", clienv.ReleaseTestMergeTime)
 }
 
 func TestDispatchProfileUsage(t *testing.T) {
 	e := newProfileEnv(t)
-	transport := e.http.Transport
-	e.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	transport := e.HTTP.Transport
+	e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Path {
 		case "/v1/claims", "/v1/plan/claims", "/v1/release/claims":
 			t.Errorf("unexpected claim at %s", req.URL.Path)
@@ -70,13 +72,13 @@ func TestDispatchProfileUsage(t *testing.T) {
 		return transport.RoundTrip(req)
 	})
 	execute := map[string]any{"command": []string{"true"}}
-	invalid := e.file("bad.json", map[string]any{"version": 2})
+	invalid := e.File("bad.json", map[string]any{"version": 2})
 	valid := profileFile(e, map[string]any{"execute": execute})
 	for _, mode := range []string{"", "Exit", "stop"} {
-		path := e.file("bad-stop.json", map[string]any{
+		path := e.File("bad-stop.json", map[string]any{
 			"version": 1, "runner": "laptop", "on_stage_stop": mode, "stages": map[string]any{"execute": execute},
 		})
-		if out, code := e.run("pat", "dispatch", "--profile", path); code != 2 || !strings.Contains(out, "on_stage_stop must be") {
+		if out, code := e.Run("pat", "dispatch", "--profile", path); code != 2 || !strings.Contains(out, "on_stage_stop must be") {
 			t.Fatalf("mode %q: exit %d: %s", mode, code, out)
 		}
 	}
@@ -90,10 +92,10 @@ func TestDispatchProfileUsage(t *testing.T) {
 		{[]string{"dispatch", "--profile", valid, "--runner", "example"}, "flag provided but not defined"},
 		{[]string{"dispatch", "--runner", "example", "--profile", valid, "--", "true"}, "flag provided but not defined"},
 		{[]string{"--request-id", "example", "dispatch", "--profile", valid}, "generates its own request IDs"},
-		{[]string{"dispatch", "--profile", filepath.Join(e.dir, "missing.json")}, "missing.json"},
+		{[]string{"dispatch", "--profile", filepath.Join(e.Dir, "missing.json")}, "missing.json"},
 		{[]string{"dispatch", "--profile", invalid}, "version must be 1"},
 	} {
-		if out, code := e.run("pat", tc.args...); code != 2 || !strings.Contains(out, tc.want) {
+		if out, code := e.Run("pat", tc.args...); code != 2 || !strings.Contains(out, tc.want) {
 			t.Fatalf("%v: exit %d: %s", tc.args, code, out)
 		}
 	}
@@ -120,15 +122,15 @@ func TestDispatchProfileRunsStages(t *testing.T) {
 			}
 			e := newProfileEnv(t, extraItems...)
 			ids := map[string]string{}
-			for _, item := range e.board().Items {
+			for _, item := range e.Board().Items {
 				ids[item.Ref] = item.ID
 			}
 			executeID, unassignedID, planID, releaseID := ids["ACME-1"], ids["ACME-3"], ids["ACME-4"], ids["ACME-5"]
 			stages := map[string]any{}
 			wantExecute := flow.SliceQueued
 			if tc.execute {
-				e.ok("operator", "workstream", "owners", "add", "default", "pat@example.com")
-				e.ok("pat@example.com", "assign", executeID, "--runner", "laptop")
+				e.OK("operator", "workstream", "owners", "add", "default", "pat@example.com")
+				e.OK("pat@example.com", "assign", executeID, "--runner", "laptop")
 				wantExecute = flow.SliceSubmitted
 				stages["execute"] = map[string]any{
 					"workstream": "default", "assigned": true,
@@ -159,7 +161,7 @@ grep -q 'acme/app' "$METRONOME_BRIEF"
 grep -q "$2" "$METRONOME_BRIEF"
 printf '%s\n' '{"outcome":"released","summary":"Deployment verified","evidence":"https://example.com/deployments/42"}' > "$METRONOME_RELEASE_FILE"
 printf 'succeeded\n'
-printf 'release stderr ready\nrelease stderr tail' >&2`, "sh", releaseID, releaseTestCommit}
+printf 'release stderr ready\nrelease stderr tail' >&2`, "sh", releaseID, clienv.ReleaseTestCommit}
 				payload, err := json.Marshal(map[string]any{"task": "T1", "status": status})
 				if err != nil {
 					t.Fatal(err)
@@ -170,14 +172,14 @@ printf 'release stderr ready\nrelease stderr tail' >&2`, "sh", releaseID, releas
 				}
 			}
 			var out, errOut bytes.Buffer
-			deps := e.deps()
+			deps := e.Deps()
 			deps.Wait = func(_ context.Context, delay time.Duration) error {
 				if delay == 10*time.Millisecond {
 					return nil
 				}
 				return context.Canceled
 			}
-			code := cli.RunWithDeps(t.Context(), as("sam", "dispatch", "--profile="+profileFile(e, stages)), &out, &errOut, deps)
+			code := cli.RunWithDeps(t.Context(), clienv.As("sam", "dispatch", "--profile="+profileFile(e, stages)), &out, &errOut, deps)
 			if code != 0 {
 				t.Fatalf("exit %d:\n%s%s", code, out.String(), errOut.String())
 			}
@@ -190,7 +192,7 @@ printf 'release stderr ready\nrelease stderr tail' >&2`, "sh", releaseID, releas
 			if tc.release {
 				assertProfileStage(t, out.String(), errOut.String(), "release", "item "+releaseID, flow.CloseReported)
 			}
-			board := e.board()
+			board := e.Board()
 			statuses := map[string]flow.SliceStatus{}
 			for _, slice := range board.Slices {
 				statuses[slice.ID] = slice.Status
@@ -247,13 +249,13 @@ func assertProfileStage(t *testing.T, out, errOut, stage, subject, reason string
 
 func TestDispatchRemoteStderrFraming(t *testing.T) {
 	e := newBriefEnv(t)
-	task := e.file("task.json", map[string]any{
+	task := e.File("task.json", map[string]any{
 		"task": "T1",
 		"status": []string{"sh", "-ec", `printf 'status tail' >&2
 echo example > "$METRONOME_BRANCH_FILE"
 echo succeeded`},
 	})
-	deps := e.deps()
+	deps := e.Deps()
 	deps.Wait = func(_ context.Context, delay time.Duration) error {
 		if delay == time.Millisecond {
 			return nil
@@ -261,7 +263,7 @@ echo succeeded`},
 		return context.Canceled
 	}
 	var out, errOut bytes.Buffer
-	code := cli.RunWithDeps(t.Context(), as("sam", dispatchArgs("--remote", "--poll", "1ms", "--",
+	code := cli.RunWithDeps(t.Context(), clienv.As("sam", dispatchArgs("--remote", "--poll", "1ms", "--",
 		"sh", "-ec", `printf 'submit tail' >&2; cat "$1"`, "sh", task)...), &out, &errOut, deps)
 	const want = "R1: submit tail\nR1: metronome run: remote task T1 submitted for run R1; polling every 1ms\n" +
 		"R1: status tail\nR1: metronome run: submitted R1 on example\n"
@@ -275,14 +277,14 @@ func TestDispatchProfileStageStops(t *testing.T) {
 		for _, cause := range []string{"failure limit", "fatal claim"} {
 			t.Run(mode+"/"+cause, func(t *testing.T) {
 				e := newProfileEnv(t)
-				ready, proceed := filepath.Join(e.dir, "plan-ready"), filepath.Join(e.dir, "go")
-				execute := map[string]any{"command": helper(t, "wait", filepath.Join(e.dir, "execute-ready"), ready, "exit", "1"), "max_failures": 1}
+				ready, proceed := filepath.Join(e.Dir, "plan-ready"), filepath.Join(e.Dir, "go")
+				execute := map[string]any{"command": clitest.Helper(t, "wait", filepath.Join(e.Dir, "execute-ready"), ready, "exit", "1"), "max_failures": 1}
 				want := "execute: metronome dispatch: stopped dispatching for runner laptop (execute)"
 				var planClaims atomic.Int32
 				readyToStop := make(chan struct{})
 				releaseStop := sync.OnceFunc(func() { close(readyToStop) })
-				transport := e.http.Transport
-				e.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				transport := e.HTTP.Transport
+				e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.Path == "/v1/plan/claims" {
 						planClaims.Add(1)
 					}
@@ -298,12 +300,12 @@ func TestDispatchProfileStageStops(t *testing.T) {
 					want = "execute: metronome dispatch: POST /v1/claims: 403 Forbidden"
 				}
 				path := profileWithMode(e, mode, map[string]any{
-					"plan":    map[string]any{"command": helper(t, "wait", ready, proceed, "plan", profilePlan), "workstream": "example"},
+					"plan":    map[string]any{"command": clitest.Helper(t, "wait", ready, proceed, "plan", profilePlan), "workstream": "example"},
 					"execute": execute,
 				})
 				cmd := startRun(e, "dispatch", "--profile", path)
 				t.Cleanup(releaseStop)
-				waitFor(t, func() bool { return fileExists(ready) })
+				waitFor(t, func() bool { return clitest.FileExists(ready) })
 				releaseStop()
 				waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), want) })
 				record := profileStopRecord(t, cmd.errOut.String(), "execute")
@@ -334,7 +336,7 @@ func TestDispatchProfileStageStops(t *testing.T) {
 				out := cmd.errOut.String()
 				profileStopRecord(t, out, "execute")
 				assertProfileSummary(t, out, "1: plan "+planStatus+"; execute stopped itself ("+reason+")")
-				if !strings.Contains(out, " proposed\n") || len(e.board().PlanRuns) != 0 {
+				if !strings.Contains(out, " proposed\n") || len(e.Board().PlanRuns) != 0 {
 					t.Fatalf("plan did not complete: %s", out)
 				}
 			})
@@ -346,7 +348,7 @@ func profileWithMode(e *env, mode string, stages map[string]any) string {
 	if mode == "omitted" {
 		return profileFile(e, stages)
 	}
-	return e.file("runner.json", map[string]any{"version": 1, "runner": "laptop", "on_stage_stop": mode, "stages": stages})
+	return e.File("runner.json", map[string]any{"version": 1, "runner": "laptop", "on_stage_stop": mode, "stages": stages})
 }
 
 func waitProfileBarrier(ctx context.Context, barrier <-chan struct{}) error {
@@ -407,11 +409,11 @@ func TestDispatchProfileWorkstreamCheck(t *testing.T) {
 		{name: "no workstreams", claims: 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newEnv(t)
-			e.ok("pat", "workstream", "create", "example")
+			e := clienv.NewEnv(t)
+			e.OK("pat", "workstream", "create", "example")
 			var lookups, claims atomic.Int32
-			transport := e.http.Transport
-			e.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			transport := e.HTTP.Transport
+			e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				switch req.URL.Path {
 				case "/v1/workstreams":
 					if req.Method != http.MethodGet || claims.Load() != 0 {
@@ -438,10 +440,10 @@ func TestDispatchProfileWorkstreamCheck(t *testing.T) {
 				"execute": map[string]any{"command": []string{"true"}, "workstream": tc.workstream},
 				"release": map[string]any{"command": []string{"true"}},
 			})
-			deps := e.deps()
+			deps := e.Deps()
 			deps.Wait = func(context.Context, time.Duration) error { return context.Canceled }
 			var out bytes.Buffer
-			code := cli.RunWithDeps(t.Context(), as("pat", "dispatch", "--profile", path), io.Discard, &out, deps)
+			code := cli.RunWithDeps(t.Context(), clienv.As("pat", "dispatch", "--profile", path), io.Discard, &out, deps)
 			if code != int(tc.code) || lookups.Load() != tc.lookups || claims.Load() != tc.claims || !strings.Contains(out.String(), tc.want) {
 				t.Fatalf("exit %d, %d lookups, %d claims: %s", code, lookups.Load(), claims.Load(), out.String())
 			}
@@ -454,8 +456,8 @@ func TestDispatchProfileAdmissionBoundary(t *testing.T) {
 	planAdmitted, releasePlan, idleRelease := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	unblockPlan := sync.OnceFunc(func() { close(releasePlan) })
 	var planClaims, releaseClaims atomic.Int32
-	transport := e.http.Transport
-	e.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	transport := e.HTTP.Transport
+	e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Path {
 		case "/v1/plan/claims":
 			if planClaims.Add(1) == 1 {
@@ -478,9 +480,9 @@ func TestDispatchProfileAdmissionBoundary(t *testing.T) {
 		}
 		return transport.RoundTrip(req)
 	})
-	ready, proceed := filepath.Join(e.dir, "plan-ready"), filepath.Join(e.dir, "go")
+	ready, proceed := filepath.Join(e.Dir, "plan-ready"), filepath.Join(e.Dir, "go")
 	path := profileWithMode(e, "exit", map[string]any{
-		"plan":    map[string]any{"command": helper(t, "wait", ready, proceed, "plan", profilePlan), "workstream": "example"},
+		"plan":    map[string]any{"command": clitest.Helper(t, "wait", ready, proceed, "plan", profilePlan), "workstream": "example"},
 		"execute": map[string]any{"command": []string{"true"}},
 		"release": map[string]any{"command": []string{"true"}},
 	})
@@ -488,7 +490,7 @@ func TestDispatchProfileAdmissionBoundary(t *testing.T) {
 	t.Cleanup(unblockPlan)
 	waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "execute stopped itself: ") })
 	unblockPlan()
-	waitFor(t, func() bool { return fileExists(ready) })
+	waitFor(t, func() bool { return clitest.FileExists(ready) })
 	assertProfileRunning(t, cmd)
 	writeRemote(e, "go", "")
 	cmd.expectExit(t, 1)
@@ -502,8 +504,8 @@ func TestDispatchProfileOverlappingStops(t *testing.T) {
 	e := newProfileEnv(t)
 	var arrived atomic.Int32
 	barrier := make(chan struct{})
-	transport := e.http.Transport
-	e.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	transport := e.HTTP.Transport
+	e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Path {
 		case "/v1/claims", "/v1/plan/claims":
 			if arrived.Add(1) == 2 {
@@ -527,14 +529,14 @@ func TestDispatchProfileOverlappingStops(t *testing.T) {
 
 func TestDispatchProfileFailureLimitNamesThresholdRun(t *testing.T) {
 	e := newProfileEnv(t)
-	command := []string{"sh", "-ec", `dir=$1; shift; exec "$@" wait "$dir/$METRONOME_RUN_ID-ready" "$dir/$METRONOME_RUN_ID-go" exit 1`, "sh", e.dir}
-	command = append(command, helper(t)...)
+	command := []string{"sh", "-ec", `dir=$1; shift; exec "$@" wait "$dir/$METRONOME_RUN_ID-ready" "$dir/$METRONOME_RUN_ID-go" exit 1`, "sh", e.Dir}
+	command = append(command, clitest.Helper(t)...)
 	path := profileFile(e, map[string]any{
 		"execute": map[string]any{"command": command, "concurrency": 2, "max_failures": 1},
 	})
 	cmd := startRun(e, "dispatch", "--profile", path)
 	waitFor(t, func() bool {
-		return fileExists(filepath.Join(e.dir, "R1-ready")) && fileExists(filepath.Join(e.dir, "R2-ready"))
+		return clitest.FileExists(filepath.Join(e.Dir, "R1-ready")) && clitest.FileExists(filepath.Join(e.Dir, "R2-ready"))
 	})
 	writeRemote(e, "R2-go", "")
 	waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "execute stopped itself: ") })
@@ -557,8 +559,8 @@ func TestDispatchProfileStopRecordOneLine(t *testing.T) {
 			const message = "a\nb\rc\u0085d\u2028e\u2029f " + secret
 			t.Setenv("EXAMPLE_SECRET", secret)
 			var claims atomic.Int32
-			transport := e.http.Transport
-			e.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			transport := e.HTTP.Transport
+			e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if cause == "fatal claim after a successful run" && req.URL.Path == "/v1/claims" && claims.Add(1) > 1 {
 					return profileRefusal(message), nil
 				}
@@ -568,7 +570,7 @@ func TestDispatchProfileStopRecordOneLine(t *testing.T) {
 				return transport.RoundTrip(req)
 			})
 			path := profileWithMode(e, "exit", map[string]any{
-				"execute": map[string]any{"command": helper(t, "branch", "example"), "max_failures": 1},
+				"execute": map[string]any{"command": clitest.Helper(t, "branch", "example"), "max_failures": 1},
 			})
 			cmd := startRun(e, "dispatch", "--profile", path)
 			cmd.expectExit(t, 1)

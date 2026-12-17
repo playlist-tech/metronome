@@ -10,6 +10,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/instance"
 )
@@ -197,7 +198,7 @@ esac
 			}
 			kinds := map[string]bool{}
 			for _, line := range bytes.Split(bytes.TrimSpace(rounds[len(priorRounds):]), []byte("\n")) {
-				var round connectorRound
+				var round clitest.ConnectorRound
 				if err := json.Unmarshal(line, &round); err != nil {
 					t.Fatal(err)
 				}
