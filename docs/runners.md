@@ -1342,7 +1342,8 @@ metronome report R1 --note "Tests written"
 
 The note is optional. Reporting renews the lease, which is 15 minutes in the proof of concept. Report before
 each deadline. Once the lease expires, the next service tick closes the run with reason `lease_expired`
-(`serve --tick` defaults to 30 seconds). The slice is stalled and keeps its slots. Another runner can claim
+(`serve --tick` defaults to 30 seconds) and records `give_up_reason` `lease expired before the run reported`
+with `act_next` `runner`. The slice is stalled and keeps its slots. Another runner can claim
 it. After the stall timeout (currently two hours), an unclaimed stalled slice parks and frees its slots, unless the rework
 loop guard holds it while its PR is open.
 
@@ -1413,6 +1414,15 @@ Both are stored on the run as `give_up_reason` and `act_next`, and the reason is
 redaction when stored and when read back from `GET /v1/runs/{id}`. They are information only: the slice
 resumes, holds its slots and passes its gates exactly as a drop without them. A drop with neither, including
 one from an older client with no body, records an empty reason and `act_next` `runner`.
+
+When work ends without a report, Metronome records the reason itself, always with `act_next` `runner`:
+`metronome run` and `dispatch` send the reason they print with the drop (for example `command exited 3`,
+`no branch in $METRONOME_BRANCH_FILE` or `remote task T1 failed: out of memory`), a lease expiry records
+`lease expired before the run reported`, and a stored dispatcher draining a cancelled remote task records its
+cancel note. These automatic reasons never keep the run open: Metronome collapses them to one line, redacts
+credentials, cuts them to 500 bytes and, if what is left is empty or still refused, records `reason withheld:
+it contained a credential` instead. If the service refuses the reason anyway, `metronome run` retries the drop
+with that generic reason and then with none.
 `metronome release report --reason` is a separate Release-stage outcome and is not a give-up reason.
 
 An item owner, workstream owner or operator can instead permanently drop a slice:
@@ -1611,6 +1621,9 @@ When the command exits, renewal stops before the wrapper closes the run:
 | Service unreachable until after the lease expired | Reports lease expiry and the branch to resubmit, if any. | 1 if the command succeeded, otherwise the command's code |
 | Submit refused because the lease expired | Reports lease expiry and the branch to resubmit. | 1 |
 | Drop refused because the lease expired | Reports lease expiry; the slice is already stalled or parked. | Command's code |
+
+Every drop the wrapper makes records the reason it prints (for example `command exited 3` or `no branch in
+$METRONOME_BRANCH_FILE`) as the run's `give_up_reason`, with `act_next` `runner`; see [Drop](#drop).
 
 The branch file must contain a single branch name. Surrounding whitespace is trimmed. The wrapper refuses a
 value containing a run token, a GitHub token shape or another credential known to the wrapper. Otherwise, a
@@ -2346,7 +2359,8 @@ the wrapper exits nonzero, drops the run and preserves the plan as it does for a
 choice for a planner that could not add the item to a release itself; such a plan waits for the item owner. If `history.reason` is `amend`, write only the patch, with
 `replaces` on every replacement and no new decisions.
 If blocked, use `metronome ask --run` and exit zero after the ask succeeds; the run closes as flagged.
-Without an ask or a proposal, empty output or a nonzero exit drops the run.
+Without an ask or a proposal, empty output or a nonzero exit drops the run, recording why as its
+`give_up_reason` with `act_next` `runner`.
 
 ### `execute`
 
@@ -2356,7 +2370,8 @@ recorded decisions like answered asks. The command gets
 `METRONOME_HEAD_FILE`, `METRONOME_SUMMARY_FILE`, and `METRONOME_REPLIES_FILE`. Write the branch name to `METRONOME_BRANCH_FILE`
 and exit zero to submit; push it first when using [`open_pr`](#open-the-pr). Use `metronome ask --run`
 and exit zero after a successful ask to flag the run instead. Otherwise, a missing branch or nonzero
-exit drops the run.
+exit drops the run, recording why (for example `command exited 3`) as its `give_up_reason` with `act_next`
+`runner`.
 
 For review rework, check `history.rework` and `history.rework_reason`. `history.review_trigger` identifies
 `changes_requested`, `command`, `comments`, or `triage`; older requests may instead only name
@@ -2377,7 +2392,8 @@ replies, plan or summary file.
 Write one `{"outcome":"released","summary":"…","evidence":"…"}` or `{"outcome":"failed","reason":"…"}`
 object to `METRONOME_RELEASE_FILE` and exit zero. In remote mode the status adapter writes the file
 before returning `succeeded`. Either recorded outcome counts as dispatch success.
-A nonzero exit or an empty or invalid file drops the run. A `released` report for tier 2 or 3 raises
+A nonzero exit or an empty or invalid file drops the run, recording why as its `give_up_reason` with
+`act_next` `runner`. A `released` report for tier 2 or 3 raises
 a verify ask for the item owner. Runners must not sign off or use `metronome release-done`.
 
 ### `refine`
@@ -2411,7 +2427,7 @@ plan or summary file. Write one decision object to `METRONOME_REFINE_FILE` and e
 `go` needs acceptance criteria, an owner and a tier (0 to 3); `no_go` and `not_yet` need a reason. `evidence`
 takes up to 20 HTTP(S) links. The same decision can be recorded with `metronome refine decide --run RUN ...`,
 the MCP `decide_refine` tool or `POST /v1/runs/{id}/refine`. A nonzero exit or an empty or invalid file drops
-the run and the item stays in Refine for the next claim. `metronome run` and `dispatch` also close the run when the
+the run, recording why as its `give_up_reason` with `act_next` `runner`, and the item stays in Refine for the next claim. `metronome run` and `dispatch` also close the run when the
 service refuses the decision as invalid, forbidden (for example a new owner who is not a collaborator) or
 conflicting (for example another ask on the item is open), so the item can be claimed again without waiting for
 the lease.
@@ -2578,8 +2594,8 @@ For each status call, exit zero and write one line:
 | `succeeded` (execute) | Submit the shipped branch from the host branch file; drop if empty or if it contains a credential, without printing that branch. | 0 on successful close; 1 if the branch contains a credential |
 | `succeeded` (plan) | Propose the plan from the host plan file; drop if empty or invalid. After restart, propose as the original claimant without automatic approval. | 0 on successful close; 1 for an invalid plan |
 | `succeeded` (release) | Record `released` or `failed` from the host release file on the current release run. Drop with `invalid release report` if the file is empty or invalid. After restart, report on the original run as the claimant. | 0 for either recorded outcome; 1 for an invalid report |
-| `failed REASON` | Record the failure and drop. | 1 |
-| `cancelled REASON` | Record the cancellation and drop. | 1 |
+| `failed REASON` | Record the failure and drop, with `remote task T failed: REASON` as the `give_up_reason` and `act_next` `runner`. | 1 |
+| `cancelled REASON` | Record the cancellation and drop, with `remote task T cancelled: REASON` as the `give_up_reason` and `act_next` `runner`. | 1 |
 
 | Other outcome | Action | Wrapper exit |
 | --- | --- | --- |

@@ -1422,7 +1422,7 @@ func (s *State) apply(e Event) error {
 		if p.Note != "" {
 			r.LastNote = p.Note
 		}
-		if p.Reason == CloseReleased {
+		if p.Reason == CloseReleased || p.Reason == CloseLeaseExpired {
 			r.GiveUpReason, r.ActNext = redactGiveUpReason(p.GiveUpReason), p.ActNext
 		}
 		if r.Stage == "deploy" {

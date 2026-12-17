@@ -3655,6 +3655,18 @@ the run, redacted again on store, so a run read returns them redacted. A release
 empty reason and `runner`; a `run_closed` event recorded without them replays unchanged. They are
 information only and change no resume, slot, hold or gate behaviour.
 
+Metronome also writes a give-up reason itself, with `act_next` `runner`, whenever work ends without a
+report. `metronome run` and `dispatch` send the reason they already print with the drop: `command exited N`,
+`no branch in $METRONOME_BRANCH_FILE` and the other missing or invalid output reasons, or `remote task T
+failed: REASON` / `cancelled: REASON` from the status adapter. The engine records `lease expired before the
+run reported` (or the remote-task lease note) on `lease_expired` closes, and a stored dispatcher draining a
+cancelled remote task records its cancel note. An automatic reason never keeps a run open: it is collapsed to
+one line, redacted (GitHub credentials, run tokens and the wrapper's known secrets become `[redacted]`) and
+cut to 500 bytes; if it is then empty or still refused by the identity check it is replaced by `reason
+withheld: it contained a credential`. If the service still refuses the reason, the wrapper retries the drop
+with that generic reason and then with none, so the run closes either way. These reasons are information
+only, like a runner's.
+
 Runners use a capped streaming HTTP client with HTTPS credential rules and no redirects. The
 compressed cache publishes atomically by digest after validation; every hit revalidates content.
 `internal/skill` validates and unpacks a fresh directory per run with compressed/expanded/entry caps.

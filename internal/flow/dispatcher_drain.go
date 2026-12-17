@@ -132,7 +132,9 @@ func (e *Engine) CompleteDispatcherCancel(ctx context.Context, workstream, name 
 		d.emit(EvDispatcherCancelRecorded, dispatcherCancelRecorded{Workstream: workstream, Name: name, DispatcherCancellation: record})
 		cancelled[run.ID] = record.State == CancelSucceeded
 		if record.State == CancelSucceeded && !run.Closed {
-			d.emit(EvRunClosed, runClosed{RunID: run.ID, Reason: CloseReleased, RemoteTerminated: true, Note: dispatcherCancelNote(outcome.Task)})
+			note := dispatcherCancelNote(outcome.Task)
+			giveUp := AutomaticGiveUp(note, e.cfg.SafeIdentity)
+			d.emit(EvRunClosed, runClosed{RunID: run.ID, Reason: CloseReleased, RemoteTerminated: true, Note: note, GiveUpReason: giveUp.Reason, ActNext: giveUp.ActNext})
 			d.noteDeployStall(run)
 			closed[run.ID] = true
 		}
