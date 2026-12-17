@@ -3,6 +3,7 @@ package flow_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -178,7 +179,7 @@ func TestFeatureFlagActionRunsTheRegisteredCommandAtItsWorkflowPoint(t *testing.
 	if len(calls) != 1 || json.Unmarshal([]byte(calls[0]), &request) != nil {
 		t.Fatalf("provider calls = %v", calls)
 	}
-	if request.Key != "new-export" || request.Project != "web" || request.Environment != "staging" || request.IdempotencyKey != "metronome/default/I1/read/plan_approved/plan-0/staging" {
+	if request.Key != "new-export" || request.Project != "web" || request.Environment != "staging" || request.IdempotencyKey != fmt.Sprintf("metronome/default/I1/read/plan_approved/plan-%d/staging", p.h.item("I1").ProposalRevision) || p.h.item("I1").ProposalRevision == 0 {
 		t.Fatalf("request = %+v", request)
 	}
 	read := p.runs()["FF1"]
@@ -224,7 +225,7 @@ func TestFeatureFlagConfirmFirstAsksAPersonBeforeTheProviderIsCalled(t *testing.
 	if p.run() != 1 || len(p.lines("calls")) != 1 || !strings.Contains(p.lines("calls")[0], `"environment":"staging"`) {
 		t.Fatalf("calls before confirmation = %v", p.lines("calls"))
 	}
-	p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", asks[0].ID, "yes"))
+	p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", asks[0].ID, "Confirm"))
 	if p.run() != 1 || len(p.lines("calls")) != 2 {
 		t.Fatalf("the confirmed production change did not run: %v", p.lines("calls"))
 	}
@@ -246,7 +247,7 @@ func TestFeatureFlagConfirmFirstAsksAPersonBeforeTheProviderIsCalled(t *testing.
 	if len(asks) != 1 || p.run() != 0 {
 		t.Fatalf("confirm on did not hold the staging change: %+v", asks)
 	}
-	p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", asks[0].ID, "no"))
+	p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", asks[0].ID, "No, wait"))
 	if p.run() != 1 || len(p.lines("calls")) != 4 {
 		t.Fatal("a declined change reached the provider")
 	}
@@ -278,6 +279,12 @@ func TestFeatureFlagDependentsWaitHoldsDependentWorkUntilTheActionReports(t *tes
 		if len(held.WaitsOnItems) != 1 || !strings.Contains(held.WaitsOnItems[0], "feature_flag FF1 read") {
 			t.Fatalf("held slice shows %+v", held.WaitsOnItems)
 		}
+		p.h.ok(p.h.eng.PausePublisher(ctx(), "owner", "", "default", "flags"))
+		p.h.eng.View(func(s *flow.State) { held = s.SliceView("I1.1") })
+		if len(held.WaitsOnItems) != 0 {
+			t.Fatalf("a paused provider still holds dependent work: %+v", held.WaitsOnItems)
+		}
+		p.h.ok(p.h.eng.ResumePublisher(ctx(), "owner", "", "default", "flags"))
 		p.run()
 		claim := p.h.claim("laptop")
 		var brief api.Brief
@@ -300,12 +307,17 @@ func TestFeatureFlagActionRunsOnceAcrossRetriesAndRestarts(t *testing.T) {
 	approveFeatureFlagItem(p.h, "I1", 1)
 	queued := p.runs()["FF1"]
 	provider := flow.FeatureFlagProvider{Name: "acme-flags", CredentialEnv: "ACME_FLAGS_TOKEN", Actions: flow.FeatureFlagActions}
+	cancelled, cancel := context.WithCancel(ctx())
+	cancel()
+	if _, err := p.h.eng.RunFeatureFlags(cancelled, "flags-loop", "default", provider, featureFlagSecret, p.command()); err == nil || p.runs()["FF1"].Result != nil {
+		t.Fatalf("a cancelled round reported %+v: %v", p.runs()["FF1"].Result, err)
+	}
 	if first := flow.CallFeatureFlag(provider, queued.Request, featureFlagSecret, p.command()); !first.Succeeded() {
 		t.Fatalf("first call = %+v", first)
 	}
 	p.h.eng = p.h.reload()
-	if p.run() != 1 || len(p.lines("calls")) != 2 || len(p.lines("effects")) != 1 {
-		t.Fatalf("the run interrupted before its report had %d effects", len(p.lines("effects")))
+	if p.run() != 1 || len(p.lines("calls")) != 3 || len(p.lines("effects")) != 1 {
+		t.Fatalf("the run interrupted before its report had %d calls and %d effects", len(p.lines("calls")), len(p.lines("effects")))
 	}
 	before := len(p.h.eng.EventsAfter(0, 100000))
 	result := p.runs()["FF1"].Result
@@ -384,8 +396,17 @@ func TestFeatureFlagFailureRaisesOneAskToTheOwner(t *testing.T) {
 	if got := len(p.openAsks(flow.AskDecide)); got != asks || asks != len(modes) {
 		t.Fatalf("repeats changed the asks from %d to %d", asks, got)
 	}
-	if refused := refusedFeatureFlagEvents(p.h); len(refused) != 1 || !strings.Contains(refused[0], "is off") {
-		t.Fatalf("refusals = %v", refused)
+	refused := 0
+	for _, run := range p.runs() {
+		if run.Refused != "" {
+			refused++
+			if !strings.Contains(run.Refused, "is off") {
+				t.Fatalf("refusal = %q", run.Refused)
+			}
+		}
+	}
+	if refused != 1 {
+		t.Fatalf("refused runs = %d", refused)
 	}
 	p.wantNoSecret()
 }

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 )
 
@@ -43,10 +44,15 @@ func TestPreFeatureFlagRunLogReplaysUnchanged(t *testing.T) {
 		t.Fatalf("old log replayed to a different state:\n%s", got)
 	}
 	settings := state.Workstreams[DefaultWorkstream].FeatureFlagSettings()
-	if settings.Change.At != StageRelease || settings.Read.At != StagePlan || len(state.FeatureFlagRuns) != 0 {
+	if settings.Change.At != StageRelease || settings.Read.At != StagePlan || settings.Archive.At != StageDeploy || len(state.FeatureFlagRuns) != 0 {
 		t.Fatalf("old settings replayed as %+v with runs %v", settings, state.FeatureFlagRuns)
 	}
-	if _, err := (PartialFeatureFlagSettings{Change: PartialFeatureFlagAction{At: new(StageRelease)}}).Check(); err == nil {
-		t.Fatal("a stage name is still accepted as a new workflow point")
+	if err := settings.Validate(); err != nil {
+		t.Fatalf("old settings no longer validate for defaults, changes and inherits: %v", err)
+	}
+	for _, action := range FeatureFlagActions {
+		if at := settings.action(action).At; slices.Contains(featureFlagPointsFor(action), at) {
+			t.Fatalf("old %s at %q names a workflow point", action, at)
+		}
 	}
 }

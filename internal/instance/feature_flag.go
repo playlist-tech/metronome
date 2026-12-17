@@ -48,6 +48,9 @@ func FeatureFlagCommand(ctx context.Context, command []string, credentialEnv str
 		}
 		cmd.WaitDelay = 5 * time.Second
 		if err := cmd.Run(); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 				return nil, fmt.Errorf("timed out after %s", timeout)
 			}

@@ -1759,16 +1759,17 @@ must be an unreserved environment variable name. `serve` captures it with its ot
 process inherits it, and passes it only to the provider command. A `feature_flag` publisher runs a loop on its
 `every` schedule (5 minutes by default) that runs the workstream's queued actions; see
 [runners](runners.md#run-an-adapter-from-a-stored-publisher). A workstream binds at most one, and a paused one
-counts as none bound: while it is paused, queued actions wait.
+counts as none bound: while it is paused, queued actions wait and hold no dependent work. If `credential_env` is
+empty or unset, a round runs nothing and its actions stay queued.
 
 Each of the four actions, `create`, `read`, `change` and `archive`, is off by default and has five settings:
 
 | Field | Meaning |
 |---|---|
 | `enabled` | the action may run |
-| `at` | the existing workflow point where it runs: `plan_approved`, `slice_started`, `slice_merged`, `deploy`, `rollout_step` or `release_finished`, and `cleanup_deployed` for `archive`; required when `enabled` |
+| `at` | the existing workflow point where it runs: `plan_approved`, `slice_started`, `slice_merged`, `deploy`, `rollout_step` or `release_finished`, and `cleanup_deployed` for `archive`; required when `enabled`. A stage name such as `release` is still accepted but names no point, so the action does not run |
 | `environments` | the environments it may touch, at most 20, matched exactly; production must be listed to be reached |
-| `confirm` | a person confirms before it runs; a production change asks unless this is explicitly `false` |
+| `confirm` | a person answers `confirm` before it runs, and any other answer stops it; a production change asks unless this is explicitly `false` |
 | `dependents_wait` | dependent work waits for it |
 
 Each field, such as `feature_flag.change.environments`, resolves from the workstream's own value, then

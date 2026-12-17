@@ -437,7 +437,7 @@ func renameFieldClassification() map[string]string {
 			RefineSendBack.Reason SendBack.Reason
 			State.FeatureFlagRuns{value}{struct} FeatureFlagRun.Request{struct} FeatureFlagRun.Result{struct} FeatureFlagRequest.Change{struct}
 			FeatureFlagRequest.Key FeatureFlagRequest.Project FeatureFlagRequest.Variations[] FeatureFlagChangeSpec.Audience FeatureFlagChangeSpec.Variation
-			FeatureFlagResult.Summary FeatureFlagResult.State FeatureFlagResult.Link FeatureFlagResult.Evidence[]
+			FeatureFlagResult.Summary FeatureFlagResult.State FeatureFlagResult.Link FeatureFlagResult.Evidence[] FeatureFlagRun.Refused
 		`,
 		"metadata": `
 			AccessRequest.Addressees[] AccessRequest.DecidedBy AccessRequest.ID AccessRequest.Requester

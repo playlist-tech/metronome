@@ -28,8 +28,8 @@ const (
 
 var FeatureFlagPoints = []string{FeatureFlagAtPlanApproved, FeatureFlagAtSliceStarted, FeatureFlagAtSliceMerged, FeatureFlagAtDeploy, FeatureFlagAtRolloutStep, FeatureFlagAtReleaseFinished}
 
-// featureFlagStagePoints are the stage names an earlier log may hold as at; they replay but name no workflow point.
-var featureFlagStagePoints = []string{StageRefine, StagePlan, StageExecute, StageTest, StageReview, StageRelease}
+// featureFlagStagePoints are the stage names at took before workflow points; they stay valid but name no point.
+var featureFlagStagePoints = []string{StageRefine, StagePlan, StageExecute, StageTest, StageReview, StageDeploy, StageRelease}
 
 func featureFlagPointsFor(action FeatureFlagAction) []string {
 	if action == FeatureFlagArchive {
@@ -111,16 +111,14 @@ var featureFlagFields = func() []settingField[PartialFeatureFlagSettings, Featur
 
 var defaultFeatureFlagSettings FeatureFlagSettings
 
-func (p PartialFeatureFlagSettings) Check() (string, error) { return p.check(false) }
-
-func (p PartialFeatureFlagSettings) check(replay bool) (string, error) {
+func (p PartialFeatureFlagSettings) Check() (string, error) {
 	for _, action := range FeatureFlagActions {
 		settings := p.action(action)
 		prefix := "feature_flag." + string(action) + "."
 		if action == FeatureFlagCreate && settings.Enabled != nil && *settings.Enabled {
 			return prefix + "enabled", fail(CodeInvalid, "feature_flag create cannot be turned on: every flag Metronome creates must file a cleanup item under the feature_flag cleanup rule, which is not yet implemented; a later change enables it")
 		}
-		if at := settings.At; at != nil && *at != "" && !slices.Contains(featureFlagPointsFor(action), *at) && (!replay || !slices.Contains(featureFlagStagePoints, *at)) {
+		if at := settings.At; at != nil && *at != "" && !slices.Contains(featureFlagPointsFor(action), *at) && !slices.Contains(featureFlagStagePoints, *at) {
 			return prefix + "at", fail(CodeInvalid, "feature_flag %s at must be one of %s", action, strings.Join(featureFlagPointsFor(action), ", "))
 		}
 		if settings.Environments != nil {
@@ -147,14 +145,12 @@ func checkFeatureFlagEnvironments(action FeatureFlagAction, environments []strin
 	return nil
 }
 
-func (s FeatureFlagSettings) Validate() error { return s.validate(false) }
-
-func (s FeatureFlagSettings) validate(replay bool) error {
+func (s FeatureFlagSettings) Validate() error {
 	for _, action := range FeatureFlagActions {
 		settings := s.action(action)
 		partial := PartialFeatureFlagSettings{}
 		*partial.action(action) = PartialFeatureFlagAction{Enabled: &settings.Enabled, At: &settings.At, Environments: &settings.Environments}
-		if _, err := partial.check(replay); err != nil {
+		if _, err := partial.Check(); err != nil {
 			return err
 		}
 		if settings.Enabled && settings.At == "" {
@@ -271,7 +267,7 @@ func (s *State) applyFeatureFlag(e Event) error {
 		if ws == nil {
 			return errUnknown("workstream", p.Workstream)
 		}
-		if err := p.Settings.validate(true); err != nil {
+		if err := p.Settings.Validate(); err != nil {
 			return err
 		}
 		return replaySettings(featureFlagFields, &ws.OwnFeatureFlag, &ws.stored.featureFlag, defaultFeatureFlagSettings, p.Settings, p.Own)

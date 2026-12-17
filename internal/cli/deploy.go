@@ -209,7 +209,9 @@ func (a *app) featureFlagPublisherRound(ctx context.Context, eng *flow.Engine, w
 	}
 	credential := ""
 	if cmd.CredentialEnv != "" {
-		credential = a.serveGetenv(cmd.CredentialEnv)
+		if credential = a.serveGetenv(cmd.CredentialEnv); strings.TrimSpace(credential) == "" {
+			return fmt.Errorf("feature_flag credential %s is empty or unset; nothing ran", cmd.CredentialEnv)
+		}
 	}
 	actor := cmd.Actor
 	if actor == "" {
