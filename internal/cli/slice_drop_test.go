@@ -14,6 +14,8 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -23,8 +25,8 @@ func sliceDropEnv(t *testing.T) (*env, *flow.Engine) {
 	e, engine := newWriteEnv(t)
 	service := api.NewService()
 	service.Ready(engine, nil)
-	e.http.Transport = handlerTransport{service}
-	e.approvedItem(flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat"}, []flow.SliceSpec{{Title: "Export API", Repo: "acme/app"}, {Title: "Docs", Repo: "acme/docs"}})
+	e.HTTP.Transport = clienv.HandlerTransport{Handler: service}
+	approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat"}, []flow.SliceSpec{{Title: "Export API", Repo: "acme/app"}, {Title: "Docs", Repo: "acme/docs"}})
 	return e, engine
 }
 
@@ -32,9 +34,9 @@ func TestSliceDropCLI(t *testing.T) {
 	for _, reason := range []string{"", "Refile with new criteria"} {
 		t.Run(reason, func(t *testing.T) {
 			e, _ := sliceDropEnv(t)
-			original := e.http.Transport
+			original := e.HTTP.Transport
 			var posts int
-			e.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.Method == "POST" {
 					posts++
 					var body api.SliceDropRequest
@@ -52,14 +54,14 @@ func TestSliceDropCLI(t *testing.T) {
 			if reason != "" {
 				args = append(args, "--reason", reason)
 			}
-			if out := e.ok("pat", args...); !strings.Contains(out, "slice_dropped") || posts != 1 {
+			if out := e.OK("pat", args...); !strings.Contains(out, "slice_dropped") || posts != 1 {
 				t.Fatal(out, posts)
 			}
-			text := e.ok("pat", "board")
+			text := e.OK("pat", "board")
 			if strings.Contains(text, "I1.1") || !strings.Contains(text, "I1.2") {
 				t.Fatal(text)
 			}
-			if text := e.ok("pat", "board", "--json"); !strings.Contains(text, `"dropped_by": "pat"`) || !strings.Contains(text, "I1.1") {
+			if text := e.OK("pat", "board", "--json"); !strings.Contains(text, `"dropped_by": "pat"`) || !strings.Contains(text, "I1.1") {
 				t.Fatal(text)
 			}
 		})
@@ -80,13 +82,13 @@ func TestSliceDropCLI(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			e, engine := sliceDropEnv(t)
 			if test.name == "conflict" {
-				e.ok("pat", "slice", "drop", "I1.1")
+				e.OK("pat", "slice", "drop", "I1.1")
 			}
 			before := engine.LastSeq()
 			var requests int
-			original := e.http.Transport
-			e.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) { requests++; return original.RoundTrip(req) })
-			out, code := e.run(test.actor, test.args...)
+			original := e.HTTP.Transport
+			e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) { requests++; return original.RoundTrip(req) })
+			out, code := e.Run(test.actor, test.args...)
 			if code != test.code || !strings.Contains(out, test.message) || engine.LastSeq() != before || (code == 2 && requests != 0) {
 				t.Fatal(code, out, requests)
 			}
@@ -101,8 +103,8 @@ func TestMCPDropSlice(t *testing.T) {
 				e, engine := sliceDropEnv(t)
 				status, run := flow.SliceQueued, ""
 				if variant == "retained PR" || variant == "PR changed" || variant == "submitted" || variant == "branch changed" || variant == "PR added" {
-					e.ok("agent", "next", "--runner", "example", "--slice", "I1.1")
-					e.ok("agent", "submit", "R1", "--branch", "topic")
+					e.OK("agent", "next", "--runner", "example", "--slice", "I1.1")
+					e.OK("agent", "submit", "R1", "--branch", "topic")
 					status = flow.SliceSubmitted
 					if variant == "retained PR" || variant == "PR changed" {
 						if _, err := engine.PROpened(t.Context(), "github", "", "I1.1", "acme/app", 57, "abc"); err != nil {
@@ -112,11 +114,11 @@ func TestMCPDropSlice(t *testing.T) {
 					}
 				}
 				if variant == "running" {
-					e.ok("agent", "next", "--runner", "example", "--slice", "I1.1")
+					e.OK("agent", "next", "--runner", "example", "--slice", "I1.1")
 					status, run = flow.SliceRunning, "R1"
 				}
 				if variant == "dropped" {
-					e.ok("pat", "slice", "drop", "I1.1")
+					e.OK("pat", "slice", "drop", "I1.1")
 				}
 				if variant != "running" && variant != "dropped" && variant != "stale" && variant != "post race" {
 					if _, err := engine.RaiseFlag(t.Context(), "pat", "", flow.Subject{Kind: flow.SubjectSlice, ID: "I1.1"}, flow.AskDecide, "Refile?", "pat"); err != nil {
@@ -124,10 +126,10 @@ func TestMCPDropSlice(t *testing.T) {
 					}
 				}
 				var posts, forms atomic.Int32
-				original := e.http.Transport
+				original := e.HTTP.Transport
 				var captured *http.Request
 				var branchChanged atomic.Bool
-				e.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.Method == "POST" {
 						posts.Add(1)
 						captured = req.Clone(t.Context())
@@ -230,7 +232,7 @@ func TestMCPDropSlice(t *testing.T) {
 				if variant == "no form" {
 					options.elicit = nil
 				}
-				peer := startMCPWith(t, e.deps(), options, mcpArgs("pat", "--write")...)
+				peer := startMCPWith(t, e.Deps(), options, mcpArgs("pat", "--write")...)
 				result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "drop_slice", Arguments: map[string]any{"slice_id": "I1.1"}})
 				if err != nil {
 					t.Fatal(err)
@@ -314,15 +316,15 @@ func TestMCPDropSlice(t *testing.T) {
 
 func TestSliceDropEscapedID(t *testing.T) {
 	var output bytes.Buffer
-	e := newEnv(t)
-	deps := e.deps()
+	e := clienv.NewEnv(t)
+	deps := e.Deps()
 	deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.EscapedPath() != "/v1/slices/I1%2F2/drop" {
 			t.Error(req.URL)
 		}
 		return nil, fmt.Errorf("unknown slice")
 	})}
-	if code := cli.RunWithDeps(t.Context(), as("pat", "slice", "drop", "I1/2"), &output, &output, deps); code != 1 {
+	if code := cli.RunWithDeps(t.Context(), clienv.As("pat", "slice", "drop", "I1/2"), &output, &output, deps); code != 1 {
 		t.Fatal(code)
 	}
 }
@@ -331,10 +333,10 @@ func TestRunRealSliceDrop(t *testing.T) {
 	e, engine := sliceDropEnv(t)
 	dir := t.TempDir()
 	cleanupStopHelpers(t, dir)
-	original := e.http.Transport
+	original := e.HTTP.Transport
 	var dropped atomic.Bool
-	e.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if strings.HasSuffix(req.URL.Path, "/heartbeat") && fileExists(dir+"/ready") && dropped.CompareAndSwap(false, true) {
+	e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/heartbeat") && clitest.FileExists(dir+"/ready") && dropped.CompareAndSwap(false, true) {
 			if _, err := engine.DropSlice(t.Context(), "pat", "drop-real", "I1.1", "Refile"); err != nil {
 				return nil, err
 			}
@@ -342,13 +344,13 @@ func TestRunRealSliceDrop(t *testing.T) {
 		return original.RoundTrip(req)
 	})
 	source := new(recordingPR)
-	deps := e.deps()
+	deps := e.Deps()
 	deps.PROpener, deps.GitHub = source, source
 	args := []string{"run", "--runner", "example", "--slice", "I1.1", "--every", "5ms", "--open-pr", "--"}
-	args = append(args, helper(t, "server-stop-helper", "trap", dir)...)
+	args = append(args, clitest.Helper(t, "server-stop-helper", "trap", dir)...)
 	var output bytes.Buffer
-	code := cli.RunWithDeps(t.Context(), as("pat", args...), &output, &output, deps)
-	if code != 7 || !dropped.Load() || source.creates != 0 || !fileExists(dir+"/cleaned") {
+	code := cli.RunWithDeps(t.Context(), clienv.As("pat", args...), &output, &output, deps)
+	if code != 7 || !dropped.Load() || source.creates != 0 || !clitest.FileExists(dir+"/cleaned") {
 		t.Fatal(code, output.String(), source)
 	}
 	engine.View(func(state *flow.State) {
@@ -363,9 +365,9 @@ func TestRunRealSliceDrop(t *testing.T) {
 
 func TestMCPDropSliceItemHistory(t *testing.T) {
 	e, _ := sliceDropEnv(t)
-	e.ok("pat", "slice", "drop", "I1.1", "--reason", "Refile")
-	e.ok("pat", "slice", "drop", "I1.2")
-	peer := startMCP(t, e.deps(), mcpArgs("pat")...)
+	e.OK("pat", "slice", "drop", "I1.1", "--reason", "Refile")
+	e.OK("pat", "slice", "drop", "I1.2")
+	peer := startMCP(t, e.Deps(), mcpArgs("pat")...)
 	var detail struct {
 		Item   flow.Item    `json:"item"`
 		Slices []flow.Slice `json:"slices"`
@@ -385,13 +387,13 @@ func TestMCPDropSliceItemHistory(t *testing.T) {
 
 func TestSliceDropCLIRetainedPRWarning(t *testing.T) {
 	e, engine := sliceDropEnv(t)
-	e.ok("agent", "next", "--runner", "example", "--slice", "I1.1")
-	e.ok("agent", "submit", "R1", "--branch", "topic")
+	e.OK("agent", "next", "--runner", "example", "--slice", "I1.1")
+	e.OK("agent", "submit", "R1", "--branch", "topic")
 	if _, err := engine.PROpened(t.Context(), "github", "", "I1.1", "acme/app", 57, "abc"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		out := e.ok("pat", "--request-id", "drop-pr", "slice", "drop", "I1.1")
+		out := e.OK("pat", "--request-id", "drop-pr", "slice", "drop", "I1.1")
 		for _, want := range []string{"I1.1", "acme/app#57", "recorded as open", "can still be merged", "Live GitHub state is not checked"} {
 			if !strings.Contains(out, want) {
 				t.Fatal(out)
@@ -402,16 +404,16 @@ func TestSliceDropCLIRetainedPRWarning(t *testing.T) {
 
 func TestSliceDropCLISubmittedWithoutPR(t *testing.T) {
 	e, engine := sliceDropEnv(t)
-	e.ok("agent", "next", "--runner", "example", "--slice", "I1.1")
-	e.ok("agent", "submit", "R1", "--branch", "example/topic")
-	out := e.ok("pat", "--request-id", "drop-submitted", "slice", "drop", "I1.1")
+	e.OK("agent", "next", "--runner", "example", "--slice", "I1.1")
+	e.OK("agent", "submit", "R1", "--branch", "example/topic")
+	out := e.OK("pat", "--request-id", "drop-submitted", "slice", "drop", "I1.1")
 	for _, want := range []string{"I1.1", "example/topic", "any PR opened from it is not tracked", "Inspect GitHub and close it if it should not ship"} {
 		if !strings.Contains(out, want) {
 			t.Fatal(out)
 		}
 	}
 	seq := engine.LastSeq()
-	retry := e.ok("pat", "--request-id", "drop-submitted", "slice", "drop", "I1.1")
+	retry := e.OK("pat", "--request-id", "drop-submitted", "slice", "drop", "I1.1")
 	if !strings.Contains(retry, flow.SubmittedWithoutPRWarning("I1.1", "example/topic")) || engine.LastSeq() != seq {
 		t.Fatal(retry)
 	}

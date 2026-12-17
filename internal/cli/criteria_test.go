@@ -5,10 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/jystringfellow/metronome/internal/api"
-	"github.com/jystringfellow/metronome/internal/cli"
-	"github.com/jystringfellow/metronome/internal/flow"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"io"
 	"net/http"
 	"os"
@@ -16,6 +12,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
+	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestCriteriaCLI(t *testing.T) {
@@ -26,17 +29,17 @@ func TestCriteriaCLI(t *testing.T) {
 		{"criteria", "revise", "I1.1", "--reason", "correct", "--criterion", "new"},
 		{"criteria", "revise", "I1.1", "--revision", "-1", "--reason", "correct", "--criterion", "new"},
 	} {
-		if text, code := e.run("pat", args...); code == 0 {
+		if text, code := e.Run("pat", args...); code == 0 {
 			t.Fatal(text)
 		}
 	}
-	e.ok("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "correct", "--criterion", "new")
+	e.OK("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "correct", "--criterion", "new")
 	for _, mode := range []string{"text", "json"} {
 		args := []string{"status", "I1.1"}
 		if mode == "json" {
 			args = append(args, "--json")
 		}
-		text := e.ok("pat", args...)
+		text := e.OK("pat", args...)
 		wants := []string{"criteria_revision", "criteria_history", "correct", "new", "pat"}
 		if mode == "text" {
 			wants = []string{"criteria revision", "criteria history", "correct", "new", "pat"}
@@ -51,18 +54,18 @@ func TestCriteriaCLI(t *testing.T) {
 	if err := os.WriteFile(file, []byte(`["newer", "second"]`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	e.ok("pat", "criteria", "revise", "I1.1", "--revision", "1", "--reason", "correct again", "--file", file)
+	e.OK("pat", "criteria", "revise", "I1.1", "--revision", "1", "--reason", "correct again", "--file", file)
 	if err := os.WriteFile(file, []byte("- final\n\n- second\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	e.ok("pat", "criteria", "revise", "I1.1", "--revision", "2", "--reason", "final", "--file", file)
+	e.OK("pat", "criteria", "revise", "I1.1", "--revision", "2", "--reason", "final", "--file", file)
 	if err := os.WriteFile(file, []byte(`[broken`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if text, code := e.run("pat", "criteria", "revise", "I1.1", "--revision", "3", "--reason", "bad", "--file", file); code == 0 {
+	if text, code := e.Run("pat", "criteria", "revise", "I1.1", "--revision", "3", "--reason", "bad", "--file", file); code == 0 {
 		t.Fatal(text)
 	}
-	if text, code := e.run("operator", "criteria", "revise", "I1.1", "--revision", "3", "--reason", "bad", "--criterion", "new"); code == 0 {
+	if text, code := e.Run("operator", "criteria", "revise", "I1.1", "--revision", "3", "--reason", "bad", "--criterion", "new"); code == 0 {
 		t.Fatal(text)
 	}
 }
@@ -76,18 +79,18 @@ func TestCriteriaCLIRejectsInvalidFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 			args := []string{"criteria", "revise", "I1.1", "--revision", "0", "--reason", "correction", "--file", file}
-			if text, code := e.run("pat", args...); code == 0 || !strings.Contains(text, "UTF-8") {
+			if text, code := e.Run("pat", args...); code == 0 || !strings.Contains(text, "UTF-8") {
 				t.Fatal("invalid UTF-8 file was accepted", text, code)
 			}
-			if sl := e.board().Slices[0]; sl.CriteriaRevision != 0 || len(sl.CriteriaHistory) != 0 {
+			if sl := e.Board().Slices[0]; sl.CriteriaRevision != 0 || len(sl.CriteriaHistory) != 0 {
 				t.Fatal("invalid file changed criteria", sl)
 			}
 			// A replacement character supplied deliberately is valid Unicode.
 			if err := os.WriteFile(file, []byte(`["café �"]`), 0600); err != nil {
 				t.Fatal(err)
 			}
-			e.ok("pat", args...)
-			if sl := e.board().Slices[0]; sl.CriteriaRevision != 1 || sl.Criteria[0] != "café �" {
+			e.OK("pat", args...)
+			if sl := e.Board().Slices[0]; sl.CriteriaRevision != 1 || sl.Criteria[0] != "café �" {
 				t.Fatal(sl)
 			}
 		})
@@ -109,8 +112,8 @@ func TestCriteriaCLIReportsAndMCP(t *testing.T) {
 	for _, action := range []string{"report", "submit", "ask"} {
 		t.Run(action, func(t *testing.T) {
 			e := newBriefEnv(t)
-			e.ok("agent", "next", "--runner", "example", "--json")
-			e.ok("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "correction", "--criterion", "new")
+			e.OK("agent", "next", "--runner", "example", "--json")
+			e.OK("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "correction", "--criterion", "new")
 			args := []string{action, "R1"}
 			if action == "submit" {
 				args = append(args, "--branch", "example")
@@ -118,7 +121,7 @@ func TestCriteriaCLIReportsAndMCP(t *testing.T) {
 			if action == "ask" {
 				args = []string{"ask", "--run", "R1", "--type", "answer", "--question", "clarify?"}
 			}
-			if out := e.ok("agent", args...); !strings.Contains(out, "criteria changed since claim") {
+			if out := e.OK("agent", args...); !strings.Contains(out, "criteria changed since claim") {
 				t.Fatal(out)
 			}
 		})
@@ -126,9 +129,9 @@ func TestCriteriaCLIReportsAndMCP(t *testing.T) {
 	for _, action := range []string{"renew", "report", "submit_work", "ask_human"} {
 		t.Run("mcp/"+action, func(t *testing.T) {
 			e := newBriefEnv(t)
-			peer := startMCP(t, e.deps(), mcpArgs("agent", "--runner", "example")...)
+			peer := startMCP(t, e.Deps(), mcpArgs("agent", "--runner", "example")...)
 			peer.ok("next_work", map[string]any{}, nil)
-			e.ok("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "correction", "--criterion", "new")
+			e.OK("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "correction", "--criterion", "new")
 			args := map[string]any{"run_id": "R1"}
 			if action == "report" {
 				args["note"] = "progress"
@@ -154,13 +157,13 @@ func TestCriteriaCLIReportsAndMCP(t *testing.T) {
 
 func TestMCPCriteriaInvalidatesPreparedMerge(t *testing.T) {
 	scenario := writeFixture(t, "merge_pr")
-	tiers, approvers := []int{scenario.env.board().Items[0].ConfirmedTier}, []string{"team"}
+	tiers, approvers := []int{scenario.env.Board().Items[0].ConfirmedTier}, []string{"team"}
 	if _, err := scenario.engine.SetMergeSettings(t.Context(), "operator", "", "default", flow.PartialMergeSettings{AutoTiers: &tiers, Approvers: &approvers}); err != nil {
 		t.Fatal(err)
 	}
-	deps := scenario.env.deps()
+	deps := scenario.env.Deps()
 	peer := startMCPWith(t, deps, mcpClientOptions{elicit: func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-		scenario.env.ok("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "review correction", "--criterion", "updated")
+		scenario.env.OK("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "review correction", "--criterion", "updated")
 		return acceptMCP(ctx, req)
 	}}, mcpArgs("pat", "--write")...)
 	result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "merge_pr", Arguments: scenario.args})
@@ -168,7 +171,7 @@ func TestMCPCriteriaInvalidatesPreparedMerge(t *testing.T) {
 	if log := scenario.fake.log(t); strings.Contains(log, "<-X>") {
 		t.Fatal("stale confirmation called GitHub mutation", log)
 	}
-	board := scenario.env.board()
+	board := scenario.env.Board()
 	sl := board.Slices[0]
 	if sl.Status != flow.SliceApproved || sl.MergeAsk == nil || !sl.MergeAsk.CriteriaOutOfDate || sl.MergeAsk.CriteriaRevision != 0 || sl.MergeAsk.CurrentCriteriaRevision != 1 {
 		t.Fatal(sl)
@@ -187,7 +190,7 @@ func TestMCPCriteriaInvalidatesPreparedMerge(t *testing.T) {
 		t.Fatal(peer.stderr.String())
 	}
 	for _, want := range []string{"raised revision 0", "current 1", "out of date: true"} {
-		if text := scenario.env.ok("pat", "status", "I1.1"); !strings.Contains(text, want) {
+		if text := scenario.env.OK("pat", "status", "I1.1"); !strings.Contains(text, want) {
 			t.Fatal(text, want)
 		}
 	}
@@ -210,16 +213,16 @@ func requireCriteriaText(t *testing.T, text string, wants ...string) {
 
 func TestCriteriaVisibility(t *testing.T) {
 	e := newBriefEnv(t)
-	e.ok("pat", "criteria", "revise", "I1", "--revision", "0", "--reason", "item first reason", "--criterion", "item first")
-	e.ok("pat", "criteria", "revise", "I1", "--revision", "1", "--reason", "item current reason", "--criterion", "item current")
-	e.ok("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "slice first reason", "--criterion", "slice first")
+	e.OK("pat", "criteria", "revise", "I1", "--revision", "0", "--reason", "item first reason", "--criterion", "item first")
+	e.OK("pat", "criteria", "revise", "I1", "--revision", "1", "--reason", "item current reason", "--criterion", "item current")
+	e.OK("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "slice first reason", "--criterion", "slice first")
 	// Withdraw the never-claimed baseline and expose its criteria through the item.
-	e.ok("pat", "plan", "send-back", "I1", "--reason", "replace baseline")
+	e.OK("pat", "plan", "send-back", "I1", "--reason", "replace baseline")
 	for _, args := range [][]string{{"status", "I1"}, {"status", "I1", "--json"}, {"board", "--json"}, {"events"}} {
-		text := e.ok("pat", args...)
+		text := e.OK("pat", args...)
 		requireCriteriaText(t, text, "item current", "item first", "item current reason", "slice first", "slice first reason", "pat")
 	}
-	peer := startMCP(t, e.deps(), mcpArgs("pat")...)
+	peer := startMCP(t, e.Deps(), mcpArgs("pat")...)
 	var withdrawn struct {
 		Item struct {
 			flow.CriteriaMetadata
@@ -231,14 +234,14 @@ func TestCriteriaVisibility(t *testing.T) {
 	if withdrawn.Item.CriteriaRevision != 2 || withdrawn.Item.CriteriaRevisedBy != "pat" || withdrawn.Item.CriteriaRevisedReason != "item current reason" || len(withdrawn.Item.CriteriaHistory) != 2 || len(withdrawn.Item.Criteria) != 1 || withdrawn.Item.Criteria[0] != "item current" || withdrawn.Item.Retired["I1.1"].CriteriaRevision != 1 {
 		t.Fatal(withdrawn)
 	}
-	e.ok("agent", "plan", "propose", "I1", "--slices", e.file("replacement.json", []flow.SliceSpec{{Title: "Replacement", Repo: "acme/app", Criteria: []string{"replacement criteria"}}}))
-	e.ok("pat", "plan", "approve", "I1")
-	e.ok("agent", "next", "--runner", "example", "--slice", "I1.1")
-	e.ok("agent", "submit", "R1", "--branch", "example")
-	e.ok("github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "7", "--head", "abc")
-	e.ok("pat", "criteria", "revise", "I1.1", "--revision", "2", "--reason", "slice current reason", "--criterion", "slice current")
+	e.OK("agent", "plan", "propose", "I1", "--slices", e.File("replacement.json", []flow.SliceSpec{{Title: "Replacement", Repo: "acme/app", Criteria: []string{"replacement criteria"}}}))
+	e.OK("pat", "plan", "approve", "I1")
+	e.OK("agent", "next", "--runner", "example", "--slice", "I1.1")
+	e.OK("agent", "submit", "R1", "--branch", "example")
+	e.OK("github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "7", "--head", "abc")
+	e.OK("pat", "criteria", "revise", "I1.1", "--revision", "2", "--reason", "slice current reason", "--criterion", "slice current")
 	for _, args := range [][]string{{"status", "I1"}, {"status", "I1", "--json"}, {"status", "I1.1"}, {"status", "I1.1", "--json"}, {"board", "--json"}, {"events"}} {
-		text := e.ok("pat", args...)
+		text := e.OK("pat", args...)
 		requireCriteriaText(t, text, "slice current", "slice current reason", "slice first", "pat")
 		if args[0] != "events" {
 			if args[0] == "status" && len(args) == 2 {
@@ -270,24 +273,24 @@ func TestCriteriaVisibility(t *testing.T) {
 }
 
 func TestCriteriaRevisedItemReleaseSignoff(t *testing.T) {
-	e := newEnv(t)
-	e.approvedItem(flow.BacklogItem{Ref: "EXAMPLE-1", Title: "Export", Owner: "pat", PredictedTier: intp(2), Criteria: []string{"source criterion"}}, []flow.SliceSpec{{Title: "Slice", Repo: "acme/app"}})
-	e.ok("pat", "criteria", "revise", "I1", "--revision", "0", "--reason", "release correction", "--criterion", "revised release criterion")
-	e.ok("builder", "next", "--runner", "builder")
-	e.ok("builder", "submit", "R1", "--branch", "example")
-	e.ok("github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "7", "--head", "abc")
-	e.ok("github", "github", "merged", "--slice", "I1.1", "--by", "pat", "--merge-commit", releaseTestCommit, "--merged-at", releaseTestMergeTime)
-	text := e.ok("releaser", "--request-id", "release-claim", "next", "--stage", "release", "--runner", "example", "--item", "I1")
+	e := clienv.NewEnv(t)
+	approvedItem(e, flow.BacklogItem{Ref: "EXAMPLE-1", Title: "Export", Owner: "pat", PredictedTier: intp(2), Criteria: []string{"source criterion"}}, []flow.SliceSpec{{Title: "Slice", Repo: "acme/app"}})
+	e.OK("pat", "criteria", "revise", "I1", "--revision", "0", "--reason", "release correction", "--criterion", "revised release criterion")
+	e.OK("builder", "next", "--runner", "builder")
+	e.OK("builder", "submit", "R1", "--branch", "example")
+	e.OK("github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "7", "--head", "abc")
+	e.OK("github", "github", "merged", "--slice", "I1.1", "--by", "pat", "--merge-commit", clienv.ReleaseTestCommit, "--merged-at", clienv.ReleaseTestMergeTime)
+	text := e.OK("releaser", "--request-id", "release-claim", "next", "--stage", "release", "--runner", "example", "--item", "I1")
 	requireCriteriaText(t, text, "criteria revision: 1", "revised by pat: release correction", "revised release criterion")
 	var brief api.Brief
-	if err := json.Unmarshal([]byte(e.ok("releaser", "--request-id", "release-claim", "next", "--stage", "release", "--runner", "example", "--item", "I1", "--json")), &brief); err != nil {
+	if err := json.Unmarshal([]byte(e.OK("releaser", "--request-id", "release-claim", "next", "--stage", "release", "--runner", "example", "--item", "I1", "--json")), &brief); err != nil {
 		t.Fatal(err)
 	}
 	if brief.Item.CriteriaRevision != 1 || brief.Item.CriteriaRevisedBy != "pat" || brief.Item.CriteriaRevisedReason != "release correction" || len(brief.Item.CriteriaHistory) != 1 || brief.Item.Criteria[0] != "revised release criterion" {
 		t.Fatal(brief)
 	}
-	e.ok("releaser", "release", "report", "--run", "R2", "--outcome", "released", "--summary", "Verified", "--evidence", "https://example.com/releases/42")
-	board := e.board()
+	e.OK("releaser", "release", "report", "--run", "R2", "--outcome", "released", "--summary", "Verified", "--evidence", "https://example.com/releases/42")
+	board := e.Board()
 	item := board.Items[0]
 	var flag flow.Flag
 	for _, f := range board.Flags {
@@ -300,13 +303,13 @@ func TestCriteriaRevisedItemReleaseSignoff(t *testing.T) {
 	}
 	requireCriteriaText(t, flag.Question, "Criteria revision 1", "revised release criterion", "Revised by pat: release correction")
 	var shown bool
-	peer := startMCPWith(t, e.deps(), mcpClientOptions{elicit: func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	peer := startMCPWith(t, e.Deps(), mcpClientOptions{elicit: func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		shown = true
 		requireCriteriaText(t, req.Params.Message, "Criteria revision 1", "revised release criterion", "Revised by pat: release correction")
 		return acceptMCP(ctx, req)
 	}}, mcpArgs("pat", "--write")...)
 	peer.ok("sign_off_release", map[string]any{"ask_id": flag.ID}, nil)
-	if !shown || e.board().Items[0].Status != flow.ItemDone {
+	if !shown || e.Board().Items[0].Status != flow.ItemDone {
 		t.Fatal("release was not signed off")
 	}
 	if peer.close() != 0 {
@@ -318,14 +321,14 @@ func TestMCPCriteriaRevisionConfirmationChanges(t *testing.T) {
 	for _, change := range []string{"revision", "status", "hold"} {
 		t.Run(change, func(t *testing.T) {
 			e := newBriefEnv(t)
-			deps := e.deps()
+			deps := e.Deps()
 			var confirmed atomic.Bool
 			var posts atomic.Int32
 			deps.HTTP = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Path == "/v1/criteria/revise" && r.Method == http.MethodPost {
 					posts.Add(1)
 				}
-				response, err := e.http.Transport.RoundTrip(r)
+				response, err := e.HTTP.Transport.RoundTrip(r)
 				if err == nil && r.URL.Path == "/v1/board" && confirmed.Load() && change == "hold" {
 					var board api.Board
 					if err := json.NewDecoder(response.Body).Decode(&board); err != nil {
@@ -343,10 +346,10 @@ func TestMCPCriteriaRevisionConfirmationChanges(t *testing.T) {
 			})}
 			peer := startMCPWith(t, deps, mcpClientOptions{elicit: func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 				if change == "revision" {
-					e.ok("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "other edit", "--criterion", "other")
+					e.OK("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "other edit", "--criterion", "other")
 				}
 				if change == "status" {
-					e.ok("builder", "next", "--runner", "example", "--slice", "I1.1")
+					e.OK("builder", "next", "--runner", "example", "--slice", "I1.1")
 				}
 				confirmed.Store(true)
 				return acceptMCP(ctx, req)
@@ -365,8 +368,8 @@ func TestMCPCriteriaRevisionConfirmationChanges(t *testing.T) {
 
 func TestCriteriaReworkBrief(t *testing.T) {
 	e := reviewReworkEnv(t)
-	e.ok("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "rework correction", "--criterion", "rework criterion")
-	peer := startMCP(t, e.deps(), mcpArgs("builder", "--runner", "example")...)
+	e.OK("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "rework correction", "--criterion", "rework criterion")
+	peer := startMCP(t, e.Deps(), mcpArgs("builder", "--runner", "example")...)
 	var claim struct {
 		Brief api.Brief `json:"brief"`
 	}
@@ -385,11 +388,11 @@ func TestCriteriaReworkBrief(t *testing.T) {
 
 func TestCriteriaRunRenewalDeduplicatesWithoutRewritingBrief(t *testing.T) {
 	e := newBriefEnv(t)
-	snapshot := filepath.Join(e.dir, "runner-env.json")
-	ready, release := filepath.Join(e.dir, "ready"), filepath.Join(e.dir, "release")
-	deps := e.deps()
+	snapshot := filepath.Join(e.Dir, "runner-env.json")
+	ready, release := filepath.Join(e.Dir, "ready"), filepath.Join(e.Dir, "release")
+	deps := e.Deps()
 	var heartbeats int
-	var issued helperEnvironment
+	var issued clitest.HelperEnvironment
 	checkIssued := func() error {
 		data, err := os.ReadFile(issued.Vars["METRONOME_BRIEF"])
 		if err != nil {
@@ -401,7 +404,7 @@ func TestCriteriaRunRenewalDeduplicatesWithoutRewritingBrief(t *testing.T) {
 		return nil
 	}
 	deps.HTTP = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/heartbeat") && fileExists(ready) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/heartbeat") && clitest.FileExists(ready) {
 			if heartbeats == 0 {
 				data, err := os.ReadFile(snapshot)
 				if err != nil {
@@ -410,7 +413,7 @@ func TestCriteriaRunRenewalDeduplicatesWithoutRewritingBrief(t *testing.T) {
 				if err := json.Unmarshal(data, &issued); err != nil {
 					return nil, err
 				}
-				e.ok("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "learned during renewal", "--criterion", "renewed criterion")
+				e.OK("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "learned during renewal", "--criterion", "renewed criterion")
 			}
 			heartbeats++
 			if err := checkIssued(); err != nil {
@@ -427,11 +430,11 @@ func TestCriteriaRunRenewalDeduplicatesWithoutRewritingBrief(t *testing.T) {
 				return nil, err
 			}
 		}
-		return e.http.Transport.RoundTrip(r)
+		return e.HTTP.Transport.RoundTrip(r)
 	})}
 	var output bytes.Buffer
-	args := append([]string{"run", "--runner", "example", "--every", "10ms", "--"}, helper(t, "env", snapshot, "wait", ready, release, "branch", "example")...)
-	code := cli.RunWithDeps(t.Context(), as("builder", args...), &output, &output, deps)
+	args := append([]string{"run", "--runner", "example", "--every", "10ms", "--"}, clitest.Helper(t, "env", snapshot, "wait", ready, release, "branch", "example")...)
+	code := cli.RunWithDeps(t.Context(), clienv.As("builder", args...), &output, &output, deps)
 	// One renewal notice across repeated heartbeats, plus the direct submit result notice.
 	notice := "criteria changed since claim (revision 0 -> 1)"
 	if code != 0 || heartbeats < 3 || strings.Count(output.String(), notice) != 2 {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/instance"
 )
@@ -58,7 +59,7 @@ func notionParent(t *testing.T, notionURL string, batch api.PublishBatch) (func(
 	t.Cleanup(tracker.Close)
 	t.Setenv("METRONOME_TEST_NOTION_URL", notionURL)
 	t.Setenv("NOTION_TOKEN", notionToken)
-	child := helper(t, "notion-metronome", "notion", "publish", "--database", notionSource, "--token-env", "NOTION_TOKEN")
+	child := clitest.Helper(t, "notion-metronome", "notion", "publish", "--database", notionSource, "--token-env", "NOTION_TOKEN")
 	return func(extra ...string) (string, int) {
 		var out bytes.Buffer
 		command := append([]string{"--server", tracker.URL, "--as", "pat", "publish", "--workstream", "example", "--name", "notion", "--"}, child...)

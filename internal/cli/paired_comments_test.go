@@ -15,6 +15,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/github"
 	"github.com/jystringfellow/metronome/internal/instance"
@@ -35,13 +36,13 @@ func TestPairedCommentClaimsAcrossRounds(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				cfg := operatedConfig()
+				cfg := clienv.OperatedConfig()
 				cfg.Loops = policy
 				engine, err := flow.NewEngine(t.Context(), cfg, store.NewMemory(), nil)
 				if err != nil {
 					t.Fatal(err)
 				}
-				e := &env{t: t, http: &http.Client{Transport: handlerTransport{api.Handler(engine)}}, dir: t.TempDir()}
+				e := &env{T: t, HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: api.Handler(engine)}}, Dir: t.TempDir()}
 				params := map[string]string{"repo": "acme/app", "owner": "pat", "comment_claims": "write"}
 				if project {
 					params["project"] = "acme/3"
@@ -136,7 +137,7 @@ func TestPairedCommentClaimsAcrossRounds(t *testing.T) {
 					if len(state) == 0 {
 						state = json.RawMessage(`{}`)
 					}
-					statePath := filepath.Join(e.dir, "publisher.json")
+					statePath := filepath.Join(e.Dir, "publisher.json")
 					if err := os.WriteFile(statePath, state, 0600); err != nil {
 						t.Fatal(err)
 					}
@@ -170,7 +171,7 @@ func TestPairedCommentClaimsAcrossRounds(t *testing.T) {
 				}
 				unresolved := claim("I2.1")
 				// End the unresolved run before claiming the valid work; its release must also be acknowledged.
-				e.ok("runner", "drop", unresolved.RunID)
+				e.OK("runner", "drop", unresolved.RunID)
 				first, second := claim("I1.1"), claim("I1.2")
 				round()
 				if !skippedUnresolved || !slices.Equal(commands, []string{"/metronome claim a"}) {
@@ -180,25 +181,25 @@ func TestPairedCommentClaimsAcrossRounds(t *testing.T) {
 					t.Fatal("own comment misidentified", own)
 				}
 				otherArgs := []string{"github", "issues", "--repo=acme/app", "--owner=pat", "--instance=b", "--claim-comments"}
-				other := newEnv(t)
+				other := clienv.NewEnv(t)
 				syncOther := func(want string) {
 					t.Helper()
 					items := read(otherArgs)
 					if len(items) != 1 || items[0].ClaimedBy != want {
 						t.Fatal(items)
 					}
-					result := other.ok("operator", "intake", "--workstream=default", "--", "cat", other.file("other.json", api.BacklogRequest{Items: items}))
-					if want != "" && (!strings.Contains(result, "claimed by a") || len(other.board().Items) != 0) {
+					result := other.OK("operator", "intake", "--workstream=default", "--", "cat", other.File("other.json", api.BacklogRequest{Items: items}))
+					if want != "" && (!strings.Contains(result, "claimed by a") || len(other.Board().Items) != 0) {
 						t.Fatal(result)
 					}
 				}
 				syncOther("a")
-				e.ok("runner", "drop", first.RunID)
+				e.OK("runner", "drop", first.RunID)
 				records := round()
 				if slices.ContainsFunc(records, func(tr flow.Transition) bool { return tr.Transition == flow.TransitionClaimReleased }) || len(commands) != 1 {
 					t.Fatal(records, commands)
 				}
-				e.ok("runner", "drop", second.RunID)
+				e.OK("runner", "drop", second.RunID)
 				records = round()
 				if !slices.ContainsFunc(records, func(tr flow.Transition) bool { return tr.Transition == flow.TransitionClaimReleased }) || commands[len(commands)-1] != "/metronome unclaim a" {
 					t.Fatal(records, commands)
@@ -208,7 +209,7 @@ func TestPairedCommentClaimsAcrossRounds(t *testing.T) {
 					t.Fatal(legacy, err)
 				}
 				syncOther("")
-				if len(other.board().Items) != 1 {
+				if len(other.Board().Items) != 1 {
 					t.Fatal("second instance could not take released issue")
 				}
 				first, second = claim("I1.1"), claim("I1.2")
@@ -235,7 +236,7 @@ func TestPairedCommentClaimsAcrossRounds(t *testing.T) {
 				if len(foreign) != 1 || foreign[0].ClaimedBy != want {
 					t.Fatal(foreign)
 				}
-				client := api.Client{BaseURL: "http://example.com", Actor: "operator", HTTP: other.http}
+				client := api.Client{BaseURL: "http://example.com", Actor: "operator", HTTP: other.HTTP}
 				var result flow.Result
 				if err := client.Post(t.Context(), "/v1/backlog/intake", "", api.IntakeRequest{Workstream: "default", Items: &foreign}, &result); err != nil {
 					t.Fatal(err)
@@ -252,7 +253,7 @@ func TestPairedCommentClaimsAcrossRounds(t *testing.T) {
 						shelved = true
 					}
 				}
-				board := other.board()
+				board := other.Board()
 				if !shelved || len(board.Items) != 1 || board.Items[0].Status != flow.ItemShelved || board.Items[0].ClaimedBy != want {
 					t.Fatal(result, board)
 				}

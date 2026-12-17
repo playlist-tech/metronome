@@ -13,6 +13,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/store"
 	"github.com/jystringfellow/metronome/internal/store/pgtest"
 )
@@ -214,9 +215,9 @@ func TestServePostgresAndMigrate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	e := newEnvWithStore(t, s)
-	e.ok("pat", "workstream", "create", "example")
-	want := e.board()
+	e := clienv.NewEnvWithStore(t, s)
+	e.OK("pat", "workstream", "create", "example")
+	want := e.Board()
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -118,7 +119,7 @@ func TestServeCancelsRemoteTaskBeforeReclaim(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			client, _ := startCancelService(t, dir, mode == "resumable", 1)
-			waitFor(t, func() bool { return fileExists(filepath.Join(dir, "R1.polling")) })
+			waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polling")) })
 			if recorded := slices.ContainsFunc(remoteRestartEvents(t, client), func(ev flow.Event) bool { return ev.Type == flow.EvRemoteTaskRecorded }); recorded != (mode == "resumable") {
 				t.Fatalf("remote task recorded = %v", recorded)
 			}
@@ -165,7 +166,7 @@ func TestServePartialCancelKeepsUncancelledRunsOpen(t *testing.T) {
 	}
 	client, logs := startCancelService(t, dir, true, 2, "--concurrency", "2", "--max-failures", "1")
 	waitFor(t, func() bool {
-		return fileExists(filepath.Join(dir, "R1.polling")) && fileExists(filepath.Join(dir, "R2.polling"))
+		return clitest.FileExists(filepath.Join(dir, "R1.polling")) && clitest.FileExists(filepath.Join(dir, "R2.polling"))
 	})
 	result := setRunner(t, client, "")
 	c := result.Dispatcher
@@ -229,7 +230,7 @@ func TestServeSlowCancelReturnsPendingWithinWaitBudget(t *testing.T) {
 	dir := t.TempDir()
 	writeServeConfig(t, filepath.Join(dir, "slow"), "")
 	client, _ := startCancelService(t, dir, true, 1)
-	waitFor(t, func() bool { return fileExists(filepath.Join(dir, "R1.polling")) })
+	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polling")) })
 	started := time.Now()
 	out := runLoopCLI(t, client, 0, "--request-id", "slow-update", "dispatcher", "set", "default", "build", "--runner", "updated", "--json")
 	elapsed := time.Since(started)
@@ -244,7 +245,7 @@ func TestServeSlowCancelReturnsPendingWithinWaitBudget(t *testing.T) {
 	if elapsed < api.DefaultDispatcherCancelWait-time.Second || elapsed >= 20*time.Second {
 		t.Fatalf("waited %s; a dispatcher update must return after DefaultDispatcherCancelWait (%s), well inside the CLI's 30s client timeout", elapsed, api.DefaultDispatcherCancelWait)
 	}
-	if !fileExists(filepath.Join(dir, "cancel-started")) || remoteRestartRun(t, client, "R1").Closed {
+	if !clitest.FileExists(filepath.Join(dir, "cancel-started")) || remoteRestartRun(t, client, "R1").Closed {
 		t.Fatal("cancellation must continue in the background after the update request returns, but the cancel did not stay in flight")
 	}
 
@@ -276,12 +277,12 @@ func TestServeCancelsTaskReportedWhilePending(t *testing.T) {
 	dir := t.TempDir()
 	writeServeConfig(t, filepath.Join(dir, "hold-submit"), "")
 	client, _ := startCancelService(t, dir, false, 1)
-	waitFor(t, func() bool { return fileExists(filepath.Join(dir, "submitting")) })
+	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "submitting")) })
 	result := setRunner(t, client, "")
 	if c := result.Dispatcher; c.Outcome != "pending" || !slices.Equal(c.PendingRuns, []string{"R1"}) || len(c.CancelledRuns) != 0 {
 		t.Fatalf("change = %+v", c)
 	}
-	if fileExists(filepath.Join(dir, "cancels")) {
+	if clitest.FileExists(filepath.Join(dir, "cancels")) {
 		t.Fatal("cancelled before the task reference was known")
 	}
 	writeServeConfig(t, filepath.Join(dir, "submit-go"), "")
@@ -305,7 +306,7 @@ func TestServeRestartResumesPendingCancel(t *testing.T) {
 	seedRemoteRestart(t, client, 1)
 	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--param", "repo=acme/app", "--runner", "builder",
 		"--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
-	waitFor(t, func() bool { return fileExists(filepath.Join(dir, "R1.polling")) })
+	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polling")) })
 	if c := setRunner(t, client, "").Dispatcher; c.Outcome != "pending" || !slices.Equal(c.PendingRuns, []string{"R1"}) {
 		t.Fatalf("change = %+v", c)
 	}

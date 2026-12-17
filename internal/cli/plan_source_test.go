@@ -11,6 +11,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/github"
 	"github.com/jystringfellow/metronome/internal/instance"
@@ -33,13 +34,13 @@ func TestStoredGitHubSourcePlanParam(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cfg := operatedConfig()
+			cfg := clienv.OperatedConfig()
 			cfg.Loops = policy
 			engine, err := flow.NewEngine(t.Context(), cfg, store.NewMemory(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			e := &env{t: t, http: &http.Client{Transport: handlerTransport{api.Handler(engine)}}, dir: t.TempDir()}
+			e := &env{T: t, HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: api.Handler(engine)}}, Dir: t.TempDir()}
 			if _, err := engine.AddSource(t.Context(), "operator", "", "default", flow.SourceSpec{Name: "incoming", Command: "issues", Params: tc.params}); err != nil {
 				t.Fatal(err)
 			}
@@ -72,13 +73,13 @@ func TestStoredGitHubSourcePlanParam(t *testing.T) {
 			if _, err := engine.IntakeSource(t.Context(), "operator", "", "default", "incoming", req.Items); err != nil {
 				t.Fatal(err)
 			}
-			item := e.board().Items[0]
+			item := e.Board().Items[0]
 			criteria := []string{"CSV has headers", "Dates use ISO format"}
 			if tc.plan {
 				if item.Status != flow.ItemReady || len(item.PlannedSlices) != 0 || !reflect.DeepEqual(item.Criteria, criteria) {
 					t.Fatalf("plan=true item = %+v", item)
 				}
-				brief := decodeBrief(t, e.ok("planner", "--request-id", "planning-brief", "next", "--stage", "plan", "--runner", "laptop", "--json"))
+				brief := decodeBrief(t, e.OK("planner", "--request-id", "planning-brief", "next", "--stage", "plan", "--runner", "laptop", "--json"))
 				if brief["claim"]["item_id"] != item.ID || !reflect.DeepEqual(brief["item"]["criteria"], []any{"CSV has headers", "Dates use ISO format"}) {
 					t.Fatal(brief)
 				}

@@ -10,19 +10,21 @@ import (
 	"unicode/utf8"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
 func droppedRun(e *env) flow.Run {
-	e.t.Helper()
+	e.T.Helper()
 	assertRunClosed(e, flow.CloseReleased, "")
-	client := api.Client{BaseURL: "http://example.com", HTTP: e.http}
+	client := api.Client{BaseURL: "http://example.com", HTTP: e.HTTP}
 	var run flow.Run
-	if err := client.Get(e.t.Context(), "/v1/runs/R1", &run); err != nil {
-		e.t.Fatal(err)
+	if err := client.Get(e.T.Context(), "/v1/runs/R1", &run); err != nil {
+		e.T.Fatal(err)
 	}
 	if run.ActNext != flow.ActNextRunner || len(run.GiveUpReason) > flow.GiveUpReasonLimit || !utf8.ValidString(run.GiveUpReason) || strings.ContainsAny(run.GiveUpReason, "\n\r") {
-		e.t.Fatalf("automatic give-up must be one line within the limit with act_next runner: %q %q", run.GiveUpReason, run.ActNext)
+		e.T.Fatalf("automatic give-up must be one line within the limit with act_next runner: %q %q", run.GiveUpReason, run.ActNext)
 	}
 	return run
 }
@@ -40,7 +42,7 @@ func TestRunDropRecordsGiveUpReason(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newBriefEnv(t)
-			_, errOut, code := e.runOutput("laptop", append([]string{"run", "--runner", "laptop", "--"}, helper(t, tc.args...)...)...)
+			_, errOut, code := e.RunOutput("laptop", append([]string{"run", "--runner", "laptop", "--"}, clitest.Helper(t, tc.args...)...)...)
 			if code != tc.code {
 				t.Fatalf("run exited %d: %s", code, errOut)
 			}
@@ -64,7 +66,7 @@ func TestRemoteDropRecordsGiveUpReason(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newBriefEnv(t)
 			writeRemote(e, "state", tc.status)
-			out, code := e.run("pat", remoteArgs(e)...)
+			out, code := e.Run("pat", remoteArgs(e)...)
 			if code != 1 || !strings.Contains(out, "dropped R1") {
 				t.Fatal(code, out)
 			}
@@ -78,9 +80,9 @@ func TestRemoteDropRecordsGiveUpReason(t *testing.T) {
 
 func TestRunDropWithRefusedReasonStillCloses(t *testing.T) {
 	e := newBriefEnv(t)
-	handler := e.http.Transport.(handlerTransport).h
+	handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
 	var sent []api.ReleaseRequest
-	e.http.Transport = handlerTransport{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/runs/R1/release" {
 			data, _ := io.ReadAll(r.Body)
 			var body api.ReleaseRequest
@@ -96,7 +98,7 @@ func TestRunDropWithRefusedReasonStillCloses(t *testing.T) {
 		}
 		handler.ServeHTTP(w, r)
 	})}
-	_, errOut, code := e.runOutput("laptop", append([]string{"run", "--runner", "laptop", "--"}, helper(t, "exit", "3")...)...)
+	_, errOut, code := e.RunOutput("laptop", append([]string{"run", "--runner", "laptop", "--"}, clitest.Helper(t, "exit", "3")...)...)
 	if code != 3 {
 		t.Fatalf("run exited %d: %s", code, errOut)
 	}

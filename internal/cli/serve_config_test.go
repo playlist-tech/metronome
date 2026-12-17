@@ -21,6 +21,8 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/github"
 	"github.com/jystringfellow/metronome/internal/oidc/oidctest"
@@ -74,7 +76,7 @@ func newReleaseServiceEnv(t *testing.T) *env {
 		var readiness struct{ Status string }
 		err := client.Get(probeCtx, "/readyz", &readiness)
 		if err == nil && readiness.Status == "ready" {
-			return &env{t: t, dir: dir, url: address}
+			return &env{T: t, Dir: dir, URL: address}
 		}
 		select {
 		case <-probeCtx.Done():
@@ -86,7 +88,7 @@ func newReleaseServiceEnv(t *testing.T) *env {
 
 func TestReleaseServiceEnvIsReady(t *testing.T) {
 	e := newReleaseServiceEnv(t)
-	client := api.Client{BaseURL: e.url}
+	client := api.Client{BaseURL: e.URL}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	var readiness struct{ Status string }
@@ -433,18 +435,18 @@ func TestServeHoldsQueuedReleaseUntilStartupCompletes(t *testing.T) {
 			writeServeConfig(t, config, `{`+instance+`,"workstreams":[
 				{"name":"default","limits":{"release":0}}, {"name":"blocker","adopt_label":"reserved"}]}`)
 			client, stop := startConfiguredReleaseService(t, db, config)
-			fixture := &env{t: t, dir: dir, url: client.BaseURL}
-			seedRelease(fixture)
+			fixture := &env{T: t, Dir: dir, URL: client.BaseURL}
+			clienv.SeedRelease(fixture)
 			claim := func(want int, message string) {
 				t.Helper()
-				out, code := fixture.run("releaser", "next", "--stage", "release", "--runner", "releaser", "--item", "I1")
+				out, code := fixture.Run("releaser", "next", "--stage", "release", "--runner", "releaser", "--item", "I1")
 				if code != want || !strings.Contains(out, message) {
 					t.Fatalf("release claim exited %d, want %d and %q: %s", code, want, message, out)
 				}
 			}
 			assertWaiting := func() {
 				t.Helper()
-				board := fixture.board()
+				board := fixture.Board()
 				if len(board.Items) != 1 || board.Items[0].ID != "I1" || board.Items[0].Status != flow.ItemAwaitingRelease || board.Items[0].HoldsRelease {
 					t.Fatalf("expected I1 waiting without a slot: %+v", board.Items)
 				}
@@ -470,7 +472,7 @@ func TestServeHoldsQueuedReleaseUntilStartupCompletes(t *testing.T) {
 			writeServeConfig(t, config, `{`+instance+`,"workstreams":[{"name":"default","merge":{"on_behind":"ignore"}`+limit+`}]}`)
 			client, stop = startConfiguredReleaseService(t, db, config)
 			defer stop()
-			fixture.url = client.BaseURL
+			fixture.URL = client.BaseURL
 			views := workstreamViews(t, client)
 			if len(views) != 2 || views[1].Name != "default" || views[1].Limits.Release != 1 || views[1].Merge.OnBehind != "ignore" {
 				t.Fatal(views)
@@ -506,7 +508,7 @@ func TestServeConfigDispatcher(t *testing.T) {
 		"iss": issuer.URL, "aud": "metronome", "exp": time.Now().Add(time.Hour).Unix(), "sub": "pat-id", "preferred_username": "pat",
 	})
 	t.Setenv("METRONOME_TOKEN", userToken)
-	cmd := []string{"sh", "-ec", `test "$METRONOME_ACTOR" = builder; test "$METRONOME_RUN_AS" = pat; test -z "${METRONOME_TOKEN-}"; test -n "$METRONOME_RUN_TOKEN"; "$1" report; if [ "$METRONOME_RUN_ID" = R1 ]; then printf '%s\n' example > "$METRONOME_BRANCH_FILE"; else exec "$1" trap "$2/ready" "$2/signal"; fi`, "sh", helper(t)[0], dir}
+	cmd := []string{"sh", "-ec", `test "$METRONOME_ACTOR" = builder; test "$METRONOME_RUN_AS" = pat; test -z "${METRONOME_TOKEN-}"; test -n "$METRONOME_RUN_TOKEN"; "$1" report; if [ "$METRONOME_RUN_ID" = R1 ]; then printf '%s\n' example > "$METRONOME_BRANCH_FILE"; else exec "$1" trap "$2/ready" "$2/signal"; fi`, "sh", clitest.Helper(t)[0], dir}
 	argv, _ := json.Marshal(cmd)
 	data := fmt.Sprintf(`{"version":1,"actor":"pat","operators":["pat"],"workstreams":[{"name":"default","dispatch":[{"name":"build","runner":"example","assigned":true,"actor":"builder","idle":"5ms","max_idle":"10ms","command":%s}]}]}`, argv)
 	if err := os.WriteFile(config, []byte(data), 0600); err != nil {
@@ -554,14 +556,14 @@ func TestServeConfigDispatcher(t *testing.T) {
 			t.Fatalf("%s noted %v", step.path, res.Notes)
 		}
 	}
-	waitFor(t, func() bool { return fileExists(filepath.Join(dir, "ready")) })
+	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "ready")) })
 	var run flow.Run
 	if err := client.Get(ctx, "/v1/runs/R1", &run); err != nil || run.SliceID != "I2.1" || !run.Closed || run.ClosedReason != flow.CloseSubmitted {
 		t.Fatalf("configured child did not submit assigned work: %+v, %v", run, err)
 	}
 	cancel()
 	<-done
-	if code != 0 || !fileExists(filepath.Join(dir, "signal")) {
+	if code != 0 || !clitest.FileExists(filepath.Join(dir, "signal")) {
 		t.Fatal(code, log.String())
 	}
 	database, err := store.OpenSQLite(t.Context(), db)
@@ -670,7 +672,7 @@ func testServeConfigPlanningDispatcher(t *testing.T, signIn bool) {
 	dir := t.TempDir()
 	db := filepath.Join(dir, "tracker.db")
 	config := filepath.Join(dir, "config.json")
-	argv, err := json.Marshal(helper(t, "plan", `[{"title":"Export","repo":"acme/app"}]`))
+	argv, err := json.Marshal(clitest.Helper(t, "plan", `[{"title":"Export","repo":"acme/app"}]`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -780,11 +782,11 @@ func TestServeGitHubPollAdoptsConfiguredForks(t *testing.T) {
 	}
 	client := api.Client{BaseURL: address, Actor: "pat"}
 	waitFor(t, func() bool { return client.Get(ctx, "/v1/board", new(api.Board)) == nil })
-	e := &env{t: t, dir: dir, url: address}
-	backlog := e.file("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat", PRs: []string{"acme/app#13"}}}})
-	e.ok("pat", "backlog", "sync", backlog)
+	e := &env{T: t, Dir: dir, URL: address}
+	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat", PRs: []string{"acme/app#13"}}}})
+	e.OK("pat", "backlog", "sync", backlog)
 	waitFor(t, func() bool {
-		board := e.board()
+		board := e.Board()
 		if len(board.Slices) != 2 {
 			return false
 		}
@@ -828,7 +830,7 @@ func TestServeGitHubPollDiscoversUnlinkedBranchPR(t *testing.T) {
 	}
 	client := api.Client{BaseURL: address, Actor: "pat"}
 	waitFor(t, func() bool { return client.Get(ctx, "/v1/board", new(api.Board)) == nil })
-	e := &env{t: t, dir: dir, url: address}
+	e := &env{T: t, Dir: dir, URL: address}
 	submitBranchWithoutPR(e)
 	select {
 	case got := <-source.calls:
@@ -839,7 +841,7 @@ func TestServeGitHubPollDiscoversUnlinkedBranchPR(t *testing.T) {
 		t.Fatal("supervised poll did not use branch discovery")
 	}
 	waitFor(t, func() bool {
-		board := e.board()
+		board := e.Board()
 		return len(board.Slices) == 1 && board.Slices[0].PR != nil && board.Slices[0].PR.Number == 42
 	})
 }
@@ -1407,7 +1409,7 @@ func TestServeStoredDispatcherRelease(t *testing.T) {
 	data := map[string]any{
 		"version": 1, "actor": "operator",
 		"commands": []any{map[string]any{
-			"name": "deployment", "kind": "dispatch", "actor": actor, "command": helper(t, "release-report", string(report)),
+			"name": "deployment", "kind": "dispatch", "actor": actor, "command": clitest.Helper(t, "release-report", string(report)),
 		}},
 		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
 	}
@@ -1417,7 +1419,7 @@ func TestServeStoredDispatcherRelease(t *testing.T) {
 			t.Log(logs.String())
 		}
 	})
-	seedRelease(&env{t: t, dir: dir, url: client.BaseURL})
+	clienv.SeedRelease(&env{T: t, Dir: dir, URL: client.BaseURL})
 	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "deploy", "--command", "deployment", "--runner", runner, "--stage", "release")
 	ctx := t.Context()
 	var board api.Board
@@ -1475,7 +1477,7 @@ func TestServeStoredDispatcherOpensPR(t *testing.T) {
 	data := map[string]any{
 		"version": 1, "actor": "operator",
 		"commands": []any{
-			map[string]any{"name": "worker", "kind": "dispatch", "actor": "builder", "command": []string{helper(t)[0], "remote-submit", dir}},
+			map[string]any{"name": "worker", "kind": "dispatch", "actor": "builder", "command": []string{clitest.Helper(t)[0], "remote-submit", dir}},
 			map[string]any{"name": "backlog", "kind": "intake", "command": []string{"printf", "%s", `{"items":[]}`}},
 		},
 		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"},
@@ -1565,7 +1567,7 @@ func TestServeStoredDispatcherOpensPR(t *testing.T) {
 	waitFor(t, func() bool { return strings.Contains(log.String(), "opened PR acme/app#4") })
 	var run flow.Run
 	if err := client.Get(ctx, "/v1/runs/R1", &run); err != nil || !run.Closed || run.ClosedReason != flow.CloseSubmitted ||
-		!fileExists(filepath.Join(dir, "polls")) {
+		!clitest.FileExists(filepath.Join(dir, "polls")) {
 		t.Fatalf("stored remote dispatcher did not poll and submit: %+v, %v", run, err)
 	}
 	if err := client.Post(ctx, path+"/pr/remove", "", struct{}{}, nil); err != nil {
@@ -2146,7 +2148,7 @@ func TestServeConfigApplyFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eng, err := flow.NewEngine(t.Context(), operatedConfig(), st, nil)
+	eng, err := flow.NewEngine(t.Context(), clienv.OperatedConfig(), st, nil)
 	if err != nil {
 		st.Close()
 		t.Fatal(err)
@@ -2199,9 +2201,9 @@ func TestServeMergeOrderingRequiresConfiguredOperator(t *testing.T) {
 	db, config := filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json")
 	writeServeConfig(t, config, `{"version":1,"actor":"operator"}`)
 	client, _, stop := startConfiguredService(t, db, config)
-	e := &env{t: t, dir: dir, url: client.BaseURL}
+	e := &env{T: t, Dir: dir, URL: client.BaseURL}
 	args := []string{"workstream", "set", "default", "--land-older-first", "on", "--hold-timeout", "90m"}
-	if output, code := e.run("operator", args...); code == 0 || !strings.Contains(output, "owner or operator") {
+	if output, code := e.Run("operator", args...); code == 0 || !strings.Contains(output, "owner or operator") {
 		t.Fatalf("unconfigured actor changed merge settings: exit=%d output=%s", code, output)
 	}
 	check := func(enabled bool, timeout string) {
@@ -2213,7 +2215,7 @@ func TestServeMergeOrderingRequiresConfiguredOperator(t *testing.T) {
 		if len(board.Workstreams) != 1 || board.Workstreams[0].Merge.LandOlderFirst != enabled || board.Workstreams[0].Merge.HoldTimeout != timeout {
 			t.Fatalf("unexpected board merge settings: %+v", board.Workstreams)
 		}
-		text := e.ok("operator", "board", "--json")
+		text := e.OK("operator", "board", "--json")
 		var cliBoard api.Board
 		if err := json.Unmarshal([]byte(text), &cliBoard); err != nil || len(cliBoard.Workstreams) != 1 || !reflect.DeepEqual(cliBoard.Workstreams[0].Merge, board.Workstreams[0].Merge) {
 			t.Fatalf("CLI board differs from API: %s, %v", text, err)
@@ -2223,12 +2225,12 @@ func TestServeMergeOrderingRequiresConfiguredOperator(t *testing.T) {
 	stop()
 	writeServeConfig(t, config, `{"version":1,"actor":"operator","operators":["operator"]}`)
 	client, _, stop = startConfiguredService(t, db, config)
-	e.url = client.BaseURL
-	e.ok("operator", args...)
+	e.URL = client.BaseURL
+	e.OK("operator", args...)
 	check(true, "1h30m0s")
 	stop()
 	client, _, stop = startConfiguredService(t, db, config)
-	e.url = client.BaseURL
+	e.URL = client.BaseURL
 	check(true, "1h30m0s")
 	stop()
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/github"
 	"github.com/jystringfellow/metronome/internal/oidc"
@@ -21,21 +22,21 @@ import (
 
 func TestConfiguredForkAdoptionBrief(t *testing.T) {
 	for _, format := range []string{"text", "json"} {
-		cfg := operatedConfig()
+		cfg := clienv.OperatedConfig()
 		cfg.Forks = map[string]string{"acme/app": "example/app"}
-		e := newEnvWithConfig(t, store.NewMemory(), nil, cfg)
+		e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
 		pr := adoptablePR()
 		pr.CrossRepository = true
 		pr.HeadRepo = "example/app"
 		pr.HeadChecks = github.ChecksFailure
-		if out, code := e.adoptionCommand(adoptionPRs{12: pr}, "adopt", "acme/app#12"); code != 0 {
+		if out, code := adoptionCommand(e, adoptionPRs{12: pr}, "adopt", "acme/app#12"); code != 0 {
 			t.Fatal(code, out)
 		}
 		args := []string{"next", "--runner", "example", "--slice", "I1.1"}
 		if format == "json" {
 			args = append(args, "--json")
 		}
-		out := e.ok("sam", args...)
+		out := e.OK("sam", args...)
 		if format == "json" {
 			if decodeBrief(t, out)["slice"]["push_repo"] != "example/app" {
 				t.Fatal(out)
@@ -48,29 +49,29 @@ func TestConfiguredForkAdoptionBrief(t *testing.T) {
 
 func TestGitHubAdoptRefusesOtherFork(t *testing.T) {
 	for _, configured := range []bool{false, true} {
-		cfg := operatedConfig()
+		cfg := clienv.OperatedConfig()
 		if configured {
 			cfg.Forks = map[string]string{"acme/app": "example/app"}
 		}
-		e := newEnvWithConfig(t, store.NewMemory(), nil, cfg)
+		e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
 		pr := adoptablePR()
 		pr.HeadRepo, pr.CrossRepository = "other/app", true
-		out, code := e.adoptionCommand(adoptionPRs{12: pr}, "adopt", "acme/app#12")
+		out, code := adoptionCommand(e, adoptionPRs{12: pr}, "adopt", "acme/app#12")
 		want := "acme/app#12 comes from a fork (other/app); runners cannot push to it, so Metronome does not adopt it"
 		if configured {
 			want = "acme/app#12 comes from other/app, not the configured fork example/app"
 		}
-		if code != 1 || !strings.Contains(out, want) || len(e.board().Slices) != 0 {
+		if code != 1 || !strings.Contains(out, want) || len(e.Board().Slices) != 0 {
 			t.Fatal(code, out)
 		}
 	}
 }
 
 func TestGitHubPollAdoptsConfiguredForks(t *testing.T) {
-	cfg := operatedConfig()
+	cfg := clienv.OperatedConfig()
 	cfg.Forks = map[string]string{"acme/app": "example/app"}
-	e := newEnvWithConfig(t, store.NewMemory(), nil, cfg)
-	e.ok("operator", "workstream", "set", "default", "--adopt-label", "metronome:adopt")
+	e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
+	e.OK("operator", "workstream", "set", "default", "--adopt-label", "metronome:adopt")
 	labelled, linked, wrong := adoptablePR(), adoptablePR(), adoptablePR()
 	for _, pr := range []*github.PullRequest{labelled, linked, wrong} {
 		pr.CrossRepository = true
@@ -78,12 +79,12 @@ func TestGitHubPollAdoptsConfiguredForks(t *testing.T) {
 	}
 	linked.Number, linked.HeadRef, linked.Labels = 13, "linked", nil
 	wrong.Number, wrong.HeadRef, wrong.HeadRepo = 14, "wrong", "other/app"
-	backlog := e.file("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "sam", PRs: []string{"acme/app#13"}}}})
-	e.ok("sam", "backlog", "sync", backlog)
-	if out, code := e.adoptionCommand(adoptionPRs{12: labelled, 13: linked, 14: wrong}, "poll", "--adopt-repo", "acme/app"); code != 0 {
+	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "sam", PRs: []string{"acme/app#13"}}}})
+	e.OK("sam", "backlog", "sync", backlog)
+	if out, code := adoptionCommand(e, adoptionPRs{12: labelled, 13: linked, 14: wrong}, "poll", "--adopt-repo", "acme/app"); code != 0 {
 		t.Fatal(code, out)
 	}
-	board := e.board()
+	board := e.Board()
 	if len(board.Slices) != 2 || board.Slices[0].PR.Number != 13 || board.Slices[1].PR.Number != 12 {
 		t.Fatal(board.Slices)
 	}
@@ -138,129 +139,129 @@ func adoptablePR() *github.PullRequest {
 	return &github.PullRequest{Snapshot: github.Snapshot{Repo: "acme/app", Number: 12, HeadSHA: "abc", State: github.PROpen, HeadChecks: github.ChecksSuccess, ChecksRead: true}, Title: "Export", Author: "pat", HeadRef: "feature-x", HeadRepo: "acme/app", Labels: []string{"metronome:adopt"}}
 }
 
-func (e *env) adoptionCommand(prs adoptionPRs, args ...string) (string, int) {
-	e.t.Helper()
+func adoptionCommand(e *env, prs adoptionPRs, args ...string) (string, int) {
+	e.T.Helper()
 	var out, errOut bytes.Buffer
-	code := cli.RunWithDeps(e.t.Context(), append([]string{"--server", "http://metronome.test", "--as", "github", "github"}, args...), &out, &errOut, cli.Deps{HTTP: e.http, PullRequests: prs})
+	code := cli.RunWithDeps(e.T.Context(), append([]string{"--server", "http://metronome.test", "--as", "github", "github"}, args...), &out, &errOut, cli.Deps{HTTP: e.HTTP, PullRequests: prs})
 	return out.String() + errOut.String(), code
 }
 
 func TestGitHubAdoptCommand(t *testing.T) {
-	e := newEnv(t)
-	e.ok("pat", "workstream", "create", "example")
+	e := clienv.NewEnv(t)
+	e.OK("pat", "workstream", "create", "example")
 	pr := adoptablePR()
 	prs := adoptionPRs{12: pr}
-	out, code := e.adoptionCommand(prs, "adopt", "acme/app#12", "--workstream", "example")
+	out, code := adoptionCommand(e, prs, "adopt", "acme/app#12", "--workstream", "example")
 	if code != 0 || !strings.Contains(out, "adopted as I1") || !strings.Contains(out, "ready-for-review") {
 		t.Fatal(code, out)
 	}
-	board := e.board()
+	board := e.Board()
 	if len(board.Items) != 1 || board.Items[0].Owner != "pat" || board.Items[0].Workstream != "example" || board.Slices[0].Status != flow.SliceInReview {
 		t.Fatal(board)
 	}
-	if out, code = e.adoptionCommand(prs, "adopt", "acme/app#12"); code != 0 || !strings.Contains(out, "already followed") {
+	if out, code = adoptionCommand(e, prs, "adopt", "acme/app#12"); code != 0 || !strings.Contains(out, "already followed") {
 		t.Fatal(code, out)
 	}
 	pr = adoptablePR()
 	pr.Number = 13
 	pr.HeadRepo = "other/app"
 	prs[13] = pr
-	if out, code = e.adoptionCommand(prs, "adopt", "acme/app#13"); code != 1 || !strings.Contains(out, "fork") {
+	if out, code = adoptionCommand(e, prs, "adopt", "acme/app#13"); code != 1 || !strings.Contains(out, "fork") {
 		t.Fatal(code, out)
 	}
 	pr.HeadRepo = "acme/app"
 	pr.State = github.PRMerged
-	if out, code = e.adoptionCommand(prs, "adopt", "acme/app#13"); code != 1 || !strings.Contains(out, "only open PRs") {
+	if out, code = adoptionCommand(e, prs, "adopt", "acme/app#13"); code != 1 || !strings.Contains(out, "only open PRs") {
 		t.Fatal(code, out)
 	}
-	if out, code = e.adoptionCommand(prs, "adopt", "bad"); code != 2 {
+	if out, code = adoptionCommand(e, prs, "adopt", "bad"); code != 2 {
 		t.Fatal(code, out)
 	}
 }
 
 func TestAdoptionCLIHelpAndWorkstreamFlags(t *testing.T) {
-	e := newEnv(t)
+	e := clienv.NewEnv(t)
 	for _, want := range []string{"github adopt", "--adopt-repo", "--adopt-label"} {
-		if out := e.ok("pat", "help"); !strings.Contains(out, want) {
+		if out := e.OK("pat", "help"); !strings.Contains(out, want) {
 			t.Fatal(out)
 		}
 	}
-	e.ok("operator", "workstream", "set", "default", "--adopt-label", "adopt")
-	if out := e.ok("pat", "workstream", "list"); !strings.Contains(out, "ADOPT LABEL") || !strings.Contains(out, "adopt") {
+	e.OK("operator", "workstream", "set", "default", "--adopt-label", "adopt")
+	if out := e.OK("pat", "workstream", "list"); !strings.Contains(out, "ADOPT LABEL") || !strings.Contains(out, "adopt") {
 		t.Fatal(out)
 	}
-	if out, code := e.run("operator", "workstream", "set", "default", "--adopt-label", "other", "--review", "3"); code != 2 || !strings.Contains(out, "give one of") {
+	if out, code := e.Run("operator", "workstream", "set", "default", "--adopt-label", "other", "--review", "3"); code != 2 || !strings.Contains(out, "give one of") {
 		t.Fatal(code, out)
 	}
-	e.ok("operator", "workstream", "set", "default", "--adopt-label", "")
-	if out := e.ok("pat", "workstream", "list", "--json"); strings.Contains(out, "adopt_label") {
+	e.OK("operator", "workstream", "set", "default", "--adopt-label", "")
+	if out := e.OK("pat", "workstream", "list", "--json"); strings.Contains(out, "adopt_label") {
 		t.Fatal(out)
 	}
-	if out, code := e.adoptionCommand(adoptionPRs{}, "poll", "--adopt-repo", "bad"); code != 2 || !strings.Contains(out, "--adopt-repo") {
+	if out, code := adoptionCommand(e, adoptionPRs{}, "poll", "--adopt-repo", "bad"); code != 2 || !strings.Contains(out, "--adopt-repo") {
 		t.Fatal(code, out)
 	}
 }
 
 func TestAdoptionCLIBranchOnlySourceDoesNotUseGH(t *testing.T) {
-	e := newEnv(t)
-	backlog := e.file("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat", PRs: []string{"acme/app#12"}}}})
-	e.ok("pat", "backlog", "sync", backlog)
+	e := clienv.NewEnv(t)
+	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat", PRs: []string{"acme/app#12"}}}})
+	e.OK("pat", "backlog", "sync", backlog)
 	t.Setenv("PATH", t.TempDir())
-	if out, code := e.poll(branchPRs{}); code != 0 || strings.Contains(out, "recorded") {
+	if out, code := poll(e, branchPRs{}); code != 0 || strings.Contains(out, "recorded") {
 		t.Fatal(code, out)
 	}
 	var out, notes bytes.Buffer
-	code := cli.RunWithDeps(t.Context(), []string{"--server", "http://metronome.test", "github", "adopt", "acme/app#12"}, &out, &notes, cli.Deps{HTTP: e.http, GitHub: branchPRs{}})
+	code := cli.RunWithDeps(t.Context(), []string{"--server", "http://metronome.test", "github", "adopt", "acme/app#12"}, &out, &notes, cli.Deps{HTTP: e.HTTP, GitHub: branchPRs{}})
 	if code != 1 || !strings.Contains(notes.String(), "GitHub PR source is unavailable") {
 		t.Fatal(code, out.String(), notes.String())
 	}
 }
 
 func TestAdoptedTextBrief(t *testing.T) {
-	e := newEnv(t)
+	e := clienv.NewEnv(t)
 	pr := adoptablePR()
 	pr.HeadChecks = github.ChecksFailure
-	if out, code := e.adoptionCommand(adoptionPRs{12: pr}, "adopt", "acme/app#12"); code != 0 {
+	if out, code := adoptionCommand(e, adoptionPRs{12: pr}, "adopt", "acme/app#12"); code != 0 {
 		t.Fatal(code, out)
 	}
-	text := e.ok("sam", "next", "--runner", "example", "--slice", "I1.1")
+	text := e.OK("sam", "next", "--runner", "example", "--slice", "I1.1")
 	if !strings.Contains(text, "adopted:   PR acme/app#12 by pat on branch feature-x") || !strings.Contains(text, "bring it up to date with the branch's latest commits first, and ask if that is not clean") {
 		t.Fatal(text)
 	}
 }
 
 func TestGitHubPollAdoptsPlanItemWithItemCriteria(t *testing.T) {
-	e := newEnv(t)
-	e.intakeGitHubIssues(2, planIssueBody, linkedJSON, "--plan")
+	e := clienv.NewEnv(t)
+	intakeGitHubIssues(e, 2, planIssueBody, linkedJSON, "--plan")
 	pr := adoptablePR()
 	pr.Labels = nil
 	pr.HeadChecks = github.ChecksFailure
-	if out, code := e.adoptionCommand(adoptionPRs{12: pr}, "poll"); code != 0 || !strings.Contains(out, "adopted as I1") {
+	if out, code := adoptionCommand(e, adoptionPRs{12: pr}, "poll"); code != 0 || !strings.Contains(out, "adopted as I1") {
 		t.Fatal(code, out)
 	}
-	brief := decodeBrief(t, e.ok("sam", "next", "--runner", "example", "--slice", "I1.1", "--json"))
+	brief := decodeBrief(t, e.OK("sam", "next", "--runner", "example", "--slice", "I1.1", "--json"))
 	want := []any{"CSV has headers", "Dates use ISO format"}
 	if brief["claim"]["slice_id"] != "I1.1" || !reflect.DeepEqual(brief["slice"]["criteria"], want) || !reflect.DeepEqual(brief["item"]["criteria"], want) {
 		t.Fatal(brief)
 	}
-	if slices := e.board().Slices; len(slices) != 1 || slices[0].ID != "I1.1" || !reflect.DeepEqual(slices[0].Criteria, []string{"CSV has headers", "Dates use ISO format"}) {
+	if slices := e.Board().Slices; len(slices) != 1 || slices[0].ID != "I1.1" || !reflect.DeepEqual(slices[0].Criteria, []string{"CSV has headers", "Dates use ISO format"}) {
 		t.Fatal(slices)
 	}
 }
 
 func TestGitHubPollAdoptsLabelAndSource(t *testing.T) {
-	e := newEnv(t)
-	e.ok("pat", "workstream", "create", "example")
-	e.ok("pat", "workstream", "set", "example", "--adopt-label", "metronome:adopt")
-	if out := e.ok("pat", "workstream", "list", "--json"); !strings.Contains(out, `"adopt_label": "metronome:adopt"`) {
+	e := clienv.NewEnv(t)
+	e.OK("pat", "workstream", "create", "example")
+	e.OK("pat", "workstream", "set", "example", "--adopt-label", "metronome:adopt")
+	if out := e.OK("pat", "workstream", "list", "--json"); !strings.Contains(out, `"adopt_label": "metronome:adopt"`) {
 		t.Fatal(out)
 	}
 	pr := adoptablePR()
 	prs := adoptionPRs{12: pr}
-	if out, code := e.adoptionCommand(prs, "poll", "--adopt-repo", "acme/app"); code != 0 || !strings.Contains(out, "adopted as I1") || !strings.Contains(out, "ready-for-review") {
+	if out, code := adoptionCommand(e, prs, "poll", "--adopt-repo", "acme/app"); code != 0 || !strings.Contains(out, "adopted as I1") || !strings.Contains(out, "ready-for-review") {
 		t.Fatal(code, out)
 	}
-	if out, code := e.adoptionCommand(prs, "poll", "--adopt-repo", "acme/app"); code != 0 || strings.Contains(out, "recorded") {
+	if out, code := adoptionCommand(e, prs, "poll", "--adopt-repo", "acme/app"); code != 0 || strings.Contains(out, "recorded") {
 		t.Fatal(code, out)
 	}
 	draft := adoptablePR()
@@ -274,34 +275,34 @@ func TestGitHubPollAdoptsLabelAndSource(t *testing.T) {
 	source.HeadRef = "source-x"
 	source.Labels = nil
 	prs[14] = source
-	backlog := e.file("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "sam", PRs: []string{"acme/app#13", "acme/app#14"}}}})
-	e.ok("sam", "backlog", "sync", backlog)
-	if out, code := e.adoptionCommand(prs, "poll"); code != 0 || !strings.Contains(out, "acme/app#14 adopted as I2") {
+	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "sam", PRs: []string{"acme/app#13", "acme/app#14"}}}})
+	e.OK("sam", "backlog", "sync", backlog)
+	if out, code := adoptionCommand(e, prs, "poll"); code != 0 || !strings.Contains(out, "acme/app#14 adopted as I2") {
 		t.Fatal(code, out)
 	}
-	if board := e.board(); board.Slices[1].PR.Number != 14 || board.Slices[1].Status != flow.SliceInReview || board.Items[1].Owner != "sam" {
+	if board := e.Board(); board.Slices[1].PR.Number != 14 || board.Slices[1].Status != flow.SliceInReview || board.Items[1].Owner != "sam" {
 		t.Fatal(board)
 	}
 	source.Reviews = []github.Review{{ID: "review-1", Author: "sam", State: github.ReviewChangesRequested, CommitSHA: "abc", SubmittedAt: time.Now()}}
-	if out, code := e.adoptionCommand(prs, "poll"); code != 0 || !strings.Contains(out, "changes requested") {
+	if out, code := adoptionCommand(e, prs, "poll"); code != 0 || !strings.Contains(out, "changes requested") {
 		t.Fatal(code, out)
 	}
-	text := e.ok("sam", "next", "--runner", "example", "--slice", "I2.1", "--json")
+	text := e.OK("sam", "next", "--runner", "example", "--slice", "I2.1", "--json")
 	if !strings.Contains(text, `"adopted": {`) || !strings.Contains(text, `"branch": "source-x"`) {
 		t.Fatal(text)
 	}
-	e.ok("sam", "drop", "R1")
+	e.OK("sam", "drop", "R1")
 	source.HeadSHA = "def"
 	source.HeadAuthor = "pat"
-	if out, code := e.adoptionCommand(prs, "poll"); code != 0 || !strings.Contains(out, "fixed outside a run") {
+	if out, code := adoptionCommand(e, prs, "poll"); code != 0 || !strings.Contains(out, "fixed outside a run") {
 		t.Fatal(code, out)
 	}
 	source.State = github.PRMerged
 	source.MergedBy = "pat"
-	if out, code := e.adoptionCommand(prs, "poll"); code != 0 || !strings.Contains(out, "merged by pat") {
+	if out, code := adoptionCommand(e, prs, "poll"); code != 0 || !strings.Contains(out, "merged by pat") {
 		t.Fatal(code, out)
 	}
-	if board := e.board(); board.Items[1].Status != flow.ItemDone {
+	if board := e.Board(); board.Items[1].Status != flow.ItemDone {
 		t.Fatal(board.Items)
 	}
 }
@@ -309,15 +310,15 @@ func TestGitHubPollAdoptsLabelAndSource(t *testing.T) {
 func TestGitHubAdoptRefusesInvalidHeadMetadata(t *testing.T) {
 	for _, head := range []string{"", "example/", "/app", "example/..", "example/app/extra"} {
 		t.Run(head, func(t *testing.T) {
-			cfg := operatedConfig()
+			cfg := clienv.OperatedConfig()
 			cfg.Forks = map[string]string{"acme/app": "example/app"}
-			e := newEnvWithConfig(t, store.NewMemory(), nil, cfg)
+			e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
 			pr := adoptablePR()
 			pr.HeadRepo, pr.CrossRepository = head, true
-			before := e.board()
-			out, code := e.adoptionCommand(adoptionPRs{12: pr}, "adopt", "acme/app#12")
-			if code != 1 || !strings.Contains(out, "missing or invalid head repository") || !reflect.DeepEqual(e.board(), before) {
-				t.Fatal(code, out, e.board())
+			before := e.Board()
+			out, code := adoptionCommand(e, adoptionPRs{12: pr}, "adopt", "acme/app#12")
+			if code != 1 || !strings.Contains(out, "missing or invalid head repository") || !reflect.DeepEqual(e.Board(), before) {
+				t.Fatal(code, out, e.Board())
 			}
 		})
 	}
@@ -328,7 +329,7 @@ func TestSignedInGitHubAdoptDoesNotReportGitHubFacts(t *testing.T) {
 	for _, actor := range []string{"sam", "pat", "operator", "visitor", "lee"} {
 		for _, checks := range []github.Checks{github.ChecksSuccess, github.ChecksFailure} {
 			t.Run(actor+"/"+string(checks), func(t *testing.T) {
-				cfg := operatedConfig()
+				cfg := clienv.OperatedConfig()
 				cfg.SignIn = true
 				storage := store.NewMemory()
 				engine, err := flow.NewEngine(t.Context(), cfg, storage, nil)

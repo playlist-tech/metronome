@@ -28,8 +28,8 @@ func TestMCPCollaborators(t *testing.T) {
 				}
 				var posts atomic.Int32
 				var changedActor atomic.Bool
-				transport := env.http.Transport
-				env.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				transport := env.HTTP.Transport
+				env.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if changedActor.Load() && req.URL.Path == "/v1/whoami" {
 						req.Header.Set("X-Metronome-Actor", "lee")
 					}
@@ -73,7 +73,7 @@ func TestMCPCollaborators(t *testing.T) {
 					options.caps.Elicitation.URL = &mcp.URLElicitationCapabilities{}
 				}
 				before := eng.LastSeq()
-				peer := startMCPWith(t, env.deps(), options, mcpArgs("pat", "--write")...)
+				peer := startMCPWith(t, env.Deps(), options, mcpArgs("pat", "--write")...)
 				args := map[string]any{"workstream": "team", "actor": "sam"}
 				if variant == "missing" {
 					args["workstream"] = "missing"
@@ -122,7 +122,7 @@ func TestMCPCollaboratorNonce(t *testing.T) {
 				if _, err := eng.CreateWorkstream(t.Context(), "pat", "", "team", flow.PartialLimits{}); err != nil {
 					t.Fatal(err)
 				}
-				peer := startMCPWith(t, env.deps(), mcpClientOptions{disableMRTR: true, caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}}, mcpArgs("pat", "--write")...)
+				peer := startMCPWith(t, env.Deps(), mcpClientOptions{disableMRTR: true, caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}}, mcpArgs("pat", "--write")...)
 				before := eng.LastSeq()
 				params := &mcp.CallToolParams{Name: action + "_collaborator", Arguments: map[string]any{"workstream": "team", "actor": "sam"}}
 				first, err := peer.session.CallTool(t.Context(), params)
@@ -178,7 +178,7 @@ func TestMCPCollaboratorRemovalAfterCollision(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	peer := startMCPWith(t, env.deps(), mcpClientOptions{caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}, elicit: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	peer := startMCPWith(t, env.Deps(), mcpClientOptions{caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}, elicit: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
 	}}, mcpArgs("pat", "--write")...)
 	peer.ok("remove_collaborator", map[string]any{"workstream": "team", "actor": "sam"}, nil)
@@ -194,21 +194,21 @@ func TestWorkstreamCollaboratorsCLI(t *testing.T) {
 	if _, err := eng.CreateWorkstream(t.Context(), "pat", "", "team", flow.PartialLimits{}); err != nil {
 		t.Fatal(err)
 	}
-	env.ok("pat", "workstream", "collaborators", "list", "team")
-	env.ok("pat", "workstream", "collaborators", "add", "team", "sam")
-	env.ok("pat", "workstream", "collaborators", "add", "team", "lee")
-	if got := env.ok("pat", "workstream", "collaborators", "list", "team"); got != "lee\nsam\n" {
+	env.OK("pat", "workstream", "collaborators", "list", "team")
+	env.OK("pat", "workstream", "collaborators", "add", "team", "sam")
+	env.OK("pat", "workstream", "collaborators", "add", "team", "lee")
+	if got := env.OK("pat", "workstream", "collaborators", "list", "team"); got != "lee\nsam\n" {
 		t.Fatal(got)
 	}
-	if got := env.ok("pat", "workstream", "show", "team"); !strings.Contains(got, "Collaborators: lee, sam") {
+	if got := env.OK("pat", "workstream", "show", "team"); !strings.Contains(got, "Collaborators: lee, sam") {
 		t.Fatal(got)
 	}
-	if got := env.ok("pat", "workstream", "show", "team", "--json"); !strings.Contains(got, `"collaborators"`) {
+	if got := env.OK("pat", "workstream", "show", "team", "--json"); !strings.Contains(got, `"collaborators"`) {
 		t.Fatal(got)
 	}
-	env.ok("pat", "workstream", "collaborators", "remove", "team", "sam")
+	env.OK("pat", "workstream", "collaborators", "remove", "team", "sam")
 	for _, args := range [][]string{{"workstream", "collaborators"}, {"workstream", "collaborators", "add", "team"}, {"workstream", "collaborators", "list", "team", "sam"}} {
-		if out, code := env.run("pat", args...); code != 2 {
+		if out, code := env.Run("pat", args...); code != 2 {
 			t.Fatal(code, out)
 		}
 	}
@@ -222,8 +222,8 @@ func TestMCPCollaboratorUnsafeInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	var forms, posts atomic.Int32
-	transport := env.http.Transport
-	env.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	transport := env.HTTP.Transport
+	env.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.Method == "POST" {
 			posts.Add(1)
 		}
@@ -231,7 +231,7 @@ func TestMCPCollaboratorUnsafeInput(t *testing.T) {
 	})
 	args := mcpArgs("pat", "--write")
 	args[1] = "http://127.0.0.1"
-	peer := startMCPWith(t, env.deps(), mcpClientOptions{caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}, elicit: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	peer := startMCPWith(t, env.Deps(), mcpClientOptions{caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}, elicit: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		forms.Add(1)
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
 	}}, args...)
