@@ -29,6 +29,7 @@ type ReleaseSettings struct {
 	RolloutPersonTiers string `json:"rollout_person_tiers,omitempty"`
 	CleanupSoak        string `json:"cleanup_soak,omitempty"`
 	DeployRetryLimit   int    `json:"deploy_retry_limit"`
+	DeployAutoRunAgain bool   `json:"deploy_auto_run_again,omitempty"`
 }
 
 func (p ReleaseSettings) Validate() error {
@@ -52,6 +53,7 @@ type PartialReleaseSettings struct {
 	RolloutPersonTiers *string `json:"rollout_person_tiers,omitempty"`
 	CleanupSoak        *string `json:"cleanup_soak,omitempty"`
 	DeployRetryLimit   *int    `json:"deploy_retry_limit,omitempty"`
+	DeployAutoRunAgain *bool   `json:"deploy_auto_run_again,omitempty"`
 }
 
 func (p PartialReleaseSettings) Validate() error {
