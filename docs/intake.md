@@ -254,6 +254,14 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   one delivers; a streak that clears and fires again within those 24 hours waits for them too. Its notification's `link` is the
   board page of the item the slice or item belongs to, `item_id` stays empty and `opened_item` false. With
   `open_item` on, a streak that opened a Backlog item links to that item instead.
+  A [`no_runner`](configuration.md#no-runner) finding, off by default and inherited from
+  `workstream_defaults.flow_health` like the other checks, fires for a queued or parked slice with no unmet
+  dependency, hold or open ask that no Execute dispatcher or checked-in runner could claim, for example a parked
+  unassigned slice when every Execute dispatcher takes assigned work only. A full stage, a paused dispatcher and
+  the workstream's own WIP limits never make it fire, and it does not read the stall timeout. It is keyed by the
+  blocking slice, so one blocker is one finding however many slices wait behind it, and it is held, retried and
+  cleared like a stage-age finding. Its notification's `link` is the workstream's board, or the Backlog item it
+  opened when `open_item` is on.
 
 ### Migrate open items to a stored source
 
