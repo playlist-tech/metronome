@@ -592,8 +592,8 @@ func (p *featureFlagProvider) releaseCleanupItems() []string {
 	return refs
 }
 
-// createdFlagInARelease creates new-checkout for ACME-1 before or after REL1 exists, rolls REL1 out to everyone and
-// finishes the created flag's cleanup item.
+// createdFlagInARelease creates new-checkout for ACME-1 before or after REL1 exists and rolls REL1 out to everyone, so
+// the created flag's cleanup item is ready.
 func createdFlagInARelease(t *testing.T, createFirst bool) (*featureFlagProvider, string) {
 	t.Helper()
 	p := createFlagProvider(t, "staging")
