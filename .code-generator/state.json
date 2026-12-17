@@ -54,7 +54,7 @@
    "fixes": "R7/A8 restated as a package-internal promoteDraft test (review hold, merge ask) asserting one not-eligible clear post, no promoter calls; Assumption 13 records builder evidence; draft_promotion_internal_test.go added to files and to A9's lines-only check",
    "traceability": "pass: R1:A1,A3 R2:A2,A3 R3:A4 R4:A5,A10 R5:A6 R6:A7 R7:A8 R8:A9 R9:A11 R10:A12",
    "grounding": "pass: review_hold.go:151, poll.go:567/:610, merge.go:492, draft_promotion.go:92-94, draft_promotion_internal_test.go TestPromoteDraftEligibility/eligibleDraftSlice, Poller.Client poll.go:37 verified",
-   "review": "pending"
+   "review": "APPROVE (task-309d9d9a): no blocking; minor \u2014 'holds recorded only off drafts' not independently verified, A8 valid either way"
   }
  ],
  "spec_reopened": true,
@@ -69,6 +69,15 @@
    "action": "spec-issue",
    "levels_reached": [],
    "note": "A8(a)/(b) unreachable in a full poll round on a draft PR (endReviewHold clears holds first; merge asks only off pr_open); nothing committed, branch at c22b99c"
+  },
+  {
+   "repo": "playlist-tech/metronome",
+   "task": "task-e0c454ad",
+   "branch": "code-generator/cg-8975b245-metronome",
+   "dependsOn": "",
+   "deadline": "2026-12-17T05:08:29Z",
+   "result": "running",
+   "restart_after": "spec reopen"
   }
  ],
  "pull_requests": []
