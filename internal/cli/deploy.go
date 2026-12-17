@@ -202,6 +202,28 @@ func (a *app) deployPublisherRound(ctx context.Context, workstream, publisher st
 	return err
 }
 
+func (a *app) featureFlagPublisherRound(ctx context.Context, eng *flow.Engine, workstream, publisher string, cmd instance.RegisteredCommand, params []string) error {
+	env, err := a.providerChildEnv(ctx, cmd.GitHubOwner, githubKind(cmd.GitHubPermissions), cmd.Command, "", "METRONOME_WORKSTREAM="+workstream, "METRONOME_PUBLISHER="+publisher)
+	if err != nil {
+		return err
+	}
+	credential := ""
+	if cmd.CredentialEnv != "" {
+		if credential = a.serveGetenv(cmd.CredentialEnv); strings.TrimSpace(credential) == "" {
+			return fmt.Errorf("feature_flag credential %s is empty or unset; nothing ran", cmd.CredentialEnv)
+		}
+	}
+	actor := cmd.Actor
+	if actor == "" {
+		actor = flow.SystemActor
+	}
+	provider := flow.FeatureFlagProvider{Name: cmd.Name, CredentialEnv: cmd.CredentialEnv, Actions: flow.FeatureFlagActions}
+	run := instance.FeatureFlagCommand(ctx, cmd.Command, cmd.CredentialEnv, append(withoutMetronomeCredentials(env), params...), instance.FeatureFlagTimeout)
+	reported, err := eng.RunFeatureFlags(ctx, actor, workstream, provider, credential, run)
+	fmt.Fprintf(a.out, "%d feature_flag action(s) reported\n", reported)
+	return err
+}
+
 func (a *app) runDeployAdapter(ctx context.Context, runner, workstream, item string, command, env []string) error {
 	claim, brief, runCtx, err := a.claimDeploy(ctx, runner, workstream, item)
 	if err != nil {

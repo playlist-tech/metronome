@@ -2702,7 +2702,7 @@ func (d *decider) tick() {
 			parked[it.ID] = true
 			// The held ask stays open; any other ask on the item goes with the parked work.
 			for _, other := range d.s.openFlagsFor(f.Subject) {
-				if other.ID == f.ID || d.s.itemAskHolds(other, d.now) || other.UnconfirmedRemote != nil || other.DroppedPR != nil || d.closedFlags[other.ID] {
+				if other.ID == f.ID || d.s.itemAskHolds(other, d.now) || other.UnconfirmedRemote != nil || other.DroppedPR != nil || d.closedFlags[other.ID] || d.s.featureFlagConfirmAsk(other.ID) {
 					continue
 				}
 				if it.Amend != nil && it.AutoApproval != nil && it.AutoApproval.NoticeID == other.ID {
@@ -2891,9 +2891,10 @@ func (d *decider) raiseFlagUntil(subject Subject, ask AskType, owner, question s
 	return id
 }
 
+// closeOpenFlags leaves a feature_flag confirmation open: the item goes on, and only a drop stops the action.
 func (d *decider) closeOpenFlags(subject Subject, ask AskType, answer string) {
 	for _, f := range d.s.openFlagsFor(subject) {
-		if f.UnconfirmedRemote != nil || f.DroppedPR != nil || d.closedFlags[f.ID] || (ask != "" && f.Ask != ask) {
+		if f.UnconfirmedRemote != nil || f.DroppedPR != nil || d.closedFlags[f.ID] || (ask != "" && f.Ask != ask) || d.s.featureFlagConfirmAsk(f.ID) {
 			continue
 		}
 		d.markClosed(f.ID)

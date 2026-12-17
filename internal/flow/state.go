@@ -491,6 +491,7 @@ type Slice struct {
 	ReplyAsks           []Flag `json:"reply_asks,omitempty"`
 	LastReplyAskID      string `json:"last_reply_ask_id,omitempty"`
 	HoldAsks            []Flag `json:"hold_asks,omitempty"`
+	FeatureFlagHold     string `json:"feature_flag_hold,omitempty"`
 	ReviewAskHead       string `json:"review_ask_head,omitempty"`
 
 	ReviewCommands  []RecordedCommand `json:"review_commands,omitempty"`
@@ -787,6 +788,7 @@ type State struct {
 	Handoffs          map[string]*Handoff        `json:"handoffs"`
 	Proposals         map[string]*Proposal       `json:"-"`
 	PlannedReleases   map[string]*PlannedRelease `json:"planned_releases,omitempty"`
+	FeatureFlagRuns   map[string]*FeatureFlagRun `json:"feature_flag_runs,omitempty"`
 
 	personSettings  map[string]PersonSettings
 	slackDigests    map[string]slackDigestBasis
@@ -1309,7 +1311,7 @@ func (s *State) claimableByPriority(runner string, assigned bool) []*Slice {
 	count := 0
 	for _, sl := range s.Slices {
 		if sl.claimable() && assignmentBlock(s.Items[sl.ItemID], runner, assigned) == "" &&
-			len(s.waitsOnItems(sl)) == 0 && len(s.holdAsks(sl)) == 0 {
+			len(s.waitsOnItems(sl)) == 0 && s.featureFlagHold(sl.ItemID) == nil && len(s.holdAsks(sl)) == 0 {
 			queues[sl.Workstream] = append(queues[sl.Workstream], sl)
 			count++
 		}

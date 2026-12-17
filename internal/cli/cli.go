@@ -1583,6 +1583,9 @@ func sliceStatus(sl flow.Slice, incomplete bool) string {
 	if hold := flow.HoldMessage(sl.HoldAsks); hold != "" {
 		parts = append(parts, hold)
 	}
+	if sl.FeatureFlagHold != "" {
+		parts = append(parts, sl.FeatureFlagHold)
+	}
 	if len(parts) > 0 {
 		return string(sl.Status) + " (" + strings.Join(parts, "; ") + ")"
 	}

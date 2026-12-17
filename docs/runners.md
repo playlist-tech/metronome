@@ -3608,8 +3608,17 @@ jq -n --arg url "$url" '{verdict:"done",summary:"The deploy workflow succeeded",
 ```
 
 A stored publisher with `stage` set to `feature_flag` binds its registered command as the workstream's feature
-flag provider instead, with the same credential declarations. It starts no loop; see
-[feature flag providers](configuration.md#feature-flag-providers).
+flag provider instead, with the same credential declarations plus `credential_env`, the variable naming the
+provider's own credential. Each round runs the workstream's queued feature_flag actions through that command,
+one request per run: the request is at `METRONOME_FEATURE_FLAG_REQUEST`, the command writes one result to
+`METRONOME_FEATURE_FLAG_FILE` and exits zero, and it gets `METRONOME_STAGE=feature_flag`, its params, the
+publisher's `GH_TOKEN`, and its credential under `credential_env`, never Metronome credentials. Its stdout and
+stderr are discarded. A nonzero exit, a run over 2 minutes, or a missing or unreadable result fails the action.
+Each result is reported under the request ID `metronome-feature-flag-ID-report`, as a deploy report is, so a
+retried report replays; a round interrupted before its report, for example by shutdown, runs the action again with
+the same idempotency key. A round whose `credential_env` is empty or unset runs nothing. Dropping an item stops its actions that have not
+started without calling the command; one whose command is already running finishes and reports. A failed action raises one ask to the item owner and never runs again. See
+[feature flag providers](configuration.md#feature-flag-providers) and SPEC.md, "feature_flag provider run".
 
 ### Record a deploy by hand
 
@@ -3632,7 +3641,8 @@ card on Done, opens a confirmation that calls the route above as that person, un
 Without a board session, the board shows the status only; record the deploy with the command, route or MCP tool
 above. See [Finishing from the board](board-stages.md#finishing-from-the-board).
 
-`deploy_started`, `deploy_claimed`, `deploy_reported`, `deploy_recorded`, `deploy_fix_forward`, `deploy_revert` and `item_rollout_updated` are forward-only events: an older
+`deploy_started`, `deploy_claimed`, `deploy_reported`, `deploy_recorded`, `deploy_fix_forward`, `deploy_revert`, `item_rollout_updated`,
+`feature_flag_queued` and `feature_flag_reported` are forward-only events: an older
 binary cannot replay a log that contains them.
 
 ## Rules for agents

@@ -5001,8 +5001,8 @@ The board's next-step line for a failed release shows the `answer --choice` comm
 A feature_flag provider is an adapter for the feature flag system a workstream already uses, in the same style as
 the deploy adapter: one JSON request in and exactly one structured JSON result out. The name is `feature_flag`
 throughout, because `flag` already means an ask. Registration, settings and gating are in
-[feature_flag settings, registration and gating](#feature_flag-settings-registration-and-gating); nothing runs a
-provider command yet.
+[feature_flag settings, registration and gating](#feature_flag-settings-registration-and-gating), and how an action
+runs is in [feature_flag provider run](#feature_flag-provider-run).
 
 - Actions: exactly four, `create`, `read`, `change` and `archive`. A provider declares the subset it supports
   (at least one, each once). Asking for an action outside that subset never reaches the provider and has no side
@@ -5035,13 +5035,19 @@ provider command yet.
   `github_owner`, `github_permissions` and `params` as for any publisher. A workstream owner or operator binds it
   with a stored publisher whose `stage` is `feature_flag` (`metronome publisher add NAME PUBLISHER --command
   COMMAND --stage feature_flag`). A workstream binds at most one such publisher, paused or not; it names the
-  command and cannot register or change it. A `feature_flag` publisher starts no scheduled loop and reads no
-  transition stream. Its credential stays in the command's environment and is never given to a stage agent or a
-  run credential.
+  command and cannot register or change it. The command names its credential with `credential_env` (a `publish`
+  command only, an unreserved environment variable such as `ACME_FLAGS_TOKEN`). `serve` captures that variable like
+  its other secrets, so no other child process inherits it, and hands it only to the provider command; it is never
+  given to a stage agent or a run credential. A `feature_flag` publisher runs a loop on its `every` schedule that
+  runs queued actions and reads no transition stream.
 - Settings: `feature_flag.ACTION.enabled`, `.at`, `.environments`, `.confirm` and `.dependents_wait` for each of
   `create`, `read`, `change` and `archive`. Every action is off by default and each is turned on separately. `at`
-  is the existing workflow point where the action runs (`refine`, `plan`, `execute`, `test`, `review`, `deploy`
-  or `release`) and is required when the action is on. `environments` lists at most 20 environment names
+  is the existing workflow point where the action runs and is required when the action is on: `plan_approved`,
+  `slice_started`, `slice_merged`, `deploy_finished`, `rollout_step` or `release_finished` for `create`, `read` and
+  `change`, and `cleanup_deployed` for `archive`. The stage names `at` took before (`refine`, `plan`, `execute`, `test`,
+  `review`, `deploy` and `release`) are still accepted everywhere, including logs and
+  `workstream_defaults`, but name no workflow point, so such an action runs nowhere, as before, until `at` names one.
+  `environments` lists at most 20 environment names
   (lowercase workstream-name format, each once) and matches exactly, so production is reached only when it is
   listed. `confirm` says a person confirms first, and `dependents_wait` says dependent work waits for the action.
   No stage or board column is added.
@@ -5061,3 +5067,57 @@ provider command yet.
   credentials cannot call a provider.
 - With no provider bound or every action off, a workstream behaves exactly as before.
   `workstream_feature_flag_set` and `feature_flag_refused` are forward-only.
+
+### feature_flag provider run
+
+- Workflow points: an action runs when its item reaches the point its `at` names. `plan_approved` is the item's
+  plan being approved (each approved proposal is an occurrence); `slice_started` and `slice_merged` are each of the
+  item's slices first being claimed for Execute and having its PR merge; `deploy_finished` is a done deploy result or a
+  deploy recorded by hand (each deploy attempt is an occurrence); `rollout_step` is each step of the item's planned
+  release starting its observation window; `release_finished` is the item's Release finishing, or its planned
+  release being signed off. `archive` runs at `cleanup_deployed`: the flag cleanup item filed for a planned release
+  finishing, which is when its work has merged and, with Deploy on, deployed. No stage and no board column is added.
+- What runs: the action is queued once per occurrence and per listed environment, as `feature_flag_queued` with an
+  ID (`FF1`, ...) and the idempotency key `metronome/WORKSTREAM/SCOPE/ACTION/POINT/OCCURRENCE/ENVIRONMENT`, where
+  the scope is the planned release for rollout steps and a signed-off release, and the item otherwise. The request
+  names the item's rollout `flag` (or its planned release's flag) as `key` and the publisher's `project` param;
+  `change` turns the flag on. An item with no flag named queues nothing. Release-scoped actions belong to the
+  release's first live member item, including `release_finished` when a planned release is signed off. Actions are queued only while the workstream binds a provider.
+- Running: the publisher's loop runs each queued action through the registered command, the same registered-command
+  path as a deploy adapter: the request is written to `METRONOME_FEATURE_FLAG_REQUEST`, the command writes one
+  result to `METRONOME_FEATURE_FLAG_FILE` and exits zero, with its credential under `credential_env`, its params and
+  GitHub token as for any publisher, no Metronome credentials, and its output discarded. A command that exits
+  nonzero, runs past 2 minutes or writes no result fails. Gating runs first, so a refused action never reaches
+  the command; the refusal is recorded on its `feature_flag_reported` event as `refused`. A round whose
+  `credential_env` is empty or unset runs nothing and leaves its actions queued, and a round stopped by shutdown or a
+  publisher change reports nothing for the action it was running. Dropping an item, or withdrawing its approved plan for a `plan_approved` action, stops every action of it not yet
+  reported, whether it waits on a confirmation, was already confirmed or needs none, recorded as stopped because the
+  item was dropped and raising no ask; such an action never reaches the command. An action whose command has
+  already started when the item is dropped finishes and reports the command's own result.
+- Confirm first: with `confirm` on, the item owner gets a decide ask before the provider is called, and the action
+  waits until a person answers. With sign-in on, only the item owner with an active workstream role can answer it,
+  as with release sign-off, and like release sign-off it is answered on the board, not from Slack. A production change (`create`, `change` or `archive` in `production`) asks the
+  same way unless the workstream or `workstream_defaults` explicitly sets `confirm` to false. Only answering
+  `confirm` runs it. Any other answer is a decline, recorded with who answered. While the item goes on (a deploy
+  recorded by hand, a release signed off), the ask stays open and the
+  action stays queued. Dropping the item closes the ask and stops the action, recorded as stopped because the item
+  was dropped, not as a decline. Withdrawing or sending back the approved plan does the same for the actions that
+  plan's approval queued (`plan_approved`), recorded as stopped because the plan was withdrawn, so the item can be
+  planned again with no ask left over; actions at other points are untouched, and the next approval queues its own. An ask that closes any other way stops it as closed without an answer. A stopped
+  action is reported failed. The
+  ask is an ordinary item ask, so stages that already wait on an item's open asks, such as Deploy and Release
+  claims, wait for it too.
+- Dependents wait: with `dependents_wait` on, the item's queued slices and items that list it in `After:` wait,
+  shown as `waiting for feature_flag FF1 ...`, until the action reports done, or, after a failure, until its ask is
+  closed. An action not yet reported holds nothing while the workstream binds no unpaused provider, because nothing
+  could report it. With it off, dependent work proceeds.
+- Run once: an action is reported once, as `feature_flag_reported`, under the request ID
+  `metronome-feature-flag-ID-report`, so a retried report replays and a second report is refused. A run interrupted
+  before its report runs again with the same idempotency key, so the provider applies it once.
+- Failure: a failed, unsupported, refused, timed-out, mismatched, incomplete or unreadable result, or a stopped
+  confirmation, is recorded failed and raises exactly one decide ask to the item owner naming the action, the flag,
+  the environment and the summary. A failed action does not run again, and repeats add no ask.
+- Record: `feature_flag_queued` and `feature_flag_reported` record who queued and reported the action and when,
+  the provider, the result and who confirmed it. The credential appears in no event, log line, ask or brief.
+  `feature_flag_queued` and `feature_flag_reported` are forward-only events: an older binary cannot replay a log
+  that contains them, and a log written before them replays unchanged.

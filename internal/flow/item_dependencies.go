@@ -47,6 +47,9 @@ func (s *State) resolveItems(it *Item, refs []string) []ItemDependency {
 			default:
 				dep.Waiting = true
 			}
+			if run := s.featureFlagHold(target.ID); run != nil && !dep.Waiting && dep.Reason == "" {
+				dep.Waiting, dep.Reason = true, featureFlagHoldReason(run)
+			}
 		}
 		deps = append(deps, dep)
 	}
@@ -138,6 +141,12 @@ func (s *State) blockMessage(sl *Slice, detailed bool) string {
 		} else {
 			hold += "held: waiting for a re-run of the failed checks"
 		}
+	}
+	if run := s.featureFlagHold(sl.ItemID); run != nil {
+		if hold != "" {
+			hold += ", "
+		}
+		hold += "held: " + featureFlagHoldReason(run)
 	}
 	if wait != "" && hold != "" {
 		return wait + ", " + hold
@@ -300,6 +309,9 @@ func (s *State) SliceView(id string) Slice {
 	if sl.Status == SliceQueued || sl.Status == SliceStalled {
 		sl.WaitsOnItems = s.waitsOnItems(&sl)
 		sl.HoldAsks = s.holdAsks(&sl)
+		if run := s.featureFlagHold(sl.ItemID); run != nil {
+			sl.FeatureFlagHold = featureFlagHoldReason(run)
+		}
 	}
 	return sl
 }
