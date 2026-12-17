@@ -346,11 +346,15 @@ func (s *State) stepCycle(sl *Slice, e Event, head string, success bool, reason,
 		c.move(CyclePhaseFixingBaseConflicts)
 	case EvReworkCleared:
 		// A rework cleared at the same head emits no pr_opened: the slice is back to pr_open with no rework pending,
-		// so a rework run it was in, or one a hold interrupted, ends and the slice waits on CI again.
+		// so a rework run it was in, or one a hold interrupted, ends. Clearing leaves the recorded checks result alone
+		// and the poller reports checks only when that result changes, so with checks already green at this head no
+		// checks_completed follows: the slice goes back to plain waiting rather than to waiting on CI.
 		if head != c.head {
 			return
 		}
 		switch {
+		case reworkRun(c.track) && sl.PR != nil && sl.PR.HeadSHA == head && sl.PR.ChecksRecorded && sl.PR.ChecksGreen:
+			c.move(CyclePhaseWaiting)
 		case reworkRun(c.track):
 			c.move(CyclePhaseWaitingOnCI)
 		case reworkRun(c.interrupted):

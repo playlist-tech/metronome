@@ -341,13 +341,54 @@ func TestCycleTimeConflictReworkCountsAsFixingBaseConflicts(t *testing.T) {
 	if sl := h.slice(id); sl.Status != flow.SlicePROpen || sl.Rework {
 		t.Fatalf("clear at head must leave the slice open with no rework for this test to mean anything: %+v", sl)
 	}
+	// No checks result is recorded at sha-1 yet, so the checks are still pending: the clear goes back to waiting on CI
+	// and the first checks report, a change from no result, ends it.
 	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseWaitingOnCI {
-		t.Fatalf("a rework cleared at the same head must leave the rework run: %+v", c)
+		t.Fatalf("a rework cleared at the same head with checks pending must wait on CI: %+v", c)
 	}
 	h.clock.advance(9 * time.Minute)
 	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-1", true))
 	before := h.merge(id)
 	wantSplit(t, before, parts{ci: 11 * time.Minute, base: 5 * time.Minute})
+	h.eng = h.reload()
+	if got := sliceCycle(t, h.eng, id); !reflect.DeepEqual(got, before) {
+		t.Fatalf("replay derived a different measurement: %+v, want %+v", got, before)
+	}
+}
+
+func TestCycleTimeConflictReworkClearedWithGreenChecksBooksReviewAndMergeWaits(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("runner").SliceID
+	h.ok(h.eng.Submit(ctx(), "runner", "", h.slice(id).RunID, "metronome/"+id))
+	h.ok(h.eng.PROpened(ctx(), "github", "", id, "acme/app", 10, "sha-1"))
+	h.clock.advance(3 * time.Minute)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-1", true))
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.PRRework(ctx(), "github", "", id, "sha-1", flow.ResumeConflictsWithBase, "", flow.ReworkOutcome{}))
+	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseFixingBaseConflicts {
+		t.Fatalf("conflict rework did not start fixing base conflicts: %+v", c)
+	}
+	h.clock.advance(5 * time.Minute)
+	wantEventTypes(t, h.ok(h.eng.ClearConflictReworkAtHead(ctx(), "github", "", id, "acme/app", 10, "sha-1")), flow.EvReworkCleared)
+	if sl := h.slice(id); sl.Status != flow.SlicePROpen || sl.Rework || !sl.PR.ChecksRecorded || !sl.PR.ChecksGreen {
+		t.Fatalf("clear at head must leave the slice open, with no rework and green checks, for this test to mean anything: %+v", sl)
+	}
+	// The poller sends no checks_completed here: the recorded result is already green and the clear did not change it.
+	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseWaiting {
+		t.Fatalf("a rework cleared at the same head with green checks must not wait on CI: %+v", c)
+	}
+	h.clock.advance(2 * time.Minute)
+	h.ok(h.eng.ReadyForReview(ctx(), "github", "", id))
+	h.clock.advance(30 * time.Minute)
+	h.ok(h.eng.PRApproved(ctx(), "github", "", id, "sha-1", "rev"))
+	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseWaitingForMerge {
+		t.Fatalf("approval after a green same-head clear must wait for merge: %+v", c)
+	}
+	h.clock.advance(20 * time.Minute)
+	before := h.merge(id)
+	wantSplit(t, before, parts{ci: 3 * time.Minute, base: 5 * time.Minute, reviewer: 30 * time.Minute, merge: 20 * time.Minute, other: 3 * time.Minute})
 	h.eng = h.reload()
 	if got := sliceCycle(t, h.eng, id); !reflect.DeepEqual(got, before) {
 		t.Fatalf("replay derived a different measurement: %+v, want %+v", got, before)

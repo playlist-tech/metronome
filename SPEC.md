@@ -589,7 +589,9 @@ merge requirement.
     rather than overlap, because a slice carries one rework reason at a time and every run ends at the next head,
     and 6 and 7 follow the slice status, so they never overlap each other. When a base-red hold or an incomplete
     report clears, the clock returns to an open loop-guard ask, else to an incomplete report or base-red hold still
-    raised, else to the run the hold interrupted, and only otherwise to waiting on CI.
+    raised, else to the run the hold interrupted, and only otherwise to waiting on CI. A rework cleared at the same
+    head returns to waiting on CI only while that head has no green checks result recorded; with green checks
+    already recorded no new `checks_completed` follows, so the clock returns to the wait the slice status shows.
   - Values are whole seconds. Each part is truncated on its own and the residue goes to other, so the parts add up
     exactly to the whole-second time from open to merge.
   - Only a merged PR is measured. A merged PR is excluded, never given a zero split, when an event is missing or
