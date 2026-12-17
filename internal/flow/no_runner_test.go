@@ -258,3 +258,64 @@ func TestNoRunnerIgnoresThePlanGateAutoApproveNoticeButNotAGenuineAsk(t *testing
 		t.Fatalf("a genuine open ask did not suppress the finding: %+v", got)
 	}
 }
+
+func TestNoRunnerSkipsASliceHeldByAnUnreportedDependentsWaitFeatureFlagActionUntilItReports(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}, DependentsWait: new(true)},
+	})
+	p.h.ok(p.h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{NoRunner: flow.PartialFlowHealthCheck{Enabled: new(true)}}))
+	p.item("ACME-1")
+	approveFeatureFlagItem(p.h, "I1", 1)
+
+	var held flow.Slice
+	p.h.eng.View(func(s *flow.State) { held = s.SliceView("I1.1") })
+	if len(held.WaitsOnItems) != 0 || len(held.HoldAsks) != 0 || !strings.Contains(held.FeatureFlagHold, "waiting for feature_flag FF1 read") {
+		t.Fatalf("the slice is not held by the feature_flag action alone: waits %+v, asks %+v, hold %q", held.WaitsOnItems, held.HoldAsks, held.FeatureFlagHold)
+	}
+	if got := p.h.noRunnerFindings(); len(got) != 0 {
+		t.Fatalf("a slice held by an unreported dependents_wait action was reported as having no runner: %+v", got)
+	}
+
+	p.run()
+	p.h.eng.View(func(s *flow.State) { held = s.SliceView("I1.1") })
+	if held.FeatureFlagHold != "" {
+		t.Fatalf("the reported action still holds the slice: %q", held.FeatureFlagHold)
+	}
+	if got := p.h.noRunnerFindings(); len(got) != 1 || got[0].Key != "I1.1" || got[0].Summary != "ACME-1 slice 1 parked and unassigned, and the workstream has no Execute dispatcher" {
+		t.Fatalf("the slice was not reported once the action stopped holding it: %+v", got)
+	}
+}
+
+func TestNoRunnerSkipsSlicesHeldByAnItemDependencyOrAnOpenAskButReportsAnUnheldOne(t *testing.T) {
+	h := noRunnerHarness(t, nil)
+	h.intake(sourceItems(1, 2, 3)...)
+	h.approvedItem("I1", 1)
+	dependent := dependencySpecs(nil)
+	dependent[0].AfterItems = []string{"ACME-1"}
+	h.planWith("I2", dependent)
+	h.approvedItem("I3", 1)
+	if deps := itemDependencyView(h, "I2.1").WaitsOnItems; len(deps) != 1 {
+		t.Fatalf("I2.1 does not wait on ACME-1: %+v", deps)
+	}
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectSlice, ID: "I3.1"}, flow.AskAnswer, "Which target?", "pat"))
+
+	got := h.noRunnerFindings()
+	if len(got) != 1 || got[0].Key != "I1.1" || got[0].Summary != "ACME-1 slice 1 parked and unassigned, and the workstream has no Execute dispatcher" {
+		t.Fatalf("findings = %+v", got)
+	}
+}
+
+func TestNoRunnerSkipsAQueuedReworkSliceHeldByAHoldAsk(t *testing.T) {
+	h, id := conflictReworkHarness(t)
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{NoRunner: flow.PartialFlowHealthCheck{Enabled: new(true)}}))
+	if got := h.noRunnerFindings(); len(got) != 1 || got[0].Key != id {
+		t.Fatalf("an unheld queued rework slice was not reported: %+v", got)
+	}
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectSlice, ID: id}, flow.AskDecide, "Proceed?", "pat"))
+	if asks := itemDependencyView(h, id).HoldAsks; len(asks) != 1 {
+		t.Fatalf("the ask does not hold the slice: %+v", asks)
+	}
+	if got := h.noRunnerFindings(); len(got) != 0 {
+		t.Fatalf("a slice held by a hold ask was reported as having no runner: %+v", got)
+	}
+}

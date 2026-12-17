@@ -1863,7 +1863,8 @@ two common settings, so it is off unless `flow_health.no_runner.enabled` is on f
 writes no event of its own. A slice is checked while it is stalled or queued, and the finding calls it `parked`
 unless it is queued holding an Execute slot. It does not read the [stall timeout](../SPEC.md#12-status-of-defaults-and-open-items):
 a stalled slice is checked from the round it stalls. A slice is not checked while it waits on a slice or item
-dependency, while a hold ask, an amend hold, the rework loop guard or a rework stop holds it, while an ask on it
+dependency, while a hold ask, an amend hold, the rework loop guard, a rework stop or an unfinished
+[`dependents_wait`](#feature-flag-providers) feature flag action on its item holds it, while an ask on it
 or its item is open, while it or its item carries an [intentional wait](#intentional-waits) whose revisit date is
 still ahead, or when its item is done, dropped or was opened by flow health.
 

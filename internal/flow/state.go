@@ -1308,12 +1308,15 @@ func (s *State) itemsByPriority(include func(*Item) bool) []*Item {
 	return out
 }
 
+func (s *State) heldFromClaim(sl *Slice) bool {
+	return len(s.waitsOnItems(sl)) > 0 || s.featureFlagHold(sl.ItemID) != nil || len(s.holdAsks(sl)) > 0
+}
+
 func (s *State) claimableByPriority(runner string, assigned bool) []*Slice {
 	queues := map[string][]*Slice{}
 	count := 0
 	for _, sl := range s.Slices {
-		if sl.claimable() && assignmentBlock(s.Items[sl.ItemID], runner, assigned) == "" &&
-			len(s.waitsOnItems(sl)) == 0 && s.featureFlagHold(sl.ItemID) == nil && len(s.holdAsks(sl)) == 0 {
+		if sl.claimable() && assignmentBlock(s.Items[sl.ItemID], runner, assigned) == "" && !s.heldFromClaim(sl) {
 			queues[sl.Workstream] = append(queues[sl.Workstream], sl)
 			count++
 		}

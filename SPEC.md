@@ -694,7 +694,8 @@ event type. It fires for a slice that is queued or parked, read from the slice's
 (the summary says `queued` for one queued holding an Execute slot and `parked` otherwise), whose item is open and
 was not opened by flow health, when nothing gates the slice and nothing could claim it. Nothing gates it when it
 has no unmet slice or item dependency (it is the end of its own wait chain, see Blocker chains), no hold (a hold
-ask, an amend hold, the rework loop guard or a rework stop), no open ask on the slice or its item, and no
+ask, an amend hold, the rework loop guard, a rework stop or an unfinished `dependents_wait` feature_flag action
+on its item, see feature_flag provider run), no open ask on the slice or its item, and no
 intentional wait (below) on the slice or its item whose revisit date is still ahead. Something
 could claim it when an Execute-stage dispatcher of the workstream (stored, or in the instance file) or a runner
 that has checked in for Execute in the workstream or for every workstream would take it under the claim rules:
