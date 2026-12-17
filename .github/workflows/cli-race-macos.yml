@@ -57,7 +57,7 @@ jobs:
             while true; do
               echo "::group::internal/cli -race run ${run}/${runs} (attempt $((attempt + 1)))"
               set +e
-              go test -race -count=1 ./internal/cli 2>&1 | tee "${log}"
+              go test -race -count=1 ./internal/cli ./internal/climcp 2>&1 | tee "${log}"
               status=${PIPESTATUS[0]}
               set -e
               echo "::endgroup::"
