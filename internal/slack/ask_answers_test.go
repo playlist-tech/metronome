@@ -1131,3 +1131,34 @@ func TestSlackFailedDeployRevertPermissions(t *testing.T) {
 		})
 	})
 }
+
+func TestSlackRepeatedlyFailedDeployAskWithdrawsRunAgain(t *testing.T) {
+	f, ask := deployAskFixture(t, slackDeployFailed)
+	f.ok(f.engine.SetReleaseSettings(t.Context(), "pat", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{DeployRetryLimit: new(1)}))
+	recordAnswer(f, ask)
+	wire := newSocketWire(t, f)
+	if got := wire.bot.decide(t.Context(), f.engine, f.config, answerClick(t, ask)); got != "" {
+		t.Fatal(got)
+	}
+	body := receive(t, wire.ctx, wire.views)
+	view := string(body["view"])
+	if !strings.Contains(view, choiceInput) || !strings.Contains(view, `"value":"`+flow.DeployChoiceDeployDone+`"`) || strings.Contains(view, `"value":"`+flow.DeployChoiceRunAgain+`"`) {
+		t.Fatal("the modal still offers run-again", view)
+	}
+	before := f.engine.LastSeq()
+	principal := flow.SlackDecision{Team: "T123", User: "U123", Channel: "D123", TS: "123.0001"}
+	for _, choice := range []string{"", flow.DeployChoiceRunAgain} {
+		if _, err := f.engine.AnswerSlackAskChoice(t.Context(), "pat", ask.FlagID, ask.OwnedSeq, choice, "try again", principal); flow.CodeOf(err) != flow.CodeConflict || f.engine.LastSeq() != before {
+			t.Fatal("run-again was accepted after it was withdrawn", choice, err)
+		}
+	}
+	submit := choiceSubmission(t, openedHandle(t, body), flow.DeployChoiceDeployDone, "ran it by hand")
+	if got := wire.bot.decide(t.Context(), f.engine, f.config, submit); got != "" {
+		t.Fatal(got)
+	}
+	f.engine.View(func(s *flow.State) {
+		if s.Items["I1"].Status != flow.ItemDone {
+			t.Fatal(s.Items["I1"].Status)
+		}
+	})
+}

@@ -135,7 +135,7 @@ func (prs adoptionPRs) LabelledPRs(_ context.Context, _, label string) ([]github
 }
 
 func adoptablePR() *github.PullRequest {
-	return &github.PullRequest{Snapshot: github.Snapshot{Repo: "acme/app", Number: 12, HeadSHA: "abc", State: github.PROpen, HeadChecks: github.ChecksSuccess}, Title: "Export", Author: "pat", HeadRef: "feature-x", HeadRepo: "acme/app", Labels: []string{"metronome:adopt"}}
+	return &github.PullRequest{Snapshot: github.Snapshot{Repo: "acme/app", Number: 12, HeadSHA: "abc", State: github.PROpen, HeadChecks: github.ChecksSuccess, ChecksRead: true}, Title: "Export", Author: "pat", HeadRef: "feature-x", HeadRepo: "acme/app", Labels: []string{"metronome:adopt"}}
 }
 
 func (e *env) adoptionCommand(prs adoptionPRs, args ...string) (string, int) {

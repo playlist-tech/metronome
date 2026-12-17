@@ -28,6 +28,7 @@ type ReleaseSettings struct {
 	Finish             string `json:"finish,omitempty"`
 	RolloutPersonTiers string `json:"rollout_person_tiers,omitempty"`
 	CleanupSoak        string `json:"cleanup_soak,omitempty"`
+	DeployRetryLimit   int    `json:"deploy_retry_limit"`
 }
 
 func (p ReleaseSettings) Validate() error {
@@ -50,6 +51,7 @@ type PartialReleaseSettings struct {
 	Finish             *string `json:"finish,omitempty"`
 	RolloutPersonTiers *string `json:"rollout_person_tiers,omitempty"`
 	CleanupSoak        *string `json:"cleanup_soak,omitempty"`
+	DeployRetryLimit   *int    `json:"deploy_retry_limit,omitempty"`
 }
 
 func (p PartialReleaseSettings) Validate() error {
@@ -69,7 +71,7 @@ func (p PartialReleaseSettings) Check() (string, error) {
 	return validReleaseSettings(p)
 }
 
-var defaultReleaseSettings = ReleaseSettings{ClaimTiers: "2_and_3"}
+var defaultReleaseSettings = ReleaseSettings{ClaimTiers: "2_and_3", DeployRetryLimit: DefaultDeployRetryLimit}
 
 func (ws Workstream) ReleaseSettings() ReleaseSettings {
 	return resolveSettings(releaseFields, defaultReleaseSettings, ws.settingDefaults().Release, ws.OwnRelease)

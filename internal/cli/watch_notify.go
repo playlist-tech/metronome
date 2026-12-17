@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/url"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,7 +45,7 @@ func newWatchNotification(boardURL string, notice flow.WatchNotice, target flow.
 		Trigger: notice.Trigger, ItemID: notice.ItemID, OpenedItem: notice.ItemID != "", Destination: target.Destination,
 	}
 	if board := strings.TrimRight(boardURL, "/"); board != "" {
-		if item := cmp.Or(n.ItemID, notice.AboutItem); item != "" {
+		if item := cmp.Or(notice.Subject, n.ItemID, notice.AboutItem); item != "" {
 			n.Link = board + "/items/" + url.PathEscape(item)
 		} else {
 			n.Link = board + "/?workstream=" + url.QueryEscape(n.Workstream)
@@ -87,6 +88,32 @@ func (a *app) notifyFlowHealth(ctx context.Context, eng *flow.Engine, registry *
 		}
 	}
 	supervise.ReporterFrom(ctx).Notified(sent, failures)
+}
+
+type undeliveredNotice struct {
+	notice flow.WatchNotice
+	reason string
+}
+
+// notifyHeld sends a held check's notices and splits them into those a notifier delivered and those none did.
+func (a *app) notifyHeld(ctx context.Context, registry *instance.LoopRegistry, boardURL string, res flow.Result) ([]flow.WatchNotice, []undeliveredNotice) {
+	sent, failures, delivered := a.deliverWatchNotifications(ctx, registry, boardURL, res)
+	supervise.ReporterFrom(ctx).Notified(sent, failures)
+	reason := "no notify target"
+	if len(failures) > 0 {
+		reason = failures[len(failures)-1]
+	}
+	var undelivered []undeliveredNotice
+	for _, ev := range res.Events {
+		var notice flow.WatchNotice
+		if ev.Type != flow.EvWatchNotified || json.Unmarshal(ev.Data, &notice) != nil {
+			continue
+		}
+		if !slices.ContainsFunc(delivered, func(d flow.WatchNotice) bool { return d.Component == notice.Component && d.Key == notice.Key }) {
+			undelivered = append(undelivered, undeliveredNotice{notice: notice, reason: reason})
+		}
+	}
+	return delivered, undelivered
 }
 
 func (a *app) sendWatchNotifications(ctx context.Context, registry *instance.LoopRegistry, boardURL string, res flow.Result) (int, []string) {

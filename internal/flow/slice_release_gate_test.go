@@ -305,7 +305,7 @@ func TestSliceReleaseGateReplay(t *testing.T) {
 			t.Fatalf("old log replayed to a different state:\n%s", got)
 		}
 		ws := state.Workstreams[flow.DefaultWorkstream]
-		if settings := ws.ReleaseSettings(); !reflect.DeepEqual(settings, flow.ReleaseSettings{ClaimTiers: "2_and_3"}) {
+		if settings := ws.ReleaseSettings(); !reflect.DeepEqual(settings, flow.ReleaseSettings{ClaimTiers: "2_and_3", DeployRetryLimit: flow.DefaultDeployRetryLimit}) {
 			t.Fatal(settings)
 		}
 		if sources := ws.SourcesForSettings(); sources["release.claim_tiers"] != flow.SettingSourceBuiltIn || sources["release.slice_gate"] != flow.SettingSourceBuiltIn {

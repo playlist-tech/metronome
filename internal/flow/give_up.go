@@ -47,3 +47,23 @@ func (g GiveUp) normalise(safe func(string) bool) (GiveUp, error) {
 func redactGiveUpReason(reason string) string {
 	return RedactRunTokens(githubapp.Redact(reason))
 }
+
+const GiveUpReasonWithheld = "reason withheld: it contained a credential"
+
+func AutomaticGiveUp(text string, safe func(string) bool) GiveUp {
+	text = strings.Map(func(char rune) rune {
+		if unicode.IsControl(char) || char == '\u2028' || char == '\u2029' {
+			return ' '
+		}
+		return char
+	}, strings.ToValidUTF8(text, ""))
+	reason := strings.Join(strings.Fields(redactGiveUpReason(text)), " ")
+	if len(reason) > GiveUpReasonLimit {
+		reason = strings.TrimSpace(strings.ToValidUTF8(reason[:GiveUpReasonLimit], ""))
+	}
+	giveUp, err := GiveUp{Reason: reason, ActNext: ActNextRunner}.normalise(safe)
+	if err != nil || giveUp.Reason == "" {
+		return GiveUp{Reason: GiveUpReasonWithheld, ActNext: ActNextRunner}
+	}
+	return giveUp
+}

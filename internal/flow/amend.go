@@ -397,7 +397,7 @@ func (s *State) applyAmend(e Event) error {
 				answer := &it.Decisions[change.Decision-1]
 				answer.Answer, answer.AnsweredBy, answer.AnsweredAt = change.Answer, e.Actor, e.At
 			}
-			it.DecisionRevision = e.Seq
+			it.DecisionRevision, it.planChangedSeq = e.Seq, e.Seq
 		}
 	case EvAmendQueued:
 		var payload amendQueued
@@ -424,7 +424,7 @@ func (s *State) applyAmend(e Event) error {
 		it.followUps = append(it.followUps, followUp{from: len(it.Slices), revert: it.pendingRevert})
 		it.pendingRevert = false
 		s.applyAmendPatch(it, e)
-		it.Amend, it.HoldsPlan = nil, false
+		it.Amend, it.HoldsPlan, it.planChangedSeq = nil, false, e.Seq
 	case EvAmendCancelled:
 		it.pendingRevert = false
 		it.withdrawnDecisions = it.Decisions

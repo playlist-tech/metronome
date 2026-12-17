@@ -201,6 +201,9 @@ func prepareAnswer(ctx context.Context, client api.Client, actor string, input a
 			return confirmation[askPin]{}, fmt.Errorf("unknown deploy choice %q; use %s", choice, strings.Join(flow.DeployChoices, ", "))
 		}
 	}
+	if item != nil && item.DeployFailure == flag.ID && (choice == "" || choice == flow.DeployChoiceRunAgain) && len(item.DeployChoices) > 0 && !slices.Contains(item.DeployChoices, flow.DeployChoiceRunAgain) {
+		return confirmation[askPin]{}, &flow.Error{Code: flow.CodeConflict, Message: fmt.Sprintf("%s is withdrawn from ask %s after repeated identical deploy failures; choose %s", flow.DeployChoiceRunAgain, flag.ID, strings.Join(item.DeployChoices, ", "))}
+	}
 	_, otherTools, revision := inboxTools(board, flag, item)
 	message := fmt.Sprintf("Answer ask %s?\nQuestion: %q", flag.ID, inboxQuestion(flag, item, otherTools))
 	if choice != "" {

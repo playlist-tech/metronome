@@ -25,7 +25,7 @@ func TestCLIWorkstreamSetFlowHealth(t *testing.T) {
 		t.Fatal(views, err)
 	}
 	view := views[0]
-	want := flow.FlowHealthSettings{StageAge: flow.FlowHealthCheck{Enabled: true}, DropStreak: flow.DropStreakCheck{FlowHealthCheck: flow.FlowHealthCheck{Enabled: true, OpenItem: true}, Threshold: flow.DefaultDropStreakThreshold}}
+	want := flow.FlowHealthSettings{StageAge: flow.StageAgeCheck{FlowHealthCheck: flow.FlowHealthCheck{Enabled: true}}, DropStreak: flow.DropStreakCheck{FlowHealthCheck: flow.FlowHealthCheck{Enabled: true, OpenItem: true}, Threshold: flow.DefaultDropStreakThreshold}}
 	if view.FlowHealth != want || view.Sources["flow_health.stage_age.enabled"] != flow.SettingSourceWorkstream ||
 		view.Sources["flow_health.stage_age.open_item"] != flow.SettingSourceBuiltIn || view.Sources["flow_health.drop_streak.open_item"] != flow.SettingSourceWorkstream {
 		t.Fatalf("view = %+v %v", view.FlowHealth, view.Sources)
@@ -44,6 +44,14 @@ func TestCLIWorkstreamSetFlowHealth(t *testing.T) {
 	}
 	e.ok("operator", "workstream", "set", "default", "--inherit", "flow_health.stage_age.enabled")
 	if err := json.Unmarshal([]byte(e.ok("operator", "workstream", "list", "--json")), &views); err != nil || views[0].FlowHealth.StageAge.Enabled || views[0].Sources["flow_health.stage_age.enabled"] != flow.SettingSourceBuiltIn {
+		t.Fatal(views, err)
+	}
+	e.ok("operator", "workstream", "set", "default", "--flow-health-stage-age", "review=4h", "--flow-health", "stage_age=on")
+	if out, code := e.run("operator", "workstream", "set", "default", "--flow-health-stage-age", "review=10s"); code == 0 || !strings.Contains(out, "flow_health.stage_age.thresholds.review") {
+		t.Fatalf("bad threshold: %d %s", code, out)
+	}
+	if err := json.Unmarshal([]byte(e.ok("operator", "workstream", "list", "--json")), &views); err != nil || views[0].FlowHealth.StageAge.Thresholds.Review != "4h0m0s" ||
+		views[0].Sources["flow_health.stage_age.thresholds.review"] != flow.SettingSourceWorkstream {
 		t.Fatal(views, err)
 	}
 }
