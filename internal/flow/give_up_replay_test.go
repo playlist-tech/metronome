@@ -63,6 +63,19 @@ func TestPreGiveUpReasonLogReplaysUnchanged(t *testing.T) {
 			t.Fatalf("old release of %s replayed with give-up fields: %+v", id, r)
 		}
 	}
+	resumed := 0
+	for _, r := range state.Runs {
+		if r.History.PreviousRun != "" || r.PlanHistory.PreviousRun != "" {
+			resumed++
+		}
+		if r.History.GiveUpReason != "" || r.History.ActNext != "" || r.PlanHistory.GiveUpReason != "" || r.PlanHistory.ActNext != "" ||
+			r.RefineHistory.GiveUpReason != "" || r.RefineHistory.ActNext != "" {
+			t.Fatalf("old log surfaced a give-up in %s's history: %+v %+v %+v", r.ID, r.History, r.PlanHistory, r.RefineHistory)
+		}
+	}
+	if resumed == 0 {
+		t.Fatal("fixture has no resumed claim whose history could surface a give-up")
+	}
 	if state.Runs["R1"].LastNote != "halfway" {
 		t.Fatalf("old note lost: %q", state.Runs["R1"].LastNote)
 	}

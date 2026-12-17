@@ -1348,6 +1348,7 @@ func (d *decider) resolveFlag(f *Flag, answer, owner string) error {
 		}
 	}
 	d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: answer, Resolution: flagAnswered, Owner: owner})
+	d.sendBackMissingBranch(f)
 	return nil
 }
 
@@ -2595,6 +2596,7 @@ func (d *decider) approve(sl *Slice, headSHA, by string, kinds ...string) bool {
 
 func (d *decider) tick() {
 	d.tickBaseRed()
+	d.tickBranchMissing()
 	d.raiseReworkStops()
 	for _, sl := range sortedSlices(d.s) {
 		if ask := sl.TriageAsk; ask != nil && !ask.Closed && ((sl.Status != SliceApproved && sl.Status != SlicePROpen) || !sl.MatchesPR(ask.Repo, ask.Number) || sl.PR.HeadSHA != ask.HeadSHA) {

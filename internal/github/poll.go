@@ -146,6 +146,7 @@ type PollResult struct {
 	pollID                    string
 	mergeSettings             map[string]flow.MergeSettings
 	baseHeads                 map[string]string
+	branchChecks              map[string]flow.BranchCheckSettings
 	Recorded                  []Action
 	Holds                     []flow.Event
 	Held                      map[string]HeldReview
@@ -166,8 +167,10 @@ func (res *PollResult) reviewSettings(board api.Board) {
 	res.mergeSettings = map[string]flow.MergeSettings{}
 	res.baseHeads = map[string]string{}
 	res.permissions = map[string]bool{}
+	res.branchChecks = map[string]flow.BranchCheckSettings{}
 	res.readItemOwners(board)
 	for _, ws := range board.Workstreams {
+		res.branchChecks[ws.Name] = ws.BranchCheck
 		res.settings[ws.Name] = ws.Review
 		res.mergeSettings[ws.Name] = ws.Merge
 		res.MergeOrdering = res.MergeOrdering || ws.Merge.LandOlderFirst
@@ -441,6 +444,8 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 		}
 		if pr != nil {
 			snap, discovered = &pr.Snapshot, true
+		} else if err == nil {
+			p.checkSubmittedBranch(ctx, sl, res)
 		}
 	} else {
 		snap, err = p.Source.PRForBranch(ctx, sl.Repo, sl.Branch)
