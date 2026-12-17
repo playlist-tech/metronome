@@ -51,3 +51,23 @@ func TestWorkstreamDefaultsStageAgeThresholds(t *testing.T) {
 		t.Fatalf("invalid threshold accepted: %v", err)
 	}
 }
+
+func TestWorkstreamDefaultsSubmittedNoPRThreshold(t *testing.T) {
+	cfg, err := Parse(strings.NewReader(`{"version": 1, "workstream_defaults": {"flow_health": {"submitted_no_pr": {"enabled": true, "threshold": "4h"}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults, err := cfg.WorkstreamDefaults.Flow()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := defaults.FlowHealth.SubmittedNoPR
+	if check.Enabled == nil || !*check.Enabled || check.Threshold == nil || *check.Threshold != "4h0m0s" || defaults.FlowHealth.StageAge.Enabled != nil {
+		t.Fatalf("submitted_no_pr defaults = %+v", check)
+	}
+	for _, bad := range []string{"1d", "30s", "721h"} {
+		if _, err := Parse(strings.NewReader(`{"version":1,"workstream_defaults":{"flow_health":{"submitted_no_pr":{"threshold":"` + bad + `"}}}}`)); err == nil || !strings.Contains(err.Error(), "flow_health.submitted_no_pr.threshold") {
+			t.Fatalf("invalid threshold %s accepted: %v", bad, err)
+		}
+	}
+}

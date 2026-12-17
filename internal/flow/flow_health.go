@@ -16,13 +16,14 @@ const (
 	FlowHealthDedupeKey     = "flow_key"
 	FlowHealthItemAttribute = "item_id"
 
-	FlowCheckStoppedLoops = "stopped_loops"
-	FlowCheckStageAge     = "stage_age"
-	FlowCheckDropStreak   = "drop_streak"
-	FlowCheckNoRunner     = "no_runner"
+	FlowCheckStoppedLoops  = "stopped_loops"
+	FlowCheckStageAge      = "stage_age"
+	FlowCheckDropStreak    = "drop_streak"
+	FlowCheckNoRunner      = "no_runner"
+	FlowCheckSubmittedNoPR = "submitted_no_pr"
 )
 
-var FlowHealthChecks = []string{FlowCheckStoppedLoops, FlowCheckStageAge, FlowCheckDropStreak, FlowCheckNoRunner}
+var FlowHealthChecks = []string{FlowCheckStoppedLoops, FlowCheckStageAge, FlowCheckDropStreak, FlowCheckNoRunner, FlowCheckSubmittedNoPR}
 
 type FlowHealthCheck struct {
 	Enabled  bool `json:"enabled"`
@@ -35,10 +36,11 @@ type DropStreakCheck struct {
 }
 
 type FlowHealthSettings struct {
-	StoppedLoops FlowHealthCheck `json:"stopped_loops"`
-	StageAge     StageAgeCheck   `json:"stage_age"`
-	DropStreak   DropStreakCheck `json:"drop_streak"`
-	NoRunner     FlowHealthCheck `json:"no_runner"`
+	StoppedLoops  FlowHealthCheck    `json:"stopped_loops"`
+	StageAge      StageAgeCheck      `json:"stage_age"`
+	DropStreak    DropStreakCheck    `json:"drop_streak"`
+	NoRunner      FlowHealthCheck    `json:"no_runner"`
+	SubmittedNoPR SubmittedNoPRCheck `json:"submitted_no_pr"`
 }
 
 var defaultFlowHealthSettings = FlowHealthSettings{DropStreak: DropStreakCheck{Threshold: DefaultDropStreakThreshold}}
@@ -53,6 +55,8 @@ func (s FlowHealthSettings) Check(name string) (FlowHealthCheck, bool) {
 		return s.DropStreak.FlowHealthCheck, true
 	case FlowCheckNoRunner:
 		return s.NoRunner, true
+	case FlowCheckSubmittedNoPR:
+		return s.SubmittedNoPR.FlowHealthCheck, true
 	}
 	return FlowHealthCheck{}, false
 }
@@ -68,10 +72,11 @@ type PartialDropStreakCheck struct {
 }
 
 type PartialFlowHealth struct {
-	StoppedLoops PartialFlowHealthCheck `json:"stopped_loops,omitzero"`
-	StageAge     PartialStageAgeCheck   `json:"stage_age,omitzero"`
-	DropStreak   PartialDropStreakCheck `json:"drop_streak,omitzero"`
-	NoRunner     PartialFlowHealthCheck `json:"no_runner,omitzero"`
+	StoppedLoops  PartialFlowHealthCheck    `json:"stopped_loops,omitzero"`
+	StageAge      PartialStageAgeCheck      `json:"stage_age,omitzero"`
+	DropStreak    PartialDropStreakCheck    `json:"drop_streak,omitzero"`
+	NoRunner      PartialFlowHealthCheck    `json:"no_runner,omitzero"`
+	SubmittedNoPR PartialSubmittedNoPRCheck `json:"submitted_no_pr,omitzero"`
 }
 
 func (p PartialFlowHealth) Check() (string, error) {
@@ -97,6 +102,10 @@ var flowHealthFields = slices.Concat(
 		scalarSetting("flow_health.drop_streak.threshold", func(p *PartialFlowHealth) **int { return &p.DropStreak.Threshold }, func(s *FlowHealthSettings) *int { return &s.DropStreak.Threshold }),
 	},
 	flowHealthCheckFields(FlowCheckNoRunner, func(p *PartialFlowHealth) *PartialFlowHealthCheck { return &p.NoRunner }, func(s *FlowHealthSettings) *FlowHealthCheck { return &s.NoRunner }),
+	flowHealthCheckFields(FlowCheckSubmittedNoPR, func(p *PartialFlowHealth) *PartialFlowHealthCheck { return &p.SubmittedNoPR.PartialFlowHealthCheck }, func(s *FlowHealthSettings) *FlowHealthCheck { return &s.SubmittedNoPR.FlowHealthCheck }),
+	[]settingField[PartialFlowHealth, FlowHealthSettings]{
+		scalarSetting("flow_health.submitted_no_pr.threshold", func(p *PartialFlowHealth) **string { return &p.SubmittedNoPR.Threshold }, func(s *FlowHealthSettings) *string { return &s.SubmittedNoPR.Threshold }),
+	},
 )
 
 func (p PartialFlowHealth) empty() bool {
@@ -121,6 +130,9 @@ func (e *Engine) SetWorkstreamFlowHealth(ctx context.Context, actor, requestID, 
 			return err
 		}
 		if err := settings.StageAge.Thresholds.normalise(); err != nil {
+			return err
+		}
+		if err := settings.SubmittedNoPR.normalise(); err != nil {
 			return err
 		}
 		submitted := resolveSettings(flowHealthFields, FlowHealthSettings{}, settings)
