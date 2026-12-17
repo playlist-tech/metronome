@@ -1631,8 +1631,8 @@ field's source in `sources`. Turning the check off clears any open ask on the ne
 ## Flow health
 
 `serve` runs a built-in `flow-health NAME` loop, of kind `flow_health`, every minute for each workstream in the
-instance file. It checks Metronome's own flow for the workstream with three checks: `stopped_loops`,
-`stage_age` and `drop_streak`, and all three fire. Each check has two settings, both off by default:
+instance file. It checks Metronome's own flow for the workstream with four checks: `stopped_loops`,
+`stage_age`, `drop_streak` and `no_runner`, and all four fire. Each check has two settings, both off by default:
 
 - `enabled`: run the check.
 - `open_item`: also open a Backlog item for a finding. Off means a finding only notifies the workstream's
@@ -1643,7 +1643,7 @@ instance file. It checks Metronome's own flow for the workstream with three chec
 `drop_streak` has a third setting, `threshold`: how many runs in a row must drop before it fires, 1 to 100,
 default 3.
 
-Each of the seven settings, named `flow_health.CHECK.enabled`, `flow_health.CHECK.open_item` and
+Each of the nine settings, named `flow_health.CHECK.enabled`, `flow_health.CHECK.open_item` and
 `flow_health.drop_streak.threshold`, resolves from the workstream's own value, then
 `workstream_defaults.flow_health`, then the built-in value (off, or 3 for the threshold):
 
@@ -1656,6 +1656,7 @@ A workstream sets its own values at runtime:
 ```sh
 metronome workstream set NAME --flow-health stopped_loops=on --flow-health stage_age=off --flow-health-open-item stopped_loops=on
 metronome workstream set NAME --flow-health drop_streak=on --flow-health-threshold drop_streak=5
+metronome workstream set NAME --flow-health no_runner=on
 ```
 
 The three flags repeat and combine with each other, but not with other settings. Over HTTP, post the same partial
@@ -1665,7 +1666,7 @@ left out keeps its current value. `metronome workstream set NAME --inherit flow_
 returns one field to the default. `workstream list --json` reports the effective `flow_health` object and each
 field's source in `sources`. Notifications follow the [watcher rules](intake.md#watcher-notifications), and loop
 health and the [Monitors dialog](board-stages.md) show each check's settings and current findings. Apart
-from `stage_age`, which sends its own findings in a separate batch (see [stage age](#stage-age)), a round
+from `stage_age` and `no_runner`, which each send their own findings in a separate batch (see [stage age](#stage-age)), a round
 records and notifies at most 100 findings; when the checks report more, `drop_streak` findings are held back
 first so other checks' findings, such as stopped loops, always go out. Among streaks, those a notifier has
 already delivered are held back before undelivered ones, so a streak past the first 100 still notifies. Loop
@@ -1777,6 +1778,41 @@ last report or superseded close, or the first run's start when there was none. I
 superseded. With `open_item` off, a streak notifies once: it does not notify again while it lasts, even after
 24 hours, and a streak that clears and fires again notifies again even within 24 hours once the earlier notice
 was delivered.
+
+### No runner
+
+`no_runner` fires for a queued or parked slice that nothing holds and that no runner can claim. It has only the
+two common settings, so it is off unless `flow_health.no_runner.enabled` is on for the workstream or in
+`workstream_defaults.flow_health`. It is computed each round from the slice's status and the claim rules, and
+writes no event of its own. A slice is checked while it is stalled or queued, and the finding calls it `parked`
+unless it is queued holding an Execute slot. It does not read the [stall timeout](../SPEC.md#12-status-of-defaults-and-open-items):
+a stalled slice is checked from the round it stalls. A slice is not checked while it waits on a slice or item
+dependency, while a hold ask, an amend hold, the rework loop guard or a rework stop holds it, while an ask on it
+or its item is open, or when its item is done, dropped or was opened by flow health.
+
+It fires when none of these would claim the slice:
+
+- for an item [assigned](runners.md#assigned-work) to runner R: an Execute dispatcher of the workstream, stored
+  or in the instance file, whose runner is R, or a runner named R that has
+  [checked in](runners.md#runner-check-ins) for Execute in the workstream or for every workstream;
+- for an unassigned item: an Execute dispatcher that does not take assigned work only (`assigned` off), or any
+  runner that has checked in for Execute in the workstream or for every workstream.
+
+A check-in counts however old it is. A full stage, a paused dispatcher and the workstream's own WIP limits are
+not reported: a full Execute or Review stage, a dispatcher running at its `concurrency`, a paused dispatcher
+that would take the slice and the workstream's Ready, Execute and Review limits each delay a claim without
+making it impossible.
+
+A finding is keyed by the slice ID, has tier 1, and reads, for example, `acme/app#7 slice 1 parked and
+unassigned, and every Execute dispatcher takes assigned work only; 3 waiting behind it`. Other reasons are
+`unassigned, and the workstream has no Execute dispatcher` and `assigned to runner R, and no Execute dispatcher
+or checked-in runner is R`. The count, and the list in the details, are the slices whose
+[blocker chain](#blocker-chains) ends at it, so one blocking slice raises one finding however many slices wait
+behind it; they raise none of their own because each waits on a dependency. Its notification links to the
+workstream's board, or to the Backlog item it opened when it opened one. Like `stage_age`, a finding notifies
+once while it lasts and is retried with back-off when every notifier fails, and each round works on at most 100
+of them. It clears when the slice is claimed, stops being queued or parked, becomes held, or a dispatcher or
+check-in that could claim it appears; the next time it fires it notifies again.
 
 ### Blocker chains
 

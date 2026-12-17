@@ -72,6 +72,16 @@ like real ones, add their findings to Backlog.
     A `drop_streak` finding's summary names the slice or item and why it fired, for example
     `slice I1.2: runs dropped 3 times in a row, no report since 2026-12-16T09:00:00Z (tier 2)`, and it clears
     once a run of that slice or item reports or is superseded.
+    A [`no_runner`](configuration.md#no-runner) line reads `no_runner: off`, `no_runner: notifies only` or
+    `no_runner: opens Backlog items`, and each finding names a queued or parked slice that nothing holds and no
+    runner can claim, and why, for example `no_runner: notifies only, 1 finding: acme/app#7 slice 1 parked and
+    unassigned, and every Execute dispatcher takes assigned work only; 3 waiting behind it (tier 1)`; the other
+    reasons are `unassigned, and the workstream has no Execute dispatcher` and `assigned to runner R, and no
+    Execute dispatcher or checked-in runner is R`. One blocking slice is one finding, however many slices wait
+    behind it. A full Execute or Review column, a paused dispatcher and the workstream's own limits are never
+    listed there, and parked is read from the slice's status, not from the stall timeout. The finding is gone
+    after the first round once the slice is claimed, held, or something that could claim it is set up or
+    checks in.
   - With none, it shows three sections: Ideas (error budget, dependency drift, flaky tests, support inbox and
     release hypotheses, each with one line), What a monitor is not (not a replacement for your observability, though
     it can notify through a notifier your team registers; not your tracker sync, not a runner, and never past

@@ -1,0 +1,208 @@
+package flow_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/jystringfellow/metronome/internal/flow"
+)
+
+func noRunnerHarness(t *testing.T, tweak func(*flow.Config)) *harness {
+	t.Helper()
+	h := newHarness(t, func(cfg *flow.Config) {
+		cfg.Loops = loopTestPolicy{}
+		if tweak != nil {
+			tweak(cfg)
+		}
+	})
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{NoRunner: flow.PartialFlowHealthCheck{Enabled: new(true)}}))
+	return h
+}
+
+func (h *harness) noRunnerFindings(files ...flow.DispatcherSpec) []flow.FlowFinding {
+	var out []flow.FlowFinding
+	h.eng.View(func(s *flow.State) { out = s.NoRunnerFindings("default", h.clock.Now(), files) })
+	return out
+}
+
+func (h *harness) executeDispatcher(name, runner string, assigned bool) {
+	h.t.Helper()
+	spec := flow.DefaultDispatcherSpec()
+	spec.Name, spec.Command, spec.Runner, spec.Remote, spec.Assigned = name, "worker", runner, true, assigned
+	h.ok(h.eng.AddDispatcher(ctx(), "operator", "", "default", spec))
+}
+
+func (h *harness) executeCheckIn(runner string) {
+	h.t.Helper()
+	h.ok(h.eng.CheckIn(ctx(), "pat", "", flow.CheckInRequest{Runner: runner, Workstream: "default", Stage: flow.StageExecute}))
+}
+
+func TestNoRunnerFiresForAnUnassignedSliceWhenEveryDispatcherTakesAssignedWorkOnly(t *testing.T) {
+	h := noRunnerHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	planned := h.clock.Now()
+	h.executeDispatcher("build", "platform", true)
+
+	got := h.noRunnerFindings()
+	if len(got) != 1 || got[0].Check != flow.FlowCheckNoRunner || got[0].Key != "I1.1" || got[0].ItemID != "I1" || got[0].Tier != 1 || !got[0].Since.Equal(planned) ||
+		got[0].Summary != "ACME-1 slice 1 parked and unassigned, and every Execute dispatcher takes assigned work only" ||
+		!strings.Contains(got[0].Details, "no unmet dependency, hold or open ask") {
+		t.Fatalf("findings = %+v", got)
+	}
+
+	h.ok(h.eng.Assign(ctx(), "operator", "", "I1", "platform"))
+	if got := h.noRunnerFindings(); len(got) != 0 {
+		t.Fatalf("assigning the item to the dispatcher's runner did not clear the finding: %+v", got)
+	}
+	h.ok(h.eng.Assign(ctx(), "operator", "", "I1", "ghost"))
+	if got := h.noRunnerFindings(); len(got) != 1 || got[0].Summary != "ACME-1 slice 1 parked and assigned to runner ghost, and no Execute dispatcher or checked-in runner is ghost" {
+		t.Fatalf("assigned to an absent runner = %+v", got)
+	}
+	h.executeCheckIn("ghost")
+	if got := h.noRunnerFindings(); len(got) != 0 {
+		t.Fatalf("a check-in by the assigned runner did not clear the finding: %+v", got)
+	}
+}
+
+func TestNoRunnerClearsWhenAnyRunnerChecksInOrAnInstanceFileDispatcherTakesUnassignedWork(t *testing.T) {
+	h := noRunnerHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	if got := h.noRunnerFindings(); len(got) != 1 || got[0].Summary != "ACME-1 slice 1 parked and unassigned, and the workstream has no Execute dispatcher" {
+		t.Fatalf("findings = %+v", got)
+	}
+
+	file := flow.DefaultDispatcherSpec()
+	file.Name, file.Runner = "hosted", "hosted"
+	if got := h.noRunnerFindings(file); len(got) != 0 {
+		t.Fatalf("an instance-file dispatcher taking unassigned work did not clear the finding: %+v", got)
+	}
+	file.Assigned = true
+	if got := h.noRunnerFindings(file); len(got) != 1 || !strings.Contains(got[0].Summary, "every Execute dispatcher takes assigned work only") {
+		t.Fatalf("an assigned-only instance-file dispatcher = %+v", got)
+	}
+	planDispatcher := flow.DefaultDispatcherSpec()
+	planDispatcher.Name, planDispatcher.Runner, planDispatcher.Stage = "planner", "planner", flow.StagePlan
+	if got := h.noRunnerFindings(planDispatcher); len(got) != 1 || !strings.Contains(got[0].Summary, "has no Execute dispatcher") {
+		t.Fatalf("a plan dispatcher counted as an Execute claimant: %+v", got)
+	}
+	h.ok(h.eng.CheckIn(ctx(), "pat", "", flow.CheckInRequest{Runner: "laptop", Workstream: "default", Stage: flow.StagePlan}))
+	if got := h.noRunnerFindings(); len(got) != 1 {
+		t.Fatalf("a plan check-in counted as an Execute claimant: %+v", got)
+	}
+
+	h.ok(h.eng.CheckIn(ctx(), "pat", "", flow.CheckInRequest{Runner: "laptop", Stage: flow.StageExecute}))
+	if got := h.noRunnerFindings(); len(got) != 0 {
+		t.Fatalf("an Execute check-in for every workstream did not clear the finding: %+v", got)
+	}
+}
+
+func TestNoRunnerNamesAStalledSliceParkedWithoutReadingTheStallTimeout(t *testing.T) {
+	h := noRunnerHarness(t, func(cfg *flow.Config) { cfg.Limits.Execute = 1 })
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	c := h.claim("laptop")
+	if got := h.noRunnerFindings(); len(got) != 0 {
+		t.Fatalf("a running slice fired: %+v", got)
+	}
+	h.clock.advance(h.cfg.Lease)
+	h.ok(h.eng.Tick(ctx()))
+	if sl := h.slice(c.SliceID); sl.Status != flow.SliceStalled {
+		t.Fatalf("slice = %+v, want stalled", sl)
+	}
+	stalled := h.clock.Now()
+	got := h.noRunnerFindings()
+	if len(got) != 1 || got[0].Key != "I1.1" || !got[0].Since.Equal(stalled) || !strings.HasPrefix(got[0].Summary, "ACME-1 slice 1 parked and unassigned") {
+		t.Fatalf("findings = %+v", got)
+	}
+}
+
+func TestNoRunnerDoesNotFireWhenOnlyAFullStageStopsAClaim(t *testing.T) {
+	h := noRunnerHarness(t, func(cfg *flow.Config) { cfg.Limits.Execute = 1 })
+	h.backlog(1)
+	h.approvedItem("I1", 2)
+	h.claim("laptop")
+	if got := h.noRunnerFindings(); len(got) != 1 || got[0].Key != "I1.2" {
+		t.Fatalf("without a claimant = %+v", got)
+	}
+	h.executeDispatcher("build", "build", false)
+	_, err := h.eng.Claim(ctx(), "build", "", "build", "default", "")
+	wantCode(t, err, flow.CodeNoCapacity)
+	if got := h.noRunnerFindings(); len(got) != 0 {
+		t.Fatalf("a full Execute stage fired: %+v", got)
+	}
+}
+
+func TestNoRunnerDoesNotFireWhenOnlyTheWorkstreamsWIPLimitStopsAClaim(t *testing.T) {
+	h := noRunnerHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 2)
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Execute: intp(1), Review: intp(1)}))
+	h.claim("laptop")
+	if got := h.noRunnerFindings(); len(got) != 1 || got[0].Key != "I1.2" {
+		t.Fatalf("without a claimant = %+v", got)
+	}
+	h.executeCheckIn("laptop")
+	_, err := h.eng.Claim(ctx(), "laptop", "", "laptop", "default", "")
+	wantCode(t, err, flow.CodeNoCapacity)
+	if got := h.noRunnerFindings(); len(got) != 0 {
+		t.Fatalf("the workstream's own limits fired: %+v", got)
+	}
+}
+
+func TestNoRunnerDoesNotFireWhenOnlyAPausedDispatcherWouldClaim(t *testing.T) {
+	h := noRunnerHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	h.executeDispatcher("build", "build", false)
+	h.ok(h.eng.PauseDispatcher(ctx(), "operator", "", "default", "build"))
+	if got := h.noRunnerFindings(); len(got) != 0 {
+		t.Fatalf("a paused dispatcher fired: %+v", got)
+	}
+	h.ok(h.eng.SetDispatcher(ctx(), "operator", "", "default", "build", flow.DispatcherPatch{Assigned: new(true)}))
+	if got := h.noRunnerFindings(); len(got) != 1 || !strings.Contains(got[0].Summary, "every Execute dispatcher takes assigned work only") {
+		t.Fatalf("a paused assigned-only dispatcher = %+v", got)
+	}
+}
+
+func TestNoRunnerRaisesOneFindingOnTheBlockerOfAChain(t *testing.T) {
+	h := noRunnerHarness(t, nil)
+	h.backlog(1)
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+	h.ok(h.eng.ProposePlan(ctx(), "test", "", "I1", []flow.SliceSpec{
+		{Title: "one", Repo: "acme/app", Approvers: []string{"rev"}},
+		{Title: "two", Repo: "acme/app", Approvers: []string{"rev"}, After: []int{1}},
+		{Title: "three", Repo: "acme/app", Approvers: []string{"rev"}, After: []int{2}},
+		{Title: "four", Repo: "acme/app", Approvers: []string{"rev"}, After: []int{1}},
+	}, ""))
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I1", nil))
+
+	got := h.noRunnerFindings()
+	if len(got) != 1 || got[0].Key != "I1.1" ||
+		got[0].Summary != "ACME-1 slice 1 parked and unassigned, and the workstream has no Execute dispatcher; 3 waiting behind it" ||
+		!strings.Contains(got[0].Details, "Waiting behind it: I1.2, I1.3, I1.4.") {
+		t.Fatalf("findings = %+v", got)
+	}
+}
+
+func TestNoRunnerSettingIsOffByDefaultAndInheritsFromWorkstreamDefaults(t *testing.T) {
+	h := newHarness(t, nil)
+	if settings := workstreamView(h.eng, "default").FlowHealth; settings.NoRunner != (flow.FlowHealthCheck{}) {
+		t.Fatalf("built-in no_runner = %+v", settings.NoRunner)
+	}
+	h = newHarness(t, func(cfg *flow.Config) { cfg.WorkstreamDefaults.FlowHealth.NoRunner.Enabled = new(true) })
+	view := workstreamView(h.eng, "default")
+	if !view.FlowHealth.NoRunner.Enabled || view.FlowHealth.NoRunner.OpenItem || view.Sources["flow_health.no_runner.enabled"] != flow.SettingSourceDefaults {
+		t.Fatalf("from defaults = %+v %v", view.FlowHealth.NoRunner, view.Sources)
+	}
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{NoRunner: flow.PartialFlowHealthCheck{Enabled: new(false)}}))
+	view = workstreamView(h.reload(), "default")
+	if view.FlowHealth.NoRunner.Enabled || view.Sources["flow_health.no_runner.enabled"] != flow.SettingSourceWorkstream {
+		t.Fatalf("own after replay = %+v %v", view.FlowHealth.NoRunner, view.Sources)
+	}
+	h.ok(h.eng.InheritWorkstreamSettings(ctx(), "operator", "", "default", []string{"flow_health.no_runner.enabled"}))
+	if view = workstreamView(h.reload(), "default"); !view.FlowHealth.NoRunner.Enabled {
+		t.Fatalf("inherited = %+v", view.FlowHealth.NoRunner)
+	}
+}

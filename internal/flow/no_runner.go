@@ -1,0 +1,136 @@
+package flow
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const noRunnerTier = 1
+
+type executeClaimant struct {
+	runner   string
+	assigned bool
+}
+
+// NoRunnerFindings never counts capacity against a claimant: a full stage, a dispatcher at its concurrency, a paused
+// dispatcher and WIP limits are waits, not dead ends. fileDispatchers are the workstream's instance-file dispatchers.
+func (s *State) NoRunnerFindings(workstream string, now time.Time, fileDispatchers []DispatcherSpec) []FlowFinding {
+	ws := s.Workstreams[workstream]
+	if ws == nil {
+		return nil
+	}
+	dispatchers := 0
+	var claimants []executeClaimant
+	for _, name := range slices.Sorted(maps.Keys(ws.Dispatchers)) {
+		if spec := ws.Dispatchers[name]; spec.Stage == StageExecute {
+			dispatchers++
+			claimants = append(claimants, executeClaimant{runner: spec.Runner, assigned: spec.Assigned})
+		}
+	}
+	for _, spec := range fileDispatchers {
+		if spec.Stage == StageExecute && ws.Dispatchers[spec.Name] == nil {
+			dispatchers++
+			claimants = append(claimants, executeClaimant{runner: spec.Runner, assigned: spec.Assigned})
+		}
+	}
+	for _, checkIn := range s.checkIns {
+		if checkIn.Stage == StageExecute && (checkIn.Workstream == workstream || checkIn.Workstream == "") {
+			claimants = append(claimants, executeClaimant{runner: checkIn.Runner})
+		}
+	}
+	waiters := map[string][]string{}
+	for _, b := range s.SliceBlockers(workstream) {
+		if b.End == BlockerActionable && b.Kind == BlockerSlice {
+			waiters[b.ID] = append(waiters[b.ID], b.SliceID)
+		}
+	}
+	var findings []FlowFinding
+	for _, id := range slices.Sorted(maps.Keys(s.Slices)) {
+		sl := s.Slices[id]
+		if sl.Workstream != workstream || !s.noRunnerCandidate(sl, now) {
+			continue
+		}
+		it := s.Items[sl.ItemID]
+		reason := noRunnerReason(it, dispatchers, claimants)
+		if reason == "" {
+			continue
+		}
+		findings = append(findings, s.noRunnerFinding(it, sl, reason, waiters[sl.ID]))
+	}
+	slices.SortFunc(findings, func(a, b FlowFinding) int {
+		if c := a.Since.Compare(b.Since); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Key, b.Key)
+	})
+	return findings
+}
+
+func (s *State) noRunnerCandidate(sl *Slice, now time.Time) bool {
+	it := s.Items[sl.ItemID]
+	if it == nil || it.Source == FlowHealthSource || it.Status == ItemDone || it.Status == ItemDropped {
+		return false
+	}
+	if !sl.claimable() || len(s.waitsOnItems(sl)) > 0 || len(s.holdAsks(sl)) > 0 || s.ReworkStop(sl, now) != "" || s.openAskOn(sl) {
+		return false
+	}
+	_, waiting := s.SliceBlockerOf(sl.ID)
+	return !waiting
+}
+
+func (s *State) openAskOn(sl *Slice) bool {
+	slice, item := Subject{Kind: SubjectSlice, ID: sl.ID}, Subject{Kind: SubjectItem, ID: sl.ItemID}
+	for _, flag := range s.Flags {
+		if !flag.Closed && !flag.withdrawn && (flag.Subject == slice || flag.Subject == item) {
+			return true
+		}
+	}
+	return false
+}
+
+func noRunnerReason(it *Item, dispatchers int, claimants []executeClaimant) string {
+	if a := it.Assignment; a != nil {
+		if slices.ContainsFunc(claimants, func(c executeClaimant) bool { return c.runner == a.Runner }) {
+			return ""
+		}
+		return fmt.Sprintf("assigned to runner %s, and no Execute dispatcher or checked-in runner is %s", a.Runner, a.Runner)
+	}
+	if slices.ContainsFunc(claimants, func(c executeClaimant) bool { return !c.assigned }) {
+		return ""
+	}
+	if dispatchers > 0 {
+		return "unassigned, and every Execute dispatcher takes assigned work only"
+	}
+	return "unassigned, and the workstream has no Execute dispatcher"
+}
+
+func (s *State) noRunnerFinding(it *Item, sl *Slice, reason string, waiters []string) FlowFinding {
+	state := "parked"
+	if sl.Status == SliceQueued && sl.HoldsExecute {
+		state = "queued"
+	}
+	since := s.sliceMoves[sl.ID].At
+	summary := fmt.Sprintf("%s slice %d %s and %s", stageAgeRef(it), sl.Seq, state, reason)
+	details := fmt.Sprintf("Slice %s of item %s has been %s since %s with no unmet dependency, hold or open ask. No Execute dispatcher or runner checked in for Execute would claim it: it is %s.",
+		sl.ID, it.ID, sl.Status, since.UTC().Format(time.RFC3339), reason)
+	if len(waiters) > 0 {
+		summary += fmt.Sprintf("; %d waiting behind it", len(waiters))
+		details += " Waiting behind it: " + strings.Join(waiters, ", ") + "."
+	}
+	return FlowFinding{Check: FlowCheckNoRunner, Key: sl.ID, Summary: noRunnerSummary(summary), Details: details, Tier: noRunnerTier, ItemID: it.ID, Since: since}
+}
+
+func noRunnerSummary(summary string) string {
+	if len(summary) <= maxFindingSummaryBytes {
+		return summary
+	}
+	cut := maxFindingSummaryBytes - len("…")
+	for cut > 0 && !utf8.RuneStart(summary[cut]) {
+		cut--
+	}
+	return summary[:cut] + "…"
+}
