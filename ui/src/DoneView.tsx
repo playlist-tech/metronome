@@ -51,7 +51,7 @@ export function DoneView({ synthetic, lookup, selection, revision, session }: { 
   const itemOf = (id: string) => lookup.items.get(id) ?? read.items.get(id)!;
   const page = loaded.slice(0, shown);
   const restart = () => setShown(donePage);
-  return <Stack gap={1.5} data-done-view>
+  return <Stack gap={1.5} sx={{ pb: 1 }} data-done-view>
     <Stack direction="row" alignItems="baseline" gap={1.5} flexWrap="wrap">
       <Typography component="h2" variant="h6">Done</Typography>
       <Typography variant="body2" color="text.secondary">{total} finished in the last 30 days</Typography>
