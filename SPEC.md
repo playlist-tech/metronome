@@ -1549,6 +1549,12 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
     `parked_at` records the park; the ask times out at most once and its `raised_at`, reminders and escalation are
     unchanged. If the criteria or plan already changed when the ask times out, the slice parks claimable and the ask
     closes as `timed_out`. Logs written before `slice_parked_held` replay unchanged.
+    The next run's brief carries the question the ask timed out on together with what lifted the hold, in the
+    brief's existing `asks` history: the final answer when it was answered, the recorded retry reason when a retry
+    lifted it, or the criteria or plan change when that closed it. The lift cause is the ask's `answer` and
+    `answered_by` is who or what recorded it. Nothing new is stored: the lift cause is the resolution the ask
+    already records, so logs written before this change replay to the same state and build the same briefs. An
+    ask that timed out without holding the slice stays out of the brief.
 
 Backward transitions (Decided). Rework outranks new pulls for the next free Execute slot (Default, watch for starvation of new work).
 
@@ -2014,7 +2020,8 @@ Humans are a flag and an inbox, not a stage.
   `off` sends no reminder DMs, and a digest lists reminded asks with their reminder count and age instead.
 - Answer asks have a timeout: remind, then reassign, then park. A timed-out answer ask on a flagged slice
   parks the slice but stays open and keeps holding it (section 4); reminders and escalation continue under the
-  workstream's policy until it is answered. Asks on a deploying item have none. A GitHub review ask is an automatic,
+  workstream's policy until it is answered, retried with a reason, or closed by a criteria or plan change. The
+  next run's brief carries that question and what lifted the hold (section 4). Asks on a deploying item have none. A GitHub review ask is an automatic,
   non-answerable notice to the item owner (or the configured fallbacks for an ownerless item). It requires
   green checks and complete current-head readiness evidence and exists only while that PR is in review.
   A mergeable `UNSTABLE` PR is ready for human review only when a complete read proves that at least one
