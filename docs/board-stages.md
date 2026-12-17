@@ -269,7 +269,7 @@ Every other drag is refused. Done shows a dashed grey border and the reason:
 - a failed rollout: fix forward or roll back first;
 - a release waiting for its items to deploy;
 - a deploy run by CI/CD: it finishes when the pipeline reports;
-- a failed or queued deploy;
+- a failed, queued or waiting deploy;
 - a deploy of an item in a release: it finishes with the release;
 - a real deploy that needs a person while no one is signed in: the reason asks the person to sign in, or names
   `metronome deploy record` (see [Record a deploy by hand](runners.md#record-a-deploy-by-hand)).
