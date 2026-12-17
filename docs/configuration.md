@@ -827,6 +827,9 @@ for chart checks and image upgrades.
   (can update before approval). With `on_behind: update` and `update_behind: approved`, a mergeable BEHIND PR
   can be ready for human review but not for merge. Omitted fields leave existing settings unmanaged. A permission
   403 queues rework at most once per observed base head, and a timeout respects that cap.
+  No setting controls the per-slice cycle time on the board data (see [cycle time](runners.md#merge-readiness));
+  these settings only change where its time falls, for example `on_red_before_approval: rerun_then_rework` moves
+  the first red result at a head from rework time to rerun time.
   A failing required check that is also red on the PR's base branch raises one `decide` ask to the item owner per
   base head and check, and queues no rerun and no checks rework while the base stays red; rework for conflicts, a
   stale base or requested changes is not held by that ask. The ask clears when the base check turns green or the PR

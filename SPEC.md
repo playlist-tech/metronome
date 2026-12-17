@@ -315,6 +315,8 @@ merge requirement.
 - Comments that ask for nothing: two workstream lists, both empty by default, mark comments that are not feedback. A conversation comment whose whole trimmed body is one line equal to a `review.ci_command_prefixes` entry, or starting with one followed by a space, asks CI to run again. Once `review.no_findings_patterns` lists at least one phrase, a conversation comment or review body from a bot account whose whole text only says nothing was found (no finding severity, and nothing but all-clear wording or a listed phrase) is a no-findings summary; a person's comment is never read this way. Such a comment never starts a rework, never counts toward or extends the quiet period, never raises a triage ask and never blocks merge readiness, and the review status comment lists it under "Not acting on, and why" with its reason. A CI command with other text, a no-findings summary that also lists a finding, a no-findings review whose author has an unresolved review thread on the PR, and any change request still count, and a fix command starts rework whatever else was posted. See [what counts as trusted feedback](docs/runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up).
 - Blocking findings after approval: a comment, review body or review thread from a bot named in `review.trusted_bots`, posted after the slice's approval on an unmerged slice, whose body carries a MEDIUM, HIGH or CRITICAL severity (see [blocking findings](docs/runners.md#blocking-findings-after-approval)) skips the quiet period. With `review.quiet_period` above `0` it starts a rework at once, which drops the approval; with `0` it raises the triage ask to the item owner, worded as a blocking finding after approval. Lower severities, untrusted authors and merged PRs keep the existing behaviour.
 - Review status: on each PR whose slice is in review, approved or queued for rework, the poller keeps one viewer-marked conversation comment, edited in place, that lists the feedback it is acting on and the feedback it is not acting on with the reason its own decision applied. It is written only from a complete activity read at the recorded head, never repeats comment text, never counts as feedback, adds no flow event, and a failed write is a poll note reported once without holding rework. See [the review status comment](docs/runners.md#the-review-status-comment).
+- Time to ready for review: the time from PR open to the first move into review, split into waiting on CI, rework
+  runs and reruns, is measured per slice as described under PR cycle time in section 2.7.
 - Exit gate: every acceptance criterion of the item has recorded evidence, the verdict is approve, or a human approves per tier, and the PR has merged. An evidence link is attached to the item. Approval waits for the evidence, and an approved slice is not ready to merge while a criterion added after approval has none (see [Review evidence](docs/review.md#evidence-for-each-acceptance-criterion)). Merging is the last step of Review: when every PR of an item is approved, the item takes a Release slot and its PRs merge. If no Release slot is free, the last approved PR keeps its Review slot until one frees, so a full Release stage backs up into Review and the wait is counted.
 
 ### 2.6 Release
@@ -556,6 +558,26 @@ merge requirement.
   a later attempt of the same run, then breaking ties by check key. Checks held back remain eligible in later
   rounds while their evidence is in the configured window. Filing does not trigger retries or change Ready limits.
   With a GitHub App, the manager must set `github_permissions: write` to file issues.
+- PR cycle time (Decided 2026-12-17, computed and exposed, not yet rendered): for each slice Metronome measures the
+  time from its PR being recorded open (the first `pr_opened` while the slice is `pr_open`) to its first move into
+  human review (`pr_ready_for_review`, or approval, whichever comes first), and splits it into waiting on CI,
+  rework runs and reruns. The split is derived on replay from events already in the log, so a standby replica and a
+  replayed log compute the same value; no event type is added and the state written by replay is unchanged. Time
+  waiting on CI runs from a PR head being recorded to that head's checks result; a rework run from red checks or a
+  rework request (`checks_completed` failing, `pr_rework_requested`, the loop guard's release) to the next head, or
+  to `rework_cleared` at the same head, which returns the slice to waiting on CI; a rerun from
+  `checks_rerun_requested` or the loop guard's rerun to the next checks result or head. Every other span is
+  unattributed rather than guessed: an incomplete check report (`checks_incomplete_raised` until cleared), a
+  base-red hold, a loop-guard ask, and green checks waiting for review readiness. When a base-red hold or an
+  incomplete report clears, the clock returns to an open loop-guard ask, else to an incomplete report or base-red
+  hold still raised, else to the rework run or rerun the hold interrupted, and only otherwise to waiting on CI. An
+  incomplete read marks the
+  measurement `incomplete_read` and adds nothing to the split. A slice first seen in review, or one merged or
+  dropped before review, keeps no ready time. Later rework after review does not change the measurement. The
+  board's slice data carries it as `cycle_time` (`opened_at`, `ready_at`, the current `phase` and `phase_since`
+  while open, `waiting_on_ci_seconds`, `rework_runs_seconds`, `reruns_seconds`, `unattributed_seconds`,
+  `incomplete_read`). What the board renders from it is a change to the board contract in
+  [docs/board-stages.md](docs/board-stages.md) and is Open: ask the maintainer.
 - Recurring findings (Default, not yet built): when the same reviewer-contract finding category appears on
   a second PR in the same repo within 30 days, /learn files a backlog item to add a rule, linter or check
   rather than another fix to the output. The item is `generated` for intent provenance.
@@ -3420,6 +3442,8 @@ Tier to policy mapping (Default, a draft, written for a rules-gated approver wit
 - Tier 3: always-human guards on payments, auth, migrations, and public API, AI review runs as advisory, no auto-merge, two approvers.
 
 **Settle rule (merge readiness).** A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, or the provider's report of a failing required check is incomplete, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR. A slice is merge-ready only on terminal green required checks, so holding a push for running checks never delays a merge that would otherwise have been ready.
+
+**Cycle time (merge readiness).** The tracker, not the provider, measures each slice's time from PR open to ready for human review and attributes it to waiting on CI, rework runs and reruns, identically for every provider (see PR cycle time in section 2.7). The measurement is read-only: it never changes merge readiness, the rerun budget, the loop guard, the base-red ask or the settle rule. Time while the provider's report is incomplete is left unattributed, so an unreadable report never adds time to any part of the split.
 
 ## 8. Runners: local and cloud
 
