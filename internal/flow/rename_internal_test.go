@@ -337,7 +337,7 @@ func renameFieldClassification() map[string]string {
 			Slice.MergeHold{struct} Slice.PR{struct} Slice.PendingCriteriaSync[]{struct}
 			Slice.PendingReplies[]{struct} Slice.ReplyAsks[]{struct} Slice.ReviewAsks[]{struct}
 			Slice.ReviewCommands[]{struct} Slice.ReviewComments[]{struct} Slice.ReviewHold{struct} Slice.PromotionFailure{struct}
-			Slice.ReviewOverflowPR{struct} Slice.ReviewOverflow[]{struct} Slice.keptApproval{struct} Slice.cycle{struct} Slice.CycleTime{struct}
+			Slice.ReviewOverflowPR{struct} Slice.ReviewOverflow[]{struct} Slice.keptApproval{struct} Slice.cycle{struct} Slice.CycleTime{struct} CycleTime.Split{struct} CycleTime.Excluded{struct} CycleSplit.FixingFailedChecks{struct}
 			Slice.mergeHoldHandoff{struct} SliceHistory.Asks[]{struct} SliceHistory.Decisions[]{struct}
 			SliceHistory.Handoff{struct} SliceHistory.Overflow[]{struct} SliceHistory.PR{struct}
 			SliceHistory.ReviewCommands[]{struct} SliceHistory.ReviewComments[]{struct} SliceHistory.reviewScope{struct}
@@ -457,7 +457,7 @@ func renameFieldClassification() map[string]string {
 			Refinement.Ask Refinement.DecidedBy Refinement.RefineDecision{struct} Refinement.RunID
 			Item.refineSentBack{struct} Item.lastRefineRunID RefineHistory.PreviousRun RefineHistory.SentBack{struct}
 			RefineSendBack.By RefineSendBack.Decision{struct} SendBack.By SendBack.Kind
-			CycleTime.Phase CycleTime.head CycleTime.interrupted State.openCycles{key} State.openCycles{value}{struct}
+			CycleTime.Phase CycleTime.head CycleTime.interrupted CycleTime.track CycleTime.spans{key} CycleExclusion.Event CycleExclusion.Reason State.openCycles{key} State.openCycles{value}{struct}
 			Slice.FeedbackRule Slice.KeptApprovalHead Slice.ReworkBudgetAsk BranchMissing.Branch BranchMissing.FlagID BaseRed.BaseSHA BaseRed.Checks[] BaseRed.FlagID BaseRed.HeadSHA BaseWait.BaseSHA BaseWait.Checks[] BaseWait.HeadSHA ChecksIncomplete.FlagID ChecksIncomplete.HeadSHA ChecksStreak.AskID ChecksStreak.Checks[] ChecksStreak.HeadSHA ChecksStreak.Signature ChecksStreak.Unread BaseReworkRuns.AskID BaseReworkRuns.HeadSHA BaseReworkRuns.Reason TriageAsk.CommentIDs[] TriageAsk.FlagID TriageAsk.HeadSHA TriageAsk.LatestCommentID
  AutoMergeAttempt.Outcome AutoMergeHold.AttemptID AutoMergeRecord.ApprovedBy AutoMergeRecord.ApprovedKind
  AutoMergeStart.AttemptID AutoMergeStart.HeadSHA AutoMergeStart.HoldID AutoMergeStart.Method AutoMergeStart.SliceID
