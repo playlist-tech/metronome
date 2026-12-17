@@ -19,6 +19,7 @@ type WorkstreamDefaults struct {
 	Limits      PartialLimits
 	FlowHealth  PartialFlowHealth
 	BranchCheck PartialBranchCheck
+	FeatureFlag PartialFeatureFlagSettings
 }
 
 func (d WorkstreamDefaults) Canonical() (WorkstreamDefaults, error) {
@@ -57,6 +58,14 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 	if path, err := d.BranchCheck.Check(); issues.Add(path, err) {
 		return WorkstreamDefaults{}
 	}
+	featureFlag := resolveSettings(featureFlagFields, defaultFeatureFlagSettings, d.FeatureFlag)
+	path, err := d.FeatureFlag.Check()
+	if err == nil {
+		path, err = "feature_flag", featureFlag.Validate()
+	}
+	if issues.Add(path, err) {
+		return WorkstreamDefaults{}
+	}
 	var gate *PlanGate
 	if d.PlanGate != nil {
 		d.PlanGate.Check(issues.Scope("plan_gate", ""))
@@ -81,6 +90,7 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 		Limits:      selectSettings(limitFields, d.Limits, limits),
 		FlowHealth:  selectSettings(flowHealthFields, flowHealth, resolveSettings(flowHealthFields, defaultFlowHealthSettings, flowHealth)),
 		BranchCheck: selectSettings(branchCheckFields, d.BranchCheck, resolveSettings(branchCheckFields, defaultBranchCheckSettings, d.BranchCheck)),
+		FeatureFlag: selectSettings(featureFlagFields, d.FeatureFlag, featureFlag),
 	}
 }
 
@@ -114,11 +124,12 @@ func (ws Workstream) settingDefaults() *settingDefaults {
 }
 
 type storedSettings struct {
-	review   *ReviewSettings
-	merge    *MergeSettings
-	release  *ReleaseSettings
-	planGate *PlanGate
-	limits   *StageLimits
+	review      *ReviewSettings
+	merge       *MergeSettings
+	release     *ReleaseSettings
+	planGate    *PlanGate
+	limits      *StageLimits
+	featureFlag *FeatureFlagSettings
 }
 
 type settingField[Partial, Value any] struct {
@@ -360,6 +371,7 @@ func (ws *Workstream) visitSettings(visit func(string, string, func())) {
 	visitSettingGroup(limitFields, &ws.OwnLimits, defaults.Limits, visit)
 	visitSettingGroup(flowHealthFields, &ws.OwnFlowHealth, defaults.FlowHealth, visit)
 	visitSettingGroup(branchCheckFields, &ws.OwnBranchCheck, defaults.BranchCheck, visit)
+	visitSettingGroup(featureFlagFields, &ws.OwnFeatureFlag, defaults.FeatureFlag, visit)
 	stages := SettingSourceBuiltIn
 	if ws.OwnStages != nil {
 		stages = SettingSourceWorkstream
@@ -413,6 +425,12 @@ func (e *Engine) InheritWorkstreamSettings(ctx context.Context, actor, requestID
 		after := *ws
 		if err := after.inheritSettings(cleared); err != nil {
 			return err
+		}
+		isFeatureFlag := func(field string) bool { return strings.HasPrefix(field, "feature_flag.") }
+		if slices.ContainsFunc(cleared, isFeatureFlag) {
+			if err := after.FeatureFlagSettings().Validate(); err != nil {
+				return err
+			}
 		}
 		d.emit(EvWorkstreamSettingsInherited, settingsInherited{Workstream: workstream, Fields: cleared})
 		d.cancelIneligibleAutoHolds(workstream, after.MergeSettings())

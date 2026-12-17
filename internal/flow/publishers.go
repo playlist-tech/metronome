@@ -119,8 +119,11 @@ func (d *decider) savePublisher(ws string, spec PublisherSpec, old *StoredPublis
 	if spec.Batch < 1 || spec.Batch > 1000 {
 		return fail(CodeInvalid, "batch must be 1 to 1000")
 	}
-	if spec.Stage != "" && spec.Stage != PublisherStageDeploy {
-		return fail(CodeInvalid, "publisher stage must be empty or deploy")
+	if spec.Stage != "" && spec.Stage != PublisherStageDeploy && spec.Stage != PublisherStageFeatureFlag {
+		return fail(CodeInvalid, "publisher stage must be empty, deploy or feature_flag")
+	}
+	if bound := d.s.Workstreams[ws].featureFlagPublisher(); spec.Stage == PublisherStageFeatureFlag && bound != nil && bound.Name != spec.Name {
+		return fail(CodeConflict, "workstream already binds feature_flag provider %s through publisher %s", bound.Command, bound.Name)
 	}
 	if spec.Watch != nil {
 		return fail(CodeInvalid, "only a source can be a watcher")

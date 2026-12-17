@@ -4639,8 +4639,9 @@ The board's next-step line for a failed release shows the `answer --choice` comm
 
 A feature_flag provider is an adapter for the feature flag system a workstream already uses, in the same style as
 the deploy adapter: one JSON request in and exactly one structured JSON result out. The name is `feature_flag`
-throughout, because `flag` already means an ask. This section is the contract only: nothing registers a provider,
-runs one or gates work on one yet, and no event type is written.
+throughout, because `flag` already means an ask. Registration, settings and gating are in
+[feature_flag settings, registration and gating](#feature_flag-settings-registration-and-gating); nothing runs a
+provider command yet.
 
 - Actions: exactly four, `create`, `read`, `change` and `archive`. A provider declares the subset it supports
   (at least one, each once). Asking for an action outside that subset never reaches the provider and has no side
@@ -4666,3 +4667,36 @@ runs one or gates work on one yet, and no event type is written.
   case letters, digits and underscores). The credential is handed only to the provider command, never placed in the
   request. A result holding the credential anywhere is replaced by a `failed` result without it, and the credential
   and any run credential are redacted from every failure summary, including the command's own error.
+
+### feature_flag settings, registration and gating
+
+- Registration: a provider is a `publish` command the operator registers in the instance file's `commands[]`, with
+  `github_owner`, `github_permissions` and `params` as for any publisher. A workstream owner or operator binds it
+  with a stored publisher whose `stage` is `feature_flag` (`metronome publisher add NAME PUBLISHER --command
+  COMMAND --stage feature_flag`). A workstream binds at most one such publisher, paused or not; it names the
+  command and cannot register or change it. A `feature_flag` publisher starts no scheduled loop and reads no
+  transition stream. Its credential stays in the command's environment and is never given to a stage agent or a
+  run credential.
+- Settings: `feature_flag.ACTION.enabled`, `.at`, `.environments`, `.confirm` and `.dependents_wait` for each of
+  `create`, `read`, `change` and `archive`. Every action is off by default and each is turned on separately. `at`
+  is the existing workflow point where the action runs (`refine`, `plan`, `execute`, `test`, `review`, `deploy`
+  or `release`) and is required when the action is on. `environments` lists at most 20 environment names
+  (lowercase workstream-name format, each once) and matches exactly, so production is reached only when it is
+  listed. `confirm` says a person confirms first, and `dependents_wait` says dependent work waits for the action.
+  No stage or board column is added.
+- Each field resolves like the other inherited workstream settings: the workstream's own value, then
+  `workstream_defaults.feature_flag`, then built-in, and `/v1/workstreams` and `workstream list --json` report the
+  effective `feature_flag` object and each field's source. Only a workstream owner or operator changes them,
+  through `POST /v1/workstreams/{name}/feature_flag` (run credentials are refused), which writes
+  `workstream_feature_flag_set` with the submitted fields; `workstream set NAME --inherit feature_flag.ACTION.FIELD`
+  clears one, and is refused when it would leave an action on without `at`.
+- Cleanup rule: every flag Metronome creates files a cleanup item, and a workstream that turns on `create` cannot
+  turn that off. Until that rule is in place, `feature_flag.create.enabled` cannot be turned on, at runtime or in
+  `workstream_defaults`.
+- Gating: before a provider is called, an action is refused when the workstream binds no provider (or its
+  publisher is paused), the provider is not the bound command, the action is off, or the request's environment is
+  missing or not listed for that action. A refusal returns a `failed` result, never reaches the provider, and is
+  recorded as `feature_flag_refused` with the workstream, provider, action, flag key, environment and reason. Run
+  credentials cannot call a provider.
+- With no provider bound or every action off, a workstream behaves exactly as before.
+  `workstream_feature_flag_set` and `feature_flag_refused` are forward-only.

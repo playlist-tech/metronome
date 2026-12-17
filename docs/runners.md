@@ -3393,6 +3393,10 @@ fi
 jq -n --arg url "$url" '{verdict:"done",summary:"The deploy workflow succeeded",link:$url,evidence:[$url]}' > "$METRONOME_DEPLOY_FILE"
 ```
 
+A stored publisher with `stage` set to `feature_flag` binds its registered command as the workstream's feature
+flag provider instead, with the same credential declarations. It starts no loop; see
+[feature flag providers](configuration.md#feature-flag-providers).
+
 ### Record a deploy by hand
 
 Where a person deploys by hand, they record it with an optional link and note:

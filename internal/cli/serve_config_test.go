@@ -306,7 +306,7 @@ func TestServeRestartWithChangedDefaultsWritesNoEvents(t *testing.T) {
 		}
 		var inherited []string
 		for field := range want.Sources {
-			if slices.Contains([]string{"merge.auto_tiers", "merge.approvers", "merge.auto_merge_delay", "merge.land_before_dependents", "merge.classic_protection", "merge.on_red_before_approval", "merge.rework_run_cap", "merge.rework_budget", "merge.rework_budget_window", "release.slice_gate", "release.deploy", "release.deploy_retry_limit", "release.finish", "release.rollout_person_tiers", "release.cleanup_soak", "review.approval_covers_bot_summaries", "review.ai_reviewer_aliases", "review.ai_reviewer_check_runs", "review.approval_checks", "review.promotion_failures", "stages", "limits.refine"}, field) || strings.HasPrefix(field, "flow_health.") || strings.HasPrefix(field, "branch_check.") {
+			if slices.Contains([]string{"merge.auto_tiers", "merge.approvers", "merge.auto_merge_delay", "merge.land_before_dependents", "merge.classic_protection", "merge.on_red_before_approval", "merge.rework_run_cap", "merge.rework_budget", "merge.rework_budget_window", "release.slice_gate", "release.deploy", "release.deploy_retry_limit", "release.finish", "release.rollout_person_tiers", "release.cleanup_soak", "review.approval_covers_bot_summaries", "review.ai_reviewer_aliases", "review.ai_reviewer_check_runs", "review.approval_checks", "review.promotion_failures", "stages", "limits.refine"}, field) || strings.HasPrefix(field, "flow_health.") || strings.HasPrefix(field, "feature_flag.") || strings.HasPrefix(field, "branch_check.") {
 				want.Sources[field] = flow.SettingSourceBuiltIn
 				continue
 			}

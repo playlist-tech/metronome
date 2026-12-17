@@ -179,7 +179,7 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 				}
 			}
 			for _, entry := range ws.Publishers {
-				if !entry.Paused {
+				if !entry.Paused && entry.Stage != flow.PublisherStageFeatureFlag {
 					desired[api.StoredPublisherLoopName(name, entry.Name)] = desiredLoop{ws: name, spec: entry.SourceSpec, stored: entry, revision: entry.Revision}
 				}
 			}

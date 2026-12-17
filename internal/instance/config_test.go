@@ -1620,6 +1620,31 @@ func TestReleaseSliceGateConfigRefusesTrue(t *testing.T) {
 	}
 }
 
+func TestFeatureFlagDefaultsConfig(t *testing.T) {
+	body := []byte(`{"version":1,"actor":"example","workstream_defaults":{"feature_flag":{"create":{"enabled":true,"at":"plan"}}}}`)
+	cfg, err := Decode(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues := &validation.Issues{All: true}
+	cfg.Check(body, issues)
+	if len(issues.List) != 1 || issues.List[0].Path != "workstream_defaults.feature_flag.create.enabled" || !strings.Contains(issues.List[0].Err.Error(), "cleanup rule") {
+		t.Fatalf("config check accepted feature_flag create: %+v", issues.List)
+	}
+	if _, err := ParseWith(body); err == nil || !strings.Contains(err.Error(), "cleanup rule") {
+		t.Fatal("startup accepted feature_flag create", err)
+	}
+	body = []byte(`{"version":1,"actor":"example","workstream_defaults":{"feature_flag":{"change":{"enabled":true,"at":"release","environments":["staging"]}}}}`)
+	parsed, err := ParseWith(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults, err := parsed.WorkstreamDefaults.Flow()
+	if err != nil || !*defaults.FeatureFlag.Change.Enabled || (*defaults.FeatureFlag.Change.Environments)[0] != "staging" || defaults.FeatureFlag.Read.Enabled != nil {
+		t.Fatal(defaults, err)
+	}
+}
+
 func TestPlanningReposConfig(t *testing.T) {
 	for _, test := range []struct {
 		json  string
