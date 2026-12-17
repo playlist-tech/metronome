@@ -33,23 +33,23 @@ func TestArchiveCLIAndMCP(t *testing.T) {
 			t.Fatal(text)
 		}
 	}
-	p := startMCP(t, e.Deps(), "--server", e.URL, "--as", "operator", "mcp")
+	p := clienv.StartMCP(t, e.Deps(), "--server", e.URL, "--as", "operator", "mcp")
 	var work struct {
 		Workstreams []struct {
 			Name     string
 			Archived bool
 		}
 	}
-	p.ok("list_work", nil, &work)
+	p.OK("list_work", nil, &work)
 	if len(work.Workstreams) != 1 || work.Workstreams[0].Name != "default" {
 		t.Fatal(work)
 	}
-	p.ok("list_work", map[string]any{"archived": true}, &work)
+	p.OK("list_work", map[string]any{"archived": true}, &work)
 	if len(work.Workstreams) != 2 || !work.Workstreams[1].Archived {
 		t.Fatal(work)
 	}
 	var item struct{ Item flow.Item }
-	p.ok("get_item", map[string]any{"item_id": "I1"}, &item)
+	p.OK("get_item", map[string]any{"item_id": "I1"}, &item)
 	if item.Item.ID != "I1" || item.Item.Status != flow.ItemDropped {
 		t.Fatal(item)
 	}

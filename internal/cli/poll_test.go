@@ -98,7 +98,7 @@ func TestGitHubPollDiscoversUnlinkedBranchPR(t *testing.T) {
 
 func TestGitHubPollMovesASliceThroughReviewFromTheCommandLine(t *testing.T) {
 	e := clienv.NewEnv(t)
-	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Add export", Owner: "pat", PredictedTier: intp(1)}}})
+	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Add export", Owner: "pat", PredictedTier: clienv.Intp(1)}}})
 	e.OK("pat", "backlog", "sync", backlog)
 	e.OK("agent", "plan", "start")
 	slices := e.File("slices.json", []flow.SliceSpec{{Title: "API endpoint", Repo: "acme/app", Approvers: []string{"rev"}}})

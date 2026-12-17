@@ -39,8 +39,8 @@ func newPublisherEnv(t *testing.T) (*env, *flow.Engine) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustDispatch(t)(engine.SeedOwners(t.Context(), "operator", map[string][]string{"default": {"pat"}}))
-	mustDispatch(t)(engine.AddCollaborator(t.Context(), "pat", "", "default", "lee"))
+	clienv.MustDispatch(t)(engine.SeedOwners(t.Context(), "operator", map[string][]string{"default": {"pat"}}))
+	clienv.MustDispatch(t)(engine.AddCollaborator(t.Context(), "pat", "", "default", "lee"))
 	service := api.NewService()
 	service.Ready(engine, storage)
 	return &env{T: t, HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: service}}, Dir: t.TempDir()}, engine
@@ -50,7 +50,7 @@ func addChatPublisher(t *testing.T, engine *flow.Engine) {
 	t.Helper()
 	spec := flow.DefaultPublisherSpec()
 	spec.Name, spec.Command, spec.Params, spec.GitHubOwner = "chat", "chat", map[string]string{"channel": "team"}, "example"
-	mustDispatch(t)(engine.AddPublisher(t.Context(), "pat", "", "default", spec))
+	clienv.MustDispatch(t)(engine.AddPublisher(t.Context(), "pat", "", "default", spec))
 }
 
 func storedChat(engine *flow.Engine) *flow.StoredPublisher {
@@ -132,7 +132,7 @@ func TestPublisherCLIRefusals(t *testing.T) {
 			}
 		}
 	}
-	mustDispatch(t)(engine.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "ACME-1", Title: "Example", Owner: "pat"}}))
+	clienv.MustDispatch(t)(engine.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "ACME-1", Title: "Example", Owner: "pat"}}))
 	claim, err := engine.ClaimPlan(t.Context(), "pat", "", "builder", "default", "I1")
 	if err != nil {
 		t.Fatal(err)
@@ -154,11 +154,11 @@ func TestPublisherCLIRefusals(t *testing.T) {
 func TestMCPPublisherListMatchesCLI(t *testing.T) {
 	env, engine := newPublisherEnv(t)
 	addChatPublisher(t, engine)
-	mustDispatch(t)(engine.PausePublisher(t.Context(), "pat", "", "default", "chat"))
-	peer := startMCP(t, env.Deps(), mcpArgs("reader")...)
-	list := peer.ok("list_publishers", map[string]any{"workstream": "default"}, nil)
+	clienv.MustDispatch(t)(engine.PausePublisher(t.Context(), "pat", "", "default", "chat"))
+	peer := clienv.StartMCP(t, env.Deps(), clienv.MCPArgs("reader")...)
+	list := peer.OK("list_publishers", map[string]any{"workstream": "default"}, nil)
 	cliList := env.OK("reader", "publisher", "list", "default", "--json")
-	if !reflect.DeepEqual(decodeAny(t, list), decodeAny(t, cliList)) {
+	if !reflect.DeepEqual(clienv.DecodeAny(t, list), clienv.DecodeAny(t, cliList)) {
 		t.Fatalf("list_publishers differs from the CLI:\nMCP: %s\nCLI: %s", list, cliList)
 	}
 	var views []flow.StoredPublisher
@@ -166,7 +166,7 @@ func TestMCPPublisherListMatchesCLI(t *testing.T) {
 		views[0].Batch != flow.DefaultPublisherBatch || views[0].GitHubOwner != "example" || !views[0].Paused || views[0].Revision == 0 {
 		t.Fatalf("list_publishers lost fields: %s", list)
 	}
-	peer.fails("list_publishers", map[string]any{"workstream": "bad/name"}, "invalid workstream name")
+	peer.Fails("list_publishers", map[string]any{"workstream": "bad/name"}, "invalid workstream name")
 }
 
 func TestMCPPublisherWriteGating(t *testing.T) {
@@ -174,12 +174,12 @@ func TestMCPPublisherWriteGating(t *testing.T) {
 	for _, write := range []bool{false, true} {
 		env, engine := newPublisherEnv(t)
 		addChatPublisher(t, engine)
-		args := mcpArgs("pat")
+		args := clienv.MCPArgs("pat")
 		if write {
-			args = mcpArgs("pat", "--write")
+			args = clienv.MCPArgs("pat", "--write")
 		}
-		peer := startMCP(t, env.Deps(), args...)
-		result, err := peer.session.ListTools(t.Context(), nil)
+		peer := clienv.StartMCP(t, env.Deps(), args...)
+		result, err := peer.Session.ListTools(t.Context(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -208,7 +208,7 @@ func TestMCPPublisherWriteGating(t *testing.T) {
 		}
 		if !write {
 			before := engine.LastSeq()
-			res, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "pause_publisher", Arguments: map[string]any{"workstream": "default", "name": "chat"}})
+			res, err := peer.Session.CallTool(t.Context(), &mcp.CallToolParams{Name: "pause_publisher", Arguments: map[string]any{"workstream": "default", "name": "chat"}})
 			if err == nil && (res == nil || !res.IsError) {
 				t.Fatal("write tool callable without --write", res)
 			}
@@ -296,7 +296,7 @@ func TestMCPPublisherWrites(t *testing.T) {
 			tool: "resume_publisher",
 			setup: func(t *testing.T, engine *flow.Engine) {
 				addChatPublisher(t, engine)
-				mustDispatch(t)(engine.PausePublisher(t.Context(), "pat", "", "default", "chat"))
+				clienv.MustDispatch(t)(engine.PausePublisher(t.Context(), "pat", "", "default", "chat"))
 			},
 			args:    map[string]any{"workstream": "default", "name": "chat"},
 			message: []string{`resume publisher "chat" in workstream "default"?`, "Paused: true"},
@@ -316,13 +316,13 @@ func TestMCPPublisherWrites(t *testing.T) {
 				}
 				var forms, posts atomic.Int32
 				transport := env.HTTP.Transport
-				env.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				env.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.Method == http.MethodPost {
 						posts.Add(1)
 					}
 					return transport.RoundTrip(req)
 				})
-				options := confirmingClient(t, func(req *mcp.ElicitRequest) {
+				options := clienv.ConfirmingClient(t, func(req *mcp.ElicitRequest) {
 					forms.Add(1)
 					for _, part := range test.message {
 						if !strings.Contains(req.Params.Message, part) {
@@ -334,7 +334,7 @@ func TestMCPPublisherWrites(t *testing.T) {
 							addChatPublisher(t, engine)
 						} else {
 							batch := 99
-							mustDispatch(t)(engine.SetPublisher(t.Context(), "pat", "", "default", "chat", flow.PublisherPatch{Batch: &batch}))
+							clienv.MustDispatch(t)(engine.SetPublisher(t.Context(), "pat", "", "default", "chat", flow.PublisherPatch{Batch: &batch}))
 						}
 					}
 				}, func() *mcp.ElicitResult {
@@ -348,11 +348,11 @@ func TestMCPPublisherWrites(t *testing.T) {
 					actor = "pat"
 				}
 				if variant == "no form" {
-					options = mcpClientOptions{}
+					options = clienv.MCPClientOptions{}
 				}
-				peer := startMCPWith(t, env.Deps(), options, mcpArgs(actor, "--write")...)
+				peer := clienv.StartMCPWith(t, env.Deps(), options, clienv.MCPArgs(actor, "--write")...)
 				before := engine.LastSeq()
-				result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: test.tool, Arguments: test.args})
+				result, err := peer.Session.CallTool(t.Context(), &mcp.CallToolParams{Name: test.tool, Arguments: test.args})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -372,7 +372,7 @@ func TestMCPPublisherWrites(t *testing.T) {
 						t.Fatalf("decline: %s", text)
 					}
 				case "stale":
-					assertToolError(t, result, err, "conflict", 409)
+					clienv.AssertToolError(t, result, err, "conflict", 409)
 					if posts.Load() != 0 || engine.LastSeq() != before+1 {
 						t.Fatalf("stale confirmation wrote: %s (posts %d)", text, posts.Load())
 					}
@@ -382,7 +382,7 @@ func TestMCPPublisherWrites(t *testing.T) {
 						t.Fatalf("no form: %s", text)
 					}
 				case "non-owner", "collaborator":
-					assertToolError(t, result, err, "forbidden", 403)
+					clienv.AssertToolError(t, result, err, "forbidden", 403)
 					if !strings.Contains(text, "owner or operator") || engine.LastSeq() != before {
 						t.Fatalf("non-owner: %s", text)
 					}
@@ -396,7 +396,7 @@ func TestMCPPublisherValidation(t *testing.T) {
 	env, engine := newPublisherEnv(t)
 	addChatPublisher(t, engine)
 	var forms atomic.Int32
-	peer := startMCPWith(t, env.Deps(), confirmingClient(t, func(*mcp.ElicitRequest) { forms.Add(1) }, nil), mcpArgs("pat", "--write")...)
+	peer := clienv.StartMCPWith(t, env.Deps(), clienv.ConfirmingClient(t, func(*mcp.ElicitRequest) { forms.Add(1) }, nil), clienv.MCPArgs("pat", "--write")...)
 	base := func(extra map[string]any) map[string]any {
 		args := map[string]any{"workstream": "default", "name": "other", "command": "chat"}
 		for key, value := range extra {
@@ -421,14 +421,14 @@ func TestMCPPublisherValidation(t *testing.T) {
 		{"remove_publisher", map[string]any{"workstream": "default", "name": "missing"}, "unknown publisher"},
 		{"pause_publisher", map[string]any{"workstream": "default", "name": "board"}, "unknown publisher"},
 	} {
-		peer.fails(test.tool, test.args, test.want)
+		peer.Fails(test.tool, test.args, test.want)
 	}
 	if forms.Load() != 0 || engine.LastSeq() != before {
 		t.Fatalf("invalid input opened %d forms or wrote", forms.Load())
 	}
-	peer.fails("add_publisher", base(map[string]any{"command": "worker"}), "not registered for publish")
-	peer.fails("add_publisher", base(map[string]any{"command": "unknown"}), "not registered")
-	peer.fails("add_publisher", base(map[string]any{"name": "board"}), "a configured loop named board")
+	peer.Fails("add_publisher", base(map[string]any{"command": "worker"}), "not registered for publish")
+	peer.Fails("add_publisher", base(map[string]any{"command": "unknown"}), "not registered")
+	peer.Fails("add_publisher", base(map[string]any{"name": "board"}), "a configured loop named board")
 	if engine.LastSeq() != before {
 		t.Fatal("refused publisher was stored")
 	}
@@ -437,20 +437,20 @@ func TestMCPPublisherValidation(t *testing.T) {
 func TestMCPPublisherRunTokenRefused(t *testing.T) {
 	env, engine := newPublisherEnv(t)
 	addChatPublisher(t, engine)
-	mustDispatch(t)(engine.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "ACME-1", Title: "Example", Owner: "pat"}}))
+	clienv.MustDispatch(t)(engine.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "ACME-1", Title: "Example", Owner: "pat"}}))
 	claim, err := engine.ClaimPlan(t.Context(), "pat", "", "builder", "default", "I1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("METRONOME_TOKEN", claim.RunToken)
 	before := engine.LastSeq()
-	peer := startMCP(t, env.Deps(), "--server", "http://127.0.0.1", "mcp")
-	text := peer.fails("list_publishers", map[string]any{"workstream": "default"}, "a run token can only report, ask, submit, propose, drop or read its own run")
+	peer := clienv.StartMCP(t, env.Deps(), "--server", "http://127.0.0.1", "mcp")
+	text := peer.Fails("list_publishers", map[string]any{"workstream": "default"}, "a run token can only report, ask, submit, propose, drop or read its own run")
 	if strings.Contains(text, claim.RunToken) {
 		t.Fatal("run token echoed")
 	}
 	for _, tool := range []string{"add_publisher", "pause_publisher", "remove_publisher"} {
-		res, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"workstream": "default", "name": "chat", "command": "chat"}})
+		res, err := peer.Session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"workstream": "default", "name": "chat", "command": "chat"}})
 		if err == nil && (res == nil || !res.IsError) {
 			t.Fatalf("run-token session reached %s", tool)
 		}

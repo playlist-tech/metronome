@@ -10,6 +10,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -27,8 +28,8 @@ func TestDispatcherAssignedOutcomeMatchesAcrossSurfaces(t *testing.T) {
 	} {
 		for _, surface := range []string{"cli", "http", "mcp"} {
 			t.Run(test.name+"/"+surface, func(t *testing.T) {
-				env, engine := newDispatcherEnv(t)
-				must := mustDispatch(t)
+				env, engine := clienv.NewDispatcherEnv(t)
+				must := clienv.MustDispatch(t)
 				spec := flow.DefaultDispatcherSpec()
 				spec.Name, spec.Command, spec.Runner, spec.Remote, spec.Poll, spec.Assigned = "build", "worker", "builder", true, "30s", test.from
 				added := engine.LastSeq() + 1
@@ -60,8 +61,8 @@ func TestDispatcherAssignedOutcomeMatchesAcrossSurfaces(t *testing.T) {
 					}
 					change = result.Dispatcher
 				case "mcp":
-					peer := startMCPWith(t, env.Deps(), confirmingClient(t, nil, nil), mcpArgs("pat", "--write")...)
-					result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "set_dispatcher", Arguments: map[string]any{"workstream": "default", "name": "build", "assigned": test.to}})
+					peer := clienv.StartMCPWith(t, env.Deps(), clienv.ConfirmingClient(t, nil, nil), clienv.MCPArgs("pat", "--write")...)
+					result, err := peer.Session.CallTool(t.Context(), &mcp.CallToolParams{Name: "set_dispatcher", Arguments: map[string]any{"workstream": "default", "name": "build", "assigned": test.to}})
 					if err != nil || result.IsError {
 						t.Fatalf("set_dispatcher: %+v, %v", result, err)
 					}
@@ -124,11 +125,11 @@ func TestServeStoredDispatcherClaimsUnassignedWorkAfterAssignedLoosening(t *test
 		raw, _ := os.ReadFile(filepath.Join(dir, "submits"))
 		return strings.Fields(string(raw))
 	}
-	waitFor(t, func() bool { return len(submitted()) == 1 })
+	clienv.WaitFor(t, func() bool { return len(submitted()) == 1 })
 	if got := remoteRestartRun(t, client, "R1"); got.SliceID != "I1.1" {
 		t.Fatalf("assigned-only dispatcher claimed %+v", got)
 	}
-	waitFor(t, func() bool { return strings.Contains(logs.String(), "no work") })
+	clienv.WaitFor(t, func() bool { return strings.Contains(logs.String(), "no work") })
 	if len(submitted()) != 1 {
 		t.Fatalf("assigned-only dispatcher claimed unassigned work: %v", submitted())
 	}
@@ -141,13 +142,13 @@ func TestServeStoredDispatcherClaimsUnassignedWorkAfterAssignedLoosening(t *test
 	if out := runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--assigned=false"); !strings.Contains(out, "applied_in_place; affected runs: R1;") {
 		t.Fatalf("set output = %q", out)
 	}
-	waitFor(t, func() bool { return len(submitted()) == 2 })
+	clienv.WaitFor(t, func() bool { return len(submitted()) == 2 })
 	if got := remoteRestartRun(t, client, "R2"); got.SliceID != "I2.1" {
 		t.Fatalf("loosened dispatcher claimed %+v", got)
 	}
 	post("/v1/items/I3/assign", api.AssignRequest{Runner: "builder"})
 	ready("I3")
-	waitFor(t, func() bool { return len(submitted()) == 3 })
+	clienv.WaitFor(t, func() bool { return len(submitted()) == 3 })
 	if got := remoteRestartRun(t, client, "R3"); got.SliceID != "I3.1" {
 		t.Fatalf("loosened dispatcher claimed %+v", got)
 	}

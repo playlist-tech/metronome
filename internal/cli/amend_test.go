@@ -10,13 +10,14 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func ownerProposedAmend(t *testing.T) (*env, string, string) {
 	t.Helper()
-	env := mcpDecisionPlan(t)
+	env := clienv.MCPDecisionPlan(t)
 	baseline := strconv.FormatInt(env.Board().Items[0].ProposalRevision, 10)
 	env.OK("pat", "plan", "approve", "I1")
 	env.OK("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "clarified format", "--criterion", "owner criterion")
@@ -65,12 +66,12 @@ func TestAmendFencingMCP(t *testing.T) {
 	t.Run("tokenless owner-proposer", func(t *testing.T) {
 		env, _, patch := ownerProposedAmend(t)
 		before := env.Board()
-		peer := startMCPWith(t, env.Deps(), mcpClientOptions{
-			caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}},
-			elicit: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		peer := clienv.StartMCPWith(t, env.Deps(), clienv.MCPClientOptions{
+			Caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}},
+			Elicit: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 				return nil, fmt.Errorf("ineligible action unexpectedly requested confirmation")
 			},
-		}, mcpArgs("pat", "--write")...)
+		}, clienv.MCPArgs("pat", "--write")...)
 		var inbox struct {
 			Asks []struct {
 				ID       string          `json:"id"`
@@ -80,7 +81,7 @@ func TestAmendFencingMCP(t *testing.T) {
 				Amend    *flow.PlanAmend `json:"amend"`
 			} `json:"asks"`
 		}
-		peer.ok("my_inbox", nil, &inbox)
+		peer.OK("my_inbox", nil, &inbox)
 		if len(inbox.Asks) != 1 {
 			t.Fatal(inbox)
 		}
@@ -89,17 +90,17 @@ func TestAmendFencingMCP(t *testing.T) {
 			t.Fatal(ask)
 		}
 		args := map[string]any{"item_id": "I1", "revision": ask.Amend.Revision}
-		peer.fails("approve_plan", args, "needs a different actor")
+		peer.Fails("approve_plan", args, "needs a different actor")
 		args["reason"] = "Revise"
-		peer.fails("send_back_plan", args, "did not propose")
-		peer.fails("answer_ask", map[string]any{"ask_id": ask.ID, "answer": "Approved"}, "plan propose --approver")
+		peer.Fails("send_back_plan", args, "did not propose")
+		peer.Fails("answer_ask", map[string]any{"ask_id": ask.ID, "answer": "Approved"}, "plan propose --approver")
 		if after := env.Board(); !reflect.DeepEqual(after, before) {
 			t.Fatal("ineligible MCP action changed the board")
 		}
 		env.OK("pat", "plan", "propose", "I1", "--approver", "sam", "--slices", patch)
-		named := startMCPWith(t, env.Deps(), mcpClientOptions{
-			caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}},
-			elicit: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		named := clienv.StartMCPWith(t, env.Deps(), clienv.MCPClientOptions{
+			Caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}},
+			Elicit: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 				for _, text := range []string{"Warning:", "I1.1 criteria revision 1", "pat", "clarified format", "owner criterion", "Proposed criteria:"} {
 					if !strings.Contains(req.Params.Message, text) {
 						t.Errorf("confirmation missing %q: %s", text, req.Params.Message)
@@ -107,16 +108,16 @@ func TestAmendFencingMCP(t *testing.T) {
 				}
 				return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
 			},
-		}, mcpArgs("sam", "--write")...)
-		if named.ok("my_inbox", nil, &inbox); len(inbox.Asks) != 1 || inbox.Asks[0].Tool != "approve_plan" ||
+		}, clienv.MCPArgs("sam", "--write")...)
+		if named.OK("my_inbox", nil, &inbox); len(inbox.Asks) != 1 || inbox.Asks[0].Tool != "approve_plan" ||
 			!reflect.DeepEqual(inbox.Asks[0].Other, []string{"send_back_plan"}) || inbox.Asks[0].Amend == nil {
 			t.Fatal(inbox)
 		}
-		named.ok("approve_plan", map[string]any{"item_id": "I1", "revision": inbox.Asks[0].Amend.Revision}, nil)
+		named.OK("approve_plan", map[string]any{"item_id": "I1", "revision": inbox.Asks[0].Amend.Revision}, nil)
 	})
 	for _, tool := range []string{"approve_plan", "send_back_plan"} {
 		t.Run(tool, func(t *testing.T) {
-			env, engine := newWriteEnv(t)
+			env, engine := clienv.NewWriteEnv(t)
 			fail := func(result flow.Result, err error) flow.Result {
 				t.Helper()
 				if err != nil {
@@ -136,7 +137,7 @@ func TestAmendFencingMCP(t *testing.T) {
 				Slices    []flow.SliceSpec    `json:"slices"`
 				Decisions []flow.PlanDecision `json:"decisions"`
 			}
-			if err := json.Unmarshal([]byte(decisionPlan), &plan); err != nil {
+			if err := json.Unmarshal([]byte(clienv.DecisionPlan), &plan); err != nil {
 				t.Fatal(err)
 			}
 			fail(engine.ProposeRunPlan(flow.WithRunGrant(ctx, grant), "planner", "", grant.RunID, "I1", plan.Slices, plan.Decisions))
@@ -154,9 +155,9 @@ func TestAmendFencingMCP(t *testing.T) {
 			fail(engine.ProposePlanForRun(flow.WithRunGrant(ctx, grant), "planner", "", grant.RunID, "I1", patch))
 			first := env.Board().Items[0].Amend.Revision
 			var supersededAt atomic.Int64
-			peer := startMCPWith(t, env.Deps(), mcpClientOptions{
-				caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}},
-				elicit: func(_ context.Context, request *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			peer := clienv.StartMCPWith(t, env.Deps(), clienv.MCPClientOptions{
+				Caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}},
+				Elicit: func(_ context.Context, request *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 					if !strings.Contains(request.Params.Message, "Replace position 1") || !strings.Contains(request.Params.Message, "Append position 2") {
 						return nil, fmt.Errorf("wrong amend confirmation: %s", request.Params.Message)
 					}
@@ -180,7 +181,7 @@ func TestAmendFencingMCP(t *testing.T) {
 					supersededAt.Store(engine.LastSeq())
 					return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
 				},
-			}, mcpArgs("pat", "--write")...)
+			}, clienv.MCPArgs("pat", "--write")...)
 			var inbox struct {
 				Asks []struct {
 					ID       string          `json:"id"`
@@ -190,7 +191,7 @@ func TestAmendFencingMCP(t *testing.T) {
 					Amend    *flow.PlanAmend `json:"amend"`
 				} `json:"asks"`
 			}
-			peer.ok("my_inbox", map[string]any{}, &inbox)
+			peer.OK("my_inbox", map[string]any{}, &inbox)
 			if len(inbox.Asks) != 2 {
 				t.Fatal(inbox)
 			}
@@ -208,17 +209,17 @@ func TestAmendFencingMCP(t *testing.T) {
 				args["reason"] = "Please revise"
 			}
 			seq := engine.LastSeq()
-			peer.fails(tool, args, "changed: revision")
+			peer.Fails(tool, args, "changed: revision")
 			if engine.LastSeq() != seq {
 				t.Fatal("baseline pin wrote events")
 			}
 			args["revision"] = first
-			peer.fails(tool, args, "cannot apply the confirmed action")
+			peer.Fails(tool, args, "cannot apply the confirmed action")
 			seq = engine.LastSeq()
 			if seq != supersededAt.Load() {
 				t.Fatal("stale confirmation wrote events after the replacement")
 			}
-			peer.fails(tool, args, "changed: revision")
+			peer.Fails(tool, args, "changed: revision")
 			if board := env.Board(); engine.LastSeq() != seq || len(board.Slices) != 1 || board.Slices[0].Title == patch[0].Title || !board.Slices[0].AmendHold {
 				t.Fatal("stale amend altered slices or emitted events", board.Slices)
 			}
@@ -230,7 +231,7 @@ func TestAmendFencingMCP(t *testing.T) {
 			var result struct {
 				Status string `json:"status"`
 			}
-			peer.ok(tool, args, &result)
+			peer.OK(tool, args, &result)
 			if tool == "send_back_plan" && result.Status != "amend_declined" {
 				t.Fatalf("send_back_plan status = %q, want amend_declined", result.Status)
 			}

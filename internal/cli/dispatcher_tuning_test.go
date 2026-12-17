@@ -62,7 +62,7 @@ func TestServeTunedIntervalsApplyToSubsequentRuns(t *testing.T) {
 	original := nextPoll(time.Hour)
 	runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--concurrency", "2", "--poll", "2h", "--every", "5ms")
 	nextPoll(2 * time.Hour)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		renewals := 0
 		for _, ev := range remoteRestartEvents(t, client) {
 			if ev.Type == flow.EvHeartbeat && strings.Contains(string(ev.Data), `"run_id":"R2"`) {
@@ -99,15 +99,15 @@ func TestServeTuningStoppedDispatcherWaitsForOtherRunsToDrain(t *testing.T) {
 		raw, _ := os.ReadFile(filepath.Join(dir, "attempts"))
 		return strings.Fields(string(raw))
 	}
-	waitFor(t, func() bool { return len(attempts()) == 2 })
+	clienv.WaitFor(t, func() bool { return len(attempts()) == 2 })
 	writeServeConfig(t, filepath.Join(dir, "fail"), "")
 	var board api.Board
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].State == "stopped"
 	})
 	revision := configLoops(board)[0].Revision
 	runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--every", "1m")
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].EverySeconds == 60
 	})
 	runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--link-template", "https://example.com/{task}")
@@ -115,12 +115,12 @@ func TestServeTuningStoppedDispatcherWaitsForOtherRunsToDrain(t *testing.T) {
 		t.Fatalf("tuning interrupted drain: %+v, attempts=%v", got, attempts())
 	}
 	writeServeConfig(t, filepath.Join(dir, "R2.done"), "")
-	waitFor(t, func() bool { return len(attempts()) == 3 })
+	clienv.WaitFor(t, func() bool { return len(attempts()) == 3 })
 	var defs []api.DispatcherView
 	if err := client.Get(t.Context(), "/v1/workstreams/default/dispatchers", &defs); err != nil || len(defs) != 1 || defs[0].Revision != revision {
 		t.Fatalf("restart changed execution revision: %+v, %v", defs, err)
 	}
-	waitFor(t, func() bool { return strings.Count(logs.String(), "stored dispatch default/build replaced") == 1 })
+	clienv.WaitFor(t, func() bool { return strings.Count(logs.String(), "stored dispatch default/build replaced") == 1 })
 }
 
 func TestServeStoredDispatcherTunesConcurrencyWithoutReclaim(t *testing.T) {
@@ -143,7 +143,7 @@ func TestServeStoredDispatcherTunesConcurrencyWithoutReclaim(t *testing.T) {
 		raw, _ := os.ReadFile(filepath.Join(dir, "submits"))
 		return strings.Fields(string(raw))
 	}
-	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polls")) })
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polls")) })
 	var original flow.Run
 	if err := client.Get(t.Context(), "/v1/runs/R1", &original); err != nil {
 		t.Fatal(err)
@@ -164,27 +164,27 @@ func TestServeStoredDispatcherTunesConcurrencyWithoutReclaim(t *testing.T) {
 		}
 	}
 	set(flow.DispatcherPatch{Concurrency: new(3), SourcePatch: flow.SourcePatch{Every: new("1m")}}, []string{"R1"})
-	waitFor(t, func() bool { return len(submitted()) == 3 && clitest.FileExists(filepath.Join(dir, "R3.polls")) })
+	clienv.WaitFor(t, func() bool { return len(submitted()) == 3 && clitest.FileExists(filepath.Join(dir, "R3.polls")) })
 	if got := remoteRestartRun(t, client, "R1"); got.Closed || got.ID != original.ID {
 		t.Fatalf("original run changed: %+v", got)
 	}
 	var board api.Board
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].EverySeconds == 60
 	})
 	set(flow.DispatcherPatch{Concurrency: new(1)}, []string{"R1", "R2", "R3"})
 	for _, id := range []string{"R1", "R2"} {
 		writeServeConfig(t, filepath.Join(dir, id+".done"), "")
-		waitFor(t, func() bool { return remoteRestartRun(t, client, id).Closed })
+		clienv.WaitFor(t, func() bool { return remoteRestartRun(t, client, id).Closed })
 		raw, _ := os.ReadFile(filepath.Join(dir, "R3.polls"))
 		count := len(raw)
-		waitFor(t, func() bool { raw, _ := os.ReadFile(filepath.Join(dir, "R3.polls")); return len(raw) > count+4 })
+		clienv.WaitFor(t, func() bool { raw, _ := os.ReadFile(filepath.Join(dir, "R3.polls")); return len(raw) > count+4 })
 		if len(submitted()) != 3 {
 			t.Fatalf("claimed above lowered limit: %v", submitted())
 		}
 	}
 	writeServeConfig(t, filepath.Join(dir, "R3.done"), "")
-	waitFor(t, func() bool { return len(submitted()) == 4 })
+	clienv.WaitFor(t, func() bool { return len(submitted()) == 4 })
 	ids := submitted()
 	slices.Sort(ids)
 	if !slices.Equal(ids, []string{"R1", "R2", "R3", "R4"}) {
@@ -241,7 +241,7 @@ func TestServePendingRemoteUnconfirmedClosures(t *testing.T) {
 			if scenario == "started-submit-fails" || scenario == "invalid-submit-output" {
 				marker = "platform-task"
 			}
-			waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, marker)) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, marker)) })
 			runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--assigned")
 			if scenario == "non-resumable-shutdown" {
 				stop()
@@ -249,7 +249,7 @@ func TestServePendingRemoteUnconfirmedClosures(t *testing.T) {
 			} else {
 				writeServeConfig(t, filepath.Join(dir, "fail"), "")
 			}
-			waitFor(t, func() bool { return remoteRestartRun(t, client, "R1").Closed })
+			clienv.WaitFor(t, func() bool { return remoteRestartRun(t, client, "R1").Closed })
 			var board api.Board
 			if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
 				t.Fatal(err)
@@ -289,7 +289,7 @@ func TestServeTuningRestartsStoppedDispatcherWithoutRevisionChange(t *testing.T)
 	stopped := func() bool {
 		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].State == "stopped"
 	}
-	waitFor(t, stopped)
+	clienv.WaitFor(t, stopped)
 	var defs []api.DispatcherView
 	if err := client.Get(t.Context(), "/v1/workstreams/default/dispatchers", &defs); err != nil {
 		t.Fatal(err)
@@ -303,7 +303,7 @@ func TestServeTuningRestartsStoppedDispatcherWithoutRevisionChange(t *testing.T)
 		runLoopCLI(t, client, 0, append([]string{"dispatcher", "set", "default", "build"}, args...)...)
 	}
 	runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--every", "1m", "--json")
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		raw, _ := os.ReadFile(filepath.Join(dir, "attempts"))
 		return len(strings.Fields(string(raw))) == 2 && stopped()
 	})
@@ -325,7 +325,7 @@ func TestDispatcherSetOutput(t *testing.T) {
 				runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
 				if outcome == "pending" || outcome == "applied_in_place" {
 					seedRemoteRestart(t, client, 1)
-					waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "polling")) })
+					clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "polling")) })
 				}
 				args := []string{"--server", client.BaseURL, "--as", client.Actor, "dispatcher", "set", "default", "build"}
 				switch outcome {
@@ -399,7 +399,7 @@ func testServeNonCancellablePendingCompletion(t *testing.T, outcome string) {
 	})
 	seedRemoteRestart(t, client, 2)
 	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
-	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "polls")) })
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "polls")) })
 	var original []api.DispatcherView
 	if err := client.Get(t.Context(), "/v1/workstreams/default/dispatchers", &original); err != nil {
 		t.Fatal(err)
@@ -408,7 +408,7 @@ func testServeNonCancellablePendingCompletion(t *testing.T, outcome string) {
 	runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--runner", "updated")
 	raw, _ := os.ReadFile(filepath.Join(dir, "polls"))
 	count := len(raw)
-	waitFor(t, func() bool { raw, _ := os.ReadFile(filepath.Join(dir, "polls")); return len(raw) > count+20 })
+	clienv.WaitFor(t, func() bool { raw, _ := os.ReadFile(filepath.Join(dir, "polls")); return len(raw) > count+20 })
 	if got := remoteRestartRun(t, client, "R1"); got.Closed {
 		t.Fatalf("run changed during drain: %+v", got)
 	}
@@ -429,7 +429,7 @@ func testServeNonCancellablePendingCompletion(t *testing.T, outcome string) {
 		}
 	}
 	writeServeConfig(t, filepath.Join(dir, "done"), "")
-	waitFor(t, func() bool { return remoteRestartRun(t, client, "R1").Closed })
+	clienv.WaitFor(t, func() bool { return remoteRestartRun(t, client, "R1").Closed })
 	wantReason := flow.CloseReleased
 	if outcome == "succeeded" {
 		wantReason = flow.CloseSubmitted
@@ -446,11 +446,11 @@ func testServeNonCancellablePendingCompletion(t *testing.T, outcome string) {
 			t.Fatalf("platform-confirmed completion raised hold: %+v", flag)
 		}
 	}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		var defs []api.DispatcherView
 		return client.Get(t.Context(), "/v1/workstreams/default/dispatchers", &defs) == nil && len(defs) == 1 && defs[0].Pending == nil && defs[0].Revision != revision
 	})
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		raw, _ := os.ReadFile(filepath.Join(dir, "submits"))
 		return len(strings.Fields(string(raw))) >= 2
 	})
@@ -517,7 +517,7 @@ func TestServePendingSucceededPlanAndRelease(t *testing.T) {
 			}
 			runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--stage", stage, "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
 			var runID string
-			waitFor(t, func() bool {
+			clienv.WaitFor(t, func() bool {
 				raw, _ := os.ReadFile(filepath.Join(dir, "polling"))
 				runID = string(raw)
 				return runID != ""
@@ -532,7 +532,7 @@ func TestServePendingSucceededPlanAndRelease(t *testing.T) {
 				t.Fatalf("pending closed task: %+v", run)
 			}
 			writeServeConfig(t, filepath.Join(dir, "done"), "")
-			waitFor(t, func() bool { return remoteRestartRun(t, client, runID).Closed })
+			clienv.WaitFor(t, func() bool { return remoteRestartRun(t, client, runID).Closed })
 			wantReason := flow.CloseProposed
 			wantEvent := flow.EvPlanProposed
 			if stage == "release" {
@@ -542,7 +542,7 @@ func TestServePendingSucceededPlanAndRelease(t *testing.T) {
 			if run := remoteRestartRun(t, client, runID); run.ClosedReason != wantReason {
 				t.Fatalf("completion: %+v", run)
 			}
-			waitFor(t, func() bool {
+			clienv.WaitFor(t, func() bool {
 				return client.Get(t.Context(), "/v1/workstreams/default/dispatchers", &defs) == nil && len(defs) == 1 && defs[0].Pending == nil && defs[0].Revision != revision
 			})
 			var board api.Board

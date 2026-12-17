@@ -13,7 +13,7 @@ import (
 
 func TestTimedOutAnswerAskStaysAnswerableWhileTheSliceIsParkedAndHeld(t *testing.T) {
 	clock := clienv.NewRunClock()
-	e := newBriefEnvWithClock(t, clock)
+	e := clienv.NewBriefEnvWithClock(t, clock)
 	e.OK("laptop", "next", "--runner", "laptop")
 	e.OK("laptop", "ask", "--run", "R1", "--type", "answer", "--question", "CSV or JSON?")
 	clock.Advance(flow.DefaultConfig().AskTimeout + 30*time.Minute)
@@ -41,7 +41,7 @@ func TestTimedOutAnswerAskStaysAnswerableWhileTheSliceIsParkedAndHeld(t *testing
 		t.Fatalf("board:\n%s", out)
 	}
 
-	peer := startMCP(t, e.Deps(), mcpArgs("pat")...)
+	peer := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("pat")...)
 	var inbox struct {
 		Asks []struct {
 			ID              string    `json:"id"`
@@ -52,9 +52,9 @@ func TestTimedOutAnswerAskStaysAnswerableWhileTheSliceIsParkedAndHeld(t *testing
 			SliceID         string    `json:"slice_id"`
 		} `json:"asks"`
 	}
-	peer.ok("my_inbox", nil, &inbox)
-	if peer.close() != 0 {
-		t.Fatal(peer.stderr.String())
+	peer.OK("my_inbox", nil, &inbox)
+	if peer.Close() != 0 {
+		t.Fatal(peer.Stderr.String())
 	}
 	if len(inbox.Asks) != 1 || inbox.Asks[0].ID != ask.ID || inbox.Asks[0].Waited != "24h30m0s" || !inbox.Asks[0].SliceParkedHeld ||
 		inbox.Asks[0].ParkedAt.IsZero() || inbox.Asks[0].SliceID != "I1.1" || !inbox.Asks[0].RaisedAt.Equal(ask.RaisedAt) {
@@ -73,7 +73,7 @@ func TestTimedOutAnswerAskStaysAnswerableWhileTheSliceIsParkedAndHeld(t *testing
 func TestTimedOutPlanningAskIsShownAsHeldPlanWorkNotAParkedSlice(t *testing.T) {
 	clock := clienv.NewRunClock()
 	e := clienv.NewEnvWithClock(t, store.NewMemory(), clock)
-	e.OK("pat", "backlog", "sync", e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Add export", Owner: "pat", PredictedTier: intp(1)}}}))
+	e.OK("pat", "backlog", "sync", e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Add export", Owner: "pat", PredictedTier: clienv.Intp(1)}}}))
 	e.OK("planner", "next", "--stage", "plan", "--runner", "laptop")
 	e.OK("planner", "ask", "--run", "R1", "--type", "answer", "--question", "CSV or JSON?")
 	clock.Advance(flow.DefaultConfig().AskTimeout + 30*time.Minute)
@@ -92,21 +92,21 @@ func TestTimedOutPlanningAskIsShownAsHeldPlanWorkNotAParkedSlice(t *testing.T) {
 		t.Fatalf("inbox:\n%s", out)
 	}
 
-	peer := startMCP(t, e.Deps(), mcpArgs("pat")...)
+	peer := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("pat")...)
 	var inbox struct {
 		Asks []map[string]any `json:"asks"`
 	}
-	peer.ok("my_inbox", nil, &inbox)
-	if peer.close() != 0 {
-		t.Fatal(peer.stderr.String())
+	peer.OK("my_inbox", nil, &inbox)
+	if peer.Close() != 0 {
+		t.Fatal(peer.Stderr.String())
 	}
 	if len(inbox.Asks) != 1 || inbox.Asks[0]["id"] != ask.ID || inbox.Asks[0]["item_work_held"] != true || inbox.Asks[0]["slice_parked_held"] != nil || inbox.Asks[0]["item_id"] != "I1" {
 		t.Fatalf("my_inbox = %+v", inbox)
 	}
 
-	runItemWrite(t, e, "", itemWriteTest{tool: "revise_criteria", path: "/v1/criteria/revise", status: "criteria_revised",
-		body: `{"target":{"kind":"item","id":"I1"},"criteria":["the v2 endpoint is used"],"reason":"narrowed","revision":0}`,
-		args: map[string]any{"target": "I1", "revision": 0, "criteria": []string{"the v2 endpoint is used"}, "reason": "narrowed"}, shown: []string{"the v2 endpoint is used"}})
+	clienv.RunItemWrite(t, e, "", clienv.ItemWriteTest{Tool: "revise_criteria", Path: "/v1/criteria/revise", Status: "criteria_revised",
+		Body: `{"target":{"kind":"item","id":"I1"},"criteria":["the v2 endpoint is used"],"reason":"narrowed","revision":0}`,
+		Args: map[string]any{"target": "I1", "revision": 0, "criteria": []string{"the v2 endpoint is used"}, "reason": "narrowed"}, Shown: []string{"the v2 endpoint is used"}})
 	e.OK("pat", "tick")
 	if out := e.OK("planner", "next", "--stage", "plan", "--runner", "laptop", "--item", "I1"); !strings.Contains(out, "I1") {
 		t.Fatalf("plan claim after the criteria change:\n%s", out)

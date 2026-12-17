@@ -13,6 +13,7 @@ import (
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
 	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/instance"
 	"github.com/jystringfellow/metronome/internal/supervise"
@@ -207,7 +208,7 @@ func (h *pairedADOHarness) publishRounds() []clitest.ConnectorRound {
 func (h *pairedADOHarness) item10() flow.Item {
 	h.t.Helper()
 	var found flow.Item
-	waitFor(h.t, func() bool {
+	clienv.WaitFor(h.t, func() bool {
 		for _, item := range h.board().Items {
 			if item.Ref == "AB#10" && item.Status == flow.ItemReady {
 				found = item
@@ -260,7 +261,7 @@ func (h *pairedADOHarness) publishRevision() int64 {
 
 func (h *pairedADOHarness) waitHealthyAfter(revision int64) {
 	h.t.Helper()
-	waitFor(h.t, func() bool {
+	clienv.WaitFor(h.t, func() bool {
 		return slices.ContainsFunc(configLoops(h.board()), func(loop supervise.LoopStatus) bool {
 			return loop.Name == "stored publish default/az" && loop.Revision > revision && loop.State == "healthy"
 		})
@@ -269,7 +270,7 @@ func (h *pairedADOHarness) waitHealthyAfter(revision int64) {
 
 func (h *pairedADOHarness) waitHealthy() {
 	h.t.Helper()
-	waitFor(h.t, func() bool {
+	clienv.WaitFor(h.t, func() bool {
 		return slices.ContainsFunc(configLoops(h.board()), func(loop supervise.LoopStatus) bool {
 			return loop.Name == "stored publish default/az" && loop.State == "healthy"
 		})
@@ -299,7 +300,7 @@ func TestServePairedADOSliceChildren(t *testing.T) {
 			h.post("/v1/github/merged", api.GitHubRequest{SliceID: item.ID + ".1", By: "owner"})
 			const pr = "https://github.com/acme/app/pull/43"
 			if tc.sliceType == "" {
-				waitFor(t, func() bool { return slices.Contains(h.relations(10, "Hyperlink"), pr) })
+				clienv.WaitFor(t, func() bool { return slices.Contains(h.relations(10, "Hyperlink"), pr) })
 				h.waitHealthy()
 				if h.read("creates") != "" {
 					t.Fatal("created children without slice_type:", h.read("creates"))
@@ -316,7 +317,7 @@ func TestServePairedADOSliceChildren(t *testing.T) {
 				return
 			}
 			first, second := 101, 102
-			waitFor(t, func() bool {
+			clienv.WaitFor(t, func() bool {
 				child := h.item(first)
 				return child.Fields["System.State"] == "Done" && slices.Contains(h.relations(first, "Hyperlink"), pr) && len(h.relations(second, "System.LinkTypes.Dependency-Reverse")) == 1
 			})
@@ -339,7 +340,7 @@ func TestServePairedADOSliceChildren(t *testing.T) {
 				t.Fatal(patches)
 			}
 			// The publisher commits its state after its ADO writes, so wait for the recorded predecessor.
-			waitFor(t, func() bool {
+			clienv.WaitFor(t, func() bool {
 				state := h.mirror("az")
 				for _, binding := range state.Slices {
 					if binding.ID == second {
@@ -371,7 +372,7 @@ func TestServePairedADOSliceIdleHousekeeping(t *testing.T) {
 		item := h.item10()
 		run, claimed := h.planTwoSlices(item)
 		// Wait for the cursor to pass the claim too, so the source is idle before each case changes it.
-		waitFor(t, func() bool {
+		clienv.WaitFor(t, func() bool {
 			state := h.mirror("az")
 			return len(state.Slices) == 2 && !state.Health.HasPending && h.publisher("az").Seq >= claimed
 		})
@@ -394,7 +395,7 @@ func TestServePairedADOSliceIdleHousekeeping(t *testing.T) {
 		cursor, markers := h.publisher("az").Seq, childMarkers(h)
 		before := h.mirror("az").Health.Config
 		h.setSource()
-		waitFor(t, func() bool { return len(h.mirror("az").Slices) == 0 })
+		clienv.WaitFor(t, func() bool { return len(h.mirror("az").Slices) == 0 })
 		if got := h.publisher("az").Seq; got != cursor {
 			t.Fatalf("removing slice_type moved the cursor: %d -> %d", cursor, got)
 		}
@@ -403,7 +404,7 @@ func TestServePairedADOSliceIdleHousekeeping(t *testing.T) {
 		h.waitHealthyAfter(revision)
 		h.post("/v1/runs/"+run+"/submit", map[string]string{"branch": "example"})
 		h.post("/v1/github/pr-opened", api.GitHubRequest{SliceID: item.ID + ".1", Repo: "acme/app", Number: 44, HeadSHA: "head"})
-		waitFor(t, func() bool {
+		clienv.WaitFor(t, func() bool {
 			rounds := mirroredRounds(h)
 			last := rounds[len(rounds)-1]
 			return strings.HasPrefix(last.Config, "slice_type=Product Backlog Item;since=") && last.Config != before &&
@@ -422,7 +423,7 @@ func TestServePairedADOSliceIdleHousekeeping(t *testing.T) {
 		cursor, markers := h.publisher("az").Seq, childMarkers(h)
 		h.setSource()
 		h.setSource("slice_type=Product Backlog Item")
-		waitFor(t, func() bool { return len(h.mirror("az").Slices) == 0 })
+		clienv.WaitFor(t, func() bool { return len(h.mirror("az").Slices) == 0 })
 		h.waitHealthy()
 		if got := h.publisher("az").Seq; got != cursor || strings.Count(h.read("creates"), "\n") != 2 || !slices.Equal(childMarkers(h), markers) {
 			t.Fatalf("cursor %d -> %d, creates %s, markers %v", cursor, got, h.read("creates"), childMarkers(h))
@@ -435,7 +436,7 @@ func TestServePairedADOSliceIdleHousekeeping(t *testing.T) {
 		operator := h.client
 		operator.Actor = "operator"
 		runLoopCLI(t, operator, 0, "source", "adopt", "default", "az2", item.Ref)
-		waitFor(t, func() bool {
+		clienv.WaitFor(t, func() bool {
 			var state struct {
 				Health struct {
 					TrackedRefs map[string]int64 `json:"tracked_refs"`
@@ -454,7 +455,7 @@ func TestServePairedADOSliceIdleHousekeeping(t *testing.T) {
 		h.waitHealthy()
 		count := len(mirroredRounds(h))
 		var seen []time.Time
-		waitFor(t, func() bool {
+		clienv.WaitFor(t, func() bool {
 			for _, loop := range configLoops(h.board()) {
 				if loop.Name == "stored publish default/az" && !loop.LastSuccessAt.IsZero() && !slices.Contains(seen, loop.LastSuccessAt) {
 					seen = append(seen, loop.LastSuccessAt)

@@ -97,7 +97,7 @@ func TestDispatchBacksOffWithJitter(t *testing.T) {
 
 func TestDispatchTreatsHeldWorkAsIdle(t *testing.T) {
 	e := clienv.NewEnv(t)
-	approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat"}, []flow.SliceSpec{{Title: "Held slice", Repo: "acme/app"}})
+	clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat"}, []flow.SliceSpec{{Title: "Held slice", Repo: "acme/app"}})
 	hold := raiseCLIHold(e, "I1.1", "pat")
 	deps := e.Deps()
 	waited := false
@@ -118,7 +118,7 @@ func TestDispatchTreatsHeldWorkAsIdle(t *testing.T) {
 
 func TestDispatchConsecutiveFailures(t *testing.T) {
 	for _, script := range []string{"exit 1", "exit 0", `case "$METRONOME_RUN_ID" in R3) echo example > "$METRONOME_BRANCH_FILE";; *) exit 1;; esac`} {
-		e := newBriefEnv(t)
+		e := clienv.NewBriefEnv(t)
 		out, code := e.Run("pat", dispatchArgs("--idle", "1ms", "--max-failures", "3", "--", "sh", "-ec", script)...)
 		claims := 3
 		if strings.Contains(script, "R3") {
@@ -131,11 +131,11 @@ func TestDispatchConsecutiveFailures(t *testing.T) {
 }
 
 func TestDispatchConflictBackoffResetsOnClaim(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	deps := e.Deps()
 	original := e.HTTP.Transport
 	attempts := 0
-	deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	deps.HTTP = &http.Client{Transport: clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Path == "/v1/claims" {
 			attempts++
 			if attempts != 3 {
@@ -174,7 +174,7 @@ func TestDispatchCarriesItsActor(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			e := newBriefEnv(t)
+			e := clienv.NewBriefEnv(t)
 			footer := "Written by example."
 			e.OK("operator", "workstream", "set", "default", "--pr-footer", footer)
 			deps := e.Deps()
@@ -183,7 +183,7 @@ func TestDispatchCarriesItsActor(t *testing.T) {
 			var mu sync.Mutex
 			var requests []struct{ path, actor string }
 			original := e.HTTP.Transport
-			deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			deps.HTTP = &http.Client{Transport: clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				mu.Lock()
 				requests = append(requests, struct{ path, actor string }{req.URL.Path, req.Header.Get(api.HeaderActor)})
 				mu.Unlock()
@@ -215,9 +215,9 @@ func TestDispatchCarriesItsActor(t *testing.T) {
 }
 
 func TestDispatchReservesSlotUntilCloseConfirmed(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	cmd := startRun(e, dispatchArgs("--idle", "1ms", "--max-idle", "10ms", "--max-failures", "2", "--", "sh", "-ec", `echo example > "$METRONOME_BRANCH_FILE"; echo '[{"comment":"unknown","addressed":true}]' > "$METRONOME_REPLIES_FILE"`)...)
-	waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "before reusing a slot") })
+	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "before reusing a slot") })
 	if runs := e.Board().Runs; len(runs) != 1 || runs[0].ID != "R1" {
 		t.Fatal(runs)
 	}
@@ -230,11 +230,11 @@ func TestDispatchReservesSlotUntilCloseConfirmed(t *testing.T) {
 }
 
 func TestDispatchTransientClaimRetriesSameRequestID(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	deps := e.Deps()
 	original := e.HTTP.Transport
 	var ids []string
-	deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	deps.HTTP = &http.Client{Transport: clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		resp, err := original.RoundTrip(req)
 		if req.URL.Path == "/v1/claims" {
 			ids = append(ids, req.Header.Get(api.HeaderRequestID))
@@ -256,15 +256,15 @@ func TestDispatchConcurrencyAndWIP(t *testing.T) {
 	for _, limit := range []int{1, 3} {
 		t.Run(strconv.Itoa(limit), func(t *testing.T) {
 			e := clienv.NewEnv(t)
-			approvedItem(e, flow.BacklogItem{Title: "Example", Ref: "ACME-1", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "first", Repo: "acme/app"}, {Title: "second", Repo: "acme/app"}, {Title: "third", Repo: "acme/app"}})
+			clienv.ApprovedItem(e, flow.BacklogItem{Title: "Example", Ref: "ACME-1", Owner: "pat", PredictedTier: clienv.Intp(1)}, []flow.SliceSpec{{Title: "first", Repo: "acme/app"}, {Title: "second", Repo: "acme/app"}, {Title: "third", Repo: "acme/app"}})
 			e.OK("operator", "workstream", "set", "default", "--execute", strconv.Itoa(limit))
 			command := clitest.Helper(t)
 			args := dispatchArgs("--concurrency", "2", "--idle", "10ms", "--", "sh", "-ec", `if read -r input; then exit 1; fi; exec "$1" wait "$2/$METRONOME_RUN_ID" "$2/go" branch "$METRONOME_RUN_ID"`, "sh", command[0], e.Dir)
 			cmd := startRun(e, args...)
 			count := min(limit, 2)
-			waitFor(t, func() bool { return clitest.FileExists(filepath.Join(e.Dir, fmt.Sprintf("R%d", count))) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(e.Dir, fmt.Sprintf("R%d", count))) })
 			if limit == 1 {
-				waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "no capacity") })
+				clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "no capacity") })
 			}
 			if got := len(e.Board().Runs); got != count {
 				t.Fatalf("%d open, want %d", got, count)
@@ -273,7 +273,7 @@ func TestDispatchConcurrencyAndWIP(t *testing.T) {
 			if limit == 1 {
 				for number := 1; number <= 2; number++ {
 					id := fmt.Sprintf("R%d", number)
-					waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "metronome dispatch: run "+id+" submitted") })
+					clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "metronome dispatch: run "+id+" submitted") })
 					if out, code := poll(e, branchPRs{id: {Repo: "acme/app", Number: number, HeadSHA: "abc1234", HeadChecks: github.ChecksSuccess, State: github.PROpen}}); code != 0 {
 						t.Fatal(out)
 					}
@@ -281,7 +281,7 @@ func TestDispatchConcurrencyAndWIP(t *testing.T) {
 			}
 			for number := 1; number <= 3; number++ {
 				message := fmt.Sprintf("metronome dispatch: run R%d submitted", number)
-				waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), message) })
+				clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), message) })
 			}
 			cmd.cancel()
 			cmd.expectExit(t, 0)
@@ -300,29 +300,29 @@ func TestDispatchPlanningRemoteAndAsk(t *testing.T) {
 			var reason string
 			switch mode {
 			case "planning":
-				seedPlanning(e)
+				clienv.SeedPlanning(e)
 				t.Setenv("METRONOME_SUMMARY_FILE", "stale")
 				args = dispatchArgs("--stage", "plan", "--", "sh", "-ec", `test -z "${METRONOME_SUMMARY_FILE+x}"; echo '[{"title":"Example","repo":"acme/app"}]' > "$METRONOME_PLAN_FILE"`)
 				reason = "proposed"
 			case "remote":
-				e = newBriefEnv(t)
+				e = clienv.NewBriefEnv(t)
 				writeRemote(e, "state", "succeeded")
 				writeRemote(e, "branch", "example")
 				args = remoteArgs(e)
 				args[0] = "dispatch"
 				reason = "submitted"
 			case "ask":
-				e = newBriefEnv(t)
+				e = clienv.NewBriefEnv(t)
 				args = append(dispatchArgs("--", "sh", "-ec", `if [ "$METRONOME_RUN_ID" = R1 ]; then exec "$1" wait "$2/ready" "$2/go"; fi; echo example > "$METRONOME_BRANCH_FILE"`, "sh"), clitest.Helper(t)[0], e.Dir)
 				reason = "flagged"
 			}
 			cmd := startRun(e, args...)
 			if mode == "ask" {
-				waitFor(t, func() bool { return clitest.FileExists(filepath.Join(e.Dir, "ready")) })
+				clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(e.Dir, "ready")) })
 				e.OK("pat", "ask", "--run", "R1", "--type", "answer", "--question", "Which format?")
 				writeRemote(e, "go", "")
 			}
-			waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "no work (") })
+			clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "no work (") })
 			cmd.cancel()
 			cmd.expectExit(t, 0)
 			if !strings.Contains(cmd.errOut.String(), "metronome dispatch: run R1 "+reason) {
@@ -343,13 +343,13 @@ case "$METRONOME_RUN_ID" in
   *) exit 99 ;;
 esac`)
 	cmd := startRun(e, args...)
-	waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "metronome dispatch: run R3 reported") })
+	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "metronome dispatch: run R3 reported") })
 	board := e.Board()
 	if len(board.ReleaseRuns) != 0 || board.Items[0].ReleaseFailure == "" {
 		t.Fatal(board)
 	}
 	e.OK("pat", "answer", board.Items[0].ReleaseFailure, "Retry")
-	waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "metronome dispatch: run R5 reported") })
+	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "metronome dispatch: run R5 reported") })
 	cmd.cancel()
 	cmd.expectExit(t, 0)
 	log := cmd.errOut.String()
@@ -363,10 +363,10 @@ esac`)
 }
 
 func TestDispatchBriefReadFailureDropsClaim(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	original := e.HTTP.Transport
 	fail := true
-	e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if fail && req.URL.Path == "/v1/board" {
 			fail = false
 			return nil, errors.New("unavailable")

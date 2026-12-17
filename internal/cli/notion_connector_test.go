@@ -17,6 +17,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/instance"
 	"github.com/jystringfellow/metronome/internal/supervise"
@@ -142,7 +143,7 @@ func TestServePairedNotionSource(t *testing.T) {
 				cli.Deps{Self: []string{os.Args[0], "notion-metronome"}})
 			notionAddSource(t, client)
 			var item flow.Item
-			waitFor(t, func() bool {
+			clienv.WaitFor(t, func() bool {
 				for _, incoming := range notionGet[api.Board](t, client, "/v1/board").Items {
 					if incoming.Ref == "notion:"+notionPage && incoming.Status == flow.ItemReady {
 						item = incoming
@@ -184,7 +185,7 @@ func TestServePairedNotionSource(t *testing.T) {
 			advance := func(seq int64) json.RawMessage {
 				t.Helper()
 				var state json.RawMessage
-				waitFor(t, func() bool {
+				clienv.WaitFor(t, func() bool {
 					for _, event := range notionGet[[]flow.Event](t, client, "/v1/events") {
 						if event.Type != flow.EvPublisherAdvanced {
 							continue
@@ -281,7 +282,7 @@ func TestServeNotionMissingToken(t *testing.T) {
 			}
 			runLoopCLI(t, client, 0, "source", "add", "default", "notion", "--command", profile.Name, "--every", "60ms",
 				"--param", "database="+notionSource, "--param", "ready_statuses=Ready", "--param", "owner=owner", "--param", "status_property=Status        Name")
-			waitFor(t, func() bool {
+			clienv.WaitFor(t, func() bool {
 				if requests.Load() != 0 {
 					t.Fatal("source with an unsupported bearer contacted Notion")
 				}
@@ -358,7 +359,7 @@ esac`)
 	notionAddSource(t, client)
 	runLoopCLI(t, client, 0, "source", "add", "default", "registered", "--command", "registered", "--every", "1h")
 	items := map[string]string{}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		for _, item := range notionGet[api.Board](t, client, "/v1/board").Items {
 			items[item.Ref] = item.ID
 		}
@@ -369,19 +370,19 @@ esac`)
 	dispatcher := flow.DefaultDispatcherSpec()
 	dispatcher.Name, dispatcher.Command, dispatcher.Runner = "probe", "worker", "example"
 	notionPost(t, client, "/v1/workstreams/default/dispatchers", dispatcher)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		_, err := os.Stat(filepath.Join(dir, "runner.env"))
 		return err == nil
 	})
 	runLoopCLI(t, client, 0, "dispatcher", "remove", "default", dispatcher.Name)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return !slices.ContainsFunc(configLoops(notionGet[api.Board](t, client, "/v1/board")), func(loop supervise.LoopStatus) bool {
 			return loop.Name == "stored dispatch default/"+dispatcher.Name
 		})
 	})
 	notionPlanItem(t, client, items["notion:"+notionPage])
 	notionPost(t, client, "/v1/claims", api.ClaimRequest{RunnerID: "example", SliceID: items["notion:"+notionPage] + ".1"})
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		board := notionGet[api.Board](t, client, "/v1/board")
 		var pollRedacted, publisherRefused bool
 		for _, loop := range configLoops(board) {
@@ -398,7 +399,7 @@ esac`)
 	if data, err := json.Marshal(probe); err != nil || probe["status"] != "ok" || bytes.Contains(data, []byte(notionToken)) {
 		t.Fatal("unexpected health probe")
 	}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		data, _ := os.ReadFile(filepath.Join(dir, "notify.env"))
 		return bytes.Contains(data, []byte("checked\n"))
 	})
@@ -430,7 +431,7 @@ func TestServeNotionRefusesBearerInIntake(t *testing.T) {
 	client, log, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data,
 		cli.Deps{Self: []string{"sh", "-c", `printf '{"items":[{"ref":"notion:` + notionPage + `","title":"%s","owner":"owner"}]}\n' "$ACME_NOTION_BEARER"`}})
 	notionAddSource(t, client)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		board := notionGet[api.Board](t, client, "/v1/board")
 		if len(board.Items) != 0 {
 			t.Fatal("intake synced output containing the bearer")
