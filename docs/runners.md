@@ -26,8 +26,7 @@ Use `metronome workstream list --json` for the complete CLI settings view. Its `
 returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, or `built_in` for each of:
 
 - `review.changes_requested`, `review.approval_covers_bot_summaries`, `review.fix_command`, `review.quiet_period`, `review.hold_ask_after`, `review.trust` (including its login list),
-  `review.trusted_bots`, `review.required_ai_reviewers`, `review.ai_reviewer_aliases`, `review.ai_reviewer_check_runs`, `review.fallback_approvers`, `review.reply_footer`, `review.pr_footer`, `review.ready_requires`, `review.promote_drafts`, `review.promotion_failures`,
-  `review.ci_command_prefixes`, `review.no_findings_patterns`
+  `review.trusted_bots`, `review.required_ai_reviewers`, `review.ai_reviewer_aliases`, `review.ai_reviewer_check_runs`, `review.fallback_approvers`, `review.reply_footer`, `review.pr_footer`, `review.ready_requires`, `review.promote_drafts`, `review.promotion_failures`
 - `merge.on_conflict`, `merge.on_behind`, `merge.on_red_after_approval`, `merge.update_behind`,
   `merge.land_older_first`, `merge.hold_timeout`, `merge.auto_tiers`, `merge.approvers`, `merge.auto_merge_delay`,
   `merge.land_before_dependents`, `merge.classic_protection`, `merge.on_red_before_approval`, `merge.rework_run_cap`,
@@ -2067,18 +2066,9 @@ After `--max-failures` consecutive failures (default 3), stop taking
 work, drain outstanding runs and exit 1. Fix the command before restarting. Under [serve](configuration.md),
 that dispatcher stays stopped until service restart or a changed stored setting after its runs drain; other loops continue.
 
-When the failed run recorded a give-up reason, the loop error (`run RN failed (CLOSE, DETAIL; gave up: REASON);
-N/M consecutive failures`), the stop message (`stopped after N consecutive failed runs; last: RN (CLOSE, DETAIL;
-gave up: REASON); fix the command and restart`) and the `stopped dispatching for runner ...` stderr line all show
-it. The reason is the run's stored, redacted give-up reason, the same text the board shows for that run, not a
-re-reading of command stderr. Loop health keeps each message within 300 runes by shortening the reason, ending it
-with `…`; the run ID and failure counts always stay visible. A failed run with no recorded reason keeps the
-messages without `; gave up: ...`. The reason does not change which runs count as failures, the failure limit or
-the backoff between claims.
-
 For a dispatched run's real nonzero exit, loop health can show the last non-blank stderr line. Redaction
 checks the whole line and omits it if it contains a secret. The displayed diagnostic is at most 160 runes,
-including any truncation ellipsis, and leaves room for a recorded give-up reason. It is visible to anonymous board readers when anonymous reads are on.
+including any truncation ellipsis. It is visible to anonymous board readers when anonymous reads are on.
 Command stderr does not reach the event log.
 
 SIGINT or SIGTERM stops new claims and drains children, including an in-flight claim. Signal again to send
@@ -2408,13 +2398,12 @@ terminates child process groups and stops remote polling, and the third stops cl
 Each self-stopped stage immediately writes one stderr record with secrets redacted, for example:
 
 ```text
-execute: metronome dispatch: stage execute stopped itself: failure limit reached by run R2 (3/3 consecutive failures; last: released, command exited 1; gave up: command exited 1); 1 runs still running
+execute: metronome dispatch: stage execute stopped itself: failure limit reached by run R2 (3/3 consecutive failures; last: released); 1 runs still running
 execute: metronome dispatch: stage execute stopped itself: claim refused (POST /v1/claims: 403 Forbidden); this claim returned no run; 0 runs still running
 ```
 
 The named run is the completion that crossed the failure limit in the order dispatch processed completions,
-which can differ from the order children exited. The running count excludes that completion. `last:` gives that
-run's close reason and error, followed by `; gave up: REASON` when the run recorded a give-up reason.
+which can differ from the order children exited. The running count excludes that completion.
 
 After all stages finish, dispatch writes one unprefixed stderr summary in stage order (`plan`, `execute`,
 `release`), omitting unconfigured stages:
@@ -3617,7 +3606,9 @@ stderr are discarded. A nonzero exit, a run over 2 minutes, or a missing or unre
 Each result is reported under the request ID `metronome-feature-flag-ID-report`, as a deploy report is, so a
 retried report replays; a round interrupted before its report, for example by shutdown, runs the action again with
 the same idempotency key. A round whose `credential_env` is empty or unset runs nothing. Dropping an item stops its actions that have not
-started without calling the command; one whose command is already running finishes and reports. A failed action raises one ask to the item owner and never runs again. See
+started without calling the command, and withdrawing or sending back an approved plan stops the `plan_approved`
+actions its approval queued the same way, closing their confirmation as `plan withdrawn` with no failure ask; one
+whose command is already running finishes and reports. A failed action raises one ask to the item owner and never runs again. See
 [feature flag providers](configuration.md#feature-flag-providers) and SPEC.md, "feature_flag provider run".
 
 ### Record a deploy by hand

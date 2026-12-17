@@ -687,7 +687,7 @@ event type. It fires for a slice that is queued or parked, read from the slice's
 (the summary says `queued` for one queued holding an Execute slot and `parked` otherwise), whose item is open and
 was not opened by flow health, when nothing gates the slice and nothing could claim it. Nothing gates it when it
 has no unmet slice or item dependency (it is the end of its own wait chain, see Blocker chains), no hold (a hold
-ask, an amend hold, the rework loop guard or a rework stop) and no open ask on the slice or its item. Something
+ask, an amend hold, a feature_flag `dependents_wait` action, the rework loop guard or a rework stop) and no open ask on the slice or its item. Something
 could claim it when an Execute-stage dispatcher of the workstream (stored, or in the instance file) or a runner
 that has checked in for Execute in the workstream or for every workstream would take it under the claim rules:
 for an item assigned to runner R, a dispatcher whose runner is R or a check-in by R; for an unassigned item, a
@@ -3542,12 +3542,6 @@ standby readers and runner/dispatcher binaries first, then upgrade the active se
 switch: the default active service accepts authorized drops immediately on startup.
 Remote `slice_dropped` runs report the uncollected task and count toward dispatch `--max-failures`;
 stopping polling does not cancel the platform task.
-A failed dispatched run's loop error and, at the failure limit, the dispatcher's stop message, its `stopped
-dispatching` stderr line and its profile stop record append `; gave up: REASON` with the run's stored give-up
-reason as the board displays it, read from the run record rather than from command stderr. Loop health keeps each
-message within 300 runes by shortening that reason with `…`, never the run ID or failure counts, so the
-`stopped_loops` finding and dispatcher health show it. A run that recorded no give-up reason leaves the messages
-unchanged. Failure accounting, the failure limit and backoff are unchanged.
 The live execution brief includes `slice.status`. Before opening a submitted PR, the wrapper refreshes
 that brief and refuses a dropped slice before GitHub lookup or creation. This covers drops between submit
 and the live read; remote PR creation cannot be atomic with a later tracker drop.
@@ -5090,20 +5084,25 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   nonzero, runs past 2 minutes or writes no result fails. Gating runs first, so a refused action never reaches
   the command; the refusal is recorded on its `feature_flag_reported` event as `refused`. A round whose
   `credential_env` is empty or unset runs nothing and leaves its actions queued, and a round stopped by shutdown or a
-  publisher change reports nothing for the action it was running. Dropping an item, or withdrawing its approved plan for a `plan_approved` action, stops every action of it not yet
+  publisher change reports nothing for the action it was running. Dropping an item stops every action of it not yet
   reported, whether it waits on a confirmation, was already confirmed or needs none, recorded as stopped because the
-  item was dropped and raising no ask; such an action never reaches the command. An action whose command has
-  already started when the item is dropped finishes and reports the command's own result.
+  item was dropped and raising no ask. Withdrawing or sending back its approved plan does the same for the
+  `plan_approved` actions that plan's approval queued, recorded as stopped because the plan was withdrawn. Such an
+  action never reaches the command. An action whose command has already started when the item is dropped or its
+  plan withdrawn finishes and reports the command's own result.
 - Confirm first: with `confirm` on, the item owner gets a decide ask before the provider is called, and the action
   waits until a person answers. With sign-in on, only the item owner with an active workstream role can answer it,
   as with release sign-off, and like release sign-off it is answered on the board, not from Slack. A production change (`create`, `change` or `archive` in `production`) asks the
   same way unless the workstream or `workstream_defaults` explicitly sets `confirm` to false. Only answering
   `confirm` runs it. Any other answer is a decline, recorded with who answered. While the item goes on (a deploy
-  recorded by hand, a release signed off), the ask stays open and the
+  recorded by hand, a release signed off, an amend to the plan in force approved), the ask stays open and the
   action stays queued. Dropping the item closes the ask and stops the action, recorded as stopped because the item
-  was dropped, not as a decline. Withdrawing or sending back the approved plan does the same for the actions that
-  plan's approval queued (`plan_approved`), recorded as stopped because the plan was withdrawn, so the item can be
-  planned again with no ask left over; actions at other points are untouched, and the next approval queues its own. An ask that closes any other way stops it as closed without an answer. A stopped
+  was dropped, not as a decline. A `plan_approved` confirmation belongs to the plan whose approval queued it, and
+  ends with that plan: withdrawing or sending back the approved plan closes the ask with the answer `plan withdrawn`
+  and stops the action, confirmed or not, recorded as stopped because the plan was withdrawn, not as a decline and
+  with no failure ask. The item can be planned again straight away with no ask left over; actions at other points
+  are untouched, and the next approval queues its own actions with a new confirmation, so an earlier `confirm` does
+  not carry over. An ask that closes any other way stops it as closed without an answer. A stopped
   action is reported failed. The
   ask is an ordinary item ask, so stages that already wait on an item's open asks, such as Deploy and Release
   claims, wait for it too.
@@ -5115,7 +5114,7 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   `metronome-feature-flag-ID-report`, so a retried report replays and a second report is refused. A run interrupted
   before its report runs again with the same idempotency key, so the provider applies it once.
 - Failure: a failed, unsupported, refused, timed-out, mismatched, incomplete or unreadable result, or a stopped
-  confirmation, is recorded failed and raises exactly one decide ask to the item owner naming the action, the flag,
+  confirmation other than one stopped by a drop or a withdrawn plan, is recorded failed and raises exactly one decide ask to the item owner naming the action, the flag,
   the environment and the summary. A failed action does not run again, and repeats add no ask.
 - Record: `feature_flag_queued` and `feature_flag_reported` record who queued and reported the action and when,
   the provider, the result and who confirmed it. The credential appears in no event, log line, ask or brief.

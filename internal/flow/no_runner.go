@@ -79,7 +79,7 @@ func (s *State) noRunnerCandidate(sl *Slice, now time.Time) bool {
 	if it == nil || it.Source == FlowHealthSource || it.Status == ItemDone || it.Status == ItemDropped {
 		return false
 	}
-	if !sl.claimable() || len(s.waitsOnItems(sl)) > 0 || len(s.holdAsks(sl)) > 0 || s.ReworkStop(sl, now) != "" || s.openAskOn(sl) {
+	if !sl.claimable() || len(s.waitsOnItems(sl)) > 0 || s.featureFlagHold(sl.ItemID) != nil || len(s.holdAsks(sl)) > 0 || s.ReworkStop(sl, now) != "" || s.openAskOn(sl) {
 		return false
 	}
 	_, waiting := s.SliceBlockerOf(sl.ID)

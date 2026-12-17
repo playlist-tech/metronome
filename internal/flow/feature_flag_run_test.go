@@ -633,19 +633,90 @@ func (p *featureFlagProvider) wantStoppedAsPlanWithdrawn(ask flow.Flag) {
 	p.wantNoSecret()
 }
 
-func TestFeatureFlagConfirmationStopsWhenThePlanIsSentBackAndTheItemCanBePlannedAgain(t *testing.T) {
+func TestFeatureFlagConfirmationStopsAsWithdrawnWhenThePlanIsSentBack(t *testing.T) {
 	p, ask := confirmFirstItem(t, nil)
 	p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", "I1", "Needs more detail"))
 	p.wantStoppedAsPlanWithdrawn(ask)
-	// The item is claimable for planning again: no ask on it blocks the claim, and the next approval queues its own action.
+	if run := p.runs()["FF1"]; strings.Contains(run.Result.Summary, "declined") {
+		t.Fatalf("a withdrawn plan's action was recorded as declined: %+v", run.Result)
+	}
+	p.h.ok(p.h.eng.Tick(ctx()))
+	if p.run() != 0 || len(p.lines("calls")) != 0 || len(p.openAsks(flow.AskDecide)) != 0 {
+		t.Fatal("a withdrawn plan's action ran or raised an ask on a later round")
+	}
+}
+
+// replanFeatureFlagItem plans and approves I1 again with nobody answering anything in between.
+func (p *featureFlagProvider) replanFeatureFlagItem() {
+	p.t.Helper()
 	p.h.ok(p.h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "", "I1"))
 	p.h.ok(p.h.eng.ProposePlan(ctx(), "planner", "", "I1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, ""))
 	p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
-	second := p.runs()["FF2"]
-	if len(p.runs()) != 2 || second.ConfirmFlag == "" || second.Result != nil {
-		t.Fatalf("the second approval did not queue its own confirmed action: %+v", p.runs())
+}
+
+func TestFeatureFlagItemCanBePlannedAgainRightAfterThePlanIsSentBack(t *testing.T) {
+	p, _ := confirmFirstItem(t, nil)
+	p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", "I1", "Needs more detail"))
+	if got := p.h.itemStatus("I1"); got != flow.ItemPlanning {
+		t.Fatalf("I1 is %s after the send-back, want planning", got)
+	}
+	p.replanFeatureFlagItem()
+	if it := p.h.item("I1"); it.PlanApprovedBy != "pat" || len(it.Slices) == 0 {
+		t.Fatalf("I1 was not planned again: %+v", it)
 	}
 	p.wantNoSecret()
+}
+
+func TestFeatureFlagNewApprovalAsksForAFreshConfirmationAfterThePlanIsSentBack(t *testing.T) {
+	p, ask := confirmFirstItem(t, nil)
+	p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", ask.ID, "confirm"))
+	p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", "I1", "Needs more detail"))
+	p.replanFeatureFlagItem()
+	second := p.runs()["FF2"]
+	asks := p.openAsks(flow.AskDecide)
+	if len(p.runs()) != 2 || second.Result != nil || second.ConfirmedBy != "" || second.ConfirmFlag == "" || second.ConfirmFlag == ask.ID ||
+		len(asks) != 1 || asks[0].ID != second.ConfirmFlag {
+		t.Fatalf("the new approval did not ask for its own confirmation: runs %+v, asks %+v", p.runs(), asks)
+	}
+	if p.run() != 0 || len(p.lines("calls")) != 0 {
+		t.Fatalf("the earlier confirm carried over to the new plan's action: %v", p.lines("calls"))
+	}
+	p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", second.ConfirmFlag, "confirm"))
+	if p.run() != 1 || len(p.lines("effects")) != 1 || p.runs()["FF2"].ConfirmedBy != "pat" || !p.runs()["FF2"].Result.Succeeded() {
+		t.Fatalf("the newly confirmed action = %+v, effects %v", p.runs()["FF2"], p.lines("effects"))
+	}
+	p.wantNoSecret()
+}
+
+func TestFeatureFlagConfirmationStaysPendingWhenAnAmendToThePlanInForceIsApproved(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtSliceStarted), Environments: &[]string{"staging"}, Confirm: new(true)},
+	})
+	p.item("ACME-1")
+	p.h.ok(p.h.eng.StartPlan(ctx(), "planner", "", "", "I1"))
+	p.h.ok(p.h.eng.ProposePlanWithDecisions(ctx(), "planner", "", "I1", amendSpecs, exampleDecisions(), ""))
+	revision := p.h.item("I1").ProposalRevision
+	p.h.ok(p.h.eng.ApprovePlanDecisions(ctx(), "pat", "", "I1", nil, &revision, nil))
+	decideAmend(p.h, "", 2, "JSON")
+	claim, _ := claimAmend(p.h, "pat", "", "I1")
+	p.h.ok(p.h.eng.Claim(ctx(), "laptop", "", "laptop", "", "I1.2"))
+	asks := p.openAsks(flow.AskDecide)
+	if len(asks) != 1 || p.runs()["FF1"].ConfirmFlag != asks[0].ID {
+		t.Fatalf("confirm asks = %+v, runs = %+v", asks, p.runs())
+	}
+	ask := asks[0]
+	p.h.ok(p.h.eng.ProposePlanForRun(ctx(), "pat", "", claim.RunID, "I1", amendPatch()))
+	p.h.ok(p.h.eng.ProposePlan(ctx(), "pat", "", "I1", amendPatch(), "sam"))
+	amend := p.h.item("I1").Amend.Revision
+	p.h.ok(p.h.eng.ApprovePlanAtRevision(ctx(), "sam", "", "I1", nil, &amend))
+	if it := p.h.item("I1"); it.Amend != nil || it.PlanApprovedBy != "pat" {
+		t.Fatalf("the amend was not approved into the plan in force: %+v", it)
+	}
+	if len(p.runs()) != 1 {
+		t.Fatalf("approving the amend queued or stopped actions: %+v", p.runs())
+	}
+	p.wantConfirmationPending(ask)
+	p.wantConfirmedRun(ask)
 }
 
 func TestFeatureFlagConfirmedActionNotYetRunStopsWhenThePlanIsSentBack(t *testing.T) {
@@ -843,5 +914,23 @@ func TestFeatureFlagConfirmFirstActionNeverRunsWithoutConfirm(t *testing.T) {
 			}
 			p.wantNoSecret()
 		})
+	}
+}
+
+func TestFeatureFlagDependentsWaitHoldIsNotReportedAsANoRunnerSlice(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}, DependentsWait: new(true)},
+	})
+	p.h.ok(p.h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{NoRunner: flow.PartialFlowHealthCheck{Enabled: new(true)}}))
+	p.item("ACME-1")
+	approveFeatureFlagItem(p.h, "I1", 1)
+	if got := p.h.noRunnerFindings(); len(got) != 0 {
+		t.Fatalf("a slice held only by a pending feature_flag action was reported as having no runner: %+v", got)
+	}
+	if p.run() != 1 {
+		t.Fatal("the held action did not run")
+	}
+	if got := p.h.noRunnerFindings(); len(got) != 1 || got[0].Key != "I1.1" {
+		t.Fatalf("once the action reported, findings = %+v, want the unassigned slice", got)
 	}
 }

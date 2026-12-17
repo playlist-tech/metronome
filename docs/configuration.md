@@ -703,22 +703,6 @@ for chart checks and image upgrades.
   `""` clears) or restore inheritance with `workstream set NAME --inherit review.approval_checks`. `workstream list`
   shows it as `approval-checks:Approval count/Required review`, and the web board shows it on the workstream's
   overview card and header. See [approval-gate checks](review.md#approval-gate-checks).
-  `ci_command_prefixes` (empty by default) lists conversation-comment commands that ask CI to run again, such as
-  `"ci_command_prefixes": ["/retest", "/ci run"]`. A comment matches when its whole body, with surrounding
-  whitespace trimmed, is one line that equals a listed prefix or starts with it followed by a space; matching is
-  exact, including case, and an empty list matches nothing. Each prefix must be non-empty, at most 100 bytes,
-  without surrounding whitespace, control characters or whitespace other than spaces, and listed once, with at
-  most 20 prefixes. `no_findings_patterns` (empty by default) lists phrases a trusted reviewer uses to say it found
-  nothing, such as `"no_findings_patterns": ["All clear from example-reviewer"]`. A phrase matches as a literal,
-  case-insensitive substring, not a regular expression; a body counts as saying nothing was found only when it
-  reports no finding severity and, apart from matched phrases, holds nothing but the all-clear wording blocking
-  findings already use, such as "No issues found." or "HIGH: 0". Each pattern must be non-empty, at most 255 bytes,
-  without surrounding whitespace or control characters, and listed once ignoring case, with at most 20 patterns.
-  Both lists are validated and stored only: no review decision reads them yet, so plain comments are handled as
-  described under [review comments](runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up). Set them with
-  `workstream set NAME --ci-command-prefixes "/retest,/ci run"` and
-  `--no-findings-patterns "All clear"` (entries cannot contain commas there; `""` clears) or restore inheritance with
-  `--inherit review.ci_command_prefixes,review.no_findings_patterns`.
   `approval_covers_bot_summaries` (default `false`) stops an approving summary from starting rework. When it is
   `true` and no latest review at the current head requests changes, the newest approval at that head by a
   `required_ai_reviewers` login or by an approver Metronome records sets a cover time. A trusted bot's or required
@@ -1856,7 +1840,7 @@ two common settings, so it is off unless `flow_health.no_runner.enabled` is on f
 writes no event of its own. A slice is checked while it is stalled or queued, and the finding calls it `parked`
 unless it is queued holding an Execute slot. It does not read the [stall timeout](../SPEC.md#12-status-of-defaults-and-open-items):
 a stalled slice is checked from the round it stalls. A slice is not checked while it waits on a slice or item
-dependency, while a hold ask, an amend hold, the rework loop guard or a rework stop holds it, while an ask on it
+dependency, while a hold ask, an amend hold, a pending feature_flag `dependents_wait` action, the rework loop guard or a rework stop holds it, while an ask on it
 or its item is open, or when its item is done, dropped or was opened by flow health.
 
 It fires when none of these would claim the slice:
