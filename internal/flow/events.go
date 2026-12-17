@@ -73,6 +73,8 @@ const (
 	EvRemoteTaskRecorded        = "remote_task_recorded"
 	EvDispatchTokensRecorded    = "dispatch_tokens_recorded"
 	EvSliceParked               = "slice_parked"
+	EvSliceParkedHeld           = "slice_parked_held"
+	EvSliceRetried              = "slice_retried"
 	EvPROpened                  = "pr_opened"
 	EvChecksCompleted           = "checks_completed"
 	EvPRReadyForReview          = "pr_ready_for_review"
@@ -262,6 +264,7 @@ const (
 	flagAnswered            flagResolution = "answered"
 	flagClosedWithoutAnswer flagResolution = "closed_without_answer"
 	itemParkedAnswer                       = "item parked"
+	parkedAskSuperseded                    = "closed: the acceptance criteria or plan changed after the ask was raised"
 )
 
 type flagResolved struct {
@@ -320,6 +323,11 @@ type runClosed struct {
 
 type sliceRef struct {
 	SliceID string `json:"slice_id"`
+}
+
+type sliceParkedHeld struct {
+	SliceID string `json:"slice_id"`
+	FlagID  string `json:"flag_id,omitempty"`
 }
 
 type prReadyForReview struct {
@@ -394,6 +402,7 @@ func (s *State) Apply(e Event) error {
 			sl.ReviewHoldGen++
 		}
 	}
+	s.markStages(e.At)
 	s.seen[e.ID] = struct{}{}
 	s.lastEvent = e
 	if e.Seq > s.lastSeq {
@@ -465,6 +474,8 @@ func (s *State) apply(e Event) error {
 		return s.applyFlowHealth(e)
 	case EvWorkstreamBranchCheckSet, EvSubmittedBranchMissingSeen, EvSubmittedBranchMissingRaised, EvSubmittedBranchMissingCleared, EvSubmittedBranchMissingSentBack:
 		return s.applySubmittedBranch(e)
+	case EvFlowFindingsHeld:
+		return s.applyFlowFindingsHeld(e)
 	case EvTriageAskRecorded, EvTriageAskCleared:
 		return s.applyTriageAsk(e)
 	case EvReviewHoldRecorded, EvReviewHoldCleared:
@@ -572,7 +583,7 @@ func (s *State) apply(e Event) error {
 		}
 		s.Publishers[key] = cursor
 	case EvWorkstreamReleaseSet:
-		var p releaseSettingsSet
+		p := releaseSettingsSet{Settings: ReleaseSettings{DeployRetryLimit: DefaultDeployRetryLimit}}
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return err
 		}
@@ -1154,6 +1165,9 @@ func (s *State) apply(e Event) error {
 		if _, item := s.waitSubject(p.Subject); item != nil {
 			s.Flags[p.FlagID].itemID = item.ID
 		}
+		if sl := s.Slices[p.Subject.ID]; p.Subject.Kind == SubjectSlice && sl != nil && s.Items[sl.ItemID] != nil {
+			s.Flags[p.FlagID].raisedBasis = askBasis{seq: e.Seq, sliceCriteria: sl.CriteriaRevision, itemCriteria: s.Items[sl.ItemID].CriteriaRevision}
+		}
 		if p.DroppedPR != nil {
 			observation := *p.DroppedPR
 			s.Flags[p.FlagID].DroppedPR = &observation
@@ -1411,7 +1425,7 @@ func (s *State) apply(e Event) error {
 		if p.Note != "" {
 			r.LastNote = p.Note
 		}
-		if p.Reason == CloseReleased {
+		if p.Reason == CloseReleased || p.Reason == CloseLeaseExpired {
 			r.GiveUpReason, r.ActNext = redactGiveUpReason(p.GiveUpReason), p.ActNext
 		}
 		if r.Stage == "deploy" {
@@ -1535,10 +1549,21 @@ func (s *State) apply(e Event) error {
 		default:
 			return fmt.Errorf("unknown close reason %q", p.Reason)
 		}
-	case EvSliceParked:
-		sl, err := s.sliceFor(e.Data)
-		if err != nil {
+	case EvSliceParked, EvSliceParkedHeld:
+		var p sliceParkedHeld
+		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return err
+		}
+		sl := s.Slices[p.SliceID]
+		if sl == nil {
+			return errUnknown("slice", p.SliceID)
+		}
+		if e.Type == EvSliceParkedHeld {
+			f := s.Flags[p.FlagID]
+			if f == nil {
+				return errUnknown("flag", p.FlagID)
+			}
+			f.ParkedAt = e.At
 		}
 		if sl.Status == SliceFlagged {
 			sl.Resume = ResumeAskTimedOut
@@ -2130,6 +2155,8 @@ func (s *State) apply(e Event) error {
 			sl.HoldsReview = false
 		}
 		sl.Version++
+	case EvSliceRetried:
+		return s.applySliceRetried(e)
 	case EvSliceDropped:
 		var p sliceDropped
 		if err := json.Unmarshal(e.Data, &p); err != nil {

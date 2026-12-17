@@ -69,6 +69,7 @@ type WatchNotice struct {
 	Component  string         `json:"component"`
 	Key        string         `json:"key"`
 	ItemID     string         `json:"item_id,omitempty"`
+	Subject    string         `json:"subject_item,omitempty"`
 	Trigger    NotifyTrigger  `json:"trigger"`
 	Title      string         `json:"title"`
 	Tier       int            `json:"tier"`
@@ -201,19 +202,19 @@ func (b *findingBatch) escalates(itemID string, f Finding) bool {
 	return true
 }
 
-func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID string, f Finding, tier int) {
-	b.notifyAbout(trigger, key, itemID, f, tier, "", "")
+func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID string, f Finding, tier int) bool {
+	return b.notifyAbout(trigger, key, itemID, f, tier, "", "")
 }
 
-func (b *findingBatch) notifyAbout(trigger NotifyTrigger, key clusterKey, itemID string, f Finding, tier int, aboutItem, occurrence string) {
+func (b *findingBatch) notifyAbout(trigger NotifyTrigger, key clusterKey, itemID string, f Finding, tier int, aboutItem, occurrence string) bool {
 	var targets []NotifyTarget
 	for _, t := range b.spec.Notify {
 		if t.Fires(trigger) {
 			targets = append(targets, t)
 		}
 	}
-	if len(targets) == 0 || b.muted(itemID) {
-		return
+	if len(targets) == 0 || b.muted(itemID) || b.silenced[key] {
+		return false
 	}
 	window := b.spec.WindowDuration()
 	since := b.d.now.Add(-window)
@@ -234,7 +235,7 @@ func (b *findingBatch) notifyAbout(trigger NotifyTrigger, key clusterKey, itemID
 	if trigger == NotifyNewCluster && slices.ContainsFunc(marks, func(m noticeMark) bool {
 		return m.Component == key.component && m.Key == key.key && m.At.After(since) && (occurrence == "" || !delivered(m))
 	}) {
-		return
+		return true
 	}
 	if b.spec.RateLimit > 0 {
 		recent := 0
@@ -245,14 +246,19 @@ func (b *findingBatch) notifyAbout(trigger NotifyTrigger, key clusterKey, itemID
 		}
 		if recent >= b.spec.RateLimit {
 			b.noticesHeld++
-			return
+			return false
 		}
 	}
-	b.d.emit(EvWatchNotified, WatchNotice{
+	notice := WatchNotice{
 		Workstream: b.workstream, Source: b.source, Component: key.component, Key: key.key, ItemID: itemID,
 		Trigger: trigger, Title: f.Summary, Tier: tier, Targets: targets, AboutItem: aboutItem, Occurrence: occurrence,
-	})
+	}
+	if b.source == FlowHealthSource && f.Attributes["check"] == FlowCheckStageAge {
+		notice.Subject = f.Attributes[FlowHealthItemAttribute]
+	}
+	b.d.emit(EvWatchNotified, notice)
 	b.notices = append(b.notices, noticeMark{Component: key.component, Key: key.key, Occurrence: occurrence, At: b.d.now})
+	return true
 }
 
 func (b *findingBatch) muted(itemID string) bool {

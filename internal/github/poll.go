@@ -142,6 +142,7 @@ type PollResult struct {
 	RequiredChecksUnavailable []string
 	BaseChecksUnavailable     []string
 	BaseChecksStalled         []string
+	RequiredChecksRunning     []string
 	pollID                    string
 	mergeSettings             map[string]flow.MergeSettings
 	baseHeads                 map[string]string
@@ -545,6 +546,14 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 	}
 	actions, notes := reconcileInPhase(sl, snap, settings, review, discovered, phaseLifecycle)
 	res.Notes = append(res.Notes, notes...)
+	if snap != nil && snap.State == PROpen && !snap.ChecksRead && snap.behind() && settings.OnBehind == "rework" {
+		if ref := FormatPRRef(snap.Repo, snap.Number); !slices.Contains(res.RequiredChecksUnavailable, ref) {
+			res.RequiredChecksUnavailable = append(res.RequiredChecksUnavailable, ref)
+		}
+	}
+	if snap != nil && snap.pushHeldRunning {
+		res.holdRunning(snap)
+	}
 	open := snap != nil && snap.State == PROpen
 	var held *Action
 	for index, action := range actions {

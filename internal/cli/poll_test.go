@@ -106,7 +106,7 @@ func TestGitHubPollMovesASliceThroughReviewFromTheCommandLine(t *testing.T) {
 	e.ok("laptop", "next", "--runner", "laptop")
 	e.ok("laptop", "submit", "R1", "--branch", "metronome/I1.1")
 
-	prs := branchPRs{"metronome/I1.1": {Repo: "acme/app", Number: 42, HeadSHA: "abc1234567", State: github.PROpen, HeadChecks: github.ChecksSuccess}}
+	prs := branchPRs{"metronome/I1.1": {Repo: "acme/app", Number: 42, HeadSHA: "abc1234567", State: github.PROpen, HeadChecks: github.ChecksSuccess, ChecksRead: true}}
 	out, code := e.poll(prs)
 	if code != 0 {
 		t.Fatalf("poll exited %d:\n%s", code, out)

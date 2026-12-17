@@ -345,6 +345,9 @@ func reconcileInPhase(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings
 	}
 	if !known || status == flow.SliceSubmitted || recorded.HeadSHA != snap.HeadSHA {
 		add("pr-opened", fmt.Sprintf("opened:%s:v%d", snap.HeadSHA, sl.Version), base)
+		if status == flow.SliceSubmitted && sl.SubmittedHead != "" && snap.HeadSHA != "" && !strings.EqualFold(sl.SubmittedHead, snap.HeadSHA) {
+			note("the run reported head %s but GitHub shows the PR at %s", short(sl.SubmittedHead), short(snap.HeadSHA))
+		}
 		if status == flow.SliceApproved {
 			note("head moved from %s to %s after approval; recording it withdraws the approval", short(sl.PR.HeadSHA), short(snap.HeadSHA))
 		}
@@ -367,7 +370,9 @@ func reconcileInPhase(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings
 		return actions, notes
 	}
 	if mergeable && snap.behind() && settings.OnBehind == "rework" && status != flow.SliceApproved {
-		rework(flow.ResumeBehindBase)
+		if snap.behindSettled(sl, note) {
+			rework(flow.ResumeBehindBase)
+		}
 		return actions, notes
 	}
 
@@ -387,6 +392,9 @@ func reconcileInPhase(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings
 		}
 		if !success && !snap.Draft && (status == flow.SlicePROpen || status == flow.SliceInReview) && settings.RerunsBeforeApproval() {
 			note("checks failed on %s before approval; the re-run step decides between one re-run and rework", short(snap.HeadSHA))
+			return actions, notes
+		}
+		if !success && !snap.settled(sl, status, mergeable, settings, note) {
 			return actions, notes
 		}
 		if !recorded.ChecksRecorded || recorded.ChecksGreen != success || (success && (sl.BaseRed != nil || sl.BaseWait != nil)) {
@@ -414,7 +422,7 @@ func reconcileInPhase(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings
 	if status == flow.SliceApproved {
 		if mergeable && snap.HeadChecks == ChecksFailure && settings.OnRedAfterApproval == "rework" {
 			rework(flow.ResumeChecksFailedAfterApproval)
-		} else if mergeable && snap.HeadChecks != ChecksFailure && snap.behind() && settings.OnBehind == "rework" {
+		} else if mergeable && snap.HeadChecks != ChecksFailure && snap.behind() && settings.OnBehind == "rework" && snap.behindSettled(sl, note) {
 			rework(flow.ResumeBehindBase)
 		}
 		return actions, notes

@@ -313,6 +313,8 @@ func (a *app) finishRemoteTask(ctx context.Context, b brief, runner, branchPath 
 			if refused {
 				outcome.reason = refusedBranchReason
 				outcome.code = 1
+			} else if branch != "" {
+				result.head = a.readHead(filepath.Join(filepath.Dir(branchPath), "head"))
 			}
 		}
 	}

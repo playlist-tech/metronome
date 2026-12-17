@@ -1221,6 +1221,18 @@ func TestPollMissingReviewThread(t *testing.T) {
 	}
 }
 
+type readsRequiredChecks struct{ github.Source }
+
+func (readsRequiredChecks) RequiredChecks(_ context.Context, snap *github.Snapshot) error {
+	snap.ChecksRead = true
+	return nil
+}
+
+func (fakeGitHub) RequiredChecks(_ context.Context, snap *github.Snapshot) error {
+	snap.ChecksRead = true
+	return nil
+}
+
 func (f fakeGitHub) PRForBranch(_ context.Context, repo, branch string) (*github.Snapshot, error) {
 	if strings.EqualFold(repo, "nobody/app") {
 		return nil, &githubapp.NotInstalledError{Owner: "nobody"}
@@ -1228,7 +1240,13 @@ func (f fakeGitHub) PRForBranch(_ context.Context, repo, branch string) (*github
 	if branch == "metronome/broken" {
 		return nil, errors.New("gh is not signed in")
 	}
-	return f[repo+" "+branch], nil
+	snap := f[repo+" "+branch]
+	if snap == nil {
+		return nil, nil
+	}
+	// A real Source builds a fresh snapshot per read; pollers write to it, so concurrent polls must not share one.
+	fresh := *snap
+	return &fresh, nil
 }
 
 type missingAdoption struct {

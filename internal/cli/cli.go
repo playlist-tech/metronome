@@ -111,6 +111,8 @@ Workstreams:
   workstream set NAME --refine-confirm-above N  a person accepts Refine decisions for tiers above N (-1 to 3, default 1)
   workstream set NAME --flow-health CHECK=on|off ... --flow-health-open-item CHECK=on|off ... --flow-health-threshold drop_streak=N
         turn flow-health checks (stopped_loops, stage_age, drop_streak) on or off, choose whether a finding also opens a Backlog item, and set how many dropped runs in a row fire drop_streak (default 3); see docs/configuration.md#flow-health
+  workstream set NAME --flow-health-stage-age STAGE=DURATION|off ...
+        set the stage_age check's threshold for one stage (off by default); see docs/configuration.md#flow-health
   workstream set NAME --branch-check on|off --branch-check-grace DURATION
         turn the submitted-branch check on or off (default on) and set how long a submitted branch may be missing from the slice's repository before the item owner is asked (default 15m); see docs/configuration.md#submitted-branch-check
   workstream set NAME --repos OWNER/NAME,... set or clear planning repositories
@@ -120,6 +122,7 @@ Workstreams:
   workstream set NAME --release-claim-tiers 2_and_3|all|none  choose which tiers require release
   workstream set NAME --release-slice-gate true|false  reserved for the slice release gate; true is refused for now
   workstream set NAME --release-deploy true|false      serve Release through the Deploy stage (see docs/runners.md#deploy-work)
+  workstream set NAME --release-deploy-retry-limit N   withdraw run-again after N identical failed deploys of one build (default 2, 0 turns it off)
   workstream set NAME --inherit FIELD,...  clear workstream overrides
   workstream set NAME --plan-approval always|never|human-from-tier:N  set the plan gate
   workstream set NAME --changes-requested on|off --fix-command TEXT --quiet-period 10m --trust auto|all|write|approvers|LOGIN,... --trusted-bots LOGIN,...
@@ -263,6 +266,7 @@ People:
   owner ITEM WHO                  change an item's owner (current owner or instance operator); open asks to the old owner move
   answer [--choice CHOICE] FLAG TEXT   CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
                                 CHOICE (failed-deploy asks): run-again, fix-forward, deploy-done, drop
+  slice retry SLICE_ID --reason TEXT  lift a timed-out answer ask's hold on a parked slice (item owner or operator)
   proposal answer FLAG TEXT [--note TEXT]
   proposal approve-plan ITEM [--tier N] [--note TEXT]
   proposal list [--all] | show ID | confirm ID [--yes]
@@ -1401,7 +1405,7 @@ func (a *app) board(ctx context.Context, args []string) error {
 	if len(b.Flags) > 0 {
 		fmt.Fprintln(tw, "\nASK\tTYPE\tOWNER\tON\tWAITING\tQUESTION")
 		for _, f := range b.Flags {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", f.ID, f.Ask, f.Owner, f.Subject.ID, waiting(f.RaisedAt), f.Question)
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", f.ID, f.Ask, f.Owner, f.Subject.ID, askWaited(a.now(), f), f.Question)
 		}
 	}
 	return tw.Flush()
@@ -1634,8 +1638,15 @@ func dash(s string) string {
 	return s
 }
 
-func waiting(since time.Time) string {
-	return time.Since(since).Round(time.Minute).String()
+func waitedSince(now, since time.Time) string {
+	return now.Sub(since).Round(time.Minute).String()
+}
+
+func askWaited(now time.Time, f flow.Flag) string {
+	if f.ParkedAt.IsZero() {
+		return waitedSince(now, f.RaisedAt)
+	}
+	return waitedSince(now, f.RaisedAt) + " (slice parked, held)"
 }
 
 func (a *app) inbox(ctx context.Context, args []string) error {
@@ -1650,7 +1661,7 @@ func (a *app) inbox(ctx context.Context, args []string) error {
 	tw := tabwriter.NewWriter(a.out, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "ASK\tTYPE\tOWNER\tON\tWAITING\tQUESTION")
 	for _, f := range flags {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s %s\t%s\t%s\n", f.ID, f.Ask, f.Owner, f.Subject.Kind, f.Subject.ID, waiting(f.RaisedAt), f.Question)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s %s\t%s\t%s\n", f.ID, f.Ask, f.Owner, f.Subject.Kind, f.Subject.ID, askWaited(a.now(), f), f.Question)
 	}
 	return tw.Flush()
 }
@@ -2482,7 +2493,7 @@ func (a *app) pollOnce(ctx context.Context, p github.Poller) error {
 			return fmt.Errorf("%w%s%s%s; first: %s", err, mergeHolds, held, notice, res.Errors[0])
 		}
 		summary := "nothing new"
-		if len(res.Recorded)+len(res.Notes)-len(res.RequiredChecksUnavailable)-len(res.BaseChecksUnavailable)-len(res.BaseChecksStalled)-len(res.ReviewStatusFailures) > 0 {
+		if len(res.Recorded)+len(res.Notes)-len(res.RequiredChecksUnavailable)-len(res.BaseChecksUnavailable)-len(res.BaseChecksStalled)-len(res.RequiredChecksRunning)-len(res.ReviewStatusFailures) > 0 {
 			summary = fmt.Sprintf("recorded %d, %d notes", len(res.Recorded), len(res.Notes))
 		}
 		reporter.Summarize(summary + mergeHolds + held + notice)
@@ -2500,6 +2511,9 @@ func pollNotice(res github.PollResult) string {
 	}
 	if len(res.BaseChecksStalled) > 0 {
 		notice += "; base-branch check results still running past the grace for " + strings.Join(res.BaseChecksStalled, ", ")
+	}
+	if len(res.RequiredChecksRunning) > 0 {
+		notice += "; rework or branch-update push held while required checks run for " + strings.Join(res.RequiredChecksRunning, ", ")
 	}
 	if len(res.ReviewStatusFailures) > 0 {
 		notice += "; review status comment not written on " + strings.Join(res.ReviewStatusFailures, ", ")
@@ -2744,7 +2758,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	mergeCounts := map[string]**int{"rework-run-cap": &merge.ReworkRunCap, "rework-budget": &merge.ReworkBudget}
 	mergeCountFlags := map[string]*string{}
 	var landOlderFirst, landBeforeDependents *string
-	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, planApproval, inherit, readyRequires, promoteDrafts, promotionFailures, resolve *string
+	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, releaseDeployRetryLimit, planApproval, inherit, readyRequires, promoteDrafts, promotionFailures, resolve *string
 	reviewLists := map[string]**[]string{
 		"trusted-bots": &settings.TrustedBots, "required-ai-reviewers": &settings.RequiredAIReviewers, "fallback-approvers": &settings.FallbackApprovers,
 		"approval-checks": &settings.ApprovalChecks,
@@ -2758,6 +2772,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		releaseTiers = fs.String("release-claim-tiers", "", "")
 		releaseSliceGate = fs.String("release-slice-gate", "", "")
 		releaseDeploy = fs.String("release-deploy", "", "")
+		releaseDeployRetryLimit = fs.String("release-deploy-retry-limit", "", "")
 		planApproval = fs.String("plan-approval", "", "")
 		for name := range mergeValues {
 			mergeFlags[name] = fs.String(name, "", "")
@@ -2784,6 +2799,9 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		})
 		fs.Func("flow-health-open-item", "", func(value string) error {
 			return setFlowHealthFlag(&flowHealth, value, func(check *flow.PartialFlowHealthCheck) **bool { return &check.OpenItem })
+		})
+		fs.Func("flow-health-stage-age", "", func(value string) error {
+			return setStageAgeThresholdFlag(&flowHealth, value)
 		})
 		fs.Func("flow-health-threshold", "", func(value string) error {
 			return setFlowHealthThresholdFlag(&flowHealth, value)
@@ -2851,6 +2869,13 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			case "release-deploy":
 				releaseFlags++
 				release.Deploy = new(*releaseDeploy == "true")
+			case "release-deploy-retry-limit":
+				releaseFlags++
+				limit, err := strconv.Atoi(*releaseDeployRetryLimit)
+				if err != nil {
+					limit = -1
+				}
+				release.DeployRetryLimit = &limit
 			}
 			planGateSet = planGateSet || f.Name == "plan-approval"
 			inheritSet = inheritSet || f.Name == "inherit"
@@ -2859,7 +2884,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			rankConfirmSet = rankConfirmSet || f.Name == "rank-confirm-above"
 			refineConfirmSet = refineConfirmSet || f.Name == "refine-confirm-above"
 			notifySet = notifySet || f.Name == "notify" || f.Name == "no-notify"
-			if f.Name == "flow-health" || f.Name == "flow-health-open-item" || f.Name == "flow-health-threshold" {
+			if f.Name == "flow-health" || f.Name == "flow-health-open-item" || f.Name == "flow-health-stage-age" || f.Name == "flow-health-threshold" {
 				flowHealthFlags++
 			}
 			if f.Name == "branch-check" || f.Name == "branch-check-grace" {
@@ -2874,7 +2899,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		}
 		if flowHealthFlags > 0 {
 			if fs.NFlag() != flowHealthFlags {
-				return usagef("--flow-health, --flow-health-open-item and --flow-health-threshold cannot be combined with other settings")
+				return usagef("--flow-health, --flow-health-open-item, --flow-health-stage-age and --flow-health-threshold cannot be combined with other settings")
 			}
 			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/flow-health", flowHealth)
 		}
@@ -2938,7 +2963,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		}
 		if releaseFlags > 0 {
 			if fs.NFlag() != releaseFlags {
-				return usagef("--release-claim-tiers, --release-slice-gate and --release-deploy cannot be combined with other settings")
+				return usagef("--release-claim-tiers, --release-slice-gate, --release-deploy and --release-deploy-retry-limit cannot be combined with other settings")
 			}
 			if release.Deploy != nil && *releaseDeploy != "true" && *releaseDeploy != "false" {
 				return usagef("--release-deploy must be true or false")
@@ -3252,8 +3277,19 @@ func writeJSON(w io.Writer, v any) error {
 }
 
 func (a *app) slice(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "retry" {
+		fs := newFlags("slice retry")
+		reason := fs.String("reason", "", "")
+		if err := parse(fs, args[1:], 1); err != nil {
+			return err
+		}
+		if strings.TrimSpace(*reason) == "" {
+			return usagef("slice retry needs --reason TEXT")
+		}
+		return a.post(ctx, "/v1/slices/"+url.PathEscape(fs.Arg(0))+"/retry", api.SliceRetryRequest{Reason: *reason})
+	}
 	if len(args) == 0 || args[0] != "drop" {
-		return usagef("usage: slice drop SLICE_ID [--reason TEXT]")
+		return usagef("usage: slice drop SLICE_ID [--reason TEXT] | slice retry SLICE_ID --reason TEXT")
 	}
 	fs := newFlags("slice drop")
 	reason := fs.String("reason", "", "")

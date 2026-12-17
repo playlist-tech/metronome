@@ -107,6 +107,7 @@ type Item struct {
 	Deploy              *DeployRecord              `json:"-"`
 	DeployStatus        *StageStatus               `json:"deploy,omitempty"`
 	DeployFailure       string                     `json:"deploy_failure,omitempty"`
+	DeployChoices       []string                   `json:"deploy_choices,omitempty"`
 	DeployRepair        *DeployRepair              `json:"deploy_repair,omitempty"`
 	Rollout             *RolloutPlan               `json:"rollout,omitempty"`
 	ReleaseAttempts     int                        `json:"release_attempts,omitempty"`
@@ -205,6 +206,7 @@ type Item struct {
 
 	sourceAdoptedSeq int64
 	takeoverSeq      int64
+	planChangedSeq   int64
 	planGen          int
 	importOffered    []SliceSpec
 
@@ -595,10 +597,37 @@ type Flag struct {
 	DroppedPR               *DroppedPRObservation `json:"dropped_pr,omitempty"`
 	Reminders               int                   `json:"reminders,omitempty"`
 	EscalatedAt             time.Time             `json:"escalated_at,omitzero"`
+	ParkedAt                time.Time             `json:"parked_at,omitzero"`
+	Retry                   *FlagRetry            `json:"retry,omitempty"`
+	raisedBasis             askBasis
+}
+
+type askBasis struct {
+	seq           int64
+	sliceCriteria int64
+	itemCriteria  int64
 }
 
 func (f *Flag) answerTimedOut(now time.Time) bool {
-	return !f.Closed && f.Ask == AskAnswer && !f.TimeoutAt.IsZero() && !now.Before(f.TimeoutAt)
+	return !f.Closed && f.Ask == AskAnswer && f.ParkedAt.IsZero() && !f.TimeoutAt.IsZero() && !now.Before(f.TimeoutAt)
+}
+
+// liftedParkedHold reports whether f is an answer ask that timed out, parked its slice and kept holding it
+// (slice_parked_held), and was then closed without an answer: by a retry with a reason or by a change to the
+// criteria or plan. Its recorded resolution is the cause that lifted the hold, and the next run's brief carries
+// it in place of an answer. A log written before slice_parked_held has no parked_at, so nothing changes for it.
+func (f *Flag) liftedParkedHold() bool {
+	return f.Ask == AskAnswer && !f.ParkedAt.IsZero() && f.Closed && f.resolution == flagClosedWithoutAnswer
+}
+
+func (s *State) askBasisMoved(f *Flag) bool {
+	sl := s.Slices[f.Subject.ID]
+	if f.Subject.Kind != SubjectSlice || sl == nil {
+		return false
+	}
+	it := s.Items[sl.ItemID]
+	return sl.CriteriaRevision != f.raisedBasis.sliceCriteria || it.CriteriaRevision != f.raisedBasis.itemCriteria ||
+		it.planChangedSeq > f.raisedBasis.seq
 }
 
 type State struct {
@@ -628,6 +657,8 @@ type State struct {
 	proposalEvents  map[string]string
 	inReviewSeq     map[string]int64
 	inReviewAt      map[string]time.Time
+	itemStages      map[string]stageMark
+	sliceStages     map[string]stageMark
 	waitWorkstream  map[string]string
 	notified        map[string]time.Time
 	reminders       map[string]waitReminderState
@@ -668,6 +699,8 @@ func NewState() *State {
 		proposalEvents: map[string]string{},
 		inReviewSeq:    map[string]int64{},
 		inReviewAt:     map[string]time.Time{},
+		itemStages:     map[string]stageMark{},
+		sliceStages:    map[string]stageMark{},
 		waitWorkstream: map[string]string{},
 		notified:       map[string]time.Time{},
 		reminders:      map[string]waitReminderState{},
@@ -757,7 +790,7 @@ func (s *State) sliceHistory(sl *Slice, recorded *ReviewSettings) SliceHistory {
 	}
 	var flags []*Flag
 	for _, flag := range s.Flags {
-		if flag.resolution != flagClosedWithoutAnswer && !flag.withdrawn && flag.Subject.Kind == SubjectSlice && flag.Subject.ID == sl.ID && flag.Outcome == "resolved" && flag.Ask != AskAutoMergeHold && flag.Ask != AskMerge && flag.Ask != AskReview && flag.Ask != AskReply {
+		if (flag.resolution != flagClosedWithoutAnswer || flag.liftedParkedHold()) && !flag.withdrawn && flag.Subject.Kind == SubjectSlice && flag.Subject.ID == sl.ID && flag.Outcome == "resolved" && flag.Ask != AskAutoMergeHold && flag.Ask != AskMerge && flag.Ask != AskReview && flag.Ask != AskReply {
 			flags = append(flags, flag)
 		}
 	}
@@ -1279,6 +1312,7 @@ type Workstream struct {
 	stored              storedSettings
 	flowHealthNotices   []noticeMark
 	flowHealthDrops     []noticeMark
+	flowHealthHeld      map[string]flowHold
 	flowHealthFired     []occurrenceMark
 	OwnPlanGate         *PlanGate                    `json:"-"`
 	OwnRelease          PartialReleaseSettings       `json:"-"`

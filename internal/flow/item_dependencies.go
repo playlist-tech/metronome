@@ -112,6 +112,9 @@ func HoldMessage(asks []Flag) string {
 		if ask.Owner != "" {
 			part += " waiting on " + ask.Owner
 		}
+		if !ask.ParkedAt.IsZero() {
+			part += " (parked after the ask timed out)"
+		}
 		parts = append(parts, part)
 	}
 	return "held: " + strings.Join(parts, ", ")
@@ -179,6 +182,7 @@ func (s *State) ItemView(id string) Item {
 	it.DeployRepair = it.deployRepair()
 	if it.Deploy != nil && s.isDeployFailureAsk(it.Deploy.Failure) {
 		it.DeployFailure = it.Deploy.Failure
+		it.DeployChoices = s.deployFailureChoices(it.Deploy.Failure)
 	}
 	it.EarlierWork = it.hasEarlierWork()
 	it.ImportPending = it.pendingImport()

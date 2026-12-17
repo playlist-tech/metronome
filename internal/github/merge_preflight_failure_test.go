@@ -99,7 +99,7 @@ func TestMergeEffectsBoardReadFailure(t *testing.T) {
 					}
 				}
 				sl := view()
-				snap := &Snapshot{Repo: "acme/app", Number: 1, HeadSHA: "head", State: PROpen, HeadChecks: ChecksSuccess, Mergeable: "MERGEABLE", MergeState: "BEHIND", FailedAt: now, RerunScope: RerunScope{Scoped: true, Runs: []int64{42}}}
+				snap := &Snapshot{Repo: "acme/app", Number: 1, HeadSHA: "head", State: PROpen, HeadChecks: ChecksSuccess, ChecksRead: true, Mergeable: "MERGEABLE", MergeState: "BEHIND", FailedAt: now, RerunScope: RerunScope{Scoped: true, Runs: []int64{42}}}
 				if kind == "rerun" {
 					snap.HeadChecks, snap.MergeState = ChecksFailure, "UNSTABLE"
 				}
@@ -195,7 +195,7 @@ func TestMergeEffectsReworkAfterIntent(t *testing.T) {
 					}
 				}
 				sl := view()
-				snap := &Snapshot{Repo: "acme/app", Number: 1, HeadSHA: "head", State: PROpen, HeadChecks: ChecksSuccess, Mergeable: "MERGEABLE", MergeState: "BEHIND", FailedAt: now}
+				snap := &Snapshot{Repo: "acme/app", Number: 1, HeadSHA: "head", State: PROpen, HeadChecks: ChecksSuccess, ChecksRead: true, Mergeable: "MERGEABLE", MergeState: "BEHIND", FailedAt: now}
 				kind, intent, reason := "update", "branch-update", flow.ResumeBranchUpdateFailed
 				if !isUpdate {
 					kind, intent, reason = "rerun", "checks-rerun", flow.ResumeChecksFailedAfterApproval

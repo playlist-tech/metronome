@@ -420,7 +420,7 @@ func TestPollDefiniteFeedbackClosesMergeAskWithIncompleteReviews(t *testing.T) {
 					}
 				}
 				gh := github.GH{Run: pages.run, ReviewPageBudget: 1}
-				poll.poller.Source, poll.poller.Reviews = branchSnapshot{gh}, gh
+				poll.poller.Source, poll.poller.Reviews = readsRequiredChecks{branchSnapshot{gh}}, gh
 				out, err := poll.poller.Once(t.Context())
 				if err != nil || len(out.Coverage) != 1 || !slices.ContainsFunc(out.Coverage[0].Gaps, func(g github.Gap) bool { return g.Part == "reviews" }) {
 					t.Fatal("expected incomplete review evidence", out, err)

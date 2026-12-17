@@ -167,6 +167,9 @@ func (e *Engine) AnswerSlackAskChoice(ctx context.Context, actor, flagID string,
 	}
 	d := e.newDecider(now, actor, requestID)
 	if choice == "" {
+		if err := d.s.checkDeployRunAgain(flagID); err != nil {
+			return Result{}, err
+		}
 		f := d.s.Flags[flagID]
 		sl := d.s.Slices[f.Subject.ID]
 		triage := f.Subject.Kind == SubjectSlice && sl != nil && sl.TriageAsk != nil && sl.TriageAsk.FlagID == f.ID && !sl.TriageAsk.Closed
