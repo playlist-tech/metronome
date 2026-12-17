@@ -700,6 +700,8 @@ type ReleaseAttempt struct {
 	ClaimedAt         time.Time   `json:"claimed_at"`
 	ClosedAt          time.Time   `json:"closed_at"`
 	FailureResolution *HistoryAsk `json:"failure_resolution,omitempty"`
+	GiveUpReason      string      `json:"give_up_reason,omitempty"`
+	ActNext           string      `json:"act_next,omitempty"`
 	ReleaseReport
 }
 
@@ -729,6 +731,7 @@ func (s *State) releaseHistory(match func(*Run) bool) ReleaseHistory {
 			continue
 		}
 		attempt := ReleaseAttempt{RunID: run.ID, Runner: run.RunnerID, ClaimedAt: run.StartedAt, ClosedAt: run.ClosedAt}
+		attempt.GiveUpReason, attempt.ActNext = s.giveUpOf(run.ID)
 		if run.ReleaseOutcome != nil {
 			attempt.ReleaseReport = run.ReleaseOutcome.ReleaseReport
 		}

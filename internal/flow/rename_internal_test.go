@@ -425,6 +425,7 @@ func renameFieldClassification() map[string]string {
 			Slice.Title SliceSpec.Criteria[] SliceSpec.Notes SliceSpec.Title
 			PartialReviewSettings.Command PartialReviewSettings.PRFooter PartialReviewSettings.ReplyFooter ReviewSettings.Command
 			ReviewSettings.PRFooter ReviewSettings.ReplyFooter Run.LastNote Run.GiveUpReason
+			SliceHistory.GiveUpReason PlanHistory.GiveUpReason RefineHistory.GiveUpReason
 			slackAskOwner.postedTitle slackAskOwner.fallbackTitle
 			PlannedRelease.Name PlannedRelease.Hypothesis PlannedRelease.SignoffNote PlannedRelease.Rollout{struct} PlannedRelease.Results[]{struct}
 			ReleaseChoice.New{struct} ReleaseSpec.Name ReleaseSpec.Hypothesis ReleaseSpec.Rollout{struct}
@@ -512,6 +513,7 @@ func renameFieldClassification() map[string]string {
 			RulePair.Kind RulePair.Match RulePair.Person RulePair.SliceID
 			RulePair.Trigger RuleProvenance.Owner RuleProvenance.RuleID Run.AssignedBy
 			Run.AssignedTo Run.Claimant Run.ClosedReason Run.ActNext Run.ID
+			SliceHistory.ActNext PlanHistory.ActNext RefineHistory.ActNext
 			Run.ItemID Run.ReleaseFailure Run.RemoteStatus[] Run.RemoteTask Run.RemoteURL
 			Run.RunAs Run.RunnerID Run.ReleaseSlice Run.SliceID Run.Stage
 			Run.TokenHash SlackAskCoordinates.Channel SlackAskCoordinates.TS SlackAskCoordinates.Team

@@ -307,6 +307,7 @@ func writePlanningText(w io.Writer, p planningBrief) error {
 		resume += " (" + p.History.PreviousRun + ")"
 	}
 	fmt.Fprintf(&text, "resume: %s\n", resume)
+	writeGiveUpText(&text, "gave up: ", p.History.GiveUpReason, p.History.ActNext)
 	if p.History.Reason == "amend" {
 		fmt.Fprintf(&text, "affected positions: %v\nbaseline slices (quoted JSON data):\n", p.History.Affected)
 		for _, spec := range p.History.Baseline {
