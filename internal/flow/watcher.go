@@ -218,6 +218,7 @@ type findingBatch struct {
 	notices     []noticeMark
 	noticesHeld int
 	renotify    map[clusterKey]bool
+	silenced    map[clusterKey]bool
 }
 
 func newFindingBatch(d *decider, workstream, source string, spec WatchSpec) *findingBatch {
@@ -251,7 +252,10 @@ func (b *findingBatch) record(f Finding) bool {
 	}
 	if (itemID != "" && b.stored(itemID) >= maxFindingsPerItem) || readyFull || !b.budget.take() {
 		b.d.emit(EvFindingsDropped, findingsDropped{Workstream: b.workstream, Source: b.source, ItemID: itemID, Component: key.component, Key: key.key, Count: 1})
-		return readyFull && b.notify(NotifyNewCluster, key, "", f, findingTier(f))
+		if readyFull {
+			b.notify(NotifyNewCluster, key, "", f, findingTier(f))
+		}
+		return false
 	}
 	var trigger NotifyTrigger
 	if itemID == "" {

@@ -1673,18 +1673,25 @@ leaves Open, and the check never reads that timeout.
   finding. A review waiting on its approvers is not an ask.
 - **Finding.** The key is the item or slice ID (dedupe key value `stage_age.ID`), the tier is 1 and the summary
   says why, for example `acme/app#7 slice 2 in Review for 9h, threshold 4h, no open ask`. The notification's
-  `link` is the item's board page, `BOARD_URL/items/ITEM`, for an item or any of its slices.
-- **Held and cleared.** Once a notifier has delivered the finding, or it is recorded on a Backlog item, it is
-  held while it keeps firing: no further notification or finding, even after 24 hours. A notify-only finding is
-  held only after delivery, so a restart before a notifier delivers it means the next round notifies again. A
-  finding that reached no notifier and opened no item, for example because Ready was full, is not held and is
-  tried again on a later round.
-- **Back-off.** When every notifier fails for a notify-only finding, the loop waits before trying it again: 2
+  `link` is the item's board page, `BOARD_URL/items/ITEM`, for an item or any of its slices, even when the finding
+  opened a Backlog item; other checks link to the item they opened.
+- **Held.** A finding has two outcomes, each held on its own once done: its notification, once a notifier has
+  delivered it, and, with `open_item` on, its Backlog item, once the item exists. Once every outcome it needs is
+  done, the finding is held while it keeps firing: no further notification or finding, even after 24 hours. Until
+  then each round does only what is still missing, never opening a second item or resending a delivered
+  notification. A notification is held only after delivery, so a restart before a notifier delivers it means the
+  next round notifies again. While Ready is full, the notification still goes out, saying no item was opened, and
+  the item opens without a second notification on the first round Ready has room. A finding with no valid target,
+  or whose item is muted, sends nothing and writes no events, and is tried again on a later round.
+- **Back-off.** When every notifier fails for a finding's notification, the loop waits before trying it again: 2
   minutes, then twice as long after each further failure, up to 1 hour. A round still waiting writes nothing to
   the event log for that finding. While it waits, loop health lists a `flow_health_notice` gap for the finding
   with the last notifier error and the next try, and the round's summary ends with `N undelivered notices
-  waiting to retry`. Once a notifier works again, the finding is delivered once at its next try and held. The
-  back-off lives in memory: a restart forgets it, so the first round after one tries again.
+  waiting to retry`. Once a notifier works again, the notification is delivered once at its next try and held. A
+  retry that sends nothing, because the targets were removed or the item was muted, ends the wait, and loop health
+  stops showing the gap. The back-off lives in memory: a restart forgets it, so the first round after one tries
+  again. A stage-age finding that cannot be recorded is reported as the round's error without stopping the
+  round's other findings.
 - **Clearing.** It clears when the item or slice leaves the stage, an ask that accounts for the wait opens, or
   the check is turned off; the next time it fires it notifies again. With `open_item` on, a finding within 24
   hours of the last one for the same key joins the Backlog item opened before.
@@ -1704,7 +1711,8 @@ failed release), `proposed` and `flagged`. A `superseded` close (a plan proposed
 rework, a superseded slice release run) means the work moved on, so it ends the streak too. Done and dropped items, dropped slices and merged slices with no
 pending release are not checked. A finding is keyed by the slice or item ID, has tier 2, and reads, for
 example, `slice I1.2: runs dropped 3 times in a row, no report since 2026-12-16T09:00:00Z`; its details list
-the latest dropped runs and its notification links to the item at `board_url` + `/items/ID`. The time is the
+the latest dropped runs and its notification links to the item at `board_url` + `/items/ID`, or to the Backlog item
+it opened when it opened one. The time is the
 last report or superseded close, or the first run's start when there was none. It clears when a run reports or is
 superseded. With `open_item` off, a streak notifies once: it does not notify again while it lasts, even after
 24 hours, and a streak that clears and fires again notifies again even within 24 hours once the earlier notice

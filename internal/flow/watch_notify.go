@@ -213,7 +213,7 @@ func (b *findingBatch) notifyAbout(trigger NotifyTrigger, key clusterKey, itemID
 			targets = append(targets, t)
 		}
 	}
-	if len(targets) == 0 || b.muted(itemID) {
+	if len(targets) == 0 || b.muted(itemID) || b.silenced[key] {
 		return false
 	}
 	window := b.spec.WindowDuration()

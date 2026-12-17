@@ -158,13 +158,14 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 			if !check.clears {
 				continue
 			}
-			due := retries.due(check.name, clearing[check.name], input.now)
+			firing := clearing[check.name]
+			due := retries.due(check.name, firing, input.now)
 			holding := false
 			deps.eng.View(func(s *flow.State) { holding = s.HoldsFlowFindings(workstream, check.name) })
 			if len(due) == 0 && !holding {
 				continue
 			}
-			if err := local.notifyHeldCheck(ctx, deps, workstream, check.name, due, retries, input.now); err != nil {
+			if err := local.notifyHeldCheck(ctx, deps, workstream, check.name, firing, due, retries, input.now); err != nil {
 				heldErrs = append(heldErrs, fmt.Errorf("flow-health check %s: %w", check.name, err))
 			}
 		}
@@ -203,36 +204,30 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 }
 
 // notifyHeldCheck records a held check's due findings, sends their notices and holds those a notifier delivered.
-// A notify-only finding no notifier delivered stays unheld and backs off before its next attempt.
-func (a *app) notifyHeldCheck(ctx context.Context, deps *flowHealthDeps, workstream, check string, due []flow.FlowFinding, retries noticeRetries, now time.Time) error {
-	res, err := deps.eng.RecordHeldFlowFindings(ctx, workstream, check, due)
-	if err != nil {
-		return err
-	}
-	delivered, undelivered := a.notifyHeld(ctx, deps.registry, deps.boardURL, res)
+func (a *app) notifyHeldCheck(ctx context.Context, deps *flowHealthDeps, workstream, check string, firing, due []flow.FlowFinding, retries noticeRetries, now time.Time) error {
 	byKey := map[string]flow.FlowFinding{}
 	for _, finding := range due {
 		byKey[check+"."+strings.TrimSpace(finding.Key)] = finding
 	}
-	var hold []flow.FlowFinding
-	for _, notice := range delivered {
-		if finding, ok := byKey[notice.Key]; ok {
-			delete(retries, notice.Key)
-			if notice.ItemID == "" {
-				hold = append(hold, finding)
-			}
+	var waiting []string
+	for _, finding := range firing {
+		if key := check + "." + strings.TrimSpace(finding.Key); byKey[key].Check == "" {
+			waiting = append(waiting, key)
 		}
 	}
-	for _, failed := range undelivered {
-		if _, ok := byKey[failed.notice.Key]; ok && failed.notice.ItemID == "" {
-			retries.failed(check, failed.notice.Key, byKey[failed.notice.Key].Since, failed.reason, now)
+	res, recordErr := deps.eng.RecordHeldFlowFindings(ctx, workstream, check, firing, waiting)
+	var skipped *flow.SkippedFlowFindings
+	if recordErr != nil && !errors.As(recordErr, &skipped) {
+		return recordErr
+	}
+	delivered, undelivered := a.notifyHeld(ctx, deps.registry, deps.boardURL, res)
+	hold := retries.settle(check, byKey, delivered, undelivered, now)
+	if len(hold) > 0 {
+		if _, err := deps.eng.HoldDeliveredFlowFindings(ctx, workstream, check, hold); err != nil {
+			return errors.Join(recordErr, err)
 		}
 	}
-	if len(hold) == 0 {
-		return nil
-	}
-	_, err = deps.eng.HoldDeliveredFlowFindings(ctx, workstream, check, hold)
-	return err
+	return recordErr
 }
 
 const (
@@ -250,7 +245,7 @@ type noticeRetry struct {
 	reason string
 }
 
-// noticeRetries tracks, in memory, the notify-only findings no notifier delivered. A restart forgets them, so the
+// noticeRetries tracks, in memory, the findings whose notice no notifier delivered. A restart forgets them, so the
 // next round after one notifies about each again.
 type noticeRetries map[string]noticeRetry
 
@@ -273,6 +268,33 @@ func (r noticeRetries) due(check string, findings []flow.FlowFinding, now time.T
 		}
 	}
 	return due
+}
+
+// settle ends the back-off of each due finding whose notice a notifier delivered, and returns those findings to hold.
+// It extends the back-off of each whose notice no notifier delivered, and drops it for each that sent no notice at
+// all, because it has no target, is muted or is rate limited, so loop health shows no outage for it.
+func (r noticeRetries) settle(check string, due map[string]flow.FlowFinding, delivered []flow.WatchNotice, undelivered []undeliveredNotice, now time.Time) []flow.FlowFinding {
+	noticed := map[string]bool{}
+	var hold []flow.FlowFinding
+	for _, notice := range delivered {
+		if finding, ok := due[notice.Key]; ok {
+			noticed[notice.Key] = true
+			delete(r, notice.Key)
+			hold = append(hold, finding)
+		}
+	}
+	for _, failed := range undelivered {
+		if finding, ok := due[failed.notice.Key]; ok {
+			noticed[failed.notice.Key] = true
+			r.failed(check, failed.notice.Key, finding.Since, failed.reason, now)
+		}
+	}
+	for key := range due {
+		if !noticed[key] {
+			delete(r, key)
+		}
+	}
+	return hold
 }
 
 func (r noticeRetries) failed(check, key string, since time.Time, reason string, now time.Time) {

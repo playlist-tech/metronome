@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -314,9 +315,16 @@ func shortDuration(d time.Duration) string {
 	return fmt.Sprintf("%dm", minutes)
 }
 
+const (
+	heldFlowItem   = "item"
+	heldFlowNotice = "notice"
+)
+
+// heldFlowFinding holds one outcome of a finding, Part naming it; an empty Part holds both.
 type heldFlowFinding struct {
 	Key   string    `json:"key"`
 	Since time.Time `json:"since"`
+	Part  string    `json:"part,omitempty"`
 }
 
 type flowFindingsHeld struct {
@@ -325,11 +333,32 @@ type flowFindingsHeld struct {
 	Cleared    []string          `json:"cleared,omitempty"`
 }
 
-// RecordHeldFlowFindings records a held check's current findings and clears the holds of those that stopped firing.
-// A finding that opens or joins a Backlog item is held at once. A notify-only finding is held only once
-// HoldDeliveredFlowFindings reports its notice delivered, so until then every call notifies about it again.
-func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check string, findings []FlowFinding) (Result, error) {
-	return e.execute(ctx, SystemActor, "", func(d *decider) error {
+type flowHold struct {
+	Since  time.Time
+	Item   bool
+	Notice bool
+}
+
+func (h flowHold) done(openItem bool) bool {
+	return h.Notice && (h.Item || !openItem)
+}
+
+// SkippedFlowFindings is returned by RecordHeldFlowFindings, alongside the result it committed for the other
+// findings, when some findings could not be recorded.
+type SkippedFlowFindings struct{ Errs []error }
+
+func (e *SkippedFlowFindings) Error() string { return errors.Join(e.Errs...).Error() }
+
+func (e *SkippedFlowFindings) Unwrap() []error { return e.Errs }
+
+// RecordHeldFlowFindings records a held check's firing findings and clears the holds of those that stopped firing.
+// A finding has two outcomes, each held on its own once done: its Backlog item, when open_item is on, once the item
+// exists, and its notice once HoldDeliveredFlowFindings reports it delivered. Each call works only on the outcomes
+// still missing, and not at all on the findings named in waiting.
+func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check string, findings []FlowFinding, waiting []string) (Result, error) {
+	var skipped []error
+	res, err := e.execute(ctx, SystemActor, "", func(d *decider) error {
+		skipped = nil
 		r, err := d.newFlowRecorder(workstream)
 		if err != nil {
 			return err
@@ -338,14 +367,14 @@ func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check s
 		if !known {
 			return fail(CodeInvalid, "unknown flow-health check %q", check)
 		}
+		if len(findings) > 0 && !setting.Enabled {
+			return fail(CodeInvalid, "flow-health check %s is off", check)
+		}
 		current := map[string]FlowFinding{}
 		var order []string
 		for i, ff := range findings {
 			if ff.Check != check {
 				return fail(CodeInvalid, "finding %d: check %q is not %s", i+1, ff.Check, check)
-			}
-			if _, err := r.check(i, ff); err != nil {
-				return err
 			}
 			key := flowHealthKey(ff)
 			if _, seen := current[key]; !seen {
@@ -359,26 +388,34 @@ func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check s
 			if !strings.HasPrefix(key, check+".") {
 				continue
 			}
-			ff, firing := current[key]
-			if !firing || !setting.Enabled || !ff.Since.Equal(ws.flowHealthHeld[key]) {
+			if ff, firing := current[key]; !firing || !setting.Enabled || !ff.Since.Equal(ws.flowHealthHeld[key].Since) {
 				event.Cleared = append(event.Cleared, key)
 			}
-			delete(current, key)
 		}
 		reported := 0
 		for i, key := range order {
-			ff, fresh := current[key]
-			if !fresh || reported >= maxFindingsPerBatch {
+			if slices.Contains(waiting, key) || reported >= maxFindingsPerBatch {
 				continue
 			}
-			ff.Renotify = !setting.OpenItem
-			acted, err := r.record(i, ff)
+			ff := current[key]
+			hold := ws.flowHealthHeld[key]
+			if !hold.Since.Equal(ff.Since) {
+				hold = flowHold{}
+			}
+			if hold.done(setting.OpenItem) {
+				continue
+			}
+			item, notice, err := r.recordHeld(i, ff, setting.OpenItem && !hold.Item, !hold.Notice)
 			if err != nil {
-				return err
+				skipped = append(skipped, err)
+				continue
 			}
 			reported++
-			if acted && setting.OpenItem {
+			switch {
+			case item && notice:
 				event.Held = append(event.Held, heldFlowFinding{Key: key, Since: ff.Since})
+			case item:
+				event.Held = append(event.Held, heldFlowFinding{Key: key, Since: ff.Since, Part: heldFlowItem})
 			}
 		}
 		r.finish()
@@ -387,9 +424,46 @@ func (e *Engine) RecordHeldFlowFindings(ctx context.Context, workstream, check s
 		}
 		return nil
 	})
+	if err != nil || len(skipped) == 0 {
+		return res, err
+	}
+	return res, &SkippedFlowFindings{Errs: skipped}
 }
 
-// HoldDeliveredFlowFindings holds the findings a notifier delivered, so later rounds stop notifying about them.
+// recordHeld works on the outcomes a held finding still needs and reports those now done. A notice is done only
+// once delivered, except when the finding joins the item an earlier episode opened, which notifies only on a tier
+// escalation.
+func (r *flowRecorder) recordHeld(i int, ff FlowFinding, needItem, needNotice bool) (item, notice bool, err error) {
+	_, f, key, err := r.finding(i, ff)
+	if err != nil {
+		return false, false, err
+	}
+	batch := r.batch
+	batch.renotify[key] = true
+	batch.silenced[key] = !needNotice
+	if needItem {
+		switch existing := r.clusterItem(key); {
+		case existing != "":
+			if batch.stored(existing) < maxFindingsPerItem {
+				batch.record(f)
+			}
+			return true, true, nil
+		case batch.readyRoom <= 0:
+			if !r.dropped[key] && !r.d.s.flowHealthDroppedRecently(r.workstream, key, r.d.now, r.spec.WindowDuration()) {
+				batch.record(f)
+			}
+			r.dropped[key] = true
+		default:
+			item = batch.record(f)
+		}
+	}
+	if needNotice {
+		batch.notify(NotifyNewCluster, key, r.clusterItem(key), f, ff.Tier)
+	}
+	return item, false, nil
+}
+
+// HoldDeliveredFlowFindings holds the notices a notifier delivered, so later rounds stop notifying about them.
 func (e *Engine) HoldDeliveredFlowFindings(ctx context.Context, workstream, check string, findings []FlowFinding) (Result, error) {
 	return e.execute(ctx, SystemActor, "", func(d *decider) error {
 		ws := d.s.Workstreams[workstream]
@@ -405,11 +479,11 @@ func (e *Engine) HoldDeliveredFlowFindings(ctx context.Context, workstream, chec
 				return fail(CodeInvalid, "finding %d: check %q is not %s", i+1, ff.Check, check)
 			}
 			key := flowHealthKey(ff)
-			since, held := ws.flowHealthHeld[key]
-			if (held && since.Equal(ff.Since)) || slices.ContainsFunc(event.Held, func(h heldFlowFinding) bool { return h.Key == key }) {
+			hold := ws.flowHealthHeld[key]
+			if (hold.Notice && hold.Since.Equal(ff.Since)) || slices.ContainsFunc(event.Held, func(h heldFlowFinding) bool { return h.Key == key }) {
 				continue
 			}
-			event.Held = append(event.Held, heldFlowFinding{Key: key, Since: ff.Since})
+			event.Held = append(event.Held, heldFlowFinding{Key: key, Since: ff.Since, Part: heldFlowNotice})
 		}
 		if len(event.Held) > 0 {
 			d.emit(EvFlowFindingsHeld, event)
@@ -442,7 +516,7 @@ func (s *State) applyFlowFindingsHeld(e Event) error {
 	}
 	held := maps.Clone(ws.flowHealthHeld)
 	if held == nil {
-		held = map[string]time.Time{}
+		held = map[string]flowHold{}
 	}
 	for _, key := range p.Cleared {
 		delete(held, key)
@@ -451,7 +525,19 @@ func (s *State) applyFlowFindingsHeld(e Event) error {
 		ws.flowHealthDrops = slices.DeleteFunc(slices.Clone(ws.flowHealthDrops), cleared)
 	}
 	for _, h := range p.Held {
-		held[h.Key] = h.Since
+		hold := held[h.Key]
+		if !hold.Since.Equal(h.Since) {
+			hold = flowHold{Since: h.Since}
+		}
+		switch h.Part {
+		case heldFlowItem:
+			hold.Item = true
+		case heldFlowNotice:
+			hold.Notice = true
+		default:
+			hold.Item, hold.Notice = true, true
+		}
+		held[h.Key] = hold
 	}
 	ws.flowHealthHeld = held
 	return nil

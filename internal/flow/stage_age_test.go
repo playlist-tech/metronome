@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -27,7 +28,7 @@ func (h *harness) stageAgeFindings() []flow.FlowFinding {
 func (h *harness) stageAgeRound() flow.Result {
 	h.t.Helper()
 	findings := h.stageAgeFindings()
-	result := h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, findings))
+	result := h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, findings, nil))
 	var delivered []flow.FlowFinding
 	for _, notice := range notices(h.t, result) {
 		for _, f := range findings {
@@ -181,10 +182,10 @@ func TestStageAgeCheckOffReportsNothingAndClearsWhatItHeld(t *testing.T) {
 	wantEventTypes(t, h.stageAgeRound(), flow.EvWatchNotified, flow.EvFlowFindingsHeld)
 
 	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{Enabled: new(false)}}}))
-	_, err := h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, h.stageAgeFindings())
+	_, err := h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, h.stageAgeFindings(), nil)
 	wantCode(t, err, flow.CodeInvalid)
-	wantEventTypes(t, h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, nil)), flow.EvFlowFindingsHeld)
-	wantEventTypes(t, h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, nil)))
+	wantEventTypes(t, h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, nil, nil)), flow.EvFlowFindingsHeld)
+	wantEventTypes(t, h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, nil, nil)))
 	if !flow.KnownEventType(flow.EvFlowFindingsHeld) {
 		t.Fatal("event type unknown to replay")
 	}
@@ -197,7 +198,7 @@ func TestStageAgeOpenItemOpensOneBacklogItemPerEpisode(t *testing.T) {
 	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
 	h.clock.advance(3 * time.Hour)
 	result := h.stageAgeRound()
-	wantEventTypes(t, result, flow.EvItemAdded, flow.EvFindingRecorded, flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+	wantEventTypes(t, result, flow.EvItemAdded, flow.EvFindingRecorded, flow.EvWatchNotified, flow.EvFlowFindingsHeld, flow.EvFlowFindingsHeld)
 	if got := notices(t, result); got[0].ItemID != "I2" || got[0].Subject != "I1" || got[0].Title != "ACME-1 in Plan for 3h, threshold 2h, no open ask" {
 		t.Fatalf("notice = %+v", got)
 	}
@@ -214,7 +215,7 @@ func TestStageAgeIgnoresTheBacklogItemsItOpened(t *testing.T) {
 	h.backlog(1)
 	h.clock.advance(2 * time.Hour)
 	result := h.stageAgeRound()
-	wantEventTypes(t, result, flow.EvItemAdded, flow.EvFindingRecorded, flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+	wantEventTypes(t, result, flow.EvItemAdded, flow.EvFindingRecorded, flow.EvWatchNotified, flow.EvFlowFindingsHeld, flow.EvFlowFindingsHeld)
 	if got := notices(t, result); got[0].ItemID != "I2" || got[0].Subject != "I1" {
 		t.Fatalf("notice = %+v", got)
 	}
@@ -255,7 +256,7 @@ func TestStageAgeNoticeIsHeldOnlyOnceDeliveredSoARestartBeforeDeliveryNotifiesAg
 	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h")})
 	h.backlog(1)
 	h.clock.advance(2 * time.Hour)
-	wantEventTypes(t, h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, h.stageAgeFindings())), flow.EvWatchNotified)
+	wantEventTypes(t, h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, h.stageAgeFindings(), nil)), flow.EvWatchNotified)
 	holding := true
 	h.eng.View(func(s *flow.State) { holding = s.HoldsFlowFindings("default", flow.FlowCheckStageAge) })
 	if holding {
@@ -302,4 +303,95 @@ func TestStageAgeOpenItemDroppedWhileReadyIsFullIsNotHeldAndOpensItsItemLater(t 
 	wantEventTypes(t, h.stageAgeRound(), flow.EvItemAdded, flow.EvFindingRecorded, flow.EvFlowFindingsHeld)
 	h.clock.advance(time.Minute)
 	wantEventTypes(t, h.stageAgeRound())
+}
+
+func TestStageAgeOpenItemWithReadyFullAndEveryNotifierFailingHoldsEachOutcomeOnlyOnceDone(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h")})
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{OpenItem: new(true)}}}))
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Ready: intp(1)}))
+	h.backlog(1)
+	h.clock.advance(2 * time.Hour)
+	undelivered := func() flow.Result {
+		return h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, h.stageAgeFindings(), nil))
+	}
+	wantEventTypes(t, undelivered(), flow.EvFindingsDropped, flow.EvWatchNotified)
+	holding := true
+	h.eng.View(func(s *flow.State) { holding = s.HoldsFlowFindings("default", flow.FlowCheckStageAge) })
+	if holding {
+		t.Fatal("a finding that opened no item and reached no notifier is held")
+	}
+	h.clock.advance(2 * time.Minute)
+	wantEventTypes(t, undelivered(), flow.EvWatchNotified)
+
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Ready: intp(5)}))
+	h.clock.advance(4 * time.Minute)
+	result := undelivered()
+	wantEventTypes(t, result, flow.EvItemAdded, flow.EvFindingRecorded, flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+	if got := notices(t, result); got[0].ItemID != "I2" || got[0].Subject != "I1" {
+		t.Fatalf("notice = %+v", got)
+	}
+	h.eng = h.reload()
+	h.clock.advance(8 * time.Minute)
+	result = h.stageAgeRound()
+	wantEventTypes(t, result, flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+	if got := notices(t, result); got[0].ItemID != "I2" {
+		t.Fatalf("delivered notice = %+v", got)
+	}
+	h.clock.advance(time.Hour)
+	wantEventTypes(t, h.stageAgeRound())
+	if n := len(h.item("I2").Watch.Findings); n != 1 {
+		t.Fatalf("findings on the opened item = %d", n)
+	}
+}
+
+func TestStageAgeOpenItemNoticeDeliveredWhileReadyIsFullOpensItsItemLaterWithoutASecondNotice(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h")})
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{OpenItem: new(true)}}}))
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Ready: intp(1)}))
+	h.backlog(1)
+	h.clock.advance(2 * time.Hour)
+	result := h.stageAgeRound()
+	wantEventTypes(t, result, flow.EvFindingsDropped, flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+	if got := notices(t, result); got[0].ItemID != "" {
+		t.Fatalf("notice = %+v", got)
+	}
+	h.clock.advance(time.Minute)
+	wantEventTypes(t, h.stageAgeRound())
+
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", "default", flow.PartialLimits{Ready: intp(5)}))
+	wantEventTypes(t, h.stageAgeRound(), flow.EvItemAdded, flow.EvFindingRecorded, flow.EvFlowFindingsHeld)
+	h.clock.advance(time.Hour)
+	wantEventTypes(t, h.stageAgeRound())
+}
+
+func TestStageAgeFindingThatCannotBeRecordedDoesNotStopTheOthers(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h")})
+	h.backlog(1)
+	h.clock.advance(2 * time.Hour)
+	findings := append([]flow.FlowFinding{{Check: flow.FlowCheckStageAge, Key: " ", Summary: "bad", Tier: 1}}, h.stageAgeFindings()...)
+	result, err := h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, findings, nil)
+	var skipped *flow.SkippedFlowFindings
+	if !errors.As(err, &skipped) || len(skipped.Errs) != 1 {
+		t.Fatalf("err = %v", err)
+	}
+	wantEventTypes(t, result, flow.EvWatchNotified)
+	if got := notices(t, result); got[0].Key != "stage_age.I1" {
+		t.Fatalf("notice = %+v", got)
+	}
+}
+
+func TestStageAgeFindingWaitingToRetryIsNeitherNotifiedNorCleared(t *testing.T) {
+	h := stageAgeHarness(t, flow.PartialStageAgeThresholds{Backlog: new("1h")})
+	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{StageAge: flow.PartialStageAgeCheck{PartialFlowHealthCheck: flow.PartialFlowHealthCheck{OpenItem: new(true)}}}))
+	h.backlog(1)
+	h.clock.advance(2 * time.Hour)
+	wantEventTypes(t, h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, h.stageAgeFindings(), nil)),
+		flow.EvItemAdded, flow.EvFindingRecorded, flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+	h.clock.advance(time.Minute)
+	wantEventTypes(t, h.ok(h.eng.RecordHeldFlowFindings(ctx(), "default", flow.FlowCheckStageAge, h.stageAgeFindings(), []string{"stage_age.I1"})))
+	result := h.stageAgeRound()
+	wantEventTypes(t, result, flow.EvWatchNotified, flow.EvFlowFindingsHeld)
+	if got := notices(t, result); got[0].ItemID != "I2" {
+		t.Fatalf("retried notice = %+v", got)
+	}
 }

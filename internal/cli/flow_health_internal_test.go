@@ -396,7 +396,7 @@ func TestFlowHealthRestartForgetsTheBackOffAndNotifiesAnUnheldFindingAgain(t *te
 		t.Fatal(err)
 	}
 	now = now.Add(9 * time.Hour)
-	if _, err := eng.RecordHeldFlowFindings(ctx, "default", flow.FlowCheckStageAge, stageAgeFindings(flowHealthInput{workstream: "default", eng: eng, now: now})); err != nil {
+	if _, err := eng.RecordHeldFlowFindings(ctx, "default", flow.FlowCheckStageAge, stageAgeFindings(flowHealthInput{workstream: "default", eng: eng, now: now}), nil); err != nil {
 		t.Fatal(err)
 	}
 

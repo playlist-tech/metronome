@@ -236,9 +236,12 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   once more, even inside the window. See [stopped loops](configuration.md#stopped-loops). A
   [stage-age](configuration.md#stage-age) finding is held instead while it keeps firing: it notifies once and
   is not recorded again, even after the window, until the item or slice leaves the stage or an ask accounts for
-  the wait. A notify-only stage-age finding is held only once a notifier has delivered it; if every notifier
-  fails, the loop backs off before retrying it, from 2 minutes doubling up to 1 hour, writes no events while it
-  waits, and shows the outage on loop health until a notifier delivers it once. See
+  the wait. Its notification is held only once a notifier has delivered it, and its Backlog item, with
+  `open_item` on, only once the item exists, so a full Ready or a failed notifier leaves the missing outcome to a
+  later round without repeating the other. If every notifier fails, the loop backs off before retrying the
+  notification, from 2 minutes doubling up to 1 hour, writes no events while it waits, and shows the outage on
+  loop health until a notifier delivers it once, or until a retry sends nothing because the targets were removed
+  or the item was muted. See
   [stage age](configuration.md#stage-age). Clearing forgets its notification marks, so it notifies again the
   next time it fires. Its
   notification's `link` is the board page of the item it is about, not the workstream's board.
@@ -248,7 +251,8 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   once a notifier has delivered it to at least one target, recorded as `flow_health_notified`; if every
   notifier fails, it notifies again once 24 hours have passed since that notice, not every round, until
   one delivers; a streak that clears and fires again within those 24 hours waits for them too. Its notification's `link` is the
-  board page of the item the slice or item belongs to, `item_id` stays empty and `opened_item` false.
+  board page of the item the slice or item belongs to, `item_id` stays empty and `opened_item` false. With
+  `open_item` on, a streak that opened a Backlog item links to that item instead.
 
 ### Migrate open items to a stored source
 

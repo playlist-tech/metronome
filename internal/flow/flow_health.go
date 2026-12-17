@@ -187,7 +187,7 @@ func (e *Engine) RecordFlowFindings(ctx context.Context, workstream string, find
 			return fail(CodeInvalid, "at most %d findings per report", maxFindingsPerBatch)
 		}
 		for i, ff := range findings {
-			if _, err := r.record(i, ff); err != nil {
+			if err := r.record(i, ff); err != nil {
 				return err
 			}
 		}
@@ -218,6 +218,7 @@ func (d *decider) newFlowRecorder(workstream string) (*flowRecorder, error) {
 	spec := d.s.flowHealthSpec(d, workstream)
 	batch := newFindingBatch(d, workstream, FlowHealthSource, spec)
 	batch.renotify = map[clusterKey]bool{}
+	batch.silenced = map[clusterKey]bool{}
 	return &flowRecorder{
 		d: d, workstream: workstream, settings: ws.FlowHealthSettings(), spec: spec,
 		batch: batch, recorded: map[clusterKey]Finding{}, dropped: map[clusterKey]bool{}, occurred: map[clusterKey]string{},
@@ -238,54 +239,65 @@ func (r *flowRecorder) check(i int, ff FlowFinding) (FlowHealthCheck, error) {
 	return check, nil
 }
 
-func (r *flowRecorder) record(i int, ff FlowFinding) (bool, error) {
+func (r *flowRecorder) finding(i int, ff FlowFinding) (FlowHealthCheck, Finding, clusterKey, error) {
 	check, err := r.check(i, ff)
 	if err != nil {
-		return false, err
+		return check, Finding{}, clusterKey{}, err
 	}
-	d, batch, workstream := r.d, r.batch, r.workstream
 	tier := ff.Tier
-	f := Finding{Component: workstream, Summary: ff.Summary, Details: ff.Details, Evidence: ff.Evidence, Tier: &tier, Attributes: map[string]string{
+	f := Finding{Component: r.workstream, Summary: ff.Summary, Details: ff.Details, Evidence: ff.Evidence, Tier: &tier, Attributes: map[string]string{
 		FlowHealthDedupeKey: flowHealthKey(ff), "check": ff.Check,
 	}}
 	if ff.ItemID != "" {
 		f.Attributes[FlowHealthItemAttribute] = ff.ItemID
 	}
 	if err := f.validate(r.spec); err != nil {
-		return false, fail(CodeInvalid, "finding %d: %s", i+1, err.(*Error).Message)
+		return check, f, clusterKey{}, fail(CodeInvalid, "finding %d: %s", i+1, err.(*Error).Message)
 	}
-	key := clusterKey{component: workstream, key: f.Attributes[FlowHealthDedupeKey]}
+	return check, f, clusterKey{component: r.workstream, key: f.Attributes[FlowHealthDedupeKey]}, nil
+}
+
+func (r *flowRecorder) record(i int, ff FlowFinding) error {
+	check, f, key, err := r.finding(i, ff)
+	if err != nil {
+		return err
+	}
+	d, batch, workstream, tier := r.d, r.batch, r.workstream, ff.Tier
 	batch.renotify[key] = ff.Renotify
 	if !check.OpenItem {
 		if ff.Occurrence != "" {
 			if r.occurred[key] == ff.Occurrence || d.s.flowHealthDelivered(workstream, key, ff.Occurrence) {
-				return true, nil
+				return nil
 			}
 			r.occurred[key] = ff.Occurrence
 		}
-		return batch.notifyAbout(NotifyNewCluster, key, "", f, tier, ff.ItemID, ff.Occurrence), nil
+		batch.notifyAbout(NotifyNewCluster, key, "", f, tier, ff.ItemID, ff.Occurrence)
+		return nil
 	}
-	acted := batch.repeatsLastFinding(key, f, r.recorded)
-	skip := acted
+	skip := batch.repeatsLastFinding(key, f, r.recorded)
 	if !skip && batch.wouldDrop(key) {
 		skip = r.dropped[key] || d.s.flowHealthDroppedRecently(workstream, key, d.now, r.spec.WindowDuration())
 		r.dropped[key] = true
 	}
 	if !skip {
-		acted = batch.record(f)
+		batch.record(f)
 		r.recorded[key] = f
 	}
 	// A skipped repeat or a joined item never reaches notify through record; a notice record already sent this batch dedupes this one.
 	if ff.Renotify {
-		itemID := batch.opened[key]
-		if it := d.s.findingCluster(workstream, FlowHealthSource, key, d.now, r.spec.WindowDuration()); itemID == "" && it != nil {
-			itemID = it.ID
-		}
-		if batch.notify(NotifyNewCluster, key, itemID, f, tier) {
-			acted = true
-		}
+		batch.notify(NotifyNewCluster, key, r.clusterItem(key), f, tier)
 	}
-	return acted, nil
+	return nil
+}
+
+func (r *flowRecorder) clusterItem(key clusterKey) string {
+	if itemID := r.batch.opened[key]; itemID != "" {
+		return itemID
+	}
+	if it := r.d.s.findingCluster(r.workstream, FlowHealthSource, key, r.d.now, r.spec.WindowDuration()); it != nil {
+		return it.ID
+	}
+	return ""
 }
 
 func (r *flowRecorder) finish() {

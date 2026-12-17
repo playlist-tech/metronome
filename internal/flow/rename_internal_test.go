@@ -550,7 +550,7 @@ func renameFieldClassification() map[string]string {
 			State.itemOwnerAt{key} State.flagOwnedAt{key} State.reminders{key} State.reminders{value}{struct} waitReminderState.escalatedTo[]
 			PartialStageAgeThresholds.Backlog PartialStageAgeThresholds.Refine PartialStageAgeThresholds.Plan PartialStageAgeThresholds.Execute
 			PartialStageAgeThresholds.Test PartialStageAgeThresholds.Review PartialStageAgeThresholds.Deploy PartialStageAgeThresholds.Release
-			State.itemStages{key} State.sliceStages{key} stageMark.Stage Workstream.flowHealthHeld{key}
+			State.itemStages{key} State.sliceStages{key} stageMark.Stage Workstream.flowHealthHeld{key} Workstream.flowHealthHeld{value}{struct}
 		`,
 	} {
 		for _, field := range strings.Fields(fields) {

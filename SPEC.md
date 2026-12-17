@@ -511,7 +511,8 @@ its run history directly. It has three checks, each off unless turned on:
   count toward a later streak. A done or dropped item, a dropped slice and a merged slice with no pending release are not
   checked. The finding's key is the slice or item ID, its tier is 2, its summary reads `slice I1.2: runs dropped
   3 times in a row, no report since TIME` (TIME is the last report or superseded close, or the first run's start when
-  there was none), its details list the latest dropped runs, and its notification links to the item on the board.
+  there was none), its details list the latest dropped runs, and its notification links to the item on the board, or, when the
+  finding opened a Backlog item, to that opened item; only `stage_age` links to the stuck item instead.
   It clears when a run reports or is superseded. With `open_item` false it notifies once per streak: it does not notify again
   while the same streak lasts, even past the 24-hour window, and a streak that clears and fires again
   notifies again, even within the window, once every earlier streak's notice in the window was delivered.
@@ -573,21 +574,27 @@ counts from the event that put the item or slice there and is rebuilt from the e
 key is the item or slice ID, so its dedupe key value is `stage_age.ID`; its tier is 1; its summary says why it
 fired, for example `acme/app#7 slice 2 in Review for 9h, threshold 4h, no open ask`; and its notification
 links to the item's board page (`BOARD_URL/items/ITEM`) for an item or one of its slices, even when the
-finding also opened a Backlog item. A stage-age finding is held once it has been acted on: a finding recorded on
-a Backlog item is held in the same event, and a notify-only finding is held, in its own `flow_findings_held`
-event, only after a notifier has delivered its notification to at least one target. While held and still firing,
-later rounds neither notify nor record it again, including after the 24-hour window. Because the hold is written
-only after delivery, a restart or a cancelled round between a notice and its delivery leaves the finding unheld,
-and the next round notifies about it again; a restart after delivery but before the hold is written can repeat
-the notice once. A finding that reached no notifier and recorded no item (no valid target, a mute, the rate
-limit, or a full Ready or item) is not held, so a later round tries it again. When every notifier fails for a
-notify-only finding, the loop backs off before trying that finding again: 2 minutes after the first failure,
-doubling after each further failure up to 1 hour. A round still waiting to retry writes no events for it. The
-back-off is held in memory, so a restart forgets it and the next round tries again. For as long as the outage
-lasts, the loop's health lists each waiting finding as a `flow_health_notice` gap naming the last notifier
-failure and the next try, its summary counts the findings waiting to retry, and its notification counts carry
-each failed attempt; none of this stops the round. Once a notifier works again, the finding is delivered once,
-at its next try, and held. A held check that fails to record its findings does not stop the round's other
+finding also opened a Backlog item. A stage-age finding has up to two outcomes, and each is held on its own, in a
+`flow_findings_held` event, once it is done: its notice once a notifier has delivered it to at least one target,
+and, with `open_item` on, its Backlog item once the item exists. The finding is fully held only when every outcome
+it needs is done; until then each round does only what is still missing, so an item is never opened twice and a
+delivered notice is never sent again. While fully held and still firing, later rounds neither notify nor record it
+again, including after the 24-hour window. Because a notice is held only after delivery, a restart or a cancelled
+round between a notice and its delivery leaves the notice unheld, and the next round notifies about it again; a
+restart after delivery but before the hold is written can repeat the notice once. A full Ready leaves the item
+undone: the finding's notice still goes out (saying no item was opened), and the item opens, without a second
+notice, on the first round Ready has room. A finding that sends no notice, because it has no valid target or its
+item is muted, leaves the notice undone and writes no events, so a later round tries again; flow health carries no
+rate limit. When every notifier fails for a finding's notice, the loop backs off before trying that notice again:
+2 minutes after the first failure, doubling after each further failure up to 1 hour. A round still waiting to
+retry writes no events for it. The back-off is held in memory, so a restart forgets it and the next round tries
+again. For as long as the outage lasts, the loop's health lists each waiting finding as a `flow_health_notice` gap
+naming the last notifier failure and the next try, its summary counts the findings waiting to retry, and its
+notification counts carry each failed attempt; none of this stops the round. Once a notifier works again, the
+notice is delivered once, at its next try, and held. A due retry that sends no notice, because the targets were
+removed or the item was muted, ends the back-off, so loop health shows no outage and no past retry time for it. A
+stage-age finding that cannot be recorded does not stop the round's other stage-age findings, and a held check
+that fails to record its findings does not stop the round's other
 checks; the round still records and notifies them, then reports the failure. It clears, recorded in a `flow_findings_held`
 event, when the item or slice leaves the stage, when an ask that accounts for the wait opens, or when the check
 is turned off. Clearing also forgets the finding's notification and drop marks, so when it next fires it
