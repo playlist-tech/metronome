@@ -587,8 +587,10 @@ notice, on the first round Ready has room. A finding that sends no notice, becau
 item is muted, leaves the notice undone and writes no events, so a later round tries again; flow health carries no
 rate limit. When every notifier fails for a finding's notice, the loop backs off before trying that notice again:
 2 minutes after the first failure, doubling after each further failure up to 1 hour. A round still waiting to
-retry writes no events for it. The back-off is held in memory, so a restart forgets it and the next round tries
-again. For as long as the outage lasts, the loop's health lists each waiting finding as a `flow_health_notice` gap
+retry sends no notice for it and writes no events for it, except to open its Backlog item when `open_item` is on,
+the item is not yet open and Ready has room: the back-off delays only the notice, never the item. The notice a
+later try sends names the item that opened, even after the 24-hour window. The back-off is held in memory, so a
+restart forgets it and the next round tries again. For as long as the outage lasts, the loop's health lists each waiting finding as a `flow_health_notice` gap
 naming the last notifier failure and the next try, its summary counts the findings waiting to retry, and its
 notification counts carry each failed attempt; none of this stops the round. Once a notifier works again, the
 notice is delivered once, at its next try, and held. A due retry that sends no notice, because the targets were

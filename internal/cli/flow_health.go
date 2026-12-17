@@ -162,7 +162,9 @@ func flowHealthRound(workstream string, deps *flowHealthDeps, checks []flowHealt
 			due := retries.due(check.name, firing, input.now)
 			holding := false
 			deps.eng.View(func(s *flow.State) { holding = s.HoldsFlowFindings(workstream, check.name) })
-			if len(due) == 0 && !holding {
+			setting, _ := settings.Check(check.name)
+			// An item still to open is not held, and opening it does not wait for its notice's back-off.
+			if len(due) == 0 && !holding && !(setting.OpenItem && len(firing) > 0) {
 				continue
 			}
 			if err := local.notifyHeldCheck(ctx, deps, workstream, check.name, firing, due, retries, input.now); err != nil {

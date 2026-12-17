@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -199,6 +200,13 @@ func TestStageAgeEveryWayARoundCanEndForAFinding(t *testing.T) {
 			{do: useChat, after: 8 * time.Minute, sent: 1, notices: 4, drops: 1, opened: 1},
 			{after: time.Hour, notices: 4, drops: 1, opened: 1, quiet: true},
 		}},
+		{name: "Ready full and every notifier failing: item opens as soon as Ready has room, not when the notice retries", openItem: true, ready: 1, targets: []string{"broken"}, steps: []stageAgeStep{
+			{failed: 1, notices: 1, drops: 1, outage: true},
+			{do: setReadyRoom, after: time.Minute, notices: 1, drops: 1, opened: 1, outage: true},
+			{after: time.Minute, failed: 1, notices: 2, drops: 1, opened: 1, outage: true},
+			{do: useChat, after: 4 * time.Minute, sent: 1, notices: 3, drops: 1, opened: 1},
+			{after: time.Hour, notices: 3, drops: 1, opened: 1, quiet: true},
+		}},
 		{name: "Ready full with a working notifier: notice once, item later without a second notice", openItem: true, ready: 1, targets: []string{"chat"}, steps: []stageAgeStep{
 			{sent: 1, notices: 1, drops: 1},
 			{after: time.Minute, notices: 1, drops: 1, quiet: true},
@@ -304,4 +312,53 @@ func TestFlowHealthDueRetryThatSendsNoNoticeLeavesNoStaleOutage(t *testing.T) {
 			t.Fatalf("hold %+v retries %+v", hold, retries)
 		}
 	})
+}
+
+func TestStageAgeRetriedNoticeNamesTheItemItIsAbout(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ready int
+	}{
+		{name: "item opened with the first notice"},
+		{name: "item opened while the notice was in back-off", ready: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) { retriedNoticeNamesItsItem(t, tc.ready) })
+	}
+}
+
+func retriedNoticeNamesItsItem(t *testing.T, ready int) {
+	f := newStageAgeFixture(t, true, ready, "broken")
+	runFlowHealthLoop(t, f.a, f.deps, f.loop)
+	if ready > 0 {
+		f.setReady(5)
+		f.now = f.now.Add(time.Minute)
+		runFlowHealthLoop(t, f.a, f.deps, f.loop)
+	}
+	var itemID string
+	f.deps.eng.View(func(s *flow.State) {
+		for id, it := range s.Items {
+			if it.Source == flow.FlowHealthSource {
+				itemID = id
+			}
+		}
+	})
+	if itemID == "" {
+		t.Fatal("no item opened")
+	}
+	// Past the clustering window, the item can no longer be found by its finding, only by its hold.
+	f.setTargets("chat")
+	f.now = f.now.Add(flow.DefaultWatchWindow + time.Hour)
+	runFlowHealthLoop(t, f.a, f.deps, f.loop)
+	var last flow.WatchNotice
+	for _, e := range f.deps.eng.EventsAfter(0, 100000) {
+		if e.Type == flow.EvWatchNotified {
+			last = flow.WatchNotice{}
+			if err := json.Unmarshal(e.Data, &last); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if sent, _ := f.notified(); sent != 1 || last.ItemID != itemID || last.Subject == "" {
+		t.Fatalf("sent %d; retried notice %+v, want item_id %s and a subject item", sent, last, itemID)
+	}
 }

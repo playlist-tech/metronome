@@ -239,9 +239,9 @@ failure, and loop health `notify_targets` and the Monitors dialog list only dest
   the wait. Its notification is held only once a notifier has delivered it, and its Backlog item, with
   `open_item` on, only once the item exists, so a full Ready or a failed notifier leaves the missing outcome to a
   later round without repeating the other. If every notifier fails, the loop backs off before retrying the
-  notification, from 2 minutes doubling up to 1 hour, writes no events while it waits, and shows the outage on
-  loop health until a notifier delivers it once, or until a retry sends nothing because the targets were removed
-  or the item was muted. See
+  notification, from 2 minutes doubling up to 1 hour, writes no events while it waits other than
+  opening a Backlog item Ready has made room for, and shows the outage on loop health until a notifier delivers
+  it once, or until a retry sends nothing because the targets were removed or the item was muted. See
   [stage age](configuration.md#stage-age). Clearing forgets its notification marks, so it notifies again the
   next time it fires. Its
   notification's `link` is the board page of the item it is about, not the workstream's board.

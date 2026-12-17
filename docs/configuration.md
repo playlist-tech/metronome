@@ -1684,8 +1684,10 @@ leaves Open, and the check never reads that timeout.
   the item opens without a second notification on the first round Ready has room. A finding with no valid target,
   or whose item is muted, sends nothing and writes no events, and is tried again on a later round.
 - **Back-off.** When every notifier fails for a finding's notification, the loop waits before trying it again: 2
-  minutes, then twice as long after each further failure, up to 1 hour. A round still waiting writes nothing to
-  the event log for that finding. While it waits, loop health lists a `flow_health_notice` gap for the finding
+  minutes, then twice as long after each further failure, up to 1 hour. A round still waiting sends no
+  notification for that finding and writes nothing to the event log for it, except to open its Backlog item once
+  Ready has room: the wait delays only the notification, never the item, and the notification a later try sends
+  names that item. While it waits, loop health lists a `flow_health_notice` gap for the finding
   with the last notifier error and the next try, and the round's summary ends with `N undelivered notices
   waiting to retry`. Once a notifier works again, the notification is delivered once at its next try and held. A
   retry that sends nothing, because the targets were removed or the item was muted, ends the wait, and loop health
