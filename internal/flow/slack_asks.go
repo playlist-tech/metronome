@@ -409,7 +409,7 @@ func (s *State) tickWouldCloseFlag(f *Flag, now time.Time, cfg Config) bool {
 		return true
 	}
 	if f.answerTimedOut(now) {
-		if it := s.Items[f.Subject.ID]; it != nil && s.itemAskHolds(f, now) && !s.tickLeaseRemoteHoldPending(it, now, cfg) && !s.tickWouldStallParkItem(it, now, cfg) && !s.tickWouldStallParkAmend(it, now, cfg) {
+		if it := s.Items[f.Subject.ID]; it != nil && s.itemAskHolds(f, now) && !s.tickRemoteHoldPending(it, now, cfg) && !s.tickWouldStallParkItem(it, now, cfg) && !s.tickWouldStallParkAmend(it, now, cfg) {
 			return false
 		}
 		sl := s.Slices[f.Subject.ID]

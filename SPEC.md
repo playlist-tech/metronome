@@ -1598,7 +1598,9 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
     The same holds for an answer ask raised on an item while it is planning (no proposal yet) or amending
     (no pending amend proposal): the tick parks the work with the forward-only `item_parked_held` (planning) or
     `amend_parked_held` (amend) event, frees the Plan slot, closes any other ask on the item (the automatic
-    approval notice stays) and leaves the answer ask open. No plain, explicit, assigned or automatic planning
+    approval notice stays) and leaves the answer ask open. An amend whose live plan run still has a pending
+    remote task is not parked held: the ask times out, the run is superseded, and the remote verification ask
+    keeps the Plan slot until someone confirms the remote task ended. No plain, explicit, assigned or automatic planning
     or amend claim and no plan start takes the item until the ask is answered or the item's criteria or plan decisions change,
     and a run token cannot answer it. The next planning brief carries the question and its answer. The item hold
     lifts only on an answer or on a criteria or plan change (an amend approval or a plan-decision answer).

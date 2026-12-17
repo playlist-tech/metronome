@@ -2633,14 +2633,21 @@ func (d *decider) tick() {
 			d.emit(EvAmendParked, amendConfirmation{ItemID: it.ID, Reason: reason})
 		}
 	}
+	heldSupersededRun := func(it *Item) *Run {
+		if parked[it.ID] || it.Status != ItemExecuting || it.Amend == nil || !it.HoldsPlan {
+			return nil
+		}
+		if run := d.s.Runs[it.PlanRunID]; run != nil && d.now.Before(run.LeaseUntil) {
+			return run
+		}
+		return nil
+	}
 	parkItemHeld := func(it *Item, f *Flag) {
 		if !parked[it.ID] {
-			parked[it.ID] = true
-			if it.Status == ItemExecuting && it.Amend != nil && it.HoldsPlan {
-				if run := d.s.Runs[it.PlanRunID]; run != nil && d.now.Before(run.LeaseUntil) {
-					d.emit(EvRunClosed, runClosed{RunID: run.ID, Reason: CloseSuperseded})
-				}
+			if run := heldSupersededRun(it); run != nil {
+				d.emit(EvRunClosed, runClosed{RunID: run.ID, Reason: CloseSuperseded})
 			}
+			parked[it.ID] = true
 			// The held ask stays open; any other ask on the item goes with the parked work.
 			for _, other := range d.s.openFlagsFor(f.Subject) {
 				if other.ID == f.ID || d.s.itemAskHolds(other, d.now) || other.UnconfirmedRemote != nil || other.DroppedPR != nil || d.closedFlags[other.ID] {
@@ -2755,8 +2762,12 @@ func (d *decider) tick() {
 			continue
 		}
 		if f.Subject.Kind == SubjectItem && d.s.itemAskParksHeld(f) && !d.remoteHoldPending(f.Subject) {
-			parkItemHeld(d.s.Items[f.Subject.ID], f)
-			continue
+			it := d.s.Items[f.Subject.ID]
+			// Superseding a run whose remote task is pending must keep the Plan slot until it is confirmed, so the ask times out instead.
+			if run := heldSupersededRun(it); run == nil || !d.needsRemoteHold(run, runClosed{RunID: run.ID, Reason: CloseSuperseded}) {
+				parkItemHeld(it, f)
+				continue
+			}
 		}
 		d.markClosed(f.ID)
 		d.emit(EvFlagTimedOut, flagRef{FlagID: f.ID})
