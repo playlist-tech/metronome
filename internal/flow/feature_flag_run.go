@@ -316,8 +316,9 @@ func (s *State) featureFlagConfirmation(run *FeatureFlagRun) (by, stopped string
 	return "", fmt.Sprintf("feature_flag %s %s was not confirmed: declined by %s", run.ID, run.Request.Action, f.AnsweredBy), false
 }
 
-// stopDroppedFeatureFlags closes the open confirmation of each action on an item this decision drops and records the
-// action stopped because the item was dropped; it raises no ask, since nothing about the dropped item is left to handle.
+// stopDroppedFeatureFlags records every not-yet-reported action on an item this decision drops as stopped because the
+// item was dropped, closing its confirmation if still open, whether the action was unconfirmed, confirmed or needed no
+// confirmation; it raises no ask, since nothing about the dropped item is left to handle.
 func (d *decider) stopDroppedFeatureFlags() {
 	dropped := map[string]bool{}
 	for _, ev := range d.events {
@@ -332,12 +333,13 @@ func (d *decider) stopDroppedFeatureFlags() {
 		return
 	}
 	for _, run := range d.s.sortedFeatureFlagRuns() {
-		f := d.s.Flags[run.ConfirmFlag]
-		if !dropped[run.ItemID] || run.Result != nil || f == nil || f.Closed || d.closedFlags[f.ID] {
+		if !dropped[run.ItemID] || run.Result != nil {
 			continue
 		}
-		d.markClosed(f.ID)
-		d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: featureFlagItemDropped, Resolution: flagClosedWithoutAnswer})
+		if f := d.s.Flags[run.ConfirmFlag]; f != nil && !f.Closed && !d.closedFlags[f.ID] {
+			d.markClosed(f.ID)
+			d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: featureFlagItemDropped, Resolution: flagClosedWithoutAnswer})
+		}
 		d.emit(EvFeatureFlagReported, featureFlagReported{ID: run.ID, Result: featureFlagFailed(run.Request.Action,
 			fmt.Sprintf("feature_flag %s %s was stopped: item %s was dropped", run.ID, run.Request.Action, run.ItemID), nil)})
 	}
@@ -358,6 +360,12 @@ func (s *State) featureFlagHold(itemID string) *FeatureFlagRun {
 		}
 	}
 	return nil
+}
+
+// featureFlagItemDropped reports whether run's item is dropped, so the action must never reach the provider.
+func (s *State) featureFlagItemDropped(run *FeatureFlagRun) bool {
+	it := s.Items[run.ItemID]
+	return it != nil && it.Status == ItemDropped
 }
 
 func featureFlagHoldReason(run *FeatureFlagRun) string {
@@ -381,7 +389,7 @@ func (e *Engine) RunFeatureFlags(ctx context.Context, actor, workstream string, 
 			return
 		}
 		for _, r := range s.sortedFeatureFlagRuns() {
-			if r.Workstream != workstream || r.Result != nil {
+			if r.Workstream != workstream || r.Result != nil || s.featureFlagItemDropped(r) {
 				continue
 			}
 			if by, stopped, waiting := s.featureFlagConfirmation(r); !waiting {
@@ -389,14 +397,24 @@ func (e *Engine) RunFeatureFlags(ctx context.Context, actor, workstream string, 
 			}
 		}
 	})
-	for i, next := range ready {
+	reported := 0
+	for _, next := range ready {
 		action := next.run.Request.Action
-		// Settings can change while earlier calls in this round run, so the gate is checked again before each call.
+		// Settings can change while earlier calls in this round run, so the gate is checked again before each call,
+		// and an action reported meanwhile, such as one stopped because its item was dropped, is not called.
+		skip := false
 		e.View(func(s *State) {
+			if current := s.FeatureFlagRuns[next.run.ID]; current == nil || current.Result != nil || s.featureFlagItemDropped(current) {
+				skip = true
+				return
+			}
 			if ws := s.Workstreams[workstream]; ws != nil {
 				next.refusal = ws.featureFlagRefusal(provider.Name, next.run.Request)
 			}
 		})
+		if skip {
+			continue
+		}
 		var result FeatureFlagResult
 		switch {
 		case next.stopped != "":
@@ -407,13 +425,14 @@ func (e *Engine) RunFeatureFlags(ctx context.Context, actor, workstream string, 
 			result = CallFeatureFlag(provider, next.run.Request, credential, run)
 		}
 		if err := ctx.Err(); err != nil {
-			return i, err
+			return reported, err
 		}
 		if _, err := e.ReportFeatureFlag(ctx, actor, "metronome-feature-flag-"+next.run.ID+"-report", next.run.ID, provider.Name, result, next.refusal); err != nil {
-			return i, err
+			return reported, err
 		}
+		reported++
 	}
-	return len(ready), nil
+	return reported, nil
 }
 
 // ReportFeatureFlag records an action's one result; anything but a valid done raises one ask to the item owner.

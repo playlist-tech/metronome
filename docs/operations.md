@@ -263,14 +263,13 @@ turns an action on; a log written before them replays unchanged. Take a backup a
 turning an action on. To roll back across that event boundary, stop the upgraded service and restore a
 pre-upgrade backup before starting the older binary, losing subsequent writes.
 
-A `workstream_feature_flag_set` event whose `at` names a workflow point (`plan_approved`, `slice_started`,
-`slice_merged`, `deploy_finished`, `rollout_step`, `release_finished` or `cleanup_deployed`) is also
-forward-only: an older binary checks `at` against the stage names again on replay and fails with "feature_flag
-<action> at must be one of refine, plan, execute, test, review, deploy, release", and an older standby reader
-cannot take over a log containing it. An `at` that still names a stage replays unchanged on either binary. Take a
-backup and upgrade standby readers before setting `at` to a workflow point. To roll back across that event
-boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
-subsequent writes.
+A `workstream_feature_flag_set` event whose `at` names one of the workflow points listed under [feature flag
+providers](configuration.md#feature-flag-providers) is also forward-only: an older binary checks `at` against
+the stage names again on replay and fails with "feature_flag <action> at must be one of refine, plan, execute,
+test, review, deploy, release", and an older standby reader cannot take over a log containing it. An `at` that
+still names a stage replays unchanged on either binary. Take a backup and upgrade standby readers before setting
+`at` to a workflow point. To roll back across that event boundary, stop the upgraded service and restore a
+pre-upgrade backup before starting the older binary, losing subsequent writes.
 
 `workstream_branch_check_set`, `submitted_branch_missing_seen`, `submitted_branch_missing_raised`,
 `submitted_branch_missing_cleared` and `submitted_branch_missing_sent_back` are also forward-only: an older

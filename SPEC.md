@@ -5000,7 +5000,9 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   nonzero, runs past 2 minutes or writes no result fails. Gating runs first, so a refused action never reaches
   the command; the refusal is recorded on its `feature_flag_reported` event as `refused`. A round whose
   `credential_env` is empty or unset runs nothing and leaves its actions queued, and a round stopped by shutdown or a
-  publisher change reports nothing for the action it was running.
+  publisher change reports nothing for the action it was running. Dropping an item stops every action of it not yet
+  reported, whether it waits on a confirmation, was already confirmed or needs none, recorded as stopped because the
+  item was dropped and raising no ask; such an action never reaches the command.
 - Confirm first: with `confirm` on, the item owner gets a decide ask before the provider is called, and the action
   waits until a person answers. With sign-in on, only the item owner with an active workstream role can answer it,
   as with release sign-off. A production change (`create`, `change` or `archive` in `production`) asks the

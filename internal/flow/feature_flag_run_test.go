@@ -603,7 +603,7 @@ func TestFeatureFlagConfirmationStaysPendingWhenAReleaseIsSignedOff(t *testing.T
 	}
 	p.h.ok(p.h.eng.Tick(ctx()))
 	p.h.rolloutThroughStep(3)
-	wantEventTypes(t, p.h.ok(p.h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", "conversion is up")), flow.EvPlannedReleaseSignedOff, flow.EvReleaseDone)
+	wantEventTypes(t, p.h.ok(p.h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", "conversion is up", "")), flow.EvPlannedReleaseSignedOff, flow.EvReleaseDone)
 	p.h.wantDone("I1")
 	p.wantConfirmationPending(ask)
 	p.wantConfirmedRun(ask)
@@ -669,6 +669,53 @@ func TestFeatureFlagConfirmationStopsAsDroppedWhenTheItemIsDropped(t *testing.T)
 			}
 			if reported != 1 {
 				t.Fatalf("reported events = %d, want one", reported)
+			}
+			p.h.ok(p.h.eng.Tick(ctx()))
+			if p.run() != 0 || len(p.lines("calls")) != 0 {
+				t.Fatal("a stopped action ran on a later round")
+			}
+			p.wantNoSecret()
+		})
+	}
+}
+
+func TestFeatureFlagActionOfADroppedItemNeverReachesTheProvider(t *testing.T) {
+	for name, queue := range map[string]func(t *testing.T) *featureFlagProvider{
+		"no-confirmation": func(t *testing.T) *featureFlagProvider {
+			p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+				Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}, Confirm: new(false)},
+			})
+			p.item("ACME-1")
+			approveFeatureFlagItem(p.h, "I1", 1)
+			if run := p.runs()["FF1"]; run.ConfirmFlag != "" || run.Result != nil {
+				t.Fatalf("queued action = %+v", run)
+			}
+			return p
+		},
+		"confirmed": func(t *testing.T) *featureFlagProvider {
+			p, ask := confirmFirstItem(t, nil)
+			p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", ask.ID, "confirm"))
+			if run := p.runs()["FF1"]; run.Result != nil {
+				t.Fatalf("the confirmed action reported before it ran: %+v", run)
+			}
+			return p
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := queue(t)
+			p.h.ok(p.h.eng.DropSlice(ctx(), "pat", "", "I1.1", "not needed"))
+			if got := p.h.itemStatus("I1"); got != flow.ItemDropped {
+				t.Fatalf("I1 is %s, want dropped", got)
+			}
+			if p.run() != 0 || len(p.lines("calls")) != 0 || len(p.lines("effects")) != 0 {
+				t.Fatalf("a dropped item's action reached the provider: %v", p.lines("calls"))
+			}
+			run := p.runs()["FF1"]
+			if run.Result == nil || run.Result.Succeeded() || !strings.Contains(run.Result.Summary, "item I1 was dropped") || run.FailureFlag != "" {
+				t.Fatalf("the dropped action = %+v", run.Result)
+			}
+			if asks := p.openAsks(flow.AskDecide); len(asks) != 0 {
+				t.Fatalf("dropping the item left or raised asks %+v", asks)
 			}
 			p.h.ok(p.h.eng.Tick(ctx()))
 			if p.run() != 0 || len(p.lines("calls")) != 0 {
