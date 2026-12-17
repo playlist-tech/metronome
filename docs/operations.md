@@ -219,6 +219,16 @@ starting the older binary, losing subsequent writes.
 watcher decides to send a notification or a workstream registers default notification targets. Take a backup
 and upgrade standby readers before registering a notifier; to roll back, restore a pre-upgrade backup.
 
+`workstream_branch_check_set`, `submitted_branch_missing_seen`, `submitted_branch_missing_raised`,
+`submitted_branch_missing_cleared` and `submitted_branch_missing_sent_back` are also forward-only: an older
+binary fails replay with an "unknown event type" error once any of them is recorded, and an older standby reader
+cannot take over a log containing them. The check is on by default (`branch_check.enabled`), so with no opt-in
+the poller writes them after upgrade once a slice submitted without a PR has its branch read as missing. Take a
+backup and upgrade standby readers before upgrading the writer. To keep the check from writing them, set
+`workstream_defaults.branch_check.enabled` to `false` in the instance config. To roll back across that event
+boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
+subsequent writes.
+
 Dropping a slice records `slice_dropped` and, when no non-dropped slices remain, `item_dropped`.
 An active slice lease is closed first in the same transaction. These events are forward-only: an
 older standby reader that does not recognize either event cannot take over a log containing it.
