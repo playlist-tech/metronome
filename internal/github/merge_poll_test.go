@@ -368,6 +368,14 @@ func TestPollRequiredCheckRerunModeSwitch(t *testing.T) {
 				} else {
 					fixture.now = current.ChecksRerun.At.Add(github.AttemptGrace)
 				}
+				if scopedFirst {
+					held := pollMerge(t, fixture.poller)
+					wantRecorded(t, held)
+					if !slices.Equal(held.RequiredChecksUnavailable, []string{"acme/app#7"}) || !strings.Contains(strings.Join(held.Notes, "\n"), "no push") {
+						t.Fatal(held)
+					}
+					fixture.unavailable = false
+				}
 				wantRecorded(t, pollMerge(t, fixture.poller), "pr-rework")
 				wantMergeRework(t, fixture.engine, flow.ResumeChecksFailedAfterApproval, detail)
 				if fixture.merges.reruns != 1 {
@@ -392,18 +400,10 @@ func TestPollRecoversApprovalAfterOptionalFailureInFallback(t *testing.T) {
 		t.Fatal(first, fixture.merges)
 	}
 	fixture.now = fixture.now.Add(github.AttemptGrace)
-	wantRecorded(t, pollMerge(t, fixture.poller), "pr-rework")
-	if waiting := slice(t, fixture.engine); waiting.Resume != flow.ResumeChecksFailedAfterApproval || waiting.ReworkEvent == "" {
-		t.Fatal(waiting)
-	}
-	fixture.unavailable = false
-	recovered := pollMerge(t, fixture.poller)
-	wantRecorded(t, recovered, "rework-fixed", "merge-ready")
-	if !strings.Contains(recovered.Recorded[0].RequestID, "checks-recovered:aaa") {
-		t.Fatal(recovered)
-	}
-	if approved := slice(t, fixture.engine); approved.Status != flow.SliceApproved || approved.PR.ApprovedBy != "rev" || fixture.merges.reruns != 1 {
-		t.Fatal(approved, fixture.merges)
+	held := pollMerge(t, fixture.poller)
+	wantRecorded(t, held)
+	if !strings.Contains(strings.Join(held.Notes, "\n"), "no push") || slice(t, fixture.engine).Status != flow.SliceApproved {
+		t.Fatal(held)
 	}
 }
 
@@ -416,8 +416,11 @@ func TestPollNonActionsFailureCountsOnlyInFallback(t *testing.T) {
 	fixture.approve(t)
 	wantRecorded(t, pollMerge(t, fixture.poller), "merge-ready")
 	fixture.unavailable = true
-	wantRecorded(t, pollMerge(t, fixture.poller), "checks", "checks-rerun", "pr-rework")
-	wantMergeRework(t, fixture.engine, flow.ResumeChecksFailedAfterApproval, "re-run not possible: policy are not GitHub Actions runs")
+	held := pollMerge(t, fixture.poller)
+	wantRecorded(t, held, "checks")
+	if !strings.Contains(strings.Join(held.Notes, "\n"), "no push") || slice(t, fixture.engine).Status != flow.SliceApproved {
+		t.Fatal(held)
+	}
 	if fixture.merges.reruns != 0 {
 		t.Fatal(fixture.merges)
 	}

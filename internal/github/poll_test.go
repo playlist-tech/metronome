@@ -1218,6 +1218,18 @@ func TestPollMissingReviewThread(t *testing.T) {
 	}
 }
 
+type readsRequiredChecks struct{ github.Source }
+
+func (readsRequiredChecks) RequiredChecks(_ context.Context, snap *github.Snapshot) error {
+	snap.ChecksRead = true
+	return nil
+}
+
+func (fakeGitHub) RequiredChecks(_ context.Context, snap *github.Snapshot) error {
+	snap.ChecksRead = true
+	return nil
+}
+
 func (f fakeGitHub) PRForBranch(_ context.Context, repo, branch string) (*github.Snapshot, error) {
 	if strings.EqualFold(repo, "nobody/app") {
 		return nil, &githubapp.NotInstalledError{Owner: "nobody"}

@@ -283,17 +283,21 @@ func TestPollReworkGuardDoesNotRerunBaseRedHead(t *testing.T) {
 	}
 }
 
-func TestPollUnreadRequiredSetReportsUnreadSignature(t *testing.T) {
+func TestPollUnreadRequiredSetHoldsFailedChecksRecord(t *testing.T) {
 	fixture := newChecksPollFixture(t)
 	fixture.checks("FAILURE", buildFailureAt)
 	fixture.unavailable = true
-	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
-	failing := checksFailures(t, fixture.engine)
-	if len(failing) != 1 || string(failing[0]) != `{}` || fixture.baseReads != 0 {
-		t.Fatalf("an unread required set must report no failure signature: %s", failing)
+	result := pollMerge(t, fixture.poller)
+	wantRecorded(t, result, "pr-opened")
+	if !strings.Contains(strings.Join(result.Notes, "\n"), "rework push held") || !slices.Equal(result.RequiredChecksUnavailable, []string{"acme/app#7"}) ||
+		fixture.baseReads != 0 || slice(t, fixture.engine).ChecksStreak != nil {
+		t.Fatal(result, fixture.baseReads)
 	}
-	if streak := slice(t, fixture.engine).ChecksStreak; streak == nil || streak.Unread == "" {
-		t.Fatal(streak)
+	fixture.unavailable = false
+	wantRecorded(t, pollMerge(t, fixture.poller), "checks")
+	failing := checksFailures(t, fixture.engine)
+	if len(failing) != 1 || string(failing[0]) == `{}` {
+		t.Fatalf("a readable required set must report its failure signature: %s", failing)
 	}
 }
 
@@ -521,19 +525,13 @@ func TestPollUnreadSignatureAfterReworkFailsClosed(t *testing.T) {
 	fixture.head = "bbb"
 	fixture.checks("FAILURE", fixture.now.Format(time.RFC3339))
 	fixture.unavailable = true
-	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks")
-	if streak := slice(t, fixture.engine).ChecksStreak; streak == nil || streak.Unread == "" || streak.Runs != 1 {
-		t.Fatalf("want one counted run with an unread signature, got %+v", streak)
+	result := pollMerge(t, fixture.poller)
+	wantRecorded(t, result, "pr-opened")
+	if !slices.Equal(result.RequiredChecksUnavailable, []string{"acme/app#7"}) || !strings.Contains(strings.Join(result.Notes, "\n"), "rework push held") {
+		t.Fatal(result)
 	}
 	if _, ok := claimGuarded(t, fixture); ok {
-		t.Fatal("rework started although the failure signature could not be read")
-	}
-	for range 2 {
-		result, err := fixture.engine.Tick(t.Context())
-		must(t, result, err)
-	}
-	if question, n := reworkStopAsk(fixture); n != 1 || !strings.Contains(question, "failure signature") {
-		t.Fatalf("want one ask naming the unread signature, got %d: %q", n, question)
+		t.Fatal("rework started although the required checks could not be read")
 	}
 }
 
