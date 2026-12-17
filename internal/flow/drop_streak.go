@@ -15,6 +15,7 @@ const (
 	maxDropStreakThreshold     = 100
 	dropStreakTier             = 2
 	dropStreakDetailRuns       = 10
+	dropStreakReasonRunes      = 240
 )
 
 func dropStreakDrops(reason string) bool {
@@ -125,7 +126,17 @@ func (l *dropLineage) finding() FlowFinding {
 	lines := make([]string, 0, len(shown)+1)
 	lines = append(lines, fmt.Sprintf("Latest dropped runs of %s %s (item %s on the board):", kind, l.subject, l.itemID))
 	for _, r := range shown {
-		lines = append(lines, fmt.Sprintf("- %s %s at %s", r.ID, r.ClosedReason, r.ClosedAt.UTC().Format(time.RFC3339)))
+		line := fmt.Sprintf("- %s %s at %s", r.ID, r.ClosedReason, r.ClosedAt.UTC().Format(time.RFC3339))
+		if reason := DisplayGiveUpReason(r.GiveUpReason); reason != "" {
+			if runes := []rune(reason); len(runes) > dropStreakReasonRunes {
+				reason = string(runes[:dropStreakReasonRunes-1]) + "…"
+			}
+			line += ": " + reason
+		}
+		if r.ActNext != "" {
+			line += " (act next: " + r.ActNext + ")"
+		}
+		lines = append(lines, line)
 	}
 	return FlowFinding{
 		Check: FlowCheckDropStreak, Key: l.subject, Summary: summary, Details: strings.Join(lines, "\n"), Tier: dropStreakTier,

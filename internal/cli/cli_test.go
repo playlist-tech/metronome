@@ -1688,7 +1688,7 @@ func TestNextIncludesLabels(t *testing.T) {
 }
 
 func emptyHistory() map[string]any {
-	return map[string]any{"reason": "", "rework": false, "rework_reason": "", "failed_head": "", "changes_requested_by": "", "previous_run": "", "branch": "", "pr": nil, "asks": []any{}, "review_trigger": "", "rework_by": "", "review_comments": []any{}, "runner_notes": []any{}, "review_commands": []any{}, "review_commands_omitted": float64(0), "review_comments_omitted": float64(0), "review_comments_notice": "", "handoff": nil}
+	return map[string]any{"reason": "", "rework": false, "rework_reason": "", "failed_head": "", "changes_requested_by": "", "previous_run": "", "give_up_reason": "", "act_next": "", "branch": "", "pr": nil, "asks": []any{}, "review_trigger": "", "rework_by": "", "review_comments": []any{}, "runner_notes": []any{}, "review_commands": []any{}, "review_commands_omitted": float64(0), "review_comments_omitted": float64(0), "review_comments_notice": "", "handoff": nil}
 }
 
 func (e *env) resumedBrief(requestID string, wantText ...string) map[string]any {
@@ -1816,8 +1816,8 @@ func TestNextReworkAfterFailedChecks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want["reason"], want["previous_run"] = "dropped", "R2"
-	history = e.resumedBrief("after-drop", "resume:    run R2 was dropped\n", "rework:    checks failed on abc123\n")
+	want["reason"], want["previous_run"], want["act_next"] = "dropped", "R2", flow.ActNextRunner
+	history = e.resumedBrief("after-drop", "resume:    run R2 was dropped\n", "rework:    checks failed on abc123\n", "gave up:   no reason given (act next: runner)\n")
 	if !reflect.DeepEqual(history, want) {
 		t.Fatalf("history = %#v, want %#v", history, want)
 	}

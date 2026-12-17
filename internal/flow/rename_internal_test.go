@@ -317,6 +317,7 @@ func renameFieldClassification() map[string]string {
 			Item.Dependencies[]{struct} Item.LastRelease{struct} Slice.LastRelease{struct} Item.PRObserved[]{struct}
 			Item.PlannedSlices[]{struct} Item.ProposalDecisions[]{struct} Item.Proposal[]{struct} Item.importOffered[]{struct}
 			Item.ReleaseWait{struct} Item.RetiredCriteria{value}{struct} Item.Takeover{struct}
+			ReleaseReport.Wake{struct}
 			DeployRecord.Status{struct} Item.Deploy{struct} Item.DeployStatus{struct} Item.DeployRepair{struct} Item.Rollout{struct}
 			Item.withdrawnDecisions[]{struct} Item.followUps[]{struct} PRRouted.Unroutable{struct} PendingCriteriaSync.CriteriaChange{struct}
 			PendingReplies.Comments[]{struct} PendingReplies.Replies[]{struct} PersonSettings.NotifySlack{struct}
@@ -361,6 +362,7 @@ func renameFieldClassification() map[string]string {
 			Workstream.OwnFlowHealth{struct} Workstream.flowHealthNotices[]{struct} Workstream.flowHealthDrops[]{struct}
 			Workstream.flowHealthFired[]{struct} PartialDropStreakCheck.PartialFlowHealthCheck{struct}
 			WorkstreamDefaults.FlowHealth{struct}
+			Slice.BranchMissing{struct} Workstream.OwnBranchCheck{struct} WorkstreamDefaults.BranchCheck{struct}
 			PartialFlowHealth.StoppedLoops{struct} PartialFlowHealth.StageAge{struct} PartialFlowHealth.DropStreak{struct}
 			PartialStageAgeCheck.PartialFlowHealthCheck{struct} PartialStageAgeCheck.Thresholds{struct}
 			State.itemStages{value}{struct} State.sliceStages{value}{struct}
@@ -373,7 +375,7 @@ func renameFieldClassification() map[string]string {
 			TriageAsk.Repo
  AutoMergeStart.Repo
 			AutoMergeHold.Repo AutoMergeVeto.Repo
-			AdoptedPR.Repo CommandTracking.Repo DroppedPRObservation.Repo HistoryPR.Repo
+			AdoptedPR.Repo CommandTracking.Repo DroppedPRObservation.Repo HistoryPR.Repo BranchMissing.Repo
 			MergeHold.Repo PR.Repo PendingCriteriaSync.Repo PendingReplies.Repo
 			RecordedCommand.Repo ReviewHold.Repo PromotionFailure.Repo ReviewScope.Repo Slice.PushRepo
 			Slice.Repo SliceSpec.Repo State.repoRenames{value} State.repoTargets{value}
@@ -419,12 +421,14 @@ func renameFieldClassification() map[string]string {
 			PlanDecision.Options[] PlanDecision.Question PlanHistory.AmendReason PlanHistory.SendBackReason PlanHistory.SendBacks[]{struct}
 			Proposal.Note Proposal.Reason RegisteredPR.SliceTitle ReleaseReport.Evidence
 			ReleaseReport.Reason ReleaseReport.Summary ReleaseWait.Text RetiredCriteria.Criteria[]
+			ReleaseReport.Ask ReleaseReport.Link ReleaseWait.Link
 			ReviewComment.Text ReviewComment.URL ReviewHold.Reason PromotionFailure.Reason ReviewReply.Note
 			ReviewReply.Reason Slice.Criteria[] Slice.DroppedReason Slice.Notes
 			ItemFinish.Reason
 			Slice.Title SliceSpec.Criteria[] SliceSpec.Notes SliceSpec.Title
 			PartialReviewSettings.Command PartialReviewSettings.PRFooter PartialReviewSettings.ReplyFooter ReviewSettings.Command
 			ReviewSettings.PRFooter ReviewSettings.ReplyFooter Run.LastNote Run.GiveUpReason
+			SliceHistory.GiveUpReason PlanHistory.GiveUpReason RefineHistory.GiveUpReason
 			slackAskOwner.postedTitle slackAskOwner.fallbackTitle
 			PlannedRelease.Name PlannedRelease.Hypothesis PlannedRelease.SignoffNote PlannedRelease.Rollout{struct} PlannedRelease.Results[]{struct}
 			ReleaseChoice.New{struct} ReleaseSpec.Name ReleaseSpec.Hypothesis ReleaseSpec.Rollout{struct}
@@ -446,7 +450,7 @@ func renameFieldClassification() map[string]string {
 			Refinement.Ask Refinement.DecidedBy Refinement.RefineDecision{struct} Refinement.RunID
 			Item.refineSentBack{struct} Item.lastRefineRunID RefineHistory.PreviousRun RefineHistory.SentBack{struct}
 			RefineSendBack.By RefineSendBack.Decision{struct} SendBack.By SendBack.Kind
-			Slice.FeedbackRule Slice.KeptApprovalHead Slice.ReworkBudgetAsk BaseRed.BaseSHA BaseRed.Checks[] BaseRed.FlagID BaseRed.HeadSHA BaseWait.BaseSHA BaseWait.Checks[] BaseWait.HeadSHA ChecksIncomplete.FlagID ChecksIncomplete.HeadSHA ChecksStreak.AskID ChecksStreak.Checks[] ChecksStreak.HeadSHA ChecksStreak.Signature ChecksStreak.Unread TriageAsk.CommentIDs[] TriageAsk.FlagID TriageAsk.HeadSHA TriageAsk.LatestCommentID
+			Slice.FeedbackRule Slice.KeptApprovalHead Slice.ReworkBudgetAsk BranchMissing.Branch BranchMissing.FlagID BaseRed.BaseSHA BaseRed.Checks[] BaseRed.FlagID BaseRed.HeadSHA BaseWait.BaseSHA BaseWait.Checks[] BaseWait.HeadSHA ChecksIncomplete.FlagID ChecksIncomplete.HeadSHA ChecksStreak.AskID ChecksStreak.Checks[] ChecksStreak.HeadSHA ChecksStreak.Signature ChecksStreak.Unread TriageAsk.CommentIDs[] TriageAsk.FlagID TriageAsk.HeadSHA TriageAsk.LatestCommentID
  AutoMergeAttempt.Outcome AutoMergeHold.AttemptID AutoMergeRecord.ApprovedBy AutoMergeRecord.ApprovedKind
  AutoMergeStart.AttemptID AutoMergeStart.HeadSHA AutoMergeStart.HoldID AutoMergeStart.Method AutoMergeStart.SliceID
 			Run.GitHubLogin RunWindow.Login RunWindow.RunID
@@ -477,6 +481,7 @@ func renameFieldClassification() map[string]string {
 			DeployRecord.Build DeployRecord.Summary DeployRecord.By DeployRecord.Evidence[] DeployRecord.Failure DeployRecord.Verdict Item.DeployChoices[] Item.DeployFailure Item.DeployRunID Run.DeployItems[]
 			RolloutPlan.Audiences[] RolloutPlan.Flag RolloutPlan.HealthCheck RolloutPlan.Observation RolloutPlan.Rollback
 			StageStatus.By StageStatus.Line StageStatus.Link StageStatus.State
+			WakeCondition.After
 			Item.SourceTargetID Item.Started Item.Status Item.Workstream
 			ItemFinish.By ItemFinish.How ItemFinish.Release ItemFinish.SignedOffBy Item.FinishBasis
 			ItemDependency.ItemID ItemDependency.Reason ItemDependency.Status ItemDependency.Workstream
@@ -485,7 +490,7 @@ func renameFieldClassification() map[string]string {
 			MergeSettings.OnRedAfterApproval MergeSettings.UpdateBehind PR.ApprovedBy PR.ApprovedKind
 			PR.Approvals[] PR.ReviewDecision PR.ApprovedSHA PR.HeadSHA PR.MergeCommit PR.inReviewSHA
 			PRObservation.State PRRouted.Base PRRouted.Head PRRouted.Teams[]
-			PRUnroutable.Reason PartialMergeSettings.Approvers[] PartialMergeSettings.AutoMergeDelay PartialMergeSettings.ClassicProtection PartialMergeSettings.OnRedBeforeApproval PartialMergeSettings.ReworkBudgetWindow PartialMergeSettings.HoldTimeout
+			PRUnroutable.Reason PartialMergeSettings.Approvers[] PartialMergeSettings.AutoMergeDelay PartialMergeSettings.ClassicProtection PartialMergeSettings.OnRedBeforeApproval PartialMergeSettings.ReworkBudgetWindow PartialMergeSettings.HoldTimeout PartialBranchCheck.Grace
 			PartialMergeSettings.OnBehind PartialMergeSettings.OnConflict PartialMergeSettings.OnRedAfterApproval PartialMergeSettings.UpdateBehind PartialReleaseSettings.ClaimTiers
 			PartialReviewSettings.ApprovalChecks[] PartialReviewSettings.FallbackApprovers[] PartialReviewSettings.Logins[] PartialReviewSettings.PromoteDrafts PartialReviewSettings.PromotionFailures PartialReviewSettings.Resolve PartialReviewSettings.ReadyRequires PartialReviewSettings.RequiredAIReviewers[]
 			PartialReviewSettings.AIReviewerAliases{key} PartialReviewSettings.AIReviewerAliases{value}[]
@@ -512,6 +517,7 @@ func renameFieldClassification() map[string]string {
 			RulePair.Kind RulePair.Match RulePair.Person RulePair.SliceID
 			RulePair.Trigger RuleProvenance.Owner RuleProvenance.RuleID Run.AssignedBy
 			Run.AssignedTo Run.Claimant Run.ClosedReason Run.ActNext Run.ID
+			SliceHistory.ActNext PlanHistory.ActNext RefineHistory.ActNext
 			Run.ItemID Run.ReleaseFailure Run.RemoteStatus[] Run.RemoteTask Run.RemoteURL
 			Run.RunAs Run.RunnerID Run.ReleaseSlice Run.SliceID Run.Stage
 			Run.TokenHash SlackAskCoordinates.Channel SlackAskCoordinates.TS SlackAskCoordinates.Team

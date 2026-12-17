@@ -472,6 +472,8 @@ func (s *State) apply(e Event) error {
 		return s.applyWatchNotify(e)
 	case EvWorkstreamFlowHealthSet:
 		return s.applyFlowHealth(e)
+	case EvWorkstreamBranchCheckSet, EvSubmittedBranchMissingSeen, EvSubmittedBranchMissingRaised, EvSubmittedBranchMissingCleared, EvSubmittedBranchMissingSentBack:
+		return s.applySubmittedBranch(e)
 	case EvFlowFindingsHeld:
 		return s.applyFlowFindingsHeld(e)
 	case EvWorkstreamFeatureFlagSet, EvFeatureFlagRefused:
@@ -1329,7 +1331,7 @@ func (s *State) apply(e Event) error {
 		if e.Type == EvReleaseClaimed {
 			r.Stage = "release"
 			r.CriteriaRevision = it.CriteriaRevision
-			it.ReleaseRunID = r.ID
+			it.ReleaseRunID, it.ReleaseWake = r.ID, time.Time{}
 			it.ReleaseAttempts++
 			break
 		}
@@ -2197,7 +2199,7 @@ func (s *State) apply(e Event) error {
 		it.HoldsRefine, it.RefineRunID = false, ""
 		it.ProposedRelease = nil
 		it.Finish = &ItemFinish{At: e.At, How: FinishDropped, By: e.Actor, Reason: p.Reason}
-		it.ReleaseSignoff, it.ReleaseFailure = "", ""
+		it.ReleaseSignoff, it.ReleaseFailure, it.ReleaseWake = "", "", time.Time{}
 		it.ReleaseVerified = false
 		it.PlanResume, it.PlanStalledAt = "", time.Time{}
 		it.Amend = nil
@@ -2241,7 +2243,7 @@ func (s *State) apply(e Event) error {
 		if p.Signoff != "" || p.RunID == "" {
 			it.Finish.SignedOffBy = p.By
 		}
-		it.ReleaseSignoff, it.ReleaseFailure = "", ""
+		it.ReleaseSignoff, it.ReleaseFailure, it.ReleaseWake = "", "", time.Time{}
 		it.ReleaseVerified = false
 	case EvWaitsNotified:
 		return s.applyWaitsNotified(e)

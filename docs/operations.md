@@ -207,6 +207,12 @@ run, are also forward-only: an older binary replays them as the item's own relea
 state. They are written only while `release.slice_gate` is on. To roll back across that event boundary,
 stop the upgraded service and restore a pre-upgrade backup before starting the older binary.
 
+`release_reported` with outcome `waiting` or `needs_person` is also forward-only: an older binary replays it
+without error as a successful report, so a waiting release looks released and a `needs_person` ask becomes the
+release sign-off ask, which finishes the release as signed off when answered. Upgrade standby readers before a
+release runner can report either outcome. To roll back across that event boundary, stop the upgraded service and
+restore a pre-upgrade backup before starting the older binary.
+
 `finding_recorded`, `findings_dropped`, `finding_reacted`, `item_ranked`, `item_rank_proposed` and
 `workstream_rank_confirm_set` are also forward-only: an older binary fails replay with an "unknown event
 type" error once a watcher records or drops a finding, a person reacts to one, an item is ranked or a rank is
@@ -218,6 +224,16 @@ starting the older binary, losing subsequent writes.
 `watch_notified`, `flow_health_notified` and `workstream_notify_set` are also forward-only: an older binary fails replay once a
 watcher decides to send a notification or a workstream registers default notification targets. Take a backup
 and upgrade standby readers before registering a notifier; to roll back, restore a pre-upgrade backup.
+
+`workstream_branch_check_set`, `submitted_branch_missing_seen`, `submitted_branch_missing_raised`,
+`submitted_branch_missing_cleared` and `submitted_branch_missing_sent_back` are also forward-only: an older
+binary fails replay with an "unknown event type" error once any of them is recorded, and an older standby reader
+cannot take over a log containing them. The check is on by default (`branch_check.enabled`), so with no opt-in
+the poller writes them after upgrade once a slice submitted without a PR has its branch read as missing. Take a
+backup and upgrade standby readers before upgrading the writer. To keep the check from writing them, set
+`workstream_defaults.branch_check.enabled` to `false` in the instance config. To roll back across that event
+boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
+subsequent writes.
 
 Dropping a slice records `slice_dropped` and, when no non-dropped slices remain, `item_dropped`.
 An active slice lease is closed first in the same transaction. These events are forward-only: an
