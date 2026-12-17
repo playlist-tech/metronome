@@ -347,3 +347,39 @@ func TestDeployRevertDeclinedThenReplacedCountsTheReplacementAsForward(t *testin
 		}
 	}
 }
+
+func TestDeployRevertAfterADroppedRevertStillNamesTheForwardPRs(t *testing.T) {
+	h := newHarness(t, nil)
+	flag := h.failedDeployWith(deployFailedWithEvidence)
+	h.ok(h.eng.SetPlanGate(ctx(), "operator", "", "default", flow.PlanGate{Approval: "never"}))
+	h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceRevert, "roll back", ""))
+	revert := h.item("I1").Slices[1]
+	h.ok(h.eng.DropSlice(ctx(), "pat", "", revert, ""))
+	if h.slice(revert).Status != flow.SliceDropped || h.itemStatus("I1") != flow.ItemDeploying {
+		t.Fatal(h.slice(revert), h.item("I1"))
+	}
+	h.eng = h.reload()
+	h.reportDeploy(flow.DeployResult{Verdict: flow.VerdictFailed, Summary: "Still failing without the revert"})
+
+	// The dropped revert undid nothing, so forward #10 is still deployed and a second revert names it.
+	res := h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", h.deployFailure("I1"), flow.DeployChoiceRevert, "roll back again", ""))
+	it := h.item("I1")
+	if len(it.Slices) != 3 {
+		t.Fatalf("%+v", it)
+	}
+	if notes := h.slice(it.Slices[2]).Notes; !strings.Contains(notes, "Revert pull request: acme/app#10 ") {
+		t.Fatalf("second revert notes: %s", notes)
+	}
+	found := false
+	for _, event := range res.Events {
+		if event.Type == flow.EvDeployRevert {
+			found = true
+			if !strings.Contains(string(event.Data), `"reverts":["acme/app#10"]`) {
+				t.Fatal(string(event.Data))
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no deploy_revert event")
+	}
+}
