@@ -835,7 +835,8 @@ func TestDroppedPRSurvivesBulkClosure(t *testing.T) {
 			assertDroppedPRFlagOpen(h, "F100")
 			h.eng.View(func(s *flow.State) {
 				for _, flag := range s.Flags {
-					if flag.DroppedPR == nil && !flag.Closed {
+					// The timed-out answer ask stays open: it holds the parked amend.
+					if flag.DroppedPR == nil && !flag.Closed && flag.ParkedAt.IsZero() {
 						t.Fatal(flag)
 					}
 				}

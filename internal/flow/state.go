@@ -3,6 +3,7 @@ package flow
 import (
 	"cmp"
 	"container/heap"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -691,13 +692,73 @@ func (f *Flag) liftedParkedHold() bool {
 }
 
 func (s *State) askBasisMoved(f *Flag) bool {
-	sl := s.Slices[f.Subject.ID]
-	if f.Subject.Kind != SubjectSlice || sl == nil {
+	switch f.Subject.Kind {
+	case SubjectSlice:
+		sl := s.Slices[f.Subject.ID]
+		if sl == nil {
+			return false
+		}
+		it := s.Items[sl.ItemID]
+		return sl.CriteriaRevision != f.raisedBasis.sliceCriteria || it.CriteriaRevision != f.raisedBasis.itemCriteria ||
+			it.planChangedSeq > f.raisedBasis.seq
+	case SubjectItem:
+		it := s.Items[f.Subject.ID]
+		return it != nil && (it.CriteriaRevision != f.raisedBasis.itemCriteria || it.planChangedSeq > f.raisedBasis.seq)
+	}
+	return false
+}
+
+func (s *State) parkAskHeld(flagID, itemID string, at time.Time) error {
+	f := s.Flags[flagID]
+	if f == nil {
+		return errUnknown("flag", flagID)
+	}
+	if f.Subject != (Subject{Kind: SubjectItem, ID: itemID}) {
+		return fmt.Errorf("flag %s is not an ask on item %s", flagID, itemID)
+	}
+	f.ParkedAt = at
+	return nil
+}
+
+// itemAskHeld reports whether the item's work is parked behind an open answer ask.
+func (s *State) itemAskHeld(it *Item) bool {
+	return s.itemHoldingAsk(it) != nil
+}
+
+func (s *State) itemHoldingAsk(it *Item) *Flag {
+	for _, f := range s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID}) {
+		if !f.ParkedAt.IsZero() {
+			return f
+		}
+	}
+	return nil
+}
+
+// itemAskHolds reports whether f is an answer ask that holds its item's work: already parked behind
+// the item, or timed out and about to be.
+func (s *State) itemAskHolds(f *Flag, now time.Time) bool {
+	return !f.Closed && f.Ask == AskAnswer && f.Subject.Kind == SubjectItem && (!f.ParkedAt.IsZero() || f.answerTimedOut(now)) && s.itemAskParksHeld(f)
+}
+
+// itemAskParksHeld reports whether a timed-out answer ask on an item parks the item's plan or amend work
+// behind the ask instead of closing it.
+func (s *State) itemAskParksHeld(f *Flag) bool {
+	if f.Subject.Kind != SubjectItem || s.askBasisMoved(f) {
 		return false
 	}
-	it := s.Items[sl.ItemID]
-	return sl.CriteriaRevision != f.raisedBasis.sliceCriteria || it.CriteriaRevision != f.raisedBasis.itemCriteria ||
-		it.planChangedSeq > f.raisedBasis.seq
+	it := s.Items[f.Subject.ID]
+	if it == nil {
+		return false
+	}
+	switch it.Status {
+	case ItemPlanning:
+		return len(it.Proposal) == 0
+	case ItemExecuting:
+		return it.Amend != nil && !it.AmendPending()
+	case ItemReady:
+		return s.itemAskHeld(it)
+	}
+	return false
 }
 
 type State struct {

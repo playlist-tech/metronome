@@ -21,6 +21,8 @@ const (
 	EvDeployFixForward = "deploy_fix_forward"
 	EvDeployRevert     = "deploy_revert"
 
+	EvDeployRunAgainAccepted = "deploy_run_again_accepted"
+
 	EvItemRolloutUpdated = "item_rollout_updated"
 
 	StageMoving         = "moving"
@@ -86,7 +88,13 @@ type DeployResult struct {
 	Ask       string           `json:"ask,omitempty"`
 	FollowUps []DeployFollowUp `json:"follow_ups,omitempty"`
 	Wake      *WakeCondition   `json:"wake,omitempty"`
+	// Recommend is shown to the owner on the failed-deploy ask; the engine acts on it only through
+	// release.deploy_auto_run_again.
+	Recommend       string `json:"recommend,omitempty"`
+	RecommendReason string `json:"recommend_reason,omitempty"`
 }
+
+var DeployRecommendations = []string{DeployChoiceRunAgain, DeployChoiceFixForward, DeployChoiceRevert, DeployChoiceDeployDone}
 
 func deployLineText(text string) bool {
 	return utf8.ValidString(text) && !strings.ContainsFunc(text, func(char rune) bool { return unicode.IsControl(char) || char == '\u2028' || char == '\u2029' })
@@ -120,7 +128,7 @@ func (r DeployResult) Validate() error {
 	for _, field := range []struct {
 		name, text string
 		limit      int
-	}{{"summary", r.Summary, 500}, {"build", r.Build, 200}, {"ask", r.Ask, 500}} {
+	}{{"summary", r.Summary, 500}, {"build", r.Build, 200}, {"ask", r.Ask, 500}, {"recommend reason", r.RecommendReason, 500}} {
 		if err := checkDeployText(field.name, field.text, field.limit); err != nil {
 			return err
 		}
@@ -181,6 +189,25 @@ func (r DeployResult) Validate() error {
 	}
 	if r.Wake != nil && r.Verdict != VerdictWaiting {
 		return fail(CodeInvalid, "only a waiting verdict carries a wake condition")
+	}
+	return r.validateRecommend()
+}
+
+func (r DeployResult) validateRecommend() error {
+	if r.Recommend == "" {
+		if r.RecommendReason != "" {
+			return fail(CodeInvalid, "a deploy recommend_reason needs a recommend")
+		}
+		return nil
+	}
+	if !slices.Contains(DeployRecommendations, r.Recommend) {
+		return fail(CodeInvalid, "deploy recommend must be %s", strings.Join(DeployRecommendations, ", "))
+	}
+	if r.Verdict != VerdictFailed {
+		return fail(CodeInvalid, "only a failed verdict carries a recommendation")
+	}
+	if strings.TrimSpace(r.RecommendReason) == "" {
+		return fail(CodeInvalid, "a deploy recommendation needs a recommend_reason")
 	}
 	return nil
 }
@@ -245,10 +272,14 @@ type DeployRecord struct {
 	At       time.Time
 	Failure  string
 	// FailedRepeats counts the consecutive failed results with this Summary on this Build, including the latest.
-	FailedRepeats int
+	FailedRepeats   int
+	Recommend       string
+	RecommendReason string
+	AutoRunAgain    string
 
-	failurePending bool
-	repeatsUnread  bool
+	failurePending       bool
+	repeatsUnread        bool
+	autoRunAgainAccepted bool
 }
 
 // DeployRepair is the time from an item's first failed deploy result to the next done deploy.
@@ -347,7 +378,10 @@ func (s *State) DeployStatusOf(it *Item) *StageStatus {
 		status = StageStatus{State: StageQueued, Line: fmt.Sprintf("Waiting until %s: %s", rec.Wake.UTC().Format(time.RFC3339), rec.Status.Line), By: deployWatcherActor, Link: rec.Status.Link}
 	default:
 		status = StageStatus{State: StageQueued, Line: deployQueuedLine, By: deployWatcherActor, Link: rec.Status.Link}
-		if rec.Answered && (rec.Verdict == VerdictFailed || rec.Verdict == VerdictNeedsPerson) {
+		switch {
+		case rec.AutoRunAgain != "" && rec.Verdict == VerdictFailed:
+			status.Line = fmt.Sprintf("Queued again automatically on the recommendation of deploy run %s", rec.AutoRunAgain)
+		case rec.Answered && (rec.Verdict == VerdictFailed || rec.Verdict == VerdictNeedsPerson):
 			status.Line = "Queued again after the owner answered"
 		}
 	}
@@ -543,6 +577,7 @@ func deployQuestion(it *Item, result DeployResult, repeats int, withdrawn bool) 
 	if result.Link != "" {
 		question += " (" + result.Link + ")"
 	}
+	question += deployRecommendation(result)
 	return question + fmt.Sprintf(". Choose how to continue: %s. Answer with --choice CHOICE; a plain answer queues the deploy again.", strings.Join(DeployChoices, ", "))
 }
 
@@ -557,7 +592,39 @@ func withdrawnDeployQuestion(it *Item, result DeployResult, repeats int) string 
 	if result.Link != "" {
 		question += " (" + result.Link + ")"
 	}
+	question += deployRecommendation(result)
 	return question + fmt.Sprintf(". %s is withdrawn for this build; choose how to continue: %s. Answer with --choice CHOICE.", DeployChoiceRunAgain, strings.Join(deployChoicesWithoutRunAgain, ", "))
+}
+
+func deployRecommendation(result DeployResult) string {
+	if result.Recommend == "" {
+		return ""
+	}
+	return fmt.Sprintf(". The deploy watcher recommends %s: %s", result.Recommend, result.RecommendReason)
+}
+
+type deployRunAgainAccepted struct {
+	ItemID string `json:"item_id"`
+	FlagID string `json:"flag_id"`
+	RunID  string `json:"run_id"`
+	Build  string `json:"build,omitempty"`
+	Reason string `json:"reason"`
+}
+
+func (s *State) deployAutoRunAgain(it *Item, result DeployResult, repeats int) bool {
+	ws := s.Workstreams[it.Workstream]
+	return ws != nil && ws.ReleaseSettings().DeployAutoRunAgain && result.Verdict == VerdictFailed &&
+		result.Recommend == DeployChoiceRunAgain && !retryLimitReached(s.deployRetryLimit(it), repeats, repeats < 1) &&
+		!it.Deploy.autoRunAgainAccepted
+}
+
+func (d *decider) acceptDeployRunAgain(it *Item, flagID, runID string, result DeployResult) {
+	actor := d.actor
+	d.actor = SystemActor
+	d.markClosed(flagID)
+	d.emit(EvFlagResolved, flagResolved{FlagID: flagID, Answer: releaseChoiceAnswer(DeployChoiceRunAgain, fmt.Sprintf("accepted automatically on the recommendation of deploy run %s: %s", runID, result.RecommendReason)), Resolution: flagAnswered})
+	d.emit(EvDeployRunAgainAccepted, deployRunAgainAccepted{ItemID: it.ID, FlagID: flagID, RunID: runID, Build: result.Build, Reason: result.RecommendReason})
+	d.actor = actor
 }
 
 // ReportDeploy records a deploy watcher's verdict for every item of its run.
@@ -630,7 +697,10 @@ func (e *Engine) ReportDeploy(ctx context.Context, actor, requestID, runID strin
 			case VerdictDone:
 				d.finishDeployed(it)
 			case VerdictFailed, VerdictNeedsPerson:
-				d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, deployQuestion(it, result, repeats[it.ID], retryLimitReached(d.s.deployRetryLimit(it), repeats[it.ID], repeats[it.ID] < 1)))
+				flag := d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, deployQuestion(it, result, repeats[it.ID], retryLimitReached(d.s.deployRetryLimit(it), repeats[it.ID], repeats[it.ID] < 1)))
+				if d.s.deployAutoRunAgain(it, result, repeats[it.ID]) {
+					d.acceptDeployRunAgain(it, flag, r.ID, result)
+				}
 			}
 		}
 		return nil
@@ -757,6 +827,7 @@ func (s *State) applyDeploy(e Event) error {
 			rec.Verdict, rec.Build, rec.Evidence, rec.At = p.Result.Verdict, p.Result.Build, slices.Clone(p.Result.Evidence), e.At
 			rec.Stalls, rec.Wake, rec.Manual, rec.Answered, rec.By = 0, p.WakeAt, false, false, ""
 			rec.Failure, rec.failurePending = "", p.Result.Verdict == VerdictFailed
+			rec.Recommend, rec.RecommendReason, rec.AutoRunAgain = p.Result.Recommend, p.Result.RecommendReason, ""
 			it.noteDeployVerdict(p.Result.Verdict, e.At)
 			by := ""
 			if run := s.Runs[p.RunID]; run != nil {
@@ -791,6 +862,17 @@ func (s *State) applyDeploy(e Event) error {
 		}
 		rec.Status = StageStatus{State: StageDone, Line: line, By: p.By, Link: p.Link}
 		it.noteDeployVerdict(VerdictDone, e.At)
+	case EvDeployRunAgainAccepted:
+		var p deployRunAgainAccepted
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		it := s.Items[p.ItemID]
+		if it == nil || it.Deploy == nil {
+			return errUnknown("item", p.ItemID)
+		}
+		it.Deploy.AutoRunAgain = p.RunID
+		it.Deploy.autoRunAgainAccepted = true
 	}
 	return nil
 }

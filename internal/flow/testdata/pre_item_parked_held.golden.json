@@ -1,0 +1,69 @@
+{
+  "workstreams": {
+    "default": {
+      "name": "default"
+    }
+  },
+  "items": {
+    "I1": {
+      "criteria_revision": 0,
+      "plan_confirmed_tier": false,
+      "last_plan_run_id": "R1",
+      "plan_resume": "ask_timed_out",
+      "pr_check": 2,
+      "workstream": "default",
+      "id": "I1",
+      "ref": "ACME-1",
+      "title": "item 1",
+      "intent": "",
+      "labels": [],
+      "owner": "pat",
+      "source_owner": "pat",
+      "value": 0,
+      "predicted_tier": 2,
+      "confirmed_tier": 0,
+      "rank": 1,
+      "status": "ready",
+      "holds_plan": false,
+      "holds_release": false,
+      "front": true,
+      "slices": [],
+      "added_at": "2026-11-26T09:00:00Z"
+    }
+  },
+  "slices": {},
+  "runs": {
+    "R1": {
+      "bundle_hash": "sha256:0b0e4df8d2b8b8f092165d3c484816a386558e5e0a5214f0ae6b566511c8c407",
+      "criteria_revision": 0,
+      "stage": "plan",
+      "item_id": "I1",
+      "id": "R1",
+      "slice_id": "",
+      "runner_id": "laptop",
+      "started_at": "2026-11-26T09:00:00Z",
+      "lease_until": "2026-11-26T09:15:00Z",
+      "closed": true,
+      "closed_reason": "flagged"
+    }
+  },
+  "flags": {
+    "F1": {
+      "criteria_revision": 0,
+      "current_criteria_revision": 0,
+      "id": "F1",
+      "subject": {
+        "kind": "item",
+        "id": "I1"
+      },
+      "ask": "answer",
+      "question": "Which format?",
+      "owner": "pat",
+      "raised_at": "2026-11-26T09:00:00Z",
+      "timeout_at": "2026-11-27T09:00:00Z",
+      "closed": true,
+      "outcome": "timed_out"
+    }
+  },
+  "handoffs": {}
+}

@@ -428,7 +428,7 @@ func prepareReviseCriteria(ctx context.Context, client api.Client, actor string,
 	if item == nil || actor == "" || item.Owner != actor {
 		return confirmation[reviseCriteriaPin]{}, &flow.Error{Code: flow.CodeForbidden, Message: "only the item owner can revise criteria"}
 	}
-	if revision != *req.Revision || pin.Hold || item.Status == flow.ItemDone || item.Status == flow.ItemDropped || (req.Target.Kind == flow.SubjectItem && !item.ItemCriteriaRevisable()) || pin.Status == string(flow.SliceMerged) {
+	if revision != *req.Revision || pin.Hold || item.Status == flow.ItemDone || item.Status == flow.ItemDropped || (req.Target.Kind == flow.SubjectItem && !item.ItemCriteriaRevisable(boardItemAskHeld(board, item.ID))) || pin.Status == string(flow.SliceMerged) {
 		return confirmation[reviseCriteriaPin]{}, &flow.Error{Code: flow.CodeConflict, Message: "criteria revision or target state changed"}
 	}
 	pin.Owner = item.Owner

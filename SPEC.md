@@ -489,6 +489,10 @@ merge requirement.
   `needs_person` raise a decide ask for each item owner. The `failed` ask offers `run-again`, `fix-forward`,
   `revert`, `deploy-done` and `drop`, with no default; after `release.deploy_retry_limit` (default 2) failures in a row with
   the same summary on the same build, `run-again` is withdrawn and the other four stay; see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues).
+  A `failed` result may `recommend` one of `run-again`, `fix-forward`, `revert` or `deploy-done` with a reason, which
+  the ask shows and a `fix-forward` or `revert` slice's notes record; with `release.deploy_auto_run_again` on (default
+  off), Metronome accepts a recommended `run-again` itself, at most once per merged build, and records the
+  recommending run in a forward-only `deploy_run_again_accepted` event.
   `fix-forward` adds one follow-up slice through the plan gate and moves the item back to Executing; when it
   merges the item deploys again (forward-only `deploy_fix_forward` event). `revert` does the same with one slice
   that reverts the item's merged PRs (forward-only `deploy_revert` event). A run released or expired without a verdict counts
@@ -1646,6 +1650,19 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
     `answered_by` is who or what recorded it. Nothing new is stored: the lift cause is the resolution the ask
     already records, so logs written before this change replay to the same state and build the same briefs. An
     ask that timed out without holding the slice stays out of the brief.
+    The same holds for an answer ask raised on an item while it is planning (no proposal yet) or amending
+    (no pending amend proposal): the tick parks the work with the forward-only `item_parked_held` (planning) or
+    `amend_parked_held` (amend) event, frees the Plan slot, closes any other ask on the item (the automatic
+    approval notice stays) and leaves the answer ask open. An amend whose live plan run still has a pending
+    remote task is not parked held: the ask times out, the run is superseded, and the remote verification ask
+    keeps the Plan slot until someone confirms the remote task ended. No plain, explicit, assigned or automatic planning
+    or amend claim and no plan start takes the item until the ask is answered or the item's criteria or plan decisions change,
+    and a run token cannot answer it. The next planning brief carries the question and its answer. The item hold
+    lifts only on an answer or on a criteria or plan change (an amend approval or a plan-decision answer).
+    Unlike the slice case, it has no explicit operator or owner retry-with-reason lift, because metronome has no
+    item-level retry command; `metronome slice retry` lifts only a slice hold. A stall park
+    (lease and stall timeout with no open ask) is unchanged: it closes the item's asks and stays claimable. Logs
+    written before these events replay unchanged.
 
 Backward transitions (Decided). Rework outranks new pulls for the next free Execute slot (Default, watch for starvation of new work).
 
@@ -1679,7 +1696,8 @@ Criteria revision (Decided). The current item owner can change acceptance criter
 plan with `criteria revise ITEM|SLICE --revision N --reason TEXT`, `POST /v1/criteria/revise`, or confirmed
 person-only MCP `revise_criteria`. Operators acting under their own identity and run tokens cannot revise;
 existing verified act-as rules still apply. Owner board sessions may use the HTTP revision route with
-the configured Origin and board marker and a matching actor header when supplied. Item edits require Executing, or Planning with no open planning run, pending
+the configured Origin and board marker and a matching actor header when supplied. Item edits require Executing, or Planning (or Ready while its planning is held behind a timed-out
+answer ask, section 4, which the edit lifts) with no open planning run, pending
 proposal, slices, approval or amend, so the owner can change criteria between send-back and the next planning
 run, whose brief carries them. A plan send-back can carry an item criteria revision in any state it allows.
 Slice edits allow queued, running,
@@ -1761,7 +1779,8 @@ An owner transfer passes approval and decline authority for a run proposal to th
 the tokenless proposer restriction. A hand replacement keeps its named approver and leaves the approval
 ask in that person's inbox.
 Approval clears the holds and frees the slot. Decline keeps the holds and slot and requeues the amend with
-the reason. A dropped or expired amend run can be reclaimed; after the stall timeout or an answer-ask timeout,
+the reason. A dropped or expired amend run can be reclaimed; after the stall timeout, or after an answer-ask timeout
+(which keeps the ask open and the amend held until it is answered, section 4),
 only the amend parks at the front of its queue, freeing Plan but keeping holds. A blocking ask suspends
 retry and an answer to the last blocker restarts the stall clock. The baseline auto-approval verify notice
 does not block the amend and is not closed by parking it.
@@ -2116,7 +2135,9 @@ Humans are a flag and an inbox, not a stage.
 - Answer asks have a timeout: remind, then reassign, then park. A timed-out answer ask on a flagged slice
   parks the slice but stays open and keeps holding it (section 4); reminders and escalation continue under the
   workstream's policy until it is answered, retried with a reason, or closed by a criteria or plan change. The
-  next run's brief carries that question and what lifted the hold (section 4). Asks on a deploying item have none. A GitHub review ask is an automatic,
+  next run's brief carries that question and what lifted the hold (section 4). The same applies to an answer ask
+  raised while an item is planning or amending, which frees the Plan slot and holds the planning or amend work
+  until it is answered or closed by a criteria or plan change. Asks on a deploying item have none. A GitHub review ask is an automatic,
   non-answerable notice to the item owner (or the configured fallbacks for an ownerless item). It requires
   green checks and complete current-head readiness evidence and exists only while that PR is in review.
   A mergeable `UNSTABLE` PR is ready for human review only when a complete read proves that at least one
@@ -4599,13 +4620,43 @@ failed-deploy ask exactly as the matching `answer --choice` does, needs the same
 and is refused with a conflict when the item has no failed deploy waiting for a decision. The same request ID
 retried adds no second slice.
 
+A `failed` result may carry `recommend`, naming one of `run-again`, `fix-forward`, `revert` or `deploy-done`, with
+a `recommend_reason`: single-line text without control characters of at most 500 bytes, required with `recommend`
+and refused without it. Any other value, such as `drop`, and a recommendation on a verdict other than `failed` are
+refused. The recommendation is data shown to the owner, not an instruction to the engine: the failed-deploy ask's
+question adds `The deploy watcher recommends CHOICE: REASON` and still offers every choice it would offer without
+it, and a result without `recommend` raises the ask as before, with no recommendation. Whichever choice it named,
+when the owner picks `fix-forward` or `revert` the new slice's notes record it as
+`Deploy watcher's recommendation (CHOICE): REASON` on the line above the owner's text.
+
+`release.deploy_auto_run_again` (default `false`) lets Metronome accept `run-again` automatically, and only when the
+result recommends `run-again`. With it on, a `failed` result recommending `run-again` still raises the failed-deploy
+ask, and in the same request Metronome (actor `metronome`) answers it exactly as a plain `run-again` answer does,
+with the answer `run-again: accepted automatically on the recommendation of deploy run RUN: REASON`, then writes a
+`deploy_run_again_accepted` event naming the item (`item_id`), the ask (`flag_id`), the recommending run
+(`run_id`), the result's `build` and the `reason`. The deploy is queued again exactly as after the owner's answer,
+and the Deploy card shows `Queued again automatically on the recommendation of deploy run RUN`. It accepts at most
+once per merged build: after one automatic acceptance, every later `failed` result waits for the owner until the
+item next merges and starts deploying again, whatever `build` the result reports, and so does a result whose
+repeated failures have withdrawn `run-again` under `release.deploy_retry_limit`.
+Each item of a build is accepted on its own. Every other recommendation, and every result while the setting is off,
+is left to the owner. Set it with `metronome workstream set NAME --release-deploy-auto-run-again true|false`,
+`{"deploy_auto_run_again": true}` on `POST /v1/workstreams/{name}/release`, or `"release":
+{"deploy_auto_run_again": true}` in the instance file; it inherits on its own, `--inherit
+release.deploy_auto_run_again` clears it, and the workstream's `sources` name where its value comes from. Only a
+workstream owner or an operator can set it, and run tokens are refused. Turning it on answers no ask that is
+already open. `deploy_run_again_accepted` is a forward-only event: an older binary cannot replay a log that
+contains it. Logs written before it replay to identical state, with no recommendation and nothing accepted
+automatically.
+
 ### Fixing forward from a failed deploy
 
 Fix forward adds exactly one slice to the item (`deploy_fix_forward` event). Its notes carry the deploy result's
 summary, its build, link and evidence links, and the owner's text with the chooser's name. Its title is
 `Fix forward: SUMMARY` and its one criterion is generic: the failure recorded in the slice notes no longer occurs.
 The slice repeats the repository of the item's last merged slice, as a release fix forward does. Fix forward does
-not depend on any recommendation in the deploy result; the owner's text is what the slice records.
+not depend on the deploy result's recommendation: the owner's choice and text decide the slice, and its notes record
+the recommendation, when the result carried one, above the owner's text.
 
 The slice goes through the workstream's plan gate at the item's confirmed tier, exactly like a release fix forward.
 When the gate approves automatically at that tier, the slice is queued at once. Otherwise it is proposed as an amend
@@ -4653,8 +4704,8 @@ URL and merge commit, read from the PRs recorded on the item's merged slices; th
 under `reverts`. Only the item's forward pull requests are named: the PRs of slices an earlier revert added are
 left out, so a revert after a revert never undoes the first revert, and so are the forward PRs an earlier merged
 revert already undid, so a second revert names only what merged after the first. When nothing is left to name, the
-revert is refused as a conflict. The notes also carry the deploy result's summary, its build, link and evidence links, and the
-owner's text with the chooser's name. Its title is `Revert: SUMMARY` and its one criterion is generic: the changes
+revert is refused as a conflict. The notes also carry the deploy result's summary, its build, link and evidence links, its
+recommendation when it carried one, and the owner's text with the chooser's name. Its title is `Revert: SUMMARY` and its one criterion is generic: the changes
 of the pull requests named in the slice notes are reverted. The slice repeats the repository of the item's last
 merged slice, so on an item whose PRs span several repositories the notes still name every PR while the slice is
 claimed in that one repository.
