@@ -765,3 +765,66 @@ func TestCycleTimePeriodBoundaries(t *testing.T) {
 		t.Fatalf("an event after the merge changed the measurement: %+v, want %+v", got, c)
 	}
 }
+
+func TestCycleTimeRefusedBranchUpdateReturnsToTheWaitTheStatusShows(t *testing.T) {
+	h, id := approvedPR(t)
+	head := h.slice(id).PR.HeadSHA
+	h.ok(h.eng.BranchUpdateRequested(ctx(), "github", "", id, head, "", 1))
+	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseFixingBaseConflicts {
+		t.Fatalf("a requested branch update must be fixing base conflicts: %+v", c)
+	}
+	h.clock.advance(5 * time.Minute)
+	outcome := flow.ReworkOutcome{Attempt: 1, Permission: true}
+	wantEventTypes(t, h.ok(h.eng.PRRework(ctx(), "github", "", id, head, flow.ResumeBranchUpdateFailed, "permission", outcome)), flow.EvBranchUpdateRefused)
+	if sl := h.slice(id); sl.Status != flow.SliceApproved || !sl.BranchUpdate.Refused {
+		t.Fatalf("the slice must stay approved with the update refused: %+v", sl.BranchUpdate)
+	}
+	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseWaitingForMerge {
+		t.Fatalf("a refused branch update must return to waiting for merge: %+v", c)
+	}
+	h.clock.advance(7 * time.Minute)
+	before := h.merge(id)
+	wantSplit(t, before, parts{ci: 2 * time.Minute, base: 5 * time.Minute, reviewer: 3 * time.Minute, merge: 11 * time.Minute})
+	h.eng = h.reload()
+	if got := sliceCycle(t, h.eng, id); !reflect.DeepEqual(got, before) {
+		t.Fatalf("replay derived a different measurement: %+v, want %+v", got, before)
+	}
+}
+
+func TestCycleTimeBaseRedClearOverPlainWaitReturnsToThatWait(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("runner").SliceID
+	h.ok(h.eng.Submit(ctx(), "runner", "", h.slice(id).RunID, "metronome/"+id))
+	h.ok(h.eng.PROpened(ctx(), "github", "", id, "acme/app", 10, "sha-1"))
+	h.clock.advance(2 * time.Minute)
+	h.ok(h.eng.ChecksCompletedWith(ctx(), "github", "", id, "sha-1", true, true))
+	h.ok(h.eng.ReadyForReview(ctx(), "github", "", id))
+	h.clock.advance(3 * time.Minute)
+	h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, "sha-1", baseA, "build", flow.BaseCheckFailure)))
+	if sl := h.slice(id); sl.BaseRed == nil || !sl.PR.ChecksRecorded || !sl.PR.ChecksGreen {
+		t.Fatalf("the hold must be raised over green recorded checks for this test to mean anything: %+v", sl)
+	}
+	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseHeld {
+		t.Fatalf("base-red hold not tracked: %+v", c)
+	}
+	h.clock.advance(4 * time.Minute)
+	// The own-verdict clear leaves the recorded checks result alone, so no checks_completed follows it.
+	h.ok(h.eng.BaseChecksObserved(ctx(), "github", "", baseRedReport(id, "sha-1", baseB, "build", flow.BaseCheckSuccess)))
+	if sl := h.slice(id); sl.BaseRed != nil {
+		t.Fatalf("the hold must be cleared: %+v", sl.BaseRed)
+	}
+	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseWaitingForReviewer {
+		t.Fatalf("a base-red clear over a plain wait must not wait on CI: %+v", c)
+	}
+	h.clock.advance(6 * time.Minute)
+	h.ok(h.eng.PRApproved(ctx(), "github", "", id, "sha-1", "rev"))
+	h.clock.advance(8 * time.Minute)
+	before := h.merge(id)
+	wantSplit(t, before, parts{ci: 2 * time.Minute, other: 4 * time.Minute, reviewer: 9 * time.Minute, merge: 8 * time.Minute})
+	h.eng = h.reload()
+	if got := sliceCycle(t, h.eng, id); !reflect.DeepEqual(got, before) {
+		t.Fatalf("replay derived a different measurement: %+v, want %+v", got, before)
+	}
+}

@@ -566,7 +566,7 @@ merge requirement.
   open-to-ready split of waiting on CI, rework runs and reruns is part of it, with rework runs and reruns as the two
   sub-values of fixing failed checks. The split is derived on replay from events already in the log (`pr_opened`,
   `checks_completed`, `checks_rerun_requested`, `rework_guarded`, `pr_rework_requested`, `pr_changes_requested`,
-  `review_rework_requested`, `branch_update_requested`, `checks_incomplete_raised` and `_cleared`,
+  `review_rework_requested`, `branch_update_requested` and `_refused`, `checks_incomplete_raised` and `_cleared`,
   `base_red_raised` and `_cleared`, `rework_cleared`, and the slice moving into review, approval and merge), so a
   standby replica and a replayed log compute the same value, a log written before the split replays to the same
   state and is measured the same way, and the result does not depend on the current time; no event type is added
@@ -577,7 +577,9 @@ merge requirement.
     head, plus a rerun (`checks_rerun_requested` or the loop guard's rerun) to the next checks result or head. Fixing
     review feedback is a rework from `pr_changes_requested` or a review rework (`changes_requested`,
     `review_comments`, `review_triage`, `review_command`) to the next head. Fixing base conflicts is a rework for
-    `conflicts_with_base`, `behind_base` or `branch_update_failed`, or a `branch_update_requested`, to the next head.
+    `conflicts_with_base`, `behind_base` or `branch_update_failed`, or a `branch_update_requested`, to the next head,
+    or to a `branch_update_refused` at the same head, which starts no rework and no new head and returns the clock to
+    the wait the slice status shows.
     Waiting for a reviewer is time in review (from `pr_ready_for_review`, and again after a review rework is fixed)
     until approval, and waiting for merge after approval is time approved until `pr_merged`. Every other span is
     other: a base-red hold, a loop-guard ask, green checks waiting for review readiness, and a rework with any other
@@ -589,7 +591,8 @@ merge requirement.
     rather than overlap, because a slice carries one rework reason at a time and every run ends at the next head,
     and 6 and 7 follow the slice status, so they never overlap each other. When a base-red hold or an incomplete
     report clears, the clock returns to an open loop-guard ask, else to an incomplete report or base-red hold still
-    raised, else to the run the hold interrupted, and only otherwise to waiting on CI. A rework cleared at the same
+    raised, else to the run or the plain wait the hold interrupted, and only otherwise to waiting on CI. A plain wait is
+    resumed because its checks result is already recorded and no `checks_completed` follows the clear. A rework cleared at the same
     head returns to waiting on CI only while that head has no green checks result recorded; with green checks
     already recorded no new `checks_completed` follows, so the clock returns to the wait the slice status shows.
   - Values are whole seconds. Each part is truncated on its own and the residue goes to other, so the parts add up

@@ -40,8 +40,8 @@ type CycleTime struct {
 	// asked is set while the rework loop guard's ask is the latest thing the slice waits on. A base-red hold or an
 	// incomplete report raised over the ask shares its time, and clearing either returns to the ask.
 	asked bool
-	// interrupted is the run a base-red hold or an incomplete report was raised over, so that clearing the hold or
-	// the report returns the rest of the run to it rather than to waiting on CI.
+	// interrupted is the run, or the plain wait, a base-red hold or an incomplete report was raised over, so that
+	// clearing the hold or the report returns the rest of it there rather than to waiting on CI.
 	interrupted string
 	readyAt     time.Time
 	spans       map[string]time.Duration
@@ -161,17 +161,19 @@ func (c *CycleTime) move(phase string) {
 	c.track = phase
 }
 
-// hold enters a base-red hold or an incomplete report, remembering a run it interrupts.
+// hold enters a base-red hold or an incomplete report, remembering a run or a plain wait it interrupts. A plain wait is
+// remembered because no checks_completed follows to end it: the checks result was already recorded, and clearing the
+// hold leaves it alone.
 func (c *CycleTime) hold(phase string) {
-	if run(c.track) {
+	if run(c.track) || c.track == CyclePhaseWaiting {
 		c.interrupted = c.track
 	}
 	c.track = phase
 }
 
 // resume leaves a base-red hold or an incomplete report. The loop guard's ask wins while it is still open; otherwise
-// a report still incomplete or a base-red hold still raised keeps the slice there, then the interrupted run resumes,
-// and only with none of those does the slice go back to waiting on CI.
+// a report still incomplete or a base-red hold still raised keeps the slice there, then the interrupted run or plain
+// wait resumes, and only with none of those does the slice go back to waiting on CI.
 func (c *CycleTime) resume(sl *Slice) {
 	switch {
 	case c.asked:
@@ -241,7 +243,7 @@ func cycleEvent(eventType string) bool {
 	switch eventType {
 	case EvPROpened, EvChecksCompleted, EvChecksRerunRequested, EvReworkGuarded, EvPRReworkRequested,
 		EvChecksIncompleteRaised, EvChecksIncompleteCleared, EvBaseRedRaised, EvBaseRedCleared, EvReworkCleared,
-		EvPRChangesRequested, EvReviewReworkRequested, EvBranchUpdateRequested, EvPRMerged:
+		EvPRChangesRequested, EvReviewReworkRequested, EvBranchUpdateRequested, EvBranchUpdateRefused, EvPRMerged:
 		return true
 	}
 	return false
@@ -344,6 +346,13 @@ func (s *State) stepCycle(sl *Slice, e Event, head string, success bool, reason,
 		}
 	case EvBranchUpdateRequested:
 		c.move(CyclePhaseFixingBaseConflicts)
+	case EvBranchUpdateRefused:
+		// A refused update starts no rework and no new head, so nothing else ends the update the request began: the
+		// slice goes back to plain waiting and the wait its status shows. Only a track the request itself put on
+		// fixing base conflicts is ended; a hold or a run that took over since is left alone.
+		if c.track == CyclePhaseFixingBaseConflicts && head == c.head {
+			c.move(CyclePhaseWaiting)
+		}
 	case EvReworkCleared:
 		// A rework cleared at the same head emits no pr_opened: the slice is back to pr_open with no rework pending,
 		// so a rework run it was in, or one a hold interrupted, ends. Clearing leaves the recorded checks result alone
