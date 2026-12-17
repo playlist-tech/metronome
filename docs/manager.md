@@ -194,6 +194,10 @@ only flips whose success completed strictly after the latest marked issue's `clo
 recurrence. The new issue names that prior issue; the command never comments on, modifies or reopens it.
 If the command cannot read the issue history, it files nothing.
 
+Filing a suspected flaky check does not rerun anything and does not change a slice's cycle time. A rerun that a
+failure-signature rule triggers on a PR is counted as rerun time in that slice's `cycle_time` on the board data,
+as described under PR cycle time in [SPEC section 2.7](../SPEC.md#27-monitor).
+
 If filing partially succeeds, repair the named issue by hand: give it the `metronome` label and the
 requested assignee, and add it to the Project if requested. If the create request did not return a usable
 issue number, the issue may still exist: search the repository's issues for `metronome:flake KEY` using

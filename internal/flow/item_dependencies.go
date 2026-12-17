@@ -225,6 +225,10 @@ func (s *State) SliceView(id string) Slice {
 		copy := *f
 		sl.AutoMergeHoldAsk = &copy
 	}
+	if sl.cycle != nil {
+		cycle := *sl.cycle
+		sl.CycleTime = &cycle
+	}
 	if sl.DroppedPRMerged != nil {
 		observed := *sl.DroppedPRMerged
 		sl.DroppedPRMerged = &observed

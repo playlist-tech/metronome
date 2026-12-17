@@ -1,0 +1,142 @@
+package flow_test
+
+import (
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/jystringfellow/metronome/internal/flow"
+)
+
+func sliceCycle(t *testing.T, eng *flow.Engine, id string) *flow.CycleTime {
+	t.Helper()
+	var out *flow.CycleTime
+	eng.View(func(s *flow.State) { out = s.SliceView(id).CycleTime })
+	return out
+}
+
+func wantCycleSplit(t *testing.T, got *flow.CycleTime, ci, rework, rerun, unattributed time.Duration) {
+	t.Helper()
+	if got == nil {
+		t.Fatal("no cycle time")
+	}
+	want := []int64{int64(ci / time.Second), int64(rework / time.Second), int64(rerun / time.Second), int64(unattributed / time.Second)}
+	have := []int64{got.WaitingOnCISeconds, got.ReworkRunsSeconds, got.RerunsSeconds, got.UnattributedSeconds}
+	if !reflect.DeepEqual(have, want) {
+		t.Fatalf("split = %v, want %v (%+v)", have, want, got)
+	}
+}
+
+func TestCycleTimeSplitsWaitingOnCIReworkRunsAndReruns(t *testing.T) {
+	h := newHarness(t, func(cfg *flow.Config) { cfg.Lease = time.Hour })
+	rerun := "rerun_then_rework"
+	h.ok(h.eng.SetMergeSettings(ctx(), "operator", "", "default", flow.PartialMergeSettings{OnRedBeforeApproval: &rerun}))
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("runner").SliceID
+	h.ok(h.eng.Submit(ctx(), "runner", "", h.slice(id).RunID, "metronome/"+id))
+	opened := h.clock.Now()
+	h.ok(h.eng.PROpened(ctx(), "github", "", id, "acme/app", 10, "sha-1"))
+	if c := sliceCycle(t, h.eng, id); c == nil || !c.OpenedAt.Equal(opened) || c.Phase != flow.CyclePhaseWaitingOnCI {
+		t.Fatalf("PR open did not start the clock waiting on CI: %+v", c)
+	}
+
+	h.clock.advance(10 * time.Minute)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-1", false))
+	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseReworkRun {
+		t.Fatalf("red checks did not start a rework run: %+v", c)
+	}
+	run := h.claim("fixer")
+	h.clock.advance(20 * time.Minute)
+	h.ok(h.eng.Submit(ctx(), "fixer", "", run.RunID, "metronome/"+id))
+	h.ok(h.eng.PROpened(ctx(), "github", "", id, "acme/app", 10, "sha-2"))
+
+	h.clock.advance(8 * time.Minute)
+	h.ok(h.eng.ChecksRerunRequested(ctx(), "github", "", id, "sha-2", h.clock.Now()))
+	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseRerun {
+		t.Fatalf("re-run not tracked: %+v", c)
+	}
+	h.clock.advance(4 * time.Minute)
+	h.ok(h.eng.ChecksCompletedWith(ctx(), "github", "", id, "sha-2", true, true))
+	h.clock.advance(2 * time.Minute)
+	h.ok(h.eng.ReadyForReview(ctx(), "github", "", id))
+
+	c := sliceCycle(t, h.eng, id)
+	wantCycleSplit(t, c, 18*time.Minute, 20*time.Minute, 4*time.Minute, 2*time.Minute)
+	if !c.ReadyAt.Equal(opened.Add(44*time.Minute)) || c.Phase != "" || !c.PhaseSince.IsZero() || c.IncompleteRead {
+		t.Fatalf("ready not recorded: %+v", c)
+	}
+
+	h.clock.advance(time.Hour)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-2", false))
+	if got := sliceCycle(t, h.eng, id); !reflect.DeepEqual(got, c) {
+		t.Fatalf("time after the first move into review changed the measurement: %+v, want %+v", got, c)
+	}
+	h.eng = h.reload()
+	if got := sliceCycle(t, h.eng, id); !reflect.DeepEqual(got, c) {
+		t.Fatalf("replay derived a different measurement: %+v, want %+v", got, c)
+	}
+}
+
+func TestCycleTimeReworkGuardRerunCountsAsRerun(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("runner").SliceID
+	h.ok(h.eng.Submit(ctx(), "runner", "", h.slice(id).RunID, "metronome/"+id))
+	h.ok(h.eng.PROpened(ctx(), "github", "", id, "acme/app", 10, "sha-1"))
+	h.clock.advance(3 * time.Minute)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-1", false))
+	run := h.claim("fixer")
+	h.clock.advance(7 * time.Minute)
+	h.ok(h.eng.ReleaseRun(ctx(), "fixer", "", run.RunID))
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: "sha-1", Kind: flow.ReworkGuardRerun, FailedAt: h.clock.Now()}))
+	h.clock.advance(5 * time.Minute)
+	h.ok(h.eng.ReworkGuard(ctx(), "github", "", flow.ReworkGuardRequest{SliceID: id, HeadSHA: "sha-1", Kind: flow.ReworkGuardRelease, Detail: "failed again after re-run"}))
+	h.clock.advance(6 * time.Minute)
+	c := sliceCycle(t, h.eng, id)
+	wantCycleSplit(t, c, 3*time.Minute, 7*time.Minute, 5*time.Minute, 0)
+	if c.Phase != flow.CyclePhaseReworkRun || !c.ReadyAt.IsZero() {
+		t.Fatalf("a repeat failure after the guard's re-run must be back in a rework run: %+v", c)
+	}
+}
+
+func TestCycleTimeIncompleteReadContributesNoTime(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("runner").SliceID
+	h.ok(h.eng.Submit(ctx(), "runner", "", h.slice(id).RunID, "metronome/"+id))
+	h.ok(h.eng.PROpened(ctx(), "github", "", id, "acme/app", 10, "sha-1"))
+	h.clock.advance(5 * time.Minute)
+	h.ok(h.eng.ChecksReportIncomplete(ctx(), "github", "", flow.ChecksIncompleteRequest{SliceID: id, HeadSHA: "sha-1", Detail: "base result unreadable"}))
+	if c := sliceCycle(t, h.eng, id); c.Phase != flow.CyclePhaseUnread || !c.IncompleteRead {
+		t.Fatalf("incomplete read not tracked: %+v", c)
+	}
+	h.clock.advance(30 * time.Minute)
+	h.ok(h.eng.ChecksReportComplete(ctx(), "github", "", id, "sha-1", "complete report read"))
+	h.clock.advance(3 * time.Minute)
+	h.ok(h.eng.ChecksCompletedWith(ctx(), "github", "", id, "sha-1", true, true))
+	h.clock.advance(time.Minute)
+	h.ok(h.eng.ReadyForReview(ctx(), "github", "", id))
+
+	c := sliceCycle(t, h.eng, id)
+	wantCycleSplit(t, c, 8*time.Minute, 0, 0, 31*time.Minute)
+	if !c.IncompleteRead || c.ReadyAt.Sub(c.OpenedAt) != 39*time.Minute {
+		t.Fatalf("incomplete read must be flagged and its span left unattributed: %+v", c)
+	}
+}
+
+func TestCycleTimeNotMeasuredWithoutAnObservedOpen(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("runner").SliceID
+	if c := sliceCycle(t, h.eng, id); c != nil {
+		t.Fatalf("a slice with no PR has a cycle time: %+v", c)
+	}
+	h.toReview(id)
+	if c := sliceCycle(t, h.eng, id); c == nil || c.ReadyAt.IsZero() || c.WaitingOnCISeconds != 0 {
+		t.Fatalf("same-instant open and ready must measure zero: %+v", c)
+	}
+}
