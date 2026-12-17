@@ -427,7 +427,8 @@ it does not block claims. The first slice claim closes any outstanding notice.
   even if the proposer becomes the owner. If the proposer is also the owner and sole approver, they can
   replace it with `metronome plan propose`, naming another approver.
   The approval ask closes and the item keeps its Plan slot. An open answer ask still blocks the next planning
-  claim. Once it is answered, the stall timer restarts and the next planner still sees `sent_back` and the
+  claim, including one that has timed out: the planning or amend work parks behind the open ask, frees its Plan
+  slot, and no claim takes the item until the ask is answered or the item's criteria or plan decisions change. Once it is answered, the stall timer restarts and the next planner still sees `sent_back` and the
   decline reason. Eligible approval asks name both `metronome plan approve ITEM` and the send-back command.
 - With the same command, the owner or the person whose approval was recorded can withdraw a person-approved
   plan. Only the owner can withdraw an automatic approval. In either case, no slice can have been claimed

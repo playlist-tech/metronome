@@ -200,6 +200,11 @@ and keeps holding it, the line adds how long the ask has waited and "parked afte
 it is answered"; the card shows no slots, and the line goes away once the ask is answered or closes because the
 criteria or plan changed.
 
+An item waiting on a timed-out answer ask raised during planning or an amend is parked the same way: it leaves
+Plan, keeps its place at the front of its queue, and cannot be claimed. Its ask stays open in the inbox and
+the board's ask list with how long it has waited, marked as parked after the ask timed out, until it is
+answered or the criteria or plan change.
+
 Deploy and Release statuses use one vocabulary: in progress, queued, needs a person, failed and done, with a
 line of text, who acts, and an "Open ↗" link to the pipeline or rollout run when there is one.
 

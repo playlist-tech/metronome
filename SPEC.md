@@ -1493,6 +1493,14 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
     `parked_at` records the park; the ask times out at most once and its `raised_at`, reminders and escalation are
     unchanged. If the criteria or plan already changed when the ask times out, the slice parks claimable and the ask
     closes as `timed_out`. Logs written before `slice_parked_held` replay unchanged.
+    The same holds for an answer ask raised on an item while it is planning (no proposal yet) or amending
+    (no pending amend proposal): the tick parks the work with the forward-only `item_parked_held` (planning) or
+    `amend_parked_held` (amend) event, frees the Plan slot, closes any other ask on the item (the automatic
+    approval notice stays) and leaves the answer ask open. No plain, explicit, assigned or automatic planning
+    or amend claim takes the item until the ask is answered or the item's criteria or plan decisions change,
+    and a run token cannot answer it. The next planning brief carries the question and its answer. A stall park
+    (lease and stall timeout with no open ask) is unchanged: it closes the item's asks and stays claimable. Logs
+    written before these events replay unchanged.
 
 Backward transitions (Decided). Rework outranks new pulls for the next free Execute slot (Default, watch for starvation of new work).
 
@@ -1608,7 +1616,8 @@ An owner transfer passes approval and decline authority for a run proposal to th
 the tokenless proposer restriction. A hand replacement keeps its named approver and leaves the approval
 ask in that person's inbox.
 Approval clears the holds and frees the slot. Decline keeps the holds and slot and requeues the amend with
-the reason. A dropped or expired amend run can be reclaimed; after the stall timeout or an answer-ask timeout,
+the reason. A dropped or expired amend run can be reclaimed; after the stall timeout, or after an answer-ask timeout
+(which keeps the ask open and the amend held until it is answered, section 4),
 only the amend parks at the front of its queue, freeing Plan but keeping holds. A blocking ask suspends
 retry and an answer to the last blocker restarts the stall clock. The baseline auto-approval verify notice
 does not block the amend and is not closed by parking it.
@@ -1957,7 +1966,8 @@ Humans are a flag and an inbox, not a stage.
   escalation number; they go through the notify command only. Personal Slack settings still apply:
   `off` sends no reminder DMs, and a digest lists reminded asks with their reminder count and age instead.
 - Answer asks have a timeout: remind, then reassign, then park. A timed-out answer ask on a flagged slice
-  parks the slice but stays open and keeps holding it (section 4); reminders and escalation continue under the
+  parks the slice but stays open and keeps holding it (section 4); the same applies to an answer ask raised
+  while an item is planning or amending, which frees the Plan slot and holds the planning or amend work. Reminders and escalation continue under the
   workstream's policy until it is answered. Asks on a deploying item have none. A GitHub review ask is an automatic,
   non-answerable notice to the item owner (or the configured fallbacks for an ownerless item). It requires
   green checks and complete current-head readiness evidence and exists only while that PR is in review.
