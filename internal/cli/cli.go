@@ -1640,6 +1640,9 @@ func askWaited(now time.Time, f flow.Flag) string {
 	if f.ParkedAt.IsZero() {
 		return waitedSince(now, f.RaisedAt)
 	}
+	if f.Subject.Kind == flow.SubjectItem {
+		return waitedSince(now, f.RaisedAt) + " (plan or amend work parked, held)"
+	}
 	return waitedSince(now, f.RaisedAt) + " (slice parked, held)"
 }
 

@@ -409,7 +409,7 @@ func (s *State) tickWouldCloseFlag(f *Flag, now time.Time, cfg Config) bool {
 		return true
 	}
 	if f.answerTimedOut(now) {
-		if it := s.Items[f.Subject.ID]; it != nil && s.itemAskHolds(f, now) && !s.tickWouldStallParkItem(it, now, cfg) && !s.tickWouldStallParkAmend(it, now, cfg) {
+		if it := s.Items[f.Subject.ID]; it != nil && s.itemAskHolds(f, now) && !s.tickLeaseRemoteHoldPending(it, now, cfg) && !s.tickWouldStallParkItem(it, now, cfg) && !s.tickWouldStallParkAmend(it, now, cfg) {
 			return false
 		}
 		sl := s.Slices[f.Subject.ID]
@@ -679,17 +679,14 @@ func (owner slackAskOwner) applyHeader(view *SlackAsk) {
 }
 
 func (s *State) tickRemoteHoldPending(it *Item, now time.Time, cfg Config) bool {
-	d := &decider{s: s, now: now, cfg: cfg}
-	subject := Subject{Kind: SubjectItem, ID: it.ID}
-	if d.remoteHoldPending(subject) {
+	if s.tickLeaseRemoteHoldPending(it, now, cfg) {
 		return true
 	}
+	d := &decider{s: s, now: now, cfg: cfg}
+	subject := Subject{Kind: SubjectItem, ID: it.ID}
 	for _, run := range s.Runs {
 		if run.Closed || run.Stage != "plan" || run.ItemID != it.ID {
 			continue
-		}
-		if !now.Before(run.LeaseUntil) && d.needsRemoteHold(run, runClosed{RunID: run.ID, Reason: CloseLeaseExpired}) {
-			return true
 		}
 		if it.Status == ItemExecuting && it.Amend != nil && !it.AmendPending() {
 			for _, flag := range s.openFlagsFor(subject) {
@@ -697,6 +694,21 @@ func (s *State) tickRemoteHoldPending(it *Item, now time.Time, cfg Config) bool 
 					return true
 				}
 			}
+		}
+	}
+	return false
+}
+
+// tickLeaseRemoteHoldPending reports whether the tick's ask-timeout pass would see a remote hold on the item:
+// an unconfirmed remote ask, or a plan run whose lease the same tick expires while its remote task is pending.
+func (s *State) tickLeaseRemoteHoldPending(it *Item, now time.Time, cfg Config) bool {
+	d := &decider{s: s, now: now, cfg: cfg}
+	if d.remoteHoldPending(Subject{Kind: SubjectItem, ID: it.ID}) {
+		return true
+	}
+	for _, run := range s.Runs {
+		if !run.Closed && run.Stage == "plan" && run.ItemID == it.ID && !now.Before(run.LeaseUntil) && d.needsRemoteHold(run, runClosed{RunID: run.ID, Reason: CloseLeaseExpired}) {
+			return true
 		}
 	}
 	return false

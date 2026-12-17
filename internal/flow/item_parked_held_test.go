@@ -260,3 +260,43 @@ func TestLogBeforeItemParkedHeldReplaysUnchanged(t *testing.T) {
 		})
 	}
 }
+
+func TestPlanStartDoesNotTakeAHeldItem(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(2)
+	id := planningAskTimedOut(h)
+	h.ok(h.eng.Tick(ctx()))
+	if _, err := h.eng.StartPlan(ctx(), "pat", "", "", "I1"); flow.CodeOf(err) != flow.CodeConflict || !strings.Contains(err.Error(), id) {
+		t.Fatalf("explicit plan start of a held item = %v", err)
+	}
+	h.ok(h.eng.StartPlan(ctx(), "pat", "", "", ""))
+	if it := h.item("I1"); it.Status != flow.ItemReady || it.HoldsPlan {
+		t.Fatalf("held item = %+v", it)
+	}
+	if it := h.item("I2"); it.Status != flow.ItemPlanning {
+		t.Fatalf("plain plan start took %+v, want I2", it)
+	}
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", id, "CSV"))
+	h.ok(h.eng.StartPlan(ctx(), "pat", "", "", "I1"))
+}
+
+func TestPlanningHoldLiftsWhenTheCriteriaChange(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	id := planningAskTimedOut(h)
+	h.ok(h.eng.Tick(ctx()))
+	h.ok(h.eng.ReviseCriteria(ctx(), "pat", "", criteriaRequest("I1", 0, "the v2 endpoint is used")))
+	wantEventTypes(t, h.ok(h.eng.Tick(ctx())), flow.EvFlagResolved)
+	if f := itemFlag(h, id); !f.Closed || !strings.Contains(f.Answer, "criteria or plan changed") {
+		t.Fatal(f)
+	}
+	h.ok(h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "", "I1"))
+}
+
+func TestReadyItemCriteriaStayFixedWithoutAHold(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	if _, err := h.eng.ReviseCriteria(ctx(), "pat", "", criteriaRequest("I1", 0, "the v2 endpoint is used")); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatalf("revising a ready item's criteria = %v", err)
+	}
+}

@@ -640,12 +640,16 @@ func (s *State) parkAskHeld(flagID, itemID string, at time.Time) error {
 
 // itemAskHeld reports whether the item's work is parked behind an open answer ask.
 func (s *State) itemAskHeld(it *Item) bool {
+	return s.itemHoldingAsk(it) != nil
+}
+
+func (s *State) itemHoldingAsk(it *Item) *Flag {
 	for _, f := range s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID}) {
 		if !f.ParkedAt.IsZero() {
-			return true
+			return f
 		}
 	}
-	return false
+	return nil
 }
 
 // itemAskHolds reports whether f is an answer ask that holds its item's work: already parked behind

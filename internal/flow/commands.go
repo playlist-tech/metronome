@@ -710,7 +710,7 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 				if workstream != "" && candidate.Workstream != workstream {
 					continue
 				}
-				if d.s.needsRefine(candidate) {
+				if d.s.needsRefine(candidate) || d.s.itemAskHeld(candidate) {
 					continue
 				}
 				if err := fits(candidate); err != nil {
@@ -741,6 +741,9 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 			}
 			if it.Status != ItemReady && !it.waitsForPlan() {
 				return fail(CodeConflict, "item %s is %s, not ready", it.ID, it.Status)
+			}
+			if ask := d.s.itemHoldingAsk(it); ask != nil {
+				return fail(CodeConflict, "item %s waits on ask %s", it.ID, ask.ID)
 			}
 			if d.s.needsRefine(it) && it.Status == ItemReady {
 				return fail(CodeConflict, "item %s is refined before planning in workstream %s: metronome refine start %s", it.ID, it.Workstream, it.ID)

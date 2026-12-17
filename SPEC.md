@@ -1497,7 +1497,7 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
     (no pending amend proposal): the tick parks the work with the forward-only `item_parked_held` (planning) or
     `amend_parked_held` (amend) event, frees the Plan slot, closes any other ask on the item (the automatic
     approval notice stays) and leaves the answer ask open. No plain, explicit, assigned or automatic planning
-    or amend claim takes the item until the ask is answered or the item's criteria or plan decisions change,
+    or amend claim and no plan start takes the item until the ask is answered or the item's criteria or plan decisions change,
     and a run token cannot answer it. The next planning brief carries the question and its answer. The item hold
     lifts only on an answer or on a criteria or plan change (an amend approval or a plan-decision answer).
     Unlike the slice case, it has no explicit operator or owner retry-with-reason lift, because metronome has no
@@ -1537,7 +1537,8 @@ Criteria revision (Decided). The current item owner can change acceptance criter
 plan with `criteria revise ITEM|SLICE --revision N --reason TEXT`, `POST /v1/criteria/revise`, or confirmed
 person-only MCP `revise_criteria`. Operators acting under their own identity and run tokens cannot revise;
 existing verified act-as rules still apply. Owner board sessions may use the HTTP revision route with
-the configured Origin and board marker and a matching actor header when supplied. Item edits require Executing, or Planning with no open planning run, pending
+the configured Origin and board marker and a matching actor header when supplied. Item edits require Executing, or Planning (or Ready while its planning is held behind a timed-out
+answer ask, section 4, which the edit lifts) with no open planning run, pending
 proposal, slices, approval or amend, so the owner can change criteria between send-back and the next planning
 run, whose brief carries them. A plan send-back can carry an item criteria revision in any state it allows.
 Slice edits allow queued, running,
