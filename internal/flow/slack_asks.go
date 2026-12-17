@@ -335,6 +335,22 @@ func (e *Engine) RecordSlackAskMessage(ctx context.Context, m SlackAskMessage) (
 
 // These predicates mirror the invalidations performed by tick, without housekeeping writes.
 func (s *State) tickWouldParkItem(it *Item, now time.Time, cfg Config) bool {
+	if s.tickWouldStallParkItem(it, now, cfg) {
+		return true
+	}
+	if it.Status != ItemPlanning || s.tickRemoteHoldPending(it, now, cfg) {
+		return false
+	}
+	for _, f := range s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID}) {
+		if f.answerTimedOut(now) {
+			return true
+		}
+	}
+	return false
+}
+
+// tickWouldStallParkItem is the part of parking a planning item that does not depend on an ask timing out.
+func (s *State) tickWouldStallParkItem(it *Item, now time.Time, cfg Config) bool {
 	if it.Status != ItemPlanning || s.tickRemoteHoldPending(it, now, cfg) {
 		return false
 	}
@@ -346,15 +362,28 @@ func (s *State) tickWouldParkItem(it *Item, now time.Time, cfg Config) bool {
 	if it.PlanRunID == "" && !it.PlanStalledAt.IsZero() && !now.Before(it.PlanStalledAt.Add(cfg.StallTimeout)) && len(it.Proposal) == 0 && len(s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID})) == 0 {
 		return true
 	}
-	for _, f := range s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID}) {
-		if f.answerTimedOut(now) {
-			return true
+	return false
+}
+
+func (s *State) tickWouldParkAmend(it *Item, now time.Time, cfg Config) bool {
+	if s.tickWouldStallParkAmend(it, now, cfg) {
+		return true
+	}
+	if it.Status != ItemExecuting || it.Amend == nil || s.tickRemoteHoldPending(it, now, cfg) {
+		return false
+	}
+	if !it.AmendPending() {
+		for _, f := range s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID}) {
+			if f.answerTimedOut(now) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-func (s *State) tickWouldParkAmend(it *Item, now time.Time, cfg Config) bool {
+// tickWouldStallParkAmend is the part of parking an amend that does not depend on an ask timing out.
+func (s *State) tickWouldStallParkAmend(it *Item, now time.Time, cfg Config) bool {
 	if it.Status != ItemExecuting || it.Amend == nil || s.tickRemoteHoldPending(it, now, cfg) {
 		return false
 	}
@@ -369,13 +398,6 @@ func (s *State) tickWouldParkAmend(it *Item, now time.Time, cfg Config) bool {
 			return true
 		}
 	}
-	if !it.AmendPending() {
-		for _, f := range s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID}) {
-			if f.answerTimedOut(now) {
-				return true
-			}
-		}
-	}
 	return false
 }
 
@@ -387,7 +409,7 @@ func (s *State) tickWouldCloseFlag(f *Flag, now time.Time, cfg Config) bool {
 		return true
 	}
 	if f.answerTimedOut(now) {
-		if f.Subject.Kind == SubjectItem && s.itemAskParksHeld(f) {
+		if it := s.Items[f.Subject.ID]; it != nil && s.itemAskHolds(f, now) && !s.tickWouldStallParkItem(it, now, cfg) && !s.tickWouldStallParkAmend(it, now, cfg) {
 			return false
 		}
 		sl := s.Slices[f.Subject.ID]
@@ -396,6 +418,9 @@ func (s *State) tickWouldCloseFlag(f *Flag, now time.Time, cfg Config) bool {
 	if f.Subject.Kind == SubjectItem {
 		it := s.Items[f.Subject.ID]
 		if it == nil {
+			return false
+		}
+		if s.itemAskHolds(f, now) && !s.tickWouldStallParkItem(it, now, cfg) && !s.tickWouldStallParkAmend(it, now, cfg) {
 			return false
 		}
 		return s.tickWouldParkItem(it, now, cfg) || (s.tickWouldParkAmend(it, now, cfg) && (it.AutoApproval == nil || it.AutoApproval.NoticeID != f.ID))

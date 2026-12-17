@@ -211,6 +211,10 @@ func TestPlanningExpiredLeaseAndTimedOutAskPark(t *testing.T) {
 			if item := h.item("I2"); item.Status != flow.ItemPlanning || h.usage().Plan != 1 {
 				t.Fatal(item, h.usage())
 			}
+			if mode == "ask" {
+				// The timed-out ask holds the item until it is answered.
+				h.ok(h.eng.ResolveFlag(ctx(), "pat", "", "F1", "CSV"))
+			}
 			resumed, _ := flow.PlanClaimFrom(h.ok(h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "", "I1")))
 			h.eng.View(func(s *flow.State) {
 				if history, ok := s.PlanHistoryOf(resumed.RunID); !ok || history.Reason != want || history.PreviousRun != claim.RunID {

@@ -54,13 +54,18 @@ func wantItemHeld(h *harness, id string, event string) {
 	if _, err := h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "", "I1"); err == nil {
 		h.t.Fatal("explicit plan claim took a held item")
 	}
+	if _, err := h.eng.ClaimPlanAssigned(ctx(), "planner", "", "laptop", "", "I1"); err == nil {
+		h.t.Fatal("assigned plan claim took a held item")
+	}
+}
+
+// wantNoPlainClaimOfHeld runs last: a plain claim may take another backlog item, which then stalls on its own.
+func wantNoPlainClaimOfHeld(h *harness) {
+	h.t.Helper()
 	if result, err := h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "", ""); err == nil {
 		if claim, _ := flow.PlanClaimFrom(result); claim.ItemID == "I1" {
 			h.t.Fatal("plain plan claim took a held item")
 		}
-	}
-	if _, err := h.eng.ClaimPlanAssigned(ctx(), "planner", "", "laptop", "", "I1"); err == nil {
-		h.t.Fatal("assigned plan claim took a held item")
 	}
 }
 
@@ -85,6 +90,7 @@ func TestPlanningAskTimeoutParksAndKeepsHolding(t *testing.T) {
 	if !itemFlag(h, id).ParkedAt.Equal(parkedAt) || len(h.flagsCopy()) != flags {
 		t.Fatal("hold changed across ticks and restart")
 	}
+	wantNoPlainClaimOfHeld(h)
 	if n := countEvents(h, flow.EvFlagTimedOut) + countEvents(h, flow.EvItemParked); n != 0 {
 		t.Fatalf("timed-out or plain park events = %d", n)
 	}
@@ -184,4 +190,11 @@ func TestStallOnlyAmendParkStaysClaimable(t *testing.T) {
 	h.clock.advance(h.cfg.StallTimeout)
 	wantEventTypes(t, h.ok(h.eng.Tick(ctx())), flow.EvAmendParked)
 	claimAmend(h, "planner", "", "I1")
+}
+
+func TestAmendHeldItemIsNotPulledByAPlainClaim(t *testing.T) {
+	h := amendHarness(t, false, false)
+	amendAskTimedOut(h)
+	h.ok(h.eng.Tick(ctx()))
+	wantNoPlainClaimOfHeld(h)
 }

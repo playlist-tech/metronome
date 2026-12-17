@@ -648,6 +648,12 @@ func (s *State) itemAskHeld(it *Item) bool {
 	return false
 }
 
+// itemAskHolds reports whether f is an answer ask that holds its item's work: already parked behind
+// the item, or timed out and about to be.
+func (s *State) itemAskHolds(f *Flag, now time.Time) bool {
+	return !f.Closed && f.Ask == AskAnswer && f.Subject.Kind == SubjectItem && (!f.ParkedAt.IsZero() || f.answerTimedOut(now)) && s.itemAskParksHeld(f)
+}
+
 // itemAskParksHeld reports whether a timed-out answer ask on an item parks the item's plan or amend work
 // behind the ask instead of closing it.
 func (s *State) itemAskParksHeld(f *Flag) bool {

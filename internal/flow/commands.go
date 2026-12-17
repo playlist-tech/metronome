@@ -2627,12 +2627,25 @@ func (d *decider) tick() {
 		}
 	}
 	parkItemHeld := func(it *Item, f *Flag) {
-		if it.Status == ItemExecuting && it.Amend != nil && it.HoldsPlan {
-			if run := d.s.Runs[it.PlanRunID]; run != nil && d.now.Before(run.LeaseUntil) {
-				d.emit(EvRunClosed, runClosed{RunID: run.ID, Reason: CloseSuperseded})
+		if !parked[it.ID] {
+			parked[it.ID] = true
+			if it.Status == ItemExecuting && it.Amend != nil && it.HoldsPlan {
+				if run := d.s.Runs[it.PlanRunID]; run != nil && d.now.Before(run.LeaseUntil) {
+					d.emit(EvRunClosed, runClosed{RunID: run.ID, Reason: CloseSuperseded})
+				}
+			}
+			// The held ask stays open; any other ask on the item goes with the parked work.
+			for _, other := range d.s.openFlagsFor(f.Subject) {
+				if other.ID == f.ID || d.s.itemAskHolds(other, d.now) || other.UnconfirmedRemote != nil || other.DroppedPR != nil || d.closedFlags[other.ID] {
+					continue
+				}
+				if it.Amend != nil && it.AutoApproval != nil && it.AutoApproval.NoticeID == other.ID {
+					continue
+				}
+				d.markClosed(other.ID)
+				d.emit(EvFlagResolved, flagResolved{FlagID: other.ID, Answer: itemParkedAnswer, Resolution: flagClosedWithoutAnswer})
 			}
 		}
-		parked[it.ID] = true
 		if it.Amend != nil {
 			d.emit(EvAmendParkedHeld, amendParkedHeld{amendConfirmation: amendConfirmation{ItemID: it.ID, Reason: "an amend ask timed out"}, FlagID: f.ID})
 			return
@@ -2732,11 +2745,9 @@ func (d *decider) tick() {
 			parkHeld(sl, f)
 			continue
 		}
-		if f.Subject.Kind == SubjectItem && d.s.itemAskParksHeld(f) {
-			if it := d.s.Items[f.Subject.ID]; !parked[it.ID] && !d.remoteHoldPending(f.Subject) {
-				parkItemHeld(it, f)
-				continue
-			}
+		if f.Subject.Kind == SubjectItem && d.s.itemAskParksHeld(f) && !d.remoteHoldPending(f.Subject) {
+			parkItemHeld(d.s.Items[f.Subject.ID], f)
+			continue
 		}
 		d.markClosed(f.ID)
 		d.emit(EvFlagTimedOut, flagRef{FlagID: f.ID})
