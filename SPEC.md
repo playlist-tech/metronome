@@ -1646,6 +1646,19 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
     `answered_by` is who or what recorded it. Nothing new is stored: the lift cause is the resolution the ask
     already records, so logs written before this change replay to the same state and build the same briefs. An
     ask that timed out without holding the slice stays out of the brief.
+    The same holds for an answer ask raised on an item while it is planning (no proposal yet) or amending
+    (no pending amend proposal): the tick parks the work with the forward-only `item_parked_held` (planning) or
+    `amend_parked_held` (amend) event, frees the Plan slot, closes any other ask on the item (the automatic
+    approval notice stays) and leaves the answer ask open. An amend whose live plan run still has a pending
+    remote task is not parked held: the ask times out, the run is superseded, and the remote verification ask
+    keeps the Plan slot until someone confirms the remote task ended. No plain, explicit, assigned or automatic planning
+    or amend claim and no plan start takes the item until the ask is answered or the item's criteria or plan decisions change,
+    and a run token cannot answer it. The next planning brief carries the question and its answer. The item hold
+    lifts only on an answer or on a criteria or plan change (an amend approval or a plan-decision answer).
+    Unlike the slice case, it has no explicit operator or owner retry-with-reason lift, because metronome has no
+    item-level retry command; `metronome slice retry` lifts only a slice hold. A stall park
+    (lease and stall timeout with no open ask) is unchanged: it closes the item's asks and stays claimable. Logs
+    written before these events replay unchanged.
 
 Backward transitions (Decided). Rework outranks new pulls for the next free Execute slot (Default, watch for starvation of new work).
 
@@ -1679,7 +1692,8 @@ Criteria revision (Decided). The current item owner can change acceptance criter
 plan with `criteria revise ITEM|SLICE --revision N --reason TEXT`, `POST /v1/criteria/revise`, or confirmed
 person-only MCP `revise_criteria`. Operators acting under their own identity and run tokens cannot revise;
 existing verified act-as rules still apply. Owner board sessions may use the HTTP revision route with
-the configured Origin and board marker and a matching actor header when supplied. Item edits require Executing, or Planning with no open planning run, pending
+the configured Origin and board marker and a matching actor header when supplied. Item edits require Executing, or Planning (or Ready while its planning is held behind a timed-out
+answer ask, section 4, which the edit lifts) with no open planning run, pending
 proposal, slices, approval or amend, so the owner can change criteria between send-back and the next planning
 run, whose brief carries them. A plan send-back can carry an item criteria revision in any state it allows.
 Slice edits allow queued, running,
@@ -1761,7 +1775,8 @@ An owner transfer passes approval and decline authority for a run proposal to th
 the tokenless proposer restriction. A hand replacement keeps its named approver and leaves the approval
 ask in that person's inbox.
 Approval clears the holds and frees the slot. Decline keeps the holds and slot and requeues the amend with
-the reason. A dropped or expired amend run can be reclaimed; after the stall timeout or an answer-ask timeout,
+the reason. A dropped or expired amend run can be reclaimed; after the stall timeout, or after an answer-ask timeout
+(which keeps the ask open and the amend held until it is answered, section 4),
 only the amend parks at the front of its queue, freeing Plan but keeping holds. A blocking ask suspends
 retry and an answer to the last blocker restarts the stall clock. The baseline auto-approval verify notice
 does not block the amend and is not closed by parking it.
@@ -2116,7 +2131,9 @@ Humans are a flag and an inbox, not a stage.
 - Answer asks have a timeout: remind, then reassign, then park. A timed-out answer ask on a flagged slice
   parks the slice but stays open and keeps holding it (section 4); reminders and escalation continue under the
   workstream's policy until it is answered, retried with a reason, or closed by a criteria or plan change. The
-  next run's brief carries that question and what lifted the hold (section 4). Asks on a deploying item have none. A GitHub review ask is an automatic,
+  next run's brief carries that question and what lifted the hold (section 4). The same applies to an answer ask
+  raised while an item is planning or amending, which frees the Plan slot and holds the planning or amend work
+  until it is answered or closed by a criteria or plan change. Asks on a deploying item have none. A GitHub review ask is an automatic,
   non-answerable notice to the item owner (or the configured fallbacks for an ownerless item). It requires
   green checks and complete current-head readiness evidence and exists only while that PR is in review.
   A mergeable `UNSTABLE` PR is ready for human review only when a complete read proves that at least one

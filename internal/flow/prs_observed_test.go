@@ -168,6 +168,7 @@ func TestParkedEarlierWorkNeedsFreshObservation(t *testing.T) {
 	if got := earlierItem(h); got.Status != flow.ItemReady || got.PRCheck != 2 || len(got.PRObserved) != 0 || got.EarlierWork {
 		t.Fatal(got)
 	}
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", "F1", "CSV"))
 	_, err = h.eng.StartPlan(ctx(), "agent", "", "", "I1")
 	wantCode(t, err, flow.CodeConflict)
 	_, err = h.eng.ClaimPlan(ctx(), "agent", "", "laptop", "", "I1")

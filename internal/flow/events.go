@@ -55,6 +55,7 @@ const (
 	EvPlanApproved              = "plan_approved"
 	EvPlanDropped               = "plan_dropped"
 	EvItemParked                = "item_parked"
+	EvItemParkedHeld            = "item_parked_held"
 	EvFlagRaised                = "flag_raised"
 	EvActionProposed            = "action_proposed"
 	EvActionConfirmed           = "action_confirmed"
@@ -325,6 +326,11 @@ type sliceRef struct {
 	SliceID string `json:"slice_id"`
 }
 
+type itemParkedHeld struct {
+	ItemID string `json:"item_id"`
+	FlagID string `json:"flag_id"`
+}
+
 type sliceParkedHeld struct {
 	SliceID string `json:"slice_id"`
 	FlagID  string `json:"flag_id,omitempty"`
@@ -486,7 +492,7 @@ func (s *State) apply(e Event) error {
 		return s.applyPromotionFailure(e)
 	case EvTickRequestBound:
 		return nil
-	case EvPlanDecided, EvAmendQueued, EvAmendStarted, EvAmendProposed, EvAmendApproved, EvAmendDeclined, EvAmendParked, EvAmendCancelled:
+	case EvPlanDecided, EvAmendQueued, EvAmendStarted, EvAmendProposed, EvAmendApproved, EvAmendDeclined, EvAmendParked, EvAmendParkedHeld, EvAmendCancelled:
 		return s.applyAmend(e)
 	case EvActionProposed, EvActionConfirmed, EvActionClosed:
 		return s.applyProposal(e)
@@ -1125,10 +1131,22 @@ func (s *State) apply(e Event) error {
 		it.ApprovedRevision = 0
 		it.ProposalSource, it.HandProposer, it.ProposalRunner = "", "", ""
 		it.PlanStalledAt = time.Time{}
-	case EvItemParked:
+	case EvItemParked, EvItemParkedHeld:
 		it, err := s.itemFor(e.Data)
 		if err != nil {
 			return err
+		}
+		if e.Type == EvItemParkedHeld {
+			var p itemParkedHeld
+			if err := json.Unmarshal(e.Data, &p); err != nil {
+				return err
+			}
+			if err := s.parkAskHeld(p.FlagID, it.ID, e.At); err != nil {
+				return err
+			}
+			if it.Status != ItemPlanning {
+				return nil
+			}
 		}
 		it.Status, it.HoldsPlan, it.Front, it.Proposal = ItemReady, false, true, nil
 		it.ProposedRelease = nil
@@ -1170,6 +1188,9 @@ func (s *State) apply(e Event) error {
 		}
 		if sl := s.Slices[p.Subject.ID]; p.Subject.Kind == SubjectSlice && sl != nil && s.Items[sl.ItemID] != nil {
 			s.Flags[p.FlagID].raisedBasis = askBasis{seq: e.Seq, sliceCriteria: sl.CriteriaRevision, itemCriteria: s.Items[sl.ItemID].CriteriaRevision}
+		}
+		if it := s.Items[p.Subject.ID]; p.Subject.Kind == SubjectItem && it != nil {
+			s.Flags[p.FlagID].raisedBasis = askBasis{seq: e.Seq, itemCriteria: it.CriteriaRevision}
 		}
 		if p.DroppedPR != nil {
 			observation := *p.DroppedPR

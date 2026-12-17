@@ -64,7 +64,8 @@ or an operator lifts the hold with `metronome slice retry I1.2 --reason 'go with
 acceptance criteria or the item's plan change. A run token cannot retry a slice. An explicit `--slice` claim
 conflicts and names each hold and its owner; `no_work` lists held slices as `I1.2 held: F4 waiting on pat`, adding
 `(parked after the ask timed out)` for a parked, held slice. `metronome inbox` and the board's ask list show how
-long each ask has waited, marked `(slice parked, held)` for such an ask.
+long each ask has waited, marked `(slice parked, held)` for such an ask, or `(plan or amend work parked, held)` for
+a timed-out ask that holds an item's planning or amend.
 If a previously missing prerequisite returns after a successful claim, an active slice does not become
 queued again; dependency gating applies to subsequent claims of queued or stalled slices.
 By default the tracker claims rework first, then slices already holding slots, then parked slices returned to
@@ -438,7 +439,8 @@ it does not block claims. The first slice claim closes any outstanding notice.
   even if the proposer becomes the owner. If the proposer is also the owner and sole approver, they can
   replace it with `metronome plan propose`, naming another approver.
   The approval ask closes and the item keeps its Plan slot. An open answer ask still blocks the next planning
-  claim. Once it is answered, the stall timer restarts and the next planner still sees `sent_back` and the
+  claim, including one that has timed out: the planning or amend work parks behind the open ask, frees its Plan
+  slot, and no claim takes the item until the ask is answered or the item's criteria or plan decisions change. Once it is answered, the stall timer restarts and the next planner still sees `sent_back` and the
   decline reason. Eligible approval asks name both `metronome plan approve ITEM` and the send-back command.
 - With the same command, the owner or the person whose approval was recorded can withdraw a person-approved
   plan. Only the owner can withdraw an automatic approval. In either case, no slice can have been claimed
@@ -1802,7 +1804,7 @@ either, `next_work` explains how to set one. The flag wins over the environment.
 | `get_item` | One item by ID, including its slices, open asks, any pending `proposal_decisions` or recorded `decisions`, and `gave_up`: the latest plan run and each slice's latest run that recorded a `give_up_reason` or `act_next`. Read-only. |
 | `list_collaborators` | Active collaborators in the explicit `workstream`, with owners' read visibility. Contribution and driver powers apply on that workstream in sign-in mode. |
 | `get_brief` | A run's brief, as `next --json` prints it. Read-only; never claims. |
-| `my_inbox` | Open asks for the current tracker actor, with a tool where applicable. Plan approval asks show decisions and assumed answers and suggest send-back only when the actor can decline. Automatic plan verification notices show recorded answers. Human review and reply asks have no tool; take the requested action on GitHub. Each ask carries `waited` (time since `raised_at`); an answer ask that timed out and parked its slice also carries `parked_at` and `slice_parked_held: true` and can still be answered. Read-only. |
+| `my_inbox` | Open asks for the current tracker actor, with a tool where applicable. Plan approval asks show decisions and assumed answers and suggest send-back only when the actor can decline. Automatic plan verification notices show recorded answers. Human review and reply asks have no tool; take the requested action on GitHub. Each ask carries `waited` (time since `raised_at`); an answer ask that timed out and parked its slice also carries `parked_at` and `slice_parked_held: true`, one that holds an item's planning or amend carries `parked_at` and `item_work_held: true` instead, and either can still be answered. Read-only. |
 | `next_work` | Claims the next slice (`stage: execute`) or item to plan (`stage: plan`) and returns its brief. Takes the same filters as `next`. |
 | `renew` | Renews the lease of a held run. |
 | `report` | Records a progress note and renews the lease. |
@@ -3557,8 +3559,8 @@ binary cannot replay a log that contains them.
 
 Only the current item owner may revise criteria. The HTTP route accepts an owner board session with
 the correct Origin and board marker; an actor header, when supplied, must match the session. Operators
-under their own identity and run tokens are refused; verified sign-in and board-session act-as rules still apply. Item edits require `executing`, or `planning` with no open planning run, pending proposal,
-slices, approval or amend; the next planning brief then carries the revised criteria, so an owner can sharpen
+under their own identity and run tokens are refused; verified sign-in and board-session act-as rules still apply. Item edits require `executing`, or `planning` (or `ready` while its planning is held behind a timed-out
+answer ask, which the edit lifts) with no open planning run, pending proposal, slices, approval or amend; the next planning brief then carries the revised criteria, so an owner can sharpen
 them after sending a plan back. To change them in the same step, pass them to `plan send-back`.
 Slices may be `queued`, `running`, `flagged`, `stalled`, `submitted`, `pr_open`, `in_review` or `approved`,
 with a nonterminal parent and no `amend_hold`. An amend changes the plan; a criteria revision changes

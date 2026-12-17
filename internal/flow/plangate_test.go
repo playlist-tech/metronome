@@ -233,6 +233,13 @@ func TestPlanGateNeverApprovesAutomatically(t *testing.T) {
 				default:
 					h.clock.advance(h.cfg.AskTimeout)
 					h.ok(h.eng.Tick(ctx()))
+					// The timed-out ask holds the item: nothing can claim it, so no plan is proposed or approved.
+					_, err := h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "", "I1")
+					wantCode(t, err, flow.CodeConflict)
+					if item := h.item("I1"); item.AutoApproval != nil || item.Status != flow.ItemReady {
+						t.Fatal(item)
+					}
+					return
 				}
 				actor := "planner"
 				if scenario == "earlier planner answered" {

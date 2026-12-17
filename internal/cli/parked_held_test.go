@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/store"
 )
 
 func TestTimedOutAnswerAskStaysAnswerableWhileTheSliceIsParkedAndHeld(t *testing.T) {
@@ -64,5 +66,48 @@ func TestTimedOutAnswerAskStaysAnswerableWhileTheSliceIsParkedAndHeld(t *testing
 	e.ok("pat", "answer", ask.ID, "CSV")
 	if out := e.ok("cloud", "next", "--runner", "cloud", "--slice", "I1.1"); !strings.Contains(out, "claimed slice I1.1") || !strings.Contains(out, "CSV") {
 		t.Fatalf("next after the answer:\n%s", out)
+	}
+}
+
+func TestTimedOutPlanningAskIsShownAsHeldPlanWorkNotAParkedSlice(t *testing.T) {
+	clock := newRunClock()
+	e := newEnvWithClock(t, store.NewMemory(), clock)
+	e.ok("pat", "backlog", "sync", e.file("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Add export", Owner: "pat", PredictedTier: intp(1)}}}))
+	e.ok("planner", "next", "--stage", "plan", "--runner", "laptop")
+	e.ok("planner", "ask", "--run", "R1", "--type", "answer", "--question", "CSV or JSON?")
+	clock.advance(flow.DefaultConfig().AskTimeout + 30*time.Minute)
+	e.ok("pat", "tick")
+
+	var ask flow.Flag
+	for _, f := range e.board().Flags {
+		if f.Ask == flow.AskAnswer {
+			ask = f
+		}
+	}
+	if ask.ID == "" || ask.Closed || ask.ParkedAt.IsZero() || ask.Subject.Kind != flow.SubjectItem {
+		t.Fatalf("ask = %+v", ask)
+	}
+	if out := e.ok("pat", "inbox", "pat"); !strings.Contains(out, "24h30m0s (plan or amend work parked, held)") || strings.Contains(out, "slice parked") {
+		t.Fatalf("inbox:\n%s", out)
+	}
+
+	peer := startMCP(t, e.deps(), mcpArgs("pat")...)
+	var inbox struct {
+		Asks []map[string]any `json:"asks"`
+	}
+	peer.ok("my_inbox", nil, &inbox)
+	if peer.close() != 0 {
+		t.Fatal(peer.stderr.String())
+	}
+	if len(inbox.Asks) != 1 || inbox.Asks[0]["id"] != ask.ID || inbox.Asks[0]["item_work_held"] != true || inbox.Asks[0]["slice_parked_held"] != nil || inbox.Asks[0]["item_id"] != "I1" {
+		t.Fatalf("my_inbox = %+v", inbox)
+	}
+
+	runItemWrite(t, e, "", itemWriteTest{tool: "revise_criteria", path: "/v1/criteria/revise", status: "criteria_revised",
+		body: `{"target":{"kind":"item","id":"I1"},"criteria":["the v2 endpoint is used"],"reason":"narrowed","revision":0}`,
+		args: map[string]any{"target": "I1", "revision": 0, "criteria": []string{"the v2 endpoint is used"}, "reason": "narrowed"}, shown: []string{"the v2 endpoint is used"}})
+	e.ok("pat", "tick")
+	if out := e.ok("planner", "next", "--stage", "plan", "--runner", "laptop", "--item", "I1"); !strings.Contains(out, "I1") {
+		t.Fatalf("plan claim after the criteria change:\n%s", out)
 	}
 }

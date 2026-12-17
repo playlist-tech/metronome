@@ -261,7 +261,7 @@ func (s *State) ApplyTransitions(e Event) ([]Transition, error) {
 			t.Transition = "asked"
 		case EvFlagResolved:
 			t.Transition = "answered"
-		case EvFlagTimedOut, EvSliceParkedHeld:
+		case EvFlagTimedOut, EvSliceParkedHeld, EvItemParkedHeld, EvAmendParkedHeld:
 			t.Transition = "ask_timed_out"
 		}
 		if t.Transition != "" {
