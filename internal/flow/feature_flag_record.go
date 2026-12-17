@@ -116,12 +116,21 @@ func (s *State) applyFeatureFlagRecorded(e Event) error {
 		return errUnknown("item", p.ItemID)
 	}
 	record := FeatureFlagRecord{Key: p.Key, Project: p.Project, Owner: p.Owner, RecordedBy: e.Actor, RecordedAt: e.At}
-	it.FeatureFlag, it.ProposedFeatureFlag = &record, nil
-	if r := s.PlannedReleases[it.PlannedRelease]; r != nil {
-		release := record
-		r.FeatureFlag = &release
+	it.FeatureFlag, it.ProposedFeatureFlag = carryFeatureFlagState(record, it.FeatureFlag), nil
+	if r := s.PlannedReleases[it.PlannedRelease]; r != nil && (r.FeatureFlag == nil || r.FeatureFlag.Key == record.Key) {
+		r.FeatureFlag = carryFeatureFlagState(record, r.FeatureFlag)
 	}
 	return nil
+}
+
+// carryFeatureFlagState is record with the known state and link, and the action that set them, of current when
+// current names the same key, so recording the same flag again does not forget what the provider last reported.
+func carryFeatureFlagState(record FeatureFlagRecord, current *FeatureFlagRecord) *FeatureFlagRecord {
+	if current != nil && current.Key == record.Key {
+		record.State, record.Link = current.State, current.Link
+		record.Action, record.UpdatedBy, record.UpdatedAt = current.Action, current.UpdatedBy, current.UpdatedAt
+	}
+	return &record
 }
 
 // updateFeatureFlagRecords carries a done action's state and link, and who reported it and when, onto the records

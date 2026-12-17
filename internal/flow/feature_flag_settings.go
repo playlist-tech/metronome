@@ -215,6 +215,18 @@ func (ws *Workstream) featureFlagRefusal(provider string, request FeatureFlagReq
 	return ""
 }
 
+// featureFlagRunRefusal is featureFlagRefusal for a queued action, which also must name the project bound to the
+// workstream's provider: a plan's declared project never redirects the provider to a project the operator did not bind.
+func (ws *Workstream) featureFlagRunRefusal(provider string, request FeatureFlagRequest) string {
+	if refusal := ws.featureFlagRefusal(provider, request); refusal != "" {
+		return refusal
+	}
+	if project := ws.featureFlagPublisher().Params["project"]; request.Project != project {
+		return fmt.Sprintf("feature_flag project %q is not the project %q bound to this workstream's provider", request.Project, project)
+	}
+	return ""
+}
+
 type featureFlagRefused struct {
 	Workstream  string            `json:"workstream"`
 	Provider    string            `json:"provider"`

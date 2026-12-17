@@ -2,6 +2,7 @@ package flow_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -104,6 +105,150 @@ func TestPlanFeatureFlagDeclarationIsChecked(t *testing.T) {
 			wantCode(t, err, flow.CodeInvalid)
 			if len(p.h.item("I1").Proposal) != 0 {
 				t.Fatal("a refused declaration left a proposal")
+			}
+		})
+	}
+}
+
+func TestPlanFeatureFlagProjectOtherThanTheBoundOneIsRefusedBeforeTheProvider(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}},
+	})
+	p.h.ok(proposeWithFeatureFlag(p, nil, &flow.FeatureFlagDeclaration{Key: "new-checkout", Project: "other"}))
+	p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+	p.mode("linked")
+	if p.run() != 1 {
+		t.Fatal("the queued read was not reported")
+	}
+	if calls := p.lines("calls"); len(calls) != 0 {
+		t.Fatalf("a declared project other than the bound one reached the provider: %v", calls)
+	}
+	run := p.runs()["FF1"]
+	if run.Result == nil || run.Result.Succeeded() || !strings.Contains(run.Refused, `project "other" is not the project "web" bound`) || run.FailureFlag == "" {
+		t.Fatalf("run = %+v", run)
+	}
+	if record := p.h.item("I1").FeatureFlag; record == nil || record.State != "" || record.Action != "" {
+		t.Fatalf("a refused action changed the record: %+v", record)
+	}
+	p.wantNoSecret()
+}
+
+func TestPlanFeatureFlagProjectMatchingTheBoundOneRuns(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}},
+	})
+	p.h.ok(proposeWithFeatureFlag(p, nil, &flow.FeatureFlagDeclaration{Key: "new-checkout", Project: "web"}))
+	p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+	if p.run() != 1 || len(p.lines("calls")) != 1 || !p.runs()["FF1"].Result.Succeeded() || p.runs()["FF1"].Refused != "" {
+		t.Fatalf("run = %+v", p.runs()["FF1"])
+	}
+	p.wantNoSecret()
+}
+
+func TestPlannedReleaseKeepsItsFirstFeatureFlagAndReapprovalKeepsTheKnownState(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}},
+	})
+	release := &flow.ReleaseChoice{New: &flow.ReleaseSpec{Name: "Checkout", Owner: "pat", Hypothesis: "a faster checkout sells more"}}
+	p.h.ok(proposeWithFeatureFlag(p, release, &flow.FeatureFlagDeclaration{Key: "new-checkout"}))
+	p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+	p.mode("linked")
+	if p.run() != 1 {
+		t.Fatal("the read did not run")
+	}
+	releaseID := p.h.item("I1").PlannedRelease
+	known := *p.h.release(releaseID).FeatureFlag
+	if known.Key != "new-checkout" || known.State != "on in staging" || known.Link == "" {
+		t.Fatalf("release record = %+v", known)
+	}
+
+	join := func(ref, id, key string) {
+		t.Helper()
+		p.h.ok(p.h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Checkout", Owner: "pat", PredictedTier: intp(1)}, {Ref: ref, Title: "Basket " + ref, Owner: "pat", PredictedTier: intp(1)}}))
+		p.h.ok(p.h.eng.StartPlan(ctx(), "test", "", "", id))
+		p.h.ok(p.h.eng.ProposePlanWithFeatureFlag(ctx(), "test", "", id, []flow.SliceSpec{{Title: "slice", Repo: "acme/app", Approvers: []string{"rev"}}}, nil, "", &flow.ReleaseChoice{Release: releaseID}, &flow.FeatureFlagDeclaration{Key: key}))
+		p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", id, intp(1)))
+		if p.h.item(id).PlannedRelease != releaseID || p.h.item(id).FeatureFlag == nil || p.h.item(id).FeatureFlag.Key != key {
+			t.Fatalf("%s = %+v", id, p.h.item(id))
+		}
+	}
+	// A second item naming another flag leaves the release's record as the first item recorded it.
+	join("ACME-2", "I2", "new-basket")
+	if got := p.h.release(releaseID).FeatureFlag; got == nil || *got != known {
+		t.Fatalf("a later item replaced the release record: %+v, want %+v", got, known)
+	}
+	// An item naming the same flag records it again without forgetting its known state and link.
+	join("ACME-3", "I3", "new-checkout")
+	got := p.h.release(releaseID).FeatureFlag
+	if got == nil || got.Key != "new-checkout" || got.State != known.State || got.Link != known.Link || got.Action != known.Action || got.UpdatedBy != known.UpdatedBy {
+		t.Fatalf("re-recording the same key blanked the release record: %+v, want %+v", got, known)
+	}
+	if record := p.h.item("I3").FeatureFlag; record.State != "" || record.Link != "" {
+		t.Fatalf("a new item's record took another item's state: %+v", record)
+	}
+	before, _ := json.Marshal(p.h.release(releaseID).FeatureFlag)
+	var after []byte
+	p.h.eng = p.h.reload()
+	p.h.eng.View(func(s *flow.State) { after, _ = json.Marshal(s.PlannedReleases[releaseID].FeatureFlag) })
+	if string(before) != string(after) {
+		t.Fatalf("replay gave %s, want %s", after, before)
+	}
+	p.wantNoSecret()
+}
+
+func TestReapprovedPlanWithTheSameFeatureFlagKeepsTheItemsKnownState(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}},
+	})
+	p.h.ok(proposeWithFeatureFlag(p, nil, &flow.FeatureFlagDeclaration{Key: "new-checkout"}))
+	p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+	p.mode("linked")
+	if p.run() != 1 {
+		t.Fatal("the read did not run")
+	}
+	known := *p.h.item("I1").FeatureFlag
+	p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", "I1", "rework the slices"))
+	p.h.ok(p.h.eng.ProposePlanWithFeatureFlag(ctx(), "test", "", "I1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, nil, "", nil, &flow.FeatureFlagDeclaration{Key: "new-checkout"}))
+	p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+	got := p.h.item("I1").FeatureFlag
+	if got == nil || got.State != known.State || got.Link != known.Link || got.Action != known.Action {
+		t.Fatalf("re-approval blanked the record: %+v, want state and link of %+v", got, known)
+	}
+}
+
+func TestProposedFeatureFlagIsClearedWhenThePlanIsDeclinedDroppedOrParked(t *testing.T) {
+	for name, end := range map[string]func(p *featureFlagProvider){
+		"declined": func(p *featureFlagProvider) {
+			p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", "I1", "split the slice"))
+		},
+		"plan dropped": func(p *featureFlagProvider) {
+			p.h.ok(p.h.eng.DropPlan(ctx(), "pat", "", "I1"))
+		},
+		"parked": func(p *featureFlagProvider) {
+			p.h.ok(p.h.eng.RaiseFlag(ctx(), "test", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which format?", "pat"))
+			p.h.clock.advance(p.h.cfg.AskTimeout)
+			if result := p.h.ok(p.h.eng.Tick(ctx())); releaseEventCount(result, flow.EvItemParked) != 1 {
+				t.Fatalf("the item was not parked: %+v", result.Events)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{})
+			p.h.ok(proposeWithFeatureFlag(p, nil, &flow.FeatureFlagDeclaration{Key: "new-checkout"}))
+			if p.h.item("I1").ProposedFeatureFlag == nil {
+				t.Fatal("no proposed flag")
+			}
+			end(p)
+			it := p.h.item("I1")
+			if len(it.Proposal) != 0 {
+				t.Fatalf("the plan still has a proposal: %+v", it)
+			}
+			if it.ProposedFeatureFlag != nil {
+				t.Fatalf("%s plan left proposed_feature_flag %+v", name, it.ProposedFeatureFlag)
+			}
+			p.h.eng = p.h.reload()
+			if p.h.item("I1").ProposedFeatureFlag != nil {
+				t.Fatal("replay brought the proposed flag back")
 			}
 		})
 	}

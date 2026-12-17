@@ -419,7 +419,7 @@ func (e *Engine) RunFeatureFlags(ctx context.Context, actor, workstream string, 
 				continue
 			}
 			if by, stopped, waiting := s.featureFlagConfirmation(r); !waiting {
-				ready = append(ready, featureFlagReady{run: *r, refusal: ws.featureFlagRefusal(provider.Name, r.Request), confirmedBy: by, stopped: stopped})
+				ready = append(ready, featureFlagReady{run: *r, refusal: ws.featureFlagRunRefusal(provider.Name, r.Request), confirmedBy: by, stopped: stopped})
 			}
 		}
 	})
@@ -434,7 +434,7 @@ func (e *Engine) RunFeatureFlags(ctx context.Context, actor, workstream string, 
 			skip = true
 		} else {
 			if ws := e.state.Workstreams[workstream]; ws != nil {
-				next.refusal = ws.featureFlagRefusal(provider.Name, next.run.Request)
+				next.refusal = ws.featureFlagRunRefusal(provider.Name, next.run.Request)
 			}
 			if e.featureFlagsCalling == nil {
 				e.featureFlagsCalling = map[string]bool{}

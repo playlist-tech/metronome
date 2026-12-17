@@ -5162,11 +5162,16 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   owner, and another owner needs a role in the workstream when sign-in is on. An amend cannot declare one. The
   declaration is held on the proposal and recorded only when that plan is approved, by hand or by the plan gate,
   as `feature_flag_recorded` with who approved it and when. A later approved plan that declares none leaves the
-  record as it is.
+  record as it is. Declining, dropping or parking the proposal clears its declaration, so `proposed_feature_flag`
+  is shown only while that proposal is pending.
 - Record: the item's `feature_flag` holds `key`, `project` (the bound provider's `project` param when the plan
   names none), `owner`, `state`, `link`, `recorded_by` and `recorded_at`; when the item is in a planned release,
-  the release holds the same record, including when the item joins it later. An item with no rollout `flag` uses
-  the recorded key, and its project, for its feature_flag actions.
+  the release holds the same record, including when the item joins it later. A planned release holds one record:
+  the first one recorded on it stays, and a member recording another key leaves it unchanged. Recording the same
+  key again, on the item or its release, keeps the known `state`, `link`, `action`, `updated_by` and `updated_at`.
+  An item with no rollout `flag` uses the recorded key, and its project, for its feature_flag actions. A declared
+  project never redirects the provider: a queued action whose project is not the bound provider's `project`
+  param is refused before the provider is called, recorded as `refused` on its `feature_flag_reported` event.
 - Latest state: each done action on the record's key, reported as `feature_flag_reported`, sets `state` and `link`
   when the result gives them, and `action`, `updated_by` and `updated_at` to the action and who reported it and
   when, on the item and its planned release. A failed, refused or stopped action leaves the record unchanged.

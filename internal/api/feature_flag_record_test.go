@@ -107,7 +107,7 @@ func TestFeatureFlagRecordIsShownInTheBoardReleasesAndBriefsWithoutTheCredential
 	post("/v1/runs/R1/propose", api.RunProposeRequest{
 		Slices:      []flow.SliceSpec{{Title: "Checkout", Repo: "acme/app"}},
 		Release:     &flow.ReleaseChoice{New: &flow.ReleaseSpec{Name: "Checkout", Owner: "pat", Hypothesis: "a faster checkout sells more"}},
-		FeatureFlag: &flow.FeatureFlagDeclaration{Key: "new-checkout", Project: "shop"},
+		FeatureFlag: &flow.FeatureFlagDeclaration{Key: "new-checkout", Project: "web"},
 	}, nil)
 	client.Token = nil
 	post("/v1/items/I1/plan/approve", json.RawMessage(`{}`), nil)
@@ -115,7 +115,7 @@ func TestFeatureFlagRecordIsShownInTheBoardReleasesAndBriefsWithoutTheCredential
 
 	want := func(where string, record *flow.FeatureFlagRecord) {
 		t.Helper()
-		if record == nil || record.Key != "new-checkout" || record.Project != "shop" || record.Owner != "pat" || record.State != "on in qa" ||
+		if record == nil || record.Key != "new-checkout" || record.Project != "web" || record.Owner != "pat" || record.State != "on in qa" ||
 			record.Link != "https://flags.example.com/acme/new-checkout" || record.RecordedBy != "pat" || record.UpdatedBy != "flags-loop" || record.Action == "" {
 			t.Fatalf("%s feature_flag = %+v", where, record)
 		}
@@ -158,5 +158,102 @@ func TestPlanFeatureFlagDeclarationWithoutAKeyIsRefusedOverHTTP(t *testing.T) {
 	var status *api.StatusError
 	if !asStatus(err, &status) || status.Code != 400 || !strings.Contains(err.Error(), "feature_flag needs a key") {
 		t.Fatalf("empty declaration: %v", err)
+	}
+}
+
+func TestPlanFeatureFlagProjectOtherThanTheBoundOneIsRefusedOverHTTP(t *testing.T) {
+	ctx := t.Context()
+	eng, server := featureFlagEngine(t)
+	client := api.Client{BaseURL: server.URL, HTTP: server.Client(), Actor: "pat"}
+	post := func(path string, body, result any) {
+		t.Helper()
+		if err := client.Post(ctx, path, "", body, result); err != nil {
+			t.Fatal(path, err)
+		}
+	}
+	tier := 1
+	post("/v1/backlog/intake", api.IntakeRequest{Workstream: "default", Items: &[]flow.BacklogItem{{Ref: "ACME-1", Title: "Checkout", Owner: "pat", PredictedTier: &tier}}}, nil)
+	var claim flow.Result
+	post("/v1/plan/claims", api.PlanClaimRequest{RunnerID: "planner", ItemID: "I1"}, &claim)
+	client.Token = func(context.Context) (string, error) { return claim.RunToken, nil }
+	post("/v1/runs/R1/propose", api.RunProposeRequest{
+		Slices:      []flow.SliceSpec{{Title: "Checkout", Repo: "acme/app"}},
+		FeatureFlag: &flow.FeatureFlagDeclaration{Key: "new-checkout", Project: "shop"},
+	}, nil)
+	client.Token = nil
+	post("/v1/items/I1/plan/approve", json.RawMessage(`{}`), nil)
+
+	provider := flow.FeatureFlagProvider{Name: "acme-flags", CredentialEnv: "ACME_FLAGS_TOKEN", Actions: flow.FeatureFlagActions}
+	calls := 0
+	run := func([]byte, string) ([]byte, error) {
+		calls++
+		return []byte(`{"action":"read","verdict":"done","state":"on"}`), nil
+	}
+	if reported, err := eng.RunFeatureFlags(ctx, "flags-loop", "default", provider, featureFlagCredential, run); err != nil || reported != 2 {
+		t.Fatal(reported, err)
+	}
+	if calls != 0 {
+		t.Fatalf("the provider was called %d times for a project the operator did not bind", calls)
+	}
+	eng.View(func(s *flow.State) {
+		for _, r := range s.FeatureFlagRuns {
+			if r.Result == nil || r.Result.Succeeded() || !strings.Contains(r.Refused, `"shop"`) || r.FailureFlag == "" {
+				t.Fatalf("run %s = %+v", r.ID, r)
+			}
+		}
+	})
+	var raw json.RawMessage
+	if err := client.Get(ctx, "/v1/board", &raw); err != nil {
+		t.Fatal(err)
+	}
+	var board api.Board
+	if err := json.Unmarshal(raw, &board); err != nil {
+		t.Fatal(err)
+	}
+	if record := board.Items[0].FeatureFlag; record == nil || record.State != "" || record.Action != "" {
+		t.Fatalf("a refused action changed the record: %+v", record)
+	}
+	if strings.Contains(string(raw), featureFlagCredential) {
+		t.Fatal("the credential leaked into the board")
+	}
+	for _, event := range eng.EventsAfter(0, 100000) {
+		if strings.Contains(string(event.Data), featureFlagCredential) {
+			t.Fatalf("the credential leaked into %s", event.Type)
+		}
+	}
+}
+
+func TestDeclinedPlanDropsItsProposedFeatureFlagFromTheBoard(t *testing.T) {
+	ctx := t.Context()
+	_, server := featureFlagEngine(t)
+	client := api.Client{BaseURL: server.URL, HTTP: server.Client(), Actor: "pat"}
+	post := func(path string, body any) {
+		t.Helper()
+		if err := client.Post(ctx, path, "", body, nil); err != nil {
+			t.Fatal(path, err)
+		}
+	}
+	proposed := func() string {
+		t.Helper()
+		var board struct {
+			Items []map[string]json.RawMessage `json:"items"`
+		}
+		if err := client.Get(ctx, "/v1/board", &board); err != nil {
+			t.Fatal(err)
+		}
+		return string(board.Items[0]["proposed_feature_flag"])
+	}
+	tier := 1
+	post("/v1/backlog/intake", api.IntakeRequest{Workstream: "default", Items: &[]flow.BacklogItem{{Ref: "ACME-1", Title: "Checkout", Owner: "pat", PredictedTier: &tier}}})
+	client.Actor = "planner"
+	post("/v1/plan/start", api.PlanStartRequest{ItemID: "I1"})
+	post("/v1/items/I1/plan/propose", api.ProposeRequest{Slices: []flow.SliceSpec{{Title: "Checkout", Repo: "acme/app"}}, FeatureFlag: &flow.FeatureFlagDeclaration{Key: "new-checkout"}})
+	client.Actor = "pat"
+	if !strings.Contains(proposed(), "new-checkout") {
+		t.Fatalf("board proposed_feature_flag before the decline = %q", proposed())
+	}
+	post("/v1/items/I1/plan/send-back", map[string]string{"reason": "split the slice"})
+	if got := proposed(); got != "" {
+		t.Fatalf("a declined plan left proposed_feature_flag %s on the board", got)
 	}
 }
