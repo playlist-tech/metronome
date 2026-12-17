@@ -1,6 +1,10 @@
 package flow_test
 
 import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -73,7 +77,12 @@ func TestPlanningAskTimeoutParksAndKeepsHolding(t *testing.T) {
 	h := newHarness(t, nil)
 	h.backlog(1)
 	id := planningAskTimedOut(h)
-	wantEventTypes(t, h.ok(h.eng.Tick(ctx())), flow.EvItemParkedHeld)
+	result := h.ok(h.eng.Tick(ctx()))
+	wantEventTypes(t, result, flow.EvItemParkedHeld)
+	list, _ := h.eng.Transitions(flow.DefaultWorkstream, result.Events[0].Seq-1, 10)
+	if len(list) == 0 || list[len(list)-1].Transition != "ask_timed_out" {
+		t.Fatalf("transitions = %+v", list)
+	}
 	if item := h.item("I1"); item.Status != flow.ItemReady || !item.Front || item.PlanResume != flow.ResumeAskTimedOut {
 		t.Fatalf("item = %+v", item)
 	}
@@ -197,4 +206,57 @@ func TestAmendHeldItemIsNotPulledByAPlainClaim(t *testing.T) {
 	amendAskTimedOut(h)
 	h.ok(h.eng.Tick(ctx()))
 	wantNoPlainClaimOfHeld(h)
+}
+
+// The fixtures are event logs recorded on main before item_parked_held and amend_parked_held existed: an
+// answer ask raised while planning (or amending) that timed out, closing the ask and parking the work.
+func TestLogBeforeItemParkedHeldReplaysUnchanged(t *testing.T) {
+	for _, c := range []struct{ name, park string }{
+		{"pre_item_parked_held", flow.EvItemParked},
+		{"pre_amend_parked_held", flow.EvAmendParked},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			file, err := os.Open("testdata/" + c.name + ".jsonl")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			state := flow.NewState()
+			var types []string
+			scanner := bufio.NewScanner(file)
+			scanner.Buffer(make([]byte, 0, 1<<20), 1<<20)
+			for scanner.Scan() {
+				var event flow.Event
+				if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
+					t.Fatal(err)
+				}
+				if err := state.Apply(event); err != nil {
+					t.Fatal(err)
+				}
+				types = append(types, event.Type)
+			}
+			if err := scanner.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(strings.Join(types, ","), flow.EvFlagTimedOut+","+c.park) {
+				t.Fatalf("fixture lacks the old timeout park: %v", types)
+			}
+			got, err := json.MarshalIndent(state, "", "  ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := os.ReadFile("testdata/" + c.name + ".golden.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(append(got, '\n'), want) {
+				t.Fatalf("old log replayed to a different state:\n%s", got)
+			}
+			for _, f := range state.Flags {
+				if f.Subject.Kind == flow.SubjectItem && f.Ask == flow.AskAnswer && (!f.Closed || f.Outcome != "timed_out" || !f.ParkedAt.IsZero()) {
+					t.Fatalf("flag = %+v", f)
+				}
+			}
+		})
+	}
 }

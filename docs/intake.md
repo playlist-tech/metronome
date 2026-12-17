@@ -1143,7 +1143,7 @@ explicitly abandoned work; it does not say that those slices merged.
 | `pr_open`, `in_review`, `approved`, `merged` | PR stages, including return to PR open on approval withdrawal and return to review after a fix outside a run. |
 | `rework` | Failed checks, requested changes, a trusted command, new review comments after the quiet period, conflicts, a behind branch requiring rework, a failed branch update or failed checks after approval. |
 | `stalled`, `parked`, `flagged` | Slice waiting, returned to queue, or flagged. |
-| `asked`, `answered`, `ask_timed_out` | Human ask raised, resolved or timed out. A timed-out answer ask on a flagged slice stays open after `ask_timed_out` and is followed by `answered` when someone answers it. |
+| `asked`, `answered`, `ask_timed_out` | Human ask raised, resolved or timed out. A timed-out answer ask on a flagged slice, or on an item that is planning or amending, stays open after `ask_timed_out` and is followed by `answered` when someone answers it. |
 
 See [review comments](runners.md#review-comments) for per-workstream trigger, trust and reply footer settings, including
 the visibility-based `auto` default and explicit bot allowlist. If review activity is incomplete or a
