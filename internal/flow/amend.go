@@ -421,9 +421,12 @@ func (s *State) applyAmend(e Event) error {
 		it.Amend.Phase, it.Amend.Revision, it.Amend.Patch = "proposed", e.Seq, payload.Slices
 		it.Amend.ProposedBy, it.Amend.Source, it.Amend.Approver, it.Amend.RunID = e.Actor, payload.Source, payload.Approver, payload.RunID
 	case EvAmendApproved:
+		it.followUps = append(it.followUps, followUp{from: len(it.Slices), revert: it.pendingRevert})
+		it.pendingRevert = false
 		s.applyAmendPatch(it, e)
 		it.Amend, it.HoldsPlan = nil, false
 	case EvAmendCancelled:
+		it.pendingRevert = false
 		it.withdrawnDecisions = it.Decisions
 		for _, position := range it.Amend.Affected {
 			s.Slices[it.Slices[position-1]].AmendHold = false
@@ -434,6 +437,7 @@ func (s *State) applyAmend(e Event) error {
 		if err := json.Unmarshal(e.Data, &payload); err != nil {
 			return err
 		}
+		it.pendingRevert = false
 		amend := it.Amend
 		it.Amend = &PlanAmend{Affected: amend.Affected, Changes: amend.Changes, Phase: "queued", Reason: payload.Reason, Front: e.Type == EvAmendParked}
 		it.PlanStalledAt = time.Time{}

@@ -1076,7 +1076,7 @@ func (s *State) apply(e Event) error {
 		}
 		s.withdrawPlannedMembership(it)
 		it.Slices = []string{}
-		it.followUps = nil
+		it.followUps, it.pendingRevert = nil, false
 		it.Status, it.HoldsPlan, it.ConfirmedTier = ItemPlanning, true, 0
 		it.tierConfirmed = false
 		it.PlanConfirmedTier = false

@@ -296,9 +296,11 @@ func (s *State) applyDeployFixForward(e Event) error {
 	if it == nil || it.Deploy == nil {
 		return errUnknown("item", p.ItemID)
 	}
-	it.followUps = append(it.followUps, followUp{from: len(it.Slices), revert: e.Type == EvDeployRevert})
 	if p.Gate != nil {
+		it.followUps = append(it.followUps, followUp{from: len(it.Slices), revert: e.Type == EvDeployRevert})
 		s.addFixForwardSlice(it, e, p.SliceID, p.Title, p.Repo, p.Notes, p.Criteria)
+	} else {
+		it.pendingRevert = e.Type == EvDeployRevert
 	}
 	it.Status, it.DeployRunID = ItemExecuting, ""
 	it.fixedForwardDeployAttempts = it.Deploy.Attempts

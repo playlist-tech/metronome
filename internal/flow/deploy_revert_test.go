@@ -295,3 +295,27 @@ func TestDeployRevertAfterARevertNamesOnlyTheForwardPRs(t *testing.T) {
 		})
 	}
 }
+
+func TestDeployRevertDeclinedThenReplacedCountsTheReplacementAsForward(t *testing.T) {
+	h := newHarness(t, nil)
+	flag := h.failedDeployWith(deployFailedWithEvidence)
+	h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceRevert, "roll back", ""))
+	revision := h.item("I1").Amend.Revision
+	h.ok(h.eng.SendBackPlanAtRevision(ctx(), "pat", "", "I1", "fix it instead", &revision))
+	claim, result := claimAmend(h, "planner", "", "I1")
+	h.ok(h.eng.ProposeRunPlan(amendToken(h, result), "planner", "", claim.RunID, "I1", []flow.SliceSpec{{Title: "Different fix", Repo: "acme/app"}}, nil))
+	h.approveFixForward()
+	h.mergeFollowUp(11)
+	if h.itemStatus("I1") != flow.ItemDeploying {
+		t.Fatal(h.item("I1"))
+	}
+	h.eng = h.reload()
+	h.reportDeploy(flow.DeployResult{Verdict: flow.VerdictFailed, Summary: "Still failing"})
+	h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", h.deployFailure("I1"), flow.DeployChoiceRevert, "roll back both", ""))
+	notes := h.item("I1").Amend.Patch[0].Notes
+	for _, want := range []string{"Revert pull request: acme/app#10 ", "Revert pull request: acme/app#11 "} {
+		if !strings.Contains(notes, want) {
+			t.Fatalf("revert notes miss %q: %s", want, notes)
+		}
+	}
+}
