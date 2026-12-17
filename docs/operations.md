@@ -176,6 +176,11 @@ fails replay with an "invalid owned setting" error once any instance sets that s
 inherits it, or pins it in the instance file. To roll back across that event boundary, stop the upgraded
 service and restore a pre-upgrade backup before starting the older binary.
 
+A `workstream_review_set` event that owns `review.ci_command_prefixes` or `review.no_findings_patterns` is
+also forward-only: an older binary that predates these settings fails replay with an "invalid owned setting"
+error once any workstream sets, inherits, or pins either list in the instance file. To roll back across that
+event boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary.
+
 `workstream_plan_auto_start_set` is also forward-only: an older binary fails replay with an "unknown event
 type" error once any workstream has `plan_auto_start` turned on or off, and an older standby reader cannot
 take over a log containing it. Take a backup and upgrade standby readers before changing the setting. To roll

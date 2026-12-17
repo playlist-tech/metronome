@@ -39,6 +39,7 @@ func TestIsCICommand(t *testing.T) {
 
 func TestIsNoFindings(t *testing.T) {
 	configured := flow.ReviewSettings{NoFindingsPatterns: []string{"Looks good to me, ship it"}}
+	nested := flow.ReviewSettings{NoFindingsPatterns: []string{"All clear", "All clear from example-reviewer"}}
 	for _, tc := range []struct {
 		name     string
 		settings flow.ReviewSettings
@@ -57,6 +58,7 @@ func TestIsNoFindings(t *testing.T) {
 		{name: "workstream-configured pattern with all-clear wording", settings: configured, body: "Looks good to me, ship it. No issues found.", want: true},
 		{name: "workstream-configured pattern beside a finding", settings: configured, body: "Looks good to me, ship it, once the race in example.go is fixed", want: false},
 		{name: "workstream-configured pattern beside a severity finding", settings: configured, body: "Looks good to me, ship it\n\nHIGH: 1", want: false},
+		{name: "longer workstream-configured pattern listed after a shorter one it contains", settings: nested, body: "All clear from example-reviewer", want: true},
 		{name: "empty body", settings: configured, body: "  ", want: false},
 		{name: "wording without a zero", body: "Looks good", want: false},
 	} {

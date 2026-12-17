@@ -1,6 +1,8 @@
 package github
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -28,9 +30,13 @@ func IsNoFindings(settings flow.ReviewSettings, body string) bool {
 	if isAllClear(body) {
 		return true
 	}
+	patterns := make([]string, len(settings.NoFindingsPatterns))
+	for i, pattern := range settings.NoFindingsPatterns {
+		patterns[i] = strings.ToLower(pattern)
+	}
+	slices.SortStableFunc(patterns, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
 	rest, matched := strings.ToLower(body), false
-	for _, pattern := range settings.NoFindingsPatterns {
-		pattern = strings.ToLower(pattern)
+	for _, pattern := range patterns {
 		if strings.Contains(rest, pattern) {
 			rest, matched = strings.ReplaceAll(rest, pattern, " "), true
 		}

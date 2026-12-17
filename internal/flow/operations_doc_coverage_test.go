@@ -156,7 +156,6 @@ var eventTypesWithoutOperationsNote = []string{
 	"workstream_plan_gate_set",
 	"workstream_refine_confirm_set",
 	"workstream_repos_set",
-	"workstream_review_set",
 	"workstream_run_as_set",
 	"workstream_settings_inherited",
 	"workstream_source_removed",
