@@ -959,6 +959,8 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 			cmd := *req.Command
 			cmd.Repo, cmd.Number = req.Repo, req.Number
 			return eng.ReviewCommandRecorded(ctx, c.actor, c.requestID, req.SliceID, cmd)
+		case "base-rework-settled":
+			return eng.BaseReworkSettled(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA)
 		case "rework-cleared":
 			if req.Reason == flow.ConflictClearedByBase {
 				return eng.ClearConflictReworkAtHead(ctx, c.actor, c.requestID, req.SliceID, req.Repo, req.Number, req.HeadSHA)

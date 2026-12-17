@@ -1,11 +1,14 @@
 package flow
 
+import "context"
+
 const (
 	// BaseReworkRetries is how many times conflicts_with_base or behind_base rework is queued again at the same head
 	// after a rework run there left the PR as it was, before Metronome asks the item owner.
 	BaseReworkRetries = 1
 
 	ReworkStopBaseRetries = "base_retries"
+	EvBaseReworkSettled   = "base_rework_settled"
 
 	// ConflictClearedByBase marks a conflict cleared at the head sent back for rework, which only a base change can do.
 	ConflictClearedByBase = "base_changed"
@@ -110,4 +113,26 @@ func baseReworkState(reason string) string {
 		return "is still behind its base"
 	}
 	return "still conflicts with its base"
+}
+
+type baseReworkSettled struct {
+	SliceID string `json:"slice_id"`
+	HeadSHA string `json:"head_sha"`
+}
+
+// BaseReworkSettled records that the PR read as mergeable, and not behind for behind_base, at the head it was last
+// sent back to base rework for.
+func (e *Engine) BaseReworkSettled(ctx context.Context, actor, requestID, sliceID, headSHA string) (Result, error) {
+	ctx = e.requirePermission(ctx, "github", Subject{}, "")
+	return e.execute(ctx, actor, requestID, func(d *decider) error {
+		sl, err := d.sliceWithPR(sliceID)
+		if err != nil {
+			return err
+		}
+		if headSHA == "" || sl.Rework || sl.PR.HeadSHA != headSHA || sl.BaseReworkAt(headSHA) == "" {
+			return nil
+		}
+		d.emit(EvBaseReworkSettled, baseReworkSettled{SliceID: sl.ID, HeadSHA: headSHA})
+		return nil
+	})
 }

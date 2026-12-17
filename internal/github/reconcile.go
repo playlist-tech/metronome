@@ -72,6 +72,8 @@ func (a Action) String() string {
 		return fmt.Sprintf("%s review command %s by %s recorded", r.SliceID, r.Command.CommandID, r.Command.Author)
 	case "review-replies":
 		return a.ReplyText
+	case "base-rework-settled":
+		return fmt.Sprintf("%s no longer %s at %s", r.SliceID, strings.ReplaceAll(r.Reason, "_", " "), short(r.HeadSHA))
 	case "rework-cleared":
 		if r.Reason == flow.ConflictClearedByBase {
 			return fmt.Sprintf("%s conflict rework cleared at %s: the PR no longer conflicts with its base; awaiting checks and review", r.SliceID, short(r.HeadSHA))
@@ -380,6 +382,12 @@ func reconcileInPhase(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings
 		req := base
 		req.Reason = reason
 		add("pr-rework", reworkFact(sl, reason, snap.HeadSHA), req)
+	}
+	if reason := sl.BaseReworkAt(snap.HeadSHA); reason != "" && known && recorded.HeadSHA == snap.HeadSHA && mergeable &&
+		!snap.conflicting() && snap.MergeState != "DIRTY" && (reason != flow.ResumeBehindBase || !snap.behind()) {
+		req := base
+		req.Reason = reason
+		add("base-rework-settled", fmt.Sprintf("base-rework-settled:%s:v%d", snap.HeadSHA, sl.Version), req)
 	}
 	if mergeable && snap.conflicting() && settings.OnConflict == "rework" {
 		rework(flow.ResumeConflictsWithBase)

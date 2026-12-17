@@ -1854,7 +1854,8 @@ for replanning, not active answers on the board or in MCP; this history retires 
   clears the rework, and a new head on the PR that still conflicts clears the held rework so fresh rework is
   queued at that head. A slice whose PR last read as conflicting with or behind its base at a head does not move
   into review or approval at that head while GitHub reports mergeability `UNKNOWN`; it waits for a mergeable
-  reading, or a new head. `branch_update_failed` rework is unaffected: its request ID already names the update
+  reading, or a new head. The poller records the first reading at that head that is mergeable, not `DIRTY`, and
+  (for `behind_base`) not behind, as a `base_rework_settled` event, which ends the hold for later readings. `branch_update_failed` rework is unaffected: its request ID already names the update
   attempt and base, and each new branch-update attempt is a fresh request. Rework requests written before the cap
   existed carry no `run_cap` and count nothing, so old logs replay to the same state.
 - Review says changes_needed: goes to the fixer for up to 3 passes, then a human. It keeps its Review slot. Decided by the reviewer verdict.

@@ -1746,6 +1746,19 @@ func (s *State) apply(e Event) error {
 			sl.Resume, sl.ReworkReason = ResumeChecksFailed, ResumeChecksFailed
 			sl.FailedHead, sl.ChangesRequestedBy = p.HeadSHA, ""
 		}
+	case EvBaseReworkSettled:
+		var p baseReworkSettled
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		sl := s.Slices[p.SliceID]
+		if sl == nil {
+			return errUnknown("slice", p.SliceID)
+		}
+		if sl.BaseReworkAt(p.HeadSHA) != "" {
+			sl.settleBaseRework()
+		}
+		sl.Version++
 	case EvReworkCleared:
 		var p reworkFixed
 		if err := json.Unmarshal(e.Data, &p); err != nil {

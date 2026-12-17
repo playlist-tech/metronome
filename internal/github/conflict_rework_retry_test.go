@@ -346,6 +346,33 @@ func TestBaseReworkUnknownReadingDoesNotRestoreApproval(t *testing.T) {
 	}
 }
 
+func TestBaseReworkMergeableReadingEndsTheUnknownHold(t *testing.T) {
+	for _, reason := range []string{flow.ResumeConflictsWithBase, flow.ResumeBehindBase} {
+		t.Run(reason, func(t *testing.T) {
+			f := newBaseReworkRetry(t, reason)
+			f.end("submitted")
+			f.snap.Mergeable, f.snap.MergeState, f.snap.HeadChecks = "MERGEABLE", "CLEAN", github.ChecksPending
+			res := f.poll()
+			settled := false
+			for _, action := range res.Recorded {
+				settled = settled || (action.Event == "base-rework-settled" && action.String() == "I1.1 no longer "+strings.ReplaceAll(reason, "_", " ")+" at aaa")
+			}
+			if sl := slice(t, f.eng); !settled || sl.BaseRework != nil || sl.Status != flow.SlicePROpen {
+				t.Fatalf("mergeable reading with checks running: recorded %v, slice %+v", res.Recorded, sl)
+			}
+			wantRecorded(t, f.poll())
+			f.snap.Mergeable, f.snap.MergeState, f.snap.HeadChecks = "UNKNOWN", "UNKNOWN", github.ChecksSuccess
+			res = f.poll()
+			if strings.Contains(strings.Join(res.Notes, "\n"), "last read as") {
+				t.Fatal(res.Notes)
+			}
+			if sl := slice(t, f.eng); sl.Status == flow.SlicePROpen {
+				t.Fatalf("a PR last read as mergeable stayed held: %+v", sl)
+			}
+		})
+	}
+}
+
 func TestBaseReworkUnknownReadingAtANewHeadIsNotHeld(t *testing.T) {
 	f := newBaseReworkRetry(t, flow.ResumeConflictsWithBase)
 	f.end("submitted")

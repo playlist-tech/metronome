@@ -1563,7 +1563,8 @@ the claim is refused and the item owner gets one `decide` ask naming the PR, the
 The ask closes, and runs may start again, when the owner answers, when a person's push or a base change clears
 the rework, or when the PR gets a new head that still conflicts, which queues fresh rework at that head. This
 cap is fixed and separate from `merge.rework_run_cap`. While a PR that last read as conflicting with or behind
-its base reports mergeability `UNKNOWN`, the slice does not move into review or approval at that head.
+its base reports mergeability `UNKNOWN`, the slice does not move into review or approval at that head; a later
+mergeable reading at that head ends the hold.
 
 A slice waiting for other rework (queued or stalled) whose recorded PR gets a new green head, for example when a
 person pushes a fix, returns to review without a runner and is no longer claimable. The poller records the
