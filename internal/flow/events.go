@@ -2160,6 +2160,8 @@ func (s *State) apply(e Event) error {
 		return s.applyPlannedRelease(e)
 	case EvReleaseFixForward:
 		return s.applyReleaseFixForward(e)
+	case EvDeployFixForward:
+		return s.applyDeployFixForward(e)
 	case EvReleaseDone:
 		it, err := s.itemFor(e.Data)
 		if err != nil {

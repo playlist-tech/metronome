@@ -437,7 +437,9 @@ merge requirement.
   optional follow-up items. The verdict and evidence apply to every item in the build. `waiting` closes
   the run and releases the lease; the item is not claimable until the wake time. `failed` and
   `needs_person` raise a decide ask for each item owner. The `failed` ask offers `run-again`, `fix-forward`,
-  `deploy-done` and `drop`, with no default; see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues). A run released or expired without a verdict counts
+  `deploy-done` and `drop`, with no default; see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues).
+  `fix-forward` adds one follow-up slice through the plan gate and moves the item back to Executing; when it
+  merges the item deploys again (forward-only `deploy_fix_forward` event). A run released or expired without a verdict counts
   a stall on each item; at 2 stalls the owner gets a decide ask and the build is not claimed again until it
   is answered or closed. An ask on a deploying item, whether a verdict's, a stall's or the watcher's own
   question, has no ask timeout: past the usual timeout it stays open, the item stays in Deploy waiting on
@@ -4276,8 +4278,8 @@ the same way as on a failed release, with `metronome answer --choice CHOICE FLAG
 `FLAG`) and `choice` on `POST /v1/flags/{id}/resolve`:
 
 - `run-again`: queues the deploy again. A plain answer with no `--choice` means the same, exactly as before.
-- `fix-forward`: accepted as a choice, but it does not add a follow-up slice to a failed deploy yet. It is refused
-  with a conflict and the ask stays open, so the owner picks another choice.
+- `fix-forward`: adds one follow-up slice to the same item and moves the item back to Executing (see
+  [Fixing forward from a failed deploy](#fixing-forward-from-a-failed-deploy)). The text is required.
 - `deploy-done`: records the deploy as done by hand (a `deploy_recorded` event by the chooser, like
   `metronome deploy record`), closes the item's other open asks and finishes the item, or moves it to wait for its
   planned release's sign-off under `release.finish: release`.
@@ -4285,7 +4287,7 @@ the same way as on a failed release, with `metronome answer --choice CHOICE FLAG
 
 No choice is the default. An unanswered failed-deploy ask has no timeout and changes nothing: the item stays in
 Deploy waiting on a person and no watcher can claim it. The text is recorded as the ask's answer, prefixed with the
-choice for `deploy-done` and `drop`. MCP `answer_ask` takes the same `choice` on a failed-deploy ask and refuses one
+choice for `fix-forward`, `deploy-done` and `drop`. MCP `answer_ask` takes the same `choice` on a failed-deploy ask and refuses one
 on any other ask before asking to confirm. In Slack the Answer modal on a failed-deploy ask shows the four choices,
 with none preselected, above the text field. The board's Deploy item shows the plain answer as the next step and
 `metronome answer --choice deploy-done FLAG "TEXT"` as the alternative, with all four choices in the explanation.
@@ -4296,16 +4298,43 @@ raised by a `failed` result: a `needs_person` ask, a stall ask, an ask raised by
 are all refused, and a release choice such as `release-done` on a failed-deploy ask is refused as unknown.
 Failed-release asks keep their own choices and refusals unchanged.
 
-In sign-in mode, `deploy-done` and `drop` (and `fix-forward`, before its conflict) need the same authority as the
+In sign-in mode, `fix-forward`, `deploy-done` and `drop` need the same authority as the
 failed-release choices: the item owner with an active workstream role, a distinct recorded item approver, or an
 instance operator, through the `deploy-choice` permission. Run tokens are refused for every choice, including
 `run-again` and a plain answer through the choice path. An ask addressee without that authority may still answer
 normally or choose `run-again`. Authority is checked before request-ID replay, and an authorized same-request-ID
 retry adds nothing.
 
-No new event type is written. The ask is recognised from the events already in the log: the decide ask raised in
-the same request as a `deploy_reported` event with verdict `failed`. A log written before this change therefore
-replays to the same state, and its open failed-deploy asks accept every choice and every plain answer.
+The ask is recognised from the events already in the log: the decide ask raised in the same request as a
+`deploy_reported` event with verdict `failed`. A log written before failed-deploy choices therefore replays to the
+same state, and its open failed-deploy asks accept every choice and every plain answer. Only `fix-forward` writes a
+new event type, `deploy_fix_forward`.
+
+### Fixing forward from a failed deploy
+
+Fix forward adds exactly one slice to the item (`deploy_fix_forward` event). Its notes carry the deploy result's
+summary, its build, link and evidence links, and the owner's text with the chooser's name. Its title is
+`Fix forward: SUMMARY` and its one criterion is generic: the failure recorded in the slice notes no longer occurs.
+The slice repeats the repository of the item's last merged slice, as a release fix forward does. Fix forward does
+not depend on any recommendation in the deploy result; the owner's text is what the slice records.
+
+The slice goes through the workstream's plan gate at the item's confirmed tier, exactly like a release fix forward.
+When the gate approves automatically at that tier, the slice is queued at once. Otherwise it is proposed as an amend
+with source `fix_forward` and the owner gets an approve ask; approving it queues the slice, and sending it back
+queues an amend plan run. Nothing waits on Backlog intake, refine or a separate plan run.
+
+The item returns to Executing at once: its Deploy status and failed-deploy ask clear, and no deploy watcher can
+claim it. When the new slice merges, the item returns to `deploying` through the normal merge path, the Deploy card
+shows it queued for a watcher again, and the next deploy brief lists every merged PR of the item, including the
+new one. The deploy attempt count carries over, so the brief's `attempts` includes the earlier attempts.
+
+Fix forward is refused with a conflict while the item has an amend in progress, another open ask, or a slice with
+an auto-merge hold or a running attempt, and when the item has no merged slice to take a repository from. The
+same request ID retried adds no second slice; a new request ID after the item has left the failed deploy is
+refused with a conflict.
+
+`deploy_fix_forward` is a forward-only event: an older binary cannot replay a log that contains it. Logs written
+before it replay to identical state.
 
 ### Fixing forward from a failed release
 

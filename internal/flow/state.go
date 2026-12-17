@@ -206,6 +206,8 @@ type Item struct {
 	takeoverSeq      int64
 	planGen          int
 	importOffered    []SliceSpec
+
+	fixedForwardDeployAttempts int
 }
 
 const (
