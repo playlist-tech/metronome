@@ -339,6 +339,10 @@ func TestFeatureFlagDependentsWaitHoldsDependentWorkUntilTheActionReports(t *tes
 		if flow.CodeOf(err) != flow.CodeNoWork {
 			t.Fatalf("a slice was claimed while its feature_flag action was pending: %v", err)
 		}
+		_, err = p.h.eng.Claim(ctx(), "laptop", "", "laptop", "", "I1.1")
+		if flow.CodeOf(err) != flow.CodeConflict || !strings.Contains(err.Error(), "held: waiting for feature_flag FF1 read") {
+			t.Fatalf("the slice was claimed by ID while its feature_flag action was pending: %v", err)
+		}
 		var held flow.Slice
 		p.h.eng.View(func(s *flow.State) { held = s.SliceView("I1.1") })
 		if len(held.WaitsOnItems) != 1 || !strings.Contains(held.WaitsOnItems[0], "feature_flag FF1 read") {

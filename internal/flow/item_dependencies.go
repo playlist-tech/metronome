@@ -141,6 +141,12 @@ func (s *State) blockMessage(sl *Slice, detailed bool) string {
 			hold += "held: waiting for a re-run of the failed checks"
 		}
 	}
+	if run := s.featureFlagHold(sl.ItemID); run != nil {
+		if hold != "" {
+			hold += ", "
+		}
+		hold += "held: " + featureFlagHoldReason(run)
+	}
 	if wait != "" && hold != "" {
 		return wait + ", " + hold
 	}
