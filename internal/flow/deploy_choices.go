@@ -257,6 +257,9 @@ func (d *decider) writeDeployFailureNotes(notes *strings.Builder, rec *DeployRec
 	for _, link := range rec.Evidence {
 		fmt.Fprintf(notes, "Evidence: %s\n", link)
 	}
+	if rec.Recommend != "" {
+		fmt.Fprintf(notes, "Deploy watcher's recommendation (%s): %s\n", rec.Recommend, rec.RecommendReason)
+	}
 	fmt.Fprintf(notes, "Owner's text (%s): %s\n", d.actor, text)
 }
 

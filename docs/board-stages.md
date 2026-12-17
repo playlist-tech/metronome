@@ -210,6 +210,11 @@ and keeps holding it, the line adds how long the ask has waited and "parked afte
 it is answered"; the card shows no slots, and the line goes away once the ask is answered or closes because the
 criteria or plan changed.
 
+An item waiting on a timed-out answer ask raised during planning or an amend is parked the same way: it leaves
+Plan, keeps its place at the front of its queue, and cannot be claimed. Its ask stays open in the inbox and
+the board's ask list with how long it has waited, marked as parked after the ask timed out, until it is
+answered or the criteria or plan change.
+
 Deploy and Release statuses use one vocabulary: in progress, queued, waiting, needs a person, failed and done, with a
 line of text, who acts, and an "Open ↗" link to the pipeline or rollout run when there is one. Waiting is never
 shown as failed:
@@ -218,7 +223,8 @@ shown as failed:
   "waiting" with "Waiting until TIME: SUMMARY", and its `deploy` status on `/v1/board` has state `waiting`. A
   failed verdict shows "failed" (state `failed`). A deploy merged and not yet checked by a watcher stays "queued".
 - A release that waits for its owner's sign-off shows "waiting for sign-off". Its status on `/v1/board` keeps
-  state `needs-person`, since the sign-off is a person's to give; a release report has no waiting outcome, so
+  state `needs-person`, since the sign-off is a person's to give. A release whose run reported `waiting` stays in
+  Release with its `release_wait` line, "Release is waiting; it can be claimed again from TIME", never "failed";
   only a failed rollout shows "failed".
 
 ## Done

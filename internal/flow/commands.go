@@ -711,7 +711,7 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 				if workstream != "" && candidate.Workstream != workstream {
 					continue
 				}
-				if d.s.needsRefine(candidate) {
+				if d.s.needsRefine(candidate) || d.s.itemAskHeld(candidate) {
 					continue
 				}
 				if err := fits(candidate); err != nil {
@@ -742,6 +742,9 @@ func (e *Engine) StartPlanExpected(ctx context.Context, actor, requestID, workst
 			}
 			if it.Status != ItemReady && !it.waitsForPlan() {
 				return fail(CodeConflict, "item %s is %s, not ready", it.ID, it.Status)
+			}
+			if ask := d.s.itemHoldingAsk(it); ask != nil {
+				return fail(CodeConflict, "item %s waits on ask %s", it.ID, ask.ID)
 			}
 			if d.s.needsRefine(it) && it.Status == ItemReady {
 				return fail(CodeConflict, "item %s is refined before planning in workstream %s: metronome refine start %s", it.ID, it.Workstream, it.ID)
@@ -1348,6 +1351,7 @@ func (d *decider) resolveFlag(f *Flag, answer, owner string) error {
 		}
 	}
 	d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: answer, Resolution: flagAnswered, Owner: owner})
+	d.sendBackMissingBranch(f)
 	return nil
 }
 
@@ -2591,6 +2595,7 @@ func (d *decider) approve(sl *Slice, headSHA, by string, kinds ...string) bool {
 
 func (d *decider) tick() {
 	d.tickBaseRed()
+	d.tickBranchMissing()
 	d.raiseReworkStops()
 	for _, sl := range sortedSlices(d.s) {
 		if ask := sl.TriageAsk; ask != nil && !ask.Closed && ((sl.Status != SliceApproved && sl.Status != SlicePROpen) || !sl.MatchesPR(ask.Repo, ask.Number) || sl.PR.HeadSHA != ask.HeadSHA) {
@@ -2629,6 +2634,39 @@ func (d *decider) tick() {
 			d.closeAmendAsks(it, "closed: the amend was parked")
 			d.emit(EvAmendParked, amendConfirmation{ItemID: it.ID, Reason: reason})
 		}
+	}
+	heldSupersededRun := func(it *Item) *Run {
+		if parked[it.ID] || it.Status != ItemExecuting || it.Amend == nil || !it.HoldsPlan {
+			return nil
+		}
+		if run := d.s.Runs[it.PlanRunID]; run != nil && d.now.Before(run.LeaseUntil) {
+			return run
+		}
+		return nil
+	}
+	parkItemHeld := func(it *Item, f *Flag) {
+		if !parked[it.ID] {
+			if run := heldSupersededRun(it); run != nil {
+				d.emit(EvRunClosed, runClosed{RunID: run.ID, Reason: CloseSuperseded})
+			}
+			parked[it.ID] = true
+			// The held ask stays open; any other ask on the item goes with the parked work.
+			for _, other := range d.s.openFlagsFor(f.Subject) {
+				if other.ID == f.ID || d.s.itemAskHolds(other, d.now) || other.UnconfirmedRemote != nil || other.DroppedPR != nil || d.closedFlags[other.ID] {
+					continue
+				}
+				if it.Amend != nil && it.AutoApproval != nil && it.AutoApproval.NoticeID == other.ID {
+					continue
+				}
+				d.markClosed(other.ID)
+				d.emit(EvFlagResolved, flagResolved{FlagID: other.ID, Answer: itemParkedAnswer, Resolution: flagClosedWithoutAnswer})
+			}
+		}
+		if it.Amend != nil {
+			d.emit(EvAmendParkedHeld, amendParkedHeld{amendConfirmation: amendConfirmation{ItemID: it.ID, Reason: "an amend ask timed out"}, FlagID: f.ID})
+			return
+		}
+		d.emit(EvItemParkedHeld, itemParkedHeld{ItemID: it.ID, FlagID: f.ID})
 	}
 	parkAs := func(sl *Slice, event string, payload any) {
 		if !parked[sl.ID] && !d.remoteHoldPending(Subject{Kind: SubjectSlice, ID: sl.ID}) {
@@ -2724,6 +2762,14 @@ func (d *decider) tick() {
 		if sl := d.s.Slices[f.Subject.ID]; f.Subject.Kind == SubjectSlice && sl != nil && sl.Status == SliceFlagged && !d.s.askBasisMoved(f) {
 			parkHeld(sl, f)
 			continue
+		}
+		if f.Subject.Kind == SubjectItem && d.s.itemAskParksHeld(f) && !d.remoteHoldPending(f.Subject) {
+			it := d.s.Items[f.Subject.ID]
+			// Superseding a run whose remote task is pending must keep the Plan slot until it is confirmed, so the ask times out instead.
+			if run := heldSupersededRun(it); run == nil || !d.needsRemoteHold(run, runClosed{RunID: run.ID, Reason: CloseSuperseded}) {
+				parkItemHeld(it, f)
+				continue
+			}
 		}
 		d.markClosed(f.ID)
 		d.emit(EvFlagTimedOut, flagRef{FlagID: f.ID})

@@ -177,6 +177,7 @@ func (e *Engine) AnswerSlackAskChoice(ctx context.Context, actor, flagID string,
 		if triage {
 			d.emit(EvTriageAskCleared, TriageAskRequest{SliceID: sl.ID, TriageAsk: *sl.TriageAsk})
 		}
+		d.sendBackMissingBranch(f)
 	} else if deploy {
 		if !d.s.isDeployFailureAsk(flagID) {
 			return Result{}, fail(CodeConflict, "flag %s has no failed deploy waiting for a decision", flagID)

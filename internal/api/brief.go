@@ -142,6 +142,8 @@ type BriefHistory struct {
 	FailedHead           string               `json:"failed_head"`
 	ChangesRequestedBy   string               `json:"changes_requested_by"`
 	PreviousRun          string               `json:"previous_run"`
+	GiveUpReason         string               `json:"give_up_reason"`
+	ActNext              string               `json:"act_next"`
 	Branch               string               `json:"branch"`
 	PR                   *BriefPR             `json:"pr"`
 	Asks                 []BriefAsk           `json:"asks"`
@@ -175,6 +177,7 @@ func newBriefHistory(snapshot flow.SliceHistory) BriefHistory {
 	history := BriefHistory{AutoMergeVetoReason: snapshot.AutoMergeVetoReason, Reason: snapshot.Reason, Rework: snapshot.Rework, ReworkReason: snapshot.ReworkReason,
 		FailedHead: snapshot.FailedHead, ChangesRequestedBy: snapshot.ChangesRequestedBy,
 		PreviousRun: snapshot.PreviousRun, Branch: snapshot.Branch, Asks: []BriefAsk{}, Handoff: snapshot.Handoff}
+	history.GiveUpReason, history.ActNext = flow.DisplayGiveUpReason(snapshot.GiveUpReason), snapshot.ActNext
 	history.ReviewTrigger, history.ReworkBy = snapshot.ReviewTrigger, snapshot.ReworkBy
 	history.RunnerNotes = append([]flow.ReviewComment{}, snapshot.RunnerNotes...)
 	history.ReviewComments = append([]flow.ReviewComment{}, snapshot.ReviewComments...)

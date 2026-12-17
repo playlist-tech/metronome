@@ -9,7 +9,7 @@ type EventData = Partial<CriteriaChange> & {
   flag_id?: string; head_sha?: string; item_id?: string; note?: string; notice_id?: string; outcome?: string;
   owner?: string; previous?: string; publisher?: string; question?: string; reason?: string; repo?: string;
   run_id?: string; runner?: string; runner_id?: string; signoff?: boolean; slice_id?: string; source?: string;
-  summary?: string; trigger?: string; workstream?: string;
+  summary?: string; trigger?: string; workstream?: string; wake_at?: string;
   subject?: Subject; flags?: string[]; groups?: string[]; slices?: unknown[]; slice_ids?: string[];
   gate?: Gate; limits?: Record<string, number>; success?: boolean; number?: number; plan_auto_start?: boolean;
   tier?: number; confirmed_tier?: number; decision?: { outcome?: string }; items?: string[]; dropped_slices?: string[]; stage?: string; rule?: StageSkipRule; criterion?: string; evidence?: string;
@@ -88,7 +88,10 @@ export function eventSentence(event: BoardEvent, lookup: Lookup) {
       case 'item_awaits_release': text = `${name} is awaiting release`; break;
       case 'release_slot_taken': text = `${name} took a Release slot`; break;
       case 'release_claimed': text = `${data.runner_id} claimed ${name} for release as run ${run}`; break;
-      case 'release_reported': text = data.outcome === 'failed' ? `Release of ${name} failed: ${data.reason}` : `${actor} reported release of ${name}: ${data.summary}`; break;
+      case 'release_reported': text = data.outcome === 'failed' ? `Release of ${name} failed: ${data.reason}`
+        : data.outcome === 'waiting' ? `${actor} reported release of ${name} waiting${data.wake_at ? ` until ${data.wake_at}` : ''}${data.summary ? `: ${data.summary}` : ''}`
+        : data.outcome === 'needs_person' ? `${actor} reported release of ${name} needs a person: ${data.ask}`
+        : `${actor} reported release of ${name}: ${data.summary}`; break;
       case 'item_dropped': text = `${actor} dropped ${name}${data.dropped_slices?.length ? `; dropped slices: ${data.dropped_slices.join(', ')}` : ''}`; break;
       case 'item_done': text = `${name} is done`; break;
       case 'criterion_evidence_recorded': if (data.criterion && data.evidence) text = `${actor} recorded ${data.source ?? ''} evidence for ${name} criterion “${data.criterion}”: ${data.evidence}`; break;
