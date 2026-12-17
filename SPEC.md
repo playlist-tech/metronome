@@ -3118,6 +3118,12 @@ Both models run at the same time through one claim protocol.
 
 - Cloud runners are dispatched work when the orchestrator claims a free slot on their behalf. Local runners pull work from the engineer's own agent tool.
 - Claim protocol calls: claim (checks the stage WIP limit, grants a lease with a runner id, takes a slot), get_context (returns the context bundle), heartbeat (renews the lease and records progress), flag (sets needs-human with an ask type and question, the slot is kept), submit (links the branch or PR and evidence, moves the item toward Test), release (ends the run on abandon; the slice's slots are freed only when it parks).
+- `metronome run` and `dispatch` give execute, plan, refine and release commands `METRONOME_ASK_FILE`, an
+  initially empty file for one `{"ask","question","owner"}` object. When the command succeeds having written
+  only that file, the wrapper raises the ask through the run's flag call as the original claimant, so the
+  run closes as flagged exactly as after `metronome ask --run`. A malformed, oversized or credential-bearing
+  file, or one written together with a branch, plan, refine decision or release report, is refused and the
+  run is dropped without an ask; an ask for a closed run records nothing.
 - Execution claims skip held slices. An explicit slice claim conflicts and names the open holds and their
   owners. `no_work` lists held slices as `I1.2 held: F4 waiting on pat`.
 - Keeping the tracker current: state comes from runner reports (proposals only), from git and GitHub events (a branch name or a Work-Item commit trailer ties a PR to an item, and PR opened, CI results, and review events move the item), and from leases and timers (a missed heartbeat expires the lease and the slice becomes stalled, as defined in section 4).
@@ -3134,7 +3140,9 @@ Both models run at the same time through one claim protocol.
   issuing a new run token. A resumed planning result is proposed on the original run with claimant provenance,
   without automatic approval or an extra plan revision. A resumed release result uses the original run and
   claimant provenance; a sign-off owner must be distinct from the claimant and reporter. The host status
-  command has no run token and cannot ask on the run; the remote agent can still ask with the original token.
+  command has no run token; it asks on the run by writing the question to `METRONOME_ASK_FILE`, which the
+  wrapper raises on the original run with claimant provenance, closing it as flagged without counting a
+  dispatcher failure. The remote agent can still ask with the original token.
   A superseded run cannot record a late result,
   and counts as a dispatcher failure if already adopted. Unmatched runs expire normally. Removing
   a stored dispatcher releases its recorded runs in the tracker transaction and names the remote task in each
