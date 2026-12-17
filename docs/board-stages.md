@@ -274,7 +274,8 @@ shown as failed:
 - The Done column card and the Done page show the basis as "Merged only", "Confirmed by a person" or "Verified by
   a runner", and a drop shows none. Who signed off is shown on its own, as "Signed off by NAME" on the card and
   in the Signed off by column on the page, from `released.signed_off_by`; it is never part of the basis label or
-  of how it finished. A release a runner verified and a person then signed off reads "Verified by a runner" and
+  of how it finished. The evidence link a person sent with the sign-off is its own value too, `released.signoff_link`
+  on the entry and `finish_signoff_link` beside `finish_signed_off_by` on the item, and never changes the basis. A release a runner verified and a person then signed off reads "Verified by a runner" and
   "Signed off by NAME".
 
 ## Finishing from the board
@@ -304,7 +305,8 @@ deployed buttons open the same confirmation.
 On real data, confirming acts as the signed-in person through the same routes, and the same permission checks, as
 the CLI and MCP: a release is signed off with `POST /v1/releases/{id}/signoff` and the note, and a deploy is recorded
 with `POST /v1/items/{id}/deploy-done`, sending a note that is a single `http(s)` URL as the deploy link and any other
-note as the note. On success the card moves to Done. A refusal, such as a person who is not the release owner, shows
+note as the note. Both routes also take an optional evidence `link`, an absolute `http(s)` URL without credentials;
+the board sends none for a release sign-off. On success the card moves to Done. A refusal, such as a person who is not the release owner, shows
 the server's reason followed by "Nothing changed.", and the board does not change. Without a board session,
 confirming a sign-off says to sign in and changes nothing. See [authentication](authentication.md#permission-matrix).
 

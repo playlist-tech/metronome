@@ -2282,7 +2282,7 @@ func (s *State) apply(e Event) error {
 		it.Status, it.HoldsRelease, it.SliceReleaseSlot = ItemDone, false, false
 		it.Finish = &ItemFinish{At: e.At, How: FinishReleased, By: p.By, Release: p.RunID}
 		if p.Signoff != "" || p.RunID == "" {
-			it.Finish.SignedOffBy = p.By
+			it.Finish.SignedOffBy, it.Finish.SignoffLink = p.By, p.SignoffLink
 		}
 		it.ReleaseSignoff, it.ReleaseFailure, it.ReleaseWake = "", "", time.Time{}
 		it.ReleaseVerified = false

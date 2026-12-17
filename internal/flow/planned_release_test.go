@@ -135,14 +135,14 @@ func TestSignOffFinishesEveryItemInTheRelease(t *testing.T) {
 	}
 	h.sharedRelease(checkoutRollout, "I1", "I2", "I3")
 	h.ok(h.eng.Tick(ctx()))
-	if _, err := h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""); flow.CodeOf(err) != flow.CodeConflict {
+	if _, err := h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", "", ""); flow.CodeOf(err) != flow.CodeConflict {
 		t.Fatalf("sign-off before the rollout completes: %v", err)
 	}
 	h.rolloutThroughStep(3)
 	before := h.eng.LastSeq()
-	result, err := h.eng.SignOffPlannedRelease(ctx(), "pat", "", "REL1", "")
+	result, err := h.eng.SignOffPlannedRelease(ctx(), "pat", "", "REL1", "", "")
 	h.wantForbiddenWrite(before, result, err)
-	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", "conversion is up"))
+	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", "conversion is up", ""))
 	for _, id := range []string{"I1", "I2", "I3"} {
 		h.wantDone(id)
 	}
@@ -601,7 +601,7 @@ func TestSignOffDoesNotHandSlotsToItemsItFinishes(t *testing.T) {
 	}
 	h.sharedRelease(nil, "I1", "I2")
 	h.ok(h.eng.Tick(ctx()))
-	h.ok(h.eng.SignOffPlannedRelease(ctx(), "operator", "", "REL1", ""))
+	h.ok(h.eng.SignOffPlannedRelease(ctx(), "operator", "", "REL1", "", ""))
 	for _, id := range []string{"I1", "I2"} {
 		if it := h.item(id); it.Status != flow.ItemDone || it.HoldsRelease {
 			t.Fatalf("%s = %s holds=%t after sign-off", id, it.Status, it.HoldsRelease)
@@ -707,7 +707,7 @@ func TestSignOffDoesNotFinishAnItemInItsOwnReleaseForANonOwner(t *testing.T) {
 	h.sharedRelease(nil, "I1", "I2")
 	h.ok(h.eng.Tick(ctx()))
 	before := h.eng.LastSeq()
-	result, err := h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", "")
+	result, err := h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", "", "")
 	h.wantForbiddenWrite(before, result, err)
 	if !strings.Contains(err.Error(), "I1") || !strings.Contains(err.Error(), "I2") {
 		t.Fatalf("the refusal does not name the members the release owner may not finish: %v", err)
@@ -720,7 +720,7 @@ func TestSignOffDoesNotFinishAnItemInItsOwnReleaseForANonOwner(t *testing.T) {
 	h.ok(h.eng.ReleaseDone(ctx(), "pat", "", "I1"))
 	h.ok(h.eng.ReleaseDone(ctx(), "pat", "", "I2"))
 	h.ok(h.eng.Tick(ctx()))
-	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""))
+	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", "", ""))
 	if r := h.release("REL1"); r.Status != flow.PlannedReleaseDone {
 		t.Fatalf("release = %s, want done", r.Status)
 	}
@@ -776,7 +776,7 @@ func TestSwitchingToFinishAtReleaseDoesNotWedgeAMemberInItsOwnRelease(t *testing
 		t.Fatalf("a member that has not reached Release was finished by hand: %v", err)
 	}
 	h.ok(h.eng.Tick(ctx()))
-	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""))
+	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", "", ""))
 	h.wantDone("I2")
 }
 
@@ -1002,7 +1002,7 @@ func TestFinishAtReleaseSendsMembersThroughDeploy(t *testing.T) {
 	if r := h.release("REL1"); r.Status != flow.PlannedReleasePlanned {
 		t.Fatalf("release = %s while I1 is deploying", r.Status)
 	}
-	if _, err := h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""); flow.CodeOf(err) != flow.CodeConflict {
+	if _, err := h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", "", ""); flow.CodeOf(err) != flow.CodeConflict {
 		t.Fatalf("sign-off while a member is deploying: %v", err)
 	}
 	h.reportDeploy(deployedBuild)
@@ -1013,7 +1013,7 @@ func TestFinishAtReleaseSendsMembersThroughDeploy(t *testing.T) {
 	if r := h.release("REL1"); r.Status != flow.PlannedReleaseRolledOut {
 		t.Fatalf("release = %s once I1 deployed", r.Status)
 	}
-	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""))
+	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", "", ""))
 	h.wantDone("I1")
 }
 

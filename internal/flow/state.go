@@ -192,6 +192,8 @@ type Item struct {
 	AddedAt             time.Time           `json:"added_at"`
 	Finish              *ItemFinish         `json:"-"`
 	FinishBasis         string              `json:"finish_basis,omitempty"`
+	FinishSignedOffBy   string              `json:"finish_signed_off_by,omitempty"`
+	FinishSignoffLink   string              `json:"finish_signoff_link,omitempty"`
 
 	ProposalRevision int64 `json:"proposal_revision,omitempty"`
 	ApprovedRevision int64 `json:"-"`
@@ -296,6 +298,7 @@ type ItemFinish struct {
 	By          string    `json:"by,omitempty"`
 	Release     string    `json:"release,omitempty"`
 	SignedOffBy string    `json:"signed_off_by,omitempty"`
+	SignoffLink string    `json:"signoff_link,omitempty"`
 	Reason      string    `json:"reason,omitempty"`
 }
 

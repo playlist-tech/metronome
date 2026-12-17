@@ -1276,7 +1276,7 @@ func signedOffAfter(t *testing.T, beforeSignOff func(*harness, flow.ReleaseClaim
 	h.rolloutThroughStep(3)
 	claim, scoped := h.claimSliceRelease("")
 	beforeSignOff(h, claim, scoped)
-	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", ""))
+	h.ok(h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", "", ""))
 	h.wantDone("I1")
 	return h, claim, scoped
 }

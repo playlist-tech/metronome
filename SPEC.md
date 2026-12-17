@@ -324,7 +324,10 @@ merge requirement.
   including one from clearing an override, fills in the settings command's commit.
   Once all PRs merge, a local or remote runner can claim an item holding a slot with a renewable lease
   and report a release with evidence or a failure with a reason. Success needs a separate owner's sign-off
-  at tiers 2 and 3; opted-in lower tiers finish on a successful report. Failures, drops and expired
+  at tiers 2 and 3; opted-in lower tiers finish on a successful report. The owner signs off by answering the
+  verify ask through `POST /v1/flags/{id}/resolve`, which takes an optional evidence `link` beside the answer:
+  an absolute `http(s)` URL without credentials of at most 500 bytes, checked like a deploy link. A malformed link, or a link sent on any ask that is not a release sign-off or together
+  with a `choice`, is refused as invalid and changes nothing; omitting it signs off exactly as before. Failures, drops and expired
   leases leave the item holding its slot. A runner stopped at a gate it cannot pass, such as a manual approval,
   reports one of two more outcomes, which mirror Deploy's `waiting` and `needs_person` verdicts and reuse their
   rules. `waiting` carries a wake condition with exactly one of `at` (a time) and `after` (a delay), which must
@@ -451,7 +454,9 @@ merge requirement.
     frees any Release slot it holds, wakes no further step, is never paused as stalled, files no flag cleanup, and
     can no longer be joined or signed off. `GET /v1/releases` still lists it with that status.
   - When the rollout completes the release waits for its owner, or an instance operator, to
-    `POST /v1/releases/{id}/signoff` with an optional note. Sign-off finishes every deployed member that is
+    `POST /v1/releases/{id}/signoff` with an optional note and an optional evidence `link`, an absolute `http(s)` URL without credentials of at most 500 bytes, checked like a deploy link;
+    a malformed link is refused as invalid and signs nothing off, and omitting it changes nothing else. The
+    release keeps the link as `signoff_link` beside `signed_off_by` and `signoff_note`. Sign-off finishes every deployed member that is
     not yet done with a `release_done` event naming the release, superseding any open item-level release run
     and closing the member's open asks. A member that is in item-level Release (releasing, or with an open release
     sign-off ask) is finished only if the signing actor could finish it by hand: an instance operator, the open
@@ -518,7 +523,9 @@ merge requirement.
   as the adapter with the credentials that command declares (GitHub App owner and permissions, and
   params). The item owner, a distinct recorded approver or an operator can record a deploy run by hand,
   with an optional link, through `POST /v1/items/{id}/deploy-done`, `metronome deploy record` and MCP
-  `record_deploy`; that takes only that item out of an open build run, which stays open for the others. A
+  `record_deploy`. The link is an absolute `http(s)` URL without credentials of at most 500 bytes; any other link
+  is refused as invalid and records nothing, and omitting it changes nothing else about the finish. Recording
+  the deploy takes only that item out of an open build run, which stays open for the others. A
   signed-in person can record it from the full-stage board too, through the same route and permission check
   (see [Finishing from the board](docs/board-stages.md#finishing-from-the-board)). An item finishes when its deploy succeeds, unless it is in a planned release under
   `release.finish: release`; then it waits for that release's sign-off. `/v1/board` carries each deploying item's status in the board's `StageStatus` shape, which the
@@ -826,8 +833,8 @@ and `q` (case-insensitive text matched against the item's ID, ref, title and own
 run and drop reason) filter before paging, so they apply across pages; any other `how` or `basis` is refused with 400.
 `total` counts every finish in the window and `matching` counts those that pass the filters. Each entry carries the
 item as `/v1/board` shows it, `at`, `how`, `basis`, `by`, and either `released` (`run`, the release run when there is
-one, and `signed_off_by`, the person who signed it off or finished it by hand, absent when the run's report finished
-it with no sign-off asked) or `dropped` (`by` and `reason`). An item is merged when it finishes on its last merge with
+one, `signed_off_by`, the person who signed it off or finished it by hand, absent when the run's report finished
+it with no sign-off asked, and `signoff_link`, the evidence link sent with the sign-off, absent when none was) or `dropped` (`by` and `reason`). An item is merged when it finishes on its last merge with
 no recorded deploy, deployed only when a recorded deploy finished it (a deploy watcher's done verdict or a deploy
 recorded by hand), released when its release finishes by sign-off, report or by hand or, under the per-slice release
 gate, when it finishes on its last merge with no recorded deploy after its release slices were released, and dropped when its last
@@ -844,12 +851,16 @@ item release, rests on its released slices that were not dropped: `verified-by-r
 report outcome was `released`, and `confirmed-by-person` when a person finished any of them by hand after a failed or
 missing report. Otherwise it is `merged-only`. `basis` is separate from `how` (which stage
 finished the item) and from `signed_off_by` (who signed): it never names a person, and a release a runner verified
-and a person then signed off has `basis` `verified-by-runner` and `signed_off_by` set. Items on `/v1/board` carry the
-same value as `finish_basis`, from the same derivation, and `metronome finished` prints the served value without
+and a person then signed off has `basis` `verified-by-runner` and `signed_off_by` set. The sign-off's evidence link
+is likewise its own value and never changes `basis`: a person's link does not make a finish `verified-by-runner`.
+Items on `/v1/board` carry the same values as `finish_basis`, `finish_signed_off_by` and `finish_signoff_link`, from the same derivation, and `metronome finished` prints the served value without
 reclassifying it. The finish is recorded from the event that finished the item, and `how` and `basis` are derived
 when read from the item's finish, deploy record, last release report and its slices' last release reports, which no event field adds to, so replaying
 an unchanged log rebuilds the same values. A release report recorded before reports carried an evidence link is
-classified by its outcome alone. Drops recorded before drop events carried a reason show no reason.
+classified by its outcome alone. Drops recorded before drop events carried a reason show no reason. The sign-off
+link is recorded forward only, on the `release_done` event (`signoff_link`) and on `planned_release_signed_off`
+(`link`), and applied from them on replay: a sign-off recorded before those events carried a link replays to the
+same state with no link.
 
 The board's Done column and Done page read this endpoint. They show how it finished ("Merged", never "Deployed",
 for a merge-only finish; "Deployed"; "Released with RUN" or "Released"; or "Dropped by NAME · REASON"), the basis
