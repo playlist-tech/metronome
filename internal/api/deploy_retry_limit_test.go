@@ -48,7 +48,7 @@ func TestRepeatedFailedDeployWithdrawsRunAgainRoute(t *testing.T) {
 				t.Fatal(err)
 			}
 			index := slices.IndexFunc(board.Items, func(it flow.Item) bool { return it.ID == "I1" })
-			if index < 0 || !slices.Equal(board.Items[index].DeployChoices, []string{flow.DeployChoiceFixForward, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop}) {
+			if index < 0 || !slices.Equal(board.Items[index].DeployChoices, []string{flow.DeployChoiceFixForward, flow.DeployChoiceRevert, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop}) {
 				t.Fatal(board.Items)
 			}
 			before := eng.LastSeq()

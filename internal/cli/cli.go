@@ -266,7 +266,8 @@ People:
   handoff take-back H             restore the previous assignments from handoff H
   owner ITEM WHO                  change an item's owner (current owner or instance operator); open asks to the old owner move
   answer [--choice CHOICE] FLAG TEXT   CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
-                                CHOICE (failed-deploy asks): run-again, fix-forward, deploy-done, drop
+                                CHOICE (failed-deploy asks): run-again, fix-forward, revert, deploy-done, drop
+                                revert adds one slice that reverts the item's merged pull requests
   slice retry SLICE_ID --reason TEXT  lift a timed-out answer ask's hold on a parked slice (item owner or operator)
   proposal answer FLAG TEXT [--note TEXT]
   proposal approve-plan ITEM [--tier N] [--note TEXT]
@@ -282,6 +283,9 @@ People:
   deploy report --run RUN --file RESULT.json               report the deploy watcher's structured result
   deploy watch --runner R [--workstream W] -- COMMAND...   claim a build, run an adapter command, report its result
   deploy record ITEM [--link URL] [--note TEXT]            record a deploy you ran by hand
+  deploy fix ITEM --reason TEXT [--revert]                 on a failed deploy, add a fix-forward slice, or with
+                                  --revert a slice that reverts the item's merged pull requests
+                                  (global --request-id makes a retry safe)
   release fix ITEM --reason TEXT  fix forward from a failed release: add a follow-up slice to the item
                                   (global --request-id makes a retry safe)
 
