@@ -683,3 +683,31 @@ func TestWithdrawnApprovalDoesNotResurrectSupersededChangeRequest(t *testing.T) 
 		t.Fatal(actions, notes)
 	}
 }
+
+func TestReconcileSurfacesAReportedHeadThatDiffersFromTheProviderHead(t *testing.T) {
+	reported := strings.Repeat("ab", 20)
+	cases := []struct {
+		name     string
+		reported string
+		observed string
+		note     bool
+	}{
+		{"matching head", reported, strings.ToUpper(reported), false},
+		{"different head", reported, strings.Repeat("cd", 20), true},
+		{"no reported head", "", strings.Repeat("cd", 20), false},
+		{"provider head not yet known", reported, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sl := submitted()
+			sl.SubmittedHead = tc.reported
+			actions, notes := Reconcile(sl, open(tc.observed, ChecksPending))
+			if tc.note != (len(notes) == 1 && strings.Contains(notes[0], "the run reported head")) || (!tc.note && len(notes) != 0) {
+				t.Fatalf("notes %q", notes)
+			}
+			if tc.observed != "" && (len(actions) == 0 || actions[0].Event != "pr-opened") {
+				t.Fatalf("actions %v", actions)
+			}
+		})
+	}
+}

@@ -1666,7 +1666,7 @@ func (e *Engine) SubmitHeadWithConfirmation(ctx context.Context, actor, requestI
 		if branch == "" {
 			return fail(CodeInvalid, "submit needs the branch the work will be shipped to")
 		}
-		if head != "" && !validHeadSHA(head) {
+		if head != "" && !ValidHeadSHA(head) {
 			return fail(CodeInvalid, "submit head must be a full commit SHA in hexadecimal")
 		}
 		if HoldsRunToken(branch) {
@@ -1730,6 +1730,11 @@ func (e *Engine) SubmitHeadWithConfirmation(ctx context.Context, actor, requestI
 		}
 		if (r.History.ReviewTrigger != "" || baseRework(r.History.ReworkReason) || r.History.ReworkReason == ResumeAutoMergeVeto) && r.History.Branch != "" && branch != r.History.Branch {
 			return fail(CodeConflict, "rework must be submitted on the recorded PR branch")
+		}
+		if head != "" && len(pending.Comments) == 0 && sl.Rework && checksRework(sl.ReworkReason) && strings.EqualFold(head, sl.FailedHead) {
+			d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseReleased, RemoteTerminated: confirmedDispatcherTermination(ctx, r, remoteTerminated, false)})
+			d.note("run %s reported %s, the commit whose required checks already failed, so no new commit was pushed; the rework loop guard holds slice %s instead of returning it to review", r.ID, shortSHA(head), r.SliceID)
+			return nil
 		}
 		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseSubmitted, Branch: branch, Head: head, RemoteTerminated: confirmedDispatcherTermination(ctx, r, remoteTerminated, false)})
 		if len(pending.Comments) > 0 {
@@ -2844,7 +2849,7 @@ func sortedFlags(s *State) []*Flag {
 	return out
 }
 
-func validHeadSHA(head string) bool {
+func ValidHeadSHA(head string) bool {
 	if len(head) != 40 && len(head) != 64 {
 		return false
 	}

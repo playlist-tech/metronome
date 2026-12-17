@@ -675,6 +675,8 @@ a successful read proving changed state still prevents them. Fail-safe merge-ask
 further board read: the tracker conditions them on the recorded PR head and ask ID. These checks preserve a read-to-action window;
 they do not make the action atomic with tracker changes.
 
+**Reporting the pushed commit.** An execute run, including a remote adapter, can write the full hexadecimal SHA of the commit it pushed to `METRONOME_HEAD_FILE`, beside the branch name in `METRONOME_BRANCH_FILE`. `metronome run` recreates the file empty for every attempt, so a value from an earlier run is never reused, and removes it with the run's temporary directory; plan, release and refine runs get no such variable. When the file holds a value and a branch is submitted, `metronome run` submits it exactly as `metronome submit --head` does, and the slice records it as its submitted head. A value that is not a full commit SHA is refused with a message and not submitted; the branch is still submitted on its own. An empty or missing file submits the branch alone, as before, so an adapter that never writes it needs no change. When the head the run reported differs from the head GitHub shows for the branch's PR, the poll reports a note naming both; nothing is asserted until GitHub's head is observed. When a rework run for failed checks reports the very head whose checks failed, no commit was pushed: the submission is treated as the run ending without a new commit, so the rework loop guard below applies at once and the slice is not returned to review. A submission that carries review replies is handled as a normal submission. A log written before this behaviour replays to the same state.
+
 **Rework loop guard.** When a rework run for failed checks ends without a new commit and the required checks are still red at the same head, Metronome does not offer rework again: the slice is held from claims as soon as the run is released or its lease expires, until the guard records its decision for that run (or green checks are recorded at the head), and the claim refusal names the rework loop guard. Draft PRs are guarded the same way. If the poller reads the held head's required checks and none fails any more, it releases the hold so rework is claimable again, even when the slice stays waiting for rework (for example after-approval rework that a conflict keeps from returning to review); while those checks are still running the slice stays held. A run released by `metronome handoff --release-running` is not counted: the handoff target can claim it at once, even when that run reached `merge.rework_run_cap` or the rework budget, because continuing it starts no new rework run. The handoff target's own run is counted as usual when it ends, including on lease expiry. The provider reports the failing required checks and whether they can be rerun; the tracker decides. If the failed required Actions runs can be rerun and this head has not been rerun yet, it reruns them once and holds the slice. A repeat failure at that head, or no new result within 15 minutes, releases the hold and rework queues as before. The hold is also released when the slice leaves that rework, for example when the rerun goes green and the slice returns to review, so a later changes-requested or after-approval rework at the same head is claimable. If a rerun is not possible (a failing required check is not an Actions run, or no required Actions run exists), or the one rerun is spent, it raises a `decide` ask to the item owner naming the failing required checks, once per no-commit run; the slice stays held while that ask is open, and the ask has no answer timeout. The stall timeout does not park a slice the guard holds (no decision recorded yet, or its rerun in flight), because parking would free another no-commit run at the unchanged red head; once an ask is raised the slice may park as usual and the open ask still holds it. If the PR is closed or merged while the slice is held, no decision can follow, so the guard releases the hold and the stall timeout parks the slice as usual. Answering lets one more rework run start; if that run also ends without a new commit on the same red head, the slice is held again and a fresh ask is raised. A run that pushes a new head whose required checks are still red, then drops or lets its lease expire, is guarded the same way at that new head: Metronome records a new rework head only once it is green, so the guard acts on the head GitHub reports and reruns, asks or releases there rather than leaving the slice held with nothing to decide. If a person pushes a different head while the guard's rerun is in flight, the rerun no longer describes the live head: the guard releases the hold at once, and the pushed head triggers no further rerun or ask. If the required set or rerun capability cannot be read, nothing fires, the slice stays held and the poll notice reports the incomplete read.
 
 If recording an attempt fails, the poller does not call GitHub. It retries an unrecorded attempt with the same
@@ -1551,6 +1553,7 @@ tokens with a fresh scoped App token. This is an inheritance rule, not same-UID 
 | `METRONOME_TASK` | In a remote status command, the task reference printed by the submit command. |
 | `METRONOME_BRIEF` | Absolute path to a file containing the same JSON as `next --json`. |
 | `METRONOME_BRANCH_FILE` | Execute only: absolute path to an initially empty file for the branch name. |
+| `METRONOME_HEAD_FILE` | Execute only: absolute path to an initially empty file for the commit the run pushed. Optional; see [Reporting the pushed commit](#reporting-the-pushed-commit). |
 | `METRONOME_SUMMARY_FILE` | Execute only: write optional plain text into this initially empty file for the PR body. Write in place, rather than replacing the file. |
 | `METRONOME_REPLIES_FILE` | Execute only: absolute path to an initially empty file for the JSON review replies. |
 | `METRONOME_URL` | Service URL in effect. |
@@ -2343,7 +2346,7 @@ Without an ask or a proposal, empty output or a nonzero exit drops the run.
 The [slice brief](#claiming) contains `claim`, `slice`, `item`, `decisions`, and `history`. Follow the
 recorded decisions like answered asks. The command gets
 `METRONOME_STAGE=execute`, `METRONOME_ITEM_ID`, `METRONOME_SLICE_ID`, `METRONOME_BRANCH_FILE`,
-`METRONOME_SUMMARY_FILE`, and `METRONOME_REPLIES_FILE`. Write the branch name to `METRONOME_BRANCH_FILE`
+`METRONOME_HEAD_FILE`, `METRONOME_SUMMARY_FILE`, and `METRONOME_REPLIES_FILE`. Write the branch name to `METRONOME_BRANCH_FILE`
 and exit zero to submit; push it first when using [`open_pr`](#open-the-pr). Use `metronome ask --run`
 and exit zero after a successful ask to flag the run instead. Otherwise, a missing branch or nonzero
 exit drops the run.
@@ -2483,7 +2486,7 @@ source order, with the reason `order from source NAME` in the brief.
 
 For a sandbox or remote runner, run a wrapper script on the host under `metronome run`. The host holds the
 claim and renews the lease. The script copies the brief into the other environment, runs the agent there,
-ships the result to a branch in the slice's repository, then writes that branch to the host branch file.
+ships the result to a branch in the slice's repository, then writes that branch to the host branch file and the pushed commit to the host head file.
 
 For example, invoke your own script with `metronome run --runner laptop -- ./run-agent.sh`. The script follows
 this outline (the comments stand for environment-specific steps, not Metronome commands):
@@ -2495,6 +2498,8 @@ this outline (the comments stand for environment-specific steps, not Metronome c
 # If the agent failed, exit non-zero.
 # Ship the result to the agreed branch. Stop if shipping fails.
 printf '%s\n' "metronome/$METRONOME_SLICE_ID" > "$METRONOME_BRANCH_FILE"
+# Write the full SHA of the commit that was shipped.
+printf '%s\n' "$shipped_commit" > "$METRONOME_HEAD_FILE"
 ```
 
 Write the actual shipped branch, and exit 0 only after success. A failed agent or failed ship must not result
@@ -2595,7 +2600,7 @@ Stopping the wrapper **does not cancel the remote task**. Use the printed refere
 cancel it on the platform; don't keep working on a closed claim.
 
 For example, suppose a platform accepts a JSON brief and an identity header, returns `{"id":"T1"}`,
-and exposes a status endpoint returning `state`, `branch` (only once shipped) and `reason`. Two POSIX
+and exposes a status endpoint returning `state`, `branch` and `commit` (only once shipped) and `reason`. Two POSIX
 scripts using `curl` and `jq` are enough. Keep platform-specific scripts outside this repository.
 
 `submit.sh`:
@@ -2620,6 +2625,7 @@ case "$state" in
   complete)
     branch=$(printf '%s\n' "$reply" | jq -er '.branch | strings | select(length > 0)')
     printf '%s\n' "$branch" > "$METRONOME_BRANCH_FILE"
+    printf '%s\n' "$reply" | jq -r '.commit // empty' > "$METRONOME_HEAD_FILE"
     printf '%s\n' succeeded ;;
   failed|cancelled)
     reason=$(printf '%s\n' "$reply" | jq -er '.reason // "no reason supplied"' | tr '\n' ' ')

@@ -2851,6 +2851,14 @@ How a tier is set:
 
 ## 7. Review: one contract, swappable reviewers
 
+**Reported head.** An execute run may report the commit it pushed in `METRONOME_HEAD_FILE`, beside `METRONOME_BRANCH_FILE`; the file is
+recreated empty for every attempt and exists only for execute runs. `metronome run` validates it as a full hexadecimal commit SHA (a bad
+value is refused with a message and not submitted) and submits it as `submit --head` does, so the slice's submitted head is recorded; an
+empty file submits the branch alone. A reported head that differs from the head GitHub shows for the PR is surfaced as a poll note, and
+none is asserted until GitHub's head is observed. A rework run for failed checks that reports the head whose checks failed pushed
+nothing: the submission ends the run without a new commit, so the rework loop guard below holds the slice at once. Logs written before
+this existed replay to the same state.
+
 **Rework loop guard (checks provider reports, tracker decides).** The check provider reports each required check's state, the
 failing required checks and whether they can be rerun. The tracker alone decides what follows. When a rework run for failed
 checks (`checks_failed` or `checks_failed_after_approval`) finishes with no new commit and the head's required checks are still red,
