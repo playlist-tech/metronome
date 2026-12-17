@@ -538,7 +538,7 @@ func adoptPagePR(t *testing.T, gh github.GH) (*flow.Engine, github.Poller) {
 }
 
 func TestPollOnePageCost(t *testing.T) {
-	const fields = "number,url,headRefOid,isDraft,state,updatedAt,mergedBy,mergeCommit,mergedAt,closedAt,reviews,statusCheckRollup,commits,mergeable,mergeStateStatus,reviewDecision,changedFiles"
+	const fields = "number,url,headRefOid,isDraft,state,updatedAt,mergedBy,mergeCommit,mergedAt,closedAt,reviews,statusCheckRollup,commits,mergeable,mergeStateStatus,reviewDecision,changedFiles,closingIssuesReferences"
 	const viewFields = fields + ",baseRefOid,baseRefName,title,body,author,headRefName,headRepository,headRepositoryOwner,isCrossRepository,labels"
 	const comment = `id url body createdAt author { login __typename }`
 	const page = `totalCount pageInfo { hasNextPage hasPreviousPage }`

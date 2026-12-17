@@ -178,6 +178,11 @@ metronome next --runner laptop --json
   reference so it holds when `push_repo` or `repo` differs from the issue's repository. It is computed from the
   board when the brief is read, so a rework brief reflects slices merged, added or dropped since the first run.
   Text briefs give it on a `pr line:` line, for example `Part of acme/app#7 (last open slice: false)`.
+  Before merge, the GitHub poll checks the open PR's closing issue references. If the slice is not the last open
+  one and the PR would close the source issue while another non-dropped slice is unfinished, the poll prints a
+  note such as `note I1.1: PR acme/app#7 would close acme/app#12 on merge while sibling slices I1.2 are
+  unfinished; its description should say "Part of acme/app#12"`. The note does not edit the PR or block the merge;
+  change the description to `pr_line` to clear it.
 - `item`: the parent item's ID, backlog reference, title, intent and labels.
   `details` holds longer source context, capped at 4000 runes.
   `criteria` holds item acceptance criteria, `owner` names the owner, and `notice` identifies untrusted source text.
