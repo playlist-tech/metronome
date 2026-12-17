@@ -435,8 +435,11 @@ func TestUnansweredRunnerAskParksTheSlice(t *testing.T) {
 	if sl.Status != flow.SliceQueued || sl.HoldsExecute || sl.HoldsReview {
 		t.Fatalf("slice after ask timeout = %+v, want parked", sl)
 	}
+	_, err := h.eng.Claim(ctx(), "cloud", "", "cloud", "", "")
+	wantCode(t, err, flow.CodeNoWork)
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", "F2", "the v2 one"))
 	history := h.history(h.claim("cloud").RunID)
-	if history.Reason != flow.ResumeAskTimedOut || history.PreviousRun != c.RunID || history.Asks == nil || len(history.Asks) != 0 {
+	if history.Reason != flow.ResumeAskTimedOut || history.PreviousRun != c.RunID || len(history.Asks) != 1 || history.Asks[0].Answer != "the v2 one" {
 		t.Fatalf("history after ask timeout = %+v", history)
 	}
 }

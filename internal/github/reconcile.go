@@ -345,6 +345,9 @@ func reconcileInPhase(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings
 	}
 	if !known || status == flow.SliceSubmitted || recorded.HeadSHA != snap.HeadSHA {
 		add("pr-opened", fmt.Sprintf("opened:%s:v%d", snap.HeadSHA, sl.Version), base)
+		if status == flow.SliceSubmitted && sl.SubmittedHead != "" && snap.HeadSHA != "" && !strings.EqualFold(sl.SubmittedHead, snap.HeadSHA) {
+			note("the run reported head %s but GitHub shows the PR at %s", short(sl.SubmittedHead), short(snap.HeadSHA))
+		}
 		if status == flow.SliceApproved {
 			note("head moved from %s to %s after approval; recording it withdraws the approval", short(sl.PR.HeadSHA), short(snap.HeadSHA))
 		}
