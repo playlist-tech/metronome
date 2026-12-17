@@ -59,7 +59,7 @@ func (s *State) SubmittedNoPRFindings(workstream string, now time.Time) []FlowFi
 		}
 		it := s.Items[sl.ItemID]
 		mark := s.sliceMoves[id]
-		if it == nil || it.Source == FlowHealthSource || mark.Status != string(SliceSubmitted) {
+		if it == nil || it.Source == FlowHealthSource || mark.Status != string(SliceSubmitted) || s.intentionallyWaiting(sl, now) {
 			continue
 		}
 		age := now.Sub(mark.At)

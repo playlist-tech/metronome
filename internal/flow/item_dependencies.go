@@ -171,6 +171,10 @@ func (s *State) ItemView(id string) Item {
 	it.CriteriaMetadata = it.CriteriaMetadata.Clone()
 	it.RetiredCriteria = cloneRetiredCriteria(it.RetiredCriteria)
 	it.SendBacks = slices.Clone(it.SendBacks)
+	if it.IntentionalWait != nil {
+		wait := *it.IntentionalWait
+		it.IntentionalWait = &wait
+	}
 	if it.Amend != nil {
 		amend := *it.Amend
 		it.Amend = &amend
@@ -229,6 +233,10 @@ func (s *State) SliceView(id string) Slice {
 	if sl.AutoMergeVeto != nil {
 		veto := *sl.AutoMergeVeto
 		sl.AutoMergeVeto = &veto
+	}
+	if sl.IntentionalWait != nil {
+		wait := *sl.IntentionalWait
+		sl.IntentionalWait = &wait
 	}
 	if f := s.lastAsk(id, AskAutoMergeHold); f != nil && !f.Closed {
 		copy := *f

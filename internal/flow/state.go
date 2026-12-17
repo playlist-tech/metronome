@@ -173,6 +173,7 @@ type Item struct {
 	Ranking             *Ranking            `json:"ranking,omitempty"`
 	PendingRank         *Ranking            `json:"pending_rank,omitempty"`
 	Watch               *ItemWatch          `json:"watch,omitempty"`
+	IntentionalWait     *IntentionalWait    `json:"intentional_wait,omitempty"`
 	Status              ItemStatus          `json:"status"`
 	ShelvedReason       string              `json:"shelved_reason,omitempty"`
 	ClaimedBy           string              `json:"claimed_by,omitempty"`
@@ -385,6 +386,7 @@ type Slice struct {
 	AutoMergeHoldGen     int                   `json:"auto_merge_hold_gen,omitempty"`
 	AutoMergeHoldAsk     *Flag                 `json:"auto_merge_hold_ask,omitempty"`
 	AutoMergeVeto        *AutoMergeVeto        `json:"auto_merge_veto,omitempty"`
+	IntentionalWait      *IntentionalWait      `json:"intentional_wait,omitempty"`
 	AutoMergeManualHead  string                `json:"auto_merge_manual_head,omitempty"`
 	DroppedPRMerged      *DroppedPRObservation `json:"dropped_pr_merged,omitempty"`
 	DroppedBy            string                `json:"dropped_by,omitempty"`
