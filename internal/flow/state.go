@@ -106,6 +106,7 @@ type Item struct {
 	DeployRunID         string                     `json:"deploy_run,omitempty"`
 	Deploy              *DeployRecord              `json:"-"`
 	DeployStatus        *StageStatus               `json:"deploy,omitempty"`
+	DeployFailure       string                     `json:"deploy_failure,omitempty"`
 	Rollout             *RolloutPlan               `json:"rollout,omitempty"`
 	ReleaseAttempts     int                        `json:"release_attempts,omitempty"`
 	FixForwards         int                        `json:"fix_forwards,omitempty"`
@@ -557,6 +558,7 @@ type Flag struct {
 	CurrentCriteriaRevision int64 `json:"current_criteria_revision"`
 	CriteriaOutOfDate       bool  `json:"criteria_out_of_date,omitempty"`
 	closedRevision          int64
+	deployFailure           bool
 	resolution              flagResolution
 	withdrawn               bool
 	ID                      string                `json:"id"`
@@ -1258,6 +1260,7 @@ type Workstream struct {
 	stored              storedSettings
 	flowHealthNotices   []noticeMark
 	flowHealthDrops     []noticeMark
+	flowHealthFired     []occurrenceMark
 	OwnPlanGate         *PlanGate                    `json:"-"`
 	OwnRelease          PartialReleaseSettings       `json:"-"`
 	OwnMerge            PartialMergeSettings         `json:"-"`

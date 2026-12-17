@@ -73,12 +73,15 @@ type WatchNotice struct {
 	Title      string         `json:"title"`
 	Tier       int            `json:"tier"`
 	Targets    []NotifyTarget `json:"targets"`
+	AboutItem  string         `json:"about_item,omitempty"`
+	Occurrence string         `json:"occurrence,omitempty"`
 }
 
 type noticeMark struct {
-	Component string
-	Key       string
-	At        time.Time
+	Component  string
+	Key        string
+	Occurrence string
+	At         time.Time
 }
 
 type workstreamNotifySet struct {
@@ -199,6 +202,10 @@ func (b *findingBatch) escalates(itemID string, f Finding) bool {
 }
 
 func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID string, f Finding, tier int) {
+	b.notifyAbout(trigger, key, itemID, f, tier, "", "")
+}
+
+func (b *findingBatch) notifyAbout(trigger NotifyTrigger, key clusterKey, itemID string, f Finding, tier int, aboutItem, occurrence string) {
 	var targets []NotifyTarget
 	for _, t := range b.spec.Notify {
 		if t.Fires(trigger) {
@@ -210,13 +217,23 @@ func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID stri
 	}
 	window := b.spec.WindowDuration()
 	since := b.d.now.Add(-window)
+	var delivered string
+	if occurrence != "" {
+		delivered = b.d.s.flowHealthNotifiedOccurrence(b.workstream, key)
+	}
 	stored := b.d.s.noticeMarks(b.workstream, b.source)
-	if b.renotify[key] {
-		stored = slices.DeleteFunc(slices.Clone(stored), func(m noticeMark) bool { return m.Component == key.component && m.Key == key.key })
+	// A renotified occurrence notice clears only the delivered occurrence's marks: an undelivered earlier
+	// notice keeps its window mark, so the refire still waits out that window.
+	if b.renotify[key] && (occurrence == "" || delivered != "") {
+		stored = slices.DeleteFunc(slices.Clone(stored), func(m noticeMark) bool {
+			return m.Component == key.component && m.Key == key.key && (occurrence == "" || m.Occurrence == delivered)
+		})
 	}
 	marks := slices.Concat(stored, b.notices)
+	// An occurrence notice passes only the window marks of the occurrence a notifier delivered, so a notice
+	// that no notifier delivers is repeated once per window rather than once per round.
 	if trigger == NotifyNewCluster && slices.ContainsFunc(marks, func(m noticeMark) bool {
-		return m.Component == key.component && m.Key == key.key && m.At.After(since)
+		return m.Component == key.component && m.Key == key.key && m.At.After(since) && (occurrence == "" || m.Occurrence != delivered)
 	}) {
 		return
 	}
@@ -234,9 +251,9 @@ func (b *findingBatch) notify(trigger NotifyTrigger, key clusterKey, itemID stri
 	}
 	b.d.emit(EvWatchNotified, WatchNotice{
 		Workstream: b.workstream, Source: b.source, Component: key.component, Key: key.key, ItemID: itemID,
-		Trigger: trigger, Title: f.Summary, Tier: tier, Targets: targets,
+		Trigger: trigger, Title: f.Summary, Tier: tier, Targets: targets, AboutItem: aboutItem, Occurrence: occurrence,
 	})
-	b.notices = append(b.notices, noticeMark{Component: key.component, Key: key.key, At: b.d.now})
+	b.notices = append(b.notices, noticeMark{Component: key.component, Key: key.key, Occurrence: occurrence, At: b.d.now})
 }
 
 func (b *findingBatch) muted(itemID string) bool {
@@ -263,6 +280,18 @@ func (s *State) applyWatchNotify(e Event) error {
 			return errUnknown("workstream", p.Workstream)
 		}
 		ws.Notify = p.Targets
+		return nil
+	}
+	if e.Type == EvFlowHealthNotified {
+		var p flowHealthNotified
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		ws := s.Workstreams[p.Workstream]
+		if ws == nil {
+			return errUnknown("workstream", p.Workstream)
+		}
+		ws.recordFlowHealthOccurrence(p)
 		return nil
 	}
 	var p WatchNotice
