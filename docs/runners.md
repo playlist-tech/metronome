@@ -3343,7 +3343,9 @@ most 200 each, and none or 2 to 20 distinct nonempty `variations` of at most 100
 follows the source's rollout on every item that has not finished, including deploying and releasing items, so
 a brief always carries the source's current plan. The release brief carries the same `item.rollout` and a
 `links` list. The text form prints the repositories, each PR with its merge commit, the rollout plan and the
-links.
+links. In the deploy and release text briefs the rollout plan prints each field it names on its own line, in the order
+`flag`, `audiences`, `variations`, `health check`, `observation`, `rollback`, with `audiences` and `variations` joined by
+commas; a field the plan leaves empty is not printed.
 
 The result is one JSON object:
 

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"io"
 	"strings"
 	"testing"
@@ -100,5 +101,89 @@ func TestExecutionBriefTextRendersPRLine(t *testing.T) {
 	b.Slice.SourceIssue = nil
 	if err := b.writeText(&out); err != nil || strings.Contains(out.String(), "pr line:") {
 		t.Fatal(out.String(), err)
+	}
+}
+
+func TestShipTextRendersRolloutVariations(t *testing.T) {
+	full := &flow.RolloutPlan{Flag: "acme-export", Audiences: []string{"internal", "everyone"}, Variations: []string{"control", "compact", "wide"}, HealthCheck: "error rate under 1%", Observation: "1h", Rollback: "turn the flag off"}
+	onlyVariations := &flow.RolloutPlan{Variations: []string{"control", "compact"}}
+	links := []api.BriefLink{{Label: "acme/app#1", URL: "https://example.com/acme/app/pull/1"}}
+	deploy := func(rollout *flow.RolloutPlan) (string, error) {
+		var out strings.Builder
+		err := writeDeployText(&out, api.DeployBrief{Items: []api.DeployItem{{ReleaseItem: api.ReleaseItem{Rollout: rollout}, Links: links}}})
+		return out.String(), err
+	}
+	release := func(rollout *flow.RolloutPlan) (string, error) {
+		var out strings.Builder
+		err := writeReleaseText(&out, releaseBrief{Item: api.ReleaseItem{Rollout: rollout}, Links: links})
+		return out.String(), err
+	}
+	for _, test := range []struct {
+		name   string
+		render func(*flow.RolloutPlan) (string, error)
+	}{{"deploy", deploy}, {"release", release}} {
+		t.Run(test.name+" prints variations among the other fields", func(t *testing.T) {
+			got, err := test.render(full)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "rollout (quoted data):\n> flag: acme-export\n> audiences: internal, everyone\n> variations: control, compact, wide\n> health check: error rate under 1%\n> observation: 1h\n> rollback: turn the flag off\nlinks:\n"
+			if !strings.Contains(got, want) {
+				t.Fatal(got)
+			}
+		})
+		t.Run(test.name+" prints a plan that names only variations", func(t *testing.T) {
+			got, err := test.render(onlyVariations)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(got, "rollout (quoted data):\n> variations: control, compact\nlinks:\n") || strings.Contains(got, "rollout: none") {
+				t.Fatal(got)
+			}
+		})
+		t.Run(test.name+" prints a plan without variations as before", func(t *testing.T) {
+			got, err := test.render(&flow.RolloutPlan{Flag: "acme-export", Audiences: []string{"internal"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(got, "rollout (quoted data):\n> flag: acme-export\n> audiences: internal\nlinks:\n") || strings.Contains(got, "variations") {
+				t.Fatal(got)
+			}
+		})
+		t.Run(test.name+" prints no plan as before", func(t *testing.T) {
+			got, err := test.render(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(got, "rollout: none\nlinks:\n") || strings.Contains(got, "variations") {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestShipTextWithoutVariationsIsUnchanged(t *testing.T) {
+	var out strings.Builder
+	quote := func(value string) { out.WriteString("> " + value + "\n") }
+	writeShipText(&out, &flow.RolloutPlan{Flag: "acme-export", Audiences: []string{"internal", "everyone"}, HealthCheck: "error rate under 1%", Observation: "1h", Rollback: "turn the flag off"}, []api.BriefLink{{Label: "acme/app#1", URL: "https://example.com/acme/app/pull/1"}}, quote)
+	want := "rollout (quoted data):\n> flag: acme-export\n> audiences: internal, everyone\n> health check: error rate under 1%\n> observation: 1h\n> rollback: turn the flag off\nlinks:\n  acme/app#1 https://example.com/acme/app/pull/1\n"
+	if out.String() != want {
+		t.Fatalf("got %q, want %q", out.String(), want)
+	}
+}
+
+func TestBriefJSONOmitsEmptyVariations(t *testing.T) {
+	plan := &flow.RolloutPlan{Flag: "acme-export", Audiences: []string{"internal"}, HealthCheck: "error rate under 1%"}
+	body, err := json.Marshal(api.DeployBrief{Items: []api.DeployItem{{ReleaseItem: api.ReleaseItem{Rollout: plan}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"rollout":{"flag":"acme-export","audiences":["internal"],"health_check":"error rate under 1%"}`) || strings.Contains(string(body), "variations") {
+		t.Fatal(string(body))
+	}
+	plan.Variations = []string{"control", "compact"}
+	body, err = json.Marshal(api.DeployBrief{Items: []api.DeployItem{{ReleaseItem: api.ReleaseItem{Rollout: plan}}}})
+	if err != nil || !strings.Contains(string(body), `"variations":["control","compact"]`) {
+		t.Fatal(string(body), err)
 	}
 }
