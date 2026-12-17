@@ -136,6 +136,7 @@ Workstreams:
   workstream set NAME --ai-reviewer-aliases "REVIEWER=LOGIN,...;..."  count extra logins as a required AI reviewer
   workstream set NAME --ai-reviewer-check-runs on|off  count a required AI reviewer's app check run on the head as its review
   workstream set NAME --approval-checks "CONTEXT,..."  leave approval-gate checks out of green checks; merges still need them
+  workstream set NAME --ci-command-prefixes "PREFIX,..." --no-findings-patterns "PHRASE,..."  review comment classification lists
   workstream set NAME --ready-requires checks|complete_activity|no_open_threads
   workstream set NAME --promote-drafts off|checks_green  mark a slice's draft PR ready for review on green checks
   workstream set NAME --promotion-failures off|record  record a failing draft promotion on the slice
@@ -2834,7 +2835,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, releaseDeployRetryLimit, releaseDeployAutoRunAgain, planApproval, inherit, readyRequires, promoteDrafts, promotionFailures, resolve *string
 	reviewLists := map[string]**[]string{
 		"trusted-bots": &settings.TrustedBots, "required-ai-reviewers": &settings.RequiredAIReviewers, "fallback-approvers": &settings.FallbackApprovers,
-		"approval-checks": &settings.ApprovalChecks,
+		"approval-checks": &settings.ApprovalChecks, "ci-command-prefixes": &settings.CICommandPrefixes, "no-findings-patterns": &settings.NoFindingsPatterns,
 	}
 	if sub == "set" {
 		autoTiers = fs.String("auto-tiers", "", "")

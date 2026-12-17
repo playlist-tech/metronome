@@ -176,8 +176,13 @@ var zeroWords = map[string]bool{"none": true, "no": true, "zero": true, "nil": t
 // must carry a zero ("0", "none", "no", "zero") and nothing but all-clear vocabulary, so a positive
 // count, a path, a code span or a description keeps the label a finding.
 func isAllClear(text string) bool {
+	clear, sawZero := clearVocabulary(text)
+	return clear && sawZero
+}
+
+// clearVocabulary reports whether text holds only all-clear vocabulary and whether it carries a zero.
+func clearVocabulary(text string) (clear, sawZero bool) {
 	tokens := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
-	sawZero := false
 	for _, token := range tokens {
 		switch {
 		case strings.Trim(token, "0") == "":
@@ -185,10 +190,10 @@ func isAllClear(text string) bool {
 		case zeroWords[token]:
 			sawZero = true
 		case !clearWords[token]:
-			return false
+			return false, false
 		}
 	}
-	return sawZero
+	return true, sawZero
 }
 
 func isBlockingFinding(body string) bool {
