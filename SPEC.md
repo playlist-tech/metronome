@@ -1573,7 +1573,8 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   under `merge.on_red_before_approval: rerun_then_rework` (section 7) or after it. A head whose failing
   required checks are also red on the base branch is neither re-run nor reworked while the base stays red,
   an unreadable base result holds both, and a base result still running after 15 minutes holds both with one ask; rework also stops at `merge.rework_run_cap` runs with an
-  unchanged failure and at the `merge.rework_budget` cap, each with one ask to the item owner (section 7).
+  unchanged failure and at the `merge.rework_budget` cap, each with one ask to the item owner (section 7), and
+  `conflicts_with_base` or `behind_base` rework stops after one retry at the same head with one ask (section 6).
   With `merge.on_behind: update`, `merge.update_behind` defaults to `approved`: the tracker allows a
   branch update only after approval. `always` also allows updates before approval. In `approved` mode a
   mergeable BEHIND PR can be ready for human review but is not ready to merge. Red checks after approval
@@ -1893,6 +1894,26 @@ for replanning, not active answers on the board or in MCP; this history retires 
   records a moved head before a separate `rework_cleared` event, and preserves Execute until review admission,
   Review capacity, the rework cycle and uncarried commands. Running and flagged slices are excluded.
   Other rework reasons retain new-green-head recovery; manual `github rework-fixed` is unchanged.
+  A base change that resolves the conflict clears the same way at the conflict-causing head: when that head is
+  still the recorded head and GitHub reports it `MERGEABLE` (not `UNKNOWN`, not `DIRTY`), the poller records a
+  `rework_cleared` at that head with no pusher. Clearing closes any open base-rework ask (below).
+- Base rework that ends at the same head: each `conflicts_with_base` or `behind_base` rework request carries a
+  fresh request ID per attempt (the slice version), so a second request at an unchanged head is recorded rather
+  than dropped as a duplicate. The tracker counts the rework runs started for that reason at that head, whatever
+  way they end (submitted with no new commit, dropped, or lease expired); a claim that continues a handed-off run
+  is not counted. The cap is fixed, not configurable, and separate from `merge.rework_run_cap`: the first run and
+  one retry (`BaseReworkRetries`, 1). When a run at the cap ends with the PR still conflicting with or behind its
+  base, rework is queued again but no further run can be claimed at that head, and the tracker raises one `decide`
+  ask to the item owner saying the PR still conflicts with (or is still behind) its base and how many runs tried.
+  The ask closes and the count restarts when the owner answers; it closes when a person's push or a base change
+  clears the rework, and a new head on the PR clears held rework: a new head that still conflicts gets fresh rework
+  queued at that head, and a new head on held `behind_base` rework returns the slice to `pr_open` whatever its
+  checks, where the usual checks and behind policy apply. A slice whose PR last read as conflicting with or behind its base at a head does not move
+  into review or approval at that head while GitHub reports mergeability `UNKNOWN`; it waits for a mergeable
+  reading, or a new head. The poller records the first reading at that head that is mergeable, not `DIRTY`, and
+  (for `behind_base`) not behind, as a `base_rework_settled` event, which ends the hold for later readings. `branch_update_failed` rework is unaffected: its request ID already names the update
+  attempt and base, and each new branch-update attempt is a fresh request. Rework requests written before the cap
+  existed carry no `run_cap` and count nothing, so old logs replay to the same state.
 - Review says changes_needed: goes to the fixer for up to 3 passes, then a human. It keeps its Review slot. Decided by the reviewer verdict.
 - Human rejects the PR: returns to Execute with findings in the handoff notes. It keeps its Review reservation and reclaims an Execute slot ahead of new pulls. Decided by the approver.
 - A trusted reviewer's fix command seen during a review-entry hold, in review or during rework is recorded and carried into a later rework brief (Default).
@@ -3199,6 +3220,8 @@ carried provider reports), no further rework is queued and one ask is raised (fa
 a count that never had one, the runs already counted carry over to it unless the count named a different failing set, and an ask
 raised for the unread signature stays open until answered. A failure recorded without a provider
 report starts no count, and a failure after the required checks turned green starts a fresh count.
+Base rework (`conflicts_with_base`, `behind_base`) has its own fixed cap of one retry per head, not
+`merge.rework_run_cap`; see "Base rework that ends at the same head" in section 6.
 
 `merge.approvers` is an owner-authored deterministic delegation rule, consistent with “rules decide
 approvals”. Prefer rules-gated approvers that enforce repository policy; advisory AI reviewers alone
