@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -28,7 +29,7 @@ type itemWriteTest struct {
 
 func runItemWrite(t *testing.T, env *env, version string, test itemWriteTest) *mcp.CallToolResult {
 	t.Helper()
-	deps := env.deps()
+	deps := env.Deps()
 	actor := test.actor
 	if actor == "" {
 		actor = "pat"
@@ -145,7 +146,7 @@ func TestMCPItemWriteAuthorization(t *testing.T) {
 			args := map[string]any{"item_id": "I1"}
 			body := scenario.body
 			if scenario.tool == "finish_release" {
-				seedReleaseWithApprover(env, "approver")
+				clienv.SeedReleaseWithApprover(env, "approver")
 				if scenario.actor == "approver" {
 					check(engine.ClaimRelease(ctx, "releaser", "", flow.ReleaseClaimRequest{Item: "I1", Runner: "deploy"}))
 					check(engine.ReportRelease(ctx, "releaser", "", "R2", flow.ReleaseReport{Outcome: "released", Summary: "Verified", Evidence: "https://example.com/releases/42"}))
@@ -180,7 +181,7 @@ func TestMCPItemOwnerConfirmation(t *testing.T) {
 		t.Run(variant, func(t *testing.T) {
 			env, engine := newWriteEnv(t)
 			ctx := t.Context()
-			env.approvedItem(flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat"}, []flow.SliceSpec{{Title: "API", Repo: "acme/app"}})
+			approvedItem(env, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat"}, []flow.SliceSpec{{Title: "API", Repo: "acme/app"}})
 			item := flow.Subject{Kind: flow.SubjectItem, ID: "I1"}
 			slice := flow.Subject{Kind: flow.SubjectSlice, ID: "I1.1"}
 			check := func(result flow.Result, err error) { t.Helper(); mustWrite(t, result, err) }
@@ -190,7 +191,7 @@ func TestMCPItemOwnerConfirmation(t *testing.T) {
 			var proposalID string
 			if variant == "pending proposal" {
 				var flagID string
-				for _, ask := range env.board().Flags {
+				for _, ask := range env.Board().Flags {
 					if ask.Question == "Item question?" {
 						flagID = ask.ID
 						break
@@ -242,7 +243,7 @@ func TestMCPItemOwnerConfirmation(t *testing.T) {
 				owner = "pat"
 				assertItemEventsAbsent(t, engine, before, flow.EvItemOwnerChanged, flow.EvActionClosed)
 			}
-			board := env.board()
+			board := env.Board()
 			if board.Items[0].Owner != owner {
 				t.Fatal(board.Items[0].Owner)
 			}
@@ -263,15 +264,15 @@ func TestMCPItemOwnerConfirmation(t *testing.T) {
 
 func TestMCPItemOwnerConfirmationKeepsHandAmendAsk(t *testing.T) {
 	env := mcpDecisionPlan(t)
-	env.ok("pat", "plan", "approve", "I1")
-	env.ok("pat", "owner", "I1", "sam")
-	revision := strconv.FormatInt(env.board().Items[0].DecisionRevision, 10)
-	env.ok("sam", "plan", "decide", "I1", "--revision", revision, "--decide", "2=JSON")
-	env.ok("sam", "next", "--stage", "plan", "--runner", "laptop", "--item", "I1")
-	patch := env.file("patch.json", []flow.SliceSpec{{Replaces: 1, Title: "Export JSON", Repo: "acme/app"}})
-	env.ok("sam", "plan", "propose", "I1", "--run", "R1", "--slices", patch)
-	env.ok("sam", "plan", "propose", "I1", "--approver", "pat", "--slices", patch)
-	env.ok("sam", "owner", "I1", "pat")
+	env.OK("pat", "plan", "approve", "I1")
+	env.OK("pat", "owner", "I1", "sam")
+	revision := strconv.FormatInt(env.Board().Items[0].DecisionRevision, 10)
+	env.OK("sam", "plan", "decide", "I1", "--revision", revision, "--decide", "2=JSON")
+	env.OK("sam", "next", "--stage", "plan", "--runner", "laptop", "--item", "I1")
+	patch := env.File("patch.json", []flow.SliceSpec{{Replaces: 1, Title: "Export JSON", Repo: "acme/app"}})
+	env.OK("sam", "plan", "propose", "I1", "--run", "R1", "--slices", patch)
+	env.OK("sam", "plan", "propose", "I1", "--approver", "pat", "--slices", patch)
+	env.OK("sam", "owner", "I1", "pat")
 	runItemWrite(t, env, "", itemWriteTest{
 		tool: "change_owner", args: map[string]any{"item_id": "I1", "owner": "lee"},
 		shown: []string{"Open asks that will move:\nNone visible"}, hidden: []string{"Approve the amend"},
@@ -307,7 +308,7 @@ func TestMCPFinishReleaseConfirmation(t *testing.T) {
 				check(engine.SyncBacklog(ctx, "pat", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat"}}))
 				test.noForm, test.conflict = true, true
 			} else {
-				seedRelease(env)
+				clienv.SeedRelease(env)
 				switch variant {
 				case "run", "verify", "verify replaced":
 					if err := claim(); err != nil {
@@ -319,7 +320,7 @@ func TestMCPFinishReleaseConfirmation(t *testing.T) {
 						check(engine.ReportRelease(ctx, "releaser", "", "R2", flow.ReleaseReport{Outcome: "released", Summary: "Verified", Evidence: "https://example.com/releases/42"}))
 					}
 				}
-				wait := env.board().Items[0].ReleaseWait
+				wait := env.Board().Items[0].ReleaseWait
 				test.shown = []string{`"Export" (I1, releasing)`, "closed as superseded"}
 				if variant == "verify" || variant == "verify replaced" {
 					test.shown = append(test.shown, "Verify ask "+wait.FlagID+" waiting on pat", `Outcome: "released"`, `Summary: "Verified"`, `Evidence: "https://example.com/releases/42"`)
@@ -364,7 +365,7 @@ func TestMCPFinishReleaseConfirmation(t *testing.T) {
 			runItemWrite(t, env, "", test)
 			if test.path == "" {
 				assertItemEventsAbsent(t, engine, before, flow.EvReleaseDone, flow.EvRunClosed, flow.EvFlagResolved)
-			} else if item := env.board().Items[0]; item.Status != flow.ItemDone {
+			} else if item := env.Board().Items[0]; item.Status != flow.ItemDone {
 				t.Fatal(item)
 			} else if variant == "run" {
 				var types []string
@@ -451,7 +452,7 @@ func TestMCPAskQuestionConfirmation(t *testing.T) {
 				check(engine.SyncBacklog(ctx, "pat", "", "", []flow.BacklogItem{entry}))
 				check(engine.ClaimPlan(ctx, "planner", "", "laptop", "", "I1"))
 			} else {
-				env.approvedItem(entry, []flow.SliceSpec{{Title: "API", Repo: "acme/app"}})
+				approvedItem(env, entry, []flow.SliceSpec{{Title: "API", Repo: "acme/app"}})
 				if variant == "running slice" {
 					check(engine.Claim(ctx, "builder", "", "laptop", "", "I1.1"))
 				}
@@ -524,11 +525,11 @@ func TestMCPRecordDeployConfirmation(t *testing.T) {
 				check(engine.SyncBacklog(ctx, "pat", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat"}}))
 				test.noForm, test.conflict = true, true
 			case "decline":
-				seedRelease(env)
+				clienv.SeedRelease(env)
 				test.action = variant
 				test.shown = []string{`Record that "Export" (I1, deploying) is deployed?`}
 			default:
-				seedRelease(env)
+				clienv.SeedRelease(env)
 				test.shown = []string{`Record that "Export" (I1, deploying) is deployed?`, "cannot be undone", `Deploy status: queued:`, `Link: "https://example.com/deploys/7"`, `Note: "ran the deploy script"`}
 				test.path, test.body, test.status = "/v1/items/I1/deploy-done", `{"link":"https://example.com/deploys/7","note":"ran the deploy script"}`, "deployed"
 			}
@@ -539,7 +540,7 @@ func TestMCPRecordDeployConfirmation(t *testing.T) {
 			} else if variant == "not deploying" {
 				want = flow.ItemReady
 			}
-			if got := env.board().Items[0].Status; got != want {
+			if got := env.Board().Items[0].Status; got != want {
 				t.Fatalf("item status = %s, want %s", got, want)
 			}
 		})

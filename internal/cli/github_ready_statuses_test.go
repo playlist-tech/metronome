@@ -12,6 +12,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/github"
 )
@@ -147,9 +148,9 @@ func TestGitHubIssuesReadyStatusesFilters(t *testing.T) {
 }
 
 func TestGitHubIssuesReadyStatusesShelvesTrackedItemsButNotHeldOnes(t *testing.T) {
-	e := newEnv(t)
-	output := filepath.Join(e.dir, "github-issues.json")
-	snapshot := filepath.Join(e.dir, "snapshot.json")
+	e := clienv.NewEnv(t)
+	output := filepath.Join(e.Dir, "github-issues.json")
+	snapshot := filepath.Join(e.Dir, "snapshot.json")
 	round := func(issues []statusIssue) string {
 		t.Helper()
 		out, stderr, code, _ := runReadyStatuses(t, issues, "--project", "acme/3", "--ready-statuses", "Ready")
@@ -159,15 +160,15 @@ func TestGitHubIssuesReadyStatusesShelvesTrackedItemsButNotHeldOnes(t *testing.T
 		if err := os.WriteFile(output, []byte(out), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		return e.ok("pat", "intake", "--workstream", "default", "--", "sh", "-c", `cp "$METRONOME_ITEMS" "$1" && cat "$2"`, "sh", snapshot, output)
+		return e.OK("pat", "intake", "--workstream", "default", "--", "sh", "-c", `cp "$METRONOME_ITEMS" "$1" && cat "$2"`, "sh", snapshot, output)
 	}
 	ready := []statusIssue{{number: 1, status: "Ready"}, {number: 2, status: "Ready"}, {number: 3, status: "Done"}}
 	if result := round(ready); strings.Count(result, "item_added") != 2 {
 		t.Fatal(result)
 	}
-	e.ok("agent", "plan", "start")
-	e.ok("agent", "plan", "propose", "I1", "--slices", e.file("slices.json", []flow.SliceSpec{{Title: "Do it", Repo: "acme/app", Approvers: []string{}}}))
-	e.ok("pat", "plan", "approve", "I1")
+	e.OK("agent", "plan", "start")
+	e.OK("agent", "plan", "propose", "I1", "--slices", e.File("slices.json", []flow.SliceSpec{{Title: "Do it", Repo: "acme/app", Approvers: []string{}}}))
+	e.OK("pat", "plan", "approve", "I1")
 	if result := round(ready); !strings.Contains(result, "no change") {
 		t.Fatal(result)
 	}
@@ -177,7 +178,7 @@ func TestGitHubIssuesReadyStatusesShelvesTrackedItemsButNotHeldOnes(t *testing.T
 	if !strings.Contains(result, "shelved") || strings.Contains(result, "a person must decide") {
 		t.Fatal(result)
 	}
-	board := e.board()
+	board := e.Board()
 	statuses := map[string]flow.ItemStatus{}
 	for _, item := range board.Items {
 		statuses[item.Ref] = item.Status

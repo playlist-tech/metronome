@@ -20,6 +20,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/oidc/oidctest"
 	"github.com/jystringfellow/metronome/internal/store"
@@ -236,7 +237,7 @@ func TestServeConfigSlackAsks(t *testing.T) {
 		if client.Get(serveCtx, "/healthz", &health) != nil || client.Get(serveCtx, "/v1/events", &eventFeed) != nil {
 			return false
 		}
-		return health.SlackAsks != nil && strings.Count(string(eventFeed), "redacted-slack-") == 7 && fileExists(child)
+		return health.SlackAsks != nil && strings.Count(string(eventFeed), "redacted-slack-") == 7 && clitest.FileExists(child)
 	})
 	initialRound := completedSlackRound(serveCtx)
 	waitFor(t, func() bool {

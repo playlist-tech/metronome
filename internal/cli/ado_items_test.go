@@ -15,6 +15,7 @@ import (
 	"github.com/jystringfellow/metronome/internal/ado"
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 )
 
 const adoQuery = `{"queryType":"flat","queryResultType":"workItem","workItems":[{"id":1},{"id":2},{"id":3},{"id":4},{"id":5}]}`
@@ -100,8 +101,8 @@ func TestADOItemsRejectsMixedProjectsForBuiltIn(t *testing.T) {
 }
 
 func TestADOItemsPrintsBacklogForIntake(t *testing.T) {
-	e := newEnv(t)
-	file := filepath.Join(e.dir, "items.wiql")
+	e := clienv.NewEnv(t)
+	file := filepath.Join(e.Dir, "items.wiql")
 	if err := os.WriteFile(file, []byte("SELECT [System.Id] FROM WorkItems"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +121,7 @@ func TestADOItemsPrintsBacklogForIntake(t *testing.T) {
 		return []byte(adoBatch), nil
 	}}
 	var out, stderr bytes.Buffer
-	code := cli.RunWithDeps(context.Background(), args, &out, &stderr, cli.Deps{HTTP: e.http, Boards: az})
+	code := cli.RunWithDeps(context.Background(), args, &out, &stderr, cli.Deps{HTTP: e.HTTP, Boards: az})
 	if code != 0 || !slices.Equal(calls, []string{"wiql", "workitemsbatch"}) {
 		t.Fatal(code, stderr.String(), calls)
 	}
@@ -139,18 +140,18 @@ func TestADOItemsPrintsBacklogForIntake(t *testing.T) {
 	if items[0].Intent != `Export "all" <records>` || !slices.Equal(items[0].After, []string{"AB#5"}) || !slices.Equal(items[0].Slices[0].Criteria, []string{"CSV & JSON", "Keep <tags>"}) || items[1].ClaimedBy != "rev" || items[2].ClaimedBy != "state Committed" {
 		t.Fatal(items)
 	}
-	file = filepath.Join(e.dir, "ado.json")
+	file = filepath.Join(e.Dir, "ado.json")
 	if err := os.WriteFile(file, out.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
 	intake := []string{"intake", "--workstream", "default", "--", "cat", file}
-	if result := e.ok("pat", intake...); strings.Count(result, "item_added") != 2 || !strings.Contains(result, "claimed") {
+	if result := e.OK("pat", intake...); strings.Count(result, "item_added") != 2 || !strings.Contains(result, "claimed") {
 		t.Fatal(result)
 	}
-	if result := e.ok("pat", intake...); !strings.Contains(result, "no change") {
+	if result := e.OK("pat", intake...); !strings.Contains(result, "no change") {
 		t.Fatal(result)
 	}
-	board := e.board()
+	board := e.Board()
 	if len(board.Items) != 2 || board.Items[0].Ref != "AB#5" || board.Items[1].Ref != "AB#1" || !slices.Equal(board.Items[1].Labels, []string{"export"}) || !slices.Equal(board.Items[1].After, []string{"AB#5"}) {
 		t.Fatal(board.Items)
 	}
@@ -278,11 +279,11 @@ func TestADOItemsIgnoredJSON(t *testing.T) {
 			t.Fatal(out.String())
 		}
 		// The exact producer output is accepted by the command and API consumers.
-		e := newEnv(t)
-		source := e.file("ado-source.json", req)
-		e.ok("pat", "intake", "--workstream", "default", "--", "cat", source)
-		if len(e.board().Items) != count {
-			t.Fatal(e.board().Items)
+		e := clienv.NewEnv(t)
+		source := e.File("ado-source.json", req)
+		e.OK("pat", "intake", "--workstream", "default", "--", "cat", source)
+		if len(e.Board().Items) != count {
+			t.Fatal(e.Board().Items)
 		}
 	}
 }
@@ -351,10 +352,10 @@ func TestADOItemsOverCapCriteriaKeepBatch(t *testing.T) {
 	if third := req.Items[2]; third.Ref != "AB#14" || !slices.Equal(third.Criteria, []string{"CSV"}) {
 		t.Fatal(third)
 	}
-	e := newEnv(t)
-	source := e.file("ado-source.json", req)
-	e.ok("pat", "intake", "--workstream", "default", "--", "cat", source)
-	if len(e.board().Items) != 3 {
-		t.Fatal(e.board().Items)
+	e := clienv.NewEnv(t)
+	source := e.File("ado-source.json", req)
+	e.OK("pat", "intake", "--workstream", "default", "--", "cat", source)
+	if len(e.Board().Items) != 3 {
+		t.Fatal(e.Board().Items)
 	}
 }

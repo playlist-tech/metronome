@@ -15,6 +15,7 @@ import (
 	"github.com/jystringfellow/metronome/internal/ado"
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/github"
 )
 
@@ -163,15 +164,15 @@ func TestADOArtifactOptionalResolution(t *testing.T) {
 func TestADODevelopmentPanelAdoption(t *testing.T) {
 	for _, mode := range []string{"success", "failed", "partial closed", "baseline ten", "baseline open", "enterprise"} {
 		t.Run(mode, func(t *testing.T) {
-			e := newEnv(t)
+			e := clienv.NewEnv(t)
 			intakeBoardsFixture(e, artifactBoards(t, mode), "--take-assigned", "pat@example.com")
 			if mode == "failed" || mode == "enterprise" {
-				if board := e.board(); len(board.Items) != 0 || len(board.Slices) != 0 || board.Usage.Plan != 0 {
+				if board := e.Board(); len(board.Items) != 0 || len(board.Slices) != 0 || board.Usage.Plan != 0 {
 					t.Fatal(board)
 				}
 				return
 			}
-			before := e.board().Items[0]
+			before := e.Board().Items[0]
 			if strings.HasPrefix(mode, "baseline ") && (!slices.Equal(before.PRs, []string{"acme/app#7"}) || before.PRsComplete) {
 				t.Fatal(before)
 			}
@@ -185,10 +186,10 @@ func TestADODevelopmentPanelAdoption(t *testing.T) {
 				pr.State = github.PRMerged
 			}
 			for round := 0; round < 2; round++ {
-				if output, code := e.adoptionCommand(adoptionPRs{pr.Number: pr}, "poll"); code != 0 {
+				if output, code := adoptionCommand(e, adoptionPRs{pr.Number: pr}, "poll"); code != 0 {
 					t.Fatal(code, output)
 				}
-				board := e.board()
+				board := e.Board()
 				item := board.Items[0]
 				if item.ID != before.ID || item.Ref != "AB#101" || item.Owner != "pat@example.com" || item.Started != "" || item.Takeover == nil {
 					t.Fatal(item)
@@ -202,7 +203,7 @@ func TestADODevelopmentPanelAdoption(t *testing.T) {
 				}
 			}
 			if mode != "success" && !strings.HasPrefix(mode, "baseline ") {
-				if output, code := e.run("planner", "plan", "start", before.ID); code == 0 {
+				if output, code := e.Run("planner", "plan", "start", before.ID); code == 0 {
 					t.Fatal("unexpected fresh planning", output)
 				}
 			}
@@ -249,13 +250,13 @@ func TestADOArtifactSnapshotPolicy(t *testing.T) {
 func TestADOArtifactIntakeChildPolicy(t *testing.T) {
 	for _, repo := range []string{"example-org/example-service", "EXAMPLE-ORG/EXAMPLE-SERVICE", "acme/app", ""} {
 		t.Run(repo, func(t *testing.T) {
-			e := newEnv(t)
-			e.ok("pat", "workstream", "create", "example")
-			e.ok("pat", "workstream", "set", "example", "--repos", repo)
+			e := clienv.NewEnv(t)
+			e.OK("pat", "workstream", "create", "example")
+			e.OK("pat", "workstream", "set", "example", "--repos", repo)
 			t.Setenv("METRONOME_TEST_HELPER", "1")
 			t.Setenv("GORACE", "atexit_sleep_ms=0")
-			t.Setenv("PATH", e.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-			t.Setenv("EXAMPLE_FIXTURES", e.dir)
+			t.Setenv("PATH", e.Dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("EXAMPLE_FIXTURES", e.Dir)
 			response, err := os.ReadFile("../ado/testdata/github_artifact_response.json")
 			if err != nil {
 				t.Fatal(err)
@@ -271,15 +272,15 @@ case "$*" in
 esac
 `
 			for name, data := range map[string][]byte{"az": []byte(script), "batch.json": []byte(batch), "response.json": response} {
-				if err := os.WriteFile(e.dir+"/"+name, data, 0700); err != nil {
+				if err := os.WriteFile(e.Dir+"/"+name, data, 0700); err != nil {
 					t.Fatal(err)
 				}
 			}
 			args := []string{"intake", "--workstream", "example", "--", os.Args[0], "metronome"}
 			args = append(args, adoArgs()[:8]...)
 			args = append(args, "--take-assigned", "pat@example.com")
-			e.ok("pat", args...)
-			board := e.board()
+			e.OK("pat", args...)
+			board := e.Board()
 			if repo == "acme/app" {
 				if len(board.Items) != 0 {
 					t.Fatal(board.Items)

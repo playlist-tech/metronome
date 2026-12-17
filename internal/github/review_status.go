@@ -321,7 +321,7 @@ func (c *statusClassifier) classify() error {
 			c.add(false, label, opener.URL, untrustedReason, opener.CreatedAt, thread.ID)
 		}
 	}
-	topLevel := func(comment Comment, kind string, covered bool) error {
+	topLevel := func(comment Comment, kind string, covered bool, ignored string) error {
 		skip, own, trusted, err := c.person(comment)
 		if err != nil || skip {
 			return err
@@ -338,6 +338,8 @@ func (c *statusClassifier) classify() error {
 			c.add(false, label, comment.URL, untrustedReason, comment.CreatedAt, comment.ID)
 		case matched:
 			c.command(comment, label)
+		case ignored != "":
+			c.add(false, label, comment.URL, ignored, comment.CreatedAt, comment.ID)
 		case covered:
 			c.add(false, label, comment.URL, "covered by an approval at this head (`"+short(head)+"`)", comment.CreatedAt, comment.ID)
 		case slices.Contains(c.sl.ReviewHandled, comment.ID):
@@ -347,7 +349,7 @@ func (c *statusClassifier) classify() error {
 		return nil
 	}
 	for _, comment := range c.activity.Conversation {
-		if err := topLevel(comment, "comment", c.cover.coversConversation(comment, c.settings)); err != nil {
+		if err := topLevel(comment, "comment", c.cover.coversConversation(comment, c.settings), ignoredConversation(comment, c.settings)); err != nil {
 			return err
 		}
 	}
@@ -357,7 +359,11 @@ func (c *statusClassifier) classify() error {
 			continue
 		}
 		covered := c.cover.coversApprovedBody(review, c.settings, head)
+		ignored := ignoredReview(review, c.settings, c.activity)
 		if verdict, found := c.verdicts[review.ID]; found {
+			if verdict.startsRework() {
+				ignored = ""
+			}
 			skip, _, trusted, err := c.person(review.Comment)
 			if err != nil {
 				return err
@@ -376,7 +382,7 @@ func (c *statusClassifier) classify() error {
 				continue
 			}
 		}
-		if err := topLevel(review.Comment, "review", covered); err != nil {
+		if err := topLevel(review.Comment, "review", covered, ignored); err != nil {
 			return err
 		}
 	}

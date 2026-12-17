@@ -110,6 +110,7 @@ type Snapshot struct {
 	MergedAt          time.Time
 	ClosedAt          time.Time
 	UpdatedAt         time.Time
+	ClosingIssues     []string
 }
 
 type Source interface {
@@ -125,7 +126,7 @@ type GH struct {
 	Holds            func([]byte) bool
 }
 
-const prFields = "number,url,headRefOid,isDraft,state,updatedAt,mergedBy,mergeCommit,mergedAt,closedAt,reviews,statusCheckRollup,commits,mergeable,mergeStateStatus,reviewDecision,changedFiles"
+const prFields = "number,url,headRefOid,isDraft,state,updatedAt,mergedBy,mergeCommit,mergedAt,closedAt,reviews,statusCheckRollup,commits,mergeable,mergeStateStatus,reviewDecision,changedFiles,closingIssuesReferences"
 
 func (g GH) PRForBranch(ctx context.Context, repo, branch string) (*Snapshot, error) {
 	out, err := g.call(ctx, repo, "pr", "list", "--repo", repo, "--head", branch, "--state", "all", "--limit", "10", "--json", prFields)
@@ -188,7 +189,14 @@ type ghPR struct {
 	State          PRState                 `json:"state"`
 	UpdatedAt      time.Time               `json:"updatedAt"`
 	MergedBy       *struct{ Login string } `json:"mergedBy"`
-	Commits        []struct {
+	ClosingIssues  []struct {
+		Number     int `json:"number"`
+		Repository struct {
+			Name  string                 `json:"name"`
+			Owner struct{ Login string } `json:"owner"`
+		} `json:"repository"`
+	} `json:"closingIssuesReferences"`
+	Commits []struct {
 		Oid     string `json:"oid"`
 		Authors []struct {
 			Login string `json:"login"`
@@ -250,6 +258,11 @@ func snapshotOf(repo string, p ghPR) *Snapshot {
 	snap.MergedAt, snap.ClosedAt = p.MergedAt, p.ClosedAt
 	if p.MergeCommit != nil {
 		snap.MergeCommit = p.MergeCommit.OID
+	}
+	for _, issue := range p.ClosingIssues {
+		if issue.Repository.Owner.Login != "" && issue.Repository.Name != "" && issue.Number > 0 {
+			snap.ClosingIssues = append(snap.ClosingIssues, fmt.Sprintf("%s/%s#%d", issue.Repository.Owner.Login, issue.Repository.Name, issue.Number))
+		}
 	}
 	for _, commit := range p.Commits {
 		if commit.Oid != p.HeadRefOid {

@@ -288,6 +288,13 @@ merge requirement.
   does not close the issue. The line always uses the full reference, including when the push repository differs
   from the issue's repository. It is derived from current board state each time the brief is read, so rework
   briefs recompute it; no event records it. Other refs, including legacy `MET-NN` refs, give `null`.
+- Before merge, the GitHub poll reads each open slice PR's closing issue references (GraphQL
+  `closingIssuesReferences`). When the slice is not the last open one on a GitHub-issue item, its open PR has a
+  closing reference to the item's source issue, and at least one other non-dropped sibling slice is neither merged
+  nor dropped, the poll reports a slice-level note naming the source issue and the unfinished siblings. The note is
+  informational: it does not edit the PR description, block the merge, raise a flag or change any board column. A PR
+  that says `Part of OWNER/NAME#N`, or that has no closing references, gets no note. It is derived each round from the
+  live PR and current board state; no event or stored field records it, so earlier logs replay unchanged.
 - Exit gate: runner self-checks pass. A draft PR links back to the work item and plan.
 
 ### 2.4 Test
@@ -305,6 +312,7 @@ merge requirement.
 - AI reviewer check runs: with the off-by-default workstream switch `review.ai_reviewer_check_runs` (`ai_reviewer_check_runs`), set by a workstream owner or instance operator and turned off with `--ai-reviewer-check-runs off` or `--inherit review.ai_reviewer_check_runs`, a completed `success` or `neutral` check run on the current head posted by the GitHub App whose slug is a required AI reviewer's login or alias counts as that reviewer's review for readiness only; it is never an approval, never matched by check name, and never counts from `github-actions`. See [AI reviewer check runs](docs/review.md#ai-reviewer-check-runs).
 - Approving summaries: with the off-by-default workstream switch `review.approval_covers_bot_summaries`, an approval at the current head by a required AI reviewer or a recorded approver, with no change request at that head, keeps earlier trusted bot summaries and approval bodies from starting rework; fix commands, review threads and change requests still do.
 - Verdict-only blockers: when the latest verdict of a required AI reviewer (a bot account) on the current head lists blockers that no covering thread matches (a covering thread carries a comment Metronome acts on, so an untrusted comment cannot suppress a blocker, and is either unresolved or resolved by a Metronome no-code-change answer posted after the verdict; matched by path and current, original or ranged line where given, otherwise by finding text; placeholder items such as "None" are not blockers), a MEDIUM or higher blocker starts rework like a trusted thread, with the verdict summary as the feedback, and a LOW blocker is shown in the review status comment without starting rework. Verdicts on an older head are ignored. See [blockers listed only in a verdict summary](docs/runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up).
+- Comments that ask for nothing: two workstream lists, both empty by default, mark comments that are not feedback. A conversation comment whose whole trimmed body is one line equal to a `review.ci_command_prefixes` entry, or starting with one followed by a space, asks CI to run again. Once `review.no_findings_patterns` lists at least one phrase, a conversation comment or review body from a bot account whose whole text only says nothing was found (no finding severity, and nothing but all-clear wording or a listed phrase) is a no-findings summary; a person's comment is never read this way. Such a comment never starts a rework, never counts toward or extends the quiet period, never raises a triage ask and never blocks merge readiness, and the review status comment lists it under "Not acting on, and why" with its reason. A CI command with other text, a no-findings summary that also lists a finding, a no-findings review whose author has an unresolved review thread on the PR, and any change request still count, and a fix command starts rework whatever else was posted. See [what counts as trusted feedback](docs/runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up).
 - Blocking findings after approval: a comment, review body or review thread from a bot named in `review.trusted_bots`, posted after the slice's approval on an unmerged slice, whose body carries a MEDIUM, HIGH or CRITICAL severity (see [blocking findings](docs/runners.md#blocking-findings-after-approval)) skips the quiet period. With `review.quiet_period` above `0` it starts a rework at once, which drops the approval; with `0` it raises the triage ask to the item owner, worded as a blocking finding after approval. Lower severities, untrusted authors and merged PRs keep the existing behaviour.
 - Review status: on each PR whose slice is in review, approved or queued for rework, the poller keeps one viewer-marked conversation comment, edited in place, that lists the feedback it is acting on and the feedback it is not acting on with the reason its own decision applied. It is written only from a complete activity read at the recorded head, never repeats comment text, never counts as feedback, adds no flow event, and a failed write is a poll note reported once without holding rework. See [the review status comment](docs/runners.md#the-review-status-comment).
 - Exit gate: every acceptance criterion of the item has recorded evidence, the verdict is approve, or a human approves per tier, and the PR has merged. An evidence link is attached to the item. Approval waits for the evidence, and an approved slice is not ready to merge while a criterion added after approval has none (see [Review evidence](docs/review.md#evidence-for-each-acceptance-criterion)). Merging is the last step of Review: when every PR of an item is approved, the item takes a Release slot and its PRs merge. If no Release slot is free, the last approved PR keeps its Review slot until one frees, so a full Release stage backs up into Review and the wait is counted.
@@ -693,7 +701,8 @@ event type. It fires for a slice that is queued or parked, read from the slice's
 (the summary says `queued` for one queued holding an Execute slot and `parked` otherwise), whose item is open and
 was not opened by flow health, when nothing gates the slice and nothing could claim it. Nothing gates it when it
 has no unmet slice or item dependency (it is the end of its own wait chain, see Blocker chains), no hold (a hold
-ask, an amend hold, the rework loop guard or a rework stop), no open ask on the slice or its item, and no
+ask, an amend hold, the rework loop guard, a rework stop or an unfinished `dependents_wait` feature_flag action
+on its item, see feature_flag provider run), no open ask on the slice or its item, and no
 intentional wait (below) on the slice or its item whose revisit date is still ahead. Something
 could claim it when an Execute-stage dispatcher of the workstream (stored, or in the instance file) or a runner
 that has checked in for Execute in the workstream or for every workstream would take it under the claim rules:
@@ -2127,8 +2136,9 @@ The triage and standing-approval rules below extend these conventions to held an
   or answered, including an addressed reply on a thread `review.resolve` left open. A fix command counts once, deduplicated by comment or review ID: a command already in the
   slice's recorded review commands, or carried by an earlier rework (`carried_commands`, set from the
   rework's `command_id`), does not trigger again; any other is carried by the next rework regardless of its
-  age. Plain comments without the command never trigger rework, untrusted authors are ignored, and the
-  claiming run's own comments follow the self-comment window. Threads, fix commands and the merge gate all use
+  age. A plain trusted comment or review body without the command starts rework only through the quiet period, and
+  only when it is new since the last head or rework; CI-command comments and trusted-bot no-findings summaries (see
+  section 2.5) never do. Untrusted authors are ignored, and the claiming run's own comments follow the self-comment window. Threads, fix commands and the merge gate all use
   the single `Counted` trust rule (people per `review.trust`, bots only if in `review.trusted_bots`). The time
   cutoff (`reviewTriggerFloor`: later of submit, head recording and last rework) remains only for PR records
   from logs written before this change, which lack the `feedback_any_time` marker; replay of those logs yields

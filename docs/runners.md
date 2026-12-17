@@ -178,6 +178,11 @@ metronome next --runner laptop --json
   reference so it holds when `push_repo` or `repo` differs from the issue's repository. It is computed from the
   board when the brief is read, so a rework brief reflects slices merged, added or dropped since the first run.
   Text briefs give it on a `pr line:` line, for example `Part of acme/app#7 (last open slice: false)`.
+  Before merge, the GitHub poll checks the open PR's closing issue references. If the slice is not the last open
+  one and the PR would close the source issue while another non-dropped slice is unfinished, the poll prints a
+  note such as `note I1.1: PR acme/app#7 would close acme/app#12 on merge while sibling slices I1.2 are
+  unfinished; its description should say "Part of acme/app#12"`. The note does not edit the PR or block the merge;
+  change the description to `pr_line` to clear it.
 - `item`: the parent item's ID, backlog reference, title, intent and labels.
   `details` holds longer source context, capped at 4000 runes.
   `criteria` holds item acceptance criteria, `owner` names the owner, and `notice` identifies untrusted source text.
@@ -893,9 +898,23 @@ Thread state and command IDs decide what counts, not when a comment was posted. 
   review ID: if the ID is in the slice's recorded review commands, or a rework already carried it, it does
   not trigger again. Otherwise the next rework carries it. A command is never dropped for being older than
   the submit, the last head or the last rework.
-- Plain conversation comments and review bodies without the fix command never trigger rework on their own
-  (they still count toward the quiet period only when new since the last head or rework). Untrusted authors are
-  ignored everywhere. Comments written by the claiming run follow the same self-comment window as the rest of review
+- A plain conversation comment or review body from a trusted author, without the fix command, counts toward the
+  quiet period only when it is new since the last head or rework. Once `review.quiet_period` passes with no newer
+  counted feedback, the poller requests a rework that carries it (triage on an approved slice). With
+  `quiet_period` `0`, an approved slice raises an owner ask instead and a slice in review waits for a fix
+  command. A plain comment from before the last head or rework never starts rework on its own.
+- Two kinds of comment ask for nothing, so they are not feedback. The first is a conversation comment whose
+  whole body, trimmed, is one line equal to a `review.ci_command_prefixes` entry or starting with one followed
+  by a space. The second, once `review.no_findings_patterns` lists at least one phrase, is a conversation comment
+  or review body from a trusted bot that only says nothing was found: it reports no finding severity and holds
+  nothing but all-clear wording such as "No issues found." or a listed phrase. Neither starts a rework, counts
+  toward or extends the quiet period, raises an owner ask or blocks merge readiness, and the
+  [review status comment](#the-review-status-comment) lists each under "Not acting on, and why". These still count as
+  before: a CI command with any other text, a no-findings summary that also lists a finding, a no-findings
+  review whose author has an unresolved review thread on the PR, a change request whatever its body says, and a
+  person's comment whatever it says. A fix command starts rework even when every other comment is ignored.
+  Both lists are empty by default, and with empty lists every comment is handled as above.
+- Untrusted authors are ignored everywhere. Comments written by the claiming run follow the same self-comment window as the rest of review
   triage. With `review.approval_covers_bot_summaries` on, an approval at the current head by a required AI reviewer
   or a recorded approver, with no change request at that head, covers every earlier conversation comment from a
   trusted bot or required AI reviewer and those approvers' approval bodies; fix commands and threads still count.
@@ -1035,6 +1054,8 @@ A MEDIUM or higher one from a reviewer that is not a trusted bot gets a line tha
 | `blocking finding from a trusted bot after approval: starts a rework` / `: raises an ask for the approver` | Acting on | A trusted bot's MEDIUM-or-higher finding posted after approval, on an approved slice. `review.quiet_period` of `0` raises the ask; any other value starts the rework. | Nothing more. |
 | `waiting for the quiet period, which ends at HH:MM UTC` | Not acting on | Trusted feedback counted toward `review.quiet_period`. The time is the newest counted comment plus the quiet period. | Rework (or triage on an approved slice) starts at that time unless newer feedback resets it. Post the fix command to start at once. |
 | `covered by an approval at this head (<sha>)` | Not acting on | With `review.approval_covers_bot_summaries`, a trusted bot or required AI reviewer summary, or an approver's approval body, covered by an approval at the current head. | Post the fix command, open a review thread, or request changes. |
+| `CI command: it asks CI to run again, not for a change, so it does not start rework` | Not acting on | A trusted conversation comment whose whole body is one line matching a `review.ci_command_prefixes` entry. | Add the change you want to the comment, or post the fix command. |
+| `no-findings summary from a trusted bot: it reports nothing to fix, so it does not start rework` | Not acting on | A trusted bot's conversation comment or review body that only says nothing was found, on a workstream with `review.no_findings_patterns` set. | Nothing; a summary that lists a finding, an open thread or a change request still counts. |
 | `author is not a trusted reviewer on this workstream` | Not acting on | The author fails `review.trust`, or is a bot not named in `review.trusted_bots`. | A trusted reviewer posts the fix command or opens a thread, or an operator changes the trust settings. |
 | `comment by a run on this slice: a run's own notes never start rework` | Not acting on | Written by a run's GitHub identity during that run's window. | A person replies in its thread or posts the fix command. |
 | ``needs a `/metronome fix` command to start rework`` | Not acting on | A plain trusted comment that does not count toward the quiet period: posted before the current head or last rework, or `review.quiet_period` is `0`. | Put the fix command on the first line of a reply in its thread or of a new comment. If `review.command` is empty, the line says plain comments do not start rework on this workstream. |

@@ -9,16 +9,17 @@ import (
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 )
 
 func TestManageOneRound(t *testing.T) {
 	t.Setenv("METRONOME_SLACK_BOT_TOKEN", "slack-token-sentinel")
 	t.Setenv("METRONOME_SLACK_APP_TOKEN", "slack-app-sentinel")
-	e := newEnv(t)
-	e.ok("pat", "workstream", "create", "example")
-	path := filepath.Join(e.dir, "context-path")
+	e := clienv.NewEnv(t)
+	e.OK("pat", "workstream", "create", "example")
+	path := filepath.Join(e.Dir, "context-path")
 	token := "ghs_" + strings.Repeat("x", 24)
-	out, stderr, code := e.runOutput("pat", "manage", "--workstream", "example", "--", "sh", "-ec", `
+	out, stderr, code := e.RunOutput("pat", "manage", "--workstream", "example", "--", "sh", "-ec", `
 		test "${METRONOME_SLACK_BOT_TOKEN-unset}" = unset
 		test "${METRONOME_SLACK_APP_TOKEN-unset}" = unset
 		test "$METRONOME_WORKSTREAM" = example
@@ -39,7 +40,7 @@ func TestManageOneRound(t *testing.T) {
 }
 
 func TestManageRoundAndUsageErrors(t *testing.T) {
-	e := newEnv(t)
+	e := clienv.NewEnv(t)
 	base := []string{"manage", "--workstream", "default", "--", "sh", "-c"}
 	for _, tt := range []struct {
 		name string
@@ -55,7 +56,7 @@ func TestManageRoundAndUsageErrors(t *testing.T) {
 		{"no workstream", []string{"manage", "--", "true"}, 2, "--workstream NAME is required"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			out, stderr, code := e.runOutput("pat", tt.args...)
+			out, stderr, code := e.RunOutput("pat", tt.args...)
 			if code != tt.code || out != "" || !strings.Contains(stderr, tt.want) {
 				t.Fatal(code, out, stderr)
 			}

@@ -18,6 +18,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/oidc"
 	"github.com/jystringfellow/metronome/internal/oidc/oidctest"
@@ -184,20 +185,20 @@ type mcpChange struct {
 	} `json:"events"`
 }
 
-func (e *env) runRecord(id string) flow.Run {
-	e.t.Helper()
-	c := api.Client{BaseURL: "http://metronome.test", Actor: "pat", HTTP: e.http}
+func runRecord(e *env, id string) flow.Run {
+	e.T.Helper()
+	c := api.Client{BaseURL: "http://metronome.test", Actor: "pat", HTTP: e.HTTP}
 	var run flow.Run
 	if err := c.Get(context.Background(), "/v1/runs/"+id, &run); err != nil {
-		e.t.Fatal(err)
+		e.T.Fatal(err)
 	}
 	return run
 }
 
-func (e *env) runEventKinds(id string) []string {
-	e.t.Helper()
+func runEventKinds(e *env, id string) []string {
+	e.T.Helper()
 	var kinds []string
-	for _, line := range strings.Split(strings.TrimSpace(e.ok("pat", "events")), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(e.OK("pat", "events")), "\n") {
 		parts := strings.SplitN(line, "\t", 5)
 		if len(parts) != 5 {
 			continue
@@ -239,7 +240,7 @@ func TestMCPUsageErrorsKeepStdoutEmpty(t *testing.T) {
 		{"--server", "http://metronome.test", "--request-id", "example", "mcp"},
 	} {
 		var out, errOut bytes.Buffer
-		deps := e.deps()
+		deps := e.Deps()
 		deps.Stdin = strings.NewReader("")
 		if code := cli.RunWithDeps(context.Background(), args, &out, &errOut, deps); code != 2 || out.Len() != 0 || errOut.Len() == 0 {
 			t.Fatalf("%v: exit %d, stdout %q, stderr %q", args, code, out.String(), errOut.String())
@@ -254,7 +255,7 @@ func TestMCPToolSurface(t *testing.T) {
 			if mode == "runner" {
 				args = append(args, "--runner", "example")
 			}
-			p := startMCP(t, newBriefEnv(t).deps(), args...)
+			p := startMCP(t, newBriefEnv(t).Deps(), args...)
 			res, err := p.session.ListTools(context.Background(), nil)
 			if err != nil {
 				t.Fatal(err)
@@ -306,7 +307,7 @@ func TestMCPGetItem(t *testing.T) {
 		},
 	}
 	var calls atomic.Int32
-	deps := cli.Deps{HTTP: &http.Client{Transport: handlerTransport{http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	deps := cli.Deps{HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet || request.URL.Path != "/v1/board" || request.Header.Get("Authorization") != "Bearer "+token {
 			t.Errorf("unexpected board request: %s %s (credential matches: %v)", request.Method, request.URL, request.Header.Get("Authorization") == "Bearer "+token)
 		}
@@ -366,8 +367,8 @@ func TestMCPRunnerIdentity(t *testing.T) {
 	t.Run("none", func(t *testing.T) {
 		t.Setenv("METRONOME_RUNNER", "")
 		e := newBriefEnv(t)
-		e.ok("other", "next", "--runner", "other")
-		p := startMCP(t, e.deps(), mcpArgs("agent")...)
+		e.OK("other", "next", "--runner", "other")
+		p := startMCP(t, e.Deps(), mcpArgs("agent")...)
 		var work struct {
 			Slices []struct{ ID, Status string } `json:"slices"`
 		}
@@ -384,7 +385,7 @@ func TestMCPRunnerIdentity(t *testing.T) {
 			t.Fatalf("get_brief: %+v", b)
 		}
 		p.fails("next_work", nil, "--runner NAME", "METRONOME_RUNNER")
-		if runs := e.board().Runs; len(runs) != 1 {
+		if runs := e.Board().Runs; len(runs) != 1 {
 			t.Fatalf("a claim without a runner took a slot: %+v", runs)
 		}
 	})
@@ -399,9 +400,9 @@ func TestMCPRunnerIdentity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("METRONOME_RUNNER", tc.env)
 			e := newBriefEnv(t)
-			p := startMCP(t, e.deps(), mcpArgs("agent", tc.flags...)...)
+			p := startMCP(t, e.Deps(), mcpArgs("agent", tc.flags...)...)
 			p.ok("next_work", nil, nil)
-			if runs := e.board().Runs; len(runs) != 1 || runs[0].RunnerID != tc.want {
+			if runs := e.Board().Runs; len(runs) != 1 || runs[0].RunnerID != tc.want {
 				t.Fatalf("runs %+v, want runner %s", runs, tc.want)
 			}
 		})
@@ -411,7 +412,7 @@ func TestMCPRunnerIdentity(t *testing.T) {
 func TestMCPExecutionLifecycle(t *testing.T) {
 	t.Setenv("METRONOME_RUNNER", "")
 	e := newBriefEnv(t)
-	p := startMCP(t, e.deps(), mcpArgs("agent", "--runner", "laptop")...)
+	p := startMCP(t, e.Deps(), mcpArgs("agent", "--runner", "laptop")...)
 	var work struct {
 		Notice string `json:"notice"`
 		Slices []struct {
@@ -452,7 +453,7 @@ func TestMCPExecutionLifecycle(t *testing.T) {
 		t.Fatalf("renew: %+v", renewed)
 	}
 	p.ok("report", map[string]any{"run_id": "R1", "note": "endpoint written"}, nil)
-	if run := e.runRecord("R1"); run.LastNote != "endpoint written" {
+	if run := runRecord(e, "R1"); run.LastNote != "endpoint written" {
 		t.Fatalf("report note: %+v", run)
 	}
 	p.fails("report", map[string]any{"run_id": "R1", "note": " "}, "note")
@@ -460,12 +461,12 @@ func TestMCPExecutionLifecycle(t *testing.T) {
 	p.fails("submit_work", map[string]any{"run_id": "R1", "branch": "mrt_R1_" + strings.Repeat("a", 43)})
 	p.fails("submit_work", map[string]any{"run_id": "R1", "branch": "acme/export", "replies": []map[string]any{{"comment": "C9", "addressed": true}}}, "still open")
 	p.fails("propose_plan", map[string]any{"run_id": "R1", "slices": []map[string]any{{"title": "Example", "repo": "acme/app"}}}, "planning run")
-	if run := e.runRecord("R1"); run.Closed {
+	if run := runRecord(e, "R1"); run.Closed {
 		t.Fatalf("denied calls closed the run: %+v", run)
 	}
 
-	e.ok("other", "next", "--runner", "other", "--slice", "I1.2")
-	before := e.runEventKinds("R2")
+	e.OK("other", "next", "--runner", "other", "--slice", "I1.2")
+	before := runEventKinds(e, "R2")
 	for tool, args := range map[string]map[string]any{
 		"renew":       {"run_id": "R2"},
 		"report":      {"run_id": "R2", "note": "x"},
@@ -475,13 +476,13 @@ func TestMCPExecutionLifecycle(t *testing.T) {
 	} {
 		p.fails(tool, args, "run R2 is not held by this session")
 	}
-	if after := e.runEventKinds("R2"); !slices.Equal(before, after) || e.runRecord("R2").Closed {
+	if after := runEventKinds(e, "R2"); !slices.Equal(before, after) || runRecord(e, "R2").Closed {
 		t.Fatalf("a run held elsewhere was touched: %v -> %v", before, after)
 	}
 
 	var submitted mcpChange
 	p.ok("submit_work", map[string]any{"run_id": "R1", "branch": "acme/export"}, &submitted)
-	if run := e.runRecord("R1"); !run.Closed || run.ClosedReason != flow.CloseSubmitted {
+	if run := runRecord(e, "R1"); !run.Closed || run.ClosedReason != flow.CloseSubmitted {
 		t.Fatalf("submit: %+v", run)
 	}
 	p.fails("submit_work", map[string]any{"run_id": "R1", "branch": "acme/export"}, "not held by this session")
@@ -499,36 +500,36 @@ func jsonEqual(a, b any) bool {
 
 func TestMCPAskAndDrop(t *testing.T) {
 	e := newBriefEnv(t)
-	p := startMCP(t, e.deps(), mcpArgs("agent", "--runner", "laptop")...)
+	p := startMCP(t, e.Deps(), mcpArgs("agent", "--runner", "laptop")...)
 	p.ok("next_work", map[string]any{"slice": "I1.1"}, nil)
 	var asked mcpChange
 	p.ok("ask_human", map[string]any{"run_id": "R1", "type": "answer", "question": "CSV or JSON?"}, &asked)
 	if asked.AskID == "" || countKindOf(asked, flow.EvFlagRaised) != 1 {
 		t.Fatalf("ask: %+v", asked)
 	}
-	if run := e.runRecord("R1"); !run.Closed || run.ClosedReason != flow.CloseFlagged {
+	if run := runRecord(e, "R1"); !run.Closed || run.ClosedReason != flow.CloseFlagged {
 		t.Fatalf("ask did not close the run: %+v", run)
 	}
-	if out := e.ok("pat", "inbox", "pat"); !strings.Contains(out, "CSV or JSON?") {
+	if out := e.OK("pat", "inbox", "pat"); !strings.Contains(out, "CSV or JSON?") {
 		t.Fatal(out)
 	}
 	p.fails("renew", map[string]any{"run_id": "R1"}, "not held")
-	e.ok("pat", "answer", asked.AskID, "CSV")
+	e.OK("pat", "answer", asked.AskID, "CSV")
 	var resumed mcpBrief
 	p.ok("next_work", map[string]any{"slice": "I1.1"}, &resumed)
 	if resumed.Brief.Claim.RunID != "R2" || resumed.Brief.History.Reason != flow.ResumeAnswered {
 		t.Fatalf("resume after answer: %+v", resumed)
 	}
 	p.ok("drop_work", map[string]any{"run_id": "R2"}, nil)
-	if run := e.runRecord("R2"); !run.Closed || run.ClosedReason != flow.CloseReleased {
+	if run := runRecord(e, "R2"); !run.Closed || run.ClosedReason != flow.CloseReleased {
 		t.Fatalf("drop: %+v", run)
 	}
 }
 
 func TestMCPPlanningProposal(t *testing.T) {
-	e := newServiceEnv(t, store.NewMemory())
+	e := clienv.NewServiceEnv(t, store.NewMemory())
 	seedPlanning(e)
-	p := startMCP(t, e.deps(), "--server", e.serverURL(), "--as", "planner", "mcp", "--runner", "laptop")
+	p := startMCP(t, e.Deps(), "--server", e.ServerURL(), "--as", "planner", "mcp", "--runner", "laptop")
 	p.fails("next_work", map[string]any{"stage": "plan", "slice": "I1.1"}, "--slice cannot be used with --stage plan")
 	var claimed mcpBrief
 	p.ok("next_work", map[string]any{"stage": "plan", "item": "I1"}, &claimed)
@@ -540,7 +541,7 @@ func TestMCPPlanningProposal(t *testing.T) {
 	proposal := map[string]any{"run_id": "R1", "slices": []map[string]any{{"title": "Export CSV", "repo": "acme/app", "criteria": []string{"CSV"}}}}
 	proposal["request_id"] = "slack:internal"
 	p.fails("propose_plan", proposal, "reserved idempotency key")
-	if board := e.board(); len(board.PlanRuns) != 1 || len(board.Flags) != 0 {
+	if board := e.Board(); len(board.PlanRuns) != 1 || len(board.Flags) != 0 {
 		t.Fatalf("denials changed the run: %+v", board)
 	}
 	var proposed mcpChange
@@ -549,30 +550,30 @@ func TestMCPPlanningProposal(t *testing.T) {
 	if !strings.Contains(proposed.Status, "not approved") {
 		t.Fatalf("propose: %+v", proposed)
 	}
-	board := e.board()
+	board := e.Board()
 	if it := board.Items[0]; it.Status != flow.ItemPlanning || len(it.Proposal) != 1 || len(board.Slices) != 0 || len(board.PlanRuns) != 0 {
 		t.Fatalf("proposal must await the owner's approval: %+v", board)
 	}
 	if len(board.Flags) != 1 || board.Flags[0].Ask != flow.AskApprove || board.Flags[0].Owner != "pat" {
 		t.Fatalf("owner was not asked to approve: %+v", board.Flags)
 	}
-	e.ok("pat", "plan", "approve", "I1")
-	if board := e.board(); len(board.Slices) != 1 {
+	e.OK("pat", "plan", "approve", "I1")
+	if board := e.Board(); len(board.Slices) != 1 {
 		t.Fatalf("approval did not create the slice: %+v", board.Slices)
 	}
 }
 
 func TestMCPPlanningProposalAutomaticallyApproved(t *testing.T) {
-	e := newServiceEnv(t, store.NewMemory())
-	e.ok("pat", "workstream", "create", "example")
-	e.ok("pat", "workstream", "set", "example", "--plan-approval", "never")
-	e.ok("pat", "backlog", "sync", "--workstream", "example", e.file("items.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat", PredictedTier: intp(1)}}}))
-	p := startMCP(t, e.deps(), "--server", e.serverURL(), "--as", "planner", "mcp", "--runner", "laptop")
+	e := clienv.NewServiceEnv(t, store.NewMemory())
+	e.OK("pat", "workstream", "create", "example")
+	e.OK("pat", "workstream", "set", "example", "--plan-approval", "never")
+	e.OK("pat", "backlog", "sync", "--workstream", "example", e.File("items.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat", PredictedTier: intp(1)}}}))
+	p := startMCP(t, e.Deps(), "--server", e.ServerURL(), "--as", "planner", "mcp", "--runner", "laptop")
 	var claimed mcpBrief
 	p.ok("next_work", map[string]any{"stage": "plan", "item": "I1"}, &claimed)
 	var proposed mcpChange
 	p.ok("propose_plan", map[string]any{"run_id": claimed.Brief.Claim.RunID, "slices": []map[string]any{{"title": "Export CSV", "repo": "acme/app"}}}, &proposed)
-	if !strings.Contains(proposed.Status, "approved automatically by the workstream's plan gate") || e.board().Items[0].AutoApproval == nil {
+	if !strings.Contains(proposed.Status, "approved automatically by the workstream's plan gate") || e.Board().Items[0].AutoApproval == nil {
 		t.Fatal(proposed)
 	}
 }
@@ -600,15 +601,15 @@ func TestMCPBriefFailureKeepsClaim(t *testing.T) {
 		args           map[string]any
 	}{
 		{"execute", flow.EvSliceClaimed, newBriefEnv, map[string]any{"slice": "I1.1"}},
-		{"plan", flow.EvPlanClaimed, func(t *testing.T) *env { e := newEnv(t); seedPlanning(e); return e }, map[string]any{"stage": "plan", "item": "I1"}},
+		{"plan", flow.EvPlanClaimed, func(t *testing.T) *env { e := clienv.NewEnv(t); seedPlanning(e); return e }, map[string]any{"stage": "plan", "item": "I1"}},
 	} {
 		t.Run(tc.stage, func(t *testing.T) {
 			e := tc.setup(t)
-			deps := e.deps()
-			deps.HTTP = &http.Client{Transport: &briefFailureTransport{next: e.http.Transport}}
+			deps := e.Deps()
+			deps.HTTP = &http.Client{Transport: &briefFailureTransport{next: e.HTTP.Transport}}
 			p := startMCP(t, deps, mcpArgs("agent", "--runner", "laptop")...)
 			p.fails("next_work", tc.args, "run R1 claimed", "but its brief could not be read", "get_brief with run_id R1")
-			board := e.board()
+			board := e.Board()
 			if len(board.Runs)+len(board.PlanRuns) != 1 {
 				t.Fatalf("open runs: %+v %+v", board.Runs, board.PlanRuns)
 			}
@@ -620,14 +621,14 @@ func TestMCPBriefFailureKeepsClaim(t *testing.T) {
 			if p.ok("get_brief", map[string]any{"run_id": "R1"}, &b); b.Claim.RunID != "R1" {
 				t.Fatalf("get_brief: %+v", b)
 			}
-			if n := countKind(e.runEventKinds("R1"), tc.claimed); n != 1 {
+			if n := countKind(runEventKinds(e, "R1"), tc.claimed); n != 1 {
 				t.Fatalf("%d %s events, want 1", n, tc.claimed)
 			}
-			if board := e.board(); len(board.Runs)+len(board.PlanRuns) != 1 {
+			if board := e.Board(); len(board.Runs)+len(board.PlanRuns) != 1 {
 				t.Fatal("get_brief took another slot")
 			}
 			p.ok("drop_work", map[string]any{"run_id": "R1"}, nil)
-			if run := e.runRecord("R1"); !run.Closed || run.ClosedReason != flow.CloseReleased {
+			if run := runRecord(e, "R1"); !run.Closed || run.ClosedReason != flow.CloseReleased {
 				t.Fatalf("drop: %+v", run)
 			}
 		})
@@ -675,7 +676,7 @@ func (hc *heartbeatCounter) assertNoMoreHeartbeats(t *testing.T, id string, slac
 }
 
 func TestMCPTerminalToolsStopRenewal(t *testing.T) {
-	planning := func(t *testing.T) *env { e := newEnv(t); seedPlanning(e); return e }
+	planning := func(t *testing.T) *env { e := clienv.NewEnv(t); seedPlanning(e); return e }
 	for _, tc := range []struct {
 		tool  string
 		setup func(*testing.T) *env
@@ -690,15 +691,15 @@ func TestMCPTerminalToolsStopRenewal(t *testing.T) {
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			e := tc.setup(t)
-			deps := e.deps()
-			counter := countHeartbeats(e.http.Transport)
+			deps := e.Deps()
+			counter := countHeartbeats(e.HTTP.Transport)
 			deps.HTTP = &http.Client{Transport: counter}
 			p := startMCP(t, deps, mcpArgs("agent", "--runner", "laptop", "--every", "20ms")...)
 			p.ok("next_work", tc.claim, nil)
 			waitFor(t, func() bool { return counter.count("R1") >= 2 })
 			p.ok(tc.tool, tc.args, nil)
 			counter.assertNoMoreHeartbeats(t, "R1", 0, tc.tool)
-			if run := e.runRecord("R1"); !run.Closed {
+			if run := runRecord(e, "R1"); !run.Closed {
 				t.Fatalf("%s left the run open: %+v", tc.tool, run)
 			}
 			if code := p.close(); code != 0 {
@@ -709,10 +710,10 @@ func TestMCPTerminalToolsStopRenewal(t *testing.T) {
 }
 
 func TestMCPLeaseLifecycle(t *testing.T) {
-	clock := newRunClock()
+	clock := clienv.NewRunClock()
 	e := newBriefEnvWithClock(t, clock)
-	deps := e.deps()
-	counter := countHeartbeats(e.http.Transport)
+	deps := e.Deps()
+	counter := countHeartbeats(e.HTTP.Transport)
 	deps.HTTP = &http.Client{Transport: counter}
 	p := startMCP(t, deps, mcpArgs("agent", "--runner", "laptop", "--every", "20ms")...)
 	p.ok("next_work", map[string]any{"slice": "I1.1"}, nil)
@@ -720,9 +721,9 @@ func TestMCPLeaseLifecycle(t *testing.T) {
 
 	// The tracker closes the held run itself; renewal stops after the heartbeat that learns of it.
 	counter.gate.Lock()
-	clock.advance(16 * time.Minute)
-	e.ok("pat", "tick")
-	if run := e.runRecord("R1"); !run.Closed || run.ClosedReason != flow.CloseLeaseExpired {
+	clock.Advance(16 * time.Minute)
+	e.OK("pat", "tick")
+	if run := runRecord(e, "R1"); !run.Closed || run.ClosedReason != flow.CloseLeaseExpired {
 		counter.gate.Unlock()
 		t.Fatalf("lease did not expire: %+v", run)
 	}
@@ -739,18 +740,18 @@ func TestMCPLeaseLifecycle(t *testing.T) {
 	if code := p.close(); code != 0 {
 		t.Fatal(code, p.stderr.String())
 	}
-	disconnected := e.runEventKinds("R2")
+	disconnected := runEventKinds(e, "R2")
 	counter.assertNoMoreHeartbeats(t, "R2", 0, "disconnect")
-	if after := e.runEventKinds("R2"); !slices.Equal(disconnected, after) || countKind(after, flow.EvRunClosed) != 0 {
+	if after := runEventKinds(e, "R2"); !slices.Equal(disconnected, after) || countKind(after, flow.EvRunClosed) != 0 {
 		t.Fatalf("disconnect renewed, dropped or replayed: %v", after)
 	}
-	if run := e.runRecord("R2"); run.Closed {
+	if run := runRecord(e, "R2"); run.Closed {
 		t.Fatalf("disconnect closed the run: %+v", run)
 	}
 
-	clock.advance(16 * time.Minute)
-	e.ok("pat", "tick")
-	if run := e.runRecord("R2"); !run.Closed || run.ClosedReason != flow.CloseLeaseExpired {
+	clock.Advance(16 * time.Minute)
+	e.OK("pat", "tick")
+	if run := runRecord(e, "R2"); !run.Closed || run.ClosedReason != flow.CloseLeaseExpired {
 		t.Fatalf("lease did not expire: %+v", run)
 	}
 	var next struct {
@@ -759,7 +760,7 @@ func TestMCPLeaseLifecycle(t *testing.T) {
 			Reason string `json:"reason"`
 		} `json:"history"`
 	}
-	if err := json.Unmarshal([]byte(e.ok("other", "next", "--runner", "other", "--json")), &next); err != nil {
+	if err := json.Unmarshal([]byte(e.OK("other", "next", "--runner", "other", "--json")), &next); err != nil {
 		t.Fatal(err)
 	}
 	if next.History.Reason != flow.ResumeLeaseExpired {
@@ -1081,16 +1082,16 @@ func TestMCPRedactsEchoedCredentials(t *testing.T) {
 
 func TestMCPListWorkGroups(t *testing.T) {
 	t.Setenv("METRONOME_RUNNER", "")
-	e := newEnv(t)
-	e.ok("pat", "workstream", "create", "billing")
-	e.ok("sam", "workstream", "create", "search")
-	e.ok("pat", "workstream", "set", "billing", "--groups", "Platform,pat")
-	e.ok("sam", "workstream", "set", "search", "--groups", "platform")
-	e.ok("pat", "backlog", "sync", "--workstream", "billing", e.file("billing.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Billing task", Owner: "pat"}}}))
-	e.ok("sam", "backlog", "sync", "--workstream", "search", e.file("search.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-2", Title: "Search task", Owner: "sam"}}}))
-	e.ok("operator", "backlog", "sync", "--workstream", "default", e.file("default.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-3", Title: "Default task", Owner: "lee"}}}))
+	e := clienv.NewEnv(t)
+	e.OK("pat", "workstream", "create", "billing")
+	e.OK("sam", "workstream", "create", "search")
+	e.OK("pat", "workstream", "set", "billing", "--groups", "Platform,pat")
+	e.OK("sam", "workstream", "set", "search", "--groups", "platform")
+	e.OK("pat", "backlog", "sync", "--workstream", "billing", e.File("billing.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Billing task", Owner: "pat"}}}))
+	e.OK("sam", "backlog", "sync", "--workstream", "search", e.File("search.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-2", Title: "Search task", Owner: "sam"}}}))
+	e.OK("operator", "backlog", "sync", "--workstream", "default", e.File("default.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-3", Title: "Default task", Owner: "lee"}}}))
 
-	p := startMCP(t, e.deps(), mcpArgs("pat")...)
+	p := startMCP(t, e.Deps(), mcpArgs("pat")...)
 	type workResult struct {
 		Workstreams []struct {
 			Name   string   `json:"name"`

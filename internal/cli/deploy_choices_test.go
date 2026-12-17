@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -12,7 +13,7 @@ func failedDeployEnv(t *testing.T) (*env, *flow.Engine, string) {
 	e, eng := newWriteEnv(t)
 	check := func(result flow.Result, err error) { t.Helper(); mustWrite(t, result, err) }
 	check(eng.SetReleaseSettings(t.Context(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{Deploy: new(true)}))
-	seedRelease(e)
+	clienv.SeedRelease(e)
 	claim, err := eng.ClaimDeploy(t.Context(), "watcher", "", flow.DeployClaimRequest{Runner: "watcher", Item: "I1"})
 	check(claim, err)
 	run, _, _ := flow.DeployClaimFrom(claim)
@@ -43,7 +44,7 @@ func TestAnswerChoiceOnAFailedDeploy(t *testing.T) {
 			for _, arg := range c.args {
 				args = append(args, strings.Replace(arg, "FLAG", flag, 1))
 			}
-			e.ok("pat", args...)
+			e.OK("pat", args...)
 			if it := deployBoardItem(e, "I1"); it.Status != c.want || it.DeployFailure != "" {
 				t.Fatalf("item = %s, failure ask %q", it.Status, it.DeployFailure)
 			}
@@ -51,7 +52,7 @@ func TestAnswerChoiceOnAFailedDeploy(t *testing.T) {
 	}
 	t.Run("revert moves the item back to Executing", func(t *testing.T) {
 		e, _, flag := failedDeployEnv(t)
-		e.ok("pat", "answer", flag, "--choice", flow.DeployChoiceRevert, "roll back")
+		e.OK("pat", "answer", flag, "--choice", flow.DeployChoiceRevert, "roll back")
 		it := deployBoardItem(e, "I1")
 		if it.Status != flow.ItemExecuting || it.DeployFailure != "" || !it.AmendPending() || !strings.Contains(it.Amend.Patch[0].Notes, "Revert pull request: ") {
 			t.Fatalf("item = %s, failure ask %q", it.Status, it.DeployFailure)
@@ -59,7 +60,7 @@ func TestAnswerChoiceOnAFailedDeploy(t *testing.T) {
 	})
 	t.Run("fix-forward moves the item back to Executing", func(t *testing.T) {
 		e, _, flag := failedDeployEnv(t)
-		e.ok("pat", "answer", flag, "--choice", flow.DeployChoiceFixForward, "patch it")
+		e.OK("pat", "answer", flag, "--choice", flow.DeployChoiceFixForward, "patch it")
 		if it := deployBoardItem(e, "I1"); it.Status != flow.ItemExecuting || it.DeployFailure != "" || !it.AmendPending() {
 			t.Fatalf("item = %s, failure ask %q", it.Status, it.DeployFailure)
 		}
@@ -67,7 +68,7 @@ func TestAnswerChoiceOnAFailedDeploy(t *testing.T) {
 }
 
 func TestAnswerHelpNamesTheDeployChoices(t *testing.T) {
-	text := newEnv(t).ok("pat", "help")
+	text := clienv.NewEnv(t).OK("pat", "help")
 	if !strings.Contains(text, "CHOICE (failed-deploy asks): run-again, fix-forward, revert, deploy-done, drop") || len(flow.DeployChoices) != 5 {
 		t.Fatal(text)
 	}
@@ -86,7 +87,7 @@ func TestDeployFixCommand(t *testing.T) {
 	} {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
 			e, eng, flag := failedDeployEnv(t)
-			out := e.ok("pat", append([]string{"--request-id", "fix-1"}, c.args...)...)
+			out := e.OK("pat", append([]string{"--request-id", "fix-1"}, c.args...)...)
 			if !strings.Contains(out, c.event) {
 				t.Fatal(out)
 			}
@@ -95,10 +96,10 @@ func TestDeployFixCommand(t *testing.T) {
 				t.Fatalf("item = %s, failure ask %q", it.Status, it.DeployFailure)
 			}
 			before := eng.LastSeq()
-			if again := e.ok("pat", append([]string{"--request-id", "fix-1"}, c.args...)...); !strings.Contains(again, "already recorded") || eng.LastSeq() != before {
+			if again := e.OK("pat", append([]string{"--request-id", "fix-1"}, c.args...)...); !strings.Contains(again, "already recorded") || eng.LastSeq() != before {
 				t.Fatal(again)
 			}
-			if text, code := e.run("pat", append([]string{"--request-id", "fix-2"}, c.args...)...); code == 0 || eng.LastSeq() != before {
+			if text, code := e.Run("pat", append([]string{"--request-id", "fix-2"}, c.args...)...); code == 0 || eng.LastSeq() != before {
 				t.Fatal(code, text)
 			}
 			var open bool
@@ -111,7 +112,7 @@ func TestDeployFixCommand(t *testing.T) {
 	t.Run("a reason is required", func(t *testing.T) {
 		e, eng, _ := failedDeployEnv(t)
 		before := eng.LastSeq()
-		if text, code := e.run("pat", "deploy", "fix", "--revert", "I1"); code == 0 || !strings.Contains(text, "usage: deploy fix") || eng.LastSeq() != before {
+		if text, code := e.Run("pat", "deploy", "fix", "--revert", "I1"); code == 0 || !strings.Contains(text, "usage: deploy fix") || eng.LastSeq() != before {
 			t.Fatal(code, text)
 		}
 	})
@@ -174,7 +175,7 @@ func TestMCPAnswerAskChoiceOnAFailedDeploy(t *testing.T) {
 	}
 	t.Run("fix_deploy is refused before confirmation without a failed deploy", func(t *testing.T) {
 		e, _ := newWriteEnv(t)
-		seedRelease(e)
+		clienv.SeedRelease(e)
 		runItemWrite(t, e, "", itemWriteTest{
 			tool: "fix_deploy", args: map[string]any{"item_id": "I1", "reason": "roll back", "revert": true},
 			noForm: true, conflict: true,
@@ -182,7 +183,7 @@ func TestMCPAnswerAskChoiceOnAFailedDeploy(t *testing.T) {
 	})
 	t.Run("a choice on another ask is refused before confirmation", func(t *testing.T) {
 		e, eng := newWriteEnv(t)
-		seedRelease(e)
+		clienv.SeedRelease(e)
 		res, err := eng.RaiseFlag(t.Context(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskDecide, "Ship it?", "pat")
 		mustWrite(t, res, err)
 		var flag string

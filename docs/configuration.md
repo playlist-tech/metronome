@@ -714,8 +714,14 @@ for chart checks and image upgrades.
   reports no finding severity and, apart from matched phrases, holds nothing but the all-clear wording blocking
   findings already use, such as "No issues found." or "HIGH: 0". Each pattern must be non-empty, at most 255 bytes,
   without surrounding whitespace or control characters, and listed once ignoring case, with at most 20 patterns.
-  Both lists are validated and stored only: no review decision reads them yet, so plain comments are handled as
-  described under [review comments](runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up). Set them with
+  A matching CI-command conversation comment is not feedback. Once `no_findings_patterns` lists at least one
+  phrase, a no-findings conversation comment or review body from a bot account in `trusted_bots` is not feedback
+  either; a person's comment is never read this way, and with the list empty a bot's "No issues found." still counts.
+  A comment that is not feedback never starts rework, never extends the quiet period, never raises an owner ask
+  and never blocks merge readiness. The review status comment lists it with its reason. A CI command with other
+  text, a no-findings summary that lists a finding, a no-findings review whose author has an unresolved thread on
+  the PR, and a change request still count, and the fix command still starts rework. See
+  [review comments](runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up). Set them with
   `workstream set NAME --ci-command-prefixes "/retest,/ci run"` and
   `--no-findings-patterns "All clear"` (entries cannot contain commas there; `""` clears) or restore inheritance with
   `--inherit review.ci_command_prefixes,review.no_findings_patterns`.
@@ -1857,7 +1863,8 @@ two common settings, so it is off unless `flow_health.no_runner.enabled` is on f
 writes no event of its own. A slice is checked while it is stalled or queued, and the finding calls it `parked`
 unless it is queued holding an Execute slot. It does not read the [stall timeout](../SPEC.md#12-status-of-defaults-and-open-items):
 a stalled slice is checked from the round it stalls. A slice is not checked while it waits on a slice or item
-dependency, while a hold ask, an amend hold, the rework loop guard or a rework stop holds it, while an ask on it
+dependency, while a hold ask, an amend hold, the rework loop guard, a rework stop or an unfinished
+[`dependents_wait`](#feature-flag-providers) feature flag action on its item holds it, while an ask on it
 or its item is open, while it or its item carries an [intentional wait](#intentional-waits) whose revisit date is
 still ahead, or when its item is done, dropped or was opened by flow health.
 

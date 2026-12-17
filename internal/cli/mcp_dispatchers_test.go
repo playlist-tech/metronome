@@ -13,6 +13,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/instance"
 	"github.com/jystringfellow/metronome/internal/store"
@@ -39,7 +40,7 @@ func newDispatcherEnv(t *testing.T) (*env, *flow.Engine) {
 	mustDispatch(t)(engine.SeedOwners(t.Context(), "operator", map[string][]string{"default": {"pat"}}))
 	service := api.NewService()
 	service.Ready(engine, storage)
-	return &env{t: t, http: &http.Client{Transport: handlerTransport{service}}, dir: t.TempDir()}, engine
+	return &env{T: t, HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: service}}, Dir: t.TempDir()}, engine
 }
 
 func addBuildDispatcher(t *testing.T, engine *flow.Engine) {
@@ -75,10 +76,10 @@ func TestMCPDispatcherReadsMatchCLI(t *testing.T) {
 	env, engine := newDispatcherEnv(t)
 	addBuildDispatcher(t, engine)
 	mustDispatch(t)(engine.PauseDispatcher(t.Context(), "pat", "", "default", "build"))
-	peer := startMCP(t, env.deps(), mcpArgs("reader")...)
+	peer := startMCP(t, env.Deps(), mcpArgs("reader")...)
 
 	list := peer.ok("list_dispatchers", map[string]any{"workstream": "default"}, nil)
-	cliList := env.ok("reader", "dispatcher", "list", "default", "--json")
+	cliList := env.OK("reader", "dispatcher", "list", "default", "--json")
 	if !reflect.DeepEqual(decodeAny(t, list), decodeAny(t, cliList)) {
 		t.Fatalf("list_dispatchers differs from the CLI:\nMCP: %s\nCLI: %s", list, cliList)
 	}
@@ -94,7 +95,7 @@ func TestMCPDispatcherReadsMatchCLI(t *testing.T) {
 	}
 
 	status := peer.ok("dispatcher_status", map[string]any{"workstream": "default", "name": "build"}, nil)
-	cliStatus := env.ok("reader", "dispatcher", "status", "default", "build", "--json")
+	cliStatus := env.OK("reader", "dispatcher", "status", "default", "build", "--json")
 	if !reflect.DeepEqual(decodeAny(t, status), decodeAny(t, cliStatus)) {
 		t.Fatalf("dispatcher_status differs from the CLI:\nMCP: %s\nCLI: %s", status, cliStatus)
 	}
@@ -114,7 +115,7 @@ func TestMCPDispatcherReadsRedactSecrets(t *testing.T) {
 	spec := flow.DefaultDispatcherSpec()
 	spec.Name, spec.Command, spec.Runner = "build", "worker", "builder-"+secret
 	mustDispatch(t)(engine.AddDispatcher(t.Context(), "pat", "", "default", spec))
-	peer := startMCP(t, env.deps(), mcpArgs("reader")...)
+	peer := startMCP(t, env.Deps(), mcpArgs("reader")...)
 	if list := peer.ok("list_dispatchers", map[string]any{"workstream": "default"}, nil); strings.Contains(list, secret) || !strings.Contains(list, "[redacted]") {
 		t.Fatalf("secret not redacted: %s", list)
 	}
@@ -129,7 +130,7 @@ func TestMCPDispatcherWriteGating(t *testing.T) {
 		if write {
 			args = mcpArgs("pat", "--write")
 		}
-		peer := startMCP(t, env.deps(), args...)
+		peer := startMCP(t, env.Deps(), args...)
 		result, err := peer.session.ListTools(t.Context(), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -279,8 +280,8 @@ func TestMCPDispatcherWrites(t *testing.T) {
 					test.setup(t, engine)
 				}
 				var forms, posts atomic.Int32
-				transport := env.http.Transport
-				env.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				transport := env.HTTP.Transport
+				env.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.Method == http.MethodPost {
 						posts.Add(1)
 					}
@@ -319,7 +320,7 @@ func TestMCPDispatcherWrites(t *testing.T) {
 				if variant == "no form" {
 					options = mcpClientOptions{}
 				}
-				peer := startMCPWith(t, env.deps(), options, mcpArgs(actor, "--write")...)
+				peer := startMCPWith(t, env.Deps(), options, mcpArgs(actor, "--write")...)
 				before := engine.LastSeq()
 				result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: test.tool, Arguments: test.args})
 				if err != nil {
@@ -364,7 +365,7 @@ func TestMCPDispatcherWrites(t *testing.T) {
 func TestMCPDispatcherOperatorWrites(t *testing.T) {
 	env, engine := newDispatcherEnv(t)
 	addBuildDispatcher(t, engine)
-	peer := startMCPWith(t, env.deps(), confirmingClient(t, nil, nil), mcpArgs("operator", "--write")...)
+	peer := startMCPWith(t, env.Deps(), confirmingClient(t, nil, nil), mcpArgs("operator", "--write")...)
 	var output map[string]any
 	peer.ok("pause_dispatcher", map[string]any{"workstream": "default", "name": "build"}, &output)
 	status, _ := output["dispatcher_status"].(map[string]any)
@@ -377,7 +378,7 @@ func TestMCPDispatcherValidation(t *testing.T) {
 	env, engine := newDispatcherEnv(t)
 	addBuildDispatcher(t, engine)
 	var forms atomic.Int32
-	peer := startMCPWith(t, env.deps(), confirmingClient(t, func(*mcp.ElicitRequest) { forms.Add(1) }, nil), mcpArgs("pat", "--write")...)
+	peer := startMCPWith(t, env.Deps(), confirmingClient(t, func(*mcp.ElicitRequest) { forms.Add(1) }, nil), mcpArgs("pat", "--write")...)
 	base := func(extra map[string]any) map[string]any {
 		args := map[string]any{"workstream": "default", "name": "deploy", "command": "worker", "runner": "builder"}
 		for key, value := range extra {
@@ -437,13 +438,13 @@ func TestMCPDispatcherRunTokenRefused(t *testing.T) {
 	before := engine.LastSeq()
 
 	var out, diagnostics bytes.Buffer
-	deps := env.deps()
+	deps := env.Deps()
 	deps.Stdin = strings.NewReader("")
 	if code := cli.RunWithDeps(t.Context(), []string{"--server", "http://127.0.0.1", "mcp", "--write"}, &out, &diagnostics, deps); code != 2 || out.Len() != 0 || !strings.Contains(diagnostics.String(), "run token") {
 		t.Fatalf("mcp --write with a run token: exit %d, %s", code, diagnostics.String())
 	}
 
-	peer := startMCP(t, env.deps(), "--server", "http://127.0.0.1", "mcp")
+	peer := startMCP(t, env.Deps(), "--server", "http://127.0.0.1", "mcp")
 	for _, call := range []struct {
 		tool string
 		args map[string]any
@@ -487,8 +488,8 @@ func TestMCPDispatcherSetDuringPendingDrain(t *testing.T) {
 			must(engine.Claim(hosted, "pat", "", "builder", "default", "I1.1"))
 			must(engine.SetDispatcher(t.Context(), "pat", "", "default", "build", flow.DispatcherPatch{Runner: new("desired")}))
 			var posts atomic.Int32
-			transport := env.http.Transport
-			env.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			transport := env.HTTP.Transport
+			env.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.Method == http.MethodPost {
 					posts.Add(1)
 				}
@@ -507,7 +508,7 @@ func TestMCPDispatcherSetDuringPendingDrain(t *testing.T) {
 					must(engine.SetDispatcher(t.Context(), "pat", "", "default", "build", flow.DispatcherPatch{Concurrency: new(3)}))
 				}
 			}, nil)
-			peer := startMCPWith(t, env.deps(), options, mcpArgs("pat", "--write")...)
+			peer := startMCPWith(t, env.Deps(), options, mcpArgs("pat", "--write")...)
 			result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "set_dispatcher", Arguments: map[string]any{"workstream": "default", "name": "build", "concurrency": 2}})
 			if variant != "accept" {
 				assertToolError(t, result, err, "conflict", 409)

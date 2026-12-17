@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -25,7 +27,7 @@ func askStages() []askStage {
 		{name: "execute", actor: "laptop", runID: "R1", args: []string{"run", "--runner", "laptop"}, setup: newBriefEnv,
 			outputVerb: "branch", output: "example/branch", outputVar: "$METRONOME_BRANCH_FILE"},
 		{name: "plan", actor: "planner", runID: "R1", args: []string{"run", "--stage", "plan", "--runner", "laptop"},
-			setup:      func(t *testing.T) *env { e := newEnv(t); seedPlanning(e); return e },
+			setup:      func(t *testing.T) *env { e := clienv.NewEnv(t); seedPlanning(e); return e },
 			outputVerb: "plan", output: `[{"title":"Export","repo":"acme/app"}]`, outputVar: "$METRONOME_PLAN_FILE"},
 		{name: "refine", actor: "refiner", runID: "R1", args: []string{"run", "--stage", "refine", "--runner", "laptop", "--item", "I1"},
 			setup: func(t *testing.T) *env {
@@ -33,34 +35,34 @@ func askStages() []askStage {
 			},
 			outputVerb: "refine-decision", output: `{"outcome":"go","criteria":["Works"],"owner":"pat","tier":1}`, outputVar: "$METRONOME_REFINE_FILE"},
 		{name: "release", actor: "releaser", runID: "R2", args: []string{"run", "--stage", "release", "--runner", "laptop"},
-			setup:      func(t *testing.T) *env { e := newEnv(t); seedRelease(e); return e },
+			setup:      func(t *testing.T) *env { e := clienv.NewEnv(t); clienv.SeedRelease(e); return e },
 			outputVerb: "release-report", output: `{"outcome":"released","summary":"Deployment verified","evidence":"https://example.com/deployments/42"}`, outputVar: "$METRONOME_RELEASE_FILE"},
 	}
 }
 
 func runOnServer(e *env, actor string, args ...string) (string, int) {
-	e.t.Helper()
-	server := httptest.NewServer(e.http.Transport.(handlerTransport).h)
+	e.T.Helper()
+	server := httptest.NewServer(e.HTTP.Transport.(clienv.HandlerTransport).Handler)
 	defer server.Close()
 	var out bytes.Buffer
-	code := cli.RunWithHTTP(e.t.Context(), append([]string{"--server", server.URL, "--as", actor}, args...), &out, &out, server.Client())
+	code := cli.RunWithHTTP(e.T.Context(), append([]string{"--server", server.URL, "--as", actor}, args...), &out, &out, server.Client())
 	return out.String(), code
 }
 
 func (stage askStage) command(t *testing.T, verbs ...string) []string {
-	return append(append(append([]string{}, stage.args...), "--"), helper(t, verbs...)...)
+	return append(append(append([]string{}, stage.args...), "--"), clitest.Helper(t, verbs...)...)
 }
 
 const askQuestion = "Which format?"
 
 func askFlags(e *env) (open, raised int) {
-	e.t.Helper()
-	for _, flag := range e.board().Flags {
+	e.T.Helper()
+	for _, flag := range e.Board().Flags {
 		if flag.Question == askQuestion {
 			open++
 		}
 	}
-	for _, line := range strings.Split(e.ok("pat", "events"), "\n") {
+	for _, line := range strings.Split(e.OK("pat", "events"), "\n") {
 		if strings.Contains(line, "\t"+flow.EvFlagRaised+"\t") && strings.Contains(line, askQuestion) {
 			raised++
 		}
@@ -77,7 +79,7 @@ func TestRunAskFileRaisesTheAskAsDirectAskDoes(t *testing.T) {
 
 			t.Setenv("METRONOME_ASK_FILE", "stale")
 			file := stage.setup(t)
-			envPath := filepath.Join(file.dir, "ask-env.json")
+			envPath := filepath.Join(file.Dir, "ask-env.json")
 			out, code := runOnServer(file, stage.actor, stage.command(t, "env", envPath, "ask-file", `{"ask":"answer","question":"`+question+`"}`)...)
 			if code != 0 || !strings.Contains(out, "raised answer ask on "+stage.runID) {
 				t.Fatalf("ask file exited %d: %s", code, out)
@@ -86,7 +88,7 @@ func TestRunAskFileRaisesTheAskAsDirectAskDoes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var seen helperEnvironment
+			var seen clitest.HelperEnvironment
 			if err := json.Unmarshal(data, &seen); err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +96,7 @@ func TestRunAskFileRaisesTheAskAsDirectAskDoes(t *testing.T) {
 				t.Fatalf("METRONOME_ASK_FILE = %q, want %q", seen.Vars["METRONOME_ASK_FILE"], want)
 			}
 
-			want, got := direct.board().Flags, file.board().Flags
+			want, got := direct.Board().Flags, file.Board().Flags
 			if len(want) != 1 || len(got) != 1 {
 				t.Fatalf("flags: direct %+v, file %+v", want, got)
 			}
@@ -102,7 +104,7 @@ func TestRunAskFileRaisesTheAskAsDirectAskDoes(t *testing.T) {
 				t.Fatalf("file ask %+v differs from direct ask %+v", got[0], want[0])
 			}
 			for _, e := range []*env{direct, file} {
-				if run := e.runRecord(stage.runID); !run.Closed || run.ClosedReason != flow.CloseFlagged {
+				if run := runRecord(e, stage.runID); !run.Closed || run.ClosedReason != flow.CloseFlagged {
 					t.Fatalf("run = %+v", run)
 				}
 			}
@@ -114,10 +116,10 @@ func TestRunAskFileFollowsTheServerAskRules(t *testing.T) {
 	t.Run("owner", func(t *testing.T) {
 		e := newBriefEnv(t)
 		stage := askStages()[0]
-		if out, code := e.run(stage.actor, stage.command(t, "ask-file", `{"ask":"decide","question":"Which store?","owner":"sam"}`)...); code != 0 {
+		if out, code := e.Run(stage.actor, stage.command(t, "ask-file", `{"ask":"decide","question":"Which store?","owner":"sam"}`)...); code != 0 {
 			t.Fatal(code, out)
 		}
-		if flags := e.board().Flags; len(flags) != 1 || flags[0].Owner != "sam" || flags[0].Ask != flow.AskDecide {
+		if flags := e.Board().Flags; len(flags) != 1 || flags[0].Owner != "sam" || flags[0].Ask != flow.AskDecide {
 			t.Fatalf("flags = %+v", flags)
 		}
 	})
@@ -128,8 +130,8 @@ func TestRunAskFileFollowsTheServerAskRules(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newBriefEnv(t)
 			stage := askStages()[0]
-			out, code := e.run(stage.actor, stage.command(t, "ask-file", ask)...)
-			if code == 0 || !strings.Contains(out, "dropped R1 (invalid ask") || len(e.board().Flags) != 0 {
+			out, code := e.Run(stage.actor, stage.command(t, "ask-file", ask)...)
+			if code == 0 || !strings.Contains(out, "dropped R1 (invalid ask") || len(e.Board().Flags) != 0 {
 				t.Fatal(code, out)
 			}
 			assertRunClosed(e, flow.CloseReleased, "")
@@ -138,11 +140,11 @@ func TestRunAskFileFollowsTheServerAskRules(t *testing.T) {
 	t.Run("plan approval", func(t *testing.T) {
 		stage := askStages()[1]
 		e := stage.setup(t)
-		out, code := e.run(stage.actor, stage.command(t, "ask-file", `{"ask":"approve","question":"Approve this?"}`)...)
-		if code == 0 || !strings.Contains(out, "planning approval is requested by proposing a plan") || len(e.board().Flags) != 0 {
+		out, code := e.Run(stage.actor, stage.command(t, "ask-file", `{"ask":"approve","question":"Approve this?"}`)...)
+		if code == 0 || !strings.Contains(out, "planning approval is requested by proposing a plan") || len(e.Board().Flags) != 0 {
 			t.Fatal(code, out)
 		}
-		if run := e.runRecord("R1"); !run.Closed || run.ClosedReason == flow.CloseFlagged {
+		if run := runRecord(e, "R1"); !run.Closed || run.ClosedReason == flow.CloseFlagged {
 			t.Fatalf("run = %+v", run)
 		}
 	})
@@ -164,14 +166,14 @@ func TestRunAskFileRefusesBadFiles(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newBriefEnv(t)
 			stage := askStages()[0]
-			out, code := e.run(stage.actor, stage.command(t, "ask-file", tc.data)...)
+			out, code := e.Run(stage.actor, stage.command(t, "ask-file", tc.data)...)
 			if code != 1 || !strings.Contains(out, tc.message) || !strings.Contains(out, "dropped R1 ("+tc.reason+")") {
 				t.Fatalf("exit %d: %s", code, out)
 			}
-			if strings.Contains(out, credential) || strings.Contains(e.ok("pat", "events"), credential) {
+			if strings.Contains(out, credential) || strings.Contains(e.OK("pat", "events"), credential) {
 				t.Fatal("the credential appeared in output or the event log")
 			}
-			if len(e.board().Flags) != 0 {
+			if len(e.Board().Flags) != 0 {
 				t.Fatal("a refused ask file raised an ask")
 			}
 			assertRunClosed(e, flow.CloseReleased, "")
@@ -183,15 +185,15 @@ func TestRunAskFileWithAnotherOutputIsRefused(t *testing.T) {
 	for _, stage := range askStages() {
 		t.Run(stage.name, func(t *testing.T) {
 			e := stage.setup(t)
-			out, code := e.run(stage.actor, stage.command(t, stage.outputVerb, stage.output, "ask-file", `{"ask":"answer","question":"`+askQuestion+`"}`)...)
+			out, code := e.Run(stage.actor, stage.command(t, stage.outputVerb, stage.output, "ask-file", `{"ask":"answer","question":"`+askQuestion+`"}`)...)
 			both := "both $METRONOME_ASK_FILE and " + stage.outputVar + " were written"
 			if code != 1 || !strings.Contains(out, "refused the ask: "+both) || !strings.Contains(out, "dropped "+stage.runID+" ("+both+")") {
 				t.Fatalf("exit %d: %s", code, out)
 			}
-			if len(e.board().Flags) != 0 {
+			if len(e.Board().Flags) != 0 {
 				t.Fatal("refused ask was raised")
 			}
-			if run := e.runRecord(stage.runID); !run.Closed || run.ClosedReason != flow.CloseReleased {
+			if run := runRecord(e, stage.runID); !run.Closed || run.ClosedReason != flow.CloseReleased {
 				t.Fatalf("run = %+v", run)
 			}
 		})
@@ -231,42 +233,42 @@ func (transport *askTransport) RoundTrip(req *http.Request) (*http.Response, err
 
 func TestRunAskFileOnClosedRunRecordsNothing(t *testing.T) {
 	e := newBriefEnv(t)
-	real := e.http
+	real := e.HTTP
 	transport := &askTransport{next: real.Transport}
 	transport.before = func() {
-		e.http = real
-		e.ok("laptop", "drop", "R1")
+		e.HTTP = real
+		e.OK("laptop", "drop", "R1")
 	}
 	stage := askStages()[0]
-	e.http = &http.Client{Transport: transport}
-	out, code := e.run(stage.actor, stage.command(t, "ask-file", `{"ask":"answer","question":"`+askQuestion+`"}`)...)
-	e.http = real
+	e.HTTP = &http.Client{Transport: transport}
+	out, code := e.Run(stage.actor, stage.command(t, "ask-file", `{"ask":"answer","question":"`+askQuestion+`"}`)...)
+	e.HTTP = real
 	if code != 0 || transport.flags != 1 || !strings.Contains(out, "run R1 was already closed (wanted to raise an ask)") {
 		t.Fatalf("exit %d, flag posts %d: %s", code, transport.flags, out)
 	}
 	if open, raised := askFlags(e); open != 0 || raised != 0 {
 		t.Fatal("an ask was recorded for a closed run")
 	}
-	if run := e.runRecord("R1"); run.ClosedReason != flow.CloseReleased {
+	if run := runRecord(e, "R1"); run.ClosedReason != flow.CloseReleased {
 		t.Fatalf("run = %+v", run)
 	}
 }
 
 func TestRunAskFileReplayRaisesOneAsk(t *testing.T) {
 	e := newBriefEnv(t)
-	transport := &askTransport{next: e.http.Transport, replay: true}
-	real := e.http
-	e.http = &http.Client{Transport: transport}
+	transport := &askTransport{next: e.HTTP.Transport, replay: true}
+	real := e.HTTP
+	e.HTTP = &http.Client{Transport: transport}
 	stage := askStages()[0]
-	out, code := e.run(stage.actor, stage.command(t, "ask-file", `{"ask":"answer","question":"`+askQuestion+`"}`)...)
-	e.http = real
+	out, code := e.Run(stage.actor, stage.command(t, "ask-file", `{"ask":"answer","question":"`+askQuestion+`"}`)...)
+	e.HTTP = real
 	if code != 0 || transport.flags != 1 || !strings.Contains(out, "raised answer ask on R1") {
 		t.Fatalf("exit %d: %s", code, out)
 	}
 	if open, raised := askFlags(e); open != 1 || raised != 1 {
 		t.Fatalf("replayed ask: %d open, %d raised", open, raised)
 	}
-	if run := e.runRecord("R1"); run.ClosedReason != flow.CloseFlagged {
+	if run := runRecord(e, "R1"); run.ClosedReason != flow.CloseFlagged {
 		t.Fatalf("run = %+v", run)
 	}
 }
@@ -275,11 +277,11 @@ func TestRunWithoutAskFileKeepsItsOutput(t *testing.T) {
 	for _, stage := range askStages() {
 		t.Run(stage.name, func(t *testing.T) {
 			e := stage.setup(t)
-			out, code := e.run(stage.actor, stage.command(t, stage.outputVerb, stage.output)...)
+			out, code := e.Run(stage.actor, stage.command(t, stage.outputVerb, stage.output)...)
 			if code != 0 || strings.Contains(out, "METRONOME_ASK_FILE") {
 				t.Fatalf("exit %d: %s", code, out)
 			}
-			if run := e.runRecord(stage.runID); !run.Closed || run.ClosedReason == flow.CloseFlagged || run.ClosedReason == flow.CloseReleased {
+			if run := runRecord(e, stage.runID); !run.Closed || run.ClosedReason == flow.CloseFlagged || run.ClosedReason == flow.CloseReleased {
 				t.Fatalf("run = %+v", run)
 			}
 		})
