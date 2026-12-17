@@ -256,3 +256,42 @@ func TestPreDeployChoiceLogReverts(t *testing.T) {
 		t.Fatal(reverts)
 	}
 }
+
+func TestDeployRevertAfterARevertNamesOnlyTheForwardPRs(t *testing.T) {
+	for _, gate := range []string{"never", ""} {
+		t.Run("approval "+gate, func(t *testing.T) {
+			h := newHarness(t, nil)
+			flag := h.failedDeployWith(deployFailedWithEvidence)
+			if gate != "" {
+				h.ok(h.eng.SetPlanGate(ctx(), "operator", "", "default", flow.PlanGate{Approval: gate}))
+			}
+			h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, flow.DeployChoiceRevert, "roll back", ""))
+			if gate == "" {
+				h.approveFixForward()
+			}
+			h.mergeFollowUp(11)
+			if h.itemStatus("I1") != flow.ItemDeploying {
+				t.Fatal(h.item("I1"))
+			}
+			h.eng = h.reload()
+			h.reportDeploy(flow.DeployResult{Verdict: flow.VerdictFailed, Summary: "Still failing after the revert"})
+			res := h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", h.deployFailure("I1"), flow.DeployChoiceRevert, "roll back again", ""))
+			if gate == "" {
+				h.approveFixForward()
+			}
+			it := h.item("I1")
+			if len(it.Slices) != 3 {
+				t.Fatalf("%+v", it)
+			}
+			notes := h.slice(it.Slices[2]).Notes
+			if !strings.Contains(notes, "Revert pull request: acme/app#10 ") || strings.Contains(notes, "acme/app#11") {
+				t.Fatalf("second revert notes: %s", notes)
+			}
+			for _, event := range res.Events {
+				if event.Type == flow.EvDeployRevert && !strings.Contains(string(event.Data), `"reverts":["acme/app#10"]`) {
+					t.Fatal(string(event.Data))
+				}
+			}
+		})
+	}
+}

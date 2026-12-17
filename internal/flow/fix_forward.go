@@ -330,6 +330,7 @@ func (s *State) applyReleaseFixForward(e Event) error {
 	if it == nil {
 		return errUnknown("item", p.ItemID)
 	}
+	it.followUps = append(it.followUps, followUp{from: len(it.Slices)})
 	if p.Gate != nil {
 		s.addFixForwardSlice(it, e, p.SliceID, p.Title, p.Repo, p.Notes, p.Criteria)
 	}

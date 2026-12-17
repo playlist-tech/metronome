@@ -3215,7 +3215,8 @@ before it replay to identical state.
 Revert adds exactly one slice to the item (`deploy_revert` event), through the same path as a deploy fix forward.
 Its notes name each merged pull request of the item to revert, in slice order, as `OWNER/REPO#N` with its GitHub
 URL and merge commit, read from the PRs recorded on the item's merged slices; the event lists the same references
-under `reverts`. The notes also carry the deploy result's summary, its build, link and evidence links, and the
+under `reverts`. Only the item's forward pull requests are named: the PRs of slices an earlier revert added are
+left out, so a revert after a revert never undoes the first revert. The notes also carry the deploy result's summary, its build, link and evidence links, and the
 owner's text with the chooser's name. Its title is `Revert: SUMMARY` and its one criterion is generic: the changes
 of the pull requests named in the slice notes are reverted. The slice repeats the repository of the item's last
 merged slice, so on an item whose PRs span several repositories the notes still name every PR while the slice is

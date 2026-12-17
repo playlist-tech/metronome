@@ -234,8 +234,8 @@ func (d *decider) deployRevert(it *Item, failure *Flag, text string) error {
 	}
 	var merged []*PR
 	var reverts []string
-	for _, id := range it.Slices {
-		if sl := d.s.Slices[id]; sl.Status == SliceMerged && sl.PR != nil {
+	for i, id := range it.Slices {
+		if sl := d.s.Slices[id]; sl.Status == SliceMerged && sl.PR != nil && !it.isRevertSlice(i) {
 			merged = append(merged, sl.PR)
 			reverts = append(reverts, fmt.Sprintf("%s#%d", sl.PR.Repo, sl.PR.Number))
 		}
@@ -268,6 +268,21 @@ func (d *decider) deployRevert(it *Item, failure *Flag, text string) error {
 	return nil
 }
 
+type followUp struct {
+	from   int
+	revert bool
+}
+
+func (it *Item) isRevertSlice(index int) bool {
+	revert := false
+	for _, f := range it.followUps {
+		if f.from <= index {
+			revert = f.revert
+		}
+	}
+	return revert
+}
+
 func revertSpec(summary, repo, notes string) SliceSpec {
 	return SliceSpec{Title: followUpTitle("Revert: " + summary), Repo: repo, Notes: notes, Criteria: []string{"The changes of the pull requests named in the slice notes are reverted."}}
 }
@@ -281,6 +296,7 @@ func (s *State) applyDeployFixForward(e Event) error {
 	if it == nil || it.Deploy == nil {
 		return errUnknown("item", p.ItemID)
 	}
+	it.followUps = append(it.followUps, followUp{from: len(it.Slices), revert: e.Type == EvDeployRevert})
 	if p.Gate != nil {
 		s.addFixForwardSlice(it, e, p.SliceID, p.Title, p.Repo, p.Notes, p.Criteria)
 	}
