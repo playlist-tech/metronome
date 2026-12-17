@@ -341,6 +341,8 @@ type mergeRequest struct {
 	Permission bool           `json:"permission,omitempty"`
 	TimedOut   bool           `json:"timed_out,omitempty"`
 	Failing    *FailingChecks `json:"failing,omitempty"`
+	// RunCap is omitted on requests that do not count base rework runs, so logs written before it replay unchanged.
+	RunCap int `json:"run_cap,omitempty"`
 }
 
 func (d *decider) mergeHead(sliceID, headSHA string) (*Slice, error) {
@@ -475,6 +477,9 @@ func (e *Engine) PRRework(ctx context.Context, actor, requestID, sliceID, headSH
 		}
 		request := mergeRequest{SliceID: sliceID, HeadSHA: headSHA, Reason: reason, Detail: detail,
 			BaseSHA: outcome.BaseSHA, Attempt: outcome.Attempt, Permission: outcome.Permission, TimedOut: outcome.TimedOut, Failing: observed}
+		if retriedBaseRework(reason) {
+			request.RunCap = 1 + BaseReworkRetries
+		}
 		baseCapped := outcome.BaseSHA != "" && slices.Contains(sl.PermissionReworkBases, outcome.BaseSHA)
 		if (outcome.Permission && outcome.BaseSHA == "") || (baseCapped && (outcome.Permission || outcome.TimedOut)) {
 			d.emit(EvBranchUpdateRefused, request)
@@ -484,6 +489,9 @@ func (e *Engine) PRRework(ctx context.Context, actor, requestID, sliceID, headSH
 			d.withdrawApproval(sl, headSHA)
 		}
 		d.observeFailingChecks(sl, headSHA, observed)
+		if runs := sl.BaseRework; runs != nil && (runs.Reason != reason || runs.HeadSHA != headSHA) {
+			d.closeBaseReworkAsk(sl, "closed: rework was requested for another head or reason")
+		}
 		d.closeTriageAsk(sl, reason)
 		d.closeReviewAsks(sl.ID, reason)
 		d.closeReplyAsks(sl.ID, reason)
@@ -741,8 +749,19 @@ func (s MergeSettings) ApprovalKind(it Item, review ReviewSettings, approvers []
 	return "", true
 }
 
-// ClearConflictRework records a fix outside a run without asserting checks or review readiness.
+// ClearConflictRework records a fix outside a run without asserting checks or review readiness. It also releases
+// behind_base rework held at its run cap once the PR head moves.
 func (e *Engine) ClearConflictRework(ctx context.Context, actor, requestID, sliceID, repo string, number int, expectedHeadSHA, headSHA, by string) (Result, error) {
+	return e.clearConflictRework(ctx, actor, requestID, sliceID, repo, number, expectedHeadSHA, headSHA, by, false)
+}
+
+// ClearConflictReworkAtHead records that the PR no longer conflicts at the head it was sent back for, as after a base
+// change, without asserting checks or review readiness.
+func (e *Engine) ClearConflictReworkAtHead(ctx context.Context, actor, requestID, sliceID, repo string, number int, headSHA string) (Result, error) {
+	return e.clearConflictRework(ctx, actor, requestID, sliceID, repo, number, headSHA, headSHA, "", true)
+}
+
+func (e *Engine) clearConflictRework(ctx context.Context, actor, requestID, sliceID, repo string, number int, expectedHeadSHA, headSHA, by string, atHead bool) (Result, error) {
 	ctx = e.requirePermission(ctx, "github", Subject{}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		repo = d.s.CanonicalRepo(repo)
@@ -754,7 +773,8 @@ func (e *Engine) ClearConflictRework(ctx context.Context, actor, requestID, slic
 		if repo == "" || number <= 0 || expectedHeadSHA == "" || headSHA == "" {
 			return fail(CodeInvalid, "a conflict fix needs a repo, a number, an expected prior head SHA and a head SHA")
 		}
-		if (sl.Status != SliceQueued && sl.Status != SliceStalled) || !sl.Rework || sl.ReworkReason != ResumeConflictsWithBase {
+		heldBehind := !atHead && sl.ReworkReason == ResumeBehindBase && sl.BaseReworkCapped()
+		if (sl.Status != SliceQueued && sl.Status != SliceStalled) || !sl.Rework || (sl.ReworkReason != ResumeConflictsWithBase && !heldBehind) {
 			return fail(CodeConflict, "slice %s is not waiting for conflicts_with_base rework (queued or stalled)", sl.ID)
 		}
 		if repo != sl.PR.Repo || number != sl.PR.Number {
@@ -767,12 +787,16 @@ func (e *Engine) ClearConflictRework(ctx context.Context, actor, requestID, slic
 		if conflictHead == "" {
 			conflictHead = sl.PR.HeadSHA
 		}
-		if headSHA == conflictHead {
+		if atHead && (headSHA != conflictHead || headSHA != sl.PR.HeadSHA) {
+			return fail(CodeConflict, "the head %s is not the one sent back for conflict rework", headSHA)
+		}
+		if !atHead && headSHA == conflictHead {
 			return fail(CodeConflict, "the head %s is the one sent back for conflict rework", headSHA)
 		}
 		if headSHA != sl.PR.HeadSHA {
 			d.emit(EvPROpened, prOpened{SliceID: sl.ID, Repo: repo, Number: number, HeadSHA: headSHA, AnyTime: true})
 		}
+		d.closeBaseReworkAsk(sl, "closed: the conflict was cleared outside a run")
 		d.emit(EvReworkCleared, reworkFixed{SliceID: sl.ID, HeadSHA: headSHA, By: by})
 		return nil
 	})

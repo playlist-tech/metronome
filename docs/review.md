@@ -4,6 +4,15 @@ Review behaviour is described in [runners.md](runners.md#review-comments), and e
 in [configuration.md](configuration.md#file-contract). This page covers checks that gate a PR on a person's
 approval.
 
+## Review comments while checks fail
+
+A rework queued because checks failed (`checks_failed`, or `checks_failed_after_approval`) also carries the PR's open
+trusted feedback: unresolved trusted threads, conversation comments and review bodies that have passed the quiet period
+before the rework is claimed, chosen by the same rules as a `review_comments` rework. The reason stays the failed
+checks, and comments the run answers do not start a second rework once checks are green. Comments alone still never
+start a rework while checks are red, pending or not recorded. See
+[feedback in a failed-checks rework](runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up).
+
 ## Evidence for each acceptance criterion
 
 Review needs evidence for every acceptance criterion of the item before any of the item's slices can be

@@ -67,12 +67,23 @@ func (a Action) String() string {
 		if r.Trigger == "command" {
 			return fmt.Sprintf("%s rework requested by %s with %s", r.SliceID, r.By, a.CommandText)
 		}
+		if r.Trigger == flow.ReviewTriggerChecks {
+			return fmt.Sprintf("%s failed-checks rework carries %d review comments", r.SliceID, len(r.Comments))
+		}
 		return fmt.Sprintf("%s rework after %d quiet comments", r.SliceID, len(r.Comments))
 	case "review-command":
 		return fmt.Sprintf("%s review command %s by %s recorded", r.SliceID, r.Command.CommandID, r.Command.Author)
 	case "review-replies":
 		return a.ReplyText
+	case "base-rework-settled":
+		return fmt.Sprintf("%s no longer %s at %s", r.SliceID, strings.ReplaceAll(r.Reason, "_", " "), short(r.HeadSHA))
 	case "rework-cleared":
+		if r.Reason == flow.ResumeBehindBase {
+			return fmt.Sprintf("%s held behind-base rework released at %s: the PR head moved", r.SliceID, short(r.HeadSHA))
+		}
+		if r.Reason == flow.ConflictClearedByBase {
+			return fmt.Sprintf("%s conflict rework cleared at %s: the PR no longer conflicts with its base; awaiting checks and review", r.SliceID, short(r.HeadSHA))
+		}
 		text := fmt.Sprintf("%s conflict rework cleared at %s, awaiting checks and review", r.SliceID, short(r.HeadSHA))
 		if r.By != "" {
 			text += " by " + r.By
@@ -234,20 +245,29 @@ func reconcileInPhase(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings
 			if conflictHead == "" {
 				conflictHead = sl.PR.HeadSHA
 			}
-			if snap.Draft || snap.HeadSHA == "" || snap.HeadSHA == conflictHead {
+			if snap.Draft || snap.HeadSHA == "" {
 				return actions, notes
 			}
-			if snap.unknown() {
-				note("GitHub is still computing mergeability; retrying next round")
+			atHead := snap.HeadSHA == conflictHead
+			if snap.unknown() || (atHead && sl.PR.HeadSHA != conflictHead) {
+				if !atHead {
+					note("GitHub is still computing mergeability; retrying next round")
+				}
 				return actions, notes
 			}
-			if snap.Mergeable != "MERGEABLE" || snap.MergeState == "DIRTY" {
+			resolved := snap.Mergeable == "MERGEABLE" && snap.MergeState != "DIRTY"
+			if !resolved && (atHead || !sl.BaseReworkCapped()) {
 				return actions, notes
 			}
 			req := base
-			req.ExpectedHeadSHA, req.By = sl.PR.HeadSHA, snap.HeadAuthor
+			req.ExpectedHeadSHA = sl.PR.HeadSHA
+			if atHead {
+				req.Reason = flow.ConflictClearedByBase
+			} else {
+				req.By = snap.HeadAuthor
+			}
 			add("rework-cleared", fmt.Sprintf("conflict-cleared:%s:v%d", snap.HeadSHA, sl.Version), req)
-			if snap.HeadAuthor == "" {
+			if !atHead && snap.HeadAuthor == "" {
 				note("GitHub does not say who pushed %s; recorded without a pusher", short(snap.HeadSHA))
 			}
 			status = flow.SlicePROpen
@@ -255,6 +275,13 @@ func reconcileInPhase(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings
 				recorded = flow.PR{Repo: snap.Repo, Number: snap.Number, HeadSHA: snap.HeadSHA}
 			}
 		} else {
+			if newReworkHead && !fixable && sl.ReworkReason == flow.ResumeBehindBase && sl.BaseReworkCapped() &&
+				snap.State == PROpen && !snap.Draft {
+				req := base
+				req.ExpectedHeadSHA, req.By, req.Reason = sl.PR.HeadSHA, snap.HeadAuthor, flow.ResumeBehindBase
+				add("rework-cleared", fmt.Sprintf("held-rework-released:%s:v%d", snap.HeadSHA, sl.Version), req)
+				return actions, notes
+			}
 			if fixable && snap.State == PROpen && !snap.Draft {
 				req := base
 				req.By = snap.HeadAuthor
@@ -359,11 +386,21 @@ func reconcileInPhase(sl flow.Slice, snap *Snapshot, settings flow.MergeSettings
 	mergeable := !snap.Draft && !snap.unknown() && (status == flow.SlicePROpen || status == flow.SliceInReview || status == flow.SliceApproved)
 	if snap.unknown() {
 		note("GitHub is still computing mergeability; retrying next round")
+		if reason := sl.BaseReworkAt(snap.HeadSHA); reason != "" && status != flow.SliceApproved {
+			note("the PR last read as %s at %s; review and approval wait for GitHub to report it mergeable", strings.ReplaceAll(reason, "_", " "), short(snap.HeadSHA))
+			return actions, notes
+		}
 	}
 	rework := func(reason string) {
 		req := base
 		req.Reason = reason
 		add("pr-rework", reworkFact(sl, reason, snap.HeadSHA), req)
+	}
+	if reason := sl.BaseReworkAt(snap.HeadSHA); reason != "" && known && recorded.HeadSHA == snap.HeadSHA && mergeable &&
+		!snap.conflicting() && snap.MergeState != "DIRTY" && (reason != flow.ResumeBehindBase || !snap.behind()) {
+		req := base
+		req.Reason = reason
+		add("base-rework-settled", fmt.Sprintf("base-rework-settled:%s:v%d", snap.HeadSHA, sl.Version), req)
 	}
 	if mergeable && snap.conflicting() && settings.OnConflict == "rework" {
 		rework(flow.ResumeConflictsWithBase)

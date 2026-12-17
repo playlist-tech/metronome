@@ -817,6 +817,12 @@ for chart checks and image upgrades.
   same required checks failing with the same failure signature, whether or not they pushed commits (a claim that
   continues a run handed off to another runner is not counted again, and is not stopped by the cap or budget), before rework
   stops with one ask that clears when the failing set changes, the checks go green or the owner answers.
+  `rework_run_cap` does not apply to `conflicts_with_base` or `behind_base` rework, which has a fixed cap that is
+  not a setting: the first run and one retry at the same head. When the retry also ends with the PR still
+  conflicting with or behind its base at that head, no further run starts there and the item owner gets one
+  `decide` ask saying so and how many runs tried; the ask closes on an answer, a new head, or a base change that
+  resolves the conflict. While a PR that last read as conflicting or behind reports mergeability `UNKNOWN`, the
+  slice does not move into review or approval at that head.
   `rework_budget` (default `0`, off; up to 100) caps the rework runs of any reason a slice may start within the
   rolling `rework_budget_window` (default `24h`, stored empty; whole seconds from `1m` to `720h`); at the cap
   rework stops with one ask per window that only the owner's answer clears. An unreadable run count or failure
@@ -977,6 +983,12 @@ for chart checks and image upgrades.
   off, and the most is `20`. It is the deploy counterpart of the no-progress limit on repeated rework runs, with the
   same meaning and default; when that limit is added, the two share one setting. Set it with
   `metronome workstream set NAME --release-deploy-retry-limit N`; see
+  [Choosing how a failed deploy continues](runners.md#choosing-how-a-failed-deploy-continues). Recording it is
+  forward-only, like `slice_gate`.
+  `deploy_auto_run_again` (default `false`, setting `release.deploy_auto_run_again`) lets Metronome accept
+  `run-again` on a failed deploy itself when the deploy watcher's result recommends `run-again`, at most once per
+  merged build, recording each acceptance with the recommending run; with it off nothing is accepted automatically.
+  Set it with `metronome workstream set NAME --release-deploy-auto-run-again true|false`; see
   [Choosing how a failed deploy continues](runners.md#choosing-how-a-failed-deploy-continues). Recording it is
   forward-only, like `slice_gate`.
   Three settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
@@ -1776,6 +1788,31 @@ last report or superseded close, or the first run's start when there was none. I
 superseded. With `open_item` off, a streak notifies once: it does not notify again while it lasts, even after
 24 hours, and a streak that clears and fires again notifies again even within 24 hours once the earlier notice
 was delivered.
+
+### Blocker chains
+
+The board shows, for each slice waiting on a dependency, the first unfinished dependency in its wait chain that
+can be acted on. There is no setting: it is not a check, opens no finding and sends no notification.
+`GET /v1/board` lists one entry per waiting slice under `blockers`; MCP `list_work` gives the same entry as each
+slice's `blocker`; `metronome board` prints a line under the slice table, for example
+`I1.3: blocked by slice I1.1 waiting for its run to finish, owner pat, last moved 2h0m0s ago, 2 slices waiting behind it`.
+
+The chain follows the slice's first unmet dependency, slice to slice through `after` and item to item through
+`after` and `after_items`, until it reaches a node that is not waiting. That node's entry gives:
+
+| Field | Meaning |
+|---|---|
+| `slice_id` | The waiting slice |
+| `kind`, `id`, `ref`, `item_id`, `title`, `status` | The blocker: a `slice` or an `item` |
+| `owner` | The blocker's item owner, or for a slice whose item has no owner, its plan approver |
+| `waiting_for` | What the blocker waits on, worded to follow "waiting for": for example `its run to finish`, `release`, `review`, `a runner to claim it`, `its hold to clear (held: F4 waiting on pat)`, `someone to start it`, or `its claim by NAME in the source to end` |
+| `last_moved` | When the blocker entered its board stage, or when its status last changed if it is in no stage; it does not change between reads |
+| `behind` | How many waiting slices in the workstream end at this blocker |
+| `chain` | The IDs followed from the waiting slice to the blocker |
+| `end` | `actionable`, or `cycle` when the chain returns to a node already on it, or `missing` when it names a slice Metronome does not hold |
+
+A dependency the slice does not wait on, such as a done or dropped item, is not followed. See SPEC.md section 2.7
+for the resolution order.
 
 ## Feature flag providers
 

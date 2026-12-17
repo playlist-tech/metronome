@@ -29,6 +29,7 @@ type ReleaseSettings struct {
 	RolloutPersonTiers string `json:"rollout_person_tiers,omitempty"`
 	CleanupSoak        string `json:"cleanup_soak,omitempty"`
 	DeployRetryLimit   int    `json:"deploy_retry_limit"`
+	DeployAutoRunAgain bool   `json:"deploy_auto_run_again,omitempty"`
 }
 
 func (p ReleaseSettings) Validate() error {
@@ -52,6 +53,7 @@ type PartialReleaseSettings struct {
 	RolloutPersonTiers *string `json:"rollout_person_tiers,omitempty"`
 	CleanupSoak        *string `json:"cleanup_soak,omitempty"`
 	DeployRetryLimit   *int    `json:"deploy_retry_limit,omitempty"`
+	DeployAutoRunAgain *bool   `json:"deploy_auto_run_again,omitempty"`
 }
 
 func (p PartialReleaseSettings) Validate() error {
@@ -324,7 +326,11 @@ func (s *State) releaseWait(it *Item) *ReleaseWait {
 		return &ReleaseWait{Kind: "slice", Text: "Waiting on the release of slice " + pending[0].ID}
 	}
 	if it.Status == ItemReleasing && !it.ReleaseWake.IsZero() && it.ReleaseRunID == "" {
-		wait := &ReleaseWait{Kind: ReleaseWaitWaiting, WakeAt: it.ReleaseWake, Text: "Release is waiting; it can be claimed again from " + it.ReleaseWake.UTC().Format(time.RFC3339)}
+		wake := it.ReleaseWake.UTC().Format(time.RFC3339)
+		wait := &ReleaseWait{Kind: ReleaseWaitWaiting, WakeAt: it.ReleaseWake, Text: "Release is waiting; it can be claimed again from " + wake}
+		if ws := s.Workstreams[it.Workstream]; !it.HoldsRelease && ws != nil && s.StageUsage(it.Workstream).Release >= ws.Limits().Release {
+			wait.Text = "Release is waiting for a free Release slot; it is offered the next one freed from " + wake
+		}
 		if last := it.LastRelease; last != nil {
 			wait.Link = last.Link
 			if last.Summary != "" {

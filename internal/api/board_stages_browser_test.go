@@ -387,3 +387,31 @@ func TestBoardPageStagesUnreadableStorageUsesDefaults(t *testing.T) {
 	page.click(`[data-key="collapse-review"]`)
 	page.waitFor(`document.querySelector('[data-stage="review"][data-collapsed]') && document.querySelector('[data-compact-card]')`)
 }
+
+func TestBoardPageStagesSliceCardShowsItsBlocker(t *testing.T) {
+	boardBrowserPath(t)
+	eng, storage := boardEngine(t)
+	ok, ctx := boardRequireResult(t), t.Context()
+	ok(eng.SyncBacklog(ctx, "pat", "", "default", []flow.BacklogItem{{Ref: "EX-1", Title: "Example work", Owner: "pat"}}))
+	ok(eng.StartPlan(ctx, "pat", "", "", "I1"))
+	ok(eng.ProposePlan(ctx, "pat", "", "I1", []flow.SliceSpec{
+		{Title: "First", Repo: "acme/app"}, {Title: "Second", Repo: "acme/app", After: []int{1}}, {Title: "Third", Repo: "acme/app", After: []int{2}},
+	}, "merger"))
+	tier := 1
+	ok(eng.ApprovePlan(ctx, "merger", "", "I1", &tier))
+	ok(eng.Claim(ctx, "dev", "", "runner", "", "I1.1"))
+	svc := api.NewService()
+	svc.Ready(eng, storage)
+	page := openBoardBrowser(t, svc)
+	page.open("/?workstream=default")
+	page.waitFor(`document.querySelectorAll('[data-stage="execute"] [data-blocker="I1.1"]').length === 2`)
+	page.check(`[...document.querySelectorAll('[data-blocker="I1.1"]')].every(node => node.textContent.startsWith('blocked by slice I1.1 · waiting for its run to finish · owner pat · moved ') &&
+		node.textContent.endsWith(' ago · 2 slices wait behind it'))`)
+}
+
+func TestBoardPageStagesSyntheticSliceCardShowsItsBlocker(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&fill=1")
+	page.waitFor(`document.querySelector('[data-synthetic-label]') && [...document.querySelectorAll('[data-stage="execute"] [data-blocker]')].some(node =>
+		node.textContent.startsWith('blocked by slice ') && node.textContent.includes(' · waiting for its run to finish · owner ') && node.textContent.endsWith(' ago · 1 slice waits behind it'))`)
+}

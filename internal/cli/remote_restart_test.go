@@ -214,6 +214,7 @@ func remotePlanRestartConfig(dir, resumable string) map[string]any {
 		if [ -f "$1/restarted" ]; then : > "$1/resumed-status"; fi
 		test "$METRONOME_TASK:$METRONOME_STAGE:$METRONOME_ITEM_ID" = T1:plan:I1
 		test "$METRONOME_PLAN_FILE" = "${METRONOME_BRIEF%/*}/plan.json"
+		test "$METRONOME_ASK_FILE" = "${METRONOME_BRIEF%/*}/ask.json"
 		test -z "${METRONOME_BRANCH_FILE+x}${METRONOME_REPLIES_FILE+x}"
 		test -z "${METRONOME_SLACK_BOT_TOKEN+x}"
 		test -z "${METRONOME_SLACK_APP_TOKEN+x}"
@@ -228,7 +229,11 @@ func remotePlanRestartConfig(dir, resumable string) map[string]any {
 		mv "$1/resumed-brief.tmp" "$1/resumed-brief"
 		if [ -f "$1/block-resumed" ]; then exec sleep 60; fi
 		while [ ! -f "$1/R1.done" ]; do sleep 0.01; done
-		printf '%s\n' '[{"title":"Example slice","repo":"acme/app"}]' > "$METRONOME_PLAN_FILE"
+		if [ -f "$1/ask-file" ]; then
+			printf '%s\n' '{"ask":"answer","question":"Which format?"}' > "$METRONOME_ASK_FILE"
+		else
+			printf '%s\n' '[{"title":"Example slice","repo":"acme/app"}]' > "$METRONOME_PLAN_FILE"
+		fi
 		printf '%s\n' succeeded`, "sh", dir}
 	data := remoteRestartConfig(dir, "config", "10ms", resumable, 1, status)
 	workstream := data["workstreams"].([]any)[0].(map[string]any)
@@ -259,7 +264,7 @@ func seedRemotePlanRestart(t *testing.T, client api.Client) {
 }
 
 func TestServeRemotePlanRestart(t *testing.T) {
-	for _, outcome := range []string{"propose", "ask", "replace", "replace-during-renewal", "drop", "decline", "send-back", "superseded-offline", "execute-dispatcher"} {
+	for _, outcome := range []string{"propose", "ask", "ask-file", "replace", "replace-during-renewal", "drop", "decline", "send-back", "superseded-offline", "execute-dispatcher"} {
 		t.Run(outcome, func(t *testing.T) {
 			t.Setenv("METRONOME_SLACK_BOT_TOKEN", "example-slack-token")
 			t.Setenv("METRONOME_SLACK_APP_TOKEN", "example-slack-app-token")
@@ -268,6 +273,9 @@ func TestServeRemotePlanRestart(t *testing.T) {
 			data := remotePlanRestartConfig(dir, "true")
 			if outcome == "ask" {
 				writeServeConfig(t, filepath.Join(dir, "ask"), "")
+			}
+			if outcome == "ask-file" {
+				writeServeConfig(t, filepath.Join(dir, "ask-file"), "")
 			}
 			blocked := outcome == "ask" || outcome == "replace-during-renewal"
 			if blocked {
@@ -331,6 +339,8 @@ func TestServeRemotePlanRestart(t *testing.T) {
 				}
 				agent := api.Client{BaseURL: client.BaseURL, Token: func(context.Context) (string, error) { return string(token), nil }}
 				remotePlanPost(t, agent, "/v1/runs/R1/flag", api.FlagRequest{Ask: flow.AskAnswer, Question: "Which format?"})
+			case "ask-file":
+				wantReason, wantFlags = flow.CloseFlagged, 1
 			case "drop":
 				remotePlanPost(t, client, "/v1/items/I1/plan/drop", struct{}{})
 			default:
@@ -357,6 +367,9 @@ func TestServeRemotePlanRestart(t *testing.T) {
 			}
 			if run := remoteRestartRun(t, client, "R1"); run.ClosedReason != wantReason {
 				t.Fatalf("completed run = %+v", run)
+			}
+			if outcome == "ask-file" && (!strings.Contains(log.String(), "raised answer ask on R1") || strings.Contains(log.String(), "consecutive failed runs")) {
+				t.Fatal(log.String())
 			}
 			assertRemotePlanEvents(t, client, dir, wantProposals, wantFlags)
 		})

@@ -318,8 +318,8 @@ merge requirement.
   reserves Release capacity for tiers 2 and 3, `all` covers all tiers, and `none` skips Release so every
   tier finishes at its last merge. Switching to `none` leaves items in or waiting for Release on their
   existing path. An open release run can still report and raise its sign-off ask.
-  A tick fills free Release slots from each workstream's waiting queue in rank order, breaking ties by
-  item ID. This applies to scheduled, explicit, and pre-command ticks, and to items already waiting even
+  A tick fills free Release slots first from woken releases (see `waiting` below), then from each
+  workstream's waiting queue in rank order, breaking ties by item ID. This applies to scheduled, explicit, and pre-command ticks, and to items already waiting even
   if the current policy is `none`. Lowering a limit never revokes a slot. At runtime, an explicit increase,
   including one from clearing an override, fills in the settings command's commit.
   Once all PRs merge, a local or remote runner can claim an item holding a slot with a renewable lease
@@ -333,18 +333,23 @@ merge requirement.
   link (an absolute HTTP(S) URL without credentials, at most 500 bytes); an ask, link or wake on any other outcome
   is refused. A `waiting` report closes the run, frees the item's Release slot for the next waiting item, records
   the wake time on the item (`release_wake`) and raises no ask; the item stays `releasing` and no claim takes it
-  until the wake time passes. A claim after the wake takes a free Release slot again and clears the wake; while
-  every slot is held the claim is refused, and the slot is not reserved for the woken item. Ticks fill freed slots
-  only from the waiting queue, so in a busy workstream a woken release can be passed over until a claim finds a
-  slot free; it can still be finished by hand. A `needs_person`
+  until the wake time passes. Once the wake has passed, a woken release is offered a freed or free Release slot
+  before any item that has not started releasing, whether awaiting Release or an executing item that wants a
+  slot for a slice release or merge. When a slot frees, and on each tick, woken releases take free slots first,
+  in ascending wake-time order with ties broken by item ID, then the waiting queue fills what is left. The grant
+  is a `release_slot_taken` event, so it never exceeds the Release limit and adds no event type. A woken release
+  holding its slot keeps the wake until it is claimed; the claim clears it. A claim after the wake can also take
+  a free slot itself; while every slot is held the claim is refused, and the item's `release_wait` stays
+  `waiting` and says it is waiting for a free Release slot. A release whose wake has not passed holds no slot,
+  is never offered one and does not count toward Release usage. It can still be finished by hand. A `needs_person`
   report closes the run and raises one decide ask to the item owner that is not a failed-release ask: it offers no
   failed-release choices, and if the item already has an open ask no second ask is raised. The item keeps its
   slot, as after a failure, and the release is claimed again once the ask is answered. Neither outcome counts as
   a failure: it sets no `release_failure`, raises no failed-release ask and counts no stall. Neither signs the
   release off, finishes the item, or records an approval of the external gate. Slice releases accept only
   `released` and `failed`. Two rules differ from Deploy on purpose: a `needs_person` release keeps its slot,
-  because Release holds a WIP slot and Deploy does not, and a woken release competes for a slot rather than
-  being claimable at once. The new report fields and the `release_reported` `wake_at` field are forward-only
+  because Release holds a WIP slot and Deploy does not, and a woken release needs a Release slot rather than
+  being claimable at once, though it is offered a freed slot before an item that has not started releasing. The new report fields and the `release_reported` `wake_at` field are forward-only
   additions; a log written without them replays to the same state. An older binary replays a `waiting` or
   `needs_person` report as a successful one, so rolling back across them needs a pre-upgrade backup
   (see [operations](docs/operations.md)).
@@ -489,6 +494,10 @@ merge requirement.
   `needs_person` raise a decide ask for each item owner. The `failed` ask offers `run-again`, `fix-forward`,
   `revert`, `deploy-done` and `drop`, with no default; after `release.deploy_retry_limit` (default 2) failures in a row with
   the same summary on the same build, `run-again` is withdrawn and the other four stay; see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues).
+  A `failed` result may `recommend` one of `run-again`, `fix-forward`, `revert` or `deploy-done` with a reason, which
+  the ask shows and a `fix-forward` or `revert` slice's notes record; with `release.deploy_auto_run_again` on (default
+  off), Metronome accepts a recommended `run-again` itself, at most once per merged build, and records the
+  recommending run in a forward-only `deploy_run_again_accepted` event.
   `fix-forward` adds one follow-up slice through the plan gate and moves the item back to Executing; when it
   merges the item deploys again (forward-only `deploy_fix_forward` event). `revert` does the same with one slice
   that reverts the item's merged PRs (forward-only `deploy_revert` event). A run released or expired without a verdict counts
@@ -660,6 +669,36 @@ episode and records and notifies the new one. Each round works on at most 100 st
 event, oldest first; a finding that writes nothing, because its notice has no valid target or its item is muted
 and its Backlog item is open or waiting for Ready room, does not count, so it never keeps a newer finding out. The
 rest fire in later rounds, and the round's summary counts those held back by the cap.
+
+#### Blocker chains
+
+Blocker chains (Decided 2026-12-17; read-side only, no flow-health check): for each slice waiting on a dependency,
+`GET /v1/board` lists under `blockers` the end of its wait chain, the first node in it that is not itself waiting.
+Resolution starts from the waiting slice and follows its first unmet dependency in a fixed order: its `after`
+slices in plan order, then the item dependencies it waits on (its item's `after`, then its own `after_items`), in
+order. A slice dependency is unmet unless it merged with no release pending; an item dependency is unmet while it
+is `waiting` in `item_dependencies`. Each step goes slice to slice, slice to item, or item to item through the
+item's own `after`. A node is waiting while it is a queued or stalled slice with an unmet dependency, or an item
+with one. The chain ends at:
+
+- `actionable`: the first node that is not waiting, such as a running slice, a queued slice that only needs a
+  runner or is held by an ask, a merged slice whose release is pending, a dropped prerequisite, or an item that
+  is ready, planning, executing or claimed in its source;
+- `cycle`: a node already on the chain, named as the blocker;
+- `missing`: a slice the chain names that Metronome does not hold.
+
+A dependency that the item view does not wait on (done, dropped, in another workstream, left the source or not in
+Metronome) is not followed. Each entry carries `slice_id` (the waiting slice), `kind` (`slice` or `item`), `id`,
+`ref`, `item_id`, `title`, `status`, `owner` (the blocker's item owner, or its plan approver when the item has no
+owner, for a slice; the item's owner for an item), `waiting_for` (what the blocker waits on, worded to follow
+"waiting for", such as `its run to finish`, `its hold to clear (held: …)` or `someone to start it`), `last_moved`, `behind`, `chain` (the IDs followed, ending at the blocker) and `end`.
+`last_moved` is when the blocker entered its board stage, from the same stage-entry marks `stage_age` reads, or,
+when it is in no stage, when its status last changed; both come from event times, so the value is the same on
+every read and after replay. `behind` counts the distinct waiting slices in the workstream whose chain ends at
+the same node. Entries are listed per workstream in item then slice order (`I2.1` before `I10.1`) and follow the board's `workstream`, `group`
+and `label` filters, while `behind` always counts the whole workstream. The field is additive: item and slice
+views keep their shape. MCP `list_work` carries each waiting slice's entry as `blocker`, `metronome board` prints
+one line per waiting slice under the slice table, and the web board shows it on the slice card.
 
 ## 3. Orchestrator and WIP limits
 
@@ -1534,7 +1573,8 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   under `merge.on_red_before_approval: rerun_then_rework` (section 7) or after it. A head whose failing
   required checks are also red on the base branch is neither re-run nor reworked while the base stays red,
   an unreadable base result holds both, and a base result still running after 15 minutes holds both with one ask; rework also stops at `merge.rework_run_cap` runs with an
-  unchanged failure and at the `merge.rework_budget` cap, each with one ask to the item owner (section 7).
+  unchanged failure and at the `merge.rework_budget` cap, each with one ask to the item owner (section 7), and
+  `conflicts_with_base` or `behind_base` rework stops after one retry at the same head with one ask (section 6).
   With `merge.on_behind: update`, `merge.update_behind` defaults to `approved`: the tracker allows a
   branch update only after approval. `always` also allows updates before approval. In `approved` mode a
   mergeable BEHIND PR can be ready for human review but is not ready to merge. Red checks after approval
@@ -1646,6 +1686,19 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
     `answered_by` is who or what recorded it. Nothing new is stored: the lift cause is the resolution the ask
     already records, so logs written before this change replay to the same state and build the same briefs. An
     ask that timed out without holding the slice stays out of the brief.
+    The same holds for an answer ask raised on an item while it is planning (no proposal yet) or amending
+    (no pending amend proposal): the tick parks the work with the forward-only `item_parked_held` (planning) or
+    `amend_parked_held` (amend) event, frees the Plan slot, closes any other ask on the item (the automatic
+    approval notice stays) and leaves the answer ask open. An amend whose live plan run still has a pending
+    remote task is not parked held: the ask times out, the run is superseded, and the remote verification ask
+    keeps the Plan slot until someone confirms the remote task ended. No plain, explicit, assigned or automatic planning
+    or amend claim and no plan start takes the item until the ask is answered or the item's criteria or plan decisions change,
+    and a run token cannot answer it. The next planning brief carries the question and its answer. The item hold
+    lifts only on an answer or on a criteria or plan change (an amend approval or a plan-decision answer).
+    Unlike the slice case, it has no explicit operator or owner retry-with-reason lift, because metronome has no
+    item-level retry command; `metronome slice retry` lifts only a slice hold. A stall park
+    (lease and stall timeout with no open ask) is unchanged: it closes the item's asks and stays claimable. Logs
+    written before these events replay unchanged.
 
 Backward transitions (Decided). Rework outranks new pulls for the next free Execute slot (Default, watch for starvation of new work).
 
@@ -1679,7 +1732,8 @@ Criteria revision (Decided). The current item owner can change acceptance criter
 plan with `criteria revise ITEM|SLICE --revision N --reason TEXT`, `POST /v1/criteria/revise`, or confirmed
 person-only MCP `revise_criteria`. Operators acting under their own identity and run tokens cannot revise;
 existing verified act-as rules still apply. Owner board sessions may use the HTTP revision route with
-the configured Origin and board marker and a matching actor header when supplied. Item edits require Executing, or Planning with no open planning run, pending
+the configured Origin and board marker and a matching actor header when supplied. Item edits require Executing, or Planning (or Ready while its planning is held behind a timed-out
+answer ask, section 4, which the edit lifts) with no open planning run, pending
 proposal, slices, approval or amend, so the owner can change criteria between send-back and the next planning
 run, whose brief carries them. A plan send-back can carry an item criteria revision in any state it allows.
 Slice edits allow queued, running,
@@ -1761,7 +1815,8 @@ An owner transfer passes approval and decline authority for a run proposal to th
 the tokenless proposer restriction. A hand replacement keeps its named approver and leaves the approval
 ask in that person's inbox.
 Approval clears the holds and frees the slot. Decline keeps the holds and slot and requeues the amend with
-the reason. A dropped or expired amend run can be reclaimed; after the stall timeout or an answer-ask timeout,
+the reason. A dropped or expired amend run can be reclaimed; after the stall timeout, or after an answer-ask timeout
+(which keeps the ask open and the amend held until it is answered, section 4),
 only the amend parks at the front of its queue, freeing Plan but keeping holds. A blocking ask suspends
 retry and an answer to the last blocker restarts the stall clock. The baseline auto-approval verify notice
 does not block the amend and is not closed by parking it.
@@ -1813,6 +1868,22 @@ for replanning, not active answers on the board or in MCP; this history retires 
   until the rework loop guard (section 7) records its decision for that run, or the provider reports that head's required
   checks no longer fail. The guard applies to draft PRs as well. A run that pushes a new head that is still red, and then
   ends, is guarded the same way at that new head, since reconcile records a new rework head only once it is green.
+  While a `checks_failed` or `checks_failed_after_approval` rework waits to be claimed at the failed head, the poller
+  also gathers the PR's open trusted feedback (unresolved trusted threads, conversation comments and review bodies) with
+  the same trust, handled-comment, overflow-cap and quiet-period rules as `review_comments` rework, counting comments on
+  that head since it was recorded rather than since the checks failed. It records them on the waiting rework as
+  `review_rework_requested` with `trigger: checks_failed`, which only replaces the waiting rework's review comments: the
+  reason, `failed_head`, status and rework time stay as the checks failure left them. Each poll refreshes the set until
+  the claim, and the claim copies it into the brief's `review_comments`; feedback that passes the quiet period after the
+  claim waits for a later round. The run replies to them as to any `review_comments` brief, so comments it answered do not
+  start another rework once checks are green. A run that carried such feedback and reports the still-red failed head
+  with no new commit is still released to the rework loop guard rather than returned to review; its replies are posted
+  as no-commit replies at that head. A red head with no open trusted feedback records nothing extra. Open
+  feedback on a head whose checks are pending or not recorded still starts no rework by itself (Default).
+  The `checks_failed` trigger value is forward-only: a binary from before it replays such an event as an ordinary
+  `review_comments` rework, clearing `failed_head` and the rework time and ending any loop-guard hold, so
+  successful decoding does not make a downgrade safe. Back up before upgrading; to roll back past it, restore that
+  backup rather than starting the older binary on a log that contains it.
 - Conflict fixed outside a run: a queued or stalled `conflicts_with_base` rework clears into `pr_open`
   when its recorded open, non-draft PR has a head different from the conflict-causing head (`FailedHead`,
   falling back to the recorded head) and GitHub reports `MERGEABLE`, neither mergeability field `UNKNOWN`,
@@ -1823,6 +1894,26 @@ for replanning, not active answers on the board or in MCP; this history retires 
   records a moved head before a separate `rework_cleared` event, and preserves Execute until review admission,
   Review capacity, the rework cycle and uncarried commands. Running and flagged slices are excluded.
   Other rework reasons retain new-green-head recovery; manual `github rework-fixed` is unchanged.
+  A base change that resolves the conflict clears the same way at the conflict-causing head: when that head is
+  still the recorded head and GitHub reports it `MERGEABLE` (not `UNKNOWN`, not `DIRTY`), the poller records a
+  `rework_cleared` at that head with no pusher. Clearing closes any open base-rework ask (below).
+- Base rework that ends at the same head: each `conflicts_with_base` or `behind_base` rework request carries a
+  fresh request ID per attempt (the slice version), so a second request at an unchanged head is recorded rather
+  than dropped as a duplicate. The tracker counts the rework runs started for that reason at that head, whatever
+  way they end (submitted with no new commit, dropped, or lease expired); a claim that continues a handed-off run
+  is not counted. The cap is fixed, not configurable, and separate from `merge.rework_run_cap`: the first run and
+  one retry (`BaseReworkRetries`, 1). When a run at the cap ends with the PR still conflicting with or behind its
+  base, rework is queued again but no further run can be claimed at that head, and the tracker raises one `decide`
+  ask to the item owner saying the PR still conflicts with (or is still behind) its base and how many runs tried.
+  The ask closes and the count restarts when the owner answers; it closes when a person's push or a base change
+  clears the rework, and a new head on the PR clears held rework: a new head that still conflicts gets fresh rework
+  queued at that head, and a new head on held `behind_base` rework returns the slice to `pr_open` whatever its
+  checks, where the usual checks and behind policy apply. A slice whose PR last read as conflicting with or behind its base at a head does not move
+  into review or approval at that head while GitHub reports mergeability `UNKNOWN`; it waits for a mergeable
+  reading, or a new head. The poller records the first reading at that head that is mergeable, not `DIRTY`, and
+  (for `behind_base`) not behind, as a `base_rework_settled` event, which ends the hold for later readings. `branch_update_failed` rework is unaffected: its request ID already names the update
+  attempt and base, and each new branch-update attempt is a fresh request. Rework requests written before the cap
+  existed carry no `run_cap` and count nothing, so old logs replay to the same state.
 - Review says changes_needed: goes to the fixer for up to 3 passes, then a human. It keeps its Review slot. Decided by the reviewer verdict.
 - Human rejects the PR: returns to Execute with findings in the handoff notes. It keeps its Review reservation and reclaims an Execute slot ahead of new pulls. Decided by the approver.
 - A trusted reviewer's fix command seen during a review-entry hold, in review or during rework is recorded and carried into a later rework brief (Default).
@@ -2116,7 +2207,9 @@ Humans are a flag and an inbox, not a stage.
 - Answer asks have a timeout: remind, then reassign, then park. A timed-out answer ask on a flagged slice
   parks the slice but stays open and keeps holding it (section 4); reminders and escalation continue under the
   workstream's policy until it is answered, retried with a reason, or closed by a criteria or plan change. The
-  next run's brief carries that question and what lifted the hold (section 4). Asks on a deploying item have none. A GitHub review ask is an automatic,
+  next run's brief carries that question and what lifted the hold (section 4). The same applies to an answer ask
+  raised while an item is planning or amending, which frees the Plan slot and holds the planning or amend work
+  until it is answered or closed by a criteria or plan change. Asks on a deploying item have none. A GitHub review ask is an automatic,
   non-answerable notice to the item owner (or the configured fallbacks for an ownerless item). It requires
   green checks and complete current-head readiness evidence and exists only while that PR is in review.
   A mergeable `UNSTABLE` PR is ready for human review only when a complete read proves that at least one
@@ -3184,6 +3277,8 @@ carried provider reports), no further rework is queued and one ask is raised (fa
 a count that never had one, the runs already counted carry over to it unless the count named a different failing set, and an ask
 raised for the unread signature stays open until answered. A failure recorded without a provider
 report starts no count, and a failure after the required checks turned green starts a fresh count.
+Base rework (`conflicts_with_base`, `behind_base`) has its own fixed cap of one retry per head, not
+`merge.rework_run_cap`; see "Base rework that ends at the same head" in section 6.
 
 `merge.approvers` is an owner-authored deterministic delegation rule, consistent with “rules decide
 approvals”. Prefer rules-gated approvers that enforce repository policy; advisory AI reviewers alone
@@ -3225,6 +3320,12 @@ Both models run at the same time through one claim protocol.
 
 - Cloud runners are dispatched work when the orchestrator claims a free slot on their behalf. Local runners pull work from the engineer's own agent tool.
 - Claim protocol calls: claim (checks the stage WIP limit, grants a lease with a runner id, takes a slot), get_context (returns the context bundle), heartbeat (renews the lease and records progress), flag (sets needs-human with an ask type and question, the slot is kept), submit (links the branch or PR and evidence, moves the item toward Test), release (ends the run on abandon; the slice's slots are freed only when it parks).
+- `metronome run` and `dispatch` give execute, plan, refine and release commands `METRONOME_ASK_FILE`, an
+  initially empty file for one `{"ask","question","owner"}` object. When the command succeeds having written
+  only that file, the wrapper raises the ask through the run's flag call as the original claimant, so the
+  run closes as flagged exactly as after `metronome ask --run`. A malformed, oversized or credential-bearing
+  file, or one written together with a branch, plan, refine decision or release report, is refused and the
+  run is dropped without an ask; an ask for a closed run records nothing.
 - Execution claims skip held slices. An explicit slice claim conflicts and names the open holds and their
   owners. `no_work` lists held slices as `I1.2 held: F4 waiting on pat`.
 - Keeping the tracker current: state comes from runner reports (proposals only), from git and GitHub events (a branch name or a Work-Item commit trailer ties a PR to an item, and PR opened, CI results, and review events move the item), and from leases and timers (a missed heartbeat expires the lease and the slice becomes stalled, as defined in section 4).
@@ -3241,7 +3342,9 @@ Both models run at the same time through one claim protocol.
   issuing a new run token. A resumed planning result is proposed on the original run with claimant provenance,
   without automatic approval or an extra plan revision. A resumed release result uses the original run and
   claimant provenance; a sign-off owner must be distinct from the claimant and reporter. The host status
-  command has no run token and cannot ask on the run; the remote agent can still ask with the original token.
+  command has no run token; it asks on the run by writing the question to `METRONOME_ASK_FILE`, which the
+  wrapper raises on the original run with claimant provenance, closing it as flagged without counting a
+  dispatcher failure. The remote agent can still ask with the original token.
   A superseded run cannot record a late result,
   and counts as a dispatcher failure if already adopted. Unmatched runs expire normally. Removing
   a stored dispatcher releases its recorded runs in the tracker transaction and names the remote task in each
@@ -4648,13 +4751,43 @@ failed-deploy ask exactly as the matching `answer --choice` does, needs the same
 and is refused with a conflict when the item has no failed deploy waiting for a decision. The same request ID
 retried adds no second slice.
 
+A `failed` result may carry `recommend`, naming one of `run-again`, `fix-forward`, `revert` or `deploy-done`, with
+a `recommend_reason`: single-line text without control characters of at most 500 bytes, required with `recommend`
+and refused without it. Any other value, such as `drop`, and a recommendation on a verdict other than `failed` are
+refused. The recommendation is data shown to the owner, not an instruction to the engine: the failed-deploy ask's
+question adds `The deploy watcher recommends CHOICE: REASON` and still offers every choice it would offer without
+it, and a result without `recommend` raises the ask as before, with no recommendation. Whichever choice it named,
+when the owner picks `fix-forward` or `revert` the new slice's notes record it as
+`Deploy watcher's recommendation (CHOICE): REASON` on the line above the owner's text.
+
+`release.deploy_auto_run_again` (default `false`) lets Metronome accept `run-again` automatically, and only when the
+result recommends `run-again`. With it on, a `failed` result recommending `run-again` still raises the failed-deploy
+ask, and in the same request Metronome (actor `metronome`) answers it exactly as a plain `run-again` answer does,
+with the answer `run-again: accepted automatically on the recommendation of deploy run RUN: REASON`, then writes a
+`deploy_run_again_accepted` event naming the item (`item_id`), the ask (`flag_id`), the recommending run
+(`run_id`), the result's `build` and the `reason`. The deploy is queued again exactly as after the owner's answer,
+and the Deploy card shows `Queued again automatically on the recommendation of deploy run RUN`. It accepts at most
+once per merged build: after one automatic acceptance, every later `failed` result waits for the owner until the
+item next merges and starts deploying again, whatever `build` the result reports, and so does a result whose
+repeated failures have withdrawn `run-again` under `release.deploy_retry_limit`.
+Each item of a build is accepted on its own. Every other recommendation, and every result while the setting is off,
+is left to the owner. Set it with `metronome workstream set NAME --release-deploy-auto-run-again true|false`,
+`{"deploy_auto_run_again": true}` on `POST /v1/workstreams/{name}/release`, or `"release":
+{"deploy_auto_run_again": true}` in the instance file; it inherits on its own, `--inherit
+release.deploy_auto_run_again` clears it, and the workstream's `sources` name where its value comes from. Only a
+workstream owner or an operator can set it, and run tokens are refused. Turning it on answers no ask that is
+already open. `deploy_run_again_accepted` is a forward-only event: an older binary cannot replay a log that
+contains it. Logs written before it replay to identical state, with no recommendation and nothing accepted
+automatically.
+
 ### Fixing forward from a failed deploy
 
 Fix forward adds exactly one slice to the item (`deploy_fix_forward` event). Its notes carry the deploy result's
 summary, its build, link and evidence links, and the owner's text with the chooser's name. Its title is
 `Fix forward: SUMMARY` and its one criterion is generic: the failure recorded in the slice notes no longer occurs.
 The slice repeats the repository of the item's last merged slice, as a release fix forward does. Fix forward does
-not depend on any recommendation in the deploy result; the owner's text is what the slice records.
+not depend on the deploy result's recommendation: the owner's choice and text decide the slice, and its notes record
+the recommendation, when the result carried one, above the owner's text.
 
 The slice goes through the workstream's plan gate at the item's confirmed tier, exactly like a release fix forward.
 When the gate approves automatically at that tier, the slice is queued at once. Otherwise it is proposed as an amend
@@ -4702,8 +4835,8 @@ URL and merge commit, read from the PRs recorded on the item's merged slices; th
 under `reverts`. Only the item's forward pull requests are named: the PRs of slices an earlier revert added are
 left out, so a revert after a revert never undoes the first revert, and so are the forward PRs an earlier merged
 revert already undid, so a second revert names only what merged after the first. When nothing is left to name, the
-revert is refused as a conflict. The notes also carry the deploy result's summary, its build, link and evidence links, and the
-owner's text with the chooser's name. Its title is `Revert: SUMMARY` and its one criterion is generic: the changes
+revert is refused as a conflict. The notes also carry the deploy result's summary, its build, link and evidence links, its
+recommendation when it carried one, and the owner's text with the chooser's name. Its title is `Revert: SUMMARY` and its one criterion is generic: the changes
 of the pull requests named in the slice notes are reverted. The slice repeats the repository of the item's last
 merged slice, so on an item whose PRs span several repositories the notes still name every PR while the slice is
 claimed in that one repository.

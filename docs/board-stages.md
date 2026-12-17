@@ -205,10 +205,22 @@ choices once, saves them for the workstream and drops them from the address bar 
 | Release | One card per planned release that is not done, then items holding item-level Release | Release card: items, a bar of deployed items, hypothesis and where it came from, status, "Sign off" when it waits on a person |
 | Done | Items finished in the last 30 days, from `GET /v1/board/finished` | Ref, when it finished, title, how it finished |
 
+A slice card waiting on a dependency also names what its wait chain ends at, from `blockers` on `/v1/board`:
+"blocked by slice I1.1 · waiting for its run to finish · owner pat · moved 2h 0m ago · 2 slices wait behind it".
+The line follows the chain through sibling slices and item dependencies (see
+[blocker chains](configuration.md#blocker-chains)). A chain that loops or names a slice Metronome does not hold reads
+"blocked: I1.1 waits on itself in a cycle (I1.2 → I1.1)" or "blocked: slice I1.9 is not in Metronome (I1.9)". It
+adds a line to the card and changes nothing else.
+
 A slice card held by an open ask says "held: F4 waiting on pat". When a timed-out answer ask parked the slice
 and keeps holding it, the line adds how long the ask has waited and "parked after the ask timed out, held until
 it is answered"; the card shows no slots, and the line goes away once the ask is answered or closes because the
 criteria or plan changed.
+
+An item waiting on a timed-out answer ask raised during planning or an amend is parked the same way: it leaves
+Plan, keeps its place at the front of its queue, and cannot be claimed. Its ask stays open in the inbox and
+the board's ask list with how long it has waited, marked as parked after the ask timed out, until it is
+answered or the criteria or plan change.
 
 Deploy and Release statuses use one vocabulary: in progress, queued, needs a person, failed and done, with a
 line of text, who acts, and an "Open ↗" link to the pipeline or rollout run when there is one.
@@ -324,4 +336,5 @@ the same shapes so the components do not change.
 | `PlannedRelease`, `ReleaseMember` | Release column, release tags on cards | planned releases: `releases` on `/v1/board` (real) |
 | `Finished` | Done column and page | `GET /v1/board/finished`, a paged read of recently finished items |
 | `RefineRunner` | Runner picker | cloud dispatchers and runner check-ins: `GET /v1/board/refine-runners` (real) |
+| `Blocker` | The blocker line on waiting slice cards | the end of each waiting slice's wait chain: `blockers` on `/v1/board` (real) |
 | `Monitor` | Monitors dialog, toolbar chips and column badges | the workstream's watcher sources and its flow-health loop (`flow_health` on its `/v1/board` loop) |

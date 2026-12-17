@@ -107,6 +107,14 @@ func (s *Service) acquireHeldBody() bool {
 
 func (s *Service) releaseHeldBody() { <-s.heldBodies }
 
+func (s *Service) newHoldTimer(d time.Duration) *time.Timer {
+	timer := time.NewTimer(d)
+	if s.holdTimerHook != nil {
+		s.holdTimerHook(timer)
+	}
+	return timer
+}
+
 // replaySafe reports whether a request may be sent again after an attempt whose
 // outcome is unknown. Only methods that do not change state and requests that
 // carry an Idempotency-Key, the only key the writer deduplicates on, qualify.
@@ -152,7 +160,7 @@ func isBrokenConn(err error) bool {
 // hold expires. It reports whether the caller should now serve the request.
 func (s *Service) holdOrForward(w http.ResponseWriter, r *http.Request, hold time.Duration, wake <-chan struct{}) bool {
 	deadline := time.Now().Add(hold)
-	timer := time.NewTimer(hold)
+	timer := s.newHoldTimer(hold)
 	defer timer.Stop()
 	var body []byte
 	replayable := false
@@ -242,10 +250,10 @@ func (s *Service) forward(w http.ResponseWriter, r *http.Request, target *url.UR
 	responded := false
 	stop := make(chan struct{})
 	defer close(stop)
+	expiry := s.newHoldTimer(time.Until(deadline))
 	go func() {
 		attempt := time.NewTimer(forwardAttemptTimeout)
 		defer attempt.Stop()
-		expiry := time.NewTimer(time.Until(deadline))
 		defer expiry.Stop()
 		var cause error
 		for cause == nil {

@@ -133,10 +133,18 @@ func TestReleaseWaitingFreesSlotAndWakes(t *testing.T) {
 	if !strings.Contains(err.Error(), "waits for a free release slot") {
 		t.Fatal(err)
 	}
+	h.eng.View(func(s *flow.State) { view = s.ItemView("I1") })
+	if w := view.ReleaseWait; w == nil || w.Kind != flow.ReleaseWaitWaiting || !strings.Contains(w.Text, "waiting for a free Release slot") || !strings.Contains(w.Text, releaseWaiting.Summary) {
+		t.Fatalf("woken release wait without a free slot = %+v", view.ReleaseWait)
+	}
 	h.ok(h.eng.ReleaseDone(ctx(), "pat", "", "I2"))
 	h.eng = h.reload()
-	if h.item("I1").HoldsRelease || h.usage().Release != 0 {
-		t.Fatalf("finishing I2 handed a slot without a claim: %+v", h.usage())
+	if it := h.item("I1"); !it.HoldsRelease || it.Status != flow.ItemReleasing || it.SliceReleaseSlot || h.usage().Release != 1 {
+		t.Fatalf("finishing I2 did not hand the freed slot to the woken I1: %+v, %+v", it, h.usage())
+	}
+	h.eng.View(func(s *flow.State) { view = s.ItemView("I1") })
+	if w := view.ReleaseWait; w == nil || w.Kind != flow.ReleaseWaitWaiting || strings.Contains(w.Text, "free Release slot") {
+		t.Fatalf("release wait of a woken release holding a slot = %+v", view.ReleaseWait)
 	}
 	claim := h.claimRelease("runner", "")
 	if claim.ItemID != "I1" {
@@ -150,6 +158,104 @@ func TestReleaseWaitingFreesSlotAndWakes(t *testing.T) {
 	if h.item("I1").ReleaseSignoff == "" {
 		t.Fatal("a released report after waiting did not raise the sign-off ask")
 	}
+}
+
+func (h *harness) mergedReleases(n int) {
+	h.t.Helper()
+	h.backlog(n)
+	for i := 1; i <= n; i++ {
+		h.approvedItem(fmt.Sprintf("I%d", i), 1)
+		h.ok(h.eng.PRMerged(ctx(), "github", "", h.claimAndApprove(), ""))
+	}
+}
+
+func (h *harness) reportWaitingAt(itemID string, at time.Time) {
+	h.t.Helper()
+	run := h.claimRelease("runner", itemID)
+	h.ok(h.eng.ReportRelease(ctx(), "runner", "", run.RunID, flow.ReleaseReport{Outcome: flow.ReleaseOutcomeWaiting, Wake: &flow.WakeCondition{At: at}}))
+}
+
+func (h *harness) wantReleaseHolders(limit int, holders ...string) {
+	h.t.Helper()
+	held := map[string]bool{}
+	for _, id := range holders {
+		held[id] = true
+	}
+	h.eng.View(func(s *flow.State) {
+		for id, it := range s.Items {
+			if it.HoldsRelease != held[id] {
+				h.t.Fatalf("item %s holds a Release slot = %v, want holders %v", id, it.HoldsRelease, holders)
+			}
+		}
+	})
+	if u := h.usage().Release; u != len(holders) || u > limit {
+		h.t.Fatalf("Release usage = %d, want %d within limit %d", u, len(holders), limit)
+	}
+}
+
+func TestReleaseWokenReleasesTakeFreedSlotsInWakeOrderBeforeUnstartedItems(t *testing.T) {
+	h := newHarness(t, func(c *flow.Config) { c.Limits.Release, c.Limits.PerApprover = 3, 10 })
+	h.mergedReleases(7)
+	h.wantReleaseHolders(3, "I1", "I2", "I3")
+	base := h.clock.Now()
+	h.reportWaitingAt("I1", base.Add(2*time.Hour))
+	h.reportWaitingAt("I3", base.Add(time.Hour))
+	h.reportWaitingAt("I2", base.Add(time.Hour))
+	h.wantReleaseHolders(3, "I4", "I5", "I6")
+	h.clock.advance(2*time.Hour + time.Second)
+	h.ok(h.eng.Tick(ctx()))
+	h.wantReleaseHolders(3, "I4", "I5", "I6")
+	h.ok(h.eng.ReleaseDone(ctx(), "pat", "", "I4"))
+	h.wantReleaseHolders(3, "I2", "I5", "I6")
+	h.ok(h.eng.ReleaseDone(ctx(), "pat", "", "I5"))
+	h.wantReleaseHolders(3, "I2", "I3", "I6")
+	h.ok(h.eng.ReleaseDone(ctx(), "pat", "", "I6"))
+	h.wantReleaseHolders(3, "I1", "I2", "I3")
+	if h.itemStatus("I7") != flow.ItemAwaitingRelease {
+		t.Fatalf("I7 is %s, want it still awaiting release behind the woken releases", h.itemStatus("I7"))
+	}
+	h.ok(h.eng.ReleaseDone(ctx(), "pat", "", "I1"))
+	h.wantReleaseHolders(3, "I2", "I3", "I7")
+	for _, id := range []string{"I2", "I3"} {
+		if it := h.item(id); it.Status != flow.ItemReleasing || it.SliceReleaseSlot {
+			t.Fatalf("woken %s took its slot as a slice-gate hold: %+v", id, it)
+		}
+	}
+	claim := h.claimRelease("runner", "")
+	if claim.ItemID != "I2" {
+		t.Fatalf("claimed %s, want the woken I2", claim.ItemID)
+	}
+	h.wantReleaseHolders(3, "I2", "I3", "I7")
+}
+
+func TestReleaseWokenReleasesNeverExceedTheReleaseLimit(t *testing.T) {
+	h := newHarness(t, func(c *flow.Config) { c.Limits.Release = 1 })
+	h.mergedReleases(3)
+	h.wantReleaseHolders(1, "I1")
+	wake := h.clock.Now().Add(30 * time.Minute)
+	h.reportWaitingAt("I1", wake)
+	h.wantReleaseHolders(1, "I2")
+	h.reportWaitingAt("I2", wake)
+	h.wantReleaseHolders(1, "I3")
+	h.clock.advance(10 * time.Minute)
+	h.ok(h.eng.ReleaseDone(ctx(), "pat", "", "I3"))
+	h.wantReleaseHolders(1)
+	h.ok(h.eng.Tick(ctx()))
+	h.wantReleaseHolders(1)
+	h.clock.advance(20*time.Minute + time.Second)
+	h.ok(h.eng.Tick(ctx()))
+	h.wantReleaseHolders(1, "I1")
+	h.ok(h.eng.Tick(ctx()))
+	h.wantReleaseHolders(1, "I1")
+	var view flow.Item
+	h.eng.View(func(s *flow.State) { view = s.ItemView("I2") })
+	if w := view.ReleaseWait; w == nil || w.Kind != flow.ReleaseWaitWaiting || !strings.Contains(w.Text, "waiting for a free Release slot") {
+		t.Fatalf("release wait of a woken release with no free slot = %+v", view.ReleaseWait)
+	}
+	_, err := h.eng.ClaimRelease(ctx(), "runner", "", flow.ReleaseClaimRequest{Runner: "release-runner", Item: "I2"})
+	wantCode(t, err, flow.CodeConflict)
+	h.ok(h.eng.ReleaseDone(ctx(), "pat", "", "I1"))
+	h.wantReleaseHolders(1, "I2")
 }
 
 func TestReleaseWaitingWithAbsoluteWakeAndReplay(t *testing.T) {

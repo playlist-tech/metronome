@@ -457,54 +457,95 @@ func TestStandbyReplaysAfterBrokenConnection(t *testing.T) {
 }
 
 func TestStandbyCapsHeldBodies(t *testing.T) {
-	var hits, excessHits atomic.Int32
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		if body, _ := io.ReadAll(r.Body); strings.Contains(string(body), "excess") {
-			excessHits.Add(1)
-		}
-		w.Header().Set("Retry-After", "1")
-		w.Header().Set("X-Metronome-Unavailable", "starting")
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer backend.Close()
-	standby := api.NewService()
-	standby.SetHeldBodyLimit(1)
-	standby.StartStandby(time.Second)
-	standby.SetStatus("standby")
-	front := httptest.NewServer(standby)
-	defer front.Close()
-	standby.SetWriterURL(backend.URL)
+	for _, tc := range []struct {
+		name        string
+		expire      func(hold, retry *time.Timer, release func())
+		code        int
+		retryAfter  string
+		unavailable string
+	}{
+		{
+			name:   "hold expires between retries",
+			expire: func(hold, _ *time.Timer, release func()) { hold.Reset(0); release() },
+			code:   503, retryAfter: "1", unavailable: "starting",
+		},
+		{
+			name:   "hold expires while an unkeyed retry is in flight",
+			expire: func(_, retry *time.Timer, _ func()) { retry.Reset(0) },
+			code:   502,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var hits, excessHits, heldHits atomic.Int32
+			retrying := make(chan struct{})
+			unblock := make(chan struct{})
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				body, _ := io.ReadAll(r.Body)
+				switch {
+				case strings.Contains(string(body), "excess"):
+					excessHits.Add(1)
+				case strings.Contains(string(body), "held") && heldHits.Add(1) == 2:
+					retrying <- struct{}{}
+					<-unblock
+				}
+				w.Header().Set("Retry-After", "1")
+				w.Header().Set("X-Metronome-Unavailable", "starting")
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			defer backend.Close()
+			release := sync.OnceFunc(func() { close(unblock) })
+			defer release()
+			timers := make(chan *time.Timer, 64)
+			standby := api.NewService()
+			standby.SetHeldBodyLimit(1)
+			standby.SetHoldTimerHook(func(timer *time.Timer) { timers <- timer })
+			standby.StartStandby(time.Minute)
+			standby.SetStatus("standby")
+			front := httptest.NewServer(standby)
+			defer front.Close()
+			standby.SetWriterURL(backend.URL)
 
-	first := make(chan int, 1)
-	go func() {
-		code, _, _ := post(t, front.URL+"/v1/workstreams", `{"name":"held"}`)
-		first <- code
-	}()
-	for hits.Load() == 0 {
-		time.Sleep(10 * time.Millisecond)
-	}
-	start := time.Now()
-	code, _, header := post(t, front.URL+"/v1/workstreams", `{"name":"excess"}`)
-	if code != 503 || header.Get("Retry-After") != "1" || time.Since(start) > 500*time.Millisecond {
-		t.Fatalf("excess held request: %d retry-after %q after %s", code, header.Get("Retry-After"), time.Since(start))
-	}
-	// Past the cap a body is streamed once and not replayed; the held request's own retries are not counted.
-	if got := excessHits.Load(); got > 1 {
-		t.Fatalf("excess request reached the writer %d times, want at most once", got)
-	}
-	if code := <-first; code != 503 {
-		t.Fatalf("held request: %d", code)
-	}
-	// The slot frees when the held request finishes.
-	hits.Store(0)
-	go func() {
-		code, _, _ := post(t, front.URL+"/v1/workstreams", `{"name":"again"}`)
-		first <- code
-	}()
-	<-first
-	if hits.Load() == 0 {
-		t.Fatal("held-body slot was not released")
+			type answer struct {
+				code   int
+				header http.Header
+			}
+			first := make(chan answer, 1)
+			go func() {
+				code, _, header := post(t, front.URL+"/v1/workstreams", `{"name":"held"}`)
+				first <- answer{code, header}
+			}()
+			<-retrying
+			hold, _, retry := <-timers, <-timers, <-timers
+			start := time.Now()
+			code, _, header := post(t, front.URL+"/v1/workstreams", `{"name":"excess"}`)
+			if code != 503 || header.Get("Retry-After") != "1" || time.Since(start) > 500*time.Millisecond {
+				t.Fatalf("excess held request: %d retry-after %q after %s", code, header.Get("Retry-After"), time.Since(start))
+			}
+			<-timers
+			<-timers
+			// Past the cap a body is streamed once and not replayed; the held request's own retries are not counted.
+			if got := excessHits.Load(); got > 1 {
+				t.Fatalf("excess request reached the writer %d times, want at most once", got)
+			}
+			tc.expire(hold, retry, release)
+			held := <-first
+			release()
+			if held.code != tc.code || held.header.Get("Retry-After") != tc.retryAfter || held.header.Get("X-Metronome-Unavailable") != tc.unavailable {
+				t.Fatalf("held request: %d retry-after %q unavailable %q, want %d %q %q", held.code, held.header.Get("Retry-After"), held.header.Get("X-Metronome-Unavailable"), tc.code, tc.retryAfter, tc.unavailable)
+			}
+			// The slot frees when the held request finishes.
+			hits.Store(0)
+			go func() {
+				code, _, header := post(t, front.URL+"/v1/workstreams", `{"name":"again"}`)
+				first <- answer{code, header}
+			}()
+			(<-timers).Reset(0)
+			<-first
+			if hits.Load() == 0 {
+				t.Fatal("held-body slot was not released")
+			}
+		})
 	}
 }
 

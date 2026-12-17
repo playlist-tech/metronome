@@ -44,6 +44,7 @@ type Board struct {
 	Proposals    map[string]BoardProposal   `json:"proposals,omitempty"`
 	ReviewReads  map[string]BoardReviewRead `json:"review_reads"`
 	Releases     []flow.BoardRelease        `json:"releases,omitempty"`
+	Blockers     []flow.SliceBlocker        `json:"blockers,omitempty"`
 }
 
 func (b Board) ItemOwner(itemID string) string {
@@ -964,7 +965,12 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 			cmd := *req.Command
 			cmd.Repo, cmd.Number = req.Repo, req.Number
 			return eng.ReviewCommandRecorded(ctx, c.actor, c.requestID, req.SliceID, cmd)
+		case "base-rework-settled":
+			return eng.BaseReworkSettled(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA)
 		case "rework-cleared":
+			if req.Reason == flow.ConflictClearedByBase {
+				return eng.ClearConflictReworkAtHead(ctx, c.actor, c.requestID, req.SliceID, req.Repo, req.Number, req.HeadSHA)
+			}
 			return eng.ClearConflictRework(ctx, c.actor, c.requestID, req.SliceID, req.Repo, req.Number, req.ExpectedHeadSHA, req.HeadSHA, req.By)
 		case "rework-fixed":
 			return eng.ReworkFixedWith(ctx, c.actor, c.requestID, req.SliceID, req.Repo, req.Number, req.HeadSHA, req.By, req.ReworkEvent, req.ReviewDecision)
@@ -1224,6 +1230,13 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 			b.Slices = append(b.Slices, st.SliceView(sl.ID))
 			if note, ok := s.reviewReads.view(sl, st.Items[sl.ItemID]); ok {
 				b.ReviewReads[sl.ID] = note
+			}
+		}
+		for _, view := range b.Workstreams {
+			for _, blocker := range st.SliceBlockers(view.Name) {
+				if keptSlices[blocker.SliceID] {
+					b.Blockers = append(b.Blockers, blocker)
+				}
 			}
 		}
 		for _, r := range st.Runs {
