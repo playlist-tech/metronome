@@ -356,6 +356,12 @@ func (e *Engine) RunFeatureFlags(ctx context.Context, actor, workstream string, 
 	})
 	for i, next := range ready {
 		action := next.run.Request.Action
+		// Settings can change while earlier calls in this round run, so the gate is checked again before each call.
+		e.View(func(s *State) {
+			if ws := s.Workstreams[workstream]; ws != nil {
+				next.refusal = ws.featureFlagRefusal(provider.Name, next.run.Request)
+			}
+		})
 		var result FeatureFlagResult
 		switch {
 		case next.declined:

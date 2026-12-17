@@ -368,6 +368,32 @@ func TestFeatureFlagDependentsWaitHoldsDependentWorkUntilTheActionReports(t *tes
 	}
 }
 
+func TestFeatureFlagGateIsCheckedAgainBeforeEachCallInARound(t *testing.T) {
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}},
+	})
+	for _, id := range []string{"I1", "I2"} {
+		p.item("ACME-" + id[1:])
+		approveFeatureFlagItem(p.h, id, 1)
+	}
+	if len(p.runs()) != 2 {
+		t.Fatalf("queued runs = %+v", p.runs())
+	}
+	command, calls := p.command(), 0
+	turnOff := func(request []byte, credential string) ([]byte, error) {
+		calls++
+		p.h.ok(p.h.eng.SetFeatureFlagSettings(ctx(), "owner", "", "default", flow.PartialFeatureFlagSettings{Change: flow.PartialFeatureFlagAction{Enabled: new(false)}}))
+		return command(request, credential)
+	}
+	provider := flow.FeatureFlagProvider{Name: "acme-flags", CredentialEnv: "ACME_FLAGS_TOKEN", Actions: flow.FeatureFlagActions}
+	if reported, err := p.h.eng.RunFeatureFlags(ctx(), "flags-loop", "default", provider, featureFlagSecret, turnOff); err != nil || reported != 2 {
+		t.Fatalf("round reported %d: %v", reported, err)
+	}
+	if second := p.runs()["FF2"]; calls != 1 || len(p.lines("calls")) != 1 || !strings.Contains(second.Refused, "is off") || second.Result.Succeeded() {
+		t.Fatalf("an action switched off mid-round reached the provider: %d calls, %+v", calls, second)
+	}
+}
+
 func TestFeatureFlagActionRunsOnceAcrossRetriesAndRestarts(t *testing.T) {
 	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
 		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}},
