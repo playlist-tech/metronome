@@ -437,10 +437,11 @@ merge requirement.
   optional follow-up items. The verdict and evidence apply to every item in the build. `waiting` closes
   the run and releases the lease; the item is not claimable until the wake time. `failed` and
   `needs_person` raise a decide ask for each item owner. The `failed` ask offers `run-again`, `fix-forward`,
-  `deploy-done` and `drop`, with no default; after `release.deploy_retry_limit` (default 2) failures in a row with
-  the same summary on the same build, `run-again` is withdrawn and the other three stay; see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues).
+  `revert`, `deploy-done` and `drop`, with no default; after `release.deploy_retry_limit` (default 2) failures in a row with
+  the same summary on the same build, `run-again` is withdrawn and the other four stay; see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues).
   `fix-forward` adds one follow-up slice through the plan gate and moves the item back to Executing; when it
-  merges the item deploys again (forward-only `deploy_fix_forward` event). A run released or expired without a verdict counts
+  merges the item deploys again (forward-only `deploy_fix_forward` event). `revert` does the same with one slice
+  that reverts the item's merged PRs (forward-only `deploy_revert` event). A run released or expired without a verdict counts
   a stall on each item; at 2 stalls the owner gets a decide ask and the build is not claimed again until it
   is answered or closed. An ask on a deploying item, whether a verdict's, a stall's or the watcher's own
   question, has no ask timeout: past the usual timeout it stays open, the item stays in Deploy waiting on
@@ -703,16 +704,36 @@ The board turns off transitions and animations when the browser prefers reduced 
 It takes the same `workstream`, `group`, `label` and `archived` parameters as `GET /v1/board`, returns 404 for an
 unknown workstream, and is open to exactly the readers of `/v1/board`: bearer readers, board sessions and anonymous
 readers when `anonymous_reads` is enabled. Run tokens cannot read it. A page holds 20 entries unless `limit` (1 to
-100) says otherwise, and `next`, when present, is the `cursor` for the following page. `how` (`all`, `deployed`,
-`released` or `dropped`) and `q` (case-insensitive text matched against the item's ID, ref, title and owner and
-the finish's actor, release run and drop reason) filter before paging, so they apply across pages. `total` counts
-every finish in the window and `matching` counts those that pass the filters. Each entry carries the item as
-`/v1/board` shows it, `at`, `how`, `by`, and either `released` (`run`, the release run when there is one, and
-`signed_off_by`, the person who signed it off or finished it by hand, absent when the run's report finished it with
-no sign-off asked) or `dropped` (`by` and `reason`). An item is deployed when it finishes without a release, released
-when its release finishes by sign-off, report or by hand, and dropped when its last slice, its plan, its failed
-release or its archived workstream drops it. The finish is recorded from the event that finished the item, so
-replaying the log rebuilds it. Drops recorded before drop events carried a reason show no reason.
+100) says otherwise, and `next`, when present, is the `cursor` for the following page. `how` (`all`, `merged`,
+`deployed`, `released` or `dropped`), `basis` (`all`, `merged-only`, `confirmed-by-person` or `verified-by-runner`)
+and `q` (case-insensitive text matched against the item's ID, ref, title and owner and the finish's actor, release
+run and drop reason) filter before paging, so they apply across pages; any other `how` or `basis` is refused with 400.
+`total` counts every finish in the window and `matching` counts those that pass the filters. Each entry carries the
+item as `/v1/board` shows it, `at`, `how`, `basis`, `by`, and either `released` (`run`, the release run when there is
+one, and `signed_off_by`, the person who signed it off or finished it by hand, absent when the run's report finished
+it with no sign-off asked) or `dropped` (`by` and `reason`). An item is merged when it finishes on its last merge with
+no recorded deploy, deployed only when a recorded deploy finished it (a deploy watcher's done verdict or a deploy
+recorded by hand), released when its release finishes by sign-off, report or by hand or, under the per-slice release
+gate, when it finishes on its last merge with no recorded deploy after its release slices were released, and dropped when its last
+slice, its plan, its failed release or its archived workstream drops it. `how` changed: a merge-only finish used to
+read `deployed` and now reads `merged`, for items finished before and after the change alike, so `how=deployed` no
+longer matches merge-only finishes.
+
+`basis` says what Done rests on, and is absent on dropped finishes. It is `verified-by-runner` when a runner recorded
+a successful check: a deploy watcher's done verdict, or a release run whose report outcome was `released` and which
+finished the release (with or without a sign-off after it). It is `confirmed-by-person` when a person recorded the
+deploy by hand, or finished or signed off the release with no successful runner report behind it; a failed release
+report never counts as a runner's check. An item the per-slice release gate finished, with no recorded deploy and no
+item release, rests on its released slices that were not dropped: `verified-by-runner` when each slice's last release
+report outcome was `released`, and `confirmed-by-person` when a person finished any of them by hand after a failed or
+missing report. Otherwise it is `merged-only`. `basis` is separate from `how` (which stage
+finished the item) and from `signed_off_by` (who signed): it never names a person, and a release a runner verified
+and a person then signed off has `basis` `verified-by-runner` and `signed_off_by` set. Items on `/v1/board` carry the
+same value as `finish_basis`, from the same derivation, and `metronome finished` prints the served value without
+reclassifying it. The finish is recorded from the event that finished the item, and `how` and `basis` are derived
+when read from the item's finish, deploy record, last release report and its slices' last release reports, which no event field adds to, so replaying
+an unchanged log rebuilds the same values. A release report recorded before reports carried an evidence link is
+classified by its outcome alone. Drops recorded before drop events carried a reason show no reason.
 Without a saved choice, the board follows `prefers-color-scheme` and leaves `data-theme` unset on the document root.
 The Light/Dark switch stores `light` or `dark` in `localStorage` under `metronome.theme` and sets `data-theme` to
 that choice, including on reload. The switch labels the mode it will select.
@@ -4474,13 +4495,15 @@ sessions until expiry or encryption-key rotation when durable sessions are enabl
 
 ### Choosing how a failed deploy continues
 
-A `failed` deploy result raises a decide ask for each item owner in the build. The ask offers four choices, picked
+A `failed` deploy result raises a decide ask for each item owner in the build. The ask offers five choices, picked
 the same way as on a failed release, with `metronome answer --choice CHOICE FLAG TEXT` (the flag may also follow
 `FLAG`) and `choice` on `POST /v1/flags/{id}/resolve`:
 
 - `run-again`: queues the deploy again. A plain answer with no `--choice` means the same, exactly as before.
 - `fix-forward`: adds one follow-up slice to the same item and moves the item back to Executing (see
   [Fixing forward from a failed deploy](#fixing-forward-from-a-failed-deploy)). The text is required.
+- `revert`: adds one follow-up slice to the same item that reverts its merged pull requests, and moves the item
+  back to Executing (see [Reverting a failed deploy](#reverting-a-failed-deploy)). The text is required.
 - `deploy-done`: records the deploy as done by hand (a `deploy_recorded` event by the chooser, like
   `metronome deploy record`), closes the item's other open asks and finishes the item, or moves it to wait for its
   planned release's sign-off under `release.finish: release`.
@@ -4488,18 +4511,19 @@ the same way as on a failed release, with `metronome answer --choice CHOICE FLAG
 
 No choice is the default. An unanswered failed-deploy ask has no timeout and changes nothing: the item stays in
 Deploy waiting on a person and no watcher can claim it. The text is recorded as the ask's answer, prefixed with the
-choice for `fix-forward`, `deploy-done` and `drop`. MCP `answer_ask` takes the same `choice` on a failed-deploy ask and refuses one
-on any other ask before asking to confirm. In Slack the Answer modal on a failed-deploy ask shows the four choices,
-with none preselected, above the text field. The board's Deploy item shows the plain answer as the next step and
-`metronome answer --choice deploy-done FLAG "TEXT"` as the alternative, with all four choices in the explanation.
+choice for `fix-forward`, `revert`, `deploy-done` and `drop`. MCP `answer_ask` takes the same `choice` on a failed-deploy ask and refuses one
+on any other ask before asking to confirm. In Slack the Answer modal on a failed-deploy ask shows the five choices,
+with none preselected, above the text field; other asks show no menu. The board's Deploy item shows the plain answer as the next step and
+`metronome answer --choice deploy-done FLAG "TEXT"` as the alternative; its explanation names `run-again`,
+`fix-forward`, `deploy-done` and `drop`, and does not name `revert`.
 `/v1/board` marks the item with `deploy_failure`, the ID of its open failed-deploy ask.
 
-The engine refuses `fix-forward`, `deploy-done` and `drop` with a conflict on any ask that is not the open ask
+The engine refuses `fix-forward`, `revert`, `deploy-done` and `drop` with a conflict on any ask that is not the open ask
 raised by a `failed` result: a `needs_person` ask, a stall ask, an ask raised by hand and a failed-release ask
 are all refused, and a release choice such as `release-done` on a failed-deploy ask is refused as unknown.
 Failed-release asks keep their own choices and refusals unchanged.
 
-In sign-in mode, `fix-forward`, `deploy-done` and `drop` need the same authority as the
+In sign-in mode, `fix-forward`, `revert`, `deploy-done` and `drop` need the same authority as the
 failed-release choices: the item owner with an active workstream role, a distinct recorded item approver, or an
 instance operator, through the `deploy-choice` permission. Run tokens are refused for every choice, including
 `run-again` and a plain answer through the choice path. An ask addressee without that authority may still answer
@@ -4508,8 +4532,16 @@ retry adds nothing.
 
 The ask is recognised from the events already in the log: the decide ask raised in the same request as a
 `deploy_reported` event with verdict `failed`. A log written before failed-deploy choices therefore replays to the
-same state, and its open failed-deploy asks accept every choice and every plain answer. Only `fix-forward` writes a
-new event type, `deploy_fix_forward`.
+same state, and its open failed-deploy asks accept every choice and every plain answer. Only `fix-forward` and
+`revert` write new event types, `deploy_fix_forward` and `deploy_revert`.
+
+The two follow-up slices can also be added without the ask's ID, as `release fix` does for a failed release:
+`metronome --request-id ID deploy fix ITEM --reason TEXT [--revert]`, `POST /v1/items/{id}/deploy-fix` with
+`{"reason": TEXT, "choice": "fix-forward" | "revert"}` (the choice defaults to `fix-forward`) and an
+`Idempotency-Key` header, or MCP `fix_deploy` with `item_id`, `reason` and `revert`. Each closes the item's open
+failed-deploy ask exactly as the matching `answer --choice` does, needs the same authority, refuses run tokens,
+and is refused with a conflict when the item has no failed deploy waiting for a decision. The same request ID
+retried adds no second slice.
 
 ### Fixing forward from a failed deploy
 
@@ -4543,7 +4575,7 @@ row the item's build has had with the same `summary`, including this one, in its
 starts again at 1 when the result's `build` or `summary` differs from the previous result's, and a result that is
 not a failure (or a new `deploy_started`, which starts a new deploy record) ends the run. Once the count reaches
 the limit, `run-again` is withdrawn from the failed-deploy ask: the ask names the count and the repeated summary
-and offers only `fix-forward`, `deploy-done` and `drop`; a plain answer and `run-again` are refused with a conflict
+and offers only `fix-forward`, `revert`, `deploy-done` and `drop`; a plain answer and `run-again` are refused with a conflict
 through the CLI, `POST /v1/flags/{id}/resolve`, MCP `answer_ask` and Slack, whose Answer modal leaves `run-again`
 out; `/v1/board` lists the ask's remaining choices in `deploy_choices`, and the board's Deploy item shows
 `metronome answer --choice deploy-done FLAG "TEXT"` as the next step with the remaining choices in the explanation. A count that cannot be read (a
@@ -4556,6 +4588,29 @@ next identical failure after an old one counts 1. The limit is read when the ask
 it off gives `run-again` back to an open ask, and lowering it withdraws `run-again` from an open ask whose question,
 fixed when it was raised, still offers it. The setting has the same meaning and default as the no-progress limit on
 repeated rework runs: when that limit is added, the two share one setting.
+
+### Reverting a failed deploy
+
+Revert adds exactly one slice to the item (`deploy_revert` event), through the same path as a deploy fix forward.
+Its notes name each merged pull request of the item to revert, in slice order, as `OWNER/REPO#N` with its GitHub
+URL and merge commit, read from the PRs recorded on the item's merged slices; the event lists the same references
+under `reverts`. Only the item's forward pull requests are named: the PRs of slices an earlier revert added are
+left out, so a revert after a revert never undoes the first revert, and so are the forward PRs an earlier merged
+revert already undid, so a second revert names only what merged after the first. When nothing is left to name, the
+revert is refused as a conflict. The notes also carry the deploy result's summary, its build, link and evidence links, and the
+owner's text with the chooser's name. Its title is `Revert: SUMMARY` and its one criterion is generic: the changes
+of the pull requests named in the slice notes are reverted. The slice repeats the repository of the item's last
+merged slice, so on an item whose PRs span several repositories the notes still name every PR while the slice is
+claimed in that one repository.
+
+Everything else follows fix forward: the plan gate at the item's confirmed tier (an amend with source
+`fix_forward` and an approve ask that names the revert slice when a person must approve), the item's return to
+Executing, its return to `deploying` when the revert merges with the next deploy brief listing every merged PR
+including the revert and the earlier attempts counted, the conflicts, and the request-ID retry. Revert is also
+refused with a conflict when no merged slice of the item has a recorded PR.
+
+`deploy_revert` is a forward-only event: an older binary cannot replay a log that contains it. Logs written
+before it replay to identical state, and their open failed-deploy asks accept `revert`.
 
 ### Deploy repair time
 
@@ -4629,8 +4684,9 @@ The board's next-step line for a failed release shows the `answer --choice` comm
 
 A feature_flag provider is an adapter for the feature flag system a workstream already uses, in the same style as
 the deploy adapter: one JSON request in and exactly one structured JSON result out. The name is `feature_flag`
-throughout, because `flag` already means an ask. This section is the contract only: nothing registers a provider,
-runs one or gates work on one yet, and no event type is written.
+throughout, because `flag` already means an ask. Registration, settings and gating are in
+[feature_flag settings, registration and gating](#feature_flag-settings-registration-and-gating); nothing runs a
+provider command yet.
 
 - Actions: exactly four, `create`, `read`, `change` and `archive`. A provider declares the subset it supports
   (at least one, each once). Asking for an action outside that subset never reaches the provider and has no side
@@ -4656,3 +4712,36 @@ runs one or gates work on one yet, and no event type is written.
   case letters, digits and underscores). The credential is handed only to the provider command, never placed in the
   request. A result holding the credential anywhere is replaced by a `failed` result without it, and the credential
   and any run credential are redacted from every failure summary, including the command's own error.
+
+### feature_flag settings, registration and gating
+
+- Registration: a provider is a `publish` command the operator registers in the instance file's `commands[]`, with
+  `github_owner`, `github_permissions` and `params` as for any publisher. A workstream owner or operator binds it
+  with a stored publisher whose `stage` is `feature_flag` (`metronome publisher add NAME PUBLISHER --command
+  COMMAND --stage feature_flag`). A workstream binds at most one such publisher, paused or not; it names the
+  command and cannot register or change it. A `feature_flag` publisher starts no scheduled loop and reads no
+  transition stream. Its credential stays in the command's environment and is never given to a stage agent or a
+  run credential.
+- Settings: `feature_flag.ACTION.enabled`, `.at`, `.environments`, `.confirm` and `.dependents_wait` for each of
+  `create`, `read`, `change` and `archive`. Every action is off by default and each is turned on separately. `at`
+  is the existing workflow point where the action runs (`refine`, `plan`, `execute`, `test`, `review`, `deploy`
+  or `release`) and is required when the action is on. `environments` lists at most 20 environment names
+  (lowercase workstream-name format, each once) and matches exactly, so production is reached only when it is
+  listed. `confirm` says a person confirms first, and `dependents_wait` says dependent work waits for the action.
+  No stage or board column is added.
+- Each field resolves like the other inherited workstream settings: the workstream's own value, then
+  `workstream_defaults.feature_flag`, then built-in, and `/v1/workstreams` and `workstream list --json` report the
+  effective `feature_flag` object and each field's source. Only a workstream owner or operator changes them,
+  through `POST /v1/workstreams/{name}/feature_flag` (run credentials are refused), which writes
+  `workstream_feature_flag_set` with the submitted fields; `workstream set NAME --inherit feature_flag.ACTION.FIELD`
+  clears one, and is refused when it would leave an action on without `at`.
+- Cleanup rule: every flag Metronome creates files a cleanup item, and a workstream that turns on `create` cannot
+  turn that off. Until that rule is in place, `feature_flag.create.enabled` cannot be turned on, at runtime or in
+  `workstream_defaults`.
+- Gating: before a provider is called, an action is refused when the workstream binds no provider (or its
+  publisher is paused), the provider is not the bound command, the action is off, or the request's environment is
+  missing or not listed for that action. A refusal returns a `failed` result, never reaches the provider, and is
+  recorded as `feature_flag_refused` with the workstream, provider, action, flag key, environment and reason. Run
+  credentials cannot call a provider.
+- With no provider bound or every action off, a workstream behaves exactly as before.
+  `workstream_feature_flag_set` and `feature_flag_refused` are forward-only.

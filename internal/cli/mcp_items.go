@@ -23,6 +23,12 @@ type fixForwardInput struct {
 	Reason string `json:"reason" jsonschema:"what the new slice must fix; recorded in the slice brief with the runner's evidence"`
 }
 
+type fixDeployInput struct {
+	ItemID string `json:"item_id"`
+	Reason string `json:"reason" jsonschema:"what the new slice must do; recorded in the slice brief with the deploy result's summary and evidence"`
+	Revert bool   `json:"revert,omitempty" jsonschema:"add a slice that reverts the item's merged pull requests instead of a fix-forward slice"`
+}
+
 type assignRunnerInput struct {
 	ItemID string `json:"item_id"`
 	Runner string `json:"runner" jsonschema:"the new runner"`
@@ -48,6 +54,8 @@ func (s *mcpSession) registerItemWrites(server *mcp.Server) {
 		confirmedTool(s, "record_deploy", prepareRecordDeploy, commitRecordDeploy))
 	mcp.AddTool(server, &mcp.Tool{Name: "fix_forward_release", Description: "Fix forward from a failed release after the person confirms: adds a follow-up slice, through the workstream's plan gate, to the same item whose brief carries the failure reason, the runner's evidence and the given reason.", Annotations: annotations},
 		confirmedTool(s, "fix_forward_release", prepareFixForward, commitFixForward))
+	mcp.AddTool(server, &mcp.Tool{Name: "fix_deploy", Description: "On a failed deploy, after the person confirms: adds one follow-up slice, through the workstream's plan gate, to the same item. It fixes forward, or with revert it reverts the item's merged pull requests; its brief carries the deploy result's summary and evidence and the given reason.", Annotations: annotations},
+		confirmedTool(s, "fix_deploy", prepareFixDeploy, commitFixDeploy))
 	mcp.AddTool(server, &mcp.Tool{Name: "assign_runner", Description: "Assign an item to a runner after the person confirms, without changing open runs.", Annotations: annotations},
 		confirmedTool(s, "assign_runner", prepareAssignRunner, commitAssignment))
 	mcp.AddTool(server, &mcp.Tool{Name: "unassign_runner", Description: "Clear an item's runner assignment after the person confirms, without changing open runs.", Annotations: annotations},
@@ -216,6 +224,39 @@ func prepareFixForward(ctx context.Context, client api.Client, _ string, input f
 
 func commitFixForward(ctx context.Context, client api.Client, _ string, pin fixForwardPin, _, nonce string) (any, error) {
 	return postInboxAction(ctx, client, "/v1/items/"+url.PathEscape(pin.ItemID)+"/release-fix", nonce, api.FixForwardRequest{Reason: pin.Reason}, "")
+}
+
+type fixDeployPin struct {
+	ItemID string
+	Choice string
+	Reason string
+}
+
+func prepareFixDeploy(ctx context.Context, client api.Client, _ string, input fixDeployInput) (confirmation[fixDeployPin], error) {
+	if strings.TrimSpace(input.Reason) == "" {
+		return confirmation[fixDeployPin]{}, fmt.Errorf("reason is required")
+	}
+	_, item, err := itemForConfirmation(ctx, client, input.ItemID)
+	if err != nil {
+		return confirmation[fixDeployPin]{}, err
+	}
+	if item.Status != flow.ItemDeploying || item.DeployFailure == "" {
+		return confirmation[fixDeployPin]{}, &flow.Error{Code: flow.CodeConflict, Message: "item has no failed deploy waiting for a decision"}
+	}
+	choice, action := flow.DeployChoiceFixForward, "Fix forward from"
+	if input.Revert {
+		choice, action = flow.DeployChoiceRevert, "Revert the merged pull requests after"
+	}
+	message := fmt.Sprintf("%s the failed deploy of %s?\nReason: %s", action, itemDescription(item), input.Reason)
+	if status := item.DeployStatus; status != nil {
+		message += fmt.Sprintf("\nDeploy status: %s: %q", status.State, status.Line)
+	}
+	message += "\nA follow-up slice is added to this item through the workstream's plan gate, so it may wait for the owner to approve it, and the failure ask closes."
+	return confirmation[fixDeployPin]{pin: fixDeployPin{ItemID: item.ID, Choice: choice, Reason: input.Reason}, message: message}, nil
+}
+
+func commitFixDeploy(ctx context.Context, client api.Client, _ string, pin fixDeployPin, _, nonce string) (any, error) {
+	return postInboxAction(ctx, client, "/v1/items/"+url.PathEscape(pin.ItemID)+"/deploy-fix", nonce, api.DeployFixRequest{Choice: pin.Choice, Reason: pin.Reason}, "")
 }
 
 type assignmentPin struct {

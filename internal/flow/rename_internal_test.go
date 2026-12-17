@@ -318,7 +318,7 @@ func renameFieldClassification() map[string]string {
 			Item.PlannedSlices[]{struct} Item.ProposalDecisions[]{struct} Item.Proposal[]{struct} Item.importOffered[]{struct}
 			Item.ReleaseWait{struct} Item.RetiredCriteria{value}{struct} Item.Takeover{struct}
 			DeployRecord.Status{struct} Item.Deploy{struct} Item.DeployStatus{struct} Item.DeployRepair{struct} Item.Rollout{struct}
-			Item.withdrawnDecisions[]{struct} PRRouted.Unroutable{struct} PendingCriteriaSync.CriteriaChange{struct}
+			Item.withdrawnDecisions[]{struct} Item.followUps[]{struct} PRRouted.Unroutable{struct} PendingCriteriaSync.CriteriaChange{struct}
 			PendingReplies.Comments[]{struct} PendingReplies.Replies[]{struct} PersonSettings.NotifySlack{struct}
 			PlanAmend.Changes[]{struct} PlanAmend.Patch[]{struct} PlanHistory.Asks[]{struct}
 			PlanHistory.Baseline[]{struct} PlanHistory.Changes[]{struct} PlanHistory.Decisions[]{struct}
@@ -364,6 +364,9 @@ func renameFieldClassification() map[string]string {
 			PartialFlowHealth.StoppedLoops{struct} PartialFlowHealth.StageAge{struct} PartialFlowHealth.DropStreak{struct}
 			PartialStageAgeCheck.PartialFlowHealthCheck{struct} PartialStageAgeCheck.Thresholds{struct}
 			State.itemStages{value}{struct} State.sliceStages{value}{struct}
+			Workstream.OwnFeatureFlag{struct} WorkstreamDefaults.FeatureFlag{struct} storedSettings.featureFlag{struct}
+			FeatureFlagSettings.Create{struct} FeatureFlagSettings.Read{struct} FeatureFlagSettings.Change{struct} FeatureFlagSettings.Archive{struct}
+			PartialFeatureFlagSettings.Create{struct} PartialFeatureFlagSettings.Read{struct} PartialFeatureFlagSettings.Change{struct} PartialFeatureFlagSettings.Archive{struct}
 		`,
 
 		"identity": `
@@ -475,7 +478,7 @@ func renameFieldClassification() map[string]string {
 			RolloutPlan.Audiences[] RolloutPlan.Flag RolloutPlan.HealthCheck RolloutPlan.Observation RolloutPlan.Rollback
 			StageStatus.By StageStatus.Line StageStatus.Link StageStatus.State
 			Item.SourceTargetID Item.Started Item.Status Item.Workstream
-			ItemFinish.By ItemFinish.How ItemFinish.Release ItemFinish.SignedOffBy
+			ItemFinish.By ItemFinish.How ItemFinish.Release ItemFinish.SignedOffBy Item.FinishBasis
 			ItemDependency.ItemID ItemDependency.Reason ItemDependency.Status ItemDependency.Workstream
 			MergeHold.HeadSHA MergeHold.Reason MergeHold.WaitsOnSlice MergeSettings.Approvers[]
 			MergeSettings.AutoMergeDelay MergeSettings.ClassicProtection MergeSettings.OnRedBeforeApproval MergeSettings.ReworkBudgetWindow MergeSettings.HoldTimeout MergeSettings.OnBehind MergeSettings.OnConflict
@@ -540,6 +543,7 @@ func renameFieldClassification() map[string]string {
 			stageKey.Head stageKey.Stage
 			Item.PlannedRelease Item.ProposedRelease{struct} Slice.PlannedRelease ReleaseChoice.Release
 			PartialReleaseSettings.CleanupSoak PartialReleaseSettings.Finish ReleaseSettings.CleanupSoak ReleaseSettings.Finish ReleaseSettings.RolloutPersonTiers PartialReleaseSettings.RolloutPersonTiers
+			FeatureFlagActionSettings.At FeatureFlagActionSettings.Environments[] PartialFeatureFlagAction.At PartialFeatureFlagAction.Environments[]
 			PlannedRelease.CleanupItem PlannedRelease.HypothesisFrom PlannedRelease.ID PlannedRelease.Members[]{struct} PlannedRelease.Owner
 			PlannedRelease.Phase PlannedRelease.PlannedIn PlannedRelease.SignedOffBy PlannedRelease.Status PlannedRelease.Workstream
 			ReleaseMember.ItemID ReleaseMember.SliceIDs[] ReleaseSpec.HypothesisFrom ReleaseSpec.Owner ReleaseSpec.PlannedIn

@@ -1853,6 +1853,7 @@ specific item before managing its plan:
 | `merge_pr` | The PR, title, base, full recorded head SHA and allowed merge method. |
 | `change_owner` | The current and new owner, plus board-visible asks that move. Pending proposals on them close as stale. |
 | `fix_forward_release` | Fix forward from a failed release: adds a follow-up slice to the same item through the workstream's plan gate (reason required). Same authority as `finish_release`; a retried confirmation adds no second slice. |
+| `fix_deploy` | On a failed deploy, adds one follow-up slice to the same item through the workstream's plan gate: a fix forward, or with `revert` a slice that reverts the item's merged pull requests (reason required). Same authority as the failed-deploy choices; a retried confirmation adds no second slice. |
 | `finish_release` | Direct by-hand completion for the shown release wait, including the last report if present. Any open release run closes as superseded. |
 | `assign_runner` | The item, its status, current runner and assigner, and the new runner. |
 | `unassign_runner` | The item, its status, and the runner assignment to clear. |
@@ -3165,7 +3166,7 @@ The result is one JSON object:
 | Verdict | Needs | Effect on every item in the build |
 |---|---|---|
 | `done` | `summary` and at least one `evidence` link; no `ask` | The item finishes and records the same evidence |
-| `failed` | `summary` naming what failed | The item shows `failed` and its owner gets a decide ask offering `run-again`, `fix-forward`, `deploy-done` and `drop`; a plain answer queues the deploy again, until `release.deploy_retry_limit` identical failures in a row withdraw `run-again` (see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues)) |
+| `failed` | `summary` naming what failed | The item shows `failed` and its owner gets a decide ask offering `run-again`, `fix-forward`, `revert`, `deploy-done` and `drop`; a plain answer queues the deploy again, until `release.deploy_retry_limit` identical failures in a row withdraw `run-again` (see [Choosing how a failed deploy continues](#choosing-how-a-failed-deploy-continues)) |
 | `needs_person` | `ask` for the owner | The item shows `needs-person` and its owner gets a decide ask with that question |
 | `waiting` | `wake`: exactly one of `at` (RFC 3339) or `after` (a duration such as `30m`), between 1 minute and 30 days away; no `ask` or follow-ups | The run closes; the item shows `queued` with the wake time and is claimable again after it |
 
@@ -3183,13 +3184,15 @@ adapter is observed the same way.
 
 ### Choosing how a failed deploy continues
 
-A `failed` deploy result raises a decide ask for each item owner in the build. The ask offers four choices, picked
+A `failed` deploy result raises a decide ask for each item owner in the build. The ask offers five choices, picked
 the same way as on a failed release, with `metronome answer --choice CHOICE FLAG TEXT` (the flag may also follow
 `FLAG`) and `choice` on `POST /v1/flags/{id}/resolve`:
 
 - `run-again`: queues the deploy again. A plain answer with no `--choice` means the same, exactly as before.
 - `fix-forward`: adds one follow-up slice to the same item and moves the item back to Executing (see
   [Fixing forward from a failed deploy](#fixing-forward-from-a-failed-deploy)). The text is required.
+- `revert`: adds one follow-up slice to the same item that reverts its merged pull requests, and moves the item
+  back to Executing (see [Reverting a failed deploy](#reverting-a-failed-deploy)). The text is required.
 - `deploy-done`: records the deploy as done by hand (a `deploy_recorded` event by the chooser, like
   `metronome deploy record`), closes the item's other open asks and finishes the item, or moves it to wait for its
   planned release's sign-off under `release.finish: release`.
@@ -3197,18 +3200,19 @@ the same way as on a failed release, with `metronome answer --choice CHOICE FLAG
 
 No choice is the default. An unanswered failed-deploy ask has no timeout and changes nothing: the item stays in
 Deploy waiting on a person and no watcher can claim it. The text is recorded as the ask's answer, prefixed with the
-choice for `fix-forward`, `deploy-done` and `drop`. MCP `answer_ask` takes the same `choice` on a failed-deploy ask and refuses one
-on any other ask before asking to confirm. In Slack the Answer modal on a failed-deploy ask shows the four choices,
-with none preselected, above the text field. The board's Deploy item shows the plain answer as the next step and
-`metronome answer --choice deploy-done FLAG "TEXT"` as the alternative, with all four choices in the explanation.
+choice for `fix-forward`, `revert`, `deploy-done` and `drop`. MCP `answer_ask` takes the same `choice` on a failed-deploy ask and refuses one
+on any other ask before asking to confirm. In Slack the Answer modal on a failed-deploy ask shows the five choices,
+with none preselected, above the text field; other asks show no menu. The board's Deploy item shows the plain answer as the next step and
+`metronome answer --choice deploy-done FLAG "TEXT"` as the alternative; its explanation names `run-again`,
+`fix-forward`, `deploy-done` and `drop`, and does not name `revert`.
 `/v1/board` marks the item with `deploy_failure`, the ID of its open failed-deploy ask.
 
-The engine refuses `fix-forward`, `deploy-done` and `drop` with a conflict on any ask that is not the open ask
+The engine refuses `fix-forward`, `revert`, `deploy-done` and `drop` with a conflict on any ask that is not the open ask
 raised by a `failed` result: a `needs_person` ask, a stall ask, an ask raised by hand and a failed-release ask
 are all refused, and a release choice such as `release-done` on a failed-deploy ask is refused as unknown.
 Failed-release asks keep their own choices and refusals unchanged.
 
-In sign-in mode, `fix-forward`, `deploy-done` and `drop` need the same authority as the
+In sign-in mode, `fix-forward`, `revert`, `deploy-done` and `drop` need the same authority as the
 failed-release choices: the item owner with an active workstream role, a distinct recorded item approver, or an
 instance operator, through the `deploy-choice` permission. Run tokens are refused for every choice, including
 `run-again` and a plain answer through the choice path. An ask addressee without that authority may still answer
@@ -3217,8 +3221,16 @@ retry adds nothing.
 
 The ask is recognised from the events already in the log: the decide ask raised in the same request as a
 `deploy_reported` event with verdict `failed`. A log written before failed-deploy choices therefore replays to the
-same state, and its open failed-deploy asks accept every choice and every plain answer. Only `fix-forward` writes a
-new event type, `deploy_fix_forward`.
+same state, and its open failed-deploy asks accept every choice and every plain answer. Only `fix-forward` and
+`revert` write new event types, `deploy_fix_forward` and `deploy_revert`.
+
+The two follow-up slices can also be added without the ask's ID, as `release fix` does for a failed release:
+`metronome --request-id ID deploy fix ITEM --reason TEXT [--revert]`, `POST /v1/items/{id}/deploy-fix` with
+`{"reason": TEXT, "choice": "fix-forward" | "revert"}` (the choice defaults to `fix-forward`) and an
+`Idempotency-Key` header, or MCP `fix_deploy` with `item_id`, `reason` and `revert`. Each closes the item's open
+failed-deploy ask exactly as the matching `answer --choice` does, needs the same authority, refuses run tokens,
+and is refused with a conflict when the item has no failed deploy waiting for a decision. The same request ID
+retried adds no second slice.
 
 ### Fixing forward from a failed deploy
 
@@ -3252,7 +3264,7 @@ row the item's build has had with the same `summary`, including this one, in its
 starts again at 1 when the result's `build` or `summary` differs from the previous result's, and a result that is
 not a failure (or a new `deploy_started`, which starts a new deploy record) ends the run. Once the count reaches
 the limit, `run-again` is withdrawn from the failed-deploy ask: the ask names the count and the repeated summary
-and offers only `fix-forward`, `deploy-done` and `drop`; a plain answer and `run-again` are refused with a conflict
+and offers only `fix-forward`, `revert`, `deploy-done` and `drop`; a plain answer and `run-again` are refused with a conflict
 through the CLI, `POST /v1/flags/{id}/resolve`, MCP `answer_ask` and Slack, whose Answer modal leaves `run-again`
 out; `/v1/board` lists the ask's remaining choices in `deploy_choices`, and the board's Deploy item shows
 `metronome answer --choice deploy-done FLAG "TEXT"` as the next step with the remaining choices in the explanation. A count that cannot be read (a
@@ -3265,6 +3277,29 @@ next identical failure after an old one counts 1. The limit is read when the ask
 it off gives `run-again` back to an open ask, and lowering it withdraws `run-again` from an open ask whose question,
 fixed when it was raised, still offers it. The setting has the same meaning and default as the no-progress limit on
 repeated rework runs: when that limit is added, the two share one setting.
+
+### Reverting a failed deploy
+
+Revert adds exactly one slice to the item (`deploy_revert` event), through the same path as a deploy fix forward.
+Its notes name each merged pull request of the item to revert, in slice order, as `OWNER/REPO#N` with its GitHub
+URL and merge commit, read from the PRs recorded on the item's merged slices; the event lists the same references
+under `reverts`. Only the item's forward pull requests are named: the PRs of slices an earlier revert added are
+left out, so a revert after a revert never undoes the first revert, and so are the forward PRs an earlier merged
+revert already undid, so a second revert names only what merged after the first. When nothing is left to name, the
+revert is refused as a conflict. The notes also carry the deploy result's summary, its build, link and evidence links, and the
+owner's text with the chooser's name. Its title is `Revert: SUMMARY` and its one criterion is generic: the changes
+of the pull requests named in the slice notes are reverted. The slice repeats the repository of the item's last
+merged slice, so on an item whose PRs span several repositories the notes still name every PR while the slice is
+claimed in that one repository.
+
+Everything else follows fix forward: the plan gate at the item's confirmed tier (an amend with source
+`fix_forward` and an approve ask that names the revert slice when a person must approve), the item's return to
+Executing, its return to `deploying` when the revert merges with the next deploy brief listing every merged PR
+including the revert and the earlier attempts counted, the conflicts, and the request-ID retry. Revert is also
+refused with a conflict when no merged slice of the item has a recorded PR.
+
+`deploy_revert` is a forward-only event: an older binary cannot replay a log that contains it. Logs written
+before it replay to identical state, and their open failed-deploy asks accept `revert`.
 
 ### Deploy repair time
 
@@ -3376,6 +3411,10 @@ fi
 jq -n --arg url "$url" '{verdict:"done",summary:"The deploy workflow succeeded",link:$url,evidence:[$url]}' > "$METRONOME_DEPLOY_FILE"
 ```
 
+A stored publisher with `stage` set to `feature_flag` binds its registered command as the workstream's feature
+flag provider instead, with the same credential declarations. It starts no loop; see
+[feature flag providers](configuration.md#feature-flag-providers).
+
 ### Record a deploy by hand
 
 Where a person deploys by hand, they record it with an optional link and note:
@@ -3396,7 +3435,7 @@ card on Done, opens a confirmation that calls the route above as that person, un
 Without a board session, the board shows the status only; record the deploy with the command, route or MCP tool
 above. See [Finishing from the board](board-stages.md#finishing-from-the-board).
 
-`deploy_started`, `deploy_claimed`, `deploy_reported`, `deploy_recorded`, `deploy_fix_forward` and `item_rollout_updated` are forward-only events: an older
+`deploy_started`, `deploy_claimed`, `deploy_reported`, `deploy_recorded`, `deploy_fix_forward`, `deploy_revert` and `item_rollout_updated` are forward-only events: an older
 binary cannot replay a log that contains them.
 
 ## Rules for agents

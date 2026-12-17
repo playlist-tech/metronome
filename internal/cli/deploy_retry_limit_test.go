@@ -27,7 +27,7 @@ func repeatedlyFailedDeployEnv(t *testing.T) (*env, string) {
 
 func TestAnswerOnARepeatedlyFailedDeployRefusesRunAgain(t *testing.T) {
 	e, flag := repeatedlyFailedDeployEnv(t)
-	if it := deployBoardItem(e, "I1"); !slices.Equal(it.DeployChoices, []string{flow.DeployChoiceFixForward, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop}) {
+	if it := deployBoardItem(e, "I1"); !slices.Equal(it.DeployChoices, []string{flow.DeployChoiceFixForward, flow.DeployChoiceRevert, flow.DeployChoiceDeployDone, flow.DeployChoiceDrop}) {
 		t.Fatal(it.DeployChoices)
 	}
 	for _, args := range [][]string{{flag, "try again"}, {flag, "--choice", flow.DeployChoiceRunAgain, "try again"}} {

@@ -21,7 +21,7 @@ import (
 	"github.com/jystringfellow/metronome/internal/oidc"
 )
 
-const deployUsage = "usage: deploy claim|report|watch|record (see help)"
+const deployUsage = "usage: deploy claim|report|watch|record|fix (see help)"
 
 func (a *app) deploy(ctx context.Context, args []string) error {
 	if len(args) == 0 {
@@ -36,6 +36,8 @@ func (a *app) deploy(ctx context.Context, args []string) error {
 		return a.deployWatch(ctx, args[1:])
 	case "record":
 		return a.deployRecord(ctx, args[1:])
+	case "fix":
+		return a.deployFix(ctx, args[1:])
 	}
 	return usagef("%s", deployUsage)
 }
@@ -150,6 +152,20 @@ func (a *app) deployRecord(ctx context.Context, args []string) error {
 		return err
 	}
 	return a.post(ctx, "/v1/items/"+escapePathSegment(fs.Arg(0))+"/deploy-done", api.DeployDoneRequest{Link: *link, Note: *note})
+}
+
+func (a *app) deployFix(ctx context.Context, args []string) error {
+	fs := newFlags("deploy fix")
+	reason := fs.String("reason", "", "")
+	revert := fs.Bool("revert", false, "")
+	if err := parse(fs, args, 1); err != nil || strings.TrimSpace(*reason) == "" {
+		return usagef("usage: deploy fix ITEM --reason TEXT [--revert]")
+	}
+	choice := flow.DeployChoiceFixForward
+	if *revert {
+		choice = flow.DeployChoiceRevert
+	}
+	return a.post(ctx, "/v1/items/"+escapePathSegment(fs.Arg(0))+"/deploy-fix", api.DeployFixRequest{Choice: choice, Reason: *reason})
 }
 
 func (a *app) deployWatch(ctx context.Context, args []string) error {

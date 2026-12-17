@@ -18,6 +18,7 @@ export type FinishedRead = { entries: Finished[]; items: Map<string, Item>; tota
 function line(entry: FinishedEntry) {
   if (entry.how === 'dropped') return [`Dropped${entry.dropped?.by ? ` by ${entry.dropped.by}` : ''}`, entry.dropped?.reason].filter(Boolean).join(' · ');
   if (entry.how === 'released') return [entry.released?.run ? `Released with ${entry.released.run}` : 'Released', entry.released?.signed_off_by && `signed off by ${entry.released.signed_off_by}`].filter(Boolean).join(' · ');
+  if (entry.how === 'merged') return 'Merged';
   return 'Deployed';
 }
 

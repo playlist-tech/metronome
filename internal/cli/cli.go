@@ -87,6 +87,9 @@ Looking:
   version [--json]                show this CLI and the server's /healthz build without sending credentials
   board [--workstream NAME] [--group NAME] [--label L] [--archived] [--json]  limits, usage, items, slices, open runs, asks and loop health
         [--all-unroutable]  list all active unroutable PRs
+  finished [--workstream NAME] [--group NAME] [--label L] [--archived] [--how all|merged|deployed|released|dropped]
+        [--basis all|merged-only|confirmed-by-person|verified-by-runner] [--q TEXT] [--json]
+                                items finished in the last 30 days, with how they finished and what Done is based on
   inbox OWNER                     open asks for one person, oldest first
   status ITEM|SLICE [--json]      current criteria, revision history and pending PR sync
   criteria revise ITEM|SLICE --revision N --reason TEXT [--criterion TEXT | --file FILE]
@@ -263,7 +266,8 @@ People:
   handoff take-back H             restore the previous assignments from handoff H
   owner ITEM WHO                  change an item's owner (current owner or instance operator); open asks to the old owner move
   answer [--choice CHOICE] FLAG TEXT   CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
-                                CHOICE (failed-deploy asks): run-again, fix-forward, deploy-done, drop
+                                CHOICE (failed-deploy asks): run-again, fix-forward, revert, deploy-done, drop
+                                revert adds one slice that reverts the item's merged pull requests
   slice retry SLICE_ID --reason TEXT  lift a timed-out answer ask's hold on a parked slice (item owner or operator)
   proposal answer FLAG TEXT [--note TEXT]
   proposal approve-plan ITEM [--tier N] [--note TEXT]
@@ -279,6 +283,9 @@ People:
   deploy report --run RUN --file RESULT.json               report the deploy watcher's structured result
   deploy watch --runner R [--workstream W] -- COMMAND...   claim a build, run an adapter command, report its result
   deploy record ITEM [--link URL] [--note TEXT]            record a deploy you ran by hand
+  deploy fix ITEM --reason TEXT [--revert]                 on a failed deploy, add a fix-forward slice, or with
+                                  --revert a slice that reverts the item's merged pull requests
+                                  (global --request-id makes a retry safe)
   release fix ITEM --reason TEXT  fix forward from a failed release: add a follow-up slice to the item
                                   (global --request-id makes a retry safe)
 
@@ -624,6 +631,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.status(ctx, args)
 	case "board":
 		return a.board(ctx, args)
+	case "finished":
+		return a.finished(ctx, args)
 	case "merge":
 		return a.mergeVeto(ctx, args)
 	case "merge-hold":
