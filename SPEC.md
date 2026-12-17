@@ -4959,9 +4959,12 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
 - Confirm first: with `confirm` on, the item owner gets a decide ask before the provider is called, and the action
   waits until a person answers. With sign-in on, only the item owner with an active workstream role can answer it,
   as with release sign-off. A production change (`create`, `change` or `archive` in `production`) asks the
-  same way unless the workstream or `workstream_defaults` explicitly sets `confirm` to false. Answering `confirm`
-  runs it; any other answer, or the ask closing without an answer, stops it, and a stopped action is reported
-  failed. The
+  same way unless the workstream or `workstream_defaults` explicitly sets `confirm` to false. Only answering
+  `confirm` runs it. Any other answer is a decline, recorded with who answered. While the item goes on (a deploy
+  recorded by hand, a release signed off, a plan approved again, the item parked), the ask stays open and the
+  action stays queued. Dropping the item closes the ask and stops the action, recorded as stopped because the item
+  was dropped, not as a decline. An ask that closes any other way stops it as closed without an answer. A stopped
+  action is reported failed. The
   ask is an ordinary item ask, so stages that already wait on an item's open asks, such as Deploy and Release
   claims, wait for it too.
 - Dependents wait: with `dependents_wait` on, the item's queued slices and items that list it in `After:` wait,

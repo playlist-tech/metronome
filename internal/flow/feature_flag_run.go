@@ -14,6 +14,8 @@ const (
 	EvFeatureFlagReported = "feature_flag_reported"
 
 	FeatureFlagConfirmAnswer = "confirm"
+
+	featureFlagItemDropped = "item dropped"
 )
 
 // FeatureFlagRun is one action queued at one occurrence of its workflow point; it runs at most once.
@@ -295,19 +297,50 @@ func (s *State) featureFlagConfirmAsk(flagID string) bool {
 	return false
 }
 
-// featureFlagConfirmation reports who confirmed run, whether a person declined it, and whether it still waits for one.
-func (s *State) featureFlagConfirmation(run *FeatureFlagRun) (by string, declined, waiting bool) {
+// featureFlagConfirmation reports who confirmed run, why it must not run when no one did, and whether it still waits.
+// Only an answer is a decline; an ask closed any other way stops the action without naming a person.
+func (s *State) featureFlagConfirmation(run *FeatureFlagRun) (by, stopped string, waiting bool) {
 	if run.ConfirmFlag == "" {
-		return "", false, false
+		return "", "", false
 	}
 	f := s.Flags[run.ConfirmFlag]
 	if f == nil || !f.Closed {
-		return "", false, true
+		return "", "", true
 	}
-	if f.resolution == flagAnswered && strings.EqualFold(strings.TrimSpace(f.Answer), FeatureFlagConfirmAnswer) {
-		return f.AnsweredBy, false, false
+	if f.resolution != flagAnswered {
+		return "", fmt.Sprintf("feature_flag %s %s was not confirmed: its ask closed without an answer", run.ID, run.Request.Action), false
 	}
-	return f.AnsweredBy, true, false
+	if strings.EqualFold(strings.TrimSpace(f.Answer), FeatureFlagConfirmAnswer) {
+		return f.AnsweredBy, "", false
+	}
+	return "", fmt.Sprintf("feature_flag %s %s was not confirmed: declined by %s", run.ID, run.Request.Action, f.AnsweredBy), false
+}
+
+// stopDroppedFeatureFlags closes the open confirmation of each action on an item this decision drops and records the
+// action stopped because the item was dropped; it raises no ask, since nothing about the dropped item is left to handle.
+func (d *decider) stopDroppedFeatureFlags() {
+	dropped := map[string]bool{}
+	for _, ev := range d.events {
+		if ev.Type == EvItemDropped || ev.Type == EvPlanDropped {
+			var p itemRef
+			if json.Unmarshal(ev.Data, &p) == nil {
+				dropped[p.ItemID] = true
+			}
+		}
+	}
+	if len(dropped) == 0 {
+		return
+	}
+	for _, run := range d.s.sortedFeatureFlagRuns() {
+		f := d.s.Flags[run.ConfirmFlag]
+		if !dropped[run.ItemID] || run.Result != nil || f == nil || f.Closed || d.closedFlags[f.ID] {
+			continue
+		}
+		d.markClosed(f.ID)
+		d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: featureFlagItemDropped, Resolution: flagClosedWithoutAnswer})
+		d.emit(EvFeatureFlagReported, featureFlagReported{ID: run.ID, Result: featureFlagFailed(run.Request.Action,
+			fmt.Sprintf("feature_flag %s %s was stopped: item %s was dropped", run.ID, run.Request.Action, run.ItemID), nil)})
+	}
 }
 
 // featureFlagHold is the first action holding work that depends on itemID: it waits for dependents and has not
@@ -335,7 +368,7 @@ type featureFlagReady struct {
 	run         FeatureFlagRun
 	refusal     string
 	confirmedBy string
-	declined    bool
+	stopped     string
 }
 
 // RunFeatureFlags runs every queued action of the workstream that needs no more confirmation through run, the
@@ -351,8 +384,8 @@ func (e *Engine) RunFeatureFlags(ctx context.Context, actor, workstream string, 
 			if r.Workstream != workstream || r.Result != nil {
 				continue
 			}
-			if by, declined, waiting := s.featureFlagConfirmation(r); !waiting {
-				ready = append(ready, featureFlagReady{run: *r, refusal: ws.featureFlagRefusal(provider.Name, r.Request), confirmedBy: by, declined: declined})
+			if by, stopped, waiting := s.featureFlagConfirmation(r); !waiting {
+				ready = append(ready, featureFlagReady{run: *r, refusal: ws.featureFlagRefusal(provider.Name, r.Request), confirmedBy: by, stopped: stopped})
 			}
 		}
 	})
@@ -366,8 +399,8 @@ func (e *Engine) RunFeatureFlags(ctx context.Context, actor, workstream string, 
 		})
 		var result FeatureFlagResult
 		switch {
-		case next.declined:
-			result = featureFlagFailed(action, fmt.Sprintf("feature_flag %s %s was not confirmed by a person", next.run.ID, action), nil)
+		case next.stopped != "":
+			result = featureFlagFailed(action, next.stopped, nil)
 		case next.refusal != "":
 			result = featureFlagFailed(action, next.refusal, []string{credential})
 		default:
@@ -404,11 +437,11 @@ func (e *Engine) ReportFeatureFlag(ctx context.Context, actor, requestID, id, pr
 		if run.Result != nil {
 			return fail(CodeConflict, "feature_flag action %s already reported %s", id, run.Result.Verdict)
 		}
-		by, declined, waiting := d.s.featureFlagConfirmation(run)
+		by, stopped, waiting := d.s.featureFlagConfirmation(run)
 		if waiting {
 			return fail(CodeConflict, "feature_flag action %s waits for a person to confirm it", id)
 		}
-		if result.Action != run.Request.Action || result.Validate() != nil || declined && result.Verdict == VerdictDone {
+		if result.Action != run.Request.Action || result.Validate() != nil || stopped != "" && result.Verdict == VerdictDone {
 			result = featureFlagFailed(run.Request.Action, fmt.Sprintf("feature_flag provider %s returned an incomplete or mismatched result for %s", provider, id), nil)
 		}
 		reported := featureFlagReported{ID: id, Provider: provider, Result: result, ConfirmedBy: by, Refused: refusal}

@@ -525,3 +525,192 @@ func TestFeatureFlagFailureRaisesOneAskToTheOwner(t *testing.T) {
 	}
 	p.wantNoSecret()
 }
+
+// confirmFirstItem queues a confirm-first change at I1's plan approval and returns its pending confirm ask.
+func confirmFirstItem(t *testing.T, configure func(p *featureFlagProvider)) (*featureFlagProvider, flow.Flag) {
+	t.Helper()
+	p := newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{
+		Change: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}, Confirm: new(true)},
+	})
+	if configure != nil {
+		configure(p)
+	}
+	p.item("ACME-1")
+	approveFeatureFlagItem(p.h, "I1", 1)
+	asks := p.openAsks(flow.AskDecide)
+	if len(asks) != 1 || p.runs()["FF1"].ConfirmFlag != asks[0].ID {
+		t.Fatalf("confirm asks = %+v, runs = %+v", asks, p.runs())
+	}
+	return p, asks[0]
+}
+
+// wantConfirmationPending checks FF1 still waits on its open ask: nothing ran, nothing was declined, no failure ask.
+func (p *featureFlagProvider) wantConfirmationPending(ask flow.Flag) {
+	p.t.Helper()
+	if p.run() != 0 || len(p.lines("calls")) != 0 {
+		p.t.Fatalf("an unconfirmed action reached the provider: %v", p.lines("calls"))
+	}
+	run := p.runs()["FF1"]
+	if run.Result != nil || run.ConfirmedBy != "" || run.FailureFlag != "" {
+		p.t.Fatalf("the pending action was recorded: %+v", run)
+	}
+	confirms := map[string]bool{}
+	for _, r := range p.runs() {
+		confirms[r.ConfirmFlag] = true
+	}
+	open := false
+	for _, f := range p.openAsks(flow.AskDecide) {
+		open = open || f.ID == ask.ID
+		if !confirms[f.ID] {
+			p.t.Fatalf("an ask other than a confirmation was raised: %+v", f)
+		}
+	}
+	if !open {
+		p.t.Fatalf("the confirm ask %s was closed: %+v", ask.ID, p.h.engFlags())
+	}
+}
+
+// wantConfirmedRun answers the pending ask confirm and checks the action then runs exactly once.
+func (p *featureFlagProvider) wantConfirmedRun(ask flow.Flag) {
+	p.t.Helper()
+	p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", ask.ID, "confirm"))
+	p.run()
+	if run := p.runs()["FF1"]; run.Result == nil || !run.Result.Succeeded() || run.ConfirmedBy != "pat" || len(p.lines("effects")) != 1 {
+		p.t.Fatalf("the confirmed action = %+v, effects %v", run, p.lines("effects"))
+	}
+	p.wantNoSecret()
+}
+
+func TestFeatureFlagConfirmationStaysPendingWhenADeployIsRecordedByHand(t *testing.T) {
+	p, ask := confirmFirstItem(t, func(p *featureFlagProvider) {
+		p.h.ok(p.h.eng.SetReleaseSettings(ctx(), "operator", "", "default", flow.PartialReleaseSettings{Deploy: new(true)}))
+	})
+	p.h.ok(p.h.eng.PRMerged(ctx(), "github", "", p.h.claimAndApprove(), ""))
+	if got := p.h.itemStatus("I1"); got != flow.ItemDeploying {
+		t.Fatalf("I1 is %s, want deploying", got)
+	}
+	p.h.ok(p.h.eng.RecordDeploy(ctx(), "pat", "", "I1", "", ""))
+	p.wantConfirmationPending(ask)
+	p.wantConfirmedRun(ask)
+}
+
+func TestFeatureFlagConfirmationStaysPendingWhenAReleaseIsSignedOff(t *testing.T) {
+	p, ask := confirmFirstItem(t, func(p *featureFlagProvider) { p.h.finishAt(flow.ReleaseFinishRelease) })
+	p.h.sharedRelease(checkoutRollout, "I1")
+	p.h.mergeItem("I1", 30)
+	if it := p.h.item("I1"); it.Status != flow.ItemAwaitingRelease || it.PlannedRelease != "REL1" {
+		t.Fatalf("I1 = %s in %q, want it waiting on REL1", it.Status, it.PlannedRelease)
+	}
+	p.h.ok(p.h.eng.Tick(ctx()))
+	p.h.rolloutThroughStep(3)
+	wantEventTypes(t, p.h.ok(p.h.eng.SignOffPlannedRelease(ctx(), "grace", "", "REL1", "conversion is up")), flow.EvPlannedReleaseSignedOff, flow.EvReleaseDone)
+	p.h.wantDone("I1")
+	p.wantConfirmationPending(ask)
+	p.wantConfirmedRun(ask)
+}
+
+func TestFeatureFlagConfirmationStaysPendingWhenThePlanIsApprovedAgain(t *testing.T) {
+	p, ask := confirmFirstItem(t, nil)
+	p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", "I1", "Needs more detail"))
+	p.h.ok(p.h.eng.ProposePlan(ctx(), "test", "", "I1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, ""))
+	p.h.ok(p.h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+	if len(p.runs()) != 2 || p.runs()["FF2"].ConfirmFlag == "" {
+		t.Fatalf("the second approval did not queue its own confirmed action: %+v", p.runs())
+	}
+	p.wantConfirmationPending(ask)
+	p.wantConfirmedRun(ask)
+}
+
+func TestFeatureFlagConfirmationStaysPendingWhenTheItemIsParked(t *testing.T) {
+	p, ask := confirmFirstItem(t, nil)
+	p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", "I1", "Needs more detail"))
+	p.h.ok(p.h.eng.RaiseFlag(ctx(), "planner", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which export format?", "pat"))
+	p.h.clock.advance(48 * time.Hour)
+	wantEventTypes(t, p.h.ok(p.h.eng.Tick(ctx())), flow.EvItemParkedHeld)
+	p.wantConfirmationPending(ask)
+	p.wantConfirmedRun(ask)
+}
+
+func TestFeatureFlagConfirmationStopsAsDroppedWhenTheItemIsDropped(t *testing.T) {
+	for name, drop := range map[string]func(p *featureFlagProvider){
+		"slice": func(p *featureFlagProvider) { p.h.ok(p.h.eng.DropSlice(ctx(), "pat", "", "I1.1", "not needed")) },
+		"plan": func(p *featureFlagProvider) {
+			p.h.ok(p.h.eng.SendBackPlan(ctx(), "pat", "", "I1", "Needs more detail"))
+			p.h.ok(p.h.eng.DropPlan(ctx(), "pat", "", "I1"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, ask := confirmFirstItem(t, nil)
+			drop(p)
+			if got := p.h.itemStatus("I1"); got != flow.ItemDropped {
+				t.Fatalf("I1 is %s, want dropped", got)
+			}
+			if p.run() != 0 || len(p.lines("calls")) != 0 {
+				t.Fatalf("a dropped item's action reached the provider: %v", p.lines("calls"))
+			}
+			run := p.runs()["FF1"]
+			if run.Result == nil || run.Result.Succeeded() || !strings.Contains(run.Result.Summary, "item I1 was dropped") ||
+				strings.Contains(run.Result.Summary, "declined") || run.ConfirmedBy != "" || run.FailureFlag != "" {
+				t.Fatalf("the dropped action = %+v", run.Result)
+			}
+			for _, f := range p.h.engFlags() {
+				if f.ID == ask.ID && (!f.Closed || f.Answer != "item dropped") {
+					t.Fatalf("the confirm ask = %+v", f)
+				}
+			}
+			if asks := p.openAsks(flow.AskDecide); len(asks) != 0 {
+				t.Fatalf("dropping the item raised asks %+v", asks)
+			}
+			reported := 0
+			for _, event := range p.h.eng.EventsAfter(0, 100000) {
+				if event.Type == flow.EvFeatureFlagReported {
+					reported++
+				}
+			}
+			if reported != 1 {
+				t.Fatalf("reported events = %d, want one", reported)
+			}
+			p.h.ok(p.h.eng.Tick(ctx()))
+			if p.run() != 0 || len(p.lines("calls")) != 0 {
+				t.Fatal("a stopped action ran on a later round")
+			}
+			p.wantNoSecret()
+		})
+	}
+}
+
+func TestFeatureFlagConfirmFirstActionNeverRunsWithoutConfirm(t *testing.T) {
+	for _, c := range []struct {
+		name, answer, summary string
+		drop                  bool
+	}{
+		{name: "confirm", answer: "confirm"},
+		{name: "decline", answer: "No, wait", summary: "declined by pat"},
+		{name: "confirm-like", answer: "confirmed", summary: "declined by pat"},
+		{name: "drop", drop: true, summary: "item I1 was dropped"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p, ask := confirmFirstItem(t, nil)
+			if p.run() != 0 || len(p.lines("calls")) != 0 {
+				t.Fatal("the action ran before anyone answered")
+			}
+			if c.drop {
+				p.h.ok(p.h.eng.DropSlice(ctx(), "pat", "", "I1.1", "not needed"))
+			} else {
+				p.h.ok(p.h.eng.ResolveFlag(ctx(), "pat", "", ask.ID, c.answer))
+			}
+			p.run()
+			run := p.runs()["FF1"]
+			if c.summary == "" {
+				if len(p.lines("calls")) != 1 || !run.Result.Succeeded() || run.ConfirmedBy != "pat" {
+					t.Fatalf("the confirmed action = %+v, calls %v", run, p.lines("calls"))
+				}
+				return
+			}
+			if len(p.lines("calls")) != 0 || run.Result == nil || run.Result.Succeeded() || run.ConfirmedBy != "" || !strings.Contains(run.Result.Summary, c.summary) {
+				t.Fatalf("an action answered %q = %+v, calls %v", c.answer, run.Result, p.lines("calls"))
+			}
+			p.wantNoSecret()
+		})
+	}
+}
