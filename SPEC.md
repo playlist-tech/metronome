@@ -268,7 +268,9 @@ merge requirement.
   later rounds and restarts raise no second ask, because the tracker refuses a repeat and replays the marker and its
   ask from events. It closes by itself, and the marker clears so a later missing read starts again, when the branch
   is next read as present, and on the housekeeping tick when a PR is recorded or adopted, the slice resubmits on
-  another branch, merges or is dropped, or `branch_check.enabled` is turned off. The owner corrects the submission by
+  another branch, merges or is dropped, or `branch_check.enabled` is turned off. When the ask closes without an
+  answer (closed by another path or timed out) while the slice still waits for its PR, the next tick clears the
+  marker the same way, so a later missing read starts the grace again and raises a fresh ask. The owner corrects the submission by
   pushing the work to that branch in that repository or opening its PR there, or answers the ask (from any answer path, including Slack) to send the slice
   back to Execute as `stalled` with `resume: answered_ask` for another claim. Neither path discards events, runs,
   the recorded branch or slice history, moves the slice to another repository or searches any other repository.

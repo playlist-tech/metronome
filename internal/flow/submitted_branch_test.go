@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -155,6 +156,61 @@ func TestBranchAskClosesWhenBranchReappearsAndRearms(t *testing.T) {
 	raiseBranchAsk(t, h, id)
 	if asks := openDecideAsks(h, id); len(asks) != 1 {
 		t.Fatalf("want one re-armed ask, got %+v", asks)
+	}
+}
+
+func TestBranchAskClosedWithoutAnswerRearms(t *testing.T) {
+	for _, close := range []struct {
+		name  string
+		event func(flagID string) flow.Event
+	}{
+		{"closed_without_answer", func(flagID string) flow.Event {
+			return flow.Event{ID: "close-" + flagID, Type: flow.EvFlagResolved, Actor: "operator",
+				Data: json.RawMessage(`{"flag_id":"` + flagID + `","answer":"closed elsewhere","resolution":"closed_without_answer"}`)}
+		}},
+		{"timed_out", func(flagID string) flow.Event {
+			return flow.Event{ID: "timeout-" + flagID, Type: flow.EvFlagTimedOut, Actor: "metronome",
+				Data: json.RawMessage(`{"flag_id":"` + flagID + `"}`)}
+		}},
+	} {
+		t.Run(close.name, func(t *testing.T) {
+			h, id := submittedWithoutPR(t, nil)
+			flagID := raiseBranchAsk(t, h, id)
+			if res := h.ok(h.eng.Tick(ctx())); len(res.Events) != 0 {
+				t.Fatalf("tick with the ask open wrote %v", res.Events)
+			}
+			_, err := h.eng.SubmittedBranchObserved(ctx(), "github", "", branchRead(id, false))
+			wantCode(t, err, flow.CodeConflict)
+			ev := close.event(flagID)
+			ev.At = h.clock.Now()
+			if _, err := h.store.Append(ctx(), []flow.Event{ev}); err != nil {
+				t.Fatal(err)
+			}
+			h.eng = h.reload()
+			if !flagClosed(h, flagID) || h.slice(id).Status != flow.SliceSubmitted {
+				t.Fatalf("fixture did not close the ask on a submitted slice: %+v", h.slice(id))
+			}
+			wantEventTypes(t, h.ok(h.eng.Tick(ctx())), flow.EvSubmittedBranchMissingCleared)
+			if h.slice(id).BranchMissing != nil {
+				t.Fatalf("marker kept a closed ask: %+v", h.slice(id).BranchMissing)
+			}
+			newID := raiseBranchAsk(t, h, id)
+			if newID == flagID {
+				t.Fatalf("re-armed ask reused %s", flagID)
+			}
+			if asks := openDecideAsks(h, id); len(asks) != 1 || asks[0].ID != newID {
+				t.Fatalf("want one fresh open ask, got %+v", asks)
+			}
+			_, err = h.eng.SubmittedBranchObserved(ctx(), "github", "", branchRead(id, false))
+			wantCode(t, err, flow.CodeConflict)
+			h.eng = h.reload()
+			if marker := h.slice(id).BranchMissing; marker == nil || marker.FlagID != newID {
+				t.Fatalf("re-armed marker not replayed: %+v", marker)
+			}
+			if res := h.ok(h.eng.Tick(ctx())); len(res.Events) != 0 {
+				t.Fatalf("tick with the fresh ask open wrote %v", res.Events)
+			}
+		})
 	}
 }
 

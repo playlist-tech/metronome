@@ -233,8 +233,15 @@ func (d *decider) tickBranchMissing() {
 			d.clearBranchMissing(sl, "the slice submitted a different branch")
 		case !d.s.Workstreams[sl.Workstream].BranchCheckSettings().Enabled:
 			d.clearBranchMissing(sl, "the branch check is off")
+		case sl.BranchMissing.FlagID != "" && d.flagClosedUnanswered(sl.BranchMissing.FlagID):
+			d.clearBranchMissing(sl, "the missing-branch ask closed without an answer")
 		}
 	}
+}
+
+func (d *decider) flagClosedUnanswered(id string) bool {
+	f := d.s.Flags[id]
+	return f == nil || (f.Closed && f.resolution != flagAnswered)
 }
 
 func (s *State) applySubmittedBranch(e Event) error {
