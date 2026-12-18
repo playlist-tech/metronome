@@ -1492,6 +1492,22 @@ binaries at once.
 Until someone records an annotation, the new binary writes neither event, and flow health reports exactly what
 the previous binary did.
 
+## Readiness report and manual release path
+
+The [readiness report](configuration.md#readiness-report) (`metronome workstream ready NAME`, `GET
+/v1/workstreams/{name}/ready`) only reads state: it adds no event type, writes no event, and a log replays the same
+with or without it. The route needs the same sign-in as other API reads and is not served to anonymous or
+board-session readers. `GET /v1/board` carries the same cases, without their summaries, on the workstream and on
+each affected card, built from the state the board already reads; it adds no event either, and an older binary's
+board leaves the fields out. An older binary has no such route, so `metronome workstream ready` against it fails with a
+404, and `workstream create` and `workstream set` with release settings or stages print a note that the report is
+unavailable after their change succeeds.
+
+A `workstream_release_set` event that owns `release.manual` is forward-only in the same way as `release.slice_gate`:
+an older binary fails replay with an "invalid owned setting" error once any workstream sets, inherits or pins it in
+the instance file. To roll back across that event boundary, stop the upgraded service and restore a pre-upgrade
+backup before starting the older binary. Until someone sets it, the new binary writes nothing new.
+
 ## Recorded ask answerers and rollback
 
 `flag_raised` has an optional `answerer` field that records who may answer an ask (see

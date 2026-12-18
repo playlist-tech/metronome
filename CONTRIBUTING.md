@@ -159,12 +159,30 @@ Use the Go version in `go.mod` for these minimal local checks:
   extended to include every package touched by the change.
 
 CI runs the full suite. Leave the Postgres-backed store tests, browser board tests, Windows build and
-`internal/cli` and `internal/climcp` race suites to CI. Every CI job must be green before merge.
+`internal/cli`, `internal/climcp`, `internal/clinotify`, `internal/cliserve`, `internal/clirun` and `internal/cliconnect`
+race suites to CI. Every CI job must be green before merge.
 [README.md](README.md#developing) covers the board UI and browser tests.
 
-Command-line tests belong in `internal/cli`, except black-box tests of `metronome mcp`, which belong in
-`internal/climcp`. Shared fixtures and the re-exec helper for those tests live in `internal/clitest` (and
-`internal/clitest/clienv` for the black-box environment and MCP client); only test files may import them.
+To decide where a new command-line test goes:
+
+- White-box tests that need unexported `internal/cli` code, such as `package cli` tests, `*_internal_test.go`
+  files and tests that use the hooks in `internal/cli/export_test.go`, stay in `internal/cli`.
+- Black-box (`package cli_test`) tests belong in the package that matches their subject: `metronome mcp` tests
+  in `internal/climcp`; notify and team-notify tests in `internal/clinotify`; `metronome serve`, server-stop and
+  dispatcher tests in `internal/cliserve`; run, plan, release and remote-runner tests, such as `metronome run`,
+  plan proposals and decisions, release claims and remote restarts, in `internal/clirun`; and ADO, GitHub, Notion
+  and paired-source connector tests, such as item, publish, takeover, adopt and paired-publisher tests, in
+  `internal/cliconnect`.
+- The Windows CI job runs tests only with
+  `go test -run "TestDeviceLoginAndAuthenticatedService|TestTryLockFile|TestRunnerStopsWaitingForOutputHeldByDescendants" ./internal/cli`.
+  Those three tests stay in `internal/cli`, and a new test whose name matches one of those `-run` patterns must also
+  go in `internal/cli`, or it will not run on Windows.
+
+All of these packages share `internal/clitest` for the re-exec helper (`METRONOME_TEST_HELPER`) and shared fixtures
+such as `AppKey` and `OpenFixtureSQLite`, and `internal/clitest/clienv` for the black-box environment, MCP client,
+serve, run, brief and dispatcher helpers. Use those helpers rather than copying them; only test files may import
+them. Before you push, include the package your new test lives in on the `go test` line above; its race suite is
+left to CI.
 
 `go test` gives each package 10 minutes before it panics with `test timed out`. When a change adds tests or
 test setup to a large package such as `internal/cli`, check how long each package takes:

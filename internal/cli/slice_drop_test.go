@@ -322,7 +322,7 @@ func TestSliceDropEscapedID(t *testing.T) {
 func TestRunRealSliceDrop(t *testing.T) {
 	e, engine := clienv.SliceDropEnv(t)
 	dir := t.TempDir()
-	cleanupStopHelpers(t, dir)
+	clienv.CleanupStopHelpers(t, dir)
 	original := e.HTTP.Transport
 	var dropped atomic.Bool
 	e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -333,14 +333,14 @@ func TestRunRealSliceDrop(t *testing.T) {
 		}
 		return original.RoundTrip(req)
 	})
-	source := new(recordingPR)
+	source := new(clienv.RecordingPR)
 	deps := e.Deps()
 	deps.PROpener, deps.GitHub = source, source
 	args := []string{"run", "--runner", "example", "--slice", "I1.1", "--every", "5ms", "--open-pr", "--"}
 	args = append(args, clitest.Helper(t, "server-stop-helper", "trap", dir)...)
 	var output bytes.Buffer
 	code := cli.RunWithDeps(t.Context(), clienv.As("pat", args...), &output, &output, deps)
-	if code != 7 || !dropped.Load() || source.creates != 0 || !clitest.FileExists(dir+"/cleaned") {
+	if code != 7 || !dropped.Load() || source.Creates != 0 || !clitest.FileExists(dir+"/cleaned") {
 		t.Fatal(code, output.String(), source)
 	}
 	engine.View(func(state *flow.State) {

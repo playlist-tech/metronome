@@ -121,6 +121,7 @@ type Item struct {
 	LastRelease         *ReleaseOutcome            `json:"last_release,omitempty"`
 	ReleaseSignoff      string                     `json:"release_signoff,omitempty"`
 	ReleaseWait         *ReleaseWait               `json:"release_wait,omitempty"`
+	Readiness           *ReadinessCase             `json:"readiness,omitempty"`
 	ReleaseFailure      string                     `json:"release_failure,omitempty"`
 	ReleaseWake         time.Time                  `json:"release_wake,omitzero"`
 	PlannedRelease      string                     `json:"planned_release,omitempty"`
@@ -393,6 +394,7 @@ type Slice struct {
 	AutoMergeHoldAsk     *Flag                 `json:"auto_merge_hold_ask,omitempty"`
 	AutoMergeVeto        *AutoMergeVeto        `json:"auto_merge_veto,omitempty"`
 	IntentionalWait      *IntentionalWait      `json:"intentional_wait,omitempty"`
+	Readiness            *ReadinessCase        `json:"readiness,omitempty"`
 	AutoMergeManualHead  string                `json:"auto_merge_manual_head,omitempty"`
 	DroppedPRMerged      *DroppedPRObservation `json:"dropped_pr_merged,omitempty"`
 	DroppedBy            string                `json:"dropped_by,omitempty"`
@@ -1551,6 +1553,7 @@ type WorkstreamView struct {
 	Usage            StageUsage          `json:"usage"`
 	Stages           []string            `json:"stages"`
 	StageSkips       []StageSkipRule     `json:"stage_skips,omitempty"`
+	Readiness        *Readiness          `json:"readiness,omitempty"`
 }
 
 func (s *State) WorkstreamViews() []WorkstreamView {

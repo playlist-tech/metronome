@@ -63,7 +63,7 @@ func TestClaimGitHubLoginInputs(t *testing.T) {
 					if explicit {
 						stage["github_login"] = "example-runner"
 					}
-					file := profileFile(e, map[string]any{"execute": stage})
+					file := clienv.ProfileFile(e, map[string]any{"execute": stage})
 					e.Run("laptop", "dispatch", "--profile", file)
 				case "mcp":
 					peer := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("laptop", "--runner", "laptop")...)
@@ -89,7 +89,7 @@ func TestClaimGitHubLoginInputs(t *testing.T) {
 
 func TestRunnerNotesInJSONAndTextBriefs(t *testing.T) {
 	e := clienv.NewBriefEnv(t)
-	submittedBrief(e)
+	clienv.SubmittedBrief(e)
 	e.OK("github", "github", "checks", "--slice", "I1.1", "--head", "abc123", "--success")
 	e.OK("github", "github", "ready-for-review", "--slice", "I1.1")
 	client := api.Client{BaseURL: e.ServerURL(), Actor: "github", HTTP: e.HTTP}

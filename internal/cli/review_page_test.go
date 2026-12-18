@@ -17,7 +17,7 @@ const overflowText = "unique-overflow-feedback"
 
 func overflowReviewEnv(t *testing.T) *env {
 	t.Helper()
-	return reviewReworkEnvWithOverflow(t, flow.ReviewOverflow{Omitted: 17, Entries: []flow.ReviewComment{
+	return clienv.ReviewReworkEnvWithOverflow(t, flow.ReviewOverflow{Omitted: 17, Entries: []flow.ReviewComment{
 		{Kind: "thread", ID: "T2", Author: "rev", URL: "https://example.com/T2", Text: overflowText},
 		{Kind: "conversation", ID: "C2", Author: "rev", URL: "https://example.com/C2", Text: overflowText},
 	}})
@@ -93,7 +93,7 @@ func TestReviewPageRejectsPlanAndRelease(t *testing.T) {
 				e = clienv.NewEnv(t)
 				clienv.SeedPlanning(e)
 			} else {
-				e = newReleaseServiceEnv(t)
+				e = clienv.NewReleaseServiceEnv(t)
 				e.OK("operator", "workstream", "set", "default", "--release-claim-tiers", "all")
 				clienv.SeedRelease(e)
 				run = "R2"

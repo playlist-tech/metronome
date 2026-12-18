@@ -11,6 +11,7 @@ import { DoneView } from './DoneView';
 import { FullBoard } from './FullBoard';
 import { syntheticBoard } from './syntheticBoard';
 import { GroupsSummary, HeaderAccess, NewWorkstream, PeopleSummary } from './WorkstreamControls';
+import { ReadinessSummary } from './Readiness';
 import { useToast } from './Toast';
 import { ActionScope } from './BoardActions';
 import { WorkstreamHealth } from './Health';
@@ -462,6 +463,7 @@ export function App() {
               {selected && <PeopleSummary key={`people:${selected.name}`} workstream={selected} actions={selected && board ? workstreamActions : undefined} revision={revision} events={snapshot?.events.recent ?? []} />}
               {selected && <GroupsSummary key={`groups:${selected.name}`} workstream={selected} actions={selected && board ? workstreamActions : undefined} read={snapshot?.read}
                 allGroups={[...new Set(board?.workstreams.flatMap(ws => ws.groups ?? []))].sort()} />}
+              {selected && board && <ReadinessSummary key={`readiness:${selected.name}`} workstream={selected} />}
               {selected && board && <HeaderAccess key={selected.name} workstream={selected} actions={workstreamActions} revision={revision} />}
               {!selected && activeGroup !== undefined && <>
                 <Chip size="small" data-tone="info" label="Group" />

@@ -267,6 +267,7 @@ var releaseFields = []settingField[PartialReleaseSettings, ReleaseSettings]{
 	scalarSetting("release.deploy", func(p *PartialReleaseSettings) **bool { return &p.Deploy }, func(s *ReleaseSettings) *bool { return &s.Deploy }),
 	scalarSetting("release.deploy_retry_limit", func(p *PartialReleaseSettings) **int { return &p.DeployRetryLimit }, func(s *ReleaseSettings) *int { return &s.DeployRetryLimit }),
 	scalarSetting("release.deploy_auto_run_again", func(p *PartialReleaseSettings) **bool { return &p.DeployAutoRunAgain }, func(s *ReleaseSettings) *bool { return &s.DeployAutoRunAgain }),
+	scalarSetting("release.manual", func(p *PartialReleaseSettings) **bool { return &p.Manual }, func(s *ReleaseSettings) *bool { return &s.Manual }),
 }
 
 var planGateFields = []settingField[*PlanGate, PlanGate]{

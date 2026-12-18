@@ -2552,10 +2552,8 @@ func (e *Engine) ReleaseDoneIf(ctx context.Context, actor, requestID, itemID str
 		if it.Status != ItemReleasing {
 			return fail(CodeConflict, "item %s is %s, not releasing", it.ID, it.Status)
 		}
-		for _, sl := range d.s.itemSlices(it.ID) {
-			if sl.Status != SliceMerged && sl.Status != SliceDropped {
-				return fail(CodeConflict, "slice %s of item %s has not merged", sl.ID, it.ID)
-			}
+		if unmerged := d.s.unmergedSlices(it); len(unmerged) > 0 {
+			return fail(CodeConflict, "slice %s of item %s has not merged", unmerged[0], it.ID)
 		}
 		if it.ReleaseRunID != "" {
 			d.emit(EvRunClosed, runClosed{RunID: it.ReleaseRunID, Reason: CloseSuperseded})
@@ -2579,24 +2577,46 @@ func (d *decider) fillReleaseSlots(ws string, free int) {
 	if d.holdRelease || free <= 0 {
 		return
 	}
-	free = d.takeWokenReleaseSlots(ws, free)
-	free = d.takeQueuedRolloutSlots(ws, free)
-	var waiting []*Item
-	for _, w := range d.s.Items {
-		if w.Workstream == ws && !d.releaseFinished[w.ID] && !d.releaseSlotTaken[w.ID] && ((w.Status == ItemAwaitingRelease && !d.s.finishesWithRelease(w)) || d.wantsReleaseSlot(w)) {
-			waiting = append(waiting, w)
+	claimants := d.releaseSlotClaimants(ws)
+	for _, c := range claimants[:min(free, len(claimants))] {
+		if c.rollout != nil {
+			d.takeRolloutSlot(c.rollout)
+		} else {
+			d.takeReleaseSlot(c.item)
 		}
-	}
-	for _, item := range takeReleaseSlots(waiting, free) {
-		d.takeReleaseSlot(item)
 	}
 }
 
-func (d *decider) takeWokenReleaseSlots(ws string, free int) int {
-	var woken []*Item
-	for _, w := range d.s.Items {
-		if w.Workstream == ws && d.wokenRelease(w) {
+// releaseSlotClaimant is one claimant of a free Release slot: an item, or a queued planned-release rollout.
+type releaseSlotClaimant struct {
+	item    *Item
+	rollout *PlannedRelease
+}
+
+// releaseSlotClaims is what the current decision has already settled about Release slots, which state does not hold
+// until it commits; the zero value settles nothing.
+type releaseSlotClaims struct {
+	settled        func(itemID string) bool
+	held           func(itemID string) bool
+	rolloutSettled func(releaseID string) bool
+}
+
+func (c releaseSlotClaims) is(f func(string) bool, id string) bool { return f != nil && f(id) }
+
+// releaseSlotClaimants lists the claimants of free Release slots in ws in the order fillReleaseSlots hands slots to
+// them: woken releasing items without a slot by wake time, then queued rollouts with live members by ID, then items
+// awaiting release and executing items that want a slot, by rank. Readiness reads the same order to report the limit
+// that gives an item a slot.
+func (s *State) releaseSlotClaimants(ws string, now time.Time, claims releaseSlotClaims) []releaseSlotClaimant {
+	var woken, waiting []*Item
+	for _, w := range s.Items {
+		if w.Workstream != ws || claims.is(claims.settled, w.ID) {
+			continue
+		}
+		if s.wokenRelease(w, now) {
 			woken = append(woken, w)
+		} else if (w.Status == ItemAwaitingRelease && !s.finishesWithRelease(w)) || (!claims.is(claims.held, w.ID) && s.wantsReleaseSlot(w)) {
+			waiting = append(waiting, w)
 		}
 	}
 	sort.Slice(woken, func(i, j int) bool {
@@ -2605,16 +2625,48 @@ func (d *decider) takeWokenReleaseSlots(ws string, free int) int {
 		}
 		return woken[i].ID < woken[j].ID
 	})
-	for _, it := range woken[:min(max(free, 0), len(woken))] {
-		d.takeReleaseSlot(it)
+	sortByRank(waiting)
+	var out []releaseSlotClaimant
+	for _, w := range woken {
+		out = append(out, releaseSlotClaimant{item: w})
+	}
+	for _, r := range s.sortedPlannedReleases() {
+		if r.Workstream == ws && r.Status == PlannedReleaseRolling && r.Phase == RolloutQueued && !claims.is(claims.rolloutSettled, r.ID) && len(s.liveMembers(r)) > 0 {
+			out = append(out, releaseSlotClaimant{rollout: r})
+		}
+	}
+	for _, w := range waiting {
+		out = append(out, releaseSlotClaimant{item: w})
+	}
+	return out
+}
+
+func (d *decider) releaseSlotClaimants(ws string) []releaseSlotClaimant {
+	return d.s.releaseSlotClaimants(ws, d.now, releaseSlotClaims{
+		settled:        func(id string) bool { return d.releaseFinished[id] || d.releaseSlotTaken[id] },
+		held:           func(id string) bool { return d.heldReleaseSlots[id] },
+		rolloutSettled: func(id string) bool { return d.rolloutSlotTaken[id] },
+	})
+}
+
+func (d *decider) takeWokenReleaseSlots(ws string, free int) int {
+	for _, c := range d.releaseSlotClaimants(ws) {
+		if free <= 0 || c.item == nil || !d.wokenRelease(c.item) {
+			break
+		}
+		d.takeReleaseSlot(c.item)
 		free--
 	}
 	return free
 }
 
 func (d *decider) wokenRelease(it *Item) bool {
-	return it.Status == ItemReleasing && !it.HoldsRelease && it.ReleaseRunID == "" && !it.ReleaseWake.IsZero() &&
-		!d.now.Before(it.ReleaseWake) && !d.releaseFinished[it.ID] && !d.releaseSlotTaken[it.ID]
+	return !d.releaseFinished[it.ID] && !d.releaseSlotTaken[it.ID] && d.s.wokenRelease(it, d.now)
+}
+
+// wokenRelease reports whether a releasing item whose wait has ended needs a Release slot to be claimed again.
+func (s *State) wokenRelease(it *Item, now time.Time) bool {
+	return it.Status == ItemReleasing && !it.HoldsRelease && it.ReleaseRunID == "" && !it.ReleaseWake.IsZero() && !now.Before(it.ReleaseWake)
 }
 
 func (d *decider) takeReleaseSlot(it *Item) {
@@ -2637,13 +2689,17 @@ func takeReleaseSlots(waiting []*Item, free int) []*Item {
 	if free <= 0 {
 		return nil
 	}
-	sort.Slice(waiting, func(i, j int) bool {
-		if waiting[i].Rank != waiting[j].Rank {
-			return waiting[i].Rank < waiting[j].Rank
-		}
-		return waiting[i].ID < waiting[j].ID
-	})
+	sortByRank(waiting)
 	return waiting[:min(free, len(waiting))]
+}
+
+func sortByRank(items []*Item) {
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Rank != items[j].Rank {
+			return items[i].Rank < items[j].Rank
+		}
+		return items[i].ID < items[j].ID
+	})
 }
 
 func (d *decider) approve(sl *Slice, headSHA, by string, kinds ...string) bool {

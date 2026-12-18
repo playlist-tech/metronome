@@ -23,15 +23,6 @@ import (
 	"github.com/jystringfellow/metronome/internal/store"
 )
 
-type recordingPR struct {
-	beforeCreate             func()
-	pr                       github.NewPR
-	repo                     string
-	state                    github.PRState
-	createErr                error
-	reads, defaults, creates int
-}
-
 func TestRunForkPR(t *testing.T) {
 	for _, fork := range []string{"acme/app-fork", "example/app"} {
 		for _, mode := range []string{"create", "open", "closed", "merged", "race", "failure", "lookup failure"} {
@@ -104,7 +95,7 @@ func TestRunForkPR(t *testing.T) {
 
 }
 
-type recordingForkPR struct{ *recordingPR }
+type recordingForkPR struct{ *clienv.RecordingPR }
 
 func (source recordingForkPR) ForkPR(_ context.Context, repo, pushRepo, branch string, includeClosed bool, _ github.BranchPRScope) (*github.PullRequest, error) {
 	if repo != "acme/app" || !strings.EqualFold(pushRepo, "example/app") || branch != "example" || !includeClosed {
@@ -113,34 +104,13 @@ func (source recordingForkPR) ForkPR(_ context.Context, repo, pushRepo, branch s
 	return nil, nil
 }
 
-func (source *recordingPR) PRForBranch(context.Context, string, string) (*github.Snapshot, error) {
-	source.reads++
-	if source.state == "" {
-		return nil, nil
-	}
-	return &github.Snapshot{Number: 4, State: source.state}, nil
-}
-func (source *recordingPR) DefaultBranch(context.Context, string) (string, error) {
-	source.defaults++
-	return "trunk", nil
-}
-func (source *recordingPR) CreatePR(_ context.Context, repo string, pr github.NewPR) (int, string, error) {
-	if source.beforeCreate != nil {
-		source.beforeCreate()
-	}
-	source.repo, source.pr = repo, pr
-	source.creates++
-	source.state = github.PROpen
-	return 4, "https://example.com/pr/4", source.createErr
-}
-
 func TestRunPR(t *testing.T) {
 	for _, mode := range []string{"create", "draft", "race", "already open", "closed", "merged", "create failure", "footer failure", "no branch", "command failure", "malformed replies"} {
 		t.Run(mode, func(t *testing.T) {
 			e := clienv.NewBriefEnv(t)
 			footer := "Written by example.\nReviewed by pat."
 			e.OK("operator", "workstream", "set", "default", "--pr-footer", footer)
-			source := new(recordingPR)
+			source := new(clienv.RecordingPR)
 			deps := e.Deps()
 			deps.PROpener, deps.GitHub = source, source
 			args := []string{"run", "--runner", "example", "--open-pr"}
@@ -150,16 +120,16 @@ func TestRunPR(t *testing.T) {
 			case "draft":
 				args = append(args, "--draft", "--pr-base", "stable")
 			case "race":
-				source.createErr = github.ErrPRRejected
+				source.CreateErr = github.ErrPRRejected
 				reads = 2
 			case "already open":
-				source.state = github.PROpen
+				source.State = github.PROpen
 				creates = 0
 			case "closed", "merged":
-				source.state = github.PRState(strings.ToUpper(mode))
+				source.State = github.PRState(strings.ToUpper(mode))
 				creates, want = 0, 1
 			case "create failure":
-				source.createErr = errors.New("unavailable")
+				source.CreateErr = errors.New("unavailable")
 				want = 1
 			case "footer failure":
 				original := e.HTTP.Transport
@@ -182,26 +152,26 @@ func TestRunPR(t *testing.T) {
 			}
 			var output bytes.Buffer
 			code := cli.RunWithDeps(t.Context(), clienv.As("laptop", append(args, "--", "sh", "-ec", script)...), &output, &output, deps)
-			if code != want || source.creates != creates || source.reads != reads {
+			if code != want || source.Creates != creates || source.Reads != reads {
 				t.Fatalf("code %d, source %+v: %s", code, source, output.String())
 			}
 			if reads != 0 || mode == "footer failure" {
-				assertRunClosed(e, flow.CloseSubmitted, "example")
+				clienv.AssertRunClosed(e, flow.CloseSubmitted, "example")
 			}
 			if creates == 1 {
 				base := "trunk"
 				if mode == "draft" {
 					base = "stable"
-					if source.defaults != 0 {
+					if source.Defaults != 0 {
 						t.Fatal("read default branch")
 					}
 				}
-				if source.pr.Head != "example" || source.pr.Base != base || source.pr.Draft != (mode == "draft") || source.repo != "acme/app" || source.pr.Title != "I1.1: API endpoint" || !strings.HasSuffix(source.pr.Body, "\n\n"+footer) || strings.Contains(source.pr.Body, "<!--") {
-					t.Fatal(source.pr)
+				if source.PR.Head != "example" || source.PR.Base != base || source.PR.Draft != (mode == "draft") || source.Repo != "acme/app" || source.PR.Title != "I1.1: API endpoint" || !strings.HasSuffix(source.PR.Body, "\n\n"+footer) || strings.Contains(source.PR.Body, "<!--") {
+					t.Fatal(source.PR)
 				}
 				for _, text := range []string{"ACME-1", "Add export", "API endpoint", "GET /export returns CSV", "summary @pat"} {
-					if !strings.Contains(source.pr.Body, text) {
-						t.Fatal(source.pr.Body)
+					if !strings.Contains(source.PR.Body, text) {
+						t.Fatal(source.PR.Body)
 					}
 				}
 			}
@@ -238,7 +208,7 @@ func TestRunNoPRAfterAskOrExpiry(t *testing.T) {
 			clock := clienv.NewRunClock()
 			e := clienv.NewBriefEnvWithClock(t, clock)
 			deps := e.Deps()
-			source := new(recordingPR)
+			source := new(clienv.RecordingPR)
 			deps.GitHub, deps.PROpener = source, source
 			var output clienv.RunOutputBuffer
 			args := append([]string{"run", "--runner", "example", "--open-pr", "--"}, clitest.Helper(t, "wait", filepath.Join(e.Dir, "ready"), filepath.Join(e.Dir, "go"), "branch", "example")...)
@@ -259,12 +229,12 @@ func TestRunNoPRAfterAskOrExpiry(t *testing.T) {
 				e.OK("pat", "tick")
 				want = 1
 			}
-			writeRemote(e, "go", "")
+			clienv.WriteRemote(e, "go", "")
 			<-done
-			if code != want || source.reads != 0 || source.creates != 0 {
+			if code != want || source.Reads != 0 || source.Creates != 0 {
 				t.Fatal(code, source, output.String())
 			}
-			assertRunClosed(e, reason, "")
+			clienv.AssertRunClosed(e, reason, "")
 		})
 	}
 }
@@ -272,13 +242,13 @@ func TestRunNoPRAfterAskOrExpiry(t *testing.T) {
 func TestRemotePRUsesStatusSummary(t *testing.T) {
 	e := clienv.NewBriefEnv(t)
 	deps := e.Deps()
-	source := new(recordingPR)
+	source := new(clienv.RecordingPR)
 	deps.PROpener, deps.GitHub = source, source
 	task := e.File("task.json", map[string]any{"task": "example", "status": []string{"sh", "-ec", `echo remote-summary > "$METRONOME_SUMMARY_FILE"; echo example > "$METRONOME_BRANCH_FILE"; echo succeeded`}})
 	var output bytes.Buffer
 	code := cli.RunWithDeps(t.Context(), clienv.As("laptop", "run", "--runner", "example", "--open-pr", "--remote", "--poll", "1ms", "--", "cat", task), &output, &output, deps)
-	if code != 0 || source.creates != 1 || !strings.Contains(source.pr.Body, "remote-summary") {
-		t.Fatal(code, source.pr, output.String())
+	if code != 0 || source.Creates != 1 || !strings.Contains(source.PR.Body, "remote-summary") {
+		t.Fatal(code, source.PR, output.String())
 	}
 }
 
@@ -294,7 +264,7 @@ func TestRunPRUsesFreshCriteriaWithoutChangingIssuedBrief(t *testing.T) {
 			}
 			e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
 			clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: clienv.Intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app", Criteria: []string{"GET /export returns CSV"}}})
-			source := new(recordingPR)
+			source := new(clienv.RecordingPR)
 			deps := e.Deps()
 			deps.PROpener, deps.GitHub = source, source
 			if fork {
@@ -309,7 +279,7 @@ func TestRunPRUsesFreshCriteriaWithoutChangingIssuedBrief(t *testing.T) {
 					t.Errorf("issued brief changed before PR creation: %v", err)
 				}
 			}
-			source.beforeCreate = checkIssued
+			source.BeforeCreate = checkIssued
 			transport := e.HTTP.Transport
 			freshReads := 0
 			deps.HTTP = &http.Client{Transport: clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -369,13 +339,13 @@ func TestRunPRUsesFreshCriteriaWithoutChangingIssuedBrief(t *testing.T) {
 				t.Fatal(freshReads, output.String())
 			}
 			if failBrief || identityMismatch {
-				if code == 0 || source.creates != 0 {
+				if code == 0 || source.Creates != 0 {
 					t.Fatal(code, source, output.String())
 				}
-				if identityMismatch && (!strings.Contains(output.String(), "live brief identity changed") || source.reads != 0 || source.defaults != 0) {
+				if identityMismatch && (!strings.Contains(output.String(), "live brief identity changed") || source.Reads != 0 || source.Defaults != 0) {
 					t.Fatal("changed identity reached GitHub", source, output.String())
 				}
-			} else if code != 0 || source.creates != 1 || !strings.Contains(source.pr.Body, "current requirement") || !strings.Contains(source.pr.Body, "revision 1") {
+			} else if code != 0 || source.Creates != 1 || !strings.Contains(source.PR.Body, "current requirement") || !strings.Contains(source.PR.Body, "revision 1") {
 				t.Fatal(code, source, output.String())
 			}
 			if !failBrief && !identityMismatch {
@@ -383,8 +353,8 @@ func TestRunPRUsesFreshCriteriaWithoutChangingIssuedBrief(t *testing.T) {
 				if fork {
 					wantHead, wantHeadRepo = "example:example", "example/app"
 				}
-				if source.repo != "acme/app" || !strings.EqualFold(source.pr.Head, wantHead) || !strings.EqualFold(source.pr.HeadRepo, wantHeadRepo) {
-					t.Fatal(source.repo, source.pr)
+				if source.Repo != "acme/app" || !strings.EqualFold(source.PR.Head, wantHead) || !strings.EqualFold(source.PR.HeadRepo, wantHeadRepo) {
+					t.Fatal(source.Repo, source.PR)
 				}
 			}
 			data, err := os.ReadFile(snapshot)
@@ -407,7 +377,7 @@ func TestRunPRRefusesSubmitThenDrop(t *testing.T) {
 			}
 			e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
 			clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: clienv.Intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
-			source := new(recordingPR)
+			source := new(clienv.RecordingPR)
 			deps := e.Deps()
 			deps.PROpener, deps.GitHub = source, source
 			if fork {
@@ -425,7 +395,7 @@ func TestRunPRRefusesSubmitThenDrop(t *testing.T) {
 			})}
 			var output bytes.Buffer
 			code := cli.RunWithDeps(t.Context(), clienv.As("laptop", "run", "--runner", "example", "--open-pr", "--", "sh", "-ec", `echo topic > "$METRONOME_BRANCH_FILE"`), &output, &output, deps)
-			if !dropped || code != 1 || !strings.Contains(output.String(), "slice I1.1 is dropped") || source.reads != 0 || source.creates != 0 || source.defaults != 0 {
+			if !dropped || code != 1 || !strings.Contains(output.String(), "slice I1.1 is dropped") || source.Reads != 0 || source.Creates != 0 || source.Defaults != 0 {
 				t.Fatal(code, source, output.String())
 			}
 		})

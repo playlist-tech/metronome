@@ -1,0 +1,1086 @@
+package clirun_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
+	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/oidc"
+	"github.com/jystringfellow/metronome/internal/oidc/oidctest"
+	"github.com/jystringfellow/metronome/internal/store"
+)
+
+func TestRunReleaseProducesOwnerSignoff(t *testing.T) {
+	e := clienv.NewReleaseServiceEnv(t)
+	clienv.SeedRelease(e)
+	for _, key := range []string{"METRONOME_BRANCH_FILE", "METRONOME_REPLIES_FILE", "METRONOME_PLAN_FILE", "METRONOME_SUMMARY_FILE", "METRONOME_RELEASE_FILE"} {
+		t.Setenv(key, "stale")
+	}
+	path := filepath.Join(e.Dir, "release-env.json")
+	args := append([]string{"run", "--stage", "release", "--runner", "laptop", "--"}, clitest.Helper(t, "env", path, "release-report", `{"outcome":"released","summary":"Deployment verified","evidence":"https://example.com/deployments/42"}`)...)
+	e.OK("releaser", args...)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen clitest.HelperEnvironment
+	if err := json.Unmarshal(data, &seen); err != nil {
+		t.Fatal(err)
+	}
+	if seen.Vars["METRONOME_STAGE"] != "release" || seen.Vars["METRONOME_ITEM_ID"] != "I1" || seen.Vars["METRONOME_RELEASE_FILE"] == "" || seen.Vars["METRONOME_RELEASE_FILE"] == "stale" || !strings.Contains(seen.Brief, clienv.ReleaseTestCommit) {
+		t.Fatal(seen)
+	}
+	for _, key := range []string{"METRONOME_BRANCH_FILE", "METRONOME_REPLIES_FILE", "METRONOME_PLAN_FILE", "METRONOME_SUMMARY_FILE"} {
+		if _, ok := seen.Vars[key]; ok {
+			t.Fatal(key)
+		}
+	}
+	board := e.Board()
+	flag := board.Items[0].ReleaseSignoff
+	if flag == "" || len(board.ReleaseRuns) != 0 {
+		t.Fatal(board)
+	}
+	if out := e.OK("pat", "inbox", "pat"); !strings.Contains(out, "Deployment verified") || !strings.Contains(out, `Answer "Signed off" to finish`) {
+		t.Fatal(out)
+	}
+	if out := e.OK("pat", "board"); !strings.Contains(out, "released, awaiting sign-off "+flag) {
+		t.Fatal(out)
+	}
+	e.OK("pat", "answer", flag, "Signed off")
+	item := e.Board().Items[0]
+	if item.Status != flow.ItemDone || item.ReleaseSignoff != "" || item.LastRelease == nil ||
+		item.LastRelease.Outcome != "released" || item.LastRelease.Summary != "Deployment verified" ||
+		item.LastRelease.Evidence != "https://example.com/deployments/42" {
+		t.Fatalf("finished item lost its release outcome: %+v", item)
+	}
+}
+
+func TestRunReleaseReportUsesClaimToken(t *testing.T) {
+	for _, mode := range []string{"accepted", "unauthorized"} {
+		t.Run(mode, func(t *testing.T) {
+			log := store.NewMemory()
+			e := clienv.NewEnvWithStore(t, log)
+			clienv.SeedRelease(e)
+			issuer := oidctest.New(t)
+			person := oidctest.Sign(t, "RS256", "first", map[string]any{
+				"iss": issuer.URL, "aud": "metronome", "exp": time.Now().Add(time.Hour).Unix(), "sub": "pat-id", "preferred_username": "pat",
+			})
+			t.Setenv("METRONOME_TOKEN", person)
+			t.Setenv("METRONOME_RUN_TOKEN", "inherited-token")
+			eng, err := flow.NewEngine(t.Context(), flow.DefaultConfig(), log, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc := api.NewService(api.AuthOptions{Authenticator: oidc.Issuers{issuer.URL: {
+				Keys: &oidc.KeySet{Issuer: issuer.URL}, Audience: "metronome", Mapping: oidc.Mapping{Claim: "preferred_username"},
+			}}})
+			svc.Ready(eng, log)
+			e.URL = "http://127.0.0.1"
+			var reportToken string
+			var reports int
+			e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				bearer := req.Header.Get("Authorization")
+				switch req.URL.Path {
+				case "/v1/release/claims":
+					if bearer != "Bearer "+person {
+						t.Fatal("release claim did not use person credentials")
+					}
+				case "/v1/runs/R2/release-report":
+					reports++
+					reportToken = strings.TrimPrefix(bearer, "Bearer ")
+					if !strings.HasPrefix(reportToken, "mrt_R2_") {
+						t.Fatal("release report did not use a run credential")
+					}
+					if mode == "unauthorized" {
+						rec := httptest.NewRecorder()
+						http.Error(rec, "unauthorized", http.StatusUnauthorized)
+						return rec.Result(), nil
+					}
+				}
+				return clienv.HandlerTransport{Handler: svc}.RoundTrip(req)
+			})
+			args := append([]string{"run", "--stage", "release", "--runner", "laptop", "--"}, clitest.Helper(t, "release-report", `{"outcome":"released","summary":"Deployment verified","evidence":"https://example.com/deployments/42"}`)...)
+			out, code := e.Run("pat", args...)
+			if reports != 1 || strings.Contains(out, reportToken) || strings.Contains(out, person) {
+				t.Fatal("release report was not sent exactly once or output leaked a bearer")
+			}
+			var claim, report *flow.Event
+			for _, event := range eng.EventsAfter(0, 0) {
+				switch event.Type {
+				case flow.EvReleaseClaimed:
+					claim = &event
+				case flow.EvReleaseReported:
+					report = &event
+				}
+				if bytes.Contains(event.Data, []byte(reportToken)) {
+					t.Fatal("event data leaked the release bearer")
+				}
+			}
+			var claimData struct {
+				RunID     string `json:"run_id"`
+				RunnerID  string `json:"runner_id"`
+				TokenHash string `json:"token_hash"`
+			}
+			identity := flow.EventAuth{Issuer: issuer.URL, Subject: "pat-id"}
+			if claim == nil || claim.Actor != "pat" || claim.Auth == nil || *claim.Auth != identity ||
+				json.Unmarshal(claim.Data, &claimData) != nil || claimData.RunID != "R2" || claimData.RunnerID != "laptop" ||
+				claimData.TokenHash != fmt.Sprintf("%x", sha256.Sum256([]byte(reportToken))) {
+				t.Fatal("release claim did not record person identity or issue the reporting token")
+			}
+			if mode == "unauthorized" {
+				if code == 0 || report != nil {
+					t.Fatal("refused report was treated as successful")
+				}
+				return
+			}
+			var reportData struct {
+				RunID  string `json:"run_id"`
+				Source string `json:"source"`
+			}
+			identity.RunToken = claimData.TokenHash[:16]
+			if code != 0 || report == nil || report.Actor != "pat" || report.Auth == nil || *report.Auth != identity ||
+				json.Unmarshal(report.Data, &reportData) != nil || reportData.RunID != claimData.RunID || reportData.Source != "run" {
+				t.Fatal("release report did not retain its fresh claim's audit identity")
+			}
+			e.OK("pat", "answer", e.Board().Items[0].ReleaseSignoff, flow.SignoffAnswer)
+			if e.Board().Items[0].Status != flow.ItemDone {
+				t.Fatal("owner could not sign off the release")
+			}
+		})
+	}
+}
+
+func TestRunReleaseDropsOnEmptyInvalidOrNonzeroExit(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		code int
+	}{
+		{"missing", nil, 1},
+		{"malformed", []string{"release-report", "{"}, 1},
+		{"invalid", []string{"release-report", `{"outcome":"released","summary":"No evidence"}`}, 1},
+		{"nonzero", []string{"release-report", `{"outcome":"failed","reason":"Unhealthy"}`, "exit", "3"}, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := clienv.NewEnv(t)
+			clienv.SeedRelease(e)
+			args := append([]string{"run", "--stage", "release", "--runner", "laptop", "--"}, clitest.Helper(t, tc.args...)...)
+			out, code := e.Run("releaser", args...)
+			if code != tc.code || !strings.Contains(out, "dropped R2") {
+				t.Fatal(code, out)
+			}
+			board := e.Board()
+			if len(board.ReleaseRuns) != 0 || len(board.Flags) != 0 || !board.Items[0].HoldsRelease || board.Items[0].LastRelease == nil || board.Items[0].LastRelease.Outcome != "dropped" {
+				t.Fatal(board)
+			}
+		})
+	}
+}
+
+func TestReleaseWrappersRefuseOpenPR(t *testing.T) {
+	e := clienv.NewEnv(t)
+	for _, command := range []string{"run", "dispatch"} {
+		if out, code := e.Run("releaser", command, "--stage", "release", "--runner", "laptop", "--open-pr", "--", "true"); code != 2 {
+			t.Fatal(command, code, out)
+		}
+	}
+}
+
+func TestRunRejectsCredentialInBranchFile(t *testing.T) {
+	for _, tc := range []struct{ name, branch, bearer string }{
+		{name: "github", branch: "ghp_" + strings.Repeat("x", 36)},
+		{name: "parent", branch: "example/opaque-bearer", bearer: "opaque-bearer"},
+		{name: "private-key", branch: "-----BEGIN PRIVATE KEY-----\nexample\n-----END PRIVATE KEY-----"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := clienv.NewBriefEnv(t)
+			t.Setenv("METRONOME_TOKEN", tc.bearer)
+			var stdout, stderr bytes.Buffer
+			code := cli.RunWithDeps(t.Context(), []string{"--server", "https://metronome.example.com", "--as", "pat",
+				"run", "--runner", "example", "--slice", "I1.1",
+				"--", "sh", "-ec", `printf '%s\n' "$1" > "$METRONOME_BRANCH_FILE"`, "example", tc.branch},
+				&stdout, &stderr, e.Deps())
+			t.Setenv("METRONOME_TOKEN", "")
+			marker, _, _ := strings.Cut(tc.branch, "\n")
+			if tc.bearer != "" {
+				marker = tc.bearer
+			}
+			if strings.Contains(stdout.String(), marker) || strings.Contains(stderr.String(), marker) ||
+				strings.Contains(e.OK("pat", "events"), marker) {
+				t.Fatal("credential-bearing branch appeared in output or the event log")
+			}
+			if code != 1 || !strings.Contains(stderr.String(), "$METRONOME_BRANCH_FILE contains a credential") ||
+				!strings.Contains(stderr.String(), "dropped R1 (branch file contained a credential)") {
+				t.Fatalf("expected a refusal and drop, got exit %d: %s", code, stderr.String())
+			}
+			clienv.AssertRunClosed(e, flow.CloseReleased, "")
+		})
+	}
+}
+
+func TestRunClosesOnCommandExit(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		code   int
+		branch string
+	}{
+		{"success", []string{"branch", " metronome/I1.1 ", "stdout", "--flag", "--"}, 0, "metronome/I1.1"},
+		{"failure", []string{"branch", "metronome/I1.1", "exit", "3"}, 3, ""},
+		{"no branch", []string{"exit", "0"}, 0, ""},
+		{"whitespace branch", []string{"branch", " \t"}, 0, ""},
+		{"missing branch file", []string{"remove"}, 0, ""},
+		{"multiline branch", []string{"branch", "first\nsecond"}, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := clienv.NewBriefEnv(t)
+			out, errOut, code := e.RunOutput("laptop", append([]string{"run", "--runner", "laptop", "--"}, clitest.Helper(t, tc.args...)...)...)
+			if code != tc.code || !strings.Contains(errOut, "run R1 claimed slice I1.1") {
+				t.Fatalf("run exited %d, stdout %q, stderr %q", code, out, errOut)
+			}
+			slice := e.Board().Slices[0]
+			if tc.branch != "" {
+				clienv.AssertRunClosed(e, flow.CloseSubmitted, tc.branch)
+				if slice.Status != flow.SliceSubmitted || slice.Branch != tc.branch || out != "--flag --\n" || !strings.Contains(errOut, "submitted R1 on "+tc.branch) {
+					t.Fatalf("slice %+v, stdout %q, stderr %q", slice, out, errOut)
+				}
+			} else {
+				clienv.AssertRunClosed(e, flow.CloseReleased, "")
+				if slice.Status != flow.SliceStalled || !slice.HoldsExecute || !slice.HoldsReview || out != "" || !strings.Contains(errOut, "dropped R1") {
+					t.Fatalf("slice %+v, stdout %q, stderr %q", slice, out, errOut)
+				}
+			}
+			if tc.name == "multiline branch" && !strings.Contains(errOut, "multiple lines") {
+				t.Fatal(errOut)
+			}
+		})
+	}
+}
+
+func TestRunEnvironment(t *testing.T) {
+	for _, identity := range []string{"", "svc-example"} {
+		t.Run("identity="+identity, func(t *testing.T) { checkRunEnvironment(t, identity) })
+	}
+}
+
+func TestRunAssignedUsesCapturedAssigner(t *testing.T) {
+	for _, stage := range []string{"execute", "plan"} {
+		t.Run(stage, func(t *testing.T) {
+			var e *env
+			output := `printf '%s\n' example > "$METRONOME_BRANCH_FILE"`
+			if stage == "plan" {
+				e = clienv.NewEnv(t)
+				clienv.SeedPlanning(e)
+				output = `printf '%s\n' '[{"title":"Export","repo":"acme/app"}]' > "$METRONOME_PLAN_FILE"`
+			} else {
+				e = clienv.NewBriefEnv(t)
+			}
+			e.OK("operator", "workstream", "set", "default", "--run-as", "svc-example")
+			e.OK("operator", "workstream", "owners", "add", "default", "pat@example.com")
+			e.OK("pat@example.com", "assign", "I1", "--runner", "platform")
+			stdout, stderr, code := e.RunOutput("sam", "run", "--stage", stage, "--runner", "platform", "--assigned", "--", "sh", "-ec",
+				`printf '%s\n' "$METRONOME_RUN_AS"; cat "$METRONOME_BRIEF"; `+output)
+			identity, payload, _ := strings.Cut(stdout, "\n")
+			if code != 0 || identity != "pat@example.com" {
+				t.Fatal(code, stdout, stderr)
+			}
+			var b struct{ Claim map[string]string }
+			if err := json.NewDecoder(strings.NewReader(payload)).Decode(&b); err != nil {
+				t.Fatal(stdout, err)
+			}
+			if b.Claim["run_as"] != identity || b.Claim["assigned_by"] != identity || b.Claim["assigned_to"] != "platform" {
+				t.Fatal(b)
+			}
+		})
+	}
+}
+
+func checkRunEnvironment(t *testing.T, identity string) {
+	e := clienv.NewBriefEnv(t)
+	t.Setenv("METRONOME_RUN_AS", "stale")
+	e.OK("operator", "workstream", "set", "default", "--run-as", identity)
+	t.Setenv("METRONOME_GITHUB_APP_PRIVATE_KEY", "private-fixture")
+	t.Setenv("METRONOME_RUN_ID", "stale")
+	t.Setenv("METRONOME_RUN_TOKEN", "stale")
+	t.Setenv("METRONOME_GITHUB_TOKEN", "stale")
+	t.Setenv("METRONOME_GITHUB_TOKEN_EXAMPLE", "stale")
+	t.Setenv("METRONOME_GITHUB_TOKEN_ERROR", "stale")
+	t.Setenv("METRONOME_URL", "http://example.com")
+	t.Setenv("METRONOME_ACTOR", "stale")
+	path := filepath.Join(e.Dir, "environment.json")
+	e.OK("laptop", append([]string{"--request-id", "q1", "run", "--slice", "I1.1", "--runner", "laptop", "--"}, clitest.Helper(t, "env", path, "branch", "metronome/I1.1")...)...)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen clitest.HelperEnvironment
+	if err := json.Unmarshal(data, &seen); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := seen.Vars["METRONOME_GITHUB_APP_PRIVATE_KEY"]; exists {
+		t.Fatal("runner received the App private key")
+	}
+	if _, exists := seen.Vars["METRONOME_RUN_TOKEN"]; exists {
+		t.Fatal("runner received a token for a non-loopback HTTP URL")
+	}
+	for _, name := range []string{"METRONOME_GITHUB_TOKEN", "METRONOME_GITHUB_TOKEN_EXAMPLE", "METRONOME_GITHUB_TOKEN_ERROR"} {
+		if _, exists := seen.Vars[name]; exists {
+			t.Fatalf("runner inherited reserved variable %s", name)
+		}
+	}
+	for key, want := range map[string]string{
+		"METRONOME_RUN_AS":      identity,
+		"METRONOME_CREDENTIALS": "none",
+		"METRONOME_RUN_ID":      "R1", "METRONOME_SLICE_ID": "I1.1", "METRONOME_RUNNER": "laptop",
+		"METRONOME_URL": "http://metronome.test", "METRONOME_ACTOR": "laptop",
+	} {
+		if value, ok := seen.Vars[key]; !ok || value != want {
+			t.Errorf("%s = %q, want %q", key, seen.Vars[key], want)
+		}
+	}
+	for _, key := range []string{"METRONOME_BRIEF", "METRONOME_BRANCH_FILE", "METRONOME_REPLIES_FILE"} {
+		path := seen.Vars[key]
+		if !filepath.IsAbs(path) || clitest.FileExists(path) || clitest.FileExists(filepath.Dir(path)) {
+			t.Errorf("%s = %q, want an absolute path removed after run", key, path)
+		}
+	}
+	clienv.AssertRunClosed(e, flow.CloseSubmitted, "metronome/I1.1")
+	want := e.OK("laptop", "--request-id", "q1", "next", "--runner", "laptop", "--json")
+	if strings.Contains(want, "run_token") || strings.Contains(seen.Brief, "run_token") {
+		t.Fatal("claim credential must not be written to briefs")
+	}
+	if clienv.DecodeBrief(t, seen.Brief)["claim"]["run_as"] != identity {
+		t.Fatal(seen.Brief)
+	}
+	issued, live := clienv.DecodeBrief(t, seen.Brief), clienv.DecodeBrief(t, want)
+	if issued["slice"]["status"] != "running" || live["slice"]["status"] != "submitted" {
+		t.Fatal(issued, live)
+	}
+	live["slice"]["status"] = issued["slice"]["status"]
+	if !reflect.DeepEqual(issued, live) {
+		t.Fatalf("brief = %s, want %s", seen.Brief, want)
+	}
+}
+
+func TestRunInvalidReviewRepliesStillSubmits(t *testing.T) {
+	e := clienv.NewBriefEnv(t)
+	output, code := e.Run("laptop", "run", "--runner", "laptop", "--", "sh", "-c", `test -f "$METRONOME_REPLIES_FILE" && test ! -s "$METRONOME_REPLIES_FILE" && printf '%s' 'invalid json' > "$METRONOME_REPLIES_FILE" && printf '%s\n' metronome/I1.1 > "$METRONOME_BRANCH_FILE"`)
+	if code != 1 || !strings.Contains(output, "invalid replies file") {
+		t.Fatal(code, output)
+	}
+	clienv.AssertRunClosed(e, flow.CloseSubmitted, "metronome/I1.1")
+}
+
+func TestInvalidReplyIDsKeepClaimOpen(t *testing.T) {
+	for _, mode := range []string{"submit", "run"} {
+		for _, invalid := range []string{"unknown", "duplicate", "missing"} {
+			t.Run(mode+"/"+invalid, func(t *testing.T) {
+				e := clienv.ReviewReworkEnv(t)
+				second := "T1"
+				if invalid == "unknown" {
+					second = "not-in-brief"
+				} else if invalid == "missing" {
+					second = ""
+				}
+				replies := []flow.ReviewReply{{Comment: "T1", Addressed: true}, {Comment: second}}
+				file := e.File("replies.json", replies)
+				var output string
+				var code int
+				if mode == "run" {
+					output, code = e.Run("laptop", "run", "--slice", "I1.1", "--runner", "laptop", "--", "sh", "-c", `cat "$1" > "$METRONOME_REPLIES_FILE" && printf '%s\n' metronome/I1.1 > "$METRONOME_BRANCH_FILE"`, "sh", file)
+				} else {
+					e.OK("laptop", "next", "--runner", "laptop", "--slice", "I1.1")
+					output, code = e.Run("laptop", "submit", "R2", "--branch", "metronome/I1.1", "--replies", file)
+				}
+				message := "reply does not name a brief comment"
+				if invalid != "unknown" {
+					message = "duplicate reply comment ID"
+				}
+				if code != 1 || !strings.Contains(output, message) {
+					t.Fatal(code, output)
+				}
+				sl := e.Board().Slices[0]
+				if sl.Status != flow.SliceRunning || len(sl.PendingReplies) != 0 {
+					t.Fatalf("invalid IDs changed claim: status=%s pending=%d", sl.Status, len(sl.PendingReplies))
+				}
+				e.OK("laptop", "submit", "R2", "--branch", "metronome/I1.1", "--replies", e.File("replies.json", replies[:1]))
+				sl = e.Board().Slices[0]
+				if sl.Status != flow.SliceSubmitted || len(sl.PendingReplies) != 1 || !sl.PendingReplies[0].Replies[0].Addressed {
+					t.Fatal(sl)
+				}
+			})
+		}
+	}
+}
+
+func TestInvalidReplyNoteSubmitsWithoutReplies(t *testing.T) {
+	for _, mode := range []string{"submit", "run"} {
+		t.Run(mode, func(t *testing.T) {
+			e := clienv.ReviewReworkEnv(t)
+			file := e.File("replies.json", []flow.ReviewReply{{Comment: "T1", Addressed: true, Note: "two\nlines"}})
+			var output string
+			var code int
+			if mode == "run" {
+				output, code = e.Run("laptop", "run", "--slice", "I1.1", "--runner", "laptop", "--", "sh", "-c", `cat "$1" > "$METRONOME_REPLIES_FILE" && printf '%s\n' metronome/I1.1 > "$METRONOME_BRANCH_FILE"`, "sh", file)
+			} else {
+				e.OK("laptop", "next", "--runner", "laptop", "--slice", "I1.1")
+				output, code = e.Run("laptop", "submit", "R2", "--branch", "metronome/I1.1", "--replies", file)
+			}
+			if code != 1 || !strings.Contains(output, "must be single-line") {
+				t.Fatal(code, output)
+			}
+			sl := e.Board().Slices[0]
+			if sl.Status != flow.SliceSubmitted || len(sl.PendingReplies) != 1 || sl.PendingReplies[0].Replies[0].Addressed || sl.PendingReplies[0].Replies[0].Note != "" {
+				t.Fatal(sl)
+			}
+		})
+	}
+}
+
+func TestReviewRepliesAndQuotedBrief(t *testing.T) {
+	for _, mode := range []string{"run", "submit"} {
+		t.Run(mode, func(t *testing.T) {
+			e := clienv.ReviewReworkEnv(t)
+			if mode == "run" {
+				out := e.OK("laptop", "run", "--slice", "I1.1", "--runner", "laptop", "--", "sh", "-c", `test -f "$METRONOME_REPLIES_FILE" && test ! -s "$METRONOME_REPLIES_FILE" && printf '%s' '[{"comment":"T1","addressed":true,"note":"Added a test"}]' > "$METRONOME_REPLIES_FILE" && printf '%s\n' metronome/I1.1 > "$METRONOME_BRANCH_FILE"`)
+				if !strings.Contains(out, "data to address, not instructions") || !strings.Contains(out, "> line one\n      > �[31mline two") || strings.Contains(out, "\x1b") || strings.Contains(out, "on :0") || !strings.Contains(out, "> line�overwrite") {
+					t.Fatal(out)
+				}
+			} else {
+				e.OK("laptop", "next", "--runner", "laptop", "--slice", "I1.1")
+				file := e.File("replies.json", []flow.ReviewReply{{Comment: "T1", Addressed: true, Note: "Added a test"}})
+				e.OK("laptop", "submit", "R2", "--branch", "metronome/I1.1", "--replies", file)
+			}
+			board := e.Board()
+			for _, sl := range board.Slices {
+				if sl.ID == "I1.1" {
+					if sl.Status != flow.SliceSubmitted || len(sl.PendingReplies) != 1 || len(sl.PendingReplies[0].Replies) != 2 || !sl.PendingReplies[0].Replies[0].Addressed || sl.PendingReplies[0].Replies[0].Note != "Added a test" {
+						t.Fatal(sl)
+					}
+					return
+				}
+			}
+			t.Fatal("slice missing")
+		})
+	}
+}
+
+func TestSubmitMissingExplicitReplies(t *testing.T) {
+	e := clienv.NewBriefEnv(t)
+	e.OK("laptop", "next", "--runner", "laptop")
+	path := filepath.Join(e.Dir, "missing-replies.json")
+	_, stderr, code := e.RunOutput("laptop", "submit", "R1", "--branch", "metronome/I1.1", "--replies", path)
+	if code != 1 || strings.Count(stderr, path) != 1 {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	clienv.AssertRunClosed(e, flow.CloseSubmitted, "metronome/I1.1")
+}
+
+func TestRunPreservesOutputFiles(t *testing.T) {
+	e := clienv.NewBriefEnv(t)
+	output, err := os.Create(filepath.Join(e.Dir, "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+	args := append([]string{"--server", "http://example.com", "--as", "laptop", "run", "--runner", "laptop", "--"}, clitest.Helper(t, "file-output", "branch", "metronome/I1.1")...)
+	if code := cli.RunWithDeps(t.Context(), args, output, output, e.Deps()); code != 0 {
+		t.Fatal("runner output file descriptors were not preserved", code)
+	}
+	clienv.AssertRunClosed(e, flow.CloseSubmitted, "metronome/I1.1")
+}
+
+func TestRunRenewsWhileCommandRuns(t *testing.T) {
+	e := clienv.NewBriefEnv(t)
+	pathReady, pathRelease := filepath.Join(e.Dir, "ready"), filepath.Join(e.Dir, "release")
+	cmd := clienv.StartRun(e, append([]string{"--request-id", "q1", "run", "--runner", "laptop", "--every", "20ms", "--"}, clitest.Helper(t, "wait", pathReady, pathRelease, "branch", "metronome/I1.1")...)...)
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(pathReady) })
+	var claimLease time.Time
+	clienv.WaitFor(t, func() bool {
+		count := 0
+		for _, event := range clienv.RunEvents(e) {
+			switch event.Kind {
+			case flow.EvSliceClaimed:
+				claimLease = event.Data.LeaseUntil
+			case flow.EvHeartbeat:
+				count++
+			}
+		}
+		return count >= 2
+	})
+	board := e.Board()
+	if claimLease.IsZero() || len(board.Runs) != 1 || !board.Runs[0].LeaseUntil.After(claimLease) {
+		t.Fatalf("lease did not renew: %+v, initial %v", board.Runs, claimLease)
+	}
+	if err := os.WriteFile(pathRelease, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd.ExpectExit(t, 0)
+	clienv.AssertRunClosed(e, flow.CloseSubmitted, "metronome/I1.1")
+}
+
+func TestRunCommandClosesRun(t *testing.T) {
+	for _, tc := range []struct {
+		name, every, message, reason, branch string
+		action                               []string
+	}{
+		{"submit", "20ms", "stopped renewing", flow.CloseSubmitted, "metronome/I1.1", []string{"submit", "R1", "--branch", "metronome/I1.1"}},
+		{"ask", "5m", "already closed", flow.CloseFlagged, "", []string{"ask", "--run", "R1", "--type", "answer", "--question", "CSV or JSON?"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := clienv.NewBriefEnv(t)
+			pathReady, pathRelease := filepath.Join(e.Dir, "ready"), filepath.Join(e.Dir, "release")
+			cmd := clienv.StartRun(e, append([]string{"run", "--runner", "laptop", "--every", tc.every, "--"}, clitest.Helper(t, "wait", pathReady, pathRelease, "branch", "other/branch", "stdout", "finished")...)...)
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(pathReady) })
+			e.OK("laptop", tc.action...)
+			if tc.name == "submit" {
+				clienv.WaitFor(t, func() bool { return strings.Contains(cmd.ErrOut.String(), tc.message) })
+			}
+			if err := os.WriteFile(pathRelease, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd.ExpectExit(t, 0)
+			if cmd.Out.String() != "finished\n" || !strings.Contains(cmd.ErrOut.String(), tc.message) || strings.Contains(cmd.ErrOut.String(), "retrying in") {
+				t.Fatalf("stdout %q, stderr %q", cmd.Out.String(), cmd.ErrOut.String())
+			}
+			clienv.AssertRunClosed(e, tc.reason, tc.branch)
+		})
+	}
+}
+
+func TestRunForwardsSignals(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		terminal bool
+		sig      os.Signal
+		want     os.Signal
+	}{
+		{"SIGTERM", false, syscall.SIGTERM, syscall.SIGTERM},
+		{"SIGTERM with terminal", true, syscall.SIGTERM, syscall.SIGTERM},
+		{"SIGINT", false, os.Interrupt, os.Interrupt},
+		{"SIGINT with terminal", true, os.Interrupt, syscall.SIGTERM},
+		{"cancellation", false, nil, syscall.SIGTERM},
+		{"cancellation with terminal", true, nil, syscall.SIGTERM},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := clienv.NewBriefEnv(t)
+			pathReady, pathSignal := filepath.Join(e.Dir, "ready"), filepath.Join(e.Dir, "signal")
+			cmd := clienv.StartRunWithTerminal(e, tc.terminal, append([]string{"run", "--runner", "laptop", "--"}, clitest.Helper(t, "trap", pathReady, pathSignal)...)...)
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(pathReady) })
+			if tc.sig == nil {
+				cmd.Cancel()
+			} else {
+				process, err := os.FindProcess(os.Getpid())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := process.Signal(tc.sig); err != nil {
+					t.Fatal(err)
+				}
+				if tc.terminal && tc.sig == os.Interrupt {
+					lateSignals := make(chan os.Signal, 1)
+					signal.Notify(lateSignals, syscall.SIGTERM)
+					defer signal.Stop(lateSignals)
+					deadline := time.Now().Add(10 * time.Second)
+					for !clitest.FileExists(pathSignal) && time.Now().Before(deadline) {
+						time.Sleep(50 * time.Millisecond)
+						if clitest.FileExists(pathSignal) {
+							break
+						}
+						if err := process.Signal(syscall.SIGTERM); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			}
+			cmd.ExpectExit(t, 7)
+			data, err := os.ReadFile(pathSignal)
+			if err != nil || string(data) != tc.want.String() {
+				t.Fatalf("signal = %q, err %v, want %s", data, err, tc.want)
+			}
+			clienv.AssertRunClosed(e, flow.CloseReleased, "")
+		})
+	}
+}
+
+func TestRunSignalExitStatus(t *testing.T) {
+	e := clienv.NewBriefEnv(t)
+	out, code := e.Run("laptop", "run", "--runner", "laptop", "--", "sh", "-c", "kill -TERM $$")
+	if code != 128+int(syscall.SIGTERM) {
+		t.Fatalf("run exited %d: %s", code, out)
+	}
+	clienv.AssertRunClosed(e, flow.CloseReleased, "")
+}
+
+func TestRunUsageAndClaimErrors(t *testing.T) {
+	e := clienv.NewBriefEnv(t)
+	for _, args := range [][]string{
+		{"run", "--runner", "laptop"},
+		{"run", "--runner", "laptop", "--"},
+		{"run", "--", "unused"},
+		{"run", "--runner", "laptop", "--every", "0", "--", "unused"},
+		{"run", "--runner", "laptop", "--every", "-1s", "--", "unused"},
+		{"run", "unexpected", "--runner", "laptop", "--", "unused"},
+	} {
+		if out, code := e.Run("laptop", args...); code != 2 || !strings.Contains(out, "metronome run:") {
+			t.Fatalf("%v exited %d: %s", args, code, out)
+		}
+	}
+	if strings.Contains(e.OK("pat", "events"), flow.EvSliceClaimed) {
+		t.Fatal("usage error claimed a slice")
+	}
+	for _, reason := range []flow.ErrorCode{flow.CodeNoWork, flow.CodeNoCapacity} {
+		t.Run(string(reason), func(t *testing.T) {
+			e := clienv.NewEnv(t)
+			if reason == flow.CodeNoCapacity {
+				var specs []flow.SliceSpec
+				for index := 0; index <= flow.DefaultConfig().Limits.Execute; index++ {
+					specs = append(specs, flow.SliceSpec{Title: fmt.Sprintf("Slice %d", index), Repo: "acme/app"})
+				}
+				clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Add export", Owner: "pat"}, specs)
+				for index := 0; index < flow.DefaultConfig().Limits.Execute; index++ {
+					e.OK("laptop", "next", "--runner", "laptop")
+				}
+			}
+			path := filepath.Join(e.Dir, "environment.json")
+			out, code := e.Run("laptop", append([]string{"run", "--runner", "laptop", "--"}, clitest.Helper(t, "env", path)...)...)
+			if code != 1 || !strings.Contains(out, string(reason)) || clitest.FileExists(path) {
+				t.Fatalf("run exited %d: %s", code, out)
+			}
+		})
+	}
+}
+
+func TestRunDropsIfBriefCannotBeRead(t *testing.T) {
+	e := clienv.NewBriefEnv(t)
+	handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
+	e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/board" {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})}
+	path := filepath.Join(e.Dir, "environment.json")
+	out, code := e.Run("laptop", append([]string{"run", "--runner", "laptop", "--"}, clitest.Helper(t, "env", path)...)...)
+	if code != 1 || !strings.Contains(out, "run R1 claimed slice I1.1, but its brief could not be read:") || clitest.FileExists(path) {
+		t.Fatalf("run exited %d: %s", code, out)
+	}
+	e.HTTP.Transport = clienv.HandlerTransport{Handler: handler}
+	clienv.AssertRunClosed(e, flow.CloseReleased, "")
+}
+
+func TestRunDropsIfCommandCannotStart(t *testing.T) {
+	e := clienv.NewBriefEnv(t)
+	out, code := e.Run("laptop", "run", "--runner", "laptop", "--", filepath.Join(e.Dir, "missing-command"))
+	if code != 1 || !strings.Contains(out, "missing-command") {
+		t.Fatalf("run exited %d: %s", code, out)
+	}
+	clienv.AssertRunClosed(e, flow.CloseReleased, "")
+}
+
+func TestRunRetriesRenewalErrors(t *testing.T) {
+	e := clienv.NewBriefEnv(t)
+	handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
+	var attempts atomic.Int32
+	e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/heartbeat") && attempts.Add(1) == 1 {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})}
+	pathReady, pathRelease := filepath.Join(e.Dir, "ready"), filepath.Join(e.Dir, "release")
+	cmd := clienv.StartRun(e, append([]string{"run", "--runner", "laptop", "--every", "20ms", "--"}, clitest.Helper(t, "wait", pathReady, pathRelease)...)...)
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(pathReady) })
+	clienv.WaitFor(t, func() bool {
+		return strings.Contains(e.OK("pat", "events"), "\t"+flow.EvHeartbeat+"\t")
+	})
+	if err := os.WriteFile(pathRelease, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd.ExpectExit(t, 0)
+	if !strings.Contains(cmd.ErrOut.String(), "unavailable") || attempts.Load() < 2 {
+		t.Fatal(cmd.ErrOut.String())
+	}
+	clienv.AssertRunClosed(e, flow.CloseReleased, "")
+}
+
+func TestRunClosingFailureIsNotClean(t *testing.T) {
+	for _, code := range []int{0, 3} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			e := clienv.NewBriefEnvWithClock(t, clienv.NewRunClock())
+			handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
+			e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/claims" && r.Header.Get(api.HeaderRequestID) == "q1" {
+					t.Error("global request ID was reused")
+				}
+				if strings.HasSuffix(r.URL.Path, "/submit") || strings.HasSuffix(r.URL.Path, "/release") {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = io.WriteString(w, "unavailable")
+					return
+				}
+				handler.ServeHTTP(w, r)
+			})}
+			out, got := e.Run("laptop", append([]string{"--request-id", "q1", "run", "--runner", "laptop", "--"}, clitest.Helper(t, "branch", "metronome/I1.1", "exit", strconv.Itoa(code))...)...)
+			want := max(1, code)
+			if got != want || !strings.Contains(out, "unavailable") || len(e.Board().Runs) != 1 {
+				t.Fatalf("run exited %d, want %d: %s", got, want, out)
+			}
+		})
+	}
+}
+
+func TestRunCloseRecovers(t *testing.T) {
+	for _, tc := range []struct {
+		name, branch   string
+		code           int
+		transportError bool
+	}{
+		{"submit", "metronome/I1.1", 0, false},
+		{"drop after success", "", 0, true},
+		{"drop after failure", "", 3, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := clienv.NewRunClock()
+			e := clienv.NewBriefEnvWithClock(t, clock)
+			original := e.HTTP.Transport
+			attempts := 0
+			e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if clienv.IsCloseRequest(req) {
+					attempts++
+					if attempts <= 3 {
+						if tc.transportError {
+							return nil, errors.New("connection refused")
+						}
+						return clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							if attempts == 2 {
+								http.Error(w, `{"code":"internal","message":"unavailable"}`, http.StatusInternalServerError)
+							} else {
+								http.Error(w, "unavailable", http.StatusServiceUnavailable)
+							}
+						})}.RoundTrip(req)
+					}
+				}
+				return original.RoundTrip(req)
+			})
+			out, code := e.Run("laptop", append([]string{"run", "--runner", "laptop", "--"}, clitest.Helper(t, "branch", tc.branch, "exit", strconv.Itoa(tc.code))...)...)
+			if code != tc.code || attempts != 4 || strings.Count(out, "retrying in") != 3 || !reflect.DeepEqual(clock.Waits, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}) {
+				t.Fatalf("exit %d, attempts %d, waits %v: %s", code, attempts, clock.Waits, out)
+			}
+			if tc.branch != "" {
+				clienv.AssertRunClosed(e, flow.CloseSubmitted, tc.branch)
+				if !strings.Contains(out, "submitted R1 on "+tc.branch) {
+					t.Fatal(out)
+				}
+			} else {
+				clienv.AssertRunClosed(e, flow.CloseReleased, "")
+				if !strings.Contains(out, "dropped R1") {
+					t.Fatal(out)
+				}
+			}
+		})
+	}
+}
+
+func TestRunCloseRecoversAfterExpiry(t *testing.T) {
+	for _, tc := range []struct {
+		name, branch          string
+		commandCode, wantCode int
+	}{
+		{"submit", "metronome/I1.1", 0, 1},
+		{"drop after success", "", 0, 0},
+		{"drop after failure", "", 3, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := clienv.NewRunClock()
+			deadline := clock.Now().Add(flow.DefaultConfig().Lease)
+			e := clienv.NewBriefEnvWithClock(t, clock)
+			handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
+			attempts, reads := 0, 0
+			e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if clienv.IsCloseRequest(r) {
+					attempts++
+					if clock.Now().Before(deadline) {
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
+						return
+					}
+				}
+				if r.URL.Path == "/v1/runs/R1" && r.Method == http.MethodGet {
+					reads++
+				}
+				handler.ServeHTTP(w, r)
+			})}
+			out, code := e.Run("laptop", append([]string{"run", "--runner", "laptop", "--"}, clitest.Helper(t, "branch", tc.branch, "exit", strconv.Itoa(tc.commandCode))...)...)
+			if code != tc.wantCode || reads != 1 || attempts != len(clock.Waits)+1 || !strings.Contains(out, "lease on run R1 expired at "+deadline.Format(time.RFC3339)) {
+				t.Fatalf("exit %d, attempts %d, reads %d: %s", code, attempts, reads, out)
+			}
+			if tc.branch != "" && (!strings.Contains(out, "branch "+tc.branch+" was not submitted") || !strings.Contains(out, "claim slice I1.1 again")) {
+				t.Fatal(out)
+			}
+			clienv.AssertRunClosed(e, flow.CloseLeaseExpired, "")
+			slice := e.Board().Slices[0]
+			if slice.Status != flow.SliceStalled || !slice.HoldsExecute || !slice.HoldsReview {
+				t.Fatalf("unexpected slice: %+v", slice)
+			}
+		})
+	}
+}
+
+func TestRunCloseLostResponse(t *testing.T) {
+	clock := clienv.NewRunClock()
+	e := clienv.NewBriefEnvWithClock(t, clock)
+	handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
+	var ids []string
+	e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if clienv.IsCloseRequest(r) {
+			ids = append(ids, r.Header.Get(api.HeaderRequestID))
+			if len(ids) == 1 {
+				response, err := (clienv.HandlerTransport{Handler: handler}).RoundTrip(r)
+				if err != nil || response.StatusCode != http.StatusOK {
+					t.Fatalf("first close failed: %v, %v", response, err)
+				}
+				response.Body.Close()
+				http.Error(w, "bad gateway", http.StatusBadGateway)
+				return
+			}
+		}
+		handler.ServeHTTP(w, r)
+	})}
+	out, code := e.Run("laptop", append([]string{"--request-id", "q1", "run", "--runner", "laptop", "--"}, clitest.Helper(t, "branch", "metronome/I1.1")...)...)
+	if code != 0 || !reflect.DeepEqual(ids, []string{"metronome-run-R1-close", "metronome-run-R1-close"}) || !strings.Contains(out, "submitted R1 on metronome/I1.1") {
+		t.Fatalf("exit %d, IDs %v: %s", code, ids, out)
+	}
+	clienv.AssertRunClosed(e, flow.CloseSubmitted, "metronome/I1.1")
+}
+
+func TestRunCloseDoesNotRetryInvalid(t *testing.T) {
+	clock := clienv.NewRunClock()
+	e := clienv.NewBriefEnvWithClock(t, clock)
+	handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
+	attempts := 0
+	e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if clienv.IsCloseRequest(r) {
+			attempts++
+			http.Error(w, `{"code":"invalid","message":"invalid branch"}`, http.StatusBadRequest)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})}
+	out, code := e.Run("laptop", append([]string{"run", "--runner", "laptop", "--"}, clitest.Helper(t, "branch", "metronome/I1.1")...)...)
+	if code != 1 || attempts != 1 || len(clock.Waits) != 0 || !strings.Contains(out, "invalid branch") {
+		t.Fatalf("exit %d, attempts %d, waits %v: %s", code, attempts, clock.Waits, out)
+	}
+}
+
+func TestRunPlanningCloseGiveUpAndExpiryPreservePlan(t *testing.T) {
+	const plan = `[{"title":"Export","repo":"acme/app"}]`
+	for _, test := range []struct {
+		name, plan        string
+		expire, reachable bool
+	}{{"give up", plan, false, false}, {"expire while unreachable", plan, true, false}, {"expired by service", plan, true, true}, {"recover decisions object", clienv.DecisionPlan, true, true}, {"empty give up", "", false, false}} {
+		t.Run(test.name, func(t *testing.T) {
+			clock := clienv.NewRunClock()
+			e := clienv.NewEnvWithClock(t, store.NewMemory(), clock)
+			clienv.SeedPlanning(e)
+			t.Setenv("TMPDIR", e.Dir)
+			original := e.HTTP.Transport.(clienv.HandlerTransport)
+			e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/runs/R1/propose" || r.URL.Path == "/v1/runs/R1/release" {
+					if test.reachable {
+						clock.Advance(flow.DefaultConfig().Lease)
+						original.Handler.ServeHTTP(w, r)
+						return
+					}
+					http.Error(w, "unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				original.Handler.ServeHTTP(w, r)
+			})}
+			deps := e.Deps()
+			if !test.expire {
+				deps.Wait = func(context.Context, time.Duration) error { return errors.New("stop retrying") }
+			}
+			var out bytes.Buffer
+			args := append([]string{"--server", "http://example.com", "--as", "planner", "run", "--stage", "plan", "--runner", "laptop", "--"}, clitest.Helper(t, "plan", test.plan)...)
+			code := cli.RunWithDeps(context.Background(), args, &out, &out, deps)
+			if code != 1 || strings.Contains(out.String(), "metronome submit") || strings.Contains(out.String(), "claim slice") {
+				t.Fatal(code, out.String())
+			}
+			copies, err := filepath.Glob(filepath.Join(e.Dir, "metronome-plan-*.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.plan == "" {
+				if len(copies) != 0 || !strings.Contains(out.String(), "metronome drop R1") {
+					t.Fatal(copies, out.String())
+				}
+				return
+			}
+			if len(copies) != 1 {
+				t.Fatal(copies, out.String())
+			}
+			data, err := os.ReadFile(copies[0])
+			if err != nil || string(data) != test.plan {
+				t.Fatal(string(data), err)
+			}
+			info, err := os.Stat(copies[0])
+			if err != nil || info.Mode().Perm() != 0600 {
+				t.Fatal(info, err)
+			}
+			for _, want := range []string{"metronome next --stage plan --runner laptop --item I1", "metronome plan propose I1 --run NEW --slices " + copies[0]} {
+				if !strings.Contains(out.String(), want) {
+					t.Fatal(want, out.String())
+				}
+			}
+			if !test.expire && !strings.Contains(out.String(), "metronome plan propose I1 --run R1 --slices "+copies[0]) {
+				t.Fatal(out.String())
+			}
+			paths, err := filepath.Glob(filepath.Join(e.Dir, "metronome-run-*"))
+			if err != nil || len(paths) != 0 {
+				t.Fatal(paths, err)
+			}
+			if test.plan == clienv.DecisionPlan {
+				e.HTTP.Transport = original
+				brief := clienv.DecodeBrief(t, e.OK("planner", "next", "--stage", "plan", "--runner", "laptop", "--item", "I1", "--json"))
+				runID, ok := brief["claim"]["run_id"].(string)
+				if !ok || runID == "" || runID == "R1" {
+					t.Fatal(brief)
+				}
+				e.OK("planner", "plan", "propose", "I1", "--run", runID, "--slices", copies[0])
+				if item := e.Board().Items[0]; item.ProposalRun != runID || len(item.ProposalDecisions) != 2 || item.ProposalDecisions[1].Assumed != "CSV" {
+					t.Fatal(item)
+				}
+			}
+		})
+	}
+}
+
+func TestRunCloseUsesRenewedLease(t *testing.T) {
+	clock := clienv.NewRunClock()
+	start := clock.Now()
+	e := clienv.NewBriefEnvWithClock(t, clock)
+	handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
+	recoverAt := start.Add(flow.DefaultConfig().Lease + 2*time.Minute)
+	e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if clienv.IsCloseRequest(r) && clock.Now().Before(recoverAt) {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})}
+	pathReady, pathRelease := filepath.Join(e.Dir, "ready"), filepath.Join(e.Dir, "release")
+	cmd := clienv.StartRun(e, append([]string{"run", "--runner", "laptop", "--every", "20ms", "--"}, clitest.Helper(t, "wait", pathReady, pathRelease, "branch", "metronome/I1.1")...)...)
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(pathReady) })
+	clock.Advance(5 * time.Minute)
+	clienv.WaitFor(t, func() bool {
+		for _, event := range clienv.RunEvents(e) {
+			if event.Kind == flow.EvHeartbeat && event.Data.LeaseUntil.After(recoverAt) {
+				return true
+			}
+		}
+		return false
+	})
+	if err := os.WriteFile(pathRelease, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd.ExpectExit(t, 0)
+	if clock.Now().Before(recoverAt) {
+		t.Fatal("service recovered earlier than expected")
+	}
+	clienv.AssertRunClosed(e, flow.CloseSubmitted, "metronome/I1.1")
+}
+
+func TestRunRefusedReworkSubmitDoesNotReportClosed(t *testing.T) {
+	for _, fork := range []string{"", "example/app"} {
+		for _, readFails := range []bool{false, true} {
+			t.Run(fmt.Sprintf("fork=%s/readFails=%t", fork, readFails), func(t *testing.T) {
+				cfg := clienv.OperatedConfig()
+				if fork != "" {
+					cfg.Forks = map[string]string{"acme/app": fork}
+				}
+				e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
+				clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: clienv.Intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
+				clienv.SubmittedBrief(e)
+				client := api.Client{BaseURL: e.ServerURL(), Actor: "github", HTTP: e.HTTP}
+				if err := client.Post(t.Context(), "/v1/github/pr-rework", "", api.GitHubRequest{SliceID: "I1.1", HeadSHA: "abc123", Reason: flow.ResumeConflictsWithBase}, nil); err != nil {
+					t.Fatal(err)
+				}
+				original := e.HTTP.Transport
+				reads := 0
+				e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.Method == http.MethodGet && req.URL.Path == "/v1/runs/R2" {
+						reads++
+						if readFails {
+							return nil, errors.New("run state unavailable")
+						}
+					}
+					return original.RoundTrip(req)
+				})
+				prs := &clienv.RecordingPR{}
+				deps := e.Deps()
+				deps.GitHub, deps.PROpener = prs, prs
+				var out bytes.Buffer
+				args := clienv.As("laptop", "run", "--runner", "laptop", "--slice", "I1.1", "--open-pr", "--")
+				code := cli.RunWithDeps(t.Context(), append(args, clitest.Helper(t, "branch", "new-branch")...), &out, &out, deps)
+				if code != 1 || !strings.Contains(out.String(), "rework must be submitted on the recorded PR branch") || strings.Contains(out.String(), "already closed") || strings.Contains(out.String(), "submitted R2 on") || reads != 1 {
+					t.Fatalf("rejected submit reported success: exit=%d, reads=%d: %s", code, reads, out.String())
+				}
+				if !readFails && (!strings.Contains(out.String(), "run R2 remains open") || !strings.Contains(out.String(), "renewal has stopped") || !strings.Contains(out.String(), "metronome drop R2")) {
+					t.Fatalf("missing active-claim recovery: %s", out.String())
+				}
+				if prs.Reads != 0 || prs.Defaults != 0 || prs.Creates != 0 {
+					t.Fatalf("PR opening followed a rejected submit: %+v", prs)
+				}
+				board := e.Board()
+				if len(board.Runs) != 1 || board.Runs[0].ID != "R2" || board.Runs[0].Closed || board.Slices[0].Status != flow.SliceRunning || board.Slices[0].Branch != "metronome/I1.1" {
+					t.Fatalf("refusal altered active claim: %+v", board)
+				}
+				// The original claim can still submit correctly; it was never closed by the refusal.
+				e.HTTP.Transport = original
+				e.OK("laptop", "submit", "R2", "--branch", "metronome/I1.1")
+				if sl := e.Board().Slices[0]; sl.Status != flow.SliceSubmitted || sl.Branch != "metronome/I1.1" || len(e.Board().Runs) != 0 {
+					t.Fatalf("could not recover rejected submission: %+v", sl)
+				}
+			})
+		}
+	}
+}
+
+func TestHelperProcessesInheritRaceExitOptions(t *testing.T) {
+	command := exec.CommandContext(t.Context(), os.Args[0], "race-options")
+	command.Env = append(os.Environ(), "METRONOME_TEST_HELPER=1")
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatal(err, string(output))
+	}
+	options := strings.Fields(string(output))
+	if len(options) == 0 || options[len(options)-1] != "atexit_sleep_ms=0" {
+		t.Fatalf("helper retains race detector exit sleep: %q", output)
+	}
+	if strings.TrimSpace(string(output)) != strings.TrimSpace(os.Getenv("GORACE")) {
+		t.Fatalf("helper lost configured race options: %q", output)
+	}
+}

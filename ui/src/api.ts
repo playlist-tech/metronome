@@ -12,7 +12,18 @@ type Counts = Record<Lowercase<Stage>, number> & { refine?: number };
 export type Gate = { approval?: string; human_from_tier?: number };
 export type Member = { actor: string; file: boolean; runtime: boolean; active: boolean; reason: string };
 export type Workstream = { owners?: string[]; collaborators?: string[]; review?: { command?: string; approval_checks?: string[] }; archived?: boolean; archived_at?: string; name: string; groups?: string[]; usage: Counts; limits: Counts; plan_gate?: Gate; plan_auto_start?: boolean; members?: Member[]; access_requesters?: string[]; access_pending?: number;
-  stages?: string[]; stage_skips?: StageSkipRule[]; sources?: Record<string, string> };
+  stages?: string[]; stage_skips?: StageSkipRule[]; sources?: Record<string, string>; readiness?: Readiness };
+export type ReadinessCount = { problems: number; deferred: number; manual: number };
+export type ReadinessActor = { role: 'item_owner' | 'approver' | 'workstream_owner' | 'operator' | 'runner'; name?: string };
+export type IntentionalWait = { by: string; reason: string; at: string; revisit_at: string };
+export type ReadinessCase = {
+  kind: 'no_runner' | 'submitted_no_pr' | 'no_release_path'; status: 'problem' | 'deferred' | 'manual';
+  item_id: string; ref?: string; slice_id?: string; summary?: string; since?: string;
+  who_can_act: ReadinessActor[]; recovery: string; behind: number;
+  alert: { check?: string; enabled: boolean; no_threshold?: boolean; notify_target: boolean; covered: boolean };
+  wait?: IntentionalWait;
+};
+export type Readiness = ReadinessCount & { workstream: string; at?: string; cases: ReadinessCase[] };
 export type StageSkipRule = { stage: string; max_tier?: number; label?: string; criteria?: 'present' | 'none' };
 export type AccessRequest = { id: string; workstream: string; requester: string; message?: string; addressees: string[];
   status: 'pending' | 'approved' | 'declined' | 'withdrawn'; requested_at: string; decided_by?: string; decided_at?: string; reason?: string };
@@ -81,6 +92,7 @@ export type Item = CriteriaMetadata & {
   dropped_slices?: string[];
   skipped_stages?: { stage: string; rule: StageSkipRule }[];
   release_wait?: ReleaseWait;
+  readiness?: ReadinessCase;
   last_release?: { outcome: string; reason?: string; summary?: string; evidence?: string; ask?: string; link?: string };
   release_wake?: string;
   deploy?: StageStatus; deploy_run?: string; deploy_failure?: string; deploy_choices?: string[];
@@ -110,6 +122,7 @@ export type Slice = CriteriaMetadata & {
   dropped_by?: string; dropped_at?: string; dropped_reason?: string;
   dropped_pr_merged?: { slice_id: string; repo: string; number: number };
   review_hold?: ReviewHold; feedback_rule?: 'any_time' | 'time_floor';
+  readiness?: ReadinessCase;
 };
 export type Run = { id: string; runner_id: string; lease_until: string; item_id?: string; slice_id: string; release_slice?: string;
   started_at?: string; last_note?: string; remote_url?: string; skill_pin?: SkillPin };
