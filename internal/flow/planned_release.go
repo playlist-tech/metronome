@@ -130,6 +130,7 @@ type PlannedRelease struct {
 	SignedOffBy    string              `json:"signed_off_by,omitempty"`
 	SignoffNote    string              `json:"signoff_note,omitempty"`
 	SignoffLink    string              `json:"signoff_link,omitempty"`
+	AbandonedAt    time.Time           `json:"abandoned_at,omitzero"`
 	CleanupItem    string              `json:"cleanup_item,omitempty"`
 }
 
@@ -1079,6 +1080,9 @@ func (d *decider) tickPlannedReleases() {
 			}})
 			d.fillReleaseSlot(r.Workstream)
 		}
+		if d.linkCreatedFlagCleanup(r) {
+			continue
+		}
 		if r.Rollout != nil && r.Rollout.reachesEveryone() && r.CleanupItem == "" && !r.RolledOutAt.IsZero() && r.Status != PlannedReleaseAbandoned &&
 			!d.now.Before(r.RolledOutAt.Add(d.s.Workstreams[r.Workstream].ReleaseSettings().cleanupSoak())) {
 			d.fileFlagCleanup(r)
@@ -1087,30 +1091,36 @@ func (d *decider) tickPlannedReleases() {
 }
 
 func (d *decider) fileFlagCleanup(r *PlannedRelease) {
+	last := r.Rollout.Steps[len(r.Rollout.Steps)-1].Audience
+	soak := d.s.Workstreams[r.Workstream].ReleaseSettings().cleanupSoak()
+	itemID := d.addFlagCleanupItem(r.Workstream, "release:"+r.ID, r.ID+"-flag-cleanup", r.Owner, r.Rollout.Flag, r.Rollout.OldPath,
+		fmt.Sprintf("Release %s (%s) reached %s on %s and soaked for %s. Remove flag %s and the old code path %s.",
+			r.ID, r.Name, last, r.RolledOutAt.UTC().Format(time.RFC3339), soak, r.Rollout.Flag, r.Rollout.OldPath))
+	d.emit(EvFlagCleanupFiled, flagCleanupFiled{ReleaseID: r.ID, ItemID: itemID})
+}
+
+func (d *decider) addFlagCleanupItem(workstream, source, ref, owner, flag, oldPath, intent string) string {
 	rank := 1
 	for _, it := range d.s.Items {
-		if it.Workstream == r.Workstream && it.Rank >= rank {
+		if it.Workstream == workstream && it.Rank >= rank {
 			rank = it.Rank + 1
 		}
 	}
 	itemID := d.nextItemID()
-	last := r.Rollout.Steps[len(r.Rollout.Steps)-1].Audience
-	soak := d.s.Workstreams[r.Workstream].ReleaseSettings().cleanupSoak()
 	d.emit(EvItemAdded, itemAdded{
-		Workstream: r.Workstream,
-		Source:     "release:" + r.ID,
-		ItemID:     itemID,
-		Ref:        r.ID + "-flag-cleanup",
-		Title:      fmt.Sprintf("Remove flag %s and the old path %s", r.Rollout.Flag, r.Rollout.OldPath),
-		Intent: fmt.Sprintf("Release %s (%s) reached %s on %s and soaked for %s. Remove flag %s and the old code path %s.",
-			r.ID, r.Name, last, r.RolledOutAt.UTC().Format(time.RFC3339), soak, r.Rollout.Flag, r.Rollout.OldPath),
-		Criteria:      []string{fmt.Sprintf("Flag %s is removed", r.Rollout.Flag), fmt.Sprintf("The old path %s is removed", r.Rollout.OldPath)},
+		Workstream:    workstream,
+		Source:        source,
+		ItemID:        itemID,
+		Ref:           ref,
+		Title:         fmt.Sprintf("Remove flag %s and the old path %s", flag, oldPath),
+		Intent:        intent,
+		Criteria:      []string{fmt.Sprintf("Flag %s is removed", flag), fmt.Sprintf("The old path %s is removed", oldPath)},
 		Labels:        []string{"flag-cleanup"},
-		Owner:         r.Owner,
+		Owner:         owner,
 		PredictedTier: 1,
 		Rank:          rank,
 	})
-	d.emit(EvFlagCleanupFiled, flagCleanupFiled{ReleaseID: r.ID, ItemID: itemID})
+	return itemID
 }
 
 func (s *State) applyPlannedRelease(e Event) error {
@@ -1251,7 +1261,7 @@ func (s *State) applyRollout(e Event, r *PlannedRelease, p rolloutStepReported) 
 		}
 		r.Status, r.SignedOffAt, r.SignedOffBy, r.SignoffNote, r.SignoffLink = PlannedReleaseDone, e.At, e.Actor, signed.Note, signed.Link
 	case EvPlannedReleaseAbandoned:
-		r.Status, r.Phase, r.WakeAt, r.HoldsRelease, r.CheckingSince = PlannedReleaseAbandoned, "", time.Time{}, false, time.Time{}
+		r.Status, r.Phase, r.WakeAt, r.HoldsRelease, r.CheckingSince, r.AbandonedAt = PlannedReleaseAbandoned, "", time.Time{}, false, time.Time{}, e.At
 	case EvFlagCleanupFiled:
 		var filed flagCleanupFiled
 		if err := json.Unmarshal(e.Data, &filed); err != nil {

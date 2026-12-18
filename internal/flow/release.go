@@ -28,6 +28,7 @@ type ReleaseSettings struct {
 	Finish             string `json:"finish,omitempty"`
 	RolloutPersonTiers string `json:"rollout_person_tiers,omitempty"`
 	CleanupSoak        string `json:"cleanup_soak,omitempty"`
+	CleanupToTop       bool   `json:"cleanup_to_top,omitempty"`
 	DeployRetryLimit   int    `json:"deploy_retry_limit"`
 	DeployAutoRunAgain bool   `json:"deploy_auto_run_again,omitempty"`
 }
@@ -52,6 +53,7 @@ type PartialReleaseSettings struct {
 	Finish             *string `json:"finish,omitempty"`
 	RolloutPersonTiers *string `json:"rollout_person_tiers,omitempty"`
 	CleanupSoak        *string `json:"cleanup_soak,omitempty"`
+	CleanupToTop       *bool   `json:"cleanup_to_top,omitempty"`
 	DeployRetryLimit   *int    `json:"deploy_retry_limit,omitempty"`
 	DeployAutoRunAgain *bool   `json:"deploy_auto_run_again,omitempty"`
 }

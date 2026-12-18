@@ -516,6 +516,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("POST /v1/items/{id}/deploy-done", command(func(r *http.Request, c call, req DeployDoneRequest) (flow.Result, error) {
 		return eng.RecordDeploy(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Link, req.Note)
 	}))
+	mux.HandleFunc("POST /v1/items/{id}/feature-flag-rolled-out", command(func(r *http.Request, c call, _ struct{}) (flow.Result, error) {
+		return eng.ReportFeatureFlagRolledOut(r.Context(), c.actor, c.requestID, r.PathValue("id"))
+	}))
 	mux.HandleFunc("GET /v1/items/{id}/release-history", s.releaseHistory)
 	registerRefine(mux, eng)
 	registerRunners(mux, eng)
