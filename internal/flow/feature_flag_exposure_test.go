@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -592,6 +593,107 @@ func TestRolloutExposureUnsummarisedReadAnsweredWaitIsAskedAgainLater(t *testing
 	x.wantNewExposureAsk(second.ID, "an hour after the second ask was answered")
 	if len(rolloutExposureAsks(h)) != 3 || h.openFlags() != 1 {
 		t.Fatalf("asks = %d with %d open, want a third ask only after the second was answered", len(rolloutExposureAsks(h)), h.openFlags())
+	}
+}
+
+// closeAskWithoutAnswer records the closure the engine writes when it closes an open ask without anyone answering it
+// (closeOpenFlags: an item parked, dropped or finished by hand): a flag_resolved event carrying the
+// closed_without_answer resolution. No command in this harness closes a release's deadline ask that way while the
+// step still waits, since the engine's own closers also end the step, so the event is appended to the log directly
+// and the engine reloaded from it.
+func (x *exposureRollout) closeAskWithoutAnswer(flagID, reason string) {
+	x.t.Helper()
+	h := x.h
+	data, err := json.Marshal(map[string]string{"flag_id": flagID, "answer": reason, "resolution": "closed_without_answer"})
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	if _, err := h.store.Append(ctx(), []flow.Event{{ID: "close-without-answer-" + flagID, Type: flow.EvFlagResolved, At: h.clock.Now(), Actor: "system", Data: data}}); err != nil {
+		x.t.Fatal(err)
+	}
+	h.eng = h.reload()
+	for _, f := range h.engFlags() {
+		if f.ID == flagID && (!f.Closed || f.Answer != reason) {
+			x.t.Fatalf("flag = %+v, want it closed by %q", f, reason)
+		}
+	}
+}
+
+func TestRolloutExposureAskClosedWithoutAnAnswerIsAskedAgainLater(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		start func(t *testing.T) *exposureRollout
+	}{
+		{"unsummarised read", func(t *testing.T) *exposureRollout {
+			x := startExposureRollout(t, true)
+			x.fake.states["new-checkout"] = "internal"
+			x.fake.foreign["new-checkout"] = true
+			x.runReads()
+			return x
+		}},
+		{"read stopped by a declined confirm", func(t *testing.T) *exposureRollout {
+			x := startExposureRolloutWith(t, flow.PartialFeatureFlagSettings{ExposureWait: new(true),
+				Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtRolloutStep), Environments: &[]string{"production"}, Confirm: new(true)}})
+			for _, f := range x.h.engFlags() {
+				if strings.Contains(f.Question, "Confirm feature_flag read") {
+					x.h.ok(x.h.eng.ResolveFlag(ctx(), "owner", "", f.ID, "no"))
+				}
+			}
+			x.runReads()
+			return x
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := tc.start(t)
+			h := x.h
+			x.wantWaiting("before the ask closes")
+			asks := rolloutExposureAsks(h)
+			if len(asks) != 1 || asks[0].Closed {
+				t.Fatalf("asks = %+v, want the one open deadline ask", asks)
+			}
+			reads := len(x.runs())
+			x.closeAskWithoutAnswer(asks[0].ID, "item parked")
+			x.wantWaiting("right after the ask closed")
+			closedAt := h.clock.Now()
+			r := h.release("REL1")
+			if !r.WakeAt.Equal(closedAt.Add(time.Hour)) {
+				t.Fatalf("release = %s wake %s, want a next check an hour after the ask closed (%s)", r.Phase, r.WakeAt, closedAt.Add(time.Hour))
+			}
+			if len(rolloutExposureAsks(h)) != 1 || h.openFlags() != 0 || len(x.runs()) != reads {
+				t.Fatalf("asks = %+v with %d open, %d runs, want no new ask and no new read yet", rolloutExposureAsks(h), h.openFlags(), len(x.runs()))
+			}
+			h.clock.advance(30 * time.Minute)
+			x.runReads()
+			x.wantWaiting("before the next check")
+			if len(rolloutExposureAsks(h)) != 1 || h.openFlags() != 0 || len(x.runs()) != reads {
+				t.Fatalf("asks = %d with %d open, %d runs, want nothing before the next check", len(rolloutExposureAsks(h)), h.openFlags(), len(x.runs()))
+			}
+			h.eng = h.reload()
+			if r := h.release("REL1"); !r.WakeAt.Equal(closedAt.Add(time.Hour)) {
+				t.Fatalf("wake after replay = %s, want %s", r.WakeAt, closedAt.Add(time.Hour))
+			}
+			h.clock.advance(30 * time.Minute)
+			second := x.wantNewExposureAsk(asks[0].ID, "an hour after the ask closed")
+			if second.Owner != "grace" || len(rolloutExposureAsks(h)) != 2 || h.openFlags() != 1 || len(x.runs()) != reads {
+				t.Fatalf("second ask = %+v, asks = %d, open = %d, runs = %d, want one new open ask to the release owner", second, len(rolloutExposureAsks(h)), h.openFlags(), len(x.runs()))
+			}
+			h.clock.advance(3 * time.Hour)
+			x.wantWaiting("while the second ask is open")
+			if len(rolloutExposureAsks(h)) != 2 || h.openFlags() != 1 {
+				t.Fatalf("asks = %d with %d open, want no ask while one is open", len(rolloutExposureAsks(h)), h.openFlags())
+			}
+			h.eng = h.reload()
+			x.wantWaiting("after replay with the second ask open")
+			if len(rolloutExposureAsks(h)) != 2 || h.openFlags() != 1 || h.release("REL1").ExposureFlag != second.ID {
+				t.Fatalf("asks = %d with %d open after replay, want the second ask still the only open one", len(rolloutExposureAsks(h)), h.openFlags())
+			}
+			x.closeAskWithoutAnswer(second.ID, "item parked")
+			h.clock.advance(time.Hour)
+			x.wantNewExposureAsk(second.ID, "an hour after the second ask closed")
+			if len(rolloutExposureAsks(h)) != 3 || h.openFlags() != 1 {
+				t.Fatalf("asks = %d with %d open, want a third ask only after the second closed", len(rolloutExposureAsks(h)), h.openFlags())
+			}
+		})
 	}
 }
 
