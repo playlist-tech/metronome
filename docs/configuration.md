@@ -2024,7 +2024,8 @@ five minutes after it reported, doubling with each retry up to an hour. A failed
 step raises no ask of its own. One hour after the step started waiting, or as soon as a read cannot be summarised,
 Metronome raises one ask to the release owner naming each environment's latest read and what it reported. Answer
 `wait` to keep waiting and reading, `advance` to start the step's observation window without a matching read, or
-`rollback` to record the step failed and pause the rollout so the plan's `rollback` can be applied. Only the release owner, a workstream owner or an
+`rollback` to record the step failed and pause the rollout so the plan's `rollback` can be applied. The ask records `answerer`
+`release_owner` ([SPEC.md section 5](../SPEC.md#5-humans-in-the-loop)), so only the release owner, a workstream owner or an
 instance operator can answer; an answer from anyone else is refused and the ask stays open. A `wait` answer, any
 other answer, and an ask that closes without one or times out each start a new one-hour deadline, and the ask is
 raised again when it passes, while reads carry on wherever one can run (a read stopped because its `read.confirm`
@@ -2055,7 +2056,7 @@ flag is fully rolled out and `release.cleanup_soak` has passed. Fully rolled out
 create: its planned release finishes its rollout, a `production` `read` reports `everyone` or `100%` (a later read of any other state resets the wait), or the owner
 or an instance operator says so with `POST /v1/items/ITEM/feature-flag-rolled-out`. `release.cleanup_to_top`
 puts it at the top of the Backlog when it becomes ready. If the work is dropped or its release abandoned first,
-the owner gets one ask: answer `clean up now` (only the owner or an operator can answer it; anyone else is refused), or anything else to keep the flag and leave the item on hold. See
+the owner gets one ask: answer `clean up now` (the ask records `answerer` `item_owner`, so only the owner or an operator can answer it; anyone else is refused), or anything else to keep the flag and leave the item on hold. See
 SPEC.md, "feature_flag cleanup lifecycle".
 
 An action the workstream has left off, an environment it has not listed, a
