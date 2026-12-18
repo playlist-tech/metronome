@@ -45,6 +45,7 @@ type Board struct {
 	ReviewReads  map[string]BoardReviewRead `json:"review_reads"`
 	Releases     []flow.BoardRelease        `json:"releases,omitempty"`
 	Blockers     []flow.SliceBlocker        `json:"blockers,omitempty"`
+	CycleTimes   *flow.CycleTimeCounts      `json:"cycle_time_counts,omitempty"`
 }
 
 func (b Board) ItemOwner(itemID string) string {
@@ -181,6 +182,8 @@ type RunProposeRequest struct {
 	Slices           []flow.SliceSpec    `json:"slices"`
 	Decisions        []flow.PlanDecision `json:"decisions,omitempty"`
 	Release          *flow.ReleaseChoice `json:"release,omitempty"`
+
+	FeatureFlag *flow.FeatureFlagDeclaration `json:"feature_flag,omitempty"`
 }
 
 type ReposRequest struct {
@@ -201,6 +204,8 @@ type ProposeRequest struct {
 	Decisions []flow.PlanDecision `json:"decisions,omitempty"`
 	Approver  string              `json:"approver"`
 	Release   *flow.ReleaseChoice `json:"release,omitempty"`
+
+	FeatureFlag *flow.FeatureFlagDeclaration `json:"feature_flag,omitempty"`
 }
 
 type ApproveRequest struct {
@@ -549,7 +554,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		return eng.ClaimPlan(r.Context(), c.actor, c.requestID, req.RunnerID, req.Workstream, req.ItemID)
 	}))
 	mux.HandleFunc("POST /v1/runs/{id}/propose", command(func(r *http.Request, c call, req RunProposeRequest) (flow.Result, error) {
-		return eng.ProposeRunPlanWithRelease(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.ItemID, req.Slices, req.Decisions, req.Release, req.RemoteTerminated)
+		return eng.ProposeRunPlanWithFeatureFlag(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.ItemID, req.Slices, req.Decisions, req.Release, req.FeatureFlag, req.RemoteTerminated)
 	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/repos", command(func(r *http.Request, c call, req ReposRequest) (flow.Result, error) {
 		return eng.SetWorkstreamRepos(r.Context(), c.actor, c.requestID, r.PathValue("name"), req.Repos)
@@ -765,7 +770,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		return eng.Unassign(r.Context(), c.actor, c.requestID, r.PathValue("id"))
 	}))
 	mux.HandleFunc("POST /v1/items/{id}/plan/propose", command(func(r *http.Request, c call, req ProposeRequest) (flow.Result, error) {
-		return eng.ProposePlanWithRelease(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Slices, req.Decisions, req.Approver, req.Release)
+		return eng.ProposePlanWithFeatureFlag(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Slices, req.Decisions, req.Approver, req.Release, req.FeatureFlag)
 	}))
 	mux.HandleFunc("POST /v1/items/{id}/plan/approve", command(func(r *http.Request, c call, req ApproveRequest) (flow.Result, error) {
 		revision, err := req.effectiveRevision()
@@ -1257,6 +1262,7 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 				b.ReviewReads[sl.ID] = note
 			}
 		}
+		b.CycleTimes = flow.CountCycleTimes(b.Slices)
 		for _, view := range b.Workstreams {
 			for _, blocker := range st.SliceBlockers(view.Name) {
 				if keptSlices[blocker.SliceID] {

@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -124,6 +125,13 @@ func TestServeTuningStoppedDispatcherWaitsForOtherRunsToDrain(t *testing.T) {
 }
 
 func TestServeStoredDispatcherTunesConcurrencyWithoutReclaim(t *testing.T) {
+	t.Run("prompt-reconcile", func(t *testing.T) { testStoredDispatcherTunesConcurrency(t, 0) })
+	// A slow stored-loop reconcile delays the lowered limit reaching the running loop; the test must
+	// wait for the loop to observe it rather than assume it applies when the set returns.
+	t.Run("slow-reconcile", func(t *testing.T) { testStoredDispatcherTunesConcurrency(t, time.Second) })
+}
+
+func testStoredDispatcherTunesConcurrency(t *testing.T, reconcileDelay time.Duration) {
 	dir := t.TempDir()
 	status := []string{"sh", "-ec", `printf '.\n' >> "$1/$METRONOME_RUN_ID.polls"
  if [ -f "$1/$METRONOME_RUN_ID.done" ]; then
@@ -131,6 +139,13 @@ func TestServeStoredDispatcherTunesConcurrencyWithoutReclaim(t *testing.T) {
  printf '%s\n' succeeded
  else printf '%s\n' running; fi`, "sh", dir}
 	data := remoteRestartConfig(dir, "stored", "5ms", "true", 1, status)
+	// Installed before the service starts so the hook is restored only after the service has stopped.
+	var slow atomic.Bool
+	t.Cleanup(cli.SetBeforeStoredReconcileHook(func(context.Context) {
+		if slow.CompareAndSwap(true, false) {
+			time.Sleep(reconcileDelay)
+		}
+	}))
 	client, logs, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -172,7 +187,17 @@ func TestServeStoredDispatcherTunesConcurrencyWithoutReclaim(t *testing.T) {
 	waitFor(t, func() bool {
 		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].EverySeconds == 60
 	})
-	set(flow.DispatcherPatch{Concurrency: new(1)}, []string{"R1", "R2", "R3"})
+	slow.Store(reconcileDelay > 0)
+	// The lowered limit reaches the running loop asynchronously, through the stored-loop reconcile that
+	// also publishes every_seconds. Changing every in the same set and waiting for the board to report it
+	// proves the loop's tuning holds concurrency 1 before any run finishes and frees a slot.
+	set(flow.DispatcherPatch{Concurrency: new(1), SourcePatch: flow.SourcePatch{Every: new("2m")}}, []string{"R1", "R2", "R3"})
+	waitFor(t, func() bool {
+		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].EverySeconds == 120
+	})
+	if got := submitted(); len(got) != 3 {
+		t.Fatalf("claimed above lowered limit: %v", got)
+	}
 	for _, id := range []string{"R1", "R2"} {
 		writeServeConfig(t, filepath.Join(dir, id+".done"), "")
 		waitFor(t, func() bool { return remoteRestartRun(t, client, id).Closed })

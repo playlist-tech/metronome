@@ -706,19 +706,19 @@ func TestPollNotesBranchRepoMismatchAndContinues(t *testing.T) {
 		flow.SliceSpec{Title: "First", Repo: "acme/app"},
 		flow.SliceSpec{Title: "Second", Repo: "acme/app"})
 	before := slice(t, eng)
-	source := &discoverySource{lookup: func(repo, branch string) (*github.PullRequest, error) {
+	source := &readableDiscoverySource{presence: github.BranchPresent, discoverySource: &discoverySource{lookup: func(repo, branch string) (*github.PullRequest, error) {
 		if branch == before.Branch {
 			return nil, &github.BranchRepoMismatchError{Repo: repo, Branch: branch, Found: []string{"acme/renamed"}}
 		}
 		return &github.PullRequest{Snapshot: github.Snapshot{Repo: repo, Number: 8, HeadSHA: "abc", State: github.PROpen}}, nil
-	}}
+	}}}
 	_, poll := discoveryPoll(t, eng, source)
 	res := poll()
 	wantRecorded(t, res, "pr-opened")
 	if len(res.Errors) != 0 || len(res.Notes) != 1 || !strings.Contains(res.Notes[0], "I1.1: ") ||
 		!strings.Contains(res.Notes[0], "acme/renamed") || !reflect.DeepEqual(slice(t, eng), before) ||
-		res.Recorded[0].Request.SliceID != "I1.2" || len(source.discovered) != 2 {
-		t.Fatal(res, source.discovered, slice(t, eng))
+		res.Recorded[0].Request.SliceID != "I1.2" || len(source.discovered) != 2 || !slices.Equal(source.reads, []string{"acme/app " + before.Branch}) {
+		t.Fatal(res, source.discovered, source.reads, slice(t, eng))
 	}
 }
 
@@ -2945,7 +2945,7 @@ func TestPollLeavesASliceWithoutAPRWhenBranchDiscoveryFindsOnlyAStaleMerge(t *te
 	eng := discoveryEngine(t, flow.SliceSpec{Title: "Example", Repo: "acme/app"})
 	before := slice(t, eng)
 	stale := &github.StaleBranchPRError{Repo: "acme/app", Branch: before.Branch, Stale: []github.StalePR{{Number: 7, Reason: "merged long ago"}}}
-	source := &discoverySource{lookup: func(_, _ string) (*github.PullRequest, error) { return nil, stale }}
+	source := &readableDiscoverySource{presence: github.BranchPresent, discoverySource: &discoverySource{lookup: func(_, _ string) (*github.PullRequest, error) { return nil, stale }}}
 	transport, poll := discoveryPoll(t, eng, source)
 	status, usage := discoveryItemState(eng)
 	res := poll()
@@ -2959,6 +2959,9 @@ func TestPollLeavesASliceWithoutAPRWhenBranchDiscoveryFindsOnlyAStaleMerge(t *te
 		t.Fatal(afterStatus, afterUsage)
 	}
 	_ = transport
+	if !slices.Equal(source.reads, []string{"acme/app " + before.Branch}) {
+		t.Fatalf("the stale merge kept the submitted branch from being checked: %v", source.reads)
+	}
 	if len(source.scopes) != 1 || !source.scopes[0].Since.Equal(before.ClaimedAt()) || source.scopes[0].Since.IsZero() {
 		t.Fatalf("discovery was not scoped to the claim time: %+v", source.scopes)
 	}

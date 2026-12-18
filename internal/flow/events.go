@@ -235,6 +235,8 @@ type planProposed struct {
 	Decisions []PlanDecision `json:"decisions,omitempty"`
 	Approver  string         `json:"approver"`
 	Source    string         `json:"source,omitempty"`
+
+	FeatureFlag *FeatureFlagDeclaration `json:"feature_flag,omitempty"`
 }
 
 type planApproved struct {
@@ -490,6 +492,8 @@ func (s *State) apply(e Event) error {
 		return s.applyFeatureFlagRun(e)
 	case EvFeatureFlagCleanupFiled, EvFeatureFlagRolledOut, EvFeatureFlagCleanupAsked, EvFeatureFlagCleanupReady:
 		return s.applyFeatureFlagCleanup(e)
+	case EvFeatureFlagRecorded:
+		return s.applyFeatureFlagRecorded(e)
 	case EvTriageAskRecorded, EvTriageAskCleared:
 		return s.applyTriageAsk(e)
 	case EvReviewHoldRecorded, EvReviewHoldCleared:
@@ -934,6 +938,7 @@ func (s *State) apply(e Event) error {
 		it.ProposalSkill = p.Skill
 		it.Proposal, it.Approver = p.Slices, p.Approver
 		it.ProposalDecisions = p.Decisions
+		it.ProposedFeatureFlag = p.FeatureFlag
 		if p.Source == proposalImported {
 			it.importOffered = slices.Clone(p.Slices)
 		}
@@ -1052,7 +1057,7 @@ func (s *State) apply(e Event) error {
 		it.ApprovalOverrides = nil
 		it.ProposalSource, it.HandProposer, it.ProposalRunner = "", "", ""
 		it.ProposedBy, it.ProposalRun = "", ""
-		it.ProposedRelease = nil
+		it.ProposedRelease, it.ProposedFeatureFlag = nil, nil
 		it.SendBacks = append(it.SendBacks, SendBack{Revision: it.ProposalRevision, Kind: SendBackDeclined, Reason: p.Reason, By: e.Actor, At: e.At, CriteriaRevision: p.CriteriaRevision})
 		it.PlanSentBack, it.SendBackReason = true, p.Reason
 		it.SendBackReasonStale = false
@@ -1128,7 +1133,7 @@ func (s *State) apply(e Event) error {
 			sl.PendingCriteriaSync = nil
 		}
 		it.Status, it.HoldsPlan, it.Proposal = ItemDropped, false, nil
-		it.ProposedRelease = nil
+		it.ProposedRelease, it.ProposedFeatureFlag = nil, nil
 		it.Finish = &ItemFinish{At: e.At, How: FinishDropped, By: e.Actor}
 		it.ProposalDecisions = nil
 		it.ProposalSkill = nil
@@ -1155,7 +1160,7 @@ func (s *State) apply(e Event) error {
 			}
 		}
 		it.Status, it.HoldsPlan, it.Front, it.Proposal = ItemReady, false, true, nil
-		it.ProposedRelease = nil
+		it.ProposedRelease, it.ProposedFeatureFlag = nil, nil
 		it.ProposalDecisions = nil
 		it.ProposalSkill = nil
 		it.ApprovedRevision = 0
@@ -2249,7 +2254,7 @@ func (s *State) apply(e Event) error {
 		}
 		it.Status, it.HoldsPlan, it.HoldsRelease, it.SliceReleaseSlot = ItemDropped, false, false, false
 		it.HoldsRefine, it.RefineRunID = false, ""
-		it.ProposedRelease = nil
+		it.ProposedRelease, it.ProposedFeatureFlag = nil, nil
 		it.Finish = &ItemFinish{At: e.At, How: FinishDropped, By: e.Actor, Reason: p.Reason}
 		it.ReleaseSignoff, it.ReleaseFailure, it.ReleaseWake = "", "", time.Time{}
 		it.ReleaseVerified = false

@@ -21,28 +21,6 @@ const (
 
 // FeatureFlagRun is one action queued at one occurrence of its workflow point; it runs at most once.
 type FeatureFlagRun struct {
-	ID             string              `json:"id"`
-	Workstream     string              `json:"workstream"`
-	ItemID         string              `json:"item_id"`
-	Point          string              `json:"point"`
-	Occurrence     string              `json:"occurrence"`
-	Request        FeatureFlagRequest  `json:"request"`
-	ConfirmFlag    string              `json:"confirm_flag,omitempty"`
-	DependentsWait bool                `json:"dependents_wait,omitempty"`
-	QueuedBy       string              `json:"queued_by"`
-	QueuedAt       time.Time           `json:"queued_at"`
-	Provider       string              `json:"provider,omitempty"`
-	Result         *FeatureFlagResult  `json:"result,omitempty"`
-	ConfirmedBy    string              `json:"confirmed_by,omitempty"`
-	Refused        string              `json:"refused,omitempty"`
-	ReportedBy     string              `json:"reported_by,omitempty"`
-	ReportedAt     time.Time           `json:"reported_at,omitzero"`
-	FailureFlag    string              `json:"failure_flag,omitempty"`
-	StepFlag       string              `json:"step_flag,omitempty"`
-	Cleanup        *FeatureFlagCleanup `json:"cleanup,omitempty"`
-}
-
-type featureFlagQueued struct {
 	ID             string             `json:"id"`
 	Workstream     string             `json:"workstream"`
 	ItemID         string             `json:"item_id"`
@@ -51,6 +29,31 @@ type featureFlagQueued struct {
 	Request        FeatureFlagRequest `json:"request"`
 	ConfirmFlag    string             `json:"confirm_flag,omitempty"`
 	DependentsWait bool               `json:"dependents_wait,omitempty"`
+	// DeclaredProject marks a Request.Project the plan named; any other run takes the provider's project when it runs.
+	DeclaredProject bool                `json:"declared_project,omitempty"`
+	QueuedBy        string              `json:"queued_by"`
+	QueuedAt        time.Time           `json:"queued_at"`
+	Provider        string              `json:"provider,omitempty"`
+	Result          *FeatureFlagResult  `json:"result,omitempty"`
+	ConfirmedBy     string              `json:"confirmed_by,omitempty"`
+	Refused         string              `json:"refused,omitempty"`
+	ReportedBy      string              `json:"reported_by,omitempty"`
+	ReportedAt      time.Time           `json:"reported_at,omitzero"`
+	FailureFlag     string              `json:"failure_flag,omitempty"`
+	StepFlag        string              `json:"step_flag,omitempty"`
+	Cleanup         *FeatureFlagCleanup `json:"cleanup,omitempty"`
+}
+
+type featureFlagQueued struct {
+	ID              string             `json:"id"`
+	Workstream      string             `json:"workstream"`
+	ItemID          string             `json:"item_id"`
+	Point           string             `json:"point"`
+	Occurrence      string             `json:"occurrence"`
+	Request         FeatureFlagRequest `json:"request"`
+	ConfirmFlag     string             `json:"confirm_flag,omitempty"`
+	DependentsWait  bool               `json:"dependents_wait,omitempty"`
+	DeclaredProject bool               `json:"declared_project,omitempty"`
 }
 
 type featureFlagReported struct {
@@ -74,6 +77,30 @@ func (s *State) plannedReleaseOf(it *Item) *PlannedRelease {
 	for _, r := range s.sortedPlannedReleases() {
 		if r.member(it.ID) != nil {
 			return r
+		}
+	}
+	return nil
+}
+
+// plannedReleaseOf is the item's planned release, including one it joins, or that is created with it, in this decision.
+func (d *decider) plannedReleaseOf(it *Item) *PlannedRelease {
+	if r := d.s.plannedReleaseOf(it); r != nil {
+		return r
+	}
+	for _, ev := range d.events {
+		switch ev.Type {
+		case EvPlannedReleaseJoined:
+			var p plannedReleaseJoined
+			if json.Unmarshal(ev.Data, &p) == nil && p.ItemID == it.ID {
+				if r := d.s.PlannedReleases[p.ReleaseID]; r != nil {
+					return r
+				}
+			}
+		case EvPlannedReleaseCreated:
+			var p plannedReleaseCreated
+			if json.Unmarshal(ev.Data, &p) == nil && slices.ContainsFunc(p.Members, func(m ReleaseMember) bool { return m.ItemID == it.ID }) {
+				return &PlannedRelease{ID: p.ReleaseID, Workstream: p.Workstream, Rollout: p.Rollout}
+			}
 		}
 	}
 	return nil
@@ -232,12 +259,18 @@ func (d *decider) queueFeatureFlags() {
 			key = it.Rollout.Flag
 		}
 		if r == nil {
-			r = d.s.plannedReleaseOf(it)
+			r = d.plannedReleaseOf(it)
 		} else if point.point != FeatureFlagAtCleanupDeployed {
 			scope = r.ID
 		}
 		if r != nil && r.Rollout != nil && (key == "" || scope == r.ID || point.point == FeatureFlagAtCleanupDeployed) {
 			key = r.Rollout.Flag
+		}
+		// The item's own rollout flag comes first, then its planned release's; only an item with neither uses the
+		// key its feature_flag records.
+		declared := d.featureFlagOf(it)
+		if key == "" && declared != nil {
+			key = declared.Key
 		}
 		if key == "" {
 			continue
@@ -254,14 +287,20 @@ func (d *decider) queueFeatureFlags() {
 					continue
 				}
 				queued[idempotency] = true
-				request := FeatureFlagRequest{Action: action, IdempotencyKey: idempotency, Key: key, Project: publisher.Params["project"], Environment: environment}
+				// Only a project the plan named is stored; without one the action takes the provider's project when it
+				// runs, so re-binding the provider's project never strands an action already queued.
+				request := FeatureFlagRequest{Action: action, IdempotencyKey: idempotency, Key: key, Environment: environment}
+				declaredProject := declared != nil && declared.Key == key && declared.Project != ""
+				if declaredProject {
+					request.Project = declared.Project
+				}
 				if action == FeatureFlagChange {
 					request.Change = &FeatureFlagChangeSpec{On: new(true)}
 				}
 				if action == FeatureFlagCreate && it.Rollout != nil && it.Rollout.Flag == key {
 					request.Variations = slices.Clone(it.Rollout.Variations)
 				}
-				p := featureFlagQueued{ID: fmt.Sprintf("FF%d", len(d.s.FeatureFlagRuns)+len(queued)), Workstream: it.Workstream, ItemID: it.ID, Point: point.point, Occurrence: point.occurrence, Request: request, DependentsWait: setting.DependentsWait}
+				p := featureFlagQueued{ID: fmt.Sprintf("FF%d", len(d.s.FeatureFlagRuns)+len(queued)), Workstream: it.Workstream, ItemID: it.ID, Point: point.point, Occurrence: point.occurrence, Request: request, DependentsWait: setting.DependentsWait, DeclaredProject: declaredProject}
 				if ws.featureFlagConfirm(action, environment) {
 					p.ConfirmFlag = d.raiseFlagUntil(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, fmt.Sprintf(
 						"Confirm feature_flag %s of %s in %s (%s, %s) before the provider is called. Answer %s to run it; any other answer stops it.", action, key, environment, point.point, point.occurrence, FeatureFlagConfirmAnswer), time.Time{})
@@ -423,7 +462,9 @@ func (e *Engine) RunFeatureFlags(ctx context.Context, actor, workstream string, 
 				continue
 			}
 			if by, stopped, waiting := s.featureFlagConfirmation(r); !waiting {
-				ready = append(ready, featureFlagReady{run: *r, refusal: ws.featureFlagRefusal(provider.Name, r.Request), confirmedBy: by, stopped: stopped})
+				next := featureFlagReady{run: *r, confirmedBy: by, stopped: stopped}
+				next.run.Request, next.refusal = ws.featureFlagRunRequest(provider.Name, *r)
+				ready = append(ready, next)
 			}
 		}
 	})
@@ -438,7 +479,7 @@ func (e *Engine) RunFeatureFlags(ctx context.Context, actor, workstream string, 
 			skip = true
 		} else {
 			if ws := e.state.Workstreams[workstream]; ws != nil {
-				next.refusal = ws.featureFlagRefusal(provider.Name, next.run.Request)
+				next.run.Request, next.refusal = ws.featureFlagRunRequest(provider.Name, *current)
 			}
 			if c := next.run.Request.Change; next.refusal == "" && audiencesErr != nil && c != nil && c.Audience != "" {
 				next.refusal = fmt.Sprintf("feature_flag provider %s audiences setting is unreadable: %v", provider.Name, audiencesErr)
@@ -554,7 +595,7 @@ func (s *State) applyFeatureFlagRun(e Event) error {
 			return errUnknown("item", p.ItemID)
 		}
 		s.FeatureFlagRuns[p.ID] = &FeatureFlagRun{ID: p.ID, Workstream: p.Workstream, ItemID: p.ItemID, Point: p.Point, Occurrence: p.Occurrence, Request: p.Request,
-			ConfirmFlag: p.ConfirmFlag, DependentsWait: p.DependentsWait, QueuedBy: e.Actor, QueuedAt: e.At}
+			ConfirmFlag: p.ConfirmFlag, DependentsWait: p.DependentsWait, DeclaredProject: p.DeclaredProject, QueuedBy: e.Actor, QueuedAt: e.At}
 	case EvFeatureFlagReported:
 		var p featureFlagReported
 		if err := json.Unmarshal(e.Data, &p); err != nil {
@@ -566,6 +607,7 @@ func (s *State) applyFeatureFlagRun(e Event) error {
 		}
 		result := p.Result
 		run.Result, run.Provider, run.ConfirmedBy, run.FailureFlag, run.StepFlag, run.Refused, run.ReportedBy, run.ReportedAt = &result, p.Provider, p.ConfirmedBy, p.FailureFlag, p.StepFlag, p.Refused, e.Actor, e.At
+		s.updateFeatureFlagRecords(run, e)
 	}
 	return nil
 }
