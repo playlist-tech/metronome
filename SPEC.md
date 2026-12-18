@@ -213,6 +213,16 @@ merge requirement.
   with authored slices exactly as `plan start` would, recorded as a `plan_started` event by `metronome` with reason `plan_auto_start`. It never
   starts an item with an open ask, an item assigned to a runner, an item naming PRs, a `started` item, an item
   whose owner lacks a workstream role under sign-in, or anything while Plan is full.
+- Invalid-plan refusals are stored facts. When the tracker refuses a proposal sent through an open planning run
+  as invalid plan content (no slices, a slice without a title or repo, a repo outside the workstream's repos, a bad
+  or cyclic `after`, or `after_items` naming a PR, slice, item ID or out-of-workstream item), it records a
+  forward-only `plan_refused {run_id, item_id, message}` event carrying the refusal message verbatim, redacted like
+  a give-up reason, and the run holds it as `Run.InvalidPlan`. Retrying the same request ID returns the same
+  refusal. A hand proposal has no run and records nothing. `Item.InvalidPlanStreak` counts consecutive planning
+  runs on the item that closed carrying that fact; a `proposed` close resets it, and any other close (released,
+  lease expired, a runner give-up, a refusal of decisions, release or feature_flag) neither adds to nor resets it.
+  The fact is never inferred from `give_up_reason` text, so logs written before it replay with no fact and a zero
+  streak. Nothing holds or stops work on the streak yet.
 - A proposal can carry up to 10 open decisions alongside its slices. Each has a question, an assumed answer,
   optional options (up to 10), and optional `affects` listing distinct 1-based positions of slices that depend
   on the answer. The question, assumption and option text each have a 2000-rune limit and cannot be blank.
@@ -4176,7 +4186,8 @@ cancelled remote task records its cancel note. When the service refuses a refine
 forbidden), a plan proposal, a release report or an ask raised through the run as invalid, the wrapper records
 the kind of refusal (`refused refine decision`, `invalid refine decision`, `invalid plan`, `invalid release
 report` or `invalid ask`), a colon and the service's message, so the next refine brief's `history.give_up_reason`
-says why. No new event or stored field carries it. The refine brief also states the owner rule: keep the owner
+says why. No new event or stored field carries that text; an invalid plan refusal is recorded separately by the
+tracker as the run's `invalid_plan` fact (section 2.2), and only that fact counts toward the invalid-plan streak. The refine brief also states the owner rule: keep the owner
 unless there is a reason to change it, a new owner needs a workstream role (collaborator, owner or operator), and
 it is written in the same form as the item's current owner. An automatic reason never keeps a run open: it is collapsed to
 one line, redacted (GitHub credentials, run tokens and the wrapper's known secrets become `[redacted]`) and

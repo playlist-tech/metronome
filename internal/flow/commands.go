@@ -941,6 +941,14 @@ func (d *decider) validateProposal(it *Item, slices []SliceSpec) error {
 	return nil
 }
 
+func (d *decider) refuseInvalidPlan(r *Run, err error) error {
+	var refusal *Error
+	if errors.As(err, &refusal) && refusal.Code == CodeInvalid {
+		d.invalidPlan = &planRefused{RunID: r.ID, ItemID: r.ItemID, Message: redactGiveUpReason(refusal.Message)}
+	}
+	return err
+}
+
 func validateSpecs(slices []SliceSpec) error {
 	if len(slices) == 0 {
 		return fail(CodeInvalid, "a plan needs at least one slice")

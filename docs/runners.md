@@ -2113,6 +2113,18 @@ with `…`; the run ID and failure counts always stay visible. A failed run with
 messages without `; gave up: ...`. The reason does not change which runs count as failures, the failure limit or
 the backoff between claims.
 
+When the service refuses a plan sent through a planning run as invalid plan content (no slices, a slice without a
+title or repo, a repo outside the workstream's repos, an `after` position out of range or in a cycle, or
+`after_items` naming a pull request, slice, item ID or an item outside the workstream), it records that refusal as a
+fact on the run rather than leaving it to be read back from the `invalid plan:` give-up text: the run's
+`invalid_plan` holds the service's refusal message (redacted like a give-up reason), and the item's
+`invalid_plan_streak` counts consecutive planning runs on that item that closed after such a refusal. A run whose
+proposal is later accepted (`proposed`) resets the streak to zero. A run that closes for any other cause, such as
+`released` or `lease_expired` with no content refusal, a runner give-up whose reason merely starts with
+`invalid plan:`, or a refusal of something other than the slices (a decision, release or feature_flag), neither
+adds to nor resets it. Dispatch failure accounting does not read the fact yet: a refused plan is still a drop
+and counts toward `--max-failures` as before.
+
 For a dispatched run's real nonzero exit, loop health can show the last non-blank stderr line. Redaction
 checks the whole line and omits it if it contains a secret. The displayed diagnostic is at most 160 runes,
 including any truncation ellipsis, and leaves room for a recorded give-up reason. It is visible to anonymous board readers when anonymous reads are on.
@@ -2491,6 +2503,9 @@ If blocked, use `metronome ask --run` and exit zero after the ask succeeds, or w
 `METRONOME_ASK_FILE` and exit zero; either way the run closes as flagged.
 Without an ask or a proposal, empty output or a nonzero exit drops the run, recording why as its
 `give_up_reason` with `act_next` `runner`.
+When the service refuses the plan as invalid plan content, the wrapper drops the run with an `invalid plan:`
+give-up reason as before, and the service has already recorded the refusal itself as the run's `invalid_plan`
+fact; nothing parses the give-up text. See [Dispatch](#dispatch) for the streak this feeds.
 
 ### `execute`
 

@@ -509,6 +509,8 @@ func (s *State) apply(e Event) error {
 		return s.applyPromotionFailure(e)
 	case EvTickRequestBound:
 		return nil
+	case EvPlanRefused:
+		return s.applyPlanRefused(e)
 	case EvPlanDecided, EvAmendQueued, EvAmendStarted, EvAmendProposed, EvAmendApproved, EvAmendDeclined, EvAmendParked, EvAmendParkedHeld, EvAmendCancelled:
 		return s.applyAmend(e)
 	case EvActionProposed, EvActionConfirmed, EvActionClosed:
@@ -1472,6 +1474,7 @@ func (s *State) apply(e Event) error {
 		if p.Reason == CloseReleased || p.Reason == CloseLeaseExpired {
 			r.GiveUpReason, r.ActNext = redactGiveUpReason(p.GiveUpReason), p.ActNext
 		}
+		s.countInvalidPlanStreak(r, p.Reason)
 		if r.Stage == "deploy" {
 			if err := s.applyDeployRunClosed(r, p.Reason, p.Interrupted); err != nil {
 				return err

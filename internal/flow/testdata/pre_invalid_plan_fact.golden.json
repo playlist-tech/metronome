@@ -1,0 +1,85 @@
+{
+  "workstreams": {
+    "default": {
+      "name": "default"
+    }
+  },
+  "items": {
+    "I1": {
+      "criteria_revision": 0,
+      "plan_confirmed_tier": false,
+      "last_plan_run_id": "R3",
+      "plan_resume": "dropped",
+      "plan_stalled_at": "2026-11-26T09:05:00Z",
+      "pr_check": 1,
+      "workstream": "default",
+      "id": "I1",
+      "ref": "ACME-1",
+      "title": "item 1",
+      "intent": "",
+      "labels": [],
+      "owner": "pat",
+      "source_owner": "pat",
+      "value": 0,
+      "predicted_tier": 2,
+      "confirmed_tier": 0,
+      "rank": 1,
+      "status": "planning",
+      "holds_plan": true,
+      "holds_release": false,
+      "front": false,
+      "slices": [],
+      "added_at": "2026-11-26T09:00:00Z"
+    }
+  },
+  "slices": {},
+  "runs": {
+    "R1": {
+      "bundle_hash": "sha256:0b0e4df8d2b8b8f092165d3c484816a386558e5e0a5214f0ae6b566511c8c407",
+      "criteria_revision": 0,
+      "stage": "plan",
+      "item_id": "I1",
+      "id": "R1",
+      "slice_id": "",
+      "runner_id": "laptop",
+      "started_at": "2026-11-26T09:00:00Z",
+      "lease_until": "2026-11-26T09:15:00Z",
+      "closed": true,
+      "closed_reason": "released",
+      "give_up_reason": "invalid plan: item ACME-1 lists after ACME-9, which is not a reference to any item Metronome holds; after_items accepts only an item's reference as shown on the board, e.g. owner/repo#123",
+      "act_next": "runner"
+    },
+    "R2": {
+      "bundle_hash": "sha256:0b0e4df8d2b8b8f092165d3c484816a386558e5e0a5214f0ae6b566511c8c407",
+      "criteria_revision": 0,
+      "stage": "plan",
+      "item_id": "I1",
+      "id": "R2",
+      "slice_id": "",
+      "runner_id": "laptop",
+      "started_at": "2026-11-26T09:02:00Z",
+      "lease_until": "2026-11-26T09:17:00Z",
+      "closed": true,
+      "closed_reason": "released",
+      "give_up_reason": "invalid plan: slices 1 and 2 wait on each other in a cycle; after must not loop",
+      "act_next": "runner"
+    },
+    "R3": {
+      "bundle_hash": "sha256:0b0e4df8d2b8b8f092165d3c484816a386558e5e0a5214f0ae6b566511c8c407",
+      "criteria_revision": 0,
+      "stage": "plan",
+      "item_id": "I1",
+      "id": "R3",
+      "slice_id": "",
+      "runner_id": "laptop",
+      "started_at": "2026-11-26T09:04:00Z",
+      "lease_until": "2026-11-26T09:19:00Z",
+      "closed": true,
+      "closed_reason": "released",
+      "give_up_reason": "invalid plan: slice 1 needs a title and a repo",
+      "act_next": "runner"
+    }
+  },
+  "flags": {},
+  "handoffs": {}
+}

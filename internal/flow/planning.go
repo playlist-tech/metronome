@@ -451,7 +451,7 @@ func (e *Engine) ProposeRunPlanWithFeatureFlag(ctx context.Context, actor, reque
 			}
 		}
 		if err := d.validateProposal(it, specs); err != nil {
-			return err
+			return d.refuseInvalidPlan(r, err)
 		}
 		if err := validateDecisions(decisions, len(specs)); err != nil {
 			return err
@@ -462,7 +462,7 @@ func (e *Engine) ProposeRunPlanWithFeatureFlag(ctx context.Context, actor, reque
 		allowed := d.s.Workstreams[it.Workstream].Repos
 		for _, spec := range specs {
 			if !planRepoPattern.MatchString(spec.Repo) || (len(allowed) > 0 && !slices.Contains(allowed, strings.ToLower(spec.Repo))) {
-				return fail(CodeInvalid, "repo %q is invalid or not in allowed repos %v", spec.Repo, allowed)
+				return d.refuseInvalidPlan(r, fail(CodeInvalid, "repo %q is invalid or not in allowed repos %v", spec.Repo, allowed))
 			}
 		}
 		d.emit(EvRunClosed, runClosed{RunID: r.ID, Reason: CloseProposed, RemoteTerminated: confirmedDispatcherTermination(ctx, r, remoteTerminated, true)})

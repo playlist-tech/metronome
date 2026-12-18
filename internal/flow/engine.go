@@ -477,6 +477,9 @@ func (e *Engine) executeScoped(ctx context.Context, actor, requestID, management
 			}
 			return Result{}, fail(CodeConflict, "request ID %s was used for a different command", requestID)
 		}
+		if refusal := invalidPlanReplay(prior); refusal != nil {
+			return Result{}, refusal
+		}
 		return Result{Events: prior, Duplicate: true, ProposalID: proposalID, Dispatcher: dispatcherChangeFrom(prior)}, nil
 	}
 	if lifetimeErr != nil {
@@ -506,6 +509,9 @@ func (e *Engine) executeScoped(ctx context.Context, actor, requestID, management
 	d.runGrant = grant
 	d.holdRelease = ctx.Value(instanceConfigKey{}) == true
 	if err := fn(d); err != nil {
+		if d.invalidPlan != nil {
+			return e.commitInvalidPlan(ctx, d, err)
+		}
 		return Result{}, err
 	}
 	return e.commitThenAutoStart(ctx, d)
@@ -662,6 +668,7 @@ type decider struct {
 	runToken            string
 	runGrant            RunGrant
 	proposalID          string
+	invalidPlan         *planRefused
 
 	closedFlags    map[string]bool
 	gateEvents     map[int]bool

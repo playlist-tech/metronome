@@ -431,7 +431,7 @@ func renameFieldClassification() map[string]string {
 			ItemFinish.Reason ItemFinish.SignoffLink Item.FinishSignoffLink PlannedRelease.SignoffLink
 			Slice.Title SliceSpec.Criteria[] SliceSpec.Notes SliceSpec.Title
 			PartialReviewSettings.Command PartialReviewSettings.PRFooter PartialReviewSettings.ReplyFooter ReviewSettings.Command
-			ReviewSettings.PRFooter ReviewSettings.ReplyFooter Run.LastNote Run.GiveUpReason
+			ReviewSettings.PRFooter ReviewSettings.ReplyFooter Run.LastNote Run.GiveUpReason Run.InvalidPlan
 			SliceHistory.GiveUpReason PlanHistory.GiveUpReason RefineHistory.GiveUpReason
 			slackAskOwner.postedTitle slackAskOwner.fallbackTitle
 			PlannedRelease.Name PlannedRelease.Hypothesis PlannedRelease.SignoffNote PlannedRelease.Rollout{struct} PlannedRelease.Results[]{struct}
