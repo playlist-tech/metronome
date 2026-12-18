@@ -10,6 +10,7 @@ import { boardURL } from './route';
 import type { Selection } from './route';
 import type { Blocker } from './syntheticBoard';
 import type { Tone } from './theme';
+import { CycleTimeView } from './CycleTime';
 
 export function statusText(status: string) {
   return status.replaceAll('_', ' ');
@@ -259,6 +260,7 @@ export function ItemCard({ item, slice, lookup, selection, changes }: {
           {runs.map(({ run, state }) => <RunView key={run.id} {...{ run, state, now }} leaseSeconds={lookup.leaseSeconds} />)}
           {!slice && item.release_wait && <Typography variant="body2" className="release-wait">{item.release_wait.text}</Typography>}
           {slice?.merge_ask && !slice.merge_hold && <Typography variant="body2">for @{slice.merge_ask.owner}</Typography>}
+          {slice && slice.status !== 'dropped' && <CycleTimeView id={slice.id} cycle={slice.cycle_time} />}
           {chips.length > 0 && <Stack direction="row" gap={0.75} flexWrap="wrap" mt={1}>
             {chips.map(({ label, tone }) => <Chip key={label} data-tone={tone} label={label} size="small" />)}
           </Stack>}

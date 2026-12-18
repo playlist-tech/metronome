@@ -1,6 +1,8 @@
 package api_test
 
 import (
+	"github.com/jystringfellow/metronome/internal/store"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
@@ -452,4 +454,133 @@ func TestBoardPageStagesSyntheticSliceCardShowsItsBlocker(t *testing.T) {
 	page.open("/?workstream=default&fill=1")
 	page.waitFor(`document.querySelector('[data-synthetic-label]') && [...document.querySelectorAll('[data-stage="execute"] [data-blocker]')].some(node =>
 		node.textContent.startsWith('blocked by slice ') && node.textContent.includes(' · waiting for its run to finish · owner ') && node.textContent.endsWith(' ago · 1 slice waits behind it'))`)
+}
+
+func boardStagesCycleTimeEngine(t *testing.T) (*flow.Engine, *store.Memory) {
+	t.Helper()
+	now := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	cfg := operatedConfig()
+	cfg.Lease = time.Hour
+	storage := store.NewMemory()
+	eng, err := flow.NewEngine(t.Context(), cfg, storage, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(api.Handler(eng))
+	t.Cleanup(server.Close)
+	client := api.Client{BaseURL: server.URL, HTTP: server.Client(), Actor: "github"}
+	post := func(path string, body any) {
+		t.Helper()
+		var result flow.Result
+		if err := client.Post(t.Context(), path, "", body, &result); err != nil {
+			t.Fatal(path, err)
+		}
+	}
+	rerun := "rerun_then_rework"
+	if _, err := eng.SetMergeSettings(t.Context(), "operator", "", "default", flow.PartialMergeSettings{OnRedBeforeApproval: &rerun}); err != nil {
+		t.Fatal(err)
+	}
+	post("/v1/backlog/sync", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "EX-1", Title: "Example work", Owner: "pat"}}})
+	post("/v1/plan/start", api.PlanStartRequest{ItemID: "I1"})
+	client.Actor = "planner"
+	post("/v1/items/I1/plan/propose", api.ProposeRequest{Approver: "merger", Slices: []flow.SliceSpec{
+		{Title: "Export", Repo: "acme/app"}, {Title: "Import", Repo: "acme/app"}, {Title: "Audit", Repo: "acme/app"},
+	}})
+	client.Actor = "github"
+	post("/v1/items/I1/plan/approve", api.ApproveRequest{})
+	for run, branch := range []string{"export", "import", "audit"} {
+		post("/v1/claims", api.ClaimRequest{RunnerID: "runner"})
+		post("/v1/runs/R"+strconv.Itoa(run+1)+"/submit", api.SubmitRequest{Branch: branch})
+	}
+	merged := api.GitHubRequest{SliceID: "I1.1", Repo: "acme/app", Number: 7, HeadSHA: "aaa"}
+	open := api.GitHubRequest{SliceID: "I1.2", Repo: "acme/app", Number: 8, HeadSHA: "bbb"}
+	unread := api.GitHubRequest{SliceID: "I1.3", Repo: "acme/app", Number: 9, HeadSHA: "ccc"}
+	for _, pr := range []api.GitHubRequest{merged, open, unread} {
+		post("/v1/github/pr-opened", pr)
+	}
+	now = now.Add(10 * time.Minute)
+	unread.Detail = "base result unreadable"
+	post("/v1/github/checks-incomplete", unread)
+	merged.FailedAt = now
+	post("/v1/github/checks-rerun", merged)
+	open.Success, open.Ready = true, true
+	post("/v1/github/checks", open)
+	post("/v1/github/ready-for-review", open)
+	now = now.Add(4 * time.Minute)
+	merged.Success, merged.Ready = true, true
+	post("/v1/github/checks", merged)
+	post("/v1/github/ready-for-review", merged)
+	now = now.Add(20 * time.Minute)
+	merged.By = "merger"
+	post("/v1/github/approved", merged)
+	now = now.Add(5 * time.Minute)
+	post("/v1/github/merged", merged)
+	return eng, storage
+}
+
+const boardStagesCycleParts = `(scope, marker) => {
+	const want = {waiting_on_ci: '10m 0s', fixing_failed_checks: '4m 0s', rework_runs: '0m 0s', reruns: '4m 0s', fixing_review_feedback: '0m 0s',
+		fixing_base_conflicts: '0m 0s', waiting_for_reviewer: '20m 0s', waiting_for_merge: '5m 0s', other: '0m 0s'};
+	const parts = [...scope.querySelectorAll('[' + marker + ']')];
+	return parts.length === Object.keys(want).length && parts.every(part => part.querySelector('dd')?.textContent === want[part.getAttribute(marker)]);
+}`
+
+func boardStagesCyclePage(t *testing.T) *boardBrowser {
+	t.Helper()
+	boardBrowserPath(t)
+	eng, storage := boardStagesCycleTimeEngine(t)
+	svc := api.NewService()
+	svc.Ready(eng, storage)
+	return openBoardBrowser(t, svc)
+}
+
+func TestBoardPageStagesSliceCardsShowCycleTime(t *testing.T) {
+	page := boardStagesCyclePage(t)
+	page.open("/?workstream=default")
+	page.waitFor(`document.querySelector('[data-stage="review"] [data-cycle-slice="I1.2"][data-cycle-time="open"]')`)
+	page.check(`(() => {
+		const open = document.querySelector('[data-stage="review"] [data-cycle-slice="I1.2"]');
+		const phase = open.querySelector('[data-cycle-phase]');
+		return /^2h \d+m$/.test(open.querySelector('[data-cycle-elapsed]').textContent) && open.textContent.includes(' so far') &&
+			phase.dataset.cyclePhase === 'waiting_for_reviewer' && phase.textContent === 'waiting for a reviewer' && !open.querySelector('[data-cycle-total]');
+	})()`)
+	page.check(`(() => {
+		const unread = document.querySelector('[data-stage="test"] [data-cycle-slice="I1.3"]');
+		return unread?.dataset.cycleTime === 'incomplete' && unread.textContent === 'PR cycle time incomplete: the check report could not be read' &&
+			!unread.querySelector('[data-cycle-elapsed], [data-cycle-total], [data-cycle-part]');
+	})()`)
+	page.click(`[data-key="slice:I1.2:title"]`)
+	page.waitFor(`document.querySelector('[role="dialog"] [data-slice-row="I1.1"]')`)
+	page.click(`[role="dialog"] [data-slice-row="I1.1"]`)
+	page.waitFor(`document.querySelector('[role="dialog"] [data-cycle-slice="I1.1"][data-cycle-time="merged"]')?.checkVisibility({visibilityProperty: true})`)
+	page.check(`(() => {
+		const merged = document.querySelector('[role="dialog"] [data-cycle-slice="I1.1"]');
+		return merged.querySelector('[data-cycle-total]').textContent === '39m 0s' && (` + boardStagesCycleParts + `)(merged, 'data-cycle-part') &&
+			!merged.querySelector('[data-cycle-elapsed]');
+	})()`)
+}
+
+func TestBoardPageStagesFlowShowsCycleTimeMedians(t *testing.T) {
+	page := boardStagesCyclePage(t)
+	page.open("/?workstream=default&view=flow")
+	page.waitFor(`document.querySelector('[data-flow-view] [data-cycle-medians="default"] [data-cycle-covered]')`)
+	page.check(`(() => {
+		const medians = document.querySelector('[data-cycle-medians="default"]');
+		const count = name => medians.querySelector('[data-cycle-median-count="' + name + '"]')?.textContent;
+		return medians.querySelector('[data-cycle-covered]').dataset.cycleCovered === '1' &&
+			medians.querySelector('[data-cycle-covered]').textContent === 'Median over 1 merged PR' &&
+			medians.querySelector('[data-cycle-median-total]').textContent === '39m 0s' && (` + boardStagesCycleParts + `)(medians, 'data-cycle-median-part') &&
+			count('review_rounds') === '0' && count('base_conflicts') === '0' && !medians.querySelector('[data-cycle-medians-empty]');
+	})()`)
+}
+
+func TestBoardPageStagesFlowCycleTimeMediansEmpty(t *testing.T) {
+	page := boardStagesPage(t)
+	page.open("/?workstream=default&view=flow")
+	page.waitFor(`document.querySelector('[data-flow-view] [data-cycle-medians="default"] [data-cycle-medians-empty]')`)
+	page.check(`(() => {
+		const medians = document.querySelector('[data-cycle-medians="default"]');
+		return medians.querySelector('[data-cycle-medians-empty]').textContent === 'No merged PR measured yet' &&
+			!medians.querySelector('[data-cycle-covered], [data-cycle-median-total], [data-cycle-median-part]');
+	})()`)
 }

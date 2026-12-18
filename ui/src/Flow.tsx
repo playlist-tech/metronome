@@ -1,6 +1,7 @@
 import { Alert, Box, CircularProgress, Paper, Stack, Typography } from '@mui/material';
-import { useMemo, useState } from 'react';
-import type { Board } from './api';
+import { useEffect, useMemo, useState } from 'react';
+import { readCycleTimes, type Board, type CycleTimesReport } from './api';
+import { CycleMedians } from './CycleTime';
 import { duration, type Lookup } from './derive';
 import { eventPlacement, type BoardEvent } from './events';
 import { useHistory } from './history';
@@ -110,12 +111,37 @@ function Tile({ label, value, note, hot }: { label: string; value: string; note:
   </Paper>;
 }
 
+function useCycleTimes(workstream: string | undefined, refreshKey: unknown) {
+  const [state, setState] = useState<{ report?: CycleTimesReport; error?: string }>({});
+  useEffect(() => {
+    const stop = new AbortController();
+    readCycleTimes(workstream, stop.signal).then(report => setState({ report }),
+      failure => { if (!stop.signal.aborted) setState(previous => ({ ...previous, error: failure instanceof Error ? failure.message : 'PR cycle times could not be loaded.' })); });
+    return () => stop.abort();
+  }, [workstream, refreshKey]);
+  return state;
+}
+
+function CycleTimesPanel({ report, error, scope }: { report?: CycleTimesReport; error?: string; scope?: Set<string> }) {
+  const entries = report?.workstreams.filter(entry => !scope || scope.has(entry.workstream)) ?? [];
+  return <Paper variant="outlined" component="section" aria-label="PR cycle time" data-cycle-times-panel sx={{ p: 2, bgcolor: 'var(--surface)', borderColor: 'var(--border)' }}>
+    <Stack direction="row" justifyContent="space-between" alignItems="baseline" sx={{ mb: 1 }}>
+      <Typography component="h2" variant="h6" sx={{ fontSize: '0.9375rem' }}>PR cycle time (median)</Typography>
+      <Typography variant="caption" color="text.secondary">PR open to merge, split by what it waited on</Typography>
+    </Stack>
+    {error ? <Alert severity="warning">{error}</Alert> : !report ? <Typography variant="body2" color="text.secondary">Reading PR cycle times</Typography> :
+      entries.length ? <Stack direction="row" flexWrap="wrap" gap={3}>{entries.map(entry => <CycleMedians key={entry.workstream} entry={entry} />)}</Stack> :
+        <Typography variant="body2" color="text.secondary" data-cycle-medians-empty>No workstream to report.</Typography>}
+  </Paper>;
+}
+
 export function FlowView({ board, lookup, scopeNames, title, refreshKey, selection }: {
   board: Board; lookup: Lookup; scopeNames?: string[]; title: string; refreshKey: unknown; selection: Selection;
 }) {
   const scopeKey = scopeNames?.join('\n');
   const scope = useMemo(() => scopeNames ? new Set(scopeNames) : undefined, [scopeKey]);
   const { events, loading, error, truncated } = useHistory(refreshKey);
+  const cycleTimes = useCycleTimes(scopeNames?.length === 1 ? scopeNames[0] : undefined, refreshKey);
   const now = Date.now();
   const byWorkstream = useMemo(() => buildLines(events, lookup), [events, lookup]);
   const lines = useMemo(() => [...byWorkstream.entries()].filter(([name]) => !scope || scope.has(name)).flatMap(([, list]) => list), [byWorkstream, scope]);
@@ -204,6 +230,7 @@ export function FlowView({ board, lookup, scopeNames, title, refreshKey, selecti
         </Paper>
       </Stack>
     </Stack>
+    <CycleTimesPanel report={cycleTimes.report} error={cycleTimes.error} scope={scope} />
     {rows.length > 1 && <Paper variant="outlined" component="section" aria-label="Compare workstreams" sx={{ bgcolor: 'var(--surface)', borderColor: 'var(--border)', overflow: 'hidden' }}>
       <Typography component="h2" variant="h6" sx={{ fontSize: '0.9375rem', px: 2, py: 1.25 }}>Compare workstreams</Typography>
       <Box component="table" sx={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem', fontVariantNumeric: 'tabular-nums',

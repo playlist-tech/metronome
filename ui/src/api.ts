@@ -110,7 +110,31 @@ export type Slice = CriteriaMetadata & {
   dropped_by?: string; dropped_at?: string; dropped_reason?: string;
   dropped_pr_merged?: { slice_id: string; repo: string; number: number };
   review_hold?: ReviewHold; feedback_rule?: 'any_time' | 'time_floor';
+  cycle_time?: CycleTime;
 };
+export type CycleFailedChecks = { seconds: number; rework_runs_seconds: number; reruns_seconds: number };
+export type CycleSplit = {
+  total_seconds: number; waiting_on_ci_seconds: number; fixing_failed_checks: CycleFailedChecks;
+  fixing_review_feedback_seconds: number; fixing_base_conflicts_seconds: number;
+  waiting_for_reviewer_seconds: number; waiting_for_merge_seconds: number; other_seconds: number;
+};
+export type CycleCounts = { review_rounds: number; review_rounds_with_commit: number; review_rounds_reply_only: number; base_conflicts: number };
+export type CycleExclusion = { reason: 'missing' | 'unreadable' | string; event: string };
+export type CycleTime = {
+  opened_at?: string; ready_at?: string; merged_at?: string; phase?: string; phase_since?: string;
+  split?: CycleSplit; counts?: CycleCounts; excluded?: CycleExclusion; incomplete_read?: boolean;
+};
+export type CycleTimeCounts = { measured: number; excluded: number; missing?: Record<string, number>; unreadable?: Record<string, number> };
+export type CycleTimeMedians = CycleSplit & { review_rounds: number; base_conflicts: number };
+export type WorkstreamCycleTimes = { workstream: string; counts: CycleTimeCounts; medians?: CycleTimeMedians };
+export type CycleTimesReport = { start?: string; end?: string; workstreams: WorkstreamCycleTimes[] };
+
+export async function readCycleTimes(workstream: string | undefined, signal: AbortSignal): Promise<CycleTimesReport> {
+  const query = workstream ? `?${new URLSearchParams({ workstream })}` : '';
+  const response = await fetch(`/v1/board/cycle-times${query}`, { credentials: 'same-origin', cache: 'no-store', signal });
+  if (!response.ok) throw new Error(`PR cycle times could not be loaded (${response.status}).`);
+  return response.json();
+}
 export type Run = { id: string; runner_id: string; lease_until: string; item_id?: string; slice_id: string; release_slice?: string;
   started_at?: string; last_note?: string; remote_url?: string; skill_pin?: SkillPin };
 export type Subject = { kind: string; id: string };
@@ -129,6 +153,7 @@ export type Board = {
   limits?: { per_approver: number }; usage?: { per_approver: Record<string, number> };
   releases?: PlannedRelease[];
   blockers?: Blocker[];
+  cycle_time_counts?: CycleTimeCounts;
 };
 
 export type Session = { operator: boolean; can_create_workstream: boolean; session: true; actor: string; session_expires: string; instance_id?: string };
