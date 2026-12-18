@@ -65,12 +65,20 @@ func (s *State) featureFlagCleanupRun(itemID string) *FeatureFlagRun {
 	return nil
 }
 
-// flagRelease is the planned release that rolls out the created flag: the one recorded at filing, else the item's
-// release or any release in the workstream naming the same flag, as long as it can still roll out the flag created
-// at created.
+// flagRelease is the planned release that rolls out the created flag: the one recorded at filing, or once that one is
+// abandoned a later release that took the same cleanup item, else the item's release or any release in the workstream
+// naming the same flag, as long as it can still roll out the flag created at created.
 func (s *State) flagRelease(run *FeatureFlagRun, created time.Time) *PlannedRelease {
 	if run.Cleanup != nil && run.Cleanup.ReleaseID != "" {
-		return s.PlannedReleases[run.Cleanup.ReleaseID]
+		r := s.PlannedReleases[run.Cleanup.ReleaseID]
+		if r != nil && r.Status == PlannedReleaseAbandoned {
+			for _, later := range s.sortedPlannedReleases() {
+				if later.CleanupItem == run.Cleanup.ItemID && later.Status != PlannedReleaseAbandoned {
+					return later
+				}
+			}
+		}
+		return r
 	}
 	if it := s.Items[run.ItemID]; it != nil {
 		if r := s.plannedReleaseOf(it); r != nil && s.canRollOutCreatedFlag(r, run, created) {

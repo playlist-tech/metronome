@@ -5225,7 +5225,8 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   same action and item with that release, while the item is not done or dropped; the item keeps its owner, old path
   and state, and the release records it as its cleanup. Another release that can still roll out the same created
   flag while that item is not done or dropped records the same item as its cleanup through `flag_cleanup_filed`,
-  and the flag keeps its first release. The old path is the release's `rollout.old_path`, or
+  and the flag keeps its first release; once that release is abandoned, the flag's planned release below is the
+  first release that recorded the same item and is not abandoned. The old path is the release's `rollout.old_path`, or
   without a release the path the flag guards in the item that created it. The owner is the release owner, or
   the item owner. No setting turns this off. A flag that already has a cleanup item that is not done or dropped,
   from any `create` of the same key in the workstream (another environment, another occurrence, a repeated or

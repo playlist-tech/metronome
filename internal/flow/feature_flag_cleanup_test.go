@@ -700,3 +700,69 @@ func TestSecondReleaseOfAnOpenCreatedFlagFilesNoCleanupOfItsOwn(t *testing.T) {
 		t.Fatalf("a second release of a created flag got release cleanups %v and %d cleanup items", refs, len(p.cleanupItems()))
 	}
 }
+
+// A created flag's cleanup linked to REL1 follows REL2 once REL1 is abandoned: REL2 finishing its rollout makes the
+// cleanup ready and closes the ask about REL1.
+func TestFeatureFlagCleanupFollowsALaterReleaseAfterItsReleaseIsAbandoned(t *testing.T) {
+	p := createFlagProvider(t, "staging")
+	h := p.h
+	soak := "0s"
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", "default", flow.PartialReleaseSettings{CleanupSoak: &soak}))
+	p.createdItem("ACME-1", "new-checkout", 1)
+	cleanup := p.runs()["FF1"].Cleanup.ItemID
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-2", Title: "Checkout totals", Owner: "pat", PredictedTier: intp(1)}}))
+	first := h.itemByRef("ACME-2")
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", first))
+	h.ok(h.eng.ProposePlan(ctx(), "test", "", first, []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, ""))
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", first, intp(2)))
+	h.mergeItem(first, 81)
+	run := h.claimRelease("runner", first)
+	h.ok(h.eng.ReportRelease(ctx(), "runner", "", run.RunID, releaseFailed))
+	h.sharedRelease(checkoutRollout, first)
+	h.ok(h.eng.Tick(ctx()))
+	if got := p.runs()["FF1"].Cleanup.ReleaseID; got != "REL1" {
+		t.Fatalf("created cleanup release = %q, want REL1", got)
+	}
+	h.ok(h.eng.ResolveReleaseFailure(ctx(), "pat", "", h.item(first).ReleaseFailure, flow.ReleaseChoiceDrop, "not needed"))
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Status != flow.PlannedReleaseAbandoned {
+		t.Fatalf("REL1 = %s, want abandoned", r.Status)
+	}
+	h.ok(h.eng.Tick(ctx()))
+	if asks := p.openAsks(flow.AskDecide); len(asks) != 1 || !strings.Contains(asks[0].Question, "release REL1 was abandoned") {
+		t.Fatalf("asks after REL1 was abandoned = %+v", asks)
+	}
+	p.wantHeld(cleanup)
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{{Ref: "ACME-3", Title: "Checkout again", Owner: "pat", PredictedTier: intp(1)}}))
+	second := h.itemByRef("ACME-3")
+	approveFeatureFlagItem(h, second, 1)
+	h.mergeItem(second, 82)
+	h.sharedRelease(checkoutRollout, second)
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL2"); r.CleanupItem != cleanup {
+		t.Fatalf("REL2 cleanup %q, want %s", r.CleanupItem, cleanup)
+	}
+	for step := 1; step <= 3; step++ {
+		h.clock.advance(3 * time.Hour)
+		h.ok(h.eng.Tick(ctx()))
+		report := passedCheck
+		report.Step = step
+		h.ok(h.eng.ReportRolloutStep(ctx(), "operator", "", "REL2", report))
+	}
+	for range 3 {
+		h.clock.advance(24 * time.Hour)
+		h.ok(h.eng.Tick(ctx()))
+	}
+	if r := h.release("REL2"); r.RolledOutAt.IsZero() {
+		t.Fatalf("REL2 = %s, want rolled out", r.Status)
+	}
+	if it := h.item(cleanup); it.Status != flow.ItemReady || !strings.Contains(p.runs()["FF1"].Cleanup.Ready, "release REL2 finished its rollout") {
+		t.Fatalf("cleanup item = %s, ready %q", it.Status, p.runs()["FF1"].Cleanup.Ready)
+	}
+	if asks := p.openAsks(flow.AskDecide); len(asks) != 0 || p.events(flow.EvFeatureFlagCleanupAsked) != 1 {
+		t.Fatalf("asks after REL2 rolled out = %+v", asks)
+	}
+	if refs := p.releaseCleanupItems(); len(refs) != 0 || len(p.cleanupItems()) != 1 {
+		t.Fatalf("release cleanups %v and %d cleanup items, want none and 1", refs, len(p.cleanupItems()))
+	}
+}
