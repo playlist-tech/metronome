@@ -67,7 +67,7 @@ printf '{"action":"read","verdict":"done","state":"off for %s"}' "$METRONOME_PAR
 		}},
 		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
 	}
-	client, logs, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
+	client, logs, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Log(logs.String())
@@ -77,7 +77,7 @@ printf '{"action":"read","verdict":"done","state":"off for %s"}' "$METRONOME_PAR
 	if err := client.Post(t.Context(), "/v1/workstreams/default/feature_flag", "", settings, nil); err != nil {
 		t.Fatal(err)
 	}
-	runLoopCLI(t, client, 0, "publisher", "add", "default", "flags", "--command", "acme-flags", "--stage", "feature_flag", "--param", "project=web", "--every", "10ms")
+	clienv.RunLoopCLI(t, client, 0, "publisher", "add", "default", "flags", "--command", "acme-flags", "--stage", "feature_flag", "--param", "project=web", "--every", "10ms")
 	backlog := filepath.Join(dir, "backlog.json")
 	body, err := json.Marshal(api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "owner", Rollout: &flow.RolloutPlan{Flag: "new-export"}, Slices: []flow.SliceSpec{{Title: "Change", Repo: "acme/app"}}}}})
 	if err != nil {
@@ -86,8 +86,8 @@ printf '{"action":"read","verdict":"done","state":"off for %s"}' "$METRONOME_PAR
 	if err := os.WriteFile(backlog, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runLoopCLI(t, client, 0, "backlog", "sync", "--workstream", "default", backlog)
-	runLoopCLI(t, client, 0, "plan", "start", "--workstream", "default", "I1")
-	runLoopCLI(t, client, 0, "plan", "approve", "I1")
+	clienv.RunLoopCLI(t, client, 0, "backlog", "sync", "--workstream", "default", backlog)
+	clienv.RunLoopCLI(t, client, 0, "plan", "start", "--workstream", "default", "I1")
+	clienv.RunLoopCLI(t, client, 0, "plan", "approve", "I1")
 	return client, logs
 }

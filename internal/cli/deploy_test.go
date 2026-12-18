@@ -182,7 +182,7 @@ func startStoredDeployPublisher(t *testing.T, dir string, command []string) (api
 		}},
 		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}, "release": map[string]any{"deploy": true}}},
 	}
-	client, logs, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
+	client, logs, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Log(logs.String())
@@ -196,14 +196,14 @@ func startStoredDeployPublisher(t *testing.T, dir string, command []string) (api
 	if err := os.WriteFile(backlog, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runLoopCLI(t, client, 0, "backlog", "sync", "--workstream", "default", backlog)
-	runLoopCLI(t, client, 0, "plan", "start", "--workstream", "default", "I1")
-	runLoopCLI(t, client, 0, "plan", "approve", "I1")
-	runLoopCLI(t, client, 0, "next", "--runner", "builder")
-	runLoopCLI(t, client, 0, "submit", "R1", "--branch", "feature")
-	runLoopCLI(t, client, 0, "--as", "github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "42", "--head", "abc")
-	runLoopCLI(t, client, 0, "--as", "github", "github", "merged", "--slice", "I1.1", "--by", "owner")
-	runLoopCLI(t, client, 0, "publisher", "add", "default", "deploy-watcher", "--command", "watch-pipeline", "--stage", "deploy", "--param", "pipeline=web", "--every", "10ms")
+	clienv.RunLoopCLI(t, client, 0, "backlog", "sync", "--workstream", "default", backlog)
+	clienv.RunLoopCLI(t, client, 0, "plan", "start", "--workstream", "default", "I1")
+	clienv.RunLoopCLI(t, client, 0, "plan", "approve", "I1")
+	clienv.RunLoopCLI(t, client, 0, "next", "--runner", "builder")
+	clienv.RunLoopCLI(t, client, 0, "submit", "R1", "--branch", "feature")
+	clienv.RunLoopCLI(t, client, 0, "--as", "github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "42", "--head", "abc")
+	clienv.RunLoopCLI(t, client, 0, "--as", "github", "github", "merged", "--slice", "I1.1", "--by", "owner")
+	clienv.RunLoopCLI(t, client, 0, "publisher", "add", "default", "deploy-watcher", "--command", "watch-pipeline", "--stage", "deploy", "--param", "pipeline=web", "--every", "10ms")
 	return client, logs
 }
 

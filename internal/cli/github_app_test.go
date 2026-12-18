@@ -139,10 +139,10 @@ func TestGitHubAppManagerDiscovery(t *testing.T) {
 	var board api.Board
 	clienv.WaitFor(t, func() bool {
 		return client.Get(t.Context(), "/v1/board?workstream=example", &board) == nil &&
-			len(configLoops(board)) == 1 && (configLoops(board)[0].State == "healthy" || configLoops(board)[0].State == "failing")
+			len(clienv.ConfigLoops(board)) == 1 && (clienv.ConfigLoops(board)[0].State == "healthy" || clienv.ConfigLoops(board)[0].State == "failing")
 	})
-	if configLoops(board)[0].State != "healthy" {
-		t.Error("scheduled manager did not receive both token variables:", configLoops(board)[0].LastError, log.String())
+	if clienv.ConfigLoops(board)[0].State != "healthy" {
+		t.Error("scheduled manager did not receive both token variables:", clienv.ConfigLoops(board)[0].LastError, log.String())
 	}
 
 	for _, args := range [][]string{
@@ -266,13 +266,13 @@ func TestGitHubAppServeSecretFile(t *testing.T) {
 		t.Fatal("missing GitHub App startup line")
 		return ""
 	}
-	client, log, stop := startStoredLoopService(t, filepath.Join(dir, "env.db"), filepath.Join(dir, "config.json"), config, cli.Deps{})
-	waitServeReady(t, client)
+	client, log, stop := clienv.StartStoredLoopService(t, filepath.Join(dir, "env.db"), filepath.Join(dir, "config.json"), config, cli.Deps{})
+	clienv.WaitServeReady(t, client)
 	stop()
 	want := appLine(log.String())
-	serveSecretFile(t, name, key)
-	client, log, stop = startStoredLoopService(t, filepath.Join(dir, "file.db"), filepath.Join(dir, "config.json"), config, cli.Deps{}, "--secret-file", name)
-	waitServeReady(t, client)
+	clienv.ServeSecretFile(t, name, key)
+	client, log, stop = clienv.StartStoredLoopService(t, filepath.Join(dir, "file.db"), filepath.Join(dir, "config.json"), config, cli.Deps{}, "--secret-file", name)
+	clienv.WaitServeReady(t, client)
 	stop()
 	if appLine(log.String()) != want || strings.Contains(log.String(), key) {
 		t.Fatal("file-delivered key changed App startup or was logged")
@@ -302,7 +302,7 @@ func testGitHubAppDiscoveryServe(t *testing.T, setting, suffix string) {
 	started := make(chan string, 1)
 	done := make(chan int, 1)
 	go func() {
-		done <- cli.RunWithDeps(ctx, []string{"--as", "pat", "serve", "--addr", "127.0.0.1:0", "--db", db, "--config", config, "--tick", "1h"}, serveOutput{&out, started}, &errOut, cli.Deps{})
+		done <- cli.RunWithDeps(ctx, []string{"--as", "pat", "serve", "--addr", "127.0.0.1:0", "--db", db, "--config", config, "--tick", "1h"}, clienv.ServeOutput{Writer: &out, Started: started}, &errOut, cli.Deps{})
 	}()
 	func() {
 		defer func() {
@@ -375,9 +375,9 @@ func TestGitHubAppRegisteredIntake(t *testing.T) {
 	}
 	data := map[string]any{"version": 1, "actor": "operator", "commands": commands,
 		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}}}
-	client, _, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "instance.json"), data, cli.Deps{})
+	client, _, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "instance.json"), data, cli.Deps{})
 	for _, name := range []string{"reader", "writer"} {
-		runLoopCLI(t, client, 0, "source", "add", "default", name, "--command", name, "--every", "1h")
+		clienv.RunLoopCLI(t, client, 0, "source", "add", "default", name, "--command", name, "--every", "1h")
 		clienv.WaitFor(t, func() bool {
 			_, err := os.Stat(filepath.Join(dir, name))
 			return err == nil
@@ -574,22 +574,22 @@ esac
 	}
 	profile := instance.Connector{Name: "issues", Kind: "github", Instance: "team", Assignee: "pat", ClaimLogin: "example-app[bot]", Publish: true, Repos: []string{"acme/app"}}
 	data := map[string]any{"version": 1, "actor": "operator", "connectors": []instance.Connector{profile}, "workstreams": []any{map[string]any{"name": "default", "owners": []string{"pat"}}}}
-	client, log, stop := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{Self: []string{os.Args[0], "metronome"}})
+	client, log, stop := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{Self: []string{os.Args[0], "metronome"}})
 	defer stop()
 	client.Actor = "pat"
-	runLoopCLI(t, client, 0, "source", "add", "default", "incoming", "--command", "issues", "--every", "50ms", "--param", "repo=acme/app", "--param", "owner=pat", "--param", "comment_claims=write")
+	clienv.RunLoopCLI(t, client, 0, "source", "add", "default", "incoming", "--command", "issues", "--every", "50ms", "--param", "repo=acme/app", "--param", "owner=pat", "--param", "comment_claims=write")
 	clienv.WaitFor(t, func() bool {
 		var board api.Board
 		return client.Get(t.Context(), "/v1/board", &board) == nil && len(board.Items) == 1
 	})
-	runLoopCLI(t, client, 0, "plan", "start", "I1")
+	clienv.RunLoopCLI(t, client, 0, "plan", "start", "I1")
 	planner := client
 	planner.Actor = "planner"
 	if err := planner.Post(t.Context(), "/v1/items/I1/plan/propose", "", api.ProposeRequest{Slices: []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	runLoopCLI(t, client, 0, "plan", "approve", "I1", "--tier", "1")
-	runLoopCLI(t, client, 0, "next", "--runner", "team", "--slice", "I1.1")
+	clienv.RunLoopCLI(t, client, 0, "plan", "approve", "I1", "--tier", "1")
+	clienv.RunLoopCLI(t, client, 0, "next", "--runner", "team", "--slice", "I1.1")
 	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "claim")) })
 	stop()
 	if !slices.Contains(paths(), "/orgs/acme/installation") || strings.Contains(log.String(), "fixture-acme-") {

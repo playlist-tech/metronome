@@ -48,14 +48,14 @@ func startCancelService(t *testing.T, dir string, resumable bool, items int, ext
 	t.Helper()
 	client, logs, _ := startCancelServer(t, dir, resumable)
 	seedRemoteRestart(t, client, items)
-	runLoopCLI(t, client, 0, append([]string{"dispatcher", "add", "default", "build", "--command", "worker", "--param", "repo=acme/app", "--runner", "builder",
+	clienv.RunLoopCLI(t, client, 0, append([]string{"dispatcher", "add", "default", "build", "--command", "worker", "--param", "repo=acme/app", "--runner", "builder",
 		"--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms"}, extra...)...)
 	return client, logs
 }
 
 func startCancelServer(t *testing.T, dir string, resumable bool) (api.Client, *clienv.RunOutputBuffer, func()) {
 	t.Helper()
-	client, logs, stop := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), cancelConfig(dir, resumable), cli.Deps{})
+	client, logs, stop := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), cancelConfig(dir, resumable), cli.Deps{})
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Log(logs.String())
@@ -178,7 +178,7 @@ func TestServePartialCancelKeepsUncancelledRunsOpen(t *testing.T) {
 		t.Fatalf("R1 close = %+v", closed)
 	}
 	var defs []api.DispatcherView
-	if err := json.Unmarshal([]byte(runLoopCLI(t, client, 0, "dispatcher", "list", "default", "--json")), &defs); err != nil {
+	if err := json.Unmarshal([]byte(clienv.RunLoopCLI(t, client, 0, "dispatcher", "list", "default", "--json")), &defs); err != nil {
 		t.Fatal(err)
 	}
 	if defs[0].Pending == nil || len(defs[0].Pending.Cancellations) != 2 {
@@ -209,8 +209,8 @@ func TestServePartialCancelKeepsUncancelledRunsOpen(t *testing.T) {
 		t.Fatalf("uncancelled run closed: %+v", run)
 	}
 	var board api.Board
-	if err := client.Get(t.Context(), "/v1/board", &board); err != nil || len(configLoops(board)) != 1 || configLoops(board)[0].State == "stopped" {
-		t.Fatalf("a run whose task was cancelled must not count as a dispatch failure, but partial cancel tripped max_failures: %+v, %v", configLoops(board), err)
+	if err := client.Get(t.Context(), "/v1/board", &board); err != nil || len(clienv.ConfigLoops(board)) != 1 || clienv.ConfigLoops(board)[0].State == "stopped" {
+		t.Fatalf("a run whose task was cancelled must not count as a dispatch failure, but partial cancel tripped max_failures: %+v, %v", clienv.ConfigLoops(board), err)
 	}
 	noVerificationHolds(t, client)
 	writeServeConfig(t, filepath.Join(dir, "R2.done"), "")
@@ -233,7 +233,7 @@ func TestServeSlowCancelReturnsPendingWithinWaitBudget(t *testing.T) {
 	client, _ := startCancelService(t, dir, true, 1)
 	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polling")) })
 	started := time.Now()
-	out := runLoopCLI(t, client, 0, "--request-id", "slow-update", "dispatcher", "set", "default", "build", "--runner", "updated", "--json")
+	out := clienv.RunLoopCLI(t, client, 0, "--request-id", "slow-update", "dispatcher", "set", "default", "build", "--runner", "updated", "--json")
 	elapsed := time.Since(started)
 	var result flow.Result
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
@@ -305,7 +305,7 @@ func TestServeRestartResumesPendingCancel(t *testing.T) {
 	writeServeConfig(t, filepath.Join(dir, "fail-T-R1"), "")
 	client, _, stop := startCancelServer(t, dir, true)
 	seedRemoteRestart(t, client, 1)
-	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--param", "repo=acme/app", "--runner", "builder",
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--param", "repo=acme/app", "--runner", "builder",
 		"--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
 	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polling")) })
 	if c := setRunner(t, client, "").Dispatcher; c.Outcome != "pending" || !slices.Equal(c.PendingRuns, []string{"R1"}) {

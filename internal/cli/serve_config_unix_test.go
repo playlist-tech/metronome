@@ -34,7 +34,7 @@ func TestServeStoredDispatcher(t *testing.T) {
 		},
 		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
 	}
-	client, _, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
+	client, _, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
 	ctx := t.Context()
 	const path = "/v1/workstreams/default/dispatchers"
 	post := func(path string, value any) {
@@ -55,10 +55,10 @@ func TestServeStoredDispatcher(t *testing.T) {
 	assign("I1", "first")
 	assign("I2", "first")
 	assign("I3", "second")
-	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "alpha", "--command", "worker",
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "add", "default", "alpha", "--command", "worker",
 		"--link-template", "https://example.com/{task}", "--param", "mode=live", "--every", "17s", "--runner", "first", "--stage", "plan",
 		"--assigned", "--concurrency", "2", "--idle", "5ms", "--max-idle", "10ms", "--max-failures", "2")
-	got := runLoopCLI(t, client, 0, "dispatcher", "list", "default", "--json")
+	got := clienv.RunLoopCLI(t, client, 0, "dispatcher", "list", "default", "--json")
 	var list []flow.StoredDispatcher
 	if err := json.Unmarshal([]byte(got), &list); err != nil || len(list) != 1 {
 		t.Fatalf("dispatcher list = %s; %v", got, err)
@@ -102,12 +102,12 @@ func TestServeStoredDispatcher(t *testing.T) {
 	assertStopped("R2", "first")
 	assertRun("R3", "second", false)
 	var board api.Board
-	if err := client.Get(ctx, "/v1/board", &board); err != nil || len(configLoops(board)) != 1 || configLoops(board)[0].Revision <= first.Revision ||
-		configLoops(board)[0].Origin != "stored" || configLoops(board)[0].EverySeconds != 17 || configLoops(board)[0].Stage != "plan" {
-		t.Fatalf("replacement health = %+v, %v", configLoops(board), err)
+	if err := client.Get(ctx, "/v1/board", &board); err != nil || len(clienv.ConfigLoops(board)) != 1 || clienv.ConfigLoops(board)[0].Revision <= first.Revision ||
+		clienv.ConfigLoops(board)[0].Origin != "stored" || clienv.ConfigLoops(board)[0].EverySeconds != 17 || clienv.ConfigLoops(board)[0].Stage != "plan" {
+		t.Fatalf("replacement health = %+v, %v", clienv.ConfigLoops(board), err)
 	}
-	runLoopCLI(t, client, 0, "dispatcher", "remove", "default", "alpha")
-	clienv.WaitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 0 })
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "remove", "default", "alpha")
+	clienv.WaitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(clienv.ConfigLoops(board)) == 0 })
 	assertStopped("R3", "second")
 	assign("I4", "second")
 	time.Sleep(45 * time.Millisecond)
@@ -130,18 +130,18 @@ func TestServeStoredDispatcher(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "state"), []byte("failed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "remote", "--command", "remote-worker",
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "add", "default", "remote", "--command", "remote-worker",
 		"--runner", "second", "--stage", "plan", "--assigned", "--remote", "--poll", "5ms", "--max-failures", "1")
 	clienv.WaitFor(t, func() bool {
 		return clitest.FileExists(filepath.Join(dir, "polls")) && client.Get(ctx, "/v1/board", &board) == nil &&
-			len(configLoops(board)) == 1 && configLoops(board)[0].State == "stopped"
+			len(clienv.ConfigLoops(board)) == 1 && clienv.ConfigLoops(board)[0].State == "stopped"
 	})
-	oldRevision := configLoops(board)[0].Revision
-	runLoopCLI(t, client, 0, "dispatcher", "set", "default", "remote", "--link-template", "https://example.com/{task}")
-	runLoopCLI(t, client, 0, "dispatcher", "set", "default", "remote", "--link-template", "")
-	if err := client.Get(ctx, "/v1/board", &board); err != nil || len(configLoops(board)) != 1 || configLoops(board)[0].Revision != oldRevision || configLoops(board)[0].State != "stopped" {
-		t.Fatalf("template edit restarted stopped loop: %+v %v", configLoops(board), err)
+	oldRevision := clienv.ConfigLoops(board)[0].Revision
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "set", "default", "remote", "--link-template", "https://example.com/{task}")
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "set", "default", "remote", "--link-template", "")
+	if err := client.Get(ctx, "/v1/board", &board); err != nil || len(clienv.ConfigLoops(board)) != 1 || clienv.ConfigLoops(board)[0].Revision != oldRevision || clienv.ConfigLoops(board)[0].State != "stopped" {
+		t.Fatalf("template edit restarted stopped loop: %+v %v", clienv.ConfigLoops(board), err)
 	}
 	post(path+"/remote/remove", struct{}{})
-	clienv.WaitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 0 })
+	clienv.WaitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(clienv.ConfigLoops(board)) == 0 })
 }

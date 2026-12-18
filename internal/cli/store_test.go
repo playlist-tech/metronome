@@ -103,7 +103,7 @@ func serveFromEnv(t *testing.T, db string, check func(context.Context, *api.Clie
 	started := make(chan string, 1)
 	done := make(chan int, 1)
 	go func() {
-		done <- cli.Run(ctx, []string{"serve", "--db-env", "METRONOME_TEST_DB", "--addr", "127.0.0.1:0", "--tick", "1h"}, serveOutput{&out, started}, &errOut)
+		done <- cli.Run(ctx, []string{"serve", "--db-env", "METRONOME_TEST_DB", "--addr", "127.0.0.1:0", "--tick", "1h"}, clienv.ServeOutput{Writer: &out, Started: started}, &errOut)
 	}()
 	func() {
 		defer func() {
@@ -160,7 +160,7 @@ func assertNoPostgresSecrets(t *testing.T, dsn, logs string) {
 }
 
 func TestServeDBFlagsWithSecretFile(t *testing.T) {
-	serveSecretFile(t, "METRONOME_DB", "postgres://example:fixture@127.0.0.1:1/example")
+	clienv.ServeSecretFile(t, "METRONOME_DB", "postgres://example:fixture@127.0.0.1:1/example")
 	var out, stderr bytes.Buffer
 	db := filepath.Join(t.TempDir(), "unused.db")
 	code := cli.Run(t.Context(), []string{"serve", "--db", db, "--db-env", "METRONOME_DB", "--secret-file", "METRONOME_DB"}, &out, &stderr)
@@ -171,12 +171,12 @@ func TestServeDBFlagsWithSecretFile(t *testing.T) {
 
 func TestServePostgresSecretFile(t *testing.T) {
 	dsn := pgtest.URL(t)
-	serveSecretFile(t, "METRONOME_DB", dsn)
+	clienv.ServeSecretFile(t, "METRONOME_DB", dsn)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	var out, stderr bytes.Buffer
 	started, done := make(chan string, 1), make(chan int, 1)
 	go func() {
-		done <- cli.Run(ctx, []string{"serve", "--db-env", "METRONOME_DB", "--secret-file", "METRONOME_DB", "--addr", "127.0.0.1:0"}, serveOutput{&out, started}, &stderr)
+		done <- cli.Run(ctx, []string{"serve", "--db-env", "METRONOME_DB", "--secret-file", "METRONOME_DB", "--addr", "127.0.0.1:0"}, clienv.ServeOutput{Writer: &out, Started: started}, &stderr)
 	}()
 	defer func() {
 		cancel()
@@ -187,7 +187,7 @@ func TestServePostgresSecretFile(t *testing.T) {
 	}()
 	select {
 	case address := <-started:
-		waitServeReady(t, api.Client{BaseURL: address})
+		clienv.WaitServeReady(t, api.Client{BaseURL: address})
 	case code := <-done:
 		done <- code
 		t.Fatal("serve exited before readiness")

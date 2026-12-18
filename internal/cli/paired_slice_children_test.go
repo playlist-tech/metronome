@@ -62,7 +62,7 @@ func startPairedADOBoard(t *testing.T, parents map[int]string, boardURL string) 
 	if boardURL != "" {
 		data["board_url"] = boardURL
 	}
-	h.client, _, h.stop = startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{Self: []string{os.Args[0], "paired-metronome"}})
+	h.client, _, h.stop = clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{Self: []string{os.Args[0], "paired-metronome"}})
 	return h
 }
 
@@ -113,7 +113,7 @@ func (h *pairedADOHarness) setSource(params ...string) {
 	for _, param := range params {
 		args = append(args, "--param", param)
 	}
-	runLoopCLI(h.t, h.client, 0, args...)
+	clienv.RunLoopCLI(h.t, h.client, 0, args...)
 }
 
 func (h *pairedADOHarness) board() api.Board {
@@ -251,7 +251,7 @@ func (h *pairedADOHarness) planTwoSlices(item flow.Item) (string, int64) {
 
 func (h *pairedADOHarness) publishRevision() int64 {
 	h.t.Helper()
-	for _, loop := range configLoops(h.board()) {
+	for _, loop := range clienv.ConfigLoops(h.board()) {
 		if loop.Name == "stored publish default/az" {
 			return loop.Revision
 		}
@@ -262,7 +262,7 @@ func (h *pairedADOHarness) publishRevision() int64 {
 func (h *pairedADOHarness) waitHealthyAfter(revision int64) {
 	h.t.Helper()
 	clienv.WaitFor(h.t, func() bool {
-		return slices.ContainsFunc(configLoops(h.board()), func(loop supervise.LoopStatus) bool {
+		return slices.ContainsFunc(clienv.ConfigLoops(h.board()), func(loop supervise.LoopStatus) bool {
 			return loop.Name == "stored publish default/az" && loop.Revision > revision && loop.State == "healthy"
 		})
 	})
@@ -271,7 +271,7 @@ func (h *pairedADOHarness) waitHealthyAfter(revision int64) {
 func (h *pairedADOHarness) waitHealthy() {
 	h.t.Helper()
 	clienv.WaitFor(h.t, func() bool {
-		return slices.ContainsFunc(configLoops(h.board()), func(loop supervise.LoopStatus) bool {
+		return slices.ContainsFunc(clienv.ConfigLoops(h.board()), func(loop supervise.LoopStatus) bool {
 			return loop.Name == "stored publish default/az" && loop.State == "healthy"
 		})
 	})
@@ -432,10 +432,10 @@ func TestServePairedADOSliceIdleHousekeeping(t *testing.T) {
 	t.Run("an adopted-away item prunes its bindings once", func(t *testing.T) {
 		h, item, _ := bound(t)
 		cursor := h.publisher("az").Seq
-		runLoopCLI(t, h.client, 0, "source", "add", "default", "az2", "--command", "boards", "--every", "1h", "--param", "project=Team", "--param", "query=12345678-1234-1234-1234-123456789abd", "--param", "owner=owner")
+		clienv.RunLoopCLI(t, h.client, 0, "source", "add", "default", "az2", "--command", "boards", "--every", "1h", "--param", "project=Team", "--param", "query=12345678-1234-1234-1234-123456789abd", "--param", "owner=owner")
 		operator := h.client
 		operator.Actor = "operator"
-		runLoopCLI(t, operator, 0, "source", "adopt", "default", "az2", item.Ref)
+		clienv.RunLoopCLI(t, operator, 0, "source", "adopt", "default", "az2", item.Ref)
 		clienv.WaitFor(t, func() bool {
 			var state struct {
 				Health struct {
@@ -456,7 +456,7 @@ func TestServePairedADOSliceIdleHousekeeping(t *testing.T) {
 		count := len(mirroredRounds(h))
 		var seen []time.Time
 		clienv.WaitFor(t, func() bool {
-			for _, loop := range configLoops(h.board()) {
+			for _, loop := range clienv.ConfigLoops(h.board()) {
 				if loop.Name == "stored publish default/az" && !loop.LastSuccessAt.IsZero() && !slices.Contains(seen, loop.LastSuccessAt) {
 					seen = append(seen, loop.LastSuccessAt)
 				}

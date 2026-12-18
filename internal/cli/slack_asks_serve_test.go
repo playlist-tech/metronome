@@ -194,7 +194,7 @@ func TestServeConfigSlackAsks(t *testing.T) {
 		t.Helper()
 		go func() {
 			done <- cli.RunWithDeps(serveCtx, []string{"serve", "--config", config, "--addr", "127.0.0.1:0", "--db", db, "--tick", "1h"},
-				serveOutput{&log, started}, &log, cli.Deps{SlackTransport: transport})
+				clienv.ServeOutput{Writer: &log, Started: started}, &log, cli.Deps{SlackTransport: transport})
 		}()
 		stop := sync.OnceFunc(func() {
 			cancel()
@@ -222,7 +222,7 @@ func TestServeConfigSlackAsks(t *testing.T) {
 	completedSlackRound := func(ctx context.Context) time.Time {
 		var board api.Board
 		if client.Get(ctx, "/v1/board", &board) == nil {
-			for _, loop := range configLoops(board) {
+			for _, loop := range clienv.ConfigLoops(board) {
 				if loop.Name == "slack" {
 					return loop.LastSuccessAt
 				}
@@ -656,7 +656,7 @@ func TestServeConfigSlackAskStartupGates(t *testing.T) {
 			started, done := make(chan string, 1), make(chan int, 1)
 			var out clienv.RunOutputBuffer
 			go func() {
-				done <- cli.RunWithDeps(ctx, args, serveOutput{&out, started}, &out, cli.Deps{SlackTransport: transport})
+				done <- cli.RunWithDeps(ctx, args, clienv.ServeOutput{Writer: &out, Started: started}, &out, cli.Deps{SlackTransport: transport})
 			}()
 			defer func() {
 				cancel()
@@ -669,7 +669,7 @@ func TestServeConfigSlackAskStartupGates(t *testing.T) {
 				client := api.Client{BaseURL: address}
 				var board api.Board
 				clienv.WaitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil })
-				for _, loop := range configLoops(board) {
+				for _, loop := range clienv.ConfigLoops(board) {
 					if loop.Kind == "slack" {
 						t.Fatalf("started Slack loop without configuration: %+v", loop)
 					}

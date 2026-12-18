@@ -44,9 +44,9 @@ func TestServeTunedIntervalsApplyToSubsequentRuns(t *testing.T) {
 	}
 	dir := t.TempDir()
 	data := remoteRestartConfig(dir, "stored", "1h", "true", 1, nil)
-	client, _, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{Wait: wait})
+	client, _, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{Wait: wait})
 	seedRemoteRestart(t, client, 2)
-	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "1h", "--every", "1h")
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "1h", "--every", "1h")
 	nextPoll := func(want time.Duration) pollWait {
 		t.Helper()
 		select {
@@ -61,7 +61,7 @@ func TestServeTunedIntervalsApplyToSubsequentRuns(t *testing.T) {
 		}
 	}
 	original := nextPoll(time.Hour)
-	runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--concurrency", "2", "--poll", "2h", "--every", "5ms")
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--concurrency", "2", "--poll", "2h", "--every", "5ms")
 	nextPoll(2 * time.Hour)
 	clienv.WaitFor(t, func() bool {
 		renewals := 0
@@ -93,9 +93,9 @@ func TestServeTuningStoppedDispatcherWaitsForOtherRunsToDrain(t *testing.T) {
  fi
  while [ ! -f "$1/$METRONOME_RUN_ID.done" ]; do sleep 0.01; done
  printf '%s\n' example/finished > "$METRONOME_BRANCH_FILE"`, "sh", dir}
-	client, logs, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
+	client, logs, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
 	seedRemoteRestart(t, client, 2)
-	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--concurrency", "2", "--max-failures", "1", "--idle", "5ms", "--max-idle", "10ms")
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--concurrency", "2", "--max-failures", "1", "--idle", "5ms", "--max-idle", "10ms")
 	attempts := func() []string {
 		raw, _ := os.ReadFile(filepath.Join(dir, "attempts"))
 		return strings.Fields(string(raw))
@@ -104,14 +104,14 @@ func TestServeTuningStoppedDispatcherWaitsForOtherRunsToDrain(t *testing.T) {
 	writeServeConfig(t, filepath.Join(dir, "fail"), "")
 	var board api.Board
 	clienv.WaitFor(t, func() bool {
-		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].State == "stopped"
+		return client.Get(t.Context(), "/v1/board", &board) == nil && len(clienv.ConfigLoops(board)) == 1 && clienv.ConfigLoops(board)[0].State == "stopped"
 	})
-	revision := configLoops(board)[0].Revision
-	runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--every", "1m")
+	revision := clienv.ConfigLoops(board)[0].Revision
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--every", "1m")
 	clienv.WaitFor(t, func() bool {
-		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].EverySeconds == 60
+		return client.Get(t.Context(), "/v1/board", &board) == nil && len(clienv.ConfigLoops(board)) == 1 && clienv.ConfigLoops(board)[0].EverySeconds == 60
 	})
-	runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--link-template", "https://example.com/{task}")
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--link-template", "https://example.com/{task}")
 	if got := remoteRestartRun(t, client, "R2"); got.Closed || len(attempts()) != 2 {
 		t.Fatalf("tuning interrupted drain: %+v, attempts=%v", got, attempts())
 	}
@@ -146,14 +146,14 @@ func testStoredDispatcherTunesConcurrency(t *testing.T, reconcileDelay time.Dura
 			time.Sleep(reconcileDelay)
 		}
 	}))
-	client, logs, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
+	client, logs, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Log(logs.String())
 		}
 	})
 	seedRemoteRestart(t, client, 4)
-	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
 	submitted := func() []string {
 		raw, _ := os.ReadFile(filepath.Join(dir, "submits"))
 		return strings.Fields(string(raw))
@@ -185,7 +185,7 @@ func testStoredDispatcherTunesConcurrency(t *testing.T, reconcileDelay time.Dura
 	}
 	var board api.Board
 	clienv.WaitFor(t, func() bool {
-		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].EverySeconds == 60
+		return client.Get(t.Context(), "/v1/board", &board) == nil && len(clienv.ConfigLoops(board)) == 1 && clienv.ConfigLoops(board)[0].EverySeconds == 60
 	})
 	slow.Store(reconcileDelay > 0)
 	// The lowered limit reaches the running loop asynchronously, through the stored-loop reconcile that
@@ -193,7 +193,7 @@ func testStoredDispatcherTunesConcurrency(t *testing.T, reconcileDelay time.Dura
 	// proves the loop's tuning holds concurrency 1 before any run finishes and frees a slot.
 	set(flow.DispatcherPatch{Concurrency: new(1), SourcePatch: flow.SourcePatch{Every: new("2m")}}, []string{"R1", "R2", "R3"})
 	clienv.WaitFor(t, func() bool {
-		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].EverySeconds == 120
+		return client.Get(t.Context(), "/v1/board", &board) == nil && len(clienv.ConfigLoops(board)) == 1 && clienv.ConfigLoops(board)[0].EverySeconds == 120
 	})
 	if got := submitted(); len(got) != 3 {
 		t.Fatalf("claimed above lowered limit: %v", got)
@@ -254,23 +254,23 @@ func TestServePendingRemoteUnconfirmedClosures(t *testing.T) {
  while [ ! -f "$1/fail" ]; do sleep 0.01; done
  ` + exit, "sh", dir}
 			}
-			client, logs, stop := startStoredLoopService(t, db, config, data, cli.Deps{})
+			client, logs, stop := clienv.StartStoredLoopService(t, db, config, data, cli.Deps{})
 			t.Cleanup(func() {
 				if t.Failed() {
 					t.Log(logs.String())
 				}
 			})
 			seedRemoteRestart(t, client, 1)
-			runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
+			clienv.RunLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
 			marker := "polling"
 			if scenario == "started-submit-fails" || scenario == "invalid-submit-output" {
 				marker = "platform-task"
 			}
 			clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, marker)) })
-			runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--assigned")
+			clienv.RunLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--assigned")
 			if scenario == "non-resumable-shutdown" {
 				stop()
-				client, _, _ = startStoredLoopService(t, db, config, data, cli.Deps{})
+				client, _, _ = clienv.StartStoredLoopService(t, db, config, data, cli.Deps{})
 			} else {
 				writeServeConfig(t, filepath.Join(dir, "fail"), "")
 			}
@@ -307,12 +307,12 @@ func TestServeTuningRestartsStoppedDispatcherWithoutRevisionChange(t *testing.T)
 	data := remoteRestartConfig(dir, "stored", "", "", 1, nil)
 	cmd := data["commands"].([]any)[0].(map[string]any)
 	cmd["command"] = []string{"sh", "-ec", `printf '%s\n' "$METRONOME_RUN_ID" >> "$1/attempts"; exit 1`, "sh", dir}
-	client, logs, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
+	client, logs, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
 	seedRemoteRestart(t, client, 1)
-	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--max-failures", "1", "--idle", "5ms", "--max-idle", "10ms")
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--max-failures", "1", "--idle", "5ms", "--max-idle", "10ms")
 	var board api.Board
 	stopped := func() bool {
-		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].State == "stopped"
+		return client.Get(t.Context(), "/v1/board", &board) == nil && len(clienv.ConfigLoops(board)) == 1 && clienv.ConfigLoops(board)[0].State == "stopped"
 	}
 	clienv.WaitFor(t, stopped)
 	var defs []api.DispatcherView
@@ -325,9 +325,9 @@ func TestServeTuningRestartsStoppedDispatcherWithoutRevisionChange(t *testing.T)
 		{"--link-template", ""},
 		{},
 	} {
-		runLoopCLI(t, client, 0, append([]string{"dispatcher", "set", "default", "build"}, args...)...)
+		clienv.RunLoopCLI(t, client, 0, append([]string{"dispatcher", "set", "default", "build"}, args...)...)
 	}
-	runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--every", "1m", "--json")
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--every", "1m", "--json")
 	clienv.WaitFor(t, func() bool {
 		raw, _ := os.ReadFile(filepath.Join(dir, "attempts"))
 		return len(strings.Fields(string(raw))) == 2 && stopped()
@@ -346,8 +346,8 @@ func TestDispatcherSetOutput(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/json=%v", outcome, asJSON), func(t *testing.T) {
 				dir := t.TempDir()
 				data := remoteRestartConfig(dir, "stored", "5ms", "true", 1, []string{"sh", "-ec", `: > "$1/polling"; echo running`, "sh", dir})
-				client, _, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
-				runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
+				client, _, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
+				clienv.RunLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
 				if outcome == "pending" || outcome == "applied_in_place" {
 					seedRemoteRestart(t, client, 1)
 					clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "polling")) })
@@ -416,21 +416,21 @@ func testServeNonCancellablePendingCompletion(t *testing.T, outcome string) {
   else echo failed complete; fi
  else echo running; fi`, "sh", dir, outcome}
 	data := remoteRestartConfig(dir, "stored", "5ms", "true", 1, status)
-	client, logs, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
+	client, logs, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Log(logs.String())
 		}
 	})
 	seedRemoteRestart(t, client, 2)
-	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
 	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "polls")) })
 	var original []api.DispatcherView
 	if err := client.Get(t.Context(), "/v1/workstreams/default/dispatchers", &original); err != nil {
 		t.Fatal(err)
 	}
 	revision := original[0].Revision
-	runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--runner", "updated")
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--runner", "updated")
 	raw, _ := os.ReadFile(filepath.Join(dir, "polls"))
 	count := len(raw)
 	clienv.WaitFor(t, func() bool { raw, _ := os.ReadFile(filepath.Join(dir, "polls")); return len(raw) > count+20 })
@@ -529,7 +529,7 @@ func TestServePendingSucceededPlanAndRelease(t *testing.T) {
 			if stage == "plan" {
 				data["workstreams"].([]any)[0].(map[string]any)["plan_gate"] = map[string]any{"approval": "never"}
 			}
-			client, logs, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
+			client, logs, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
 			t.Cleanup(func() {
 				if t.Failed() {
 					t.Log(logs.String())
@@ -540,7 +540,7 @@ func TestServePendingSucceededPlanAndRelease(t *testing.T) {
 			} else {
 				clienv.SeedRelease(&env{T: t, Dir: dir, URL: client.BaseURL})
 			}
-			runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--stage", stage, "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
+			clienv.RunLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--runner", "builder", "--stage", stage, "--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
 			var runID string
 			clienv.WaitFor(t, func() bool {
 				raw, _ := os.ReadFile(filepath.Join(dir, "polling"))
@@ -552,7 +552,7 @@ func TestServePendingSucceededPlanAndRelease(t *testing.T) {
 				t.Fatal(err)
 			}
 			revision := defs[0].Revision
-			runLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--runner", "next")
+			clienv.RunLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--runner", "next")
 			if run := remoteRestartRun(t, client, runID); run.Closed {
 				t.Fatalf("pending closed task: %+v", run)
 			}

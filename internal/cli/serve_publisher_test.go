@@ -29,7 +29,7 @@ func TestServeStoredPublisherLifecycle(t *testing.T) {
 		}},
 		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
 	}
-	client, logs, stop := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
+	client, logs, stop := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Log(logs.String())
@@ -61,18 +61,18 @@ func TestServeStoredPublisherLifecycle(t *testing.T) {
 		if err := os.WriteFile(backlog, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		runLoopCLI(t, client, 0, "backlog", "sync", "--workstream", "default", backlog)
-		runLoopCLI(t, client, 0, "plan", "start", "--workstream", "default", item)
+		clienv.RunLoopCLI(t, client, 0, "backlog", "sync", "--workstream", "default", backlog)
+		clienv.RunLoopCLI(t, client, 0, "plan", "start", "--workstream", "default", item)
 	}
 	start("ACME-1", "I1")
-	runLoopCLI(t, client, 0, "publisher", "add", "default", "chat", "--command", "chat", "--every", "10ms")
+	clienv.RunLoopCLI(t, client, 0, "publisher", "add", "default", "chat", "--command", "chat", "--every", "10ms")
 	clienv.WaitFor(t, func() bool {
 		loop, ok := storedLoop()
 		return ok && loop.Kind == "publish" && loop.Origin == "stored" && loop.State == "healthy" && published("ACME-1") > 0
 	})
 	first := published("ACME-1")
 
-	runLoopCLI(t, client, 0, "publisher", "pause", "default", "chat")
+	clienv.RunLoopCLI(t, client, 0, "publisher", "pause", "default", "chat")
 	clienv.WaitFor(t, func() bool { _, ok := storedLoop(); return !ok })
 	start("ACME-2", "I2")
 	time.Sleep(200 * time.Millisecond)
@@ -80,7 +80,7 @@ func TestServeStoredPublisherLifecycle(t *testing.T) {
 		t.Fatal("paused publisher kept publishing")
 	}
 
-	runLoopCLI(t, client, 0, "publisher", "resume", "default", "chat")
+	clienv.RunLoopCLI(t, client, 0, "publisher", "resume", "default", "chat")
 	// The command writes its output before publishBatch posts /advance, so output
 	// alone does not mean the cursor was saved. Wait for the saved position to
 	// pass ACME-2 before replacing the publisher, which restarts from that cursor.
@@ -95,7 +95,7 @@ func TestServeStoredPublisherLifecycle(t *testing.T) {
 		t.Fatalf("resumed publisher started over: ACME-1 published %d times, want %d", got, first)
 	}
 
-	runLoopCLI(t, client, 0, "publisher", "set", "default", "chat", "--batch", "1")
+	clienv.RunLoopCLI(t, client, 0, "publisher", "set", "default", "chat", "--batch", "1")
 	clienv.WaitFor(t, func() bool { return strings.Contains(logs.String(), "stored publisher default/chat replaced") })
 	var since time.Time
 	clienv.WaitFor(t, func() bool {
@@ -109,7 +109,7 @@ func TestServeStoredPublisherLifecycle(t *testing.T) {
 		t.Fatalf("changed publisher lost its position: ACME-1 %d, ACME-2 %d", published("ACME-1"), published("ACME-2"))
 	}
 
-	runLoopCLI(t, client, 0, "publisher", "remove", "default", "chat")
+	clienv.RunLoopCLI(t, client, 0, "publisher", "remove", "default", "chat")
 	clienv.WaitFor(t, func() bool { _, ok := storedLoop(); return !ok })
 	stop()
 	if text := logs.String(); strings.Contains(text, leak) || !strings.Contains(text, "stored publisher default/chat stopped") {
@@ -137,7 +137,7 @@ func TestServeStoredPublisherGitHubCredentials(t *testing.T) {
 				map[string]any{"name": "board-writer", "every": "10ms", "github_permissions": "write", "command": script("app-fixture", "board-writer")},
 			}}},
 	}
-	client, logs, stop := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
+	client, logs, stop := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Log(logs.String())
@@ -152,10 +152,10 @@ func TestServeStoredPublisherGitHubCredentials(t *testing.T) {
 	if err := os.WriteFile(backlog, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runLoopCLI(t, client, 0, "backlog", "sync", "--workstream", "default", backlog)
-	runLoopCLI(t, client, 0, "plan", "start", "--workstream", "default", "I1")
+	clienv.RunLoopCLI(t, client, 0, "backlog", "sync", "--workstream", "default", backlog)
+	clienv.RunLoopCLI(t, client, 0, "plan", "start", "--workstream", "default", "I1")
 	for _, name := range []string{"reader", "writer", "leaker"} {
-		runLoopCLI(t, client, 0, "publisher", "add", "default", name, "--command", name, "--every", "10ms")
+		clienv.RunLoopCLI(t, client, 0, "publisher", "add", "default", name, "--command", name, "--every", "10ms")
 	}
 	published := func(name string) bool {
 		body, _ := os.ReadFile(output(name))
@@ -181,7 +181,7 @@ func TestServeStoredPublisherGitHubCredentials(t *testing.T) {
 	if err := client.Get(ctx, "/v1/workstreams/default/publishers/leaker/batch?limit=100", &batch); err != nil || batch.Cursor != 0 || bytes.Contains(batch.State, []byte("app-read-fixture")) {
 		t.Fatalf("leaking publisher advanced or stored the token: %+v, %v", batch, err)
 	}
-	listing := runLoopCLI(t, client, 0, "publisher", "list", "default", "--json")
+	listing := clienv.RunLoopCLI(t, client, 0, "publisher", "list", "default", "--json")
 	stop()
 	for _, text := range []string{logs.String(), listing} {
 		if strings.Contains(text, "app-read-fixture") || strings.Contains(text, "app-fixture") {
@@ -199,8 +199,8 @@ func TestServeStoredPublisherRechecksGitHubOwnerPin(t *testing.T) {
 		"commands":    []any{command},
 		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
 	}
-	client, _, stop := startStoredLoopService(t, db, config, data, cli.Deps{})
-	runLoopCLI(t, client, 0, "publisher", "add", "default", "chat", "--command", "chat", "--every", "1h", "--github-owner", "acme")
+	client, _, stop := clienv.StartStoredLoopService(t, db, config, data, cli.Deps{})
+	clienv.RunLoopCLI(t, client, 0, "publisher", "add", "default", "chat", "--command", "chat", "--every", "1h", "--github-owner", "acme")
 	stop()
 	for pin, want := range map[string]string{"other": "command chat pins github_owner other", "": "command chat does not set github_owner"} {
 		if pin == "" {
@@ -208,7 +208,7 @@ func TestServeStoredPublisherRechecksGitHubOwnerPin(t *testing.T) {
 		} else {
 			command["github_owner"] = pin
 		}
-		client, logs, stop := startStoredLoopService(t, db, config, data, cli.Deps{})
+		client, logs, stop := clienv.StartStoredLoopService(t, db, config, data, cli.Deps{})
 		var row supervise.LoopStatus
 		clienv.WaitFor(t, func() bool {
 			var board api.Board

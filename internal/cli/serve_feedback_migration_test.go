@@ -54,7 +54,7 @@ func TestServeMovesOpenSlicesOfAPreRuleLogOntoAnyTimeFeedbackRuleAndARestartMove
 	config := filepath.Join(dir, "config.json")
 	data := map[string]any{"version": 1, "actor": "instance", "operators": []string{"ops"}}
 	for start := 1; start <= 2; start++ {
-		client, log, stop := startStoredLoopService(t, path, config, data, cli.Deps{})
+		client, log, stop := clienv.StartStoredLoopService(t, path, config, data, cli.Deps{})
 		client.Actor = "pat"
 		var board api.Board
 		if err := client.Get(ctx, "/v1/board", &board); err != nil || len(board.Slices) != 1 || board.Slices[0].FeedbackRule != flow.FeedbackRuleAnyTime {

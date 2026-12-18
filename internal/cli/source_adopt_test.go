@@ -26,7 +26,7 @@ import (
 func waitForSourceAdoptIntake(t *testing.T, client api.Client, name string) {
 	t.Helper()
 	clienv.WaitFor(t, func() bool {
-		return slices.ContainsFunc(configLoops(notionGet[api.Board](t, client, "/v1/board")), func(loop supervise.LoopStatus) bool {
+		return slices.ContainsFunc(clienv.ConfigLoops(notionGet[api.Board](t, client, "/v1/board")), func(loop supervise.LoopStatus) bool {
 			return loop.Target == name && loop.Kind == "intake" && loop.State == "healthy"
 		})
 	})
@@ -56,7 +56,7 @@ func TestSourceAdoptCLIWithGitHubAndAzurePublishers(t *testing.T) {
 	}
 	config := map[string]any{"version": 1, "actor": "operator", "operators": []string{"operator"}, "connectors": profiles,
 		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}}}
-	client, _, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), config,
+	client, _, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), config,
 		cli.Deps{Self: []string{os.Args[0], "paired-metronome"}, Wait: waitForSourceReplacement})
 	operator := client
 	operator.Actor = "operator"
@@ -74,15 +74,15 @@ func TestSourceAdoptCLIWithGitHubAndAzurePublishers(t *testing.T) {
 		{"azure", "boards", "AB#10", "I2", []string{"--param", "project=Team", "--param", "query=12345678-1234-1234-1234-123456789abc"}},
 	} {
 		args := []string{"source", "add", "default", test.name, "--command", test.command, "--every", "1h", "--param", "owner=owner"}
-		runLoopCLI(t, operator, 0, append(args, test.params...)...)
+		clienv.RunLoopCLI(t, operator, 0, append(args, test.params...)...)
 		waitForSourceAdoptIntake(t, client, test.name)
 		var adoption flow.SourceAdoptResult
-		output := runLoopCLI(t, operator, 0, "source", "adopt", "default", test.name, "--json", test.ref)
+		output := clienv.RunLoopCLI(t, operator, 0, "source", "adopt", "default", test.name, "--json", test.ref)
 		if err := json.Unmarshal([]byte(output), &adoption); err != nil || len(adoption.Events) != 1 || adoption.Moves[0].ItemID != test.item {
 			t.Fatalf("unexpected adoption: %s, %v", output, err)
 		}
 		notionPost(t, client, "/v1/claims", api.ClaimRequest{Workstream: "default", RunnerID: "team", SliceID: test.item + ".1"})
-		runLoopCLI(t, operator, 0, "source", "set", "default", test.name, "--every", "2h")
+		clienv.RunLoopCLI(t, operator, 0, "source", "set", "default", test.name, "--every", "2h")
 		clienv.WaitFor(t, func() bool {
 			for _, event := range notionGet[[]flow.Event](t, client, "/v1/events") {
 				if event.Type == flow.EvPublisherAdvanced && strings.Contains(string(event.Data), `"publisher":"`+test.name+`"`) {
@@ -171,7 +171,7 @@ func TestSourceAdoptCLIWithNotionPendingRoundTrip(t *testing.T) {
 	}))
 	config := map[string]any{"version": 1, "actor": "operator", "operators": []string{"operator"},
 		"connectors": []instance.Connector{notionConnector(true)}, "workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}}}
-	client, log, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), config,
+	client, log, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), config,
 		cli.Deps{Self: []string{os.Args[0], "notion-metronome"}, Wait: waitForSourceReplacement})
 	operator := client
 	operator.Actor = "operator"
@@ -182,7 +182,7 @@ func TestSourceAdoptCLIWithNotionPendingRoundTrip(t *testing.T) {
 	notionPlanItem(t, client, "I1")
 	notionPlanItem(t, client, "I2")
 	for _, name := range []string{"alpha", "beta"} {
-		runLoopCLI(t, operator, 0, "source", "add", "default", name, "--command", "notion-profile", "--every", "1h",
+		clienv.RunLoopCLI(t, operator, 0, "source", "add", "default", name, "--command", "notion-profile", "--every", "1h",
 			"--param", "database="+notionSource, "--param", "ready_statuses=Ready", "--param", "owner=owner")
 		waitForSourceAdoptIntake(t, client, name)
 	}
@@ -208,27 +208,27 @@ func TestSourceAdoptCLIWithNotionPendingRoundTrip(t *testing.T) {
 	}
 	queryCount := func() int { lock.Lock(); defer lock.Unlock(); return queries }
 	before, calls := events(), queryCount()
-	runLoopCLI(t, client, 1, "source", "adopt", "default", "alpha", refs[0])
-	runLoopCLI(t, operator, 2, "--request-id=", "source", "adopt", "default", "alpha", refs[0])
-	runLoopCLI(t, operator, 1, "source", "adopt", "default", "alpha", "missing")
+	clienv.RunLoopCLI(t, client, 1, "source", "adopt", "default", "alpha", refs[0])
+	clienv.RunLoopCLI(t, operator, 2, "--request-id=", "source", "adopt", "default", "alpha", refs[0])
+	clienv.RunLoopCLI(t, operator, 1, "source", "adopt", "default", "alpha", "missing")
 	if queryCount() != calls || !reflect.DeepEqual(before, events()) {
 		t.Fatal("refused command ran the source or wrote events")
 	}
 	lock.Lock()
 	returnFirst = false
 	lock.Unlock()
-	runLoopCLI(t, operator, 1, "source", "adopt", "default", "alpha", refs[1], refs[0])
+	clienv.RunLoopCLI(t, operator, 1, "source", "adopt", "default", "alpha", refs[1], refs[0])
 	if !reflect.DeepEqual(before, events()) {
 		t.Fatal("membership refusal wrote events")
 	}
 	lock.Lock()
 	returnFirst = true
 	lock.Unlock()
-	if out := runLoopCLI(t, operator, 0, "source", "adopt", "default", "alpha", "--dry-run", refs[0]); !strings.Contains(out, "would adopt "+refs[0]) || !reflect.DeepEqual(before, events()) {
+	if out := clienv.RunLoopCLI(t, operator, 0, "source", "adopt", "default", "alpha", "--dry-run", refs[0]); !strings.Contains(out, "would adopt "+refs[0]) || !reflect.DeepEqual(before, events()) {
 		t.Fatalf("bad dry-run: %s", out)
 	}
 	var result flow.SourceAdoptResult
-	if out := runLoopCLI(t, operator, 0, "source", "adopt", "default", "alpha", "--json", refs[0], refs[1]); json.Unmarshal([]byte(out), &result) != nil || len(result.Events) != 2 {
+	if out := clienv.RunLoopCLI(t, operator, 0, "source", "adopt", "default", "alpha", "--json", refs[0], refs[1]); json.Unmarshal([]byte(out), &result) != nil || len(result.Events) != 2 {
 		t.Fatalf("bad apply: %s", out)
 	}
 	if current := cursor(); current.Seq != 0 || current.State != nil {
@@ -238,17 +238,17 @@ func TestSourceAdoptCLIWithNotionPendingRoundTrip(t *testing.T) {
 		notionPost(t, client, "/v1/claims", api.ClaimRequest{Workstream: "default", RunnerID: "team", SliceID: id + ".1"})
 	}
 	claim("I1")
-	runLoopCLI(t, operator, 0, "source", "set", "default", "alpha", "--every", "2h")
+	clienv.RunLoopCLI(t, operator, 0, "source", "set", "default", "alpha", "--every", "2h")
 	clienv.WaitFor(t, func() bool { return strings.Contains(string(cursor().State), `"t":`) })
 	pending := cursor()
 	if pending.Seq != 0 || !strings.Contains(string(pending.State), strings.ReplaceAll(notionPage, "-", "")) {
 		t.Fatalf("failed round did not commit pending state: %+v", pending)
 	}
 	for _, name := range []string{"beta", "alpha"} {
-		runLoopCLI(t, operator, 0, "source", "adopt", "default", name, refs[0])
+		clienv.RunLoopCLI(t, operator, 0, "source", "adopt", "default", name, refs[0])
 	}
 	claim("I2")
-	runLoopCLI(t, operator, 0, "source", "set", "default", "alpha", "--every", "3h")
+	clienv.RunLoopCLI(t, operator, 0, "source", "set", "default", "alpha", "--every", "3h")
 	clienv.WaitFor(t, func() bool { return cursor().Seq > 0 })
 	current := cursor()
 	if strings.Contains(string(current.State), strings.ReplaceAll(notionPage, "-", "")) || strings.Contains(string(current.State), `"t":`) || !strings.Contains(log.String(), "pending status write retired") {

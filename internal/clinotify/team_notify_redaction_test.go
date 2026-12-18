@@ -1,4 +1,4 @@
-package cli_test
+package clinotify_test
 
 import (
 	"encoding/json"
@@ -33,7 +33,7 @@ func TestServeTeamNotifyCapturedBearerGapRedaction(t *testing.T) {
 				const name = "EXAMPLE_FEED"
 				var extraArgs []string
 				if mounted {
-					serveSecretFile(t, name, bearer)
+					clienv.ServeSecretFile(t, name, bearer)
 					extraArgs = []string{"--secret-file", name}
 				} else {
 					t.Setenv(name, bearer)
@@ -72,8 +72,8 @@ func TestServeTeamNotifyCapturedBearerGapRedaction(t *testing.T) {
 						"route_command": []string{"cat", reportPath}, "command": []string{"false"},
 					},
 				}
-				client, log, stop := startStoredLoopService(t, filepath.Join(dir, "tracker.db"), filepath.Join(dir, "config.json"), config, cli.Deps{}, extraArgs...)
-				waitServeReady(t, client)
+				client, log, stop := clienv.StartStoredLoopService(t, filepath.Join(dir, "tracker.db"), filepath.Join(dir, "config.json"), config, cli.Deps{}, extraArgs...)
+				clienv.WaitServeReady(t, client)
 				if err := client.Post(t.Context(), "/v1/github/adopt", "", api.AdoptRequest{
 					Repo: "acme/app", Number: 12, HeadRepo: "acme/app", Branch: "example", HeadSHA: strings.Repeat("a", 40), Author: "pat", Title: "Example",
 				}, nil); err != nil {
@@ -86,7 +86,7 @@ func TestServeTeamNotifyCapturedBearerGapRedaction(t *testing.T) {
 					if err := anonymous.Get(t.Context(), "/v1/board", &board); err != nil {
 						t.Fatal(err)
 					}
-					for _, loop := range configLoops(board) {
+					for _, loop := range clienv.ConfigLoops(board) {
 						if loop.Kind == "team_notify" && len(loop.Gaps) == 1 && loop.State == "healthy" && !loop.Running {
 							status = loop
 							return true
@@ -97,7 +97,7 @@ func TestServeTeamNotifyCapturedBearerGapRedaction(t *testing.T) {
 				if status.Gaps[0].Reason != safeReason || !strings.HasSuffix(status.Summary, safeReason) {
 					t.Fatal("captured connector bearer was not masked in gap reason and summary")
 				}
-				boardJSON := runLoopCLI(t, anonymous, 0, "board", "--json")
+				boardJSON := clienv.RunLoopCLI(t, anonymous, 0, "board", "--json")
 				if !strings.Contains(boardJSON, safeReason) {
 					t.Fatal("CLI board exposed captured connector bearer or lost sanitized reason")
 				}
