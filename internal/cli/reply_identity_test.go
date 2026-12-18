@@ -63,7 +63,7 @@ func TestClaimGitHubLoginInputs(t *testing.T) {
 					if explicit {
 						stage["github_login"] = "example-runner"
 					}
-					file := profileFile(e, map[string]any{"execute": stage})
+					file := clienv.ProfileFile(e, map[string]any{"execute": stage})
 					e.Run("laptop", "dispatch", "--profile", file)
 				case "mcp":
 					peer := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("laptop", "--runner", "laptop")...)

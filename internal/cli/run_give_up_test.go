@@ -17,7 +17,7 @@ import (
 
 func droppedRun(e *env) flow.Run {
 	e.T.Helper()
-	assertRunClosed(e, flow.CloseReleased, "")
+	clienv.AssertRunClosed(e, flow.CloseReleased, "")
 	client := api.Client{BaseURL: "http://example.com", HTTP: e.HTTP}
 	var run flow.Run
 	if err := client.Get(e.T.Context(), "/v1/runs/R1", &run); err != nil {
@@ -65,8 +65,8 @@ func TestRemoteDropRecordsGiveUpReason(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := clienv.NewBriefEnv(t)
-			writeRemote(e, "state", tc.status)
-			out, code := e.Run("pat", remoteArgs(e)...)
+			clienv.WriteRemote(e, "state", tc.status)
+			out, code := e.Run("pat", clienv.RemoteArgs(e)...)
 			if code != 1 || !strings.Contains(out, "dropped R1") {
 				t.Fatal(code, out)
 			}

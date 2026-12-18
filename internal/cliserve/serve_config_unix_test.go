@@ -1,6 +1,6 @@
 //go:build unix
 
-package cli_test
+package cliserve_test
 
 import (
 	"encoding/json"

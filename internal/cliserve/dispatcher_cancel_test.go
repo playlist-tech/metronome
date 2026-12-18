@@ -1,4 +1,4 @@
-package cli_test
+package cliserve_test
 
 import (
 	"encoding/json"
@@ -47,7 +47,7 @@ printf '{"task":"T-%s","status":%s%s}\n' "$METRONOME_RUN_ID" "$2" "$3"`, "sh", d
 func startCancelService(t *testing.T, dir string, resumable bool, items int, extra ...string) (api.Client, *clienv.RunOutputBuffer) {
 	t.Helper()
 	client, logs, _ := startCancelServer(t, dir, resumable)
-	seedRemoteRestart(t, client, items)
+	clienv.SeedRemoteRestart(t, client, items)
 	clienv.RunLoopCLI(t, client, 0, append([]string{"dispatcher", "add", "default", "build", "--command", "worker", "--param", "repo=acme/app", "--runner", "builder",
 		"--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms"}, extra...)...)
 	return client, logs
@@ -84,7 +84,7 @@ func cancelLines(t *testing.T, dir string) []string {
 
 func cancelClose(t *testing.T, client api.Client, runID string) map[string]any {
 	t.Helper()
-	for _, ev := range remoteRestartEvents(t, client) {
+	for _, ev := range clienv.RemoteRestartEvents(t, client) {
 		var p map[string]any
 		if ev.Type == flow.EvRunClosed && json.Unmarshal(ev.Data, &p) == nil && p["run_id"] == runID {
 			return p
@@ -121,7 +121,7 @@ func TestServeCancelsRemoteTaskBeforeReclaim(t *testing.T) {
 			dir := t.TempDir()
 			client, _ := startCancelService(t, dir, mode == "resumable", 1)
 			clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polling")) })
-			if recorded := slices.ContainsFunc(remoteRestartEvents(t, client), func(ev flow.Event) bool { return ev.Type == flow.EvRemoteTaskRecorded }); recorded != (mode == "resumable") {
+			if recorded := slices.ContainsFunc(clienv.RemoteRestartEvents(t, client), func(ev flow.Event) bool { return ev.Type == flow.EvRemoteTaskRecorded }); recorded != (mode == "resumable") {
 				t.Fatalf("remote task recorded = %v", recorded)
 			}
 			revision := dispatcherDefs(t, client)[0].Revision
@@ -142,7 +142,7 @@ func TestServeCancelsRemoteTaskBeforeReclaim(t *testing.T) {
 				raw, _ := os.ReadFile(filepath.Join(dir, "submits"))
 				return slices.Equal(strings.Fields(string(raw)), []string{"R1", "R2"})
 			})
-			if run := remoteRestartRun(t, client, "R2"); run.RunnerID != "updated" || run.SliceID != "I1.1" {
+			if run := clienv.RemoteRestartRun(t, client, "R2"); run.RunnerID != "updated" || run.SliceID != "I1.1" {
 				t.Fatalf("reclaim = %+v", run)
 			}
 			if defs := dispatcherDefs(t, client); defs[0].Pending != nil || defs[0].Revision == revision {
@@ -163,7 +163,7 @@ func TestServeCancelsRemoteTaskBeforeReclaim(t *testing.T) {
 func TestServePartialCancelKeepsUncancelledRunsOpen(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"platform", "fail-T-R2"} {
-		writeServeConfig(t, filepath.Join(dir, name), "")
+		clienv.WriteServeConfig(t, filepath.Join(dir, name), "")
 	}
 	client, logs := startCancelService(t, dir, true, 2, "--concurrency", "2", "--max-failures", "1")
 	clienv.WaitFor(t, func() bool {
@@ -205,7 +205,7 @@ func TestServePartialCancelKeepsUncancelledRunsOpen(t *testing.T) {
 	})
 	before := polls()
 	clienv.WaitFor(t, func() bool { return polls().After(before) })
-	if run := remoteRestartRun(t, client, "R2"); run.Closed {
+	if run := clienv.RemoteRestartRun(t, client, "R2"); run.Closed {
 		t.Fatalf("uncancelled run closed: %+v", run)
 	}
 	var board api.Board
@@ -213,9 +213,9 @@ func TestServePartialCancelKeepsUncancelledRunsOpen(t *testing.T) {
 		t.Fatalf("a run whose task was cancelled must not count as a dispatch failure, but partial cancel tripped max_failures: %+v, %v", clienv.ConfigLoops(board), err)
 	}
 	noVerificationHolds(t, client)
-	writeServeConfig(t, filepath.Join(dir, "R2.done"), "")
-	clienv.WaitFor(t, func() bool { return remoteRestartRun(t, client, "R2").Closed })
-	if run := remoteRestartRun(t, client, "R2"); run.ClosedReason != flow.CloseSubmitted {
+	clienv.WriteServeConfig(t, filepath.Join(dir, "R2.done"), "")
+	clienv.WaitFor(t, func() bool { return clienv.RemoteRestartRun(t, client, "R2").Closed })
+	if run := clienv.RemoteRestartRun(t, client, "R2"); run.ClosedReason != flow.CloseSubmitted {
 		t.Fatalf("R2 = %+v", run)
 	}
 	clienv.WaitFor(t, func() bool {
@@ -229,7 +229,7 @@ func TestServePartialCancelKeepsUncancelledRunsOpen(t *testing.T) {
 
 func TestServeSlowCancelReturnsPendingWithinWaitBudget(t *testing.T) {
 	dir := t.TempDir()
-	writeServeConfig(t, filepath.Join(dir, "slow"), "")
+	clienv.WriteServeConfig(t, filepath.Join(dir, "slow"), "")
 	client, _ := startCancelService(t, dir, true, 1)
 	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polling")) })
 	started := time.Now()
@@ -246,7 +246,7 @@ func TestServeSlowCancelReturnsPendingWithinWaitBudget(t *testing.T) {
 	if elapsed < api.DefaultDispatcherCancelWait-time.Second || elapsed >= 20*time.Second {
 		t.Fatalf("waited %s; a dispatcher update must return after DefaultDispatcherCancelWait (%s), well inside the CLI's 30s client timeout", elapsed, api.DefaultDispatcherCancelWait)
 	}
-	if !clitest.FileExists(filepath.Join(dir, "cancel-started")) || remoteRestartRun(t, client, "R1").Closed {
+	if !clitest.FileExists(filepath.Join(dir, "cancel-started")) || clienv.RemoteRestartRun(t, client, "R1").Closed {
 		t.Fatal("cancellation must continue in the background after the update request returns, but the cancel did not stay in flight")
 	}
 
@@ -257,7 +257,7 @@ func TestServeSlowCancelReturnsPendingWithinWaitBudget(t *testing.T) {
 		retried <- retry
 	}()
 	time.Sleep(200 * time.Millisecond)
-	writeServeConfig(t, filepath.Join(dir, "release"), "")
+	clienv.WriteServeConfig(t, filepath.Join(dir, "release"), "")
 	retry := <-retried
 	if !retry.Duplicate || retry.Dispatcher == nil || retry.Dispatcher.Outcome != "cancelled" {
 		t.Fatalf("retry = %+v", retry)
@@ -276,7 +276,7 @@ func TestServeSlowCancelReturnsPendingWithinWaitBudget(t *testing.T) {
 
 func TestServeCancelsTaskReportedWhilePending(t *testing.T) {
 	dir := t.TempDir()
-	writeServeConfig(t, filepath.Join(dir, "hold-submit"), "")
+	clienv.WriteServeConfig(t, filepath.Join(dir, "hold-submit"), "")
 	client, _ := startCancelService(t, dir, false, 1)
 	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "submitting")) })
 	result := setRunner(t, client, "")
@@ -286,8 +286,8 @@ func TestServeCancelsTaskReportedWhilePending(t *testing.T) {
 	if clitest.FileExists(filepath.Join(dir, "cancels")) {
 		t.Fatal("cancelled before the task reference was known")
 	}
-	writeServeConfig(t, filepath.Join(dir, "submit-go"), "")
-	clienv.WaitFor(t, func() bool { return remoteRestartRun(t, client, "R1").Closed })
+	clienv.WriteServeConfig(t, filepath.Join(dir, "submit-go"), "")
+	clienv.WaitFor(t, func() bool { return clienv.RemoteRestartRun(t, client, "R1").Closed })
 	if closed := cancelClose(t, client, "R1"); closed["remote_terminated"] != true || !strings.Contains(closed["note"].(string), "T-R1") {
 		t.Fatalf("close = %+v", closed)
 	}
@@ -302,9 +302,9 @@ func TestServeCancelsTaskReportedWhilePending(t *testing.T) {
 
 func TestServeRestartResumesPendingCancel(t *testing.T) {
 	dir := t.TempDir()
-	writeServeConfig(t, filepath.Join(dir, "fail-T-R1"), "")
+	clienv.WriteServeConfig(t, filepath.Join(dir, "fail-T-R1"), "")
 	client, _, stop := startCancelServer(t, dir, true)
-	seedRemoteRestart(t, client, 1)
+	clienv.SeedRemoteRestart(t, client, 1)
 	clienv.RunLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--param", "repo=acme/app", "--runner", "builder",
 		"--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
 	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polling")) })
@@ -316,7 +316,7 @@ func TestServeRestartResumesPendingCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	client, _, _ = startCancelServer(t, dir, true)
-	clienv.WaitFor(t, func() bool { return remoteRestartRun(t, client, "R1").Closed })
+	clienv.WaitFor(t, func() bool { return clienv.RemoteRestartRun(t, client, "R1").Closed })
 	if closed := cancelClose(t, client, "R1"); closed["remote_terminated"] != true || !strings.Contains(closed["note"].(string), "T-R1") {
 		t.Fatalf("close = %+v", closed)
 	}

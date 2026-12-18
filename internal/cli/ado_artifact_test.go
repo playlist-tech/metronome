@@ -176,7 +176,7 @@ func TestADODevelopmentPanelAdoption(t *testing.T) {
 			if strings.HasPrefix(mode, "baseline ") && (!slices.Equal(before.PRs, []string{"acme/app#7"}) || before.PRsComplete) {
 				t.Fatal(before)
 			}
-			pr := adoptablePR()
+			pr := clienv.AdoptablePR()
 			pr.UpdatedAt = time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
 			pr.Repo, pr.HeadRepo, pr.Number = "example-org/example-service", "example-org/example-service", 42
 			if strings.HasPrefix(mode, "baseline ") {
@@ -186,7 +186,7 @@ func TestADODevelopmentPanelAdoption(t *testing.T) {
 				pr.State = github.PRMerged
 			}
 			for round := 0; round < 2; round++ {
-				if output, code := adoptionCommand(e, adoptionPRs{pr.Number: pr}, "poll"); code != 0 {
+				if output, code := adoptionCommand(e, clienv.AdoptionPRs{pr.Number: pr}, "poll"); code != 0 {
 					t.Fatal(code, output)
 				}
 				board := e.Board()

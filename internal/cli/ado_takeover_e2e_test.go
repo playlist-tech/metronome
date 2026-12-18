@@ -56,9 +56,9 @@ func TestADOTakeoverAdoptionAndPlanning(t *testing.T) {
 		{"id":13,"fields":{"System.Title":"Import","System.State":"Active","System.AssignedTo":{"uniqueName":"pat@example.com"},"System.Description":"<p>Repo: acme/app</p>"}}
 	]}`
 	intakeTakeoverFixture(e, query, batch, "--take-assigned", "pat@example.com")
-	pr := adoptablePR()
+	pr := clienv.AdoptablePR()
 	pr.UpdatedAt = time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
-	if output, code := adoptionCommand(e, adoptionPRs{12: pr}, "poll"); code != 0 || !strings.Contains(output, "acme/app#12 adopted") {
+	if output, code := adoptionCommand(e, clienv.AdoptionPRs{12: pr}, "poll"); code != 0 || !strings.Contains(output, "acme/app#12 adopted") {
 		t.Fatal(code, output)
 	}
 	board := e.Board()
@@ -88,9 +88,9 @@ func TestADOTakeoverPlansWithEarlierPRs(t *testing.T) {
 				{"id":13,"fields":{"System.Title":"Import","System.State":"New"}}
 			]}`
 			intakeTakeoverFixture(e, query, batch, "--take-assigned", "pat@example.com", "--owner", "pat")
-			pr := adoptablePR()
+			pr := clienv.AdoptablePR()
 			pr.State, pr.UpdatedAt = github.PRMerged, time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
-			if output, code := adoptionCommand(e, adoptionPRs{12: pr}, "poll"); code != 0 || strings.Contains(output, "adopted") {
+			if output, code := adoptionCommand(e, clienv.AdoptionPRs{12: pr}, "poll"); code != 0 || strings.Contains(output, "adopted") {
 				t.Fatal(code, output)
 			}
 			board := e.Board()

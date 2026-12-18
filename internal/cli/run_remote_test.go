@@ -39,14 +39,14 @@ func TestRunRemoteReleaseResults(t *testing.T) {
 		{name: "platform cancellation", status: "cancelled Interrupted", report: remoteReleaseReport, note: "remote task T1 cancelled: Interrupted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newReleaseServiceEnv(t)
+			e := clienv.NewReleaseServiceEnv(t)
 			clienv.SeedRelease(e)
-			writeRemote(e, "release", tc.report)
-			writeRemote(e, "state", tc.status)
-			args := append([]string{"run", "--stage", "release"}, remoteArgs(e)[1:]...)
+			clienv.WriteRemote(e, "release", tc.report)
+			clienv.WriteRemote(e, "state", tc.status)
+			args := append([]string{"run", "--stage", "release"}, clienv.RemoteArgs(e)[1:]...)
 			out, code := e.Run("releaser", args...)
 			client := api.Client{BaseURL: e.ServerURL()}
-			run := remoteRestartRun(t, client, "R2")
+			run := clienv.RemoteRestartRun(t, client, "R2")
 			board := e.Board()
 			var history flow.ReleaseHistory
 			if err := client.Get(t.Context(), "/v1/items/I1/release-history", &history); err != nil || len(history.Attempts) != 1 || history.Attempts[0].RunID != "R2" {
@@ -75,11 +75,11 @@ func TestRunRemoteReleaseResults(t *testing.T) {
 }
 
 func TestDispatchRemoteReleaseReportedFailureIsDispatchSuccess(t *testing.T) {
-	e := newReleaseServiceEnv(t)
+	e := clienv.NewReleaseServiceEnv(t)
 	clienv.SeedRelease(e)
-	writeRemote(e, "release", `{"outcome":"failed","reason":"Unhealthy"}`)
-	writeRemote(e, "state", "succeeded")
-	args := append([]string{"dispatch", "--stage", "release", "--max-failures", "1"}, remoteArgs(e)[1:]...)
+	clienv.WriteRemote(e, "release", `{"outcome":"failed","reason":"Unhealthy"}`)
+	clienv.WriteRemote(e, "state", "succeeded")
+	args := append([]string{"dispatch", "--stage", "release", "--max-failures", "1"}, clienv.RemoteArgs(e)[1:]...)
 	deps := e.Deps()
 	deps.Wait = func(_ context.Context, delay time.Duration) error {
 		if delay == 10*time.Millisecond {
@@ -93,25 +93,6 @@ func TestDispatchRemoteReleaseReportedFailureIsDispatchSuccess(t *testing.T) {
 	}
 }
 
-func writeRemote(e *env, name, data string) {
-	e.T.Helper()
-	path := filepath.Join(e.Dir, name)
-	if err := os.WriteFile(path+".tmp", []byte(data), 0600); err != nil {
-		e.T.Fatal(err)
-	}
-	if err := os.Rename(path+".tmp", path); err != nil {
-		e.T.Fatal(err)
-	}
-}
-
-func remoteArgs(e *env, submit ...string) []string {
-	e.T.Helper()
-	if len(submit) == 0 {
-		submit = []string{"remote-submit", e.Dir}
-	}
-	return append([]string{"run", "--runner", "example", "--remote", "--every", "20ms", "--poll", "10ms", "--"}, clitest.Helper(e.T, submit...)...)
-}
-
 func waitPolls(e *env, want int) {
 	e.T.Helper()
 	clienv.WaitFor(e.T, func() bool {
@@ -123,7 +104,7 @@ func waitPolls(e *env, want int) {
 
 func checkRemoteDrop(e *env, note string) {
 	e.T.Helper()
-	assertRunClosed(e, flow.CloseReleased, "")
+	clienv.AssertRunClosed(e, flow.CloseReleased, "")
 	client := api.Client{BaseURL: "http://example.com", HTTP: e.HTTP}
 	var run flow.Run
 	if err := client.Get(e.T.Context(), "/v1/runs/R1", &run); err != nil {
@@ -141,12 +122,12 @@ func TestRemoteFinishes(t *testing.T) {
 			e := clienv.NewBriefEnv(t)
 			t.Setenv("METRONOME_TASK", "stale")
 			e.OK("operator", "workstream", "set", "default", "--run-as", "svc-example")
-			cmd := startRun(e, remoteArgs(e)...)
+			cmd := clienv.StartRun(e, clienv.RemoteArgs(e)...)
 			waitPolls(e, 2)
 			clienv.WaitFor(t, func() bool { return strings.Contains(e.OK("pat", "events"), "\theartbeat\t") })
-			writeRemote(e, "branch", branch)
-			writeRemote(e, "state", "succeeded")
-			cmd.expectExit(t, 0)
+			clienv.WriteRemote(e, "branch", branch)
+			clienv.WriteRemote(e, "state", "succeeded")
+			cmd.ExpectExit(t, 0)
 			var submit clitest.HelperEnvironment
 			data, err := os.ReadFile(filepath.Join(e.Dir, "env.json"))
 			if err != nil {
@@ -159,13 +140,13 @@ func TestRemoteFinishes(t *testing.T) {
 				t.Fatal("wrong submit environment")
 			}
 			identity, err := os.ReadFile(filepath.Join(e.Dir, "identity"))
-			if cmd.out.String() != "" || string(identity) != "svc-example" || err != nil {
-				t.Fatal(cmd.out.String(), string(identity), err)
+			if cmd.Out.String() != "" || string(identity) != "svc-example" || err != nil {
+				t.Fatal(cmd.Out.String(), string(identity), err)
 			}
 			if branch == "" {
 				checkRemoteDrop(e, "")
 			} else {
-				assertRunClosed(e, flow.CloseSubmitted, branch)
+				clienv.AssertRunClosed(e, flow.CloseSubmitted, branch)
 			}
 		})
 	}
@@ -175,8 +156,8 @@ func TestRemoteFailure(t *testing.T) {
 	for _, state := range []string{"failed", "cancelled"} {
 		t.Run(state, func(t *testing.T) {
 			e := clienv.NewBriefEnv(t)
-			writeRemote(e, "state", state+" by platform "+strings.Repeat("é", 512))
-			out, code := e.Run("pat", remoteArgs(e)...)
+			clienv.WriteRemote(e, "state", state+" by platform "+strings.Repeat("é", 512))
+			out, code := e.Run("pat", clienv.RemoteArgs(e)...)
 			if code != 1 || !strings.Contains(out, "dropped R1") {
 				t.Fatal(code, out)
 			}
@@ -199,9 +180,9 @@ func TestRemoteLease(t *testing.T) {
 				}
 				return transport.RoundTrip(req)
 			})
-			cmd := startRun(e, remoteArgs(e)...)
+			cmd := clienv.StartRun(e, clienv.RemoteArgs(e)...)
 			waitPolls(e, 1)
-			clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "unavailable") })
+			clienv.WaitFor(t, func() bool { return strings.Contains(cmd.ErrOut.String(), "unavailable") })
 			clock.Advance(flow.DefaultConfig().Lease + time.Second)
 			if serviceSide {
 				e.OK("pat", "tick")
@@ -209,14 +190,14 @@ func TestRemoteLease(t *testing.T) {
 			} else {
 				clock.Advance(time.Minute)
 			}
-			cmd.expectExit(t, 1)
-			if !strings.Contains(cmd.errOut.String(), "T1") || !strings.Contains(cmd.errOut.String(), "lease_expired") {
-				t.Fatal(cmd.errOut.String())
+			cmd.ExpectExit(t, 1)
+			if !strings.Contains(cmd.ErrOut.String(), "T1") || !strings.Contains(cmd.ErrOut.String(), "lease_expired") {
+				t.Fatal(cmd.ErrOut.String())
 			}
 			if !serviceSide {
 				e.OK("pat", "tick")
 			}
-			assertRunClosed(e, flow.CloseLeaseExpired, "")
+			clienv.AssertRunClosed(e, flow.CloseLeaseExpired, "")
 			if e.Board().Slices[0].Status != flow.SliceStalled {
 				t.Fatal("slice not stalled")
 			}
@@ -248,9 +229,9 @@ func TestRemoteSucceedsAfterLeaseExpired(t *testing.T) {
 				}
 				return transport.RoundTrip(req)
 			})
-			cmd := startRun(e, remoteArgs(e)...)
+			cmd := clienv.StartRun(e, clienv.RemoteArgs(e)...)
 			waitPolls(e, 1)
-			clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "unavailable") })
+			clienv.WaitFor(t, func() bool { return strings.Contains(cmd.ErrOut.String(), "unavailable") })
 			clock.Advance(flow.DefaultConfig().Lease + time.Second)
 			e.OK("pat", "tick")
 			if name == "renewal sees closure" {
@@ -261,14 +242,14 @@ func TestRemoteSucceedsAfterLeaseExpired(t *testing.T) {
 					t.Fatal("heartbeat was not held")
 				}
 			}
-			writeRemote(e, "branch", "example/finished")
-			writeRemote(e, "state", "succeeded")
-			cmd.expectExit(t, 1)
-			stderr := cmd.errOut.String()
+			clienv.WriteRemote(e, "branch", "example/finished")
+			clienv.WriteRemote(e, "state", "succeeded")
+			cmd.ExpectExit(t, 1)
+			stderr := cmd.ErrOut.String()
 			if !strings.Contains(stderr, "branch example/finished was not submitted") || !strings.HasSuffix(strings.TrimSpace(stderr), "under the new run") {
 				t.Fatal(stderr)
 			}
-			assertRunClosed(e, flow.CloseLeaseExpired, "")
+			clienv.AssertRunClosed(e, flow.CloseLeaseExpired, "")
 			if e.Board().Slices[0].Status != flow.SliceStalled {
 				t.Fatal("slice not stalled")
 			}
@@ -279,14 +260,14 @@ func TestRemoteSucceedsAfterLeaseExpired(t *testing.T) {
 func TestRemoteSubmitErrors(t *testing.T) {
 	for _, text := range []string{"", "bad", `{"task":"","status":["unused"]}`, `{"task":"T1","status":[]}`, `{"task":"T1","status":[""]}`, `{"task":"T1","status":["unused"]} {}`, `{"task":"bad\nref","status":["unused"]}`, strings.Repeat(" ", 65536) + `{"task":"T1","status":["unused"]}`} {
 		e := clienv.NewBriefEnv(t)
-		out, code := e.Run("pat", remoteArgs(e, "stdout", text)...)
+		out, code := e.Run("pat", clienv.RemoteArgs(e, "stdout", text)...)
 		if code != 1 || !strings.Contains(out, "remote submit printed no valid task") || strings.Contains(out, "polling every") {
 			t.Fatal(code, out)
 		}
 		checkRemoteDrop(e, "")
 	}
 	e := clienv.NewBriefEnv(t)
-	if out, code := e.Run("pat", remoteArgs(e, "exit", "3")...); code != 3 {
+	if out, code := e.Run("pat", clienv.RemoteArgs(e, "exit", "3")...); code != 3 {
 		t.Fatal(out, code)
 	}
 	checkRemoteDrop(e, "")
@@ -294,37 +275,37 @@ func TestRemoteSubmitErrors(t *testing.T) {
 
 func TestRemoteStatusErrors(t *testing.T) {
 	e := clienv.NewBriefEnv(t)
-	writeRemote(e, "fail-exit", "3")
-	if out, code := e.Run("pat", remoteArgs(e)...); code != 1 {
+	clienv.WriteRemote(e, "fail-exit", "3")
+	if out, code := e.Run("pat", clienv.RemoteArgs(e)...); code != 1 {
 		t.Fatal(out, code)
 	}
 	checkRemoteDrop(e, "status command failed 5 times")
 	e = clienv.NewBriefEnv(t)
 	for index, state := range []string{"", "running\nfailed bad", "unknown", strings.Repeat("a", 65537), "running", "unknown", "succeeded"} {
-		writeRemote(e, fmt.Sprintf("state-%d", index+1), state)
+		clienv.WriteRemote(e, fmt.Sprintf("state-%d", index+1), state)
 	}
-	writeRemote(e, "branch", "example/finished")
-	e.OK("pat", remoteArgs(e)...)
-	assertRunClosed(e, flow.CloseSubmitted, "example/finished")
+	clienv.WriteRemote(e, "branch", "example/finished")
+	e.OK("pat", clienv.RemoteArgs(e)...)
+	clienv.AssertRunClosed(e, flow.CloseSubmitted, "example/finished")
 }
 
 func TestRemoteInterrupted(t *testing.T) {
 	for _, external := range []bool{false, true} {
 		e := clienv.NewBriefEnv(t)
-		writeRemote(e, "trap", "")
-		cmd := startRun(e, remoteArgs(e)...)
+		clienv.WriteRemote(e, "trap", "")
+		cmd := clienv.StartRun(e, clienv.RemoteArgs(e)...)
 		clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(e.Dir, "ready")) })
 		if external {
 			e.OK("pat", "drop", "R1")
-			cmd.expectExit(t, 0)
-			assertRunClosed(e, flow.CloseReleased, "")
+			cmd.ExpectExit(t, 0)
+			clienv.AssertRunClosed(e, flow.CloseReleased, "")
 		} else {
-			cmd.cancel()
-			cmd.expectExit(t, 143)
+			cmd.Cancel()
+			cmd.ExpectExit(t, 143)
 			checkRemoteDrop(e, "stopped waiting for remote task T1")
 		}
-		if !clitest.FileExists(filepath.Join(e.Dir, "signal")) || !strings.Contains(cmd.errOut.String(), "T1") {
-			t.Fatal(cmd.errOut.String())
+		if !clitest.FileExists(filepath.Join(e.Dir, "signal")) || !strings.Contains(cmd.ErrOut.String(), "T1") {
+			t.Fatal(cmd.ErrOut.String())
 		}
 	}
 }
@@ -348,17 +329,17 @@ func TestRemoteClosedDuringSubmit(t *testing.T) {
 			}
 			ready := filepath.Join(e.Dir, "ready")
 			submit := append([]string{"wait", ready, filepath.Join(e.Dir, "release")}, tail...)
-			cmd := startRun(e, remoteArgs(e, submit...)...)
+			cmd := clienv.StartRun(e, clienv.RemoteArgs(e, submit...)...)
 			clienv.WaitFor(t, func() bool { return clitest.FileExists(ready) })
 			e.OK("pat", "drop", "R1")
-			clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "stopped renewing") })
-			writeRemote(e, "release", "")
-			cmd.expectExit(t, tc.code)
-			stderr := cmd.errOut.String()
+			clienv.WaitFor(t, func() bool { return strings.Contains(cmd.ErrOut.String(), "stopped renewing") })
+			clienv.WriteRemote(e, "release", "")
+			cmd.ExpectExit(t, tc.code)
+			stderr := cmd.ErrOut.String()
 			if clitest.FileExists(filepath.Join(e.Dir, "polls")) || strings.Contains(stderr, `remote task ""`) || strings.Contains(stderr, "polling every") || !strings.Contains(stderr, tc.want) {
 				t.Fatal(stderr)
 			}
-			assertRunClosed(e, flow.CloseReleased, "")
+			clienv.AssertRunClosed(e, flow.CloseReleased, "")
 		})
 	}
 }

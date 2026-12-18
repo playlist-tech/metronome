@@ -55,7 +55,7 @@ func wantReleaseNeedsPerson(t *testing.T, e *env) {
 
 func TestReleaseReportFlagsWaitingAndNeedsPerson(t *testing.T) {
 	t.Run("waiting after", func(t *testing.T) {
-		e := newReleaseServiceEnv(t)
+		e := clienv.NewReleaseServiceEnv(t)
 		clienv.SeedRelease(e)
 		e.OK("releaser", "next", "--stage", "release", "--runner", "laptop", "--item", "I1")
 		for _, bad := range [][]string{
@@ -74,7 +74,7 @@ func TestReleaseReportFlagsWaitingAndNeedsPerson(t *testing.T) {
 		wantReleaseWaiting(t, e)
 	})
 	t.Run("waiting at", func(t *testing.T) {
-		e := newReleaseServiceEnv(t)
+		e := clienv.NewReleaseServiceEnv(t)
 		clienv.SeedRelease(e)
 		e.OK("releaser", "next", "--stage", "release", "--runner", "laptop", "--item", "I1")
 		at := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
@@ -85,7 +85,7 @@ func TestReleaseReportFlagsWaitingAndNeedsPerson(t *testing.T) {
 		}
 	})
 	t.Run("needs person", func(t *testing.T) {
-		e := newReleaseServiceEnv(t)
+		e := clienv.NewReleaseServiceEnv(t)
 		clienv.SeedRelease(e)
 		e.OK("releaser", "next", "--stage", "release", "--runner", "laptop", "--item", "I1")
 		if out, code := e.Run("releaser", "release", "report", "--run", "R2", "--outcome", "needs_person"); code == 0 {
@@ -111,7 +111,7 @@ func TestRunReleaseWaitingAndNeedsPerson(t *testing.T) {
 		{"needs person", releaseNeedsPersonReport, "needs_person", wantReleaseNeedsPerson},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newReleaseServiceEnv(t)
+			e := clienv.NewReleaseServiceEnv(t)
 			clienv.SeedRelease(e)
 			args := append([]string{"run", "--stage", "release", "--runner", "laptop", "--"}, clitest.Helper(t, "release-report", tc.report)...)
 			out := e.OK("releaser", args...)

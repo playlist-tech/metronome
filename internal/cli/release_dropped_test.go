@@ -81,13 +81,13 @@ func TestDispatchReleaseSkipsItemWhoseBriefCannotBeBuilt(t *testing.T) {
 		t.Fatalf("list_work: %+v", work)
 	}
 
-	cmd := startRun(e, dispatchArgs("--stage", "release", "--idle", "5ms", "--max-idle", "10ms", "--", "sh", "-ec",
+	cmd := clienv.StartRun(e, clienv.DispatchArgs("--stage", "release", "--idle", "5ms", "--max-idle", "10ms", "--", "sh", "-ec",
 		`printf '%s\n' '{"outcome":"released","summary":"Deployment verified","evidence":"https://example.com/deployments/42"}' > "$METRONOME_RELEASE_FILE"`)...)
-	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "metronome dispatch: run R2 reported") })
-	clienv.WaitFor(t, func() bool { return strings.Count(cmd.errOut.String(), "no work") >= 2 })
-	cmd.cancel()
-	cmd.expectExit(t, 0)
-	log := cmd.errOut.String()
+	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.ErrOut.String(), "metronome dispatch: run R2 reported") })
+	clienv.WaitFor(t, func() bool { return strings.Count(cmd.ErrOut.String(), "no work") >= 2 })
+	cmd.Cancel()
+	cmd.ExpectExit(t, 0)
+	log := cmd.ErrOut.String()
 	if !strings.Contains(log, "run R2 claimed item I2") || strings.Contains(log, "brief could not be read") || strings.Contains(log, "item I1") {
 		t.Fatal(log)
 	}

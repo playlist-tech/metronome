@@ -1,4 +1,4 @@
-package cli_test
+package cliserve_test
 
 import (
 	"encoding/json"

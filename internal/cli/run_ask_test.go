@@ -134,7 +134,7 @@ func TestRunAskFileFollowsTheServerAskRules(t *testing.T) {
 			if code == 0 || !strings.Contains(out, "dropped R1 (invalid ask") || len(e.Board().Flags) != 0 {
 				t.Fatal(code, out)
 			}
-			assertRunClosed(e, flow.CloseReleased, "")
+			clienv.AssertRunClosed(e, flow.CloseReleased, "")
 		})
 	}
 	t.Run("plan approval", func(t *testing.T) {
@@ -176,7 +176,7 @@ func TestRunAskFileRefusesBadFiles(t *testing.T) {
 			if len(e.Board().Flags) != 0 {
 				t.Fatal("a refused ask file raised an ask")
 			}
-			assertRunClosed(e, flow.CloseReleased, "")
+			clienv.AssertRunClosed(e, flow.CloseReleased, "")
 		})
 	}
 }

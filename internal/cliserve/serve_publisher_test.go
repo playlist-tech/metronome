@@ -1,4 +1,4 @@
-package cli_test
+package cliserve_test
 
 import (
 	"bytes"
@@ -118,7 +118,7 @@ func TestServeStoredPublisherLifecycle(t *testing.T) {
 }
 
 func TestServeStoredPublisherGitHubCredentials(t *testing.T) {
-	appFixture(t)
+	clienv.AppFixture(t)
 	dir := t.TempDir()
 	output := func(name string) string { return filepath.Join(dir, name+".jsonl") }
 	script := func(token, name string) []string {

@@ -25,11 +25,11 @@ func TestConfiguredForkAdoptionBrief(t *testing.T) {
 		cfg := clienv.OperatedConfig()
 		cfg.Forks = map[string]string{"acme/app": "example/app"}
 		e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
-		pr := adoptablePR()
+		pr := clienv.AdoptablePR()
 		pr.CrossRepository = true
 		pr.HeadRepo = "example/app"
 		pr.HeadChecks = github.ChecksFailure
-		if out, code := adoptionCommand(e, adoptionPRs{12: pr}, "adopt", "acme/app#12"); code != 0 {
+		if out, code := adoptionCommand(e, clienv.AdoptionPRs{12: pr}, "adopt", "acme/app#12"); code != 0 {
 			t.Fatal(code, out)
 		}
 		args := []string{"next", "--runner", "example", "--slice", "I1.1"}
@@ -54,9 +54,9 @@ func TestGitHubAdoptRefusesOtherFork(t *testing.T) {
 			cfg.Forks = map[string]string{"acme/app": "example/app"}
 		}
 		e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
-		pr := adoptablePR()
+		pr := clienv.AdoptablePR()
 		pr.HeadRepo, pr.CrossRepository = "other/app", true
-		out, code := adoptionCommand(e, adoptionPRs{12: pr}, "adopt", "acme/app#12")
+		out, code := adoptionCommand(e, clienv.AdoptionPRs{12: pr}, "adopt", "acme/app#12")
 		want := "acme/app#12 comes from a fork (other/app); runners cannot push to it, so Metronome does not adopt it"
 		if configured {
 			want = "acme/app#12 comes from other/app, not the configured fork example/app"
@@ -72,7 +72,7 @@ func TestGitHubPollAdoptsConfiguredForks(t *testing.T) {
 	cfg.Forks = map[string]string{"acme/app": "example/app"}
 	e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
 	e.OK("operator", "workstream", "set", "default", "--adopt-label", "metronome:adopt")
-	labelled, linked, wrong := adoptablePR(), adoptablePR(), adoptablePR()
+	labelled, linked, wrong := clienv.AdoptablePR(), clienv.AdoptablePR(), clienv.AdoptablePR()
 	for _, pr := range []*github.PullRequest{labelled, linked, wrong} {
 		pr.CrossRepository = true
 		pr.HeadRepo = "example/app"
@@ -81,7 +81,7 @@ func TestGitHubPollAdoptsConfiguredForks(t *testing.T) {
 	wrong.Number, wrong.HeadRef, wrong.HeadRepo = 14, "wrong", "other/app"
 	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "sam", PRs: []string{"acme/app#13"}}}})
 	e.OK("sam", "backlog", "sync", backlog)
-	if out, code := adoptionCommand(e, adoptionPRs{12: labelled, 13: linked, 14: wrong}, "poll", "--adopt-repo", "acme/app"); code != 0 {
+	if out, code := adoptionCommand(e, clienv.AdoptionPRs{12: labelled, 13: linked, 14: wrong}, "poll", "--adopt-repo", "acme/app"); code != 0 {
 		t.Fatal(code, out)
 	}
 	board := e.Board()
@@ -95,51 +95,7 @@ func TestGitHubPollAdoptsConfiguredForks(t *testing.T) {
 	}
 }
 
-type adoptionPRs map[int]*github.PullRequest
-
-func (prs adoptionPRs) Activity(_ context.Context, _ string, number int) (*github.Activity, error) {
-	pr := prs[number]
-	if pr == nil {
-		return nil, nil
-	}
-	activity := fixtureActivity(&pr.Snapshot)
-	for _, review := range pr.Reviews {
-		activity.ReviewBodies = append(activity.ReviewBodies, github.ReviewBody{State: review.State, CommitSHA: review.CommitSHA,
-			Comment: github.Comment{ID: review.ID, Author: github.Author{Login: review.Author, Person: true}, CreatedAt: review.SubmittedAt}})
-	}
-	return activity, nil
-}
-
-func (adoptionPRs) CanWrite(context.Context, string, string) (bool, error) { return false, nil }
-func (adoptionPRs) ReplyToThread(context.Context, string, int, string, string) (string, error) {
-	return "", nil
-}
-func (adoptionPRs) ResolveThread(context.Context, string, string) error { return nil }
-func (adoptionPRs) CommentOnPR(context.Context, string, int, string) (string, error) {
-	return "", nil
-}
-
-func (prs adoptionPRs) PR(_ context.Context, _ string, number int) (*github.PullRequest, error) {
-	return prs[number], nil
-}
-func (prs adoptionPRs) LabelledPRs(_ context.Context, _, label string) ([]github.LabelledPR, error) {
-	var result []github.LabelledPR
-	for _, pr := range prs {
-		for _, name := range pr.Labels {
-			if name == label {
-				result = append(result, github.LabelledPR{Number: pr.Number, CrossRepository: pr.CrossRepository, Labels: pr.Labels})
-				break
-			}
-		}
-	}
-	return result, nil
-}
-
-func adoptablePR() *github.PullRequest {
-	return &github.PullRequest{Snapshot: github.Snapshot{Repo: "acme/app", Number: 12, HeadSHA: "abc", State: github.PROpen, HeadChecks: github.ChecksSuccess, ChecksRead: true}, Title: "Export", Author: "pat", HeadRef: "feature-x", HeadRepo: "acme/app", Labels: []string{"metronome:adopt"}}
-}
-
-func adoptionCommand(e *env, prs adoptionPRs, args ...string) (string, int) {
+func adoptionCommand(e *env, prs clienv.AdoptionPRs, args ...string) (string, int) {
 	e.T.Helper()
 	var out, errOut bytes.Buffer
 	code := cli.RunWithDeps(e.T.Context(), append([]string{"--server", "http://metronome.test", "--as", "github", "github"}, args...), &out, &errOut, cli.Deps{HTTP: e.HTTP, PullRequests: prs})
@@ -149,8 +105,8 @@ func adoptionCommand(e *env, prs adoptionPRs, args ...string) (string, int) {
 func TestGitHubAdoptCommand(t *testing.T) {
 	e := clienv.NewEnv(t)
 	e.OK("pat", "workstream", "create", "example")
-	pr := adoptablePR()
-	prs := adoptionPRs{12: pr}
+	pr := clienv.AdoptablePR()
+	prs := clienv.AdoptionPRs{12: pr}
 	out, code := adoptionCommand(e, prs, "adopt", "acme/app#12", "--workstream", "example")
 	if code != 0 || !strings.Contains(out, "adopted as I1") || !strings.Contains(out, "ready-for-review") {
 		t.Fatal(code, out)
@@ -162,7 +118,7 @@ func TestGitHubAdoptCommand(t *testing.T) {
 	if out, code = adoptionCommand(e, prs, "adopt", "acme/app#12"); code != 0 || !strings.Contains(out, "already followed") {
 		t.Fatal(code, out)
 	}
-	pr = adoptablePR()
+	pr = clienv.AdoptablePR()
 	pr.Number = 13
 	pr.HeadRepo = "other/app"
 	prs[13] = pr
@@ -197,7 +153,7 @@ func TestAdoptionCLIHelpAndWorkstreamFlags(t *testing.T) {
 	if out := e.OK("pat", "workstream", "list", "--json"); strings.Contains(out, "adopt_label") {
 		t.Fatal(out)
 	}
-	if out, code := adoptionCommand(e, adoptionPRs{}, "poll", "--adopt-repo", "bad"); code != 2 || !strings.Contains(out, "--adopt-repo") {
+	if out, code := adoptionCommand(e, clienv.AdoptionPRs{}, "poll", "--adopt-repo", "bad"); code != 2 || !strings.Contains(out, "--adopt-repo") {
 		t.Fatal(code, out)
 	}
 }
@@ -207,11 +163,11 @@ func TestAdoptionCLIBranchOnlySourceDoesNotUseGH(t *testing.T) {
 	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat", PRs: []string{"acme/app#12"}}}})
 	e.OK("pat", "backlog", "sync", backlog)
 	t.Setenv("PATH", t.TempDir())
-	if out, code := poll(e, branchPRs{}); code != 0 || strings.Contains(out, "recorded") {
+	if out, code := clienv.Poll(e, clienv.BranchPRs{}); code != 0 || strings.Contains(out, "recorded") {
 		t.Fatal(code, out)
 	}
 	var out, notes bytes.Buffer
-	code := cli.RunWithDeps(t.Context(), []string{"--server", "http://metronome.test", "github", "adopt", "acme/app#12"}, &out, &notes, cli.Deps{HTTP: e.HTTP, GitHub: branchPRs{}})
+	code := cli.RunWithDeps(t.Context(), []string{"--server", "http://metronome.test", "github", "adopt", "acme/app#12"}, &out, &notes, cli.Deps{HTTP: e.HTTP, GitHub: clienv.BranchPRs{}})
 	if code != 1 || !strings.Contains(notes.String(), "GitHub PR source is unavailable") {
 		t.Fatal(code, out.String(), notes.String())
 	}
@@ -219,9 +175,9 @@ func TestAdoptionCLIBranchOnlySourceDoesNotUseGH(t *testing.T) {
 
 func TestAdoptedTextBrief(t *testing.T) {
 	e := clienv.NewEnv(t)
-	pr := adoptablePR()
+	pr := clienv.AdoptablePR()
 	pr.HeadChecks = github.ChecksFailure
-	if out, code := adoptionCommand(e, adoptionPRs{12: pr}, "adopt", "acme/app#12"); code != 0 {
+	if out, code := adoptionCommand(e, clienv.AdoptionPRs{12: pr}, "adopt", "acme/app#12"); code != 0 {
 		t.Fatal(code, out)
 	}
 	text := e.OK("sam", "next", "--runner", "example", "--slice", "I1.1")
@@ -233,10 +189,10 @@ func TestAdoptedTextBrief(t *testing.T) {
 func TestGitHubPollAdoptsPlanItemWithItemCriteria(t *testing.T) {
 	e := clienv.NewEnv(t)
 	intakeGitHubIssues(e, 2, planIssueBody, linkedJSON, "--plan")
-	pr := adoptablePR()
+	pr := clienv.AdoptablePR()
 	pr.Labels = nil
 	pr.HeadChecks = github.ChecksFailure
-	if out, code := adoptionCommand(e, adoptionPRs{12: pr}, "poll"); code != 0 || !strings.Contains(out, "adopted as I1") {
+	if out, code := adoptionCommand(e, clienv.AdoptionPRs{12: pr}, "poll"); code != 0 || !strings.Contains(out, "adopted as I1") {
 		t.Fatal(code, out)
 	}
 	brief := decodeBrief(t, e.OK("sam", "next", "--runner", "example", "--slice", "I1.1", "--json"))
@@ -256,21 +212,21 @@ func TestGitHubPollAdoptsLabelAndSource(t *testing.T) {
 	if out := e.OK("pat", "workstream", "list", "--json"); !strings.Contains(out, `"adopt_label": "metronome:adopt"`) {
 		t.Fatal(out)
 	}
-	pr := adoptablePR()
-	prs := adoptionPRs{12: pr}
+	pr := clienv.AdoptablePR()
+	prs := clienv.AdoptionPRs{12: pr}
 	if out, code := adoptionCommand(e, prs, "poll", "--adopt-repo", "acme/app"); code != 0 || !strings.Contains(out, "adopted as I1") || !strings.Contains(out, "ready-for-review") {
 		t.Fatal(code, out)
 	}
 	if out, code := adoptionCommand(e, prs, "poll", "--adopt-repo", "acme/app"); code != 0 || strings.Contains(out, "recorded") {
 		t.Fatal(code, out)
 	}
-	draft := adoptablePR()
+	draft := clienv.AdoptablePR()
 	draft.Number = 13
 	draft.Draft = true
 	draft.HeadRef = "draft-x"
 	draft.Labels = nil
 	prs[13] = draft
-	source := adoptablePR()
+	source := clienv.AdoptablePR()
 	source.Number = 14
 	source.HeadRef = "source-x"
 	source.Labels = nil
@@ -313,10 +269,10 @@ func TestGitHubAdoptRefusesInvalidHeadMetadata(t *testing.T) {
 			cfg := clienv.OperatedConfig()
 			cfg.Forks = map[string]string{"acme/app": "example/app"}
 			e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
-			pr := adoptablePR()
+			pr := clienv.AdoptablePR()
 			pr.HeadRepo, pr.CrossRepository = head, true
 			before := e.Board()
-			out, code := adoptionCommand(e, adoptionPRs{12: pr}, "adopt", "acme/app#12")
+			out, code := adoptionCommand(e, clienv.AdoptionPRs{12: pr}, "adopt", "acme/app#12")
 			if code != 1 || !strings.Contains(out, "missing or invalid head repository") || !reflect.DeepEqual(e.Board(), before) {
 				t.Fatal(code, out, e.Board())
 			}
@@ -359,9 +315,9 @@ func TestSignedInGitHubAdoptDoesNotReportGitHubFacts(t *testing.T) {
 					}
 					return transport.RoundTrip(req)
 				})}
-				pr := adoptablePR()
+				pr := clienv.AdoptablePR()
 				pr.HeadChecks = checks
-				deps := cli.Deps{HTTP: client, PullRequests: adoptionPRs{12: pr}, ConfigDir: t.TempDir(), Getenv: func(key string) string {
+				deps := cli.Deps{HTTP: client, PullRequests: clienv.AdoptionPRs{12: pr}, ConfigDir: t.TempDir(), Getenv: func(key string) string {
 					if key == "METRONOME_TOKEN" {
 						return token
 					}

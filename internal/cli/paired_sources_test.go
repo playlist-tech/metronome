@@ -152,7 +152,7 @@ func TestServeLegacyPairedSourceUpgrade(t *testing.T) {
 }
 
 func TestServePairedSources(t *testing.T) {
-	projectReads := appFixture(t)
+	projectReads := clienv.AppFixture(t)
 	t.Setenv("EXAMPLE_CHECK_APP_SCOPE", "1")
 	dir := t.TempDir()
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))

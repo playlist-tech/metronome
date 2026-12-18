@@ -1,4 +1,4 @@
-package cli_test
+package cliserve_test
 
 import (
 	"bytes"
@@ -21,11 +21,6 @@ import (
 )
 
 const profilePlan = `[{"title":"Example","repo":"acme/app"}]`
-
-func profileFile(e *env, stages map[string]any) string {
-	e.T.Helper()
-	return e.File("runner.json", map[string]any{"version": 1, "runner": "laptop", "stages": stages})
-}
 
 func newProfileEnv(t *testing.T, extraItems ...flow.BacklogItem) *env {
 	t.Helper()
@@ -73,7 +68,7 @@ func TestDispatchProfileUsage(t *testing.T) {
 	})
 	execute := map[string]any{"command": []string{"true"}}
 	invalid := e.File("bad.json", map[string]any{"version": 2})
-	valid := profileFile(e, map[string]any{"execute": execute})
+	valid := clienv.ProfileFile(e, map[string]any{"execute": execute})
 	for _, mode := range []string{"", "Exit", "stop"} {
 		path := e.File("bad-stop.json", map[string]any{
 			"version": 1, "runner": "laptop", "on_stage_stop": mode, "stages": map[string]any{"execute": execute},
@@ -179,7 +174,7 @@ printf 'release stderr ready\nrelease stderr tail' >&2`, "sh", releaseID, clienv
 				}
 				return context.Canceled
 			}
-			code := cli.RunWithDeps(t.Context(), clienv.As("sam", "dispatch", "--profile="+profileFile(e, stages)), &out, &errOut, deps)
+			code := cli.RunWithDeps(t.Context(), clienv.As("sam", "dispatch", "--profile="+clienv.ProfileFile(e, stages)), &out, &errOut, deps)
 			if code != 0 {
 				t.Fatalf("exit %d:\n%s%s", code, out.String(), errOut.String())
 			}
@@ -263,7 +258,7 @@ echo succeeded`},
 		return context.Canceled
 	}
 	var out, errOut bytes.Buffer
-	code := cli.RunWithDeps(t.Context(), clienv.As("sam", dispatchArgs("--remote", "--poll", "1ms", "--",
+	code := cli.RunWithDeps(t.Context(), clienv.As("sam", clienv.DispatchArgs("--remote", "--poll", "1ms", "--",
 		"sh", "-ec", `printf 'submit tail' >&2; cat "$1"`, "sh", task)...), &out, &errOut, deps)
 	const want = "R1: submit tail\nR1: metronome run: remote task T1 submitted for run R1; polling every 1ms\n" +
 		"R1: status tail\nR1: metronome run: submitted R1 on example\n"
@@ -303,12 +298,12 @@ func TestDispatchProfileStageStops(t *testing.T) {
 					"plan":    map[string]any{"command": clitest.Helper(t, "wait", ready, proceed, "plan", profilePlan), "workstream": "example"},
 					"execute": execute,
 				})
-				cmd := startRun(e, "dispatch", "--profile", path)
+				cmd := clienv.StartRun(e, "dispatch", "--profile", path)
 				t.Cleanup(releaseStop)
 				clienv.WaitFor(t, func() bool { return clitest.FileExists(ready) })
 				releaseStop()
-				clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), want) })
-				record := profileStopRecord(t, cmd.errOut.String(), "execute")
+				clienv.WaitFor(t, func() bool { return strings.Contains(cmd.ErrOut.String(), want) })
+				record := profileStopRecord(t, cmd.ErrOut.String(), "execute")
 				reason := "claim refused: POST /v1/claims: 403 Forbidden: not allowed"
 				if cause == "failure limit" {
 					var ok bool
@@ -320,12 +315,12 @@ func TestDispatchProfileStageStops(t *testing.T) {
 					t.Fatal(record)
 				}
 				assertProfileRunning(t, cmd)
-				writeRemote(e, "go", "")
+				clienv.WriteRemote(e, "go", "")
 				if mode != "exit" {
-					clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "plan: metronome dispatch: no work (") })
-					cmd.cancel()
+					clienv.WaitFor(t, func() bool { return strings.Contains(cmd.ErrOut.String(), "plan: metronome dispatch: no work (") })
+					cmd.Cancel()
 				}
-				cmd.expectExit(t, 1)
+				cmd.ExpectExit(t, 1)
 				planStatus := "stopped (context canceled)"
 				if mode == "exit" {
 					planStatus = "drained (on_stage_stop exit)"
@@ -333,7 +328,7 @@ func TestDispatchProfileStageStops(t *testing.T) {
 				if claims := planClaims.Load(); (mode == "exit" && claims != 1) || (mode != "exit" && claims < 2) {
 					t.Fatalf("plan made %d claims", claims)
 				}
-				out := cmd.errOut.String()
+				out := cmd.ErrOut.String()
 				profileStopRecord(t, out, "execute")
 				assertProfileSummary(t, out, "1: plan "+planStatus+"; execute stopped itself ("+reason+")")
 				if !strings.Contains(out, " proposed\n") || len(e.Board().PlanRuns) != 0 {
@@ -346,7 +341,7 @@ func TestDispatchProfileStageStops(t *testing.T) {
 
 func profileWithMode(e *env, mode string, stages map[string]any) string {
 	if mode == "omitted" {
-		return profileFile(e, stages)
+		return clienv.ProfileFile(e, stages)
 	}
 	return e.File("runner.json", map[string]any{"version": 1, "runner": "laptop", "on_stage_stop": mode, "stages": stages})
 }
@@ -387,11 +382,11 @@ func assertProfileSummary(t *testing.T, out, want string) {
 	}
 }
 
-func assertProfileRunning(t *testing.T, cmd *runningCommand) {
+func assertProfileRunning(t *testing.T, cmd *clienv.RunningCommand) {
 	t.Helper()
 	select {
-	case <-cmd.done:
-		t.Fatalf("profile exited before its child finished:\n%s", cmd.errOut.String())
+	case <-cmd.Done:
+		t.Fatalf("profile exited before its child finished:\n%s", cmd.ErrOut.String())
 	default:
 	}
 }
@@ -435,7 +430,7 @@ func TestDispatchProfileWorkstreamCheck(t *testing.T) {
 			if tc.workstream != "" {
 				planStream = "example"
 			}
-			path := profileFile(e, map[string]any{
+			path := clienv.ProfileFile(e, map[string]any{
 				"plan":    map[string]any{"command": []string{"true"}, "workstream": planStream},
 				"execute": map[string]any{"command": []string{"true"}, "workstream": tc.workstream},
 				"release": map[string]any{"command": []string{"true"}},
@@ -486,18 +481,18 @@ func TestDispatchProfileAdmissionBoundary(t *testing.T) {
 		"execute": map[string]any{"command": []string{"true"}},
 		"release": map[string]any{"command": []string{"true"}},
 	})
-	cmd := startRun(e, "dispatch", "--profile", path)
+	cmd := clienv.StartRun(e, "dispatch", "--profile", path)
 	t.Cleanup(unblockPlan)
-	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "execute stopped itself: ") })
+	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.ErrOut.String(), "execute stopped itself: ") })
 	unblockPlan()
 	clienv.WaitFor(t, func() bool { return clitest.FileExists(ready) })
 	assertProfileRunning(t, cmd)
-	writeRemote(e, "go", "")
-	cmd.expectExit(t, 1)
-	if planClaims.Load() != 1 || releaseClaims.Load() != 1 || !strings.Contains(cmd.errOut.String(), " proposed\n") {
-		t.Fatalf("%d plan claims, %d release claims:\n%s", planClaims.Load(), releaseClaims.Load(), cmd.errOut.String())
+	clienv.WriteRemote(e, "go", "")
+	cmd.ExpectExit(t, 1)
+	if planClaims.Load() != 1 || releaseClaims.Load() != 1 || !strings.Contains(cmd.ErrOut.String(), " proposed\n") {
+		t.Fatalf("%d plan claims, %d release claims:\n%s", planClaims.Load(), releaseClaims.Load(), cmd.ErrOut.String())
 	}
-	assertProfileSummary(t, cmd.errOut.String(), "1: plan drained (on_stage_stop exit); execute stopped itself (claim refused: POST /v1/claims: 403 Forbidden: not allowed); release drained (on_stage_stop exit)")
+	assertProfileSummary(t, cmd.ErrOut.String(), "1: plan drained (on_stage_stop exit); execute stopped itself (claim refused: POST /v1/claims: 403 Forbidden: not allowed); release drained (on_stage_stop exit)")
 }
 
 func TestDispatchProfileOverlappingStops(t *testing.T) {
@@ -519,9 +514,9 @@ func TestDispatchProfileOverlappingStops(t *testing.T) {
 		return transport.RoundTrip(req)
 	})
 	stage := map[string]any{"command": []string{"true"}}
-	cmd := startRun(e, "dispatch", "--profile", profileWithMode(e, "exit", map[string]any{"plan": stage, "execute": stage}))
-	cmd.expectExit(t, 1)
-	out := cmd.errOut.String()
+	cmd := clienv.StartRun(e, "dispatch", "--profile", profileWithMode(e, "exit", map[string]any{"plan": stage, "execute": stage}))
+	cmd.ExpectExit(t, 1)
+	out := cmd.ErrOut.String()
 	profileStopRecord(t, out, "plan")
 	profileStopRecord(t, out, "execute")
 	assertProfileSummary(t, out, "1: plan stopped itself (claim refused: POST /v1/plan/claims: 403 Forbidden: not allowed); execute stopped itself (claim refused: POST /v1/claims: 403 Forbidden: not allowed)")
@@ -531,24 +526,24 @@ func TestDispatchProfileFailureLimitNamesThresholdRun(t *testing.T) {
 	e := newProfileEnv(t)
 	command := []string{"sh", "-ec", `dir=$1; shift; exec "$@" wait "$dir/$METRONOME_RUN_ID-ready" "$dir/$METRONOME_RUN_ID-go" exit 1`, "sh", e.Dir}
 	command = append(command, clitest.Helper(t)...)
-	path := profileFile(e, map[string]any{
+	path := clienv.ProfileFile(e, map[string]any{
 		"execute": map[string]any{"command": command, "concurrency": 2, "max_failures": 1},
 	})
-	cmd := startRun(e, "dispatch", "--profile", path)
+	cmd := clienv.StartRun(e, "dispatch", "--profile", path)
 	clienv.WaitFor(t, func() bool {
 		return clitest.FileExists(filepath.Join(e.Dir, "R1-ready")) && clitest.FileExists(filepath.Join(e.Dir, "R2-ready"))
 	})
-	writeRemote(e, "R2-go", "")
-	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "execute stopped itself: ") })
-	if record := profileStopRecord(t, cmd.errOut.String(), "execute"); !strings.HasPrefix(record, "failure limit reached by run R2 (1/1") ||
+	clienv.WriteRemote(e, "R2-go", "")
+	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.ErrOut.String(), "execute stopped itself: ") })
+	if record := profileStopRecord(t, cmd.ErrOut.String(), "execute"); !strings.HasPrefix(record, "failure limit reached by run R2 (1/1") ||
 		!strings.HasSuffix(record, "; gave up: command exited 1); 1 runs still running") {
 		t.Fatal(record)
 	}
 	assertProfileRunning(t, cmd)
-	writeRemote(e, "R1-go", "")
-	cmd.expectExit(t, 1)
-	profileStopRecord(t, cmd.errOut.String(), "execute")
-	assertProfileSummary(t, cmd.errOut.String(), "1: execute stopped itself (failure limit reached by run R2)")
+	clienv.WriteRemote(e, "R1-go", "")
+	cmd.ExpectExit(t, 1)
+	profileStopRecord(t, cmd.ErrOut.String(), "execute")
+	assertProfileSummary(t, cmd.ErrOut.String(), "1: execute stopped itself (failure limit reached by run R2)")
 }
 
 func TestDispatchProfileStopRecordOneLine(t *testing.T) {
@@ -572,9 +567,9 @@ func TestDispatchProfileStopRecordOneLine(t *testing.T) {
 			path := profileWithMode(e, "exit", map[string]any{
 				"execute": map[string]any{"command": clitest.Helper(t, "branch", "example"), "max_failures": 1},
 			})
-			cmd := startRun(e, "dispatch", "--profile", path)
-			cmd.expectExit(t, 1)
-			out := cmd.errOut.String()
+			cmd := clienv.StartRun(e, "dispatch", "--profile", path)
+			cmd.ExpectExit(t, 1)
+			out := cmd.ErrOut.String()
 			record := profileStopRecord(t, out, "execute")
 			if !strings.Contains(record, "a; b; c; d; e; f [redacted]") || strings.ContainsAny(record, "\n\r\u0085\u2028\u2029") || strings.Contains(record, secret) || !strings.HasSuffix(record, "; 0 runs still running") {
 				t.Fatalf("malformed stop record: %q", record)

@@ -1,4 +1,4 @@
-package cli_test
+package cliserve_test
 
 import (
 	"encoding/json"
@@ -94,7 +94,7 @@ func TestDispatcherAssignedOutcomeMatchesAcrossSurfaces(t *testing.T) {
 
 func TestServeStoredDispatcherClaimsUnassignedWorkAfterAssignedLoosening(t *testing.T) {
 	dir := t.TempDir()
-	data := remoteRestartConfig(dir, "stored", "5ms", "true", 1, []string{"sh", "-ec", `echo running`})
+	data := clienv.RemoteRestartConfig(dir, "stored", "5ms", "true", 1, []string{"sh", "-ec", `echo running`})
 	client, logs, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -126,7 +126,7 @@ func TestServeStoredDispatcherClaimsUnassignedWorkAfterAssignedLoosening(t *test
 		return strings.Fields(string(raw))
 	}
 	clienv.WaitFor(t, func() bool { return len(submitted()) == 1 })
-	if got := remoteRestartRun(t, client, "R1"); got.SliceID != "I1.1" {
+	if got := clienv.RemoteRestartRun(t, client, "R1"); got.SliceID != "I1.1" {
 		t.Fatalf("assigned-only dispatcher claimed %+v", got)
 	}
 	clienv.WaitFor(t, func() bool { return strings.Contains(logs.String(), "no work") })
@@ -138,21 +138,21 @@ func TestServeStoredDispatcherClaimsUnassignedWorkAfterAssignedLoosening(t *test
 		t.Fatal(err)
 	}
 	revision := defs[0].Revision
-	before := remoteRestartRun(t, client, "R1")
+	before := clienv.RemoteRestartRun(t, client, "R1")
 	if out := clienv.RunLoopCLI(t, client, 0, "dispatcher", "set", "default", "build", "--assigned=false"); !strings.Contains(out, "applied_in_place; affected runs: R1;") {
 		t.Fatalf("set output = %q", out)
 	}
 	clienv.WaitFor(t, func() bool { return len(submitted()) == 2 })
-	if got := remoteRestartRun(t, client, "R2"); got.SliceID != "I2.1" {
+	if got := clienv.RemoteRestartRun(t, client, "R2"); got.SliceID != "I2.1" {
 		t.Fatalf("loosened dispatcher claimed %+v", got)
 	}
 	post("/v1/items/I3/assign", api.AssignRequest{Runner: "builder"})
 	ready("I3")
 	clienv.WaitFor(t, func() bool { return len(submitted()) == 3 })
-	if got := remoteRestartRun(t, client, "R3"); got.SliceID != "I3.1" {
+	if got := clienv.RemoteRestartRun(t, client, "R3"); got.SliceID != "I3.1" {
 		t.Fatalf("loosened dispatcher claimed %+v", got)
 	}
-	if got := remoteRestartRun(t, client, "R1"); got.Closed || got.LeaseUntil.Before(before.LeaseUntil) || got.SliceID != before.SliceID {
+	if got := clienv.RemoteRestartRun(t, client, "R1"); got.Closed || got.LeaseUntil.Before(before.LeaseUntil) || got.SliceID != before.SliceID {
 		t.Fatalf("held run changed: %+v", got)
 	}
 	if err := client.Get(t.Context(), "/v1/workstreams/default/dispatchers", &defs); err != nil || defs[0].Revision != revision || defs[0].Assigned || defs[0].Pending != nil {

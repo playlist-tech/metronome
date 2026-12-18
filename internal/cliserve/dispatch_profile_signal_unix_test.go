@@ -1,6 +1,6 @@
 //go:build unix
 
-package cli_test
+package cliserve_test
 
 import (
 	"net/http"
@@ -20,26 +20,26 @@ func TestDispatchProfileSignalsReachBothStages(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newProfileEnv(t)
 			planReady, executeReady, proceed := filepath.Join(e.Dir, "plan-ready"), filepath.Join(e.Dir, "execute-ready"), filepath.Join(e.Dir, "go")
-			path := profileFile(e, map[string]any{
+			path := clienv.ProfileFile(e, map[string]any{
 				"plan":    map[string]any{"command": clitest.Helper(t, "wait", planReady, proceed, "plan", profilePlan), "workstream": "example"},
 				"execute": map[string]any{"command": clitest.Helper(t, "wait", executeReady, proceed, "branch", "example")},
 			})
-			cmd := startRun(e, "dispatch", "--profile", path)
+			cmd := clienv.StartRun(e, "dispatch", "--profile", path)
 			clienv.WaitFor(t, func() bool { return clitest.FileExists(planReady) && clitest.FileExists(executeReady) })
 			dispatchSignal(t)
 			clienv.WaitFor(t, func() bool {
-				out := cmd.errOut.String()
+				out := cmd.ErrOut.String()
 				const draining = ": metronome dispatch: stopping; waiting for 1 running"
 				return strings.Contains(out, "plan"+draining) && strings.Contains(out, "execute"+draining)
 			})
 			wantPlan, wantExecute := flow.CloseProposed, flow.CloseSubmitted
 			if name == "drain" {
-				writeRemote(e, "go", "")
-				cmd.expectExit(t, 0)
-				assertProfileSummary(t, cmd.errOut.String(), "0: plan stopped on signal; execute stopped on signal")
+				clienv.WriteRemote(e, "go", "")
+				cmd.ExpectExit(t, 0)
+				assertProfileSummary(t, cmd.ErrOut.String(), "0: plan stopped on signal; execute stopped on signal")
 			} else {
 				dispatchSignal(t)
-				cmd.expectExit(t, 1)
+				cmd.ExpectExit(t, 1)
 				wantPlan, wantExecute = flow.CloseReleased, flow.CloseReleased
 			}
 			client := api.Client{BaseURL: "http://metronome.test", Actor: "pat", HTTP: e.HTTP}
@@ -52,7 +52,7 @@ func TestDispatchProfileSignalsReachBothStages(t *testing.T) {
 				closed[run.SliceID] = run.ClosedReason
 			}
 			if closed[""] != wantPlan || closed["I1.1"] != wantExecute || len(e.Board().Runs) != 0 {
-				t.Fatalf("unexpected run state: %v\n%s", closed, cmd.errOut.String())
+				t.Fatalf("unexpected run state: %v\n%s", closed, cmd.ErrOut.String())
 			}
 		})
 	}
@@ -83,25 +83,25 @@ func TestDispatchProfileFailuresWhileDraining(t *testing.T) {
 				"plan":    map[string]any{"command": clitest.Helper(t, "wait", ready, proceed, "exit", "1"), "workstream": "example"},
 				"execute": map[string]any{"command": []string{"true"}},
 			})
-			cmd := startRun(e, "dispatch", "--profile", path)
+			cmd := clienv.StartRun(e, "dispatch", "--profile", path)
 			t.Cleanup(unblock)
 			clienv.WaitFor(t, func() bool { return clitest.FileExists(ready) })
 			unblock()
 			clienv.WaitFor(t, func() bool {
-				return strings.Contains(cmd.errOut.String(), "execute: metronome dispatch: POST /v1/claims: 403 Forbidden")
+				return strings.Contains(cmd.ErrOut.String(), "execute: metronome dispatch: POST /v1/claims: 403 Forbidden")
 			})
 			if terminate {
 				dispatchSignal(t)
 				clienv.WaitFor(t, func() bool {
-					return strings.Contains(cmd.errOut.String(), "plan: metronome dispatch: stopping; waiting for 1 running")
+					return strings.Contains(cmd.ErrOut.String(), "plan: metronome dispatch: stopping; waiting for 1 running")
 				})
 				assertProfileRunning(t, cmd)
 				dispatchSignal(t)
 			} else {
-				writeRemote(e, "go", "")
+				clienv.WriteRemote(e, "go", "")
 			}
-			cmd.expectExit(t, 1)
-			out := cmd.errOut.String()
+			cmd.ExpectExit(t, 1)
+			out := cmd.ErrOut.String()
 			if terminate {
 				var run flow.Run
 				client := api.Client{BaseURL: e.ServerURL(), Actor: "pat", HTTP: e.HTTP}
