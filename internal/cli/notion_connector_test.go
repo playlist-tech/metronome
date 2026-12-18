@@ -46,7 +46,7 @@ func TestServeRefusedNotionProfileKeepsEnvironment(t *testing.T) {
 		{"database environment collision", []instance.Connector{notionConnector(false)}, []string{"--db-env", notionBearerEnv}, "cannot also be used by --db-env"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body, err := json.Marshal(instance.Config{Version: 1, Connectors: tc.profiles})
+			body, err := json.Marshal(instance.Config{Version: 1, Actor: "owner", Connectors: tc.profiles})
 			if err != nil {
 				t.Fatal(err)
 			}

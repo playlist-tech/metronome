@@ -114,11 +114,14 @@ type PlannedRelease struct {
 	HypothesisFrom string              `json:"hypothesis_from"`
 	PlannedIn      string              `json:"planned_in"`
 	Rollout        *ReleaseRollout     `json:"rollout,omitempty"`
+	FeatureFlag    *FeatureFlagRecord  `json:"feature_flag,omitempty"`
 	Members        []ReleaseMember     `json:"members"`
 	Status         string              `json:"status"`
 	Step           int                 `json:"step"`
 	Phase          string              `json:"phase,omitempty"`
 	WakeAt         time.Time           `json:"wake_at,omitzero"`
+	ExposureSince  time.Time           `json:"exposure_since,omitzero"`
+	ExposureFlag   string              `json:"exposure_flag,omitempty"`
 	HoldsRelease   bool                `json:"holds_release"`
 	CheckingSince  time.Time           `json:"checking_since,omitzero"`
 	Results        []RolloutStepResult `json:"results,omitempty"`
@@ -129,6 +132,7 @@ type PlannedRelease struct {
 	SignedOffBy    string              `json:"signed_off_by,omitempty"`
 	SignoffNote    string              `json:"signoff_note,omitempty"`
 	SignoffLink    string              `json:"signoff_link,omitempty"`
+	AbandonedAt    time.Time           `json:"abandoned_at,omitzero"`
 	CleanupItem    string              `json:"cleanup_item,omitempty"`
 }
 
@@ -441,17 +445,24 @@ func (s *State) PlannedRelease(id string) (PlannedRelease, bool) {
 	if r == nil {
 		return PlannedRelease{}, false
 	}
-	return r.clone(), true
+	return s.releaseView(r), true
 }
 
 func (s *State) PlannedReleasesIn(workstream string) []PlannedRelease {
 	out := []PlannedRelease{}
 	for _, r := range s.sortedPlannedReleases() {
 		if workstream == "" || r.Workstream == workstream {
-			out = append(out, r.clone())
+			out = append(out, s.releaseView(r))
 		}
 	}
 	return out
+}
+
+// releaseView is a copy of r with the feature_flag its current members give it.
+func (s *State) releaseView(r *PlannedRelease) PlannedRelease {
+	c := r.clone()
+	c.FeatureFlag = s.releaseFeatureFlag(r)
+	return c
 }
 
 func (r *PlannedRelease) clone() PlannedRelease {
@@ -1063,6 +1074,11 @@ func (d *decider) tickPlannedReleases() {
 				d.countRolloutSlot(r)
 			}
 			d.emit(EvRolloutStepWoken, rolloutStepWoken{ReleaseID: r.ID, Step: r.Step + 1, TakesSlot: takes})
+		case r.Status == PlannedReleaseRolling && r.Phase == RolloutExposure && (!d.s.Workstreams[r.Workstream].FeatureFlagSettings().exposureWaits() || d.s.rolloutExposureReached(r)):
+			d.closeRolloutExposureAsk(r)
+			d.emit(EvRolloutExposureReached, rolloutExposureEvent{ReleaseID: r.ID, Step: r.Step + 1})
+		case r.Status == PlannedReleaseRolling && r.Phase == RolloutExposure:
+			d.tickRolloutExposure(r)
 		case r.Status == PlannedReleaseRolling && r.Phase == RolloutQueued && !d.rolloutSlotTaken[r.ID] && slotFree(r.Workstream):
 			d.takeRolloutSlot(r)
 		case r.Status == PlannedReleaseRolling && r.Phase == RolloutChecking && !d.now.Before(r.CheckingSince.Add(d.cfg.StallTimeout)):
@@ -1070,6 +1086,9 @@ func (d *decider) tickPlannedReleases() {
 				Step: r.Step + 1, Audience: r.step().Audience, Outcome: "failed", Reason: fmt.Sprintf("no health check was reported within %s", d.cfg.StallTimeout), By: SystemActor, At: d.now,
 			}})
 			d.fillReleaseSlot(r.Workstream)
+		}
+		if d.linkCreatedFlagCleanup(r) {
+			continue
 		}
 		if r.Rollout != nil && r.Rollout.reachesEveryone() && r.CleanupItem == "" && !r.RolledOutAt.IsZero() && r.Status != PlannedReleaseAbandoned &&
 			!d.now.Before(r.RolledOutAt.Add(d.s.Workstreams[r.Workstream].ReleaseSettings().cleanupSoak())) {
@@ -1079,30 +1098,36 @@ func (d *decider) tickPlannedReleases() {
 }
 
 func (d *decider) fileFlagCleanup(r *PlannedRelease) {
+	last := r.Rollout.Steps[len(r.Rollout.Steps)-1].Audience
+	soak := d.s.Workstreams[r.Workstream].ReleaseSettings().cleanupSoak()
+	itemID := d.addFlagCleanupItem(r.Workstream, "release:"+r.ID, r.ID+"-flag-cleanup", r.Owner, r.Rollout.Flag, r.Rollout.OldPath,
+		fmt.Sprintf("Release %s (%s) reached %s on %s and soaked for %s. Remove flag %s and the old code path %s.",
+			r.ID, r.Name, last, r.RolledOutAt.UTC().Format(time.RFC3339), soak, r.Rollout.Flag, r.Rollout.OldPath))
+	d.emit(EvFlagCleanupFiled, flagCleanupFiled{ReleaseID: r.ID, ItemID: itemID})
+}
+
+func (d *decider) addFlagCleanupItem(workstream, source, ref, owner, flag, oldPath, intent string) string {
 	rank := 1
 	for _, it := range d.s.Items {
-		if it.Workstream == r.Workstream && it.Rank >= rank {
+		if it.Workstream == workstream && it.Rank >= rank {
 			rank = it.Rank + 1
 		}
 	}
 	itemID := d.nextItemID()
-	last := r.Rollout.Steps[len(r.Rollout.Steps)-1].Audience
-	soak := d.s.Workstreams[r.Workstream].ReleaseSettings().cleanupSoak()
 	d.emit(EvItemAdded, itemAdded{
-		Workstream: r.Workstream,
-		Source:     "release:" + r.ID,
-		ItemID:     itemID,
-		Ref:        r.ID + "-flag-cleanup",
-		Title:      fmt.Sprintf("Remove flag %s and the old path %s", r.Rollout.Flag, r.Rollout.OldPath),
-		Intent: fmt.Sprintf("Release %s (%s) reached %s on %s and soaked for %s. Remove flag %s and the old code path %s.",
-			r.ID, r.Name, last, r.RolledOutAt.UTC().Format(time.RFC3339), soak, r.Rollout.Flag, r.Rollout.OldPath),
-		Criteria:      []string{fmt.Sprintf("Flag %s is removed", r.Rollout.Flag), fmt.Sprintf("The old path %s is removed", r.Rollout.OldPath)},
+		Workstream:    workstream,
+		Source:        source,
+		ItemID:        itemID,
+		Ref:           ref,
+		Title:         fmt.Sprintf("Remove flag %s and the old path %s", flag, oldPath),
+		Intent:        intent,
+		Criteria:      []string{fmt.Sprintf("Flag %s is removed", flag), fmt.Sprintf("The old path %s is removed", oldPath)},
 		Labels:        []string{"flag-cleanup"},
-		Owner:         r.Owner,
+		Owner:         owner,
 		PredictedTier: 1,
 		Rank:          rank,
 	})
-	d.emit(EvFlagCleanupFiled, flagCleanupFiled{ReleaseID: r.ID, ItemID: itemID})
+	return itemID
 }
 
 func (s *State) applyPlannedRelease(e Event) error {
@@ -1199,7 +1224,7 @@ func (s *State) withdrawPlannedMembership(it *Item) {
 func (s *State) applyRollout(e Event, r *PlannedRelease, p rolloutStepReported) error {
 	observe := func(step int) {
 		r.Step, r.Phase, r.HoldsRelease = step, RolloutObserving, false
-		r.WakeAt = e.At.Add(r.step().window())
+		r.WakeAt, r.ExposureSince, r.ExposureFlag = e.At.Add(r.step().window()), time.Time{}, ""
 	}
 	switch e.Type {
 	case EvPlannedReleaseStarted:
@@ -1230,7 +1255,7 @@ func (s *State) applyRollout(e Event, r *PlannedRelease, p rolloutStepReported) 
 		case RolloutObserving:
 			observe(r.Step + 1)
 		default:
-			r.Phase, r.WakeAt = p.Next, time.Time{}
+			r.Phase, r.WakeAt, r.ExposureSince, r.ExposureFlag = p.Next, time.Time{}, time.Time{}, ""
 		}
 	case EvRolloutAdvanced:
 		observe(r.Step + 1)
@@ -1243,7 +1268,8 @@ func (s *State) applyRollout(e Event, r *PlannedRelease, p rolloutStepReported) 
 		}
 		r.Status, r.SignedOffAt, r.SignedOffBy, r.SignoffNote, r.SignoffLink = PlannedReleaseDone, e.At, e.Actor, signed.Note, signed.Link
 	case EvPlannedReleaseAbandoned:
-		r.Status, r.Phase, r.WakeAt, r.HoldsRelease, r.CheckingSince = PlannedReleaseAbandoned, "", time.Time{}, false, time.Time{}
+		r.Status, r.Phase, r.WakeAt, r.HoldsRelease, r.CheckingSince, r.AbandonedAt = PlannedReleaseAbandoned, "", time.Time{}, false, time.Time{}, e.At
+		r.ExposureSince, r.ExposureFlag = time.Time{}, ""
 	case EvFlagCleanupFiled:
 		var filed flagCleanupFiled
 		if err := json.Unmarshal(e.Data, &filed); err != nil {
@@ -1399,6 +1425,8 @@ func (s *State) releaseStatus(r *PlannedRelease) BoardStageStatus {
 	case RolloutPerson:
 		next := r.Rollout.Steps[r.Step+1].Audience
 		return BoardStageStatus{State: "needs-person", Line: fmt.Sprintf("%s healthy · %s advances it to %s", step.Audience, r.Owner, next), By: r.Owner, Link: link}
+	case RolloutExposure:
+		return BoardStageStatus{State: "moving", Line: rolloutExposureLine(r), By: "release runner", Link: link}
 	case RolloutPaused:
 		reason := ""
 		if n := len(r.Results); n > 0 {

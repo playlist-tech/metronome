@@ -326,6 +326,8 @@ See [release work](docs/runners.md#release-work).
 A slice may list `after`, the 1-based positions of slices of the same item that must merge first.
 Until they do, claims skip it, and `board` shows what it waits on.
 Items may also list `after` refs, and slices `after_items` refs, of other items in the same workstream
+(each the item's reference as shown on the board, for example `owner/repo#123`; a PR number or slice ID is refused
+with a message naming what it was)
 that must be done first (including release when required). See [backlog](docs/backlog.md) and
 [intake](docs/intake.md) for the contract and source mappings.
 
@@ -485,9 +487,11 @@ Activity follows the workstream or group and board filters. When there are no ma
 Recent activity shows only the empty summary.
 Item cards show PR check results and merge readiness as chips. Long run chips wrap, and item dialogs show label
 pills and inset cards for slices and asks.
-Each slice in the board data (`GET /v1/board`) carries `cycle_time`: the time from its PR being recorded open to its
-first move into human review, split into waiting on CI, rework runs and reruns, with any time Metronome could not
-attribute (an incomplete check report, a base-red hold, an ask) kept apart. The board page does not render it yet.
+Each slice in the board data (`GET /v1/board`) carries `cycle_time`: once its PR has merged, the time from the PR being
+recorded open to its merge, split into waiting on CI, fixing failed checks (rework runs and reruns), fixing review
+feedback, fixing base conflicts, waiting for a reviewer, waiting for merge after approval and other, adding up exactly
+to the total in whole seconds. A merged PR with a missing or unreadable event is excluded and names that event, and
+`cycle_time_counts` states how many merged PRs were measured and excluded. The board page does not render it yet.
 See PR cycle time in [SPEC section 2.7](SPEC.md#27-monitor).
 Star workstreams for Favorites and enter your login, email or runner names in **Me** to see work that needs you.
 Each nonempty comma-separated name becomes a removable chip backed by `metronome.me`. Signed-in board sessions

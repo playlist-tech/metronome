@@ -90,6 +90,10 @@ Looking:
   finished [--workstream NAME] [--group NAME] [--label L] [--archived] [--how all|merged|deployed|released|dropped]
         [--basis all|merged-only|confirmed-by-person|verified-by-runner] [--q TEXT] [--json]
                                 items finished in the last 30 days, with how they finished and what Done is based on
+  cycle-times [--workstream NAME] [--group NAME] [--label L] [--archived] [--start RFC3339] [--end RFC3339] [--json]
+                                per workstream, the median time of each part of PR cycle time, fixing failed checks
+                                (rework runs and reruns), review rounds, base conflicts and the total, over PRs merged
+                                from --start (included) to --end (excluded); excluded PRs are counted, never measured
   inbox OWNER                     open asks for one person, oldest first
   status ITEM|SLICE [--json]      current criteria, revision history and pending PR sync
   criteria revise ITEM|SLICE --revision N --reason TEXT [--criterion TEXT | --file FILE]
@@ -224,7 +228,8 @@ Backlog and plan:
   plan start [--workstream NAME] [ITEM]  pull the top ready item with capacity
                          an item with backlog slices is proposed and its owner asked to approve
   plan propose ITEM --slices FILE [--approver WHO]
-                         a slice may list "after": [N] positions that merge first and "after_items": [REF] items that must be done
+                         a slice may list "after": [N] positions that merge first and "after_items": [REF] items that must be done;
+                         REF is the reference of a whole item in the same workstream as shown on the board, e.g. owner/repo#123, not a PR number or slice ID
   plan approve ITEM [--tier N] [--revision N] [--decide K=TEXT]…
   plan decide ITEM --revision N --decide K=TEXT [--decide K=TEXT]…
   plan send-back ITEM (--reason TEXT | --reason-file FILE) [--revision N]
@@ -643,6 +648,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.board(ctx, args)
 	case "finished":
 		return a.finished(ctx, args)
+	case "cycle-times":
+		return a.cycleTimes(ctx, args)
 	case "merge":
 		return a.mergeVeto(ctx, args)
 	case "wait":
@@ -1655,10 +1662,28 @@ func itemStatus(it flow.Item, releaseRun flow.Run) string {
 			parts = append(parts, "release run "+strings.ReplaceAll(it.LastRelease.Outcome, "_", " "))
 		}
 	}
+	if flag := it.FeatureFlag; flag != nil {
+		parts = append(parts, "feature_flag "+sourceMetadata(featureFlagText(*flag)))
+	}
 	if len(parts) > 0 {
 		return string(it.Status) + " (" + strings.Join(parts, "; ") + ")"
 	}
 	return string(it.Status)
+}
+
+func featureFlagText(flag flow.FeatureFlagRecord) string {
+	text := flag.Key
+	if flag.Project != "" {
+		text += " in " + flag.Project
+	}
+	text += " owned by " + flag.Owner
+	if flag.State != "" {
+		text += ", " + flag.State
+	}
+	if flag.Link != "" {
+		text += ", " + flag.Link
+	}
+	return text
 }
 
 func slots(sl flow.Slice) string {
@@ -1836,13 +1861,13 @@ func (a *app) plan(ctx context.Context, args []string) error {
 			if len(plan.Slices) == 0 {
 				return usagef("a plan needs at least one slice")
 			}
-			return a.post(useRunToken(ctx), "/v1/runs/"+escapePathSegment(*run)+"/propose", api.RunProposeRequest{ItemID: fs.Arg(0), Slices: plan.Slices, Decisions: plan.Decisions, Release: plan.Release})
+			return a.post(useRunToken(ctx), "/v1/runs/"+escapePathSegment(*run)+"/propose", api.RunProposeRequest{ItemID: fs.Arg(0), Slices: plan.Slices, Decisions: plan.Decisions, Release: plan.Release, FeatureFlag: plan.FeatureFlag})
 		}
 		plan, err := readHandPlan(*file)
 		if err != nil {
 			return err
 		}
-		return a.post(ctx, "/v1/items/"+escapePathSegment(fs.Arg(0))+"/plan/propose", api.ProposeRequest{Slices: plan.Slices, Decisions: plan.Decisions, Approver: *approver, Release: plan.Release})
+		return a.post(ctx, "/v1/items/"+escapePathSegment(fs.Arg(0))+"/plan/propose", api.ProposeRequest{Slices: plan.Slices, Decisions: plan.Decisions, Approver: *approver, Release: plan.Release, FeatureFlag: plan.FeatureFlag})
 	case "approve", "decide":
 		fs := newFlags("plan " + sub)
 		tier := -1

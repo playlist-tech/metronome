@@ -83,6 +83,10 @@ decision is needed. The planner slices the work from that shape.
 - Choose the tier from [SPEC.md section 6](../SPEC.md#6-risk-tiers-and-approvals). A decision is gated on the
   higher of the item's stored tier and the tier you report. Reporting a tier below the item's stored or defaulted
   tier raises a verify ask, so give a reason when you lower it.
+- Say whether the change ships behind a feature flag only as the workstream's skill directs. Metronome has no rule
+  for it; when the skill asks for one, record it as a criterion the planner can act on, such as
+  `Ships behind the feature flag new-checkout`. See
+  [choosing when an item needs a flag](configuration.md#choosing-when-an-item-needs-a-flag).
 
 ## 8. Is it generic?
 

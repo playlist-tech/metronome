@@ -569,6 +569,7 @@ func (e *Engine) commit(ctx context.Context, d *decider) (Result, error) {
 	}
 	d.stopDroppedFeatureFlags(e.featureFlagsCalling)
 	d.queueFeatureFlags()
+	d.awaitRolloutExposure()
 	d.protectPendingClosures()
 	if len(d.events) == 0 {
 		if !d.promotingDispatcher {
@@ -655,6 +656,8 @@ type decider struct {
 	rolloutSlotTaken    map[string]bool
 	releaseSlotTaken    map[string]bool
 	proposedReleases    map[string]*ReleaseChoice
+	planFeatureFlags    map[string]*FeatureFlagDeclaration
+	featureFlagRecords  map[string]FeatureFlagDeclaration
 	releaseFinished     map[string]bool
 	runToken            string
 	runGrant            RunGrant

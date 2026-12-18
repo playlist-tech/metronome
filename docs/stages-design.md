@@ -119,6 +119,12 @@ archive, the flag cleanup item finishing. An action is not a stage and adds no b
 occurrence through the provider's registered command, may first ask a person, may hold dependent work until it
 reports, and raises one ask to the owner when it fails. See SPEC.md, "feature_flag provider run".
 
+Metronome has no built-in rule for when a change needs a flag. An item has one only when its plan declares it or
+its rollout names it, and a workstream sets its policy, always, never or case by case, in the skill it binds to its
+Refine and Plan dispatchers. The provider contract is in SPEC.md, "feature_flag provider contract"; three
+copyable setups and the skill binding are under [feature flag providers](configuration.md#feature-flag-providers),
+and a worked adapter is in [runners](runners.md#a-worked-feature_flag-adapter).
+
 ## The board
 
 [board-stages.md](board-stages.md) describes the full-stage board. People act on the board only where a person is

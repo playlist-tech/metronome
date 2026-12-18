@@ -420,7 +420,7 @@ type planSlice struct {
 	Approvers  []string `json:"approvers,omitempty" jsonschema:"who may approve the PR"`
 	Notes      string   `json:"notes,omitempty" jsonschema:"notes for the runner"`
 	After      []int    `json:"after,omitempty" jsonschema:"1-based positions of slices in this plan that merge first"`
-	AfterItems []string `json:"after_items,omitempty" jsonschema:"refs of items that must be done first"`
+	AfterItems []string `json:"after_items,omitempty" jsonschema:"references of whole items in the same workstream that must be done first, as shown on the board, e.g. owner/repo#123; a pull-request number or a slice ID is refused"`
 	Release    bool     `json:"release,omitempty" jsonschema:"marks a slice whose release later slices need; recorded only for now"`
 }
 
@@ -489,6 +489,8 @@ type itemWork struct {
 	Labels         []string        `json:"labels"`
 	Runner         string          `json:"assigned_runner,omitempty"`
 	ReleaseBlocked string          `json:"release_blocked,omitempty"`
+
+	FeatureFlag *flow.FeatureFlagRecord `json:"feature_flag,omitempty"`
 }
 
 type sliceWork struct {
@@ -657,7 +659,7 @@ func (s *mcpSession) listWork(ctx context.Context, _ *mcp.CallToolRequest, in li
 		if it.Status == flow.ItemDone || it.Status == flow.ItemDropped || it.Status == flow.ItemShelved {
 			continue
 		}
-		work := itemWork{ID: it.ID, Ref: it.Ref, Title: it.Title, Status: it.Status, Owner: it.Owner, Workstream: it.Workstream, Labels: append([]string{}, it.Labels...)}
+		work := itemWork{ID: it.ID, Ref: it.Ref, Title: it.Title, Status: it.Status, Owner: it.Owner, Workstream: it.Workstream, Labels: append([]string{}, it.Labels...), FeatureFlag: it.FeatureFlag}
 		if it.Assignment != nil {
 			work.Runner = it.Assignment.Runner
 		}

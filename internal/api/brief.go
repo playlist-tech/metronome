@@ -164,10 +164,12 @@ type BriefItem struct {
 	Details  string   `json:"details"`
 	Labels   []string `json:"labels"`
 	Started  string   `json:"started,omitempty"`
+
+	FeatureFlag *flow.FeatureFlagRecord `json:"feature_flag,omitempty"`
 }
 
 func makeBriefItem(it flow.Item) BriefItem {
-	return BriefItem{CriteriaMetadata: it.CriteriaMetadata.Clone(), ID: it.ID, Ref: it.Ref, Title: it.Title, Intent: it.Intent, Details: it.Details, Labels: append([]string{}, it.Labels...), Criteria: append([]string{}, it.Criteria...), Owner: it.Owner, Notice: ItemNotice, Started: it.Started}
+	return BriefItem{CriteriaMetadata: it.CriteriaMetadata.Clone(), ID: it.ID, Ref: it.Ref, Title: it.Title, Intent: it.Intent, Details: it.Details, Labels: append([]string{}, it.Labels...), Criteria: append([]string{}, it.Criteria...), Owner: it.Owner, Notice: ItemNotice, Started: it.Started, FeatureFlag: it.FeatureFlag}
 }
 
 type BriefHistory struct {

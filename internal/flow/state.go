@@ -121,6 +121,8 @@ type Item struct {
 	ReleaseWake         time.Time                  `json:"release_wake,omitzero"`
 	PlannedRelease      string                     `json:"planned_release,omitempty"`
 	ProposedRelease     *ReleaseChoice             `json:"proposed_release,omitempty"`
+	FeatureFlag         *FeatureFlagRecord         `json:"feature_flag,omitempty"`
+	ProposedFeatureFlag *FeatureFlagDeclaration    `json:"proposed_feature_flag,omitempty"`
 	LastReleaseRun      string                     `json:"-"`
 	ReleaseReporter     string                     `json:"-"`
 	ReleaseVerified     bool                       `json:"-"`
@@ -664,6 +666,7 @@ type Flag struct {
 	CurrentCriteriaRevision int64 `json:"current_criteria_revision"`
 	CriteriaOutOfDate       bool  `json:"criteria_out_of_date,omitempty"`
 	closedRevision          int64
+	closedAt                time.Time
 	deployFailure           bool
 	resolution              flagResolution
 	withdrawn               bool

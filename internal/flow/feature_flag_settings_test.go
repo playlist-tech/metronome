@@ -119,18 +119,16 @@ func TestFeatureFlagInconsistencyOnlyBlocksFeatureFlagInherits(t *testing.T) {
 	}
 }
 
-func TestFeatureFlagCreateCannotBeTurnedOnBeforeTheCleanupRule(t *testing.T) {
+func TestFeatureFlagCreateCanBeTurnedOnWithTheCleanupRule(t *testing.T) {
 	h := newHarness(t, nil)
 	create := flow.PartialFeatureFlagSettings{Create: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtPlanApproved), Environments: &[]string{"staging"}}}
-	before := h.eng.LastSeq()
-	_, err := h.eng.SetFeatureFlagSettings(ctx(), "operator", "", "default", create)
-	if flow.CodeOf(err) != flow.CodeInvalid || !strings.Contains(err.Error(), "cleanup rule") || h.eng.LastSeq() != before {
-		t.Fatalf("create was turned on: %v", err)
+	h.ok(h.eng.SetFeatureFlagSettings(ctx(), "operator", "", "default", create))
+	if view := workstreamView(h.eng, "default"); !view.FeatureFlag.Create.Enabled || view.FeatureFlag.Create.At != flow.FeatureFlagAtPlanApproved {
+		t.Fatalf("create = %+v", view.FeatureFlag.Create)
 	}
-	if _, err := (flow.WorkstreamDefaults{FeatureFlag: create}).Canonical(); err == nil || !strings.Contains(err.Error(), "cleanup rule") {
-		t.Fatalf("instance defaults turned create on: %v", err)
+	if _, err := (flow.WorkstreamDefaults{FeatureFlag: create}).Canonical(); err != nil {
+		t.Fatalf("instance defaults refused create: %v", err)
 	}
-	h.ok(h.eng.SetFeatureFlagSettings(ctx(), "operator", "", "default", flow.PartialFeatureFlagSettings{Create: flow.PartialFeatureFlagAction{Enabled: new(false), Environments: &[]string{"staging"}}}))
 }
 
 func TestFeatureFlagSettingsRefuseInvalidValuesAndOtherActors(t *testing.T) {
