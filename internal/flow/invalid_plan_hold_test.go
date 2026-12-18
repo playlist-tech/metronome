@@ -328,3 +328,35 @@ func TestLogWithoutPlanHeldReplaysWithoutAHold(t *testing.T) {
 		t.Fatalf("replay raised asks %+v", open)
 	}
 }
+
+// The refused run's close starts the planning stall clock; neither the hold nor an answer given after StallTimeout
+// may let that clock park the item out of Planning.
+func TestLateAnswerToAPlanHoldResumesPlanningInsteadOfParking(t *testing.T) {
+	h := heldHarness(t)
+	ask := h.assertHeld("I1")
+	h.ok(h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "", ""))
+
+	h.clock.advance(h.cfg.StallTimeout + time.Minute)
+	h.ok(h.eng.Tick(ctx()))
+	if it := h.item("I1"); it.Status != flow.ItemPlanning || it.Front || !it.PlanStalledAt.IsZero() {
+		t.Fatalf("held item after a tick past StallTimeout = %+v", it)
+	}
+	h.assertHeld("I1")
+
+	const guidance = "Use acme/app only."
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", ask.ID, guidance))
+	h.assertNotHeld("I1")
+	if _, err := h.eng.ClaimPlan(flow.WithAuth(ctx(), "https://example.com", "planner"), "planner", "", "laptop", "", "I1"); flow.CodeOf(err) != flow.CodeNoCapacity {
+		t.Fatalf("claim of a lifted item while Plan is full = %v", err)
+	}
+	h.ok(h.eng.Tick(ctx()))
+	if it := h.item("I1"); it.Status != flow.ItemPlanning || it.Front || it.PlanGuidance != guidance {
+		t.Fatalf("lifted item waiting for a Plan slot = %+v, want it still planning with the owner's guidance", it)
+	}
+
+	h.eng = h.reload()
+	h.ok(h.eng.Tick(ctx()))
+	if it := h.item("I1"); it.Status != flow.ItemPlanning || it.Front {
+		t.Fatalf("lifted item after reload = %+v", it)
+	}
+}

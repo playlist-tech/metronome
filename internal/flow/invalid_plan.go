@@ -153,7 +153,9 @@ func (s *State) applyPlanHeld(e Event) error {
 		return fmt.Errorf("plan_held names ask %s, which is not an open ask on item %s", p.FlagID, it.ID)
 	}
 	it.PlanHold = &PlanHold{FlagID: p.FlagID, RunID: p.RunID, Message: p.Message, At: e.At}
-	it.HoldsPlan, it.PlanGuidance = false, ""
+	// The refused run's close started the planning stall clock. The hold ask has no timeout, so a held item must not
+	// carry that clock: it would park the item out of Planning once the hold lifts.
+	it.HoldsPlan, it.PlanGuidance, it.PlanStalledAt = false, "", time.Time{}
 	return nil
 }
 
@@ -165,7 +167,8 @@ func (s *State) liftPlanHold(f *Flag, answer string, answered bool) {
 	if it == nil || it.PlanHold == nil || it.PlanHold.FlagID != f.ID {
 		return
 	}
-	it.PlanHold, it.InvalidPlanStreak = nil, 0
+	// Lifting the hold returns the item to planning as if newly started, so it waits for a Plan slot without a stall clock.
+	it.PlanHold, it.InvalidPlanStreak, it.PlanStalledAt = nil, 0, time.Time{}
 	if answered {
 		it.PlanGuidance = answer
 	}
