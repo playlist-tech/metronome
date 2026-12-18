@@ -896,7 +896,7 @@ func TestWorkstreamOlderMergeSettingsAPI(t *testing.T) {
 		if err := client.Get(t.Context(), "/v1/workstreams", &views); err != nil || len(views) != 1 {
 			t.Fatal(views, err)
 		}
-		if err := client.Get(t.Context(), "/v1/board", &board); err != nil || !reflect.DeepEqual(views, board.Workstreams) {
+		if err := client.Get(t.Context(), "/v1/board", &board); err != nil || !reflect.DeepEqual(views, withoutBoardReadiness(t, board.Workstreams)) {
 			t.Fatal(board.Workstreams, err)
 		}
 		view := views[0]
@@ -978,7 +978,7 @@ func TestWorkstreamInheritAPI(t *testing.T) {
 	if err := client.Get(t.Context(), "/v1/workstreams", &workstreams); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.Get(t.Context(), "/v1/board", &board); err != nil || !reflect.DeepEqual(workstreams, board.Workstreams) {
+	if err := client.Get(t.Context(), "/v1/board", &board); err != nil || !reflect.DeepEqual(workstreams, withoutBoardReadiness(t, board.Workstreams)) {
 		t.Fatal(board.Workstreams, err)
 	}
 	for _, view := range workstreams {

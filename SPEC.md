@@ -927,6 +927,94 @@ and `label` filters, while `behind` always counts the whole workstream. The fiel
 views keep their shape. MCP `list_work` carries each waiting slice's entry as `blocker`, `metronome board` prints
 one line per waiting slice under the slice table, and the web board shows it on the slice card.
 
+#### Workstream readiness
+
+Workstream readiness (Decided 2026-12-18; read-side only, no flow-health check): a read-only report lists, for one
+workstream, each piece of work that has no viable next actor. It is computed on demand from the engine's state under
+the engine's read lock, needs no `flow_health` check enabled, records no event and leaves replay unchanged. It reports
+three cases:
+
+- `no_runner`: a queued or parked slice that nothing gates and that no stored Execute dispatcher or checked-in
+  Execute runner would claim, under exactly the claim rules of the `no_runner` check above, including an item
+  assigned to a runner that no dispatcher or check-in names. Instance-file dispatchers are not in the engine's state,
+  so the report does not count them; a workstream served only by one is reported here although `serve`'s
+  `no_runner` check, which reads the instance file, would not fire.
+- `submitted_no_pr`: a slice in `submitted` with no recorded PR, however long it has been there and whether or not
+  `flow_health.submitted_no_pr` is on or has a threshold.
+- `no_release_path`: an item that waits for release (`awaiting_release` or `releasing`, release required for it, no
+  open release run and no open ask on the item) when no stored Release dispatcher or checked-in Release runner could
+  claim it, by the same rules as `no_runner` with Release in place of Execute, and the workstream declares no manual
+  release path.
+
+Each case carries `kind`, `status`, `item_id`, `ref`, `slice_id` (absent for `no_release_path`), `summary`, `since`
+(when the slice or item last changed status), `who_can_act`, `recovery`, `behind`, `alert` and, when deferred,
+`wait`. `who_can_act` lists roles from `item_owner`, `approver`, `workstream_owner` (one per owner, by name),
+`operator` and `runner` (the assigned runner, by name). `recovery` is one `metronome` command or action: adding a
+dispatcher of the stage (naming the assigned runner with `--assigned` when the item is assigned), opening the PR
+for the submitted branch so `metronome github poll` records it, or, on a manual release path, `metronome
+release-done ITEM` for an item that is `releasing` with every slice merged or dropped. `release-done` refuses a
+`releasing` item with a slice that has not merged, so for one the step is merging the PR of each such slice, named
+by ID, and then `release-done`. It finishes only a `releasing` item, so for a manual item still `awaiting_release`
+(queued behind the Release limit) the step is `metronome workstream set NAME --release N`, and then `release-done`
+once it is `releasing` and its slices have merged; finishing a releasing item also frees a slot. N is the limit
+that gives the item a slot when the limit is raised to it: the Release slots in use, which stay taken, plus the
+item's place in the order raising the limit hands out free slots (woken releasing items without a slot by wake
+time, then queued rollouts, then items awaiting release and executing items that want a slot, by rank), and at
+least one above the current limit. Adding a dispatcher and raising the Release limit are steps any
+workstream owner can take without operator help; `release-done` is open to the item owner, the recorded approver
+(or the open release sign-off's owner) and an operator, which is who `who_can_act` lists for it. `behind` counts the waiting
+slices whose [blocker chain](#blocker-chains) ends at the slice, or for an item at the item or one of its slices.
+`alert` gives `check` (the matching flow-health check, absent for `no_release_path`, which no check covers),
+`enabled`, `no_threshold` (set when the check is `submitted_no_pr`, it is on and it has no threshold),
+`notify_target` (the workstream has a notification target that is valid now and fires on new findings) and
+`covered`, which is true only when the check is enabled, for `submitted_no_pr` also has a threshold, and a notify
+target exists. The text report names every cause that leaves a case not covered.
+
+`status` is `problem`, `deferred` or `manual`. Work under an [intentional wait](#flow-health) whose `revisit_at` is
+still ahead, on the slice or its item, is `deferred` and carries the wait's `by`, `reason`, `at` and `revisit_at`;
+the report surfaces it itself, although the flow-health checks skip it. An item that would otherwise be
+`no_release_path` is `manual` when the workstream sets `release.manual`. The report carries `problems`, `deferred`
+and `manual` counts and lists cases in `since` order.
+
+`release.manual` (default `false`) declares that a person finishes the workstream's releases with `release-done`.
+It changes only how readiness reports a release with no claimant: it does not route items, does not refuse release
+claims, and is unrelated to `release.finish`, which chooses where a planned release ends. Recording it is
+forward-only, like `release.slice_gate`. Manual completion with `metronome release-done` works with it on or off.
+
+The report is served by `GET /v1/workstreams/{name}/ready` (404 for an unknown workstream) and printed by
+`metronome workstream ready NAME` as text or, with `--json`, as the same structure. `metronome workstream create`
+and `metronome workstream set` with release settings, stages or stage limits (the Release limit decides which items
+awaiting release hold a slot) fetch it after their change is recorded and print it when it lists any case. No
+`workstream set` setting changes dispatchers or runners; those change through `metronome dispatcher add|set|remove`,
+which does not print the report. The route reads like `GET /v1/workstreams/{name}/runners`: it needs the same sign-in as
+other API reads and is not among the anonymous or board-session reads.
+
+`GET /v1/board` carries the same evaluation, computed while the board is built under the read lock it already
+holds, with no event and no change to state. Each workstream on the board carries `readiness`: the report's
+`workstream`, `problems`, `deferred` and `manual` counts and every case, whatever the board's `group` and `label`
+filters keep, without the clock-relative fields: the report's `at` and each case's `summary`, which for
+`submitted_no_pr` says how long ago the slice was submitted, are left out so the board stays a function of state
+between events. The item card of a `no_release_path` case and the slice card of a `no_runner` or `submitted_no_pr`
+case carry that case as `readiness` on the board's item or slice view; it is display-only, set on the board's copy
+and never stored. `/v1/workstreams` and other item and slice views do not carry it. Status follows the report at
+the time the board was built: an intentional wait that expires while state does not change still reads `deferred`
+until the next event rebuilds the board, while the route and CLI evaluate at the time of each request.
+
+The web board shows one line on each such card. A problem reads `No next actor: KIND · can act: ACTORS · recovery:
+RECOVERY`, where KIND is `no runner`, `submitted with no PR` or `no release path`, ACTORS lists `who_can_act` as the
+role with its name (`item owner pat`, `workstream owner lee`, `runner builder`) or, unnamed, as `any operator`, and
+` · N waiting behind it` follows KIND when `behind` is above zero. A manual release reads `Manual release ·` and then
+the same who and recovery. Deferred work reads `Deferred (KIND) by BY until YYYY-MM-DD: REASON` from the wait and is
+not counted or shown as a no-next-actor problem. The workstream header shows `N cards with no next actor`, adding
+` · N deferred` and ` · N manual` when those are above zero, and opening it lists every case of the report with its
+ref, card ID, how long it has been in its state, the card line and whether flow health alerts on it.
+
+The board is built from the engine's stored state only (`buildBoard` through `Engine.ViewSeq`), with no
+instance-file dispatchers, and the API is not given them. File-only Execute and Release dispatchers are therefore
+invisible to the board's readiness signals, as they are to the route and CLI report: a workstream served only by
+one shows its `no_runner` and `no_release_path` cases on the board, although `serve`'s `no_runner` flow-health check,
+which reads the instance file, would not fire for it.
+
 ## 3. Orchestrator and WIP limits
 
 Workstream `merge.auto_tiers`, `merge.approvers` and `merge.auto_merge_delay` opt into the fenced

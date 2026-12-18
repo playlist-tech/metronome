@@ -6,6 +6,7 @@ import { useNow } from './clock';
 import { capacity, capacityState, hasCapacity, duration, itemAsks, itemRelease, leaseState, skillRef, skillText, slotHolders, validRepo, type Lookup } from './derive';
 import { autoMergeHoldText, mergeHoldText, proposalText, reviewHoldReleaseHint } from './nextStep';
 import { BoardLink, Navigation } from './Rail';
+import { ReadinessLine } from './Readiness';
 import { boardURL } from './route';
 import type { Selection } from './route';
 import type { Blocker } from './syntheticBoard';
@@ -259,6 +260,7 @@ export function ItemCard({ item, slice, lookup, selection, changes }: {
           </Typography>}
           {runs.map(({ run, state }) => <RunView key={run.id} {...{ run, state, now }} leaseSeconds={lookup.leaseSeconds} />)}
           {!slice && item.release_wait && <Typography variant="body2" className="release-wait">{item.release_wait.text}</Typography>}
+          <ReadinessLine readiness={slice ? slice.readiness : item.readiness} />
           {slice?.merge_ask && !slice.merge_hold && <Typography variant="body2">for @{slice.merge_ask.owner}</Typography>}
           {slice && slice.status !== 'dropped' && <CycleTimeView id={slice.id} cycle={slice.cycle_time} />}
           {chips.length > 0 && <Stack direction="row" gap={0.75} flexWrap="wrap" mt={1}>

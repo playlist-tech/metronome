@@ -253,6 +253,14 @@ and each part of the split as above, and the median review rounds and base confl
 PR measured, or no `medians`, reads "No merged PR measured yet". This is a different figure from the view's
 "Cycle time (median)" tile, which is an item's time from added to done.
 
+A card whose work has no viable next actor, from `readiness` on its item or slice in `/v1/board` (see the
+[readiness report](configuration.md#readiness-report)), says so with who can act and the recovery step: "No next
+actor: submitted with no PR · can act: item owner pat, any operator · recovery: open a pull request from branch
+metronome/I2.1 in acme/app; metronome github poll records it on slice I2.1". Work under an intentional wait reads
+"Deferred (no runner) by pat until 2026-12-16: Waits for the vendor" instead, and a manual release path reads
+"Manual release · …". The workstream header shows the count, "3 cards with no next actor · 1 deferred", and
+opening it lists every case.
+
 A slice card held by an open ask says "held: F4 waiting on pat". When a timed-out answer ask parked the slice
 and keeps holding it, the line adds how long the ask has waited and "parked after the ask timed out, held until
 it is answered"; the card shows no slots, and the line goes away once the ask is answered or closes because the

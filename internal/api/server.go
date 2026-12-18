@@ -489,6 +489,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("GET /v1/board", s.board)
 	mux.HandleFunc("GET /v1/board/finished", s.finished)
 	mux.HandleFunc("GET /v1/board/cycle-times", s.cycleTimes)
+	mux.HandleFunc("GET /v1/workstreams/{name}/ready", s.readiness)
 	mux.HandleFunc("POST /v1/slices/{id}/drop", command(func(r *http.Request, c call, req SliceDropRequest) (flow.Result, error) {
 		if flow.HoldsRunToken(req.Reason) || githubapp.Redact(req.Reason) != req.Reason {
 			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "drop reason must not contain credentials"}
@@ -1155,6 +1156,16 @@ func parseGroupQuery(r *http.Request) (string, error) {
 	return flow.NormaliseGroup(values[0])
 }
 
+func (s *server) readiness(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	report, err := s.eng.WorkstreamReadiness(r.PathValue("name"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
 func (s *server) board(w http.ResponseWriter, r *http.Request) {
 	archived, err := parseArchivedQuery(r)
 	if err != nil {
@@ -1217,6 +1228,8 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 	b := Board{LeaseSeconds: int64(s.eng.Config().Lease / time.Second), Limits: s.eng.Config().Limits, Workstreams: []flow.WorkstreamView{}, Items: []flow.Item{}, Slices: []flow.Slice{}, Runs: []flow.Run{}, Flags: []flow.Flag{}}
 	b.Forks = s.eng.Config().Forks
 	b.ReviewReads = make(map[string]BoardReviewRead)
+	now := s.eng.Now()
+	var readinessErr error
 	s.eng.ViewSeq(func(seq int64, lastEventID string, st *flow.State) {
 		version.seq, tip = seq, lastEventID
 		version.reviewReads = s.reviewReads.version()
@@ -1224,11 +1237,26 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 			return
 		}
 		found = true
+		itemReadiness, sliceReadiness := map[string]flow.ReadinessCase{}, map[string]flow.ReadinessCase{}
 		for _, view := range st.WorkstreamViews() {
 			if (!view.Archived || archived) && (ws == "" || view.Name == ws) && (group == "" || slices.Contains(view.Groups, group)) {
 				view.Members = st.WorkstreamMembers(s.eng.Config(), view.Name)
 				view.Collaborators = st.ActiveCollaborators(s.eng.Config(), view.Name)
 				view.AccessRequesters, view.AccessPending = st.AccessSummary(view.Name)
+				report, err := st.WorkstreamReadiness(s.eng.Config(), view.Name, now)
+				if err != nil {
+					readinessErr = err
+					return
+				}
+				report = report.Board()
+				view.Readiness = &report
+				for _, c := range report.Cases {
+					if c.SliceID != "" {
+						sliceReadiness[c.SliceID] = c
+					} else {
+						itemReadiness[c.ItemID] = c
+					}
+				}
 				b.Workstreams = append(b.Workstreams, view)
 				keptWorkstreams[view.Name] = true
 			}
@@ -1243,6 +1271,9 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 			view := st.ItemView(it.ID)
 			if !query.fullFindings {
 				view.Watch = view.Watch.Summary()
+			}
+			if c, ok := itemReadiness[it.ID]; ok {
+				view.Readiness = &c
 			}
 			b.Items = append(b.Items, view)
 			if len(it.Proposal) > 0 {
@@ -1261,7 +1292,11 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 				continue
 			}
 			keptSlices[sl.ID] = true
-			b.Slices = append(b.Slices, st.SliceView(sl.ID))
+			view := st.SliceView(sl.ID)
+			if c, ok := sliceReadiness[sl.ID]; ok {
+				view.Readiness = &c
+			}
+			b.Slices = append(b.Slices, view)
 			if note, ok := s.reviewReads.view(sl, st.Items[sl.ItemID]); ok {
 				b.ReviewReads[sl.ID] = note
 			}
@@ -1324,6 +1359,9 @@ func (s *server) buildBoard(query boardQueryKey) (*boardEntry, error) {
 			}
 		}
 	})
+	if readinessErr != nil {
+		return nil, readinessErr
+	}
 	if !found {
 		return nil, &flow.Error{Code: flow.CodeNotFound, Message: "unknown workstream " + ws}
 	}

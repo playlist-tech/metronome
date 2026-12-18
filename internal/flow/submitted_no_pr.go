@@ -52,14 +52,9 @@ func (s *State) SubmittedNoPRFindings(workstream string, now time.Time) []FlowFi
 		return nil
 	}
 	var findings []FlowFinding
-	for _, id := range slices.Sorted(maps.Keys(s.Slices)) {
-		sl := s.Slices[id]
-		if sl.Workstream != workstream || sl.Status != SliceSubmitted || sl.PR != nil {
-			continue
-		}
-		it := s.Items[sl.ItemID]
-		mark := s.sliceMoves[id]
-		if it == nil || it.Source == FlowHealthSource || mark.Status != string(SliceSubmitted) || s.intentionallyWaiting(sl, now) {
+	for _, sl := range s.submittedWithoutPR(workstream) {
+		it, mark := s.Items[sl.ItemID], s.sliceMoves[sl.ID]
+		if s.intentionallyWaiting(sl, now) {
 			continue
 		}
 		age := now.Sub(mark.At)
@@ -80,4 +75,21 @@ func (s *State) SubmittedNoPRFindings(workstream string, now time.Time) []FlowFi
 		return strings.Compare(a.Key, b.Key)
 	})
 	return findings
+}
+
+// submittedWithoutPR lists the workstream's submitted slices with no recorded PR, whatever flow health's settings.
+func (s *State) submittedWithoutPR(workstream string) []*Slice {
+	var out []*Slice
+	for _, id := range slices.Sorted(maps.Keys(s.Slices)) {
+		sl := s.Slices[id]
+		if sl.Workstream != workstream || sl.Status != SliceSubmitted || sl.PR != nil {
+			continue
+		}
+		it := s.Items[sl.ItemID]
+		if it == nil || it.Source == FlowHealthSource || s.sliceMoves[id].Status != string(SliceSubmitted) {
+			continue
+		}
+		out = append(out, sl)
+	}
+	return out
 }
