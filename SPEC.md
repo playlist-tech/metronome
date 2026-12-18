@@ -344,7 +344,9 @@ merge requirement.
   including one from clearing an override, fills in the settings command's commit.
   Once all PRs merge, a local or remote runner can claim an item holding a slot with a renewable lease
   and report a release with evidence or a failure with a reason. Success needs a separate owner's sign-off
-  at tiers 2 and 3; opted-in lower tiers finish on a successful report. The owner signs off by answering the
+  at tiers 2 and 3; opted-in lower tiers finish on a successful report. The sign-off ask records `answerer`
+  `item_owner` (section 5), so only the item owner, or an instance operator, can sign off; a release reported without
+  a run token still needs someone other than its reporter and claimant. The owner signs off by answering the
   verify ask through `POST /v1/flags/{id}/resolve`, which takes an optional evidence `link` beside the answer:
   an absolute `http(s)` URL without credentials of at most 500 bytes, checked like a deploy link. A malformed link, or a link sent on any ask that is not a release sign-off or together
   with a `choice`, is refused as invalid and changes nothing; omitting it signs off exactly as before. Failures, drops and expired
@@ -2391,6 +2393,19 @@ The triage and standing-approval rules below extend these conventions to held an
 Humans are a flag and an inbox, not a stage.
 
 - Every work item can carry a needs-human flag with an ask type, a question or notice, an owner, and time waiting.
+- Who may answer: an ask records who may answer it when it is raised, as `answerer` on `flag_raised` and on the
+  flag: absent for anyone with a workstream role on the ask's subject (the addressed person, a collaborator or
+  owner of the workstream), `item_owner` for the item owner with an active workstream role, `release_owner` for
+  the people who could advance or resume the ask's waiting rollout directly (its release owner, a workstream owner),
+  or `operator`. An instance operator can always answer. The answer route checks this in one place,
+  before anything is recorded, and refuses anyone else with 403 naming who may answer; the ask stays open.
+  Without sign-in only the workstream-role default goes unchecked. Release sign-offs, feature_flag confirmations
+  and feature_flag cleanup asks record `item_owner`, and rollout exposure deadline asks record `release_owner`.
+  An ask raised before the field existed records none: its answerer is worked out when it is answered, from its
+  kind, so a release sign-off, a feature_flag confirmation and a feature_flag cleanup ask still take the item
+  owner, a rollout exposure deadline ask still takes the release owner, and every other ask still takes any
+  workstream role. Nothing is stored for it, so an old log replays unchanged. Finishing a release by hand
+  (`release-done`) is a separate route with its own rule (section 2.6) and does not use this field.
 - A runner ask without a named owner goes to the person who assigned the item at claim time, or to the item owner if the run was claimed without an assignment. Asks on an item or slice without a run default to the item owner. The workstream's `run_as` service identity is not a fallback.
 - A driver transfer uses the normal owner-change routing: open asks and plan approvals addressed to the old
   owner move, and pending action proposals on moved asks become stale. If `plan start` transfers ownership
@@ -2838,7 +2853,7 @@ refuses any identity a collaborator add would refuse, with the same message; oth
 existing owner rules. Read-only `GET /v1/workstreams/{name}/people/suggestions?q=` suggests known people
 (role holders on any workstream and event actors) for owners and operators of that workstream, excluding
 current role holders and identities a collaborator add would refuse; run tokens are refused. Active collaborators can answer
-ordinary asks on their stream; release sign-off retains the item-owner requirement. Collaborator added,
+ordinary asks on their stream; an ask that records an `answerer` (section 5), such as a release sign-off, keeps it. Collaborator added,
 removed and seeded events render in activity. Idempotency fingerprints include the workstream name.
 
 Each mapped actor holds at most 16 live sessions, replacing its soonest-expiring session (lowest key hash on a tie) on arrival.
@@ -5268,8 +5283,8 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   item was dropped and raising no ask; such an action never reaches the command. An action whose command has
   already started when the item is dropped finishes and reports the command's own result.
 - Confirm first: with `confirm` on, the item owner gets a decide ask before the provider is called, and the action
-  waits until a person answers. With sign-in on, only the item owner with an active workstream role can answer it,
-  as with release sign-off, and like release sign-off it is answered on the board, not from Slack. A production change (`create`, `change` or `archive` in `production`) asks the
+  waits until a person answers. The ask records `answerer` `item_owner` (section 5): only the item owner, with an
+  active workstream role when sign-in is on, or an instance operator can answer it, as with release sign-off, and like release sign-off it is answered on the board, not from Slack. A production change (`create`, `change` or `archive` in `production`) asks the
   same way unless the workstream or `workstream_defaults` explicitly sets `confirm` to false. Only answering
   `confirm` runs it. Any other answer is a decline, recorded with who answered. While the item goes on (a deploy
   recorded by hand, a release signed off), the ask stays open and the
@@ -5313,7 +5328,7 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
     environment's latest read and what it reported, or that no read is queued, and offers three answers: `wait`
     keeps the step waiting and reading again; `advance` starts the step's observation window
     without a matching read; `rollback` (also `roll back`) records the step failed and pauses the rollout, so the
-    owner applies the plan's `rollback` or resumes. Only the release owner, a workstream owner or an instance
+    owner applies the plan's `rollback` or resumes. The ask records `answerer` `release_owner` (section 5): only the release owner, a workstream owner or an instance
     operator, who could advance or resume the rollout directly, can answer; an answer from anyone else is refused
     and the ask stays open. A `wait` answer, any other answer, and an ask that closes without one or times out all
     start a new deadline: the closed ask is raised again one hour after it closed, shown as the release's `wake_at`,
@@ -5414,8 +5429,9 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   `release.cleanup_to_top` on, a ready item goes to the top of the Backlog.
 - Dropped work: if the item that created the flag is dropped, or its planned release is abandoned, while the
   cleanup item is still held, a tick raises exactly one decide ask to the cleanup item's owner, recorded as
-  `feature_flag_cleanup_asked`. Answering `clean up now` makes the item ready when the answerer is the item's
-  owner or an instance operator; any other answer, or any other answerer, keeps the flag and leaves the item on hold, and nothing asks again. An ask still open when the item becomes ready is closed.
+  `feature_flag_cleanup_asked`. The ask records `answerer` `item_owner` (section 5), so only the
+  item's owner or an instance operator can answer it; anyone else is refused and the ask stays open. Answering
+  `clean up now` makes the item ready; any other answer keeps the flag and leaves the item on hold, and nothing asks again. An ask still open when the item becomes ready is closed.
 - Flags Metronome did not create keep the planned release rule: one `REL1-flag-cleanup` item after the rollout
   reaches everyone and soaks. A planned release whose flag Metronome created files no second item, before or after
   the created flag's cleanup item is done.

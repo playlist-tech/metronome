@@ -2055,7 +2055,7 @@ flag is fully rolled out and `release.cleanup_soak` has passed. Fully rolled out
 create: its planned release finishes its rollout, a `production` `read` reports `everyone` or `100%` (a later read of any other state resets the wait), or the owner
 or an instance operator says so with `POST /v1/items/ITEM/feature-flag-rolled-out`. `release.cleanup_to_top`
 puts it at the top of the Backlog when it becomes ready. If the work is dropped or its release abandoned first,
-the owner gets one ask: answer `clean up now` (counted only from the owner or an operator), or anything else to keep the flag and leave the item on hold. See
+the owner gets one ask: answer `clean up now` (only the owner or an operator can answer it; anyone else is refused), or anything else to keep the flag and leave the item on hold. See
 SPEC.md, "feature_flag cleanup lifecycle".
 
 An action the workstream has left off, an environment it has not listed, a

@@ -258,6 +258,7 @@ type flagRaised struct {
 	Ask               AskType                `json:"ask"`
 	Question          string                 `json:"question"`
 	Owner             string                 `json:"owner"`
+	Answerer          Answerer               `json:"answerer,omitempty"`
 	TimeoutAt         time.Time              `json:"timeout_at"`
 }
 
@@ -1198,7 +1199,7 @@ func (s *State) apply(e Event) error {
 		s.Flags[p.FlagID] = &Flag{
 			UnconfirmedRemote: p.UnconfirmedRemote,
 			ID:                p.FlagID, Subject: p.Subject, Ask: p.Ask, Question: p.Question,
-			Owner: p.Owner, RaisedAt: e.At, TimeoutAt: p.TimeoutAt, CriteriaRevision: p.CriteriaRevision,
+			Owner: p.Owner, Answerer: p.Answerer, RaisedAt: e.At, TimeoutAt: p.TimeoutAt, CriteriaRevision: p.CriteriaRevision,
 		}
 		if _, item := s.waitSubject(p.Subject); item != nil {
 			s.Flags[p.FlagID].itemID = item.ID

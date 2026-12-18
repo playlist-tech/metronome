@@ -3857,8 +3857,9 @@ Wildcard selection only considers authorized workstreams and returns 403 for an 
 Callbacks require current contribution and claimant/management authority, except own tokens and local callbacks
 for supervised dispatcher runs. Losing a collaborator role refuses renewal; background tick expires the lease.
 
-Active collaborators may start/propose/drop plans and answer ordinary asks on their workstream. Approval,
-send-back and release sign-off require item ownership with an active role; a distinct named approver retains
+Active collaborators may start/propose/drop plans and answer ordinary asks on their workstream. Approval and
+send-back require item ownership with an active role; release sign-off, feature_flag confirmation and cleanup asks
+take the item owner with an active role or an instance operator, and a rollout exposure deadline ask its release owner; a distinct named approver retains
 plan-specific authority. MCP `answer_ask` can answer another person's ordinary ask on that workstream. Conversation-only triage
 asks follow that rule; triage with unresolved threads requires a reply or fix on GitHub before confirmation.
 The tools `merge_pr` and `sign_off_release` keep their exact addressee checks before confirmation. See the

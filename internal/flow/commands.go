@@ -1334,8 +1334,8 @@ func (d *decider) resolveFlagWithLink(f *Flag, answer, owner, link string) error
 	if f.Closed {
 		return fail(CodeConflict, "flag %s is already closed (%s)", f.ID, f.Outcome)
 	}
-	if r := d.s.rolloutExposureAskRelease(f.ID); r != nil && !d.s.canAnswerRolloutExposure(r, d.cfg, d.actor) {
-		return fail(CodeForbidden, "only release owner %s, a workstream owner or an instance operator can answer the exposure ask of release %s; it stays open", r.Owner, r.ID)
+	if err := d.s.checkAnswerer(d.cfg, f, d.actor); err != nil {
+		return err
 	}
 	if err := checkSignoffLink(link); err != nil {
 		return err
@@ -1381,9 +1381,6 @@ func (d *decider) resolveFlagWithLink(f *Flag, answer, owner, link string) error
 			return d.resolveRefineAsk(f, it, answer, owner)
 		}
 		if it := d.s.Items[f.Subject.ID]; it != nil && it.ReleaseSignoff == f.ID {
-			if !canActAsItemOwner(d.s, d.cfg, it, d.actor) {
-				return fail(CodeConflict, "only the item owner can sign off a release")
-			}
 			if !it.ReleaseVerified && (d.actor == it.ReleaseReporter || d.actor == d.s.Runs[it.LastReleaseRun].Claimant) {
 				return fail(CodeConflict, "a release reported without a run token needs an owner distinct from the reporter and claimant to sign off")
 			}
@@ -2900,14 +2897,21 @@ func (d *decider) tick() {
 }
 
 func (d *decider) raiseFlag(subject Subject, ask AskType, owner, question string) string {
-	var timeout time.Time
+	return d.raiseFlagUntil(subject, ask, owner, question, d.askTimeout(subject, ask))
+}
+
+func (d *decider) askTimeout(subject Subject, ask AskType) time.Time {
 	if ask != AskAutoMergeHold && ask != AskReview && ask != AskReply && !d.s.deployWaitsOn(subject) {
-		timeout = d.now.Add(d.cfg.AskTimeout)
+		return d.now.Add(d.cfg.AskTimeout)
 	}
-	return d.raiseFlagUntil(subject, ask, owner, question, timeout)
+	return time.Time{}
 }
 
 func (d *decider) raiseFlagUntil(subject Subject, ask AskType, owner, question string, timeout time.Time) string {
+	return d.raiseFlagFor(subject, ask, owner, AnswererWorkstreamRole, question, timeout)
+}
+
+func (d *decider) raiseFlagFor(subject Subject, ask AskType, owner string, answerer Answerer, question string, timeout time.Time) string {
 	var revision int64
 	if ask == AskMerge || ask == AskVerify {
 		_, _, meta, err := d.s.criteriaTarget(subject)
@@ -2918,7 +2922,7 @@ func (d *decider) raiseFlagUntil(subject Subject, ask AskType, owner, question s
 	id := d.nextFlagID()
 	d.emit(EvFlagRaised, flagRaised{CriteriaRevision: revision,
 		FlagID: id, Subject: subject, Ask: ask, Question: question,
-		Owner: owner, TimeoutAt: timeout,
+		Owner: owner, Answerer: answerer, TimeoutAt: timeout,
 	})
 	return id
 }

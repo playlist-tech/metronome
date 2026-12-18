@@ -476,7 +476,7 @@ func renameFieldClassification() map[string]string {
 			CriteriaChange.Origin CriteriaMetadata.CriteriaRevisedBy DecisionAnswer.AnsweredBy DispatcherRef.Name
 			PendingDispatcherUpdate.AffectedRuns[] DispatcherCancellation.RunID DispatcherCancellation.Task DispatcherCancellation.State DispatcherCancellation.Detail UnconfirmedRemoteHold.RunID UnconfirmedRemoteHold.Task DispatcherRef.Origin DispatcherRef.Workstream DispatcherSettings.Idle DispatcherSettings.MaxIdle
 			DispatcherSettings.PRBase DispatcherSettings.Poll DispatcherSettings.Runner DispatcherSettings.Stage PublisherSpec.Stage
-			DroppedPRObservation.SliceID Flag.AnsweredBy Flag.Ask Flag.ID FlagRetry.By
+			DroppedPRObservation.SliceID Flag.AnsweredBy Flag.Answerer Flag.Ask Flag.ID FlagRetry.By
 			Flag.Outcome Flag.Owner Flag.resolution Flag.itemID Handoff.By
 			Handoff.From Handoff.ID Handoff.Items[] Handoff.Previous{key}
 			Handoff.To Handoff.Workstream HeadAttempt.BaseSHA HeadAttempt.Guard HeadAttempt.HeadSHA

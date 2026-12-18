@@ -675,6 +675,7 @@ type Flag struct {
 	Ask                     AskType               `json:"ask"`
 	Question                string                `json:"question"`
 	Owner                   string                `json:"owner"`
+	Answerer                Answerer              `json:"answerer,omitempty"`
 	RaisedAt                time.Time             `json:"raised_at"`
 	TimeoutAt               time.Time             `json:"timeout_at"`
 	Closed                  bool                  `json:"closed"`

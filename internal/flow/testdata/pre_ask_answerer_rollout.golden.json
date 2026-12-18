@@ -1,0 +1,249 @@
+{
+  "workstreams": {
+    "default": {
+      "owners": [
+        "owner"
+      ],
+      "publishers": {
+        "flags": {
+          "name": "flags",
+          "command": "acme-flags",
+          "params": {
+            "project": "web"
+          },
+          "every": "5m",
+          "batch": 100,
+          "stage": "feature_flag",
+          "revision": 2,
+          "paused": false
+        }
+      },
+      "name": "default"
+    }
+  },
+  "items": {
+    "I1": {
+      "criteria_revision": 0,
+      "plan_confirmed_tier": true,
+      "plan_approved_by": "pat",
+      "planned_release": "REL1",
+      "pr_check": 1,
+      "workstream": "default",
+      "id": "I1",
+      "ref": "ACME-1",
+      "title": "item 1",
+      "intent": "",
+      "labels": [],
+      "owner": "pat",
+      "source_owner": "pat",
+      "value": 0,
+      "predicted_tier": 1,
+      "confirmed_tier": 1,
+      "rank": 1,
+      "status": "done",
+      "holds_plan": false,
+      "holds_release": false,
+      "front": false,
+      "approver": "pat",
+      "slices": [
+        "I1.1"
+      ],
+      "added_at": "2026-11-26T09:00:00Z",
+      "proposal_revision": 6
+    }
+  },
+  "slices": {
+    "I1.1": {
+      "run_windows": [
+        {
+          "run_id": "R1",
+          "login": "",
+          "start": "2026-11-26T09:00:00Z",
+          "end": "2026-11-26T09:00:00Z"
+        }
+      ],
+      "push_repo": "acme/app",
+      "criteria_revision": 0,
+      "criteria_pr_body_synced_rev": 0,
+      "checks_green_run": "R1",
+      "workstream": "default",
+      "id": "I1.1",
+      "item_id": "I1",
+      "seq": 1,
+      "title": "slice 1",
+      "repo": "acme/app",
+      "criteria": null,
+      "approvers": [
+        "rev"
+      ],
+      "planned_release": "REL1",
+      "status": "merged",
+      "holds_execute": false,
+      "holds_review": false,
+      "rework": false,
+      "last_run_id": "R1",
+      "front": false,
+      "submitted_at": "2026-11-26T09:00:00Z",
+      "branch": "metronome/I1.1",
+      "version": 7,
+      "pr": {
+        "merged_at": "2026-11-26T09:00:00Z",
+        "head_seen_at": "2026-11-26T09:00:00Z",
+        "first_seen_at": "2026-11-26T09:00:00Z",
+        "commands_from": "2026-11-26T09:00:00Z",
+        "repo": "acme/app",
+        "number": 50,
+        "head_sha": "sha-I1.1",
+        "approved_sha": "sha-I1.1",
+        "approved_at": "2026-11-26T09:00:00Z",
+        "approved_by": "rev",
+        "checks_green": true,
+        "checks_recorded": true,
+        "feedback_any_time": true
+      }
+    }
+  },
+  "runs": {
+    "R1": {
+      "bundle_hash": "sha256:de38e59f55330afd15c618d3e800e00cb46da52cae6c43d34e427e7595cdbf3d",
+      "criteria_revision": 0,
+      "id": "R1",
+      "slice_id": "I1.1",
+      "runner_id": "laptop",
+      "started_at": "2026-11-26T09:00:00Z",
+      "lease_until": "2026-11-26T09:15:00Z",
+      "closed": true,
+      "closed_reason": "submitted"
+    }
+  },
+  "flags": {
+    "F1": {
+      "criteria_revision": 0,
+      "current_criteria_revision": 0,
+      "id": "F1",
+      "subject": {
+        "kind": "item",
+        "id": "I1"
+      },
+      "ask": "approve",
+      "question": "Approve the plan for item 1 (1 slices) and confirm tier 2? test proposed it and cannot approve or decline it. Approve with: metronome plan approve I1. Decline with: metronome plan send-back I1 --reason TEXT.",
+      "owner": "pat",
+      "raised_at": "2026-11-26T09:00:00Z",
+      "timeout_at": "2026-11-27T09:00:00Z",
+      "closed": true,
+      "outcome": "resolved",
+      "answer": "plan approved",
+      "answered_by": "pat",
+      "answered_at": "2026-11-26T09:00:00Z"
+    },
+    "F2": {
+      "criteria_revision": 0,
+      "current_criteria_revision": 0,
+      "id": "F2",
+      "subject": {
+        "kind": "item",
+        "id": "I1"
+      },
+      "ask": "decide",
+      "question": "Confirm feature_flag read of new-checkout in production (rollout_step, step-1) before the provider is called. Answer confirm to run it; any other answer stops it.",
+      "owner": "pat",
+      "raised_at": "2026-11-26T09:00:00Z",
+      "timeout_at": "0001-01-01T00:00:00Z",
+      "closed": true,
+      "outcome": "resolved",
+      "answer": "no",
+      "answered_by": "pat",
+      "answered_at": "2026-11-26T09:00:00Z"
+    },
+    "F3": {
+      "criteria_revision": 0,
+      "current_criteria_revision": 0,
+      "id": "F3",
+      "subject": {
+        "kind": "item",
+        "id": "I1"
+      },
+      "ask": "decide",
+      "question": "Release REL1 step 1 is still waiting for feature_flag reads of new-checkout to report exposure internal (production: read FF1 failed: feature_flag FF1 read was not confirmed: declined by pat). Answer wait to keep waiting while Metronome reads again, advance to start the step's observation window without a matching read, or rollback to pause the rollout at this step and roll back (turn new-checkout off for everyone). Only the release owner, a workstream owner or an instance operator can answer.",
+      "owner": "grace",
+      "raised_at": "2026-11-26T09:00:00Z",
+      "timeout_at": "2026-11-27T09:00:00Z",
+      "closed": false
+    }
+  },
+  "handoffs": {},
+  "planned_releases": {
+    "REL1": {
+      "id": "REL1",
+      "workstream": "default",
+      "name": "New checkout totals",
+      "owner": "grace",
+      "hypothesis": "Checkout conversion rises 0.2pp.",
+      "hypothesis_from": "I1",
+      "planned_in": "refine",
+      "rollout": {
+        "flag": "new-checkout",
+        "old_path": "checkout/legacy_totals.go",
+        "rollback": "turn new-checkout off for everyone",
+        "steps": [
+          {
+            "audience": "internal",
+            "health_check": "checkout error rate",
+            "observe": "1h"
+          },
+          {
+            "audience": "25%",
+            "health_check": "checkout error rate",
+            "observe": "2h"
+          },
+          {
+            "audience": "everyone",
+            "health_check": "checkout error rate",
+            "observe": "1h"
+          }
+        ]
+      },
+      "members": [
+        {
+          "item_id": "I1",
+          "joined_at": "2026-11-26T09:00:00Z"
+        }
+      ],
+      "status": "rolling_out",
+      "step": 0,
+      "phase": "exposure",
+      "wake_at": "2026-11-27T09:00:00Z",
+      "exposure_since": "2026-11-26T09:00:00Z",
+      "exposure_flag": "F3",
+      "holds_release": false,
+      "created_at": "2026-11-26T09:00:00Z",
+      "started_at": "2026-11-26T09:00:00Z"
+    }
+  },
+  "feature_flag_runs": {
+    "FF1": {
+      "id": "FF1",
+      "workstream": "default",
+      "item_id": "I1",
+      "point": "rollout_step",
+      "occurrence": "step-1",
+      "request": {
+        "action": "read",
+        "idempotency_key": "metronome/default/REL1/read/rollout_step/step-1/production",
+        "key": "new-checkout",
+        "environment": "production"
+      },
+      "confirm_flag": "F2",
+      "queued_by": "metronome",
+      "queued_at": "2026-11-26T09:00:00Z",
+      "provider": "acme-flags",
+      "result": {
+        "action": "read",
+        "verdict": "failed",
+        "summary": "feature_flag FF1 read was not confirmed: declined by pat"
+      },
+      "reported_by": "flags-loop",
+      "reported_at": "2026-11-26T09:00:00Z"
+    }
+  }
+}

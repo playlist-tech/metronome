@@ -1398,3 +1398,17 @@ binaries at once.
 
 Until someone records an annotation, the new binary writes neither event, and flow health reports exactly what
 the previous binary did.
+
+## Recorded ask answerers and rollback
+
+`flag_raised` has an optional `answerer` field that records who may answer an ask (see
+[SPEC.md section 5](../SPEC.md#5-humans-in-the-loop)): `item_owner`, `release_owner` or `operator`, or absent for
+anyone with a workstream role. It is additive and omitted when absent, and no event type is added. An event log
+written before it replays to byte-identical state, because an ask without the field has its answerer worked out
+from its kind when it is answered, and nothing is stored for it.
+
+Release sign-offs, feature_flag confirmations, feature_flag cleanup asks and rollout exposure deadline asks
+raised by this version carry the field. An older binary ignores it when it replays the log, so rolling back needs
+no restore: the older binary applies its own rules to those asks again. Under those rules an instance operator
+cannot sign off a release or answer a feature_flag confirmation, and any workstream collaborator can answer a
+feature_flag cleanup ask, though only an answer from the item owner or an operator makes the cleanup item ready.
