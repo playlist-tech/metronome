@@ -68,10 +68,11 @@ func (s *State) checkAnswerer(cfg Config, f *Flag, actor string) error {
 		}
 		return fail(CodeForbidden, "only release owner %s, a workstream owner or an instance operator can answer the exposure ask of release %s; it stays open", r.Owner, r.ID)
 	case AnswererWorkstreamOwner:
-		if s.canAnswerAsAddressedWorkstreamOwner(f, actor) {
+		_, it := s.waitSubject(f.Subject)
+		if s.canAnswerAsAddressedWorkstreamOwner(f, actor) || canActAsItemOwner(s, cfg, it, actor) {
 			return nil
 		}
-		return fail(CodeForbidden, "%s requires the addressed workstream owner %s, a workstream owner or an instance operator; it stays open", s.askLabel(f), f.Owner)
+		return fail(CodeForbidden, "%s requires the addressed workstream owner %s, a workstream owner, the item owner or an instance operator; it stays open", s.askLabel(f), f.Owner)
 	default:
 		return fail(CodeForbidden, "%s requires an instance operator; it stays open", s.askLabel(f))
 	}

@@ -128,6 +128,29 @@ func TestOwnerlessPlanHoldAskIsAnsweredByAnotherWorkstreamOwnerOrAnOperator(t *t
 	}
 }
 
+func TestOwnerlessPlanHoldAskIsAnsweredByAnOwnerTheItemGainsWhileHeld(t *testing.T) {
+	eng, ask := ownerlessHoldEngine(t, []string{"zoe", "lead"})
+	eng.state.Workstreams[DefaultWorkstream].Collaborators = []string{"sam", "kim"}
+	if _, err := eng.SetOwner(t.Context(), "op", "", "I1", "sam"); err != nil {
+		t.Fatal(err)
+	}
+	if it := eng.state.Items["I1"]; it.Owner != "sam" || it.PlanHold == nil {
+		t.Fatalf("item after gaining an owner = %+v", it)
+	}
+	if f := eng.state.Flags[ask.ID]; f.Closed || f.Owner != "lead" || f.Answerer != AnswererWorkstreamOwner {
+		t.Fatalf("hold ask after the item gained an owner = %+v", f)
+	}
+	if _, err := eng.ResolveFlag(t.Context(), "kim", "", ask.ID, "Use acme/app only."); CodeOf(err) != CodeForbidden {
+		t.Fatalf("kim answering = %v, want forbidden", err)
+	}
+	if _, err := eng.ResolveFlag(t.Context(), "sam", "", ask.ID, "Use acme/app only."); err != nil {
+		t.Fatalf("new item owner answering = %v", err)
+	}
+	if it := eng.state.Items["I1"]; it.PlanHold != nil || it.InvalidPlanStreak != 0 || it.PlanGuidance != "Use acme/app only." {
+		t.Fatalf("item after the answer = %+v", it)
+	}
+}
+
 func TestOwnerlessPlanHoldRefusalNamesTheAddressedWorkstreamOwner(t *testing.T) {
 	eng, ask := ownerlessHoldEngine(t, []string{"zoe", "lead"})
 	err := eng.state.checkAnswerer(eng.cfg, ask, "sam")
