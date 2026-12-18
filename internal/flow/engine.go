@@ -477,9 +477,6 @@ func (e *Engine) executeScoped(ctx context.Context, actor, requestID, management
 			}
 			return Result{}, fail(CodeConflict, "request ID %s was used for a different command", requestID)
 		}
-		if refusal := invalidPlanReplay(prior); refusal != nil {
-			return Result{}, refusal
-		}
 		return Result{Events: prior, Duplicate: true, ProposalID: proposalID, Dispatcher: dispatcherChangeFrom(prior)}, nil
 	}
 	if lifetimeErr != nil {

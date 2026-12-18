@@ -105,6 +105,26 @@ func TestInvalidPlanRefusalIsStoredOnTheRun(t *testing.T) {
 	}
 }
 
+// A refusal is not bound to the request ID: a corrected plan resent under the same request ID is validated afresh
+// and accepted, not answered with the stored refusal.
+func TestInvalidPlanRefusalDoesNotReplayForACorrectedPlan(t *testing.T) {
+	h := invalidPlanHarness(t)
+	run := h.claimPlanRun()
+	err := h.proposeThroughRun(run, "propose-1", unknownAfterSpecs(), nil)
+	if got := afterRefusalMessage(t, err); got != unknownAfterRefusal {
+		t.Fatalf("refusal = %q", got)
+	}
+	if err := h.proposeThroughRun(run, "propose-1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app"}}, nil); err != nil {
+		t.Fatalf("corrected plan under the same request ID = %v, want it accepted", err)
+	}
+	if r := h.run(run.id); !r.Closed || r.ClosedReason != flow.CloseProposed {
+		t.Fatalf("run after corrected plan = %+v", r)
+	}
+	if got := h.invalidPlanStreak(); got != 0 {
+		t.Fatalf("streak = %d, want 0 after an accepted plan", got)
+	}
+}
+
 func TestInvalidPlanRefusalCoversPlanContent(t *testing.T) {
 	h := invalidPlanHarness(t)
 	h.ok(h.eng.SetWorkstreamRepos(ctx(), "operator", "", flow.DefaultWorkstream, []string{"acme/app"}))

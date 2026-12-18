@@ -32,18 +32,14 @@ func storedPlanRefusal(message string) string {
 	return message
 }
 
-func invalidPlanReplay(prior []Event) error {
-	for _, ev := range prior {
-		var p planRefused
-		if ev.Type == EvPlanRefused && json.Unmarshal(ev.Data, &p) == nil {
-			return fail(CodeInvalid, "%s", p.Message)
-		}
-	}
-	return nil
-}
-
+// commitInvalidPlan records the refusal under a fresh event ID rather than the caller's request ID, so a retry under
+// that request ID is never replayed as the old refusal: the resent plan is validated again and, if corrected, accepted.
+// A retry the run already holds the same refusal for records nothing new.
 func (e *Engine) commitInvalidPlan(ctx context.Context, d *decider, refusal error) (Result, error) {
-	recorder := e.newDecider(d.now, d.actor, d.requestID)
+	if r := e.state.Runs[d.invalidPlan.RunID]; r != nil && r.InvalidPlan == redactGiveUpReason(d.invalidPlan.Message) {
+		return Result{}, refusal
+	}
+	recorder := e.newDecider(d.now, d.actor, "")
 	recorder.runGrant = d.runGrant
 	recorder.emit(EvPlanRefused, *d.invalidPlan)
 	if _, err := e.commit(ctx, recorder); err != nil {
