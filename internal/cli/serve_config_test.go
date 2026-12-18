@@ -31,18 +31,6 @@ import (
 	"github.com/jystringfellow/metronome/internal/supervise"
 )
 
-type serveOutput struct {
-	io.Writer
-	started chan string
-}
-
-func (out serveOutput) Write(data []byte) (int, error) {
-	if strings.HasPrefix(string(data), "metronome serving on ") {
-		out.started <- strings.Fields(string(data))[3]
-	}
-	return out.Writer.Write(data)
-}
-
 func newReleaseServiceEnv(t *testing.T) *env {
 	t.Helper()
 	dir := t.TempDir()
@@ -55,7 +43,7 @@ func newReleaseServiceEnv(t *testing.T) *env {
 	}
 	var log clienv.RunOutputBuffer
 	go func() {
-		done <- cli.Run(ctx, []string{"serve", "--addr", "127.0.0.1:0", "--db", filepath.Join(dir, "metronome.db"), "--config", config}, serveOutput{&log, started}, &log)
+		done <- cli.Run(ctx, []string{"serve", "--addr", "127.0.0.1:0", "--db", filepath.Join(dir, "metronome.db"), "--config", config}, clienv.ServeOutput{Writer: &log, Started: started}, &log)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -110,7 +98,7 @@ func startConfiguredService(t *testing.T, db, config string) (api.Client, *clien
 	var log clienv.RunOutputBuffer
 	go func() {
 		done <- cli.Run(ctx, []string{"serve", "--config", config, "--addr", "127.0.0.1:0", "--db", db, "--tick", "1h"},
-			serveOutput{&log, started}, &log)
+			clienv.ServeOutput{Writer: &log, Started: started}, &log)
 	}()
 	stop := sync.OnceFunc(func() {
 		cancel()
@@ -522,7 +510,7 @@ func TestServeConfigDispatcher(t *testing.T) {
 	go func() {
 		defer close(done)
 		code = cli.Run(ctx, []string{"serve", "--config", config, "--addr", "127.0.0.1:0", "--db", db,
-			"--auth-issuer", issuer.URL, "--auth-audience", "metronome", "--auth-client-id", "example-cli", "--auth-actor-claim", "preferred_username"}, serveOutput{&log, started}, &log)
+			"--auth-issuer", issuer.URL, "--auth-audience", "metronome", "--auth-client-id", "example-cli", "--auth-actor-claim", "preferred_username"}, clienv.ServeOutput{Writer: &log, Started: started}, &log)
 	}()
 	defer func() { cancel(); <-done }()
 	var address string
@@ -635,7 +623,7 @@ func TestServeAnonymousDispatchDiagnostic(t *testing.T) {
 			var log clienv.RunOutputBuffer
 			go func() {
 				done <- cli.Run(ctx, []string{"serve", "--config", config, "--addr", "127.0.0.1:0", "--db", filepath.Join(dir, "tracker.db"),
-					"--auth-issuer", issuer.URL, "--auth-audience", "metronome", "--auth-client-id", "example-cli", "--auth-actor-claim", "preferred_username", "--auth-anonymous-reads"}, serveOutput{&log, started}, &log)
+					"--auth-issuer", issuer.URL, "--auth-audience", "metronome", "--auth-client-id", "example-cli", "--auth-actor-claim", "preferred_username", "--auth-anonymous-reads"}, clienv.ServeOutput{Writer: &log, Started: started}, &log)
 			}()
 			defer func() {
 				cancel()
@@ -657,10 +645,10 @@ func TestServeAnonymousDispatchDiagnostic(t *testing.T) {
 			anonymous := api.Client{BaseURL: address}
 			var board api.Board
 			clienv.WaitFor(t, func() bool {
-				return anonymous.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].State == "stopped"
+				return anonymous.Get(ctx, "/v1/board", &board) == nil && len(clienv.ConfigLoops(board)) == 1 && clienv.ConfigLoops(board)[0].State == "stopped"
 			})
 			want := "stopped after 1 consecutive failed runs; last: R1 (" + test.detail + "; gave up: command exited 3); fix the command and restart"
-			if got := configLoops(board)[0].LastError; got != want {
+			if got := clienv.ConfigLoops(board)[0].LastError; got != want {
 				t.Fatalf("anonymous board LastError = %q, want %q", got, want)
 			}
 		})
@@ -700,7 +688,7 @@ func testServeConfigPlanningDispatcher(t *testing.T, signIn bool) {
 	var code int
 	go func() {
 		defer close(done)
-		code = cli.Run(ctx, args, serveOutput{&log, started}, &log)
+		code = cli.Run(ctx, args, clienv.ServeOutput{Writer: &log, Started: started}, &log)
 	}()
 	defer func() { cancel(); <-done }()
 	select {
@@ -763,7 +751,7 @@ func TestServeGitHubPollAdoptsConfiguredForks(t *testing.T) {
 	started := make(chan string, 1)
 	done := make(chan int, 1)
 	go func() {
-		done <- cli.RunWithDeps(ctx, []string{"serve", "--addr", "127.0.0.1:0", "--db", filepath.Join(dir, "metronome.db"), "--config", config}, serveOutput{&log, started}, &log, cli.Deps{PullRequests: adoptionPRs{12: labelled, 13: linked}})
+		done <- cli.RunWithDeps(ctx, []string{"serve", "--addr", "127.0.0.1:0", "--db", filepath.Join(dir, "metronome.db"), "--config", config}, clienv.ServeOutput{Writer: &log, Started: started}, &log, cli.Deps{PullRequests: adoptionPRs{12: labelled, 13: linked}})
 	}()
 	defer func() {
 		cancel()
@@ -811,7 +799,7 @@ func TestServeGitHubPollDiscoversUnlinkedBranchPR(t *testing.T) {
 	done := make(chan int, 1)
 	source := discoveringPRs{calls: make(chan string, 1)}
 	go func() {
-		done <- cli.RunWithDeps(ctx, []string{"serve", "--addr", "127.0.0.1:0", "--db", filepath.Join(dir, "metronome.db"), "--config", config}, serveOutput{&log, started}, &log, cli.Deps{GitHub: source})
+		done <- cli.RunWithDeps(ctx, []string{"serve", "--addr", "127.0.0.1:0", "--db", filepath.Join(dir, "metronome.db"), "--config", config}, clienv.ServeOutput{Writer: &log, Started: started}, &log, cli.Deps{GitHub: source})
 	}()
 	defer func() {
 		cancel()
@@ -877,7 +865,7 @@ func TestServeConfig(t *testing.T) {
 		started := make(chan string, 1)
 		done := make(chan int, 1)
 		go func() {
-			done <- cli.RunWithDeps(ctx, []string{"--as", "lee", "serve", "--addr", "127.0.0.1:0", "--db", db, "--config", config, "--tick", "1h"}, serveOutput{&out, started}, &errOut, cli.Deps{GitHub: branchPRs{}})
+			done <- cli.RunWithDeps(ctx, []string{"--as", "lee", "serve", "--addr", "127.0.0.1:0", "--db", db, "--config", config, "--tick", "1h"}, clienv.ServeOutput{Writer: &out, Started: started}, &errOut, cli.Deps{GitHub: branchPRs{}})
 		}()
 		func() {
 			defer func() {
@@ -1049,7 +1037,7 @@ func TestServeConfigLoopHealth(t *testing.T) {
 		var output clienv.RunOutputBuffer
 		go func() {
 			done <- cli.RunWithDeps(ctx, []string{"--as", "pat", "serve", "--addr", "127.0.0.1:0", "--db", db, "--config", config, "--tick", "1h"},
-				serveOutput{&output, started}, &output, cli.Deps{Now: func() time.Time { return now }})
+				clienv.ServeOutput{Writer: &output, Started: started}, &output, cli.Deps{Now: func() time.Time { return now }})
 		}()
 		defer func() {
 			cancel()
@@ -1066,12 +1054,12 @@ func TestServeConfigLoopHealth(t *testing.T) {
 		client := api.Client{BaseURL: address, Actor: "pat"}
 		var board api.Board
 		clienv.WaitFor(t, func() bool {
-			return client.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 3 &&
-				configLoops(board)[0].State == "healthy" && configLoops(board)[1].State == "failing" && configLoops(board)[2].State == "healthy"
+			return client.Get(ctx, "/v1/board", &board) == nil && len(clienv.ConfigLoops(board)) == 3 &&
+				clienv.ConfigLoops(board)[0].State == "healthy" && clienv.ConfigLoops(board)[1].State == "failing" && clienv.ConfigLoops(board)[2].State == "healthy"
 		})
-		if board.LoopsSince == nil || *board.LoopsSince != now || configLoops(board)[0].Summary != wantSummary ||
-			configLoops(board)[1].LastError != "command exited 1; nothing synced" || configLoops(board)[1].FailingSince != now ||
-			configLoops(board)[2].Summary != "nothing to publish" || len(board.Items) != 2 {
+		if board.LoopsSince == nil || *board.LoopsSince != now || clienv.ConfigLoops(board)[0].Summary != wantSummary ||
+			clienv.ConfigLoops(board)[1].LastError != "command exited 1; nothing synced" || clienv.ConfigLoops(board)[1].FailingSince != now ||
+			clienv.ConfigLoops(board)[2].Summary != "nothing to publish" || len(board.Items) != 2 {
 			t.Fatalf("unexpected board health: %+v", board)
 		}
 		var out, errOut bytes.Buffer
@@ -1101,74 +1089,6 @@ func TestServeConfigLoopHealth(t *testing.T) {
 	start(now.Add(time.Minute), "found nothing new")
 }
 
-func startStoredLoopService(t *testing.T, db, config string, data map[string]any, deps cli.Deps, extraArgs ...string) (api.Client, *clienv.RunOutputBuffer, func()) {
-	t.Helper()
-	body, err := json.Marshal(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(config, body, 0600); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	started, done := make(chan string, 1), make(chan int, 1)
-	var log clienv.RunOutputBuffer
-	go func() {
-		done <- cli.RunWithDeps(ctx, append([]string{"serve", "--config", config, "--addr", "127.0.0.1:0", "--db", db, "--tick", "1h"}, extraArgs...),
-			serveOutput{&log, started}, &log, deps)
-	}()
-	stop := sync.OnceFunc(func() {
-		cancel()
-		if code := <-done; code != 0 {
-			t.Errorf("serve exit %d: %s", code, log.String())
-		}
-	})
-	t.Cleanup(stop)
-	select {
-	case address := <-started:
-		client := api.Client{BaseURL: address, Actor: "owner"}
-		clienv.WaitFor(t, func() bool { return client.Get(ctx, "/v1/board", new(api.Board)) == nil })
-		return client, &log, stop
-	case code := <-done:
-		done <- code
-		t.Fatalf("service did not start: %s", log.String())
-		return api.Client{}, nil, nil
-	case <-time.After(10 * time.Second):
-		t.Fatalf("service did not start: %s", log.String())
-		return api.Client{}, nil, nil
-	}
-}
-
-func runLoopCLI(t *testing.T, client api.Client, want int, args ...string) string {
-	t.Helper()
-	var out, errOut bytes.Buffer
-	if code := cli.Run(t.Context(), append([]string{"--server", client.BaseURL, "--as", client.Actor}, args...), &out, &errOut); code != want {
-		t.Fatalf("%v: exit %d != %d: %s%s", args, code, want, out.String(), errOut.String())
-	}
-	return out.String() + errOut.String()
-}
-
-func serveSecretFile(t *testing.T, name, value string) {
-	t.Helper()
-	t.Setenv(name, "")
-	if err := os.Unsetenv(name); err != nil {
-		t.Fatal("could not unset", name)
-	}
-	path := filepath.Join(t.TempDir(), "secret-fixture")
-	if err := os.WriteFile(path, []byte(value), 0600); err != nil {
-		t.Fatal("could not write fixture", name)
-	}
-	t.Setenv(name+"_FILE", path)
-}
-
-func waitServeReady(t *testing.T, client api.Client) {
-	t.Helper()
-	clienv.WaitFor(t, func() bool {
-		var status struct{ Status string }
-		return client.Get(t.Context(), "/readyz", &status) == nil && status.Status == "ready"
-	})
-}
-
 func TestServeStoredSource(t *testing.T) {
 	dir := t.TempDir()
 	// Match the control and token test values so the safety checks must reject them.
@@ -1195,7 +1115,7 @@ func TestServeStoredSource(t *testing.T) {
 			"intake": map[string]any{"every": "20ms", "command": []string{"printf", "%s", `{"items":[{"ref":"LEGACY-1","title":"Legacy","owner":"owner"}]}`}}}},
 	}
 	t.Setenv("METRONOME_PARAM_INHERITED", "not for a stored child")
-	client, log, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
+	client, log, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
 	ctx := t.Context()
 	const path = "/v1/workstreams/default/sources"
 	post := func(path string, value any) {
@@ -1225,7 +1145,7 @@ func TestServeStoredSource(t *testing.T) {
 		t.Helper()
 		var revision int64
 		clienv.WaitFor(t, func() bool {
-			for _, row := range configLoops(read()) {
+			for _, row := range clienv.ConfigLoops(read()) {
 				if row.Target == name && row.Origin == "stored" && row.State == state && row.Revision > after {
 					revision = row.Revision
 					return state != "failing" || strings.Contains(row.LastError, "nothing synced")
@@ -1236,9 +1156,9 @@ func TestServeStoredSource(t *testing.T) {
 		return revision
 	}
 	clienv.WaitFor(t, func() bool { return len(read().Items) == 1 })
-	runLoopCLI(t, client, 2, "source", "add", "default", "alpha", "--", "printf")
-	runLoopCLI(t, client, 2, "source", "add", "default", "alpha", "--command", "backlog", "--param", "set=alpha", "--no-params")
-	runLoopCLI(t, client, 1, "source", "add", "default", "alpha", "--command", "missing")
+	clienv.RunLoopCLI(t, client, 2, "source", "add", "default", "alpha", "--", "printf")
+	clienv.RunLoopCLI(t, client, 2, "source", "add", "default", "alpha", "--command", "backlog", "--param", "set=alpha", "--no-params")
+	clienv.RunLoopCLI(t, client, 1, "source", "add", "default", "alpha", "--command", "missing")
 	post(path, flow.SourceSpec{Name: "alpha", Command: "backlog", Every: "20ms", Params: map[string]string{"set": "alpha"}})
 	rev := health("alpha", "healthy", 0)
 	readEvents := func() []flow.Event {
@@ -1291,7 +1211,7 @@ func TestServeStoredSource(t *testing.T) {
 				}
 				checkRejection(err.Error())
 				args := slices.Concat([]string{"source", attempt.action, "default", attempt.name, "--param", invalid.key + "=" + invalid.value}, attempt.flags)
-				checkRejection(runLoopCLI(t, client, 1, args...))
+				checkRejection(clienv.RunLoopCLI(t, client, 1, args...))
 			}
 			if after := len(readEvents()); after != before {
 				t.Errorf("rejected source writes changed the event count: %d to %d", before, after)
@@ -1306,16 +1226,16 @@ func TestServeStoredSource(t *testing.T) {
 			}
 		})
 	}
-	runLoopCLI(t, client, 0, "source", "add", "default", "beta", "--command", "backlog", "--param", "set=beta", "--every", "20ms")
+	clienv.RunLoopCLI(t, client, 0, "source", "add", "default", "beta", "--command", "backlog", "--param", "set=beta", "--every", "20ms")
 	health("beta", "healthy", 0)
-	runLoopCLI(t, client, 0, "source", "set", "default", "alpha", "--param", "set=changed")
+	clienv.RunLoopCLI(t, client, 0, "source", "set", "default", "alpha", "--param", "set=changed")
 	rev = health("alpha", "healthy", rev)
 	var list []flow.StoredSource
 	if err := client.Get(ctx, path, &list); err != nil || len(list) != 2 || list[0].Revision != rev || list[0].Params["set"] != "changed" {
 		t.Fatalf("stored source list = %+v, %v", list, err)
 	}
 	for _, args := range [][]string{{"source", "list", "default"}, {"source", "list", "default", "--json"}} {
-		if got := runLoopCLI(t, client, 0, args...); !strings.Contains(got, "alpha") || !strings.Contains(got, "beta") {
+		if got := clienv.RunLoopCLI(t, client, 0, args...); !strings.Contains(got, "alpha") || !strings.Contains(got, "beta") {
 			t.Fatal(got)
 		}
 	}
@@ -1354,9 +1274,9 @@ func TestServeStoredSource(t *testing.T) {
 	}
 	post(path+"/alpha", map[string]any{"params": map[string]string{"set": "changed"}})
 	health("alpha", "healthy", rev)
-	runLoopCLI(t, client, 0, "source", "remove", "default", "alpha")
+	clienv.RunLoopCLI(t, client, 0, "source", "remove", "default", "alpha")
 	clienv.WaitFor(t, func() bool {
-		for _, row := range configLoops(read()) {
+		for _, row := range clienv.ConfigLoops(read()) {
 			if row.Origin == "stored" && row.Target == "alpha" {
 				return false
 			}
@@ -1413,22 +1333,22 @@ func TestServeStoredDispatcherRelease(t *testing.T) {
 		}},
 		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
 	}
-	client, logs, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
+	client, logs, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Log(logs.String())
 		}
 	})
 	clienv.SeedRelease(&env{T: t, Dir: dir, URL: client.BaseURL})
-	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "deploy", "--command", "deployment", "--runner", runner, "--stage", "release")
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "add", "default", "deploy", "--command", "deployment", "--runner", runner, "--stage", "release")
 	ctx := t.Context()
 	var board api.Board
 	clienv.WaitFor(t, func() bool {
 		board = api.Board{}
 		return client.Get(ctx, "/v1/board", &board) == nil && len(board.Items) == 1 && board.Items[0].LastRelease != nil &&
-			len(configLoops(board)) == 1 && configLoops(board)[0].State == "healthy"
+			len(clienv.ConfigLoops(board)) == 1 && clienv.ConfigLoops(board)[0].State == "healthy"
 	})
-	loop := configLoops(board)[0]
+	loop := clienv.ConfigLoops(board)[0]
 	if loop.Name != "stored dispatch default/deploy" || loop.Kind != "dispatch" || loop.Origin != "stored" || loop.Stage != "release" || loop.Failures != 0 {
 		t.Fatalf("release dispatcher health = %+v", loop)
 	}
@@ -1442,8 +1362,8 @@ func TestServeStoredDispatcherRelease(t *testing.T) {
 	}) {
 		t.Fatalf("no pending owner sign-off in %+v", board.Flags)
 	}
-	runLoopCLI(t, client, 0, "dispatcher", "remove", "default", "deploy")
-	clienv.WaitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 0 })
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "remove", "default", "deploy")
+	clienv.WaitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(clienv.ConfigLoops(board)) == 0 })
 	var events []flow.Event
 	if err := client.Get(ctx, "/v1/events", &events); err != nil {
 		t.Fatal(err)
@@ -1484,7 +1404,7 @@ func TestServeStoredDispatcherOpensPR(t *testing.T) {
 			"dispatch": []any{map[string]any{"name": "configured", "runner": "example", "assigned": true, "command": []string{"false"}}}}},
 	}
 	pr := new(recordingPR)
-	client, log, stop := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data,
+	client, log, stop := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data,
 		cli.Deps{GitHub: pr, PROpener: pr})
 	ctx := t.Context()
 	const path = "/v1/workstreams/default/dispatchers"
@@ -1528,7 +1448,7 @@ func TestServeStoredDispatcherOpensPR(t *testing.T) {
 			args = append(args, "--command", command)
 		}
 		args = append(args, strings.Fields(invalid.args)...)
-		if got := runLoopCLI(t, client, invalid.code, args...); !strings.Contains(got, invalid.want) {
+		if got := clienv.RunLoopCLI(t, client, invalid.code, args...); !strings.Contains(got, invalid.want) {
 			t.Fatalf("CLI %v returned %q", args, got)
 		}
 		if after := len(readEvents()); after != before {
@@ -1555,10 +1475,10 @@ func TestServeStoredDispatcherOpensPR(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "pr", "--command", "worker",
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "add", "default", "pr", "--command", "worker",
 		"--runner", "builder", "--assigned", "--remote", "--poll", "7ms", "--every", "17s",
 		"--open-pr", "--pr-base", "stable", "--draft")
-	got := runLoopCLI(t, client, 0, "dispatcher", "list", "default", "--json")
+	got := clienv.RunLoopCLI(t, client, 0, "dispatcher", "list", "default", "--json")
 	var list []flow.StoredDispatcher
 	if err := json.Unmarshal([]byte(got), &list); err != nil || len(list) != 1 || !list[0].OpenPR || !list[0].Draft ||
 		list[0].PRBase != "stable" || !list[0].Remote || list[0].Poll != "7ms" || list[0].Stage != "execute" || list[0].Every != "17s" {
@@ -1587,33 +1507,33 @@ func TestServeStoredOwnersRestartAndClash(t *testing.T) {
 	data := map[string]any{"version": 1, "actor": "operator", "operators": []string{"operator"}, "workstreams": []any{ws},
 		"commands": []any{map[string]any{"name": "backlog", "kind": "intake", "command": []string{executable, "%s", `{"items":[]}`},
 			"params": []any{map[string]any{"name": "set", "pattern": "[a-z]+", "required": true}}}}}
-	client, _, stop := startStoredLoopService(t, db, config, data, cli.Deps{})
-	runLoopCLI(t, client, 0, "source", "add", "default", "alpha", "--command", "backlog", "--param", "set="+paramValue)
-	runLoopCLI(t, client, 0, "workstream", "owners", "remove", "default", "owner")
+	client, _, stop := clienv.StartStoredLoopService(t, db, config, data, cli.Deps{})
+	clienv.RunLoopCLI(t, client, 0, "source", "add", "default", "alpha", "--command", "backlog", "--param", "set="+paramValue)
+	clienv.RunLoopCLI(t, client, 0, "workstream", "owners", "remove", "default", "owner")
 	stop()
 	ws["owners"] = []string{"owner", "new"}
 	ws["publish"] = []any{
 		map[string]any{"name": "alpha", "every": "1h", "command": []string{"false"}},
 		map[string]any{"name": "beta", "every": "1h", "command": []string{"false"}},
 	}
-	client, log, stop := startStoredLoopService(t, db, config, data, cli.Deps{})
+	client, log, stop := clienv.StartStoredLoopService(t, db, config, data, cli.Deps{})
 	ctx := t.Context()
 	const base = "/v1/workstreams/default"
 	var owners api.OwnersResponse
 	if err := client.Get(ctx, base+"/owners", &owners); err != nil || len(owners.Owners) != 0 {
 		t.Fatalf("revoked owner was reseeded: %+v, %v", owners, err)
 	}
-	runLoopCLI(t, client, 1, "source", "remove", "default", "alpha")
+	clienv.RunLoopCLI(t, client, 1, "source", "remove", "default", "alpha")
 	client.Actor = "operator"
-	runLoopCLI(t, client, 0, "workstream", "owners", "add", "default", "owner")
-	runLoopCLI(t, client, 1, "source", "add", "default", "beta", "--command", "backlog", "--param", "set=beta")
+	clienv.RunLoopCLI(t, client, 0, "workstream", "owners", "add", "default", "owner")
+	clienv.RunLoopCLI(t, client, 1, "source", "add", "default", "beta", "--command", "backlog", "--param", "set=beta")
 	var board api.Board
 	clienv.WaitFor(t, func() bool {
-		if client.Get(ctx, "/v1/board", &board) != nil || len(configLoops(board)) != 3 {
+		if client.Get(ctx, "/v1/board", &board) != nil || len(clienv.ConfigLoops(board)) != 3 {
 			return false
 		}
 		var alphaRan, betaHealthy bool
-		for _, row := range configLoops(board) {
+		for _, row := range clienv.ConfigLoops(board) {
 			if row.Origin == "config" && row.State == "healthy" {
 				alphaRan = alphaRan || row.Target == "alpha" && !row.LastRunAt.IsZero()
 				betaHealthy = betaHealthy || row.Target == "beta"
@@ -1621,13 +1541,13 @@ func TestServeStoredOwnersRestartAndClash(t *testing.T) {
 		}
 		return alphaRan && betaHealthy
 	})
-	idx := slices.IndexFunc(configLoops(board), func(row supervise.LoopStatus) bool {
+	idx := slices.IndexFunc(clienv.ConfigLoops(board), func(row supervise.LoopStatus) bool {
 		return row.Origin == "stored" && row.Target == "alpha"
 	})
 	if idx < 0 {
 		t.Fatal("stored alpha missing from loop health")
 	}
-	row := configLoops(board)[idx]
+	row := clienv.ConfigLoops(board)[idx]
 	if row.State != "stopped" || !row.LastRunAt.IsZero() || !strings.Contains(row.LastError, "a configured loop named alpha") {
 		t.Fatalf("stored clash ran or lost its explanation: %+v", row)
 	}
@@ -1656,7 +1576,7 @@ func TestServeStoredMembersRestartAndClash(t *testing.T) {
 			map[string]any{"name": "source", "kind": "intake", "actor": "registered-source", "command": []string{"true"}},
 			map[string]any{"name": "builder", "kind": "dispatch", "actor": "registered-dispatcher", "command": []string{"true"}},
 		}}
-	client, _, stop := startStoredLoopService(t, db, config, data, cli.Deps{})
+	client, _, stop := clienv.StartStoredLoopService(t, db, config, data, cli.Deps{})
 	ctx := t.Context()
 	const base = "/v1/workstreams/default/members"
 	memberEvents := func() []flow.Event {
@@ -1686,11 +1606,11 @@ func TestServeStoredMembersRestartAndClash(t *testing.T) {
 	}
 	checkViews([]flow.MemberView{})
 	for _, actor := range []string{"x", "z", "run-identity"} {
-		runLoopCLI(t, client, 0, "workstream", "members", "add", "default", actor)
+		clienv.RunLoopCLI(t, client, 0, "workstream", "members", "add", "default", actor)
 	}
 	operator := client
 	operator.Actor = "ops"
-	runLoopCLI(t, operator, 0, "workstream", "set", "team", "--run-as", "run-identity")
+	clienv.RunLoopCLI(t, operator, 0, "workstream", "set", "team", "--run-as", "run-identity")
 	inactive := flow.MemberView{Actor: "run-identity", Runtime: true, Reason: "used as a workstream run_as identity"}
 	checkViews([]flow.MemberView{inactive, {Actor: "x", Runtime: true, Active: true}, {Actor: "z", Runtime: true, Active: true}})
 	for _, actor := range []string{"instance", "source", "connector", "registered-source", "registered-dispatcher", "file-dispatcher", "run-identity"} {
@@ -1706,40 +1626,40 @@ func TestServeStoredMembersRestartAndClash(t *testing.T) {
 	before := memberEvents()
 	stop()
 	ws["members"] = []string{"x", "y", "connector"}
-	client, _, stop = startStoredLoopService(t, db, config, data, cli.Deps{})
+	client, _, stop = clienv.StartStoredLoopService(t, db, config, data, cli.Deps{})
 	fileCollision := flow.MemberView{Actor: "connector", File: true, Reason: "reserved service identity"}
 	fileOnly := flow.MemberView{Actor: "y", File: true, Active: true}
 	runtimeOnly := flow.MemberView{Actor: "z", Runtime: true, Active: true}
 	checkViews([]flow.MemberView{fileCollision, inactive, {Actor: "x", File: true, Runtime: true, Active: true}, fileOnly, runtimeOnly})
 	for _, args := range [][]string{{"workstream", "show", "default"}, {"workstream", "members", "list", "default"}} {
-		if out := runLoopCLI(t, client, 0, args...); !strings.Contains(out, "run-identity (inactive:") || !strings.Contains(out, "y") {
+		if out := clienv.RunLoopCLI(t, client, 0, args...); !strings.Contains(out, "run-identity (inactive:") || !strings.Contains(out, "y") {
 			t.Fatal(out)
 		}
 	}
 	var shown flow.WorkstreamView
-	if out := runLoopCLI(t, client, 0, "workstream", "show", "default", "--json"); json.Unmarshal([]byte(out), &shown) != nil ||
+	if out := clienv.RunLoopCLI(t, client, 0, "workstream", "show", "default", "--json"); json.Unmarshal([]byte(out), &shown) != nil ||
 		!slices.Equal(shown.Owners, []string{"owner"}) || !shown.Members[2].File || !shown.Members[2].Runtime {
 		t.Fatal(out)
 	}
-	runLoopCLI(t, client, 1, "workstream", "show", "missing")
-	runLoopCLI(t, client, 2, "workstream", "show")
-	if out := runLoopCLI(t, client, 1, "workstream", "members", "remove", "default", "y"); !strings.Contains(out, "instance file") || !reflect.DeepEqual(before, memberEvents()) {
+	clienv.RunLoopCLI(t, client, 1, "workstream", "show", "missing")
+	clienv.RunLoopCLI(t, client, 2, "workstream", "show")
+	if out := clienv.RunLoopCLI(t, client, 1, "workstream", "members", "remove", "default", "y"); !strings.Contains(out, "instance file") || !reflect.DeepEqual(before, memberEvents()) {
 		t.Fatal("file-only removal changed state or omitted source:", out)
 	}
-	if out := runLoopCLI(t, client, 0, "workstream", "members", "remove", "default", "x"); !strings.Contains(out, "file still lists") {
+	if out := clienv.RunLoopCLI(t, client, 0, "workstream", "members", "remove", "default", "x"); !strings.Contains(out, "file still lists") {
 		t.Fatal(out)
 	}
 	checkViews([]flow.MemberView{fileCollision, inactive, {Actor: "x", File: true, Active: true}, fileOnly, runtimeOnly})
 	stop()
 	ws["members"] = []string{"y", "connector"}
-	client, _, stop = startStoredLoopService(t, db, config, data, cli.Deps{})
+	client, _, stop = clienv.StartStoredLoopService(t, db, config, data, cli.Deps{})
 	checkViews([]flow.MemberView{fileCollision, inactive, fileOnly, runtimeOnly})
 	after := memberEvents()
 	if len(after) != len(before)+1 || after[len(after)-1].Type != flow.EvMemberRemoved {
 		t.Fatal(after)
 	}
 	stop()
-	client, _, stop = startStoredLoopService(t, db, config, data, cli.Deps{})
+	client, _, stop = clienv.StartStoredLoopService(t, db, config, data, cli.Deps{})
 	checkViews([]flow.MemberView{fileCollision, inactive, fileOnly, runtimeOnly})
 	if !reflect.DeepEqual(after, memberEvents()) {
 		t.Fatal("unchanged restart wrote member events")
@@ -1773,7 +1693,7 @@ func TestServeMembersRejectConnectorCredentials(t *testing.T) {
 			var deps cli.Deps
 			var extraArgs []string
 			if strings.HasPrefix(test.name, "file ") {
-				serveSecretFile(t, name, token)
+				clienv.ServeSecretFile(t, name, token)
 				extraArgs = []string{"--secret-file=" + name}
 			} else {
 				deps.Received = &secretenv.Snapshot{ConfigPresent: true, Entries: map[string]secretenv.Entry{name: {Set: true, Value: token}}}
@@ -1802,7 +1722,7 @@ func TestServeMembersRejectConnectorCredentials(t *testing.T) {
 			}
 			delete(ws, "members")
 			writeConfig()
-			client, log, stop := startStoredLoopService(t, db, config, data, deps, extraArgs...)
+			client, log, stop := clienv.StartStoredLoopService(t, db, config, data, deps, extraArgs...)
 			const base = "/v1/workstreams/default/members"
 			for _, action := range []string{"add", "remove"} {
 				for _, actor := range []string{token, "ghp_" + strings.Repeat("a", 32), "mrt_R1_" + strings.Repeat("b", 43)} {
@@ -1854,7 +1774,7 @@ func startManagerServeWith(t *testing.T, db string, deps cli.Deps, streams ...ma
 	var log clienv.RunOutputBuffer
 	go func() {
 		done <- cli.RunWithDeps(ctx, []string{"serve", "--config", config, "--addr", "127.0.0.1:0", "--db", db, "--tick", "1h"},
-			serveOutput{&log, started}, &log, deps)
+			clienv.ServeOutput{Writer: &log, Started: started}, &log, deps)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -1877,9 +1797,9 @@ func waitManagerState(t *testing.T, client api.Client, ws, state string) api.Boa
 	clienv.WaitFor(t, func() bool {
 		board = api.Board{}
 		return client.Get(t.Context(), "/v1/board?workstream="+ws, &board) == nil &&
-			len(configLoops(board)) == 1 && configLoops(board)[0].State == state
+			len(clienv.ConfigLoops(board)) == 1 && clienv.ConfigLoops(board)[0].State == state
 	})
-	loop := configLoops(board)[0]
+	loop := clienv.ConfigLoops(board)[0]
 	if loop.Kind != "manager" || loop.Name != "manager "+ws || loop.Workstream != ws {
 		t.Fatalf("unexpected loop: %+v", loop)
 	}
@@ -1922,8 +1842,8 @@ func TestServeConfigManagers(t *testing.T) {
 		items             int
 	}{{"example", "acme/app", "example ranked 1", 1}, {"team", "acme/api", "team labelled 0", 0}} {
 		board := waitManagerState(t, client, tt.ws, "healthy")
-		if configLoops(board)[0].Summary != tt.summary {
-			t.Fatal(configLoops(board)[0])
+		if clienv.ConfigLoops(board)[0].Summary != tt.summary {
+			t.Fatal(clienv.ConfigLoops(board)[0])
 		}
 		env, err := os.ReadFile(filepath.Join(dir, tt.ws+".env"))
 		if err != nil || string(env) != tt.ws {
@@ -1968,7 +1888,7 @@ func TestServeConfigManagerOutput(t *testing.T) {
 		{"app", "failing", "", "command output contains the GitHub App token"},
 	} {
 		board := waitManagerState(t, client, tt.ws, tt.state)
-		loop := configLoops(board)[0]
+		loop := clienv.ConfigLoops(board)[0]
 		if loop.Summary != tt.summary || !strings.Contains(loop.LastError, tt.failure) {
 			t.Fatal(loop)
 		}
@@ -1996,7 +1916,7 @@ func TestServeConfigManagerSummaryDisplay(t *testing.T) {
 	}
 	client, log := startManagerServe(t, ":memory:",
 		scheduledManager("example", "1h", 3, `printf '%s' "$1"`, string(report)))
-	summary := configLoops(waitManagerState(t, client, "example", "healthy"))[0].Summary
+	summary := clienv.ConfigLoops(waitManagerState(t, client, "example", "healthy"))[0].Summary
 	if n := utf8.RuneCountInString(summary); n != 300 {
 		t.Errorf("summary has %d characters, want 300 including the truncation marker", n)
 	}
@@ -2018,7 +1938,7 @@ func TestServeConfigManagerFailureCap(t *testing.T) {
 			count=$(wc -l < "$1")
 			test "$((count % 3))" -eq 0`, resetCount),
 	)
-	stopped := configLoops(waitManagerState(t, client, "example", "stopped"))[0]
+	stopped := clienv.ConfigLoops(waitManagerState(t, client, "example", "stopped"))[0]
 	if stopped.Failures != 2 || stopped.Running || !stopped.NextRunAt.IsZero() ||
 		!strings.Contains(stopped.LastError, "stopped after 2 consecutive failed rounds") {
 		t.Fatal(stopped)
@@ -2027,10 +1947,10 @@ func TestServeConfigManagerFailureCap(t *testing.T) {
 	clienv.WaitFor(t, func() bool {
 		count, err := os.ReadFile(resetCount)
 		return err == nil && bytes.Count(count, []byte("\n")) >= 7 &&
-			client.Get(t.Context(), "/v1/board?workstream=team", &board) == nil && len(configLoops(board)) == 1 &&
-			configLoops(board)[0].LastSuccessAt.After(stopped.StoppedAt.Add(100*time.Millisecond))
+			client.Get(t.Context(), "/v1/board?workstream=team", &board) == nil && len(clienv.ConfigLoops(board)) == 1 &&
+			clienv.ConfigLoops(board)[0].LastSuccessAt.After(stopped.StoppedAt.Add(100*time.Millisecond))
 	})
-	if loop := configLoops(board)[0]; loop.State == "stopped" || loop.Failures > 2 {
+	if loop := clienv.ConfigLoops(board)[0]; loop.State == "stopped" || loop.Failures > 2 {
 		t.Fatal(loop)
 	}
 	if count, err := os.ReadFile(stoppedCount); err != nil || string(count) != "run\nrun\n" {
@@ -2054,7 +1974,7 @@ func TestServeConfigManagerRetriesOnSchedule(t *testing.T) {
 	}}
 	client, log := startManagerServeWith(t, ":memory:", deps,
 		scheduledManager("example", "1h", 3, `echo run >> "$1"; exit 1`, countFile))
-	stopped := configLoops(waitManagerState(t, client, "example", "stopped"))[0]
+	stopped := clienv.ConfigLoops(waitManagerState(t, client, "example", "stopped"))[0]
 	if stopped.Failures != 3 || !strings.Contains(stopped.LastError, "stopped after 3 consecutive failed rounds") {
 		t.Fatal(stopped)
 	}
@@ -2176,7 +2096,7 @@ func TestServeConfigSettingsDoNotGrantTheInstanceActor(t *testing.T) {
 		"limits": map[string]any{"execute": 2}, "merge": map[string]any{"on_behind": "ignore"},
 		"release": map[string]any{"claim_tiers": "all"}, "review": map[string]any{"quiet_period": "2m"}}
 	data := map[string]any{"version": 1, "actor": "pat", "workstreams": []any{ws}}
-	client, _, _ := startStoredLoopService(t, db, config, data, cli.Deps{})
+	client, _, _ := clienv.StartStoredLoopService(t, db, config, data, cli.Deps{})
 	ctx := t.Context()
 	var views []flow.WorkstreamView
 	if err := client.Get(ctx, "/v1/workstreams", &views); err != nil || len(views) != 1 {
@@ -2259,7 +2179,7 @@ func TestServeSeedsCollaboratorCollidingWithRuntimeRunAs(t *testing.T) {
 		}
 	}()
 	client, _ := startManagerServe(t, db, map[string]any{"name": "team", "collaborators": []string{"sam"}}, map[string]any{"name": "other"})
-	waitServeReady(t, client)
+	clienv.WaitServeReady(t, client)
 	var collaborators api.CollaboratorsResponse
 	if err := client.Get(t.Context(), "/v1/workstreams/team/collaborators", &collaborators); err != nil || len(collaborators.Collaborators) != 0 {
 		t.Fatal(collaborators, err)

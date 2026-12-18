@@ -52,7 +52,7 @@ esac
 			data := map[string]any{"version": 1, "actor": "operator", "operators": []string{"operator"}, "connectors": []instance.Connector{profile}, "workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}}}
 			db, config := filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json")
 			deps := cli.Deps{Self: []string{os.Args[0], "paired-metronome"}}
-			client, log, stop := startStoredLoopService(t, db, config, data, deps)
+			client, log, stop := clienv.StartStoredLoopService(t, db, config, data, deps)
 			client.Actor = "operator"
 			t.Cleanup(func() {
 				if t.Failed() {
@@ -67,7 +67,7 @@ esac
 			if strings.Contains(mode, "comment") {
 				args = append(args, "--param", "comment_claims=write")
 			}
-			runLoopCLI(t, client, 0, args...)
+			clienv.RunLoopCLI(t, client, 0, args...)
 			board := func() api.Board {
 				t.Helper()
 				var b api.Board
@@ -82,10 +82,10 @@ esac
 			}
 			healthy := func() bool {
 				b := board()
-				if len(configLoops(b)) != wantLoops || len(b.Items) != 1 {
+				if len(clienv.ConfigLoops(b)) != wantLoops || len(b.Items) != 1 {
 					return false
 				}
-				for _, loop := range configLoops(b) {
+				for _, loop := range clienv.ConfigLoops(b) {
 					if loop.State != "healthy" {
 						return false
 					}
@@ -103,15 +103,15 @@ esac
 				t.Fatal(err)
 			}
 			delete(data, "connectors")
-			client, log, stop = startStoredLoopService(t, db, config, data, deps)
+			client, log, stop = clienv.StartStoredLoopService(t, db, config, data, deps)
 			client.Actor = "operator"
-			waitServeReady(t, client)
+			clienv.WaitServeReady(t, client)
 			clienv.WaitFor(t, func() bool {
 				b := board()
-				if len(configLoops(b)) != wantLoops {
+				if len(clienv.ConfigLoops(b)) != wantLoops {
 					return false
 				}
-				for _, loop := range configLoops(b) {
+				for _, loop := range clienv.ConfigLoops(b) {
 					if loop.State != "stopped" || !strings.Contains(loop.LastError, "not registered") {
 						return false
 					}
@@ -127,14 +127,14 @@ esac
 				t.Fatal("provider ran in maintenance", err)
 			}
 			data["connectors"] = []instance.Connector{profile}
-			client, log, stop = startStoredLoopService(t, db, config, data, deps)
+			client, log, stop = clienv.StartStoredLoopService(t, db, config, data, deps)
 			client.Actor = "operator"
 			clienv.WaitFor(t, func() bool {
 				b := board()
-				if len(configLoops(b)) != wantLoops {
+				if len(clienv.ConfigLoops(b)) != wantLoops {
 					return false
 				}
-				for _, loop := range configLoops(b) {
+				for _, loop := range clienv.ConfigLoops(b) {
 					if loop.State != "stopped" || !strings.Contains(loop.LastError, "not allowed") {
 						return false
 					}
@@ -142,8 +142,8 @@ esac
 				return true
 			})
 			disabled := board()
-			for _, loop := range configLoops(disabled) {
-				if loop.Revision <= configLoops(before)[0].Revision {
+			for _, loop := range clienv.ConfigLoops(disabled) {
+				if loop.Revision <= clienv.ConfigLoops(before)[0].Revision {
 					t.Fatal("rename did not replace revision", loop)
 				}
 			}
@@ -160,14 +160,14 @@ esac
 			profile.Projects = []string{"beta/3"}
 			data["connectors"] = []instance.Connector{profile}
 			fixtures("beta/newapp")
-			client, log, stop = startStoredLoopService(t, db, config, data, deps)
+			client, log, stop = clienv.StartStoredLoopService(t, db, config, data, deps)
 			client.Actor = "operator"
 			if strings.Contains(mode, "project") {
 				setArgs := []string{"source", "set", "default", "incoming", "--param", "repo=beta/newapp", "--param", "owner=owner", "--param", "project=beta/3", "--param", "rank_field=Rank"}
 				if strings.Contains(mode, "comment") {
 					setArgs = append(setArgs, "--param", "comment_claims=write")
 				}
-				runLoopCLI(t, client, 0, setArgs...)
+				clienv.RunLoopCLI(t, client, 0, setArgs...)
 			}
 			clienv.WaitFor(t, healthy)
 			after := board()
@@ -175,7 +175,7 @@ esac
 				t.Fatal(after.Items, log.String())
 			}
 			var sources []api.SourceView
-			if err := client.Get(t.Context(), "/v1/workstreams/default/sources", &sources); err != nil || len(sources) != 1 || sources[0].Params["repo"] != "beta/newapp" || sources[0].Revision < configLoops(disabled)[0].Revision || strings.Contains(mode, "project") && (sources[0].Params["project"] != "beta/3" || sources[0].Revision == configLoops(disabled)[0].Revision) {
+			if err := client.Get(t.Context(), "/v1/workstreams/default/sources", &sources); err != nil || len(sources) != 1 || sources[0].Params["repo"] != "beta/newapp" || sources[0].Revision < clienv.ConfigLoops(disabled)[0].Revision || strings.Contains(mode, "project") && (sources[0].Params["project"] != "beta/3" || sources[0].Revision == clienv.ConfigLoops(disabled)[0].Revision) {
 				t.Fatal(sources, err)
 			}
 			var events []flow.Event
@@ -249,7 +249,7 @@ func TestRepoRenameMaintenanceFileLoops(t *testing.T) {
 	configure("acme/app", "before")
 	data := map[string]any{"version": 1, "actor": "operator", "operators": []string{"operator"}, "workstreams": []any{ws}, "github_poll": map[string]any{"every": "20ms"}}
 	db, config := path("test.db"), path("config.json")
-	client, log, stop := startStoredLoopService(t, db, config, data, cli.Deps{})
+	client, log, stop := clienv.StartStoredLoopService(t, db, config, data, cli.Deps{})
 	client.Actor = "operator"
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -266,11 +266,11 @@ func TestRepoRenameMaintenanceFileLoops(t *testing.T) {
 	}
 	healthy := func() bool {
 		b := board()
-		if len(configLoops(b)) != 4 || len(b.Items) != 1 {
+		if len(clienv.ConfigLoops(b)) != 4 || len(b.Items) != 1 {
 			return false
 		}
 		kinds := map[string]bool{}
-		for _, loop := range configLoops(b) {
+		for _, loop := range clienv.ConfigLoops(b) {
 			if loop.State != "healthy" || loop.LastSuccessAt.IsZero() {
 				return false
 			}
@@ -306,17 +306,17 @@ func TestRepoRenameMaintenanceFileLoops(t *testing.T) {
 		delete(ws, key)
 	}
 	delete(data, "github_poll")
-	client, log, stop = startStoredLoopService(t, db, config, data, cli.Deps{})
+	client, log, stop = clienv.StartStoredLoopService(t, db, config, data, cli.Deps{})
 	client.Actor = "operator"
-	waitServeReady(t, client)
+	clienv.WaitServeReady(t, client)
 	unchanged := func() {
 		t.Helper()
 		b := batch()
 		if b.Cursor != cursorBefore || !bytes.Equal(b.State, stateBefore) || len(b.Transitions) != 0 {
 			t.Fatalf("maintenance changed cursor/state: before=%d %s after=%+v", cursorBefore, stateBefore, b)
 		}
-		if b := board(); len(configLoops(b)) != 0 {
-			t.Fatal("maintenance loops", configLoops(b))
+		if b := board(); len(clienv.ConfigLoops(b)) != 0 {
+			t.Fatal("maintenance loops", clienv.ConfigLoops(b))
 		}
 	}
 	unchanged()
@@ -333,7 +333,7 @@ func TestRepoRenameMaintenanceFileLoops(t *testing.T) {
 	}
 	configure("beta/newapp", "restored")
 	data["github_poll"] = map[string]any{"every": "20ms"}
-	client, log, stop = startStoredLoopService(t, db, config, data, cli.Deps{})
+	client, log, stop = clienv.StartStoredLoopService(t, db, config, data, cli.Deps{})
 	client.Actor = "operator"
 	clienv.WaitFor(t, healthy)
 	// A file publisher runs its command only when a lifecycle transition is pending.

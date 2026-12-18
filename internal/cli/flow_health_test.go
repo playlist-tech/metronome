@@ -2,14 +2,11 @@ package cli_test
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 	"testing"
 
-	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
-	"github.com/jystringfellow/metronome/internal/supervise"
 )
 
 func TestCLIWorkstreamSetFlowHealth(t *testing.T) {
@@ -63,8 +60,4 @@ func TestCLIWorkstreamSetFlowHealth(t *testing.T) {
 		views[0].Sources["flow_health.stage_age.thresholds.review"] != flow.SettingSourceWorkstream {
 		t.Fatal(views, err)
 	}
-}
-
-func configLoops(board api.Board) []supervise.LoopStatus {
-	return slices.DeleteFunc(slices.Clone(board.Loops), func(loop supervise.LoopStatus) bool { return loop.Kind == "flow_health" })
 }

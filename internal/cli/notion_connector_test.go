@@ -67,7 +67,7 @@ func TestServeRefusedNotionProfileKeepsEnvironment(t *testing.T) {
 
 func notionAddSource(t *testing.T, client api.Client) {
 	t.Helper()
-	runLoopCLI(t, client, 0, "source", "add", "default", "notion", "--command", "notion-profile", "--every", "60ms",
+	clienv.RunLoopCLI(t, client, 0, "source", "add", "default", "notion", "--command", "notion-profile", "--every", "60ms",
 		"--param", "database="+notionSource, "--param", "ready_statuses=Ready", "--param", "owner=owner")
 }
 
@@ -139,7 +139,7 @@ func TestServePairedNotionSource(t *testing.T) {
 			}
 			data := map[string]any{"version": 1, "actor": "owner", "connectors": []instance.Connector{profile},
 				"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}}}
-			client, log, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data,
+			client, log, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data,
 				cli.Deps{Self: []string{os.Args[0], "notion-metronome"}})
 			notionAddSource(t, client)
 			var item flow.Item
@@ -159,8 +159,8 @@ func TestServePairedNotionSource(t *testing.T) {
 			}
 			if !paired {
 				board := notionGet[api.Board](t, client, "/v1/board")
-				if len(configLoops(board)) != 1 || configLoops(board)[0].Kind != "intake" || strings.Contains(log.String(), "stored publish") {
-					t.Fatalf("intake only started more than intake: %+v", configLoops(board))
+				if len(clienv.ConfigLoops(board)) != 1 || clienv.ConfigLoops(board)[0].Kind != "intake" || strings.Contains(log.String(), "stored publish") {
+					t.Fatalf("intake only started more than intake: %+v", clienv.ConfigLoops(board))
 				}
 				return
 			}
@@ -275,18 +275,18 @@ func TestServeNotionMissingToken(t *testing.T) {
 			profile.TokenEnv = tc.env
 			data := map[string]any{"version": 1, "actor": "owner", "connectors": []instance.Connector{profile},
 				"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}}}
-			client, _, stop := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data,
+			client, _, stop := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data,
 				cli.Deps{Self: []string{os.Args[0], "notion-metronome"}})
 			if value, present := os.LookupEnv(tc.env); present == tc.unset || value != tc.value {
 				t.Fatal("serve changed the in-process token variable")
 			}
-			runLoopCLI(t, client, 0, "source", "add", "default", "notion", "--command", profile.Name, "--every", "60ms",
+			clienv.RunLoopCLI(t, client, 0, "source", "add", "default", "notion", "--command", profile.Name, "--every", "60ms",
 				"--param", "database="+notionSource, "--param", "ready_statuses=Ready", "--param", "owner=owner", "--param", "status_property=Status        Name")
 			clienv.WaitFor(t, func() bool {
 				if requests.Load() != 0 {
 					t.Fatal("source with an unsupported bearer contacted Notion")
 				}
-				loops := configLoops(notionGet[api.Board](t, client, "/v1/board"))
+				loops := clienv.ConfigLoops(notionGet[api.Board](t, client, "/v1/board"))
 				return len(loops) == 2 && !slices.ContainsFunc(loops, func(loop supervise.LoopStatus) bool {
 					return loop.State != "stopped" || loop.LastError != tc.diagnostic
 				})
@@ -341,7 +341,7 @@ esac`)
 		"github_poll": map[string]any{"every": "1h", "adopt_repos": []string{"acme/app"}},
 		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}, "adopt_label": "example",
 			"notify": map[string]any{"every": "40ms", "command": []string{notify}}}}}
-	client, log, stop := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{Self: []string{self}})
+	client, log, stop := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, cli.Deps{Self: []string{self}})
 	if os.Getenv(notionBearerEnv) != notionToken {
 		t.Fatal("serve changed the in-process Notion token variable")
 	}
@@ -357,7 +357,7 @@ esac`)
 		t.Fatalf("concurrent standalone command exited %d", code)
 	}
 	notionAddSource(t, client)
-	runLoopCLI(t, client, 0, "source", "add", "default", "registered", "--command", "registered", "--every", "1h")
+	clienv.RunLoopCLI(t, client, 0, "source", "add", "default", "registered", "--command", "registered", "--every", "1h")
 	items := map[string]string{}
 	clienv.WaitFor(t, func() bool {
 		for _, item := range notionGet[api.Board](t, client, "/v1/board").Items {
@@ -365,7 +365,7 @@ esac`)
 		}
 		return len(items) == 3
 	})
-	runLoopCLI(t, client, 0, "ask", "--item", items["example-2"], "--type", "answer", "--question", "Example?")
+	clienv.RunLoopCLI(t, client, 0, "ask", "--item", items["example-2"], "--type", "answer", "--question", "Example?")
 	notionPlanItem(t, client, items["example-1"])
 	dispatcher := flow.DefaultDispatcherSpec()
 	dispatcher.Name, dispatcher.Command, dispatcher.Runner = "probe", "worker", "example"
@@ -374,9 +374,9 @@ esac`)
 		_, err := os.Stat(filepath.Join(dir, "runner.env"))
 		return err == nil
 	})
-	runLoopCLI(t, client, 0, "dispatcher", "remove", "default", dispatcher.Name)
+	clienv.RunLoopCLI(t, client, 0, "dispatcher", "remove", "default", dispatcher.Name)
 	clienv.WaitFor(t, func() bool {
-		return !slices.ContainsFunc(configLoops(notionGet[api.Board](t, client, "/v1/board")), func(loop supervise.LoopStatus) bool {
+		return !slices.ContainsFunc(clienv.ConfigLoops(notionGet[api.Board](t, client, "/v1/board")), func(loop supervise.LoopStatus) bool {
 			return loop.Name == "stored dispatch default/"+dispatcher.Name
 		})
 	})
@@ -385,7 +385,7 @@ esac`)
 	clienv.WaitFor(t, func() bool {
 		board := notionGet[api.Board](t, client, "/v1/board")
 		var pollRedacted, publisherRefused bool
-		for _, loop := range configLoops(board) {
+		for _, loop := range clienv.ConfigLoops(board) {
 			pollRedacted = pollRedacted || (loop.Name == "github poll" && strings.Contains(loop.LastError, "gh diagnostic [redacted]"))
 			publisherRefused = publisherRefused || (loop.Name == "stored publish default/notion" && strings.Contains(loop.LastError, "publisher state contains the configured bearer token; cursor stays at 0"))
 			if strings.Contains(loop.LastError, notionToken) {
@@ -428,7 +428,7 @@ func TestServeNotionRefusesBearerInIntake(t *testing.T) {
 	t.Setenv(notionBearerEnv, notionToken)
 	data := map[string]any{"version": 1, "actor": "owner", "connectors": []instance.Connector{notionConnector(false)},
 		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}}}
-	client, log, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data,
+	client, log, _ := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data,
 		cli.Deps{Self: []string{"sh", "-c", `printf '{"items":[{"ref":"notion:` + notionPage + `","title":"%s","owner":"owner"}]}\n' "$ACME_NOTION_BEARER"`}})
 	notionAddSource(t, client)
 	clienv.WaitFor(t, func() bool {
@@ -436,7 +436,7 @@ func TestServeNotionRefusesBearerInIntake(t *testing.T) {
 		if len(board.Items) != 0 {
 			t.Fatal("intake synced output containing the bearer")
 		}
-		return len(configLoops(board)) == 1 && configLoops(board)[0].LastError == "source output contains the configured bearer token; nothing synced"
+		return len(clienv.ConfigLoops(board)) == 1 && clienv.ConfigLoops(board)[0].LastError == "source output contains the configured bearer token; nothing synced"
 	})
 	if strings.Contains(log.String(), notionToken) {
 		t.Fatal("intake diagnostics disclosed the bearer")

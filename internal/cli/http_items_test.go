@@ -111,7 +111,7 @@ func TestHTTPItemsRedirectAndTimeout(t *testing.T) {
 func TestServeHTTPIntakeSecretFile(t *testing.T) {
 	const name = "EXAMPLE_BEARER"
 	const bearer = "example-file-bearer"
-	serveSecretFile(t, name, bearer)
+	clienv.ServeSecretFile(t, name, bearer)
 	t.Setenv("METRONOME_TEST_HELPER", "1")
 	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	received := make(chan bool, 1)
@@ -130,7 +130,7 @@ func TestServeHTTPIntakeSecretFile(t *testing.T) {
 		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
 	}
 	deps := cli.Deps{Self: []string{os.Args[0], "metronome"}}
-	client, _, stop := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, deps, "--secret-file", name)
+	client, _, stop := clienv.StartStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), data, deps, "--secret-file", name)
 	defer stop()
 	if err := client.Post(t.Context(), "/v1/workstreams/default/sources", "", flow.SourceSpec{
 		Name: "feed", Command: "feed", Every: "1h", Params: map[string]string{"url": server.URL + "/feed/items", "token_env": name},
@@ -202,7 +202,7 @@ func TestServeHTTPIntakeOnly(t *testing.T) {
 		"workstreams": []any{map[string]any{"name": "default", "owners": []string{"owner"}}},
 	}
 	deps := cli.Deps{Self: []string{os.Args[0], "metronome"}}
-	client, log, stop := startStoredLoopService(t, db, config, data, deps)
+	client, log, stop := clienv.StartStoredLoopService(t, db, config, data, deps)
 	const path = "/v1/workstreams/default/sources"
 	post := func(path string, value any) {
 		t.Helper()
@@ -223,10 +223,10 @@ func TestServeHTTPIntakeOnly(t *testing.T) {
 		var revision int64
 		clienv.WaitFor(t, func() bool {
 			b := board()
-			if len(configLoops(b)) != 1 || configLoops(b)[0].Kind != "intake" || configLoops(b)[0].Revision <= after || configLoops(b)[0].State != state {
+			if len(clienv.ConfigLoops(b)) != 1 || clienv.ConfigLoops(b)[0].Kind != "intake" || clienv.ConfigLoops(b)[0].Revision <= after || clienv.ConfigLoops(b)[0].State != state {
 				return false
 			}
-			row := configLoops(b)[0]
+			row := clienv.ConfigLoops(b)[0]
 			if strings.Contains(row.LastError, bearer) || (state == "failing" && !strings.Contains(row.LastError, "nothing synced")) {
 				t.Fatalf("unexpected health: %+v", row)
 			}
@@ -239,7 +239,7 @@ func TestServeHTTPIntakeOnly(t *testing.T) {
 		{"--param", "url=" + server.URL + "/feed-other/items"},
 		{"--param", "url=" + server.URL + "/feed/items", "--param", "token_env=UNAPPROVED"},
 	} {
-		runLoopCLI(t, client, 1, append([]string{"source", "add", "default", "feed", "--command", "http-feed"}, flags...)...)
+		clienv.RunLoopCLI(t, client, 1, append([]string{"source", "add", "default", "feed", "--command", "http-feed"}, flags...)...)
 	}
 	if hits.Load() != 0 {
 		t.Fatal("rejected configuration made a request")
@@ -270,7 +270,7 @@ func TestServeHTTPIntakeOnly(t *testing.T) {
 	stop()
 	previousHits := hits.Load()
 	profiles[0].AllowedPrefixes = []string{server.URL + "/other/"}
-	client, log, stop = startStoredLoopService(t, db, config, data, deps)
+	client, log, stop = clienv.StartStoredLoopService(t, db, config, data, deps)
 	waitHealth("stopped", 0)
 	stop()
 	if hits.Load() != previousHits || strings.Contains(log.String(), bearer) {
