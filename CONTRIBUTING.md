@@ -159,16 +159,18 @@ Use the Go version in `go.mod` for these minimal local checks:
   extended to include every package touched by the change.
 
 CI runs the full suite. Leave the Postgres-backed store tests, browser board tests, Windows build and
-`internal/cli`, `internal/climcp`, `internal/clinotify` and `internal/cliserve` race suites to CI. Every CI job must
-be green before merge.
+`internal/cli`, `internal/climcp`, `internal/clinotify`, `internal/cliserve` and `internal/clirun` race suites to
+CI. Every CI job must be green before merge.
 [README.md](README.md#developing) covers the board UI and browser tests.
 
 Command-line tests belong in `internal/cli`, except black-box tests of `metronome mcp`, which belong in
-`internal/climcp`, black-box notify and team-notify tests, which belong in `internal/clinotify`, and black-box
-`metronome serve`, server-stop and dispatcher tests, which belong in `internal/cliserve`. Tests that reach
-unexported `internal/cli` code, including the hooks in `internal/cli/export_test.go`, stay in `internal/cli`.
-Shared fixtures and the re-exec helper for those tests live in `internal/clitest` (and `internal/clitest/clienv` for
-the black-box environment, MCP client, serve, run and dispatcher helpers); only test files may import them.
+`internal/climcp`, black-box notify and team-notify tests, which belong in `internal/clinotify`, black-box
+`metronome serve`, server-stop and dispatcher tests, which belong in `internal/cliserve`, and black-box run, plan,
+release and remote-runner tests, such as `metronome run`, plan proposals and decisions, release claims and remote
+restarts, which belong in `internal/clirun`. Tests that reach unexported `internal/cli` code, including the hooks in
+`internal/cli/export_test.go`, stay in `internal/cli`. Shared fixtures and the re-exec helper for those tests live in
+`internal/clitest` (and `internal/clitest/clienv` for the black-box environment, MCP client, serve, run, brief and
+dispatcher helpers); only test files may import them.
 
 `go test` gives each package 10 minutes before it panics with `test timed out`. When a change adds tests or
 test setup to a large package such as `internal/cli`, check how long each package takes:

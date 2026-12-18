@@ -1,4 +1,4 @@
-package cli_test
+package clirun_test
 
 import (
 	"bytes"
@@ -177,7 +177,7 @@ func TestNextSliceReleaseBrief(t *testing.T) {
 	if !slices.Contains(gets, "/v1/items/I1/release-history?slice=I1.1") {
 		t.Fatal(gets)
 	}
-	requireServedBrief(e, out, claimToken(e, "deploy", "/v1/release/claims", "slice-release", api.ReleaseClaimRequest{Runner: "deploy"}))
+	clienv.RequireServedBrief(e, out, clienv.ClaimToken(e, "deploy", "/v1/release/claims", "slice-release", api.ReleaseClaimRequest{Runner: "deploy"}))
 	text := e.OK("deploy", "--request-id", "slice-release", "next", "--stage", "release", "--runner", "deploy")
 	for _, want := range []string{"claimed slice I1.1 of item I1 for release", "dependents waiting on this release: I1.2"} {
 		if !strings.Contains(text, want) {

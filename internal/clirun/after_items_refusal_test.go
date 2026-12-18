@@ -1,4 +1,4 @@
-package cli_test
+package clirun_test
 
 import (
 	"context"
@@ -64,7 +64,7 @@ func TestRunPlanningCarriesTheAfterItemsRefusalToTheNextClaim(t *testing.T) {
 	if !strings.Contains(text, "gave up: "+refusal+" (act next: runner)\n") {
 		t.Fatal(text)
 	}
-	if reason := decodeBrief(t, e.OK("planner", "--request-id", "after-items", "next", "--stage", "plan", "--runner", "laptop", "--item", "I1", "--json"))["history"]["give_up_reason"]; reason != refusal {
+	if reason := clienv.DecodeBrief(t, e.OK("planner", "--request-id", "after-items", "next", "--stage", "plan", "--runner", "laptop", "--item", "I1", "--json"))["history"]["give_up_reason"]; reason != refusal {
 		t.Fatal(reason)
 	}
 }
@@ -79,7 +79,7 @@ func TestAfterItemsRefusalFitsTheGiveUpReasonLimit(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "invalid plan: invalid: item ACME-1 lists after "+entry+", which is not a reference to any item Metronome holds;") {
 		t.Fatal(out, code)
 	}
-	reason := decodeBrief(t, e.OK("planner", "next", "--stage", "plan", "--runner", "laptop", "--item", "I1", "--json"))["history"]["give_up_reason"].(string)
+	reason := clienv.DecodeBrief(t, e.OK("planner", "next", "--stage", "plan", "--runner", "laptop", "--item", "I1", "--json"))["history"]["give_up_reason"].(string)
 	if !strings.Contains(reason, entry) || len(reason) > flow.GiveUpReasonLimit {
 		t.Fatal(len(reason), reason)
 	}

@@ -61,7 +61,7 @@ func runReadyStatuses(t *testing.T, issues []statusIssue, flags ...string) (stri
 			return data, nil
 		}
 		if strings.Contains(args[4], "closedByPullRequestsReferences") {
-			return []byte(noLinkedIssues), nil
+			return []byte(clienv.NoLinkedIssues), nil
 		}
 		if !strings.Contains(args[4], "statusField") {
 			return []byte(`{"data":{"repositoryOwner":{"projectV2":{"field":{"__typename":"ProjectV2Field","dataType":"NUMBER"},"items":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}`), nil

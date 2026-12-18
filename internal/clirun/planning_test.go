@@ -1,4 +1,4 @@
-package cli_test
+package clirun_test
 
 import (
 	"bytes"
@@ -47,7 +47,7 @@ func TestRunPlanningProducesOwnerProposal(t *testing.T) {
 			t.Fatal(key)
 		}
 	}
-	brief := decodeBrief(t, seen.Brief)
+	brief := clienv.DecodeBrief(t, seen.Brief)
 	if brief["claim"]["stage"] != "plan" || brief["item"]["owner"] != "pat" || brief["slice"] != nil {
 		t.Fatal(brief)
 	}
@@ -59,7 +59,7 @@ func TestRunPlanningProducesOwnerProposal(t *testing.T) {
 	if !strings.Contains(text, "> Use existing exporter\n> \tKeep format") {
 		t.Fatal(text)
 	}
-	brief = decodeBrief(t, e.OK("runner", "--request-id", "execute-brief", "next", "--runner", "laptop", "--json"))
+	brief = clienv.DecodeBrief(t, e.OK("runner", "--request-id", "execute-brief", "next", "--runner", "laptop", "--json"))
 	if brief["slice"]["notes"] != "Use existing exporter\n\tKeep format" || brief["item"]["owner"] != "pat" {
 		t.Fatal(brief)
 	}
@@ -127,7 +127,7 @@ func TestNextPlanningBriefTextAndJSON(t *testing.T) {
 			t.Fatal(want, text)
 		}
 	}
-	brief := decodeBrief(t, e.OK("planner", "--request-id", "planning-brief", "next", "--stage", "plan", "--runner", "laptop", "--json"))
+	brief := clienv.DecodeBrief(t, e.OK("planner", "--request-id", "planning-brief", "next", "--stage", "plan", "--runner", "laptop", "--json"))
 	for section, keys := range map[string][]string{"claim": {"stage", "run_as", "assigned_to", "assigned_by", "workstream", "run_id", "item_id", "lease_until", "bundle_hash"}, "item": {"id", "ref", "title", "intent", "details", "criteria", "criteria_revision", "labels", "owner", "predicted_tier", "tier_defaulted", "dependencies", "notice"}, "workstream": {"name", "repos", "known_repos"}, "history": {"reason", "previous_run", "asks", "handoff"}} {
 		if len(brief[section]) != len(keys) {
 			t.Fatal(section, brief)
@@ -142,14 +142,14 @@ func TestNextPlanningBriefTextAndJSON(t *testing.T) {
 		t.Fatal(brief)
 	}
 	out := e.OK("planner", "--request-id", "planning-brief", "next", "--stage", "plan", "--runner", "laptop", "--json")
-	requireServedBrief(e, out, claimToken(e, "planner", "/v1/plan/claims", "planning-brief", api.PlanClaimRequest{RunnerID: "laptop"}))
+	clienv.RequireServedBrief(e, out, clienv.ClaimToken(e, "planner", "/v1/plan/claims", "planning-brief", api.PlanClaimRequest{RunnerID: "laptop"}))
 }
 
 func TestServedPlanningBriefKeepsEmptyCollectionsAndDependencies(t *testing.T) {
 	e := clienv.NewEnv(t)
 	e.OK("pat", "backlog", "sync", e.File("items.json", map[string]any{"items": []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat"}}}))
 	out := e.OK("planner", "--request-id", "empty", "next", "--stage", "plan", "--runner", "laptop", "--json")
-	brief := decodeBrief(t, out)
+	brief := clienv.DecodeBrief(t, out)
 	for section, key := range map[string]string{"workstream": "repos", "item": "dependencies", "history": "asks"} {
 		if !reflect.DeepEqual(brief[section][key], []any{}) {
 			t.Fatal(section, key, out)
@@ -158,16 +158,16 @@ func TestServedPlanningBriefKeepsEmptyCollectionsAndDependencies(t *testing.T) {
 	if !reflect.DeepEqual(brief["workstream"]["known_repos"], []any{}) || !reflect.DeepEqual(brief["item"]["labels"], []any{}) || !reflect.DeepEqual(brief["item"]["criteria"], []any{}) {
 		t.Fatal(out)
 	}
-	requireServedBrief(e, out, claimToken(e, "planner", "/v1/plan/claims", "empty", api.PlanClaimRequest{RunnerID: "laptop"}))
+	clienv.RequireServedBrief(e, out, clienv.ClaimToken(e, "planner", "/v1/plan/claims", "empty", api.PlanClaimRequest{RunnerID: "laptop"}))
 
 	e = clienv.NewEnv(t)
 	items := []flow.BacklogItem{{Ref: "ACME-1", Title: "Library", Owner: "pat", Slices: []flow.SliceSpec{{Title: "Release", Repo: "acme/library"}}}, {Ref: "ACME-2", Title: "Adopt", Owner: "pat", After: []string{"ACME-1"}}}
 	e.OK("pat", "backlog", "sync", e.File("items.json", map[string]any{"items": items}))
 	out = e.OK("planner", "next", "--stage", "plan", "--runner", "laptop", "--item", "I2", "--json")
-	if deps, _ := decodeBrief(t, out)["item"]["dependencies"].([]any); len(deps) != 1 {
+	if deps, _ := clienv.DecodeBrief(t, out)["item"]["dependencies"].([]any); len(deps) != 1 {
 		t.Fatal(out)
 	}
-	requireServedBrief(e, out)
+	clienv.RequireServedBrief(e, out)
 }
 
 func TestPlanningFlagUsageAndDirectProposal(t *testing.T) {

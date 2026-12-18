@@ -38,7 +38,7 @@ func TestConfiguredForkAdoptionBrief(t *testing.T) {
 		}
 		out := e.OK("sam", args...)
 		if format == "json" {
-			if decodeBrief(t, out)["slice"]["push_repo"] != "example/app" {
+			if clienv.DecodeBrief(t, out)["slice"]["push_repo"] != "example/app" {
 				t.Fatal(out)
 			}
 		} else if !strings.Contains(out, "push to:   example/app") {
@@ -188,14 +188,14 @@ func TestAdoptedTextBrief(t *testing.T) {
 
 func TestGitHubPollAdoptsPlanItemWithItemCriteria(t *testing.T) {
 	e := clienv.NewEnv(t)
-	intakeGitHubIssues(e, 2, planIssueBody, linkedJSON, "--plan")
+	intakeGitHubIssues(e, 2, clienv.PlanIssueBody, linkedJSON, "--plan")
 	pr := clienv.AdoptablePR()
 	pr.Labels = nil
 	pr.HeadChecks = github.ChecksFailure
 	if out, code := adoptionCommand(e, clienv.AdoptionPRs{12: pr}, "poll"); code != 0 || !strings.Contains(out, "adopted as I1") {
 		t.Fatal(code, out)
 	}
-	brief := decodeBrief(t, e.OK("sam", "next", "--runner", "example", "--slice", "I1.1", "--json"))
+	brief := clienv.DecodeBrief(t, e.OK("sam", "next", "--runner", "example", "--slice", "I1.1", "--json"))
 	want := []any{"CSV has headers", "Dates use ISO format"}
 	if brief["claim"]["slice_id"] != "I1.1" || !reflect.DeepEqual(brief["slice"]["criteria"], want) || !reflect.DeepEqual(brief["item"]["criteria"], want) {
 		t.Fatal(brief)

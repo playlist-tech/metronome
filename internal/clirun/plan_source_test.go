@@ -1,4 +1,4 @@
-package cli_test
+package clirun_test
 
 import (
 	"bytes"
@@ -54,9 +54,9 @@ func TestStoredGitHubSourcePlanParam(t *testing.T) {
 			gh := github.GH{Run: func(_ context.Context, args ...string) ([]byte, error) {
 				switch args[1] {
 				case "graphql":
-					return []byte(noLinkedIssues), nil
+					return []byte(clienv.NoLinkedIssues), nil
 				case "--paginate":
-					issues := []map[string]any{{"number": 2, "title": "Export", "body": planIssueBody, "labels": []map[string]string{{"name": "metronome"}}}}
+					issues := []map[string]any{{"number": 2, "title": "Export", "body": clienv.PlanIssueBody, "labels": []map[string]string{{"name": "metronome"}}}}
 					return json.Marshal(issues)
 				}
 				t.Fatalf("unexpected gh args: %q", args)
@@ -79,7 +79,7 @@ func TestStoredGitHubSourcePlanParam(t *testing.T) {
 				if item.Status != flow.ItemReady || len(item.PlannedSlices) != 0 || !reflect.DeepEqual(item.Criteria, criteria) {
 					t.Fatalf("plan=true item = %+v", item)
 				}
-				brief := decodeBrief(t, e.OK("planner", "--request-id", "planning-brief", "next", "--stage", "plan", "--runner", "laptop", "--json"))
+				brief := clienv.DecodeBrief(t, e.OK("planner", "--request-id", "planning-brief", "next", "--stage", "plan", "--runner", "laptop", "--json"))
 				if brief["claim"]["item_id"] != item.ID || !reflect.DeepEqual(brief["item"]["criteria"], []any{"CSV has headers", "Dates use ISO format"}) {
 					t.Fatal(brief)
 				}

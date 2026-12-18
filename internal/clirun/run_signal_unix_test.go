@@ -1,6 +1,6 @@
 //go:build unix
 
-package cli_test
+package clirun_test
 
 import (
 	"bytes"

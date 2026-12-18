@@ -1,4 +1,4 @@
-package cli_test
+package clirun_test
 
 import (
 	"encoding/json"
@@ -128,7 +128,7 @@ func TestNextRefineBriefCarriesThePreviousRefusal(t *testing.T) {
 }
 
 func TestRefineTextBriefStatesTheOwnerRule(t *testing.T) {
-	e := refineEnv(t, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1)})
+	e := clienv.RefineEnv(t, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1)})
 	text := e.OK("refiner", "next", "--stage", "refine", "--runner", "laptop", "--item", "I1")
 	for _, want := range []string{"owner: pat\n", "owner rule: keep the owner as it is unless there is a reason to change it", "workstream role (collaborator, owner or operator)", "same form as the owner line above"} {
 		if !strings.Contains(text, want) {

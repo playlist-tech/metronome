@@ -29,10 +29,6 @@ const projectJSON = `{"data":{"repositoryOwner":{"projectV2":{"field":{"__typena
 
 const linkedJSON = `{"data":{"repository":{"issues":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":2,"closedByPullRequestsReferences":{"totalCount":1,"nodes":[{"number":12,"repository":{"nameWithOwner":"acme/app"}}]}}]}}}}`
 
-const planIssueDetails = "Exports have two problems:\n\n- Rows lack headers.\n- Dates are ambiguous.\n\n## Proposal\nUse ISO dates and include headers.\n\n```json\n{\"date\":\"2026-01-01\"}\n```"
-const planIssueBody = planIssueDetails + "\n\n## Acceptance criteria\n- CSV has headers\n- Dates use ISO format"
-const noLinkedIssues = `{"data":{"repository":{"issues":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`
-
 func runGitHubIssues(t *testing.T, issues []map[string]any, links string, flags ...string) (string, string, int) {
 	t.Helper()
 	data, err := json.Marshal(issues)
@@ -62,7 +58,7 @@ func runGitHubIssues(t *testing.T, issues []map[string]any, links string, flags 
 func goldenGitHubIssues() []map[string]any {
 	return []map[string]any{
 		{"number": 1, "title": "Import", "comments": 2},
-		{"number": 2, "title": "Export", "body": "Metronome: ACME-2\nPR: acme/app#13\n\n" + planIssueBody,
+		{"number": 2, "title": "Export", "body": "Metronome: ACME-2\nPR: acme/app#13\n\n" + clienv.PlanIssueBody,
 			"assignees": []map[string]string{{"login": "rev"}}, "labels": []map[string]string{{"name": "tier:0"}, {"name": "metronome:claimed:example"}}},
 		{"number": 3, "title": "Report", "body": "After: #2\n\nSummarize exports."},
 	}
@@ -129,11 +125,11 @@ func TestGitHubIssuesPlanTooManyCriteria(t *testing.T) {
 		{"number": 1, "title": "Import"},
 		{"number": 2, "title": "Export", "body": "## Acceptance criteria\n" + strings.Repeat("- CSV\n", 51)},
 	}
-	out, stderr, code := runGitHubIssues(t, issues, noLinkedIssues, "--plan")
+	out, stderr, code := runGitHubIssues(t, issues, clienv.NoLinkedIssues, "--plan")
 	if code != 1 || out != "" || !strings.Contains(stderr, "acme/app#2 has 51 acceptance criteria; --plan allows at most 50") {
 		t.Fatal(code, out, stderr)
 	}
-	out, stderr, code = runGitHubIssues(t, issues, noLinkedIssues)
+	out, stderr, code = runGitHubIssues(t, issues, clienv.NoLinkedIssues)
 	var req api.BacklogRequest
 	if err := json.Unmarshal([]byte(out), &req); code != 0 || err != nil || len(req.Items) != 2 || len(req.Items[1].Slices) != 1 || len(req.Items[1].Slices[0].Criteria) != 51 {
 		t.Fatal(code, stderr, out, err)
@@ -155,10 +151,10 @@ func intakeGitHubIssues(e *env, number int, body, links string, flags ...string)
 
 func TestGitHubIssuesPlanIntakeAndPlanningBrief(t *testing.T) {
 	e := clienv.NewEnv(t)
-	intakeGitHubIssues(e, 2, planIssueBody, noLinkedIssues, "--plan")
+	intakeGitHubIssues(e, 2, clienv.PlanIssueBody, clienv.NoLinkedIssues, "--plan")
 	args := []string{"--request-id", "planning-brief", "next", "--stage", "plan", "--runner", "laptop"}
-	brief := decodeBrief(t, e.OK("planner", append(args, "--json")...))
-	if brief["claim"]["item_id"] != "I1" || brief["item"]["details"] != planIssueDetails || !reflect.DeepEqual(brief["item"]["criteria"], []any{"CSV has headers", "Dates use ISO format"}) {
+	brief := clienv.DecodeBrief(t, e.OK("planner", append(args, "--json")...))
+	if brief["claim"]["item_id"] != "I1" || brief["item"]["details"] != clienv.PlanIssueDetails || !reflect.DeepEqual(brief["item"]["criteria"], []any{"CSV has headers", "Dates use ISO format"}) {
 		t.Fatal(brief)
 	}
 	text := e.OK("planner", args...)
@@ -171,12 +167,12 @@ func TestGitHubIssuesPlanIntakeAndPlanningBrief(t *testing.T) {
 
 func TestGitHubIssuesPlanKeepsAuthoredSlice(t *testing.T) {
 	e := clienv.NewEnv(t)
-	intakeGitHubIssues(e, 2, planIssueBody, noLinkedIssues)
+	intakeGitHubIssues(e, 2, clienv.PlanIssueBody, clienv.NoLinkedIssues)
 	before := e.Board().Items[0]
 	if before.Status != flow.ItemReady || len(before.PlannedSlices) != 1 || !reflect.DeepEqual(before.PlannedSlices[0].Criteria, []string{"CSV has headers", "Dates use ISO format"}) {
 		t.Fatal(before)
 	}
-	result := intakeGitHubIssues(e, 2, "Include stable identifiers.\n\n## Acceptance criteria\n- CSV has IDs", noLinkedIssues, "--plan")
+	result := intakeGitHubIssues(e, 2, "Include stable identifiers.\n\n## Acceptance criteria\n- CSV has IDs", clienv.NoLinkedIssues, "--plan")
 	after := e.Board().Items[0]
 	if after.ID != before.ID || after.Status != flow.ItemReady || after.Details != "Include stable identifiers." || !reflect.DeepEqual(after.Criteria, []string{"CSV has IDs"}) || !reflect.DeepEqual(after.PlannedSlices, before.PlannedSlices) {
 		t.Fatal(before, after)
@@ -456,7 +452,7 @@ func TestGitHubIssuesCommentIdentity(t *testing.T) {
 					}
 					return []byte("pat"), nil
 				case args[1] == "graphql":
-					return []byte(noLinkedIssues), nil
+					return []byte(clienv.NoLinkedIssues), nil
 				case strings.Contains(args[len(args)-1], "/comments?"):
 					reads++
 					return []byte(fmt.Sprintf(`[{"body":"/metronome claim %s","user":{"login":%q}}]`, tc.instance, tc.author)), nil
@@ -515,7 +511,7 @@ func TestGitHubCommentReadFailureAndCounts(t *testing.T) {
 					t.Fatal("released claims must not resolve login")
 				}
 				if args[1] == "graphql" {
-					return []byte(noLinkedIssues), nil
+					return []byte(clienv.NoLinkedIssues), nil
 				}
 				if strings.Contains(args[len(args)-1], "/comments?") {
 					reads++
@@ -539,7 +535,7 @@ func TestGitHubIssuesCombinesLabelAndCommentClaims(t *testing.T) {
 	gh := github.GH{Run: func(_ context.Context, args ...string) ([]byte, error) {
 		switch {
 		case args[1] == "graphql":
-			return []byte(noLinkedIssues), nil
+			return []byte(clienv.NoLinkedIssues), nil
 		case strings.Contains(args[len(args)-1], "/comments?"):
 			return []byte(`[{"body":"/metronome claim b","user":{"login":"other"}},{"body":"/metronome claim a","user":{"login":"PAT"}},{"body":"/metronome claim a","user":{"login":"Other"}}]`), nil
 		case args[1] == "--paginate":

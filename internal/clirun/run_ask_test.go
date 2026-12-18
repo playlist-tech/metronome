@@ -1,4 +1,4 @@
-package cli_test
+package clirun_test
 
 import (
 	"bytes"
@@ -31,7 +31,7 @@ func askStages() []askStage {
 			outputVerb: "plan", output: `[{"title":"Export","repo":"acme/app"}]`, outputVar: "$METRONOME_PLAN_FILE"},
 		{name: "refine", actor: "refiner", runID: "R1", args: []string{"run", "--stage", "refine", "--runner", "laptop", "--item", "I1"},
 			setup: func(t *testing.T) *env {
-				return refineEnv(t, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1)})
+				return clienv.RefineEnv(t, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1)})
 			},
 			outputVerb: "refine-decision", output: `{"outcome":"go","criteria":["Works"],"owner":"pat","tier":1}`, outputVar: "$METRONOME_REFINE_FILE"},
 		{name: "release", actor: "releaser", runID: "R2", args: []string{"run", "--stage", "release", "--runner", "laptop"},

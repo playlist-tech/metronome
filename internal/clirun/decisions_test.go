@@ -1,4 +1,4 @@
-package cli_test
+package clirun_test
 
 import (
 	"context"
@@ -85,7 +85,7 @@ func TestApprovePlanDecisionsCLIAmend(t *testing.T) {
 	if board := env.Board(); board.Items[0].Amend == nil || !board.Slices[0].AmendHold {
 		t.Fatal(board)
 	}
-	brief := decodeBrief(t, env.OK("planner", "next", "--stage", "plan", "--runner", "laptop", "--item", "I1", "--json"))
+	brief := clienv.DecodeBrief(t, env.OK("planner", "next", "--stage", "plan", "--runner", "laptop", "--item", "I1", "--json"))
 	if brief["history"]["reason"] != "amend" || len(brief["history"]["baseline"].([]any)) != 1 {
 		t.Fatal(brief)
 	}

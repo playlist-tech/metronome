@@ -1,4 +1,4 @@
-package cli_test
+package clirun_test
 
 import (
 	"encoding/json"
@@ -35,7 +35,7 @@ func TestNextReleaseBriefSkipsDroppedSlices(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &b); err != nil || len(b.PRs) != 1 || b.PRs[0].SliceID != "I1.1" || b.PRs[0].Number != 42 {
 		t.Fatal(out, err)
 	}
-	requireServedBrief(e, out, claimToken(e, "releaser", "/v1/release/claims", "release-brief", api.ReleaseClaimRequest{Runner: "laptop", Item: "I1"}))
+	clienv.RequireServedBrief(e, out, clienv.ClaimToken(e, "releaser", "/v1/release/claims", "release-brief", api.ReleaseClaimRequest{Runner: "laptop", Item: "I1"}))
 }
 
 func TestDispatchReleaseSkipsItemWhoseBriefCannotBeBuilt(t *testing.T) {
