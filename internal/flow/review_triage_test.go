@@ -641,3 +641,43 @@ func TestStandingTriageRespectsReviewDecision(t *testing.T) {
 		}
 	}
 }
+
+func TestUnheldVerdictTriageFences(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		settings flow.PartialReviewSettings
+		gen      func(flow.Slice) *int
+		want     bool
+	}{
+		{name: "required AI reviewer", settings: flow.PartialReviewSettings{RequiredAIReviewers: &[]string{"sentry"}}, gen: func(sl flow.Slice) *int { return new(sl.ReviewHoldGen) }, want: true},
+		{name: "no required AI reviewer", settings: flow.PartialReviewSettings{}, gen: func(sl flow.Slice) *int { return new(sl.ReviewHoldGen) }},
+		{name: "owner asks instead", settings: flow.PartialReviewSettings{RequiredAIReviewers: &[]string{"sentry"}, QuietSeconds: new(0)}, gen: func(sl flow.Slice) *int { return new(sl.ReviewHoldGen) }},
+		{name: "no generation", settings: flow.PartialReviewSettings{RequiredAIReviewers: &[]string{"sentry"}}, gen: func(flow.Slice) *int { return nil }},
+		{name: "stale generation", settings: flow.PartialReviewSettings{RequiredAIReviewers: &[]string{"sentry"}}, gen: func(sl flow.Slice) *int { return new(sl.ReviewHoldGen + 1) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, hold := recordedHoldFixture(t)
+			h.ok(h.eng.SetReviewSettings(ctx(), "operator", "", "default", tc.settings))
+			sl := h.slice(hold.SliceID)
+			if sl.Status != flow.SlicePROpen || sl.ReviewHold != nil {
+				t.Fatal(sl)
+			}
+			action := flow.ReviewReworkRequest{SliceID: sl.ID, HeadSHA: sl.PR.HeadSHA, Trigger: "triage", ReviewHoldGen: tc.gen(sl), Comments: []flow.ReviewComment{{Kind: "review", ID: "R1", Text: "Verdict: HUMAN_REVIEW"}}}
+			_, err := h.eng.ReviewReworkFenced(ctx(), "github", "", action)
+			if !tc.want {
+				wantCode(t, err, flow.CodeConflict)
+				if h.slice(sl.ID).Status != flow.SlicePROpen {
+					t.Fatal(h.slice(sl.ID))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := h.slice(sl.ID); got.Status != flow.SliceQueued || got.ReworkReason != flow.ResumeReviewTriage {
+				t.Fatal(got)
+			}
+			assertTriageReplay(t, h, sl.ID)
+		})
+	}
+}
