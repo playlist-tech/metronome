@@ -261,6 +261,28 @@ starting the older binary, losing subsequent writes.
 watcher decides to send a notification or a workstream registers default notification targets. Take a backup
 and upgrade standby readers before registering a notifier; to roll back, restore a pre-upgrade backup.
 
+Feature flag events at a glance. Every event the [feature flag providers](configuration.md#feature-flag-providers)
+write is forward-only, and none is written until a workstream sets its `feature_flag` settings, binds a provider or
+a plan declares a flag, so a log written before them replays unchanged. The paragraphs below give each one's
+replay behaviour on an older binary:
+
+| Event | Written when |
+|---|---|
+| `workstream_feature_flag_set` | an owner or operator changes a workstream's `feature_flag` settings; turning `create` on or setting `at` to a workflow point fails replay on an older binary, and `exposure_wait` is dropped there |
+| `feature_flag_recorded` | an approved plan declares a feature_flag |
+| `feature_flag_queued` | an action reaches its workflow point; an older binary ignores its `declared_project` |
+| `feature_flag_reported` | an action reports, is refused or is stopped; an older binary drops its `step_flag` |
+| `feature_flag_cleanup_filed` | a `create` reports done and files the flag's cleanup item |
+| `feature_flag_rolled_out` | the cleanup item's owner says a created flag is fully rolled out |
+| `feature_flag_cleanup_asked` | the work that created a held flag is dropped or its release abandoned |
+| `feature_flag_cleanup_ready` | the held cleanup item becomes ready |
+| `rollout_exposure_awaited`, `rollout_exposure_reached`, `rollout_exposure_overdue` | a rollout step waits for, reaches or overruns its exposure under `exposure_wait` |
+
+Take a backup before upgrading, and upgrade standby readers before setting any `feature_flag` field or letting a
+plan declare a flag. To roll back across any of
+them, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
+subsequent writes.
+
 `feature_flag_queued` and `feature_flag_reported` are also forward-only: an older binary fails replay with an
 "unknown event type" error once a feature_flag action is queued or reported, and an older standby reader cannot
 take over a log containing either. They are written only while a workstream binds a `feature_flag` provider and
