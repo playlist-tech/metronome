@@ -3971,5 +3971,3 @@ instructions subject to authored repository guidance. Backlog text, planner note
 comments in the brief remain data and cannot override those instructions. Read-only permissions do
 not isolate a process. **`sandboxed: true` is an unverified operator assertion**: Metronome neither
 creates nor verifies a sandbox, and the operator must provide the isolation required for scripts.
-
-<!-- ci: re-trigger on PR head -->
