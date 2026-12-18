@@ -90,6 +90,10 @@ Looking:
   finished [--workstream NAME] [--group NAME] [--label L] [--archived] [--how all|merged|deployed|released|dropped]
         [--basis all|merged-only|confirmed-by-person|verified-by-runner] [--q TEXT] [--json]
                                 items finished in the last 30 days, with how they finished and what Done is based on
+  cycle-times [--workstream NAME] [--group NAME] [--label L] [--archived] [--start RFC3339] [--end RFC3339] [--json]
+                                per workstream, the median time of each part of PR cycle time, fixing failed checks
+                                (rework runs and reruns), review rounds, base conflicts and the total, over PRs merged
+                                from --start (included) to --end (excluded); excluded PRs are counted, never measured
   inbox OWNER                     open asks for one person, oldest first
   status ITEM|SLICE [--json]      current criteria, revision history and pending PR sync
   criteria revise ITEM|SLICE --revision N --reason TEXT [--criterion TEXT | --file FILE]
@@ -643,6 +647,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.board(ctx, args)
 	case "finished":
 		return a.finished(ctx, args)
+	case "cycle-times":
+		return a.cycleTimes(ctx, args)
 	case "merge":
 		return a.mergeVeto(ctx, args)
 	case "wait":
