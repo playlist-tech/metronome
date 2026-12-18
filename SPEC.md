@@ -600,16 +600,32 @@ merge requirement.
     already recorded no new `checks_completed` follows, so the clock returns to the wait the slice status shows.
   - Values are whole seconds. Each part is truncated on its own and the residue goes to other, so the parts add up
     exactly to the whole-second time from open to merge.
+  - Alongside the split, each merged PR reports two counts, derived on replay from the same events and adding no
+    event type. `review_rounds` is the number of review rounds: a round starts with a recorded review-feedback
+    rework request (`pr_changes_requested`, a `review_rework_requested` for review comments, triage or a fix command,
+    or a `pr_rework_requested` with `changes_requested`, `review_comments`, `review_triage` or `review_command`), and
+    a further such request before the round ends belongs to the same round. A round ends with commit when the next
+    `pr_opened` records a new head, and ends reply only when the slice returns to review (`pr_ready_for_review`) or
+    has its rework cleared (`rework_cleared`) at the same head, as when triage is completed with a reasoned reply and
+    no code change (CONTRIBUTING section 5). `review_rounds_with_commit` and `review_rounds_reply_only` count the two
+    separately; a round still open at merge is in `review_rounds` but in neither. `base_conflicts` is the number of
+    base conflicts: a recorded rework request for `conflicts_with_base`, `behind_base` or `branch_update_failed`, or
+    a `branch_update_requested`. Requests at a head whose base conflict is already counted (a retried branch update,
+    or the rework that follows a failed one) are the same conflict, so it is counted once per PR head. Rework for
+    failed checks, reruns and holds are in neither count. The counts describe how a PR reached merge and change no
+    decision.
   - Only a merged PR is measured. A merged PR is excluded, never given a zero split, when an event is missing or
     could not be read: one whose open was never recorded (adopted, or first seen in review) is excluded as
     `missing` `pr_opened`, and one whose check report was incomplete at any point (`checks_incomplete_raised`) is
     excluded as `unreadable` `checks_completed`. A slice not yet merged, or dropped, carries no ready time and no
-    split. Events after the merge do not change the measurement.
+    split and no counts. Events after the merge do not change the measurement.
   - The board's slice data carries it as `cycle_time`: `opened_at`, and while the PR is open the current `phase` and
     `phase_since`; once merged, `ready_at` (the first move into review), `merged_at` and `split` (`total_seconds`,
     `waiting_on_ci_seconds`, `fixing_failed_checks` with `seconds`, `rework_runs_seconds` and `reruns_seconds`,
     `fixing_review_feedback_seconds`, `fixing_base_conflicts_seconds`, `waiting_for_reviewer_seconds`,
-    `waiting_for_merge_seconds`, `other_seconds`), or `excluded` (`reason`, `event`) instead of `split`;
+    `waiting_for_merge_seconds`, `other_seconds`) and `counts` (`review_rounds`, `review_rounds_with_commit`,
+    `review_rounds_reply_only`, `base_conflicts`), or `excluded` (`reason`, `event`) instead of `split` and
+    `counts`;
     `incomplete_read` marks an unreadable report. The board data's `cycle_time_counts` states how many merged PRs on
     the board were measured and how many were excluded, by missing or unreadable event. What the board renders from
     it is a change to the board contract in [docs/board-stages.md](docs/board-stages.md) and is Open: ask the

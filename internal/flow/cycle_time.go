@@ -31,6 +31,7 @@ type CycleTime struct {
 	Phase          string          `json:"phase,omitempty"`
 	PhaseSince     time.Time       `json:"phase_since,omitzero"`
 	Split          *CycleSplit     `json:"split,omitempty"`
+	Counts         *CycleCounts    `json:"counts,omitempty"`
 	Excluded       *CycleExclusion `json:"excluded,omitempty"`
 	IncompleteRead bool            `json:"incomplete_read,omitempty"`
 
@@ -45,6 +46,21 @@ type CycleTime struct {
 	interrupted string
 	readyAt     time.Time
 	spans       map[string]time.Duration
+	counts      CycleCounts
+	// roundOpen is set from a review-feedback request until the next head or the slice's return to review ends it.
+	roundOpen bool
+	// conflictHead is the head whose base conflict is already counted.
+	conflictHead string
+}
+
+// CycleCounts is how many review rounds and base conflicts a merged PR went through between open and merge. Every
+// review round ends either with a new head (with commit) or with the slice back in review at the same head (reply
+// only); a round still open at merge is in neither sub-count.
+type CycleCounts struct {
+	ReviewRounds           int `json:"review_rounds"`
+	ReviewRoundsWithCommit int `json:"review_rounds_with_commit"`
+	ReviewRoundsReplyOnly  int `json:"review_rounds_reply_only"`
+	BaseConflicts          int `json:"base_conflicts"`
 }
 
 // CycleSplit is a merged PR's open-to-merge time in whole seconds. The parts add up exactly to TotalSeconds.
@@ -203,6 +219,46 @@ func (c *CycleTime) finish(status SliceStatus, at time.Time) {
 		return
 	}
 	c.Split = c.split(end)
+	counts := c.counts
+	c.Counts = &counts
+}
+
+func (c *CycleTime) openRound() {
+	if !c.roundOpen {
+		c.roundOpen = true
+		c.counts.ReviewRounds++
+	}
+}
+
+func (c *CycleTime) closeRound(withCommit bool) {
+	if !c.roundOpen {
+		return
+	}
+	c.roundOpen = false
+	if withCommit {
+		c.counts.ReviewRoundsWithCommit++
+	} else {
+		c.counts.ReviewRoundsReplyOnly++
+	}
+}
+
+func (c *CycleTime) baseConflict(head string) {
+	if head == "" {
+		head = c.head
+	}
+	if head != c.conflictHead {
+		c.conflictHead = head
+		c.counts.BaseConflicts++
+	}
+}
+
+func (c *CycleTime) countRework(reason, head string) {
+	switch reworkPhase(reason) {
+	case CyclePhaseFixingReviewFeedback:
+		c.openRound()
+	case CyclePhaseFixingBaseConflicts:
+		c.baseConflict(head)
+	}
 }
 
 // split converts the open-to-merge spans to whole seconds. Each part is truncated on its own and the residue of
@@ -243,7 +299,8 @@ func cycleEvent(eventType string) bool {
 	switch eventType {
 	case EvPROpened, EvChecksCompleted, EvChecksRerunRequested, EvReworkGuarded, EvPRReworkRequested,
 		EvChecksIncompleteRaised, EvChecksIncompleteCleared, EvBaseRedRaised, EvBaseRedCleared, EvReworkCleared,
-		EvPRChangesRequested, EvReviewReworkRequested, EvBranchUpdateRequested, EvBranchUpdateRefused, EvPRMerged:
+		EvPRChangesRequested, EvReviewReworkRequested, EvBranchUpdateRequested, EvBranchUpdateRefused, EvPRReadyForReview,
+		EvPRMerged:
 		return true
 	}
 	return false
@@ -312,9 +369,12 @@ func (s *State) stepCycle(sl *Slice, e Event, head string, success bool, reason,
 	switch e.Type {
 	case EvPROpened:
 		if head != c.head {
+			c.closeRound(true)
 			c.head = head
 			c.move(CyclePhaseWaitingOnCI)
 		}
+	case EvPRReadyForReview:
+		c.closeRound(false)
 	case EvChecksCompleted:
 		switch {
 		case success:
@@ -339,12 +399,15 @@ func (s *State) stepCycle(sl *Slice, e Event, head string, success bool, reason,
 			c.move(CyclePhaseWaiting)
 		}
 	case EvPRReworkRequested, EvPRChangesRequested:
+		c.countRework(sl.ReworkReason, head)
 		c.move(reworkPhase(sl.ReworkReason))
 	case EvReviewReworkRequested:
 		if trigger != ReviewTriggerChecks {
+			c.countRework(sl.ReworkReason, head)
 			c.move(reworkPhase(sl.ReworkReason))
 		}
 	case EvBranchUpdateRequested:
+		c.baseConflict(head)
 		c.move(CyclePhaseFixingBaseConflicts)
 	case EvBranchUpdateRefused:
 		// A refused update starts no rework and no new head, so nothing else ends the update the request began: the
@@ -361,6 +424,7 @@ func (s *State) stepCycle(sl *Slice, e Event, head string, success bool, reason,
 		if head != c.head {
 			return
 		}
+		c.closeRound(false)
 		switch {
 		case reworkRun(c.track) && sl.PR != nil && sl.PR.HeadSHA == head && sl.PR.ChecksRecorded && sl.PR.ChecksGreen:
 			c.move(CyclePhaseWaiting)
