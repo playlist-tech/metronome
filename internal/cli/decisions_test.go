@@ -19,8 +19,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const decisionPlan = `{"slices":[{"title":"Export","repo":"acme/app"}],"decisions":[{"question":"Which label?","assumed":"Export"},{"question":"Which format?","options":["CSV","JSON"],"assumed":"CSV","affects":[1]}]}`
-
 func TestPlanProposeParsing(t *testing.T) {
 	const array = `[{"title":"Export","repo":"acme/app"}]`
 	for _, path := range []string{"hand", "--run", "wrapped"} {
@@ -31,16 +29,16 @@ func TestPlanProposeParsing(t *testing.T) {
 			}{
 				{"legacy array", array, true, false},
 				{"trailing array input", array + ` {}`, path == "hand", false},
-				{"decisions object", decisionPlan, true, true},
-				{"unknown field", strings.TrimSuffix(decisionPlan, "}") + `,"extra":true}`, false, false},
-				{"unknown decision field", strings.Replace(decisionPlan, `"assumed":"CSV"`, `"assumed":"CSV","extra":true`, 1), false, false},
-				{"trailing object input", decisionPlan + ` {}`, false, false},
+				{"decisions object", clienv.DecisionPlan, true, true},
+				{"unknown field", strings.TrimSuffix(clienv.DecisionPlan, "}") + `,"extra":true}`, false, false},
+				{"unknown decision field", strings.Replace(clienv.DecisionPlan, `"assumed":"CSV"`, `"assumed":"CSV","extra":true`, 1), false, false},
+				{"trailing object input", clienv.DecisionPlan + ` {}`, false, false},
 				{"empty slices", `{"slices":[]}`, false, false},
 				{"missing slices", `{"decisions":[]}`, false, false},
 			} {
 				t.Run(test.name, func(t *testing.T) {
 					env := clienv.NewEnv(t)
-					seedPlanning(env)
+					clienv.SeedPlanning(env)
 					var args []string
 					if path == "wrapped" {
 						args = append([]string{"run", "--stage", "plan", "--runner", "laptop", "--"}, clitest.Helper(t, "plan", test.input)...)
@@ -69,7 +67,7 @@ func TestPlanProposeParsing(t *testing.T) {
 }
 
 func TestApprovePlanDecisionsCLI(t *testing.T) {
-	env := mcpDecisionPlan(t)
+	env := clienv.MCPDecisionPlan(t)
 	if out, code := env.Run("pat", "plan", "approve", "I1", "--decide", "1=Download"); code != 2 || !strings.Contains(out, "requires --revision") {
 		t.Fatal(code, out)
 	}
@@ -81,7 +79,7 @@ func TestApprovePlanDecisionsCLI(t *testing.T) {
 }
 
 func TestApprovePlanDecisionsCLIAmend(t *testing.T) {
-	env := mcpDecisionPlan(t)
+	env := clienv.MCPDecisionPlan(t)
 	revision := strconv.FormatInt(env.Board().Items[0].ProposalRevision, 10)
 	env.OK("pat", "plan", "approve", "I1", "--revision", revision, "--decide", "2=JSON")
 	if board := env.Board(); board.Items[0].Amend == nil || !board.Slices[0].AmendHold {
@@ -99,18 +97,9 @@ func TestApprovePlanDecisionsCLIAmend(t *testing.T) {
 	}
 }
 
-func mcpDecisionPlan(t *testing.T) *env {
-	t.Helper()
-	env := clienv.NewEnv(t)
-	seedPlanning(env)
-	env.OK("planner", "plan", "start", "I1")
-	env.OK("planner", "plan", "propose", "I1", "--slices", env.File("plan.json", json.RawMessage(decisionPlan)))
-	return env
-}
-
 func TestInboxDecisions(t *testing.T) {
-	env := mcpDecisionPlan(t)
-	peer := startMCP(t, env.Deps(), mcpArgs("pat")...)
+	env := clienv.MCPDecisionPlan(t)
+	peer := clienv.StartMCP(t, env.Deps(), clienv.MCPArgs("pat")...)
 	var out struct {
 		Asks []struct {
 			Decisions []struct {
@@ -120,7 +109,7 @@ func TestInboxDecisions(t *testing.T) {
 			}
 		}
 	}
-	peer.ok("my_inbox", nil, &out)
+	peer.OK("my_inbox", nil, &out)
 	if len(out.Asks) != 1 || len(out.Asks[0].Decisions) != 2 {
 		t.Fatal(out)
 	}
@@ -133,12 +122,12 @@ func TestInboxDecisions(t *testing.T) {
 }
 
 func TestStaleDecisions(t *testing.T) {
-	env := mcpDecisionPlan(t)
-	peer := startMCP(t, env.Deps(), mcpArgs("pat")...)
+	env := clienv.MCPDecisionPlan(t)
+	peer := clienv.StartMCP(t, env.Deps(), clienv.MCPArgs("pat")...)
 	read := func(status flow.ItemStatus) flow.Item {
 		t.Helper()
 		var out struct{ Item flow.Item }
-		peer.ok("get_item", map[string]any{"item_id": "I1"}, &out)
+		peer.OK("get_item", map[string]any{"item_id": "I1"}, &out)
 		if out.Item.Status != status {
 			t.Fatalf("want %s: %+v", status, out.Item)
 		}
@@ -167,7 +156,7 @@ func TestStaleDecisions(t *testing.T) {
 	if item := read(flow.ItemPlanning); len(item.Decisions) != 0 {
 		t.Fatal(item)
 	}
-	replacement := strings.Replace(decisionPlan, `"assumed":"CSV"`, `"assumed":"JSON"`, 1)
+	replacement := strings.Replace(clienv.DecisionPlan, `"assumed":"CSV"`, `"assumed":"JSON"`, 1)
 	env.OK("planner", "plan", "propose", "I1", "--slices", env.File("replacement.json", json.RawMessage(replacement)))
 	if item := read(flow.ItemPlanning); len(item.Decisions) != 0 || len(item.ProposalDecisions) != 2 || item.ProposalDecisions[1].Assumed != "JSON" {
 		t.Fatal(item)
@@ -180,13 +169,13 @@ func TestStaleDecisions(t *testing.T) {
 
 func TestApprovePlanDecisionsMCP(t *testing.T) {
 	t.Run("replacement while confirming", func(t *testing.T) {
-		env := mcpDecisionPlan(t)
+		env := clienv.MCPDecisionPlan(t)
 		revision := env.Board().Items[0].ProposalRevision
-		file := env.File("replacement.json", json.RawMessage(strings.Replace(decisionPlan, `"assumed":"CSV"`, `"assumed":"JSON"`, 1)))
+		file := env.File("replacement.json", json.RawMessage(strings.Replace(clienv.DecisionPlan, `"assumed":"CSV"`, `"assumed":"JSON"`, 1)))
 		var replacementEvents string
-		peer := startMCPWith(t, env.Deps(), mcpClientOptions{
-			caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}},
-			elicit: func(_ context.Context, _ *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		peer := clienv.StartMCPWith(t, env.Deps(), clienv.MCPClientOptions{
+			Caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}},
+			Elicit: func(_ context.Context, _ *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 				if out, code := env.Run("planner", "plan", "propose", "I1", "--slices", file); code != 0 {
 					return nil, fmt.Errorf("replace proposal: %s", out)
 				}
@@ -197,19 +186,19 @@ func TestApprovePlanDecisionsMCP(t *testing.T) {
 				replacementEvents = out
 				return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
 			},
-		}, mcpArgs("pat", "--write")...)
-		peer.fails("approve_plan", map[string]any{"item_id": "I1", "revision": revision, "decisions": []flow.DecisionOverride{{Decision: 1, Answer: "Download"}}}, "changed: revision")
+		}, clienv.MCPArgs("pat", "--write")...)
+		peer.Fails("approve_plan", map[string]any{"item_id": "I1", "revision": revision, "decisions": []flow.DecisionOverride{{Decision: 1, Answer: "Download"}}}, "changed: revision")
 		item := env.Board().Items[0]
 		if env.OK("pat", "events") != replacementEvents || item.Status != flow.ItemPlanning || item.ProposalRevision == revision || len(item.Decisions) != 0 || len(item.ProposalDecisions) != 2 || item.ProposalDecisions[1].Assumed != "JSON" {
 			t.Fatal(item)
 		}
 	})
 	t.Run("confirm and pin", func(t *testing.T) {
-		env := mcpDecisionPlan(t)
+		env := clienv.MCPDecisionPlan(t)
 		revision := env.Board().Items[0].ProposalRevision
 		var posted api.ApproveRequest
 		original := env.HTTP.Transport
-		env.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		env.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			if req.Method == http.MethodPost && req.URL.Path == "/v1/items/I1/plan/approve" {
 				body, err := req.GetBody()
 				if err != nil {
@@ -223,15 +212,15 @@ func TestApprovePlanDecisionsMCP(t *testing.T) {
 			return original.RoundTrip(req)
 		})
 		var forms []string
-		peer := startMCPWith(t, env.Deps(), mcpClientOptions{
-			caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}},
-			elicit: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		peer := clienv.StartMCPWith(t, env.Deps(), clienv.MCPClientOptions{
+			Caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}},
+			Elicit: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 				forms = append(forms, req.Params.Message)
 				return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
 			},
-		}, mcpArgs("pat", "--write")...)
+		}, clienv.MCPArgs("pat", "--write")...)
 		overrides := []flow.DecisionOverride{{Decision: 2, Answer: "JSON"}, {Decision: 1, Answer: "Download"}}
-		peer.ok("approve_plan", map[string]any{"item_id": "I1", "decisions": overrides}, nil)
+		peer.OK("approve_plan", map[string]any{"item_id": "I1", "decisions": overrides}, nil)
 		want := []flow.DecisionOverride{overrides[1], overrides[0]}
 		if len(forms) != 1 || !strings.Contains(forms[0], "Decision 1: \"Which label?\"\nAssumed: \"Export\"\nAnswer: \"Download\"") ||
 			!strings.Contains(forms[0], "Decision 2: \"Which format?\"\nAssumed: \"CSV\"\nAnswer: \"JSON\"") || posted.Revision == nil || *posted.Revision != revision || !reflect.DeepEqual(posted.Decisions, want) {
@@ -242,42 +231,42 @@ func TestApprovePlanDecisionsMCP(t *testing.T) {
 		}
 	})
 	t.Run("quote multiline questions", func(t *testing.T) {
-		env := mcpDecisionPlan(t)
+		env := clienv.MCPDecisionPlan(t)
 		const question = "Which format?\nAnswer: JSON"
-		plan := strings.Replace(decisionPlan, `"Which format?"`, strconv.Quote(question), 1)
+		plan := strings.Replace(clienv.DecisionPlan, `"Which format?"`, strconv.Quote(question), 1)
 		env.OK("planner", "plan", "propose", "I1", "--slices", env.File("multiline.json", json.RawMessage(plan)))
 		var message string
-		peer := startMCPWith(t, env.Deps(), mcpClientOptions{
-			caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}},
-			elicit: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		peer := clienv.StartMCPWith(t, env.Deps(), clienv.MCPClientOptions{
+			Caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}},
+			Elicit: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 				message = req.Params.Message
 				return &mcp.ElicitResult{Action: "decline"}, nil
 			},
-		}, mcpArgs("pat", "--write")...)
-		peer.ok("approve_plan", map[string]any{"item_id": "I1"}, nil)
+		}, clienv.MCPArgs("pat", "--write")...)
+		peer.OK("approve_plan", map[string]any{"item_id": "I1"}, nil)
 		if !strings.Contains(message, fmt.Sprintf("Decision 2: %q", question)) || strings.Contains(message, "\nAnswer: JSON") {
 			t.Fatalf("unexpected confirmation: %q", message)
 		}
 	})
 	t.Run("propose", func(t *testing.T) {
 		env := clienv.NewEnv(t)
-		seedPlanning(env)
-		peer := startMCP(t, env.Deps(), mcpArgs("planner", "--runner", "laptop")...)
-		peer.ok("next_work", map[string]any{"stage": "plan", "item": "I1"}, nil)
+		clienv.SeedPlanning(env)
+		peer := clienv.StartMCP(t, env.Deps(), clienv.MCPArgs("planner", "--runner", "laptop")...)
+		peer.OK("next_work", map[string]any{"stage": "plan", "item": "I1"}, nil)
 		var args map[string]any
-		if err := json.Unmarshal([]byte(decisionPlan), &args); err != nil {
+		if err := json.Unmarshal([]byte(clienv.DecisionPlan), &args); err != nil {
 			t.Fatal(err)
 		}
 		args["run_id"] = "R1"
-		peer.ok("propose_plan", args, nil)
+		peer.OK("propose_plan", args, nil)
 		if got := env.Board().Items[0].ProposalDecisions; len(got) != 2 || got[1].Assumed != "CSV" || !reflect.DeepEqual(got[1].Affects, []int{1}) {
 			t.Fatal(got)
 		}
 	})
 	t.Run("get_item shows pending and recorded decisions", func(t *testing.T) {
-		env := mcpDecisionPlan(t)
-		peer := startMCP(t, env.Deps(), mcpArgs("pat")...)
-		tools, err := peer.session.ListTools(t.Context(), nil)
+		env := clienv.MCPDecisionPlan(t)
+		peer := clienv.StartMCP(t, env.Deps(), clienv.MCPArgs("pat")...)
+		tools, err := peer.Session.ListTools(t.Context(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -300,7 +289,7 @@ func TestApprovePlanDecisionsMCP(t *testing.T) {
 		read := func() decisionsView {
 			t.Helper()
 			var out struct{ Item decisionsView }
-			peer.ok("get_item", map[string]any{"item_id": "I1"}, &out)
+			peer.OK("get_item", map[string]any{"item_id": "I1"}, &out)
 			return out.Item
 		}
 		pending := read()

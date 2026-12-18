@@ -13,7 +13,7 @@ import (
 
 func TestNextReleaseBriefSkipsDroppedSlices(t *testing.T) {
 	e := clienv.NewEnv(t)
-	item := flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: intp(2),
+	item := flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(2),
 		Slices: []flow.SliceSpec{{Title: "Export records", Repo: "acme/app"}, {Title: "Export docs", Repo: "acme/docs"}}}
 	e.OK("pat", "backlog", "sync", e.File("release-items.json", api.BacklogRequest{Items: []flow.BacklogItem{item}}))
 	e.OK("pat", "plan", "start", "I1")
@@ -44,7 +44,7 @@ func TestDispatchReleaseSkipsItemWhoseBriefCannotBeBuilt(t *testing.T) {
 	e.OK("operator", "workstream", "set", "default", "--release", "2")
 	var items []flow.BacklogItem
 	for _, ref := range []string{"ACME-1", "ACME-2"} {
-		items = append(items, flow.BacklogItem{Ref: ref, Title: ref, Owner: "pat", Intent: "Ship " + ref, PredictedTier: intp(2), Slices: []flow.SliceSpec{{Title: "Change", Repo: "acme/app"}}})
+		items = append(items, flow.BacklogItem{Ref: ref, Title: ref, Owner: "pat", Intent: "Ship " + ref, PredictedTier: clienv.Intp(2), Slices: []flow.SliceSpec{{Title: "Change", Repo: "acme/app"}}})
 	}
 	e.OK("pat", "backlog", "sync", e.File("release-items.json", api.BacklogRequest{Items: items}))
 	e.OK("pat", "plan", "start", "I1")
@@ -69,22 +69,22 @@ func TestDispatchReleaseSkipsItemWhoseBriefCannotBeBuilt(t *testing.T) {
 		board.Items[0].ReleaseWait.Kind != "blocked" || board.Items[0].ReleaseWait.Text != reason || board.Items[1].Status != flow.ItemReleasing {
 		t.Fatalf("%+v", board.Items)
 	}
-	p := startMCP(t, e.Deps(), mcpArgs("pat")...)
+	p := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("pat")...)
 	var work struct {
 		Items []struct {
 			ID             string `json:"id"`
 			ReleaseBlocked string `json:"release_blocked"`
 		} `json:"items"`
 	}
-	p.ok("list_work", nil, &work)
+	p.OK("list_work", nil, &work)
 	if len(work.Items) != 2 || work.Items[0].ID != "I1" || work.Items[0].ReleaseBlocked != reason || work.Items[1].ReleaseBlocked != "" {
 		t.Fatalf("list_work: %+v", work)
 	}
 
 	cmd := startRun(e, dispatchArgs("--stage", "release", "--idle", "5ms", "--max-idle", "10ms", "--", "sh", "-ec",
 		`printf '%s\n' '{"outcome":"released","summary":"Deployment verified","evidence":"https://example.com/deployments/42"}' > "$METRONOME_RELEASE_FILE"`)...)
-	waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "metronome dispatch: run R2 reported") })
-	waitFor(t, func() bool { return strings.Count(cmd.errOut.String(), "no work") >= 2 })
+	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "metronome dispatch: run R2 reported") })
+	clienv.WaitFor(t, func() bool { return strings.Count(cmd.errOut.String(), "no work") >= 2 })
 	cmd.cancel()
 	cmd.expectExit(t, 0)
 	log := cmd.errOut.String()

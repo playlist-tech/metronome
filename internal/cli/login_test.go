@@ -28,7 +28,7 @@ import (
 )
 
 func TestRunChildDoesNotInheritBearer(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	t.Setenv("METRONOME_TOKEN", "example-token")
 	t.Setenv("METRONOME_RUN_TOKEN", "inherited-token")
 	t.Setenv("METRONOME_SLACK_BOT_TOKEN", "slack-token-sentinel")
@@ -387,7 +387,7 @@ func TestRunTokenSubmitRetryWithReplies(t *testing.T) {
 	e := clienv.NewEnv(t)
 	replies := e.File("replies.json", []flow.ReviewReply{{Comment: "T1", Addressed: true}})
 	posts := 0
-	deps := cli.Deps{HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	deps := cli.Deps{HTTP: &http.Client{Transport: clienv.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
 		switch {
 		case r.Method == "POST" && r.URL.Path == "/v1/runs/R1/submit":

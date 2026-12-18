@@ -1,4 +1,4 @@
-package cli_test
+package climcp_test
 
 import (
 	"context"
@@ -50,10 +50,10 @@ func TestMCPSetDispatcherBindsSkillByReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustDispatch(t)(engine.SeedOwners(t.Context(), "operator", map[string][]string{"default": {"pat"}}))
+	clienv.MustDispatch(t)(engine.SeedOwners(t.Context(), "operator", map[string][]string{"default": {"pat"}}))
 	spec := flow.DefaultDispatcherSpec()
 	spec.Name, spec.Command, spec.Runner = "build", "worker", "builder"
-	mustDispatch(t)(engine.AddDispatcher(t.Context(), "pat", "", "default", spec))
+	clienv.MustDispatch(t)(engine.AddDispatcher(t.Context(), "pat", "", "default", spec))
 	first, second := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	admin := &mcpSkillAdmin{commit: first}
 	service := api.NewService()
@@ -75,8 +75,8 @@ func TestMCPSetDispatcherBindsSkillByReference(t *testing.T) {
 	accept := func() *mcp.ElicitResult {
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}
 	}
-	peer := startMCPWith(t, env.Deps(), confirmingClient(t, func(req *mcp.ElicitRequest) { message = req.Params.Message }, accept), mcpArgs("pat", "--write")...)
-	out := peer.ok("set_dispatcher", args, nil)
+	peer := clienv.StartMCPWith(t, env.Deps(), clienv.ConfirmingClient(t, func(req *mcp.ElicitRequest) { message = req.Params.Message }, accept), clienv.MCPArgs("pat", "--write")...)
+	out := peer.OK("set_dispatcher", args, nil)
 	if !strings.Contains(message, "Skill: registers review from acme/skills//review@main at commit "+first) || !strings.Contains(message, "Changed: skill") {
 		t.Fatalf("confirmation lacks the pin:\n%s", message)
 	}
@@ -88,9 +88,9 @@ func TestMCPSetDispatcherBindsSkillByReference(t *testing.T) {
 	}
 
 	admin.commit = second
-	declined := startMCPWith(t, env.Deps(), confirmingClient(t, func(req *mcp.ElicitRequest) { message = req.Params.Message }, func() *mcp.ElicitResult { return &mcp.ElicitResult{Action: "decline"} }), mcpArgs("pat", "--write")...)
+	declined := clienv.StartMCPWith(t, env.Deps(), clienv.ConfirmingClient(t, func(req *mcp.ElicitRequest) { message = req.Params.Message }, func() *mcp.ElicitResult { return &mcp.ElicitResult{Action: "decline"} }), clienv.MCPArgs("pat", "--write")...)
 	before := engine.LastSeq()
-	text, _ := declined.call("set_dispatcher", args)
+	text, _ := declined.Call("set_dispatcher", args)
 	if !strings.Contains(message, "Skill: re-pins review from "+first+" to "+second) || !strings.Contains(message, "+new guidance") || !strings.Contains(text, "declined") {
 		t.Fatalf("moved ref confirmation:\n%s\nresult: %s", message, text)
 	}
@@ -104,22 +104,22 @@ func TestMCPSetDispatcherBindsSkillByReference(t *testing.T) {
 		t.Fatal("a declined re-pin moved the pin")
 	}
 
-	out = peer.ok("set_dispatcher", args, nil)
+	out = peer.OK("set_dispatcher", args, nil)
 	if !strings.Contains(out, `"outcome":"updated"`) {
 		t.Fatalf("confirmed re-pin: %s", out)
 	}
 	if registered, bound := pin(); registered.Commit != second || bound != second {
 		t.Fatal("a confirmed re-pin did not move the pin")
 	}
-	peer.ok("set_dispatcher", args, nil)
+	peer.OK("set_dispatcher", args, nil)
 	if !strings.Contains(message, "Changed: nothing") {
 		t.Fatalf("binding the already bound pin listed a change:\n%s", message)
 	}
 
 	before = engine.LastSeq()
-	peer.fails("set_dispatcher", map[string]any{"workstream": "default", "name": "build", "skill_ref": "other/skills//review@main"}, "not allowlisted")
-	stranger := startMCPWith(t, env.Deps(), confirmingClient(t, nil, accept), mcpArgs("sam", "--write")...)
-	stranger.fails("set_dispatcher", args, "workstream management requires an owner or operator")
+	peer.Fails("set_dispatcher", map[string]any{"workstream": "default", "name": "build", "skill_ref": "other/skills//review@main"}, "not allowlisted")
+	stranger := clienv.StartMCPWith(t, env.Deps(), clienv.ConfirmingClient(t, nil, accept), clienv.MCPArgs("sam", "--write")...)
+	stranger.Fails("set_dispatcher", args, "workstream management requires an owner or operator")
 	if engine.LastSeq() != before {
 		t.Fatal("a refused reference changed state")
 	}

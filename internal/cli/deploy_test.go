@@ -143,7 +143,7 @@ test "$METRONOME_PUBLISHER" = deploy-watcher; test -z "${METRONOME_TOKEN-}${METR
 printf '%s' '{"verdict":"done","summary":"Pipeline 9 is healthy","link":"https://example.com/pipelines/9","evidence":["https://example.com/pipelines/9"]}' > "$METRONOME_DEPLOY_FILE"`
 	client, logs := startStoredDeployPublisher(t, dir, []string{"sh", "-ec", script, "sh", seen})
 	var item flow.Item
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		var board api.Board
 		if client.Get(t.Context(), "/v1/board", &board) != nil {
 			return false
@@ -172,7 +172,7 @@ printf '%s' '{"verdict":"done","summary":"Pipeline 9 is healthy","link":"https:/
 	}
 }
 
-func startStoredDeployPublisher(t *testing.T, dir string, command []string) (api.Client, *runOutputBuffer) {
+func startStoredDeployPublisher(t *testing.T, dir string, command []string) (api.Client, *clienv.RunOutputBuffer) {
 	t.Helper()
 	data := map[string]any{
 		"version": 1, "actor": "operator", "operators": []string{"operator"},
@@ -214,7 +214,7 @@ func TestServeStoredDeployPublisherRefusesAResultHoldingItsGitHubToken(t *testin
 	client, logs := startStoredDeployPublisher(t, dir, []string{"sh", "-ec", script})
 	var item flow.Item
 	var raw []byte
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		var board json.RawMessage
 		if client.Get(t.Context(), "/v1/board", &board) != nil {
 			return false
@@ -243,7 +243,7 @@ func TestDeployWatchReportsWithTheClaimedRunToken(t *testing.T) {
 	e.URL = "http://127.0.0.1:1"
 	inner := e.HTTP.Transport
 	var reported string
-	e.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	e.HTTP = &http.Client{Transport: clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if strings.HasSuffix(req.URL.Path, "/deploy-report") {
 			reported = req.Header.Get("Authorization")
 		}
@@ -264,7 +264,7 @@ func TestDeployWatchReleasesTheBuildWhenTheBriefCannotBeRead(t *testing.T) {
 	e.OK("operator", "workstream", "set", "default", "--release-deploy", "true")
 	clienv.SeedRelease(e)
 	inner := e.HTTP.Transport
-	e.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	e.HTTP = &http.Client{Transport: clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if strings.HasSuffix(req.URL.Path, "/brief") {
 			return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
 		}
@@ -298,7 +298,7 @@ func TestDeployWatchReportUsesItsOwnRequestID(t *testing.T) {
 	clienv.SeedRelease(e)
 	inner := e.HTTP.Transport
 	ids := map[string]string{}
-	e.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	e.HTTP = &http.Client{Transport: clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
 		case strings.HasSuffix(req.URL.Path, "/deploy/claims"):
 			ids["claim"] = req.Header.Get(api.HeaderRequestID)
@@ -323,7 +323,7 @@ func TestDeployWatchStoppedMidCheckIsNotAStall(t *testing.T) {
 	clienv.SeedRelease(e)
 	inner := e.HTTP.Transport
 	var releases []string
-	e.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	e.HTTP = &http.Client{Transport: clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if strings.HasSuffix(req.URL.Path, "/release") {
 			body, _ := io.ReadAll(req.Body)
 			releases = append(releases, string(body))

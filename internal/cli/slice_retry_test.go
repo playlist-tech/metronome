@@ -11,7 +11,7 @@ import (
 
 func TestSliceRetryLiftsTheParkedHold(t *testing.T) {
 	clock := clienv.NewRunClock()
-	e := newBriefEnvWithClock(t, clock)
+	e := clienv.NewBriefEnvWithClock(t, clock)
 	e.OK("laptop", "next", "--runner", "laptop")
 	e.OK("laptop", "ask", "--run", "R1", "--type", "answer", "--question", "CSV or JSON?")
 	clock.Advance(flow.DefaultConfig().AskTimeout + 30*time.Minute)

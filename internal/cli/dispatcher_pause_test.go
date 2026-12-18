@@ -10,6 +10,7 @@ import (
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
 	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -37,7 +38,7 @@ func TestDispatcherPausePersistsAcrossServeRestart(t *testing.T) {
 	seedRemoteRestart(t, client, 1)
 	stop()
 	client, log, _ := startStoredLoopService(t, db, config, data, cli.Deps{})
-	waitFor(t, func() bool { return strings.Count(log.String(), "dispatcher paused; waiting") >= 3 })
+	clienv.WaitFor(t, func() bool { return strings.Count(log.String(), "dispatcher paused; waiting") >= 3 })
 	var board api.Board
 	if err := client.Get(t.Context(), "/v1/board", &board); err != nil || len(configLoops(board)) != 1 || configLoops(board)[0].Summary != "paused; 0 open runs" {
 		t.Fatalf("restarted board health: %+v, %v", configLoops(board), err)
@@ -65,7 +66,7 @@ func TestDispatcherPausePersistsAcrossServeRestart(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &status); err != nil || status.Paused || status.Drained {
 		t.Fatalf("resumed status: %s, %v", out, err)
 	}
-	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.token")) })
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.token")) })
 }
 
 func TestDispatcherPauseReportsHealthAtCapacityAndDrains(t *testing.T) {
@@ -75,7 +76,7 @@ func TestDispatcherPauseReportsHealthAtCapacityAndDrains(t *testing.T) {
 	data := remoteRestartConfig(dir, "config", "10ms", "true", 1, nil)
 	client, _, _ := startStoredLoopService(t, filepath.Join(dir, "tracker.db"), filepath.Join(dir, "config.json"), data, cli.Deps{})
 	seedRemoteRestart(t, client, 2)
-	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.token")) })
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.token")) })
 	out := runLoopCLI(t, client, 0, "dispatcher", "pause", "default", "build", "--json")
 	var status flow.DispatcherStatus
 	if err := json.Unmarshal([]byte(out), &status); err != nil || !status.Paused || status.OpenRuns != 1 || status.Drained {
@@ -110,7 +111,7 @@ func TestDispatcherPauseReportsHealthAtCapacityAndDrains(t *testing.T) {
 	runLoopCLI(t, client, 0, "dispatcher", "pause", "default", "build")
 	waitHealth("paused; 1 open runs")
 	writeServeConfig(t, filepath.Join(dir, "R1.done"), "")
-	waitFor(t, func() bool { return readPauseStatus(t, client).Drained })
+	clienv.WaitFor(t, func() bool { return readPauseStatus(t, client).Drained })
 	pauseSeen := false
 	for _, ev := range remoteRestartEvents(t, client) {
 		pauseSeen = pauseSeen || ev.Type == flow.EvDispatcherPaused
@@ -124,7 +125,7 @@ func TestDispatcherPauseReportsHealthAtCapacityAndDrains(t *testing.T) {
 	if status := readPauseStatus(t, client); status.Paused || status.Drained {
 		t.Fatalf("resumed status: %+v", status)
 	}
-	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R2.token")) })
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R2.token")) })
 }
 
 func TestDispatcherResumeClearsRemovedFilePause(t *testing.T) {

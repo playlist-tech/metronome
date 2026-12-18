@@ -19,7 +19,7 @@ func TestBoardAndListWorkShowTheBlockerChain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := func(result flow.Result, err error) { t.Helper(); mustWrite(t, result, err) }
+	check := func(result flow.Result, err error) { t.Helper(); clienv.MustWrite(t, result, err) }
 	spec := func(after []int, afterItems ...string) flow.SliceSpec {
 		return flow.SliceSpec{Title: "slice", Repo: "acme/app", Approvers: []string{"rev"}, After: after, AfterItems: afterItems}
 	}
@@ -54,14 +54,14 @@ func TestBoardAndListWorkShowTheBlockerChain(t *testing.T) {
 		}
 	}
 
-	p := startMCP(t, e.Deps(), mcpArgs("pat")...)
+	p := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("pat")...)
 	var work struct {
 		Slices []struct {
 			ID      string             `json:"id"`
 			Blocker *flow.SliceBlocker `json:"blocker"`
 		} `json:"slices"`
 	}
-	p.ok("list_work", nil, &work)
+	p.OK("list_work", nil, &work)
 	got := map[string]*flow.SliceBlocker{}
 	for _, sl := range work.Slices {
 		got[sl.ID] = sl.Blocker

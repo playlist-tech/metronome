@@ -52,8 +52,6 @@ func TestWorkstreamInheritCLI(t *testing.T) {
 	}
 }
 
-func intp(tier int) *int { return &tier }
-
 func TestHoldAskAfterCLI(t *testing.T) {
 	cfg := clienv.OperatedConfig()
 	cfg.WorkstreamDefaults.Review.HoldAskAfterSeconds = new(1800)
@@ -96,7 +94,7 @@ func TestGitHubMergedSendsPRIdentity(t *testing.T) {
 	e := clienv.NewEnv(t)
 	deps := e.Deps()
 	var calls int
-	deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	deps.HTTP = &http.Client{Transport: clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		if req.Method != http.MethodPost || req.URL.Path != "/v1/github/merged" {
 			t.Fatalf("unexpected request: %s %s", req.Method, req.URL)
@@ -340,9 +338,9 @@ func TestPlanGateFromTheCommandLine(t *testing.T) {
 		t.Fatal(out, code)
 	}
 	e.OK("pat", "backlog", "sync", "--workstream", "example", e.File("items.json", api.BacklogRequest{Items: []flow.BacklogItem{
-		{Ref: "ACME-1", Title: "Export", Owner: "pat", PredictedTier: intp(1)},
-		{Ref: "ACME-2", Title: "Import", Owner: "pat", PredictedTier: intp(1)},
-		{Ref: "ACME-3", Title: "Convert", Owner: "pat", PredictedTier: intp(1)},
+		{Ref: "ACME-1", Title: "Export", Owner: "pat", PredictedTier: clienv.Intp(1)},
+		{Ref: "ACME-2", Title: "Import", Owner: "pat", PredictedTier: clienv.Intp(1)},
+		{Ref: "ACME-3", Title: "Convert", Owner: "pat", PredictedTier: clienv.Intp(1)},
 	}}))
 	slices := e.File("plan.json", []flow.SliceSpec{{Title: "Convert CSV", Repo: "acme/app"}})
 	propose := func(itemID, runID string) {
@@ -639,20 +637,8 @@ func TestPrePlannedBacklogFromTheCommandLine(t *testing.T) {
 	}
 }
 
-func approvedItem(e *env, item flow.BacklogItem, slices []flow.SliceSpec) {
-	e.T.Helper()
-	e.OK("pat", "backlog", "sync", e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{item}}))
-	e.OK("agent", "plan", "start")
-	e.OK("agent", "plan", "propose", "I1", "--slices", e.File("slices.json", slices))
-	e.OK("pat", "plan", "approve", "I1")
-}
-
-func newBriefEnv(t *testing.T) *env {
-	return newBriefEnvWithClock(t, nil)
-}
-
 func TestAssignmentCommandsAndBoard(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	e.OK("operator", "workstream", "owners", "add", "default", "pat@example.com")
 	for _, args := range [][]string{{"assign", "I1"}, {"assign", "--runner", "platform"}, {"assign", "I1", "--runner", "\xff"}, {"unassign"}} {
 		if out, code := e.Run("pat", args...); code != 2 {
@@ -696,7 +682,7 @@ func TestAssignmentCommandsAndBoard(t *testing.T) {
 
 func TestHandoffCommands(t *testing.T) {
 	t.Setenv("METRONOME_RUNNER", "")
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	e.OK("pat", "next", "--runner", "laptop")
 	e.OK("pat", "backlog", "sync", e.File("other.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-2", Title: "Third runner's work", Owner: "pat"}}}))
 	e.OK("pat", "assign", "I2", "--runner", "third")
@@ -736,7 +722,7 @@ func TestHandoffCommands(t *testing.T) {
 }
 
 func TestHandoffResumeBriefs(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	e.OK("pat", "next", "--runner", "laptop")
 	e.OK("pat", "submit", "R1", "--branch", "feat/recorded")
 	e.OK("github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "7", "--head", "abc123")
@@ -774,7 +760,7 @@ func TestHandoffResumeBriefs(t *testing.T) {
 }
 
 func TestOwnerCommandAndBoard(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	for _, args := range [][]string{{"owner", "I1"}, {"owner", "I1", "sam", "lee"}, {"owner", "I1", "\xff"}} {
 		if out, code := e.Run("pat", args...); code != 2 {
 			t.Fatal(args, code, out)
@@ -795,20 +781,8 @@ func TestOwnerCommandAndBoard(t *testing.T) {
 	}
 }
 
-func newBriefEnvWithClock(t *testing.T, clock *clienv.RunClock) *env {
-	t.Helper()
-	e := clienv.NewEnvWithClock(t, store.NewMemory(), clock)
-	approvedItem(e, flow.BacklogItem{
-		Ref: "ACME-1", Title: "Add export", Intent: "Let customers download their data\nInclude all records", Owner: "pat", PredictedTier: intp(1),
-	}, []flow.SliceSpec{
-		{Title: "API endpoint", Repo: "acme/app", Criteria: []string{"GET /export returns CSV", "An empty account exports a header row\nNo data rows"}, Approvers: []string{"rev", "sam"}},
-		{Title: "Docs", Repo: "acme/docs"},
-	})
-	return e
-}
-
 func TestNextPrintsTheSliceBrief(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	out := e.OK("laptop", "next", "--runner", "laptop")
 	if !strings.HasPrefix(out, "run R1 claimed slice I1.1; lease until ") {
 		t.Fatalf("claim line:\n%s", out)
@@ -849,7 +823,7 @@ func TestItemDependencyBoardBriefAndReplay(t *testing.T) {
 	}
 	defer db.Close()
 	e := clienv.NewEnvWithStore(t, db)
-	items := []flow.BacklogItem{{Ref: "ACME-1", Title: "Library", Owner: "pat", PredictedTier: intp(2), Slices: []flow.SliceSpec{{Title: "Release", Repo: "acme/library", Approvers: []string{"rev"}}}}, {Ref: "ACME-2", Title: "Adopt library", Owner: "pat", After: []string{"ACME-1"}, Slices: []flow.SliceSpec{{Title: "Upgrade", Repo: "acme/app"}, {Title: "Docs", Repo: "acme/docs", AfterItems: []string{"ACME-1"}}}}}
+	items := []flow.BacklogItem{{Ref: "ACME-1", Title: "Library", Owner: "pat", PredictedTier: clienv.Intp(2), Slices: []flow.SliceSpec{{Title: "Release", Repo: "acme/library", Approvers: []string{"rev"}}}}, {Ref: "ACME-2", Title: "Adopt library", Owner: "pat", After: []string{"ACME-1"}, Slices: []flow.SliceSpec{{Title: "Upgrade", Repo: "acme/app"}, {Title: "Docs", Repo: "acme/docs", AfterItems: []string{"ACME-1"}}}}}
 	e.OK("pat", "backlog", "sync", e.File("backlog.json", api.BacklogRequest{Items: items}))
 	for _, id := range []string{"I1", "I2"} {
 		e.OK("pat", "plan", "start", id)
@@ -1001,7 +975,7 @@ func claimToken(e *env, actor, path, requestID string, body any) string {
 }
 
 func TestNextJSONPrintsTheBrief(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	start := time.Now()
 	out := e.OK("laptop", "next", "--runner", "laptop", "--json")
 	brief := decodeBrief(t, out)
@@ -1048,7 +1022,7 @@ func TestServedBriefMatchesReviewCommentsAndPrerequisites(t *testing.T) {
 	requireServedBrief(e, out, claimToken(e, "laptop", "/v1/claims", "review", api.ClaimRequest{RunnerID: "laptop"}))
 
 	e = clienv.NewEnv(t)
-	approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Labels: []string{"export"}, Criteria: []string{"Records exported"}},
+	clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Labels: []string{"export"}, Criteria: []string{"Records exported"}},
 		[]flow.SliceSpec{{Title: "Schema", Repo: "acme/app"}, {Title: "Backfill", Repo: "acme/app", Notes: "Run after the schema", After: []int{1}}})
 	e.OK("laptop", "next", "--runner", "laptop", "--slice", "I1.1")
 	e.OK("laptop", "submit", "R1", "--branch", "metronome/I1.1")
@@ -1066,7 +1040,7 @@ func TestServedBriefMatchesReviewCommentsAndPrerequisites(t *testing.T) {
 
 func TestReviewCommandsInTextAndServedBrief(t *testing.T) {
 	clock := clienv.NewRunClock()
-	e := newBriefEnvWithClock(t, clock)
+	e := clienv.NewBriefEnvWithClock(t, clock)
 	submittedBrief(e)
 	e.OK("github", "github", "checks", "--slice", "I1.1", "--head", "abc123", "--success")
 	e.OK("github", "github", "ready-for-review", "--slice", "I1.1")
@@ -1502,9 +1476,9 @@ func TestBoardHeldSlice(t *testing.T) {
 		t.Fatal(out)
 	}
 	checkView(board)
-	p := startMCP(t, e.Deps(), mcpArgs("pat", "--runner", "r2")...)
+	p := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("pat", "--runner", "r2")...)
 	var work api.Board
-	p.ok("list_work", map[string]any{"workstream": "default"}, &work)
+	p.OK("list_work", map[string]any{"workstream": "default"}, &work)
 	checkView(work)
 	e.OK("pat", "answer", hold, "go ahead")
 	out := e.OK("r2", "next", "--runner", "r2", "--slice", "I1.2", "--json")
@@ -1528,7 +1502,7 @@ func TestBoardHeldSliceWithTwoOwners(t *testing.T) {
 
 func TestNextIncludesLabels(t *testing.T) {
 	e := clienv.NewEnv(t)
-	approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Labelled item", Owner: "pat", Labels: []string{"Slow", "business", "slow"}}, []flow.SliceSpec{{Title: "example", Repo: "acme/app"}})
+	clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Labelled item", Owner: "pat", Labels: []string{"Slow", "business", "slow"}}, []flow.SliceSpec{{Title: "example", Repo: "acme/app"}})
 	args := []string{"--request-id", "claim", "next", "--runner", "laptop"}
 	out := e.OK("laptop", args...)
 	if !strings.Contains(out, "labels:    business, slow\n") {
@@ -1559,7 +1533,7 @@ func resumedBrief(e *env, requestID string, wantText ...string) map[string]any {
 }
 
 func TestNextResumesAnsweredAsk(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	e.OK("laptop", "next", "--runner", "laptop")
 	e.OK("laptop", "ask", "--run", "R1", "--type", "answer", "--question", "CSV or JSON?")
 	start := time.Now()
@@ -1602,7 +1576,7 @@ func TestForkPlanRequiresSeparateApprover(t *testing.T) {
 	cfg := clienv.OperatedConfig()
 	cfg.Forks = map[string]string{"acme/app": "example/app"}
 	e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
-	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "acme/app#1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}}})
+	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "acme/app#1", Title: "Example", Owner: "pat", PredictedTier: clienv.Intp(1)}}})
 	specs := e.File("slices.json", []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
 	e.OK("pat", "backlog", "sync", backlog)
 	e.OK("pat", "plan", "start")
@@ -1629,7 +1603,7 @@ func TestForkExecutionAndReworkBriefs(t *testing.T) {
 				cfg.Forks = map[string]string{"acme/app": pushRepo}
 			}
 			e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
-			approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Export", Repo: "acme/app"}})
+			clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", PredictedTier: clienv.Intp(1)}, []flow.SliceSpec{{Title: "Export", Repo: "acme/app"}})
 			check := func(requestID string) {
 				t.Helper()
 				args := []string{"--request-id", requestID, "next", "--runner", "laptop"}
@@ -1653,7 +1627,7 @@ func TestForkExecutionAndReworkBriefs(t *testing.T) {
 }
 
 func TestNextReworkAfterFailedChecks(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	want := submittedBrief(e)
 	e.OK("github", "github", "checks", "--slice", "I1.1", "--head", "abc123", "--failure")
 	want["reason"], want["rework_reason"], want["failed_head"] = "checks_failed", "checks_failed", "abc123"
@@ -1686,7 +1660,7 @@ func TestNextMergeReworkBrief(t *testing.T) {
 		{flow.ResumeChecksFailedAfterApproval, "checks failed after approval on abc123; the approval was withdrawn: fix the failure and push"},
 	} {
 		t.Run(test.reason, func(t *testing.T) {
-			e := newBriefEnv(t)
+			e := clienv.NewBriefEnv(t)
 			want := submittedBrief(e)
 			if test.reason == flow.ResumeChecksFailedAfterApproval {
 				e.OK("github", "github", "checks", "--slice", "I1.1", "--head", "abc123", "--success")
@@ -1708,7 +1682,7 @@ func TestNextMergeReworkBrief(t *testing.T) {
 }
 
 func TestNextReworkAfterChangeRequest(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	want := submittedBrief(e)
 	e.OK("github", "github", "checks", "--slice", "I1.1", "--head", "abc123", "--success")
 	e.OK("github", "github", "ready-for-review", "--slice", "I1.1")
@@ -1728,7 +1702,7 @@ func TestNextReworkAfterChangeRequest(t *testing.T) {
 
 func TestNextWithoutIntent(t *testing.T) {
 	e := clienv.NewEnv(t)
-	approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Add export", Owner: "pat"}, []flow.SliceSpec{{Title: "Docs", Repo: "acme/docs"}})
+	clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Add export", Owner: "pat"}, []flow.SliceSpec{{Title: "Docs", Repo: "acme/docs"}})
 	args := []string{"--request-id", "q1", "next", "--runner", "laptop"}
 	if out := e.OK("laptop", args...); !strings.Contains(out, "intent:    none given\n") {
 		t.Fatalf("next without intent:\n%s", out)
@@ -1753,7 +1727,7 @@ func TestNextFailsWithoutPartialBrief(t *testing.T) {
 		{"history read fails", "/v1/runs/R1/history", http.StatusServiceUnavailable, "unavailable", "unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newBriefEnv(t)
+			e := clienv.NewBriefEnv(t)
 			handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
 			e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet && r.URL.Path == tc.path {
@@ -1777,7 +1751,7 @@ func TestNextFailsWithoutPartialBrief(t *testing.T) {
 func TestOneItemThroughTheFlowFromTheCommandLine(t *testing.T) {
 	e := clienv.NewEnv(t)
 	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{
-		{Ref: "ACME-1", Title: "Add export", Owner: "pat", PredictedTier: intp(1)},
+		{Ref: "ACME-1", Title: "Add export", Owner: "pat", PredictedTier: clienv.Intp(1)},
 	}})
 	e.OK("pat", "backlog", "sync", backlog)
 	e.OK("agent", "plan", "start")
@@ -1821,7 +1795,7 @@ func TestOneItemThroughTheFlowFromTheCommandLine(t *testing.T) {
 
 func TestLowTierItemIsDoneAtMergeFromTheCommandLine(t *testing.T) {
 	e := clienv.NewEnv(t)
-	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Update docs", Owner: "pat", PredictedTier: intp(1)}}})
+	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Update docs", Owner: "pat", PredictedTier: clienv.Intp(1)}}})
 	e.OK("pat", "backlog", "sync", backlog)
 	e.OK("pat", "plan", "start")
 	slices := e.File("slices.json", []flow.SliceSpec{{Title: "Docs", Repo: "acme/app"}})
@@ -1859,7 +1833,7 @@ func TestInboxEscapedActor(t *testing.T) {
 
 func TestBoardShowsReviewReadNote(t *testing.T) {
 	e := clienv.NewEnv(t)
-	approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat"},
+	clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat"},
 		[]flow.SliceSpec{{Title: "Export", Repo: "acme/app"}})
 	e.OK("runner", "next", "--runner", "runner")
 	e.OK("runner", "submit", "R1", "--branch", "export")
@@ -1888,7 +1862,7 @@ func TestBoardShowsReviewReadNote(t *testing.T) {
 
 func TestBoardAndInboxShowMergeAsk(t *testing.T) {
 	e := clienv.NewEnv(t)
-	approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat"},
+	clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat"},
 		[]flow.SliceSpec{{Title: "Export", Repo: "acme/app"}})
 	e.OK("runner", "next", "--runner", "runner")
 	e.OK("runner", "submit", "R1", "--branch", "export")
@@ -2002,7 +1976,7 @@ func TestErrorsExitNonZeroWithTheirCode(t *testing.T) {
 }
 
 func TestTriageInTextAndServedBrief(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	submittedBrief(e)
 	e.OK("github", "github", "checks", "--slice", "I1.1", "--head", "abc123", "--success")
 	e.OK("github", "github", "ready-for-review", "--slice", "I1.1")

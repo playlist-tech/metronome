@@ -159,11 +159,12 @@ Use the Go version in `go.mod` for these minimal local checks:
   extended to include every package touched by the change.
 
 CI runs the full suite. Leave the Postgres-backed store tests, browser board tests, Windows build and
-`internal/cli` race suite to CI. Every CI job must be green before merge.
+`internal/cli` and `internal/climcp` race suites to CI. Every CI job must be green before merge.
 [README.md](README.md#developing) covers the board UI and browser tests.
 
-Command-line tests belong in `internal/cli`. Shared fixtures and the re-exec helper for those tests live in
-`internal/clitest` (and `internal/clitest/clienv` for the black-box environment); only test files may import them.
+Command-line tests belong in `internal/cli`, except black-box tests of `metronome mcp`, which belong in
+`internal/climcp`. Shared fixtures and the re-exec helper for those tests live in `internal/clitest` (and
+`internal/clitest/clienv` for the black-box environment and MCP client); only test files may import them.
 
 `go test` gives each package 10 minutes before it panics with `test timed out`. When a change adds tests or
 test setup to a large package such as `internal/cli`, check how long each package takes:

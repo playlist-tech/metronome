@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -59,7 +60,7 @@ func (c refusalCase) run(t *testing.T, message string) (*env, flow.Run) {
 		t.Fatalf("refused close exited 0: %s", out)
 	}
 	e.HTTP = real
-	run := runRecord(e, stage.runID)
+	run := clienv.RunRecord(e, stage.runID)
 	if !run.Closed {
 		t.Fatalf("refused run left open: %+v", run)
 	}
@@ -127,7 +128,7 @@ func TestNextRefineBriefCarriesThePreviousRefusal(t *testing.T) {
 }
 
 func TestRefineTextBriefStatesTheOwnerRule(t *testing.T) {
-	e := refineEnv(t, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: intp(1)})
+	e := refineEnv(t, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1)})
 	text := e.OK("refiner", "next", "--stage", "refine", "--runner", "laptop", "--item", "I1")
 	for _, want := range []string{"owner: pat\n", "owner rule: keep the owner as it is unless there is a reason to change it", "workstream role (collaborator, owner or operator)", "same form as the owner line above"} {
 		if !strings.Contains(text, want) {

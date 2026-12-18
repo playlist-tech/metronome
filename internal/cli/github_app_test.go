@@ -137,7 +137,7 @@ func TestGitHubAppManagerDiscovery(t *testing.T) {
 	scheduled["manager"].(map[string]any)["github_owner"] = "acme"
 	client, log := startManagerServe(t, ":memory:", scheduled)
 	var board api.Board
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return client.Get(t.Context(), "/v1/board?workstream=example", &board) == nil &&
 			len(configLoops(board)) == 1 && (configLoops(board)[0].State == "healthy" || configLoops(board)[0].State == "failing")
 	})
@@ -378,7 +378,7 @@ func TestGitHubAppRegisteredIntake(t *testing.T) {
 	client, _, _ := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "instance.json"), data, cli.Deps{})
 	for _, name := range []string{"reader", "writer"} {
 		runLoopCLI(t, client, 0, "source", "add", "default", name, "--command", name, "--every", "1h")
-		waitFor(t, func() bool {
+		clienv.WaitFor(t, func() bool {
 			_, err := os.Stat(filepath.Join(dir, name))
 			return err == nil
 		})
@@ -457,7 +457,7 @@ func TestGitHubPermissionsFlagValidation(t *testing.T) {
 
 func TestGitHubAppPoll(t *testing.T) {
 	e := clienv.NewEnv(t)
-	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "example", Owner: "pat", PredictedTier: intp(1)}}})
+	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "example", Owner: "pat", PredictedTier: clienv.Intp(1)}}})
 	e.OK("pat", "backlog", "sync", backlog)
 	e.OK("pat", "plan", "start")
 	slices := e.File("slices.json", []flow.SliceSpec{{Title: "example", Repo: "acme/app"}})
@@ -578,7 +578,7 @@ esac
 	defer stop()
 	client.Actor = "pat"
 	runLoopCLI(t, client, 0, "source", "add", "default", "incoming", "--command", "issues", "--every", "50ms", "--param", "repo=acme/app", "--param", "owner=pat", "--param", "comment_claims=write")
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		var board api.Board
 		return client.Get(t.Context(), "/v1/board", &board) == nil && len(board.Items) == 1
 	})
@@ -590,7 +590,7 @@ esac
 	}
 	runLoopCLI(t, client, 0, "plan", "approve", "I1", "--tier", "1")
 	runLoopCLI(t, client, 0, "next", "--runner", "team", "--slice", "I1.1")
-	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "claim")) })
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "claim")) })
 	stop()
 	if !slices.Contains(paths(), "/orgs/acme/installation") || strings.Contains(log.String(), "fixture-acme-") {
 		t.Fatal("incorrect discovery or credential leak", paths(), log.String())

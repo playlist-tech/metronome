@@ -112,11 +112,11 @@ func TestPairedCommentClaimsAcrossRounds(t *testing.T) {
 				ok(engine.IntakeSource(t.Context(), "operator", "", "default", "incoming", items))
 				ok(engine.StartPlan(t.Context(), "pat", "", "default", "I2"))
 				ok(engine.ProposePlan(t.Context(), "planner", "", "I2", []flow.SliceSpec{{Title: "Other work", Repo: "acme/app"}}, ""))
-				ok(engine.ApprovePlan(t.Context(), "pat", "", "I2", intp(1)))
+				ok(engine.ApprovePlan(t.Context(), "pat", "", "I2", clienv.Intp(1)))
 				ok(engine.StartPlan(t.Context(), "pat", "", "default", "I1"))
 				specs := []flow.SliceSpec{{Title: "First", Repo: "acme/app"}, {Title: "Second", Repo: "acme/app"}}
 				ok(engine.ProposePlan(t.Context(), "planner", "", "I1", specs, ""))
-				ok(engine.ApprovePlan(t.Context(), "pat", "", "I1", intp(1)))
+				ok(engine.ApprovePlan(t.Context(), "pat", "", "I1", clienv.Intp(1)))
 				skippedUnresolved := false
 				round := func() []flow.Transition {
 					t.Helper()

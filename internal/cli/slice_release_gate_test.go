@@ -24,7 +24,7 @@ type recordedPost struct {
 func recordPosts(e *env) *[]recordedPost {
 	var posts []recordedPost
 	next := e.HTTP.Transport
-	e.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	e.HTTP = &http.Client{Transport: clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.Method == http.MethodPost && req.Body != nil {
 			body, err := io.ReadAll(req.Body)
 			if err != nil {
@@ -126,7 +126,7 @@ func mergedMarkedSliceEnv(t *testing.T, tier int, slices ...flow.SliceSpec) *env
 	t.Helper()
 	e := clienv.NewEnvWithStore(t, sliceGateStore(t))
 	e.OK("operator", "workstream", "set", "default", "--land-before-dependents", "on")
-	item := flow.BacklogItem{Ref: "ACME-1", Title: "Publish", Owner: "pat", PredictedTier: intp(tier), Slices: slices}
+	item := flow.BacklogItem{Ref: "ACME-1", Title: "Publish", Owner: "pat", PredictedTier: clienv.Intp(tier), Slices: slices}
 	e.OK("pat", "backlog", "sync", e.File("gate-items.json", api.BacklogRequest{Items: []flow.BacklogItem{item}}))
 	e.OK("pat", "plan", "start", "I1")
 	e.OK("pat", "plan", "approve", "I1")
@@ -144,7 +144,7 @@ var publishThenConsume = []flow.SliceSpec{
 
 func TestListWorkNamesSliceReleaseWait(t *testing.T) {
 	e := mergedMarkedSliceEnv(t, 0, publishThenConsume...)
-	p := startMCP(t, e.Deps(), mcpArgs("pat", "--runner", "r2")...)
+	p := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("pat", "--runner", "r2")...)
 	var work struct {
 		Slices []struct {
 			ID       string   `json:"id"`
@@ -152,7 +152,7 @@ func TestListWorkNamesSliceReleaseWait(t *testing.T) {
 			WaitsFor []string `json:"waits_for"`
 		} `json:"slices"`
 	}
-	p.ok("list_work", map[string]any{"workstream": "default"}, &work)
+	p.OK("list_work", map[string]any{"workstream": "default"}, &work)
 	if len(work.Slices) != 1 || work.Slices[0].ID != "I1.2" || len(work.Slices[0].WaitsFor) != 1 || work.Slices[0].WaitsFor[0] != "release of I1.1" {
 		t.Fatalf("list_work slices = %+v", work.Slices)
 	}
@@ -162,7 +162,7 @@ func TestNextSliceReleaseBrief(t *testing.T) {
 	e := mergedMarkedSliceEnv(t, 0, publishThenConsume...)
 	var gets []string
 	next := e.HTTP.Transport
-	e.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	e.HTTP = &http.Client{Transport: clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.Method == http.MethodGet {
 			gets = append(gets, req.URL.RequestURI())
 		}
@@ -210,7 +210,7 @@ func TestPrepareFinishReleaseRefusesSliceWait(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := mergedMarkedSliceEnv(t, tc.tier, tc.specs...)
-			result := runItemWrite(t, e, "", itemWriteTest{tool: "finish_release", args: map[string]any{"item_id": "I1"}, noForm: true, conflict: true})
+			result := clienv.RunItemWrite(t, e, "", clienv.ItemWriteTest{Tool: "finish_release", Args: map[string]any{"item_id": "I1"}, NoForm: true, Conflict: true})
 			if text := result.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, "item I1 waits on the release of slice I1.1") {
 				t.Fatal(text)
 			}
