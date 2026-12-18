@@ -650,6 +650,11 @@ merge requirement.
     log and period give the same medians at any later time and after replay. It is open to exactly the readers of
     `/v1/board`: bearer readers, board sessions and anonymous readers when `anonymous_reads` is enabled. Run
     tokens cannot read it.
+    `metronome cycle-times [--workstream NAME] [--group NAME] [--label L] [--archived] [--start RFC3339]
+    [--end RFC3339] [--json]` (Decided 2026-12-18) returns this read and measures nothing itself: `--json` prints the
+    served report unchanged, so the same log and period give the same medians and the same excluded-PR counts
+    through the command and through the API. Without `--json` it prints a table of the medians per workstream, in
+    whole seconds and whole counts, and one line for each missing or unreadable event that excluded PRs.
 - Recurring findings (Default, not yet built): when the same reviewer-contract finding category appears on
   a second PR in the same repo within 30 days, /learn files a backlog item to add a rule, linter or check
   rather than another fix to the output. The item is `generated` for intent provenance.
