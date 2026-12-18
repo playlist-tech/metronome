@@ -692,7 +692,7 @@ func TestRolloutExposureAskClosedWithoutAnAnswerIsAskedAgainLater(t *testing.T) 
 				Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtRolloutStep), Environments: &[]string{"production"}, Confirm: new(true)}})
 			for _, f := range x.h.engFlags() {
 				if strings.Contains(f.Question, "Confirm feature_flag read") {
-					x.h.ok(x.h.eng.ResolveFlag(ctx(), "owner", "", f.ID, "no"))
+					x.h.ok(x.h.eng.ResolveFlag(ctx(), "pat", "", f.ID, "no"))
 				}
 			}
 			x.runReads()
@@ -758,10 +758,11 @@ func TestRolloutExposureAnswerFromAnotherContributorIsIgnoredAndTheAskStaysOpen(
 		t.Run(answer, func(t *testing.T) {
 			x, ask := timeOutExposureRollout(t)
 			h := x.h
-			_, err := h.eng.ResolveFlag(ctx(), "sam", "", ask.ID, answer)
-			if err == nil {
-				t.Fatalf("answer %q from another contributor was accepted", answer)
+			if ask.Answerer != flow.AnswererReleaseOwner {
+				t.Fatalf("deadline ask answerer = %q, want %q", ask.Answerer, flow.AnswererReleaseOwner)
 			}
+			_, err := h.eng.ResolveFlag(ctx(), "sam", "", ask.ID, answer)
+			wantCode(t, err, flow.CodeForbidden)
 			h.ok(h.eng.Tick(ctx()))
 			r := h.release("REL1")
 			if r.Phase != flow.RolloutExposure || len(r.Results) != 0 || r.ExposureFlag != ask.ID || h.openFlags() != 1 || len(rolloutExposureAsks(h)) != 1 {
@@ -905,19 +906,23 @@ func TestRolloutExposureReadStoppedByADeclinedConfirmIsNotReadAgain(t *testing.T
 			confirm = f
 		}
 	}
-	if confirm.ID == "" || confirm.Closed {
-		t.Fatalf("flags = %+v, want the open confirm ask of the step's read", h.engFlags())
+	if confirm.ID == "" || confirm.Closed || confirm.Answerer != flow.AnswererItemOwner {
+		t.Fatalf("flags = %+v, want the open confirm ask of the step's read answered by its item owner", h.engFlags())
 	}
-	h.ok(h.eng.ResolveFlag(ctx(), "owner", "", confirm.ID, "no"))
+	for _, who := range []string{"owner", "sam"} {
+		_, err := h.eng.ResolveFlag(ctx(), who, "", confirm.ID, "no")
+		wantCode(t, err, flow.CodeForbidden)
+	}
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", confirm.ID, "no"))
 	x.runReads()
 	x.wantWaiting("after the owner declined the read")
 	run := x.runs()["FF1"]
-	if run.Result == nil || run.Result.Succeeded() || !strings.Contains(run.Result.Summary, "declined by owner") {
+	if run.Result == nil || run.Result.Succeeded() || !strings.Contains(run.Result.Summary, "declined by pat") {
 		t.Fatalf("FF1 = %+v, want it stopped by the declined confirmation", run)
 	}
 	// A declined read goes straight to the deadline ask, without waiting for the deadline.
 	ask := rolloutExposureAsks(h)
-	if len(ask) != 1 || !strings.Contains(ask[0].Question, "declined by owner") {
+	if len(ask) != 1 || !strings.Contains(ask[0].Question, "declined by pat") {
 		t.Fatalf("asks = %+v, want the one deadline ask naming the decline", ask)
 	}
 	confirms := func() int {
@@ -1122,6 +1127,37 @@ func TestRolloutExposureReadOfAProjectThePlanNamedIsNotReadAgainstTheBoundProjec
 			if record := h.item("I1").FeatureFlag; record == nil || record.Project != "other" || record.State != "" || record.Action != "" {
 				t.Fatalf("a refused read changed the plan's record: %+v", record)
 			}
+		})
+	}
+}
+
+func TestRolloutExposureAnswerRetriedOrRepeatedAfterTheReleaseMovesOnIsReplayedOrAlreadyClosedWithSignIn(t *testing.T) {
+	for _, answer := range []string{"advance", "roll back"} {
+		t.Run(answer, func(t *testing.T) {
+			x, ask := timeOutExposureRollout(t)
+			h := x.h
+			h.cfg.SignIn = true
+			h.eng = h.reload()
+			first, err := h.eng.ResolveFlag(ctx(), "grace", "answer-1", ask.ID, answer)
+			h.ok(first, err)
+			h.ok(h.eng.Tick(ctx()))
+			if r := h.release("REL1"); r.ExposureFlag == ask.ID {
+				t.Fatalf("release still waits on ask %s after %q, want the tick to move it on", ask.ID, answer)
+			}
+			retried, err := h.eng.ResolveFlag(ctx(), "grace", "answer-1", ask.ID, answer)
+			h.ok(retried, err)
+			if len(retried.Events) != len(first.Events) {
+				t.Fatalf("retry events = %d, want the %d recorded for the original answer", len(retried.Events), len(first.Events))
+			}
+			for i := range first.Events {
+				if retried.Events[i].ID != first.Events[i].ID {
+					t.Fatalf("retry event %d = %s, want %s", i, retried.Events[i].ID, first.Events[i].ID)
+				}
+			}
+			_, err = h.eng.ResolveFlag(ctx(), "grace", "answer-2", ask.ID, answer)
+			wantCode(t, err, flow.CodeConflict)
+			_, err = h.eng.ResolveFlag(ctx(), "sam", "answer-3", ask.ID, answer)
+			wantCode(t, err, flow.CodeForbidden)
 		})
 	}
 }

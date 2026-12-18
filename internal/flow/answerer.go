@@ -1,0 +1,100 @@
+package flow
+
+import (
+	"fmt"
+	"slices"
+)
+
+// Answerer is who may answer an ask. The empty value is anyone with a workstream role on the ask's subject. An
+// instance operator can answer every ask.
+type Answerer string
+
+const (
+	AnswererWorkstreamRole Answerer = ""
+	AnswererItemOwner      Answerer = "item_owner"
+	AnswererReleaseOwner   Answerer = "release_owner"
+	AnswererOperator       Answerer = "operator"
+)
+
+// effectiveAnswerer is f's recorded answerer or, for an ask raised without one, the answerer its kind has always had.
+func (s *State) effectiveAnswerer(f *Flag) Answerer {
+	if f.Answerer != "" {
+		return f.Answerer
+	}
+	if it := s.Items[f.Subject.ID]; f.Subject.Kind == SubjectItem && it != nil && (it.ReleaseSignoff == f.ID || s.featureFlagConfirmAsk(f.ID)) {
+		return AnswererItemOwner
+	}
+	if s.featureFlagCleanupAsk(f.ID) {
+		return AnswererItemOwner
+	}
+	if s.rolloutExposureAskRelease(f.ID) != nil {
+		return AnswererReleaseOwner
+	}
+	return AnswererWorkstreamRole
+}
+
+// checkAnswerer decides who may answer f on every answer route.
+func (s *State) checkAnswerer(cfg Config, f *Flag, actor string) error {
+	if actor != "" && cfg.isOperator(actor) {
+		return nil
+	}
+	switch s.effectiveAnswerer(f) {
+	case AnswererWorkstreamRole:
+		if !cfg.SignIn || canAnswerAsk(s, cfg, f, actor) {
+			return nil
+		}
+		return fail(CodeForbidden, "answer requires the addressed person or a workstream collaborator, owner or operator")
+	case AnswererItemOwner:
+		_, it := s.waitSubject(f.Subject)
+		if canActAsItemOwner(s, cfg, it, actor) {
+			return nil
+		}
+		owner := ""
+		if it != nil {
+			owner = it.Owner
+		}
+		return fail(CodeForbidden, "%s requires the item owner with an active workstream role (%s) or an instance operator; it stays open", s.askLabel(f), owner)
+	case AnswererReleaseOwner:
+		r := s.rolloutExposureAskRelease(f.ID)
+		if r != nil && s.canAnswerRolloutExposure(r, cfg, actor) {
+			return nil
+		}
+		if r == nil && f.Closed && s.canAnswerClosedRolloutExposure(f, actor) {
+			return nil
+		}
+		if r == nil {
+			return fail(CodeForbidden, "%s requires its release owner or an instance operator; it stays open", s.askLabel(f))
+		}
+		return fail(CodeForbidden, "only release owner %s, a workstream owner or an instance operator can answer the exposure ask of release %s; it stays open", r.Owner, r.ID)
+	default:
+		return fail(CodeForbidden, "%s requires an instance operator; it stays open", s.askLabel(f))
+	}
+}
+
+// canAnswerClosedRolloutExposure is true for the release owner a closed exposure ask was addressed to, or a workstream owner.
+func (s *State) canAnswerClosedRolloutExposure(f *Flag, actor string) bool {
+	ws, _ := s.waitSubject(f.Subject)
+	w := s.Workstreams[ws]
+	return actor != "" && (actor == f.Owner || w != nil && slices.Contains(w.Owners, actor))
+}
+
+func (s *State) askLabel(f *Flag) string {
+	switch {
+	case f.Subject.Kind == SubjectItem && s.Items[f.Subject.ID] != nil && s.Items[f.Subject.ID].ReleaseSignoff == f.ID:
+		return fmt.Sprintf("release sign-off %s", f.ID)
+	case s.featureFlagConfirmAsk(f.ID):
+		return fmt.Sprintf("feature_flag confirmation %s", f.ID)
+	case s.featureFlagCleanupAsk(f.ID):
+		return fmt.Sprintf("feature_flag cleanup ask %s", f.ID)
+	}
+	return fmt.Sprintf("ask %s", f.ID)
+}
+
+func (s *State) featureFlagCleanupAsk(flagID string) bool {
+	for _, run := range s.FeatureFlagRuns {
+		if run.Cleanup != nil && run.Cleanup.DroppedAsk == flagID {
+			return true
+		}
+	}
+	return false
+}

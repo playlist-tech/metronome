@@ -733,7 +733,7 @@ func (e *Engine) ReportReleaseWithConfirmation(ctx context.Context, actor, reque
 		default:
 			report.Reason = ""
 			if it.needsRelease() {
-				flag.Ask = AskVerify
+				flag.Ask, flag.Answerer = AskVerify, AnswererItemOwner
 				flag.CriteriaRevision = it.CriteriaRevision
 				flag.Question = fmt.Sprintf("Release of %s reported: %s (%s). Answer %q to finish; other answers are refused.", it.ID, report.Summary, report.Evidence, SignoffAnswer)
 				flag.Question += fmt.Sprintf(" Criteria revision %d: %q", it.CriteriaRevision, it.Criteria)
