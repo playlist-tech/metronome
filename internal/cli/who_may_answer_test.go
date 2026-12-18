@@ -55,13 +55,13 @@ func TestInboxShowsWhoMayAnswer(t *testing.T) {
 		}
 	}
 
-	peer := startMCP(t, e.Deps(), mcpArgs("pat")...)
+	peer := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("pat")...)
 	var inbox struct {
 		Asks []map[string]any `json:"asks"`
 	}
-	peer.ok("my_inbox", nil, &inbox)
-	if peer.close() != 0 {
-		t.Fatal(peer.stderr.String())
+	peer.OK("my_inbox", nil, &inbox)
+	if peer.Close() != 0 {
+		t.Fatal(peer.Stderr.String())
 	}
 	got := map[string]string{}
 	for _, ask := range inbox.Asks {
@@ -121,13 +121,13 @@ func TestRefusedKindAsksAreNotLabelledAnyWorkstreamRole(t *testing.T) {
 		t.Fatalf("inbox has no row for %s:\n%s", approval, out)
 	}
 
-	peer := startMCP(t, e.Deps(), mcpArgs("pat")...)
+	peer := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("pat")...)
 	var inbox struct {
 		Asks []map[string]any `json:"asks"`
 	}
-	peer.ok("my_inbox", nil, &inbox)
-	if peer.close() != 0 {
-		t.Fatal(peer.stderr.String())
+	peer.OK("my_inbox", nil, &inbox)
+	if peer.Close() != 0 {
+		t.Fatal(peer.Stderr.String())
 	}
 	for _, ask := range inbox.Asks {
 		if ask["id"] == approval {
@@ -186,13 +186,13 @@ func TestRemoteTerminationHoldShowsItsResolvers(t *testing.T) {
 		t.Fatalf("inbox has no row for F90:\n%s", out)
 	}
 
-	peer := startMCP(t, e.Deps(), mcpArgs("pat")...)
+	peer := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("pat")...)
 	var inbox struct {
 		Asks []map[string]any `json:"asks"`
 	}
-	peer.ok("my_inbox", nil, &inbox)
-	if peer.close() != 0 {
-		t.Fatal(peer.stderr.String())
+	peer.OK("my_inbox", nil, &inbox)
+	if peer.Close() != 0 {
+		t.Fatal(peer.Stderr.String())
 	}
 	found = false
 	for _, ask := range inbox.Asks {
