@@ -117,9 +117,6 @@ func (p PartialFeatureFlagSettings) Check() (string, error) {
 	for _, action := range FeatureFlagActions {
 		settings := p.action(action)
 		prefix := "feature_flag." + string(action) + "."
-		if action == FeatureFlagCreate && settings.Enabled != nil && *settings.Enabled {
-			return prefix + "enabled", fail(CodeInvalid, "feature_flag create cannot be turned on: every flag Metronome creates must file a cleanup item under the feature_flag cleanup rule, which is not yet implemented; a later change enables it")
-		}
 		if at := settings.At; at != nil && *at != "" && !slices.Contains(featureFlagPointsFor(action), *at) && !slices.Contains(featureFlagStagePoints, *at) {
 			return prefix + "at", fail(CodeInvalid, "feature_flag %s at must be one of %s", action, strings.Join(featureFlagPointsFor(action), ", "))
 		}
@@ -218,6 +215,23 @@ func (ws *Workstream) featureFlagRefusal(provider string, request FeatureFlagReq
 		return fmt.Sprintf("feature_flag %s is not allowed in environment %q: the workstream lists %s", request.Action, request.Environment, strings.Join(action.Environments, ", "))
 	}
 	return ""
+}
+
+// featureFlagRunRequest returns the request a queued action sends now and featureFlagRefusal for it. An action whose
+// plan named no project takes the project bound to the workstream's provider at this moment; one whose plan named a
+// project is refused unless it is that bound project, so a declaration never redirects the provider elsewhere.
+func (ws *Workstream) featureFlagRunRequest(provider string, run FeatureFlagRun) (FeatureFlagRequest, string) {
+	request := run.Request
+	if refusal := ws.featureFlagRefusal(provider, request); refusal != "" {
+		return request, refusal
+	}
+	project := ws.featureFlagPublisher().Params["project"]
+	if !run.DeclaredProject {
+		request.Project = project
+	} else if request.Project != project {
+		return request, fmt.Sprintf("feature_flag project %q is not the project %q bound to this workstream's provider", request.Project, project)
+	}
+	return request, ""
 }
 
 type featureFlagRefused struct {

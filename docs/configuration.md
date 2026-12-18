@@ -1016,12 +1016,14 @@ for chart checks and image upgrades.
   Set it with `metronome workstream set NAME --release-deploy-auto-run-again true|false`; see
   [Choosing how a failed deploy continues](runners.md#choosing-how-a-failed-deploy-continues). Recording it is
   forward-only, like `slice_gate`.
-  Three settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
+  Four settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
   settings JSON while unset: `finish` (`deploy`, the default, or `release`) says whether items in a planned
   release finish on the item-level path or when their release is signed off; `rollout_person_tiers` (`none`,
   the default, `3`, `2_and_3` or `all`) names the release tiers at which a passing rollout step waits for the
   release owner to advance it; and `cleanup_soak` (a Go duration, `168h` by default) is how long after a rollout
-  completes its flag-cleanup item is filed. Recording any of them is forward-only, like `slice_gate`.
+  completes its flag-cleanup item is filed, and how long after a flag Metronome created is fully rolled out its
+  held cleanup item becomes ready. `cleanup_to_top` (off by default) puts such a held cleanup item at the top of
+  the Backlog when it becomes ready. Recording any of them is forward-only, like `slice_gate`.
 - `plan_gate`: optional plan approval policy, for example `{"approval":"human_from_tier","human_from_tier":2}`.
   `approval` can also be `always` or `never`; omit `human_from_tier` for those modes. With
   `human_from_tier` approval, the tier must be 1–3. Omitting `plan_gate` leaves the existing override alone.
@@ -2029,8 +2031,34 @@ summarised, or that was stopped because its `read.confirm` ask was declined or c
 and the ask was answered `wait` or closed, the ask is raised again an hour later. While the step waits, the
 release's `wake_at` is the next re-read, the deadline or the next ask, and the board shows it as `next check`. Turning the option off starts a waiting step's window at the next tick.
 
-`feature_flag.create.enabled` cannot be turned on yet: every flag Metronome creates must come with a cleanup item,
-and that cleanup rule is not in place. An action the workstream has left off, an environment it has not listed, a
+A plan may declare one feature flag, or none, beside its slices:
+
+```json
+{"slices": [{"title": "Checkout", "repo": "acme/app"}], "feature_flag": {"key": "new-checkout", "project": "web", "owner": "pat"}}
+```
+
+`key` is required and `owner` defaults to the item owner. `project` is recorded only when the plan names one;
+otherwise each action takes the provider's `project` param when it runs, so changing that param does not
+break actions already queued. An action whose plan named a project other than the provider's bound `project`
+param when it runs is refused before the provider is called. With sign-in on, the plan gate approves a plan that declares a flag only when its
+proposer is the item owner or an instance operator; otherwise the plan waits for a person, and its approval ask
+names the flag's key, project and owner. When the plan is approved, the flag is recorded on the item as a
+`feature_flag_recorded` event; recording the same key again keeps its known state and link. A planned release
+shows the flag of its first current member that has one, worked out each time it is read. Each done action on
+that key updates the recorded `state` and `link`, with who reported it and when. The record appears as `feature_flag` in `/v1/board`, `/v1/releases`, every brief's `item`,
+`metronome board`, `metronome status ITEM` and MCP `list_work`; it is absent when no flag is recorded. An item
+with no rollout `flag` uses the recorded key for its actions. See SPEC.md, "feature_flag record".
+
+Every flag a `create` action creates files one held cleanup item in the Backlog straight away, and no setting turns
+that off, unless the key already has a cleanup item that is not done or dropped. The item stays shelved until the
+flag is fully rolled out and `release.cleanup_soak` has passed. Fully rolled out is the earliest signal after the
+create: its planned release finishes its rollout, a `production` `read` reports `everyone` or `100%` (a later read of any other state resets the wait), or the owner
+or an instance operator says so with `POST /v1/items/ITEM/feature-flag-rolled-out`. `release.cleanup_to_top`
+puts it at the top of the Backlog when it becomes ready. If the work is dropped or its release abandoned first,
+the owner gets one ask: answer `clean up now` (counted only from the owner or an operator), or anything else to keep the flag and leave the item on hold. See
+SPEC.md, "feature_flag cleanup lifecycle".
+
+An action the workstream has left off, an environment it has not listed, a
 request naming no environment, or a provider it has not bound is refused before the provider is called and
 recorded as a `feature_flag_refused` event.
 

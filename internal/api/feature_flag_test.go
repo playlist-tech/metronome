@@ -23,9 +23,12 @@ func TestWorkstreamFeatureFlagRoute(t *testing.T) {
 	if err := client.Post(t.Context(), path, "", map[string]any{"change": map[string]any{"enabld": true}}, nil); !asStatus(err, &status) || status.Code != http.StatusBadRequest {
 		t.Fatalf("unknown field: %v", err)
 	}
-	create := map[string]any{"create": map[string]any{"enabled": true, "at": "plan_approved"}}
-	if err := client.Post(t.Context(), path, "", create, nil); !asStatus(err, &status) || status.Code != http.StatusBadRequest || !strings.Contains(err.Error(), "cleanup rule") {
+	create := map[string]any{"create": map[string]any{"enabled": true, "at": "plan_approved", "environments": []string{"staging"}}}
+	if err := client.Post(t.Context(), path, "", create, &result); err != nil || len(result.Events) != 1 {
 		t.Fatalf("create: %v", err)
+	}
+	if err := client.Post(t.Context(), "/v1/items/I9/feature-flag-rolled-out", "", map[string]any{}, nil); !asStatus(err, &status) || status.Code != http.StatusNotFound || !strings.Contains(err.Error(), "feature_flag cleanup item") {
+		t.Fatalf("rolled out on an unknown item: %v", err)
 	}
 	stranger := api.Client{BaseURL: server.URL, HTTP: server.Client(), Actor: "stranger"}
 	if err := stranger.Post(t.Context(), path, "", change, nil); !asStatus(err, &status) || status.Code != http.StatusForbidden {

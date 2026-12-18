@@ -1635,11 +1635,11 @@ func TestFeatureFlagDefaultsConfig(t *testing.T) {
 	}
 	issues := &validation.Issues{All: true}
 	cfg.Check(body, issues)
-	if len(issues.List) != 1 || issues.List[0].Path != "workstream_defaults.feature_flag.create.enabled" || !strings.Contains(issues.List[0].Err.Error(), "cleanup rule") {
-		t.Fatalf("config check accepted feature_flag create: %+v", issues.List)
+	if len(issues.List) != 0 {
+		t.Fatalf("config check refused feature_flag create: %+v", issues.List)
 	}
-	if _, err := ParseWith(body); err == nil || !strings.Contains(err.Error(), "cleanup rule") {
-		t.Fatal("startup accepted feature_flag create", err)
+	if _, err := ParseWith(body); err != nil {
+		t.Fatal("startup refused feature_flag create", err)
 	}
 	body = []byte(`{"version":1,"actor":"example","workstream_defaults":{"feature_flag":{"change":{"enabled":true,"at":"release_finished","environments":["staging"]}}}}`)
 	parsed, err := ParseWith(body)

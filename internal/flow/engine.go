@@ -656,6 +656,8 @@ type decider struct {
 	rolloutSlotTaken    map[string]bool
 	releaseSlotTaken    map[string]bool
 	proposedReleases    map[string]*ReleaseChoice
+	planFeatureFlags    map[string]*FeatureFlagDeclaration
+	featureFlagRecords  map[string]FeatureFlagDeclaration
 	releaseFinished     map[string]bool
 	runToken            string
 	runGrant            RunGrant
