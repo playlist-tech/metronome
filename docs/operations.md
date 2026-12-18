@@ -181,19 +181,24 @@ also forward-only: an older binary that predates these settings fails replay wit
 error once any workstream sets, inherits, or pins either list in the instance file. To roll back across that
 event boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary.
 
-A `workstream_review_set` event that owns `review.promotion_failures` or `review.promotion_failure_ask_after` is
-also forward-only: a binary older than the release that added them (up to and including c22b99c, which has
-neither) fails replay with an "invalid owned setting" error once any workstream sets or inherits either
-setting, or an instance file pins it, and the service does not start. The events that record and clear a
-slice's promotion failure, written when `review.promotion_failures` is `record` or `ask`, are also unknown to
-such a binary, which fails replay with an "unknown event type" error and cannot serve as a standby reader of
-that log. Setting `review.promotion_failures` to `ask` adds a third value and a new ask type. The tick then
-raises a `flag_raised` event with ask type `promotion` once a record is older than
-`review.promotion_failure_ask_after`, and the slice's promotion-failure record carries an `ask_id` naming that
-ask. An older binary replays the `promotion` ask without failing but does not know the type: it treats the
-ask as an ordinary one and does not refuse an answer to it, where the current binary refuses every answer
-route and closes the ask itself when the record clears. Take a backup before turning either setting on, and
-upgrade standby readers before the writer. To roll back across any of these boundaries, stop the upgraded
+A `workstream_review_set` event that owns `review.promotion_failures` is also forward-only: a binary older than
+c22b99c (#681, which added the setting) fails replay with an "invalid owned setting" error once any workstream
+sets or inherits it, or an instance file pins it, and the service does not start. The events that record and
+clear a slice's promotion failure, written when `review.promotion_failures` is `record` or `ask`, came in with
+the same release and are unknown to such a binary, which fails replay with an "unknown event type" error and
+cannot serve as a standby reader of that log.
+
+This release adds a second boundary. `review.promotion_failure_ask_after`, the `ask` value of
+`review.promotion_failures`, the `promotion` ask type on `flag_raised` and `ask_id` on the slice's
+promotion-failure record are new, so a binary up to and including c22b99c is on the wrong side of it. It fails
+replay with an "invalid owned setting" error once any workstream sets or inherits
+`review.promotion_failure_ask_after`, or an instance file pins it, and the service does not start. Setting
+`review.promotion_failures` to `ask` makes the tick raise a `flag_raised` event with ask type `promotion` once a
+record is older than `review.promotion_failure_ask_after`, and the record carries an `ask_id` naming that ask. A
+binary up to and including c22b99c replays the `promotion` ask without failing but does not know the type: it
+treats the ask as an ordinary one, does not refuse an answer to it and ignores `ask_id`, where the current binary
+refuses every answer route and closes the ask itself when the record clears. Take a backup before turning either
+setting on, and upgrade standby readers before the writer. To roll back across either boundary, stop the upgraded
 service, restore a pre-upgrade backup, and start the older binary, losing subsequent writes. Turning
 `review.promotion_failures` back to `off` stops new records and asks but does not make the existing log
 replayable on an older binary.
