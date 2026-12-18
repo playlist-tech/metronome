@@ -219,10 +219,13 @@ merge requirement.
   forward-only `plan_refused {run_id, item_id, message}` event carrying the refusal message, redacted and bounded
   like an automatic give-up reason (one line, at most 500 bytes), and the run holds it as `Run.InvalidPlan`. A
   refusal of the proposal's release choice (for example a release tagging a slice the plan lacks), its decisions
-  or its feature_flag is not plan content and records nothing. Retrying the same request ID returns the same
-  refusal. A hand proposal has no run and records nothing. `Item.InvalidPlanStreak` counts consecutive planning
-  runs on the item that closed carrying that fact; a `proposed` close resets it, and any other close (released,
-  lease expired, a runner give-up, a refusal of decisions, release or feature_flag) neither adds to nor resets it.
+  or its feature_flag is not plan content and records nothing. The refusal is recorded under a fresh event ID and
+  is not bound to the caller's request ID, so re-sending under the same request ID validates the proposal again: a
+  still-invalid plan is refused again and a corrected plan is accepted, while a repeat of the refusal the run
+  already holds records no new event. A hand proposal has no run and records nothing. `Item.InvalidPlanStreak`
+  counts consecutive planning runs on the item that closed carrying that fact; a `proposed` close resets it, and
+  any other close (released, lease expired, a runner give-up, a refusal of decisions, release or feature_flag)
+  neither adds to nor resets it.
   The fact is never inferred from `give_up_reason` text, so logs written before it replay with no fact and a zero
   streak. Nothing holds or stops work on the streak yet.
 - A proposal can carry up to 10 open decisions alongside its slices. Each has a question, an assumed answer,
