@@ -75,6 +75,7 @@ func TestAskAnswererAdmitsOnlyTheRecordedAnswererAndOperators(t *testing.T) {
 		{"any workstream role", AnswererWorkstreamRole, "pat", []string{"sam", "pat", "lead", "op"}, []string{"visitor"}},
 		{"item owner", AnswererItemOwner, "pat", []string{"pat", "op"}, []string{"sam", "rel", "lead", "visitor"}},
 		{"release owner", AnswererReleaseOwner, "rel", []string{"rel", "lead", "op"}, []string{"sam", "pat", "visitor"}},
+		{"workstream owner", AnswererWorkstreamOwner, "pat", []string{"pat", "lead", "op"}, []string{"sam", "rel", "visitor"}},
 		{"operator", AnswererOperator, "pat", []string{"op"}, []string{"pat", "sam", "lead"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -399,6 +399,7 @@ func TestPlanHoldAskIsAnsweredOnlyByTheItemOwner(t *testing.T) {
 	if ask.Answerer != flow.AnswererItemOwner {
 		t.Fatalf("hold ask answerer = %q, want %q", ask.Answerer, flow.AnswererItemOwner)
 	}
+	h.ok(h.eng.AddCollaborator(ctx(), "operator", "", flow.DefaultWorkstream, "sam"))
 	for _, actor := range []string{"sam", "planner"} {
 		if _, err := h.eng.ResolveFlag(ctx(), actor, "", ask.ID, "Use acme/app only."); flow.CodeOf(err) != flow.CodeForbidden {
 			t.Fatalf("%s answering the hold ask = %v, want forbidden", actor, err)

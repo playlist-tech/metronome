@@ -232,8 +232,9 @@ binary, losing subsequent writes.
 event type" error, and an older standby reader cannot take over a log containing it. No setting turns it on: the
 engine writes it, right after the `flag_raised` answer ask to the item owner, in the commit that closes the third
 consecutive planning run on an item carrying `invalid_plan`. Applying it sets the item's `plan_hold` and frees its
-Plan slot; the ask is raised with the existing `answerer: item_owner` field of `flag_raised`, so no further event type
-is added; answering the ask lifts the hold, resets `invalid_plan_streak` and stores the answer as the item's
+Plan slot; the ask is raised with the existing `answerer` field of `flag_raised`, `item_owner` for an owned item and `workstream_owner`
+for an ownerless one, so no further event type is added and a binary that does not know `workstream_owner` replays the
+log unchanged and treats that ask's answerer as operator-only; answering the ask lifts the hold, resets `invalid_plan_streak` and stores the answer as the item's
 `plan_guidance`, which the next planning brief carries as owner guidance. Logs written before it replay to the same
 state: an item whose streak already reached 3 under the earlier binary is not held, and no ask is raised on replay or
 by the tick. Take a backup and upgrade standby readers before upgrading the writer. To roll back across that event
@@ -1446,7 +1447,7 @@ the previous binary did.
 ## Recorded ask answerers and rollback
 
 `flag_raised` has an optional `answerer` field that records who may answer an ask (see
-[SPEC.md section 5](../SPEC.md#5-humans-in-the-loop)): `item_owner`, `release_owner` or `operator`, or absent for
+[SPEC.md section 5](../SPEC.md#5-humans-in-the-loop)): `item_owner`, `release_owner`, `workstream_owner` or `operator`, or absent for
 anyone with a workstream role. It is additive and omitted when absent, and no event type is added. An event log
 written before it replays to byte-identical state, because an ask without the field has its answerer worked out
 from its kind when it is answered, and nothing is stored for it.

@@ -2137,7 +2137,8 @@ is neutral as above.
 
 When the third consecutive such run on an item closes, the service holds that item's planning: it raises one
 `answer` ask to the item owner naming the last refusal message and records `plan_held`. The held item gives up its
-Plan slot and no planning claim takes it, so dispatch moves on to other items. Only the item owner or an instance operator can answer it, and the answer must pass the checks a send-back reason
+Plan slot and no planning claim takes it, so dispatch moves on to other items. Only the item owner or an instance operator can answer it. For an item with no owner the ask goes to the
+lowest-sorted workstream owner, and that owner, any other workstream owner or an instance operator can answer it. The answer must pass the checks a send-back reason
 passes (at most 4000 characters, no control characters, no run token). Answering lifts the hold and
 resets the streak; an answer given after a hand proposal made while the item was held lifts the hold but is not
 kept as guidance. The next planning brief carries the answer as `history.send_back_reason` with

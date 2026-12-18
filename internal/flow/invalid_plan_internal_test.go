@@ -3,6 +3,7 @@ package flow
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -67,5 +68,77 @@ func TestInvalidPlanHoldKeepsPlanSlotWhileRemoteRunPending(t *testing.T) {
 		if remote && s.Items[it.ID].InvalidPlanStreak != InvalidPlanHoldThreshold {
 			t.Fatalf("streak = %d, want the refused run counted", s.Items[it.ID].InvalidPlanStreak)
 		}
+	}
+}
+
+func ownerlessHoldEngine(t *testing.T, workstreamOwners []string) (*Engine, *Flag) {
+	t.Helper()
+	cfg := DefaultConfig()
+	cfg.Operators = []string{"op"}
+	eng, err := NewEngine(t.Context(), cfg, &holdTestStore{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.state.Workstreams[DefaultWorkstream] = &Workstream{Name: DefaultWorkstream, Owners: workstreamOwners, Collaborators: []string{"sam"}}
+	eng.state.Items["I1"] = &Item{ID: "I1", Workstream: DefaultWorkstream, Status: ItemPlanning, PredictedTier: 2, PlanRunID: "R1", HoldsPlan: true,
+		InvalidPlanStreak: InvalidPlanHoldThreshold - 1}
+	eng.state.Runs["R1"] = &Run{ID: "R1", Stage: "plan", ItemID: "I1", LeaseUntil: time.Now().Add(-time.Hour), InvalidPlan: "bad plan"}
+	if _, err := eng.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	it := eng.state.Items["I1"]
+	if it.PlanHold == nil {
+		t.Fatalf("item not held: %+v", it)
+	}
+	return eng, eng.state.Flags[it.PlanHold.FlagID]
+}
+
+func TestOwnerlessPlanHoldAskIsAnsweredByTheAddressedWorkstreamOwner(t *testing.T) {
+	eng, ask := ownerlessHoldEngine(t, []string{"zoe", "lead"})
+	if ask.Owner != "lead" || ask.Answerer != AnswererWorkstreamOwner {
+		t.Fatalf("hold ask owner = %q answerer = %q, want lead and %q", ask.Owner, ask.Answerer, AnswererWorkstreamOwner)
+	}
+	for _, actor := range []string{"sam", "planner"} {
+		if _, err := eng.ResolveFlag(t.Context(), actor, "", ask.ID, "Use acme/app only."); CodeOf(err) != CodeForbidden {
+			t.Fatalf("%s answering the ownerless hold ask = %v, want forbidden", actor, err)
+		}
+		if it := eng.state.Items["I1"]; it.PlanHold == nil || it.PlanGuidance != "" {
+			t.Fatalf("refused answer changed the item: %+v", it)
+		}
+	}
+	if _, err := eng.ResolveFlag(t.Context(), "lead", "", ask.ID, "Use acme/app only."); err != nil {
+		t.Fatalf("addressed workstream owner answering = %v", err)
+	}
+	if it := eng.state.Items["I1"]; it.PlanHold != nil || it.InvalidPlanStreak != 0 || it.PlanGuidance != "Use acme/app only." {
+		t.Fatalf("item after the answer = %+v", it)
+	}
+}
+
+func TestOwnerlessPlanHoldAskIsAnsweredByAnotherWorkstreamOwnerOrAnOperator(t *testing.T) {
+	for _, actor := range []string{"zoe", "op"} {
+		t.Run(actor, func(t *testing.T) {
+			eng, ask := ownerlessHoldEngine(t, []string{"zoe", "lead"})
+			if _, err := eng.ResolveFlag(t.Context(), actor, "", ask.ID, "Use acme/app only."); err != nil {
+				t.Fatalf("%s answering = %v", actor, err)
+			}
+			if it := eng.state.Items["I1"]; it.PlanHold != nil || it.InvalidPlanStreak != 0 || it.PlanGuidance != "Use acme/app only." {
+				t.Fatalf("item after the answer = %+v", it)
+			}
+		})
+	}
+}
+
+func TestOwnerlessPlanHoldRefusalNamesTheAddressedWorkstreamOwner(t *testing.T) {
+	eng, ask := ownerlessHoldEngine(t, []string{"zoe", "lead"})
+	err := eng.state.checkAnswerer(eng.cfg, ask, "sam")
+	if CodeOf(err) != CodeForbidden || err == nil || !strings.Contains(err.Error(), "addressed workstream owner lead") || !strings.Contains(err.Error(), "it stays open") {
+		t.Fatalf("refusal = %v, want it to name the addressed workstream owner lead", err)
+	}
+}
+
+func TestOwnerlessPlanHoldWithoutWorkstreamOwnersKeepsTheItemOwnerAnswerer(t *testing.T) {
+	_, ask := ownerlessHoldEngine(t, nil)
+	if ask.Owner != "" || ask.Answerer != AnswererItemOwner {
+		t.Fatalf("hold ask owner = %q answerer = %q, want no owner and %q", ask.Owner, ask.Answerer, AnswererItemOwner)
 	}
 }

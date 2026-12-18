@@ -10,10 +10,11 @@ import (
 type Answerer string
 
 const (
-	AnswererWorkstreamRole Answerer = ""
-	AnswererItemOwner      Answerer = "item_owner"
-	AnswererReleaseOwner   Answerer = "release_owner"
-	AnswererOperator       Answerer = "operator"
+	AnswererWorkstreamRole  Answerer = ""
+	AnswererItemOwner       Answerer = "item_owner"
+	AnswererReleaseOwner    Answerer = "release_owner"
+	AnswererWorkstreamOwner Answerer = "workstream_owner"
+	AnswererOperator        Answerer = "operator"
 )
 
 // effectiveAnswerer is f's recorded answerer or, for an ask raised without one, the answerer its kind has always had.
@@ -66,6 +67,11 @@ func (s *State) checkAnswerer(cfg Config, f *Flag, actor string) error {
 			return fail(CodeForbidden, "%s requires its release owner or an instance operator; it stays open", s.askLabel(f))
 		}
 		return fail(CodeForbidden, "only release owner %s, a workstream owner or an instance operator can answer the exposure ask of release %s; it stays open", r.Owner, r.ID)
+	case AnswererWorkstreamOwner:
+		if s.canAnswerAsAddressedWorkstreamOwner(f, actor) {
+			return nil
+		}
+		return fail(CodeForbidden, "%s requires the addressed workstream owner %s, a workstream owner or an instance operator; it stays open", s.askLabel(f), f.Owner)
 	default:
 		return fail(CodeForbidden, "%s requires an instance operator; it stays open", s.askLabel(f))
 	}
@@ -73,6 +79,11 @@ func (s *State) checkAnswerer(cfg Config, f *Flag, actor string) error {
 
 // canAnswerClosedRolloutExposure is true for the release owner a closed exposure ask was addressed to, or a workstream owner.
 func (s *State) canAnswerClosedRolloutExposure(f *Flag, actor string) bool {
+	return s.canAnswerAsAddressedWorkstreamOwner(f, actor)
+}
+
+// canAnswerAsAddressedWorkstreamOwner is true for the owner an ask was addressed to, or a workstream owner of its subject.
+func (s *State) canAnswerAsAddressedWorkstreamOwner(f *Flag, actor string) bool {
 	ws, _ := s.waitSubject(f.Subject)
 	w := s.Workstreams[ws]
 	return actor != "" && (actor == f.Owner || w != nil && slices.Contains(w.Owners, actor))
