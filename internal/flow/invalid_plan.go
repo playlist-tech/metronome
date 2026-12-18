@@ -15,6 +15,8 @@ const (
 	EvPlanHeld    = "plan_held"
 
 	InvalidPlanHoldThreshold = 3
+
+	PlanHoldLiftedAnswer = "planning hold lifted without guidance"
 )
 
 type planHeld struct {
@@ -166,7 +168,8 @@ func (d *decider) itemLeavesPlanning(itemID string) bool {
 
 func invalidPlanHoldQuestion(itemID string, runs int, runID, message string) string {
 	return fmt.Sprintf("Planning for item %s is held: the tracker refused the proposed plan as invalid in %d planning runs in a row. "+
-		"Last refusal (run %s): %s. Answer with guidance for the next planning run; answering lifts the hold.", itemID, runs, runID, message)
+		"Last refusal (run %s): %s. Answer with guidance for the next planning run; answering lifts the hold. "+
+		"To lift it without guidance run metronome plan lift %s, or drop the plan with metronome plan drop %s.", itemID, runs, runID, message, itemID, itemID)
 }
 
 func (s *State) applyPlanHeld(e Event) error {
@@ -217,4 +220,27 @@ func (s *State) checkPlanHoldAnswer(f *Flag, answer string) error {
 		return nil
 	}
 	return validateSendBackReason(answer)
+}
+
+func (e *Engine) LiftPlanHold(ctx context.Context, actor, requestID, itemID string) (Result, error) {
+	ctx = e.requirePermission(ctx, "contribute", Subject{Kind: SubjectItem, ID: itemID}, "")
+	return e.execute(ctx, actor, requestID, func(d *decider) error {
+		it := d.s.Items[itemID]
+		if it == nil {
+			return errUnknown("item", itemID)
+		}
+		if it.PlanHold == nil {
+			return fail(CodeConflict, "item %s is %s and its planning is not held", it.ID, it.Status)
+		}
+		f := d.s.Flags[it.PlanHold.FlagID]
+		if f == nil || f.Closed {
+			return fail(CodeConflict, "item %s is held on ask %s, which is not open", it.ID, it.PlanHold.FlagID)
+		}
+		if err := d.s.checkAnswerer(d.cfg, f, d.actor); err != nil {
+			return fail(CodeForbidden, "lifting the planning hold on item %s requires the item owner with an active workstream role (%s) or an instance operator; it stays held", it.ID, it.Owner)
+		}
+		d.markClosed(f.ID)
+		d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: PlanHoldLiftedAnswer + " by " + d.actor, Resolution: flagClosedWithoutAnswer})
+		return nil
+	})
 }

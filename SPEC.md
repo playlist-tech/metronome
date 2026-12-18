@@ -2111,6 +2111,20 @@ for replanning, not active answers on the board or in MCP; this history retires 
   `send_backs` and the item's own `send_back_reason` are unchanged. The guidance stays in every later planning
   brief until a proposal is accepted. A lifted item claims a Plan slot again when it is next claimed, and waits
   with `no_capacity` while Plan is full.
+  The item owner or an instance operator can also lift the hold without guidance with `metronome plan lift ITEM`
+  (`POST /v1/items/{id}/plan/lift`). It closes the hold ask unanswered with the existing `flag_resolved` event
+  (`resolution: closed_without_answer`, answer `planning hold lifted without guidance by ACTOR`), so no event type
+  is added. The hold lifts and the streak resets as for an answer, but nothing is stored as guidance: the next
+  planning brief carries the item's own `send_back_reason` and `send_backs` unchanged with no `owner_guidance`, and
+  no refusal text takes the send-back reason's place. A run token is refused (`forbidden`), another actor is
+  refused as `forbidden` while the hold stays, and an item that is not held is refused as `conflict`.
+  `metronome plan drop ITEM` on a held item (owner, operator or another workstream contributor, as for any plan
+  drop; never a run token) closes the hold ask as `plan dropped` in the same commit and ends the hold: the dropped
+  item keeps no `plan_hold`, streak or guidance and leaves no open ask.
+  `metronome status ITEM` and `--json` (`plan_hold` with `held_at`, `run_id`, `last_refusal`, the open `ask` and
+  how long it has `waited`), the board's item card, `metronome board`, `metronome inbox` (`(planning held)`) and
+  MCP `my_inbox` (`planning_held: true` with `last_refusal`) show a held planning item, its last refusal and the
+  waiting ask. Board and inbox flags carry a derived `plan_hold: true` while they hold an item's planning.
 - Test fails: returns to Execute on the same slice, which keeps its Execute slot and its Review reservation. Automatic.
   A slice waiting for rework after failed checks returns to review when the same head turns green on a rerun.
   A rework run for failed checks that ends with no new commit while that head is still red is not offered again
@@ -2473,7 +2487,10 @@ Humans are a flag and an inbox, not a stage.
   next run's brief carries that question and what lifted the hold (section 4). The same applies to an answer ask
   raised while an item is planning or amending, which frees the Plan slot and holds the planning or amend work
   until it is answered or closed by a criteria or plan change. The ask raised by an invalid-plan hold (section 4) has no
-  timeout: it is never parked, and it holds the item's planning until the owner answers it or it is closed. Asks on a deploying item have none. A GitHub review ask is an automatic,
+  timeout: it is never parked, and it holds the item's planning until the owner answers it or it is closed. The item
+  owner or an instance operator can close it without guidance with `metronome plan lift ITEM`, and dropping the plan
+  closes it too; a run token can do neither. The inbox marks it `(planning held)` and `my_inbox` marks it
+  `planning_held` with the last refusal. Asks on a deploying item have none. A GitHub review ask is an automatic,
   non-answerable notice to the item owner (or the configured fallbacks for an ownerless item). It requires
   green checks and complete current-head readiness evidence and exists only while that PR is in review.
   A mergeable `UNSTABLE` PR is ready for human review only when a complete read proves that at least one

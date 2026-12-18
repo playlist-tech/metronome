@@ -691,6 +691,7 @@ type Flag struct {
 	Reminders               int                   `json:"reminders,omitempty"`
 	EscalatedAt             time.Time             `json:"escalated_at,omitzero"`
 	ParkedAt                time.Time             `json:"parked_at,omitzero"`
+	PlanHold                bool                  `json:"plan_hold,omitempty"`
 	Retry                   *FlagRetry            `json:"retry,omitempty"`
 	raisedBasis             askBasis
 }
