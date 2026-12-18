@@ -1,4 +1,4 @@
-package cli_test
+package cliconnect_test
 
 import (
 	"bytes"
