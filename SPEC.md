@@ -213,6 +213,23 @@ merge requirement.
   with authored slices exactly as `plan start` would, recorded as a `plan_started` event by `metronome` with reason `plan_auto_start`. It never
   starts an item with an open ask, an item assigned to a runner, an item naming PRs, a `started` item, an item
   whose owner lacks a workstream role under sign-in, or anything while Plan is full.
+- Invalid-plan refusals are stored facts. When the tracker refuses a proposal sent through an open planning run
+  as invalid plan content (no slices, a slice without a title or repo, a repo outside the workstream's repos, a bad
+  or cyclic `after`, or `after_items` naming a PR, slice, item ID or out-of-workstream item), it records a
+  forward-only `plan_refused {run_id, item_id, message}` event carrying the refusal message, redacted and bounded
+  like an automatic give-up reason (one line, at most 500 bytes), and the run holds it as `Run.InvalidPlan`. A
+  refusal of the proposal's release choice (for example a release tagging a slice the plan lacks), its decisions
+  or its feature_flag is not plan content and records nothing. The refusal is recorded under a fresh event ID and
+  is not bound to the caller's request ID, so re-sending under the same request ID validates the proposal again: a
+  still-invalid plan is refused again and a corrected plan is accepted, while a repeat of the refusal the run
+  already holds records no new event. A hand proposal has no run and records nothing. `Item.InvalidPlanStreak`
+  counts consecutive planning runs on the item that closed carrying that fact; a `proposed` close resets it, and
+  any other close (released, lease expired, a runner give-up, a refusal of decisions, release or feature_flag)
+  neither adds to nor resets it.
+  The fact is never inferred from `give_up_reason` text, so logs written before it replay with no fact and a zero
+  streak. The third consecutive such run holds the item's planning behind an ask to its owner (section 4), and
+  dispatch does not count such a run's `released` or `lease_expired` close toward `max_failures`, while a `flagged`
+  close resets the count as a success (section 8).
 - A proposal can carry up to 10 open decisions alongside its slices. Each has a question, an assumed answer,
   optional options (up to 10), and optional `affects` listing distinct 1-based positions of slices that depend
   on the answer. The question, assumption and option text each have a 2000-rune limit and cannot be blank.
@@ -2079,6 +2096,35 @@ for replanning, not active answers on the board or in MCP; this history retires 
   The board's item dialog lists the decline or withdrawal command for eligible plans without replacing
   the next step for an open ask. If withdrawal is unavailable, an open automatic-approval notice in the
   dialog only asks for acknowledgement; the stored notice is unchanged.
+- Plan refused as invalid three times in a row: when a planning run on a Planning item closes `released` or
+  `lease_expired` carrying the stored invalid-plan fact and that close brings `Item.InvalidPlanStreak` to 3, the
+  same commit raises one answer ask to the item owner (the lowest-sorted workstream owner for an ownerless item)
+  naming the item, the run count, the last run and its stored refusal message, and records the forward-only
+  `plan_held {item_id, run_id, flag_id, message}` event. The item stays Planning with `plan_hold` set and gives up
+  its Plan slot, so it does not count against the workstream's Plan limit. While the hold stands no planning claim
+  takes it: a directed or assigned claim is refused as `conflict` naming the ask, and bare and assigned automatic
+  selection skip it. Ticks and replay raise no second ask and do not lift the hold. An accepted proposal resets the
+  streak before it reaches 3; other closes neither add to nor reset it, and a run closed `proposed`, `flagged` or
+  `superseded`, or an amend run, never starts the hold. The hold lifts when its ask closes. When the owner answers
+  it, the streak resets to zero and the answer becomes owner guidance, provided the item is still Planning with no proposal; an answer given after a hand proposal made while held lifts the hold and is not stored as guidance. The ask is recorded with the `item_owner` answerer, so only the item owner or an instance operator can answer it, and the answer must pass the same checks as a send-back reason (at most 4000 characters, no control characters other than newline and tab, no run token) or it is refused as `invalid` and the hold stays. The next planning brief carries the guidance as
+  `history.send_back_reason` with `history.owner_guidance: true` and `send_back_reason_stale` false, while
+  `send_backs` and the item's own `send_back_reason` are unchanged. The guidance stays in every later planning
+  brief until a proposal is accepted. A lifted item claims a Plan slot again when it is next claimed, and waits
+  with `no_capacity` while Plan is full.
+  The item owner or an instance operator can also lift the hold without guidance with `metronome plan lift ITEM`
+  (`POST /v1/items/{id}/plan/lift`). It closes the hold ask unanswered with the existing `flag_resolved` event
+  (`resolution: closed_without_answer`, answer `planning hold lifted without guidance by ACTOR`), so no event type
+  is added. The hold lifts and the streak resets as for an answer, but nothing is stored as guidance: the next
+  planning brief carries the item's own `send_back_reason` and `send_backs` unchanged with no `owner_guidance`, and
+  no refusal text takes the send-back reason's place. A run token is refused (`forbidden`), another actor is
+  refused as `forbidden` while the hold stays, and an item that is not held is refused as `conflict`.
+  `metronome plan drop ITEM` on a held item (owner, operator or another workstream contributor, as for any plan
+  drop; never a run token) closes the hold ask as `plan dropped` in the same commit and ends the hold: the dropped
+  item keeps no `plan_hold`, streak or guidance and leaves no open ask.
+  `metronome status ITEM` and `--json` (`plan_hold` with `held_at`, `run_id`, `last_refusal`, the open `ask` and
+  how long it has `waited`), the board's item card, `metronome board`, `metronome inbox` (`(planning held)`) and
+  MCP `my_inbox` (`planning_held: true` with `last_refusal`) show a held planning item, its last refusal and the
+  waiting ask. Board and inbox flags carry a derived `plan_hold: true` while they hold an item's planning.
 - Test fails: returns to Execute on the same slice, which keeps its Execute slot and its Review reservation. Automatic.
   A slice waiting for rework after failed checks returns to review when the same head turns green on a rerun.
   A rework run for failed checks that ends with no new commit while that head is still red is not offered again
@@ -2450,7 +2496,11 @@ Humans are a flag and an inbox, not a stage.
   workstream's policy until it is answered, retried with a reason, or closed by a criteria or plan change. The
   next run's brief carries that question and what lifted the hold (section 4). The same applies to an answer ask
   raised while an item is planning or amending, which frees the Plan slot and holds the planning or amend work
-  until it is answered or closed by a criteria or plan change. Asks on a deploying item have none. A GitHub review ask is an automatic,
+  until it is answered or closed by a criteria or plan change. The ask raised by an invalid-plan hold (section 4) has no
+  timeout: it is never parked, and it holds the item's planning until the owner answers it or it is closed. The item
+  owner or an instance operator can close it without guidance with `metronome plan lift ITEM`, and dropping the plan
+  closes it too; a run token can do neither. The inbox marks it `(planning held)` and `my_inbox` marks it
+  `planning_held` with the last refusal. Asks on a deploying item have none. A GitHub review ask is an automatic,
   non-answerable notice to the item owner (or the configured fallbacks for an ownerless item). It requires
   green checks and complete current-head readiness evidence and exists only while that PR is in review.
   A mergeable `UNSTABLE` PR is ready for human review only when a complete read proves that at least one
@@ -3719,6 +3769,14 @@ standby readers and runner/dispatcher binaries first, then upgrade the active se
 switch: the default active service accepts authorized drops immediately on startup.
 Remote `slice_dropped` runs report the uncollected task and count toward dispatch `--max-failures`;
 stopping polling does not cancel the platform task.
+A dispatched planning run whose run record, read back after the command ends, is closed `released` or `lease_expired`
+with a stored `invalid_plan` is neutral for `--max-failures`: it neither increments nor resets the consecutive-failure
+count, adds no failure backoff, and dispatch keeps claiming other items while the tracker holds the refused item
+(section 4). The runner reads the stored fact, never the give-up text. Any other close is not neutral even with the
+fact stored: a `flagged` close (the refused run asked its owner) resets the count through the success branch, as
+`submitted`, `proposed` and `reported` do. Every other failure, including a command that exits before proposing, a
+killed command, a lease expiry without the stored `invalid_plan` and a refusal of decisions, release or
+feature_flag, still counts.
 A failed dispatched run's loop error and, at the failure limit, the dispatcher's stop message, its `stopped
 dispatching` stderr line and its profile stop record append `; gave up: REASON` with the run's stored give-up
 reason as the board displays it, read from the run record rather than from command stderr. Loop health keeps each
@@ -4186,7 +4244,8 @@ cancelled remote task records its cancel note. When the service refuses a refine
 forbidden), a plan proposal, a release report or an ask raised through the run as invalid, the wrapper records
 the kind of refusal (`refused refine decision`, `invalid refine decision`, `invalid plan`, `invalid release
 report` or `invalid ask`), a colon and the service's message, so the next refine brief's `history.give_up_reason`
-says why. No new event or stored field carries it. The refine brief also states the owner rule: keep the owner
+says why. No new event or stored field carries that text; an invalid plan refusal is recorded separately by the
+tracker as the run's `invalid_plan` fact (section 2.2), and only that fact counts toward the invalid-plan streak. The refine brief also states the owner rule: keep the owner
 unless there is a reason to change it, a new owner needs a workstream role (collaborator, owner or operator), and
 it is written in the same form as the item's current owner. An automatic reason never keeps a run open: it is collapsed to
 one line, redacted (GitHub credentials, run tokens and the wrapper's known secrets become `[redacted]`) and

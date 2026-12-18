@@ -59,6 +59,7 @@ func TestPreAnswererLogReplaysUnchangedAndKeepsItsAnswerers(t *testing.T) {
 		{"pre_ask_answerer_signoff", "F2", AnswererItemOwner, []string{"pat", "operator"}, []string{"sam", "approver"}},
 		{"pre_ask_answerer_rollout", "F2", AnswererItemOwner, []string{"pat", "operator"}, []string{"owner", "grace"}},
 		{"pre_ask_answerer_rollout", "F3", AnswererReleaseOwner, []string{"grace", "owner", "operator"}, []string{"pat", "sam"}},
+		{"pre_ask_answerer_cleanup", "F2", AnswererItemOwner, []string{"pat", "operator"}, []string{"owner", "sam"}},
 	} {
 		t.Run(tc.fixture+"/"+tc.flagID, func(t *testing.T) {
 			state := replayAnswererFixture(t, tc.fixture)

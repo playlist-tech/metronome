@@ -218,6 +218,43 @@ the same head. The same release adds `run_cap` to `pr_rework_requested` and a `b
 upgrade standby readers before upgrading the writer. To roll back across that event boundary, stop the upgraded
 service and restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
 
+`plan_refused {run_id, item_id, message}` is also forward-only: an older binary fails replay with an "unknown
+event type" error, and an older standby reader cannot take over a log containing it. No setting turns it on: the
+engine writes it whenever it refuses a proposal sent through an open planning run (`POST /v1/runs/{id}/propose`)
+as invalid plan content, storing the refusal message, redacted and bounded like a give-up reason, on the run as `invalid_plan`
+and counting the run toward the item's `invalid_plan_streak` when it closes without a proposal. Logs written
+before it replay to the same state: their runs carry no `invalid_plan` and every streak is zero, whatever their
+`give_up_reason` text says. Take a backup and upgrade standby readers before upgrading the writer. To roll back
+across that event boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older
+binary, losing subsequent writes.
+
+`plan_held {item_id, run_id, flag_id, message}` is also forward-only: an older binary fails replay with an "unknown
+event type" error, and an older standby reader cannot take over a log containing it. No setting turns it on: the
+engine writes it, right after the `flag_raised` answer ask to the item owner, in the commit that closes the third
+consecutive planning run on an item carrying `invalid_plan`. Applying it sets the item's `plan_hold` and frees its
+Plan slot; the ask is raised with the existing `answerer: item_owner` field of `flag_raised`, so no further event type
+is added; answering the ask lifts the hold, resets `invalid_plan_streak` and stores the answer as the item's
+`plan_guidance`, which the next planning brief carries as owner guidance. Logs written before it replay to the same
+state: an item whose streak already reached 3 under the earlier binary is not held, and no ask is raised on replay or
+by the tick. Take a backup and upgrade standby readers before upgrading the writer. To roll back across that event
+boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
+subsequent writes.
+
+Lifting an invalid-plan hold without guidance (`metronome plan lift ITEM`, `POST /v1/items/{id}/plan/lift`) and
+dropping a held item's plan add no event type and no new event field. The lift is the existing `flag_resolved` with
+`resolution: closed_without_answer` on the hold ask; replaying it lifts the hold and resets the streak without storing
+guidance, as closing the ask always has. `metronome plan drop` closes the hold ask with the existing `flag_resolved` and
+`plan_dropped`; applying `plan_dropped` now also clears the item's `plan_hold`, `invalid_plan_streak` and
+`plan_guidance`, which logs written by the earlier binary already left clear because the ask's close lifts the hold
+first. The flag's `plan_hold` on `/v1/board` and `/v1/inbox` is derived when read and never stored. Rolling back to
+the binary that added `plan_held` needs no restore for these: it replays the same events to the same state and only
+lacks the `plan lift` route.
+
+To clear a held planning item by hand, find it with `metronome status ITEM` (its hold, last refusal and the waiting
+ask), the board's item card, `metronome inbox OWNER` (`(planning held)`) or MCP `my_inbox` (`planning_held`). Answer
+the ask to pass guidance to the next planner, run `metronome plan lift ITEM` as the item owner or an instance
+operator to lift it without guidance, or `metronome plan drop ITEM` to drop the plan, which also closes the ask.
+
 `slice_release_pending`, `slice_release_done`, `release_slot_held` and `release_slot_freed` are also
 forward-only: an older binary fails replay with an "unknown event type" error once any of them is recorded.
 They are written only while `release.slice_gate` is on. To roll back across that event boundary, stop the upgraded service and

@@ -915,6 +915,13 @@ func (d *decider) validateProposal(it *Item, slices []SliceSpec) error {
 	if err := d.checkProposedRelease(it, slices); err != nil {
 		return err
 	}
+	return d.validatePlanRefs(it, slices)
+}
+
+// validatePlanRefs checks the plan content that validateSpecs does not: source_ref and prs, after_items and the
+// item graph. A run proposal records a refusal from it, or from validateSpecs, as the run's invalid-plan fact;
+// a refusal of the release choice, decisions or feature_flag is not plan content and records nothing.
+func (d *decider) validatePlanRefs(it *Item, slices []SliceSpec) error {
 	for index, spec := range slices {
 		if spec.SourceRef != "" || len(spec.PRs) > 0 {
 			return fail(CodeInvalid, "slice %d: source_ref and prs come only from the source item's child work items", index+1)
@@ -939,6 +946,14 @@ func (d *decider) validateProposal(it *Item, slices []SliceSpec) error {
 		return err
 	}
 	return nil
+}
+
+func (d *decider) refuseInvalidPlan(r *Run, err error) error {
+	var refusal *Error
+	if errors.As(err, &refusal) && refusal.Code == CodeInvalid {
+		d.invalidPlan = &planRefused{RunID: r.ID, ItemID: r.ItemID, Message: storedPlanRefusal(refusal.Message)}
+	}
+	return err
 }
 
 func validateSpecs(slices []SliceSpec) error {
@@ -1335,6 +1350,9 @@ func (d *decider) resolveFlagWithLink(f *Flag, answer, owner, link string) error
 		return fail(CodeConflict, "flag %s is already closed (%s)", f.ID, f.Outcome)
 	}
 	if err := d.s.checkAnswerer(d.cfg, f, d.actor); err != nil {
+		return err
+	}
+	if err := d.s.checkPlanHoldAnswer(f, answer); err != nil {
 		return err
 	}
 	if err := checkSignoffLink(link); err != nil {

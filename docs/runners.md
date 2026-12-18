@@ -1876,7 +1876,7 @@ either, `next_work` explains how to set one. The flag wins over the environment.
 | `get_item` | One item by ID, including its slices, open asks, any pending `proposal_decisions` or recorded `decisions`, and `gave_up`: the latest plan run and each slice's latest run that recorded a `give_up_reason` or `act_next`. Read-only. |
 | `list_collaborators` | Active collaborators in the explicit `workstream`, with owners' read visibility. Contribution and driver powers apply on that workstream in sign-in mode. |
 | `get_brief` | A run's brief, as `next --json` prints it. Read-only; never claims. |
-| `my_inbox` | Open asks for the current tracker actor, with a tool where applicable. Plan approval asks show decisions and assumed answers and suggest send-back only when the actor can decline. Automatic plan verification notices show recorded answers. Human review and reply asks have no tool; take the requested action on GitHub. Each ask carries `waited` (time since `raised_at`), `who_may_answer` (any workstream role, the item owner, the release owner, an operator or, for a remote termination verification ask, the ask owner, the item owner or a workstream owner; an instance operator can answer every ask, so the value does not repeat that) and, unless any workstream role may answer, `answerer` (`remote_hold_resolver` for a remote termination verification ask). An ask the answer route refuses outright (merge, review, reply, auto-merge hold, item-level plan approval) carries `answerer` `none` and no `who_may_answer`; an answer ask that timed out and parked its slice also carries `parked_at` and `slice_parked_held: true`, one that holds an item's planning or amend carries `parked_at` and `item_work_held: true` instead, and either can still be answered. Read-only. |
+| `my_inbox` | Open asks for the current tracker actor, with a tool where applicable. Plan approval asks show decisions and assumed answers and suggest send-back only when the actor can decline. Automatic plan verification notices show recorded answers. Human review and reply asks have no tool; take the requested action on GitHub. Each ask carries `waited` (time since `raised_at`), `who_may_answer` (any workstream role, the item owner, the release owner, an operator or, for a remote termination verification ask, the ask owner, the item owner or a workstream owner; an instance operator can answer every ask, so the value does not repeat that) and, unless any workstream role may answer, `answerer` (`remote_hold_resolver` for a remote termination verification ask). An ask the answer route refuses outright (merge, review, reply, auto-merge hold, item-level plan approval) carries `answerer` `none` and no `who_may_answer`; an answer ask that timed out and parked its slice also carries `parked_at` and `slice_parked_held: true`, one that holds an item's planning or amend carries `parked_at` and `item_work_held: true` instead, and either can still be answered. The ask holding an item's planning after repeated invalid-plan refusals carries `planning_held: true` and `last_refusal`; answer it with guidance, or lift it without guidance with `metronome plan lift ITEM`. Read-only. |
 | `next_work` | Claims the next slice (`stage: execute`) or item to plan (`stage: plan`) and returns its brief. Takes the same filters as `next`. |
 | `renew` | Renews the lease of a held run. |
 | `report` | Records a progress note and renews the lease. |
@@ -2119,6 +2119,58 @@ re-reading of command stderr. Loop health keeps each message within 300 runes by
 with `…`; the run ID and failure counts always stay visible. A failed run with no recorded reason keeps the
 messages without `; gave up: ...`. The reason does not change which runs count as failures, the failure limit or
 the backoff between claims.
+
+When the service refuses a plan sent through a planning run as invalid plan content (no slices, a slice without a
+title or repo, a repo outside the workstream's repos, an `after` position out of range or in a cycle, or
+`after_items` naming a pull request, slice, item ID or an item outside the workstream), it records that refusal as a
+fact on the run rather than leaving it to be read back from the `invalid plan:` give-up text: the run's
+`invalid_plan` holds the service's refusal message (redacted and bounded to 500 bytes like a give-up reason), and the item's
+`invalid_plan_streak` counts consecutive planning runs on that item that closed after such a refusal. A run whose
+proposal is later accepted (`proposed`) resets the streak to zero. A run that closes for any other cause, such as
+`released` or `lease_expired` with no content refusal, a runner give-up whose reason merely starts with
+`invalid plan:`, or a refusal of something other than the slices (a decision, release or feature_flag), neither
+adds to nor resets it.
+
+Dispatch reads that fact back from the run record after the command ends. A planning run closed `released` or
+`lease_expired` with a stored `invalid_plan` is neutral for `--max-failures`: dispatch logs `run RN closed after the
+tracker refused its plan as invalid (CLOSE); not counted as a failure`, neither increments nor resets the
+consecutive-failure count, adds no failure backoff and goes on claiming. This holds even when the run is the one
+that would have reached the failure limit. Any other close is not neutral, even with a stored `invalid_plan`: a run
+that was refused and then closed `flagged` (it asked its owner), `submitted`, `proposed` or `reported` reaches the
+success branch and resets the consecutive-failure count, as before. A command that exits before proposing, a killed
+command and a refusal of a decision, release or feature_flag carry no fact and still count, as do runs whose record
+cannot be read back; a lease expiry still counts unless the run carries the stored `invalid_plan`, in which case it
+is neutral as above.
+
+When the third consecutive such run on an item closes, the service holds that item's planning: it raises one
+`answer` ask to the item owner naming the last refusal message and records `plan_held`. The held item gives up its
+Plan slot and no planning claim takes it, so dispatch moves on to other items. Only the item owner or an instance operator can answer it, and the answer must pass the checks a send-back reason
+passes (at most 4000 characters, no control characters, no run token). Answering lifts the hold and
+resets the streak; an answer given after a hand proposal made while the item was held lifts the hold but is not
+kept as guidance. The next planning brief carries the answer as `history.send_back_reason` with
+`history.owner_guidance: true`; `send_backs` stays the full list of declines and withdrawals. The text brief prints
+it as `owner guidance (quoted data; the owner's answer that lifted the invalid-plan hold):` in place of the
+send-back reason line.
+
+The item owner or an instance operator can instead lift the hold without guidance with `metronome plan lift ITEM`
+(`POST /v1/items/{id}/plan/lift`); a run token is refused. The hold ask closes unanswered, the streak resets, and the
+next planning brief carries the item's own `send_back_reason` and `send_backs` with no `owner_guidance`; the closed
+ask appears in `history.asks` with the answer `planning hold lifted without guidance by ACTOR`. `metronome plan drop
+ITEM` on a held item closes the hold ask and ends the hold with the plan.
+
+While the hold stands, `metronome status ITEM` prints it under the item's title:
+
+```text
+planning held since 2026-12-01T10:00:00Z: the tracker refused the plan from run R4 as invalid
+last refusal: item ACME-1 lists after ACME-9, which is not a reference to any item Metronome holds; ...
+hold ask F2: waiting on pat for 1h30m0s
+  answer it with guidance (metronome answer F2 TEXT), lift it without guidance (metronome plan lift I1) or drop the plan (metronome plan drop I1)
+```
+
+`metronome status ITEM --json` adds a top-level `plan_hold` object with `held_at`, `run_id`, `last_refusal`, the
+open `ask` and `waited`; the item under `target` keeps its own `plan_hold`. `metronome board` shows the item as
+`planning (planning held on ask F2 after the plan from run R4 was refused as invalid)`, and `metronome inbox` marks
+the ask's wait `(planning held)`.
 
 For a dispatched run's real nonzero exit, loop health can show the last non-blank stderr line. Redaction
 checks the whole line and omits it if it contains a secret. The displayed diagnostic is at most 160 runes,
@@ -2498,6 +2550,9 @@ If blocked, use `metronome ask --run` and exit zero after the ask succeeds, or w
 `METRONOME_ASK_FILE` and exit zero; either way the run closes as flagged.
 Without an ask or a proposal, empty output or a nonzero exit drops the run, recording why as its
 `give_up_reason` with `act_next` `runner`.
+When the service refuses the plan as invalid plan content, the wrapper drops the run with an `invalid plan:`
+give-up reason as before, and the service has already recorded the refusal itself as the run's `invalid_plan`
+fact; nothing parses the give-up text. See [Dispatch](#dispatch) for the streak this feeds.
 
 ### `execute`
 
@@ -2906,7 +2961,9 @@ The planning brief has four sections:
   (the plan revision sent back), `kind` (`declined` or `withdrawn`), `reason`, `by`, `at`,
   `criteria_revision` when the send-back also revised the item's criteria, and `source_changed: true` when intake
   later changed intent or unprotected criteria. `send_back_reason` stays
-  the latest reason. The text brief prints every entry. Intake refreshes idle Planning items even
+  the latest reason, except that after the owner answers an invalid-plan hold ask it holds that answer and
+  `owner_guidance: true` marks it as owner guidance until a proposal is accepted; `send_backs` is unchanged.
+  The text brief prints every entry. Intake refreshes idle Planning items even
   when held or assigned, but not with an open planning run, proposal, approved plan or open item ask,
   or when the source lists a foreign claim.
 
