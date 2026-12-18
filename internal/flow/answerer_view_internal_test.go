@@ -24,6 +24,11 @@ func TestFlagViewCarriesTheEffectiveAnswerer(t *testing.T) {
 			return f
 		}, AnswererReleaseOwner},
 		{"open ask", func(x answererFixture) *Flag { return x.ask("", "pat") }, AnswererWorkstreamRole},
+		{"remote termination hold", func(x answererFixture) *Flag {
+			f := x.ask("", "pat")
+			f.Ask, f.UnconfirmedRemote = AskVerify, &UnconfirmedRemoteHold{RunID: "R1"}
+			return f
+		}, AnswererRemoteHoldResolver},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			x := newAnswererFixture(t, true)
@@ -41,10 +46,11 @@ func TestFlagViewCarriesTheEffectiveAnswerer(t *testing.T) {
 
 func TestAnswererLabels(t *testing.T) {
 	for answerer, want := range map[Answerer]string{
-		AnswererWorkstreamRole: "any workstream role",
-		AnswererItemOwner:      "the item owner",
-		AnswererReleaseOwner:   "the release owner",
-		AnswererOperator:       "an operator",
+		AnswererWorkstreamRole:     "any workstream role",
+		AnswererItemOwner:          "the item owner",
+		AnswererReleaseOwner:       "the release owner",
+		AnswererOperator:           "an operator",
+		AnswererRemoteHoldResolver: "the ask owner, the item owner or a workstream owner",
 	} {
 		if got := answerer.Label(); got != want {
 			t.Errorf("%q label = %q, want %q", answerer, got, want)
@@ -62,7 +68,6 @@ func TestFlagViewHasNoAnswererForAsksTheAnswerRouteRefuses(t *testing.T) {
 		{"reply", func(f *Flag) { f.Ask = AskReply }},
 		{"auto-merge hold", func(f *Flag) { f.Ask = AskAutoMergeHold }},
 		{"item plan approval", func(f *Flag) { f.Ask = AskApprove }},
-		{"remote termination hold", func(f *Flag) { f.Ask = AskVerify; f.UnconfirmedRemote = &UnconfirmedRemoteHold{RunID: "R1"} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			x := newAnswererFixture(t, true)
@@ -91,12 +96,14 @@ func TestAnswerRefusalNamesWhoMayAnswerOnlyWhenTheAnswererGoverns(t *testing.T) 
 	}
 	hold := x.ask("", "pat")
 	hold.Ask, hold.UnconfirmedRemote = AskVerify, &UnconfirmedRemoteHold{RunID: "R1"}
-	err = x.eng.state.checkAnswerer(x.eng.cfg, hold, "visitor")
-	if CodeOf(err) != CodeForbidden || strings.Contains(err.Error(), "who may answer") {
-		t.Fatalf("remote hold refusal = %v, want forbidden without a who-may-answer note", err)
+	const holdNote = "(who may answer: the ask owner, the item owner or a workstream owner)"
+	for _, check := range []func(Config, *Flag, string) error{x.eng.state.checkAnswerer, x.eng.state.checkRemoteHoldResolver} {
+		err = check(x.eng.cfg, hold, "sam")
+		if CodeOf(err) != CodeForbidden || !strings.Contains(err.Error(), "remote termination verification") || !strings.HasSuffix(err.Error(), holdNote) {
+			t.Fatalf("remote hold refusal = %v, want the remote hold rule naming its resolvers", err)
+		}
 	}
-	err = x.eng.state.checkRemoteHoldResolver(x.eng.cfg, hold, "sam")
-	if CodeOf(err) != CodeForbidden || strings.Contains(err.Error(), "who may answer") || !strings.Contains(err.Error(), "remote termination verification") {
-		t.Fatalf("remote hold resolver refusal = %v, want the remote hold rule without a who-may-answer note", err)
-	}
+	x.wantAnswerers(t, hold, []string{"pat", "lead", "op"}, []string{"sam", "rel", "visitor"})
+	hold.Owner = "rel"
+	x.wantAnswerers(t, hold, []string{"rel", "pat", "lead", "op"}, []string{"sam", "visitor"})
 }

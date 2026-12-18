@@ -15,6 +15,9 @@ const (
 	AnswererItemOwner      Answerer = "item_owner"
 	AnswererReleaseOwner   Answerer = "release_owner"
 	AnswererOperator       Answerer = "operator"
+	// AnswererRemoteHoldResolver is only ever served, never recorded: a remote termination verification hold takes
+	// the ask owner, the item owner, a workstream owner or an operator (checkRemoteHoldResolver).
+	AnswererRemoteHoldResolver Answerer = "remote_hold_resolver"
 	// AnswererNone is only ever served, never recorded: the answer route refuses this ask outright, so no answerer
 	// governs it.
 	AnswererNone Answerer = "none"
@@ -34,12 +37,17 @@ func (a Answerer) Label() string {
 		return "the release owner"
 	case AnswererOperator:
 		return "an operator"
+	case AnswererRemoteHoldResolver:
+		return "the ask owner, the item owner or a workstream owner"
 	}
 	return string(a)
 }
 
 // effectiveAnswerer is f's recorded answerer or, for an ask raised without one, the answerer its kind has always had.
 func (s *State) effectiveAnswerer(f *Flag) Answerer {
+	if f.UnconfirmedRemote != nil {
+		return AnswererRemoteHoldResolver
+	}
 	if f.Answerer != "" {
 		return f.Answerer
 	}
@@ -56,9 +64,9 @@ func (s *State) effectiveAnswerer(f *Flag) Answerer {
 }
 
 // answerRouteRefuses is true for an ask no answer can resolve, however the actor is: merge, review, reply and
-// auto-merge-hold asks close themselves or take their own command, item-level approvals take plan approval, and a
-// remote termination hold takes only the ask owner, item owner, workstream owner or an operator. The answerer field
-// does not govern these.
+// auto-merge-hold asks close themselves or take their own command, and item-level approvals take plan approval. The
+// answerer field does not govern these. A remote termination hold is not one of them: it is answered, by its own
+// resolvers (AnswererRemoteHoldResolver).
 func answerRouteRefuses(f *Flag) bool {
 	switch f.Ask {
 	case AskMerge, AskReview, AskReply, AskAutoMergeHold:
@@ -68,7 +76,7 @@ func answerRouteRefuses(f *Flag) bool {
 			return true
 		}
 	}
-	return f.UnconfirmedRemote != nil
+	return false
 }
 
 // viewAnswerer is the answerer served to the board, the inbox and my_inbox: AnswererNone when the answerer field does
@@ -111,6 +119,8 @@ func (s *State) checkAnswererRule(cfg Config, f *Flag, actor string) error {
 			owner = it.Owner
 		}
 		return fail(CodeForbidden, "%s requires the item owner with an active workstream role (%s) or an instance operator; it stays open", s.askLabel(f), owner)
+	case AnswererRemoteHoldResolver:
+		return s.checkRemoteHoldResolverRule(cfg, f, actor)
 	case AnswererReleaseOwner:
 		r := s.rolloutExposureAskRelease(f.ID)
 		if r != nil && s.canAnswerRolloutExposure(r, cfg, actor) {

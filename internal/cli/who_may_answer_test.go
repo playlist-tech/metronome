@@ -1,11 +1,13 @@
 package cli_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/store"
 )
 
 func whoMayAnswerEnv(t *testing.T) (*env, string, string) {
@@ -143,5 +145,71 @@ func TestRefusedKindAsksAreNotLabelledAnyWorkstreamRole(t *testing.T) {
 		if code == 0 || strings.Contains(out, "who may answer") {
 			t.Errorf("%s answering the approval ask exited %d:\n%s", actor, code, out)
 		}
+	}
+}
+
+func TestRemoteTerminationHoldShowsItsResolvers(t *testing.T) {
+	events := store.NewMemory()
+	e := clienv.NewEnvWithStore(t, events)
+	clienv.SeedRelease(e)
+	hold := `{"flag_id":"F90","subject":{"kind":"item","id":"I1"},"ask":"verify","owner":"pat","question":"Has the remote task ended?",` +
+		`"unconfirmed_remote":{"run_id":"R1","dispatcher":{"workstream":"default","name":"build"}}}`
+	if _, err := events.Append(t.Context(), []flow.Event{{ID: "fixture-remote-hold", Type: flow.EvFlagRaised, Data: json.RawMessage(hold)}}); err != nil {
+		t.Fatal(err)
+	}
+	e = clienv.NewEnvWithStore(t, events)
+	const label = "the ask owner, the item owner or a workstream owner"
+	found := false
+	for _, f := range e.Board().Flags {
+		if f.ID == "F90" {
+			found = true
+			if f.UnconfirmedRemote == nil || f.Answerer != flow.AnswererRemoteHoldResolver {
+				t.Errorf("board hold = %+v, want answerer %q", f, flow.AnswererRemoteHoldResolver)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("board has no remote hold: %+v", e.Board().Flags)
+	}
+
+	out := e.OK("pat", "inbox", "pat")
+	found = false
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "F90 ") {
+			found = true
+			if !strings.Contains(line, label) {
+				t.Errorf("inbox row for the remote hold lacks %q:\n%s", label, line)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("inbox has no row for F90:\n%s", out)
+	}
+
+	peer := startMCP(t, e.Deps(), mcpArgs("pat")...)
+	var inbox struct {
+		Asks []map[string]any `json:"asks"`
+	}
+	peer.ok("my_inbox", nil, &inbox)
+	if peer.close() != 0 {
+		t.Fatal(peer.stderr.String())
+	}
+	found = false
+	for _, ask := range inbox.Asks {
+		if ask["id"] == "F90" {
+			found = true
+			if ask["answerer"] != string(flow.AnswererRemoteHoldResolver) || ask["who_may_answer"] != label {
+				t.Errorf("my_inbox remote hold = %v", ask)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("my_inbox has no remote hold: %v", inbox.Asks)
+	}
+
+	out, code := e.Run("stranger", "answer", "F90", "ended")
+	if code == 0 || !strings.Contains(out, "only the ask owner, item owner, workstream owner or an instance operator can resolve remote termination verification") ||
+		!strings.Contains(out, "(who may answer: "+label+")") {
+		t.Errorf("stranger answering the remote hold exited %d:\n%s", code, out)
 	}
 }

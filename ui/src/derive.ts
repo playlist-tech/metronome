@@ -111,6 +111,7 @@ export function canAnswerAsk(ask: Ask) {
 
 const answererLabels: Record<string, string> = {
   '': 'any workstream role', item_owner: 'the item owner', release_owner: 'the release owner', operator: 'an operator',
+  remote_hold_resolver: 'the ask owner, the item owner or a workstream owner',
 };
 
 // The server serves "none" for an ask the answer route refuses outright, which no answerer governs.
