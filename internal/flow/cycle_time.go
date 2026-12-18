@@ -449,3 +449,12 @@ func (s *State) stepCycle(sl *Slice, e Event, head string, success bool, reason,
 		}
 	}
 }
+
+func (s *State) SliceCycleTime(id string) *CycleTime {
+	sl := s.Slices[id]
+	if sl == nil || sl.cycle == nil {
+		return nil
+	}
+	cycle := *sl.cycle
+	return &cycle
+}

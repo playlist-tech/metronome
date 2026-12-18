@@ -630,6 +630,21 @@ merge requirement.
     the board were measured and how many were excluded, by missing or unreadable event. What the board renders from
     it is a change to the board contract in [docs/board-stages.md](docs/board-stages.md) and is Open: ask the
     maintainer.
+  - `GET /v1/board/cycle-times` (Decided 2026-12-18) reports, per workstream, the median of each part of the split
+    over the merged PRs whose merge (`merged_at`) falls in a requested period: `total_seconds`, the seven parts,
+    the two sub-values of fixing failed checks, `review_rounds` and `base_conflicts`. It takes the same `workstream`,
+    `group`, `label` and `archived` parameters as `GET /v1/board`, returns 404 for an unknown workstream, groups by
+    the slice's workstream and lists every workstream the filters keep, by name. `start` and `end` are RFC 3339
+    times; the period includes `start` and excludes `end`, a bound left out leaves that side open, and `start` not
+    before `end` or an unparsable bound is refused with 400. Each workstream carries `counts` (`measured`,
+    `excluded`, and `missing` and `unreadable` by event, under the exclusion rule above) and, when at least one PR
+    was measured, `medians`; an excluded PR is counted in `counts` and never enters a median, and an unmerged PR is
+    in neither. Each value's median is taken on its own over the measured PRs: the middle value for an odd count
+    and the lower of the two middle values for an even count, so every median is a value some PR recorded, in
+    whole seconds or whole counts. The read uses only the period and the log, never the current time, so the same
+    log and period give the same medians at any later time and after replay. It is open to exactly the readers of
+    `/v1/board`: bearer readers, board sessions and anonymous readers when `anonymous_reads` is enabled. Run
+    tokens cannot read it.
 - Recurring findings (Default, not yet built): when the same reviewer-contract finding category appears on
   a second PR in the same repo within 30 days, /learn files a backlog item to add a rule, linter or check
   rather than another fix to the output. The item is `generated` for intent provenance.
