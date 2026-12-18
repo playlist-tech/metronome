@@ -402,6 +402,10 @@ func (s *State) Apply(e Event) error {
 	if err := s.apply(e); err != nil {
 		return fmt.Errorf("apply %s %s: %w", e.Type, e.ID, err)
 	}
+	switch e.Type {
+	case EvPublisherSet, EvPublisherRemoved, EvItemDropped:
+		s.refreshRolloutExposureWakes()
+	}
 	for _, sl := range s.Slices {
 		if hold := sl.ReviewHold; hold != nil && !sl.onReviewHoldHead(hold.Repo, hold.Number, hold.Head) {
 			sl.ReviewHold = nil

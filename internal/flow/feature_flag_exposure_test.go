@@ -786,3 +786,133 @@ func TestRolloutExposureReadStoppedByADeclinedConfirmIsNotReadAgain(t *testing.T
 		t.Fatalf("runs = %d after replay", len(x.runs()))
 	}
 }
+
+// startDependentExposureRollout starts REL1 with dependents_wait on and a second item, I2, that waits on I1.
+func startDependentExposureRollout(t *testing.T) *exposureRollout {
+	t.Helper()
+	settings := flow.PartialFeatureFlagSettings{ExposureWait: new(true),
+		Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtRolloutStep), Environments: &[]string{"production"}, DependentsWait: new(true)}}
+	return startExposureRolloutWith(t, settings, func(h *harness) {
+		h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{
+			{Ref: "ACME-1", Title: "item 1", Owner: "pat", PredictedTier: intp(2)},
+			{Ref: "ACME-2", Title: "item 2", Owner: "pat", PredictedTier: intp(2), After: []string{"ACME-1"}},
+		}))
+	})
+}
+
+func (x *exposureRollout) dependentWaits(context string, want bool) {
+	x.t.Helper()
+	var deps []flow.ItemDependency
+	x.h.eng.View(func(s *flow.State) { deps = s.ItemDependenciesOf("I2") })
+	if len(deps) != 1 || deps[0].Waiting != want || want && !strings.Contains(deps[0].Reason, "waiting for feature_flag") {
+		x.t.Fatalf("%s: dependencies of I2 = %+v, want waiting = %v", context, deps, want)
+	}
+}
+
+func TestRolloutExposureHoldsDependentsThroughTheBackoffAfterAFailedRead(t *testing.T) {
+	x := startDependentExposureRollout(t)
+	h := x.h
+	x.dependentWaits("before the read runs", true)
+	x.fake.err = errors.New("acme-flags unreachable")
+	if x.runReads() != 1 {
+		t.Fatal("the step's read did not run")
+	}
+	if run := x.runs()["FF1"]; run.Result == nil || run.Result.Succeeded() || run.FailureFlag != "" {
+		t.Fatalf("FF1 = %+v, want a failed read with no ask of its own", run)
+	}
+	x.wantWaiting("right after the failed read")
+	x.dependentWaits("right after the failed read", true)
+	h.clock.advance(4 * time.Minute)
+	x.wantWaiting("inside the backoff gap")
+	x.dependentWaits("inside the backoff gap", true)
+	h.eng = h.reload()
+	x.dependentWaits("inside the backoff gap after replay", true)
+	h.clock.advance(time.Minute)
+	x.wantWaiting("with the retry queued")
+	x.fake.err = nil
+	x.fake.states["new-checkout"] = "off"
+	x.runReads()
+	x.wantWaiting("after a read of another exposure")
+	x.dependentWaits("after a read of another exposure", true)
+	h.clock.advance(10 * time.Minute)
+	x.wantWaiting("inside the second backoff gap")
+	x.dependentWaits("inside the second backoff gap", true)
+	x.fake.states["new-checkout"] = "internal"
+	x.runReads()
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Phase != flow.RolloutObserving {
+		t.Fatalf("release = %s, want observing once the read reports the audience", r.Phase)
+	}
+	x.dependentWaits("once exposure is reached", false)
+}
+
+func TestRolloutExposureDependentsAreReleasedWhenTheOwnerAdvances(t *testing.T) {
+	x := startDependentExposureRollout(t)
+	h := x.h
+	x.fake.err = errors.New("acme-flags unreachable")
+	deadline := h.clock.Now().Add(time.Hour)
+	for h.clock.Now().Before(deadline) {
+		x.runReads()
+		x.wantWaiting("before the deadline")
+		x.dependentWaits("before the deadline", true)
+		h.clock.advance(5 * time.Minute)
+	}
+	x.wantWaiting("at the deadline")
+	asks := rolloutExposureAsks(h)
+	if len(asks) != 1 {
+		t.Fatalf("asks = %+v, want the one deadline ask", asks)
+	}
+	x.dependentWaits("while the deadline ask is open", true)
+	h.ok(h.eng.ResolveFlag(ctx(), "grace", "", asks[0].ID, "advance"))
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.release("REL1"); r.Phase != flow.RolloutObserving {
+		t.Fatalf("release = %s, want observing after the owner advanced", r.Phase)
+	}
+	x.dependentWaits("after the owner advanced", false)
+}
+
+func TestRolloutExposureAsksAgainWhenTheReadCannotBeQueuedAnyMore(t *testing.T) {
+	x, ask := timeOutExposureRollout(t)
+	h := x.h
+	h.ok(h.eng.ResolveFlag(ctx(), "grace", "", ask.ID, "wait"))
+	h.ok(h.eng.Tick(ctx()))
+	// Run the read the step had queued so its latest read is reported with a re-read due after a backoff.
+	for range 3 {
+		h.clock.advance(5 * time.Minute)
+		x.wantWaiting("while reads continue")
+		x.runReads()
+	}
+	last := h.clock.Now()
+	if r := h.release("REL1"); !r.WakeAt.After(last) {
+		t.Fatalf("wake = %s, want a re-read due after %s", r.WakeAt, last)
+	}
+	h.ok(h.eng.RemovePublisher(ctx(), "owner", "", "default", "flags"))
+	r := h.release("REL1")
+	if !r.WakeAt.After(last) {
+		t.Fatalf("wake = %s after the provider was removed, want a future next check after %s", r.WakeAt, last)
+	}
+	wake := r.WakeAt
+	if view, _ := h.boardRelease("REL1"); !strings.Contains(view.Status.Line, "next check "+wake.UTC().Format("2006-01-02 15:04 UTC")) {
+		t.Fatalf("board status = %+v, want the next check %s shown", view.Status, wake)
+	}
+	before := len(x.runs())
+	h.clock.advance(wake.Sub(last) - time.Minute)
+	x.wantWaiting("before the next check")
+	if len(rolloutExposureAsks(h)) != 1 || h.openFlags() != 0 || len(x.runs()) != before {
+		t.Fatalf("asks = %d with %d open and %d runs, want no ask yet and no read queued without a provider", len(rolloutExposureAsks(h)), h.openFlags(), len(x.runs()))
+	}
+	h.eng = h.reload()
+	if got := h.release("REL1").WakeAt; !got.Equal(wake) {
+		t.Fatalf("replayed wake = %s, want %s", got, wake)
+	}
+	h.clock.advance(time.Minute)
+	second := x.wantNewExposureAsk(ask.ID, "at the next check")
+	if second.Owner != "grace" || len(rolloutExposureAsks(h)) != 2 || h.openFlags() != 1 || !strings.Contains(second.Question, "no feature_flag provider is bound") && !strings.Contains(second.Question, "read FF") {
+		t.Fatalf("second ask = %+v, asks = %d, open = %d, want one new open ask to the release owner", second, len(rolloutExposureAsks(h)), h.openFlags())
+	}
+	h.clock.advance(3 * time.Hour)
+	x.wantWaiting("while the new ask is open")
+	if len(rolloutExposureAsks(h)) != 2 || h.openFlags() != 1 {
+		t.Fatalf("asks = %d with %d open, want one ask open at a time", len(rolloutExposureAsks(h)), h.openFlags())
+	}
+}

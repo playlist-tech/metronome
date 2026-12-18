@@ -143,6 +143,15 @@ func (s *State) rolloutExposureRereads(run *FeatureFlagRun, audience string) boo
 	return !run.Result.Succeeded() || run.Result.State != FeatureFlagUnsummarised && !exposureMatches(run.Result.State, audience)
 }
 
+// rolloutExposureRereadable is true when run, the latest read of a waiting step, will be queued again once its
+// backoff passes: it can be read again, a provider is bound, and its item is neither missing nor dropped. A read
+// that fails this cannot move the step, so it must not stand in for the step's ask.
+func (s *State) rolloutExposureRereadable(r *PlannedRelease, run *FeatureFlagRun) bool {
+	ws := s.Workstreams[r.Workstream]
+	return ws != nil && ws.featureFlagPublisher() != nil && s.Items[run.ItemID] != nil && !s.featureFlagItemDropped(run) &&
+		s.rolloutExposureRereads(run, r.step().Audience)
+}
+
 // rolloutExposureStopped is true when run did not run because its read.confirm ask was declined or closed without
 // an answer.
 func (s *State) rolloutExposureStopped(run *FeatureFlagRun) bool {
@@ -174,8 +183,7 @@ func (d *decider) rereadRolloutExposure(r *PlannedRelease) {
 				Request: FeatureFlagRequest{Action: FeatureFlagRead, IdempotencyKey: key, Key: r.Rollout.Flag, Environment: environment}}
 		} else {
 			run := runs[len(runs)-1]
-			if !d.s.rolloutExposureRereads(run, r.step().Audience) || d.now.Before(run.ReportedAt.Add(rolloutExposureBackoff(len(runs)))) ||
-				d.s.Items[run.ItemID] == nil || d.s.featureFlagItemDropped(run) {
+			if !d.s.rolloutExposureRereadable(r, run) || d.now.Before(run.ReportedAt.Add(rolloutExposureBackoff(len(runs)))) {
 				continue
 			}
 			p = featureFlagQueued{Workstream: run.Workstream, ItemID: run.ItemID, Point: run.Point, Occurrence: run.Occurrence, Request: run.Request, DependentsWait: run.DependentsWait}
@@ -327,11 +335,12 @@ func (s *State) rolloutExposureRetries(run *FeatureFlagRun) bool {
 	return r != nil && r.Status == PlannedReleaseRolling && r.Phase == RolloutExposure && run.Occurrence == fmt.Sprintf("step-%d", r.Step+1)
 }
 
-// rolloutExposureRereadWake is the earliest re-read due of a waiting step, or zero when none is.
+// rolloutExposureRereadWake is the earliest re-read due of a waiting step that will actually be queued, or zero
+// when none is; a read that cannot be queued falls through to the step's deadline ask.
 func (s *State) rolloutExposureRereadWake(r *PlannedRelease) time.Time {
 	var wake time.Time
 	for _, runs := range s.rolloutExposureReads(r) {
-		if run := runs[len(runs)-1]; s.rolloutExposureRereads(run, r.step().Audience) {
+		if run := runs[len(runs)-1]; s.rolloutExposureRereadable(r, run) {
 			if at := run.ReportedAt.Add(rolloutExposureBackoff(len(runs))); wake.IsZero() || at.Before(wake) {
 				wake = at
 			}
@@ -363,6 +372,16 @@ func (s *State) rolloutExposureWake(r *PlannedRelease) time.Time {
 func (s *State) refreshRolloutExposureAsk(flagID string) {
 	for _, r := range s.PlannedReleases {
 		if r.ExposureFlag == flagID && r.Status == PlannedReleaseRolling && r.Phase == RolloutExposure {
+			r.WakeAt = s.rolloutExposureWake(r)
+		}
+	}
+}
+
+// refreshRolloutExposureWakes moves the wake of every waiting step once a provider is bound or removed or an item is
+// dropped, since either changes which reads can be queued again.
+func (s *State) refreshRolloutExposureWakes() {
+	for _, r := range s.PlannedReleases {
+		if r.Status == PlannedReleaseRolling && r.Phase == RolloutExposure {
 			r.WakeAt = s.rolloutExposureWake(r)
 		}
 	}

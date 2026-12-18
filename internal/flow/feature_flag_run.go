@@ -381,10 +381,18 @@ func (d *decider) stopFeatureFlag(run *FeatureFlagRun, answer, reason string) {
 }
 
 // featureFlagHold is the first action holding work that depends on itemID: it waits for dependents and has not
-// succeeded, and either an unpaused provider can still report it or the failure ask it raised is still open.
+// succeeded, and either an unpaused provider can still report it or the failure ask it raised is still open. A
+// reported read of a step still waiting for its exposure holds as well, whatever it reported, since that step's
+// reads raise no ask of their own and its exposure is unconfirmed until the step leaves the wait.
 func (s *State) featureFlagHold(itemID string) *FeatureFlagRun {
 	for _, run := range s.sortedFeatureFlagRuns() {
-		if run.ItemID != itemID || !run.DependentsWait || run.Result != nil && run.Result.Succeeded() {
+		if run.ItemID != itemID || !run.DependentsWait {
+			continue
+		}
+		if run.Result != nil && s.rolloutExposureRetries(run) {
+			return run
+		}
+		if run.Result != nil && run.Result.Succeeded() {
 			continue
 		}
 		if ws := s.Workstreams[run.Workstream]; run.Result == nil && (ws == nil || ws.featureFlagPublisher() == nil || ws.featureFlagPublisher().Paused) {

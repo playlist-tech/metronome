@@ -3672,8 +3672,9 @@ it reported and doubling up to an hour, with the first read's idempotency key su
 read that ran before the rollout runner exposed the step, or hit a transient provider error, does not strand it.
 After an hour of waiting, or as soon as a read cannot be summarised, the release owner gets one ask to answer
 `wait`, `advance` or `rollback`; `advance` and `rollback` count only from the release owner or an instance operator.
-A read stopped by a declined `read.confirm` ask is not queued again. See
-[feature flag providers](configuration.md#feature-flag-providers) and SPEC.md, "feature_flag provider run".
+A read stopped by a declined `read.confirm` ask is not queued again. With the read's `dependents_wait` on, work
+that waits on the step's lead item stays held while the step waits, including between a failed read and its retry.
+See [feature flag providers](configuration.md#feature-flag-providers) and SPEC.md, "feature_flag provider run".
 
 ### Record a deploy by hand
 

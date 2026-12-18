@@ -5234,6 +5234,13 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
     raised again one hour after it closed, or after the latest read still waiting to report was queued, so a waiting
     step always has an open ask or a next check. A read that reports the audience starts the window and closes the
     ask if still open.
+  - Unqueueable read: a read that cannot be queued again because no provider is bound or its item was dropped does not
+    count as due, so the closed ask is raised again one hour after it closed like any other time no read is due, and
+    binding or removing a provider or dropping an item moves the step's `wake_at` at once.
+  - Dependents: with the read's `dependents_wait` on, work that waits on the step's lead item stays held for as long
+    as the step waits for its exposure, through the backoff between a failed or mismatched read and the next, not only
+    while a read's own ask is open, and is released once the step reaches exposure or the owner advances or rolls it
+    back.
   - Declined read: a read stopped because its `read.confirm` ask was declined or closed without an answer is not
     queued again, since that would override the refusal; the owner is asked as soon as it reports.
   - Wake: while the step waits, its release's `wake_at` is the next time a tick acts on it (the earliest re-read
