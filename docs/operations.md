@@ -268,6 +268,18 @@ turns an action on; a log written before them replays unchanged. Take a backup a
 turning an action on. To roll back across that event boundary, stop the upgraded service and restore a
 pre-upgrade backup before starting the older binary, losing subsequent writes.
 
+`feature_flag_cleanup_filed`, `feature_flag_rolled_out`, `feature_flag_cleanup_asked` and
+`feature_flag_cleanup_ready` are also forward-only: an older binary fails replay with an "unknown event type"
+error once Metronome files a cleanup item for a flag it created, an owner says such a flag is fully rolled out,
+the owner is asked about dropped work, or the held cleanup item becomes ready, and an older standby reader cannot
+take over a log containing any of them. They are written only after a `create` action reports done, so a log
+written before them replays unchanged. A `workstream_release_set` event that sets `cleanup_to_top` is
+forward-only in the same way, and so is a `workstream_feature_flag_set` event that turns `create` on, which an
+older binary refuses on replay with "feature_flag create cannot be turned on". Take a backup and upgrade standby
+readers before turning `feature_flag.create` on.
+To roll back across that event boundary, stop the upgraded service and restore a pre-upgrade backup before
+starting the older binary, losing subsequent writes.
+
 `feature_flag_recorded` is also forward-only: an older binary fails replay with an "unknown event type" error
 once an approved plan records its feature_flag, and an older standby reader cannot take over a log containing it.
 A `plan_proposed` event that carries a `feature_flag` replays on an older binary without it, so the flag is lost
