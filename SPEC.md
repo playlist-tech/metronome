@@ -228,7 +228,8 @@ merge requirement.
   neither adds to nor resets it.
   The fact is never inferred from `give_up_reason` text, so logs written before it replay with no fact and a zero
   streak. The third consecutive such run holds the item's planning behind an ask to its owner (section 4), and
-  dispatch does not count these closes toward `max_failures` (section 8).
+  dispatch does not count such a run's `released` or `lease_expired` close toward `max_failures`, while a `flagged`
+  close resets the count as a success (section 8).
 - A proposal can carry up to 10 open decisions alongside its slices. Each has a question, an assumed answer,
   optional options (up to 10), and optional `affects` listing distinct 1-based positions of slices that depend
   on the answer. The question, assumption and option text each have a 2000-rune limit and cannot be blank.
@@ -3741,12 +3742,14 @@ standby readers and runner/dispatcher binaries first, then upgrade the active se
 switch: the default active service accepts authorized drops immediately on startup.
 Remote `slice_dropped` runs report the uncollected task and count toward dispatch `--max-failures`;
 stopping polling does not cancel the platform task.
-A dispatched planning run whose run record, read back after the command ends, is closed (other than `proposed`) with
-a stored `invalid_plan` is neutral for `--max-failures`: it neither increments nor resets the consecutive-failure
+A dispatched planning run whose run record, read back after the command ends, is closed `released` or `lease_expired`
+with a stored `invalid_plan` is neutral for `--max-failures`: it neither increments nor resets the consecutive-failure
 count, adds no failure backoff, and dispatch keeps claiming other items while the tracker holds the refused item
-(section 4). The runner reads the stored fact, never the give-up text. Every other failure, including a command
-that exits before proposing, a killed command, a lease expiry and a refusal of decisions, release or feature_flag,
-still counts.
+(section 4). The runner reads the stored fact, never the give-up text. Any other close is not neutral even with the
+fact stored: a `flagged` close (the refused run asked its owner) resets the count through the success branch, as
+`submitted`, `proposed` and `reported` do. Every other failure, including a command that exits before proposing, a
+killed command, a lease expiry without the stored `invalid_plan` and a refusal of decisions, release or
+feature_flag, still counts.
 A failed dispatched run's loop error and, at the failure limit, the dispatcher's stop message, its `stopped
 dispatching` stderr line and its profile stop record append `; gave up: REASON` with the run's stored give-up
 reason as the board displays it, read from the run record rather than from command stderr. Loop health keeps each

@@ -2124,13 +2124,16 @@ proposal is later accepted (`proposed`) resets the streak to zero. A run that cl
 `invalid plan:`, or a refusal of something other than the slices (a decision, release or feature_flag), neither
 adds to nor resets it.
 
-Dispatch reads that fact back from the run record after the command ends. A planning run closed with a stored
-`invalid_plan` (any close but `proposed`) is neutral for `--max-failures`: dispatch logs `run RN closed after the
+Dispatch reads that fact back from the run record after the command ends. A planning run closed `released` or
+`lease_expired` with a stored `invalid_plan` is neutral for `--max-failures`: dispatch logs `run RN closed after the
 tracker refused its plan as invalid (CLOSE); not counted as a failure`, neither increments nor resets the
 consecutive-failure count, adds no failure backoff and goes on claiming. This holds even when the run is the one
-that would have reached the failure limit. A command that exits before proposing, a killed command, a lease expiry
-and a refusal of a decision, release or feature_flag carry no fact and still count, as do runs whose record cannot
-be read back.
+that would have reached the failure limit. Any other close is not neutral, even with a stored `invalid_plan`: a run
+that was refused and then closed `flagged` (it asked its owner), `submitted`, `proposed` or `reported` reaches the
+success branch and resets the consecutive-failure count, as before. A command that exits before proposing, a killed
+command and a refusal of a decision, release or feature_flag carry no fact and still count, as do runs whose record
+cannot be read back; a lease expiry still counts unless the run carries the stored `invalid_plan`, in which case it
+is neutral as above.
 
 When the third consecutive such run on an item closes, the service holds that item's planning: it raises one
 `answer` ask to the item owner naming the last refusal message and records `plan_held`. The held item gives up its
