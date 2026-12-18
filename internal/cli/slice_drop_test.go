@@ -20,23 +20,13 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func sliceDropEnv(t *testing.T) (*env, *flow.Engine) {
-	t.Helper()
-	e, engine := newWriteEnv(t)
-	service := api.NewService()
-	service.Ready(engine, nil)
-	e.HTTP.Transport = clienv.HandlerTransport{Handler: service}
-	approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat"}, []flow.SliceSpec{{Title: "Export API", Repo: "acme/app"}, {Title: "Docs", Repo: "acme/docs"}})
-	return e, engine
-}
-
 func TestSliceDropCLI(t *testing.T) {
 	for _, reason := range []string{"", "Refile with new criteria"} {
 		t.Run(reason, func(t *testing.T) {
-			e, _ := sliceDropEnv(t)
+			e, _ := clienv.SliceDropEnv(t)
 			original := e.HTTP.Transport
 			var posts int
-			e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.Method == "POST" {
 					posts++
 					var body api.SliceDropRequest
@@ -80,14 +70,14 @@ func TestSliceDropCLI(t *testing.T) {
 		{"conflict", "pat", []string{"slice", "drop", "I1.1"}, 1, "terminal"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			e, engine := sliceDropEnv(t)
+			e, engine := clienv.SliceDropEnv(t)
 			if test.name == "conflict" {
 				e.OK("pat", "slice", "drop", "I1.1")
 			}
 			before := engine.LastSeq()
 			var requests int
 			original := e.HTTP.Transport
-			e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) { requests++; return original.RoundTrip(req) })
+			e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) { requests++; return original.RoundTrip(req) })
 			out, code := e.Run(test.actor, test.args...)
 			if code != test.code || !strings.Contains(out, test.message) || engine.LastSeq() != before || (code == 2 && requests != 0) {
 				t.Fatal(code, out, requests)
@@ -100,7 +90,7 @@ func TestMCPDropSlice(t *testing.T) {
 	for _, version := range []string{"2025-11-25", ""} {
 		for _, variant := range []string{"queued", "running", "optional reason", "decline", "cancel", "no form", "stale", "post race", "dropped", "retained PR", "PR changed", "submitted", "branch changed", "PR added"} {
 			t.Run(version+"/"+variant, func(t *testing.T) {
-				e, engine := sliceDropEnv(t)
+				e, engine := clienv.SliceDropEnv(t)
 				status, run := flow.SliceQueued, ""
 				if variant == "retained PR" || variant == "PR changed" || variant == "submitted" || variant == "branch changed" || variant == "PR added" {
 					e.OK("agent", "next", "--runner", "example", "--slice", "I1.1")
@@ -129,7 +119,7 @@ func TestMCPDropSlice(t *testing.T) {
 				original := e.HTTP.Transport
 				var captured *http.Request
 				var branchChanged atomic.Bool
-				e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.Method == "POST" {
 						posts.Add(1)
 						captured = req.Clone(t.Context())
@@ -171,7 +161,7 @@ func TestMCPDropSlice(t *testing.T) {
 					}
 					return response, err
 				})
-				options := mcpClientOptions{version: version, elicit: func(_ context.Context, request *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+				options := clienv.MCPClientOptions{Version: version, Elicit: func(_ context.Context, request *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 					forms.Add(1)
 					if status == flow.SliceSubmitted {
 						branch := "topic"
@@ -230,10 +220,10 @@ func TestMCPDropSlice(t *testing.T) {
 					return &mcp.ElicitResult{Action: "accept", Content: content}, nil
 				}}
 				if variant == "no form" {
-					options.elicit = nil
+					options.Elicit = nil
 				}
-				peer := startMCPWith(t, e.Deps(), options, mcpArgs("pat", "--write")...)
-				result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "drop_slice", Arguments: map[string]any{"slice_id": "I1.1"}})
+				peer := clienv.StartMCPWith(t, e.Deps(), options, clienv.MCPArgs("pat", "--write")...)
+				result, err := peer.Session.CallTool(t.Context(), &mcp.CallToolParams{Name: "drop_slice", Arguments: map[string]any{"slice_id": "I1.1"}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -253,7 +243,7 @@ func TestMCPDropSlice(t *testing.T) {
 						if variant == "PR added" {
 							status = flow.SlicePROpen
 						}
-						fresh, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "drop_slice", Arguments: map[string]any{"slice_id": "I1.1"}})
+						fresh, err := peer.Session.CallTool(t.Context(), &mcp.CallToolParams{Name: "drop_slice", Arguments: map[string]any{"slice_id": "I1.1"}})
 						if err != nil || fresh.IsError || posts.Load() != 1 || forms.Load() != 2 {
 							t.Fatal(fresh, err)
 						}
@@ -292,7 +282,7 @@ func TestMCPDropSlice(t *testing.T) {
 				var work struct {
 					Slices []flow.Slice `json:"slices"`
 				}
-				peer.ok("list_work", nil, &work)
+				peer.OK("list_work", nil, &work)
 				if len(work.Slices) != 1 || work.Slices[0].ID != "I1.2" {
 					t.Fatal(work)
 				}
@@ -300,7 +290,7 @@ func TestMCPDropSlice(t *testing.T) {
 					Item   flow.Item    `json:"item"`
 					Slices []flow.Slice `json:"slices"`
 				}
-				peer.ok("get_item", map[string]any{"item_id": "I1"}, &detail)
+				peer.OK("get_item", map[string]any{"item_id": "I1"}, &detail)
 				if len(detail.Slices) != 2 || detail.Slices[0].Status != flow.SliceDropped || detail.Slices[0].DroppedBy != "pat" || detail.Slices[0].DroppedAt.IsZero() {
 					t.Fatal(detail)
 				}
@@ -318,7 +308,7 @@ func TestSliceDropEscapedID(t *testing.T) {
 	var output bytes.Buffer
 	e := clienv.NewEnv(t)
 	deps := e.Deps()
-	deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	deps.HTTP = &http.Client{Transport: clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.EscapedPath() != "/v1/slices/I1%2F2/drop" {
 			t.Error(req.URL)
 		}
@@ -330,12 +320,12 @@ func TestSliceDropEscapedID(t *testing.T) {
 }
 
 func TestRunRealSliceDrop(t *testing.T) {
-	e, engine := sliceDropEnv(t)
+	e, engine := clienv.SliceDropEnv(t)
 	dir := t.TempDir()
 	cleanupStopHelpers(t, dir)
 	original := e.HTTP.Transport
 	var dropped atomic.Bool
-	e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if strings.HasSuffix(req.URL.Path, "/heartbeat") && clitest.FileExists(dir+"/ready") && dropped.CompareAndSwap(false, true) {
 			if _, err := engine.DropSlice(t.Context(), "pat", "drop-real", "I1.1", "Refile"); err != nil {
 				return nil, err
@@ -364,29 +354,29 @@ func TestRunRealSliceDrop(t *testing.T) {
 }
 
 func TestMCPDropSliceItemHistory(t *testing.T) {
-	e, _ := sliceDropEnv(t)
+	e, _ := clienv.SliceDropEnv(t)
 	e.OK("pat", "slice", "drop", "I1.1", "--reason", "Refile")
 	e.OK("pat", "slice", "drop", "I1.2")
-	peer := startMCP(t, e.Deps(), mcpArgs("pat")...)
+	peer := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("pat")...)
 	var detail struct {
 		Item   flow.Item    `json:"item"`
 		Slices []flow.Slice `json:"slices"`
 	}
-	peer.ok("get_item", map[string]any{"item_id": "I1"}, &detail)
+	peer.OK("get_item", map[string]any{"item_id": "I1"}, &detail)
 	if len(detail.Item.DroppedSlices) != 2 || detail.Item.DroppedSlices[0] != "I1.1" || detail.Slices[0].DroppedReason != "Refile" {
 		t.Fatal(detail)
 	}
 	var work struct {
 		Slices []flow.Slice `json:"slices"`
 	}
-	peer.ok("list_work", nil, &work)
+	peer.OK("list_work", nil, &work)
 	if len(work.Slices) != 0 {
 		t.Fatal(work)
 	}
 }
 
 func TestSliceDropCLIRetainedPRWarning(t *testing.T) {
-	e, engine := sliceDropEnv(t)
+	e, engine := clienv.SliceDropEnv(t)
 	e.OK("agent", "next", "--runner", "example", "--slice", "I1.1")
 	e.OK("agent", "submit", "R1", "--branch", "topic")
 	if _, err := engine.PROpened(t.Context(), "github", "", "I1.1", "acme/app", 57, "abc"); err != nil {
@@ -403,7 +393,7 @@ func TestSliceDropCLIRetainedPRWarning(t *testing.T) {
 }
 
 func TestSliceDropCLISubmittedWithoutPR(t *testing.T) {
-	e, engine := sliceDropEnv(t)
+	e, engine := clienv.SliceDropEnv(t)
 	e.OK("agent", "next", "--runner", "example", "--slice", "I1.1")
 	e.OK("agent", "submit", "R1", "--branch", "example/topic")
 	out := e.OK("pat", "--request-id", "drop-submitted", "slice", "drop", "I1.1")

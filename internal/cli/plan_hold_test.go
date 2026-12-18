@@ -227,13 +227,13 @@ func TestInboxAndMyInboxMarkThePlanHoldAsk(t *testing.T) {
 		t.Fatalf("inbox:\n%s", out)
 	}
 
-	peer := startMCP(t, e.Deps(), mcpArgs("pat")...)
+	peer := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("pat")...)
 	var inbox struct {
 		Asks []map[string]any `json:"asks"`
 	}
-	peer.ok("my_inbox", nil, &inbox)
-	if peer.close() != 0 {
-		t.Fatal(peer.stderr.String())
+	peer.OK("my_inbox", nil, &inbox)
+	if peer.Close() != 0 {
+		t.Fatal(peer.Stderr.String())
 	}
 	if len(inbox.Asks) != 1 || inbox.Asks[0]["id"] != hold.FlagID || inbox.Asks[0]["planning_held"] != true ||
 		inbox.Asks[0]["last_refusal"] != hold.Message || inbox.Asks[0]["item_id"] != "I1" || inbox.Asks[0]["waited"] != "1h30m0s" || inbox.Asks[0]["item_work_held"] != nil {

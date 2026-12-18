@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 )
 
 func TestClaimGitHubLoginInputs(t *testing.T) {
@@ -16,14 +17,14 @@ func TestClaimGitHubLoginInputs(t *testing.T) {
 		for _, explicit := range []bool{false, true} {
 			t.Run(mode+map[bool]string{true: "/explicit", false: "/environment"}[explicit], func(t *testing.T) {
 				t.Setenv("METRONOME_GITHUB_LOGIN", "pat")
-				e := newBriefEnv(t)
+				e := clienv.NewBriefEnv(t)
 				want := "pat"
 				if explicit && mode != "mcp" {
 					want = "example-runner"
 				}
 				transport := e.HTTP.Transport
 				claims := 0
-				e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.Path == "/v1/claims" {
 						claims++
 						data, err := io.ReadAll(req.Body)
@@ -65,18 +66,18 @@ func TestClaimGitHubLoginInputs(t *testing.T) {
 					file := profileFile(e, map[string]any{"execute": stage})
 					e.Run("laptop", "dispatch", "--profile", file)
 				case "mcp":
-					peer := startMCP(t, e.Deps(), mcpArgs("laptop", "--runner", "laptop")...)
+					peer := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("laptop", "--runner", "laptop")...)
 					args := map[string]any{"slice": "I1.1"}
 					if explicit {
 						args["github_login"] = "sam"
-						peer.fails("next_work", args, "github_login")
+						peer.Fails("next_work", args, "github_login")
 						if claims != 0 {
 							t.Fatal("per-call login reached claims API")
 						}
 						delete(args, "github_login")
 					}
-					peer.ok("next_work", args, nil)
-					peer.close()
+					peer.OK("next_work", args, nil)
+					peer.Close()
 				}
 				if claims != 1 {
 					t.Fatalf("claims=%d", claims)
@@ -87,7 +88,7 @@ func TestClaimGitHubLoginInputs(t *testing.T) {
 }
 
 func TestRunnerNotesInJSONAndTextBriefs(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	submittedBrief(e)
 	e.OK("github", "github", "checks", "--slice", "I1.1", "--head", "abc123", "--success")
 	e.OK("github", "github", "ready-for-review", "--slice", "I1.1")

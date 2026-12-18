@@ -14,7 +14,7 @@ import (
 
 func TestIntentionalWaitCLI(t *testing.T) {
 	e := clienv.NewEnv(t)
-	approvedItem(e, flow.BacklogItem{Ref: "EX-1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app", Approvers: []string{"rev"}}})
+	clienv.ApprovedItem(e, flow.BacklogItem{Ref: "EX-1", Title: "Example", Owner: "pat", PredictedTier: clienv.Intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app", Approvers: []string{"rev"}}})
 	day := time.Now().UTC().AddDate(0, 0, 7).Format(time.DateOnly)
 	revisit, _ := time.Parse(time.DateOnly, day)
 
@@ -54,7 +54,7 @@ func TestIntentionalWaitCLI(t *testing.T) {
 }
 
 func TestIntentionalWaitMCPTools(t *testing.T) {
-	e, engine := newWriteEnv(t)
+	e, engine := clienv.NewWriteEnv(t)
 	ctx := t.Context()
 	must := func(_ flow.Result, err error) {
 		t.Helper()
@@ -68,7 +68,7 @@ func TestIntentionalWaitMCPTools(t *testing.T) {
 	must(engine.ApprovePlan(ctx, "pat", "", "I1", nil))
 	var forms atomic.Int32
 	var messages []string
-	options := mcpClientOptions{elicit: func(_ context.Context, request *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	options := clienv.MCPClientOptions{Elicit: func(_ context.Context, request *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		forms.Add(1)
 		messages = append(messages, request.Params.Message)
 		content := map[string]any{"confirm": true}
@@ -78,9 +78,9 @@ func TestIntentionalWaitMCPTools(t *testing.T) {
 		return &mcp.ElicitResult{Action: "accept", Content: content}, nil
 	}}
 	revisit := time.Now().UTC().Add(72 * time.Hour).Truncate(time.Second)
-	peer := startMCPWith(t, e.Deps(), options, mcpArgs("pat", "--write")...)
+	peer := clienv.StartMCPWith(t, e.Deps(), options, clienv.MCPArgs("pat", "--write")...)
 	var out map[string]any
-	peer.ok("set_intentional_wait", map[string]any{"target_id": "I1.1", "reason": "Waiting", "revisit": revisit.Format(time.RFC3339)}, &out)
+	peer.OK("set_intentional_wait", map[string]any{"target_id": "I1.1", "reason": "Waiting", "revisit": revisit.Format(time.RFC3339)}, &out)
 	if out["status"] != "wait_annotated" || out["changed"] != true {
 		t.Fatal(out)
 	}
@@ -92,20 +92,20 @@ func TestIntentionalWaitMCPTools(t *testing.T) {
 	if wait == nil || wait.Reason != "Edited in form" || wait.By != "pat" || !wait.RevisitAt.Equal(revisit) {
 		t.Fatalf("wait = %+v", wait)
 	}
-	peer.fails("set_intentional_wait", map[string]any{"target_id": "I1.1", "reason": "Waiting", "revisit": "soon"}, "revisit takes a date")
-	peer.fails("set_intentional_wait", map[string]any{"target_id": "I9.9", "reason": "Waiting", "revisit": revisit.Format(time.RFC3339)}, "unknown slice")
-	peer.fails("set_intentional_wait", map[string]any{"target_id": "I1", "reason": "Waiting", "revisit": "2020-01-01"}, "future")
+	peer.Fails("set_intentional_wait", map[string]any{"target_id": "I1.1", "reason": "Waiting", "revisit": "soon"}, "revisit takes a date")
+	peer.Fails("set_intentional_wait", map[string]any{"target_id": "I9.9", "reason": "Waiting", "revisit": revisit.Format(time.RFC3339)}, "unknown slice")
+	peer.Fails("set_intentional_wait", map[string]any{"target_id": "I1", "reason": "Waiting", "revisit": "2020-01-01"}, "future")
 
-	peer.ok("clear_intentional_wait", map[string]any{"target_id": "I1.1"}, &out)
+	peer.OK("clear_intentional_wait", map[string]any{"target_id": "I1.1"}, &out)
 	if out["status"] != "wait_cleared" || !strings.Contains(messages[len(messages)-1], "Edited in form") {
 		t.Fatal(out, messages[len(messages)-1])
 	}
-	peer.ok("clear_intentional_wait", map[string]any{"target_id": "I1.1"}, &out)
+	peer.OK("clear_intentional_wait", map[string]any{"target_id": "I1.1"}, &out)
 	if out["changed"] != false || !strings.Contains(messages[len(messages)-1], "None is set") {
 		t.Fatal(out, messages[len(messages)-1])
 	}
 
-	stranger := startMCPWith(t, e.Deps(), options, mcpArgs("stranger", "--write")...)
-	stranger.fails("set_intentional_wait", map[string]any{"target_id": "I1.1", "reason": "Waiting", "revisit": revisit.Format(time.RFC3339)}, "intentional wait requires")
-	stranger.fails("clear_intentional_wait", map[string]any{"target_id": "I1"}, "intentional wait requires")
+	stranger := clienv.StartMCPWith(t, e.Deps(), options, clienv.MCPArgs("stranger", "--write")...)
+	stranger.Fails("set_intentional_wait", map[string]any{"target_id": "I1.1", "reason": "Waiting", "revisit": revisit.Format(time.RFC3339)}, "intentional wait requires")
+	stranger.Fails("clear_intentional_wait", map[string]any{"target_id": "I1"}, "intentional wait requires")
 }

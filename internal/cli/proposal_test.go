@@ -61,7 +61,7 @@ func TestProposalCLIWithOIDC(t *testing.T) {
 		}
 	}
 	seed(eng.SyncBacklog(ctx, "planner", "", "", []flow.BacklogItem{
-		{Ref: "ACME-1", Title: "Export\u202e", Owner: "pat", PredictedTier: intp(2)},
+		{Ref: "ACME-1", Title: "Export\u202e", Owner: "pat", PredictedTier: clienv.Intp(2)},
 		{Ref: "ACME-2\u202e", Title: "Import", Owner: "pat"},
 	}))
 	seed(eng.RaiseFlag(ctx, "planner", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which format?", "pat"))
@@ -73,7 +73,7 @@ func TestProposalCLIWithOIDC(t *testing.T) {
 	var revision int64
 	eng.View(func(state *flow.State) { revision = state.Items["I1"].ProposalRevision })
 	service.Ready(eng, mem)
-	var confirmOut runOutputBuffer
+	var confirmOut clienv.RunOutputBuffer
 	var requests []string
 	var requestMu sync.Mutex
 	var preview string

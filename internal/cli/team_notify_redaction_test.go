@@ -10,6 +10,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/supervise"
 )
 
@@ -80,7 +81,7 @@ func TestServeTeamNotifyCapturedBearerGapRedaction(t *testing.T) {
 				}
 				anonymous := api.Client{BaseURL: client.BaseURL}
 				var status supervise.LoopStatus
-				waitFor(t, func() bool {
+				clienv.WaitFor(t, func() bool {
 					var board api.Board
 					if err := anonymous.Get(t.Context(), "/v1/board", &board); err != nil {
 						t.Fatal(err)

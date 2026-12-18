@@ -17,6 +17,7 @@ import (
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
 	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/instance"
 	"github.com/jystringfellow/metronome/internal/supervise"
@@ -24,7 +25,7 @@ import (
 
 func waitForSourceAdoptIntake(t *testing.T, client api.Client, name string) {
 	t.Helper()
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return slices.ContainsFunc(configLoops(notionGet[api.Board](t, client, "/v1/board")), func(loop supervise.LoopStatus) bool {
 			return loop.Target == name && loop.Kind == "intake" && loop.State == "healthy"
 		})
@@ -82,7 +83,7 @@ func TestSourceAdoptCLIWithGitHubAndAzurePublishers(t *testing.T) {
 		}
 		notionPost(t, client, "/v1/claims", api.ClaimRequest{Workstream: "default", RunnerID: "team", SliceID: test.item + ".1"})
 		runLoopCLI(t, operator, 0, "source", "set", "default", test.name, "--every", "2h")
-		waitFor(t, func() bool {
+		clienv.WaitFor(t, func() bool {
 			for _, event := range notionGet[[]flow.Event](t, client, "/v1/events") {
 				if event.Type == flow.EvPublisherAdvanced && strings.Contains(string(event.Data), `"publisher":"`+test.name+`"`) {
 					return true
@@ -238,7 +239,7 @@ func TestSourceAdoptCLIWithNotionPendingRoundTrip(t *testing.T) {
 	}
 	claim("I1")
 	runLoopCLI(t, operator, 0, "source", "set", "default", "alpha", "--every", "2h")
-	waitFor(t, func() bool { return strings.Contains(string(cursor().State), `"t":`) })
+	clienv.WaitFor(t, func() bool { return strings.Contains(string(cursor().State), `"t":`) })
 	pending := cursor()
 	if pending.Seq != 0 || !strings.Contains(string(pending.State), strings.ReplaceAll(notionPage, "-", "")) {
 		t.Fatalf("failed round did not commit pending state: %+v", pending)
@@ -248,7 +249,7 @@ func TestSourceAdoptCLIWithNotionPendingRoundTrip(t *testing.T) {
 	}
 	claim("I2")
 	runLoopCLI(t, operator, 0, "source", "set", "default", "alpha", "--every", "3h")
-	waitFor(t, func() bool { return cursor().Seq > 0 })
+	clienv.WaitFor(t, func() bool { return cursor().Seq > 0 })
 	current := cursor()
 	if strings.Contains(string(current.State), strings.ReplaceAll(notionPage, "-", "")) || strings.Contains(string(current.State), `"t":`) || !strings.Contains(log.String(), "pending status write retired") {
 		t.Fatalf("obsolete status was not retired: %+v; %s", current, log.String())

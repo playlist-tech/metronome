@@ -12,6 +12,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/supervise"
 )
@@ -65,14 +66,14 @@ func TestServeStoredPublisherLifecycle(t *testing.T) {
 	}
 	start("ACME-1", "I1")
 	runLoopCLI(t, client, 0, "publisher", "add", "default", "chat", "--command", "chat", "--every", "10ms")
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		loop, ok := storedLoop()
 		return ok && loop.Kind == "publish" && loop.Origin == "stored" && loop.State == "healthy" && published("ACME-1") > 0
 	})
 	first := published("ACME-1")
 
 	runLoopCLI(t, client, 0, "publisher", "pause", "default", "chat")
-	waitFor(t, func() bool { _, ok := storedLoop(); return !ok })
+	clienv.WaitFor(t, func() bool { _, ok := storedLoop(); return !ok })
 	start("ACME-2", "I2")
 	time.Sleep(200 * time.Millisecond)
 	if published("ACME-2") != 0 {
@@ -83,7 +84,7 @@ func TestServeStoredPublisherLifecycle(t *testing.T) {
 	// The command writes its output before publishBatch posts /advance, so output
 	// alone does not mean the cursor was saved. Wait for the saved position to
 	// pass ACME-2 before replacing the publisher, which restarts from that cursor.
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		var batch api.PublishBatch
 		if client.Get(ctx, "/v1/workstreams/default/publishers/chat/batch?limit=100", &batch) != nil {
 			return false
@@ -95,9 +96,9 @@ func TestServeStoredPublisherLifecycle(t *testing.T) {
 	}
 
 	runLoopCLI(t, client, 0, "publisher", "set", "default", "chat", "--batch", "1")
-	waitFor(t, func() bool { return strings.Contains(logs.String(), "stored publisher default/chat replaced") })
+	clienv.WaitFor(t, func() bool { return strings.Contains(logs.String(), "stored publisher default/chat replaced") })
 	var since time.Time
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		loop, ok := storedLoop()
 		if ok && since.IsZero() {
 			since = loop.LastRunAt
@@ -109,7 +110,7 @@ func TestServeStoredPublisherLifecycle(t *testing.T) {
 	}
 
 	runLoopCLI(t, client, 0, "publisher", "remove", "default", "chat")
-	waitFor(t, func() bool { _, ok := storedLoop(); return !ok })
+	clienv.WaitFor(t, func() bool { _, ok := storedLoop(); return !ok })
 	stop()
 	if text := logs.String(); strings.Contains(text, leak) || !strings.Contains(text, "stored publisher default/chat stopped") {
 		t.Fatalf("service log leaked a credential or missed the stop:\n%s", text)
@@ -161,7 +162,7 @@ func TestServeStoredPublisherGitHubCredentials(t *testing.T) {
 		return bytes.Contains(body, []byte(`"ref":"ACME-1"`))
 	}
 	var leaker supervise.LoopStatus
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		var board api.Board
 		if client.Get(ctx, "/v1/board", &board) != nil {
 			return false
@@ -209,7 +210,7 @@ func TestServeStoredPublisherRechecksGitHubOwnerPin(t *testing.T) {
 		}
 		client, logs, stop := startStoredLoopService(t, db, config, data, cli.Deps{})
 		var row supervise.LoopStatus
-		waitFor(t, func() bool {
+		clienv.WaitFor(t, func() bool {
 			var board api.Board
 			if client.Get(t.Context(), "/v1/board", &board) != nil {
 				return false

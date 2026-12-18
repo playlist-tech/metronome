@@ -61,19 +61,19 @@ func TestRunServerStopFencesArtifacts(t *testing.T) {
 				switch stage {
 				case "plan":
 					e = clienv.NewEnv(t)
-					seedPlanning(e)
+					clienv.SeedPlanning(e)
 				case "release":
 					e = clienv.NewEnv(t)
 					clienv.SeedRelease(e)
 				default:
-					e = newBriefEnv(t)
+					e = clienv.NewBriefEnv(t)
 				}
 				dir := t.TempDir()
 				cleanupStopHelpers(t, dir)
 				original := e.HTTP.Transport
 				var closed atomic.Bool
 				var writes, reads atomic.Int32
-				e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if strings.HasSuffix(req.URL.Path, "/heartbeat") && clitest.FileExists(filepath.Join(dir, "ready")) {
 						closed.Store(true)
 						return stopResponse(reason, strings.Split(req.URL.Path, "/")[3]), nil
@@ -130,12 +130,12 @@ func TestServerStopBoundedTeardown(t *testing.T) {
 					grace = 150 * time.Millisecond
 				}
 				t.Cleanup(cli.SetServerStopGrace(grace))
-				e := newBriefEnv(t)
+				e := clienv.NewBriefEnv(t)
 				dir := t.TempDir()
 				cleanupStopHelpers(t, dir)
 				original := e.HTTP.Transport
 				var reads atomic.Int32
-				e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if strings.HasSuffix(req.URL.Path, "/heartbeat") && clitest.FileExists(filepath.Join(dir, "ready")) {
 						return stopResponse(reason, "R1"), nil
 					}
@@ -195,7 +195,7 @@ func TestServerStopBoundedTeardown(t *testing.T) {
 						t.Fatal("escaped descendant should survive PID/group-only stop")
 					}
 				} else {
-					waitFor(t, func() bool { return !processRunning(pid) })
+					clienv.WaitFor(t, func() bool { return !processRunning(pid) })
 					if elapsed < grace {
 						t.Fatalf("did not allow grace: %s", elapsed)
 					}
@@ -212,12 +212,12 @@ func TestDispatchServerStopFailureAccounting(t *testing.T) {
 	for _, reason := range []string{flow.CloseSuperseded, flow.CloseSliceDropped, flow.CloseReleased, flow.CloseLeaseExpired} {
 		t.Run(reason, func(t *testing.T) {
 			t.Cleanup(cli.SetServerStopGrace(2 * time.Second))
-			e := newBriefEnv(t)
+			e := clienv.NewBriefEnv(t)
 			dir := t.TempDir()
 			cleanupStopHelpers(t, dir)
 			original := e.HTTP.Transport
 			var reads, stops atomic.Int32
-			e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Path == "/v1/runs/R2/heartbeat" && clitest.FileExists(filepath.Join(dir, "ready")) {
 					// Release tracker capacity while the fake server reports the chosen reason.
 					clone := req.Clone(req.Context())
@@ -265,12 +265,12 @@ func TestDispatchSupersededCloseEvidence(t *testing.T) {
 					switch stage {
 					case "plan":
 						e = clienv.NewEnv(t)
-						seedPlanning(e)
+						clienv.SeedPlanning(e)
 					case "release":
 						e = clienv.NewEnv(t)
 						clienv.SeedRelease(e)
 					default:
-						e = newBriefEnv(t)
+						e = clienv.NewBriefEnv(t)
 					}
 					t.Setenv("TMPDIR", e.Dir)
 					e.URL = "http://127.0.0.1"
@@ -285,7 +285,7 @@ func TestDispatchSupersededCloseEvidence(t *testing.T) {
 					}
 					original := e.HTTP.Transport
 					var reads, closeCalls int
-					e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 						path := req.URL.Path
 						if strings.HasSuffix(path, "/claims") {
 							resp, err := original.RoundTrip(req)
@@ -405,17 +405,17 @@ func (stopErrorWriter) Write([]byte) (int, error) { return 0, fmt.Errorf("output
 func TestRunNonStoppingClosureReasons(t *testing.T) {
 	for _, reason := range []string{flow.CloseSubmitted, flow.CloseFlagged, flow.CloseProposed, flow.CloseReported, "unknown", "superseded) trailing", ""} {
 		t.Run(reason, func(t *testing.T) {
-			e := newBriefEnv(t)
+			e := clienv.NewBriefEnv(t)
 			ready, release := filepath.Join(e.Dir, "ready"), filepath.Join(e.Dir, "release")
 			original := e.HTTP.Transport
-			e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if strings.HasSuffix(req.URL.Path, "/heartbeat") && clitest.FileExists(ready) {
 					return stopResponse(reason, "R1"), nil
 				}
 				return original.RoundTrip(req)
 			})
 			cmd := startRun(e, append([]string{"run", "--runner", "example", "--every", "5ms", "--"}, clitest.Helper(t, "wait", ready, release, "stdout", "finished")...)...)
-			waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "stopped renewing") })
+			clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "stopped renewing") })
 			select {
 			case <-cmd.done:
 				t.Fatal("command was stopped")
@@ -434,12 +434,12 @@ func TestRunNonStoppingClosureReasons(t *testing.T) {
 
 func TestDispatchServerStopDrain(t *testing.T) {
 	t.Cleanup(cli.SetServerStopGrace(2 * time.Second))
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	dir := t.TempDir()
 	cleanupStopHelpers(t, dir)
 	original := e.HTTP.Transport
 	var reads atomic.Int32
-	e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if strings.HasSuffix(req.URL.Path, "/heartbeat") && clitest.FileExists(filepath.Join(dir, "ready")) {
 			// The first interrupt starts a drain without signalling the child.
 			if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
@@ -464,7 +464,7 @@ func TestSuccessfulCommandInheritedOutput(t *testing.T) {
 	for _, command := range []string{"run", "dispatch"} {
 		t.Run(command, func(t *testing.T) {
 			t.Cleanup(cli.SetServerStopGrace(50 * time.Millisecond))
-			e := newBriefEnv(t)
+			e := clienv.NewBriefEnv(t)
 			dir := t.TempDir()
 			cleanupStopHelpers(t, dir)
 			script := `echo example > "$METRONOME_BRANCH_FILE"; sleep 30 & echo $! > "$1"`
@@ -504,5 +504,5 @@ func TestCleanupStopHelpersShellPID(t *testing.T) {
 		}
 		cleanupStopHelpers(t, dir)
 	})
-	waitFor(t, func() bool { return !processRunning(cmd.Process.Pid) })
+	clienv.WaitFor(t, func() bool { return !processRunning(cmd.Process.Pid) })
 }

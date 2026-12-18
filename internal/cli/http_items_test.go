@@ -14,6 +14,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/instance"
 )
@@ -220,7 +221,7 @@ func TestServeHTTPIntakeOnly(t *testing.T) {
 	waitHealth := func(state string, after int64) int64 {
 		t.Helper()
 		var revision int64
-		waitFor(t, func() bool {
+		clienv.WaitFor(t, func() bool {
 			b := board()
 			if len(configLoops(b)) != 1 || configLoops(b)[0].Kind != "intake" || configLoops(b)[0].Revision <= after || configLoops(b)[0].State != state {
 				return false

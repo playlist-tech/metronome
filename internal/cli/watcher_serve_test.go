@@ -10,6 +10,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/supervise"
 )
@@ -27,7 +28,7 @@ func TestServeMarksOnlyWatcherSourcesAsWatchersInLoopHealth(t *testing.T) {
 	runLoopCLI(t, client, 0, "source", "add", "default", "tracker", "--command", "feed", "--every", "1h")
 	runLoopCLI(t, client, 0, "source", "add", "default", "checkout-watch", "--command", "feed", "--every", "1h",
 		"--watch-component", "checkout", "--watch-dedupe-key", "fingerprint", "--watch-owner", "owner")
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		var board api.Board
 		if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
 			t.Fatal(err)
@@ -56,7 +57,7 @@ func TestServeRunsAStoredWatcherIntoBacklog(t *testing.T) {
 	runLoopCLI(t, client, 2, "source", "add", "default", "checkout-watch", "--command", "watch", "--watch-component", "checkout")
 	runLoopCLI(t, client, 0, "source", "add", "default", "checkout-watch", "--command", "watch", "--every", "50ms",
 		"--watch-component", "checkout", "--watch-dedupe-key", "fingerprint", "--watch-owner", "owner", "--watch-window", "1h", "--watch-rate-limit", "2")
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		var board api.Board
 		if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
 			t.Fatal(err)
@@ -103,7 +104,7 @@ func TestServeNotifiesThroughRegisteredNotifiersAndRecordsFailuresOnHealth(t *te
 		"--watch-component", "checkout", "--watch-dedupe-key", "fingerprint", "--watch-owner", "owner", "--watch-window", "1h",
 		"--watch-notify", "chat=#checkout", "--watch-notify", "broken=team-oncall@both")
 	var watcher supervise.LoopStatus
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		var board api.Board
 		if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
 			t.Fatal(err)
@@ -237,7 +238,7 @@ func TestServeRefusesCredentialShapedNotifyDestinationsLikeSourceParams(t *testi
 	client, log, _ := startStoredLoopService(t, db, config, data, cli.Deps{Self: []string{os.Args[0], "metronome"}},
 		"--secret-file", secretName, "--secret-file", "EXAMPLE_ROTATED_SECRET")
 	var watcher supervise.LoopStatus
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		var board api.Board
 		if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
 			t.Fatal(err)
@@ -314,7 +315,7 @@ func TestServeLetsOwnersEditWatchersWhoseStoredNotifyTargetsWentStale(t *testing
 
 	writeReport(`{"findings":[{"summary":"timeouts rose","attributes":{"fingerprint":"E1"}}]}`)
 	var watchers map[string]supervise.LoopStatus
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		var board api.Board
 		if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
 			t.Fatal(err)

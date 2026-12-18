@@ -108,7 +108,7 @@ func TestServeLegacyPairedSourceUpgrade(t *testing.T) {
 		}
 		return result
 	}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return slices.ContainsFunc(configLoops(board()), func(loop supervise.LoopStatus) bool {
 			return loop.Target == "gh" && (loop.State == "healthy" || loop.State == "stopped")
 		})
@@ -118,7 +118,7 @@ func TestServeLegacyPairedSourceUpgrade(t *testing.T) {
 			t.Fatalf("unchanged legacy pair stopped: %+v", loop)
 		}
 	}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		count := 0
 		for _, loop := range configLoops(board()) {
 			if loop.Target == "gh" && loop.State == "healthy" {
@@ -239,7 +239,7 @@ func TestServePairedSources(t *testing.T) {
 	azureParams := []string{"--param", "project=Team", "--param", "query=12345678-1234-1234-1234-123456789abc", "--param", "owner=owner"}
 	runLoopCLI(t, client, 0, append([]string{"source", "add", "default", "az", "--command", "boards", "--every", "1h"}, azureParams...)...)
 	var azureHealth map[string]string
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		azureHealth = map[string]string{}
 		for _, loop := range configLoops(board()) {
 			if loop.Target == "az" && loop.State == "healthy" {
@@ -252,7 +252,7 @@ func TestServePairedSources(t *testing.T) {
 		t.Fatalf("unexpected Azure connector health: %v", azureHealth)
 	}
 	runLoopCLI(t, client, 0, append([]string{"source", "set", "default", "az", "--every", "80ms"}, azureParams...)...)
-	waitFor(t, func() bool { return len(board().Items) == 4 })
+	clienv.WaitFor(t, func() bool { return len(board().Items) == 4 })
 	items := map[string]flow.Item{}
 	for _, item := range board().Items {
 		items[item.Ref] = item
@@ -278,7 +278,7 @@ func TestServePairedSources(t *testing.T) {
 		t.Fatalf("board omitted the Azure item target ID: %+v", items["AB#10"])
 	}
 	runLoopCLI(t, client, 0, "source", "set", "default", "gh", "--param", "repo=acme/app", "--param", "project=acme/3", "--param", "owner=owner")
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		current := board()
 		return slices.ContainsFunc(configLoops(current), func(loop supervise.LoopStatus) bool {
 			return loop.Name == "stored publish default/gh" && loop.State == "healthy" &&
@@ -299,7 +299,7 @@ func TestServePairedSources(t *testing.T) {
 		t.Fatal("connector logs expose the Azure assignee")
 	}
 	write("app-2-source-owner", "", 0600)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return slices.ContainsFunc(board().Items, func(item flow.Item) bool {
 			return item.Ref == "acme/app#2" && item.Owner == "owner" && item.SourceOwner == "owner"
 		})
@@ -335,7 +335,7 @@ func TestServePairedSources(t *testing.T) {
 	ghItem, azItem := items["acme/app#1"], items["AB#10"]
 	ghRun, claimSeq := claim(ghItem)
 	azRun, azClaimSeq := claim(azItem)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		for _, loop := range configLoops(board()) {
 			if loop.Name == "stored publish default/gh" && loop.State == "failing" {
 				return strings.Contains(loop.LastError, "same transitions will be offered again")
@@ -349,14 +349,14 @@ func TestServePairedSources(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "fail-gh")); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return cursor("gh", githubTarget) >= claimSeq && cursor("az", azureTarget) >= azClaimSeq })
+	clienv.WaitFor(t, func() bool { return cursor("gh", githubTarget) >= claimSeq && cursor("az", azureTarget) >= azClaimSeq })
 	if !clitest.FileExists(filepath.Join(dir, "app-1-claim")) || !clitest.FileExists(filepath.Join(dir, "app-1-assignee")) ||
 		read("app-1-status") != "In progress" || !strings.Contains(read("azure-10.json"), "metronome:claimed:boards") || !strings.Contains(read("azure-10.json"), "team@example.com") {
 		t.Fatalf("pairs did not mark their claims: %s", log.String())
 	}
 	afterClaim := time.Now()
 	firstSuccess := map[string]time.Time{}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		completed := 0
 		for _, loop := range configLoops(board()) {
 			if (loop.Target != "gh" && loop.Target != "az") || loop.Kind != "intake" || loop.State != "healthy" || !loop.LastSuccessAt.After(afterClaim) {
@@ -397,7 +397,7 @@ func TestServePairedSources(t *testing.T) {
 		return 0
 	}
 	ghDrop := drop(ghRun)
-	waitFor(t, func() bool { return cursor("gh", githubTarget) >= ghDrop })
+	clienv.WaitFor(t, func() bool { return cursor("gh", githubTarget) >= ghDrop })
 	if clitest.FileExists(filepath.Join(dir, "app-1-claim")) || clitest.FileExists(filepath.Join(dir, "app-1-assignee")) || read("app-1-status") != "In progress" {
 		t.Error("GitHub runner drop did not clear its marker and assignee without changing status")
 	}
@@ -405,7 +405,7 @@ func TestServePairedSources(t *testing.T) {
 		t.Error("GitHub runner drop cleared another item's claim")
 	}
 	azDrop := drop(azRun)
-	waitFor(t, func() bool { return cursor("az", azureTarget) >= azDrop })
+	clienv.WaitFor(t, func() bool { return cursor("az", azureTarget) >= azDrop })
 	if azure := read("azure-10.json"); strings.Contains(azure, "metronome:claimed:boards") || strings.Contains(azure, "team@example.com") || !strings.Contains(azure, `"System.State":"Committed"`) {
 		t.Error("Azure runner drop did not clear its marker and assignee without changing state")
 	}
@@ -419,7 +419,7 @@ func TestServePairedSources(t *testing.T) {
 	}
 	ghRun, claimSeq = claimSlice(ghItem)
 	azRun, azClaimSeq = claimSlice(azItem)
-	waitFor(t, func() bool { return cursor("gh", githubTarget) >= claimSeq && cursor("az", azureTarget) >= azClaimSeq })
+	clienv.WaitFor(t, func() bool { return cursor("gh", githubTarget) >= claimSeq && cursor("az", azureTarget) >= azClaimSeq })
 	if !clitest.FileExists(filepath.Join(dir, "app-1-claim")) || !clitest.FileExists(filepath.Join(dir, "app-1-assignee")) ||
 		!strings.Contains(read("azure-10.json"), "metronome:claimed:boards") || !strings.Contains(read("azure-10.json"), "team@example.com") {
 		t.Fatal("resumed runs did not restore their provider claims")
@@ -439,7 +439,7 @@ func TestServePairedSources(t *testing.T) {
 		result := post("/v1/items/"+id+"/plan/drop", struct{}{})
 		dropped[ref] = result.Events[len(result.Events)-1].Seq
 	}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		azure := read("azure-10.json")
 		return !clitest.FileExists(filepath.Join(dir, "app-1-claim")) && !clitest.FileExists(filepath.Join(dir, "app-1-assignee")) &&
 			clitest.FileExists(filepath.Join(dir, "app-1-closed")) && read("app-1-status") == "Done" &&
@@ -457,7 +457,7 @@ func TestServePairedSources(t *testing.T) {
 	}
 	write("include-four", "", 0600)
 	var fourth flow.Item
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		for _, it := range board().Items {
 			if it.Ref == "acme/app#4" && it.Status == flow.ItemReady {
 				fourth = it
@@ -467,14 +467,14 @@ func TestServePairedSources(t *testing.T) {
 		return false
 	})
 	_, blockedSeq := claim(fourth)
-	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "writer-blocked")) })
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "writer-blocked")) })
 	previous := cursor("gh", githubTarget)
 	legacy := api.PublishBatch{}
 	if err := client.Get(ctx, ws+"/publishers/gh/batch", &legacy); err != nil || legacy.Cursor != 0 || legacy.State != nil {
 		t.Fatalf("paired state leaked to legacy cursor: %+v, %v", legacy, err)
 	}
 	runLoopCLI(t, client, 0, "source", "set", "default", "gh", "--every", "1h", "--param", "repo=acme/lib", "--param", "project=acme/3", "--param", "owner=owner")
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return slices.ContainsFunc(board().Items, func(it flow.Item) bool { return it.Ref == "acme/lib#1" })
 	})
 	if !clitest.FileExists(filepath.Join(dir, "writer-returned")) || clitest.FileExists(filepath.Join(dir, "overlap")) {
@@ -489,7 +489,7 @@ func TestServePairedSources(t *testing.T) {
 		}
 	}
 	runLoopCLI(t, client, 0, "source", "remove", "default", "az")
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return !slices.ContainsFunc(board().Loops, func(row supervise.LoopStatus) bool { return row.Target == "az" })
 	})
 	if seq := cursor("gh", githubTarget); seq != previous {
@@ -518,7 +518,7 @@ func TestServePairedSources(t *testing.T) {
 	}
 	workstream["publish"] = []any{map[string]any{"name": "gh", "every": "1h", "command": []string{"true"}}}
 	client, _, stop = startStoredLoopService(t, db, config, data, deps)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		count := 0
 		for _, loop := range configLoops(board()) {
 			if loop.Origin == "stored" && loop.Target == "gh" && loop.State == "stopped" && strings.Contains(loop.LastError, "configured loop named gh") {
@@ -536,7 +536,7 @@ func TestServePairedSources(t *testing.T) {
 	profiles[0].Repos = []string{"acme/app"}
 	prior := read("calls")
 	client, _, stop = startStoredLoopService(t, db, config, data, deps)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		rows := configLoops(board())
 		return len(rows) == 2 && rows[0].State == "stopped" && rows[1].State == "stopped" &&
 			strings.Contains(rows[0].LastError, "repository or project is not allowed") && rows[0].LastError == rows[1].LastError
@@ -548,7 +548,7 @@ func TestServePairedSources(t *testing.T) {
 	profiles[0].Repos = []string{"acme/app", "acme/lib"}
 	profiles[0].Instance = "replacement"
 	client, _, stop = startStoredLoopService(t, db, config, data, deps)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		rows := configLoops(board())
 		return len(rows) == 2 && rows[0].State == "stopped" && rows[1].State == "stopped" &&
 			strings.Contains(rows[0].LastError, "connector target changed") && rows[0].LastError == rows[1].LastError

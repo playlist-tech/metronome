@@ -20,7 +20,7 @@ func TestServeMovesOpenSlicesOfAPreRuleLogOntoAnyTimeFeedbackRuleAndARestartMove
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := func(result flow.Result, err error) { t.Helper(); mustWrite(t, result, err) }
+	check := func(result flow.Result, err error) { t.Helper(); clienv.MustWrite(t, result, err) }
 	check(first.SyncBacklog(ctx, "pat", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Example", Owner: "pat",
 		Slices: []flow.SliceSpec{{Title: "Example", Repo: "acme/app", Approvers: []string{"rev"}}}}}))
 	check(first.StartPlan(ctx, "pat", "", "", "I1"))

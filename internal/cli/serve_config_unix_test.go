@@ -14,6 +14,7 @@ import (
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
 	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -69,7 +70,7 @@ func TestServeStoredDispatcher(t *testing.T) {
 		t.Fatalf("dispatcher settings did not round-trip: %+v", first)
 	}
 	ready := func(id string) bool { return clitest.FileExists(filepath.Join(dir, id+".ready")) }
-	waitFor(t, func() bool { return ready("R1") && ready("R2") })
+	clienv.WaitFor(t, func() bool { return ready("R1") && ready("R2") })
 	assertRun := func(id, runner string, closed bool) {
 		t.Helper()
 		var run flow.Run
@@ -96,7 +97,7 @@ func TestServeStoredDispatcher(t *testing.T) {
 	assertRun("R1", "first", false)
 	assertRun("R2", "first", false)
 	post(path+"/alpha", map[string]string{"runner": "second"})
-	waitFor(t, func() bool { return ready("R3") })
+	clienv.WaitFor(t, func() bool { return ready("R3") })
 	assertStopped("R1", "first")
 	assertStopped("R2", "first")
 	assertRun("R3", "second", false)
@@ -106,7 +107,7 @@ func TestServeStoredDispatcher(t *testing.T) {
 		t.Fatalf("replacement health = %+v, %v", configLoops(board), err)
 	}
 	runLoopCLI(t, client, 0, "dispatcher", "remove", "default", "alpha")
-	waitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 0 })
+	clienv.WaitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 0 })
 	assertStopped("R3", "second")
 	assign("I4", "second")
 	time.Sleep(45 * time.Millisecond)
@@ -131,7 +132,7 @@ func TestServeStoredDispatcher(t *testing.T) {
 	}
 	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "remote", "--command", "remote-worker",
 		"--runner", "second", "--stage", "plan", "--assigned", "--remote", "--poll", "5ms", "--max-failures", "1")
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return clitest.FileExists(filepath.Join(dir, "polls")) && client.Get(ctx, "/v1/board", &board) == nil &&
 			len(configLoops(board)) == 1 && configLoops(board)[0].State == "stopped"
 	})
@@ -142,5 +143,5 @@ func TestServeStoredDispatcher(t *testing.T) {
 		t.Fatalf("template edit restarted stopped loop: %+v %v", configLoops(board), err)
 	}
 	post(path+"/remote/remove", struct{}{})
-	waitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 0 })
+	clienv.WaitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil && len(configLoops(board)) == 0 })
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
 	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -43,7 +44,7 @@ printf '{"task":"T-%s","status":%s%s}\n' "$METRONOME_RUN_ID" "$2" "$3"`, "sh", d
 	}
 }
 
-func startCancelService(t *testing.T, dir string, resumable bool, items int, extra ...string) (api.Client, *runOutputBuffer) {
+func startCancelService(t *testing.T, dir string, resumable bool, items int, extra ...string) (api.Client, *clienv.RunOutputBuffer) {
 	t.Helper()
 	client, logs, _ := startCancelServer(t, dir, resumable)
 	seedRemoteRestart(t, client, items)
@@ -52,7 +53,7 @@ func startCancelService(t *testing.T, dir string, resumable bool, items int, ext
 	return client, logs
 }
 
-func startCancelServer(t *testing.T, dir string, resumable bool) (api.Client, *runOutputBuffer, func()) {
+func startCancelServer(t *testing.T, dir string, resumable bool) (api.Client, *clienv.RunOutputBuffer, func()) {
 	t.Helper()
 	client, logs, stop := startStoredLoopService(t, filepath.Join(dir, "test.db"), filepath.Join(dir, "config.json"), cancelConfig(dir, resumable), cli.Deps{})
 	t.Cleanup(func() {
@@ -119,7 +120,7 @@ func TestServeCancelsRemoteTaskBeforeReclaim(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			client, _ := startCancelService(t, dir, mode == "resumable", 1)
-			waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polling")) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polling")) })
 			if recorded := slices.ContainsFunc(remoteRestartEvents(t, client), func(ev flow.Event) bool { return ev.Type == flow.EvRemoteTaskRecorded }); recorded != (mode == "resumable") {
 				t.Fatalf("remote task recorded = %v", recorded)
 			}
@@ -137,7 +138,7 @@ func TestServeCancelsRemoteTaskBeforeReclaim(t *testing.T) {
 				t.Fatalf("close = %+v", closed)
 			}
 			noVerificationHolds(t, client)
-			waitFor(t, func() bool {
+			clienv.WaitFor(t, func() bool {
 				raw, _ := os.ReadFile(filepath.Join(dir, "submits"))
 				return slices.Equal(strings.Fields(string(raw)), []string{"R1", "R2"})
 			})
@@ -165,7 +166,7 @@ func TestServePartialCancelKeepsUncancelledRunsOpen(t *testing.T) {
 		writeServeConfig(t, filepath.Join(dir, name), "")
 	}
 	client, logs := startCancelService(t, dir, true, 2, "--concurrency", "2", "--max-failures", "1")
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return clitest.FileExists(filepath.Join(dir, "R1.polling")) && clitest.FileExists(filepath.Join(dir, "R2.polling"))
 	})
 	result := setRunner(t, client, "")
@@ -199,11 +200,11 @@ func TestServePartialCancelKeepsUncancelledRunsOpen(t *testing.T) {
 		}
 		return info.ModTime()
 	}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return strings.Contains(logs.String(), "run R1 closed after its remote task was cancelled for a pending dispatcher update")
 	})
 	before := polls()
-	waitFor(t, func() bool { return polls().After(before) })
+	clienv.WaitFor(t, func() bool { return polls().After(before) })
 	if run := remoteRestartRun(t, client, "R2"); run.Closed {
 		t.Fatalf("uncancelled run closed: %+v", run)
 	}
@@ -213,11 +214,11 @@ func TestServePartialCancelKeepsUncancelledRunsOpen(t *testing.T) {
 	}
 	noVerificationHolds(t, client)
 	writeServeConfig(t, filepath.Join(dir, "R2.done"), "")
-	waitFor(t, func() bool { return remoteRestartRun(t, client, "R2").Closed })
+	clienv.WaitFor(t, func() bool { return remoteRestartRun(t, client, "R2").Closed })
 	if run := remoteRestartRun(t, client, "R2"); run.ClosedReason != flow.CloseSubmitted {
 		t.Fatalf("R2 = %+v", run)
 	}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		defs := dispatcherDefs(t, client)
 		return defs[0].Pending == nil && defs[0].Runner == "updated"
 	})
@@ -230,7 +231,7 @@ func TestServeSlowCancelReturnsPendingWithinWaitBudget(t *testing.T) {
 	dir := t.TempDir()
 	writeServeConfig(t, filepath.Join(dir, "slow"), "")
 	client, _ := startCancelService(t, dir, true, 1)
-	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polling")) })
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polling")) })
 	started := time.Now()
 	out := runLoopCLI(t, client, 0, "--request-id", "slow-update", "dispatcher", "set", "default", "build", "--runner", "updated", "--json")
 	elapsed := time.Since(started)
@@ -261,7 +262,7 @@ func TestServeSlowCancelReturnsPendingWithinWaitBudget(t *testing.T) {
 	if !retry.Duplicate || retry.Dispatcher == nil || retry.Dispatcher.Outcome != "cancelled" {
 		t.Fatalf("retry = %+v", retry)
 	}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		defs := dispatcherDefs(t, client)
 		return defs[0].Pending == nil && defs[0].Runner == "updated"
 	})
@@ -277,7 +278,7 @@ func TestServeCancelsTaskReportedWhilePending(t *testing.T) {
 	dir := t.TempDir()
 	writeServeConfig(t, filepath.Join(dir, "hold-submit"), "")
 	client, _ := startCancelService(t, dir, false, 1)
-	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "submitting")) })
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "submitting")) })
 	result := setRunner(t, client, "")
 	if c := result.Dispatcher; c.Outcome != "pending" || !slices.Equal(c.PendingRuns, []string{"R1"}) || len(c.CancelledRuns) != 0 {
 		t.Fatalf("change = %+v", c)
@@ -286,11 +287,11 @@ func TestServeCancelsTaskReportedWhilePending(t *testing.T) {
 		t.Fatal("cancelled before the task reference was known")
 	}
 	writeServeConfig(t, filepath.Join(dir, "submit-go"), "")
-	waitFor(t, func() bool { return remoteRestartRun(t, client, "R1").Closed })
+	clienv.WaitFor(t, func() bool { return remoteRestartRun(t, client, "R1").Closed })
 	if closed := cancelClose(t, client, "R1"); closed["remote_terminated"] != true || !strings.Contains(closed["note"].(string), "T-R1") {
 		t.Fatalf("close = %+v", closed)
 	}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		defs := dispatcherDefs(t, client)
 		return defs[0].Pending == nil && defs[0].Runner == "updated"
 	})
@@ -306,7 +307,7 @@ func TestServeRestartResumesPendingCancel(t *testing.T) {
 	seedRemoteRestart(t, client, 1)
 	runLoopCLI(t, client, 0, "dispatcher", "add", "default", "build", "--command", "worker", "--param", "repo=acme/app", "--runner", "builder",
 		"--remote", "--poll", "5ms", "--idle", "5ms", "--max-idle", "10ms")
-	waitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polling")) })
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(dir, "R1.polling")) })
 	if c := setRunner(t, client, "").Dispatcher; c.Outcome != "pending" || !slices.Equal(c.PendingRuns, []string{"R1"}) {
 		t.Fatalf("change = %+v", c)
 	}
@@ -315,11 +316,11 @@ func TestServeRestartResumesPendingCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	client, _, _ = startCancelServer(t, dir, true)
-	waitFor(t, func() bool { return remoteRestartRun(t, client, "R1").Closed })
+	clienv.WaitFor(t, func() bool { return remoteRestartRun(t, client, "R1").Closed })
 	if closed := cancelClose(t, client, "R1"); closed["remote_terminated"] != true || !strings.Contains(closed["note"].(string), "T-R1") {
 		t.Fatalf("close = %+v", closed)
 	}
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		defs := dispatcherDefs(t, client)
 		return defs[0].Pending == nil && defs[0].Runner == "updated"
 	})

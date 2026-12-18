@@ -9,6 +9,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -20,7 +21,7 @@ func TestServeStoredFeatureFlagPublisherRunsTheProviderAtItsWorkflowPoint(t *tes
 	dir := t.TempDir()
 	seen := filepath.Join(dir, "seen")
 	client, logs := startFeatureFlagService(t, dir, seen)
-	waitFor(t, func() bool { return strings.Contains(logs.String(), "1 feature_flag action(s) reported") })
+	clienv.WaitFor(t, func() bool { return strings.Contains(logs.String(), "1 feature_flag action(s) reported") })
 	request, err := os.ReadFile(seen)
 	if err != nil || !strings.Contains(string(request), `"key":"new-export"`) || !strings.Contains(string(request), `"environment":"staging"`) || strings.Contains(string(request), secret) {
 		t.Fatalf("provider request = %s, %v", request, err)
@@ -42,7 +43,7 @@ func TestServeStoredFeatureFlagPublisherRunsNothingWithoutItsCredential(t *testi
 	dir := t.TempDir()
 	seen := filepath.Join(dir, "seen")
 	client, logs := startFeatureFlagService(t, dir, seen)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return strings.Contains(logs.String(), "feature_flag credential ACME_FLAGS_TOKEN is empty or unset; nothing ran")
 	})
 	var events json.RawMessage
@@ -54,7 +55,7 @@ func TestServeStoredFeatureFlagPublisherRunsNothingWithoutItsCredential(t *testi
 	}
 }
 
-func startFeatureFlagService(t *testing.T, dir, seen string) (api.Client, *runOutputBuffer) {
+func startFeatureFlagService(t *testing.T, dir, seen string) (api.Client, *clienv.RunOutputBuffer) {
 	t.Helper()
 	script := `[ "$ACME_FLAGS_TOKEN" = "` + featureFlagServeSecret + `" ] && cp "$METRONOME_FEATURE_FLAG_REQUEST" "` + seen + `"
 printf '{"action":"read","verdict":"done","state":"off for %s"}' "$METRONOME_PARAM_PROJECT" > "$METRONOME_FEATURE_FLAG_FILE"`

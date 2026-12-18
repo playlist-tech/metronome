@@ -336,7 +336,7 @@ func TestSignedInGitHubAdoptDoesNotReportGitHubFacts(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				seed := func(result flow.Result, err error) { mustWrite(t, result, err) }
+				seed := func(result flow.Result, err error) { clienv.MustWrite(t, result, err) }
 				seed(engine.CreateWorkstream(t.Context(), "pat", "", "team", flow.PartialLimits{}))
 				seed(engine.CreateWorkstream(t.Context(), "other-owner", "", "other", flow.PartialLimits{}))
 				seed(engine.AddCollaborator(t.Context(), "pat", "", "team", "sam"))
@@ -353,7 +353,7 @@ func TestSignedInGitHubAdoptDoesNotReportGitHubFacts(t *testing.T) {
 				})
 				var posts []string
 				transport := server.Client().Transport
-				client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				client := &http.Client{Transport: clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.Method == http.MethodPost {
 						posts = append(posts, req.URL.Path)
 					}

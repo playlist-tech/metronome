@@ -67,7 +67,7 @@ func TestRunPlanningReleaseConflictClosesRunAndRecordsFailure(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "is in workstream acme, not default") || !strings.Contains(out, "preserved plan at") {
 		t.Fatal(out, code)
 	}
-	run := runRecord(e, "R2")
+	run := clienv.RunRecord(e, "R2")
 	if !run.Closed || !strings.Contains(run.LastNote, "is in workstream acme, not default") {
 		t.Fatalf("run = %+v", run)
 	}
@@ -87,7 +87,7 @@ func TestRunPlanningUnknownReleaseClosesRunAndPreservesThePlan(t *testing.T) {
 	if code == 0 || !strings.Contains(out, `unknown release "REL9"`) || !strings.Contains(out, "preserved plan at") {
 		t.Fatal(out, code)
 	}
-	run := runRecord(e, "R1")
+	run := clienv.RunRecord(e, "R1")
 	if !run.Closed || !strings.Contains(run.LastNote, `unknown release "REL9"`) {
 		t.Fatalf("run = %+v", run)
 	}

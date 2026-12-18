@@ -9,6 +9,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -28,7 +29,7 @@ func TestSourceAdoptRefusesAWatcherSourceThatRepliesWithFindings(t *testing.T) {
 		"--watch-component", "checkout", "--watch-dedupe-key", "fingerprint", "--watch-owner", "owner")
 	runLoopCLI(t, client, 0, "source", "add", "default", "plain", "--command", "watch", "--every", "1h")
 	events := func() []flow.Event { return notionGet[[]flow.Event](t, client, "/v1/events") }
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		polled := 0
 		for _, loop := range configLoops(notionGet[api.Board](t, client, "/v1/board")) {
 			if (loop.Target == "checkout-watch" || loop.Target == "plain") && !loop.Running && !loop.LastRunAt.IsZero() {
