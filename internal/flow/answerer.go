@@ -1,6 +1,9 @@
 package flow
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // Answerer is who may answer an ask. The empty value is anyone with a workstream role on the ask's subject. An
 // instance operator can answer every ask.
@@ -56,6 +59,9 @@ func (s *State) checkAnswerer(cfg Config, f *Flag, actor string) error {
 		if r != nil && s.canAnswerRolloutExposure(r, cfg, actor) {
 			return nil
 		}
+		if r == nil && f.Closed && s.canAnswerClosedRolloutExposure(f, actor) {
+			return nil
+		}
 		if r == nil {
 			return fail(CodeForbidden, "%s requires its release owner or an instance operator; it stays open", s.askLabel(f))
 		}
@@ -63,6 +69,13 @@ func (s *State) checkAnswerer(cfg Config, f *Flag, actor string) error {
 	default:
 		return fail(CodeForbidden, "%s requires an instance operator; it stays open", s.askLabel(f))
 	}
+}
+
+// canAnswerClosedRolloutExposure is true for the release owner a closed exposure ask was addressed to, or a workstream owner.
+func (s *State) canAnswerClosedRolloutExposure(f *Flag, actor string) bool {
+	ws, _ := s.waitSubject(f.Subject)
+	w := s.Workstreams[ws]
+	return actor != "" && (actor == f.Owner || w != nil && slices.Contains(w.Owners, actor))
 }
 
 func (s *State) askLabel(f *Flag) string {

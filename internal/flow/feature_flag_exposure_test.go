@@ -1130,3 +1130,34 @@ func TestRolloutExposureReadOfAProjectThePlanNamedIsNotReadAgainstTheBoundProjec
 		})
 	}
 }
+
+func TestRolloutExposureAnswerRetriedOrRepeatedAfterTheReleaseMovesOnIsReplayedOrAlreadyClosedWithSignIn(t *testing.T) {
+	for _, answer := range []string{"advance", "roll back"} {
+		t.Run(answer, func(t *testing.T) {
+			x, ask := timeOutExposureRollout(t)
+			h := x.h
+			h.cfg.SignIn = true
+			h.eng = h.reload()
+			first, err := h.eng.ResolveFlag(ctx(), "grace", "answer-1", ask.ID, answer)
+			h.ok(first, err)
+			h.ok(h.eng.Tick(ctx()))
+			if r := h.release("REL1"); r.ExposureFlag == ask.ID {
+				t.Fatalf("release still waits on ask %s after %q, want the tick to move it on", ask.ID, answer)
+			}
+			retried, err := h.eng.ResolveFlag(ctx(), "grace", "answer-1", ask.ID, answer)
+			h.ok(retried, err)
+			if len(retried.Events) != len(first.Events) {
+				t.Fatalf("retry events = %d, want the %d recorded for the original answer", len(retried.Events), len(first.Events))
+			}
+			for i := range first.Events {
+				if retried.Events[i].ID != first.Events[i].ID {
+					t.Fatalf("retry event %d = %s, want %s", i, retried.Events[i].ID, first.Events[i].ID)
+				}
+			}
+			_, err = h.eng.ResolveFlag(ctx(), "grace", "answer-2", ask.ID, answer)
+			wantCode(t, err, flow.CodeConflict)
+			_, err = h.eng.ResolveFlag(ctx(), "sam", "answer-3", ask.ID, answer)
+			wantCode(t, err, flow.CodeForbidden)
+		})
+	}
+}
