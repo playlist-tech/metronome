@@ -186,7 +186,9 @@ metronome next --runner laptop --json
 - `item`: the parent item's ID, backlog reference, title, intent and labels.
   `details` holds longer source context, capped at 4000 runes.
   `criteria` holds item acceptance criteria, `owner` names the owner, and `notice` identifies untrusted source text.
-  `started`, when set, holds the source state of work already in progress.
+  `started`, when set, holds the source state of work already in progress. `feature_flag`, when the item
+  records one, holds its `key`, `project` (when the plan named one), `owner`, `state`, `link` and who recorded and
+  last updated it.
 - `slice.after`: slice prerequisites (`slice_id`, `title`, `status`); `slice.notes` holds planner notes as data.
   Prerequisites mentioned only in notes do not gate claims. Set `after_items` on the slice in the approved
   plan to require an item to be done, and check that it appears in the issued brief's `item_dependencies`.

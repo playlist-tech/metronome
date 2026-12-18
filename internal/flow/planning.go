@@ -405,6 +405,10 @@ func (e *Engine) ProposeRunPlanWithConfirmation(ctx context.Context, actor, requ
 }
 
 func (e *Engine) ProposeRunPlanWithRelease(ctx context.Context, actor, requestID, runID, itemID string, specs []SliceSpec, decisions []PlanDecision, release *ReleaseChoice, remoteTerminated bool) (Result, error) {
+	return e.ProposeRunPlanWithFeatureFlag(ctx, actor, requestID, runID, itemID, specs, decisions, release, nil, remoteTerminated)
+}
+
+func (e *Engine) ProposeRunPlanWithFeatureFlag(ctx context.Context, actor, requestID, runID, itemID string, specs []SliceSpec, decisions []PlanDecision, release *ReleaseChoice, featureFlag *FeatureFlagDeclaration, remoteTerminated bool) (Result, error) {
 	ctx = e.requirePermission(ctx, "run-propose", Subject{ID: runID}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		specs = d.s.canonicalSpecs(specs)
@@ -433,6 +437,9 @@ func (e *Engine) ProposeRunPlanWithRelease(ctx context.Context, actor, requestID
 			if release != nil {
 				return fail(CodeInvalid, "an amend cannot tag a release")
 			}
+			if featureFlag != nil {
+				return fail(CodeInvalid, "an amend cannot declare a feature_flag")
+			}
 			return d.proposeAmend(it, specs, decisions, it.Owner, source, r.ID, confirmedDispatcherTermination(ctx, r, remoteTerminated, true))
 		}
 		if _, err := d.planningItem(r.ItemID); err != nil {
@@ -447,6 +454,9 @@ func (e *Engine) ProposeRunPlanWithRelease(ctx context.Context, actor, requestID
 			return err
 		}
 		if err := validateDecisions(decisions, len(specs)); err != nil {
+			return err
+		}
+		if err := d.declareFeatureFlag(it, featureFlag); err != nil {
 			return err
 		}
 		allowed := d.s.Workstreams[it.Workstream].Repos

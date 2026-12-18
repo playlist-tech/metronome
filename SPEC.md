@@ -5260,3 +5260,41 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   the provider, the result and who confirmed it. The credential appears in no event, log line, ask or brief.
   `feature_flag_queued` and `feature_flag_reported` are forward-only events: an older binary cannot replay a log
   that contains them, and a log written before them replays unchanged.
+
+### feature_flag record
+
+- Declaring: a plan may declare one `feature_flag` or none, with the flag `key` and optionally the provider
+  `project` and an `owner`, in the plan object passed to `plan propose` or a planning run's propose
+  (`POST /v1/items/{id}/plan/propose` and `POST /v1/runs/{id}/propose`). Each field is single-line text without
+  control characters or run credentials, at most 200 bytes (100 for `owner`). The owner defaults to the item
+  owner, and another owner needs a role in the workstream when sign-in is on. An amend cannot declare one. The
+  declaration is held on the proposal and recorded only when that plan is approved, by hand or by the plan gate,
+  as `feature_flag_recorded` with who approved it and when. The plan approval ask names the flag's key, the
+  project it resolves to and its owner. Like a tagged release, the plan gate approves a plan that declares a
+  `feature_flag` only when the actor proposing it could add the item to a release directly (with sign-in on, the
+  item owner or an instance operator); otherwise the plan waits for a person, so a planner cannot choose which
+  provider flag the workstream's actions read and change unreviewed. A later approved plan that declares none leaves the
+  record as it is. Declining, dropping or parking the proposal clears its declaration, so `proposed_feature_flag`
+  is shown only while that proposal is pending.
+- Record: the item's `feature_flag` holds `key`, `project` (only when the plan names one), `owner`, `state`,
+  `link`, `recorded_by` and `recorded_at`. A planned release stores no record of its own: whenever it is read,
+  its `feature_flag` is a copy of the record of its first current member that has one, so it follows members
+  that join, leave, are sent back or are re-approved with another key. Recording the same key again on an item
+  keeps the known `state`, `link`, `action`, `updated_by` and `updated_at`. An item with no rollout `flag` uses
+  the recorded key for its feature_flag actions, with the recorded project when the plan named one and otherwise
+  the bound provider's `project` param at the time each action runs. A queued action stores a project in its
+  request, and marks it `declared_project`, only when the plan named one; any other queued action, including one
+  for a rollout `flag`, is sent with the provider's `project` param as it stands when the action runs, so
+  re-binding the provider's project never refuses an action already queued. A declared project never redirects
+  the provider: a queued action whose declared project is not the bound provider's `project` param when it runs
+  is refused before the provider is called, recorded as `refused` on its `feature_flag_reported` event.
+- Latest state: each done action on the record's key in the record's project, reported as `feature_flag_reported`,
+  sets `state` and `link` when the result gives them, and `action`, `updated_by` and `updated_at` to the action
+  and who reported it and when, on the item, and so on a planned release that shows it. A failed, refused or stopped action leaves the
+  record unchanged, and so does an action queued without a declared project once the record names one.
+  The provider credential never appears in the record, because a result holding it is replaced by a failed one.
+- Shown: the record is in `/v1/board` and `/v1/releases` items and releases, `item.feature_flag` in every brief,
+  `metronome board` and `metronome status ITEM` (text and `--json`), and MCP `list_work` items. The field is
+  additive and absent when no flag is recorded. The board page does not display it.
+- `feature_flag_recorded` is a forward-only event: an older binary cannot replay a log that contains it, and a log
+  written before it replays unchanged.
