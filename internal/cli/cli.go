@@ -280,7 +280,8 @@ People:
   handoff [--from F] --to R [--workstream W] [--note T] [--release-running]  move your work to another runner
   handoff take-back H             restore the previous assignments from handoff H
   owner ITEM WHO                  change an item's owner (current owner or instance operator); open asks to the old owner move
-  answer [--choice CHOICE] FLAG TEXT   CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
+  answer [--choice CHOICE] FLAG TEXT   answer an ask; inbox shows who may answer it, and a refusal names them
+                                CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
                                 CHOICE (failed-deploy asks): run-again, fix-forward, revert, deploy-done, drop
                                 revert adds one slice that reverts the item's merged pull requests
   slice retry SLICE_ID --reason TEXT  lift a timed-out answer ask's hold on a parked slice (item owner or operator)
@@ -1763,9 +1764,9 @@ func (a *app) inbox(ctx context.Context, args []string) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(a.out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "ASK\tTYPE\tOWNER\tON\tWAITING\tQUESTION")
+	fmt.Fprintln(tw, "ASK\tTYPE\tOWNER\tWHO MAY ANSWER\tON\tWAITING\tQUESTION")
 	for _, f := range flags {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s %s\t%s\t%s\n", f.ID, f.Ask, f.Owner, f.Subject.Kind, f.Subject.ID, askWaited(a.now(), f), f.Question)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s %s\t%s\t%s\n", f.ID, f.Ask, f.Owner, f.Answerer.Label(), f.Subject.Kind, f.Subject.ID, askWaited(a.now(), f), f.Question)
 	}
 	return tw.Flush()
 }
@@ -2422,7 +2423,19 @@ func (a *app) answer(ctx context.Context, args []string) error {
 	if len(rest) != 2 {
 		return usagef("usage: answer [--choice CHOICE] FLAG TEXT")
 	}
-	return a.post(ctx, "/v1/flags/"+escapePathSegment(rest[0])+"/resolve", api.AnswerRequest{Answer: rest[1], Choice: *choice})
+	err := a.post(ctx, "/v1/flags/"+escapePathSegment(rest[0])+"/resolve", api.AnswerRequest{Answer: rest[1], Choice: *choice})
+	var status *api.StatusError
+	if !errors.As(err, &status) || status.Code != http.StatusForbidden {
+		return err
+	}
+	var board api.Board
+	if a.client.Get(ctx, "/v1/board", &board) != nil {
+		return err
+	}
+	if i := slices.IndexFunc(board.Flags, func(f flow.Flag) bool { return f.ID == rest[0] }); i >= 0 {
+		return fmt.Errorf("%w (who may answer: %s)", err, board.Flags[i].Answerer.Label())
+	}
+	return err
 }
 
 func choiceAfterFlag(args []string) (string, []string, bool) {

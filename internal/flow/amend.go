@@ -58,6 +58,7 @@ func (it *Item) ActionPlanRevision() int64 {
 
 func (s *State) FlagView(flag *Flag) Flag {
 	view := *flag
+	view.Answerer = s.effectiveAnswerer(flag)
 	if flag.UnconfirmedRemote != nil {
 		copy := *flag.UnconfirmedRemote
 		view.UnconfirmedRemote = &copy

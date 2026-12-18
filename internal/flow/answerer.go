@@ -16,6 +16,21 @@ const (
 	AnswererOperator       Answerer = "operator"
 )
 
+// Label is how the board, the inbox and the answer command name who may answer.
+func (a Answerer) Label() string {
+	switch a {
+	case AnswererWorkstreamRole:
+		return "any workstream role"
+	case AnswererItemOwner:
+		return "the item owner"
+	case AnswererReleaseOwner:
+		return "the release owner"
+	case AnswererOperator:
+		return "an operator"
+	}
+	return string(a)
+}
+
 // effectiveAnswerer is f's recorded answerer or, for an ask raised without one, the answerer its kind has always had.
 func (s *State) effectiveAnswerer(f *Flag) Answerer {
 	if f.Answerer != "" {

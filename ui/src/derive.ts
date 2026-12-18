@@ -109,6 +109,14 @@ export function canAnswerAsk(ask: Ask) {
   return ask.ask !== 'auto_merge_hold' && ask.ask !== 'merge' && ask.ask !== 'review' && ask.ask !== 'reply' && (ask.ask !== 'approve' || ask.subject.kind !== 'item');
 }
 
+const answererLabels: Record<string, string> = {
+  '': 'any workstream role', item_owner: 'the item owner', release_owner: 'the release owner', operator: 'an operator',
+};
+
+export function whoMayAnswer(ask: Ask) {
+  return answererLabels[ask.answerer ?? ''] ?? ask.answerer;
+}
+
 export function validRepo(repo?: string) {
   const match = /^([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\/([A-Za-z0-9._-]+)$/.exec(repo ?? '');
   return !!match && match[0] === repo && !['.', '..'].includes(match[2]);
