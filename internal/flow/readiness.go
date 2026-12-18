@@ -45,7 +45,7 @@ type ReadinessCase struct {
 	ItemID    string           `json:"item_id"`
 	Ref       string           `json:"ref,omitempty"`
 	SliceID   string           `json:"slice_id,omitempty"`
-	Summary   string           `json:"summary"`
+	Summary   string           `json:"summary,omitempty"`
 	Since     time.Time        `json:"since,omitzero"`
 	WhoCanAct []ReadinessActor `json:"who_can_act"`
 	Recovery  string           `json:"recovery"`
@@ -56,7 +56,7 @@ type ReadinessCase struct {
 
 type Readiness struct {
 	Workstream string          `json:"workstream"`
-	At         time.Time       `json:"at"`
+	At         time.Time       `json:"at,omitzero"`
 	Problems   int             `json:"problems"`
 	Deferred   int             `json:"deferred"`
 	Manual     int             `json:"manual"`
@@ -71,6 +71,21 @@ func (e *Engine) WorkstreamReadiness(workstream string) (Readiness, error) {
 	var err error
 	e.View(func(s *State) { out, err = s.readiness(e.cfg, workstream, now) })
 	return out, err
+}
+
+func (s *State) WorkstreamReadiness(cfg Config, workstream string, now time.Time) (Readiness, error) {
+	return s.readiness(cfg, workstream, now)
+}
+
+// Board drops the fields that read the clock, the report's time and the summaries that state how long ago a case
+// started, so the board stays a function of state between events.
+func (r Readiness) Board() Readiness {
+	out := Readiness{Workstream: r.Workstream, Problems: r.Problems, Deferred: r.Deferred, Manual: r.Manual, Cases: make([]ReadinessCase, len(r.Cases))}
+	for i, c := range r.Cases {
+		c.Summary = ""
+		out.Cases[i] = c
+	}
+	return out
 }
 
 func (s *State) readiness(cfg Config, workstream string, now time.Time) (Readiness, error) {

@@ -318,6 +318,7 @@ func renameFieldClassification() map[string]string {
 			Item.Dependencies[]{struct} Item.LastRelease{struct} Slice.LastRelease{struct} Item.PRObserved[]{struct}
 			Item.PlannedSlices[]{struct} Item.ProposalDecisions[]{struct} Item.Proposal[]{struct} Item.importOffered[]{struct}
 			Item.ReleaseWait{struct} Item.RetiredCriteria{value}{struct} Item.Takeover{struct}
+			Item.Readiness{struct} Slice.Readiness{struct} ReadinessCase.Alert{struct} ReadinessCase.Wait{struct} ReadinessCase.WhoCanAct[]{struct}
 			ReleaseReport.Wake{struct}
 			DeployRecord.Status{struct} Item.Deploy{struct} Item.DeployStatus{struct} Item.DeployRepair{struct} Item.Rollout{struct}
 			Item.withdrawnDecisions[]{struct} Item.followUps[]{struct} PRRouted.Unroutable{struct} PendingCriteriaSync.CriteriaChange{struct}
@@ -387,7 +388,7 @@ func renameFieldClassification() map[string]string {
 			RegisteredPR.Repo Workstream.Repos[] State.repoTargets{key}
 		`,
 		"ref": `
-			Item.After[] Item.Ref ItemDependency.Ref RulePair.Ref
+			Item.After[] Item.Ref ItemDependency.Ref RulePair.Ref ReadinessCase.Ref
 			Slice.AfterItems[] Slice.WaitsOnItems[] SliceSpec.AfterItems[] State.adoptedFrom{value}{key}
 			State.byRef{key} Slice.SourceRef SliceSpec.SourceRef
 		`,
@@ -425,6 +426,7 @@ func renameFieldClassification() map[string]string {
 			PlanDecision.Options[] PlanDecision.Question PlanHistory.AmendReason PlanHistory.SendBackReason PlanHistory.SendBacks[]{struct}
 			Proposal.Note Proposal.Reason RegisteredPR.SliceTitle ReleaseReport.Evidence
 			ReleaseReport.Reason ReleaseReport.Summary ReleaseWait.Text RetiredCriteria.Criteria[]
+			ReadinessCase.Summary ReadinessCase.Recovery
 			ReleaseReport.Ask ReleaseReport.Link ReleaseWait.Link
 			ReviewComment.Text ReviewComment.URL ReviewHold.Reason PromotionFailure.Reason ReviewReply.Note
 			ReviewReply.Reason Slice.Criteria[] Slice.DroppedReason Slice.Notes
@@ -519,6 +521,7 @@ func renameFieldClassification() map[string]string {
 			RegisteredPR.Workstream RegisteredPR.acks{key} RegisteredPR.endBase RegisteredPR.endHead
 			RegisteredPR.threads{key} RegisteredPR.threads{value} ReleaseReport.Outcome ReleaseSettings.ClaimTiers
 			ReleaseWait.FlagID ReleaseWait.Kind ReleaseWait.Owner ReleaseWait.RunID
+			ReadinessActor.Name ReadinessActor.Role ReadinessAlert.Check ReadinessCase.ItemID ReadinessCase.Kind ReadinessCase.SliceID ReadinessCase.Status
 			ReleaseWait.Runner ReviewComment.Author ReviewComment.ID ReviewComment.Kind
 			ReviewComment.Path ReviewHold.Head ReviewHold.Kind PromotionFailure.Head PromotionFailure.Path ReviewReply.Comment
 			ReviewScope.Approvers[] ReviewScope.Handled[] ReviewScope.HeadSHA ReviewScope.Owned[]

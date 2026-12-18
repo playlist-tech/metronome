@@ -982,8 +982,33 @@ and `metronome workstream set` with release settings, stages or stage limits (th
 awaiting release hold a slot) fetch it after their change is recorded and print it when it lists any case. No
 `workstream set` setting changes dispatchers or runners; those change through `metronome dispatcher add|set|remove`,
 which does not print the report. The route reads like `GET /v1/workstreams/{name}/runners`: it needs the same sign-in as
-other API reads and is not among the anonymous or board-session reads. Showing these cases on board cards and a
-count in the workstream header is planned to follow on the board.
+other API reads and is not among the anonymous or board-session reads.
+
+`GET /v1/board` carries the same evaluation, computed while the board is built under the read lock it already
+holds, with no event and no change to state. Each workstream on the board carries `readiness`: the report's
+`workstream`, `problems`, `deferred` and `manual` counts and every case, whatever the board's `group` and `label`
+filters keep, without the clock-relative fields: the report's `at` and each case's `summary`, which for
+`submitted_no_pr` says how long ago the slice was submitted, are left out so the board stays a function of state
+between events. The item card of a `no_release_path` case and the slice card of a `no_runner` or `submitted_no_pr`
+case carry that case as `readiness` on the board's item or slice view; it is display-only, set on the board's copy
+and never stored. `/v1/workstreams` and other item and slice views do not carry it. Status follows the report at
+the time the board was built: an intentional wait that expires while state does not change still reads `deferred`
+until the next event rebuilds the board, while the route and CLI evaluate at the time of each request.
+
+The web board shows one line on each such card. A problem reads `No next actor: KIND · can act: ACTORS · recovery:
+RECOVERY`, where KIND is `no runner`, `submitted with no PR` or `no release path`, ACTORS lists `who_can_act` as the
+role with its name (`item owner pat`, `workstream owner lee`, `runner builder`) or, unnamed, as `any operator`, and
+` · N waiting behind it` follows KIND when `behind` is above zero. A manual release reads `Manual release ·` and then
+the same who and recovery. Deferred work reads `Deferred (KIND) by BY until YYYY-MM-DD: REASON` from the wait and is
+not counted or shown as a no-next-actor problem. The workstream header shows `N cards with no next actor`, adding
+` · N deferred` and ` · N manual` when those are above zero, and opening it lists every case of the report with its
+ref, card ID, how long it has been in its state, the card line and whether flow health alerts on it.
+
+The board is built from the engine's stored state only (`buildBoard` through `Engine.ViewSeq`), with no
+instance-file dispatchers, and the API is not given them. File-only Execute and Release dispatchers are therefore
+invisible to the board's readiness signals, as they are to the route and CLI report: a workstream served only by
+one shows its `no_runner` and `no_release_path` cases on the board, although `serve`'s `no_runner` flow-health check,
+which reads the instance file, would not fire for it.
 
 ## 3. Orchestrator and WIP limits
 
