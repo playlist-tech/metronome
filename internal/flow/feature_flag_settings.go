@@ -47,10 +47,11 @@ type FeatureFlagActionSettings struct {
 }
 
 type FeatureFlagSettings struct {
-	Create  FeatureFlagActionSettings `json:"create"`
-	Read    FeatureFlagActionSettings `json:"read"`
-	Change  FeatureFlagActionSettings `json:"change"`
-	Archive FeatureFlagActionSettings `json:"archive"`
+	Create       FeatureFlagActionSettings `json:"create"`
+	Read         FeatureFlagActionSettings `json:"read"`
+	Change       FeatureFlagActionSettings `json:"change"`
+	Archive      FeatureFlagActionSettings `json:"archive"`
+	ExposureWait bool                      `json:"exposure_wait"`
 }
 
 type PartialFeatureFlagAction struct {
@@ -62,10 +63,11 @@ type PartialFeatureFlagAction struct {
 }
 
 type PartialFeatureFlagSettings struct {
-	Create  PartialFeatureFlagAction `json:"create,omitzero"`
-	Read    PartialFeatureFlagAction `json:"read,omitzero"`
-	Change  PartialFeatureFlagAction `json:"change,omitzero"`
-	Archive PartialFeatureFlagAction `json:"archive,omitzero"`
+	Create       PartialFeatureFlagAction `json:"create,omitzero"`
+	Read         PartialFeatureFlagAction `json:"read,omitzero"`
+	Change       PartialFeatureFlagAction `json:"change,omitzero"`
+	Archive      PartialFeatureFlagAction `json:"archive,omitzero"`
+	ExposureWait *bool                    `json:"exposure_wait,omitempty"`
 }
 
 func (s *FeatureFlagSettings) action(action FeatureFlagAction) *FeatureFlagActionSettings {
@@ -106,7 +108,7 @@ var featureFlagFields = func() []settingField[PartialFeatureFlagSettings, Featur
 			scalarSetting(prefix+"dependents_wait", func(p *P) **bool { return &own(p).DependentsWait }, func(s *V) *bool { return &value(s).DependentsWait }),
 		)
 	}
-	return fields
+	return append(fields, scalarSetting("feature_flag.exposure_wait", func(p *P) **bool { return &p.ExposureWait }, func(s *V) *bool { return &s.ExposureWait }))
 }()
 
 var defaultFeatureFlagSettings FeatureFlagSettings
@@ -115,9 +117,6 @@ func (p PartialFeatureFlagSettings) Check() (string, error) {
 	for _, action := range FeatureFlagActions {
 		settings := p.action(action)
 		prefix := "feature_flag." + string(action) + "."
-		if action == FeatureFlagCreate && settings.Enabled != nil && *settings.Enabled {
-			return prefix + "enabled", fail(CodeInvalid, "feature_flag create cannot be turned on: every flag Metronome creates must file a cleanup item under the feature_flag cleanup rule, which is not yet implemented; a later change enables it")
-		}
 		if at := settings.At; at != nil && *at != "" && !slices.Contains(featureFlagPointsFor(action), *at) && !slices.Contains(featureFlagStagePoints, *at) {
 			return prefix + "at", fail(CodeInvalid, "feature_flag %s at must be one of %s", action, strings.Join(featureFlagPointsFor(action), ", "))
 		}
@@ -146,6 +145,16 @@ func checkFeatureFlagEnvironments(action FeatureFlagAction, environments []strin
 }
 
 func (s FeatureFlagSettings) Validate() error {
+	if err := s.validateActions(); err != nil {
+		return err
+	}
+	if refusal := s.exposureWaitRefusal(); refusal != "" {
+		return fail(CodeInvalid, "%s", refusal)
+	}
+	return nil
+}
+
+func (s FeatureFlagSettings) validateActions() error {
 	for _, action := range FeatureFlagActions {
 		settings := s.action(action)
 		partial := PartialFeatureFlagSettings{}
@@ -177,8 +186,17 @@ func (e *Engine) SetFeatureFlagSettings(ctx context.Context, actor, requestID, w
 		}
 		before := ws.FeatureFlagSettings()
 		settings := resolveSettings(featureFlagFields, before, partial)
-		if err := settings.Validate(); err != nil {
+		if err := settings.validateActions(); err != nil {
 			return err
+		}
+		ownWait := ws.OwnFeatureFlag.ExposureWait
+		if partial.ExposureWait != nil {
+			ownWait = partial.ExposureWait
+		}
+		if ownWait != nil && *ownWait {
+			if refusal := settings.exposureWaitRefusal(); refusal != "" {
+				return fail(CodeInvalid, "%s", refusal)
+			}
 		}
 		if own, changed := settingsUpdate(featureFlagFields, ws.OwnFeatureFlag, partial, before, settings); changed {
 			d.emit(EvWorkstreamFeatureFlagSet, featureFlagSettingsSet{Workstream: workstream, Settings: settings, Own: own})
@@ -284,7 +302,7 @@ func (s *State) applyFeatureFlag(e Event) error {
 		if ws == nil {
 			return errUnknown("workstream", p.Workstream)
 		}
-		if err := p.Settings.Validate(); err != nil {
+		if err := p.Settings.validateActions(); err != nil {
 			return err
 		}
 		return replaySettings(featureFlagFields, &ws.OwnFeatureFlag, &ws.stored.featureFlag, defaultFeatureFlagSettings, p.Settings, p.Own)

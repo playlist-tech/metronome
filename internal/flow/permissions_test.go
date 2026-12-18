@@ -508,7 +508,7 @@ func TestReleaseSignoffRequiresActiveItemOwner(t *testing.T) {
 	h.eng = h.reload()
 	flag := h.item("I1").ReleaseSignoff
 	before := h.eng.LastSeq()
-	for _, actor := range []string{"approver", "operator", "visitor"} {
+	for _, actor := range []string{"approver", "visitor"} {
 		r, err := h.eng.ResolveFlag(ctx(), actor, "", flag, flow.SignoffAnswer)
 		h.wantForbiddenWrite(before, r, err)
 	}
@@ -518,6 +518,27 @@ func TestReleaseSignoffRequiresActiveItemOwner(t *testing.T) {
 	h.wantForbiddenWrite(before, r, err)
 	h.ok(h.eng.AddCollaborator(ctx(), "operator", "", "default", "sam"))
 	h.ok(h.eng.ResolveFlag(ctx(), "sam", "", flag, flow.SignoffAnswer))
+	h.wantDone("I1")
+}
+
+func TestReleaseSignoffRecordsTheItemOwnerAsItsAnswererAndAdmitsAnOperator(t *testing.T) {
+	h := newHarness(t, nil)
+	h.readyRelease(2)
+	run := h.claimRelease("releaser", "I1")
+	h.ok(h.eng.ReportRelease(ctx(), "releaser", "", run.RunID, released))
+	h.ok(h.eng.AddCollaborator(ctx(), "operator", "", "default", "sam"))
+	h.cfg.SignIn = true
+	h.eng = h.reload()
+	flag := h.item("I1").ReleaseSignoff
+	h.eng.View(func(s *flow.State) {
+		if got := s.Flags[flag].Answerer; got != flow.AnswererItemOwner {
+			t.Fatalf("sign-off answerer = %q, want %q", got, flow.AnswererItemOwner)
+		}
+	})
+	before := h.eng.LastSeq()
+	r, err := h.eng.ResolveFlag(ctx(), "sam", "", flag, flow.SignoffAnswer)
+	h.wantForbiddenWrite(before, r, err)
+	h.ok(h.eng.ResolveFlag(ctx(), "operator", "", flag, flow.SignoffAnswer))
 	h.wantDone("I1")
 }
 

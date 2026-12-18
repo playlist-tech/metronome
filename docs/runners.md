@@ -32,7 +32,7 @@ returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, o
   `merge.land_older_first`, `merge.hold_timeout`, `merge.auto_tiers`, `merge.approvers`, `merge.auto_merge_delay`,
   `merge.land_before_dependents`, `merge.classic_protection`, `merge.on_red_before_approval`, `merge.rework_run_cap`,
   `merge.rework_budget`, `merge.rework_budget_window`
-- `release.claim_tiers`, `release.slice_gate`, `release.deploy`, `release.deploy_retry_limit`, `release.finish`, `release.rollout_person_tiers`, `release.cleanup_soak`
+- `release.claim_tiers`, `release.slice_gate`, `release.deploy`, `release.deploy_retry_limit`, `release.finish`, `release.rollout_person_tiers`, `release.cleanup_soak`, `release.cleanup_to_top`
   and `plan_gate.approval` (including the human approval tier)
 - `limits.ready`, `limits.plan`, `limits.execute`, `limits.review`, `limits.release`
 - `stages`, the workstream's stage list with its `stage_skips` rules, which is `workstream` or `built_in` only
@@ -191,7 +191,8 @@ metronome next --runner laptop --json
   last updated it.
 - `slice.after`: slice prerequisites (`slice_id`, `title`, `status`); `slice.notes` holds planner notes as data.
   Prerequisites mentioned only in notes do not gate claims. Set `after_items` on the slice in the approved
-  plan to require an item to be done, and check that it appears in the issued brief's `item_dependencies`.
+  plan, as the reference of a whole item in the same workstream (for example `owner/repo#123`, never a PR number
+  or slice ID), to require an item to be done, and check that it appears in the issued brief's `item_dependencies`.
 - `decisions`: the approved question, answer, assumed answer, `answered_by` and `answered_at` for each decision.
   This list is fixed at slice claim; follow the answers like answered asks. Text briefs omit an empty list.
 - `history`: a snapshot of why the slice is claimable, its rework status, previous run and recorded branch
@@ -617,6 +618,7 @@ Workstreams choose these readiness policies with `workstream set`:
 
 - Settle rule (always on): A rework or branch-update push waits until the required checks at the head are terminal, because a push restarts CI and cancels required checks that are still running and would have passed. The wait is skipped when at least one required check has failed and every failure is already known to need a code change: a failure that repeated after the one re-run, or one that cannot be re-run. While a push waits for running required checks, poll health names the PR each round it stays held. A base-red hold is never pushed past. If the required set cannot be read, or the provider's report of a failing required check is incomplete, no push starts on any rework or branch-update path: failing checks are not recorded and no checks-failed rework is queued (before approval, or after approval when red after approval is set to rework), no behind-base rework or branch update starts, and poll health names the PR.
 - Cycle time (always on, read-only): each slice in the board data carries `cycle_time`. While the PR is open it shows `opened_at` and the current `phase` and `phase_since`; once the PR merges it carries `ready_at` (the first move into review), `merged_at` and a `split` of the open-to-merge time in whole seconds whose parts add up exactly to `total_seconds`: `waiting_on_ci_seconds` (a recorded head waiting for its checks result); `fixing_failed_checks`, whose `seconds` is the sum of `rework_runs_seconds` (from red checks, a `checks_failed` or `checks_failed_after_approval` rework request or the loop guard's release to the next head, or to the rework being cleared at the same head, which returns the slice to waiting on CI, or, when that head's checks are already green, to the review or merge wait its status shows) and `reruns_seconds` (from a rerun request or the loop guard's rerun to the next checks result or head); `fixing_review_feedback_seconds` (from a change request or a review rework for review comments, triage or a fix command to the next head); `fixing_base_conflicts_seconds` (from a `conflicts_with_base`, `behind_base` or `branch_update_failed` rework or a branch update to the next head); `waiting_for_reviewer_seconds` (time in review until approval); `waiting_for_merge_seconds` (time approved until merge); and `other_seconds`, which takes every other span (a base-red hold, a loop-guard ask, green checks before review readiness) and the residue of truncating each part to whole seconds. Overlapping causes count once, under the first that applies in this order: a hold or ask (as other), fixing failed checks, fixing base conflicts, fixing review feedback, waiting on CI, waiting for merge, waiting for a reviewer, other. When a base-red hold or an incomplete report clears, the time goes back to an open loop-guard ask, else to an incomplete report or hold still raised, else to the run the hold interrupted, and only otherwise to waiting on CI. A merged PR with a missing or unreadable event gets `excluded` (`reason` `missing` or `unreadable`, and the `event`) instead of a split, never zeros: a PR whose open was not recorded is missing `pr_opened`, and one whose check report was incomplete (which also sets `incomplete_read`) has an unreadable `checks_completed`. The board data's `cycle_time_counts` gives the number of merged PRs measured and excluded, by event. Next to the split, a merged PR carries `counts`: `review_rounds`, the review rounds it went through, each started by a change request or a review rework for review comments, triage or a fix command (further requests before the round ends join it); `review_rounds_with_commit`, the rounds that ended with a new head; `review_rounds_reply_only`, the rounds that ended with the slice back in review, or its rework cleared, at the same head, such as triage completed with a reasoned reply and no code change (a round still open at merge is in neither); and `base_conflicts`, the `conflicts_with_base`, `behind_base` or `branch_update_failed` reworks and branch updates, counted once per PR head, so a retried update or the rework after a failed one is the same conflict. An excluded PR carries no counts. An unmerged or dropped slice has no split and no counts. It is derived from events already in the log, does not depend on the current time and changes no decision on this page. See PR cycle time in [SPEC section 2.7](../SPEC.md#27-monitor).
+- Cycle-time medians (always on, read-only): `GET /v1/board/cycle-times` reports, per workstream, the median of `total_seconds`, of each part of the split, of `fixing_failed_checks` `rework_runs_seconds` and `reruns_seconds`, and of `review_rounds` and `base_conflicts`, over the merged PRs whose `merged_at` falls in the period from `start` (included) to `end` (excluded), both RFC 3339 times; a bound left out leaves that side open. It takes the `workstream`, `group`, `label` and `archived` parameters of `GET /v1/board`. Each workstream entry carries `counts` (`measured`, `excluded`, and `missing` and `unreadable` by event) and, when any PR was measured, `medians`; an excluded PR is counted but never enters a median, and a PR not yet merged is in neither. An even count takes the lower of the two middle values. The read depends only on the log and the period, never on the current time, and is open to the readers of `GET /v1/board` but not to run tokens. `metronome cycle-times [--workstream NAME] [--group NAME] [--label L] [--archived] [--start RFC3339] [--end RFC3339] [--json]` is the command line for it: `--json` prints the served report unchanged, and without it the command prints one row of medians per workstream and a line for each missing or unreadable event that excluded PRs. See PR cycle time in [SPEC section 2.7](../SPEC.md#27-monitor).
 - `--rework-run-cap N` (default `2`): after N consecutive rework runs leave the same required checks failing with the same failure signature, whether or not they pushed commits, no further rework run is claimed and the item owner gets one `decide` ask naming the checks, the signature, the head and the run count. It clears when the failing set changes, the checks go green or the owner answers. If the failure signature or run count cannot be read after a counted run, rework stops with one ask as well (on a rework path the settle rule holds an unreadable required set before any failure is recorded, so that hold raises no ask and poll health names the PR); once the signature is read again, the runs already counted carry over unless the failing set changed.
 - `--rework-budget N` and `--rework-budget-window DURATION` (default `0`, off, and `24h`): at most N rework runs of any reason may start per slice within the rolling window, however they end. At the cap no further rework run is claimed and the owner gets one ask per window; answering it starts a fresh count.
 - `--land-older-first on|off` (default `off`): prioritize `conflicts_with_base` rework and hold newer overlapping PRs within the same workstream and repository.
@@ -942,7 +944,10 @@ still lists. Of the blockers left:
 
 - A MEDIUM or higher blocker is review feedback like a thread from a trusted reviewer, whoever the author is: the
   verdict summary is carried as the feedback, follows the quiet period (or the owner ask when `quiet_period` is
-  `0`), is deduplicated by the review's ID, and is not carried twice when the reviewer is also a trusted bot.
+  `0`), is deduplicated by the review's ID, and is not carried twice when the reviewer is also a trusted bot. A slice
+  still in `pr_open` with green checks and no review hold, which has no thread to wait on, starts this triage too
+  when `quiet_period` is not `0`; there it is the blocker alone that starts rework, and other pending feedback on
+  the PR is carried with it but never starts rework by itself.
 - A LOW blocker never starts rework. The review status comment lists it under "Not acting on, and why" so whoever
   merges sees it and can file it.
 
@@ -1452,6 +1457,14 @@ metronome answer F2 "CSV"
 
 Pass the actor ID as-is to `metronome inbox` (for example, `metronome inbox pat/example`); do not URL-encode it.
 
+The inbox's WHO MAY ANSWER column says who may answer each ask: any workstream role, the item owner, the release
+owner, an operator, for an invalid-plan hold ask on an ownerless item the addressed workstream owner, a workstream
+owner or the item owner, or for a remote termination verification ask the ask owner, the item owner or a workstream
+owner (an instance operator can answer every ask). The board's Asks section and MCP `my_inbox` show the same
+value; the column shows `-` for an ask the answer route refuses outright (merge, review, reply, auto-merge hold,
+plan approval). If the answerer rule refuses `metronome answer`, the
+error ends with who may answer, for example `(who may answer: the item owner)`, and the ask stays open.
+
 Use the flag ID from the inbox. When the last open ask on the flagged slice is answered, the slice becomes
 stalled. A new claim can resume it with a new run ID. The answer is in the new brief's `history.asks`.
 An unanswered `answer` ask times out after 24 hours in the proof of concept. The slice parks and frees its
@@ -1875,14 +1888,14 @@ either, `next_work` explains how to set one. The flag wins over the environment.
 | `get_item` | One item by ID, including its slices, open asks, any pending `proposal_decisions` or recorded `decisions`, and `gave_up`: the latest plan run and each slice's latest run that recorded a `give_up_reason` or `act_next`. Read-only. |
 | `list_collaborators` | Active collaborators in the explicit `workstream`, with owners' read visibility. Contribution and driver powers apply on that workstream in sign-in mode. |
 | `get_brief` | A run's brief, as `next --json` prints it. Read-only; never claims. |
-| `my_inbox` | Open asks for the current tracker actor, with a tool where applicable. Plan approval asks show decisions and assumed answers and suggest send-back only when the actor can decline. Automatic plan verification notices show recorded answers. Human review and reply asks have no tool; take the requested action on GitHub. Each ask carries `waited` (time since `raised_at`); an answer ask that timed out and parked its slice also carries `parked_at` and `slice_parked_held: true`, one that holds an item's planning or amend carries `parked_at` and `item_work_held: true` instead, and either can still be answered. Read-only. |
+| `my_inbox` | Open asks for the current tracker actor, with a tool where applicable. Plan approval asks show decisions and assumed answers and suggest send-back only when the actor can decline. Automatic plan verification notices show recorded answers. Human review and reply asks have no tool; take the requested action on GitHub. Each ask carries `waited` (time since `raised_at`), `who_may_answer` (any workstream role, the item owner, the release owner, an operator, for an invalid-plan hold ask on an ownerless item the addressed workstream owner, a workstream owner or the item owner, or, for a remote termination verification ask, the ask owner, the item owner or a workstream owner; an instance operator can answer every ask, so the value does not repeat that) and, unless any workstream role may answer, `answerer` (`remote_hold_resolver` for a remote termination verification ask). An ask the answer route refuses outright (merge, review, reply, auto-merge hold, item-level plan approval) carries `answerer` `none` and no `who_may_answer`; an answer ask that timed out and parked its slice also carries `parked_at` and `slice_parked_held: true`, one that holds an item's planning or amend carries `parked_at` and `item_work_held: true` instead, and either can still be answered. The ask holding an item's planning after repeated invalid-plan refusals carries `planning_held: true` and `last_refusal`; answer it with guidance, or lift it without guidance with `metronome plan lift ITEM`. Read-only. |
 | `next_work` | Claims the next slice (`stage: execute`) or item to plan (`stage: plan`) and returns its brief. Takes the same filters as `next`. |
 | `renew` | Renews the lease of a held run. |
 | `report` | Records a progress note and renews the lease. |
 | `ask_human` | Asks a person; the run closes as flagged, like `ask --run`. |
 | `submit_work` | Submits a pushed branch. Review replies are checked against the run's history first; invalid ones leave the run open. |
 | `drop_work` | Gives up a held run, with an optional `reason` and `act_next` (`runner`, `owner` or `operator`; default `runner`) as for [`metronome drop`](#drop). |
-| `propose_plan` | Proposes slices and optional decisions with assumed answers for a held planning run. The workstream's plan gate may approve it automatically. |
+| `propose_plan` | Proposes slices and optional decisions with assumed answers for a held planning run. A slice's `after_items` takes only the reference of a whole item in the same workstream, such as `owner/repo#123`; a PR number or slice ID is refused with a message naming what it was. The workstream's plan gate may approve it automatically. |
 
 By default, including with `--runner`, no inbox write tools are listed. There are no arbitrary command
 or HTTP tools. Every tracker denial comes back as a tool error. The lifecycle tools only act on runs this session
@@ -2118,6 +2131,59 @@ re-reading of command stderr. Loop health keeps each message within 300 runes by
 with `…`; the run ID and failure counts always stay visible. A failed run with no recorded reason keeps the
 messages without `; gave up: ...`. The reason does not change which runs count as failures, the failure limit or
 the backoff between claims.
+
+When the service refuses a plan sent through a planning run as invalid plan content (no slices, a slice without a
+title or repo, a repo outside the workstream's repos, an `after` position out of range or in a cycle, or
+`after_items` naming a pull request, slice, item ID or an item outside the workstream), it records that refusal as a
+fact on the run rather than leaving it to be read back from the `invalid plan:` give-up text: the run's
+`invalid_plan` holds the service's refusal message (redacted and bounded to 500 bytes like a give-up reason), and the item's
+`invalid_plan_streak` counts consecutive planning runs on that item that closed after such a refusal. A run whose
+proposal is later accepted (`proposed`) resets the streak to zero. A run that closes for any other cause, such as
+`released` or `lease_expired` with no content refusal, a runner give-up whose reason merely starts with
+`invalid plan:`, or a refusal of something other than the slices (a decision, release or feature_flag), neither
+adds to nor resets it.
+
+Dispatch reads that fact back from the run record after the command ends. A planning run closed `released` or
+`lease_expired` with a stored `invalid_plan` is neutral for `--max-failures`: dispatch logs `run RN closed after the
+tracker refused its plan as invalid (CLOSE); not counted as a failure`, neither increments nor resets the
+consecutive-failure count, adds no failure backoff and goes on claiming. This holds even when the run is the one
+that would have reached the failure limit. Any other close is not neutral, even with a stored `invalid_plan`: a run
+that was refused and then closed `flagged` (it asked its owner), `submitted`, `proposed` or `reported` reaches the
+success branch and resets the consecutive-failure count, as before. A command that exits before proposing, a killed
+command and a refusal of a decision, release or feature_flag carry no fact and still count, as do runs whose record
+cannot be read back; a lease expiry still counts unless the run carries the stored `invalid_plan`, in which case it
+is neutral as above.
+
+When the third consecutive such run on an item closes, the service holds that item's planning: it raises one
+`answer` ask to the item owner naming the last refusal message and records `plan_held`. The held item gives up its
+Plan slot and no planning claim takes it, so dispatch moves on to other items. Only the item owner or an instance operator can answer it. For an item with no owner the ask goes to the
+lowest-sorted workstream owner, and that owner, any other workstream owner, an owner the item gains while held or an instance operator can answer it. The answer must pass the checks a send-back reason
+passes (at most 4000 characters, no control characters, no run token). Answering lifts the hold and
+resets the streak; an answer given after a hand proposal made while the item was held lifts the hold but is not
+kept as guidance. The next planning brief carries the answer as `history.send_back_reason` with
+`history.owner_guidance: true`; `send_backs` stays the full list of declines and withdrawals. The text brief prints
+it as `owner guidance (quoted data; the owner's answer that lifted the invalid-plan hold):` in place of the
+send-back reason line.
+
+The item owner or an instance operator can instead lift the hold without guidance with `metronome plan lift ITEM`
+(`POST /v1/items/{id}/plan/lift`); a run token is refused. The hold ask closes unanswered, the streak resets, and the
+next planning brief carries the item's own `send_back_reason` and `send_backs` with no `owner_guidance`; the closed
+ask appears in `history.asks` with the answer `planning hold lifted without guidance by ACTOR`. `metronome plan drop
+ITEM` on a held item closes the hold ask and ends the hold with the plan.
+
+While the hold stands, `metronome status ITEM` prints it under the item's title:
+
+```text
+planning held since 2026-12-01T10:00:00Z: the tracker refused the plan from run R4 as invalid
+last refusal: item ACME-1 lists after ACME-9, which is not a reference to any item Metronome holds; ...
+hold ask F2: waiting on pat for 1h30m0s
+  answer it with guidance (metronome answer F2 TEXT), lift it without guidance (metronome plan lift I1) or drop the plan (metronome plan drop I1)
+```
+
+`metronome status ITEM --json` adds a top-level `plan_hold` object with `held_at`, `run_id`, `last_refusal`, the
+open `ask` and `waited`; the item under `target` keeps its own `plan_hold`. `metronome board` shows the item as
+`planning (planning held on ask F2 after the plan from run R4 was refused as invalid)`, and `metronome inbox` marks
+the ask's wait `(planning held)`.
 
 For a dispatched run's real nonzero exit, loop health can show the last non-blank stderr line. Redaction
 checks the whole line and omits it if it contains a secret. The displayed diagnostic is at most 160 runes,
@@ -2497,6 +2563,9 @@ If blocked, use `metronome ask --run` and exit zero after the ask succeeds, or w
 `METRONOME_ASK_FILE` and exit zero; either way the run closes as flagged.
 Without an ask or a proposal, empty output or a nonzero exit drops the run, recording why as its
 `give_up_reason` with `act_next` `runner`.
+When the service refuses the plan as invalid plan content, the wrapper drops the run with an `invalid plan:`
+give-up reason as before, and the service has already recorded the refusal itself as the run's `invalid_plan`
+fact; nothing parses the give-up text. See [Dispatch](#dispatch) for the streak this feeds.
 
 ### `execute`
 
@@ -2641,7 +2710,10 @@ A [planned release](../SPEC.md#26-release) with a rollout plan is not claimed li
 runner reads `GET /v1/releases?workstream=NAME` and acts on each release whose `status` is `rolling_out`. It reports
 as the release owner, a workstream owner or an instance operator; other contributors and run tokens are refused:
 
-- at the start of each step (`phase` `observing`), expose the step's `audience` with the plan's `flag`;
+- at the start of each step (`phase` `observing`, or `exposure` when the workstream turns on
+  `feature_flag.exposure_wait`), expose the step's `audience` with the plan's `flag`; in `exposure` the
+  observation window starts only once the step's feature_flag `read` reports that audience as the flag's `state`,
+  and `wake_at` is when Metronome next reads again or, until it asks the release owner, the wait's deadline;
 - when `phase` is `checking`, the observation window has passed and the release holds a Release slot: run the
   step's `health_check` and report `POST /v1/releases/{id}/steps` with `{"step":N,"outcome":"passed","summary":…,"evidence":…}`
   or `{"step":N,"outcome":"failed","reason":…}`, where `N` is `step + 1`; any `evidence` is an absolute HTTP(S) URL without credentials;
@@ -2902,7 +2974,9 @@ The planning brief has four sections:
   (the plan revision sent back), `kind` (`declined` or `withdrawn`), `reason`, `by`, `at`,
   `criteria_revision` when the send-back also revised the item's criteria, and `source_changed: true` when intake
   later changed intent or unprotected criteria. `send_back_reason` stays
-  the latest reason. The text brief prints every entry. Intake refreshes idle Planning items even
+  the latest reason, except that after the owner answers an invalid-plan hold ask it holds that answer and
+  `owner_guidance: true` marks it as owner guidance until a proposal is accepted; `send_backs` is unchanged.
+  The text brief prints every entry. Intake refreshes idle Planning items even
   when held or assigned, but not with an open planning run, proposal, approved plan or open item ask,
   or when the source lists a foreign claim.
 
@@ -2910,6 +2984,10 @@ When `item.started` is set, look for an existing branch or PR for the item first
 starting over. Propose the ordinary [slices array](backlog.md) or a plan object with
 `metronome plan propose I1 --run R1 --slices plan.json`. Hand proposals and `metronome run` also accept the
 object form; MCP `propose_plan` takes the same `slices` and optional `decisions` fields.
+The text brief carries, just before its `propose:` line, a fixed line saying `after_items` takes only the reference of a whole item in the
+same workstream (for example `owner/repo#123`) and that a pull-request number or slice ID is refused. A refused entry
+comes back as the proposal error and, when the run gives up, reaches the next planning brief in `gave up:` and
+`history.give_up_reason`.
 The proposal is fenced by the active lease. Invalid proposals leave the run open for correction; a successful
 proposal closes it. The [plan gate](#plan-gate) may approve a token-verified run proposal automatically.
 Send-back remains refused for an item without `started` whose backlog entry lists slices, including one
@@ -3675,8 +3753,125 @@ updates targeting only on flags Metronome created and never creates or edits a s
 segment. A done change reporting `foreign` or `segment` is recorded failed. A done read reporting `foreign` records
 the state `cannot be summarised as audience and percentage` and raises one ask to the item owner to confirm the
 step; other reads of the same step reuse it. An item's rollout may name `variations` (none, or 2 to 20 distinct),
-and a create for its flag carries them. See
-[feature flag providers](configuration.md#feature-flag-providers) and SPEC.md, "feature_flag provider run".
+and a create for its flag carries them. With `feature_flag.exposure_wait` on, a read at `rollout_step` reports the
+step's exposure: a `done` read whose `audiences` include the step's audience (or, with no `audiences`, whose whole
+`state` is that audience) starts the step's observation window, and any other result keeps the step waiting; see
+[A worked feature_flag adapter](#a-worked-feature_flag-adapter). A step with no read, as when no provider was bound
+as it started, is read once a provider is bound. A read that failed or did not serve the step's audience is queued again with backoff, five minutes after
+it reported and doubling up to an hour, with the first read's idempotency key suffixed `/2`, `/3` and so on, so a
+read that ran before the rollout runner exposed the step, or hit a transient provider error, does not strand it.
+After an hour of waiting, or as soon as a read cannot be summarised, the release owner gets one ask to answer
+`wait`, `advance` or `rollback`; only the release owner, a workstream owner or an instance operator can
+answer, and an answer from anyone else is refused and leaves the ask open. A `wait` or any other answer, and a
+timed-out ask, start a new one-hour deadline and the ask is raised again when it passes, while reads carry on.
+A read stopped by a declined `read.confirm` ask is not queued again. With the read's `dependents_wait` on, work
+that waits on the step's lead item stays held while the step waits, including between a failed read and its retry.
+See [feature flag providers](configuration.md#feature-flag-providers) and SPEC.md, "feature_flag provider run".
+
+### A worked feature_flag adapter
+
+A feature_flag provider takes one JSON request and writes exactly one JSON result. The full contract is in
+SPEC.md, "feature_flag provider contract"; in short:
+
+| | Fields |
+|---|---|
+| Request | `action` (`create`, `read`, `change` or `archive`), `idempotency_key`, `key`, optional `project` and `environment`; `create` may carry 2 to 20 `variations`; `change` carries `change`, either `on` (true or false) or a `variation`, `audience`, mapped `group` and `percentage` |
+| Result | `action` (the request's), `verdict` (`done`, `failed` or `unsupported`), optional `summary`, `state`, `audiences` (up to 20 distinct audience names a read reports the flag serving), `targeting` (`added`, `foreign` or `segment`), `link` and up to 10 `evidence` links; no other field |
+
+A `done` read needs a `state`, and `failed` or `unsupported` needs a `summary`. Apply each `idempotency_key` once:
+the same key with the same request returns the first result with no second effect, which is what makes a rerun
+after an interrupted round safe. Answer `unsupported` for an action the flag system cannot do.
+
+`state` is text for people and is shown as reported. The exposure wait matches a rollout step on `audiences`: a
+`done` read lists every audience the flag currently serves in the environment, by the name the rollout step uses,
+with `everyone` for everyone, and still lists an audience served at less than 100%. A read of a flag serving
+internal users and `beta` at 25%, for a step whose audience is `beta`:
+
+```json
+{"action": "read", "verdict": "done", "state": "internal 100%, beta 25%", "audiences": ["internal", "beta"]}
+```
+
+and a read of a flag on for everyone, for the last step:
+
+```json
+{"action": "read", "verdict": "done", "state": "on for everyone", "audiences": ["everyone"]}
+```
+
+Names match ignoring case and surrounding spaces, and `everyone` and `100%` match each other. A read with no
+`audiences` matches only when its whole `state` is the step's audience, and a read Metronome cannot summarise
+because of foreign targeting never matches.
+
+This adapter is the `acme-flags` command registered under [feature flag providers](configuration.md#feature-flag-providers),
+for a flag system at `flags.example.com` that takes a bearer token. The token arrives only in `ACME_FLAGS_TOKEN`,
+the command's `credential_env`. The script never prints it and never puts it on a command line, where other
+processes could read it: curl reads the header from its standard input (`-K -`). Its stdout and stderr are
+discarded, but a result holding the token is replaced by a failed one anyway, so failure summaries name the action,
+never the flag system's error text. Before any call it fails the action if the flag key, project or environment
+is `.` or `..` or contains `..`, and curl runs with `--path-as-is`, so no path segment can send the token to
+another endpoint.
+
+```sh
+#!/bin/sh
+set -eu
+req=$METRONOME_FEATURE_FLAG_REQUEST
+action=$(jq -r .action "$req")
+key=$(jq -r '.key | @uri' "$req")
+env=$(jq -r '.environment // "" | @uri' "$req")
+project=$(jq -r --arg p "${METRONOME_PARAM_PROJECT:-}" '.project // $p | @uri' "$req")
+api="https://flags.example.com/api/projects/$project/flags"
+link="https://flags.example.com/$project/flags/$key"
+
+finish() { jq -n --arg action "$action" --arg link "$link" "$@" > "$METRONOME_FEATURE_FLAG_FILE"; exit 0; }
+failed() { finish --arg s "$1" '{action:$action,verdict:"failed",summary:$s}'; }
+
+# Refuse "." and ".." path segments so the authenticated request cannot reach another endpoint.
+for raw in "$(jq -r .key "$req")" "$(jq -r '.environment // ""' "$req")" \
+  "$(jq -r --arg p "${METRONOME_PARAM_PROJECT:-}" '.project // $p' "$req")"; do
+  case $raw in
+  . | *..*)
+    failed "The flag key, project or environment contains a path segment that is not allowed" ;;
+  esac
+done
+
+call() {
+  method=$1 path=$2
+  shift 2
+  curl -fsS --path-as-is -X "$method" "$api$path" -H 'Content-Type: application/json' \
+    -H "Idempotency-Key: $(jq -r .idempotency_key "$req")" "$@" -K - <<EOF
+header = "Authorization: Bearer $ACME_FLAGS_TOKEN"
+EOF
+}
+
+case $action in
+create)
+  call POST "" --data-binary "$(jq -c '{key, variations: (.variations // [])}' "$req")" >/dev/null ||
+    failed "The flag system refused to create the flag"
+  finish '{action:$action,verdict:"done",summary:"Flag created",link:$link}' ;;
+read)
+  out=$(call GET "/$key?environment=$env") || failed "The flag system could not read the flag"
+  printf '%s' "$out" | jq --arg action read --arg link "$link" \
+    '{action:$action,verdict:"done",state:.state,link:$link} + (if .audiences then {audiences} else {} end) + (if .targeting then {targeting} else {} end)' \
+    > "$METRONOME_FEATURE_FLAG_FILE" ;;
+change)
+  out=$(call PATCH "/$key/environments/$env" --data-binary "$(jq -c .change "$req")") ||
+    failed "The flag system refused the change"
+  printf '%s' "$out" | jq --arg action change --arg link "$link" \
+    '{action:$action,verdict:"done",summary:"Flag changed",link:$link} + (if .targeting then {targeting} else {} end)' \
+    > "$METRONOME_FEATURE_FLAG_FILE" ;;
+archive)
+  call POST "/$key/archive" >/dev/null || failed "The flag system refused to archive the flag"
+  finish '{action:$action,verdict:"done",summary:"Flag archived",link:$link}' ;;
+*)
+  finish '{action:$action,verdict:"unsupported",summary:"acme-flags does not handle this action"}' ;;
+esac
+```
+
+The example flag system answers a read with the flag's `state` (such as `internal 100%, beta 25%`), the
+`audiences` it serves (such as `["internal", "beta"]`, or `["everyone"]`), and, like a change, says whose targeting
+is involved in `targeting`; the adapter passes all three through, so the exposure wait can match the step's
+audience and Metronome can refuse a change that touches targeting it did not add. A read with no `state` is recorded failed. For a
+targeted change, Metronome has already resolved the audience to its mapped `group` from the publisher's
+`audiences` param, so the adapter sends the `change` object as it arrives.
 
 ### Record a deploy by hand
 
@@ -3845,8 +4040,9 @@ Wildcard selection only considers authorized workstreams and returns 403 for an 
 Callbacks require current contribution and claimant/management authority, except own tokens and local callbacks
 for supervised dispatcher runs. Losing a collaborator role refuses renewal; background tick expires the lease.
 
-Active collaborators may start/propose/drop plans and answer ordinary asks on their workstream. Approval,
-send-back and release sign-off require item ownership with an active role; a distinct named approver retains
+Active collaborators may start/propose/drop plans and answer ordinary asks on their workstream. Approval and
+send-back require item ownership with an active role; release sign-off, feature_flag confirmation and cleanup asks
+take the item owner with an active role or an instance operator, and a rollout exposure deadline ask its release owner; a distinct named approver retains
 plan-specific authority. MCP `answer_ask` can answer another person's ordinary ask on that workstream. Conversation-only triage
 asks follow that rule; triage with unresolved threads requires a reply or fix on GitHub before confirmation.
 The tools `merge_pr` and `sign_off_release` keep their exact addressee checks before confirmation. See the

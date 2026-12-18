@@ -10,8 +10,8 @@ import (
 
 func failedDeployEnv(t *testing.T) (*env, *flow.Engine, string) {
 	t.Helper()
-	e, eng := newWriteEnv(t)
-	check := func(result flow.Result, err error) { t.Helper(); mustWrite(t, result, err) }
+	e, eng := clienv.NewWriteEnv(t)
+	check := func(result flow.Result, err error) { t.Helper(); clienv.MustWrite(t, result, err) }
 	check(eng.SetReleaseSettings(t.Context(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{Deploy: new(true)}))
 	clienv.SeedRelease(e)
 	claim, err := eng.ClaimDeploy(t.Context(), "watcher", "", flow.DeployClaimRequest{Runner: "watcher", Item: "I1"})
@@ -121,10 +121,10 @@ func TestDeployFixCommand(t *testing.T) {
 func TestMCPAnswerAskChoiceOnAFailedDeploy(t *testing.T) {
 	t.Run("deploy-done", func(t *testing.T) {
 		e, _, flag := failedDeployEnv(t)
-		runItemWrite(t, e, "", itemWriteTest{
-			tool: "answer_ask", args: map[string]any{"ask_id": flag, "answer": "ran it by hand", "choice": flow.DeployChoiceDeployDone},
-			shown: []string{"Answer ask " + flag + "?", "Choice: deploy-done", "deploy-done, drop"},
-			path:  "/v1/flags/" + flag + "/resolve", body: `{"answer":"ran it by hand","choice":"deploy-done","owner":"pat"}`, status: "answered",
+		clienv.RunItemWrite(t, e, "", clienv.ItemWriteTest{
+			Tool: "answer_ask", Args: map[string]any{"ask_id": flag, "answer": "ran it by hand", "choice": flow.DeployChoiceDeployDone},
+			Shown: []string{"Answer ask " + flag + "?", "Choice: deploy-done", "deploy-done, drop"},
+			Path:  "/v1/flags/" + flag + "/resolve", Body: `{"answer":"ran it by hand","choice":"deploy-done","owner":"pat"}`, Status: "answered",
 		})
 		if it := deployBoardItem(e, "I1"); it.Status != flow.ItemDone {
 			t.Fatalf("item = %s", it.Status)
@@ -132,10 +132,10 @@ func TestMCPAnswerAskChoiceOnAFailedDeploy(t *testing.T) {
 	})
 	t.Run("run-again is a plain answer", func(t *testing.T) {
 		e, _, flag := failedDeployEnv(t)
-		runItemWrite(t, e, "", itemWriteTest{
-			tool: "answer_ask", args: map[string]any{"ask_id": flag, "answer": "try again", "choice": flow.DeployChoiceRunAgain},
-			shown: []string{"Choice: run-again"},
-			path:  "/v1/flags/" + flag + "/resolve", body: `{"answer":"try again","owner":"pat"}`, status: "answered",
+		clienv.RunItemWrite(t, e, "", clienv.ItemWriteTest{
+			Tool: "answer_ask", Args: map[string]any{"ask_id": flag, "answer": "try again", "choice": flow.DeployChoiceRunAgain},
+			Shown: []string{"Choice: run-again"},
+			Path:  "/v1/flags/" + flag + "/resolve", Body: `{"answer":"try again","owner":"pat"}`, Status: "answered",
 		})
 		if it := deployBoardItem(e, "I1"); it.Status != flow.ItemDeploying || it.DeployFailure != "" {
 			t.Fatalf("item = %s", it.Status)
@@ -143,10 +143,10 @@ func TestMCPAnswerAskChoiceOnAFailedDeploy(t *testing.T) {
 	})
 	t.Run("revert", func(t *testing.T) {
 		e, _, flag := failedDeployEnv(t)
-		runItemWrite(t, e, "", itemWriteTest{
-			tool: "answer_ask", args: map[string]any{"ask_id": flag, "answer": "roll back", "choice": flow.DeployChoiceRevert},
-			shown: []string{"Answer ask " + flag + "?", "Choice: revert", "run-again, fix-forward, revert, deploy-done, drop"},
-			path:  "/v1/flags/" + flag + "/resolve", body: `{"answer":"roll back","choice":"revert","owner":"pat"}`, status: "answered",
+		clienv.RunItemWrite(t, e, "", clienv.ItemWriteTest{
+			Tool: "answer_ask", Args: map[string]any{"ask_id": flag, "answer": "roll back", "choice": flow.DeployChoiceRevert},
+			Shown: []string{"Answer ask " + flag + "?", "Choice: revert", "run-again, fix-forward, revert, deploy-done, drop"},
+			Path:  "/v1/flags/" + flag + "/resolve", Body: `{"answer":"roll back","choice":"revert","owner":"pat"}`, Status: "answered",
 		})
 		if it := deployBoardItem(e, "I1"); it.Status != flow.ItemExecuting || !it.AmendPending() {
 			t.Fatalf("item = %s", it.Status)
@@ -163,10 +163,10 @@ func TestMCPAnswerAskChoiceOnAFailedDeploy(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e, _, _ := failedDeployEnv(t)
-			runItemWrite(t, e, "", itemWriteTest{
-				tool: "fix_deploy", args: c.args,
-				shown: []string{"the failed deploy of", "Reason: " + c.args["reason"].(string), "plan gate"},
-				path:  "/v1/items/I1/deploy-fix", body: c.body, status: c.status,
+			clienv.RunItemWrite(t, e, "", clienv.ItemWriteTest{
+				Tool: "fix_deploy", Args: c.args,
+				Shown: []string{"the failed deploy of", "Reason: " + c.args["reason"].(string), "plan gate"},
+				Path:  "/v1/items/I1/deploy-fix", Body: c.body, Status: c.status,
 			})
 			if it := deployBoardItem(e, "I1"); it.Status != flow.ItemExecuting || !it.AmendPending() || it.DeployFailure != "" {
 				t.Fatalf("item = %s", it.Status)
@@ -174,18 +174,18 @@ func TestMCPAnswerAskChoiceOnAFailedDeploy(t *testing.T) {
 		})
 	}
 	t.Run("fix_deploy is refused before confirmation without a failed deploy", func(t *testing.T) {
-		e, _ := newWriteEnv(t)
+		e, _ := clienv.NewWriteEnv(t)
 		clienv.SeedRelease(e)
-		runItemWrite(t, e, "", itemWriteTest{
-			tool: "fix_deploy", args: map[string]any{"item_id": "I1", "reason": "roll back", "revert": true},
-			noForm: true, conflict: true,
+		clienv.RunItemWrite(t, e, "", clienv.ItemWriteTest{
+			Tool: "fix_deploy", Args: map[string]any{"item_id": "I1", "reason": "roll back", "revert": true},
+			NoForm: true, Conflict: true,
 		})
 	})
 	t.Run("a choice on another ask is refused before confirmation", func(t *testing.T) {
-		e, eng := newWriteEnv(t)
+		e, eng := clienv.NewWriteEnv(t)
 		clienv.SeedRelease(e)
 		res, err := eng.RaiseFlag(t.Context(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskDecide, "Ship it?", "pat")
-		mustWrite(t, res, err)
+		clienv.MustWrite(t, res, err)
 		var flag string
 		eng.View(func(st *flow.State) {
 			for _, f := range st.Flags {
@@ -194,9 +194,9 @@ func TestMCPAnswerAskChoiceOnAFailedDeploy(t *testing.T) {
 				}
 			}
 		})
-		runItemWrite(t, e, "", itemWriteTest{
-			tool: "answer_ask", args: map[string]any{"ask_id": flag, "answer": "x", "choice": flow.DeployChoiceDrop},
-			noForm: true, conflict: true,
+		clienv.RunItemWrite(t, e, "", clienv.ItemWriteTest{
+			Tool: "answer_ask", Args: map[string]any{"ask_id": flag, "answer": "x", "choice": flow.DeployChoiceDrop},
+			NoForm: true, Conflict: true,
 		})
 	})
 }

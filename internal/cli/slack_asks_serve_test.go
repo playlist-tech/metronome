@@ -21,6 +21,7 @@ import (
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/cli"
 	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/oidc/oidctest"
 	"github.com/jystringfellow/metronome/internal/store"
@@ -181,14 +182,14 @@ func TestServeConfigSlackAsks(t *testing.T) {
 	}))
 	defer fake.Close()
 	endpoint, _ := url.Parse(fake.URL)
-	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	transport := clienv.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		mapped := r.Clone(r.Context())
 		mapped.URL.Scheme, mapped.URL.Host = endpoint.Scheme, endpoint.Host
 		return fake.Client().Transport.RoundTrip(mapped)
 	})
 	serveCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	started, done := make(chan string, 1), make(chan int, 1)
-	var log runOutputBuffer
+	var log clienv.RunOutputBuffer
 	start := func(serveCtx context.Context, cancel context.CancelFunc) (string, func()) {
 		t.Helper()
 		go func() {
@@ -205,7 +206,7 @@ func TestServeConfigSlackAsks(t *testing.T) {
 		select {
 		case address := <-started:
 			probe := api.Client{BaseURL: address}
-			waitFor(t, func() bool {
+			clienv.WaitFor(t, func() bool {
 				var readiness struct{ Status string }
 				return probe.Get(serveCtx, "/readyz", &readiness) == nil && readiness.Status == "ready"
 			})
@@ -233,14 +234,14 @@ func TestServeConfigSlackAsks(t *testing.T) {
 		SlackAsks *supervise.SlackAskStatus `json:"slack_asks"`
 	}
 	var eventFeed json.RawMessage
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		if client.Get(serveCtx, "/healthz", &health) != nil || client.Get(serveCtx, "/v1/events", &eventFeed) != nil {
 			return false
 		}
 		return health.SlackAsks != nil && strings.Count(string(eventFeed), "redacted-slack-") == 7 && clitest.FileExists(child)
 	})
 	initialRound := completedSlackRound(serveCtx)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return completedSlackRound(serveCtx).After(initialRound) && client.Get(serveCtx, "/healthz", &health) == nil
 	})
 	assertSkips := func() {
@@ -268,7 +269,7 @@ func TestServeConfigSlackAsks(t *testing.T) {
 		}
 	}
 	var settingsRequests int
-	settingsHTTP := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	settingsHTTP := &http.Client{Transport: clienv.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		settingsRequests++
 		return http.DefaultTransport.RoundTrip(r)
 	})}
@@ -339,15 +340,15 @@ func TestServeConfigSlackAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 	var previous, observedOffRound time.Time
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		previous = completedSlackRound(serveCtx)
 		return !previous.IsZero()
 	})
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		observedOffRound = completedSlackRound(serveCtx)
 		return observedOffRound.After(previous) && skipOff(1)
 	})
-	waitFor(t, func() bool { return completedSlackRound(serveCtx).After(observedOffRound) })
+	clienv.WaitFor(t, func() bool { return completedSlackRound(serveCtx).After(observedOffRound) })
 	mu.Lock()
 	postsWhileOff := len(messages)
 	mu.Unlock()
@@ -373,7 +374,7 @@ func TestServeConfigSlackAsks(t *testing.T) {
 	}
 	cliSettings("digest (every 1h)", "slack", "digest", "--every", "1h")
 	previous = completedSlackRound(serveCtx)
-	waitFor(t, func() bool { return completedSlackRound(serveCtx).After(previous) && skipOff(0) })
+	clienv.WaitFor(t, func() bool { return completedSlackRound(serveCtx).After(previous) && skipOff(0) })
 	assertSkips()
 	mu.Lock()
 	postsBeforeDue := len(messages)
@@ -384,14 +385,14 @@ func TestServeConfigSlackAsks(t *testing.T) {
 	exec(`CREATE TRIGGER reject_ask_receipt BEFORE INSERT ON events WHEN NEW.type = 'slack_ask_message'
 		BEGIN SELECT RAISE(ABORT, 'test receipt rejection'); END`)
 	cliSettings("each", "slack", "each")
-	waitFor(t, func() bool { return skipOff(0) && health.SlackAsks.Pending == 1 })
+	clienv.WaitFor(t, func() bool { return skipOff(0) && health.SlackAsks.Pending == 1 })
 	previous = completedSlackRound(serveCtx)
-	waitFor(t, func() bool { return completedSlackRound(serveCtx).After(previous) })
+	clienv.WaitFor(t, func() bool { return completedSlackRound(serveCtx).After(previous) })
 	if err := sqlite.QueryRowContext(serveCtx, `SELECT count(*) FROM events WHERE type = 'slack_ask_message'`).Scan(&receiptCount); err != nil || receiptCount != 7 {
 		t.Fatalf("blocked receipt reached SQLite: count=%d, err=%v", receiptCount, err)
 	}
 	exec(`DROP TRIGGER reject_ask_receipt`)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return skipOff(0) && health.SlackAsks.Pending == 0 && client.Get(serveCtx, "/v1/events", &eventFeed) == nil && strings.Count(string(eventFeed), "redacted-slack-") == 8
 	})
 	stop()
@@ -525,11 +526,11 @@ func TestServeConfigSlackAsks(t *testing.T) {
 	address, stopRestart := start(restartCtx, cancelRestart)
 	defer stopRestart()
 	client.BaseURL = address
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		previous = completedSlackRound(restartCtx)
 		return !previous.IsZero()
 	})
-	waitFor(t, func() bool { return completedSlackRound(restartCtx).After(previous) })
+	clienv.WaitFor(t, func() bool { return completedSlackRound(restartCtx).After(previous) })
 	stopRestart()
 	if len(messages) != 8 {
 		t.Fatalf("restart reposted committed asks: %d total posts, want 8", len(messages))
@@ -562,9 +563,9 @@ func TestServeConfigSlackAsks(t *testing.T) {
 		health.SlackAsks = nil
 		return client.Get(serveDigestCtx, "/healthz", &health) == nil && health.SlackAsks != nil && health.SlackAsks.Pending == want
 	}
-	waitFor(t, func() bool { return digestPending(1) })
+	clienv.WaitFor(t, func() bool { return digestPending(1) })
 	previous = completedSlackRound(serveDigestCtx)
-	waitFor(t, func() bool { return completedSlackRound(serveDigestCtx).After(previous) && digestPending(1) })
+	clienv.WaitFor(t, func() bool { return completedSlackRound(serveDigestCtx).After(previous) && digestPending(1) })
 	if err := sqlite.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE type = 'slack_digest_sent'`).Scan(&receiptCount); err != nil || receiptCount != 0 {
 		t.Fatalf("blocked digest receipt reached SQLite: count=%d, err=%v", receiptCount, err)
 	}
@@ -573,7 +574,7 @@ func TestServeConfigSlackAsks(t *testing.T) {
 	}
 	exec(`DROP TRIGGER reject_digest_receipt`)
 	var digestStub flow.Event
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		if !digestPending(0) || client.Get(serveDigestCtx, "/v1/events", &public) != nil {
 			return false
 		}
@@ -586,7 +587,7 @@ func TestServeConfigSlackAsks(t *testing.T) {
 		return false
 	})
 	previous = completedSlackRound(serveDigestCtx)
-	waitFor(t, func() bool { return completedSlackRound(serveDigestCtx).After(previous) })
+	clienv.WaitFor(t, func() bool { return completedSlackRound(serveDigestCtx).After(previous) })
 	stopDigest()
 	if len(messages) != 9 || !strings.Contains(messages[8], newQuestion) || strings.Contains(messages[8], "ACME-4") ||
 		!strings.HasSuffix(messages[8], "<https://board.example.com/nested/board/|Open on the board>") {
@@ -638,7 +639,7 @@ func TestServeConfigSlackAskStartupGates(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("METRONOME_SLACK_BOT_TOKEN", "test-secret")
-			transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
+			transport := clienv.RoundTripFunc(func(*http.Request) (*http.Response, error) {
 				t.Error("Slack request from unconfigured service")
 				return nil, fmt.Errorf("unexpected Slack request")
 			})
@@ -653,7 +654,7 @@ func TestServeConfigSlackAskStartupGates(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			started, done := make(chan string, 1), make(chan int, 1)
-			var out runOutputBuffer
+			var out clienv.RunOutputBuffer
 			go func() {
 				done <- cli.RunWithDeps(ctx, args, serveOutput{&out, started}, &out, cli.Deps{SlackTransport: transport})
 			}()
@@ -667,7 +668,7 @@ func TestServeConfigSlackAskStartupGates(t *testing.T) {
 			case address := <-started:
 				client := api.Client{BaseURL: address}
 				var board api.Board
-				waitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil })
+				clienv.WaitFor(t, func() bool { return client.Get(ctx, "/v1/board", &board) == nil })
 				for _, loop := range configLoops(board) {
 					if loop.Kind == "slack" {
 						t.Fatalf("started Slack loop without configuration: %+v", loop)

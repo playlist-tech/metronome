@@ -15,10 +15,16 @@ type UnconfirmedRemoteHold struct {
 	Task       string        `json:"task,omitempty"`
 }
 
+// checkRemoteHoldResolver refuses anyone but a remote termination hold's resolvers, naming who may answer it, the
+// same as every other answerer refusal.
 func (s *State) checkRemoteHoldResolver(cfg Config, flag *Flag, actor string) error {
 	if flag == nil || flag.UnconfirmedRemote == nil {
 		return nil
 	}
+	return s.checkAnswerer(cfg, flag, actor)
+}
+
+func (s *State) checkRemoteHoldResolverRule(cfg Config, flag *Flag, actor string) error {
 	if actor != "" {
 		if actor == flag.Owner || cfg.isOperator(actor) {
 			return nil

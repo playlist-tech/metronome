@@ -415,7 +415,7 @@ func TestReleaseOwnerSignoffRequiresVerifiedRunForSameActor(t *testing.T) {
 			denied, err := h.eng.ResolveFlag(scoped, "pat", "report", flag, flow.SignoffAnswer)
 			wantCode(t, err, flow.CodeForbidden)
 			_, err = h.eng.ResolveFlag(ctx(), "sam", "", flag, flow.SignoffAnswer)
-			wantCode(t, err, flow.CodeConflict)
+			wantCode(t, err, flow.CodeForbidden)
 			if denied.Duplicate || h.eng.LastSeq() != before {
 				t.Fatal("refused sign-off replayed or recorded events")
 			}
@@ -549,7 +549,7 @@ func TestReleaseClaimRenewalAndSignoff(t *testing.T) {
 	})
 	for _, actor := range []string{"runner", "someone"} {
 		_, err = h.eng.ResolveFlag(ctx(), actor, "", it.ReleaseSignoff, flow.SignoffAnswer)
-		wantCode(t, err, flow.CodeConflict)
+		wantCode(t, err, flow.CodeForbidden)
 	}
 	seq := h.eng.LastSeq()
 	_, err = h.eng.ResolveFlag(ctx(), "pat", "", it.ReleaseSignoff, "REJECT: prod is down")

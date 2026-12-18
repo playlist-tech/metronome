@@ -11,6 +11,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/clitest"
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -24,9 +25,9 @@ func TestDispatchProfileSignalsReachBothStages(t *testing.T) {
 				"execute": map[string]any{"command": clitest.Helper(t, "wait", executeReady, proceed, "branch", "example")},
 			})
 			cmd := startRun(e, "dispatch", "--profile", path)
-			waitFor(t, func() bool { return clitest.FileExists(planReady) && clitest.FileExists(executeReady) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(planReady) && clitest.FileExists(executeReady) })
 			dispatchSignal(t)
-			waitFor(t, func() bool {
+			clienv.WaitFor(t, func() bool {
 				out := cmd.errOut.String()
 				const draining = ": metronome dispatch: stopping; waiting for 1 running"
 				return strings.Contains(out, "plan"+draining) && strings.Contains(out, "execute"+draining)
@@ -68,7 +69,7 @@ func TestDispatchProfileFailuresWhileDraining(t *testing.T) {
 			stop := make(chan struct{})
 			unblock := sync.OnceFunc(func() { close(stop) })
 			transport := e.HTTP.Transport
-			e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Path == "/v1/claims" {
 					if err := waitProfileBarrier(req.Context(), stop); err != nil {
 						return nil, err
@@ -84,14 +85,14 @@ func TestDispatchProfileFailuresWhileDraining(t *testing.T) {
 			})
 			cmd := startRun(e, "dispatch", "--profile", path)
 			t.Cleanup(unblock)
-			waitFor(t, func() bool { return clitest.FileExists(ready) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(ready) })
 			unblock()
-			waitFor(t, func() bool {
+			clienv.WaitFor(t, func() bool {
 				return strings.Contains(cmd.errOut.String(), "execute: metronome dispatch: POST /v1/claims: 403 Forbidden")
 			})
 			if terminate {
 				dispatchSignal(t)
-				waitFor(t, func() bool {
+				clienv.WaitFor(t, func() bool {
 					return strings.Contains(cmd.errOut.String(), "plan: metronome dispatch: stopping; waiting for 1 running")
 				})
 				assertProfileRunning(t, cmd)

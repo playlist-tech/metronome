@@ -239,10 +239,29 @@ and keeps holding it, the line adds how long the ask has waited and "parked afte
 it is answered"; the card shows no slots, and the line goes away once the ask is answered or closes because the
 criteria or plan changed.
 
+An item whose planning is held after the tracker refused its plan as invalid three runs in a row stays in Plan
+holding no Plan slot. Its card reads "Planning held: the plan from R3 was refused as invalid", then "Last refusal:"
+with the stored refusal message, then "Ask F2 waiting on pat for 1h 30m" while the hold ask is open. The lines go
+away when the ask is answered with guidance, the owner or an operator lifts the hold without guidance
+(`metronome plan lift ITEM`), or the plan is dropped (`metronome plan drop ITEM`). The ask is in the board's ask
+list as `plan_hold: true`, `metronome inbox` marks its wait `(planning held)`, `metronome board` shows the item as
+"planning (planning held on ask F2 after the plan from run R3 was refused as invalid)", and `metronome status ITEM`
+prints the hold, the last refusal and the waiting ask (see [runners](runners.md)).
+
 An item waiting on a timed-out answer ask raised during planning or an amend is parked the same way: it leaves
 Plan, keeps its place at the front of its queue, and cannot be claimed. Its ask stays open in the inbox and
 the board's ask list with how long it has waited, marked as parked after the ask timed out, until it is
 answered or the criteria or plan change.
+
+Each ask in an item's Asks section has a line naming who may answer it: "Who may answer: any workstream role",
+"Who may answer: the item owner", "Who may answer: the release owner", "Who may answer: an operator", for an
+invalid-plan hold ask on an ownerless item "Who may answer: the addressed workstream owner, a workstream owner or the
+item owner", or, for a remote termination verification ask, "Who may answer: the ask owner, the item owner or a workstream owner". The value
+is the ask's effective answerer from `answerer` on `/v1/board`: the recorded answerer, or for an ask raised before
+asks recorded one, the answerer its kind has always had. The board does not work it out itself. An ask the answer route refuses outright (merge, review, reply, auto-merge hold,
+plan approval) has no answerer (`none`), and its line is not shown. An instance
+operator can answer every ask, so the line does not repeat that. `metronome inbox` and MCP `my_inbox` use the same
+wording.
 
 Deploy and Release statuses use one vocabulary: in progress, queued, waiting, needs a person, failed and done, with a
 line of text, who acts, and an "Open ↗" link to the pipeline or rollout run when there is one. Waiting is never

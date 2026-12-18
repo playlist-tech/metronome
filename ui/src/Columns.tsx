@@ -155,6 +155,19 @@ export function blockerText(blocker: Blocker) {
   return `blocked by ${name} · waiting for ${blocker.waiting_for}${blocker.owner ? ` · owner ${blocker.owner}` : ''}`;
 }
 
+function PlanHoldView({ item, asks, now }: { item: Item; asks: Ask[]; now: number }) {
+  const hold = item.plan_hold!;
+  const ask = asks.find(candidate => candidate.id === hold.flag_id);
+  const waited = ask?.raised_at ? ` for ${duration((now - Date.parse(ask.raised_at)) / 1000)}` : '';
+  return <>
+    <Typography variant="body2" data-plan-hold>Planning held: the plan from {hold.run_id} was refused as invalid</Typography>
+    <Typography variant="body2" color="text.secondary" data-plan-hold-refusal>Last refusal: {hold.message}</Typography>
+    {ask && <Typography variant="body2" color="text.secondary" data-plan-hold-ask>
+      Ask {ask.id} waiting{ask.owner ? ` on ${ask.owner}` : ''}{waited}
+    </Typography>}
+  </>;
+}
+
 function holdAskText(ask: Ask, now: number) {
   const text = ask.owner ? `${ask.id} waiting on ${ask.owner}` : ask.id;
   if (!ask.parked_at) return text;
@@ -207,7 +220,8 @@ export function ItemCard({ item, slice, lookup, selection, changes }: {
     if (release) runs.unshift({ run: release, state: 'release' });
     if (plan) runs.unshift({ run: plan, state: 'planning' });
     const remoteRuns = runs.filter(({ run }) => safeRemoteURL(run.remote_url));
-    const chips = badges(parts, itemAsks(lookup, item.id).length, now, slice);
+    const asks = itemAsks(lookup, item.id);
+    const chips = badges(parts, asks.length, now, slice);
     const prParts = (slice ? [slice] : parts).filter(part => part.status !== 'dropped' && part.pr);
     const changed = changes?.has(`item:${item.id}`) || slice && changes?.has(`slice:${slice.id}`) || runs.some(({ run }) => changes?.has(`run:${run.id}`));
     const classes = new Set(runs.map(({ run }) => leaseState(run, now, lookup.leaseSeconds).state).filter(Boolean));
@@ -230,6 +244,7 @@ export function ItemCard({ item, slice, lookup, selection, changes }: {
           {!!tier && <Typography variant="body2" color="text.secondary">Tier {tier}</Typography>}
           {item.assignment && <Typography variant="body2">assigned to {item.assignment.runner} by {item.assignment.by}</Typography>}
           {item.claimed_by && <Typography variant="body2">claimed by {item.claimed_by}</Typography>}
+          {!slice && item.status === 'planning' && item.plan_hold && <PlanHoldView {...{ item, asks, now }} />}
           {!slice && item.status === 'planning' && !!item.proposal?.length && <Typography variant="body2">{proposalText(item)}</Typography>}
           {!slice && item.status === 'planning' && !plan && !item.proposal?.length && item.plan_resume &&
             <Typography variant="body2" color="text.secondary">{statusText(item.plan_resume)}</Typography>}

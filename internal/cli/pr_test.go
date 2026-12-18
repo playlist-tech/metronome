@@ -40,7 +40,7 @@ func TestRunForkPR(t *testing.T) {
 				owner, name, _ := strings.Cut(fork, "/")
 				cfg.Forks = map[string]string{"acme/app": fork}
 				e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
-				approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
+				clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: clienv.Intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
 				creates, reads := 0, 0
 				gh := github.GH{Run: func(_ context.Context, args ...string) ([]byte, error) {
 					switch {
@@ -137,7 +137,7 @@ func (source *recordingPR) CreatePR(_ context.Context, repo string, pr github.Ne
 func TestRunPR(t *testing.T) {
 	for _, mode := range []string{"create", "draft", "race", "already open", "closed", "merged", "create failure", "footer failure", "no branch", "command failure", "malformed replies"} {
 		t.Run(mode, func(t *testing.T) {
-			e := newBriefEnv(t)
+			e := clienv.NewBriefEnv(t)
 			footer := "Written by example.\nReviewed by pat."
 			e.OK("operator", "workstream", "set", "default", "--pr-footer", footer)
 			source := new(recordingPR)
@@ -163,7 +163,7 @@ func TestRunPR(t *testing.T) {
 				want = 1
 			case "footer failure":
 				original := e.HTTP.Transport
-				deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				deps.HTTP = &http.Client{Transport: clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.Path == "/v1/workstreams" {
 						return nil, errors.New("unavailable")
 					}
@@ -216,7 +216,7 @@ func TestRunPR(t *testing.T) {
 
 func TestRunPRFlagsBeforeClaim(t *testing.T) {
 	for _, opts := range [][]string{{"--draft"}, {"--pr-base", "trunk"}, {"--stage", "plan", "--open-pr"}, {"--open-pr"}} {
-		e := newBriefEnv(t)
+		e := clienv.NewBriefEnv(t)
 		deps := e.Deps()
 		deps.Getenv = func(key string) string {
 			if key == "METRONOME_GITHUB_APP_ID" {
@@ -236,11 +236,11 @@ func TestRunNoPRAfterAskOrExpiry(t *testing.T) {
 	for _, reason := range []string{flow.CloseFlagged, flow.CloseLeaseExpired} {
 		t.Run(reason, func(t *testing.T) {
 			clock := clienv.NewRunClock()
-			e := newBriefEnvWithClock(t, clock)
+			e := clienv.NewBriefEnvWithClock(t, clock)
 			deps := e.Deps()
 			source := new(recordingPR)
 			deps.GitHub, deps.PROpener = source, source
-			var output runOutputBuffer
+			var output clienv.RunOutputBuffer
 			args := append([]string{"run", "--runner", "example", "--open-pr", "--"}, clitest.Helper(t, "wait", filepath.Join(e.Dir, "ready"), filepath.Join(e.Dir, "go"), "branch", "example")...)
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan struct{})
@@ -250,7 +250,7 @@ func TestRunNoPRAfterAskOrExpiry(t *testing.T) {
 				code = cli.RunWithDeps(ctx, clienv.As("laptop", args...), &output, &output, deps)
 			}()
 			defer func() { cancel(); <-done }()
-			waitFor(t, func() bool { return clitest.FileExists(filepath.Join(e.Dir, "ready")) })
+			clienv.WaitFor(t, func() bool { return clitest.FileExists(filepath.Join(e.Dir, "ready")) })
 			want := 0
 			if reason == flow.CloseFlagged {
 				e.OK("pat", "ask", "--run", "R1", "--type", "answer", "--question", "Which format?")
@@ -270,7 +270,7 @@ func TestRunNoPRAfterAskOrExpiry(t *testing.T) {
 }
 
 func TestRemotePRUsesStatusSummary(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	deps := e.Deps()
 	source := new(recordingPR)
 	deps.PROpener, deps.GitHub = source, source
@@ -293,7 +293,7 @@ func TestRunPRUsesFreshCriteriaWithoutChangingIssuedBrief(t *testing.T) {
 				cfg.Forks = map[string]string{"acme/app": "example/app"}
 			}
 			e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
-			approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app", Criteria: []string{"GET /export returns CSV"}}})
+			clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: clienv.Intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app", Criteria: []string{"GET /export returns CSV"}}})
 			source := new(recordingPR)
 			deps := e.Deps()
 			deps.PROpener, deps.GitHub = source, source
@@ -312,7 +312,7 @@ func TestRunPRUsesFreshCriteriaWithoutChangingIssuedBrief(t *testing.T) {
 			source.beforeCreate = checkIssued
 			transport := e.HTTP.Transport
 			freshReads := 0
-			deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			deps.HTTP = &http.Client{Transport: clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/submit") {
 					location, err := os.ReadFile(briefLocation)
 					if err != nil {
@@ -406,7 +406,7 @@ func TestRunPRRefusesSubmitThenDrop(t *testing.T) {
 				cfg.Forks = map[string]string{"acme/app": "example/app"}
 			}
 			e := clienv.NewEnvWithConfig(t, store.NewMemory(), nil, cfg)
-			approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
+			clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Example", Owner: "pat", PredictedTier: clienv.Intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
 			source := new(recordingPR)
 			deps := e.Deps()
 			deps.PROpener, deps.GitHub = source, source
@@ -415,7 +415,7 @@ func TestRunPRRefusesSubmitThenDrop(t *testing.T) {
 			}
 			transport := e.HTTP.Transport
 			dropped := false
-			deps.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			deps.HTTP = &http.Client{Transport: clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				response, err := transport.RoundTrip(req)
 				if err == nil && req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/submit") && response.StatusCode == 200 {
 					e.OK("pat", "slice", "drop", "I1.1", "--reason", "Refile")

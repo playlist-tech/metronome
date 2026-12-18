@@ -506,6 +506,9 @@ func (e *Engine) executeScoped(ctx context.Context, actor, requestID, management
 	d.runGrant = grant
 	d.holdRelease = ctx.Value(instanceConfigKey{}) == true
 	if err := fn(d); err != nil {
+		if d.invalidPlan != nil {
+			return e.commitInvalidPlan(ctx, d, err)
+		}
 		return Result{}, err
 	}
 	return e.commitThenAutoStart(ctx, d)
@@ -569,6 +572,8 @@ func (e *Engine) commit(ctx context.Context, d *decider) (Result, error) {
 	}
 	d.stopDroppedFeatureFlags(e.featureFlagsCalling)
 	d.queueFeatureFlags()
+	d.awaitRolloutExposure()
+	d.holdInvalidPlans()
 	d.protectPendingClosures()
 	if len(d.events) == 0 {
 		if !d.promotingDispatcher {
@@ -661,6 +666,7 @@ type decider struct {
 	runToken            string
 	runGrant            RunGrant
 	proposalID          string
+	invalidPlan         *planRefused
 
 	closedFlags    map[string]bool
 	gateEvents     map[int]bool

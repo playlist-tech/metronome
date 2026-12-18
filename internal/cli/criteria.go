@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -176,11 +177,16 @@ func (a *app) status(ctx context.Context, args []string) error {
 			}
 		}
 	}
+	var held *statusPlanHold
+	if it, ok := target.(*flow.Item); ok {
+		held = planHoldStatus(board, *it, a.now())
+	}
 	output := struct {
-		Target any          `json:"target"`
-		Events []flow.Event `json:"events"`
-		Slices []flow.Slice `json:"slices,omitempty"`
-	}{target, history, itemSlices}
+		Target   any             `json:"target"`
+		Events   []flow.Event    `json:"events"`
+		Slices   []flow.Slice    `json:"slices,omitempty"`
+		PlanHold *statusPlanHold `json:"plan_hold,omitempty"`
+	}{target, history, itemSlices, held}
 	if *asJSON {
 		return json.NewEncoder(a.out).Encode(output)
 	}
@@ -228,6 +234,9 @@ func (a *app) status(ctx context.Context, args []string) error {
 		fmt.Fprintf(&text, "%s: %s\n%s\n", value.ID, value.Status, sourceMetadata(value.Title))
 		if value.FeatureFlag != nil {
 			fmt.Fprintf(&text, "feature_flag: %s\n", sourceMetadata(featureFlagText(*value.FeatureFlag)))
+		}
+		if held != nil {
+			writePlanHold(&text, value.ID, *held)
 		}
 		for _, c := range value.Criteria {
 			fmt.Fprintf(&text, "  - %s\n", cleanSourceText(c))
@@ -280,4 +289,35 @@ func reviewHoldCommand(board api.Board, workstream string) string {
 		}
 	}
 	return ""
+}
+
+type statusPlanHold struct {
+	HeldAt      time.Time  `json:"held_at"`
+	RunID       string     `json:"run_id"`
+	LastRefusal string     `json:"last_refusal"`
+	Ask         *flow.Flag `json:"ask,omitempty"`
+	Waited      string     `json:"waited,omitempty"`
+}
+
+func planHoldStatus(board api.Board, it flow.Item, now time.Time) *statusPlanHold {
+	if it.PlanHold == nil {
+		return nil
+	}
+	held := &statusPlanHold{HeldAt: it.PlanHold.At, RunID: it.PlanHold.RunID, LastRefusal: it.PlanHold.Message}
+	if index := slices.IndexFunc(board.Flags, func(f flow.Flag) bool { return f.ID == it.PlanHold.FlagID && !f.Closed }); index >= 0 {
+		ask := board.Flags[index]
+		held.Ask, held.Waited = &ask, waitedSince(now, ask.RaisedAt)
+	}
+	return held
+}
+
+func writePlanHold(text *strings.Builder, itemID string, held statusPlanHold) {
+	fmt.Fprintf(text, "planning held since %s: the tracker refused the plan from run %s as invalid\n", held.HeldAt.UTC().Format(time.RFC3339), held.RunID)
+	fmt.Fprintf(text, "last refusal: %s\n", sourceMetadata(held.LastRefusal))
+	if held.Ask == nil {
+		fmt.Fprintln(text, "hold ask: not open")
+		return
+	}
+	fmt.Fprintf(text, "hold ask %s: waiting on %s for %s\n", held.Ask.ID, dash(held.Ask.Owner), held.Waited)
+	fmt.Fprintf(text, "  answer it with guidance (metronome answer %s TEXT), lift it without guidance (metronome plan lift %s) or drop the plan (metronome plan drop %s)\n", held.Ask.ID, itemID, itemID)
 }

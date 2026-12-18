@@ -213,6 +213,23 @@ merge requirement.
   with authored slices exactly as `plan start` would, recorded as a `plan_started` event by `metronome` with reason `plan_auto_start`. It never
   starts an item with an open ask, an item assigned to a runner, an item naming PRs, a `started` item, an item
   whose owner lacks a workstream role under sign-in, or anything while Plan is full.
+- Invalid-plan refusals are stored facts. When the tracker refuses a proposal sent through an open planning run
+  as invalid plan content (no slices, a slice without a title or repo, a repo outside the workstream's repos, a bad
+  or cyclic `after`, or `after_items` naming a PR, slice, item ID or out-of-workstream item), it records a
+  forward-only `plan_refused {run_id, item_id, message}` event carrying the refusal message, redacted and bounded
+  like an automatic give-up reason (one line, at most 500 bytes), and the run holds it as `Run.InvalidPlan`. A
+  refusal of the proposal's release choice (for example a release tagging a slice the plan lacks), its decisions
+  or its feature_flag is not plan content and records nothing. The refusal is recorded under a fresh event ID and
+  is not bound to the caller's request ID, so re-sending under the same request ID validates the proposal again: a
+  still-invalid plan is refused again and a corrected plan is accepted, while a repeat of the refusal the run
+  already holds records no new event. A hand proposal has no run and records nothing. `Item.InvalidPlanStreak`
+  counts consecutive planning runs on the item that closed carrying that fact; a `proposed` close resets it, and
+  any other close (released, lease expired, a runner give-up, a refusal of decisions, release or feature_flag)
+  neither adds to nor resets it.
+  The fact is never inferred from `give_up_reason` text, so logs written before it replay with no fact and a zero
+  streak. The third consecutive such run holds the item's planning behind an ask to its owner (section 4), and
+  dispatch does not count such a run's `released` or `lease_expired` close toward `max_failures`, while a `flagged`
+  close resets the count as a success (section 8).
 - A proposal can carry up to 10 open decisions alongside its slices. Each has a question, an assumed answer,
   optional options (up to 10), and optional `affects` listing distinct 1-based positions of slices that depend
   on the answer. The question, assumption and option text each have a 2000-rune limit and cannot be blank.
@@ -314,7 +331,7 @@ merge requirement.
 - Context: diff and approved plan, reviewer contract inputs, team standards and past review patterns.
 - AI reviewer check runs: with the off-by-default workstream switch `review.ai_reviewer_check_runs` (`ai_reviewer_check_runs`), set by a workstream owner or instance operator and turned off with `--ai-reviewer-check-runs off` or `--inherit review.ai_reviewer_check_runs`, a completed `success` or `neutral` check run on the current head posted by the GitHub App whose slug is a required AI reviewer's login or alias counts as that reviewer's review for readiness only; it is never an approval, never matched by check name, and never counts from `github-actions`. See [AI reviewer check runs](docs/review.md#ai-reviewer-check-runs).
 - Approving summaries: with the off-by-default workstream switch `review.approval_covers_bot_summaries`, an approval at the current head by a required AI reviewer or a recorded approver, with no change request at that head, keeps earlier trusted bot summaries and approval bodies from starting rework; fix commands, review threads and change requests still do.
-- Verdict-only blockers: when the latest verdict of a required AI reviewer (a bot account) on the current head lists blockers that no covering thread matches (a covering thread carries a comment Metronome acts on, so an untrusted comment cannot suppress a blocker, and is either unresolved or resolved by a Metronome no-code-change answer posted after the verdict; matched by path and current, original or ranged line where given, otherwise by finding text; placeholder items such as "None" are not blockers), a MEDIUM or higher blocker starts rework like a trusted thread, with the verdict summary as the feedback, and a LOW blocker is shown in the review status comment without starting rework. Verdicts on an older head are ignored. See [blockers listed only in a verdict summary](docs/runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up).
+- Verdict-only blockers: when the latest verdict of a required AI reviewer (a bot account) on the current head lists blockers that no covering thread matches (a covering thread carries a comment Metronome acts on, so an untrusted comment cannot suppress a blocker, and is either unresolved or resolved by a Metronome no-code-change answer posted after the verdict; matched by path and current, original or ranged line where given, otherwise by finding text; placeholder items such as "None" are not blockers), a MEDIUM or higher blocker starts rework like a trusted thread, with the verdict summary as the feedback (including from `pr_open` with green checks and no review hold when the quiet period is not 0, where only such a blocker starts rework), and a LOW blocker is shown in the review status comment without starting rework. Verdicts on an older head are ignored. See [blockers listed only in a verdict summary](docs/runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up).
 - Comments that ask for nothing: two workstream lists, both empty by default, mark comments that are not feedback. A conversation comment whose whole trimmed body is one line equal to a `review.ci_command_prefixes` entry, or starting with one followed by a space, asks CI to run again. Once `review.no_findings_patterns` lists at least one phrase, a conversation comment or review body from a bot account whose whole text only says nothing was found (no finding severity, and nothing but all-clear wording or a listed phrase) is a no-findings summary; a person's comment is never read this way. Such a comment never starts a rework, never counts toward or extends the quiet period, never raises a triage ask and never blocks merge readiness, and the review status comment lists it under "Not acting on, and why" with its reason. A CI command with other text, a no-findings summary that also lists a finding, a no-findings review whose author has an unresolved review thread on the PR, and any change request still count, and a fix command starts rework whatever else was posted. See [what counts as trusted feedback](docs/runners.md#what-counts-as-trusted-feedback-and-when-it-is-picked-up).
 - Blocking findings after approval: a comment, review body or review thread from a bot named in `review.trusted_bots`, posted after the slice's approval on an unmerged slice, whose body carries a MEDIUM, HIGH or CRITICAL severity (see [blocking findings](docs/runners.md#blocking-findings-after-approval)) skips the quiet period. With `review.quiet_period` above `0` it starts a rework at once, which drops the approval; with `0` it raises the triage ask to the item owner, worded as a blocking finding after approval. Lower severities, untrusted authors and merged PRs keep the existing behaviour.
 - Review status: on each PR whose slice is in review, approved or queued for rework, the poller keeps one viewer-marked conversation comment, edited in place, that lists the feedback it is acting on and the feedback it is not acting on with the reason its own decision applied. It is written only from a complete activity read at the recorded head, never repeats comment text, never counts as feedback, adds no flow event, and a failed write is a poll note reported once without holding rework. See [the review status comment](docs/runners.md#the-review-status-comment).
@@ -344,7 +361,9 @@ merge requirement.
   including one from clearing an override, fills in the settings command's commit.
   Once all PRs merge, a local or remote runner can claim an item holding a slot with a renewable lease
   and report a release with evidence or a failure with a reason. Success needs a separate owner's sign-off
-  at tiers 2 and 3; opted-in lower tiers finish on a successful report. The owner signs off by answering the
+  at tiers 2 and 3; opted-in lower tiers finish on a successful report. The sign-off ask records `answerer`
+  `item_owner` (section 5), so only the item owner, or an instance operator, can sign off; a release reported without
+  a run token still needs someone other than its reporter and claimant. The owner signs off by answering the
   verify ask through `POST /v1/flags/{id}/resolve`, which takes an optional evidence `link` beside the answer:
   an absolute `http(s)` URL without credentials of at most 500 bytes, checked like a deploy link. A malformed link, or a link sent on any ask that is not a release sign-off or together
   with a `choice`, is refused as invalid and changes nothing; omitting it signs off exactly as before. Failures, drops and expired
@@ -495,6 +514,11 @@ merge requirement.
   - When a rollout whose last step reaches everyone has completed and `release.cleanup_soak` (default `168h`) has passed, a tick files one
     Backlog item, `REL1-flag-cleanup`, owned by the release owner at tier 1 and labelled `flag-cleanup`, whose
     title names the flag and the old path. It records source `release:REL1`, so no intake source reconciles it.
+    A release whose flag Metronome created files none, while that flag's cleanup item is open or after it is done:
+    the release records that item as its cleanup, whether the flag was created before or after the release, and so
+    does any other release that rolls out the same created flag while that item is open. A key
+    reused with no new `create` after an earlier created flag's cleanup item was done or dropped gets the release's
+    own cleanup item.
   - `/v1/board` lists the releases that have a member on the board and are not done or abandoned under `releases`, in the
     `PlannedRelease` shape of `ui/src/syntheticBoard.ts`.
   - Every planned-release event is forward-only: older binaries and standby readers cannot replay
@@ -630,6 +654,26 @@ merge requirement.
     the board were measured and how many were excluded, by missing or unreadable event. What the board renders from
     it is a change to the board contract in [docs/board-stages.md](docs/board-stages.md) and is Open: ask the
     maintainer.
+  - `GET /v1/board/cycle-times` (Decided 2026-12-18) reports, per workstream, the median of each part of the split
+    over the merged PRs whose merge (`merged_at`) falls in a requested period: `total_seconds`, the seven parts,
+    the two sub-values of fixing failed checks, `review_rounds` and `base_conflicts`. It takes the same `workstream`,
+    `group`, `label` and `archived` parameters as `GET /v1/board`, returns 404 for an unknown workstream, groups by
+    the slice's workstream and lists every workstream the filters keep, by name. `start` and `end` are RFC 3339
+    times; the period includes `start` and excludes `end`, a bound left out leaves that side open, and `start` not
+    before `end` or an unparsable bound is refused with 400. Each workstream carries `counts` (`measured`,
+    `excluded`, and `missing` and `unreadable` by event, under the exclusion rule above) and, when at least one PR
+    was measured, `medians`; an excluded PR is counted in `counts` and never enters a median, and an unmerged PR is
+    in neither. Each value's median is taken on its own over the measured PRs: the middle value for an odd count
+    and the lower of the two middle values for an even count, so every median is a value some PR recorded, in
+    whole seconds or whole counts. The read uses only the period and the log, never the current time, so the same
+    log and period give the same medians at any later time and after replay. It is open to exactly the readers of
+    `/v1/board`: bearer readers, board sessions and anonymous readers when `anonymous_reads` is enabled. Run
+    tokens cannot read it.
+    `metronome cycle-times [--workstream NAME] [--group NAME] [--label L] [--archived] [--start RFC3339]
+    [--end RFC3339] [--json]` (Decided 2026-12-18) returns this read and measures nothing itself: `--json` prints the
+    served report unchanged, so the same log and period give the same medians and the same excluded-PR counts
+    through the command and through the API. Without `--json` it prints a table of the medians per workstream, in
+    whole seconds and whole counts, and one line for each missing or unreadable event that excluded PRs.
 - Recurring findings (Default, not yet built): when the same reviewer-contract finding category appears on
   a second PR in the same repo within 30 days, /learn files a backlog item to add a rule, linter or check
   rather than another fix to the output. The item is `generated` for intent provenance.
@@ -837,6 +881,16 @@ annotation on that subject; clearing writes `flow_wait_cleared` (`subject`). App
 annotation changes, so replay rebuilds the same annotations, and the suppression is a pure function of those
 annotations and the check's time. An event log written before this change replays to the same state; new events
 are forward-only: a binary that predates them fails replay of a log that contains one.
+
+#### after_items references
+
+A slice's `after_items` entry is the reference of a whole item in the same workstream, as shown on the board, for
+example `owner/repo#123`. Plan proposals and amends refuse any other entry with one shared message, so both name the
+same kind: a pull request (a bare number, `#N`, a pull-request URL or an `owner/repo#N` that matches a PR recorded on
+a slice or item), a slice ID or an item ID (with the owning item's reference when that item is in the same workstream),
+or an unknown reference. An item reference, or an ID owned by an item, in another workstream keeps the message `item X
+lists after Y, which is not in this workstream`. The refusal is carried to the next planning claim in `gave up:` and
+`history.give_up_reason` within the existing 500-byte limit; no event type is added and earlier logs replay unchanged.
 
 #### Blocker chains
 
@@ -2042,6 +2096,35 @@ for replanning, not active answers on the board or in MCP; this history retires 
   The board's item dialog lists the decline or withdrawal command for eligible plans without replacing
   the next step for an open ask. If withdrawal is unavailable, an open automatic-approval notice in the
   dialog only asks for acknowledgement; the stored notice is unchanged.
+- Plan refused as invalid three times in a row: when a planning run on a Planning item closes `released` or
+  `lease_expired` carrying the stored invalid-plan fact and that close brings `Item.InvalidPlanStreak` to 3, the
+  same commit raises one answer ask to the item owner (the lowest-sorted workstream owner for an ownerless item)
+  naming the item, the run count, the last run and its stored refusal message, and records the forward-only
+  `plan_held {item_id, run_id, flag_id, message}` event. The item stays Planning with `plan_hold` set and gives up
+  its Plan slot, so it does not count against the workstream's Plan limit. While the hold stands no planning claim
+  takes it: a directed or assigned claim is refused as `conflict` naming the ask, and bare and assigned automatic
+  selection skip it. Ticks and replay raise no second ask and do not lift the hold. An accepted proposal resets the
+  streak before it reaches 3; other closes neither add to nor reset it, and a run closed `proposed`, `flagged` or
+  `superseded`, or an amend run, never starts the hold. The hold lifts when its ask closes. When the owner answers
+  it, the streak resets to zero and the answer becomes owner guidance, provided the item is still Planning with no proposal; an answer given after a hand proposal made while held lifts the hold and is not stored as guidance. The ask is recorded with the `item_owner` answerer, so only the item owner or an instance operator can answer it; for an ownerless item it is addressed to the lowest-sorted workstream owner and recorded with the `workstream_owner` answerer instead, so the addressed workstream owner, any workstream owner, an owner the item gains while held or an instance operator can answer it, and the refusal for anyone else names the addressed owner. The answer must pass the same checks as a send-back reason (at most 4000 characters, no control characters other than newline and tab, no run token) or it is refused as `invalid` and the hold stays. The next planning brief carries the guidance as
+  `history.send_back_reason` with `history.owner_guidance: true` and `send_back_reason_stale` false, while
+  `send_backs` and the item's own `send_back_reason` are unchanged. The guidance stays in every later planning
+  brief until a proposal is accepted. A lifted item claims a Plan slot again when it is next claimed, and waits
+  with `no_capacity` while Plan is full.
+  The item owner or an instance operator can also lift the hold without guidance with `metronome plan lift ITEM`
+  (`POST /v1/items/{id}/plan/lift`). It closes the hold ask unanswered with the existing `flag_resolved` event
+  (`resolution: closed_without_answer`, answer `planning hold lifted without guidance by ACTOR`), so no event type
+  is added. The hold lifts and the streak resets as for an answer, but nothing is stored as guidance: the next
+  planning brief carries the item's own `send_back_reason` and `send_backs` unchanged with no `owner_guidance`, and
+  no refusal text takes the send-back reason's place. A run token is refused (`forbidden`), another actor is
+  refused as `forbidden` while the hold stays, and an item that is not held is refused as `conflict`.
+  `metronome plan drop ITEM` on a held item (owner, operator or another workstream contributor, as for any plan
+  drop; never a run token) closes the hold ask as `plan dropped` in the same commit and ends the hold: the dropped
+  item keeps no `plan_hold`, streak or guidance and leaves no open ask.
+  `metronome status ITEM` and `--json` (`plan_hold` with `held_at`, `run_id`, `last_refusal`, the open `ask` and
+  how long it has `waited`), the board's item card, `metronome board`, `metronome inbox` (`(planning held)`) and
+  MCP `my_inbox` (`planning_held: true` with `last_refusal`) show a held planning item, its last refusal and the
+  waiting ask. Board and inbox flags carry a derived `plan_hold: true` while they hold an item's planning.
 - Test fails: returns to Execute on the same slice, which keeps its Execute slot and its Review reservation. Automatic.
   A slice waiting for rework after failed checks returns to review when the same head turns green on a rerun.
   A rework run for failed checks that ends with no new commit while that head is still red is not offered again
@@ -2356,6 +2439,32 @@ The triage and standing-approval rules below extend these conventions to held an
 Humans are a flag and an inbox, not a stage.
 
 - Every work item can carry a needs-human flag with an ask type, a question or notice, an owner, and time waiting.
+- Who may answer: an ask records who may answer it when it is raised, as `answerer` on `flag_raised` and on the
+  flag: absent for anyone with a workstream role on the ask's subject (the addressed person, a collaborator or
+  owner of the workstream), `item_owner` for the item owner with an active workstream role, `release_owner` for
+  the people who could advance or resume the ask's waiting rollout directly (its release owner, a workstream owner),
+  `workstream_owner` for the owner the ask was addressed to, any workstream owner of its subject or the item owner with an active workstream role, or `operator`. An instance operator can always answer. The answer route checks this in one place,
+  before anything is recorded, and refuses anyone else with 403 naming who may answer; the ask stays open.
+  Without sign-in only the workstream-role default goes unchecked. Release sign-offs, feature_flag confirmations
+  and feature_flag cleanup asks record `item_owner`, rollout exposure deadline asks record `release_owner`, and an
+  invalid-plan hold ask records `item_owner`, or `workstream_owner` when the item has no owner and the ask is addressed
+  to the lowest-sorted workstream owner.
+  An ask raised before the field existed records none: its answerer is worked out when it is answered, from its
+  kind, so a release sign-off, a feature_flag confirmation and a feature_flag cleanup ask still take the item
+  owner, a rollout exposure deadline ask still takes the release owner, and every other ask still takes any
+  workstream role. Nothing is stored for it, so an old log replays unchanged. Finishing a release by hand
+  (`release-done`) is a separate route with its own rule (section 2.6) and does not use this field.
+- Showing who may answer: the board API and the inbox API serve each open ask with its effective answerer as
+  `answerer` (the recorded value, or the one worked out from its kind for an older ask; absent for any workstream
+  role). An ask the answer route refuses whoever asks (merge, review, reply, auto-merge-hold and item-level approval
+  asks) is served with `answerer` `none`: no answerer governs it, so no surface labels it. A remote termination
+  verification ask is answered, by its ask owner, the item owner, a workstream owner or an operator (a run token
+  never resolves one); it is served with `answerer` `remote_hold_resolver`, which, like `none`, is never recorded.
+  The board's Asks section shows it as "Who may answer: any workstream role", "the item owner", "the release
+  owner", "an operator", "the addressed workstream owner, a workstream owner or the item owner" (an invalid-plan hold
+  ask on an ownerless item) or "the ask owner, the item owner or a workstream owner"; `metronome inbox` has a WHO MAY ANSWER column with the same wording, and MCP `my_inbox`
+  carries `answerer` and `who_may_answer`. When the answerer rule refuses an answer, the refusal ends with who may answer; other
+  refusals do not. These are reads of the same rule; none of them decides who may answer.
 - A runner ask without a named owner goes to the person who assigned the item at claim time, or to the item owner if the run was claimed without an assignment. Asks on an item or slice without a run default to the item owner. The workstream's `run_as` service identity is not a fallback.
 - A driver transfer uses the normal owner-change routing: open asks and plan approvals addressed to the old
   owner move, and pending action proposals on moved asks become stale. If `plan start` transfers ownership
@@ -2390,7 +2499,11 @@ Humans are a flag and an inbox, not a stage.
   workstream's policy until it is answered, retried with a reason, or closed by a criteria or plan change. The
   next run's brief carries that question and what lifted the hold (section 4). The same applies to an answer ask
   raised while an item is planning or amending, which frees the Plan slot and holds the planning or amend work
-  until it is answered or closed by a criteria or plan change. Asks on a deploying item have none. A GitHub review ask is an automatic,
+  until it is answered or closed by a criteria or plan change. The ask raised by an invalid-plan hold (section 4) has no
+  timeout: it is never parked, and it holds the item's planning until the owner answers it or it is closed. The item
+  owner or an instance operator can close it without guidance with `metronome plan lift ITEM`, and dropping the plan
+  closes it too; a run token can do neither. The inbox marks it `(planning held)` and `my_inbox` marks it
+  `planning_held` with the last refusal. Asks on a deploying item have none. A GitHub review ask is an automatic,
   non-answerable notice to the item owner (or the configured fallbacks for an ownerless item). It requires
   green checks and complete current-head readiness evidence and exists only while that PR is in review.
   A mergeable `UNSTABLE` PR is ready for human review only when a complete read proves that at least one
@@ -2803,7 +2916,7 @@ refuses any identity a collaborator add would refuse, with the same message; oth
 existing owner rules. Read-only `GET /v1/workstreams/{name}/people/suggestions?q=` suggests known people
 (role holders on any workstream and event actors) for owners and operators of that workstream, excluding
 current role holders and identities a collaborator add would refuse; run tokens are refused. Active collaborators can answer
-ordinary asks on their stream; release sign-off retains the item-owner requirement. Collaborator added,
+ordinary asks on their stream; an ask that records an `answerer` (section 5), such as a release sign-off, keeps it. Collaborator added,
 removed and seeded events render in activity. Idempotency fingerprints include the workstream name.
 
 Each mapped actor holds at most 16 live sessions, replacing its soonest-expiring session (lowest key hash on a tie) on arrival.
@@ -3659,6 +3772,14 @@ standby readers and runner/dispatcher binaries first, then upgrade the active se
 switch: the default active service accepts authorized drops immediately on startup.
 Remote `slice_dropped` runs report the uncollected task and count toward dispatch `--max-failures`;
 stopping polling does not cancel the platform task.
+A dispatched planning run whose run record, read back after the command ends, is closed `released` or `lease_expired`
+with a stored `invalid_plan` is neutral for `--max-failures`: it neither increments nor resets the consecutive-failure
+count, adds no failure backoff, and dispatch keeps claiming other items while the tracker holds the refused item
+(section 4). The runner reads the stored fact, never the give-up text. Any other close is not neutral even with the
+fact stored: a `flagged` close (the refused run asked its owner) resets the count through the success branch, as
+`submitted`, `proposed` and `reported` do. Every other failure, including a command that exits before proposing, a
+killed command, a lease expiry without the stored `invalid_plan` and a refusal of decisions, release or
+feature_flag, still counts.
 A failed dispatched run's loop error and, at the failure limit, the dispatcher's stop message, its `stopped
 dispatching` stderr line and its profile stop record append `; gave up: REASON` with the run's stored give-up
 reason as the board displays it, read from the run record rather than from command stderr. Loop health keeps each
@@ -4126,7 +4247,8 @@ cancelled remote task records its cancel note. When the service refuses a refine
 forbidden), a plan proposal, a release report or an ask raised through the run as invalid, the wrapper records
 the kind of refusal (`refused refine decision`, `invalid refine decision`, `invalid plan`, `invalid release
 report` or `invalid ask`), a colon and the service's message, so the next refine brief's `history.give_up_reason`
-says why. No new event or stored field carries it. The refine brief also states the owner rule: keep the owner
+says why. No new event or stored field carries that text; an invalid plan refusal is recorded separately by the
+tracker as the run's `invalid_plan` fact (section 2.2), and only that fact counts toward the invalid-plan streak. The refine brief also states the owner rule: keep the owner
 unless there is a reason to change it, a new owner needs a workstream role (collaborator, owner or operator), and
 it is written in the same form as the item's current owner. An automatic reason never keeps a run open: it is collapsed to
 one line, redacted (GitHub credentials, run tokens and the wrapper's known secrets become `[redacted]`) and
@@ -5151,9 +5273,23 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
 - Idempotency: every request carries an idempotency key. The provider applies a request once per key: repeating the
   same key with the same arguments returns the first result with no second effect, and the same key with different
   arguments is refused as `failed` with no effect.
-- Result: `action`, `verdict`, and optional `summary`, `state`, `link` and `evidence` links, validated like a deploy
-  result. `summary` (500 bytes) and `state` (200 bytes) are single-line text without control characters or run
-  credentials; `link` and each of at most 10 `evidence` links are absolute HTTP(S) URLs without credentials.
+- Result: `action`, `verdict`, and optional `summary`, `state`, `audiences`, `link` and `evidence` links, validated
+  like a deploy result. `summary` (500 bytes) and `state` (200 bytes) are single-line text without control
+  characters or run credentials; `link` and each of at most 10 `evidence` links are absolute HTTP(S) URLs without
+  credentials. `state` is for people: Metronome shows it as reported and never parses it. `audiences` is for the
+  exposure wait: a list of at most 20 distinct audience names (each nonempty, single-line text without control
+  characters or run credentials, at most 200 bytes, compared ignoring case and surrounding spaces, with `everyone`
+  and `100%` the same name) that the flag currently serves in the read's environment.
+- Exposure read: for the [exposure wait](#feature_flag-provider-run) to recognise a rollout step as exposed, a `done`
+  `read` carries `audiences` listing the step's audience. A named audience is listed by the audience name the rollout
+  step uses, such as `beta`, the same name the provider's `audiences` param maps to a group; a flag serving everyone
+  is listed as `everyone`. A flag serving the step's audience at less than 100% still lists that audience, and a flag
+  targeting more than one audience lists every audience it serves, so a read of a flag serving `internal` at 100% and
+  `beta` at 25% reports `"audiences": ["internal", "beta"]` with a `state` such as `internal 100%, beta 25%`. A
+  `done` read still carries a nonempty `state`. A `done` read that carries no `audiences` is matched on its whole
+  `state` instead: it serves the step's audience only when `state` is that audience name (ignoring case and
+  surrounding spaces; `everyone` and `100%` match each other). A read whose `state` is replaced because of foreign
+  targeting carries no `audiences`.
 - Verdicts: `done`, `failed` or `unsupported`. `done` on `read` reports the flag's `state`; `failed` and
   `unsupported` carry a summary naming what failed. Only a valid `done` counts as success. `unsupported`, `failed`
   and anything incomplete or unreadable count as failed: empty or truncated output, more than one JSON value or other trailing data,
@@ -5163,6 +5299,13 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   case letters, digits and underscores). The credential is handed only to the provider command, never placed in the
   request. A result holding the credential anywhere is replaced by a `failed` result without it, and the credential
   and any run credential are redacted from every failure summary, including the command's own error.
+- Which items need a flag: Metronome has no built-in rule. An item has a flag only when its approved plan declares
+  a `feature_flag` or its rollout names a `flag`, and each workstream decides always, never or case by case
+  through the skill it binds to its Refine and Plan dispatchers. The three setups (full lifecycle, case by case and
+  read only) and that skill binding are in docs/configuration.md, "Feature flag providers", and a worked adapter is
+  in docs/runners.md, "A worked feature_flag adapter".
+- Events: every feature_flag event is forward-only; docs/operations.md lists them together with how an older
+  binary replays each.
 
 ### feature_flag settings, registration and gating
 
@@ -5185,7 +5328,11 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   `environments` lists at most 20 environment names
   (lowercase workstream-name format, each once) and matches exactly, so production is reached only when it is
   listed. `confirm` says a person confirms first, and `dependents_wait` says dependent work waits for the action.
-  No stage or board column is added.
+  `feature_flag.exposure_wait` (off by default) makes each planned release rollout step wait for its exposure; it
+  can be on only while `read` is on at `rollout_step` with at least one environment, so a read of each step can be
+  queued. A change to a workstream's settings, set or inherit, that leaves the workstream's own wait on without such a read is
+  refused; an unrelated change on a workstream that only inherits the wait from `workstream_defaults` or the instance is not, and a step
+  of such a workstream keeps its timer with the refused wait recorded. No stage or board column is added.
 - Each field resolves like the other inherited workstream settings: the workstream's own value, then
   `workstream_defaults.feature_flag`, then built-in, and `/v1/workstreams` and `workstream list --json` report the
   effective `feature_flag` object and each field's source. Only a workstream owner or operator changes them,
@@ -5193,8 +5340,7 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   `workstream_feature_flag_set` with the submitted fields; `workstream set NAME --inherit feature_flag.ACTION.FIELD`
   clears one, and is refused when it would leave an action on without `at`.
 - Cleanup rule: every flag Metronome creates files a cleanup item, and a workstream that turns on `create` cannot
-  turn that off. Until that rule is in place, `feature_flag.create.enabled` cannot be turned on, at runtime or in
-  `workstream_defaults`.
+  turn that off; see [feature_flag cleanup lifecycle](#feature_flag-cleanup-lifecycle).
 - Gating: before a provider is called, an action is refused when the workstream binds no provider (or its
   publisher is paused), the provider is not the bound command, the action is off, or the request's environment is
   missing or not listed for that action. A refusal returns a `failed` result, never reaches the provider, and is
@@ -5209,7 +5355,7 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   plan being approved (each approved proposal is an occurrence); `slice_started` and `slice_merged` are each of the
   item's slices first being claimed for Execute and having its PR merge; `deploy_finished` is a done deploy result or a
   deploy recorded by hand (each deploy attempt is an occurrence); `rollout_step` is each step of the item's planned
-  release starting its observation window; `release_finished` is the item's Release finishing, or its planned
+  release starting (its observation window, or with `exposure_wait` on, its wait for exposure); `release_finished` is the item's Release finishing, or its planned
   release being signed off. `archive` runs at `cleanup_deployed`: the flag cleanup item filed for a planned release
   finishing, which is when its work has merged and, with Deploy on, deployed. No stage and no board column is added.
 - What runs: the action is queued once per occurrence and per listed environment, as `feature_flag_queued` with an
@@ -5230,8 +5376,8 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   item was dropped and raising no ask; such an action never reaches the command. An action whose command has
   already started when the item is dropped finishes and reports the command's own result.
 - Confirm first: with `confirm` on, the item owner gets a decide ask before the provider is called, and the action
-  waits until a person answers. With sign-in on, only the item owner with an active workstream role can answer it,
-  as with release sign-off, and like release sign-off it is answered on the board, not from Slack. A production change (`create`, `change` or `archive` in `production`) asks the
+  waits until a person answers. The ask records `answerer` `item_owner` (section 5): only the item owner, with an
+  active workstream role when sign-in is on, or an instance operator can answer it, as with release sign-off, and like release sign-off it is answered on the board, not from Slack. A production change (`create`, `change` or `archive` in `production`) asks the
   same way unless the workstream or `workstream_defaults` explicitly sets `confirm` to false. Only answering
   `confirm` runs it. Any other answer is a decline, recorded with who answered. While the item goes on (a deploy
   recorded by hand, a release signed off), the ask stays open and the
@@ -5252,6 +5398,53 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
 - Failure: a failed, unsupported, refused, timed-out, mismatched, incomplete or unreadable result, or a stopped
   confirmation, is recorded failed and raises exactly one decide ask to the item owner naming the action, the flag,
   the environment and the summary. A failed action does not run again, and repeats add no ask.
+- Exposure wait: with `feature_flag.exposure_wait` on and the workstream's resolved `read` on at `rollout_step` with
+  at least one environment, a planned release rollout step that starts (the release starting, a passed check moving
+  to the next step, or the owner advancing it) records `rollout_exposure_awaited` and its release's `phase` is
+  `exposure` instead of `observing`. A wait that `workstream_defaults` turns on for a workstream whose resolved read
+  is off, elsewhere or lists no environment cannot queue a read, so the step keeps its timer and the refused wait is
+  recorded as `feature_flag_refused` before any provider is called. A tick starts the step's observation window,
+  recording `rollout_exposure_reached`, only once each environment of the resolved read has a latest read of the step
+  reported `done` serving the step's audience as an
+  [exposure read](#feature_flag-provider-contract) defines it: the step's audience among the read's `audiences`, or,
+  for a read with no `audiences`, as its `state`. It fails closed: a read that is not queued, not yet reported,
+  failed, incomplete, unreadable, does not serve the step's audience or cannot be summarised leaves the step waiting,
+  holding no Release slot. The deadline ask and the item's feature_flag record, shown by the board and `metronome
+  status`, carry each read's `state` as reported, never its `audiences`. No step waits without a way out:
+  - Re-read: a tick queues a read for each environment with no read of the step, such as when no provider was bound
+    or the provider was paused when the step started, as soon as a provider is bound. A read that failed or did not
+    serve the step's audience, as when it ran before the runner exposed the step, is read again with exponential backoff: five
+    minutes after the first such read reported, then ten, twenty and forty minutes, then every hour. Each re-read is
+    an ordinary `feature_flag_queued` with the same occurrence and the first read's idempotency key suffixed `/2`,
+    `/3` and so on. A failed or unsummarised read of a waiting step raises no ask of its own.
+  - Deadline: one hour after the step started waiting, or as soon as a read cannot be summarised (which no re-read
+    changes), a tick raises one decide ask to the release owner, on the release's lead item, recorded by
+    `rollout_exposure_overdue` with the ask's `flag_id` and shown as the release's `exposure_flag`. It names each
+    environment's latest read and what it reported, or that no read is queued, and offers three answers: `wait`
+    keeps the step waiting and reading again; `advance` starts the step's observation window
+    without a matching read; `rollback` (also `roll back`) records the step failed and pauses the rollout, so the
+    owner applies the plan's `rollback` or resumes. The ask records `answerer` `release_owner` (section 5): only the release owner, a workstream owner or an instance
+    operator, who could advance or resume the rollout directly, can answer; an answer from anyone else is refused
+    and the ask stays open. A `wait` answer, any other answer, and an ask that closes without one or times out all
+    start a new deadline: the closed ask is raised again one hour after it closed, shown as the release's `wake_at`,
+    and reads carry on meanwhile wherever one can run. At most one ask is open at a time and an open ask times out
+    after the instance's ask timeout, so a step in the `exposure` phase always has a next read or a next deadline.
+    A read that reports the audience starts the window and closes the ask if still open.
+  - Unqueueable read: a read that cannot be queued again because no provider is bound or its item was dropped does not
+    count as due, so the closed ask is raised again one hour after it closed like any other time no read is due, and
+    binding or removing a provider or dropping an item moves the step's `wake_at` at once.
+  - Dependents: with the read's `dependents_wait` on, work that waits on the step's lead item stays held for as long
+    as the step waits for its exposure, through the backoff between a failed or mismatched read and the next, not only
+    while a read's own ask is open, and is released once the step reaches exposure or the owner advances or rolls it
+    back.
+  - Declined read: a read stopped because its `read.confirm` ask was declined or closed without an answer is not
+    queued again, since that would override the refusal; the owner is asked as soon as it reports.
+  - Wake: while the step waits, its release's `wake_at` is the next time a tick acts on it (the earliest re-read
+    due, the deadline until the ask is raised, and once the ask is closed while no read is due, the next ask), and the
+    board shows it as `next check`.
+  - Off: turning the option off starts a waiting step's window at the next tick. Resuming a paused step restarts its
+    window directly. With the option off, steps keep their timer and none of these events is written. All three
+    events are forward-only.
 - Unsummarised read: a `read` reported `done` whose state is `cannot be summarised as audience and percentage`
   raises one decide ask to the item owner to confirm the step, recorded as `step_flag` on `feature_flag_reported`.
   The step is the item, workflow point and occurrence: every other read of the same step (another environment, a
@@ -5298,3 +5491,43 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   additive and absent when no flag is recorded. The board page does not display it.
 - `feature_flag_recorded` is a forward-only event: an older binary cannot replay a log that contains it, and a log
   written before it replays unchanged.
+
+### feature_flag cleanup lifecycle
+
+- File on create: when a `create` action reports done, the same decision files one Backlog item for the flag,
+  `FF1-flag-cleanup` with source `feature_flag:FF1`, labelled `flag-cleanup` at tier 1, whose title names the flag
+  and the old path, and records `feature_flag_cleanup_filed` linking the action, the item and, when the flag is
+  the rollout flag of a planned release that can still roll it out, that release. A release can still roll it out
+  when it was not abandoned and had not finished its rollout or been signed off before the `create`, and is not
+  already tied to an earlier `create` of the same key; with none, the item is filed without a release. When such a
+  release names the flag only after its item was filed, a tick records `feature_flag_cleanup_filed` again for the
+  same action and item with that release, while the item is not done or dropped; the item keeps its owner, old path
+  and state, and the release records it as its cleanup. Another release that can still roll out the same created
+  flag while that item is not done or dropped records the same item as its cleanup through `flag_cleanup_filed`,
+  and the flag keeps its first release; once that release is abandoned, the flag's planned release below is the
+  first release that recorded the same item and is not abandoned. The old path is the release's `rollout.old_path`, or
+  without a release the path the flag guards in the item that created it. The owner is the release owner, or
+  the item owner. No setting turns this off. A flag that already has a cleanup item that is not done or dropped,
+  from any `create` of the same key in the workstream (another environment, another occurrence, a repeated or
+  replayed report), or whose planned release has a cleanup item that is not done or dropped, files nothing more.
+  A key created again after its earlier cleanup item is done or dropped files a new one.
+- Held: the item is shelved straight away, with a shelved reason saying it waits until the flag is fully rolled
+  out and has soaked. A shelved item is not claimed, planned or counted toward refill. No status, stage or board
+  column is added.
+- Ready: a tick makes the item ready once the flag is fully rolled out and `release.cleanup_soak` (default
+  `168h`) has passed since then, and records `feature_flag_cleanup_ready` with the reason. Fully rolled out is the
+  earliest signal at or after the `create` reported done: its planned release, unless abandoned, finishing a
+  rollout whose last step reaches everyone; a done `read` in `production` whose state is `everyone` or `100%`,
+  counted from the first such read since the latest `production` read of any other state, which resets the wait; or
+  the cleanup item's owner (or an instance operator who is not the owner) saying so through
+  `POST /v1/items/{id}/feature-flag-rolled-out`, recorded as `feature_flag_rolled_out`. With
+  `release.cleanup_to_top` on, a ready item goes to the top of the Backlog.
+- Dropped work: if the item that created the flag is dropped, or its planned release is abandoned, while the
+  cleanup item is still held, a tick raises exactly one decide ask to the cleanup item's owner, recorded as
+  `feature_flag_cleanup_asked`. The ask records `answerer` `item_owner` (section 5), so only the
+  item's owner or an instance operator can answer it; anyone else is refused and the ask stays open. Answering
+  `clean up now` makes the item ready; any other answer keeps the flag and leaves the item on hold, and nothing asks again. An ask still open when the item becomes ready is closed.
+- Flags Metronome did not create keep the planned release rule: one `REL1-flag-cleanup` item after the rollout
+  reaches everyone and soaks. A planned release whose flag Metronome created files no second item, before or after
+  the created flag's cleanup item is done.
+- The four cleanup events are forward-only; a log written before them replays unchanged.

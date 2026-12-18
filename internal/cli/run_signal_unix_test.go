@@ -20,7 +20,7 @@ import (
 
 func TestRunSignalStopsCloseRetry(t *testing.T) {
 	clock := clienv.NewRunClock()
-	e := newBriefEnvWithClock(t, clock)
+	e := clienv.NewBriefEnvWithClock(t, clock)
 	handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
 	e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isCloseRequest(r) {

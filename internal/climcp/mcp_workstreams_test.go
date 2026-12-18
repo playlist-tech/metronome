@@ -1,4 +1,4 @@
-package cli_test
+package climcp_test
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -15,7 +16,7 @@ func TestMCPCollaborators(t *testing.T) {
 	for _, action := range []string{"add", "remove"} {
 		for _, variant := range []string{"accept", "no change", "decline", "cancel", "no form", "URL only", "false", "collaborator drift", "owner drift", "actor drift", "archived", "missing"} {
 			t.Run(action+"/"+variant, func(t *testing.T) {
-				env, eng := newWriteEnv(t)
+				env, eng := clienv.NewWriteEnv(t)
 				must := func(_ flow.Result, err error) {
 					t.Helper()
 					if err != nil {
@@ -29,7 +30,7 @@ func TestMCPCollaborators(t *testing.T) {
 				var posts atomic.Int32
 				var changedActor atomic.Bool
 				transport := env.HTTP.Transport
-				env.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				env.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if changedActor.Load() && req.URL.Path == "/v1/whoami" {
 						req.Header.Set("X-Metronome-Actor", "lee")
 					}
@@ -38,7 +39,7 @@ func TestMCPCollaborators(t *testing.T) {
 					}
 					return transport.RoundTrip(req)
 				})
-				options := mcpClientOptions{caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}, elicit: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+				options := clienv.MCPClientOptions{Caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}, Elicit: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 					for _, part := range []string{action, `"sam"`, `"team"`, "Active collaborators:", "Owners:", "Active collaborators can contribute and act as item drivers"} {
 						if !strings.Contains(req.Params.Message, part) {
 							t.Errorf("form missing %s: %s", part, req.Params.Message)
@@ -66,19 +67,19 @@ func TestMCPCollaborators(t *testing.T) {
 					return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": confirmed}}, nil
 				}}
 				if variant == "no form" {
-					options.caps = nil
-					options.elicit = nil
+					options.Caps = nil
+					options.Elicit = nil
 				}
 				if variant == "URL only" {
-					options.caps.Elicitation.URL = &mcp.URLElicitationCapabilities{}
+					options.Caps.Elicitation.URL = &mcp.URLElicitationCapabilities{}
 				}
 				before := eng.LastSeq()
-				peer := startMCPWith(t, env.Deps(), options, mcpArgs("pat", "--write")...)
+				peer := clienv.StartMCPWith(t, env.Deps(), options, clienv.MCPArgs("pat", "--write")...)
 				args := map[string]any{"workstream": "team", "actor": "sam"}
 				if variant == "missing" {
 					args["workstream"] = "missing"
 				}
-				result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: action + "_collaborator", Arguments: args})
+				result, err := peer.Session.CallTool(t.Context(), &mcp.CallToolParams{Name: action + "_collaborator", Arguments: args})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -91,17 +92,17 @@ func TestMCPCollaborators(t *testing.T) {
 					if variant == "accept" && output["status"] != "collaborator_"+map[string]string{"add": "added", "remove": "removed"}[action] {
 						t.Fatal(output)
 					}
-					peer.ok("list_collaborators", map[string]any{"workstream": "team"}, nil)
+					peer.OK("list_collaborators", map[string]any{"workstream": "team"}, nil)
 				default:
 					if posts.Load() != 0 {
 						t.Fatal("consent failure posted")
 					}
 					drift := variant == "collaborator drift" || variant == "owner drift" || variant == "archived"
 					if variant == "actor drift" {
-						assertToolError(t, result, err, "invalid_confirmation", 400)
+						clienv.AssertToolError(t, result, err, "invalid_confirmation", 400)
 					}
 					if drift {
-						assertToolError(t, result, err, "conflict", 409)
+						clienv.AssertToolError(t, result, err, "conflict", 409)
 					} else if eng.LastSeq() != before {
 						t.Fatal("refusal wrote events")
 					}
@@ -118,14 +119,14 @@ func TestMCPCollaboratorNonce(t *testing.T) {
 	for _, action := range []string{"add", "remove"} {
 		for _, variant := range []string{"unknown", "no state", "reused", "changed args", "changed tool", "missing", "false", "string"} {
 			t.Run(action+"/"+variant, func(t *testing.T) {
-				env, eng := newWriteEnv(t)
+				env, eng := clienv.NewWriteEnv(t)
 				if _, err := eng.CreateWorkstream(t.Context(), "pat", "", "team", flow.PartialLimits{}); err != nil {
 					t.Fatal(err)
 				}
-				peer := startMCPWith(t, env.Deps(), mcpClientOptions{disableMRTR: true, caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}}, mcpArgs("pat", "--write")...)
+				peer := clienv.StartMCPWith(t, env.Deps(), clienv.MCPClientOptions{DisableMRTR: true, Caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}}, clienv.MCPArgs("pat", "--write")...)
 				before := eng.LastSeq()
 				params := &mcp.CallToolParams{Name: action + "_collaborator", Arguments: map[string]any{"workstream": "team", "actor": "sam"}}
-				first, err := peer.session.CallTool(t.Context(), params)
+				first, err := peer.Session.CallTool(t.Context(), params)
 				if err != nil || first.IsError || first.RequestState == "" || first.InputRequests["confirm"] == nil {
 					t.Fatal(first, err)
 				}
@@ -139,7 +140,7 @@ func TestMCPCollaboratorNonce(t *testing.T) {
 					params.RequestState = ""
 				case "reused":
 					response.Action = "decline"
-					result, err := peer.session.CallTool(t.Context(), params)
+					result, err := peer.Session.CallTool(t.Context(), params)
 					if err != nil || result.IsError {
 						t.Fatal(result, err)
 					}
@@ -159,8 +160,8 @@ func TestMCPCollaboratorNonce(t *testing.T) {
 				case "string":
 					response.Content["confirm"] = "true"
 				}
-				result, err := peer.session.CallTool(t.Context(), params)
-				assertToolError(t, result, err, "invalid_confirmation", 400)
+				result, err := peer.Session.CallTool(t.Context(), params)
+				clienv.AssertToolError(t, result, err, "invalid_confirmation", 400)
 				if eng.LastSeq() != before {
 					t.Fatal("invalid nonce wrote events")
 				}
@@ -170,7 +171,7 @@ func TestMCPCollaboratorNonce(t *testing.T) {
 }
 
 func TestMCPCollaboratorRemovalAfterCollision(t *testing.T) {
-	env, eng := newWriteEnv(t)
+	env, eng := clienv.NewWriteEnv(t)
 	for _, op := range []func() (flow.Result, error){func() (flow.Result, error) {
 		return eng.CreateWorkstream(t.Context(), "pat", "", "team", flow.PartialLimits{})
 	}, func() (flow.Result, error) { return eng.AddCollaborator(t.Context(), "pat", "", "team", "sam") }, func() (flow.Result, error) { return eng.SetRunAs(t.Context(), "pat", "", "team", "sam") }} {
@@ -178,10 +179,10 @@ func TestMCPCollaboratorRemovalAfterCollision(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	peer := startMCPWith(t, env.Deps(), mcpClientOptions{caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}, elicit: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	peer := clienv.StartMCPWith(t, env.Deps(), clienv.MCPClientOptions{Caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}, Elicit: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
-	}}, mcpArgs("pat", "--write")...)
-	peer.ok("remove_collaborator", map[string]any{"workstream": "team", "actor": "sam"}, nil)
+	}}, clienv.MCPArgs("pat", "--write")...)
+	peer.OK("remove_collaborator", map[string]any{"workstream": "team", "actor": "sam"}, nil)
 	eng.View(func(st *flow.State) {
 		if len(st.Workstreams["team"].Collaborators) != 0 {
 			t.Fatal("collided entry not removed")
@@ -190,7 +191,7 @@ func TestMCPCollaboratorRemovalAfterCollision(t *testing.T) {
 }
 
 func TestWorkstreamCollaboratorsCLI(t *testing.T) {
-	env, eng := newWriteEnv(t)
+	env, eng := clienv.NewWriteEnv(t)
 	if _, err := eng.CreateWorkstream(t.Context(), "pat", "", "team", flow.PartialLimits{}); err != nil {
 		t.Fatal(err)
 	}
@@ -217,28 +218,28 @@ func TestWorkstreamCollaboratorsCLI(t *testing.T) {
 func TestMCPCollaboratorUnsafeInput(t *testing.T) {
 	const secret = "opaque-example-credential"
 	t.Setenv("METRONOME_TOKEN", secret)
-	env, eng := newWriteEnv(t)
+	env, eng := clienv.NewWriteEnv(t)
 	if _, err := eng.CreateWorkstream(t.Context(), "pat", "", "team", flow.PartialLimits{}); err != nil {
 		t.Fatal(err)
 	}
 	var forms, posts atomic.Int32
 	transport := env.HTTP.Transport
-	env.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	env.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.Method == "POST" {
 			posts.Add(1)
 		}
 		return transport.RoundTrip(req)
 	})
-	args := mcpArgs("pat", "--write")
+	args := clienv.MCPArgs("pat", "--write")
 	args[1] = "http://127.0.0.1"
-	peer := startMCPWith(t, env.Deps(), mcpClientOptions{caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}, elicit: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	peer := clienv.StartMCPWith(t, env.Deps(), clienv.MCPClientOptions{Caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}, Elicit: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		forms.Add(1)
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
 	}}, args...)
 	before := eng.LastSeq()
 	for _, action := range []string{"add", "remove"} {
 		for _, actor := range []string{"person-" + secret, " bad ", "ghp_" + strings.Repeat("x", 36), "mrt_R1_" + strings.Repeat("x", 43)} {
-			text := peer.fails(action+"_collaborator", map[string]any{"workstream": "team", "actor": actor}, "invalid collaborator identity")
+			text := peer.Fails(action+"_collaborator", map[string]any{"workstream": "team", "actor": actor}, "invalid collaborator identity")
 			if strings.Contains(text, actor) {
 				t.Fatal("unsafe identity echoed")
 			}

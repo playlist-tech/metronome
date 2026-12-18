@@ -32,7 +32,7 @@ func TestStatusAndListWorkShowTheRecordedFeatureFlagWithoutTheCredential(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := func(result flow.Result, err error) { t.Helper(); mustWrite(t, result, err) }
+	check := func(result flow.Result, err error) { t.Helper(); clienv.MustWrite(t, result, err) }
 	check(eng.SeedOwners(ctx, "operator", map[string][]string{"default": {"owner"}}))
 	spec := flow.DefaultPublisherSpec()
 	spec.Name, spec.Command, spec.Stage, spec.Params = "flags", "acme-flags", flow.PublisherStageFeatureFlag, map[string]string{"project": "web"}
@@ -53,7 +53,7 @@ func TestStatusAndListWorkShowTheRecordedFeatureFlagWithoutTheCredential(t *test
 		if request.Environment == "staging" {
 			return fmt.Appendf(nil, `{"action":"read","verdict":"done","state":"on for %s"}`, given), nil
 		}
-		return []byte(`{"action":"read","verdict":"done","state":"on in qa","link":"https://flags.example.com/acme/new-checkout"}`), nil
+		return []byte(`{"action":"read","verdict":"done","state":"on in qa","audiences":["qa-team","everyone"],"link":"https://flags.example.com/acme/new-checkout"}`), nil
 	}
 	if reported, err := eng.RunFeatureFlags(ctx, "flags-loop", "default", provider, credential, run); err != nil || reported != 2 {
 		t.Fatal(reported, err)
@@ -65,14 +65,17 @@ func TestStatusAndListWorkShowTheRecordedFeatureFlagWithoutTheCredential(t *test
 	if !strings.Contains(board, "feature_flag "+shown) || !strings.Contains(status, "feature_flag: "+shown+"\n") || !strings.Contains(statusJSON, `"feature_flag":{"key":"new-checkout","owner":"pat","state":"on in qa"`) {
 		t.Fatalf("the feature_flag is missing:\n%s\n%s\n%s", board, status, statusJSON)
 	}
-	p := startMCP(t, e.Deps(), mcpArgs("pat")...)
+	if strings.Contains(board+status+statusJSON, "qa-team") {
+		t.Fatalf("the read's audiences replaced its state:\n%s\n%s\n%s", board, status, statusJSON)
+	}
+	p := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("pat")...)
 	var work struct {
 		Items []struct {
 			ID          string                  `json:"id"`
 			FeatureFlag *flow.FeatureFlagRecord `json:"feature_flag"`
 		} `json:"items"`
 	}
-	p.ok("list_work", nil, &work)
+	p.OK("list_work", nil, &work)
 	if len(work.Items) != 1 || work.Items[0].FeatureFlag == nil || work.Items[0].FeatureFlag.Key != "new-checkout" || work.Items[0].FeatureFlag.State != "on in qa" {
 		t.Fatalf("list_work items = %+v", work.Items)
 	}

@@ -28,7 +28,7 @@ func TestAuthRouteTable(t *testing.T) {
 	for _, asset := range boardAssetPaths(t) {
 		public[asset] = 200
 	}
-	reads := map[string]bool{"/v1/board": true, "/v1/board/finished": true, "/v1/events": true, "/v1/workstreams": true, "/v1/team-notify/unroutable": true}
+	reads := map[string]bool{"/v1/board": true, "/v1/board/finished": true, "/v1/board/cycle-times": true, "/v1/events": true, "/v1/workstreams": true, "/v1/team-notify/unroutable": true}
 	localOnly := map[string]string{
 		"/v1/runs/sample/dispatch-tokens":                            http.MethodPost,
 		"/v1/runs/sample/remote-task":                                http.MethodPost,

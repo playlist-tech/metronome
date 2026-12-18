@@ -15,7 +15,7 @@ import (
 
 func TestMergeVetoClearRefusesMergedSliceCLI(t *testing.T) {
 	e := clienv.NewEnv(t)
-	approvedItem(e, flow.BacklogItem{Ref: "EX-1", Title: "Example", Owner: "pat", PredictedTier: intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
+	clienv.ApprovedItem(e, flow.BacklogItem{Ref: "EX-1", Title: "Example", Owner: "pat", PredictedTier: clienv.Intp(1)}, []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}})
 	e.OK("runner", "next", "--runner", "runner")
 	e.OK("runner", "submit", "R1", "--branch", "example-branch")
 	e.OK("github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "7", "--head", "head")
@@ -30,7 +30,7 @@ func TestMergeVetoClearRefusesMergedSliceCLI(t *testing.T) {
 	}
 	transport := e.HTTP.Transport
 	status := 0
-	e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		resp, err := transport.RoundTrip(req)
 		if err == nil && req.URL.Path == "/v1/slices/I1.1/auto-merge/veto/clear" {
 			status = resp.StatusCode

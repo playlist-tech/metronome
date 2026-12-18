@@ -75,7 +75,7 @@ func TestWorkstreamStagesCLI(t *testing.T) {
 
 func TestCriteriaEvidenceCLI(t *testing.T) {
 	e := clienv.NewEnv(t)
-	approvedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Offline", Owner: "pat", PredictedTier: intp(1), Criteria: []string{"Works offline", "Documented"}},
+	clienv.ApprovedItem(e, flow.BacklogItem{Ref: "ACME-1", Title: "Offline", Owner: "pat", PredictedTier: clienv.Intp(1), Criteria: []string{"Works offline", "Documented"}},
 		[]flow.SliceSpec{{Title: "Change", Repo: "acme/app", Approvers: []string{"rev"}}})
 	for _, args := range [][]string{
 		{"criteria", "evidence", "I1", "--evidence", "link", "--source", "ci"},

@@ -109,6 +109,17 @@ export function canAnswerAsk(ask: Ask) {
   return ask.ask !== 'auto_merge_hold' && ask.ask !== 'merge' && ask.ask !== 'review' && ask.ask !== 'reply' && (ask.ask !== 'approve' || ask.subject.kind !== 'item');
 }
 
+const answererLabels: Record<string, string> = {
+  '': 'any workstream role', item_owner: 'the item owner', release_owner: 'the release owner',
+  workstream_owner: 'the addressed workstream owner, a workstream owner or the item owner', operator: 'an operator',
+  remote_hold_resolver: 'the ask owner, the item owner or a workstream owner',
+};
+
+// The server serves "none" for an ask the answer route refuses outright, which no answerer governs.
+export function whoMayAnswer(ask: Ask) {
+  return ask.answerer === 'none' ? undefined : answererLabels[ask.answerer ?? ''] ?? ask.answerer;
+}
+
 export function validRepo(repo?: string) {
   const match = /^([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\/([A-Za-z0-9._-]+)$/.exec(repo ?? '');
   return !!match && match[0] === repo && !['.', '..'].includes(match[2]);

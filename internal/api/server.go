@@ -488,6 +488,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("GET /v1/whoami", s.whoami)
 	mux.HandleFunc("GET /v1/board", s.board)
 	mux.HandleFunc("GET /v1/board/finished", s.finished)
+	mux.HandleFunc("GET /v1/board/cycle-times", s.cycleTimes)
 	mux.HandleFunc("POST /v1/slices/{id}/drop", command(func(r *http.Request, c call, req SliceDropRequest) (flow.Result, error) {
 		if flow.HoldsRunToken(req.Reason) || githubapp.Redact(req.Reason) != req.Reason {
 			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "drop reason must not contain credentials"}
@@ -514,6 +515,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	}))
 	mux.HandleFunc("POST /v1/items/{id}/deploy-done", command(func(r *http.Request, c call, req DeployDoneRequest) (flow.Result, error) {
 		return eng.RecordDeploy(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Link, req.Note)
+	}))
+	mux.HandleFunc("POST /v1/items/{id}/feature-flag-rolled-out", command(func(r *http.Request, c call, _ struct{}) (flow.Result, error) {
+		return eng.ReportFeatureFlagRolledOut(r.Context(), c.actor, c.requestID, r.PathValue("id"))
 	}))
 	mux.HandleFunc("GET /v1/items/{id}/release-history", s.releaseHistory)
 	registerRefine(mux, eng)
@@ -787,6 +791,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	}))
 	mux.HandleFunc("POST /v1/items/{id}/plan/drop", command(func(r *http.Request, c call, req PlanDropRequest) (flow.Result, error) {
 		return eng.DropPlanExpected(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.PlanPreconditions)
+	}))
+	mux.HandleFunc("POST /v1/items/{id}/plan/lift", command(func(r *http.Request, c call, _ struct{}) (flow.Result, error) {
+		return eng.LiftPlanHold(r.Context(), c.actor, c.requestID, r.PathValue("id"))
 	}))
 	mux.HandleFunc("POST /v1/items/{id}/release-done", command(func(r *http.Request, c call, req ReleaseDoneRequest) (flow.Result, error) {
 		return eng.ReleaseDoneIf(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.ExpectedWait)

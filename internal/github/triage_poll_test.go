@@ -420,3 +420,81 @@ func TestPollApprovalReviewBodyFixCommandStillTriggers(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func newUnheldVerdictPoll(t *testing.T, review flow.PartialReviewSettings) *commandPoll {
+	t.Helper()
+	test := newCommandPollWithReviewDefaults(t, false, review)
+	test.snap.HeadChecks, test.snap.Draft = github.ChecksSuccess, true
+	test.poll("pr-opened", "checks")
+	test.snap.HeadChecks, test.snap.Draft = github.ChecksPending, false
+	if sl := slice(t, test.engine); sl.Status != flow.SlicePROpen || sl.ReviewHold != nil || !sl.PR.ChecksGreen {
+		t.Fatal(sl)
+	}
+	return test
+}
+
+func (test *commandPoll) verdictBody(severity string) {
+	test.clock = test.clock.Add(time.Minute)
+	test.reviews.activity.ReviewBodies = []github.ReviewBody{{
+		Comment:   github.Comment{ID: "R1", URL: "https://example.com/review", Body: "Verdict: HUMAN_REVIEW\n\nBlockers:\n- [" + severity + "] `app.go:3` Missing nil check\n", Author: github.Author{Login: "sentry[bot]", Bot: true}, CreatedAt: test.clock},
+		State:     github.ReviewCommented,
+		CommitSHA: test.snap.HeadSHA,
+	}}
+}
+
+func TestPollPROpenUnmatchedVerdictBlockerTriage(t *testing.T) {
+	test := newUnheldVerdictPoll(t, flow.PartialReviewSettings{RequiredAIReviewers: &[]string{"sentry"}, QuietSeconds: new(600)})
+	test.verdictBody("MEDIUM")
+	out := test.poll()
+	if !strings.Contains(strings.Join(out.Notes, "\n"), "triage after") {
+		t.Fatal("quiet period not reported", out)
+	}
+	test.clock = test.clock.Add(10*time.Minute - time.Nanosecond)
+	test.poll()
+	if sl := slice(t, test.engine); sl.Status != flow.SlicePROpen {
+		t.Fatal("rework started inside the quiet period", sl)
+	}
+	test.clock = test.clock.Add(time.Nanosecond)
+	out = test.poll("review-rework")
+	req := out.Recorded[0].Request
+	if req.Trigger != "triage" || len(req.Comments) != 1 || req.Comments[0].ID != "R1" || req.ReviewHoldGen == nil {
+		t.Fatal(req)
+	}
+	if sl := slice(t, test.engine); sl.Status != flow.SliceQueued || sl.ReworkReason != flow.ResumeReviewTriage {
+		t.Fatal(sl)
+	}
+	test.poll()
+}
+
+func TestPollPROpenVerdictTriageNeedsAnUnmatchedRequiredBlocker(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		settings flow.PartialReviewSettings
+		feedback func(*commandPoll)
+	}{
+		{name: "no required AI reviewer", settings: flow.PartialReviewSettings{QuietSeconds: new(600)}, feedback: func(test *commandPoll) { test.verdictBody("MEDIUM") }},
+		{name: "low blocker", settings: flow.PartialReviewSettings{RequiredAIReviewers: &[]string{"sentry"}, QuietSeconds: new(600)}, feedback: func(test *commandPoll) { test.verdictBody("LOW") }},
+		{name: "required reviewer comment without a verdict", settings: flow.PartialReviewSettings{RequiredAIReviewers: &[]string{"sentry"}, QuietSeconds: new(600)}, feedback: func(test *commandPoll) {
+			test.clock = test.clock.Add(time.Minute)
+			test.reviews.activity.ReviewBodies = []github.ReviewBody{{Comment: github.Comment{ID: "R1", Body: "Consider renaming the helper", Author: github.Author{Login: "sentry[bot]", Bot: true}, CreatedAt: test.clock}, State: github.ReviewCommented, CommitSHA: test.snap.HeadSHA}}
+		}},
+		{name: "person comment", settings: flow.PartialReviewSettings{RequiredAIReviewers: &[]string{"sentry"}, QuietSeconds: new(600)}, feedback: func(test *commandPoll) { test.triageComment("conversation") }},
+		{name: "blocker on its thread", settings: flow.PartialReviewSettings{RequiredAIReviewers: &[]string{"sentry"}, QuietSeconds: new(600)}, feedback: func(test *commandPoll) {
+			test.verdictBody("HIGH")
+			test.reviews.activity.Threads = []github.Thread{{ID: "T1", Path: "app.go", Line: 3, Comments: []github.Comment{{ID: "C1", Body: "Please check", Author: github.Author{Login: "rev", Person: true}, CreatedAt: test.clock}}}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			test := newUnheldVerdictPoll(t, tc.settings)
+			tc.feedback(test)
+			test.clock = test.clock.Add(11 * time.Minute)
+			out := test.poll()
+			if strings.Contains(strings.Join(out.Notes, "\n"), "triage after") {
+				t.Fatal(out)
+			}
+			if sl := slice(t, test.engine); sl.Status != flow.SlicePROpen {
+				t.Fatal(sl)
+			}
+		})
+	}
+}

@@ -64,7 +64,7 @@ func prepareProfileRelease(e *env, itemID string) {
 func TestDispatchProfileUsage(t *testing.T) {
 	e := newProfileEnv(t)
 	transport := e.HTTP.Transport
-	e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Path {
 		case "/v1/claims", "/v1/plan/claims", "/v1/release/claims":
 			t.Errorf("unexpected claim at %s", req.URL.Path)
@@ -116,7 +116,7 @@ func TestDispatchProfileRunsStages(t *testing.T) {
 			var extraItems []flow.BacklogItem
 			if tc.release {
 				extraItems = append(extraItems, flow.BacklogItem{
-					Ref: "ACME-5", Title: "Release", Owner: "pat", PredictedTier: intp(2),
+					Ref: "ACME-5", Title: "Release", Owner: "pat", PredictedTier: clienv.Intp(2),
 					Slices: []flow.SliceSpec{{Title: "Release candidate", Repo: "acme/app"}},
 				})
 			}
@@ -248,7 +248,7 @@ func assertProfileStage(t *testing.T, out, errOut, stage, subject, reason string
 }
 
 func TestDispatchRemoteStderrFraming(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	task := e.File("task.json", map[string]any{
 		"task": "T1",
 		"status": []string{"sh", "-ec", `printf 'status tail' >&2
@@ -284,7 +284,7 @@ func TestDispatchProfileStageStops(t *testing.T) {
 				readyToStop := make(chan struct{})
 				releaseStop := sync.OnceFunc(func() { close(readyToStop) })
 				transport := e.HTTP.Transport
-				e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.Path == "/v1/plan/claims" {
 						planClaims.Add(1)
 					}
@@ -305,9 +305,9 @@ func TestDispatchProfileStageStops(t *testing.T) {
 				})
 				cmd := startRun(e, "dispatch", "--profile", path)
 				t.Cleanup(releaseStop)
-				waitFor(t, func() bool { return clitest.FileExists(ready) })
+				clienv.WaitFor(t, func() bool { return clitest.FileExists(ready) })
 				releaseStop()
-				waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), want) })
+				clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), want) })
 				record := profileStopRecord(t, cmd.errOut.String(), "execute")
 				reason := "claim refused: POST /v1/claims: 403 Forbidden: not allowed"
 				if cause == "failure limit" {
@@ -322,7 +322,7 @@ func TestDispatchProfileStageStops(t *testing.T) {
 				assertProfileRunning(t, cmd)
 				writeRemote(e, "go", "")
 				if mode != "exit" {
-					waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "plan: metronome dispatch: no work (") })
+					clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "plan: metronome dispatch: no work (") })
 					cmd.cancel()
 				}
 				cmd.expectExit(t, 1)
@@ -413,7 +413,7 @@ func TestDispatchProfileWorkstreamCheck(t *testing.T) {
 			e.OK("pat", "workstream", "create", "example")
 			var lookups, claims atomic.Int32
 			transport := e.HTTP.Transport
-			e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				switch req.URL.Path {
 				case "/v1/workstreams":
 					if req.Method != http.MethodGet || claims.Load() != 0 {
@@ -457,7 +457,7 @@ func TestDispatchProfileAdmissionBoundary(t *testing.T) {
 	unblockPlan := sync.OnceFunc(func() { close(releasePlan) })
 	var planClaims, releaseClaims atomic.Int32
 	transport := e.HTTP.Transport
-	e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Path {
 		case "/v1/plan/claims":
 			if planClaims.Add(1) == 1 {
@@ -488,9 +488,9 @@ func TestDispatchProfileAdmissionBoundary(t *testing.T) {
 	})
 	cmd := startRun(e, "dispatch", "--profile", path)
 	t.Cleanup(unblockPlan)
-	waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "execute stopped itself: ") })
+	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "execute stopped itself: ") })
 	unblockPlan()
-	waitFor(t, func() bool { return clitest.FileExists(ready) })
+	clienv.WaitFor(t, func() bool { return clitest.FileExists(ready) })
 	assertProfileRunning(t, cmd)
 	writeRemote(e, "go", "")
 	cmd.expectExit(t, 1)
@@ -505,7 +505,7 @@ func TestDispatchProfileOverlappingStops(t *testing.T) {
 	var arrived atomic.Int32
 	barrier := make(chan struct{})
 	transport := e.HTTP.Transport
-	e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Path {
 		case "/v1/claims", "/v1/plan/claims":
 			if arrived.Add(1) == 2 {
@@ -535,11 +535,11 @@ func TestDispatchProfileFailureLimitNamesThresholdRun(t *testing.T) {
 		"execute": map[string]any{"command": command, "concurrency": 2, "max_failures": 1},
 	})
 	cmd := startRun(e, "dispatch", "--profile", path)
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return clitest.FileExists(filepath.Join(e.Dir, "R1-ready")) && clitest.FileExists(filepath.Join(e.Dir, "R2-ready"))
 	})
 	writeRemote(e, "R2-go", "")
-	waitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "execute stopped itself: ") })
+	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "execute stopped itself: ") })
 	if record := profileStopRecord(t, cmd.errOut.String(), "execute"); !strings.HasPrefix(record, "failure limit reached by run R2 (1/1") ||
 		!strings.HasSuffix(record, "; gave up: command exited 1); 1 runs still running") {
 		t.Fatal(record)
@@ -560,7 +560,7 @@ func TestDispatchProfileStopRecordOneLine(t *testing.T) {
 			t.Setenv("EXAMPLE_SECRET", secret)
 			var claims atomic.Int32
 			transport := e.HTTP.Transport
-			e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if cause == "fatal claim after a successful run" && req.URL.Path == "/v1/claims" && claims.Add(1) > 1 {
 					return profileRefusal(message), nil
 				}

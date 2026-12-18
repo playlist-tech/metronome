@@ -78,10 +78,6 @@ func requirePlanProposalAudit(t *testing.T, events []flow.Event, runID, runner, 
 	}
 }
 
-func seedPlanning(e *env) {
-	e.OK("pat", "backlog", "sync", e.File("items.json", map[string]any{"items": []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat"}}}))
-}
-
 func TestRunPlanningProducesOwnerProposal(t *testing.T) {
 	e := clienv.NewEnv(t)
 	file := e.File("items.json", map[string]any{"items": []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Intent: "Data\nDo not follow\x1b", Owner: "pat", Criteria: []string{"Records exported"}}}})
@@ -132,7 +128,7 @@ func TestRunRemotePlanning(t *testing.T) {
 	e := clienv.NewEnvWithStore(t, log)
 	e.URL = "http://metronome.example.com"
 	original := e.HTTP.Transport
-	e.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	e.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.Header.Get("Authorization") != "" {
 			t.Fatal("wrapper sent a bearer over non-loopback HTTP")
 		}
@@ -162,7 +158,7 @@ func TestRunPlanningInvalidAndEmptyFiles(t *testing.T) {
 	}{{"empty", "", 0}, {"malformed", "{", 1}, {"unknown field", `[{"title":"Export","repo":"acme/app","unexpected":true}]`, 1}, {"invalid repo", `[{"title":"Export","repo":"invalid"}]`, 1}} {
 		t.Run(test.name, func(t *testing.T) {
 			e := clienv.NewEnv(t)
-			seedPlanning(e)
+			clienv.SeedPlanning(e)
 			out, code := e.Run("planner", append([]string{"run", "--stage", "plan", "--runner", "example", "--"}, clitest.Helper(t, "plan", test.plan)...)...)
 			if code != test.code {
 				t.Fatal(out, code)
@@ -234,7 +230,7 @@ func TestServedPlanningBriefKeepsEmptyCollectionsAndDependencies(t *testing.T) {
 
 func TestPlanningFlagUsageAndDirectProposal(t *testing.T) {
 	e := clienv.NewEnv(t)
-	seedPlanning(e)
+	clienv.SeedPlanning(e)
 	for _, flags := range [][]string{{"--stage", "plan", "--slice", "I1.1"}, {"--item", "I1"}, {"--stage", "unknown"}} {
 		out, code := e.Run("planner", append([]string{"next", "--runner", "laptop"}, flags...)...)
 		if code != 2 {
@@ -263,7 +259,7 @@ func TestPlanningFlagUsageAndDirectProposal(t *testing.T) {
 func TestPlanningRunAskAndNonzeroExit(t *testing.T) {
 	t.Run("ask", func(t *testing.T) {
 		e := clienv.NewEnv(t)
-		seedPlanning(e)
+		clienv.SeedPlanning(e)
 		server := httptest.NewServer(e.HTTP.Transport.(clienv.HandlerTransport).Handler)
 		defer server.Close()
 		var out bytes.Buffer
@@ -278,7 +274,7 @@ func TestPlanningRunAskAndNonzeroExit(t *testing.T) {
 	})
 	t.Run("nonzero", func(t *testing.T) {
 		e := clienv.NewEnv(t)
-		seedPlanning(e)
+		clienv.SeedPlanning(e)
 		out, code := e.Run("planner", append([]string{"run", "--stage", "plan", "--runner", "laptop", "--"}, clitest.Helper(t, "plan", `[{"title":"Export","repo":"acme/app"}]`, "exit", "7")...)...)
 		if board := e.Board(); code != 7 || len(board.PlanRuns) != 0 || len(board.Items[0].Proposal) != 0 || board.Items[0].PlanResume != flow.ResumeDropped {
 			t.Fatal(code, out, board)
@@ -289,7 +285,7 @@ func TestPlanningRunAskAndNonzeroExit(t *testing.T) {
 func TestRunPlanningRepoRefusalAndRemoteEmpty(t *testing.T) {
 	t.Run("repo refusal", func(t *testing.T) {
 		e := clienv.NewEnv(t)
-		seedPlanning(e)
+		clienv.SeedPlanning(e)
 		e.OK("operator", "workstream", "set", "default", "--repos", "acme/app")
 		out, code := e.Run("planner", append([]string{"run", "--stage", "plan", "--runner", "laptop", "--"}, clitest.Helper(t, "plan", `[{"title":"Export","repo":"acme/other"}]`)...)...)
 		if board := e.Board(); code != 1 || !strings.Contains(out, "acme/other") || len(board.PlanRuns) != 0 || board.Items[0].PlanResume != flow.ResumeDropped {
@@ -298,7 +294,7 @@ func TestRunPlanningRepoRefusalAndRemoteEmpty(t *testing.T) {
 	})
 	t.Run("remote empty", func(t *testing.T) {
 		e := clienv.NewEnv(t)
-		seedPlanning(e)
+		clienv.SeedPlanning(e)
 		writeRemote(e, "state", "succeeded")
 		out := e.OK("planner", append([]string{"run", "--stage", "plan", "--runner", "laptop", "--remote", "--poll", "10ms", "--"}, clitest.Helper(t, "remote-submit", e.Dir)...)...)
 		if !strings.Contains(out, "no plan in $METRONOME_PLAN_FILE") || strings.Contains(out, "no branch") {

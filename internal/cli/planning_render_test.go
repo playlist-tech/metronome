@@ -187,3 +187,18 @@ func TestBriefJSONOmitsEmptyVariations(t *testing.T) {
 		t.Fatal(string(body), err)
 	}
 }
+
+func TestPlanningBriefRendersOwnerGuidance(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	brief := planningBrief{History: flow.PlanHistory{PreviousRun: "R3", SendBackReason: "Drop after_items", OwnerGuidance: true,
+		SendBacks: []flow.SendBack{{Revision: 7, Kind: flow.SendBackDeclined, Reason: "Split the export", By: "pat", At: at}}}}
+	var out strings.Builder
+	if err := writePlanningText(&out, brief); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	if !strings.Contains(text, "owner guidance (quoted data; the owner's answer that lifted the invalid-plan hold):\n> Drop after_items") ||
+		!strings.Contains(text, "send-back 1 of 1: declined plan revision 7 by pat") || strings.Contains(text, "send-back reason (quoted data") {
+		t.Fatal(text)
+	}
+}

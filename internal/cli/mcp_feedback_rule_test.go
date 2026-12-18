@@ -18,7 +18,7 @@ func TestMCPListWorkShowsWhichFeedbackRuleASliceIsOnAndShowsTheMoveOnceItHasRun(
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := func(result flow.Result, err error) { t.Helper(); mustWrite(t, result, err) }
+	check := func(result flow.Result, err error) { t.Helper(); clienv.MustWrite(t, result, err) }
 	check(first.SyncBacklog(ctx, "pat", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Example", Owner: "pat",
 		Slices: []flow.SliceSpec{{Title: "Example", Repo: "acme/app", Approvers: []string{"rev"}}}}}))
 	check(first.StartPlan(ctx, "pat", "", "", "I1"))
@@ -46,7 +46,7 @@ func TestMCPListWorkShowsWhichFeedbackRuleASliceIsOnAndShowsTheMoveOnceItHasRun(
 		t.Fatal(err)
 	}
 	e := &env{T: t, HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: api.Handler(eng)}}, Dir: t.TempDir()}
-	p := startMCP(t, e.Deps(), mcpArgs("pat")...)
+	p := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("pat")...)
 	rule := func() string {
 		t.Helper()
 		var work struct {
@@ -55,7 +55,7 @@ func TestMCPListWorkShowsWhichFeedbackRuleASliceIsOnAndShowsTheMoveOnceItHasRun(
 				FeedbackRule string `json:"feedback_rule"`
 			} `json:"slices"`
 		}
-		p.ok("list_work", nil, &work)
+		p.OK("list_work", nil, &work)
 		if len(work.Slices) != 1 || work.Slices[0].ID != "I1.1" {
 			t.Fatalf("list_work: %+v", work)
 		}

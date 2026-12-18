@@ -218,6 +218,44 @@ the same head. The same release adds `run_cap` to `pr_rework_requested` and a `b
 upgrade standby readers before upgrading the writer. To roll back across that event boundary, stop the upgraded
 service and restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
 
+`plan_refused {run_id, item_id, message}` is also forward-only: an older binary fails replay with an "unknown
+event type" error, and an older standby reader cannot take over a log containing it. No setting turns it on: the
+engine writes it whenever it refuses a proposal sent through an open planning run (`POST /v1/runs/{id}/propose`)
+as invalid plan content, storing the refusal message, redacted and bounded like a give-up reason, on the run as `invalid_plan`
+and counting the run toward the item's `invalid_plan_streak` when it closes without a proposal. Logs written
+before it replay to the same state: their runs carry no `invalid_plan` and every streak is zero, whatever their
+`give_up_reason` text says. Take a backup and upgrade standby readers before upgrading the writer. To roll back
+across that event boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older
+binary, losing subsequent writes.
+
+`plan_held {item_id, run_id, flag_id, message}` is also forward-only: an older binary fails replay with an "unknown
+event type" error, and an older standby reader cannot take over a log containing it. No setting turns it on: the
+engine writes it, right after the `flag_raised` answer ask to the item owner, in the commit that closes the third
+consecutive planning run on an item carrying `invalid_plan`. Applying it sets the item's `plan_hold` and frees its
+Plan slot; the ask is raised with the existing `answerer` field of `flag_raised`, `item_owner` for an owned item and `workstream_owner`
+for an ownerless one, so no further event type is added and a binary that does not know `workstream_owner` replays the
+log unchanged and treats that ask's answerer as operator-only; answering the ask lifts the hold, resets `invalid_plan_streak` and stores the answer as the item's
+`plan_guidance`, which the next planning brief carries as owner guidance. Logs written before it replay to the same
+state: an item whose streak already reached 3 under the earlier binary is not held, and no ask is raised on replay or
+by the tick. Take a backup and upgrade standby readers before upgrading the writer. To roll back across that event
+boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
+subsequent writes.
+
+Lifting an invalid-plan hold without guidance (`metronome plan lift ITEM`, `POST /v1/items/{id}/plan/lift`) and
+dropping a held item's plan add no event type and no new event field. The lift is the existing `flag_resolved` with
+`resolution: closed_without_answer` on the hold ask; replaying it lifts the hold and resets the streak without storing
+guidance, as closing the ask always has. `metronome plan drop` closes the hold ask with the existing `flag_resolved` and
+`plan_dropped`; applying `plan_dropped` now also clears the item's `plan_hold`, `invalid_plan_streak` and
+`plan_guidance`, which logs written by the earlier binary already left clear because the ask's close lifts the hold
+first. The flag's `plan_hold` on `/v1/board` and `/v1/inbox` is derived when read and never stored. Rolling back to
+the binary that added `plan_held` needs no restore for these: it replays the same events to the same state and only
+lacks the `plan lift` route.
+
+To clear a held planning item by hand, find it with `metronome status ITEM` (its hold, last refusal and the waiting
+ask), the board's item card, `metronome inbox OWNER` (`(planning held)`) or MCP `my_inbox` (`planning_held`). Answer
+the ask to pass guidance to the next planner, run `metronome plan lift ITEM` as the item owner or an instance
+operator to lift it without guidance, or `metronome plan drop ITEM` to drop the plan, which also closes the ask.
+
 `slice_release_pending`, `slice_release_done`, `release_slot_held` and `release_slot_freed` are also
 forward-only: an older binary fails replay with an "unknown event type" error once any of them is recorded.
 They are written only while `release.slice_gate` is on. To roll back across that event boundary, stop the upgraded service and
@@ -261,12 +299,46 @@ starting the older binary, losing subsequent writes.
 watcher decides to send a notification or a workstream registers default notification targets. Take a backup
 and upgrade standby readers before registering a notifier; to roll back, restore a pre-upgrade backup.
 
+Feature flag events at a glance. Every event the [feature flag providers](configuration.md#feature-flag-providers)
+write is forward-only, and none is written until a workstream sets its `feature_flag` settings, binds a provider or
+a plan declares a flag, so a log written before them replays unchanged. The paragraphs below give each one's
+replay behaviour on an older binary:
+
+| Event | Written when |
+|---|---|
+| `workstream_feature_flag_set` | an owner or operator changes a workstream's `feature_flag` settings; turning `create` on or setting `at` to a workflow point fails replay on an older binary, and `exposure_wait` is dropped there |
+| `feature_flag_recorded` | an approved plan declares a feature_flag |
+| `feature_flag_queued` | an action reaches its workflow point; an older binary ignores its `declared_project` |
+| `feature_flag_reported` | an action reports, is refused or is stopped; an older binary drops its `step_flag` and its result's `audiences` |
+| `feature_flag_cleanup_filed` | a `create` reports done and files the flag's cleanup item |
+| `feature_flag_rolled_out` | the cleanup item's owner says a created flag is fully rolled out |
+| `feature_flag_cleanup_asked` | the work that created a held flag is dropped or its release abandoned |
+| `feature_flag_cleanup_ready` | the held cleanup item becomes ready |
+| `rollout_exposure_awaited`, `rollout_exposure_reached`, `rollout_exposure_overdue` | a rollout step waits for, reaches or overruns its exposure under `exposure_wait` |
+
+Take a backup before upgrading, and upgrade standby readers before setting any `feature_flag` field or letting a
+plan declare a flag. To roll back across any of
+them, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
+subsequent writes.
+
 `feature_flag_queued` and `feature_flag_reported` are also forward-only: an older binary fails replay with an
 "unknown event type" error once a feature_flag action is queued or reported, and an older standby reader cannot
 take over a log containing either. They are written only while a workstream binds a `feature_flag` provider and
 turns an action on; a log written before them replays unchanged. Take a backup and upgrade standby readers before
 turning an action on. To roll back across that event boundary, stop the upgraded service and restore a
 pre-upgrade backup before starting the older binary, losing subsequent writes.
+
+`feature_flag_cleanup_filed`, `feature_flag_rolled_out`, `feature_flag_cleanup_asked` and
+`feature_flag_cleanup_ready` are also forward-only: an older binary fails replay with an "unknown event type"
+error once Metronome files a cleanup item for a flag it created, an owner says such a flag is fully rolled out,
+the owner is asked about dropped work, or the held cleanup item becomes ready, and an older standby reader cannot
+take over a log containing any of them. They are written only after a `create` action reports done, so a log
+written before them replays unchanged. A `workstream_release_set` event that sets `cleanup_to_top` is
+forward-only in the same way, and so is a `workstream_feature_flag_set` event that turns `create` on, which an
+older binary refuses on replay with "feature_flag create cannot be turned on". Take a backup and upgrade standby
+readers before turning `feature_flag.create` on.
+To roll back across that event boundary, stop the upgraded service and restore a pre-upgrade backup before
+starting the older binary, losing subsequent writes.
 
 `feature_flag_recorded` is also forward-only: an older binary fails replay with an "unknown event type" error
 once an approved plan records its feature_flag, and an older standby reader cannot take over a log containing it.
@@ -293,6 +365,26 @@ report's `step_flag` is lost, so the run no longer links the owner ask raised to
 `variations` unless a plan names them, or `step_flag` unless a read raises a step confirmation. To keep them across
 a roll back, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
 subsequent writes.
+
+`feature_flag_reported` carrying `audiences` in its result is also forward-only: the field is optional, and an older
+binary, after a roll back or on an older standby, ignores it and replays the event without it, with no error or
+warning. A read's `state` is kept, so the board, `metronome status` and the exposure deadline ask show the same text,
+but a rollout step still waiting for its exposure is then matched on that whole `state` again: a read that served the
+step's audience only through `audiences` no longer counts, so the step keeps waiting, reads again and asks the
+release owner at its deadline. A step that already recorded `rollout_exposure_reached` replays unchanged. An older
+binary also refuses a provider result that carries `audiences` as having an unknown field, recording the read
+`failed`. Nothing writes `audiences` unless a provider's read reports it. To keep exposure matching across a roll
+back, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
+subsequent writes, and have providers stop sending `audiences` first.
+
+`rollout_exposure_awaited`, `rollout_exposure_reached` and `rollout_exposure_overdue` are also forward-only: an
+older binary fails replay with an "unknown event type" error once a rollout step waits for its feature_flag
+exposure, or once such a step's deadline asks the release owner, and an older standby reader cannot take over a log
+containing any of them. They are written only while a workstream turns on
+`feature_flag.exposure_wait`; a log written before them replays unchanged. A `workstream_feature_flag_set` event
+carrying `exposure_wait` replays on an older binary without it, with no error or warning. Take a backup and upgrade
+standby readers before turning `exposure_wait` on. To roll back across that event boundary, stop the upgraded
+service and restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
 
 A `workstream_feature_flag_set` event whose `at` names one of the workflow points listed under [feature flag
 providers](configuration.md#feature-flag-providers) is also forward-only: an older binary checks `at` against
@@ -1377,3 +1469,17 @@ binaries at once.
 
 Until someone records an annotation, the new binary writes neither event, and flow health reports exactly what
 the previous binary did.
+
+## Recorded ask answerers and rollback
+
+`flag_raised` has an optional `answerer` field that records who may answer an ask (see
+[SPEC.md section 5](../SPEC.md#5-humans-in-the-loop)): `item_owner`, `release_owner`, `workstream_owner` or `operator`, or absent for
+anyone with a workstream role. It is additive and omitted when absent, and no event type is added. An event log
+written before it replays to byte-identical state, because an ask without the field has its answerer worked out
+from its kind when it is answered, and nothing is stored for it.
+
+Release sign-offs, feature_flag confirmations, feature_flag cleanup asks and rollout exposure deadline asks
+raised by this version carry the field. An older binary ignores it when it replays the log, so rolling back needs
+no restore: the older binary applies its own rules to those asks again. Under those rules an instance operator
+cannot sign off a release or answer a feature_flag confirmation, and any workstream collaborator can answer a
+feature_flag cleanup ask, though only an answer from the item owner or an operator makes the cleanup item ready.

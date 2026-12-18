@@ -1,8 +1,7 @@
-package cli_test
+package climcp_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"reflect"
@@ -15,72 +14,26 @@ import (
 	"github.com/jystringfellow/metronome/internal/cli"
 	"github.com/jystringfellow/metronome/internal/clitest/clienv"
 	"github.com/jystringfellow/metronome/internal/flow"
-	"github.com/jystringfellow/metronome/internal/instance"
-	"github.com/jystringfellow/metronome/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
-
-func newDispatcherEnv(t *testing.T) (*env, *flow.Engine) {
-	t.Helper()
-	config := flow.DefaultConfig()
-	config.Operators = []string{"operator"}
-	registry, err := (instance.Config{Commands: []instance.RegisteredCommand{
-		{Name: "worker", Kind: "dispatch", Command: []string{"true"}, Params: []instance.Parameter{{Name: "target", Pattern: "[a-z]+"}}},
-		{Name: "backlog", Kind: "intake", Command: []string{"true"}},
-	}}).LoopPolicy(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config.Loops = registry
-	storage := store.NewMemory()
-	engine, err := flow.NewEngine(t.Context(), config, storage, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustDispatch(t)(engine.SeedOwners(t.Context(), "operator", map[string][]string{"default": {"pat"}}))
-	service := api.NewService()
-	service.Ready(engine, storage)
-	return &env{T: t, HTTP: &http.Client{Transport: clienv.HandlerTransport{Handler: service}}, Dir: t.TempDir()}, engine
-}
 
 func addBuildDispatcher(t *testing.T, engine *flow.Engine) {
 	t.Helper()
 	spec := flow.DefaultDispatcherSpec()
 	spec.Name, spec.Command, spec.Runner, spec.Params = "build", "worker", "builder", map[string]string{"target": "app"}
 	spec.Remote, spec.Poll, spec.OpenPR, spec.PRBase, spec.Draft = true, "30s", true, "stable", true
-	mustDispatch(t)(engine.AddDispatcher(t.Context(), "pat", "", "default", spec))
-}
-
-func decodeAny(t *testing.T, data string) any {
-	t.Helper()
-	var value any
-	if err := json.Unmarshal([]byte(data), &value); err != nil {
-		t.Fatalf("%v: %s", err, data)
-	}
-	return value
-}
-
-func confirmingClient(t *testing.T, check func(*mcp.ElicitRequest), reply func() *mcp.ElicitResult) mcpClientOptions {
-	return mcpClientOptions{caps: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}, elicit: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-		if check != nil {
-			check(req)
-		}
-		if reply != nil {
-			return reply(), nil
-		}
-		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
-	}}
+	clienv.MustDispatch(t)(engine.AddDispatcher(t.Context(), "pat", "", "default", spec))
 }
 
 func TestMCPDispatcherReadsMatchCLI(t *testing.T) {
-	env, engine := newDispatcherEnv(t)
+	env, engine := clienv.NewDispatcherEnv(t)
 	addBuildDispatcher(t, engine)
-	mustDispatch(t)(engine.PauseDispatcher(t.Context(), "pat", "", "default", "build"))
-	peer := startMCP(t, env.Deps(), mcpArgs("reader")...)
+	clienv.MustDispatch(t)(engine.PauseDispatcher(t.Context(), "pat", "", "default", "build"))
+	peer := clienv.StartMCP(t, env.Deps(), clienv.MCPArgs("reader")...)
 
-	list := peer.ok("list_dispatchers", map[string]any{"workstream": "default"}, nil)
+	list := peer.OK("list_dispatchers", map[string]any{"workstream": "default"}, nil)
 	cliList := env.OK("reader", "dispatcher", "list", "default", "--json")
-	if !reflect.DeepEqual(decodeAny(t, list), decodeAny(t, cliList)) {
+	if !reflect.DeepEqual(clienv.DecodeAny(t, list), clienv.DecodeAny(t, cliList)) {
 		t.Fatalf("list_dispatchers differs from the CLI:\nMCP: %s\nCLI: %s", list, cliList)
 	}
 	var views []api.DispatcherView
@@ -94,9 +47,9 @@ func TestMCPDispatcherReadsMatchCLI(t *testing.T) {
 		t.Fatalf("list_dispatchers lost fields: %s", list)
 	}
 
-	status := peer.ok("dispatcher_status", map[string]any{"workstream": "default", "name": "build"}, nil)
+	status := peer.OK("dispatcher_status", map[string]any{"workstream": "default", "name": "build"}, nil)
 	cliStatus := env.OK("reader", "dispatcher", "status", "default", "build", "--json")
-	if !reflect.DeepEqual(decodeAny(t, status), decodeAny(t, cliStatus)) {
+	if !reflect.DeepEqual(clienv.DecodeAny(t, status), clienv.DecodeAny(t, cliStatus)) {
 		t.Fatalf("dispatcher_status differs from the CLI:\nMCP: %s\nCLI: %s", status, cliStatus)
 	}
 	for _, field := range []string{`"paused":true`, `"open_runs":0`, `"drained":true`} {
@@ -104,19 +57,19 @@ func TestMCPDispatcherReadsMatchCLI(t *testing.T) {
 			t.Fatalf("dispatcher_status missing %s: %s", field, status)
 		}
 	}
-	peer.fails("dispatcher_status", map[string]any{"workstream": "default", "name": "missing"}, "unknown dispatcher")
-	peer.fails("list_dispatchers", map[string]any{"workstream": "bad/name"}, "invalid workstream name")
+	peer.Fails("dispatcher_status", map[string]any{"workstream": "default", "name": "missing"}, "unknown dispatcher")
+	peer.Fails("list_dispatchers", map[string]any{"workstream": "bad/name"}, "invalid workstream name")
 }
 
 func TestMCPDispatcherReadsRedactSecrets(t *testing.T) {
 	const secret = "opaque-example-dispatcher-credential"
 	t.Setenv("METRONOME_EXAMPLE_TOKEN", secret)
-	env, engine := newDispatcherEnv(t)
+	env, engine := clienv.NewDispatcherEnv(t)
 	spec := flow.DefaultDispatcherSpec()
 	spec.Name, spec.Command, spec.Runner = "build", "worker", "builder-"+secret
-	mustDispatch(t)(engine.AddDispatcher(t.Context(), "pat", "", "default", spec))
-	peer := startMCP(t, env.Deps(), mcpArgs("reader")...)
-	if list := peer.ok("list_dispatchers", map[string]any{"workstream": "default"}, nil); strings.Contains(list, secret) || !strings.Contains(list, "[redacted]") {
+	clienv.MustDispatch(t)(engine.AddDispatcher(t.Context(), "pat", "", "default", spec))
+	peer := clienv.StartMCP(t, env.Deps(), clienv.MCPArgs("reader")...)
+	if list := peer.OK("list_dispatchers", map[string]any{"workstream": "default"}, nil); strings.Contains(list, secret) || !strings.Contains(list, "[redacted]") {
 		t.Fatalf("secret not redacted: %s", list)
 	}
 }
@@ -124,14 +77,14 @@ func TestMCPDispatcherReadsRedactSecrets(t *testing.T) {
 func TestMCPDispatcherWriteGating(t *testing.T) {
 	writes := []string{"add_dispatcher", "set_dispatcher", "remove_dispatcher", "pause_dispatcher", "resume_dispatcher"}
 	for _, write := range []bool{false, true} {
-		env, engine := newDispatcherEnv(t)
+		env, engine := clienv.NewDispatcherEnv(t)
 		addBuildDispatcher(t, engine)
-		args := mcpArgs("pat")
+		args := clienv.MCPArgs("pat")
 		if write {
-			args = mcpArgs("pat", "--write")
+			args = clienv.MCPArgs("pat", "--write")
 		}
-		peer := startMCP(t, env.Deps(), args...)
-		result, err := peer.session.ListTools(t.Context(), nil)
+		peer := clienv.StartMCP(t, env.Deps(), args...)
+		result, err := peer.Session.ListTools(t.Context(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -160,7 +113,7 @@ func TestMCPDispatcherWriteGating(t *testing.T) {
 		}
 		if !write {
 			before := engine.LastSeq()
-			res, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "pause_dispatcher", Arguments: map[string]any{"workstream": "default", "name": "build"}})
+			res, err := peer.Session.CallTool(t.Context(), &mcp.CallToolParams{Name: "pause_dispatcher", Arguments: map[string]any{"workstream": "default", "name": "build"}})
 			if err == nil && (res == nil || !res.IsError) {
 				t.Fatal("write tool callable without --write", res)
 			}
@@ -257,7 +210,7 @@ func dispatcherWriteCases() []dispatcherWriteCase {
 			tool: "resume_dispatcher",
 			setup: func(t *testing.T, engine *flow.Engine) {
 				addBuildDispatcher(t, engine)
-				mustDispatch(t)(engine.PauseDispatcher(t.Context(), "pat", "", "default", "build"))
+				clienv.MustDispatch(t)(engine.PauseDispatcher(t.Context(), "pat", "", "default", "build"))
 			},
 			args:    map[string]any{"workstream": "default", "name": "build"},
 			message: []string{`resume dispatcher "build" in workstream "default"?`, "Runner: builder", "Paused: true"},
@@ -275,19 +228,19 @@ func TestMCPDispatcherWrites(t *testing.T) {
 	for _, test := range dispatcherWriteCases() {
 		for _, variant := range []string{"accept", "decline", "stale", "no form", "non-owner", "collaborator"} {
 			t.Run(test.tool+"/"+variant, func(t *testing.T) {
-				env, engine := newDispatcherEnv(t)
+				env, engine := clienv.NewDispatcherEnv(t)
 				if test.setup != nil {
 					test.setup(t, engine)
 				}
 				var forms, posts atomic.Int32
 				transport := env.HTTP.Transport
-				env.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				env.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.Method == http.MethodPost {
 						posts.Add(1)
 					}
 					return transport.RoundTrip(req)
 				})
-				options := confirmingClient(t, func(req *mcp.ElicitRequest) {
+				options := clienv.ConfirmingClient(t, func(req *mcp.ElicitRequest) {
 					forms.Add(1)
 					for _, part := range test.message {
 						if !strings.Contains(req.Params.Message, part) {
@@ -298,10 +251,10 @@ func TestMCPDispatcherWrites(t *testing.T) {
 						if test.tool == "add_dispatcher" {
 							spec := flow.DefaultDispatcherSpec()
 							spec.Name, spec.Command, spec.Runner = "build", "worker", "other"
-							mustDispatch(t)(engine.AddDispatcher(t.Context(), "pat", "", "default", spec))
+							clienv.MustDispatch(t)(engine.AddDispatcher(t.Context(), "pat", "", "default", spec))
 						} else {
 							runner := "changed"
-							mustDispatch(t)(engine.SetDispatcher(t.Context(), "pat", "", "default", "build", flow.DispatcherPatch{Runner: &runner}))
+							clienv.MustDispatch(t)(engine.SetDispatcher(t.Context(), "pat", "", "default", "build", flow.DispatcherPatch{Runner: &runner}))
 						}
 					}
 				}, func() *mcp.ElicitResult {
@@ -315,14 +268,14 @@ func TestMCPDispatcherWrites(t *testing.T) {
 					actor = "sam"
 				}
 				if variant == "collaborator" {
-					mustDispatch(t)(engine.AddCollaborator(t.Context(), "pat", "", "default", actor))
+					clienv.MustDispatch(t)(engine.AddCollaborator(t.Context(), "pat", "", "default", actor))
 				}
 				if variant == "no form" {
-					options = mcpClientOptions{}
+					options = clienv.MCPClientOptions{}
 				}
-				peer := startMCPWith(t, env.Deps(), options, mcpArgs(actor, "--write")...)
+				peer := clienv.StartMCPWith(t, env.Deps(), options, clienv.MCPArgs(actor, "--write")...)
 				before := engine.LastSeq()
-				result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: test.tool, Arguments: test.args})
+				result, err := peer.Session.CallTool(t.Context(), &mcp.CallToolParams{Name: test.tool, Arguments: test.args})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -342,7 +295,7 @@ func TestMCPDispatcherWrites(t *testing.T) {
 						t.Fatalf("decline: %s", text)
 					}
 				case "stale":
-					assertToolError(t, result, err, "conflict", 409)
+					clienv.AssertToolError(t, result, err, "conflict", 409)
 					if posts.Load() != 0 || engine.LastSeq() != before+1 {
 						t.Fatalf("stale confirmation wrote: %s (posts %d)", text, posts.Load())
 					}
@@ -352,7 +305,7 @@ func TestMCPDispatcherWrites(t *testing.T) {
 						t.Fatalf("no form: %s", text)
 					}
 				case "non-owner", "collaborator":
-					assertToolError(t, result, err, "forbidden", 403)
+					clienv.AssertToolError(t, result, err, "forbidden", 403)
 					if !strings.Contains(text, "owner or operator") || engine.LastSeq() != before {
 						t.Fatalf("non-owner: %s", text)
 					}
@@ -363,11 +316,11 @@ func TestMCPDispatcherWrites(t *testing.T) {
 }
 
 func TestMCPDispatcherOperatorWrites(t *testing.T) {
-	env, engine := newDispatcherEnv(t)
+	env, engine := clienv.NewDispatcherEnv(t)
 	addBuildDispatcher(t, engine)
-	peer := startMCPWith(t, env.Deps(), confirmingClient(t, nil, nil), mcpArgs("operator", "--write")...)
+	peer := clienv.StartMCPWith(t, env.Deps(), clienv.ConfirmingClient(t, nil, nil), clienv.MCPArgs("operator", "--write")...)
 	var output map[string]any
-	peer.ok("pause_dispatcher", map[string]any{"workstream": "default", "name": "build"}, &output)
+	peer.OK("pause_dispatcher", map[string]any{"workstream": "default", "name": "build"}, &output)
 	status, _ := output["dispatcher_status"].(map[string]any)
 	if output["status"] != "paused" || status["paused"] != true || status["drained"] != true {
 		t.Fatal(output)
@@ -375,10 +328,10 @@ func TestMCPDispatcherOperatorWrites(t *testing.T) {
 }
 
 func TestMCPDispatcherValidation(t *testing.T) {
-	env, engine := newDispatcherEnv(t)
+	env, engine := clienv.NewDispatcherEnv(t)
 	addBuildDispatcher(t, engine)
 	var forms atomic.Int32
-	peer := startMCPWith(t, env.Deps(), confirmingClient(t, func(*mcp.ElicitRequest) { forms.Add(1) }, nil), mcpArgs("pat", "--write")...)
+	peer := clienv.StartMCPWith(t, env.Deps(), clienv.ConfirmingClient(t, func(*mcp.ElicitRequest) { forms.Add(1) }, nil), clienv.MCPArgs("pat", "--write")...)
 	base := func(extra map[string]any) map[string]any {
 		args := map[string]any{"workstream": "default", "name": "deploy", "command": "worker", "runner": "builder"}
 		for key, value := range extra {
@@ -410,26 +363,26 @@ func TestMCPDispatcherValidation(t *testing.T) {
 		{"pause_dispatcher", map[string]any{"workstream": "default", "name": "missing"}, "unknown dispatcher"},
 		{"add_dispatcher", base(map[string]any{"workstream": "missing"}), "unknown workstream"},
 	} {
-		peer.fails(test.tool, test.args, test.want)
+		peer.Fails(test.tool, test.args, test.want)
 	}
 	if forms.Load() != 0 || engine.LastSeq() != before {
 		t.Fatalf("invalid input opened %d forms or wrote", forms.Load())
 	}
-	res, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "add_dispatcher", Arguments: base(map[string]any{"command": []string{"sh", "-c", "true"}})})
+	res, err := peer.Session.CallTool(t.Context(), &mcp.CallToolParams{Name: "add_dispatcher", Arguments: base(map[string]any{"command": []string{"sh", "-c", "true"}})})
 	if err == nil && (res == nil || !res.IsError) {
 		t.Fatal("raw command argv accepted", res)
 	}
-	peer.fails("add_dispatcher", base(map[string]any{"command": "backlog"}), "not registered for dispatch")
-	peer.fails("add_dispatcher", base(map[string]any{"command": "unknown"}), "not registered")
+	peer.Fails("add_dispatcher", base(map[string]any{"command": "backlog"}), "not registered for dispatch")
+	peer.Fails("add_dispatcher", base(map[string]any{"command": "unknown"}), "not registered")
 	if engine.LastSeq() != before {
 		t.Fatal("unregistered command was stored")
 	}
 }
 
 func TestMCPDispatcherRunTokenRefused(t *testing.T) {
-	env, engine := newDispatcherEnv(t)
+	env, engine := clienv.NewDispatcherEnv(t)
 	addBuildDispatcher(t, engine)
-	mustDispatch(t)(engine.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "ACME-1", Title: "Example", Owner: "pat"}}))
+	clienv.MustDispatch(t)(engine.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "ACME-1", Title: "Example", Owner: "pat"}}))
 	claim, err := engine.ClaimPlan(t.Context(), "pat", "", "builder", "default", "I1")
 	if err != nil {
 		t.Fatal(err)
@@ -444,7 +397,7 @@ func TestMCPDispatcherRunTokenRefused(t *testing.T) {
 		t.Fatalf("mcp --write with a run token: exit %d, %s", code, diagnostics.String())
 	}
 
-	peer := startMCP(t, env.Deps(), "--server", "http://127.0.0.1", "mcp")
+	peer := clienv.StartMCP(t, env.Deps(), "--server", "http://127.0.0.1", "mcp")
 	for _, call := range []struct {
 		tool string
 		args map[string]any
@@ -452,12 +405,12 @@ func TestMCPDispatcherRunTokenRefused(t *testing.T) {
 		{"list_dispatchers", map[string]any{"workstream": "default"}},
 		{"dispatcher_status", map[string]any{"workstream": "default", "name": "build"}},
 	} {
-		text := peer.fails(call.tool, call.args, "a run token can only report, ask, submit, propose, drop or read its own run")
+		text := peer.Fails(call.tool, call.args, "a run token can only report, ask, submit, propose, drop or read its own run")
 		if strings.Contains(text, claim.RunToken) {
 			t.Fatal("run token echoed")
 		}
 	}
-	res, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "add_dispatcher", Arguments: map[string]any{"workstream": "default", "name": "deploy", "command": "worker", "runner": "builder"}})
+	res, err := peer.Session.CallTool(t.Context(), &mcp.CallToolParams{Name: "add_dispatcher", Arguments: map[string]any{"workstream": "default", "name": "deploy", "command": "worker", "runner": "builder"}})
 	if err == nil && (res == nil || !res.IsError) {
 		t.Fatal("run-token session reached a dispatcher write", res)
 	}
@@ -466,19 +419,12 @@ func TestMCPDispatcherRunTokenRefused(t *testing.T) {
 	}
 }
 
-func mustDispatch(t *testing.T) func(flow.Result, error) {
-	return func(result flow.Result, err error) {
-		t.Helper()
-		mustWrite(t, result, err)
-	}
-}
-
 func TestMCPDispatcherSetDuringPendingDrain(t *testing.T) {
 	for _, variant := range []string{"accept", "pending changed", "tuning changed"} {
 		t.Run(variant, func(t *testing.T) {
-			env, engine := newDispatcherEnv(t)
+			env, engine := clienv.NewDispatcherEnv(t)
 			addBuildDispatcher(t, engine)
-			must := mustDispatch(t)
+			must := clienv.MustDispatch(t)
 			must(engine.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "EXAMPLE-1", Title: "Example", Owner: "pat", Slices: []flow.SliceSpec{{Title: "Build", Repo: "acme/app"}}}}))
 			must(engine.StartPlan(t.Context(), "pat", "", "default", "I1"))
 			must(engine.ApprovePlan(t.Context(), "pat", "", "I1", new(1)))
@@ -489,13 +435,13 @@ func TestMCPDispatcherSetDuringPendingDrain(t *testing.T) {
 			must(engine.SetDispatcher(t.Context(), "pat", "", "default", "build", flow.DispatcherPatch{Runner: new("desired")}))
 			var posts atomic.Int32
 			transport := env.HTTP.Transport
-			env.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			env.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.Method == http.MethodPost {
 					posts.Add(1)
 				}
 				return transport.RoundTrip(req)
 			})
-			options := confirmingClient(t, func(req *mcp.ElicitRequest) {
+			options := clienv.ConfirmingClient(t, func(req *mcp.ElicitRequest) {
 				for _, part := range []string{"Runner: desired", "Concurrency: 2"} {
 					if !strings.Contains(req.Params.Message, part) {
 						t.Errorf("confirmation missing %q: %s", part, req.Params.Message)
@@ -508,10 +454,10 @@ func TestMCPDispatcherSetDuringPendingDrain(t *testing.T) {
 					must(engine.SetDispatcher(t.Context(), "pat", "", "default", "build", flow.DispatcherPatch{Concurrency: new(3)}))
 				}
 			}, nil)
-			peer := startMCPWith(t, env.Deps(), options, mcpArgs("pat", "--write")...)
-			result, err := peer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "set_dispatcher", Arguments: map[string]any{"workstream": "default", "name": "build", "concurrency": 2}})
+			peer := clienv.StartMCPWith(t, env.Deps(), options, clienv.MCPArgs("pat", "--write")...)
+			result, err := peer.Session.CallTool(t.Context(), &mcp.CallToolParams{Name: "set_dispatcher", Arguments: map[string]any{"workstream": "default", "name": "build", "concurrency": 2}})
 			if variant != "accept" {
-				assertToolError(t, result, err, "conflict", 409)
+				clienv.AssertToolError(t, result, err, "conflict", 409)
 				if posts.Load() != 0 {
 					t.Fatal("stale confirmation posted")
 				}

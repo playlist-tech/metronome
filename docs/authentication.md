@@ -139,7 +139,7 @@ Metronome checks the signature (RS256 or ES256), issuer, audience and expiry, al
 clock skew. It refreshes signing keys after an hour and rate-limits refreshes on an unknown key to one
 per 30 seconds. A missing or invalid token gets 401, an actor mismatch gets 403, and unavailable signing
 keys get 503. Probes and static board assets, including configured `/brand/*` files, stay open.
-`anonymous_reads` also makes board, events and
+`anonymous_reads` also makes board (including `/v1/board/finished` and `/v1/board/cycle-times`), events and
 workstream reads public to anyone who can reach the API, including audit subjects in the events feed.
 A supplied bearer must still be valid. Leave anonymous reads disabled unless that data should be
 visible or an authenticating proxy and network controls restrict all access to those routes.
@@ -210,8 +210,9 @@ same body and the same owner-or-operator check. A board session cannot remove a 
 `/owners/remove` from a board session returns 409 `cannot remove the last owner; make someone else an owner
 first`, and `/owners/add` from a board session refuses a service actor, any workstream's `run_as` or an
 unsafe identity with the same 400 message a collaborator add returns. Bearer and CLI callers keep the
-existing owner rules, which allow both. Active collaborators can answer ordinary asks there; release sign-off retains
-its item-owner check. `/v1/whoami` and device completion report `operator` and `can_create_workstream`.
+existing owner rules, which allow both. Active collaborators can answer ordinary asks there; an ask that records who may answer it, such as a release
+sign-off (item owner) or a rollout exposure deadline ask (release owner), keeps that check, and an instance
+operator can answer any ask. `/v1/whoami` and device completion report `operator` and `can_create_workstream`.
 Idempotency keys bind the workstream target too. UI controls are advisory; current engine checks apply.
 
 On the board, people allowed to create a workstream see **New workstream** in the rail, which opens a
@@ -301,7 +302,7 @@ The board pauses updates when `session_expires` is reached, when a request retur
 revokes the session. Signing in again resumes polling without reloading. **Sign out** removes board actions
 and restores local Me wherever anonymous reads are allowed.
 
-Sessions can read `/v1/whoami`, `/v1/board`, `/v1/board/finished`, `/v1/board/refine-runners`, `/v1/events`, `/v1/workstreams` and individual proposals at
+Sessions can read `/v1/whoami`, `/v1/board`, `/v1/board/finished`, `/v1/board/cycle-times`, `/v1/board/refine-runners`, `/v1/events`, `/v1/workstreams` and individual proposals at
 `/v1/proposals/{id}` subject to proposal visibility. Only the addressee can confirm or decline a pending
 proposal using a board session. Sessions can also approve or
 send back plans, assign or unassign items, answer flags, revise criteria as the item owner, sign off a planned

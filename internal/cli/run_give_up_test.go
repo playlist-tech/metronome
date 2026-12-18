@@ -41,7 +41,7 @@ func TestRunDropRecordsGiveUpReason(t *testing.T) {
 		{"empty branch", []string{"branch", " \t"}, 0, "no branch in $METRONOME_BRANCH_FILE"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newBriefEnv(t)
+			e := clienv.NewBriefEnv(t)
 			_, errOut, code := e.RunOutput("laptop", append([]string{"run", "--runner", "laptop", "--"}, clitest.Helper(t, tc.args...)...)...)
 			if code != tc.code {
 				t.Fatalf("run exited %d: %s", code, errOut)
@@ -64,7 +64,7 @@ func TestRemoteDropRecordsGiveUpReason(t *testing.T) {
 		{"credential", "failed push with " + githubToken + " refused", "remote task T1 failed: push with [redacted] refused"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newBriefEnv(t)
+			e := clienv.NewBriefEnv(t)
 			writeRemote(e, "state", tc.status)
 			out, code := e.Run("pat", remoteArgs(e)...)
 			if code != 1 || !strings.Contains(out, "dropped R1") {
@@ -79,7 +79,7 @@ func TestRemoteDropRecordsGiveUpReason(t *testing.T) {
 }
 
 func TestRunDropWithRefusedReasonStillCloses(t *testing.T) {
-	e := newBriefEnv(t)
+	e := clienv.NewBriefEnv(t)
 	handler := e.HTTP.Transport.(clienv.HandlerTransport).Handler
 	var sent []api.ReleaseRequest
 	e.HTTP.Transport = clienv.HandlerTransport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

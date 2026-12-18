@@ -91,7 +91,7 @@ func TestReviewPageRejectsPlanAndRelease(t *testing.T) {
 			run := "R1"
 			if stage == "plan" {
 				e = clienv.NewEnv(t)
-				seedPlanning(e)
+				clienv.SeedPlanning(e)
 			} else {
 				e = newReleaseServiceEnv(t)
 				e.OK("operator", "workstream", "set", "default", "--release-claim-tiers", "all")
@@ -121,7 +121,7 @@ func TestReviewPageAndRepliesAfterPRReplacement(t *testing.T) {
 		body := api.SubmitRequest{Branch: "metronome/I1.1", Replies: []flow.ReviewReply{{Comment: id}}}
 		err := client.Post(t.Context(), "/v1/runs/R2/submit", "", body, nil)
 		var status *api.StatusError
-		if !errors.As(err, &status) || status.Code != http.StatusBadRequest || flow.CodeOf(err) != flow.CodeInvalid || runRecord(e, "R2").Closed {
+		if !errors.As(err, &status) || status.Code != http.StatusBadRequest || flow.CodeOf(err) != flow.CodeInvalid || clienv.RunRecord(e, "R2").Closed {
 			t.Fatalf("submit with old ID %s: %v", id, err)
 		}
 	}
@@ -129,14 +129,14 @@ func TestReviewPageAndRepliesAfterPRReplacement(t *testing.T) {
 
 func TestMCPReviewPageAndReplyValidation(t *testing.T) {
 	e := overflowReviewEnv(t)
-	peer := startMCP(t, e.Deps(), "--server", e.ServerURL(), "--as", "laptop", "mcp", "--runner", "laptop")
-	peer.ok("next_work", map[string]any{"slice": "I1.1"}, nil)
-	first := peer.ok("get_brief", map[string]any{"run_id": "R2"}, nil)
-	second := peer.ok("get_brief", map[string]any{"run_id": "R2", "review_page": 2}, nil)
+	peer := clienv.StartMCP(t, e.Deps(), "--server", e.ServerURL(), "--as", "laptop", "mcp", "--runner", "laptop")
+	peer.OK("next_work", map[string]any{"slice": "I1.1"}, nil)
+	first := peer.OK("get_brief", map[string]any{"run_id": "R2"}, nil)
+	second := peer.OK("get_brief", map[string]any{"run_id": "R2", "review_page": 2}, nil)
 	if strings.Contains(first, overflowText) || !strings.Contains(second, overflowText) {
 		t.Fatal("MCP did not forward the selected page")
 	}
-	peer.fails("get_brief", map[string]any{"run_id": "R2", "review_page": 0}, "invalid: review_page must be a positive integer")
+	peer.Fails("get_brief", map[string]any{"run_id": "R2", "review_page": 0}, "invalid: review_page must be a positive integer")
 	args := map[string]any{"run_id": "R2", "branch": "metronome/I1.1"}
 	for _, test := range []struct {
 		name    string
@@ -148,30 +148,30 @@ func TestMCPReviewPageAndReplyValidation(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			args["replies"] = test.replies
-			peer.fails("submit_work", args, test.want, "still open")
-			if runRecord(e, "R2").Closed {
+			peer.Fails("submit_work", args, test.want, "still open")
+			if clienv.RunRecord(e, "R2").Closed {
 				t.Fatal("invalid reply ID closed the run")
 			}
 		})
 	}
 	args["replies"] = []flow.ReviewReply{{Comment: "not-in-brief"}}
-	peer.fails("submit_work", args, "no GitHub reader is configured")
-	if runRecord(e, "R2").Closed {
+	peer.Fails("submit_work", args, "no GitHub reader is configured")
+	if clienv.RunRecord(e, "R2").Closed {
 		t.Fatal("unavailable live verification closed the run")
 	}
-	before := runEventKinds(e, "R2")
+	before := clienv.RunEventKinds(e, "R2")
 	for _, invalid := range []flow.ReviewReply{
 		{Comment: "T2", Addressed: true, Note: "two\nlines"},
 		{Comment: "T2", Reason: "two\nlines"},
 	} {
 		args["replies"] = []flow.ReviewReply{invalid}
-		peer.fails("submit_work", args, "must be single-line", "still open")
-		if runRecord(e, "R2").Closed || !slices.Equal(runEventKinds(e, "R2"), before) {
+		peer.Fails("submit_work", args, "must be single-line", "still open")
+		if clienv.RunRecord(e, "R2").Closed || !slices.Equal(clienv.RunEventKinds(e, "R2"), before) {
 			t.Fatal("invalid reply text emitted an event or closed the run")
 		}
 	}
 	args["replies"] = []flow.ReviewReply{{Comment: "T2", Addressed: true, Note: "Added a test"}}
-	peer.ok("submit_work", args, nil)
+	peer.OK("submit_work", args, nil)
 	sl := e.Board().Slices[0]
 	if sl.Status != flow.SliceSubmitted || len(sl.PendingReplies) != 1 || len(sl.PendingReplies[0].Replies) != 3 ||
 		sl.PendingReplies[0].Replies[2] != (flow.ReviewReply{Comment: "T2", Addressed: true, Note: "Added a test"}) {

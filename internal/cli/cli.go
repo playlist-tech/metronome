@@ -90,6 +90,10 @@ Looking:
   finished [--workstream NAME] [--group NAME] [--label L] [--archived] [--how all|merged|deployed|released|dropped]
         [--basis all|merged-only|confirmed-by-person|verified-by-runner] [--q TEXT] [--json]
                                 items finished in the last 30 days, with how they finished and what Done is based on
+  cycle-times [--workstream NAME] [--group NAME] [--label L] [--archived] [--start RFC3339] [--end RFC3339] [--json]
+                                per workstream, the median time of each part of PR cycle time, fixing failed checks
+                                (rework runs and reruns), review rounds, base conflicts and the total, over PRs merged
+                                from --start (included) to --end (excluded); excluded PRs are counted, never measured
   inbox OWNER                     open asks for one person, oldest first
   status ITEM|SLICE [--json]      current criteria, revision history and pending PR sync
   criteria revise ITEM|SLICE --revision N --reason TEXT [--criterion TEXT | --file FILE]
@@ -225,14 +229,16 @@ Backlog and plan:
   plan start [--workstream NAME] [ITEM]  pull the top ready item with capacity
                          an item with backlog slices is proposed and its owner asked to approve
   plan propose ITEM --slices FILE [--approver WHO]
-                         a slice may list "after": [N] positions that merge first and "after_items": [REF] items that must be done
+                         a slice may list "after": [N] positions that merge first and "after_items": [REF] items that must be done;
+                         REF is the reference of a whole item in the same workstream as shown on the board, e.g. owner/repo#123, not a PR number or slice ID
   plan approve ITEM [--tier N] [--revision N] [--decide K=TEXT]…
   plan decide ITEM --revision N --decide K=TEXT [--decide K=TEXT]…
   plan send-back ITEM (--reason TEXT | --reason-file FILE) [--revision N]
       [--criteria-revision N (--criterion TEXT... | --criteria-file FILE)]
                          decline a pending plan (owner or named approver; not whoever proposed it by hand or without a run token),
                          or withdraw an approved plan before any slice is claimed or has a PR
-  plan drop ITEM
+  plan drop ITEM          drop the plan; on a held planning item this also closes the hold ask and ends the hold
+  plan lift ITEM          lift a held planning item without guidance (item owner or operator; not a run token)
 
 Runners (the connector operations):
   next --runner ID [--assigned] [--github-login LOGIN] [--workstream NAME] [--slice S] [--json]  claim the next slice whose dependencies have merged and whose item dependencies are done; print its brief (next_work)
@@ -276,7 +282,8 @@ People:
   handoff [--from F] --to R [--workstream W] [--note T] [--release-running]  move your work to another runner
   handoff take-back H             restore the previous assignments from handoff H
   owner ITEM WHO                  change an item's owner (current owner or instance operator); open asks to the old owner move
-  answer [--choice CHOICE] FLAG TEXT   CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
+  answer [--choice CHOICE] FLAG TEXT   answer an ask; inbox shows who may answer it, and a refusal names them
+                                CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
                                 CHOICE (failed-deploy asks): run-again, fix-forward, revert, deploy-done, drop
                                 revert adds one slice that reverts the item's merged pull requests
   slice retry SLICE_ID --reason TEXT  lift a timed-out answer ask's hold on a parked slice (item owner or operator)
@@ -644,6 +651,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.board(ctx, args)
 	case "finished":
 		return a.finished(ctx, args)
+	case "cycle-times":
+		return a.cycleTimes(ctx, args)
 	case "merge":
 		return a.mergeVeto(ctx, args)
 	case "wait":
@@ -1615,7 +1624,9 @@ func itemStatus(it flow.Item, releaseRun flow.Run) string {
 		parts = append(parts, "approved automatically")
 	}
 	if it.Status == flow.ItemPlanning {
-		if it.PlanRunID != "" {
+		if it.PlanHold != nil {
+			parts = append(parts, "planning held on ask "+it.PlanHold.FlagID+" after the plan from run "+it.PlanHold.RunID+" was refused as invalid")
+		} else if it.PlanRunID != "" {
 			parts = append(parts, "planner run "+it.PlanRunID)
 		} else if it.PlanResume != "" && len(it.Proposal) == 0 {
 			parts = append(parts, it.PlanResume)
@@ -1738,6 +1749,9 @@ func waitedSince(now, since time.Time) string {
 }
 
 func askWaited(now time.Time, f flow.Flag) string {
+	if f.PlanHold {
+		return waitedSince(now, f.RaisedAt) + " (planning held)"
+	}
 	if f.ParkedAt.IsZero() {
 		return waitedSince(now, f.RaisedAt)
 	}
@@ -1757,9 +1771,13 @@ func (a *app) inbox(ctx context.Context, args []string) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(a.out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "ASK\tTYPE\tOWNER\tON\tWAITING\tQUESTION")
+	fmt.Fprintln(tw, "ASK\tTYPE\tOWNER\tWHO MAY ANSWER\tON\tWAITING\tQUESTION")
 	for _, f := range flags {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s %s\t%s\t%s\n", f.ID, f.Ask, f.Owner, f.Subject.Kind, f.Subject.ID, askWaited(a.now(), f), f.Question)
+		who := f.Answerer.Label()
+		if who == "" {
+			who = "-"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s %s\t%s\t%s\n", f.ID, f.Ask, f.Owner, who, f.Subject.Kind, f.Subject.ID, askWaited(a.now(), f), f.Question)
 	}
 	return tw.Flush()
 }
@@ -1814,7 +1832,7 @@ func (a *app) backlog(ctx context.Context, args []string) error {
 
 func (a *app) plan(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return usagef("usage: plan start|propose|approve|decide|send-back|drop")
+		return usagef("usage: plan start|propose|approve|decide|send-back|drop|lift")
 	}
 	sub, args := args[0], args[1:]
 	switch sub {
@@ -1967,8 +1985,10 @@ func (a *app) plan(ctx context.Context, args []string) error {
 		return a.post(ctx, "/v1/items/"+url.PathEscape(fs.Arg(0))+"/plan/send-back", req)
 	case "drop":
 		return a.itemOnly(ctx, args, "plan drop", "/plan/drop")
+	case "lift":
+		return a.itemOnly(ctx, args, "plan lift", "/plan/lift")
 	}
-	return usagef("usage: plan start|propose|approve|decide|send-back|drop")
+	return usagef("usage: plan start|propose|approve|decide|send-back|drop|lift")
 }
 
 func (a *app) owner(ctx context.Context, args []string) error {

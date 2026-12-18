@@ -1025,12 +1025,14 @@ for chart checks and image upgrades.
   Set it with `metronome workstream set NAME --release-deploy-auto-run-again true|false`; see
   [Choosing how a failed deploy continues](runners.md#choosing-how-a-failed-deploy-continues). Recording it is
   forward-only, like `slice_gate`.
-  Three settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
+  Four settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
   settings JSON while unset: `finish` (`deploy`, the default, or `release`) says whether items in a planned
   release finish on the item-level path or when their release is signed off; `rollout_person_tiers` (`none`,
   the default, `3`, `2_and_3` or `all`) names the release tiers at which a passing rollout step waits for the
   release owner to advance it; and `cleanup_soak` (a Go duration, `168h` by default) is how long after a rollout
-  completes its flag-cleanup item is filed. Recording any of them is forward-only, like `slice_gate`.
+  completes its flag-cleanup item is filed, and how long after a flag Metronome created is fully rolled out its
+  held cleanup item becomes ready. `cleanup_to_top` (off by default) puts such a held cleanup item at the top of
+  the Backlog when it becomes ready. Recording any of them is forward-only, like `slice_gate`.
 - `plan_gate`: optional plan approval policy, for example `{"approval":"human_from_tier","human_from_tier":2}`.
   `approval` can also be `always` or `never`; omit `human_from_tier` for those modes. With
   `human_from_tier` approval, the tier must be 1–3. Omitting `plan_gate` leaves the existing override alone.
@@ -2014,6 +2016,52 @@ workstream owner or operator sets them with `POST /v1/workstreams/NAME/feature_f
 `{"change": {"enabled": true, "at": "release_finished", "environments": ["staging", "production"], "confirm": true}}`, and
 clears one with `metronome workstream set NAME --inherit feature_flag.change.confirm`.
 
+`feature_flag.exposure_wait` (off by default, a workstream-wide field that resolves and reports its source the same
+way) makes each planned release rollout step wait until the provider reports the step's exposure before its
+observation window starts. It needs `read` on at `rollout_step` with at least one environment, so a read of each
+step can be queued: a settings change, whether it sets a field or inherits one with `--inherit`, that leaves the workstream's own wait on without such a read is refused, while an unrelated change on a workstream that only inherits the wait is not. A wait that
+`workstream_defaults` turns on for a workstream whose own read is off, at another point or lists no environment
+does nothing, its steps keep their timer, and each step records the refused wait as `feature_flag_refused` before
+any provider is called. For example `{"read": {"enabled": true, "at":
+"rollout_step", "environments": ["production"]}, "exposure_wait": true}`. The step's release shows `phase`
+`exposure` until each environment's latest read of the step reports `done` serving the step's audience; a read
+that is missing, pending, failed, incomplete or unsummarised, or that does not serve the step's audience, keeps the
+step waiting and its window unstarted.
+
+For the wait to recognise a step as exposed, the provider's `done` read carries `audiences`, the list of audience
+names the flag currently serves in that environment, beside its people-facing `state`. A named audience is listed by
+the name the rollout step uses (the name the `audiences` param maps to a group), everyone is listed as `everyone`,
+an audience served at less than 100% is still listed, and a flag targeting several audiences lists each one. Names
+match ignoring case and surrounding spaces, and `everyone` and `100%` match each other. For a step whose audience is
+`beta`, served at 25% alongside internal users:
+
+```json
+{"action": "read", "verdict": "done", "state": "internal 100%, beta 25%", "audiences": ["internal", "beta"]}
+```
+
+and for the step whose audience is `everyone`:
+
+```json
+{"action": "read", "verdict": "done", "state": "on for everyone", "audiences": ["everyone"]}
+```
+
+A read that carries no `audiences` still matches when its whole `state` is the step's audience, such as
+`"state": "beta"`. The ask, the board and `metronome status` show `state` as the provider reported it, never
+`audiences`. An environment with no read of the
+step, as when no provider was bound when the step started, is read as soon as a provider is bound. A read that
+failed or did not serve the step's audience, as when it ran before the runner exposed the step, is read again with backoff:
+five minutes after it reported, doubling with each retry up to an hour. A failed or unsummarised read of a waiting
+step raises no ask of its own. One hour after the step started waiting, or as soon as a read cannot be summarised,
+Metronome raises one ask to the release owner naming each environment's latest read and what it reported. Answer
+`wait` to keep waiting and reading, `advance` to start the step's observation window without a matching read, or
+`rollback` to record the step failed and pause the rollout so the plan's `rollback` can be applied. The ask records `answerer`
+`release_owner` ([SPEC.md section 5](../SPEC.md#5-humans-in-the-loop)), so only the release owner, a workstream owner or an
+instance operator can answer; an answer from anyone else is refused and the ask stays open. A `wait` answer, any
+other answer, and an ask that closes without one or times out each start a new one-hour deadline, and the ask is
+raised again when it passes, while reads carry on wherever one can run (a read stopped because its `read.confirm`
+ask was declined or closed is never read again, and goes straight to the ask). Only one ask is open at a time. While
+the step waits, the release's `wake_at` is the next re-read or the deadline, and the board shows it as `next check`. Turning the option off starts a waiting step's window at the next tick.
+
 A plan may declare one feature flag, or none, beside its slices:
 
 ```json
@@ -2032,10 +2080,86 @@ that key updates the recorded `state` and `link`, with who reported it and when.
 `metronome board`, `metronome status ITEM` and MCP `list_work`; it is absent when no flag is recorded. An item
 with no rollout `flag` uses the recorded key for its actions. See SPEC.md, "feature_flag record".
 
-`feature_flag.create.enabled` cannot be turned on yet: every flag Metronome creates must come with a cleanup item,
-and that cleanup rule is not in place. An action the workstream has left off, an environment it has not listed, a
+Every flag a `create` action creates files one held cleanup item in the Backlog straight away, and no setting turns
+that off, unless the key already has a cleanup item that is not done or dropped. The item stays shelved until the
+flag is fully rolled out and `release.cleanup_soak` has passed. Fully rolled out is the earliest signal after the
+create: its planned release finishes its rollout, a `production` `read` reports `everyone` or `100%` (a later read of any other state resets the wait), or the owner
+or an instance operator says so with `POST /v1/items/ITEM/feature-flag-rolled-out`. `release.cleanup_to_top`
+puts it at the top of the Backlog when it becomes ready. If the work is dropped or its release abandoned first,
+the owner gets one ask: answer `clean up now` (the ask records `answerer` `item_owner`, so only the owner or an operator can answer it; anyone else is refused), or anything else to keep the flag and leave the item on hold. See
+SPEC.md, "feature_flag cleanup lifecycle".
+
+An action the workstream has left off, an environment it has not listed, a
 request naming no environment, or a provider it has not bound is refused before the provider is called and
 recorded as a `feature_flag_refused` event.
+
+The request and result a provider command handles, with a worked adapter, are in
+[runners](runners.md#a-worked-feature_flag-adapter). Every event these actions write is forward-only; see
+[operations](operations.md#staging-and-rolling-back-runtime-loop-management).
+
+### Three feature flag setups
+
+Each setup is one body for `POST /v1/workstreams/NAME/feature_flag`, sent by a workstream owner or operator after
+the provider is bound as above. An action runs only for an item that has a flag: one its approved plan declares, or
+its rollout's `flag`. An item with neither queues nothing. A `create`, `change` or `archive` in `production` asks
+the item owner first unless that action sets `confirm` to `false`. The registered command is offered all four
+actions, so a provider that cannot do one answers `unsupported`, and the action is recorded failed.
+`create` and `archive` act on the whole flag rather than one environment, so each setup lists them with a
+single environment: Metronome queues one request per listed environment, each with its own idempotency key, so
+listing more than one would create or archive the flag more than once. `change` targets one named environment, so
+it stays listed per environment.
+
+Full lifecycle: Metronome creates the flag when the plan is approved, reads each rollout step's exposure, turns
+the flag on when the release finishes, and archives it once its cleanup item has deployed.
+
+```json
+{"create": {"enabled": true, "at": "plan_approved", "environments": ["production"], "dependents_wait": true},
+ "read": {"enabled": true, "at": "rollout_step", "environments": ["production"]},
+ "change": {"enabled": true, "at": "release_finished", "environments": ["staging", "production"]},
+ "archive": {"enabled": true, "at": "cleanup_deployed", "environments": ["production"]},
+ "exposure_wait": true}
+```
+
+Case by case: the same actions, but the item owner confirms every write, in every environment, before it runs;
+any answer other than `confirm` declines that one action. Reads run without asking.
+
+```json
+{"create": {"enabled": true, "at": "plan_approved", "environments": ["production"], "confirm": true},
+ "read": {"enabled": true, "at": "rollout_step", "environments": ["production"]},
+ "change": {"enabled": true, "at": "release_finished", "environments": ["staging", "production"], "confirm": true},
+ "archive": {"enabled": true, "at": "cleanup_deployed", "environments": ["production"], "confirm": true}}
+```
+
+Read only: people create, change and archive flags in the flag system themselves, and Metronome only reads each
+rollout step's exposure before its observation window starts. With `create` off, no cleanup item is filed for a
+created flag; a planned release still files its own after it reaches everyone and soaks.
+
+```json
+{"read": {"enabled": true, "at": "rollout_step", "environments": ["production"]}, "exposure_wait": true}
+```
+
+### Choosing when an item needs a flag
+
+Metronome has no built-in rule for when a change needs a feature flag. Nothing reads an item's size, tier, labels
+or repositories to decide: an item has a flag only when its plan declares one or its rollout names one. Each
+workstream makes that choice with its own skill, bound to the stored dispatchers that run its Refine and Plan
+stages (see [pinned skill registry](#pinned-skill-registry)):
+
+```sh
+metronome dispatcher set example refiner --skill acme/skills//feature-flag-policy@main
+metronome dispatcher set example planner --skill acme/skills//feature-flag-policy@main
+```
+
+The skill states the workstream's policy in one of three ways:
+
+- Always: every plan declares a `feature_flag`, with a key derived from the item.
+- Never: no plan declares one and no rollout names a `flag`. Leaving every action off has the same effect.
+- Case by case: the skill gives the test, for example "changes a page customers see". The refine run records its
+  answer as an acceptance criterion, such as `Ships behind the feature flag new-checkout`, and the plan run
+  declares the flag only for an item carrying that criterion.
+
+The plan declares the flag beside its slices, as shown above. With sign-in on, the plan gate approves such a plan
+only when its proposer is the item owner or an instance operator, so a person reviews the flag a planner chose.
 
 ## Archived workstreams
 

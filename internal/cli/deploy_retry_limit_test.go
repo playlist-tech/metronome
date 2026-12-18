@@ -13,7 +13,7 @@ import (
 func repeatedlyFailedDeployEnv(t *testing.T) (*env, string) {
 	t.Helper()
 	e, eng, flag := failedDeployEnv(t)
-	check := func(result flow.Result, err error) { t.Helper(); mustWrite(t, result, err) }
+	check := func(result flow.Result, err error) { t.Helper(); clienv.MustWrite(t, result, err) }
 	check(eng.ResolveFlag(t.Context(), "pat", "", flag, "try again"))
 	claim, err := eng.ClaimDeploy(t.Context(), "watcher", "", flow.DeployClaimRequest{Runner: "watcher", Item: "I1"})
 	check(claim, err)
@@ -46,7 +46,7 @@ func TestMCPAnswerAskRefusesAWithdrawnRunAgain(t *testing.T) {
 	for _, args := range []map[string]any{{"answer": "try again"}, {"answer": "try again", "choice": flow.DeployChoiceRunAgain}} {
 		e, flag := repeatedlyFailedDeployEnv(t)
 		args["ask_id"] = flag
-		runItemWrite(t, e, "", itemWriteTest{tool: "answer_ask", args: args, noForm: true, conflict: true})
+		clienv.RunItemWrite(t, e, "", clienv.ItemWriteTest{Tool: "answer_ask", Args: args, NoForm: true, Conflict: true})
 		if it := deployBoardItem(e, "I1"); it.Status != flow.ItemDeploying || it.DeployFailure != flag {
 			t.Fatalf("item = %s", it.Status)
 		}

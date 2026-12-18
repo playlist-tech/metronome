@@ -30,17 +30,18 @@ type FeatureFlagRun struct {
 	ConfirmFlag    string             `json:"confirm_flag,omitempty"`
 	DependentsWait bool               `json:"dependents_wait,omitempty"`
 	// DeclaredProject marks a Request.Project the plan named; any other run takes the provider's project when it runs.
-	DeclaredProject bool               `json:"declared_project,omitempty"`
-	QueuedBy        string             `json:"queued_by"`
-	QueuedAt        time.Time          `json:"queued_at"`
-	Provider        string             `json:"provider,omitempty"`
-	Result          *FeatureFlagResult `json:"result,omitempty"`
-	ConfirmedBy     string             `json:"confirmed_by,omitempty"`
-	Refused         string             `json:"refused,omitempty"`
-	ReportedBy      string             `json:"reported_by,omitempty"`
-	ReportedAt      time.Time          `json:"reported_at,omitzero"`
-	FailureFlag     string             `json:"failure_flag,omitempty"`
-	StepFlag        string             `json:"step_flag,omitempty"`
+	DeclaredProject bool                `json:"declared_project,omitempty"`
+	QueuedBy        string              `json:"queued_by"`
+	QueuedAt        time.Time           `json:"queued_at"`
+	Provider        string              `json:"provider,omitempty"`
+	Result          *FeatureFlagResult  `json:"result,omitempty"`
+	ConfirmedBy     string              `json:"confirmed_by,omitempty"`
+	Refused         string              `json:"refused,omitempty"`
+	ReportedBy      string              `json:"reported_by,omitempty"`
+	ReportedAt      time.Time           `json:"reported_at,omitzero"`
+	FailureFlag     string              `json:"failure_flag,omitempty"`
+	StepFlag        string              `json:"step_flag,omitempty"`
+	Cleanup         *FeatureFlagCleanup `json:"cleanup,omitempty"`
 }
 
 type featureFlagQueued struct {
@@ -299,15 +300,26 @@ func (d *decider) queueFeatureFlags() {
 				if action == FeatureFlagCreate && it.Rollout != nil && it.Rollout.Flag == key {
 					request.Variations = slices.Clone(it.Rollout.Variations)
 				}
-				p := featureFlagQueued{ID: fmt.Sprintf("FF%d", len(d.s.FeatureFlagRuns)+len(queued)), Workstream: it.Workstream, ItemID: it.ID, Point: point.point, Occurrence: point.occurrence, Request: request, DependentsWait: setting.DependentsWait, DeclaredProject: declaredProject}
+				p := featureFlagQueued{ID: d.nextFeatureFlagRunID(), Workstream: it.Workstream, ItemID: it.ID, Point: point.point, Occurrence: point.occurrence, Request: request, DependentsWait: setting.DependentsWait, DeclaredProject: declaredProject}
 				if ws.featureFlagConfirm(action, environment) {
-					p.ConfirmFlag = d.raiseFlagUntil(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, fmt.Sprintf(
+					p.ConfirmFlag = d.raiseFlagFor(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, AnswererItemOwner, fmt.Sprintf(
 						"Confirm feature_flag %s of %s in %s (%s, %s) before the provider is called. Answer %s to run it; any other answer stops it.", action, key, environment, point.point, point.occurrence, FeatureFlagConfirmAnswer), time.Time{})
 				}
 				d.emit(EvFeatureFlagQueued, p)
 			}
 		}
 	}
+}
+
+// nextFeatureFlagRunID numbers the next action after those stored and those this decision has queued already.
+func (d *decider) nextFeatureFlagRunID() string {
+	queued := 0
+	for _, ev := range d.events {
+		if ev.Type == EvFeatureFlagQueued {
+			queued++
+		}
+	}
+	return fmt.Sprintf("FF%d", len(d.s.FeatureFlagRuns)+queued+1)
 }
 
 func (s *State) featureFlagRunFor(idempotency string) *FeatureFlagRun {
@@ -409,10 +421,18 @@ func (d *decider) stopFeatureFlag(run *FeatureFlagRun, answer, reason string) {
 }
 
 // featureFlagHold is the first action holding work that depends on itemID: it waits for dependents and has not
-// succeeded, and either an unpaused provider can still report it or the failure ask it raised is still open.
+// succeeded, and either an unpaused provider can still report it or the failure ask it raised is still open. A
+// reported read of a step still waiting for its exposure holds as well, whatever it reported, since that step's
+// reads raise no ask of their own and its exposure is unconfirmed until the step leaves the wait.
 func (s *State) featureFlagHold(itemID string) *FeatureFlagRun {
 	for _, run := range s.sortedFeatureFlagRuns() {
-		if run.ItemID != itemID || !run.DependentsWait || run.Result != nil && run.Result.Succeeded() {
+		if run.ItemID != itemID || !run.DependentsWait {
+			continue
+		}
+		if run.Result != nil && s.rolloutExposureRetries(run) {
+			return run
+		}
+		if run.Result != nil && run.Result.Succeeded() {
 			continue
 		}
 		if ws := s.Workstreams[run.Workstream]; run.Result == nil && (ws == nil || ws.featureFlagPublisher() == nil || ws.featureFlagPublisher().Paused) {
@@ -552,29 +572,33 @@ func (e *Engine) ReportFeatureFlag(ctx context.Context, actor, requestID, id, pr
 		}
 		result = featureFlagTargetingChecked(provider, result, nil)
 		reported := featureFlagReported{ID: id, Provider: provider, Result: result, ConfirmedBy: by, Refused: refusal}
-		if it := d.s.Items[run.ItemID]; it != nil && result.Succeeded() && result.State == FeatureFlagUnsummarised {
-			reported.StepFlag = d.featureFlagStepFlag(it, run)
+		if it := d.s.Items[run.ItemID]; it != nil && result.Succeeded() && result.State == FeatureFlagUnsummarised && !d.s.rolloutExposureRetries(run) {
+			reported.StepFlag = d.featureFlagStepFlag(it, run, fmt.Sprintf(
+				"feature_flag %s read of %s in %s (%s, %s): exposure %s, because of targeting Metronome did not add. Confirm the step once you have checked exposure yourself.",
+				run.ID, run.Request.Key, run.Request.Environment, run.Point, run.Occurrence, FeatureFlagUnsummarised))
 		}
-		if it := d.s.Items[run.ItemID]; it != nil && !result.Succeeded() {
+		if it := d.s.Items[run.ItemID]; it != nil && !result.Succeeded() && !d.s.rolloutExposureRetries(run) {
 			reported.FailureFlag = d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, fmt.Sprintf(
 				"feature_flag %s %s of %s in %s (%s, %s) failed: %s. It does not run again; answer once you have handled it.", id, run.Request.Action, run.Request.Key, run.Request.Environment, run.Point, run.Occurrence, result.Summary))
 		}
 		d.emit(EvFeatureFlagReported, reported)
+		if run.Request.Action == FeatureFlagCreate && result.Succeeded() {
+			d.fileCreatedFlagCleanup(run)
+		}
 		return nil
 	})
 }
 
-// featureFlagStepFlag returns the one owner confirmation for run's step when a read cannot be summarised as audience
-// and percentage, raising it only if no action of the same step has raised it, so repeats add no ask.
-func (d *decider) featureFlagStepFlag(it *Item, run *FeatureFlagRun) string {
+// featureFlagStepFlag returns the one owner ask for run's step when a read cannot be summarised as audience and
+// percentage, or a re-read still reports another exposure, raising it only if no action of the same step has raised
+// it, so repeats add no ask.
+func (d *decider) featureFlagStepFlag(it *Item, run *FeatureFlagRun, text string) string {
 	for _, other := range d.s.sortedFeatureFlagRuns() {
 		if other.StepFlag != "" && other.Workstream == run.Workstream && other.ItemID == run.ItemID && other.Point == run.Point && other.Occurrence == run.Occurrence {
 			return other.StepFlag
 		}
 	}
-	return d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, fmt.Sprintf(
-		"feature_flag %s read of %s in %s (%s, %s): exposure %s, because of targeting Metronome did not add. Confirm the step once you have checked exposure yourself.",
-		run.ID, run.Request.Key, run.Request.Environment, run.Point, run.Occurrence, FeatureFlagUnsummarised))
+	return d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, text)
 }
 
 func (s *State) applyFeatureFlagRun(e Event) error {
@@ -592,6 +616,7 @@ func (s *State) applyFeatureFlagRun(e Event) error {
 		}
 		s.FeatureFlagRuns[p.ID] = &FeatureFlagRun{ID: p.ID, Workstream: p.Workstream, ItemID: p.ItemID, Point: p.Point, Occurrence: p.Occurrence, Request: p.Request,
 			ConfirmFlag: p.ConfirmFlag, DependentsWait: p.DependentsWait, DeclaredProject: p.DeclaredProject, QueuedBy: e.Actor, QueuedAt: e.At}
+		s.refreshRolloutExposureWake(s.FeatureFlagRuns[p.ID])
 	case EvFeatureFlagReported:
 		var p featureFlagReported
 		if err := json.Unmarshal(e.Data, &p); err != nil {
@@ -603,6 +628,7 @@ func (s *State) applyFeatureFlagRun(e Event) error {
 		}
 		result := p.Result
 		run.Result, run.Provider, run.ConfirmedBy, run.FailureFlag, run.StepFlag, run.Refused, run.ReportedBy, run.ReportedAt = &result, p.Provider, p.ConfirmedBy, p.FailureFlag, p.StepFlag, p.Refused, e.Actor, e.At
+		s.refreshRolloutExposureWake(run)
 		s.updateFeatureFlagRecords(run, e)
 	}
 	return nil

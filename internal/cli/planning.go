@@ -228,6 +228,8 @@ func dependencyStatus(dep briefItemDependency) string {
 	return status
 }
 
+const afterItemsPlanningLine = "after_items: list only the reference of a whole item in the same workstream, as shown on the board, e.g. owner/repo#123; a pull-request number or a slice ID is refused."
+
 func writePlanningText(w io.Writer, p planningBrief) error {
 	var text strings.Builder
 	fmt.Fprintf(&text, "run %s claimed item %s for planning; lease until %s\n", p.Claim.RunID, p.Item.ID, p.Claim.LeaseUntil.Local().Format("3:04PM"))
@@ -352,7 +354,10 @@ func writePlanningText(w io.Writer, p planningBrief) error {
 		fmt.Fprintf(&text, "%s (quoted data):\n", label)
 		quote(sendBack.Reason)
 	}
-	if p.History.SendBackReason != "" && len(p.History.SendBacks) == 0 {
+	if p.History.OwnerGuidance && p.History.SendBackReason != "" {
+		fmt.Fprintln(&text, "owner guidance (quoted data; the owner's answer that lifted the invalid-plan hold):")
+		quote(p.History.SendBackReason)
+	} else if p.History.SendBackReason != "" && len(p.History.SendBacks) == 0 {
 		if p.History.SendBackReasonStale {
 			fmt.Fprintln(&text, "send-back reason (quoted data; source changed since send-back):")
 		} else {
@@ -370,6 +375,7 @@ func writePlanningText(w io.Writer, p planningBrief) error {
 		quote(ask.Answer)
 		fmt.Fprintf(&text, "answered by %s at %s\n", metadata(ask.AnsweredBy), ask.AnsweredAt.Format("2006-01-02T15:04:05Z07:00"))
 	}
+	fmt.Fprintln(&text, afterItemsPlanningLine)
 	fmt.Fprintf(&text, "propose: metronome plan propose %s --run %s --slices FILE\n", p.Item.ID, p.Claim.RunID)
 	_, err := io.WriteString(w, text.String())
 	return err

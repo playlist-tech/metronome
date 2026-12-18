@@ -18,7 +18,7 @@ func TestRepoRenameCLI(t *testing.T) {
 			e.OK("operator", "backlog", "sync", e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "acme/app#1", Title: "Work", Owner: "pat"}}}))
 			original := e.HTTP.Transport
 			calls := 0
-			e.HTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			e.HTTP.Transport = clienv.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Path == "/v1/repos/rename" {
 					calls++
 					var body api.RepoRenameRequest

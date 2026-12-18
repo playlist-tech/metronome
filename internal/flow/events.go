@@ -258,6 +258,7 @@ type flagRaised struct {
 	Ask               AskType                `json:"ask"`
 	Question          string                 `json:"question"`
 	Owner             string                 `json:"owner"`
+	Answerer          Answerer               `json:"answerer,omitempty"`
 	TimeoutAt         time.Time              `json:"timeout_at"`
 }
 
@@ -404,6 +405,10 @@ func (s *State) Apply(e Event) error {
 	if err := s.apply(e); err != nil {
 		return fmt.Errorf("apply %s %s: %w", e.Type, e.ID, err)
 	}
+	switch e.Type {
+	case EvPublisherSet, EvPublisherRemoved, EvItemDropped:
+		s.refreshRolloutExposureWakes()
+	}
 	for _, sl := range s.Slices {
 		if hold := sl.ReviewHold; hold != nil && !sl.onReviewHoldHead(hold.Repo, hold.Number, hold.Head) {
 			sl.ReviewHold = nil
@@ -490,6 +495,10 @@ func (s *State) apply(e Event) error {
 		return s.applyFeatureFlag(e)
 	case EvFeatureFlagQueued, EvFeatureFlagReported:
 		return s.applyFeatureFlagRun(e)
+	case EvRolloutExposureAwaited, EvRolloutExposureReached, EvRolloutExposureOverdue:
+		return s.applyRolloutExposure(e)
+	case EvFeatureFlagCleanupFiled, EvFeatureFlagRolledOut, EvFeatureFlagCleanupAsked, EvFeatureFlagCleanupReady:
+		return s.applyFeatureFlagCleanup(e)
 	case EvFeatureFlagRecorded:
 		return s.applyFeatureFlagRecorded(e)
 	case EvTriageAskRecorded, EvTriageAskCleared:
@@ -500,6 +509,10 @@ func (s *State) apply(e Event) error {
 		return s.applyPromotionFailure(e)
 	case EvTickRequestBound:
 		return nil
+	case EvPlanRefused:
+		return s.applyPlanRefused(e)
+	case EvPlanHeld:
+		return s.applyPlanHeld(e)
 	case EvPlanDecided, EvAmendQueued, EvAmendStarted, EvAmendProposed, EvAmendApproved, EvAmendDeclined, EvAmendParked, EvAmendParkedHeld, EvAmendCancelled:
 		return s.applyAmend(e)
 	case EvActionProposed, EvActionConfirmed, EvActionClosed:
@@ -935,6 +948,7 @@ func (s *State) apply(e Event) error {
 		}
 		it.ProposalSkill = p.Skill
 		it.Proposal, it.Approver = p.Slices, p.Approver
+		it.PlanGuidance = ""
 		it.ProposalDecisions = p.Decisions
 		it.ProposedFeatureFlag = p.FeatureFlag
 		if p.Source == proposalImported {
@@ -1140,6 +1154,7 @@ func (s *State) apply(e Event) error {
 		it.ApprovedRevision = 0
 		it.ProposalSource, it.HandProposer, it.ProposalRunner = "", "", ""
 		it.PlanStalledAt = time.Time{}
+		it.PlanHold, it.InvalidPlanStreak, it.PlanGuidance = nil, 0, ""
 	case EvItemParked, EvItemParkedHeld:
 		it, err := s.itemFor(e.Data)
 		if err != nil {
@@ -1190,7 +1205,7 @@ func (s *State) apply(e Event) error {
 		s.Flags[p.FlagID] = &Flag{
 			UnconfirmedRemote: p.UnconfirmedRemote,
 			ID:                p.FlagID, Subject: p.Subject, Ask: p.Ask, Question: p.Question,
-			Owner: p.Owner, RaisedAt: e.At, TimeoutAt: p.TimeoutAt, CriteriaRevision: p.CriteriaRevision,
+			Owner: p.Owner, Answerer: p.Answerer, RaisedAt: e.At, TimeoutAt: p.TimeoutAt, CriteriaRevision: p.CriteriaRevision,
 		}
 		if _, item := s.waitSubject(p.Subject); item != nil {
 			s.Flags[p.FlagID].itemID = item.ID
@@ -1244,9 +1259,11 @@ func (s *State) apply(e Event) error {
 			return errUnknown("flag", p.FlagID)
 		}
 		f.Closed, f.Outcome, f.Answer = true, "resolved", p.Answer
-		f.closedRevision = e.Seq
+		f.closedRevision, f.closedAt = e.Seq, e.At
 		f.AnsweredBy, f.AnsweredAt = e.Actor, e.At
 		f.resolution = p.Resolution
+		s.refreshRolloutExposureAsk(f.ID)
+		s.liftPlanHold(f, p.Answer, p.Resolution == flagAnswered)
 		if f.Subject.Kind == SubjectSlice {
 			if sl := s.Slices[f.Subject.ID]; sl != nil {
 				sl.reworkStopAnswered(f, p.Resolution == flagAnswered, e.At)
@@ -1300,7 +1317,9 @@ func (s *State) apply(e Event) error {
 			return errUnknown("flag", p.FlagID)
 		}
 		f.Closed, f.Outcome = true, "timed_out"
-		f.closedRevision = e.Seq
+		f.closedRevision, f.closedAt = e.Seq, e.At
+		s.refreshRolloutExposureAsk(f.ID)
+		s.liftPlanHold(f, "", false)
 	case EvWorkstreamReposSet:
 		var p workstreamRepos
 		if err := json.Unmarshal(e.Data, &p); err != nil {
@@ -1368,6 +1387,9 @@ func (s *State) apply(e Event) error {
 		}
 		r.Stage, r.PlanHistory = "plan", s.planHistory(it)
 		it.PlanRunID, it.LastPlanRunID = p.RunID, p.RunID
+		if it.Status == ItemPlanning {
+			it.HoldsPlan = true
+		}
 		it.PlanResume, it.PlanStalledAt = "", time.Time{}
 	case EvSliceClaimed:
 		var p sliceClaimed
@@ -1462,6 +1484,7 @@ func (s *State) apply(e Event) error {
 		if p.Reason == CloseReleased || p.Reason == CloseLeaseExpired {
 			r.GiveUpReason, r.ActNext = redactGiveUpReason(p.GiveUpReason), p.ActNext
 		}
+		s.countInvalidPlanStreak(r, p.Reason)
 		if r.Stage == "deploy" {
 			if err := s.applyDeployRunClosed(r, p.Reason, p.Interrupted); err != nil {
 				return err
