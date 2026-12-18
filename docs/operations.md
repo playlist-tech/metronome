@@ -1475,7 +1475,9 @@ the previous binary did.
 The [readiness report](configuration.md#readiness-report) (`metronome workstream ready NAME`, `GET
 /v1/workstreams/{name}/ready`) only reads state: it adds no event type, writes no event, and a log replays the same
 with or without it. The route needs the same sign-in as other API reads and is not served to anonymous or
-board-session readers. An older binary has no such route, so `metronome workstream ready` against it fails with a
+board-session readers. `GET /v1/board` carries the same cases, without their summaries, on the workstream and on
+each affected card, built from the state the board already reads; it adds no event either, and an older binary's
+board leaves the fields out. An older binary has no such route, so `metronome workstream ready` against it fails with a
 404, and `workstream create` and `workstream set` with release settings or stages print a note that the report is
 unavailable after their change succeeds.
 

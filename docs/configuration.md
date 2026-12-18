@@ -2032,8 +2032,15 @@ problem no_release_path I1: ACME-1 waits for release, unassigned, and the workst
 limits such as `--release N`, print the report after the change is recorded when it lists any case. No
 `workstream set` setting changes dispatchers or runners; `metronome dispatcher add|set|remove` changes those and does
 not print the report, so run `metronome workstream ready` after it. Instance-file dispatchers are not part of the engine's
-state, so the report does not count them as claimants. The board does not show these cases yet; per-card text and
-a workstream header count are planned.
+state, so the report does not count them as claimants.
+
+The board shows the same cases. Each affected card has one line, such as `No next actor: no runner · can act: any
+operator · recovery: metronome dispatcher add default NAME --command REGISTERED_COMMAND --runner RUNNER`, or, for
+deferred work, `Deferred (no runner) by pat until 2026-12-16: Waits for the vendor`. The workstream header shows a
+count, such as `3 cards with no next actor · 1 deferred`, that opens the whole report. The board leaves out each
+case's summary and refreshes with the rest of the board when state changes, so an intentional wait that expires
+shows as a problem once the next event arrives; `metronome workstream ready` always evaluates now. Like the report,
+the board does not count instance-file dispatchers.
 
 ## Feature flag providers
 
