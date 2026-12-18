@@ -630,21 +630,6 @@ merge requirement.
     the board were measured and how many were excluded, by missing or unreadable event. What the board renders from
     it is a change to the board contract in [docs/board-stages.md](docs/board-stages.md) and is Open: ask the
     maintainer.
-  - `GET /v1/board/cycle-times` (Decided 2026-12-18) reports, per workstream, the median of each part of the split
-    over the merged PRs whose merge (`merged_at`) falls in a requested period: `total_seconds`, the seven parts,
-    the two sub-values of fixing failed checks, `review_rounds` and `base_conflicts`. It takes the same `workstream`,
-    `group`, `label` and `archived` parameters as `GET /v1/board`, returns 404 for an unknown workstream, groups by
-    the slice's workstream and lists every workstream the filters keep, by name. `start` and `end` are RFC 3339
-    times; the period includes `start` and excludes `end`, a bound left out leaves that side open, and `start` not
-    before `end` or an unparsable bound is refused with 400. Each workstream carries `counts` (`measured`,
-    `excluded`, and `missing` and `unreadable` by event, under the exclusion rule above) and, when at least one PR
-    was measured, `medians`; an excluded PR is counted in `counts` and never enters a median, and an unmerged PR is
-    in neither. Each value's median is taken on its own over the measured PRs: the middle value for an odd count
-    and the lower of the two middle values for an even count, so every median is a value some PR recorded, in
-    whole seconds or whole counts. The read uses only the period and the log, never the current time, so the same
-    log and period give the same medians at any later time and after replay. It is open to exactly the readers of
-    `/v1/board`: bearer readers, board sessions and anonymous readers when `anonymous_reads` is enabled. Run
-    tokens cannot read it.
 - Recurring findings (Default, not yet built): when the same reviewer-contract finding category appears on
   a second PR in the same repo within 30 days, /learn files a backlog item to add a rule, linter or check
   rather than another fix to the output. The item is `generated` for intent provenance.
@@ -852,6 +837,16 @@ annotation on that subject; clearing writes `flow_wait_cleared` (`subject`). App
 annotation changes, so replay rebuilds the same annotations, and the suppression is a pure function of those
 annotations and the check's time. An event log written before this change replays to the same state; new events
 are forward-only: a binary that predates them fails replay of a log that contains one.
+
+#### after_items references
+
+A slice's `after_items` entry is the reference of a whole item in the same workstream, as shown on the board, for
+example `owner/repo#123`. Plan proposals and amends refuse any other entry with one shared message, so both name the
+same kind: a pull request (a bare number, `#N`, a pull-request URL or an `owner/repo#N` that matches a PR recorded on
+a slice or item), a slice ID or an item ID (with the owning item's reference when that item is in the same workstream),
+or an unknown reference. An item reference, or an ID owned by an item, in another workstream keeps the message `item X
+lists after Y, which is not in this workstream`. The refusal is carried to the next planning claim in `gave up:` and
+`history.give_up_reason` within the existing 500-byte limit; no event type is added and earlier logs replay unchanged.
 
 #### Blocker chains
 

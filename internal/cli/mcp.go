@@ -420,7 +420,7 @@ type planSlice struct {
 	Approvers  []string `json:"approvers,omitempty" jsonschema:"who may approve the PR"`
 	Notes      string   `json:"notes,omitempty" jsonschema:"notes for the runner"`
 	After      []int    `json:"after,omitempty" jsonschema:"1-based positions of slices in this plan that merge first"`
-	AfterItems []string `json:"after_items,omitempty" jsonschema:"refs of items that must be done first"`
+	AfterItems []string `json:"after_items,omitempty" jsonschema:"references of whole items in the same workstream that must be done first, as shown on the board, e.g. owner/repo#123; a pull-request number or a slice ID is refused"`
 	Release    bool     `json:"release,omitempty" jsonschema:"marks a slice whose release later slices need; recorded only for now"`
 }
 

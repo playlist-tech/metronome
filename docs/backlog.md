@@ -73,7 +73,7 @@ passed directly or as `slices` in a [plan object with decisions](runners.md#deci
 | `notes` | string | No | `""` | Planner notes for the implementer, up to 8 KiB of UTF-8; only newline and tab controls are allowed. |
 | `approvers` | array of strings | No | empty | GitHub logins whose reviews count; when empty, anyone's review counts. |
 | `after` | array of integers | No | empty | 1-based positions of other slices in this item's array that must merge first. |
-| `after_items` | array of strings | No | empty | Refs of items that must be done before this slice is claimed. |
+| `after_items` | array of strings | No | empty | References of whole items in the same workstream that must be done before this slice is claimed, as shown on the board, for example `owner/repo#123`. A pull-request number, URL or `owner/repo#N` that names a recorded PR, a slice ID such as `I94.2` and an item ID such as `I94` are refused. |
 | `release` | boolean | No | `false` | Marks a slice that produces something later slices need after it merges. Recorded on the slice only; it has no effect on scheduling. |
 
 Required strings must be nonempty. Dependency positions must be in range, distinct, not refer to the
@@ -87,6 +87,10 @@ operator. An empty restriction permits any valid repository name. Owner approval
 ## Dependencies between items
 
 Use `after` on an item for all its slices, or `after_items` on a slice for an additional prerequisite.
+An `after_items` entry is the reference of a whole item in the same workstream, as shown on the board, for example `owner/repo#123`. A planner proposal or amend that lists anything else is refused, and the refusal names what the entry
+was: a pull request, a slice ID, an item ID or an unknown reference. For a slice ID or item ID held in the same
+workstream it gives the owning item's reference; for a pull request or unknown reference it suggests no item. An
+entry that is an item reference, or an ID owned by an item, in another workstream is refused as not in this workstream.
 For example, a library release and its adoption can be ranked independently:
 
 ```json
