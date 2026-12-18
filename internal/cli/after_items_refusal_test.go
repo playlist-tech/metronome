@@ -15,7 +15,7 @@ const afterItemsGuidance = "after_items: list only the reference of a whole item
 
 func TestPlanningBriefStatesTheAfterItemsForm(t *testing.T) {
 	e := clienv.NewEnv(t)
-	seedPlanning(e)
+	clienv.SeedPlanning(e)
 	out := e.OK("planner", "next", "--stage", "plan", "--runner", "laptop", "--item", "I1")
 	if !strings.Contains(out, "\n"+afterItemsGuidance+"\n") || !strings.Contains(out, afterItemsGuidance+"\npropose: metronome plan propose") {
 		t.Fatal(out)
@@ -26,8 +26,8 @@ func TestUsageAndProposeSchemaStateTheAfterItemsForm(t *testing.T) {
 	if help := clienv.NewEnv(t).OK("pat", "help"); !strings.Contains(help, `REF is the reference of a whole item in the same workstream as shown on the board, e.g. owner/repo#123, not a PR number or slice ID`) {
 		t.Fatal(help)
 	}
-	p := startMCP(t, newBriefEnv(t).Deps(), mcpArgs("agent")...)
-	res, err := p.session.ListTools(context.Background(), nil)
+	p := clienv.StartMCP(t, clienv.NewBriefEnv(t).Deps(), clienv.MCPArgs("agent")...)
+	res, err := p.Session.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,8 +44,8 @@ func TestUsageAndProposeSchemaStateTheAfterItemsForm(t *testing.T) {
 	if want := "references of whole items in the same workstream that must be done first, as shown on the board, e.g. owner/repo#123; a pull-request number or a slice ID is refused"; !strings.Contains(schema, want) {
 		t.Fatal(schema)
 	}
-	if code := p.close(); code != 0 {
-		t.Fatal(code, p.stderr.String())
+	if code := p.Close(); code != 0 {
+		t.Fatal(code, p.Stderr.String())
 	}
 }
 
@@ -71,7 +71,7 @@ func TestRunPlanningCarriesTheAfterItemsRefusalToTheNextClaim(t *testing.T) {
 
 func TestAfterItemsRefusalFitsTheGiveUpReasonLimit(t *testing.T) {
 	e := clienv.NewEnv(t)
-	seedPlanning(e)
+	clienv.SeedPlanning(e)
 	e.OK("operator", "workstream", "set", "default", "--repos", "acme/app")
 	entry := "acme/" + strings.Repeat("r", 190) + "#1"
 	plan := `{"slices":[{"title":"Export CSV","repo":"acme/app","after_items":["` + entry + `"]}]}`

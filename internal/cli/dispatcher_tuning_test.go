@@ -192,7 +192,7 @@ func testStoredDispatcherTunesConcurrency(t *testing.T, reconcileDelay time.Dura
 	// also publishes every_seconds. Changing every in the same set and waiting for the board to report it
 	// proves the loop's tuning holds concurrency 1 before any run finishes and frees a slot.
 	set(flow.DispatcherPatch{Concurrency: new(1), SourcePatch: flow.SourcePatch{Every: new("2m")}}, []string{"R1", "R2", "R3"})
-	waitFor(t, func() bool {
+	clienv.WaitFor(t, func() bool {
 		return client.Get(t.Context(), "/v1/board", &board) == nil && len(configLoops(board)) == 1 && configLoops(board)[0].EverySeconds == 120
 	})
 	if got := submitted(); len(got) != 3 {
