@@ -2106,7 +2106,7 @@ for replanning, not active answers on the board or in MCP; this history retires 
   selection skip it. Ticks and replay raise no second ask and do not lift the hold. An accepted proposal resets the
   streak before it reaches 3; other closes neither add to nor reset it, and a run closed `proposed`, `flagged` or
   `superseded`, or an amend run, never starts the hold. The hold lifts when its ask closes. When the owner answers
-  it, the streak resets to zero and the answer becomes owner guidance: the next planning brief carries it as
+  it, the streak resets to zero and the answer becomes owner guidance, provided the item is still Planning with no proposal; an answer given after a hand proposal made while held lifts the hold and is not stored as guidance. The ask is recorded with the `item_owner` answerer, so only the item owner or an instance operator can answer it, and the answer must pass the same checks as a send-back reason (at most 4000 characters, no control characters other than newline and tab, no run token) or it is refused as `invalid` and the hold stays. The next planning brief carries the guidance as
   `history.send_back_reason` with `history.owner_guidance: true` and `send_back_reason_stale` false, while
   `send_backs` and the item's own `send_back_reason` are unchanged. The guidance stays in every later planning
   brief until a proposal is accepted. A lifted item claims a Plan slot again when it is next claimed, and waits

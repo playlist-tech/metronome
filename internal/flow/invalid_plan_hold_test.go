@@ -392,3 +392,75 @@ func TestLateAnswerToAPlanHoldResumesPlanningInsteadOfParking(t *testing.T) {
 		t.Fatalf("lifted item after reload = %+v", it)
 	}
 }
+
+func TestPlanHoldAskIsAnsweredOnlyByTheItemOwner(t *testing.T) {
+	h := heldHarness(t)
+	ask := h.assertHeld("I1")
+	if ask.Answerer != flow.AnswererItemOwner {
+		t.Fatalf("hold ask answerer = %q, want %q", ask.Answerer, flow.AnswererItemOwner)
+	}
+	for _, actor := range []string{"sam", "planner"} {
+		if _, err := h.eng.ResolveFlag(ctx(), actor, "", ask.ID, "Use acme/app only."); flow.CodeOf(err) != flow.CodeForbidden {
+			t.Fatalf("%s answering the hold ask = %v, want forbidden", actor, err)
+		}
+		h.assertHeld("I1")
+		if it := h.item("I1"); it.PlanGuidance != "" {
+			t.Fatalf("refused answer left guidance %q", it.PlanGuidance)
+		}
+	}
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", ask.ID, "Use acme/app only."))
+	h.assertNotHeld("I1")
+	if it := h.item("I1"); it.PlanGuidance != "Use acme/app only." {
+		t.Fatalf("guidance = %q", it.PlanGuidance)
+	}
+}
+
+func TestPlanHoldAnswerPassesSendBackReasonValidation(t *testing.T) {
+	for _, c := range []struct {
+		name, answer string
+	}{
+		{"too long", strings.Repeat("x", flow.MaxSendBackReasonRunes+1)},
+		{"control character", "drop after_items\x00now"},
+		{"run token", "use token " + flow.RunTokenPrefix + "R1_" + strings.Repeat("a", 43)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := heldHarness(t)
+			ask := h.assertHeld("I1")
+			if _, err := h.eng.ResolveFlag(ctx(), "pat", "", ask.ID, c.answer); flow.CodeOf(err) != flow.CodeInvalid {
+				t.Fatalf("answer %q = %v, want invalid", c.name, err)
+			}
+			h.assertHeld("I1")
+			if it := h.item("I1"); it.PlanGuidance != "" {
+				t.Fatalf("refused answer left guidance %q", it.PlanGuidance)
+			}
+			h.ok(h.eng.ResolveFlag(ctx(), "pat", "", ask.ID, "Use acme/app only.\nKeep it small."))
+			h.assertNotHeld("I1")
+		})
+	}
+}
+
+// An answer given after a hand proposal made while the item was held must not outlive the approval: the brief
+// after a later send-back carries the send-back reason, not the hold answer.
+func TestPlanHoldAnswerAfterAHandProposalIsNotGuidance(t *testing.T) {
+	h := heldHarness(t)
+	ask := h.assertHeld("I1")
+	h.ok(h.eng.ProposePlan(ctx(), "pat", "", "I1", dependencySpecs(nil), "sam"))
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", ask.ID, "Stale hold answer."))
+	if it := h.item("I1"); it.PlanHold != nil {
+		t.Fatalf("item still held after the answer: %+v", it.PlanHold)
+	}
+	if it := h.item("I1"); it.PlanGuidance != "" {
+		t.Fatalf("answer after a hand proposal stored guidance %q", it.PlanGuidance)
+	}
+	h.ok(h.eng.ApprovePlan(ctx(), "sam", "", "I1", nil))
+	h.ok(h.eng.SendBackPlan(ctx(), "pat", "", "I1", "split it smaller"))
+
+	run := h.claimPlanRun()
+	history := h.run(run.id).PlanHistory
+	if history.SendBackReason != "split it smaller" || history.OwnerGuidance {
+		t.Fatalf("brief after the send-back = %q (owner guidance %v), want the send-back reason", history.SendBackReason, history.OwnerGuidance)
+	}
+	if len(history.SendBacks) != 1 || history.SendBacks[0].Reason != "split it smaller" {
+		t.Fatalf("send_backs = %+v", history.SendBacks)
+	}
+}

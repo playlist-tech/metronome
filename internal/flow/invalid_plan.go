@@ -140,6 +140,8 @@ func (d *decider) holdInvalidPlans() {
 		}
 		flagID := d.nextFlagID()
 		d.emit(EvFlagRaised, flagRaised{FlagID: flagID, Subject: Subject{Kind: SubjectItem, ID: it.ID}, Ask: AskAnswer, Owner: owner,
+			// The answer becomes planner guidance, so it is the item owner's to give, as a send-back reason is.
+			Answerer:         AnswererItemOwner,
 			Question:         invalidPlanHoldQuestion(it.ID, it.InvalidPlanStreak+1, r.ID, r.InvalidPlan),
 			CriteriaRevision: it.CriteriaRevision})
 		d.emit(EvPlanHeld, planHeld{ItemID: it.ID, RunID: r.ID, FlagID: flagID, Message: r.InvalidPlan})
@@ -197,7 +199,22 @@ func (s *State) liftPlanHold(f *Flag, answer string, answered bool) {
 	}
 	// Lifting the hold returns the item to planning as if newly started, so it waits for a Plan slot without a stall clock.
 	it.PlanHold, it.InvalidPlanStreak, it.PlanStalledAt = nil, 0, time.Time{}
-	if answered {
+	// Only an item still waiting to be planned takes the answer as guidance. Only plan_proposed clears guidance, so
+	// one stored after a hand proposal (made while held) would outlive the approval and a later send-back, and the
+	// brief would show it in place of the real send-back reason.
+	if answered && it.Status == ItemPlanning && len(it.Proposal) == 0 {
 		it.PlanGuidance = answer
 	}
+}
+
+// checkPlanHoldAnswer holds the answer to an invalid-plan hold ask to what a send-back reason must be: it becomes
+// guidance in the next planning brief, the same slot a send-back reason fills.
+func (s *State) checkPlanHoldAnswer(f *Flag, answer string) error {
+	if f.Subject.Kind != SubjectItem {
+		return nil
+	}
+	if it := s.Items[f.Subject.ID]; it == nil || it.PlanHold == nil || it.PlanHold.FlagID != f.ID {
+		return nil
+	}
+	return validateSendBackReason(answer)
 }
