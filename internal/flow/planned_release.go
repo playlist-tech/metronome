@@ -1024,19 +1024,6 @@ func (d *decider) releaseSlotsTakenNow(ws string) int {
 	return taken
 }
 
-func (d *decider) takeQueuedRolloutSlots(ws string, free int) int {
-	for _, r := range d.s.sortedPlannedReleases() {
-		if free <= 0 {
-			break
-		}
-		if r.Workstream == ws && r.Status == PlannedReleaseRolling && r.Phase == RolloutQueued && !d.rolloutSlotTaken[r.ID] && len(d.s.liveMembers(r)) > 0 {
-			d.takeRolloutSlot(r)
-			free--
-		}
-	}
-	return free
-}
-
 func (d *decider) takeRolloutSlot(r *PlannedRelease) {
 	d.countRolloutSlot(r)
 	d.emit(EvRolloutSlotTaken, releaseRef{ReleaseID: r.ID, Step: r.Step + 1})

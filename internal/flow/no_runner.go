@@ -15,7 +15,7 @@ const (
 	noRunnerDetailWaiters = 20
 )
 
-type executeClaimant struct {
+type stageClaimant struct {
 	runner   string
 	assigned bool
 }
@@ -23,29 +23,10 @@ type executeClaimant struct {
 // NoRunnerFindings never counts capacity against a claimant: a full stage, a dispatcher at its concurrency, a paused
 // dispatcher and WIP limits are waits, not dead ends. fileDispatchers are the workstream's instance-file dispatchers.
 func (s *State) NoRunnerFindings(workstream string, now time.Time, fileDispatchers []DispatcherSpec) []FlowFinding {
-	ws := s.Workstreams[workstream]
-	if ws == nil {
+	if s.Workstreams[workstream] == nil {
 		return nil
 	}
-	dispatchers := 0
-	var claimants []executeClaimant
-	for _, name := range slices.Sorted(maps.Keys(ws.Dispatchers)) {
-		if spec := ws.Dispatchers[name]; spec.Stage == StageExecute {
-			dispatchers++
-			claimants = append(claimants, executeClaimant{runner: spec.Runner, assigned: spec.Assigned})
-		}
-	}
-	for _, spec := range fileDispatchers {
-		if spec.Stage == StageExecute && ws.Dispatchers[spec.Name] == nil {
-			dispatchers++
-			claimants = append(claimants, executeClaimant{runner: spec.Runner, assigned: spec.Assigned})
-		}
-	}
-	for _, checkIn := range s.checkIns {
-		if checkIn.Stage == StageExecute && (checkIn.Workstream == workstream || checkIn.Workstream == "") {
-			claimants = append(claimants, executeClaimant{runner: checkIn.Runner})
-		}
-	}
+	dispatchers, claimants := s.stageClaimants(workstream, StageExecute, fileDispatchers)
 	waiters := map[string][]string{}
 	for _, b := range s.SliceBlockers(workstream) {
 		if b.End == BlockerActionable && b.Kind == BlockerSlice {
@@ -59,7 +40,7 @@ func (s *State) NoRunnerFindings(workstream string, now time.Time, fileDispatche
 			continue
 		}
 		it := s.Items[sl.ItemID]
-		reason := noRunnerReason(it, dispatchers, claimants)
+		reason := stageClaimReason(it, "Execute", dispatchers, claimants)
 		if reason == "" {
 			continue
 		}
@@ -74,12 +55,41 @@ func (s *State) NoRunnerFindings(workstream string, now time.Time, fileDispatche
 	return findings
 }
 
+// stageClaimants lists the stored and instance-file dispatchers of the stage and the runners checked in for it.
+func (s *State) stageClaimants(workstream, stage string, fileDispatchers []DispatcherSpec) (int, []stageClaimant) {
+	ws := s.Workstreams[workstream]
+	dispatchers := 0
+	var claimants []stageClaimant
+	for _, name := range slices.Sorted(maps.Keys(ws.Dispatchers)) {
+		if spec := ws.Dispatchers[name]; spec.Stage == stage {
+			dispatchers++
+			claimants = append(claimants, stageClaimant{runner: spec.Runner, assigned: spec.Assigned})
+		}
+	}
+	for _, spec := range fileDispatchers {
+		if spec.Stage == stage && ws.Dispatchers[spec.Name] == nil {
+			dispatchers++
+			claimants = append(claimants, stageClaimant{runner: spec.Runner, assigned: spec.Assigned})
+		}
+	}
+	for _, checkIn := range s.checkIns {
+		if checkIn.Stage == stage && (checkIn.Workstream == workstream || checkIn.Workstream == "") {
+			claimants = append(claimants, stageClaimant{runner: checkIn.Runner})
+		}
+	}
+	return dispatchers, claimants
+}
+
 func (s *State) noRunnerCandidate(sl *Slice, now time.Time) bool {
+	return s.noRunnerCandidateIgnoringWait(sl, now) && !s.intentionallyWaiting(sl, now)
+}
+
+func (s *State) noRunnerCandidateIgnoringWait(sl *Slice, now time.Time) bool {
 	it := s.Items[sl.ItemID]
 	if it == nil || it.Source == FlowHealthSource || it.Status == ItemDone || it.Status == ItemDropped {
 		return false
 	}
-	if !sl.claimable() || s.heldFromClaim(sl) || s.ReworkStop(sl, now) != "" || s.openAskOn(sl) || s.intentionallyWaiting(sl, now) {
+	if !sl.claimable() || s.heldFromClaim(sl) || s.ReworkStop(sl, now) != "" || s.openAskOn(sl) {
 		return false
 	}
 	_, waiting := s.SliceBlockerOf(sl.ID)
@@ -101,20 +111,20 @@ func (s *State) openAskOn(sl *Slice) bool {
 	return false
 }
 
-func noRunnerReason(it *Item, dispatchers int, claimants []executeClaimant) string {
+func stageClaimReason(it *Item, stage string, dispatchers int, claimants []stageClaimant) string {
 	if a := it.Assignment; a != nil {
-		if slices.ContainsFunc(claimants, func(c executeClaimant) bool { return c.runner == a.Runner }) {
+		if slices.ContainsFunc(claimants, func(c stageClaimant) bool { return c.runner == a.Runner }) {
 			return ""
 		}
-		return fmt.Sprintf("assigned to runner %s, and no Execute dispatcher or checked-in runner is %s", a.Runner, a.Runner)
+		return fmt.Sprintf("assigned to runner %s, and no %s dispatcher or checked-in runner is %s", a.Runner, stage, a.Runner)
 	}
-	if slices.ContainsFunc(claimants, func(c executeClaimant) bool { return !c.assigned }) {
+	if slices.ContainsFunc(claimants, func(c stageClaimant) bool { return !c.assigned }) {
 		return ""
 	}
 	if dispatchers > 0 {
-		return "unassigned, and every Execute dispatcher takes assigned work only"
+		return fmt.Sprintf("unassigned, and every %s dispatcher takes assigned work only", stage)
 	}
-	return "unassigned, and the workstream has no Execute dispatcher"
+	return fmt.Sprintf("unassigned, and the workstream has no %s dispatcher", stage)
 }
 
 func (s *State) noRunnerFinding(it *Item, sl *Slice, reason string, waiters []string) FlowFinding {

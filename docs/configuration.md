@@ -1016,6 +1016,13 @@ for chart checks and image upgrades.
   Set it with `metronome workstream set NAME --release-deploy-auto-run-again true|false`; see
   [Choosing how a failed deploy continues](runners.md#choosing-how-a-failed-deploy-continues). Recording it is
   forward-only, like `slice_gate`.
+  `manual` (default `false`, setting `release.manual`) declares a manual release path: a person finishes the
+  workstream's releases with `metronome release-done ITEM`. It changes only the
+  [readiness report](#readiness-report), which then reports an item waiting for release with no release runner as
+  `manual` rather than as a problem; it routes nothing and refuses no release claim, and `release-done` works the
+  same with it on or off. `release-done` finishes only a `releasing` item: one still `awaiting_release` behind the
+  Release limit first needs a Release slot. It is separate from `finish`, which chooses where a planned release ends. Set it with
+  `metronome workstream set NAME --release-manual true|false`. Recording it is forward-only, like `slice_gate`.
   Four settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
   settings JSON while unset: `finish` (`deploy`, the default, or `release`) says whether items in a planned
   release finish on the item-level path or when their release is signed off; `rollout_person_tiers` (`none`,
@@ -1964,6 +1971,69 @@ shown with its revisit date, until it is replaced or cleared. It does not change
 
 An annotation is recorded as a `flow_wait_annotated` event and cleared with `flow_wait_cleared`; see
 [operations](operations.md#intentional-waits-and-rollback) for rollback.
+
+### Readiness report
+
+A dispatcher can look healthy while work has no viable next actor. The readiness report lists those cases for one
+workstream, on demand, whether or not any flow-health check is on. It only reads: it records no event and changes
+nothing a replay would rebuild.
+
+```sh
+metronome workstream ready default
+metronome workstream ready default --json
+```
+
+Over HTTP it is `GET /v1/workstreams/{name}/ready`, which returns the same structure as `--json` and needs the same
+sign-in as other API reads. It reports three kinds of case:
+
+| Kind | Reported when |
+|---|---|
+| `no_runner` | A queued or parked slice that nothing gates and that no stored Execute dispatcher or checked-in Execute runner would claim, under the [no runner](#no-runner) rules, including an item assigned to a runner nothing names |
+| `submitted_no_pr` | A slice in `submitted` with no recorded PR, at any age, whether or not [submitted with no PR](#submitted-with-no-pr) is on |
+| `no_release_path` | An item waiting for release, with no open release run or ask, that no stored Release dispatcher or checked-in Release runner could claim, in a workstream that does not set `release.manual` |
+
+Each case gives:
+
+- **Status**: `problem`; `deferred`, when the slice or its item carries an [intentional wait](#intentional-waits)
+  whose revisit date is still ahead, shown with its reason, who set it and the revisit date; or `manual`, for a
+  `no_release_path` item in a workstream that sets `release.manual`.
+- **Who can act**: the item owner, the recorded approver, each workstream owner by name, an operator, or the
+  runner the item is assigned to.
+- **Recovery**: one step, for example `metronome dispatcher add default NAME --command REGISTERED_COMMAND --runner
+  RUNNER` (with `--stage release` for a release, and `--runner R --assigned` for an item assigned to R), `open a pull
+  request from branch B in OWNER/NAME; metronome github poll records it on slice S`, or, on a manual release path,
+  `metronome release-done I1` for a `releasing` item whose slices have all merged. For a `releasing` item with a
+  slice that has not merged, which `release-done` refuses, the step is merging that slice's PR (`metronome github
+  poll` records the merge) and then `metronome release-done I1`. `release-done` refuses an item still
+  `awaiting_release`, so for one queued behind the Release limit the step is `metronome workstream set default
+  --release N` and then `metronome release-done I2` once it is releasing and its slices have merged. N counts the
+  slots in use plus every claimant served before the item when the limit is raised: woken releases without a slot,
+  queued rollouts, and items awaiting release or executing items that want a slot ranked ahead of it. Finishing a
+  releasing item frees a slot too. A workstream owner can add a dispatcher or raise the limit without operator
+  help; `release-done` is for the item owner, the recorded approver or an operator, as **Who can act** lists.
+- **Waiting behind**: how many slices wait on it along their [blocker chains](#blocker-chains).
+- **Alert**: whether the matching flow-health check is on (for `submitted_no_pr`, with a threshold; `--json` sets
+  `no_threshold` when it is on without one) and the workstream has a valid
+  [notification target](intake.md#watcher-notifications) that fires on new findings. When a case is not covered the
+  text names every cause, such as both a missing threshold and a missing target. No check covers `no_release_path`.
+
+For example:
+
+```text
+workstream default ready: 1 with no next actor, 0 deferred, 0 manual
+problem no_release_path I1: ACME-1 waits for release, unassigned, and the workstream has no Release dispatcher, and the workstream declares no manual release path
+  who can act: workstream owner pat, operator
+  recovery: metronome dispatcher add default NAME --stage release --command REGISTERED_COMMAND --runner RUNNER
+  waiting behind: 0
+  alert: not covered: no flow-health check covers this case; no valid notification target
+```
+
+`metronome workstream create`, and `metronome workstream set` with `--release-*` settings, `--stages` or stage
+limits such as `--release N`, print the report after the change is recorded when it lists any case. No
+`workstream set` setting changes dispatchers or runners; `metronome dispatcher add|set|remove` changes those and does
+not print the report, so run `metronome workstream ready` after it. Instance-file dispatchers are not part of the engine's
+state, so the report does not count them as claimants. The board does not show these cases yet; per-card text and
+a workstream header count are planned.
 
 ## Feature flag providers
 
