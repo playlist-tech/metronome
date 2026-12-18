@@ -446,6 +446,7 @@ func renameFieldClassification() map[string]string {
 			State.FeatureFlagRuns{value}{struct} FeatureFlagRun.Request{struct} FeatureFlagRun.Result{struct} FeatureFlagRequest.Change{struct}
 			FeatureFlagRequest.Key FeatureFlagRequest.Project FeatureFlagRequest.Variations[] FeatureFlagChangeSpec.Audience FeatureFlagChangeSpec.Group FeatureFlagChangeSpec.Variation
 			FeatureFlagResult.Summary FeatureFlagResult.State FeatureFlagResult.Link FeatureFlagResult.Evidence[] FeatureFlagRun.Refused
+			FeatureFlagCleanup.Ready
 			Item.FeatureFlag{struct} Item.ProposedFeatureFlag{struct} PlannedRelease.FeatureFlag{struct} FeatureFlagDeclaration.Key FeatureFlagDeclaration.Project
 			FeatureFlagRecord.Key FeatureFlagRecord.Project FeatureFlagRecord.State FeatureFlagRecord.Link
 		`,
@@ -575,6 +576,7 @@ func renameFieldClassification() map[string]string {
 			State.itemStages{key} State.sliceStages{key} stageMark.Stage Workstream.flowHealthHeld{key} Workstream.flowHealthHeld{value}{struct} flowHold.ItemID
 			Slice.FeatureFlagHold State.FeatureFlagRuns{key} FeatureFlagRun.ID FeatureFlagRun.Workstream FeatureFlagRun.ItemID FeatureFlagRun.Point FeatureFlagRun.Occurrence
 			FeatureFlagRun.ConfirmFlag FeatureFlagRun.ConfirmedBy FeatureFlagRun.FailureFlag FeatureFlagRun.StepFlag FeatureFlagRun.Provider FeatureFlagRun.QueuedBy FeatureFlagRun.ReportedBy
+			FeatureFlagRun.Cleanup{struct} FeatureFlagCleanup.ItemID FeatureFlagCleanup.ReleaseID FeatureFlagCleanup.RolledOutBy FeatureFlagCleanup.DroppedAsk
 			FeatureFlagRequest.Action FeatureFlagRequest.Environment FeatureFlagRequest.IdempotencyKey FeatureFlagResult.Action FeatureFlagResult.Verdict FeatureFlagResult.Targeting
 			FeatureFlagDeclaration.Owner FeatureFlagRecord.Owner FeatureFlagRecord.RecordedBy FeatureFlagRecord.UpdatedBy FeatureFlagRecord.Action
 			State.itemMoves{key} State.sliceMoves{key} statusMark.Status

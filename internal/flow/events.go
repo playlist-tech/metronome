@@ -490,6 +490,8 @@ func (s *State) apply(e Event) error {
 		return s.applyFeatureFlag(e)
 	case EvFeatureFlagQueued, EvFeatureFlagReported:
 		return s.applyFeatureFlagRun(e)
+	case EvFeatureFlagCleanupFiled, EvFeatureFlagRolledOut, EvFeatureFlagCleanupAsked, EvFeatureFlagCleanupReady:
+		return s.applyFeatureFlagCleanup(e)
 	case EvFeatureFlagRecorded:
 		return s.applyFeatureFlagRecorded(e)
 	case EvTriageAskRecorded, EvTriageAskCleared:
