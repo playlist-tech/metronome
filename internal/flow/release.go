@@ -297,14 +297,20 @@ func errorMessage(err error) string {
 }
 
 func (d *decider) wantsReleaseSlot(it *Item) bool {
-	if it.Status != ItemExecuting || d.holdsReleaseSlot(it) {
+	return !d.heldReleaseSlots[it.ID] && d.s.wantsReleaseSlot(it)
+}
+
+// wantsReleaseSlot reports whether an executing item that holds no Release slot competes for one: a slice release is
+// pending, or an approved slice can merge only while the item holds a slot.
+func (s *State) wantsReleaseSlot(it *Item) bool {
+	if it.Status != ItemExecuting || it.HoldsRelease {
 		return false
 	}
-	if len(d.s.pendingSliceReleases(it)) > 0 {
+	if len(s.pendingSliceReleases(it)) > 0 {
 		return true
 	}
-	for _, sl := range d.s.itemSlices(it.ID) {
-		if sl.Status == SliceApproved && d.mergeNeedsReleaseSlot(sl, it) {
+	for _, sl := range s.itemSlices(it.ID) {
+		if sl.Status == SliceApproved && s.mergeNeedsReleaseSlot(sl, it) {
 			return true
 		}
 	}

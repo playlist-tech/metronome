@@ -277,11 +277,16 @@ func (r readinessRun) noReleasePath() []ReadinessCase {
 }
 
 // releaseLimitFor is the Release limit that gives an item awaiting release a slot: every slot in use stays taken and
-// each item awaiting release that is ranked ahead of it, as Release slots are filled, takes one first.
+// each item ranked at or ahead of it that competes for a slot as Release slots are filled takes one first. Those are
+// the items awaiting release and the executing items that want a slot for a pending slice release or a slice merge
+// under the slice gate.
 func (r readinessRun) releaseLimitFor(it *Item) int {
 	taken := max(r.ws.Limits().Release, r.s.StageUsage(r.ws.Name).Release)
 	for _, w := range r.s.itemsIn(r.ws.Name) {
-		if w.Status == ItemAwaitingRelease && !r.s.finishesWithRelease(w) && (w.Rank < it.Rank || (w.Rank == it.Rank && w.ID <= it.ID)) {
+		if w.Rank > it.Rank || (w.Rank == it.Rank && w.ID > it.ID) {
+			continue
+		}
+		if (w.Status == ItemAwaitingRelease && !r.s.finishesWithRelease(w)) || r.s.wantsReleaseSlot(w) {
 			taken++
 		}
 	}

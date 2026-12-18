@@ -402,3 +402,40 @@ func TestASecondOwnerFollowsTheManualReleaseStepForAnItemAwaitingRelease(t *test
 		t.Fatalf("release-done left I2 %s", it.Status)
 	}
 }
+
+// Under the slice gate an executing item that wants a Release slot competes with items awaiting release as slots are
+// filled, so the reported limit counts it when it is ranked ahead: following the step gives the slot to the item it
+// was reported for, not only to the executing item ahead of it.
+func TestTheManualReleaseStepCountsAnExecutingItemAheadThatWantsAReleaseSlot(t *testing.T) {
+	h := gateHarness(t)
+	h.ok(h.eng.AddOwner(ctx(), "operator", "", "default", "kim"))
+	h.backlog(3)
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialLimits{Release: intp(1)}))
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{SliceGate: new(true)}))
+	h.planGated("I2", 2, []flow.SliceSpec{{Title: "other", Repo: "acme/app", Approvers: []string{"rev"}}})
+	h.approveNext("I2.1", 21)
+	h.ok(h.eng.PRMerged(ctx(), "github", "", "I2.1", "pat"))
+	h.planGated("I1", 0, gateChain(true, false))
+	h.approveNext("I1.1", 11)
+	h.planGated("I3", 2, []flow.SliceSpec{{Title: "third", Repo: "acme/app", Approvers: []string{"rev"}}})
+	h.approveNext("I3.1", 31)
+	h.ok(h.eng.PRMerged(ctx(), "github", "", "I3.1", "pat"))
+	if i1, i2, i3 := h.item("I1"), h.item("I2"), h.item("I3"); i1.Status != flow.ItemExecuting || i1.HoldsRelease || !i2.HoldsRelease || i3.Status != flow.ItemAwaitingRelease || i1.Rank >= i3.Rank {
+		t.Fatalf("I1 = %+v, I2 = %+v, I3 = %+v; want I1 executing ahead of I3 and waiting for the slot I2 holds, I3 awaiting release", i1, i2, i3)
+	}
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{Manual: new(true)}))
+
+	c := readinessItemCase(t, h.readiness(), flow.ReadinessNoReleasePath, "I3")
+	want := "metronome workstream set default --release 3 gives it a Release slot (finishing a releasing item with metronome release-done frees one too); once it is releasing and its slices have merged, metronome release-done I3"
+	if c.Recovery != want {
+		t.Fatalf("recovery = %q, want %q", c.Recovery, want)
+	}
+	limit, err := strconv.Atoi(strings.Fields(c.Recovery)[5])
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "kim", "", "default", flow.PartialLimits{Release: &limit}))
+	if i1, i3 := h.item("I1"), h.item("I3"); !i1.HoldsRelease || i3.Status != flow.ItemReleasing {
+		t.Fatalf("after the owner's step I1 holds a slot %v and I3 = %s; want both slotted and I3 releasing", i1.HoldsRelease, i3.Status)
+	}
+}
