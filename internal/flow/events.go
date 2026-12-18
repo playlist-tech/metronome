@@ -1243,6 +1243,7 @@ func (s *State) apply(e Event) error {
 		f.closedRevision = e.Seq
 		f.AnsweredBy, f.AnsweredAt = e.Actor, e.At
 		f.resolution = p.Resolution
+		s.refreshRolloutExposureAsk(f.ID)
 		if f.Subject.Kind == SubjectSlice {
 			if sl := s.Slices[f.Subject.ID]; sl != nil {
 				sl.reworkStopAnswered(f, p.Resolution == flagAnswered, e.At)

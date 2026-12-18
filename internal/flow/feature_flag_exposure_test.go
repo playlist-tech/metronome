@@ -20,6 +20,11 @@ func startExposureRollout(t *testing.T, wait bool, beforeStart ...func(h *harnes
 	if wait {
 		settings.ExposureWait = new(true)
 	}
+	return startExposureRolloutWith(t, settings, beforeStart...)
+}
+
+func startExposureRolloutWith(t *testing.T, settings flow.PartialFeatureFlagSettings, beforeStart ...func(h *harness)) *exposureRollout {
+	t.Helper()
 	x := &exposureRollout{featureFlagProvider: newFeatureFlagProvider(t, settings), fake: newFakeFeatureFlags(flow.FeatureFlagActions...)}
 	h := x.h
 	h.backlog(1)
@@ -528,5 +533,154 @@ func TestRolloutExposureUnsummarisedReadAsksTheReleaseOwnerOnceWithoutWaitingFor
 	h.ok(h.eng.Tick(ctx()))
 	if r := h.release("REL1"); r.Phase != flow.RolloutObserving {
 		t.Fatalf("release = %s, want observing after the owner advanced", r.Phase)
+	}
+}
+
+// wantNewExposureAsk ticks and returns the deadline ask the release now waits on, which must differ from old.
+func (x *exposureRollout) wantNewExposureAsk(old, context string) flow.Flag {
+	x.t.Helper()
+	x.wantWaiting(context)
+	id := x.h.release("REL1").ExposureFlag
+	if id == "" || id == old {
+		x.t.Fatalf("%s: release ask = %q, want an ask other than %q", context, id, old)
+	}
+	for _, f := range rolloutExposureAsks(x.h) {
+		if f.ID == id && !f.Closed {
+			return f
+		}
+	}
+	x.t.Fatalf("%s: ask %s is not open: %+v", context, id, rolloutExposureAsks(x.h))
+	return flow.Flag{}
+}
+
+func TestRolloutExposureUnsummarisedReadAnsweredWaitIsAskedAgainLater(t *testing.T) {
+	x := startExposureRollout(t, true)
+	h := x.h
+	x.fake.states["new-checkout"] = "internal"
+	x.fake.foreign["new-checkout"] = true
+	x.runReads()
+	x.wantWaiting("after an unsummarised read")
+	ask := rolloutExposureAsks(h)[0]
+	h.ok(h.eng.ResolveFlag(ctx(), "grace", "", ask.ID, "wait"))
+	h.ok(h.eng.Tick(ctx()))
+	answered := h.clock.Now()
+	if r := h.release("REL1"); r.Phase != flow.RolloutExposure || !r.WakeAt.Equal(answered.Add(time.Hour)) {
+		t.Fatalf("release = %s wake %s, want waiting with a next check an hour after the answer", r.Phase, r.WakeAt)
+	}
+	if view, _ := h.boardRelease("REL1"); !strings.Contains(view.Status.Line, "next check "+answered.Add(time.Hour).UTC().Format("2006-01-02 15:04 UTC")) {
+		t.Fatalf("board status = %+v, want the next check shown", view.Status)
+	}
+	h.clock.advance(30 * time.Minute)
+	x.wantWaiting("before the next check")
+	if len(rolloutExposureAsks(h)) != 1 || h.openFlags() != 0 || len(x.runs()) != 1 {
+		t.Fatalf("asks = %+v with %d open, want no ask yet and no re-read", rolloutExposureAsks(h), h.openFlags())
+	}
+	h.eng = h.reload()
+	h.clock.advance(30 * time.Minute)
+	second := x.wantNewExposureAsk(ask.ID, "at the next check")
+	if second.Owner != "grace" || len(rolloutExposureAsks(h)) != 2 || h.openFlags() != 1 {
+		t.Fatalf("second ask = %+v, asks = %d, open = %d, want one new open ask to the release owner", second, len(rolloutExposureAsks(h)), h.openFlags())
+	}
+	h.clock.advance(time.Hour)
+	x.wantWaiting("while the second ask is open")
+	if len(rolloutExposureAsks(h)) != 2 {
+		t.Fatalf("asks = %d, want no ask while one is open", len(rolloutExposureAsks(h)))
+	}
+	h.ok(h.eng.ResolveFlag(ctx(), "grace", "", second.ID, "keep waiting"))
+	h.ok(h.eng.Tick(ctx()))
+	h.clock.advance(time.Hour)
+	x.wantNewExposureAsk(second.ID, "an hour after the second ask was answered")
+	if len(rolloutExposureAsks(h)) != 3 || h.openFlags() != 1 {
+		t.Fatalf("asks = %d with %d open, want a third ask only after the second was answered", len(rolloutExposureAsks(h)), h.openFlags())
+	}
+}
+
+func TestRolloutExposureAdvanceOrRollbackNeedsTheReleaseOwnerOrAnOperator(t *testing.T) {
+	for _, answer := range []string{"advance", "roll back"} {
+		t.Run(answer, func(t *testing.T) {
+			x, ask := timeOutExposureRollout(t)
+			h := x.h
+			h.ok(h.eng.ResolveFlag(ctx(), "owner", "", ask.ID, answer))
+			h.ok(h.eng.Tick(ctx()))
+			r := h.release("REL1")
+			if r.Phase != flow.RolloutExposure || len(r.Results) != 0 {
+				t.Fatalf("release = %s results %+v, want still waiting after a contributor answered %q", r.Phase, r.Results, answer)
+			}
+			second := x.wantNewExposureAsk(ask.ID, "after an answer from someone who is not the release owner")
+			if !strings.Contains(second.Question, "owner answered") || !strings.Contains(second.Question, "only release owner grace or an instance operator") {
+				t.Fatalf("second ask = %q, want it to say why the answer did not count", second.Question)
+			}
+			h.eng = h.reload()
+			x.wantWaiting("after replay")
+			h.ok(h.eng.ResolveFlag(ctx(), "operator", "", second.ID, answer))
+			h.ok(h.eng.Tick(ctx()))
+			want := flow.RolloutObserving
+			if answer != "advance" {
+				want = flow.RolloutPaused
+			}
+			if r := h.release("REL1"); r.Phase != want {
+				t.Fatalf("release = %s, want %s once an operator answered %q", r.Phase, want, answer)
+			}
+		})
+	}
+	t.Run("the release owner", func(t *testing.T) {
+		x, ask := timeOutExposureRollout(t)
+		x.h.ok(x.h.eng.ResolveFlag(ctx(), "grace", "", ask.ID, "advance"))
+		x.h.ok(x.h.eng.Tick(ctx()))
+		if r := x.h.release("REL1"); r.Phase != flow.RolloutObserving {
+			t.Fatalf("release = %s, want observing after the release owner advanced", r.Phase)
+		}
+	})
+}
+
+func TestRolloutExposureReadStoppedByADeclinedConfirmIsNotReadAgain(t *testing.T) {
+	x := startExposureRolloutWith(t, flow.PartialFeatureFlagSettings{ExposureWait: new(true),
+		Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtRolloutStep), Environments: &[]string{"production"}, Confirm: new(true)}})
+	h := x.h
+	var confirm flow.Flag
+	for _, f := range h.engFlags() {
+		if strings.Contains(f.Question, "Confirm feature_flag read") {
+			confirm = f
+		}
+	}
+	if confirm.ID == "" || confirm.Closed {
+		t.Fatalf("flags = %+v, want the open confirm ask of the step's read", h.engFlags())
+	}
+	h.ok(h.eng.ResolveFlag(ctx(), "owner", "", confirm.ID, "no"))
+	x.runReads()
+	x.wantWaiting("after the owner declined the read")
+	run := x.runs()["FF1"]
+	if run.Result == nil || run.Result.Succeeded() || !strings.Contains(run.Result.Summary, "declined by owner") {
+		t.Fatalf("FF1 = %+v, want it stopped by the declined confirmation", run)
+	}
+	// A declined read goes straight to the deadline ask, without waiting for the deadline.
+	ask := rolloutExposureAsks(h)
+	if len(ask) != 1 || !strings.Contains(ask[0].Question, "declined by owner") {
+		t.Fatalf("asks = %+v, want the one deadline ask naming the decline", ask)
+	}
+	confirms := func() int {
+		n := 0
+		for _, f := range h.engFlags() {
+			if strings.Contains(f.Question, "Confirm feature_flag read") {
+				n++
+			}
+		}
+		return n
+	}
+	for range 6 {
+		h.clock.advance(30 * time.Minute)
+		x.wantWaiting("after the decline")
+		x.runReads()
+	}
+	if len(x.runs()) != 1 || confirms() != 1 {
+		t.Fatalf("runs = %d, confirm asks = %d, want the declined read neither queued again nor confirmed again", len(x.runs()), confirms())
+	}
+	if r := h.release("REL1"); r.Phase != flow.RolloutExposure {
+		t.Fatalf("release = %s, want it waiting for the owner", r.Phase)
+	}
+	h.eng = h.reload()
+	x.wantWaiting("after replay")
+	if len(x.runs()) != 1 {
+		t.Fatalf("runs = %d after replay", len(x.runs()))
 	}
 }

@@ -5224,12 +5224,21 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
     changes), a tick raises one decide ask to the release owner, on the release's lead item, recorded by
     `rollout_exposure_overdue` with the ask's `flag_id` and shown as the release's `exposure_flag`. It names each
     environment's latest read and what it reported, or that no read is queued, and offers three answers: `wait`
-    keeps the step waiting and reading again, with no further ask; `advance` starts the step's observation window
+    keeps the step waiting and reading again; `advance` starts the step's observation window
     without a matching read; `rollback` (also `roll back`) records the step failed and pauses the rollout, so the
-    owner applies the plan's `rollback` or resumes. Any other answer, or the ask closing without one, keeps waiting.
-    Repeats add no ask. A read that reports the audience starts the window and closes the ask if still open.
+    owner applies the plan's `rollback` or resumes. `advance` and `rollback` count only from the release owner or an
+    instance operator, as for advancing or resuming a rollout; from anyone else they are treated as `wait` and the
+    ask is raised again at once, saying so. Any other answer, or the ask closing without one, keeps waiting. At most
+    one ask is open at a time. A read that is read again moves the step by itself, but when none is due (a read that
+    cannot be summarised, or was stopped because its `read.confirm` ask was declined or closed) the closed ask is
+    raised again one hour after it closed, or after the latest read still waiting to report was queued, so a waiting
+    step always has an open ask or a next check. A read that reports the audience starts the window and closes the
+    ask if still open.
+  - Declined read: a read stopped because its `read.confirm` ask was declined or closed without an answer is not
+    queued again, since that would override the refusal; the owner is asked as soon as it reports.
   - Wake: while the step waits, its release's `wake_at` is the next time a tick acts on it (the earliest re-read
-    due and, until the ask is raised, the deadline), and the board shows it as `next check`.
+    due, the deadline until the ask is raised, and once the ask is closed while no read is due, the next ask), and the
+    board shows it as `next check`.
   - Off: turning the option off starts a waiting step's window at the next tick. Resuming a paused step restarts its
     window directly. With the option off, steps keep their timer and none of these events is written. All three
     events are forward-only.

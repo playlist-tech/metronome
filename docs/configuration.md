@@ -2022,9 +2022,12 @@ five minutes after it reported, doubling with each retry up to an hour. A failed
 step raises no ask of its own. One hour after the step started waiting, or as soon as a read cannot be summarised,
 Metronome raises one ask to the release owner naming each environment's latest read and what it reported. Answer
 `wait` to keep waiting and reading, `advance` to start the step's observation window without a matching read, or
-`rollback` to record the step failed and pause the rollout so the plan's `rollback` can be applied; repeats add no
-ask. While the step waits, the release's `wake_at` is the next re-read or the deadline, and the board shows it as
-`next check`. Turning the option off starts a waiting step's window at the next tick.
+`rollback` to record the step failed and pause the rollout so the plan's `rollback` can be applied. `advance` and
+`rollback` count only from the release owner or an instance operator; from anyone else they are treated as `wait`
+and the ask is raised again at once. Only one ask is open at a time; when no re-read is due (a read that cannot be
+summarised, or that was stopped because its `read.confirm` ask was declined or closed, which is never read again)
+and the ask was answered `wait` or closed, the ask is raised again an hour later. While the step waits, the
+release's `wake_at` is the next re-read, the deadline or the next ask, and the board shows it as `next check`. Turning the option off starts a waiting step's window at the next tick.
 
 `feature_flag.create.enabled` cannot be turned on yet: every flag Metronome creates must come with a cleanup item,
 and that cleanup rule is not in place. An action the workstream has left off, an environment it has not listed, a

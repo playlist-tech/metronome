@@ -134,12 +134,20 @@ func (s *State) rolloutExposureReached(r *PlannedRelease) bool {
 }
 
 // rolloutExposureRereads is true when run, the latest read of a waiting step, has reported and can be read again:
-// it failed, or reported done with another exposure. An unsummarised read has raised the step's ask instead.
-func rolloutExposureRereads(run *FeatureFlagRun, audience string) bool {
-	if run.Result == nil {
+// it failed, or reported done with another exposure. An unsummarised read has raised the step's ask instead, and a
+// read stopped because its confirmation was declined or closed is not read again, which would override the refusal.
+func (s *State) rolloutExposureRereads(run *FeatureFlagRun, audience string) bool {
+	if run.Result == nil || s.rolloutExposureStopped(run) {
 		return false
 	}
 	return !run.Result.Succeeded() || run.Result.State != FeatureFlagUnsummarised && !exposureMatches(run.Result.State, audience)
+}
+
+// rolloutExposureStopped is true when run did not run because its read.confirm ask was declined or closed without
+// an answer.
+func (s *State) rolloutExposureStopped(run *FeatureFlagRun) bool {
+	_, stopped, _ := s.featureFlagConfirmation(run)
+	return run.Result != nil && stopped != ""
 }
 
 // rereadRolloutExposure queues a read for each environment of the workstream's read that has no read of r's step,
@@ -166,7 +174,7 @@ func (d *decider) rereadRolloutExposure(r *PlannedRelease) {
 				Request: FeatureFlagRequest{Action: FeatureFlagRead, IdempotencyKey: key, Key: r.Rollout.Flag, Environment: environment}}
 		} else {
 			run := runs[len(runs)-1]
-			if !rolloutExposureRereads(run, r.step().Audience) || d.now.Before(run.ReportedAt.Add(rolloutExposureBackoff(len(runs)))) ||
+			if !d.s.rolloutExposureRereads(run, r.step().Audience) || d.now.Before(run.ReportedAt.Add(rolloutExposureBackoff(len(runs)))) ||
 				d.s.Items[run.ItemID] == nil || d.s.featureFlagItemDropped(run) {
 				continue
 			}
@@ -184,10 +192,19 @@ func (d *decider) rereadRolloutExposure(r *PlannedRelease) {
 
 // tickRolloutExposure moves a step still waiting for its exposure: it acts on the owner's answer to the step's
 // deadline ask, reads again where a read is missing or due, and raises that ask once the deadline passes or a read
-// cannot be summarised.
+// cannot be read again. An ask the owner answered wait, or that closed without an answer, is raised again one
+// deadline later when no read is due, so a step never waits with neither an open ask nor a next check.
 func (d *decider) tickRolloutExposure(r *PlannedRelease) {
-	if f := d.s.Flags[r.ExposureFlag]; f != nil && f.Closed && f.resolution == flagAnswered {
-		switch rolloutExposureAnswer(f.Answer) {
+	prefix := ""
+	f := d.s.Flags[r.ExposureFlag]
+	if f != nil && f.Closed && f.resolution == flagAnswered {
+		answer := rolloutExposureAnswer(f.Answer)
+		if answer != RolloutExposureWait && d.s.checkReleaseOwner(r, d.cfg, f.AnsweredBy) != nil {
+			// Any contributor can answer the ask, but advancing or rolling back a release is the owner's or an operator's.
+			prefix = fmt.Sprintf("%s answered %s, but only release owner %s or an instance operator can advance or roll back release %s, so the step keeps waiting. ", f.AnsweredBy, answer, r.Owner, r.ID)
+			answer = RolloutExposureWait
+		}
+		switch answer {
 		case RolloutExposureAdvance:
 			d.emit(EvRolloutExposureReached, rolloutExposureEvent{ReleaseID: r.ID, Step: r.Step + 1})
 			return
@@ -200,22 +217,51 @@ func (d *decider) tickRolloutExposure(r *PlannedRelease) {
 		}
 	}
 	d.rereadRolloutExposure(r)
-	if r.ExposureFlag != "" || d.now.Before(r.ExposureSince.Add(rolloutExposureDeadline)) && !d.s.rolloutExposureUnsummarised(r) {
+	switch {
+	case f != nil && f.Closed:
+		if prefix == "" {
+			if at := d.s.rolloutExposureReaskAt(r); at.IsZero() || d.now.Before(at) {
+				return
+			}
+		}
+	case r.ExposureFlag != "":
+		return
+	case d.now.Before(r.ExposureSince.Add(rolloutExposureDeadline)) && !d.s.rolloutExposureUnreadable(r):
 		return
 	}
 	lead := d.s.releaseLead(r)
 	if lead == nil {
 		return
 	}
-	flag := d.raiseFlag(Subject{Kind: SubjectItem, ID: lead.ID}, AskDecide, r.Owner, d.s.rolloutExposureOverdueQuestion(r))
+	flag := d.raiseFlag(Subject{Kind: SubjectItem, ID: lead.ID}, AskDecide, r.Owner, prefix+d.s.rolloutExposureOverdueQuestion(r))
 	d.emit(EvRolloutExposureOverdue, rolloutExposureEvent{ReleaseID: r.ID, Step: r.Step + 1, FlagID: flag})
 }
 
-// rolloutExposureUnsummarised is true when an environment's latest read of r's step cannot be summarised, which no
-// re-read changes, so the owner is asked without waiting for the deadline.
-func (s *State) rolloutExposureUnsummarised(r *PlannedRelease) bool {
+// rolloutExposureReaskAt is when r's closed deadline ask is raised again: one deadline after it closed or after
+// the latest read still waiting to report was queued, and only while no read is due, since a read that is read again
+// moves the step by itself. It is zero when the ask is open
+// or a read is due.
+func (s *State) rolloutExposureReaskAt(r *PlannedRelease) time.Time {
+	f := s.Flags[r.ExposureFlag]
+	if f == nil || !f.Closed || !s.rolloutExposureRereadWake(r).IsZero() {
+		return time.Time{}
+	}
+	since := f.AnsweredAt
 	for _, runs := range s.rolloutExposureReads(r) {
-		if run := runs[len(runs)-1]; run.Result != nil && run.Result.Succeeded() && run.Result.State == FeatureFlagUnsummarised {
+		if run := runs[len(runs)-1]; run.Result == nil && run.QueuedAt.After(since) {
+			since = run.QueuedAt
+		}
+	}
+	return since.Add(rolloutExposureDeadline)
+}
+
+// rolloutExposureUnreadable is true when an environment's latest read of r's step cannot be read again to change its
+// answer: it cannot be summarised, or its confirmation was declined or closed. The owner is asked without waiting
+// for the deadline.
+func (s *State) rolloutExposureUnreadable(r *PlannedRelease) bool {
+	for _, runs := range s.rolloutExposureReads(r) {
+		run := runs[len(runs)-1]
+		if s.rolloutExposureStopped(run) || run.Result != nil && run.Result.Succeeded() && run.Result.State == FeatureFlagUnsummarised {
 			return true
 		}
 	}
@@ -281,24 +327,45 @@ func (s *State) rolloutExposureRetries(run *FeatureFlagRun) bool {
 	return r != nil && r.Status == PlannedReleaseRolling && r.Phase == RolloutExposure && run.Occurrence == fmt.Sprintf("step-%d", r.Step+1)
 }
 
-// rolloutExposureWake is when a waiting step is next acted on: the earliest re-read due and, until its ask is raised,
-// the deadline.
-func (s *State) rolloutExposureWake(r *PlannedRelease) time.Time {
+// rolloutExposureRereadWake is the earliest re-read due of a waiting step, or zero when none is.
+func (s *State) rolloutExposureRereadWake(r *PlannedRelease) time.Time {
 	var wake time.Time
+	for _, runs := range s.rolloutExposureReads(r) {
+		if run := runs[len(runs)-1]; s.rolloutExposureRereads(run, r.step().Audience) {
+			if at := run.ReportedAt.Add(rolloutExposureBackoff(len(runs))); wake.IsZero() || at.Before(wake) {
+				wake = at
+			}
+		}
+	}
+	return wake
+}
+
+// rolloutExposureWake is when a waiting step is next acted on: the earliest re-read due, the deadline until its ask
+// is raised, and the next ask once the owner closed the last one while no read is due. It is zero only while the
+// ask is open.
+func (s *State) rolloutExposureWake(r *PlannedRelease) time.Time {
+	wake := s.rolloutExposureRereadWake(r)
 	consider := func(at time.Time) {
-		if wake.IsZero() || at.Before(wake) {
+		if !at.IsZero() && (wake.IsZero() || at.Before(wake)) {
 			wake = at
 		}
 	}
 	if r.ExposureFlag == "" {
 		consider(r.ExposureSince.Add(rolloutExposureDeadline))
-	}
-	for _, runs := range s.rolloutExposureReads(r) {
-		if run := runs[len(runs)-1]; rolloutExposureRereads(run, r.step().Audience) {
-			consider(run.ReportedAt.Add(rolloutExposureBackoff(len(runs))))
-		}
+	} else {
+		consider(s.rolloutExposureReaskAt(r))
 	}
 	return wake
+}
+
+// refreshRolloutExposureAsk moves the wake of the waiting step whose deadline ask flagID is once that ask is
+// resolved, since a closed ask is raised again later rather than waited on.
+func (s *State) refreshRolloutExposureAsk(flagID string) {
+	for _, r := range s.PlannedReleases {
+		if r.ExposureFlag == flagID && r.Status == PlannedReleaseRolling && r.Phase == RolloutExposure {
+			r.WakeAt = s.rolloutExposureWake(r)
+		}
+	}
 }
 
 func (s *State) refreshRolloutExposureWake(run *FeatureFlagRun) {
