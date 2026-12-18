@@ -89,3 +89,59 @@ func TestAnswerRefusalNamesWhoMayAnswer(t *testing.T) {
 	}
 	e.OK("pat", "answer", signoff, flow.SignoffAnswer)
 }
+
+func TestRefusedKindAsksAreNotLabelledAnyWorkstreamRole(t *testing.T) {
+	e, _, _ := whoMayAnswerEnv(t)
+	e.OK("planner", "ask", "--item", "I1", "--type", "approve", "--question", "Approve the plan?", "--owner", "pat")
+	var approval string
+	for _, f := range e.Board().Flags {
+		if f.Ask == flow.AskApprove {
+			approval = f.ID
+			if f.Answerer != flow.AnswererNone {
+				t.Errorf("board answerer for %s = %q, want none", f.ID, f.Answerer)
+			}
+		}
+	}
+	if approval == "" {
+		t.Fatalf("flags = %+v", e.Board().Flags)
+	}
+	out := e.OK("pat", "inbox", "pat")
+	found := false
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, approval+" ") {
+			found = true
+			if strings.Contains(line, "any workstream role") || !strings.Contains(line, " -  ") {
+				t.Errorf("inbox row for the approval ask:\n%s", line)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("inbox has no row for %s:\n%s", approval, out)
+	}
+
+	peer := startMCP(t, e.Deps(), mcpArgs("pat")...)
+	var inbox struct {
+		Asks []map[string]any `json:"asks"`
+	}
+	peer.ok("my_inbox", nil, &inbox)
+	if peer.close() != 0 {
+		t.Fatal(peer.stderr.String())
+	}
+	for _, ask := range inbox.Asks {
+		if ask["id"] == approval {
+			if _, ok := ask["who_may_answer"]; ok {
+				t.Errorf("my_inbox who_may_answer for %s = %v, want omitted", approval, ask["who_may_answer"])
+			}
+			if ask["answerer"] != string(flow.AnswererNone) {
+				t.Errorf("my_inbox answerer for %s = %v, want none", approval, ask["answerer"])
+			}
+		}
+	}
+
+	for _, actor := range []string{"sam", "stranger"} {
+		out, code := e.Run(actor, "answer", approval, "yes")
+		if code == 0 || strings.Contains(out, "who may answer") {
+			t.Errorf("%s answering the approval ask exited %d:\n%s", actor, code, out)
+		}
+	}
+}

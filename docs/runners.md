@@ -1448,8 +1448,9 @@ Pass the actor ID as-is to `metronome inbox` (for example, `metronome inbox pat/
 
 The inbox's WHO MAY ANSWER column says who may answer each ask: any workstream role, the item owner, the release
 owner or an operator (an instance operator can answer every ask). The board's Asks section and MCP `my_inbox`
-show the same value. If `metronome answer` is refused, the error ends with who may answer, for example
-`(who may answer: the item owner)`, and the ask stays open.
+show the same value; the column shows `-` for an ask the answer route refuses outright (merge, review, reply,
+auto-merge hold, plan approval, remote termination verification). If the answerer rule refuses `metronome answer`, the
+error ends with who may answer, for example `(who may answer: the item owner)`, and the ask stays open.
 
 Use the flag ID from the inbox. When the last open ask on the flagged slice is answered, the slice becomes
 stalled. A new claim can resume it with a new run ID. The answer is in the new brief's `history.asks`.

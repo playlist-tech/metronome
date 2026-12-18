@@ -1766,7 +1766,11 @@ func (a *app) inbox(ctx context.Context, args []string) error {
 	tw := tabwriter.NewWriter(a.out, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "ASK\tTYPE\tOWNER\tWHO MAY ANSWER\tON\tWAITING\tQUESTION")
 	for _, f := range flags {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s %s\t%s\t%s\n", f.ID, f.Ask, f.Owner, f.Answerer.Label(), f.Subject.Kind, f.Subject.ID, askWaited(a.now(), f), f.Question)
+		who := f.Answerer.Label()
+		if who == "" {
+			who = "-"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s %s\t%s\t%s\n", f.ID, f.Ask, f.Owner, who, f.Subject.Kind, f.Subject.ID, askWaited(a.now(), f), f.Question)
 	}
 	return tw.Flush()
 }
@@ -2423,19 +2427,7 @@ func (a *app) answer(ctx context.Context, args []string) error {
 	if len(rest) != 2 {
 		return usagef("usage: answer [--choice CHOICE] FLAG TEXT")
 	}
-	err := a.post(ctx, "/v1/flags/"+escapePathSegment(rest[0])+"/resolve", api.AnswerRequest{Answer: rest[1], Choice: *choice})
-	var status *api.StatusError
-	if !errors.As(err, &status) || status.Code != http.StatusForbidden {
-		return err
-	}
-	var board api.Board
-	if a.client.Get(ctx, "/v1/board", &board) != nil {
-		return err
-	}
-	if i := slices.IndexFunc(board.Flags, func(f flow.Flag) bool { return f.ID == rest[0] }); i >= 0 {
-		return fmt.Errorf("%w (who may answer: %s)", err, board.Flags[i].Answerer.Label())
-	}
-	return err
+	return a.post(ctx, "/v1/flags/"+escapePathSegment(rest[0])+"/resolve", api.AnswerRequest{Answer: rest[1], Choice: *choice})
 }
 
 func choiceAfterFlag(args []string) (string, []string, bool) {

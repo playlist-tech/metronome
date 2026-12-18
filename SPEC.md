@@ -2408,10 +2408,12 @@ Humans are a flag and an inbox, not a stage.
   (`release-done`) is a separate route with its own rule (section 2.6) and does not use this field.
 - Showing who may answer: the board API and the inbox API serve each open ask with its effective answerer as
   `answerer` (the recorded value, or the one worked out from its kind for an older ask; absent for any workstream
-  role). The board's Asks section shows it as "Who may answer: any workstream role", "the item owner", "the release
+  role). An ask the answer route refuses whoever asks (merge, review, reply, auto-merge-hold, item-level approval and
+  remote termination verification asks) is served with `answerer` `none`: no answerer governs it, so no surface labels
+  it. The board's Asks section shows it as "Who may answer: any workstream role", "the item owner", "the release
   owner" or "an operator"; `metronome inbox` has a WHO MAY ANSWER column with the same wording, and MCP `my_inbox`
-  carries `answerer` and `who_may_answer`. When `metronome answer` is refused, it adds who may answer to the
-  refusal. These are reads of the same rule; none of them decides who may answer.
+  carries `answerer` and `who_may_answer`. When the answerer rule refuses an answer, the refusal ends with who may answer; other
+  refusals do not. These are reads of the same rule; none of them decides who may answer.
 - A runner ask without a named owner goes to the person who assigned the item at claim time, or to the item owner if the run was claimed without an assignment. Asks on an item or slice without a run default to the item owner. The workstream's `run_as` service identity is not a fallback.
 - A driver transfer uses the normal owner-change routing: open asks and plan approvals addressed to the old
   owner move, and pending action proposals on moved asks become stale. If `plan start` transfers ownership

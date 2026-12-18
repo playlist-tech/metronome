@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 )
@@ -14,11 +15,17 @@ const (
 	AnswererItemOwner      Answerer = "item_owner"
 	AnswererReleaseOwner   Answerer = "release_owner"
 	AnswererOperator       Answerer = "operator"
+	// AnswererNone is only ever served, never recorded: the answer route refuses this ask outright, so no answerer
+	// governs it.
+	AnswererNone Answerer = "none"
 )
 
-// Label is how the board, the inbox and the answer command name who may answer.
+// Label is how the board, the inbox and the answer command name who may answer. It is empty for an ask no answerer
+// governs, which callers leave unlabelled.
 func (a Answerer) Label() string {
 	switch a {
+	case AnswererNone:
+		return ""
 	case AnswererWorkstreamRole:
 		return "any workstream role"
 	case AnswererItemOwner:
@@ -48,8 +55,43 @@ func (s *State) effectiveAnswerer(f *Flag) Answerer {
 	return AnswererWorkstreamRole
 }
 
-// checkAnswerer decides who may answer f on every answer route.
+// answerRouteRefuses is true for an ask no answer can resolve, however the actor is: merge, review, reply and
+// auto-merge-hold asks close themselves or take their own command, item-level approvals take plan approval, and a
+// remote termination hold takes only the ask owner, item owner, workstream owner or an operator. The answerer field
+// does not govern these.
+func answerRouteRefuses(f *Flag) bool {
+	switch f.Ask {
+	case AskMerge, AskReview, AskReply, AskAutoMergeHold:
+		return true
+	case AskApprove:
+		if f.Subject.Kind == SubjectItem {
+			return true
+		}
+	}
+	return f.UnconfirmedRemote != nil
+}
+
+// viewAnswerer is the answerer served to the board, the inbox and my_inbox: AnswererNone when the answerer field does
+// not govern f, otherwise its effective answerer.
+func (s *State) viewAnswerer(f *Flag) Answerer {
+	if answerRouteRefuses(f) {
+		return AnswererNone
+	}
+	return s.effectiveAnswerer(f)
+}
+
+// checkAnswerer decides who may answer f on every answer route. A refusal names who may answer, unless the answerer
+// field does not govern f.
 func (s *State) checkAnswerer(cfg Config, f *Flag, actor string) error {
+	err := s.checkAnswererRule(cfg, f, actor)
+	var refusal *Error
+	if errors.As(err, &refusal) && !answerRouteRefuses(f) {
+		return fail(refusal.Code, "%s (who may answer: %s)", refusal.Message, s.effectiveAnswerer(f).Label())
+	}
+	return err
+}
+
+func (s *State) checkAnswererRule(cfg Config, f *Flag, actor string) error {
 	if actor != "" && cfg.isOperator(actor) {
 		return nil
 	}

@@ -109,7 +109,7 @@ type inboxAsk struct {
 	ID                      string          `json:"id"`
 	Type                    flow.AskType    `json:"type"`
 	Answerer                flow.Answerer   `json:"answerer,omitempty"`
-	WhoMayAnswer            string          `json:"who_may_answer"`
+	WhoMayAnswer            string          `json:"who_may_answer,omitempty"`
 	Subject                 flow.Subject    `json:"subject"`
 	Question                string          `json:"question"`
 	RaisedAt                time.Time       `json:"raised_at"`

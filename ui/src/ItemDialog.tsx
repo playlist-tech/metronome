@@ -330,7 +330,7 @@ function Details({ item, lookup, events, selection, actions, unavailable }: {
             'Answer to acknowledge.') : ask.ask === 'auto_merge_hold' &&
             (!slice || !canVetoAutoMerge(item, slice, lookup.workstreams.get(item.workstream), actions?.actor)) ?
             ask.question.replace(` Veto with metronome merge veto ${ask.subject.id} --reason TEXT.`, '') : ask.question}</Typography>
-        <Typography data-who-may-answer variant="body2" color="text.secondary" mt={0.5}>Who may answer: {whoMayAnswer(ask)}</Typography>
+        {whoMayAnswer(ask) && <Typography data-who-may-answer variant="body2" color="text.secondary" mt={0.5}>Who may answer: {whoMayAnswer(ask)}</Typography>}
         {ask.ask === 'merge' && ask.criteria_out_of_date && <Typography data-criteria-ask sx={{ color: 'var(--warn)' }}>{criteriaAskText(ask)}</Typography>}
         {ask.raised_at && <Typography variant="body2" color="text.secondary" mt={0.5}>Waiting since <RelativeTime at={ask.raised_at} /></Typography>}
         {actions && canAnswerAsk(ask) && (ask.id === item.release_signoff

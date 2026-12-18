@@ -113,8 +113,9 @@ const answererLabels: Record<string, string> = {
   '': 'any workstream role', item_owner: 'the item owner', release_owner: 'the release owner', operator: 'an operator',
 };
 
+// The server serves "none" for an ask the answer route refuses outright, which no answerer governs.
 export function whoMayAnswer(ask: Ask) {
-  return answererLabels[ask.answerer ?? ''] ?? ask.answerer;
+  return ask.answerer === 'none' ? undefined : answererLabels[ask.answerer ?? ''] ?? ask.answerer;
 }
 
 export function validRepo(repo?: string) {

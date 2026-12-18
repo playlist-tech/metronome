@@ -43,6 +43,28 @@ func TestBoardServesWhoMayAnswerEachAsk(t *testing.T) {
 	}
 }
 
+func TestBoardServesNoAnswererForAnAskTheAnswerRouteRefuses(t *testing.T) {
+	f, _, _ := whoMayAnswerBoard(t)
+	result, err := f.eng.RaiseFlag(t.Context(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskApprove, "Approve the plan?", "lee")
+	boardRequireResult(t)(result, err)
+	var board api.Board
+	if err := f.client.Get(t.Context(), "/v1/board", &board); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, flag := range board.Flags {
+		if flag.Ask == flow.AskApprove {
+			found = true
+			if flag.Answerer != flow.AnswererNone {
+				t.Errorf("board answerer for %s = %q, want none", flag.ID, flag.Answerer)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("board flags = %+v", board.Flags)
+	}
+}
+
 func TestBoardPageAsksShowWhoMayAnswer(t *testing.T) {
 	boardBrowserPath(t)
 	f, signoff, open := whoMayAnswerBoard(t)
