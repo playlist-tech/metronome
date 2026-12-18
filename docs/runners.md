@@ -3690,6 +3690,91 @@ A read stopped by a declined `read.confirm` ask is not queued again. With the re
 that waits on the step's lead item stays held while the step waits, including between a failed read and its retry.
 See [feature flag providers](configuration.md#feature-flag-providers) and SPEC.md, "feature_flag provider run".
 
+### A worked feature_flag adapter
+
+A feature_flag provider takes one JSON request and writes exactly one JSON result. The full contract is in
+SPEC.md, "feature_flag provider contract"; in short:
+
+| | Fields |
+|---|---|
+| Request | `action` (`create`, `read`, `change` or `archive`), `idempotency_key`, `key`, optional `project` and `environment`; `create` may carry 2 to 20 `variations`; `change` carries `change`, either `on` (true or false) or a `variation`, `audience`, mapped `group` and `percentage` |
+| Result | `action` (the request's), `verdict` (`done`, `failed` or `unsupported`), optional `summary`, `state`, `targeting` (`added`, `foreign` or `segment`), `link` and up to 10 `evidence` links; no other field |
+
+A `done` read needs a `state`, and `failed` or `unsupported` needs a `summary`. Apply each `idempotency_key` once:
+the same key with the same request returns the first result with no second effect, which is what makes a rerun
+after an interrupted round safe. Answer `unsupported` for an action the flag system cannot do.
+
+This adapter is the `acme-flags` command registered under [feature flag providers](configuration.md#feature-flag-providers),
+for a flag system at `flags.example.com` that takes a bearer token. The token arrives only in `ACME_FLAGS_TOKEN`,
+the command's `credential_env`. The script never prints it and never puts it on a command line, where other
+processes could read it: curl reads the header from its standard input (`-K -`). Its stdout and stderr are
+discarded, but a result holding the token is replaced by a failed one anyway, so failure summaries name the action,
+never the flag system's error text. Before any call it fails the action if the flag key, project or environment
+is `.` or `..` or contains `..`, and curl runs with `--path-as-is`, so no path segment can send the token to
+another endpoint.
+
+```sh
+#!/bin/sh
+set -eu
+req=$METRONOME_FEATURE_FLAG_REQUEST
+action=$(jq -r .action "$req")
+key=$(jq -r '.key | @uri' "$req")
+env=$(jq -r '.environment // "" | @uri' "$req")
+project=$(jq -r --arg p "${METRONOME_PARAM_PROJECT:-}" '.project // $p | @uri' "$req")
+api="https://flags.example.com/api/projects/$project/flags"
+link="https://flags.example.com/$project/flags/$key"
+
+finish() { jq -n --arg action "$action" --arg link "$link" "$@" > "$METRONOME_FEATURE_FLAG_FILE"; exit 0; }
+failed() { finish --arg s "$1" '{action:$action,verdict:"failed",summary:$s}'; }
+
+# Refuse "." and ".." path segments so the authenticated request cannot reach another endpoint.
+for raw in "$(jq -r .key "$req")" "$(jq -r '.environment // ""' "$req")" \
+  "$(jq -r --arg p "${METRONOME_PARAM_PROJECT:-}" '.project // $p' "$req")"; do
+  case $raw in
+  . | *..*)
+    failed "The flag key, project or environment contains a path segment that is not allowed" ;;
+  esac
+done
+
+call() {
+  method=$1 path=$2
+  shift 2
+  curl -fsS --path-as-is -X "$method" "$api$path" -H 'Content-Type: application/json' \
+    -H "Idempotency-Key: $(jq -r .idempotency_key "$req")" "$@" -K - <<EOF
+header = "Authorization: Bearer $ACME_FLAGS_TOKEN"
+EOF
+}
+
+case $action in
+create)
+  call POST "" --data-binary "$(jq -c '{key, variations: (.variations // [])}' "$req")" >/dev/null ||
+    failed "The flag system refused to create the flag"
+  finish '{action:$action,verdict:"done",summary:"Flag created",link:$link}' ;;
+read)
+  out=$(call GET "/$key?environment=$env") || failed "The flag system could not read the flag"
+  printf '%s' "$out" | jq --arg action read --arg link "$link" \
+    '{action:$action,verdict:"done",state:.state,link:$link} + (if .targeting then {targeting} else {} end)' \
+    > "$METRONOME_FEATURE_FLAG_FILE" ;;
+change)
+  out=$(call PATCH "/$key/environments/$env" --data-binary "$(jq -c .change "$req")") ||
+    failed "The flag system refused the change"
+  printf '%s' "$out" | jq --arg action change --arg link "$link" \
+    '{action:$action,verdict:"done",summary:"Flag changed",link:$link} + (if .targeting then {targeting} else {} end)' \
+    > "$METRONOME_FEATURE_FLAG_FILE" ;;
+archive)
+  call POST "/$key/archive" >/dev/null || failed "The flag system refused to archive the flag"
+  finish '{action:$action,verdict:"done",summary:"Flag archived",link:$link}' ;;
+*)
+  finish '{action:$action,verdict:"unsupported",summary:"acme-flags does not handle this action"}' ;;
+esac
+```
+
+The example flag system answers a read with the flag's `state` (such as `everyone`, `10%` or an audience name)
+and, like a change, says whose targeting is involved in `targeting`; the adapter passes both through, so Metronome
+can refuse a change that touches targeting it did not add. A read with no `state` is recorded failed. For a
+targeted change, Metronome has already resolved the audience to its mapped `group` from the publisher's
+`audiences` param, so the adapter sends the `change` object as it arrives.
+
 ### Record a deploy by hand
 
 Where a person deploys by hand, they record it with an optional link and note:

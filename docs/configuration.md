@@ -2062,6 +2062,74 @@ An action the workstream has left off, an environment it has not listed, a
 request naming no environment, or a provider it has not bound is refused before the provider is called and
 recorded as a `feature_flag_refused` event.
 
+The request and result a provider command handles, with a worked adapter, are in
+[runners](runners.md#a-worked-feature_flag-adapter). Every event these actions write is forward-only; see
+[operations](operations.md#staging-and-rolling-back-runtime-loop-management).
+
+### Three feature flag setups
+
+Each setup is one body for `POST /v1/workstreams/NAME/feature_flag`, sent by a workstream owner or operator after
+the provider is bound as above. An action runs only for an item that has a flag: one its approved plan declares, or
+its rollout's `flag`. An item with neither queues nothing. A `create`, `change` or `archive` in `production` asks
+the item owner first unless that action sets `confirm` to `false`. The registered command is offered all four
+actions, so a provider that cannot do one answers `unsupported`, and the action is recorded failed.
+`create` and `archive` act on the whole flag rather than one environment, so each setup lists them with a
+single environment: Metronome queues one request per listed environment, each with its own idempotency key, so
+listing more than one would create or archive the flag more than once. `change` targets one named environment, so
+it stays listed per environment.
+
+Full lifecycle: Metronome creates the flag when the plan is approved, reads each rollout step's exposure, turns
+the flag on when the release finishes, and archives it once its cleanup item has deployed.
+
+```json
+{"create": {"enabled": true, "at": "plan_approved", "environments": ["production"], "dependents_wait": true},
+ "read": {"enabled": true, "at": "rollout_step", "environments": ["production"]},
+ "change": {"enabled": true, "at": "release_finished", "environments": ["staging", "production"]},
+ "archive": {"enabled": true, "at": "cleanup_deployed", "environments": ["production"]},
+ "exposure_wait": true}
+```
+
+Case by case: the same actions, but the item owner confirms every write, in every environment, before it runs;
+any answer other than `confirm` declines that one action. Reads run without asking.
+
+```json
+{"create": {"enabled": true, "at": "plan_approved", "environments": ["production"], "confirm": true},
+ "read": {"enabled": true, "at": "rollout_step", "environments": ["production"]},
+ "change": {"enabled": true, "at": "release_finished", "environments": ["staging", "production"], "confirm": true},
+ "archive": {"enabled": true, "at": "cleanup_deployed", "environments": ["production"], "confirm": true}}
+```
+
+Read only: people create, change and archive flags in the flag system themselves, and Metronome only reads each
+rollout step's exposure before its observation window starts. With `create` off, no cleanup item is filed for a
+created flag; a planned release still files its own after it reaches everyone and soaks.
+
+```json
+{"read": {"enabled": true, "at": "rollout_step", "environments": ["production"]}, "exposure_wait": true}
+```
+
+### Choosing when an item needs a flag
+
+Metronome has no built-in rule for when a change needs a feature flag. Nothing reads an item's size, tier, labels
+or repositories to decide: an item has a flag only when its plan declares one or its rollout names one. Each
+workstream makes that choice with its own skill, bound to the stored dispatchers that run its Refine and Plan
+stages (see [pinned skill registry](#pinned-skill-registry)):
+
+```sh
+metronome dispatcher set example refiner --skill acme/skills//feature-flag-policy@main
+metronome dispatcher set example planner --skill acme/skills//feature-flag-policy@main
+```
+
+The skill states the workstream's policy in one of three ways:
+
+- Always: every plan declares a `feature_flag`, with a key derived from the item.
+- Never: no plan declares one and no rollout names a `flag`. Leaving every action off has the same effect.
+- Case by case: the skill gives the test, for example "changes a page customers see". The refine run records its
+  answer as an acceptance criterion, such as `Ships behind the feature flag new-checkout`, and the plan run
+  declares the flag only for an item carrying that criterion.
+
+The plan declares the flag beside its slices, as shown above. With sign-in on, the plan gate approves such a plan
+only when its proposer is the item owner or an instance operator, so a person reviews the flag a planner chose.
+
 ## Archived workstreams
 
 Removing a workstream from the file leaves its stored work intact and idle. To retire it, remove its

@@ -5198,6 +5198,13 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   case letters, digits and underscores). The credential is handed only to the provider command, never placed in the
   request. A result holding the credential anywhere is replaced by a `failed` result without it, and the credential
   and any run credential are redacted from every failure summary, including the command's own error.
+- Which items need a flag: Metronome has no built-in rule. An item has a flag only when its approved plan declares
+  a `feature_flag` or its rollout names a `flag`, and each workstream decides always, never or case by case
+  through the skill it binds to its Refine and Plan dispatchers. The three setups (full lifecycle, case by case and
+  read only) and that skill binding are in docs/configuration.md, "Feature flag providers", and a worked adapter is
+  in docs/runners.md, "A worked feature_flag adapter".
+- Events: every feature_flag event is forward-only; docs/operations.md lists them together with how an older
+  binary replays each.
 
 ### feature_flag settings, registration and gating
 
