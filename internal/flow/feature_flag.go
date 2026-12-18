@@ -76,6 +76,7 @@ type FeatureFlagResult struct {
 	Targeting string            `json:"targeting,omitempty"`
 	Link      string            `json:"link,omitempty"`
 	Evidence  []string          `json:"evidence,omitempty"`
+	Audiences []string          `json:"audiences,omitempty"`
 }
 
 func (a FeatureFlagAction) known() bool { return slices.Contains(FeatureFlagActions, a) }
@@ -262,6 +263,22 @@ func (r FeatureFlagResult) Validate() error {
 			return err
 		}
 	}
+	if len(r.Audiences) > maxFeatureFlagAudiences {
+		return fail(CodeInvalid, "feature_flag audiences holds at most %d names", maxFeatureFlagAudiences)
+	}
+	for i, audience := range r.Audiences {
+		if strings.TrimSpace(audience) == "" {
+			return fail(CodeInvalid, "feature_flag audiences must not be empty")
+		}
+		if err := checkFeatureFlagText("audience", audience, 200); err != nil {
+			return err
+		}
+		for _, earlier := range r.Audiences[:i] {
+			if exposureAudience(earlier) == exposureAudience(audience) {
+				return fail(CodeInvalid, "feature_flag audiences lists %q twice", audience)
+			}
+		}
+	}
 	switch r.Targeting {
 	case "", FeatureFlagTargetingAdded, FeatureFlagTargetingForeign:
 		if r.Targeting != "" && r.Action != FeatureFlagRead && r.Action != FeatureFlagChange {
@@ -321,7 +338,7 @@ func featureFlagHolds(result FeatureFlagResult, secrets []string) bool {
 		if secret == "" {
 			continue
 		}
-		for _, text := range append([]string{string(result.Action), string(result.Verdict), result.Summary, result.State, result.Targeting, result.Link}, result.Evidence...) {
+		for _, text := range append([]string{string(result.Action), string(result.Verdict), result.Summary, result.State, result.Targeting, result.Link}, slices.Concat(result.Evidence, result.Audiences)...) {
 			if strings.Contains(text, secret) {
 				return true
 			}
@@ -370,7 +387,7 @@ func featureFlagTargetingChecked(provider string, result FeatureFlagResult, secr
 	case result.Action == FeatureFlagChange && result.Targeting == FeatureFlagTargetingSegment:
 		return featureFlagFailed(result.Action, fmt.Sprintf("feature_flag provider %s change would edit a segment; Metronome never creates or edits one", provider), secrets)
 	case result.Action == FeatureFlagRead && result.Targeting == FeatureFlagTargetingForeign:
-		result.State = FeatureFlagUnsummarised
+		result.State, result.Audiences = FeatureFlagUnsummarised, nil
 	}
 	return result
 }

@@ -53,7 +53,7 @@ func TestStatusAndListWorkShowTheRecordedFeatureFlagWithoutTheCredential(t *test
 		if request.Environment == "staging" {
 			return fmt.Appendf(nil, `{"action":"read","verdict":"done","state":"on for %s"}`, given), nil
 		}
-		return []byte(`{"action":"read","verdict":"done","state":"on in qa","link":"https://flags.example.com/acme/new-checkout"}`), nil
+		return []byte(`{"action":"read","verdict":"done","state":"on in qa","audiences":["qa-team","everyone"],"link":"https://flags.example.com/acme/new-checkout"}`), nil
 	}
 	if reported, err := eng.RunFeatureFlags(ctx, "flags-loop", "default", provider, credential, run); err != nil || reported != 2 {
 		t.Fatal(reported, err)
@@ -64,6 +64,9 @@ func TestStatusAndListWorkShowTheRecordedFeatureFlagWithoutTheCredential(t *test
 	board, status, statusJSON := e.OK("pat", "board"), e.OK("pat", "status", "I1"), e.OK("pat", "status", "I1", "--json")
 	if !strings.Contains(board, "feature_flag "+shown) || !strings.Contains(status, "feature_flag: "+shown+"\n") || !strings.Contains(statusJSON, `"feature_flag":{"key":"new-checkout","owner":"pat","state":"on in qa"`) {
 		t.Fatalf("the feature_flag is missing:\n%s\n%s\n%s", board, status, statusJSON)
+	}
+	if strings.Contains(board+status+statusJSON, "qa-team") {
+		t.Fatalf("the read's audiences replaced its state:\n%s\n%s\n%s", board, status, statusJSON)
 	}
 	p := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("pat")...)
 	var work struct {

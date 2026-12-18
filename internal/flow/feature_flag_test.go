@@ -20,6 +20,8 @@ type fakeFeatureFlags struct {
 	effects  int
 	seen     map[string]fakeFeatureFlagCall
 	states   map[string]string
+	// audiences holds the audiences a read reports serving, beside its people-facing state.
+	audiences map[string][]string
 	// foreign holds flags carrying targeting someone else added; segment makes a change report a segment edit.
 	foreign   map[string]bool
 	segment   bool
@@ -33,7 +35,7 @@ type fakeFeatureFlagCall struct {
 }
 
 func newFakeFeatureFlags(supports ...flow.FeatureFlagAction) *fakeFeatureFlags {
-	return &fakeFeatureFlags{supports: supports, seen: map[string]fakeFeatureFlagCall{}, states: map[string]string{}, foreign: map[string]bool{}, targeting: map[string]string{}, created: map[string][]string{}}
+	return &fakeFeatureFlags{supports: supports, seen: map[string]fakeFeatureFlagCall{}, states: map[string]string{}, audiences: map[string][]string{}, foreign: map[string]bool{}, targeting: map[string]string{}, created: map[string][]string{}}
 }
 
 func (f *fakeFeatureFlags) run(body []byte, credential string) ([]byte, error) {
@@ -63,7 +65,7 @@ func (f *fakeFeatureFlags) run(body []byte, credential string) ([]byte, error) {
 		f.created[request.Key] = request.Variations
 		result.Summary = "created " + request.Key
 	case flow.FeatureFlagRead:
-		result.State = f.states[request.Key]
+		result.State, result.Audiences = f.states[request.Key], f.audiences[request.Key]
 		if f.foreign[request.Key] {
 			result.State, result.Targeting = "rules by another team", flow.FeatureFlagTargetingForeign
 		}
@@ -182,6 +184,7 @@ func TestFeatureFlagCredentialNeverReachesResult(t *testing.T) {
 		{name: "state", leak: func(r *flow.FeatureFlagResult, c string) { r.State = c }},
 		{name: "link", leak: func(r *flow.FeatureFlagResult, c string) { r.Link = "https://flags.example.com/?token=" + c }},
 		{name: "evidence", leak: func(r *flow.FeatureFlagResult, c string) { r.Evidence = []string{"https://flags.example.com/" + c} }},
+		{name: "audiences", leak: func(r *flow.FeatureFlagResult, c string) { r.Audiences = []string{"beta", c} }},
 		{name: "unreadable output", output: []byte("token " + secret)},
 		{name: "command error", err: errors.New("exit 1: bad token " + secret + "\nretry")},
 	} {
@@ -209,6 +212,44 @@ func TestFeatureFlagCredentialNeverReachesResult(t *testing.T) {
 				t.Fatalf("credential given %q, request %s", given, sent)
 			}
 		})
+	}
+}
+
+func TestFeatureFlagReadAudiencesAreBoundedLikeEvidence(t *testing.T) {
+	runToken := flow.RunTokenPrefix + "R1_" + strings.Repeat("a", 43)
+	tooMany := make([]string, 21)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("audience-%d", i)
+	}
+	encodedTooMany, _ := json.Marshal(tooMany)
+	for name, audiences := range map[string]string{
+		"empty entry":       `["beta",""]`,
+		"blank entry":       `["beta","  "]`,
+		"multi-line":        `["beta\ninternal"]`,
+		"control char":      `["beta\u0007"]`,
+		"run credential":    `["` + runToken + `"]`,
+		"too long":          `["` + strings.Repeat("a", 201) + `"]`,
+		"too many":          string(encodedTooMany),
+		"repeated":          `["beta","Beta "]`,
+		"everyone twice":    `["everyone","100%"]`,
+		"not a string list": `"beta"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			output := `{"action":"read","verdict":"done","state":"beta at 25%","audiences":` + audiences + `}`
+			if result := flow.FeatureFlagResultFrom("acme-flags", flow.FeatureFlagRead, []byte(output)); result.Succeeded() || result.Verdict != flow.VerdictFailed || len(result.Audiences) != 0 {
+				t.Fatalf("result = %+v, want it failed", result)
+			}
+		})
+	}
+	if result := flow.FeatureFlagResultFrom("acme-flags", flow.FeatureFlagRead, []byte(`{"action":"read","verdict":"done","audiences":["beta"]}`)); result.Succeeded() {
+		t.Fatalf("a done read with audiences but no state = %+v, want it failed", result)
+	}
+	output := `{"action":"read","verdict":"done","state":"internal at 100%, beta at 25%","audiences":["internal","beta"]}`
+	if result := flow.FeatureFlagResultFrom("acme-flags", flow.FeatureFlagRead, []byte(output)); !result.Succeeded() || result.State != "internal at 100%, beta at 25%" || !slices.Equal(result.Audiences, []string{"internal", "beta"}) {
+		t.Fatalf("valid read = %+v", result)
+	}
+	if result := flow.FeatureFlagResultFrom("acme-flags", flow.FeatureFlagRead, []byte(`{"action":"read","verdict":"done","state":"on","audiences":["internal"],"targeting":"foreign"}`)); !result.Succeeded() || result.State != flow.FeatureFlagUnsummarised || result.Audiences != nil {
+		t.Fatalf("foreign read = %+v, want it unsummarised with no audiences", result)
 	}
 }
 

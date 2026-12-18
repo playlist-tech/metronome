@@ -309,7 +309,7 @@ replay behaviour on an older binary:
 | `workstream_feature_flag_set` | an owner or operator changes a workstream's `feature_flag` settings; turning `create` on or setting `at` to a workflow point fails replay on an older binary, and `exposure_wait` is dropped there |
 | `feature_flag_recorded` | an approved plan declares a feature_flag |
 | `feature_flag_queued` | an action reaches its workflow point; an older binary ignores its `declared_project` |
-| `feature_flag_reported` | an action reports, is refused or is stopped; an older binary drops its `step_flag` |
+| `feature_flag_reported` | an action reports, is refused or is stopped; an older binary drops its `step_flag` and its result's `audiences` |
 | `feature_flag_cleanup_filed` | a `create` reports done and files the flag's cleanup item |
 | `feature_flag_rolled_out` | the cleanup item's owner says a created flag is fully rolled out |
 | `feature_flag_cleanup_asked` | the work that created a held flag is dropped or its release abandoned |
@@ -365,6 +365,17 @@ report's `step_flag` is lost, so the run no longer links the owner ask raised to
 `variations` unless a plan names them, or `step_flag` unless a read raises a step confirmation. To keep them across
 a roll back, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
 subsequent writes.
+
+`feature_flag_reported` carrying `audiences` in its result is also forward-only: the field is optional, and an older
+binary, after a roll back or on an older standby, ignores it and replays the event without it, with no error or
+warning. A read's `state` is kept, so the board, `metronome status` and the exposure deadline ask show the same text,
+but a rollout step still waiting for its exposure is then matched on that whole `state` again: a read that served the
+step's audience only through `audiences` no longer counts, so the step keeps waiting, reads again and asks the
+release owner at its deadline. A step that already recorded `rollout_exposure_reached` replays unchanged. An older
+binary also refuses a provider result that carries `audiences` as having an unknown field, recording the read
+`failed`. Nothing writes `audiences` unless a provider's read reports it. To keep exposure matching across a roll
+back, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
+subsequent writes, and have providers stop sending `audiences` first.
 
 `rollout_exposure_awaited`, `rollout_exposure_reached` and `rollout_exposure_overdue` are also forward-only: an
 older binary fails replay with an "unknown event type" error once a rollout step waits for its feature_flag

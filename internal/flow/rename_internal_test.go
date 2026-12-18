@@ -446,7 +446,7 @@ func renameFieldClassification() map[string]string {
 			RefineSendBack.Reason SendBack.Reason
 			State.FeatureFlagRuns{value}{struct} FeatureFlagRun.Request{struct} FeatureFlagRun.Result{struct} FeatureFlagRequest.Change{struct}
 			FeatureFlagRequest.Key FeatureFlagRequest.Project FeatureFlagRequest.Variations[] FeatureFlagChangeSpec.Audience FeatureFlagChangeSpec.Group FeatureFlagChangeSpec.Variation
-			FeatureFlagResult.Summary FeatureFlagResult.State FeatureFlagResult.Link FeatureFlagResult.Evidence[] FeatureFlagRun.Refused
+			FeatureFlagResult.Summary FeatureFlagResult.State FeatureFlagResult.Link FeatureFlagResult.Evidence[] FeatureFlagResult.Audiences[] FeatureFlagRun.Refused
 			FeatureFlagCleanup.Ready
 			Item.FeatureFlag{struct} Item.ProposedFeatureFlag{struct} PlannedRelease.FeatureFlag{struct} FeatureFlagDeclaration.Key FeatureFlagDeclaration.Project
 			FeatureFlagRecord.Key FeatureFlagRecord.Project FeatureFlagRecord.State FeatureFlagRecord.Link
