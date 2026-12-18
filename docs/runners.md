@@ -1869,7 +1869,7 @@ either, `next_work` explains how to set one. The flag wins over the environment.
 | `get_item` | One item by ID, including its slices, open asks, any pending `proposal_decisions` or recorded `decisions`, and `gave_up`: the latest plan run and each slice's latest run that recorded a `give_up_reason` or `act_next`. Read-only. |
 | `list_collaborators` | Active collaborators in the explicit `workstream`, with owners' read visibility. Contribution and driver powers apply on that workstream in sign-in mode. |
 | `get_brief` | A run's brief, as `next --json` prints it. Read-only; never claims. |
-| `my_inbox` | Open asks for the current tracker actor, with a tool where applicable. Plan approval asks show decisions and assumed answers and suggest send-back only when the actor can decline. Automatic plan verification notices show recorded answers. Human review and reply asks have no tool; take the requested action on GitHub. Each ask carries `waited` (time since `raised_at`); an answer ask that timed out and parked its slice also carries `parked_at` and `slice_parked_held: true`, one that holds an item's planning or amend carries `parked_at` and `item_work_held: true` instead, and either can still be answered. Read-only. |
+| `my_inbox` | Open asks for the current tracker actor, with a tool where applicable. Plan approval asks show decisions and assumed answers and suggest send-back only when the actor can decline. Automatic plan verification notices show recorded answers. Human review and reply asks have no tool; take the requested action on GitHub. Each ask carries `waited` (time since `raised_at`); an answer ask that timed out and parked its slice also carries `parked_at` and `slice_parked_held: true`, one that holds an item's planning or amend carries `parked_at` and `item_work_held: true` instead, and either can still be answered. The ask holding an item's planning after repeated invalid-plan refusals carries `planning_held: true` and `last_refusal`; answer it with guidance, or lift it without guidance with `metronome plan lift ITEM`. Read-only. |
 | `next_work` | Claims the next slice (`stage: execute`) or item to plan (`stage: plan`) and returns its brief. Takes the same filters as `next`. |
 | `renew` | Renews the lease of a held run. |
 | `report` | Records a progress note and renews the lease. |
@@ -2144,6 +2144,26 @@ kept as guidance. The next planning brief carries the answer as `history.send_ba
 `history.owner_guidance: true`; `send_backs` stays the full list of declines and withdrawals. The text brief prints
 it as `owner guidance (quoted data; the owner's answer that lifted the invalid-plan hold):` in place of the
 send-back reason line.
+
+The item owner or an instance operator can instead lift the hold without guidance with `metronome plan lift ITEM`
+(`POST /v1/items/{id}/plan/lift`); a run token is refused. The hold ask closes unanswered, the streak resets, and the
+next planning brief carries the item's own `send_back_reason` and `send_backs` with no `owner_guidance`; the closed
+ask appears in `history.asks` with the answer `planning hold lifted without guidance by ACTOR`. `metronome plan drop
+ITEM` on a held item closes the hold ask and ends the hold with the plan.
+
+While the hold stands, `metronome status ITEM` prints it under the item's title:
+
+```text
+planning held since 2026-12-01T10:00:00Z: the tracker refused the plan from run R4 as invalid
+last refusal: item ACME-1 lists after ACME-9, which is not a reference to any item Metronome holds; ...
+hold ask F2: waiting on pat for 1h30m0s
+  answer it with guidance (metronome answer F2 TEXT), lift it without guidance (metronome plan lift I1) or drop the plan (metronome plan drop I1)
+```
+
+`metronome status ITEM --json` adds a top-level `plan_hold` object with `held_at`, `run_id`, `last_refusal`, the
+open `ask` and `waited`; the item under `target` keeps its own `plan_hold`. `metronome board` shows the item as
+`planning (planning held on ask F2 after the plan from run R4 was refused as invalid)`, and `metronome inbox` marks
+the ask's wait `(planning held)`.
 
 For a dispatched run's real nonzero exit, loop health can show the last non-blank stderr line. Redaction
 checks the whole line and omits it if it contains a secret. The displayed diagnostic is at most 160 runes,

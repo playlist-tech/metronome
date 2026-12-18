@@ -792,6 +792,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("POST /v1/items/{id}/plan/drop", command(func(r *http.Request, c call, req PlanDropRequest) (flow.Result, error) {
 		return eng.DropPlanExpected(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.PlanPreconditions)
 	}))
+	mux.HandleFunc("POST /v1/items/{id}/plan/lift", command(func(r *http.Request, c call, _ struct{}) (flow.Result, error) {
+		return eng.LiftPlanHold(r.Context(), c.actor, c.requestID, r.PathValue("id"))
+	}))
 	mux.HandleFunc("POST /v1/items/{id}/release-done", command(func(r *http.Request, c call, req ReleaseDoneRequest) (flow.Result, error) {
 		return eng.ReleaseDoneIf(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.ExpectedWait)
 	}))

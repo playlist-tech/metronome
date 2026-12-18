@@ -69,6 +69,7 @@ export type Item = CriteriaMetadata & {
   previous_owner?: string; added_at?: string; predicted_tier?: number; confirmed_tier?: number;
   dependencies?: ItemDependency[]; shelved_reason?: string; plan_resume?: string;
   send_back_reason?: string; send_back_reason_stale?: boolean;
+  plan_hold?: { flag_id: string; run_id: string; message: string; at: string };
   proposal?: ProposedSlice[]; proposal_skill?: SkillPin; proposed_by?: string; proposal_runner?: string; proposal_revision?: number;
   proposal_decisions?: PlanDecision[]; decisions?: DecisionAnswer[]; decision_revision?: number;
   holds_plan?: boolean; amend?: { affected: number[]; phase: string; revision?: number; patch?: ProposedSlice[]; source?: string; approver?: string; proposed_by?: string; skill_pin?: SkillPin };
@@ -113,7 +114,7 @@ export type Slice = CriteriaMetadata & {
 export type Run = { id: string; runner_id: string; lease_until: string; item_id?: string; slice_id: string; release_slice?: string;
   started_at?: string; last_note?: string; remote_url?: string; skill_pin?: SkillPin };
 export type Subject = { kind: string; id: string };
-export type Ask = { criteria_revision?: number; current_criteria_revision?: number; criteria_out_of_date?: boolean; id: string; owner: string; question: string; subject: Subject; ask?: string; raised_at?: string; parked_at?: string };
+export type Ask = { criteria_revision?: number; current_criteria_revision?: number; criteria_out_of_date?: boolean; id: string; owner: string; question: string; subject: Subject; ask?: string; raised_at?: string; parked_at?: string; plan_hold?: boolean };
 export type Proposal = { source: string; hand_proposer?: string; revision: number };
 export type ReviewReadPart = {
   part: string; complete: boolean; read?: number; total?: number; threads?: number; reason?: string; observed_at: string;

@@ -1154,6 +1154,7 @@ func (s *State) apply(e Event) error {
 		it.ApprovedRevision = 0
 		it.ProposalSource, it.HandProposer, it.ProposalRunner = "", "", ""
 		it.PlanStalledAt = time.Time{}
+		it.PlanHold, it.InvalidPlanStreak, it.PlanGuidance = nil, 0, ""
 	case EvItemParked, EvItemParkedHeld:
 		it, err := s.itemFor(e.Data)
 		if err != nil {

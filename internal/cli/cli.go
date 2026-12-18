@@ -236,7 +236,8 @@ Backlog and plan:
       [--criteria-revision N (--criterion TEXT... | --criteria-file FILE)]
                          decline a pending plan (owner or named approver; not whoever proposed it by hand or without a run token),
                          or withdraw an approved plan before any slice is claimed or has a PR
-  plan drop ITEM
+  plan drop ITEM          drop the plan; on a held planning item this also closes the hold ask and ends the hold
+  plan lift ITEM          lift a held planning item without guidance (item owner or operator; not a run token)
 
 Runners (the connector operations):
   next --runner ID [--assigned] [--github-login LOGIN] [--workstream NAME] [--slice S] [--json]  claim the next slice whose dependencies have merged and whose item dependencies are done; print its brief (next_work)
@@ -1621,7 +1622,9 @@ func itemStatus(it flow.Item, releaseRun flow.Run) string {
 		parts = append(parts, "approved automatically")
 	}
 	if it.Status == flow.ItemPlanning {
-		if it.PlanRunID != "" {
+		if it.PlanHold != nil {
+			parts = append(parts, "planning held on ask "+it.PlanHold.FlagID+" after the plan from run "+it.PlanHold.RunID+" was refused as invalid")
+		} else if it.PlanRunID != "" {
 			parts = append(parts, "planner run "+it.PlanRunID)
 		} else if it.PlanResume != "" && len(it.Proposal) == 0 {
 			parts = append(parts, it.PlanResume)
@@ -1744,6 +1747,9 @@ func waitedSince(now, since time.Time) string {
 }
 
 func askWaited(now time.Time, f flow.Flag) string {
+	if f.PlanHold {
+		return waitedSince(now, f.RaisedAt) + " (planning held)"
+	}
 	if f.ParkedAt.IsZero() {
 		return waitedSince(now, f.RaisedAt)
 	}
@@ -1820,7 +1826,7 @@ func (a *app) backlog(ctx context.Context, args []string) error {
 
 func (a *app) plan(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return usagef("usage: plan start|propose|approve|decide|send-back|drop")
+		return usagef("usage: plan start|propose|approve|decide|send-back|drop|lift")
 	}
 	sub, args := args[0], args[1:]
 	switch sub {
@@ -1973,8 +1979,10 @@ func (a *app) plan(ctx context.Context, args []string) error {
 		return a.post(ctx, "/v1/items/"+url.PathEscape(fs.Arg(0))+"/plan/send-back", req)
 	case "drop":
 		return a.itemOnly(ctx, args, "plan drop", "/plan/drop")
+	case "lift":
+		return a.itemOnly(ctx, args, "plan lift", "/plan/lift")
 	}
-	return usagef("usage: plan start|propose|approve|decide|send-back|drop")
+	return usagef("usage: plan start|propose|approve|decide|send-back|drop|lift")
 }
 
 func (a *app) owner(ctx context.Context, args []string) error {

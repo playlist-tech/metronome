@@ -240,6 +240,21 @@ by the tick. Take a backup and upgrade standby readers before upgrading the writ
 boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
 subsequent writes.
 
+Lifting an invalid-plan hold without guidance (`metronome plan lift ITEM`, `POST /v1/items/{id}/plan/lift`) and
+dropping a held item's plan add no event type and no new event field. The lift is the existing `flag_resolved` with
+`resolution: closed_without_answer` on the hold ask; replaying it lifts the hold and resets the streak without storing
+guidance, as closing the ask always has. `metronome plan drop` closes the hold ask with the existing `flag_resolved` and
+`plan_dropped`; applying `plan_dropped` now also clears the item's `plan_hold`, `invalid_plan_streak` and
+`plan_guidance`, which logs written by the earlier binary already left clear because the ask's close lifts the hold
+first. The flag's `plan_hold` on `/v1/board` and `/v1/inbox` is derived when read and never stored. Rolling back to
+the binary that added `plan_held` needs no restore for these: it replays the same events to the same state and only
+lacks the `plan lift` route.
+
+To clear a held planning item by hand, find it with `metronome status ITEM` (its hold, last refusal and the waiting
+ask), the board's item card, `metronome inbox OWNER` (`(planning held)`) or MCP `my_inbox` (`planning_held`). Answer
+the ask to pass guidance to the next planner, run `metronome plan lift ITEM` as the item owner or an instance
+operator to lift it without guidance, or `metronome plan drop ITEM` to drop the plan, which also closes the ask.
+
 `slice_release_pending`, `slice_release_done`, `release_slot_held` and `release_slot_freed` are also
 forward-only: an older binary fails replay with an "unknown event type" error once any of them is recorded.
 They are written only while `release.slice_gate` is on. To roll back across that event boundary, stop the upgraded service and
