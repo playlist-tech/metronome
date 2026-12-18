@@ -398,6 +398,43 @@ func TestRolloutExposureWaitInheritedFromDefaultsDoesNotRefuseUnrelatedSettingCh
 	})
 }
 
+func TestInheritingAnUnrelatedFeatureFlagSettingDoesNotRefuseAnInheritedExposureWait(t *testing.T) {
+	x := startExposureRollout(t, false, func(h *harness) {
+		h.cfg.WorkstreamDefaults.FeatureFlag = flow.PartialFeatureFlagSettings{Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtRolloutStep), Environments: &[]string{"production"}}, ExposureWait: new(true)}
+		h.eng = h.reload()
+	})
+	h := x.h
+	h.ok(h.eng.SetFeatureFlagSettings(ctx(), "owner", "", "default", flow.PartialFeatureFlagSettings{Read: flow.PartialFeatureFlagAction{Enabled: new(false)}}))
+	h.ok(h.eng.SetFeatureFlagSettings(ctx(), "owner", "", "default", flow.PartialFeatureFlagSettings{Create: flow.PartialFeatureFlagAction{Confirm: new(true)}}))
+	view := workstreamView(h.eng, "default")
+	if view.Sources["feature_flag.exposure_wait"] != flow.SettingSourceDefaults || view.Sources["feature_flag.create.confirm"] != flow.SettingSourceWorkstream {
+		t.Fatalf("sources = %v, want exposure_wait from the defaults and create.confirm from the workstream", view.Sources)
+	}
+	h.ok(h.eng.InheritWorkstreamSettings(ctx(), "owner", "", "default", []string{"feature_flag.create.confirm"}))
+	if view := workstreamView(h.eng, "default"); view.Sources["feature_flag.create.confirm"] == flow.SettingSourceWorkstream || !view.FeatureFlag.ExposureWait || view.FeatureFlag.Read.Enabled {
+		t.Fatalf("feature_flag = %+v, sources = %v, want create.confirm inherited and the inherited wait over the read that is off", view.FeatureFlag, view.Sources)
+	}
+}
+
+func TestInheritingTheReadEnvironmentsBehindTheWorkstreamsOwnExposureWaitIsRefused(t *testing.T) {
+	x := startExposureRollout(t, false, func(h *harness) {
+		h.cfg.WorkstreamDefaults.FeatureFlag = flow.PartialFeatureFlagSettings{Read: flow.PartialFeatureFlagAction{Enabled: new(true), At: new(flow.FeatureFlagAtRolloutStep)}}
+		h.eng = h.reload()
+	})
+	h := x.h
+	h.ok(h.eng.SetFeatureFlagSettings(ctx(), "owner", "", "default", flow.PartialFeatureFlagSettings{Read: flow.PartialFeatureFlagAction{Environments: &[]string{"production"}}, ExposureWait: new(true)}))
+	view := workstreamView(h.eng, "default")
+	if view.Sources["feature_flag.exposure_wait"] != flow.SettingSourceWorkstream || view.Sources["feature_flag.read.environments"] != flow.SettingSourceWorkstream {
+		t.Fatalf("sources = %v, want exposure_wait and read.environments from the workstream", view.Sources)
+	}
+	refused(h, flow.CodeInvalid, "at least one environment", func() (flow.Result, error) {
+		return h.eng.InheritWorkstreamSettings(ctx(), "owner", "", "default", []string{"feature_flag.read.environments"})
+	})
+	if view := workstreamView(h.eng, "default"); view.Sources["feature_flag.read.environments"] != flow.SettingSourceWorkstream || len(view.FeatureFlag.Read.Environments) != 1 {
+		t.Fatalf("read environments = %v from %q, want the refused inherit to leave them", view.FeatureFlag.Read.Environments, view.Sources["feature_flag.read.environments"])
+	}
+}
+
 func TestRolloutExposureWaitInheritedWithoutAReadEnvironmentIsRefusedBeforeTheProvider(t *testing.T) {
 	x := startExposureRollout(t, false, func(h *harness) {
 		h.ok(h.eng.SetFeatureFlagSettings(ctx(), "owner", "", "default", flow.PartialFeatureFlagSettings{Read: flow.PartialFeatureFlagAction{Environments: &[]string{}}}))

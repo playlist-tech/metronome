@@ -2010,7 +2010,7 @@ clears one with `metronome workstream set NAME --inherit feature_flag.change.con
 `feature_flag.exposure_wait` (off by default, a workstream-wide field that resolves and reports its source the same
 way) makes each planned release rollout step wait until the provider reports the step's exposure before its
 observation window starts. It needs `read` on at `rollout_step` with at least one environment, so a read of each
-step can be queued: a settings change that turns it on otherwise is refused, while an unrelated change on a workstream that only inherits it is not. A wait that
+step can be queued: a settings change, whether it sets a field or inherits one with `--inherit`, that leaves the workstream's own wait on without such a read is refused, while an unrelated change on a workstream that only inherits the wait is not. A wait that
 `workstream_defaults` turns on for a workstream whose own read is off, at another point or lists no environment
 does nothing, its steps keep their timer, and each step records the refused wait as `feature_flag_refused` before
 any provider is called. For example `{"read": {"enabled": true, "at":

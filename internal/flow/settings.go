@@ -435,8 +435,14 @@ func (e *Engine) InheritWorkstreamSettings(ctx context.Context, actor, requestID
 		}
 		isFeatureFlag := func(field string) bool { return strings.HasPrefix(field, "feature_flag.") }
 		if slices.ContainsFunc(cleared, isFeatureFlag) {
-			if err := after.FeatureFlagSettings().Validate(); err != nil {
+			settings := after.FeatureFlagSettings()
+			if err := settings.validateActions(); err != nil {
 				return err
+			}
+			if own := after.OwnFeatureFlag.ExposureWait; own != nil && *own {
+				if refusal := settings.exposureWaitRefusal(); refusal != "" {
+					return fail(CodeInvalid, "%s", refusal)
+				}
 			}
 		}
 		d.emit(EvWorkstreamSettingsInherited, settingsInherited{Workstream: workstream, Fields: cleared})

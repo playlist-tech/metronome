@@ -5207,8 +5207,8 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   listed. `confirm` says a person confirms first, and `dependents_wait` says dependent work waits for the action.
   `feature_flag.exposure_wait` (off by default) makes each planned release rollout step wait for its exposure; it
   can be on only while `read` is on at `rollout_step` with at least one environment, so a read of each step can be
-  queued. A change to a workstream's settings that turns the wait on without such a read is refused; an unrelated
-  change on a workstream that only inherits the wait from `workstream_defaults` or the instance is not, and a step
+  queued. A change to a workstream's settings, set or inherit, that leaves the workstream's own wait on without such a read is
+  refused; an unrelated change on a workstream that only inherits the wait from `workstream_defaults` or the instance is not, and a step
   of such a workstream keeps its timer with the refused wait recorded. No stage or board column is added.
 - Each field resolves like the other inherited workstream settings: the workstream's own value, then
   `workstream_defaults.feature_flag`, then built-in, and `/v1/workstreams` and `workstream list --json` report the
