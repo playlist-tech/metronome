@@ -29,10 +29,12 @@ type ReadinessActor struct {
 }
 
 // ReadinessAlert says whether flow health would notify about a case: Covered needs the matching check on, and for
-// submitted_no_pr its threshold set, and at least one valid notification target that fires on new findings.
+// submitted_no_pr its threshold set (NoThreshold marks it on without one), and at least one valid notification target
+// that fires on new findings.
 type ReadinessAlert struct {
 	Check        string `json:"check,omitempty"`
 	Enabled      bool   `json:"enabled"`
+	NoThreshold  bool   `json:"no_threshold,omitempty"`
 	NotifyTarget bool   `json:"notify_target"`
 	Covered      bool   `json:"covered"`
 }
@@ -127,12 +129,12 @@ func hasFlowHealthTarget(cfg Config, ws *Workstream) bool {
 func (r readinessRun) alert(check string) ReadinessAlert {
 	settings := r.ws.FlowHealthSettings()
 	on, _ := settings.Check(check)
-	firing := on.Enabled
+	noThreshold := false
 	if check == FlowCheckSubmittedNoPR {
 		_, threshold := settings.SubmittedNoPR.After()
-		firing = firing && threshold
+		noThreshold = on.Enabled && !threshold
 	}
-	return ReadinessAlert{Check: check, Enabled: on.Enabled, NotifyTarget: r.notify, Covered: firing && r.notify}
+	return ReadinessAlert{Check: check, Enabled: on.Enabled, NoThreshold: noThreshold, NotifyTarget: r.notify, Covered: on.Enabled && !noThreshold && r.notify}
 }
 
 func (r readinessRun) wait(sl *Slice, it *Item) *IntentionalWait {
@@ -251,6 +253,10 @@ func (r readinessRun) noReleasePath() []ReadinessCase {
 			c.Summary = fmt.Sprintf("%s waits for release, which a person finishes: the workstream declares a manual release path", stageAgeRef(it))
 			c.WhoCanAct = r.releaseDoneActors(it)
 			c.Recovery = "metronome release-done " + it.ID
+			if it.Status == ItemAwaitingRelease {
+				c.WhoCanAct = append(r.owners()[:len(r.ws.Owners):len(r.ws.Owners)], c.WhoCanAct...)
+				c.Recovery = fmt.Sprintf("metronome workstream set %s --release %d gives it a Release slot (finishing a releasing item with metronome release-done frees one too); once it is releasing and its slices have merged, metronome release-done %s", name, r.releaseLimitFor(it), it.ID)
+			}
 			out = append(out, c)
 			continue
 		}
@@ -268,6 +274,18 @@ func (r readinessRun) noReleasePath() []ReadinessCase {
 		out = append(out, c)
 	}
 	return out
+}
+
+// releaseLimitFor is the Release limit that gives an item awaiting release a slot: every slot in use stays taken and
+// each item awaiting release that is ranked ahead of it, as Release slots are filled, takes one first.
+func (r readinessRun) releaseLimitFor(it *Item) int {
+	taken := max(r.ws.Limits().Release, r.s.StageUsage(r.ws.Name).Release)
+	for _, w := range r.s.itemsIn(r.ws.Name) {
+		if w.Status == ItemAwaitingRelease && !r.s.finishesWithRelease(w) && (w.Rank < it.Rank || (w.Rank == it.Rank && w.ID <= it.ID)) {
+			taken++
+		}
+	}
+	return taken
 }
 
 func (r readinessRun) releaseDoneActors(it *Item) []ReadinessActor {

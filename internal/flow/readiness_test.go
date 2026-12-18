@@ -2,6 +2,7 @@ package flow_test
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -127,13 +128,16 @@ func TestReadinessReportsAlertCoverageFromTheCheckAndAValidNotifyTarget(t *testi
 	if a := readinessCase(t, r, flow.ReadinessNoRunner).Alert; a != (flow.ReadinessAlert{Check: flow.FlowCheckNoRunner, Enabled: true}) {
 		t.Fatalf("no_runner without a target = %+v", a)
 	}
+	if a := readinessCase(t, r, flow.ReadinessSubmittedNoPR).Alert; a != (flow.ReadinessAlert{Check: flow.FlowCheckSubmittedNoPR, Enabled: true, NoThreshold: true}) {
+		t.Fatalf("submitted_no_pr with no threshold and no target = %+v", a)
+	}
 
 	h.ok(h.eng.SetWorkstreamNotify(ctx(), "operator", "", "default", []flow.NotifyTarget{{Notifier: "chat", Destination: "#flow"}}))
 	r = h.readiness()
 	if a := readinessCase(t, r, flow.ReadinessNoRunner).Alert; !a.Covered || !a.Enabled || !a.NotifyTarget {
 		t.Fatalf("no_runner with a target = %+v", a)
 	}
-	if a := readinessCase(t, r, flow.ReadinessSubmittedNoPR).Alert; a.Covered || !a.Enabled || !a.NotifyTarget {
+	if a := readinessCase(t, r, flow.ReadinessSubmittedNoPR).Alert; a.Covered || !a.Enabled || !a.NotifyTarget || !a.NoThreshold {
 		t.Fatalf("submitted_no_pr with no threshold = %+v, want enabled but not covered", a)
 	}
 	if a := readinessCase(t, r, flow.ReadinessNoReleasePath).Alert; a.Covered || !a.NotifyTarget {
@@ -142,7 +146,7 @@ func TestReadinessReportsAlertCoverageFromTheCheckAndAValidNotifyTarget(t *testi
 	h.ok(h.eng.SetWorkstreamFlowHealth(ctx(), "operator", "", "default", flow.PartialFlowHealth{
 		SubmittedNoPR: flow.PartialSubmittedNoPRCheck{Threshold: new("2h")},
 	}))
-	if a := readinessCase(t, h.readiness(), flow.ReadinessSubmittedNoPR).Alert; !a.Covered {
+	if a := readinessCase(t, h.readiness(), flow.ReadinessSubmittedNoPR).Alert; !a.Covered || a.NoThreshold {
 		t.Fatalf("submitted_no_pr with a threshold = %+v", a)
 	}
 }
@@ -324,4 +328,77 @@ func slicesHaveKind(r flow.Readiness, kind string) bool {
 		}
 	}
 	return false
+}
+
+func readinessItemCase(t *testing.T, r flow.Readiness, kind, item string) flow.ReadinessCase {
+	t.Helper()
+	for _, c := range r.Cases {
+		if c.Kind == kind && c.ItemID == item {
+			return c
+		}
+	}
+	t.Fatalf("no %s case for %s in %+v", kind, item, r)
+	return flow.ReadinessCase{}
+}
+
+// On a manual release path an item queued behind the Release limit cannot be finished with release-done yet, so its
+// reported step first gives it a Release slot, which a second workstream owner who is not an operator may do.
+func TestASecondOwnerFollowsTheManualReleaseStepForAnItemAwaitingRelease(t *testing.T) {
+	h := newHarness(t, func(cfg *flow.Config) {
+		cfg.Loops = notifyTestPolicy{}
+		cfg.Limits.Release = 1
+	})
+	h.ok(h.eng.AddOwner(ctx(), "operator", "", "default", "pat"))
+	h.ok(h.eng.AddOwner(ctx(), "operator", "", "default", "kim"))
+	h.backlog(2)
+	h.approvedItemAt("I1", 1, 2)
+	h.ok(h.eng.PRMerged(ctx(), "github", "", h.claimAndApprove(), ""))
+	h.approvedItemAt("I2", 1, 2)
+	second := h.claimAndApprove()
+	if a, b := h.item("I1").Status, h.item("I2").Status; a != flow.ItemReleasing || b != flow.ItemAwaitingRelease {
+		t.Fatalf("I1 = %s, I2 = %s; want releasing and awaiting release", a, b)
+	}
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", "default", flow.PartialReleaseSettings{Manual: new(true)}))
+	h.cfg.SignIn = true
+	h.eng = h.reload()
+
+	r := h.readiness()
+	releasing, awaiting := readinessItemCase(t, r, flow.ReadinessNoReleasePath, "I1"), readinessItemCase(t, r, flow.ReadinessNoReleasePath, "I2")
+	if r.Problems != 0 || r.Manual != 2 || releasing.Status != flow.ReadinessManual || awaiting.Status != flow.ReadinessManual {
+		t.Fatalf("readiness = %+v", r)
+	}
+	if releasing.Recovery != "metronome release-done I1" {
+		t.Fatalf("releasing recovery = %q", releasing.Recovery)
+	}
+	want := "metronome workstream set default --release 2 gives it a Release slot (finishing a releasing item with metronome release-done frees one too); once it is releasing and its slices have merged, metronome release-done I2"
+	if awaiting.Recovery != want {
+		t.Fatalf("awaiting recovery = %q", awaiting.Recovery)
+	}
+	if !reflect.DeepEqual(awaiting.WhoCanAct, []flow.ReadinessActor{{Role: flow.ReadinessWorkstreamOwner, Name: "kim"}, {Role: flow.ReadinessWorkstreamOwner, Name: "pat"}, {Role: flow.ReadinessItemOwner, Name: "pat"}, {Role: flow.ReadinessOperator}}) {
+		t.Fatalf("who can act = %+v", awaiting.WhoCanAct)
+	}
+	if _, err := h.eng.ReleaseDone(ctx(), "pat", "", "I2"); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatalf("release-done on an item awaiting release = %v, want a conflict", err)
+	}
+
+	fields := strings.Fields(awaiting.Recovery)
+	if strings.Join(fields[:4], " ") != "metronome workstream set default" || fields[4] != "--release" {
+		t.Fatalf("recovery = %q, want a workstream set --release", awaiting.Recovery)
+	}
+	limit, err := strconv.Atoi(fields[5])
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "kim", "", "default", flow.PartialLimits{Release: &limit}))
+	if it := h.item("I2"); it.Status != flow.ItemReleasing {
+		t.Fatalf("after the owner's step I2 = %s, want releasing", it.Status)
+	}
+	if c := readinessItemCase(t, h.readiness(), flow.ReadinessNoReleasePath, "I2"); c.Recovery != "metronome release-done I2" {
+		t.Fatalf("once releasing, recovery = %q", c.Recovery)
+	}
+	h.ok(h.eng.PRMerged(flow.WithLocalLoop(ctx()), "github", "", second, ""))
+	h.ok(h.eng.ReleaseDone(ctx(), "pat", "", "I2"))
+	if it := h.item("I2"); it.Status != flow.ItemDone {
+		t.Fatalf("release-done left I2 %s", it.Status)
+	}
 }

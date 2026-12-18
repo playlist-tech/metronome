@@ -91,7 +91,7 @@ func readinessAlert(alert flow.ReadinessAlert) string {
 		parts = append(parts, "no flow-health check covers this case")
 	} else if !alert.Enabled {
 		parts = append(parts, "flow_health."+alert.Check+" is off")
-	} else if alert.Check == flow.FlowCheckSubmittedNoPR && alert.NotifyTarget {
+	} else if alert.NoThreshold {
 		parts = append(parts, "flow_health."+alert.Check+" has no threshold")
 	}
 	if !alert.NotifyTarget {

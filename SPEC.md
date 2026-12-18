@@ -947,12 +947,18 @@ Each case carries `kind`, `status`, `item_id`, `ref`, `slice_id` (absent for `no
 `operator` and `runner` (the assigned runner, by name). `recovery` is one `metronome` command or action: adding a
 dispatcher of the stage (naming the assigned runner with `--assigned` when the item is assigned), opening the PR
 for the submitted branch so `metronome github poll` records it, or, on a manual release path, `metronome
-release-done ITEM`. Every step is one a workstream owner can take without operator help. `behind` counts the waiting
+release-done ITEM` for an item that is `releasing`. `release-done` finishes only a `releasing` item, so for a manual
+item still `awaiting_release` (queued behind the Release limit) the step is `metronome workstream set NAME --release
+N`, with N the limit that gives it a slot, and then `release-done` once it is `releasing` and its slices have merged;
+finishing a releasing item also frees a slot. Adding a dispatcher and raising the Release limit are steps any
+workstream owner can take without operator help; `release-done` is open to the item owner, the recorded approver
+(or the open release sign-off's owner) and an operator, which is who `who_can_act` lists for it. `behind` counts the waiting
 slices whose [blocker chain](#blocker-chains) ends at the slice, or for an item at the item or one of its slices.
 `alert` gives `check` (the matching flow-health check, absent for `no_release_path`, which no check covers),
-`enabled`, `notify_target` (the workstream has a notification target that is valid now and fires on new
-findings) and `covered`, which is true only when the check is enabled, for `submitted_no_pr` also has a threshold,
-and a notify target exists.
+`enabled`, `no_threshold` (set when the check is `submitted_no_pr`, it is on and it has no threshold),
+`notify_target` (the workstream has a notification target that is valid now and fires on new findings) and
+`covered`, which is true only when the check is enabled, for `submitted_no_pr` also has a threshold, and a notify
+target exists. The text report names every cause that leaves a case not covered.
 
 `status` is `problem`, `deferred` or `manual`. Work under an [intentional wait](#flow-health) whose `revisit_at` is
 still ahead, on the slice or its item, is `deferred` and carries the wait's `by`, `reason`, `at` and `revisit_at`;
@@ -967,8 +973,10 @@ forward-only, like `release.slice_gate`. Manual completion with `metronome relea
 
 The report is served by `GET /v1/workstreams/{name}/ready` (404 for an unknown workstream) and printed by
 `metronome workstream ready NAME` as text or, with `--json`, as the same structure. `metronome workstream create`
-and `metronome workstream set` with release settings or stages fetch it after their change is recorded and print
-it when it lists any case. The route reads like `GET /v1/workstreams/{name}/runners`: it needs the same sign-in as
+and `metronome workstream set` with release settings, stages or stage limits (the Release limit decides which items
+awaiting release hold a slot) fetch it after their change is recorded and print it when it lists any case. No
+`workstream set` setting changes dispatchers or runners; those change through `metronome dispatcher add|set|remove`,
+which does not print the report. The route reads like `GET /v1/workstreams/{name}/runners`: it needs the same sign-in as
 other API reads and is not among the anonymous or board-session reads. Showing these cases on board cards and a
 count in the workstream header is planned to follow on the board.
 

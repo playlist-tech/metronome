@@ -1020,7 +1020,8 @@ for chart checks and image upgrades.
   workstream's releases with `metronome release-done ITEM`. It changes only the
   [readiness report](#readiness-report), which then reports an item waiting for release with no release runner as
   `manual` rather than as a problem; it routes nothing and refuses no release claim, and `release-done` works the
-  same with it on or off. It is separate from `finish`, which chooses where a planned release ends. Set it with
+  same with it on or off. `release-done` finishes only a `releasing` item: one still `awaiting_release` behind the
+  Release limit first needs a Release slot. It is separate from `finish`, which chooses where a planned release ends. Set it with
   `metronome workstream set NAME --release-manual true|false`. Recording it is forward-only, like `slice_gate`.
   Four settings govern [planned releases](../SPEC.md#26-release), each inheriting on its own and omitted from
   settings JSON while unset: `finish` (`deploy`, the default, or `release`) says whether items in a planned
@@ -2000,12 +2001,17 @@ Each case gives:
   runner the item is assigned to.
 - **Recovery**: one step, for example `metronome dispatcher add default NAME --command REGISTERED_COMMAND --runner
   RUNNER` (with `--stage release` for a release, and `--runner R --assigned` for an item assigned to R), `open a pull
-  request from branch B in OWNER/NAME; metronome github poll records it on slice S`, or `metronome release-done I1`
-  on a manual release path. A workstream owner can take each step without operator help.
+  request from branch B in OWNER/NAME; metronome github poll records it on slice S`, or, on a manual release path,
+  `metronome release-done I1` for a `releasing` item. `release-done` refuses an item still `awaiting_release`, so
+  for one queued behind the Release limit the step is `metronome workstream set default --release N` (N is the limit
+  that gives it a slot; finishing a releasing item frees one too) and then `metronome release-done I2` once it is
+  releasing and its slices have merged. A workstream owner can add a dispatcher or raise the limit without operator
+  help; `release-done` is for the item owner, the recorded approver or an operator, as **Who can act** lists.
 - **Waiting behind**: how many slices wait on it along their [blocker chains](#blocker-chains).
-- **Alert**: whether the matching flow-health check is on (for `submitted_no_pr`, with a threshold) and the
-  workstream has a valid [notification target](intake.md#watcher-notifications) that fires on new findings. No
-  check covers `no_release_path`.
+- **Alert**: whether the matching flow-health check is on (for `submitted_no_pr`, with a threshold; `--json` sets
+  `no_threshold` when it is on without one) and the workstream has a valid
+  [notification target](intake.md#watcher-notifications) that fires on new findings. When a case is not covered the
+  text names every cause, such as both a missing threshold and a missing target. No check covers `no_release_path`.
 
 For example:
 
@@ -2018,8 +2024,10 @@ problem no_release_path I1: ACME-1 waits for release, unassigned, and the workst
   alert: not covered: no flow-health check covers this case; no valid notification target
 ```
 
-`metronome workstream create`, and `metronome workstream set` with `--release-*` settings or `--stages`, print the
-report after the change is recorded when it lists any case. Instance-file dispatchers are not part of the engine's
+`metronome workstream create`, and `metronome workstream set` with `--release-*` settings, `--stages` or stage
+limits such as `--release N`, print the report after the change is recorded when it lists any case. No
+`workstream set` setting changes dispatchers or runners; `metronome dispatcher add|set|remove` changes those and does
+not print the report, so run `metronome workstream ready` after it. Instance-file dispatchers are not part of the engine's
 state, so the report does not count them as claimants. The board does not show these cases yet; per-card text and
 a workstream header count are planned.
 

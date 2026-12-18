@@ -3330,7 +3330,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	if p == (flow.PartialLimits{}) {
 		return usagef("give at least one limit")
 	}
-	return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/limits", p)
+	return a.printReadinessAfter(ctx, fs.Arg(0), a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/limits", p))
 }
 
 func reviewSettingsText(settings flow.ReviewSettings) string {

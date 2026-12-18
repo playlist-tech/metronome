@@ -41,6 +41,12 @@ func TestWorkstreamReadyPrintsTheReportAndReleaseSettingsPrintItWhenThereIsSomet
 		t.Fatalf("json report = %+v", report)
 	}
 
+	text = e.OK("operator", "workstream", "set", "default", "--release", "2")
+	if !strings.Contains(text, "workstream default ready: 1 with no next actor, 0 deferred, 0 manual\n") ||
+		!strings.Contains(text, "problem no_release_path I1: ") {
+		t.Fatalf("set --release did not print the report:\n%s", text)
+	}
+
 	text = e.OK("operator", "workstream", "set", "default", "--release-manual", "true")
 	if !strings.Contains(text, "workstream default ready: 0 with no next actor, 0 deferred, 1 manual\n") ||
 		!strings.Contains(text, "manual no_release_path I1: ACME-1 waits for release, which a person finishes: the workstream declares a manual release path\n") ||
@@ -57,6 +63,9 @@ func TestWorkstreamReadyPrintsTheReportAndReleaseSettingsPrintItWhenThereIsSomet
 	}
 	if text := e.OK("operator", "workstream", "set", "default", "--release-manual", "false"); strings.Contains(text, "ready:") {
 		t.Fatalf("set printed an empty report: %s", text)
+	}
+	if text := e.OK("operator", "workstream", "set", "default", "--release", "1"); strings.Contains(text, "ready:") {
+		t.Fatalf("set --release printed an empty report: %s", text)
 	}
 	if text, code := e.Run("pat", "workstream", "ready", "missing"); code == 0 || !strings.Contains(text, "unknown workstream") {
 		t.Fatalf("unknown workstream = %d %s", code, text)
