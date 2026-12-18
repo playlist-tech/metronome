@@ -201,7 +201,7 @@ func (d *decider) rereadRolloutExposure(r *PlannedRelease) {
 			p.Request.Project = publisher.Params["project"]
 		}
 		if ws.featureFlagConfirm(FeatureFlagRead, environment) {
-			p.ConfirmFlag = d.raiseFlagUntil(Subject{Kind: SubjectItem, ID: p.ItemID}, AskDecide, d.s.Items[p.ItemID].Owner, fmt.Sprintf(
+			p.ConfirmFlag = d.raiseFlagFor(Subject{Kind: SubjectItem, ID: p.ItemID}, AskDecide, d.s.Items[p.ItemID].Owner, AnswererItemOwner, fmt.Sprintf(
 				"Confirm feature_flag %s of %s in %s (%s, %s) before the provider is called. Answer %s to run it; any other answer stops it.", FeatureFlagRead, p.Request.Key, environment, p.Point, p.Occurrence, FeatureFlagConfirmAnswer), time.Time{})
 		}
 		d.emit(EvFeatureFlagQueued, p)
@@ -250,7 +250,8 @@ func (d *decider) tickRolloutExposure(r *PlannedRelease) {
 	if lead == nil {
 		return
 	}
-	flag := d.raiseFlag(Subject{Kind: SubjectItem, ID: lead.ID}, AskDecide, r.Owner, d.s.rolloutExposureOverdueQuestion(r))
+	subject := Subject{Kind: SubjectItem, ID: lead.ID}
+	flag := d.raiseFlagFor(subject, AskDecide, r.Owner, AnswererReleaseOwner, d.s.rolloutExposureOverdueQuestion(r), d.askTimeout(subject, AskDecide))
 	d.emit(EvRolloutExposureOverdue, rolloutExposureEvent{ReleaseID: r.ID, Step: r.Step + 1, FlagID: flag})
 }
 

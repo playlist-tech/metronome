@@ -302,6 +302,7 @@ type finishedRun struct {
 	stoppedByServer, supersededCleanExit bool
 	stderr, remoteState, remoteReason    string
 	giveUpReason                         string
+	invalidPlan                          bool
 }
 
 const (
@@ -400,7 +401,8 @@ func (a app) dispatchRun(ctx context.Context, id string, runChild func(*app) (ru
 	}
 	return finishedRun{id: id, reason: reason, err: err, closed: run.Closed || result.action != "",
 		supersededCleanExit: result.childExitedZero && result.supersededClose && result.wrapperErr == nil && flushErr == nil && readErr == nil && run.ID == id && run.Closed,
-		stderr:              result.stderr, remoteState: result.remoteState, remoteReason: result.remoteReason, giveUpReason: run.GiveUpReason}
+		stderr:              result.stderr, remoteState: result.remoteState, remoteReason: result.remoteReason, giveUpReason: run.GiveUpReason,
+		invalidPlan: readErr == nil && run.ID == id && run.Closed && run.Stage == "plan" && run.InvalidPlan != "" && (run.ClosedReason == flow.CloseReleased || run.ClosedReason == flow.CloseLeaseExpired)}
 }
 
 func (a app) dispatchRuns(ctx context.Context, config instance.Dispatcher, options runOptions, signals <-chan os.Signal, hooks *stageHooks) error {
@@ -515,6 +517,12 @@ func (a app) dispatchRuns(ctx context.Context, config instance.Dispatcher, optio
 			if result.stoppedByServer {
 				message += "; stopped its command"
 			}
+			claimHealth(message)
+			fmt.Fprintln(a.errOut, "metronome dispatch: "+message)
+			return
+		}
+		if result.invalidPlan {
+			message := fmt.Sprintf("run %s closed after the tracker refused its plan as invalid (%s); not counted as a failure", result.id, result.reason)
 			claimHealth(message)
 			fmt.Fprintln(a.errOut, "metronome dispatch: "+message)
 			return

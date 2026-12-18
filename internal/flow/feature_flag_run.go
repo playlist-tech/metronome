@@ -302,7 +302,7 @@ func (d *decider) queueFeatureFlags() {
 				}
 				p := featureFlagQueued{ID: d.nextFeatureFlagRunID(), Workstream: it.Workstream, ItemID: it.ID, Point: point.point, Occurrence: point.occurrence, Request: request, DependentsWait: setting.DependentsWait, DeclaredProject: declaredProject}
 				if ws.featureFlagConfirm(action, environment) {
-					p.ConfirmFlag = d.raiseFlagUntil(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, fmt.Sprintf(
+					p.ConfirmFlag = d.raiseFlagFor(Subject{Kind: SubjectItem, ID: it.ID}, AskDecide, it.Owner, AnswererItemOwner, fmt.Sprintf(
 						"Confirm feature_flag %s of %s in %s (%s, %s) before the provider is called. Answer %s to run it; any other answer stops it.", action, key, environment, point.point, point.occurrence, FeatureFlagConfirmAnswer), time.Time{})
 				}
 				d.emit(EvFeatureFlagQueued, p)

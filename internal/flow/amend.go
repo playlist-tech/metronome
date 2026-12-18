@@ -58,6 +58,7 @@ func (it *Item) ActionPlanRevision() int64 {
 
 func (s *State) FlagView(flag *Flag) Flag {
 	view := *flag
+	view.Answerer = s.viewAnswerer(flag)
 	if flag.UnconfirmedRemote != nil {
 		copy := *flag.UnconfirmedRemote
 		view.UnconfirmedRemote = &copy
@@ -74,6 +75,7 @@ func (s *State) FlagView(flag *Flag) Flag {
 	view.CriteriaOutOfDate = view.CurrentCriteriaRevision != view.CriteriaRevision
 	if flag.Subject.Kind == SubjectItem {
 		it := s.Items[flag.Subject.ID]
+		view.PlanHold = it != nil && it.PlanHold != nil && it.PlanHold.FlagID == flag.ID && !flag.Closed
 		if it != nil && it.AmendPending() && it.AutoApproval != nil && it.AutoApproval.NoticeID == flag.ID {
 			view.Question = strings.Replace(view.Question, fmt.Sprintf("Answer to acknowledge, or send it back before any slice is claimed or has a PR: metronome plan send-back %s --reason TEXT.", it.ID), "Answer to acknowledge.", 1)
 		}

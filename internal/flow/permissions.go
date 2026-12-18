@@ -210,24 +210,7 @@ func (e *Engine) requirePermission(ctx context.Context, kind string, subject Sub
 			if f == nil {
 				return errUnknown("flag", subject.ID)
 			}
-			if f.Subject.Kind == SubjectItem {
-				if item := st.Items[f.Subject.ID]; item != nil && item.ReleaseSignoff == f.ID {
-					if canActAsItemOwner(st, e.cfg, item, actor) {
-						return nil
-					}
-					return fail(CodeForbidden, "release sign-off requires the item owner with an active workstream role")
-				}
-				if item := st.Items[f.Subject.ID]; item != nil && st.featureFlagConfirmAsk(f.ID) {
-					if canActAsItemOwner(st, e.cfg, item, actor) {
-						return nil
-					}
-					return fail(CodeForbidden, "feature_flag confirmation requires the item owner with an active workstream role")
-				}
-			}
-			if canAnswerAsk(st, e.cfg, f, actor) {
-				return nil
-			}
-			return fail(CodeForbidden, "answer requires the addressed person or a workstream collaborator, owner or operator")
+			return st.checkAnswerer(e.cfg, f, actor)
 		default:
 			if ((kind == "claim" || kind == "adopt") && isLocalLoop(ctx)) || canContribute(st, e.cfg, ws, actor) {
 				return nil

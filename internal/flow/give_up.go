@@ -90,5 +90,6 @@ func (r Run) MarshalJSON() ([]byte, error) {
 	type plain Run
 	shown := plain(r)
 	shown.GiveUpReason = DisplayGiveUpReason(shown.GiveUpReason)
+	shown.InvalidPlan = DisplayGiveUpReason(shown.InvalidPlan)
 	return json.Marshal(shown)
 }

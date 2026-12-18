@@ -103,6 +103,9 @@ type Item struct {
 	SendBackReason      string                     `json:"send_back_reason,omitempty"`
 	SendBackReasonStale bool                       `json:"send_back_reason_stale,omitempty"`
 	SendBacks           []SendBack                 `json:"send_backs,omitempty"`
+	InvalidPlanStreak   int                        `json:"invalid_plan_streak,omitempty"`
+	PlanHold            *PlanHold                  `json:"plan_hold,omitempty"`
+	PlanGuidance        string                     `json:"plan_guidance,omitempty"`
 	ReleaseRunID        string                     `json:"release_run,omitempty"`
 	DeployRunID         string                     `json:"deploy_run,omitempty"`
 	Deploy              *DeployRecord              `json:"-"`
@@ -592,6 +595,7 @@ type Run struct {
 	LastNote     string       `json:"last_note,omitempty"`
 	GiveUpReason string       `json:"give_up_reason,omitempty"`
 	ActNext      string       `json:"act_next,omitempty"`
+	InvalidPlan  string       `json:"invalid_plan,omitempty"`
 }
 
 const (
@@ -675,6 +679,7 @@ type Flag struct {
 	Ask                     AskType               `json:"ask"`
 	Question                string                `json:"question"`
 	Owner                   string                `json:"owner"`
+	Answerer                Answerer              `json:"answerer,omitempty"`
 	RaisedAt                time.Time             `json:"raised_at"`
 	TimeoutAt               time.Time             `json:"timeout_at"`
 	Closed                  bool                  `json:"closed"`
@@ -686,6 +691,7 @@ type Flag struct {
 	Reminders               int                   `json:"reminders,omitempty"`
 	EscalatedAt             time.Time             `json:"escalated_at,omitzero"`
 	ParkedAt                time.Time             `json:"parked_at,omitzero"`
+	PlanHold                bool                  `json:"plan_hold,omitempty"`
 	Retry                   *FlagRetry            `json:"retry,omitempty"`
 	raisedBasis             askBasis
 }

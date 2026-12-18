@@ -267,12 +267,24 @@ func TestFeatureFlagDroppedWorkAsksTheOwnerOnce(t *testing.T) {
 				t.Fatalf("asks after the drop = %+v", asks)
 			}
 			p.wantHeld(cleanup)
+			if asks[0].Answerer != flow.AnswererItemOwner {
+				t.Fatalf("cleanup ask answerer = %q, want %q", asks[0].Answerer, flow.AnswererItemOwner)
+			}
+			if tc.by == "sam" {
+				_, err := p.h.eng.ResolveFlag(ctx(), tc.by, "", asks[0].ID, answer)
+				wantCode(t, err, flow.CodeForbidden)
+				if open := p.openAsks(flow.AskDecide); len(open) != 1 || open[0].ID != asks[0].ID {
+					t.Fatalf("asks after sam's refused answer = %+v", open)
+				}
+				p.wantHeld(cleanup)
+				return
+			}
 			p.h.ok(p.h.eng.ResolveFlag(ctx(), tc.by, "", asks[0].ID, answer))
 			for range 3 {
 				p.h.clock.advance(time.Hour)
 				p.h.ok(p.h.eng.Tick(ctx()))
 			}
-			if answer == "keep" || tc.by == "sam" {
+			if answer == "keep" {
 				p.wantHeld(cleanup)
 			} else if it := p.h.item(cleanup); it.Status != flow.ItemReady || !strings.Contains(p.runs()["FF1"].Cleanup.Ready, tc.by+" chose to clean up now") {
 				t.Fatalf("cleanup item = %s ready %q", it.Status, p.runs()["FF1"].Cleanup.Ready)

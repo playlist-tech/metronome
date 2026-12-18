@@ -210,8 +210,9 @@ same body and the same owner-or-operator check. A board session cannot remove a 
 `/owners/remove` from a board session returns 409 `cannot remove the last owner; make someone else an owner
 first`, and `/owners/add` from a board session refuses a service actor, any workstream's `run_as` or an
 unsafe identity with the same 400 message a collaborator add returns. Bearer and CLI callers keep the
-existing owner rules, which allow both. Active collaborators can answer ordinary asks there; release sign-off retains
-its item-owner check. `/v1/whoami` and device completion report `operator` and `can_create_workstream`.
+existing owner rules, which allow both. Active collaborators can answer ordinary asks there; an ask that records who may answer it, such as a release
+sign-off (item owner) or a rollout exposure deadline ask (release owner), keeps that check, and an instance
+operator can answer any ask. `/v1/whoami` and device completion report `operator` and `can_create_workstream`.
 Idempotency keys bind the workstream target too. UI controls are advisory; current engine checks apply.
 
 On the board, people allowed to create a workstream see **New workstream** in the rail, which opens a

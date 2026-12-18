@@ -249,7 +249,7 @@ func (d *decider) tickFeatureFlagCleanups() {
 			continue
 		}
 		if why := d.s.featureFlagWorkDropped(run); why != "" && c.DroppedAsk == "" {
-			flag := d.raiseFlagUntil(Subject{Kind: SubjectItem, ID: c.ItemID}, AskDecide, it.Owner, fmt.Sprintf(
+			flag := d.raiseFlagFor(Subject{Kind: SubjectItem, ID: c.ItemID}, AskDecide, it.Owner, AnswererItemOwner, fmt.Sprintf(
 				"Flag %s was created by Metronome and %s before its cleanup item %s was ready. Answer %q to make %s ready now; any other answer keeps the flag and leaves %s on hold.",
 				run.Request.Key, why, c.ItemID, FeatureFlagCleanupNowAnswer, c.ItemID, c.ItemID), time.Time{})
 			d.emit(EvFeatureFlagCleanupAsked, featureFlagCleanupRef{ItemID: c.ItemID, FlagID: flag, Reason: why})
