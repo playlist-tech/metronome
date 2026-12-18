@@ -600,16 +600,32 @@ merge requirement.
     already recorded no new `checks_completed` follows, so the clock returns to the wait the slice status shows.
   - Values are whole seconds. Each part is truncated on its own and the residue goes to other, so the parts add up
     exactly to the whole-second time from open to merge.
+  - Alongside the split, each merged PR reports two counts, derived on replay from the same events and adding no
+    event type. `review_rounds` is the number of review rounds: a round starts with a recorded review-feedback
+    rework request (`pr_changes_requested`, a `review_rework_requested` for review comments, triage or a fix command,
+    or a `pr_rework_requested` with `changes_requested`, `review_comments`, `review_triage` or `review_command`), and
+    a further such request before the round ends belongs to the same round. A round ends with commit when the next
+    `pr_opened` records a new head, and ends reply only when the slice returns to review (`pr_ready_for_review`) or
+    has its rework cleared (`rework_cleared`) at the same head, as when triage is completed with a reasoned reply and
+    no code change (CONTRIBUTING section 5). `review_rounds_with_commit` and `review_rounds_reply_only` count the two
+    separately; a round still open at merge is in `review_rounds` but in neither. `base_conflicts` is the number of
+    base conflicts: a recorded rework request for `conflicts_with_base`, `behind_base` or `branch_update_failed`, or
+    a `branch_update_requested`. Requests at a head whose base conflict is already counted (a retried branch update,
+    or the rework that follows a failed one) are the same conflict, so it is counted once per PR head. Rework for
+    failed checks, reruns and holds are in neither count. The counts describe how a PR reached merge and change no
+    decision.
   - Only a merged PR is measured. A merged PR is excluded, never given a zero split, when an event is missing or
     could not be read: one whose open was never recorded (adopted, or first seen in review) is excluded as
     `missing` `pr_opened`, and one whose check report was incomplete at any point (`checks_incomplete_raised`) is
     excluded as `unreadable` `checks_completed`. A slice not yet merged, or dropped, carries no ready time and no
-    split. Events after the merge do not change the measurement.
+    split and no counts. Events after the merge do not change the measurement.
   - The board's slice data carries it as `cycle_time`: `opened_at`, and while the PR is open the current `phase` and
     `phase_since`; once merged, `ready_at` (the first move into review), `merged_at` and `split` (`total_seconds`,
     `waiting_on_ci_seconds`, `fixing_failed_checks` with `seconds`, `rework_runs_seconds` and `reruns_seconds`,
     `fixing_review_feedback_seconds`, `fixing_base_conflicts_seconds`, `waiting_for_reviewer_seconds`,
-    `waiting_for_merge_seconds`, `other_seconds`), or `excluded` (`reason`, `event`) instead of `split`;
+    `waiting_for_merge_seconds`, `other_seconds`) and `counts` (`review_rounds`, `review_rounds_with_commit`,
+    `review_rounds_reply_only`, `base_conflicts`), or `excluded` (`reason`, `event`) instead of `split` and
+    `counts`;
     `incomplete_read` marks an unreadable report. The board data's `cycle_time_counts` states how many merged PRs on
     the board were measured and how many were excluded, by missing or unreadable event. What the board renders from
     it is a change to the board contract in [docs/board-stages.md](docs/board-stages.md) and is Open: ask the
@@ -5244,3 +5260,41 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   the provider, the result and who confirmed it. The credential appears in no event, log line, ask or brief.
   `feature_flag_queued` and `feature_flag_reported` are forward-only events: an older binary cannot replay a log
   that contains them, and a log written before them replays unchanged.
+
+### feature_flag record
+
+- Declaring: a plan may declare one `feature_flag` or none, with the flag `key` and optionally the provider
+  `project` and an `owner`, in the plan object passed to `plan propose` or a planning run's propose
+  (`POST /v1/items/{id}/plan/propose` and `POST /v1/runs/{id}/propose`). Each field is single-line text without
+  control characters or run credentials, at most 200 bytes (100 for `owner`). The owner defaults to the item
+  owner, and another owner needs a role in the workstream when sign-in is on. An amend cannot declare one. The
+  declaration is held on the proposal and recorded only when that plan is approved, by hand or by the plan gate,
+  as `feature_flag_recorded` with who approved it and when. The plan approval ask names the flag's key, the
+  project it resolves to and its owner. Like a tagged release, the plan gate approves a plan that declares a
+  `feature_flag` only when the actor proposing it could add the item to a release directly (with sign-in on, the
+  item owner or an instance operator); otherwise the plan waits for a person, so a planner cannot choose which
+  provider flag the workstream's actions read and change unreviewed. A later approved plan that declares none leaves the
+  record as it is. Declining, dropping or parking the proposal clears its declaration, so `proposed_feature_flag`
+  is shown only while that proposal is pending.
+- Record: the item's `feature_flag` holds `key`, `project` (only when the plan names one), `owner`, `state`,
+  `link`, `recorded_by` and `recorded_at`. A planned release stores no record of its own: whenever it is read,
+  its `feature_flag` is a copy of the record of its first current member that has one, so it follows members
+  that join, leave, are sent back or are re-approved with another key. Recording the same key again on an item
+  keeps the known `state`, `link`, `action`, `updated_by` and `updated_at`. An item with no rollout `flag` uses
+  the recorded key for its feature_flag actions, with the recorded project when the plan named one and otherwise
+  the bound provider's `project` param at the time each action runs. A queued action stores a project in its
+  request, and marks it `declared_project`, only when the plan named one; any other queued action, including one
+  for a rollout `flag`, is sent with the provider's `project` param as it stands when the action runs, so
+  re-binding the provider's project never refuses an action already queued. A declared project never redirects
+  the provider: a queued action whose declared project is not the bound provider's `project` param when it runs
+  is refused before the provider is called, recorded as `refused` on its `feature_flag_reported` event.
+- Latest state: each done action on the record's key in the record's project, reported as `feature_flag_reported`,
+  sets `state` and `link` when the result gives them, and `action`, `updated_by` and `updated_at` to the action
+  and who reported it and when, on the item, and so on a planned release that shows it. A failed, refused or stopped action leaves the
+  record unchanged, and so does an action queued without a declared project once the record names one.
+  The provider credential never appears in the record, because a result holding it is replaced by a failed one.
+- Shown: the record is in `/v1/board` and `/v1/releases` items and releases, `item.feature_flag` in every brief,
+  `metronome board` and `metronome status ITEM` (text and `--json`), and MCP `list_work` items. The field is
+  additive and absent when no flag is recorded. The board page does not display it.
+- `feature_flag_recorded` is a forward-only event: an older binary cannot replay a log that contains it, and a log
+  written before it replays unchanged.

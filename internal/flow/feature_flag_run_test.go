@@ -32,6 +32,7 @@ fi
 mode=$(cat "$ACME_DIR/mode" 2>/dev/null || echo done)
 case "$mode" in
 done) printf '{"action":"%s","verdict":"done","summary":"applied","state":"on"}' "$action" ;;
+linked) printf '{"action":"%s","verdict":"done","summary":"applied","state":"on in staging","link":"https://flags.example.com/acme/new-checkout"}' "$action" ;;
 refuse) printf '{"action":"%s","verdict":"failed","summary":"the provider refused the change"}' "$action" ;;
 leak) printf '{"action":"%s","verdict":"done","summary":"used %s"}' "$action" "$ACME_FLAGS_TOKEN" ;;
 garbage) printf '{"action":' ;;

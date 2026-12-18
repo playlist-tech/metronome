@@ -162,6 +162,9 @@ func (d *decider) planGateAllows(it *Item, source string) (PlanGate, bool) {
 	if d.releaseChoice(it) != nil && (d.mayEnroll(it) != nil || d.proposedReleaseRefusal(it) != nil) {
 		return gate, false
 	}
+	if d.proposedFeatureFlag(it) != nil && d.mayEnroll(it) != nil {
+		return gate, false
+	}
 	claimants := d.planningClaimants(it.ID)
 	subject := Subject{Kind: SubjectItem, ID: it.ID}
 	for _, flag := range d.s.Flags {
@@ -200,6 +203,7 @@ func (d *decider) applyPlanGate(it *Item, owner string, sliceCount int, decision
 	}
 	d.emit(EvPlanApproved, planApproved{ItemID: it.ID, ConfirmedTier: tier, SliceIDs: ids})
 	d.approveProposedRelease(it, ids)
+	d.recordFeatureFlag(it)
 	notice := fmt.Sprintf("The plan for %s (%d slices) was %s; the slices came from the backlog. Answer to acknowledge; to change the plan, edit the backlog item.", it.Title, sliceCount, evidence)
 	if source == proposalRun {
 		notice = fmt.Sprintf("The plan for %s (%d slices) was %s; runner %s proposed it under run %s. Answer to acknowledge, or send it back before any slice is claimed or has a PR: metronome plan send-back %s --reason TEXT.",
