@@ -3,6 +3,7 @@ package flow_test
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -348,7 +349,7 @@ func TestPromotionFailureAskAfterSettings(t *testing.T) {
 		h.ok(h.eng.SetReviewSettings(ctx(), "operator", "", "default", flow.PartialReviewSettings{PromotionFailureAskAfterSeconds: &seconds}))
 		check(time.Duration(seconds)*time.Second, flow.SettingSourceWorkstream)
 	}
-	for _, seconds := range []int{59, 0, 604801} {
+	for _, seconds := range []int{59, 0, 604801, 18446744134, math.MaxInt64} {
 		events := len(h.eng.EventsAfter(0, 0))
 		_, err := h.eng.SetReviewSettings(ctx(), "operator", "", "default", flow.PartialReviewSettings{PromotionFailureAskAfterSeconds: &seconds})
 		wantCode(t, err, flow.CodeInvalid)
@@ -390,6 +391,11 @@ func TestPromotionFailureAsk(t *testing.T) {
 		if sl := h.slice(id); sl.PromotionFailure.AskID != ask.ID || sl.Status != flow.SlicePROpen {
 			t.Fatalf("slice %+v", sl)
 		}
+		h.eng.View(func(state *flow.State) {
+			if view := state.FlagView(state.Flags[ask.ID]); view.Answerer != flow.AnswererNone {
+				t.Fatalf("served answerer %q, want none", view.Answerer)
+			}
+		})
 		h.clock.advance(time.Hour)
 		h.ok(h.eng.Tick(ctx()))
 		changed := req

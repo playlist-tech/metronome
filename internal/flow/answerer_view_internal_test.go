@@ -68,6 +68,7 @@ func TestFlagViewHasNoAnswererForAsksTheAnswerRouteRefuses(t *testing.T) {
 		{"review", func(f *Flag) { f.Ask = AskReview }},
 		{"reply", func(f *Flag) { f.Ask = AskReply }},
 		{"auto-merge hold", func(f *Flag) { f.Ask = AskAutoMergeHold }},
+		{"promotion", func(f *Flag) { f.Ask = AskPromotion }},
 		{"item plan approval", func(f *Flag) { f.Ask = AskApprove }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

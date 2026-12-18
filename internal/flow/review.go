@@ -671,8 +671,8 @@ func (p PartialReviewSettings) MergeWith(settings ReviewSettings, issues *valida
 		}
 	}
 	if p.PromotionFailureAskAfterSeconds != nil {
-		if after := time.Duration(*p.PromotionFailureAskAfterSeconds) * time.Second; after >= PromotionFailureAskAfterMin && after <= PromotionFailureAskAfterMax {
-			settings.PromotionFailureAskAfterSeconds = *p.PromotionFailureAskAfterSeconds
+		if seconds := *p.PromotionFailureAskAfterSeconds; seconds >= int(PromotionFailureAskAfterMin/time.Second) && seconds <= int(PromotionFailureAskAfterMax/time.Second) {
+			settings.PromotionFailureAskAfterSeconds = seconds
 		} else if issues.Add(validation.Path(path, "promotion_failure_ask_after"), fail(CodeInvalid, "review promotion_failure_ask_after must be between one minute and seven days")) {
 			return settings
 		}
