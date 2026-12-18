@@ -114,6 +114,7 @@ type PlannedRelease struct {
 	HypothesisFrom string              `json:"hypothesis_from"`
 	PlannedIn      string              `json:"planned_in"`
 	Rollout        *ReleaseRollout     `json:"rollout,omitempty"`
+	FeatureFlag    *FeatureFlagRecord  `json:"feature_flag,omitempty"`
 	Members        []ReleaseMember     `json:"members"`
 	Status         string              `json:"status"`
 	Step           int                 `json:"step"`
@@ -441,17 +442,24 @@ func (s *State) PlannedRelease(id string) (PlannedRelease, bool) {
 	if r == nil {
 		return PlannedRelease{}, false
 	}
-	return r.clone(), true
+	return s.releaseView(r), true
 }
 
 func (s *State) PlannedReleasesIn(workstream string) []PlannedRelease {
 	out := []PlannedRelease{}
 	for _, r := range s.sortedPlannedReleases() {
 		if workstream == "" || r.Workstream == workstream {
-			out = append(out, r.clone())
+			out = append(out, s.releaseView(r))
 		}
 	}
 	return out
+}
+
+// releaseView is a copy of r with the feature_flag its current members give it.
+func (s *State) releaseView(r *PlannedRelease) PlannedRelease {
+	c := r.clone()
+	c.FeatureFlag = s.releaseFeatureFlag(r)
+	return c
 }
 
 func (r *PlannedRelease) clone() PlannedRelease {

@@ -2014,6 +2014,24 @@ workstream owner or operator sets them with `POST /v1/workstreams/NAME/feature_f
 `{"change": {"enabled": true, "at": "release_finished", "environments": ["staging", "production"], "confirm": true}}`, and
 clears one with `metronome workstream set NAME --inherit feature_flag.change.confirm`.
 
+A plan may declare one feature flag, or none, beside its slices:
+
+```json
+{"slices": [{"title": "Checkout", "repo": "acme/app"}], "feature_flag": {"key": "new-checkout", "project": "web", "owner": "pat"}}
+```
+
+`key` is required and `owner` defaults to the item owner. `project` is recorded only when the plan names one;
+otherwise each action takes the provider's `project` param when it runs, so changing that param does not
+break actions already queued. An action whose plan named a project other than the provider's bound `project`
+param when it runs is refused before the provider is called. With sign-in on, the plan gate approves a plan that declares a flag only when its
+proposer is the item owner or an instance operator; otherwise the plan waits for a person, and its approval ask
+names the flag's key, project and owner. When the plan is approved, the flag is recorded on the item as a
+`feature_flag_recorded` event; recording the same key again keeps its known state and link. A planned release
+shows the flag of its first current member that has one, worked out each time it is read. Each done action on
+that key updates the recorded `state` and `link`, with who reported it and when. The record appears as `feature_flag` in `/v1/board`, `/v1/releases`, every brief's `item`,
+`metronome board`, `metronome status ITEM` and MCP `list_work`; it is absent when no flag is recorded. An item
+with no rollout `flag` uses the recorded key for its actions. See SPEC.md, "feature_flag record".
+
 `feature_flag.create.enabled` cannot be turned on yet: every flag Metronome creates must come with a cleanup item,
 and that cleanup rule is not in place. An action the workstream has left off, an environment it has not listed, a
 request naming no environment, or a provider it has not bound is refused before the provider is called and

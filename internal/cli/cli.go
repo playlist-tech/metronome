@@ -1656,10 +1656,28 @@ func itemStatus(it flow.Item, releaseRun flow.Run) string {
 			parts = append(parts, "release run "+strings.ReplaceAll(it.LastRelease.Outcome, "_", " "))
 		}
 	}
+	if flag := it.FeatureFlag; flag != nil {
+		parts = append(parts, "feature_flag "+sourceMetadata(featureFlagText(*flag)))
+	}
 	if len(parts) > 0 {
 		return string(it.Status) + " (" + strings.Join(parts, "; ") + ")"
 	}
 	return string(it.Status)
+}
+
+func featureFlagText(flag flow.FeatureFlagRecord) string {
+	text := flag.Key
+	if flag.Project != "" {
+		text += " in " + flag.Project
+	}
+	text += " owned by " + flag.Owner
+	if flag.State != "" {
+		text += ", " + flag.State
+	}
+	if flag.Link != "" {
+		text += ", " + flag.Link
+	}
+	return text
 }
 
 func slots(sl flow.Slice) string {
@@ -1837,13 +1855,13 @@ func (a *app) plan(ctx context.Context, args []string) error {
 			if len(plan.Slices) == 0 {
 				return usagef("a plan needs at least one slice")
 			}
-			return a.post(useRunToken(ctx), "/v1/runs/"+escapePathSegment(*run)+"/propose", api.RunProposeRequest{ItemID: fs.Arg(0), Slices: plan.Slices, Decisions: plan.Decisions, Release: plan.Release})
+			return a.post(useRunToken(ctx), "/v1/runs/"+escapePathSegment(*run)+"/propose", api.RunProposeRequest{ItemID: fs.Arg(0), Slices: plan.Slices, Decisions: plan.Decisions, Release: plan.Release, FeatureFlag: plan.FeatureFlag})
 		}
 		plan, err := readHandPlan(*file)
 		if err != nil {
 			return err
 		}
-		return a.post(ctx, "/v1/items/"+escapePathSegment(fs.Arg(0))+"/plan/propose", api.ProposeRequest{Slices: plan.Slices, Decisions: plan.Decisions, Approver: *approver, Release: plan.Release})
+		return a.post(ctx, "/v1/items/"+escapePathSegment(fs.Arg(0))+"/plan/propose", api.ProposeRequest{Slices: plan.Slices, Decisions: plan.Decisions, Approver: *approver, Release: plan.Release, FeatureFlag: plan.FeatureFlag})
 	case "approve", "decide":
 		fs := newFlags("plan " + sub)
 		tier := -1

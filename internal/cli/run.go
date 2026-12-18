@@ -986,7 +986,7 @@ func (a *app) closeAfterExit(ctx context.Context, b brief, runner, branch, reaso
 				replyErr = err
 				a.reportPlanFailure(ctx, b.Claim.RunID, err)
 			} else if len(plan.Slices) > 0 {
-				operation = runClose{runID: b.Claim.RunID, action: "propose", target: b.Claim.ItemID, wanted: "propose plan", message: "proposed plan for " + b.Claim.ItemID, body: api.RunProposeRequest{ItemID: b.Claim.ItemID, Slices: plan.Slices, Decisions: plan.Decisions, Release: plan.Release}}
+				operation = runClose{runID: b.Claim.RunID, action: "propose", target: b.Claim.ItemID, wanted: "propose plan", message: "proposed plan for " + b.Claim.ItemID, body: api.RunProposeRequest{ItemID: b.Claim.ItemID, Slices: plan.Slices, Decisions: plan.Decisions, Release: plan.Release, FeatureFlag: plan.FeatureFlag}}
 			} else {
 				branch = ""
 			}

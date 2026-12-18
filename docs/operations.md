@@ -268,6 +268,32 @@ turns an action on; a log written before them replays unchanged. Take a backup a
 turning an action on. To roll back across that event boundary, stop the upgraded service and restore a
 pre-upgrade backup before starting the older binary, losing subsequent writes.
 
+`feature_flag_recorded` is also forward-only: an older binary fails replay with an "unknown event type" error
+once an approved plan records its feature_flag, and an older standby reader cannot take over a log containing it.
+A `plan_proposed` event that carries a `feature_flag` replays on an older binary without it, so the flag is lost
+there. Both are written only when a plan declares a feature_flag; a log written before them replays unchanged.
+Take a backup and upgrade standby readers before a plan declares one. To roll back across that event boundary,
+stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing subsequent
+writes.
+
+`feature_flag_queued` also carries an optional `declared_project` marker, and its request stores `project` only
+when a plan declared one; every other queued action, a plain rollout-flag run included, stores no project and takes
+the provider's bound project when it runs. An older binary, after a roll back or on an older standby, ignores
+`declared_project` and sends each pending feature_flag action, rollout-flag runs included, to the provider with an
+empty `project`, with no error or warning, so the action can act on the wrong project or none. This applies even
+when no plan ever declares a feature_flag, so it is not limited to the backup taken before a plan declares one.
+Take a backup before upgrading. To keep correct behaviour across a roll back, stop the upgraded service and restore
+a pre-upgrade backup before starting the older binary, losing subsequent writes.
+
+`item_rollout_updated` carrying `variations` in its rollout plan, and `feature_flag_reported` carrying `step_flag`,
+are also forward-only: both fields are optional, and an older binary, after a roll back or on an older standby,
+ignores them and replays the event without them, with no error or warning. A rollout plan's variations are lost, so
+a plan that names only variations replays as no plan and a later create sets up the wrong variations or none; a
+report's `step_flag` is lost, so the run no longer links the owner ask raised to confirm its step. Nothing writes
+`variations` unless a plan names them, or `step_flag` unless a read raises a step confirmation. To keep them across
+a roll back, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
+subsequent writes.
+
 A `workstream_feature_flag_set` event whose `at` names one of the workflow points listed under [feature flag
 providers](configuration.md#feature-flag-providers) is also forward-only: an older binary checks `at` against
 the stage names again on replay and fails with "feature_flag <action> at must be one of refine, plan, execute,

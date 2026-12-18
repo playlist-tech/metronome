@@ -226,6 +226,9 @@ func (a *app) status(ctx context.Context, args []string) error {
 		writeSync(*value)
 	case *flow.Item:
 		fmt.Fprintf(&text, "%s: %s\n%s\n", value.ID, value.Status, sourceMetadata(value.Title))
+		if value.FeatureFlag != nil {
+			fmt.Fprintf(&text, "feature_flag: %s\n", sourceMetadata(featureFlagText(*value.FeatureFlag)))
+		}
 		for _, c := range value.Criteria {
 			fmt.Fprintf(&text, "  - %s\n", cleanSourceText(c))
 			writeEvidence(&text, value.CriteriaEvidence, c)

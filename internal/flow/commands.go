@@ -298,6 +298,18 @@ func normaliseRollout(ref string, plan *RolloutPlan) (*RolloutPlan, error) {
 		}
 		out.Audiences = append(out.Audiences, audience)
 	}
+	if len(plan.Variations) == 1 || len(plan.Variations) > maxFeatureFlagVariations {
+		return nil, fail(CodeInvalid, "backlog item %q rollout names no variations or between 2 and %d", ref, maxFeatureFlagVariations)
+	}
+	for i, variation := range plan.Variations {
+		if checkFeatureFlagText("variation", variation, 100) != nil {
+			return nil, fail(CodeInvalid, "backlog item %q rollout variation must be single-line text without control characters of at most 100 bytes", ref)
+		}
+		if strings.TrimSpace(variation) == "" || slices.Contains(plan.Variations[:i], variation) {
+			return nil, fail(CodeInvalid, "backlog item %q rollout variations must be distinct and not empty", ref)
+		}
+	}
+	out.Variations = slices.Clone(plan.Variations)
 	for _, field := range []struct {
 		name, value string
 		limit       int
@@ -306,7 +318,7 @@ func normaliseRollout(ref string, plan *RolloutPlan) (*RolloutPlan, error) {
 			return nil, err
 		}
 	}
-	if out.Flag == "" && len(out.Audiences) == 0 && out.HealthCheck == "" && out.Observation == "" && out.Rollback == "" {
+	if out.Flag == "" && len(out.Audiences) == 0 && len(out.Variations) == 0 && out.HealthCheck == "" && out.Observation == "" && out.Rollback == "" {
 		return nil, nil
 	}
 	return &out, nil
@@ -323,7 +335,7 @@ func sameRollout(a, b *RolloutPlan) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a.Flag == b.Flag && slices.Equal(a.Audiences, b.Audiences) && a.HealthCheck == b.HealthCheck && a.Observation == b.Observation && a.Rollback == b.Rollback
+	return a.Flag == b.Flag && slices.Equal(a.Audiences, b.Audiences) && slices.Equal(a.Variations, b.Variations) && a.HealthCheck == b.HealthCheck && a.Observation == b.Observation && a.Rollback == b.Rollback
 }
 
 func checkSourceField(ref, name, value string) error {
@@ -824,12 +836,19 @@ func (e *Engine) ProposePlanWithDecisions(ctx context.Context, actor, requestID,
 }
 
 func (e *Engine) ProposePlanWithRelease(ctx context.Context, actor, requestID, itemID string, slices []SliceSpec, decisions []PlanDecision, approver string, release *ReleaseChoice) (Result, error) {
+	return e.ProposePlanWithFeatureFlag(ctx, actor, requestID, itemID, slices, decisions, approver, release, nil)
+}
+
+func (e *Engine) ProposePlanWithFeatureFlag(ctx context.Context, actor, requestID, itemID string, slices []SliceSpec, decisions []PlanDecision, approver string, release *ReleaseChoice, featureFlag *FeatureFlagDeclaration) (Result, error) {
 	ctx = e.requirePermission(ctx, "contribute", Subject{Kind: SubjectItem, ID: itemID}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		slices = d.s.canonicalSpecs(slices)
 
 		if it := d.s.Items[itemID]; it != nil && it.AmendPending() && release != nil {
 			return fail(CodeInvalid, "an amend cannot tag a release")
+		}
+		if it := d.s.Items[itemID]; it != nil && it.AmendPending() && featureFlag != nil {
+			return fail(CodeInvalid, "an amend cannot declare a feature_flag")
 		}
 		if it := d.s.Items[itemID]; it != nil && it.AmendPending() {
 			if d.runGrant.RunID != "" || actor != it.Owner || it.Amend.ProposedBy != actor || it.Amend.Source == proposalRun || approver == "" || approver == actor {
@@ -850,6 +869,9 @@ func (e *Engine) ProposePlanWithRelease(ctx context.Context, actor, requestID, i
 			return err
 		}
 		if err := validateDecisions(decisions, len(slices)); err != nil {
+			return err
+		}
+		if err := d.declareFeatureFlag(it, featureFlag); err != nil {
 			return err
 		}
 		if approver == "" {
@@ -951,7 +973,11 @@ func validDetails(text string) bool {
 
 func (d *decider) proposePlan(it *Item, slices []SliceSpec, decisions []PlanDecision, approver, source, runID string) {
 	d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, AskApprove, "superseded by a new proposal")
-	proposal := planProposed{Skill: d.runSkill(runID), RunID: runID, ItemID: it.ID, Slices: slices, Decisions: decisions, Approver: approver, Source: source}
+	proposal := planProposed{Skill: d.runSkill(runID), RunID: runID, ItemID: it.ID, Slices: slices, Decisions: decisions, Approver: approver, Source: source, FeatureFlag: d.planFeatureFlags[it.ID]}
+	if d.planFeatureFlags == nil {
+		d.planFeatureFlags = map[string]*FeatureFlagDeclaration{}
+	}
+	d.planFeatureFlags[it.ID] = proposal.FeatureFlag
 	if source == proposalRun {
 		proposal.RunnerID = d.s.Runs[runID].RunnerID
 	}
@@ -970,6 +996,7 @@ func (d *decider) proposePlan(it *Item, slices []SliceSpec, decisions []PlanDeci
 		question += fmt.Sprintf(" Runner %s proposed it under run %s.", d.s.Runs[runID].RunnerID, runID)
 	}
 	question += d.proposedReleaseText(it)
+	question += d.proposedFeatureFlagText(it)
 	personalProposal := source == proposalHand || source == proposalClaimant
 	if personalProposal {
 		question += fmt.Sprintf(" %s proposed it and cannot approve or decline it.", d.actor)
@@ -1155,6 +1182,7 @@ func (d *decider) approvePlan(it *Item, tier int, revision int64, overrides []De
 	d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "plan approved")
 	d.emit(EvPlanApproved, planApproved{ItemID: it.ID, ConfirmedTier: tier, SliceIDs: ids, Revision: revision, Overrides: overrides, RequestedTier: requestedTier})
 	d.approveProposedRelease(it, ids)
+	d.recordFeatureFlag(it)
 	d.recordStageSkips(it, tier, true, StageTest, StageRelease)
 	return nil
 }
