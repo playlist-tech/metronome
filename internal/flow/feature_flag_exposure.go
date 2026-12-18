@@ -182,15 +182,24 @@ func (d *decider) rereadRolloutExposure(r *PlannedRelease) {
 			}
 			p = featureFlagQueued{Workstream: r.Workstream, ItemID: lead.ID, Point: FeatureFlagAtRolloutStep, Occurrence: occurrence, DependentsWait: settings.DependentsWait,
 				Request: FeatureFlagRequest{Action: FeatureFlagRead, IdempotencyKey: key, Key: r.Rollout.Flag, Environment: environment}}
+			// As when the step's read is queued as it starts, a project the plan named for the flag stays on the read.
+			if declared := d.featureFlagOf(lead); declared != nil && declared.Key == r.Rollout.Flag && declared.Project != "" {
+				p.Request.Project, p.DeclaredProject = declared.Project, true
+			}
 		} else {
 			run := runs[len(runs)-1]
 			if !d.s.rolloutExposureRereadable(r, run) || d.now.Before(run.ReportedAt.Add(rolloutExposureBackoff(len(runs)))) {
 				continue
 			}
-			p = featureFlagQueued{Workstream: run.Workstream, ItemID: run.ItemID, Point: run.Point, Occurrence: run.Occurrence, Request: run.Request, DependentsWait: run.DependentsWait}
+			p = featureFlagQueued{Workstream: run.Workstream, ItemID: run.ItemID, Point: run.Point, Occurrence: run.Occurrence, Request: run.Request, DependentsWait: run.DependentsWait, DeclaredProject: run.DeclaredProject}
 			p.Request.IdempotencyKey = fmt.Sprintf("%s/%d", runs[0].Request.IdempotencyKey, len(runs)+1)
 		}
-		p.ID, p.Request.Project = d.nextFeatureFlagRunID(), publisher.Params["project"]
+		// A read of a project the plan named keeps it, so one refused for naming another project than the bound one is
+		// refused again rather than read against the bound project.
+		p.ID = d.nextFeatureFlagRunID()
+		if !p.DeclaredProject {
+			p.Request.Project = publisher.Params["project"]
+		}
 		if ws.featureFlagConfirm(FeatureFlagRead, environment) {
 			p.ConfirmFlag = d.raiseFlagUntil(Subject{Kind: SubjectItem, ID: p.ItemID}, AskDecide, d.s.Items[p.ItemID].Owner, fmt.Sprintf(
 				"Confirm feature_flag %s of %s in %s (%s, %s) before the provider is called. Answer %s to run it; any other answer stops it.", FeatureFlagRead, p.Request.Key, environment, p.Point, p.Occurrence, FeatureFlagConfirmAnswer), time.Time{})

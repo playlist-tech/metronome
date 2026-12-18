@@ -3,6 +3,7 @@ package flow_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -1073,5 +1074,54 @@ func TestRolloutExposureAsksAgainWhenTheReadCannotBeQueuedAnyMore(t *testing.T) 
 	x.wantWaiting("while the new ask is open")
 	if len(rolloutExposureAsks(h)) != 2 || h.openFlags() != 1 {
 		t.Fatalf("asks = %d with %d open, want one ask open at a time", len(rolloutExposureAsks(h)), h.openFlags())
+	}
+}
+
+func TestRolloutExposureReadOfAProjectThePlanNamedIsNotReadAgainstTheBoundProject(t *testing.T) {
+	for name, late := range map[string]bool{"retry": false, "late first read": true} {
+		t.Run(name, func(t *testing.T) {
+			x := &exposureRollout{featureFlagProvider: newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{Read: flow.PartialFeatureFlagAction{Enabled: new(true),
+				At: new(flow.FeatureFlagAtRolloutStep), Environments: &[]string{"production"}}, ExposureWait: new(true)}), fake: newFakeFeatureFlags(flow.FeatureFlagActions...)}
+			h := x.h
+			h.backlog(1)
+			h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+			h.ok(h.eng.ProposePlanWithFeatureFlag(ctx(), "test", "", "I1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, nil, "", nil,
+				&flow.FeatureFlagDeclaration{Key: "new-checkout", Project: "other"}))
+			h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+			h.mergeItem("I1", 50)
+			if late {
+				h.ok(h.eng.RemovePublisher(ctx(), "owner", "", "default", "flags"))
+			}
+			h.sharedRelease(checkoutRollout, "I1")
+			h.ok(h.eng.Tick(ctx()))
+			if late {
+				spec := flagProviderPublisher("flags")
+				spec.Params = map[string]string{"project": "web"}
+				h.ok(h.eng.AddPublisher(ctx(), "owner", "", "default", spec))
+			}
+			x.fake.states["new-checkout"] = "internal"
+			for attempt := 1; attempt <= 2; attempt++ {
+				x.wantWaiting(fmt.Sprintf("before read %d", attempt))
+				id := fmt.Sprintf("FF%d", attempt)
+				read, ok := x.runs()[id]
+				if !ok || !read.DeclaredProject || read.Request.Project != "other" || read.Request.Key != "new-checkout" {
+					t.Fatalf("read %d = %+v, want the step's read of the project the plan named", attempt, read)
+				}
+				if x.runReads() != 1 {
+					t.Fatalf("read %d was not reported", attempt)
+				}
+				if run := x.runs()[id]; run.Result == nil || run.Result.Succeeded() || !strings.Contains(run.Refused, `project "other" is not the project "web" bound`) {
+					t.Fatalf("read %d = %+v (result %+v), want it refused", attempt, run, run.Result)
+				}
+				h.clock.advance(5 * time.Minute)
+			}
+			x.wantWaiting("after both reads were refused")
+			if len(x.fake.calls) != 0 {
+				t.Fatalf("the provider was called against the bound project: %+v", x.fake.calls)
+			}
+			if record := h.item("I1").FeatureFlag; record == nil || record.Project != "other" || record.State != "" || record.Action != "" {
+				t.Fatalf("a refused read changed the plan's record: %+v", record)
+			}
+		})
 	}
 }
