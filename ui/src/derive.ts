@@ -110,7 +110,8 @@ export function canAnswerAsk(ask: Ask) {
 }
 
 const answererLabels: Record<string, string> = {
-  '': 'any workstream role', item_owner: 'the item owner', release_owner: 'the release owner', operator: 'an operator',
+  '': 'any workstream role', item_owner: 'the item owner', release_owner: 'the release owner',
+  workstream_owner: 'the addressed workstream owner, a workstream owner or the item owner', operator: 'an operator',
   remote_hold_resolver: 'the ask owner, the item owner or a workstream owner',
 };
 

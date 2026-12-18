@@ -50,6 +50,7 @@ func TestAnswererLabels(t *testing.T) {
 		AnswererItemOwner:          "the item owner",
 		AnswererReleaseOwner:       "the release owner",
 		AnswererOperator:           "an operator",
+		AnswererWorkstreamOwner:    "the addressed workstream owner, a workstream owner or the item owner",
 		AnswererRemoteHoldResolver: "the ask owner, the item owner or a workstream owner",
 	} {
 		if got := answerer.Label(); got != want {

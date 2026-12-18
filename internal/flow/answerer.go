@@ -11,10 +11,11 @@ import (
 type Answerer string
 
 const (
-	AnswererWorkstreamRole Answerer = ""
-	AnswererItemOwner      Answerer = "item_owner"
-	AnswererReleaseOwner   Answerer = "release_owner"
-	AnswererOperator       Answerer = "operator"
+	AnswererWorkstreamRole  Answerer = ""
+	AnswererItemOwner       Answerer = "item_owner"
+	AnswererReleaseOwner    Answerer = "release_owner"
+	AnswererWorkstreamOwner Answerer = "workstream_owner"
+	AnswererOperator        Answerer = "operator"
 	// AnswererRemoteHoldResolver is only ever served, never recorded: a remote termination verification hold takes
 	// the ask owner, the item owner, a workstream owner or an operator (checkRemoteHoldResolver).
 	AnswererRemoteHoldResolver Answerer = "remote_hold_resolver"
@@ -35,6 +36,8 @@ func (a Answerer) Label() string {
 		return "the item owner"
 	case AnswererReleaseOwner:
 		return "the release owner"
+	case AnswererWorkstreamOwner:
+		return "the addressed workstream owner, a workstream owner or the item owner"
 	case AnswererOperator:
 		return "an operator"
 	case AnswererRemoteHoldResolver:
@@ -133,6 +136,12 @@ func (s *State) checkAnswererRule(cfg Config, f *Flag, actor string) error {
 			return fail(CodeForbidden, "%s requires its release owner or an instance operator; it stays open", s.askLabel(f))
 		}
 		return fail(CodeForbidden, "only release owner %s, a workstream owner or an instance operator can answer the exposure ask of release %s; it stays open", r.Owner, r.ID)
+	case AnswererWorkstreamOwner:
+		_, it := s.waitSubject(f.Subject)
+		if s.canAnswerAsAddressedWorkstreamOwner(f, actor) || canActAsItemOwner(s, cfg, it, actor) {
+			return nil
+		}
+		return fail(CodeForbidden, "%s requires the addressed workstream owner %s, a workstream owner, the item owner or an instance operator; it stays open", s.askLabel(f), f.Owner)
 	default:
 		return fail(CodeForbidden, "%s requires an instance operator; it stays open", s.askLabel(f))
 	}
@@ -140,6 +149,11 @@ func (s *State) checkAnswererRule(cfg Config, f *Flag, actor string) error {
 
 // canAnswerClosedRolloutExposure is true for the release owner a closed exposure ask was addressed to, or a workstream owner.
 func (s *State) canAnswerClosedRolloutExposure(f *Flag, actor string) bool {
+	return s.canAnswerAsAddressedWorkstreamOwner(f, actor)
+}
+
+// canAnswerAsAddressedWorkstreamOwner is true for the owner an ask was addressed to, or a workstream owner of its subject.
+func (s *State) canAnswerAsAddressedWorkstreamOwner(f *Flag, actor string) bool {
 	ws, _ := s.waitSubject(f.Subject)
 	w := s.Workstreams[ws]
 	return actor != "" && (actor == f.Owner || w != nil && slices.Contains(w.Owners, actor))

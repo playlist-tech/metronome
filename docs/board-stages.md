@@ -254,8 +254,9 @@ the board's ask list with how long it has waited, marked as parked after the ask
 answered or the criteria or plan change.
 
 Each ask in an item's Asks section has a line naming who may answer it: "Who may answer: any workstream role",
-"Who may answer: the item owner", "Who may answer: the release owner", "Who may answer: an operator" or, for a
-remote termination verification ask, "Who may answer: the ask owner, the item owner or a workstream owner". The value
+"Who may answer: the item owner", "Who may answer: the release owner", "Who may answer: an operator", for an
+invalid-plan hold ask on an ownerless item "Who may answer: the addressed workstream owner, a workstream owner or the
+item owner", or, for a remote termination verification ask, "Who may answer: the ask owner, the item owner or a workstream owner". The value
 is the ask's effective answerer from `answerer` on `/v1/board`: the recorded answerer, or for an ask raised before
 asks recorded one, the answerer its kind has always had. The board does not work it out itself. An ask the answer route refuses outright (merge, review, reply, auto-merge hold,
 plan approval) has no answerer (`none`), and its line is not shown. An instance
