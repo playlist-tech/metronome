@@ -119,6 +119,18 @@ func (d *decider) holdInvalidPlans() {
 		if it == nil || it.Status != ItemPlanning || it.Amend != nil || it.PlanHold != nil || held[it.ID] || it.InvalidPlanStreak+1 < InvalidPlanHoldThreshold {
 			continue
 		}
+		// A hold frees the Plan slot, so it waits while the item's remote task is unconfirmed: until the verify ask
+		// confirms it ended, the slot stays taken, as it does for every other closure that needs a remote hold. The
+		// streak still counts this run, so the next refused run after confirmation is held.
+		if d.remoteHoldPending(Subject{Kind: SubjectItem, ID: it.ID}) {
+			continue
+		}
+		// The item is checked as it stands before this commit; a commit that also moves it out of Planning, such as a
+		// tick parking it after its refused run stalled, closes its asks, and a hold would leave an ask on an item
+		// that is no longer planning.
+		if d.itemLeavesPlanning(it.ID) {
+			continue
+		}
 		held[it.ID] = true
 		owner := it.Owner
 		if owner == "" {
@@ -132,6 +144,22 @@ func (d *decider) holdInvalidPlans() {
 			CriteriaRevision: it.CriteriaRevision})
 		d.emit(EvPlanHeld, planHeld{ItemID: it.ID, RunID: r.ID, FlagID: flagID, Message: r.InvalidPlan})
 	}
+}
+
+// itemLeavesPlanning reports whether an event already in this commit moves the item out of Planning.
+func (d *decider) itemLeavesPlanning(itemID string) bool {
+	for _, ev := range d.events {
+		switch ev.Type {
+		case EvItemParked, EvItemParkedHeld, EvPlanDropped, EvItemDropped, EvItemShelved, EvPlanApproved, EvPRAdopted:
+		default:
+			continue
+		}
+		var ref itemRef
+		if json.Unmarshal(ev.Data, &ref) == nil && ref.ItemID == itemID {
+			return true
+		}
+	}
+	return false
 }
 
 func invalidPlanHoldQuestion(itemID string, runs int, runID, message string) string {

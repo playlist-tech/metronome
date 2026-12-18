@@ -125,6 +125,38 @@ func TestInvalidPlanHoldFromAnExpiredRefusedRun(t *testing.T) {
 	h.assertHeld("I1")
 }
 
+// A tick that closes the third refused run after its lease and the stall timeout have both passed parks the item;
+// the park closes the item's asks, so the same commit must not hold it and raise a new one.
+func TestStalledThirdRefusedRunParksWithoutAHold(t *testing.T) {
+	h := newHarness(t, func(cfg *flow.Config) { cfg.Limits.Plan = 1 })
+	h.backlog(2)
+	h.ok(h.eng.StartPlan(ctx(), "pat", "", "", "I1"))
+	h.refusedPlanRun(t)
+	h.refusedPlanRun(t)
+	run := h.claimPlanRun()
+	if err := h.proposeThroughRun(run, "", unknownAfterSpecs(), nil); flow.CodeOf(err) != flow.CodeInvalid {
+		t.Fatal(err)
+	}
+	h.clock.advance(h.cfg.Lease + h.cfg.StallTimeout + time.Second)
+	h.ok(h.eng.Tick(ctx()))
+	if r := h.run(run.id); r.ClosedReason != flow.CloseLeaseExpired {
+		t.Fatalf("run = %+v", r)
+	}
+	h.assertNotHeld("I1")
+	if it := h.item("I1"); it.Status != flow.ItemReady || !it.Front || it.HoldsPlan {
+		t.Fatalf("parked item = %+v", it)
+	}
+	for _, ev := range h.eng.EventsAfter(0, 1000) {
+		if ev.Type == flow.EvPlanHeld {
+			t.Fatalf("log holds a plan_held event for a parked item: %s", ev.Data)
+		}
+	}
+	claim, ok := flow.PlanClaimFrom(h.ok(h.eng.ClaimPlan(ctx(), "planner", "", "laptop", "", "")))
+	if !ok || claim.ItemID != "I1" {
+		t.Fatalf("automatic claim after the park = %+v, want the parked item at the front", claim)
+	}
+}
+
 func TestOtherPlanningFailuresNeverStartTheHold(t *testing.T) {
 	for _, c := range []struct {
 		name  string
