@@ -15,76 +15,15 @@ import (
 	"github.com/jystringfellow/metronome/internal/github"
 )
 
-type branchPRs map[string]*github.Snapshot
-
-func (b branchPRs) PRForBranch(_ context.Context, _, branch string) (*github.Snapshot, error) {
-	return b[branch], nil
-}
-
-func (b branchPRs) Activity(_ context.Context, repo string, number int) (*github.Activity, error) {
-	for _, snap := range b {
-		if snap.Repo == repo && snap.Number == number {
-			return fixtureActivity(snap), nil
-		}
-	}
-	return nil, nil
-}
-
-func fixtureActivity(snap *github.Snapshot) *github.Activity {
-	return &github.Activity{ReviewDecision: snap.ReviewDecision, ReviewDecisionUnknown: snap.ReviewDecisionUnknown, Visibility: "PRIVATE", Viewer: "example[bot]", HeadSHA: snap.HeadSHA}
-}
-
-func (branchPRs) CanWrite(context.Context, string, string) (bool, error) { return false, nil }
-func (branchPRs) ReplyToThread(context.Context, string, int, string, string) (string, error) {
-	return "", nil
-}
-func (branchPRs) ResolveThread(context.Context, string, string) error { return nil }
-func (branchPRs) CommentOnPR(context.Context, string, int, string) (string, error) {
-	return "", nil
-}
-
-type discoveringPRs struct{ calls chan string }
-
-func (source discoveringPRs) PRForBranch(context.Context, string, string) (*github.Snapshot, error) {
-	return nil, nil
-}
-
-func (source discoveringPRs) BranchPR(_ context.Context, repo, branch string, _ github.BranchPRScope) (*github.PullRequest, error) {
-	select {
-	case source.calls <- repo + " " + branch:
-	default:
-	}
-	return &github.PullRequest{Snapshot: github.Snapshot{Repo: repo, Number: 42, HeadSHA: "abc1234", State: github.PROpen}}, nil
-}
-
-func poll(e *env, prs github.Source, args ...string) (string, int) {
-	e.T.Helper()
-	var out, errOut bytes.Buffer
-	code := cli.RunWithDeps(context.Background(),
-		append([]string{"--server", "http://metronome.test", "--as", "github", "github", "poll"}, args...),
-		&out, &errOut, cli.Deps{HTTP: e.HTTP, GitHub: prs})
-	return out.String() + errOut.String(), code
-}
-
-func submitBranchWithoutPR(e *env) {
-	e.T.Helper()
-	backlog := e.File("backlog.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-1", Title: "Example", Owner: "pat", Slices: []flow.SliceSpec{{Title: "Example", Repo: "acme/app"}}}}})
-	e.OK("pat", "backlog", "sync", backlog)
-	e.OK("pat", "plan", "start")
-	e.OK("pat", "plan", "approve", "I1")
-	e.OK("laptop", "next", "--runner", "laptop")
-	e.OK("laptop", "submit", "R1", "--branch", "metronome/I1.1")
-}
-
 func TestGitHubPollDiscoversUnlinkedBranchPR(t *testing.T) {
 	e := clienv.NewEnv(t)
-	submitBranchWithoutPR(e)
-	source := discoveringPRs{calls: make(chan string, 1)}
-	if out, code := poll(e, source); code != 0 || !strings.Contains(out, "recorded I1.1 pr-opened acme/app#42") {
+	clienv.SubmitBranchWithoutPR(e)
+	source := clienv.DiscoveringPRs{Calls: make(chan string, 1)}
+	if out, code := clienv.Poll(e, source); code != 0 || !strings.Contains(out, "recorded I1.1 pr-opened acme/app#42") {
 		t.Fatalf("poll exited %d:\n%s", code, out)
 	}
 	select {
-	case got := <-source.calls:
+	case got := <-source.Calls:
 		if got != "acme/app metronome/I1.1" {
 			t.Fatal(got)
 		}
@@ -107,8 +46,8 @@ func TestGitHubPollMovesASliceThroughReviewFromTheCommandLine(t *testing.T) {
 	e.OK("laptop", "next", "--runner", "laptop")
 	e.OK("laptop", "submit", "R1", "--branch", "metronome/I1.1")
 
-	prs := branchPRs{"metronome/I1.1": {Repo: "acme/app", Number: 42, HeadSHA: "abc1234567", State: github.PROpen, HeadChecks: github.ChecksSuccess, ChecksRead: true}}
-	out, code := poll(e, prs)
+	prs := clienv.BranchPRs{"metronome/I1.1": {Repo: "acme/app", Number: 42, HeadSHA: "abc1234567", State: github.PROpen, HeadChecks: github.ChecksSuccess, ChecksRead: true}}
+	out, code := clienv.Poll(e, prs)
 	if code != 0 {
 		t.Fatalf("poll exited %d:\n%s", code, out)
 	}
@@ -123,18 +62,18 @@ func TestGitHubPollMovesASliceThroughReviewFromTheCommandLine(t *testing.T) {
 
 	snap := prs["metronome/I1.1"]
 	snap.HeadChecks = github.ChecksFailure
-	if out, code := poll(e, prs); code != 0 || !strings.Contains(out, "checks failed") {
+	if out, code := clienv.Poll(e, prs); code != 0 || !strings.Contains(out, "checks failed") {
 		t.Fatalf("poll exited %d:\n%s", code, out)
 	}
 	snap.HeadSHA, snap.HeadChecks, snap.HeadAuthor = "cccccccc", github.ChecksSuccess, "sam"
-	if out, code := poll(e, prs); code != 0 || !strings.Contains(out, "recorded I1.1 back in review at ccccccc, fixed outside a run by sam") {
+	if out, code := clienv.Poll(e, prs); code != 0 || !strings.Contains(out, "recorded I1.1 back in review at ccccccc, fixed outside a run by sam") {
 		t.Fatalf("poll exited %d:\n%s", code, out)
 	}
 	snap.Reviews = []github.Review{{ID: "PRR_1", Author: "rev", State: github.ReviewApproved, CommitSHA: "cccccccc", SubmittedAt: time.Now()}}
-	if out, code := poll(e, prs); code != 0 || !strings.Contains(out, "recorded I1.1 approved by rev at ccccccc") {
+	if out, code := clienv.Poll(e, prs); code != 0 || !strings.Contains(out, "recorded I1.1 approved by rev at ccccccc") {
 		t.Fatalf("poll exited %d:\n%s", code, out)
 	}
-	if out, code := poll(e, prs); code != 0 || strings.Contains(out, "recorded") {
+	if out, code := clienv.Poll(e, prs); code != 0 || strings.Contains(out, "recorded") {
 		t.Fatalf("a repeat poll exited %d and recorded:\n%s", code, out)
 	}
 }
@@ -223,7 +162,7 @@ func TestGitHubReworkFixedRestoresRecordedApproval(t *testing.T) {
 
 func TestGitHubPollRefusesANegativeInterval(t *testing.T) {
 	e := clienv.NewEnv(t)
-	if out, code := poll(e, branchPRs{}, "--every", "-1m"); code != 2 || !strings.Contains(out, "--every") {
+	if out, code := clienv.Poll(e, clienv.BranchPRs{}, "--every", "-1m"); code != 2 || !strings.Contains(out, "--every") {
 		t.Fatalf("poll --every -1m exited %d:\n%s", code, out)
 	}
 }
@@ -231,9 +170,9 @@ func TestGitHubPollRefusesANegativeInterval(t *testing.T) {
 func TestGitHubPollReviewPageBudget(t *testing.T) {
 	const fallback = "required-check data unavailable"
 	e := clienv.NewEnv(t)
-	submitBranchWithoutPR(e)
+	clienv.SubmitBranchWithoutPR(e)
 	e.OK("github", "github", "pr-opened", "--slice", "I1.1", "--repo", "acme/app", "--number", "7", "--head", "aaa")
-	if out, code := poll(e, branchPRs{}, "--review-page-budget", "0"); code != 2 || !strings.Contains(out, "--review-page-budget must be at least 1") {
+	if out, code := clienv.Poll(e, clienv.BranchPRs{}, "--review-page-budget", "0"); code != 2 || !strings.Contains(out, "--review-page-budget must be at least 1") {
 		t.Fatal(out, code)
 	}
 	var calls int
@@ -254,15 +193,15 @@ func TestGitHubPollReviewPageBudget(t *testing.T) {
 		}
 		return []byte(`{"data":{"repository":{"pullRequest":{"reviewDecision":"","headRefOid":"aaa","reviewThreads":{"totalCount":1,"nodes":[{"id":"T1","comments":{}}]},"comments":{},"reviews":{}}}}}`), nil
 	}}
-	if out, code := poll(e, gh, "--review-page-budget", "1"); code != 1 || calls != 1 || strings.Contains(out, fallback) || !strings.Contains(out, "reviewThreads 1/1 (budget exhausted)") {
+	if out, code := clienv.Poll(e, gh, "--review-page-budget", "1"); code != 1 || calls != 1 || strings.Contains(out, fallback) || !strings.Contains(out, "reviewThreads 1/1 (budget exhausted)") {
 		t.Fatal(out, code, calls)
 	}
 	calls = 0
-	if out, code := poll(e, gh); code != 0 || calls != 2 || strings.Contains(out, fallback) {
+	if out, code := clienv.Poll(e, gh); code != 0 || calls != 2 || strings.Contains(out, fallback) {
 		t.Fatal(out, code, calls)
 	}
 	calls, fail = 0, true
-	out, code := poll(e, gh)
+	out, code := clienv.Poll(e, gh)
 	if code != 1 || calls != 1 || strings.Contains(out, fallback) || strings.Count(out, "incomplete GitHub review data") != 1 {
 		t.Fatal(out, code, calls)
 	}
@@ -276,7 +215,7 @@ func TestGitHubPollReviewPageBudget(t *testing.T) {
 func TestGitHubPollDroppedPRClosedWindowFlag(t *testing.T) {
 	e := clienv.NewEnv(t)
 	for _, value := range []string{"168h", "1s", "1000ms", "1.5m"} {
-		if out, code := poll(e, branchPRs{}, "--dropped-pr-closed-window", value); code != 0 {
+		if out, code := clienv.Poll(e, clienv.BranchPRs{}, "--dropped-pr-closed-window", value); code != 0 {
 			t.Fatal(value, code, out)
 		}
 	}
@@ -284,7 +223,7 @@ func TestGitHubPollDroppedPRClosedWindowFlag(t *testing.T) {
 		{"--dropped-pr-closed-window"}, {"--dropped-pr-closed-window", "bad"}, {"--dropped-pr-closed-window", ""},
 		{"--dropped-pr-closed-window", "0s"}, {"--dropped-pr-closed-window", "-1s"}, {"--dropped-pr-closed-window", "1ms"}, {"--dropped-pr-closed-window", "1500ms"}, {"--dropped-pr-closed-window", "999999999999999h"},
 	} {
-		if out, code := poll(e, branchPRs{}, args...); code != 2 || !strings.Contains(out, "dropped-pr-closed-window") {
+		if out, code := clienv.Poll(e, clienv.BranchPRs{}, args...); code != 2 || !strings.Contains(out, "dropped-pr-closed-window") {
 			t.Fatal(args, code, out)
 		}
 	}

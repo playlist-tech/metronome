@@ -65,13 +65,13 @@ func TestManageRoundAndUsageErrors(t *testing.T) {
 }
 
 func TestManageRefusesScheduledManager(t *testing.T) {
-	client, _ := startManagerServe(t, ":memory:",
-		scheduledManager("example", "1h", 1, "exit 1"),
-		scheduledManager("team", "1h", 3, "exit 0"),
+	client, _ := clienv.StartManagerServe(t, ":memory:",
+		clienv.ScheduledManager("example", "1h", 1, "exit 1"),
+		clienv.ScheduledManager("team", "1h", 3, "exit 0"),
 	)
 	path := filepath.Join(t.TempDir(), "ran")
 	for _, tt := range []struct{ ws, state string }{{"example", "stopped"}, {"team", "healthy"}} {
-		waitManagerState(t, client, tt.ws, tt.state)
+		clienv.WaitManagerState(t, client, tt.ws, tt.state)
 		base := []string{"--server", client.BaseURL, "--as", "pat", "manage", "--workstream", tt.ws}
 		command := []string{"--", "sh", "-ec", `echo run >> "$1"`, "sh", path}
 		var out, stderr bytes.Buffer

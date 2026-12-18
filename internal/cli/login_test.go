@@ -363,7 +363,7 @@ func TestRunnerTokenLifecycle(t *testing.T) {
 				if !authOff {
 					identity = flow.EventAuth{Issuer: issuer.URL, Subject: "pat-id"}
 				}
-				requirePlanProposalAudit(t, events, "R1", "example", "pat", identity, true)
+				clienv.RequirePlanProposalAudit(t, events, "R1", "example", "pat", identity, true)
 				if err := parent.Post(ctx, "/v1/items/I1/plan/approve", "approve", api.ApproveRequest{}, nil); err != nil {
 					t.Fatal("claimant could not approve separately", err)
 				}

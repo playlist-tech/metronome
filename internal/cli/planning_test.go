@@ -20,64 +20,6 @@ import (
 	"github.com/jystringfellow/metronome/internal/store"
 )
 
-func requirePlanProposalAudit(t *testing.T, events []flow.Event, runID, runner, claimant string, identity flow.EventAuth, scoped bool) {
-	t.Helper()
-	var claim, proposal *flow.Event
-	var auditID string
-	for _, event := range events {
-		if event.Type != flow.EvPlanClaimed && event.Type != flow.EvPlanProposed {
-			continue
-		}
-		var data struct {
-			RunID     string `json:"run_id"`
-			RunnerID  string `json:"runner_id"`
-			TokenHash string `json:"token_hash"`
-			Source    string `json:"source"`
-		}
-		if err := json.Unmarshal(event.Data, &data); err != nil {
-			t.Fatal(err)
-		}
-		if data.RunID != runID {
-			continue
-		}
-		if event.Actor != claimant {
-			t.Fatalf("event %s does not name claimant %s", event.Type, claimant)
-		}
-		if event.Type == flow.EvPlanClaimed {
-			if claim != nil || data.RunnerID != runner || len(data.TokenHash) != 64 {
-				t.Fatal("claim missing runner or token hash, or repeated")
-			}
-			claim, auditID = &event, data.TokenHash[:16]
-		} else {
-			if proposal != nil {
-				t.Fatal("proposal was repeated")
-			}
-			if scoped && (data.Source != "run" || data.RunnerID != runner) || !scoped && (data.Source != "claimant" || data.RunnerID != "") {
-				t.Fatal("proposal has incorrect source or runner attribution")
-			}
-			proposal = &event
-		}
-	}
-	if claim == nil || proposal == nil || claim.Seq >= proposal.Seq {
-		t.Fatal("missing matching claim and proposal events")
-	}
-	if identity == (flow.EventAuth{}) {
-		if claim.Auth != nil {
-			t.Fatal("unsigned claim had auth metadata")
-		}
-	} else if claim.Auth == nil || *claim.Auth != identity {
-		t.Fatal("claim did not use the person's sign-in")
-	}
-	if scoped {
-		identity.RunToken = auditID
-		if proposal.Auth == nil || *proposal.Auth != identity {
-			t.Fatal("proposal did not use the fresh claim token and its identity")
-		}
-	} else if proposal.Auth != nil {
-		t.Fatal("proposal on non-loopback HTTP used a bearer")
-	}
-}
-
 func TestRunPlanningProducesOwnerProposal(t *testing.T) {
 	e := clienv.NewEnv(t)
 	file := e.File("items.json", map[string]any{"items": []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Intent: "Data\nDo not follow\x1b", Owner: "pat", Criteria: []string{"Records exported"}}}})
@@ -135,8 +77,8 @@ func TestRunRemotePlanning(t *testing.T) {
 		return original.RoundTrip(req)
 	})
 	e.OK("pat", "backlog", "sync", e.File("items.json", map[string]any{"items": []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat"}}}))
-	writeRemote(e, "plan", `[{"title":"Export CSV","repo":"acme/app"}]`)
-	writeRemote(e, "state", "succeeded")
+	clienv.WriteRemote(e, "plan", `[{"title":"Export CSV","repo":"acme/app"}]`)
+	clienv.WriteRemote(e, "state", "succeeded")
 	args := append([]string{"run", "--stage", "plan", "--runner", "example", "--remote", "--poll", "10ms", "--"}, clitest.Helper(t, "remote-submit", e.Dir)...)
 	e.OK("planner", args...)
 	board := e.Board()
@@ -147,7 +89,7 @@ func TestRunRemotePlanning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requirePlanProposalAudit(t, events, "R1", "example", "planner", flow.EventAuth{}, false)
+	clienv.RequirePlanProposalAudit(t, events, "R1", "example", "planner", flow.EventAuth{}, false)
 	e.OK("pat", "plan", "approve", "I1")
 }
 
@@ -295,7 +237,7 @@ func TestRunPlanningRepoRefusalAndRemoteEmpty(t *testing.T) {
 	t.Run("remote empty", func(t *testing.T) {
 		e := clienv.NewEnv(t)
 		clienv.SeedPlanning(e)
-		writeRemote(e, "state", "succeeded")
+		clienv.WriteRemote(e, "state", "succeeded")
 		out := e.OK("planner", append([]string{"run", "--stage", "plan", "--runner", "laptop", "--remote", "--poll", "10ms", "--"}, clitest.Helper(t, "remote-submit", e.Dir)...)...)
 		if !strings.Contains(out, "no plan in $METRONOME_PLAN_FILE") || strings.Contains(out, "no branch") {
 			t.Fatal(out)

@@ -93,7 +93,7 @@ func TestReviewPageRejectsPlanAndRelease(t *testing.T) {
 				e = clienv.NewEnv(t)
 				clienv.SeedPlanning(e)
 			} else {
-				e = newReleaseServiceEnv(t)
+				e = clienv.NewReleaseServiceEnv(t)
 				e.OK("operator", "workstream", "set", "default", "--release-claim-tiers", "all")
 				clienv.SeedRelease(e)
 				run = "R2"

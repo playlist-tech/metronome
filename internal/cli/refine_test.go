@@ -140,16 +140,16 @@ func TestRunClosesARefusedRefineRun(t *testing.T) {
 func TestDispatchRefineStageRecordsTheDecision(t *testing.T) {
 	e := refineEnv(t,
 		flow.BacklogItem{Ref: "ACME-1", Title: "Duplicate export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1)})
-	cmd := startRun(e, dispatchArgs("--stage", "refine", "--idle", "5ms", "--max-idle", "10ms", "--", "sh", "-ec",
+	cmd := clienv.StartRun(e, clienv.DispatchArgs("--stage", "refine", "--idle", "5ms", "--max-idle", "10ms", "--", "sh", "-ec",
 		`test "$METRONOME_STAGE" = refine
 test "$METRONOME_ITEM_ID" = I1
 test "$METRONOME_REFINE_FILE" = "${METRONOME_BRIEF%/*}/refine.json"
 printf '%s\n' '{"outcome":"no_go","reason":"duplicate of ACME-7","tier":1}' > "$METRONOME_REFINE_FILE"`)...)
-	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "metronome dispatch: run R1 reported") })
-	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.errOut.String(), "no work") })
-	cmd.cancel()
-	cmd.expectExit(t, 0)
-	if log := cmd.errOut.String(); !strings.Contains(log, "decided no_go for I1") {
+	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.ErrOut.String(), "metronome dispatch: run R1 reported") })
+	clienv.WaitFor(t, func() bool { return strings.Contains(cmd.ErrOut.String(), "no work") })
+	cmd.Cancel()
+	cmd.ExpectExit(t, 0)
+	if log := cmd.ErrOut.String(); !strings.Contains(log, "decided no_go for I1") {
 		t.Fatal(log)
 	}
 	it := boardItem(t, e.Board(), "I1")

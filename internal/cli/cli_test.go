@@ -148,7 +148,7 @@ func TestWorkstreamReleasePolicyNone(t *testing.T) {
 }
 
 func TestNextReleaseBriefAndBoard(t *testing.T) {
-	e := newReleaseServiceEnv(t)
+	e := clienv.NewReleaseServiceEnv(t)
 	e.OK("operator", "workstream", "set", "default", "--release-claim-tiers", "all")
 	clienv.SeedRelease(e)
 	text := e.OK("releaser", "--request-id", "release-brief", "next", "--stage", "release", "--runner", "laptop", "--item", "I1")
@@ -1416,25 +1416,6 @@ func TestBoardLabels(t *testing.T) {
 	}
 }
 
-func raiseCLIHold(e *env, sliceID, owner string) string {
-	e.T.Helper()
-	out := e.OK("pat", "ask", "--slice", sliceID, "--type", "decide", "--question", "Wait for ACME-7?", "--owner", owner)
-	for _, line := range strings.Split(out, "\n") {
-		fields := strings.SplitN(line, "\t", 3)
-		if len(fields) == 3 && fields[1] == flow.EvFlagRaised {
-			var payload struct {
-				FlagID string `json:"flag_id"`
-			}
-			if err := json.Unmarshal([]byte(fields[2]), &payload); err != nil || payload.FlagID == "" {
-				e.T.Fatal(line, err)
-			}
-			return payload.FlagID
-		}
-	}
-	e.T.Fatalf("missing flag_raised: %s", out)
-	return ""
-}
-
 func newHeldSliceEnv(t *testing.T) *env {
 	t.Helper()
 	e := clienv.NewEnv(t)
@@ -1449,7 +1430,7 @@ func newHeldSliceEnv(t *testing.T) *env {
 
 func TestBoardHeldSlice(t *testing.T) {
 	e := newHeldSliceEnv(t)
-	hold := raiseCLIHold(e, "I1.2", "pat")
+	hold := clienv.RaiseCLIHold(e, "I1.2", "pat")
 	if out := e.OK("r1", "next", "--runner", "r1"); !strings.Contains(out, "claimed slice I1.1;") {
 		t.Fatal(out)
 	}
@@ -1493,8 +1474,8 @@ func TestBoardHeldSlice(t *testing.T) {
 
 func TestBoardHeldSliceWithTwoOwners(t *testing.T) {
 	e := newHeldSliceEnv(t)
-	first := raiseCLIHold(e, "I1.2", "pat")
-	second := raiseCLIHold(e, "I1.2", "sam")
+	first := clienv.RaiseCLIHold(e, "I1.2", "pat")
+	second := clienv.RaiseCLIHold(e, "I1.2", "sam")
 	if out := e.OK("pat", "board"); !strings.Contains(out, "queued (held: "+first+" waiting on pat, "+second+" waiting on sam)") {
 		t.Fatal(out)
 	}

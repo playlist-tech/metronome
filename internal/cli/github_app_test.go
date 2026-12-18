@@ -3,9 +3,7 @@ package cli_test
 import (
 	"bytes"
 	"context"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -26,54 +24,10 @@ import (
 	"github.com/jystringfellow/metronome/internal/instance"
 )
 
-func appFixture(t *testing.T) *atomic.Int32 {
-	t.Helper()
-	key, err := clitest.AppKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("METRONOME_GITHUB_APP_ID", "1")
-	t.Setenv("METRONOME_GITHUB_APP_INSTALLATION_ID", "2")
-	t.Setenv("METRONOME_GITHUB_APP_PRIVATE_KEY", string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})))
-	t.Setenv("METRONOME_GITHUB_APP_PRIVATE_KEY_FILE", "")
-	t.Setenv("GH_TOKEN", "operator-fixture")
-	var projectReads atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/app/installations/2" && r.Method == "GET" {
-			fmt.Fprint(w, `{"target_type":"Organization","permissions":{"contents":"write","organization_projects":"write"}}`)
-			return
-		}
-		if r.URL.Path != "/app/installations/2/access_tokens" || r.Method != "POST" || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-			t.Error("unexpected token request")
-		}
-		if mintFixture(t, w, r, "app-fixture", "app-read-fixture")["organization_projects"] == "read" {
-			projectReads.Add(1)
-		}
-	}))
-	t.Cleanup(server.Close)
-	t.Setenv("METRONOME_GITHUB_API_URL", server.URL)
-	return &projectReads
-}
-
-func mintFixture(t *testing.T, w http.ResponseWriter, r *http.Request, full, read string) map[string]string {
-	t.Helper()
-	result := map[string]any{"token": full, "expires_at": time.Now().Add(time.Hour)}
-	var body struct{ Permissions map[string]string }
-	if r.ContentLength != 0 {
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Permissions) == 0 {
-			t.Error("expected scoped token request", err)
-		}
-		result["token"], result["permissions"] = read, body.Permissions
-	}
-	w.WriteHeader(201)
-	json.NewEncoder(w).Encode(result)
-	return body.Permissions
-}
-
 func TestGitHubAppIntakeAndPublish(t *testing.T) {
 	e := clienv.NewEnv(t)
 	e.OK("pat", "workstream", "create", "example")
-	appFixture(t)
+	clienv.AppFixture(t)
 	base := []string{"intake", "--workstream", "example", "--", "sh", "-c"}
 	shape := "ghs_" + strings.Repeat("x", 20) + " eyJexample.payload.signature"
 	output := e.OK("pat", append(base, `test "$GH_TOKEN" = app-read-fixture && test "${METRONOME_GITHUB_APP_PRIVATE_KEY-unset}" = unset || exit 9; echo "$GH_TOKEN" >&2; printf '{"items":[{"ref":"ACME-1","title":"%s","owner":"pat"}]}' "$1"`, "sh", shape)...)
@@ -111,7 +65,7 @@ func TestGitHubAppIntakeAndPublish(t *testing.T) {
 
 func TestGitHubAppManage(t *testing.T) {
 	e := clienv.NewEnv(t)
-	appFixture(t)
+	clienv.AppFixture(t)
 	base := []string{"manage", "--workstream", "default", "--", "sh", "-ec"}
 	e.OK("pat", append(slices.Clone(base), `test "$GH_TOKEN" = app-read-fixture; test "$GITHUB_TOKEN" = app-read-fixture; test "$GH_ENTERPRISE_TOKEN" = app-read-fixture; test "${METRONOME_GITHUB_APP_PRIVATE_KEY-unset}" = unset`)...)
 	e.OK("pat", "manage", "--workstream", "default", "--github-permissions", "write", "--", "sh", "-ec", `test "$GH_TOKEN" = app-fixture; test "$GITHUB_TOKEN" = app-fixture`)
@@ -127,15 +81,15 @@ func TestGitHubAppManage(t *testing.T) {
 }
 
 func TestGitHubAppManagerDiscovery(t *testing.T) {
-	appFixture(t)
+	clienv.AppFixture(t)
 	t.Setenv("METRONOME_GITHUB_APP_INSTALLATION_ID", "")
 	t.Setenv("GITHUB_TOKEN", "operator-alias-fixture")
 	server, _ := discoveryServer(t)
 	t.Setenv("METRONOME_GITHUB_API_URL", server.URL)
 	script := `test "$GH_TOKEN" = "$1"; test "$GITHUB_TOKEN" = "$1"; test "${METRONOME_GITHUB_APP_PRIVATE_KEY-unset}" = unset`
-	scheduled := scheduledManager("example", "1h", 3, script, "fixture-acme-read")
+	scheduled := clienv.ScheduledManager("example", "1h", 3, script, "fixture-acme-read")
 	scheduled["manager"].(map[string]any)["github_owner"] = "acme"
-	client, log := startManagerServe(t, ":memory:", scheduled)
+	client, log := clienv.StartManagerServe(t, ":memory:", scheduled)
 	var board api.Board
 	clienv.WaitFor(t, func() bool {
 		return client.Get(t.Context(), "/v1/board?workstream=example", &board) == nil &&
@@ -181,7 +135,7 @@ func discoveryServer(t *testing.T) (*httptest.Server, func() []string) {
 			if strings.Contains(r.URL.Path, "/22/") {
 				token = "fixture-example-read"
 			}
-			mintFixture(t, w, r, strings.TrimSuffix(token, "-read")+"-full", token)
+			clienv.MintFixture(t, w, r, strings.TrimSuffix(token, "-read")+"-full", token)
 		default:
 			t.Error("unexpected discovery path", r.URL.Path)
 			w.WriteHeader(400)
@@ -198,7 +152,7 @@ func discoveryServer(t *testing.T) (*httptest.Server, func() []string) {
 func TestGitHubAppDiscoveryChildren(t *testing.T) {
 	e := clienv.NewEnv(t)
 	e.OK("pat", "workstream", "create", "example")
-	appFixture(t)
+	clienv.AppFixture(t)
 	t.Setenv("METRONOME_GITHUB_APP_INSTALLATION_ID", "")
 	server, _ := discoveryServer(t)
 	t.Setenv("METRONOME_GITHUB_API_URL", server.URL)
@@ -252,7 +206,7 @@ func TestGitHubAppDiscoveryServe(t *testing.T) {
 }
 
 func TestGitHubAppServeSecretFile(t *testing.T) {
-	appFixture(t)
+	clienv.AppFixture(t)
 	const name = "METRONOME_GITHUB_APP_PRIVATE_KEY"
 	key := os.Getenv(name)
 	dir := t.TempDir()
@@ -280,7 +234,7 @@ func TestGitHubAppServeSecretFile(t *testing.T) {
 }
 
 func testGitHubAppDiscoveryServe(t *testing.T, setting, suffix string) {
-	appFixture(t)
+	clienv.AppFixture(t)
 	t.Setenv("METRONOME_GITHUB_APP_INSTALLATION_ID", "")
 	server, discoveryPaths := discoveryServer(t)
 	t.Setenv("METRONOME_GITHUB_API_URL", server.URL)
@@ -362,7 +316,7 @@ func testGitHubAppDiscoveryServe(t *testing.T, setting, suffix string) {
 }
 
 func TestGitHubAppRegisteredIntake(t *testing.T) {
-	appFixture(t)
+	clienv.AppFixture(t)
 	dir := t.TempDir()
 	var commands []any
 	for _, setting := range []string{"", "write"} {
@@ -390,7 +344,7 @@ func TestGitHubAppBuiltinPublisherIdentity(t *testing.T) {
 	e.OK("pat", "workstream", "create", "example")
 	e.OK("pat", "intake", "--workstream", "example", "--", "printf", "%s", `{"items":[{"ref":"ACME-1","title":"example","owner":"pat"}]}`)
 	e.OK("pat", "plan", "start", "--workstream", "example")
-	appFixture(t)
+	clienv.AppFixture(t)
 	dir := t.TempDir()
 	self := filepath.Join(dir, "self")
 	other := filepath.Join(dir, "other")
@@ -465,7 +419,7 @@ func TestGitHubAppPoll(t *testing.T) {
 	e.OK("pat", "plan", "approve", "I1", "--tier", "1")
 	e.OK("pat", "next", "--runner", "example")
 	e.OK("pat", "submit", "R1", "--branch", "example")
-	appFixture(t)
+	clienv.AppFixture(t)
 	dir := t.TempDir()
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	marker := filepath.Join(dir, "called")
@@ -494,7 +448,7 @@ func TestGitHubAppPoll(t *testing.T) {
 func TestGitHubAppEndpointFailure(t *testing.T) {
 	e := clienv.NewEnv(t)
 	e.OK("pat", "workstream", "create", "example")
-	appFixture(t)
+	clienv.AppFixture(t)
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -528,7 +482,7 @@ func TestGitHubAppInvalidSettings(t *testing.T) {
 }
 
 func TestGitHubAppProjectlessCommentPairDiscovery(t *testing.T) {
-	appFixture(t)
+	clienv.AppFixture(t)
 	t.Setenv("METRONOME_GITHUB_APP_INSTALLATION_ID", "")
 	server, paths := discoveryServer(t)
 	t.Setenv("METRONOME_GITHUB_API_URL", server.URL)

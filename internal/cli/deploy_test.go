@@ -135,7 +135,7 @@ func TestDeployRecordByHand(t *testing.T) {
 }
 
 func TestServeStoredDeployPublisherRunsAdapterWithPublisherCredentials(t *testing.T) {
-	appFixture(t)
+	clienv.AppFixture(t)
 	dir := t.TempDir()
 	seen := filepath.Join(dir, "seen")
 	script := `test "$GH_TOKEN" = app-read-fixture; test "${METRONOME_GITHUB_APP_PRIVATE_KEY-unset}" = unset; test "$METRONOME_PARAM_PIPELINE" = web
@@ -208,7 +208,7 @@ func startStoredDeployPublisher(t *testing.T, dir string, command []string) (api
 }
 
 func TestServeStoredDeployPublisherRefusesAResultHoldingItsGitHubToken(t *testing.T) {
-	appFixture(t)
+	clienv.AppFixture(t)
 	dir := t.TempDir()
 	script := `printf '{"verdict":"done","summary":"healthy %s","evidence":["https://example.com/pipelines/9"]}' "$GH_TOKEN" > "$METRONOME_DEPLOY_FILE"`
 	client, logs := startStoredDeployPublisher(t, dir, []string{"sh", "-ec", script})
