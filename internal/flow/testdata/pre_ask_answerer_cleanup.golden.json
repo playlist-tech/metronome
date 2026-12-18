@@ -1,0 +1,181 @@
+{
+  "workstreams": {
+    "default": {
+      "owners": [
+        "owner"
+      ],
+      "publishers": {
+        "flags": {
+          "name": "flags",
+          "command": "acme-flags",
+          "params": {
+            "project": "web"
+          },
+          "every": "5m",
+          "batch": 100,
+          "stage": "feature_flag",
+          "revision": 2,
+          "paused": false
+        }
+      },
+      "name": "default"
+    }
+  },
+  "items": {
+    "I1": {
+      "criteria_revision": 0,
+      "plan_confirmed_tier": true,
+      "plan_approved_by": "pat",
+      "rollout": {
+        "flag": "new-export"
+      },
+      "pr_check": 1,
+      "workstream": "default",
+      "id": "I1",
+      "ref": "ACME-1",
+      "title": "Export ACME-1",
+      "intent": "",
+      "labels": [],
+      "owner": "pat",
+      "source_owner": "pat",
+      "value": 0,
+      "predicted_tier": 1,
+      "confirmed_tier": 1,
+      "rank": 1,
+      "status": "dropped",
+      "holds_plan": false,
+      "holds_release": false,
+      "front": false,
+      "approver": "pat",
+      "slices": [
+        "I1.1"
+      ],
+      "added_at": "2026-11-26T09:00:00Z",
+      "proposal_revision": 6
+    },
+    "I2": {
+      "criteria_revision": 0,
+      "plan_confirmed_tier": false,
+      "source": "feature_flag:FF1",
+      "criteria": [
+        "Flag new-export is removed",
+        "The old path that flag new-export guards in ACME-1 is removed"
+      ],
+      "pr_check": 2,
+      "workstream": "default",
+      "id": "I2",
+      "ref": "FF1-flag-cleanup",
+      "title": "Remove flag new-export and the old path that flag new-export guards in ACME-1",
+      "intent": "Metronome created flag new-export in staging for ACME-1 (FF1). Once it is fully rolled out and has soaked for 168h0m0s, remove flag new-export and the old code path that flag new-export guards in ACME-1.",
+      "labels": [
+        "flag-cleanup"
+      ],
+      "owner": "pat",
+      "source_owner": "pat",
+      "value": 0,
+      "predicted_tier": 1,
+      "confirmed_tier": 0,
+      "rank": 2,
+      "status": "shelved",
+      "shelved_reason": "on hold until flag new-export is fully rolled out (the provider reports everyone in production or the owner says so) and has soaked for release.cleanup_soak",
+      "holds_plan": false,
+      "holds_release": false,
+      "front": false,
+      "slices": [],
+      "added_at": "2026-11-26T09:00:00Z"
+    }
+  },
+  "slices": {
+    "I1.1": {
+      "dropped_by": "pat",
+      "dropped_at": "2026-11-26T09:00:00Z",
+      "dropped_reason": "not needed",
+      "criteria_revision": 0,
+      "criteria_pr_body_synced_rev": 0,
+      "workstream": "default",
+      "id": "I1.1",
+      "item_id": "I1",
+      "seq": 1,
+      "title": "slice 1",
+      "repo": "acme/app",
+      "criteria": null,
+      "approvers": [
+        "rev"
+      ],
+      "status": "dropped",
+      "holds_execute": false,
+      "holds_review": false,
+      "rework": false,
+      "front": false,
+      "version": 1
+    }
+  },
+  "runs": {},
+  "flags": {
+    "F1": {
+      "criteria_revision": 0,
+      "current_criteria_revision": 0,
+      "id": "F1",
+      "subject": {
+        "kind": "item",
+        "id": "I1"
+      },
+      "ask": "approve",
+      "question": "Approve the plan for Export ACME-1 (1 slices) and confirm tier 1? test proposed it and cannot approve or decline it. Approve with: metronome plan approve I1. Decline with: metronome plan send-back I1 --reason TEXT.",
+      "owner": "pat",
+      "raised_at": "2026-11-26T09:00:00Z",
+      "timeout_at": "2026-11-27T09:00:00Z",
+      "closed": true,
+      "outcome": "resolved",
+      "answer": "plan approved",
+      "answered_by": "pat",
+      "answered_at": "2026-11-26T09:00:00Z"
+    },
+    "F2": {
+      "criteria_revision": 0,
+      "current_criteria_revision": 0,
+      "id": "F2",
+      "subject": {
+        "kind": "item",
+        "id": "I2"
+      },
+      "ask": "decide",
+      "question": "Flag new-export was created by Metronome and ACME-1 (I1) was dropped before its cleanup item I2 was ready. Answer \"clean up now\" to make I2 ready now; any other answer keeps the flag and leaves I2 on hold.",
+      "owner": "pat",
+      "raised_at": "2026-11-26T10:00:00Z",
+      "timeout_at": "0001-01-01T00:00:00Z",
+      "closed": false
+    }
+  },
+  "handoffs": {},
+  "feature_flag_runs": {
+    "FF1": {
+      "id": "FF1",
+      "workstream": "default",
+      "item_id": "I1",
+      "point": "plan_approved",
+      "occurrence": "plan-6",
+      "request": {
+        "action": "create",
+        "idempotency_key": "metronome/default/I1/create/plan_approved/plan-6/staging",
+        "key": "new-export",
+        "environment": "staging"
+      },
+      "queued_by": "pat",
+      "queued_at": "2026-11-26T09:00:00Z",
+      "provider": "acme-flags",
+      "result": {
+        "action": "create",
+        "verdict": "done",
+        "summary": "applied",
+        "state": "on"
+      },
+      "reported_by": "flags-loop",
+      "reported_at": "2026-11-26T09:00:00Z",
+      "cleanup": {
+        "item_id": "I2",
+        "dropped_ask": "F2"
+      }
+    }
+  }
+}
