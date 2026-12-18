@@ -103,6 +103,7 @@ type Item struct {
 	SendBackReason      string                     `json:"send_back_reason,omitempty"`
 	SendBackReasonStale bool                       `json:"send_back_reason_stale,omitempty"`
 	SendBacks           []SendBack                 `json:"send_backs,omitempty"`
+	InvalidPlanStreak   int                        `json:"invalid_plan_streak,omitempty"`
 	ReleaseRunID        string                     `json:"release_run,omitempty"`
 	DeployRunID         string                     `json:"deploy_run,omitempty"`
 	Deploy              *DeployRecord              `json:"-"`
@@ -592,6 +593,7 @@ type Run struct {
 	LastNote     string       `json:"last_note,omitempty"`
 	GiveUpReason string       `json:"give_up_reason,omitempty"`
 	ActNext      string       `json:"act_next,omitempty"`
+	InvalidPlan  string       `json:"invalid_plan,omitempty"`
 }
 
 const (
