@@ -858,6 +858,16 @@ annotation changes, so replay rebuilds the same annotations, and the suppression
 annotations and the check's time. An event log written before this change replays to the same state; new events
 are forward-only: a binary that predates them fails replay of a log that contains one.
 
+#### after_items references
+
+A slice's `after_items` entry is the reference of a whole item in the same workstream, as shown on the board, for
+example `owner/repo#123`. Plan proposals and amends refuse any other entry with one shared message, so both name the
+same kind: a pull request (a bare number, `#N`, a pull-request URL or an `owner/repo#N` that matches a PR recorded on
+a slice or item), a slice ID or an item ID (with the owning item's reference when that item is in the same workstream),
+or an unknown reference. An item reference, or an ID owned by an item, in another workstream keeps the message `item X
+lists after Y, which is not in this workstream`. The refusal is carried to the next planning claim in `gave up:` and
+`history.give_up_reason` within the existing 500-byte limit; no event type is added and earlier logs replay unchanged.
+
 #### Blocker chains
 
 Blocker chains (Decided 2026-12-17; read-side only, no flow-health check): for each slice waiting on a dependency,

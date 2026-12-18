@@ -191,7 +191,8 @@ metronome next --runner laptop --json
   last updated it.
 - `slice.after`: slice prerequisites (`slice_id`, `title`, `status`); `slice.notes` holds planner notes as data.
   Prerequisites mentioned only in notes do not gate claims. Set `after_items` on the slice in the approved
-  plan to require an item to be done, and check that it appears in the issued brief's `item_dependencies`.
+  plan, as the reference of a whole item in the same workstream (for example `owner/repo#123`, never a PR number
+  or slice ID), to require an item to be done, and check that it appears in the issued brief's `item_dependencies`.
 - `decisions`: the approved question, answer, assumed answer, `answered_by` and `answered_at` for each decision.
   This list is fixed at slice claim; follow the answers like answered asks. Text briefs omit an empty list.
 - `history`: a snapshot of why the slice is claimable, its rework status, previous run and recorded branch
@@ -1875,7 +1876,7 @@ either, `next_work` explains how to set one. The flag wins over the environment.
 | `ask_human` | Asks a person; the run closes as flagged, like `ask --run`. |
 | `submit_work` | Submits a pushed branch. Review replies are checked against the run's history first; invalid ones leave the run open. |
 | `drop_work` | Gives up a held run, with an optional `reason` and `act_next` (`runner`, `owner` or `operator`; default `runner`) as for [`metronome drop`](#drop). |
-| `propose_plan` | Proposes slices and optional decisions with assumed answers for a held planning run. The workstream's plan gate may approve it automatically. |
+| `propose_plan` | Proposes slices and optional decisions with assumed answers for a held planning run. A slice's `after_items` takes only the reference of a whole item in the same workstream, such as `owner/repo#123`; a PR number or slice ID is refused with a message naming what it was. The workstream's plan gate may approve it automatically. |
 
 By default, including with `--runner`, no inbox write tools are listed. There are no arbitrary command
 or HTTP tools. Every tracker denial comes back as a tool error. The lifecycle tools only act on runs this session
@@ -2903,6 +2904,10 @@ When `item.started` is set, look for an existing branch or PR for the item first
 starting over. Propose the ordinary [slices array](backlog.md) or a plan object with
 `metronome plan propose I1 --run R1 --slices plan.json`. Hand proposals and `metronome run` also accept the
 object form; MCP `propose_plan` takes the same `slices` and optional `decisions` fields.
+The text brief carries, just before its `propose:` line, a fixed line saying `after_items` takes only the reference of a whole item in the
+same workstream (for example `owner/repo#123`) and that a pull-request number or slice ID is refused. A refused entry
+comes back as the proposal error and, when the run gives up, reaches the next planning brief in `gave up:` and
+`history.give_up_reason`.
 The proposal is fenced by the active lease. Invalid proposals leave the run open for correction; a successful
 proposal closes it. The [plan gate](#plan-gate) may approve a token-verified run proposal automatically.
 Send-back remains refused for an item without `started` whose backlog entry lists slices, including one

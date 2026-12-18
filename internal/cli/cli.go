@@ -224,7 +224,8 @@ Backlog and plan:
   plan start [--workstream NAME] [ITEM]  pull the top ready item with capacity
                          an item with backlog slices is proposed and its owner asked to approve
   plan propose ITEM --slices FILE [--approver WHO]
-                         a slice may list "after": [N] positions that merge first and "after_items": [REF] items that must be done
+                         a slice may list "after": [N] positions that merge first and "after_items": [REF] items that must be done;
+                         REF is the reference of a whole item in the same workstream as shown on the board, e.g. owner/repo#123, not a PR number or slice ID
   plan approve ITEM [--tier N] [--revision N] [--decide K=TEXT]…
   plan decide ITEM --revision N --decide K=TEXT [--decide K=TEXT]…
   plan send-back ITEM (--reason TEXT | --reason-file FILE) [--revision N]

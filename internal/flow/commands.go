@@ -927,7 +927,7 @@ func (d *decider) validateProposal(it *Item, slices []SliceSpec) error {
 		}
 		for _, ref := range spec.AfterItems {
 			if target := d.s.itemByRef(ref); target == nil || target.Workstream != it.Workstream {
-				return fail(CodeInvalid, "item %s lists after %s, which is not in this workstream", it.Ref, ref)
+				return afterItemRefusal(it.Ref, ref, d.s)
 			}
 		}
 		if len(it.PRs) > 0 && len(spec.AfterItems) > 0 && !it.hasEarlierWork() {

@@ -326,6 +326,8 @@ See [release work](docs/runners.md#release-work).
 A slice may list `after`, the 1-based positions of slices of the same item that must merge first.
 Until they do, claims skip it, and `board` shows what it waits on.
 Items may also list `after` refs, and slices `after_items` refs, of other items in the same workstream
+(each the item's reference as shown on the board, for example `owner/repo#123`; a PR number or slice ID is refused
+with a message naming what it was)
 that must be done first (including release when required). See [backlog](docs/backlog.md) and
 [intake](docs/intake.md) for the contract and source mappings.
 
