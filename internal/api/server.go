@@ -489,6 +489,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("GET /v1/board", s.board)
 	mux.HandleFunc("GET /v1/board/finished", s.finished)
 	mux.HandleFunc("GET /v1/board/cycle-times", s.cycleTimes)
+	mux.HandleFunc("GET /v1/workstreams/{name}/ready", s.readiness)
 	mux.HandleFunc("POST /v1/slices/{id}/drop", command(func(r *http.Request, c call, req SliceDropRequest) (flow.Result, error) {
 		if flow.HoldsRunToken(req.Reason) || githubapp.Redact(req.Reason) != req.Reason {
 			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "drop reason must not contain credentials"}
@@ -1153,6 +1154,16 @@ func parseGroupQuery(r *http.Request) (string, error) {
 		return "", &flow.Error{Code: flow.CodeInvalid, Message: "group may only be given once"}
 	}
 	return flow.NormaliseGroup(values[0])
+}
+
+func (s *server) readiness(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	report, err := s.eng.WorkstreamReadiness(r.PathValue("name"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
 }
 
 func (s *server) board(w http.ResponseWriter, r *http.Request) {

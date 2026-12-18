@@ -32,7 +32,7 @@ returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, o
   `merge.land_older_first`, `merge.hold_timeout`, `merge.auto_tiers`, `merge.approvers`, `merge.auto_merge_delay`,
   `merge.land_before_dependents`, `merge.classic_protection`, `merge.on_red_before_approval`, `merge.rework_run_cap`,
   `merge.rework_budget`, `merge.rework_budget_window`
-- `release.claim_tiers`, `release.slice_gate`, `release.deploy`, `release.deploy_retry_limit`, `release.finish`, `release.rollout_person_tiers`, `release.cleanup_soak`, `release.cleanup_to_top`
+- `release.claim_tiers`, `release.slice_gate`, `release.deploy`, `release.deploy_retry_limit`, `release.finish`, `release.rollout_person_tiers`, `release.cleanup_soak`, `release.cleanup_to_top`, `release.manual`
   and `plan_gate.approval` (including the human approval tier)
 - `limits.ready`, `limits.plan`, `limits.execute`, `limits.review`, `limits.release`
 - `stages`, the workstream's stage list with its `stage_skips` rules, which is `workstream` or `built_in` only

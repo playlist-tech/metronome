@@ -91,13 +91,17 @@ type workstreamNotifySet struct {
 }
 
 func (d *decider) normalizeNotifyTargets(targets []NotifyTarget) ([]NotifyTarget, error) {
+	return normalizeNotifyTargets(d.cfg, targets)
+}
+
+func normalizeNotifyTargets(cfg Config, targets []NotifyTarget) ([]NotifyTarget, error) {
 	if len(targets) > maxNotifyTargets {
 		return nil, fail(CodeInvalid, "at most %d notification targets", maxNotifyTargets)
 	}
 	if len(targets) == 0 {
 		return nil, nil
 	}
-	policy, _ := d.cfg.Loops.(NotifierPolicy)
+	policy, _ := cfg.Loops.(NotifierPolicy)
 	out := make([]NotifyTarget, 0, len(targets))
 	for _, t := range targets {
 		if !ValidWorkstreamName(t.Notifier) {

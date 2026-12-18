@@ -135,6 +135,7 @@ Workstreams:
   workstream set NAME --release-deploy true|false      serve Release through the Deploy stage (see docs/runners.md#deploy-work)
   workstream set NAME --release-deploy-retry-limit N   withdraw run-again after N identical failed deploys of one build (default 2, 0 turns it off)
   workstream set NAME --release-deploy-auto-run-again true|false  accept a deploy watcher's run-again recommendation once per build (default false)
+  workstream set NAME --release-manual true|false  declare that a person finishes releases with release-done (default false)
   workstream set NAME --inherit FIELD,...  clear workstream overrides
   workstream set NAME --plan-approval always|never|human-from-tier:N  set the plan gate
   workstream set NAME --changes-requested on|off --fix-command TEXT --quiet-period 10m --trust auto|all|write|approvers|LOGIN,... --trusted-bots LOGIN,...
@@ -168,6 +169,9 @@ Workstreams:
         Old item IDs keep history (MCP get_item and read-only /items/ID); exact request-ID retries are duplicates.
   workstream list [--group NAME] [--archived] [--json]  limits and usage per workstream
   workstream show NAME [--json]  details, owners, members and collaborators
+  workstream ready NAME [--json]  read-only report of work with no next actor: who can act, the recovery step,
+        how many wait behind it and whether a flow-health alert covers it; create, and set of release
+        settings or stages, print it when it has anything to report
   workstream owners list|add|remove WORKSTREAM [ACTOR]
   workstream collaborators list|add|remove WORKSTREAM [ACTOR]
         Active collaborators can contribute and qualify as drivers on their workstream;
@@ -2750,7 +2754,7 @@ func mergeFilesSource(source github.Source, adopt github.PRSource) github.MergeC
 
 func (a *app) workstream(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return usagef("usage: workstream create|set|list|show|archive|unarchive|owners|members|collaborators|access")
+		return usagef("usage: workstream create|set|list|show|ready|archive|unarchive|owners|members|collaborators|access")
 	}
 	sub := args[0]
 	if sub == "owners" {
@@ -2767,6 +2771,9 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	}
 	if sub == "show" {
 		return a.workstreamShow(ctx, args[1:])
+	}
+	if sub == "ready" {
+		return a.workstreamReady(ctx, args[1:])
 	}
 	fs := newFlags("workstream " + sub)
 	if sub == "archive" || sub == "unarchive" {
@@ -2876,7 +2883,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		return nil
 	}
 	if sub != "create" && sub != "set" {
-		return usagef("usage: workstream create|set|list|show|archive|unarchive|owners|members|collaborators|access")
+		return usagef("usage: workstream create|set|list|show|ready|archive|unarchive|owners|members|collaborators|access")
 	}
 	var p flow.PartialLimits
 	var adoptLabel, runAs, repos, groups, stages, stageSkips, ownerOnClaim, planAutoStart *string
@@ -2893,7 +2900,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	mergeCounts := map[string]**int{"rework-run-cap": &merge.ReworkRunCap, "rework-budget": &merge.ReworkBudget}
 	mergeCountFlags := map[string]*string{}
 	var landOlderFirst, landBeforeDependents *string
-	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, releaseDeployRetryLimit, releaseDeployAutoRunAgain, planApproval, inherit, readyRequires, promoteDrafts, promotionFailures, resolve *string
+	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, releaseDeployRetryLimit, releaseDeployAutoRunAgain, releaseManual, planApproval, inherit, readyRequires, promoteDrafts, promotionFailures, resolve *string
 	reviewLists := map[string]**[]string{
 		"trusted-bots": &settings.TrustedBots, "required-ai-reviewers": &settings.RequiredAIReviewers, "fallback-approvers": &settings.FallbackApprovers,
 		"approval-checks": &settings.ApprovalChecks, "ci-command-prefixes": &settings.CICommandPrefixes, "no-findings-patterns": &settings.NoFindingsPatterns,
@@ -2909,6 +2916,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		releaseDeploy = fs.String("release-deploy", "", "")
 		releaseDeployRetryLimit = fs.String("release-deploy-retry-limit", "", "")
 		releaseDeployAutoRunAgain = fs.String("release-deploy-auto-run-again", "", "")
+		releaseManual = fs.String("release-manual", "", "")
 		planApproval = fs.String("plan-approval", "", "")
 		for name := range mergeValues {
 			mergeFlags[name] = fs.String(name, "", "")
@@ -3015,6 +3023,9 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			case "release-deploy-auto-run-again":
 				releaseFlags++
 				release.DeployAutoRunAgain = new(*releaseDeployAutoRunAgain == "true")
+			case "release-manual":
+				releaseFlags++
+				release.Manual = new(*releaseManual == "true")
 			}
 			planGateSet = planGateSet || f.Name == "plan-approval"
 			inheritSet = inheritSet || f.Name == "inherit"
@@ -3102,7 +3113,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		}
 		if releaseFlags > 0 {
 			if fs.NFlag() != releaseFlags {
-				return usagef("--release-claim-tiers, --release-slice-gate, --release-deploy, --release-deploy-retry-limit and --release-deploy-auto-run-again cannot be combined with other settings")
+				return usagef("--release-claim-tiers, --release-slice-gate, --release-deploy, --release-deploy-retry-limit, --release-deploy-auto-run-again and --release-manual cannot be combined with other settings")
 			}
 			if release.Deploy != nil && *releaseDeploy != "true" && *releaseDeploy != "false" {
 				return usagef("--release-deploy must be true or false")
@@ -3113,10 +3124,13 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			if release.SliceGate != nil && *releaseSliceGate != "true" && *releaseSliceGate != "false" {
 				return usagef("--release-slice-gate must be true or false")
 			}
+			if release.Manual != nil && *releaseManual != "true" && *releaseManual != "false" {
+				return usagef("--release-manual must be true or false")
+			}
 			if err := release.Validate(); err != nil {
 				return usagef("%s", err)
 			}
-			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/release", release)
+			return a.printReadinessAfter(ctx, fs.Arg(0), a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/release", release))
 		}
 		if reposSet {
 			if fs.NFlag() != 1 {
@@ -3148,7 +3162,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			if fs.NFlag() != flags {
 				return usagef("--stages and --stage-skips cannot be combined with other settings")
 			}
-			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/stages", request)
+			return a.printReadinessAfter(ctx, fs.Arg(0), a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/stages", request))
 		}
 		if groupsSet {
 			if fs.NFlag() != 1 {
@@ -3311,7 +3325,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/adopt-label", map[string]string{"label": *adoptLabel})
 	}
 	if sub == "create" {
-		return a.post(ctx, "/v1/workstreams", api.WorkstreamCreateRequest{Name: fs.Arg(0), PartialLimits: p})
+		return a.printReadinessAfter(ctx, fs.Arg(0), a.post(ctx, "/v1/workstreams", api.WorkstreamCreateRequest{Name: fs.Arg(0), PartialLimits: p}))
 	}
 	if p == (flow.PartialLimits{}) {
 		return usagef("give at least one limit")

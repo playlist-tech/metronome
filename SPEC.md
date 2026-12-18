@@ -922,6 +922,56 @@ and `label` filters, while `behind` always counts the whole workstream. The fiel
 views keep their shape. MCP `list_work` carries each waiting slice's entry as `blocker`, `metronome board` prints
 one line per waiting slice under the slice table, and the web board shows it on the slice card.
 
+#### Workstream readiness
+
+Workstream readiness (Decided 2026-12-18; read-side only, no flow-health check): a read-only report lists, for one
+workstream, each piece of work that has no viable next actor. It is computed on demand from the engine's state under
+the engine's read lock, needs no `flow_health` check enabled, records no event and leaves replay unchanged. It reports
+three cases:
+
+- `no_runner`: a queued or parked slice that nothing gates and that no stored Execute dispatcher or checked-in
+  Execute runner would claim, under exactly the claim rules of the `no_runner` check above, including an item
+  assigned to a runner that no dispatcher or check-in names. Instance-file dispatchers are not in the engine's state,
+  so the report does not count them; a workstream served only by one is reported here although `serve`'s
+  `no_runner` check, which reads the instance file, would not fire.
+- `submitted_no_pr`: a slice in `submitted` with no recorded PR, however long it has been there and whether or not
+  `flow_health.submitted_no_pr` is on or has a threshold.
+- `no_release_path`: an item that waits for release (`awaiting_release` or `releasing`, release required for it, no
+  open release run and no open ask on the item) when no stored Release dispatcher or checked-in Release runner could
+  claim it, by the same rules as `no_runner` with Release in place of Execute, and the workstream declares no manual
+  release path.
+
+Each case carries `kind`, `status`, `item_id`, `ref`, `slice_id` (absent for `no_release_path`), `summary`, `since`
+(when the slice or item last changed status), `who_can_act`, `recovery`, `behind`, `alert` and, when deferred,
+`wait`. `who_can_act` lists roles from `item_owner`, `approver`, `workstream_owner` (one per owner, by name),
+`operator` and `runner` (the assigned runner, by name). `recovery` is one `metronome` command or action: adding a
+dispatcher of the stage (naming the assigned runner with `--assigned` when the item is assigned), opening the PR
+for the submitted branch so `metronome github poll` records it, or, on a manual release path, `metronome
+release-done ITEM`. Every step is one a workstream owner can take without operator help. `behind` counts the waiting
+slices whose [blocker chain](#blocker-chains) ends at the slice, or for an item at the item or one of its slices.
+`alert` gives `check` (the matching flow-health check, absent for `no_release_path`, which no check covers),
+`enabled`, `notify_target` (the workstream has a notification target that is valid now and fires on new
+findings) and `covered`, which is true only when the check is enabled, for `submitted_no_pr` also has a threshold,
+and a notify target exists.
+
+`status` is `problem`, `deferred` or `manual`. Work under an [intentional wait](#flow-health) whose `revisit_at` is
+still ahead, on the slice or its item, is `deferred` and carries the wait's `by`, `reason`, `at` and `revisit_at`;
+the report surfaces it itself, although the flow-health checks skip it. An item that would otherwise be
+`no_release_path` is `manual` when the workstream sets `release.manual`. The report carries `problems`, `deferred`
+and `manual` counts and lists cases in `since` order.
+
+`release.manual` (default `false`) declares that a person finishes the workstream's releases with `release-done`.
+It changes only how readiness reports a release with no claimant: it does not route items, does not refuse release
+claims, and is unrelated to `release.finish`, which chooses where a planned release ends. Recording it is
+forward-only, like `release.slice_gate`. Manual completion with `metronome release-done` works with it on or off.
+
+The report is served by `GET /v1/workstreams/{name}/ready` (404 for an unknown workstream) and printed by
+`metronome workstream ready NAME` as text or, with `--json`, as the same structure. `metronome workstream create`
+and `metronome workstream set` with release settings or stages fetch it after their change is recorded and print
+it when it lists any case. The route reads like `GET /v1/workstreams/{name}/runners`: it needs the same sign-in as
+other API reads and is not among the anonymous or board-session reads. Showing these cases on board cards and a
+count in the workstream header is planned to follow on the board.
+
 ## 3. Orchestrator and WIP limits
 
 Workstream `merge.auto_tiers`, `merge.approvers` and `merge.auto_merge_delay` opt into the fenced

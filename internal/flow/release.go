@@ -31,6 +31,7 @@ type ReleaseSettings struct {
 	CleanupToTop       bool   `json:"cleanup_to_top,omitempty"`
 	DeployRetryLimit   int    `json:"deploy_retry_limit"`
 	DeployAutoRunAgain bool   `json:"deploy_auto_run_again,omitempty"`
+	Manual             bool   `json:"manual,omitempty"`
 }
 
 func (p ReleaseSettings) Validate() error {
@@ -56,6 +57,7 @@ type PartialReleaseSettings struct {
 	CleanupToTop       *bool   `json:"cleanup_to_top,omitempty"`
 	DeployRetryLimit   *int    `json:"deploy_retry_limit,omitempty"`
 	DeployAutoRunAgain *bool   `json:"deploy_auto_run_again,omitempty"`
+	Manual             *bool   `json:"manual,omitempty"`
 }
 
 func (p PartialReleaseSettings) Validate() error {
