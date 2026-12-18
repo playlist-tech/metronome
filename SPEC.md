@@ -5220,7 +5220,11 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   `environments` lists at most 20 environment names
   (lowercase workstream-name format, each once) and matches exactly, so production is reached only when it is
   listed. `confirm` says a person confirms first, and `dependents_wait` says dependent work waits for the action.
-  No stage or board column is added.
+  `feature_flag.exposure_wait` (off by default) makes each planned release rollout step wait for its exposure; it
+  can be on only while `read` is on at `rollout_step` with at least one environment, so a read of each step can be
+  queued. A change to a workstream's settings, set or inherit, that leaves the workstream's own wait on without such a read is
+  refused; an unrelated change on a workstream that only inherits the wait from `workstream_defaults` or the instance is not, and a step
+  of such a workstream keeps its timer with the refused wait recorded. No stage or board column is added.
 - Each field resolves like the other inherited workstream settings: the workstream's own value, then
   `workstream_defaults.feature_flag`, then built-in, and `/v1/workstreams` and `workstream list --json` report the
   effective `feature_flag` object and each field's source. Only a workstream owner or operator changes them,
@@ -5243,7 +5247,7 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   plan being approved (each approved proposal is an occurrence); `slice_started` and `slice_merged` are each of the
   item's slices first being claimed for Execute and having its PR merge; `deploy_finished` is a done deploy result or a
   deploy recorded by hand (each deploy attempt is an occurrence); `rollout_step` is each step of the item's planned
-  release starting its observation window; `release_finished` is the item's Release finishing, or its planned
+  release starting (its observation window, or with `exposure_wait` on, its wait for exposure); `release_finished` is the item's Release finishing, or its planned
   release being signed off. `archive` runs at `cleanup_deployed`: the flag cleanup item filed for a planned release
   finishing, which is when its work has merged and, with Deploy on, deployed. No stage and no board column is added.
 - What runs: the action is queued once per occurrence and per listed environment, as `feature_flag_queued` with an
@@ -5286,6 +5290,51 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
 - Failure: a failed, unsupported, refused, timed-out, mismatched, incomplete or unreadable result, or a stopped
   confirmation, is recorded failed and raises exactly one decide ask to the item owner naming the action, the flag,
   the environment and the summary. A failed action does not run again, and repeats add no ask.
+- Exposure wait: with `feature_flag.exposure_wait` on and the workstream's resolved `read` on at `rollout_step` with
+  at least one environment, a planned release rollout step that starts (the release starting, a passed check moving
+  to the next step, or the owner advancing it) records `rollout_exposure_awaited` and its release's `phase` is
+  `exposure` instead of `observing`. A wait that `workstream_defaults` turns on for a workstream whose resolved read
+  is off, elsewhere or lists no environment cannot queue a read, so the step keeps its timer and the refused wait is
+  recorded as `feature_flag_refused` before any provider is called. A tick starts the step's observation window,
+  recording `rollout_exposure_reached`, only once each environment of the resolved read has a latest read of the step
+  reported `done` with the step's audience as its `state` (ignoring case and surrounding spaces; `everyone` and
+  `100%` match each other). It fails closed: a read that is not queued, not yet reported, failed, incomplete,
+  unreadable, reports another state or cannot be summarised leaves the step waiting, holding no Release slot. No
+  step waits without a way out:
+  - Re-read: a tick queues a read for each environment with no read of the step, such as when no provider was bound
+    or the provider was paused when the step started, as soon as a provider is bound. A read that failed or reported
+    another state, as when it ran before the runner exposed the step, is read again with exponential backoff: five
+    minutes after the first such read reported, then ten, twenty and forty minutes, then every hour. Each re-read is
+    an ordinary `feature_flag_queued` with the same occurrence and the first read's idempotency key suffixed `/2`,
+    `/3` and so on. A failed or unsummarised read of a waiting step raises no ask of its own.
+  - Deadline: one hour after the step started waiting, or as soon as a read cannot be summarised (which no re-read
+    changes), a tick raises one decide ask to the release owner, on the release's lead item, recorded by
+    `rollout_exposure_overdue` with the ask's `flag_id` and shown as the release's `exposure_flag`. It names each
+    environment's latest read and what it reported, or that no read is queued, and offers three answers: `wait`
+    keeps the step waiting and reading again; `advance` starts the step's observation window
+    without a matching read; `rollback` (also `roll back`) records the step failed and pauses the rollout, so the
+    owner applies the plan's `rollback` or resumes. Only the release owner, a workstream owner or an instance
+    operator, who could advance or resume the rollout directly, can answer; an answer from anyone else is refused
+    and the ask stays open. A `wait` answer, any other answer, and an ask that closes without one or times out all
+    start a new deadline: the closed ask is raised again one hour after it closed, shown as the release's `wake_at`,
+    and reads carry on meanwhile wherever one can run. At most one ask is open at a time and an open ask times out
+    after the instance's ask timeout, so a step in the `exposure` phase always has a next read or a next deadline.
+    A read that reports the audience starts the window and closes the ask if still open.
+  - Unqueueable read: a read that cannot be queued again because no provider is bound or its item was dropped does not
+    count as due, so the closed ask is raised again one hour after it closed like any other time no read is due, and
+    binding or removing a provider or dropping an item moves the step's `wake_at` at once.
+  - Dependents: with the read's `dependents_wait` on, work that waits on the step's lead item stays held for as long
+    as the step waits for its exposure, through the backoff between a failed or mismatched read and the next, not only
+    while a read's own ask is open, and is released once the step reaches exposure or the owner advances or rolls it
+    back.
+  - Declined read: a read stopped because its `read.confirm` ask was declined or closed without an answer is not
+    queued again, since that would override the refusal; the owner is asked as soon as it reports.
+  - Wake: while the step waits, its release's `wake_at` is the next time a tick acts on it (the earliest re-read
+    due, the deadline until the ask is raised, and once the ask is closed while no read is due, the next ask), and the
+    board shows it as `next check`.
+  - Off: turning the option off starts a waiting step's window at the next tick. Resuming a paused step restarts its
+    window directly. With the option off, steps keep their timer and none of these events is written. All three
+    events are forward-only.
 - Unsummarised read: a `read` reported `done` whose state is `cannot be summarised as audience and percentage`
   raises one decide ask to the item owner to confirm the step, recorded as `step_flag` on `feature_flag_reported`.
   The step is the item, workflow point and occurrence: every other read of the same step (another environment, a

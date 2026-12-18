@@ -575,7 +575,7 @@ func renameFieldClassification() map[string]string {
 			PartialSubmittedNoPRCheck.Threshold
 			State.itemStages{key} State.sliceStages{key} stageMark.Stage Workstream.flowHealthHeld{key} Workstream.flowHealthHeld{value}{struct} flowHold.ItemID
 			Slice.FeatureFlagHold State.FeatureFlagRuns{key} FeatureFlagRun.ID FeatureFlagRun.Workstream FeatureFlagRun.ItemID FeatureFlagRun.Point FeatureFlagRun.Occurrence
-			FeatureFlagRun.ConfirmFlag FeatureFlagRun.ConfirmedBy FeatureFlagRun.FailureFlag FeatureFlagRun.StepFlag FeatureFlagRun.Provider FeatureFlagRun.QueuedBy FeatureFlagRun.ReportedBy
+			FeatureFlagRun.ConfirmFlag FeatureFlagRun.ConfirmedBy FeatureFlagRun.FailureFlag FeatureFlagRun.StepFlag PlannedRelease.ExposureFlag FeatureFlagRun.Provider FeatureFlagRun.QueuedBy FeatureFlagRun.ReportedBy
 			FeatureFlagRun.Cleanup{struct} FeatureFlagCleanup.ItemID FeatureFlagCleanup.ReleaseID FeatureFlagCleanup.RolledOutBy FeatureFlagCleanup.DroppedAsk
 			FeatureFlagRequest.Action FeatureFlagRequest.Environment FeatureFlagRequest.IdempotencyKey FeatureFlagResult.Action FeatureFlagResult.Verdict FeatureFlagResult.Targeting
 			FeatureFlagDeclaration.Owner FeatureFlagRecord.Owner FeatureFlagRecord.RecordedBy FeatureFlagRecord.UpdatedBy FeatureFlagRecord.Action

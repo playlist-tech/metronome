@@ -1334,6 +1334,9 @@ func (d *decider) resolveFlagWithLink(f *Flag, answer, owner, link string) error
 	if f.Closed {
 		return fail(CodeConflict, "flag %s is already closed (%s)", f.ID, f.Outcome)
 	}
+	if r := d.s.rolloutExposureAskRelease(f.ID); r != nil && !d.s.canAnswerRolloutExposure(r, d.cfg, d.actor) {
+		return fail(CodeForbidden, "only release owner %s, a workstream owner or an instance operator can answer the exposure ask of release %s; it stays open", r.Owner, r.ID)
+	}
 	if err := checkSignoffLink(link); err != nil {
 		return err
 	}

@@ -666,6 +666,7 @@ type Flag struct {
 	CurrentCriteriaRevision int64 `json:"current_criteria_revision"`
 	CriteriaOutOfDate       bool  `json:"criteria_out_of_date,omitempty"`
 	closedRevision          int64
+	closedAt                time.Time
 	deployFailure           bool
 	resolution              flagResolution
 	withdrawn               bool

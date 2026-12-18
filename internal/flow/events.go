@@ -404,6 +404,10 @@ func (s *State) Apply(e Event) error {
 	if err := s.apply(e); err != nil {
 		return fmt.Errorf("apply %s %s: %w", e.Type, e.ID, err)
 	}
+	switch e.Type {
+	case EvPublisherSet, EvPublisherRemoved, EvItemDropped:
+		s.refreshRolloutExposureWakes()
+	}
 	for _, sl := range s.Slices {
 		if hold := sl.ReviewHold; hold != nil && !sl.onReviewHoldHead(hold.Repo, hold.Number, hold.Head) {
 			sl.ReviewHold = nil
@@ -490,6 +494,8 @@ func (s *State) apply(e Event) error {
 		return s.applyFeatureFlag(e)
 	case EvFeatureFlagQueued, EvFeatureFlagReported:
 		return s.applyFeatureFlagRun(e)
+	case EvRolloutExposureAwaited, EvRolloutExposureReached, EvRolloutExposureOverdue:
+		return s.applyRolloutExposure(e)
 	case EvFeatureFlagCleanupFiled, EvFeatureFlagRolledOut, EvFeatureFlagCleanupAsked, EvFeatureFlagCleanupReady:
 		return s.applyFeatureFlagCleanup(e)
 	case EvFeatureFlagRecorded:
@@ -1245,9 +1251,10 @@ func (s *State) apply(e Event) error {
 			return errUnknown("flag", p.FlagID)
 		}
 		f.Closed, f.Outcome, f.Answer = true, "resolved", p.Answer
-		f.closedRevision = e.Seq
+		f.closedRevision, f.closedAt = e.Seq, e.At
 		f.AnsweredBy, f.AnsweredAt = e.Actor, e.At
 		f.resolution = p.Resolution
+		s.refreshRolloutExposureAsk(f.ID)
 		if f.Subject.Kind == SubjectSlice {
 			if sl := s.Slices[f.Subject.ID]; sl != nil {
 				sl.reworkStopAnswered(f, p.Resolution == flagAnswered, e.At)
@@ -1301,7 +1308,8 @@ func (s *State) apply(e Event) error {
 			return errUnknown("flag", p.FlagID)
 		}
 		f.Closed, f.Outcome = true, "timed_out"
-		f.closedRevision = e.Seq
+		f.closedRevision, f.closedAt = e.Seq, e.At
+		s.refreshRolloutExposureAsk(f.ID)
 	case EvWorkstreamReposSet:
 		var p workstreamRepos
 		if err := json.Unmarshal(e.Data, &p); err != nil {
