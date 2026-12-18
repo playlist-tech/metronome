@@ -134,16 +134,16 @@ func (d *decider) holdInvalidPlans() {
 			continue
 		}
 		held[it.ID] = true
-		owner := it.Owner
+		owner, answerer := it.Owner, AnswererItemOwner
 		if owner == "" {
 			if ws := d.s.Workstreams[it.Workstream]; ws != nil && len(ws.Owners) != 0 {
-				owner = slices.Min(ws.Owners)
+				owner, answerer = slices.Min(ws.Owners), AnswererWorkstreamOwner
 			}
 		}
 		flagID := d.nextFlagID()
 		d.emit(EvFlagRaised, flagRaised{FlagID: flagID, Subject: Subject{Kind: SubjectItem, ID: it.ID}, Ask: AskAnswer, Owner: owner,
-			// The answer becomes planner guidance, so it is the item owner's to give, as a send-back reason is.
-			Answerer:         AnswererItemOwner,
+			// The answer becomes planner guidance, so it is the item owner's to give, as a send-back reason is, or the addressed workstream owner's when the item has no owner.
+			Answerer:         answerer,
 			Question:         invalidPlanHoldQuestion(it.ID, it.InvalidPlanStreak+1, r.ID, r.InvalidPlan),
 			CriteriaRevision: it.CriteriaRevision})
 		d.emit(EvPlanHeld, planHeld{ItemID: it.ID, RunID: r.ID, FlagID: flagID, Message: r.InvalidPlan})

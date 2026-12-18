@@ -2106,7 +2106,7 @@ for replanning, not active answers on the board or in MCP; this history retires 
   selection skip it. Ticks and replay raise no second ask and do not lift the hold. An accepted proposal resets the
   streak before it reaches 3; other closes neither add to nor reset it, and a run closed `proposed`, `flagged` or
   `superseded`, or an amend run, never starts the hold. The hold lifts when its ask closes. When the owner answers
-  it, the streak resets to zero and the answer becomes owner guidance, provided the item is still Planning with no proposal; an answer given after a hand proposal made while held lifts the hold and is not stored as guidance. The ask is recorded with the `item_owner` answerer, so only the item owner or an instance operator can answer it, and the answer must pass the same checks as a send-back reason (at most 4000 characters, no control characters other than newline and tab, no run token) or it is refused as `invalid` and the hold stays. The next planning brief carries the guidance as
+  it, the streak resets to zero and the answer becomes owner guidance, provided the item is still Planning with no proposal; an answer given after a hand proposal made while held lifts the hold and is not stored as guidance. The ask is recorded with the `item_owner` answerer, so only the item owner or an instance operator can answer it; for an ownerless item it is addressed to the lowest-sorted workstream owner and recorded with the `workstream_owner` answerer instead, so the addressed workstream owner, any workstream owner, an owner the item gains while held or an instance operator can answer it, and the refusal for anyone else names the addressed owner. The answer must pass the same checks as a send-back reason (at most 4000 characters, no control characters other than newline and tab, no run token) or it is refused as `invalid` and the hold stays. The next planning brief carries the guidance as
   `history.send_back_reason` with `history.owner_guidance: true` and `send_back_reason_stale` false, while
   `send_backs` and the item's own `send_back_reason` are unchanged. The guidance stays in every later planning
   brief until a proposal is accepted. A lifted item claims a Plan slot again when it is next claimed, and waits
@@ -2443,10 +2443,12 @@ Humans are a flag and an inbox, not a stage.
   flag: absent for anyone with a workstream role on the ask's subject (the addressed person, a collaborator or
   owner of the workstream), `item_owner` for the item owner with an active workstream role, `release_owner` for
   the people who could advance or resume the ask's waiting rollout directly (its release owner, a workstream owner),
-  or `operator`. An instance operator can always answer. The answer route checks this in one place,
+  `workstream_owner` for the owner the ask was addressed to, any workstream owner of its subject or the item owner with an active workstream role, or `operator`. An instance operator can always answer. The answer route checks this in one place,
   before anything is recorded, and refuses anyone else with 403 naming who may answer; the ask stays open.
   Without sign-in only the workstream-role default goes unchecked. Release sign-offs, feature_flag confirmations
-  and feature_flag cleanup asks record `item_owner`, and rollout exposure deadline asks record `release_owner`.
+  and feature_flag cleanup asks record `item_owner`, rollout exposure deadline asks record `release_owner`, and an
+  invalid-plan hold ask records `item_owner`, or `workstream_owner` when the item has no owner and the ask is addressed
+  to the lowest-sorted workstream owner.
   An ask raised before the field existed records none: its answerer is worked out when it is answered, from its
   kind, so a release sign-off, a feature_flag confirmation and a feature_flag cleanup ask still take the item
   owner, a rollout exposure deadline ask still takes the release owner, and every other ask still takes any
