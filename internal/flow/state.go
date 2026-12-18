@@ -104,6 +104,8 @@ type Item struct {
 	SendBackReasonStale bool                       `json:"send_back_reason_stale,omitempty"`
 	SendBacks           []SendBack                 `json:"send_backs,omitempty"`
 	InvalidPlanStreak   int                        `json:"invalid_plan_streak,omitempty"`
+	PlanHold            *PlanHold                  `json:"plan_hold,omitempty"`
+	PlanGuidance        string                     `json:"plan_guidance,omitempty"`
 	ReleaseRunID        string                     `json:"release_run,omitempty"`
 	DeployRunID         string                     `json:"deploy_run,omitempty"`
 	Deploy              *DeployRecord              `json:"-"`

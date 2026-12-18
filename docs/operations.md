@@ -228,6 +228,17 @@ before it replay to the same state: their runs carry no `invalid_plan` and every
 across that event boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older
 binary, losing subsequent writes.
 
+`plan_held {item_id, run_id, flag_id, message}` is also forward-only: an older binary fails replay with an "unknown
+event type" error, and an older standby reader cannot take over a log containing it. No setting turns it on: the
+engine writes it, right after the `flag_raised` answer ask to the item owner, in the commit that closes the third
+consecutive planning run on an item carrying `invalid_plan`. Applying it sets the item's `plan_hold` and frees its
+Plan slot; answering the ask lifts the hold, resets `invalid_plan_streak` and stores the answer as the item's
+`plan_guidance`, which the next planning brief carries as owner guidance. Logs written before it replay to the same
+state: an item whose streak already reached 3 under the earlier binary is not held, and no ask is raised on replay or
+by the tick. Take a backup and upgrade standby readers before upgrading the writer. To roll back across that event
+boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
+subsequent writes.
+
 `slice_release_pending`, `slice_release_done`, `release_slot_held` and `release_slot_freed` are also
 forward-only: an older binary fails replay with an "unknown event type" error once any of them is recorded.
 They are written only while `release.slice_gate` is on. To roll back across that event boundary, stop the upgraded service and

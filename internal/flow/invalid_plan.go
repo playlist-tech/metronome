@@ -4,11 +4,32 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 	"unicode"
 )
 
-const EvPlanRefused = "plan_refused"
+const (
+	EvPlanRefused = "plan_refused"
+	EvPlanHeld    = "plan_held"
+
+	InvalidPlanHoldThreshold = 3
+)
+
+type planHeld struct {
+	ItemID  string `json:"item_id"`
+	RunID   string `json:"run_id"`
+	FlagID  string `json:"flag_id"`
+	Message string `json:"message"`
+}
+
+type PlanHold struct {
+	FlagID  string    `json:"flag_id"`
+	RunID   string    `json:"run_id"`
+	Message string    `json:"message"`
+	At      time.Time `json:"at"`
+}
 
 type planRefused struct {
 	RunID   string `json:"run_id"`
@@ -77,5 +98,75 @@ func (s *State) countInvalidPlanStreak(r *Run, reason string) {
 		it.InvalidPlanStreak = 0
 	case r.InvalidPlan != "":
 		it.InvalidPlanStreak++
+	}
+}
+
+func (d *decider) holdInvalidPlans() {
+	held := map[string]bool{}
+	for _, ev := range slices.Clone(d.events) {
+		if ev.Type != EvRunClosed {
+			continue
+		}
+		var close runClosed
+		if json.Unmarshal(ev.Data, &close) != nil || (close.Reason != CloseReleased && close.Reason != CloseLeaseExpired) {
+			continue
+		}
+		r := d.s.Runs[close.RunID]
+		if r == nil || r.Closed || r.Stage != "plan" || r.InvalidPlan == "" {
+			continue
+		}
+		it := d.s.Items[r.ItemID]
+		if it == nil || it.Status != ItemPlanning || it.Amend != nil || it.PlanHold != nil || held[it.ID] || it.InvalidPlanStreak+1 < InvalidPlanHoldThreshold {
+			continue
+		}
+		held[it.ID] = true
+		owner := it.Owner
+		if owner == "" {
+			if ws := d.s.Workstreams[it.Workstream]; ws != nil && len(ws.Owners) != 0 {
+				owner = slices.Min(ws.Owners)
+			}
+		}
+		flagID := d.nextFlagID()
+		d.emit(EvFlagRaised, flagRaised{FlagID: flagID, Subject: Subject{Kind: SubjectItem, ID: it.ID}, Ask: AskAnswer, Owner: owner,
+			Question:         invalidPlanHoldQuestion(it.ID, it.InvalidPlanStreak+1, r.ID, r.InvalidPlan),
+			CriteriaRevision: it.CriteriaRevision})
+		d.emit(EvPlanHeld, planHeld{ItemID: it.ID, RunID: r.ID, FlagID: flagID, Message: r.InvalidPlan})
+	}
+}
+
+func invalidPlanHoldQuestion(itemID string, runs int, runID, message string) string {
+	return fmt.Sprintf("Planning for item %s is held: the tracker refused the proposed plan as invalid in %d planning runs in a row. "+
+		"Last refusal (run %s): %s. Answer with guidance for the next planning run; answering lifts the hold.", itemID, runs, runID, message)
+}
+
+func (s *State) applyPlanHeld(e Event) error {
+	var p planHeld
+	if err := json.Unmarshal(e.Data, &p); err != nil {
+		return err
+	}
+	it := s.Items[p.ItemID]
+	if it == nil {
+		return errUnknown("item", p.ItemID)
+	}
+	f := s.Flags[p.FlagID]
+	if f == nil || f.Closed || f.Subject != (Subject{Kind: SubjectItem, ID: it.ID}) {
+		return fmt.Errorf("plan_held names ask %s, which is not an open ask on item %s", p.FlagID, it.ID)
+	}
+	it.PlanHold = &PlanHold{FlagID: p.FlagID, RunID: p.RunID, Message: p.Message, At: e.At}
+	it.HoldsPlan, it.PlanGuidance = false, ""
+	return nil
+}
+
+func (s *State) liftPlanHold(f *Flag, answer string, answered bool) {
+	if f.Subject.Kind != SubjectItem {
+		return
+	}
+	it := s.Items[f.Subject.ID]
+	if it == nil || it.PlanHold == nil || it.PlanHold.FlagID != f.ID {
+		return
+	}
+	it.PlanHold, it.InvalidPlanStreak = nil, 0
+	if answered {
+		it.PlanGuidance = answer
 	}
 }

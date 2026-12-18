@@ -432,6 +432,7 @@ func renameFieldClassification() map[string]string {
 			Slice.Title SliceSpec.Criteria[] SliceSpec.Notes SliceSpec.Title
 			PartialReviewSettings.Command PartialReviewSettings.PRFooter PartialReviewSettings.ReplyFooter ReviewSettings.Command
 			ReviewSettings.PRFooter ReviewSettings.ReplyFooter Run.LastNote Run.GiveUpReason Run.InvalidPlan
+			Item.PlanGuidance PlanHold.Message
 			SliceHistory.GiveUpReason PlanHistory.GiveUpReason RefineHistory.GiveUpReason
 			slackAskOwner.postedTitle slackAskOwner.fallbackTitle
 			PlannedRelease.Name PlannedRelease.Hypothesis PlannedRelease.SignoffNote PlannedRelease.Rollout{struct} PlannedRelease.Results[]{struct}
@@ -465,6 +466,7 @@ func renameFieldClassification() map[string]string {
  AutoMergeAttempt.Outcome AutoMergeHold.AttemptID AutoMergeRecord.ApprovedBy AutoMergeRecord.ApprovedKind
  AutoMergeStart.AttemptID AutoMergeStart.HeadSHA AutoMergeStart.HoldID AutoMergeStart.Method AutoMergeStart.SliceID
 			Run.GitHubLogin RunWindow.Login RunWindow.RunID
+			Item.PlanHold{struct} PlanHold.FlagID PlanHold.RunID
 			ApprovalEvidence.AuthorType ApprovalEvidence.By ApprovalEvidence.HeadSHA ApprovalEvidence.Kind
 			ApprovalEvidence.ReviewID ApprovalEvidence.SliceID AutoMergeHold.HeadSHA
 			AutoMergeVeto.By AutoMergeVeto.HeadSHA Slice.AutoMergeManualHead

@@ -19,6 +19,7 @@ type PlanHistory struct {
 	Handoff             *HistoryHandoff  `json:"handoff"`
 	SendBackReason      string           `json:"send_back_reason,omitempty"`
 	SendBackReasonStale bool             `json:"send_back_reason_stale,omitempty"`
+	OwnerGuidance       bool             `json:"owner_guidance,omitempty"`
 	SendBacks           []SendBack       `json:"send_backs,omitempty"`
 	Reason              string           `json:"reason"`
 	PreviousRun         string           `json:"previous_run"`
@@ -36,6 +37,9 @@ func (s *State) PlanHistoryOf(runID string) (PlanHistory, bool) {
 
 func (s *State) planHistory(it *Item) PlanHistory {
 	h := PlanHistory{Reason: it.PlanResume, PreviousRun: it.LastPlanRunID, SendBackReason: it.SendBackReason, SendBackReasonStale: it.SendBackReasonStale, SendBacks: slices.Clone(it.SendBacks), Handoff: s.historyHandoff(it)}
+	if it.PlanGuidance != "" {
+		h.SendBackReason, h.SendBackReasonStale, h.OwnerGuidance = it.PlanGuidance, false, true
+	}
 	h.GiveUpReason, h.ActNext = s.giveUpOf(it.LastPlanRunID)
 	h.Decisions = slices.Clone(it.Decisions)
 	if len(h.Decisions) == 0 {
@@ -157,6 +161,9 @@ func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, work
 			}
 			if it.PlanRunID != "" {
 				return fail(CodeConflict, "item %s has run %s", it.ID, it.PlanRunID)
+			}
+			if hold := it.PlanHold; hold != nil {
+				return fail(CodeConflict, "item %s planning is held after repeated invalid plans; waits on ask %s", it.ID, hold.FlagID)
 			}
 			asks := d.s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID})
 			if amend {
