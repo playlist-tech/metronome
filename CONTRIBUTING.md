@@ -159,15 +159,17 @@ Use the Go version in `go.mod` for these minimal local checks:
   extended to include every package touched by the change.
 
 CI runs the full suite. Leave the Postgres-backed store tests, browser board tests, Windows build and
-`internal/cli`, `internal/climcp`, `internal/clinotify`, `internal/cliserve` and `internal/clirun` race suites to
-CI. Every CI job must be green before merge.
+`internal/cli`, `internal/climcp`, `internal/clinotify`, `internal/cliserve`, `internal/clirun` and `internal/cliconnect`
+race suites to CI. Every CI job must be green before merge.
 [README.md](README.md#developing) covers the board UI and browser tests.
 
 Command-line tests belong in `internal/cli`, except black-box tests of `metronome mcp`, which belong in
 `internal/climcp`, black-box notify and team-notify tests, which belong in `internal/clinotify`, black-box
-`metronome serve`, server-stop and dispatcher tests, which belong in `internal/cliserve`, and black-box run, plan,
+`metronome serve`, server-stop and dispatcher tests, which belong in `internal/cliserve`, black-box run, plan,
 release and remote-runner tests, such as `metronome run`, plan proposals and decisions, release claims and remote
-restarts, which belong in `internal/clirun`. Tests that reach unexported `internal/cli` code, including the hooks in
+restarts, which belong in `internal/clirun`, and black-box ADO, GitHub, Notion and paired-source connector tests,
+such as item, publish, takeover, adopt and paired-publisher tests, which belong in `internal/cliconnect`. Tests
+that reach unexported `internal/cli` code, including the hooks in
 `internal/cli/export_test.go`, stay in `internal/cli`. Shared fixtures and the re-exec helper for those tests live in
 `internal/clitest` (and `internal/clitest/clienv` for the black-box environment, MCP client, serve, run, brief and
 dispatcher helpers); only test files may import them.
