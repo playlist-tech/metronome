@@ -2002,10 +2002,14 @@ Each case gives:
 - **Recovery**: one step, for example `metronome dispatcher add default NAME --command REGISTERED_COMMAND --runner
   RUNNER` (with `--stage release` for a release, and `--runner R --assigned` for an item assigned to R), `open a pull
   request from branch B in OWNER/NAME; metronome github poll records it on slice S`, or, on a manual release path,
-  `metronome release-done I1` for a `releasing` item. `release-done` refuses an item still `awaiting_release`, so
-  for one queued behind the Release limit the step is `metronome workstream set default --release N` (N is the limit
-  that gives it a slot; finishing a releasing item frees one too) and then `metronome release-done I2` once it is
-  releasing and its slices have merged. A workstream owner can add a dispatcher or raise the limit without operator
+  `metronome release-done I1` for a `releasing` item whose slices have all merged. For a `releasing` item with a
+  slice that has not merged, which `release-done` refuses, the step is merging that slice's PR (`metronome github
+  poll` records the merge) and then `metronome release-done I1`. `release-done` refuses an item still
+  `awaiting_release`, so for one queued behind the Release limit the step is `metronome workstream set default
+  --release N` and then `metronome release-done I2` once it is releasing and its slices have merged. N counts the
+  slots in use plus every claimant served before the item when the limit is raised: woken releases without a slot,
+  queued rollouts, and items awaiting release or executing items that want a slot ranked ahead of it. Finishing a
+  releasing item frees a slot too. A workstream owner can add a dispatcher or raise the limit without operator
   help; `release-done` is for the item owner, the recorded approver or an operator, as **Who can act** lists.
 - **Waiting behind**: how many slices wait on it along their [blocker chains](#blocker-chains).
 - **Alert**: whether the matching flow-health check is on (for `submitted_no_pr`, with a threshold; `--json` sets

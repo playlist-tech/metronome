@@ -253,6 +253,13 @@ func (r readinessRun) noReleasePath() []ReadinessCase {
 			c.Summary = fmt.Sprintf("%s waits for release, which a person finishes: the workstream declares a manual release path", stageAgeRef(it))
 			c.WhoCanAct = r.releaseDoneActors(it)
 			c.Recovery = "metronome release-done " + it.ID
+			if unmerged := s.unmergedSlices(it); it.Status == ItemReleasing && len(unmerged) > 0 {
+				noun := "slice"
+				if len(unmerged) > 1 {
+					noun = "slices"
+				}
+				c.Recovery = fmt.Sprintf("merge the pull request of %s %s (metronome github poll records the merge); release-done refuses %s until its slices have merged, then metronome release-done %s", noun, strings.Join(unmerged, ", "), it.ID, it.ID)
+			}
 			if it.Status == ItemAwaitingRelease {
 				c.WhoCanAct = append(r.owners()[:len(r.ws.Owners):len(r.ws.Owners)], c.WhoCanAct...)
 				c.Recovery = fmt.Sprintf("metronome workstream set %s --release %d gives it a Release slot (finishing a releasing item with metronome release-done frees one too); once it is releasing and its slices have merged, metronome release-done %s", name, r.releaseLimitFor(it), it.ID)
@@ -276,21 +283,28 @@ func (r readinessRun) noReleasePath() []ReadinessCase {
 	return out
 }
 
-// releaseLimitFor is the Release limit that gives an item awaiting release a slot: every slot in use stays taken and
-// each item ranked at or ahead of it that competes for a slot as Release slots are filled takes one first. Those are
-// the items awaiting release and the executing items that want a slot for a pending slice release or a slice merge
-// under the slice gate.
+// releaseLimitFor is the Release limit that gives an item awaiting release a slot when the limit is raised to it.
+// Raising the limit fills free slots in the order releaseSlotClaimants gives, the one fillReleaseSlots uses, so the
+// limit is the slots in use, which stay taken, plus the item's place in that order; it is above the current limit,
+// since only a raise fills slots.
 func (r readinessRun) releaseLimitFor(it *Item) int {
-	taken := max(r.ws.Limits().Release, r.s.StageUsage(r.ws.Name).Release)
-	for _, w := range r.s.itemsIn(r.ws.Name) {
-		if w.Rank > it.Rank || (w.Rank == it.Rank && w.ID > it.ID) {
-			continue
-		}
-		if (w.Status == ItemAwaitingRelease && !r.s.finishesWithRelease(w)) || r.s.wantsReleaseSlot(w) {
-			taken++
+	claimants := r.s.releaseSlotClaimants(r.ws.Name, r.now, releaseSlotClaims{})
+	place := slices.IndexFunc(claimants, func(c releaseSlotClaimant) bool { return c.item == it })
+	if place < 0 {
+		place = len(claimants)
+	}
+	return max(r.s.StageUsage(r.ws.Name).Release+place+1, r.ws.Limits().Release+1)
+}
+
+// unmergedSlices lists the slices of an item that have neither merged nor been dropped, which release-done refuses.
+func (s *State) unmergedSlices(it *Item) []string {
+	var out []string
+	for _, sl := range s.itemSlices(it.ID) {
+		if sl.Status != SliceMerged && sl.Status != SliceDropped {
+			out = append(out, sl.ID)
 		}
 	}
-	return taken
+	return out
 }
 
 func (r readinessRun) releaseDoneActors(it *Item) []ReadinessActor {

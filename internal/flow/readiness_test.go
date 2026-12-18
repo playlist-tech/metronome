@@ -393,10 +393,18 @@ func TestASecondOwnerFollowsTheManualReleaseStepForAnItemAwaitingRelease(t *test
 	if it := h.item("I2"); it.Status != flow.ItemReleasing {
 		t.Fatalf("after the owner's step I2 = %s, want releasing", it.Status)
 	}
-	if c := readinessItemCase(t, h.readiness(), flow.ReadinessNoReleasePath, "I2"); c.Recovery != "metronome release-done I2" {
-		t.Fatalf("once releasing, recovery = %q", c.Recovery)
+	// Releasing with a slice still unmerged, release-done cannot finish it yet, so the step is the merge.
+	wantMerge := "merge the pull request of slice " + second + " (metronome github poll records the merge); release-done refuses I2 until its slices have merged, then metronome release-done I2"
+	if c := readinessItemCase(t, h.readiness(), flow.ReadinessNoReleasePath, "I2"); c.Recovery != wantMerge || c.Status != flow.ReadinessManual {
+		t.Fatalf("once releasing with slice %s unmerged, case = %+v", second, c)
+	}
+	if _, err := h.eng.ReleaseDone(ctx(), "pat", "", "I2"); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatalf("release-done before the slice merged = %v, want a conflict", err)
 	}
 	h.ok(h.eng.PRMerged(flow.WithLocalLoop(ctx()), "github", "", second, ""))
+	if c := readinessItemCase(t, h.readiness(), flow.ReadinessNoReleasePath, "I2"); c.Recovery != "metronome release-done I2" {
+		t.Fatalf("once releasing with its slices merged, recovery = %q", c.Recovery)
+	}
 	h.ok(h.eng.ReleaseDone(ctx(), "pat", "", "I2"))
 	if it := h.item("I2"); it.Status != flow.ItemDone {
 		t.Fatalf("release-done left I2 %s", it.Status)
@@ -437,5 +445,72 @@ func TestTheManualReleaseStepCountsAnExecutingItemAheadThatWantsAReleaseSlot(t *
 	h.ok(h.eng.SetWorkstreamLimits(ctx(), "kim", "", "default", flow.PartialLimits{Release: &limit}))
 	if i1, i3 := h.item("I1"), h.item("I3"); !i1.HoldsRelease || i3.Status != flow.ItemReleasing {
 		t.Fatalf("after the owner's step I1 holds a slot %v and I3 = %s; want both slotted and I3 releasing", i1.HoldsRelease, i3.Status)
+	}
+}
+
+// The reported limit follows the order in which raising the limit hands out Release slots: a woken release without a
+// slot and a queued rollout are served before any ranked item, then an executing item that wants a slot and an item
+// awaiting release ranked ahead. Raising the limit to one below the reported value leaves the item waiting, and raising
+// it to the reported value gives the item its slot.
+func TestTheManualReleaseStepCountsEveryReleaseSlotCompetitorServedFirst(t *testing.T) {
+	h := gateHarness(t)
+	h.ok(h.eng.AddOwner(ctx(), "operator", "", "default", "kim"))
+	h.backlog(6)
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialLimits{Release: intp(1)}))
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{SliceGate: new(true)}))
+	single := func(item string, number int) {
+		h.planGated(item, 2, []flow.SliceSpec{{Title: item, Repo: "acme/app", Approvers: []string{"rev"}}})
+		h.approveNext(item+".1", number)
+		h.ok(h.eng.PRMerged(ctx(), "github", "", item+".1", "pat"))
+	}
+	// I1 waits to release again once its wake time passes, giving up its slot meanwhile.
+	single("I1", 11)
+	h.reportWaitingAt("I1", h.clock.Now().Add(30*time.Minute))
+	// I2 holds the only slot and is the only member of a planned release whose rollout then waits for a slot.
+	single("I2", 21)
+	h.sharedRelease(checkoutRollout, "I2")
+	h.ok(h.eng.Tick(ctx()))
+	// I3, like I5 below, awaits release ranked ahead of I6, the item the step is reported for.
+	single("I3", 31)
+	h.clock.advance(time.Hour)
+	h.ok(h.eng.Tick(ctx()))
+	// I4 executes with an approved slice that merges only while the item holds a slot.
+	h.planGated("I4", 0, gateChain(true, false))
+	h.approveNext("I4.1", 41)
+	single("I5", 51)
+	single("I6", 61)
+	i1, i2, i3, i4, i5, i6, rel := h.item("I1"), h.item("I2"), h.item("I3"), h.item("I4"), h.item("I5"), h.item("I6"), h.release("REL1")
+	if i1.Status != flow.ItemReleasing || i1.HoldsRelease || i1.ReleaseWake.IsZero() || !i2.HoldsRelease || i3.Status != flow.ItemAwaitingRelease || rel.Phase != flow.RolloutQueued ||
+		i4.Status != flow.ItemExecuting || i4.HoldsRelease || i5.Status != flow.ItemAwaitingRelease || i6.Status != flow.ItemAwaitingRelease ||
+		i3.Rank >= i6.Rank || i4.Rank >= i6.Rank || i5.Rank >= i6.Rank || h.usage().Release != 1 {
+		h.eng.View(func(s *flow.State) {
+			for _, it := range s.Items {
+				t.Logf("%s rank %d %s holds=%t wake=%v", it.ID, it.Rank, it.Status, it.HoldsRelease, it.ReleaseWake)
+			}
+		})
+		t.Fatalf("REL1 phase %s holds=%t, usage %+v", rel.Phase, rel.HoldsRelease, h.usage())
+	}
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{Manual: new(true)}))
+
+	c := readinessItemCase(t, h.readiness(), flow.ReadinessNoReleasePath, "I6")
+	want := "metronome workstream set default --release 7 gives it a Release slot (finishing a releasing item with metronome release-done frees one too); once it is releasing and its slices have merged, metronome release-done I6"
+	if c.Recovery != want {
+		t.Fatalf("recovery = %q, want %q", c.Recovery, want)
+	}
+	limit, err := strconv.Atoi(strings.Fields(c.Recovery)[5])
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "kim", "", "default", flow.PartialLimits{Release: intp(limit - 1)}))
+	if it := h.item("I6"); it.Status != flow.ItemAwaitingRelease {
+		t.Fatalf("one below the reported limit I6 = %s, want still awaiting release", it.Status)
+	}
+	if again := readinessItemCase(t, h.readiness(), flow.ReadinessNoReleasePath, "I6"); again.Recovery != want {
+		t.Fatalf("after raising the limit to %d, recovery = %q, want %q", limit-1, again.Recovery, want)
+	}
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "kim", "", "default", flow.PartialLimits{Release: &limit}))
+	i1, i3, i4, i5, i6, rel = h.item("I1"), h.item("I3"), h.item("I4"), h.item("I5"), h.item("I6"), h.release("REL1")
+	if !i1.HoldsRelease || !rel.HoldsRelease || i3.Status != flow.ItemReleasing || !i4.HoldsRelease || i5.Status != flow.ItemReleasing || i6.Status != flow.ItemReleasing {
+		t.Fatalf("after the owner's step I1 holds=%t, REL1 holds=%t, I3 = %s, I4 holds=%t, I5 = %s, I6 = %s; want every competitor and I6 slotted", i1.HoldsRelease, rel.HoldsRelease, i3.Status, i4.HoldsRelease, i5.Status, i6.Status)
 	}
 }

@@ -947,10 +947,15 @@ Each case carries `kind`, `status`, `item_id`, `ref`, `slice_id` (absent for `no
 `operator` and `runner` (the assigned runner, by name). `recovery` is one `metronome` command or action: adding a
 dispatcher of the stage (naming the assigned runner with `--assigned` when the item is assigned), opening the PR
 for the submitted branch so `metronome github poll` records it, or, on a manual release path, `metronome
-release-done ITEM` for an item that is `releasing`. `release-done` finishes only a `releasing` item, so for a manual
-item still `awaiting_release` (queued behind the Release limit) the step is `metronome workstream set NAME --release
-N`, with N the limit that gives it a slot, and then `release-done` once it is `releasing` and its slices have merged;
-finishing a releasing item also frees a slot. Adding a dispatcher and raising the Release limit are steps any
+release-done ITEM` for an item that is `releasing` with every slice merged or dropped. `release-done` refuses a
+`releasing` item with a slice that has not merged, so for one the step is merging the PR of each such slice, named
+by ID, and then `release-done`. It finishes only a `releasing` item, so for a manual item still `awaiting_release`
+(queued behind the Release limit) the step is `metronome workstream set NAME --release N`, and then `release-done`
+once it is `releasing` and its slices have merged; finishing a releasing item also frees a slot. N is the limit
+that gives the item a slot when the limit is raised to it: the Release slots in use, which stay taken, plus the
+item's place in the order raising the limit hands out free slots (woken releasing items without a slot by wake
+time, then queued rollouts, then items awaiting release and executing items that want a slot, by rank), and at
+least one above the current limit. Adding a dispatcher and raising the Release limit are steps any
 workstream owner can take without operator help; `release-done` is open to the item owner, the recorded approver
 (or the open release sign-off's owner) and an operator, which is who `who_can_act` lists for it. `behind` counts the waiting
 slices whose [blocker chain](#blocker-chains) ends at the slice, or for an item at the item or one of its slices.
