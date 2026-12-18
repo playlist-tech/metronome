@@ -227,7 +227,9 @@ merge requirement.
   any other close (released, lease expired, a runner give-up, a refusal of decisions, release or feature_flag)
   neither adds to nor resets it.
   The fact is never inferred from `give_up_reason` text, so logs written before it replay with no fact and a zero
-  streak. Nothing holds or stops work on the streak yet.
+  streak. The third consecutive such run holds the item's planning behind an ask to its owner (section 4), and
+  dispatch does not count such a run's `released` or `lease_expired` close toward `max_failures`, while a `flagged`
+  close resets the count as a success (section 8).
 - A proposal can carry up to 10 open decisions alongside its slices. Each has a question, an assumed answer,
   optional options (up to 10), and optional `affects` listing distinct 1-based positions of slices that depend
   on the answer. The question, assumption and option text each have a 2000-rune limit and cannot be blank.
@@ -2094,6 +2096,21 @@ for replanning, not active answers on the board or in MCP; this history retires 
   The board's item dialog lists the decline or withdrawal command for eligible plans without replacing
   the next step for an open ask. If withdrawal is unavailable, an open automatic-approval notice in the
   dialog only asks for acknowledgement; the stored notice is unchanged.
+- Plan refused as invalid three times in a row: when a planning run on a Planning item closes `released` or
+  `lease_expired` carrying the stored invalid-plan fact and that close brings `Item.InvalidPlanStreak` to 3, the
+  same commit raises one answer ask to the item owner (the lowest-sorted workstream owner for an ownerless item)
+  naming the item, the run count, the last run and its stored refusal message, and records the forward-only
+  `plan_held {item_id, run_id, flag_id, message}` event. The item stays Planning with `plan_hold` set and gives up
+  its Plan slot, so it does not count against the workstream's Plan limit. While the hold stands no planning claim
+  takes it: a directed or assigned claim is refused as `conflict` naming the ask, and bare and assigned automatic
+  selection skip it. Ticks and replay raise no second ask and do not lift the hold. An accepted proposal resets the
+  streak before it reaches 3; other closes neither add to nor reset it, and a run closed `proposed`, `flagged` or
+  `superseded`, or an amend run, never starts the hold. The hold lifts when its ask closes. When the owner answers
+  it, the streak resets to zero and the answer becomes owner guidance, provided the item is still Planning with no proposal; an answer given after a hand proposal made while held lifts the hold and is not stored as guidance. The ask is recorded with the `item_owner` answerer, so only the item owner or an instance operator can answer it, and the answer must pass the same checks as a send-back reason (at most 4000 characters, no control characters other than newline and tab, no run token) or it is refused as `invalid` and the hold stays. The next planning brief carries the guidance as
+  `history.send_back_reason` with `history.owner_guidance: true` and `send_back_reason_stale` false, while
+  `send_backs` and the item's own `send_back_reason` are unchanged. The guidance stays in every later planning
+  brief until a proposal is accepted. A lifted item claims a Plan slot again when it is next claimed, and waits
+  with `no_capacity` while Plan is full.
 - Test fails: returns to Execute on the same slice, which keeps its Execute slot and its Review reservation. Automatic.
   A slice waiting for rework after failed checks returns to review when the same head turns green on a rerun.
   A rework run for failed checks that ends with no new commit while that head is still red is not offered again
@@ -2455,7 +2472,8 @@ Humans are a flag and an inbox, not a stage.
   workstream's policy until it is answered, retried with a reason, or closed by a criteria or plan change. The
   next run's brief carries that question and what lifted the hold (section 4). The same applies to an answer ask
   raised while an item is planning or amending, which frees the Plan slot and holds the planning or amend work
-  until it is answered or closed by a criteria or plan change. Asks on a deploying item have none. A GitHub review ask is an automatic,
+  until it is answered or closed by a criteria or plan change. The ask raised by an invalid-plan hold (section 4) has no
+  timeout: it is never parked, and it holds the item's planning until the owner answers it or it is closed. Asks on a deploying item have none. A GitHub review ask is an automatic,
   non-answerable notice to the item owner (or the configured fallbacks for an ownerless item). It requires
   green checks and complete current-head readiness evidence and exists only while that PR is in review.
   A mergeable `UNSTABLE` PR is ready for human review only when a complete read proves that at least one
@@ -3724,6 +3742,14 @@ standby readers and runner/dispatcher binaries first, then upgrade the active se
 switch: the default active service accepts authorized drops immediately on startup.
 Remote `slice_dropped` runs report the uncollected task and count toward dispatch `--max-failures`;
 stopping polling does not cancel the platform task.
+A dispatched planning run whose run record, read back after the command ends, is closed `released` or `lease_expired`
+with a stored `invalid_plan` is neutral for `--max-failures`: it neither increments nor resets the consecutive-failure
+count, adds no failure backoff, and dispatch keeps claiming other items while the tracker holds the refused item
+(section 4). The runner reads the stored fact, never the give-up text. Any other close is not neutral even with the
+fact stored: a `flagged` close (the refused run asked its owner) resets the count through the success branch, as
+`submitted`, `proposed` and `reported` do. Every other failure, including a command that exits before proposing, a
+killed command, a lease expiry without the stored `invalid_plan` and a refusal of decisions, release or
+feature_flag, still counts.
 A failed dispatched run's loop error and, at the failure limit, the dispatcher's stop message, its `stopped
 dispatching` stderr line and its profile stop record append `; gave up: REASON` with the run's stored give-up
 reason as the board displays it, read from the run record rather than from command stderr. Loop health keeps each

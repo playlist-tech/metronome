@@ -573,6 +573,7 @@ func (e *Engine) commit(ctx context.Context, d *decider) (Result, error) {
 	d.stopDroppedFeatureFlags(e.featureFlagsCalling)
 	d.queueFeatureFlags()
 	d.awaitRolloutExposure()
+	d.holdInvalidPlans()
 	d.protectPendingClosures()
 	if len(d.events) == 0 {
 		if !d.promotingDispatcher {

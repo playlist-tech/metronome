@@ -126,8 +126,6 @@ func TestInvalidPlanRefusalDoesNotReplayForACorrectedPlan(t *testing.T) {
 }
 
 func TestInvalidPlanRefusalCoversPlanContent(t *testing.T) {
-	h := invalidPlanHarness(t)
-	h.ok(h.eng.SetWorkstreamRepos(ctx(), "operator", "", flow.DefaultWorkstream, []string{"acme/app"}))
 	for _, c := range []struct {
 		name  string
 		specs []flow.SliceSpec
@@ -141,6 +139,8 @@ func TestInvalidPlanRefusalCoversPlanContent(t *testing.T) {
 		{"repo not allowed", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/other"}}, `repo "acme/other" is invalid or not in allowed repos [acme/app]`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			h := invalidPlanHarness(t)
+			h.ok(h.eng.SetWorkstreamRepos(ctx(), "operator", "", flow.DefaultWorkstream, []string{"acme/app"}))
 			run := h.claimPlanRun()
 			err := h.proposeThroughRun(run, "", c.specs, nil)
 			if flow.CodeOf(err) != flow.CodeInvalid {
@@ -150,10 +150,10 @@ func TestInvalidPlanRefusalCoversPlanContent(t *testing.T) {
 				t.Fatalf("stored refusal = %q, want %q", r.InvalidPlan, c.want)
 			}
 			h.giveUpPlanRun(run, "")
+			if got := h.invalidPlanStreak(); got != 1 {
+				t.Fatalf("streak = %d, want 1", got)
+			}
 		})
-	}
-	if got := h.invalidPlanStreak(); got != 6 {
-		t.Fatalf("streak = %d, want 6", got)
 	}
 }
 

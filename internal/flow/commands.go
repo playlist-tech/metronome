@@ -1352,6 +1352,9 @@ func (d *decider) resolveFlagWithLink(f *Flag, answer, owner, link string) error
 	if err := d.s.checkAnswerer(d.cfg, f, d.actor); err != nil {
 		return err
 	}
+	if err := d.s.checkPlanHoldAnswer(f, answer); err != nil {
+		return err
+	}
 	if err := checkSignoffLink(link); err != nil {
 		return err
 	}

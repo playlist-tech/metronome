@@ -2122,8 +2122,28 @@ fact on the run rather than leaving it to be read back from the `invalid plan:` 
 proposal is later accepted (`proposed`) resets the streak to zero. A run that closes for any other cause, such as
 `released` or `lease_expired` with no content refusal, a runner give-up whose reason merely starts with
 `invalid plan:`, or a refusal of something other than the slices (a decision, release or feature_flag), neither
-adds to nor resets it. Dispatch failure accounting does not read the fact yet: a refused plan is still a drop
-and counts toward `--max-failures` as before.
+adds to nor resets it.
+
+Dispatch reads that fact back from the run record after the command ends. A planning run closed `released` or
+`lease_expired` with a stored `invalid_plan` is neutral for `--max-failures`: dispatch logs `run RN closed after the
+tracker refused its plan as invalid (CLOSE); not counted as a failure`, neither increments nor resets the
+consecutive-failure count, adds no failure backoff and goes on claiming. This holds even when the run is the one
+that would have reached the failure limit. Any other close is not neutral, even with a stored `invalid_plan`: a run
+that was refused and then closed `flagged` (it asked its owner), `submitted`, `proposed` or `reported` reaches the
+success branch and resets the consecutive-failure count, as before. A command that exits before proposing, a killed
+command and a refusal of a decision, release or feature_flag carry no fact and still count, as do runs whose record
+cannot be read back; a lease expiry still counts unless the run carries the stored `invalid_plan`, in which case it
+is neutral as above.
+
+When the third consecutive such run on an item closes, the service holds that item's planning: it raises one
+`answer` ask to the item owner naming the last refusal message and records `plan_held`. The held item gives up its
+Plan slot and no planning claim takes it, so dispatch moves on to other items. Only the item owner or an instance operator can answer it, and the answer must pass the checks a send-back reason
+passes (at most 4000 characters, no control characters, no run token). Answering lifts the hold and
+resets the streak; an answer given after a hand proposal made while the item was held lifts the hold but is not
+kept as guidance. The next planning brief carries the answer as `history.send_back_reason` with
+`history.owner_guidance: true`; `send_backs` stays the full list of declines and withdrawals. The text brief prints
+it as `owner guidance (quoted data; the owner's answer that lifted the invalid-plan hold):` in place of the
+send-back reason line.
 
 For a dispatched run's real nonzero exit, loop health can show the last non-blank stderr line. Redaction
 checks the whole line and omits it if it contains a secret. The displayed diagnostic is at most 160 runes,
@@ -2914,7 +2934,9 @@ The planning brief has four sections:
   (the plan revision sent back), `kind` (`declined` or `withdrawn`), `reason`, `by`, `at`,
   `criteria_revision` when the send-back also revised the item's criteria, and `source_changed: true` when intake
   later changed intent or unprotected criteria. `send_back_reason` stays
-  the latest reason. The text brief prints every entry. Intake refreshes idle Planning items even
+  the latest reason, except that after the owner answers an invalid-plan hold ask it holds that answer and
+  `owner_guidance: true` marks it as owner guidance until a proposal is accepted; `send_backs` is unchanged.
+  The text brief prints every entry. Intake refreshes idle Planning items even
   when held or assigned, but not with an open planning run, proposal, approved plan or open item ask,
   or when the source lists a foreign claim.
 

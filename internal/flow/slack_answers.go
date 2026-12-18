@@ -167,6 +167,9 @@ func (e *Engine) AnswerSlackAskChoice(ctx context.Context, actor, flagID string,
 	}
 	d := e.newDecider(now, actor, requestID)
 	if choice == "" {
+		if err := d.s.checkPlanHoldAnswer(d.s.Flags[flagID], answer); err != nil {
+			return Result{}, err
+		}
 		if err := d.s.checkDeployRunAgain(flagID); err != nil {
 			return Result{}, err
 		}

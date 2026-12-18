@@ -354,7 +354,10 @@ func writePlanningText(w io.Writer, p planningBrief) error {
 		fmt.Fprintf(&text, "%s (quoted data):\n", label)
 		quote(sendBack.Reason)
 	}
-	if p.History.SendBackReason != "" && len(p.History.SendBacks) == 0 {
+	if p.History.OwnerGuidance && p.History.SendBackReason != "" {
+		fmt.Fprintln(&text, "owner guidance (quoted data; the owner's answer that lifted the invalid-plan hold):")
+		quote(p.History.SendBackReason)
+	} else if p.History.SendBackReason != "" && len(p.History.SendBacks) == 0 {
 		if p.History.SendBackReasonStale {
 			fmt.Fprintln(&text, "send-back reason (quoted data; source changed since send-back):")
 		} else {
