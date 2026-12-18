@@ -3709,7 +3709,9 @@ for a flag system at `flags.example.com` that takes a bearer token. The token ar
 the command's `credential_env`. The script never prints it and never puts it on a command line, where other
 processes could read it: curl reads the header from its standard input (`-K -`). Its stdout and stderr are
 discarded, but a result holding the token is replaced by a failed one anyway, so failure summaries name the action,
-never the flag system's error text.
+never the flag system's error text. Before any call it fails the action if the flag key, project or environment
+is `.` or `..` or contains `..`, and curl runs with `--path-as-is`, so no path segment can send the token to
+another endpoint.
 
 ```sh
 #!/bin/sh
@@ -3725,10 +3727,19 @@ link="https://flags.example.com/$project/flags/$key"
 finish() { jq -n --arg action "$action" --arg link "$link" "$@" > "$METRONOME_FEATURE_FLAG_FILE"; exit 0; }
 failed() { finish --arg s "$1" '{action:$action,verdict:"failed",summary:$s}'; }
 
+# Refuse "." and ".." path segments so the authenticated request cannot reach another endpoint.
+for raw in "$(jq -r .key "$req")" "$(jq -r '.environment // ""' "$req")" \
+  "$(jq -r --arg p "${METRONOME_PARAM_PROJECT:-}" '.project // $p' "$req")"; do
+  case $raw in
+  . | *..*)
+    failed "The flag key, project or environment contains a path segment that is not allowed" ;;
+  esac
+done
+
 call() {
   method=$1 path=$2
   shift 2
-  curl -fsS -X "$method" "$api$path" -H 'Content-Type: application/json' \
+  curl -fsS --path-as-is -X "$method" "$api$path" -H 'Content-Type: application/json' \
     -H "Idempotency-Key: $(jq -r .idempotency_key "$req")" "$@" -K - <<EOF
 header = "Authorization: Bearer $ACME_FLAGS_TOKEN"
 EOF

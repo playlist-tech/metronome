@@ -2073,15 +2073,19 @@ the provider is bound as above. An action runs only for an item that has a flag:
 its rollout's `flag`. An item with neither queues nothing. A `create`, `change` or `archive` in `production` asks
 the item owner first unless that action sets `confirm` to `false`. The registered command is offered all four
 actions, so a provider that cannot do one answers `unsupported`, and the action is recorded failed.
+`create` and `archive` act on the whole flag rather than one environment, so each setup lists them with a
+single environment: Metronome queues one request per listed environment, each with its own idempotency key, so
+listing more than one would create or archive the flag more than once. `change` targets one named environment, so
+it stays listed per environment.
 
 Full lifecycle: Metronome creates the flag when the plan is approved, reads each rollout step's exposure, turns
 the flag on when the release finishes, and archives it once its cleanup item has deployed.
 
 ```json
-{"create": {"enabled": true, "at": "plan_approved", "environments": ["staging", "production"], "dependents_wait": true},
+{"create": {"enabled": true, "at": "plan_approved", "environments": ["production"], "dependents_wait": true},
  "read": {"enabled": true, "at": "rollout_step", "environments": ["production"]},
  "change": {"enabled": true, "at": "release_finished", "environments": ["staging", "production"]},
- "archive": {"enabled": true, "at": "cleanup_deployed", "environments": ["staging", "production"]},
+ "archive": {"enabled": true, "at": "cleanup_deployed", "environments": ["production"]},
  "exposure_wait": true}
 ```
 
@@ -2089,10 +2093,10 @@ Case by case: the same actions, but the item owner confirms every write, in ever
 any answer other than `confirm` declines that one action. Reads run without asking.
 
 ```json
-{"create": {"enabled": true, "at": "plan_approved", "environments": ["staging", "production"], "confirm": true},
+{"create": {"enabled": true, "at": "plan_approved", "environments": ["production"], "confirm": true},
  "read": {"enabled": true, "at": "rollout_step", "environments": ["production"]},
  "change": {"enabled": true, "at": "release_finished", "environments": ["staging", "production"], "confirm": true},
- "archive": {"enabled": true, "at": "cleanup_deployed", "environments": ["staging", "production"], "confirm": true}}
+ "archive": {"enabled": true, "at": "cleanup_deployed", "environments": ["production"], "confirm": true}}
 ```
 
 Read only: people create, change and archive flags in the flag system themselves, and Metronome only reads each
