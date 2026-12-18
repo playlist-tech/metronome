@@ -221,7 +221,7 @@ service and restore a pre-upgrade backup before starting the older binary, losin
 `plan_refused {run_id, item_id, message}` is also forward-only: an older binary fails replay with an "unknown
 event type" error, and an older standby reader cannot take over a log containing it. No setting turns it on: the
 engine writes it whenever it refuses a proposal sent through an open planning run (`POST /v1/runs/{id}/propose`)
-as invalid plan content, storing the refusal message, redacted like a give-up reason, on the run as `invalid_plan`
+as invalid plan content, storing the refusal message, redacted and bounded like a give-up reason, on the run as `invalid_plan`
 and counting the run toward the item's `invalid_plan_streak` when it closes without a proposal. Logs written
 before it replay to the same state: their runs carry no `invalid_plan` and every streak is zero, whatever their
 `give_up_reason` text says. Take a backup and upgrade standby readers before upgrading the writer. To roll back

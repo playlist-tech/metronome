@@ -450,7 +450,13 @@ func (e *Engine) ProposeRunPlanWithFeatureFlag(ctx context.Context, actor, reque
 				return err
 			}
 		}
-		if err := d.validateProposal(it, specs); err != nil {
+		if err := validateSpecs(specs); err != nil {
+			return d.refuseInvalidPlan(r, err)
+		}
+		if err := d.checkProposedRelease(it, specs); err != nil {
+			return err
+		}
+		if err := d.validatePlanRefs(it, specs); err != nil {
 			return d.refuseInvalidPlan(r, err)
 		}
 		if err := validateDecisions(decisions, len(specs)); err != nil {

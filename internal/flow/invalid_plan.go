@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
+	"unicode"
 )
 
 const EvPlanRefused = "plan_refused"
@@ -12,6 +14,22 @@ type planRefused struct {
 	RunID   string `json:"run_id"`
 	ItemID  string `json:"item_id"`
 	Message string `json:"message"`
+}
+
+// storedPlanRefusal bounds a refusal message the way AutomaticGiveUp bounds an automatic give-up reason: one
+// line, redacted, and at most GiveUpReasonLimit bytes.
+func storedPlanRefusal(message string) string {
+	message = strings.Map(func(char rune) rune {
+		if unicode.IsControl(char) || char == '\u2028' || char == '\u2029' {
+			return ' '
+		}
+		return char
+	}, strings.ToValidUTF8(message, ""))
+	message = strings.Join(strings.Fields(redactGiveUpReason(message)), " ")
+	if len(message) > GiveUpReasonLimit {
+		message = strings.TrimSpace(strings.ToValidUTF8(message[:GiveUpReasonLimit], ""))
+	}
+	return message
 }
 
 func invalidPlanReplay(prior []Event) error {

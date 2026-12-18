@@ -216,8 +216,10 @@ merge requirement.
 - Invalid-plan refusals are stored facts. When the tracker refuses a proposal sent through an open planning run
   as invalid plan content (no slices, a slice without a title or repo, a repo outside the workstream's repos, a bad
   or cyclic `after`, or `after_items` naming a PR, slice, item ID or out-of-workstream item), it records a
-  forward-only `plan_refused {run_id, item_id, message}` event carrying the refusal message verbatim, redacted like
-  a give-up reason, and the run holds it as `Run.InvalidPlan`. Retrying the same request ID returns the same
+  forward-only `plan_refused {run_id, item_id, message}` event carrying the refusal message, redacted and bounded
+  like an automatic give-up reason (one line, at most 500 bytes), and the run holds it as `Run.InvalidPlan`. A
+  refusal of the proposal's release choice (for example a release tagging a slice the plan lacks), its decisions
+  or its feature_flag is not plan content and records nothing. Retrying the same request ID returns the same
   refusal. A hand proposal has no run and records nothing. `Item.InvalidPlanStreak` counts consecutive planning
   runs on the item that closed carrying that fact; a `proposed` close resets it, and any other close (released,
   lease expired, a runner give-up, a refusal of decisions, release or feature_flag) neither adds to nor resets it.

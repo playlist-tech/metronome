@@ -340,3 +340,38 @@ func TestLogBeforeInvalidPlanFactReplaysUnchanged(t *testing.T) {
 		t.Fatalf("old give-up text counted toward the streak: %d", it.InvalidPlanStreak)
 	}
 }
+
+func TestReleaseChoiceRefusalDoesNotCarryTheInvalidPlanFact(t *testing.T) {
+	h := invalidPlanHarness(t)
+	h.refusedPlanRun(t)
+	run := h.claimPlanRun()
+	before := h.eng.LastSeq()
+	bad := flow.ReleaseChoice{New: &flow.ReleaseSpec{Name: "Smart replies", Owner: "margaret", Hypothesis: "Replies are faster."}, Slices: []int{2}}
+	_, err := h.eng.ProposeRunPlanWithRelease(run.scoped, "planner", "", run.id, "I1", dependencySpecs(nil), nil, &bad, false)
+	if flow.CodeOf(err) != flow.CodeInvalid || !strings.Contains(err.Error(), "the release tags slice 2, but the plan has 1 slices") {
+		t.Fatalf("release tagging a missing slice = %v", err)
+	}
+	if h.eng.LastSeq() != before {
+		t.Fatalf("a release-choice refusal recorded %+v", h.eng.EventsAfter(before, 10))
+	}
+	if r := h.run(run.id); r.InvalidPlan != "" {
+		t.Fatalf("a release-choice refusal set the invalid-plan fact: %q", r.InvalidPlan)
+	}
+	h.giveUpPlanRun(run, "invalid plan: the release tags slice 2, but the plan has 1 slices")
+	if got := h.invalidPlanStreak(); got != 1 {
+		t.Fatalf("streak = %d, want 1: a release-choice refusal neither adds nor resets", got)
+	}
+}
+
+func TestInvalidPlanRefusalIsBoundedLikeAGiveUpReason(t *testing.T) {
+	h := invalidPlanHarness(t)
+	run := h.claimPlanRun()
+	specs := []flow.SliceSpec{{Title: "slice 1", Repo: "acme/" + strings.Repeat("a", 2*flow.GiveUpReasonLimit) + "!"}}
+	if err := h.proposeThroughRun(run, "", specs, nil); flow.CodeOf(err) != flow.CodeInvalid {
+		t.Fatal(err)
+	}
+	r := h.run(run.id)
+	if r.InvalidPlan == "" || len(r.InvalidPlan) > flow.GiveUpReasonLimit || !strings.HasPrefix(r.InvalidPlan, `repo "acme/aaa`) {
+		t.Fatalf("stored refusal is %d bytes, want 1..%d: %q", len(r.InvalidPlan), flow.GiveUpReasonLimit, r.InvalidPlan)
+	}
+}

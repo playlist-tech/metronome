@@ -2117,7 +2117,7 @@ When the service refuses a plan sent through a planning run as invalid plan cont
 title or repo, a repo outside the workstream's repos, an `after` position out of range or in a cycle, or
 `after_items` naming a pull request, slice, item ID or an item outside the workstream), it records that refusal as a
 fact on the run rather than leaving it to be read back from the `invalid plan:` give-up text: the run's
-`invalid_plan` holds the service's refusal message (redacted like a give-up reason), and the item's
+`invalid_plan` holds the service's refusal message (redacted and bounded to 500 bytes like a give-up reason), and the item's
 `invalid_plan_streak` counts consecutive planning runs on that item that closed after such a refusal. A run whose
 proposal is later accepted (`proposed`) resets the streak to zero. A run that closes for any other cause, such as
 `released` or `lease_expired` with no content refusal, a runner give-up whose reason merely starts with
