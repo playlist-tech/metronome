@@ -281,7 +281,8 @@ People:
   handoff [--from F] --to R [--workstream W] [--note T] [--release-running]  move your work to another runner
   handoff take-back H             restore the previous assignments from handoff H
   owner ITEM WHO                  change an item's owner (current owner or instance operator); open asks to the old owner move
-  answer [--choice CHOICE] FLAG TEXT   CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
+  answer [--choice CHOICE] FLAG TEXT   answer an ask; inbox shows who may answer it, and a refusal names them
+                                CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
                                 CHOICE (failed-deploy asks): run-again, fix-forward, revert, deploy-done, drop
                                 revert adds one slice that reverts the item's merged pull requests
   slice retry SLICE_ID --reason TEXT  lift a timed-out answer ask's hold on a parked slice (item owner or operator)
@@ -1769,9 +1770,13 @@ func (a *app) inbox(ctx context.Context, args []string) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(a.out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "ASK\tTYPE\tOWNER\tON\tWAITING\tQUESTION")
+	fmt.Fprintln(tw, "ASK\tTYPE\tOWNER\tWHO MAY ANSWER\tON\tWAITING\tQUESTION")
 	for _, f := range flags {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s %s\t%s\t%s\n", f.ID, f.Ask, f.Owner, f.Subject.Kind, f.Subject.ID, askWaited(a.now(), f), f.Question)
+		who := f.Answerer.Label()
+		if who == "" {
+			who = "-"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s %s\t%s\t%s\n", f.ID, f.Ask, f.Owner, who, f.Subject.Kind, f.Subject.ID, askWaited(a.now(), f), f.Question)
 	}
 	return tw.Flush()
 }

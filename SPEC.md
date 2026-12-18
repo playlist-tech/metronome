@@ -2454,6 +2454,17 @@ Humans are a flag and an inbox, not a stage.
   owner, a rollout exposure deadline ask still takes the release owner, and every other ask still takes any
   workstream role. Nothing is stored for it, so an old log replays unchanged. Finishing a release by hand
   (`release-done`) is a separate route with its own rule (section 2.6) and does not use this field.
+- Showing who may answer: the board API and the inbox API serve each open ask with its effective answerer as
+  `answerer` (the recorded value, or the one worked out from its kind for an older ask; absent for any workstream
+  role). An ask the answer route refuses whoever asks (merge, review, reply, auto-merge-hold and item-level approval
+  asks) is served with `answerer` `none`: no answerer governs it, so no surface labels it. A remote termination
+  verification ask is answered, by its ask owner, the item owner, a workstream owner or an operator (a run token
+  never resolves one); it is served with `answerer` `remote_hold_resolver`, which, like `none`, is never recorded.
+  The board's Asks section shows it as "Who may answer: any workstream role", "the item owner", "the release
+  owner", "an operator", "the addressed workstream owner, a workstream owner or the item owner" (an invalid-plan hold
+  ask on an ownerless item) or "the ask owner, the item owner or a workstream owner"; `metronome inbox` has a WHO MAY ANSWER column with the same wording, and MCP `my_inbox`
+  carries `answerer` and `who_may_answer`. When the answerer rule refuses an answer, the refusal ends with who may answer; other
+  refusals do not. These are reads of the same rule; none of them decides who may answer.
 - A runner ask without a named owner goes to the person who assigned the item at claim time, or to the item owner if the run was claimed without an assignment. Asks on an item or slice without a run default to the item owner. The workstream's `run_as` service identity is not a fallback.
 - A driver transfer uses the normal owner-change routing: open asks and plan approvals addressed to the old
   owner move, and pending action proposals on moved asks become stale. If `plan start` transfers ownership

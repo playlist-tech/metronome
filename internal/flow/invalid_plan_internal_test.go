@@ -165,3 +165,14 @@ func TestOwnerlessPlanHoldWithoutWorkstreamOwnersKeepsTheItemOwnerAnswerer(t *te
 		t.Fatalf("hold ask owner = %q answerer = %q, want no owner and %q", ask.Owner, ask.Answerer, AnswererItemOwner)
 	}
 }
+
+func TestOwnerlessPlanHoldAskServesAndNamesTheWorkstreamOwnerAnswerer(t *testing.T) {
+	eng, ask := ownerlessHoldEngine(t, []string{"zoe", "lead"})
+	if got := eng.state.viewAnswerer(ask); got != AnswererWorkstreamOwner {
+		t.Fatalf("served answerer = %q, want %q", got, AnswererWorkstreamOwner)
+	}
+	_, err := eng.ResolveFlag(t.Context(), "sam", "", ask.ID, "Use acme/app only.")
+	if want := "(who may answer: the addressed workstream owner, a workstream owner or the item owner)"; CodeOf(err) != CodeForbidden || err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Fatalf("refusal = %v, want forbidden ending %q", err, want)
+	}
+}

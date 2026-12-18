@@ -253,6 +253,16 @@ Plan, keeps its place at the front of its queue, and cannot be claimed. Its ask 
 the board's ask list with how long it has waited, marked as parked after the ask timed out, until it is
 answered or the criteria or plan change.
 
+Each ask in an item's Asks section has a line naming who may answer it: "Who may answer: any workstream role",
+"Who may answer: the item owner", "Who may answer: the release owner", "Who may answer: an operator", for an
+invalid-plan hold ask on an ownerless item "Who may answer: the addressed workstream owner, a workstream owner or the
+item owner", or, for a remote termination verification ask, "Who may answer: the ask owner, the item owner or a workstream owner". The value
+is the ask's effective answerer from `answerer` on `/v1/board`: the recorded answerer, or for an ask raised before
+asks recorded one, the answerer its kind has always had. The board does not work it out itself. An ask the answer route refuses outright (merge, review, reply, auto-merge hold,
+plan approval) has no answerer (`none`), and its line is not shown. An instance
+operator can answer every ask, so the line does not repeat that. `metronome inbox` and MCP `my_inbox` use the same
+wording.
+
 Deploy and Release statuses use one vocabulary: in progress, queued, waiting, needs a person, failed and done, with a
 line of text, who acts, and an "Open ↗" link to the pipeline or rollout run when there is one. Waiting is never
 shown as failed:

@@ -1446,6 +1446,14 @@ metronome answer F2 "CSV"
 
 Pass the actor ID as-is to `metronome inbox` (for example, `metronome inbox pat/example`); do not URL-encode it.
 
+The inbox's WHO MAY ANSWER column says who may answer each ask: any workstream role, the item owner, the release
+owner, an operator, for an invalid-plan hold ask on an ownerless item the addressed workstream owner, a workstream
+owner or the item owner, or for a remote termination verification ask the ask owner, the item owner or a workstream
+owner (an instance operator can answer every ask). The board's Asks section and MCP `my_inbox` show the same
+value; the column shows `-` for an ask the answer route refuses outright (merge, review, reply, auto-merge hold,
+plan approval). If the answerer rule refuses `metronome answer`, the
+error ends with who may answer, for example `(who may answer: the item owner)`, and the ask stays open.
+
 Use the flag ID from the inbox. When the last open ask on the flagged slice is answered, the slice becomes
 stalled. A new claim can resume it with a new run ID. The answer is in the new brief's `history.asks`.
 An unanswered `answer` ask times out after 24 hours in the proof of concept. The slice parks and frees its
@@ -1869,7 +1877,7 @@ either, `next_work` explains how to set one. The flag wins over the environment.
 | `get_item` | One item by ID, including its slices, open asks, any pending `proposal_decisions` or recorded `decisions`, and `gave_up`: the latest plan run and each slice's latest run that recorded a `give_up_reason` or `act_next`. Read-only. |
 | `list_collaborators` | Active collaborators in the explicit `workstream`, with owners' read visibility. Contribution and driver powers apply on that workstream in sign-in mode. |
 | `get_brief` | A run's brief, as `next --json` prints it. Read-only; never claims. |
-| `my_inbox` | Open asks for the current tracker actor, with a tool where applicable. Plan approval asks show decisions and assumed answers and suggest send-back only when the actor can decline. Automatic plan verification notices show recorded answers. Human review and reply asks have no tool; take the requested action on GitHub. Each ask carries `waited` (time since `raised_at`); an answer ask that timed out and parked its slice also carries `parked_at` and `slice_parked_held: true`, one that holds an item's planning or amend carries `parked_at` and `item_work_held: true` instead, and either can still be answered. The ask holding an item's planning after repeated invalid-plan refusals carries `planning_held: true` and `last_refusal`; answer it with guidance, or lift it without guidance with `metronome plan lift ITEM`. Read-only. |
+| `my_inbox` | Open asks for the current tracker actor, with a tool where applicable. Plan approval asks show decisions and assumed answers and suggest send-back only when the actor can decline. Automatic plan verification notices show recorded answers. Human review and reply asks have no tool; take the requested action on GitHub. Each ask carries `waited` (time since `raised_at`), `who_may_answer` (any workstream role, the item owner, the release owner, an operator, for an invalid-plan hold ask on an ownerless item the addressed workstream owner, a workstream owner or the item owner, or, for a remote termination verification ask, the ask owner, the item owner or a workstream owner; an instance operator can answer every ask, so the value does not repeat that) and, unless any workstream role may answer, `answerer` (`remote_hold_resolver` for a remote termination verification ask). An ask the answer route refuses outright (merge, review, reply, auto-merge hold, item-level plan approval) carries `answerer` `none` and no `who_may_answer`; an answer ask that timed out and parked its slice also carries `parked_at` and `slice_parked_held: true`, one that holds an item's planning or amend carries `parked_at` and `item_work_held: true` instead, and either can still be answered. The ask holding an item's planning after repeated invalid-plan refusals carries `planning_held: true` and `last_refusal`; answer it with guidance, or lift it without guidance with `metronome plan lift ITEM`. Read-only. |
 | `next_work` | Claims the next slice (`stage: execute`) or item to plan (`stage: plan`) and returns its brief. Takes the same filters as `next`. |
 | `renew` | Renews the lease of a held run. |
 | `report` | Records a progress note and renews the lease. |

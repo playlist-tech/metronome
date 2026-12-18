@@ -108,6 +108,8 @@ type inboxAsk struct {
 	CriteriaOutOfDate       bool            `json:"criteria_out_of_date"`
 	ID                      string          `json:"id"`
 	Type                    flow.AskType    `json:"type"`
+	Answerer                flow.Answerer   `json:"answerer,omitempty"`
+	WhoMayAnswer            string          `json:"who_may_answer,omitempty"`
 	Subject                 flow.Subject    `json:"subject"`
 	Question                string          `json:"question"`
 	RaisedAt                time.Time       `json:"raised_at"`
@@ -156,7 +158,7 @@ func (s *mcpSession) myInbox(ctx context.Context, _ *mcp.CallToolRequest, _ stru
 		if flag.Closed || flag.Owner != actor {
 			continue
 		}
-		ask := inboxAsk{CriteriaRevision: flag.CriteriaRevision, CurrentCriteriaRevision: flag.CurrentCriteriaRevision, CriteriaOutOfDate: flag.CriteriaOutOfDate, ID: flag.ID, Type: flag.Ask, Subject: flag.Subject, Question: flag.Question, RaisedAt: flag.RaisedAt, Reminders: flag.Reminders, EscalatedAt: flag.EscalatedAt,
+		ask := inboxAsk{CriteriaRevision: flag.CriteriaRevision, CurrentCriteriaRevision: flag.CurrentCriteriaRevision, CriteriaOutOfDate: flag.CriteriaOutOfDate, ID: flag.ID, Type: flag.Ask, Answerer: flag.Answerer, WhoMayAnswer: flag.Answerer.Label(), Subject: flag.Subject, Question: flag.Question, RaisedAt: flag.RaisedAt, Reminders: flag.Reminders, EscalatedAt: flag.EscalatedAt,
 			Waited: waitedSince(s.app.now(), flag.RaisedAt), ParkedAt: flag.ParkedAt}
 		switch flag.Subject.Kind {
 		case flow.SubjectItem:
