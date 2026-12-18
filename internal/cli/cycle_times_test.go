@@ -74,6 +74,16 @@ func TestCycleTimesCLIPrintsATableAndRefusesBadPeriods(t *testing.T) {
 	if header != "WORKSTREAM MEASURED EXCLUDED TOTAL WAITING ON CI FIXING FAILED CHECKS REWORK RUNS RERUNS FIXING REVIEW FEEDBACK FIXING BASE CONFLICTS WAITING FOR REVIEWER WAITING FOR MERGE OTHER REVIEW ROUNDS BASE CONFLICTS" {
 		t.Fatalf("header = %q", header)
 	}
+	acmeRow := strings.Fields(lines[2])
+	dashes := 0
+	for _, cell := range acmeRow {
+		if cell == "-" {
+			dashes++
+		}
+	}
+	if len(acmeRow) == 0 || acmeRow[0] != "acme" || dashes != 12 {
+		t.Fatalf("acme placeholder row = %q, want acme with 12 dash cells, got %d", lines[2], dashes)
+	}
 	if got := strings.Fields(lines[3])[0:6]; strings.Join(got, " ") != "default 3 1 1620s 240s 0s" {
 		t.Fatalf("default row = %q", lines[3])
 	}

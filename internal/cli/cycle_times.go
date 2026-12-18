@@ -65,7 +65,7 @@ func writeCycleTimes(out io.Writer, report api.CycleTimesReport) error {
 	for _, entry := range report.Workstreams {
 		m := entry.Medians
 		if m == nil {
-			fmt.Fprintf(tw, "%s\t%d\t%d\t%s\n", entry.Workstream, entry.Counts.Measured, entry.Counts.Excluded, strings.Repeat("-\t", 12)+"-")
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%s\n", entry.Workstream, entry.Counts.Measured, entry.Counts.Excluded, strings.Repeat("-\t", 11)+"-")
 			continue
 		}
 		fmt.Fprintf(tw, "%s\t%d\t%d\t%ds\t%ds\t%ds\t%ds\t%ds\t%ds\t%ds\t%ds\t%ds\t%ds\t%d\t%d\n", entry.Workstream, entry.Counts.Measured, entry.Counts.Excluded,
