@@ -12,14 +12,6 @@ import (
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
-func refineEnv(t *testing.T, items ...flow.BacklogItem) *env {
-	t.Helper()
-	e := clienv.NewEnv(t)
-	e.OK("operator", "workstream", "set", "default", "--stages", "refine,plan,execute,review,release")
-	e.OK("pat", "backlog", "sync", e.File("refine-items.json", api.BacklogRequest{Items: items}))
-	return e
-}
-
 func boardItem(t *testing.T, b api.Board, id string) flow.Item {
 	t.Helper()
 	for _, it := range b.Items {
@@ -32,7 +24,7 @@ func boardItem(t *testing.T, b api.Board, id string) flow.Item {
 }
 
 func TestCLIRefineClaimDecideAndAccept(t *testing.T) {
-	e := refineEnv(t,
+	e := clienv.RefineEnv(t,
 		flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1)},
 		flow.BacklogItem{Ref: "ACME-2", Title: "Import", Owner: "pat", Intent: "Load records", PredictedTier: clienv.Intp(1)})
 	if out, code := e.Run("pat", "plan", "start", "I1"); code == 0 || !strings.Contains(out, "refined before planning") {
@@ -114,7 +106,7 @@ func TestRunClosesARefusedRefineRun(t *testing.T) {
 		{http.StatusConflict, flow.CodeConflict},
 	} {
 		t.Run(string(test.code), func(t *testing.T) {
-			e := refineEnv(t, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1)})
+			e := clienv.RefineEnv(t, flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1)})
 			real := e.HTTP
 			e.HTTP = &http.Client{Transport: refuseRefine{next: real.Transport, status: test.status, code: test.code}}
 			if out, code := e.Run("refiner", "run", "--stage", "refine", "--runner", "laptop", "--item", "I1", "--", "sh", "-ec",
@@ -138,7 +130,7 @@ func TestRunClosesARefusedRefineRun(t *testing.T) {
 }
 
 func TestDispatchRefineStageRecordsTheDecision(t *testing.T) {
-	e := refineEnv(t,
+	e := clienv.RefineEnv(t,
 		flow.BacklogItem{Ref: "ACME-1", Title: "Duplicate export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1)})
 	cmd := clienv.StartRun(e, clienv.DispatchArgs("--stage", "refine", "--idle", "5ms", "--max-idle", "10ms", "--", "sh", "-ec",
 		`test "$METRONOME_STAGE" = refine
@@ -159,7 +151,7 @@ printf '%s\n' '{"outcome":"no_go","reason":"duplicate of ACME-7","tier":1}' > "$
 }
 
 func TestMCPDecideRefine(t *testing.T) {
-	e := refineEnv(t,
+	e := clienv.RefineEnv(t,
 		flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1)})
 	p := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("agent", "--runner", "laptop")...)
 	var claimed clienv.MCPBrief
@@ -183,7 +175,7 @@ func TestMCPDecideRefine(t *testing.T) {
 }
 
 func TestMCPDecideRefineWaitsOnlyForItsOwnAsk(t *testing.T) {
-	e := refineEnv(t,
+	e := clienv.RefineEnv(t,
 		flow.BacklogItem{Ref: "ACME-1", Title: "Export", Owner: "pat", Intent: "Save records", PredictedTier: clienv.Intp(1),
 			Slices: []flow.SliceSpec{{Title: "Export API", Repo: "acme/app", Criteria: []string{"Records can be saved"}, Approvers: []string{"rev"}}}},
 		flow.BacklogItem{Ref: "ACME-2", Title: "Import", Owner: "pat", Intent: "Load records", PredictedTier: clienv.Intp(1)})
@@ -218,7 +210,7 @@ func TestMCPDecideRefineWaitsOnlyForItsOwnAsk(t *testing.T) {
 }
 
 func TestCLIRunnersCheckInWhenTheyAskForWork(t *testing.T) {
-	e := refineEnv(t)
+	e := clienv.RefineEnv(t)
 	if out, code := e.Run("pat", "next", "--stage", "refine", "--runner", "laptop"); code == 0 || !strings.Contains(out, "no ready items need refining") && !strings.Contains(out, "no claimable refine items") {
 		t.Fatalf("next with nothing to refine: %d %s", code, out)
 	}

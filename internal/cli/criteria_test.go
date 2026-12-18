@@ -367,7 +367,7 @@ func TestMCPCriteriaRevisionConfirmationChanges(t *testing.T) {
 }
 
 func TestCriteriaReworkBrief(t *testing.T) {
-	e := reviewReworkEnv(t)
+	e := clienv.ReviewReworkEnv(t)
 	e.OK("pat", "criteria", "revise", "I1.1", "--revision", "0", "--reason", "rework correction", "--criterion", "rework criterion")
 	peer := clienv.StartMCP(t, e.Deps(), clienv.MCPArgs("builder", "--runner", "example")...)
 	var claim struct {

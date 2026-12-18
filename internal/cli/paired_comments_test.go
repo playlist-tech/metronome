@@ -88,7 +88,7 @@ func TestPairedCommentClaimsAcrossRounds(t *testing.T) {
 						}
 						return json.Marshal(issues)
 					case args[1] == "graphql" && strings.Contains(strings.Join(args, " "), "closedByPullRequestsReferences"):
-						return []byte(noLinkedIssues), nil
+						return []byte(clienv.NoLinkedIssues), nil
 					case args[1] == "graphql" && strings.Contains(strings.Join(args, " "), "ProjectV2ItemFieldNumberValue"):
 						return []byte(`{"data":{"repositoryOwner":{"projectV2":{"field":{"__typename":"ProjectV2Field","dataType":"NUMBER"},"items":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}`), nil
 					default:

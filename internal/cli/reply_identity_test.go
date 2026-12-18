@@ -89,7 +89,7 @@ func TestClaimGitHubLoginInputs(t *testing.T) {
 
 func TestRunnerNotesInJSONAndTextBriefs(t *testing.T) {
 	e := clienv.NewBriefEnv(t)
-	submittedBrief(e)
+	clienv.SubmittedBrief(e)
 	e.OK("github", "github", "checks", "--slice", "I1.1", "--head", "abc123", "--success")
 	e.OK("github", "github", "ready-for-review", "--slice", "I1.1")
 	client := api.Client{BaseURL: e.ServerURL(), Actor: "github", HTTP: e.HTTP}
