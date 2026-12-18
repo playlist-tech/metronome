@@ -1251,7 +1251,7 @@ func (s *State) apply(e Event) error {
 			return errUnknown("flag", p.FlagID)
 		}
 		f.Closed, f.Outcome, f.Answer = true, "resolved", p.Answer
-		f.closedRevision = e.Seq
+		f.closedRevision, f.closedAt = e.Seq, e.At
 		f.AnsweredBy, f.AnsweredAt = e.Actor, e.At
 		f.resolution = p.Resolution
 		s.refreshRolloutExposureAsk(f.ID)
@@ -1308,7 +1308,8 @@ func (s *State) apply(e Event) error {
 			return errUnknown("flag", p.FlagID)
 		}
 		f.Closed, f.Outcome = true, "timed_out"
-		f.closedRevision = e.Seq
+		f.closedRevision, f.closedAt = e.Seq, e.At
+		s.refreshRolloutExposureAsk(f.ID)
 	case EvWorkstreamReposSet:
 		var p workstreamRepos
 		if err := json.Unmarshal(e.Data, &p); err != nil {

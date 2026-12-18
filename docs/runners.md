@@ -3678,7 +3678,9 @@ a provider is bound. A read that failed or reported another state is queued agai
 it reported and doubling up to an hour, with the first read's idempotency key suffixed `/2`, `/3` and so on, so a
 read that ran before the rollout runner exposed the step, or hit a transient provider error, does not strand it.
 After an hour of waiting, or as soon as a read cannot be summarised, the release owner gets one ask to answer
-`wait`, `advance` or `rollback`; `advance` and `rollback` count only from the release owner or an instance operator.
+`wait`, `advance` or `rollback`; only the release owner, a workstream owner or an instance operator can
+answer, and an answer from anyone else is refused and leaves the ask open. A `wait` or any other answer, and a
+timed-out ask, start a new one-hour deadline and the ask is raised again when it passes, while reads carry on.
 A read stopped by a declined `read.confirm` ask is not queued again. With the read's `dependents_wait` on, work
 that waits on the step's lead item stays held while the step waits, including between a failed read and its retry.
 See [feature flag providers](configuration.md#feature-flag-providers) and SPEC.md, "feature_flag provider run".

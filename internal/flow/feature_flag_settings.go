@@ -145,6 +145,16 @@ func checkFeatureFlagEnvironments(action FeatureFlagAction, environments []strin
 }
 
 func (s FeatureFlagSettings) Validate() error {
+	if err := s.validateActions(); err != nil {
+		return err
+	}
+	if refusal := s.exposureWaitRefusal(); refusal != "" {
+		return fail(CodeInvalid, "%s", refusal)
+	}
+	return nil
+}
+
+func (s FeatureFlagSettings) validateActions() error {
 	for _, action := range FeatureFlagActions {
 		settings := s.action(action)
 		partial := PartialFeatureFlagSettings{}
@@ -155,9 +165,6 @@ func (s FeatureFlagSettings) Validate() error {
 		if settings.Enabled && settings.At == "" {
 			return fail(CodeInvalid, "feature_flag %s is on and needs at, the workflow point where it runs", action)
 		}
-	}
-	if refusal := s.exposureWaitRefusal(); refusal != "" {
-		return fail(CodeInvalid, "%s", refusal)
 	}
 	return nil
 }
@@ -179,8 +186,17 @@ func (e *Engine) SetFeatureFlagSettings(ctx context.Context, actor, requestID, w
 		}
 		before := ws.FeatureFlagSettings()
 		settings := resolveSettings(featureFlagFields, before, partial)
-		if err := settings.Validate(); err != nil {
+		if err := settings.validateActions(); err != nil {
 			return err
+		}
+		ownWait := ws.OwnFeatureFlag.ExposureWait
+		if partial.ExposureWait != nil {
+			ownWait = partial.ExposureWait
+		}
+		if ownWait != nil && *ownWait {
+			if refusal := settings.exposureWaitRefusal(); refusal != "" {
+				return fail(CodeInvalid, "%s", refusal)
+			}
 		}
 		if own, changed := settingsUpdate(featureFlagFields, ws.OwnFeatureFlag, partial, before, settings); changed {
 			d.emit(EvWorkstreamFeatureFlagSet, featureFlagSettingsSet{Workstream: workstream, Settings: settings, Own: own})
@@ -286,7 +302,7 @@ func (s *State) applyFeatureFlag(e Event) error {
 		if ws == nil {
 			return errUnknown("workstream", p.Workstream)
 		}
-		if err := p.Settings.Validate(); err != nil {
+		if err := p.Settings.validateActions(); err != nil {
 			return err
 		}
 		return replaySettings(featureFlagFields, &ws.OwnFeatureFlag, &ws.stored.featureFlag, defaultFeatureFlagSettings, p.Settings, p.Own)

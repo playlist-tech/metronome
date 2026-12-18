@@ -5207,8 +5207,9 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   listed. `confirm` says a person confirms first, and `dependents_wait` says dependent work waits for the action.
   `feature_flag.exposure_wait` (off by default) makes each planned release rollout step wait for its exposure; it
   can be on only while `read` is on at `rollout_step` with at least one environment, so a read of each step can be
-  queued, and settings or `workstream_defaults` that turn it on otherwise are refused. No stage or board column is
-  added.
+  queued. A change to a workstream's settings that turns the wait on without such a read is refused; an unrelated
+  change on a workstream that only inherits the wait from `workstream_defaults` or the instance is not, and a step
+  of such a workstream keeps its timer with the refused wait recorded. No stage or board column is added.
 - Each field resolves like the other inherited workstream settings: the workstream's own value, then
   `workstream_defaults.feature_flag`, then built-in, and `/v1/workstreams` and `workstream list --json` report the
   effective `feature_flag` object and each field's source. Only a workstream owner or operator changes them,
@@ -5297,14 +5298,13 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
     environment's latest read and what it reported, or that no read is queued, and offers three answers: `wait`
     keeps the step waiting and reading again; `advance` starts the step's observation window
     without a matching read; `rollback` (also `roll back`) records the step failed and pauses the rollout, so the
-    owner applies the plan's `rollback` or resumes. `advance` and `rollback` count only from the release owner or an
-    instance operator, as for advancing or resuming a rollout; from anyone else they are treated as `wait` and the
-    ask is raised again at once, saying so. Any other answer, or the ask closing without one, keeps waiting. At most
-    one ask is open at a time. A read that is read again moves the step by itself, but when none is due (a read that
-    cannot be summarised, or was stopped because its `read.confirm` ask was declined or closed) the closed ask is
-    raised again one hour after it closed, or after the latest read still waiting to report was queued, so a waiting
-    step always has an open ask or a next check. A read that reports the audience starts the window and closes the
-    ask if still open.
+    owner applies the plan's `rollback` or resumes. Only the release owner, a workstream owner or an instance
+    operator, who could advance or resume the rollout directly, can answer; an answer from anyone else is refused
+    and the ask stays open. A `wait` answer, any other answer, and an ask that closes without one or times out all
+    start a new deadline: the closed ask is raised again one hour after it closed, shown as the release's `wake_at`,
+    and reads carry on meanwhile wherever one can run. At most one ask is open at a time and an open ask times out
+    after the instance's ask timeout, so a step in the `exposure` phase always has a next read or a next deadline.
+    A read that reports the audience starts the window and closes the ask if still open.
   - Unqueueable read: a read that cannot be queued again because no provider is bound or its item was dropped does not
     count as due, so the closed ask is raised again one hour after it closed like any other time no read is due, and
     binding or removing a provider or dropping an item moves the step's `wake_at` at once.

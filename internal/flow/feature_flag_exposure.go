@@ -3,6 +3,7 @@ package flow
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -203,13 +204,10 @@ func (d *decider) rereadRolloutExposure(r *PlannedRelease) {
 // cannot be read again. An ask the owner answered wait, or that closed without an answer, is raised again one
 // deadline later when no read is due, so a step never waits with neither an open ask nor a next check.
 func (d *decider) tickRolloutExposure(r *PlannedRelease) {
-	prefix := ""
 	f := d.s.Flags[r.ExposureFlag]
 	if f != nil && f.Closed && f.resolution == flagAnswered {
 		answer := rolloutExposureAnswer(f.Answer)
-		if answer != RolloutExposureWait && d.s.checkReleaseOwner(r, d.cfg, f.AnsweredBy) != nil {
-			// Any contributor can answer the ask, but advancing or rolling back a release is the owner's or an operator's.
-			prefix = fmt.Sprintf("%s answered %s, but only release owner %s or an instance operator can advance or roll back release %s, so the step keeps waiting. ", f.AnsweredBy, answer, r.Owner, r.ID)
+		if answer != RolloutExposureWait && !d.s.canAnswerRolloutExposure(r, d.cfg, f.AnsweredBy) {
 			answer = RolloutExposureWait
 		}
 		switch answer {
@@ -226,14 +224,16 @@ func (d *decider) tickRolloutExposure(r *PlannedRelease) {
 	}
 	d.rereadRolloutExposure(r)
 	switch {
-	case f != nil && f.Closed:
-		if prefix == "" {
-			if at := d.s.rolloutExposureReaskAt(r); at.IsZero() || d.now.Before(at) {
-				return
-			}
+	case f != nil && !f.Closed:
+		if f.TimeoutAt.After(f.RaisedAt) && !d.now.Before(f.TimeoutAt) && !d.closedFlags[f.ID] {
+			d.markClosed(f.ID)
+			d.emit(EvFlagTimedOut, flagRef{FlagID: f.ID})
 		}
-	case r.ExposureFlag != "":
 		return
+	case f != nil:
+		if d.now.Before(d.s.rolloutExposureReaskAt(r)) {
+			return
+		}
 	case d.now.Before(r.ExposureSince.Add(rolloutExposureDeadline)) && !d.s.rolloutExposureUnreadable(r):
 		return
 	}
@@ -241,26 +241,35 @@ func (d *decider) tickRolloutExposure(r *PlannedRelease) {
 	if lead == nil {
 		return
 	}
-	flag := d.raiseFlag(Subject{Kind: SubjectItem, ID: lead.ID}, AskDecide, r.Owner, prefix+d.s.rolloutExposureOverdueQuestion(r))
+	flag := d.raiseFlag(Subject{Kind: SubjectItem, ID: lead.ID}, AskDecide, r.Owner, d.s.rolloutExposureOverdueQuestion(r))
 	d.emit(EvRolloutExposureOverdue, rolloutExposureEvent{ReleaseID: r.ID, Step: r.Step + 1, FlagID: flag})
 }
 
-// rolloutExposureReaskAt is when r's closed deadline ask is raised again: one deadline after it closed or after
-// the latest read still waiting to report was queued, and only while no read is due, since a read that is read again
-// moves the step by itself. It is zero when the ask is open
-// or a read is due.
-func (s *State) rolloutExposureReaskAt(r *PlannedRelease) time.Time {
-	f := s.Flags[r.ExposureFlag]
-	if f == nil || !f.Closed || !s.rolloutExposureRereadWake(r).IsZero() {
-		return time.Time{}
-	}
-	since := f.AnsweredAt
-	for _, runs := range s.rolloutExposureReads(r) {
-		if run := runs[len(runs)-1]; run.Result == nil && run.QueuedAt.After(since) {
-			since = run.QueuedAt
+// canAnswerRolloutExposure is true for the people who could advance or resume r's rollout directly: its owner, an
+// owner of its workstream or an instance operator.
+func (s *State) canAnswerRolloutExposure(r *PlannedRelease, cfg Config, actor string) bool {
+	ws := s.Workstreams[r.Workstream]
+	return actor != "" && (actor == r.Owner || cfg.isOperator(actor) || ws != nil && slices.Contains(ws.Owners, actor))
+}
+
+// rolloutExposureAskRelease is the waiting release whose deadline ask is flagID, or nil.
+func (s *State) rolloutExposureAskRelease(flagID string) *PlannedRelease {
+	for _, r := range s.sortedPlannedReleases() {
+		if r.ExposureFlag == flagID && r.Status == PlannedReleaseRolling && r.Phase == RolloutExposure {
+			return r
 		}
 	}
-	return since.Add(rolloutExposureDeadline)
+	return nil
+}
+
+// rolloutExposureReaskAt is when r's closed deadline ask is raised again: one deadline after it closed, whether it
+// was answered wait or anything else, closed without an answer or timed out. Re-reads carry on meanwhile. It is zero when the ask is open.
+func (s *State) rolloutExposureReaskAt(r *PlannedRelease) time.Time {
+	f := s.Flags[r.ExposureFlag]
+	if f == nil || !f.Closed {
+		return time.Time{}
+	}
+	return f.closedAt.Add(rolloutExposureDeadline)
 }
 
 // rolloutExposureUnreadable is true when an environment's latest read of r's step cannot be read again to change its
@@ -320,7 +329,7 @@ func (s *State) rolloutExposureOverdueQuestion(r *PlannedRelease) string {
 		}
 	}
 	audience := r.step().Audience
-	return fmt.Sprintf("Release %s step %d is still waiting for feature_flag reads of %s to report exposure %s (%s). Answer %s to keep waiting while Metronome reads again, %s to start the step's observation window without a matching read, or %s to pause the rollout at this step and roll back (%s).",
+	return fmt.Sprintf("Release %s step %d is still waiting for feature_flag reads of %s to report exposure %s (%s). Answer %s to keep waiting while Metronome reads again, %s to start the step's observation window without a matching read, or %s to pause the rollout at this step and roll back (%s). Only the release owner, a workstream owner or an instance operator can answer.",
 		r.ID, r.Step+1, r.Rollout.Flag, audience, strings.Join(status, "; "), RolloutExposureWait, RolloutExposureAdvance, RolloutExposureRollBack, r.Rollout.Rollback)
 }
 
@@ -350,8 +359,8 @@ func (s *State) rolloutExposureRereadWake(r *PlannedRelease) time.Time {
 }
 
 // rolloutExposureWake is when a waiting step is next acted on: the earliest re-read due, the deadline until its ask
-// is raised, and the next ask once the owner closed the last one while no read is due. It is zero only while the
-// ask is open.
+// is raised, the next ask once the last one closed, or the time the open ask times out. A waiting step always has
+// one, unless its open ask never times out.
 func (s *State) rolloutExposureWake(r *PlannedRelease) time.Time {
 	wake := s.rolloutExposureRereadWake(r)
 	consider := func(at time.Time) {
@@ -359,10 +368,12 @@ func (s *State) rolloutExposureWake(r *PlannedRelease) time.Time {
 			wake = at
 		}
 	}
-	if r.ExposureFlag == "" {
+	if f := s.Flags[r.ExposureFlag]; f == nil {
 		consider(r.ExposureSince.Add(rolloutExposureDeadline))
-	} else {
+	} else if f.Closed {
 		consider(s.rolloutExposureReaskAt(r))
+	} else if f.TimeoutAt.After(f.RaisedAt) {
+		consider(f.TimeoutAt)
 	}
 	return wake
 }
