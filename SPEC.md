@@ -5273,9 +5273,23 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
 - Idempotency: every request carries an idempotency key. The provider applies a request once per key: repeating the
   same key with the same arguments returns the first result with no second effect, and the same key with different
   arguments is refused as `failed` with no effect.
-- Result: `action`, `verdict`, and optional `summary`, `state`, `link` and `evidence` links, validated like a deploy
-  result. `summary` (500 bytes) and `state` (200 bytes) are single-line text without control characters or run
-  credentials; `link` and each of at most 10 `evidence` links are absolute HTTP(S) URLs without credentials.
+- Result: `action`, `verdict`, and optional `summary`, `state`, `audiences`, `link` and `evidence` links, validated
+  like a deploy result. `summary` (500 bytes) and `state` (200 bytes) are single-line text without control
+  characters or run credentials; `link` and each of at most 10 `evidence` links are absolute HTTP(S) URLs without
+  credentials. `state` is for people: Metronome shows it as reported and never parses it. `audiences` is for the
+  exposure wait: a list of at most 20 distinct audience names (each nonempty, single-line text without control
+  characters or run credentials, at most 200 bytes, compared ignoring case and surrounding spaces, with `everyone`
+  and `100%` the same name) that the flag currently serves in the read's environment.
+- Exposure read: for the [exposure wait](#feature_flag-provider-run) to recognise a rollout step as exposed, a `done`
+  `read` carries `audiences` listing the step's audience. A named audience is listed by the audience name the rollout
+  step uses, such as `beta`, the same name the provider's `audiences` param maps to a group; a flag serving everyone
+  is listed as `everyone`. A flag serving the step's audience at less than 100% still lists that audience, and a flag
+  targeting more than one audience lists every audience it serves, so a read of a flag serving `internal` at 100% and
+  `beta` at 25% reports `"audiences": ["internal", "beta"]` with a `state` such as `internal 100%, beta 25%`. A
+  `done` read still carries a nonempty `state`. A `done` read that carries no `audiences` is matched on its whole
+  `state` instead: it serves the step's audience only when `state` is that audience name (ignoring case and
+  surrounding spaces; `everyone` and `100%` match each other). A read whose `state` is replaced because of foreign
+  targeting carries no `audiences`.
 - Verdicts: `done`, `failed` or `unsupported`. `done` on `read` reports the flag's `state`; `failed` and
   `unsupported` carry a summary naming what failed. Only a valid `done` counts as success. `unsupported`, `failed`
   and anything incomplete or unreadable count as failed: empty or truncated output, more than one JSON value or other trailing data,
@@ -5391,13 +5405,15 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   is off, elsewhere or lists no environment cannot queue a read, so the step keeps its timer and the refused wait is
   recorded as `feature_flag_refused` before any provider is called. A tick starts the step's observation window,
   recording `rollout_exposure_reached`, only once each environment of the resolved read has a latest read of the step
-  reported `done` with the step's audience as its `state` (ignoring case and surrounding spaces; `everyone` and
-  `100%` match each other). It fails closed: a read that is not queued, not yet reported, failed, incomplete,
-  unreadable, reports another state or cannot be summarised leaves the step waiting, holding no Release slot. No
-  step waits without a way out:
+  reported `done` serving the step's audience as an
+  [exposure read](#feature_flag-provider-contract) defines it: the step's audience among the read's `audiences`, or,
+  for a read with no `audiences`, as its `state`. It fails closed: a read that is not queued, not yet reported,
+  failed, incomplete, unreadable, does not serve the step's audience or cannot be summarised leaves the step waiting,
+  holding no Release slot. The deadline ask and the item's feature_flag record, shown by the board and `metronome
+  status`, carry each read's `state` as reported, never its `audiences`. No step waits without a way out:
   - Re-read: a tick queues a read for each environment with no read of the step, such as when no provider was bound
-    or the provider was paused when the step started, as soon as a provider is bound. A read that failed or reported
-    another state, as when it ran before the runner exposed the step, is read again with exponential backoff: five
+    or the provider was paused when the step started, as soon as a provider is bound. A read that failed or did not
+    serve the step's audience, as when it ran before the runner exposed the step, is read again with exponential backoff: five
     minutes after the first such read reported, then ten, twenty and forty minutes, then every hour. Each re-read is
     an ordinary `feature_flag_queued` with the same occurrence and the first read's idempotency key suffixed `/2`,
     `/3` and so on. A failed or unsummarised read of a waiting step raises no ask of its own.

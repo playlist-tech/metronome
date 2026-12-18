@@ -3743,9 +3743,10 @@ segment. A done change reporting `foreign` or `segment` is recorded failed. A do
 the state `cannot be summarised as audience and percentage` and raises one ask to the item owner to confirm the
 step; other reads of the same step reuse it. An item's rollout may name `variations` (none, or 2 to 20 distinct),
 and a create for its flag carries them. With `feature_flag.exposure_wait` on, a read at `rollout_step` reports the
-step's exposure: a `done` read whose `state` is the step's audience starts the step's observation window, and any
-other result keeps the step waiting. A step with no read, as when no provider was bound as it started, is read once
-a provider is bound. A read that failed or reported another state is queued again with backoff, five minutes after
+step's exposure: a `done` read whose `audiences` include the step's audience (or, with no `audiences`, whose whole
+`state` is that audience) starts the step's observation window, and any other result keeps the step waiting; see
+[A worked feature_flag adapter](#a-worked-feature_flag-adapter). A step with no read, as when no provider was bound
+as it started, is read once a provider is bound. A read that failed or did not serve the step's audience is queued again with backoff, five minutes after
 it reported and doubling up to an hour, with the first read's idempotency key suffixed `/2`, `/3` and so on, so a
 read that ran before the rollout runner exposed the step, or hit a transient provider error, does not strand it.
 After an hour of waiting, or as soon as a read cannot be summarised, the release owner gets one ask to answer
@@ -3764,11 +3765,30 @@ SPEC.md, "feature_flag provider contract"; in short:
 | | Fields |
 |---|---|
 | Request | `action` (`create`, `read`, `change` or `archive`), `idempotency_key`, `key`, optional `project` and `environment`; `create` may carry 2 to 20 `variations`; `change` carries `change`, either `on` (true or false) or a `variation`, `audience`, mapped `group` and `percentage` |
-| Result | `action` (the request's), `verdict` (`done`, `failed` or `unsupported`), optional `summary`, `state`, `targeting` (`added`, `foreign` or `segment`), `link` and up to 10 `evidence` links; no other field |
+| Result | `action` (the request's), `verdict` (`done`, `failed` or `unsupported`), optional `summary`, `state`, `audiences` (up to 20 distinct audience names a read reports the flag serving), `targeting` (`added`, `foreign` or `segment`), `link` and up to 10 `evidence` links; no other field |
 
 A `done` read needs a `state`, and `failed` or `unsupported` needs a `summary`. Apply each `idempotency_key` once:
 the same key with the same request returns the first result with no second effect, which is what makes a rerun
 after an interrupted round safe. Answer `unsupported` for an action the flag system cannot do.
+
+`state` is text for people and is shown as reported. The exposure wait matches a rollout step on `audiences`: a
+`done` read lists every audience the flag currently serves in the environment, by the name the rollout step uses,
+with `everyone` for everyone, and still lists an audience served at less than 100%. A read of a flag serving
+internal users and `beta` at 25%, for a step whose audience is `beta`:
+
+```json
+{"action": "read", "verdict": "done", "state": "internal 100%, beta 25%", "audiences": ["internal", "beta"]}
+```
+
+and a read of a flag on for everyone, for the last step:
+
+```json
+{"action": "read", "verdict": "done", "state": "on for everyone", "audiences": ["everyone"]}
+```
+
+Names match ignoring case and surrounding spaces, and `everyone` and `100%` match each other. A read with no
+`audiences` matches only when its whole `state` is the step's audience, and a read Metronome cannot summarise
+because of foreign targeting never matches.
 
 This adapter is the `acme-flags` command registered under [feature flag providers](configuration.md#feature-flag-providers),
 for a flag system at `flags.example.com` that takes a bearer token. The token arrives only in `ACME_FLAGS_TOKEN`,
@@ -3819,7 +3839,7 @@ create)
 read)
   out=$(call GET "/$key?environment=$env") || failed "The flag system could not read the flag"
   printf '%s' "$out" | jq --arg action read --arg link "$link" \
-    '{action:$action,verdict:"done",state:.state,link:$link} + (if .targeting then {targeting} else {} end)' \
+    '{action:$action,verdict:"done",state:.state,link:$link} + (if .audiences then {audiences} else {} end) + (if .targeting then {targeting} else {} end)' \
     > "$METRONOME_FEATURE_FLAG_FILE" ;;
 change)
   out=$(call PATCH "/$key/environments/$env" --data-binary "$(jq -c .change "$req")") ||
@@ -3835,9 +3855,10 @@ archive)
 esac
 ```
 
-The example flag system answers a read with the flag's `state` (such as `everyone`, `10%` or an audience name)
-and, like a change, says whose targeting is involved in `targeting`; the adapter passes both through, so Metronome
-can refuse a change that touches targeting it did not add. A read with no `state` is recorded failed. For a
+The example flag system answers a read with the flag's `state` (such as `internal 100%, beta 25%`), the
+`audiences` it serves (such as `["internal", "beta"]`, or `["everyone"]`), and, like a change, says whose targeting
+is involved in `targeting`; the adapter passes all three through, so the exposure wait can match the step's
+audience and Metronome can refuse a change that touches targeting it did not add. A read with no `state` is recorded failed. For a
 targeted change, Metronome has already resolved the audience to its mapped `group` from the publisher's
 `audiences` param, so the adapter sends the `change` object as it arrives.
 

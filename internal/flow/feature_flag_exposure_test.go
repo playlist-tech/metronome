@@ -1161,3 +1161,152 @@ func TestRolloutExposureAnswerRetriedOrRepeatedAfterTheReleaseMovesOnIsReplayedO
 		})
 	}
 }
+
+func exposureReachedEvents(h *harness) int {
+	reached := 0
+	for _, event := range h.eng.EventsAfter(0, 100000) {
+		if event.Type == flow.EvRolloutExposureReached {
+			reached++
+		}
+	}
+	return reached
+}
+
+func TestRolloutExposureMatchesTheStepsAudienceAmongTheAudiencesTheReadServes(t *testing.T) {
+	const state = "internal at 100%, beta at 25%, everyone else off"
+	for name, served := range map[string][]string{"first": {" Internal ", "beta"}, "among several": {"beta", "INTERNAL", "staff"}} {
+		t.Run(name, func(t *testing.T) {
+			x := startExposureRollout(t, true)
+			h := x.h
+			x.fake.states["new-checkout"], x.fake.audiences["new-checkout"] = state, served
+			if x.runReads() != 1 {
+				t.Fatal("the step's read did not run")
+			}
+			h.ok(h.eng.Tick(ctx()))
+			if r := h.release("REL1"); r.Phase != flow.RolloutObserving || exposureReachedEvents(h) != 1 {
+				t.Fatalf("release = %s with %d exposure reached, want observing once the read serves internal", r.Phase, exposureReachedEvents(h))
+			}
+			if run := x.runs()["FF1"]; run.Result == nil || run.Result.State != state {
+				t.Fatalf("FF1 = %+v, want the provider's state kept verbatim", run.Result)
+			}
+		})
+	}
+	for name, read := range map[string]struct {
+		state  string
+		served []string
+	}{
+		"another audience":                {"beta at 25%, internal requested", []string{"beta"}},
+		"state alone names the audience":  {"internal", []string{"beta", "staff"}},
+		"another audience at 100 percent": {"everyone", []string{"everyone"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := startExposureRollout(t, true)
+			h := x.h
+			x.fake.states["new-checkout"], x.fake.audiences["new-checkout"] = read.state, read.served
+			if x.runReads() != 1 {
+				t.Fatal("the step's read did not run")
+			}
+			for range 2 {
+				h.clock.advance(10 * time.Minute)
+				x.wantWaiting(name)
+				x.runReads()
+			}
+			if r := h.release("REL1"); r.HoldsRelease || h.usage().Release != 0 || exposureReachedEvents(h) != 0 {
+				t.Fatalf("release holds=%t usage=%d reached=%d, want it waiting without a Release slot", r.HoldsRelease, h.usage().Release, exposureReachedEvents(h))
+			}
+			h.eng = h.reload()
+			x.wantWaiting(name + " after replay")
+		})
+	}
+}
+
+func TestRolloutExposureUnsummarisedReadNeverMatchesTheAudiencesItReported(t *testing.T) {
+	x := startExposureRollout(t, true)
+	h := x.h
+	x.fake.states["new-checkout"], x.fake.audiences["new-checkout"] = "internal", []string{"internal"}
+	x.fake.foreign["new-checkout"] = true
+	if x.runReads() != 1 {
+		t.Fatal("the step's read did not run")
+	}
+	if run := x.runs()["FF1"]; run.Result == nil || run.Result.State != flow.FeatureFlagUnsummarised || len(run.Result.Audiences) != 0 {
+		t.Fatalf("FF1 = %+v, want it unsummarised with no audiences", run.Result)
+	}
+	x.wantWaiting("after the unsummarised read")
+	if asks := rolloutExposureAsks(h); len(asks) != 1 || !strings.Contains(asks[0].Question, "reported exposure "+flow.FeatureFlagUnsummarised) {
+		t.Fatalf("asks = %+v, want the step's ask naming the unsummarised read", asks)
+	}
+}
+
+func TestRolloutExposureReadReportingOnlyTheAudienceAsItsStateStillMatches(t *testing.T) {
+	for audience, states := range map[string][]string{
+		"internal": {"internal", " Internal ", "INTERNAL"},
+		"everyone": {"everyone", " Everyone", "100%", " 100% "},
+		"100%":     {"everyone", "100%", "EVERYONE "},
+	} {
+		for _, state := range states {
+			t.Run(audience+"/"+state, func(t *testing.T) {
+				rollout := *checkoutRollout
+				rollout.Steps = []flow.RolloutStep{{Audience: audience, HealthCheck: "checkout error rate", Observe: "1h"}, {Audience: "everyone", HealthCheck: "checkout error rate", Observe: "1h"}}
+				x := startExposureRolloutOf(t, &rollout)
+				h := x.h
+				x.fake.states["new-checkout"] = state
+				if x.runReads() != 1 {
+					t.Fatal("the step's read did not run")
+				}
+				h.ok(h.eng.Tick(ctx()))
+				if r := h.release("REL1"); r.Phase != flow.RolloutObserving || exposureReachedEvents(h) != 1 {
+					t.Fatalf("release = %s, want observing once the read reports %q for %q", r.Phase, state, audience)
+				}
+			})
+		}
+	}
+	x := startExposureRollout(t, true)
+	x.fake.states["new-checkout"] = "internal and beta"
+	x.runReads()
+	x.wantWaiting("a state naming more than the audience")
+}
+
+func startExposureRolloutOf(t *testing.T, rollout *flow.ReleaseRollout) *exposureRollout {
+	t.Helper()
+	x := &exposureRollout{featureFlagProvider: newFeatureFlagProvider(t, flow.PartialFeatureFlagSettings{Read: flow.PartialFeatureFlagAction{Enabled: new(true),
+		At: new(flow.FeatureFlagAtRolloutStep), Environments: &[]string{"production"}}, ExposureWait: new(true)}), fake: newFakeFeatureFlags(flow.FeatureFlagActions...)}
+	h := x.h
+	h.backlog(1)
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+	h.ok(h.eng.ProposePlanWithFeatureFlag(ctx(), "test", "", "I1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, nil, "", nil,
+		&flow.FeatureFlagDeclaration{Key: "new-checkout"}))
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(1)))
+	h.mergeItem("I1", 50)
+	h.sharedRelease(rollout, "I1")
+	h.ok(h.eng.Tick(ctx()))
+	return x
+}
+
+func TestRolloutExposureDisplaysShowTheProvidersStateNotItsAudiences(t *testing.T) {
+	const state = "internal off pending review, beta at 25%"
+	x := startExposureRolloutOf(t, checkoutRollout)
+	h := x.h
+	x.fake.states["new-checkout"], x.fake.audiences["new-checkout"] = state, []string{"beta"}
+	deadline := h.clock.Now().Add(time.Hour)
+	for h.clock.Now().Before(deadline) {
+		x.runReads()
+		h.clock.advance(5 * time.Minute)
+		x.wantWaiting("before the deadline")
+	}
+	asks := rolloutExposureAsks(h)
+	if len(asks) != 1 {
+		t.Fatalf("asks = %+v, want one deadline ask", asks)
+	}
+	runs := x.runs()
+	latest := fmt.Sprintf("FF%d", len(runs))
+	if want := "production: read " + latest + " reported exposure " + state; !strings.Contains(asks[0].Question, want) || strings.Contains(asks[0].Question, "exposure beta") {
+		t.Fatalf("ask = %q, want it to say %q", asks[0].Question, want)
+	}
+	if record := h.item("I1").FeatureFlag; record == nil || record.State != state || record.Action != latest {
+		t.Fatalf("record = %+v, want the latest read's state %q shown by status", record, state)
+	}
+	view, _ := h.boardRelease("REL1")
+	if !strings.Contains(view.Status.Line, "waiting for the feature_flag read to report exposure internal") || strings.Contains(view.Status.Line, "beta") {
+		t.Fatalf("board status = %+v, want the step's audience and nothing from the read's audiences", view.Status)
+	}
+}

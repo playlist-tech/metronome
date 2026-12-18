@@ -2015,11 +2015,32 @@ step can be queued: a settings change, whether it sets a field or inherits one w
 does nothing, its steps keep their timer, and each step records the refused wait as `feature_flag_refused` before
 any provider is called. For example `{"read": {"enabled": true, "at":
 "rollout_step", "environments": ["production"]}, "exposure_wait": true}`. The step's release shows `phase`
-`exposure` until each environment's latest read of the step reports `done` with the step's audience as its `state`
-(`everyone` and `100%` match each other); a read that is missing, pending, failed, incomplete or unsummarised, or
-that reports another state, keeps the step waiting and its window unstarted. An environment with no read of the
+`exposure` until each environment's latest read of the step reports `done` serving the step's audience; a read
+that is missing, pending, failed, incomplete or unsummarised, or that does not serve the step's audience, keeps the
+step waiting and its window unstarted.
+
+For the wait to recognise a step as exposed, the provider's `done` read carries `audiences`, the list of audience
+names the flag currently serves in that environment, beside its people-facing `state`. A named audience is listed by
+the name the rollout step uses (the name the `audiences` param maps to a group), everyone is listed as `everyone`,
+an audience served at less than 100% is still listed, and a flag targeting several audiences lists each one. Names
+match ignoring case and surrounding spaces, and `everyone` and `100%` match each other. For a step whose audience is
+`beta`, served at 25% alongside internal users:
+
+```json
+{"action": "read", "verdict": "done", "state": "internal 100%, beta 25%", "audiences": ["internal", "beta"]}
+```
+
+and for the step whose audience is `everyone`:
+
+```json
+{"action": "read", "verdict": "done", "state": "on for everyone", "audiences": ["everyone"]}
+```
+
+A read that carries no `audiences` still matches when its whole `state` is the step's audience, such as
+`"state": "beta"`. The ask, the board and `metronome status` show `state` as the provider reported it, never
+`audiences`. An environment with no read of the
 step, as when no provider was bound when the step started, is read as soon as a provider is bound. A read that
-failed or reported another state, as when it ran before the runner exposed the step, is read again with backoff:
+failed or did not serve the step's audience, as when it ran before the runner exposed the step, is read again with backoff:
 five minutes after it reported, doubling with each retry up to an hour. A failed or unsummarised read of a waiting
 step raises no ask of its own. One hour after the step started waiting, or as soon as a read cannot be summarised,
 Metronome raises one ask to the release owner naming each environment's latest read and what it reported. Answer

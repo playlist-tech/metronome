@@ -118,7 +118,7 @@ func (s *State) rolloutExposureEnvironments(r *PlannedRelease) []string {
 }
 
 // rolloutExposureReached is true only when each environment of the workstream's read has a latest read of the step
-// reported done with the step's audience as its state; a missing, pending, failed, incomplete or unsummarised read
+// reported done serving the step's audience; a missing, pending, failed, incomplete or unsummarised read
 // leaves the step waiting.
 func (s *State) rolloutExposureReached(r *PlannedRelease) bool {
 	environments, reads := s.rolloutExposureEnvironments(r), s.rolloutExposureReads(r)
@@ -127,7 +127,7 @@ func (s *State) rolloutExposureReached(r *PlannedRelease) bool {
 		if len(runs) == 0 {
 			return false
 		}
-		if run := runs[len(runs)-1]; run.Result == nil || !run.Result.Succeeded() || !exposureMatches(run.Result.State, r.step().Audience) {
+		if run := runs[len(runs)-1]; run.Result == nil || !run.Result.Succeeded() || !exposureMatches(run.Result, r.step().Audience) {
 			return false
 		}
 	}
@@ -141,7 +141,7 @@ func (s *State) rolloutExposureRereads(run *FeatureFlagRun, audience string) boo
 	if run.Result == nil || s.rolloutExposureStopped(run) {
 		return false
 	}
-	return !run.Result.Succeeded() || run.Result.State != FeatureFlagUnsummarised && !exposureMatches(run.Result.State, audience)
+	return !run.Result.Succeeded() || run.Result.State != FeatureFlagUnsummarised && !exposureMatches(run.Result, audience)
 }
 
 // rolloutExposureRereadable is true when run, the latest read of a waiting step, will be queued again once its
@@ -417,10 +417,25 @@ func (s *State) refreshRolloutExposureWake(run *FeatureFlagRun) {
 	}
 }
 
-func exposureMatches(state, audience string) bool {
-	state, audience = strings.ToLower(strings.TrimSpace(state)), strings.ToLower(strings.TrimSpace(audience))
-	everyone := func(text string) bool { return text == "everyone" || text == "100%" }
-	return state == audience || everyone(state) && everyone(audience)
+// exposureMatches is true when result reports serving audience: among its audiences, or, for a read that reports no
+// audiences, as its whole state. An unsummarised read never matches.
+func exposureMatches(result *FeatureFlagResult, audience string) bool {
+	if result == nil || result.State == FeatureFlagUnsummarised {
+		return false
+	}
+	audience = exposureAudience(audience)
+	if len(result.Audiences) == 0 {
+		return exposureAudience(result.State) == audience
+	}
+	return slices.ContainsFunc(result.Audiences, func(served string) bool { return exposureAudience(served) == audience })
+}
+
+func exposureAudience(text string) string {
+	text = strings.ToLower(strings.TrimSpace(text))
+	if text == "100%" {
+		return "everyone"
+	}
+	return text
 }
 
 func rolloutExposureLine(r *PlannedRelease) string {
