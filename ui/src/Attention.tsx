@@ -23,7 +23,11 @@ export function attentionRows(board: Board, lookup: Lookup, now: number, actor?:
       add(item, `flag:${ask.id}`, 'ask', `${slice.id} · ${autoMergeHoldText(slice.auto_merge_hold, now)}${item && canVetoAutoMerge(item, slice, lookup.workstreams.get(item.workstream), actor) ? ' · Veto available' : ''}`);
       continue;
     }
-    const pr = (ask.ask === 'merge' || ask.ask === 'review' || ask.ask === 'reply') && slice?.pr;
+    const pr = (ask.ask === 'merge' || ask.ask === 'review' || ask.ask === 'reply' || ask.ask === 'promotion') && slice?.pr;
+    if (ask.ask === 'promotion') {
+      add(item, `flag:${ask.id}`, 'ask', `${ask.owner} · ${ask.subject.id} could not mark ${pr ? `${pr.repo}#${pr.number}` : 'its PR'} ready · fix the Metronome App's access or mark the PR ready by hand`);
+      continue;
+    }
     const readiness = ask.ask === 'merge' ? (ask.criteria_out_of_date ? criteriaAskText(ask) : 'ready to merge') :
       ask.ask === 'review' ? 'ready for human review' : 'has unanswered review threads on';
     const action = item?.release_signoff === ask.id ? 'sign-off' : ask.ask === 'approve' ? 'approval' : 'an answer';

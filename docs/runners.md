@@ -27,7 +27,7 @@ returned on `/v1/workstreams` and `/v1/board`, gives `workstream`, `defaults`, o
 
 - `review.changes_requested`, `review.approval_covers_bot_summaries`, `review.fix_command`, `review.quiet_period`, `review.hold_ask_after`, `review.trust` (including its login list),
   `review.trusted_bots`, `review.required_ai_reviewers`, `review.ai_reviewer_aliases`, `review.ai_reviewer_check_runs`, `review.fallback_approvers`, `review.reply_footer`, `review.pr_footer`, `review.ready_requires`, `review.promote_drafts`, `review.promotion_failures`,
-  `review.ci_command_prefixes`, `review.no_findings_patterns`
+  `review.ci_command_prefixes`, `review.no_findings_patterns`, `review.promotion_failure_ask_after`
 - `merge.on_conflict`, `merge.on_behind`, `merge.on_red_after_approval`, `merge.update_behind`,
   `merge.land_older_first`, `merge.hold_timeout`, `merge.auto_tiers`, `merge.approvers`, `merge.auto_merge_delay`,
   `merge.land_before_dependents`, `merge.classic_protection`, `merge.on_red_before_approval`, `merge.rework_run_cap`,
@@ -1314,6 +1314,14 @@ clears with `promotion_failure_cleared` on a successful promotion, a PR that lea
 a new head or was moved back to draft, a slice that stops being eligible for a reason other than its checks or
 leaves `pr_open`, and when the setting is turned off. Waiting for checks on the same head keeps it.
 
+With `review.promotion_failures: ask` (`workstream set NAME --promotion-failures ask`), the poller records
+failures exactly as with `record`, and once a record is older than `review.promotion_failure_ask_after`
+(default 15m, one minute to seven days) while the slice's recorded checks are green, Metronome raises one
+`promotion` ask to the item owner. It names `owner/repo#N`, the redacted reason, and the two ways forward: fix
+the Metronome App's access to the repository, or mark the PR ready for review by hand. The ask has no answer
+timeout and cannot be answered; it closes by itself whenever the record clears, and when the setting leaves
+`ask` the record stays and the ask closes.
+
 Promotion records nothing by itself. On the next poll the PR is no longer a draft, and the usual
 `ready-for-review` path, with its review-entry hold, records it. Review asks, required AI reviews, merge
 readiness and auto-merge then continue unchanged.
@@ -1880,7 +1888,7 @@ either, `next_work` explains how to set one. The flag wins over the environment.
 | `get_item` | One item by ID, including its slices, open asks, any pending `proposal_decisions` or recorded `decisions`, and `gave_up`: the latest plan run and each slice's latest run that recorded a `give_up_reason` or `act_next`. Read-only. |
 | `list_collaborators` | Active collaborators in the explicit `workstream`, with owners' read visibility. Contribution and driver powers apply on that workstream in sign-in mode. |
 | `get_brief` | A run's brief, as `next --json` prints it. Read-only; never claims. |
-| `my_inbox` | Open asks for the current tracker actor, with a tool where applicable. Plan approval asks show decisions and assumed answers and suggest send-back only when the actor can decline. Automatic plan verification notices show recorded answers. Human review and reply asks have no tool; take the requested action on GitHub. Each ask carries `waited` (time since `raised_at`), `who_may_answer` (any workstream role, the item owner, the release owner, an operator, for an invalid-plan hold ask on an ownerless item the addressed workstream owner, a workstream owner or the item owner, or, for a remote termination verification ask, the ask owner, the item owner or a workstream owner; an instance operator can answer every ask, so the value does not repeat that) and, unless any workstream role may answer, `answerer` (`remote_hold_resolver` for a remote termination verification ask). An ask the answer route refuses outright (merge, review, reply, auto-merge hold, item-level plan approval) carries `answerer` `none` and no `who_may_answer`; an answer ask that timed out and parked its slice also carries `parked_at` and `slice_parked_held: true`, one that holds an item's planning or amend carries `parked_at` and `item_work_held: true` instead, and either can still be answered. The ask holding an item's planning after repeated invalid-plan refusals carries `planning_held: true` and `last_refusal`; answer it with guidance, or lift it without guidance with `metronome plan lift ITEM`. Read-only. |
+| `my_inbox` | Open asks for the current tracker actor, with a tool where applicable. Plan approval asks show decisions and assumed answers and suggest send-back only when the actor can decline. Automatic plan verification notices show recorded answers. Human review and reply asks have no tool; take the requested action on GitHub. Each ask carries `waited` (time since `raised_at`), `who_may_answer` (any workstream role, the item owner, the release owner, an operator, for an invalid-plan hold ask on an ownerless item the addressed workstream owner, a workstream owner or the item owner, or, for a remote termination verification ask, the ask owner, the item owner or a workstream owner; an instance operator can answer every ask, so the value does not repeat that) and, unless any workstream role may answer, `answerer` (`remote_hold_resolver` for a remote termination verification ask). An ask the answer route refuses outright (merge, review, reply, auto-merge hold, promotion, item-level plan approval) carries `answerer` `none` and no `who_may_answer`; an answer ask that timed out and parked its slice also carries `parked_at` and `slice_parked_held: true`, one that holds an item's planning or amend carries `parked_at` and `item_work_held: true` instead, and either can still be answered. The ask holding an item's planning after repeated invalid-plan refusals carries `planning_held: true` and `last_refusal`; answer it with guidance, or lift it without guidance with `metronome plan lift ITEM`. Read-only. |
 | `next_work` | Claims the next slice (`stage: execute`) or item to plan (`stage: plan`) and returns its brief. Takes the same filters as `next`. |
 | `renew` | Renews the lease of a held run. |
 | `report` | Records a progress note and renews the lease. |

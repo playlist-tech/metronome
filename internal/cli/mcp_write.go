@@ -608,6 +608,9 @@ func answerableFlagError(board api.Board, flag flow.Flag) error {
 	if flag.Ask == flow.AskAutoMergeHold {
 		return errors.New("auto-merge holds cannot be answered; use metronome merge veto SLICE --reason TEXT")
 	}
+	if flag.Ask == flow.AskPromotion {
+		return errors.New(flow.PromotionAskRefusal)
+	}
 	if flag.Ask == flow.AskReply {
 		command := ""
 		for _, sl := range board.Slices {
