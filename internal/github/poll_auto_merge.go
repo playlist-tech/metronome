@@ -320,7 +320,7 @@ func (p Poller) liveMergeReviewReadiness(ctx context.Context, sibling flow.Slice
 	return nil
 }
 
-// heldBehind skips siblings that wait on sl; the tracker still refuses release-gated items itself.
+// heldBehind skips siblings that wait on sl; the tracker still decides whether a release-gated item may land early.
 func heldBehind(board api.Board, policy flow.MergeSettings, sl, sibling flow.Slice) bool {
 	return policy.LandBeforeDependents && sibling.Status != flow.SliceApproved && flow.WaitsBehind(&sibling, sl.ID, func(id string) *flow.Slice {
 		found, _, err := boardSlice(board, id)

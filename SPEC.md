@@ -1950,8 +1950,11 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   undropped slice whose unmerged `waits_on` links reach this slice) does not count against this slice's
   merge readiness, auto-merge structural eligibility, live approval verification or the poller's live
   sibling checks. Any other unapproved sibling still blocks. Items whose release is required keep
-  waiting for every slice so an early merge cannot skip the Release slot. When the only remaining
-  blockers are such siblings and the setting is off, or the item needs a release, readiness reports
+  waiting for every slice so an early merge cannot skip the Release slot, unless their workstream has
+  `release.slice_gate` on, in which case an early merge first takes the Release slot and readiness
+  reports `no longer ready: waiting for a release slot` until it holds one. When the only remaining
+  blockers are such siblings and the setting is off, or the item needs a release and
+  `release.slice_gate` is off, readiness reports
   `no longer ready: waiting on a sibling that depends on this slice (IDS)` and the board names them on
   the approved slice. The key is omitted from settings and policy JSON while `false`, so logs written
   with it off replay and serialize as before.
