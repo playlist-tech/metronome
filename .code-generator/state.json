@@ -3,7 +3,9 @@
   "status": "running",
   "started_at": "2026-12-19T01:15:25Z",
   "ask": "AB#1604044 part C: let merge.land_before_dependents work for release-required items when release.slice_gate is on (State.landsBeforeDependents in internal/flow/merge.go), with failing-first tests, SPEC.md and docs/configuration.md updates, draft PR off main at 8d11972.",
-  "repos": ["playlist-tech/metronome"],
+  "repos": [
+    "playlist-tech/metronome"
+  ],
   "investigation": {
     "playlist-tech/metronome": {
       "base": "main@8d11972",
@@ -35,11 +37,26 @@
     "400-line threshold excludes testdata.",
     "On a Go/Markdown-only PR, ci.yml runs 6 jobs; release.yml does not run; builder reports each check that ran.",
     "Security Impact: No security impact.",
-    "Poller heldBehind code unchanged; comment fixed only if inaccurate.",
+    "Poller heldBehind code unchanged; its comment is updated to match the slice-gate exception.",
     "If the events.go:1939 apply path would change an existing log or golden, builder stops with spec-issue."
   ],
-  "spec_rounds": 0,
-  "spec_tests": [],
+  "spec_rounds": 1,
+  "spec_tests": [
+    {
+      "round": 1,
+      "traceability": "pass: R1-R8 each have >=1 check (A1-A9); every check names a requirement and playlist-tech/metronome",
+      "grounding": "pass: merge.go:685-692,645,648,679-683; release.go:122,136,152,162,194,263,305,313; commands.go:2618,2725,2730,2965; events.go:1939; auto_merge.go:111,174,213,228; poll_auto_merge.go:45,323-332,340; merge_dependents_test.go:124; auto_merge_hold_test.go identicalReplay/readyHold/projected; state.go HoldsRelease; SPEC.md:1947-1958; docs/configuration.md:885-894; ci.yml jobs test/azure-cli/windows/postgres/helm/browser; release.yml paths filter",
+      "review": {
+        "task": "task-0063e307",
+        "verdict": "APPROVE",
+        "minor_findings_folded_in": [
+          "added A10 (Release still runs after early merge)",
+          "tightened A6",
+          "AS6 poller comment must be updated"
+        ]
+      }
+    }
+  ],
   "spec_reopened": false,
   "builders": [],
   "pull_requests": []

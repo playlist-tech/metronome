@@ -39,7 +39,8 @@ Answers: none (no questions asked).
   network change).
 - AS6. The poller's `heldBehind` (`internal/github/poll_auto_merge.go:324`) already skips waiting siblings
   whenever `policy.LandBeforeDependents` is on and leaves release gating to the tracker; its code is unchanged,
-  and its comment is corrected only if it no longer describes the code.
+  and its comment ("the tracker still refuses release-gated items itself") is updated, since under the slice gate
+  the tracker lets release-gated items land early after taking the Release slot.
 - AS7. Replay: `State.keepsReleaseSlot` (`release.go:152`) runs in the `EvApprovalWithdrawn` apply path
   (`internal/flow/events.go:1939`) and reaches `landsBeforeDependents` through `releaseSlotNeeded` ->
   `mergeNeedsReleaseSlot`. With either setting off, or the item not release-required, the result is unchanged.
@@ -128,8 +129,10 @@ Single repository; no ordering.
   required: no merge ask on `I1.1` before `I1.2` is approved, readiness names the dependent sibling. Passes.
 - A5 (R5; playlist-tech/metronome; level 1): `git diff --exit-code origin/main -- internal/flow/testdata` exits 0;
   `go test ./internal/flow` passes; A1's test ends with `identicalReplay(h, "I1.1")`.
-- A6 (R6; playlist-tech/metronome; level 1): `grep -n "slice_gate" SPEC.md docs/configuration.md` shows the new
-  exception inside the `land_before_dependents` paragraphs; `go test ./internal/flow -run Docs` passes.
+- A6 (R6; playlist-tech/metronome; level 1): `git diff origin/main -- SPEC.md docs/configuration.md` shows the
+  slice-gate exception added inside the `merge.land_before_dependents` paragraph of SPEC.md and the
+  `land_before_dependents` paragraph of docs/configuration.md, and the sentence "keep waiting for every slice" in
+  each now carries the `release.slice_gate` exception; no other paragraph changes.
 - A7 (R7; playlist-tech/metronome; level 1): PR body Decisions lists the callers from this spec with
   changed/unchanged behaviour.
 - A8 (R8; playlist-tech/metronome; level 1): `gofmt -l .` prints nothing; `go build ./...`, `go vet ./...`,
@@ -137,6 +140,10 @@ Single repository; no ordering.
 - A9 (R8; playlist-tech/metronome; level 2): CI on the PR head: every `ci.yml` job (`test`, `azure-cli`,
   `windows`, `postgres`, `helm`, `browser`) and any `release.yml` job that runs complete green; the PR is a draft
   and `git diff --stat origin/main` (excluding testdata) is under 400 lines.
+
+- A10 (R2; playlist-tech/metronome; level 1): new test continuing A1's scenario: after `I1.1` merges early, the
+  item still holds the Release slot while `I1.2` is claimed, approved and merged, and the item then goes through
+  Release (it does not finish without Release). `go test ./internal/flow -run <name>` passes.
 
 ## Out of scope
 
