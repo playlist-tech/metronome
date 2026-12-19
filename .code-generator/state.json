@@ -1,6 +1,6 @@
 {
   "request": "cg-8df8b4ac",
-  "status": "running",
+  "status": "needs-human",
   "started_at": "2026-12-19T01:15:25Z",
   "ask": "AB#1604044 part C: let merge.land_before_dependents work for release-required items when release.slice_gate is on (State.landsBeforeDependents in internal/flow/merge.go), with failing-first tests, SPEC.md and docs/configuration.md updates, draft PR off main at 8d11972.",
   "repos": [
@@ -64,8 +64,26 @@
       "task": "task-fbd6b15a",
       "branch": "code-generator/cg-8df8b4ac-metronome",
       "dependsOn": "",
-      "deadline": "2026-12-19T06:19:20Z"
+      "deadline": "2026-12-19T06:19:20Z",
+      "result": "completed",
+      "action": "draft",
+      "levels_reached": [
+        1,
+        2
+      ]
     }
   ],
-  "pull_requests": []
+  "pull_requests": [
+    {
+      "repo": "playlist-tech/metronome",
+      "url": "https://github.com/playlist-tech/metronome/pull/808",
+      "action": "draft",
+      "levels_reached": [
+        1,
+        2
+      ],
+      "head": "879c2d16303a3c6ad22ffad370a1c709862ec442",
+      "checks": "7/7 success"
+    }
+  ]
 }
