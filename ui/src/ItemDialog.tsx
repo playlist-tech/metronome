@@ -6,6 +6,7 @@ import type { Tone } from './theme';
 import { ActionForm, ActionScope, type BoardActions } from './BoardActions';
 import { useNow } from './clock';
 import { PRLink, RelativeTime, ReleaseReport, RunView, SliceState, statusText, threadLocation } from './Columns';
+import { CycleTimeView } from './CycleTime';
 import { canVetoAutoMerge, active, itemAsks, itemRelease, canAnswerAsk, whoMayAnswer, planGateText, skillRef, skillText, type Lookup } from './derive';
 import { eventLimit, eventPlacement, eventSentence, type BoardEvent } from './events';
 import { amendActions, mergeHoldText, nextStep, proposalText, shellArg } from './nextStep';
@@ -218,6 +219,7 @@ function Details({ item, lookup, events, selection, actions, unavailable }: {
         {slice.status !== 'dropped' && slice.merge_ask?.criteria_out_of_date && <Typography data-criteria-ask sx={{ color: 'var(--warn)' }}>{criteriaAskText(slice.merge_ask)}</Typography>}
         {criteriaSyncPending(item, slice) &&
           <Typography data-criteria-sync sx={{ color: 'var(--warn)' }}>PR criteria sync pending · body revision {slice.criteria_pr_body_synced_rev ?? 0} · required owner revision {criteriaBodyRevision(slice)} · current revision {slice.criteria_revision ?? 0}</Typography>}
+        {slice.status !== 'dropped' && <CycleTimeView id={slice.id} cycle={slice.cycle_time} />}
         {run ? <RunView run={run} state={statusText(slice.status)} now={now} leaseSeconds={lookup.leaseSeconds} full /> : slice.last_run_id && <Typography variant="body2" color="text.secondary">Last run: {slice.last_run_id}</Typography>}
         </AccordionDetails>
       </Accordion></Box>;

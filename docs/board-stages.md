@@ -234,6 +234,25 @@ The line follows the chain through sibling slices and item dependencies (see
 "blocked: I1.1 waits on itself in a cycle (I1.2 → I1.1)" or "blocked: slice I1.9 is not in Metronome (I1.9)". It
 adds a line to the card and changes nothing else.
 
+A slice card shows the slice's PR cycle time from `cycle_time` on `/v1/board` (see SPEC.md section 2.7). While the
+PR is open the card reads "PR open 2h 5m so far · waiting for a reviewer": the time since `opened_at`, the only
+figure the browser works out, and the current `phase` (waiting on CI, fixing failed checks (rework run), fixing
+failed checks (rerun), fixing review feedback, fixing base conflicts, waiting for a reviewer, waiting for merge,
+check report incomplete, held or waiting). A merged slice has no column card, so its row on the item's Slices tab
+shows the same line: "PR cycle time 39m 0s, open to merge" from `split.total_seconds`, then each part read straight
+from `split` (waiting on CI; fixing failed checks, with rework runs and reruns under it; fixing review feedback;
+fixing base conflicts; waiting for a reviewer; waiting for merge; other) and the review rounds and base conflicts
+from `counts`. A slice whose `cycle_time` has `excluded` reads "PR cycle time excluded:" with the event that was
+never recorded or could not be read, and one with `incomplete_read` reads "PR cycle time incomplete: the check
+report could not be read"; neither shows a figure.
+
+The Flow view has a "PR cycle time (median)" panel read from `GET /v1/board/cycle-times`, for the selected
+workstream or, across several, for each workstream in view. Each workstream shows "Median over N merged PRs" from
+its `counts.measured`, with the excluded count by missing or unreadable event when there is one, the median total
+and each part of the split as above, and the median review rounds and base conflicts. A workstream with no merged
+PR measured, or no `medians`, reads "No merged PR measured yet". This is a different figure from the view's
+"Cycle time (median)" tile, which is an item's time from added to done.
+
 A card whose work has no viable next actor, from `readiness` on its item or slice in `/v1/board` (see the
 [readiness report](configuration.md#readiness-report)), says so with who can act and the recovery step: "No next
 actor: submitted with no PR · can act: item owner pat, any operator · recovery: open a pull request from branch
@@ -394,7 +413,8 @@ again. The browser test `TestBoardPageActivityLoadingState` in `internal/api` pi
 ## Data the board expects
 
 The synthetic generator in `ui/src/syntheticBoard.ts` defines the shapes the board reads. Real reads return
-the same shapes so the components do not change.
+the same shapes so the components do not change. The PR cycle-time shapes are typed in `ui/src/api.ts` and have
+no synthetic data.
 
 | Type | Used by | Comes from |
 |---|---|---|
@@ -404,4 +424,7 @@ the same shapes so the components do not change.
 | `Finished` | Done column and page | `GET /v1/board/finished`, a paged read of recently finished items |
 | `RefineRunner` | Runner picker | cloud dispatchers and runner check-ins: `GET /v1/board/refine-runners` (real) |
 | `Blocker` | The blocker line on waiting slice cards | the end of each waiting slice's wait chain: `blockers` on `/v1/board` (real) |
+| `CycleTime` | The PR cycle-time line on slice cards and the item's Slices tab | each slice's `cycle_time` on `/v1/board` (real) |
+| `CycleTimeCounts` | Typed for the board; not rendered, since the Flow panel reads each workstream's own `counts` | `cycle_time_counts` on `/v1/board` (real): merged PRs on the board measured and excluded |
+| `CycleTimesReport` | The Flow view's PR cycle time panel | `GET /v1/board/cycle-times` (real): per-workstream `counts` and `medians` |
 | `Monitor` | Monitors dialog, toolbar chips and column badges | the workstream's watcher sources and its flow-health loop (`flow_health` on its `/v1/board` loop) |

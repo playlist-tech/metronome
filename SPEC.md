@@ -586,7 +586,7 @@ merge requirement.
   a later attempt of the same run, then breaking ties by check key. Checks held back remain eligible in later
   rounds while their evidence is in the configured window. Filing does not trigger retries or change Ready limits.
   With a GitHub App, the manager must set `github_permissions: write` to file issues.
-- PR cycle time (Decided 2026-12-17, computed and exposed, not yet rendered): for each slice Metronome measures the
+- PR cycle time (Decided 2026-12-17, computed, exposed and rendered on the board): for each slice Metronome measures the
   time from its PR being recorded open (the first `pr_opened` while the slice is `pr_open`) to its merge
   (`pr_merged`), and splits it into seven parts: waiting on CI, fixing failed checks, fixing review feedback, fixing
   base conflicts, waiting for a reviewer, waiting for merge after approval, and other. This is one measurement: the
@@ -651,9 +651,14 @@ merge requirement.
     `review_rounds_reply_only`, `base_conflicts`), or `excluded` (`reason`, `event`) instead of `split` and
     `counts`;
     `incomplete_read` marks an unreadable report. The board data's `cycle_time_counts` states how many merged PRs on
-    the board were measured and how many were excluded, by missing or unreadable event. What the board renders from
-    it is a change to the board contract in [docs/board-stages.md](docs/board-stages.md) and is Open: ask the
-    maintainer.
+    the board were measured and how many were excluded, by missing or unreadable event. The board shows the split on
+    the slice card (Decided 2026-12-18, [docs/board-stages.md](docs/board-stages.md#cards-by-column)): an open PR's
+    card shows its time so far since `opened_at`, the only figure the browser works out, and its current `phase`; a
+    merged slice's row on the item's Slices tab shows `split.total_seconds` and each part read from `split`, with
+    its `counts`; a slice with `excluded` or `incomplete_read` is shown as excluded or incomplete, naming the reason,
+    never as a zero or partial figure. The Flow view shows the per-workstream medians from
+    `GET /v1/board/cycle-times`, with how many merged PRs they cover from `counts.measured` and the excluded count,
+    and an empty state when no merged PR was measured.
   - `GET /v1/board/cycle-times` (Decided 2026-12-18) reports, per workstream, the median of each part of the split
     over the merged PRs whose merge (`merged_at`) falls in a requested period: `total_seconds`, the seven parts,
     the two sub-values of fixing failed checks, `review_rounds` and `base_conflicts`. It takes the same `workstream`,
