@@ -1,0 +1,46 @@
+{
+  "request": "cg-8df8b4ac",
+  "status": "running",
+  "started_at": "2026-12-19T01:15:25Z",
+  "ask": "AB#1604044 part C: let merge.land_before_dependents work for release-required items when release.slice_gate is on (State.landsBeforeDependents in internal/flow/merge.go), with failing-first tests, SPEC.md and docs/configuration.md updates, draft PR off main at 8d11972.",
+  "repos": ["playlist-tech/metronome"],
+  "investigation": {
+    "playlist-tech/metronome": {
+      "base": "main@8d11972",
+      "build": "Go module; gofmt -l ., go build ./..., go vet ./..., go test ./... (CONTRIBUTING.md 'Before you push')",
+      "ci": "GitHub Actions: .github/workflows/ci.yml (test, azure-cli, windows, postgres, helm, browser), release.yml (PR only for Dockerfile/go.mod/go.sum; image on push only; cli on tags), cli-race-macos.yml (schedule/dispatch)",
+      "codeowners": "none",
+      "pr_template": ".github/PULL_REQUEST_TEMPLATE.md",
+      "code": {
+        "State.landsBeforeDependents": "internal/flow/merge.go:690-692",
+        "decider.landsBeforeDependents + comment": "internal/flow/merge.go:685-688",
+        "mergeReadinessBlocker": "internal/flow/merge.go:620-651 (uses at 645, 648)",
+        "decider.heldBehind": "internal/flow/merge.go:679-683; callers auto_merge.go:111,174,213,228",
+        "State.mergeNeedsReleaseSlot": "internal/flow/release.go:194-199; callers commands.go:2725,2730, release.go:165,263,313",
+        "State.sliceGate": "internal/flow/release.go:136",
+        "State.releaseRequired": "internal/flow/release.go:122",
+        "keepsReleaseSlot in apply path": "internal/flow/events.go:1939",
+        "poller heldBehind": "internal/github/poll_auto_merge.go:323-332; callers :45, :340",
+        "tests": "internal/flow/merge_dependents_test.go (TestLandBeforeDependentsKeepsReleaseGatedItemsWaiting :124), internal/flow/slice_release_gate_test.go",
+        "docs": "SPEC.md:1947-1958, docs/configuration.md:885-894"
+      },
+      "dependencies": "none"
+    }
+  },
+  "questions": [],
+  "answers": null,
+  "assumptions": [
+    "mergeNeedsReleaseSlot is defined at internal/flow/release.go:194 (merge.go:648 is its call site).",
+    "ef35458 not in shallow clone; not needed.",
+    "400-line threshold excludes testdata.",
+    "On a Go/Markdown-only PR, ci.yml runs 6 jobs; release.yml does not run; builder reports each check that ran.",
+    "Security Impact: No security impact.",
+    "Poller heldBehind code unchanged; comment fixed only if inaccurate.",
+    "If the events.go:1939 apply path would change an existing log or golden, builder stops with spec-issue."
+  ],
+  "spec_rounds": 0,
+  "spec_tests": [],
+  "spec_reopened": false,
+  "builders": [],
+  "pull_requests": []
+}
