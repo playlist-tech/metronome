@@ -682,13 +682,13 @@ func (d *decider) heldBehind(sl, sib *Slice, it *Item) bool {
 		d.landsBeforeDependents(it) && d.waitsBehind(sib, sl.ID)
 }
 
-// Release-gated items keep waiting for every slice: an early merge would bypass the Release slot.
+// Release-gated items land before their dependents only under the slice gate, where the early merge takes the Release slot.
 func (d *decider) landsBeforeDependents(it *Item) bool {
 	return d.s.landsBeforeDependents(it)
 }
 
 func (s *State) landsBeforeDependents(it *Item) bool {
-	return s.Workstreams[it.Workstream].MergeSettings().LandBeforeDependents && !s.releaseRequired(it)
+	return s.Workstreams[it.Workstream].MergeSettings().LandBeforeDependents && (!s.releaseRequired(it) || s.sliceGate(it.Workstream))
 }
 
 func (d *decider) closeItemMergeAsks(it *Item, answer string) {

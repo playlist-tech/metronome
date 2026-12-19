@@ -887,7 +887,9 @@ for chart checks and image upgrades.
   has `after` on it waits forever: the sibling cannot start until the slice merges. When enabled, an
   unapproved sibling whose unmerged `waits_on` chain leads back to the slice no longer counts against the
   slice's readiness or auto-merge eligibility, so each slice gets its ask or hold in dependency order.
-  Other unapproved siblings still block. Items that need a Release slot keep waiting for every slice.
+  Other unapproved siblings still block. Items that need a Release slot keep waiting for every slice
+  unless the workstream has `release.slice_gate` on; then an early merge first takes the Release slot and
+  waits with `waiting for a release slot` while none is free.
   Whatever the setting, closing a merge ask for this reason records `waiting on a sibling that depends on
   this slice`, and the board names the waiting siblings on the approved slice. It inherits like the other
   keys; clear a pin with `--inherit merge.land_before_dependents`. The key is omitted from settings JSON
