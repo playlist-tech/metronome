@@ -170,7 +170,7 @@ func (s *State) slackAsk(f *Flag, index int, now time.Time) (SlackAsk, bool) {
 			}
 		}
 	default:
-		if f.answerTimedOut(now) || !(f.Ask.Valid() || f.Ask == AskAutoMergeHold || f.Ask == AskMerge || f.Ask == AskReview) {
+		if f.answerTimedOut(now) || !(f.Ask.Valid() || f.Ask == AskAutoMergeHold || f.Ask == AskMerge || f.Ask == AskReview || f.Ask == AskPromotion) {
 			return SlackAsk{}, false
 		}
 		_, item := s.waitSubject(f.Subject)
@@ -433,6 +433,9 @@ func (s *State) tickWouldCloseFlag(f *Flag, now time.Time, cfg Config) bool {
 		return true
 	}
 	if f.Ask == AskReply && (sl.Status != SlicePROpen || sl.ReviewHold == nil || s.Workstreams[sl.Workstream].ReviewSettings().HoldAskAfterSeconds == 0) {
+		return true
+	}
+	if f.Ask == AskPromotion && (sl.PromotionFailure == nil || sl.Status != SlicePROpen || s.Workstreams[sl.Workstream].ReviewSettings().PromotionFailureMode() != PromotionFailuresAsk) {
 		return true
 	}
 	if f.Ask != AskReview && f.Ask != AskReply && f.Ask != AskMerge {

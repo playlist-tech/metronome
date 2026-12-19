@@ -565,3 +565,109 @@ func TestPromotionFailureClearRetriedAfterFailedPost(t *testing.T) {
 		})
 	}
 }
+
+func askMode() *string {
+	mode := flow.PromotionFailuresAsk
+	return &mode
+}
+
+func TestPromotionFailureRecordsInAskMode(t *testing.T) {
+	for _, path := range []string{flow.PromotionFailureHistory, flow.PromotionFailureMark} {
+		t.Run(path, func(t *testing.T) {
+			snap := greenDraft()
+			promoter := &fakePromoter{snap: snap}
+			note := "I1.1: draft promotion failed: "
+			if path == flow.PromotionFailureHistory {
+				promoter.historyErr = errors.New("Resource not accessible by integration")
+				note = "I1.1: draft promotion held: timeline unavailable: "
+			} else {
+				promoter.markErr = errors.New("Resource not accessible by integration")
+			}
+			rig := newPromotionFailureRig(t, askMode(), snap, promoter)
+			var since time.Time
+			for round := range 3 {
+				if notes := promotionNotes(rig.poll(t)); !reflect.DeepEqual(notes, []string{note + "Resource not accessible by integration"}) {
+					t.Fatalf("round %d notes %v", round, notes)
+				}
+				f := slice(t, rig.eng).PromotionFailure
+				if f == nil || f.Path != path || f.Reason != "Resource not accessible by integration" || f.Repo != "acme/app" || f.Number != 7 || f.Head != "aaa" {
+					t.Fatalf("round %d record %+v", round, f)
+				}
+				if round == 0 {
+					since = f.Since
+				} else if !f.Since.Equal(since) {
+					t.Fatalf("since moved: %v -> %v", since, f.Since)
+				}
+			}
+			if recorded := rig.events(flow.EvPromotionFailureRecorded); len(recorded) != 1 {
+				t.Fatalf("recorded %d events", len(recorded))
+			}
+		})
+	}
+}
+
+func promotionAskFlags(eng *flow.Engine) []flow.Flag {
+	var asks []flow.Flag
+	eng.View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if f.Ask == flow.AskPromotion {
+				asks = append(asks, *f)
+			}
+		}
+	})
+	return asks
+}
+
+func TestPromotionFailureAskClosesOnClear(t *testing.T) {
+	for _, scenario := range []struct {
+		name, reason string
+		change       func(*github.Snapshot, *fakePromoter)
+	}{
+		{"left draft", flow.PromotionFailureNotDraft, func(snap *github.Snapshot, _ *fakePromoter) { snap.Draft = false }},
+		{"closed", flow.PromotionFailurePRClosed, func(snap *github.Snapshot, _ *fakePromoter) { snap.State = github.PRClosed }},
+		{"promoted", flow.PromotionFailurePromoted, func(_ *github.Snapshot, promoter *fakePromoter) {
+			promoter.markErr, promoter.keepDraft = nil, true
+		}},
+		{"converted to draft", flow.PromotionFailureBackToDraft, func(_ *github.Snapshot, promoter *fakePromoter) {
+			promoter.markErr, promoter.converted = nil, true
+		}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+			eng, err := flow.NewEngine(context.Background(), operatedConfig(), store.NewMemory(), func() time.Time { return now })
+			if err != nil {
+				t.Fatal(err)
+			}
+			submittedSlice(t, eng)
+			policy := flow.PromoteDraftsChecksGreen
+			r, err := eng.SetReviewSettings(context.Background(), "operator", "", "default", flow.PartialReviewSettings{PromoteDrafts: &policy, PromotionFailures: askMode()})
+			must(t, r, err)
+			snap := greenDraft()
+			promoter := &fakePromoter{snap: snap, markErr: errors.New("Resource not accessible by integration")}
+			rig := &promotionFailureRig{eng: eng, snaps: fakeGitHub{"acme/app metronome/I1.1": snap}, transport: &pathRecorder{handlerTransport: handlerTransport{api.Handler(eng)}}}
+			rig.poller = github.Poller{
+				Client: &api.Client{BaseURL: "http://metronome.test", Actor: "github", HTTP: &http.Client{Transport: rig.transport}},
+				Source: rig.snaps, Reviews: settledReviews(snap), Drafts: promoter, DraftPromotions: &github.DraftPromotionTracker{},
+			}
+			rig.poll(t)
+			now = now.Add(flow.PromotionFailureAskAfterDefault)
+			r, err = eng.Tick(context.Background())
+			must(t, r, err)
+			asks := promotionAskFlags(eng)
+			if len(asks) != 1 || asks[0].Closed || slice(t, eng).PromotionFailure.AskID != asks[0].ID {
+				t.Fatalf("asks %+v, record %+v", asks, slice(t, eng).PromotionFailure)
+			}
+			scenario.change(snap, promoter)
+			rig.poll(t)
+			rig.poll(t)
+			cleared := rig.events(flow.EvPromotionFailureCleared)
+			var req flow.ClearPromotionFailureRequest
+			if len(cleared) != 1 || json.Unmarshal(cleared[0].Data, &req) != nil || req.Reason != scenario.reason {
+				t.Fatalf("cleared %d events, %+v", len(cleared), req)
+			}
+			if asks := promotionAskFlags(eng); len(asks) != 1 || !asks[0].Closed || asks[0].Answer != scenario.reason {
+				t.Fatalf("asks %+v", asks)
+			}
+		})
+	}
+}

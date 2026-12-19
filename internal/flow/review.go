@@ -308,25 +308,26 @@ const (
 )
 
 type ReviewSettings struct {
-	ReadyRequires              string   `json:"ready_requires,omitempty"`
-	PromoteDrafts              string   `json:"promote_drafts"`
-	PromotionFailures          string   `json:"promotion_failures,omitempty"`
-	Resolve                    string   `json:"resolve"`
-	ChangesRequested           bool     `json:"changes_requested"`
-	ApprovalCoversBotSummaries bool     `json:"approval_covers_bot_summaries,omitempty"`
-	Command                    string   `json:"command"`
-	QuietSeconds               int      `json:"quiet_seconds"`
-	HoldAskAfterSeconds        int      `json:"hold_ask_after_seconds"`
-	Trust                      string   `json:"trust"`
-	Logins                     []string `json:"logins,omitempty"`
-	TrustedBots                []string `json:"trusted_bots"`
-	RequiredAIReviewers        []string `json:"required_ai_reviewers"`
-	FallbackApprovers          []string `json:"fallback_approvers"`
-	ApprovalChecks             []string `json:"approval_checks,omitempty"`
-	CICommandPrefixes          []string `json:"ci_command_prefixes,omitempty"`
-	NoFindingsPatterns         []string `json:"no_findings_patterns,omitempty"`
-	ReplyFooter                string   `json:"reply_footer"`
-	PRFooter                   string   `json:"pr_footer"`
+	ReadyRequires                   string   `json:"ready_requires,omitempty"`
+	PromoteDrafts                   string   `json:"promote_drafts"`
+	PromotionFailures               string   `json:"promotion_failures,omitempty"`
+	PromotionFailureAskAfterSeconds int      `json:"promotion_failure_ask_after_seconds,omitempty"`
+	Resolve                         string   `json:"resolve"`
+	ChangesRequested                bool     `json:"changes_requested"`
+	ApprovalCoversBotSummaries      bool     `json:"approval_covers_bot_summaries,omitempty"`
+	Command                         string   `json:"command"`
+	QuietSeconds                    int      `json:"quiet_seconds"`
+	HoldAskAfterSeconds             int      `json:"hold_ask_after_seconds"`
+	Trust                           string   `json:"trust"`
+	Logins                          []string `json:"logins,omitempty"`
+	TrustedBots                     []string `json:"trusted_bots"`
+	RequiredAIReviewers             []string `json:"required_ai_reviewers"`
+	FallbackApprovers               []string `json:"fallback_approvers"`
+	ApprovalChecks                  []string `json:"approval_checks,omitempty"`
+	CICommandPrefixes               []string `json:"ci_command_prefixes,omitempty"`
+	NoFindingsPatterns              []string `json:"no_findings_patterns,omitempty"`
+	ReplyFooter                     string   `json:"reply_footer"`
+	PRFooter                        string   `json:"pr_footer"`
 
 	AIReviewerAliases   map[string][]string `json:"ai_reviewer_aliases,omitempty"`
 	AIReviewerCheckRuns bool                `json:"ai_reviewer_check_runs,omitempty"`
@@ -407,25 +408,26 @@ func (footer *ReplyFooter) UnmarshalJSON(data []byte) error {
 }
 
 type PartialReviewSettings struct {
-	ReadyRequires              *string      `json:"ready_requires,omitempty"`
-	PromoteDrafts              *string      `json:"promote_drafts,omitempty"`
-	PromotionFailures          *string      `json:"promotion_failures,omitempty"`
-	Resolve                    *string      `json:"resolve,omitempty"`
-	ChangesRequested           *bool        `json:"changes_requested,omitempty"`
-	ApprovalCoversBotSummaries *bool        `json:"approval_covers_bot_summaries,omitempty"`
-	Command                    *string      `json:"command,omitempty"`
-	QuietSeconds               *int         `json:"quiet_seconds,omitempty"`
-	HoldAskAfterSeconds        *int         `json:"hold_ask_after_seconds,omitempty"`
-	Trust                      *string      `json:"trust,omitempty"`
-	Logins                     *[]string    `json:"logins,omitempty"`
-	TrustedBots                *[]string    `json:"trusted_bots,omitempty"`
-	RequiredAIReviewers        *[]string    `json:"required_ai_reviewers,omitempty"`
-	FallbackApprovers          *[]string    `json:"fallback_approvers,omitempty"`
-	ApprovalChecks             *[]string    `json:"approval_checks,omitempty"`
-	CICommandPrefixes          *[]string    `json:"ci_command_prefixes,omitempty"`
-	NoFindingsPatterns         *[]string    `json:"no_findings_patterns,omitempty"`
-	ReplyFooter                *ReplyFooter `json:"reply_footer,omitempty"`
-	PRFooter                   *ReplyFooter `json:"pr_footer,omitempty"`
+	ReadyRequires                   *string      `json:"ready_requires,omitempty"`
+	PromoteDrafts                   *string      `json:"promote_drafts,omitempty"`
+	PromotionFailures               *string      `json:"promotion_failures,omitempty"`
+	PromotionFailureAskAfterSeconds *int         `json:"promotion_failure_ask_after_seconds,omitempty"`
+	Resolve                         *string      `json:"resolve,omitempty"`
+	ChangesRequested                *bool        `json:"changes_requested,omitempty"`
+	ApprovalCoversBotSummaries      *bool        `json:"approval_covers_bot_summaries,omitempty"`
+	Command                         *string      `json:"command,omitempty"`
+	QuietSeconds                    *int         `json:"quiet_seconds,omitempty"`
+	HoldAskAfterSeconds             *int         `json:"hold_ask_after_seconds,omitempty"`
+	Trust                           *string      `json:"trust,omitempty"`
+	Logins                          *[]string    `json:"logins,omitempty"`
+	TrustedBots                     *[]string    `json:"trusted_bots,omitempty"`
+	RequiredAIReviewers             *[]string    `json:"required_ai_reviewers,omitempty"`
+	FallbackApprovers               *[]string    `json:"fallback_approvers,omitempty"`
+	ApprovalChecks                  *[]string    `json:"approval_checks,omitempty"`
+	CICommandPrefixes               *[]string    `json:"ci_command_prefixes,omitempty"`
+	NoFindingsPatterns              *[]string    `json:"no_findings_patterns,omitempty"`
+	ReplyFooter                     *ReplyFooter `json:"reply_footer,omitempty"`
+	PRFooter                        *ReplyFooter `json:"pr_footer,omitempty"`
 
 	AIReviewerAliases   *map[string][]string `json:"ai_reviewer_aliases,omitempty"`
 	AIReviewerCheckRuns *bool                `json:"ai_reviewer_check_runs,omitempty"`
@@ -660,12 +662,19 @@ func (p PartialReviewSettings) MergeWith(settings ReviewSettings, issues *valida
 	}
 	if p.PromotionFailures != nil {
 		switch *p.PromotionFailures {
-		case PromotionFailuresOff, PromotionFailuresRecord:
+		case PromotionFailuresOff, PromotionFailuresRecord, PromotionFailuresAsk:
 			settings.PromotionFailures = *p.PromotionFailures
 		default:
-			if issues.Add(validation.Path(path, "promotion_failures"), fail(CodeInvalid, "review promotion_failures must be off or record")) {
+			if issues.Add(validation.Path(path, "promotion_failures"), fail(CodeInvalid, "review promotion_failures must be off, record or ask")) {
 				return settings
 			}
+		}
+	}
+	if p.PromotionFailureAskAfterSeconds != nil {
+		if seconds := *p.PromotionFailureAskAfterSeconds; seconds >= int(PromotionFailureAskAfterMin/time.Second) && seconds <= int(PromotionFailureAskAfterMax/time.Second) {
+			settings.PromotionFailureAskAfterSeconds = seconds
+		} else if issues.Add(validation.Path(path, "promotion_failure_ask_after"), fail(CodeInvalid, "review promotion_failure_ask_after must be between one minute and seven days")) {
+			return settings
 		}
 	}
 	if p.Resolve != nil {

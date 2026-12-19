@@ -130,6 +130,8 @@ func askMessage(board *url.URL, ask flow.SlackAsk) string {
 		hint = "Merge in GitHub."
 	case ask.Ask == flow.AskReview:
 		hint = "Review on GitHub."
+	case ask.Ask == flow.AskPromotion:
+		hint = "Fix the Metronome App's access or mark the PR ready on GitHub; this ask closes by itself."
 	}
 	subject := "item-level"
 	if ask.SliceID != "" {

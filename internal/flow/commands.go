@@ -1387,6 +1387,9 @@ func (d *decider) resolveFlagWithLink(f *Flag, answer, owner, link string) error
 	if f.Ask == AskReview {
 		return fail(CodeConflict, "review asks close themselves when human review is no longer needed")
 	}
+	if f.Ask == AskPromotion {
+		return fail(CodeConflict, "%s", PromotionAskRefusal)
+	}
 	if f.Ask == AskReply {
 		command := ""
 		if sl := d.s.Slices[f.Subject.ID]; sl != nil {
@@ -2903,6 +2906,7 @@ func (d *decider) tick() {
 				d.closeReplyAsks(sl.ID, holdAsksTurnedOff)
 			}
 		}
+		d.tickPromotionAsk(f)
 		if !f.Closed && !f.ParkedAt.IsZero() && !d.closedFlags[f.ID] && d.s.askBasisMoved(f) {
 			d.markClosed(f.ID)
 			d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: parkedAskSuperseded, Resolution: flagClosedWithoutAnswer})
@@ -2975,7 +2979,7 @@ func (d *decider) raiseFlag(subject Subject, ask AskType, owner, question string
 }
 
 func (d *decider) askTimeout(subject Subject, ask AskType) time.Time {
-	if ask != AskAutoMergeHold && ask != AskReview && ask != AskReply && !d.s.deployWaitsOn(subject) {
+	if ask != AskAutoMergeHold && ask != AskReview && ask != AskReply && ask != AskPromotion && !d.s.deployWaitsOn(subject) {
 		return d.now.Add(d.cfg.AskTimeout)
 	}
 	return time.Time{}

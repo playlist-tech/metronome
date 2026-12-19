@@ -66,13 +66,13 @@ func (s *State) effectiveAnswerer(f *Flag) Answerer {
 	return AnswererWorkstreamRole
 }
 
-// answerRouteRefuses is true for an ask no answer can resolve, however the actor is: merge, review, reply and
-// auto-merge-hold asks close themselves or take their own command, and item-level approvals take plan approval. The
-// answerer field does not govern these. A remote termination hold is not one of them: it is answered, by its own
-// resolvers (AnswererRemoteHoldResolver).
+// answerRouteRefuses is true for an ask no answer can resolve, however the actor is: merge, review, reply,
+// auto-merge-hold and promotion asks close themselves or take their own command, and item-level approvals take
+// plan approval. The answerer field does not govern these. A remote termination hold is not one of them: it is
+// answered, by its own resolvers (AnswererRemoteHoldResolver).
 func answerRouteRefuses(f *Flag) bool {
 	switch f.Ask {
-	case AskMerge, AskReview, AskReply, AskAutoMergeHold:
+	case AskMerge, AskReview, AskReply, AskAutoMergeHold, AskPromotion:
 		return true
 	case AskApprove:
 		if f.Subject.Kind == SubjectItem {

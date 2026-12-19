@@ -1221,6 +1221,7 @@ func (s *State) apply(e Event) error {
 			s.Flags[p.FlagID].DroppedPR = &observation
 		}
 		s.slackAskOwners[p.FlagID] = []slackAskOwner{{person: p.Owner, seq: e.Seq}}
+		s.notePromotionAsk(p)
 		if p.Subject.Kind == SubjectItem && p.Ask == AskDecide {
 			if it := s.Items[p.Subject.ID]; it != nil && it.Status == ItemDeploying && it.Deploy != nil && it.Deploy.failurePending {
 				it.Deploy.Failure, it.Deploy.failurePending = p.FlagID, false

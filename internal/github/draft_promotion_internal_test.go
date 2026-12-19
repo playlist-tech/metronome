@@ -2,10 +2,14 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
@@ -112,5 +116,57 @@ func TestPromoteDraftDedupWithinAndAcrossRounds(t *testing.T) {
 	Poller{Drafts: off}.promoteDraft(context.Background(), sl, snap, flow.ReviewSettings{PromoteDrafts: flow.PromoteDraftsOff}, nil, &PollResult{pollID: "round-5"})
 	if off.histories != 0 || off.marks != 0 {
 		t.Fatalf("off made calls: history %d, mark %d", off.histories, off.marks)
+	}
+}
+
+type clearRecorder struct {
+	bodies [][]byte
+	paths  []string
+}
+
+func (c *clearRecorder) RoundTrip(r *http.Request) (*http.Response, error) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, err
+	}
+	c.paths = append(c.paths, r.URL.Path)
+	c.bodies = append(c.bodies, body)
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}, nil
+}
+
+func TestPromoteDraftNotEligibleClears(t *testing.T) {
+	cases := map[string]func(*flow.Slice){
+		"review hold": func(sl *flow.Slice) { sl.ReviewHold = &flow.ReviewHold{} },
+		"merge ask":   func(sl *flow.Slice) { sl.MergeAsk = &flow.Flag{} },
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			sl, snap := eligibleDraftSlice()
+			sl.PromotionFailure = &flow.PromotionFailure{Repo: "acme/app", Number: 7, Head: "aaa", Path: flow.PromotionFailureMark, Reason: "denied"}
+			sl.PromotionFailureGen = 3
+			change(&sl)
+			promoter := &countingPromoter{}
+			recorder := &clearRecorder{}
+			p := Poller{
+				Client: &api.Client{BaseURL: "http://metronome.test", Actor: "github", HTTP: &http.Client{Transport: recorder}},
+				Drafts: promoter, DraftPromotions: &DraftPromotionTracker{},
+			}
+			res := &PollResult{pollID: "round"}
+			p.promoteDraft(context.Background(), sl, snap, flow.ReviewSettings{PromoteDrafts: flow.PromoteDraftsChecksGreen, PromotionFailures: flow.PromotionFailuresRecord}, nil, res)
+			if promoter.histories != 0 || promoter.marks != 0 {
+				t.Fatalf("history %d, mark %d", promoter.histories, promoter.marks)
+			}
+			if len(recorder.paths) != 1 || recorder.paths[0] != "/v1/github/promotion-failure-cleared" {
+				t.Fatalf("posts %v, errors %v", recorder.paths, res.Errors)
+			}
+			var req flow.ClearPromotionFailureRequest
+			if err := json.Unmarshal(recorder.bodies[0], &req); err != nil {
+				t.Fatal(err)
+			}
+			want := flow.ClearPromotionFailureRequest{SliceID: "I1.1", Repo: "acme/app", Number: 7, Head: "aaa", Gen: 3, Reason: flow.PromotionFailureNotEligible}
+			if req != want {
+				t.Fatalf("clear %+v, want %+v", req, want)
+			}
+		})
 	}
 }

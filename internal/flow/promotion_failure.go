@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +18,11 @@ const (
 
 	PromotionFailuresOff    = "off"
 	PromotionFailuresRecord = "record"
+	PromotionFailuresAsk    = "ask"
+
+	PromotionFailureAskAfterDefault = 15 * time.Minute
+	PromotionFailureAskAfterMin     = time.Minute
+	PromotionFailureAskAfterMax     = 7 * 24 * time.Hour
 
 	PromotionFailureHistory = "history"
 	PromotionFailureMark    = "mark"
@@ -33,6 +39,10 @@ const (
 	PromotionFailureNewHead      = "new head"
 	PromotionFailureLeftPROpen   = "slice left pr_open"
 	PromotionFailureReportingOff = "promotion failure reporting turned off"
+	PromotionFailureAsksOff      = "promotion failure asks turned off"
+	PromotionAskNoFailure        = "no promotion failure recorded"
+
+	PromotionAskRefusal = "promotion asks cannot be answered; fix the Metronome App's access to the repository or mark the PR ready for review by hand, and the ask closes by itself"
 )
 
 var promotionFailureClearReasons = []string{
@@ -48,6 +58,7 @@ type PromotionFailure struct {
 	Path   string    `json:"path"`
 	Reason string    `json:"reason"`
 	Since  time.Time `json:"since"`
+	AskID  string    `json:"ask_id,omitempty"`
 }
 
 type RecordPromotionFailureRequest struct {
@@ -84,6 +95,18 @@ func (s ReviewSettings) PromotionFailureMode() string {
 	return s.PromotionFailures
 }
 
+func (s ReviewSettings) PromotionFailureAskAfter() time.Duration {
+	if s.PromotionFailureAskAfterSeconds == 0 {
+		return PromotionFailureAskAfterDefault
+	}
+	return time.Duration(s.PromotionFailureAskAfterSeconds) * time.Second
+}
+
+func PromotionAskQuestion(f PromotionFailure) string {
+	return fmt.Sprintf("Draft promotion of %s#%d has failed since %s: %s\nFix the Metronome App's access to %s, or mark the PR ready for review by hand. This ask closes by itself once the failure clears.",
+		f.Repo, f.Number, f.Since.UTC().Format(time.RFC3339), f.Reason, f.Repo)
+}
+
 func PromotionFailureReason(text string) string {
 	reason := strings.Join(strings.Fields(githubapp.Redact(text)), " ")
 	if runes := []rune(reason); len(runes) > PromotionFailureReasonLimit {
@@ -109,7 +132,8 @@ func (e *Engine) RecordPromotionFailure(ctx context.Context, actor, requestID st
 		if sl == nil || !sl.onReviewHoldHead(req.Repo, req.Number, req.Head) || sl.PromotionFailureGen != req.Gen {
 			return fail(CodeConflict, "slice %s promotion failure target or generation changed", req.SliceID)
 		}
-		if d.s.Workstreams[sl.Workstream].ReviewSettings().PromotionFailureMode() != PromotionFailuresRecord {
+		mode := d.s.Workstreams[sl.Workstream].ReviewSettings().PromotionFailureMode()
+		if mode != PromotionFailuresRecord && mode != PromotionFailuresAsk {
 			return fail(CodeConflict, "promotion failure reporting is off for workstream %s", sl.Workstream)
 		}
 		if req.Path != PromotionFailureHistory && req.Path != PromotionFailureMark {
@@ -125,6 +149,11 @@ func (e *Engine) RecordPromotionFailure(ctx context.Context, actor, requestID st
 				return nil
 			}
 			record.Since = previous.Since
+			if mode == PromotionFailuresAsk {
+				record.AskID = previous.AskID
+			}
+		} else if previous != nil {
+			d.closePromotionAsk(sl, PromotionFailureNewHead)
 		}
 		d.emit(EvPromotionFailureRecorded, promotionFailureRecorded{SliceID: sl.ID, PromotionFailure: record})
 		return nil
@@ -149,6 +178,7 @@ func (e *Engine) ClearPromotionFailure(ctx context.Context, actor, requestID str
 			return fail(CodeConflict, "slice %s promotion failure target or generation changed", req.SliceID)
 		}
 		d.emit(EvPromotionFailureCleared, req)
+		d.closePromotionAsk(sl, req.Reason)
 		return nil
 	})
 }
@@ -156,6 +186,11 @@ func (e *Engine) ClearPromotionFailure(ctx context.Context, actor, requestID str
 func (d *decider) clearPromotionFailure(sl *Slice, reason string) {
 	f := sl.PromotionFailure
 	d.emit(EvPromotionFailureCleared, ClearPromotionFailureRequest{SliceID: sl.ID, Repo: f.Repo, Number: f.Number, Head: f.Head, Gen: sl.PromotionFailureGen, Reason: reason})
+	d.closePromotionAsk(sl, reason)
+}
+
+func (d *decider) closePromotionAsk(sl *Slice, reason string) {
+	d.closeOpenFlags(Subject{Kind: SubjectSlice, ID: sl.ID}, AskPromotion, reason)
 }
 
 func (d *decider) clearWorkstreamPromotionFailures(workstream string) {
@@ -169,9 +204,12 @@ func (d *decider) clearWorkstreamPromotionFailures(workstream string) {
 func (d *decider) tickPromotionFailures() {
 	for _, sl := range sortedSlices(d.s) {
 		f := sl.PromotionFailure
+		if f == nil {
+			continue
+		}
+		review := d.s.Workstreams[sl.Workstream].ReviewSettings()
 		switch {
-		case f == nil:
-		case d.s.Workstreams[sl.Workstream].ReviewSettings().PromotionFailureMode() == PromotionFailuresOff:
+		case review.PromotionFailureMode() == PromotionFailuresOff:
 			d.clearPromotionFailure(sl, PromotionFailureReportingOff)
 		case sl.Status != SlicePROpen:
 			d.clearPromotionFailure(sl, PromotionFailureLeftPROpen)
@@ -179,7 +217,19 @@ func (d *decider) tickPromotionFailures() {
 			d.clearPromotionFailure(sl, PromotionFailurePRMissing)
 		case sl.PR.HeadSHA != f.Head:
 			d.clearPromotionFailure(sl, PromotionFailureNewHead)
+		case review.PromotionFailureMode() != PromotionFailuresAsk:
+			d.closePromotionAsk(sl, PromotionFailureAsksOff)
+		case f.AskID == "" && sl.PR.ChecksGreen && d.now.Sub(f.Since) >= review.PromotionFailureAskAfter():
+			if item := d.s.Items[sl.ItemID]; item != nil && item.Owner != "" {
+				d.raiseFlag(Subject{Kind: SubjectSlice, ID: sl.ID}, AskPromotion, item.Owner, PromotionAskQuestion(*f))
+			}
 		}
+	}
+}
+
+func (d *decider) tickPromotionAsk(f *Flag) {
+	if sl := d.s.Slices[f.Subject.ID]; !f.Closed && f.Ask == AskPromotion && (sl == nil || sl.PromotionFailure == nil) {
+		d.closeOpenFlags(f.Subject, AskPromotion, PromotionAskNoFailure)
 	}
 }
 
@@ -204,4 +254,10 @@ func (s *State) applyPromotionFailure(e Event) error {
 	sl.PromotionFailure = &record.PromotionFailure
 	sl.PromotionFailureGen++
 	return nil
+}
+
+func (s *State) notePromotionAsk(p flagRaised) {
+	if sl := s.Slices[p.Subject.ID]; p.Ask == AskPromotion && p.Subject.Kind == SubjectSlice && sl != nil && sl.PromotionFailure != nil {
+		sl.PromotionFailure.AskID = p.FlagID
+	}
 }

@@ -148,7 +148,8 @@ Workstreams:
   workstream set NAME --ci-command-prefixes "PREFIX,..." --no-findings-patterns "PHRASE,..."  review comment classification lists
   workstream set NAME --ready-requires checks|complete_activity|no_open_threads
   workstream set NAME --promote-drafts off|checks_green  mark a slice's draft PR ready for review on green checks
-  workstream set NAME --promotion-failures off|record  record a failing draft promotion on the slice
+  workstream set NAME --promotion-failures off|record|ask  record a failing draft promotion on the slice; ask also asks the item owner
+  workstream set NAME --promotion-failure-ask-after DURATION  how long a recorded promotion failure waits before the ask (default 15m)
   workstream set NAME --resolve all|bots|none  which addressed review threads Metronome resolves after replying
   workstream set NAME --reply-footer TEXT    set or clear the review reply footer
   workstream set NAME --pr-footer TEXT       set or clear the PR attribution footer
@@ -2900,7 +2901,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	mergeCounts := map[string]**int{"rework-run-cap": &merge.ReworkRunCap, "rework-budget": &merge.ReworkBudget}
 	mergeCountFlags := map[string]*string{}
 	var landOlderFirst, landBeforeDependents *string
-	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, releaseDeployRetryLimit, releaseDeployAutoRunAgain, releaseManual, planApproval, inherit, readyRequires, promoteDrafts, promotionFailures, resolve *string
+	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, releaseDeployRetryLimit, releaseDeployAutoRunAgain, releaseManual, planApproval, inherit, readyRequires, promoteDrafts, promotionFailures, promotionFailureAskAfter, resolve *string
 	reviewLists := map[string]**[]string{
 		"trusted-bots": &settings.TrustedBots, "required-ai-reviewers": &settings.RequiredAIReviewers, "fallback-approvers": &settings.FallbackApprovers,
 		"approval-checks": &settings.ApprovalChecks, "ci-command-prefixes": &settings.CICommandPrefixes, "no-findings-patterns": &settings.NoFindingsPatterns,
@@ -2974,6 +2975,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		readyRequires = fs.String("ready-requires", "", "")
 		promoteDrafts = fs.String("promote-drafts", "", "")
 		promotionFailures = fs.String("promotion-failures", "", "")
+		promotionFailureAskAfter = fs.String("promotion-failure-ask-after", "", "")
 		resolve = fs.String("resolve", "", "")
 		for name := range reviewLists {
 			fs.String(name, "", "")
@@ -3275,6 +3277,13 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			settings.PromoteDrafts = promoteDrafts
 		} else if f.Name == "promotion-failures" {
 			settings.PromotionFailures = promotionFailures
+		} else if f.Name == "promotion-failure-ask-after" {
+			duration, err := time.ParseDuration(*promotionFailureAskAfter)
+			if err != nil || duration%time.Second != 0 {
+				settingErr = usagef("invalid promotion-failure-ask-after")
+			}
+			seconds := int(duration / time.Second)
+			settings.PromotionFailureAskAfterSeconds = &seconds
 		} else if f.Name == "resolve" {
 			settings.Resolve = resolve
 		} else if target := reviewLists[f.Name]; target != nil {
