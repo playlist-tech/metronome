@@ -69,10 +69,19 @@
       "fixes": "A1/A2 and A4-asm use the criterion's 1-based position in the full Criteria list (internal/cli/criteria.go:75-95)",
       "traceability": "pass",
       "grounding": "pass",
-      "review": "pending"
+      "review": "task-4a4d9619 APPROVE; minor: A3-asm workstream-owner fallback cannot record evidence when sign-in is on (only owner/approver/operator); A5 check detail",
+      "result": "pass"
     }
   ],
   "spec_reopened": false,
-  "builders": [],
+  "builders": [
+    {
+      "repo": "playlist-tech/metronome",
+      "task": "task-c3bf3e49",
+      "branch": "code-generator/cg-9d8070bb-metronome",
+      "dependsOn": "",
+      "deadline": "2026-12-22T03:58:20Z"
+    }
+  ],
   "pull_requests": []
 }
