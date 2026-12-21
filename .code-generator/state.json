@@ -1,0 +1,1 @@
+{"request":"cg-cd2964f2","status":"running","ask":"Record a promotion_hold reason when the checks_green poller does not attempt draft promotion (AB#1606145); see spec.md","investigation":{},"questions":[],"answers":null,"assumptions":[],"spec_rounds":0,"spec_tests":[],"spec_reopened":false,"builders":[],"pull_requests":[]}
