@@ -1,1 +1,40 @@
-{"request":"cg-0aec2ad0","status":"running","ask":"Record why the poller holds a pr_open draft from promotion under promote_drafts: checks_green with promotion_failures record|ask; show in status and board JSON; dedup events; docs; tests. Repo playlist-tech/metronome off main 32f06e5, AB#1606145, draft PR.","investigation":{},"questions":[],"answers":null,"assumptions":[],"spec_rounds":0,"spec_tests":[],"spec_reopened":false,"builders":[],"pull_requests":[]}
+{
+ "request": "cg-0aec2ad0",
+ "status": "running",
+ "ask": "Record why the poller holds a pr_open draft from promotion under promote_drafts: checks_green with promotion_failures record|ask; show in status and board JSON; dedup events; docs; tests. Repo playlist-tech/metronome off main 32f06e5, AB#1606145, draft PR.",
+ "investigation": {
+  "repo": "playlist-tech/metronome",
+  "default_branch": "main",
+  "base": "32f06e5",
+  "language": "Go (go.mod), board UI under ui/",
+  "ci": "GitHub Actions .github/workflows/ci.yml: test (ubuntu-latest, macos-latest), azure-cli, windows, postgres, helm, browser = 7 jobs; cli-race-macos.yml is scheduled only",
+  "local_checks": "CONTRIBUTING.md 'Before you push': gofmt -l, go build, go vet, go test ./internal/flow ./internal/api ./internal/github ./internal/instance ./internal/clitest/...",
+  "codeowners": "none found",
+  "promotion": "internal/github/draft_promotion.go: draftPromotionEligible :58, draftPromotionWaitsOnChecks :78, promoteDraft :87, recordPromotionFailure, clearPromotionFailure, endPromotionFailure :147, DraftPromotionTracker.begin :25",
+  "follow": "internal/github/poll.go follow :328; promoteDraft call :636 (guarded by ok && open, held == nil); endPromotionFailure :597; early returns :332 :395 :459 :470 :474 :485 :492 :532(endTriageAsk) :594(endReviewHold) :618 :627 :633 (refresh); all error/deferred paths",
+  "flow": "internal/flow/promotion_failure.go events promotion_failure_recorded/cleared, tickPromotionFailures raises promotion ask; state.go:410 slice fields; events.go:511 apply; commands.go:2899 tick; review.go:851 off clears; rename.go:268",
+  "api": "internal/api/server.go:902-906 POST /v1/github/promotion-failure(-cleared)",
+  "status": "internal/cli/criteria.go:209 prints promotion failure line in status",
+  "docs": "docs/configuration.md:750-768, SPEC.md:1994, docs/operations.md:184-204",
+  "tests": "internal/github/draft_promotion_test.go (promoteDraftPoller, newPromotionFailureRig), internal/flow/promotion_failure_test.go, internal/flow/operations_doc_coverage_test.go",
+  "agents_md": "public repo: keep generic, PR template with all headings, one Security Impact box, Decisions/Open questions headings, operations.md for new events"
+ },
+ "questions": [],
+ "answers": null,
+ "assumptions": [
+  "AS1 sibling record promotion_hold rather than reuse of promotion_failure",
+  "AS2 names promotion_hold/promotion_hold_gen, events promotion_hold_recorded/cleared, routes /v1/github/promotion-hold(-cleared)",
+  "AS3 one fixed-phrase reason per first matching condition; dedup like failures",
+  "AS4 error early returns record nothing and are listed; non-error skips (tracker refusal, held ready-for-review if reachable) record a reason",
+  "AS5 clear on attempt / no longer qualifies / settings off",
+  "AS6 status line next to promotion failure line; board via flow.Slice omitempty",
+  "AS7 workstream ready out of scope",
+  "AS8 rename visits new repo field",
+  "AS9 PR body may cite AB#1606145; no Slack links; No security impact unless found otherwise"
+ ],
+ "spec_rounds": 1,
+ "spec_tests": [],
+ "spec_reopened": false,
+ "builders": [],
+ "pull_requests": []
+}
