@@ -150,19 +150,29 @@ func (s *State) pendingSliceReleases(it *Item) []*Slice {
 
 // keepsReleaseSlot reports whether a held slot that a pending slice release or the slice gate needs must survive withdrawing the approval of slice withdrawn.
 func (s *State) keepsReleaseSlot(it *Item, withdrawn string) bool {
+	return s.keepsReleaseSlotUnder(it, withdrawn, true)
+}
+
+// keepsReleaseSlotUnder with early false applies the rule from before release-gated items could land before their
+// dependents, where only a Release slice's merge needs the slot.
+func (s *State) keepsReleaseSlotUnder(it *Item, withdrawn string, early bool) bool {
 	if !it.HoldsRelease {
 		return false
 	}
 	if !it.SliceReleaseSlot && !s.sliceGate(it.Workstream) {
 		return len(s.pendingSliceReleases(it)) > 0
 	}
-	return s.releaseSlotNeeded(it, withdrawn)
+	return s.releaseSlotNeededUnder(it, withdrawn, early)
 }
 
 func (s *State) releaseSlotNeeded(it *Item, skip string) bool {
+	return s.releaseSlotNeededUnder(it, skip, true)
+}
+
+func (s *State) releaseSlotNeededUnder(it *Item, skip string, early bool) bool {
 	required := s.releaseRequired(it)
 	for _, sib := range s.itemSlices(it.ID) {
-		if sib.ID != skip && (sib.ReleasePending || (required && sib.Status == SliceMerged) || (sib.Status == SliceApproved && s.mergeNeedsReleaseSlot(sib, it))) {
+		if sib.ID != skip && (sib.ReleasePending || (required && sib.Status == SliceMerged) || (sib.Status == SliceApproved && (early || sib.Release) && s.mergeNeedsReleaseSlot(sib, it))) {
 			return true
 		}
 	}

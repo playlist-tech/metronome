@@ -1,11 +1,13 @@
 package flow_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/store"
 )
 
 func dependentsHarness(t *testing.T, on bool, tier int, autoTiers []int, after ...[]int) *harness {
@@ -316,4 +318,95 @@ func TestLandBeforeDependentsReleaseGatedEarlyMergeStillReleases(t *testing.T) {
 		t.Fatal(it)
 	}
 	identicalReplay(h, "I1.2")
+}
+
+// withdrawalSlotHarness holds a release-gated item with both settings on whose approved I1.2 holds the Release slot.
+func withdrawalSlotHarness(t *testing.T) *harness {
+	t.Helper()
+	h := dependentsHarness(t, true, 2, []int{}, nil, nil, []int{2})
+	h.setSliceGate(true)
+	h.approveNext("I1.1", 11)
+	h.approveNext("I1.2", 12)
+	if it := h.item("I1"); !it.HoldsRelease || !it.SliceReleaseSlot {
+		t.Fatal(it)
+	}
+	return h
+}
+
+func (h *harness) withdrawApproval(id string, number int) {
+	h.t.Helper()
+	sl, decision := h.slice(id), "REVIEW_REQUIRED"
+	h.ok(h.eng.PRApprovalWithdrawn(ctx(), "github", "", id, "acme/app", number, sl.PR.HeadSHA, sl.Version, &decision))
+}
+
+// reloadWithFirstSliceAfterSecond rewrites the log so I1.1 waits on I1.2, leaving I1.2 landing ahead once I1.1 loses its approval.
+func (h *harness) reloadWithFirstSliceAfterSecond() {
+	h.t.Helper()
+	events, err := h.store.Load(ctx())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for i := range events {
+		if events[i].Type != flow.EvPlanProposed {
+			continue
+		}
+		var data map[string]any
+		if err := json.Unmarshal(events[i].Data, &data); err != nil {
+			h.t.Fatal(err)
+		}
+		data["slices"].([]any)[0].(map[string]any)["after"] = []int{2}
+		events[i].Data, _ = json.Marshal(data)
+	}
+	h.store = store.NewMemory()
+	if _, err := h.store.Append(ctx(), events); err != nil {
+		h.t.Fatal(err)
+	}
+	h.eng = h.reload()
+}
+
+func TestLandBeforeDependentsOldWithdrawalReplaysRecordedReleaseSlot(t *testing.T) {
+	h := withdrawalSlotHarness(t)
+	h.withdrawApproval("I1.1", 11)
+	h.reloadWithFirstSliceAfterSecond()
+	if it := h.item("I1"); it.HoldsRelease || it.SliceReleaseSlot {
+		t.Fatalf("old withdrawal replayed a different Release slot holder: holds_release=%v slice_release_slot=%v", it.HoldsRelease, it.SliceReleaseSlot)
+	}
+}
+
+func TestLandBeforeDependentsWithdrawalRecordsKeptReleaseSlot(t *testing.T) {
+	h := withdrawalSlotHarness(t)
+	h.reloadWithFirstSliceAfterSecond()
+	h.withdrawApproval("I1.1", 11)
+	if it := h.item("I1"); !it.HoldsRelease || !it.SliceReleaseSlot || h.releaseUsage() != 1 {
+		t.Fatal(it, h.usage())
+	}
+	events, err := h.store.Load(ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := ""
+	for _, e := range events {
+		if e.Type == flow.EvApprovalWithdrawn {
+			last = string(e.Data)
+		}
+	}
+	if !strings.Contains(last, `"keeps_release_slot":true`) {
+		t.Fatalf("withdrawal did not record the kept Release slot: %s", last)
+	}
+	identicalReplay(h, "I1.1")
+}
+
+func TestLandBeforeDependentsWithdrawalOmitsReleaseSlotWhenRulesAgree(t *testing.T) {
+	h := withdrawalSlotHarness(t)
+	h.withdrawApproval("I1.1", 11)
+	events, err := h.store.Load(ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		if e.Type == flow.EvApprovalWithdrawn && strings.Contains(string(e.Data), "keeps_release_slot") {
+			t.Fatalf("withdrawal recorded a decision the old rule already makes: %s", e.Data)
+		}
+	}
+	identicalReplay(h, "I1.1")
 }

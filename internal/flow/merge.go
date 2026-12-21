@@ -709,10 +709,22 @@ func (d *decider) withdrawApproval(sl *Slice, headSHA string, prior ...string) {
 	if sha == "" && len(prior) > 0 {
 		sha = prior[0]
 	}
-	d.emit(EvApprovalWithdrawn, approvalWithdrawn{SliceID: sl.ID, WithdrawnSHA: sha, HeadSHA: headSHA, ClearApproved: sl.keptApproval.Standing})
+	d.emitApprovalWithdrawn(sl, approvalWithdrawn{SliceID: sl.ID, WithdrawnSHA: sha, HeadSHA: headSHA, ClearApproved: sl.keptApproval.Standing})
 	if releasing {
 		d.fillReleaseSlot(sl.Workstream)
 	}
+}
+
+// emitApprovalWithdrawn records a kept Release slot only where the earlier rule, which replays the event without it, would free it.
+func (d *decider) emitApprovalWithdrawn(sl *Slice, p approvalWithdrawn) {
+	it, status := d.s.Items[sl.ItemID], sl.Status
+	// Judge the slot as applying the event does, after the slice leaves approved.
+	if status == SliceApproved {
+		sl.Status = SlicePROpen
+	}
+	p.KeepsReleaseSlot = d.s.keepsReleaseSlot(it, sl.ID) && !d.s.keepsReleaseSlotUnder(it, sl.ID, false)
+	sl.Status = status
+	d.emit(EvApprovalWithdrawn, p)
 }
 
 func (s MergeSettings) clone() MergeSettings {
