@@ -32,8 +32,16 @@
   "AS8 rename visits new repo field",
   "AS9 PR body may cite AB#1606145; no Slack links; No security impact unless found otherwise"
  ],
- "spec_rounds": 1,
- "spec_tests": [],
+ "spec_rounds": 2,
+ "spec_tests": [
+  {
+   "round": 1,
+   "traceability": "pass: R1-R10 each have >=1 check; A1-A12 name a requirement and playlist-tech/metronome",
+   "grounding": "pass: draft_promotion.go:25/58/78/87/147, poll.go:328/597/636 and returns, promotion_failure.go, state.go:410, events.go:511, commands.go:2899, review.go:851, rename.go:268, server.go:902-906, criteria.go:209, readiness.go:17, operations_doc_coverage_test.go TestOperationsDocCoversEventTypes, TestPromotionFailureOffUnchanged, TestPromoteDraftOffMatchesNoPromoter, ci.yml jobs test/azure-cli/windows/postgres/helm/browser all found at main",
+   "review": "task-c434e5e4 CHANGES_REQUESTED: (blocking) convert-to-draft path lacks own reason and tracker refusal would be mislabelled; (blocking) non-error follow-path returns untested incl. duplicate merge-hold ok=false and held!=nil; (minor) Drafts==nil; (minor) A7 too strict on added testdata",
+   "result": "fail; fixed in AS4/AS5/R1/A3/A7 for round 2"
+  }
+ ],
  "spec_reopened": false,
  "builders": [],
  "pull_requests": []
