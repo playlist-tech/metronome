@@ -1,6 +1,6 @@
 {
   "request": "cg-9d8070bb",
-  "status": "waiting",
+  "status": "running",
   "ask": "Gap 1 of PBI AB#1607414 / Task AB#1607415 in playlist-tech/metronome from main@32f06e5: Slack ask to the item owner when a releasing item stalls on missing criterion evidence; closes when MissingEvidence() is empty, re-raises on removal while releasing; readiness/flow-health case; SPEC.md 2.6 and docs/review.md; tests for raised/closed/re-raised/none. Verify the premise and agree on the trigger before coding.",
   "investigation": {
     "playlist-tech/metronome": {
@@ -30,13 +30,31 @@
     "Re-raise on removal. Nothing on `main` can remove evidence while an item is `releasing`. `applyCriterionEvidence` only replaces a record, blank evidence is refused, and item criteria can be revised only while `executing` or in `planning` (criteria.go:84). If the ask follows the condition, a re-raise will happen whenever the condition comes back, but no public command can produce that in `releasing`. For the fourth test I have two options: (a) drive it through a test-only state change, or (b) drop it and document that the case cannot be reached. Adding an evidence-removal command would be new scope that I would not take on. Which do you want?",
     "Board signal. My plan is a new readiness case, kind `release_evidence_missing` with status `problem`. It names the item owner, its approver and an operator as able to act, and its recovery lists one evidence command per missing criterion. It would not be a new flow-health check, because that would add a setting and an alert path. It would also stop `no_release_path` (manual) for the same item from giving \"merge the pull request\" as the recovery. Is a readiness case enough, or do you want a flow-health check that can alert?"
   ],
-  "answers": null,
+  "answers": [
+    "1. Trigger: agreed. Derive the ask from the condition (item releasing, holds its slot, at least one slice neither merged nor dropped, MissingEvidence() not empty), checked after every event. No ask once every slice has merged or been dropped.",
+    "2. Re-raise on removal: (b). Drop the fourth test and add no code for removal, since nothing can produce it. Keep the ask a pure function of the condition, so it re-opens by itself if the condition ever recurs. Mention in the PR body that removal is unreachable today.",
+    "3. Board signal: the new release_evidence_missing readiness case is enough. No flow-health alert, because the ask is the signal. Use the real command (metronome criteria evidence ...) in the ask and the recovery. Leave the no_release_path recovery text alone unless that same case fires for this state, and then fix only what is wrong for it."
+  ],
   "assumptions": [
     "The ask's command uses the real CLI, 'metronome criteria evidence ITEM --criterion \"TEXT\" --evidence LINK --source SOURCE', because 'metronome evidence record' does not exist.",
-    "The ask goes to the item owner, falling back to the approver, the same way the merge ask picks its owner."
+    "The ask goes to the item owner, falling back to the approver, the same way the merge ask picks its owner.",
+    "Ask type is a new 'release_evidence' on the item subject, modelled on the promotion ask: no timeout, answer routes refuse it, closes by itself.",
+    "Owner falls back item owner -> approver -> lowest workstream owner; with none, no ask is raised.",
+    "Commands use --number N (1-based) with the criterion text shown beside it, avoiding shell quoting.",
+    "When the set of missing criteria changes while the condition holds, the open ask is closed and a new one raised listing the current set.",
+    "Reconcile runs against committed state: post-commit follow-up decider in commitThenAutoStart plus the tick flag loop.",
+    "no_release_path cannot fire while the item-subject ask is open (releaseUnclaimable); its manual recovery text is fixed only for the no-owner case where it does fire for this state.",
+    "UI kind label/type and self-closing ask handling are updated and the embedded bundle rebuilt; docs/configuration.md and docs/operations.md are updated alongside SPEC.md and docs/review.md."
   ],
-  "spec_rounds": 0,
-  "spec_tests": [],
+  "spec_rounds": 1,
+  "spec_tests": [
+    {
+      "round": 1,
+      "traceability": "pass: R1-R7 each map to A1-A7; every check names playlist-tech/metronome",
+      "grounding": "pass: evidence.go:82,104; merge.go:632; commands.go:1381-1392,2678,2735,2739,2909,2977-2986; slice_drop.go:140; readiness.go:13,175,243,315,365; plan_auto_start.go:28; answerer.go:73-76; slack_asks.go:173; state.go:56-60; criteria.go:84; internal/cli/criteria.go:28; internal/cli/mcp_inbox.go:59; internal/cli/mcp_write.go:611; internal/slack/asks.go:133; ui/src/Readiness.tsx:6; ui/src/api.ts:20; ui/src/derive.ts:109; ui/src/events.ts:153; ui/check-bundle.sh; .github/workflows/ci.yml:151; SPEC.md:343,930; docs/review.md:16; docs/configuration.md:2004; docs/operations.md:191; .github/PULL_REQUEST_TEMPLATE.md; internal/api/board",
+      "review": "pending"
+    }
+  ],
   "spec_reopened": false,
   "builders": [],
   "pull_requests": []
