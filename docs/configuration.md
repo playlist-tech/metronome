@@ -2091,9 +2091,18 @@ Each of the four actions, `create`, `read`, `change` and `archive`, is off by de
 
 Each field, such as `feature_flag.change.environments`, resolves from the workstream's own value, then
 `workstream_defaults.feature_flag`, then off or empty, and `workstream list --json` reports its source. A
-workstream owner or operator sets them with `POST /v1/workstreams/NAME/feature_flag`, for example
-`{"change": {"enabled": true, "at": "release_finished", "environments": ["staging", "production"], "confirm": true}}`, and
-clears one with `metronome workstream set NAME --inherit feature_flag.change.confirm`.
+workstream owner or operator sets them with `metronome workstream set NAME --feature-flag FILE`, where FILE holds a
+JSON object such as
+`{"change": {"enabled": true, "at": "release_finished", "environments": ["staging", "production"], "confirm": true}}`
+(`-` reads it from standard input), and the command then prints every resolved field with its value and source, for
+example `feature_flag.change.at: release_finished (workstream)`. Fields the file omits keep their values, and a body
+the server refuses is printed as the server wrote it, exits non-zero and changes nothing. Over MCP, the read-only
+`get_feature_flag` tool (`workstream`) returns the same fields with their sources, and the `set_feature_flag` tool
+(`workstream`, `create`, `read`, `change`, `archive` and `exposure_wait`, started with `--write`) sets them after the
+person confirms the change in a form. Both ways send the body of `POST /v1/workstreams/NAME/feature_flag`, so they
+are held to the same check: an owner or operator, never a run token. One field goes back to inheriting with
+`metronome workstream set NAME --inherit feature_flag.change.confirm`. `workstream list --json` reports the same
+values and sources.
 
 `feature_flag.exposure_wait` (off by default, a workstream-wide field that resolves and reports its source the same
 way) makes each planned release rollout step wait until the provider reports the step's exposure before its
@@ -2178,9 +2187,10 @@ The request and result a provider command handles, with a worked adapter, are in
 
 ### Three feature flag setups
 
-Each setup is one body for `POST /v1/workstreams/NAME/feature_flag`, sent by a workstream owner or operator after
-the provider is bound as above. An action runs only for an item that has a flag: one its approved plan declares, or
-its rollout's `flag`. An item with neither queues nothing. A `create`, `change` or `archive` in `production` asks
+Each setup is one JSON body, saved to a file for `metronome workstream set NAME --feature-flag FILE` (or given to the
+`set_feature_flag` MCP tool field by field) by a workstream owner or operator after the provider is bound as above.
+Both send it to `POST /v1/workstreams/NAME/feature_flag`, the API underneath. An action runs only for an item that
+has a flag: one its approved plan declares, or its rollout's `flag`. An item with neither queues nothing. A `create`, `change` or `archive` in `production` asks
 the item owner first unless that action sets `confirm` to `false`. The registered command is offered all four
 actions, so a provider that cannot do one answers `unsupported`, and the action is recorded failed.
 `create` and `archive` act on the whole flag rather than one environment, so each setup lists them with a

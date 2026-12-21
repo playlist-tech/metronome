@@ -5435,6 +5435,16 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   through `POST /v1/workstreams/{name}/feature_flag` (run credentials are refused), which writes
   `workstream_feature_flag_set` with the submitted fields; `workstream set NAME --inherit feature_flag.ACTION.FIELD`
   clears one, and is refused when it would leave an action on without `at`.
+- `metronome workstream set NAME --feature-flag FILE` (`-` reads standard input; it cannot be combined with other
+  settings) sends the file's JSON object, unchanged, to that endpoint, so the server's checks and error messages are
+  the only ones, a refused body exits non-zero and changes nothing, and on success it prints each resolved
+  `feature_flag.ACTION.FIELD` and `feature_flag.exposure_wait` value with its source, read from `/v1/workstreams`.
+  The hosted MCP server adds the read-only `get_feature_flag` (`workstream`), registered whether or not `--write` is
+  on, which returns those fields as `{field, value, source}`, and `set_feature_flag` (`workstream` and the optional
+  `create`, `read`, `change`, `archive` and `exposure_wait` fields), registered only with `--write` and committed only
+  after the person confirms in a form (a client that cannot show one is pointed to the CLI command). `set_feature_flag`
+  posts to the same endpoint and adds no permission check of its own: the owner-or-operator check and the refusal of
+  run credentials are the endpoint's, and it writes the same `workstream_feature_flag_set` event.
 - Cleanup rule: every flag Metronome creates files a cleanup item, and a workstream that turns on `create` cannot
   turn that off; see [feature_flag cleanup lifecycle](#feature_flag-cleanup-lifecycle).
 - Gating: before a provider is called, an action is refused when the workstream binds no provider (or its

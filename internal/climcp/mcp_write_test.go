@@ -30,7 +30,7 @@ func TestMCPWriteToolSurface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	confirmed := []string{"add_collaborator", "remove_collaborator", "add_dispatcher", "set_dispatcher", "remove_dispatcher", "pause_dispatcher", "resume_dispatcher", "add_publisher", "set_publisher", "remove_publisher", "pause_publisher", "resume_publisher", "add_rule", "answer_ask", "approve_plan", "ask_question", "assign_runner", "change_owner",
+	confirmed := []string{"add_collaborator", "remove_collaborator", "add_dispatcher", "set_dispatcher", "set_feature_flag", "remove_dispatcher", "pause_dispatcher", "resume_dispatcher", "add_publisher", "set_publisher", "remove_publisher", "pause_publisher", "resume_publisher", "add_rule", "answer_ask", "approve_plan", "ask_question", "assign_runner", "change_owner",
 		"confirm_proposal", "copy_rule", "decline_proposal", "drop_plan", "drop_slice", "finish_release", "fix_deploy", "fix_forward_release", "hand_off", "merge_pr",
 		"propose_action", "record_deploy", "remove_rule", "revise_criteria", "send_back_plan", "share_rule", "sign_off_release", "start_plan",
 		"take_back_handoff", "unassign_runner", "unshare_rule", "withdraw_proposal", "set_intentional_wait", "clear_intentional_wait"}
@@ -63,7 +63,7 @@ func TestMCPWriteToolSurface(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	want := append([]string{"ask_human", "decide_refine", "dispatcher_status", "drop_work", "get_brief", "get_item", "list_collaborators", "list_dispatchers", "list_publishers", "list_runners", "list_work", "my_inbox", "next_work", "propose_plan", "renew", "report", "submit_work"}, confirmed...)
+	want := append([]string{"ask_human", "decide_refine", "dispatcher_status", "drop_work", "get_brief", "get_feature_flag", "get_item", "list_collaborators", "list_dispatchers", "list_publishers", "list_runners", "list_work", "my_inbox", "next_work", "propose_plan", "renew", "report", "submit_work"}, confirmed...)
 	want = append(want, readOnly...)
 	slices.Sort(want)
 	if !slices.Equal(got, want) || peer.Close() != 0 {

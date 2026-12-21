@@ -137,6 +137,7 @@ Workstreams:
   workstream set NAME --release-deploy-auto-run-again true|false  accept a deploy watcher's run-again recommendation once per build (default false)
   workstream set NAME --release-manual true|false  declare that a person finishes releases with release-done (default false)
   workstream set NAME --inherit FIELD,...  clear workstream overrides
+  workstream set NAME --feature-flag FILE  set feature_flag settings from a JSON file (- reads stdin) and show them
   workstream set NAME --plan-approval always|never|human-from-tier:N  set the plan gate
   workstream set NAME --changes-requested on|off --fix-command TEXT --quiet-period 10m --trust auto|all|write|approvers|LOGIN,... --trusted-bots LOGIN,...
   workstream set NAME --approval-covers-bot-summaries on|off
@@ -2901,7 +2902,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	mergeCounts := map[string]**int{"rework-run-cap": &merge.ReworkRunCap, "rework-budget": &merge.ReworkBudget}
 	mergeCountFlags := map[string]*string{}
 	var landOlderFirst, landBeforeDependents *string
-	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, releaseDeployRetryLimit, releaseDeployAutoRunAgain, releaseManual, planApproval, inherit, readyRequires, promoteDrafts, promotionFailures, promotionFailureAskAfter, resolve *string
+	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, releaseDeployRetryLimit, releaseDeployAutoRunAgain, releaseManual, planApproval, inherit, featureFlag, readyRequires, promoteDrafts, promotionFailures, promotionFailureAskAfter, resolve *string
 	reviewLists := map[string]**[]string{
 		"trusted-bots": &settings.TrustedBots, "required-ai-reviewers": &settings.RequiredAIReviewers, "fallback-approvers": &settings.FallbackApprovers,
 		"approval-checks": &settings.ApprovalChecks, "ci-command-prefixes": &settings.CICommandPrefixes, "no-findings-patterns": &settings.NoFindingsPatterns,
@@ -2912,6 +2913,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		landOlderFirst = fs.String("land-older-first", "", "")
 		landBeforeDependents = fs.String("land-before-dependents", "", "")
 		inherit = fs.String("inherit", "", "")
+		featureFlag = fs.String("feature-flag", "", "")
 		releaseTiers = fs.String("release-claim-tiers", "", "")
 		releaseSliceGate = fs.String("release-slice-gate", "", "")
 		releaseDeploy = fs.String("release-deploy", "", "")
@@ -2995,6 +2997,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	}
 	if sub == "set" {
 		reposSet, groupsSet, planGateSet, inheritSet, ownerOnClaimSet, planAutoStartSet, rankConfirmSet := false, false, false, false, false, false, false
+		featureFlagSet := false
 		stagesSet, stageSkipsSet, refineConfirmSet, notifySet := false, false, false, false
 		flowHealthFlags := 0
 		branchCheckFlags := 0
@@ -3031,6 +3034,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			}
 			planGateSet = planGateSet || f.Name == "plan-approval"
 			inheritSet = inheritSet || f.Name == "inherit"
+			featureFlagSet = featureFlagSet || f.Name == "feature-flag"
 			ownerOnClaimSet = ownerOnClaimSet || f.Name == "owner-on-claim"
 			planAutoStartSet = planAutoStartSet || f.Name == "plan-auto-start"
 			rankConfirmSet = rankConfirmSet || f.Name == "rank-confirm-above"
@@ -3102,6 +3106,12 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 				}
 			}
 			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/inherit", api.InheritRequest{Fields: fields})
+		}
+		if featureFlagSet {
+			if fs.NFlag() != 1 {
+				return usagef("--feature-flag cannot be combined with other settings")
+			}
+			return a.setFeatureFlag(ctx, fs.Arg(0), *featureFlag)
 		}
 		if planGateSet {
 			if fs.NFlag() != 1 {
