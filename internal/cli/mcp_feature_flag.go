@@ -86,6 +86,16 @@ func prepareSetFeatureFlag(ctx context.Context, client api.Client, _ string, inp
 	if view.Archived {
 		return confirmation[featureFlagPin]{}, &flow.Error{Code: flow.CodeConflict, Message: "workstream is archived"}
 	}
+	// The same validation the server runs at commit, over the resolved settings the view carries. The workstream's own
+	// exposure_wait is known from the source of the resolved value. What can only be checked at commit is the
+	// caller's e.manage permission, and anything that changed between this read and the commit.
+	var ownWait *bool
+	if view.Sources["feature_flag.exposure_wait"] == "workstream" {
+		ownWait = &view.FeatureFlag.ExposureWait
+	}
+	if _, err := view.FeatureFlag.ApplyPartial(settings, ownWait); err != nil {
+		return confirmation[featureFlagPin]{}, err
+	}
 	var text strings.Builder
 	fmt.Fprintf(&text, "set feature_flag settings in workstream %q?\nChange: %s\nCurrent values:\n", input.Workstream, body)
 	writeFeatureFlagFields(&text, view)
@@ -101,10 +111,9 @@ func commitSetFeatureFlag(ctx context.Context, client api.Client, _ string, pin 
 	if len(result.Events) != 0 {
 		output["status"] = "updated"
 	}
-	view, err := fetchWorkstream(ctx, &client, pin.Workstream)
-	if err != nil {
-		return nil, err
+	// The write is committed: a failed read-back must not make it look failed, so the resolved values are just left out.
+	if view, err := fetchWorkstream(ctx, &client, pin.Workstream); err == nil {
+		output["feature_flag"] = featureFlagFields(view)
 	}
-	output["feature_flag"] = featureFlagFields(view)
 	return output, nil
 }

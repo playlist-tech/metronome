@@ -181,28 +181,39 @@ type featureFlagSettingsSet struct {
 
 func (e *Engine) SetFeatureFlagSettings(ctx context.Context, actor, requestID, workstream string, partial PartialFeatureFlagSettings) (Result, error) {
 	return e.manage(ctx, actor, requestID, workstream, func(d *decider, ws *Workstream) error {
-		if _, err := partial.Check(); err != nil {
-			return err
-		}
 		before := ws.FeatureFlagSettings()
-		settings := resolveSettings(featureFlagFields, before, partial)
-		if err := settings.validateActions(); err != nil {
+		settings, err := before.ApplyPartial(partial, ws.OwnFeatureFlag.ExposureWait)
+		if err != nil {
 			return err
-		}
-		ownWait := ws.OwnFeatureFlag.ExposureWait
-		if partial.ExposureWait != nil {
-			ownWait = partial.ExposureWait
-		}
-		if ownWait != nil && *ownWait {
-			if refusal := settings.exposureWaitRefusal(); refusal != "" {
-				return fail(CodeInvalid, "%s", refusal)
-			}
 		}
 		if own, changed := settingsUpdate(featureFlagFields, ws.OwnFeatureFlag, partial, before, settings); changed {
 			d.emit(EvWorkstreamFeatureFlagSet, featureFlagSettingsSet{Workstream: workstream, Settings: settings, Own: own})
 		}
 		return nil
 	})
+}
+
+// ApplyPartial is the settings that result from layering partial over s, refused with the error the server gives when
+// they are not valid together. ownWait is the exposure_wait the workstream sets itself, nil when it inherits it: the
+// exposure_wait precondition is only enforced when the workstream's own value is on. It reads nothing but its
+// arguments, so a caller holding the resolved settings can run the same validation SetFeatureFlagSettings runs.
+func (s FeatureFlagSettings) ApplyPartial(partial PartialFeatureFlagSettings, ownWait *bool) (FeatureFlagSettings, error) {
+	if _, err := partial.Check(); err != nil {
+		return s, err
+	}
+	settings := resolveSettings(featureFlagFields, s, partial)
+	if err := settings.validateActions(); err != nil {
+		return s, err
+	}
+	if partial.ExposureWait != nil {
+		ownWait = partial.ExposureWait
+	}
+	if ownWait != nil && *ownWait {
+		if refusal := settings.exposureWaitRefusal(); refusal != "" {
+			return s, fail(CodeInvalid, "%s", refusal)
+		}
+	}
+	return settings, nil
 }
 
 func (ws *Workstream) featureFlagPublisher() *StoredPublisher {

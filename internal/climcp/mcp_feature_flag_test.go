@@ -3,6 +3,7 @@ package climcp_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"reflect"
 	"strings"
@@ -228,5 +229,71 @@ func TestMCPSetFeatureFlagOperatorAndEmptyInput(t *testing.T) {
 	peer.OK("set_feature_flag", map[string]any{"workstream": "default", "change": map[string]any{"enabled": true, "at": "release_finished", "environments": []string{"staging"}}}, &output)
 	if output["status"] != "updated" || engine.LastSeq() != before+1 {
 		t.Fatal(output)
+	}
+}
+
+func TestMCPSetFeatureFlagRefusesWhatTheServerRefusesBeforeTheForm(t *testing.T) {
+	for name, tc := range map[string]struct {
+		input map[string]any
+		want  string
+	}{
+		"bad at":                     {map[string]any{"read": map[string]any{"at": "backlog"}}, "feature_flag read at must be one of"},
+		"enabled without at":         {map[string]any{"read": map[string]any{"enabled": true}}, "feature_flag read is on and needs at"},
+		"bad environment":            {map[string]any{"read": map[string]any{"environments": []string{"Not Valid"}}}, "environment"},
+		"exposure wait precondition": {map[string]any{"exposure_wait": true}, "exposure_wait needs read on"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, engine := clienv.NewDispatcherEnv(t)
+			var forms, posts atomic.Int32
+			transport := env.HTTP.Transport
+			env.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodPost {
+					posts.Add(1)
+				}
+				return transport.RoundTrip(req)
+			})
+			options := clienv.ConfirmingClient(t, func(*mcp.ElicitRequest) { forms.Add(1) }, nil)
+			peer := clienv.StartMCPWith(t, env.Deps(), options, clienv.MCPArgs("pat", "--write")...)
+			before := engine.LastSeq()
+			tc.input["workstream"] = "default"
+			result, err := peer.Session.CallTool(t.Context(), &mcp.CallToolParams{Name: "set_feature_flag", Arguments: tc.input})
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := ""
+			if len(result.Content) == 1 {
+				text = result.Content[0].(*mcp.TextContent).Text
+			}
+			if !result.IsError || !strings.Contains(text, tc.want) || forms.Load() != 0 || posts.Load() != 0 || engine.LastSeq() != before {
+				t.Fatalf("%s (forms %d, posts %d, events %d)", text, forms.Load(), posts.Load(), engine.LastSeq()-before)
+			}
+		})
+	}
+}
+
+func TestMCPSetFeatureFlagReportsACommittedWriteWhenTheReadBackFails(t *testing.T) {
+	env, engine := clienv.NewDispatcherEnv(t)
+	var posted atomic.Bool
+	transport := env.HTTP.Transport
+	env.HTTP.Transport = clienv.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodGet && posted.Load() {
+			return nil, errors.New("read-back unavailable")
+		}
+		resp, err := transport.RoundTrip(req)
+		if req.Method == http.MethodPost && err == nil {
+			posted.Store(true)
+		}
+		return resp, err
+	})
+	options := clienv.ConfirmingClient(t, nil, nil)
+	peer := clienv.StartMCPWith(t, env.Deps(), options, clienv.MCPArgs("pat", "--write")...)
+	before := engine.LastSeq()
+	result, err := peer.Session.CallTool(t.Context(), &mcp.CallToolParams{Name: "set_feature_flag", Arguments: map[string]any{"workstream": "default", "change": map[string]any{"enabled": true, "at": "release_finished", "environments": []string{"staging"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, _ := result.StructuredContent.(map[string]any)
+	if result.IsError || !posted.Load() || output["status"] != "updated" || output["changed"] != true || output["feature_flag"] != nil || engine.LastSeq() != before+1 {
+		t.Fatalf("%+v (posted %v, events %d)", result, posted.Load(), engine.LastSeq()-before)
 	}
 }
