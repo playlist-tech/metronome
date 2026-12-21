@@ -410,3 +410,38 @@ func TestLandBeforeDependentsWithdrawalOmitsReleaseSlotWhenRulesAgree(t *testing
 	}
 	identicalReplay(h, "I1.1")
 }
+
+func TestLandBeforeDependentsWithdrawalFreesReleaseSlotForWaitingItem(t *testing.T) {
+	for name, withdraw := range map[string]func(h *harness){
+		"review required": func(h *harness) { h.withdrawApproval("I1.1", 11) },
+		"new head":        func(h *harness) { h.ok(h.eng.PROpened(ctx(), "github", "", "I1.1", "acme/app", 11, "head-I1.1-next")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, func(c *flow.Config) { c.ApprovalVerifier = approvalVerifierFunc(verifiedApproval) })
+			h.backlog(2)
+			h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialLimits{Release: intp(1)}))
+			h.ok(h.eng.SetMergeSettings(ctx(), "operator", "", "default", flow.PartialMergeSettings{AutoTiers: new([]int{}), LandBeforeDependents: new(true)}))
+			h.setSliceGate(true)
+			h.planGated("I1", 2, []flow.SliceSpec{
+				{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}},
+				{Title: "slice 2", Repo: "acme/app", Approvers: []string{"rev"}},
+				{Title: "slice 3", Repo: "acme/app", Approvers: []string{"rev"}, After: []int{2}},
+			})
+			h.approveNext("I1.1", 11)
+			h.approveNext("I1.2", 12)
+			h.planGated("I2", 2, []flow.SliceSpec{{Title: "other", Repo: "acme/app", Approvers: []string{"rev"}}})
+			h.approveNext("I2.1", 21)
+			if it := h.item("I1"); !it.HoldsRelease || h.item("I2").HoldsRelease || h.releaseUsage() != 1 {
+				t.Fatal(it, h.item("I2"), h.usage())
+			}
+			withdraw(h)
+			if it := h.item("I1"); it.HoldsRelease || it.SliceReleaseSlot {
+				t.Fatalf("I1 kept the Release slot: holds_release=%v slice_release_slot=%v", it.HoldsRelease, it.SliceReleaseSlot)
+			}
+			if it := h.item("I2"); !it.HoldsRelease || h.releaseUsage() != 1 {
+				t.Fatalf("waiting I2 did not take the freed Release slot: holds_release=%v usage=%+v", it.HoldsRelease, h.usage())
+			}
+			identicalReplay(h, "I1.1")
+		})
+	}
+}
