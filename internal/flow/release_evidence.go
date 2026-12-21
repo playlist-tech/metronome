@@ -91,10 +91,13 @@ func (e *Engine) reconcileReleaseEvidenceLocked(ctx context.Context, now time.Ti
 // reconcileReleaseEvidence runs on committed state: a decider's own state does not yet include its events.
 func (d *decider) reconcileReleaseEvidence() {
 	open := map[string][]*Flag{}
-	for _, f := range sortedFlags(d.s) {
+	for _, f := range d.s.Flags {
 		if !f.Closed && !f.withdrawn && f.Ask == AskReleaseEvidence && f.Subject.Kind == SubjectItem {
 			open[f.Subject.ID] = append(open[f.Subject.ID], f)
 		}
+	}
+	for _, flags := range open {
+		slices.SortFunc(flags, func(a, b *Flag) int { return cmpFlagIDs(a.ID, b.ID) })
 	}
 	var items []*Item
 	for _, it := range d.s.Items {
@@ -102,15 +105,7 @@ func (d *decider) reconcileReleaseEvidence() {
 			items = append(items, it)
 		}
 	}
-	slices.SortFunc(items, func(a, b *Item) int {
-		if flagIDLess(a.ID, b.ID) {
-			return -1
-		}
-		if flagIDLess(b.ID, a.ID) {
-			return 1
-		}
-		return 0
-	})
+	slices.SortFunc(items, func(a, b *Item) int { return cmpFlagIDs(a.ID, b.ID) })
 	for _, it := range items {
 		var owner, question string
 		stalled := d.s.releaseEvidenceStalled(it)
@@ -142,4 +137,14 @@ func (d *decider) reconcileReleaseEvidence() {
 			d.raiseFlag(Subject{Kind: SubjectItem, ID: it.ID}, AskReleaseEvidence, owner, question)
 		}
 	}
+}
+
+func cmpFlagIDs(a, b string) int {
+	if flagIDLess(a, b) {
+		return -1
+	}
+	if flagIDLess(b, a) {
+		return 1
+	}
+	return 0
 }
