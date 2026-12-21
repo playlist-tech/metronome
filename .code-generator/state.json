@@ -30,9 +30,10 @@
   "AS6 status line next to promotion failure line; board via flow.Slice omitempty",
   "AS7 workstream ready out of scope",
   "AS8 rename visits new repo field",
-  "AS9 PR body may cite AB#1606145; no Slack links; No security impact unless found otherwise"
+  "AS9 PR body may cite AB#1606145; no Slack links; No security impact unless found otherwise",
+  "AS2a hold stores the live head; head change while held replaces the record with one recorded event"
  ],
- "spec_rounds": 2,
+ "spec_rounds": 3,
  "spec_tests": [
   {
    "round": 1,
@@ -40,6 +41,13 @@
    "grounding": "pass: draft_promotion.go:25/58/78/87/147, poll.go:328/597/636 and returns, promotion_failure.go, state.go:410, events.go:511, commands.go:2899, review.go:851, rename.go:268, server.go:902-906, criteria.go:209, readiness.go:17, operations_doc_coverage_test.go TestOperationsDocCoversEventTypes, TestPromotionFailureOffUnchanged, TestPromoteDraftOffMatchesNoPromoter, ci.yml jobs test/azure-cli/windows/postgres/helm/browser all found at main",
    "review": "task-c434e5e4 CHANGES_REQUESTED: (blocking) convert-to-draft path lacks own reason and tracker refusal would be mislabelled; (blocking) non-error follow-path returns untested incl. duplicate merge-hold ok=false and held!=nil; (minor) Drafts==nil; (minor) A7 too strict on added testdata",
    "result": "fail; fixed in AS4/AS5/R1/A3/A7 for round 2"
+  },
+  {
+   "round": 2,
+   "traceability": "pass",
+   "grounding": "pass; added poll_merge_hold.go:288-290, reconcile.go:469-470, poll.go:1232/1256-1258",
+   "review": "task-5dff61e7 CHANGES_REQUESTED: (blocking) duplicate merge-hold ok=false unreachable from follow (verified: only recordMergeHold builds those events); (blocking) head-mismatch reason vs new-head clear churn; (minor) A5 clear timing wording",
+   "result": "fail; fixed: moved merge-hold path to unreachable, AS2a live-head storage and replace-without-clear, A5 dedup check and timing"
   }
  ],
  "spec_reopened": false,
