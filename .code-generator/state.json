@@ -26,7 +26,7 @@
   "assumptions": [
     "See spec.md AS1-AS13"
   ],
-  "spec_rounds": 1,
+  "spec_rounds": 2,
   "spec_tests": [
     {
       "round": 1,
@@ -44,6 +44,24 @@
           "no engine-side off gate",
           "lag noise after promotion",
           "docs/runners.md not listed"
+        ]
+      }
+    },
+    {
+      "round": 2,
+      "fixes": "A5/A6 require named new tests under -v; engine off gate; docs/runners.md; lag noted; head re-record",
+      "traceability": "pass",
+      "grounding": "pass (docs/runners.md:1308 verified)",
+      "review": {
+        "task": "task-7ad5532c",
+        "verdict": "CHANGES_REQUESTED",
+        "blocking": [
+          "AS12/A3 re-record on head change contradicts R3/ask 'again only when the reason changes'"
+        ],
+        "minor": [
+          "engine head check for live-head hold unspecified",
+          "lag suppression optional",
+          "report head + per-job CI results not required"
         ]
       }
     }

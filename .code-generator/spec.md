@@ -84,12 +84,17 @@ box ticked, no Slack links. Report PR, head, the 7 CI jobs and the line count. T
   off-from-the-start event streams are byte-identical. `Engine.RecordPromotionHold` also rejects the request with
   no event when the slice's workstream has mode `off` or `promote_drafts` is not `checks_green`, closing the race
   between the poller's settings read and its post.
-- AS12 (head change): the hold stores the live head; when the live head differs from the record's head the poller
-  re-records the hold (one new `promotion_hold_recorded` with the new head) even if the reason is unchanged, so
-  status and the board never show a stale head.
-- AS13 (lag noise): after a successful `MarkReadyForReview` the key is settled; if the next snapshot still shows
-  the PR as a draft (GitHub lag), `moved back to draft` may be recorded and then cleared a poll later. This is
-  accepted and noted in the PR body; the builder may suppress it for the poll that settled the key.
+- AS12 (head change, follows the ask's "again only when the reason changes"): the hold's `head` is the live head
+  at the poll that recorded the current reason. A live-head change with an unchanged reason emits no event and
+  leaves the record as is; status and the board label it as the head the reason was recorded at (e.g.
+  `... held since <time> at <short head>: <reason>`). `Engine.RecordPromotionHold` checks repo and number against
+  the slice's recorded PR (`sl.MatchesPR`) but does **not** require the head to equal the slice's recorded head,
+  so a `head mismatch` hold is accepted; it does not reuse `onReviewHoldHead`.
+- AS13 (lag after promotion): the tracker remembers whether a key was settled by a successful
+  `MarkReadyForReview` or by a convert-to-draft. For a key settled by a successful mark whose PR still shows as a
+  draft, the poller (mode `record`/`ask` only) calls `DraftHistory`; only a convert-to-draft event records
+  `moved back to draft` (and re-settles the key as converted, so no further calls); no event or an error writes
+  nothing that poll (GitHub lag). A key settled by convert-to-draft records `moved back to draft` directly.
 - AS8: Follow-path early returns that end in tracker/GitHub errors (`cachedSlice` error poll.go:329, PR lookup
   errors ~poll.go:455-470, deferred merge-identity nil/unknown ~poll.go:473-488, `!triageCurrent` poll.go:531,
   `endReviewHold` false poll.go:593, `refresh()` failures before :636, `ok == false` from `recordActions`) cannot
@@ -152,9 +157,11 @@ Single repository; no ordering.
   (AS3) and the live head. `head mismatch` and `live checks not green` are normally masked by `recordActions` +
   `refresh()` (poll.go:592-632); they are covered by a unit test of the reason function and listed in the PR
   body (a poller case only if the builder finds a reachable path). Open triage ask is unreachable (R7).
-- R2 (metronome): Stale-hold fix (AS5): a settled key on an eligible draft records `moved back to draft`,
-  replacing any earlier reason; the `converted` branch records the same; attempted-this-poll writes nothing.
-- R3 (metronome): Events: `promotion_hold_recorded` the first time and again only when the reason changes;
+- R2 (metronome): Stale-hold fix (AS5, AS13): a settled key on an eligible draft records `moved back to draft`,
+  replacing any earlier reason (for a mark-settled key only once `DraftHistory` confirms a convert-to-draft); the
+  `converted` branch records the same; attempted-this-poll writes nothing.
+- R3 (metronome): Events: `promotion_hold_recorded` the first time and again only when the reason changes (a
+  live-head change alone emits nothing, AS12);
   `promotion_hold_cleared` on every AS6 trigger, including a successful promotion, `MarkReadyForReview` failure,
   `DraftHistory` error, `promote_drafts` off, PR not draft/closed/merged/missing, slice leaving `pr_open`, mode
   `off` (tick).
@@ -177,7 +184,8 @@ Single repository; no ordering.
   the PR body, recorded or not and why (AS8).
 - R11 (metronome): Diff measured before first push; over ~400 lines → no push, proposed split. Otherwise one
   draft PR from the template, exactly one Security Impact box ticked, Decisions and Open questions headings, no
-  Slack links, AB#1606145, generic wording.
+  Slack links, AB#1606145, generic wording. The builder's result reports the PR url, its head SHA, the line count,
+  and the conclusion of each of the 7 CI jobs by name.
 
 ## Acceptance checks
 
@@ -194,12 +202,14 @@ Every `go test -run` check below is run with `-v`; each test it names that this 
   `triage ask open`. Written first and shown failing on `main`. Expected: PASS.
 - A2 (R2, metronome, level 1): `go test ./internal/github -run 'TestPromotionHoldMovedBackToDraft'` — (a)
   `fakePromoter{converted: true}` → `moved back to draft`; (b) a hold `review asks open` recorded, then the asks
-  close while the key is settled → reason becomes `moved back to draft` on the next poll (second recorded
-  event), not left stale; (c) further polls emit no event. Expected: PASS.
+  close while the key is settled by convert-to-draft → reason becomes `moved back to draft` on the next poll
+  (second recorded event), not left stale; (c) further polls emit no event; (d) after a successful promotion a
+  snapshot that still shows draft with no convert-to-draft event records nothing, and with a convert-to-draft
+  event records `moved back to draft`. Expected: PASS.
 - A3 (R3, metronome, level 1): `go test ./internal/github -run 'TestPromotionHold(Events|Clears)'` — three polls,
   unchanged reason → 1 recorded event; reason change → 2; each R3 trigger (promoted, mark failure, DraftHistory
   error, `promote_drafts` off, not draft, closed, merged, missing) → `promotion_hold_cleared` and nil record; a
-  live-head change with the same reason → one new recorded event carrying the new head (AS12); and
+  live-head change with the same reason → no new event and the record unchanged (AS12); and
   `go test ./internal/flow -run 'TestPromotionHold'` for the tick clears (left `pr_open`, mode `off`,
   `promote_drafts` off). Expected: PASS.
 - A4 (R4, metronome, level 1): `go test ./internal/cli -run 'TestStatusShowsPromotionHold'` — `status I1.1` text
@@ -233,7 +243,8 @@ Every `go test -run` check below is run with `-v`; each test it names that this 
   reported. Expected: all present; ≤ ~400 lines or no push.
 - A11 (R1–R9, metronome, level 2): CI on the PR: `gofmt -l .` empty, `go build ./...`, `go vet ./...`, and all 7
   jobs in `.github/workflows/ci.yml` (`test` ubuntu + macos, `azure-cli`, `windows`, `postgres`, `helm`,
-  `browser`) green. Expected: 7/7 success.
+  `browser`) green; the builder reports the PR head SHA and each job's name and conclusion. Expected: 7/7
+  success at the reported head.
 
 ## Out of scope
 
