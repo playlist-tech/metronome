@@ -27,7 +27,7 @@
   "assumptions": [
     "See spec.md Assumptions AS1-AS10"
   ],
-  "spec_rounds": 2,
+  "spec_rounds": 3,
   "spec_tests": [
     {
       "round": 1,
@@ -52,6 +52,23 @@
       "fixes": "R1 drops triage, record stores recorded head; R2/AS5 clear on recorded-head move (tick) and endPromotionHold call at poll.go:596; A8 names TestConfigurationDocNamesPromotionReasons; merge identity case conditional",
       "traceability": "pass",
       "grounding": "pass (endPromotionFailure draft_promotion.go:146, poll.go:596 verified)",
+      "review": {
+        "task": "task-32c84a1d",
+        "verdict": "CHANGES_REQUESTED",
+        "blocking": [
+          "head mismatch unreachable through poller",
+          "moved-back-to-draft permanent silent hold"
+        ],
+        "minor": [
+          "live checks not green masked"
+        ]
+      }
+    },
+    {
+      "round": 3,
+      "fixes": "head mismatch/live checks: reason function unit test, poller case only if reachable, else listed; moved back to draft recorded as hold; begin()==false leaves hold; AS10 clarified",
+      "traceability": "pass",
+      "grounding": "pass (draft_promotion.go:111 converted, poll.go:592 recordActions, draft_promotion_internal_test.go exists)",
       "review": "pending"
     }
   ],

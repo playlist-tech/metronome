@@ -64,14 +64,16 @@ over ~400 non-generated lines means propose a split and stop. Tick one Security 
 - AS4: "Checks not green on the live head" is still a held reason, but the existing `promotion_failure`
   keep-on-checks behaviour (`draftPromotionWaitsOnChecks`, test `TestPromotionFailureClearsKeepRecordOnChecksAlone`)
   stays unchanged.
-- AS5: The hold clears (`promotion_hold_cleared`) when `promoteDraft` attempts promotion (passes
-  `draftPromotionEligible` and reaches `DraftHistory`), when the PR leaves draft/closes/merges/disappears
+- AS5: The hold clears (`promotion_hold_cleared`) when `promoteDraft` attempts promotion (`MarkReadyForReview`
+  is called, or `DraftHistory` errors and the existing failure path records), is replaced by `moved back to draft`
+  when `DraftHistory` reports a convert-to-draft event, when the PR leaves draft/closes/merges/disappears
   (`endPromotionHold` in the follow path), when the slice leaves `pr_open`, when the setting becomes `off` or
   `promote_drafts` leaves `checks_green` (tick, like `tickPromotionFailures`), and when the slice's recorded head
   moves off the record's head (tick). The live head differing from the recorded head is the `head mismatch` hold. Only one record per slice; a changed reason re-emits
   `promotion_hold_recorded`.
-- AS6: The in-memory `DraftPromotionTracker.begin` returning false (already settled or attempted this poll) is an
-  attempt, not a hold; it records nothing.
+- AS6: The in-memory `DraftPromotionTracker.begin` returning false (already settled or attempted this poll) writes
+  nothing and leaves any existing hold as is; after a convert-to-draft the `moved back to draft` hold therefore
+  persists without further events, and a restarted poller re-derives the same reason (no event).
 - AS7: Follow-path early returns that happen on tracker/GitHub errors (cachedSlice error poll.go:329, lookup error
   ~poll.go:459, deferred merge-identity errors/nil ~poll.go:470-485, `!triageCurrent` poll.go:532,
   `endReviewHold` false poll.go:594, `refresh()` failures poll.go:618/627/633, `ok == false` from `recordActions`)
@@ -87,7 +89,8 @@ over ~400 non-generated lines means propose a split and stop. Tick one Security 
   green draft" without environment names; AB#1606145 is kept as the requester asked.
 - AS10: Conductor's read of I220.1 from code alone (builder confirms or corrects in the PR body): given 22/22
   green, matching head, no convert-to-draft, `pr_open`, no run, the remaining silent holds most likely are
-  (a) live `snap.HeadChecks != ChecksSuccess` although every visible check is green — `HeadChecks` comes from
+  (a) live `snap.HeadChecks != ChecksSuccess` although every visible check is green (it would surface as
+  `recorded checks not green`, since the `checks` action copies it before `promoteDraft`) — `HeadChecks` comes from
   required-check reading with `ApprovalChecks`/`AIReviewerCheckRuns` (poll.go:498) and can be pending/none;
   (b) an open review ask (`target.AskIDs`, poll.go:346) or merge ask/hold; (c) a review hold that survived a
   409 on `review-hold-cleared`; (d) `sl.PR.ChecksRecorded/ChecksGreen` stale on the recorded side;
@@ -110,7 +113,7 @@ Files (expected; builder may adjust within the same areas):
   and `PromoteDrafts == checks_green`; nothing is written when off.
 - `internal/github/poll.go`: one `if ok && observed.PromotionHold != nil { p.endPromotionHold(...) }` call next to
   `endPromotionFailure` (:596), where `endPromotionHold` (in draft_promotion.go) mirrors `endPromotionFailure`
-  (draft_promotion.go:146) for PR missing/merged/closed/not draft; plus the poll.go:492 path only if recorded. No
+  (draft_promotion.go:147) for PR missing/merged/closed/not draft; plus the poll.go:492 path only if recorded. No
   change to `endReviewHold`, `endTriageAsk` or any existing clear path. In `off` mode no slice carries a hold, so
   the new call never runs.
 - `internal/cli/criteria.go` (writeSync :205): a status line such as
@@ -136,17 +139,25 @@ Single repository; no ordering.
   for a `pr_open` slice on its recorded open draft PR where `promoteDraft` does not attempt promotion, the poller
   records `promotion_hold` naming the first held condition among: head mismatch, checks not recorded, recorded
   checks not green, live checks not green, run in flight, adopted, review hold, merge ask, merge hold,
-  auto-merge hold, auto-merge veto, amend hold, open review ask IDs. The record stores the slice's recorded head
+  auto-merge hold, auto-merge veto, amend hold, open review ask IDs, and `moved back to draft` (the `converted`
+  branch of `promoteDraft`, draft_promotion.go:111, which never marks ready and settles the key). The record stores the slice's recorded head
   (`sl.PR.HeadSHA`), like `recordPromotionFailure`. An open triage ask is not a poller-reachable held reason on a
-  draft (R7). `merge identity mismatch` (poll.go:492) is recorded only if it fits the line budget (AS7); A1 needs
+  draft (R7). `head mismatch` and `live checks not green` are usually masked before `promoteDraft`: `follow`
+  records `pr-opened`/`checks` via `recordActions` and `refresh()`es (poll.go:592-632) so the recorded head and
+  recorded checks follow the live ones; they keep their reason constants (first failing condition in
+  `draftPromotionEligible` order) and are covered by an internal unit test of the reason function; a poller case is
+  required only if the builder finds a reachable path, otherwise the PR body lists them as not reachable through
+  the poller. `merge identity mismatch` (poll.go:492) is recorded only if it fits the line budget (AS7); A1 needs
   a case for it only if it is recorded.
 - R2 (`playlist-tech/metronome`): `promotion_hold_recorded` is emitted the first time and again only when the
-  reason changes (no event on an unchanged poll, including repeated `head mismatch` polls); `promotion_hold_cleared`
-  is emitted when promotion is attempted, the PR leaves draft/closes/merges/is missing (via an `endPromotionHold`
+  reason changes (no event on an unchanged poll); `promotion_hold_cleared`
+  is emitted when promotion is attempted (`MarkReadyForReview` is called, or `DraftHistory` errors and the
+  `promotion_failure` path takes over), the PR leaves draft/closes/merges/is missing (via an `endPromotionHold`
   call in the follow path next to `endPromotionFailure`, poll.go:596), the slice's *recorded* head
   (`sl.PR.HeadSHA`) differs from the record's head (tick), the slice leaves `pr_open`, or the setting turns `off` /
   `promote_drafts` leaves `checks_green` (tick). A live head that differs from the recorded head is the
-  `head mismatch` hold, not a clear.
+  `head mismatch` hold, not a clear. When `DraftPromotionTracker.begin` returns false, an existing hold is left as
+  is (no event).
 - R3 (`playlist-tech/metronome`): The hold shows in `metronome status S` (text and `--json`) and the board JSON
   under `promotion_hold` with reason, since, repo, number, head.
 - R4 (`playlist-tech/metronome`): `ask` mode raises the `promotion` ask only for `promotion_failure` records; a
@@ -177,11 +188,14 @@ Single repository; no ordering.
 - A1 (R1, metronome, level 1): `go test ./internal/github -run 'TestPromotionHold'` — table test through
   `Poller.Once` with one case per condition in R1; each asserts `slice(...).PromotionHold.Reason` equals the
   condition's constant (read back via the slice on the board) and that `promotion_hold_recorded` was emitted once;
-  no triage-ask case (R7). Written first and shown failing on
+  no triage-ask case (R7); `head mismatch` / `live checks not green` poller cases only if reachable (R1), plus
+  `go test ./internal/github -run 'TestPromotionHoldReason'` in `draft_promotion_internal_test.go` asserting every
+  reason constant from the reason function for a hand-built slice/snapshot, including `head mismatch` and
+  `live checks not green`. `moved back to draft` is a poller case (fakePromoter `converted: true`). Written first and shown failing on
   `main` code. Expected: PASS.
 - A2 (R2, metronome, level 1): `go test ./internal/github -run 'TestPromotionHold(Events|Clears)'` — three polls
-  with unchanged reason (including three `head mismatch` polls with a live head ≠ recorded head) → 1 recorded
-  event; reason change → 2; each clear trigger in R2 (attempted promotion, PR not draft, closed, merged, missing,
+  with an unchanged reason (e.g. `amend hold`, and `moved back to draft` across polls where `begin` is false) → 1
+  recorded event; reason change → 2; each clear trigger in R2 (attempted promotion, PR not draft, closed, merged, missing,
   recorded head moved, left `pr_open`, setting `off`) → `promotion_hold_cleared` and nil record. Expected: PASS.
 - A3 (R3, metronome, level 1): `go test ./internal/cli -run 'TestStatusShowsPromotionHold'` — `status I1.1`
   text contains `draft promotion held` and the reason; `status I1.1 --json` and the board JSON contain
