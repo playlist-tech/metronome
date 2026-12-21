@@ -1,6 +1,6 @@
 {
   "request": "cg-cd2964f2",
-  "status": "running",
+  "status": "needs-human",
   "ask": "Record a promotion_hold reason when the checks_green poller does not attempt draft promotion (AB#1606145); see spec.md",
   "investigation": {
     "playlist-tech/metronome": {
@@ -69,7 +69,16 @@
       "fixes": "head mismatch/live checks: reason function unit test, poller case only if reachable, else listed; moved back to draft recorded as hold; begin()==false leaves hold; AS10 clarified",
       "traceability": "pass",
       "grounding": "pass (draft_promotion.go:111 converted, poll.go:592 recordActions, draft_promotion_internal_test.go exists)",
-      "review": "pending"
+      "review": {
+        "task": "task-d7fb54df",
+        "verdict": "CHANGES_REQUESTED",
+        "blocking": [
+          "R2/AS6: begin()==false leaves an existing hold unchanged; after a convert-to-draft the key stays settled (head+Version), so a later reason such as 'review asks open' would stay on the slice after it stops being true, until restart; A2 does not test it"
+        ],
+        "minor": [
+          "A2 omits the promote_drafts-leaves-checks_green and DraftHistory-error clear triggers listed in R2"
+        ]
+      }
     }
   ],
   "spec_reopened": false,
