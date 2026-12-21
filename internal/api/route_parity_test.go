@@ -386,15 +386,61 @@ func TestRouteCLIMCPParity(t *testing.T) {
 	}
 }
 
+// docRow renders the Markdown table row that docs/route-operations.md carries
+// for row: REST route, CLI command, MCP tool, Status and Reason.
+func docRow(row routeParity) string {
+	cli, mcp, status := "none", "none", "mapped"
+	if row.cli != "" {
+		cli = "`metronome " + row.cli + "`"
+	}
+	if row.mcp != "" {
+		mcp = "`" + row.mcp + "`"
+	}
+	if row.group != "" {
+		status = row.group
+	}
+	return "| `" + row.pattern + "` | " + cli + " | " + mcp + " | " + status + " | " + row.reason + " |"
+}
+
 func TestRouteOperationsDocListsEveryRoute(t *testing.T) {
 	data, err := os.ReadFile("../../docs/route-operations.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := string(data)
+	docRows := map[string]bool{}
+	docPatterns := map[string]bool{}
+	for _, line := range strings.Split(string(data), "\n") {
+		rest, ok := strings.CutPrefix(line, "| `")
+		if !ok {
+			continue
+		}
+		pattern, _, ok := strings.Cut(rest, "` |")
+		if !ok {
+			continue
+		}
+		docRows[line] = true
+		if docPatterns[pattern] {
+			t.Errorf("docs/route-operations.md has more than one row for %s", pattern)
+		}
+		docPatterns[pattern] = true
+	}
+
+	tablePatterns := map[string]bool{}
 	for _, row := range routeParityTable() {
-		if !strings.Contains(doc, "| `"+row.pattern+"` |") {
-			t.Errorf("docs/route-operations.md has no row for %s", row.pattern)
+		tablePatterns[row.pattern] = true
+		want := docRow(row)
+		if docRows[want] {
+			continue
+		}
+		if docPatterns[row.pattern] {
+			t.Errorf("docs/route-operations.md row for %s does not match the parity table; want:\n%s", row.pattern, want)
+		} else {
+			t.Errorf("docs/route-operations.md has no row for %s; want:\n%s", row.pattern, want)
+		}
+	}
+	for pattern := range docPatterns {
+		if !tablePatterns[pattern] {
+			t.Errorf("docs/route-operations.md has a row for %s, which is not in the parity table: remove or rename the row", pattern)
 		}
 	}
 }
