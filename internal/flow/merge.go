@@ -682,13 +682,13 @@ func (d *decider) heldBehind(sl, sib *Slice, it *Item) bool {
 		d.landsBeforeDependents(it) && d.waitsBehind(sib, sl.ID)
 }
 
-// Release-gated items keep waiting for every slice: an early merge would bypass the Release slot.
+// Release-gated items land before their dependents only under the slice gate, where the early merge takes the Release slot.
 func (d *decider) landsBeforeDependents(it *Item) bool {
 	return d.s.landsBeforeDependents(it)
 }
 
 func (s *State) landsBeforeDependents(it *Item) bool {
-	return s.Workstreams[it.Workstream].MergeSettings().LandBeforeDependents && !s.releaseRequired(it)
+	return s.Workstreams[it.Workstream].MergeSettings().LandBeforeDependents && (!s.releaseRequired(it) || s.sliceGate(it.Workstream))
 }
 
 func (d *decider) closeItemMergeAsks(it *Item, answer string) {
@@ -700,7 +700,7 @@ func (d *decider) closeItemMergeAsks(it *Item, answer string) {
 
 func (d *decider) withdrawApproval(sl *Slice, headSHA string, prior ...string) {
 	it := d.s.Items[sl.ItemID]
-	releasing := (it.Status == ItemReleasing || it.SliceReleaseSlot) && !d.s.keepsReleaseSlot(it, sl.ID)
+	releasing := (it.Status == ItemReleasing || it.SliceReleaseSlot) && !d.s.keepsReleaseSlotAfterWithdrawal(sl, true)
 	d.closeItemMergeAsks(d.s.Items[sl.ItemID], "approval withdrawn")
 	sha := sl.PR.ApprovedSHA
 	if sha == "" {
@@ -709,10 +709,26 @@ func (d *decider) withdrawApproval(sl *Slice, headSHA string, prior ...string) {
 	if sha == "" && len(prior) > 0 {
 		sha = prior[0]
 	}
-	d.emit(EvApprovalWithdrawn, approvalWithdrawn{SliceID: sl.ID, WithdrawnSHA: sha, HeadSHA: headSHA, ClearApproved: sl.keptApproval.Standing})
+	d.emitApprovalWithdrawn(sl, approvalWithdrawn{SliceID: sl.ID, WithdrawnSHA: sha, HeadSHA: headSHA, ClearApproved: sl.keptApproval.Standing})
 	if releasing {
 		d.fillReleaseSlot(sl.Workstream)
 	}
+}
+
+// emitApprovalWithdrawn records a kept Release slot only where the earlier rule, which replays the event without it, would free it.
+func (d *decider) emitApprovalWithdrawn(sl *Slice, p approvalWithdrawn) {
+	p.KeepsReleaseSlot = d.s.keepsReleaseSlotAfterWithdrawal(sl, true) && !d.s.keepsReleaseSlotAfterWithdrawal(sl, false)
+	d.emit(EvApprovalWithdrawn, p)
+}
+
+// keepsReleaseSlotAfterWithdrawal judges the slot as applying approval_withdrawn does, after slice sl leaves approved.
+func (s *State) keepsReleaseSlotAfterWithdrawal(sl *Slice, early bool) bool {
+	status := sl.Status
+	if status == SliceApproved {
+		sl.Status = SlicePROpen
+	}
+	defer func() { sl.Status = status }()
+	return s.keepsReleaseSlotUnder(s.Items[sl.ItemID], sl.ID, early)
 }
 
 func (s MergeSettings) clone() MergeSettings {

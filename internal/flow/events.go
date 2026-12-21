@@ -399,6 +399,9 @@ type approvalWithdrawn struct {
 	SliceID       string `json:"slice_id"`
 	WithdrawnSHA  string `json:"withdrawn_sha"`
 	HeadSHA       string `json:"head_sha"`
+	// Set only when the Release slot survives because a release-gated item lands before its dependents; omitted
+	// otherwise so events stay byte-identical to logs written before it existed, which replay under the earlier rule.
+	KeepsReleaseSlot bool `json:"keeps_release_slot,omitempty"`
 }
 
 func (s *State) Apply(e Event) error {
@@ -1936,7 +1939,7 @@ func (s *State) apply(e Event) error {
 		sl.holdSavedReview = false
 		sl.Version++
 		it := s.Items[sl.ItemID]
-		keeps := s.keepsReleaseSlot(it, sl.ID)
+		keeps := p.KeepsReleaseSlot || s.keepsReleaseSlotUnder(it, sl.ID, false)
 		if it.Status == ItemReleasing || it.Status == ItemAwaitingRelease {
 			it.Status, it.HoldsRelease = ItemExecuting, keeps
 		} else if it.SliceReleaseSlot && !keeps {

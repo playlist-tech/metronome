@@ -23,7 +23,6 @@ var eventTypesWithoutOperationsNote = []string{
 	"amend_proposed",
 	"amend_queued",
 	"amend_started",
-	"approval_withdrawn",
 	"auto_merge_attempted",
 	"auto_merge_failed",
 	"auto_merge_hold_cancelled",
