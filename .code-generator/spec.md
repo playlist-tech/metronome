@@ -45,8 +45,9 @@ is out of scope. Draft PR, conventional title with `AB#1607415`, diff measured b
   `internal/cli/mcp_write.go:611`, `internal/cli/mcp_inbox.go:59`), and it closes by itself.
 - A3-asm. The ask owner is the item owner, else the item's approver, else the lowest-sorted workstream owner. With
   none of them, no ask is raised (the readiness case still shows the stall).
-- A4-asm. The ask's question lists every missing criterion, each with a copy-paste command using the 1-based
-  criterion number: `metronome criteria evidence ITEM --number N --evidence LINK --source test|ci|builder|reviewer`
+- A4-asm. The ask's question lists every missing criterion, each with a copy-paste command using the criterion's 1-based
+  position in the item's full `Criteria` list (the numbering `metronome criteria evidence --number` resolves,
+  `internal/cli/criteria.go:75-95`): `metronome criteria evidence ITEM --number N --evidence LINK --source test|ci|builder|reviewer`
   (the CLI at `internal/cli/criteria.go:28`; `metronome evidence record` does not exist). `--number` avoids shell
   quoting of criterion text; the criterion text is shown beside each command.
 - A5-asm. The ask is a pure function of the condition, reconciled after every committed command and on every tick:
@@ -169,9 +170,12 @@ Single repository; no ordering.
   holds its slot, slice 1 is approved and unmerged, and two criteria lack evidence. Building that state through public
   engine commands is required; no test-only state mutation;
   expects exactly one open `release_evidence` flag on the item, owner = item owner, zero `TimeoutAt`, question
-  containing both criteria and `metronome criteria evidence I<n> --number 1` and `--number 2`. ("raised")
-- A2 — R2, playlist-tech/metronome, level 1: same package/run pattern; recording evidence for criterion 1 replaces
-  the ask with one listing only criterion 2; recording criterion 2 leaves no open `release_evidence` flag and the
+  containing both missing criteria and, for each, `metronome criteria evidence I<n> --number N` where N is that
+  criterion's 1-based position in the item's full `Criteria` list (with one evidenced original followed by the two
+  added criteria: `--number 2` and `--number 3`), and no command for the evidenced criterion. ("raised")
+- A2 — R2, playlist-tech/metronome, level 1: same package/run pattern; recording evidence for the first missing criterion
+  (via its listed `--number`) replaces the ask with one listing only the second, still under its full-list number;
+  recording the second leaves no open `release_evidence` flag and the
   last one resolved without answer. ("closed on the last evidence")
 - A3 — R3, playlist-tech/metronome, level 1: same pattern; an item reaching `releasing` with every criterion
   evidenced has no `release_evidence` flag; and an item meeting the condition whose remaining slices all merge has its

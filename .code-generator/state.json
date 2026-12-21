@@ -47,7 +47,7 @@
     "UI kind label/type and self-closing ask handling are updated and the embedded bundle rebuilt; docs/configuration.md and docs/operations.md are updated alongside SPEC.md and docs/review.md.",
     "The release_evidence ask gates nothing: ClaimRelease item/slice paths and fix-forward skip it."
   ],
-  "spec_rounds": 2,
+  "spec_rounds": 3,
   "spec_tests": [
     {
       "round": 1,
@@ -61,6 +61,14 @@
       "fixes": "added A11-asm/R8/A8 (ask gates nothing; skip in release.go:482,507 and fix_forward.go:269), A12-asm (PRMerged -> e.execute -> commitThenAutoStart), A1 route via criteria revise while executing then drop/merge-outside, A6 grep-only",
       "traceability": "pass: R1-R8 -> A1-A8",
       "grounding": "pass: added release.go:482,507; fix_forward.go:269; commands.go:2357,2365; release.go:26 slice_gate",
+      "review": "task-0e5126cf CHANGES_REQUESTED: blocking - A1/A2 expected --number 1/2 but CLI numbers into the full criteria list",
+      "result": "fail"
+    },
+    {
+      "round": 3,
+      "fixes": "A1/A2 and A4-asm use the criterion's 1-based position in the full Criteria list (internal/cli/criteria.go:75-95)",
+      "traceability": "pass",
+      "grounding": "pass",
       "review": "pending"
     }
   ],
