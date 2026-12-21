@@ -1,0 +1,32 @@
+{
+  "request": "cg-0c87fe8e",
+  "status": "running",
+  "ask": "AB#1606145: with promote_drafts checks_green and promotion_failures record|ask, record a promotion_hold reason whenever the poller skips promoting a pr_open slice on an open draft PR; status/board; events forward-only; off byte-identical; stale-hold fix; one draft PR off main@32f06e5. See spec.md.",
+  "investigation": {
+    "playlist-tech/metronome": {
+      "default_branch": "main@32f06e5",
+      "ci": "GitHub Actions .github/workflows/ci.yml: test (ubuntu, macos matrix), azure-cli, windows, postgres, helm, browser = 7 jobs",
+      "build_test": "Go; CONTRIBUTING.md:152 Before you push: gofmt -l ., go build ./..., go vet ./..., go test ./internal/flow ./internal/api ./internal/github ./internal/instance ./internal/clitest/... plus touched packages",
+      "codeowners": "none found",
+      "pr_template": ".github/PULL_REQUEST_TEMPLATE.md (Security Impact: tick exactly one)",
+      "code": [
+        "internal/github/draft_promotion.go:19 DraftPromotionTracker, :25 begin, :58 draftPromotionEligible, :78 draftPromotionWaitsOnChecks, :87 promoteDraft, :111 converted branch, :147 endPromotionFailure",
+        "internal/github/poll.go:328 follow, :350 AskIDs, :491 deferred merge-identity return, :499 ApprovalChecks, :530 endTriageAsk, :593 endReviewHold, :597 endPromotionFailure, :636 promoteDraft",
+        "internal/github/review_hold.go:115 endReviewHold, :166 postReviewHold (409 at :171); review_triage.go:313 endTriageAsk (:335 draft clears)",
+        "internal/flow: promotion_failure.go (:48 clear reasons, :204 tickPromotionFailures), state.go:410, events.go:511, commands.go:2899, rename.go:268, item_dependencies.go:266, review_hold.go:92 holdRequestID, slack_asks.go:438",
+        "internal/api/server.go:902-906 routes; internal/cli/criteria.go:209 status; internal/cli/cli.go:151 help, :2601 drafts cast",
+        "docs/configuration.md:750-768, SPEC.md:1994, docs/operations.md:184-204, internal/flow/operations_doc_coverage_test.go:157",
+        "tests: internal/github/draft_promotion_test.go (fakePromoter :21, greenDraft :44, newPromotionFailureRig :264, recordMode :311, askMode :569), draft_promotion_internal_test.go, internal/cli/promotion_failure_test.go:47"
+      ],
+      "dependencies": "single repo"
+    }
+  },
+  "questions": [],
+  "answers": "Carried in the ask from cg-0aec2ad0 and cg-cd2964f2 (see spec.md Answers).",
+  "assumptions": ["See spec.md AS1-AS11"],
+  "spec_rounds": 0,
+  "spec_tests": [],
+  "spec_reopened": false,
+  "builders": [],
+  "pull_requests": []
+}
