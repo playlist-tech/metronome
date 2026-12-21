@@ -23,9 +23,31 @@
   },
   "questions": [],
   "answers": "Carried in the ask from cg-0aec2ad0 and cg-cd2964f2 (see spec.md Answers).",
-  "assumptions": ["See spec.md AS1-AS11"],
-  "spec_rounds": 0,
-  "spec_tests": [],
+  "assumptions": [
+    "See spec.md AS1-AS13"
+  ],
+  "spec_rounds": 1,
+  "spec_tests": [
+    {
+      "round": 1,
+      "traceability": "pass: R1-R11 each covered by A1-A11; all name metronome",
+      "grounding": "pass: files/symbols/lines grepped at 32f06e5 (investigation.code); new files/tests/events marked created",
+      "review": {
+        "task": "task-ac2a9143",
+        "verdict": "CHANGES_REQUESTED",
+        "blocking": [
+          "A6 pattern satisfiable by existing TestPromotionFailureOffUnchanged",
+          "A5 pattern satisfiable by existing failure-only test"
+        ],
+        "minor": [
+          "stale live head on hold",
+          "no engine-side off gate",
+          "lag noise after promotion",
+          "docs/runners.md not listed"
+        ]
+      }
+    }
+  ],
   "spec_reopened": false,
   "builders": [],
   "pull_requests": []

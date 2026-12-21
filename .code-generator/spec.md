@@ -81,7 +81,15 @@ box ticked, no Slack links. Report PR, head, the 7 CI jobs and the line count. T
   `review.PromotionFailureMode() != flow.PromotionFailuresOff`; with `off` the poller posts nothing new. The only
   way a hold can exist under `off` is one recorded while the mode was `record`/`ask`; the tick's clear for it is
   the only hold event under `off` and cannot occur for a workstream that was always `off`, so goldens and
-  off-from-the-start event streams are byte-identical.
+  off-from-the-start event streams are byte-identical. `Engine.RecordPromotionHold` also rejects the request with
+  no event when the slice's workstream has mode `off` or `promote_drafts` is not `checks_green`, closing the race
+  between the poller's settings read and its post.
+- AS12 (head change): the hold stores the live head; when the live head differs from the record's head the poller
+  re-records the hold (one new `promotion_hold_recorded` with the new head) even if the reason is unchanged, so
+  status and the board never show a stale head.
+- AS13 (lag noise): after a successful `MarkReadyForReview` the key is settled; if the next snapshot still shows
+  the PR as a draft (GitHub lag), `moved back to draft` may be recorded and then cleared a poll later. This is
+  accepted and noted in the PR body; the builder may suppress it for the poll that settled the key.
 - AS8: Follow-path early returns that end in tracker/GitHub errors (`cachedSlice` error poll.go:329, PR lookup
   errors ~poll.go:455-470, deferred merge-identity nil/unknown ~poll.go:473-488, `!triageCurrent` poll.go:531,
   `endReviewHold` false poll.go:593, `refresh()` failures before :636, `ok == false` from `recordActions`) cannot
@@ -128,6 +136,7 @@ Files (expected; the builder may adjust within the same areas):
   (new), `internal/flow/promotion_docs_test.go` (new, `TestConfigurationDocNamesPromotionReasons`),
   `internal/cli/promotion_failure_test.go` (status + board JSON, like `TestStatusShowsPromotionFailure` :47).
 - Docs: `docs/configuration.md` (`promotion_failures` entry :750-768), `SPEC.md` (:1994 paragraph),
+  `docs/runners.md` (promotion-failure paragraph :1308-1313, one sentence on holds),
   `docs/operations.md` (forward-only note after the promotion-failure paragraphs :184-204, same style).
 
 Depends on: nothing.
@@ -157,7 +166,7 @@ Single repository; no ordering.
   replay is identical; existing tests pass unchanged.
 - R7 (metronome): Review hold surviving a 409 on `review-hold-cleared` records `review hold`; an open triage ask
   on a draft is cleared before promotion (listed unreachable) and its reason text is unit-tested.
-- R8 (metronome): Docs: `docs/configuration.md` `promotion_failures` entry and `SPEC.md` describe the hold record
+- R8 (metronome): Docs: `docs/configuration.md` `promotion_failures` entry, `SPEC.md` and `docs/runners.md` (:1308) describe the hold record
   and events as current behaviour; `docs/operations.md` names `promotion_hold_recorded` and
   `promotion_hold_cleared` as forward-only in that file's style; `--promotion-failures` help mentions held
   reasons; a new docs test checks every promotion-failure clear reason and hold reason is named in
@@ -172,6 +181,10 @@ Single repository; no ordering.
 
 ## Acceptance checks
 
+Every `go test -run` check below is run with `-v`; each test it names that this change creates must appear as
+`--- PASS: <name>` (an unmatched pattern is a failure), and each new test is shown failing or not compiling on
+`main` before the code change.
+
 - A1 (R1, metronome, level 1): `go test ./internal/github -run 'TestPromotionHold'` — table test through
   `Poller.Once` (rig `newPromotionFailureRig`), one case per poller-reachable condition (checks not recorded,
   recorded checks not green, adopted, run in flight, review hold, merge ask, merge hold, auto-merge hold,
@@ -185,19 +198,26 @@ Single repository; no ordering.
   event), not left stale; (c) further polls emit no event. Expected: PASS.
 - A3 (R3, metronome, level 1): `go test ./internal/github -run 'TestPromotionHold(Events|Clears)'` — three polls,
   unchanged reason → 1 recorded event; reason change → 2; each R3 trigger (promoted, mark failure, DraftHistory
-  error, `promote_drafts` off, not draft, closed, merged, missing) → `promotion_hold_cleared` and nil record; and
+  error, `promote_drafts` off, not draft, closed, merged, missing) → `promotion_hold_cleared` and nil record; a
+  live-head change with the same reason → one new recorded event carrying the new head (AS12); and
   `go test ./internal/flow -run 'TestPromotionHold'` for the tick clears (left `pr_open`, mode `off`,
   `promote_drafts` off). Expected: PASS.
 - A4 (R4, metronome, level 1): `go test ./internal/cli -run 'TestStatusShowsPromotionHold'` — `status I1.1` text
   contains `draft promotion held` and the reason; `status I1.1 --json` and the board JSON contain
   `"promotion_hold"`. Expected: PASS.
-- A5 (R5, metronome, level 1): `go test ./internal/github -run 'TestPromotionHold.*AskMode|TestPromotionFailureRecordsInAskMode'`
-  — in `ask` mode a hold older than `promotion_failure_ask_after` raises no `flag_raised`. Expected: PASS.
-- A6 (R6, metronome, level 1): `git diff --exit-code origin/main -- internal/flow/testdata` (no output) and
-  `go test ./internal/flow ./internal/github -run 'Replay|Golden|PromotionFailureOffUnchanged|PromotionHoldOff'`,
-  where `TestPromotionHoldOff…` drives each R1/R2/R3 poller path in `off` mode (including `converted`, settled
+- A5 (R5, metronome, level 1): `go test -v ./internal/github -run 'TestPromotionHoldAskMode'` and
+  `go test -v ./internal/flow -run 'TestPromotionHoldNoAsk'` — both tests are created by this change and must
+  appear as `--- PASS` in the `-v` output; in `ask` mode a hold older than `promotion_failure_ask_after` (engine
+  tick run past the threshold) raises no `flag_raised` and no `promotion` ask, while a failure in the same rig
+  still does. Expected: both names PASS; shown failing (or not compiling) on `main`.
+- A6 (R6, metronome, level 1): `git diff --exit-code origin/main -- internal/flow/testdata` (no output);
+  `go test ./internal/flow ./internal/github` (whole packages, replay and golden tests included) passes; and
+  `go test -v ./internal/github -run 'TestPromotionHoldOff'` shows `--- PASS: TestPromotionHoldOff` (created by
+  this change, fails or does not compile on `main`); plus `go test -v ./internal/flow -run
+  'TestPromotionHoldRejectedWhenOff'` (engine rejection, AS7). `TestPromotionHoldOff` drives each R1/R2/R3 poller path in `off` mode (including `converted`, settled
   key, `promote_drafts` off, DraftHistory error) and asserts no `/v1/github/promotion-hold*` post and no
-  `promotion_hold_*` event. Expected: empty diff, PASS.
+  `promotion_hold_*` event (it inspects every posted path and every event type, not only failure ones).
+  Expected: empty diff, all named tests PASS.
 - A7 (R7, metronome, level 1): `go test ./internal/github -run 'TestPromotionHold(ReviewHold|Triage)'` — 409 on
   `review-hold-cleared` → reason `review hold`; an open triage ask on a draft is closed and promotion attempted
   that poll. Expected: PASS.
