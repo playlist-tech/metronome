@@ -4690,6 +4690,17 @@ itself to propose, and the addressee signs in separately to confirm. Read visibi
 Confirming a plan approval proposal displays and records the pinned plan's assumed decision answers, without overrides.
 For [personal rules](docs/notify.md#personal-rules), the tracker still enforces ownership and copy eligibility.
 
+Parity invariant: every person-facing `/v1` route has a CLI command and an MCP tool, or is listed with a reason
+for its exclusion. `TestRouteCLIMCPParity` in `internal/api` enumerates the routes the server registers, the
+`metronome` dispatch cases and the tools a live `metronome mcp` and `metronome mcp --write` session list. It fails
+for a registered route that has neither a mapping nor an exclusion, for a mapping that names a missing command or
+tool, and for an exclusion whose route no longer exists. Exclusions fall in four groups: GitHub poller fact
+recorders (`poller`), which an agent must not be able to call because they record merges, green heads and other PR
+facts the poller observes; routes that need an in-process loop (`loop`); board, asset and feed routes that are not
+operations (`page`); and gaps still to close (`gap-316`), each of which is deleted by the change that adds the missing
+command or tool. [docs/route-operations.md](docs/route-operations.md) lists every route with its command, tool or
+reason, and a test fails when it falls out of step with the table.
+
 Adapter anatomy:
 
 - Guidance file: tells the agent how to use the connector and where the bundle lives. AGENTS.md is the source, and tools that need their own file point to it.
