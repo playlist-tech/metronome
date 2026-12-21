@@ -1,6 +1,6 @@
 {
  "request": "cg-0aec2ad0",
- "status": "running",
+ "status": "needs-human",
  "ask": "Record why the poller holds a pr_open draft from promotion under promote_drafts: checks_green with promotion_failures record|ask; show in status and board JSON; dedup events; docs; tests. Repo playlist-tech/metronome off main 32f06e5, AB#1606145, draft PR.",
  "investigation": {
   "repo": "playlist-tech/metronome",
@@ -48,6 +48,13 @@
    "grounding": "pass; added poll_merge_hold.go:288-290, reconcile.go:469-470, poll.go:1232/1256-1258",
    "review": "task-5dff61e7 CHANGES_REQUESTED: (blocking) duplicate merge-hold ok=false unreachable from follow (verified: only recordMergeHold builds those events); (blocking) head-mismatch reason vs new-head clear churn; (minor) A5 clear timing wording",
    "result": "fail; fixed: moved merge-hold path to unreachable, AS2a live-head storage and replace-without-clear, A5 dedup check and timing"
+  },
+  {
+   "round": 3,
+   "traceability": "pass",
+   "grounding": "pass",
+   "review": "task-ad43175d CHANGES_REQUESTED: (blocking) R1/A1 require Poller.Once tests for 'review-entry hold' and 'open triage ask' reasons, but on an open draft follow clears both earlier in the same poll (endReviewHold poll.go:594 clears on state 'draft', review_hold.go:150; endTriageAsk poll.go:532 clears when snap.Draft, review_triage.go:335), so those checks cannot pass; suggested fix: list them as unreachable for a draft in AS4 and test that they are cleared before promoteDraft, plus a unit test of the reason function. (minor) A9 bans the word 'new' though 'new head' is a fixed phrase. (minor) --promotion-failures help line in internal/cli/cli.go would be incomplete; spec silent on updating it.",
+   "result": "fail; last configured round, not fixed; no builder started"
   }
  ],
  "spec_reopened": false,
