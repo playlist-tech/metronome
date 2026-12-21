@@ -1,1 +1,42 @@
-{"request":"cg-cd2964f2","status":"running","ask":"Record a promotion_hold reason when the checks_green poller does not attempt draft promotion (AB#1606145); see spec.md","investigation":{},"questions":[],"answers":null,"assumptions":[],"spec_rounds":0,"spec_tests":[],"spec_reopened":false,"builders":[],"pull_requests":[]}
+{
+  "request": "cg-cd2964f2",
+  "status": "running",
+  "ask": "Record a promotion_hold reason when the checks_green poller does not attempt draft promotion (AB#1606145); see spec.md",
+  "investigation": {
+    "playlist-tech/metronome": {
+      "default_branch": "main@32f06e5",
+      "ci": "GitHub Actions .github/workflows/ci.yml; PR jobs: test(ubuntu,macos), azure-cli, windows, postgres, helm, browser = 7",
+      "build_test": "Go (go.mod); CONTRIBUTING.md Before you push: gofmt -l ., go build ./..., go vet ./..., go test ./internal/flow ./internal/api ./internal/github ./internal/instance ./internal/clitest/... plus touched packages",
+      "codeowners": "none found",
+      "pr_template": ".github/PULL_REQUEST_TEMPLATE.md (Summary, Files Changed, Security Impact, Decisions, Open questions)",
+      "code": [
+        "internal/github/draft_promotion.go:58 draftPromotionEligible, :78 draftPromotionWaitsOnChecks, :87 promoteDraft",
+        "internal/github/poll.go:328 follow; :530 endTriageAsk; :593 endReviewHold; :632 refresh before :636 promoteDraft; :492 deferred merge-identity silent return; :1224 trackerPost marks round stale",
+        "internal/github/review_hold.go:115 endReviewHold (ignores 409 result), :164 postReviewHold (409 -> note)",
+        "internal/github/review_triage.go:313 endTriageAsk clears on draft",
+        "internal/flow/promotion_failure.go record/clear/tick/ask; internal/flow/state.go:410 Slice.PromotionFailure; events.go:511; commands.go:2899 tick; api/server.go:902-906 routes; cli/criteria.go:209 status line; cli/cli.go:151 help",
+        "docs/configuration.md:750-768; SPEC.md:1994; docs/operations.md:184-204; internal/flow/operations_doc_coverage_test.go:157",
+        "tests: internal/github/draft_promotion_test.go (newPromotionFailureRig :264), internal/cli/promotion_failure_test.go:47"
+      ],
+      "verification_of_answers": "triage cleared on draft: confirmed. Review hold same-poll: NOT confirmed (refresh() at poll.go:632 rereads stale board after successful clear). 409 survival: confirmed.",
+      "dependencies": "single repo"
+    }
+  },
+  "questions": [],
+  "answers": null,
+  "assumptions": [
+    "See spec.md Assumptions AS1-AS10"
+  ],
+  "spec_rounds": 1,
+  "spec_tests": [
+    {
+      "round": 1,
+      "traceability": "pass: R1-R11 each have >=1 A-check; all checks name metronome",
+      "grounding": "pass: files/symbols verified by grep at 32f06e5 (see investigation); new files/tests/events marked as created",
+      "review": "pending"
+    }
+  ],
+  "spec_reopened": false,
+  "builders": [],
+  "pull_requests": []
+}
