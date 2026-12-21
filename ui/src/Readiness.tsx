@@ -5,6 +5,7 @@ import { RelativeTime } from './Columns';
 
 const kinds: Record<ReadinessCase['kind'], string> = {
   no_runner: 'no runner', submitted_no_pr: 'submitted with no PR', no_release_path: 'no release path',
+  release_evidence_missing: 'release evidence missing',
 };
 
 const roles: Record<ReadinessActor['role'], string> = {

@@ -30,6 +30,9 @@ func (e *Engine) commitThenAutoStart(ctx context.Context, d *decider) (Result, e
 	if err != nil || len(res.Events) == 0 {
 		return res, err
 	}
+	if _, err := e.reconcileReleaseEvidenceLocked(ctx, d.now); err != nil {
+		res.Notes = append(res.Notes, fmt.Sprintf("release evidence asks will reconcile on the next tick: %v", err))
+	}
 	if _, err := e.autoStartPlansLocked(ctx, d.now); err != nil {
 		res.Notes = append(res.Notes, fmt.Sprintf("automatic plan start will retry on the next tick: %v", err))
 	}

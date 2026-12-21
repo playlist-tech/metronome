@@ -12,6 +12,8 @@ const (
 	ReadinessSubmittedNoPR = "submitted_no_pr"
 	ReadinessNoReleasePath = "no_release_path"
 
+	ReadinessReleaseEvidenceMissing = "release_evidence_missing"
+
 	ReadinessProblem  = "problem"
 	ReadinessDeferred = "deferred"
 	ReadinessManual   = "manual"
@@ -103,6 +105,7 @@ func (s *State) readiness(cfg Config, workstream string, now time.Time) (Readine
 	out.Cases = append(out.Cases, r.noRunner()...)
 	out.Cases = append(out.Cases, r.submittedNoPR()...)
 	out.Cases = append(out.Cases, r.noReleasePath()...)
+	out.Cases = append(out.Cases, r.releaseEvidenceMissing()...)
 	slices.SortStableFunc(out.Cases, func(a, b ReadinessCase) int {
 		if c := a.Since.Compare(b.Since); c != 0 {
 			return c
@@ -274,6 +277,10 @@ func (r readinessRun) noReleasePath() []ReadinessCase {
 					noun = "slices"
 				}
 				c.Recovery = fmt.Sprintf("merge the pull request of %s %s (metronome github poll records the merge); release-done refuses %s until its slices have merged, then metronome release-done %s", noun, strings.Join(unmerged, ", "), it.ID, it.ID)
+				if s.releaseEvidenceStalled(it) {
+					c.Recovery = fmt.Sprintf("record evidence for each acceptance criterion first (%s), since the pull request of %s %s cannot become ready without it; then merge it (metronome github poll records the merge) and run metronome release-done %s",
+						strings.Join(ReleaseEvidenceCommands(it), "; "), noun, strings.Join(unmerged, ", "), it.ID)
+				}
 			}
 			if it.Status == ItemAwaitingRelease {
 				c.WhoCanAct = append(r.owners()[:len(r.ws.Owners):len(r.ws.Owners)], c.WhoCanAct...)
@@ -293,6 +300,24 @@ func (r readinessRun) noReleasePath() []ReadinessCase {
 			c.WhoCanAct = r.owners()
 			c.Recovery = fmt.Sprintf("metronome dispatcher add %s NAME --stage release --command REGISTERED_COMMAND --runner RUNNER", name)
 		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func (r readinessRun) releaseEvidenceMissing() []ReadinessCase {
+	var out []ReadinessCase
+	for _, it := range r.s.itemsIn(r.ws.Name) {
+		if !r.s.releaseEvidenceStalled(it) {
+			continue
+		}
+		c := r.itemCase(ReadinessReleaseEvidenceMissing, it, nil)
+		c.Since, c.Behind = r.s.itemMoves[it.ID].At, r.itemBehind(it)
+		c.Alert = ReadinessAlert{NotifyTarget: r.notify}
+		c.Summary = fmt.Sprintf("%s holds its Release slot, but %s cannot merge until %d of %d acceptance criteria have evidence",
+			stageAgeRef(it), strings.Join(r.s.unmergedSlices(it), ", "), len(it.MissingEvidence()), len(it.Criteria))
+		c.WhoCanAct = r.releaseDoneActors(it)
+		c.Recovery = strings.Join(ReleaseEvidenceCommands(it), "; ")
 		out = append(out, c)
 	}
 	return out

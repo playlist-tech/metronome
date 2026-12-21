@@ -55,6 +55,26 @@ ready to merge until it has some.
 
 An item with no acceptance criteria needs no evidence, and its Review is unchanged.
 
+A releasing item can be left holding its Release slot with an approved slice that cannot merge, because a
+criterion added while Executing has no evidence and the last other slice was dropped or merged outside
+Metronome. While the item is `releasing`, holds its slot, has a slice that has neither merged nor been dropped and
+lacks evidence for any criterion, Metronome keeps one `release_evidence` ask open on the item. It goes to the item
+owner (else its approver, else the first workstream owner) and lists each missing criterion with the command that
+records it, numbered by the criterion's place in the item's full list:
+
+```text
+Release of I1 is stalled: I1.1 cannot merge until 2 of 3 acceptance criteria have evidence.
+- metronome criteria evidence I1 --number 2 --evidence LINK --source test|ci|builder|reviewer ("Documented")
+- metronome criteria evidence I1 --number 3 --evidence LINK --source test|ci|builder|reviewer ("Rolled out")
+This ask closes by itself once every criterion has evidence.
+```
+
+The ask has no timeout and cannot be answered; it is posted to Slack with the hint "Record evidence with
+`metronome criteria evidence`; this ask closes by itself." Recording one of the criteria replaces it with an ask
+listing the rest; recording the last closes it with `evidence recorded`. It also closes when every slice has
+merged or been dropped or the item leaves `releasing`. The ask gates nothing: release claims and fix-forward go
+on while it is open. `metronome workstream ready` reports the same state as `release_evidence_missing`.
+
 ## Approval-gate checks
 
 A slice moves from `pr_open` into review only when the checks on its PR head are green. Metronome reads

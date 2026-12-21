@@ -203,6 +203,15 @@ service, restore a pre-upgrade backup, and start the older binary, losing subseq
 `review.promotion_failures` back to `off` stops new records and asks but does not make the existing log
 replayable on an older binary.
 
+The `release_evidence` ask type on `flag_raised` is new. Metronome raises it on its own, with no setting, for a
+releasing item that holds its Release slot with an unmerged slice while an acceptance criterion lacks evidence, and
+closes it with `flag_resolved` when that stops. A binary up to and including 32f06e5 replays the ask without failing
+but does not know the type: it treats it as an ordinary item ask, does not refuse an answer to it, never closes it
+itself, and lets it block the item's release claims and fix-forward as any open item ask does, where the current
+binary refuses every answer route, closes it when the evidence is recorded and lets it gate nothing. Upgrade standby
+readers before the writer. To roll back across it, stop the upgraded service and restore a pre-upgrade backup before
+starting the older binary, or first record the missing evidence so every such ask is closed.
+
 `workstream_plan_auto_start_set` is also forward-only: an older binary fails replay with an "unknown event
 type" error once any workstream has `plan_auto_start` turned on or off, and an older standby reader cannot
 take over a log containing it. Take a backup and upgrade standby readers before changing the setting. To roll

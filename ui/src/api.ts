@@ -17,7 +17,7 @@ export type ReadinessCount = { problems: number; deferred: number; manual: numbe
 export type ReadinessActor = { role: 'item_owner' | 'approver' | 'workstream_owner' | 'operator' | 'runner'; name?: string };
 export type IntentionalWait = { by: string; reason: string; at: string; revisit_at: string };
 export type ReadinessCase = {
-  kind: 'no_runner' | 'submitted_no_pr' | 'no_release_path'; status: 'problem' | 'deferred' | 'manual';
+  kind: 'no_runner' | 'submitted_no_pr' | 'no_release_path' | 'release_evidence_missing'; status: 'problem' | 'deferred' | 'manual';
   item_id: string; ref?: string; slice_id?: string; summary?: string; since?: string;
   who_can_act: ReadinessActor[]; recovery: string; behind: number;
   alert: { check?: string; enabled: boolean; no_threshold?: boolean; notify_target: boolean; covered: boolean };

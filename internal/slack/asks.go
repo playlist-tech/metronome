@@ -132,6 +132,8 @@ func askMessage(board *url.URL, ask flow.SlackAsk) string {
 		hint = "Review on GitHub."
 	case ask.Ask == flow.AskPromotion:
 		hint = "Fix the Metronome App's access or mark the PR ready on GitHub; this ask closes by itself."
+	case ask.Ask == flow.AskReleaseEvidence:
+		hint = "Record evidence with `metronome criteria evidence`; this ask closes by itself."
 	}
 	subject := "item-level"
 	if ask.SliceID != "" {

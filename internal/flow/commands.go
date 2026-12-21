@@ -1390,6 +1390,9 @@ func (d *decider) resolveFlagWithLink(f *Flag, answer, owner, link string) error
 	if f.Ask == AskPromotion {
 		return fail(CodeConflict, "%s", PromotionAskRefusal)
 	}
+	if f.Ask == AskReleaseEvidence {
+		return fail(CodeConflict, "%s", ReleaseEvidenceAskRefusal)
+	}
 	if f.Ask == AskReply {
 		command := ""
 		if sl := d.s.Slices[f.Subject.ID]; sl != nil {
@@ -2979,7 +2982,7 @@ func (d *decider) raiseFlag(subject Subject, ask AskType, owner, question string
 }
 
 func (d *decider) askTimeout(subject Subject, ask AskType) time.Time {
-	if ask != AskAutoMergeHold && ask != AskReview && ask != AskReply && ask != AskPromotion && !d.s.deployWaitsOn(subject) {
+	if ask != AskAutoMergeHold && ask != AskReview && ask != AskReply && ask != AskPromotion && ask != AskReleaseEvidence && !d.s.deployWaitsOn(subject) {
 		return d.now.Add(d.cfg.AskTimeout)
 	}
 	return time.Time{}

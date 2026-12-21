@@ -106,7 +106,7 @@ export function canVetoAutoMerge(item: Item, slice: Slice, workstream: Workstrea
 }
 
 export function canAnswerAsk(ask: Ask) {
-  return ask.ask !== 'auto_merge_hold' && ask.ask !== 'merge' && ask.ask !== 'review' && ask.ask !== 'reply' && ask.ask !== 'promotion' && (ask.ask !== 'approve' || ask.subject.kind !== 'item');
+  return ask.ask !== 'auto_merge_hold' && ask.ask !== 'merge' && ask.ask !== 'review' && ask.ask !== 'reply' && ask.ask !== 'promotion' && ask.ask !== 'release_evidence' && (ask.ask !== 'approve' || ask.subject.kind !== 'item');
 }
 
 const answererLabels: Record<string, string> = {
