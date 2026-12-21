@@ -76,6 +76,18 @@ is out of scope. Draft PR, conventional title with `AB#1607415`, diff measured b
   (switch near line 133) says "Record evidence with `metronome criteria evidence`; this ask closes by itself."
 - A9-asm. A new `ask` value on `flag_raised` is a value an older binary replays differently, so per AGENTS.md
   `docs/operations.md` gains an upgrade/rollback note, mirroring the `promotion` ask note (docs/operations.md:191-203).
+- A11-asm. An open item-subject flag gates claims today: `ClaimRelease`'s item path (`internal/flow/release.go:482`)
+  and slice path `sliceEligible` (`internal/flow/release.go:507`) refuse with "item X waits on ask Y", and fix-forward
+  refuses at `internal/flow/fix_forward.go:269`. The `release_evidence` ask is informational and must not add a gate:
+  those three loops skip an open `release_evidence` flag (via a small shared predicate, e.g.
+  `(*Flag).gatesItem()` or an `AskReleaseEvidence` check). It still counts as an open ask in `releaseUnclaimable`
+  (`internal/flow/readiness.go:365`), which is read-side only. The other item-subject readers
+  (`planning.go:168`, `refine.go:277/407/611`, `plan_auto_start.go:82`, `commands.go:726/758/2886`,
+  `deploy.go:340/344/443`, `amend.go:225`, `state.go:754/1242`, `slack_asks.go:344/362/376`) apply to items in
+  planning, refining, ready or deploying, never `releasing`, so they are untouched.
+- A12-asm. Merges recorded by the GitHub poller go through `PRMerged`/`PRMergedWith` (`internal/flow/commands.go:2357,
+  2365`), which call `e.execute` → `executeScoped` → `commitThenAutoStart` (`internal/flow/engine.go:351`,
+  `internal/flow/plan_auto_start.go:28`), so the post-commit reconcile covers them; the tick covers time-only paths.
 - A10-asm. Evidence removal is unreachable: `applyCriterionEvidence` (`internal/flow/evidence.go:85`) only replaces,
   blank evidence is refused, and `ItemCriteriaRevisable` (`internal/flow/criteria.go:84`) refuses revisions while
   `releasing`. No removal code and no removal test are added; the PR body says so.
@@ -134,6 +146,9 @@ Single repository; no ordering.
   item meeting the condition, on `GET /v1/workstreams/{name}/ready`, `metronome workstream ready`, and the board's
   item `readiness`; the UI labels it. `no_release_path` is unchanged except the manual recovery text when it fires
   for an item meeting the condition (A6-asm).
+- R8 (playlist-tech/metronome): An open `release_evidence` ask gates nothing: a pending slice release under
+  `release.slice_gate` can still be claimed (`ClaimRelease`, `sliceEligible`), and fix-forward is not refused, while
+  the ask is open (A11-asm).
 - R6 (playlist-tech/metronome): SPEC.md section 2.6, the SPEC.md Workstream readiness section, `docs/review.md`
   (evidence section), `docs/configuration.md` (readiness kinds) and `docs/operations.md` (new ask value) describe
   the behaviour.
@@ -147,8 +162,12 @@ Single repository; no ordering.
 ## Acceptance checks
 
 - A1 — R1, playlist-tech/metronome, level 1: `go test ./internal/flow -run 'TestReleaseEvidenceAsk'`. A test drives
-  an item with two criteria and no recorded evidence that reaches `releasing` holding its slot with an
-  unmerged slice (e.g. by dropping the last unapproved sibling, slice_drop.go:140, or merging outside Metronome);
+  an item with two slices, evidence recorded for its original criteria and slice 1 approved; while the item is
+  `executing`, `criteria revise` (item criteria revisable while executing, `internal/flow/criteria.go:84`) adds two
+  criteria with no evidence; then slice 2 is dropped (`internal/flow/slice_drop.go:140` takes the Release slot) — or
+  merged outside Metronome via `PRMerged`, whose `approve()` skips the evidence check — so the item is `releasing`,
+  holds its slot, slice 1 is approved and unmerged, and two criteria lack evidence. Building that state through public
+  engine commands is required; no test-only state mutation;
   expects exactly one open `release_evidence` flag on the item, owner = item owner, zero `TimeoutAt`, question
   containing both criteria and `metronome criteria evidence I<n> --number 1` and `--number 2`. ("raised")
 - A2 — R2, playlist-tech/metronome, level 1: same package/run pattern; recording evidence for criterion 1 replaces
@@ -165,8 +184,12 @@ Single repository; no ordering.
   approver, operator) and recovery listing each evidence command; and that existing readiness tests still pass.
   Plus `corvus-tool pkg exec -- ui/check-bundle.sh` passes (the CI `ui` step at `.github/workflows/ci.yml:151`): the type union and label map compile and the rebuilt embedded bundle under `internal/api/board` is committed.
 - A6 — R6, playlist-tech/metronome, level 1: `grep -n release_evidence SPEC.md docs/review.md docs/configuration.md
-  docs/operations.md` finds the new behaviour in each file; `go test ./internal/flow` passes (it fails for event
-  types docs/operations.md does not name).
+  docs/operations.md` finds the new behaviour in each file (each file has at least one hit describing it; the
+  operations note names the `release_evidence` value of `flag_raised` and its rollback behaviour).
+- A8 — R8, playlist-tech/metronome, level 1: `go test ./internal/flow -run 'TestReleaseEvidenceAsk'` — with the ask
+  open on an item whose workstream sets `release.slice_gate` and has a merged slice awaiting its own release,
+  `ClaimRelease` for that slice succeeds; with the ask open, fix-forward is not refused for the ask (any refusal it
+  returns names a different cause).
 - A7 — R7, playlist-tech/metronome, level 2: `gofmt -l .` empty; `go build ./...` and `go vet ./...` pass; `go test
   ./internal/flow ./internal/api ./internal/github ./internal/instance ./internal/clitest/... ./internal/slack
   ./internal/cli` passes; `git diff --stat origin/main` measured and ≤ 1000 non-generated changed lines before the

@@ -44,14 +44,23 @@
     "When the set of missing criteria changes while the condition holds, the open ask is closed and a new one raised listing the current set.",
     "Reconcile runs against committed state: post-commit follow-up decider in commitThenAutoStart plus the tick flag loop.",
     "no_release_path cannot fire while the item-subject ask is open (releaseUnclaimable); its manual recovery text is fixed only for the no-owner case where it does fire for this state.",
-    "UI kind label/type and self-closing ask handling are updated and the embedded bundle rebuilt; docs/configuration.md and docs/operations.md are updated alongside SPEC.md and docs/review.md."
+    "UI kind label/type and self-closing ask handling are updated and the embedded bundle rebuilt; docs/configuration.md and docs/operations.md are updated alongside SPEC.md and docs/review.md.",
+    "The release_evidence ask gates nothing: ClaimRelease item/slice paths and fix-forward skip it."
   ],
-  "spec_rounds": 1,
+  "spec_rounds": 2,
   "spec_tests": [
     {
       "round": 1,
       "traceability": "pass: R1-R7 each map to A1-A7; every check names playlist-tech/metronome",
       "grounding": "pass: evidence.go:82,104; merge.go:632; commands.go:1381-1392,2678,2735,2739,2909,2977-2986; slice_drop.go:140; readiness.go:13,175,243,315,365; plan_auto_start.go:28; answerer.go:73-76; slack_asks.go:173; state.go:56-60; criteria.go:84; internal/cli/criteria.go:28; internal/cli/mcp_inbox.go:59; internal/cli/mcp_write.go:611; internal/slack/asks.go:133; ui/src/Readiness.tsx:6; ui/src/api.ts:20; ui/src/derive.ts:109; ui/src/events.ts:153; ui/check-bundle.sh; .github/workflows/ci.yml:151; SPEC.md:343,930; docs/review.md:16; docs/configuration.md:2004; docs/operations.md:191; .github/PULL_REQUEST_TEMPLATE.md; internal/api/board",
+      "review": "task-d2adf50d CHANGES_REQUESTED: blocking - item-subject ask gates ClaimRelease sliceEligible (release.go:507) and fix-forward (fix_forward.go:269); minor - A1 route unreachable as written, A6 test half proves nothing, PRMerged commit path unstated",
+      "result": "fail"
+    },
+    {
+      "round": 2,
+      "fixes": "added A11-asm/R8/A8 (ask gates nothing; skip in release.go:482,507 and fix_forward.go:269), A12-asm (PRMerged -> e.execute -> commitThenAutoStart), A1 route via criteria revise while executing then drop/merge-outside, A6 grep-only",
+      "traceability": "pass: R1-R8 -> A1-A8",
+      "grounding": "pass: added release.go:482,507; fix_forward.go:269; commands.go:2357,2365; release.go:26 slice_gate",
       "review": "pending"
     }
   ],
