@@ -288,6 +288,11 @@ run, are also forward-only: an older binary replays them as the item's own relea
 state. They are written only while `release.slice_gate` is on. To roll back across that event boundary,
 stop the upgraded service and restore a pre-upgrade backup before starting the older binary.
 
+A log written by an older binary with both `merge.land_before_dependents` and `release.slice_gate` on, for an
+item whose release is required, can rebuild a different Release slot holder when it replays an approval
+withdrawal on one of that item's slices. Before upgrading, turn one of the two settings off for such a
+workstream, or confirm that no such item exists.
+
 `release_reported` with outcome `waiting` or `needs_person` is also forward-only: an older binary replays it
 without error as a successful report, so a waiting release looks released and a `needs_person` ask becomes the
 release sign-off ask, which finishes the release as signed off when answered. Upgrade standby readers before a
