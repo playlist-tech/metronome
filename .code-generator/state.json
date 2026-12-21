@@ -1,6 +1,6 @@
 {
   "request": "cg-0c87fe8e",
-  "status": "running",
+  "status": "needs-human",
   "ask": "AB#1606145: with promote_drafts checks_green and promotion_failures record|ask, record a promotion_hold reason whenever the poller skips promoting a pr_open slice on an open draft PR; status/board; events forward-only; off byte-identical; stale-hold fix; one draft PR off main@32f06e5. See spec.md.",
   "investigation": {
     "playlist-tech/metronome": {
@@ -90,8 +90,32 @@
       "task": "task-1eabedd3",
       "branch": "code-generator/cg-0c87fe8e-metronome",
       "deadline": "2026-12-22T04:29:42Z",
-      "dependsOn": ""
+      "dependsOn": "",
+      "result": "spec-issue",
+      "phase": "Failed (agent_reported_failure: blocked)",
+      "finished": "2026-12-21T23:54:18Z",
+      "measured_diff": "18 files, 458+/33- = 491 lines with 4 of ~15 tests; projected 800-850",
+      "pushed": false
     }
   ],
-  "pull_requests": []
+  "pull_requests": [
+    {
+      "repo": "playlist-tech/metronome",
+      "action": "spec-issue",
+      "levels_reached": [
+        1
+      ],
+      "url": null,
+      "note": "over ~400-line limit; nothing pushed; split proposed"
+    }
+  ],
+  "proposed_split": [
+    "1 hold record + status (~380): flow/promotion_hold.go, state/events/commands/rename/item_dependencies, API routes, status line, operations.md note; tests A3 tick, A4, A5 NoAsk, A6 RejectedWhenOff, A8",
+    "2 poller held reasons + clears (~420): reason function, promoteDraft record/clear, endPromotionHold + poll.go call, help line, configuration/SPEC/runners docs; tests A1, A3 poller, A6 Off, A7, A9",
+    "3 stale-hold fix (~130): tracker settled-by-mark vs converted, moved back to draft, DraftHistory lag check; test A2"
+  ],
+  "open_findings": [
+    "I220.1-shaped case gets 'checks not recorded' (pending required/approval check is never stored as checks), not AS11's 'recorded checks not green'",
+    "existing TestPromoteDraftNotEligibleClears (internal/github/draft_promotion_internal_test.go:137) expects one post in record mode; a review-hold record adds a second, so that existing assertion must change"
+  ]
 }
