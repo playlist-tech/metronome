@@ -27,12 +27,31 @@
   "assumptions": [
     "See spec.md Assumptions AS1-AS10"
   ],
-  "spec_rounds": 1,
+  "spec_rounds": 2,
   "spec_tests": [
     {
       "round": 1,
       "traceability": "pass: R1-R11 each have >=1 A-check; all checks name metronome",
       "grounding": "pass: files/symbols verified by grep at 32f06e5 (see investigation); new files/tests/events marked as created",
+      "review": {
+        "task": "task-089ddd78",
+        "verdict": "CHANGES_REQUESTED",
+        "blocking": [
+          "triage reason unreachable but required in A1",
+          "head mismatch vs head-change clear collision",
+          "closed/merged/missing clears need poll.go call site",
+          "A8 did not run new docs test"
+        ],
+        "minor": [
+          "merge identity mismatch case in A1 unclear"
+        ]
+      }
+    },
+    {
+      "round": 2,
+      "fixes": "R1 drops triage, record stores recorded head; R2/AS5 clear on recorded-head move (tick) and endPromotionHold call at poll.go:596; A8 names TestConfigurationDocNamesPromotionReasons; merge identity case conditional",
+      "traceability": "pass",
+      "grounding": "pass (endPromotionFailure draft_promotion.go:146, poll.go:596 verified)",
       "review": "pending"
     }
   ],
