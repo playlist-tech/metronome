@@ -125,7 +125,8 @@ Files (expected; the builder may adjust within the same areas):
   `Engine.ClearPromotionHold`, `applyPromotionHold`, `tickPromotionHolds`.
 - `internal/flow/state.go` (:410), `internal/flow/events.go` (apply case next to :511), `internal/flow/commands.go`
   (tick next to :2899), `internal/flow/rename.go` (:268) and `internal/flow/item_dependencies.go` (:266): mirror
-  `PromotionFailure` handling for the new record.
+  `PromotionFailure` handling for the new record. Applying a hold event does not bump `Slice.Version` (like
+  `applyPromotionFailure`), so `draftPromotionKey` is unchanged by a hold.
 - `internal/api/server.go`: two routes next to :902-906.
 - `internal/github/draft_promotion.go`: reason function (same order as `draftPromotionEligible`), tracker
   settled/attempted distinction, `promoteDraft` (:87) records/clears per AS5/AS6, `recordPromotionHold`,
@@ -169,7 +170,8 @@ Single repository; no ordering.
   `promotion_hold` with reason, since, repo, number, head.
 - R5 (metronome): `ask` mode raises the `promotion` ask only for `promotion_failure`; a hold never raises an ask.
 - R6 (metronome): With `promotion_failures: off`, no hold request is posted by any poller path (including R2 and
-  the R3 clears) and no new event is written; every file in `internal/flow/testdata` is byte-identical to `main`;
+  the R3 clears) and no new event is written, except the tick's `promotion_hold_cleared` for a hold recorded
+  earlier under `record`/`ask` (AS7), which cannot occur in a workstream that was always `off`; every file in `internal/flow/testdata` is byte-identical to `main`;
   replay is identical; existing tests pass unchanged.
 - R7 (metronome): Review hold surviving a 409 on `review-hold-cleared` records `review hold`; an open triage ask
   on a draft is cleared before promotion (listed unreachable) and its reason text is unit-tested.
@@ -203,7 +205,7 @@ Every `go test -run` check below is run with `-v`; each test it names that this 
 - A2 (R2, metronome, level 1): `go test ./internal/github -run 'TestPromotionHoldMovedBackToDraft'` — (a)
   `fakePromoter{converted: true}` → `moved back to draft`; (b) a hold `review asks open` recorded, then the asks
   close while the key is settled by convert-to-draft → reason becomes `moved back to draft` on the next poll
-  (second recorded event), not left stale; (c) further polls emit no event; (d) after a successful promotion a
+  (a new recorded event; assert the reason change, not an absolute count), not left stale; (c) further polls emit no event; (d) after a successful promotion a
   snapshot that still shows draft with no convert-to-draft event records nothing, and with a convert-to-draft
   event records `moved back to draft`. Expected: PASS.
 - A3 (R3, metronome, level 1): `go test ./internal/github -run 'TestPromotionHold(Events|Clears)'` — three polls,

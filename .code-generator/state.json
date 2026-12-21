@@ -26,7 +26,7 @@
   "assumptions": [
     "See spec.md AS1-AS13"
   ],
-  "spec_rounds": 2,
+  "spec_rounds": 3,
   "spec_tests": [
     {
       "round": 1,
@@ -64,9 +64,34 @@
           "report head + per-job CI results not required"
         ]
       }
+    },
+    {
+      "round": 3,
+      "fixes": "head change: no event (ask wording), engine does not check recorded head; mark-settled keys confirm via DraftHistory; report head + per-job CI",
+      "traceability": "pass",
+      "grounding": "pass",
+      "review": {
+        "task": "task-e9592bb5",
+        "verdict": "APPROVE",
+        "blocking": [],
+        "minor": [
+          "R6 tick-clear exception (folded in)",
+          "hold must not bump Version (folded in)",
+          "A9 reason unnamed (builder reports it in PR body)",
+          "A2 event count (folded in)"
+        ]
+      }
     }
   ],
   "spec_reopened": false,
-  "builders": [],
+  "builders": [
+    {
+      "repo": "playlist-tech/metronome",
+      "task": "task-1eabedd3",
+      "branch": "code-generator/cg-0c87fe8e-metronome",
+      "deadline": "2026-12-22T04:29:42Z",
+      "dependsOn": ""
+    }
+  ],
   "pull_requests": []
 }
