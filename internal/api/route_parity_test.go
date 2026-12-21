@@ -89,7 +89,7 @@ func routeParityTable() []routeParity {
 		gap("POST /v1/runs/{id}/release-report", "release report", ""),
 		gap("POST /v1/deploy/claims", "deploy", ""),
 		gap("POST /v1/runs/{id}/deploy-report", "deploy", ""),
-		mapped("POST /v1/items/{id}/deploy-done", "deploy done", "record_deploy"),
+		mapped("POST /v1/items/{id}/deploy-done", "deploy record", "record_deploy"),
 		gap("POST /v1/items/{id}/feature-flag-rolled-out", "", ""),
 		gap("GET /v1/items/{id}/release-history", "next --stage release", ""),
 		gap("POST /v1/refine/starts", "refine start", ""),

@@ -20,7 +20,8 @@ The Status column is one of:
   `none` in the MCP column means no tool yet. Each change that closes a gap deletes that route's exclusion entry.
 
 A CLI command given as a bare group name, such as `metronome dispatcher`, is the subcommand family; the
-subcommand that sends the request is in `metronome help`.
+subcommand that sends the request is in `metronome help`. The parity test checks only the top-level command (the first
+word) against the CLI dispatch switch, so the subcommand shown is informational and not asserted.
 
 | REST route | CLI command | MCP tool | Status | Reason |
 | --- | --- | --- | --- | --- |
@@ -49,7 +50,7 @@ subcommand that sends the request is in `metronome help`.
 | `POST /v1/runs/{id}/release-report` | `metronome release report` | none | gap-316 | #316 slice: has a CLI command, needs an MCP tool or a deliberate CLI-only reason |
 | `POST /v1/deploy/claims` | `metronome deploy` | none | gap-316 | #316 slice: has a CLI command, needs an MCP tool or a deliberate CLI-only reason |
 | `POST /v1/runs/{id}/deploy-report` | `metronome deploy` | none | gap-316 | #316 slice: has a CLI command, needs an MCP tool or a deliberate CLI-only reason |
-| `POST /v1/items/{id}/deploy-done` | `metronome deploy done` | `record_deploy` | mapped |  |
+| `POST /v1/items/{id}/deploy-done` | `metronome deploy record` | `record_deploy` | mapped |  |
 | `POST /v1/items/{id}/feature-flag-rolled-out` | none | none | gap-316 | #316 slice: needs a CLI command and an MCP tool |
 | `GET /v1/items/{id}/release-history` | `metronome next --stage release` | none | gap-316 | #316 slice: has a CLI command, needs an MCP tool or a deliberate CLI-only reason |
 | `POST /v1/refine/starts` | `metronome refine start` | none | gap-316 | #316 slice: has a CLI command, needs an MCP tool or a deliberate CLI-only reason |
