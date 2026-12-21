@@ -1,0 +1,43 @@
+{
+  "request": "cg-9d8070bb",
+  "status": "waiting",
+  "ask": "Gap 1 of PBI AB#1607414 / Task AB#1607415 in playlist-tech/metronome from main@32f06e5: Slack ask to the item owner when a releasing item stalls on missing criterion evidence; closes when MissingEvidence() is empty, re-raises on removal while releasing; readiness/flow-health case; SPEC.md 2.6 and docs/review.md; tests for raised/closed/re-raised/none. Verify the premise and agree on the trigger before coding.",
+  "investigation": {
+    "playlist-tech/metronome": {
+      "build": "Go (go.mod). Local checks are in CONTRIBUTING.md 'Before you push': gofmt -l ., go build ./..., go vet ./..., and go test ./internal/flow ./internal/api ./internal/github ./internal/instance ./internal/clitest/...",
+      "ci": "GitHub Actions: .github/workflows/ci.yml, cli-race-macos.yml, release.yml",
+      "codeowners": "none found under .github",
+      "facts": [
+        "internal/flow/evidence.go:104 MissingEvidence(): item criteria with no evidence, matched by text; :114 reviewEvidenceRefusal is called from approval paths at commands.go:2166, 2237 and 2288",
+        "internal/flow/evidence.go:85 applyCriterionEvidence replaces a record and never removes one; validate() refuses blank evidence",
+        "internal/flow/criteria.go:84 ItemCriteriaRevisable: item criteria can be revised only while executing or in early planning, so they are frozen while releasing",
+        "internal/flow/merge.go:620-650 mergeReadinessBlocker returns 'no longer ready: acceptance criteria need evidence' at :632; mergeReadiness (merge.go:511-604) then closes the AskMerge flag and cancels the auto-merge hold",
+        "internal/flow/commands.go:2700-2745 approve() emits EvReleaseSlotTaken when the last slice is approved; PRMerged calls approve() without the evidence check at commands.go:2417, 2435 and 2457",
+        "internal/flow/slice_drop.go:136-142 dropping the last unapproved slice takes the Release slot",
+        "internal/flow/commands.go:2543-2557 ReleaseDone refuses with 'slice X of item Y has not merged' and never reads evidence",
+        "internal/flow/readiness.go cases are no_runner, submitted_no_pr and no_release_path; noReleasePath (readiness.go:243) gives 'merge the pull request...' as the recovery for a releasing item with unmerged slices",
+        "internal/flow/flow_health.go:19-23 checks are stopped_loops, stage_age, drop_streak, no_runner and submitted_no_pr; none of them reads evidence",
+        "internal/flow/slack_asks.go:123 slackAsk posts flags whose Ask is Valid() or is merge/review/auto_merge_hold/promotion",
+        "The evidence CLI is 'metronome criteria evidence ITEM --criterion TEXT|--number N --evidence LINK --source SOURCE' (internal/cli/criteria.go:28, docs/review.md:22-27); 'metronome evidence record' does not exist",
+        "SPEC.md:343 is '### 2.6 Release'; docs/review.md:16 is '## Evidence for each acceptance criterion'",
+        "AGENTS.md: a new event type or event value needs notes in docs/operations.md; the PR body must follow .github/PULL_REQUEST_TEMPLATE.md"
+      ],
+      "depends_on": []
+    }
+  },
+  "questions": [
+    "Trigger. Slot take is not the stall, and I agree. The stall is this state: the item is `releasing` and holds its Release slot, at least one of its slices is neither merged nor dropped, and `MissingEvidence()` is not empty. In that state `mergeReadinessBlocker` (merge.go:632) closes the merge ask with \"no longer ready: acceptance criteria need evidence\" and cancels any auto-merge hold. `release-done` then refuses because the slices have not merged (commands.go:2555), and nothing asks anyone. The state is reached when the last unapproved sibling is dropped (slice_drop.go:140) or merged outside Metronome (`approve()` after a merge at commands.go:2435/2457 skips the evidence check), after an item criteria revision while `executing`, or for slices approved before the evidence gate. If every slice has merged, missing evidence blocks nothing, so no ask. My proposal is to raise and close the ask from this condition, checked after every event, not from `EvReleaseSlotTaken`. Agree?",
+    "Re-raise on removal. Nothing on `main` can remove evidence while an item is `releasing`. `applyCriterionEvidence` only replaces a record, blank evidence is refused, and item criteria can be revised only while `executing` or in `planning` (criteria.go:84). If the ask follows the condition, a re-raise will happen whenever the condition comes back, but no public command can produce that in `releasing`. For the fourth test I have two options: (a) drive it through a test-only state change, or (b) drop it and document that the case cannot be reached. Adding an evidence-removal command would be new scope that I would not take on. Which do you want?",
+    "Board signal. My plan is a new readiness case, kind `release_evidence_missing` with status `problem`. It names the item owner, its approver and an operator as able to act, and its recovery lists one evidence command per missing criterion. It would not be a new flow-health check, because that would add a setting and an alert path. It would also stop `no_release_path` (manual) for the same item from giving \"merge the pull request\" as the recovery. Is a readiness case enough, or do you want a flow-health check that can alert?"
+  ],
+  "answers": null,
+  "assumptions": [
+    "The ask's command uses the real CLI, 'metronome criteria evidence ITEM --criterion \"TEXT\" --evidence LINK --source SOURCE', because 'metronome evidence record' does not exist.",
+    "The ask goes to the item owner, falling back to the approver, the same way the merge ask picks its owner."
+  ],
+  "spec_rounds": 0,
+  "spec_tests": [],
+  "spec_reopened": false,
+  "builders": [],
+  "pull_requests": []
+}
