@@ -196,6 +196,7 @@ func (s *State) ItemView(id string) Item {
 		it.Assignment = &assignment
 	}
 	it.Dependencies = s.ItemDependenciesOf(id)
+	it.CriteriaRefs = s.criteriaRefsOf(&it)
 	it.ReleaseWait = s.releaseWait(&it)
 	it.DeployStatus = s.DeployStatusOf(&it)
 	it.DeployRepair = it.deployRepair()

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -442,5 +443,29 @@ func TestCriteriaRunRenewalDeduplicatesWithoutRewritingBrief(t *testing.T) {
 	}
 	if strings.Contains(issued.Brief, "renewed criterion") {
 		t.Fatal("claim snapshot contained the later edit")
+	}
+}
+
+func TestCriteriaStructuredReferenceStatus(t *testing.T) {
+	e := clienv.NewBriefEnv(t)
+	e.OK("pat", "backlog", "sync", e.File("other.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-2", Title: "Schema", Owner: "pat"}}}))
+	e.OK("pat", "criteria", "revise", "I1", "--revision", "0", "--reason", "depends on the schema", "--criterion", "item: ACME-2", "--criterion", "exports a CSV")
+	requireCriteriaText(t, e.OK("pat", "status", "I1"), "  - item: ACME-2\n    reference: waiting for ACME-2 (I2 ready)\n    evidence: missing\n", "  - exports a CSV\n    evidence: missing\n")
+	var status struct {
+		Target struct {
+			CriteriaRefs []flow.CriterionRef `json:"criteria_refs"`
+		} `json:"target"`
+	}
+	if err := json.Unmarshal([]byte(e.OK("pat", "status", "I1", "--json")), &status); err != nil {
+		t.Fatal(err)
+	}
+	want := []flow.CriterionRef{{Criterion: "item: ACME-2", Kind: flow.CriterionRefItem, Ref: "ACME-2", ItemID: "I2", Status: flow.CriterionRefWaiting, Reason: "ready"}}
+	if !reflect.DeepEqual(status.Target.CriteriaRefs, want) {
+		t.Fatalf("criteria_refs = %+v", status.Target.CriteriaRefs)
+	}
+	for _, criterion := range []string{"item: ACME-99", "item: ACME-1"} {
+		if text, code := e.Run("pat", "criteria", "revise", "I1", "--revision", "1", "--reason", "refused", "--criterion", criterion); code == 0 {
+			t.Fatal(criterion, text)
+		}
 	}
 }

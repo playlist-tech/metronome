@@ -139,6 +139,29 @@ criteria needs no evidence, so its Review is unchanged. The check reads only the
 never the workstream's stages, so turning Test on, off or skipping it by rule changes no review, approval or
 merge requirement.
 
+Structured criteria references (Decided): an item acceptance criterion whose whole text is `item: <id>`, with
+a lowercase `item:`, one space and one token without whitespace that holds at least one digit, references
+another work item. Every other criterion is free text and behaves as before, so `item: works offline`,
+`item: done`, `Item: ACME-2` and `Blocked on item: ACME-2` stay free text. The `<id>` is resolved with the
+same lookup as `After:` lines (`itemByRef`, a source ref such as `acme/app#12` or `ACME-2`) and, when no source
+ref matches, as a Metronome item ID such as `I2`. Criteria revision syntax checks stay stateless; the
+existence checks run with the revision under the engine lock. An owner revision refuses with `invalid` a
+reference that resolves to no item, a reference to an item in another workstream (same-workstream references
+only), and any structured reference on slice criteria, because evidence is item-level only. Criteria set by
+source sync are not checked: they resolve lazily, and a reference that resolves to nothing or to another
+workstream shows as `waiting for <id>, unknown`.
+A criterion may not reference its own item: a self-reference (`item: X` on item X) is refused as `invalid`.
+
+`metronome status ITEM` and the item's `criteria_refs` in board and status JSON show each reference as
+`satisfied` (the target is done), `waiting` (with the target's status, including `dropped`) or `unknown`.
+This display is read-only and derived from current state; the board UI does not show it yet. A structured
+criterion still needs human evidence like any other criterion, so a reference never satisfies Review on its
+own. A dropped or missing target never satisfies: the criterion stays missing and blocks Review until the
+owner revises it while Executing. There is no `gate:` reference: no entity in the flow model has both a
+label and a satisfiable state (plan gates and the release slice gate are unlabelled, and exit and external
+gates are prose in this spec), so there is no gate entity to reference, and `item:` already covers a source
+ref through `itemByRef`.
+
 ### 2.1 Backlog
 
 - Purpose: discover, create, and prioritize work.

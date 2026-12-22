@@ -240,6 +240,7 @@ func (a *app) status(ctx context.Context, args []string) error {
 		}
 		for _, c := range value.Criteria {
 			fmt.Fprintf(&text, "  - %s\n", cleanSourceText(c))
+			writeCriterionRef(&text, value.CriteriaRefs, c)
 			writeEvidence(&text, value.CriteriaEvidence, c)
 		}
 		writeHistory(value.CriteriaMetadata)
@@ -263,6 +264,23 @@ func (a *app) status(ctx context.Context, args []string) error {
 	}
 	_, err := fmt.Fprint(a.out, text.String())
 	return err
+}
+
+func writeCriterionRef(text *strings.Builder, refs []flow.CriterionRef, criterion string) {
+	for _, ref := range refs {
+		if ref.Criterion != criterion {
+			continue
+		}
+		switch ref.Status {
+		case flow.CriterionRefSatisfied:
+			fmt.Fprintf(text, "    reference: satisfied (%s done)\n", sourceMetadata(ref.ItemID))
+		case flow.CriterionRefUnknown:
+			fmt.Fprintf(text, "    reference: waiting for %s, unknown (%s)\n", sourceMetadata(ref.Ref), sourceMetadata(ref.Reason))
+		default:
+			fmt.Fprintf(text, "    reference: waiting for %s (%s %s)\n", sourceMetadata(ref.Ref), sourceMetadata(ref.ItemID), sourceMetadata(ref.Reason))
+		}
+		return
+	}
 }
 
 func writeEvidence(text *strings.Builder, evidence []flow.CriterionEvidence, criterion string) {
