@@ -164,3 +164,77 @@ func TestProposerAnsweringUnrelatedApproveAskDoesNotDeclinePlan(t *testing.T) {
 		t.Fatal(item, h.flag(planAsk), h.flag(otherAsk))
 	}
 }
+
+// The proposer answers the plan's own approval ask with an owner and a stable request ID, as the MCP answer_ask
+// tool and the board do. Retrying that request ID returns the duplicate success and records nothing new.
+func TestProposerDeclineByAnswerReplaysOnRetry(t *testing.T) {
+	for _, source := range []string{"hand", "claimant"} {
+		t.Run(source, func(t *testing.T) {
+			h, askID := proposerDeclineHarness(t, source)
+			owner := h.flag(askID).Owner
+			first := h.ok(h.eng.ResolveFlagAsOwner(ctx(), "sam", "decline-1", askID, "no", owner))
+			wantEventTypes(t, first, flow.EvFlagResolved, flow.EvPlanDeclined)
+			if first.Duplicate {
+				t.Fatal("first decline reported as a duplicate")
+			}
+			before, err := h.store.Load(ctx())
+			if err != nil {
+				t.Fatal(err)
+			}
+			item, flag := h.item("I1"), h.flag(askID)
+			for _, eng := range []*flow.Engine{h.eng, h.reload()} {
+				retry := h.ok(eng.ResolveFlagAsOwner(ctx(), "sam", "decline-1", askID, "no", owner))
+				if !retry.Duplicate {
+					t.Fatal("retry was not reported as a duplicate")
+				}
+				wantEventTypes(t, retry, flow.EvFlagResolved, flow.EvPlanDeclined)
+			}
+			after, err := h.store.Load(ctx())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(after) != len(before) {
+				t.Fatalf("retry recorded %d new events", len(after)-len(before))
+			}
+			if got := h.item("I1"); got.Status != item.Status || got.SendBackReason != item.SendBackReason || len(got.Proposal) != len(item.Proposal) || h.flag(askID).Answer != flag.Answer {
+				t.Fatal(got, h.flag(askID))
+			}
+		})
+	}
+}
+
+// A request ID the proposer used to decline the plan by answering cannot be reused for another command:
+// a different answer or a different actor still conflicts.
+func TestProposerDeclineByAnswerRequestIDStaysBoundToThatCommand(t *testing.T) {
+	h, askID := proposerDeclineHarness(t, "hand")
+	owner := h.flag(askID).Owner
+	h.ok(h.eng.ResolveFlagAsOwner(ctx(), "sam", "decline-1", askID, "no", owner))
+	before, err := h.store.Load(ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, run := range map[string]func() (flow.Result, error){
+		"different answer": func() (flow.Result, error) {
+			return h.eng.ResolveFlagAsOwner(ctx(), "sam", "decline-1", askID, "yes", owner)
+		},
+		"different actor": func() (flow.Result, error) {
+			return h.eng.ResolveFlagAsOwner(ctx(), "lee", "decline-1", askID, "no", owner)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result, err := run()
+			wantCode(t, err, flow.CodeConflict)
+			if !strings.Contains(err.Error(), "used for a different command") {
+				t.Fatal(err)
+			}
+			wantEventTypes(t, result)
+		})
+	}
+	after, err := h.store.Load(ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("conflicting retries recorded %d new events", len(after)-len(before))
+	}
+}
