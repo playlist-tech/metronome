@@ -90,8 +90,21 @@ while the item is executing. `metronome status I1 --json` and `/v1/board` carry 
 {"criterion":"item: ACME-2","kind":"item","ref":"ACME-2","item_id":"I2","status":"waiting","reason":"executing"}
 ```
 
-The reference status is shown only. A structured criterion still needs evidence recorded like any other
-criterion, and Review refuses approval until it has some, whatever the reference shows.
+When the target is done and in the same workstream, Metronome records the evidence itself as `metronome`
+with source `builder`, naming the target and its done event, and `metronome status I1` shows both lines:
+
+```text
+  - item: ACME-2
+    reference: satisfied (I2 done)
+    evidence (builder, metronome): item I2 is done (event 5d1c2a8e0f3b4a6c9e7d1f20/0)
+```
+
+This happens after the command that finishes the target, or on the next tick, and before any
+`release_evidence` ask is reconciled, so an ask whose last missing criterion was the reference closes in the
+same cycle. Evidence already recorded for the criterion, by a person or earlier by Metronome, is never
+replaced. A reference to an unknown item, to its own item, to another workstream, or to a dropped or unfinished
+item is never satisfied automatically, whichever way the criterion was set; it needs evidence recorded with
+`metronome criteria evidence` like any other criterion, and Review refuses approval until it has some.
 
 A releasing item can be left holding its Release slot with an approved slice that cannot merge, because a
 criterion added while Executing has no evidence and the last other slice was dropped or merged outside
