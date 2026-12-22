@@ -1014,10 +1014,13 @@ func (d *decider) proposePlan(it *Item, slices []SliceSpec, decisions []PlanDeci
 	question += d.proposedFeatureFlagText(it)
 	personalProposal := source == proposalHand || source == proposalClaimant
 	if personalProposal {
-		question += fmt.Sprintf(" %s proposed it and cannot approve or decline it.", d.actor)
+		question += fmt.Sprintf(" %s proposed it and cannot approve it.", d.actor)
 	}
-	if source != proposalBacklog && !it.backlogAuthored() && !(personalProposal && approver == d.actor) {
-		question += fmt.Sprintf(" Approve with: metronome plan approve %s. Decline with: metronome plan send-back %s --reason TEXT.", it.ID, it.ID)
+	if source != proposalBacklog && !it.backlogAuthored() {
+		if !(personalProposal && approver == d.actor) {
+			question += fmt.Sprintf(" Approve with: metronome plan approve %s.", it.ID)
+		}
+		question += fmt.Sprintf(" Decline with: metronome plan send-back %s --reason TEXT.", it.ID)
 	}
 	if len(decisions) != 0 {
 		question += planDecisionText(decisions, false)
@@ -1376,7 +1379,11 @@ func (d *decider) resolveFlagWithLink(f *Flag, answer, owner, link string) error
 		return nil
 	}
 	if f.Ask == AskApprove && f.Subject.Kind == SubjectItem {
-		return fail(CodeConflict, "flag %s asks for plan approval; approve or drop the plan instead", f.ID)
+		it := d.s.Items[f.Subject.ID]
+		if it == nil || !isPlanProposer(it, d.actor) || it.AmendPending() || it.Status != ItemPlanning || len(it.Proposal) == 0 {
+			return fail(CodeConflict, "flag %s asks for plan approval; approve the plan, or decline it with metronome plan send-back %s --reason TEXT", f.ID, f.Subject.ID)
+		}
+		return d.declinePendingPlanByAnswer(it, answer)
 	}
 	if f.Ask == AskAutoMergeHold {
 		return fail(CodeConflict, "auto-merge holds cannot be answered; use merge veto with a reason")

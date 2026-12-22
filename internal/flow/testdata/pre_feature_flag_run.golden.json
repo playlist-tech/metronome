@@ -125,7 +125,7 @@
         "id": "I1"
       },
       "ask": "approve",
-      "question": "Approve the plan for Export (1 slices) and confirm tier 1? test proposed it and cannot approve or decline it. Approve with: metronome plan approve I1. Decline with: metronome plan send-back I1 --reason TEXT.",
+      "question": "Approve the plan for Export (1 slices) and confirm tier 1? test proposed it and cannot approve it. Approve with: metronome plan approve I1. Decline with: metronome plan send-back I1 --reason TEXT.",
       "owner": "pat",
       "raised_at": "2026-11-26T09:00:00Z",
       "timeout_at": "2026-11-27T09:00:00Z",

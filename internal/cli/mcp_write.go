@@ -321,11 +321,9 @@ func pendingSendBackRefusal(proposal api.BoardProposal, item *flow.Item, actor s
 	if backlogAuthoredView(item) || proposal.Source == "backlog" {
 		return &flow.Error{Code: flow.CodeConflict, Message: fmt.Sprintf("the plan for %s is the slices authored in its backlog item, so it cannot be declined or withdrawn; to change the plan, edit the backlog item", item.ID)}
 	}
-	if proposal.Source == "hand" && proposal.HandProposer == actor || proposal.Source == "claimant" && item.ProposedBy == actor {
-		return &flow.Error{Code: flow.CodeForbidden, Message: fmt.Sprintf("%s proposed this plan and cannot decline it; ask another approver to decline it, or replace it with plan propose naming another approver", actor)}
-	}
-	if actor != item.Owner && (item.Approver == "" || actor != item.Approver) {
-		return &flow.Error{Code: flow.CodeForbidden, Message: "only the item owner or the plan's named approver can decline it"}
+	proposer := proposal.Source == "hand" && proposal.HandProposer == actor || proposal.Source == "claimant" && item.ProposedBy == actor
+	if !proposer && actor != item.Owner && (item.Approver == "" || actor != item.Approver) {
+		return &flow.Error{Code: flow.CodeForbidden, Message: "only the item owner, its proposer, or its named approver can decline it"}
 	}
 	return nil
 }

@@ -697,7 +697,7 @@ func TestPlanGateAPI(t *testing.T) {
 	}
 }
 
-func TestRetargetedTokenlessPlanRefusesSelfApprovalAndDecline(t *testing.T) {
+func TestRetargetedTokenlessPlanRefusesSelfApprovalAllowsDecline(t *testing.T) {
 	server := testServer(t, store.NewMemory())
 	client := api.Client{BaseURL: server.URL, HTTP: server.Client(), Actor: "pat"}
 	post := func(path string, body any) {
@@ -723,7 +723,6 @@ func TestRetargetedTokenlessPlanRefusesSelfApprovalAndDecline(t *testing.T) {
 		status int
 		code   flow.ErrorCode
 	}{
-		{"send-back", api.SendBackRequest{Reason: "Split the export"}, http.StatusForbidden, flow.CodeForbidden},
 		{"approve", api.ApproveRequest{}, http.StatusConflict, flow.CodeConflict},
 	} {
 		t.Run(action.name, func(t *testing.T) {
@@ -737,6 +736,14 @@ func TestRetargetedTokenlessPlanRefusesSelfApprovalAndDecline(t *testing.T) {
 				t.Fatalf("want HTTP %d %s, got HTTP %d %v", action.status, action.code, status.Code, refusal)
 			}
 		})
+	}
+	post("/v1/items/I1/plan/send-back", api.SendBackRequest{Reason: "Split the export"})
+	var board api.Board
+	if err := client.Get(t.Context(), "/v1/board", &board); err != nil {
+		t.Fatal(err)
+	}
+	if len(board.Items) != 1 || board.Items[0].Status != flow.ItemPlanning || len(board.Items[0].Proposal) != 0 || board.Items[0].SendBackReason != "Split the export" || len(board.Flags) != 0 {
+		t.Fatal(board.Items, board.Flags)
 	}
 }
 

@@ -834,20 +834,20 @@ func TestMCPPendingSendBackEligibility(t *testing.T) {
 				if variant == "claimant proposer" {
 					check(engine.ClaimPlan(ctx, "pat", "", "laptop", "", "I1"))
 					check(engine.ProposePlanForRun(ctx, "pat", "", env.Board().Items[0].PlanRunID, "I1", specs))
-					diagnostic = "proposed this plan and cannot decline it"
+					diagnostic = ""
 				} else {
 					check(engine.StartPlan(ctx, "pat", "", "", "I1"))
 					if entry.Slices == nil {
 						proposer := "planner"
 						if variant == "hand proposer" {
-							proposer, actor, diagnostic = "sam", "sam", "proposed this plan and cannot decline it"
+							proposer, actor, diagnostic = "sam", "sam", ""
 						}
 						check(engine.ProposePlan(ctx, proposer, "", "I1", specs, "sam"))
 					}
 				}
 				switch variant {
 				case "outsider":
-					actor, diagnostic = "other", "only the item owner or the plan's named approver"
+					actor, diagnostic = "other", "only the item owner, its proposer, or its named approver"
 				case "named approver":
 					actor, diagnostic = "sam", ""
 					check(engine.RaiseFlag(ctx, "planner", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Separate question", "pat"))
@@ -890,7 +890,8 @@ func TestMCPPendingSendBackEligibility(t *testing.T) {
 				peer.OK("send_back_plan", args, &output)
 				assertPlanToolEvents(t, engine, before, output, "plan_declined", flow.EvFlagResolved, flow.EvPlanDeclined)
 				assertPendingDeclined(t, clienv.WriteScenario{Env: env, Engine: engine}, before, "Needs more detail", revision)
-				if flags := env.Board().Flags; len(flags) != 1 || flags[0].Question != "Separate question" {
+				flags := env.Board().Flags
+				if variant == "named approver" && (len(flags) != 1 || flags[0].Question != "Separate question") || variant != "named approver" && len(flags) != 0 {
 					t.Fatal(flags)
 				}
 			})
