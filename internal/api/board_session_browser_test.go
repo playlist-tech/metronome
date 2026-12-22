@@ -1060,7 +1060,7 @@ func TestBoardPageSessionActions(t *testing.T) {
 
 		fillBoardAction(page, "reason", "Decline my plan")
 		page.click(actionSelector("send-back"))
-		page.waitFor(actionStatus + `?.includes('requires an item owner')`)
+		page.waitFor(actionStatus + `?.includes('only the item owner, its proposer, or its named approver')`)
 		page.waitFor(`!` + actionButton("send-back") + `.disabled && ` + sessionUI)
 		fixture.noEventsSince(before)
 		page.check(boardDialogSection("Proposed plan") + `?.textContent.includes('proposed by lee')`)
@@ -1204,7 +1204,7 @@ func TestBoardPageSessionTransientWhoami503(t *testing.T) {
 		down.Store(1)
 		fillBoardAction(page, "reason", "Decline my plan")
 		page.click(actionSelector("send-back"))
-		page.waitFor(actionStatus + `?.includes('requires an item owner')`)
+		page.waitFor(actionStatus + `?.includes('only the item owner, its proposer, or its named approver')`)
 		page.waitFor(`!` + actionButton("send-back") + `.disabled`)
 		page.check(sessionUI + ` && !` + requiredUI)
 		if got := whoamiStatuses(fixture)[before:]; !slices.Equal(got, []int{503}) {
