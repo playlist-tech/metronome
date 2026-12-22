@@ -2208,8 +2208,10 @@ Withdrawal clears the active answers and decision revision. The cancelled amend'
 for replanning, not active answers on the board or in MCP; this history retires on replacement approval or drop.
 
 - Plan rejected: the owner, the proposer or the named approver can decline a pending plan with a reason. A hand
-  or tokenless run proposer cannot approve their own plan, but can decline it with `plan send-back` or by
-  answering its approval ask; the answer becomes the decline reason. The ask names the proposer and says so.
+  or tokenless run proposer cannot approve their own plan, but can decline it. `metronome plan send-back`
+  always works for the proposer. Declining by answering the approval ask works only while the proposer owns
+  the ask or holds a workstream role; otherwise the answer route refuses it and the proposer declines with
+  `plan send-back`. The answer becomes the decline reason. The ask names the proposer and says so.
   Declining is a retraction and carries no approval risk.
   A decline leaves the item in Plan with its slot. The owner or recorded approver can withdraw a person-approved
   plan; only the owner can withdraw an automatic approval. Either withdrawal requires that no slice has been claimed

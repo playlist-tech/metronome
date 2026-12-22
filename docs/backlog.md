@@ -161,7 +161,9 @@ cannot be declined or withdrawn with `plan send-back`, whether pending, approved
 proposal. To change the plan, edit the backlog item. Authored slices do not block send-back on started items.
 For other plans, the owner, the proposer or the named approver may decline a pending proposal. A hand
 proposer or a claimant who proposed without a run token cannot approve their own proposal, but can decline
-it; the approval ask names the proposer and says so. The owner or recorded approver may withdraw a
+it: `metronome plan send-back` always works for the proposer, while declining by answering the approval ask
+works only while the proposer owns the ask or holds a workstream role. The approval ask names the proposer
+and says so. The owner or recorded approver may withdraw a
 person-approved plan; only the owner may withdraw an automatic approval. In either case, no slice can have
 been claimed or have a PR. See the [Plan gate](runners.md#plan-gate).
 For a planning run, only its token or its claimant can propose. See [planning work](runners.md#planning-work).
