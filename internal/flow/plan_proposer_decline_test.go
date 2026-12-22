@@ -106,3 +106,30 @@ func (h *harness) flag(id string) flow.Flag {
 	h.eng.View(func(s *flow.State) { out = *s.Flags[id] })
 	return out
 }
+
+// A proposer who has since lost their workstream role and does not own the approval ask cannot answer it,
+// because answering is gated by canAnswerAsk; plan send-back, gated by canSendBackPlan, still lets them decline.
+func TestProposerOutsideWorkstreamDeclinesOnlyBySendBack(t *testing.T) {
+	const reason = "Split the export"
+	for _, source := range []string{"hand", "claimant"} {
+		t.Run(source, func(t *testing.T) {
+			h, askID := proposerDeclineHarness(t, source)
+			h.ok(h.eng.RemoveCollaborator(ctx(), "pat", "", "default", "sam"))
+			if owner := h.flag(askID).Owner; owner == "sam" {
+				t.Fatalf("approval ask is owned by the proposer: %s", owner)
+			}
+			result, err := h.eng.ResolveFlagAsOwner(ctx(), "sam", "", askID, "no", "")
+			wantCode(t, err, flow.CodeForbidden)
+			wantEventTypes(t, result)
+			if h.flag(askID).Closed || len(h.item("I1").Proposal) == 0 {
+				t.Fatal("answer declined the plan")
+			}
+			wantEventTypes(t, h.ok(h.eng.SendBackPlan(ctx(), "sam", "", "I1", reason)), flow.EvFlagResolved, flow.EvPlanDeclined)
+			item := h.item("I1")
+			flag := h.flag(askID)
+			if item.Status != flow.ItemPlanning || len(item.Proposal) != 0 || item.SendBackReason != reason || !flag.Closed {
+				t.Fatal(item, flag)
+			}
+		})
+	}
+}
