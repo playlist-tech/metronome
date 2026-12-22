@@ -331,6 +331,11 @@ func (e *Engine) tickLocked(ctx context.Context, now time.Time, requestID string
 	if requestID != "" {
 		result.Events = result.Events[1:]
 	}
+	satisfied, err := e.reconcileCriterionRefsLocked(ctx, now)
+	if err != nil {
+		result.Notes = append(result.Notes, fmt.Sprintf("criteria references will reconcile on the next tick: %v", err))
+	}
+	result.Events = append(result.Events, satisfied.Events...)
 	reconciled, err := e.reconcileReleaseEvidenceLocked(ctx, now)
 	if err != nil {
 		result.Notes = append(result.Notes, fmt.Sprintf("release evidence asks will reconcile on the next tick: %v", err))
