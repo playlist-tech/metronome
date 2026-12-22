@@ -1380,7 +1380,7 @@ func (d *decider) resolveFlagWithLink(f *Flag, answer, owner, link string) error
 	}
 	if f.Ask == AskApprove && f.Subject.Kind == SubjectItem {
 		it := d.s.Items[f.Subject.ID]
-		if it == nil || !isPlanProposer(it, d.actor) || it.AmendPending() || it.Status != ItemPlanning || len(it.Proposal) == 0 {
+		if it == nil || f.ID != it.ProposalFlag || !isPlanProposer(it, d.actor) || it.AmendPending() || it.Status != ItemPlanning || len(it.Proposal) == 0 {
 			return fail(CodeConflict, "flag %s asks for plan approval; approve the plan, or decline it with metronome plan send-back %s --reason TEXT", f.ID, f.Subject.ID)
 		}
 		return d.declinePendingPlanByAnswer(it, answer)

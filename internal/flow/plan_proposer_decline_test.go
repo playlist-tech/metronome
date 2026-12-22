@@ -133,3 +133,34 @@ func TestProposerOutsideWorkstreamDeclinesOnlyBySendBack(t *testing.T) {
 		})
 	}
 }
+
+// A proposer answering an item-level approve ask that is not the plan's own approval ask gets the
+// conflict refusal: the plan stays pending and nothing is closed.
+func TestProposerAnsweringUnrelatedApproveAskDoesNotDeclinePlan(t *testing.T) {
+	h, planAsk := proposerDeclineHarness(t, "hand")
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskApprove, "Ship the fix-forward?", "sam"))
+	var otherAsk string
+	h.eng.View(func(state *flow.State) {
+		for _, f := range state.Flags {
+			if f.Ask == flow.AskApprove && !f.Closed && f.ID != planAsk {
+				otherAsk = f.ID
+			}
+		}
+	})
+	if otherAsk == "" {
+		t.Fatal("no unrelated approve ask raised")
+	}
+	if h.item("I1").ProposalFlag != planAsk {
+		t.Fatal("plan ask changed", h.item("I1").ProposalFlag, planAsk)
+	}
+	result, err := h.eng.ResolveFlagAsOwner(ctx(), "sam", "", otherAsk, "no", "")
+	wantCode(t, err, flow.CodeConflict)
+	wantEventTypes(t, result)
+	if !strings.Contains(err.Error(), "asks for plan approval") {
+		t.Fatal(err)
+	}
+	item := h.item("I1")
+	if item.Status != flow.ItemPlanning || len(item.Proposal) == 0 || item.ProposalFlag != planAsk || h.flag(planAsk).Closed || h.flag(otherAsk).Closed {
+		t.Fatal(item, h.flag(planAsk), h.flag(otherAsk))
+	}
+}
