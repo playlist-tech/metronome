@@ -312,25 +312,19 @@ func TestPlanGateSendBack(t *testing.T) {
 		if before.Approver != "sam" || before.HandProposer != "sam" || !reflect.DeepEqual(before.Proposal, gateTestSlices) {
 			t.Fatal(before)
 		}
-		ask := wantPlanApprovalAsk(h, "sam", "sam", false)
-		result, err := h.eng.SendBackPlan(ctx(), "sam", "", "I1", reason)
-		wantCode(t, err, flow.CodeForbidden)
-		if !strings.Contains(err.Error(), "naming another approver") {
-			t.Fatal(err)
-		}
-		wantEventTypes(t, result)
+		wantPlanApprovalAsk(h, "sam", "sam", false)
+		_, err := h.eng.ApprovePlan(ctx(), "sam", "", "I1", nil)
+		wantCode(t, err, flow.CodeConflict)
+		wantEventTypes(t, h.ok(h.eng.SendBackPlan(ctx(), "sam", "", "I1", reason)), flow.EvFlagResolved, flow.EvPlanDeclined)
 		check := func() {
-			if got := h.item("I1"); !reflect.DeepEqual(got, before) {
-				t.Fatal(got)
-			}
-			if got := wantPlanApprovalAsk(h, "sam", "sam", false); !reflect.DeepEqual(got, ask) {
-				t.Fatal(got)
+			item := h.item("I1")
+			if item.Status != flow.ItemPlanning || len(item.Proposal) != 0 || item.ProposalSource != "" || item.HandProposer != "" || item.SendBackReason != reason {
+				t.Fatal(item)
 			}
 		}
 		check()
 		h.eng = h.reload()
 		check()
-		wantEventTypes(t, h.ok(h.eng.SendBackPlan(ctx(), "pat", "", "I1", reason)), flow.EvFlagResolved, flow.EvPlanDeclined)
 	})
 	for _, source := range []string{"claimant", "run"} {
 		t.Run("owner "+source, func(t *testing.T) {
@@ -343,8 +337,7 @@ func TestPlanGateSendBack(t *testing.T) {
 			} else {
 				h.ok(h.eng.ProposePlanForRun(ctx(), "pat", "", claim.RunID, "I1", gateTestSlices))
 				wantPlanApprovalAsk(h, "pat", "pat", false)
-				_, err := h.eng.SendBackPlan(ctx(), "pat", "", "I1", reason)
-				wantCode(t, err, flow.CodeForbidden)
+				wantEventTypes(t, h.ok(h.eng.SendBackPlan(ctx(), "pat", "", "I1", reason)), flow.EvFlagResolved, flow.EvPlanDeclined)
 			}
 		})
 	}
@@ -359,10 +352,7 @@ func TestPlanGateSendBack(t *testing.T) {
 			t.Fatal(retargeted)
 		}
 		before := h.item("I1")
-		result, err := h.eng.SendBackPlan(ctx(), "lee", "", "I1", reason)
-		wantCode(t, err, flow.CodeForbidden)
-		wantEventTypes(t, result)
-		result, err = h.eng.ApprovePlan(ctx(), "lee", "", "I1", nil)
+		result, err := h.eng.ApprovePlan(ctx(), "lee", "", "I1", nil)
 		wantCode(t, err, flow.CodeConflict)
 		wantEventTypes(t, result)
 		if got := h.item("I1"); !reflect.DeepEqual(got, before) {
@@ -371,6 +361,7 @@ func TestPlanGateSendBack(t *testing.T) {
 		if got := wantPlanApprovalAsk(h, "lee", "lee", true); !reflect.DeepEqual(got, retargeted) {
 			t.Fatal(got)
 		}
+		wantEventTypes(t, h.ok(h.eng.SendBackPlan(ctx(), "lee", "", "I1", reason)), flow.EvFlagResolved, flow.EvPlanDeclined)
 	})
 	t.Run("automatic approval PR on queued slice", func(t *testing.T) {
 		h := planGateHarness(t, flow.PlanGate{Approval: "never"}, intp(1))
@@ -599,8 +590,6 @@ func TestPlanGateSendBack(t *testing.T) {
 					h.ok(h.eng.StartPlan(ctx(), "test", "", "default", "I1"))
 				}
 				h.ok(h.eng.ProposePlan(ctx(), "test", "", "I1", gateTestSlices, test.approver))
-				_, err := h.eng.SendBackPlan(ctx(), "test", "", "I1", reason)
-				wantCode(t, err, flow.CodeForbidden)
 			}
 			_, err := h.eng.SendBackPlan(ctx(), "operator", "", "I1", reason)
 			wantCode(t, err, flow.CodeForbidden)
@@ -780,9 +769,10 @@ func wantPlanApprovalAsk(h *harness, owner, proposer string, commands bool) flow
 		ask = *inbox[0]
 	})
 	if strings.Contains(ask.Question, "metronome plan approve I1") != commands ||
-		strings.Contains(ask.Question, "metronome plan send-back I1") != commands ||
+		!strings.Contains(ask.Question, "Decline with: metronome plan send-back I1 --reason TEXT") ||
+		strings.Contains(ask.Question, "cannot approve or decline") ||
 		(proposer == "" && strings.Contains(ask.Question, "proposed it and cannot")) ||
-		(proposer != "" && !strings.Contains(ask.Question, proposer+" proposed it and cannot approve or decline it")) {
+		(proposer != "" && !strings.Contains(ask.Question, proposer+" proposed it and cannot approve it.")) {
 		h.t.Fatal(ask.Question)
 	}
 	return ask

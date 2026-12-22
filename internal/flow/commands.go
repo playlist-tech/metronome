@@ -1014,10 +1014,13 @@ func (d *decider) proposePlan(it *Item, slices []SliceSpec, decisions []PlanDeci
 	question += d.proposedFeatureFlagText(it)
 	personalProposal := source == proposalHand || source == proposalClaimant
 	if personalProposal {
-		question += fmt.Sprintf(" %s proposed it and cannot approve or decline it.", d.actor)
+		question += fmt.Sprintf(" %s proposed it and cannot approve it.", d.actor)
 	}
-	if source != proposalBacklog && !it.backlogAuthored() && !(personalProposal && approver == d.actor) {
-		question += fmt.Sprintf(" Approve with: metronome plan approve %s. Decline with: metronome plan send-back %s --reason TEXT.", it.ID, it.ID)
+	if source != proposalBacklog && !it.backlogAuthored() {
+		if !(personalProposal && approver == d.actor) {
+			question += fmt.Sprintf(" Approve with: metronome plan approve %s.", it.ID)
+		}
+		question += fmt.Sprintf(" Decline with: metronome plan send-back %s --reason TEXT.", it.ID)
 	}
 	if len(decisions) != 0 {
 		question += planDecisionText(decisions, false)
@@ -1333,9 +1336,29 @@ func (e *Engine) ResolveFlagWithLink(ctx context.Context, actor, requestID, flag
 	if owner == "" {
 		return res, err
 	}
+	if err == nil && res.Duplicate && e.declineByAnswerReplayed(res.Events, actor, flagID, answer) {
+		return res, nil
+	}
 	return checkConditionReplay(res, err, actor, requestID, []string{EvFlagResolved}, func(payload flagResolved) bool {
 		return payload.FlagID == flagID && payload.Owner == owner && payload.Resolution == flagAnswered
 	})
+}
+
+// declineByAnswerReplayed reports whether the recorded events of a duplicate request are the proposer declining
+// their own plan by answering its approval ask: the ask closed without an answer and a plan_declined for the ask's
+// item, both by this actor, with the answer as the reason. Any other closed-without-answer resolution is a different command.
+func (e *Engine) declineByAnswerReplayed(events []Event, actor, flagID, answer string) bool {
+	f := e.state.Flags[flagID]
+	if f == nil || f.Ask != AskApprove || f.Subject.Kind != SubjectItem {
+		return false
+	}
+	closed := matchesCommandEvent(events, actor, []string{EvFlagResolved}, func(payload flagResolved) bool {
+		return payload.FlagID == flagID && payload.Resolution == flagClosedWithoutAnswer
+	})
+	declined := matchesCommandEvent(events, actor, []string{EvPlanDeclined}, func(payload planDeclined) bool {
+		return payload.ItemID == f.Subject.ID && payload.Reason == answer
+	})
+	return closed && declined
 }
 
 func (d *decider) resolveFlag(f *Flag, answer, owner string) error {
@@ -1376,7 +1399,11 @@ func (d *decider) resolveFlagWithLink(f *Flag, answer, owner, link string) error
 		return nil
 	}
 	if f.Ask == AskApprove && f.Subject.Kind == SubjectItem {
-		return fail(CodeConflict, "flag %s asks for plan approval; approve or drop the plan instead", f.ID)
+		it := d.s.Items[f.Subject.ID]
+		if it == nil || f.ID != it.ProposalFlag || !isPlanProposer(it, d.actor) || it.AmendPending() || it.Status != ItemPlanning || len(it.Proposal) == 0 {
+			return fail(CodeConflict, "flag %s asks for plan approval; approve the plan, or decline it with metronome plan send-back %s --reason TEXT", f.ID, f.Subject.ID)
+		}
+		return d.declinePendingPlanByAnswer(it, answer)
 	}
 	if f.Ask == AskAutoMergeHold {
 		return fail(CodeConflict, "auto-merge holds cannot be answered; use merge veto with a reason")

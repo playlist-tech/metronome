@@ -68,8 +68,16 @@ func distinctApprover(it *Item, actor string) bool {
 func canApprovePlan(st *State, cfg Config, it *Item, actor string) bool {
 	return it != nil && (canActAsItemOwner(st, cfg, it, actor) || distinctApprover(it, actor))
 }
+func isPlanProposer(it *Item, actor string) bool {
+	return it != nil && actor != "" &&
+		((it.ProposalSource == proposalHand && actor == it.HandProposer) ||
+			(it.ProposalSource == proposalClaimant && actor == it.ProposedBy))
+}
+func canDeclinePlan(st *State, cfg Config, it *Item, actor string) bool {
+	return canApprovePlan(st, cfg, it, actor) || isPlanProposer(it, actor)
+}
 func canSendBackPlan(st *State, cfg Config, it *Item, actor string) bool {
-	return canApprovePlan(st, cfg, it, actor)
+	return canDeclinePlan(st, cfg, it, actor)
 }
 func canAnswerAsk(st *State, cfg Config, f *Flag, actor string) bool {
 	if f == nil {
