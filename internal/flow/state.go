@@ -138,6 +138,7 @@ type Item struct {
 	Assignment          *Assignment                `json:"assignment,omitempty"`
 	HandoffID           string                     `json:"handoff_id,omitempty"`
 	Criteria            []string                   `json:"criteria,omitempty"`
+	CriteriaRefs        []CriterionRef             `json:"criteria_refs,omitempty"`
 	PlanRunID           string                     `json:"plan_run_id,omitempty"`
 	LastPlanRunID       string                     `json:"last_plan_run_id,omitempty"`
 	PlanResume          string                     `json:"plan_resume,omitempty"`

@@ -55,6 +55,43 @@ ready to merge until it has some.
 
 An item with no acceptance criteria needs no evidence, and its Review is unchanged.
 
+### Criteria that reference another item
+
+An item criterion whose whole text is `item: <id>` references another item in the same workstream. The
+`<id>` is a source ref (`ACME-2`, `acme/app#12`) or a Metronome item ID (`I2`) and must hold a digit; any
+other text, such as `item: works offline` or `Blocked on item: ACME-2`, is a free-text criterion.
+
+```sh
+metronome criteria revise I1 --revision 0 --reason "needs the schema first" \
+  --criterion "item: ACME-2" --criterion "Exports a CSV"
+```
+
+The revision is refused with `invalid` when `ACME-2` is not in Metronome, when it is in another workstream,
+or when the criteria belong to a slice. Criteria that come from the source are not checked when they sync
+and resolve when they are read. `metronome status I1` shows the reference under the criterion:
+
+```text
+  - item: ACME-2
+    reference: waiting for ACME-2 (I2 executing)
+    evidence: missing
+  - Exports a CSV
+    evidence: missing
+```
+
+Once I2 is done the line reads `reference: satisfied (I2 done)`. A reference that resolves to nothing reads
+`reference: waiting for ACME-9, unknown (not in Metronome)`, and one that resolves to another workstream
+reads `reference: waiting for ACME-8, unknown (in workstream example)`. A dropped target reads
+`reference: waiting for ACME-2 (I2 dropped)` and never becomes satisfied; the owner revises the criterion
+while the item is executing. `metronome status I1 --json` and `/v1/board` carry the same state in the item's
+`criteria_refs`:
+
+```json
+{"criterion":"item: ACME-2","kind":"item","ref":"ACME-2","item_id":"I2","status":"waiting","reason":"executing"}
+```
+
+The reference status is shown only. A structured criterion still needs evidence recorded like any other
+criterion, and Review refuses approval until it has some, whatever the reference shows.
+
 A releasing item can be left holding its Release slot with an approved slice that cannot merge, because a
 criterion added while Executing has no evidence and the last other slice was dropped or merged outside
 Metronome. While the item is `releasing`, holds its slot, has a slice that has neither merged nor been dropped and

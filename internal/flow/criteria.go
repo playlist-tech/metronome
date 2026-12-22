@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -26,6 +27,85 @@ type CriteriaMetadata struct {
 	CriteriaRevisedAt     time.Time        `json:"criteria_revised_at,omitzero"`
 	CriteriaRevisedReason string           `json:"criteria_revised_reason,omitempty"`
 	CriteriaHistory       []CriteriaChange `json:"criteria_history,omitempty"`
+}
+
+const (
+	CriterionRefItem      = "item"
+	CriterionRefSatisfied = "satisfied"
+	CriterionRefWaiting   = "waiting"
+	CriterionRefUnknown   = "unknown"
+)
+
+// CriterionRef is the read-only reference status of one structured acceptance criterion.
+type CriterionRef struct {
+	Criterion string `json:"criterion"`
+	Kind      string `json:"kind"`
+	Ref       string `json:"ref"`
+	ItemID    string `json:"item_id,omitempty"`
+	Status    string `json:"status"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+// A structured criterion is exactly "item: <id>", where <id> is one token holding a digit.
+var criterionRefPattern = regexp.MustCompile(`^item: (\S*[0-9]\S*)$`)
+
+func parseCriterionRef(text string) (kind, id string, ok bool) {
+	m := criterionRefPattern.FindStringSubmatch(text)
+	if m == nil {
+		return "", "", false
+	}
+	return CriterionRefItem, m[1], true
+}
+
+func (s *State) criterionRefTarget(id string) *Item {
+	if it := s.itemByRef(id); it != nil {
+		return it
+	}
+	return s.Items[id]
+}
+
+func (s *State) criteriaRefsOf(it *Item) []CriterionRef {
+	var refs []CriterionRef
+	for _, text := range it.Criteria {
+		kind, id, ok := parseCriterionRef(text)
+		if !ok {
+			continue
+		}
+		ref := CriterionRef{Criterion: text, Kind: kind, Ref: id, Status: CriterionRefWaiting}
+		target := s.criterionRefTarget(id)
+		switch {
+		case target == nil:
+			ref.Status, ref.Reason = CriterionRefUnknown, "not in Metronome"
+		case target.Workstream != it.Workstream:
+			ref.ItemID, ref.Status, ref.Reason = target.ID, CriterionRefUnknown, "in workstream "+target.Workstream
+		case target.Status == ItemDone:
+			ref.ItemID, ref.Status = target.ID, CriterionRefSatisfied
+		default:
+			ref.ItemID, ref.Reason = target.ID, string(target.Status)
+		}
+		refs = append(refs, ref)
+	}
+	return refs
+}
+
+func (s *State) refusedCriterionRefs(target Subject, it *Item, criteria []string) error {
+	for _, text := range criteria {
+		_, id, ok := parseCriterionRef(text)
+		if !ok {
+			continue
+		}
+		if target.Kind == SubjectSlice {
+			return fail(CodeInvalid, "structured criterion %q is allowed only on item criteria", text)
+		}
+		ref := s.criterionRefTarget(id)
+		if ref == nil {
+			return fail(CodeInvalid, "structured criterion %q references an unknown item", text)
+		}
+		if ref.Workstream != it.Workstream {
+			return fail(CodeInvalid, "structured criterion %q references item %s in workstream %s, not %s", text, ref.ID, ref.Workstream, it.Workstream)
+		}
+	}
+	return nil
 }
 
 type CriteriaChange struct {
@@ -174,6 +254,9 @@ func (e *Engine) ReviseCriteria(ctx context.Context, actor, requestID string, re
 		}
 		if slices.Equal(*criteria, req.Criteria) {
 			return nil
+		}
+		if err := d.s.refusedCriterionRefs(req.Target, it, req.Criteria); err != nil {
+			return err
 		}
 		d.emit(EvCriteriaRevised, CriteriaChange{Target: req.Target, PreviousCriteria: slices.Clone(*criteria), Criteria: slices.Clone(req.Criteria), PreviousRevision: *req.Revision, Revision: *req.Revision + 1, Actor: d.actor, Reason: req.Reason, Origin: EvCriteriaRevised, At: d.now})
 		return nil

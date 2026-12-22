@@ -304,6 +304,7 @@ func renameFieldClassification() map[string]string {
 			Slice.TriageAsk{struct} Slice.withdrawnApproval{struct}
 			Item.SkippedStages[]{struct} StageSkip.Rule{struct} Workstream.StageSkips[]{struct}
 			Item.CriteriaEvidence[]{struct}
+			Item.CriteriaRefs[]{struct}
  AutoMergeAttempt.AutoMergeStart{struct} AutoMergeAttempt.Record{struct}
  AutoMergeRecord.Approvals[]{struct} AutoMergeRecord.Policy{struct} Slice.LastAutoMergeAttempt{struct}
 			ReviewScope.RunWindows[]{struct} ReviewScope.Answered[]{struct} Slice.ReviewAnswered[]{struct} Slice.RunWindows[]{struct} Slice.RunnerNotes[]{struct} SliceHistory.RunnerNotes[]{struct}
@@ -420,6 +421,7 @@ func renameFieldClassification() map[string]string {
 			DecisionChange.Previous DecisionOverride.Answer Flag.Answer Flag.Question FlagRetry.Reason
 			Handoff.Note HeadAttempt.Detail ChecksIncomplete.Detail HeldThread.URL HistoryAsk.Answer
 			HistoryAsk.Question HistoryCommand.Text HistoryCommand.URL HistoryHandoff.Note
+			CriterionRef.Criterion CriterionRef.Ref
 			Item.Criteria[] Item.Details Item.Intent Item.SendBackReason Item.SendBacks[]{struct}
 			CriterionEvidence.Criterion CriterionEvidence.Evidence
 			Item.Title PendingReplies.Footer PlanAmend.Reason PlanDecision.Assumed
@@ -501,6 +503,7 @@ func renameFieldClassification() map[string]string {
 			Item.SourceTargetID Item.Started Item.Status Item.Workstream
 			ItemFinish.By ItemFinish.How ItemFinish.Release ItemFinish.SignedOffBy Item.FinishBasis Item.FinishSignedOffBy
 			ItemDependency.ItemID ItemDependency.Reason ItemDependency.Status ItemDependency.Workstream
+			CriterionRef.ItemID CriterionRef.Kind CriterionRef.Reason CriterionRef.Status
 			MergeHold.HeadSHA MergeHold.Reason MergeHold.WaitsOnSlice MergeSettings.Approvers[]
 			MergeSettings.AutoMergeDelay MergeSettings.ClassicProtection MergeSettings.OnRedBeforeApproval MergeSettings.ReworkBudgetWindow MergeSettings.HoldTimeout MergeSettings.OnBehind MergeSettings.OnConflict
 			MergeSettings.OnRedAfterApproval MergeSettings.UpdateBehind PR.ApprovedBy PR.ApprovedKind
