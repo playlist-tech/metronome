@@ -448,8 +448,9 @@ func TestCriteriaRunRenewalDeduplicatesWithoutRewritingBrief(t *testing.T) {
 
 func TestCriteriaStructuredReferenceStatus(t *testing.T) {
 	e := clienv.NewBriefEnv(t)
-	e.OK("pat", "criteria", "revise", "I1", "--revision", "0", "--reason", "depends on export", "--criterion", "item: ACME-1", "--criterion", "exports a CSV")
-	requireCriteriaText(t, e.OK("pat", "status", "I1"), "  - item: ACME-1\n    reference: waiting for ACME-1 (I1 executing)\n    evidence: missing\n", "  - exports a CSV\n    evidence: missing\n")
+	e.OK("pat", "backlog", "sync", e.File("other.json", api.BacklogRequest{Items: []flow.BacklogItem{{Ref: "ACME-2", Title: "Schema", Owner: "pat"}}}))
+	e.OK("pat", "criteria", "revise", "I1", "--revision", "0", "--reason", "depends on the schema", "--criterion", "item: ACME-2", "--criterion", "exports a CSV")
+	requireCriteriaText(t, e.OK("pat", "status", "I1"), "  - item: ACME-2\n    reference: waiting for ACME-2 (I2 ready)\n    evidence: missing\n", "  - exports a CSV\n    evidence: missing\n")
 	var status struct {
 		Target struct {
 			CriteriaRefs []flow.CriterionRef `json:"criteria_refs"`
@@ -458,11 +459,13 @@ func TestCriteriaStructuredReferenceStatus(t *testing.T) {
 	if err := json.Unmarshal([]byte(e.OK("pat", "status", "I1", "--json")), &status); err != nil {
 		t.Fatal(err)
 	}
-	want := []flow.CriterionRef{{Criterion: "item: ACME-1", Kind: flow.CriterionRefItem, Ref: "ACME-1", ItemID: "I1", Status: flow.CriterionRefWaiting, Reason: "executing"}}
+	want := []flow.CriterionRef{{Criterion: "item: ACME-2", Kind: flow.CriterionRefItem, Ref: "ACME-2", ItemID: "I2", Status: flow.CriterionRefWaiting, Reason: "ready"}}
 	if !reflect.DeepEqual(status.Target.CriteriaRefs, want) {
 		t.Fatalf("criteria_refs = %+v", status.Target.CriteriaRefs)
 	}
-	if text, code := e.Run("pat", "criteria", "revise", "I1", "--revision", "1", "--reason", "unknown", "--criterion", "item: ACME-99"); code == 0 {
-		t.Fatal(text)
+	for _, criterion := range []string{"item: ACME-99", "item: ACME-1"} {
+		if text, code := e.Run("pat", "criteria", "revise", "I1", "--revision", "1", "--reason", "refused", "--criterion", criterion); code == 0 {
+			t.Fatal(criterion, text)
+		}
 	}
 }
