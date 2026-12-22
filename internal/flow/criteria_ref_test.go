@@ -100,3 +100,44 @@ func TestCriteriaStructuredReferenceFromSourceResolvesLazily(t *testing.T) {
 		t.Fatalf("refs = %+v, want %+v", got, want)
 	}
 }
+
+func TestSendBackCriteriaRefusesInvalidStructuredReferences(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		criterion string
+	}{
+		{"unknown item", "item: ACME-99"},
+		{"own item", "item: I1"},
+		{"cross-workstream item", "item: ACME-8"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			h.workstream("example", flow.PartialLimits{})
+			h.backlog(2)
+			h.backlogIn("example", "ACME-8")
+			h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+			h.ok(h.eng.ProposePlan(ctx(), "test", "", "I1", gateTestSlices, ""))
+			before := h.item("I1")
+			seq := h.eng.LastSeq()
+			revision := before.ProposalRevision
+			_, err := h.eng.SendBackPlanWithCriteria(ctx(), "pat", "", "I1", "Tighten the criteria", &revision, sendBackCriteria(0, "exports CSV", test.criterion))
+			wantCode(t, err, flow.CodeInvalid)
+			after := h.item("I1")
+			if h.eng.LastSeq() != seq || !reflect.DeepEqual(after.Criteria, before.Criteria) || after.CriteriaRevision != before.CriteriaRevision ||
+				len(after.SendBacks) != 0 || len(after.Proposal) == 0 {
+				t.Fatalf("a refused send-back changed state: %+v", after)
+			}
+		})
+	}
+	h := newHarness(t, nil)
+	h.workstream("example", flow.PartialLimits{})
+	h.backlog(2)
+	h.ok(h.eng.StartPlan(ctx(), "test", "", "", "I1"))
+	h.ok(h.eng.ProposePlan(ctx(), "test", "", "I1", gateTestSlices, ""))
+	revision := h.item("I1").ProposalRevision
+	result := h.ok(h.eng.SendBackPlanWithCriteria(ctx(), "pat", "", "I1", "Wait on the second item", &revision, sendBackCriteria(0, "item: ACME-2")))
+	wantEventTypes(t, result, flow.EvFlagResolved, flow.EvPlanDeclined, flow.EvCriteriaRevised)
+	if it := h.item("I1"); !reflect.DeepEqual(it.Criteria, []string{"item: ACME-2"}) || it.CriteriaRevision != 1 {
+		t.Fatal(it)
+	}
+}

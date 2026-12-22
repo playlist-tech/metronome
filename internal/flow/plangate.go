@@ -389,6 +389,9 @@ func (d *decider) sendBackCriteria(cfg Config, it *Item, reason string, criteria
 	if slices.Equal(it.Criteria, req.Criteria) {
 		return nil, nil
 	}
+	if err := d.s.refusedCriterionRefs(req.Target, it, req.Criteria); err != nil {
+		return nil, err
+	}
 	return &CriteriaChange{Target: req.Target, PreviousCriteria: slices.Clone(it.Criteria), Criteria: slices.Clone(req.Criteria), PreviousRevision: *req.Revision, Revision: *req.Revision + 1, Actor: d.actor, Reason: req.Reason, Origin: EvCriteriaRevised, At: d.now}, nil
 }
 
