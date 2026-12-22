@@ -23,6 +23,8 @@ func TestCriteriaStructuredReferenceRevision(t *testing.T) {
 		{"source ref in the same workstream", "item: ACME-2", "I1", ""},
 		{"item ID in the same workstream", "item: I2", "I1", ""},
 		{"unknown item", "item: ACME-99", "I1", flow.CodeInvalid},
+		{"own item by source ref", "item: ACME-1", "I1", flow.CodeInvalid},
+		{"own item by ID", "item: I1", "I1", flow.CodeInvalid},
 		{"cross-workstream item", "item: ACME-8", "I1", flow.CodeInvalid},
 		{"cross-workstream item ID", "item: I3", "I1", flow.CodeInvalid},
 		{"slice criterion", "item: ACME-2", "I1.1", flow.CodeInvalid},

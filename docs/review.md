@@ -67,8 +67,9 @@ metronome criteria revise I1 --revision 0 --reason "needs the schema first" \
 ```
 
 The revision is refused with `invalid` when `ACME-2` is not in Metronome, when it is in another workstream,
-or when the criteria belong to a slice. Criteria that come from the source are not checked when they sync
-and resolve when they are read. `metronome status I1` shows the reference under the criterion:
+or when the criteria belong to a slice. A criterion may not reference its own item: `item: ACME-1` on I1
+is refused as `invalid`. Criteria that come from the source are not checked when they sync and resolve when
+they are read. `metronome status I1` shows the reference under the criterion:
 
 ```text
   - item: ACME-2

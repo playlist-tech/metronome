@@ -101,6 +101,9 @@ func (s *State) refusedCriterionRefs(target Subject, it *Item, criteria []string
 		if ref == nil {
 			return fail(CodeInvalid, "structured criterion %q references an unknown item", text)
 		}
+		if ref.ID == it.ID {
+			return fail(CodeInvalid, "structured criterion %q references its own item %s", text, it.ID)
+		}
 		if ref.Workstream != it.Workstream {
 			return fail(CodeInvalid, "structured criterion %q references item %s in workstream %s, not %s", text, ref.ID, ref.Workstream, it.Workstream)
 		}

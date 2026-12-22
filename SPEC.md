@@ -150,6 +150,7 @@ reference that resolves to no item, a reference to an item in another workstream
 only), and any structured reference on slice criteria, because evidence is item-level only. Criteria set by
 source sync are not checked: they resolve lazily, and a reference that resolves to nothing or to another
 workstream shows as `waiting for <id>, unknown`.
+A criterion may not reference its own item: a self-reference (`item: X` on item X) is refused as `invalid`.
 
 `metronome status ITEM` and the item's `criteria_refs` in board and status JSON show each reference as
 `satisfied` (the target is done), `waiting` (with the target's status, including `dropped`) or `unknown`.
