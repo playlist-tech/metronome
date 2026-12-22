@@ -171,6 +171,11 @@ upgrading, slices of items that have acceptance criteria cannot be approved unti
 evidence; items already in review with criteria wait for it, and the GitHub poller reports a note for each
 waiting approval. Items without criteria are unaffected.
 
+Automatic satisfaction of `item: <id>` criteria adds no event type or value: it records an ordinary
+`criterion_evidence_recorded` event by `metronome` with source `builder`. A binary that has
+`criterion_evidence_recorded` but not the automatic satisfaction replays that evidence the same way and never
+satisfies a reference itself; the referenced criteria then wait for evidence recorded by hand.
+
 A `workstream_release_set` event that owns `release.slice_gate` is also forward-only: an older binary
 fails replay with an "invalid owned setting" error once any instance sets that setting,
 inherits it, or pins it in the instance file. To roll back across that event boundary, stop the upgraded

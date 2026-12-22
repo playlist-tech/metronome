@@ -154,10 +154,18 @@ A criterion may not reference its own item: a self-reference (`item: X` on item 
 
 `metronome status ITEM` and the item's `criteria_refs` in board and status JSON show each reference as
 `satisfied` (the target is done), `waiting` (with the target's status, including `dropped`) or `unknown`.
-This display is read-only and derived from current state; the board UI does not show it yet. A structured
-criterion still needs human evidence like any other criterion, so a reference never satisfies Review on its
-own. A dropped or missing target never satisfies: the criterion stays missing and blocks Review until the
-owner revises it while Executing. There is no `gate:` reference: no entity in the flow model has both a
+The display is derived from current state; the board UI does not show it yet. Satisfaction is wired: after
+each committed command and on every tick, before release evidence asks reconcile, Metronome records evidence
+for a structured criterion that has none when its target resolves, is not the item itself, is in the same
+workstream and is done. The record is an ordinary `criterion_evidence_recorded` event by `metronome` with
+source `builder` and evidence naming the target and its `item_done` or `release_done` event, so the criterion
+leaves the missing-evidence list, Review and merge readiness see it, and a `release_evidence` ask closes in the
+same cycle when it was the last one missing. Evidence already recorded for the criterion, by a person or
+earlier by Metronome, is never replaced, so the reconcile records each criterion at most once. Items that are
+done or dropped are not reconciled. An unknown, self, cross-workstream, dropped or not-yet-done target never
+satisfies, however the criterion was set (revision, send-back, Refine accept or source sync): the criterion
+stays missing and blocks Review until the target is done or the owner revises it while Executing. A target
+dropped after its evidence was recorded leaves that evidence in place. There is no `gate:` reference: no entity in the flow model has both a
 label and a satisfiable state (plan gates and the release slice gate are unlabelled, and exit and external
 gates are prose in this spec), so there is no gate entity to reference, and `item:` already covers a source
 ref through `itemByRef`.
