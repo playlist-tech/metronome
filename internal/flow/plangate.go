@@ -309,24 +309,11 @@ func (e *Engine) SendBackPlanWithCriteria(ctx context.Context, actor, requestID,
 		if err != nil {
 			return err
 		}
-		if it.backlogAuthored() || it.ProposalSource == proposalBacklog {
-			return fail(CodeConflict, "the plan for %s is the slices authored in its backlog item, so it cannot be declined or withdrawn; to change the plan, edit the backlog item", it.ID)
+		if err := backlogPlanDeclineRefusal(it); err != nil {
+			return err
 		}
 		if it.Status == ItemPlanning && len(it.Proposal) > 0 {
-			if (it.ProposalSource == proposalHand && actor == it.HandProposer) ||
-				(it.ProposalSource == proposalClaimant && actor == it.ProposedBy) {
-				return fail(CodeForbidden, "%s proposed this plan and cannot decline it; ask another approver to decline it, or replace it with plan propose naming another approver", actor)
-			}
-			if actor != it.Owner && (it.Approver == "" || actor != it.Approver) {
-				return fail(CodeForbidden, "only the item owner or the plan's named approver can decline it")
-			}
-			if it.PlanRunID != "" {
-				d.emit(EvRunClosed, runClosed{RunID: it.PlanRunID, Reason: CloseSuperseded})
-			}
-			d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, AskApprove, "closed: the plan was declined")
-			d.emit(EvPlanDeclined, planDeclined{ItemID: it.ID, Reason: reason, Revision: rev, CriteriaRevision: criteriaRevision, Criteria: criteria})
-			d.emitSendBackCriteria(change)
-			return nil
+			return d.declinePendingPlan(it, reason, rev, criteriaRevision, criteria, change)
 		}
 		switch {
 		case it.AutoApproval != nil:
@@ -370,6 +357,39 @@ func (e *Engine) SendBackPlanWithCriteria(ctx context.Context, actor, requestID,
 		return Result{}, fail(CodeConflict, "request ID %s was used for a different command", requestID)
 	}
 	return res, err
+}
+
+func backlogPlanDeclineRefusal(it *Item) error {
+	if it.backlogAuthored() || it.ProposalSource == proposalBacklog {
+		return fail(CodeConflict, "the plan for %s is the slices authored in its backlog item, so it cannot be declined or withdrawn; to change the plan, edit the backlog item", it.ID)
+	}
+	return nil
+}
+
+func (d *decider) declinePendingPlan(it *Item, reason string, revision, criteriaRevision int64, criteria *SendBackCriteria, change *CriteriaChange) error {
+	if d.actor != it.Owner && !isPlanProposer(it, d.actor) && (it.Approver == "" || d.actor != it.Approver) {
+		return fail(CodeForbidden, "only the item owner, its proposer, or its named approver can decline it")
+	}
+	if it.PlanRunID != "" {
+		d.emit(EvRunClosed, runClosed{RunID: it.PlanRunID, Reason: CloseSuperseded})
+	}
+	d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, AskApprove, "closed: the plan was declined")
+	d.emit(EvPlanDeclined, planDeclined{ItemID: it.ID, Reason: reason, Revision: revision, CriteriaRevision: criteriaRevision, Criteria: criteria})
+	d.emitSendBackCriteria(change)
+	return nil
+}
+
+func (d *decider) declinePendingPlanByAnswer(it *Item, reason string) error {
+	if strings.TrimSpace(reason) == "" {
+		return fail(CodeInvalid, "a send-back reason is required")
+	}
+	if err := validateSendBackReason(reason); err != nil {
+		return err
+	}
+	if err := backlogPlanDeclineRefusal(it); err != nil {
+		return err
+	}
+	return d.declinePendingPlan(it, reason, 0, 0, nil, nil)
 }
 
 func (d *decider) sendBackCriteria(cfg Config, it *Item, reason string, criteria *SendBackCriteria) (*CriteriaChange, error) {

@@ -2207,10 +2207,10 @@ and applicable asks close, any held Plan slot is retained, and final decisions a
 Withdrawal clears the active answers and decision revision. The cancelled amend's final answers are history
 for replanning, not active answers on the board or in MCP; this history retires on replacement approval or drop.
 
-- Plan rejected: the owner or named approver can decline a pending plan with a reason. A hand or tokenless
-  run proposer cannot approve or decline their own plan; the ask names the proposer and says so. A self-decline
-  on an otherwise eligible plan returns `forbidden` (HTTP 403), even if the proposer becomes the owner. If the
-  proposer is also the owner and sole approver, they can replace the proposal with `plan propose`, naming another approver.
+- Plan rejected: the owner, the proposer or the named approver can decline a pending plan with a reason. A hand
+  or tokenless run proposer cannot approve their own plan, but can decline it with `plan send-back` or by
+  answering its approval ask; the answer becomes the decline reason. The ask names the proposer and says so.
+  Declining is a retraction and carries no approval risk.
   A decline leaves the item in Plan with its slot. The owner or recorded approver can withdraw a person-approved
   plan; only the owner can withdraw an automatic approval. Either withdrawal requires that no slice has been claimed
   and no slice has a PR. Withdrawal clears recorded decisions and returns the item to Plan or to the front of

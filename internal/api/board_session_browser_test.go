@@ -1045,7 +1045,8 @@ func TestBoardPageSessionActions(t *testing.T) {
 		fixture := newBoardSessionBrowser(t, true, false, "roles")
 		page, ctx := fixture.page, t.Context()
 		ok := boardRequireResult(t)
-		ok(fixture.eng.ProposePlan(ctx, "pat", "", "I1", []flow.SliceSpec{{Title: "Owner proposal", Repo: "example/app"}}, "lee"))
+		ok(fixture.eng.SetOwner(ctx, "pat", "", "I1", "lee"))
+		ok(fixture.eng.ProposePlan(ctx, "lee", "", "I1", []flow.SliceSpec{{Title: "Owner proposal", Repo: "example/app"}}, "lee"))
 		page.allowErrors(browserErrorEntry{boardAssign, 400}, browserErrorEntry{boardSendBack, 403}, browserErrorEntry{boardAssign, 403}, browserErrorEntry{"/v1/whoami", 401})
 		page.open("/")
 		fixture.signIn()
@@ -1059,10 +1060,10 @@ func TestBoardPageSessionActions(t *testing.T) {
 
 		fillBoardAction(page, "reason", "Decline my plan")
 		page.click(actionSelector("send-back"))
-		page.waitFor(actionStatus + `?.includes('proposed this plan and cannot decline it')`)
+		page.waitFor(actionStatus + `?.includes('requires an item owner')`)
 		page.waitFor(`!` + actionButton("send-back") + `.disabled && ` + sessionUI)
 		fixture.noEventsSince(before)
-		page.check(boardDialogSection("Proposed plan") + `?.textContent.includes('proposed by pat')`)
+		page.check(boardDialogSection("Proposed plan") + `?.textContent.includes('proposed by lee')`)
 
 		page.eval(`Object.defineProperty(document, 'hidden', {value: true})`)
 		fillBoardAction(page, "runner", "laptop")
@@ -1193,7 +1194,8 @@ func TestBoardPageSessionTransientWhoami503(t *testing.T) {
 		var down atomic.Int64
 		fixture := newBoardSessionBrowser(t, true, false, unavailable(&down))
 		page, ctx := fixture.page, t.Context()
-		boardRequireResult(t)(fixture.eng.ProposePlan(ctx, "pat", "", "I1", []flow.SliceSpec{{Title: "Owner proposal", Repo: "example/app"}}, "lee"))
+		boardRequireResult(t)(fixture.eng.SetOwner(ctx, "pat", "", "I1", "lee"))
+		boardRequireResult(t)(fixture.eng.ProposePlan(ctx, "lee", "", "I1", []flow.SliceSpec{{Title: "Owner proposal", Repo: "example/app"}}, "lee"))
 		page.allowErrors(browserErrorEntry{boardSendBack, 403}, browserErrorEntry{"/v1/whoami", 503})
 		page.open("/")
 		fixture.signIn()
@@ -1202,7 +1204,7 @@ func TestBoardPageSessionTransientWhoami503(t *testing.T) {
 		down.Store(1)
 		fillBoardAction(page, "reason", "Decline my plan")
 		page.click(actionSelector("send-back"))
-		page.waitFor(actionStatus + `?.includes('proposed this plan and cannot decline it')`)
+		page.waitFor(actionStatus + `?.includes('requires an item owner')`)
 		page.waitFor(`!` + actionButton("send-back") + `.disabled`)
 		page.check(sessionUI + ` && !` + requiredUI)
 		if got := whoamiStatuses(fixture)[before:]; !slices.Equal(got, []int{503}) {

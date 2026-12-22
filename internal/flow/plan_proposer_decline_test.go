@@ -1,0 +1,108 @@
+package flow_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/jystringfellow/metronome/internal/flow"
+)
+
+func proposerDeclineHarness(t *testing.T, source string) (*harness, string) {
+	t.Helper()
+	h := newHarness(t, func(cfg *flow.Config) { cfg.SignIn = true })
+	h.ok(h.eng.SeedOwners(ctx(), "operator", map[string][]string{"default": {"pat"}}))
+	for _, actor := range []string{"sam", "lee", "eve"} {
+		h.ok(h.eng.AddCollaborator(ctx(), "pat", "", "default", actor))
+	}
+	h.ok(h.eng.SetPlanGate(ctx(), "operator", "", "default", flow.PlanGate{Approval: "always"}))
+	h.ok(h.eng.SyncBacklog(ctx(), "pat", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat", PredictedTier: intp(1)}}))
+	if source == "hand" {
+		h.ok(h.eng.StartPlan(ctx(), "pat", "", "default", "I1"))
+		h.ok(h.eng.ProposePlan(ctx(), "sam", "", "I1", gateTestSlices, "lee"))
+	} else {
+		claim := claimGatePlanAs(h, "sam")
+		h.ok(h.eng.ProposePlanForRun(ctx(), "sam", "", claim.RunID, "I1", gateTestSlices))
+	}
+	var askID string
+	h.eng.View(func(state *flow.State) {
+		for _, f := range state.Flags {
+			if f.Ask == flow.AskApprove && !f.Closed {
+				askID = f.ID
+			}
+		}
+	})
+	if askID == "" {
+		t.Fatal("no approval ask")
+	}
+	return h, askID
+}
+
+func TestProposerCanDeclineButNotApproveOwnPlan(t *testing.T) {
+	const reason = "Split the export"
+	for _, source := range []string{"hand", "claimant"} {
+		declined := func(t *testing.T, h *harness, askID, wantReason string) {
+			t.Helper()
+			item := h.item("I1")
+			flag := h.flag(askID)
+			if item.Status != flow.ItemPlanning || len(item.Proposal) != 0 || item.ProposalSource != "" || item.HandProposer != "" ||
+				item.ProposedBy != "" || item.SendBackReason != wantReason || !flag.Closed || flag.Answer != "closed: the plan was declined" {
+				t.Fatal(item, flag)
+			}
+		}
+		t.Run(source+" send-back", func(t *testing.T) {
+			h, askID := proposerDeclineHarness(t, source)
+			wantEventTypes(t, h.ok(h.eng.SendBackPlan(ctx(), "sam", "", "I1", reason)), flow.EvFlagResolved, flow.EvPlanDeclined)
+			declined(t, h, askID, reason)
+			h.eng = h.reload()
+			declined(t, h, askID, reason)
+		})
+		t.Run(source+" answer", func(t *testing.T) {
+			h, askID := proposerDeclineHarness(t, source)
+			for _, invalid := range []string{" ", "bad\x00"} {
+				result, err := h.eng.ResolveFlagAsOwner(ctx(), "sam", "", askID, invalid, "")
+				wantCode(t, err, flow.CodeInvalid)
+				wantEventTypes(t, result)
+			}
+			wantEventTypes(t, h.ok(h.eng.ResolveFlagAsOwner(ctx(), "sam", "", askID, "no", "")), flow.EvFlagResolved, flow.EvPlanDeclined)
+			declined(t, h, askID, "no")
+			h.eng = h.reload()
+			declined(t, h, askID, "no")
+		})
+		t.Run(source+" proposer cannot approve", func(t *testing.T) {
+			h, askID := proposerDeclineHarness(t, source)
+			before := h.item("I1")
+			result, err := h.eng.ApprovePlan(ctx(), "sam", "", "I1", nil)
+			if err == nil {
+				t.Fatal("proposer approved their own plan")
+			}
+			wantEventTypes(t, result)
+			if got := h.item("I1"); got.Status != before.Status || len(got.Proposal) != len(before.Proposal) || h.flag(askID).Closed {
+				t.Fatal(got)
+			}
+		})
+		t.Run(source+" others stay refused", func(t *testing.T) {
+			h, askID := proposerDeclineHarness(t, source)
+			result, err := h.eng.SendBackPlan(ctx(), "eve", "", "I1", reason)
+			wantCode(t, err, flow.CodeForbidden)
+			wantEventTypes(t, result)
+			result, err = h.eng.ResolveFlagAsOwner(ctx(), "eve", "", askID, "no", "")
+			wantCode(t, err, flow.CodeConflict)
+			wantEventTypes(t, result)
+			if !strings.Contains(err.Error(), "metronome plan send-back I1") {
+				t.Fatal(err)
+			}
+			result, err = h.eng.ResolveFlagAsOwner(ctx(), "pat", "", askID, "no", "")
+			wantCode(t, err, flow.CodeConflict)
+			wantEventTypes(t, result)
+			if h.flag(askID).Closed || len(h.item("I1").Proposal) == 0 {
+				t.Fatal("plan was declined")
+			}
+		})
+	}
+}
+
+func (h *harness) flag(id string) flow.Flag {
+	var out flow.Flag
+	h.eng.View(func(s *flow.State) { out = *s.Flags[id] })
+	return out
+}

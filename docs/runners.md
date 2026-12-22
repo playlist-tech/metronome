@@ -451,10 +451,9 @@ it does not block claims. The first slice claim closes any outstanding notice.
   The item owner can also revise the item's criteria in the same send-back with `--criteria-revision N` and
   `--criterion TEXT` (repeatable) or `--criteria-file FILE`, so the next planning run never starts on the old
   criteria. Both are recorded together or not at all; the send-back entry's `criteria_revision` names the result.
-  Whoever proposed it by hand or through a run without its token cannot approve or decline it. The ask
-  names the proposer and says so. Self-decline on an otherwise eligible plan returns `forbidden` (HTTP 403),
-  even if the proposer becomes the owner. If the proposer is also the owner and sole approver, they can
-  replace it with `metronome plan propose`, naming another approver.
+  Whoever proposed it by hand or through a run without its token cannot approve it, but can decline it
+  with `metronome plan send-back` or by answering its approval ask; the answer becomes the decline reason.
+  The ask names the proposer and says so.
   The approval ask closes and the item keeps its Plan slot. An open answer ask still blocks the next planning
   claim, including one that has timed out: the planning or amend work parks behind the open ask, frees its Plan
   slot, and no claim takes the item until the ask is answered or the item's criteria or plan decisions change. Once it is answered, the stall timer restarts and the next planner still sees `sent_back` and the

@@ -165,7 +165,7 @@
         "id": "I1"
       },
       "ask": "approve",
-      "question": "Approve the plan for item 1 (2 slices) and confirm tier 2? planner proposed it and cannot approve or decline it. Approve with: metronome plan approve I1. Decline with: metronome plan send-back I1 --reason TEXT.\nDecisions (assumed answers):\n1. Which label?\n   Assumed: Export\n2. Which format?\n   Assumed: CSV\nFor an override: metronome plan approve I1 --revision N --decide K=TEXT (use the proposal revision from the board or my_inbox).",
+      "question": "Approve the plan for item 1 (2 slices) and confirm tier 2? planner proposed it and cannot approve it. Approve with: metronome plan approve I1. Decline with: metronome plan send-back I1 --reason TEXT.\nDecisions (assumed answers):\n1. Which label?\n   Assumed: Export\n2. Which format?\n   Assumed: CSV\nFor an override: metronome plan approve I1 --revision N --decide K=TEXT (use the proposal revision from the board or my_inbox).",
       "owner": "pat",
       "raised_at": "2026-11-26T09:00:00Z",
       "timeout_at": "2026-11-27T09:00:00Z",
