@@ -67,6 +67,7 @@ func routeParityTable() []routeParity {
 		notAnOperation("GET /brand/logo", whyAsset),
 		notAnOperation("GET /brand/logo-dark", whyAsset),
 		notAnOperation("GET /brand/favicon", whyAsset),
+		notAnOperation("GET /brand/theme.css", whyAsset),
 		notAnOperation("GET /{$}", "board page"),
 		notAnOperation("GET /items/{id}", "board item page"),
 		notAnOperation("GET /ui-v2", "board redirect"),
@@ -332,7 +333,11 @@ func liveMCPTools(t *testing.T) map[string]bool {
 
 func TestRouteCLIMCPParity(t *testing.T) {
 	eng, _ := boardEngine(t)
-	routes := api.RoutePatterns(eng, boardBrand())
+	// A non-nil Theme registers GET /brand/theme.css, so the parity
+	// table has to account for it like every other registered route.
+	branding := boardBrand()
+	branding.Theme = []byte(":root {}")
+	routes := api.RoutePatterns(eng, branding)
 	commands := dispatchCommands(t)
 	tools := liveMCPTools(t)
 

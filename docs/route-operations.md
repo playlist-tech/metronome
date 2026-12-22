@@ -28,6 +28,7 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `GET /brand/logo` | none | none | page | not a person-facing operation: static board asset |
 | `GET /brand/logo-dark` | none | none | page | not a person-facing operation: static board asset |
 | `GET /brand/favicon` | none | none | page | not a person-facing operation: static board asset |
+| `GET /brand/theme.css` | none | none | page | not a person-facing operation: static board asset |
 | `GET /{$}` | none | none | page | not a person-facing operation: board page |
 | `GET /items/{id}` | none | none | page | not a person-facing operation: board item page |
 | `GET /ui-v2` | none | none | page | not a person-facing operation: board redirect |
