@@ -165,12 +165,15 @@ func (s *State) slackAsk(f *Flag, index int, now time.Time) (SlackAsk, bool) {
 						}
 					}
 				}
+				if f.Ask == AskReleaseEvidence {
+					view.Resolution, view.Resolver = "Closed: "+f.Answer, ""
+				}
 			default:
 				view.Resolution = "Resolved"
 			}
 		}
 	default:
-		if f.answerTimedOut(now) || !(f.Ask.Valid() || f.Ask == AskAutoMergeHold || f.Ask == AskMerge || f.Ask == AskReview || f.Ask == AskPromotion) {
+		if f.answerTimedOut(now) || !(f.Ask.Valid() || f.Ask == AskAutoMergeHold || f.Ask == AskMerge || f.Ask == AskReview || f.Ask == AskPromotion || f.Ask == AskReleaseEvidence) {
 			return SlackAsk{}, false
 		}
 		_, item := s.waitSubject(f.Subject)

@@ -56,7 +56,7 @@ func inboxSlice(board api.Board, id string) *flow.Slice {
 
 func inboxTools(board api.Board, flag flow.Flag, item *flow.Item) (string, []string, int64) {
 	switch {
-	case flag.Ask == flow.AskAutoMergeHold || flag.Ask == flow.AskReview || flag.Ask == flow.AskReply || flag.Ask == flow.AskPromotion:
+	case flag.Ask == flow.AskAutoMergeHold || flag.Ask == flow.AskReview || flag.Ask == flow.AskReply || flag.Ask == flow.AskPromotion || flag.Ask == flow.AskReleaseEvidence:
 		return "", nil, 0
 	case flag.Ask == flow.AskMerge:
 		return "merge_pr", nil, 0

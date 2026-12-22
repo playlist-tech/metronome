@@ -420,6 +420,24 @@ merge requirement.
   run whose brief lists only that slice's PR and history. `released` clears the dependents' waits and
   finishes an item that needs no item-level Release; `failed` raises a decide ask on the slice for the item
   owner, and its release cannot be claimed again until that ask is answered.
+  A releasing item can hold its Release slot with a slice that cannot merge because acceptance criteria lack
+  evidence: the last unapproved sibling was dropped or merged outside Metronome after an item criteria revision
+  while Executing, so merge readiness refuses the remaining approved slice and `release-done` refuses the item. While
+  the item is `releasing`, holds its slot, has at least one slice neither merged nor dropped, and
+  `MissingEvidence()` is not empty (items opened by flow health excepted), it has exactly one open
+  `release_evidence` ask on the item. The ask is derived from that condition after every committed command and on
+  every tick, and recorded as `flag_raised` and `flag_resolved` events, so replay never derives it. It goes to the item
+  owner, else the item's approver, else the lowest-sorted workstream owner; with none of them no ask is raised. Its
+  question lists every missing criterion with `metronome criteria evidence ITEM --number N --evidence LINK --source
+  test|ci|builder|reviewer`, where N is the criterion's 1-based position in the item's full criteria list. It has no
+  timeout, every answer route refuses it (engine answer, MCP and Slack), and it is posted to Slack like the
+  `promotion` ask with a hint naming `metronome criteria evidence`. When the missing set changes while the condition
+  holds, the open ask is closed and a new one raised with the current list. When the condition stops holding it
+  closes without an answer: `evidence recorded` once every criterion has evidence, otherwise naming what changed
+  (`item left releasing`, `every slice merged or dropped`). Because it follows the condition, it reopens by itself
+  if the condition recurs; nothing removes evidence while an item is releasing today. The ask gates nothing: the
+  item and slice release claims and fix-forward skip an open `release_evidence` ask, and it adds no flow-health
+  check. Workstream readiness reports the same state as `release_evidence_missing`.
 - Planned releases (Decided): a planned release groups the items and slices of one feature with the
   feature's hypothesis and an optional rollout plan, as proposed in [stages, rollout and watchers](docs/stages-design.md#planned-releases).
   Everything above is the item-level Release, which keeps working unchanged for workstreams and items that
@@ -932,7 +950,7 @@ one line per waiting slice under the slice table, and the web board shows it on 
 Workstream readiness (Decided 2026-12-18; read-side only, no flow-health check): a read-only report lists, for one
 workstream, each piece of work that has no viable next actor. It is computed on demand from the engine's state under
 the engine's read lock, needs no `flow_health` check enabled, records no event and leaves replay unchanged. It reports
-three cases:
+four cases:
 
 - `no_runner`: a queued or parked slice that nothing gates and that no stored Execute dispatcher or checked-in
   Execute runner would claim, under exactly the claim rules of the `no_runner` check above, including an item
@@ -945,8 +963,14 @@ three cases:
   open release run and no open ask on the item) when no stored Release dispatcher or checked-in Release runner could
   claim it, by the same rules as `no_runner` with Release in place of Execute, and the workstream declares no manual
   release path.
+- `release_evidence_missing`: an item that is `releasing`, holds its Release slot, has a slice neither merged nor
+  dropped and has acceptance criteria without evidence, the condition of the `release_evidence` ask (section 2.6).
+  It is item-level, `who_can_act` is the item owner, the recorded distinct approver and an operator (who may record
+  evidence), its `recovery` is the evidence command of each missing criterion joined with `; `, and no check
+  covers it. While the ask is open the item has an open ask, so `no_release_path` does not fire for it; when no ask
+  could be raised and the manual path fires, its step names recording the evidence first.
 
-Each case carries `kind`, `status`, `item_id`, `ref`, `slice_id` (absent for `no_release_path`), `summary`, `since`
+Each case carries `kind`, `status`, `item_id`, `ref`, `slice_id` (absent for `no_release_path` and `release_evidence_missing`), `summary`, `since`
 (when the slice or item last changed status), `who_can_act`, `recovery`, `behind`, `alert` and, when deferred,
 `wait`. `who_can_act` lists roles from `item_owner`, `approver`, `workstream_owner` (one per owner, by name),
 `operator` and `runner` (the assigned runner, by name). `recovery` is one `metronome` command or action: adding a
@@ -964,7 +988,8 @@ least one above the current limit. Adding a dispatcher and raising the Release l
 workstream owner can take without operator help; `release-done` is open to the item owner, the recorded approver
 (or the open release sign-off's owner) and an operator, which is who `who_can_act` lists for it. `behind` counts the waiting
 slices whose [blocker chain](#blocker-chains) ends at the slice, or for an item at the item or one of its slices.
-`alert` gives `check` (the matching flow-health check, absent for `no_release_path`, which no check covers),
+`alert` gives `check` (the matching flow-health check, absent for `no_release_path` and `release_evidence_missing`,
+which no check covers),
 `enabled`, `no_threshold` (set when the check is `submitted_no_pr`, it is on and it has no threshold),
 `notify_target` (the workstream has a notification target that is valid now and fires on new findings) and
 `covered`, which is true only when the check is enabled, for `submitted_no_pr` also has a threshold, and a notify
@@ -994,7 +1019,7 @@ holds, with no event and no change to state. Each workstream on the board carrie
 `workstream`, `problems`, `deferred` and `manual` counts and every case, whatever the board's `group` and `label`
 filters keep, without the clock-relative fields: the report's `at` and each case's `summary`, which for
 `submitted_no_pr` says how long ago the slice was submitted, are left out so the board stays a function of state
-between events. The item card of a `no_release_path` case and the slice card of a `no_runner` or `submitted_no_pr`
+between events. The item card of a `no_release_path` or `release_evidence_missing` case and the slice card of a `no_runner` or `submitted_no_pr`
 case carry that case as `readiness` on the board's item or slice view; it is display-only, set on the board's copy
 and never stored. `/v1/workstreams` and other item and slice views do not carry it. Status follows the report at
 the time the board was built: an intentional wait that expires while state does not change still reads `deferred`

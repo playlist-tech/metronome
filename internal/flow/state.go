@@ -49,15 +49,16 @@ const (
 type AskType string
 
 const (
-	AskDecide        AskType = "decide"
-	AskAnswer        AskType = "answer"
-	AskApprove       AskType = "approve"
-	AskVerify        AskType = "verify"
-	AskMerge         AskType = "merge"
-	AskAutoMergeHold AskType = "auto_merge_hold"
-	AskReview        AskType = "review"
-	AskReply         AskType = "reply"
-	AskPromotion     AskType = "promotion"
+	AskDecide          AskType = "decide"
+	AskAnswer          AskType = "answer"
+	AskApprove         AskType = "approve"
+	AskVerify          AskType = "verify"
+	AskMerge           AskType = "merge"
+	AskAutoMergeHold   AskType = "auto_merge_hold"
+	AskReview          AskType = "review"
+	AskReply           AskType = "reply"
+	AskPromotion       AskType = "promotion"
+	AskReleaseEvidence AskType = "release_evidence"
 )
 
 func (a AskType) Valid() bool {

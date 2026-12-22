@@ -267,7 +267,7 @@ func (d *decider) fixForwardRepo(it *Item, failure *Flag) (string, error) {
 		}
 	}
 	for _, flag := range d.s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID}) {
-		if flag.ID != failure.ID {
+		if flag.ID != failure.ID && flag.gatesItem() {
 			return "", fail(CodeConflict, "item %s waits on ask %s; resolve it before fixing forward", it.ID, flag.ID)
 		}
 	}

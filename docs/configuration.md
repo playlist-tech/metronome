@@ -1995,13 +1995,14 @@ metronome workstream ready default --json
 ```
 
 Over HTTP it is `GET /v1/workstreams/{name}/ready`, which returns the same structure as `--json` and needs the same
-sign-in as other API reads. It reports three kinds of case:
+sign-in as other API reads. It reports four kinds of case:
 
 | Kind | Reported when |
 |---|---|
 | `no_runner` | A queued or parked slice that nothing gates and that no stored Execute dispatcher or checked-in Execute runner would claim, under the [no runner](#no-runner) rules, including an item assigned to a runner nothing names |
 | `submitted_no_pr` | A slice in `submitted` with no recorded PR, at any age, whether or not [submitted with no PR](#submitted-with-no-pr) is on |
 | `no_release_path` | An item waiting for release, with no open release run or ask, that no stored Release dispatcher or checked-in Release runner could claim, in a workstream that does not set `release.manual` |
+| `release_evidence_missing` | An item that is `releasing` and holds its Release slot, with a slice that has neither merged nor been dropped, while some acceptance criterion has no evidence; the `release_evidence` ask asks its owner for that evidence (see [review](review.md#evidence-for-each-acceptance-criterion)) |
 
 Each case gives:
 
@@ -2022,11 +2023,15 @@ Each case gives:
   queued rollouts, and items awaiting release or executing items that want a slot ranked ahead of it. Finishing a
   releasing item frees a slot too. A workstream owner can add a dispatcher or raise the limit without operator
   help; `release-done` is for the item owner, the recorded approver or an operator, as **Who can act** lists.
+  For `release_evidence_missing` the step is one `metronome criteria evidence I1 --number N --evidence LINK
+  --source test|ci|builder|reviewer` per missing criterion, joined with `; `, which the item owner, the recorded
+  approver or an operator can run.
 - **Waiting behind**: how many slices wait on it along their [blocker chains](#blocker-chains).
 - **Alert**: whether the matching flow-health check is on (for `submitted_no_pr`, with a threshold; `--json` sets
   `no_threshold` when it is on without one) and the workstream has a valid
   [notification target](intake.md#watcher-notifications) that fires on new findings. When a case is not covered the
-  text names every cause, such as both a missing threshold and a missing target. No check covers `no_release_path`.
+  text names every cause, such as both a missing threshold and a missing target. No check covers `no_release_path` or
+  `release_evidence_missing`.
 
 For example:
 

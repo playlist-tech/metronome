@@ -754,3 +754,16 @@ func TestPromotionAskSlackHint(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseEvidenceAskSlackHint(t *testing.T) {
+	board, _ := url.Parse("https://board.example.com/")
+	question := flow.ReleaseEvidenceQuestion(&flow.Item{ID: "I1", Criteria: []string{"Works offline", "Documented"}}, []string{"I1.1"})
+	for _, op := range []string{flow.SlackAskPost, flow.SlackAskRemind} {
+		ask := flow.SlackAsk{SlackAskSpan: flow.SlackAskSpan{FlagID: "F1", Person: "pat"}, Op: op, Ask: flow.AskReleaseEvidence, ItemID: "I1", Ref: "ACME-1", Title: "Example", Question: question}
+		text := askMessage(board, ask)
+		if !strings.Contains(text, "Record evidence with `metronome criteria evidence`; this ask closes by itself.") || strings.Contains(text, "metronome answer") ||
+			!strings.Contains(text, "metronome criteria evidence I1 --number 1") || !strings.Contains(text, "item-level") {
+			t.Fatal(text)
+		}
+	}
+}

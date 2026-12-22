@@ -480,7 +480,7 @@ func (e *Engine) ClaimRelease(ctx context.Context, actor, requestID string, req 
 				return fail(CodeConflict, "item %s cannot be released: %s", it.ID, reason)
 			}
 			for _, flag := range d.s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID}) {
-				if req.Item == "" || flag.ID != it.ReleaseFailure {
+				if flag.gatesItem() && (req.Item == "" || flag.ID != it.ReleaseFailure) {
 					return fail(CodeConflict, "item %s waits on ask %s", it.ID, flag.ID)
 				}
 			}
@@ -505,7 +505,9 @@ func (e *Engine) ClaimRelease(ctx context.Context, actor, requestID string, req 
 				}
 			}
 			for _, flag := range d.s.openFlagsFor(Subject{Kind: SubjectItem, ID: it.ID}) {
-				return fail(CodeConflict, "item %s waits on ask %s", it.ID, flag.ID)
+				if flag.gatesItem() {
+					return fail(CodeConflict, "item %s waits on ask %s", it.ID, flag.ID)
+				}
 			}
 			if message := assignmentBlock(it, req.Runner, req.Assigned); message != "" {
 				return fail(CodeConflict, "%s", message)

@@ -28,6 +28,10 @@ export function attentionRows(board: Board, lookup: Lookup, now: number, actor?:
       add(item, `flag:${ask.id}`, 'ask', `${ask.owner} · ${ask.subject.id} could not mark ${pr ? `${pr.repo}#${pr.number}` : 'its PR'} ready · fix the Metronome App's access or mark the PR ready by hand`);
       continue;
     }
+    if (ask.ask === 'release_evidence') {
+      add(item, `flag:${ask.id}`, 'ask', `${ask.owner} · ${ask.subject.id} needs release evidence · record it with metronome criteria evidence; this ask closes by itself`);
+      continue;
+    }
     const readiness = ask.ask === 'merge' ? (ask.criteria_out_of_date ? criteriaAskText(ask) : 'ready to merge') :
       ask.ask === 'review' ? 'ready for human review' : 'has unanswered review threads on';
     const action = item?.release_signoff === ask.id ? 'sign-off' : ask.ask === 'approve' ? 'approval' : 'an answer';

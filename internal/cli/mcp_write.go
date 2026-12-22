@@ -611,6 +611,9 @@ func answerableFlagError(board api.Board, flag flow.Flag) error {
 	if flag.Ask == flow.AskPromotion {
 		return errors.New(flow.PromotionAskRefusal)
 	}
+	if flag.Ask == flow.AskReleaseEvidence {
+		return errors.New(flow.ReleaseEvidenceAskRefusal)
+	}
 	if flag.Ask == flow.AskReply {
 		command := ""
 		for _, sl := range board.Slices {
