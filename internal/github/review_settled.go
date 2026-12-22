@@ -117,8 +117,21 @@ func UnansweredThreads(settings flow.ReviewSettings, sl flow.Slice, owner string
 }
 
 func unansweredOpener(thread Thread, settings flow.ReviewSettings, sl flow.Slice, owner string, snap *Snapshot, activity *Activity, canWrite func(string) (bool, error)) (*Comment, error) {
+	opener, replied, err := openThread(thread, settings, sl, owner, snap, activity, canWrite)
+	if replied {
+		return nil, err
+	}
+	return opener, err
+}
+
+func repliedThread(thread Thread, settings flow.ReviewSettings, sl flow.Slice, owner string, snap *Snapshot, activity *Activity, canWrite func(string) (bool, error)) (bool, error) {
+	_, replied, err := openThread(thread, settings, sl, owner, snap, activity, canWrite)
+	return replied, err
+}
+
+func openThread(thread Thread, settings flow.ReviewSettings, sl flow.Slice, owner string, snap *Snapshot, activity *Activity, canWrite func(string) (bool, error)) (*Comment, bool, error) {
 	if thread.Resolved || len(thread.Comments) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 	author := flow.NormalizeBotLogin(activity.Author.Login)
 	canAnswer := func(comment Comment) bool {
@@ -132,7 +145,7 @@ func unansweredOpener(thread Thread, settings flow.ReviewSettings, sl flow.Slice
 	}
 	for _, comment := range thread.Comments {
 		if comment.CreatedAt.IsZero() {
-			return nil, errThreadTimestamp
+			return nil, false, errThreadTimestamp
 		}
 	}
 	first := thread.Comments[0].CreatedAt
@@ -141,38 +154,54 @@ func unansweredOpener(thread Thread, settings flow.ReviewSettings, sl flow.Slice
 			first = comment.CreatedAt
 		}
 	}
-	for _, comment := range thread.Comments {
-		if comment.CreatedAt.After(first) && canAnswer(comment) {
-			return nil, nil
-		}
-	}
 	for _, opener := range thread.Comments {
 		if !opener.CreatedAt.Equal(first) || canAnswer(opener) {
 			continue
 		}
 		counted, err := Counted(opener, settings, sl, activity, canWrite)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if !counted {
 			continue
 		}
 		hasCommand, err := holdsFixCommand(thread, settings, sl, snap, activity, canWrite, canAnswer)
 		if hasCommand || err != nil {
-			return nil, err
+			return nil, false, err
 		}
+		var answered time.Time
 		for _, reply := range thread.Comments {
-			if !reply.CreatedAt.After(first) || !isOwner(reply.Author) {
+			if !reply.CreatedAt.After(first) || !reply.CreatedAt.After(answered) {
 				continue
 			}
-			counted, err := Counted(reply, settings, sl, activity, canWrite)
-			if counted || err != nil {
-				return nil, err
+			answers := canAnswer(reply)
+			if !answers && isOwner(reply.Author) {
+				if answers, err = Counted(reply, settings, sl, activity, canWrite); err != nil {
+					return nil, false, err
+				}
+			}
+			if answers {
+				answered = reply.CreatedAt
 			}
 		}
-		return &opener, nil
+		if answered.IsZero() {
+			return &opener, false, nil
+		}
+		for _, reply := range thread.Comments {
+			if !reply.CreatedAt.After(answered) || canAnswer(reply) || isOwner(reply.Author) {
+				continue
+			}
+			reopens, err := Counted(reply, settings, sl, activity, canWrite)
+			if err != nil {
+				return nil, false, err
+			}
+			if reopens {
+				return &opener, false, nil
+			}
+		}
+		return &opener, true, nil
 	}
-	return nil, nil
+	return nil, false, nil
 }
 
 func holdsFixCommand(thread Thread, settings flow.ReviewSettings, sl flow.Slice, snap *Snapshot, activity *Activity, canWrite func(string) (bool, error), canAnswer func(Comment) bool) (bool, error) {

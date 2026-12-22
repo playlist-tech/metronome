@@ -66,6 +66,11 @@ func TestReviewTriggerEarlyThreadCountsByState(t *testing.T) {
 	if got := trigger(t, anyTimeSlice(true), &github.Activity{Viewer: "metronome-bot", Threads: []github.Thread{answered}}); got != nil {
 		t.Fatalf("answered thread counted: %+v", got)
 	}
+	reopened := answered
+	reopened.Comments = append(slicesClone(answered.Comments), github.Comment{ID: "c3", Author: person("sam"), Body: "Not fixed", CreatedAt: early.Add(2 * time.Minute)})
+	if action := trigger(t, anyTimeSlice(true), &github.Activity{Viewer: "metronome-bot", Threads: []github.Thread{reopened}}); action == nil || action.Request.Trigger != "comments" {
+		t.Fatalf("thread reopened by the reviewer after an answer did not count: %+v", action)
+	}
 	if got := trigger(t, anyTimeSlice(false), activity); got != nil {
 		t.Fatalf("legacy slice counted a thread before its floor: %+v", got)
 	}
