@@ -55,6 +55,7 @@ func TestReviewSettled(t *testing.T) {
 	commandReply.CreatedAt = start.Add(time.Second)
 	author := Comment{Author: Author{Login: "PAT[bot]", Bot: true}, CreatedAt: start.Add(time.Second)}
 	viewer := Comment{Author: Author{Login: "EXAMPLE", Bot: true}, CreatedAt: start.Add(time.Second)}
+	pushback := Comment{Author: Author{Login: "sam", Person: true}, Body: "Not fixed", CreatedAt: start.Add(2 * time.Second)}
 	pending := flow.PendingReplies{Repo: "acme/app", Number: 7, Head: "earlier"}
 	type fixture struct {
 		snap     *Snapshot
@@ -150,6 +151,23 @@ func TestReviewSettled(t *testing.T) {
 		{"viewer opener", func(f *fixture) { thread(f, viewer) }, ReadinessReady, "", nil},
 		{"author answer out of order", func(f *fixture) { thread(f, author, trusted) }, ReadinessReady, "", nil},
 		{"viewer answer", func(f *fixture) { thread(f, trusted, viewer) }, ReadinessReady, "", nil},
+		{"reviewer reply after author answer", func(f *fixture) { thread(f, trusted, author, pushback) }, ReadinessNotReady, flow.ReviewThreadsReason, nil},
+		{"reviewer reply after viewer answer", func(f *fixture) { thread(f, trusted, viewer, pushback) }, ReadinessNotReady, flow.ReviewThreadsReason, nil},
+		{"author answers the reviewer reply", func(f *fixture) {
+			again := author
+			again.CreatedAt = start.Add(3 * time.Second)
+			thread(f, trusted, author, pushback, again)
+		}, ReadinessReady, "", nil},
+		{"reviewer reply tied with author answer", func(f *fixture) {
+			tied := pushback
+			tied.CreatedAt = author.CreatedAt
+			thread(f, trusted, author, tied)
+		}, ReadinessReady, "", nil},
+		{"untrusted reply after author answer", func(f *fixture) {
+			untrusted := pushback
+			untrusted.Author = Author{Login: "checker[bot]", Bot: true}
+			thread(f, trusted, author, untrusted)
+		}, ReadinessReady, "", nil},
 		{"tied opener is not an answer", func(f *fixture) {
 			author := author
 			author.CreatedAt = start
@@ -201,6 +219,9 @@ func TestItemOwnerReply(t *testing.T) {
 	bot.Author = Author{Login: "Lee", Bot: true}
 	ghost := ownerReply
 	ghost.Author.Login = "Ghost"
+	pushback := Comment{Author: Author{Login: "sam", Person: true}, CreatedAt: start.Add(2 * time.Second)}
+	ownerAgain := ownerReply
+	ownerAgain.CreatedAt = start.Add(3 * time.Second)
 	settings := flow.DefaultReviewSettings()
 	snap := &Snapshot{State: PROpen, HeadSHA: "head"}
 	for _, test := range []struct {
@@ -210,6 +231,8 @@ func TestItemOwnerReply(t *testing.T) {
 		answered bool
 	}{
 		{"later reply", "lee", []Comment{opener, ownerReply}, true},
+		{"reviewer replies after owner", "lee", []Comment{opener, ownerReply, pushback}, false},
+		{"owner answers the reviewer reply", "lee", []Comment{opener, ownerReply, pushback, ownerAgain}, true},
 		{"former owner", "pat", []Comment{opener, ownerReply}, false},
 		{"owner opens thread", "lee", []Comment{tied}, false},
 		{"same timestamp", "lee", []Comment{opener, tied}, false},

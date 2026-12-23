@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -63,6 +64,7 @@ type reviewStatus struct {
 
 type statusClassifier struct {
 	sl        flow.Slice
+	owner     string
 	settings  flow.ReviewSettings
 	snap      *Snapshot
 	activity  *Activity
@@ -83,7 +85,7 @@ type statusClassifier struct {
 }
 
 func explainReview(sl flow.Slice, settings flow.ReviewSettings, owner string, snap *Snapshot, read *ActivityRead, now time.Time, canWrite func(string) (bool, error), cover approvalCover) (reviewStatus, error) {
-	c := statusClassifier{sl: sl, settings: settings, snap: snap, activity: read.Activity, canWrite: canWrite, cover: cover,
+	c := statusClassifier{sl: sl, owner: owner, settings: settings, snap: snap, activity: read.Activity, canWrite: canWrite, cover: cover,
 		carriedBy: map[string]string{}, recorded: map[string]bool{}, eligible: map[string]bool{}, queued: map[string]bool{}}
 	verdicts, err := verdictFeedbacks(read.Activity, settings, sl, snap.HeadSHA, canWrite)
 	if err != nil {
@@ -264,6 +266,7 @@ func (c *statusClassifier) needsCommand() string {
 const blockingReworkReason = "blocking finding from a trusted bot after approval: starts a rework"
 const blockingAskReason = "blocking finding from a trusted bot after approval: raises an ask for the approver"
 const untrustedReason = "author is not a trusted reviewer on this workstream"
+const repliedReason = "author replied; thread still unresolved"
 const ownRunReason = "comment by a run on this slice: a run's own notes never start rework"
 
 func (c *statusClassifier) classify() error {
@@ -311,8 +314,14 @@ func (c *statusClassifier) classify() error {
 			trusted = trusted || counted
 			untrusted = untrusted || (!counted && !self)
 		}
+		replied, err := repliedThread(thread, c.settings, c.sl, c.owner, c.snap, c.activity, c.canWrite)
+		if err != nil && !errors.Is(err, errThreadTimestamp) {
+			return err
+		}
 		switch {
 		case opener == nil:
+		case trusted && replied && !c.eligible[thread.ID] && !c.queued[thread.ID]:
+			c.add(false, label, opener.URL, repliedReason, opener.CreatedAt, thread.ID)
 		case trusted:
 			c.feedback(label, opener.URL, opener.CreatedAt, thread.ID, false)
 		case own:

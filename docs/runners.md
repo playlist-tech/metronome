@@ -893,7 +893,8 @@ Thread state and command IDs decide what counts, not when a comment was posted. 
 - Every unresolved, resolvable review thread started by a trusted author counts, whenever it was posted:
   before the claim, before submit, or before the PR was first seen. A thread stops counting when it is
   resolved (by the runner's reply-and-resolve or by a person) or when a later reply from the viewer or PR
-  author answers it. Thread feedback follows the quiet period (or an owner ask when `quiet_period` is `0`).
+  author answers it. A trusted reviewer's reply strictly after that answer reopens the thread, so it counts
+  again, even when that reply is older than the current head or last rework. Thread feedback follows the quiet period (or an owner ask when `quiet_period` is `0`).
 - A thread that got Metronome's addressed reply but stayed open because of `review.resolve` (`bots` or `none`)
   is answered, as if resolved: it does not start another rework, is left out of run briefs, does not hold
   human-review readiness and does not block Metronome's merge. A later reply on that thread from a trusted author
@@ -1023,7 +1024,10 @@ is known, and pending replies on that PR are posted. An unresolved thread opened
 than the PR author or poller viewer is answered when the author or viewer comments in that thread strictly
 later. A strictly later reply from a human GitHub account also counts if its login matches the current item
 owner (ignoring case) and the comment counts under `review.trust`. Metronome matches by name, not through a
-verified GitHub identity link. An unanswered thread with a live trusted fix command or an uncarried recorded
+verified GitHub identity link. A trusted comment from anyone else strictly later than the latest such answer
+reopens the thread: it holds review entry again and is carried in the next rework. While the answer is the
+latest trusted word on an unresolved thread, the thread starts no rework and does not hold readiness, and the
+review status comment says so. An unanswered thread with a live trusted fix command or an uncarried recorded
 fix command in that thread does not hold review entry: the rework can answer it. Top-level coverage uses
 the strictly older latest-comment rule described above. Required AI reviewer status alone does not
 make a bot trusted.
@@ -1065,6 +1069,7 @@ A MEDIUM or higher one from a reviewer that is not a trusted bot gets a line tha
 | `CI command: it asks CI to run again, not for a change, so it does not start rework` | Not acting on | A trusted conversation comment whose whole body is one line matching a `review.ci_command_prefixes` entry. | Add the change you want to the comment, or post the fix command. |
 | `no-findings summary from a trusted bot: it reports nothing to fix, so it does not start rework` | Not acting on | A trusted bot's conversation comment or review body that only says nothing was found, on a workstream with `review.no_findings_patterns` set. | Nothing; a summary that lists a finding, an open thread or a change request still counts. |
 | `author is not a trusted reviewer on this workstream` | Not acting on | The author fails `review.trust`, or is a bot not named in `review.trusted_bots`. | A trusted reviewer posts the fix command or opens a thread, or an operator changes the trust settings. |
+| `author replied; thread still unresolved` | Not acting on | An unresolved trusted thread whose latest answer, from the PR author, the poller viewer or the item owner, has no trusted reply after it. | The reviewer replies in the thread to reopen it, resolves it, or posts the fix command. |
 | `comment by a run on this slice: a run's own notes never start rework` | Not acting on | Written by a run's GitHub identity during that run's window. | A person replies in its thread or posts the fix command. |
 | ``needs a `/metronome fix` command to start rework`` | Not acting on | A plain trusted comment that does not count toward the quiet period: posted before the current head or last rework, or `review.quiet_period` is `0`. | Put the fix command on the first line of a reply in its thread or of a new comment. If `review.command` is empty, the line says plain comments do not start rework on this workstream. |
 | `already carried into rework by run <id>` | Not acting on | A fix command a run already carried. | Post a new fix command. |

@@ -73,7 +73,7 @@ The default `checks` adds no activity requirement and does not make `ready` wait
 `complete_activity` holds until GitHub returns complete review activity on the live head with a known
 viewer. `no_open_threads` additionally holds for applicable pending replies and trusted unanswered review
 threads under the same rules as review admission, including outdated threads. Answered and resolved threads
-do not hold a notice. Neither option enables staged mode or delays `merged` and `closed` notices.
+do not hold a notice; a trusted reply after the answer makes the thread unanswered again. Neither option enables staged mode or delays `merged` and `closed` notices.
 
 The loop considers only the highest configured non-terminal stage that has been reached. It must
 not be passed, and the loop never fills in stages below the highest stage already told to that team.

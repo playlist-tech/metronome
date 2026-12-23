@@ -2398,6 +2398,12 @@ The triage and standing-approval rules below extend these conventions to held an
   the PR author or poller viewer comments in that thread strictly later. A strictly later reply by a human
   GitHub account also counts if the login matches the current item owner (ignoring case) and the comment
   counts under `review.trust`. Metronome matches by name, not through a verified GitHub identity link.
+  A trusted comment by anyone else strictly later than the latest such answer reopens the thread: it is
+  unanswered again, holds review entry, counts toward the quiet period and is carried in the next rework or
+  triage brief, even when the reopening comment is older than the current trigger floor. An unresolved
+  thread whose latest answer is not followed by such a comment starts no rework and does not hold readiness,
+  but it is not clean: the review status comment lists it under "Not acting on, and why" as
+  "author replied; thread still unresolved".
   An unanswered thread with a live trusted fix command or an uncarried recorded fix command does not hold
   review entry when the command is in that thread: command rework can answer it.
   An eligible top-level fix command in a PR conversation comment or review body also covers unanswered
