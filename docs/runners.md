@@ -1562,6 +1562,13 @@ and stays the same for rework. An older brief without this field means `slice.re
 `metronome/<slice id>` is a naming convention, not a requirement. Submit closes the run as submitted. It does
 not push the branch, open the PR, approve it or merge it.
 
+**Description before push.** When a run changes both the code and the PR description, edit the description first,
+confirm it by reading it back, then push. A run that pushes first and edits the description afterwards breaks the
+contract: a required AI reviewer that reviews the new head in between reads the old description against the new
+code, and the blocker it posts stays until a new commit replaces that head. This applies to rework on a recorded or
+adopted PR. The runner pushes the run's commits, so the runner owns the order. A PR that `--open-pr` opens carries
+its description from creation and needs no separate edit.
+
 A person or service runs the GitHub poller, with `gh` signed in:
 
 ```sh
