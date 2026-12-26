@@ -672,6 +672,11 @@ func (cfg Config) Check(data []byte, issues *validation.Issues) {
 		if issues.Stopped() {
 			return
 		}
+		for index, m := range cfg.Auth.Machines {
+			if (operators[m.Runner] || m.Runner == cfg.Actor) && issues.Add(validation.Path("auth.machines", index, "runner"), fmt.Errorf("auth machine runner must not be an operator or the instance actor")) {
+				return
+			}
+		}
 	}
 	cfg.RemoteNudge.Check(issues)
 	if issues.Stopped() {

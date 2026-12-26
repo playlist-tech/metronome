@@ -552,6 +552,9 @@ for chart checks and image upgrades.
   `720h`, and requires `board_durable_sessions: true`. See
   [durable sessions](authentication.md#durable-sessions). `require_email_verified` (default `false`, instance-file only) rejects tokens
   that do not contain the literal boolean `email_verified: true`. See [authentication](authentication.md#board-sign-in).
+  `machines` (instance-file only) lists trusted machine token issuers for remote execution platforms, each
+  with `issuer`, `audience`, `subject`, `runner`, `workstreams`, optional `stages` and optional `grants`. See
+  [connecting a remote execution platform](authentication.md#connect-a-remote-execution-platform).
 - `board_url`: optional external URL to the board, including its path. Use HTTPS (HTTP only on loopback),
   with no query, fragment or user info. This is distinct from `auth.board_origin`, which enables sessions.
   Paired Azure publishers receive it as `METRONOME_BOARD_URL` for child board links.
@@ -1395,6 +1398,7 @@ call is `az devops invoke --org ORG --area wit --resource RESOURCE --route-param
 | Batch read | `workitemsbatch` | POST | `{project}/_apis/wit/workitemsbatch` |
 | Query | `wiql` | POST | `{project}/_apis/wit/wiql` |
 | Work item type states | `workitemtypes` with `type=T` | GET | `{project}/_apis/wit/workitemtypes/T` |
+| Work item type fields (child-create preflight) | `workItemTypesField` with `type=T`, `$expand=all` | GET | `{project}/_apis/wit/workitemtypes/T/fields?$expand=all` |
 
 `az devops invoke` resolves the resource `workitems` to the create location, whose route needs `{type}`;
 sending only `id=N` makes az crash with `KeyError: 'type'` before any request. The connector therefore also
@@ -1523,9 +1527,12 @@ single-sequence 240 KiB ceiling. Live POST/WIQL behavior and the crash-plus-WIQL
 Retirement changes the generation tag and mapped State while preserving existing hierarchy,
 Hyperlinks and Development-panel PR ArtifactLinks. Mirrored PR publication adds Hyperlinks.
 
-Child-create preflight lazily reads project/type and required-field metadata once per invocation,
-before an eligible POST. Missing types and discoverable required caller fields without defaults report
-`create_config`; unavailable or malformed metadata reports retryable `preflight_failed`. All `System.*`
+Child-create preflight lazily reads project/type metadata (`workitemtypes`) and required-field metadata
+(`workItemTypesField`) once per invocation, before an eligible POST. Missing types and discoverable required
+caller fields without defaults report terminal `create_config`. So does the azure-devops extension's local
+`--resource and --api-version combination is not correct` rejection when az reports no HTTP status, so a
+resource name az cannot resolve surfaces instead of retrying. Other unavailable or malformed metadata reports
+retryable `preflight_failed`. All `System.*`
 fields are exempt from caller-required preflight checks; the server supplies them. Metadata cannot
 prove all process rules; live POST, WIQL and metadata behavior remain **Unverified**. Empty or blank titles report terminal `create_failed`.
 Titles are truncated to 255 UTF-16 code units without splitting a Unicode character. A definite 400 rejection of a

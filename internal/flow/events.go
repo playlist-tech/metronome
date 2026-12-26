@@ -26,6 +26,7 @@ type EventAuth struct {
 	Subject  string `json:"subject"`
 	RunToken string `json:"run_token,omitempty"`
 	Request  string `json:"request,omitempty"`
+	Machine  string `json:"machine,omitempty"`
 }
 
 const (
@@ -539,6 +540,8 @@ func (s *State) apply(e Event) error {
 	case EvOwnerAdded, EvOwnerRemoved, EvOwnersSeeded, EvMemberAdded, EvMemberRemoved, EvCollaboratorAdded, EvCollaboratorRemoved, EvCollaboratorsSeeded, EvSourceSet, EvSourceRemoved, EvDispatcherSet, EvDispatcherTuned, EvDispatcherUpdatePending, EvDispatcherCancelRecorded, EvDispatcherRemoved,
 		EvDispatcherPaused, EvDispatcherResumed, EvPublisherSet, EvPublisherRemoved, EvPublisherPaused, EvPublisherResumed:
 		return s.applyManagement(e)
+	case EvMachineRevoked, EvMachineRestored:
+		return s.applyMachine(e)
 	case EvWorkstreamRunAsSet:
 		var p runAsSet
 		if err := json.Unmarshal(e.Data, &p); err != nil {
