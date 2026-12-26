@@ -128,9 +128,10 @@ You can also change an item's owner, assign or unassign a runner, ask a question
 a release directly by hand. Owner changes and direct release completion send `expected_owner` and `expected_wait`,
 respectively, so the tracker can reject a stale confirmation. Assignment and ask tools re-read before writing.
 `hand_off` and `take_back_handoff` use the signed-in `GET /v1/handoffs/preview` and
-`GET /v1/handoffs/{id}/take-back/preview` routes; the read-only `preview_take_back_handoff` returns the second
-without writing. `report_feature_flag_rolled_out` says a created flag's cleanup item is fully rolled out. They send the confirmed IDs as `expected`; the tracker
+`GET /v1/handoffs/{id}/take-back/preview` routes. They send the confirmed IDs as `expected`; the tracker
 rejects changed sets after housekeeping and binds conditioned handoff retries to the original request.
+The read-only `preview_take_back_handoff` returns the take-back preview without writing.
+`report_feature_flag_rolled_out` says a created flag's cleanup item is fully rolled out, after you confirm.
 An owner or named approver can send back a pending plan they did not propose (except backlog-authored plans).
 An owner can also send back an auto-approved plan that was not authored in the backlog, before any slice is
 claimed or has a PR and while no amend proposal is pending. A pending amend is approved or declined at its own
