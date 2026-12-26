@@ -159,7 +159,7 @@ func (e *Engine) sliceReleaseFailureChoice(ctx context.Context, actor, requestID
 			}
 		}
 		d.markClosed(f.ID)
-		d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: releaseChoiceAnswer(choice, text), Resolution: flagAnswered})
+		d.emitChoiceAnswer(choice, flagResolved{FlagID: f.ID, Answer: releaseChoiceAnswer(choice, text), Resolution: flagAnswered})
 		if choice == ReleaseChoiceReleaseDone {
 			d.emit(EvSliceReleaseDone, sliceReleaseDone{ItemID: it.ID, SliceID: sl.ID, By: d.actor, FlagID: f.ID})
 			d.finishSliceRelease(it, sl)
@@ -206,9 +206,17 @@ func checkReleaseChoiceText(choice, text string) error {
 
 func releaseChoiceAnswer(choice, text string) string { return choice + ": " + text }
 
+// emitChoiceAnswer resolves a failed-release or failed-deploy ask with a fixed choice, carrying the choice taken to
+// the recommendation comparison so it never has to be read back out of the answer text.
+func (d *decider) emitChoiceAnswer(choice string, p flagResolved) {
+	d.askDecision = choice
+	d.emit(EvFlagResolved, p)
+	d.askDecision = ""
+}
+
 func (d *decider) applyReleaseChoice(it *Item, f *Flag, choice, text, owner string, audit *SlackDecisionAudit) error {
 	d.markClosed(f.ID)
-	d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Owner: owner, Answer: releaseChoiceAnswer(choice, text), Resolution: flagAnswered, SlackDecisionAudit: audit})
+	d.emitChoiceAnswer(choice, flagResolved{FlagID: f.ID, Owner: owner, Answer: releaseChoiceAnswer(choice, text), Resolution: flagAnswered, SlackDecisionAudit: audit})
 	switch choice {
 	case ReleaseChoiceFixForward:
 		return d.fixForward(it, f, text)

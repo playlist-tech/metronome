@@ -632,7 +632,7 @@ func (d *decider) acceptDeployRunAgain(it *Item, flagID, runID string, result De
 	actor := d.actor
 	d.actor = SystemActor
 	d.markClosed(flagID)
-	d.emit(EvFlagResolved, flagResolved{FlagID: flagID, Answer: releaseChoiceAnswer(DeployChoiceRunAgain, fmt.Sprintf("accepted automatically on the recommendation of deploy run %s: %s", runID, result.RecommendReason)), Resolution: flagAnswered})
+	d.emitChoiceAnswer(DeployChoiceRunAgain, flagResolved{FlagID: flagID, Answer: releaseChoiceAnswer(DeployChoiceRunAgain, fmt.Sprintf("accepted automatically on the recommendation of deploy run %s: %s", runID, result.RecommendReason)), Resolution: flagAnswered})
 	d.emit(EvDeployRunAgainAccepted, deployRunAgainAccepted{ItemID: it.ID, FlagID: flagID, RunID: runID, Build: result.Build, Reason: result.RecommendReason})
 	d.actor = actor
 }

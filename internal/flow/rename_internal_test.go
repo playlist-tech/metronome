@@ -582,7 +582,7 @@ func renameFieldClassification() map[string]string {
 			StageSkip.Stage StageSkipRule.Criteria StageSkipRule.Label StageSkipRule.Stage Workstream.OwnStages[]
 			RunnerCheckIn.Owner RunnerCheckIn.Runner RunnerCheckIn.Stage RunnerCheckIn.Workstream State.checkIns{key}{struct} State.checkIns{value}{struct}
 			checkInKey.owner checkInKey.runner checkInKey.stage checkInKey.workstream
-			State.itemOwnerAt{key} State.flagOwnedAt{key} State.reminders{key} State.reminders{value}{struct} waitReminderState.escalatedTo[]
+			State.itemOwnerAt{key} State.flagOwnedAt{key} State.flagOwnerSeq{key} State.reminders{key} State.reminders{value}{struct} waitReminderState.escalatedTo[]
 			PartialStageAgeThresholds.Backlog PartialStageAgeThresholds.Refine PartialStageAgeThresholds.Plan PartialStageAgeThresholds.Execute
 			PartialStageAgeThresholds.Test PartialStageAgeThresholds.Review PartialStageAgeThresholds.Deploy PartialStageAgeThresholds.Release
 			PartialSubmittedNoPRCheck.Threshold

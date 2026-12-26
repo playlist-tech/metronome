@@ -141,6 +141,7 @@ func (s *State) applyOwnerChange(p itemOwnerChanged, seq int64, at time.Time) er
 			flag := s.Flags[id]
 			s.flagOwnedAt[id] = at
 			flag.Reminders, flag.EscalatedAt = 0, time.Time{}
+			s.flagOwnerSeq[id] = seq
 		}
 		s.Flags[id].Owner = p.Owner
 	}

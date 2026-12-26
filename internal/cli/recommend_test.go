@@ -53,3 +53,29 @@ func TestRecommendCommand(t *testing.T) {
 	result, err := eng.ResolveDeployFailure(t.Context(), "pat", "", flag, flow.DeployChoiceRevert, "roll back", "")
 	clienv.MustWrite(t, result, err)
 }
+
+func TestHelpKeepsAnswerChoicesUnderAnswer(t *testing.T) {
+	e, _, _ := failedDeployEnv(t)
+	lines := strings.Split(e.OK("pat", "help"), "\n")
+	answer, recommend := -1, -1
+	for i, line := range lines {
+		switch {
+		case strings.HasPrefix(line, "  answer [--choice CHOICE] FLAG TEXT"):
+			answer = i
+		case strings.HasPrefix(line, "  recommend FLAG"):
+			recommend = i
+		}
+	}
+	if answer < 0 || recommend < 0 || recommend < answer+4 {
+		t.Fatalf("answer at %d, recommend at %d:\n%s", answer, recommend, strings.Join(lines, "\n"))
+	}
+	for i, want := range []string{"CHOICE (failed-release asks): run-again, fix-forward, release-done, drop", "CHOICE (failed-deploy asks): run-again, fix-forward, revert, deploy-done, drop", "revert adds one slice"} {
+		if !strings.Contains(lines[answer+1+i], want) {
+			t.Fatalf("answer line %d is %q, want %q", i+1, lines[answer+1+i], want)
+		}
+	}
+	block := strings.Join(lines[recommend:recommend+4], "\n")
+	if !strings.Contains(block, "attach an advisory recommendation to an open ask") || !strings.Contains(block, "approve or send-back") || strings.Contains(block, "revert adds one slice") {
+		t.Fatalf("recommend block:\n%s", block)
+	}
+}

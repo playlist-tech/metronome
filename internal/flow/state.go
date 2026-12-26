@@ -833,6 +833,7 @@ type State struct {
 	reminders       map[string]waitReminderState
 	itemOwnerAt     map[string]time.Time
 	flagOwnedAt     map[string]time.Time
+	flagOwnerSeq    map[string]int64 // sequence of the last event that moved an ask to a different owner
 	rules           map[string]*Rule
 	liveRules       map[ruleIndex][]string
 	rulePending     map[string]RuleMatch
@@ -878,6 +879,7 @@ func NewState() *State {
 		reminders:      map[string]waitReminderState{},
 		itemOwnerAt:    map[string]time.Time{},
 		flagOwnedAt:    map[string]time.Time{},
+		flagOwnerSeq:   map[string]int64{},
 		rules:          map[string]*Rule{},
 		liveRules:      map[ruleIndex][]string{},
 		rulePending:    map[string]RuleMatch{},

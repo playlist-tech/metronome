@@ -346,7 +346,9 @@ func (s *State) currentRecommendationID(f *Flag) string {
 }
 
 func (s *State) recommendationStale(f *Flag, rec *Recommendation) bool {
-	if rec.Owner != f.Owner || s.basisMovedSince(f.Subject, rec.basis) {
+	// Any owner change after the recommendation was attached makes it stale for good, even when a later change
+	// hands the ask back to the owner it was attached for.
+	if rec.Owner != f.Owner || s.flagOwnerSeq[f.ID] > rec.basis.seq || s.basisMovedSince(f.Subject, rec.basis) {
 		return true
 	}
 	if it := s.approvalAskItem(f); it != nil && it.ActionPlanRevision() != rec.ProposalRevision {
@@ -430,7 +432,7 @@ func (d *decider) recommendationDecision(f *Flag, rec *Recommendation, p flagRes
 	case p.Resolution == flagAnswered:
 		decided = true
 		if choices := d.s.askChoices(f); len(choices) > 0 {
-			decision = chosenFrom(choices, p.Answer)
+			decision = chosenFrom(choices, d.askDecision)
 		}
 	}
 	switch {
@@ -446,13 +448,12 @@ func (d *decider) recommendationDecision(f *Flag, rec *Recommendation, p flagRes
 	return RecommendationDiffers
 }
 
-// chosenFrom reads the fixed choice an answer took: a choice answer is recorded as "choice: text", and a plain
+// chosenFrom returns the fixed choice an answer took. taken is the choice the deciding command chose, never read
+// from the answer text: a plain answer whose text merely starts like "drop: " is still a plain answer, and a plain
 // answer to a failed-release or failed-deploy ask runs it again.
-func chosenFrom(choices []string, answer string) string {
-	for _, choice := range choices {
-		if strings.HasPrefix(answer, choice+": ") {
-			return choice
-		}
+func chosenFrom(choices []string, taken string) string {
+	if taken != "" && slices.Contains(choices, taken) {
+		return taken
 	}
 	if slices.Contains(choices, ReleaseChoiceRunAgain) {
 		return ReleaseChoiceRunAgain

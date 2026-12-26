@@ -291,12 +291,13 @@ People:
   handoff take-back preview H     show what take-back H would restore, without writing
   owner ITEM WHO                  change an item's owner (current owner or instance operator); open asks to the old owner move
   answer [--choice CHOICE] FLAG TEXT   answer an ask; inbox shows who may answer it, and a refusal names them
-  recommend FLAG --owner LOGIN --criteria-revision N [--proposal-revision N] (--choice CHOICE | --answer TEXT | --abstain [--missing-fact TEXT ...])
-            --reason TEXT --advisor NAME [--run-ref REF] [--confidence 0..1] [--integrity-file PATH]
-                                attach an advisory recommendation to an open ask; it never decides the ask; see docs/configuration.md#advisory-recommendations
                                 CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
                                 CHOICE (failed-deploy asks): run-again, fix-forward, revert, deploy-done, drop
                                 revert adds one slice that reverts the item's merged pull requests
+  recommend FLAG --owner LOGIN --criteria-revision N [--proposal-revision N] (--choice CHOICE | --answer TEXT | --abstain [--missing-fact TEXT ...])
+            --reason TEXT --advisor NAME [--run-ref REF] [--confidence 0..1] [--integrity-file PATH]
+                                attach an advisory recommendation to an open ask; it never decides the ask; see docs/configuration.md#advisory-recommendations
+                                CHOICE: one the ask offers (the failed-release or failed-deploy choices above); approve or send-back for a plan or amend approval ask
   slice retry SLICE_ID --reason TEXT  lift a timed-out answer ask's hold on a parked slice (item owner or operator)
   proposal answer FLAG TEXT [--note TEXT]
   proposal approve-plan ITEM [--tier N] [--note TEXT]

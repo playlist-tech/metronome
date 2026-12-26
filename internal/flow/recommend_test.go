@@ -379,6 +379,25 @@ func TestRecommendationReplacementAbstentionAndStaleness(t *testing.T) {
 			t.Fatal("the stale recommendation left the event log")
 		}
 	})
+	t.Run("an owner handoff and back", func(t *testing.T) {
+		h := newHarness(t, nil)
+		flag := h.questionAsk()
+		h.recommendMode(flow.RecommendationRecord)
+		h.ok(h.eng.AttachRecommendation(ctx(), "operator", "", flag, h.recommendation(flag, answerOf("postgres"))))
+		h.ok(h.eng.SetOwner(ctx(), "pat", "", "I1", "sam"))
+		h.ok(h.eng.SetOwner(ctx(), "sam", "", "I1", "pat"))
+		if h.flag(flag).Owner != "pat" || h.currentRecommendation(flag) != nil {
+			t.Fatal("handing the ask back to its first owner made the stale recommendation current again")
+		}
+		h.eng = h.reload()
+		if h.currentRecommendation(flag) != nil {
+			t.Fatal("staleness after a handoff and back did not replay")
+		}
+		h.ok(h.eng.ResolveFlag(ctx(), "pat", "", flag, "sqlite"))
+		if link := h.resolution(flag); link.Recommendation != "" || link.RecommendationDecision != "" {
+			t.Fatal(link)
+		}
+	})
 	t.Run("a criteria revision", func(t *testing.T) {
 		h := newHarness(t, nil)
 		h.backlog(1)
@@ -477,12 +496,15 @@ func TestRecommendationResolutionLink(t *testing.T) {
 	})
 	t.Run("failed deploy choices", func(t *testing.T) {
 		for name, tc := range map[string]struct {
-			recommend, choice, want string
+			recommend, choice, text, want string
 		}{
-			"plain answer runs again":   {flow.DeployChoiceRunAgain, "", flow.RecommendationEqual},
-			"choice equals":             {flow.DeployChoiceRevert, flow.DeployChoiceRevert, flow.RecommendationEqual},
-			"choice differs":            {flow.DeployChoiceRevert, flow.DeployChoiceFixForward, flow.RecommendationDiffers},
-			"plain answer against drop": {flow.DeployChoiceDrop, "", flow.RecommendationDiffers},
+			"plain answer runs again":   {flow.DeployChoiceRunAgain, "", "try again", flow.RecommendationEqual},
+			"choice equals":             {flow.DeployChoiceRevert, flow.DeployChoiceRevert, "because", flow.RecommendationEqual},
+			"choice differs":            {flow.DeployChoiceRevert, flow.DeployChoiceFixForward, "because", flow.RecommendationDiffers},
+			"plain answer against drop": {flow.DeployChoiceDrop, "", "try again", flow.RecommendationDiffers},
+			// A plain answer whose text merely reads like a choice answer still runs the deploy again.
+			"plain answer reading like drop":            {flow.DeployChoiceDrop, "", "drop: not yet", flow.RecommendationDiffers},
+			"plain answer reading like drop runs again": {flow.DeployChoiceRunAgain, "", "drop: not yet", flow.RecommendationEqual},
 		} {
 			t.Run(name, func(t *testing.T) {
 				h := newHarness(t, nil)
@@ -490,9 +512,9 @@ func TestRecommendationResolutionLink(t *testing.T) {
 				h.recommendMode(flow.RecommendationRecord)
 				h.ok(h.eng.AttachRecommendation(ctx(), "operator", "", flag, h.recommendation(flag, choiceOf(tc.recommend))))
 				if tc.choice == "" {
-					h.ok(h.eng.ResolveFlag(ctx(), "pat", "", flag, "try again"))
+					h.ok(h.eng.ResolveFlag(ctx(), "pat", "", flag, tc.text))
 				} else {
-					h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, tc.choice, "because", ""))
+					h.ok(h.eng.ResolveDeployFailure(ctx(), "pat", "", flag, tc.choice, tc.text, ""))
 				}
 				if link := h.resolution(flag); link.Recommendation != flag+".r1" || link.RecommendationDecision != tc.want {
 					t.Fatal(link)
