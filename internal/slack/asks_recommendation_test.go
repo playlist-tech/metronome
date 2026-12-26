@@ -110,3 +110,31 @@ func TestApprovalMessageKeepsAssumedDecisionsWhenAnAdvisoryIsPresent(t *testing.
 		t.Fatalf("message is %d bytes, over the section cap", len(got))
 	}
 }
+
+// Whatever the decision list, affected positions and escaped advisory add up to, the plan approval
+// message stays inside the section-block bound and keeps the assumed-decision disclosure.
+func TestApprovalMessageStaysWithinTheSectionBoundWithALongAdvisory(t *testing.T) {
+	board, _ := url.Parse("https://board.example.com")
+	affected := make([]int, 300)
+	for i := range affected {
+		affected[i] = 1000 + i
+	}
+	for name, decisions := range map[string][]flow.PlanDecision{
+		"list nearly fills the bound":         {{Question: "Format?", Assumed: strings.Repeat("a", 600)}, {Question: "Storage?", Assumed: strings.Repeat("b", 600)}},
+		"list fits only without the advisory": {{Question: "Format?", Assumed: strings.Repeat("a", 450)}, {Question: "Storage?", Assumed: strings.Repeat("b", 450)}},
+		"list far over the bound":             {{Question: "Format?", Assumed: strings.Repeat("a", 3000)}, {Question: "Storage?", Assumed: strings.Repeat("b", 3000)}},
+	} {
+		ask := flow.SlackAsk{Op: flow.SlackAskPost, Action: "approve", ItemID: strings.Repeat("&", 150), Ref: strings.Repeat("&", 60), Title: strings.Repeat("&", 60), PlanRevision: 1, Tier: 1, SliceCount: 2,
+			Affected: affected, Advisory: strings.Repeat("&", 400), Decisions: decisions}
+		got := approvalMessage(board, ask)
+		if len(got) > 2799 {
+			t.Fatalf("%s: message is %d bytes, over the section-block bound", name, len(got))
+		}
+		if !strings.Contains(got, "Format?: ") && !strings.Contains(got, "Approving accepts 2 assumed decisions — review on the board") {
+			t.Fatalf("%s: the assumed-decision disclosure is missing: %q", name, got)
+		}
+		if !strings.Contains(got, "Open on the board>") && !strings.Contains(got, "Review on the board.") {
+			t.Fatalf("%s: the board link is missing: %q", name, got)
+		}
+	}
+}

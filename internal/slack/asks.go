@@ -466,5 +466,9 @@ func approvalMessage(board *url.URL, ask flow.SlackAsk) string {
 			decisions = fmt.Sprintf("\nApproving accepts %d assumed decisions — review on the board", len(ask.Decisions))
 		}
 	}
+	// Final guard on the true total: the assumed-decision disclosure and the board link outrank the advisory.
+	if advisory != "" && len(text)+len(decisions)+len(suffix) > 2799 {
+		text = strings.TrimSuffix(text, advisory)
+	}
 	return text + decisions + suffix
 }
