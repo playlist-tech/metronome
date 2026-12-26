@@ -4777,10 +4777,37 @@ for its exclusion. `TestRouteCLIMCPParity` in `internal/api` enumerates the rout
 for a registered route that has neither a mapping nor an exclusion, for a mapping that names a missing command or
 tool, and for an exclusion whose route no longer exists. Exclusions fall in four groups: GitHub poller fact
 recorders (`poller`), which an agent must not be able to call because they record merges, green heads and other PR
-facts the poller observes; routes that need an in-process loop (`loop`); board, asset and feed routes that are not
-operations (`page`); and gaps still to close (`gap-316`), each of which is deleted by the change that adds the missing
-command or tool. [docs/route-operations.md](docs/route-operations.md) lists every route with its command, tool or
-reason, and a test fails when it falls out of step with the table.
+facts the poller observes; routes that need an in-process loop (`loop`); board, asset and feed routes and
+runner-facing callbacks that are not person-facing operations (`page`), such as release and deploy run reports, the
+prioritizer's rank brief, a run's skill bundle and the publish cursor of `metronome publish`; and person-facing
+operations deliberately kept to the CLI (`cli-only`): repository rename, the operator's skill pin, diff and verify,
+`tick`, `backlog sync` from a local file, and `github adopt`, whose PR facts the CLI reads from GitHub itself.
+Every other route with a CLI command also has an MCP tool. [docs/route-operations.md](docs/route-operations.md)
+lists every route with its command, tool or reason, and a test fails when it falls out of step with the table.
+
+Person-facing route tools. Every local stdio MCP session also exposes read-only tools that only GET:
+`list_finished`, `get_cycle_times`, `get_workstream_readiness`, `list_owners`, `list_members`,
+`list_access_requests`, `list_sources`, `get_my_settings`, `get_run`, `get_run_history`, `list_skills` and
+`list_unroutable_prs`, each returning what its route returns. With `metronome mcp --write`, a session also exposes
+one confirmed write tool per remaining person-facing route: `set_workstream_limits`, `set_workstream_inherit`,
+`set_workstream_adopt_label`, `set_workstream_run_as`, `set_workstream_owner_on_claim`,
+`set_workstream_plan_auto_start`, `set_workstream_rank_confirm_above`, `set_workstream_refine_confirm_above`,
+`set_workstream_notify`, `set_workstream_flow_health`, `set_workstream_branch_check`, `set_workstream_merge`,
+`set_workstream_plan_gate`, `set_workstream_release`, `set_workstream_review`, `set_workstream_repos`,
+`set_workstream_groups` and `set_workstream_stages` (each takes `workstream` and the route's request body as
+`settings`); `create_workstream`, `archive_workstream`, `unarchive_workstream`, `add_owner`, `remove_owner`,
+`add_member`, `remove_member`, `request_access`, `approve_access`, `decline_access`, `withdraw_access`,
+`add_source`, `set_source`, `remove_source` and `adopt_source_items`; `retry_slice`, `veto_auto_merge`,
+`clear_auto_merge_veto`, `release_merge_hold`, `lift_plan_hold`, `decide_plan`, `propose_item_plan`,
+`start_refine`, `accept_refine`, `send_back_refine`, `drop_refine`, `rank_item`, `confirm_rank`,
+`react_to_finding`, `record_criterion_evidence` and `set_slack_notifications`. Each re-reads its target (the
+workstream, item or slice) and shows it with the exact request it will send; the person confirms in a form, and
+a decline, cancellation, changed target or invalid confirmation sends nothing. As with the inbox writes, the session
+refuses a runner, a run token or a held run before sending anything, and the source tools name only commands the
+operator registered. The tools add no authority: the route's own permission check decides every write, so a
+refusal there writes nothing. They post the same requests as the CLI commands in docs/route-operations.md;
+`rank_item` records a person's rank only, and `propose_item_plan` proposes slices, decisions and an approver without
+a release or feature-flag declaration.
 
 Adapter anatomy:
 
