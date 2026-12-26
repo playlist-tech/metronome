@@ -496,6 +496,8 @@ func mcpCommitResult(result flow.Result) map[string]any {
 		flow.EvItemAssigned: "assigned", flow.EvItemUnassigned: "unassigned",
 		flow.EvActionProposed: "proposed", flow.EvActionConfirmed: "confirmed",
 		flow.EvRuleAdded: "added", flow.EvRuleRemoved: "removed", flow.EvRuleShared: "shared", flow.EvRuleUnshared: "unshared",
+		flow.EvPlannedReleaseCreated: "release_created", flow.EvPlannedReleaseJoined: "release_joined", flow.EvReleaseProposed: "release_proposed",
+		flow.EvRolloutStepReported: "step_reported", flow.EvRolloutAdvanced: "advanced", flow.EvRolloutResumed: "resumed", flow.EvPlannedReleaseSignedOff: "signed_off",
 	}
 	var primaryStatus string
 	for _, event := range result.Events {
