@@ -91,7 +91,14 @@ func TestApprovalMessageKeepsAssumedDecisionsWhenAnAdvisoryIsPresent(t *testing.
 	}
 
 	// The list fits without the advisory but not together with it: the advisory stays and the list collapses.
-	ask.Decisions = []flow.PlanDecision{{Question: "Format?", Assumed: strings.Repeat("a", 1200)}, {Question: "Storage?", Assumed: strings.Repeat("b", 1200)}}
+	// The first check ignores the advisory, so the list must pass it (about 1650 bytes without the advisory) and
+	// only the final guard, which counts the advisory (about 3000 bytes with it), may collapse the list.
+	ask.Decisions = []flow.PlanDecision{{Question: "Format?", Assumed: strings.Repeat("a", 450)}, {Question: "Storage?", Assumed: strings.Repeat("b", 450)}}
+	withoutAdvisory := ask
+	withoutAdvisory.Advisory = ""
+	if fits := approvalMessage(board, withoutAdvisory); strings.Contains(fits, "Approving accepts") || len(fits) > 2799 {
+		t.Fatalf("fixture: the list does not fit without the advisory (%d bytes): %q", len(fits), fits)
+	}
 	got = approvalMessage(board, ask)
 	if !strings.Contains(got, "Approving accepts 2 assumed decisions") || strings.Contains(got, "aaaa") {
 		t.Fatalf("decisions that overflow together with the advisory were not collapsed: %q", got)
