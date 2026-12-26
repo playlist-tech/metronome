@@ -136,11 +136,18 @@ func releaseWakeText(wake *flow.WakeCondition) string {
 }
 
 func (a *app) release(ctx context.Context, args []string) error {
-	if len(args) > 0 && args[0] == "fix" {
-		return a.releaseFix(ctx, args[1:])
+	if len(args) > 0 {
+		switch args[0] {
+		case "fix":
+			return a.releaseFix(ctx, args[1:])
+		case "planned":
+			return a.plannedRelease(ctx, args[1:])
+		case "propose":
+			return a.proposeRelease(ctx, args[1:])
+		}
 	}
 	if len(args) == 0 || args[0] != "report" {
-		return usagef("usage: release report --run RUN --outcome released|failed|waiting|needs_person | release fix ITEM --reason TEXT")
+		return usagef("usage: release report --run RUN --outcome released|failed|waiting|needs_person | release fix ITEM --reason TEXT | release planned ... | release propose ITEM ...")
 	}
 	fs := newFlags("release report")
 	run := fs.String("run", "", "")

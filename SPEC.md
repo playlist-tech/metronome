@@ -552,6 +552,18 @@ ref through `itemByRef`.
     as forbidden, naming those members, and finishes nothing; they finish first, or an operator signs off.
     The full-stage board's Sign off button, and dropping the release on Done, call the same route as the signed-in
     person after a confirmation, with the optional note.
+  - Every person-facing planned-release route has a CLI command and an MCP tool (Decided). `metronome release planned
+    list|show` and the read-only MCP tools `list_planned_releases` and `get_planned_release` read
+    `GET /v1/releases` and `GET /v1/releases/{id}`. `release planned create`, `join`, `step`, `advance`, `resume` and
+    `signoff`, and `release propose ITEM`, send `POST /v1/releases`, `/join`, `/steps`, `/advance`, `/resume`,
+    `/signoff` and `POST /v1/items/{id}/planned-release`. The MCP tools for those writes, `create_planned_release`,
+    `join_planned_release`, `report_rollout_step`, `advance_rollout`, `resume_rollout`,
+    `sign_off_planned_release` and `propose_release`, are listed only with `metronome mcp --write`, act only after
+    the person confirms in the client's form, refuse a runner, run-token or held-run session, and add no authority:
+    the tracker applies the permission checks above, so a refusal records nothing. `sign_off_planned_release` is
+    this route's rollout sign-off and is distinct from `sign_off_release`, which resolves an item's release sign-off
+    ask. `POST /v1/runs/{id}/planned-release` is run-propose-scoped, so a planner's run reaches it and no person-facing
+    command does.
   - `release.finish` says when items in a planned release finish. `deploy`, the default, leaves them on the
     item-level path above. `release` keeps a member out of item-level Release: when its last slice merges it
     waits as `awaiting_release` without taking a Release slot, cannot be finished by hand, and finishes at

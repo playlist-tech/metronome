@@ -74,6 +74,13 @@ func TestMCPHeldRunRefusesEveryInboxWrite(t *testing.T) {
 	check(confirmedTool(session, "assign_runner", prepareAssignRunner, commitAssignment)(ctx, request, assignRunnerInput{}))
 	check(confirmedTool(session, "unassign_runner", prepareUnassignRunner, commitAssignment)(ctx, request, itemInput{}))
 	check(confirmedTool(session, "ask_question", prepareAskQuestion, commitAskQuestion)(ctx, request, askQuestionInput{}))
+	check(confirmedTool(session, "create_planned_release", prepareCreatePlannedRelease, commitCreatePlannedRelease)(ctx, request, createPlannedReleaseInput{}))
+	check(confirmedTool(session, "join_planned_release", prepareJoinPlannedRelease, commitJoinPlannedRelease)(ctx, request, joinPlannedReleaseInput{}))
+	check(confirmedTool(session, "report_rollout_step", prepareReportRolloutStep, commitReportRolloutStep)(ctx, request, reportRolloutStepInput{}))
+	check(confirmedTool(session, "advance_rollout", prepareAdvanceRollout, commitAdvanceRollout)(ctx, request, rolloutStepInput{}))
+	check(confirmedTool(session, "resume_rollout", prepareResumeRollout, commitResumeRollout)(ctx, request, rolloutStepInput{}))
+	check(confirmedTool(session, "sign_off_planned_release", prepareSignOffPlannedRelease, commitSignOffPlannedRelease)(ctx, request, signOffPlannedReleaseInput{}))
+	check(confirmedTool(session, "propose_release", prepareProposeRelease, commitProposeRelease)(ctx, request, proposeReleaseInput{}))
 }
 
 func TestMCPCommitResult(t *testing.T) {

@@ -54,11 +54,13 @@ func gap(pattern, cli, mcp string) routeParity {
 }
 
 const (
-	whySSE     = "board and browser feed"
-	whyAsset   = "static board asset"
-	whyLocal   = "local-only route guarded by localRequest"
-	whyNotify  = "team-notify loop guarded by localRequest"
-	whyPublish = "source publisher guarded by localRequest"
+	whySSE        = "board and browser feed"
+	whyAsset      = "static board asset"
+	whyLocal      = "local-only route guarded by localRequest"
+	whyNotify     = "team-notify loop guarded by localRequest"
+	whyPublish    = "source publisher guarded by localRequest"
+	whyRunPropose = "run-propose-scoped (the run-propose permission in internal/flow/permissions.go allows a scoped run token or the run's claimant) " +
+		"and operates on a planning run, so it is runner-facing like propose_plan"
 )
 
 func routeParityTable() []routeParity {
@@ -102,16 +104,16 @@ func routeParityTable() []routeParity {
 		gap("POST "+ws+"/refine-confirm-above", "workstream set", ""),
 		mapped("POST /v1/runners/check-ins", "next", "next_work"),
 		mapped("GET "+ws+"/runners", "runners", "list_runners"),
-		gap("GET /v1/releases", "", ""),
-		gap("GET /v1/releases/{id}", "", ""),
-		gap("POST /v1/releases", "", ""),
-		gap("POST /v1/releases/{id}/join", "", ""),
-		gap("POST /v1/items/{id}/planned-release", "", ""),
-		gap("POST /v1/runs/{id}/planned-release", "", ""),
-		gap("POST /v1/releases/{id}/steps", "", ""),
-		gap("POST /v1/releases/{id}/advance", "", ""),
-		gap("POST /v1/releases/{id}/resume", "", ""),
-		gap("POST /v1/releases/{id}/signoff", "", ""),
+		mapped("GET /v1/releases", "release planned list", "list_planned_releases"),
+		mapped("GET /v1/releases/{id}", "release planned show", "get_planned_release"),
+		mapped("POST /v1/releases", "release planned create", "create_planned_release"),
+		mapped("POST /v1/releases/{id}/join", "release planned join", "join_planned_release"),
+		mapped("POST /v1/items/{id}/planned-release", "release propose", "propose_release"),
+		notAnOperation("POST /v1/runs/{id}/planned-release", whyRunPropose),
+		mapped("POST /v1/releases/{id}/steps", "release planned step", "report_rollout_step"),
+		mapped("POST /v1/releases/{id}/advance", "release planned advance", "advance_rollout"),
+		mapped("POST /v1/releases/{id}/resume", "release planned resume", "resume_rollout"),
+		mapped("POST /v1/releases/{id}/signoff", "release planned signoff", "sign_off_planned_release"),
 		mapped("POST /v1/plan/claims", "next --stage plan", "next_work"),
 		mapped("POST /v1/runs/{id}/propose", "plan propose", "propose_plan"),
 		gap("POST "+ws+"/repos", "workstream set", ""),
