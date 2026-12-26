@@ -1747,7 +1747,9 @@ Over HTTP, post the same fields to `POST /v1/flags/{id}/recommendation`:
 A recommendation carries exactly one of `choice`, `answer` and `abstain`. The choices an ask offers are the
 failed-deploy choices (`run-again`, `fix-forward`, `revert`, `deploy-done`, `drop`, without `run-again` once it is
 withdrawn), the failed-release choices (`run-again`, `fix-forward`, `release-done`, `drop`; a slice's failed release
-has no `fix-forward`), and for a plan or amend approval ask, which lists no choices, `approve` and `send-back`.
+has no `fix-forward`), and for a plan or amend approval ask, which lists no choices, `approve` and `send-back`;
+a plan approval ask for an unstarted item whose plan is the slices authored in its backlog item, or a hand
+proposal that replaced them, cannot be sent back and offers only `approve`.
 Any other ask offers no fixed choices and takes an `answer` or an abstention. The MCP write tool
 `attach_recommendation` (under `metronome mcp --write`) takes the same fields with `ask_id` and asks the person to
 confirm first. A request-ID retry returns the original result.
@@ -1774,7 +1776,7 @@ as one advisory line, the same on every surface:
 ```text
 Advisory recommendation from plan-reviewer, run run-1234 (not a decision): choose "approve". Reason: the plan covers every criterion
 Advisory recommendation from schema-advisor (not a decision): answer "use the existing index". Reason: the table is small
-Advisory abstention from schema-advisor (not a decision): no recommendation. Reason: cannot judge the cost Missing facts: expected row count
+Advisory abstention from schema-advisor (not a decision): no recommendation. Reason: cannot judge the cost. Missing facts: expected row count
 ```
 
 The line names the suggested choice or answer, the reason and the source: the advisor's name, then the run reference

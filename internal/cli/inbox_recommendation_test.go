@@ -42,7 +42,7 @@ func TestInboxShowsTheAdvisoryRecommendationOnlyInShowMode(t *testing.T) {
 	attach(func(r *flow.RecommendationRequest) {
 		r.Abstain, r.MissingFacts, r.Reason = true, []string{"pipeline logs", "schema diff"}, "cannot read the pipeline"
 	})
-	const abstention = ` | Advisory abstention from deploy-advisor, run run-9 (not a decision): no recommendation. Reason: cannot read the pipeline Missing facts: pipeline logs; schema diff`
+	const abstention = ` | Advisory abstention from deploy-advisor, run run-9 (not a decision): no recommendation. Reason: cannot read the pipeline. Missing facts: pipeline logs; schema diff`
 	if line := row(); !strings.HasSuffix(line, abstention) || strings.Contains(line, "backwards compatible") {
 		t.Fatalf("inbox row = %q, want it to end with %q", line, abstention)
 	}

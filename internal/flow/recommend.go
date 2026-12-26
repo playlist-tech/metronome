@@ -234,6 +234,10 @@ func (s *State) approvalAskItem(f *Flag) *Item {
 func (s *State) askChoices(f *Flag) []string {
 	switch {
 	case s.approvalAskItem(f) != nil:
+		// A plan proposal that is the item's backlog-authored slices cannot be sent back, so it offers only approve.
+		if it := s.approvalAskItem(f); it.ProposalFlag == f.ID && backlogPlanDeclineRefusal(it) != nil {
+			return []string{RecommendationApprove}
+		}
 		return slices.Clone(approvalAskChoices)
 	case s.isDeployFailureAsk(f.ID):
 		return s.deployFailureChoices(f.ID)

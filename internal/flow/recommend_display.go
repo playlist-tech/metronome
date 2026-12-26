@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // AdvisoryRecommendation is the current recommendation for an open ask as it is displayed while the ask's
@@ -51,7 +52,7 @@ func (r AdvisoryRecommendation) advisoryText() string {
 	if r.Abstain {
 		text := fmt.Sprintf("Advisory abstention from %s (not a decision): no recommendation. Reason: %s", source, r.Reason)
 		if len(r.MissingFacts) > 0 {
-			text += " Missing facts: " + strings.Join(r.MissingFacts, "; ")
+			text += sentenceEnd(r.Reason) + " Missing facts: " + strings.Join(r.MissingFacts, "; ")
 		}
 		return text
 	}
@@ -60,4 +61,15 @@ func (r AdvisoryRecommendation) advisoryText() string {
 		suggestion = fmt.Sprintf("answer %q", r.Answer)
 	}
 	return fmt.Sprintf("Advisory recommendation from %s (not a decision): %s. Reason: %s", source, suggestion, r.Reason)
+}
+
+// sentenceEnd returns the period that closes text before another sentence follows it, or nothing when text,
+// ignoring trailing spaces, already ends in terminal punctuation.
+func sentenceEnd(text string) string {
+	last, _ := utf8.DecodeLastRuneInString(strings.TrimRight(text, " "))
+	switch last {
+	case '.', '!', '?', '…':
+		return ""
+	}
+	return "."
 }

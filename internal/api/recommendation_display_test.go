@@ -90,7 +90,7 @@ func TestBoardAndInboxShowTheCurrentRecommendationOnlyInShowMode(t *testing.T) {
 	attach(func(r *flow.RecommendationRequest) {
 		r.Abstain, r.MissingFacts, r.Reason = true, []string{"pipeline logs", "schema diff"}, "cannot read the pipeline"
 	})
-	const abstention = "Advisory abstention from deploy-advisor, run run-9 (not a decision): no recommendation. Reason: cannot read the pipeline Missing facts: pipeline logs; schema diff"
+	const abstention = "Advisory abstention from deploy-advisor, run run-9 (not a decision): no recommendation. Reason: cannot read the pipeline. Missing facts: pipeline logs; schema diff"
 	board, inbox = shown()
 	if board == nil || !board.Abstain || !slices.Equal(board.MissingFacts, []string{"pipeline logs", "schema diff"}) || board.Text != abstention || inbox == nil || inbox.Text != abstention {
 		t.Fatalf("board = %+v, inbox = %+v", board, inbox)

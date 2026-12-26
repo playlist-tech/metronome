@@ -77,10 +77,39 @@ func TestRecommendationShowModeDisplaysTheCurrentRecommendation(t *testing.T) {
 		flag := h.questionAsk()
 		h.recommendMode(flow.RecommendationShow)
 		h.ok(h.eng.AttachRecommendation(ctx(), "operator", "", flag, h.recommendation(flag, abstaining("expected row count", "latency budget"))))
-		const want = "Advisory abstention from advisor, run run-1 (not a decision): no recommendation. Reason: the advisor read the evidence Missing facts: expected row count; latency budget"
+		const want = "Advisory abstention from advisor, run run-1 (not a decision): no recommendation. Reason: the advisor read the evidence. Missing facts: expected row count; latency budget"
 		rec, notification := h.shownAdvisory(flag)
 		if rec == nil || !rec.Abstain || !slices.Equal(rec.MissingFacts, []string{"expected row count", "latency budget"}) || rec.Text != want || notification != want {
 			t.Fatalf("%+v %q", rec, notification)
+		}
+	})
+	t.Run("an abstention reason that already ends a sentence gains no second period", func(t *testing.T) {
+		for reason, want := range map[string]string{
+			"the advisor read the evidence":  "Reason: the advisor read the evidence. Missing facts: row count",
+			"the advisor read the evidence ": "Reason: the advisor read the evidence . Missing facts: row count",
+			"cannot judge the cost.":         "Reason: cannot judge the cost. Missing facts: row count",
+			"cannot judge the cost. ":        "Reason: cannot judge the cost.  Missing facts: row count",
+			"is it safe?":                    "Reason: is it safe? Missing facts: row count",
+			"not safe!":                      "Reason: not safe! Missing facts: row count",
+			"it depends…":                    "Reason: it depends… Missing facts: row count",
+		} {
+			h := newHarness(t, nil)
+			flag := h.questionAsk()
+			h.recommendMode(flow.RecommendationShow)
+			h.ok(h.eng.AttachRecommendation(ctx(), "operator", "", flag, h.recommendation(flag, func(r *flow.RecommendationRequest) {
+				r.Reason, r.RunRef = reason, ""
+				abstaining("row count")(r)
+			})))
+			if rec, _ := h.shownAdvisory(flag); rec == nil || rec.Text != "Advisory abstention from advisor (not a decision): no recommendation. "+want {
+				t.Fatalf("%q: %+v", reason, rec)
+			}
+		}
+		h := newHarness(t, nil)
+		flag := h.questionAsk()
+		h.recommendMode(flow.RecommendationShow)
+		h.ok(h.eng.AttachRecommendation(ctx(), "operator", "", flag, h.recommendation(flag, abstaining())))
+		if rec, _ := h.shownAdvisory(flag); rec == nil || !strings.HasSuffix(rec.Text, "Reason: the advisor read the evidence") {
+			t.Fatalf("an abstention without missing facts changed: %+v", rec)
 		}
 	})
 	t.Run("a recommendation recorded before the workstream switched to show", func(t *testing.T) {

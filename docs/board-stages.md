@@ -295,7 +295,7 @@ While the ask's workstream sets `recommendation.mode` to `show` and the ask has 
 "Who may answer" with that recommendation, labelled as advisory and naming its source, for example "Advisory
 recommendation from format-advisor, run run-4 (not a decision): answer "CSV". Reason: the export already reads CSV".
 A current abstention reads "Advisory abstention from format-advisor, run run-4 (not a decision): no recommendation.
-Reason: the consumers are unknown Missing facts: who reads the export; file size". The line is
+Reason: the consumers are unknown. Missing facts: who reads the export; file size". The line is
 `advisory_recommendation.text` on the ask in `/v1/board`; the board does not compose it. With `record` or `off`, or
 when the recommendation is stale or replaced, the line is not shown. `metronome inbox`, MCP `my_inbox` and the ask's
 Slack notification text show the same line under the same rules.

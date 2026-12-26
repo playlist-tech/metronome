@@ -41,7 +41,7 @@ func TestBoardPageAsksShowTheAdvisoryRecommendationOnlyInShowMode(t *testing.T) 
 	})
 	page.open("/items/I1?workstream=default")
 	page.waitFor(fmt.Sprintf(`%s === %q`, advisory,
-		"Advisory abstention from format-advisor, run run-4 (not a decision): no recommendation. Reason: the consumers are unknown Missing facts: who reads the export; file size"))
+		"Advisory abstention from format-advisor, run run-4 (not a decision): no recommendation. Reason: the consumers are unknown. Missing facts: who reads the export; file size"))
 	page.check(`!document.body.textContent.includes('the export already reads CSV')`)
 
 	mode(flow.RecommendationRecord)

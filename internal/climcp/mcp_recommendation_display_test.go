@@ -62,7 +62,7 @@ func TestMCPInboxShowsTheAdvisoryRecommendationOnlyInShowMode(t *testing.T) {
 	})
 	rec, raw = shown()
 	if rec == nil || !rec.Abstain || len(rec.MissingFacts) != 1 || rec.MissingFacts[0] != "who reads the export" ||
-		rec.Text != "Advisory abstention from format-advisor, run run-3 (not a decision): no recommendation. Reason: the consumers are unknown Missing facts: who reads the export" ||
+		rec.Text != "Advisory abstention from format-advisor, run run-3 (not a decision): no recommendation. Reason: the consumers are unknown. Missing facts: who reads the export" ||
 		strings.Contains(raw, "every consumer") {
 		t.Fatalf("my_inbox advisory = %+v: %s", rec, raw)
 	}
