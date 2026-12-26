@@ -93,6 +93,10 @@ func (e *Engine) RecoverableRuns(ref DispatcherRef, actor, stage string, now tim
 // TakeRecoverableRuns lists the same runs as RecoverableRuns and, under the same lock, delivers every
 // pending nudge it reports: it records remote_task_nudge_delivered for each run listed with Nudged set,
 // which clears the run's pending request. A nudge arriving after that read records a new request.
+//
+// Delivery is best-effort. The listing is what lets a dispatcher adopt its open runs, so it is returned
+// whether or not the delivery commit succeeds; a failed commit leaves the pending request set and the
+// next read delivers it again. The error result is always nil and is kept for the caller's signature.
 func (e *Engine) TakeRecoverableRuns(ctx context.Context, ref DispatcherRef, actor, stage string, now time.Time) ([]RecoverableRun, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -106,9 +110,9 @@ func (e *Engine) TakeRecoverableRuns(ctx context.Context, ref DispatcherRef, act
 	if len(d.events) == 0 {
 		return out, nil
 	}
-	if _, err := e.commit(ctx, d); err != nil {
-		return nil, err
-	}
+	// Best-effort: a failed delivery only leaves the pending request set for the next read to retry, and
+	// must not hide runs the dispatcher needs to adopt.
+	_, _ = e.commit(ctx, d)
 	return out, nil
 }
 
