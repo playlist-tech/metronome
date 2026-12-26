@@ -2286,6 +2286,36 @@ returns the original lists even if runs have since started or finished.
 Pending means tracker runs are draining. Platform tasks are cancelled only through a registered
 `cancel` command, described next.
 
+### Wake a remote run's status check early
+
+A remote task's completion can be announced by an external system. `POST /v1/remote-tasks/nudge` is a fixed public
+route that accepts such an announcement and records that the open remote run holding that task should have its status
+checked now, instead of at the next poll. It is a hint and never a result.
+
+- **Task ID.** The server reads the external task ID only from the JSON body field named by `remote_nudge.task_field`
+  (default `task`) and matches it against the task the run recorded with `POST /v1/runs/{id}/remote-task`. Every other
+  body field is ignored, and no outcome, branch, decision or report is read from the body. Only open runs claimed through
+  a dispatcher, at the refine, plan, execute or release stage, match.
+- **Authentication.** The only credential is an HMAC-SHA256 signature of the exact raw request body, keyed by the
+  instance's shared secret, compared in constant time. The signature goes in the header named by
+  `remote_nudge.signature_header` (default `X-Signature-256`) as the hexadecimal digest after the
+  `remote_nudge.signature_prefix` (default `sha256=`). The secret comes only from `METRONOME_REMOTE_NUDGE_SECRET` or
+  `METRONOME_REMOTE_NUDGE_SECRET_FILE` (or `--secret-file METRONOME_REMOTE_NUDGE_SECRET`), at least 16 bytes, read once at
+  startup, and `--secret-files-only` refuses the direct variable. It is never read from the instance file. With no
+  secret the route refuses every request. A request that also carries `Authorization` (a person token or a run token) or
+  a board marker is refused.
+- **One response.** A refused credential, an unknown task ID, a closed run, a local run and a matching open run all return
+  `202` with the same body, so the response reveals neither credential validity nor task or run state.
+- **Bounded replay.** A replayed or repeated nudge only asks for another status check. While a run already has an
+  immediate check requested, further nudges for it record nothing, so at most one extra check is outstanding per run. A nudge
+  can never record an outcome, change a claim or lease, or create or change an item.
+- **Pull-only wake.** The server records a `remote_task_nudged` event and opens no connection to any runner. The
+  dispatcher reads the request as `nudged` on its recoverable runs and decides when to check.
+
+```json
+{"remote_nudge": {"task_field": "job", "signature_header": "X-Signature-256", "signature_prefix": "sha256="}}
+```
+
 ### Cancel held tasks during a pending update
 
 A registered dispatch command may declare `cancel`, an argv that stops one remote task (see

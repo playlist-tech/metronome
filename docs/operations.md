@@ -140,6 +140,11 @@ pre-upgrade backup before starting the older binary. A binary that does not supp
 will not adopt its recorded runs; drain those runs before rolling back if their results must be collected.
 Older binaries ignore the optional `dispatcher` on claims and `note` on run closures.
 
+`remote_task_nudged` records that an external completion nudge asked for an immediate status check of a
+run's remote task. It carries only the run ID, never the task ID or the shared secret. An older binary cannot
+replay it; to roll back after it has been written, restore a pre-upgrade backup before starting the older
+binary. Leaving `METRONOME_REMOTE_NUDGE_SECRET` unset stops new nudges but does not remove earlier events.
+
 `workstream_dispatcher_paused` and `workstream_dispatcher_resumed` are also forward-only. To roll back
 after either event has been written, restore a pre-upgrade backup before starting the older binary.
 Resuming or removing a dispatcher does not remove its earlier pause events from the log.
@@ -1538,23 +1543,6 @@ A `workstream_release_set` event that owns `release.manual` is forward-only in t
 an older binary fails replay with an "invalid owned setting" error once any workstream sets, inherits or pins it in
 the instance file. To roll back across that event boundary, stop the upgraded service and restore a pre-upgrade
 backup before starting the older binary. Until someone sets it, the new binary writes nothing new.
-
-## Machine identities and rollback
-
-[Machine identities](authentication.md#connect-a-remote-execution-platform) add two forward-only events:
-`machine_revoked`, written when an operator revokes a machine identity, and `machine_restored`, written when
-they restore it. Both are additive: an event log written before this version replays to the same state. A
-binary that predates them fails replay with `unknown event type "machine_revoked"` once one is in the log,
-and restoring the identity does not restore compatibility. Take and verify a pre-upgrade backup before the
-first revocation if rollback may be needed; to roll back, stop the new service and restore a compatible
-pre-event backup with the previous binary, losing subsequent writes.
-
-Writes made with a machine token record the runner identity in the event's `auth.machine` field. An older
-binary ignores the field when it replays, so after a rollback it treats the runner identity as an ordinary
-actor: unless that identity holds a workstream role, the older binary refuses those runs' callbacks and the
-runs expire with their leases. An older binary also refuses the `auth.machines` instance-file key, so remove it before
-starting one. Until an instance file lists `auth.machines`, the new binary accepts no machine tokens and
-writes neither event.
 
 ## Recorded ask answerers and rollback
 

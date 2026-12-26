@@ -19,6 +19,7 @@ const (
 	groupLoop    = "loop"
 	groupPage    = "page"
 	groupCLIOnly = "cli-only"
+	groupHMAC    = "hmac"
 )
 
 type routeParity struct {
@@ -62,7 +63,6 @@ const (
 		"next_work does not claim release runs, so no MCP session holds one"
 	whyDeploy          = "the deploy watcher claims and reports deploy runs for its registered watcher command; a person records a deploy with record_deploy"
 	whyPublisherCursor = "the cursor protocol metronome publish drives for an operator-registered publish command; advancing it by hand would skip or replay tracker transitions the command has not written"
-	whyMachineAdmin    = "instance-operator administration of trusted machine identities; revoking or restoring one changes which remote execution platform tokens the service accepts, and an agent session must not do that"
 	whySkillAdmin      = "instance-operator administration of the skill registry runners execute; the operator reviews the CLI's printed diff before pinning, and an agent session must not pin or re-pin runner code"
 )
 
@@ -216,11 +216,10 @@ func routeParityTable() []routeParity {
 		cliOnly("POST /v1/skills/pin", "skill", whySkillAdmin),
 		cliOnly("POST /v1/skills/diff", "skill", whySkillAdmin),
 		cliOnly("POST /v1/skills/verify", "skill", whySkillAdmin),
+		{pattern: "POST /v1/remote-tasks/nudge", group: groupHMAC, reason: "public route authenticated only by an HMAC-SHA256 signature over the raw body with a shared secret from the secret store; it is neither local-only, a run-token route nor a person route, and it only asks for another coalesced status check"},
 		inLoop("POST /v1/runs/{id}/dispatch-tokens", whyLocal),
 		inLoop("POST /v1/runs/{id}/remote-task", whyLocal),
 		inLoop("GET "+ws+"/dispatchers/{dispatcher}/recoverable-runs", whyLocal),
-		cliOnly("POST /v1/machines/{runner}/revoke", "machine revoke", whyMachineAdmin),
-		cliOnly("POST /v1/machines/{runner}/restore", "machine restore", whyMachineAdmin),
 		cliOnly("POST /v1/tick", "tick", "an instance-operator maintenance trigger that expires leases and asks now; the server already ticks on its --tick schedule, and agent sessions are kept from forcing it"),
 		cliOnly("POST /v1/backlog/sync", "backlog sync", "a bulk import that reads a backlog file from the local disk; stored sources and the intake command keep the backlog in step"),
 		runnerRoute("POST /v1/backlog/intake", "intake", "the intake command posts the output of a source command it runs; named intake and watcher findings require an in-process source"),
@@ -380,6 +379,10 @@ func TestRouteCLIMCPParity(t *testing.T) {
 		case groupPoller:
 			if !strings.HasPrefix(route, "POST /v1/github/") {
 				t.Errorf("%s: only POST /v1/github/ routes are poller fact recorders", route)
+			}
+		case groupHMAC:
+			if row.cli != "" || row.mcp != "" || route != "POST /v1/remote-tasks/nudge" {
+				t.Errorf("%s: only the remote nudge route is a public HMAC route, and it has no CLI command or MCP tool", route)
 			}
 		case groupLoop, groupPage:
 			if row.mcp != "" {

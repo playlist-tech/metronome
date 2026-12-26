@@ -43,6 +43,7 @@ type RecoverableRun struct {
 	Task                      string                     `json:"task"`
 	Status                    []string                   `json:"status"`
 	LeaseUntil                time.Time                  `json:"lease_until"`
+	Nudged                    bool                       `json:"nudged,omitempty"`
 }
 
 func ValidRemoteTask(task string, status []string) bool {
@@ -91,7 +92,7 @@ func (e *Engine) RecoverableRuns(ref DispatcherRef, actor, stage string, now tim
 				runStage = "execute"
 			}
 			if !run.Closed && runStage == stage && run.RemoteTask != "" && run.Dispatcher != nil && *run.Dispatcher == ref && run.Claimant == actor && now.Before(run.LeaseUntil) {
-				out = append(out, RecoverableRun{RunID: run.ID, SliceID: run.SliceID, Stage: run.Stage, Task: run.RemoteTask, Status: slices.Clone(run.RemoteStatus), LeaseUntil: run.LeaseUntil, DispatchTokensTracked: run.DispatchTokensTracked, DispatchTokenFingerprints: slices.Clone(run.DispatchTokenFingerprints)})
+				out = append(out, RecoverableRun{RunID: run.ID, SliceID: run.SliceID, Stage: run.Stage, Task: run.RemoteTask, Status: slices.Clone(run.RemoteStatus), LeaseUntil: run.LeaseUntil, Nudged: run.RemoteNudged, DispatchTokensTracked: run.DispatchTokensTracked, DispatchTokenFingerprints: slices.Clone(run.DispatchTokenFingerprints)})
 			}
 		}
 	})

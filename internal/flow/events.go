@@ -26,7 +26,6 @@ type EventAuth struct {
 	Subject  string `json:"subject"`
 	RunToken string `json:"run_token,omitempty"`
 	Request  string `json:"request,omitempty"`
-	Machine  string `json:"machine,omitempty"`
 }
 
 const (
@@ -73,6 +72,7 @@ const (
 	EvTickRequestBound          = "tick_request_bound"
 	EvRunClosed                 = "run_closed"
 	EvRemoteTaskRecorded        = "remote_task_recorded"
+	EvRemoteTaskNudged          = "remote_task_nudged"
 	EvDispatchTokensRecorded    = "dispatch_tokens_recorded"
 	EvSliceParked               = "slice_parked"
 	EvSliceParkedHeld           = "slice_parked_held"
@@ -539,8 +539,6 @@ func (s *State) apply(e Event) error {
 	case EvOwnerAdded, EvOwnerRemoved, EvOwnersSeeded, EvMemberAdded, EvMemberRemoved, EvCollaboratorAdded, EvCollaboratorRemoved, EvCollaboratorsSeeded, EvSourceSet, EvSourceRemoved, EvDispatcherSet, EvDispatcherTuned, EvDispatcherUpdatePending, EvDispatcherCancelRecorded, EvDispatcherRemoved,
 		EvDispatcherPaused, EvDispatcherResumed, EvPublisherSet, EvPublisherRemoved, EvPublisherPaused, EvPublisherResumed:
 		return s.applyManagement(e)
-	case EvMachineRevoked, EvMachineRestored:
-		return s.applyMachine(e)
 	case EvWorkstreamRunAsSet:
 		var p runAsSet
 		if err := json.Unmarshal(e.Data, &p); err != nil {
@@ -1477,7 +1475,18 @@ func (s *State) apply(e Event) error {
 		if r == nil {
 			return errUnknown("run", p.RunID)
 		}
-		r.RemoteTask, r.RemoteStatus = p.Task, p.Status
+		r.RemoteTask, r.RemoteStatus, r.RemoteNudged = p.Task, p.Status, false
+		s.indexRemoteTask(p.Task, p.RunID)
+	case EvRemoteTaskNudged:
+		var p remoteTaskNudged
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		r := s.Runs[p.RunID]
+		if r == nil {
+			return errUnknown("run", p.RunID)
+		}
+		r.RemoteNudged = true
 	case EvRunClosed:
 		var p runClosed
 		if err := json.Unmarshal(e.Data, &p); err != nil {

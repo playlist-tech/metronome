@@ -340,6 +340,7 @@ GitHub:
   GitHub App: METRONOME_GITHUB_APP_ID, optional METRONOME_GITHUB_APP_INSTALLATION_ID (limit),
               METRONOME_GITHUB_APP_PRIVATE_KEY or METRONOME_GITHUB_APP_PRIVATE_KEY_FILE;
               optional METRONOME_GITHUB_API_URL (see docs/github-app.md)
+  Remote completion nudge: METRONOME_REMOTE_NUDGE_SECRET or METRONOME_REMOTE_NUDGE_SECRET_FILE (see docs/runners.md)
   github issues --repo OWNER/NAME [--label L] [--project OWNER/N [--rank-field Rank] [--ready-statuses S,... [--status-field Status]]] [--owner WHO] [--instance NAME [--assignee LOGIN]] [--plan] [--claim-comments] [--claim-login LOGIN]
                          print backlog JSON from open labelled issues, for intake; see docs/intake.md
   github publish [--project OWNER/N] --instance NAME [--claim label|comment] [--claim-login LOGIN] [--label metronome] [--status-field Status] [--map TRANSITION=OPTION] [--assignee LOGIN] [--project-add]
@@ -383,7 +384,6 @@ HTTP:
 
 Maintenance:
   tick                            expire leases and asks now
-  machine revoke|restore RUNNER   operator-only; refuse or accept a trusted machine identity's tokens at once
   backup --to FILE [--db metronome.db | --db-env NAME]   consistent SQLite copy, also while serve runs
   migrate-store --from FILE (--to URL | --to-env NAME)  copy SQLite events to PostgreSQL and verify replay
 
@@ -771,11 +771,6 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.httpItems(ctx, args)
 	case "tick":
 		return a.post(ctx, "/v1/tick", nil)
-	case "machine":
-		if len(args) != 2 || (args[0] != "revoke" && args[0] != "restore") || args[1] == "" {
-			return usagef("usage: machine revoke|restore RUNNER")
-		}
-		return a.post(ctx, "/v1/machines/"+url.PathEscape(args[1])+"/"+args[0], nil)
 	case "help", "-h", "--help":
 		fmt.Fprint(a.out, usage)
 		return nil
@@ -910,6 +905,11 @@ func (a *app) serve(parent context.Context) (result error) {
 		svc.TeamNotifyScope(cfg.TeamRouteFloor(), cfg.TeamNotify.Workstreams)
 	}
 	svc.Brand(branding)
+	nudge := api.NudgeOptions{Secret: prepared.remoteNudgeSecret}
+	if cfg.RemoteNudge != nil {
+		nudge.TaskField, nudge.SignatureHeader, nudge.SignaturePrefix = cfg.RemoteNudge.TaskField, cfg.RemoteNudge.SignatureHeader, cfg.RemoteNudge.SignaturePrefix
+	}
+	svc.RemoteNudge(nudge)
 	if a.reviews != nil {
 		svc.Reviews(a.liveReviews(cfg))
 	}
@@ -1015,7 +1015,6 @@ func (a *app) serve(parent context.Context) (result error) {
 	engineConfig.Reminders = cfg.ReminderConfig()
 	engineConfig.WorkstreamCreation = cfg.WorkstreamCreation
 	engineConfig.SignIn = cfg.Auth != nil
-	engineConfig.Machines = cfg.Auth.MachineScopes()
 	engineConfig.Operators, engineConfig.Loops = cfg.Operators, registry
 	engineConfig.SafeIdentity = prepared.safeIdentity
 	engineConfig.DeclaredWorkstreams = map[string]bool{}

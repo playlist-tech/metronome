@@ -393,7 +393,7 @@ func renameFieldClassification() map[string]string {
 		"ref": `
 			Item.After[] Item.Ref ItemDependency.Ref RulePair.Ref ReadinessCase.Ref
 			Slice.AfterItems[] Slice.WaitsOnItems[] SliceSpec.AfterItems[] State.adoptedFrom{value}{key}
-			State.byRef{key} Slice.SourceRef SliceSpec.SourceRef
+			State.byRef{key} State.remoteTaskRuns{key} State.remoteTaskRuns{value}[] Slice.SourceRef SliceSpec.SourceRef
 		`,
 		"lowercase-ref": `
 			Item.PRs[] PRObservation.Ref PRRouted.PR State.prRegistry{key} Slice.SourcePRs[] SliceSpec.PRs[]
@@ -409,7 +409,7 @@ func renameFieldClassification() map[string]string {
  Item.ProposalSkill{struct} PlanAmend.Skill{struct} Run.BundleHash State.SkillFailures{key} DispatcherSettings.Skill Run.SkillPin{struct} SkillPin.Commit SkillPin.Digest SkillPin.Kind SkillPin.Name SkillPin.Path SkillPin.Repo SkillPin.Scripts SkillPin.SourceURL State.Skills{key} State.Skills{value}{struct} State.SkillsByReference{key} StoredDispatcher.SkillPin{struct}
 			DispatchTokenFingerprint.SHA256 Run.DispatchTokenFingerprints[]{struct}
 			Event.Actor Event.Data{bytes} Event.ID Event.Type
-			EventAuth.Issuer EventAuth.Machine EventAuth.Request EventAuth.RunToken EventAuth.Subject
+			EventAuth.Issuer EventAuth.Request EventAuth.RunToken EventAuth.Subject
 			PublisherCursor.State{bytes} State.repoRenames{key} State.seen{key} State.teamNoticeState
 			Proposal.Args{bytes}
 			slackAskOwner.postedRef slackAskOwner.fallbackRef
@@ -541,7 +541,7 @@ func renameFieldClassification() map[string]string {
 			RulePair.Event RulePair.FlagID RulePair.ID RulePair.ItemID
 			RulePair.Kind RulePair.Match RulePair.Person RulePair.SliceID
 			RulePair.Trigger RuleProvenance.Owner RuleProvenance.RuleID Run.AssignedBy
-			Run.AssignedTo Run.Claimant State.RevokedMachines{key} Run.ClosedReason Run.ActNext Run.ID
+			Run.AssignedTo Run.Claimant Run.ClosedReason Run.ActNext Run.ID
 			SliceHistory.ActNext PlanHistory.ActNext RefineHistory.ActNext
 			Run.ItemID Run.ReleaseFailure Run.RemoteStatus[] Run.RemoteTask Run.RemoteURL
 			SliceHistory.PreviousRemoteTask PlanHistory.PreviousRemoteTask RefineHistory.PreviousRemoteTask

@@ -32,6 +32,7 @@ func localOnly(handler http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *server) registerRemoteTaskRoutes(mux *routeMux) {
+	mux.HandleFunc("POST "+remoteNudgePath, s.nudgeRemoteTask)
 	type fingerprintRequest struct {
 		Fingerprints []flow.DispatchTokenFingerprint `json:"fingerprints"`
 	}

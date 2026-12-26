@@ -61,6 +61,9 @@ func invalidRunToken(w http.ResponseWriter, err error) {
 }
 
 func (s *Service) authenticate(w http.ResponseWriter, r *http.Request, eng *flow.Engine) *http.Request {
+	if remoteNudgeRoute(r) {
+		return s.authenticateNudge(w, r)
+	}
 	if r.Context().Value(localRequest{}) != true && remoteTaskRoute(r) {
 		writeError(w, remoteTaskForbidden())
 		return nil
@@ -147,7 +150,7 @@ func (s *Service) authenticate(w http.ResponseWriter, r *http.Request, eng *flow
 		signInRequired(w)
 		return nil
 	}
-	id, machine, err := s.authenticateBearer(r.Context(), fields[1])
+	id, err := s.auth.Authenticator.Authenticate(r.Context(), fields[1])
 	if errors.Is(err, oidc.ErrUnavailable) {
 		writeError(w, &flow.Error{Code: "unavailable", Message: "issuer unavailable"})
 		return nil
@@ -157,32 +160,12 @@ func (s *Service) authenticate(w http.ResponseWriter, r *http.Request, eng *flow
 		writeError(w, &flow.Error{Code: "unauthenticated", Message: "invalid token: " + err.Error()})
 		return nil
 	}
-	if machine != "" {
-		if eng == nil {
-			writeStarting(w)
-			return nil
-		}
-		if !eng.MachineActive(machine) {
-			w.Header().Set("WWW-Authenticate", bearerChallenge+`, error="invalid_token"`)
-			writeError(w, &flow.Error{Code: "unauthenticated", Message: "invalid token: machine identity is revoked"})
-			return nil
-		}
-		if !machineRoute(r) {
-			writeError(w, &flow.Error{Code: "forbidden", Message: "a machine identity can only read, claim work in its scope and report on runs it claimed"})
-			return nil
-		}
-	}
 	for _, actor := range r.Header.Values(HeaderActor) {
 		if actor != id.Actor {
 			message := fmt.Sprintf("%s %q does not match the signed-in actor %q", HeaderActor, actor, id.Actor)
 			writeError(w, &flow.Error{Code: "forbidden", Message: strings.ReplaceAll(message, fields[1], "[redacted]")})
 			return nil
 		}
-	}
-	if machine != "" {
-		r = r.Clone(flow.WithMachineAuth(r.Context(), id.Issuer, id.Subject, machine))
-		r.Header.Set(HeaderActor, id.Actor)
-		return r
 	}
 	r = r.Clone(flow.WithAuth(r.Context(), id.Issuer, id.Subject))
 	r.Header.Set(HeaderActor, id.Actor)
@@ -204,10 +187,6 @@ func authenticateRun(w http.ResponseWriter, r *http.Request, eng *flow.Engine, t
 	}
 	if err != nil {
 		invalidRunToken(w, err)
-		return nil
-	}
-	if grant.Auth.Machine != "" && !eng.MachineActive(grant.Auth.Machine) {
-		invalidRunToken(w, &flow.Error{Code: flow.CodeUnauthenticated, Message: "invalid run token: its machine identity is revoked"})
 		return nil
 	}
 	if id != grant.RunID {
@@ -249,39 +228,12 @@ func runTokenRoute(r *http.Request) string {
 	return ""
 }
 
-type bearerAuthenticator interface {
-	AuthenticateBearer(context.Context, string) (oidc.Identity, string, error)
-}
-
-func (s *Service) authenticateBearer(ctx context.Context, raw string) (oidc.Identity, string, error) {
-	if bearer, ok := s.auth.Authenticator.(bearerAuthenticator); ok {
-		return bearer.AuthenticateBearer(ctx, raw)
-	}
-	id, err := s.auth.Authenticator.Authenticate(ctx, raw)
-	return id, "", err
-}
-
-func machineRoute(r *http.Request) bool {
-	switch r.Method {
-	case http.MethodGet, http.MethodHead:
-		return true
-	case http.MethodPost:
-		switch r.URL.Path {
-		case "/v1/claims", "/v1/plan/claims", "/v1/release/claims", "/v1/refine/claims", "/v1/deploy/claims", "/v1/runners/check-ins":
-			return r.URL.RawPath == ""
-		}
-		return runTokenRoute(r) != ""
-	}
-	return false
-}
-
 func trustLocal(r *http.Request) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), localRequest{}, true))
 }
 
 type Identity struct {
 	oidc.Identity
-	Machine             string     `json:"machine,omitempty"`
 	Operator            bool       `json:"operator"`
 	CanCreateWorkstream bool       `json:"can_create_workstream"`
 	Authenticated       bool       `json:"authenticated"`
@@ -310,11 +262,7 @@ func (s *server) whoami(w http.ResponseWriter, r *http.Request) {
 		id.Session, id.SessionExpires = true, &session.Expires
 		id.InstanceID, _ = r.Context().Value(boardInstanceKey{}).(string)
 	}
-	out := buildIdentity(s.eng, id.Identity, id.Authenticated, id.SessionExpires, id.InstanceID)
-	if auth := flow.AuthFrom(r.Context()); auth != nil {
-		out.Machine = auth.Machine
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, buildIdentity(s.eng, id.Identity, id.Authenticated, id.SessionExpires, id.InstanceID))
 }
 
 func (s *Service) boardEligible(eng *flow.Engine, actor string) bool {
