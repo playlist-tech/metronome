@@ -2290,7 +2290,8 @@ Pending means tracker runs are draining. Platform tasks are cancelled only throu
 
 A remote task's completion can be announced by an external system. `POST /v1/remote-tasks/nudge` is a fixed public
 route that accepts such an announcement and records that the open remote run holding that task should have its status
-checked now, instead of at the next poll. It is a hint and never a result.
+checked now, instead of at the next poll. It is a hint and never a result. The server records the request and reports
+it to the dispatcher's next recoverable-runs read; a running dispatcher does not yet act on it (see **Pull-only wake**).
 
 - **Task ID.** The server reads the external task ID only from the JSON body field named by `remote_nudge.task_field`
   (default `task`) and matches it against the task the run recorded with `POST /v1/runs/{id}/remote-task`. The field may
@@ -2305,7 +2306,8 @@ checked now, instead of at the next poll. It is a hint and never a result.
   `METRONOME_REMOTE_NUDGE_SECRET_FILE` (or `--secret-file METRONOME_REMOTE_NUDGE_SECRET`), at least 16 bytes, read once at
   startup, and `--secret-files-only` refuses the direct variable. It is never read from the instance file. With no
   secret the route refuses every request. A request that also carries `Authorization` (a person token or a run token) or
-  a board marker is refused.
+  a board marker (`X-Metronome-Board`) is refused, so instance validation refuses either name, in any case, as
+  `remote_nudge.signature_header`.
 - **One response.** A refused credential, an unknown task ID, a closed run, a local run and a matching open run all return
   `202` with the same body, so the response reveals neither credential validity nor task or run state.
 - **Bounded replay.** A replayed or repeated nudge only asks for another status check. While a run already has an
@@ -2319,7 +2321,10 @@ checked now, instead of at the next poll. It is a hint and never a result.
   clears it; an open run never records its remote task a second time. Closing the run ends any outstanding request with
   it.
 - **Pull-only wake.** The server records a `remote_task_nudged` event and opens no connection to any runner. The
-  dispatcher reads the request as `nudged` on its recoverable runs and decides when to check.
+  request is reported as `nudged` on the dispatcher's recoverable runs. Today `metronome dispatch --remote` reads
+  recoverable runs only once, when it starts and adopts runs, and does not act on `nudged` separately: a nudge recorded
+  while a dispatcher runs stays outstanding until the next dispatcher start, and the running dispatcher keeps its
+  normal poll. A running dispatcher that re-reads recoverable runs and checks a nudged run early is a follow-up.
 
 ```json
 {"remote_nudge": {"task_field": "job", "signature_header": "X-Signature-256", "signature_prefix": "sha256="}}

@@ -11,6 +11,8 @@ import (
 
 var headerName = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
+var reservedNudgeHeaders = []string{"Authorization", "X-Metronome-Board"}
+
 type RemoteNudge struct {
 	TaskField       string `json:"task_field,omitempty"`
 	SignatureHeader string `json:"signature_header,omitempty"`
@@ -33,6 +35,14 @@ func (n *RemoteNudge) Check(issues *validation.Issues) {
 	if header != "" && (len(header) > 128 || !headerName.MatchString(header)) {
 		if add("signature_header", "must be an HTTP header name of letters, digits and hyphens") {
 			return
+		}
+	}
+	for _, reserved := range reservedNudgeHeaders {
+		if strings.EqualFold(header, reserved) {
+			if add("signature_header", "must not be "+reserved+", which the nudge route refuses on every request") {
+				return
+			}
+			break
 		}
 	}
 	if len(n.SignaturePrefix) > 64 || strings.ContainsFunc(n.SignaturePrefix, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {

@@ -1100,8 +1100,11 @@ stays pull-only. A run holds at most one outstanding nudge: further nudges recor
 `GET .../recoverable-runs` reports the run as `nudged`, which in the same step records `remote_task_nudge_delivered` and
 clears it (`HEAD` clears nothing). A nudge after that delivery, such as a completion following a start webhook for the
 same open run, records a new request, so it is never lost to an earlier one. Re-recording the remote task is not the
-clear point: an open run cannot record its task twice. See
-[runners](docs/runners.md#wake-a-remote-runs-status-check-early).
+clear point: an open run cannot record its task twice. The server records and clears the request; it does not yet wake
+a running dispatcher. Today the only `recoverable-runs` read is the one `metronome dispatch --remote` makes once at
+startup, when it adopts runs, so a nudge recorded while a dispatcher runs stays outstanding until the next dispatcher
+start and does not shorten that dispatcher's poll. A running dispatcher that re-reads the request and checks early is a
+follow-up. See [runners](docs/runners.md#wake-a-remote-runs-status-check-early).
 
 Pull, never push. A stage starts new work only when the next capped stage is under its limit.
 
