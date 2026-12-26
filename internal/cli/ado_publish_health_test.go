@@ -56,9 +56,12 @@ func TestADOMirrorHealthProcess(t *testing.T) {
 				}
 			}
 			return []byte(`{"count":1,"value":[{"id":12,"rev":1,"fields":{"System.TeamProject":"acme","System.WorkItemType":"Feature","System.State":"New"}}]}`), nil
-		case "workitemtypefields":
+		case "workItemTypesField":
 			if mode == "create_config" {
 				return nil, adoHTTPError(404)
+			}
+			if mode == "create_config_resource_rejected" {
+				return nil, &exec.ExitError{Stderr: []byte("ERROR: --resource and --api-version combination is not correct")}
 			}
 			if mode == "preflight_failed" || mode == "retry_exhausted" {
 				return nil, errors.New("metadata unavailable")
@@ -70,6 +73,9 @@ func TestADOMirrorHealthProcess(t *testing.T) {
 			}
 			return []byte(`{"states":[{"name":"New"}]}`), nil
 		case "workitems":
+			if mode == "create_config_resource_rejected" && slices.Contains(args, "POST") {
+				return nil, errors.New("create reached after a rejected preflight")
+			}
 			if mode == "completion_long" && slices.Contains(args, "GET") {
 				id := 123456789
 				for _, arg := range args {
@@ -124,7 +130,7 @@ func TestADOMirrorHealthProcess(t *testing.T) {
 	os.Exit(0)
 }
 func TestADOMirrorIssuesPersistInLoopSummary(t *testing.T) {
-	for _, code := range []string{"create_failed", "create_forbidden", "create_rate_limited", "invalid_state", "create_config", "preflight_failed", "retry_exhausted", "create_auth_required", "opaque_create", "create_forbidden_marker_recovery", "create_rate_limited_marker_recovery"} {
+	for _, code := range []string{"create_failed", "create_forbidden", "create_rate_limited", "invalid_state", "create_config", "create_config_resource_rejected", "preflight_failed", "retry_exhausted", "create_auth_required", "opaque_create", "create_forbidden_marker_recovery", "create_rate_limited_marker_recovery"} {
 		t.Run(code, func(t *testing.T) {
 			var state json.RawMessage
 			var cursor int64
@@ -176,6 +182,12 @@ func TestADOMirrorIssuesPersistInLoopSummary(t *testing.T) {
 				}
 				if code == "retry_exhausted" {
 					expected = "preflight_failed"
+				}
+				if code == "create_config_resource_rejected" {
+					expected = "create_config"
+					if strings.Contains(status.Summary, "preflight_failed") || strings.Contains(status.Summary, "create_ambiguous") || strings.Contains(notes.String(), "create reached") {
+						t.Fatal("rejected resource retried or reached create", status.Summary, notes.String())
+					}
 				}
 				if strings.Contains(notes.String(), "secret-sentinel") {
 					t.Fatal("raw transport error leaked", notes.String())

@@ -59,7 +59,7 @@ func TestMirrorHoldsEveryChildCall(t *testing.T) {
 						(mode == "GET" && slices.Contains(args, "workitems") && slices.Contains(args, "GET")) ||
 						((mode == "PATCH" || mode == "retire PATCH") && slices.Contains(args, "PATCH")) ||
 						((mode == "type" || mode == "invalid metadata") && slices.Contains(args, "workitemtypes")) ||
-						(mode == "fields" && slices.Contains(args, "workitemtypefields")) ||
+						(mode == "fields" && slices.Contains(args, "workItemTypesField")) ||
 						(mode == "revision" && slices.Contains(args, "workitemsbatch")) ||
 						(mode == "fallback" && patches == 2)
 					if fail {
