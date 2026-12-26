@@ -461,6 +461,10 @@ func approvalMessage(board *url.URL, ask flow.SlackAsk) string {
 			text += " Review affected positions on the board."
 		}
 		text += advisory
+		// The advisory is part of the true total: if the list still overflows with it, collapse the list.
+		if ask.AmendRevision == 0 && len(ask.Decisions) > 0 && len(text)+len(decisions)+len(suffix) > 2799 {
+			decisions = fmt.Sprintf("\nApproving accepts %d assumed decisions — review on the board", len(ask.Decisions))
+		}
 	}
 	return text + decisions + suffix
 }

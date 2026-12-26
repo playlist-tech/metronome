@@ -89,4 +89,17 @@ func TestApprovalMessageKeepsAssumedDecisionsWhenAnAdvisoryIsPresent(t *testing.
 	if len(got) > 2799 {
 		t.Fatalf("message is %d bytes, over the section cap", len(got))
 	}
+
+	// The list fits without the advisory but not together with it: the advisory stays and the list collapses.
+	ask.Decisions = []flow.PlanDecision{{Question: "Format?", Assumed: strings.Repeat("a", 1200)}, {Question: "Storage?", Assumed: strings.Repeat("b", 1200)}}
+	got = approvalMessage(board, ask)
+	if !strings.Contains(got, "Approving accepts 2 assumed decisions") || strings.Contains(got, "aaaa") {
+		t.Fatalf("decisions that overflow together with the advisory were not collapsed: %q", got)
+	}
+	if !strings.Contains(got, strings.Repeat("&amp;", 400)) {
+		t.Fatalf("the advisory is missing: %q", got)
+	}
+	if len(got) > 2799 {
+		t.Fatalf("message is %d bytes, over the section cap", len(got))
+	}
 }
