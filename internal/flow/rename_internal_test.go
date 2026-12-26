@@ -393,7 +393,7 @@ func renameFieldClassification() map[string]string {
 		"ref": `
 			Item.After[] Item.Ref ItemDependency.Ref RulePair.Ref ReadinessCase.Ref
 			Slice.AfterItems[] Slice.WaitsOnItems[] SliceSpec.AfterItems[] State.adoptedFrom{value}{key}
-			State.byRef{key} Slice.SourceRef SliceSpec.SourceRef
+			State.byRef{key} State.remoteTaskRuns{key} State.remoteTaskRuns{value}[] Slice.SourceRef SliceSpec.SourceRef
 		`,
 		"lowercase-ref": `
 			Item.PRs[] PRObservation.Ref PRRouted.PR State.prRegistry{key} Slice.SourcePRs[] SliceSpec.PRs[]

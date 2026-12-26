@@ -32,6 +32,7 @@ type Config struct {
 	Commands           []RegisteredCommand `json:"commands"`
 	Connectors         []Connector         `json:"connectors"`
 	Auth               *Auth               `json:"auth,omitempty"`
+	RemoteNudge        *RemoteNudge        `json:"remote_nudge,omitempty"`
 	Slack              *Slack              `json:"slack,omitempty"`
 	BoardURL           string              `json:"board_url,omitempty"`
 	Branding           *brand.Config       `json:"branding,omitempty"`
@@ -676,6 +677,10 @@ func (cfg Config) Check(data []byte, issues *validation.Issues) {
 				return
 			}
 		}
+	}
+	cfg.RemoteNudge.Check(issues)
+	if issues.Stopped() {
+		return
 	}
 	cfg.checkSlack(issues)
 	if issues.Stopped() {

@@ -61,6 +61,9 @@ func invalidRunToken(w http.ResponseWriter, err error) {
 }
 
 func (s *Service) authenticate(w http.ResponseWriter, r *http.Request, eng *flow.Engine) *http.Request {
+	if remoteNudgeRoute(r) {
+		return s.authenticateNudge(w, r)
+	}
 	if r.Context().Value(localRequest{}) != true && remoteTaskRoute(r) {
 		writeError(w, remoteTaskForbidden())
 		return nil

@@ -140,6 +140,14 @@ pre-upgrade backup before starting the older binary. A binary that does not supp
 will not adopt its recorded runs; drain those runs before rolling back if their results must be collected.
 Older binaries ignore the optional `dispatcher` on claims and `note` on run closures.
 
+`remote_task_nudged` records that an external completion nudge asked for an immediate status check of a
+run's remote task. It carries only the run ID, never the task ID or the shared secret. An older binary cannot
+replay it; to roll back after it has been written, restore a pre-upgrade backup before starting the older
+binary. Leaving `METRONOME_REMOTE_NUDGE_SECRET` unset stops new nudges but does not remove earlier events.
+`remote_task_nudge_delivered` records that a dispatcher's recoverable-runs read reported that request, clearing it so a
+later nudge can record a new one. It also carries only the run ID. It is forward-only in the same way: an older binary
+cannot replay it, so restore a pre-upgrade backup before starting the older binary.
+
 `workstream_dispatcher_paused` and `workstream_dispatcher_resumed` are also forward-only. To roll back
 after either event has been written, restore a pre-upgrade backup before starting the older binary.
 Resuming or removing a dispatcher does not remove its earlier pause events from the log.

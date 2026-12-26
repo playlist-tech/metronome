@@ -573,6 +573,7 @@ type Run struct {
 	Dispatcher                *DispatcherRef             `json:"-"`
 	RemoteTask                string                     `json:"-"`
 	RemoteStatus              []string                   `json:"-"`
+	RemoteNudged              bool                       `json:"-"`
 	ReleaseOutcome            *ReleaseOutcome            `json:"-"`
 	ReleaseFailure            string                     `json:"-"`
 	ReleaseSlice              string                     `json:"release_slice,omitempty"`
@@ -805,6 +806,7 @@ type State struct {
 	repoTargets       map[string]string
 	defaults          *settingDefaults
 	byRef             map[string]string
+	remoteTaskRuns    map[string][]string
 	adoptedFrom       map[sourceProvenance]map[string]int64
 	Publishers        map[string]PublisherCursor `json:"-"`
 	accessRequests    map[string]*AccessRequest

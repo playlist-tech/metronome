@@ -296,6 +296,14 @@ allocating a run or token. Missing or changed bytes refuse the claim and record 
 `skill_fetch_failed`; the work remains claimable. Idle polls do not read archives. Runners download
 through Metronome without source Git credentials; see [skill runners](runners.md#pinned-skill-runners).
 
+## Remote nudge
+
+The optional `remote_nudge` block sets the names `POST /v1/remote-tasks/nudge` uses: `task_field` (default `task`),
+`signature_header` (default `X-Signature-256`) and `signature_prefix` (default `sha256=`). The shared secret is never in
+the instance file: set `METRONOME_REMOTE_NUDGE_SECRET` or `METRONOME_REMOTE_NUDGE_SECRET_FILE` (at least 16 bytes), or
+deliver it with `--secret-file METRONOME_REMOTE_NUDGE_SECRET`. Without it the route refuses every request. See
+[Wake a remote run's status check early](runners.md#wake-a-remote-runs-status-check-early).
+
 ## Check an instance before startup
 
 Run `metronome config check FILE` to run the pre-database checks without opening a store, starting
