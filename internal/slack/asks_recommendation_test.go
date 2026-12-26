@@ -1,0 +1,63 @@
+package slack
+
+import (
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jystringfellow/metronome/internal/flow"
+)
+
+func TestAskMessageShowsTheAdvisoryLine(t *testing.T) {
+	board, _ := url.Parse("https://board.example.com")
+	const advisory = `Advisory recommendation from advisor, run run-1 (not a decision): answer "postgres". Reason: <the> service`
+	const shown = `Advisory recommendation from advisor, run run-1 (not a decision): answer "postgres". Reason: &lt;the&gt; service`
+	ask := flow.SlackAsk{SlackAskSpan: flow.SlackAskSpan{FlagID: "F1"}, Op: flow.SlackAskPost, ItemID: "I1", Ref: "acme/app#1", Title: "Store data", Ask: flow.AskAnswer, Question: "Which database?", Advisory: advisory}
+	want := "Metronome: acme/app#1 — Store data (item-level, answer ask F1)\nWhich database?\n" + shown + "\nAnswer with `metronome answer F1 \"your answer\"`. <https://board.example.com/items/I1|Open on the board>"
+	if got := askMessage(board, ask); got != want {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+	ask.Op, ask.Reminder, ask.Since = flow.SlackAskRemind, 1, time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	if got := askMessage(board, ask); !strings.Contains(got, "\nWhich database?\n"+shown+"\nAnswer with") {
+		t.Fatalf("reminder = %q", got)
+	}
+	ask.Op, ask.Reminder = flow.SlackAskPost, 0
+	ask.Advisory = ""
+	if got := askMessage(board, ask); strings.Contains(got, "Advisory") || !strings.Contains(got, "Which database?\nAnswer with") {
+		t.Fatalf("an ask without a shown recommendation = %q", got)
+	}
+	approval := flow.SlackAsk{SlackAskSpan: flow.SlackAskSpan{FlagID: "F2"}, Op: flow.SlackAskPost, Action: "approve", ItemID: "I1", Ref: "acme/app#1", Title: "Store data", Ask: flow.AskApprove, PlanRevision: 1, Tier: 1, SliceCount: 2,
+		Advisory: `Advisory recommendation from advisor (not a decision): choose "approve". Reason: small plan`}
+	if got := askMessage(board, approval); !strings.Contains(got, "Approve plan revision 1, tier 1, 2 slices.\nAdvisory recommendation from advisor (not a decision): choose \"approve\". Reason: small plan\n<https://board.example.com/items/I1|Open on the board>") {
+		t.Fatalf("approval = %q", got)
+	}
+}
+
+// Escaping grows a 400-rune advisory up to five-fold, so a button-bearing answer post would outgrow
+// Slack's 3000-character section block; the advisory line gives way to a short note instead.
+func TestAskMessageKeepsALongAdvisoryWithinTheSectionBlock(t *testing.T) {
+	board, _ := url.Parse("https://board.example.com")
+	ask := flow.SlackAsk{SlackAskSpan: flow.SlackAskSpan{FlagID: "F1"}, Op: flow.SlackAskPost, Action: "answer", ItemID: "I1", Ref: "acme/app#1",
+		Title: strings.Repeat("&", 150), Ask: flow.AskAnswer, Question: strings.Repeat("<", 239), Advisory: strings.Repeat("<>&", 200)}
+	without := ask
+	without.Advisory = ""
+	if base := askMessage(board, without); len(base) > 2799 {
+		t.Fatalf("fixture too long without an advisory: %d", len(base))
+	}
+	got := askMessage(board, ask)
+	if len(got) > 2799 {
+		t.Fatalf("message is %d bytes, over the section-block bound", len(got))
+	}
+	question := strings.Repeat("&lt;", 239)
+	if !strings.Contains(got, "\n"+question+"\nAdvisory recommendation — review on the board.\nAnswer with `metronome answer F1 \"your answer\"`.") {
+		t.Fatalf("got %q", got)
+	}
+	if strings.Contains(got, "&lt;&gt;&amp;") {
+		t.Fatalf("the oversized advisory text was kept: %q", got)
+	}
+	ask.Advisory = `Advisory recommendation from advisor (not a decision): answer "postgres". Reason: <the> service`
+	if got := askMessage(board, ask); !strings.Contains(got, "\n"+question+"\nAdvisory recommendation from advisor (not a decision): answer \"postgres\". Reason: &lt;the&gt; service\nAnswer with") {
+		t.Fatalf("a short advisory = %q", got)
+	}
+}

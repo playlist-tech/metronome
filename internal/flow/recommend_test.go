@@ -592,3 +592,63 @@ func TestRecommendationEventsAreKnown(t *testing.T) {
 		}
 	}
 }
+
+func TestRecommendationChoicesOnAPlanThatCannotBeSentBack(t *testing.T) {
+	attach := func(h *harness, flag string, edit func(*flow.RecommendationRequest)) error {
+		h.t.Helper()
+		_, err := h.eng.AttachRecommendation(ctx(), "operator", "", flag, h.recommendation(flag, edit))
+		return err
+	}
+	for _, scenario := range []string{"backlog authored", "replaced by hand"} {
+		t.Run(scenario, func(t *testing.T) {
+			h := newHarness(t, nil)
+			h.ok(h.eng.SyncBacklog(ctx(), "pat", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat", Slices: gateTestSlices}}))
+			h.ok(h.eng.StartPlan(ctx(), "pat", "", "default", "I1"))
+			if scenario == "replaced by hand" {
+				h.ok(h.eng.ProposePlan(ctx(), "test", "", "I1", gateTestSlices, "sam"))
+			}
+			h.recommendMode(flow.RecommendationRecord)
+			flag := h.item("I1").ProposalFlag
+			before := h.eng.LastSeq()
+			err := attach(h, flag, choiceOf(flow.RecommendationSendBack))
+			wantCode(t, err, flow.CodeInvalid)
+			if !strings.Contains(err.Error(), `does not offer the choice "send-back"; it offers approve`) || h.eng.LastSeq() != before {
+				t.Fatal(err)
+			}
+			if _, err := h.eng.SendBackPlan(ctx(), "pat", "", "I1", "split it"); flow.CodeOf(err) != flow.CodeConflict {
+				t.Fatal("the plan could be sent back", err)
+			}
+			h.ok(h.eng.AttachRecommendation(ctx(), "operator", "", flag, h.recommendation(flag, choiceOf(flow.RecommendationApprove))))
+			h.ok(h.eng.AttachRecommendation(ctx(), "operator", "", flag, h.recommendation(flag, abstaining("who reads the export"))))
+			if rec := h.currentRecommendation(flag); rec == nil || !rec.Abstain {
+				t.Fatal(rec)
+			}
+		})
+	}
+	both := func(t *testing.T, h *harness, flag string) {
+		t.Helper()
+		for _, choice := range []string{flow.RecommendationSendBack, flow.RecommendationApprove} {
+			h.ok(h.eng.AttachRecommendation(ctx(), "operator", "", flag, h.recommendation(flag, choiceOf(choice))))
+			if rec := h.currentRecommendation(flag); rec == nil || rec.Choice != choice {
+				t.Fatal(choice, rec)
+			}
+		}
+	}
+	t.Run("planner proposal", func(t *testing.T) {
+		h := newHarness(t, nil)
+		flag := h.planApprovalAsk()
+		h.recommendMode(flow.RecommendationRecord)
+		both(t, h, flag)
+	})
+	t.Run("amend", func(t *testing.T) {
+		h := amendHarness(t, false, true)
+		claim, result := claimAmend(h, "planner", "", "I1")
+		h.ok(h.eng.ProposePlanForRun(amendToken(h, result), "planner", "", claim.RunID, "I1", amendPatch()))
+		it := h.item("I1")
+		if it.Amend == nil || it.Amend.Flag == "" || it.ProposalFlag == it.Amend.Flag {
+			t.Fatal(it.Amend)
+		}
+		h.recommendMode(flow.RecommendationRecord)
+		both(t, h, it.Amend.Flag)
+	})
+}

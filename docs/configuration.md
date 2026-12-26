@@ -1703,8 +1703,9 @@ The workstream setting `recommendation.mode` decides whether asks take a recomme
 - `off` (the default): an attach is refused, naming the setting, and nothing about the ask changes.
 - `record`: the recommendation is stored and exported through the event log, and shown nowhere: not in the inbox,
   the board, the MCP inbox or the ask's notification text.
-- `show`: accepted and recorded like `record`. Displaying the current recommendation on those surfaces is not part
-  of this release, so for now `show` displays nothing either; the resolution records `show` as the setting in effect.
+- `show`: stored and exported like `record`, and the current recommendation is also displayed in the inbox, the
+  board, the MCP inbox and the ask's notification text, labelled as advisory with its source (see
+  [Displaying a recommendation](#displaying-a-recommendation)).
 
 `recommendation.mode` resolves from the workstream's own value, then `workstream_defaults.recommendation`, then the
 built-in `off`:
@@ -1753,7 +1754,9 @@ Over HTTP, post the same fields to `POST /v1/flags/{id}/recommendation`:
 A recommendation carries exactly one of `choice`, `answer` and `abstain`. The choices an ask offers are the
 failed-deploy choices (`run-again`, `fix-forward`, `revert`, `deploy-done`, `drop`, without `run-again` once it is
 withdrawn), the failed-release choices (`run-again`, `fix-forward`, `release-done`, `drop`; a slice's failed release
-has no `fix-forward`), and for a plan or amend approval ask, which lists no choices, `approve` and `send-back`.
+has no `fix-forward`), and for a plan or amend approval ask, which lists no choices, `approve` and `send-back`;
+a plan approval ask for an unstarted item whose plan is the slices authored in its backlog item, or a hand
+proposal that replaced them, cannot be sent back and offers only `approve`.
 Any other ask offers no fixed choices and takes an `answer` or an abstention. The MCP write tool
 `attach_recommendation` (under `metronome mcp --write`) takes the same fields with `ask_id` and asks the person to
 confirm first. A request-ID retry returns the original result.
@@ -1771,6 +1774,35 @@ names the one it `replaces`. The current recommendation goes stale, and stays st
 the criteria of its item or slice are revised, the item's plan changes, or a plan or amend approval ask's plan
 revision moves on. A stale or replaced recommendation is displayed nowhere and stays in the event log; attach a new
 one against the current owner and revision.
+
+### Displaying a recommendation
+
+While the ask's workstream resolves `recommendation.mode` to `show`, the ask's current recommendation is displayed
+as one advisory line, the same on every surface:
+
+```text
+Advisory recommendation from plan-reviewer, run run-1234 (not a decision): choose "approve". Reason: the plan covers every criterion
+Advisory recommendation from schema-advisor (not a decision): answer "use the existing index". Reason: the table is small
+Advisory abstention from schema-advisor (not a decision): no recommendation. Reason: cannot judge the cost. Missing facts: expected row count
+```
+
+The line names the suggested choice or answer, the reason and the source: the advisor's name, then the run reference
+when one was given. A current abstention reads as an advisory abstention and lists its missing facts. The confidence
+and the integrity document are not displayed; the integrity document stays in the event log.
+
+- `metronome inbox` appends the line to the ask's question, after ` | `, on one line.
+- The board shows it under the ask in the item's Asks section. `GET /v1/board` and `GET /v1/inbox/{owner}` carry it on
+  the ask as `advisory_recommendation`, with `id`, `choice`, `answer` or `abstain` and `missing_facts`, `reason`,
+  `advisor`, `run_ref` and the line as `text`.
+- MCP `my_inbox` carries the same `advisory_recommendation` object on the ask.
+- The ask's Slack message adds the line under the question when it is posted and in its reminders, and a plan or
+  amend approval message adds it under the plan summary.
+
+Under `record` and `off` none of these show anything, and a stale or replaced recommendation, including an
+abstention a newer recommendation replaced, is shown nowhere. Changing the setting changes what is displayed for a
+recommendation already recorded: switching from `record` to `show` displays the current one, and switching back hides
+it. A Slack message already posted is not edited when a recommendation is attached later; its next reminder carries
+the line.
 
 ### Resolution link
 
