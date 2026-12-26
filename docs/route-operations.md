@@ -152,6 +152,7 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `POST /v1/workstreams/{name}/notify` | `metronome workstream set` | `set_workstream_notify` | mapped |  |
 | `POST /v1/workstreams/{name}/flow-health` | `metronome workstream set` | `set_workstream_flow_health` | mapped |  |
 | `POST /v1/workstreams/{name}/branch-check` | `metronome workstream set` | `set_workstream_branch_check` | mapped |  |
+| `POST /v1/workstreams/{name}/recommendation` | `metronome workstream set` | `set_workstream_recommendation` | mapped |  |
 | `POST /v1/workstreams/{name}/merge` | `metronome workstream set` | `set_workstream_merge` | mapped |  |
 | `POST /v1/workstreams/{name}/plan-gate` | `metronome workstream set` | `set_workstream_plan_gate` | mapped |  |
 | `POST /v1/workstreams/{name}/feature_flag` | `metronome workstream set` | `set_feature_flag` | mapped |  |
@@ -203,6 +204,7 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `POST /v1/items/{id}/deploy-fix` | `metronome deploy fix` | `fix_deploy` | mapped |  |
 | `POST /v1/flags` | `metronome ask` | `ask_question` | mapped |  |
 | `POST /v1/flags/{id}/resolve` | `metronome answer` | `answer_ask` | mapped |  |
+| `POST /v1/flags/{id}/recommendation` | `metronome recommend` | `attach_recommendation` | mapped |  |
 | `POST /v1/claims` | `metronome next` | `next_work` | mapped |  |
 | `POST /v1/runs/{id}/heartbeat` | `metronome report` | `renew` | mapped |  |
 | `POST /v1/runs/{id}/flag` | `metronome ask` | `ask_human` | mapped |  |

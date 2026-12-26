@@ -1,0 +1,462 @@
+package flow
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	EvWorkstreamRecommendationSet = "workstream_recommendation_set"
+	EvRecommendationAttached      = "recommendation_attached"
+
+	RecommendationOff    = "off"
+	RecommendationRecord = "record"
+	RecommendationShow   = "show"
+
+	RecommendationApprove  = "approve"
+	RecommendationSendBack = "send-back"
+
+	RecommendationEqual       = "equal"
+	RecommendationDiffers     = "differs"
+	RecommendationAbstained   = "abstained"
+	RecommendationNotCompared = "not_compared"
+	RecommendationNoDecision  = "no_decision"
+
+	MaxRecommendationReasonRunes      = 2000
+	MaxRecommendationAnswerRunes      = 2000
+	MaxRecommendationAdvisorRunes     = 200
+	MaxRecommendationRunRefRunes      = 500
+	MaxRecommendationMissingFacts     = 10
+	MaxRecommendationMissingFactRunes = 200
+	MaxRecommendationIntegrityBytes   = 16384
+)
+
+var RecommendationModes = []string{RecommendationOff, RecommendationRecord, RecommendationShow}
+
+var approvalAskChoices = []string{RecommendationApprove, RecommendationSendBack}
+
+type RecommendationSettings struct {
+	Mode string `json:"mode"`
+}
+
+type PartialRecommendationSettings struct {
+	Mode *string `json:"mode,omitempty"`
+}
+
+var defaultRecommendationSettings = RecommendationSettings{Mode: RecommendationOff}
+
+func DefaultRecommendationSettings() RecommendationSettings {
+	return defaultRecommendationSettings
+}
+
+func (p PartialRecommendationSettings) Check() (string, error) {
+	if p.Mode != nil && !slices.Contains(RecommendationModes, *p.Mode) {
+		return "recommendation.mode", fail(CodeInvalid, "recommendation.mode must be one of %s", strings.Join(RecommendationModes, ", "))
+	}
+	return "", nil
+}
+
+var recommendationFields = []settingField[PartialRecommendationSettings, RecommendationSettings]{
+	scalarSetting("recommendation.mode", func(p *PartialRecommendationSettings) **string { return &p.Mode }, func(s *RecommendationSettings) *string { return &s.Mode }),
+}
+
+func (p PartialRecommendationSettings) empty() bool {
+	return !slices.ContainsFunc(recommendationFields, func(field settingField[PartialRecommendationSettings, RecommendationSettings]) bool {
+		return field.present(&p)
+	})
+}
+
+func (ws Workstream) RecommendationSettings() RecommendationSettings {
+	return resolveSettings(recommendationFields, defaultRecommendationSettings, ws.settingDefaults().Recommendation, ws.OwnRecommendation)
+}
+
+type workstreamRecommendationSet struct {
+	Workstream     string                        `json:"workstream"`
+	Recommendation PartialRecommendationSettings `json:"recommendation"`
+}
+
+func (e *Engine) SetWorkstreamRecommendation(ctx context.Context, actor, requestID, workstream string, settings PartialRecommendationSettings) (Result, error) {
+	return e.manage(ctx, actor, requestID, workstream, func(d *decider, ws *Workstream) error {
+		if settings.empty() {
+			return fail(CodeInvalid, "give at least one recommendation setting")
+		}
+		if _, err := settings.Check(); err != nil {
+			return err
+		}
+		submitted := resolveSettings(recommendationFields, RecommendationSettings{}, settings)
+		own := resolveSettings(recommendationFields, RecommendationSettings{}, ws.OwnRecommendation)
+		for _, field := range recommendationFields {
+			if field.present(&settings) && (!field.present(&ws.OwnRecommendation) || !field.equal(&own, &submitted)) {
+				d.emit(EvWorkstreamRecommendationSet, workstreamRecommendationSet{Workstream: workstream, Recommendation: settings})
+				return nil
+			}
+		}
+		return nil
+	})
+}
+
+func (ws *Workstream) setRecommendation(settings PartialRecommendationSettings) {
+	submitted := resolveSettings(recommendationFields, RecommendationSettings{}, settings)
+	for _, field := range recommendationFields {
+		if field.present(&settings) {
+			field.save(&ws.OwnRecommendation, &submitted)
+		}
+	}
+}
+
+// RecommendationRequest is an advisory recommendation for one open ask, bound to the subject revision and the
+// owner it was prepared for. It carries exactly one of Choice, Answer or Abstain.
+type RecommendationRequest struct {
+	CriteriaRevision int64    `json:"criteria_revision"`
+	ProposalRevision int64    `json:"proposal_revision,omitempty"`
+	Owner            string   `json:"owner"`
+	Choice           string   `json:"choice,omitempty"`
+	Answer           string   `json:"answer,omitempty"`
+	Abstain          bool     `json:"abstain,omitempty"`
+	MissingFacts     []string `json:"missing_facts,omitempty"`
+	Reason           string   `json:"reason"`
+	Confidence       *float64 `json:"confidence,omitempty"`
+	Advisor          string   `json:"advisor"`
+	RunRef           string   `json:"run_ref,omitempty"`
+	Integrity        string   `json:"integrity,omitempty"`
+}
+
+type recommendationAttached struct {
+	ID       string `json:"id"`
+	FlagID   string `json:"flag_id"`
+	Replaces string `json:"replaces,omitempty"`
+	RecommendationRequest
+}
+
+// Recommendation is the advisory recommendation recorded for an ask.
+type Recommendation struct {
+	ID       string    `json:"id"`
+	FlagID   string    `json:"flag_id"`
+	Replaces string    `json:"replaces,omitempty"`
+	By       string    `json:"by"`
+	At       time.Time `json:"at"`
+	RecommendationRequest
+	basis askBasis
+}
+
+func (e *Engine) AttachRecommendation(ctx context.Context, actor, requestID, flagID string, req RecommendationRequest) (Result, error) {
+	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
+		return Result{}, fail(CodeForbidden, "a run token cannot attach a recommendation; %s", recommenderRoles)
+	}
+	res, err := e.execute(ctx, actor, requestID, func(d *decider) error {
+		return d.attachRecommendation(flagID, req)
+	})
+	return checkConditionReplay(res, err, actor, requestID, []string{EvRecommendationAttached}, func(payload recommendationAttached) bool {
+		return payload.FlagID == flagID && payload.Owner == req.Owner && payload.CriteriaRevision == req.CriteriaRevision &&
+			payload.ProposalRevision == req.ProposalRevision && payload.Choice == req.Choice && payload.Answer == req.Answer &&
+			payload.Abstain == req.Abstain && payload.Reason == req.Reason && payload.Advisor == req.Advisor
+	})
+}
+
+const recommenderRoles = "who may attach: an owner or active collaborator of the ask's workstream, or an instance operator"
+
+func (d *decider) attachRecommendation(flagID string, req RecommendationRequest) error {
+	f := d.s.Flags[flagID]
+	if f == nil {
+		return errUnknown("flag", flagID)
+	}
+	workstream, _ := d.s.waitSubject(f.Subject)
+	ws := d.s.Workstreams[workstream]
+	if d.actor == "" || !canContribute(d.s, d.cfg, ws, d.actor) {
+		return fail(CodeForbidden, "%s may not attach a recommendation to ask %s; %s", d.actor, f.ID, recommenderRoles)
+	}
+	if ws == nil {
+		return fail(CodeConflict, "ask %s has no workstream, so it takes no recommendation", f.ID)
+	}
+	if mode := ws.RecommendationSettings().Mode; mode == RecommendationOff {
+		return fail(CodeConflict, "workstream %s has recommendation.mode off, so ask %s takes no recommendation; an owner or operator can set recommendation.mode to record or show", ws.Name, f.ID)
+	}
+	if f.Closed {
+		return fail(CodeConflict, "ask %s is already closed (%s); a recommendation needs an open ask", f.ID, f.Outcome)
+	}
+	if f.answerTimedOut(d.now) {
+		return fail(CodeConflict, "ask %s has timed out; a recommendation needs an open ask", f.ID)
+	}
+	if req.Owner != f.Owner {
+		return fail(CodeConflict, "ask %s is owned by %s, not %s; prepare the recommendation for its current owner", f.ID, f.Owner, req.Owner)
+	}
+	criteria, proposal, err := d.s.recommendationRevisions(f)
+	if err != nil {
+		return err
+	}
+	if req.CriteriaRevision != criteria {
+		return fail(CodeConflict, "the criteria of %s are at revision %d, not %d; assess the current revision", f.Subject.ID, criteria, req.CriteriaRevision)
+	}
+	if req.ProposalRevision != proposal {
+		if proposal == 0 {
+			return fail(CodeInvalid, "ask %s is not a plan or amend approval, so it takes no proposal_revision", f.ID)
+		}
+		return fail(CodeConflict, "the plan for %s is at revision %d, not %d; assess the current revision", f.Subject.ID, proposal, req.ProposalRevision)
+	}
+	if err := checkRecommendation(req, d.s.askChoices(f)); err != nil {
+		return err
+	}
+	d.emit(EvRecommendationAttached, recommendationAttached{
+		ID: fmt.Sprintf("%s.r%d", f.ID, f.recommendations+1), FlagID: f.ID, Replaces: d.s.currentRecommendationID(f), RecommendationRequest: req,
+	})
+	return nil
+}
+
+func (s *State) recommendationRevisions(f *Flag) (criteria, proposal int64, err error) {
+	_, _, meta, err := s.criteriaTarget(f.Subject)
+	if err != nil {
+		return 0, 0, fail(CodeConflict, "ask %s is not on an item or slice, so it takes no recommendation", f.ID)
+	}
+	if it := s.approvalAskItem(f); it != nil {
+		proposal = it.ActionPlanRevision()
+	}
+	return meta.CriteriaRevision, proposal, nil
+}
+
+func (s *State) approvalAskItem(f *Flag) *Item {
+	if f.Ask != AskApprove || f.Subject.Kind != SubjectItem {
+		return nil
+	}
+	it := s.Items[f.Subject.ID]
+	if it == nil || (it.ProposalFlag != f.ID && (it.Amend == nil || it.Amend.Flag != f.ID)) {
+		return nil
+	}
+	return it
+}
+
+// askChoices lists the fixed choices an open ask offers; nil means it takes a free-text answer.
+func (s *State) askChoices(f *Flag) []string {
+	switch {
+	case s.approvalAskItem(f) != nil:
+		return slices.Clone(approvalAskChoices)
+	case s.isDeployFailureAsk(f.ID):
+		return s.deployFailureChoices(f.ID)
+	case s.isReleaseFailureAsk(f.ID):
+		return slices.Clone(ReleaseChoices)
+	case f.Subject.Kind == SubjectSlice && s.Slices[f.Subject.ID] != nil && s.Slices[f.Subject.ID].ReleaseFailure == f.ID:
+		return slices.Clone(SliceReleaseChoices)
+	}
+	return nil
+}
+
+func checkRecommendationText(field, text string, limit int, required bool) error {
+	if required && strings.TrimSpace(text) == "" {
+		return fail(CodeInvalid, "a recommendation needs a %s", field)
+	}
+	if utf8.RuneCountInString(text) > limit {
+		return fail(CodeInvalid, "the recommendation %s is longer than %d characters", field, limit)
+	}
+	if !validNoteText(text) {
+		return fail(CodeInvalid, "the recommendation %s must be valid UTF-8 without control characters", field)
+	}
+	if HoldsRunToken(text) {
+		return fail(CodeInvalid, "the recommendation %s holds a run credential; remove it", field)
+	}
+	return nil
+}
+
+func checkRecommendation(req RecommendationRequest, choices []string) error {
+	given := 0
+	for _, set := range []bool{req.Choice != "", req.Answer != "", req.Abstain} {
+		if set {
+			given++
+		}
+	}
+	if given != 1 {
+		return fail(CodeInvalid, "a recommendation carries exactly one of a choice, an answer or an abstention")
+	}
+	switch {
+	case req.Choice != "" && len(choices) == 0:
+		return fail(CodeInvalid, "the ask offers no fixed choices; recommend a free-text answer or abstain")
+	case req.Choice != "" && !slices.Contains(choices, req.Choice):
+		return fail(CodeInvalid, "the ask does not offer the choice %q; it offers %s", req.Choice, strings.Join(choices, ", "))
+	case req.Answer != "" && len(choices) > 0:
+		return fail(CodeInvalid, "the ask offers fixed choices (%s); recommend one of them or abstain", strings.Join(choices, ", "))
+	}
+	if err := checkRecommendationText("answer", req.Answer, MaxRecommendationAnswerRunes, false); err != nil {
+		return err
+	}
+	if err := checkRecommendationText("reason", req.Reason, MaxRecommendationReasonRunes, true); err != nil {
+		return err
+	}
+	if err := checkRecommendationText("advisor", req.Advisor, MaxRecommendationAdvisorRunes, true); err != nil {
+		return err
+	}
+	if strings.ContainsAny(req.Advisor, "\n\t") || strings.ContainsAny(req.RunRef, "\n\t") {
+		return fail(CodeInvalid, "the recommendation advisor and run_ref must be single lines")
+	}
+	if err := checkRecommendationText("run_ref", req.RunRef, MaxRecommendationRunRefRunes, false); err != nil {
+		return err
+	}
+	if !req.Abstain && len(req.MissingFacts) > 0 {
+		return fail(CodeInvalid, "missing_facts is taken only with an abstention")
+	}
+	if len(req.MissingFacts) > MaxRecommendationMissingFacts {
+		return fail(CodeInvalid, "an abstention lists at most %d missing facts", MaxRecommendationMissingFacts)
+	}
+	for _, fact := range req.MissingFacts {
+		if err := checkRecommendationText("missing fact", fact, MaxRecommendationMissingFactRunes, true); err != nil {
+			return err
+		}
+	}
+	if req.Confidence != nil && (math.IsNaN(*req.Confidence) || *req.Confidence < 0 || *req.Confidence > 1) {
+		return fail(CodeInvalid, "the recommendation confidence must be between 0 and 1")
+	}
+	if len(req.Integrity) > MaxRecommendationIntegrityBytes {
+		return fail(CodeInvalid, "the recommendation integrity document is larger than %d bytes", MaxRecommendationIntegrityBytes)
+	}
+	if !utf8.ValidString(req.Integrity) || strings.IndexFunc(req.Integrity, func(r rune) bool { return r < 0x20 && r != '\n' && r != '\t' && r != '\r' || r == 0x7f }) >= 0 {
+		return fail(CodeInvalid, "the recommendation integrity document must be valid UTF-8 without control characters")
+	}
+	if HoldsRunToken(req.Integrity) {
+		return fail(CodeInvalid, "the recommendation integrity document holds a run credential; remove it")
+	}
+	return nil
+}
+
+// CurrentRecommendation returns the recommendation that is current for an open ask, or nil when it has none or
+// the one it had is stale.
+func (s *State) CurrentRecommendation(flagID string) *Recommendation {
+	f := s.Flags[flagID]
+	if f == nil || f.Closed {
+		return nil
+	}
+	return s.currentRecommendation(f)
+}
+
+func (s *State) currentRecommendation(f *Flag) *Recommendation {
+	rec := f.recommendation
+	if rec == nil || s.recommendationStale(f, rec) {
+		return nil
+	}
+	return rec
+}
+
+func (s *State) currentRecommendationID(f *Flag) string {
+	if rec := s.currentRecommendation(f); rec != nil {
+		return rec.ID
+	}
+	return ""
+}
+
+func (s *State) recommendationStale(f *Flag, rec *Recommendation) bool {
+	// Any owner change after the recommendation was attached makes it stale for good, even when a later change
+	// hands the ask back to the owner it was attached for.
+	if rec.Owner != f.Owner || s.flagOwnerSeq[f.ID] > rec.basis.seq || s.basisMovedSince(f.Subject, rec.basis) {
+		return true
+	}
+	if it := s.approvalAskItem(f); it != nil && it.ActionPlanRevision() != rec.ProposalRevision {
+		return true
+	}
+	return false
+}
+
+func (s *State) applyRecommendation(e Event) error {
+	if e.Type == EvWorkstreamRecommendationSet {
+		var p workstreamRecommendationSet
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		ws := s.Workstreams[p.Workstream]
+		if ws == nil {
+			return errUnknown("workstream", p.Workstream)
+		}
+		ws.setRecommendation(p.Recommendation)
+		return nil
+	}
+	var p recommendationAttached
+	if err := json.Unmarshal(e.Data, &p); err != nil {
+		return err
+	}
+	f := s.Flags[p.FlagID]
+	if f == nil {
+		return errUnknown("flag", p.FlagID)
+	}
+	if f.Closed {
+		return fmt.Errorf("recommendation %s for closed ask %s", p.ID, f.ID)
+	}
+	rec := &Recommendation{ID: p.ID, FlagID: p.FlagID, Replaces: p.Replaces, By: e.Actor, At: e.At, RecommendationRequest: p.RecommendationRequest}
+	rec.MissingFacts = slices.Clone(p.MissingFacts)
+	rec.basis = s.subjectBasis(f.Subject, e.Seq)
+	f.recommendation = rec
+	f.recommendations++
+	return nil
+}
+
+func (s *State) subjectBasis(subject Subject, seq int64) askBasis {
+	basis := askBasis{seq: seq}
+	switch subject.Kind {
+	case SubjectSlice:
+		if sl := s.Slices[subject.ID]; sl != nil && s.Items[sl.ItemID] != nil {
+			basis.sliceCriteria, basis.itemCriteria = sl.CriteriaRevision, s.Items[sl.ItemID].CriteriaRevision
+		}
+	case SubjectItem:
+		if it := s.Items[subject.ID]; it != nil {
+			basis.itemCriteria = it.CriteriaRevision
+		}
+	}
+	return basis
+}
+
+// linkRecommendation records on a resolution the recommendation that was current for the ask and how the
+// decision compared with it.
+func (d *decider) linkRecommendation(p flagResolved) flagResolved {
+	f := d.s.Flags[p.FlagID]
+	if f == nil || f.Closed {
+		return p
+	}
+	rec := d.s.currentRecommendation(f)
+	if rec == nil {
+		return p
+	}
+	p.Recommendation = rec.ID
+	if workstream, _ := d.s.waitSubject(f.Subject); d.s.Workstreams[workstream] != nil {
+		p.RecommendationDisplay = d.s.Workstreams[workstream].RecommendationSettings().Mode
+	}
+	p.RecommendationDecision = d.recommendationDecision(f, rec, p)
+	return p
+}
+
+func (d *decider) recommendationDecision(f *Flag, rec *Recommendation, p flagResolved) string {
+	decision, decided := "", false
+	switch {
+	case d.actor == SystemActor:
+	case d.s.approvalAskItem(f) != nil:
+		decision, decided = d.askDecision, d.askDecision != ""
+	case p.Resolution == flagAnswered:
+		decided = true
+		if choices := d.s.askChoices(f); len(choices) > 0 {
+			decision = chosenFrom(choices, d.askDecision)
+		}
+	}
+	switch {
+	case !decided:
+		return RecommendationNoDecision
+	case rec.Abstain:
+		return RecommendationAbstained
+	case rec.Choice == "" || decision == "":
+		return RecommendationNotCompared
+	case decision == rec.Choice:
+		return RecommendationEqual
+	}
+	return RecommendationDiffers
+}
+
+// chosenFrom returns the fixed choice an answer took. taken is the choice the deciding command chose, never read
+// from the answer text: a plain answer whose text merely starts like "drop: " is still a plain answer, and a plain
+// answer to a failed-release or failed-deploy ask runs it again.
+func chosenFrom(choices []string, taken string) string {
+	if taken != "" && slices.Contains(choices, taken) {
+		return taken
+	}
+	if slices.Contains(choices, ReleaseChoiceRunAgain) {
+		return ReleaseChoiceRunAgain
+	}
+	return ""
+}

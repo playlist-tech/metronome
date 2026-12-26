@@ -691,6 +691,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("POST /v1/workstreams/{name}/flow-health", command(func(r *http.Request, c call, req flow.PartialFlowHealth) (flow.Result, error) {
 		return eng.SetWorkstreamFlowHealth(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
 	}))
+	mux.HandleFunc("POST /v1/workstreams/{name}/recommendation", command(func(r *http.Request, c call, req flow.PartialRecommendationSettings) (flow.Result, error) {
+		return eng.SetWorkstreamRecommendation(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
+	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/branch-check", command(func(r *http.Request, c call, req flow.PartialBranchCheck) (flow.Result, error) {
 		return eng.SetWorkstreamBranchCheck(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
 	}))
@@ -819,6 +822,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 			return eng.ResolveReleaseFailure(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Choice, req.Answer)
 		}
 		return eng.ResolveFlagWithLink(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Answer, req.Owner, req.Link)
+	}))
+	mux.HandleFunc("POST /v1/flags/{id}/recommendation", command(func(r *http.Request, c call, req flow.RecommendationRequest) (flow.Result, error) {
+		return eng.AttachRecommendation(r.Context(), c.actor, c.requestID, r.PathValue("id"), req)
 	}))
 	mux.HandleFunc("POST /v1/claims", command(func(r *http.Request, c call, req ClaimRequest) (flow.Result, error) {
 		if req.Assigned {

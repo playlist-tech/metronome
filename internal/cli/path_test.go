@@ -108,6 +108,9 @@ func TestCLIRequestPathSegments(t *testing.T) {
 		{"merge-veto", "/v1/slices/", "/auto-merge/veto", "id", true, func(id string) []string { return []string{"merge", "veto", id, "--reason", "Wait"} }},
 		{"merge-hold-release", "/v1/slices/", "/merge-hold/release", "id", true, func(id string) []string { return []string{"merge-hold", "release", id} }},
 		{"answer", "/v1/flags/", "/resolve", "id", false, func(id string) []string { return []string{"answer", id, "Go"} }},
+		{"recommend", "/v1/flags/", "/recommendation", "id", false, func(id string) []string {
+			return []string{"recommend", id, "--owner", "pat", "--criteria-revision", "0", "--answer", "Go", "--reason", "x", "--advisor", "x"}
+		}},
 		{"ask-run", "/v1/runs/", "/flag", "id", false, func(id string) []string {
 			return []string{"ask", "--run", id, "--type", "decide", "--question", "Proceed?"}
 		}},

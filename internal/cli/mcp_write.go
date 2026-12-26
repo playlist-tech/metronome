@@ -96,6 +96,8 @@ func (s *mcpSession) registerInboxWrites(server *mcp.Server) {
 	annotations := &mcp.ToolAnnotations{DestructiveHint: &destructive}
 	mcp.AddTool(server, &mcp.Tool{Name: "answer_ask", Description: "Answer an open ask in my_inbox after the person confirms. On a failed-deploy ask, choice picks run-again, fix-forward, revert, deploy-done or drop.", Annotations: annotations},
 		confirmedTool(s, "answer_ask", prepareAnswer, commitAnswer))
+	mcp.AddTool(server, &mcp.Tool{Name: "attach_recommendation", Description: "After the person confirms, attach an advisory recommendation to an open ask: exactly one of a choice the ask offers, a free-text answer or an abstention, with a reason and the advisor's name, bound to the ask's owner and current criteria (and plan) revision. It never answers the ask; the workstream's recommendation.mode must be record or show.", Annotations: annotations},
+		confirmedTool(s, "attach_recommendation", prepareRecommendation, commitRecommendation))
 	mcp.AddTool(server, &mcp.Tool{Name: "approve_plan", Description: "After the person confirms, approve a proposed plan at the displayed revision and tier or approve a pending patch at its exact amend revision.", Annotations: annotations},
 		confirmedTool(s, "approve_plan", prepareApproval, commitApproval))
 	mcp.AddTool(server, &mcp.Tool{Name: "send_back_plan", Description: "After the person confirms, decline a pending plan or decline and requeue a patch at its exact amend revision. With no pending patch, send back an automatically approved plan before any slice is claimed or has a PR.", Annotations: annotations},

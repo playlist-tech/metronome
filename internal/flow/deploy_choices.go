@@ -191,7 +191,7 @@ func checkDeployChoice(choice, text string) error {
 
 func (d *decider) applyDeployChoice(it *Item, f *Flag, choice, text, owner string, audit *SlackDecisionAudit) error {
 	d.markClosed(f.ID)
-	d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Owner: owner, Answer: releaseChoiceAnswer(choice, text), Resolution: flagAnswered, SlackDecisionAudit: audit})
+	d.emitChoiceAnswer(choice, flagResolved{FlagID: f.ID, Owner: owner, Answer: releaseChoiceAnswer(choice, text), Resolution: flagAnswered, SlackDecisionAudit: audit})
 	if choice == DeployChoiceFixForward {
 		return d.deployFixForward(it, f, text)
 	}

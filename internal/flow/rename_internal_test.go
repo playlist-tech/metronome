@@ -366,6 +366,8 @@ func renameFieldClassification() map[string]string {
 			Workstream.flowHealthFired[]{struct} PartialDropStreakCheck.PartialFlowHealthCheck{struct}
 			WorkstreamDefaults.FlowHealth{struct}
 			Slice.BranchMissing{struct} Workstream.OwnBranchCheck{struct} WorkstreamDefaults.BranchCheck{struct}
+			Flag.recommendation{struct} Recommendation.RecommendationRequest{struct} Recommendation.basis{struct}
+			Workstream.OwnRecommendation{struct} WorkstreamDefaults.Recommendation{struct}
 			PartialFlowHealth.StoppedLoops{struct} PartialFlowHealth.StageAge{struct} PartialFlowHealth.DropStreak{struct} PartialFlowHealth.NoRunner{struct}
 			PartialFlowHealth.SubmittedNoPR{struct} PartialSubmittedNoPRCheck.PartialFlowHealthCheck{struct}
 			PartialStageAgeCheck.PartialFlowHealthCheck{struct} PartialStageAgeCheck.Thresholds{struct}
@@ -414,6 +416,7 @@ func renameFieldClassification() map[string]string {
 		`,
 		"authored": `
 			AccessRequest.Message AccessRequest.Reason
+			RecommendationRequest.Answer RecommendationRequest.Reason RecommendationRequest.MissingFacts[] RecommendationRequest.Integrity
 			AutoMergeVeto.Reason SliceHistory.AutoMergeVetoReason
 			IntentionalWait.Reason
 			CriteriaChange.Criteria[] CriteriaChange.PreviousCriteria[] CriteriaChange.Reason CriteriaMetadata.CriteriaRevisedReason
@@ -457,6 +460,8 @@ func renameFieldClassification() map[string]string {
 		`,
 		"metadata": `
 			AccessRequest.Addressees[] AccessRequest.DecidedBy AccessRequest.ID AccessRequest.Requester
+			Recommendation.By Recommendation.FlagID Recommendation.ID Recommendation.Replaces PartialRecommendationSettings.Mode
+			RecommendationRequest.Advisor RecommendationRequest.Choice RecommendationRequest.Owner RecommendationRequest.RunRef
 			AccessRequest.Status AccessRequest.Workstream State.accessRequests{key}
 			Finding.ID Finding.Attributes{key} FindingReaction.By FindingReaction.Reaction ItemWatch.Source
 			Ranking.Actor Ranking.By Ranking.ConfirmedBy WatchSpec.DedupeKey WatchSpec.Owner WatchSpec.Window
@@ -577,7 +582,7 @@ func renameFieldClassification() map[string]string {
 			StageSkip.Stage StageSkipRule.Criteria StageSkipRule.Label StageSkipRule.Stage Workstream.OwnStages[]
 			RunnerCheckIn.Owner RunnerCheckIn.Runner RunnerCheckIn.Stage RunnerCheckIn.Workstream State.checkIns{key}{struct} State.checkIns{value}{struct}
 			checkInKey.owner checkInKey.runner checkInKey.stage checkInKey.workstream
-			State.itemOwnerAt{key} State.flagOwnedAt{key} State.reminders{key} State.reminders{value}{struct} waitReminderState.escalatedTo[]
+			State.itemOwnerAt{key} State.flagOwnedAt{key} State.flagOwnerSeq{key} State.reminders{key} State.reminders{value}{struct} waitReminderState.escalatedTo[]
 			PartialStageAgeThresholds.Backlog PartialStageAgeThresholds.Refine PartialStageAgeThresholds.Plan PartialStageAgeThresholds.Execute
 			PartialStageAgeThresholds.Test PartialStageAgeThresholds.Review PartialStageAgeThresholds.Deploy PartialStageAgeThresholds.Release
 			PartialSubmittedNoPRCheck.Threshold

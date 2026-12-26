@@ -648,6 +648,7 @@ func randomID() string {
 }
 
 type decider struct {
+	askDecision         string
 	dispatcherChange    *DispatcherChange
 	boundSkill          *SkillPin
 	promotingDispatcher bool
@@ -688,6 +689,9 @@ func (d *decider) note(format string, args ...any) {
 }
 
 func (d *decider) emit(typ string, payload any) {
+	if resolved, ok := payload.(flagResolved); ok && typ == EvFlagResolved {
+		payload = d.linkRecommendation(resolved)
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		panic(err)
