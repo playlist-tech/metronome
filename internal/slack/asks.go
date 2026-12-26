@@ -151,9 +151,17 @@ func askMessage(board *url.URL, ask flow.SlackAsk) string {
 	if status != "" {
 		return fmt.Sprintf("%s\nMetronome: %s — %s (%s, %s ask %s)\n%s\n<%s|Open on the board>", status, askText(ask.Ref, 160), askText(ask.Title, 160), subject, ask.Ask, flag, askText(ask.Question, askPreviewSize), escapedLink)
 	}
-	return fmt.Sprintf("Metronome: %s — %s (%s, %s ask %s)\n%s%s\n%s <%s|Open on the board>",
-		askText(ask.Ref, 160), askText(ask.Title, 160), subject, ask.Ask, flag,
-		askText(ask.Question, askPreviewSize), advisory, hint, strings.ReplaceAll(link.String(), "&", "&amp;"))
+	format := "Metronome: %s — %s (%s, %s ask %s)\n%s%s\n%s <%s|Open on the board>"
+	args := []any{askText(ask.Ref, 160), askText(ask.Title, 160), subject, ask.Ask, flag,
+		askText(ask.Question, askPreviewSize), advisory, hint, strings.ReplaceAll(link.String(), "&", "&amp;")}
+	text := fmt.Sprintf(format, args...)
+	// Escaping can grow the advisory several-fold; a button-bearing post is one section block that Slack caps at
+	// 3000 characters, so keep the same bound approvalMessage uses.
+	if advisory != "" && len(text) > 2799 {
+		args[6] = "\nAdvisory recommendation — review on the board."
+		text = fmt.Sprintf(format, args...)
+	}
+	return text
 }
 
 func askKey(ask flow.SlackAsk) string {

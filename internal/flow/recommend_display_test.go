@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/store"
 )
 
 func (h *harness) shownAdvisory(flagID string) (*flow.AdvisoryRecommendation, string) {
@@ -209,6 +210,88 @@ func TestRecommendationShowModeHidesStaleAndReplacedRecommendations(t *testing.T
 		h.ok(h.eng.ResolveFlag(ctx(), "pat", "", flag, "sqlite"))
 		if rec, notification := h.shownAdvisory(flag); rec != nil || notification != "" {
 			t.Fatalf("a closed ask displayed its recommendation: %+v %q", rec, notification)
+		}
+	})
+}
+
+// reloadWithRecommendationChoice rewrites the logged recommendation's choice, as a log written while the ask still
+// offered that choice would hold it, and replays the log.
+func (h *harness) reloadWithRecommendationChoice(id, choice string) {
+	h.t.Helper()
+	events, err := h.store.Load(ctx())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	rewritten := false
+	for i := range events {
+		if events[i].Type != flow.EvRecommendationAttached {
+			continue
+		}
+		var data map[string]any
+		if err := json.Unmarshal(events[i].Data, &data); err != nil {
+			h.t.Fatal(err)
+		}
+		if data["id"] == id {
+			data["choice"], rewritten = choice, true
+			events[i].Data, _ = json.Marshal(data)
+		}
+	}
+	if !rewritten {
+		h.t.Fatalf("no recommendation %s in the log", id)
+	}
+	h.store = store.NewMemory()
+	if _, err := h.store.Append(ctx(), events); err != nil {
+		h.t.Fatal(err)
+	}
+	h.eng = h.reload()
+}
+
+func TestRecommendationShowModeHidesAChoiceTheAskNoLongerOffers(t *testing.T) {
+	t.Run("send-back on a plan that cannot be sent back", func(t *testing.T) {
+		h := newHarness(t, nil)
+		h.ok(h.eng.SyncBacklog(ctx(), "pat", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat", Slices: gateTestSlices}}))
+		h.ok(h.eng.StartPlan(ctx(), "pat", "", "default", "I1"))
+		flag := h.item("I1").ProposalFlag
+		h.recommendMode(flow.RecommendationShow)
+		h.ok(h.eng.AttachRecommendation(ctx(), "operator", "", flag, h.recommendation(flag, func(r *flow.RecommendationRequest) {
+			r.Choice, r.Reason = flow.RecommendationApprove, "the slices are small"
+		})))
+		if rec, notification := h.shownAdvisory(flag); rec == nil || rec.Choice != flow.RecommendationApprove || notification == "" {
+			t.Fatalf("a still-offered choice was not displayed: %+v %q", rec, notification)
+		}
+		h.reloadWithRecommendationChoice(flag+".r1", flow.RecommendationSendBack)
+		if _, err := h.eng.SendBackPlan(ctx(), "pat", "", "I1", "split it"); flow.CodeOf(err) != flow.CodeConflict {
+			t.Fatal("the plan could be sent back", err)
+		}
+		if rec := h.currentRecommendation(flag); rec != nil {
+			t.Fatalf("a choice the ask no longer offers is current: %+v", rec)
+		}
+		if rec, notification := h.shownAdvisory(flag); rec != nil || notification != "" {
+			t.Fatalf("a choice the ask no longer offers was displayed: %+v %q", rec, notification)
+		}
+		if surfaces := h.displaySurfaces(flag); strings.Contains(surfaces, "the slices are small") || strings.Contains(surfaces, "(not a decision)") {
+			t.Fatalf("a choice the ask no longer offers was displayed: %s", surfaces)
+		}
+		h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I1", nil))
+		if link := h.resolution(flag); link.Recommendation != "" || link.RecommendationDecision != "" {
+			t.Fatalf("the resolution linked a choice the ask no longer offers: %+v", link)
+		}
+		if len(h.loggedEvents(flow.EvRecommendationAttached)) != 1 {
+			t.Fatal("the recommendation left the log")
+		}
+	})
+	t.Run("send-back on a plan that can be sent back", func(t *testing.T) {
+		h := newHarness(t, nil)
+		flag := h.planApprovalAsk()
+		h.recommendMode(flow.RecommendationShow)
+		h.ok(h.eng.AttachRecommendation(ctx(), "operator", "", flag, h.recommendation(flag, choiceOf(flow.RecommendationSendBack))))
+		h.eng = h.reload()
+		if rec, notification := h.shownAdvisory(flag); rec == nil || rec.Choice != flow.RecommendationSendBack || notification == "" {
+			t.Fatalf("a still-offered send-back was not displayed: %+v %q", rec, notification)
+		}
+		h.ok(h.eng.SendBackPlan(ctx(), "pat", "", "I1", "too broad"))
+		if link := h.resolution(flag); link.Recommendation != flag+".r1" || link.RecommendationDecision != flow.RecommendationEqual {
+			t.Fatalf("%+v", link)
 		}
 	})
 }

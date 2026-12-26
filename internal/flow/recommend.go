@@ -358,6 +358,11 @@ func (s *State) recommendationStale(f *Flag, rec *Recommendation) bool {
 	if it := s.approvalAskItem(f); it != nil && it.ActionPlanRevision() != rec.ProposalRevision {
 		return true
 	}
+	// A choice the ask no longer offers, such as send-back on a plan proposal that has become its item's
+	// backlog-authored slices, would advise a decision the ask refuses.
+	if choices := s.askChoices(f); rec.Choice != "" && len(choices) > 0 && !slices.Contains(choices, rec.Choice) {
+		return true
+	}
 	return false
 }
 

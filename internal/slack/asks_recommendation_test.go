@@ -33,3 +33,31 @@ func TestAskMessageShowsTheAdvisoryLine(t *testing.T) {
 		t.Fatalf("approval = %q", got)
 	}
 }
+
+// Escaping grows a 400-rune advisory up to five-fold, so a button-bearing answer post would outgrow
+// Slack's 3000-character section block; the advisory line gives way to a short note instead.
+func TestAskMessageKeepsALongAdvisoryWithinTheSectionBlock(t *testing.T) {
+	board, _ := url.Parse("https://board.example.com")
+	ask := flow.SlackAsk{SlackAskSpan: flow.SlackAskSpan{FlagID: "F1"}, Op: flow.SlackAskPost, Action: "answer", ItemID: "I1", Ref: "acme/app#1",
+		Title: strings.Repeat("&", 150), Ask: flow.AskAnswer, Question: strings.Repeat("<", 239), Advisory: strings.Repeat("<>&", 200)}
+	without := ask
+	without.Advisory = ""
+	if base := askMessage(board, without); len(base) > 2799 {
+		t.Fatalf("fixture too long without an advisory: %d", len(base))
+	}
+	got := askMessage(board, ask)
+	if len(got) > 2799 {
+		t.Fatalf("message is %d bytes, over the section-block bound", len(got))
+	}
+	question := strings.Repeat("&lt;", 239)
+	if !strings.Contains(got, "\n"+question+"\nAdvisory recommendation — review on the board.\nAnswer with `metronome answer F1 \"your answer\"`.") {
+		t.Fatalf("got %q", got)
+	}
+	if strings.Contains(got, "&lt;&gt;&amp;") {
+		t.Fatalf("the oversized advisory text was kept: %q", got)
+	}
+	ask.Advisory = `Advisory recommendation from advisor (not a decision): answer "postgres". Reason: <the> service`
+	if got := askMessage(board, ask); !strings.Contains(got, "\n"+question+"\nAdvisory recommendation from advisor (not a decision): answer \"postgres\". Reason: &lt;the&gt; service\nAnswer with") {
+		t.Fatalf("a short advisory = %q", got)
+	}
+}
