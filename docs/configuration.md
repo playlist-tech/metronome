@@ -2177,7 +2177,8 @@ Every flag a `create` action creates files one held cleanup item in the Backlog 
 that off, unless the key already has a cleanup item that is not done or dropped. The item stays shelved until the
 flag is fully rolled out and `release.cleanup_soak` has passed. Fully rolled out is the earliest signal after the
 create: its planned release finishes its rollout, a `production` `read` reports `everyone` or `100%` (a later read of any other state resets the wait), or the owner
-or an instance operator says so with `POST /v1/items/ITEM/feature-flag-rolled-out`. `release.cleanup_to_top`
+or an instance operator says so with `metronome feature-flag rolled-out ITEM` (`POST /v1/items/ITEM/feature-flag-rolled-out`,
+or the `report_feature_flag_rolled_out` MCP tool under `--write` after the person confirms). `release.cleanup_to_top`
 puts it at the top of the Backlog when it becomes ready. If the work is dropped or its release abandoned first,
 the owner gets one ask: answer `clean up now` (the ask records `answerer` `item_owner`, so only the owner or an operator can answer it; anyone else is refused), or anything else to keep the flag and leave the item on hold. See
 SPEC.md, "feature_flag cleanup lifecycle".

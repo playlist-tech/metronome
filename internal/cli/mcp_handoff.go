@@ -55,6 +55,21 @@ func (s *mcpSession) handOff(ctx context.Context, req *mcp.CallToolRequest, inpu
 	return confirmedTool(s, "hand_off", prepareHandoff, commitHandoff)(ctx, req, input)
 }
 
+func (s *mcpSession) registerHandoffReads(server *mcp.Server, readOnly *mcp.ToolAnnotations) {
+	mcp.AddTool(server, &mcp.Tool{Name: "preview_take_back_handoff", Annotations: readOnly,
+		Description: "Read what take_back_handoff would restore for a handoff: each item to restore with its prior assignment (or unassigned) and the items it would skip. Writes nothing; needs a signed-in person, not a run token."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, input takeBackInput) (*mcp.CallToolResult, any, error) {
+			if strings.TrimSpace(input.HandoffID) == "" {
+				return s.fail(errors.New("handoff_id is required"))
+			}
+			var preview flow.TakeBackPreview
+			if err := s.app.client.Get(ctx, "/v1/handoffs/"+url.PathEscape(input.HandoffID)+"/take-back/preview", &preview); err != nil {
+				return s.fail(err)
+			}
+			return s.reply(preview)
+		})
+}
+
 func (s *mcpSession) takeBackHandoff(ctx context.Context, req *mcp.CallToolRequest, input takeBackInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(input.HandoffID) == "" {
 		return s.fail(errors.New("handoff_id is required"))

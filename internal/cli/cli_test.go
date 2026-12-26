@@ -713,10 +713,19 @@ func TestHandoffCommands(t *testing.T) {
 	if !strings.Contains(retry, "already recorded; nothing changed") {
 		t.Fatal(retry)
 	}
+	if out := e.OK("pat", "handoff", "take-back", "preview", "H1"); !strings.Contains(out, "would restore I1 (ACME-1) to unassigned") {
+		t.Fatal(out)
+	}
+	if out, code := e.Run("pat", "handoff", "take-back", "preview"); code != 2 || !strings.Contains(out, "requires a handoff ID") {
+		t.Fatal(code, out)
+	}
+	if out, code := e.Run("pat", "feature-flag", "rolled-out"); code != 2 || !strings.Contains(out, "usage: feature-flag rolled-out ITEM") {
+		t.Fatal(code, out)
+	}
 	if out := e.OK("pat", "handoff", "take-back", "H1"); !strings.Contains(out, "handoff H1") || !strings.Contains(out, "restored I1: unassigned") {
 		t.Fatal(out)
 	}
-	if !reflect.DeepEqual(paths, []string{"POST /v1/handoffs", "POST /v1/handoffs", "POST /v1/handoffs", "POST /v1/handoffs/H1/take-back"}) {
+	if !reflect.DeepEqual(paths, []string{"POST /v1/handoffs", "POST /v1/handoffs", "POST /v1/handoffs", "GET /v1/handoffs/H1/take-back/preview", "POST /v1/handoffs/H1/take-back"}) {
 		t.Fatal(paths)
 	}
 }

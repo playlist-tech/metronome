@@ -74,6 +74,7 @@ func TestMCPHeldRunRefusesEveryInboxWrite(t *testing.T) {
 	check(confirmedTool(session, "assign_runner", prepareAssignRunner, commitAssignment)(ctx, request, assignRunnerInput{}))
 	check(confirmedTool(session, "unassign_runner", prepareUnassignRunner, commitAssignment)(ctx, request, itemInput{}))
 	check(confirmedTool(session, "ask_question", prepareAskQuestion, commitAskQuestion)(ctx, request, askQuestionInput{}))
+	check(confirmedTool(session, "report_feature_flag_rolled_out", prepareFeatureFlagRolledOut, commitFeatureFlagRolledOut)(ctx, request, itemInput{ItemID: "I1"}))
 	check(confirmedTool(session, "create_planned_release", prepareCreatePlannedRelease, commitCreatePlannedRelease)(ctx, request, createPlannedReleaseInput{}))
 	check(confirmedTool(session, "join_planned_release", prepareJoinPlannedRelease, commitJoinPlannedRelease)(ctx, request, joinPlannedReleaseInput{}))
 	check(confirmedTool(session, "report_rollout_step", prepareReportRolloutStep, commitReportRolloutStep)(ctx, request, reportRolloutStepInput{}))

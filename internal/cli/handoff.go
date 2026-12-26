@@ -15,6 +15,12 @@ import (
 func (a *app) handoff(ctx context.Context, args []string) error {
 	path := "/v1/handoffs"
 	var body any
+	if len(args) > 0 && args[0] == "take-back" && len(args) > 1 && args[1] == "preview" {
+		if len(args) != 3 || args[2] == "" {
+			return usagef("handoff take-back preview requires a handoff ID")
+		}
+		return a.takeBackPreview(ctx, args[2])
+	}
 	if len(args) > 0 && args[0] == "take-back" {
 		if len(args) != 2 || args[1] == "" {
 			return usagef("handoff take-back requires a handoff ID")
@@ -90,6 +96,23 @@ func (a *app) handoff(ctx context.Context, args []string) error {
 	}
 	for _, note := range res.Notes {
 		fmt.Fprintln(a.out, "skipped "+note)
+	}
+	return nil
+}
+
+func (a *app) takeBackPreview(ctx context.Context, id string) error {
+	var preview flow.TakeBackPreview
+	if err := a.client.Get(ctx, "/v1/handoffs/"+url.PathEscape(id)+"/take-back/preview", &preview); err != nil {
+		return err
+	}
+	for _, item := range preview.Items {
+		fmt.Fprintf(a.out, "would restore %s (%s) to %s\n", item.ID, sourceMetadata(item.Ref), assignmentTarget(item.Restored))
+	}
+	for _, note := range preview.Notes {
+		fmt.Fprintln(a.out, "would skip "+note)
+	}
+	if len(preview.Items) == 0 {
+		fmt.Fprintln(a.out, "nothing to restore")
 	}
 	return nil
 }

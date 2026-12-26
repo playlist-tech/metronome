@@ -130,6 +130,8 @@ respectively, so the tracker can reject a stale confirmation. Assignment and ask
 `hand_off` and `take_back_handoff` use the signed-in `GET /v1/handoffs/preview` and
 `GET /v1/handoffs/{id}/take-back/preview` routes. They send the confirmed IDs as `expected`; the tracker
 rejects changed sets after housekeeping and binds conditioned handoff retries to the original request.
+The read-only `preview_take_back_handoff` returns the take-back preview without writing.
+`report_feature_flag_rolled_out` says a created flag's cleanup item is fully rolled out, after you confirm.
 An owner or named approver can send back a pending plan they did not propose (except backlog-authored plans).
 An owner can also send back an auto-approved plan that was not authored in the backlog, before any slice is
 claimed or has a PR and while no amend proposal is pending. A pending amend is approved or declined at its own
@@ -167,7 +169,8 @@ Use `metronome assign I1 --runner platform` to route an item's planning and slic
 `metronome dispatch --runner platform --assigned --remote -- ./submit.sh` takes only that pool's
 assignments and passes the assigner's identity to the remote adapter. See [assigned work](docs/runners.md#assigned-work).
 Use `metronome handoff --from laptop --to cloud` to move your work in one step, and `metronome handoff take-back H1`
-to restore its previous assignments. See [runner handoff](docs/runners.md#hand-off-to-another-runner).
+to restore its previous assignments. `metronome handoff take-back preview H1` shows what take-back would restore
+without writing. See [runner handoff](docs/runners.md#hand-off-to-another-runner).
 
 Use `metronome owner I1 sam` as the current owner with an active workstream role or an instance operator
 to change an item's owner. Workstream owners/operators can recover an item whose current owner has no role;

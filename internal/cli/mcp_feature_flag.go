@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/jystringfellow/metronome/internal/api"
@@ -62,6 +63,25 @@ func (s *mcpSession) registerFeatureFlag(server *mcp.Server, readOnly *mcp.ToolA
 	}
 	mcp.AddTool(server, confirmedWriteTool("set_feature_flag", "After the person confirms, set a workstream's feature_flag settings. Omitted fields keep their values; the same settings as `metronome workstream set --feature-flag`. Requires a workstream owner or operator."),
 		confirmedToolWithCLI(s, "set_feature_flag", setFeatureFlagCLI, prepareSetFeatureFlag, commitSetFeatureFlag))
+	mcp.AddTool(server, confirmedWriteTool("report_feature_flag_rolled_out", "After the person confirms, say that the flag Metronome created is fully rolled out, which starts the cleanup item's soak. Takes the cleanup item's ID. Requires the cleanup item's owner or an operator."),
+		confirmedTool(s, "report_feature_flag_rolled_out", prepareFeatureFlagRolledOut, commitFeatureFlagRolledOut))
+}
+
+type featureFlagRolledOutPin struct {
+	ItemID string
+}
+
+func prepareFeatureFlagRolledOut(ctx context.Context, client api.Client, _ string, input itemInput) (confirmation[featureFlagRolledOutPin], error) {
+	_, item, err := itemForConfirmation(ctx, client, input.ItemID)
+	if err != nil {
+		return confirmation[featureFlagRolledOutPin]{}, err
+	}
+	message := fmt.Sprintf("Say the feature flag behind cleanup item %s is fully rolled out?\nThe rollout is recorded with your name. The tracker refuses an item that is not a flag cleanup item and a cleanup item already recorded as rolled out.", itemDescription(item))
+	return confirmation[featureFlagRolledOutPin]{pin: featureFlagRolledOutPin{ItemID: item.ID}, message: message}, nil
+}
+
+func commitFeatureFlagRolledOut(ctx context.Context, client api.Client, _ string, pin featureFlagRolledOutPin, _, nonce string) (any, error) {
+	return postInboxAction(ctx, client, "/v1/items/"+url.PathEscape(pin.ItemID)+"/feature-flag-rolled-out", nonce, struct{}{}, "")
 }
 
 func prepareSetFeatureFlag(ctx context.Context, client api.Client, _ string, input setFeatureFlagInput) (confirmation[featureFlagPin], error) {
