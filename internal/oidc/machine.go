@@ -2,8 +2,10 @@ package oidc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -88,7 +90,7 @@ func (t Trust) AuthenticateBearer(ctx context.Context, raw string) (Identity, st
 	}
 	if v, ok := t.People[issuer]; ok {
 		verified, err := v.verify(ctx, parts, claims)
-		if err != nil && refusal != nil && !errors.Is(err, ErrUnavailable) {
+		if err != nil && refusal != nil && !errors.Is(err, ErrUnavailable) && !names(claims, v.Audience) {
 			return Identity{}, "", refusal
 		}
 		if err != nil {
@@ -101,4 +103,9 @@ func (t Trust) AuthenticateBearer(ctx context.Context, raw string) (Identity, st
 		return Identity{}, "", refusal
 	}
 	return Identity{}, "", errors.New("wrong issuer")
+}
+
+func names(claims Claims, audience string) bool {
+	var list []string
+	return claims.text("aud") == audience || json.Unmarshal(claims["aud"], &list) == nil && slices.Contains(list, audience)
 }

@@ -638,8 +638,9 @@ board sign-in never accepts one. A missing, invalid, expired, wrong-audience or 
 **2. Scope its claims.** `workstreams` lists the workstreams the machine works in, and `stages` the stages it
 may claim there: `refine`, `plan`, `execute`, `release` or `deploy`. The machine can run `metronome
 dispatch` or `metronome run` with its token in `METRONOME_TOKEN`, or call the claim routes directly. A claim
-or runner check-in for a workstream or stage outside its scope gets 403 and records no events; a claim
-without a workstream only considers work in its workstreams. Its writes are attributed to its runner
+or runner check-in for a workstream or stage outside its scope gets 403 and records no events. A check-in
+must name one of its workstreams, and a claim without a workstream only considers work in its workstreams.
+Retrying a claim with its original request ID returns a replacement run token, as it does for a person. Its writes are attributed to its runner
 identity, and the event feed records the verified issuer and subject alongside the actor, with the runner
 identity under `machine`. `GET /v1/whoami` reports the same.
 

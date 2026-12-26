@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -183,14 +184,13 @@ func (e *Engine) executeClaim(ctx context.Context, actor, requestID, workstream,
 			r := e.state.Runs[id]
 			ws := ""
 			if r != nil {
-				if it := e.state.Items[r.ItemID]; it != nil {
-					ws = it.Workstream
-				}
-				if sl := e.state.Slices[r.SliceID]; sl != nil {
-					ws = sl.Workstream
-				}
+				ws = runWorkstream(e.state, r)
 			}
-			if !canContribute(e.state, e.cfg, e.state.Workstreams[ws], actor) {
+			allowed := canContribute(e.state, e.cfg, e.state.Workstreams[ws], actor)
+			if machine := machineFrom(ctx); machine != "" {
+				allowed = machineActive(e.state, e.cfg, machine) && slices.Contains(e.cfg.Machines[machine].Workstreams, ws)
+			}
+			if !allowed {
 				return Result{}, fail(CodeForbidden, "claim replay requires a workstream collaborator, owner or operator")
 			}
 		}

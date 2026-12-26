@@ -85,6 +85,7 @@ func TestTrustMachineBearers(t *testing.T) {
 		{"machine from the sign-in issuer", "RS256", map[string]any{"iss": people.URL, "aud": "service-accounts", "exp": exp, "sub": "service-account-ci"}, "ci-runner", "ci-runner", ""},
 		{"person from the shared issuer", "RS256", map[string]any{"iss": people.URL, "aud": "metronome", "exp": exp, "sub": "service-account-ci", "preferred_username": "pat"}, "pat", "", ""},
 		{"untrusted subject from the shared issuer", "RS256", map[string]any{"iss": people.URL, "aud": "service-accounts", "exp": exp, "sub": "someone-else"}, "", "", "untrusted subject"},
+		{"expired person from the shared issuer", "RS256", map[string]any{"iss": people.URL, "aud": "metronome", "exp": time.Now().Add(-2 * time.Minute).Unix(), "sub": "pat-id", "preferred_username": "pat"}, "", "", "expired"},
 		{"wrong audience", "RS256", map[string]any{"iss": platform.URL, "aud": "metronome", "exp": exp, "sub": "repo:acme/app:x"}, "", "", "wrong audience"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

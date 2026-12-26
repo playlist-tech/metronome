@@ -120,6 +120,22 @@ func (f *machineFixture) claimPlan(token, workstream string, want int) flow.Resu
 	return res
 }
 
+func (f *machineFixture) claimPlanAs(token, workstream, requestID string, want int) flow.Result {
+	f.t.Helper()
+	body, _ := json.Marshal(api.PlanClaimRequest{RunnerID: "remote", Workstream: workstream})
+	req := httptest.NewRequest("POST", "/v1/plan/claims", strings.NewReader(string(body)))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set(api.HeaderRequestID, requestID)
+	rec := httptest.NewRecorder()
+	f.svc.ServeHTTP(rec, req)
+	if rec.Code != want {
+		f.t.Fatalf("claim %s: got %d, want %d: %s", requestID, rec.Code, want, rec.Body)
+	}
+	var res flow.Result
+	_ = json.Unmarshal(rec.Body.Bytes(), &res)
+	return res
+}
+
 func TestMachineTokenVerification(t *testing.T) {
 	f := newMachineFixture(t)
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -185,8 +201,9 @@ func TestMachineIdentityClaimsInScope(t *testing.T) {
 	f.do("POST", "/v1/runners/check-ins", `{"runner_id":"remote","workstream":"other","stage":"plan"}`, token, http.StatusForbidden)
 	f.do("POST", "/v1/plan/claims", `{"runner_id":"remote","item_id":"I1"}`, token, http.StatusForbidden)
 	f.do("POST", "/v1/runners/check-ins", `{"runner_id":"remote","workstream":"team","stage":"plan"}`, token, http.StatusOK)
+	f.do("POST", "/v1/runners/check-ins", `{"runner_id":"remote","stage":"plan"}`, token, http.StatusForbidden)
 
-	res := f.claimPlan(token, "", http.StatusOK)
+	res := f.claimPlanAs(token, "", "machine-claim", http.StatusOK)
 	claim, ok := flow.PlanClaimFrom(res)
 	if !ok || claim.ItemID != "I2" {
 		t.Fatalf("wildcard machine claim took work outside its scope: %+v", res)
@@ -213,6 +230,13 @@ func TestMachineIdentityClaimsInScope(t *testing.T) {
 		t.Fatal("event log missing the claim or holding a credential")
 	}
 
+	retried := f.claimPlanAs(token, "team", "machine-claim", http.StatusOK)
+	retry, _ := flow.PlanClaimFrom(retried)
+	if retry.RunID != claim.RunID || !strings.HasPrefix(retried.RunToken, flow.RunTokenPrefix+claim.RunID+"_") || retried.RunToken == res.RunToken {
+		t.Fatalf("retrying the claim did not replace its run token: %+v", retried)
+	}
+	f.do("POST", "/v1/runs/"+claim.RunID+"/heartbeat", `{}`, res.RunToken, http.StatusUnauthorized)
+	res = retried
 	f.do("POST", "/v1/runs/"+claim.RunID+"/heartbeat", `{}`, res.RunToken, http.StatusOK)
 	f.do("POST", "/v1/runs/"+claim.RunID+"/heartbeat", `{}`, token, http.StatusOK)
 	f.do("GET", "/v1/runs/"+claim.RunID+"/brief", "", res.RunToken, http.StatusOK)

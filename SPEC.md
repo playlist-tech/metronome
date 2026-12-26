@@ -4030,8 +4030,9 @@ which work it may take. The walkthrough is in [authentication](docs/authenticati
   verified issuer and subject, and the runner identity as `auth.machine`.
 - **Scope.** Each entry lists its workstreams and the stages it may claim (`refine`, `plan`, `execute`,
   `release`, `deploy`). The engine checks the scope in place of a workstream role, before housekeeping and
-  replay: a claim or check-in outside it is refused with 403 and zero events, and a claim without a
-  workstream only considers in-scope work. A machine claim returns a run token as a person's does; the run
+  replay: a claim or check-in outside it is refused with 403 and zero events, a check-in must name an
+  in-scope workstream, a claim without a workstream only considers in-scope work, and a claim retried with
+  its request ID is replayed against the machine's scope. A machine claim returns a run token as a person's does; the run
   token's capabilities are unchanged, and its callbacks need the machine to be active and the run to be in
   its workstreams in place of contribution. The machine's bearer may also report on runs it claimed.
 - **Named grants.** Besides claiming, an entry may grant `push_findings` (into named watcher sources) and

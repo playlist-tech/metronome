@@ -102,6 +102,11 @@ func (e *Engine) CheckIn(ctx context.Context, actor, requestID string, req Check
 	if DispatcherFrom(ctx) != nil || isLocalLoop(ctx) {
 		return Result{Events: []Event{}}, nil
 	}
+	if machineFrom(ctx) != "" && req.Workstream == "" {
+		ctx = withPermission(ctx, func(*State, string) error {
+			return fail(CodeForbidden, "a machine identity must check in to one of its workstreams")
+		})
+	}
 	ctx = e.requirePermission(withClaimStage(ctx, req.Stage), "claim", Subject{}, req.Workstream)
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		if req.Runner == "" || !ValidIdentity(req.Runner) {
