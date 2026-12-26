@@ -1902,7 +1902,7 @@ either, `next_work` explains how to set one. The flag wins over the environment.
 | `get_planned_release` | One planned release by `release_id`, such as `REL1` (`metronome release planned show`). Read-only. |
 | `list_collaborators` | Active collaborators in the explicit `workstream`, with owners' read visibility. Contribution and driver powers apply on that workstream in sign-in mode. |
 | `get_brief` | A run's brief, as `next --json` prints it. Read-only; never claims. |
-| `list_finished`, `get_cycle_times` | Finished items, or median cycle times per stage, as `metronome finished --json` and `metronome cycle-times --json` print them; optional `workstream`, `group` and `label` filters, plus `how` and `limit` or `start` and `end`. Read-only. |
+| `list_finished`, `get_cycle_times` | Finished items, or median cycle times per stage, as `metronome finished --json` and `metronome cycle-times --json` print them; optional `workstream`, `group` and `label` filters, plus `how` and `limit` or `start` and `end`. `list_finished` follows the route's `next` cursor through every page, as the CLI does, so `limit` sets only the size of each server page (100 by default) and never caps the list. Read-only. |
 | `get_workstream_readiness` | The explicit `workstream`'s readiness report, as `metronome workstream ready --json` prints it. Read-only. |
 | `list_owners`, `list_members`, `list_access_requests`, `list_sources` | The explicit `workstream`'s owners, legacy members, access requests you can see, or stored sources. Read-only. |
 | `get_my_settings` | Your own personal settings, as `metronome settings show` prints them. Needs a verified sign-in. Read-only. |

@@ -4788,7 +4788,8 @@ lists every route with its command, tool or reason, and a test fails when it fal
 Person-facing route tools. Every local stdio MCP session also exposes read-only tools that only GET:
 `list_finished`, `get_cycle_times`, `get_workstream_readiness`, `list_owners`, `list_members`,
 `list_access_requests`, `list_sources`, `get_my_settings`, `get_run`, `get_run_history`, `list_skills` and
-`list_unroutable_prs`, each returning what its route returns. With `metronome mcp --write`, a session also exposes
+`list_unroutable_prs`, each returning what its route returns, except that `list_finished` follows the finished
+route's `next` cursor through every page and returns the whole list, as `metronome finished --json` does. With `metronome mcp --write`, a session also exposes
 one confirmed write tool per remaining person-facing route: `set_workstream_limits`, `set_workstream_inherit`,
 `set_workstream_adopt_label`, `set_workstream_run_as`, `set_workstream_owner_on_claim`,
 `set_workstream_plan_auto_start`, `set_workstream_rank_confirm_above`, `set_workstream_refine_confirm_above`,

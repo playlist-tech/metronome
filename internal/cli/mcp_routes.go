@@ -105,7 +105,7 @@ type boardQueryInput struct {
 type finishedInput struct {
 	boardQueryInput
 	How   string `json:"how,omitempty" jsonschema:"all (default), merged, deployed, released or dropped"`
-	Limit int    `json:"limit,omitempty" jsonschema:"page size"`
+	Limit int    `json:"limit,omitempty" jsonschema:"size of each server page read while following every page, 1 to 100 (100 by default); it does not cap the result"`
 }
 
 type cycleTimesInput struct {
@@ -130,13 +130,22 @@ type runReadInput struct {
 type emptyInput struct{}
 
 func (s *mcpSession) registerRouteReads(server *mcp.Server, readOnly *mcp.ToolAnnotations) {
-	addRouteRead(s, server, readOnly, "list_finished", "List finished items (merged, deployed, released or dropped), newest first, as `metronome finished --json` prints them.",
-		func(in finishedInput) (string, error) {
-			limit := ""
+	mcp.AddTool(server, &mcp.Tool{Name: "list_finished", Description: "List every finished item (merged, deployed, released or dropped), newest first, following the route's next cursor through every page as `metronome finished --json` does and printing the same JSON.", Annotations: readOnly},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in finishedInput) (*mcp.CallToolResult, any, error) {
+			query := url.Values{"limit": {"100"}}
 			if in.Limit != 0 {
-				limit = strconv.Itoa(in.Limit)
+				query.Set("limit", strconv.Itoa(in.Limit))
 			}
-			return withQuery("/v1/board/finished", map[string]string{"workstream": in.Workstream, "group": in.Group, "label": in.Label, "how": in.How, "limit": limit}), nil
+			for key, value := range map[string]string{"workstream": in.Workstream, "group": in.Group, "label": in.Label, "how": in.How} {
+				if value != "" {
+					query.Set(key, value)
+				}
+			}
+			all, err := finishedAll(ctx, s.app.client, query)
+			if err != nil {
+				return s.fail(err)
+			}
+			return s.reply(all)
 		})
 	addRouteRead(s, server, readOnly, "get_cycle_times", "Read median cycle times per stage, as `metronome cycle-times --json` prints them.",
 		func(in cycleTimesInput) (string, error) {

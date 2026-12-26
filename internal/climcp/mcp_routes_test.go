@@ -344,3 +344,67 @@ func TestMCPRouteAccessDecisionConfirmation(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPListFinishedFollowsEveryPage(t *testing.T) {
+	env, engine := routeToolEnv(t)
+	ctx := t.Context()
+	refs := []flow.BacklogItem{
+		{Ref: "ACME-11", Title: "Dropped one", Owner: "pat"},
+		{Ref: "ACME-12", Title: "Dropped two", Owner: "pat"},
+		{Ref: "ACME-13", Title: "Dropped three", Owner: "pat"},
+	}
+	if _, err := engine.SyncBacklog(ctx, "pat", "", "default", refs); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	engine.View(func(st *flow.State) {
+		for id, item := range st.Items {
+			if strings.HasPrefix(item.Ref, "ACME-1") && item.Ref != "ACME-1" {
+				ids = append(ids, id)
+			}
+		}
+	})
+	if len(ids) != len(refs) {
+		t.Fatalf("seeded %d items, found %v", len(refs), ids)
+	}
+	for _, id := range ids {
+		if _, err := engine.StartPlan(ctx, "pat", "", "", id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := engine.DropPlan(ctx, "pat", "", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var recorded recordedRequests
+	recorded.record(env)
+	peer := clienv.StartMCP(t, env.Deps(), clienv.MCPArgs("pat")...)
+	var page struct {
+		Finished []struct {
+			Item struct {
+				Ref string `json:"ref"`
+			} `json:"item"`
+		} `json:"finished"`
+		Next string `json:"next"`
+	}
+	peer.OK("list_finished", map[string]any{"workstream": "default", "limit": 1}, &page)
+	var got []string
+	for _, entry := range page.Finished {
+		got = append(got, entry.Item.Ref)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"ACME-11", "ACME-12", "ACME-13"}) || page.Next != "" {
+		t.Fatalf("list_finished with one entry per server page returned %v (next %q), want every finished item", got, page.Next)
+	}
+	pages := 0
+	for _, request := range recorded.all() {
+		if request == http.MethodGet+" /v1/board/finished" {
+			pages++
+		}
+	}
+	if pages < len(refs) {
+		t.Fatalf("list_finished read %d server pages, want at least %d", pages, len(refs))
+	}
+	if code := peer.Close(); code != 0 {
+		t.Fatal(code, peer.Stderr.String())
+	}
+}
