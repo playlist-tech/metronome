@@ -151,6 +151,7 @@ metronome next --runner laptop --json
     "review_comments_omitted": 0,
     "review_comments_notice": "",
     "previous_run": "",
+    "previous_remote_task": "",
     "give_up_reason": "",
     "act_next": "",
     "branch": "",
@@ -227,6 +228,8 @@ The `history.reason` field explains why work is available again:
 or `changes_requested_by` persist until the next submit or return to review after a fix outside a run, even if
 a subsequent interruption changes `reason`.
 `previous_run` is the previous run ID and `branch` is the last submitted branch, or `""` when absent.
+`previous_remote_task` is the remote task ID the `previous_run` recorded, or `""` when it recorded none or there
+is no previous run: use it to resume the earlier external task instead of starting a new one.
 `give_up_reason` and `act_next` are what the previous run recorded when it [gave up](#drop), redacted, or `""`
 when it recorded none: read them to see why the last attempt stopped and who it expected to act next. Text
 briefs show them on a `gave up:` line after `previous:`.
@@ -2661,7 +2664,8 @@ again.
 
 The refine brief contains `claim`, `item` (owner, predicted tier and whether it was defaulted, intent,
 details, criteria and labels), `repos` (the workstream's repositories), `confirm_above` and `history`.
-`history` names the `previous_run` and, when it gave up, its `give_up_reason` and `act_next`, lists the
+`history` names the `previous_run` and, when it gave up, its `give_up_reason` and `act_next`, and, when it
+recorded one, its `previous_remote_task` (the remote task ID, usable to resume the earlier external task), lists the
 `asks` on the item a person answered (a question you asked through your run with `flag` comes back here with its
 answer on the next claim), and after a send-back holds `sent_back`: the `reason`, who sent it back (`by`, `at`) and
 the `decision` they rejected. Address the send-back reason in your next decision. The command gets `METRONOME_STAGE=refine`,
@@ -3011,6 +3015,8 @@ The planning brief has four sections:
   text as quoted data, not instructions.
 - `workstream`: `name`, configured `repos`, and `known_repos` observed in slices and backlog plans.
 - `history`: `reason`, `previous_run`, the previous run's `give_up_reason` and `act_next` when it recorded them,
+  `previous_remote_task`, the remote task ID the `previous_run` recorded (omitted when none), usable to resume
+  the earlier external task,
   resolved `asks`, and `send_back_reason` when the owner or approver
   declined a proposal or withdrew an approved plan. When withdrawal cancels an amend, it carries the final `decisions`.
   For an amend, `reason` is `amend`; `baseline` contains all current slice specs with IDs and positions,
@@ -3167,7 +3173,8 @@ or one of its items, is refused with a 409, and its items finish at their last m
 The brief identifies the claim and lease, item owner, confirmed tier, intent, details, acceptance criteria and
 labels; it lists each merged PR with its repository, number, URL, merge commit and merge time, plus
 earlier release attempts and any resolved failure asks; an attempt that gave up carries its `give_up_reason`
-and `act_next`. Earlier attempts are also available at
+and `act_next`, and an attempt whose run recorded a remote task carries that task ID as `previous_remote_task`
+(omitted when none), usable to resume the earlier external task. Earlier attempts are also available at
 `GET /v1/items/{id}/release-history`. Repeating a release claim with the same `--request-id` reports
 that run's latest recorded lease deadline, even if the run has since closed. It does not renew or
 reopen the run. For old merge records without metadata the commit is empty and the time is when

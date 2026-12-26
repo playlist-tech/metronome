@@ -186,6 +186,7 @@ type BriefHistory struct {
 	FailedHead           string               `json:"failed_head"`
 	ChangesRequestedBy   string               `json:"changes_requested_by"`
 	PreviousRun          string               `json:"previous_run"`
+	PreviousRemoteTask   string               `json:"previous_remote_task"`
 	GiveUpReason         string               `json:"give_up_reason"`
 	ActNext              string               `json:"act_next"`
 	Branch               string               `json:"branch"`
@@ -222,6 +223,7 @@ func newBriefHistory(snapshot flow.SliceHistory) BriefHistory {
 		FailedHead: snapshot.FailedHead, ChangesRequestedBy: snapshot.ChangesRequestedBy,
 		PreviousRun: snapshot.PreviousRun, Branch: snapshot.Branch, Asks: []BriefAsk{}, Handoff: snapshot.Handoff}
 	history.GiveUpReason, history.ActNext = flow.DisplayGiveUpReason(snapshot.GiveUpReason), snapshot.ActNext
+	history.PreviousRemoteTask = snapshot.PreviousRemoteTask
 	history.ReviewTrigger, history.ReworkBy = snapshot.ReviewTrigger, snapshot.ReworkBy
 	history.RunnerNotes = append([]flow.ReviewComment{}, snapshot.RunnerNotes...)
 	history.ReviewComments = append([]flow.ReviewComment{}, snapshot.ReviewComments...)

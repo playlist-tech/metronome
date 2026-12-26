@@ -832,13 +832,14 @@ func (d *decider) finishRelease(it *Item, runID, signoff, signoffLink string, ex
 }
 
 type ReleaseAttempt struct {
-	RunID             string      `json:"run_id"`
-	Runner            string      `json:"runner"`
-	ClaimedAt         time.Time   `json:"claimed_at"`
-	ClosedAt          time.Time   `json:"closed_at"`
-	FailureResolution *HistoryAsk `json:"failure_resolution,omitempty"`
-	GiveUpReason      string      `json:"give_up_reason,omitempty"`
-	ActNext           string      `json:"act_next,omitempty"`
+	RunID              string      `json:"run_id"`
+	Runner             string      `json:"runner"`
+	ClaimedAt          time.Time   `json:"claimed_at"`
+	ClosedAt           time.Time   `json:"closed_at"`
+	FailureResolution  *HistoryAsk `json:"failure_resolution,omitempty"`
+	GiveUpReason       string      `json:"give_up_reason,omitempty"`
+	ActNext            string      `json:"act_next,omitempty"`
+	PreviousRemoteTask string      `json:"previous_remote_task,omitempty"`
 	ReleaseReport
 }
 
@@ -869,6 +870,7 @@ func (s *State) releaseHistory(match func(*Run) bool) ReleaseHistory {
 		}
 		attempt := ReleaseAttempt{RunID: run.ID, Runner: run.RunnerID, ClaimedAt: run.StartedAt, ClosedAt: run.ClosedAt}
 		attempt.GiveUpReason, attempt.ActNext = s.giveUpOf(run.ID)
+		attempt.PreviousRemoteTask = s.remoteTaskOf(run.ID)
 		if run.ReleaseOutcome != nil {
 			attempt.ReleaseReport = run.ReleaseOutcome.ReleaseReport
 		}

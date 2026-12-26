@@ -127,3 +127,10 @@ func confirmedDispatcherTermination(ctx context.Context, run *Run, requested, al
 	}
 	return true
 }
+
+func (s *State) remoteTaskOf(runID string) string {
+	if r := s.Runs[runID]; r != nil && r.Closed {
+		return r.RemoteTask
+	}
+	return ""
+}

@@ -4403,7 +4403,13 @@ The next claim and the run's readers show them. An execution brief's `history` a
 a plan brief's `history` and `GET /v1/runs/{id}/plan-history`, and a refine brief's `history` carry the
 `previous_run`'s `give_up_reason` and `act_next`; each attempt in a release brief's `history` and in `GET
 /v1/items/{id}/release-history` carries its own. The execution brief always has both fields, `""` when the
-previous run recorded none; the other histories omit them then. MCP `get_item` lists, under `gave_up`, the latest
+previous run recorded none; the other histories omit them then. The same histories, with the same scoping,
+also carry `previous_remote_task`: the remote task ID the `previous_run` recorded through `POST
+/v1/runs/{id}/remote-task`, so a runner can resume that earlier external task. Each release attempt carries
+the remote task its own run recorded. The execution brief always has it, `""` when the previous run recorded no
+remote task or there is no previous run; the other histories omit it then. It carries only the recorded task ID,
+never the remote status command or any credential, and the run JSON still omits the remote task. It is
+information only and changes no resume, slot, hold or gate behaviour. MCP `get_item` lists, under `gave_up`, the latest
 run of the item's plan lineage and of each of its slices when that run recorded either field (`run_id`,
 `slice_id`, `stage`, `closed_reason`, `give_up_reason`, `act_next`). Text briefs print a `gave up:` line. Every
 one of these, the run JSON (`GET /v1/runs/{id}`, the board's run lists) and the `drop_streak` details pass
