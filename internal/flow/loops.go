@@ -529,6 +529,9 @@ func (e *Engine) manageChecked(ctx context.Context, actor, requestID, name strin
 	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
 		return Result{}, fail(CodeForbidden, "a run token cannot manage workstream loops")
 	}
+	if machineFrom(ctx) != "" {
+		return Result{}, fail(CodeForbidden, "a machine identity cannot manage workstreams")
+	}
 	ws := e.state.Workstreams[name]
 	if ws == nil {
 		return Result{}, errUnknown("workstream", name)

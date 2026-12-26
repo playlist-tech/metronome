@@ -570,7 +570,7 @@ func AuthFrom(ctx context.Context) *EventAuth {
 
 func VerifiedAuth(ctx context.Context) *EventAuth {
 	auth := AuthFrom(ctx)
-	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped || auth == nil || auth.RunToken != "" || auth.Issuer == "" || auth.Subject == "" {
+	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped || auth == nil || auth.RunToken != "" || auth.Machine != "" || auth.Issuer == "" || auth.Subject == "" {
 		return nil
 	}
 	return auth

@@ -4014,6 +4014,46 @@ the execution Revision across replay. They do not release recorded runs or resta
 dispatchers, and board links change immediately. Execution field changes follow the local restart or
 remote pending-drain rules above. File template edits take effect on service restart.
 
+### Remote execution platform identities
+
+A shared remote execution platform can take work from a hosted Metronome on its own identity, without a
+person's credentials. It proves who it is with a token its own identity system issues, and Metronome decides
+which work it may take. The walkthrough is in [authentication](docs/authentication.md#connect-a-remote-execution-platform).
+
+- **Trust.** With sign-in on, `auth.machines` lists trusted machine issuers. Each entry names an issuer URL,
+  an audience, a subject pattern (exact, with `*` matching any run of characters) and the runner identity
+  it maps to. Configuration and `config check` refuse a missing or blank field, an invalid issuer URL, a
+  pattern of only wildcards, a duplicate runner, a runner that is an operator or the instance actor, and,
+  when the machine issuer is the sign-in issuer, an audience equal to the people audience.
+- **Verification.** A machine token is verified by the same code as a person's bearer: RS256 or ES256
+  against the named issuer's keys, issuer, audience, expiry and `nbf` with 60 seconds of skew, hourly key
+  refresh and the rate-limited unknown-key refresh. Its subject must match exactly one entry's pattern.
+  Any other token is verified as a person's. Board sign-in never accepts a machine token.
+- **Mapping and attribution.** A verified machine token acts as its runner identity. Its events carry the
+  verified issuer and subject, and the runner identity as `auth.machine`.
+- **Scope.** Each entry lists its workstreams and the stages it may claim (`refine`, `plan`, `execute`,
+  `release`, `deploy`). The engine checks the scope in place of a workstream role, before housekeeping and
+  replay: a claim or check-in outside it is refused with 403 and zero events, a check-in must name an
+  in-scope workstream, a claim without a workstream only considers in-scope work, and a claim retried with
+  its request ID is replayed against the machine's scope. A machine claim returns a run token as a person's does; the run
+  token's capabilities are unchanged, and its callbacks need the machine to be active and the run to be in
+  its workstreams in place of contribution. The machine's bearer may also report on runs it claimed.
+- **Named grants.** Besides claiming, an entry may grant `push_findings` (into named watcher sources) and
+  `nudge_runs` (nudging the remote runs dispatched to its platform) in its workstreams. Routes authorize them
+  through one check, `Engine.CheckMachineGrant`, which refuses people, run tokens, revoked or unconfigured
+  machines, other workstreams, ungranted actions and unnamed sources.
+- **People-only actions.** The API admits a machine bearer only for reads, claim and check-in routes and run
+  callbacks; every other write is refused with 403 before the engine, and the engine refuses machine
+  contexts for every permission kind except in-scope claims and its own runs, and for workstream
+  management. A machine never answers asks, approves or sends back plans, merges, or changes owners,
+  settings, sources, dispatchers or loops.
+- **Revocation.** An operator revokes or restores a machine identity at runtime with `metronome machine
+  revoke|restore RUNNER` (`machine_revoked`, `machine_restored`). From the next request its bearer and the
+  run tokens of runs it claimed get 401, and the engine refuses its claims, grants and callbacks, with no
+  events and no change to claims or leases. Revocation replays across restarts.
+- **Fail closed.** Missing, invalid, expired, wrong-audience, untrusted-subject, revoked or out-of-scope
+  machine tokens are refused without changing state, and no token appears in responses, logs or events.
+
 ## 9. Context bundle and resolution
 
 Every runner receives the same bundle from one resolver, wherever work starts. The resolver is a context service, reached over MCP.

@@ -797,6 +797,7 @@ func (s *State) itemAskParksHeld(f *Flag) bool {
 }
 
 type State struct {
+	RevokedMachines   map[string]bool     `json:"-"`
 	SkillFailures     map[string]bool     `json:"-"`
 	Skills            map[string]SkillPin `json:"skills,omitempty"`
 	SkillsByReference map[string]bool     `json:"skills_by_reference,omitempty"`

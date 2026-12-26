@@ -10,7 +10,7 @@ func (d *decider) ownerDriver(it *Item, actor string, auth *EventAuth, granted, 
 	if ws.OwnerOnClaimSetting() != "driver" || !it.OwnerFromSource || it.OwnerDriven || actor == "" || !ValidIdentity(actor) || actor == it.Owner {
 		return "", false
 	}
-	if granted || (auth != nil && auth.RunToken != "") {
+	if granted || (auth != nil && (auth.RunToken != "" || auth.Machine != "")) {
 		return "", false
 	}
 	if d.cfg.SignIn {

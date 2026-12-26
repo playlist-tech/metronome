@@ -1487,7 +1487,7 @@ func (e *Engine) ClaimAssigned(ctx context.Context, actor, requestID, runnerID, 
 }
 
 func (e *Engine) claimSlice(ctx context.Context, actor, requestID, runnerID, workstream, sliceID string, assigned bool, githubLogin ...string) (Result, error) {
-	ctx = e.requirePermission(ctx, "claim", Subject{Kind: SubjectSlice, ID: sliceID}, workstream)
+	ctx = e.requirePermission(withClaimStage(ctx, StageExecute), "claim", Subject{Kind: SubjectSlice, ID: sliceID}, workstream)
 	login := ""
 	if len(githubLogin) > 0 {
 		login = githubLogin[0]

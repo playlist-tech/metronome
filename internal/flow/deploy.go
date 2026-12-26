@@ -451,7 +451,7 @@ func (d *decider) deployEligible(it *Item, req DeployClaimRequest) error {
 
 // ClaimDeploy hands a deploy watcher the build: every item of the workstream waiting to deploy, or the one named.
 func (e *Engine) ClaimDeploy(ctx context.Context, actor, requestID string, req DeployClaimRequest) (Result, error) {
-	ctx = e.requirePermission(ctx, "claim", Subject{Kind: SubjectItem, ID: req.Item}, req.Workstream)
+	ctx = e.requirePermission(withClaimStage(ctx, StageDeploy), "claim", Subject{Kind: SubjectItem, ID: req.Item}, req.Workstream)
 	return e.executeClaim(ctx, actor, requestID, req.Workstream, EvDeployClaimed, func(d *decider) error {
 		if req.Runner == "" {
 			return fail(CodeInvalid, "runner ID is required")

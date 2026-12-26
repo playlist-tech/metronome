@@ -62,6 +62,7 @@ const (
 		"next_work does not claim release runs, so no MCP session holds one"
 	whyDeploy          = "the deploy watcher claims and reports deploy runs for its registered watcher command; a person records a deploy with record_deploy"
 	whyPublisherCursor = "the cursor protocol metronome publish drives for an operator-registered publish command; advancing it by hand would skip or replay tracker transitions the command has not written"
+	whyMachineAdmin    = "instance-operator administration of trusted machine identities; revoking or restoring one changes which remote execution platform tokens the service accepts, and an agent session must not do that"
 	whySkillAdmin      = "instance-operator administration of the skill registry runners execute; the operator reviews the CLI's printed diff before pinning, and an agent session must not pin or re-pin runner code"
 )
 
@@ -218,6 +219,8 @@ func routeParityTable() []routeParity {
 		inLoop("POST /v1/runs/{id}/dispatch-tokens", whyLocal),
 		inLoop("POST /v1/runs/{id}/remote-task", whyLocal),
 		inLoop("GET "+ws+"/dispatchers/{dispatcher}/recoverable-runs", whyLocal),
+		cliOnly("POST /v1/machines/{runner}/revoke", "machine revoke", whyMachineAdmin),
+		cliOnly("POST /v1/machines/{runner}/restore", "machine restore", whyMachineAdmin),
 		cliOnly("POST /v1/tick", "tick", "an instance-operator maintenance trigger that expires leases and asks now; the server already ticks on its --tick schedule, and agent sessions are kept from forcing it"),
 		cliOnly("POST /v1/backlog/sync", "backlog sync", "a bulk import that reads a backlog file from the local disk; stored sources and the intake command keep the backlog in step"),
 		runnerRoute("POST /v1/backlog/intake", "intake", "the intake command posts the output of a source command it runs; named intake and watcher findings require an in-process source"),

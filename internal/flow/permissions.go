@@ -97,17 +97,14 @@ func canActOnRun(ctx context.Context, st *State, cfg Config, r *Run, actor strin
 	if scoped && grant.RunID != r.ID {
 		return false
 	}
+	if scoped && grant.Auth.Machine != "" {
+		return machineActive(st, cfg, grant.Auth.Machine) && claimedByMachine(r, grant.Auth.Machine) &&
+			slices.Contains(cfg.Machines[grant.Auth.Machine].Workstreams, runWorkstream(st, r))
+	}
 	if r.Dispatcher != nil && (scoped || isLocalLoop(ctx)) {
 		return true
 	}
-	workstream := ""
-	if it := st.Items[r.ItemID]; it != nil {
-		workstream = it.Workstream
-	}
-	if sl := st.Slices[r.SliceID]; sl != nil {
-		workstream = sl.Workstream
-	}
-	ws := st.Workstreams[workstream]
+	ws := st.Workstreams[runWorkstream(st, r)]
 	return canContribute(st, cfg, ws, actor) && (scoped || actor == r.Claimant || cfg.isOperator(actor) || (ws != nil && slices.Contains(ws.Owners, actor)))
 }
 
@@ -140,8 +137,8 @@ func (e *Engine) requirePermission(ctx context.Context, kind string, subject Sub
 		if scoped && kind != "run" && kind != "run-propose" {
 			return fail(CodeForbidden, "a run token cannot act here; requires a workstream role")
 		}
-		if !e.cfg.SignIn {
-			return nil
+		if scoped && grant.Auth.Machine != "" && !machineActive(st, e.cfg, grant.Auth.Machine) {
+			return fail(CodeForbidden, "machine identity %s is revoked or no longer configured", grant.Auth.Machine)
 		}
 		var it *Item
 		switch subject.Kind {
@@ -155,6 +152,12 @@ func (e *Engine) requirePermission(ctx context.Context, kind string, subject Sub
 				workstream = sl.Workstream
 				it = st.Items[sl.ItemID]
 			}
+		}
+		if machine := machineFrom(ctx); machine != "" {
+			return e.checkMachine(ctx, st, machine, kind, subject, workstream)
+		}
+		if !e.cfg.SignIn {
+			return nil
 		}
 		if kind == "manage" && workstream == "" {
 			workstream = DefaultWorkstream
@@ -244,6 +247,9 @@ func (e *Engine) TickRequestAs(ctx context.Context, actor, requestID string) (Re
 }
 
 func (d *decider) mayContribute(ctx context.Context, workstream string) bool {
+	if machine := machineFrom(ctx); machine != "" {
+		return machineActive(d.s, d.cfg, machine) && slices.Contains(d.cfg.Machines[machine].Workstreams, workstream)
+	}
 	return !d.cfg.SignIn || isLocalLoop(ctx) || canContribute(d.s, d.cfg, d.s.Workstreams[workstream], d.actor)
 }
 

@@ -37,6 +37,7 @@ type Auth struct {
 	TrustedProxies          []string        `json:"trusted_proxies,omitempty"`
 	BoardDurableSessions    bool            `json:"board_durable_sessions,omitempty"`
 	BoardSessionMaxLifetime json.RawMessage `json:"board_session_max_lifetime,omitempty"`
+	Machines                []Machine       `json:"machines,omitempty"`
 	boardSignInDuration     time.Duration
 	boardSessionLifetime    time.Duration
 	trustedProxyPrefixes    []netip.Prefix
@@ -221,6 +222,7 @@ func (a *Auth) Check(issues *validation.Issues) {
 	if a.BoardAutoSignIn && a.BoardClientID == "" && add("board_auto_sign_in", fmt.Errorf("auth board_auto_sign_in requires board_client_id")) {
 		return
 	}
+	a.checkMachines(issues)
 }
 
 func validateBoardOrigin(value string) error {

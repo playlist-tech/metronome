@@ -139,7 +139,7 @@ func (e *Engine) ClaimPlanAssigned(ctx context.Context, actor, requestID, runner
 }
 
 func (e *Engine) claimPlan(ctx context.Context, actor, requestID, runnerID, workstream, itemID string, assigned bool) (Result, error) {
-	ctx = e.requirePermission(ctx, "claim", Subject{Kind: SubjectItem, ID: itemID}, workstream)
+	ctx = e.requirePermission(withClaimStage(ctx, StagePlan), "claim", Subject{Kind: SubjectItem, ID: itemID}, workstream)
 	return e.executeClaim(ctx, actor, requestID, workstream, EvPlanClaimed, func(d *decider) error {
 		if runnerID == "" {
 			return fail(CodeInvalid, "runner ID is required")

@@ -544,6 +544,9 @@ for chart checks and image upgrades.
   `720h`, and requires `board_durable_sessions: true`. See
   [durable sessions](authentication.md#durable-sessions). `require_email_verified` (default `false`, instance-file only) rejects tokens
   that do not contain the literal boolean `email_verified: true`. See [authentication](authentication.md#board-sign-in).
+  `machines` (instance-file only) lists trusted machine token issuers for remote execution platforms, each
+  with `issuer`, `audience`, `subject`, `runner`, `workstreams`, optional `stages` and optional `grants`. See
+  [connecting a remote execution platform](authentication.md#connect-a-remote-execution-platform).
 - `board_url`: optional external URL to the board, including its path. Use HTTPS (HTTP only on loopback),
   with no query, fragment or user info. This is distinct from `auth.board_origin`, which enables sessions.
   Paired Azure publishers receive it as `METRONOME_BOARD_URL` for child board links.
