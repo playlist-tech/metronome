@@ -359,7 +359,9 @@ func (d *decider) approveAmend(it *Item, revision *int64, tier *int, overrides [
 	if err := d.validateAmend(it, amend.Patch); err != nil {
 		return err
 	}
+	d.askDecision = RecommendationApprove
 	d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, AskApprove, "amend approved")
+	d.askDecision = ""
 	for _, spec := range amend.Patch {
 		if spec.Replaces == 0 {
 			d.closeItemMergeAsks(it, "unapproved sibling appended")
@@ -383,7 +385,9 @@ func (d *decider) declineAmend(it *Item, revision *int64, reason string) error {
 	if !it.CanDeclineAmend(d.actor) || (d.cfg.SignIn && !canSendBackPlan(d.s, d.cfg, it, d.actor)) {
 		return fail(CodeForbidden, "only the owner or named approver who did not propose the amend by hand can decline it")
 	}
+	d.askDecision = RecommendationSendBack
 	d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, AskApprove, "amend declined")
+	d.askDecision = ""
 	d.emit(EvAmendDeclined, amendConfirmation{ItemID: it.ID, Revision: *revision, Reason: reason})
 	return nil
 }

@@ -1197,7 +1197,9 @@ func (d *decider) approvePlan(it *Item, tier int, revision int64, overrides []De
 	for i := range it.Proposal {
 		ids[i] = fmt.Sprintf("%s.%d", it.ID, i+1)
 	}
+	d.askDecision = RecommendationApprove
 	d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, "", "plan approved")
+	d.askDecision = ""
 	d.emit(EvPlanApproved, planApproved{ItemID: it.ID, ConfirmedTier: tier, SliceIDs: ids, Revision: revision, Overrides: overrides, RequestedTier: requestedTier})
 	d.approveProposedRelease(it, ids)
 	d.recordFeatureFlag(it)

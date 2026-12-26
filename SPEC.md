@@ -5759,3 +5759,48 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   reaches everyone and soaks. A planned release whose flag Metronome created files no second item, before or after
   the created flag's cleanup item is done.
 - The four cleanup events are forward-only; a log written before them replays unchanged.
+
+### Advisory recommendations on asks
+
+People answer most asks the way a prepared recommendation would have suggested, but a recommendation had nowhere to
+live outside the failed-deploy ask. An owner or active collaborator of an ask's workstream, or an instance operator,
+can now attach one advisory recommendation to an open ask (`POST /v1/flags/{id}/recommendation`,
+`metronome recommend`, MCP `attach_recommendation`). The attach uses the ask's workstream role check (`canContribute`
+on the workstream of the ask's subject), not the failed-deploy chooser's distinct-approver rule; a run token cannot
+attach. Agents propose and people decide: a recommendation is data for the person deciding, never a decision.
+
+- **Setting.** `recommendation.mode` is a per-workstream setting with `off` (default), `record` and `show`, resolved
+  from the workstream's own value, then `workstream_defaults.recommendation`, then the built-in value, and inherited
+  like `release.*`. With `off` an attach is refused, naming the setting, and nothing about the ask changes. With
+  `record` the recommendation is stored and exported through the event log and displayed nowhere. `show` is
+  accepted and recorded; displaying a current recommendation on the inbox, the board, the MCP inbox and notification
+  text, labelled as advisory with its source, is Open and is not part of this change, so `show` displays nothing yet.
+- **Content.** A recommendation names the ask, the criteria revision of its item or slice it was assessed against,
+  for a plan or amend approval ask also the plan or amend revision, and the owner it was prepared for, which must all
+  be current. It carries exactly one of a choice the ask offers, a free-text answer (for an ask with no fixed
+  choices) or an explicit abstention, plus a reason, an optional confidence from 0 to 1, the advisor's name and run
+  reference, and an optional opaque integrity document stored and returned verbatim without interpretation. An
+  abstention carries no choice or answer, a reason and up to 10 missing facts. Fixed choices are the failed-deploy and
+  failed-release choices the ask offers now; a plan or amend approval ask, which lists no choices, offers `approve`
+  and `send-back`.
+- **Limits.** `reason` and `answer` at most 2000 characters, `advisor` 200 (one line), `run_ref` 500 (one line), each
+  missing fact 200, `integrity` 16384 bytes; no control characters other than newline and tab (and carriage return in
+  `integrity`); nothing that holds a run credential. Each refusal names why, and an attach to a closed or timed-out
+  ask, or with an owner or revision that is not current, is refused as a conflict.
+- **Advisory only.** An ask with a recommendation offers the same choices, defaults, gates and timeouts as without
+  one, and is raised and notified at the same time. Nothing accepts a recommendation automatically.
+- **Current and stale.** One recommendation is current per ask; a newer one replaces it. The ask-basis staleness
+  that closes parked asks (a criteria revision on the subject or a plan change on its item) also marks the current
+  recommendation stale, as does an owner change on the ask or a new plan or amend revision for an approval ask. A
+  stale or replaced recommendation is displayed nowhere and remains in the event log.
+- **Resolution link.** `flag_resolved` for an ask with a current recommendation records `recommendation` (its id),
+  `recommendation_display` (the setting in effect) and `recommendation_decision`: `equal` or `differs` for fixed
+  choices (the answer's choice, a plain failed-deploy or failed-release answer counting as `run-again`; for plan and
+  amend approvals the approve or send-back decision, a plan decline counting as send-back), `not_compared` for a
+  free-text answer, `abstained` for a current abstention, and `no_decision` when the ask closes by withdrawal,
+  closure or an automatic approval without a person's decision. A timed-out ask records `flag_timed_out`, which
+  carries no link.
+- **Events.** `workstream_recommendation_set` and `recommendation_attached` are forward-only; a log written before
+  them replays unchanged, and the new `flag_resolved` fields are written only when a current recommendation exists.
+  A request-ID retry of an attach returns the original result, and `GET /v1/events` returns the events so an export
+  can join recommendations to decisions.

@@ -373,7 +373,9 @@ func (d *decider) declinePendingPlan(it *Item, reason string, revision, criteria
 	if it.PlanRunID != "" {
 		d.emit(EvRunClosed, runClosed{RunID: it.PlanRunID, Reason: CloseSuperseded})
 	}
+	d.askDecision = RecommendationSendBack
 	d.closeOpenFlags(Subject{Kind: SubjectItem, ID: it.ID}, AskApprove, "closed: the plan was declined")
+	d.askDecision = ""
 	d.emit(EvPlanDeclined, planDeclined{ItemID: it.ID, Reason: reason, Revision: revision, CriteriaRevision: criteriaRevision, Criteria: criteria})
 	d.emitSendBackCriteria(change)
 	return nil

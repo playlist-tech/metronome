@@ -272,11 +272,14 @@ const (
 )
 
 type flagResolved struct {
-	*SlackDecisionAudit `json:",omitempty"`
-	Owner               string         `json:"owner,omitempty"`
-	FlagID              string         `json:"flag_id"`
-	Answer              string         `json:"answer"`
-	Resolution          flagResolution `json:"resolution,omitempty"`
+	*SlackDecisionAudit    `json:",omitempty"`
+	Owner                  string         `json:"owner,omitempty"`
+	FlagID                 string         `json:"flag_id"`
+	Answer                 string         `json:"answer"`
+	Resolution             flagResolution `json:"resolution,omitempty"`
+	Recommendation         string         `json:"recommendation,omitempty"`
+	RecommendationDisplay  string         `json:"recommendation_display,omitempty"`
+	RecommendationDecision string         `json:"recommendation_decision,omitempty"`
 }
 
 type flagRef struct {
@@ -490,6 +493,8 @@ func (s *State) apply(e Event) error {
 		return s.applyWatchNotify(e)
 	case EvWorkstreamFlowHealthSet:
 		return s.applyFlowHealth(e)
+	case EvWorkstreamRecommendationSet, EvRecommendationAttached:
+		return s.applyRecommendation(e)
 	case EvWorkstreamBranchCheckSet, EvSubmittedBranchMissingSeen, EvSubmittedBranchMissingRaised, EvSubmittedBranchMissingCleared, EvSubmittedBranchMissingSentBack:
 		return s.applySubmittedBranch(e)
 	case EvFlowFindingsHeld:

@@ -1684,6 +1684,105 @@ out keeps its current value. `metronome workstream set NAME --inherit branch_che
 returns the fields to the defaults. `workstream list --json` reports the effective `branch_check` object and each
 field's source in `sources`. Turning the check off clears any open ask on the next tick.
 
+## Advisory recommendations
+
+An owner or active collaborator of an ask's workstream, or an instance operator, can attach one advisory
+recommendation to an open ask. The recommendation is data for the person deciding: the ask keeps every choice,
+default, gate and timeout it has without one, it is raised and notified at the same time, and nothing accepts a
+recommendation automatically. A run token cannot attach one.
+
+The workstream setting `recommendation.mode` decides whether asks take a recommendation:
+
+- `off` (the default): an attach is refused, naming the setting, and nothing about the ask changes.
+- `record`: the recommendation is stored and exported through the event log, and shown nowhere: not in the inbox,
+  the board, the MCP inbox or the ask's notification text.
+- `show`: accepted and recorded like `record`. Displaying the current recommendation on those surfaces is not part
+  of this release, so for now `show` displays nothing either; the resolution records `show` as the setting in effect.
+
+`recommendation.mode` resolves from the workstream's own value, then `workstream_defaults.recommendation`, then the
+built-in `off`:
+
+```json
+{"version": 1, "workstream_defaults": {"recommendation": {"mode": "record"}}}
+```
+
+```sh
+metronome workstream set NAME --recommendation record
+```
+
+`--recommendation` does not combine with other settings. Over HTTP, post `{"mode": "record"}` to
+`POST /v1/workstreams/{name}/recommendation`; MCP has `set_workstream_recommendation`.
+`metronome workstream set NAME --inherit recommendation.mode` returns it to the default, and `workstream list --json`
+reports the effective `recommendation` object and its source in `sources`.
+
+### Attaching a recommendation
+
+```sh
+metronome recommend F7 --owner pat --criteria-revision 3 --choice approve --proposal-revision 41 \
+  --reason "the plan covers every criterion" --advisor plan-reviewer --run-ref run-1234 --confidence 0.8
+metronome recommend F9 --owner pat --criteria-revision 0 --answer "use the existing index" \
+  --reason "the table is small" --advisor schema-advisor
+metronome recommend F9 --owner pat --criteria-revision 0 --abstain --missing-fact "expected row count" \
+  --reason "cannot judge the cost" --advisor schema-advisor
+```
+
+Over HTTP, post the same fields to `POST /v1/flags/{id}/recommendation`:
+
+| Field | Meaning |
+|---|---|
+| `owner` | required: the ask's current owner, whom the recommendation was prepared for |
+| `criteria_revision` | required: the criteria revision of the ask's item, or of its slice for a slice ask, that was assessed (`criteria_revision` in the board's item or slice) |
+| `proposal_revision` | plan and amend approval asks only: the plan or amend revision that was assessed (`proposal_revision`, or the pending amend's `revision`); omit it on any other ask |
+| `choice` | one of the choices the ask offers |
+| `answer` | a free-text answer, for an ask that offers no fixed choices |
+| `abstain` | `true` to recommend nothing |
+| `missing_facts` | with `abstain` only: up to 10 short facts the advisor lacked |
+| `reason` | required: why |
+| `confidence` | optional, from 0 to 1 |
+| `advisor` | required: the advisor's name |
+| `run_ref` | optional: the advisor's run reference |
+| `integrity` | optional: an opaque document Metronome stores and returns verbatim without reading it |
+
+A recommendation carries exactly one of `choice`, `answer` and `abstain`. The choices an ask offers are the
+failed-deploy choices (`run-again`, `fix-forward`, `revert`, `deploy-done`, `drop`, without `run-again` once it is
+withdrawn), the failed-release choices (`run-again`, `fix-forward`, `release-done`, `drop`; a slice's failed release
+has no `fix-forward`), and for a plan or amend approval ask, which lists no choices, `approve` and `send-back`.
+Any other ask offers no fixed choices and takes an `answer` or an abstention. The MCP write tool
+`attach_recommendation` (under `metronome mcp --write`) takes the same fields with `ask_id` and asks the person to
+confirm first. A request-ID retry returns the original result.
+
+An attach is refused, with the reason, for an ask that is closed or timed out, an `owner` or revision that is not
+the ask's current one, a choice the ask does not offer, an actor without a role in the ask's workstream, and text
+that breaks the limits: `reason` and `answer` at most 2000 characters, `advisor` at most 200, `run_ref` at most 500,
+each missing fact at most 200, `integrity` at most 16384 bytes, no control characters other than newline and tab
+(and carriage return in `integrity`), `advisor` and `run_ref` on one line, and nothing that holds a run credential.
+
+### Current and stale recommendations
+
+An ask has at most one current recommendation. A newer attach replaces it, and the `recommendation_attached` event
+names the one it `replaces`. The current recommendation goes stale, and stays stale, when the ask's owner changes,
+the criteria of its item or slice are revised, the item's plan changes, or a plan or amend approval ask's plan
+revision moves on. A stale or replaced recommendation is displayed nowhere and stays in the event log; attach a new
+one against the current owner and revision.
+
+### Resolution link
+
+When an ask with a current recommendation resolves, its `flag_resolved` event also records:
+
+- `recommendation`: the current recommendation's id (`F7.r2` is the second attached to `F7`);
+- `recommendation_display`: the workstream's `recommendation.mode` at that moment;
+- `recommendation_decision`: how the person's decision compared:
+  - `equal` or `differs` for an ask with fixed choices, comparing the choice taken with the recommended choice; a
+    plain answer to a failed-deploy or failed-release ask is `run-again`; for a plan or amend approval, approving is
+    `approve` and declining or sending back (a plan decline included) is `send-back`;
+  - `not_compared` for a free-text answer;
+  - `abstained` when the current recommendation is an abstention and a person decided;
+  - `no_decision` when the ask closes without a person's decision, such as a withdrawal, a superseded plan, a
+    closure by Metronome or an automatic plan-gate approval.
+
+An ask that times out records `flag_timed_out`, which carries no link: it had no decision. `GET /v1/events` returns
+both events, so an export can join recommendations to decisions by the ask's `flag_id`.
+
 ## Flow health
 
 `serve` runs a built-in `flow-health NAME` loop, of kind `flow_health`, every minute for each workstream in the

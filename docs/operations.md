@@ -447,6 +447,16 @@ backup and upgrade standby readers before upgrading the writer. To keep the chec
 boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older binary, losing
 subsequent writes.
 
+`workstream_recommendation_set` and `recommendation_attached` are also forward-only: an older binary fails replay
+with an "unknown event type" error once a workstream sets `recommendation.mode` or an
+[advisory recommendation](configuration.md#advisory-recommendations) is attached to an ask, and an older standby
+reader cannot take over a log containing either. Nothing writes them while `recommendation.mode` is `off`, the
+default, so a log written before them replays unchanged. A `flag_resolved` event that carries `recommendation`,
+`recommendation_display` and `recommendation_decision` replays on an older binary without them, with no error or
+warning; they are written only when the ask had a current recommendation. Take a backup and upgrade standby readers
+before setting `recommendation.mode` to `record` or `show`. To roll back across that event boundary, stop the
+upgraded service and restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
+
 `checks_incomplete_raised` and `checks_incomplete_cleared` are also forward-only: an older binary fails replay
 with an "unknown event type" error once either is recorded, and an older standby reader cannot take over a log
 containing them. They are written in normal operation, with no opt-in, whenever a check provider's report of a

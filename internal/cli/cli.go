@@ -126,6 +126,8 @@ Workstreams:
         set the stage_age check's threshold for one stage (off by default); see docs/configuration.md#flow-health
   workstream set NAME --branch-check on|off --branch-check-grace DURATION
         turn the submitted-branch check on or off (default on) and set how long a submitted branch may be missing from the slice's repository before the item owner is asked (default 15m); see docs/configuration.md#submitted-branch-check
+  workstream set NAME --recommendation off|record|show
+        choose whether asks take an advisory recommendation: off (default) refuses one, record stores it without showing it; see docs/configuration.md#advisory-recommendations
   workstream set NAME --repos OWNER/NAME,... set or clear planning repositories
   workstream set NAME --groups NAME,...      set or clear workstream groups
   workstream set NAME --stages STAGE,... [--stage-skips "STAGE:max_tier=N,label=NAME,criteria=present|none;..."]
@@ -289,6 +291,9 @@ People:
   handoff take-back preview H     show what take-back H would restore, without writing
   owner ITEM WHO                  change an item's owner (current owner or instance operator); open asks to the old owner move
   answer [--choice CHOICE] FLAG TEXT   answer an ask; inbox shows who may answer it, and a refusal names them
+  recommend FLAG --owner LOGIN --criteria-revision N [--proposal-revision N] (--choice CHOICE | --answer TEXT | --abstain [--missing-fact TEXT ...])
+            --reason TEXT --advisor NAME [--run-ref REF] [--confidence 0..1] [--integrity-file PATH]
+                                attach an advisory recommendation to an open ask; it never decides the ask; see docs/configuration.md#advisory-recommendations
                                 CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
                                 CHOICE (failed-deploy asks): run-again, fix-forward, revert, deploy-done, drop
                                 revert adds one slice that reverts the item's merged pull requests
@@ -740,6 +745,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.drop(ctx, args)
 	case "answer":
 		return a.answer(ctx, args)
+	case "recommend":
+		return a.recommend(ctx, args)
 	case "proposal":
 		return a.proposal(ctx, args)
 	case "settings":
@@ -2463,6 +2470,54 @@ func (a *app) answer(ctx context.Context, args []string) error {
 	return a.post(ctx, "/v1/flags/"+escapePathSegment(rest[0])+"/resolve", api.AnswerRequest{Answer: rest[1], Choice: *choice})
 }
 
+func (a *app) recommend(ctx context.Context, args []string) error {
+	const usage = "usage: recommend FLAG --owner LOGIN --criteria-revision N [--proposal-revision N] (--choice CHOICE | --answer TEXT | --abstain [--missing-fact TEXT ...]) --reason TEXT --advisor NAME [--run-ref REF] [--confidence 0..1] [--integrity-file PATH]"
+	fs := newFlags("recommend")
+	var req flow.RecommendationRequest
+	fs.StringVar(&req.Owner, "owner", "", "")
+	fs.Int64Var(&req.CriteriaRevision, "criteria-revision", 0, "")
+	fs.Int64Var(&req.ProposalRevision, "proposal-revision", 0, "")
+	fs.StringVar(&req.Choice, "choice", "", "")
+	fs.StringVar(&req.Answer, "answer", "", "")
+	fs.BoolVar(&req.Abstain, "abstain", false, "")
+	fs.Func("missing-fact", "", func(value string) error {
+		req.MissingFacts = append(req.MissingFacts, value)
+		return nil
+	})
+	fs.StringVar(&req.Reason, "reason", "", "")
+	fs.StringVar(&req.Advisor, "advisor", "", "")
+	fs.StringVar(&req.RunRef, "run-ref", "", "")
+	fs.Func("confidence", "", func(value string) error {
+		confidence, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			return fmt.Errorf("confidence must be a number from 0 to 1")
+		}
+		req.Confidence = &confidence
+		return nil
+	})
+	integrity := fs.String("integrity-file", "", "")
+	if err := parse(fs, args, 1); err != nil {
+		return usagef("%s", usage)
+	}
+	if !setFlag(fs, "owner") || !setFlag(fs, "criteria-revision") {
+		return usagef("%s", usage)
+	}
+	if *integrity != "" {
+		data, err := os.ReadFile(*integrity)
+		if err != nil {
+			return err
+		}
+		req.Integrity = string(data)
+	}
+	return a.post(ctx, "/v1/flags/"+escapePathSegment(fs.Arg(0))+"/recommendation", req)
+}
+
+func setFlag(fs *flag.FlagSet, name string) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) { set = set || f.Name == name })
+	return set
+}
+
 func choiceAfterFlag(args []string) (string, []string, bool) {
 	switch {
 	case args[0] == "-choice" || args[0] == "--choice":
@@ -2919,6 +2974,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	var notifyTargets []flow.NotifyTarget
 	var flowHealth flow.PartialFlowHealth
 	var branchCheck flow.PartialBranchCheck
+	var recommendation flow.PartialRecommendationSettings
 	noNotify := new(bool)
 	var settings flow.PartialReviewSettings
 	var merge flow.PartialMergeSettings
@@ -2988,6 +3044,10 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		})
 		fs.Func("branch-check-grace", "", func(value string) error {
 			branchCheck.Grace = &value
+			return nil
+		})
+		fs.Func("recommendation", "", func(value string) error {
+			recommendation.Mode = &value
 			return nil
 		})
 		repos = fs.String("repos", "", "")
@@ -3073,6 +3133,12 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 				branchCheckFlags++
 			}
 		})
+		if recommendation.Mode != nil {
+			if fs.NFlag() != 1 {
+				return usagef("--recommendation cannot be combined with other settings")
+			}
+			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/recommendation", recommendation)
+		}
 		if branchCheckFlags > 0 {
 			if fs.NFlag() != branchCheckFlags {
 				return usagef("--branch-check and --branch-check-grace cannot be combined with other settings")

@@ -58,15 +58,16 @@ func (cfg Config) ReminderConfig() flow.ReminderConfig {
 }
 
 type WorkstreamDefaults struct {
-	Review      *ReviewConfig                    `json:"review"`
-	Merge       *flow.PartialMergeSettings       `json:"merge"`
-	Release     *flow.PartialReleaseSettings     `json:"release"`
-	PlanGate    *flow.PlanGate                   `json:"plan_gate"`
-	Limits      flow.PartialLimits               `json:"limits"`
-	Reminders   *flow.PartialReminders           `json:"reminders"`
-	FlowHealth  *flow.PartialFlowHealth          `json:"flow_health"`
-	FeatureFlag *flow.PartialFeatureFlagSettings `json:"feature_flag"`
-	BranchCheck *flow.PartialBranchCheck         `json:"branch_check"`
+	Review         *ReviewConfig                       `json:"review"`
+	Merge          *flow.PartialMergeSettings          `json:"merge"`
+	Release        *flow.PartialReleaseSettings        `json:"release"`
+	PlanGate       *flow.PlanGate                      `json:"plan_gate"`
+	Limits         flow.PartialLimits                  `json:"limits"`
+	Reminders      *flow.PartialReminders              `json:"reminders"`
+	FlowHealth     *flow.PartialFlowHealth             `json:"flow_health"`
+	FeatureFlag    *flow.PartialFeatureFlagSettings    `json:"feature_flag"`
+	BranchCheck    *flow.PartialBranchCheck            `json:"branch_check"`
+	Recommendation *flow.PartialRecommendationSettings `json:"recommendation"`
 }
 
 func (defaults *WorkstreamDefaults) UnmarshalJSON(data []byte) error {
@@ -99,6 +100,9 @@ func (defaults *WorkstreamDefaults) Flow() (flow.WorkstreamDefaults, error) {
 	if defaults.BranchCheck != nil {
 		settings.BranchCheck = *defaults.BranchCheck
 	}
+	if defaults.Recommendation != nil {
+		settings.Recommendation = *defaults.Recommendation
+	}
 	if defaults.FeatureFlag != nil {
 		settings.FeatureFlag = *defaults.FeatureFlag
 	}
@@ -128,6 +132,9 @@ func (defaults *WorkstreamDefaults) canonical() (*WorkstreamDefaults, error) {
 	}
 	if defaults.BranchCheck != nil {
 		result.BranchCheck = &settings.BranchCheck
+	}
+	if defaults.Recommendation != nil {
+		result.Recommendation = &settings.Recommendation
 	}
 	if defaults.FeatureFlag != nil {
 		result.FeatureFlag = &settings.FeatureFlag
@@ -568,6 +575,9 @@ func (defaults *WorkstreamDefaults) check(issues *validation.Issues) {
 		}
 		if defaults.BranchCheck != nil {
 			settings.BranchCheck = *defaults.BranchCheck
+		}
+		if defaults.Recommendation != nil {
+			settings.Recommendation = *defaults.Recommendation
 		}
 		if defaults.FeatureFlag != nil {
 			settings.FeatureFlag = *defaults.FeatureFlag

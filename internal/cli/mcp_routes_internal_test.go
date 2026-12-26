@@ -85,7 +85,7 @@ func TestMCPHeldRunRefusesEveryRouteWrite(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(tools.Tools) != 49 {
+			if len(tools.Tools) != 50 {
 				t.Fatalf("registered %d route write tools", len(tools.Tools))
 			}
 			for _, tool := range tools.Tools {

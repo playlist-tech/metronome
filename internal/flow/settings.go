@@ -12,14 +12,15 @@ import (
 )
 
 type WorkstreamDefaults struct {
-	Review      PartialReviewSettings
-	Merge       PartialMergeSettings
-	Release     PartialReleaseSettings
-	PlanGate    *PlanGate
-	Limits      PartialLimits
-	FlowHealth  PartialFlowHealth
-	BranchCheck PartialBranchCheck
-	FeatureFlag PartialFeatureFlagSettings
+	Review         PartialReviewSettings
+	Merge          PartialMergeSettings
+	Release        PartialReleaseSettings
+	PlanGate       *PlanGate
+	Limits         PartialLimits
+	FlowHealth     PartialFlowHealth
+	BranchCheck    PartialBranchCheck
+	FeatureFlag    PartialFeatureFlagSettings
+	Recommendation PartialRecommendationSettings
 }
 
 func (d WorkstreamDefaults) Canonical() (WorkstreamDefaults, error) {
@@ -58,6 +59,9 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 	if path, err := d.BranchCheck.Check(); issues.Add(path, err) {
 		return WorkstreamDefaults{}
 	}
+	if path, err := d.Recommendation.Check(); issues.Add(path, err) {
+		return WorkstreamDefaults{}
+	}
 	featureFlag := resolveSettings(featureFlagFields, defaultFeatureFlagSettings, d.FeatureFlag)
 	path, err := d.FeatureFlag.Check()
 	if err == nil {
@@ -86,14 +90,15 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 		return WorkstreamDefaults{}
 	}
 	return WorkstreamDefaults{
-		Review:      selectSettings(reviewFields, d.Review, review),
-		Merge:       selectSettings(mergeFields, d.Merge, merge),
-		Release:     selectSettings(releaseFields, d.Release, resolveSettings(releaseFields, defaultReleaseSettings, d.Release)),
-		PlanGate:    gate,
-		Limits:      selectSettings(limitFields, d.Limits, limits),
-		FlowHealth:  selectSettings(flowHealthFields, flowHealth, resolveSettings(flowHealthFields, defaultFlowHealthSettings, flowHealth)),
-		BranchCheck: selectSettings(branchCheckFields, d.BranchCheck, resolveSettings(branchCheckFields, defaultBranchCheckSettings, d.BranchCheck)),
-		FeatureFlag: selectSettings(featureFlagFields, d.FeatureFlag, featureFlag),
+		Review:         selectSettings(reviewFields, d.Review, review),
+		Merge:          selectSettings(mergeFields, d.Merge, merge),
+		Release:        selectSettings(releaseFields, d.Release, resolveSettings(releaseFields, defaultReleaseSettings, d.Release)),
+		PlanGate:       gate,
+		Limits:         selectSettings(limitFields, d.Limits, limits),
+		FlowHealth:     selectSettings(flowHealthFields, flowHealth, resolveSettings(flowHealthFields, defaultFlowHealthSettings, flowHealth)),
+		BranchCheck:    selectSettings(branchCheckFields, d.BranchCheck, resolveSettings(branchCheckFields, defaultBranchCheckSettings, d.BranchCheck)),
+		FeatureFlag:    selectSettings(featureFlagFields, d.FeatureFlag, featureFlag),
+		Recommendation: selectSettings(recommendationFields, d.Recommendation, resolveSettings(recommendationFields, defaultRecommendationSettings, d.Recommendation)),
 	}
 }
 
@@ -381,6 +386,7 @@ func (ws *Workstream) visitSettings(visit func(string, string, func())) {
 	visitSettingGroup(flowHealthFields, &ws.OwnFlowHealth, defaults.FlowHealth, visit)
 	visitSettingGroup(branchCheckFields, &ws.OwnBranchCheck, defaults.BranchCheck, visit)
 	visitSettingGroup(featureFlagFields, &ws.OwnFeatureFlag, defaults.FeatureFlag, visit)
+	visitSettingGroup(recommendationFields, &ws.OwnRecommendation, defaults.Recommendation, visit)
 	stages := SettingSourceBuiltIn
 	if ws.OwnStages != nil {
 		stages = SettingSourceWorkstream
