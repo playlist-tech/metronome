@@ -42,24 +42,9 @@ func (a *app) finished(ctx context.Context, args []string) error {
 			query.Set("q", *text)
 		}
 	})
-	var all api.FinishedPage
-	for {
-		var page api.FinishedPage
-		if err := a.client.Get(ctx, "/v1/board/finished?"+query.Encode(), &page); err != nil {
-			return err
-		}
-		all.Finished = append(all.Finished, page.Finished...)
-		all.Total, all.Matching = page.Total, page.Matching
-		if page.Next == "" {
-			break
-		}
-		if page.Next == query.Get("cursor") {
-			return fmt.Errorf("invalid finished page cursor")
-		}
-		query.Set("cursor", page.Next)
-	}
-	if all.Finished == nil {
-		all.Finished = []api.FinishedEntry{}
+	all, err := finishedAll(ctx, a.client, query)
+	if err != nil {
+		return err
 	}
 	if *asJSON {
 		return writeJSON(a.out, all)
@@ -74,4 +59,29 @@ func (a *app) finished(ctx context.Context, args []string) error {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", entry.At.Format(time.RFC3339), entry.Item.ID, entry.Item.Ref, entry.How, basis, entry.By, entry.Item.Title)
 	}
 	return tw.Flush()
+}
+
+// finishedAll follows the finished route's next cursor through every page,
+// as both `metronome finished` and the list_finished MCP tool read it.
+func finishedAll(ctx context.Context, client *api.Client, query url.Values) (api.FinishedPage, error) {
+	var all api.FinishedPage
+	for {
+		var page api.FinishedPage
+		if err := client.Get(ctx, "/v1/board/finished?"+query.Encode(), &page); err != nil {
+			return api.FinishedPage{}, err
+		}
+		all.Finished = append(all.Finished, page.Finished...)
+		all.Total, all.Matching = page.Total, page.Matching
+		if page.Next == "" {
+			break
+		}
+		if page.Next == query.Get("cursor") {
+			return api.FinishedPage{}, fmt.Errorf("invalid finished page cursor")
+		}
+		query.Set("cursor", page.Next)
+	}
+	if all.Finished == nil {
+		all.Finished = []api.FinishedEntry{}
+	}
+	return all, nil
 }

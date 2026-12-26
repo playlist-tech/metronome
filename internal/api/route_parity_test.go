@@ -15,10 +15,10 @@ import (
 )
 
 const (
-	groupPoller = "poller"
-	groupLoop   = "loop"
-	groupPage   = "page"
-	groupGap    = "gap-316"
+	groupPoller  = "poller"
+	groupLoop    = "loop"
+	groupPage    = "page"
+	groupCLIOnly = "cli-only"
 )
 
 type routeParity struct {
@@ -42,15 +42,12 @@ func notAnOperation(pattern, why string) routeParity {
 	return routeParity{pattern: pattern, group: groupPage, reason: "not a person-facing operation: " + why}
 }
 
-func gap(pattern, cli, mcp string) routeParity {
-	reason := "#316 slice: needs a CLI command and an MCP tool"
-	switch {
-	case cli != "" && mcp == "":
-		reason = "#316 slice: has a CLI command, needs an MCP tool or a deliberate CLI-only reason"
-	case cli == "" && mcp != "":
-		reason = "#316 slice: has an MCP tool, needs a CLI command"
-	}
-	return routeParity{pattern: pattern, cli: cli, mcp: mcp, group: groupGap, reason: reason}
+func runnerRoute(pattern, cli, why string) routeParity {
+	return routeParity{pattern: pattern, cli: cli, group: groupPage, reason: "not a person-facing operation: " + why}
+}
+
+func cliOnly(pattern, cli, why string) routeParity {
+	return routeParity{pattern: pattern, cli: cli, group: groupCLIOnly, reason: "kept to the CLI: " + why}
 }
 
 const (
@@ -61,6 +58,11 @@ const (
 	whyPublish    = "source publisher guarded by localRequest"
 	whyRunPropose = "run-propose-scoped (the run-propose permission in internal/flow/permissions.go allows a scoped run token or the run's claimant) " +
 		"and operates on a planning run, so it is runner-facing like propose_plan"
+	whyReleaseRun = "a release runner's callback on a run claimed with next --stage release (the run permission in internal/flow/permissions.go); " +
+		"next_work does not claim release runs, so no MCP session holds one"
+	whyDeploy          = "the deploy watcher claims and reports deploy runs for its registered watcher command; a person records a deploy with record_deploy"
+	whyPublisherCursor = "the cursor protocol metronome publish drives for an operator-registered publish command; advancing it by hand would skip or replay tracker transitions the command has not written"
+	whySkillAdmin      = "instance-operator administration of the skill registry runners execute; the operator reviews the CLI's printed diff before pinning, and an agent session must not pin or re-pin runner code"
 )
 
 func routeParityTable() []routeParity {
@@ -80,28 +82,28 @@ func routeParityTable() []routeParity {
 		notAnOperation("GET /favicon.svg", whyAsset),
 		notAnOperation("GET /v1/whoami", "identity probe used internally by login, adopt and the MCP inbox"),
 		mapped("GET /v1/board", "board", "list_work"),
-		gap("GET /v1/board/finished", "finished", ""),
-		gap("GET /v1/board/cycle-times", "cycle-times", ""),
+		mapped("GET /v1/board/finished", "finished", "list_finished"),
+		mapped("GET /v1/board/cycle-times", "cycle-times", "get_cycle_times"),
 		notAnOperation("GET /v1/board/refine-runners", whySSE),
 		notAnOperation("GET /v1/events", whySSE+": the event log feed behind the board poll, also read by the events command"),
 		notAnOperation("GET /v1/workstreams/{name}/people/suggestions", "people picker data for the board"),
-		gap("GET "+ws+"/ready", "workstream ready", ""),
+		mapped("GET "+ws+"/ready", "workstream ready", "get_workstream_readiness"),
 		mapped("POST /v1/slices/{id}/drop", "slice drop", "drop_slice"),
-		gap("POST /v1/slices/{id}/retry", "slice retry", ""),
+		mapped("POST /v1/slices/{id}/retry", "slice retry", "retry_slice"),
 		mapped("POST /v1/release/claims", "next --stage release", "next_work"),
-		gap("POST /v1/runs/{id}/release-report", "release report", ""),
-		gap("POST /v1/deploy/claims", "deploy", ""),
-		gap("POST /v1/runs/{id}/deploy-report", "deploy", ""),
+		runnerRoute("POST /v1/runs/{id}/release-report", "release report", whyReleaseRun),
+		runnerRoute("POST /v1/deploy/claims", "deploy", whyDeploy),
+		runnerRoute("POST /v1/runs/{id}/deploy-report", "deploy", whyDeploy),
 		mapped("POST /v1/items/{id}/deploy-done", "deploy record", "record_deploy"),
 		mapped("POST /v1/items/{id}/feature-flag-rolled-out", "feature-flag rolled-out", "report_feature_flag_rolled_out"),
-		gap("GET /v1/items/{id}/release-history", "next --stage release", ""),
-		gap("POST /v1/refine/starts", "refine start", ""),
+		runnerRoute("GET /v1/items/{id}/release-history", "next --stage release", "the release history a release runner reads into its brief after next --stage release claims; next_work does not claim release runs"),
+		mapped("POST /v1/refine/starts", "refine start", "start_refine"),
 		mapped("POST /v1/refine/claims", "next --stage refine", "next_work"),
 		mapped("POST /v1/runs/{id}/refine", "refine decide", "decide_refine"),
-		gap("POST /v1/items/{id}/refine-accept", "refine accept", ""),
-		gap("POST /v1/items/{id}/refine-send-back", "refine send-back", ""),
-		gap("POST /v1/items/{id}/refine-drop", "refine drop", ""),
-		gap("POST "+ws+"/refine-confirm-above", "workstream set", ""),
+		mapped("POST /v1/items/{id}/refine-accept", "refine accept", "accept_refine"),
+		mapped("POST /v1/items/{id}/refine-send-back", "refine send-back", "send_back_refine"),
+		mapped("POST /v1/items/{id}/refine-drop", "refine drop", "drop_refine"),
+		mapped("POST "+ws+"/refine-confirm-above", "workstream set", "set_workstream_refine_confirm_above"),
 		mapped("POST /v1/runners/check-ins", "next", "next_work"),
 		mapped("GET "+ws+"/runners", "runners", "list_runners"),
 		mapped("GET /v1/releases", "release planned list", "list_planned_releases"),
@@ -116,33 +118,33 @@ func routeParityTable() []routeParity {
 		mapped("POST /v1/releases/{id}/signoff", "release planned signoff", "sign_off_planned_release"),
 		mapped("POST /v1/plan/claims", "next --stage plan", "next_work"),
 		mapped("POST /v1/runs/{id}/propose", "plan propose", "propose_plan"),
-		gap("POST "+ws+"/repos", "workstream set", ""),
-		gap("POST "+ws+"/groups", "workstream set", ""),
-		gap("POST "+ws+"/stages", "workstream set", ""),
+		mapped("POST "+ws+"/repos", "workstream set", "set_workstream_repos"),
+		mapped("POST "+ws+"/groups", "workstream set", "set_workstream_groups"),
+		mapped("POST "+ws+"/stages", "workstream set", "set_workstream_stages"),
 		mapped("GET /v1/runs/{id}/plan-history", "next --stage plan", "get_brief"),
 		mapped("GET /v1/workstreams", "workstream list", "list_work"),
-		gap("POST /v1/repos/rename", "repo rename", ""),
-		gap("POST "+ws+"/archive", "workstream archive", ""),
-		gap("POST "+ws+"/unarchive", "workstream archive", ""),
-		gap("POST "+ws+"/sources/{loop}/adopt", "source adopt", ""),
-		gap("GET "+ws+"/owners", "workstream owners", ""),
-		gap("POST "+ws+"/owners/add", "workstream owners", ""),
-		gap("POST "+ws+"/owners/remove", "workstream owners", ""),
-		gap("GET "+ws+"/members", "workstream members", ""),
-		gap("POST "+ws+"/members/remove", "workstream members", ""),
-		gap("POST "+ws+"/members/add", "workstream members", ""),
+		cliOnly("POST /v1/repos/rename", "repo rename", "an instance-operator-only rewrite of a repository name across every workstream's recorded slices, PRs and settings; TestMCPWriteToolSurface in internal/climcp refuses any MCP tool named for rename"),
+		mapped("POST "+ws+"/archive", "workstream archive", "archive_workstream"),
+		mapped("POST "+ws+"/unarchive", "workstream unarchive", "unarchive_workstream"),
+		mapped("POST "+ws+"/sources/{loop}/adopt", "source adopt", "adopt_source_items"),
+		mapped("GET "+ws+"/owners", "workstream owners", "list_owners"),
+		mapped("POST "+ws+"/owners/add", "workstream owners", "add_owner"),
+		mapped("POST "+ws+"/owners/remove", "workstream owners", "remove_owner"),
+		mapped("GET "+ws+"/members", "workstream members", "list_members"),
+		mapped("POST "+ws+"/members/remove", "workstream members", "remove_member"),
+		mapped("POST "+ws+"/members/add", "workstream members", "add_member"),
 		mapped("GET "+ws+"/collaborators", "workstream collaborators", "list_collaborators"),
 		mapped("POST "+ws+"/collaborators/add", "workstream collaborators", "add_collaborator"),
 		mapped("POST "+ws+"/collaborators/remove", "workstream collaborators", "remove_collaborator"),
-		gap("GET "+ws+"/access", "workstream access", ""),
-		gap("POST "+ws+"/access/request", "workstream access", ""),
-		gap("POST "+ws+"/access/{id}/approve", "workstream access", ""),
-		gap("POST "+ws+"/access/{id}/decline", "workstream access", ""),
-		gap("POST "+ws+"/access/{id}/withdraw", "workstream access", ""),
-		gap("GET "+ws+"/sources", "source", ""),
-		gap("POST "+ws+"/sources", "source", ""),
-		gap("POST "+ws+"/sources/{loop}", "source", ""),
-		gap("POST "+ws+"/sources/{loop}/remove", "source", ""),
+		mapped("GET "+ws+"/access", "workstream access", "list_access_requests"),
+		mapped("POST "+ws+"/access/request", "workstream access", "request_access"),
+		mapped("POST "+ws+"/access/{id}/approve", "workstream access", "approve_access"),
+		mapped("POST "+ws+"/access/{id}/decline", "workstream access", "decline_access"),
+		mapped("POST "+ws+"/access/{id}/withdraw", "workstream access", "withdraw_access"),
+		mapped("GET "+ws+"/sources", "source", "list_sources"),
+		mapped("POST "+ws+"/sources", "source", "add_source"),
+		mapped("POST "+ws+"/sources/{loop}", "source", "set_source"),
+		mapped("POST "+ws+"/sources/{loop}/remove", "source", "remove_source"),
 		mapped("GET "+ws+"/dispatchers", "dispatcher", "list_dispatchers"),
 		mapped("POST "+ws+"/dispatchers", "dispatcher", "add_dispatcher"),
 		mapped("POST "+ws+"/dispatchers/{loop}", "dispatcher", "set_dispatcher"),
@@ -163,12 +165,12 @@ func routeParityTable() []routeParity {
 		mapped("POST "+ws+"/rules/{id}/unshare", "rule", "unshare_rule"),
 		mapped("POST "+ws+"/rules/{id}/copy", "rule", "copy_rule"),
 		mapped("GET "+ws+"/rules", "rule", "list_rules"),
-		gap("GET "+ws+"/publishers/{publisher}/batch", "publish", ""),
+		runnerRoute("GET "+ws+"/publishers/{publisher}/batch", "publish", whyPublisherCursor),
 		inLoop("GET "+ws+"/sources/{loop}/publisher/batch", whyPublish),
-		gap("POST "+ws+"/publishers/{publisher}/advance", "publish", ""),
+		runnerRoute("POST "+ws+"/publishers/{publisher}/advance", "publish", whyPublisherCursor),
 		inLoop("POST "+ws+"/sources/{loop}/publisher/advance", whyPublish),
 		inLoop("GET /v1/team-notify/state", whyNotify),
-		gap("GET /v1/team-notify/unroutable", "board", ""),
+		mapped("GET /v1/team-notify/unroutable", "board", "list_unroutable_prs"),
 		inLoop("POST "+ws+"/notify/rules/batch", whyNotify),
 		inLoop("POST "+ws+"/notify/rules/record", whyNotify),
 		inLoop("POST "+ws+"/notify/batch", whyNotify),
@@ -179,22 +181,22 @@ func routeParityTable() []routeParity {
 		inLoop("POST /v1/team-notify/ended", whyNotify),
 		inLoop("POST /v1/team-notify/reopened", whyNotify),
 		inLoop("POST /v1/team-notify/record", whyNotify),
-		gap("POST /v1/workstreams", "workstream create", ""),
-		gap("POST "+ws+"/limits", "workstream set", ""),
-		gap("POST "+ws+"/inherit", "workstream set", ""),
-		gap("POST "+ws+"/adopt-label", "workstream set", ""),
-		gap("POST "+ws+"/run-as", "workstream set", ""),
-		gap("POST "+ws+"/owner-on-claim", "workstream set", ""),
-		gap("POST "+ws+"/plan-auto-start", "workstream set", ""),
-		gap("POST "+ws+"/rank-confirm-above", "workstream set", ""),
-		gap("POST "+ws+"/notify", "workstream set", ""),
-		gap("POST "+ws+"/flow-health", "workstream set", ""),
-		gap("POST "+ws+"/branch-check", "workstream set", ""),
-		gap("POST "+ws+"/merge", "workstream set", ""),
-		gap("POST "+ws+"/plan-gate", "workstream set", ""),
-		gap("POST "+ws+"/feature_flag", "", ""),
-		gap("POST "+ws+"/release", "workstream set", ""),
-		gap("POST "+ws+"/review", "workstream set", ""),
+		mapped("POST /v1/workstreams", "workstream create", "create_workstream"),
+		mapped("POST "+ws+"/limits", "workstream set", "set_workstream_limits"),
+		mapped("POST "+ws+"/inherit", "workstream set", "set_workstream_inherit"),
+		mapped("POST "+ws+"/adopt-label", "workstream set", "set_workstream_adopt_label"),
+		mapped("POST "+ws+"/run-as", "workstream set", "set_workstream_run_as"),
+		mapped("POST "+ws+"/owner-on-claim", "workstream set", "set_workstream_owner_on_claim"),
+		mapped("POST "+ws+"/plan-auto-start", "workstream set", "set_workstream_plan_auto_start"),
+		mapped("POST "+ws+"/rank-confirm-above", "workstream set", "set_workstream_rank_confirm_above"),
+		mapped("POST "+ws+"/notify", "workstream set", "set_workstream_notify"),
+		mapped("POST "+ws+"/flow-health", "workstream set", "set_workstream_flow_health"),
+		mapped("POST "+ws+"/branch-check", "workstream set", "set_workstream_branch_check"),
+		mapped("POST "+ws+"/merge", "workstream set", "set_workstream_merge"),
+		mapped("POST "+ws+"/plan-gate", "workstream set", "set_workstream_plan_gate"),
+		mapped("POST "+ws+"/feature_flag", "workstream set", "set_feature_flag"),
+		mapped("POST "+ws+"/release", "workstream set", "set_workstream_release"),
+		mapped("POST "+ws+"/review", "workstream set", "set_workstream_review"),
 		mapped("GET /v1/inbox/{owner}", "inbox", "my_inbox"),
 		mapped("POST /v1/proposals", "proposal", "propose_action"),
 		mapped("GET /v1/proposals", "proposal", "list_proposals"),
@@ -202,26 +204,26 @@ func routeParityTable() []routeParity {
 		mapped("POST /v1/proposals/{id}/confirm", "proposal", "confirm_proposal"),
 		mapped("POST /v1/proposals/{id}/decline", "proposal", "decline_proposal"),
 		mapped("POST /v1/proposals/{id}/withdraw", "proposal", "withdraw_proposal"),
-		gap("GET /v1/me/settings", "settings", ""),
-		gap("POST /v1/me/settings/notify-slack", "settings", ""),
-		gap("GET /v1/runs/{id}", "run", ""),
-		gap("GET /v1/runs/{id}/history", "run", ""),
+		mapped("GET /v1/me/settings", "settings", "get_my_settings"),
+		mapped("POST /v1/me/settings/notify-slack", "settings", "set_slack_notifications"),
+		mapped("GET /v1/runs/{id}", "run", "get_run"),
+		mapped("GET /v1/runs/{id}/history", "run", "get_run_history"),
 		mapped("GET /v1/runs/{id}/brief", "next", "get_brief"),
-		gap("GET /v1/runs/{id}/skill", "run", ""),
-		gap("GET /v1/skills", "skill", ""),
-		gap("POST /v1/skills/pin", "skill", ""),
-		gap("POST /v1/skills/diff", "skill", ""),
-		gap("POST /v1/skills/verify", "skill", ""),
+		runnerRoute("GET /v1/runs/{id}/skill", "run", "the skill bundle a dispatched runner downloads for the run it holds; a person has nothing to do with the archive"),
+		mapped("GET /v1/skills", "skill", "list_skills"),
+		cliOnly("POST /v1/skills/pin", "skill", whySkillAdmin),
+		cliOnly("POST /v1/skills/diff", "skill", whySkillAdmin),
+		cliOnly("POST /v1/skills/verify", "skill", whySkillAdmin),
 		inLoop("POST /v1/runs/{id}/dispatch-tokens", whyLocal),
 		inLoop("POST /v1/runs/{id}/remote-task", whyLocal),
 		inLoop("GET "+ws+"/dispatchers/{dispatcher}/recoverable-runs", whyLocal),
-		gap("POST /v1/tick", "tick", ""),
-		gap("POST /v1/backlog/sync", "backlog", ""),
-		gap("POST /v1/backlog/intake", "intake", ""),
-		gap("GET /v1/items/{id}/rank-brief", "backlog", ""),
-		gap("POST /v1/items/{id}/rank", "backlog", ""),
-		gap("POST /v1/items/{id}/rank/confirm", "backlog", ""),
-		gap("POST /v1/items/{id}/findings/{finding}/reaction", "backlog", ""),
+		cliOnly("POST /v1/tick", "tick", "an instance-operator maintenance trigger that expires leases and asks now; the server already ticks on its --tick schedule, and agent sessions are kept from forcing it"),
+		cliOnly("POST /v1/backlog/sync", "backlog sync", "a bulk import that reads a backlog file from the local disk; stored sources and the intake command keep the backlog in step"),
+		runnerRoute("POST /v1/backlog/intake", "intake", "the intake command posts the output of a source command it runs; named intake and watcher findings require an in-process source"),
+		runnerRoute("GET /v1/items/{id}/rank-brief", "backlog rank", "the brief backlog rank --by rule|runner hands to a prioritizer command it runs"),
+		mapped("POST /v1/items/{id}/rank", "backlog rank", "rank_item"),
+		mapped("POST /v1/items/{id}/rank/confirm", "backlog confirm-rank", "confirm_rank"),
+		mapped("POST /v1/items/{id}/findings/{finding}/reaction", "backlog react", "react_to_finding"),
 		mapped("POST /v1/plan/start", "plan start", "start_plan"),
 		mapped("POST /v1/items/{id}/assign", "assign", "assign_runner"),
 		mapped("GET /v1/handoffs/preview", "handoff", "hand_off"),
@@ -230,12 +232,12 @@ func routeParityTable() []routeParity {
 		mapped("POST /v1/handoffs/{id}/take-back", "handoff", "take_back_handoff"),
 		mapped("POST /v1/items/{id}/owner", "owner", "change_owner"),
 		mapped("POST /v1/items/{id}/unassign", "unassign", "unassign_runner"),
-		gap("POST /v1/items/{id}/plan/propose", "plan propose", ""),
+		mapped("POST /v1/items/{id}/plan/propose", "plan propose", "propose_item_plan"),
 		mapped("POST /v1/items/{id}/plan/approve", "plan approve", "approve_plan"),
 		mapped("POST /v1/items/{id}/plan/send-back", "plan send-back", "send_back_plan"),
-		gap("POST /v1/items/{id}/plan/decide", "plan decide", ""),
+		mapped("POST /v1/items/{id}/plan/decide", "plan decide", "decide_plan"),
 		mapped("POST /v1/items/{id}/plan/drop", "plan drop", "drop_plan"),
-		gap("POST /v1/items/{id}/plan/lift", "plan lift", ""),
+		mapped("POST /v1/items/{id}/plan/lift", "plan lift", "lift_plan_hold"),
 		mapped("POST /v1/items/{id}/release-done", "release-done", "finish_release"),
 		mapped("POST /v1/items/{id}/release-fix", "release fix", "fix_forward_release"),
 		mapped("POST /v1/items/{id}/deploy-fix", "deploy fix", "fix_deploy"),
@@ -246,9 +248,9 @@ func routeParityTable() []routeParity {
 		mapped("POST /v1/runs/{id}/flag", "ask", "ask_human"),
 		mapped("POST /v1/runs/{id}/submit", "submit", "submit_work"),
 		mapped("POST /v1/runs/{id}/release", "drop", "drop_work"),
-		gap("POST /v1/github/adopt", "github adopt", ""),
-		gap("POST /v1/slices/{id}/auto-merge/veto", "merge", ""),
-		gap("POST /v1/slices/{id}/auto-merge/veto/clear", "merge", ""),
+		cliOnly("POST /v1/github/adopt", "github adopt", "records PR facts (head SHA, branch, author and title) that metronome github adopt reads from GitHub itself; an agent must not be able to supply them"),
+		mapped("POST /v1/slices/{id}/auto-merge/veto", "merge veto", "veto_auto_merge"),
+		mapped("POST /v1/slices/{id}/auto-merge/veto/clear", "merge veto --clear", "clear_auto_merge_veto"),
 		mapped("POST /v1/items/{id}/intentional-wait", "wait", "set_intentional_wait"),
 		mapped("POST /v1/items/{id}/intentional-wait/clear", "wait", "clear_intentional_wait"),
 		mapped("POST /v1/slices/{id}/intentional-wait", "wait", "set_intentional_wait"),
@@ -256,10 +258,10 @@ func routeParityTable() []routeParity {
 		poller("POST /v1/github/auto-merge-start"),
 		poller("POST /v1/github/auto-merge-result"),
 		poller("POST /v1/github/auto-merge-hold-expire"),
-		gap("POST /v1/slices/{id}/merge-hold/release", "merge-hold", ""),
+		mapped("POST /v1/slices/{id}/merge-hold/release", "merge-hold release", "release_merge_hold"),
 		poller("POST /v1/github/observe-prs"),
-		gap("POST /v1/criteria/revise", "criteria", ""),
-		gap("POST /v1/criteria/evidence", "criteria", ""),
+		mapped("POST /v1/criteria/revise", "criteria revise", "revise_criteria"),
+		mapped("POST /v1/criteria/evidence", "criteria evidence", "record_criterion_evidence"),
 		poller("POST /v1/github/criteria-synced"),
 		poller("POST /v1/github/submitted-branch"),
 		poller("POST /v1/github/review-replies"),
@@ -375,9 +377,12 @@ func TestRouteCLIMCPParity(t *testing.T) {
 				t.Errorf("%s: only POST /v1/github/ routes are poller fact recorders", route)
 			}
 		case groupLoop, groupPage:
-		case groupGap:
-			if row.cli != "" && row.mcp != "" {
-				t.Errorf("%s has both a CLI command and an MCP tool: drop its exclusion entry", route)
+			if row.mcp != "" {
+				t.Errorf("%s has an MCP tool: drop its exclusion entry", route)
+			}
+		case groupCLIOnly:
+			if row.cli == "" || row.mcp != "" {
+				t.Errorf("%s: a cli-only exclusion names its CLI command and has no MCP tool", route)
 			}
 		default:
 			t.Errorf("%s: unknown exclusion group %q", route, row.group)

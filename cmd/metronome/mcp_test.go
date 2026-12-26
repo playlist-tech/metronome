@@ -188,7 +188,7 @@ func TestMCPOverProcessStdio(t *testing.T) {
 }
 
 func TestMCPToolSurfaceOverProcessStdio(t *testing.T) {
-	read := []string{"ask_human", "decide_refine", "dispatcher_status", "drop_work", "get_brief", "get_feature_flag", "get_item", "get_planned_release", "list_collaborators", "list_dispatchers", "list_planned_releases", "list_publishers", "list_runners", "list_work", "my_inbox", "next_work", "preview_take_back_handoff", "propose_plan", "renew", "report", "submit_work"}
+	read := []string{"ask_human", "decide_refine", "dispatcher_status", "drop_work", "get_brief", "get_feature_flag", "get_item", "get_planned_release", "list_collaborators", "list_dispatchers", "list_planned_releases", "list_publishers", "list_runners", "list_work", "my_inbox", "next_work", "preview_take_back_handoff", "propose_plan", "renew", "report", "submit_work", "get_cycle_times", "get_my_settings", "get_run", "get_run_history", "get_workstream_readiness", "list_access_requests", "list_finished", "list_members", "list_owners", "list_skills", "list_sources", "list_unroutable_prs"}
 	for _, mode := range []string{"default", "runner", "write"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -207,6 +207,7 @@ func TestMCPToolSurfaceOverProcessStdio(t *testing.T) {
 				want = append(want, "add_publisher", "set_publisher", "remove_publisher", "pause_publisher", "resume_publisher")
 				want = append(want, "set_intentional_wait", "clear_intentional_wait", "report_feature_flag_rolled_out")
 				want = append(want, "create_planned_release", "join_planned_release", "report_rollout_step", "advance_rollout", "resume_rollout", "sign_off_planned_release", "propose_release")
+				want = append(want, "set_workstream_limits", "set_workstream_inherit", "set_workstream_adopt_label", "set_workstream_run_as", "set_workstream_owner_on_claim", "set_workstream_plan_auto_start", "set_workstream_rank_confirm_above", "set_workstream_refine_confirm_above", "set_workstream_notify", "set_workstream_flow_health", "set_workstream_branch_check", "set_workstream_merge", "set_workstream_plan_gate", "set_workstream_release", "set_workstream_review", "set_workstream_repos", "set_workstream_groups", "set_workstream_stages", "create_workstream", "archive_workstream", "unarchive_workstream", "add_owner", "remove_owner", "add_member", "remove_member", "request_access", "approve_access", "decline_access", "withdraw_access", "add_source", "set_source", "remove_source", "adopt_source_items", "retry_slice", "veto_auto_merge", "clear_auto_merge_veto", "release_merge_hold", "lift_plan_hold", "decide_plan", "propose_item_plan", "start_refine", "accept_refine", "send_back_refine", "drop_refine", "rank_item", "confirm_rank", "react_to_finding", "record_criterion_evidence", "set_slack_notifications")
 			}
 			cmd := exec.CommandContext(ctx, os.Args[0], args...)
 			cmd.Env = slices.DeleteFunc(os.Environ(), func(value string) bool { return strings.HasPrefix(value, "METRONOME_") })
@@ -242,7 +243,7 @@ func TestMCPToolSurfaceOverProcessStdio(t *testing.T) {
 			for _, tool := range result.Tools {
 				got = append(got, tool.Name)
 				if mode == "write" {
-					if slices.Contains([]string{"list_proposals", "get_proposal", "list_rules", "list_dispatchers", "dispatcher_status", "get_feature_flag", "list_publishers", "list_runners", "list_planned_releases", "get_planned_release"}, tool.Name) && (tool.Annotations == nil || !tool.Annotations.ReadOnlyHint) {
+					if slices.Contains([]string{"list_proposals", "get_proposal", "list_rules", "list_dispatchers", "dispatcher_status", "get_feature_flag", "list_publishers", "list_runners", "list_planned_releases", "get_planned_release", "get_cycle_times", "get_my_settings", "get_run", "get_run_history", "get_workstream_readiness", "list_access_requests", "list_finished", "list_members", "list_owners", "list_skills", "list_sources", "list_unroutable_prs"}, tool.Name) && (tool.Annotations == nil || !tool.Annotations.ReadOnlyHint) {
 						t.Errorf("%s is not annotated read-only", tool.Name)
 					}
 					continue

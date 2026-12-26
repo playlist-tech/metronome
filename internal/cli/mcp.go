@@ -36,6 +36,7 @@ get_feature_flag reads a workstream's resolved feature_flag settings with their 
 preview_take_back_handoff reads what take_back_handoff would restore and writes nothing.
 list_publishers reads stored publishers; add_publisher, set_publisher, remove_publisher, pause_publisher and resume_publisher require --write and form confirmation as an owner or operator, and name only commands the operator registered for publish.
 list_planned_releases and get_planned_release read planned releases; create_planned_release, join_planned_release, report_rollout_step, advance_rollout, resume_rollout, sign_off_planned_release and propose_release require --write and form confirmation, and the tracker applies the same permission checks as the CLI. sign_off_planned_release signs off a planned release by release ID; sign_off_release answers an item's release sign-off ask.
+list_finished, get_cycle_times, get_workstream_readiness, list_owners, list_members, list_access_requests, list_sources, get_my_settings, get_run, get_run_history, list_skills and list_unroutable_prs only read. The set_workstream_* tools and create_workstream, archive_workstream, unarchive_workstream, add_owner, remove_owner, add_member, remove_member, request_access, approve_access, decline_access, withdraw_access, add_source, set_source, remove_source, adopt_source_items, retry_slice, veto_auto_merge, clear_auto_merge_veto, release_merge_hold, lift_plan_hold, decide_plan, propose_item_plan, start_refine, accept_refine, send_back_refine, drop_refine, rank_item, confirm_rank, react_to_finding, record_criterion_evidence and set_slack_notifications require --write and form confirmation, and the tracker applies the same permission checks as the CLI.
 list_work, get_item and get_brief only read. next_work claims work and needs a runner (metronome mcp --runner NAME or METRONOME_RUNNER).
 This session renews the leases of the runs it holds while it stays connected; if it disconnects, the leases expire.
 Finish a run with submit_work, propose_plan, ask_human or drop_work. The workstream's plan gate may approve a plan automatically; otherwise a person approves it. A person approves merges.
@@ -435,6 +436,7 @@ func (s *mcpSession) register(server *mcp.Server) {
 	s.registerHandoffReads(server, readOnly)
 	s.registerPublishers(server, readOnly)
 	s.registerPlannedReleaseReads(server, readOnly)
+	s.registerRouteReads(server, readOnly)
 	mcp.AddTool(server, &mcp.Tool{Name: "my_inbox", Annotations: readOnly,
 		Description: "List open asks for the current actor and the tools that can clear them. An ask holding an item's planning after repeated invalid-plan refusals is marked planning_held with its last_refusal."}, s.myInbox)
 	if s.write {
@@ -443,6 +445,9 @@ func (s *mcpSession) register(server *mcp.Server) {
 		s.registerProposalTools(server, readOnly)
 		s.registerRuleTools(server, readOnly)
 		s.registerPlannedReleaseWrites(server)
+		s.registerWorkstreamSettings(server)
+		s.registerWorkstreamWrites(server)
+		s.registerItemRouteWrites(server)
 	}
 	mcp.AddTool(server, &mcp.Tool{Name: "list_work", Annotations: readOnly,
 		Description: "List workstreams with their groups, limits and usage, open items and slices with the blocker each waiting slice resolves to, and open asks. The tracker decides eligibility when you claim."}, s.listWork)
