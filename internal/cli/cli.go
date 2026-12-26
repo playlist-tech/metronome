@@ -127,7 +127,7 @@ Workstreams:
   workstream set NAME --branch-check on|off --branch-check-grace DURATION
         turn the submitted-branch check on or off (default on) and set how long a submitted branch may be missing from the slice's repository before the item owner is asked (default 15m); see docs/configuration.md#submitted-branch-check
   workstream set NAME --recommendation off|record|show
-        choose whether asks take an advisory recommendation: off (default) refuses one, record stores it without showing it; see docs/configuration.md#advisory-recommendations
+        choose whether asks take an advisory recommendation: off (default) refuses one, record stores it without showing it, show also displays the current one as advisory; see docs/configuration.md#advisory-recommendations
   workstream set NAME --repos OWNER/NAME,... set or clear planning repositories
   workstream set NAME --groups NAME,...      set or clear workstream groups
   workstream set NAME --stages STAGE,... [--stage-skips "STAGE:max_tier=N,label=NAME,criteria=present|none;..."]
@@ -1809,7 +1809,11 @@ func (a *app) inbox(ctx context.Context, args []string) error {
 		if who == "" {
 			who = "-"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s %s\t%s\t%s\n", f.ID, f.Ask, f.Owner, who, f.Subject.Kind, f.Subject.ID, askWaited(a.now(), f), f.Question)
+		question := f.Question
+		if f.AdvisoryRecommendation != nil {
+			question += " | " + strings.Join(strings.Fields(f.AdvisoryRecommendation.Text), " ")
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s %s\t%s\t%s\n", f.ID, f.Ask, f.Owner, who, f.Subject.Kind, f.Subject.ID, askWaited(a.now(), f), question)
 	}
 	return tw.Flush()
 }

@@ -680,25 +680,26 @@ type Flag struct {
 	deployFailure           bool
 	resolution              flagResolution
 	withdrawn               bool
-	ID                      string                `json:"id"`
-	Subject                 Subject               `json:"subject"`
-	Ask                     AskType               `json:"ask"`
-	Question                string                `json:"question"`
-	Owner                   string                `json:"owner"`
-	Answerer                Answerer              `json:"answerer,omitempty"`
-	RaisedAt                time.Time             `json:"raised_at"`
-	TimeoutAt               time.Time             `json:"timeout_at"`
-	Closed                  bool                  `json:"closed"`
-	Outcome                 string                `json:"outcome,omitempty"`
-	Answer                  string                `json:"answer,omitempty"`
-	AnsweredBy              string                `json:"answered_by,omitempty"`
-	AnsweredAt              time.Time             `json:"answered_at,omitzero"`
-	DroppedPR               *DroppedPRObservation `json:"dropped_pr,omitempty"`
-	Reminders               int                   `json:"reminders,omitempty"`
-	EscalatedAt             time.Time             `json:"escalated_at,omitzero"`
-	ParkedAt                time.Time             `json:"parked_at,omitzero"`
-	PlanHold                bool                  `json:"plan_hold,omitempty"`
-	Retry                   *FlagRetry            `json:"retry,omitempty"`
+	ID                      string                  `json:"id"`
+	Subject                 Subject                 `json:"subject"`
+	Ask                     AskType                 `json:"ask"`
+	Question                string                  `json:"question"`
+	Owner                   string                  `json:"owner"`
+	Answerer                Answerer                `json:"answerer,omitempty"`
+	RaisedAt                time.Time               `json:"raised_at"`
+	TimeoutAt               time.Time               `json:"timeout_at"`
+	Closed                  bool                    `json:"closed"`
+	Outcome                 string                  `json:"outcome,omitempty"`
+	Answer                  string                  `json:"answer,omitempty"`
+	AnsweredBy              string                  `json:"answered_by,omitempty"`
+	AnsweredAt              time.Time               `json:"answered_at,omitzero"`
+	DroppedPR               *DroppedPRObservation   `json:"dropped_pr,omitempty"`
+	Reminders               int                     `json:"reminders,omitempty"`
+	EscalatedAt             time.Time               `json:"escalated_at,omitzero"`
+	ParkedAt                time.Time               `json:"parked_at,omitzero"`
+	PlanHold                bool                    `json:"plan_hold,omitempty"`
+	Retry                   *FlagRetry              `json:"retry,omitempty"`
+	AdvisoryRecommendation  *AdvisoryRecommendation `json:"advisory_recommendation,omitempty"`
 	raisedBasis             askBasis
 	recommendation          *Recommendation
 	recommendations         int

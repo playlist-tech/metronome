@@ -367,6 +367,7 @@ func renameFieldClassification() map[string]string {
 			WorkstreamDefaults.FlowHealth{struct}
 			Slice.BranchMissing{struct} Workstream.OwnBranchCheck{struct} WorkstreamDefaults.BranchCheck{struct}
 			Flag.recommendation{struct} Recommendation.RecommendationRequest{struct} Recommendation.basis{struct}
+			Flag.AdvisoryRecommendation{struct}
 			Workstream.OwnRecommendation{struct} WorkstreamDefaults.Recommendation{struct}
 			PartialFlowHealth.StoppedLoops{struct} PartialFlowHealth.StageAge{struct} PartialFlowHealth.DropStreak{struct} PartialFlowHealth.NoRunner{struct}
 			PartialFlowHealth.SubmittedNoPR{struct} PartialSubmittedNoPRCheck.PartialFlowHealthCheck{struct}
@@ -417,6 +418,7 @@ func renameFieldClassification() map[string]string {
 		"authored": `
 			AccessRequest.Message AccessRequest.Reason
 			RecommendationRequest.Answer RecommendationRequest.Reason RecommendationRequest.MissingFacts[] RecommendationRequest.Integrity
+			AdvisoryRecommendation.Answer AdvisoryRecommendation.Reason AdvisoryRecommendation.MissingFacts[] AdvisoryRecommendation.Text
 			AutoMergeVeto.Reason SliceHistory.AutoMergeVetoReason
 			IntentionalWait.Reason
 			CriteriaChange.Criteria[] CriteriaChange.PreviousCriteria[] CriteriaChange.Reason CriteriaMetadata.CriteriaRevisedReason
@@ -462,6 +464,7 @@ func renameFieldClassification() map[string]string {
 			AccessRequest.Addressees[] AccessRequest.DecidedBy AccessRequest.ID AccessRequest.Requester
 			Recommendation.By Recommendation.FlagID Recommendation.ID Recommendation.Replaces PartialRecommendationSettings.Mode
 			RecommendationRequest.Advisor RecommendationRequest.Choice RecommendationRequest.Owner RecommendationRequest.RunRef
+			AdvisoryRecommendation.Advisor AdvisoryRecommendation.Choice AdvisoryRecommendation.ID AdvisoryRecommendation.RunRef
 			AccessRequest.Status AccessRequest.Workstream State.accessRequests{key}
 			Finding.ID Finding.Attributes{key} FindingReaction.By FindingReaction.Reaction ItemWatch.Source
 			Ranking.Actor Ranking.By Ranking.ConfirmedBy WatchSpec.DedupeKey WatchSpec.Owner WatchSpec.Window

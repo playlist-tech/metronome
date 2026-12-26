@@ -73,6 +73,7 @@ func (s *State) FlagView(flag *Flag) Flag {
 		}
 	}
 	view.CriteriaOutOfDate = view.CurrentCriteriaRevision != view.CriteriaRevision
+	view.AdvisoryRecommendation = s.ShownRecommendation(flag)
 	if flag.Subject.Kind == SubjectItem {
 		it := s.Items[flag.Subject.ID]
 		view.PlanHold = it != nil && it.PlanHold != nil && it.PlanHold.FlagID == flag.ID && !flag.Closed

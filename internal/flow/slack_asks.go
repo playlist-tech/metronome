@@ -92,6 +92,7 @@ type SlackAsk struct {
 	Decisions                   []PlanDecision
 	SlackAskSpan
 	ItemID, Ref, Title, SliceID, Question string
+	Advisory                              string
 	Ask                                   AskType
 	Signoff, Off, Digest                  bool
 	Op, NextOwner, Resolution, Resolver   string
@@ -189,6 +190,9 @@ func (s *State) slackAsk(f *Flag, index int, now time.Time) (SlackAsk, bool) {
 		mode := s.PersonSettings(owner.person).NotifySlack.Mode
 		view.Off, view.Digest = mode == "off", mode == "digest"
 		view.Reminders, view.Since = f.Reminders, f.RaisedAt
+		if rec := s.ShownRecommendation(f); rec != nil {
+			view.Advisory = rec.Text
+		}
 	}
 	return view, true
 }
