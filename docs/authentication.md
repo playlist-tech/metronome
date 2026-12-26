@@ -595,6 +595,90 @@ over those transports. See [runner credentials](runners.md#sign-in-and-child-cre
 Never write a run token to `METRONOME_BRANCH_FILE`. The wrapper and server refuse submitted branches
 containing a run-token or GitHub-token shape, whichever credential authenticates the submit.
 
+## Connect a remote execution platform
+
+A shared remote execution platform can take work on its own identity, without a person's credentials. It
+signs in with a token its own identity system issues, such as an OIDC workload token, and Metronome decides
+which work it may take. Machine identities need sign-in on (`auth.issuer` set).
+
+**1. Trust the platform's issuer.** Add an entry to `auth.machines` in [the instance file](configuration.md):
+
+```json
+"auth": {
+  "issuer": "https://issuer.example.com", "audience": "metronome", "actor_claim": "email",
+  "machines": [{
+    "issuer": "https://platform.example.com",
+    "audience": "metronome-runners",
+    "subject": "repo:acme/app:*",
+    "runner": "build-farm",
+    "workstreams": ["default"],
+    "stages": ["plan", "execute"],
+    "grants": [{"action": "push_findings", "sources": ["alerts"]}, {"action": "nudge_runs"}]
+  }]
+}
+```
+
+`issuer` is the platform's OIDC issuer (HTTPS; HTTP only on loopback). `audience` is the audience the
+platform puts in tokens it mints for Metronome. When the machine issuer is also the sign-in issuer, the
+audience must differ from `auth.audience`, so one token is never both a person's and a machine's; it must
+also differ from `board_client_id`. `subject` matches the token's `sub` claim exactly, except that each `*`
+matches any run of characters; a pattern of only wildcards is refused. `runner` is the runner identity the
+token maps to: it must be unique among machines and must not be an operator or the instance `actor`. Use an
+identity no person signs in as. `metronome config check` and `serve` refuse an entry with a missing or blank
+issuer, audience, subject or runner, an invalid issuer URL, a bad subject pattern, or an invalid scope.
+
+Metronome checks a machine token exactly as it checks a person's: an RS256 or ES256 signature against the
+named issuer's signing keys, the issuer, the audience and the expiry, allowing 60 seconds of clock skew, with
+the same hourly key refresh and the same rate limit on refreshes for an unknown key. The subject must then
+match the entry's pattern. A subject matching more than one entry is refused. A token that is not a machine's
+is checked as a person's, so people sign in as before. Machine tokens are accepted only as API bearers;
+board sign-in never accepts one. A missing, invalid, expired, wrong-audience or untrusted-subject token gets
+401, and no response or event carries the token.
+
+**2. Scope its claims.** `workstreams` lists the workstreams the machine works in, and `stages` the stages it
+may claim there: `refine`, `plan`, `execute`, `release` or `deploy`. The machine can run `metronome
+dispatch` or `metronome run` with its token in `METRONOME_TOKEN`, or call the claim routes directly. A claim
+or runner check-in for a workstream or stage outside its scope gets 403 and records no events; a claim
+without a workstream only considers work in its workstreams. Its writes are attributed to its runner
+identity, and the event feed records the verified issuer and subject alongside the actor, with the runner
+identity under `machine`. `GET /v1/whoami` reports the same.
+
+A claim returns a [run token](#run-tokens) exactly as it does for a person. The run token keeps its own
+scope: it can report, ask, submit, propose, report a release outcome or drop on its own run, and nothing
+the machine's scope adds. The machine's own token can also report on the runs it claimed, and on no other
+run. Run and dispatch pass only the run token to the command they start.
+
+**3. Grant named non-claim actions.** `grants` lists the named actions besides claiming that the machine may
+take in its workstreams. Each is refused unless granted:
+
+| Grant | Lets the machine | Extra scope |
+| --- | --- | --- |
+| `push_findings` | push findings into a named watcher source | `sources` names the watcher sources; at least one |
+| `nudge_runs` | nudge the remote runs dispatched to its platform | none |
+
+The server authorizes a grant with one check, `CheckMachineGrant`: the caller must be an active machine
+identity holding that grant, the workstream must be one of its workstreams and, for `push_findings`, the
+source must be one the grant names. People, run tokens and machines without the grant are refused with 403.
+The routes that use these grants are documented with them.
+
+**4. Revoke it at runtime.** An operator can revoke a machine identity without a restart:
+
+```sh
+metronome machine revoke build-farm
+metronome machine restore build-farm
+```
+
+These call `POST /v1/machines/{runner}/revoke` and `/restore`, which need an instance operator and refuse
+run tokens and machine identities. From the next request, a revoked identity's token gets 401, and so do the
+run tokens of runs it claimed, for claims, named grants and run callbacks alike. Refused requests write no
+events and leave claims and leases unchanged; the revoked identity's open runs expire with their leases.
+Revocation is recorded in the event log, so it survives a restart, until an operator restores the identity.
+Removing the entry from the instance file and restarting also stops trusting it.
+
+A machine identity never answers asks, approves or sends back plans, merges, starts or assigns work, or
+changes owners, collaborators, settings, sources, dispatchers, publishers or loops, even if its runner identity holds a
+workstream role. Those requests get 403 and record no events.
+
 ## Permission matrix
 
 The engine checks current roles before housekeeping, request-ID replay and writes. A refusal returns
@@ -632,6 +716,9 @@ or management authority. An unauthorized write returns a role-specific 403 witho
 | Intentional wait set/clear | Active item owner, recorded item/slice approver with current contribution on the workstream, workstream owner or operator; run tokens refused |
 | MCP `merge_pr` | Exact merge-ask addressee, plus live GitHub merge gates; collaborator status alone grants nothing |
 | HTTP tick / CLI tick | Operator; trusted local-loop context alone does not qualify |
+| Machine identity: read; claim and check in within its workstreams and stages; report on runs it claimed | Active [machine identity](#connect-a-remote-execution-platform); every other write refused |
+| Machine named grants (`push_findings`, `nudge_runs`) | Active machine identity holding the grant in that workstream; people and run tokens refused |
+| Revoke or restore a machine identity | Operator; no run tokens or machine identities |
 
 Generic ask answers cannot replace plan approval, release sign-off, merge, review, reply or auto-merge
 hold decisions. Hand-proposed plans now require the active item owner or distinct named approver,

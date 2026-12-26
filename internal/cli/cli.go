@@ -377,6 +377,7 @@ HTTP:
 
 Maintenance:
   tick                            expire leases and asks now
+  machine revoke|restore RUNNER   operator-only; refuse or accept a trusted machine identity's tokens at once
   backup --to FILE [--db metronome.db | --db-env NAME]   consistent SQLite copy, also while serve runs
   migrate-store --from FILE (--to URL | --to-env NAME)  copy SQLite events to PostgreSQL and verify replay
 
@@ -762,6 +763,11 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.httpItems(ctx, args)
 	case "tick":
 		return a.post(ctx, "/v1/tick", nil)
+	case "machine":
+		if len(args) != 2 || (args[0] != "revoke" && args[0] != "restore") || args[1] == "" {
+			return usagef("usage: machine revoke|restore RUNNER")
+		}
+		return a.post(ctx, "/v1/machines/"+url.PathEscape(args[1])+"/"+args[0], nil)
 	case "help", "-h", "--help":
 		fmt.Fprint(a.out, usage)
 		return nil
@@ -1001,6 +1007,7 @@ func (a *app) serve(parent context.Context) (result error) {
 	engineConfig.Reminders = cfg.ReminderConfig()
 	engineConfig.WorkstreamCreation = cfg.WorkstreamCreation
 	engineConfig.SignIn = cfg.Auth != nil
+	engineConfig.Machines = cfg.Auth.MachineScopes()
 	engineConfig.Operators, engineConfig.Loops = cfg.Operators, registry
 	engineConfig.SafeIdentity = prepared.safeIdentity
 	engineConfig.DeclaredWorkstreams = map[string]bool{}

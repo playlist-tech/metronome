@@ -437,7 +437,7 @@ func releaseClaimBand(it *Item) int {
 }
 
 func (e *Engine) ClaimRelease(ctx context.Context, actor, requestID string, req ReleaseClaimRequest) (Result, error) {
-	ctx = e.requirePermission(ctx, "claim", Subject{Kind: SubjectItem, ID: req.Item}, req.Workstream)
+	ctx = e.requirePermission(withClaimStage(ctx, StageRelease), "claim", Subject{Kind: SubjectItem, ID: req.Item}, req.Workstream)
 	return e.executeClaim(ctx, actor, requestID, req.Workstream, EvReleaseClaimed, func(d *decider) error {
 		if req.Runner == "" {
 			return fail(CodeInvalid, "runner ID is required")

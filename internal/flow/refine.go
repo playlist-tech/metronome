@@ -380,7 +380,7 @@ func (e *Engine) StartRefine(ctx context.Context, actor, requestID, workstream, 
 }
 
 func (e *Engine) ClaimRefine(ctx context.Context, actor, requestID string, req RefineClaimRequest) (Result, error) {
-	ctx = e.requirePermission(ctx, "claim", Subject{Kind: SubjectItem, ID: req.Item}, req.Workstream)
+	ctx = e.requirePermission(withClaimStage(ctx, StageRefine), "claim", Subject{Kind: SubjectItem, ID: req.Item}, req.Workstream)
 	return e.executeClaim(ctx, actor, requestID, req.Workstream, EvRefineClaimed, func(d *decider) error {
 		if req.Runner == "" {
 			return fail(CodeInvalid, "runner ID is required")

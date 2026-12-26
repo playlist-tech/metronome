@@ -68,12 +68,36 @@ func (a *app) serviceAuth(ctx context.Context, cfg *instance.Auth) api.AuthOptio
 		fmt.Fprintf(a.errOut, "auth: OIDC issuer %s, audience %s, actor claim %s\n", cfg.Issuer, cfg.Audience, cfg.ActorClaim)
 	}
 	mapping := oidc.Mapping{Claim: cfg.ActorClaim, Domain: cfg.ActorDomain, RequireEmailVerified: cfg.RequireEmailVerified}
+	trust := oidc.Trust{People: oidc.Issuers{cfg.Issuer: {Keys: keys, Audience: cfg.Audience, ExcludeAudience: cfg.BoardClientID, Mapping: mapping}}}
+	machineKeys := map[string]*oidc.KeySet{cfg.Issuer: keys}
+	for _, m := range cfg.Machines {
+		set := machineKeys[m.Issuer]
+		if set == nil {
+			set = &oidc.KeySet{Issuer: m.Issuer, Now: a.now}
+			machineKeys[m.Issuer] = set
+			warm, cancel := context.WithTimeout(ctx, 10*time.Second)
+			if err := set.Warm(warm); err != nil {
+				fmt.Fprintf(a.errOut, "auth: warning: machine issuer %s: %s\n", m.Issuer, err)
+			}
+			cancel()
+		}
+		subject, err := oidc.ParseSubjectPattern(m.Subject)
+		if err != nil {
+			continue
+		}
+		trust.Machines = append(trust.Machines, oidc.Machine{Verifier: oidc.Verifier{Keys: set, Audience: m.Audience, ExcludeAudience: cfg.BoardClientID}, Subject: subject, Runner: m.Runner})
+		fmt.Fprintf(a.errOut, "auth: machine issuer %s, audience %s, runner %s\n", m.Issuer, m.Audience, m.Runner)
+	}
+	var authenticator oidc.Authenticator = trust.People
+	if len(trust.Machines) > 0 {
+		authenticator = trust
+	}
 	var board *oidc.IDTokenVerifier
 	if cfg.BoardClientID != "" {
 		board = &oidc.IDTokenVerifier{Keys: keys, ClientID: cfg.BoardClientID, Mapping: mapping}
 	}
 	return api.AuthOptions{
-		Authenticator:        oidc.Issuers{cfg.Issuer: {Keys: keys, Audience: cfg.Audience, ExcludeAudience: cfg.BoardClientID, Mapping: mapping}},
+		Authenticator:        authenticator,
 		BoardClientID:        cfg.BoardClientID,
 		BoardAutoSignIn:      cfg.BoardAutoSignIn,
 		BoardDurableSessions: cfg.BoardDurableSessions,

@@ -720,6 +720,12 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	s.registerSkills(mux, service)
 	s.registerRemoteTaskRoutes(mux)
 	mux.HandleFunc("POST /v1/tick", s.tick)
+	mux.HandleFunc("POST /v1/machines/{runner}/revoke", command(func(r *http.Request, c call, _ struct{}) (flow.Result, error) {
+		return eng.RevokeMachine(r.Context(), c.actor, c.requestID, r.PathValue("runner"))
+	}))
+	mux.HandleFunc("POST /v1/machines/{runner}/restore", command(func(r *http.Request, c call, _ struct{}) (flow.Result, error) {
+		return eng.RestoreMachine(r.Context(), c.actor, c.requestID, r.PathValue("runner"))
+	}))
 	mux.HandleFunc("POST /v1/backlog/sync", command(func(r *http.Request, c call, req BacklogRequest) (flow.Result, error) {
 		return eng.SyncBacklog(r.Context(), c.actor, c.requestID, req.Workstream, req.Items)
 	}))

@@ -35,22 +35,23 @@ type Config struct {
 	DeclaredWorkstreams map[string]bool  `json:"-"`
 	DispatcherRunners   map[string]bool  `json:"-"`
 	// CriteriaSyncActor is the resolved configured GitHub poller identity only.
-	CriteriaSyncActor  string              `json:"-"`
-	Forks              map[string]string   `json:"-"`
-	WorkstreamDefaults WorkstreamDefaults  `json:"-"`
-	Reminders          ReminderConfig      `json:"-"`
-	Operators          []string            `json:"-"`
-	IntakeActors       []string            `json:"-"`
-	Members            map[string][]string `json:"-"`
-	ServiceActors      map[string]bool     `json:"-"`
-	SafeIdentity       func(string) bool   `json:"-"`
-	SignIn             bool                `json:"-"`
-	Loops              LoopPolicy          `json:"-"`
-	Limits             Limits              `json:"limits"`
-	Lease              time.Duration       `json:"lease"`
-	StallTimeout       time.Duration       `json:"stall_timeout"`
-	AskTimeout         time.Duration       `json:"ask_timeout"`
-	GitHubWebURL       string              `json:"-"`
+	CriteriaSyncActor  string                  `json:"-"`
+	Forks              map[string]string       `json:"-"`
+	WorkstreamDefaults WorkstreamDefaults      `json:"-"`
+	Reminders          ReminderConfig          `json:"-"`
+	Operators          []string                `json:"-"`
+	IntakeActors       []string                `json:"-"`
+	Members            map[string][]string     `json:"-"`
+	ServiceActors      map[string]bool         `json:"-"`
+	Machines           map[string]MachineScope `json:"-"`
+	SafeIdentity       func(string) bool       `json:"-"`
+	SignIn             bool                    `json:"-"`
+	Loops              LoopPolicy              `json:"-"`
+	Limits             Limits                  `json:"limits"`
+	Lease              time.Duration           `json:"lease"`
+	StallTimeout       time.Duration           `json:"stall_timeout"`
+	AskTimeout         time.Duration           `json:"ask_timeout"`
+	GitHubWebURL       string                  `json:"-"`
 }
 
 func (c Config) isOperator(who string) bool {
