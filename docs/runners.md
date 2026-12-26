@@ -2293,9 +2293,11 @@ route that accepts such an announcement and records that the open remote run hol
 checked now, instead of at the next poll. It is a hint and never a result.
 
 - **Task ID.** The server reads the external task ID only from the JSON body field named by `remote_nudge.task_field`
-  (default `task`) and matches it against the task the run recorded with `POST /v1/runs/{id}/remote-task`. Every other
-  body field is ignored, and no outcome, branch, decision or report is read from the body. Only open runs claimed through
-  a dispatcher, at the refine, plan, execute or release stage, match.
+  (default `task`) and matches it against the task the run recorded with `POST /v1/runs/{id}/remote-task`. The field may
+  be a JSON string or a JSON number; a number matches by its literal text, so `{"task":12345}` matches a run that
+  recorded task `"12345"` (and `12345.0` does not). A boolean, object, array or `null` matches no run. Every other body
+  field is ignored, and no outcome, branch, decision or report is read from the body. Only open runs claimed through a
+  dispatcher, at the refine, plan, execute or release stage, match.
 - **Authentication.** The only credential is an HMAC-SHA256 signature of the exact raw request body, keyed by the
   instance's shared secret, compared in constant time. The signature goes in the header named by
   `remote_nudge.signature_header` (default `X-Signature-256`) as the hexadecimal digest after the
@@ -2307,8 +2309,15 @@ checked now, instead of at the next poll. It is a hint and never a result.
 - **One response.** A refused credential, an unknown task ID, a closed run, a local run and a matching open run all return
   `202` with the same body, so the response reveals neither credential validity nor task or run state.
 - **Bounded replay.** A replayed or repeated nudge only asks for another status check. While a run already has an
-  immediate check requested, further nudges for it record nothing, so at most one extra check is outstanding per run. A nudge
-  can never record an outcome, change a claim or lease, or create or change an item.
+  immediate check outstanding, further nudges for it record nothing, so at most one extra check is outstanding per run.
+  A nudge can never record an outcome, change a claim or lease, or create or change an item.
+- **When the request clears.** The outstanding request clears when the dispatcher reads it: a
+  `GET /v1/workstreams/{name}/dispatchers/{dispatcher}/recoverable-runs` that lists the run with `nudged: true` records
+  `remote_task_nudge_delivered` for it in the same step, so the next read reports `nudged` as absent. `HEAD` on that
+  route clears nothing. After delivery, the next nudge for the same open run records a new request, so a completion
+  nudge that follows an earlier start or progress nudge is reported on the next read rather than dropped. Nothing else
+  clears it; an open run never records its remote task a second time. Closing the run ends any outstanding request with
+  it.
 - **Pull-only wake.** The server records a `remote_task_nudged` event and opens no connection to any runner. The
   dispatcher reads the request as `nudged` on its recoverable runs and decides when to check.
 

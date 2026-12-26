@@ -79,11 +79,30 @@ func (s *Service) authenticateNudge(w http.ResponseWriter, r *http.Request) *htt
 		return nil
 	}
 	var fields map[string]json.RawMessage
-	var task string
+	task := ""
 	if json.Unmarshal(body, &fields) == nil {
-		_ = json.Unmarshal(fields[options.TaskField], &task)
+		task = nudgeTaskID(fields[options.TaskField])
 	}
 	return r.WithContext(context.WithValue(r.Context(), nudgeTaskKey{}, task))
+}
+
+// nudgeTaskID reads the task field as a JSON string, or as a JSON number in its literal form (so
+// {"task":12345} is task "12345"). Any other value, including null, yields "", which matches no run.
+func nudgeTaskID(raw json.RawMessage) string {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) != nil {
+		return ""
+	}
+	switch v := value.(type) {
+	case string:
+		return v
+	case json.Number:
+		return v.String()
+	default:
+		return ""
+	}
 }
 
 func (s *server) nudgeRemoteTask(w http.ResponseWriter, r *http.Request) {

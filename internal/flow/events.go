@@ -74,6 +74,7 @@ const (
 	EvRunClosed                 = "run_closed"
 	EvRemoteTaskRecorded        = "remote_task_recorded"
 	EvRemoteTaskNudged          = "remote_task_nudged"
+	EvRemoteTaskNudgeDelivered  = "remote_task_nudge_delivered"
 	EvDispatchTokensRecorded    = "dispatch_tokens_recorded"
 	EvSliceParked               = "slice_parked"
 	EvSliceParkedHeld           = "slice_parked_held"
@@ -1490,6 +1491,16 @@ func (s *State) apply(e Event) error {
 			return errUnknown("run", p.RunID)
 		}
 		r.RemoteNudged = true
+	case EvRemoteTaskNudgeDelivered:
+		var p remoteTaskNudgeDelivered
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return err
+		}
+		r := s.Runs[p.RunID]
+		if r == nil {
+			return errUnknown("run", p.RunID)
+		}
+		r.RemoteNudged = false
 	case EvRunClosed:
 		var p runClosed
 		if err := json.Unmarshal(e.Data, &p); err != nil {

@@ -144,6 +144,9 @@ Older binaries ignore the optional `dispatcher` on claims and `note` on run clos
 run's remote task. It carries only the run ID, never the task ID or the shared secret. An older binary cannot
 replay it; to roll back after it has been written, restore a pre-upgrade backup before starting the older
 binary. Leaving `METRONOME_REMOTE_NUDGE_SECRET` unset stops new nudges but does not remove earlier events.
+`remote_task_nudge_delivered` records that a dispatcher's recoverable-runs read reported that request, clearing it so a
+later nudge can record a new one. It also carries only the run ID. It is forward-only in the same way: an older binary
+cannot replay it, so restore a pre-upgrade backup before starting the older binary.
 
 `workstream_dispatcher_paused` and `workstream_dispatcher_resumed` are also forward-only. To roll back
 after either event has been written, restore a pre-upgrade backup before starting the older binary.

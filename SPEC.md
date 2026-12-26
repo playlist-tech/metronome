@@ -1089,12 +1089,18 @@ Workstream `merge.auto_tiers`, `merge.approvers` and `merge.auto_merge_delay` op
 automatic execution described in §6. Holds release Execute/Review capacity; active attempts preserve
 their fence until finalization even if current settings change. Unset auto tiers remain manual.
 
-Remote completion nudge (Decided). `POST /v1/remote-tasks/nudge` lets an external system ask for an early status check of a
-remote run. It is authenticated only by an HMAC-SHA256 signature over the raw body, using a shared secret from the secret
-store (`METRONOME_REMOTE_NUDGE_SECRET`), with the task-ID field, signature header name and `sha256=` prefix set by the
-`remote_nudge` instance block. The task ID is matched against the task a run recorded; no other body field is read, so a
-replay can only ask for another coalesced status check and never records an outcome. The server records a
-`remote_task_nudged` event and opens no connection to any runner, so the wake stays pull-only. See
+Remote completion nudge (Decided). `POST /v1/remote-tasks/nudge` lets an external system ask for an early status check
+of a remote run. It is authenticated only by an HMAC-SHA256 signature over the raw body, using a shared secret from the
+secret store (`METRONOME_REMOTE_NUDGE_SECRET`), with the task-ID field, signature header name and `sha256=` prefix set
+by the `remote_nudge` instance block. The task ID is matched against the task a run recorded; the task field may be a
+JSON string or a JSON number (matched by its literal text, so `12345` matches task `"12345"`), and any other value
+matches no run. No other body field is read, so a replay can only ask for another coalesced status check and never
+records an outcome. The server records a `remote_task_nudged` event and opens no connection to any runner, so the wake
+stays pull-only. A run holds at most one outstanding nudge: further nudges record nothing until the dispatcher's
+`GET .../recoverable-runs` reports the run as `nudged`, which in the same step records `remote_task_nudge_delivered` and
+clears it (`HEAD` clears nothing). A nudge after that delivery, such as a completion following a start webhook for the
+same open run, records a new request, so it is never lost to an earlier one. Re-recording the remote task is not the
+clear point: an open run cannot record its task twice. See
 [runners](docs/runners.md#wake-a-remote-runs-status-check-early).
 
 Pull, never push. A stage starts new work only when the next capped stage is under its limit.

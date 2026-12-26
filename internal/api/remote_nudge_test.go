@@ -21,7 +21,12 @@ func TestRemoteNudgeRoute(t *testing.T) {
 		mac.Write([]byte(body))
 		return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 	}
+	var setupTask func(t *testing.T, withSecret bool, auth api.AuthOptions, task string) (*api.Service, *flow.Engine, string)
 	setup := func(t *testing.T, withSecret bool, auth api.AuthOptions) (*api.Service, *flow.Engine, string) {
+		t.Helper()
+		return setupTask(t, withSecret, auth, "T-private-1")
+	}
+	setupTask = func(t *testing.T, withSecret bool, auth api.AuthOptions, task string) (*api.Service, *flow.Engine, string) {
 		t.Helper()
 		eng, storage := boardEngine(t)
 		svc := api.NewService(auth)
@@ -49,7 +54,7 @@ func TestRemoteNudgeRoute(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := eng.RecordRemoteTask(hosted, "pat", "", claim.RunID, "T-private-1", []string{"status"}); err != nil {
+		if _, err := eng.RecordRemoteTask(hosted, "pat", "", claim.RunID, task, []string{"status"}); err != nil {
 			t.Fatal(err)
 		}
 		return svc, eng, claim.RunID
@@ -131,6 +136,25 @@ func TestRemoteNudgeRoute(t *testing.T) {
 		start := eng.LastSeq()
 		if rec := post(svc, body, good); rec.Code != http.StatusAccepted || eng.LastSeq() != start {
 			t.Fatalf("code %d seq %d->%d", rec.Code, start, eng.LastSeq())
+		}
+	})
+
+	t.Run("numeric task id matches the run recorded with its string form", func(t *testing.T) {
+		svc, eng, _ := setupTask(t, true, api.AuthOptions{}, "12345")
+		start := eng.LastSeq()
+		for _, other := range []string{`{"job":true}`, `{"job":null}`, `{"job":{"id":12345}}`, `{"job":[12345]}`, `{"job":"1234"}`, `{"job":12345.0}`} {
+			rec := post(svc, other, map[string]string{"X-Signature-256": sign(other)})
+			if rec.Code != http.StatusAccepted || rec.Body.String() != "{\"status\":\"accepted\"}\n" || nudged(eng) || eng.LastSeq() != start {
+				t.Fatalf("%s: code %d body %q nudged=%v", other, rec.Code, rec.Body, nudged(eng))
+			}
+		}
+		numeric := `{"job":12345}`
+		rec := post(svc, numeric, map[string]string{"X-Signature-256": sign(numeric)})
+		if rec.Code != http.StatusAccepted || rec.Body.String() != "{\"status\":\"accepted\"}\n" || strings.Contains(rec.Body.String(), "12345") {
+			t.Fatalf("code %d body %q", rec.Code, rec.Body)
+		}
+		if !nudged(eng) || eng.LastSeq() != start+1 {
+			t.Fatalf("numeric task id did not nudge: nudged=%v seq %d->%d", nudged(eng), start, eng.LastSeq())
 		}
 	})
 }

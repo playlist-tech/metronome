@@ -80,22 +80,52 @@ func (s *State) currentDispatcher(ref DispatcherRef) bool {
 	}
 }
 
+// RecoverableRuns lists the runs a dispatcher can resume without changing any state; Nudged reports a
+// pending nudge but does not deliver it. Use TakeRecoverableRuns to also deliver it.
 func (e *Engine) RecoverableRuns(ref DispatcherRef, actor, stage string, now time.Time) []RecoverableRun {
 	out := []RecoverableRun{}
 	e.View(func(s *State) {
-		if !s.currentDispatcher(ref) {
-			return
-		}
-		for _, run := range sortedRuns(s) {
-			runStage := run.Stage
-			if runStage == "" {
-				runStage = "execute"
-			}
-			if !run.Closed && runStage == stage && run.RemoteTask != "" && run.Dispatcher != nil && *run.Dispatcher == ref && run.Claimant == actor && now.Before(run.LeaseUntil) {
-				out = append(out, RecoverableRun{RunID: run.ID, SliceID: run.SliceID, Stage: run.Stage, Task: run.RemoteTask, Status: slices.Clone(run.RemoteStatus), LeaseUntil: run.LeaseUntil, Nudged: run.RemoteNudged, DispatchTokensTracked: run.DispatchTokensTracked, DispatchTokenFingerprints: slices.Clone(run.DispatchTokenFingerprints)})
-			}
-		}
+		out = s.recoverableRuns(ref, actor, stage, now)
 	})
+	return out
+}
+
+// TakeRecoverableRuns lists the same runs as RecoverableRuns and, under the same lock, delivers every
+// pending nudge it reports: it records remote_task_nudge_delivered for each run listed with Nudged set,
+// which clears the run's pending request. A nudge arriving after that read records a new request.
+func (e *Engine) TakeRecoverableRuns(ctx context.Context, ref DispatcherRef, actor, stage string, now time.Time) ([]RecoverableRun, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := e.state.recoverableRuns(ref, actor, stage, now)
+	d := e.newDecider(e.clock(), SystemActor, "")
+	for _, run := range out {
+		if run.Nudged {
+			d.emit(EvRemoteTaskNudgeDelivered, remoteTaskNudgeDelivered{RunID: run.RunID})
+		}
+	}
+	if len(d.events) == 0 {
+		return out, nil
+	}
+	if _, err := e.commit(ctx, d); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *State) recoverableRuns(ref DispatcherRef, actor, stage string, now time.Time) []RecoverableRun {
+	out := []RecoverableRun{}
+	if !s.currentDispatcher(ref) {
+		return out
+	}
+	for _, run := range sortedRuns(s) {
+		runStage := run.Stage
+		if runStage == "" {
+			runStage = "execute"
+		}
+		if !run.Closed && runStage == stage && run.RemoteTask != "" && run.Dispatcher != nil && *run.Dispatcher == ref && run.Claimant == actor && now.Before(run.LeaseUntil) {
+			out = append(out, RecoverableRun{RunID: run.ID, SliceID: run.SliceID, Stage: run.Stage, Task: run.RemoteTask, Status: slices.Clone(run.RemoteStatus), LeaseUntil: run.LeaseUntil, Nudged: run.RemoteNudged, DispatchTokensTracked: run.DispatchTokensTracked, DispatchTokenFingerprints: slices.Clone(run.DispatchTokenFingerprints)})
+		}
+	}
 	return out
 }
 

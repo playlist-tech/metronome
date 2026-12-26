@@ -11,6 +11,10 @@ type remoteTaskNudged struct {
 	RunID string `json:"run_id"`
 }
 
+type remoteTaskNudgeDelivered struct {
+	RunID string `json:"run_id"`
+}
+
 func (s *State) indexRemoteTask(task, runID string) {
 	if s.remoteTaskRuns == nil {
 		s.remoteTaskRuns = map[string][]string{}

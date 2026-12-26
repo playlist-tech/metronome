@@ -119,6 +119,21 @@ func TestRemoteTaskLocalRoutesAndRedaction(t *testing.T) {
 			t.Fatalf("local recovery %q = %+v", query, recovered)
 		}
 	}
+	if _, err := eng.NudgeRemoteTask(ctx, "T1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{true, false} {
+		var recovered []flow.RecoverableRun
+		if err := client.Get(hosted, recoverPath, &recovered); err != nil {
+			t.Fatal(err)
+		}
+		if len(recovered) != 1 || recovered[0].Nudged != want {
+			t.Fatalf("recovery after nudge = %+v, want nudged=%v", recovered, want)
+		}
+	}
+	if res, err := eng.NudgeRemoteTask(ctx, "T1"); err != nil || len(res.Events) != 1 {
+		t.Fatalf("nudge after delivery = %+v, %v", res.Events, err)
+	}
 	for _, query := range []string{"?stage=", "?stage=unknown", "?stage=execute&stage=release", "?stage=%ZZ"} {
 		if err := client.Get(hosted, recoverPath+query, nil); flow.CodeOf(err) != flow.CodeInvalid {
 			t.Fatalf("invalid stage query %s: %v", query, err)
