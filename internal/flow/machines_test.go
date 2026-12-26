@@ -168,3 +168,22 @@ func TestMachineRevocationRequiresOperator(t *testing.T) {
 		t.Fatalf("revoked machine claimed: %v", err)
 	}
 }
+
+func TestMachineClaimNeverTransfersOwnership(t *testing.T) {
+	eng := machineEngine(t)
+	if _, err := eng.SetOwnerOnClaim(t.Context(), "owner", "", "team", "driver"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.SyncBacklog(t.Context(), "owner", "", "team", []flow.BacklogItem{{Ref: "ACME-2", Title: "Source owned", Owner: "pat"}}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := eng.ClaimPlan(machineContext(t, machine), machine, "", "remote", "team", "I2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range res.Events {
+		if ev.Type == flow.EvItemOwnerChanged {
+			t.Fatalf("a machine claim transferred ownership: %s", ev.Data)
+		}
+	}
+}
