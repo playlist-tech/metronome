@@ -293,6 +293,23 @@ func workstreamWrite(ctx context.Context, client api.Client, name string, archiv
 	return path, err
 }
 
+// accessRequestShown re-reads a workstream's access requests and describes
+// the one an access decision acts on, so the person confirming sees who asked
+// and what they wrote. An ID the tracker does not list for this viewer fails
+// here, before anything is sent.
+func accessRequestShown(ctx context.Context, client api.Client, path, id string) (string, error) {
+	var listed api.AccessRequestsResponse
+	if err := client.Get(ctx, path+"/access", &listed); err != nil {
+		return "", err
+	}
+	for _, request := range listed.Requests {
+		if request.ID == id {
+			return fmt.Sprintf("Requester: %s\nMessage: %q\nStatus: %s", request.Requester, request.Message, request.Status), nil
+		}
+	}
+	return "", fmt.Errorf("access request %q not found in workstream; list them with list_access_requests", id)
+}
+
 func validLoopName(name string) error {
 	if !flow.ValidWorkstreamName(name) {
 		return errors.New("invalid source name")
@@ -359,7 +376,11 @@ func (s *mcpSession) registerWorkstreamWrites(server *mcp.Server) {
 				if err != nil {
 					return routeWrite{}, err
 				}
-				return routeWrite{path: path + "/access/" + id + "/" + action, body: api.AccessDecisionBody{Reason: in.Reason}, message: fmt.Sprintf("%s access request %s in workstream %q?\nReason: %q", action, in.RequestID, in.Workstream, in.Reason)}, nil
+				shown, err := accessRequestShown(ctx, client, path, in.RequestID)
+				if err != nil {
+					return routeWrite{}, err
+				}
+				return routeWrite{path: path + "/access/" + id + "/" + action, body: api.AccessDecisionBody{Reason: in.Reason}, message: fmt.Sprintf("%s access request %s in workstream %q?\n%s\nReason: %q", action, in.RequestID, in.Workstream, shown, in.Reason)}, nil
 			})
 	}
 	addRouteWrite(s, server, "withdraw_access", "metronome workstream access withdraw WORKSTREAM ID", "After the person confirms, withdraw your own access request.",
@@ -372,7 +393,11 @@ func (s *mcpSession) registerWorkstreamWrites(server *mcp.Server) {
 			if err != nil {
 				return routeWrite{}, err
 			}
-			return routeWrite{path: path + "/access/" + id + "/withdraw", body: struct{}{}, message: fmt.Sprintf("Withdraw access request %s in workstream %q?", in.RequestID, in.Workstream)}, nil
+			shown, err := accessRequestShown(ctx, client, path, in.RequestID)
+			if err != nil {
+				return routeWrite{}, err
+			}
+			return routeWrite{path: path + "/access/" + id + "/withdraw", body: struct{}{}, message: fmt.Sprintf("Withdraw access request %s in workstream %q?\n%s", in.RequestID, in.Workstream, shown)}, nil
 		})
 	addRouteWrite(s, server, "add_source", "metronome source add WORKSTREAM NAME --command REGISTERED_COMMAND", "After the person confirms, add a stored source that runs a command the operator registered for intake."+manage,
 		func(ctx context.Context, client api.Client, in addSourceInput) (routeWrite, error) {

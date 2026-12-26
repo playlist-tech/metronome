@@ -174,7 +174,10 @@ func TestMCPRouteWriteToolsPostTheirOwnRoute(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.tool, func(t *testing.T) {
-			env, _ := routeToolEnv(t)
+			env, engine := routeToolEnv(t)
+			if strings.HasSuffix(test.tool, "_access") && test.tool != "request_access" {
+				seedAccessRequest(t, engine)
+			}
 			var recorded recordedRequests
 			recorded.record(env)
 			var forms atomic.Int32
@@ -276,5 +279,68 @@ func TestMCPRouteWriteConfirmation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func seedAccessRequest(t *testing.T, engine *flow.Engine) {
+	t.Helper()
+	clienv.MustDispatch(t)(engine.RequestAccess(t.Context(), "reader", "", "default", "please let me in"))
+	engine.View(func(st *flow.State) {
+		if request := st.AccessRequest("A1"); request == nil || request.Requester != "reader" {
+			t.Fatalf("seeded access request = %+v", request)
+		}
+	})
+}
+
+func TestMCPRouteAccessDecisionConfirmation(t *testing.T) {
+	cases := []struct {
+		tool, actor, status string
+	}{
+		{"approve_access", "operator", flow.AccessApproved},
+		{"decline_access", "operator", flow.AccessDeclined},
+		{"withdraw_access", "reader", flow.AccessWithdrawn},
+	}
+	for _, test := range cases {
+		for _, id := range []string{"A1", "A9"} {
+			t.Run(test.tool+"/"+id, func(t *testing.T) {
+				env, engine := routeToolEnv(t)
+				seedAccessRequest(t, engine)
+				var recorded recordedRequests
+				recorded.record(env)
+				var forms atomic.Int32
+				options := clienv.ConfirmingClient(t, func(req *mcp.ElicitRequest) {
+					forms.Add(1)
+					for _, want := range []string{"access request A1", "Requester: reader", `Message: "please let me in"`, "Status: pending"} {
+						if !strings.Contains(req.Params.Message, want) {
+							t.Errorf("confirmation does not show %q:\n%s", want, req.Params.Message)
+						}
+					}
+				}, nil)
+				peer := clienv.StartMCPWith(t, env.Deps(), options, clienv.MCPArgs(test.actor, "--write")...)
+				before := engine.LastSeq()
+				result, err := peer.Session.CallTool(t.Context(), &mcp.CallToolParams{Name: test.tool, Arguments: map[string]any{"workstream": "default", "request_id": id}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				status := func() string {
+					var status string
+					engine.View(func(st *flow.State) { status = st.AccessRequest("A1").Status })
+					return status
+				}
+				if id == "A9" {
+					text := ""
+					if len(result.Content) == 1 {
+						text = result.Content[0].(*mcp.TextContent).Text
+					}
+					if !result.IsError || !strings.Contains(text, "not found") || forms.Load() != 0 || len(recorded.posts()) != 0 || engine.LastSeq() != before {
+						t.Fatalf("unknown request: %s (forms %d, posts %v)", text, forms.Load(), recorded.posts())
+					}
+					return
+				}
+				if result.IsError || forms.Load() != 1 || status() != test.status {
+					t.Fatalf("result %+v, forms %d, status %s", result.Content, forms.Load(), status())
+				}
+			})
+		}
 	}
 }
