@@ -314,6 +314,21 @@ People:
   release fix ITEM --reason TEXT  fix forward from a failed release: add a follow-up slice to the item
                                   (global --request-id makes a retry safe)
 
+Planned releases (a feature's items with its hypothesis and optional rollout plan; see SPEC.md 2.6):
+  release planned list [--workstream W] [--json]   list planned releases with status, rollout step and phase
+  release planned show REL                         print one planned release as JSON
+  release planned create --workstream W --item I [--item I]... --name N --owner O --hypothesis TEXT
+      [--hypothesis-from ITEM] [--planned-in refine|plan] [--rollout FILE]  create a release (rollout: JSON flag, old_path, rollback, steps)
+  release planned join REL --item ITEM             add an item to a release that is not done
+  release planned step REL --step N --outcome passed --summary TEXT --evidence URL
+  release planned step REL --step N --outcome failed --reason TEXT [--evidence URL]
+                                  report a rollout step's health check (release owner, workstream owner or operator)
+  release planned advance REL --step N             move a rollout that waits for a person to step N
+  release planned resume REL --step N              observe a paused rollout step again
+  release planned signoff REL [--note TEXT] [--link URL]  sign off a rolled-out planned release (not an ask's release sign-off)
+  release propose ITEM (--release REL | --name N --owner O --hypothesis TEXT [--hypothesis-from ITEM]
+      [--planned-in refine|plan] [--rollout FILE]) [--slice N]...  tag an item, or plan positions, for a release before its plan is proposed
+
 GitHub:
   merge veto [--clear] SLICE [--reason TEXT]  veto auto-merge or clear a standing veto
   GitHub App: METRONOME_GITHUB_APP_ID, optional METRONOME_GITHUB_APP_INSTALLATION_ID (limit),

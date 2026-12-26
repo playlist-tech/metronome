@@ -199,3 +199,30 @@ Update `GO_VERSION` in the Dockerfile when the major/minor Go version in `go.mod
 `ALPINE_VERSION` and `GH_VERSION` for supported updates and rebuild both architectures. The gh
 download is pinned by release version and verified against that release's checksum list before
 extraction.
+
+## Planned releases of tracked work
+
+This page is about releasing Metronome itself. A [planned release](../SPEC.md#26-release) is different: it
+groups the items of one feature that Metronome tracks with the feature's hypothesis and an optional rollout
+plan. People and agents manage planned releases with these commands and MCP tools. The MCP write tools need
+`metronome mcp --write` and a confirmation in the MCP client's form, and refuse a runner, run-token or
+held-run session; the tracker applies the same permission checks as the CLI.
+
+| Operation | CLI command | MCP tool |
+| --- | --- | --- |
+| List planned releases (`GET /v1/releases`, optional `?workstream`) | `metronome release planned list [--workstream W] [--json]` | `list_planned_releases` |
+| Read one release (`GET /v1/releases/{id}`) | `metronome release planned show REL` | `get_planned_release` |
+| Create a release (`POST /v1/releases`) | `metronome release planned create --workstream W --item I... --name N --owner O --hypothesis TEXT [--hypothesis-from ITEM] [--planned-in refine\|plan] [--rollout FILE]` | `create_planned_release` |
+| Add an item (`POST /v1/releases/{id}/join`) | `metronome release planned join REL --item ITEM` | `join_planned_release` |
+| Tag a planning item for a release before its plan is proposed (`POST /v1/items/{id}/planned-release`) | `metronome release propose ITEM (--release REL \| --name N --owner O --hypothesis TEXT ...) [--slice N]...` | `propose_release` |
+| Report a rollout step's health check (`POST /v1/releases/{id}/steps`) | `metronome release planned step REL --step N --outcome passed\|failed ...` | `report_rollout_step` |
+| Advance a rollout that waits for a person (`POST /v1/releases/{id}/advance`) | `metronome release planned advance REL --step N` | `advance_rollout` |
+| Resume a paused rollout step (`POST /v1/releases/{id}/resume`) | `metronome release planned resume REL --step N` | `resume_rollout` |
+| Sign off a rolled-out release (`POST /v1/releases/{id}/signoff`) | `metronome release planned signoff REL [--note TEXT] [--link URL]` | `sign_off_planned_release` |
+
+`--rollout FILE` and the MCP `rollout` argument take the rollout plan as JSON: `flag`, `old_path`, `rollback`
+and `steps`, each with `audience`, `health_check` and `observe`. A planner's run tags its item through the
+plan instead (`POST /v1/runs/{id}/planned-release` or the plan file), so that route has no person-facing command.
+
+`sign_off_planned_release` signs off a planned release by its ID. It is not `sign_off_release`, which answers an
+item's release sign-off ask (`POST /v1/flags/{id}/resolve`) on the item-level Release path.

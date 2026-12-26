@@ -15,7 +15,7 @@ The Status column is one of:
 - `poller`: a GitHub poller fact recorder. An agent must not be able to claim a merge, a green head or any other PR
   fact the poller observes, so the route is gated by `CheckGitHubWrite` or the `github` permission and has no tool.
 - `loop`: needs an in-process loop (the `localRequest` guard), so it has no person-facing command.
-- `page`: a board page, static asset, or feed that is not a person-facing operation.
+- `page`: a board page, static asset, feed, or runner-facing route that is not a person-facing operation.
 - `gap-316`: a gap the planned parity work closes. The CLI column shows the command that exists today, if any;
   `none` in the MCP column means no tool yet. Each change that closes a gap deletes that route's exclusion entry.
 
@@ -63,16 +63,16 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `POST /v1/workstreams/{name}/refine-confirm-above` | `metronome workstream set` | none | gap-316 | #316 slice: has a CLI command, needs an MCP tool or a deliberate CLI-only reason |
 | `POST /v1/runners/check-ins` | `metronome next` | `next_work` | mapped |  |
 | `GET /v1/workstreams/{name}/runners` | `metronome runners` | `list_runners` | mapped |  |
-| `GET /v1/releases` | none | none | gap-316 | #316 slice: needs a CLI command and an MCP tool |
-| `GET /v1/releases/{id}` | none | none | gap-316 | #316 slice: needs a CLI command and an MCP tool |
-| `POST /v1/releases` | none | none | gap-316 | #316 slice: needs a CLI command and an MCP tool |
-| `POST /v1/releases/{id}/join` | none | none | gap-316 | #316 slice: needs a CLI command and an MCP tool |
-| `POST /v1/items/{id}/planned-release` | none | none | gap-316 | #316 slice: needs a CLI command and an MCP tool |
-| `POST /v1/runs/{id}/planned-release` | none | none | gap-316 | #316 slice: needs a CLI command and an MCP tool |
-| `POST /v1/releases/{id}/steps` | none | none | gap-316 | #316 slice: needs a CLI command and an MCP tool |
-| `POST /v1/releases/{id}/advance` | none | none | gap-316 | #316 slice: needs a CLI command and an MCP tool |
-| `POST /v1/releases/{id}/resume` | none | none | gap-316 | #316 slice: needs a CLI command and an MCP tool |
-| `POST /v1/releases/{id}/signoff` | none | none | gap-316 | #316 slice: needs a CLI command and an MCP tool |
+| `GET /v1/releases` | `metronome release planned list` | `list_planned_releases` | mapped |  |
+| `GET /v1/releases/{id}` | `metronome release planned show` | `get_planned_release` | mapped |  |
+| `POST /v1/releases` | `metronome release planned create` | `create_planned_release` | mapped |  |
+| `POST /v1/releases/{id}/join` | `metronome release planned join` | `join_planned_release` | mapped |  |
+| `POST /v1/items/{id}/planned-release` | `metronome release propose` | `propose_release` | mapped |  |
+| `POST /v1/runs/{id}/planned-release` | none | none | page | not a person-facing operation: run-propose-scoped (the run-propose permission in internal/flow/permissions.go allows a scoped run token or the run's claimant) and operates on a planning run, so it is runner-facing like propose_plan |
+| `POST /v1/releases/{id}/steps` | `metronome release planned step` | `report_rollout_step` | mapped |  |
+| `POST /v1/releases/{id}/advance` | `metronome release planned advance` | `advance_rollout` | mapped |  |
+| `POST /v1/releases/{id}/resume` | `metronome release planned resume` | `resume_rollout` | mapped |  |
+| `POST /v1/releases/{id}/signoff` | `metronome release planned signoff` | `sign_off_planned_release` | mapped |  |
 | `POST /v1/plan/claims` | `metronome next --stage plan` | `next_work` | mapped |  |
 | `POST /v1/runs/{id}/propose` | `metronome plan propose` | `propose_plan` | mapped |  |
 | `POST /v1/workstreams/{name}/repos` | `metronome workstream set` | none | gap-316 | #316 slice: has a CLI command, needs an MCP tool or a deliberate CLI-only reason |

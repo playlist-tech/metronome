@@ -1898,6 +1898,8 @@ either, `next_work` explains how to set one. The flag wins over the environment.
 | --- | --- |
 | `list_work` | Workstreams with groups, limits and usage, open items and slices, and open asks (optionally filtered by `workstream`, `group`, or `label`). Read-only. |
 | `get_item` | One item by ID, including its slices, open asks, any pending `proposal_decisions` or recorded `decisions`, and `gave_up`: the latest plan run and each slice's latest run that recorded a `give_up_reason` or `act_next`. Read-only. |
+| `list_planned_releases` | [Planned releases](../SPEC.md#26-release), optionally in one `workstream`, with members, status, rollout step, phase and step results, as `GET /v1/releases` returns them (`metronome release planned list`). Read-only. |
+| `get_planned_release` | One planned release by `release_id`, such as `REL1` (`metronome release planned show`). Read-only. |
 | `list_collaborators` | Active collaborators in the explicit `workstream`, with owners' read visibility. Contribution and driver powers apply on that workstream in sign-in mode. |
 | `get_brief` | A run's brief, as `next --json` prints it. Read-only; never claims. |
 | `my_inbox` | Open asks for the current tracker actor, with a tool where applicable. Plan approval asks show decisions and assumed answers and suggest send-back only when the actor can decline. Automatic plan verification notices show recorded answers. Human review and reply asks have no tool; take the requested action on GitHub. Each ask carries `waited` (time since `raised_at`), `who_may_answer` (any workstream role, the item owner, the release owner, an operator, for an invalid-plan hold ask on an ownerless item the addressed workstream owner, a workstream owner or the item owner, or, for a remote termination verification ask, the ask owner, the item owner or a workstream owner; an instance operator can answer every ask, so the value does not repeat that) and, unless any workstream role may answer, `answerer` (`remote_hold_resolver` for a remote termination verification ask). An ask the answer route refuses outright (merge, review, reply, auto-merge hold, promotion, item-level plan approval) carries `answerer` `none` and no `who_may_answer`; an answer ask that timed out and parked its slice also carries `parked_at` and `slice_parked_held: true`, one that holds an item's planning or amend carries `parked_at` and `item_work_held: true` instead, and either can still be answered. The ask holding an item's planning after repeated invalid-plan refusals carries `planning_held: true` and `last_refusal`; answer it with guidance, or lift it without guidance with `metronome plan lift ITEM`. Read-only. |
@@ -1978,7 +1980,13 @@ specific item before managing its plan:
 | `hand_off` | The explicit source and destination, each move and run release, skips and the note. A note requires a new move. The handoff sends no local signal; a later renewal observing released closure stops a local wrapper's command. A release-only result has no new handoff ID. |
 | `take_back_handoff` | The specified handoff, each item to restore and its prior assignment (or unassigned), and skips. Does not close destination claims. |
 | `report_feature_flag_rolled_out` | The cleanup item (`item_id`) of a flag Metronome created, whose flag you say is fully rolled out. Same authority as `metronome feature-flag rolled-out ITEM` and `POST /v1/items/{id}/feature-flag-rolled-out`: the cleanup item's owner or an instance operator; the tracker refuses any other item and a cleanup item already recorded as rolled out. A retried confirmation records nothing twice. |
-| `sign_off_release` | The outcome, summary and evidence for the specific open release sign-off ask. |
+| `sign_off_release` | The outcome, summary and evidence for the specific open release sign-off ask. This resolves an item's release sign-off ask (`POST /v1/flags/{id}/resolve`); it is not `sign_off_planned_release`. |
+| `create_planned_release` | The workstream, the release's name, owner, hypothesis, optional `hypothesis_from`, `planned_in` and rollout plan (flag, old path, rollback and each step), and each member item's title and status. Same request and authority as `metronome release planned create` (`POST /v1/releases`). |
+| `join_planned_release` | The item and the release it joins, with the release's status, phase and rollout step. Same authority as `metronome release planned join` (`POST /v1/releases/{id}/join`). |
+| `propose_release` | The planning item and either the existing release it joins or the new release it creates when the plan is approved, and the plan positions it tags (or the whole item). Same rules as `metronome release propose` (`POST /v1/items/{id}/planned-release`); refused once a plan is proposed. |
+| `report_rollout_step` | The release, the step's audience, health check and window, and the outcome: `passed` with its summary and evidence URL, or `failed` with its reason, which pauses the step. Same authority as `metronome release planned step` (`POST /v1/releases/{id}/steps`): the release owner, a workstream owner or an operator. |
+| `advance_rollout`, `resume_rollout` | The release, its status and phase, and the step it moves to (advance, when the step waits for a person) or observes again (resume, when it is paused). Release owner or operator, as `metronome release planned advance` and `resume` (`POST /v1/releases/{id}/advance` and `/resume`). |
+| `sign_off_planned_release` | The rolled-out planned release by `release_id`, its members and any evidence `link`, with an editable note. Sign-off finishes every deployed member. Release owner or operator, as `metronome release planned signoff` (`POST /v1/releases/{id}/signoff`). This is a planned release's rollout sign-off, not `sign_off_release`, which answers an item's release sign-off ask. |
 | `merge_pr` | The PR, title, base, full recorded head SHA and allowed merge method. |
 | `change_owner` | The current and new owner, plus board-visible asks that move. Pending proposals on them close as stale. |
 | `fix_forward_release` | Fix forward from a failed release: adds a follow-up slice to the same item through the workstream's plan gate (reason required). Same authority as `finish_release`; a retried confirmation adds no second slice. |
@@ -2735,6 +2743,14 @@ as the release owner, a workstream owner or an instance operator; other contribu
 - after a failed check (`phase` `paused`), apply the plan's `rollback` if the owner asks for it; only the owner resumes.
 
 Runners never advance a step that waits for a person (`phase` `person`) and never sign off.
+
+A person or rollout runner can make the same calls from the command line: `metronome release planned list
+[--workstream W]` and `show REL` read releases, `release planned step REL --step N --outcome passed|failed`
+reports a check, and the release owner uses `release planned advance|resume REL --step N` and `release planned
+signoff REL [--note TEXT] [--link URL]`. Over MCP the same operations are `list_planned_releases`,
+`get_planned_release`, `report_rollout_step`, `advance_rollout`, `resume_rollout` and
+`sign_off_planned_release`; the write tools need `metronome mcp --write` (see
+[Clear your inbox over MCP](#clear-your-inbox-over-mcp)), so a runner session holding a run token cannot use them.
 
 ### `backlog`
 

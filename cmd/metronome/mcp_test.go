@@ -188,7 +188,7 @@ func TestMCPOverProcessStdio(t *testing.T) {
 }
 
 func TestMCPToolSurfaceOverProcessStdio(t *testing.T) {
-	read := []string{"ask_human", "decide_refine", "dispatcher_status", "drop_work", "get_brief", "get_feature_flag", "get_item", "list_collaborators", "list_dispatchers", "list_publishers", "list_runners", "list_work", "my_inbox", "next_work", "preview_take_back_handoff", "propose_plan", "renew", "report", "submit_work"}
+	read := []string{"ask_human", "decide_refine", "dispatcher_status", "drop_work", "get_brief", "get_feature_flag", "get_item", "get_planned_release", "list_collaborators", "list_dispatchers", "list_planned_releases", "list_publishers", "list_runners", "list_work", "my_inbox", "next_work", "preview_take_back_handoff", "propose_plan", "renew", "report", "submit_work"}
 	for _, mode := range []string{"default", "runner", "write"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -206,6 +206,7 @@ func TestMCPToolSurfaceOverProcessStdio(t *testing.T) {
 				want = append(want, "add_dispatcher", "set_dispatcher", "set_feature_flag", "remove_dispatcher", "pause_dispatcher", "resume_dispatcher")
 				want = append(want, "add_publisher", "set_publisher", "remove_publisher", "pause_publisher", "resume_publisher")
 				want = append(want, "set_intentional_wait", "clear_intentional_wait", "report_feature_flag_rolled_out")
+				want = append(want, "create_planned_release", "join_planned_release", "report_rollout_step", "advance_rollout", "resume_rollout", "sign_off_planned_release", "propose_release")
 			}
 			cmd := exec.CommandContext(ctx, os.Args[0], args...)
 			cmd.Env = slices.DeleteFunc(os.Environ(), func(value string) bool { return strings.HasPrefix(value, "METRONOME_") })
@@ -241,7 +242,7 @@ func TestMCPToolSurfaceOverProcessStdio(t *testing.T) {
 			for _, tool := range result.Tools {
 				got = append(got, tool.Name)
 				if mode == "write" {
-					if slices.Contains([]string{"list_proposals", "get_proposal", "list_rules", "list_dispatchers", "dispatcher_status", "get_feature_flag", "list_publishers", "list_runners"}, tool.Name) && (tool.Annotations == nil || !tool.Annotations.ReadOnlyHint) {
+					if slices.Contains([]string{"list_proposals", "get_proposal", "list_rules", "list_dispatchers", "dispatcher_status", "get_feature_flag", "list_publishers", "list_runners", "list_planned_releases", "get_planned_release"}, tool.Name) && (tool.Annotations == nil || !tool.Annotations.ReadOnlyHint) {
 						t.Errorf("%s is not annotated read-only", tool.Name)
 					}
 					continue
