@@ -625,6 +625,7 @@ type SliceHistory struct {
 	FailedHead          string          `json:"failed_head"`
 	ChangesRequestedBy  string          `json:"changes_requested_by"`
 	PreviousRun         string          `json:"previous_run"`
+	PreviousRemoteTask  string          `json:"previous_remote_task,omitempty"`
 	GiveUpReason        string          `json:"give_up_reason,omitempty"`
 	ActNext             string          `json:"act_next,omitempty"`
 	Branch              string          `json:"branch"`
@@ -913,6 +914,7 @@ func (s *State) sliceHistory(sl *Slice, recorded *ReviewSettings) SliceHistory {
 		Decisions: slices.Clone(item.Decisions),
 	}
 	history.GiveUpReason, history.ActNext = s.giveUpOf(sl.LastRunID)
+	history.PreviousRemoteTask = s.remoteTaskOf(sl.LastRunID)
 	for index := range history.Decisions {
 		history.Decisions[index].Affects = slices.Clone(history.Decisions[index].Affects)
 	}

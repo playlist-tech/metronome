@@ -133,7 +133,7 @@ func TestRemoteTaskLocalRoutesAndRedaction(t *testing.T) {
 		t.Fatalf("external claim = %s", next)
 	}
 	var brief api.Brief
-	if err := client.Get(ctx, "/v1/runs/R2/brief", &brief); err != nil || brief.History.PreviousRun != "R1" {
+	if err := client.Get(ctx, "/v1/runs/R2/brief", &brief); err != nil || brief.History.PreviousRun != "R1" || brief.History.PreviousRemoteTask != "T1" {
 		t.Fatalf("next brief = %+v, %v", brief.History, err)
 	}
 	var previous flow.Run

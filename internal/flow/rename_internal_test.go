@@ -544,6 +544,7 @@ func renameFieldClassification() map[string]string {
 			Run.AssignedTo Run.Claimant Run.ClosedReason Run.ActNext Run.ID
 			SliceHistory.ActNext PlanHistory.ActNext RefineHistory.ActNext
 			Run.ItemID Run.ReleaseFailure Run.RemoteStatus[] Run.RemoteTask Run.RemoteURL
+			SliceHistory.PreviousRemoteTask PlanHistory.PreviousRemoteTask RefineHistory.PreviousRemoteTask
 			Run.RunAs Run.RunnerID Run.ReleaseSlice Run.SliceID Run.Stage
 			Run.TokenHash SlackAskCoordinates.Channel SlackAskCoordinates.TS SlackAskCoordinates.Team
 			SlackPreference.Every SlackPreference.Mode SlackReceipt.Channel SlackReceipt.Recipient
