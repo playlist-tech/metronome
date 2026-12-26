@@ -61,3 +61,32 @@ func TestAskMessageKeepsALongAdvisoryWithinTheSectionBlock(t *testing.T) {
 		t.Fatalf("a short advisory = %q", got)
 	}
 }
+
+// An advisory is escaped up to five-fold and must not crowd the assumed-decision list out of the
+// message: the list collapses to a count only when the decisions themselves do not fit.
+func TestApprovalMessageKeepsAssumedDecisionsWhenAnAdvisoryIsPresent(t *testing.T) {
+	board, _ := url.Parse("https://board.example.com")
+	ask := flow.SlackAsk{Op: flow.SlackAskPost, Action: "approve", ItemID: "I1", Ref: strings.Repeat("&", 60), Title: strings.Repeat("&", 60), PlanRevision: 1, Tier: 1, SliceCount: 2,
+		Advisory:  strings.Repeat("&", 400),
+		Decisions: []flow.PlanDecision{{Question: "Format?", Assumed: strings.Repeat("a", 300)}, {Question: "Storage?", Assumed: strings.Repeat("b", 300)}}}
+	const list = "\nFormat?: "
+	got := approvalMessage(board, ask)
+	if !strings.Contains(got, list+strings.Repeat("a", 300)+"\nStorage?: "+strings.Repeat("b", 300)) || strings.Contains(got, "Approving accepts") {
+		t.Fatalf("a decision list that fits without the advisory was collapsed: %q", got)
+	}
+	if !strings.Contains(got, strings.Repeat("&amp;", 400)) {
+		t.Fatalf("the advisory is missing: %q", got)
+	}
+	if len(got) > 2799 {
+		t.Fatalf("message is %d bytes, over the section cap", len(got))
+	}
+
+	ask.Decisions = []flow.PlanDecision{{Question: "Format?", Assumed: strings.Repeat("a", 1500)}, {Question: "Storage?", Assumed: strings.Repeat("b", 1500)}}
+	got = approvalMessage(board, ask)
+	if !strings.Contains(got, "Approving accepts 2 assumed decisions — review on the board") || strings.Contains(got, "aaaa") {
+		t.Fatalf("decisions too long on their own did not fall back to the count: %q", got)
+	}
+	if len(got) > 2799 {
+		t.Fatalf("message is %d bytes, over the section cap", len(got))
+	}
+}

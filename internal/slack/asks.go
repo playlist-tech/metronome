@@ -431,8 +431,10 @@ func approvalMessage(board *url.URL, ask flow.SlackAsk) string {
 	if len(ask.Affected) > 0 {
 		text += fmt.Sprintf(" Affected positions: %v.", ask.Affected)
 	}
+	advisory := ""
 	if ask.Advisory != "" {
-		text += "\n" + askText(ask.Advisory, askAdvisorySize)
+		advisory = "\n" + askText(ask.Advisory, askAdvisorySize)
+		text += advisory
 	}
 	link := *board
 	link.Path = strings.TrimRight(link.Path, "/") + "/items/" + ask.ItemID
@@ -447,7 +449,8 @@ func approvalMessage(board *url.URL, ask flow.SlackAsk) string {
 		for _, decision := range ask.Decisions {
 			decisions += "\n" + askText(decision.Question, 10000) + ": " + askText(decision.Assumed, 10000)
 		}
-		if len(ask.Decisions) > 0 && len(text)+len(decisions)+len(suffix) > 2799 {
+		// The advisory is not counted here: it must not crowd out the assumed-decision disclosure.
+		if len(ask.Decisions) > 0 && len(text)-len(advisory)+len(decisions)+len(suffix) > 2799 {
 			decisions = fmt.Sprintf("\nApproving accepts %d assumed decisions — review on the board", len(ask.Decisions))
 		}
 	}
@@ -457,9 +460,7 @@ func approvalMessage(board *url.URL, ask flow.SlackAsk) string {
 		if len(ask.Affected) > 0 {
 			text += " Review affected positions on the board."
 		}
-		if ask.Advisory != "" {
-			text += "\n" + askText(ask.Advisory, askAdvisorySize)
-		}
+		text += advisory
 	}
 	return text + decisions + suffix
 }
