@@ -134,7 +134,7 @@ func (p *slicePublisher) createPreflight() string {
 		return p.preflightCode
 	}
 	p.types[workItemTypeKey{p.o.Project, p.o.SliceType}] = info
-	data, err := p.az.invoke(p.ctx, p.o.Org, p.o.Project, "workitemtypefields", []string{"type=" + p.o.SliceType}, []string{"$expand=all"}, "GET", "", nil)
+	data, err := p.az.invoke(p.ctx, p.o.Org, p.o.Project, "workItemTypesField", []string{"type=" + p.o.SliceType}, []string{"$expand=all"}, "GET", "", nil)
 	if err != nil {
 		p.preflightCode = preflightFailureCode(err)
 		return p.preflightCode
@@ -174,11 +174,16 @@ func rejectedMetadata(err error) bool {
 	return errors.As(err, &exit) && exit.StatusCode >= 400 && exit.StatusCode < 500 && exit.StatusCode != 401 && exit.StatusCode != 407 && exit.StatusCode != 403 && exit.StatusCode != 429 && exit.StatusCode != 408
 }
 
+func rejectedResource(err error) bool {
+	var exit *azExitError
+	return errors.As(err, &exit) && exit.StatusCode == 0 && exit.Kind == azResourceRejected
+}
+
 func preflightFailureCode(err error) string {
 	if code := roundHoldCode(err); code != "" {
 		return code
 	}
-	if rejectedMetadata(err) {
+	if rejectedMetadata(err) || rejectedResource(err) {
 		return "create_config"
 	}
 	return "preflight_failed"
@@ -190,6 +195,9 @@ func roundHoldCode(err error) string {
 		return ""
 	}
 	if exit.StatusCode == 0 {
+		if exit.Kind == azResourceRejected {
+			return ""
+		}
 		return exit.Kind
 	}
 	switch exit.StatusCode {

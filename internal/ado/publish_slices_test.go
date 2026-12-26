@@ -112,7 +112,7 @@ func (m *mirrorServer) run(_ context.Context, args ...string) ([]byte, error) {
 			items = append(items, m.items[id])
 		}
 		return encode(map[string]any{"count": len(items), "value": items})
-	case "workitemtypefields":
+	case "workItemTypesField":
 		return []byte(`{"value":[]}`), nil
 	case "workitemtypes":
 		if m.rejectBackward {

@@ -1520,9 +1520,12 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   item completion or a slice type/config change. Item completion does not sync links. Live
   Dependency-Reverse add and index-based remove behaviour, rejection status codes, and whether PATCH
   responses include relations remain **Unverified**.
-  Child-create preflight lazily reads project/type and required-field metadata once per invocation,
-  before an eligible POST. Missing types and discoverable required caller fields without defaults report
-  `create_config`; unavailable or malformed metadata reports retryable `preflight_failed`. All `System.*`
+  Child-create preflight lazily reads project/type metadata (`workitemtypes`) and required-field metadata
+  (`workItemTypesField`) once per invocation, before an eligible POST. Missing types and discoverable required
+  caller fields without defaults report terminal `create_config`. So does the azure-devops extension's local
+  `--resource and --api-version combination is not correct` rejection when az reports no HTTP status, so a
+  resource name az cannot resolve surfaces instead of retrying. Other unavailable or malformed metadata reports
+  retryable `preflight_failed`. All `System.*`
   fields are exempt from caller-required preflight checks; the server supplies them. Metadata cannot
   prove all process rules; live POST, WIQL and metadata behavior remain **Unverified**. Empty or blank titles report terminal `create_failed`.
   Titles are truncated to 255 UTF-16 code units without splitting a Unicode character. A definite 400 rejection of a

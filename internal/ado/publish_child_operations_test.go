@@ -59,7 +59,7 @@ func TestMirrorCreateMetadataPreflight(t *testing.T) {
 				if slices.Contains(args, "workitemtypes") && mode == "unknown" {
 					return nil, newAZExit(1, 404)
 				}
-				if slices.Contains(args, "workitemtypefields") {
+				if slices.Contains(args, "workItemTypesField") {
 					reads++
 					if !slices.Contains(args, "type=Task") || !slices.Contains(args, "$expand=all") || !slices.Contains(args, "project=acme") {
 						t.Fatal(args)

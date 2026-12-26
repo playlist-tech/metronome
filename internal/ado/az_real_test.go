@@ -24,12 +24,13 @@ import (
 	"time"
 )
 
-const workItemLocations = `{"count":5,"value":[
+const workItemLocations = `{"count":6,"value":[
 {"id":"e81700f7-3be2-46de-8624-2eb35882fcaa","area":"Location","resourceName":"ResourceAreas","routeTemplate":"_apis/{resource}/{areaId}","resourceVersion":1,"minVersion":"3.2","maxVersion":"7.2","releasedVersion":"0.0"},
 {"id":"62d3d110-0047-428c-ad3c-4fe872c91c74","area":"wit","resourceName":"workItems","routeTemplate":"{project}/_apis/{area}/{resource}/${type}","resourceVersion":3,"minVersion":"1.0","maxVersion":"7.2","releasedVersion":"7.1"},
 {"id":"72c7ddf8-2cdc-4f60-90cd-ab71c14a399b","area":"wit","resourceName":"workItems","routeTemplate":"{project}/_apis/{area}/{resource}/{id}","resourceVersion":3,"minVersion":"1.0","maxVersion":"7.2","releasedVersion":"7.1"},
 {"id":"908509b6-4248-4475-a1cd-829139ba419f","area":"wit","resourceName":"workItemsBatch","routeTemplate":"{project}/_apis/{area}/{resource}","resourceVersion":1,"minVersion":"1.0","maxVersion":"7.2","releasedVersion":"7.1"},
-{"id":"7c8d1a2e-0000-4000-8000-000000000001","area":"wit","resourceName":"workitemtypes","routeTemplate":"{project}/_apis/{area}/{resource}/{type}","resourceVersion":2,"minVersion":"1.0","maxVersion":"7.2","releasedVersion":"7.1"}]}`
+{"id":"7c8d1a2e-0000-4000-8000-000000000001","area":"wit","resourceName":"workitemtypes","routeTemplate":"{project}/_apis/{area}/{resource}/{type}","resourceVersion":2,"minVersion":"1.0","maxVersion":"7.2","releasedVersion":"7.1"},
+{"id":"bd293ce5-3d25-4192-8e67-e8092e879efb","area":"wit","resourceName":"workItemTypesField","routeTemplate":"{project}/_apis/{area}/workitemtypes/{type}/fields/{field}","resourceVersion":3,"minVersion":"1.0","maxVersion":"7.2","releasedVersion":"7.1"}]}`
 
 type stubRequest struct{ Method, Path, Query, ContentType, Body string }
 
@@ -271,6 +272,34 @@ func TestRealAZFailureBeforeRequestReportsAZError(t *testing.T) {
 	_, err := h.az.invoke(t.Context(), "https://dev.azure.com/example", "acme", "workitems", []string{"id=101"}, nil, "PATCH", "application/json-patch+json", []patchOp{})
 	var exit *azExitError
 	if !errors.As(err, &exit) || exit.StatusCode != 0 || !strings.Contains(err.Error(), "KeyError") || len(h.stub.work()) != 0 {
+		t.Fatalf("%#v %v %+v", exit, err, h.stub.work())
+	}
+}
+
+func TestRealAZPreflightReachesWorkItemTypeFieldsEndpoint(t *testing.T) {
+	h := newRealAZ(t)
+	p := &slicePublisher{az: h.az, ctx: t.Context(), o: PublishOptions{Org: "https://dev.azure.com/example", Project: "acme", SliceType: "Task"}, types: workItemTypes{}, out: io.Discard, notes: io.Discard}
+	h.stub.setRespond(func(req stubRequest) (int, string) {
+		if strings.HasSuffix(strings.ToLower(req.Path), "/workitemtypes/task") {
+			return 200, `{"name":"Task","states":[{"name":"New"}]}`
+		}
+		return 200, `{"count":0,"value":[]}`
+	})
+	if code := p.createPreflight(); code != "" {
+		t.Fatal(code, h.stub.work())
+	}
+	requests := h.stub.work()
+	if len(requests) != 2 || requests[1].Method != "GET" || !strings.EqualFold(requests[1].Path, "/example/acme/_apis/wit/workitemtypes/Task/fields") ||
+		requests[1].Query != "%24expand=all" && requests[1].Query != "$expand=all" {
+		t.Fatalf("%+v", requests)
+	}
+}
+
+func TestRealAZUnknownResourceIsTerminalCreateConfig(t *testing.T) {
+	h := newRealAZ(t)
+	_, err := h.az.invoke(t.Context(), "https://dev.azure.com/example", "acme", "workitemtypefields", []string{"type=Task"}, []string{"$expand=all"}, "GET", "", nil)
+	var exit *azExitError
+	if !errors.As(err, &exit) || exit.StatusCode != 0 || exit.Kind != azResourceRejected || preflightFailureCode(err) != "create_config" || len(h.stub.work()) != 0 {
 		t.Fatalf("%#v %v %+v", exit, err, h.stub.work())
 	}
 }

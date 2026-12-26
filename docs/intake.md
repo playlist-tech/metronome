@@ -1561,9 +1561,12 @@ is a lookup, not a create attempt. The durable fence protects retries after unce
 between provider acceptance and an externally durable publisher checkpoint combined with WIQL indexing lag
 remains an unverified residual window.
 
-Child-create preflight lazily reads project/type and required-field metadata once per invocation,
-before an eligible POST. Missing types and discoverable required caller fields without defaults report
-`create_config`; unavailable or malformed metadata reports retryable `preflight_failed`. All `System.*`
+Child-create preflight lazily reads project/type metadata (`workitemtypes`) and required-field metadata
+(`workItemTypesField`) once per invocation, before an eligible POST. Missing types and discoverable required
+caller fields without defaults report terminal `create_config`. So does the azure-devops extension's local
+`--resource and --api-version combination is not correct` rejection when az reports no HTTP status, so a
+resource name az cannot resolve surfaces instead of retrying. Other unavailable or malformed metadata reports
+retryable `preflight_failed`. All `System.*`
 fields are exempt from caller-required preflight checks; the server supplies them. Metadata cannot
 prove all process rules; live POST, WIQL and metadata behavior remain **Unverified**. Empty or blank titles report terminal `create_failed`.
 Titles are truncated to 255 UTF-16 code units without splitting a Unicode character. A definite 400 rejection of a

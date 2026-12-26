@@ -196,12 +196,14 @@ func classifyAZText(data []byte) int {
 }
 
 const (
-	azLoginRequired = "az_login_required"
-	azNetwork       = "az_network"
-	azUnavailable   = "az_unavailable"
+	azLoginRequired    = "az_login_required"
+	azNetwork          = "az_network"
+	azUnavailable      = "az_unavailable"
+	azResourceRejected = "az_resource_rejected"
 )
 
 var azLoginFailure = regexp.MustCompile(`(?i)you need to run the login command|please run '?az login|\bTF400813:|subscription of '[^']*' doesn't exist`)
+var azResourceRejection = regexp.MustCompile(`--resource and --api-version combination is not correct`)
 var azNetworkFailure = regexp.MustCompile(`(?i)NameResolutionError|Failed to establish a new connection|Network is unreachable|Connection refused|Connection aborted|Connection reset by peer|Max retries exceeded with url`)
 
 func classifyAZFailure(data []byte) (int, string) {
@@ -214,6 +216,9 @@ func classifyAZFailure(data []byte) (int, string) {
 	}
 	if azNetworkFailure.Match(data) {
 		return 0, azNetwork
+	}
+	if azResourceRejection.Match(data) {
+		return 0, azResourceRejected
 	}
 	return 0, ""
 }

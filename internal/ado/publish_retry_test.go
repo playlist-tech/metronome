@@ -20,7 +20,7 @@ func azReason(reason string) error {
 
 func TestAZExplicitHTTPStatus(t *testing.T) {
 	for _, status := range []int{400, 401, 403, 404, 407, 409, 412, 429} {
-		for _, resource := range []string{"wiql", "workitemsbatch", "workitems", "workitemtypes", "workitemtypefields"} {
+		for _, resource := range []string{"wiql", "workitemsbatch", "workitems", "workitemtypes", "workItemTypesField"} {
 			for _, method := range []string{"GET", "POST", "PATCH"} {
 				az := AZ{Run: func(context.Context, ...string) ([]byte, error) {
 					return []byte("stdout-sentinel"), &azExitError{message: "secret-sentinel", ExitCode: 1, StatusCode: status}

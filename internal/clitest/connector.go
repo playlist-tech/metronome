@@ -318,7 +318,7 @@ func fakePairedADO(args []string) (int, error) {
 		}
 		fmt.Fprintln(os.Stdout, `{"queryResultType":"workItem","workItems":[{"id":10},{"id":11},{"id":12}]}`)
 		return 0, nil
-	case "workitemtypefields":
+	case "workItemTypesField":
 		fmt.Fprintln(os.Stdout, `{"value":[]}`)
 		return 0, nil
 	case "workitemsbatch":
