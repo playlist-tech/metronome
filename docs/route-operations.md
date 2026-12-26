@@ -52,7 +52,7 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `POST /v1/deploy/claims` | `metronome deploy` | none | gap-316 | #316 slice: has a CLI command, needs an MCP tool or a deliberate CLI-only reason |
 | `POST /v1/runs/{id}/deploy-report` | `metronome deploy` | none | gap-316 | #316 slice: has a CLI command, needs an MCP tool or a deliberate CLI-only reason |
 | `POST /v1/items/{id}/deploy-done` | `metronome deploy record` | `record_deploy` | mapped |  |
-| `POST /v1/items/{id}/feature-flag-rolled-out` | none | none | gap-316 | #316 slice: needs a CLI command and an MCP tool |
+| `POST /v1/items/{id}/feature-flag-rolled-out` | `metronome feature-flag rolled-out` | `report_feature_flag_rolled_out` | mapped |  |
 | `GET /v1/items/{id}/release-history` | `metronome next --stage release` | none | gap-316 | #316 slice: has a CLI command, needs an MCP tool or a deliberate CLI-only reason |
 | `POST /v1/refine/starts` | `metronome refine start` | none | gap-316 | #316 slice: has a CLI command, needs an MCP tool or a deliberate CLI-only reason |
 | `POST /v1/refine/claims` | `metronome next --stage refine` | `next_work` | mapped |  |
@@ -184,7 +184,7 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `POST /v1/plan/start` | `metronome plan start` | `start_plan` | mapped |  |
 | `POST /v1/items/{id}/assign` | `metronome assign` | `assign_runner` | mapped |  |
 | `GET /v1/handoffs/preview` | `metronome handoff` | `hand_off` | mapped |  |
-| `GET /v1/handoffs/{id}/take-back/preview` | none | none | gap-316 | #316 slice: needs a CLI command and an MCP tool |
+| `GET /v1/handoffs/{id}/take-back/preview` | `metronome handoff take-back preview` | `preview_take_back_handoff` | mapped |  |
 | `POST /v1/handoffs` | `metronome handoff` | `hand_off` | mapped |  |
 | `POST /v1/handoffs/{id}/take-back` | `metronome handoff` | `take_back_handoff` | mapped |  |
 | `POST /v1/items/{id}/owner` | `metronome owner` | `change_owner` | mapped |  |

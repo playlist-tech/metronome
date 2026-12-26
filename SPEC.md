@@ -4660,7 +4660,7 @@ It and `my_inbox` are available on every local stdio MCP session. `my_inbox` lis
 tool: review the PR on GitHub, and the tracker closes the ask. Opt in with `metronome mcp --write` to also
 expose `answer_ask`, `approve_plan`, `send_back_plan`, `start_plan`, `drop_plan`, `drop_slice`, `sign_off_release`,
 `merge_pr`, `change_owner`, `finish_release`, `assign_runner`, `unassign_runner`, `ask_question`,
-`hand_off`, `take_back_handoff`, `add_dispatcher`, `set_dispatcher`, `remove_dispatcher`,
+`hand_off`, `take_back_handoff`, `report_feature_flag_rolled_out`, `add_dispatcher`, `set_dispatcher`, `remove_dispatcher`,
 `pause_dispatcher`, `resume_dispatcher`, `set_intentional_wait` and `clear_intentional_wait`.
 A session with a runner, a run token, or a held run cannot use these writes. The MCP client
 must support form elicitation:
@@ -4712,6 +4712,11 @@ three fields preserves legacy payloads and replay, including `expected_authored`
 and shows every move and run release plus any skips; releasing a claim does not stop its local process.
 `take_back_handoff` shows every restore target, including unassigned. Both re-read the signed-in preview
 before posting the confirmed candidate IDs, which the tracker checks atomically as described in §11.
+`preview_take_back_handoff` (`handoff_id`) is a read-only tool on every session that returns the take-back preview
+without writing, and `metronome handoff take-back preview H` prints it.
+`report_feature_flag_rolled_out` (`item_id`) posts to `/v1/items/{id}/feature-flag-rolled-out` after the person
+confirms in a form, as `metronome feature-flag rolled-out ITEM` does. The session refuses a runner, a run token or a
+held run before sending anything, and the tracker still decides who may report; the tool adds no authority.
 `change_owner` shows the open asks on the item and its slices that move from the previous owner. Pending proposals
 on those asks become stale. The owner POST checks optional `expected_owner` before deciding the write, including
 when the caller used to own the item. `finish_release` is direct by-hand completion under the rules in §2.6,
@@ -4805,7 +4810,8 @@ Rules:
 - Signed-in people can preview either decision without writing or running housekeeping: use
   `GET /v1/handoffs/preview?from=&to=&workstream=&release_running=` (no note) or
   `GET /v1/handoffs/{id}/take-back/preview`. The previews list candidates and skips, apply the same
-  selection and permissions as the writes, and reject run tokens.
+  selection and permissions as the writes, and reject run tokens. `metronome handoff take-back preview H` and the
+  read-only MCP tool `preview_take_back_handoff` read the second.
 - On `POST /v1/handoffs`, optional `expected` pins the item and run ID sets; on
   `POST /v1/handoffs/{id}/take-back` it pins the item set. After housekeeping the tracker returns 409
   if the set differs, without committing any handoff changes. Housekeeping events are independent.
@@ -5701,7 +5707,8 @@ runs is in [feature_flag provider run](#feature_flag-provider-run).
   rollout whose last step reaches everyone; a done `read` in `production` whose state is `everyone` or `100%`,
   counted from the first such read since the latest `production` read of any other state, which resets the wait; or
   the cleanup item's owner (or an instance operator who is not the owner) saying so through
-  `POST /v1/items/{id}/feature-flag-rolled-out`, recorded as `feature_flag_rolled_out`. With
+  `POST /v1/items/{id}/feature-flag-rolled-out` (`metronome feature-flag rolled-out ITEM`, or the confirmed MCP
+  tool `report_feature_flag_rolled_out`), recorded as `feature_flag_rolled_out`. With
   `release.cleanup_to_top` on, a ready item goes to the top of the Backlog.
 - Dropped work: if the item that created the flag is dropped, or its planned release is abandoned, while the
   cleanup item is still held, a tick raises exactly one decide ask to the cleanup item's owner, recorded as

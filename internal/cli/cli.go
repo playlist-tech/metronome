@@ -286,6 +286,7 @@ People:
   unassign ITEM                   clear the runner assignment
   handoff [--from F] --to R [--workstream W] [--note T] [--release-running]  move your work to another runner
   handoff take-back H             restore the previous assignments from handoff H
+  handoff take-back preview H     show what take-back H would restore, without writing
   owner ITEM WHO                  change an item's owner (current owner or instance operator); open asks to the old owner move
   answer [--choice CHOICE] FLAG TEXT   answer an ask; inbox shows who may answer it, and a refusal names them
                                 CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
@@ -302,6 +303,7 @@ People:
   rule list --workstream W [--shared]
   rule remove|share|unshare|copy ID --workstream W
   release-done ITEM               finish a release by hand
+  feature-flag rolled-out ITEM    say a created flag's cleanup item's flag is fully rolled out (item owner or instance operator)
   deploy claim --runner R [--workstream W] [--item ITEM]   claim the build waiting to deploy and print its brief
   deploy report --run RUN --file RESULT.json               report the deploy watcher's structured result
   deploy watch --runner R [--workstream W] -- COMMAND...   claim a build, run an adapter command, report its result
@@ -733,6 +735,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.rule(ctx, args)
 	case "release-done":
 		return a.itemOnly(ctx, args, "release-done", "/release-done")
+	case "feature-flag":
+		return a.featureFlag(ctx, args)
 	case "github":
 		return a.github(ctx, args)
 	case "ado":
@@ -2477,6 +2481,13 @@ func (a *app) itemOnly(ctx context.Context, args []string, name, suffix string) 
 		return usagef("usage: %s ITEM", name)
 	}
 	return a.post(ctx, "/v1/items/"+escapePathSegment(args[0])+suffix, nil)
+}
+
+func (a *app) featureFlag(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] != "rolled-out" {
+		return usagef("usage: feature-flag rolled-out ITEM")
+	}
+	return a.itemOnly(ctx, args[1:], "feature-flag rolled-out", "/feature-flag-rolled-out")
 }
 
 func (a *app) github(ctx context.Context, args []string) error {

@@ -399,6 +399,12 @@ release and skips; the second returns restore targets (including unassigned) and
 no note, does not run lease housekeeping or consume a request ID, and is not available to run tokens.
 Take-back preview requires the same permission as take-back itself.
 
+`metronome handoff take-back preview H1` reads the take-back preview and prints each item it would restore
+with the assignment it goes back to (or unassigned) and each item it would skip. It writes nothing and runs no
+housekeeping. The read-only MCP tool `preview_take_back_handoff` (`handoff_id`) returns the same preview as JSON
+on every session, with or without `--write`; like the route it needs a signed-in person, so a run token is refused.
+`take_back_handoff` still shows the same preview in its confirmation form before it writes.
+
 Send `expected: {"items":[...],"runs":[...]}` to `POST /v1/handoffs`, or `expected: {"items":[...]}` to
 `POST /v1/handoffs/{id}/take-back`, to require exactly the previewed IDs (in any order). The tracker
 compares them after housekeeping and returns 409 without handoff changes on a mismatch. Housekeeping
@@ -1971,6 +1977,7 @@ specific item before managing its plan:
 | `drop_plan` | The planning item, any pending proposal revision or open planning run, and the asks that will close. Re-reads these before writing and sends the confirmed status, revision and run to the tracker. |
 | `hand_off` | The explicit source and destination, each move and run release, skips and the note. A note requires a new move. The handoff sends no local signal; a later renewal observing released closure stops a local wrapper's command. A release-only result has no new handoff ID. |
 | `take_back_handoff` | The specified handoff, each item to restore and its prior assignment (or unassigned), and skips. Does not close destination claims. |
+| `report_feature_flag_rolled_out` | The cleanup item (`item_id`) of a flag Metronome created, whose flag you say is fully rolled out. Same authority as `metronome feature-flag rolled-out ITEM` and `POST /v1/items/{id}/feature-flag-rolled-out`: the cleanup item's owner or an instance operator; the tracker refuses any other item and a cleanup item already recorded as rolled out. A retried confirmation records nothing twice. |
 | `sign_off_release` | The outcome, summary and evidence for the specific open release sign-off ask. |
 | `merge_pr` | The PR, title, base, full recorded head SHA and allowed merge method. |
 | `change_owner` | The current and new owner, plus board-visible asks that move. Pending proposals on them close as stale. |
@@ -2373,6 +2380,8 @@ assistant can help an owner set up the plan, execute and release dispatchers of 
   failure limits, lease interval, remote polling, PR options, link template, revision and `paused`;
   and `paused`, `open_runs` and `drained`. Like every MCP reply, values that match a run token, a
   GitHub credential or a credential in the session's environment are replaced with `[redacted]`.
+- `preview_take_back_handoff` (`handoff_id`) is read-only and available on every session. It returns the
+  JSON of `GET /v1/handoffs/{id}/take-back/preview`; see [Hand off to another runner](#hand-off-to-another-runner).
 - `list_runners` (`workstream`, optional `stage`) is read-only and returns the JSON of
   `metronome runners WS --stage STAGE --json`; see [Runner check-ins](#runner-check-ins).
 - `add_dispatcher`, `set_dispatcher`, `remove_dispatcher`, `pause_dispatcher` and `resume_dispatcher`
