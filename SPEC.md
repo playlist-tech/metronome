@@ -759,10 +759,10 @@ cannot see Metronome's own flow, so this loop runs inside `serve` and reads loop
 its run history directly. It has five checks, each off unless turned on:
 
 - `stopped_loops`: a loop of the workstream has stopped or is failing. It covers the workstream's intake,
-  dispatcher and publisher loops (configured or stored), its manager loop and its notify loop, read from loop
-  health, including a loop that stopped after `max_failures`. One finding per such loop: the dedupe key is the loop's
-  name, the tier is 2, and the summary says why it fired (`stopped after 3 failures: LAST ERROR`, `stopped: LAST
-  ERROR` or `failing: LAST ERROR`) using the loop's already redacted last error, cut to one line of at most 200 bytes.
+  dispatcher and publisher loops (configured or stored), its stored advisors, its manager loop and its notify loop,
+  read from loop health, including a loop that stopped after `max_failures`. One finding per such loop: the dedupe
+  key is the loop's name, the tier is 2, and the summary says why it fired (`stopped after 3 failures: LAST ERROR`,
+  `stopped: LAST ERROR` or `failing: LAST ERROR`) using the loop's already redacted last error, cut to one line of at most 200 bytes.
   The finding's evidence link is the workstream's board (`board_url`) where loop health shows the loop.
 - `stage_age`: an item or slice has waited in a stage longer than that stage's threshold, with no open ask
   that accounts for the wait (below).
@@ -5956,10 +5956,12 @@ exactly as before.
   recommendation and a re-offer after the advisor changes, or after the ask returns to an earlier token, attaches anew.
 - **One failing ask.** When a run of several asks fails, times out or prints a reply refused whole, the host runs
   each half of its asks on its own, splitting further a half that fails while the other succeeds. When some run of
-  the round succeeded, an ask that still fails in a run by itself is skipped: recorded as handed over at its token
-  (`advisor_advanced`) and counted as skipped, so it is offered again only when it changes or `recheck` passes, and
-  it neither holds back later asks nor fails the round. When no run of the round succeeds the round fails and every
-  ask is offered again, so `max_failures` still stops the loop on an outage.
+  the round succeeded, an ask that still fails in a run by itself is run by itself once more; only when that one
+  retry fails too is it skipped: recorded as handed over at its token (`advisor_advanced`) and counted as skipped,
+  so it is offered again only when it changes or `recheck` passes, and it neither holds back later asks nor fails
+  the round. When no run of the round succeeds the round fails and every ask is offered again, so `max_failures`
+  still stops the loop on an outage. A run cut short because the loop host is stopping is not its ask's failure:
+  the ask is neither retried nor skipped, and is offered again when the loop starts again.
 - **Loop health.** Each round with asks summarizes how many were attached, refused, dropped, omitted, timed out and
   skipped. An empty round, including the one the previous round's own writes wake, reports "no asks to advise" with
   the latest such summary, so those counts stay visible.

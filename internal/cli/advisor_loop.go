@@ -111,10 +111,19 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 	}
 	wg.Wait()
 	runs := slices.Concat(results...)
-	// A run that succeeded shows the command works, so a run of one ask that still failed is that ask's failure, not
-	// the command's: the ask is skipped (recorded as handed over at its token) instead of failing the round, so it
-	// cannot hold back every later ask. With no run succeeding the round fails, and its asks are offered again.
+	// A run that succeeded shows the command works, so a run of one ask that still failed may be that ask's failure,
+	// not the command's. Such a run is retried once (advisorLoneRetries), so a one-off failure of the command does not
+	// cost the ask its advice; an ask that fails its retry too is skipped (recorded as handed over at its token)
+	// instead of failing the round, so it cannot hold back every later ask. With no run succeeding the round fails,
+	// and its asks are offered again. Nothing is retried or skipped once the loop is stopping: a run cut short by
+	// shutdown is not its ask's failure, so the ask stays offered for the next start.
 	succeeded := slices.ContainsFunc(runs, func(run advisorRun) bool { return run.err == nil })
+	for i, run := range runs {
+		for retry := 0; retry < advisorLoneRetries && succeeded && advisorLoneFailure(ctx, run); retry++ {
+			run = advisorAttempt(ctx, args, childEnv, batch, run.asks, stored.TimeoutDuration())
+		}
+		runs[i] = run
+	}
 	var skipped []flow.AdvisorDelivered
 	var counts advisorCounts
 	var failed error
@@ -123,7 +132,7 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 			if errors.Is(run.err, errAdvisorTimeout) {
 				counts.timedOut += len(run.asks)
 			}
-			if succeeded && len(run.asks) == 1 && advisorSplittable(run.err) {
+			if succeeded && advisorLoneFailure(ctx, run) {
 				skipped = append(skipped, flow.AdvisorDelivered{FlagID: run.asks[0].FlagID, Token: run.asks[0].Token})
 				continue
 			}
@@ -186,6 +195,15 @@ func (a *app) advanceAdvisor(ctx context.Context, path string, delivered []flow.
 	}{delivered}, nil)
 }
 
+// advisorLoneRetries is how many more times a run of one ask that failed is run before its ask is skipped.
+const advisorLoneRetries = 1
+
+// advisorLoneFailure reports whether run is one ask whose run failed in a way that ask could cause, while the loop is
+// still running. A run cut short because the loop's context ended is never one ask's failure.
+func advisorLoneFailure(ctx context.Context, run advisorRun) bool {
+	return ctx.Err() == nil && run.err != nil && len(run.asks) == 1 && advisorSplittable(run.err)
+}
+
 // advisorSplittable reports whether a run's failure could be caused by one of its asks: the command failed, timed
 // out or printed a reply the host refused whole.
 func advisorSplittable(err error) bool {
@@ -197,13 +215,7 @@ func advisorSplittable(err error) bool {
 // succeeds, so an ask that reliably fails the command ends up in a run by itself and its siblings are advised. When
 // both halves fail as well, the failure is not one ask's and the chunk is returned as the one failed run.
 func adviseChunk(ctx context.Context, args, env []string, batch flow.AdvisorBatch, asks []flow.AdvisorAsk, timeout time.Duration) []advisorRun {
-	run := func(asks []flow.AdvisorAsk) advisorRun {
-		part := batch
-		part.Asks = asks
-		out := advisorRun{asks: asks}
-		out.replies, out.dropped, out.named, out.err = runAdvisor(ctx, args, env, part, timeout)
-		return out
-	}
+	run := func(asks []flow.AdvisorAsk) advisorRun { return advisorAttempt(ctx, args, env, batch, asks, timeout) }
 	var split func(failed advisorRun) []advisorRun
 	split = func(failed advisorRun) []advisorRun {
 		if failed.err == nil || len(failed.asks) < 2 || !advisorSplittable(failed.err) || ctx.Err() != nil {
@@ -217,6 +229,15 @@ func adviseChunk(ctx context.Context, args, env []string, batch flow.AdvisorBatc
 		return append(split(left), split(right)...)
 	}
 	return split(run(asks))
+}
+
+// advisorAttempt runs the advisor command once over asks, a part of batch.
+func advisorAttempt(ctx context.Context, args, env []string, batch flow.AdvisorBatch, asks []flow.AdvisorAsk, timeout time.Duration) advisorRun {
+	part := batch
+	part.Asks = asks
+	out := advisorRun{asks: asks}
+	out.replies, out.dropped, out.named, out.err = runAdvisor(ctx, args, env, part, timeout)
+	return out
 }
 
 // advisorAttachRetryable reports whether an attach failed without a decision on the reply: a transport failure, or

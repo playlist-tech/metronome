@@ -91,6 +91,21 @@ fi
 if grep -q POISON "$ADVISOR_DIR/stdin.json"; then
 	exit 4
 fi
+if grep -q FLAKY "$ADVISOR_DIR/stdin.json"; then
+	n=$(cat "$ADVISOR_DIR/flaky" 2>/dev/null || echo 0)
+	n=$((n + 1))
+	echo "$n" > "$ADVISOR_DIR/flaky"
+	if [ "$n" -le "$(cat "$ADVISOR_DIR/flaky_failures" 2>/dev/null || echo 0)" ]; then
+		exit 5
+	fi
+fi
+if grep -q HANG "$ADVISOR_DIR/stdin.json"; then
+	if [ "$(grep -o '"flag_id"' "$ADVISOR_DIR/stdin.json" | wc -l)" -gt 1 ]; then
+		exit 6
+	fi
+	touch "$ADVISOR_DIR/hanging"
+	sleep 30
+fi
 flag=$(sed -n 's/.*"flag_id":"\([^"]*\)","token":"\([^"]*\)".*/\1/p' "$ADVISOR_DIR/stdin.json" | head -n 1)
 token=$(sed -n 's/.*"flag_id":"\([^"]*\)","token":"\([^"]*\)".*/\2/p' "$ADVISOR_DIR/stdin.json" | head -n 1)
 printf '{"recommendations":[{"flag_id":"%s","token":"%s","answer":"postgres","reason":"the item stores rows","confidence":"medium"},{"flag_id":"F99","token":"v1.outside","answer":"x","reason":"r"}]}' "$flag" "$token"
@@ -354,6 +369,11 @@ func TestRunAdvisorTimeoutAndFailures(t *testing.T) {
 
 func (f *advisorFixture) adviseOnce(actor string, handler http.Handler) error {
 	f.t.Helper()
+	return f.adviseOnceCtx(f.t.Context(), actor, handler)
+}
+
+func (f *advisorFixture) adviseOnceCtx(ctx context.Context, actor string, handler http.Handler) error {
+	f.t.Helper()
 	var stored flow.StoredAdvisor
 	f.engine.View(func(st *flow.State) { stored = *st.Workstreams["default"].Advisors["advice"] })
 	cmd, err := f.loops.registry.Resolve("default", "advice", "advise", stored.Command, stored.Params)
@@ -362,7 +382,7 @@ func (f *advisorFixture) adviseOnce(actor string, handler http.Handler) error {
 	}
 	a := &app{client: &api.Client{BaseURL: "http://metronome.local", Actor: actor, HTTP: api.LocalHTTP(handler)}, out: io.Discard, errOut: io.Discard,
 		dispatchSecrets: &dispatchSecrets{}, envSecrets: []string{}}
-	return a.adviseOnce(f.t.Context(), "/v1/workstreams/default/advisors/advice", "default", stored, cmd.Command, nil, nil)
+	return a.adviseOnce(ctx, "/v1/workstreams/default/advisors/advice", "default", stored, cmd.Command, nil, nil)
 }
 
 func (f *advisorFixture) offered() []flow.AdvisorAsk {
@@ -459,8 +479,91 @@ func TestStoredAdvisorKeepsTheRoundCountsAfterTheWakeItCaused(t *testing.T) {
 
 func (f *advisorFixture) raisePoison() {
 	f.t.Helper()
-	if _, err := f.engine.RaiseFlag(f.t.Context(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "POISON: an ask the command always fails on", "pat"); err != nil {
+	f.raise("POISON: an ask the command always fails on")
+}
+
+func (f *advisorFixture) raise(question string) {
+	f.t.Helper()
+	if _, err := f.engine.RaiseFlag(f.t.Context(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, question, "pat"); err != nil {
 		f.t.Fatal(err)
+	}
+}
+
+// A lone ask whose run fails once, while another run of the round succeeded, is run again before it is skipped, so
+// a one-off failure of the command does not cost it its advice.
+func TestAdviseOnceRetriesALoneAskThatFailedOnce(t *testing.T) {
+	f := newAdvisorFixture(t)
+	f.raise("FLAKY: an ask the command fails on once")
+	// The run of both asks fails, then the run of the flaky ask alone fails once more; its retry succeeds.
+	if err := os.WriteFile(filepath.Join(f.dir, "flaky_failures"), []byte("2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.adviseOnce("operator", f.service); err != nil {
+		t.Fatalf("round failed: %v", err)
+	}
+	var good, flaky *flow.Recommendation
+	f.engine.View(func(st *flow.State) { good, flaky = st.CurrentRecommendation("F1"), st.CurrentRecommendation("F2") })
+	if good == nil || flaky == nil || flaky.Answer != "postgres" {
+		t.Fatalf("recommendations: F1 %+v, F2 %+v", good, flaky)
+	}
+	if runs, _ := os.ReadFile(filepath.Join(f.dir, "flaky")); strings.TrimSpace(string(runs)) != "3" {
+		t.Fatalf("runs with the flaky ask = %q, want 3", runs)
+	}
+	if asks := f.offered(); len(asks) != 0 {
+		t.Fatalf("asks still offered after the round: %+v", asks)
+	}
+}
+
+// A lone ask that fails its retry too is skipped after exactly one retry.
+func TestAdviseOnceSkipsALoneAskOnlyAfterItsRetryFails(t *testing.T) {
+	f := newAdvisorFixture(t)
+	f.raise("FLAKY: an ask the command keeps failing on")
+	if err := os.WriteFile(filepath.Join(f.dir, "flaky_failures"), []byte("100\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.adviseOnce("operator", f.service); err != nil {
+		t.Fatalf("round failed: %v", err)
+	}
+	if runs, _ := os.ReadFile(filepath.Join(f.dir, "flaky")); strings.TrimSpace(string(runs)) != "3" {
+		t.Fatalf("runs with the failing ask = %q, want 3 (both asks, alone, one retry)", runs)
+	}
+	var good, failing *flow.Recommendation
+	f.engine.View(func(st *flow.State) { good, failing = st.CurrentRecommendation("F1"), st.CurrentRecommendation("F2") })
+	if good == nil || failing != nil {
+		t.Fatalf("recommendations: F1 %+v, F2 %+v", good, failing)
+	}
+	if asks := f.offered(); len(asks) != 0 {
+		t.Fatalf("a persistently failing lone ask was not skipped: %+v", asks)
+	}
+}
+
+// A lone ask whose run is cut short because the loop is shutting down is neither skipped nor advanced, even though
+// another run of the round succeeded, so it is offered again when the loop starts again.
+func TestAdviseOnceDoesNotSkipAnAskInterruptedByShutdown(t *testing.T) {
+	f := newAdvisorFixture(t)
+	f.raise("HANG: an ask whose run is still going at shutdown")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(filepath.Join(f.dir, "hanging")); err == nil {
+				cancel()
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	if err := f.adviseOnceCtx(ctx, "operator", f.service); err == nil {
+		t.Fatal("a round cut short by shutdown reported success")
+	}
+	var good, hung *flow.Recommendation
+	f.engine.View(func(st *flow.State) { good, hung = st.CurrentRecommendation("F1"), st.CurrentRecommendation("F2") })
+	if good == nil || hung != nil {
+		t.Fatalf("recommendations: F1 %+v, F2 %+v", good, hung)
+	}
+	asks := f.offered()
+	if len(asks) != 1 || asks[0].FlagID != "F2" || asks[0].Delivery != 1 {
+		t.Fatalf("the interrupted ask was advanced or skipped: offered %+v", asks)
 	}
 }
 
