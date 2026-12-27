@@ -101,7 +101,7 @@ func (cfg Config) compileCommands(issues *validation.Issues) map[string]register
 			}
 		}
 		if cmd.Kind == "advise" && cmd.Actor == "" {
-			if issues.Add(path+".actor", fmt.Errorf("registered command %s: an advise command needs the actor its recommendations are attached as, a workstream owner, collaborator or operator", cmd.Name)) {
+			if issues.Add(path+".actor", fmt.Errorf("registered command %s: an advise command needs the actor its recommendations are attached as, a workstream owner or an operator", cmd.Name)) {
 				return nil
 			}
 		}

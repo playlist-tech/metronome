@@ -479,9 +479,10 @@ for chart checks and image upgrades.
   at most 256 bytes, without controls or credentials. Pass them as `METRONOME_PARAM_<UPPERCASE_NAME>`,
   replacing the inherited parameter namespace; never substitute them into argv. Treat values as data
   in your command and don't put secrets in them: they are persisted with the stored definition.
-  An `advise` command must set `actor`, the identity its recommendations are attached as, which must be an owner or
-  active collaborator of the advisor's workstream or an operator when the host reads a batch for it and when it
-  attaches; a round whose actor is neither is refused before the command is handed any ask. It takes no `github_owner`,
+  An `advise` command must set `actor`, the identity its recommendations are attached as, which must be an owner of
+  the advisor's workstream or an operator when the host reads a batch for it and when it attaches; a round whose actor
+  is neither is refused before the command is handed any ask. A registered command's actor is a reserved service
+  identity, which cannot be added as a collaborator, so a collaborator cannot serve as the advise actor. It takes no `github_owner`,
   `github_permissions`, `cancel` or `destination_pattern`, and it is the only kind a stored advisor can name.
   A `notify` command takes no `params`; optional `destination_pattern` is a Go regex matched against the
   entire destination a workstream owner gives a target of that notifier, and is rejected on other kinds.

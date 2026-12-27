@@ -317,9 +317,11 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 			}
 		} else if entry.advisor != nil {
 			// The advisor runs off the ask path: it wakes on any change so a newly raised ask is advised promptly,
-			// and nothing on the raise, notify or answer path waits for it.
+			// and nothing on the raise, notify or answer path waits for it. A failed round retries on the advisor's
+			// own schedule rather than the supervisor's backoff, so max_failures counts scheduled rounds.
 			round = advisorRound(entry.ws, *entry.advisor, cmd, env)
 			loop.Wake = eng.Changed
+			loop.RetryOnSchedule = true
 		} else if entry.stored != nil && entry.stored.Stage == flow.PublisherStageDeploy {
 			ws, publisher := entry.ws, spec.Name
 			round = func(ctx context.Context, local *app) error {

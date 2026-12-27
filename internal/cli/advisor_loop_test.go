@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -102,9 +103,33 @@ type advisorFixture struct {
 	privacy string
 	// hold, once set, keeps the loop waiting after its current round, so that round's summary stays in loop health.
 	hold *atomic.Bool
+	// waits records every delay the supervisor waited out between rounds.
+	waits *waitLog
+}
+
+type waitLog struct {
+	mu     sync.Mutex
+	delays []time.Duration
+}
+
+func (w *waitLog) add(d time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.delays = append(w.delays, d)
+}
+
+func (w *waitLog) snapshot() []time.Duration {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]time.Duration(nil), w.delays...)
 }
 
 func newAdvisorFixture(t *testing.T) *advisorFixture {
+	t.Helper()
+	return newAdvisorFixtureEvery(t, "1s")
+}
+
+func newAdvisorFixtureEvery(t *testing.T, every string) *advisorFixture {
 	t.Helper()
 	dir := t.TempDir()
 	script := filepath.Join(dir, "advise.sh")
@@ -139,7 +164,7 @@ func newAdvisorFixture(t *testing.T) *advisorFixture {
 	mode := flow.RecommendationRecord
 	must(engine.SetWorkstreamRecommendation(t.Context(), "pat", "", "default", flow.PartialRecommendationSettings{Mode: &mode}))
 	spec := flow.DefaultAdvisorSpec()
-	spec.Name, spec.Command, spec.Params, spec.MaxFailures, spec.Timeout, spec.Every = "advice", "advice", map[string]string{"model": "small"}, 2, "10s", "1s"
+	spec.Name, spec.Command, spec.Params, spec.MaxFailures, spec.Timeout, spec.Every = "advice", "advice", map[string]string{"model": "small"}, 2, "10s", every
 	must(engine.AddAdvisor(t.Context(), "pat", "", "default", spec))
 	must(engine.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "ACME-1", Title: "Example", Owner: "pat"}}))
 	privacy := "Private: which acme billing key do we rotate first?"
@@ -148,9 +173,11 @@ func newAdvisorFixture(t *testing.T) *advisorFixture {
 	service.Ready(engine, storage)
 	health := supervise.NewHealth(time.Now, nil)
 	hold := &atomic.Bool{}
+	waits := &waitLog{}
 	a := &app{client: &api.Client{BaseURL: "http://metronome.local", Actor: "operator", HTTP: api.LocalHTTP(service)}, out: io.Discard, errOut: io.Discard,
 		dispatchSecrets: &dispatchSecrets{}, envSecrets: []string{}}
 	super := supervise.New(t.Context(), supervise.Options{Health: health, Wait: func(ctx context.Context, d time.Duration) error {
+		waits.add(d)
 		if hold.Load() {
 			<-ctx.Done()
 			return ctx.Err()
@@ -168,7 +195,7 @@ func newAdvisorFixture(t *testing.T) *advisorFixture {
 			super.Stop(name)
 		}
 	})
-	return &advisorFixture{t: t, dir: dir, engine: engine, loops: loops, health: health, service: service, privacy: privacy, hold: hold}
+	return &advisorFixture{t: t, dir: dir, engine: engine, loops: loops, health: health, service: service, privacy: privacy, hold: hold, waits: waits}
 }
 
 func (f *advisorFixture) status() supervise.LoopStatus {
@@ -264,6 +291,28 @@ func TestStoredAdvisorStopsAfterMaxFailuresAndResumeRestartsIt(t *testing.T) {
 	})
 	if status := f.status(); status.State == "stopped" {
 		t.Fatalf("resume left the loop stopped: %+v", status)
+	}
+}
+
+// A failed advisor round retries on the advisor's own schedule, not the supervisor's 1s, 2s, 4s backoff, so
+// max_failures counts scheduled rounds rather than tripping seconds after the first failure.
+func TestStoredAdvisorRetriesAFailedRoundOnItsSchedule(t *testing.T) {
+	f := newAdvisorFixtureEvery(t, "1m")
+	if err := os.WriteFile(filepath.Join(f.dir, "fail"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.loops.reconcile(f.engine)
+	f.waitFor("the loop to stop", func() bool { return f.status().State == "stopped" })
+	if status := f.status(); !strings.Contains(status.LastError, "stopped after 2 failed rounds in a row") {
+		t.Fatalf("stopped loop: %+v", status)
+	}
+	waits := f.waits.snapshot()
+	if len(waits) == 0 {
+		t.Fatal("the loop never waited between its failed rounds")
+	}
+	// The first failed round waits out the rest of the 1m schedule; the supervisor's backoff would wait 1s.
+	if waits[0] < 30*time.Second || waits[0] > time.Minute {
+		t.Fatalf("delay after a failed round = %s, want the remainder of the 1m schedule; all waits %v", waits[0], waits)
 	}
 }
 
