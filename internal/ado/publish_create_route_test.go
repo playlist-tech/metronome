@@ -1,0 +1,184 @@
+package ado
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func createConfigIssue(s publishState, key string) (mirrorIssue, bool) {
+	if s.MetronomeHealth == nil {
+		return mirrorIssue{}, false
+	}
+	index := slices.IndexFunc(s.MetronomeHealth.Issues, func(i mirrorIssue) bool { return i.Key == key && i.Code == "create_config" })
+	if index < 0 {
+		return mirrorIssue{}, false
+	}
+	return s.MetronomeHealth.Issues[index], true
+}
+
+func TestCreateConfigTerminalReportOverridesCreateHold(t *testing.T) {
+	w := sliceWork{Ref: "AB#12", SliceID: "I3.1", Gen: 1}
+	for _, order := range []string{"hold-then-terminal", "terminal-then-hold"} {
+		t.Run(order, func(t *testing.T) {
+			s := publishState{}
+			if order == "hold-then-terminal" {
+				s.createHoldIssue(w, "create_config", nil)
+				s.issue(w, "create_config", nil)
+			} else {
+				s.issue(w, "create_config", nil)
+				s.createHoldIssue(w, "create_config", nil)
+			}
+			issue, ok := createConfigIssue(s, w.key())
+			if !ok || issue.CreateHold || len(s.MetronomeHealth.Issues) != 1 || !s.rejectedCreate(w) {
+				t.Fatal(s.MetronomeHealth)
+			}
+			s.clearCreateHolds("create_config")
+			if !s.rejectedCreate(w) {
+				t.Fatal("create-hold clearing removed a terminal rejection", s.MetronomeHealth)
+			}
+			s.clearRejection(w.key(), "create_config")
+			if _, ok := createConfigIssue(s, w.key()); ok || s.rejectedCreate(w) {
+				t.Fatal(s.MetronomeHealth)
+			}
+		})
+	}
+}
+
+func TestCreateConfigTerminalReportOverridesOmittedCreateHold(t *testing.T) {
+	w := sliceWork{Ref: "AB#12", SliceID: "I3.1", Gen: 1}
+	digest := issueDigest(w.key()) + "/create_config"
+	s := publishState{MetronomeHealth: &mirrorHealth{IssuesOverflow: 1, Omitted: map[string]omittedIssue{digest: {CreateHold: true, Ref: w.Ref, Code: "create_config"}}}}
+	s.issue(w, "create_config", nil)
+	if s.MetronomeHealth.Omitted[digest].CreateHold || !s.rejectedCreate(w) {
+		t.Fatal(s.MetronomeHealth)
+	}
+	s.clearCreateHolds("create_config")
+	if _, ok := s.MetronomeHealth.Omitted[digest]; !ok || s.MetronomeHealth.IssuesOverflow != 1 {
+		t.Fatal("create-hold clearing removed a terminal rejection", s.MetronomeHealth)
+	}
+	s.clearRejection(w.key(), "create_config")
+	if _, ok := s.MetronomeHealth.Omitted[digest]; ok || s.MetronomeHealth.IssuesOverflow != 0 || s.rejectedCreate(w) {
+		t.Fatal(s.MetronomeHealth)
+	}
+}
+
+func TestCreateHoldMergeUnchangedForOtherCases(t *testing.T) {
+	w := sliceWork{Ref: "AB#12", SliceID: "I3.1", Gen: 1}
+	s := publishState{}
+	s.createHoldIssue(w, "create_config", nil)
+	s.createHoldIssue(w, "create_config", nil)
+	if issue, _ := createConfigIssue(s, w.key()); !issue.CreateHold || s.rejectedCreate(w) {
+		t.Fatal(s.MetronomeHealth)
+	}
+	s = publishState{}
+	s.issue(w, "create_config", nil)
+	s.issue(w, "create_config", nil)
+	if issue, _ := createConfigIssue(s, w.key()); issue.CreateHold || !s.rejectedCreate(w) {
+		t.Fatal(s.MetronomeHealth)
+	}
+	s = publishState{}
+	s.createHoldIssue(w, "create_forbidden", nil)
+	s.issue(w, "create_forbidden", nil)
+	if len(s.MetronomeHealth.Issues) != 1 || !s.MetronomeHealth.Issues[0].CreateHold {
+		t.Fatal(s.MetronomeHealth)
+	}
+}
+
+func TestMirrorCreateRouteHoldThenPreflightRejectionIsTerminal(t *testing.T) {
+	m := newMirrorServer(t)
+	o := mirrorOptions(t)
+	o.RoundID = "one"
+	m.hold = 404
+	a := mirrorRecord(1, 1, "slice_created")
+	key := workFor(a).key()
+	s := runMirror(t, m, o, a)
+	if issue, ok := createConfigIssue(s, key); !ok || !issue.CreateHold {
+		t.Fatal(s.MetronomeHealth)
+	}
+	m.hold = 0
+	o.RoundID = "two"
+	az := AZ{Run: func(ctx context.Context, args ...string) ([]byte, error) {
+		if slices.Contains(args, "workitemtypes") {
+			return nil, newAZExit(1, 404)
+		}
+		return m.run(ctx, args...)
+	}}
+	if _, notes, err := publishRound(t, az, o, ""); err != nil {
+		t.Fatal(err, notes)
+	}
+	s = mirrorState(t, o)
+	issue, ok := createConfigIssue(s, key)
+	if !ok || issue.CreateHold || len(s.Pending) != 0 || !s.rejectedCreate(workFor(a)) {
+		t.Fatal(s)
+	}
+	o.RoundID = "three"
+	s = runMirror(t, m, o, mirrorRecord(2, 1, "dropped"))
+	if hasMirrorIssue(s, key, "child_missing") || !s.rejectedCreate(workFor(a)) {
+		t.Fatal("preflight rejection after a create hold produced child_missing", s.MetronomeHealth)
+	}
+}
+
+func TestMirrorPersistentCreateNotFoundCannotWedgeRound(t *testing.T) {
+	m := newMirrorServer(t)
+	o := mirrorOptions(t)
+	policy := *o.Retry
+	policy.Create, policy.CreateMinAge = 3, time.Hour
+	o.Retry = &policy
+	now := time.Unix(1700000000, 0)
+	o.Now = func() time.Time { return now }
+	stuckPosts := 0
+	az := AZ{Run: func(ctx context.Context, args ...string) ([]byte, error) {
+		if index := slices.Index(args, "--in-file"); index >= 0 && slices.Contains(args, "POST") {
+			data, err := os.ReadFile(args[index+1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(data), `"Slice 1"`) {
+				stuckPosts++
+				return nil, newAZExit(1, 404)
+			}
+		}
+		return m.run(ctx, args...)
+	}}
+	round := func(id string, records string) publishState {
+		t.Helper()
+		o.RoundID = id
+		if _, notes, err := publishRound(t, az, o, records); err != nil {
+			t.Fatal(err, notes)
+		}
+		return mirrorState(t, o)
+	}
+	stuck, other := mirrorRecord(1, 1, "slice_created"), mirrorRecord(2, 2, "slice_created")
+	other.Ref, other.ItemID = "AB#13", "I4"
+	key := workFor(stuck).key()
+	s := round("r0", mirrorInput(stuck, other))
+	for n := 1; n <= 4; n++ {
+		if issue, ok := createConfigIssue(s, key); !ok || !issue.CreateHold || s.Pending[key].ID != 0 || !s.Round.Hold {
+			t.Fatal(n, s)
+		}
+		s = round(fmt.Sprint("r", n), "")
+	}
+	if stuckPosts != 5 {
+		t.Fatal("held create was not replayed once per round", stuckPosts)
+	}
+	now = now.Add(time.Hour)
+	s = round("r5", "")
+	issue, ok := createConfigIssue(s, key)
+	if stuckPosts != 6 || !ok || issue.CreateHold || !s.rejectedCreate(workFor(stuck)) || s.Round.Hold || s.Failure != "" {
+		t.Fatal(stuckPosts, s)
+	}
+	if _, pending := s.Pending[key]; pending || len(s.Pending)+len(s.Ambiguous) != 0 || s.Slices[workFor(other).key()].ID == 0 {
+		t.Fatal("stuck create still blocks other creates", s)
+	}
+	later := mirrorRecord(3, 3, "slice_created")
+	later.Ref, later.ItemID = "AB#13", "I4"
+	s = round("r6", mirrorInput(later))
+	if stuckPosts != 6 || len(s.Pending) != 0 || s.Slices[workFor(later).key()].ID == 0 || !s.rejectedCreate(workFor(stuck)) {
+		t.Fatal(stuckPosts, s)
+	}
+}

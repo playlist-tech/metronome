@@ -338,6 +338,13 @@ func (s *publishState) createHoldIssue(w sliceWork, code string, notes io.Writer
 	s.reportIssue(w, code, notes, true)
 }
 
+func mergedCreateHold(code string, prior, createHold bool) bool {
+	if code == "create_config" {
+		return prior && createHold
+	}
+	return prior || createHold
+}
+
 func (s *publishState) reportIssue(w sliceWork, code string, notes io.Writer, createHold bool) {
 	if notes != nil {
 		fmt.Fprintf(notes, "%s: slice %s: %s\n", w.Ref, w.SliceID, code)
@@ -348,14 +355,14 @@ func (s *publishState) reportIssue(w sliceWork, code string, notes io.Writer, cr
 	for index := range s.MetronomeHealth.Issues {
 		issue := &s.MetronomeHealth.Issues[index]
 		if issue.Key == w.key() && issue.Code == code {
-			issue.CreateHold = issue.CreateHold || createHold
+			issue.CreateHold = mergedCreateHold(code, issue.CreateHold, createHold)
 			return
 		}
 	}
 	h := s.MetronomeHealth
 	if digest := issueDigest(w.key()) + "/" + code; h.Omitted[digest].Code != "" {
 		issue := h.Omitted[digest]
-		issue.CreateHold = issue.CreateHold || createHold
+		issue.CreateHold = mergedCreateHold(code, issue.CreateHold, createHold)
 		h.Omitted[digest] = issue
 		return
 	}

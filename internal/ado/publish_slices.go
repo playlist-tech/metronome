@@ -780,13 +780,22 @@ func (p *slicePublisher) apply(w sliceWork) error {
 			} else if exit.StatusCode == 404 {
 				code = "create_config"
 			}
-			if code != "create_failed" {
-				p.holdRound()
+			if code == "create_config" {
+				w = p.withFailure(w)
+				if p.failed == nil {
+					p.failed = map[string]bool{}
+				}
+				p.failed[key] = true
+				if p.exhausted(w) {
+					p.terminal(w, code)
+					return nil
+				}
 			}
 			if code == "create_failed" {
 				p.terminal(w, code)
 				return nil
 			}
+			p.holdRound()
 			p.state.createHoldIssue(w, code, p.notes)
 			return p.deferWork(w)
 		}

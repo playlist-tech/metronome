@@ -1577,7 +1577,14 @@ The create POST sends route parameters `project=<project>` and `type=<itemType>`
 type belongs to the create location's route template (`{project}/_apis/{area}/{resource}/${type}`).
 A 404 from that create POST means the create route was not found, a route or configuration error, and
 also reports `create_config`, but as a create hold rather than a terminal rejection: it holds the round,
-keeps the slice pending and clears on a later successful create.
+keeps the slice pending and clears on a later successful create. The POST also names the parent in
+its hierarchy relation, and az reports only the status, so a 404 caused by a deleted or unreadable
+parent cannot be told apart from a route fault. Each held round therefore counts against the slice's
+create retry limit (`--create-retry-limit`, once per named publish round) and the create age floor
+(`--create-min-age`); once both are reached, the next 404 turns that slice's hold into a terminal
+`create_config`, the slice leaves Pending and the round goes on creating other slices.
+A terminal `create_config` reported for a slice that holds a create-hold `create_config` replaces
+the hold, so a later successful create elsewhere does not clear the rejection.
 
 Definite create HTTP 4xx other than 401/403/404/407/408/429, marker conflicts (`marker_elsewhere`,
 `ambiguous_marker`), and confirmed deleted children (`child_missing`) are terminal per-slice issues.
