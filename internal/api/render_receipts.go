@@ -31,6 +31,10 @@ func recordReadReceipt(r *http.Request, eng *flow.Engine, actor, flagID string, 
 }
 
 func (s *server) recordInboxReceipts(r *http.Request, surface string, flags []flow.Flag) {
+	// A HEAD reaches the GET handler but sends no body, so nothing was shown.
+	if r.Method == http.MethodHead {
+		return
+	}
 	actor := r.Header.Get(HeaderActor)
 	if auth := flow.AuthFrom(r.Context()); actor == "" || actor != r.PathValue("owner") || auth != nil && auth.RunToken != "" {
 		return

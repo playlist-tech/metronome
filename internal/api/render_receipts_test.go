@@ -89,6 +89,24 @@ func TestInboxRecordsARenderReceiptForItsOwnerOnce(t *testing.T) {
 	}
 }
 
+func TestInboxHeadRecordsNoRenderReceipt(t *testing.T) {
+	s := newReceiptServer(t, flow.RecommendationShow)
+	for _, path := range []string{"/v1/inbox/pat", "/v1/inbox/pat?surface=mcp_inbox"} {
+		if rec := s.do("HEAD", "pat", path, ""); rec.Code != http.StatusOK {
+			t.Fatalf("HEAD %s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	if got := s.receipts(); len(got) != 0 {
+		t.Fatalf("receipts after HEAD = %+v", got)
+	}
+	if rec := s.do("GET", "pat", "/v1/inbox/pat", ""); rec.Code != http.StatusOK {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if got := s.receipts(); len(got) != 1 || got[0] != s.receipt(flow.RenderSurfaceInbox, "pat") {
+		t.Fatalf("receipts = %+v", got)
+	}
+}
+
 func TestMCPInboxReadRecordsItsOwnSurface(t *testing.T) {
 	s := newReceiptServer(t, flow.RecommendationShow)
 	if rec := s.do("GET", "pat", "/v1/inbox/pat?surface=mcp_inbox", ""); rec.Code != http.StatusOK {
