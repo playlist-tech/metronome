@@ -340,6 +340,7 @@ GitHub:
   GitHub App: METRONOME_GITHUB_APP_ID, optional METRONOME_GITHUB_APP_INSTALLATION_ID (limit),
               METRONOME_GITHUB_APP_PRIVATE_KEY or METRONOME_GITHUB_APP_PRIVATE_KEY_FILE;
               optional METRONOME_GITHUB_API_URL (see docs/github-app.md)
+  Remote completion nudge: METRONOME_REMOTE_NUDGE_SECRET or METRONOME_REMOTE_NUDGE_SECRET_FILE (see docs/runners.md)
   github issues --repo OWNER/NAME [--label L] [--project OWNER/N [--rank-field Rank] [--ready-statuses S,... [--status-field Status]]] [--owner WHO] [--instance NAME [--assignee LOGIN]] [--plan] [--claim-comments] [--claim-login LOGIN]
                          print backlog JSON from open labelled issues, for intake; see docs/intake.md
   github publish [--project OWNER/N] --instance NAME [--claim label|comment] [--claim-login LOGIN] [--label metronome] [--status-field Status] [--map TRANSITION=OPTION] [--assignee LOGIN] [--project-add]
@@ -910,6 +911,11 @@ func (a *app) serve(parent context.Context) (result error) {
 		svc.TeamNotifyScope(cfg.TeamRouteFloor(), cfg.TeamNotify.Workstreams)
 	}
 	svc.Brand(branding)
+	nudge := api.NudgeOptions{Secret: prepared.remoteNudgeSecret}
+	if cfg.RemoteNudge != nil {
+		nudge.TaskField, nudge.SignatureHeader, nudge.SignaturePrefix = cfg.RemoteNudge.TaskField, cfg.RemoteNudge.SignatureHeader, cfg.RemoteNudge.SignaturePrefix
+	}
+	svc.RemoteNudge(nudge)
 	if a.reviews != nil {
 		svc.Reviews(a.liveReviews(cfg))
 	}

@@ -24,6 +24,7 @@ type preparedServe struct {
 	connectorSecrets              []string
 	notionTokens                  map[string]string
 	boardSessionKey               []byte
+	remoteNudgeSecret             []byte
 	safeIdentity                  func(string) bool
 }
 
@@ -173,6 +174,7 @@ func (a *app) validateBeforeDB(startup *serveStartup, issues *validation.Issues)
 		}
 	}
 	prepared.boardSessionKey = a.loadBoardSessionKey(startup, cfg.Auth, issues)
+	prepared.remoteNudgeSecret = a.loadRemoteNudgeSecret(startup, issues)
 	if !issues.All && issues.Stopped() {
 		return prepared, usagef("%v", issues.First())
 	}

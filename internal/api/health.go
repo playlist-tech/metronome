@@ -27,6 +27,7 @@ type Service struct {
 	health          atomic.Pointer[supervise.Health]
 	teamNotifyScope atomic.Pointer[teamNotifyScope]
 	brand           atomic.Pointer[brand.Assets]
+	nudge           atomic.Pointer[NudgeOptions]
 	reviews         atomic.Pointer[ReviewReader]
 	sources         atomic.Pointer[SourceReader]
 	skills          atomic.Pointer[SkillAdmin]

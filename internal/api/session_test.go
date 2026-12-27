@@ -797,6 +797,10 @@ func TestBoardSessionRequestTable(t *testing.T) {
 					if strings.HasSuffix(path, "/remote-task") || strings.HasSuffix(path, "/recoverable-runs") || strings.HasSuffix(path, "/dispatch-tokens") {
 						message = "only available in-process"
 					}
+					if pattern == "POST /v1/remote-tasks/nudge" {
+						run(row{name: "R7/R9 refused " + pattern, request: boardRequest{method: method, path: path, marked: true, origin: f.origin, cookies: []*http.Cookie{signed}}, status: 202, message: `"accepted"`})
+						continue
+					}
 					run(row{name: "R7/R9 disallowed " + pattern, request: boardRequest{method: method, path: path, marked: true, origin: f.origin, cookies: []*http.Cookie{signed}}, status: 403, message: message})
 				case method == "POST" && strings.HasPrefix(path, "/v1/workstreams"):
 					continue

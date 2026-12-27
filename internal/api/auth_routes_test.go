@@ -93,6 +93,10 @@ func TestAuthRouteTable(t *testing.T) {
 			svc.Ready(eng, storage)
 			check := func(method, target, auth string, want int) {
 				t.Helper()
+				nudge := method == http.MethodPost && target == "/v1/remote-tasks/nudge"
+				if nudge {
+					want = 202
+				}
 				for _, cookie := range []bool{false, true} {
 					req := httptest.NewRequest(method, target, nil)
 					if auth != "" {
@@ -104,7 +108,7 @@ func TestAuthRouteTable(t *testing.T) {
 					rec := httptest.NewRecorder()
 					before := eng.LastSeq()
 					svc.ServeHTTP(rec, req)
-					if (want == 401 || want == 403) && eng.LastSeq() != before {
+					if (want == 401 || want == 403 || nudge) && eng.LastSeq() != before {
 						t.Fatalf("refused %s %s mutated the event log", method, target)
 					}
 					if rec.Code != want || len(rec.Result().Cookies()) != 0 {

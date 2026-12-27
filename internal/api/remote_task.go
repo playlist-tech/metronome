@@ -32,6 +32,7 @@ func localOnly(handler http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *server) registerRemoteTaskRoutes(mux *routeMux) {
+	mux.HandleFunc("POST "+remoteNudgePath, s.nudgeRemoteTask)
 	type fingerprintRequest struct {
 		Fingerprints []flow.DispatchTokenFingerprint `json:"fingerprints"`
 	}
@@ -62,7 +63,16 @@ func (s *server) registerRemoteTaskRoutes(mux *routeMux) {
 		if present {
 			stage = stages[0]
 		}
-		writeJSON(w, http.StatusOK, s.eng.RecoverableRuns(*ref, r.Header.Get(HeaderActor), stage, s.eng.Now()))
+		if r.Method == http.MethodHead {
+			writeJSON(w, http.StatusOK, s.eng.RecoverableRuns(*ref, r.Header.Get(HeaderActor), stage, s.eng.Now()))
+			return
+		}
+		runs, err := s.eng.TakeRecoverableRuns(r.Context(), *ref, r.Header.Get(HeaderActor), stage, s.eng.Now())
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, runs)
 	}))
 }
 

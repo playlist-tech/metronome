@@ -23,7 +23,7 @@ var secretFileName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 
 func knownServeCredential(name string) bool {
 	switch name {
-	case "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", serveDBEnv, appKeyEnv, boardSessionKeyEnv:
+	case "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", serveDBEnv, appKeyEnv, boardSessionKeyEnv, remoteNudgeSecretEnv:
 		return true
 	}
 	return false
@@ -167,7 +167,7 @@ func (a *app) checkSecretFilePolicyWith(dbEnv string, connectorNames map[string]
 			continue
 		}
 		base, path := strings.CutSuffix(name, "_FILE")
-		if !connectorNames[name] && path && (a.fileSecrets[base] != "" || base == appKeyEnv || base == boardSessionKeyEnv) {
+		if !connectorNames[name] && path && (a.fileSecrets[base] != "" || base == appKeyEnv || base == boardSessionKeyEnv || base == remoteNudgeSecretEnv) {
 			continue
 		}
 		if knownServeCredential(name) || connectorNames[name] || secretEnvName.MatchString(name) {
@@ -193,7 +193,7 @@ func (a *app) secretFileEnv(base []string) []string {
 	}
 	env = withoutBoardSessionKey(env)
 	for _, name := range slices.Sorted(maps.Keys(a.fileSecrets)) {
-		if name != serveDBEnv && name != appKeyEnv && name != boardSessionKeyEnv && !a.fileSecretPrivate[name] {
+		if name != serveDBEnv && name != appKeyEnv && name != boardSessionKeyEnv && name != remoteNudgeSecretEnv && !a.fileSecretPrivate[name] {
 			env = append(env, name+"="+a.fileSecrets[name])
 		}
 	}
@@ -220,6 +220,6 @@ func (a *app) extendChildEnv(base []string, extra ...string) []string {
 func withoutBoardSessionKey(env []string) []string {
 	return slices.DeleteFunc(env, func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
-		return name == boardSessionKeyEnv || name == boardSessionKeyEnv+"_FILE"
+		return name == boardSessionKeyEnv || name == boardSessionKeyEnv+"_FILE" || name == remoteNudgeSecretEnv || name == remoteNudgeSecretEnv+"_FILE"
 	})
 }

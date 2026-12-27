@@ -19,6 +19,7 @@ const (
 	groupLoop    = "loop"
 	groupPage    = "page"
 	groupCLIOnly = "cli-only"
+	groupHMAC    = "hmac"
 )
 
 type routeParity struct {
@@ -216,6 +217,7 @@ func routeParityTable() []routeParity {
 		cliOnly("POST /v1/skills/pin", "skill", whySkillAdmin),
 		cliOnly("POST /v1/skills/diff", "skill", whySkillAdmin),
 		cliOnly("POST /v1/skills/verify", "skill", whySkillAdmin),
+		{pattern: "POST /v1/remote-tasks/nudge", group: groupHMAC, reason: "public route authenticated only by an HMAC-SHA256 signature over the raw body with a shared secret from the secret store; it is neither local-only, a run-token route nor a person route, and it only asks for another coalesced status check"},
 		inLoop("POST /v1/runs/{id}/dispatch-tokens", whyLocal),
 		inLoop("POST /v1/runs/{id}/remote-task", whyLocal),
 		inLoop("GET "+ws+"/dispatchers/{dispatcher}/recoverable-runs", whyLocal),
@@ -380,6 +382,10 @@ func TestRouteCLIMCPParity(t *testing.T) {
 		case groupPoller:
 			if !strings.HasPrefix(route, "POST /v1/github/") {
 				t.Errorf("%s: only POST /v1/github/ routes are poller fact recorders", route)
+			}
+		case groupHMAC:
+			if row.cli != "" || row.mcp != "" || route != "POST /v1/remote-tasks/nudge" {
+				t.Errorf("%s: only the remote nudge route is a public HMAC route, and it has no CLI command or MCP tool", route)
 			}
 		case groupLoop, groupPage:
 			if row.mcp != "" {
