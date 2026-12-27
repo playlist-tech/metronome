@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"encoding/json"
 	"net/url"
 	"strings"
 	"testing"
@@ -136,5 +137,93 @@ func TestApprovalMessageStaysWithinTheSectionBoundWithALongAdvisory(t *testing.T
 		if !strings.Contains(got, "Open on the board>") && !strings.Contains(got, "Review on the board.") {
 			t.Fatalf("%s: the board link is missing: %q", name, got)
 		}
+	}
+}
+
+func (f *askFixture) renderReceipts() []flow.RenderReceipt {
+	f.test.Helper()
+	events, err := f.st.Load(f.test.Context())
+	if err != nil {
+		f.test.Fatal(err)
+	}
+	var receipts []flow.RenderReceipt
+	for _, event := range events {
+		if event.Type != flow.EvRenderReceipt {
+			continue
+		}
+		var receipt flow.RenderReceipt
+		if err := json.Unmarshal(event.Data, &receipt); err != nil {
+			f.test.Fatal(err)
+		}
+		receipts = append(receipts, receipt)
+	}
+	return receipts
+}
+
+func (f *askFixture) recommend(flagID, mode string) {
+	f.test.Helper()
+	f.must(f.eng.SetWorkstreamRecommendation(f.test.Context(), "operator", "", flow.DefaultWorkstream, flow.PartialRecommendationSettings{Mode: &mode}))
+	req := flow.RecommendationRequest{Answer: "postgres", Reason: "the service already runs one", Advisor: "advisor"}
+	f.eng.View(func(s *flow.State) {
+		req.Owner, req.CriteriaRevision = s.Flags[flagID].Owner, s.Items["I1"].CriteriaRevision
+	})
+	f.must(f.eng.AttachRecommendation(f.test.Context(), "operator", "", flagID, req))
+}
+
+func TestSlackAskPostRecordsARenderReceiptForTheShownRecommendation(t *testing.T) {
+	f := newAskFixture(t)
+	flag := f.raise("")
+	f.recommend(flag, flow.RecommendationShow)
+	if counts := f.deliver(); counts.Posted != 1 || counts.Pending != 0 || len(f.fake.writes) != 1 || !strings.Contains(f.fake.writes[0].text, "Advisory recommendation from advisor") {
+		t.Fatalf("%+v %v", counts, f.fake.writes)
+	}
+	want := flow.RenderReceipt{FlagID: flag, Recommendation: flag + ".r1", Surface: flow.RenderSurfaceNotification, Recipient: "pat@example.com"}
+	if receipts := f.renderReceipts(); len(receipts) != 1 || receipts[0] != want {
+		t.Fatalf("receipts = %+v", receipts)
+	}
+	f.restart()
+	f.sender = NewAskSender(f.sender.client)
+	f.deliver()
+	f.must(f.eng.ResolveFlag(f.test.Context(), "pat@example.com", "", flag, "sqlite"))
+	events, err := f.st.Load(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := events[len(events)-1]; last.Type != flow.EvFlagResolved || !strings.Contains(string(last.Data), `"recommendation_shown":true`) {
+		t.Fatalf("%s %s", last.Type, last.Data)
+	}
+	if receipts := f.renderReceipts(); len(receipts) != 1 {
+		t.Fatalf("receipts = %+v", receipts)
+	}
+}
+
+func TestSlackAskPostRecordsNoRenderReceiptWhenNothingIsShown(t *testing.T) {
+	f := newAskFixture(t)
+	flag := f.raise("")
+	f.recommend(flag, flow.RecommendationRecord)
+	if counts := f.deliver(); counts.Posted != 1 || len(f.fake.writes) != 1 || strings.Contains(f.fake.writes[0].text, "Advisory") {
+		t.Fatalf("%+v %v", counts, f.fake.writes)
+	}
+	if receipts := f.renderReceipts(); len(receipts) != 0 {
+		t.Fatalf("receipts = %+v", receipts)
+	}
+}
+
+func TestSlackAskPostRecordsNoRenderReceiptWhenTheAdvisoryGaveWay(t *testing.T) {
+	f := newAskFixture(t)
+	f.must(f.eng.RaiseFlag(t.Context(), "bot", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, strings.Repeat("&", 239), ""))
+	flag := "F1"
+	mode := flow.RecommendationShow
+	f.must(f.eng.SetWorkstreamRecommendation(t.Context(), "operator", "", flow.DefaultWorkstream, flow.PartialRecommendationSettings{Mode: &mode}))
+	req := flow.RecommendationRequest{Answer: "postgres", Reason: strings.Repeat("&", 1000), Advisor: "advisor"}
+	f.eng.View(func(s *flow.State) {
+		req.Owner, req.CriteriaRevision = s.Flags[flag].Owner, s.Items["I1"].CriteriaRevision
+	})
+	f.must(f.eng.AttachRecommendation(t.Context(), "operator", "", flag, req))
+	if counts := f.deliver(); counts.Posted != 1 || len(f.fake.writes) != 1 || !strings.Contains(f.fake.writes[0].text, "Advisory recommendation — review on the board.") {
+		t.Fatalf("%+v %v", counts, f.fake.writes)
+	}
+	if receipts := f.renderReceipts(); len(receipts) != 0 {
+		t.Fatalf("receipts = %+v", receipts)
 	}
 }

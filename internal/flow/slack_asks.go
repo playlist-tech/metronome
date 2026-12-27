@@ -62,7 +62,7 @@ func (m SlackAskMessage) RequestID() string {
 func ReservedSlackRequestID(value string) bool {
 	for key := range strings.SplitSeq(value, ",") {
 		key = strings.TrimSpace(key)
-		if strings.HasPrefix(key, "slack:") || strings.HasPrefix(key, "slack-ask:") || strings.HasPrefix(key, "slack-digest:") {
+		if strings.HasPrefix(key, "slack:") || strings.HasPrefix(key, "slack-ask:") || strings.HasPrefix(key, "slack-digest:") || strings.HasPrefix(key, renderReceiptPrefix) {
 			return true
 		}
 	}
@@ -92,7 +92,7 @@ type SlackAsk struct {
 	Decisions                   []PlanDecision
 	SlackAskSpan
 	ItemID, Ref, Title, SliceID, Question string
-	Advisory                              string
+	Advisory, AdvisoryID                  string
 	Ask                                   AskType
 	Signoff, Off, Digest                  bool
 	Op, NextOwner, Resolution, Resolver   string
@@ -191,7 +191,7 @@ func (s *State) slackAsk(f *Flag, index int, now time.Time) (SlackAsk, bool) {
 		view.Off, view.Digest = mode == "off", mode == "digest"
 		view.Reminders, view.Since = f.Reminders, f.RaisedAt
 		if rec := s.ShownRecommendation(f); rec != nil {
-			view.Advisory = rec.Text
+			view.Advisory, view.AdvisoryID = rec.Text, rec.ID
 		}
 	}
 	return view, true

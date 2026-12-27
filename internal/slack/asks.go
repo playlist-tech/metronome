@@ -37,8 +37,10 @@ type AskSender struct {
 type askMapping struct{ recipient, reason string }
 
 type askReceipt struct {
-	ask    flow.SlackAskMessage
-	digest flow.SlackDigestSent
+	ask      flow.SlackAskMessage
+	digest   flow.SlackDigestSent
+	recorded bool
+	render   *flow.RenderReceipt
 }
 
 func NewAskSender(client *Client) *AskSender {
@@ -195,12 +197,21 @@ func (sender *AskSender) record(ctx context.Context, eng *flow.Engine, key strin
 	var err error
 	if receipt.digest.Person != "" {
 		_, err = eng.RecordSlackDigestSent(ctx, receipt.digest)
-	} else {
+	} else if !receipt.recorded {
 		_, err = eng.RecordSlackAskMessage(ctx, receipt.ask)
 	}
 	if err != nil {
 		counts.Failed++
 		return
+	}
+	if receipt.render != nil {
+		receipt.recorded = true
+		sender.pending[key] = receipt
+		// A conflict means the recommendation is no longer the ask's current one, which takes no receipt.
+		if _, err := eng.RecordRenderReceipt(ctx, *receipt.render); err != nil && flow.CodeOf(err) != flow.CodeConflict {
+			counts.Failed++
+			return
+		}
 	}
 	delete(sender.pending, key)
 }
@@ -248,14 +259,19 @@ func (sender *AskSender) write(ctx, phaseCtx context.Context, eng *flow.Engine, 
 		}
 		message.Recipient, message.Action, message.PlanRevision, message.AmendRevision = recipient, ask.Action, ask.PlanRevision, ask.AmendRevision
 	}
-	ts, err := sender.client.writeDM(ctx, coords.Channel, coords.TS, askMessage(board, ask), buttons)
+	text := askMessage(board, ask)
+	ts, err := sender.client.writeDM(ctx, coords.Channel, coords.TS, text, buttons)
 	if err != nil {
 		counts.Failed++
 		return
 	}
 	coords.TS = ts
 	message.SlackAskCoordinates = coords
-	sender.pending[key] = askReceipt{ask: message}
+	receipt := askReceipt{ask: message}
+	if ask.AdvisoryID != "" && strings.Contains(text, askText(ask.Advisory, askAdvisorySize)) {
+		receipt.render = &flow.RenderReceipt{FlagID: ask.FlagID, Recommendation: ask.AdvisoryID, Surface: flow.RenderSurfaceNotification, Recipient: ask.Person}
+	}
+	sender.pending[key] = receipt
 	if ask.Op == flow.SlackAskPost || ask.Op == flow.SlackAskRemind {
 		counts.Posted++
 	} else {

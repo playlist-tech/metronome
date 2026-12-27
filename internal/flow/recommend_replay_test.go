@@ -145,3 +145,67 @@ func TestRecommendationOnlyChangesTheRecommendation(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestRenderReceiptsReplayForwardOnly(t *testing.T) {
+	const fixture = "pre_deploy_choice_failed"
+	state, seq := replayFixtureEvents(t, fixture)
+	wantGoldenState(t, state, fixture)
+	for id, f := range state.Flags {
+		if f.recommendation != nil && f.recommendation.rendered {
+			t.Fatalf("flag %s replayed with a render receipt", id)
+		}
+	}
+	mode := RecommendationShow
+	receipt := RenderReceipt{FlagID: "F2", Recommendation: "F2.r1", Surface: RenderSurfaceBoard, Recipient: "pat"}
+	receiptEvent := func(seq int64, r RenderReceipt) Event {
+		event := recommendationEvent(t, seq, EvRenderReceipt, r)
+		event.ID, event.Actor = eventID(r.RequestID(), 0), SystemActor
+		return event
+	}
+	events := []Event{
+		recommendationEvent(t, seq+1, EvWorkstreamRecommendationSet, workstreamRecommendationSet{Workstream: "default", Recommendation: PartialRecommendationSettings{Mode: &mode}}),
+		recommendationEvent(t, seq+2, EvRecommendationAttached, recommendationAttached{ID: "F2.r1", FlagID: "F2", RecommendationRequest: RecommendationRequest{
+			Owner: "pat", Choice: DeployChoiceRevert, Reason: "the schema change is not backwards compatible", Advisor: "advisor",
+		}}),
+		receiptEvent(seq+3, receipt),
+	}
+	for _, event := range events {
+		if !KnownEventType(event.Type) {
+			t.Fatal(event.Type)
+		}
+		if err := state.Apply(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !state.Flags["F2"].recommendation.rendered {
+		t.Fatal("the render receipt did not replay")
+	}
+	forged := receiptEvent(seq+4, RenderReceipt{FlagID: "F2", Recommendation: "F2.r1", Surface: "email", Recipient: "pat"})
+	if err := state.Apply(forged); err == nil {
+		t.Fatal("a receipt for a surface outside the closed set replayed")
+	}
+	byPerson := receiptEvent(seq+4, RenderReceipt{FlagID: "F2", Recommendation: "F2.r1", Surface: RenderSurfaceInbox, Recipient: "pat"})
+	byPerson.Actor = "pat"
+	if err := state.Apply(byPerson); err == nil {
+		t.Fatal("a receipt not written by Metronome replayed")
+	}
+	replaced := recommendationEvent(t, seq+4, EvRecommendationAttached, recommendationAttached{ID: "F2.r2", FlagID: "F2", Replaces: "F2.r1", RecommendationRequest: RecommendationRequest{
+		Owner: "pat", Choice: DeployChoiceDrop, Reason: "x", Advisor: "advisor",
+	}})
+	if err := state.Apply(replaced); err != nil {
+		t.Fatal(err)
+	}
+	stale := receiptEvent(seq+5, RenderReceipt{FlagID: "F2", Recommendation: "F2.r1", Surface: RenderSurfaceInbox, Recipient: "pat"})
+	if err := state.Apply(stale); err == nil {
+		t.Fatal("a receipt for a replaced recommendation replayed")
+	}
+	shown := true
+	resolved := recommendationEvent(t, seq+5, EvFlagResolved, flagResolved{FlagID: "F2", Answer: "try again", Resolution: flagAnswered,
+		Recommendation: "F2.r2", RecommendationDisplay: RecommendationShow, RecommendationDecision: RecommendationDiffers, RecommendationShown: &shown})
+	if err := state.Apply(resolved); err != nil {
+		t.Fatal(err)
+	}
+	if !state.Flags["F2"].Closed {
+		t.Fatal("the ask did not close")
+	}
+}

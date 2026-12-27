@@ -465,6 +465,15 @@ warning; they are written only when the ask had a current recommendation. Take a
 before setting `recommendation.mode` to `record` or `show`. To roll back across that event boundary, stop the
 upgraded service and restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
 
+`render_receipt` is also forward-only: an older binary fails replay with an "unknown event type" error once a
+surface records that it displayed an [advisory recommendation](configuration.md#displaying-a-recommendation), and an
+older standby reader cannot take over a log containing one. Nothing writes it unless a workstream sets
+`recommendation.mode` to `show` and an ask has a current recommendation, so a log written before it replays
+unchanged. A `flag_resolved` event that carries `recommendation_shown` replays on an older binary without it, with no
+error or warning; it is written only alongside `recommendation`. Take a backup and upgrade standby readers before
+setting `recommendation.mode` to `show`. To roll back across that event boundary, stop the upgraded service and
+restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
+
 `checks_incomplete_raised` and `checks_incomplete_cleared` are also forward-only: an older binary fails replay
 with an "unknown event type" error once either is recorded, and an older standby reader cannot take over a log
 containing them. They are written in normal operation, with no opt-in, whenever a check provider's report of a

@@ -1,7 +1,7 @@
 import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chip, Dialog, DialogTitle, Link, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { criteriaAskText, criteriaBodyRevision, criteriaSyncPending } from './criteria';
-import type { CriteriaMetadata, Item, Slice } from './api';
+import type { Ask, CriteriaMetadata, Item, Slice } from './api';
 import type { Tone } from './theme';
 import { ActionForm, ActionScope, type BoardActions } from './BoardActions';
 import { useNow } from './clock';
@@ -13,7 +13,23 @@ import { amendActions, mergeHoldText, nextStep, proposalText, shellArg } from '.
 import { BoardLink } from './Rail';
 import { Journey } from './Journey';
 import type { Selection } from './route';
+import { boardPost, requestID } from './session';
 
+
+const recordedReceipts = new Set<string>();
+
+function AdvisoryLine({ ask, actor }: { ask: Ask; actor?: string }) {
+  const recommendation = ask.advisory_recommendation!;
+  useEffect(() => {
+    const key = `${actor}\n${recommendation.id}`;
+    if (!actor || recordedReceipts.has(key)) return;
+    recordedReceipts.add(key);
+    const body = JSON.stringify({ recommendation: recommendation.id, surface: 'board' });
+    boardPost(`/v1/flags/${encodeURIComponent(ask.id)}/recommendation/receipt`, body, requestID(), new AbortController().signal)
+      .then(response => { if (!response.ok && response.status !== 409) recordedReceipts.delete(key); }, () => recordedReceipts.delete(key));
+  }, [actor, ask.id, recommendation.id]);
+  return <Typography data-advisory-recommendation variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap', mt: 0.5 }}>{recommendation.text}</Typography>;
+}
 
 function sliceTone(slice: Slice): Tone | undefined {
   if (slice.rework) return 'warn';
@@ -333,7 +349,7 @@ function Details({ item, lookup, events, selection, actions, unavailable }: {
             (!slice || !canVetoAutoMerge(item, slice, lookup.workstreams.get(item.workstream), actions?.actor)) ?
             ask.question.replace(` Veto with metronome merge veto ${ask.subject.id} --reason TEXT.`, '') : ask.question}</Typography>
         {whoMayAnswer(ask) && <Typography data-who-may-answer variant="body2" color="text.secondary" mt={0.5}>Who may answer: {whoMayAnswer(ask)}</Typography>}
-        {ask.advisory_recommendation && <Typography data-advisory-recommendation variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap', mt: 0.5 }}>{ask.advisory_recommendation.text}</Typography>}
+        {ask.advisory_recommendation && <AdvisoryLine ask={ask} actor={actions?.actor} />}
         {ask.ask === 'merge' && ask.criteria_out_of_date && <Typography data-criteria-ask sx={{ color: 'var(--warn)' }}>{criteriaAskText(ask)}</Typography>}
         {ask.raised_at && <Typography variant="body2" color="text.secondary" mt={0.5}>Waiting since <RelativeTime at={ask.raised_at} /></Typography>}
         {actions && canAnswerAsk(ask) && (ask.id === item.release_signoff

@@ -2,6 +2,7 @@ package climcp_test
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -56,5 +57,59 @@ func TestMCPAttachRecommendation(t *testing.T) {
 	peer.Fails("attach_recommendation", map[string]any{"ask_id": flag, "owner": "pat", "criteria_revision": 0, "choice": "approve", "reason": "x", "advisor": "x"}, "offers no fixed choices")
 	if peer.Close() != 0 || owner.Close() != 0 {
 		t.Fatal(peer.Stderr.String(), owner.Stderr.String())
+	}
+}
+
+func TestMCPInboxRecordsARenderReceiptOnlyForAShownRecommendation(t *testing.T) {
+	scenario := clienv.WriteFixture(t, "answer_ask")
+	flag := scenario.Target
+	mode := func(mode string) {
+		result, err := scenario.Engine.SetWorkstreamRecommendation(t.Context(), "operator", "", "default", flow.PartialRecommendationSettings{Mode: &mode})
+		clienv.MustWrite(t, result, err)
+	}
+	attach := func(answer string) {
+		result, err := scenario.Engine.AttachRecommendation(t.Context(), "operator", "", flag, flow.RecommendationRequest{Owner: "pat", Answer: answer, Reason: "every consumer already reads CSV", Advisor: "format-advisor"})
+		clienv.MustWrite(t, result, err)
+	}
+	receipts := func() []flow.RenderReceipt {
+		var out []flow.RenderReceipt
+		for _, event := range scenario.Engine.EventsAfter(0, 0) {
+			if event.Type == flow.EvRenderReceipt {
+				var receipt flow.RenderReceipt
+				if err := json.Unmarshal(event.Data, &receipt); err != nil {
+					t.Fatal(err)
+				}
+				out = append(out, receipt)
+			}
+		}
+		return out
+	}
+	owner := clienv.StartMCP(t, scenario.Env.Deps(), clienv.MCPArgs("pat")...)
+
+	mode(flow.RecommendationRecord)
+	attach("CSV")
+	owner.OK("my_inbox", nil, nil)
+	if got := receipts(); len(got) != 0 {
+		t.Fatalf("record mode recorded %+v", got)
+	}
+
+	mode(flow.RecommendationShow)
+	for range 2 {
+		if inbox := owner.OK("my_inbox", nil, nil); !strings.Contains(inbox, "format-advisor") {
+			t.Fatalf("my_inbox did not show the recommendation: %s", inbox)
+		}
+	}
+	want := flow.RenderReceipt{FlagID: flag, Recommendation: flag + ".r1", Surface: flow.RenderSurfaceMCPInbox, Recipient: "pat"}
+	if got := receipts(); len(got) != 1 || got[0] != want {
+		t.Fatalf("receipts = %+v", got)
+	}
+
+	attach("JSON")
+	owner.OK("my_inbox", nil, nil)
+	if got := receipts(); len(got) != 2 || got[1].Recommendation != flag+".r2" {
+		t.Fatalf("receipts = %+v", got)
+	}
+	if owner.Close() != 0 {
+		t.Fatal(owner.Stderr.String())
 	}
 }

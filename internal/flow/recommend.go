@@ -142,7 +142,8 @@ type Recommendation struct {
 	By       string    `json:"by"`
 	At       time.Time `json:"at"`
 	RecommendationRequest
-	basis askBasis
+	basis    askBasis
+	rendered bool
 }
 
 func (e *Engine) AttachRecommendation(ctx context.Context, actor, requestID, flagID string, req RecommendationRequest) (Result, error) {
@@ -429,6 +430,8 @@ func (d *decider) linkRecommendation(p flagResolved) flagResolved {
 		p.RecommendationDisplay = d.s.Workstreams[workstream].RecommendationSettings().Mode
 	}
 	p.RecommendationDecision = d.recommendationDecision(f, rec, p)
+	shown := rec.rendered
+	p.RecommendationShown = &shown
 	return p
 }
 
