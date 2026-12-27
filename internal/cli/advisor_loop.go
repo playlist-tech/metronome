@@ -77,6 +77,9 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 	reporter := supervise.ReporterFrom(ctx)
 	var batch flow.AdvisorBatch
 	if err := a.client.Get(ctx, path+"/batch?limit="+strconv.Itoa(stored.Batch*stored.Concurrency), &batch); err != nil {
+		if flow.CodeOf(err) == flow.CodeForbidden {
+			return fmt.Errorf("%w: %w", errAdvisorBatch, err)
+		}
 		return errAdvisorBatch
 	}
 	if len(batch.Asks) == 0 {
@@ -118,12 +121,12 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 		attachFailed := false
 		for _, reply := range run.replies {
 			attachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			err := a.client.Post(attachCtx, path+"/attach", flow.AdvisorRequestID(ws, stored.Name, reply.FlagID, reply.Token, deliveries[reply.FlagID]), reply, nil)
+			err := a.client.Post(attachCtx, path+"/attach", flow.AdvisorRequestID(ws, stored.Name, stored.Revision, reply.FlagID, reply.Token, deliveries[reply.FlagID]), reply, nil)
 			cancel()
 			switch {
 			case err == nil:
 				counts.attached++
-			case flow.CodeOf(err) == "":
+			case advisorAttachRetryable(err):
 				attachFailed = true
 			default:
 				// A stale, decided or otherwise refused reply is counted and never retried.
@@ -149,6 +152,16 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 	}
 	reporter.Summarize(fmt.Sprintf("advised %d ask(s): %s", len(batch.Asks), counts))
 	return failed
+}
+
+// advisorAttachRetryable reports whether an attach failed without a decision on the reply: a transport failure, or
+// a server that failed or was unavailable. Its asks are not advanced, so they are offered again.
+func advisorAttachRetryable(err error) bool {
+	switch flow.CodeOf(err) {
+	case "", "internal", "unavailable":
+		return true
+	}
+	return false
 }
 
 func cmpError(first, next error) error {

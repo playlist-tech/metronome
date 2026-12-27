@@ -34,7 +34,7 @@ func registerAdvisorLoop(mux *routeMux, eng *flow.Engine) {
 			}
 			limit = parsed
 		}
-		batch, err := eng.AdvisorBatch(r.Context(), r.PathValue("name"), r.PathValue("advisor"), limit)
+		batch, err := eng.AdvisorBatch(r.Context(), r.Header.Get(HeaderActor), r.PathValue("name"), r.PathValue("advisor"), limit)
 		if err != nil {
 			writeError(w, err)
 			return

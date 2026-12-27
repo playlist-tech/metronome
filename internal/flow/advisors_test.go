@@ -58,7 +58,7 @@ func (h *harness) storedAdvisor() *flow.StoredAdvisor {
 
 func (h *harness) advisorBatch() flow.AdvisorBatch {
 	h.t.Helper()
-	batch, err := h.eng.AdvisorBatch(ctx(), "default", "advice", 50)
+	batch, err := h.eng.AdvisorBatch(ctx(), "operator", "default", "advice", 50)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func (h *harness) attachAdvice(ask flow.AdvisorAsk, edit func(*flow.AdvisorReply
 	if edit != nil {
 		edit(&reply)
 	}
-	return h.eng.AttachAdvisorRecommendation(ctx(), "operator", flow.AdvisorRequestID("default", "advice", ask.FlagID, ask.Token, ask.Delivery), "default", "advice", reply)
+	return h.eng.AttachAdvisorRecommendation(ctx(), "operator", flow.AdvisorRequestID("default", "advice", h.storedAdvisor().Revision, ask.FlagID, ask.Token, ask.Delivery), "default", "advice", reply)
 }
 
 func TestAdvisorManagement(t *testing.T) {
@@ -151,7 +151,7 @@ func TestAdvisorManagement(t *testing.T) {
 	if !paused.Paused {
 		t.Fatal("advisor not paused")
 	}
-	if _, err := h.eng.AdvisorBatch(ctx(), "default", "advice", 10); flow.CodeOf(err) != flow.CodeConflict {
+	if _, err := h.eng.AdvisorBatch(ctx(), "operator", "default", "advice", 10); flow.CodeOf(err) != flow.CodeConflict {
 		t.Fatal("a paused advisor offered a batch", err)
 	}
 	h.ok(h.eng.ResumeAdvisor(ctx(), "owner", "", "default", "advice"))
@@ -188,7 +188,7 @@ func TestAdvisorWithNoAdvisorChangesNothing(t *testing.T) {
 	if link := h.resolution(flag); link != (resolvedLink{FlagID: flag}) {
 		t.Fatal(link)
 	}
-	if _, err := h.eng.AdvisorBatch(ctx(), "default", "advice", 10); flow.CodeOf(err) != flow.CodeNotFound {
+	if _, err := h.eng.AdvisorBatch(ctx(), "operator", "default", "advice", 10); flow.CodeOf(err) != flow.CodeNotFound {
 		t.Fatal(err)
 	}
 }
@@ -271,7 +271,7 @@ func TestAdvisorTriggers(t *testing.T) {
 		if !slices.Equal(batchFlags(recheck), []string{flag}) || !recheck.Asks[0].Recheck || recheck.Asks[0].Delivery != 2 || recheck.Asks[0].Token != first.Asks[0].Token {
 			t.Fatalf("recheck batch: %+v", recheck.Asks)
 		}
-		if flow.AdvisorRequestID("default", "advice", flag, first.Asks[0].Token, 1) == flow.AdvisorRequestID("default", "advice", flag, first.Asks[0].Token, 2) {
+		if flow.AdvisorRequestID("default", "advice", 1, flag, first.Asks[0].Token, 1) == flow.AdvisorRequestID("default", "advice", 1, flag, first.Asks[0].Token, 2) {
 			t.Fatal("a recheck delivery reused the first delivery's request ID")
 		}
 	})
@@ -583,5 +583,91 @@ func TestAdvisorNoRecommendationInTimeOnTimeout(t *testing.T) {
 		if !advisor && string(timedOut[0].Data) != `{"flag_id":"`+flag+`"}` {
 			t.Fatalf("timeout without an advisor changed: %s", timedOut[0].Data)
 		}
+	}
+}
+
+func TestAdvisorBatchHandsNothingToAnActorThatCannotAttach(t *testing.T) {
+	h := advisorHarness(t)
+	h.addAdvisor(nil)
+	h.questionAsk()
+	for _, actor := range []string{"stranger", ""} {
+		batch, err := h.eng.AdvisorBatch(ctx(), actor, "default", "advice", 10)
+		wantCode(t, err, flow.CodeForbidden)
+		if len(batch.Asks) != 0 || !strings.Contains(err.Error(), "owner or active collaborator") {
+			t.Fatalf("%q was handed %+v: %v", actor, batch.Asks, err)
+		}
+	}
+	for _, actor := range []string{"operator", "owner"} {
+		if batch, err := h.eng.AdvisorBatch(ctx(), actor, "default", "advice", 10); err != nil || len(batch.Asks) != 1 {
+			t.Fatalf("%s: %+v %v", actor, batch.Asks, err)
+		}
+	}
+}
+
+func TestAdvisorReofferAfterAChangeAttachesNewAdvice(t *testing.T) {
+	t.Run("a changed definition", func(t *testing.T) {
+		h := advisorHarness(t)
+		h.addAdvisor(nil)
+		flag := h.questionAsk()
+		first := h.advisorBatch()
+		h.ok(h.attachAdvice(first.Asks[0], nil))
+		h.advanceAdvisor(first)
+		model := map[string]string{"model": "large"}
+		h.ok(h.eng.SetAdvisor(ctx(), "owner", "", "default", "advice", flow.AdvisorPatch{SourcePatch: flow.SourcePatch{Params: &model}}))
+		again := h.advisorBatch()
+		if !slices.Equal(batchFlags(again), []string{flag}) || again.Asks[0].Delivery != first.Asks[0].Delivery || again.Asks[0].Token != first.Asks[0].Token {
+			t.Fatalf("re-offer after a change: %+v", again.Asks)
+		}
+		h.ok(h.attachAdvice(again.Asks[0], func(r *flow.AdvisorReply) { r.Answer = "sqlite" }))
+		if rec := h.currentRecommendation(flag); rec == nil || rec.ID != flag+".r2" || rec.Answer != "sqlite" {
+			t.Fatalf("the re-offered advice was not attached: %+v", rec)
+		}
+	})
+	t.Run("a token the ask returns to", func(t *testing.T) {
+		h := advisorHarness(t)
+		h.addAdvisor(nil)
+		flag := h.questionAsk()
+		first := h.advisorBatch()
+		h.ok(h.attachAdvice(first.Asks[0], nil))
+		h.advanceAdvisor(first)
+		item := flow.Subject{Kind: flow.SubjectItem, ID: "I1"}
+		h.ok(h.eng.SetIntentionalWait(ctx(), "pat", "", item, "waiting on the vendor", h.clock.Now().Add(24*time.Hour)))
+		waiting := h.advisorBatch()
+		if !slices.Equal(batchFlags(waiting), []string{flag}) || waiting.Asks[0].Token == first.Asks[0].Token {
+			t.Fatalf("wait batch: %+v", waiting.Asks)
+		}
+		h.ok(h.attachAdvice(waiting.Asks[0], func(r *flow.AdvisorReply) { r.Answer = "mysql" }))
+		h.advanceAdvisor(waiting)
+		h.ok(h.eng.ClearIntentionalWait(ctx(), "pat", "", item))
+		back := h.advisorBatch()
+		if !slices.Equal(batchFlags(back), []string{flag}) || back.Asks[0].Token != first.Asks[0].Token || back.Asks[0].Delivery != 2 || back.Asks[0].Recheck {
+			t.Fatalf("returned token batch: %+v", back.Asks)
+		}
+		h.ok(h.attachAdvice(back.Asks[0], func(r *flow.AdvisorReply) { r.Answer = "sqlite" }))
+		if rec := h.currentRecommendation(flag); rec == nil || rec.ID != flag+".r3" || rec.Answer != "sqlite" {
+			t.Fatalf("advice for a returned token was not attached: %+v", rec)
+		}
+	})
+}
+
+func TestAdvisorClosureWithoutADecisionRecordsNoMissingAdvice(t *testing.T) {
+	for name, close := range map[string]func(h *harness){
+		"dropped plan": func(h *harness) { h.ok(h.eng.DropPlan(ctx(), "pat", "", "I1")) },
+		"superseded plan": func(h *harness) {
+			h.ok(h.eng.ProposePlan(ctx(), "test", "", "I1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}, {Title: "slice 2", Repo: "acme/app"}}, ""))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := advisorHarness(t)
+			flag := h.planApprovalAsk()
+			h.addAdvisor(nil)
+			if len(h.advisorBatch().Asks) != 1 {
+				t.Fatal("the plan approval ask is not one the advisor is offered")
+			}
+			close(h)
+			if link := h.resolution(flag); link.RecommendationDecision != "" || link.RecommendationDisplay != "" || link.Recommendation != "" {
+				t.Fatalf("a closure nobody decided recorded %+v", link)
+			}
+		})
 	}
 }

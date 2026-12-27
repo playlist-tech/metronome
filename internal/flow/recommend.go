@@ -433,6 +433,9 @@ func (d *decider) linkRecommendation(p flagResolved) flagResolved {
 	}
 	rec := d.s.currentRecommendation(f)
 	if rec == nil {
+		if _, decided := d.personDecision(f, p); !decided {
+			return p
+		}
 		return d.linkMissingRecommendation(f, p)
 	}
 	p.Recommendation = rec.ID
@@ -443,8 +446,8 @@ func (d *decider) linkRecommendation(p flagResolved) flagResolved {
 	return p
 }
 
-// linkMissingRecommendation records that an ask in a workstream with a stored advisor was decided, or timed out,
-// before any current recommendation was attached. Workstreams without an advisor record nothing, as before.
+// linkMissingRecommendation records that an ask in a workstream with a stored advisor was decided by a person, or
+// timed out, before any current recommendation was attached. Workstreams without an advisor record nothing, as before.
 func (d *decider) linkMissingRecommendation(f *Flag, p flagResolved) flagResolved {
 	workstream, _ := d.s.waitSubject(f.Subject)
 	ws := d.s.Workstreams[workstream]
@@ -485,8 +488,9 @@ func (d *decider) linkTimedOutRecommendation(ref flagRef) any {
 		RecommendationMissing: link.RecommendationMissing}
 }
 
-func (d *decider) recommendationDecision(f *Flag, rec *Recommendation, p flagResolved) string {
-	decision, decided := "", false
+// personDecision reports whether a resolution is a person's decision, and the fixed choice it took when it has
+// one. A withdrawal, a closure by Metronome or an automatic approval is not.
+func (d *decider) personDecision(f *Flag, p flagResolved) (decision string, decided bool) {
 	switch {
 	case d.actor == SystemActor:
 	case d.s.approvalAskItem(f) != nil:
@@ -497,6 +501,11 @@ func (d *decider) recommendationDecision(f *Flag, rec *Recommendation, p flagRes
 			decision = chosenFrom(choices, d.askDecision)
 		}
 	}
+	return decision, decided
+}
+
+func (d *decider) recommendationDecision(f *Flag, rec *Recommendation, p flagResolved) string {
+	decision, decided := d.personDecision(f, p)
 	switch {
 	case !decided:
 		return RecommendationNoDecision

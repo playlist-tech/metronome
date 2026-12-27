@@ -2,11 +2,15 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -94,7 +98,10 @@ type advisorFixture struct {
 	engine  *flow.Engine
 	loops   *storedLoops
 	health  *supervise.Health
+	service http.Handler
 	privacy string
+	// hold, once set, keeps the loop waiting after its current round, so that round's summary stays in loop health.
+	hold *atomic.Bool
 }
 
 func newAdvisorFixture(t *testing.T) *advisorFixture {
@@ -140,9 +147,14 @@ func newAdvisorFixture(t *testing.T) *advisorFixture {
 	service := api.NewService()
 	service.Ready(engine, storage)
 	health := supervise.NewHealth(time.Now, nil)
+	hold := &atomic.Bool{}
 	a := &app{client: &api.Client{BaseURL: "http://metronome.local", Actor: "operator", HTTP: api.LocalHTTP(service)}, out: io.Discard, errOut: io.Discard,
 		dispatchSecrets: &dispatchSecrets{}, envSecrets: []string{}}
 	super := supervise.New(t.Context(), supervise.Options{Health: health, Wait: func(ctx context.Context, d time.Duration) error {
+		if hold.Load() {
+			<-ctx.Done()
+			return ctx.Err()
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -156,7 +168,7 @@ func newAdvisorFixture(t *testing.T) *advisorFixture {
 			super.Stop(name)
 		}
 	})
-	return &advisorFixture{t: t, dir: dir, engine: engine, loops: loops, health: health, privacy: privacy}
+	return &advisorFixture{t: t, dir: dir, engine: engine, loops: loops, health: health, service: service, privacy: privacy, hold: hold}
 }
 
 func (f *advisorFixture) status() supervise.LoopStatus {
@@ -181,6 +193,7 @@ func (f *advisorFixture) waitFor(what string, done func() bool) {
 
 func TestStoredAdvisorAttachesAndKeepsSecretsOffArgvAndEnv(t *testing.T) {
 	f := newAdvisorFixture(t)
+	f.hold.Store(true)
 	f.loops.reconcile(f.engine)
 	f.waitFor("an attached recommendation", func() bool {
 		var rec *flow.Recommendation
@@ -213,7 +226,7 @@ func TestStoredAdvisorAttachesAndKeepsSecretsOffArgvAndEnv(t *testing.T) {
 		}
 	}
 	// The ask was advanced, so an unchanged ask is not handed over again.
-	batch, err := f.engine.AdvisorBatch(t.Context(), "default", "advice", 10)
+	batch, err := f.engine.AdvisorBatch(t.Context(), "operator", "default", "advice", 10)
 	if err != nil || len(batch.Asks) != 0 {
 		t.Fatalf("batch after a round: %+v, %v", batch.Asks, err)
 	}
@@ -284,5 +297,97 @@ func TestRunAdvisorTimeoutAndFailures(t *testing.T) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+func (f *advisorFixture) adviseOnce(actor string, handler http.Handler) error {
+	f.t.Helper()
+	var stored flow.StoredAdvisor
+	f.engine.View(func(st *flow.State) { stored = *st.Workstreams["default"].Advisors["advice"] })
+	cmd, err := f.loops.registry.Resolve("default", "advice", "advise", stored.Command, stored.Params)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	a := &app{client: &api.Client{BaseURL: "http://metronome.local", Actor: actor, HTTP: api.LocalHTTP(handler)}, out: io.Discard, errOut: io.Discard,
+		dispatchSecrets: &dispatchSecrets{}, envSecrets: []string{}}
+	return a.adviseOnce(f.t.Context(), "/v1/workstreams/default/advisors/advice", "default", stored, cmd.Command, nil)
+}
+
+func (f *advisorFixture) offered() []flow.AdvisorAsk {
+	f.t.Helper()
+	batch, err := f.engine.AdvisorBatch(f.t.Context(), "operator", "default", "advice", 10)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return batch.Asks
+}
+
+func TestAdviseOnceKeepsAsksOfferedWhenTheServerFailsAnAttach(t *testing.T) {
+	for _, tc := range []struct {
+		code   flow.ErrorCode
+		status int
+	}{
+		{"internal", http.StatusInternalServerError},
+		{"unavailable", http.StatusServiceUnavailable},
+	} {
+		t.Run(string(tc.code), func(t *testing.T) {
+			f := newAdvisorFixture(t)
+			failing := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/attach") {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(tc.status)
+					_ = json.NewEncoder(w).Encode(flow.Error{Code: tc.code, Message: "try again"})
+					return
+				}
+				f.service.ServeHTTP(w, r)
+			})
+			if err := f.adviseOnce("operator", failing); err != errAdvisorAttach {
+				t.Fatalf("got %v, want %v", err, errAdvisorAttach)
+			}
+			if asks := f.offered(); len(asks) != 1 || asks[0].FlagID != "F1" || asks[0].Delivery != 1 {
+				t.Fatalf("an ask whose attach the server failed was advanced: %+v", asks)
+			}
+			if err := f.adviseOnce("operator", f.service); err != nil {
+				t.Fatal(err)
+			}
+			var rec *flow.Recommendation
+			f.engine.View(func(st *flow.State) { rec = st.CurrentRecommendation("F1") })
+			if rec == nil || rec.Answer != "postgres" || len(f.offered()) != 0 {
+				t.Fatalf("the next round did not attach and advance: %+v", rec)
+			}
+		})
+	}
+}
+
+func TestAdviseOnceAdvancesARefusedReply(t *testing.T) {
+	f := newAdvisorFixture(t)
+	if _, err := f.engine.SetOwner(t.Context(), "pat", "", "I1", "operator"); err != nil {
+		t.Fatal(err)
+	}
+	stale := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/attach") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(flow.Error{Code: flow.CodeConflict, Message: "the reply is stale"})
+			return
+		}
+		f.service.ServeHTTP(w, r)
+	})
+	if err := f.adviseOnce("operator", stale); err != nil {
+		t.Fatal(err)
+	}
+	if asks := f.offered(); len(asks) != 0 {
+		t.Fatalf("a refused reply left its ask offered: %+v", asks)
+	}
+}
+
+func TestAdviseOnceRefusesAnActorThatCannotAttach(t *testing.T) {
+	f := newAdvisorFixture(t)
+	err := f.adviseOnce("stranger", f.service)
+	if !errors.Is(err, errAdvisorBatch) || flow.CodeOf(err) != flow.CodeForbidden || !strings.Contains(err.Error(), "stranger may not be handed") {
+		t.Fatalf("got %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(f.dir, "stdin.json")); !os.IsNotExist(statErr) {
+		t.Fatal("the advisor command was handed asks for an actor that cannot attach", statErr)
 	}
 }

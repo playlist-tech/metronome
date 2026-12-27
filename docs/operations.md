@@ -472,7 +472,7 @@ standby reader cannot take over a log containing them. Nothing writes them until
 add` (or the HTTP or MCP equivalent), which is refused while `recommendation.mode` is `off`, so a log written before
 them replays unchanged. `advisor_advanced` is the advisor's cursor: the host writes one after each run, naming the
 asks and the revision tokens it handed the command. While a workstream has a stored advisor, a `flag_resolved` or
-`flag_timed_out` event for an ask raised for a person that had no current recommendation carries `recommendation_decision`
+`flag_timed_out` event for an ask raised for a person that a person decided, or that timed out, with no current recommendation carries `recommendation_decision`
 `no_recommendation_in_time`, `recommendation_display` and `recommendation_missing` (`never_sent`, `in_flight` or
 `stale`); an older binary replays those fields without them, with no error or warning. `recommendation_attached`
 gains an optional `confidence_level`, which an older binary also ignores. Take a backup and upgrade standby readers

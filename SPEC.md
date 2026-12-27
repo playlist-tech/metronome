@@ -5892,10 +5892,11 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   amend approvals the approve or send-back decision, a plan decline counting as send-back), `not_compared` for a
   free-text answer, `abstained` for a current abstention, and `no_decision` when the ask closes by withdrawal,
   closure or an automatic approval without a person's decision. A timed-out ask records `flag_timed_out`, which
-  carries no link. While the workstream has a stored advisor (below), an ask raised for a person that is decided or
-  times out with no current recommendation records instead `recommendation_decision` `no_recommendation_in_time`,
+  carries no link. While the workstream has a stored advisor (below), an ask raised for a person that a person
+  decides, or that times out, with no current recommendation records instead `recommendation_decision` `no_recommendation_in_time`,
   with `recommendation_display` and `recommendation_missing` (`never_sent`, `in_flight` or `stale`), on its
-  `flag_resolved` or `flag_timed_out` event; it is never counted as agreement or disagreement.
+  `flag_resolved` or `flag_timed_out` event; it is never counted as agreement or disagreement. An ask that closes
+  without a person's decision records no link.
 - **Events.** `workstream_recommendation_set` and `recommendation_attached` are forward-only; a log written before
   them replays unchanged, and the new `flag_resolved` fields are written only when a current recommendation exists.
   A request-ID retry of an attach returns the original result, and `GET /v1/events` returns the events so an export
@@ -5914,7 +5915,9 @@ command the operator registered with kind `advise` and declared params. A workst
 exactly as before.
 
 - **Registration.** An `advise` command must set `actor`, the identity the host attaches its recommendations as; it
-  takes no GitHub owner or permissions. Add and set are refused while `recommendation.mode` is `off`, and validate
+  takes no GitHub owner or permissions. The host reads a batch only for an actor that may attach to the workstream
+  (an owner, active collaborator or operator), so no ask is handed to a command whose replies would be refused.
+  Add and set are refused while `recommendation.mode` is `off`, and validate
   the command and params against the instance file (`validateLoop(ws, "advise", spec)`), like notify and publish.
 - **Events.** `workstream_advisor_set`, `workstream_advisor_removed`, `workstream_advisor_paused` and
   `workstream_advisor_resumed` record the definition; `advisor_advanced` records the asks and revision tokens one run
@@ -5941,8 +5944,10 @@ exactly as before.
   other than the one handed over, or a repeated ask is dropped and counted without dropping its siblings. The host
   attaches each remaining entry through the existing attach path, as the command's actor, after checking the echoed
   token is still current: a reply for an ask that changed is refused as stale, and one for an ask decided meanwhile is
-  refused. The host stamps the time. A delivery attaches under a request ID derived from the advisor, the ask, the
-  token and the delivery count, so a retried or duplicated delivery adds no second recommendation.
+  refused. An attach the server fails or cannot take leaves the run's asks to be offered again. The host stamps the
+  time. A delivery attaches under a request ID derived from the advisor and its revision, the ask, the token and the
+  delivery count (how many times that token was handed over), so a retried or duplicated delivery adds no second
+  recommendation and a re-offer after the advisor changes, or after the ask returns to an earlier token, attaches anew.
 - **Never delays an ask.** The advisor runs in the `serve` loop host, off the path that raises, notifies and answers
   asks. A slow, failing or paused advisor changes only its loop health.
 - **Bounds.** `batch` (asks per command run, default 10, at most 50), `concurrency` (runs at once, default 1, at most

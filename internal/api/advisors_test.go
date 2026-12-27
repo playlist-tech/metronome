@@ -90,6 +90,11 @@ func TestAdvisorLoopRoutesAreInProcessOnly(t *testing.T) {
 	if err := remote.Get(t.Context(), path+"/batch", &batch); flow.CodeOf(err) != flow.CodeForbidden || !strings.Contains(err.Error(), "in-process loop") {
 		t.Fatal("a remote client read an advisor batch", err)
 	}
+	outsider := *local
+	outsider.Actor = "stranger"
+	if err := outsider.Get(t.Context(), path+"/batch", &batch); flow.CodeOf(err) != flow.CodeForbidden || len(batch.Asks) != 0 {
+		t.Fatal("an advisor whose actor cannot attach was handed asks", batch.Asks, err)
+	}
 	if err := local.Get(t.Context(), path+"/batch?limit=5", &batch); err != nil || len(batch.Asks) != 1 || batch.Asks[0].FlagID != "F1" {
 		t.Fatalf("batch: %+v %v", batch, err)
 	}
@@ -109,7 +114,9 @@ func TestAdvisorLoopRoutesAreInProcessOnly(t *testing.T) {
 	if engine.LastSeq() != before {
 		t.Fatal("refused advisor loop routes wrote events")
 	}
-	requestID := flow.AdvisorRequestID("default", "advice", ask.FlagID, ask.Token, ask.Delivery)
+	var revision int64
+	engine.View(func(st *flow.State) { revision = st.Workstreams["default"].Advisors["advice"].Revision })
+	requestID := flow.AdvisorRequestID("default", "advice", revision, ask.FlagID, ask.Token, ask.Delivery)
 	if err := local.Post(t.Context(), path+"/attach", requestID, reply, nil); err != nil {
 		t.Fatal(err)
 	}

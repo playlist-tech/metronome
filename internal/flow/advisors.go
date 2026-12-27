@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -149,11 +150,11 @@ type advisorAdvanced struct {
 }
 
 // advisorMark is the advisor cursor for one ask: the token last handed to the command, when, and how many times
-// that same token has been handed over.
+// each token has been handed over, so a token the ask returns to keeps counting.
 type advisorMark struct {
 	token      string
 	at         time.Time
-	deliveries int
+	deliveries map[string]int
 }
 
 func (s *State) applyAdvisor(ev Event, ws *Workstream, ref loopRef) error {
@@ -210,11 +211,12 @@ func (s *State) applyAdvisorAdvanced(e Event) error {
 		ws.advisorSent[p.Name] = marks
 	}
 	for _, ask := range p.Asks {
-		mark := advisorMark{token: ask.Token, at: e.At, deliveries: 1}
-		if prior, ok := marks[ask.FlagID]; ok && prior.token == ask.Token {
-			mark.deliveries = prior.deliveries + 1
+		deliveries := marks[ask.FlagID].deliveries
+		if deliveries == nil {
+			deliveries = map[string]int{}
 		}
-		marks[ask.FlagID] = mark
+		deliveries[ask.Token]++
+		marks[ask.FlagID] = advisorMark{token: ask.Token, at: e.At, deliveries: deliveries}
 	}
 	// Only open asks can be offered again, so the cursor forgets closed ones.
 	for id := range marks {
@@ -610,7 +612,8 @@ func advisorToken(ask AdvisorAsk) string {
 
 // AdvisorBatch returns the open asks a stored advisor has not yet been handed at their current revision token, or
 // whose recheck interval has passed, oldest raise first. It writes nothing; AdvanceAdvisor records what was handed.
-func (e *Engine) AdvisorBatch(ctx context.Context, workstream, name string, limit int) (AdvisorBatch, error) {
+// actor is the advisor command's registered actor; one that may not attach to the workstream is handed nothing.
+func (e *Engine) AdvisorBatch(ctx context.Context, actor, workstream, name string, limit int) (AdvisorBatch, error) {
 	if limit < 1 || limit > maxAdvisorAdvanceBatch {
 		return AdvisorBatch{}, fail(CodeInvalid, "batch limit must be 1 to %d", maxAdvisorAdvanceBatch)
 	}
@@ -619,6 +622,9 @@ func (e *Engine) AdvisorBatch(ctx context.Context, workstream, name string, limi
 	stored, err := e.state.currentAdvisor(ctx, workstream, name)
 	if err != nil {
 		return AdvisorBatch{}, err
+	}
+	if actor == "" || !canContribute(e.state, e.cfg, e.state.Workstreams[workstream], actor) {
+		return AdvisorBatch{}, fail(CodeForbidden, "%s may not be handed the asks of advisor %s; %s", actor, name, recommenderRoles)
 	}
 	now := e.clock()
 	batch := AdvisorBatch{SchemaVersion: AdvisorSchemaVersion, Workstream: workstream, Advisor: name, AsOf: now.UTC(), Asks: []AdvisorAsk{},
@@ -651,12 +657,13 @@ func (e *Engine) AdvisorBatch(ctx context.Context, workstream, name string, limi
 			break
 		}
 		ask := e.state.advisorAsk(workstream, f)
-		ask.Delivery = 1
-		if mark, ok := marks[f.ID]; ok && mark.token == ask.Token {
+		mark, marked := marks[f.ID]
+		ask.Delivery = mark.deliveries[ask.Token] + 1
+		if marked && mark.token == ask.Token {
 			if recheck == 0 || now.Sub(mark.at) < recheck {
 				continue
 			}
-			ask.Delivery, ask.Recheck = mark.deliveries+1, true
+			ask.Recheck = true
 		}
 		if ask.ProposalSeq > 0 {
 			ask.ProposalAt = e.eventTime(ask.ProposalSeq)
@@ -749,9 +756,11 @@ func (r AdvisorReply) request(advisor string) RecommendationRequest {
 }
 
 // AdvisorRequestID is the request ID the host attaches one delivery's reply under, so a retried or duplicated
-// delivery replays the first attach instead of recording a second recommendation.
-func AdvisorRequestID(workstream, name, flagID, token string, delivery int) string {
-	sum := sha256.Sum256([]byte(workstream + "\x00" + name + "\x00" + flagID + "\x00" + token + "\x00" + strings.Repeat("+", max(delivery, 1))))
+// delivery replays the first attach instead of recording a second recommendation. revision is the advisor
+// definition's, so the re-offer that follows a change is a new delivery even though its count starts again.
+func AdvisorRequestID(workstream, name string, revision int64, flagID, token string, delivery int) string {
+	sum := sha256.Sum256([]byte(workstream + "\x00" + name + "\x00" + strconv.FormatInt(revision, 10) + "\x00" + flagID + "\x00" + token + "\x00" +
+		strings.Repeat("+", max(delivery, 1))))
 	return "advisor-" + hex.EncodeToString(sum[:16])
 }
 

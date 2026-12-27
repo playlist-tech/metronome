@@ -480,7 +480,8 @@ for chart checks and image upgrades.
   replacing the inherited parameter namespace; never substitute them into argv. Treat values as data
   in your command and don't put secrets in them: they are persisted with the stored definition.
   An `advise` command must set `actor`, the identity its recommendations are attached as, which must be an owner or
-  active collaborator of the advisor's workstream or an operator when it attaches; it takes no `github_owner`,
+  active collaborator of the advisor's workstream or an operator when the host reads a batch for it and when it
+  attaches; a round whose actor is neither is refused before the command is handed any ask. It takes no `github_owner`,
   `github_permissions`, `cancel` or `destination_pattern`, and it is the only kind a stored advisor can name.
   A `notify` command takes no `params`; optional `destination_pattern` is a Go regex matched against the
   entire destination a workstream owner gives a target of that notifier, and is rejected on other kinds.
@@ -1848,12 +1849,13 @@ When an ask with a current recommendation resolves, its `flag_resolved` event al
 An ask that times out records `flag_timed_out`, which carries no link: it had no decision. `GET /v1/events` returns
 both events, so an export can join recommendations to decisions by the ask's `flag_id`.
 
-While the ask's workstream has a [stored advisor](#stored-advisors), an ask raised for a person that is decided or
-times out with no current recommendation records, on its `flag_resolved` or `flag_timed_out` event,
+While the ask's workstream has a [stored advisor](#stored-advisors), an ask raised for a person that a person decides,
+or that times out, with no current recommendation records, on its `flag_resolved` or `flag_timed_out` event,
 `recommendation_decision` `no_recommendation_in_time`, `recommendation_display`, and `recommendation_missing`: `never_sent`
 (the advisor was never handed the ask), `in_flight` (it was handed the ask and nothing was attached) or `stale` (what
-was attached went stale). It is never counted as `equal` or `differs`. A workstream without an advisor records
-nothing new.
+was attached went stale). It is never counted as `equal` or `differs`. An ask that closes without a person's decision,
+such as a withdrawal, a superseded plan or a closure by Metronome, records nothing new, and neither does a
+workstream without an advisor.
 
 ## Stored advisors
 
@@ -1938,9 +1940,12 @@ The host attaches each remaining entry itself, as the registered command's `acto
 after checking that the advisor is current and not paused, that the ask is in the advisor's own workstream and still
 open, and that the echoed token is still the ask's current token. A reply prepared before the owner, criteria,
 proposal, choices or context changed is refused as stale, and one for an ask decided meanwhile is refused; both are
-counted as refused. The host stamps the recommendation's time itself. Each delivery attaches under its own request
-ID, so a retried or duplicated delivery replays the first attach instead of recording a second recommendation. After
-attaching, the host records the asks it handed over (`advisor_advanced`) so an unchanged ask is not offered again.
+counted as refused. An attach the server fails or cannot take (`internal` or `unavailable`), like one that never
+reaches it, fails the round and leaves the run's asks to be offered again. The host stamps the recommendation's time
+itself. Each delivery attaches under its own request ID, derived from the advisor and its revision, the ask, the
+token and the delivery count, so a retried or duplicated delivery replays the first attach instead of recording a
+second recommendation, and the re-offer after the advisor changes attaches anew. After attaching, the host records
+the asks it handed over (`advisor_advanced`) so an unchanged ask is not offered again.
 Each round's loop health summary counts asks attached, refused, dropped, omitted and timed out.
 
 ## Flow health
