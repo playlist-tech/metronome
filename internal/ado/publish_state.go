@@ -700,18 +700,19 @@ func (s *publishState) unresolved(w sliceWork, reason string, notes io.Writer) {
 	}
 }
 
-// clearStaleCreateHold forgets the create-route hold window once no create_config
-// issue, held or terminal, remains to belong to it.
+// clearStaleCreateHold forgets the create-route hold window once no held
+// create_config issue remains to belong to it. A terminal create_config issue
+// does not keep the window alive.
 func (s *publishState) clearStaleCreateHold() {
 	h := s.MetronomeHealth
 	if h == nil || h.CreateHoldSince == 0 {
 		return
 	}
-	if slices.ContainsFunc(h.Issues, func(i mirrorIssue) bool { return i.Code == "create_config" }) {
+	if slices.ContainsFunc(h.Issues, func(i mirrorIssue) bool { return i.Code == "create_config" && i.CreateHold }) {
 		return
 	}
 	for _, i := range h.Omitted {
-		if i.Code == "create_config" {
+		if i.Code == "create_config" && i.CreateHold {
 			return
 		}
 	}

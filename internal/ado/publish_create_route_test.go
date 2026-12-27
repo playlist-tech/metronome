@@ -306,7 +306,7 @@ func TestMirrorCreateNotFoundBoundIsOneFloorForTheWholeRound(t *testing.T) {
 	}
 }
 
-func TestMirrorCreateNotFoundAfterFloorFailsAtOnce(t *testing.T) {
+func TestMirrorCreateNotFoundAfterTerminalStartsFreshHold(t *testing.T) {
 	m := newMirrorServer(t)
 	o := mirrorOptions(t)
 	policy := *o.Retry
@@ -333,7 +333,49 @@ func TestMirrorCreateNotFoundAfterFloorFailsAtOnce(t *testing.T) {
 	}
 	s = round("r2", second)
 	issue, ok := createConfigIssue(s, workFor(second).key())
-	if !ok || issue.CreateHold || !s.rejectedCreate(workFor(second)) || s.Round.Hold || len(s.Pending) != 0 || posts["Slice 2"] != 1 {
-		t.Fatal("first 404 after the floor must fail at once without holding", posts, s)
+	if !ok || !issue.CreateHold || s.rejectedCreate(workFor(second)) || !s.Round.Hold || len(s.Pending) != 1 || posts["Slice 2"] != 1 {
+		t.Fatal("a terminal create_config on another slice must not age a new slice's first 404", posts, s)
+	}
+	if h := s.MetronomeHealth; h.CreateHoldSince != now.Unix() || h.CreateHoldFailures != 1 {
+		t.Fatal("a new create-route hold must start a fresh window", h)
+	}
+	now = now.Add(time.Hour)
+	s = round("r3")
+	if issue, ok := createConfigIssue(s, workFor(second).key()); !ok || issue.CreateHold || !s.rejectedCreate(workFor(second)) || s.Round.Hold || len(s.Pending) != 0 {
+		t.Fatal("the fresh hold must end once its own floor and retry limit pass", posts, s)
+	}
+}
+
+func TestClearStaleCreateHoldIgnoresTerminalCreateConfig(t *testing.T) {
+	held := func() *mirrorHealth {
+		return &mirrorHealth{CreateHoldSince: 1700000000, CreateHoldFailures: 2, CreateHoldRound: "r1"}
+	}
+	other := sliceWork{Ref: "AB#7", SliceID: "I9.1", Gen: 1}
+	digest := issueDigest(other.key()) + "/create_config"
+	for _, tc := range []struct {
+		name string
+		h    *mirrorHealth
+		keep bool
+	}{
+		{"terminal issue", &mirrorHealth{Issues: []mirrorIssue{{Key: other.key(), Code: "create_config", Ref: other.Ref}}}, false},
+		{"terminal omitted", &mirrorHealth{Omitted: map[string]omittedIssue{digest: {Ref: other.Ref, Code: "create_config"}}}, false},
+		{"held issue", &mirrorHealth{Issues: []mirrorIssue{{Key: other.key(), Code: "create_config", Ref: other.Ref, CreateHold: true}}}, true},
+		{"held omitted", &mirrorHealth{Omitted: map[string]omittedIssue{digest: {Ref: other.Ref, Code: "create_config", CreateHold: true}}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := held()
+			h.Issues, h.Omitted = tc.h.Issues, tc.h.Omitted
+			s := publishState{MetronomeHealth: h}
+			s.clearStaleCreateHold()
+			if tc.keep {
+				if h.CreateHoldSince != 1700000000 || h.CreateHoldFailures != 2 || h.CreateHoldRound != "r1" {
+					t.Fatal("a held create_config issue must keep the hold window", h)
+				}
+				return
+			}
+			if h.CreateHoldSince != 0 || h.CreateHoldFailures != 0 || h.CreateHoldRound != "" {
+				t.Fatal("a terminal create_config issue must not keep the hold window", h)
+			}
+		})
 	}
 }
