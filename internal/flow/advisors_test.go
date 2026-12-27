@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -670,4 +671,111 @@ func TestAdvisorClosureWithoutADecisionRecordsNoMissingAdvice(t *testing.T) {
 			}
 		})
 	}
+}
+
+func advisorPart(t *testing.T, ask flow.AdvisorAsk, id string) flow.AdvisorPart {
+	t.Helper()
+	for _, part := range ask.Context {
+		if part.ID == id {
+			return part
+		}
+	}
+	t.Fatalf("ask %s has no %s part: %+v", ask.FlagID, id, ask.Context)
+	return flow.AdvisorPart{}
+}
+
+// An amend approval ask decides the amendment, so its proposal part carries the amendment rather than the approved
+// plan's empty proposal.
+func TestAdvisorAmendApprovalAskCarriesTheAmendment(t *testing.T) {
+	h := amendHarness(t, false, true)
+	registry, err := (instance.Config{Commands: []instance.RegisteredCommand{
+		{Name: "advice", Kind: "advise", Command: []string{"true"}, Actor: "operator"},
+	}}).LoopPolicy(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.cfg.Loops = registry
+	h.eng = h.reload()
+	claim, result := claimAmend(h, "planner", "", "I1")
+	h.ok(h.eng.ProposePlanForRun(amendToken(h, result), "planner", "", claim.RunID, "I1", amendPatch()))
+	it := h.item("I1")
+	if it.Amend == nil || it.Amend.Flag == "" || len(it.Proposal) != 0 {
+		t.Fatalf("amend: %+v, proposal %+v", it.Amend, it.Proposal)
+	}
+	h.recommendMode(flow.RecommendationRecord)
+	h.ok(h.eng.AddAdvisor(ctx(), "operator", "", "default", adviceSpec(nil)))
+	var ask *flow.AdvisorAsk
+	for _, candidate := range h.advisorBatch().Asks {
+		if candidate.FlagID == it.Amend.Flag {
+			ask = &candidate
+		}
+	}
+	if ask == nil {
+		t.Fatalf("the amend approval ask %s was not offered", it.Amend.Flag)
+	}
+	part := advisorPart(t, *ask, "proposal")
+	if part.Missing || part.Label != "Proposed amendment" || ask.ProposalSeq == 0 {
+		t.Fatalf("amend proposal part: %+v (proposal_seq %d)", part, ask.ProposalSeq)
+	}
+	var amendment struct {
+		Affected []int `json:"affected"`
+		Changes  []struct {
+			Decision int    `json:"decision"`
+			Answer   string `json:"answer"`
+		} `json:"changes"`
+		Patch []struct {
+			Title string `json:"title"`
+			Repo  string `json:"repo"`
+		} `json:"patch"`
+	}
+	if err := json.Unmarshal(part.Data, &amendment); err != nil {
+		t.Fatal(err)
+	}
+	if len(amendment.Patch) != 2 || amendment.Patch[0].Title != "Export JSON" || amendment.Patch[1].Title != "Validate JSON" ||
+		len(amendment.Changes) != len(it.Amend.Changes) || !slices.Equal(amendment.Affected, it.Amend.Affected) {
+		t.Fatalf("amendment content: %s; want patch %+v, changes %+v, affected %v", part.Data, it.Amend.Patch, it.Amend.Changes, it.Amend.Affected)
+	}
+}
+
+// A part over the size cap carries the start of its content, marked truncated, and an edit past the cut still
+// changes the ask's token.
+func TestAdvisorOversizedPartIsCutNotEmptied(t *testing.T) {
+	h := advisorHarness(t)
+	h.addAdvisor(nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which database?", "pat"))
+	criteria := func(last string) []string {
+		var out []string
+		for i := range 40 {
+			out = append(out, strings.Repeat("the export keeps every row ", 10)+strconv.Itoa(i))
+		}
+		return append(out, last)
+	}
+	revise := func(last string) {
+		t.Helper()
+		revision := h.item("I1").CriteriaRevision
+		h.ok(h.eng.ReviseCriteria(ctx(), "pat", "", flow.ReviseCriteriaRequest{Target: flow.Subject{Kind: flow.SubjectItem, ID: "I1"},
+			Criteria: criteria(last), Reason: "clarify", Revision: &revision}))
+	}
+	revise("the last criterion")
+	first := h.advisorBatch().Asks[0]
+	part := advisorPart(t, first, "criteria")
+	if !part.Truncated || part.Missing || len(part.Data) != 0 || part.Text == "" || len(part.Text) > flow.MaxAdvisorPartBytes ||
+		!strings.HasPrefix(part.Text, `["the export keeps every row`) {
+		t.Fatalf("oversized part: truncated %v missing %v data %d text %d bytes %.60q", part.Truncated, part.Missing, len(part.Data), len(part.Text), part.Text)
+	}
+	if strings.Contains(part.Text, "the last criterion") {
+		t.Fatal("the fixture did not put the last criterion past the cut")
+	}
+	revise("an edited last criterion")
+	edited := h.advisorBatch().Asks[0]
+	if advisorPart(t, edited, "criteria").Text != part.Text {
+		t.Fatal("an edit past the cut changed the carried prefix")
+	}
+	if edited.Token == first.Token {
+		t.Fatal("an edit past the cut of a truncated part left the token unchanged")
+	}
+	// The token the batch handed over is the one attach checks.
+	h.ok(h.attachAdvice(edited, nil))
 }

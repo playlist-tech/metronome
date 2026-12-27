@@ -599,8 +599,9 @@ A [stored advisor](configuration.md#stored-advisors)'s command is a child with n
 it without `METRONOME_TOKEN`, `METRONOME_RUN_TOKEN`, a credentials file (`METRONOME_CREDENTIALS=none`), the server or
 board URL, or any GitHub token, and hands it the asks on stdin. It cannot call the server; the host attaches what it
 prints as the registered command's `actor`, through routes (`/v1/workstreams/{name}/advisors/{advisor}/batch`,
-`/attach`, `/advance`) that answer only the in-process loop host and refuse run tokens. That actor must be an owner or
-active collaborator of the workstream or an operator, the same roles that may attach a recommendation by hand.
+`/attach`, `/advance`) that answer only the in-process loop host and refuse run tokens. That actor must be an owner of
+the advisor's workstream or an operator. A registered command's actor is a reserved service identity, which cannot be
+added as a collaborator, so the collaborator role that may attach a recommendation by hand cannot serve here.
 
 ## Connect a remote execution platform
 

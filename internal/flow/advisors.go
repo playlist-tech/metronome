@@ -329,7 +329,8 @@ type AdvisorChoice struct {
 }
 
 // AdvisorPart is one labelled piece of an ask's context. Missing marks a part the ask has nothing for; Truncated
-// marks one cut to the part limit.
+// marks one cut to the part limit, which carries the start of its content as Text (for a data part, the start of
+// its JSON encoding).
 type AdvisorPart struct {
 	ID        string          `json:"id"`
 	Label     string          `json:"label"`
@@ -337,6 +338,8 @@ type AdvisorPart struct {
 	Data      json.RawMessage `json:"data,omitempty"`
 	Missing   bool            `json:"missing,omitempty"`
 	Truncated bool            `json:"truncated,omitempty"`
+	// full digests the whole content of a truncated part, so the ask's token changes on an edit past the cut too.
+	full string
 }
 
 type AdvisorRelated struct {
@@ -451,7 +454,15 @@ func advisorTextPart(id, label, text string) AdvisorPart {
 		part.Missing = true
 		return part
 	}
+	part.truncate(text)
+	return part
+}
+
+// truncate sets the part's text, cut to the part limit on a rune boundary when it is longer.
+func (part *AdvisorPart) truncate(text string) {
 	if len(text) > MaxAdvisorPartBytes {
+		sum := sha256.Sum256([]byte(text))
+		part.full = hex.EncodeToString(sum[:])
 		cut := MaxAdvisorPartBytes
 		for cut > 0 && !utf8.RuneStart(text[cut]) {
 			cut--
@@ -459,7 +470,6 @@ func advisorTextPart(id, label, text string) AdvisorPart {
 		text, part.Truncated = text[:cut], true
 	}
 	part.Text = text
-	return part
 }
 
 func advisorDataPart(id, label string, value any, present bool) AdvisorPart {
@@ -474,7 +484,8 @@ func advisorDataPart(id, label string, value any, present bool) AdvisorPart {
 		return part
 	}
 	if len(data) > MaxAdvisorPartBytes {
-		part.Truncated = true
+		// A cut JSON value is not valid JSON, so an oversized data part carries the start of its encoding as text.
+		part.truncate(string(data))
 		return part
 	}
 	part.Data = data
@@ -518,6 +529,23 @@ type advisorProposalSlice struct {
 	Release   bool     `json:"release,omitempty"`
 }
 
+// advisorAmendment is the proposal part of an amend approval ask: the slice positions the amendment replaces, the
+// decision answers that changed, the replacement slices and the reason an earlier round of it was sent back, if any.
+type advisorAmendment struct {
+	Affected []int                  `json:"affected,omitempty"`
+	Changes  []DecisionChange       `json:"changes,omitempty"`
+	Patch    []advisorProposalSlice `json:"patch,omitempty"`
+	Reason   string                 `json:"reason,omitempty"`
+}
+
+func advisorProposalSlices(specs []SliceSpec) []advisorProposalSlice {
+	var planned []advisorProposalSlice
+	for _, spec := range specs {
+		planned = append(planned, advisorProposalSlice{Title: spec.Title, Repo: spec.Repo, Criteria: spec.Criteria, Approvers: len(spec.Approvers), Notes: spec.Notes, After: spec.After, Release: spec.Release})
+	}
+	return planned
+}
+
 type advisorWait struct {
 	Reason    string    `json:"reason"`
 	Since     time.Time `json:"since"`
@@ -525,7 +553,7 @@ type advisorWait struct {
 }
 
 // advisorAsk builds the batch entry for an eligible ask, with its revision token. The token is a digest of every
-// field the entry carries apart from the delivery bookkeeping, so it changes when the owner (even away and back),
+// field the entry carries apart from the delivery bookkeeping, and of the whole content of any truncated part, so it changes when the owner (even away and back),
 // the subject's criteria, the proposal revision, the allowed choices or any context part change.
 func (s *State) advisorAsk(workstream string, f *Flag) AdvisorAsk {
 	ask := AdvisorAsk{FlagID: f.ID, Kind: f.Ask, Subject: f.Subject, Question: f.Question, Owner: AdvisorOwnerID(workstream, f.Owner),
@@ -559,11 +587,15 @@ func (s *State) advisorAsk(workstream string, f *Flag) AdvisorAsk {
 			Criteria: sl.Criteria, Approvers: len(sl.Approvers), Notes: sl.Notes}, true))
 	}
 	if it != nil && s.approvalAskItem(f) != nil {
-		var planned []advisorProposalSlice
-		for _, spec := range it.Proposal {
-			planned = append(planned, advisorProposalSlice{Title: spec.Title, Repo: spec.Repo, Criteria: spec.Criteria, Approvers: len(spec.Approvers), Notes: spec.Notes, After: spec.After, Release: spec.Release})
+		if it.Amend != nil && it.Amend.Flag == f.ID {
+			// An amend approval ask decides the amendment, not the plan: it.Proposal is empty once a plan is approved.
+			amend := advisorAmendment{Affected: it.Amend.Affected, Changes: it.Amend.Changes, Patch: advisorProposalSlices(it.Amend.Patch), Reason: it.Amend.Reason}
+			ask.Context = append(ask.Context, advisorDataPart("proposal", "Proposed amendment", amend,
+				len(amend.Affected) > 0 || len(amend.Changes) > 0 || len(amend.Patch) > 0 || amend.Reason != ""))
+		} else {
+			planned := advisorProposalSlices(it.Proposal)
+			ask.Context = append(ask.Context, advisorDataPart("proposal", "Proposed plan", planned, len(planned) > 0))
 		}
-		ask.Context = append(ask.Context, advisorDataPart("proposal", "Proposed plan", planned, len(planned) > 0))
 	}
 	if it != nil {
 		var backs []advisorSendBack
@@ -606,8 +638,14 @@ func (s *State) advisorAsk(workstream string, f *Flag) AdvisorAsk {
 func advisorToken(ask AdvisorAsk) string {
 	ask.Token, ask.Delivery, ask.Recheck, ask.ProposalAt = "", 0, false, time.Time{}
 	data, _ := json.Marshal(ask)
-	sum := sha256.Sum256(data)
-	return "v1." + hex.EncodeToString(sum[:16])
+	h := sha256.New()
+	h.Write(data)
+	for _, part := range ask.Context {
+		if part.full != "" {
+			h.Write([]byte("\x00" + part.ID + "\x00" + part.full))
+		}
+	}
+	return "v1." + hex.EncodeToString(h.Sum(nil)[:16])
 }
 
 // AdvisorBatch returns the open asks a stored advisor has not yet been handed at their current revision token, or

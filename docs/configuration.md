@@ -1921,7 +1921,11 @@ reply: `max_reply_bytes`, `max_reason_runes`, `max_answer_runes`, `max_missing_f
   `proposal_seq` and `proposal_at`, so advice can be joined to its decision in the event log later;
 - `context`, labelled parts (`item`, `details`, `criteria`, `slice`, `proposal`, `send_backs`, `wait`), each with an
   `id`, a `label` and `text` or `data`, `missing: true` when the ask has nothing for it, or `truncated: true` when it
-  was larger than 8 KiB; people are never named, only counted (approvers);
+  was larger than 8 KiB, in which case it carries its first 8 KiB as `text` (for a data part, the start of its JSON
+  encoding, which is not itself valid JSON); the token covers the whole part, so an edit past the cut still offers
+  the ask again. For a plan approval ask `proposal` holds the proposed slices; for an amend approval ask it holds the
+  amendment (`affected` slice positions, changed decision answers as `changes`, replacement slices as `patch`, and
+  the `reason` an earlier round was sent back, if any). People are never named, only counted (approvers);
 - `related`, the items it depends on, and `refs`: the item reference, each slice's pull request (repository, number,
   head and merge SHA) and the deploy state.
 
@@ -1947,7 +1951,16 @@ itself. Each delivery attaches under its own request ID, derived from the adviso
 token and the delivery count, so a retried or duplicated delivery replays the first attach instead of recording a
 second recommendation, and the re-offer after the advisor changes attaches anew. After attaching, the host records
 the asks it handed over (`advisor_advanced`) so an unchanged ask is not offered again.
-Each round's loop health summary counts asks attached, refused, dropped, omitted and timed out.
+When a run of several asks fails, times out or prints a reply refused whole, the host runs each half of its asks on
+its own, splitting further a half that fails while the other succeeds. If some run of the round succeeded, an ask
+that still fails in a run by itself is skipped: it is recorded as handed over at its token, so it is offered again
+only when it changes or `recheck` passes, and it neither holds back later asks nor fails the round. If no run
+succeeds the round fails and every ask is offered again, so `max_failures` still stops the loop on an outage. A
+split of a failed run of n asks costs two more runs when both halves fail, and at most about 2·log2(n) when it
+isolates one ask; each run has its own `timeout`.
+Each round's loop health summary counts asks attached, refused, dropped, omitted, timed out and skipped. An empty
+round, including the one the previous round's own writes wake, reports "no asks to advise" with the latest summary
+of a round that had asks, so those counts stay visible.
 
 ## Flow health
 

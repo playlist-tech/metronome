@@ -5915,8 +5915,9 @@ command the operator registered with kind `advise` and declared params. A workst
 exactly as before.
 
 - **Registration.** An `advise` command must set `actor`, the identity the host attaches its recommendations as; it
-  takes no GitHub owner or permissions. The host reads a batch only for an actor that may attach to the workstream
-  (an owner, active collaborator or operator), so no ask is handed to a command whose replies would be refused.
+  takes no GitHub owner or permissions. The host reads a batch only for an actor that may attach to the workstream,
+  so no ask is handed to a command whose replies would be refused. That actor is a reserved service identity, which
+  cannot be added as a collaborator, so it must be an owner of the advisor's workstream or an operator.
   Add and set are refused while `recommendation.mode` is `off`, and validate
   the command and params against the instance file (`validateLoop(ws, "advise", spec)`), like notify and publish.
 - **Events.** `workstream_advisor_set`, `workstream_advisor_removed`, `workstream_advisor_paused` and
@@ -5935,7 +5936,12 @@ exactly as before.
   flag, kind, subject, item and slice, question, `choices` (exactly the set the host accepts for the ask at that
   moment, ids and labels; an empty list for free text), the opaque `token` and `delivery` count, an opaque `owner` id
   (a SHA-256 over the workstream and the owner), the raise, owner-change, criteria and proposal sequences and times,
-  labelled context parts with `missing` and `truncated` markers, related items and pull request and deploy refs.
+  labelled context parts with `missing` and `truncated` markers, related items and pull request and deploy refs. For
+  a plan approval ask the `proposal` part is the proposed plan's slices; for an amend approval ask it is the
+  amendment: the affected slice positions, the changed decision answers, the replacement slices and the reason an
+  earlier round was sent back. A part over 8 KiB is cut, not emptied: it carries its first 8 KiB as `text` (for a
+  data part, the start of its JSON encoding) with `truncated: true`, and the token covers the whole part, so an edit
+  past the cut still offers the ask again.
 - **Output.** `{"recommendations":[...]}` of at most 1 MiB; each entry is the flag id, the echoed token, exactly one
   of a choice, an answer or an abstention, a reason, and optionally missing facts, a confidence category and an
   integrity document of at most 16 KiB.
@@ -5948,6 +5954,15 @@ exactly as before.
   time. A delivery attaches under a request ID derived from the advisor and its revision, the ask, the token and the
   delivery count (how many times that token was handed over), so a retried or duplicated delivery adds no second
   recommendation and a re-offer after the advisor changes, or after the ask returns to an earlier token, attaches anew.
+- **One failing ask.** When a run of several asks fails, times out or prints a reply refused whole, the host runs
+  each half of its asks on its own, splitting further a half that fails while the other succeeds. When some run of
+  the round succeeded, an ask that still fails in a run by itself is skipped: recorded as handed over at its token
+  (`advisor_advanced`) and counted as skipped, so it is offered again only when it changes or `recheck` passes, and
+  it neither holds back later asks nor fails the round. When no run of the round succeeds the round fails and every
+  ask is offered again, so `max_failures` still stops the loop on an outage.
+- **Loop health.** Each round with asks summarizes how many were attached, refused, dropped, omitted, timed out and
+  skipped. An empty round, including the one the previous round's own writes wake, reports "no asks to advise" with
+  the latest such summary, so those counts stay visible.
 - **Never delays an ask.** The advisor runs in the `serve` loop host, off the path that raises, notifies and answers
   asks. A slow, failing or paused advisor changes only its loop health.
 - **Bounds.** `batch` (asks per command run, default 10, at most 50), `concurrency` (runs at once, default 1, at most

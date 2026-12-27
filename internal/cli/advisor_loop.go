@@ -40,11 +40,11 @@ type advisorRun struct {
 }
 
 type advisorCounts struct {
-	attached, refused, dropped, omitted, timedOut int
+	attached, refused, dropped, omitted, timedOut, skipped int
 }
 
 func (c advisorCounts) String() string {
-	return fmt.Sprintf("%d attached, %d refused, %d dropped, %d omitted, %d timed out", c.attached, c.refused, c.dropped, c.omitted, c.timedOut)
+	return fmt.Sprintf("%d attached, %d refused, %d dropped, %d omitted, %d timed out, %d skipped", c.attached, c.refused, c.dropped, c.omitted, c.timedOut, c.skipped)
 }
 
 // advisorRound runs one round of a stored advisor and stops the loop, with its reason in loop health, after
@@ -52,8 +52,11 @@ func (c advisorCounts) String() string {
 func advisorRound(ws string, stored flow.StoredAdvisor, cmd instance.RegisteredCommand, env []string) func(context.Context, *app) error {
 	path := workstreamPath(ws) + "/advisors/" + escapePathSegment(stored.Name)
 	failures := 0
+	// last is the summary of the latest round that had asks. That round's own attach and advance writes wake the
+	// loop again, so the empty round that follows reports it instead of replacing its counts.
+	var last string
 	return func(ctx context.Context, local *app) error {
-		err := local.adviseOnce(ctx, path, ws, stored, cmd.Command, env)
+		err := local.adviseOnce(ctx, path, ws, stored, cmd.Command, env, &last)
 		if err == nil {
 			failures = 0
 			return nil
@@ -73,7 +76,9 @@ func advisorRound(ws string, stored flow.StoredAdvisor, cmd instance.RegisteredC
 	}
 }
 
-func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.StoredAdvisor, args, env []string) error {
+// adviseOnce runs one advisor round. last, when set, carries the summary of the latest round that had asks, so an
+// empty round reports it beside "no asks to advise".
+func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.StoredAdvisor, args, env []string, last *string) error {
 	reporter := supervise.ReporterFrom(ctx)
 	var batch flow.AdvisorBatch
 	if err := a.client.Get(ctx, path+"/batch?limit="+strconv.Itoa(stored.Batch*stored.Concurrency), &batch); err != nil {
@@ -83,33 +88,46 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 		return errAdvisorBatch
 	}
 	if len(batch.Asks) == 0 {
-		reporter.Summarize("no asks to advise")
+		summary := "no asks to advise"
+		if last != nil && *last != "" {
+			summary += "; last round with asks " + *last
+		}
+		reporter.Summarize(summary)
 		return nil
 	}
 	childEnv := advisorEnv(a.secretFileEnv(a.inheritedEnviron()), env, ws, stored.Name)
-	runs := make([]advisorRun, 0, stored.Concurrency)
+	var chunks [][]flow.AdvisorAsk
 	for chunk := range slices.Chunk(batch.Asks, stored.Batch) {
-		runs = append(runs, advisorRun{asks: chunk})
+		chunks = append(chunks, chunk)
 	}
+	results := make([][]advisorRun, len(chunks))
 	var wg sync.WaitGroup
-	for i := range runs {
+	for i := range chunks {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			part := batch
-			part.Asks = runs[i].asks
-			runs[i].replies, runs[i].dropped, runs[i].named, runs[i].err = runAdvisor(ctx, args, childEnv, part, stored.TimeoutDuration())
+			results[i] = adviseChunk(ctx, args, childEnv, batch, chunks[i], stored.TimeoutDuration())
 		}()
 	}
 	wg.Wait()
+	runs := slices.Concat(results...)
+	// A run that succeeded shows the command works, so a run of one ask that still failed is that ask's failure, not
+	// the command's: the ask is skipped (recorded as handed over at its token) instead of failing the round, so it
+	// cannot hold back every later ask. With no run succeeding the round fails, and its asks are offered again.
+	succeeded := slices.ContainsFunc(runs, func(run advisorRun) bool { return run.err == nil })
+	var skipped []flow.AdvisorDelivered
 	var counts advisorCounts
 	var failed error
 	for _, run := range runs {
 		if run.err != nil {
-			failed = cmpError(failed, run.err)
 			if errors.Is(run.err, errAdvisorTimeout) {
 				counts.timedOut += len(run.asks)
 			}
+			if succeeded && len(run.asks) == 1 && advisorSplittable(run.err) {
+				skipped = append(skipped, flow.AdvisorDelivered{FlagID: run.asks[0].FlagID, Token: run.asks[0].Token})
+				continue
+			}
+			failed = cmpError(failed, run.err)
 			continue
 		}
 		counts.dropped += run.dropped
@@ -141,17 +159,64 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 		for _, ask := range run.asks {
 			delivered = append(delivered, flow.AdvisorDelivered{FlagID: ask.FlagID, Token: ask.Token})
 		}
-		advanceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		err := a.client.Post(advanceCtx, path+"/advance", "", struct {
-			Asks []flow.AdvisorDelivered `json:"asks"`
-		}{delivered}, nil)
-		cancel()
-		if err != nil {
+		if err := a.advanceAdvisor(ctx, path, delivered); err != nil {
 			failed = cmpError(failed, errAdvisorAdvance)
 		}
 	}
-	reporter.Summarize(fmt.Sprintf("advised %d ask(s): %s", len(batch.Asks), counts))
+	if len(skipped) > 0 {
+		if err := a.advanceAdvisor(ctx, path, skipped); err != nil {
+			failed = cmpError(failed, errAdvisorAdvance)
+		} else {
+			counts.skipped += len(skipped)
+		}
+	}
+	summary := fmt.Sprintf("advised %d ask(s): %s", len(batch.Asks), counts)
+	if last != nil {
+		*last = summary
+	}
+	reporter.Summarize(summary)
 	return failed
+}
+
+func (a *app) advanceAdvisor(ctx context.Context, path string, delivered []flow.AdvisorDelivered) error {
+	advanceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return a.client.Post(advanceCtx, path+"/advance", "", struct {
+		Asks []flow.AdvisorDelivered `json:"asks"`
+	}{delivered}, nil)
+}
+
+// advisorSplittable reports whether a run's failure could be caused by one of its asks: the command failed, timed
+// out or printed a reply the host refused whole.
+func advisorSplittable(err error) bool {
+	return errors.Is(err, errAdvisorCommand) || errors.Is(err, errAdvisorTimeout) || errors.Is(err, errAdvisorReport)
+}
+
+// adviseChunk runs the advisor command over one chunk of a batch. When a run of several asks fails in a way one ask
+// could cause, it runs each half of the chunk on its own and keeps splitting a half that fails while its sibling
+// succeeds, so an ask that reliably fails the command ends up in a run by itself and its siblings are advised. When
+// both halves fail as well, the failure is not one ask's and the chunk is returned as the one failed run.
+func adviseChunk(ctx context.Context, args, env []string, batch flow.AdvisorBatch, asks []flow.AdvisorAsk, timeout time.Duration) []advisorRun {
+	run := func(asks []flow.AdvisorAsk) advisorRun {
+		part := batch
+		part.Asks = asks
+		out := advisorRun{asks: asks}
+		out.replies, out.dropped, out.named, out.err = runAdvisor(ctx, args, env, part, timeout)
+		return out
+	}
+	var split func(failed advisorRun) []advisorRun
+	split = func(failed advisorRun) []advisorRun {
+		if failed.err == nil || len(failed.asks) < 2 || !advisorSplittable(failed.err) || ctx.Err() != nil {
+			return []advisorRun{failed}
+		}
+		mid := len(failed.asks) / 2
+		left, right := run(failed.asks[:mid]), run(failed.asks[mid:])
+		if left.err != nil && right.err != nil {
+			return []advisorRun{failed}
+		}
+		return append(split(left), split(right)...)
+	}
+	return split(run(asks))
 }
 
 // advisorAttachRetryable reports whether an attach failed without a decision on the reply: a transport failure, or

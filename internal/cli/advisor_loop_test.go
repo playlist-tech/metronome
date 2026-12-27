@@ -88,6 +88,9 @@ env > "$ADVISOR_DIR/env.txt"
 if [ -f "$ADVISOR_DIR/fail" ]; then
 	exit 3
 fi
+if grep -q POISON "$ADVISOR_DIR/stdin.json"; then
+	exit 4
+fi
 flag=$(sed -n 's/.*"flag_id":"\([^"]*\)","token":"\([^"]*\)".*/\1/p' "$ADVISOR_DIR/stdin.json" | head -n 1)
 token=$(sed -n 's/.*"flag_id":"\([^"]*\)","token":"\([^"]*\)".*/\2/p' "$ADVISOR_DIR/stdin.json" | head -n 1)
 printf '{"recommendations":[{"flag_id":"%s","token":"%s","answer":"postgres","reason":"the item stores rows","confidence":"medium"},{"flag_id":"F99","token":"v1.outside","answer":"x","reason":"r"}]}' "$flag" "$token"
@@ -359,7 +362,7 @@ func (f *advisorFixture) adviseOnce(actor string, handler http.Handler) error {
 	}
 	a := &app{client: &api.Client{BaseURL: "http://metronome.local", Actor: actor, HTTP: api.LocalHTTP(handler)}, out: io.Discard, errOut: io.Discard,
 		dispatchSecrets: &dispatchSecrets{}, envSecrets: []string{}}
-	return a.adviseOnce(f.t.Context(), "/v1/workstreams/default/advisors/advice", "default", stored, cmd.Command, nil)
+	return a.adviseOnce(f.t.Context(), "/v1/workstreams/default/advisors/advice", "default", stored, cmd.Command, nil, nil)
 }
 
 func (f *advisorFixture) offered() []flow.AdvisorAsk {
@@ -438,5 +441,74 @@ func TestAdviseOnceRefusesAnActorThatCannotAttach(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(f.dir, "stdin.json")); !os.IsNotExist(statErr) {
 		t.Fatal("the advisor command was handed asks for an actor that cannot attach", statErr)
+	}
+}
+
+// A productive round's own attach and advance writes wake the loop, and the empty round that follows keeps the
+// productive round's counts in loop health instead of replacing them.
+func TestStoredAdvisorKeepsTheRoundCountsAfterTheWakeItCaused(t *testing.T) {
+	f := newAdvisorFixture(t)
+	f.loops.reconcile(f.engine)
+	f.waitFor("an empty round after the productive one", func() bool {
+		return strings.HasPrefix(f.status().Summary, "no asks to advise")
+	})
+	if summary := f.status().Summary; !strings.Contains(summary, "advised 1 ask(s)") || !strings.Contains(summary, "1 attached") || !strings.Contains(summary, "1 dropped") {
+		t.Fatalf("the empty round dropped the productive round's counts: %q", summary)
+	}
+}
+
+func (f *advisorFixture) raisePoison() {
+	f.t.Helper()
+	if _, err := f.engine.RaiseFlag(f.t.Context(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "POISON: an ask the command always fails on", "pat"); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// One ask that reliably fails the command is isolated and skipped, so the asks offered with it are still advised
+// and advanced, the round does not fail, and the skipped ask is not offered again at the same token.
+func TestAdviseOnceSkipsAnAskThatAloneFailsTheCommand(t *testing.T) {
+	f := newAdvisorFixture(t)
+	f.raisePoison()
+	if asks := f.offered(); len(asks) != 2 {
+		t.Fatalf("fixture offers %+v", asks)
+	}
+	if err := f.adviseOnce("operator", f.service); err != nil {
+		t.Fatalf("a single failing ask failed the round: %v", err)
+	}
+	var good, poison *flow.Recommendation
+	f.engine.View(func(st *flow.State) { good, poison = st.CurrentRecommendation("F1"), st.CurrentRecommendation("F2") })
+	if good == nil || good.Answer != "postgres" || poison != nil {
+		t.Fatalf("recommendations: F1 %+v, F2 %+v", good, poison)
+	}
+	if asks := f.offered(); len(asks) != 0 {
+		t.Fatalf("asks still offered after the round: %+v", asks)
+	}
+	// A later ask is advised even though the failing ask was raised first.
+	if _, err := f.engine.RaiseFlag(t.Context(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which region?", "pat"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.adviseOnce("operator", f.service); err != nil {
+		t.Fatal(err)
+	}
+	var later *flow.Recommendation
+	f.engine.View(func(st *flow.State) { later = st.CurrentRecommendation("F3") })
+	if later == nil {
+		t.Fatal("an ask raised after the failing one was not advised")
+	}
+}
+
+// When the command fails for every ask, nothing is skipped: the round fails and every ask is offered again, so
+// max_failures still stops the loop on a genuine outage.
+func TestAdviseOnceFailsTheRoundWhenEveryRunFails(t *testing.T) {
+	f := newAdvisorFixture(t)
+	f.raisePoison()
+	if err := os.WriteFile(filepath.Join(f.dir, "fail"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.adviseOnce("operator", f.service); err != errAdvisorCommand {
+		t.Fatalf("got %v, want %v", err, errAdvisorCommand)
+	}
+	if asks := f.offered(); len(asks) != 2 || asks[0].Delivery != 1 || asks[1].Delivery != 1 {
+		t.Fatalf("an outage advanced asks: %+v", asks)
 	}
 }
