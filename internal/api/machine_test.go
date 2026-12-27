@@ -33,6 +33,11 @@ const machineRunner = "build-farm"
 
 func newMachineFixture(t *testing.T) *machineFixture {
 	t.Helper()
+	return newMachineFixtureWith(t, nil)
+}
+
+func newMachineFixtureWith(t *testing.T, configure func(*flow.Config)) *machineFixture {
+	t.Helper()
 	f := &machineFixture{t: t, people: oidctest.New(t), platform: oidctest.New(t), storage: store.NewMemory()}
 	cfg := flow.DefaultConfig()
 	cfg.SignIn = true
@@ -42,6 +47,9 @@ func newMachineFixture(t *testing.T) *machineFixture {
 		Stages:      []string{flow.StagePlan},
 		Grants:      map[string][]string{flow.GrantPushFindings: {"alerts"}, flow.GrantNudgeRuns: nil},
 	}}
+	if configure != nil {
+		configure(&cfg)
+	}
 	eng, err := flow.NewEngine(t.Context(), cfg, f.storage, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +71,16 @@ func newMachineFixture(t *testing.T) *machineFixture {
 			Subject:  subject,
 			Runner:   machineRunner,
 		}},
+	}
+	for name := range cfg.Machines {
+		if name == machineRunner {
+			continue
+		}
+		other, err := oidc.ParseSubjectPattern("repo:acme/" + name + ":*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		trust.Machines = append(trust.Machines, oidc.Machine{Verifier: oidc.Verifier{Keys: &oidc.KeySet{Issuer: f.platform.URL}, Audience: "metronome-machines"}, Subject: other, Runner: name})
 	}
 	f.svc = api.NewService(api.AuthOptions{Authenticator: trust})
 	f.svc.Ready(eng, f.storage)

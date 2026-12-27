@@ -660,7 +660,8 @@ take in its workstreams. Each is refused unless granted:
 The server authorizes a grant with one check, `CheckMachineGrant`: the caller must be an active machine
 identity holding that grant, the workstream must be one of its workstreams and, for `push_findings`, the
 source must be one the grant names. People, run tokens and machines without the grant are refused with 403.
-The routes that use these grants are documented with them.
+The routes that use these grants are documented with them: `push_findings` with
+[pushing findings over HTTP](intake.md#pushing-findings-over-http).
 
 **4. Revoke it at runtime.** An operator can revoke a machine identity without a restart:
 
