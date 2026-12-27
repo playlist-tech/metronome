@@ -82,6 +82,13 @@ type mirrorHealth struct {
 	TrackedRefs    map[string]int64 `json:"tracked_refs,omitempty"`
 	Issues         []mirrorIssue    `json:"issues,omitempty"`
 	IssuesOverflow int              `json:"issues_overflow,omitempty"`
+
+	// CreateHoldSince, CreateHoldFailures and CreateHoldRound record when the
+	// create-route 404 hold first began, how many rounds it has failed in, and the
+	// last round counted. They belong to the whole hold, not to any one slice.
+	CreateHoldSince    int64  `json:"create_hold_since,omitempty"`
+	CreateHoldFailures int    `json:"create_hold_failures,omitempty"`
+	CreateHoldRound    string `json:"create_hold_round,omitempty"`
 }
 type sliceRound struct {
 	RateLimited bool           `json:"rate_limited,omitempty"`
@@ -267,6 +274,9 @@ func (s *publishState) clearCreateHolds(code string) {
 		return
 	}
 	h := s.MetronomeHealth
+	if code == "create_config" {
+		h.CreateHoldSince, h.CreateHoldFailures, h.CreateHoldRound = 0, 0, ""
+	}
 	h.Issues = slices.DeleteFunc(h.Issues, func(i mirrorIssue) bool { return i.CreateHold && i.Code == code })
 	for digest, i := range h.Omitted {
 		if i.CreateHold && i.Code == code {
@@ -688,4 +698,22 @@ func (s *publishState) unresolved(w sliceWork, reason string, notes io.Writer) {
 			i.Rounds, i.AgeRound = 0, s.unresolvedRound()
 		}
 	}
+}
+
+// clearStaleCreateHold forgets the create-route hold window once no create_config
+// issue, held or terminal, remains to belong to it.
+func (s *publishState) clearStaleCreateHold() {
+	h := s.MetronomeHealth
+	if h == nil || h.CreateHoldSince == 0 {
+		return
+	}
+	if slices.ContainsFunc(h.Issues, func(i mirrorIssue) bool { return i.Code == "create_config" }) {
+		return
+	}
+	for _, i := range h.Omitted {
+		if i.Code == "create_config" {
+			return
+		}
+	}
+	h.CreateHoldSince, h.CreateHoldFailures, h.CreateHoldRound = 0, 0, ""
 }

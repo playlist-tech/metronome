@@ -1547,10 +1547,14 @@ A 404 from that create POST means the create route was not found, a route or con
 also reports `create_config`, but as a create hold rather than a terminal rejection: it holds the round,
 keeps the slice pending and clears on a later successful create. The POST also names the parent in
 its hierarchy relation, and az reports only the status, so a 404 caused by a deleted or unreadable
-parent cannot be told apart from a route fault. Each held round therefore counts against the slice's
-create retry limit (`--create-retry-limit`, once per named publish round) and the create age floor
-(`--create-min-age`); once both are reached, the next 404 turns that slice's hold into a terminal
-`create_config`, the slice leaves Pending and the round goes on creating other slices.
+parent cannot be told apart from a route fault. The bound is therefore shared by the whole round, not
+kept per slice: it starts when the round hold first begins, each held round counts once against the create
+retry limit (`--create-retry-limit`, once per named publish round) and the create age floor
+(`--create-min-age`) runs from that start, so any number of stuck slices hold slice creation for at most one
+`--create-min-age` in total. Once both are reached every slice still getting a 404 turns into a terminal
+`create_config` together, the slices leave Pending and the round is no longer held. A slice that gets its
+first 404 after the floor has passed fails terminally at once, without holding the round again. A
+successful create ends the hold and starts the bound over.
 A terminal `create_config` reported for a slice that holds a create-hold `create_config` replaces
 the hold, so a later successful create elsewhere does not clear the rejection.
 

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jystringfellow/metronome/internal/flow"
 )
 
 func createConfigIssue(s publishState, key string) (mirrorIssue, bool) {
@@ -157,19 +159,30 @@ func TestMirrorPersistentCreateNotFoundCannotWedgeRound(t *testing.T) {
 	other.Ref, other.ItemID = "AB#13", "I4"
 	key := workFor(stuck).key()
 	s := round("r0", mirrorInput(stuck, other))
+	origin := now.Unix()
 	for n := 1; n <= 4; n++ {
 		if issue, ok := createConfigIssue(s, key); !ok || !issue.CreateHold || s.Pending[key].ID != 0 || !s.Round.Hold {
 			t.Fatal(n, s)
 		}
+		// The bound belongs to the round hold: it is anchored where the hold began, not on the slice.
+		if h := s.MetronomeHealth; h.CreateHoldSince != origin || h.CreateHoldFailures != min(n, 3) || s.Pending[key].Since != 0 || s.Pending[key].Failures != 0 {
+			t.Fatal(n, h.CreateHoldSince, h.CreateHoldFailures, s.Pending[key])
+		}
+		now = now.Add(time.Minute)
 		s = round(fmt.Sprint("r", n), "")
 	}
 	if stuckPosts != 5 {
 		t.Fatal("held create was not replayed once per round", stuckPosts)
 	}
-	now = now.Add(time.Hour)
+	now = time.Unix(origin, 0).Add(time.Hour - time.Second)
+	s = round("r4b", "")
+	if issue, ok := createConfigIssue(s, key); !ok || !issue.CreateHold || stuckPosts != 6 || !s.Round.Hold {
+		t.Fatal("hold ended before one floor from its start", stuckPosts, s)
+	}
+	now = time.Unix(origin, 0).Add(time.Hour)
 	s = round("r5", "")
 	issue, ok := createConfigIssue(s, key)
-	if stuckPosts != 6 || !ok || issue.CreateHold || !s.rejectedCreate(workFor(stuck)) || s.Round.Hold || s.Failure != "" {
+	if stuckPosts != 7 || !ok || issue.CreateHold || !s.rejectedCreate(workFor(stuck)) || s.Round.Hold || s.Failure != "" {
 		t.Fatal(stuckPosts, s)
 	}
 	if _, pending := s.Pending[key]; pending || len(s.Pending)+len(s.Ambiguous) != 0 || s.Slices[workFor(other).key()].ID == 0 {
@@ -178,7 +191,7 @@ func TestMirrorPersistentCreateNotFoundCannotWedgeRound(t *testing.T) {
 	later := mirrorRecord(3, 3, "slice_created")
 	later.Ref, later.ItemID = "AB#13", "I4"
 	s = round("r6", mirrorInput(later))
-	if stuckPosts != 6 || len(s.Pending) != 0 || s.Slices[workFor(later).key()].ID == 0 || !s.rejectedCreate(workFor(stuck)) {
+	if stuckPosts != 7 || len(s.Pending) != 0 || s.Slices[workFor(later).key()].ID == 0 || !s.rejectedCreate(workFor(stuck)) {
 		t.Fatal(stuckPosts, s)
 	}
 }
@@ -210,5 +223,117 @@ func TestCreateConfigTerminalOverridesScopeCreateHold(t *testing.T) {
 				t.Fatal(order, entry, ok)
 			}
 		})
+	}
+}
+
+// stuckCreateServer answers 404 to every create POST whose body names one of the
+// stuck slice titles and delegates the rest to the mirror server.
+func stuckCreateServer(t *testing.T, m *mirrorServer, posts map[string]int, stuck ...string) AZ {
+	t.Helper()
+	return AZ{Run: func(ctx context.Context, args ...string) ([]byte, error) {
+		if index := slices.Index(args, "--in-file"); index >= 0 && slices.Contains(args, "POST") {
+			data, err := os.ReadFile(args[index+1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, title := range stuck {
+				if strings.Contains(string(data), `"`+title+`"`) {
+					posts[title]++
+					return nil, newAZExit(1, 404)
+				}
+			}
+		}
+		return m.run(ctx, args...)
+	}}
+}
+
+func TestMirrorCreateNotFoundBoundIsOneFloorForTheWholeRound(t *testing.T) {
+	m := newMirrorServer(t)
+	o := mirrorOptions(t)
+	policy := *o.Retry
+	policy.Create, policy.CreateMinAge = 2, time.Hour
+	o.Retry = &policy
+	now := time.Unix(1700000000, 0)
+	o.Now = func() time.Time { return now }
+	posts := map[string]int{}
+	az := stuckCreateServer(t, m, posts, "Slice 1", "Slice 2", "Slice 3")
+	round := func(id string, records ...flow.Transition) publishState {
+		t.Helper()
+		o.RoundID = id
+		if _, notes, err := publishRound(t, az, o, mirrorInput(records...)); err != nil {
+			t.Fatal(err, notes)
+		}
+		return mirrorState(t, o)
+	}
+	stuck := []flow.Transition{mirrorRecord(1, 1, "slice_created"), mirrorRecord(2, 2, "slice_created"), mirrorRecord(3, 3, "slice_created")}
+	s := round("r0", stuck...)
+	origin := now.Unix()
+	// Each round the first stuck slice is tried and holds the rest, spaced so the
+	// slices' own first failures would all fall at different times.
+	for n := 1; n <= 3; n++ {
+		now = now.Add(10 * time.Minute)
+		s = round(fmt.Sprint("r", n))
+	}
+	if issue, ok := createConfigIssue(s, workFor(stuck[0]).key()); !ok || !issue.CreateHold || len(s.Pending) != 3 {
+		t.Fatal("stuck slices not held before the floor", s)
+	}
+	if !s.Round.Hold || posts["Slice 1"] != 4 || posts["Slice 2"] != 0 || posts["Slice 3"] != 0 {
+		t.Fatal("held round must only retry its first slice", posts, s.Round)
+	}
+	now = time.Unix(origin, 0).Add(time.Hour - time.Second)
+	s = round("r4")
+	if len(s.Pending) != 3 || !s.Round.Hold || s.MetronomeHealth.CreateHoldSince != origin {
+		t.Fatal("hold ended before one floor from its start", s)
+	}
+	now = time.Unix(origin, 0).Add(time.Hour)
+	s = round("r5")
+	for _, r := range stuck {
+		issue, ok := createConfigIssue(s, workFor(r).key())
+		if !ok || issue.CreateHold || !s.rejectedCreate(workFor(r)) {
+			t.Fatal("stuck slice did not go terminal with the others", workFor(r).key(), s)
+		}
+	}
+	if len(s.Pending)+len(s.Ambiguous) != 0 || s.Round.Hold || s.Failure != "" || posts["Slice 1"] != 6 || posts["Slice 2"] != 1 || posts["Slice 3"] != 1 {
+		t.Fatal("all stuck slices must end in the same round, once each", posts, s)
+	}
+	fourth := mirrorRecord(4, 4, "slice_created")
+	s = round("r6", fourth)
+	if s.Slices[workFor(fourth).key()].ID == 0 || len(s.Pending) != 0 || s.Round.Hold || posts["Slice 1"] != 6 || posts["Slice 2"] != 1 || posts["Slice 3"] != 1 {
+		t.Fatal("a slice whose create route works was not created", posts, s)
+	}
+	if h := s.MetronomeHealth; h.CreateHoldSince != 0 || h.CreateHoldFailures != 0 {
+		t.Fatal("successful create must clear the round hold origin", h)
+	}
+}
+
+func TestMirrorCreateNotFoundAfterFloorFailsAtOnce(t *testing.T) {
+	m := newMirrorServer(t)
+	o := mirrorOptions(t)
+	policy := *o.Retry
+	policy.Create, policy.CreateMinAge = 1, time.Hour
+	o.Retry = &policy
+	now := time.Unix(1700000000, 0)
+	o.Now = func() time.Time { return now }
+	posts := map[string]int{}
+	az := stuckCreateServer(t, m, posts, "Slice 1", "Slice 2")
+	round := func(id string, records ...flow.Transition) publishState {
+		t.Helper()
+		o.RoundID = id
+		if _, notes, err := publishRound(t, az, o, mirrorInput(records...)); err != nil {
+			t.Fatal(err, notes)
+		}
+		return mirrorState(t, o)
+	}
+	first, second := mirrorRecord(1, 1, "slice_created"), mirrorRecord(2, 2, "slice_created")
+	round("r0", first)
+	now = now.Add(time.Hour)
+	s := round("r1")
+	if issue, ok := createConfigIssue(s, workFor(first).key()); !ok || issue.CreateHold || s.Round.Hold {
+		t.Fatal(s)
+	}
+	s = round("r2", second)
+	issue, ok := createConfigIssue(s, workFor(second).key())
+	if !ok || issue.CreateHold || !s.rejectedCreate(workFor(second)) || s.Round.Hold || len(s.Pending) != 0 || posts["Slice 2"] != 1 {
+		t.Fatal("first 404 after the floor must fail at once without holding", posts, s)
 	}
 }

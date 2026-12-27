@@ -27,6 +27,7 @@ type slicePublisher struct {
 	hold          bool
 	counts        map[string]int
 	failed        map[string]bool
+	createCounted bool
 	preflightDone bool
 	preflightCode string
 	rejectedLinks map[string]bool
@@ -184,6 +185,7 @@ func (az AZ) publishSlices(ctx context.Context, o PublishOptions, state publishS
 		return err
 	}
 	p.state.initMirror(o)
+	p.state.clearStaleCreateHold()
 	if o.RoundID != "" {
 		p.counts = p.state.Round.Counts
 		p.hold = p.state.Round.Hold
@@ -781,12 +783,11 @@ func (p *slicePublisher) apply(w sliceWork) error {
 				code = "create_config"
 			}
 			if code == "create_config" {
-				w = p.withFailure(w)
 				if p.failed == nil {
 					p.failed = map[string]bool{}
 				}
 				p.failed[key] = true
-				if p.exhausted(w) {
+				if p.createHoldExhausted() {
 					p.terminal(w, code)
 					return nil
 				}
@@ -1345,6 +1346,31 @@ func (p *slicePublisher) exhausted(w sliceWork) bool {
 		return p.o.now().Sub(time.Unix(w.Since, 0)) >= p.o.retry().CreateMinAge
 	}
 	return true
+}
+
+// createHoldExhausted records a create-route 404 against the round hold and
+// reports whether the hold's bound has passed. The age floor runs from when the
+// hold first began and the failure count is per round, both shared by every slice,
+// so all stuck slices stop together after one floor and a slice that first sees a
+// 404 after the floor fails at once.
+func (p *slicePublisher) createHoldExhausted() bool {
+	p.state.initMirror(p.o)
+	h := p.state.MetronomeHealth
+	now := p.o.now()
+	if h.CreateHoldSince == 0 {
+		h.CreateHoldSince = now.Unix()
+	}
+	round := ""
+	if p.o.RoundID != "" {
+		round = issueDigest(p.o.RoundID)
+	}
+	limit := p.o.retry().Create
+	if h.CreateHoldFailures == 0 || (round == "" && !p.createCounted) || (round != "" && h.CreateHoldRound != round) {
+		h.CreateHoldFailures = min(h.CreateHoldFailures+1, max(limit, 1))
+		h.CreateHoldRound = round
+		p.createCounted = true
+	}
+	return h.CreateHoldFailures >= limit && now.Sub(time.Unix(h.CreateHoldSince, 0)) >= p.o.retry().CreateMinAge
 }
 
 func ageFloored(w sliceWork) bool { return retryType(w) == "create" || uncertainCreate(w) }
