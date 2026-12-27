@@ -5876,7 +5876,9 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   none. A receipt the inbox read cannot record is logged and does not fail the read. `my_inbox` reads the board before
   the inbox, so a call that fails before it can show the inbox records no receipt. The board records a `board` receipt for the signed-in viewer when the item's Asks section displays the line,
   through `POST /v1/flags/{id}/recommendation/receipt`; `GET /v1/board` records none, because many callers read it
-  without displaying anything. The Slack sender records a `notification` receipt for the notified person after a post,
+  without displaying anything. A board receipt POST that fails on the network or with a server error is re-sent while
+  the dialog stays open, after 5, 15 and 45 seconds, and one still unrecorded when it closes is sent the next time the
+  line is shown. The Slack sender records a `notification` receipt for the notified person after a post,
   reminder or approval message whose text carries the line. A post or reminder's `slack_ask_message` receipt names the
   recommendation it displayed in `shown_recommendation`, and a later sender pass records the `notification` receipt
   it implies if the process stopped before recording it. A HEAD to `GET /v1/inbox/{owner}` records no receipt.

@@ -243,6 +243,53 @@ func TestSlackAskPostRecoversTheRenderReceiptAfterARestartBeforeItWasRecorded(t 
 	}
 }
 
+func TestSlackAskPostKeepsTheRenderReceiptWhileItsAppendKeepsFailing(t *testing.T) {
+	f := newAskFixture(t)
+	flag := f.raise("")
+	f.recommend(flag, flow.RecommendationShow)
+	want := flow.RenderReceipt{FlagID: flag, Recommendation: flag + ".r1", Surface: flow.RenderSurfaceNotification, Recipient: "pat@example.com"}
+	f.st.failRender = true
+	for range 3 {
+		f.deliver()
+		if receipts := f.renderReceipts(); len(receipts) != 0 {
+			t.Fatalf("receipts = %+v", receipts)
+		}
+		if pending := f.eng.PendingNotificationReceipts(); len(pending) != 1 || pending[0] != want {
+			t.Fatalf("pending = %+v", pending)
+		}
+	}
+	if len(f.fake.writes) != 1 || !strings.Contains(f.fake.writes[0].text, "Advisory recommendation from advisor") {
+		t.Fatalf("writes = %v", f.fake.writes)
+	}
+	events, err := f.st.Load(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	posted := 0
+	for _, event := range events {
+		if event.Type == flow.EvSlackAskMessage && strings.Contains(string(event.Data), `"shown_recommendation":"`+flag+`.r1"`) {
+			posted++
+		}
+	}
+	if posted != 1 {
+		t.Fatalf("%d recorded posts carry the recommendation they displayed", posted)
+	}
+
+	f.st.failRender = false
+	for range 2 {
+		f.deliver()
+	}
+	if len(f.fake.writes) != 1 {
+		t.Fatalf("writes = %v", f.fake.writes)
+	}
+	if receipts := f.renderReceipts(); len(receipts) != 1 || receipts[0] != want {
+		t.Fatalf("receipts = %+v", receipts)
+	}
+	if pending := f.eng.PendingNotificationReceipts(); len(pending) != 0 {
+		t.Fatalf("pending = %+v", pending)
+	}
+}
+
 func TestSlackAskPostRecordsNoRenderReceiptWhenNothingIsShown(t *testing.T) {
 	f := newAskFixture(t)
 	flag := f.raise("")

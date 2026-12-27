@@ -1,9 +1,12 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -249,6 +252,70 @@ func TestInboxStillServesTheAskWhenARenderReceiptCannotBeRecorded(t *testing.T) 
 			t.Fatalf("%d %s", rec.Code, rec.Body)
 		}
 	}
+	if got := s.receipts(); len(got) != 1 || got[0] != s.receipt(flow.RenderSurfaceInbox, "pat") {
+		t.Fatalf("receipts = %+v", got)
+	}
+}
+
+type uncertainReceiptStore struct {
+	flow.Store
+	landed, lost atomic.Bool
+}
+
+func (s *uncertainReceiptStore) Append(ctx context.Context, events []flow.Event) ([]flow.Event, error) {
+	if !slices.ContainsFunc(events, func(event flow.Event) bool { return event.Type == flow.EvRenderReceipt }) {
+		return s.Store.Append(ctx, events)
+	}
+	switch {
+	case s.lost.Load():
+		return nil, flow.ErrSlackCommitUncertain
+	case s.landed.Load():
+		if _, err := s.Store.Append(ctx, events); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: acknowledgement lost", flow.ErrSlackCommitUncertain)
+	}
+	return s.Store.Append(ctx, events)
+}
+
+func TestInboxStillServesTheAskWhenARenderReceiptCommitIsUncertain(t *testing.T) {
+	storage := &uncertainReceiptStore{Store: store.NewMemory()}
+	eng, flag := failedDeployEngine(t, operatedConfig(), storage, nil)
+	must := boardRequireResult(t)
+	mode := flow.RecommendationShow
+	must(eng.SetWorkstreamRecommendation(t.Context(), "operator", "", flow.DefaultWorkstream, flow.PartialRecommendationSettings{Mode: &mode}))
+	must(eng.AttachRecommendation(t.Context(), "operator", "", flag, flow.RecommendationRequest{Owner: "pat", Choice: flow.DeployChoiceRevert, Reason: "not backwards compatible", Advisor: "deploy-advisor"}))
+	s := &receiptServer{t: t, eng: eng, flag: flag, handler: api.Handler(eng)}
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	inbox := func(path string) {
+		t.Helper()
+		rec := s.do("GET", "pat", path, "")
+		var asks []flow.Flag
+		if err := json.Unmarshal(rec.Body.Bytes(), &asks); rec.Code != http.StatusOK || err != nil || len(asks) != 1 || asks[0].ID != flag ||
+			asks[0].AdvisoryRecommendation == nil || asks[0].AdvisoryRecommendation.ID != flag+".r1" {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+
+	storage.lost.Store(true)
+	for _, path := range []string{"/v1/inbox/pat", "/v1/inbox/pat?surface=mcp_inbox"} {
+		inbox(path)
+	}
+	if got := s.receipts(); len(got) != 0 {
+		t.Fatalf("receipts = %+v", got)
+	}
+	if text := logged.String(); strings.Count(text, "render receipt not recorded") != 2 || !strings.Contains(text, flow.ErrSlackCommitUncertain.Error()) {
+		t.Fatalf("log = %s", text)
+	}
+
+	storage.lost.Store(false)
+	storage.landed.Store(true)
+	inbox("/v1/inbox/pat")
+	storage.landed.Store(false)
+	inbox("/v1/inbox/pat")
 	if got := s.receipts(); len(got) != 1 || got[0] != s.receipt(flow.RenderSurfaceInbox, "pat") {
 		t.Fatalf("receipts = %+v", got)
 	}

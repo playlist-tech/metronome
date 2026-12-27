@@ -1826,7 +1826,9 @@ shown from advice that was only available. Each receipt is written by `metronome
   first, so a `my_inbox` call that fails before it can show the inbox records none;
 - `board`: the board records one for the signed-in viewer when the item's Asks section shows the line, through
   `POST /v1/flags/{id}/recommendation/receipt`. An anonymous board view records none, and `GET /v1/board` itself
-  records none, because many callers read it without displaying anything;
+  records none, because many callers read it without displaying anything. A receipt POST that fails on the network
+  or with a server error is re-sent while the dialog stays open, after 5, 15 and 45 seconds; one still unrecorded
+  when the dialog closes is sent the next time the line is shown;
 - `notification`: the Slack sender records one for the notified person once a post, reminder or approval message
   carrying the line is sent. A message whose advisory gave way to the short "review on the board" note records none.
 
