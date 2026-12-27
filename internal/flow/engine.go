@@ -692,6 +692,9 @@ func (d *decider) emit(typ string, payload any) {
 	if resolved, ok := payload.(flagResolved); ok && typ == EvFlagResolved {
 		payload = d.linkRecommendation(resolved)
 	}
+	if ref, ok := payload.(flagRef); ok && typ == EvFlagTimedOut {
+		payload = d.linkTimedOutRecommendation(ref)
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		panic(err)

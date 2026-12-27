@@ -1,0 +1,583 @@
+{
+  "schema_version": 1,
+  "workstream": "default",
+  "advisor": "advice",
+  "as_of": "2026-11-26T09:00:00Z",
+  "as_of_seq": 59,
+  "limits": {
+    "max_reply_bytes": 1048576,
+    "max_reason_runes": 2000,
+    "max_answer_runes": 2000,
+    "max_missing_facts": 10,
+    "max_missing_fact_runes": 200,
+    "max_integrity_bytes": 16384,
+    "deadline_seconds": 120
+  },
+  "asks": [
+    {
+      "flag_id": "F2",
+      "token": "v1.2fe8212244473244d31308dd3c11824f",
+      "delivery": 1,
+      "kind": "answer",
+      "subject": {
+        "kind": "item",
+        "id": "I1"
+      },
+      "item_id": "I1",
+      "question": "Which rollout order?",
+      "choices": [],
+      "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
+      "raised_seq": 23,
+      "raised_at": "2026-11-26T09:00:00Z",
+      "criteria_revision": 0,
+      "context": [
+        {
+          "id": "item",
+          "label": "Item",
+          "data": {
+            "id": "I1",
+            "ref": "ACME-1",
+            "title": "item 1",
+            "status": "deploying",
+            "tier": 2
+          }
+        },
+        {
+          "id": "details",
+          "label": "Item details",
+          "missing": true
+        },
+        {
+          "id": "criteria",
+          "label": "Acceptance criteria of the subject",
+          "missing": true
+        },
+        {
+          "id": "send_backs",
+          "label": "Earlier send-backs",
+          "missing": true
+        },
+        {
+          "id": "wait",
+          "label": "Recorded wait on the item",
+          "missing": true
+        }
+      ],
+      "related": [],
+      "refs": [
+        {
+          "kind": "item",
+          "ref": "ACME-1"
+        },
+        {
+          "kind": "pull_request",
+          "repo": "acme/app",
+          "number": 10,
+          "head_sha": "sha-I1.1"
+        },
+        {
+          "kind": "deploy",
+          "state": "needs-person",
+          "line": "Merged · waiting for a deploy watcher"
+        }
+      ]
+    },
+    {
+      "flag_id": "F5",
+      "token": "v1.4bc222fea087bde15d6e0d155f8d62ae",
+      "delivery": 1,
+      "kind": "answer",
+      "subject": {
+        "kind": "item",
+        "id": "I2"
+      },
+      "item_id": "I2",
+      "question": "Which database?",
+      "choices": [],
+      "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
+      "raised_seq": 35,
+      "raised_at": "2026-11-26T09:00:00Z",
+      "criteria_revision": 0,
+      "context": [
+        {
+          "id": "item",
+          "label": "Item",
+          "data": {
+            "id": "I2",
+            "ref": "ACME-2",
+            "title": "item 2",
+            "intent": "Let people export their records.",
+            "status": "executing",
+            "tier": 2,
+            "labels": [
+              "export"
+            ]
+          }
+        },
+        {
+          "id": "details",
+          "label": "Item details",
+          "text": "Exports run nightly and must finish before the morning report."
+        },
+        {
+          "id": "criteria",
+          "label": "Acceptance criteria of the subject",
+          "data": [
+            "records are exported"
+          ]
+        },
+        {
+          "id": "send_backs",
+          "label": "Earlier send-backs",
+          "data": [
+            {
+              "revision": 25,
+              "kind": "declined",
+              "reason": "Split the guide into its own slice.",
+              "at": "2026-11-26T09:00:00Z"
+            }
+          ]
+        },
+        {
+          "id": "wait",
+          "label": "Recorded wait on the item",
+          "data": {
+            "reason": "Waiting for the export schema review",
+            "since": "2026-11-26T09:00:00Z",
+            "revisit_at": "2026-11-27T09:00:00Z"
+          }
+        }
+      ],
+      "related": [
+        {
+          "item_id": "I1",
+          "ref": "ACME-1",
+          "title": "item 1",
+          "status": "deploying",
+          "relation": "depends_on"
+        }
+      ],
+      "refs": [
+        {
+          "kind": "item",
+          "ref": "ACME-2"
+        }
+      ]
+    },
+    {
+      "flag_id": "F6",
+      "token": "v1.880d429145d00af3412bb89a66e6aaed",
+      "delivery": 1,
+      "kind": "answer",
+      "subject": {
+        "kind": "slice",
+        "id": "I2.2"
+      },
+      "item_id": "I2",
+      "slice_id": "I2.2",
+      "question": "Which format should the guide show?",
+      "choices": [],
+      "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
+      "raised_seq": 36,
+      "raised_at": "2026-11-26T09:00:00Z",
+      "criteria_revision": 0,
+      "context": [
+        {
+          "id": "item",
+          "label": "Item",
+          "data": {
+            "id": "I2",
+            "ref": "ACME-2",
+            "title": "item 2",
+            "intent": "Let people export their records.",
+            "status": "executing",
+            "tier": 2,
+            "labels": [
+              "export"
+            ]
+          }
+        },
+        {
+          "id": "details",
+          "label": "Item details",
+          "text": "Exports run nightly and must finish before the morning report."
+        },
+        {
+          "id": "criteria",
+          "label": "Acceptance criteria of the subject",
+          "data": [
+            "usage is documented"
+          ]
+        },
+        {
+          "id": "slice",
+          "label": "Slice",
+          "data": {
+            "id": "I2.2",
+            "title": "Guide",
+            "repo": "acme/docs",
+            "status": "queued",
+            "criteria": [
+              "usage is documented"
+            ],
+            "approvers": 0
+          }
+        },
+        {
+          "id": "send_backs",
+          "label": "Earlier send-backs",
+          "data": [
+            {
+              "revision": 25,
+              "kind": "declined",
+              "reason": "Split the guide into its own slice.",
+              "at": "2026-11-26T09:00:00Z"
+            }
+          ]
+        },
+        {
+          "id": "wait",
+          "label": "Recorded wait on the item",
+          "data": {
+            "reason": "Waiting for the export schema review",
+            "since": "2026-11-26T09:00:00Z",
+            "revisit_at": "2026-11-27T09:00:00Z"
+          }
+        },
+        {
+          "id": "slice_wait",
+          "label": "Recorded wait on the slice",
+          "data": {
+            "reason": "Waiting for the style guide",
+            "since": "2026-11-26T09:00:00Z",
+            "revisit_at": "2026-11-28T09:00:00Z"
+          }
+        }
+      ],
+      "related": [
+        {
+          "item_id": "I1",
+          "ref": "ACME-1",
+          "title": "item 1",
+          "status": "deploying",
+          "relation": "depends_on"
+        },
+        {
+          "item_id": "I3",
+          "ref": "ACME-3",
+          "title": "item 3",
+          "status": "executing",
+          "relation": "depends_on"
+        }
+      ],
+      "refs": [
+        {
+          "kind": "item",
+          "ref": "ACME-2"
+        }
+      ]
+    },
+    {
+      "flag_id": "F8",
+      "token": "v1.1b434ce54771b146a84b632e50b84921",
+      "delivery": 1,
+      "kind": "answer",
+      "subject": {
+        "kind": "item",
+        "id": "I3"
+      },
+      "item_id": "I3",
+      "question": "Which compression?",
+      "choices": [],
+      "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
+      "raised_seq": 43,
+      "raised_at": "2026-11-26T09:00:00Z",
+      "criteria_revision": 1,
+      "criteria_revised_at": "2026-11-26T09:00:00Z",
+      "context": [
+        {
+          "id": "item",
+          "label": "Item",
+          "data": {
+            "id": "I3",
+            "ref": "ACME-3",
+            "title": "item 3",
+            "status": "executing",
+            "tier": 2
+          }
+        },
+        {
+          "id": "details",
+          "label": "Item details",
+          "missing": true
+        },
+        {
+          "id": "criteria",
+          "label": "Acceptance criteria of the subject",
+          "text": "[\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 0\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 1\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 2\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 3\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 4\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 5\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 6\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 7\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 8\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 9\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 10\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 11\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 12\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 13\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 14\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 15\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 16\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 17\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 18\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 19\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 20\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 21\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 22\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 23\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 24\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 25\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 26\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 27\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row 28\",\"the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the export keeps every row the expor",
+          "truncated": true
+        },
+        {
+          "id": "send_backs",
+          "label": "Earlier send-backs",
+          "missing": true
+        },
+        {
+          "id": "wait",
+          "label": "Recorded wait on the item",
+          "missing": true
+        }
+      ],
+      "related": [],
+      "refs": [
+        {
+          "kind": "item",
+          "ref": "ACME-3"
+        }
+      ]
+    },
+    {
+      "flag_id": "F9",
+      "token": "v1.5d548dd974ddd52bc1a2212410141c02",
+      "delivery": 1,
+      "kind": "approve",
+      "subject": {
+        "kind": "item",
+        "id": "I4"
+      },
+      "item_id": "I4",
+      "question": "Approve the plan for item 4 (1 slices) and confirm tier 2? planner proposed it and cannot approve it. Approve with: metronome plan approve I4. Decline with: metronome plan send-back I4 --reason TEXT.",
+      "choices": [
+        {
+          "id": "approve",
+          "label": "Approve the plan"
+        },
+        {
+          "id": "send-back",
+          "label": "Send the plan back"
+        }
+      ],
+      "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
+      "raised_seq": 46,
+      "raised_at": "2026-11-26T09:00:00Z",
+      "criteria_revision": 0,
+      "proposal_seq": 45,
+      "proposal_at": "2026-11-26T09:00:00Z",
+      "proposal_kind": "plan",
+      "context": [
+        {
+          "id": "item",
+          "label": "Item",
+          "data": {
+            "id": "I4",
+            "ref": "ACME-4",
+            "title": "item 4",
+            "status": "planning",
+            "tier": 2
+          }
+        },
+        {
+          "id": "details",
+          "label": "Item details",
+          "missing": true
+        },
+        {
+          "id": "criteria",
+          "label": "Acceptance criteria of the subject",
+          "missing": true
+        },
+        {
+          "id": "proposal",
+          "label": "Proposed plan",
+          "data": [
+            {
+              "title": "slice 1",
+              "repo": "acme/app",
+              "criteria": [],
+              "approvers": 1
+            }
+          ]
+        },
+        {
+          "id": "send_backs",
+          "label": "Earlier send-backs",
+          "missing": true
+        },
+        {
+          "id": "wait",
+          "label": "Recorded wait on the item",
+          "missing": true
+        }
+      ],
+      "related": [],
+      "refs": [
+        {
+          "kind": "item",
+          "ref": "ACME-4"
+        }
+      ]
+    },
+    {
+      "flag_id": "F11",
+      "token": "v1.15f2699ab4c988a2a04b2a5b6c5b47b6",
+      "delivery": 1,
+      "kind": "approve",
+      "subject": {
+        "kind": "item",
+        "id": "I5"
+      },
+      "item_id": "I5",
+      "question": "Approve the amend for item 5 (affected positions [1])? Use the amend revision from the board or my_inbox to approve or decline.",
+      "choices": [
+        {
+          "id": "approve",
+          "label": "Approve the plan"
+        },
+        {
+          "id": "send-back",
+          "label": "Send the plan back"
+        }
+      ],
+      "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
+      "raised_seq": 57,
+      "raised_at": "2026-11-26T09:00:00Z",
+      "criteria_revision": 0,
+      "proposal_seq": 56,
+      "proposal_at": "2026-11-26T09:00:00Z",
+      "proposal_kind": "amendment",
+      "context": [
+        {
+          "id": "item",
+          "label": "Item",
+          "data": {
+            "id": "I5",
+            "ref": "ACME-5",
+            "title": "item 5",
+            "status": "executing",
+            "tier": 2
+          }
+        },
+        {
+          "id": "details",
+          "label": "Item details",
+          "missing": true
+        },
+        {
+          "id": "criteria",
+          "label": "Acceptance criteria of the subject",
+          "missing": true
+        },
+        {
+          "id": "amendment",
+          "label": "Proposed amendment",
+          "data": {
+            "affected": [
+              1
+            ],
+            "changes": [
+              {
+                "decision": 2,
+                "previous": "CSV",
+                "answer": "JSON"
+              }
+            ],
+            "patch": [
+              {
+                "title": "Export JSON",
+                "repo": "acme/app",
+                "criteria": [],
+                "approvers": 0
+              },
+              {
+                "title": "Validate JSON",
+                "repo": "acme/app",
+                "criteria": [],
+                "approvers": 0
+              }
+            ]
+          }
+        },
+        {
+          "id": "send_backs",
+          "label": "Earlier send-backs",
+          "missing": true
+        },
+        {
+          "id": "wait",
+          "label": "Recorded wait on the item",
+          "missing": true
+        }
+      ],
+      "related": [],
+      "refs": [
+        {
+          "kind": "item",
+          "ref": "ACME-5"
+        }
+      ]
+    },
+    {
+      "flag_id": "F12",
+      "token": "v1.e81c05bf154b1a9ee4a45638f9644677",
+      "delivery": 1,
+      "kind": "answer",
+      "subject": {
+        "kind": "item",
+        "id": "I6"
+      },
+      "item_id": "I6",
+      "question": "Which vendor?",
+      "choices": [],
+      "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
+      "raised_seq": 59,
+      "raised_at": "2026-11-26T09:00:00Z",
+      "criteria_revision": 0,
+      "context": [
+        {
+          "id": "item",
+          "label": "Item",
+          "data": {
+            "id": "I6",
+            "ref": "ACME-6",
+            "title": "item 6",
+            "status": "ready",
+            "tier": 2
+          }
+        },
+        {
+          "id": "details",
+          "label": "Item details",
+          "missing": true
+        },
+        {
+          "id": "criteria",
+          "label": "Acceptance criteria of the subject",
+          "missing": true
+        },
+        {
+          "id": "send_backs",
+          "label": "Earlier send-backs",
+          "missing": true
+        },
+        {
+          "id": "wait",
+          "label": "Recorded wait on the item",
+          "missing": true
+        }
+      ],
+      "related": [
+        {
+          "ref": "ACME-404",
+          "reason": "not in Metronome",
+          "relation": "depends_on"
+        }
+      ],
+      "refs": [
+        {
+          "kind": "item",
+          "ref": "ACME-6"
+        }
+      ]
+    }
+  ]
+}

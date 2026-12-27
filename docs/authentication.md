@@ -595,6 +595,14 @@ over those transports. See [runner credentials](runners.md#sign-in-and-child-cre
 Never write a run token to `METRONOME_BRANCH_FILE`. The wrapper and server refuse submitted branches
 containing a run-token or GitHub-token shape, whichever credential authenticates the submit.
 
+A [stored advisor](configuration.md#stored-advisors)'s command is a child with no credential at all. `serve` starts
+it without `METRONOME_TOKEN`, `METRONOME_RUN_TOKEN`, a credentials file (`METRONOME_CREDENTIALS=none`), the server or
+board URL, or any GitHub token, and hands it the asks on stdin. It cannot call the server; the host attaches what it
+prints as the registered command's `actor`, through routes (`/v1/workstreams/{name}/advisors/{advisor}/batch`,
+`/attach`, `/advance`) that answer only the in-process loop host and refuse run tokens. That actor must be an owner of
+the advisor's workstream or an operator. A registered command's actor is a reserved service identity, which cannot be
+added as a collaborator, so the collaborator role that may attach a recommendation by hand cannot serve here.
+
 ## Connect a remote execution platform
 
 A shared remote execution platform can take work on its own identity, without a person's credentials. It

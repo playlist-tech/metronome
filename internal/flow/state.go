@@ -1515,18 +1515,20 @@ type Workstream struct {
 	Sources             map[string]*StoredSource      `json:"sources,omitempty"`
 	Dispatchers         map[string]*StoredDispatcher  `json:"dispatchers,omitempty"`
 	Publishers          map[string]*StoredPublisher   `json:"publishers,omitempty"`
-	Paused              map[string]bool               `json:"-"`
-	Repos               []string                      `json:"repos,omitempty"`
-	Groups              []string                      `json:"groups,omitempty"`
-	RunAs               string                        `json:"run_as,omitempty"`
-	OwnerOnClaim        string                        `json:"owner_on_claim,omitempty"`
-	PlanAutoStart       bool                          `json:"plan_auto_start,omitempty"`
-	RankConfirmAbove    *int                          `json:"-"`
-	Notify              []NotifyTarget                `json:"-"`
-	RefineConfirmAbove  *int                          `json:"-"`
-	AdoptLabel          string                        `json:"adopt_label,omitempty"`
-	Name                string                        `json:"name"`
-	CreatedAt           time.Time                     `json:"created_at,omitzero"`
+	Advisors            map[string]*StoredAdvisor     `json:"advisors,omitempty"`
+	advisorSent         map[string]map[string]advisorMark
+	Paused              map[string]bool `json:"-"`
+	Repos               []string        `json:"repos,omitempty"`
+	Groups              []string        `json:"groups,omitempty"`
+	RunAs               string          `json:"run_as,omitempty"`
+	OwnerOnClaim        string          `json:"owner_on_claim,omitempty"`
+	PlanAutoStart       bool            `json:"plan_auto_start,omitempty"`
+	RankConfirmAbove    *int            `json:"-"`
+	Notify              []NotifyTarget  `json:"-"`
+	RefineConfirmAbove  *int            `json:"-"`
+	AdoptLabel          string          `json:"adopt_label,omitempty"`
+	Name                string          `json:"name"`
+	CreatedAt           time.Time       `json:"created_at,omitzero"`
 }
 
 func (ws Workstream) Limits() StageLimits {

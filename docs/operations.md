@@ -465,6 +465,25 @@ warning; they are written only when the ask had a current recommendation. Take a
 before setting `recommendation.mode` to `record` or `show`. To roll back across that event boundary, stop the
 upgraded service and restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
 
+The [stored advisor](configuration.md#stored-advisors) events `workstream_advisor_set`, `workstream_advisor_removed`,
+`workstream_advisor_paused`, `workstream_advisor_resumed` and `advisor_advanced` are also forward-only: an older
+binary fails replay with an "unknown event type" error once an owner or operator adds an advisor, and an older
+standby reader cannot take over a log containing them. Nothing writes them until someone runs `metronome advisor
+add` (or the HTTP or MCP equivalent), which is refused while `recommendation.mode` is `off`, so a log written before
+them replays unchanged. `advisor_advanced` is the advisor's cursor: the host writes one after each run, naming the
+asks and the revision tokens it handed the command. `advisor_dispatched` (written as a round hands its asks to the
+command, before it runs) and `advisor_finished` (written when a run returns a reply the host accepts) carry the same
+workstream, advisor and asks, move no cursor, and only tell an ask in flight from one finished without a
+recommendation; they are forward-only like the other advisor events. While a workstream has a stored advisor, a `flag_resolved` or
+`flag_timed_out` event for an ask raised for a person that a person decided, or that timed out, with no current recommendation carries `recommendation_decision`
+`no_recommendation_in_time`, `recommendation_display` and `recommendation_missing` (`never_sent`, `in_flight`,
+`finished_without_recommendation` or `stale`); an older binary replays those fields without them, with no error or warning. `recommendation_attached`
+gains an optional `confidence_level`, which an older binary also ignores. Take a backup and upgrade standby readers
+before adding an advisor. To roll back across that event boundary, remove the advisors, stop the upgraded service and
+restore a pre-upgrade backup before starting the older binary, losing subsequent writes. Removing every advisor
+stops new `flag_resolved` records of `no_recommendation_in_time` but does not make the log readable by an older
+binary.
+
 `render_receipt` is also forward-only: an older binary fails replay with an "unknown event type" error once a
 surface records that it displayed an [advisory recommendation](configuration.md#displaying-a-recommendation), and an
 older standby reader cannot take over a log containing one. Nothing writes it unless a workstream sets

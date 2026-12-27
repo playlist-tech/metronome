@@ -51,7 +51,6 @@ var eventTypesWithoutOperationsNote = []string{
 	"dispatch_tokens_recorded",
 	"feature_flag_refused",
 	"flag_cleanup_filed",
-	"flag_timed_out",
 	"flow_findings_held",
 	"heartbeat",
 	"item_assigned",

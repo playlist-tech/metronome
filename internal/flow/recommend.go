@@ -122,6 +122,7 @@ type RecommendationRequest struct {
 	MissingFacts     []string `json:"missing_facts,omitempty"`
 	Reason           string   `json:"reason"`
 	Confidence       *float64 `json:"confidence,omitempty"`
+	ConfidenceLevel  string   `json:"confidence_level,omitempty"`
 	Advisor          string   `json:"advisor"`
 	RunRef           string   `json:"run_ref,omitempty"`
 	Integrity        string   `json:"integrity,omitempty"`
@@ -267,6 +268,12 @@ func checkRecommendationText(field, text string, limit int, required bool) error
 }
 
 func checkRecommendation(req RecommendationRequest, choices []string) error {
+	return checkRecommendationWith(req, choices, false)
+}
+
+// checkRecommendationWith checks a recommendation; anyChoice skips the checks against the ask's choices, for a
+// reply whose ask has not been looked up yet.
+func checkRecommendationWith(req RecommendationRequest, choices []string, anyChoice bool) error {
 	given := 0
 	for _, set := range []bool{req.Choice != "", req.Answer != "", req.Abstain} {
 		if set {
@@ -277,6 +284,7 @@ func checkRecommendation(req RecommendationRequest, choices []string) error {
 		return fail(CodeInvalid, "a recommendation carries exactly one of a choice, an answer or an abstention")
 	}
 	switch {
+	case anyChoice:
 	case req.Choice != "" && len(choices) == 0:
 		return fail(CodeInvalid, "the ask offers no fixed choices; recommend a free-text answer or abstain")
 	case req.Choice != "" && !slices.Contains(choices, req.Choice):
@@ -312,6 +320,9 @@ func checkRecommendation(req RecommendationRequest, choices []string) error {
 	}
 	if req.Confidence != nil && (math.IsNaN(*req.Confidence) || *req.Confidence < 0 || *req.Confidence > 1) {
 		return fail(CodeInvalid, "the recommendation confidence must be between 0 and 1")
+	}
+	if req.ConfidenceLevel != "" && !slices.Contains(AdvisorConfidences, req.ConfidenceLevel) {
+		return fail(CodeInvalid, "the recommendation confidence_level must be one of %s", strings.Join(AdvisorConfidences, ", "))
 	}
 	if len(req.Integrity) > MaxRecommendationIntegrityBytes {
 		return fail(CodeInvalid, "the recommendation integrity document is larger than %d bytes", MaxRecommendationIntegrityBytes)
@@ -423,7 +434,10 @@ func (d *decider) linkRecommendation(p flagResolved) flagResolved {
 	}
 	rec := d.s.currentRecommendation(f)
 	if rec == nil {
-		return p
+		if _, decided := d.personDecision(f, p); !decided {
+			return p
+		}
+		return d.linkMissingRecommendation(f, p)
 	}
 	p.Recommendation = rec.ID
 	if workstream, _ := d.s.waitSubject(f.Subject); d.s.Workstreams[workstream] != nil {
@@ -435,8 +449,51 @@ func (d *decider) linkRecommendation(p flagResolved) flagResolved {
 	return p
 }
 
-func (d *decider) recommendationDecision(f *Flag, rec *Recommendation, p flagResolved) string {
-	decision, decided := "", false
+// linkMissingRecommendation records that an ask in a workstream with a stored advisor was decided by a person, or
+// timed out, before any current recommendation was attached. Workstreams without an advisor record nothing, as before.
+func (d *decider) linkMissingRecommendation(f *Flag, p flagResolved) flagResolved {
+	workstream, _ := d.s.waitSubject(f.Subject)
+	ws := d.s.Workstreams[workstream]
+	if ws == nil || len(ws.Advisors) == 0 || f.Owner == "" {
+		return p
+	}
+	mode := ws.RecommendationSettings().Mode
+	if mode == RecommendationOff {
+		return p
+	}
+	if _, _, err := d.s.recommendationRevisions(f); err != nil {
+		return p
+	}
+	p.RecommendationDisplay, p.RecommendationDecision, p.RecommendationMissing = mode, RecommendationNoneInTime, d.s.advisorMissing(f, ws)
+	return p
+}
+
+// flagTimedOut is flag_timed_out with the no-recommendation-in-time record a workstream with a stored advisor adds.
+type flagTimedOut struct {
+	FlagID                 string `json:"flag_id"`
+	RecommendationDisplay  string `json:"recommendation_display,omitempty"`
+	RecommendationDecision string `json:"recommendation_decision,omitempty"`
+	RecommendationMissing  string `json:"recommendation_missing,omitempty"`
+}
+
+// linkTimedOutRecommendation records on a timeout, as on a resolution, that an ask in a workstream with a stored
+// advisor timed out with no current recommendation. Anything else times out with the plain flag reference, as before.
+func (d *decider) linkTimedOutRecommendation(ref flagRef) any {
+	f := d.s.Flags[ref.FlagID]
+	if f == nil || f.Closed || d.s.currentRecommendation(f) != nil {
+		return ref
+	}
+	link := d.linkMissingRecommendation(f, flagResolved{FlagID: ref.FlagID})
+	if link.RecommendationDecision == "" {
+		return ref
+	}
+	return flagTimedOut{FlagID: ref.FlagID, RecommendationDisplay: link.RecommendationDisplay, RecommendationDecision: link.RecommendationDecision,
+		RecommendationMissing: link.RecommendationMissing}
+}
+
+// personDecision reports whether a resolution is a person's decision, and the fixed choice it took when it has
+// one. A withdrawal, a closure by Metronome or an automatic approval is not.
+func (d *decider) personDecision(f *Flag, p flagResolved) (decision string, decided bool) {
 	switch {
 	case d.actor == SystemActor:
 	case d.s.approvalAskItem(f) != nil:
@@ -447,6 +504,11 @@ func (d *decider) recommendationDecision(f *Flag, rec *Recommendation, p flagRes
 			decision = chosenFrom(choices, d.askDecision)
 		}
 	}
+	return decision, decided
+}
+
+func (d *decider) recommendationDecision(f *Flag, rec *Recommendation, p flagResolved) string {
+	decision, decided := d.personDecision(f, p)
 	switch {
 	case !decided:
 		return RecommendationNoDecision

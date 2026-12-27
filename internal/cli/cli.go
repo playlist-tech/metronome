@@ -207,6 +207,12 @@ Workstreams:
   publisher list WORKSTREAM [--json] | publisher remove|pause|resume WORKSTREAM NAME
         owner or operator; names only a command registered with kind publish. A new stored publisher
         starts at the beginning of the stream; set, pause and resume keep its position.
+  advisor add|set WORKSTREAM NAME [--command REG] [--every D] [--batch N] [--concurrency N] [--timeout D]
+             [--max-failures N] [--recheck D] [--param KEY=VALUE ... | --no-params]
+  advisor list WORKSTREAM [--json] | advisor remove|pause|resume WORKSTREAM NAME
+        owner or operator; names only a command registered with kind advise, and needs recommendation.mode
+        record or show. The server runs it on open asks with no credential and attaches what it prints;
+        resume also restarts an advisor stopped after repeated failures.
   skill list [--json]           print the server's registered skills
   skill add NAME OWNER/REPO//PATH@REF --config FILE [--scripts none|sandboxed] [--print]
         operator-only; the server resolves REF to a full commit, fetches and stores the tree, then the
@@ -717,6 +723,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.workstream(ctx, args)
 	case "source", "dispatcher", "publisher":
 		return a.manageLoop(ctx, cmd, args)
+	case "advisor":
+		return a.advisor(ctx, args)
 	case "skill":
 		return a.skillCommand(ctx, args)
 	case "plan":

@@ -759,10 +759,10 @@ cannot see Metronome's own flow, so this loop runs inside `serve` and reads loop
 its run history directly. It has five checks, each off unless turned on:
 
 - `stopped_loops`: a loop of the workstream has stopped or is failing. It covers the workstream's intake,
-  dispatcher and publisher loops (configured or stored), its manager loop and its notify loop, read from loop
-  health, including a loop that stopped after `max_failures`. One finding per such loop: the dedupe key is the loop's
-  name, the tier is 2, and the summary says why it fired (`stopped after 3 failures: LAST ERROR`, `stopped: LAST
-  ERROR` or `failing: LAST ERROR`) using the loop's already redacted last error, cut to one line of at most 200 bytes.
+  dispatcher and publisher loops (configured or stored), its stored advisors, its manager loop and its notify loop,
+  read from loop health, including a loop that stopped after `max_failures`. One finding per such loop: the dedupe
+  key is the loop's name, the tier is 2, and the summary says why it fired (`stopped after 3 failures: LAST ERROR`,
+  `stopped: LAST ERROR` or `failing: LAST ERROR`) using the loop's already redacted last error, cut to one line of at most 200 bytes.
   The finding's evidence link is the workstream's board (`board_url`) where loop health shows the loop.
 - `stage_age`: an item or slice has waited in a stage longer than that stage's threshold, with no open ask
   that accounts for the wait (below).
@@ -5912,11 +5912,109 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   amend approvals the approve or send-back decision, a plan decline counting as send-back), `not_compared` for a
   free-text answer, `abstained` for a current abstention, and `no_decision` when the ask closes by withdrawal,
   closure or an automatic approval without a person's decision. It also records `recommendation_shown`: `true` when
-  at least one render receipt exists for that recommendation id before the resolution, `false` otherwise. None of
-  these fields is written when the ask has no current recommendation. A timed-out ask records `flag_timed_out`, which
-  carries no link.
+  at least one render receipt exists for that recommendation id before the resolution, `false` otherwise. Except for
+  the stored-advisor case below, none of these fields is written when the ask has no current recommendation. A
+  timed-out ask records `flag_timed_out`, which carries no link. While the workstream has a stored advisor (below), an
+  ask raised for a person that a person decides, or that times out, with no current recommendation records instead
+  `recommendation_decision` `no_recommendation_in_time`, with `recommendation_display` and `recommendation_missing`
+  (`never_sent`, `in_flight`, `finished_without_recommendation` or `stale`), on its `flag_resolved` or
+  `flag_timed_out` event; it is never counted as agreement or disagreement, and carries no `recommendation_shown`. An
+  ask that closes without a person's decision records no link.
 - **Events.** `workstream_recommendation_set`, `recommendation_attached` and `render_receipt` are forward-only; a log
   written before them replays unchanged, and the new `flag_resolved` fields, `recommendation_shown` included, are
-  written only when a current recommendation exists.
+  written only when a current recommendation exists or, for `no_recommendation_in_time`, a stored advisor does.
   A request-ID retry of an attach returns the original result, and `GET /v1/events` returns the events so an export
   can join recommendations to decisions.
+- **Confidence level.** A recommendation may also carry `confidence_level`, one of `high`, `medium` or `low`; it is
+  stored and exported like `confidence` and not displayed.
+
+### Stored advisors
+
+Attaching a recommendation is only useful if it arrives soon after the ask opens and is refreshed when the ask
+changes; without a trigger, something outside Metronome had to poll for open asks and hold a person's credential to
+attach anything. A workstream owner or operator can now add a stored advisor: a stored loop, managed like a stored
+publisher (`metronome advisor add|set|remove|pause|resume|list`, `/v1/workstreams/{name}/advisors`, MCP
+`list_advisors`, `add_advisor`, `set_advisor`, `remove_advisor`, `pause_advisor`, `resume_advisor`), that names a
+command the operator registered with kind `advise` and declared params. A workstream with no stored advisor behaves
+exactly as before.
+
+- **Registration.** An `advise` command must set `actor`, the identity the host attaches its recommendations as; it
+  takes no GitHub owner or permissions. The host reads a batch only for an actor that may attach to the workstream,
+  so no ask is handed to a command whose replies would be refused. That actor is a reserved service identity, which
+  cannot be added as a collaborator, so it must be an owner of the advisor's workstream or an operator.
+  Add and set are refused while `recommendation.mode` is `off`, and validate
+  the command and params against the instance file (`validateLoop(ws, "advise", spec)`), like notify and publish.
+- **Events.** `workstream_advisor_set`, `workstream_advisor_removed`, `workstream_advisor_paused` and
+  `workstream_advisor_resumed` record the definition; `advisor_advanced` records the asks and revision tokens one run
+  was handed (the retry cursor). `advisor_dispatched` records a round's asks as the host hands them to a run, before
+  it starts, and `advisor_finished` the asks of a run that returned a reply the host accepted, before its
+  recommendations are attached; neither moves the cursor. A resolution with no current recommendation counts an ask
+  `in_flight` while its latest dispatch has not finished (the run is still going, or failed and the ask waits to be
+  offered again), `finished_without_recommendation` once it finished or was advanced, and `never_sent` when it was
+  never dispatched. Resume always writes an event and a new revision, so it also restarts a loop stopped after repeated
+  failures. All are forward-only.
+- **Triggers.** The advisor is offered every open ask raised for a person on an item or slice of its workstream. It
+  is offered an ask again when its revision token changes: the token is a digest of the ask's owner and owner-change
+  sequence, its subject's criteria revision, its item's criteria revision and last plan change (a decided answer
+  change or an approved amendment), its plan or amend proposal revision, its allowed choices and every context part
+  in the batch, so every change that makes attached advice stale offers the ask again. A recorded wait on the item or
+  slice is in the batch only while active and drops out at exactly its revisit time; the batch and the attach check
+  each compute the active waits at their own time, so a wait's start or expiry changes the token, offers the ask
+  again and makes a reply prepared before it stale. An unchanged ask is not offered again unless the advisor's `recheck` interval has passed
+  since it was last handed over. The host loop runs a round on any change the server records, a second apart at the
+  most, and at least every `every`.
+- **No credential.** The command gets no Metronome token, credentials file, run token, server or board URL, or GitHub
+  token. The batch goes on its stdin only. It cannot answer an ask, approve or send back a plan, or write anything.
+- **Input.** `schema_version` 1 (the first released format; `proposal_kind`, `slice_wait` and the related `ref` and
+  `reason` are part of it, and a later field an existing reader can ignore is added as optional within the version,
+  which changes only when a field is removed or changes meaning), `workstream`, `advisor`, `as_of`, `as_of_seq`, the reply `limits`, and per ask its
+  flag, kind, subject, item and slice, question, `choices` (exactly the set the host accepts for the ask at that
+  moment, ids and labels; an empty list for free text), the opaque `token` and `delivery` count, a pseudonymous `owner` id
+  (an unkeyed SHA-256 digest of the workstream and the owner: stable, and it hides the owner's name from a reader of
+  the batch, but anyone who can guess the owner can recompute it and confirm the guess, so it is pseudonymous within a
+  private batch and not anonymous), the raise, owner-change, criteria and proposal sequences and times,
+  labelled context parts with `missing` and `truncated` markers, related items and pull request and deploy refs.
+  `related` lists what the subject depends on (for a slice ask, its item's dependencies and the slice's
+  `after_items`): the declared `ref`, and `item_id`, `status` and same-workstream `title` when it resolves; an
+  unresolved one has no `item_id` and keeps its `ref` and `reason`. The `wait` part is the item's active wait and,
+  for a slice ask, `slice_wait` the slice's, so an expired wait on one never hides an active one on the other. A plan
+  or amend approval ask carries `proposal_kind` (`plan` or `amendment`) on the ask itself, so it survives a cut of
+  the part. For
+  a plan approval ask the `proposal` part is the proposed plan's slices; an amend approval ask has no `proposal`
+  part but an `amendment` part with its own id, never told apart by label text, holding the affected slice
+  positions, the changed decision answers, the replacement slices and the reason an earlier round was sent back. An
+  ask has at most one of the two, and the token covers the part id, so a change between them offers the ask again. A part over 8 KiB is cut, not emptied: it carries its first 8 KiB as `text` (for a
+  data part, the start of its JSON encoding) with `truncated: true`, and the token covers the whole part, so an edit
+  past the cut still offers the ask again.
+- **Output.** `{"recommendations":[...]}` of at most 1 MiB; each entry is the flag id, the echoed token, exactly one
+  of a choice, an answer or an abstention, a reason, and optionally missing facts, a confidence category and an
+  integrity document of at most 16 KiB.
+- **What the host accepts.** A reply that is not that object, or from a failed or timed-out run, is refused whole and
+  its asks are offered again. A malformed entry, one naming an ask outside the batch the run was handed or a token
+  other than the one handed over, or a repeated ask is dropped and counted without dropping its siblings. The host
+  attaches each remaining entry through the existing attach path, as the command's actor, after checking the echoed
+  token is still current: a reply for an ask that changed is refused as stale, and one for an ask decided meanwhile is
+  refused. An attach the server fails or cannot take leaves the run's asks to be offered again. The host stamps the
+  time. A delivery attaches under a request ID derived from the advisor and its revision, the ask, the token and the
+  delivery count (how many times that token was handed over), so a retried or duplicated delivery adds no second
+  recommendation and a re-offer after the advisor changes, or after the ask returns to an earlier token, attaches anew.
+- **One failing ask.** When a run of several asks fails or prints a reply refused whole, the host runs
+  each half of its asks on its own, splitting further every half that fails, so failing asks in both halves are each
+  isolated. A timed-out run is neither split nor retried: a hang would time out every half too, so the round fails
+  after one timeout per chunk, its asks are offered again and `max_failures` stops the loop promptly on a hung
+  command or backend. When some run of
+  the round succeeded, an ask that still fails in a run by itself is run by itself once more; only when that one
+  retry fails too is it skipped: recorded as handed over at its token (`advisor_advanced`) and counted as skipped,
+  so it is offered again only when it changes or `recheck` passes, and it neither holds back later asks nor fails
+  the round. When no run of the round succeeds the round fails and every ask is offered again, so `max_failures`
+  still stops the loop on an outage. A run cut short because the loop host is stopping is not its ask's failure:
+  the ask is neither retried nor skipped, and is offered again when the loop starts again.
+- **Loop health.** Each round with asks summarizes how many were attached, refused, dropped, omitted, timed out and
+  skipped. An empty round, including the one the previous round's own writes wake, reports "no asks to advise" with
+  the latest such summary, so those counts stay visible.
+- **Never delays an ask.** The advisor runs in the `serve` loop host, off the path that raises, notifies and answers
+  asks. A slow, failing or paused advisor changes only its loop health.
+- **Bounds.** `batch` (asks per command run, default 10, at most 50), `concurrency` (runs at once, default 1, at most
+  4), `timeout` (per run, default `2m`, `1s` to `30m`), `max_failures` (failed rounds in a row before the loop stops,
+  default 5, at most 20) and `recheck` (empty, or `1m` to `168h`). A stopped loop shows `stopped` with its reason in
+  loop health until `resume`.

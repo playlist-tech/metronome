@@ -2507,6 +2507,29 @@ The same MCP server manages a workstream's [stored publishers](intake.md#stored-
 - Only workstream owners and instance operators can write, and run tokens can neither read nor write
   publishers.
 
+### Managing advisors from MCP
+
+The same MCP server manages a workstream's [stored advisors](configuration.md#stored-advisors).
+
+- `list_advisors` (`workstream`) is read-only and available on every session. It returns the same JSON as
+  `advisor list WS --json`: name, registered command, params, `every`, `batch`, `concurrency`, `timeout`,
+  `max_failures`, `recheck`, revision, `paused`, and the loop's `state`, `last_error` and `summary` when it runs.
+- `add_advisor`, `set_advisor`, `remove_advisor`, `pause_advisor` and `resume_advisor` exist only under
+  `metronome mcp --write`. Add and set take `workstream`, `name`, `command`, `params`, `every`, `batch`,
+  `concurrency`, `timeout`, `max_failures` and `recheck`, with the CLI's defaults and validation; set changes only
+  the fields given and `params: {}` clears them. `command` names a command the operator registered for advise; a raw
+  command line is refused. `every` must be a positive whole-second Go duration.
+- Each write shows the full resulting advisor and asks the person to confirm through MCP form elicitation, as for
+  publishers; decline or cancel writes nothing, and a client without form elicitation is refused with the equivalent
+  `metronome advisor` command.
+- Only workstream owners and instance operators can write, add and set need `recommendation.mode` `record` or
+  `show`, and run tokens can neither read nor write advisors.
+
+The advisor command itself is not a runner and gets no run token: it reads its batch from stdin and prints
+`{"recommendations":[...]}`; see the [input and output formats](configuration.md#stored-advisors). The batch, attach
+and advance routes it is driven through (`GET /v1/workstreams/{name}/advisors/{advisor}/batch`,
+`POST .../attach` and `POST .../advance`) answer only the in-process loop host.
+
 ### Remote task links
 
 Workstream owners and instance operators can set or clear a stored dispatcher's template; non-owners

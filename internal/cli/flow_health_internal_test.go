@@ -583,6 +583,7 @@ func TestStoppedLoopsFiresForAnyStoppedOrFailingLoopOfTheWorkstream(t *testing.T
 	registerLoop(t, a, deps, supervise.Loop{Name: "dispatch default/builder", Kind: "dispatch", Workstream: "default", Target: "builder"}, failingRound("runner crashed"))
 	registerLoop(t, a, deps, supervise.Loop{Name: "stored intake default/tracker", Kind: "intake", Workstream: "default", Origin: "stored"}, failingRound("tracker unreachable"))
 	registerLoop(t, a, deps, supervise.Loop{Name: "publish default/board", Kind: "publish", Workstream: "default", Target: "board"}, healthyRound)
+	registerLoop(t, a, deps, supervise.Loop{Name: api.StoredAdvisorLoopName("default", "advice"), Kind: "advise", Workstream: "default", Target: "advice", Origin: "stored"}, stoppedAfterFailuresRound(2, "advisor command failed"))
 	registerLoop(t, a, deps, supervise.Loop{Name: "intake other", Kind: "intake", Workstream: "other"}, failingRound("other workstream"))
 	registerLoop(t, a, deps, supervise.Loop{Name: "github poll", Kind: "github_poll"}, failingRound("poll failed"))
 	deps.health.Disable(supervise.Loop{Name: "publish default/old", Kind: "publish", Workstream: "default", Target: "old"}, "publisher disabled")
@@ -597,6 +598,7 @@ func TestStoppedLoopsFiresForAnyStoppedOrFailingLoopOfTheWorkstream(t *testing.T
 		"dispatch default/builder":      "failing: runner crashed",
 		"stored intake default/tracker": "failing: tracker unreachable",
 		"publish default/old":           "stopped: publisher disabled",
+		"stored advisor default/advice": "stopped after 2 failures: stopped after 2 consecutive failed rounds; last: advisor command failed",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("findings = %+v", got)

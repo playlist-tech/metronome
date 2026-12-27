@@ -351,6 +351,7 @@ func renameFieldClassification() map[string]string {
 			State.rules{value}{struct} State.seen{value}{struct} State.slackAskOwners{value}[]{struct}
 			State.slackDigests{value}{struct} StoredDispatcher.Pending{struct} PendingDispatcherUpdate.Spec{struct} PendingDispatcherUpdate.SkillPin{struct} PendingDispatcherUpdate.Cancellations[]{struct} Flag.UnconfirmedRemote{struct} UnconfirmedRemoteHold.Dispatcher{struct} StoredDispatcher.DispatcherSpec{struct} StoredSource.SourceSpec{struct}
 			Workstream.Publishers{value}{struct} StoredPublisher.PublisherSpec{struct} PublisherSpec.SourceSpec{struct}
+			Workstream.Advisors{value}{struct} StoredAdvisor.AdvisorSpec{struct} AdvisorSpec.SourceSpec{struct} Workstream.advisorSent{value}{value}{struct}
 			Workstream.Dispatchers{value}{struct} Workstream.OwnLimits{struct} Workstream.OwnMerge{struct}
 			Workstream.OwnPlanGate{struct} Workstream.OwnRelease{struct} Workstream.OwnReview{struct}
 			Workstream.Sources{value}{struct} Workstream.defaults{struct} Workstream.stored{struct}
@@ -407,6 +408,7 @@ func renameFieldClassification() map[string]string {
 			SourceSpec.Params{value}
 		`,
 		"immutable-or-opaque": `
+			advisorMark.token advisorMark.deliveries{key}
  Item.ProposalSkill{struct} PlanAmend.Skill{struct} Run.BundleHash State.SkillFailures{key} DispatcherSettings.Skill Run.SkillPin{struct} SkillPin.Commit SkillPin.Digest SkillPin.Kind SkillPin.Name SkillPin.Path SkillPin.Repo SkillPin.Scripts SkillPin.SourceURL State.Skills{key} State.Skills{value}{struct} State.SkillsByReference{key} StoredDispatcher.SkillPin{struct}
 			DispatchTokenFingerprint.SHA256 Run.DispatchTokenFingerprints[]{struct}
 			Event.Actor Event.Data{bytes} Event.ID Event.Type
@@ -572,6 +574,8 @@ func renameFieldClassification() map[string]string {
 			Takeover.Assignee Takeover.State Workstream.AdoptLabel Workstream.Collaborators[]
 			Workstream.Dispatchers{key} Workstream.Groups[] Workstream.Name Workstream.OwnerOnClaim
 			Workstream.Publishers{key} PublisherSpec.GitHubOwner
+			Workstream.Advisors{key} AdvisorSpec.Recheck AdvisorSpec.Timeout Workstream.advisorSent{key} Workstream.advisorSent{value}{key}
+			RecommendationRequest.ConfidenceLevel
 			Workstream.Owners[] Workstream.Paused{key} Workstream.RunAs Workstream.RuntimeMembers[]
 			Workstream.Sources{key} keptApproval.By keptApproval.Head keptApproval.Kind
 			ruleIndex.eventType ruleIndex.ws slackAskOwner.action slackAskOwner.person

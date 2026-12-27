@@ -51,11 +51,18 @@ type remoteNudgeFixture struct {
 	steps     chan time.Duration
 	ticks     chan time.Duration
 	onStatus  func()
+	// mu guards entered and released. entered counts short-check waits the poll has begun; released counts
+	// the ones the test has let go. The poll reads the nudge after each released wait, so entered > released
+	// means that read has finished and the poll is parked in its next wait.
+	mu       sync.Mutex
+	entered  int
+	released int
+	entry    chan struct{}
 }
 
 func newRemoteNudgeFixture(t *testing.T, refuse bool) *remoteNudgeFixture {
 	t.Helper()
-	f := &remoteNudgeFixture{engine: diagnosticEngine(t, time.Now, true), dir: t.TempDir(), steps: make(chan time.Duration), ticks: make(chan time.Duration)}
+	f := &remoteNudgeFixture{engine: diagnosticEngine(t, time.Now, true), dir: t.TempDir(), steps: make(chan time.Duration), ticks: make(chan time.Duration), entry: make(chan struct{}, 1)}
 	f.ctx = flow.WithDispatcher(t.Context(), flow.DispatcherRef{Workstream: "default", Name: "build", Origin: "config"})
 	f.transport = &nudgeTestTransport{next: api.LocalHTTP(api.Handler(f.engine)).Transport, refuse: refuse}
 	f.local = &app{group: true, now: time.Now, nudgeCheck: time.Second,
@@ -64,6 +71,13 @@ func newRemoteNudgeFixture(t *testing.T, refuse bool) *remoteNudgeFixture {
 			waits := f.ticks
 			if step == time.Second {
 				waits = f.steps
+				f.mu.Lock()
+				f.entered++
+				f.mu.Unlock()
+				select {
+				case f.entry <- struct{}{}:
+				default:
+				}
 			}
 			select {
 			case waits <- step:
@@ -121,6 +135,7 @@ func (f *remoteNudgeFixture) step(t *testing.T) time.Duration {
 	t.Helper()
 	select {
 	case step := <-f.steps:
+		f.release()
 		return step
 	case <-time.After(10 * time.Second):
 		t.Fatal("poll did not wait again")
@@ -128,8 +143,35 @@ func (f *remoteNudgeFixture) step(t *testing.T) time.Duration {
 	}
 }
 
+func (f *remoteNudgeFixture) release() {
+	f.mu.Lock()
+	f.released++
+	f.mu.Unlock()
+}
+
+// parked waits until the poll has finished the nudge read that follows the last released short check and
+// has begun its next one, so a nudge recorded now is not delivered until the test releases that wait.
+func (f *remoteNudgeFixture) parked(t *testing.T) {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	for {
+		f.mu.Lock()
+		ready := f.entered > f.released
+		f.mu.Unlock()
+		if ready {
+			return
+		}
+		select {
+		case <-f.entry:
+		case <-timeout:
+			t.Fatal("poll did not wait again")
+		}
+	}
+}
+
 func (f *remoteNudgeFixture) nudge(t *testing.T, task string) int {
 	t.Helper()
+	f.parked(t)
 	result, err := f.engine.NudgeRemoteTask(t.Context(), task)
 	if err != nil {
 		t.Fatal(err)
@@ -148,6 +190,7 @@ func (f *remoteNudgeFixture) finish(t *testing.T, done <-chan remoteOutcome) rem
 	for {
 		select {
 		case <-f.steps:
+			f.release()
 		case outcome := <-done:
 			return outcome
 		case <-timeout:

@@ -284,6 +284,7 @@ type flagResolved struct {
 	Recommendation         string         `json:"recommendation,omitempty"`
 	RecommendationDisplay  string         `json:"recommendation_display,omitempty"`
 	RecommendationDecision string         `json:"recommendation_decision,omitempty"`
+	RecommendationMissing  string         `json:"recommendation_missing,omitempty"`
 	RecommendationShown    *bool          `json:"recommendation_shown,omitempty"`
 }
 
@@ -543,8 +544,11 @@ func (s *State) apply(e Event) error {
 	case EvAccessRequested, EvAccessApproved, EvAccessDeclined, EvAccessWithdrawn:
 		return s.applyAccess(e)
 	case EvOwnerAdded, EvOwnerRemoved, EvOwnersSeeded, EvMemberAdded, EvMemberRemoved, EvCollaboratorAdded, EvCollaboratorRemoved, EvCollaboratorsSeeded, EvSourceSet, EvSourceRemoved, EvDispatcherSet, EvDispatcherTuned, EvDispatcherUpdatePending, EvDispatcherCancelRecorded, EvDispatcherRemoved,
-		EvDispatcherPaused, EvDispatcherResumed, EvPublisherSet, EvPublisherRemoved, EvPublisherPaused, EvPublisherResumed:
+		EvDispatcherPaused, EvDispatcherResumed, EvPublisherSet, EvPublisherRemoved, EvPublisherPaused, EvPublisherResumed,
+		EvAdvisorSet, EvAdvisorRemoved, EvAdvisorPaused, EvAdvisorResumed:
 		return s.applyManagement(e)
+	case EvAdvisorAdvanced, EvAdvisorDispatched, EvAdvisorFinished:
+		return s.applyAdvisorAdvanced(e)
 	case EvMachineRevoked, EvMachineRestored:
 		return s.applyMachine(e)
 	case EvWorkstreamRunAsSet:

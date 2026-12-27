@@ -67,6 +67,20 @@ func StoredPublisherLoopName(workstream, name string) string {
 	return "stored publisher " + workstream + "/" + name
 }
 
+// AdvisorView is a stored advisor with the state its host loop reports, so a stop after repeated failures and its
+// reason show beside the definition.
+type AdvisorView struct {
+	flow.StoredAdvisor
+	State     string   `json:"state,omitempty"`
+	LastError string   `json:"last_error,omitempty"`
+	Summary   string   `json:"summary,omitempty"`
+	Notes     []string `json:"notes,omitempty"`
+}
+
+func StoredAdvisorLoopName(workstream, name string) string {
+	return "stored advisor " + workstream + "/" + name
+}
+
 type SourceView struct {
 	flow.StoredSource
 	StateMap      map[string]string            `json:"state_map,omitzero"`
@@ -118,7 +132,7 @@ func managementCommand[T any](fn func(*http.Request, call, T) (flow.Result, erro
 		if err := dec.Decode(req); err != nil {
 			var field *json.UnmarshalTypeError
 			// Older Go releases prefix the field with the embedded struct name.
-			if errors.As(err, &field) && slices.Contains([]string{"command", "SourceSpec.command", "SourcePatch.command", "DispatcherPatch.SourcePatch.command", "PublisherSpec.SourceSpec.command", "PublisherPatch.SourcePatch.command"}, field.Field) {
+			if errors.As(err, &field) && slices.Contains([]string{"command", "SourceSpec.command", "SourcePatch.command", "DispatcherPatch.SourcePatch.command", "PublisherSpec.SourceSpec.command", "PublisherPatch.SourcePatch.command", "AdvisorSpec.SourceSpec.command", "AdvisorPatch.SourcePatch.command"}, field.Field) {
 				return errors.New("raw commands are not accepted; name a command registered by the operator")
 			}
 			return errors.New("invalid or unknown management fields")
@@ -336,6 +350,31 @@ func (s *server) registerManagement(mux *routeMux) {
 		"pause": eng.PausePublisher, "resume": eng.ResumePublisher,
 	} {
 		mux.HandleFunc("POST /v1/workstreams/{name}/publishers/{loop}/"+action, managementCommand(func(r *http.Request, c call, _ struct{}) (flow.Result, error) {
+			return fn(r.Context(), c.actor, c.requestID, r.PathValue("name"), r.PathValue("loop"))
+		}))
+	}
+	registerLoopRoutes(mux, "advisors", managementRead(eng, func(ws *flow.Workstream) []AdvisorView {
+		health := map[string]AdvisorView{}
+		if s.health != nil {
+			for _, loop := range s.health.Snapshot().Loops {
+				if loop.Origin == "stored" && loop.Kind == "advise" && loop.Workstream == ws.Name && loop.Name == StoredAdvisorLoopName(ws.Name, loop.Target) {
+					health[loop.Target] = AdvisorView{State: loop.State, LastError: loop.LastError, Summary: loop.Summary, Notes: loop.Notes}
+				}
+			}
+		}
+		views := make([]AdvisorView, 0, len(ws.Advisors))
+		for _, name := range slices.Sorted(maps.Keys(ws.Advisors)) {
+			view := health[name]
+			view.StoredAdvisor = *ws.Advisors[name]
+			view.Params = maps.Clone(view.Params)
+			views = append(views, view)
+		}
+		return views
+	}), eng.AddAdvisor, eng.SetAdvisor, eng.RemoveAdvisor, flow.DefaultAdvisorSpec)
+	for action, fn := range map[string]func(context.Context, string, string, string, string) (flow.Result, error){
+		"pause": eng.PauseAdvisor, "resume": eng.ResumeAdvisor,
+	} {
+		mux.HandleFunc("POST /v1/workstreams/{name}/advisors/{loop}/"+action, managementCommand(func(r *http.Request, c call, _ struct{}) (flow.Result, error) {
 			return fn(r.Context(), c.actor, c.requestID, r.PathValue("name"), r.PathValue("loop"))
 		}))
 	}

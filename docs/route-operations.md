@@ -117,6 +117,17 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `POST /v1/workstreams/{name}/publishers/{loop}/remove` | `metronome publisher` | `remove_publisher` | mapped |  |
 | `POST /v1/workstreams/{name}/publishers/{loop}/pause` | `metronome publisher` | `pause_publisher` | mapped |  |
 | `POST /v1/workstreams/{name}/publishers/{loop}/resume` | `metronome publisher` | `resume_publisher` | mapped |  |
+| `GET /v1/workstreams/{name}/advisors` | `metronome advisor` | `list_advisors` | mapped |  |
+| `POST /v1/workstreams/{name}/advisors` | `metronome advisor` | `add_advisor` | mapped |  |
+| `POST /v1/workstreams/{name}/advisors/{loop}` | `metronome advisor` | `set_advisor` | mapped |  |
+| `POST /v1/workstreams/{name}/advisors/{loop}/remove` | `metronome advisor` | `remove_advisor` | mapped |  |
+| `POST /v1/workstreams/{name}/advisors/{loop}/pause` | `metronome advisor` | `pause_advisor` | mapped |  |
+| `POST /v1/workstreams/{name}/advisors/{loop}/resume` | `metronome advisor` | `resume_advisor` | mapped |  |
+| `GET /v1/workstreams/{name}/advisors/{advisor}/batch` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
+| `POST /v1/workstreams/{name}/advisors/{advisor}/advance` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
+| `POST /v1/workstreams/{name}/advisors/{advisor}/dispatched` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
+| `POST /v1/workstreams/{name}/advisors/{advisor}/finished` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
+| `POST /v1/workstreams/{name}/advisors/{advisor}/attach` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
 | `POST /v1/workstreams/{name}/dispatchers/{loop}/skill-preview` | `metronome dispatcher` | `set_dispatcher` | mapped |  |
 | `GET /v1/workstreams/{name}/dispatchers/{loop}/status` | `metronome dispatcher` | `dispatcher_status` | mapped |  |
 | `POST /v1/workstreams/{name}/rules` | `metronome rule` | `add_rule` | mapped |  |
