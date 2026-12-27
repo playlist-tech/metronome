@@ -1853,8 +1853,13 @@ both events, so an export can join recommendations to decisions by the ask's `fl
 While the ask's workstream has a [stored advisor](#stored-advisors), an ask raised for a person that a person decides,
 or that times out, with no current recommendation records, on its `flag_resolved` or `flag_timed_out` event,
 `recommendation_decision` `no_recommendation_in_time`, `recommendation_display`, and `recommendation_missing`: `never_sent`
-(the advisor was never handed the ask), `in_flight` (it was handed the ask and nothing was attached) or `stale` (what
-was attached went stale). It is never counted as `equal` or `differs`. An ask that closes without a person's decision,
+(the advisor was never handed the ask), `in_flight` (a command run was handed the ask and has not finished: it is
+still running, or it failed and the ask waits to be offered again), `finished_without_recommendation` (every run
+handed the ask finished, and none attached a recommendation for it, for example because the command left it out)
+or `stale` (what was attached went stale). The host records a run's asks as dispatched (`advisor_dispatched`) before
+the run starts and as finished (`advisor_finished`) as soon as it returns a reply the host accepts, apart from the
+cursor it advances afterwards, so a decision taken during the run or while its replies are attached is counted by
+where the run was. It is never counted as `equal` or `differs`. An ask that closes without a person's decision,
 such as a withdrawal, a superseded plan or a closure by Metronome, records nothing new, and neither does a
 workstream without an advisor.
 
@@ -1881,7 +1886,9 @@ metronome advisor add example review-advice --command example-advice --param mod
 **Triggers.** An ask is offered when it is open, raised for a person (it has an owner) and on an item or slice of
 the advisor's workstream. It is offered again when its owner changes (including away and back), its subject's
 criteria are revised, its plan or amend proposal is revised, its allowed choices change or any other part of its
-context changes. An unchanged ask is not offered again unless `recheck` is set and that long has passed since it was
+context changes, including when a recorded wait on its item or slice starts or expires: a wait is in the batch only
+while it is active and drops out at exactly its revisit time, so its expiry offers the ask again and a reply prepared
+while it was active is refused as stale. An unchanged ask is not offered again unless `recheck` is set and that long has passed since it was
 last handed over. The loop runs a round on every change the server records, a second apart at the most, and at
 least every `every`.
 
@@ -1908,7 +1915,10 @@ content. Its stderr is discarded.
 **Input.** One JSON object on stdin (schema version 1; [example](../internal/flow/testdata/advisor/batch.json)):
 `schema_version`, `workstream`, `advisor`, `as_of`, `as_of_seq`, `limits` (the bounds the host enforces on the
 reply: `max_reply_bytes`, `max_reason_runes`, `max_answer_runes`, `max_missing_facts`, `max_missing_fact_runes`,
-`max_integrity_bytes`, `deadline_seconds`) and `asks`. Each ask has:
+`max_integrity_bytes`, `deadline_seconds`) and `asks`. Schema version 1 is the first released format; the
+`proposal_kind`, `slice_wait`, related `ref` and `reason` fields are part of it, as it was not released without them.
+A later field that an existing reader can ignore is added as optional within the same version; `schema_version`
+changes only when a field is removed or changes meaning. Each ask has:
 
 - `flag_id`, `kind` (the ask type), `subject`, `item_id`, `slice_id` for a slice ask, and `question`;
 - `token`, an opaque revision token the reply must echo, and `delivery`, which counts how many times this token was
@@ -1921,15 +1931,26 @@ reply: `max_reply_bytes`, `max_reason_runes`, `max_answer_runes`, `max_missing_f
   owner;
 - `raised_seq` and `raised_at`, `criteria_revision` and `criteria_revised_at`, and for a plan or amend approval ask
   `proposal_seq` and `proposal_at`, so advice can be joined to its decision in the event log later;
-- `context`, labelled parts (`item`, `details`, `criteria`, `slice`, `proposal`, `amendment`, `send_backs`, `wait`),
+- `proposal_kind` for a plan or amend approval ask: `plan` when it decides a proposed plan, `amendment` when it
+  decides an amendment to an approved plan. It is a field of the ask, not of a context part, so it is there even when
+  the `proposal` or `amendment` part is cut;
+- `context`, labelled parts (`item`, `details`, `criteria`, `slice`, `proposal`, `amendment`, `send_backs`, `wait`,
+  and `slice_wait` for a slice ask),
   each with an `id`, a `label` and `text` or `data`, `missing: true` when the ask has nothing for it, or
   `truncated: true` when it was larger than 8 KiB, in which case it carries its first 8 KiB as `text` (for a data part, the start of its JSON
   encoding, which is not itself valid JSON); the token covers the whole part, so an edit past the cut still offers
   the ask again. For a plan approval ask `proposal` holds the proposed slices; an amend approval ask has an
   `amendment` part instead (a different id, not just a different label), which holds the amendment (`affected` slice
   positions, changed decision answers as `changes`, replacement slices as `patch`, and the `reason` an earlier round
-  was sent back, if any). People are never named, only counted (approvers);
-- `related`, the items it depends on, and `refs`: the item reference, each slice's pull request (repository, number,
+  was sent back, if any). `wait` is the recorded wait on the item and `slice_wait` the one on the slice itself, each
+  present only while it is active (before its revisit time), so an expired wait on one never hides an active wait on
+  the other. People are never named, only counted (approvers);
+- `related`, the items it depends on (for a slice ask, its item's dependencies and the slice's own `after_items`),
+  each with `relation` `depends_on`, the declared `ref`, and `item_id`, `status` and (for an item of the same
+  workstream) `title` when the ref resolves to a Metronome item. A dependency that does not resolve has no `item_id`
+  and carries its `ref` and the `reason` (`not in Metronome`); a `reason` on a resolved one says why it does not hold
+  the ask's subject back the usual way (`dropped`, `left the source`, `in another workstream`, `claimed in the
+  source`, or a feature flag run it waits for). `refs`: the item reference, each slice's pull request (repository, number,
   head and merge SHA) and the deploy state.
 
 **Output.** Exactly one JSON object `{"recommendations":[...]}` on stdout, at most 1 MiB
@@ -1954,17 +1975,21 @@ itself. Each delivery attaches under its own request ID, derived from the adviso
 token and the delivery count, so a retried or duplicated delivery replays the first attach instead of recording a
 second recommendation, and the re-offer after the advisor changes attaches anew. After attaching, the host records
 the asks it handed over (`advisor_advanced`) so an unchanged ask is not offered again.
-When a run of several asks fails, times out or prints a reply refused whole, the host runs each half of its asks on
+When a run of several asks fails or prints a reply refused whole, the host runs each half of its asks on
 its own, splitting further every half that fails, so asks that fail the command are each isolated even when they
-sit in both halves. If some run of the round succeeded, an ask that still fails in a run by itself is run by itself
-once more, so a one-off failure (a rate limit, a timeout, a backend blip) does not cost it its advice. Only when that one retry fails as well is the ask skipped: it is recorded
+sit in both halves. A run that times out is not split or retried: a hung command or backend would time out every
+half as well, costing up to 2n-1 full timeouts before the round could fail, so a timeout fails the round at once,
+its asks are offered again and `max_failures` stops the loop after that many rounds. An ask that on its own makes
+the command hang is therefore not isolated; it keeps the loop failing until it changes, is decided or the advisor's
+`timeout` is raised. If some run of the round succeeded, an ask that still fails in a run by itself is run by itself
+once more, so a one-off failure (a rate limit, a backend blip) does not cost it its advice. Only when that one retry fails as well is the ask skipped: it is recorded
 as handed over at its token, so it is offered again only when it changes or `recheck` passes, and it neither holds
 back later asks nor fails the round. If no run succeeds the round fails, nothing is retried and every ask is offered
 again, so `max_failures` still stops the loop on an outage. A run cut short because `serve` is shutting down or
 restarting is never treated as its ask's failure: that ask is neither retried nor skipped and is offered again when
 the loop next starts. A split of a failed run of n asks costs at most about 2·log2(n) more runs, plus one retry,
 when it isolates one ask, about that many again for each further failing ask, and up to 2·(n-1) when every run
-fails; each run has its own `timeout`.
+fails; each run has its own `timeout`, and a round spends at most one `timeout` per chunk on a hang.
 Each round's loop health summary counts asks attached, refused, dropped, omitted, timed out and skipped. An empty
 round, including the one the previous round's own writes wake, reports "no asks to advise" with the latest summary
 of a round that had asks, so those counts stay visible.

@@ -2,6 +2,7 @@ package flow_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -78,11 +79,18 @@ func (h *harness) advisorBatch() flow.AdvisorBatch {
 
 func (h *harness) advanceAdvisor(batch flow.AdvisorBatch) {
 	h.t.Helper()
+	h.recordAdvisor(h.eng.AdvanceAdvisor, batch)
+}
+
+// recordAdvisor records batch's asks through one of the engine's advisor record calls: DispatchAdvisor,
+// FinishAdvisor or AdvanceAdvisor.
+func (h *harness) recordAdvisor(record func(context.Context, string, string, string, []flow.AdvisorDelivered) (flow.Result, error), batch flow.AdvisorBatch) {
+	h.t.Helper()
 	var asks []flow.AdvisorDelivered
 	for _, ask := range batch.Asks {
 		asks = append(asks, flow.AdvisorDelivered{FlagID: ask.FlagID, Token: ask.Token})
 	}
-	h.ok(h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", asks))
+	h.ok(record(ctx(), "operator", "default", "advice", asks))
 }
 
 func batchFlags(batch flow.AdvisorBatch) []string {
@@ -184,7 +192,7 @@ func TestAdvisorManagement(t *testing.T) {
 	if h.storedAdvisor() != nil {
 		t.Fatal("advisor not removed")
 	}
-	for _, event := range []string{flow.EvAdvisorSet, flow.EvAdvisorRemoved, flow.EvAdvisorPaused, flow.EvAdvisorResumed, flow.EvAdvisorAdvanced} {
+	for _, event := range []string{flow.EvAdvisorSet, flow.EvAdvisorRemoved, flow.EvAdvisorPaused, flow.EvAdvisorResumed, flow.EvAdvisorAdvanced, flow.EvAdvisorDispatched, flow.EvAdvisorFinished} {
 		if !flow.KnownEventType(event) {
 			t.Fatal(event)
 		}
@@ -441,14 +449,40 @@ func TestAdvisorNoRecommendationInTime(t *testing.T) {
 		prepare       func(h *harness)
 	}{
 		{"never sent", flow.AdvisorMissingNeverSent, func(h *harness) {}},
-		{"in flight", flow.AdvisorMissingInFlight, func(h *harness) { h.advanceAdvisor(h.advisorBatch()) }},
+		// Dispatched to a run that has not finished: the command is still running.
+		{"in flight", flow.AdvisorMissingInFlight, func(h *harness) { h.recordAdvisor(h.eng.DispatchAdvisor, h.advisorBatch()) }},
 		{"in flight across a set", flow.AdvisorMissingInFlight, func(h *harness) {
-			h.advanceAdvisor(h.advisorBatch())
+			h.recordAdvisor(h.eng.DispatchAdvisor, h.advisorBatch())
 			model := map[string]string{"model": "large"}
 			h.ok(h.eng.SetAdvisor(ctx(), "owner", "", "default", "advice", flow.AdvisorPatch{SourcePatch: flow.SourcePatch{Params: &model}}))
 			if again := h.advisorBatch(); len(again.Asks) != 1 || again.Asks[0].Delivery != 1 {
 				h.t.Fatalf("the set did not offer the handed ask again: %+v", again.Asks)
 			}
+		}},
+		{"in flight again after a finished run", flow.AdvisorMissingInFlight, func(h *harness) {
+			batch := h.advisorBatch()
+			h.recordAdvisor(h.eng.DispatchAdvisor, batch)
+			h.recordAdvisor(h.eng.FinishAdvisor, batch)
+			h.recordAdvisor(h.eng.DispatchAdvisor, batch)
+		}},
+		// The run finished and named no recommendation for the ask; the cursor has not moved yet.
+		{"finished without a recommendation", flow.AdvisorMissingFinished, func(h *harness) {
+			batch := h.advisorBatch()
+			h.recordAdvisor(h.eng.DispatchAdvisor, batch)
+			h.recordAdvisor(h.eng.FinishAdvisor, batch)
+			if again := h.advisorBatch(); len(again.Asks) != 1 {
+				h.t.Fatalf("finishing a run moved the cursor: %+v", again.Asks)
+			}
+		}},
+		{"finished and advanced", flow.AdvisorMissingFinished, func(h *harness) {
+			batch := h.advisorBatch()
+			h.recordAdvisor(h.eng.DispatchAdvisor, batch)
+			h.advanceAdvisor(batch)
+		}},
+		{"finished across a set", flow.AdvisorMissingFinished, func(h *harness) {
+			h.advanceAdvisor(h.advisorBatch())
+			model := map[string]string{"model": "large"}
+			h.ok(h.eng.SetAdvisor(ctx(), "owner", "", "default", "advice", flow.AdvisorPatch{SourcePatch: flow.SourcePatch{Params: &model}}))
 		}},
 		{"never sent across a set", flow.AdvisorMissingNeverSent, func(h *harness) {
 			model := map[string]string{"model": "large"}
@@ -518,6 +552,15 @@ func TestAdvisorAdvanceRefusals(t *testing.T) {
 			return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", append(delivered, delivered...))
 		},
 		"empty": func() (flow.Result, error) { return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", nil) },
+		"stranger dispatch": func() (flow.Result, error) {
+			return h.eng.DispatchAdvisor(ctx(), "stranger", "default", "advice", delivered)
+		},
+		"stranger finish": func() (flow.Result, error) {
+			return h.eng.FinishAdvisor(ctx(), "stranger", "default", "advice", delivered)
+		},
+		"unknown ask finish": func() (flow.Result, error) {
+			return h.eng.FinishAdvisor(ctx(), "operator", "default", "advice", []flow.AdvisorDelivered{{FlagID: "F99", Token: "v1.x"}})
+		},
 		"stale definition": func() (flow.Result, error) {
 			return h.eng.AdvanceAdvisor(flow.WithLoopRevision(ctx(), "default", "advice", 1), "operator", "default", "advice", delivered)
 		},
@@ -566,13 +609,14 @@ func (h *harness) goldenAsks() {
 	h.ok(h.eng.StartPlan(ctx(), "pat", "", "", "I2"))
 	specs := []flow.SliceSpec{
 		{Title: "Export", Repo: "acme/app", Criteria: []string{"records are exported"}, Notes: "keep the nightly window", Approvers: []string{"rev"}},
-		{Title: "Guide", Repo: "acme/docs", Criteria: []string{"usage is documented"}},
+		{Title: "Guide", Repo: "acme/docs", Criteria: []string{"usage is documented"}, AfterItems: []string{"ACME-3"}},
 	}
 	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I2", specs[:1], "approver"))
 	h.ok(h.eng.SendBackPlan(ctx(), "pat", "", "I2", "Split the guide into its own slice."))
 	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I2", specs, "approver"))
 	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I2", intp(2)))
 	h.ok(h.eng.SetIntentionalWait(ctx(), "pat", "", item("I2"), "Waiting for the export schema review", h.clock.Now().Add(24*time.Hour)))
+	h.ok(h.eng.SetIntentionalWait(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectSlice, ID: "I2.2"}, "Waiting for the style guide", h.clock.Now().Add(48*time.Hour)))
 	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", item("I2"), flow.AskAnswer, "Which database?", "pat"))
 	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectSlice, ID: "I2.2"}, flow.AskAnswer, "Which format should the guide show?", "pat"))
 	// I3's criteria are longer than a part may be, so the criteria part is cut.
@@ -598,6 +642,14 @@ func (h *harness) goldenAsks() {
 		h.t.Fatal(claim, result)
 	}
 	h.ok(h.eng.ProposePlanForRun(amendToken(h, result), "planner", "", claim.RunID, "I5", amendPatch()))
+	// I6 depends on ACME-404, which is not in Metronome. Intake keeps such a ref only while the target is still in
+	// the source, so the item is written as an event, the way a replayed log carries it.
+	if _, err := h.store.Append(ctx(), []flow.Event{{ID: "golden-I6", Type: flow.EvItemAdded, At: h.clock.Now(), Actor: "pat",
+		Data: json.RawMessage(`{"item_id":"I6","ref":"ACME-6","title":"item 6","owner":"pat","predicted_tier":2,"rank":6,"after":["ACME-404"]}`)}}); err != nil {
+		h.t.Fatal(err)
+	}
+	h.eng = h.reload()
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", item("I6"), flow.AskAnswer, "Which vendor?", "pat"))
 }
 
 func TestAdvisorGoldenSchema(t *testing.T) {
@@ -630,6 +682,20 @@ func TestAdvisorGoldenSchema(t *testing.T) {
 	planPart, amendPart := advisorPart(t, byFlag["F9"], flow.AdvisorPartProposal), advisorPart(t, byFlag["F11"], flow.AdvisorPartAmendment)
 	if planPart.ID == amendPart.ID || planPart.Missing || amendPart.Missing {
 		t.Fatalf("plan part %+v and amendment part %+v", planPart, amendPart)
+	}
+	if byFlag["F9"].ProposalKind != flow.AdvisorProposalPlan || byFlag["F11"].ProposalKind != flow.AdvisorProposalAmendment {
+		t.Fatalf("proposal kinds: plan ask %q, amend ask %q", byFlag["F9"].ProposalKind, byFlag["F11"].ProposalKind)
+	}
+	// A slice ask carries its item's dependencies and its slice's own after_items; an unresolved one keeps its ref
+	// and reason.
+	if related := byFlag["F6"].Related; len(related) != 2 || related[0].ItemID != "I1" || related[1].ItemID != "I3" || related[1].Ref != "ACME-3" {
+		t.Fatalf("slice ask related: %+v", related)
+	}
+	if related := byFlag["F5"].Related; len(related) != 1 || related[0].ItemID != "I1" {
+		t.Fatalf("item ask related: %+v", related)
+	}
+	if related := byFlag["F12"].Related; len(related) != 1 || related[0].ItemID != "" || related[0].Ref != "ACME-404" || related[0].Reason != "not in Metronome" {
+		t.Fatalf("unresolved related: %+v", related)
 	}
 	for flag, absent := range map[string]string{"F9": flow.AdvisorPartAmendment, "F11": flow.AdvisorPartProposal} {
 		for _, part := range byFlag[flag].Context {
@@ -955,4 +1021,126 @@ func TestAdvisorTokenCoversTheRecommendationBasis(t *testing.T) {
 		}
 		reoffered(h, flag, first.Asks[0])
 	})
+}
+
+// The plan-or-amendment kind is a field of the ask itself, so a plan ask and an amend ask still differ in it when
+// the part that carries what they decide is cut to the part limit.
+func TestAdvisorProposalKindSurvivesATruncatedProposal(t *testing.T) {
+	h := goldenAdvisorHarness(t)
+	var criteria []string
+	for i := range 40 {
+		criteria = append(criteria, strings.Repeat("the export keeps every row ", 10)+strconv.Itoa(i))
+	}
+	h.ok(h.eng.StartPlan(ctx(), "pat", "", "", "I4"))
+	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I4", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Criteria: criteria, Approvers: []string{"rev"}}}, ""))
+	h.ok(h.eng.StartPlan(ctx(), "planner", "", "", "I5"))
+	h.ok(h.eng.ProposePlanWithDecisions(ctx(), "planner", "", "I5", amendSpecs, exampleDecisions(), ""))
+	approved := h.item("I5").ProposalRevision
+	h.ok(h.eng.ApprovePlanDecisions(ctx(), "pat", "", "I5", nil, &approved, amendAnswer(2, "JSON")))
+	result := h.ok(h.eng.ClaimPlan(flow.WithAuth(ctx(), "https://example.com", "planner"), "planner", "", "laptop", "", "I5"))
+	claim, ok := flow.PlanClaimFrom(result)
+	if !ok || claim.ItemID != "I5" {
+		t.Fatal(claim, result)
+	}
+	patch := amendPatch()
+	patch[0].Criteria = criteria
+	h.ok(h.eng.ProposePlanForRun(amendToken(h, result), "planner", "", claim.RunID, "I5", patch))
+	var plan, amend *flow.AdvisorAsk
+	for _, ask := range h.advisorBatch().Asks {
+		switch ask.ItemID {
+		case "I4":
+			plan = &ask
+		case "I5":
+			amend = &ask
+		}
+	}
+	if plan == nil || amend == nil {
+		t.Fatal("the plan and amend approval asks were not both offered")
+	}
+	planPart, amendPart := advisorPart(t, *plan, flow.AdvisorPartProposal), advisorPart(t, *amend, flow.AdvisorPartAmendment)
+	if !planPart.Truncated || !amendPart.Truncated {
+		t.Fatalf("the fixture did not cut both parts: plan %v, amendment %v", planPart.Truncated, amendPart.Truncated)
+	}
+	if plan.ProposalKind != flow.AdvisorProposalPlan || amend.ProposalKind != flow.AdvisorProposalAmendment {
+		t.Fatalf("proposal kinds with cut parts: plan ask %q, amend ask %q", plan.ProposalKind, amend.ProposalKind)
+	}
+	// A free-text ask decides no proposal, so it has no kind.
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which database?", "pat"))
+	for _, ask := range h.advisorBatch().Asks {
+		if ask.Kind == flow.AskAnswer && ask.ProposalKind != "" {
+			t.Fatalf("an answer ask carries proposal_kind %q", ask.ProposalKind)
+		}
+	}
+}
+
+// A recorded wait stops being active at exactly its revisit time. Its expiry changes the ask's token, so the ask is
+// offered again and a reply prepared while the wait was active is refused as stale.
+func TestAdvisorWaitExpiryAtTheRevisitTimeReoffersTheAsk(t *testing.T) {
+	h := advisorHarness(t)
+	h.addAdvisor(nil)
+	flag := h.questionAsk()
+	subject := flow.Subject{Kind: flow.SubjectItem, ID: "I1"}
+	// Well inside the ask's own answer timeout, so the ask is still open at the revisit time.
+	revisit := h.clock.Now().Add(time.Hour)
+	h.ok(h.eng.SetIntentionalWait(ctx(), "pat", "", subject, "waiting on the vendor", revisit))
+	held := h.advisorBatch()
+	if !slices.Equal(batchFlags(held), []string{flag}) || advisorPart(t, held.Asks[0], flow.AdvisorPartWait).Missing {
+		t.Fatalf("held batch: %+v", held.Asks)
+	}
+	h.advanceAdvisor(held)
+	h.clock.advance(revisit.Sub(h.clock.Now()) - time.Second)
+	if early := h.advisorBatch(); len(early.Asks) != 0 {
+		t.Fatalf("an ask whose wait is still active was offered again: %+v", early.Asks)
+	}
+	h.clock.advance(time.Second)
+	if !h.clock.Now().Equal(revisit) {
+		t.Fatal("the clock is not at the revisit time")
+	}
+	due := h.advisorBatch()
+	if !slices.Equal(batchFlags(due), []string{flag}) || due.Asks[0].Token == held.Asks[0].Token || due.Asks[0].Recheck ||
+		!advisorPart(t, due.Asks[0], flow.AdvisorPartWait).Missing {
+		t.Fatalf("the ask was not offered again at exactly its revisit time: %+v", due.Asks)
+	}
+	before := h.eng.LastSeq()
+	_, err := h.attachAdvice(held.Asks[0], nil)
+	wantCode(t, err, flow.CodeConflict)
+	if !strings.Contains(err.Error(), "stale") || h.eng.LastSeq() != before {
+		t.Fatalf("a reply with the token from before the expiry: %v", err)
+	}
+	h.ok(h.attachAdvice(due.Asks[0], nil))
+}
+
+// An expired wait on a slice does not hide an active wait on its item: both are computed at batch and at attach
+// time, so the slice wait's expiry changes the token and the reply prepared before it is refused.
+func TestAdvisorExpiredSliceWaitDoesNotHideTheItemWait(t *testing.T) {
+	h := advisorHarness(t)
+	h.addAdvisor(nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectSlice, ID: "I1.1"}, flow.AskAnswer, "Which target?", "pat"))
+	flag := h.openAsk(flow.AskAnswer)
+	sliceRevisit := h.clock.Now().Add(time.Hour)
+	h.ok(h.eng.SetIntentionalWait(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectSlice, ID: "I1.1"}, "waiting on the style guide", sliceRevisit))
+	h.ok(h.eng.SetIntentionalWait(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, "waiting on the vendor", h.clock.Now().Add(4*time.Hour)))
+	held := h.advisorBatch()
+	if !slices.Equal(batchFlags(held), []string{flag}) || advisorPart(t, held.Asks[0], flow.AdvisorPartWait).Missing ||
+		advisorPart(t, held.Asks[0], flow.AdvisorPartSliceWait).Missing {
+		t.Fatalf("held batch: %+v", held.Asks)
+	}
+	h.advanceAdvisor(held)
+	h.clock.advance(sliceRevisit.Sub(h.clock.Now()))
+	due := h.advisorBatch()
+	if !slices.Equal(batchFlags(due), []string{flag}) || due.Asks[0].Token == held.Asks[0].Token {
+		t.Fatalf("the slice wait's expiry did not offer the ask again: %+v", due.Asks)
+	}
+	itemWait := advisorPart(t, due.Asks[0], flow.AdvisorPartWait)
+	if itemWait.Missing || !strings.Contains(string(itemWait.Data), "waiting on the vendor") || !advisorPart(t, due.Asks[0], flow.AdvisorPartSliceWait).Missing {
+		t.Fatalf("after the slice wait expired: item wait %+v, slice wait %+v", itemWait, advisorPart(t, due.Asks[0], flow.AdvisorPartSliceWait))
+	}
+	_, err := h.attachAdvice(held.Asks[0], nil)
+	wantCode(t, err, flow.CodeConflict)
+	if !strings.Contains(err.Error(), "stale") {
+		t.Fatalf("a reply from before the slice wait expired: %v", err)
+	}
+	h.ok(h.attachAdvice(due.Asks[0], nil))
 }

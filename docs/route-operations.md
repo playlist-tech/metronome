@@ -125,6 +125,8 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `POST /v1/workstreams/{name}/advisors/{loop}/resume` | `metronome advisor` | `resume_advisor` | mapped |  |
 | `GET /v1/workstreams/{name}/advisors/{advisor}/batch` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
 | `POST /v1/workstreams/{name}/advisors/{advisor}/advance` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
+| `POST /v1/workstreams/{name}/advisors/{advisor}/dispatched` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
+| `POST /v1/workstreams/{name}/advisors/{advisor}/finished` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
 | `POST /v1/workstreams/{name}/advisors/{advisor}/attach` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
 | `POST /v1/workstreams/{name}/dispatchers/{loop}/skill-preview` | `metronome dispatcher` | `set_dispatcher` | mapped |  |
 | `GET /v1/workstreams/{name}/dispatchers/{loop}/status` | `metronome dispatcher` | `dispatcher_status` | mapped |  |

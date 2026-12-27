@@ -168,6 +168,8 @@ func routeParityTable() []routeParity {
 		mapped("POST "+ws+"/advisors/{loop}/resume", "advisor", "resume_advisor"),
 		inLoop("GET "+ws+"/advisors/{advisor}/batch", whyAdvise),
 		inLoop("POST "+ws+"/advisors/{advisor}/advance", whyAdvise),
+		inLoop("POST "+ws+"/advisors/{advisor}/dispatched", whyAdvise),
+		inLoop("POST "+ws+"/advisors/{advisor}/finished", whyAdvise),
 		inLoop("POST "+ws+"/advisors/{advisor}/attach", whyAdvise),
 		mapped("POST "+ws+"/dispatchers/{loop}/skill-preview", "dispatcher", "set_dispatcher"),
 		mapped("GET "+ws+"/dispatchers/{loop}/status", "dispatcher", "dispatcher_status"),

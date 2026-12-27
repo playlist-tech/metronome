@@ -88,6 +88,24 @@ env > "$ADVISOR_DIR/env.txt"
 if [ -f "$ADVISOR_DIR/fail" ]; then
 	exit 3
 fi
+if [ -f "$ADVISOR_DIR/block" ]; then
+	touch "$ADVISOR_DIR/blocked"
+	i=0
+	while [ ! -f "$ADVISOR_DIR/release" ] && [ "$i" -lt 500 ]; do
+		sleep 0.02
+		i=$((i + 1))
+	done
+	printf '{"recommendations":[]}'
+	exit 0
+fi
+if [ -f "$ADVISOR_DIR/empty" ]; then
+	printf '{"recommendations":[]}'
+	exit 0
+fi
+if [ -f "$ADVISOR_DIR/slow" ]; then
+	echo run >> "$ADVISOR_DIR/slow_runs"
+	sleep 5
+fi
 if grep -q POISON "$ADVISOR_DIR/stdin.json"; then
 	exit 4
 fi
@@ -653,5 +671,137 @@ func TestAdviseOnceFailsTheRoundWhenEveryRunFails(t *testing.T) {
 	}
 	if asks := f.offered(); len(asks) != 2 || asks[0].Delivery != 1 || asks[1].Delivery != 1 {
 		t.Fatalf("an outage advanced asks: %+v", asks)
+	}
+}
+
+// A run that times out is not split: a hung command would time out every half as well, so the round fails after
+// one timeout per chunk, every ask is offered again, and max_failures stops the loop promptly on a backend hang.
+func TestAdviseOnceDoesNotSplitATimedOutRun(t *testing.T) {
+	f := newAdvisorFixture(t)
+	f.raise("Which region?")
+	f.raise("Which queue?")
+	timeout := "1s"
+	if _, err := f.engine.SetAdvisor(t.Context(), "pat", "", "default", "advice", flow.AdvisorPatch{Timeout: &timeout}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, "slow"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.adviseOnce("operator", f.service); err != errAdvisorTimeout {
+		t.Fatalf("got %v, want %v", err, errAdvisorTimeout)
+	}
+	if runs, _ := os.ReadFile(filepath.Join(f.dir, "slow_runs")); strings.Count(string(runs), "run") != 1 {
+		t.Fatalf("a timed-out chunk of three asks ran %d times, want once", strings.Count(string(runs), "run"))
+	}
+	if asks := f.offered(); len(asks) != 3 {
+		t.Fatalf("a timed-out round advanced asks: %+v", asks)
+	}
+}
+
+// missingAdvice is the recommendation_missing a resolution of flag recorded.
+func (f *advisorFixture) missingAdvice(flag string) string {
+	f.t.Helper()
+	for _, event := range f.engine.EventsAfter(0, 100000) {
+		if event.Type != flow.EvFlagResolved {
+			continue
+		}
+		var link struct {
+			FlagID  string `json:"flag_id"`
+			Missing string `json:"recommendation_missing"`
+		}
+		if err := json.Unmarshal(event.Data, &link); err == nil && link.FlagID == flag {
+			return link.Missing
+		}
+	}
+	f.t.Fatalf("no resolution of %s", flag)
+	return ""
+}
+
+func (f *advisorFixture) touch(name string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(f.dir, name), nil, 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// An ask decided while the command that was handed it is still running is counted in flight, not never sent: the
+// host records the dispatch before the run starts, apart from the cursor it advances afterwards.
+func TestAdviseOnceCountsAnAskDecidedDuringTheRunInFlight(t *testing.T) {
+	f := newAdvisorFixture(t)
+	f.touch("block")
+	done := make(chan error, 1)
+	go func() { done <- f.adviseOnce("operator", f.service) }()
+	f.waitFor("the command to read its batch", func() bool {
+		_, err := os.Stat(filepath.Join(f.dir, "blocked"))
+		return err == nil
+	})
+	if _, err := f.engine.ResolveFlag(t.Context(), "pat", "", "F1", "sqlite"); err != nil {
+		t.Fatal(err)
+	}
+	f.touch("release")
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if missing := f.missingAdvice("F1"); missing != flow.AdvisorMissingInFlight {
+		t.Fatalf("an ask decided while its run was going recorded %q, want %q", missing, flow.AdvisorMissingInFlight)
+	}
+}
+
+// An ask the command left out of a successful reply, decided afterwards, is counted as finished without a
+// recommendation, not in flight: the host records that the run finished before it attaches and advances.
+func TestAdviseOnceCountsAnOmittedAskFinishedWithoutARecommendation(t *testing.T) {
+	f := newAdvisorFixture(t)
+	f.touch("empty")
+	if err := f.adviseOnce("operator", f.service); err != nil {
+		t.Fatal(err)
+	}
+	if asks := f.offered(); len(asks) != 0 {
+		t.Fatalf("an omitted ask was not advanced: %+v", asks)
+	}
+	if _, err := f.engine.ResolveFlag(t.Context(), "pat", "", "F1", "sqlite"); err != nil {
+		t.Fatal(err)
+	}
+	if missing := f.missingAdvice("F1"); missing != flow.AdvisorMissingFinished {
+		t.Fatalf("an ask the advisor omitted recorded %q, want %q", missing, flow.AdvisorMissingFinished)
+	}
+}
+
+// A run that fails does not finish its asks: an ask decided before it is offered again is still in flight.
+func TestAdviseOnceLeavesTheAsksOfAFailedRoundInFlight(t *testing.T) {
+	f := newAdvisorFixture(t)
+	f.touch("fail")
+	if err := f.adviseOnce("operator", f.service); err != errAdvisorCommand {
+		t.Fatalf("got %v, want %v", err, errAdvisorCommand)
+	}
+	if _, err := f.engine.ResolveFlag(t.Context(), "pat", "", "F1", "sqlite"); err != nil {
+		t.Fatal(err)
+	}
+	if missing := f.missingAdvice("F1"); missing != flow.AdvisorMissingInFlight {
+		t.Fatalf("an ask of a failed round recorded %q, want %q", missing, flow.AdvisorMissingInFlight)
+	}
+}
+
+// An ask the command omitted, decided while the host is still attaching the run's other replies and before it
+// advances the cursor, is counted as finished without a recommendation: the finish is recorded as the run returns.
+func TestAdviseOnceRecordsTheFinishBeforeAttaching(t *testing.T) {
+	f := newAdvisorFixture(t)
+	f.raise("Which region?")
+	var resolved atomic.Bool
+	deciding := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/attach") && resolved.CompareAndSwap(false, true) {
+			if _, err := f.engine.ResolveFlag(t.Context(), "pat", "", "F2", "eu-west"); err != nil {
+				t.Error(err)
+			}
+		}
+		f.service.ServeHTTP(w, r)
+	})
+	if err := f.adviseOnce("operator", deciding); err != nil {
+		t.Fatal(err)
+	}
+	if !resolved.Load() {
+		t.Fatal("the round attached nothing")
+	}
+	if missing := f.missingAdvice("F2"); missing != flow.AdvisorMissingFinished {
+		t.Fatalf("an omitted ask decided during the attach recorded %q, want %q", missing, flow.AdvisorMissingFinished)
 	}
 }

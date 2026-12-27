@@ -5894,7 +5894,8 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   closure or an automatic approval without a person's decision. A timed-out ask records `flag_timed_out`, which
   carries no link. While the workstream has a stored advisor (below), an ask raised for a person that a person
   decides, or that times out, with no current recommendation records instead `recommendation_decision` `no_recommendation_in_time`,
-  with `recommendation_display` and `recommendation_missing` (`never_sent`, `in_flight` or `stale`), on its
+  with `recommendation_display` and `recommendation_missing` (`never_sent`, `in_flight`, `finished_without_recommendation`
+  or `stale`), on its
   `flag_resolved` or `flag_timed_out` event; it is never counted as agreement or disagreement. An ask that closes
   without a person's decision records no link.
 - **Events.** `workstream_recommendation_set` and `recommendation_attached` are forward-only; a log written before
@@ -5922,24 +5923,40 @@ exactly as before.
   the command and params against the instance file (`validateLoop(ws, "advise", spec)`), like notify and publish.
 - **Events.** `workstream_advisor_set`, `workstream_advisor_removed`, `workstream_advisor_paused` and
   `workstream_advisor_resumed` record the definition; `advisor_advanced` records the asks and revision tokens one run
-  was handed. Resume always writes an event and a new revision, so it also restarts a loop stopped after repeated
+  was handed (the retry cursor). `advisor_dispatched` records a round's asks as the host hands them to a run, before
+  it starts, and `advisor_finished` the asks of a run that returned a reply the host accepted, before its
+  recommendations are attached; neither moves the cursor. A resolution with no current recommendation counts an ask
+  `in_flight` while its latest dispatch has not finished (the run is still going, or failed and the ask waits to be
+  offered again), `finished_without_recommendation` once it finished or was advanced, and `never_sent` when it was
+  never dispatched. Resume always writes an event and a new revision, so it also restarts a loop stopped after repeated
   failures. All are forward-only.
 - **Triggers.** The advisor is offered every open ask raised for a person on an item or slice of its workstream. It
   is offered an ask again when its revision token changes: the token is a digest of the ask's owner and owner-change
   sequence, its subject's criteria revision, its item's criteria revision and last plan change (a decided answer
   change or an approved amendment), its plan or amend proposal revision, its allowed choices and every context part
-  in the batch, so every change that makes attached advice stale offers the ask again. An unchanged ask is not offered again unless the advisor's `recheck` interval has passed
+  in the batch, so every change that makes attached advice stale offers the ask again. A recorded wait on the item or
+  slice is in the batch only while active and drops out at exactly its revisit time; the batch and the attach check
+  each compute the active waits at their own time, so a wait's start or expiry changes the token, offers the ask
+  again and makes a reply prepared before it stale. An unchanged ask is not offered again unless the advisor's `recheck` interval has passed
   since it was last handed over. The host loop runs a round on any change the server records, a second apart at the
   most, and at least every `every`.
 - **No credential.** The command gets no Metronome token, credentials file, run token, server or board URL, or GitHub
   token. The batch goes on its stdin only. It cannot answer an ask, approve or send back a plan, or write anything.
-- **Input.** `schema_version` 1, `workstream`, `advisor`, `as_of`, `as_of_seq`, the reply `limits`, and per ask its
+- **Input.** `schema_version` 1 (the first released format; `proposal_kind`, `slice_wait` and the related `ref` and
+  `reason` are part of it, and a later field an existing reader can ignore is added as optional within the version,
+  which changes only when a field is removed or changes meaning), `workstream`, `advisor`, `as_of`, `as_of_seq`, the reply `limits`, and per ask its
   flag, kind, subject, item and slice, question, `choices` (exactly the set the host accepts for the ask at that
   moment, ids and labels; an empty list for free text), the opaque `token` and `delivery` count, a pseudonymous `owner` id
   (an unkeyed SHA-256 digest of the workstream and the owner: stable, and it hides the owner's name from a reader of
   the batch, but anyone who can guess the owner can recompute it and confirm the guess, so it is pseudonymous within a
   private batch and not anonymous), the raise, owner-change, criteria and proposal sequences and times,
-  labelled context parts with `missing` and `truncated` markers, related items and pull request and deploy refs. For
+  labelled context parts with `missing` and `truncated` markers, related items and pull request and deploy refs.
+  `related` lists what the subject depends on (for a slice ask, its item's dependencies and the slice's
+  `after_items`): the declared `ref`, and `item_id`, `status` and same-workstream `title` when it resolves; an
+  unresolved one has no `item_id` and keeps its `ref` and `reason`. The `wait` part is the item's active wait and,
+  for a slice ask, `slice_wait` the slice's, so an expired wait on one never hides an active one on the other. A plan
+  or amend approval ask carries `proposal_kind` (`plan` or `amendment`) on the ask itself, so it survives a cut of
+  the part. For
   a plan approval ask the `proposal` part is the proposed plan's slices; an amend approval ask has no `proposal`
   part but an `amendment` part with its own id, never told apart by label text, holding the affected slice
   positions, the changed decision answers, the replacement slices and the reason an earlier round was sent back. An
@@ -5958,9 +5975,11 @@ exactly as before.
   time. A delivery attaches under a request ID derived from the advisor and its revision, the ask, the token and the
   delivery count (how many times that token was handed over), so a retried or duplicated delivery adds no second
   recommendation and a re-offer after the advisor changes, or after the ask returns to an earlier token, attaches anew.
-- **One failing ask.** When a run of several asks fails, times out or prints a reply refused whole, the host runs
+- **One failing ask.** When a run of several asks fails or prints a reply refused whole, the host runs
   each half of its asks on its own, splitting further every half that fails, so failing asks in both halves are each
-  isolated. When some run of
+  isolated. A timed-out run is neither split nor retried: a hang would time out every half too, so the round fails
+  after one timeout per chunk, its asks are offered again and `max_failures` stops the loop promptly on a hung
+  command or backend. When some run of
   the round succeeded, an ask that still fails in a run by itself is run by itself once more; only when that one
   retry fails too is it skipped: recorded as handed over at its token (`advisor_advanced`) and counted as skipped,
   so it is offered again only when it changes or `recheck` passes, and it neither holds back later asks nor fails

@@ -86,7 +86,8 @@ var advisorPartTypes = map[string]reflect.Type{
 	AdvisorPartProposal:  reflect.TypeFor[[]advisorProposalSlice](),
 	AdvisorPartAmendment: reflect.TypeFor[advisorAmendment](),
 	"send_backs":         reflect.TypeFor[[]advisorSendBack](),
-	"wait":               reflect.TypeFor[advisorWait](),
+	AdvisorPartWait:      reflect.TypeFor[advisorWait](),
+	AdvisorPartSliceWait: reflect.TypeFor[advisorWait](),
 }
 
 func fixtureBytes(t *testing.T, name string) []byte {
@@ -194,8 +195,14 @@ func TestAdvisorFixturesPinEveryPresentShape(t *testing.T) {
 		if ask.Subject.Kind == SubjectSlice {
 			present["slice subject"] = true
 		}
-		if len(ask.Related) > 0 {
+		for _, related := range ask.Related {
 			present["related"] = true
+			if related.ItemID == "" && related.Ref != "" && related.Reason != "" {
+				present["related unresolved"] = true
+			}
+		}
+		if ask.ProposalKind != "" {
+			present["proposal_kind "+ask.ProposalKind] = true
 		}
 		for _, ref := range ask.Refs {
 			present["ref "+ref.Kind] = true
@@ -211,7 +218,8 @@ func TestAdvisorFixturesPinEveryPresentShape(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"part item", "part details", "part criteria", "part slice", "part proposal", "part amendment", "part send_backs",
-		"part wait", "truncated", "slice subject", "related", "ref item", "ref pull_request", "ref deploy"} {
+		"part wait", "part slice_wait", "truncated", "slice subject", "related", "related unresolved", "proposal_kind plan", "proposal_kind amendment",
+		"ref item", "ref pull_request", "ref deploy"} {
 		if !present[want] {
 			t.Errorf("batch.json has no present %s", want)
 		}

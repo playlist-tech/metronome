@@ -70,6 +70,22 @@ func checkActors(actors []string, issues *validation.Issues) {
 	}
 }
 
+func errAdviseActor(name string) error {
+	return fmt.Errorf("registered command %s: an advise command needs the actor its recommendations are attached as, a workstream owner or an operator", name)
+}
+
+// checkAdviseActors requires an advise command to name its own actor. It runs on the file as written, before
+// ResolveActorsWith defaults an empty command actor to the instance actor, so config check and serve agree.
+func (cfg Config) checkAdviseActors(issues *validation.Issues) {
+	for index, cmd := range cfg.Commands {
+		if cmd.Kind == "advise" && cmd.Actor == "" {
+			if issues.Add(validation.Path("commands", index)+".actor", errAdviseActor(cmd.Name)) {
+				return
+			}
+		}
+	}
+}
+
 func (cfg Config) compileCommands(issues *validation.Issues) map[string]registered {
 	out := make(map[string]registered, len(cfg.Commands))
 	for index, cmd := range cfg.Commands {
@@ -101,7 +117,7 @@ func (cfg Config) compileCommands(issues *validation.Issues) map[string]register
 			}
 		}
 		if cmd.Kind == "advise" && cmd.Actor == "" {
-			if issues.Add(path+".actor", fmt.Errorf("registered command %s: an advise command needs the actor its recommendations are attached as, a workstream owner or an operator", cmd.Name)) {
+			if issues.Add(path+".actor", errAdviseActor(cmd.Name)) {
 				return nil
 			}
 		}

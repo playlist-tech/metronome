@@ -112,6 +112,7 @@ func TestConfigCheckParity(t *testing.T) {
 		{name: "decode", body: `{"version":]`, serveMessage: "invalid character", checkPath: "<root>"},
 		{name: "semantic", body: `{"version":9}`, serveMessage: "version must be 1", checkPath: "version"},
 		{name: "actor", body: `{"version":1}`, serveMessage: "actor must not be empty", checkPath: "actor"},
+		{name: "advise command without actor", body: checkFixture(`"commands":[{"name":"advice","kind":"advise","command":["cat"]}]`), serveMessage: "an advise command needs the actor", checkPath: "commands.0.actor"},
 		{name: "branding", body: checkFixture(`"branding":{"logo":"missing.svg"}`), serveMessage: `branding logo "missing.svg"`, checkPath: "branding.logo"},
 		{name: "wiql", body: checkFixture(`"connectors":[{"name":"ado","kind":"ado","instance":"example","org":"https://example.com/acme","assignee":"example","projects":["app"],"wiql":{"ready":"/not-present/example.wiql"}}]`), serveMessage: "WIQL entry", checkPath: "connectors.0.wiql.ready"},
 		{name: "app assignee", body: checkFixture(checkGitHub), setup: setCheckApp, serveMessage: "publishing requires assignee", checkPath: "connectors.0.assignee"},

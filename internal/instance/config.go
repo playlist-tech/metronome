@@ -661,6 +661,12 @@ func (cfg Config) Check(data []byte, issues *validation.Issues) {
 			return
 		}
 	}
+	// config check (issues.All) defers CheckLoopPolicy until after ResolveActorsWith has filled every empty
+	// command actor with the instance actor, so the advise-actor requirement is checked here, before that default.
+	cfg.checkAdviseActors(issues)
+	if issues.Stopped() {
+		return
+	}
 	if !issues.All {
 		cfg.CheckLoopPolicy(nil, AppUnavailable, issues)
 		if issues.Stopped() {

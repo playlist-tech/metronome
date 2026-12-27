@@ -108,8 +108,10 @@ func TestAdvisorLoopRoutesAreInProcessOnly(t *testing.T) {
 		t.Fatal("a remote client attached through the advisor route", err)
 	}
 	delivered := api.AdvisorAdvanceRequest{Asks: []flow.AdvisorDelivered{{FlagID: ask.FlagID, Token: ask.Token}}}
-	if err := remote.Post(t.Context(), path+"/advance", "", delivered, nil); flow.CodeOf(err) != flow.CodeForbidden {
-		t.Fatal("a remote client advanced the advisor", err)
+	for _, route := range []string{"/advance", "/dispatched", "/finished"} {
+		if err := remote.Post(t.Context(), path+route, "", delivered, nil); flow.CodeOf(err) != flow.CodeForbidden {
+			t.Fatal("a remote client recorded advisor asks through", route, err)
+		}
 	}
 	if engine.LastSeq() != before {
 		t.Fatal("refused advisor loop routes wrote events")

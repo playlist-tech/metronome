@@ -3,7 +3,7 @@
   "workstream": "default",
   "advisor": "advice",
   "as_of": "2026-11-26T09:00:00Z",
-  "as_of_seq": 56,
+  "as_of_seq": 59,
   "limits": {
     "max_reply_bytes": 1048576,
     "max_reason_runes": 2000,
@@ -16,7 +16,7 @@
   "asks": [
     {
       "flag_id": "F2",
-      "token": "v1.7cbe06e51cf97d815c09ff9ff5369109",
+      "token": "v1.2fe8212244473244d31308dd3c11824f",
       "delivery": 1,
       "kind": "answer",
       "subject": {
@@ -59,7 +59,7 @@
         },
         {
           "id": "wait",
-          "label": "Recorded wait",
+          "label": "Recorded wait on the item",
           "missing": true
         }
       ],
@@ -84,7 +84,7 @@
     },
     {
       "flag_id": "F5",
-      "token": "v1.8eca22a2d595cbae0f05a7e8cfdfb7fc",
+      "token": "v1.4bc222fea087bde15d6e0d155f8d62ae",
       "delivery": 1,
       "kind": "answer",
       "subject": {
@@ -95,7 +95,7 @@
       "question": "Which database?",
       "choices": [],
       "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
-      "raised_seq": 34,
+      "raised_seq": 35,
       "raised_at": "2026-11-26T09:00:00Z",
       "criteria_revision": 0,
       "context": [
@@ -140,7 +140,7 @@
         },
         {
           "id": "wait",
-          "label": "Recorded wait",
+          "label": "Recorded wait on the item",
           "data": {
             "reason": "Waiting for the export schema review",
             "since": "2026-11-26T09:00:00Z",
@@ -151,6 +151,7 @@
       "related": [
         {
           "item_id": "I1",
+          "ref": "ACME-1",
           "title": "item 1",
           "status": "deploying",
           "relation": "depends_on"
@@ -165,7 +166,7 @@
     },
     {
       "flag_id": "F6",
-      "token": "v1.7c761ec3f4e79895a8ba46221cfe9081",
+      "token": "v1.880d429145d00af3412bb89a66e6aaed",
       "delivery": 1,
       "kind": "answer",
       "subject": {
@@ -177,7 +178,7 @@
       "question": "Which format should the guide show?",
       "choices": [],
       "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
-      "raised_seq": 35,
+      "raised_seq": 36,
       "raised_at": "2026-11-26T09:00:00Z",
       "criteria_revision": 0,
       "context": [
@@ -236,19 +237,36 @@
         },
         {
           "id": "wait",
-          "label": "Recorded wait",
+          "label": "Recorded wait on the item",
           "data": {
             "reason": "Waiting for the export schema review",
             "since": "2026-11-26T09:00:00Z",
             "revisit_at": "2026-11-27T09:00:00Z"
+          }
+        },
+        {
+          "id": "slice_wait",
+          "label": "Recorded wait on the slice",
+          "data": {
+            "reason": "Waiting for the style guide",
+            "since": "2026-11-26T09:00:00Z",
+            "revisit_at": "2026-11-28T09:00:00Z"
           }
         }
       ],
       "related": [
         {
           "item_id": "I1",
+          "ref": "ACME-1",
           "title": "item 1",
           "status": "deploying",
+          "relation": "depends_on"
+        },
+        {
+          "item_id": "I3",
+          "ref": "ACME-3",
+          "title": "item 3",
+          "status": "executing",
           "relation": "depends_on"
         }
       ],
@@ -261,7 +279,7 @@
     },
     {
       "flag_id": "F8",
-      "token": "v1.0d54a61aa7f76f022f1e349a0484d5bc",
+      "token": "v1.1b434ce54771b146a84b632e50b84921",
       "delivery": 1,
       "kind": "answer",
       "subject": {
@@ -272,7 +290,7 @@
       "question": "Which compression?",
       "choices": [],
       "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
-      "raised_seq": 42,
+      "raised_seq": 43,
       "raised_at": "2026-11-26T09:00:00Z",
       "criteria_revision": 1,
       "criteria_revised_at": "2026-11-26T09:00:00Z",
@@ -306,7 +324,7 @@
         },
         {
           "id": "wait",
-          "label": "Recorded wait",
+          "label": "Recorded wait on the item",
           "missing": true
         }
       ],
@@ -320,7 +338,7 @@
     },
     {
       "flag_id": "F9",
-      "token": "v1.d125924d36b434bf85a48fa245ac6751",
+      "token": "v1.5d548dd974ddd52bc1a2212410141c02",
       "delivery": 1,
       "kind": "approve",
       "subject": {
@@ -340,11 +358,12 @@
         }
       ],
       "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
-      "raised_seq": 45,
+      "raised_seq": 46,
       "raised_at": "2026-11-26T09:00:00Z",
       "criteria_revision": 0,
-      "proposal_seq": 44,
+      "proposal_seq": 45,
       "proposal_at": "2026-11-26T09:00:00Z",
+      "proposal_kind": "plan",
       "context": [
         {
           "id": "item",
@@ -386,7 +405,7 @@
         },
         {
           "id": "wait",
-          "label": "Recorded wait",
+          "label": "Recorded wait on the item",
           "missing": true
         }
       ],
@@ -400,7 +419,7 @@
     },
     {
       "flag_id": "F11",
-      "token": "v1.e1e0db3e829e5555b43f508fb2184d12",
+      "token": "v1.15f2699ab4c988a2a04b2a5b6c5b47b6",
       "delivery": 1,
       "kind": "approve",
       "subject": {
@@ -420,11 +439,12 @@
         }
       ],
       "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
-      "raised_seq": 56,
+      "raised_seq": 57,
       "raised_at": "2026-11-26T09:00:00Z",
       "criteria_revision": 0,
-      "proposal_seq": 55,
+      "proposal_seq": 56,
       "proposal_at": "2026-11-26T09:00:00Z",
+      "proposal_kind": "amendment",
       "context": [
         {
           "id": "item",
@@ -484,7 +504,7 @@
         },
         {
           "id": "wait",
-          "label": "Recorded wait",
+          "label": "Recorded wait on the item",
           "missing": true
         }
       ],
@@ -493,6 +513,69 @@
         {
           "kind": "item",
           "ref": "ACME-5"
+        }
+      ]
+    },
+    {
+      "flag_id": "F12",
+      "token": "v1.e81c05bf154b1a9ee4a45638f9644677",
+      "delivery": 1,
+      "kind": "answer",
+      "subject": {
+        "kind": "item",
+        "id": "I6"
+      },
+      "item_id": "I6",
+      "question": "Which vendor?",
+      "choices": [],
+      "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
+      "raised_seq": 59,
+      "raised_at": "2026-11-26T09:00:00Z",
+      "criteria_revision": 0,
+      "context": [
+        {
+          "id": "item",
+          "label": "Item",
+          "data": {
+            "id": "I6",
+            "ref": "ACME-6",
+            "title": "item 6",
+            "status": "ready",
+            "tier": 2
+          }
+        },
+        {
+          "id": "details",
+          "label": "Item details",
+          "missing": true
+        },
+        {
+          "id": "criteria",
+          "label": "Acceptance criteria of the subject",
+          "missing": true
+        },
+        {
+          "id": "send_backs",
+          "label": "Earlier send-backs",
+          "missing": true
+        },
+        {
+          "id": "wait",
+          "label": "Recorded wait on the item",
+          "missing": true
+        }
+      ],
+      "related": [
+        {
+          "ref": "ACME-404",
+          "reason": "not in Metronome",
+          "relation": "depends_on"
+        }
+      ],
+      "refs": [
+        {
+          "kind": "item",
+          "ref": "ACME-6"
         }
       ]
     }

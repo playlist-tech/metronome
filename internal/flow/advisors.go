@@ -19,6 +19,12 @@ const (
 	EvAdvisorPaused   = "workstream_advisor_paused"
 	EvAdvisorResumed  = "workstream_advisor_resumed"
 	EvAdvisorAdvanced = "advisor_advanced"
+	// EvAdvisorDispatched records the asks the host handed a command run as it starts the run, and EvAdvisorFinished
+	// the asks of a run that returned a reply the host accepted. Neither moves the retry cursor (EvAdvisorAdvanced);
+	// they let a resolution tell an ask never sent from one still in flight and one the advisor finished without a
+	// recommendation for.
+	EvAdvisorDispatched = "advisor_dispatched"
+	EvAdvisorFinished   = "advisor_finished"
 
 	// RecommendationNoneInTime records on a resolution that the workstream had a stored advisor but the ask was
 	// decided, or timed out, with no current recommendation. It is never counted as agreement or disagreement.
@@ -27,6 +33,7 @@ const (
 	// Why an ask closed with no current recommendation, recorded beside RecommendationNoneInTime.
 	AdvisorMissingNeverSent = "never_sent"
 	AdvisorMissingInFlight  = "in_flight"
+	AdvisorMissingFinished  = "finished_without_recommendation"
 	AdvisorMissingStale     = "stale"
 
 	AdvisorSchemaVersion = 1
@@ -150,12 +157,16 @@ type advisorAdvanced struct {
 }
 
 // advisorMark is the advisor cursor for one ask: the token last handed to the command, when, and how many times
-// each token has been handed over, so a token the ask returns to keeps counting. A mark with no token is an ask the
-// advisor was handed before its definition last changed: it is offered again, and still counts as handed over.
+// each token has been handed over, so a token the ask returns to keeps counting. A mark with no token is an ask
+// dispatched but not yet advanced, or one the advisor was handed before its definition last changed: it is offered
+// again, and still counts as handed over. finished, kept apart from the cursor, is whether the latest run the ask was
+// dispatched to has finished: false while a run is still going (or failed and the ask waits to be offered again),
+// true once a run returned an accepted reply or the ask was advanced.
 type advisorMark struct {
 	token      string
 	at         time.Time
 	deliveries map[string]int
+	finished   bool
 }
 
 func (s *State) applyAdvisor(ev Event, ws *Workstream, ref loopRef) error {
@@ -172,8 +183,8 @@ func (s *State) applyAdvisor(ev Event, ws *Workstream, ref loopRef) error {
 		// A new or changed definition offers every open ask again: each ask's cursor resets, so its token is offered
 		// as a first delivery, but the ask stays recorded as handed over, so advisorMissing does not report an ask the
 		// advisor was handed as never_sent.
-		for id := range ws.advisorSent[p.Name] {
-			ws.advisorSent[p.Name][id] = advisorMark{}
+		for id, mark := range ws.advisorSent[p.Name] {
+			ws.advisorSent[p.Name][id] = advisorMark{finished: mark.finished}
 		}
 		ws.Advisors[p.Name] = &StoredAdvisor{AdvisorSpec: p.AdvisorSpec, Revision: ev.Seq, Paused: prior != nil && prior.Paused}
 	case EvAdvisorRemoved:
@@ -216,12 +227,20 @@ func (s *State) applyAdvisorAdvanced(e Event) error {
 		ws.advisorSent[p.Name] = marks
 	}
 	for _, ask := range p.Asks {
-		deliveries := marks[ask.FlagID].deliveries
-		if deliveries == nil {
-			deliveries = map[string]int{}
+		mark := marks[ask.FlagID]
+		switch e.Type {
+		case EvAdvisorDispatched:
+			mark.finished = false
+		case EvAdvisorFinished:
+			mark.finished = true
+		default:
+			if mark.deliveries == nil {
+				mark.deliveries = map[string]int{}
+			}
+			mark.deliveries[ask.Token]++
+			mark.token, mark.at, mark.finished = ask.Token, e.At, true
 		}
-		deliveries[ask.Token]++
-		marks[ask.FlagID] = advisorMark{token: ask.Token, at: e.At, deliveries: deliveries}
+		marks[ask.FlagID] = mark
 	}
 	// Only open asks can be offered again, so the cursor forgets closed ones.
 	for id := range marks {
@@ -340,6 +359,13 @@ const (
 	AdvisorPartAmendment = "amendment"
 )
 
+// The proposal_kind of an approval ask: whether it decides a proposed plan or an amendment to an approved plan. It is
+// a field of the ask itself, so it survives a cut of the proposal or amendment part.
+const (
+	AdvisorProposalPlan      = "plan"
+	AdvisorProposalAmendment = "amendment"
+)
+
 // AdvisorPart is one labelled piece of an ask's context. Missing marks a part the ask has nothing for; Truncated
 // marks one cut to the part limit, which carries the start of its content as Text (for a data part, the start of
 // its JSON encoding).
@@ -354,10 +380,17 @@ type AdvisorPart struct {
 	full string
 }
 
+// AdvisorRelated is one item the ask's subject depends on. Ref is the reference the dependency was declared with.
+// ItemID, Status and, for an item of the same workstream, Title are set when the reference resolves to a Metronome
+// item; an unresolved dependency has no ItemID and carries its Ref and the Reason it is unresolved. Reason also says
+// why a resolved dependency does not hold the subject back the usual way (dropped, left the source, in another
+// workstream, claimed in the source or held by a feature flag run).
 type AdvisorRelated struct {
-	ItemID   string     `json:"item_id"`
+	ItemID   string     `json:"item_id,omitempty"`
+	Ref      string     `json:"ref,omitempty"`
 	Title    string     `json:"title,omitempty"`
 	Status   ItemStatus `json:"status,omitempty"`
+	Reason   string     `json:"reason,omitempty"`
 	Relation string     `json:"relation"`
 }
 
@@ -392,6 +425,7 @@ type AdvisorAsk struct {
 	CriteriaRevisedAt time.Time        `json:"criteria_revised_at,omitzero"`
 	ProposalSeq       int64            `json:"proposal_seq,omitempty"`
 	ProposalAt        time.Time        `json:"proposal_at,omitzero"`
+	ProposalKind      string           `json:"proposal_kind,omitempty"`
 	Context           []AdvisorPart    `json:"context"`
 	Related           []AdvisorRelated `json:"related"`
 	Refs              []AdvisorRef     `json:"refs"`
@@ -566,12 +600,47 @@ type advisorWait struct {
 	RevisitAt time.Time `json:"revisit_at,omitzero"`
 }
 
+// The ids of the parts that carry an ask's active recorded waits: the wait on the item, and for a slice ask the wait
+// on the slice itself.
+const (
+	AdvisorPartWait      = "wait"
+	AdvisorPartSliceWait = "slice_wait"
+)
+
+// advisorWaitPart is a recorded wait while it is active at now, and missing from exactly its revisit time on.
+func advisorWaitPart(id, label string, wait *IntentionalWait, now time.Time) AdvisorPart {
+	if !wait.ActiveAt(now) {
+		return advisorDataPart(id, label, nil, false)
+	}
+	return advisorDataPart(id, label, advisorWait{Reason: wait.Reason, Since: wait.At, RevisitAt: wait.RevisitAt}, true)
+}
+
+// advisorRelated is the batch entry for one dependency. A reason that names a person or another workstream is
+// replaced by a neutral one, as the batch carries no identities and no other workstream's names.
+func (s *State) advisorRelated(workstream string, dep ItemDependency) AdvisorRelated {
+	related := AdvisorRelated{ItemID: dep.ItemID, Ref: dep.Ref, Status: dep.Status, Reason: dep.Reason, Relation: "depends_on"}
+	other := s.Items[dep.ItemID]
+	switch {
+	case other == nil:
+	case other.Workstream != workstream:
+		related.Reason = "in another workstream"
+	default:
+		related.Title = other.Title
+		if other.Status == ItemShelved && other.ShelvedReason != "missing" {
+			related.Reason = "claimed in the source"
+		}
+	}
+	return related
+}
+
 // advisorAsk builds the batch entry for an eligible ask, with its revision token. The token is a digest of every
 // field the entry carries apart from the delivery bookkeeping, and of the whole content of any truncated part, so it changes when the owner (even away and back),
 // the subject's criteria, the proposal revision, the allowed choices or any context part change. It also covers the
 // item's criteria revision and plan change, which recommendationStale treats as moving the basis of an attached
-// recommendation even for a slice ask, so an ask whose advice went stale is always offered again.
-func (s *State) advisorAsk(workstream string, f *Flag) AdvisorAsk {
+// recommendation even for a slice ask, so an ask whose advice went stale is always offered again. The recorded waits
+// it carries are those active at now: a wait stops being active at exactly its revisit time, so its expiry, like its
+// start, changes the token. The batch and the attach check both build the ask at their own now.
+func (s *State) advisorAsk(workstream string, f *Flag, now time.Time) AdvisorAsk {
 	ask := AdvisorAsk{FlagID: f.ID, Kind: f.Ask, Subject: f.Subject, Question: f.Question, Owner: AdvisorOwnerID(workstream, f.Owner),
 		OwnerSeq: s.flagOwnerSeq[f.ID], RaisedSeq: f.raisedBasis.seq, RaisedAt: f.RaisedAt, Choices: []AdvisorChoice{},
 		Related: []AdvisorRelated{}, Refs: []AdvisorRef{}}
@@ -606,10 +675,12 @@ func (s *State) advisorAsk(workstream string, f *Flag) AdvisorAsk {
 		if it.Amend != nil && it.Amend.Flag == f.ID {
 			// An amend approval ask decides the amendment, not the plan: it.Proposal is empty once a plan is approved.
 			// The amendment has its own part id, so a reader tells the two apart by the id and not by the label.
+			ask.ProposalKind = AdvisorProposalAmendment
 			amend := advisorAmendment{Affected: it.Amend.Affected, Changes: it.Amend.Changes, Patch: advisorProposalSlices(it.Amend.Patch), Reason: it.Amend.Reason}
 			ask.Context = append(ask.Context, advisorDataPart(AdvisorPartAmendment, "Proposed amendment", amend,
 				len(amend.Affected) > 0 || len(amend.Changes) > 0 || len(amend.Patch) > 0 || amend.Reason != ""))
 		} else {
+			ask.ProposalKind = AdvisorProposalPlan
 			planned := advisorProposalSlices(it.Proposal)
 			ask.Context = append(ask.Context, advisorDataPart(AdvisorPartProposal, "Proposed plan", planned, len(planned) > 0))
 		}
@@ -620,22 +691,20 @@ func (s *State) advisorAsk(workstream string, f *Flag) AdvisorAsk {
 			backs = append(backs, advisorSendBack{Revision: back.Revision, Kind: back.Kind, Reason: back.Reason, At: back.At})
 		}
 		ask.Context = append(ask.Context, advisorDataPart("send_backs", "Earlier send-backs", backs, len(backs) > 0))
-		wait := it.IntentionalWait
-		if sl != nil && sl.IntentionalWait != nil {
-			wait = sl.IntentionalWait
+		// The item's and the slice's waits are separate parts, each present only while active, so an expired wait
+		// on one never hides an active wait on the other.
+		ask.Context = append(ask.Context, advisorWaitPart(AdvisorPartWait, "Recorded wait on the item", it.IntentionalWait, now))
+		if sl != nil {
+			ask.Context = append(ask.Context, advisorWaitPart(AdvisorPartSliceWait, "Recorded wait on the slice", sl.IntentionalWait, now))
 		}
-		if wait != nil {
-			ask.Context = append(ask.Context, advisorDataPart("wait", "Recorded wait", advisorWait{Reason: wait.Reason, Since: wait.At, RevisitAt: wait.RevisitAt}, true))
-		} else {
-			ask.Context = append(ask.Context, advisorDataPart("wait", "Recorded wait", nil, false))
+		// Dependencies and the deploy status are derived when an item is viewed, not stored on it. A slice ask
+		// depends on its item's dependencies and on the slice's own after_items.
+		deps := s.ItemDependenciesOf(it.ID)
+		if sl != nil {
+			deps = s.ItemDependencies(sl.ID)
 		}
-		// Dependencies and the deploy status are derived when an item is viewed, not stored on it.
-		for _, dep := range s.ItemDependenciesOf(it.ID) {
-			related := AdvisorRelated{ItemID: dep.ItemID, Status: dep.Status, Relation: "depends_on"}
-			if other := s.Items[dep.ItemID]; other != nil && other.Workstream == workstream {
-				related.Title = other.Title
-			}
-			ask.Related = append(ask.Related, related)
+		for _, dep := range deps {
+			ask.Related = append(ask.Related, s.advisorRelated(workstream, dep))
 		}
 		if it.Ref != "" {
 			ask.Refs = append(ask.Refs, AdvisorRef{Kind: "item", Ref: it.Ref})
@@ -718,7 +787,7 @@ func (e *Engine) AdvisorBatch(ctx context.Context, actor, workstream, name strin
 		if len(batch.Asks) >= limit {
 			break
 		}
-		ask := e.state.advisorAsk(workstream, f)
+		ask := e.state.advisorAsk(workstream, f, now)
 		mark, marked := marks[f.ID]
 		ask.Delivery = mark.deliveries[ask.Token] + 1
 		if marked && mark.token == ask.Token {
@@ -754,6 +823,22 @@ func (e *Engine) eventTime(seq int64) time.Time {
 // AdvanceAdvisor records that an advisor run was handed these asks at these tokens, so an unchanged ask is not
 // offered again until its recheck interval passes.
 func (e *Engine) AdvanceAdvisor(ctx context.Context, actor, workstream, name string, asks []AdvisorDelivered) (Result, error) {
+	return e.recordAdvisorAsks(ctx, actor, workstream, name, asks, EvAdvisorAdvanced)
+}
+
+// DispatchAdvisor records that the host is handing these asks to a command run that has not finished yet. It does not
+// move the cursor, so the asks are still offered again if the run fails.
+func (e *Engine) DispatchAdvisor(ctx context.Context, actor, workstream, name string, asks []AdvisorDelivered) (Result, error) {
+	return e.recordAdvisorAsks(ctx, actor, workstream, name, asks, EvAdvisorDispatched)
+}
+
+// FinishAdvisor records that a command run over these asks returned a reply the host accepted, before its
+// recommendations are attached. It does not move the cursor.
+func (e *Engine) FinishAdvisor(ctx context.Context, actor, workstream, name string, asks []AdvisorDelivered) (Result, error) {
+	return e.recordAdvisorAsks(ctx, actor, workstream, name, asks, EvAdvisorFinished)
+}
+
+func (e *Engine) recordAdvisorAsks(ctx context.Context, actor, workstream, name string, asks []AdvisorDelivered, eventType string) (Result, error) {
 	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
 		return Result{}, fail(CodeForbidden, "a run token cannot advance an advisor")
 	}
@@ -781,7 +866,7 @@ func (e *Engine) AdvanceAdvisor(ctx context.Context, actor, workstream, name str
 			}
 			seen[ask.FlagID] = true
 		}
-		d.emit(EvAdvisorAdvanced, advisorAdvanced{Workstream: workstream, Name: name, Asks: asks})
+		d.emit(eventType, advisorAdvanced{Workstream: workstream, Name: name, Asks: asks})
 		return nil
 	})
 }
@@ -854,7 +939,7 @@ func (e *Engine) AttachAdvisorRecommendation(ctx context.Context, actor, request
 		if !d.s.advisorEligible(workstream, f, d.now) {
 			return fail(CodeConflict, "ask %s is no longer open for advice", f.ID)
 		}
-		if token := d.s.advisorAsk(workstream, f).Token; token != reply.Token {
+		if token := d.s.advisorAsk(workstream, f, d.now).Token; token != reply.Token {
 			return fail(CodeConflict, "ask %s changed after the advisor was handed it; the reply is stale", f.ID)
 		}
 		req = reply.request(name)
@@ -868,15 +953,24 @@ func (e *Engine) AttachAdvisorRecommendation(ctx context.Context, actor, request
 	})
 }
 
-// advisorMissing explains why an ask in a workstream with a stored advisor closed with no current recommendation.
+// advisorMissing explains why an ask in a workstream with a stored advisor closed with no current recommendation:
+// its advice went stale, a run it was dispatched to has not finished, every run it was dispatched to finished
+// without a recommendation for it, or it was never dispatched. An advisor still in flight wins over one that
+// finished, as advice could still have come.
 func (s *State) advisorMissing(f *Flag, ws *Workstream) string {
 	if f.recommendation != nil {
 		return AdvisorMissingStale
 	}
+	missing := AdvisorMissingNeverSent
 	for _, marks := range ws.advisorSent {
-		if _, sent := marks[f.ID]; sent {
+		mark, sent := marks[f.ID]
+		switch {
+		case !sent:
+		case !mark.finished:
 			return AdvisorMissingInFlight
+		default:
+			missing = AdvisorMissingFinished
 		}
 	}
-	return AdvisorMissingNeverSent
+	return missing
 }

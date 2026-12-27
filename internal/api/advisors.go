@@ -10,8 +10,9 @@ import (
 const advisorLoopOnly = "advisor batches require an in-process loop"
 
 // registerAdvisorLoop registers the routes the in-process stored-advisor host drives: read a batch of open asks,
-// attach the replies as the advisor's registered actor, and advance the cursor. They answer only in-process
-// requests, so neither the advisor command, which holds no credential, nor any other client can drive them.
+// record the asks dispatched to and finished by a command run, attach the replies as the advisor's registered actor,
+// and advance the cursor. They answer only in-process requests, so neither the advisor command, which holds no
+// credential, nor any other client can drive them.
 func registerAdvisorLoop(mux *routeMux, eng *flow.Engine) {
 	const path = "/v1/workstreams/{name}/advisors/{advisor}"
 	local := func(next http.HandlerFunc) http.HandlerFunc {
@@ -43,6 +44,12 @@ func registerAdvisorLoop(mux *routeMux, eng *flow.Engine) {
 	}))
 	mux.HandleFunc("POST "+path+"/advance", local(command(func(r *http.Request, c call, req AdvisorAdvanceRequest) (flow.Result, error) {
 		return eng.AdvanceAdvisor(r.Context(), c.actor, r.PathValue("name"), r.PathValue("advisor"), req.Asks)
+	})))
+	mux.HandleFunc("POST "+path+"/dispatched", local(command(func(r *http.Request, c call, req AdvisorAdvanceRequest) (flow.Result, error) {
+		return eng.DispatchAdvisor(r.Context(), c.actor, r.PathValue("name"), r.PathValue("advisor"), req.Asks)
+	})))
+	mux.HandleFunc("POST "+path+"/finished", local(command(func(r *http.Request, c call, req AdvisorAdvanceRequest) (flow.Result, error) {
+		return eng.FinishAdvisor(r.Context(), c.actor, r.PathValue("name"), r.PathValue("advisor"), req.Asks)
 	})))
 	mux.HandleFunc("POST "+path+"/attach", local(command(func(r *http.Request, c call, req flow.AdvisorReply) (flow.Result, error) {
 		return eng.AttachAdvisorRecommendation(r.Context(), c.actor, c.requestID, r.PathValue("name"), r.PathValue("advisor"), req)

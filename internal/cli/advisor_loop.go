@@ -21,13 +21,15 @@ import (
 )
 
 var (
-	errAdvisorBatch   = errors.New("could not read asks to advise")
-	errAdvisorInput   = errors.New("could not prepare advisor input; its asks will be offered again")
-	errAdvisorCommand = errors.New("advisor command failed; its asks will be offered again")
-	errAdvisorTimeout = errors.New("advisor command timed out; its asks will be offered again")
-	errAdvisorReport  = errors.New("invalid advisor reply; its asks will be offered again")
-	errAdvisorAttach  = errors.New("could not attach advisor recommendations; their asks will be offered again")
-	errAdvisorAdvance = errors.New("could not record advised asks; they will be offered again")
+	errAdvisorBatch    = errors.New("could not read asks to advise")
+	errAdvisorInput    = errors.New("could not prepare advisor input; its asks will be offered again")
+	errAdvisorCommand  = errors.New("advisor command failed; its asks will be offered again")
+	errAdvisorTimeout  = errors.New("advisor command timed out; its asks will be offered again")
+	errAdvisorReport   = errors.New("invalid advisor reply; its asks will be offered again")
+	errAdvisorAttach   = errors.New("could not attach advisor recommendations; their asks will be offered again")
+	errAdvisorAdvance  = errors.New("could not record advised asks; they will be offered again")
+	errAdvisorDispatch = errors.New("could not record the asks handed to the advisor; they will be offered again")
+	errAdvisorFinish   = errors.New("could not record that an advisor run finished")
 )
 
 // advisorRun is the outcome of one advisor command run over one chunk of a batch.
@@ -37,6 +39,8 @@ type advisorRun struct {
 	dropped int
 	named   int
 	err     error
+	// unfinished is set when the run succeeded but recording that it finished failed.
+	unfinished bool
 }
 
 type advisorCounts struct {
@@ -95,7 +99,20 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 		reporter.Summarize(summary)
 		return nil
 	}
+	// The asks are recorded as dispatched before any run starts, and each run that returns an accepted reply is
+	// recorded as finished before its recommendations are attached, apart from the cursor advanced afterwards, so a
+	// resolution meanwhile tells an ask still in flight from one the advisor finished without advising.
+	if err := a.recordAdvisorAsks(ctx, path, "/dispatched", advisorDelivered(batch.Asks)); err != nil {
+		return errAdvisorDispatch
+	}
 	childEnv := advisorEnv(a.secretFileEnv(a.inheritedEnviron()), env, ws, stored.Name)
+	attempt := func(asks []flow.AdvisorAsk) advisorRun {
+		run := advisorAttempt(ctx, args, childEnv, batch, asks, stored.TimeoutDuration())
+		if run.err == nil {
+			run.unfinished = a.recordAdvisorAsks(ctx, path, "/finished", advisorDelivered(run.asks)) != nil
+		}
+		return run
+	}
 	var chunks [][]flow.AdvisorAsk
 	for chunk := range slices.Chunk(batch.Asks, stored.Batch) {
 		chunks = append(chunks, chunk)
@@ -106,7 +123,7 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i] = adviseChunk(ctx, args, childEnv, batch, chunks[i], stored.TimeoutDuration())
+			results[i] = adviseChunk(ctx, chunks[i], attempt)
 		}()
 	}
 	wg.Wait()
@@ -120,7 +137,7 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 	succeeded := slices.ContainsFunc(runs, func(run advisorRun) bool { return run.err == nil })
 	for i, run := range runs {
 		for retry := 0; retry < advisorLoneRetries && succeeded && advisorLoneFailure(ctx, run); retry++ {
-			run = advisorAttempt(ctx, args, childEnv, batch, run.asks, stored.TimeoutDuration())
+			run = attempt(run.asks)
 		}
 		runs[i] = run
 	}
@@ -138,6 +155,9 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 			}
 			failed = cmpError(failed, run.err)
 			continue
+		}
+		if run.unfinished {
+			failed = cmpError(failed, errAdvisorFinish)
 		}
 		counts.dropped += run.dropped
 		counts.omitted += len(run.asks) - run.named
@@ -164,11 +184,7 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 			failed = cmpError(failed, errAdvisorAttach)
 			continue
 		}
-		delivered := make([]flow.AdvisorDelivered, 0, len(run.asks))
-		for _, ask := range run.asks {
-			delivered = append(delivered, flow.AdvisorDelivered{FlagID: ask.FlagID, Token: ask.Token})
-		}
-		if err := a.advanceAdvisor(ctx, path, delivered); err != nil {
+		if err := a.advanceAdvisor(ctx, path, advisorDelivered(run.asks)); err != nil {
 			failed = cmpError(failed, errAdvisorAdvance)
 		}
 	}
@@ -188,11 +204,25 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 }
 
 func (a *app) advanceAdvisor(ctx context.Context, path string, delivered []flow.AdvisorDelivered) error {
-	advanceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	return a.recordAdvisorAsks(ctx, path, "/advance", delivered)
+}
+
+// recordAdvisorAsks posts asks at their tokens to one of the advisor's record routes: /dispatched, /finished or
+// /advance.
+func (a *app) recordAdvisorAsks(ctx context.Context, path, route string, delivered []flow.AdvisorDelivered) error {
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return a.client.Post(advanceCtx, path+"/advance", "", struct {
+	return a.client.Post(recordCtx, path+route, "", struct {
 		Asks []flow.AdvisorDelivered `json:"asks"`
 	}{delivered}, nil)
+}
+
+func advisorDelivered(asks []flow.AdvisorAsk) []flow.AdvisorDelivered {
+	delivered := make([]flow.AdvisorDelivered, 0, len(asks))
+	for _, ask := range asks {
+		delivered = append(delivered, flow.AdvisorDelivered{FlagID: ask.FlagID, Token: ask.Token})
+	}
+	return delivered
 }
 
 // advisorLoneRetries is how many more times a run of one ask that failed is run before its ask is skipped.
@@ -204,19 +234,21 @@ func advisorLoneFailure(ctx context.Context, run advisorRun) bool {
 	return ctx.Err() == nil && run.err != nil && len(run.asks) == 1 && advisorSplittable(run.err)
 }
 
-// advisorSplittable reports whether a run's failure could be caused by one of its asks: the command failed, timed
-// out or printed a reply the host refused whole.
+// advisorSplittable reports whether a run's failure could be caused by one of its asks: the command failed or
+// printed a reply the host refused whole. A timeout is not: a hung command or backend would time out every half
+// too, so splitting it would cost up to 2n-1 full timeouts before the round failed and reached max_failures. A
+// timed-out run therefore fails the round at once, and its asks are offered again.
 func advisorSplittable(err error) bool {
-	return errors.Is(err, errAdvisorCommand) || errors.Is(err, errAdvisorTimeout) || errors.Is(err, errAdvisorReport)
+	return errors.Is(err, errAdvisorCommand) || errors.Is(err, errAdvisorReport)
 }
 
-// adviseChunk runs the advisor command over one chunk of a batch. When a run of several asks fails in a way one ask
-// could cause, it runs each half of the chunk on its own and keeps splitting every half that fails, so each ask that
-// reliably fails the command ends up in a run by itself and the asks run with it are advised, even when such asks
-// sit in both halves. Whether a lone failed run is that ask's failure, and so is retried and skipped, or the
-// command's, failing the round, is decided over the whole round by the caller.
-func adviseChunk(ctx context.Context, args, env []string, batch flow.AdvisorBatch, asks []flow.AdvisorAsk, timeout time.Duration) []advisorRun {
-	run := func(asks []flow.AdvisorAsk) advisorRun { return advisorAttempt(ctx, args, env, batch, asks, timeout) }
+// adviseChunk runs the advisor command over one chunk of a batch, making each attempt through run. When a run of
+// several asks fails in a way one ask could cause (advisorSplittable, which excludes a timeout), it runs each half of
+// the chunk on its own and keeps splitting every half that fails, so each ask that reliably fails the command ends
+// up in a run by itself and the asks run with it are advised, even when such asks sit in both halves. Whether a lone
+// failed run is that ask's failure, and so is retried and skipped, or the command's, failing the round, is decided
+// over the whole round by the caller.
+func adviseChunk(ctx context.Context, asks []flow.AdvisorAsk, run func([]flow.AdvisorAsk) advisorRun) []advisorRun {
 	var split func(failed advisorRun) []advisorRun
 	split = func(failed advisorRun) []advisorRun {
 		if failed.err == nil || len(failed.asks) < 2 || !advisorSplittable(failed.err) || ctx.Err() != nil {
