@@ -4064,10 +4064,21 @@ which work it may take. The walkthrough is in [authentication](docs/authenticati
   `nudge_runs` (nudging the remote runs dispatched to its platform) in its workstreams. Routes authorize them
   through one check, `Engine.CheckMachineGrant`, which refuses people, run tokens, revoked or unconfigured
   machines, other workstreams, ungranted actions and unnamed sources.
-- **People-only actions.** The API admits a machine bearer only for reads, claim and check-in routes and run
-  callbacks; every other write is refused with 403 before the engine, and the engine refuses machine
-  contexts for every permission kind except in-scope claims and its own runs, and for workstream
-  management. A machine never answers asks, approves or sends back plans, merges, or changes owners,
+- **Pushed findings.** `POST /v1/workstreams/{name}/sources/{source}/findings` lets a machine holding
+  `push_findings` for that workstream and source push a `{"findings":[…]}` batch into a watcher source as
+  events happen. Every watcher source accepts pushes; there is no separate opt-in. The route authorizes with
+  `CheckMachineGrant` before anything else, so a person's token, a run token or a machine without the grant
+  for that workstream and source gets 403, and an unauthenticated request gets 401. An unknown source and a
+  source that is not a watcher get 404, and a body carrying `items` or `ignored` gets 400. Accepted findings
+  go through `RecordFindings` unchanged: its validation (including the run-token and evidence-credential
+  checks, before any event), clustering, dedupe window, tier escalation, 100-finding cap, Ready limit,
+  `rate_limit` and notifications. The engine admits the machine to that one workstream write only while it
+  holds the grant for that source; every other workstream write stays refused to machines. See
+  [intake](docs/intake.md#pushing-findings-over-http).
+- **People-only actions.** The API admits a machine bearer only for reads, claim and check-in routes, run
+  callbacks and the findings push route; every other write is refused with 403 before the engine, and the engine refuses machine
+  contexts for every permission kind except in-scope claims, its own runs and findings pushed into a watcher
+  source its `push_findings` grant names, and for all other workstream management. A machine never answers asks, approves or sends back plans, merges, or changes owners,
   settings, sources, dispatchers or loops.
 - **Revocation.** An operator revokes or restores a machine identity at runtime with `metronome machine
   revoke|restore RUNNER` (`machine_revoked`, `machine_restored`). From the next request its bearer and the

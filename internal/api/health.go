@@ -32,6 +32,7 @@ type Service struct {
 	sources         atomic.Pointer[SourceReader]
 	skills          atomic.Pointer[SkillAdmin]
 	canceller       atomic.Pointer[DispatcherCanceller]
+	watchNotifier   atomic.Pointer[WatchNotifier]
 	cancelWait      atomic.Int64
 	reviewReads     *reviewReadStore
 	boardSessions
@@ -181,6 +182,18 @@ func (s *Service) sourceReader() SourceReader {
 
 func (s *Service) DispatcherCanceller(canceller DispatcherCanceller) {
 	s.canceller.Store(&canceller)
+}
+
+type WatchNotifier func(ctx context.Context, res flow.Result)
+
+func (s *Service) WatchNotifier(notify WatchNotifier) {
+	s.watchNotifier.Store(&notify)
+}
+
+func (s *Service) notifyWatch(ctx context.Context, res flow.Result) {
+	if notify := s.watchNotifier.Load(); notify != nil && !res.Duplicate {
+		(*notify)(context.WithoutCancel(ctx), res)
+	}
 }
 
 func (s *Service) SetDispatcherCancelWait(wait time.Duration) {

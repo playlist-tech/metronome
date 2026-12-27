@@ -145,6 +145,49 @@ example `{"fingerprint":"E1"}`. At most 100 findings are accepted per round.
   `summary`, `tier`, timestamps and `reactions`, without `details`, `evidence`, `attributes` or `component`.
   `GET /v1/board?findings=full` returns every finding in full, as the `METRONOME_ITEMS` snapshot does.
 
+#### Pushing findings over HTTP
+
+An external monitor, alert service or event-driven triage job can push findings into a watcher as they
+happen, without a watcher command polling for them. Every watcher source accepts pushed findings; there is no
+separate push setting. Configure a push-capable watcher in two steps:
+
+1. Add the watcher as above, for example `metronome source add team alerts --command REGISTRY_NAME --watch-component
+   checkout --watch-dedupe-key fingerprint --watch-owner pat`. Its command and `every` still run as
+   usual, and pushed findings and the command's findings share one set of clusters, windows and limits.
+2. Give the monitor a [machine identity](authentication.md#connect-a-remote-execution-platform) in
+   `auth.machines` whose `workstreams` include the workstream and whose `grants` include
+   `{"action": "push_findings", "sources": ["alerts"]}` naming the watcher.
+
+The monitor then posts the watcher's `{"findings":[…]}` object with its machine token as the bearer:
+
+```sh
+curl -X POST https://metronome.example.com/v1/workstreams/team/sources/alerts/findings \
+  -H "Authorization: Bearer $MACHINE_TOKEN" -H "Content-Type: application/json" \
+  -d '{"findings":[{"summary":"Checkout returns 500","tier":2,"attributes":{"fingerprint":"E1"},"evidence":["https://ci.example.com/runs/1"]}]}'
+```
+
+The workstream and source come from the path; the body carries only `findings`, in the same shape a watcher
+command prints. A pushed batch is recorded exactly as a watcher command's round is: the same finding
+validation, clustering by component and dedupe key within the window, tier escalation, 100-finding cap per
+request, Ready limit, `rate_limit` drops, the 500-finding cap per item and watcher notifications. The result
+lists the recorded `finding_recorded`, `findings_dropped` and `item_added` events and any notes, such as
+findings dropped while Ready is full. `metronome serve` sends the push's notifications to the watcher's targets
+before it responds, within the same 30-second notifier budget as a watcher round; a failed notifier is written
+to the server's error log, and a replayed request does not notify again. An `Idempotency-Key` header makes a retry with the same key replay the first result.
+
+The route fails closed and records nothing when it refuses a push:
+
+| Status | When |
+| --- | --- |
+| 401 | no bearer, an invalid, expired, wrong-audience or untrusted-subject token, or a revoked machine identity |
+| 403 | a person's token, a run token, or a machine identity without `push_findings` for this workstream and source |
+| 404 | an unknown source, or a source that is not a watcher |
+| 400 | a body with `items` or `ignored`, no `findings` array, an unknown field, more than 100 findings, or any finding that fails validation |
+
+A finding is refused, with the whole batch, when its summary, component, details or an attribute value holds
+a run token, or when an evidence link holds a run token or embeds credentials (`https://user:pass@…`). The
+check runs before anything is recorded, so a refused finding never reaches the store or the event log.
+
 #### Watcher notifications
 
 A watcher can also tell a person about a finding, through a chat tool, a paging service or any other system

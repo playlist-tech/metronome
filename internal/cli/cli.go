@@ -1150,6 +1150,7 @@ func (a *app) serve(parent context.Context) (result error) {
 	changed := stored.reconcile(eng)
 	svc.Sources(stored.readSource)
 	svc.DispatcherCanceller(stored.CancelPending)
+	svc.WatchNotifier(func(ctx context.Context, res flow.Result) { a.notifyWatch(ctx, registry, cfg.BoardURL, res) })
 	svc.Ready(eng, st)
 	loopsDone := make(chan struct{})
 	go func() {

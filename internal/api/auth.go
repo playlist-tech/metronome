@@ -273,9 +273,18 @@ func machineRoute(r *http.Request) bool {
 		case "/v1/claims", "/v1/plan/claims", "/v1/release/claims", "/v1/refine/claims", "/v1/deploy/claims", "/v1/runners/check-ins":
 			return r.URL.RawPath == ""
 		}
-		return runTokenRoute(r) != ""
+		return runTokenRoute(r) != "" || findingsPushRoute(r)
 	}
 	return false
+}
+
+func findingsPushRoute(r *http.Request) bool {
+	path, ok := strings.CutPrefix(r.URL.Path, "/v1/workstreams/")
+	if !ok || r.URL.RawPath != "" {
+		return false
+	}
+	parts := strings.Split(path, "/")
+	return len(parts) == 4 && parts[0] != "" && parts[1] == "sources" && parts[2] != "" && parts[3] == "findings"
 }
 
 func trustLocal(r *http.Request) *http.Request {

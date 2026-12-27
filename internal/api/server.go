@@ -77,6 +77,12 @@ type IntakeRequest struct {
 	Findings   *[]flow.Finding     `json:"findings,omitempty"`
 }
 
+type FindingsPushRequest struct {
+	Findings *[]flow.Finding `json:"findings"`
+	Items    json.RawMessage `json:"items,omitempty"`
+	Ignored  json.RawMessage `json:"ignored,omitempty"`
+}
+
 type WorkstreamNotifyRequest struct {
 	Targets []flow.NotifyTarget `json:"targets"`
 }
@@ -746,6 +752,33 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "intake needs an items array"}
 		}
 		return eng.IntakeSourceWithIgnored(r.Context(), c.actor, c.requestID, req.Workstream, req.Source, *req.Items, req.Ignored)
+	}))
+	mux.HandleFunc("POST /v1/workstreams/{name}/sources/{source}/findings", command(func(r *http.Request, c call, req FindingsPushRequest) (flow.Result, error) {
+		workstream, source := r.PathValue("name"), r.PathValue("source")
+		if err := eng.CheckMachineGrant(r.Context(), flow.GrantPushFindings, workstream, source); err != nil {
+			return flow.Result{}, err
+		}
+		if req.Items != nil || req.Ignored != nil {
+			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "a findings push carries findings only, without items or ignored"}
+		}
+		if req.Findings == nil {
+			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "a findings push needs a findings array"}
+		}
+		notWatcher := false
+		eng.View(func(st *flow.State) {
+			if ws := st.Workstreams[workstream]; ws != nil {
+				stored := ws.Sources[source]
+				notWatcher = stored != nil && stored.Watch == nil
+			}
+		})
+		if notWatcher {
+			return flow.Result{}, &flow.Error{Code: flow.CodeNotFound, Message: "source " + source + " is not a watcher"}
+		}
+		res, err := eng.RecordPushedFindings(r.Context(), c.actor, c.requestID, workstream, source, *req.Findings)
+		if err == nil {
+			service.notifyWatch(r.Context(), res)
+		}
+		return res, err
 	}))
 	mux.HandleFunc("GET /v1/items/{id}/rank-brief", s.rankBrief)
 	mux.HandleFunc("POST /v1/items/{id}/rank", command(func(r *http.Request, c call, req RankRequest) (flow.Result, error) {

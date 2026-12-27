@@ -117,8 +117,23 @@ func (e *Engine) checkMachine(ctx context.Context, st *State, name, kind string,
 			return nil
 		}
 		return fail(CodeForbidden, "machine identity %s can only report on runs it claimed", name)
+	case "manage":
+		if push, ok := ctx.Value(pushFindingsKey{}).(pushedFindings); ok && push.workstream == workstream {
+			return e.machineGrant(st, name, GrantPushFindings, push.workstream, push.source)
+		}
 	}
 	return fail(CodeForbidden, "a machine identity cannot act here; it can only claim work in its scope and report on its own runs")
+}
+
+type pushFindingsKey struct{}
+
+type pushedFindings struct {
+	workstream, source string
+}
+
+func (e *Engine) RecordPushedFindings(ctx context.Context, actor, requestID, workstream, source string, findings []Finding) (Result, error) {
+	ctx = context.WithValue(ctx, pushFindingsKey{}, pushedFindings{workstream: workstream, source: source})
+	return e.RecordFindings(ctx, actor, requestID, workstream, source, findings)
 }
 
 func (e *Engine) CheckMachineGrant(ctx context.Context, action, workstream, source string) error {
@@ -128,7 +143,11 @@ func (e *Engine) CheckMachineGrant(ctx context.Context, action, workstream, sour
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !machineActive(e.state, e.cfg, name) {
+	return e.machineGrant(e.state, name, action, workstream, source)
+}
+
+func (e *Engine) machineGrant(st *State, name, action, workstream, source string) error {
+	if !machineActive(st, e.cfg, name) {
 		return fail(CodeForbidden, "machine identity %s is revoked or no longer configured", name)
 	}
 	scope := e.cfg.Machines[name]
