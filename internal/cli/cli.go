@@ -428,6 +428,7 @@ type app struct {
 	terminal           func() bool
 	now                func() time.Time
 	wait               func(context.Context, time.Duration) error
+	nudgeCheck         time.Duration
 	envSecrets         []string
 	dispatchSecrets    *dispatchSecrets
 	startup            *serveStartup
@@ -916,6 +917,7 @@ func (a *app) serve(parent context.Context) (result error) {
 		nudge.TaskField, nudge.SignatureHeader, nudge.SignaturePrefix = cfg.RemoteNudge.TaskField, cfg.RemoteNudge.SignatureHeader, cfg.RemoteNudge.SignaturePrefix
 	}
 	svc.RemoteNudge(nudge)
+	a.nudgeCheck = cfg.RemoteNudge.CheckInterval()
 	if a.reviews != nil {
 		svc.Reviews(a.liveReviews(cfg))
 	}

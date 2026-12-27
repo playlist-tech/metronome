@@ -179,7 +179,7 @@ func TestDispatchPollFreshTokensAndResumedContext(t *testing.T) {
 			}
 			script := `test "$METRONOME_GITHUB_TOKEN" != opaque-invocation-secret-1 || exit 4
 if test "$METRONOME_GITHUB_TOKEN" = opaque-invocation-secret-2; then printf running; else printf succeeded; fi`
-			result := a.pollRemote(ctx, remoteTask{Task: "task", Status: []string{"sh", "-ec", script}}, base, time.Second, resumed)
+			result := a.pollRemote(ctx, remoteTask{Task: "task", Status: []string{"sh", "-ec", script}}, "", base, time.Second, resumed)
 			if !result.succeeded || posts.Load() != 3 {
 				t.Fatal("status polling failed to mint afresh", result, posts.Load())
 			}

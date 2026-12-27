@@ -18,6 +18,7 @@ import (
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/instance"
 	"github.com/jystringfellow/metronome/internal/supervise"
 )
 
@@ -155,10 +156,50 @@ type remoteOutcome struct {
 	stopped, startFailed          bool
 }
 
-func (a *app) pollRemote(ctx context.Context, task remoteTask, env []string, interval time.Duration, recorded bool) remoteOutcome {
+func (a *app) remoteNudgeInterval() time.Duration {
+	if a.nudgeCheck > 0 {
+		return a.nudgeCheck
+	}
+	return instance.DefaultRemoteNudgeCheck
+}
+
+func (a *app) takeRemoteNudge(ctx context.Context, runID string) bool {
+	read, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var nudge flow.RemoteNudge
+	return a.client.Get(read, "/v1/runs/"+escapePathSegment(runID)+"/remote-nudge", &nudge) == nil && nudge.Nudged
+}
+
+func (a *app) waitRemoteCheck(ctx context.Context, runID string, interval time.Duration, recorded bool) error {
+	check := a.remoteNudgeInterval()
+	if !recorded || runID == "" || a.client == nil || flow.DispatcherFrom(ctx) == nil || check >= interval {
+		return a.wait(ctx, interval)
+	}
+	tick, cancel := context.WithCancel(ctx)
+	defer cancel()
+	nudged := make(chan bool, 1)
+	go func() {
+		for a.wait(tick, check) == nil && tick.Err() == nil {
+			if a.takeRemoteNudge(tick, runID) {
+				nudged <- true
+				cancel()
+				return
+			}
+		}
+		nudged <- false
+	}()
+	err := a.wait(tick, interval)
+	cancel()
+	if <-nudged && ctx.Err() == nil {
+		return nil
+	}
+	return err
+}
+
+func (a *app) pollRemote(ctx context.Context, task remoteTask, runID string, env []string, interval time.Duration, recorded bool) remoteOutcome {
 	env = append(env, "METRONOME_TASK="+task.Task)
 	failures := 0
-	for a.wait(ctx, interval) == nil && ctx.Err() == nil {
+	for a.waitRemoteCheck(ctx, runID, interval, recorded) == nil && ctx.Err() == nil {
 		state, reason, err := a.remoteStatus(ctx, task, a.invocationEnv(ctx, env), recorded)
 		if ctx.Err() != nil && (!recorded || state == "" || state == "running") {
 			break
@@ -186,7 +227,7 @@ func stoppedRemote(ref string, sig syscall.Signal) remoteOutcome {
 	return remoteOutcome{code: 128 + int(sig), reason: fmt.Sprintf("stopped waiting for remote task %s: %s; cancel it on the platform if needed", ref, sig), report: true, stopped: true}
 }
 
-func (a *app) waitRemote(ctx context.Context, task remoteTask, env []string, poll time.Duration, signals <-chan os.Signal, leaseDone <-chan struct{}, recorded bool) remoteOutcome {
+func (a *app) waitRemote(ctx context.Context, task remoteTask, runID string, env []string, poll time.Duration, signals <-chan os.Signal, leaseDone <-chan struct{}, recorded bool) remoteOutcome {
 	select {
 	case <-leaseDone:
 		return remoteOutcome{}
@@ -195,7 +236,7 @@ func (a *app) waitRemote(ctx context.Context, task remoteTask, env []string, pol
 	pollCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	finished := make(chan remoteOutcome, 1)
-	go func() { finished <- a.pollRemote(pollCtx, task, env, poll, recorded) }()
+	go func() { finished <- a.pollRemote(pollCtx, task, runID, env, poll, recorded) }()
 	var outcome remoteOutcome
 	select {
 	case outcome = <-finished:
@@ -285,7 +326,7 @@ func (a *app) finishRemote(ctx context.Context, b brief, runner string, files ru
 
 func (a *app) finishRemoteTask(ctx context.Context, b brief, runner, branchPath string, env []string, poll time.Duration, signals <-chan os.Signal, task remoteTask, recorded bool, outcome remoteOutcome, monitor *leaseMonitor, result *runResult) error {
 	if task.Task != "" {
-		outcome = a.waitRemote(ctx, task, env, poll, signals, monitor.done, recorded)
+		outcome = a.waitRemote(ctx, task, b.Claim.RunID, env, poll, signals, monitor.done, recorded)
 		if a.group && outcome.platformState != "" && !strings.Contains(outcome.platformReason, "[redacted]") && (b.runToken == "" || !strings.Contains(outcome.platformReason, b.runToken)) {
 			result.remoteState, result.remoteReason = outcome.platformState, outcome.platformReason
 		}

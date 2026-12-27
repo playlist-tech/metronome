@@ -2290,8 +2290,9 @@ Pending means tracker runs are draining. Platform tasks are cancelled only throu
 
 A remote task's completion can be announced by an external system. `POST /v1/remote-tasks/nudge` is a fixed public
 route that accepts such an announcement and records that the open remote run holding that task should have its status
-checked now, instead of at the next poll. It is a hint and never a result. The server records the request and reports
-it to the dispatcher's next recoverable-runs read; a running dispatcher does not yet act on it (see **Pull-only wake**).
+checked now, instead of at the next poll. It is a hint and never a result. A completed refine, plan, execute or release
+remote run advances within a few seconds of a nudge instead of waiting out the dispatcher's `poll` interval (see
+**Early status check**).
 
 - **Task ID.** The server reads the external task ID only from the JSON body field named by `remote_nudge.task_field`
   (default `task`) and matches it against the task the run recorded with `POST /v1/runs/{id}/remote-task`. The field may
@@ -2314,20 +2315,28 @@ it to the dispatcher's next recoverable-runs read; a running dispatcher does not
   immediate check outstanding, further nudges for it record nothing, so at most one extra check is outstanding per run.
   A nudge can never record an outcome, change a claim or lease, or create or change an item.
 - **When the request clears.** The outstanding request clears when the dispatcher reads it: a
-  `GET /v1/workstreams/{name}/dispatchers/{dispatcher}/recoverable-runs` that lists the run with `nudged: true` records
-  `remote_task_nudge_delivered` for it in the same step, so the next read reports `nudged` as absent. `HEAD` on that
-  route clears nothing. After delivery, the next nudge for the same open run records a new request, so a completion
+  `GET /v1/runs/{id}/remote-nudge` that returns `{"nudged": true}`, or a
+  `GET /v1/workstreams/{name}/dispatchers/{dispatcher}/recoverable-runs` that lists the run with `nudged: true`, records
+  `remote_task_nudge_delivered` for it in the same step, so the next read reports no nudge. `HEAD` on either route
+  clears nothing. After delivery, the next nudge for the same open run records a new request, so a completion
   nudge that follows an earlier start or progress nudge is reported on the next read rather than dropped. Nothing else
   clears it; an open run never records its remote task a second time. Closing the run ends any outstanding request with
   it.
+- **Early status check.** While a dispatched remote run is open and its task is recorded, the dispatcher process
+  polling it reads `GET /v1/runs/{id}/remote-nudge` every `remote_nudge.check_every` (default `5s`, at most `1m`)
+  between status checks. That short check is independent of the dispatcher's `poll` interval and never extends it:
+  when `poll` is shorter, the dispatcher just polls. When the read reports `nudged`, the dispatcher runs the configured
+  status command at once rather than at the next `poll` tick, then resumes its normal wait. The status command stays
+  authoritative: `succeeded`, `failed` or `cancelled` is read only from its output, never from the nudge. Nudges that
+  arrive while a check is outstanding or while the status command is running coalesce into at most one follow-up
+  check. The route is local-only: only the in-process dispatcher holding the run, as the run's claimant, can read it,
+  and a read for any other run reports no nudge and changes nothing.
 - **Pull-only wake.** The server records a `remote_task_nudged` event and opens no connection to any runner. The
-  request is reported as `nudged` on the dispatcher's recoverable runs. Today `metronome dispatch --remote` reads
-  recoverable runs only once, when it starts and adopts runs, and does not act on `nudged` separately: a nudge recorded
-  while a dispatcher runs stays outstanding until the next dispatcher start, and the running dispatcher keeps its
-  normal poll. A running dispatcher that re-reads recoverable runs and checks a nudged run early is a follow-up.
+  dispatcher learns of the request only from its own read of `remote-nudge` (or of its recoverable runs when it starts
+  and adopts runs), so no inbound connection to the runner is ever needed.
 
 ```json
-{"remote_nudge": {"task_field": "job", "signature_header": "X-Signature-256", "signature_prefix": "sha256="}}
+{"remote_nudge": {"task_field": "job", "signature_header": "X-Signature-256", "signature_prefix": "sha256=", "check_every": "5s"}}
 ```
 
 ### Cancel held tasks during a pending update

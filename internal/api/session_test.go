@@ -794,7 +794,7 @@ func TestBoardSessionRequestTable(t *testing.T) {
 				switch {
 				case !allowed[pattern]:
 					message := "not available to board sessions"
-					if strings.HasSuffix(path, "/remote-task") || strings.HasSuffix(path, "/recoverable-runs") || strings.HasSuffix(path, "/dispatch-tokens") {
+					if strings.HasSuffix(path, "/remote-task") || strings.HasSuffix(path, "/remote-nudge") || strings.HasSuffix(path, "/recoverable-runs") || strings.HasSuffix(path, "/dispatch-tokens") {
 						message = "only available in-process"
 					}
 					if pattern == "POST /v1/remote-tasks/nudge" {

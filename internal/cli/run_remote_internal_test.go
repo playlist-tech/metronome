@@ -38,7 +38,7 @@ func TestRemoteTerminalResultWinsServiceCancellationOnlyWhenRecorded(t *testing.
 					return len(data), nil
 				})}
 				task := remoteTask{Task: "T1", Status: []string{"sh", "-c", `printf status-exited >&2; printf '%s\n' "$1"`, "sh", state}}
-				out := local.waitRemote(ctx, task, os.Environ(), time.Second, nil, nil, recorded)
+				out := local.waitRemote(ctx, task, "", os.Environ(), time.Second, nil, nil, recorded)
 				if !recorded && !out.stopped || recorded && (out.stopped || out.succeeded != (state == "succeeded") || out.platformState == "" && state != "succeeded") {
 					t.Fatalf("unexpected outcome: %+v", out)
 				}
@@ -60,7 +60,7 @@ func TestRemoteTerminalResultAfterLeaseLossIsSuccessOnly(t *testing.T) {
 				return len(data), nil
 			})}
 			task := remoteTask{Task: "T1", Status: []string{"sh", "-c", `printf status-exited >&2; printf '%s\n' "$1"`, "sh", state}}
-			out := local.waitRemote(t.Context(), task, os.Environ(), time.Second, nil, leaseDone, true)
+			out := local.waitRemote(t.Context(), task, "", os.Environ(), time.Second, nil, leaseDone, true)
 			if out.succeeded != (state == "succeeded") || out.report || out.stopped {
 				t.Fatalf("unexpected lease-loss outcome: %+v", out)
 			}

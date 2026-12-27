@@ -55,3 +55,29 @@ func (e *Engine) NudgeRemoteTask(ctx context.Context, task string) (Result, erro
 	}
 	return e.commit(ctx, d)
 }
+
+type RemoteNudge struct {
+	Nudged bool `json:"nudged"`
+}
+
+// TakeRemoteNudge reports whether the open remote run the dispatcher and actor hold has an outstanding
+// nudge. With take set it also delivers it under the same lock, recording remote_task_nudge_delivered so a
+// later nudge records a new request. A run the caller does not hold reports no nudge and changes nothing.
+func (e *Engine) TakeRemoteNudge(ctx context.Context, ref DispatcherRef, actor, runID string, take bool) (RemoteNudge, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	run := e.state.Runs[runID]
+	if run == nil || run.Closed || run.RemoteTask == "" || run.Dispatcher == nil || *run.Dispatcher != ref || run.Claimant != actor ||
+		!e.state.currentDispatcher(ref) || !run.RemoteNudged {
+		return RemoteNudge{}, nil
+	}
+	if !take {
+		return RemoteNudge{Nudged: true}, nil
+	}
+	d := e.newDecider(e.clock(), SystemActor, "")
+	d.emit(EvRemoteTaskNudgeDelivered, remoteTaskNudgeDelivered{RunID: runID})
+	if _, err := e.commit(ctx, d); err != nil {
+		return RemoteNudge{}, err
+	}
+	return RemoteNudge{Nudged: true}, nil
+}

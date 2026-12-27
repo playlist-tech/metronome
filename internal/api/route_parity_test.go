@@ -220,6 +220,7 @@ func routeParityTable() []routeParity {
 		{pattern: "POST /v1/remote-tasks/nudge", group: groupHMAC, reason: "public route authenticated only by an HMAC-SHA256 signature over the raw body with a shared secret from the secret store; it is neither local-only, a run-token route nor a person route, and it only asks for another coalesced status check"},
 		inLoop("POST /v1/runs/{id}/dispatch-tokens", whyLocal),
 		inLoop("POST /v1/runs/{id}/remote-task", whyLocal),
+		inLoop("GET /v1/runs/{id}/remote-nudge", whyLocal),
 		inLoop("GET "+ws+"/dispatchers/{dispatcher}/recoverable-runs", whyLocal),
 		cliOnly("POST /v1/machines/{runner}/revoke", "machine revoke", whyMachineAdmin),
 		cliOnly("POST /v1/machines/{runner}/restore", "machine restore", whyMachineAdmin),
