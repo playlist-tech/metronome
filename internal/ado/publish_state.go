@@ -456,7 +456,9 @@ func (s *publishState) omit(i mirrorIssue) {
 			}
 			return
 		}
-		entry.CreateHold = entry.CreateHold || prior.CreateHold
+		if exists {
+			entry.CreateHold = mergedCreateHold(i.Code, entry.CreateHold, prior.CreateHold)
+		}
 		entry.Count = prior.Count + 1
 		entry.Completing = prior.Completing
 		if i.Code == "completion_unresolved" {

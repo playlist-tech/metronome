@@ -182,3 +182,33 @@ func TestMirrorPersistentCreateNotFoundCannotWedgeRound(t *testing.T) {
 		t.Fatal(stuckPosts, s)
 	}
 }
+
+func TestCreateConfigTerminalOverridesScopeCreateHold(t *testing.T) {
+	first, second := workFor(mirrorRecord(1, 1, "slice_created")), workFor(mirrorRecord(1, 2, "slice_created"))
+	scope := "scope:" + issueDigest(first.Ref+"/0") + "/create_config"
+	for _, order := range []string{"hold-then-terminal", "terminal-then-hold", "hold-then-hold"} {
+		t.Run(order, func(t *testing.T) {
+			o := mirrorOptions(t)
+			s := mirrorState(t, o)
+			s.initMirror(o)
+			for i := 0; i < mirrorIssueCap+256; i++ {
+				s.issue(workFor(mirrorRecord(1, i+10, "slice_created")), "create_failed", nil)
+			}
+			switch order {
+			case "hold-then-terminal":
+				s.createHoldIssue(first, "create_config", nil)
+				s.issue(second, "create_config", nil)
+			case "terminal-then-hold":
+				s.issue(first, "create_config", nil)
+				s.createHoldIssue(second, "create_config", nil)
+			default:
+				s.createHoldIssue(first, "create_config", nil)
+				s.createHoldIssue(second, "create_config", nil)
+			}
+			entry, ok := s.MetronomeHealth.Omitted[scope]
+			if !ok || entry.Count != 2 || entry.CreateHold != (order == "hold-then-hold") {
+				t.Fatal(order, entry, ok)
+			}
+		})
+	}
+}
