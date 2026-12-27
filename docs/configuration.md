@@ -1394,7 +1394,7 @@ call is `az devops invoke --org ORG --area wit --resource RESOURCE --route-param
 
 | Purpose | Resource | Method | Request reached |
 | --- | --- | --- | --- |
-| Create a work item | `workitems` with `type=$TYPE` | POST | `{project}/_apis/wit/workItems/$TYPE` |
+| Create a work item | `workitems` with `type=TYPE` | POST | `{project}/_apis/wit/workItems/$TYPE` |
 | Update a work item | `workitems` with `id=N type=/../N` | PATCH, JSON Patch with a leading `test /rev` | `{project}/_apis/wit/workItems/N` |
 | Read one work item with relations | `workitems` with `id=N type=/../N`, `$expand=relations` | GET | `{project}/_apis/wit/workItems/N?$expand=relations` |
 | Batch read | `workitemsbatch` | POST | `{project}/_apis/wit/workitemsbatch` |
