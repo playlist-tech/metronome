@@ -27,6 +27,7 @@ type slicePublisher struct {
 	hold          bool
 	counts        map[string]int
 	failed        map[string]bool
+	createCounted bool
 	preflightDone bool
 	preflightCode string
 	rejectedLinks map[string]bool
@@ -184,6 +185,7 @@ func (az AZ) publishSlices(ctx context.Context, o PublishOptions, state publishS
 		return err
 	}
 	p.state.initMirror(o)
+	p.state.clearStaleCreateHold()
 	if o.RoundID != "" {
 		p.counts = p.state.Round.Counts
 		p.hold = p.state.Round.Hold
@@ -777,14 +779,24 @@ func (p *slicePublisher) apply(w sliceWork) error {
 				code = "create_forbidden"
 			} else if exit.StatusCode == 429 {
 				code = "create_rate_limited"
+			} else if exit.StatusCode == 404 {
+				code = "create_config"
 			}
-			if code != "create_failed" {
-				p.holdRound()
+			if code == "create_config" {
+				if p.failed == nil {
+					p.failed = map[string]bool{}
+				}
+				p.failed[key] = true
+				if p.createHoldExhausted() {
+					p.terminal(w, code)
+					return nil
+				}
 			}
 			if code == "create_failed" {
 				p.terminal(w, code)
 				return nil
 			}
+			p.holdRound()
 			p.state.createHoldIssue(w, code, p.notes)
 			return p.deferWork(w)
 		}
@@ -806,6 +818,7 @@ func (p *slicePublisher) apply(w sliceWork) error {
 	p.state.clearIssue("", "create_forbidden")
 	p.state.clearIssue("", "create_rate_limited")
 	p.state.clearIssue("", "create_auth_required")
+	p.state.clearCreateHolds("create_config")
 	p.state.bind(w)
 	p.state.Pending[key] = w
 	if err := p.commit(); err != nil {
@@ -924,7 +937,7 @@ func (p *slicePublisher) updateItemAttempt(w sliceWork, item WorkItem, retry boo
 	p.state.clearIssue(w.key(), "marker_elsewhere")
 	p.state.clearIssue(w.key(), "ambiguous_marker")
 	p.state.clearIssue(w.key(), "create_failed")
-	p.state.clearIssue(w.key(), "create_config")
+	p.state.clearRejection(w.key(), "create_config")
 	p.state.clearIssue(w.key(), "preflight_failed")
 	p.state.clearIssue(w.key(), "child_update_failed")
 	p.state.clearIssue(w.key(), "child_missing")
@@ -1333,6 +1346,33 @@ func (p *slicePublisher) exhausted(w sliceWork) bool {
 		return p.o.now().Sub(time.Unix(w.Since, 0)) >= p.o.retry().CreateMinAge
 	}
 	return true
+}
+
+// createHoldExhausted records a create-route 404 against the round hold and
+// reports whether the hold has ended. The hold ends only once BOTH the per-round
+// failure count has reached the retry limit AND one --create-min-age has passed
+// since the hold began; neither bound alone ends it, matching exhausted() and the
+// rule that a create never gives up before --create-min-age. Both bounds are
+// shared by every slice, so all stuck slices stop together and a slice that first
+// sees a 404 after the hold has ended fails at once.
+func (p *slicePublisher) createHoldExhausted() bool {
+	p.state.initMirror(p.o)
+	h := p.state.MetronomeHealth
+	now := p.o.now()
+	if h.CreateHoldSince == 0 {
+		h.CreateHoldSince = now.Unix()
+	}
+	round := ""
+	if p.o.RoundID != "" {
+		round = issueDigest(p.o.RoundID)
+	}
+	limit := p.o.retry().Create
+	if h.CreateHoldFailures == 0 || (round == "" && !p.createCounted) || (round != "" && h.CreateHoldRound != round) {
+		h.CreateHoldFailures = min(h.CreateHoldFailures+1, max(limit, 1))
+		h.CreateHoldRound = round
+		p.createCounted = true
+	}
+	return h.CreateHoldFailures >= limit && now.Sub(time.Unix(h.CreateHoldSince, 0)) >= p.o.retry().CreateMinAge
 }
 
 func ageFloored(w sliceWork) bool { return retryType(w) == "create" || uncertainCreate(w) }

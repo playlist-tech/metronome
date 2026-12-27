@@ -36,7 +36,7 @@ func ValidateBoardURL(value string) error {
 }
 
 func (az AZ) CreateWorkItem(ctx context.Context, org, project, itemType string, ops []patchOp) (WorkItem, error) {
-	data, err := az.invoke(ctx, org, project, "workitems", []string{"type=$" + itemType}, nil, "POST", "application/json-patch+json", ops)
+	data, err := az.invoke(ctx, org, project, "workitems", []string{"type=" + itemType}, nil, "POST", "application/json-patch+json", ops)
 	if err != nil {
 		return WorkItem{}, err
 	}

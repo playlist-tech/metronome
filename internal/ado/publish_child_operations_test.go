@@ -16,7 +16,7 @@ import (
 )
 
 func TestMirrorPermanentCreateFailuresNeverQueue(t *testing.T) {
-	for _, status := range []int{400, 404} {
+	for _, status := range []int{400} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			m := newMirrorServer(t)
 			o := mirrorOptions(t)
@@ -46,6 +46,56 @@ func TestMirrorPermanentCreateFailuresNeverQueue(t *testing.T) {
 				t.Fatal(m.items[12])
 			}
 		})
+	}
+}
+
+func TestMirrorCreateRouteNotFoundHoldsRoundAsCreateConfig(t *testing.T) {
+	m := newMirrorServer(t)
+	o := createHoldOptions(t)
+	o.RoundID = "one"
+	m.hold = 404
+	a, b := mirrorRecord(1, 1, "slice_created"), mirrorRecord(2, 2, "slice_created")
+	s := runMirror(t, m, o, a, b)
+	key := workFor(a).key()
+	issue := slices.IndexFunc(s.MetronomeHealth.Issues, func(i mirrorIssue) bool { return i.Key == key && i.Code == "create_config" })
+	if m.posts != 1 || len(s.Pending) != 2 || !s.Pending[key].Attempted || !s.Round.Hold || issue < 0 || !s.MetronomeHealth.Issues[issue].CreateHold {
+		t.Fatal(s, m.posts)
+	}
+	if hasMirrorIssue(s, key, "create_failed") || s.rejectedCreate(workFor(a)) || s.Failure != "" {
+		t.Fatal("create route 404 recorded a terminal rejection", s.MetronomeHealth)
+	}
+	before := m.calls
+	s = runMirror(t, m, o)
+	if m.calls != before || len(s.Pending) != 2 || !hasMirrorIssue(s, key, "create_config") {
+		t.Fatal("held round retried", s, m.calls, before)
+	}
+	m.hold = 0
+	o.RoundID = "two"
+	s = runMirror(t, m, o)
+	if m.posts != 3 || len(s.Pending) != 0 || len(s.Slices) != 2 || hasMirrorIssue(s, key, "create_config") || s.Round.Hold {
+		t.Fatal(s, m.posts)
+	}
+}
+
+func TestMirrorCreateRouteNotFoundBackPressureDrains(t *testing.T) {
+	m := newMirrorServer(t)
+	o := createHoldOptions(t)
+	o.MaxChildrenPerItem = 1000
+	m.hold = 404
+	var records []flow.Transition
+	for i := 1; i <= 330; i++ {
+		records = append(records, mirrorRecord(int64(i), i, "slice_created"))
+	}
+	_, _, err := publishRound(t, m.az(), o, mirrorInput(records...))
+	s := mirrorState(t, o)
+	if err == nil || s.Failure != "queue_full" || s.Seq != mirrorOperationCap || len(s.Pending) != mirrorOperationCap || m.posts != 1 {
+		t.Fatal(err, s.Failure, s.Seq, len(s.Pending), m.posts)
+	}
+	m.hold = 0
+	o.RoundID = "two"
+	s = runMirror(t, m, o, records[mirrorOperationCap:]...)
+	if s.Failure != "" || s.Seq != 330 || len(s.Pending)+len(s.Ambiguous) != 0 || len(s.Slices) != 330 || hasMirrorIssue(s, workFor(records[0]).key(), "create_config") {
+		t.Fatal(s.Failure, s.Seq, len(s.Pending), len(s.Slices), s.MetronomeHealth)
 	}
 }
 
@@ -112,10 +162,10 @@ func TestMirrorCreateMetadataPreflight(t *testing.T) {
 }
 
 func TestMirrorHoldAndDrainOncePerRound(t *testing.T) {
-	for _, status := range []int{403, 429} {
+	for _, status := range []int{403, 404, 429} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			m := newMirrorServer(t)
-			o := mirrorOptions(t)
+			o := createHoldOptions(t)
 			o.RoundID = "one"
 			m.hold = status
 			queries := 0

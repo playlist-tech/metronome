@@ -375,3 +375,24 @@ func TestAZPreHTTPClassification(t *testing.T) {
 		}
 	})
 }
+
+func TestAZCreateWorkItemPinsRouteParameters(t *testing.T) {
+	const org = "https://dev.azure.com/example"
+	suffix := []string{"--api-version", "7.1", "--detect", "false", "--output", "json", "--debug"}
+	calls := 0
+	az := AZ{Run: func(_ context.Context, args ...string) ([]byte, error) {
+		calls++
+		file := args[slices.Index(args, "--in-file")+1]
+		want := append([]string{"devops", "invoke", "--org", org, "--area", "wit", "--resource", "workitems",
+			"--route-parameters", "project=acme", "type=Task", "--http-method", "POST", "--in-file", file,
+			"--media-type", "application/json-patch+json"}, suffix...)
+		if !slices.Equal(args, want) {
+			t.Fatal(args, want)
+		}
+		return []byte(typedFixtureItem(101, 1, "New", "", "Task")), nil
+	}}
+	item, err := az.CreateWorkItem(t.Context(), org, "acme", "Task", []patchOp{{"add", "/fields/System.Title", "Child"}})
+	if err != nil || item.ID != 101 || calls != 1 {
+		t.Fatal(item, err, calls)
+	}
+}

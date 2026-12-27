@@ -6,10 +6,10 @@ import (
 )
 
 func TestMirrorCreateHoldSurvivesMarkerRecovery(t *testing.T) {
-	for _, status := range []int{403, 429} {
+	for _, status := range []int{403, 404, 429} {
 		for _, overflow := range []bool{false, true} {
 			t.Run(fmt.Sprint(status, "/overflow=", overflow), func(t *testing.T) {
-				m, o := newMirrorServer(t), mirrorOptions(t)
+				m, o := newMirrorServer(t), createHoldOptions(t)
 				r := mirrorRecord(1, 1, "slice_created")
 				if overflow {
 					s := mirrorState(t, o)
@@ -26,7 +26,7 @@ func TestMirrorCreateHoldSurvivesMarkerRecovery(t *testing.T) {
 				other := mirrorOptions(t)
 				runMirror(t, m, other, r)
 				s := runMirror(t, m, o)
-				code := map[int]string{403: "create_forbidden", 429: "create_rate_limited"}[status]
+				code := map[int]string{403: "create_forbidden", 404: "create_config", 429: "create_rate_limited"}[status]
 				assertHold := func(s publishState) {
 					t.Helper()
 					if !hasMirrorIssue(s, workFor(r).key(), code) {

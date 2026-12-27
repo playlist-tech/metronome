@@ -149,7 +149,7 @@ func (m *mirrorServer) run(_ context.Context, args ...string) ([]byte, error) {
 		}
 		if method == "POST" {
 			m.posts++
-			if !slices.Contains(args, "type=$"+m.childType) || arg("--media-type") != "application/json-patch+json" {
+			if !slices.Contains(args, "type="+m.childType) || arg("--media-type") != "application/json-patch+json" {
 				m.t.Fatal(args)
 			}
 			if m.hold != 0 {
@@ -467,10 +467,10 @@ func TestMirrorCapsCoalescingAndCancelBeforeDrain(t *testing.T) {
 	}
 }
 func TestMirrorHoldCoalescesAndPersistsHealth(t *testing.T) {
-	for _, status := range []int{403, 429} {
+	for _, status := range []int{403, 404, 429} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			m := newMirrorServer(t)
-			o := mirrorOptions(t)
+			o := createHoldOptions(t)
 			m.hold = status
 			a, b := mirrorRecord(1, 1, "slice_created"), mirrorRecord(2, 2, "slice_created")
 			claim := mirrorRecord(3, 2, "claimed")
