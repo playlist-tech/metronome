@@ -532,11 +532,77 @@ func TestAdvisorAdvanceRefusals(t *testing.T) {
 // The golden fixture pins the batch the host writes to an advisor's stdin and a reply it accepts, so an advisor
 // can be built and tested against the format without a server. Regenerate the batch with
 // METRONOME_UPDATE_GOLDEN=1 go test ./internal/flow -run TestAdvisorGoldenSchema.
-func TestAdvisorGoldenSchema(t *testing.T) {
+// goldenAdvisorHarness builds one workstream in which every context part, related item and ref an advisor batch can
+// carry is present on at least one open ask, so the golden batch pins the shape of a present part and not only of a
+// missing one.
+func goldenAdvisorHarness(t *testing.T) *harness {
+	t.Helper()
 	h := advisorHarness(t)
+	h.ok(h.eng.SetReleaseSettings(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialReleaseSettings{Deploy: new(true)}))
 	h.addAdvisor(nil)
-	h.planApprovalAsk()
-	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which database?", "pat"))
+	items := []flow.BacklogItem{
+		{Ref: "ACME-1", Title: "item 1", Owner: "pat", PredictedTier: intp(2)},
+		{Ref: "ACME-2", Title: "item 2", Owner: "pat", PredictedTier: intp(2), Intent: "Let people export their records.",
+			Details: "Exports run nightly and must finish before the morning report.", Criteria: []string{"records are exported"},
+			Labels: []string{"export"}, After: []string{"ACME-1"}},
+	}
+	for i := 3; i <= 5; i++ {
+		items = append(items, flow.BacklogItem{Ref: "ACME-" + strconv.Itoa(i), Title: "item " + strconv.Itoa(i), Owner: "pat", PredictedTier: intp(2)})
+	}
+	h.intake(items...)
+	return h
+}
+
+func (h *harness) goldenAsks() {
+	h.t.Helper()
+	item := func(id string) flow.Subject { return flow.Subject{Kind: flow.SubjectItem, ID: id} }
+	// I1 is merged and deploying, so it carries a pull request and a deploy ref.
+	h.ok(h.eng.StartPlan(ctx(), "pat", "", "", "I1"))
+	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I1", []flow.SliceSpec{{Title: "Export", Repo: "acme/app", Approvers: []string{"rev"}}}, "approver"))
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I1", intp(2)))
+	h.ok(h.eng.PRMerged(ctx(), "github", "", h.claimAndApprove(), "abc1234"))
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", item("I1"), flow.AskAnswer, "Which rollout order?", "pat"))
+	// I2 was sent back once before its two-slice plan was approved, depends on I1 and waits on purpose.
+	h.ok(h.eng.StartPlan(ctx(), "pat", "", "", "I2"))
+	specs := []flow.SliceSpec{
+		{Title: "Export", Repo: "acme/app", Criteria: []string{"records are exported"}, Notes: "keep the nightly window", Approvers: []string{"rev"}},
+		{Title: "Guide", Repo: "acme/docs", Criteria: []string{"usage is documented"}},
+	}
+	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I2", specs[:1], "approver"))
+	h.ok(h.eng.SendBackPlan(ctx(), "pat", "", "I2", "Split the guide into its own slice."))
+	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I2", specs, "approver"))
+	h.ok(h.eng.ApprovePlan(ctx(), "pat", "", "I2", intp(2)))
+	h.ok(h.eng.SetIntentionalWait(ctx(), "pat", "", item("I2"), "Waiting for the export schema review", h.clock.Now().Add(24*time.Hour)))
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", item("I2"), flow.AskAnswer, "Which database?", "pat"))
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectSlice, ID: "I2.2"}, flow.AskAnswer, "Which format should the guide show?", "pat"))
+	// I3's criteria are longer than a part may be, so the criteria part is cut.
+	h.approvedItem("I3", 1)
+	var criteria []string
+	for i := range 40 {
+		criteria = append(criteria, strings.Repeat("the export keeps every row ", 10)+strconv.Itoa(i))
+	}
+	revision := h.item("I3").CriteriaRevision
+	h.ok(h.eng.ReviseCriteria(ctx(), "pat", "", flow.ReviseCriteriaRequest{Target: item("I3"), Criteria: criteria, Reason: "clarify", Revision: &revision}))
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", item("I3"), flow.AskAnswer, "Which compression?", "pat"))
+	// I4 has a plan approval ask.
+	h.ok(h.eng.StartPlan(ctx(), "pat", "", "", "I4"))
+	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I4", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, ""))
+	// I5 has an amend approval ask: its plan was approved and a planner proposed an amendment.
+	h.ok(h.eng.StartPlan(ctx(), "planner", "", "", "I5"))
+	h.ok(h.eng.ProposePlanWithDecisions(ctx(), "planner", "", "I5", amendSpecs, exampleDecisions(), ""))
+	approved := h.item("I5").ProposalRevision
+	h.ok(h.eng.ApprovePlanDecisions(ctx(), "pat", "", "I5", nil, &approved, amendAnswer(2, "JSON")))
+	result := h.ok(h.eng.ClaimPlan(flow.WithAuth(ctx(), "https://example.com", "planner"), "planner", "", "laptop", "", "I5"))
+	claim, ok := flow.PlanClaimFrom(result)
+	if !ok || claim.ItemID != "I5" {
+		h.t.Fatal(claim, result)
+	}
+	h.ok(h.eng.ProposePlanForRun(amendToken(h, result), "planner", "", claim.RunID, "I5", amendPatch()))
+}
+
+func TestAdvisorGoldenSchema(t *testing.T) {
+	h := goldenAdvisorHarness(t)
+	h.goldenAsks()
 	batch := h.advisorBatch()
 	got, err := json.MarshalIndent(batch, "", "  ")
 	if err != nil {
@@ -556,6 +622,22 @@ func TestAdvisorGoldenSchema(t *testing.T) {
 	if !bytes.Equal(got, want) {
 		t.Fatalf("advisor batch schema changed; bump schema_version if it is incompatible and regenerate %s:\n%s", path, got)
 	}
+	// The plan ask and the amend ask differ in the id of the part that carries what they decide, not only its label.
+	byFlag := map[string]flow.AdvisorAsk{}
+	for _, ask := range batch.Asks {
+		byFlag[ask.FlagID] = ask
+	}
+	planPart, amendPart := advisorPart(t, byFlag["F9"], flow.AdvisorPartProposal), advisorPart(t, byFlag["F11"], flow.AdvisorPartAmendment)
+	if planPart.ID == amendPart.ID || planPart.Missing || amendPart.Missing {
+		t.Fatalf("plan part %+v and amendment part %+v", planPart, amendPart)
+	}
+	for flag, absent := range map[string]string{"F9": flow.AdvisorPartAmendment, "F11": flow.AdvisorPartProposal} {
+		for _, part := range byFlag[flag].Context {
+			if part.ID == absent {
+				t.Fatalf("ask %s carries a %s part: %+v", flag, absent, part)
+			}
+		}
+	}
 	reply, err := os.ReadFile(filepath.Join("testdata", "advisor", "reply.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -565,17 +647,18 @@ func TestAdvisorGoldenSchema(t *testing.T) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(reply))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&parsed); err != nil || len(parsed.Recommendations) != 2 {
+	if err := dec.Decode(&parsed); err != nil || len(parsed.Recommendations) != 3 {
 		t.Fatal(parsed, err)
 	}
 	for i, rec := range parsed.Recommendations {
 		if err := rec.Check(); err != nil {
 			t.Fatal(i, err)
 		}
-		if rec.FlagID != batch.Asks[i].FlagID || rec.Token != batch.Asks[i].Token {
+		ask := byFlag[rec.FlagID]
+		if ask.Token == "" || rec.Token != ask.Token {
 			t.Fatalf("golden reply %d does not echo the golden batch: %+v", i, rec)
 		}
-		h.ok(h.attachAdvice(batch.Asks[i], func(r *flow.AdvisorReply) { *r = rec }))
+		h.ok(h.attachAdvice(ask, func(r *flow.AdvisorReply) { *r = rec }))
 	}
 }
 
@@ -735,7 +818,12 @@ func TestAdvisorAmendApprovalAskCarriesTheAmendment(t *testing.T) {
 	if ask == nil {
 		t.Fatalf("the amend approval ask %s was not offered", it.Amend.Flag)
 	}
-	part := advisorPart(t, *ask, "proposal")
+	part := advisorPart(t, *ask, flow.AdvisorPartAmendment)
+	for _, other := range ask.Context {
+		if other.ID == flow.AdvisorPartProposal {
+			t.Fatalf("an amend ask carries a %s part: %+v", other.ID, other)
+		}
+	}
 	if part.Missing || part.Label != "Proposed amendment" || ask.ProposalSeq == 0 {
 		t.Fatalf("amend proposal part: %+v (proposal_seq %d)", part, ask.ProposalSeq)
 	}

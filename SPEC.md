@@ -5935,12 +5935,15 @@ exactly as before.
   token. The batch goes on its stdin only. It cannot answer an ask, approve or send back a plan, or write anything.
 - **Input.** `schema_version` 1, `workstream`, `advisor`, `as_of`, `as_of_seq`, the reply `limits`, and per ask its
   flag, kind, subject, item and slice, question, `choices` (exactly the set the host accepts for the ask at that
-  moment, ids and labels; an empty list for free text), the opaque `token` and `delivery` count, an opaque `owner` id
-  (a SHA-256 over the workstream and the owner), the raise, owner-change, criteria and proposal sequences and times,
+  moment, ids and labels; an empty list for free text), the opaque `token` and `delivery` count, a pseudonymous `owner` id
+  (an unkeyed SHA-256 digest of the workstream and the owner: stable, and it hides the owner's name from a reader of
+  the batch, but anyone who can guess the owner can recompute it and confirm the guess, so it is pseudonymous within a
+  private batch and not anonymous), the raise, owner-change, criteria and proposal sequences and times,
   labelled context parts with `missing` and `truncated` markers, related items and pull request and deploy refs. For
-  a plan approval ask the `proposal` part is the proposed plan's slices; for an amend approval ask it is the
-  amendment: the affected slice positions, the changed decision answers, the replacement slices and the reason an
-  earlier round was sent back. A part over 8 KiB is cut, not emptied: it carries its first 8 KiB as `text` (for a
+  a plan approval ask the `proposal` part is the proposed plan's slices; an amend approval ask has no `proposal`
+  part but an `amendment` part with its own id, never told apart by label text, holding the affected slice
+  positions, the changed decision answers, the replacement slices and the reason an earlier round was sent back. An
+  ask has at most one of the two, and the token covers the part id, so a change between them offers the ask again. A part over 8 KiB is cut, not emptied: it carries its first 8 KiB as `text` (for a
   data part, the start of its JSON encoding) with `truncated: true`, and the token covers the whole part, so an edit
   past the cut still offers the ask again.
 - **Output.** `{"recommendations":[...]}` of at most 1 MiB; each entry is the flag id, the echoed token, exactly one

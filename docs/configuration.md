@@ -1915,17 +1915,20 @@ reply: `max_reply_bytes`, `max_reason_runes`, `max_answer_runes`, `max_missing_f
   handed over (`recheck` is `true` when it was handed over again only because `recheck` elapsed);
 - `choices`, the fixed choices the host would accept for the ask at that moment, each with an `id` and a `label`,
   and an empty list for a free-text ask; the field is always present, so a missing field means an unknown format;
-- `owner`, an opaque, stable id (`o_` and 24 hex digits of a SHA-256 over the workstream and the owner), never the
-  owner's identity, and `owner_seq`, the sequence of the last event that moved the ask to a different owner;
+- `owner`, a pseudonymous, stable id (`o_` and 24 hex digits of an unkeyed SHA-256 digest of the workstream and the
+  owner), never the owner's name. It is pseudonymous within a private batch, not anonymous: anyone who can guess the
+  owner can compute the digest and confirm the guess, so keep the batch private. `owner_seq` is the sequence of the last event that moved the ask to a different
+  owner;
 - `raised_seq` and `raised_at`, `criteria_revision` and `criteria_revised_at`, and for a plan or amend approval ask
   `proposal_seq` and `proposal_at`, so advice can be joined to its decision in the event log later;
-- `context`, labelled parts (`item`, `details`, `criteria`, `slice`, `proposal`, `send_backs`, `wait`), each with an
-  `id`, a `label` and `text` or `data`, `missing: true` when the ask has nothing for it, or `truncated: true` when it
-  was larger than 8 KiB, in which case it carries its first 8 KiB as `text` (for a data part, the start of its JSON
+- `context`, labelled parts (`item`, `details`, `criteria`, `slice`, `proposal`, `amendment`, `send_backs`, `wait`),
+  each with an `id`, a `label` and `text` or `data`, `missing: true` when the ask has nothing for it, or
+  `truncated: true` when it was larger than 8 KiB, in which case it carries its first 8 KiB as `text` (for a data part, the start of its JSON
   encoding, which is not itself valid JSON); the token covers the whole part, so an edit past the cut still offers
-  the ask again. For a plan approval ask `proposal` holds the proposed slices; for an amend approval ask it holds the
-  amendment (`affected` slice positions, changed decision answers as `changes`, replacement slices as `patch`, and
-  the `reason` an earlier round was sent back, if any). People are never named, only counted (approvers);
+  the ask again. For a plan approval ask `proposal` holds the proposed slices; an amend approval ask has an
+  `amendment` part instead (a different id, not just a different label), which holds the amendment (`affected` slice
+  positions, changed decision answers as `changes`, replacement slices as `patch`, and the `reason` an earlier round
+  was sent back, if any). People are never named, only counted (approvers);
 - `related`, the items it depends on, and `refs`: the item reference, each slice's pull request (repository, number,
   head and merge SHA) and the deploy state.
 

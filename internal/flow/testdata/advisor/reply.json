@@ -1,20 +1,27 @@
 {
   "recommendations": [
     {
-      "flag_id": "F1",
-      "token": "v1.289c786481bd3078187f2506f6efa55e",
+      "flag_id": "F9",
+      "token": "v1.d125924d36b434bf85a48fa245ac6751",
       "choice": "approve",
       "confidence": "high",
       "reason": "The single slice covers the item and names its repository and approver.",
       "integrity": "{\"advisor\":\"example-advisor\",\"inputs\":[\"item\",\"proposal\"]}"
     },
     {
-      "flag_id": "F2",
-      "token": "v1.03e22d2067c11ca8f0d90afcb2493d3c",
+      "flag_id": "F5",
+      "token": "v1.8eca22a2d595cbae0f05a7e8cfdfb7fc",
+      "answer": "postgres",
+      "confidence": "medium",
+      "reason": "The item's details name a nightly export that needs transactional writes."
+    },
+    {
+      "flag_id": "F8",
+      "token": "v1.0d54a61aa7f76f022f1e349a0484d5bc",
       "abstain": true,
       "missing_facts": ["expected row count"],
       "confidence": "low",
-      "reason": "The item does not say how much data it stores."
+      "reason": "The criteria are cut short and do not say how much data the export holds."
     }
   ]
 }

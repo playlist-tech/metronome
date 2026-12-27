@@ -333,6 +333,13 @@ type AdvisorChoice struct {
 	Label string `json:"label"`
 }
 
+// The ids of the context part that carries what an approval ask decides: the proposed plan's slices, or an
+// amendment to an approved plan. An ask has at most one of them.
+const (
+	AdvisorPartProposal  = "proposal"
+	AdvisorPartAmendment = "amendment"
+)
+
 // AdvisorPart is one labelled piece of an ask's context. Missing marks a part the ask has nothing for; Truncated
 // marks one cut to the part limit, which carries the start of its content as Text (for a data part, the start of
 // its JSON encoding).
@@ -418,7 +425,8 @@ var AdvisorConfidences = []string{"high", "medium", "low"}
 
 // AdvisorOwnerID is the opaque, stable id an advisor batch gives an ask's owner in place of their identity. It is a
 // SHA-256 over a fixed prefix, the workstream and the owner, so it is stable across runs and the host can tell an
-// owner change from the id alone; it is pseudonymous, not secret.
+// owner change from the id alone. It is pseudonymous, not anonymous and not secret: the digest is unkeyed, so anyone
+// who can guess the owner can recompute it and confirm the guess.
 func AdvisorOwnerID(workstream, owner string) string {
 	sum := sha256.Sum256([]byte("metronome advisor owner\x00" + workstream + "\x00" + owner))
 	return "o_" + hex.EncodeToString(sum[:12])
@@ -534,7 +542,7 @@ type advisorProposalSlice struct {
 	Release   bool     `json:"release,omitempty"`
 }
 
-// advisorAmendment is the proposal part of an amend approval ask: the slice positions the amendment replaces, the
+// advisorAmendment is the amendment part of an amend approval ask: the slice positions the amendment replaces, the
 // decision answers that changed, the replacement slices and the reason an earlier round of it was sent back, if any.
 type advisorAmendment struct {
 	Affected []int                  `json:"affected,omitempty"`
@@ -546,7 +554,8 @@ type advisorAmendment struct {
 func advisorProposalSlices(specs []SliceSpec) []advisorProposalSlice {
 	var planned []advisorProposalSlice
 	for _, spec := range specs {
-		planned = append(planned, advisorProposalSlice{Title: spec.Title, Repo: spec.Repo, Criteria: spec.Criteria, Approvers: len(spec.Approvers), Notes: spec.Notes, After: spec.After, Release: spec.Release})
+		// Criteria is always an array, never null, so an adapter need not tell a missing list from an empty one.
+		planned = append(planned, advisorProposalSlice{Title: spec.Title, Repo: spec.Repo, Criteria: append([]string{}, spec.Criteria...), Approvers: len(spec.Approvers), Notes: spec.Notes, After: spec.After, Release: spec.Release})
 	}
 	return planned
 }
@@ -596,12 +605,13 @@ func (s *State) advisorAsk(workstream string, f *Flag) AdvisorAsk {
 	if it != nil && s.approvalAskItem(f) != nil {
 		if it.Amend != nil && it.Amend.Flag == f.ID {
 			// An amend approval ask decides the amendment, not the plan: it.Proposal is empty once a plan is approved.
+			// The amendment has its own part id, so a reader tells the two apart by the id and not by the label.
 			amend := advisorAmendment{Affected: it.Amend.Affected, Changes: it.Amend.Changes, Patch: advisorProposalSlices(it.Amend.Patch), Reason: it.Amend.Reason}
-			ask.Context = append(ask.Context, advisorDataPart("proposal", "Proposed amendment", amend,
+			ask.Context = append(ask.Context, advisorDataPart(AdvisorPartAmendment, "Proposed amendment", amend,
 				len(amend.Affected) > 0 || len(amend.Changes) > 0 || len(amend.Patch) > 0 || amend.Reason != ""))
 		} else {
 			planned := advisorProposalSlices(it.Proposal)
-			ask.Context = append(ask.Context, advisorDataPart("proposal", "Proposed plan", planned, len(planned) > 0))
+			ask.Context = append(ask.Context, advisorDataPart(AdvisorPartProposal, "Proposed plan", planned, len(planned) > 0))
 		}
 	}
 	if it != nil {
@@ -619,7 +629,8 @@ func (s *State) advisorAsk(workstream string, f *Flag) AdvisorAsk {
 		} else {
 			ask.Context = append(ask.Context, advisorDataPart("wait", "Recorded wait", nil, false))
 		}
-		for _, dep := range it.Dependencies {
+		// Dependencies and the deploy status are derived when an item is viewed, not stored on it.
+		for _, dep := range s.ItemDependenciesOf(it.ID) {
 			related := AdvisorRelated{ItemID: dep.ItemID, Status: dep.Status, Relation: "depends_on"}
 			if other := s.Items[dep.ItemID]; other != nil && other.Workstream == workstream {
 				related.Title = other.Title
@@ -634,8 +645,8 @@ func (s *State) advisorAsk(workstream string, f *Flag) AdvisorAsk {
 				ask.Refs = append(ask.Refs, AdvisorRef{Kind: "pull_request", Repo: other.PR.Repo, Number: other.PR.Number, HeadSHA: other.PR.HeadSHA, MergeSHA: other.PR.MergeCommit})
 			}
 		}
-		if it.DeployStatus != nil {
-			ask.Refs = append(ask.Refs, AdvisorRef{Kind: "deploy", State: it.DeployStatus.State, Line: it.DeployStatus.Line})
+		if deploy := s.DeployStatusOf(it); deploy != nil {
+			ask.Refs = append(ask.Refs, AdvisorRef{Kind: "deploy", State: deploy.State, Line: deploy.Line})
 		}
 	}
 	ask.Token = advisorToken(ask, it)
