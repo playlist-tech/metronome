@@ -16,7 +16,7 @@
   "asks": [
     {
       "flag_id": "F1",
-      "token": "v1.a7982b4c1485e696b7f8e431e34894ea",
+      "token": "v1.289c786481bd3078187f2506f6efa55e",
       "delivery": 1,
       "kind": "approve",
       "subject": {
@@ -96,7 +96,7 @@
     },
     {
       "flag_id": "F2",
-      "token": "v1.aacba84435b6242f7f5b1b3f41b9de71",
+      "token": "v1.03e22d2067c11ca8f0d90afcb2493d3c",
       "delivery": 1,
       "kind": "answer",
       "subject": {

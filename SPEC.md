@@ -5926,8 +5926,9 @@ exactly as before.
   failures. All are forward-only.
 - **Triggers.** The advisor is offered every open ask raised for a person on an item or slice of its workstream. It
   is offered an ask again when its revision token changes: the token is a digest of the ask's owner and owner-change
-  sequence, its subject's criteria revision, its plan or amend proposal revision, its allowed choices and every
-  context part in the batch. An unchanged ask is not offered again unless the advisor's `recheck` interval has passed
+  sequence, its subject's criteria revision, its item's criteria revision and last plan change (a decided answer
+  change or an approved amendment), its plan or amend proposal revision, its allowed choices and every context part
+  in the batch, so every change that makes attached advice stale offers the ask again. An unchanged ask is not offered again unless the advisor's `recheck` interval has passed
   since it was last handed over. The host loop runs a round on any change the server records, a second apart at the
   most, and at least every `every`.
 - **No credential.** The command gets no Metronome token, credentials file, run token, server or board URL, or GitHub

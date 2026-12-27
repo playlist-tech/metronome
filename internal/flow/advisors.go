@@ -554,7 +554,9 @@ type advisorWait struct {
 
 // advisorAsk builds the batch entry for an eligible ask, with its revision token. The token is a digest of every
 // field the entry carries apart from the delivery bookkeeping, and of the whole content of any truncated part, so it changes when the owner (even away and back),
-// the subject's criteria, the proposal revision, the allowed choices or any context part change.
+// the subject's criteria, the proposal revision, the allowed choices or any context part change. It also covers the
+// item's criteria revision and plan change, which recommendationStale treats as moving the basis of an attached
+// recommendation even for a slice ask, so an ask whose advice went stale is always offered again.
 func (s *State) advisorAsk(workstream string, f *Flag) AdvisorAsk {
 	ask := AdvisorAsk{FlagID: f.ID, Kind: f.Ask, Subject: f.Subject, Question: f.Question, Owner: AdvisorOwnerID(workstream, f.Owner),
 		OwnerSeq: s.flagOwnerSeq[f.ID], RaisedSeq: f.raisedBasis.seq, RaisedAt: f.RaisedAt, Choices: []AdvisorChoice{},
@@ -631,15 +633,21 @@ func (s *State) advisorAsk(workstream string, f *Flag) AdvisorAsk {
 			ask.Refs = append(ask.Refs, AdvisorRef{Kind: "deploy", State: it.DeployStatus.State, Line: it.DeployStatus.Line})
 		}
 	}
-	ask.Token = advisorToken(ask)
+	ask.Token = advisorToken(ask, it)
 	return ask
 }
 
-func advisorToken(ask AdvisorAsk) string {
+// advisorToken digests the ask and, when it has one, the item's criteria revision and plan-change marker: the parts
+// of the basis basisMovedSince checks that the entry does not carry for a slice ask (its criteria revision is the
+// slice's) or for any ask (the plan-change marker).
+func advisorToken(ask AdvisorAsk, it *Item) string {
 	ask.Token, ask.Delivery, ask.Recheck, ask.ProposalAt = "", 0, false, time.Time{}
 	data, _ := json.Marshal(ask)
 	h := sha256.New()
 	h.Write(data)
+	if it != nil {
+		h.Write([]byte("\x00item\x00" + strconv.FormatInt(it.CriteriaRevision, 10) + "\x00" + strconv.FormatInt(it.planChangedSeq, 10)))
+	}
 	for _, part := range ask.Context {
 		if part.full != "" {
 			h.Write([]byte("\x00" + part.ID + "\x00" + part.full))

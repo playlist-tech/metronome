@@ -319,6 +319,9 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 			// The advisor runs off the ask path: it wakes on any change so a newly raised ask is advised promptly,
 			// and nothing on the raise, notify or answer path waits for it. A failed round retries on the advisor's
 			// own schedule rather than the supervisor's backoff, so max_failures counts scheduled rounds.
+			// The wake is instance-wide, including the advisor's own attach and advance writes, so each round rebuilds
+			// and hashes every eligible open ask under the engine lock before the cursor skips unchanged ones; the
+			// supervisor's one-second wait after a wake bounds that to one round a second per stored advisor.
 			round = advisorRound(entry.ws, *entry.advisor, cmd, env)
 			loop.Wake = eng.Changed
 			loop.RetryOnSchedule = true

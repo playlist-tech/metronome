@@ -17,6 +17,11 @@ import (
 
 func advisorHarness(t *testing.T) *harness {
 	t.Helper()
+	return advisorHarnessWith(t, nil)
+}
+
+func advisorHarnessWith(t *testing.T, edit func(*flow.Config)) *harness {
+	t.Helper()
 	registry, err := (instance.Config{
 		Commands: []instance.RegisteredCommand{
 			{Name: "advice", Kind: "advise", Command: []string{"true"}, Actor: "operator", Params: []instance.Parameter{{Name: "model", Pattern: "[a-z]+"}}},
@@ -26,7 +31,12 @@ func advisorHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = registry })
+	h := newHarness(t, func(cfg *flow.Config) {
+		cfg.Loops = registry
+		if edit != nil {
+			edit(cfg)
+		}
+	})
 	h.ok(h.eng.SeedOwners(ctx(), "operator", map[string][]string{"default": {"owner"}}))
 	return h
 }
@@ -778,4 +788,71 @@ func TestAdvisorOversizedPartIsCutNotEmptied(t *testing.T) {
 	}
 	// The token the batch handed over is the one attach checks.
 	h.ok(h.attachAdvice(edited, nil))
+}
+
+// The token covers everything that makes attached advice stale, so an ask whose advice went stale is offered again
+// rather than closing with no recommendation in time.
+func TestAdvisorTokenCoversTheRecommendationBasis(t *testing.T) {
+	reoffered := func(h *harness, flag string, first flow.AdvisorAsk) {
+		h.t.Helper()
+		if h.currentRecommendation(flag) != nil {
+			h.t.Fatal("the change left the attached advice current")
+		}
+		again := h.advisorBatch()
+		if !slices.Equal(batchFlags(again), []string{flag}) || again.Asks[0].Token == first.Token || again.Asks[0].Recheck {
+			h.t.Fatalf("stale advice was not offered again: %+v", again.Asks)
+		}
+		h.ok(h.attachAdvice(again.Asks[0], func(r *flow.AdvisorReply) { r.Answer = "sqlite" }))
+		if rec := h.currentRecommendation(flag); rec == nil || rec.Answer != "sqlite" {
+			h.t.Fatalf("the re-offered advice was not attached: %+v", rec)
+		}
+		h.advanceAdvisor(again)
+		if unchanged := h.advisorBatch(); len(unchanged.Asks) != 0 {
+			h.t.Fatalf("an unchanged ask was sent again: %+v", unchanged.Asks)
+		}
+	}
+	t.Run("a slice ask and its item's criteria", func(t *testing.T) {
+		h := advisorHarness(t)
+		h.addAdvisor(nil)
+		h.backlog(1)
+		h.approvedItem("I1", 1)
+		h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectSlice, ID: "I1.1"}, flow.AskAnswer, "Which target?", "pat"))
+		flag := h.openAsk(flow.AskAnswer)
+		first := h.advisorBatch()
+		if !slices.Equal(batchFlags(first), []string{flag}) || first.Asks[0].SliceID != "I1.1" {
+			t.Fatalf("slice ask batch: %+v", first.Asks)
+		}
+		h.ok(h.attachAdvice(first.Asks[0], nil))
+		h.advanceAdvisor(first)
+		slice := h.slice("I1.1").CriteriaRevision
+		revision := h.item("I1").CriteriaRevision
+		h.ok(h.eng.ReviseCriteria(ctx(), "pat", "", flow.ReviseCriteriaRequest{Target: flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, Criteria: []string{"data is stored"}, Reason: "clarify", Revision: &revision}))
+		if h.slice("I1.1").CriteriaRevision != slice {
+			t.Fatal("the item revision also revised the slice's criteria")
+		}
+		reoffered(h, flag, first.Asks[0])
+	})
+	t.Run("a plan change", func(t *testing.T) {
+		h := advisorHarnessWith(t, func(cfg *flow.Config) { cfg.Limits.Plan = 1 })
+		h.backlog(2)
+		h.ok(h.eng.StartPlan(ctx(), "planner", "", "", "I1"))
+		h.ok(h.eng.ProposePlanWithDecisions(ctx(), "planner", "", "I1", amendSpecs, exampleDecisions(), ""))
+		approved := h.item("I1").ProposalRevision
+		h.ok(h.eng.ApprovePlanDecisions(ctx(), "pat", "", "I1", nil, &approved, nil))
+		h.addAdvisor(nil)
+		h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which database?", "pat"))
+		flag := h.openAsk(flow.AskAnswer)
+		first := h.advisorBatch()
+		if !slices.Equal(batchFlags(first), []string{flag}) {
+			t.Fatalf("item ask batch: %+v", first.Asks)
+		}
+		h.ok(h.attachAdvice(first.Asks[0], nil))
+		h.advanceAdvisor(first)
+		criteria := h.item("I1").CriteriaRevision
+		decideAmend(h, "change", 2, "JSON")
+		if h.item("I1").CriteriaRevision != criteria {
+			t.Fatal("the decided change also revised the item's criteria")
+		}
+		reoffered(h, flag, first.Asks[0])
+	})
 }
