@@ -303,3 +303,29 @@ func TestRealAZUnknownResourceIsTerminalCreateConfig(t *testing.T) {
 		t.Fatalf("%#v %v %+v", exit, err, h.stub.work())
 	}
 }
+
+func TestRealAZCreateReachesWorkItemTypeEndpoint(t *testing.T) {
+	h := newRealAZ(t)
+	h.stub.setRespond(func(stubRequest) (int, string) { return 200, typedFixtureItem(101, 1, "New", "", "Task") })
+	ops := []patchOp{{"add", "/fields/System.Title", "Child"}}
+	created, err := h.az.CreateWorkItem(t.Context(), "https://dev.azure.com/example", "acme", "Task", ops)
+	if err != nil || created.ID != 101 {
+		t.Fatal(created, err, h.stub.work())
+	}
+	requests := h.stub.work()
+	if len(requests) != 1 || requests[0].Method != "POST" || !strings.EqualFold(requests[0].Path, "/example/acme/_apis/wit/workItems/$Task") || !strings.HasPrefix(requests[0].ContentType, "application/json-patch+json") {
+		t.Fatalf("%+v", requests)
+	}
+}
+
+func TestRealAZMissingCreateRouteKeepsHTTP404(t *testing.T) {
+	h := newRealAZ(t)
+	h.stub.setRespond(func(stubRequest) (int, string) {
+		return 404, `{"$id":"1","message":"The controller for path was not found.","typeKey":"HttpException","errorCode":0,"eventId":0}`
+	})
+	_, err := h.az.CreateWorkItem(t.Context(), "https://dev.azure.com/example", "acme", "Task", []patchOp{{"add", "/fields/System.Title", "Child"}})
+	var exit *azExitError
+	if !errors.As(err, &exit) || exit.StatusCode != 404 || len(h.stub.work()) != 1 {
+		t.Fatalf("%#v %v %+v", exit, err, h.stub.work())
+	}
+}

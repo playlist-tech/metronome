@@ -1541,7 +1541,13 @@ Titles are truncated to 255 UTF-16 code units without splitting a Unicode charac
 create, such as a title ADO still refuses, reports terminal `create_failed`, not `retry_exhausted`.
 Supplementary characters count as two units; truncation keeps whole Unicode characters. The live ADO limit remains Unverified.
 
-Definite create HTTP 4xx other than 401/403/407/408/429, marker conflicts (`marker_elsewhere`,
+The create POST sends route parameters `project=<project>` and `type=<itemType>`; the `$` before the
+type belongs to the create location's route template (`{project}/_apis/{area}/{resource}/${type}`).
+A 404 from that create POST means the create route was not found, a route or configuration error, and
+also reports `create_config`, but as a create hold rather than a terminal rejection: it holds the round,
+keeps the slice pending and clears on a later successful create.
+
+Definite create HTTP 4xx other than 401/403/404/407/408/429, marker conflicts (`marker_elsewhere`,
 `ambiguous_marker`), and confirmed deleted children (`child_missing`) are terminal per-slice issues.
 They remain in health and stderr notes and normally leave Pending/Ambiguous without idle retries.
 An active item's uncertain POST with a marker conflict retains its lookup-only fence and

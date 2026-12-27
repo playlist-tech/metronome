@@ -387,7 +387,7 @@ func fakePairedADO(args []string) (int, error) {
 		}
 		if method == "POST" {
 			files, _ := filepath.Glob(filepath.Join(dir, "azure-1??.json"))
-			created := FakeAzureItem{ID: 101 + len(files), Rev: 1, Fields: map[string]any{"System.TeamProject": "Team", "System.WorkItemType": ConnectorArg(args, "type=$"), "System.State": "New"}}
+			created := FakeAzureItem{ID: 101 + len(files), Rev: 1, Fields: map[string]any{"System.TeamProject": "Team", "System.WorkItemType": ConnectorArg(args, "type="), "System.State": "New"}}
 			for _, change := range patch {
 				if key, ok := strings.CutPrefix(change.Path, "/fields/"); ok {
 					created.Fields[key] = change.Value

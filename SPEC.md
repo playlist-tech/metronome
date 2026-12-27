@@ -1473,9 +1473,10 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   before POST, with exact client-side matching. Active matches bind; retired matches suppress replay;
   `ambiguous_marker` and `marker_elsewhere` forbid POST and candidate writes. An uncertain create stores
   `create_ambiguous` and a pre-POST durable lookup-only fence; absent lookups never authorize another POST.
-  HTTP 403/429 hold creates (`create_forbidden`/`create_rate_limited`); definite rejection reports
-  `create_failed`. Invalid child State and missing child report `invalid_state` and `child_missing` without
-  parent fallback. Other retries report `lookup_failed`, `child_update_failed` or `retire_failed`.
+  HTTP 403/429 hold creates (`create_forbidden`/`create_rate_limited`), as does a create-route 404
+  (`create_config`); definite rejection reports `create_failed`. Invalid child State and missing child
+  report `invalid_state` and `child_missing` without parent fallback. Other retries report `lookup_failed`,
+  `child_update_failed` or `retire_failed`.
   Issues persist in health and loop summaries while other work continues. Child State uses per-type maps
   with absent-only merged-to-done fallback; PRs belong only to children. Parent claims, assignments,
   takeovers, claim release and parent-level States remain on parents. Child claim release writes State
@@ -1549,7 +1550,13 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   create, such as a title ADO still refuses, reports terminal `create_failed`, not `retry_exhausted`.
   Supplementary characters count as two units; truncation keeps whole Unicode characters. The live ADO limit remains Unverified.
 
-  Definite create HTTP 4xx other than 401/403/407/408/429, marker conflicts (`marker_elsewhere`,
+  The create POST sends route parameters `project=<project>` and `type=<itemType>`; the `$` before the
+  type belongs to the create location's route template (`{project}/_apis/{area}/{resource}/${type}`).
+  A 404 from that create POST means the create route was not found, a route or configuration error, and
+  also reports `create_config`, but as a create hold rather than a terminal rejection: it holds the round,
+  keeps the slice pending and clears on a later successful create.
+
+  Definite create HTTP 4xx other than 401/403/404/407/408/429, marker conflicts (`marker_elsewhere`,
   `ambiguous_marker`), and confirmed deleted children (`child_missing`) are terminal per-slice issues.
   They remain in health and stderr notes and normally leave Pending/Ambiguous without idle retries.
   An active item's uncertain POST with a marker conflict retains its lookup-only fence and

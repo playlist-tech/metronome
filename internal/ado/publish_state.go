@@ -250,6 +250,32 @@ func (s *publishState) clearIssue(key, code string) {
 	}
 }
 
+func (s *publishState) clearRejection(key, code string) {
+	if s.MetronomeHealth == nil {
+		return
+	}
+	h := s.MetronomeHealth
+	h.Issues = slices.DeleteFunc(h.Issues, func(i mirrorIssue) bool { return i.Key == key && i.Code == code && !i.CreateHold })
+	if digest := issueDigest(key) + "/" + code; h.Omitted[digest].Code != "" && !h.Omitted[digest].CreateHold {
+		h.IssuesOverflow = max(0, h.IssuesOverflow-max(h.Omitted[digest].Count, 1))
+		delete(h.Omitted, digest)
+	}
+}
+
+func (s *publishState) clearCreateHolds(code string) {
+	if s.MetronomeHealth == nil {
+		return
+	}
+	h := s.MetronomeHealth
+	h.Issues = slices.DeleteFunc(h.Issues, func(i mirrorIssue) bool { return i.CreateHold && i.Code == code })
+	for digest, i := range h.Omitted {
+		if i.CreateHold && i.Code == code {
+			delete(h.Omitted, digest)
+			h.IssuesOverflow = max(0, h.IssuesOverflow-max(i.Count, 1))
+		}
+	}
+}
+
 func (s *publishState) clearRetiredIssues(key string) {
 	if s.MetronomeHealth == nil {
 		return
@@ -551,11 +577,11 @@ func (s publishState) rejectedCreate(w sliceWork) bool {
 		return false
 	}
 	for _, code := range []string{"create_failed", "create_config", "retry_exhausted"} {
-		if hasMirrorIssue(s, w.key(), code) {
+		if slices.ContainsFunc(s.MetronomeHealth.Issues, func(i mirrorIssue) bool { return i.Key == w.key() && i.Code == code && !i.CreateHold }) {
 			return true
 		}
 		for digest, issue := range s.MetronomeHealth.Omitted {
-			if issue.Code == code && (digest == issueDigest(w.key())+"/"+code) {
+			if issue.Code == code && !issue.CreateHold && (digest == issueDigest(w.key())+"/"+code) {
 				return true
 			}
 		}

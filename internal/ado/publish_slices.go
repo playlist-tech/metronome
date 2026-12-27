@@ -777,6 +777,8 @@ func (p *slicePublisher) apply(w sliceWork) error {
 				code = "create_forbidden"
 			} else if exit.StatusCode == 429 {
 				code = "create_rate_limited"
+			} else if exit.StatusCode == 404 {
+				code = "create_config"
 			}
 			if code != "create_failed" {
 				p.holdRound()
@@ -806,6 +808,7 @@ func (p *slicePublisher) apply(w sliceWork) error {
 	p.state.clearIssue("", "create_forbidden")
 	p.state.clearIssue("", "create_rate_limited")
 	p.state.clearIssue("", "create_auth_required")
+	p.state.clearCreateHolds("create_config")
 	p.state.bind(w)
 	p.state.Pending[key] = w
 	if err := p.commit(); err != nil {
@@ -924,7 +927,7 @@ func (p *slicePublisher) updateItemAttempt(w sliceWork, item WorkItem, retry boo
 	p.state.clearIssue(w.key(), "marker_elsewhere")
 	p.state.clearIssue(w.key(), "ambiguous_marker")
 	p.state.clearIssue(w.key(), "create_failed")
-	p.state.clearIssue(w.key(), "create_config")
+	p.state.clearRejection(w.key(), "create_config")
 	p.state.clearIssue(w.key(), "preflight_failed")
 	p.state.clearIssue(w.key(), "child_update_failed")
 	p.state.clearIssue(w.key(), "child_missing")
