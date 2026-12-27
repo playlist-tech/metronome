@@ -168,7 +168,7 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 		attachFailed := false
 		for _, reply := range run.replies {
 			attachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			err := a.client.Post(attachCtx, path+"/attach", flow.AdvisorRequestID(ws, stored.Name, stored.Revision, reply.FlagID, reply.Token, deliveries[reply.FlagID]), reply, nil)
+			err := a.client.Post(attachCtx, path+"/attach", flow.AdvisorRequestID(ws, stored.Name, stored.CursorRevision, reply.FlagID, reply.Token, deliveries[reply.FlagID]), reply, nil)
 			cancel()
 			switch {
 			case err == nil:

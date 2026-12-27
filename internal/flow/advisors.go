@@ -136,7 +136,11 @@ func sameAdvisor(a, b AdvisorSpec) bool {
 type StoredAdvisor struct {
 	AdvisorSpec
 	Revision int64 `json:"revision"`
-	Paused   bool  `json:"paused"`
+	// CursorRevision is the sequence of the event that last reset the advisor's delivery cursor: a new or changed
+	// definition. Resume bumps Revision to restart the host loop but leaves the cursor, and so this, alone. It is
+	// what AdvisorRequestID keys on, so a delivery attached before a resume replays after it.
+	CursorRevision int64 `json:"cursor_revision"`
+	Paused         bool  `json:"paused"`
 }
 
 type advisorSet struct {
@@ -186,7 +190,7 @@ func (s *State) applyAdvisor(ev Event, ws *Workstream, ref loopRef) error {
 		for id, mark := range ws.advisorSent[p.Name] {
 			ws.advisorSent[p.Name][id] = advisorMark{finished: mark.finished}
 		}
-		ws.Advisors[p.Name] = &StoredAdvisor{AdvisorSpec: p.AdvisorSpec, Revision: ev.Seq, Paused: prior != nil && prior.Paused}
+		ws.Advisors[p.Name] = &StoredAdvisor{AdvisorSpec: p.AdvisorSpec, Revision: ev.Seq, CursorRevision: ev.Seq, Paused: prior != nil && prior.Paused}
 	case EvAdvisorRemoved:
 		delete(ws.Advisors, ref.Name)
 		delete(ws.advisorSent, ref.Name)
@@ -903,10 +907,12 @@ func (r AdvisorReply) request(advisor string) RecommendationRequest {
 }
 
 // AdvisorRequestID is the request ID the host attaches one delivery's reply under, so a retried or duplicated
-// delivery replays the first attach instead of recording a second recommendation. revision is the advisor
-// definition's, so the re-offer that follows a change is a new delivery even though its count starts again.
-func AdvisorRequestID(workstream, name string, revision int64, flagID, token string, delivery int) string {
-	sum := sha256.Sum256([]byte(workstream + "\x00" + name + "\x00" + strconv.FormatInt(revision, 10) + "\x00" + flagID + "\x00" + token + "\x00" +
+// delivery replays the first attach instead of recording a second recommendation. cursorRevision is the advisor's
+// StoredAdvisor.CursorRevision: it changes exactly when the delivery cursor resets (the definition changes), so the
+// re-offer that follows a change is a new delivery even though its count starts again, and it does not change on
+// pause or resume, so an ask attached but not yet advanced replays after the loop is restarted.
+func AdvisorRequestID(workstream, name string, cursorRevision int64, flagID, token string, delivery int) string {
+	sum := sha256.Sum256([]byte(workstream + "\x00" + name + "\x00" + strconv.FormatInt(cursorRevision, 10) + "\x00" + flagID + "\x00" + token + "\x00" +
 		strings.Repeat("+", max(delivery, 1))))
 	return "advisor-" + hex.EncodeToString(sum[:16])
 }

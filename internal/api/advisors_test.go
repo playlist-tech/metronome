@@ -117,7 +117,7 @@ func TestAdvisorLoopRoutesAreInProcessOnly(t *testing.T) {
 		t.Fatal("refused advisor loop routes wrote events")
 	}
 	var revision int64
-	engine.View(func(st *flow.State) { revision = st.Workstreams["default"].Advisors["advice"].Revision })
+	engine.View(func(st *flow.State) { revision = st.Workstreams["default"].Advisors["advice"].CursorRevision })
 	requestID := flow.AdvisorRequestID("default", "advice", revision, ask.FlagID, ask.Token, ask.Delivery)
 	if err := local.Post(t.Context(), path+"/attach", requestID, reply, nil); err != nil {
 		t.Fatal(err)

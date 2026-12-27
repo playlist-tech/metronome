@@ -111,7 +111,7 @@ func (h *harness) attachAdvice(ask flow.AdvisorAsk, edit func(*flow.AdvisorReply
 	if edit != nil {
 		edit(&reply)
 	}
-	return h.eng.AttachAdvisorRecommendation(ctx(), "operator", flow.AdvisorRequestID("default", "advice", h.storedAdvisor().Revision, ask.FlagID, ask.Token, ask.Delivery), "default", "advice", reply)
+	return h.eng.AttachAdvisorRecommendation(ctx(), "operator", flow.AdvisorRequestID("default", "advice", h.storedAdvisor().CursorRevision, ask.FlagID, ask.Token, ask.Delivery), "default", "advice", reply)
 }
 
 func TestAdvisorManagement(t *testing.T) {
@@ -375,6 +375,49 @@ func TestAdvisorAttach(t *testing.T) {
 		rec := h.currentRecommendation(flag)
 		if rec == nil || rec.By != "operator" || rec.Advisor != "advice" || rec.Owner != "pat" || rec.ConfidenceLevel != "medium" || rec.Answer != "postgres" {
 			t.Fatalf("attached recommendation: %+v", rec)
+		}
+	})
+	t.Run("an attach before a failed advance replays after a resume, not after a change", func(t *testing.T) {
+		h := advisorHarness(t)
+		h.addAdvisor(nil)
+		flag := h.questionAsk()
+		ask := h.advisorBatch().Asks[0]
+		// The host attached, then its advance failed, so the cursor never moved.
+		first := h.ok(h.attachAdvice(ask, nil))
+		if len(first.Events) != 1 {
+			t.Fatalf("first attach: %+v", first)
+		}
+		cursor := h.storedAdvisor().CursorRevision
+		revision := h.storedAdvisor().Revision
+		h.ok(h.eng.ResumeAdvisor(ctx(), "owner", "", "default", "advice"))
+		if after := h.storedAdvisor(); after.Revision <= revision || after.CursorRevision != cursor {
+			t.Fatalf("resume must restart the loop without resetting the cursor: revision %d -> %d, cursor revision %d -> %d", revision, after.Revision, cursor, after.CursorRevision)
+		}
+		h.eng = h.reload()
+		if reloaded := h.storedAdvisor().CursorRevision; reloaded != cursor {
+			t.Fatalf("cursor revision after reload: %d, want %d", reloaded, cursor)
+		}
+		resumed := h.advisorBatch()
+		if !slices.Equal(batchFlags(resumed), []string{flag}) || resumed.Asks[0].Token != ask.Token || resumed.Asks[0].Delivery != ask.Delivery {
+			t.Fatalf("the unadvanced ask after a resume: %+v", resumed.Asks)
+		}
+		again := h.ok(h.attachAdvice(resumed.Asks[0], nil))
+		if !again.Duplicate || len(h.loggedEvents(flow.EvRecommendationAttached)) != 1 {
+			t.Fatalf("an attach replayed after a resume recorded a second recommendation: %+v", again)
+		}
+		// A change resets the cursor, so the same ask comes back as a new delivery that attaches again.
+		model := map[string]string{"model": "large"}
+		h.ok(h.eng.SetAdvisor(ctx(), "owner", "", "default", "advice", flow.AdvisorPatch{SourcePatch: flow.SourcePatch{Params: &model}}))
+		if h.storedAdvisor().CursorRevision == cursor {
+			t.Fatal("a changed definition kept the cursor revision")
+		}
+		changed := h.advisorBatch()
+		if !slices.Equal(batchFlags(changed), []string{flag}) {
+			t.Fatalf("re-offer after a change: %+v", changed.Asks)
+		}
+		next := h.ok(h.attachAdvice(changed.Asks[0], func(r *flow.AdvisorReply) { r.Answer = "sqlite" }))
+		if next.Duplicate || len(h.loggedEvents(flow.EvRecommendationAttached)) != 2 {
+			t.Fatalf("a changed definition replayed the earlier attach: %+v", next)
 		}
 	})
 	t.Run("a stale token is refused", func(t *testing.T) {
