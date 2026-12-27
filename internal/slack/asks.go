@@ -270,6 +270,10 @@ func (sender *AskSender) write(ctx, phaseCtx context.Context, eng *flow.Engine, 
 	receipt := askReceipt{ask: message}
 	if ask.AdvisoryID != "" && strings.Contains(text, askText(ask.Advisory, askAdvisorySize)) {
 		receipt.render = &flow.RenderReceipt{FlagID: ask.FlagID, Recommendation: ask.AdvisoryID, Surface: flow.RenderSurfaceNotification, Recipient: ask.Person}
+		if ask.Op == flow.SlackAskPost || ask.Op == flow.SlackAskRemind {
+			// The message carries what it displayed, so a restart before the receipt below still records it.
+			receipt.ask.ShownRecommendation = ask.AdvisoryID
+		}
 	}
 	sender.pending[key] = receipt
 	if ask.Op == flow.SlackAskPost || ask.Op == flow.SlackAskRemind {
@@ -307,6 +311,15 @@ func (sender *AskSender) Deliver(ctx context.Context, eng *flow.Engine, cfg inst
 			break
 		}
 		sender.record(recordCtx, eng, key, &counts)
+	}
+	for _, receipt := range eng.PendingNotificationReceipts() {
+		if recordCtx.Err() != nil {
+			break
+		}
+		// A conflict means the recommendation is no longer the ask's current one, which takes no receipt.
+		if _, err := eng.RecordRenderReceipt(recordCtx, receipt); err != nil && flow.CodeOf(err) != flow.CodeConflict {
+			counts.Failed++
+		}
 	}
 	endRecord()
 	var open, edits []flow.SlackAsk

@@ -49,6 +49,9 @@ type SlackAskMessage struct {
 	PostedRef     *string `json:"posted_ref,omitempty"`
 	PostedTitle   *string `json:"posted_title,omitempty"`
 	Reminder      int     `json:"reminder,omitempty"`
+	// ShownRecommendation is the advisory recommendation a post or reminder displayed, so its notification render
+	// receipt can be re-derived from this durable message when the separate receipt was never recorded.
+	ShownRecommendation string `json:"shown_recommendation,omitempty"`
 	SlackAskCoordinates
 }
 
@@ -80,6 +83,7 @@ type slackAskOwner struct {
 	recipient, action           string
 	planRevision, amendRevision int64
 	tier                        *int
+	shownRecommendation         string
 	disabled                    bool
 	edited                      bool
 }
@@ -231,6 +235,34 @@ func (e *Engine) SlackAsks() []SlackAsk {
 	return asks
 }
 
+// PendingNotificationReceipts returns the notification render receipts that recorded Slack ask messages imply but the
+// log does not yet hold, limited to recommendations the ask still displays. A sender that recorded the message but
+// stopped before the receipt records these on a later pass.
+func (e *Engine) PendingNotificationReceipts() []RenderReceipt {
+	var out []RenderReceipt
+	e.View(func(s *State) {
+		if e.uncertainSlackReceipt != nil {
+			return
+		}
+		for _, flag := range s.Flags {
+			for _, owner := range s.slackAskOwners[flag.ID] {
+				if owner.shownRecommendation == "" {
+					continue
+				}
+				r := RenderReceipt{FlagID: flag.ID, Recommendation: owner.shownRecommendation, Surface: RenderSurfaceNotification, Recipient: owner.person}
+				if _, recorded := e.byID[eventID(r.RequestID(), 0)]; recorded {
+					continue
+				}
+				if shown := s.ShownRecommendation(flag); shown != nil && shown.ID == r.Recommendation {
+					out = append(out, r)
+				}
+			}
+		}
+	})
+	slices.SortFunc(out, func(left, right RenderReceipt) int { return cmp.Compare(left.RequestID(), right.RequestID()) })
+	return out
+}
+
 func (e *Engine) SlackAsk(span SlackAskSpan) (SlackAsk, bool) {
 	var view SlackAsk
 	var ok bool
@@ -260,6 +292,9 @@ func (s *State) validateSlackAskMessage(m SlackAskMessage) (*slackAskOwner, erro
 		if field != nil && (m.Op != SlackAskPost || !utf8.ValidString(*field) || utf8.RuneCountInString(*field) > 160 || strings.IndexFunc(*field, func(char rune) bool { return unicode.IsControl(char) || unicode.Is(unicode.Cf, char) }) >= 0) {
 			return nil, fail(CodeConflict, "invalid Slack ask posted context")
 		}
+	}
+	if m.ShownRecommendation != "" && (m.Op != SlackAskPost && m.Op != SlackAskRemind || !ValidActor(m.ShownRecommendation)) {
+		return nil, fail(CodeConflict, "invalid Slack ask shown recommendation")
 	}
 	if m.Tier != nil && (*m.Tier < 0 || *m.Tier >= 3) {
 		return nil, fail(CodeConflict, "invalid Slack ask tier receipt")
@@ -321,8 +356,12 @@ func (s *State) applySlackAskMessage(event Event) error {
 		owner.tier = cloneSlackTier(m.Tier)
 		owner.recipient, owner.action, owner.planRevision, owner.amendRevision = m.Recipient, m.Action, m.PlanRevision, m.AmendRevision
 		owner.postSeq = event.Seq
+		owner.shownRecommendation = m.ShownRecommendation
 	} else if m.Op == SlackAskRemind {
 		owner.reminded = m.Reminder
+		if m.ShownRecommendation != "" {
+			owner.shownRecommendation = m.ShownRecommendation
+		}
 	} else if m.Op == SlackAskDisable {
 		owner.disabled = true
 	} else {

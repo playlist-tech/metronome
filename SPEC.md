@@ -5877,7 +5877,10 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   the inbox, so a call that fails before it can show the inbox records no receipt. The board records a `board` receipt for the signed-in viewer when the item's Asks section displays the line,
   through `POST /v1/flags/{id}/recommendation/receipt`; `GET /v1/board` records none, because many callers read it
   without displaying anything. The Slack sender records a `notification` receipt for the notified person after a post,
-  reminder or approval message whose text carries the line. A receipt is recorded only while the surfaces would
+  reminder or approval message whose text carries the line. A post or reminder's `slack_ask_message` receipt names the
+  recommendation it displayed in `shown_recommendation`, and a later sender pass records the `notification` receipt
+  it implies if the process stopped before recording it. A HEAD to `GET /v1/inbox/{owner}` records no receipt.
+  A receipt is recorded only while the surfaces would
   display that recommendation: under `record` and `off`, and for a recommendation id that is not the ask's current,
   non-stale recommendation, a receipt is refused.
 - **Content.** A recommendation names the ask, the criteria revision of its item or slice it was assessed against,

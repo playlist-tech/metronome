@@ -197,6 +197,52 @@ func TestSlackAskPostRecordsARenderReceiptForTheShownRecommendation(t *testing.T
 	}
 }
 
+func TestSlackAskPostRecoversTheRenderReceiptAfterARestartBeforeItWasRecorded(t *testing.T) {
+	f := newAskFixture(t)
+	flag := f.raise("")
+	f.recommend(flag, flow.RecommendationShow)
+	f.st.failRender = true
+	if counts := f.deliver(); counts.Posted != 1 || len(f.fake.writes) != 1 || !strings.Contains(f.fake.writes[0].text, "Advisory recommendation from advisor") {
+		t.Fatalf("%+v %v", counts, f.fake.writes)
+	}
+	if receipts := f.renderReceipts(); len(receipts) != 0 {
+		t.Fatalf("receipts = %+v", receipts)
+	}
+	events, err := f.st.Load(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var posted bool
+	for _, event := range events {
+		posted = posted || event.Type == flow.EvSlackAskMessage && strings.Contains(string(event.Data), `"shown_recommendation":"`+flag+`.r1"`)
+	}
+	if !posted {
+		t.Fatal("the recorded post does not carry the recommendation it displayed")
+	}
+
+	// The process stops after the post's message was recorded and before its receipt was: the in-memory retry is gone.
+	f.st.failRender = false
+	f.restart()
+	f.sender = NewAskSender(f.sender.client)
+	for range 2 {
+		f.deliver()
+	}
+	if len(f.fake.writes) != 1 {
+		t.Fatalf("writes = %v", f.fake.writes)
+	}
+	want := flow.RenderReceipt{FlagID: flag, Recommendation: flag + ".r1", Surface: flow.RenderSurfaceNotification, Recipient: "pat@example.com"}
+	if receipts := f.renderReceipts(); len(receipts) != 1 || receipts[0] != want {
+		t.Fatalf("receipts = %+v", receipts)
+	}
+	f.must(f.eng.ResolveFlag(f.test.Context(), "pat@example.com", "", flag, "sqlite"))
+	if events, err = f.st.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if last := events[len(events)-1]; last.Type != flow.EvFlagResolved || !strings.Contains(string(last.Data), `"recommendation_shown":true`) {
+		t.Fatalf("%s %s", last.Type, last.Data)
+	}
+}
+
 func TestSlackAskPostRecordsNoRenderReceiptWhenNothingIsShown(t *testing.T) {
 	f := newAskFixture(t)
 	flag := f.raise("")

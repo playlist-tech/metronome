@@ -469,7 +469,8 @@ upgraded service and restore a pre-upgrade backup before starting the older bina
 surface records that it displayed an [advisory recommendation](configuration.md#displaying-a-recommendation), and an
 older standby reader cannot take over a log containing one. Nothing writes it unless a workstream sets
 `recommendation.mode` to `show` and an ask has a current recommendation, so a log written before it replays
-unchanged. A `flag_resolved` event that carries `recommendation_shown` replays on an older binary without it, with no
+unchanged. The same holds for a Slack ask post or reminder receipt carrying `shown_recommendation`, written only
+when the message displayed a recommendation. A `flag_resolved` event that carries `recommendation_shown` replays on an older binary without it, with no
 error or warning; it is written only alongside `recommendation`. Take a backup and upgrade standby readers before
 setting `recommendation.mode` to `show`. To roll back across that event boundary, stop the upgraded service and
 restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
