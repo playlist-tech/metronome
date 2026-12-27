@@ -17,6 +17,7 @@ func remoteTaskForbidden() error {
 func remoteTaskRoute(r *http.Request) bool {
 	parts := strings.Split(r.URL.Path, "/")
 	return (r.Method == http.MethodPost && len(parts) == 5 && parts[1] == "v1" && parts[2] == "runs" && (parts[4] == "remote-task" || parts[4] == "dispatch-tokens")) ||
+		((r.Method == http.MethodGet || r.Method == http.MethodHead) && len(parts) == 5 && parts[1] == "v1" && parts[2] == "runs" && parts[4] == "remote-nudge") ||
 		((r.Method == http.MethodGet || r.Method == http.MethodHead) && len(parts) == 7 && parts[1] == "v1" && parts[2] == "workstreams" && parts[4] == "dispatchers" && parts[6] == "recoverable-runs")
 }
 
@@ -47,6 +48,19 @@ func (s *server) registerRemoteTaskRoutes(mux *routeMux) {
 	mux.HandleFunc("POST /v1/runs/{id}/remote-task", localOnly(command(func(r *http.Request, c call, req recordRequest) (flow.Result, error) {
 		return s.eng.RecordRemoteTask(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Task, req.Status)
 	})))
+	mux.HandleFunc("GET /v1/runs/{id}/remote-nudge", localOnly(func(w http.ResponseWriter, r *http.Request) {
+		ref := flow.DispatcherFrom(r.Context())
+		if ref == nil {
+			writeError(w, remoteTaskForbidden())
+			return
+		}
+		nudge, err := s.eng.TakeRemoteNudge(r.Context(), *ref, r.Header.Get(HeaderActor), r.PathValue("id"), r.Method != http.MethodHead)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, nudge)
+	}))
 	mux.HandleFunc("GET /v1/workstreams/{name}/dispatchers/{dispatcher}/recoverable-runs", localOnly(func(w http.ResponseWriter, r *http.Request) {
 		ref := flow.DispatcherFrom(r.Context())
 		if ref == nil || ref.Workstream != r.PathValue("name") || ref.Name != r.PathValue("dispatcher") {

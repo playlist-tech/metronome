@@ -299,7 +299,9 @@ through Metronome without source Git credentials; see [skill runners](runners.md
 ## Remote nudge
 
 The optional `remote_nudge` block sets the names `POST /v1/remote-tasks/nudge` uses: `task_field` (default `task`),
-`signature_header` (default `X-Signature-256`) and `signature_prefix` (default `sha256=`). `signature_header` may not
+`signature_header` (default `X-Signature-256`) and `signature_prefix` (default `sha256=`). `check_every` (default `5s`,
+a positive duration of at most `1m`) is how often a dispatcher polling an open remote run reads whether it was nudged,
+independently of and never longer than the dispatcher's `poll`. `signature_header` may not
 be `Authorization` or `X-Metronome-Board` in any case, because the route refuses every request carrying either. The
 shared secret is never in the instance file: set `METRONOME_REMOTE_NUDGE_SECRET` or
 `METRONOME_REMOTE_NUDGE_SECRET_FILE` (at least 16 bytes), or deliver it with

@@ -32,6 +32,7 @@ func TestAuthRouteTable(t *testing.T) {
 	localOnly := map[string]string{
 		"/v1/runs/sample/dispatch-tokens":                            http.MethodPost,
 		"/v1/runs/sample/remote-task":                                http.MethodPost,
+		"/v1/runs/sample/remote-nudge":                               http.MethodGet,
 		"/v1/workstreams/sample/dispatchers/sample/recoverable-runs": http.MethodGet,
 	}
 	localRoute := func(method, target string) bool {

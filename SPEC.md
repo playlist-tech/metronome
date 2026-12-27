@@ -1096,15 +1096,20 @@ by the `remote_nudge` instance block. The task ID is matched against the task a 
 JSON string or a JSON number (matched by its literal text, so `12345` matches task `"12345"`), and any other value
 matches no run. No other body field is read, so a replay can only ask for another coalesced status check and never
 records an outcome. The server records a `remote_task_nudged` event and opens no connection to any runner, so the wake
-stays pull-only. A run holds at most one outstanding nudge: further nudges record nothing until the dispatcher's
-`GET .../recoverable-runs` reports the run as `nudged`, which in the same step records `remote_task_nudge_delivered` and
+stays pull-only. A run holds at most one outstanding nudge: further nudges record nothing until a dispatcher read
+(`GET .../recoverable-runs` or the run's `GET /v1/runs/{id}/remote-nudge`) reports the run as `nudged`, which in the same step records `remote_task_nudge_delivered` and
 clears it (`HEAD` clears nothing). A nudge after that delivery, such as a completion following a start webhook for the
 same open run, records a new request, so it is never lost to an earlier one. Re-recording the remote task is not the
-clear point: an open run cannot record its task twice. The server records and clears the request; it does not yet wake
-a running dispatcher. Today the only `recoverable-runs` read is the one `metronome dispatch --remote` makes once at
-startup, when it adopts runs, so a nudge recorded while a dispatcher runs stays outstanding until the next dispatcher
-start and does not shorten that dispatcher's poll. A running dispatcher that re-reads the request and checks early is a
-follow-up. See [runners](docs/runners.md#wake-a-remote-runs-status-check-early).
+clear point: an open run cannot record its task twice. While a dispatched refine, plan, execute or release remote run is
+open, the dispatcher process polling it also reads its own run's request with `GET /v1/runs/{id}/remote-nudge`, a
+local-only read that delivers the request the same way (`HEAD` clears nothing), every `remote_nudge.check_every`
+(default `5s`, at most `1m`). That short check is independent of the dispatcher's `poll` interval and never waits past
+it. When the read reports `nudged`, the dispatcher runs the configured status command at once instead of waiting for the
+next poll, so a completed remote run advances within a few seconds of a nudge. The status command stays authoritative:
+the outcome is read and recorded only from it. Nudges recorded while a status check is outstanding or running coalesce
+into one follow-up check; a nudge for an unknown task, a closed run or a local run causes no check. The wake is
+pull-only: the dispatcher learns of a nudge only from a request it makes, and the server never connects to it. See
+[runners](docs/runners.md#wake-a-remote-runs-status-check-early).
 
 Pull, never push. A stage starts new work only when the next capped stage is under its limit.
 
