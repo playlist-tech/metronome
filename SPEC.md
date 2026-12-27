@@ -5863,8 +5863,28 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   suggested choice or answer, the reason and the source (the advisor's name and run reference). A current
   abstention displays as an advisory abstention with its missing facts. The confidence and the integrity document
   are not displayed. Under `record` and `off`, and for a stale or replaced recommendation (an abstention a newer
-  recommendation replaced included), none of these surfaces displays anything. The display adds nothing to the
-  event log, and switching the setting changes what is displayed for a recommendation already recorded.
+  recommendation replaced included), none of these surfaces displays anything. Apart from the render receipts below,
+  displaying adds nothing to the event log, and switching the setting changes what is displayed for a recommendation
+  already recorded.
+- **Render receipts.** When a surface displays an ask's current recommendation, Metronome records a `render_receipt`
+  event, authored by `metronome`, carrying the ask (`flag_id`), the recommendation id, the surface (exactly one of
+  `inbox`, `board`, `mcp_inbox` and `notification`; any other value is refused) and the recipient; the event's time
+  is the receipt's time. At most one receipt is recorded per recommendation id, surface and recipient: a repeat render
+  records nothing and returns the original receipt. `GET /v1/inbox/{owner}` records an `inbox` receipt for each ask it
+  returns with a displayed recommendation when the caller is the owner, and MCP `my_inbox` reads the same route with
+  `surface=mcp_inbox`, recording `mcp_inbox` instead; a read with a run token, or by anyone but the owner, records
+  none. A receipt the inbox read cannot record is logged and does not fail the read. `my_inbox` reads the board before
+  the inbox, so a call that fails before it can show the inbox records no receipt. The board records a `board` receipt for the signed-in viewer when the item's Asks section displays the line,
+  through `POST /v1/flags/{id}/recommendation/receipt`; `GET /v1/board` records none, because many callers read it
+  without displaying anything. A board receipt POST that fails on the network or with a server error is re-sent while
+  the dialog stays open, after 5, 15 and 45 seconds, and one still unrecorded when it closes is sent the next time the
+  line is shown. The Slack sender records a `notification` receipt for the notified person after a post,
+  reminder or approval message whose text carries the line. A post or reminder's `slack_ask_message` receipt names the
+  recommendation it displayed in `shown_recommendation`, and a later sender pass records the `notification` receipt
+  it implies if the process stopped before recording it. A HEAD to `GET /v1/inbox/{owner}` records no receipt.
+  A receipt is recorded only while the surfaces would
+  display that recommendation: under `record` and `off`, and for a recommendation id that is not the ask's current,
+  non-stale recommendation, a receipt is refused.
 - **Content.** A recommendation names the ask, the criteria revision of its item or slice it was assessed against,
   for a plan or amend approval ask also the plan or amend revision, and the owner it was prepared for, which must all
   be current. It carries exactly one of a choice the ask offers, a free-text answer (for an ask with no fixed
@@ -5885,15 +5905,18 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   recommendation stale, as does an owner change on the ask or a new plan or amend revision for an approval ask. A
   current recommendation whose named choice the ask no longer offers — such as a `send-back` recommendation on a plan
   proposal that has become its item's backlog-authored slices and so offers only `approve` — is also marked stale. A
-  stale or replaced recommendation is displayed nowhere and remains in the event log.
+  stale or replaced recommendation is displayed nowhere, records no render receipt and remains in the event log.
 - **Resolution link.** `flag_resolved` for an ask with a current recommendation records `recommendation` (its id),
   `recommendation_display` (the setting in effect) and `recommendation_decision`: `equal` or `differs` for fixed
   choices (the answer's choice, a plain failed-deploy or failed-release answer counting as `run-again`; for plan and
   amend approvals the approve or send-back decision, a plan decline counting as send-back), `not_compared` for a
   free-text answer, `abstained` for a current abstention, and `no_decision` when the ask closes by withdrawal,
-  closure or an automatic approval without a person's decision. A timed-out ask records `flag_timed_out`, which
+  closure or an automatic approval without a person's decision. It also records `recommendation_shown`: `true` when
+  at least one render receipt exists for that recommendation id before the resolution, `false` otherwise. None of
+  these fields is written when the ask has no current recommendation. A timed-out ask records `flag_timed_out`, which
   carries no link.
-- **Events.** `workstream_recommendation_set` and `recommendation_attached` are forward-only; a log written before
-  them replays unchanged, and the new `flag_resolved` fields are written only when a current recommendation exists.
+- **Events.** `workstream_recommendation_set`, `recommendation_attached` and `render_receipt` are forward-only; a log
+  written before them replays unchanged, and the new `flag_resolved` fields, `recommendation_shown` included, are
+  written only when a current recommendation exists.
   A request-ID retry of an attach returns the original result, and `GET /v1/events` returns the events so an export
   can join recommendations to decisions.

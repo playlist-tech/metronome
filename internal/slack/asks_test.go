@@ -101,6 +101,7 @@ func (fake *askSlack) client() *Client {
 type askTestStore struct {
 	flow.Store
 	fail           bool
+	failRender     bool
 	digestFault    string
 	digestReadLost bool
 	digestAttempts []flow.Event
@@ -119,6 +120,9 @@ func (st *askTestStore) Append(ctx context.Context, events []flow.Event) ([]flow
 	}
 	if st.fail && len(events) == 1 && events[0].Type == flow.EvSlackAskMessage {
 		return nil, errors.New("receipt append failed")
+	}
+	if st.failRender && len(events) == 1 && events[0].Type == flow.EvRenderReceipt {
+		return nil, errors.New("render receipt append failed")
 	}
 	if len(events) == 1 && events[0].Type == flow.EvSlackDigestSent {
 		st.digestAttempts = append(st.digestAttempts, events[0])

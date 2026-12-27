@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 )
 
-func decodeSlackReceipt[Payload SlackAskMessage | SlackDigestSent](data json.RawMessage) (Payload, error) {
+func decodeSlackReceipt[Payload SlackAskMessage | SlackDigestSent | RenderReceipt](data json.RawMessage) (Payload, error) {
 	var receipt Payload
 	if !utf8.Valid(data) {
 		return receipt, fail(CodeConflict, "invalid Slack receipt UTF-8")
@@ -55,7 +55,7 @@ func decodeSlackReceipt[Payload SlackAskMessage | SlackDigestSent](data json.Raw
 	return receipt, nil
 }
 
-func slackPayloadMatches[Payload SlackAskMessage | SlackDigestSent](actual, expected json.RawMessage) bool {
+func slackPayloadMatches[Payload SlackAskMessage | SlackDigestSent | RenderReceipt](actual, expected json.RawMessage) bool {
 	got, err := decodeSlackReceipt[Payload](actual)
 	want, expectedErr := decodeSlackReceipt[Payload](expected)
 	return err == nil && expectedErr == nil && reflect.DeepEqual(got, want)
@@ -70,6 +70,8 @@ func sameSlackReceipt(actual, expected Event) bool {
 		return slackPayloadMatches[SlackAskMessage](actual.Data, expected.Data)
 	case EvSlackDigestSent:
 		return slackPayloadMatches[SlackDigestSent](actual.Data, expected.Data)
+	case EvRenderReceipt:
+		return slackPayloadMatches[RenderReceipt](actual.Data, expected.Data)
 	}
 	return false
 }

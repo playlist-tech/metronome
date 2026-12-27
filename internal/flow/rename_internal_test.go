@@ -463,6 +463,7 @@ func renameFieldClassification() map[string]string {
 		"metadata": `
 			AccessRequest.Addressees[] AccessRequest.DecidedBy AccessRequest.ID AccessRequest.Requester
 			Recommendation.By Recommendation.FlagID Recommendation.ID Recommendation.Replaces PartialRecommendationSettings.Mode
+			slackAskOwner.shownRecommendation
 			RecommendationRequest.Advisor RecommendationRequest.Choice RecommendationRequest.Owner RecommendationRequest.RunRef
 			AdvisoryRecommendation.Advisor AdvisoryRecommendation.Choice AdvisoryRecommendation.ID AdvisoryRecommendation.RunRef
 			AccessRequest.Status AccessRequest.Workstream State.accessRequests{key}
