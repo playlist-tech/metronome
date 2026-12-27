@@ -1559,10 +1559,12 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   apart from a route fault. The bound is therefore shared by the whole round, not kept per slice: it starts
   when the round hold first begins, each held round counts once against the create retry limit
   (`--create-retry-limit`, once per named publish round) and the create age floor (`--create-min-age`) runs
-  from that start. The hold ends at the first round at or after one `--create-min-age` from its start,
-  whatever its failure count, or earlier if the failure count reaches the retry limit first. The retry limit
-  never keeps the hold past the floor, so stuck slices hold slice creation for at most one `--create-min-age`
-  plus the wait for the next round. When the hold ends every slice still getting a 404 turns into a terminal
+  from that start. The hold ends only when both bounds are reached: the failure count has reached the
+  create retry limit (counted once per named round) and one `--create-min-age` has passed since the hold
+  began. Neither bound alone ends it, matching the rule that a create never gives up before
+  `--create-min-age`, so a route or configuration 404 holds slice creation for at least one
+  `--create-min-age`, and for as many held rounds as the retry limit, before any stuck slice turns
+  terminal. When the hold ends every slice still getting a 404 turns into a terminal
   `create_config` together, the slices leave Pending and the round is no longer held. A slice that gets its
   first 404 in that round fails terminally at once, without holding the round again. A successful create ends
   the hold and starts the bound over, and so does the last held `create_config` going away: only a held

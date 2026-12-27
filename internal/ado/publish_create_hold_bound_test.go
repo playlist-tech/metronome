@@ -8,7 +8,7 @@ import (
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
-func TestMirrorCreateNotFoundHoldEndsAtFloorWhenRoundsAreSparse(t *testing.T) {
+func TestMirrorCreateNotFoundHoldOutlivesFloorUntilRetryLimitWhenRoundsAreSparse(t *testing.T) {
 	m := newMirrorServer(t)
 	o := mirrorOptions(t)
 	policy := DefaultRetryPolicy
@@ -29,28 +29,33 @@ func TestMirrorCreateNotFoundHoldEndsAtFloorWhenRoundsAreSparse(t *testing.T) {
 	s := round("r0", stuck...)
 	origin := now.Unix()
 	// Rounds run every 8h, less often than floor/(limit-1) = 6h, so the floor
-	// passes before the per-round failure count reaches the retry limit.
-	for n := 1; n <= 2; n++ {
+	// (24h) passes in r3 before the per-round failure count reaches the retry
+	// limit (5). The hold ends only when both bounds are reached, so r1..r3
+	// stay held, r3 included, and the slices go terminal in r4.
+	for n := 1; n <= 3; n++ {
 		now = now.Add(8 * time.Hour)
 		s = round(fmt.Sprint("r", n))
 		if len(s.Pending) != 2 || !s.Round.Hold || s.MetronomeHealth.CreateHoldSince != origin || s.MetronomeHealth.CreateHoldFailures != n+1 {
-			t.Fatal("hold ended before one floor from its start", n, s.MetronomeHealth, s)
+			t.Fatal("hold ended before both the floor and the retry limit were reached", n, s.MetronomeHealth, s)
 		}
 	}
-	now = time.Unix(origin, 0).Add(24 * time.Hour)
-	s = round("r3")
+	if now.Sub(time.Unix(origin, 0)) < policy.CreateMinAge {
+		t.Fatal("r3 must run at or after one floor from the hold's start", now)
+	}
+	now = now.Add(8 * time.Hour)
+	s = round("r4")
 	for _, r := range stuck {
 		issue, ok := createConfigIssue(s, workFor(r).key())
 		if !ok || issue.CreateHold || !s.rejectedCreate(workFor(r)) {
-			t.Fatal("hold outlived one floor below the retry limit", workFor(r).key(), s.MetronomeHealth)
+			t.Fatal("hold outlived both the floor and the retry limit", workFor(r).key(), s.MetronomeHealth)
 		}
 	}
-	if len(s.Pending)+len(s.Ambiguous) != 0 || s.Round.Hold || s.Failure != "" || posts["Slice 1"] != 4 || posts["Slice 2"] != 1 {
-		t.Fatal("stuck slices must go terminal together at the first round after one floor", posts, s)
+	if len(s.Pending)+len(s.Ambiguous) != 0 || s.Round.Hold || s.Failure != "" || posts["Slice 1"] != 5 || posts["Slice 2"] != 1 {
+		t.Fatal("stuck slices must go terminal together at the first round that reaches both bounds", posts, s)
 	}
 }
 
-func TestMirrorCreateNotFoundRetryLimitEndsHoldBeforeFloor(t *testing.T) {
+func TestMirrorCreateNotFoundRetryLimitAloneDoesNotEndHoldBeforeFloor(t *testing.T) {
 	m := newMirrorServer(t)
 	o := mirrorOptions(t)
 	policy := DefaultRetryPolicy
@@ -65,6 +70,7 @@ func TestMirrorCreateNotFoundRetryLimitEndsHoldBeforeFloor(t *testing.T) {
 	if _, notes, err := publishRound(t, az, o, mirrorInput(stuck)); err != nil {
 		t.Fatal(err, notes)
 	}
+	origin := now
 	if s := mirrorState(t, o); len(s.Pending) != 1 || !s.Round.Hold {
 		t.Fatal("first 404 must hold the round", s)
 	}
@@ -74,8 +80,17 @@ func TestMirrorCreateNotFoundRetryLimitEndsHoldBeforeFloor(t *testing.T) {
 		t.Fatal(err, notes)
 	}
 	s := mirrorState(t, o)
-	if issue, ok := createConfigIssue(s, workFor(stuck).key()); !ok || issue.CreateHold || !s.rejectedCreate(workFor(stuck)) || len(s.Pending) != 0 || s.Round.Hold || posts["Slice 1"] != 2 {
-		t.Fatal("reaching the retry limit must end the hold before the floor", posts, s)
+	if issue, ok := createConfigIssue(s, workFor(stuck).key()); !ok || !issue.CreateHold || s.rejectedCreate(workFor(stuck)) || len(s.Pending) != 1 || !s.Round.Hold || s.MetronomeHealth.CreateHoldFailures != 2 || posts["Slice 1"] != 2 {
+		t.Fatal("reaching the retry limit alone must not end the hold before the floor", posts, s.MetronomeHealth, s)
+	}
+	now = origin.Add(policy.CreateMinAge)
+	o.RoundID = "r2"
+	if _, notes, err := publishRound(t, az, o, ""); err != nil {
+		t.Fatal(err, notes)
+	}
+	s = mirrorState(t, o)
+	if issue, ok := createConfigIssue(s, workFor(stuck).key()); !ok || issue.CreateHold || !s.rejectedCreate(workFor(stuck)) || len(s.Pending) != 0 || s.Round.Hold || posts["Slice 1"] != 3 {
+		t.Fatal("the hold must end once the floor also passes", posts, s)
 	}
 }
 

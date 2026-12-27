@@ -1349,11 +1349,12 @@ func (p *slicePublisher) exhausted(w sliceWork) bool {
 }
 
 // createHoldExhausted records a create-route 404 against the round hold and
-// reports whether the hold has ended. The hold ends once the age floor has passed
-// since it first began, whatever its failure count, or earlier once the per-round
-// failure count reaches the retry limit. Both are shared by every slice, so all
-// stuck slices stop together and a slice that first sees a 404 after the hold has
-// ended fails at once.
+// reports whether the hold has ended. The hold ends only once BOTH the per-round
+// failure count has reached the retry limit AND one --create-min-age has passed
+// since the hold began; neither bound alone ends it, matching exhausted() and the
+// rule that a create never gives up before --create-min-age. Both bounds are
+// shared by every slice, so all stuck slices stop together and a slice that first
+// sees a 404 after the hold has ended fails at once.
 func (p *slicePublisher) createHoldExhausted() bool {
 	p.state.initMirror(p.o)
 	h := p.state.MetronomeHealth
@@ -1371,7 +1372,7 @@ func (p *slicePublisher) createHoldExhausted() bool {
 		h.CreateHoldRound = round
 		p.createCounted = true
 	}
-	return h.CreateHoldFailures >= limit || now.Sub(time.Unix(h.CreateHoldSince, 0)) >= p.o.retry().CreateMinAge
+	return h.CreateHoldFailures >= limit && now.Sub(time.Unix(h.CreateHoldSince, 0)) >= p.o.retry().CreateMinAge
 }
 
 func ageFloored(w sliceWork) bool { return retryType(w) == "create" || uncertainCreate(w) }

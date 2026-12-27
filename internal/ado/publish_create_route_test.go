@@ -189,10 +189,20 @@ func TestMirrorPersistentCreateNotFoundCannotWedgeRound(t *testing.T) {
 	if issue, ok := createConfigIssue(s, key); !ok || !issue.CreateHold || stuckPosts != 6 || !s.Round.Hold {
 		t.Fatal("hold ended before one floor from its start", stuckPosts, s)
 	}
+	// The floor alone does not end the hold: the per-round failure count must
+	// also reach the retry limit (10), so rounds r5..r7 (counts 7..9) stay held.
 	now = time.Unix(origin, 0).Add(time.Hour)
-	s = round("r5", "")
+	for n := 5; n <= 7; n++ {
+		s = round(fmt.Sprint("r", n), "")
+		if issue, ok := createConfigIssue(s, key); !ok || !issue.CreateHold || s.rejectedCreate(workFor(stuck)) || !s.Round.Hold || s.MetronomeHealth.CreateHoldFailures != n+2 || stuckPosts != n+2 {
+			t.Fatal("hold ended at the floor below the retry limit", n, stuckPosts, s.MetronomeHealth)
+		}
+		now = now.Add(time.Minute)
+	}
+	// Both bounds are reached in r8: the hold ends and the stuck slice goes terminal.
+	s = round("r8", "")
 	issue, ok := createConfigIssue(s, key)
-	if stuckPosts != 7 || !ok || issue.CreateHold || !s.rejectedCreate(workFor(stuck)) || s.Round.Hold || s.Failure != "" {
+	if stuckPosts != 10 || !ok || issue.CreateHold || !s.rejectedCreate(workFor(stuck)) || s.Round.Hold || s.Failure != "" {
 		t.Fatal(stuckPosts, s)
 	}
 	if _, pending := s.Pending[key]; pending || len(s.Pending)+len(s.Ambiguous) != 0 || s.Slices[workFor(other).key()].ID == 0 {
@@ -200,8 +210,8 @@ func TestMirrorPersistentCreateNotFoundCannotWedgeRound(t *testing.T) {
 	}
 	later := mirrorRecord(3, 3, "slice_created")
 	later.Ref, later.ItemID = "AB#13", "I4"
-	s = round("r6", mirrorInput(later))
-	if stuckPosts != 7 || len(s.Pending) != 0 || s.Slices[workFor(later).key()].ID == 0 || !s.rejectedCreate(workFor(stuck)) {
+	s = round("r9", mirrorInput(later))
+	if stuckPosts != 10 || len(s.Pending) != 0 || s.Slices[workFor(later).key()].ID == 0 || !s.rejectedCreate(workFor(stuck)) {
 		t.Fatal(stuckPosts, s)
 	}
 }
@@ -261,7 +271,9 @@ func TestMirrorCreateNotFoundBoundIsOneFloorForTheWholeRound(t *testing.T) {
 	m := newMirrorServer(t)
 	o := mirrorOptions(t)
 	policy := *o.Retry
-	policy.Create, policy.CreateMinAge = 10, time.Hour
+	// The retry limit is reached in r4, before the floor, so the hold must still
+	// wait for the floor: it ends only once both bounds are reached in r5.
+	policy.Create, policy.CreateMinAge = 5, time.Hour
 	o.Retry = &policy
 	now := time.Unix(1700000000, 0)
 	o.Now = func() time.Time { return now }
@@ -292,8 +304,8 @@ func TestMirrorCreateNotFoundBoundIsOneFloorForTheWholeRound(t *testing.T) {
 	}
 	now = time.Unix(origin, 0).Add(time.Hour - time.Second)
 	s = round("r4")
-	if len(s.Pending) != 3 || !s.Round.Hold || s.MetronomeHealth.CreateHoldSince != origin {
-		t.Fatal("hold ended before one floor from its start", s)
+	if len(s.Pending) != 3 || !s.Round.Hold || s.MetronomeHealth.CreateHoldSince != origin || s.MetronomeHealth.CreateHoldFailures != 5 {
+		t.Fatal("hold ended at the retry limit before one floor from its start", s.MetronomeHealth, s)
 	}
 	now = time.Unix(origin, 0).Add(time.Hour)
 	s = round("r5")
@@ -320,7 +332,9 @@ func TestMirrorCreateNotFoundAfterTerminalStartsFreshHold(t *testing.T) {
 	m := newMirrorServer(t)
 	o := mirrorOptions(t)
 	policy := *o.Retry
-	policy.Create, policy.CreateMinAge = 5, time.Hour
+	// A retry limit of two with rounds one floor apart makes each hold reach both
+	// bounds in its second round.
+	policy.Create, policy.CreateMinAge = 2, time.Hour
 	o.Retry = &policy
 	now := time.Unix(1700000000, 0)
 	o.Now = func() time.Time { return now }
@@ -352,7 +366,7 @@ func TestMirrorCreateNotFoundAfterTerminalStartsFreshHold(t *testing.T) {
 	now = now.Add(time.Hour)
 	s = round("r3")
 	if issue, ok := createConfigIssue(s, workFor(second).key()); !ok || issue.CreateHold || !s.rejectedCreate(workFor(second)) || s.Round.Hold || len(s.Pending) != 0 {
-		t.Fatal("the fresh hold must end once its own floor passes", posts, s)
+		t.Fatal("the fresh hold must end once its own floor passes and its own failure count reaches the limit", posts, s)
 	}
 }
 
