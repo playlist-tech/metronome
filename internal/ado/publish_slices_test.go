@@ -470,7 +470,7 @@ func TestMirrorHoldCoalescesAndPersistsHealth(t *testing.T) {
 	for _, status := range []int{403, 404, 429} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			m := newMirrorServer(t)
-			o := mirrorOptions(t)
+			o := createHoldOptions(t)
 			m.hold = status
 			a, b := mirrorRecord(1, 1, "slice_created"), mirrorRecord(2, 2, "slice_created")
 			claim := mirrorRecord(3, 2, "claimed")

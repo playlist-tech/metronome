@@ -23,6 +23,16 @@ func createConfigIssue(s publishState, key string) (mirrorIssue, bool) {
 	return s.MetronomeHealth.Issues[index], true
 }
 
+// createHoldOptions gives the create-route 404 hold a floor longer than any
+// test run, so a 404 holds the round instead of ending the hold at once.
+func createHoldOptions(t *testing.T) PublishOptions {
+	o := mirrorOptions(t)
+	policy := *o.Retry
+	policy.CreateMinAge = time.Hour
+	o.Retry = &policy
+	return o
+}
+
 func TestCreateConfigTerminalReportOverridesCreateHold(t *testing.T) {
 	w := sliceWork{Ref: "AB#12", SliceID: "I3.1", Gen: 1}
 	for _, order := range []string{"hold-then-terminal", "terminal-then-hold"} {
@@ -93,7 +103,7 @@ func TestCreateHoldMergeUnchangedForOtherCases(t *testing.T) {
 
 func TestMirrorCreateRouteHoldThenPreflightRejectionIsTerminal(t *testing.T) {
 	m := newMirrorServer(t)
-	o := mirrorOptions(t)
+	o := createHoldOptions(t)
 	o.RoundID = "one"
 	m.hold = 404
 	a := mirrorRecord(1, 1, "slice_created")
@@ -129,7 +139,7 @@ func TestMirrorPersistentCreateNotFoundCannotWedgeRound(t *testing.T) {
 	m := newMirrorServer(t)
 	o := mirrorOptions(t)
 	policy := *o.Retry
-	policy.Create, policy.CreateMinAge = 3, time.Hour
+	policy.Create, policy.CreateMinAge = 10, time.Hour
 	o.Retry = &policy
 	now := time.Unix(1700000000, 0)
 	o.Now = func() time.Time { return now }
@@ -165,7 +175,7 @@ func TestMirrorPersistentCreateNotFoundCannotWedgeRound(t *testing.T) {
 			t.Fatal(n, s)
 		}
 		// The bound belongs to the round hold: it is anchored where the hold began, not on the slice.
-		if h := s.MetronomeHealth; h.CreateHoldSince != origin || h.CreateHoldFailures != min(n, 3) || s.Pending[key].Since != 0 || s.Pending[key].Failures != 0 {
+		if h := s.MetronomeHealth; h.CreateHoldSince != origin || h.CreateHoldFailures != n || s.Pending[key].Since != 0 || s.Pending[key].Failures != 0 {
 			t.Fatal(n, h.CreateHoldSince, h.CreateHoldFailures, s.Pending[key])
 		}
 		now = now.Add(time.Minute)
@@ -251,7 +261,7 @@ func TestMirrorCreateNotFoundBoundIsOneFloorForTheWholeRound(t *testing.T) {
 	m := newMirrorServer(t)
 	o := mirrorOptions(t)
 	policy := *o.Retry
-	policy.Create, policy.CreateMinAge = 2, time.Hour
+	policy.Create, policy.CreateMinAge = 10, time.Hour
 	o.Retry = &policy
 	now := time.Unix(1700000000, 0)
 	o.Now = func() time.Time { return now }
@@ -310,7 +320,7 @@ func TestMirrorCreateNotFoundAfterTerminalStartsFreshHold(t *testing.T) {
 	m := newMirrorServer(t)
 	o := mirrorOptions(t)
 	policy := *o.Retry
-	policy.Create, policy.CreateMinAge = 1, time.Hour
+	policy.Create, policy.CreateMinAge = 5, time.Hour
 	o.Retry = &policy
 	now := time.Unix(1700000000, 0)
 	o.Now = func() time.Time { return now }
@@ -342,7 +352,7 @@ func TestMirrorCreateNotFoundAfterTerminalStartsFreshHold(t *testing.T) {
 	now = now.Add(time.Hour)
 	s = round("r3")
 	if issue, ok := createConfigIssue(s, workFor(second).key()); !ok || issue.CreateHold || !s.rejectedCreate(workFor(second)) || s.Round.Hold || len(s.Pending) != 0 {
-		t.Fatal("the fresh hold must end once its own floor and retry limit pass", posts, s)
+		t.Fatal("the fresh hold must end once its own floor passes", posts, s)
 	}
 }
 

@@ -9,7 +9,7 @@ func TestMirrorCreateHoldSurvivesMarkerRecovery(t *testing.T) {
 	for _, status := range []int{403, 404, 429} {
 		for _, overflow := range []bool{false, true} {
 			t.Run(fmt.Sprint(status, "/overflow=", overflow), func(t *testing.T) {
-				m, o := newMirrorServer(t), mirrorOptions(t)
+				m, o := newMirrorServer(t), createHoldOptions(t)
 				r := mirrorRecord(1, 1, "slice_created")
 				if overflow {
 					s := mirrorState(t, o)

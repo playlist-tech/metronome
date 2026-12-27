@@ -51,7 +51,7 @@ func TestMirrorPermanentCreateFailuresNeverQueue(t *testing.T) {
 
 func TestMirrorCreateRouteNotFoundHoldsRoundAsCreateConfig(t *testing.T) {
 	m := newMirrorServer(t)
-	o := mirrorOptions(t)
+	o := createHoldOptions(t)
 	o.RoundID = "one"
 	m.hold = 404
 	a, b := mirrorRecord(1, 1, "slice_created"), mirrorRecord(2, 2, "slice_created")
@@ -79,7 +79,7 @@ func TestMirrorCreateRouteNotFoundHoldsRoundAsCreateConfig(t *testing.T) {
 
 func TestMirrorCreateRouteNotFoundBackPressureDrains(t *testing.T) {
 	m := newMirrorServer(t)
-	o := mirrorOptions(t)
+	o := createHoldOptions(t)
 	o.MaxChildrenPerItem = 1000
 	m.hold = 404
 	var records []flow.Transition
@@ -165,7 +165,7 @@ func TestMirrorHoldAndDrainOncePerRound(t *testing.T) {
 	for _, status := range []int{403, 404, 429} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			m := newMirrorServer(t)
-			o := mirrorOptions(t)
+			o := createHoldOptions(t)
 			o.RoundID = "one"
 			m.hold = status
 			queries := 0
