@@ -438,7 +438,7 @@ func (s *mcpSession) register(server *mcp.Server) {
 	s.registerPlannedReleaseReads(server, readOnly)
 	s.registerRouteReads(server, readOnly)
 	mcp.AddTool(server, &mcp.Tool{Name: "my_inbox", Annotations: readOnly,
-		Description: "List open asks for the current actor and the tools that can clear them. An ask holding an item's planning after repeated invalid-plan refusals is marked planning_held with its last_refusal."}, s.myInbox)
+		Description: "List open asks for the current actor and the tools that can clear them. An ask holding an item's planning after repeated invalid-plan refusals is marked planning_held with its last_refusal. While the ask's workstream sets recommendation.mode to show, an ask with a current advisory recommendation carries it as advisory_recommendation; it is advice, never a decision."}, s.myInbox)
 	if s.write {
 		s.registerInboxWrites(server)
 		s.registerItemWrites(server)

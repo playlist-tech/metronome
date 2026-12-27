@@ -290,6 +290,16 @@ plan approval) has no answerer (`none`), and its line is not shown. An instance
 operator can answer every ask, so the line does not repeat that. `metronome inbox` and MCP `my_inbox` use the same
 wording.
 
+While the ask's workstream sets `recommendation.mode` to `show` and the ask has a current
+[advisory recommendation](configuration.md#displaying-a-recommendation), the ask in the Asks section has a line under
+"Who may answer" with that recommendation, labelled as advisory and naming its source, for example "Advisory
+recommendation from format-advisor, run run-4 (not a decision): answer "CSV". Reason: the export already reads CSV".
+A current abstention reads "Advisory abstention from format-advisor, run run-4 (not a decision): no recommendation.
+Reason: the consumers are unknown. Missing facts: who reads the export; file size". The line is
+`advisory_recommendation.text` on the ask in `/v1/board`; the board does not compose it. With `record` or `off`, or
+when the recommendation is stale or replaced, the line is not shown. `metronome inbox`, MCP `my_inbox` and the ask's
+Slack notification text show the same line under the same rules.
+
 Deploy and Release statuses use one vocabulary: in progress, queued, waiting, needs a person, failed and done, with a
 line of text, who acts, and an "Open ↗" link to the pipeline or rollout run when there is one. Waiting is never
 shown as failed:

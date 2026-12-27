@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	askBatch       = 24
-	askPhaseTime   = 2 * time.Second
-	askPendingSize = 32
-	askPreviewSize = 240
+	askBatch        = 24
+	askPhaseTime    = 2 * time.Second
+	askPendingSize  = 32
+	askPreviewSize  = 240
+	askAdvisorySize = 400
 )
 
 type AskSender struct {
@@ -139,16 +140,28 @@ func askMessage(board *url.URL, ask flow.SlackAsk) string {
 	if ask.SliceID != "" {
 		subject = "slice " + askText(ask.SliceID, 80)
 	}
+	advisory := ""
+	if ask.Advisory != "" {
+		advisory = "\n" + askText(ask.Advisory, askAdvisorySize)
+	}
 	if ask.Op == flow.SlackAskRemind {
-		return fmt.Sprintf("%s\nMetronome: %s — %s (%s, %s ask %s)\n%s\n%s <%s|Open on the board>", status, askText(ask.Ref, 160), askText(ask.Title, 160), subject, ask.Ask, flag,
-			askText(ask.Question, askPreviewSize), hint, strings.ReplaceAll(link.String(), "&", "&amp;"))
+		return fmt.Sprintf("%s\nMetronome: %s — %s (%s, %s ask %s)\n%s%s\n%s <%s|Open on the board>", status, askText(ask.Ref, 160), askText(ask.Title, 160), subject, ask.Ask, flag,
+			askText(ask.Question, askPreviewSize), advisory, hint, strings.ReplaceAll(link.String(), "&", "&amp;"))
 	}
 	if status != "" {
 		return fmt.Sprintf("%s\nMetronome: %s — %s (%s, %s ask %s)\n%s\n<%s|Open on the board>", status, askText(ask.Ref, 160), askText(ask.Title, 160), subject, ask.Ask, flag, askText(ask.Question, askPreviewSize), escapedLink)
 	}
-	return fmt.Sprintf("Metronome: %s — %s (%s, %s ask %s)\n%s\n%s <%s|Open on the board>",
-		askText(ask.Ref, 160), askText(ask.Title, 160), subject, ask.Ask, flag,
-		askText(ask.Question, askPreviewSize), hint, strings.ReplaceAll(link.String(), "&", "&amp;"))
+	format := "Metronome: %s — %s (%s, %s ask %s)\n%s%s\n%s <%s|Open on the board>"
+	args := []any{askText(ask.Ref, 160), askText(ask.Title, 160), subject, ask.Ask, flag,
+		askText(ask.Question, askPreviewSize), advisory, hint, strings.ReplaceAll(link.String(), "&", "&amp;")}
+	text := fmt.Sprintf(format, args...)
+	// Escaping can grow the advisory several-fold; a button-bearing post is one section block that Slack caps at
+	// 3000 characters, so keep the same bound approvalMessage uses.
+	if advisory != "" && len(text) > 2799 {
+		args[6] = "\nAdvisory recommendation — review on the board."
+		text = fmt.Sprintf(format, args...)
+	}
+	return text
 }
 
 func askKey(ask flow.SlackAsk) string {
@@ -418,6 +431,11 @@ func approvalMessage(board *url.URL, ask flow.SlackAsk) string {
 	if len(ask.Affected) > 0 {
 		text += fmt.Sprintf(" Affected positions: %v.", ask.Affected)
 	}
+	advisory := ""
+	if ask.Advisory != "" {
+		advisory = "\n" + askText(ask.Advisory, askAdvisorySize)
+		text += advisory
+	}
 	link := *board
 	link.Path = strings.TrimRight(link.Path, "/") + "/items/" + ask.ItemID
 	link.RawPath = strings.TrimRight(board.EscapedPath(), "/") + "/items/" + url.PathEscape(ask.ItemID)
@@ -431,7 +449,8 @@ func approvalMessage(board *url.URL, ask flow.SlackAsk) string {
 		for _, decision := range ask.Decisions {
 			decisions += "\n" + askText(decision.Question, 10000) + ": " + askText(decision.Assumed, 10000)
 		}
-		if len(ask.Decisions) > 0 && len(text)+len(decisions)+len(suffix) > 2799 {
+		// The advisory is not counted here: it must not crowd out the assumed-decision disclosure.
+		if len(ask.Decisions) > 0 && len(text)-len(advisory)+len(decisions)+len(suffix) > 2799 {
 			decisions = fmt.Sprintf("\nApproving accepts %d assumed decisions — review on the board", len(ask.Decisions))
 		}
 	}
@@ -441,6 +460,15 @@ func approvalMessage(board *url.URL, ask flow.SlackAsk) string {
 		if len(ask.Affected) > 0 {
 			text += " Review affected positions on the board."
 		}
+		text += advisory
+		// The advisory is part of the true total: if the list still overflows with it, collapse the list.
+		if ask.AmendRevision == 0 && len(ask.Decisions) > 0 && len(text)+len(decisions)+len(suffix) > 2799 {
+			decisions = fmt.Sprintf("\nApproving accepts %d assumed decisions — review on the board", len(ask.Decisions))
+		}
+	}
+	// Final guard on the true total: the assumed-decision disclosure and the board link outrank the advisory.
+	if advisory != "" && len(text)+len(decisions)+len(suffix) > 2799 {
+		text = strings.TrimSuffix(text, advisory)
 	}
 	return text + decisions + suffix
 }

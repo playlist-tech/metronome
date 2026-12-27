@@ -5838,9 +5838,17 @@ attach. Agents propose and people decide: a recommendation is data for the perso
 - **Setting.** `recommendation.mode` is a per-workstream setting with `off` (default), `record` and `show`, resolved
   from the workstream's own value, then `workstream_defaults.recommendation`, then the built-in value, and inherited
   like `release.*`. With `off` an attach is refused, naming the setting, and nothing about the ask changes. With
-  `record` the recommendation is stored and exported through the event log and displayed nowhere. `show` is
-  accepted and recorded; displaying a current recommendation on the inbox, the board, the MCP inbox and notification
-  text, labelled as advisory with its source, is Open and is not part of this change, so `show` displays nothing yet.
+  `record` the recommendation is stored and exported through the event log and displayed nowhere. With `show` it is
+  stored the same way and the current recommendation is also displayed, as described under Display.
+- **Display.** Only while the workstream's resolved `recommendation.mode` is `show`, and only for the ask's current
+  recommendation, `metronome inbox`, the board (its item Asks section and `advisory_recommendation` on the ask in
+  `GET /v1/board` and `GET /v1/inbox/{owner}`), MCP `my_inbox` and the ask's Slack notification text (the post, its
+  reminders and the plan or amend approval message) display it labelled as advisory and not a decision: the
+  suggested choice or answer, the reason and the source (the advisor's name and run reference). A current
+  abstention displays as an advisory abstention with its missing facts. The confidence and the integrity document
+  are not displayed. Under `record` and `off`, and for a stale or replaced recommendation (an abstention a newer
+  recommendation replaced included), none of these surfaces displays anything. The display adds nothing to the
+  event log, and switching the setting changes what is displayed for a recommendation already recorded.
 - **Content.** A recommendation names the ask, the criteria revision of its item or slice it was assessed against,
   for a plan or amend approval ask also the plan or amend revision, and the owner it was prepared for, which must all
   be current. It carries exactly one of a choice the ask offers, a free-text answer (for an ask with no fixed
@@ -5848,7 +5856,8 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   reference, and an optional opaque integrity document stored and returned verbatim without interpretation. An
   abstention carries no choice or answer, a reason and up to 10 missing facts. Fixed choices are the failed-deploy and
   failed-release choices the ask offers now; a plan or amend approval ask, which lists no choices, offers `approve`
-  and `send-back`.
+  and `send-back`, except that a plan proposal that has become its item's backlog-authored slices offers only
+  `approve`, because such a plan cannot be sent back.
 - **Limits.** `reason` and `answer` at most 2000 characters, `advisor` 200 (one line), `run_ref` 500 (one line), each
   missing fact 200, `integrity` 16384 bytes; no control characters other than newline and tab (and carriage return in
   `integrity`); nothing that holds a run credential. Each refusal names why, and an attach to a closed or timed-out
@@ -5858,6 +5867,8 @@ attach. Agents propose and people decide: a recommendation is data for the perso
 - **Current and stale.** One recommendation is current per ask; a newer one replaces it. The ask-basis staleness
   that closes parked asks (a criteria revision on the subject or a plan change on its item) also marks the current
   recommendation stale, as does an owner change on the ask or a new plan or amend revision for an approval ask. A
+  current recommendation whose named choice the ask no longer offers — such as a `send-back` recommendation on a plan
+  proposal that has become its item's backlog-authored slices and so offers only `approve` — is also marked stale. A
   stale or replaced recommendation is displayed nowhere and remains in the event log.
 - **Resolution link.** `flag_resolved` for an ask with a current recommendation records `recommendation` (its id),
   `recommendation_display` (the setting in effect) and `recommendation_decision`: `equal` or `differs` for fixed

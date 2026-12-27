@@ -103,31 +103,32 @@ func inboxQuestion(flag flow.Flag, item *flow.Item, otherTools []string) string 
 }
 
 type inboxAsk struct {
-	CriteriaRevision        int64           `json:"criteria_revision"`
-	CurrentCriteriaRevision int64           `json:"current_criteria_revision"`
-	CriteriaOutOfDate       bool            `json:"criteria_out_of_date"`
-	ID                      string          `json:"id"`
-	Type                    flow.AskType    `json:"type"`
-	Answerer                flow.Answerer   `json:"answerer,omitempty"`
-	WhoMayAnswer            string          `json:"who_may_answer,omitempty"`
-	Subject                 flow.Subject    `json:"subject"`
-	Question                string          `json:"question"`
-	RaisedAt                time.Time       `json:"raised_at"`
-	Reminders               int             `json:"reminders,omitempty"`
-	EscalatedAt             time.Time       `json:"escalated_at,omitzero"`
-	Waited                  string          `json:"waited"`
-	ParkedAt                time.Time       `json:"parked_at,omitzero"`
-	SliceParkedHeld         bool            `json:"slice_parked_held,omitempty"`
-	ItemWorkHeld            bool            `json:"item_work_held,omitempty"`
-	PlanningHeld            bool            `json:"planning_held,omitempty"`
-	LastRefusal             string          `json:"last_refusal,omitempty"`
-	ItemID                  string          `json:"item_id"`
-	SliceID                 string          `json:"slice_id"`
-	Tool                    string          `json:"tool,omitempty"`
-	OtherTools              []string        `json:"other_tools,omitempty"`
-	ProposalRevision        int64           `json:"proposal_revision,omitempty"`
-	Decisions               []inboxDecision `json:"decisions,omitempty"`
-	Amend                   *flow.PlanAmend `json:"amend,omitempty"`
+	CriteriaRevision        int64                        `json:"criteria_revision"`
+	CurrentCriteriaRevision int64                        `json:"current_criteria_revision"`
+	CriteriaOutOfDate       bool                         `json:"criteria_out_of_date"`
+	ID                      string                       `json:"id"`
+	Type                    flow.AskType                 `json:"type"`
+	Answerer                flow.Answerer                `json:"answerer,omitempty"`
+	WhoMayAnswer            string                       `json:"who_may_answer,omitempty"`
+	Subject                 flow.Subject                 `json:"subject"`
+	Question                string                       `json:"question"`
+	RaisedAt                time.Time                    `json:"raised_at"`
+	Reminders               int                          `json:"reminders,omitempty"`
+	EscalatedAt             time.Time                    `json:"escalated_at,omitzero"`
+	Waited                  string                       `json:"waited"`
+	ParkedAt                time.Time                    `json:"parked_at,omitzero"`
+	SliceParkedHeld         bool                         `json:"slice_parked_held,omitempty"`
+	ItemWorkHeld            bool                         `json:"item_work_held,omitempty"`
+	PlanningHeld            bool                         `json:"planning_held,omitempty"`
+	LastRefusal             string                       `json:"last_refusal,omitempty"`
+	ItemID                  string                       `json:"item_id"`
+	SliceID                 string                       `json:"slice_id"`
+	Tool                    string                       `json:"tool,omitempty"`
+	OtherTools              []string                     `json:"other_tools,omitempty"`
+	ProposalRevision        int64                        `json:"proposal_revision,omitempty"`
+	Decisions               []inboxDecision              `json:"decisions,omitempty"`
+	Amend                   *flow.PlanAmend              `json:"amend,omitempty"`
+	AdvisoryRecommendation  *flow.AdvisoryRecommendation `json:"advisory_recommendation,omitempty"`
 }
 
 type inboxDecision struct {
@@ -159,7 +160,7 @@ func (s *mcpSession) myInbox(ctx context.Context, _ *mcp.CallToolRequest, _ stru
 			continue
 		}
 		ask := inboxAsk{CriteriaRevision: flag.CriteriaRevision, CurrentCriteriaRevision: flag.CurrentCriteriaRevision, CriteriaOutOfDate: flag.CriteriaOutOfDate, ID: flag.ID, Type: flag.Ask, Answerer: flag.Answerer, WhoMayAnswer: flag.Answerer.Label(), Subject: flag.Subject, Question: flag.Question, RaisedAt: flag.RaisedAt, Reminders: flag.Reminders, EscalatedAt: flag.EscalatedAt,
-			Waited: waitedSince(s.app.now(), flag.RaisedAt), ParkedAt: flag.ParkedAt}
+			Waited: waitedSince(s.app.now(), flag.RaisedAt), ParkedAt: flag.ParkedAt, AdvisoryRecommendation: flag.AdvisoryRecommendation}
 		switch flag.Subject.Kind {
 		case flow.SubjectItem:
 			ask.ItemID = flag.Subject.ID
