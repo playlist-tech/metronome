@@ -1,6 +1,7 @@
 package api
 
 import (
+	"log/slog"
 	"net/http"
 
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -29,10 +30,10 @@ func recordReadReceipt(r *http.Request, eng *flow.Engine, actor, flagID string, 
 	return eng.RecordRenderReceipt(r.Context(), flow.RenderReceipt{FlagID: flagID, Recommendation: req.Recommendation, Surface: req.Surface, Recipient: actor})
 }
 
-func (s *server) recordInboxReceipts(r *http.Request, surface string, flags []flow.Flag) error {
+func (s *server) recordInboxReceipts(r *http.Request, surface string, flags []flow.Flag) {
 	actor := r.Header.Get(HeaderActor)
 	if auth := flow.AuthFrom(r.Context()); actor == "" || actor != r.PathValue("owner") || auth != nil && auth.RunToken != "" {
-		return nil
+		return
 	}
 	for _, f := range flags {
 		if f.AdvisoryRecommendation == nil {
@@ -40,8 +41,7 @@ func (s *server) recordInboxReceipts(r *http.Request, surface string, flags []fl
 		}
 		_, err := s.eng.RecordRenderReceipt(r.Context(), flow.RenderReceipt{FlagID: f.ID, Recommendation: f.AdvisoryRecommendation.ID, Surface: surface, Recipient: actor})
 		if err != nil && flow.CodeOf(err) != flow.CodeConflict {
-			return err
+			slog.WarnContext(r.Context(), "render receipt not recorded", "flag", f.ID, "recommendation", f.AdvisoryRecommendation.ID, "surface", surface, "error", err)
 		}
 	}
-	return nil
 }

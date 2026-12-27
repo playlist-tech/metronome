@@ -1727,10 +1727,7 @@ func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
 			out = append(out, st.FlagView(f))
 		}
 	})
-	if err := s.recordInboxReceipts(r, surface, out); err != nil {
-		writeError(w, err)
-		return
-	}
+	s.recordInboxReceipts(r, surface, out)
 	writeJSON(w, http.StatusOK, out)
 }
 

@@ -1820,8 +1820,10 @@ When a surface displays the line, Metronome records a `render_receipt` event so 
 shown from advice that was only available. Each receipt is written by `metronome` and carries `flag_id`,
 `recommendation` (the id), `surface` and `recipient`; the event's `at` is when it was displayed. `surface` is one of:
 
-- `inbox`: `GET /v1/inbox/{owner}`, which `metronome inbox` reads, records one when the caller is the owner;
-- `mcp_inbox`: MCP `my_inbox` reads the inbox with `surface=mcp_inbox` and records this instead;
+- `inbox`: `GET /v1/inbox/{owner}`, which `metronome inbox` reads, records one when the caller is the owner. A
+  receipt that cannot be recorded is logged and the inbox is still returned;
+- `mcp_inbox`: MCP `my_inbox` reads the inbox with `surface=mcp_inbox` and records this instead. It reads the board
+  first, so a `my_inbox` call that fails before it can show the inbox records none;
 - `board`: the board records one for the signed-in viewer when the item's Asks section shows the line, through
   `POST /v1/flags/{id}/recommendation/receipt`. An anonymous board view records none, and `GET /v1/board` itself
   records none, because many callers read it without displaying anything;

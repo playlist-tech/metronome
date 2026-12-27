@@ -5873,7 +5873,8 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   records nothing and returns the original receipt. `GET /v1/inbox/{owner}` records an `inbox` receipt for each ask it
   returns with a displayed recommendation when the caller is the owner, and MCP `my_inbox` reads the same route with
   `surface=mcp_inbox`, recording `mcp_inbox` instead; a read with a run token, or by anyone but the owner, records
-  none. The board records a `board` receipt for the signed-in viewer when the item's Asks section displays the line,
+  none. A receipt the inbox read cannot record is logged and does not fail the read. `my_inbox` reads the board before
+  the inbox, so a call that fails before it can show the inbox records no receipt. The board records a `board` receipt for the signed-in viewer when the item's Asks section displays the line,
   through `POST /v1/flags/{id}/recommendation/receipt`; `GET /v1/board` records none, because many callers read it
   without displaying anything. The Slack sender records a `notification` receipt for the notified person after a post,
   reminder or approval message whose text carries the line. A receipt is recorded only while the surfaces would

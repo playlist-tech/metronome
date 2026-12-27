@@ -1,10 +1,14 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/api"
@@ -186,4 +190,48 @@ func TestEventsReturnTheShownResolutionField(t *testing.T) {
 		}
 	}
 	t.Fatal("no flag_resolved for the ask")
+}
+
+type receiptFailingStore struct {
+	flow.Store
+	fail atomic.Bool
+}
+
+func (s *receiptFailingStore) Append(ctx context.Context, events []flow.Event) ([]flow.Event, error) {
+	if s.fail.Load() && slices.ContainsFunc(events, func(event flow.Event) bool { return event.Type == flow.EvRenderReceipt }) {
+		return nil, errors.New("store unavailable")
+	}
+	return s.Store.Append(ctx, events)
+}
+
+func TestInboxStillServesTheAskWhenARenderReceiptCannotBeRecorded(t *testing.T) {
+	storage := &receiptFailingStore{Store: store.NewMemory()}
+	eng, flag := failedDeployEngine(t, operatedConfig(), storage, nil)
+	must := boardRequireResult(t)
+	mode := flow.RecommendationShow
+	must(eng.SetWorkstreamRecommendation(t.Context(), "operator", "", flow.DefaultWorkstream, flow.PartialRecommendationSettings{Mode: &mode}))
+	must(eng.AttachRecommendation(t.Context(), "operator", "", flag, flow.RecommendationRequest{Owner: "pat", Choice: flow.DeployChoiceRevert, Reason: "not backwards compatible", Advisor: "deploy-advisor"}))
+	s := &receiptServer{t: t, eng: eng, flag: flag, handler: api.Handler(eng)}
+
+	storage.fail.Store(true)
+	for _, path := range []string{"/v1/inbox/pat", "/v1/inbox/pat?surface=mcp_inbox"} {
+		rec := s.do("GET", "pat", path, "")
+		var asks []flow.Flag
+		if err := json.Unmarshal(rec.Body.Bytes(), &asks); rec.Code != http.StatusOK || err != nil || len(asks) != 1 || asks[0].ID != flag || asks[0].AdvisoryRecommendation == nil {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	if got := s.receipts(); len(got) != 0 {
+		t.Fatalf("receipts = %+v", got)
+	}
+
+	storage.fail.Store(false)
+	for range 2 {
+		if rec := s.do("GET", "pat", "/v1/inbox/pat", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "advisory_recommendation") {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+	}
+	if got := s.receipts(); len(got) != 1 || got[0] != s.receipt(flow.RenderSurfaceInbox, "pat") {
+		t.Fatalf("receipts = %+v", got)
+	}
 }
