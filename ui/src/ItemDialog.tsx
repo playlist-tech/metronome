@@ -1,7 +1,7 @@
 import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chip, Dialog, DialogTitle, Link, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { criteriaAskText, criteriaBodyRevision, criteriaSyncPending } from './criteria';
-import type { CriteriaMetadata, Item, Slice } from './api';
+import type { Ask, CriteriaMetadata, Item, Slice } from './api';
 import type { Tone } from './theme';
 import { ActionForm, ActionScope, type BoardActions } from './BoardActions';
 import { useNow } from './clock';
@@ -13,7 +13,44 @@ import { amendActions, mergeHoldText, nextStep, proposalText, shellArg } from '.
 import { BoardLink } from './Rail';
 import { Journey } from './Journey';
 import type { Selection } from './route';
+import { postAction, reportDenied, requestID, type SessionChecks } from './session';
 
+
+const recordedReceipts = new Set<string>();
+// Waits before re-sending a receipt whose POST failed on the network or with a server error after
+// postAction's own 502/503/504 retries, so a dialog that stays open still records it.
+const receiptRetryWaits = [5000, 15000, 45000];
+
+function AdvisoryLine({ ask, actor, session }: { ask: Ask; actor?: string; session?: SessionChecks }) {
+  const recommendation = ask.advisory_recommendation!;
+  const key = `${actor}\n${recommendation.id}`;
+  const [retry, setRetry] = useState({ key: '', attempt: 0 });
+  const attempt = retry.key === key ? retry.attempt : 0;
+  const sessionChecks = useRef(session);
+  sessionChecks.current = session;
+  useEffect(() => {
+    if (!actor || recordedReceipts.has(key)) return;
+    recordedReceipts.add(key);
+    let mounted = true;
+    let timer: number | undefined;
+    // A failed receipt leaves the key unrecorded so a later mount can send it. A 401 or 403 is reported to the
+    // session; a network or server error is re-sent in place while this line stays mounted.
+    const failed = (status?: number) => {
+      recordedReceipts.delete(key);
+      if (status === 401 || status === 403) return reportDenied(status, sessionChecks.current);
+      if (!mounted || (status !== undefined && status < 500) || attempt >= receiptRetryWaits.length) return;
+      timer = window.setTimeout(() => setRetry({ key, attempt: attempt + 1 }), receiptRetryWaits[attempt]);
+    };
+    const body = JSON.stringify({ recommendation: recommendation.id, surface: 'board' });
+    postAction(`/v1/flags/${encodeURIComponent(ask.id)}/recommendation/receipt`, body, requestID(), new AbortController().signal)
+      .then(response => { if (!response.ok && response.status !== 409) failed(response.status); }, () => failed());
+    return () => {
+      mounted = false;
+      window.clearTimeout(timer);
+    };
+  }, [actor, ask.id, recommendation.id, key, attempt]);
+  return <Typography data-advisory-recommendation variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap', mt: 0.5 }}>{recommendation.text}</Typography>;
+}
 
 function sliceTone(slice: Slice): Tone | undefined {
   if (slice.rework) return 'warn';
@@ -333,7 +370,7 @@ function Details({ item, lookup, events, selection, actions, unavailable }: {
             (!slice || !canVetoAutoMerge(item, slice, lookup.workstreams.get(item.workstream), actions?.actor)) ?
             ask.question.replace(` Veto with metronome merge veto ${ask.subject.id} --reason TEXT.`, '') : ask.question}</Typography>
         {whoMayAnswer(ask) && <Typography data-who-may-answer variant="body2" color="text.secondary" mt={0.5}>Who may answer: {whoMayAnswer(ask)}</Typography>}
-        {ask.advisory_recommendation && <Typography data-advisory-recommendation variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap', mt: 0.5 }}>{ask.advisory_recommendation.text}</Typography>}
+        {ask.advisory_recommendation && <AdvisoryLine ask={ask} actor={actions?.actor} session={actions} />}
         {ask.ask === 'merge' && ask.criteria_out_of_date && <Typography data-criteria-ask sx={{ color: 'var(--warn)' }}>{criteriaAskText(ask)}</Typography>}
         {ask.raised_at && <Typography variant="body2" color="text.secondary" mt={0.5}>Waiting since <RelativeTime at={ask.raised_at} /></Typography>}
         {actions && canAnswerAsk(ask) && (ask.id === item.release_signoff

@@ -94,7 +94,7 @@ func (requests *boardRequests) apiPosts() []browserPost {
 }
 
 var (
-	boardActionPath   = regexp.MustCompile(`^/v1/(workstreams(/[^/]+/((collaborators|owners)/(add|remove)|access/(request|A[1-9][0-9]*/(approve|decline|withdraw))|groups))?|items/[^/]+/(assign|unassign|deploy-done|plan/(approve|send-back))|releases/[^/]+/signoff|slices/[^/]+/auto-merge/veto|flags/[^/]+/resolve|proposals/P[1-9][0-9]*/(confirm|decline)|refine/starts)$`)
+	boardActionPath   = regexp.MustCompile(`^/v1/(workstreams(/[^/]+/((collaborators|owners)/(add|remove)|access/(request|A[1-9][0-9]*/(approve|decline|withdraw))|groups))?|items/[^/]+/(assign|unassign|deploy-done|plan/(approve|send-back))|releases/[^/]+/signoff|slices/[^/]+/auto-merge/veto|flags/[^/]+/(resolve|recommendation/receipt)|proposals/P[1-9][0-9]*/(confirm|decline)|refine/starts)$`)
 	boardProposalPath = regexp.MustCompile(`^/v1/proposals/P[1-9][0-9]*$`)
 	boardAccessPath   = regexp.MustCompile(`^/v1/workstreams/[^/]+/access$`)
 	boardPeoplePath   = regexp.MustCompile(`^/v1/workstreams/[^/]+/people/suggestions$`)
@@ -128,6 +128,8 @@ func TestBoardActionPathAutoMergeVeto(t *testing.T) {
 		{"/v1/items/I1/deploy-done", true},
 		{"/v1/items/I1/deploy-done/extra", false},
 		{"/v1/releases/REL1/signoff", true},
+		{"/v1/flags/F1/recommendation/receipt", true},
+		{"/v1/flags/F1/recommendation", false},
 		{"/v1/releases/REL1", false},
 	} {
 		t.Run(test.path, func(t *testing.T) {

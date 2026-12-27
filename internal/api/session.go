@@ -236,7 +236,7 @@ func boardAction(r *http.Request) bool {
 	case "slices":
 		return action == "auto-merge/veto"
 	case "flags":
-		return action == "resolve"
+		return action == "resolve" || action == "recommendation/receipt"
 	case "proposals":
 		return action == "confirm" || action == "decline"
 	default:

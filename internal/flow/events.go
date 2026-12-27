@@ -64,6 +64,7 @@ const (
 	EvSlackDelivery             = "slack_delivery"
 	EvSlackAskMessage           = "slack_ask_message"
 	EvSlackDigestSent           = "slack_digest_sent"
+	EvRenderReceipt             = "render_receipt"
 	EvPersonSettingSet          = "person_setting_set"
 	EvFlagResolved              = "flag_resolved"
 	EvFlagTimedOut              = "flag_timed_out"
@@ -284,6 +285,7 @@ type flagResolved struct {
 	RecommendationDisplay  string         `json:"recommendation_display,omitempty"`
 	RecommendationDecision string         `json:"recommendation_decision,omitempty"`
 	RecommendationMissing  string         `json:"recommendation_missing,omitempty"`
+	RecommendationShown    *bool          `json:"recommendation_shown,omitempty"`
 }
 
 type flagRef struct {
@@ -535,6 +537,8 @@ func (s *State) apply(e Event) error {
 		return s.applySlackAskMessage(e)
 	case EvSlackDigestSent:
 		return s.applySlackDigestSent(e)
+	case EvRenderReceipt:
+		return s.applyRenderReceipt(e)
 	case EvPersonSettingSet:
 		return s.applyPersonSetting(e)
 	case EvAccessRequested, EvAccessApproved, EvAccessDeclined, EvAccessWithdrawn:

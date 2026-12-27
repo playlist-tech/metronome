@@ -1800,8 +1800,8 @@ each missing fact at most 200, `integrity` at most 16384 bytes, no control chara
 An ask has at most one current recommendation. A newer attach replaces it, and the `recommendation_attached` event
 names the one it `replaces`. The current recommendation goes stale, and stays stale, when the ask's owner changes,
 the criteria of its item or slice are revised, the item's plan changes, or a plan or amend approval ask's plan
-revision moves on. A stale or replaced recommendation is displayed nowhere and stays in the event log; attach a new
-one against the current owner and revision.
+revision moves on. A stale or replaced recommendation is displayed nowhere, records no render receipt and stays in
+the event log; attach a new one against the current owner and revision.
 
 ### Displaying a recommendation
 
@@ -1832,6 +1832,28 @@ recommendation already recorded: switching from `record` to `show` displays the 
 it. A Slack message already posted is not edited when a recommendation is attached later; its next reminder carries
 the line.
 
+When a surface displays the line, Metronome records a `render_receipt` event so an export can tell advice that was
+shown from advice that was only available. Each receipt is written by `metronome` and carries `flag_id`,
+`recommendation` (the id), `surface` and `recipient`; the event's `at` is when it was displayed. `surface` is one of:
+
+- `inbox`: `GET /v1/inbox/{owner}`, which `metronome inbox` reads, records one when the caller is the owner. A
+  receipt that cannot be recorded is logged and the inbox is still returned;
+- `mcp_inbox`: MCP `my_inbox` reads the inbox with `surface=mcp_inbox` and records this instead. It reads the board
+  first, so a `my_inbox` call that fails before it can show the inbox records none;
+- `board`: the board records one for the signed-in viewer when the item's Asks section shows the line, through
+  `POST /v1/flags/{id}/recommendation/receipt`. An anonymous board view records none, and `GET /v1/board` itself
+  records none, because many callers read it without displaying anything. A receipt POST that fails on the network
+  or with a server error is re-sent while the dialog stays open, after 5, 15 and 45 seconds; one still unrecorded
+  when the dialog closes is sent the next time the line is shown;
+- `notification`: the Slack sender records one for the notified person once a post, reminder or approval message
+  carrying the line is sent. A message whose advisory gave way to the short "review on the board" note records none.
+
+At most one receipt is recorded per recommendation id, surface and recipient: viewing the same recommendation again
+on the same surface records nothing more. Any other surface is refused. A receipt is refused under `record` and
+`off`, for a closed ask, and for a recommendation id that is not the ask's current one, so a stale or replaced
+recommendation, including an abstention a newer recommendation replaced, records no receipt. A newer recommendation
+starts with no receipts of its own.
+
 ### Resolution link
 
 When an ask with a current recommendation resolves, its `flag_resolved` event also records:
@@ -1845,10 +1867,15 @@ When an ask with a current recommendation resolves, its `flag_resolved` event al
   - `not_compared` for a free-text answer;
   - `abstained` when the current recommendation is an abstention and a person decided;
   - `no_decision` when the ask closes without a person's decision, such as a withdrawal, a superseded plan, a
-    closure by Metronome or an automatic plan-gate approval.
+    closure by Metronome or an automatic plan-gate approval;
+- `recommendation_shown`: `true` when at least one [render receipt](#displaying-a-recommendation) exists for the current
+  recommendation's id before the resolution, `false` otherwise, whatever the setting.
+
+None of these fields is written when the ask has no current recommendation.
 
 An ask that times out records `flag_timed_out`, which carries no link: it had no decision. `GET /v1/events` returns
-both events, so an export can join recommendations to decisions by the ask's `flag_id`.
+both events and the `render_receipt` events, so an export can join recommendations and their receipts to decisions by
+the ask's `flag_id`.
 
 While the ask's workstream has a [stored advisor](#stored-advisors), an ask raised for a person that a person decides,
 or that times out, with no current recommendation records, on its `flag_resolved` or `flag_timed_out` event,

@@ -871,6 +871,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("POST /v1/flags/{id}/recommendation", command(func(r *http.Request, c call, req flow.RecommendationRequest) (flow.Result, error) {
 		return eng.AttachRecommendation(r.Context(), c.actor, c.requestID, r.PathValue("id"), req)
 	}))
+	mux.HandleFunc("POST /v1/flags/{id}/recommendation/receipt", command(func(r *http.Request, c call, req RenderReceiptRequest) (flow.Result, error) {
+		return recordReadReceipt(r, eng, c.actor, r.PathValue("id"), req)
+	}))
 	mux.HandleFunc("POST /v1/claims", command(func(r *http.Request, c call, req ClaimRequest) (flow.Result, error) {
 		if req.Assigned {
 			return eng.ClaimAssigned(r.Context(), c.actor, c.requestID, req.RunnerID, req.Workstream, req.SliceID, req.GitHubLogin)
@@ -1716,12 +1719,21 @@ func deployRunBrief(st *flow.State, run *flow.Run) (*Brief, error) {
 }
 
 func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
+	surface := flow.RenderSurfaceInbox
+	if query := r.URL.Query(); query.Has("surface") {
+		surface = query.Get("surface")
+		if len(query["surface"]) != 1 || (surface != flow.RenderSurfaceInbox && surface != flow.RenderSurfaceMCPInbox) {
+			writeError(w, &flow.Error{Code: flow.CodeInvalid, Message: "surface must be inbox or mcp_inbox"})
+			return
+		}
+	}
 	out := []flow.Flag{}
 	s.eng.View(func(st *flow.State) {
 		for _, f := range st.Inbox(r.PathValue("owner")) {
 			out = append(out, st.FlagView(f))
 		}
 	})
+	s.recordInboxReceipts(r, surface, out)
 	writeJSON(w, http.StatusOK, out)
 }
 

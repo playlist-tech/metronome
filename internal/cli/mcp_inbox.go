@@ -146,12 +146,12 @@ func (s *mcpSession) myInbox(ctx context.Context, _ *mcp.CallToolRequest, _ stru
 	if err != nil {
 		return s.fail(err)
 	}
-	var flags []flow.Flag
-	if err := client.Get(ctx, inboxPath(actor), &flags); err != nil {
-		return s.fail(err)
-	}
 	var board api.Board
 	if err := client.Get(ctx, "/v1/board", &board); err != nil {
+		return s.fail(err)
+	}
+	var flags []flow.Flag
+	if err := client.Get(ctx, inboxPath(actor)+"?surface="+flow.RenderSurfaceMCPInbox, &flags); err != nil {
 		return s.fail(err)
 	}
 	asks := make([]inboxAsk, 0, len(flags))
