@@ -1169,6 +1169,40 @@ The same operations are `GET` and `POST /v1/workstreams/{name}/publishers`,
 same state as before, and an older binary cannot replay a log that contains them. Archiving a workstream
 requires removing its stored publishers first.
 
+### Stored advisors
+
+A stored advisor is a stored loop like a stored publisher, but instead of offering transitions it hands the open
+asks of its workstream to a command the operator registered with kind `advise`, and attaches the recommendations
+that command prints. The command holds no Metronome credential and has no server URL; the host writes the asks to
+its stdin and does the attaching itself.
+
+```sh
+metronome advisor add WORKSTREAM NAME --command REGISTERED [--every D] [--batch N] [--concurrency N] [--timeout D] [--max-failures N] [--recheck D] [--param KEY=VALUE ...]
+metronome advisor set WORKSTREAM NAME [--command REGISTERED] [...] [--param KEY=VALUE ... | --no-params]
+metronome advisor pause|resume|remove WORKSTREAM NAME
+metronome advisor list WORKSTREAM [--json]
+```
+
+The same operations are `GET` and `POST /v1/workstreams/{name}/advisors`,
+`POST /v1/workstreams/{name}/advisors/{advisor}` (set), `.../remove`, `.../pause` and `.../resume`, and the MCP tools
+`list_advisors`, `add_advisor`, `set_advisor`, `remove_advisor`, `pause_advisor` and `resume_advisor` (see
+[MCP](runners.md#managing-advisors-from-mcp)).
+
+- **Registered commands only.** `--command` names a `commands` entry of kind `advise`, which must set the `actor`
+  recommendations are attached as. Parameters reach it as `METRONOME_PARAM_<NAME>`.
+- **Authority.** Workstream owners and instance operators can write; collaborators, other people and run tokens are
+  refused. Add and set are refused while the workstream's `recommendation.mode` is `off`.
+- **Names.** An advisor shares its workstream's loop namespace with stored sources, dispatchers and publishers.
+- **Position.** The advisor keeps a cursor of the asks it handed over and the revision token of each, so each change
+  is sent once. A new or changed advisor starts with an empty cursor and is offered every open ask; pause and resume
+  keep the cursor.
+- **Health.** The loop shows in loop health as kind `advise`; each round's summary counts asks attached, refused,
+  dropped, omitted and timed out. After `max_failures` failed rounds in a row it stops, with the reason, until
+  `resume`.
+
+The triggers, the input and output formats, what the host accepts and the bounds are described under
+[stored advisors](configuration.md#stored-advisors).
+
 ## Transition contract
 
 The stream is additive-only: ignore unknown fields and transition names. Names describe state changes, not

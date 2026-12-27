@@ -1,0 +1,587 @@
+package flow_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/instance"
+)
+
+func advisorHarness(t *testing.T) *harness {
+	t.Helper()
+	registry, err := (instance.Config{
+		Commands: []instance.RegisteredCommand{
+			{Name: "advice", Kind: "advise", Command: []string{"true"}, Actor: "operator", Params: []instance.Parameter{{Name: "model", Pattern: "[a-z]+"}}},
+			{Name: "chat", Kind: "publish", Command: []string{"true"}},
+		},
+	}).LoopPolicy(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, func(cfg *flow.Config) { cfg.Loops = registry })
+	h.ok(h.eng.SeedOwners(ctx(), "operator", map[string][]string{"default": {"owner"}}))
+	return h
+}
+
+func adviceSpec(edit func(*flow.AdvisorSpec)) flow.AdvisorSpec {
+	spec := flow.DefaultAdvisorSpec()
+	spec.Name, spec.Command = "advice", "advice"
+	if edit != nil {
+		edit(&spec)
+	}
+	return spec
+}
+
+func (h *harness) addAdvisor(edit func(*flow.AdvisorSpec)) {
+	h.t.Helper()
+	h.recommendMode(flow.RecommendationRecord)
+	h.ok(h.eng.AddAdvisor(ctx(), "owner", "", "default", adviceSpec(edit)))
+}
+
+func (h *harness) storedAdvisor() *flow.StoredAdvisor {
+	var found *flow.StoredAdvisor
+	h.eng.View(func(st *flow.State) {
+		if a := st.Workstreams["default"].Advisors["advice"]; a != nil {
+			copy := *a
+			found = &copy
+		}
+	})
+	return found
+}
+
+func (h *harness) advisorBatch() flow.AdvisorBatch {
+	h.t.Helper()
+	batch, err := h.eng.AdvisorBatch(ctx(), "default", "advice", 50)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return batch
+}
+
+func (h *harness) advanceAdvisor(batch flow.AdvisorBatch) {
+	h.t.Helper()
+	var asks []flow.AdvisorDelivered
+	for _, ask := range batch.Asks {
+		asks = append(asks, flow.AdvisorDelivered{FlagID: ask.FlagID, Token: ask.Token})
+	}
+	h.ok(h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", asks))
+}
+
+func batchFlags(batch flow.AdvisorBatch) []string {
+	var flags []string
+	for _, ask := range batch.Asks {
+		flags = append(flags, ask.FlagID)
+	}
+	return flags
+}
+
+func (h *harness) attachAdvice(ask flow.AdvisorAsk, edit func(*flow.AdvisorReply)) (flow.Result, error) {
+	reply := flow.AdvisorReply{FlagID: ask.FlagID, Token: ask.Token, Reason: "the advisor read the evidence", Confidence: "medium"}
+	if len(ask.Choices) > 0 {
+		reply.Choice = ask.Choices[0].ID
+	} else {
+		reply.Answer = "postgres"
+	}
+	if edit != nil {
+		edit(&reply)
+	}
+	return h.eng.AttachAdvisorRecommendation(ctx(), "operator", flow.AdvisorRequestID("default", "advice", ask.FlagID, ask.Token, ask.Delivery), "default", "advice", reply)
+}
+
+func TestAdvisorManagement(t *testing.T) {
+	h := advisorHarness(t)
+	refused(h, flow.CodeConflict, "recommendation.mode off", func() (flow.Result, error) {
+		return h.eng.AddAdvisor(ctx(), "owner", "", "default", adviceSpec(nil))
+	})
+	h.recommendMode(flow.RecommendationRecord)
+	for want, edit := range map[string]func(*flow.AdvisorSpec){
+		"command chat is not registered for advise":   func(s *flow.AdvisorSpec) { s.Command = "chat" },
+		"command missing is not registered":           func(s *flow.AdvisorSpec) { s.Command = "missing" },
+		"command advice has an undeclared parameter":  func(s *flow.AdvisorSpec) { s.Params = map[string]string{"token": "x"} },
+		"command advice has an invalid parameter":     func(s *flow.AdvisorSpec) { s.Params = map[string]string{"model": "Big!"} },
+		"batch must be 1 to 50":                       func(s *flow.AdvisorSpec) { s.Batch = 51 },
+		"concurrency must be 1 to 4":                  func(s *flow.AdvisorSpec) { s.Concurrency = 0 },
+		"timeout must be a duration from 1s to 30m0s": func(s *flow.AdvisorSpec) { s.Timeout = "31m" },
+		"max_failures must be 1 to 20":                func(s *flow.AdvisorSpec) { s.MaxFailures = 0 },
+		"recheck must be empty or a duration":         func(s *flow.AdvisorSpec) { s.Recheck = "10s" },
+		"every must be a positive duration":           func(s *flow.AdvisorSpec) { s.Every = "soon" },
+		"only a source can be a watcher":              func(s *flow.AdvisorSpec) { s.Watch = &flow.WatchSpec{} },
+	} {
+		refused(h, flow.CodeInvalid, want, func() (flow.Result, error) {
+			return h.eng.AddAdvisor(ctx(), "owner", "", "default", adviceSpec(edit))
+		})
+	}
+	for _, actor := range []string{"stranger", ""} {
+		refused(h, flow.CodeForbidden, "owner or operator", func() (flow.Result, error) {
+			return h.eng.AddAdvisor(ctx(), actor, "", "default", adviceSpec(nil))
+		})
+	}
+	h.ok(h.eng.AddAdvisor(ctx(), "owner", "", "default", adviceSpec(func(s *flow.AdvisorSpec) { s.Params = map[string]string{"model": "small"} })))
+	added := h.storedAdvisor()
+	if added == nil || added.Every != "1m" || added.Batch != 10 || added.Concurrency != 1 || added.Timeout != "2m" || added.MaxFailures != 5 || added.Recheck != "" || added.Paused {
+		t.Fatalf("added advisor: %+v", added)
+	}
+	refused(h, flow.CodeConflict, "a stored loop with this name already exists", func() (flow.Result, error) {
+		return h.eng.AddAdvisor(ctx(), "owner", "", "default", adviceSpec(nil))
+	})
+	publisher := flow.DefaultPublisherSpec()
+	publisher.Name, publisher.Command = "advice", "chat"
+	refused(h, flow.CodeConflict, "a stored loop with this name already exists", func() (flow.Result, error) {
+		return h.eng.AddPublisher(ctx(), "owner", "", "default", publisher)
+	})
+	before := h.eng.LastSeq()
+	h.ok(h.eng.SetAdvisor(ctx(), "owner", "", "default", "advice", flow.AdvisorPatch{}))
+	if h.eng.LastSeq() != before {
+		t.Fatal("an unchanged advisor wrote an event")
+	}
+	recheck, batch := "1h", 3
+	h.ok(h.eng.SetAdvisor(ctx(), "operator", "", "default", "advice", flow.AdvisorPatch{Recheck: &recheck, Batch: &batch}))
+	if set := h.storedAdvisor(); set.Recheck != "1h" || set.Batch != 3 || set.Params["model"] != "small" || set.Revision <= added.Revision {
+		t.Fatalf("set advisor: %+v", set)
+	}
+	h.ok(h.eng.PauseAdvisor(ctx(), "owner", "", "default", "advice"))
+	paused := h.storedAdvisor()
+	if !paused.Paused {
+		t.Fatal("advisor not paused")
+	}
+	if _, err := h.eng.AdvisorBatch(ctx(), "default", "advice", 10); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatal("a paused advisor offered a batch", err)
+	}
+	h.ok(h.eng.ResumeAdvisor(ctx(), "owner", "", "default", "advice"))
+	resumed := h.storedAdvisor()
+	if resumed.Paused || resumed.Revision <= paused.Revision {
+		t.Fatalf("resumed advisor: %+v", resumed)
+	}
+	// Resuming a running advisor still writes an event and a new revision, which restarts a host loop stopped
+	// after repeated failures.
+	h.ok(h.eng.ResumeAdvisor(ctx(), "owner", "", "default", "advice"))
+	if again := h.storedAdvisor(); again.Paused || again.Revision <= resumed.Revision {
+		t.Fatalf("resume on a running advisor: %+v", again)
+	}
+	h.eng = h.reload()
+	if replayed := h.storedAdvisor(); replayed == nil || replayed.Recheck != "1h" || replayed.Paused {
+		t.Fatalf("replayed advisor: %+v", replayed)
+	}
+	h.ok(h.eng.RemoveAdvisor(ctx(), "owner", "", "default", "advice"))
+	if h.storedAdvisor() != nil {
+		t.Fatal("advisor not removed")
+	}
+	for _, event := range []string{flow.EvAdvisorSet, flow.EvAdvisorRemoved, flow.EvAdvisorPaused, flow.EvAdvisorResumed, flow.EvAdvisorAdvanced} {
+		if !flow.KnownEventType(event) {
+			t.Fatal(event)
+		}
+	}
+}
+
+func TestAdvisorWithNoAdvisorChangesNothing(t *testing.T) {
+	h := advisorHarness(t)
+	flag := h.questionAsk()
+	h.recommendMode(flow.RecommendationRecord)
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", flag, "sqlite"))
+	if link := h.resolution(flag); link != (resolvedLink{FlagID: flag}) {
+		t.Fatal(link)
+	}
+	if _, err := h.eng.AdvisorBatch(ctx(), "default", "advice", 10); flow.CodeOf(err) != flow.CodeNotFound {
+		t.Fatal(err)
+	}
+}
+
+func TestAdvisorTriggers(t *testing.T) {
+	t.Run("an ask raised for a person, then its owner and criteria change", func(t *testing.T) {
+		h := advisorHarness(t)
+		h.addAdvisor(nil)
+		if batch := h.advisorBatch(); len(batch.Asks) != 0 || batch.SchemaVersion != flow.AdvisorSchemaVersion {
+			t.Fatalf("empty workstream batch: %+v", batch)
+		}
+		h.backlog(1)
+		h.approvedItem("I1", 1)
+		h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which database?", "pat"))
+		flag := h.openAsk(flow.AskAnswer)
+		first := h.advisorBatch()
+		if !slices.Equal(batchFlags(first), []string{flag}) || first.Asks[0].Delivery != 1 || first.Asks[0].Recheck {
+			t.Fatalf("raised ask batch: %+v", first)
+		}
+		ask := first.Asks[0]
+		if ask.Owner != flow.AdvisorOwnerID("default", "pat") || strings.Contains(ask.Owner, "pat") || ask.RaisedSeq == 0 || ask.ItemID != "I1" || ask.Kind != flow.AskAnswer {
+			t.Fatalf("ask identity: %+v", ask)
+		}
+		h.advanceAdvisor(first)
+		if again := h.advisorBatch(); len(again.Asks) != 0 {
+			t.Fatalf("an unchanged ask was sent again: %+v", again.Asks)
+		}
+		h.ok(h.eng.SetOwner(ctx(), "pat", "", "I1", "sam"))
+		owner := h.advisorBatch()
+		if !slices.Equal(batchFlags(owner), []string{flag}) || owner.Asks[0].Token == ask.Token || owner.Asks[0].Owner != flow.AdvisorOwnerID("default", "sam") || owner.Asks[0].Delivery != 1 {
+			t.Fatalf("owner change batch: %+v", owner.Asks)
+		}
+		h.advanceAdvisor(owner)
+		h.ok(h.eng.SetOwner(ctx(), "sam", "", "I1", "pat"))
+		back := h.advisorBatch()
+		if !slices.Equal(batchFlags(back), []string{flag}) || back.Asks[0].Token == ask.Token {
+			t.Fatalf("an owner handoff and back reused the first token: %+v", back.Asks)
+		}
+		h.advanceAdvisor(back)
+		revision := h.item("I1").CriteriaRevision
+		h.ok(h.eng.ReviseCriteria(ctx(), "pat", "", flow.ReviseCriteriaRequest{Target: flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, Criteria: []string{"data is stored"}, Reason: "clarify", Revision: &revision}))
+		criteria := h.advisorBatch()
+		if !slices.Equal(batchFlags(criteria), []string{flag}) || criteria.Asks[0].CriteriaRevision == ask.CriteriaRevision {
+			t.Fatalf("criteria revision batch: %+v", criteria.Asks)
+		}
+		h.advanceAdvisor(criteria)
+		h.eng = h.reload()
+		if replayed := h.advisorBatch(); len(replayed.Asks) != 0 {
+			t.Fatalf("the cursor did not replay: %+v", replayed.Asks)
+		}
+	})
+	t.Run("a new proposal revision", func(t *testing.T) {
+		h := advisorHarness(t)
+		flag := h.planApprovalAsk()
+		h.addAdvisor(nil)
+		first := h.advisorBatch()
+		if !slices.Equal(batchFlags(first), []string{flag}) || first.Asks[0].ProposalSeq == 0 || first.Asks[0].ProposalAt.IsZero() {
+			t.Fatalf("plan ask batch: %+v", first.Asks)
+		}
+		h.advanceAdvisor(first)
+		h.ok(h.eng.ProposePlan(ctx(), "test", "", "I1", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}, {Title: "slice 2", Repo: "acme/app"}}, ""))
+		next := h.item("I1").ProposalFlag
+		revised := h.advisorBatch()
+		if !slices.Equal(batchFlags(revised), []string{next}) || revised.Asks[0].ProposalSeq <= first.Asks[0].ProposalSeq {
+			t.Fatalf("revised plan batch: %+v", revised.Asks)
+		}
+	})
+	t.Run("an unchanged ask is sent again only after the recheck interval", func(t *testing.T) {
+		h := advisorHarness(t)
+		h.addAdvisor(func(s *flow.AdvisorSpec) { s.Recheck = "1h" })
+		flag := h.questionAsk()
+		first := h.advisorBatch()
+		h.advanceAdvisor(first)
+		h.clock.advance(59 * time.Minute)
+		if early := h.advisorBatch(); len(early.Asks) != 0 {
+			t.Fatalf("rechecked before the interval: %+v", early.Asks)
+		}
+		h.clock.advance(time.Minute)
+		recheck := h.advisorBatch()
+		if !slices.Equal(batchFlags(recheck), []string{flag}) || !recheck.Asks[0].Recheck || recheck.Asks[0].Delivery != 2 || recheck.Asks[0].Token != first.Asks[0].Token {
+			t.Fatalf("recheck batch: %+v", recheck.Asks)
+		}
+		if flow.AdvisorRequestID("default", "advice", flag, first.Asks[0].Token, 1) == flow.AdvisorRequestID("default", "advice", flag, first.Asks[0].Token, 2) {
+			t.Fatal("a recheck delivery reused the first delivery's request ID")
+		}
+	})
+	t.Run("a closed ask and a paused advisor", func(t *testing.T) {
+		h := advisorHarness(t)
+		h.addAdvisor(nil)
+		flag := h.questionAsk()
+		h.ok(h.eng.ResolveFlag(ctx(), "pat", "", flag, "sqlite"))
+		if batch := h.advisorBatch(); len(batch.Asks) != 0 {
+			t.Fatalf("a decided ask was offered: %+v", batch.Asks)
+		}
+	})
+}
+
+func TestAdvisorChoicesAreTheAsksChoices(t *testing.T) {
+	ids := func(ask flow.AdvisorAsk) []string {
+		out := []string{}
+		for _, choice := range ask.Choices {
+			if choice.Label == "" {
+				t.Fatalf("choice without a label: %+v", choice)
+			}
+			out = append(out, choice.ID)
+		}
+		return out
+	}
+	t.Run("a free-text ask lists no choices", func(t *testing.T) {
+		h := advisorHarness(t)
+		h.addAdvisor(nil)
+		h.questionAsk()
+		batch := h.advisorBatch()
+		data, _ := json.Marshal(batch.Asks[0])
+		if len(batch.Asks[0].Choices) != 0 || !bytes.Contains(data, []byte(`"choices":[]`)) {
+			t.Fatalf("free-text choices: %s", data)
+		}
+		_, err := h.attachAdvice(batch.Asks[0], func(r *flow.AdvisorReply) { r.Answer, r.Choice = "", "approve" })
+		wantCode(t, err, flow.CodeInvalid)
+		h.ok(h.attachAdvice(batch.Asks[0], nil))
+	})
+	t.Run("a plan proposal offers approve and send-back", func(t *testing.T) {
+		h := advisorHarness(t)
+		h.planApprovalAsk()
+		h.addAdvisor(nil)
+		ask := h.advisorBatch().Asks[0]
+		if got := ids(ask); !slices.Equal(got, []string{flow.RecommendationApprove, flow.RecommendationSendBack}) {
+			t.Fatal(got)
+		}
+		// Each delivery attaches at most one recommendation, so each choice goes in as its own delivery.
+		for i, choice := range ids(ask) {
+			ask.Delivery = i + 1
+			h.ok(h.attachAdvice(ask, func(r *flow.AdvisorReply) { r.Choice = choice; r.Reason = "choose " + choice }))
+			if rec := h.currentRecommendation(ask.FlagID); rec == nil || rec.Choice != choice {
+				t.Fatal(choice, rec)
+			}
+		}
+	})
+	t.Run("a backlog-authored plan offers approve only", func(t *testing.T) {
+		h := advisorHarness(t)
+		h.ok(h.eng.SyncBacklog(ctx(), "pat", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat", Slices: gateTestSlices}}))
+		h.ok(h.eng.StartPlan(ctx(), "pat", "", "default", "I1"))
+		h.addAdvisor(nil)
+		ask := h.advisorBatch().Asks[0]
+		if got := ids(ask); !slices.Equal(got, []string{flow.RecommendationApprove}) {
+			t.Fatal(got)
+		}
+		_, err := h.attachAdvice(ask, func(r *flow.AdvisorReply) { r.Choice = flow.RecommendationSendBack })
+		wantCode(t, err, flow.CodeInvalid)
+		h.ok(h.attachAdvice(ask, nil))
+	})
+}
+
+func TestAdvisorAttach(t *testing.T) {
+	t.Run("attaches as the registered actor, once per delivery", func(t *testing.T) {
+		h := advisorHarness(t)
+		h.addAdvisor(nil)
+		flag := h.questionAsk()
+		ask := h.advisorBatch().Asks[0]
+		first := h.ok(h.attachAdvice(ask, func(r *flow.AdvisorReply) { r.Integrity = strings.Repeat("x", flow.MaxRecommendationIntegrityBytes) }))
+		again := h.ok(h.attachAdvice(ask, func(r *flow.AdvisorReply) { r.Integrity = strings.Repeat("x", flow.MaxRecommendationIntegrityBytes) }))
+		if len(first.Events) != 1 || !again.Duplicate || len(h.loggedEvents(flow.EvRecommendationAttached)) != 1 {
+			t.Fatalf("a duplicated delivery attached twice: %+v / %+v", first, again)
+		}
+		rec := h.currentRecommendation(flag)
+		if rec == nil || rec.By != "operator" || rec.Advisor != "advice" || rec.Owner != "pat" || rec.ConfidenceLevel != "medium" || rec.Answer != "postgres" {
+			t.Fatalf("attached recommendation: %+v", rec)
+		}
+	})
+	t.Run("a stale token is refused", func(t *testing.T) {
+		h := advisorHarness(t)
+		h.addAdvisor(nil)
+		h.questionAsk()
+		ask := h.advisorBatch().Asks[0]
+		h.ok(h.eng.SetOwner(ctx(), "pat", "", "I1", "sam"))
+		before := h.eng.LastSeq()
+		_, err := h.attachAdvice(ask, nil)
+		wantCode(t, err, flow.CodeConflict)
+		if !strings.Contains(err.Error(), "stale") || h.eng.LastSeq() != before {
+			t.Fatal(err)
+		}
+		forged := ask
+		forged.Token = "v1.forged"
+		_, err = h.attachAdvice(forged, nil)
+		wantCode(t, err, flow.CodeConflict)
+	})
+	t.Run("an ask outside the advisor's workstream or a paused advisor is refused", func(t *testing.T) {
+		h := advisorHarness(t)
+		h.addAdvisor(nil)
+		h.questionAsk()
+		ask := h.advisorBatch().Asks[0]
+		h.ok(h.eng.CreateWorkstream(ctx(), "operator", "", "other", flow.PartialLimits{}))
+		_, err := h.eng.AttachAdvisorRecommendation(ctx(), "operator", "", "other", "advice", flow.AdvisorReply{FlagID: ask.FlagID, Token: ask.Token, Answer: "postgres", Reason: "r"})
+		wantCode(t, err, flow.CodeNotFound)
+		h.ok(h.eng.PauseAdvisor(ctx(), "owner", "", "default", "advice"))
+		_, err = h.attachAdvice(ask, nil)
+		wantCode(t, err, flow.CodeConflict)
+	})
+	t.Run("a reply that is not exactly one recommendation is refused", func(t *testing.T) {
+		h := advisorHarness(t)
+		h.addAdvisor(nil)
+		h.questionAsk()
+		ask := h.advisorBatch().Asks[0]
+		for name, edit := range map[string]func(*flow.AdvisorReply){
+			"two kinds":         func(r *flow.AdvisorReply) { r.Abstain = true },
+			"no reason":         func(r *flow.AdvisorReply) { r.Reason = "" },
+			"bad confidence":    func(r *flow.AdvisorReply) { r.Confidence = "certain" },
+			"large integrity":   func(r *flow.AdvisorReply) { r.Integrity = strings.Repeat("x", flow.MaxRecommendationIntegrityBytes+1) },
+			"facts on a choice": func(r *flow.AdvisorReply) { r.MissingFacts = []string{"latency"} },
+		} {
+			if _, err := h.attachAdvice(ask, edit); flow.CodeOf(err) != flow.CodeInvalid {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		h.ok(h.attachAdvice(ask, func(r *flow.AdvisorReply) {
+			r.Answer, r.Abstain, r.MissingFacts = "", true, []string{"expected row count"}
+		}))
+	})
+	t.Run("the batch carries no person's name beyond the question", func(t *testing.T) {
+		h := advisorHarness(t)
+		h.addAdvisor(nil)
+		h.planApprovalAsk()
+		batch := h.advisorBatch()
+		for i := range batch.Asks {
+			batch.Asks[i].Question = ""
+		}
+		data, _ := json.Marshal(batch)
+		for _, name := range []string{`"pat"`, `"rev"`, `:"owner"`, `"test"`, "proposed_by", "approvers\":["} {
+			if bytes.Contains(data, []byte(name)) {
+				t.Fatalf("batch carries %s: %s", name, data)
+			}
+		}
+	})
+}
+
+func TestAdvisorNoRecommendationInTime(t *testing.T) {
+	for _, tc := range []struct {
+		name, missing string
+		prepare       func(h *harness)
+	}{
+		{"never sent", flow.AdvisorMissingNeverSent, func(h *harness) {}},
+		{"in flight", flow.AdvisorMissingInFlight, func(h *harness) { h.advanceAdvisor(h.advisorBatch()) }},
+		{"stale", flow.AdvisorMissingStale, func(h *harness) {
+			h.ok(h.attachAdvice(h.advisorBatch().Asks[0], nil))
+			h.ok(h.eng.SetOwner(ctx(), "pat", "", "I1", "sam"))
+			h.ok(h.eng.SetOwner(ctx(), "sam", "", "I1", "pat"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := advisorHarness(t)
+			h.addAdvisor(nil)
+			flag := h.questionAsk()
+			ask := h.advisorBatch().Asks[0]
+			tc.prepare(h)
+			h.ok(h.eng.ResolveFlag(ctx(), "pat", "", flag, "sqlite"))
+			var link struct {
+				resolvedLink
+				Missing string `json:"recommendation_missing"`
+			}
+			for _, event := range h.loggedEvents(flow.EvFlagResolved) {
+				if json.Unmarshal(event.Data, &link) != nil || link.FlagID != flag {
+					continue
+				}
+			}
+			if link.RecommendationDecision != flow.RecommendationNoneInTime || link.Recommendation != "" || link.RecommendationDisplay != flow.RecommendationRecord || link.Missing != tc.missing {
+				t.Fatalf("resolution: %+v", link)
+			}
+			before := h.eng.LastSeq()
+			late := ask
+			late.Delivery = 99
+			_, err := h.attachAdvice(late, nil)
+			wantCode(t, err, flow.CodeConflict)
+			if !strings.Contains(err.Error(), "decided") || h.eng.LastSeq() != before {
+				t.Fatal("advice after the decision", err)
+			}
+		})
+	}
+	t.Run("advice in time is compared as before", func(t *testing.T) {
+		h := advisorHarness(t)
+		h.addAdvisor(nil)
+		flag := h.questionAsk()
+		h.ok(h.attachAdvice(h.advisorBatch().Asks[0], nil))
+		h.ok(h.eng.ResolveFlag(ctx(), "pat", "", flag, "sqlite"))
+		if link := h.resolution(flag); link.Recommendation != flag+".r1" || link.RecommendationDecision != flow.RecommendationNotCompared {
+			t.Fatal(link)
+		}
+	})
+}
+
+func TestAdvisorAdvanceRefusals(t *testing.T) {
+	h := advisorHarness(t)
+	h.addAdvisor(nil)
+	h.questionAsk()
+	ask := h.advisorBatch().Asks[0]
+	delivered := []flow.AdvisorDelivered{{FlagID: ask.FlagID, Token: ask.Token}}
+	for name, call := range map[string]func() (flow.Result, error){
+		"stranger": func() (flow.Result, error) {
+			return h.eng.AdvanceAdvisor(ctx(), "stranger", "default", "advice", delivered)
+		},
+		"unknown ask": func() (flow.Result, error) {
+			return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", []flow.AdvisorDelivered{{FlagID: "F99", Token: "v1.x"}})
+		},
+		"duplicate": func() (flow.Result, error) {
+			return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", append(delivered, delivered...))
+		},
+		"empty": func() (flow.Result, error) { return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", nil) },
+		"stale definition": func() (flow.Result, error) {
+			return h.eng.AdvanceAdvisor(flow.WithLoopRevision(ctx(), "default", "advice", 1), "operator", "default", "advice", delivered)
+		},
+	} {
+		before := h.eng.LastSeq()
+		if _, err := call(); err == nil || h.eng.LastSeq() != before {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// The golden fixture pins the batch the host writes to an advisor's stdin and a reply it accepts, so an advisor
+// can be built and tested against the format without a server. Regenerate the batch with
+// METRONOME_UPDATE_GOLDEN=1 go test ./internal/flow -run TestAdvisorGoldenSchema.
+func TestAdvisorGoldenSchema(t *testing.T) {
+	h := advisorHarness(t)
+	h.addAdvisor(nil)
+	h.planApprovalAsk()
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which database?", "pat"))
+	batch := h.advisorBatch()
+	got, err := json.MarshalIndent(batch, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = append(got, '\n')
+	path := filepath.Join("testdata", "advisor", "batch.json")
+	if os.Getenv("METRONOME_UPDATE_GOLDEN") == "1" {
+		if err := os.WriteFile(path, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("advisor batch schema changed; bump schema_version if it is incompatible and regenerate %s:\n%s", path, got)
+	}
+	reply, err := os.ReadFile(filepath.Join("testdata", "advisor", "reply.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Recommendations []flow.AdvisorReply `json:"recommendations"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(reply))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&parsed); err != nil || len(parsed.Recommendations) != 2 {
+		t.Fatal(parsed, err)
+	}
+	for i, rec := range parsed.Recommendations {
+		if err := rec.Check(); err != nil {
+			t.Fatal(i, err)
+		}
+		if rec.FlagID != batch.Asks[i].FlagID || rec.Token != batch.Asks[i].Token {
+			t.Fatalf("golden reply %d does not echo the golden batch: %+v", i, rec)
+		}
+		h.ok(h.attachAdvice(batch.Asks[i], func(r *flow.AdvisorReply) { *r = rec }))
+	}
+}
+
+func TestAdvisorNoRecommendationInTimeOnTimeout(t *testing.T) {
+	for _, advisor := range []bool{true, false} {
+		h := advisorHarness(t)
+		h.recommendMode(flow.RecommendationRecord)
+		if advisor {
+			h.addAdvisor(nil)
+		}
+		flag := h.questionAsk()
+		h.tickPastAskTimeout()
+		timedOut := h.loggedEvents(flow.EvFlagTimedOut)
+		if len(timedOut) != 1 {
+			t.Fatalf("advisor %t: timed out %d", advisor, len(timedOut))
+		}
+		var link struct {
+			FlagID   string `json:"flag_id"`
+			Decision string `json:"recommendation_decision"`
+			Missing  string `json:"recommendation_missing"`
+		}
+		if err := json.Unmarshal(timedOut[0].Data, &link); err != nil || link.FlagID != flag {
+			t.Fatal(string(timedOut[0].Data), err)
+		}
+		if advisor && (link.Decision != flow.RecommendationNoneInTime || link.Missing != flow.AdvisorMissingNeverSent) {
+			t.Fatalf("timeout with an advisor: %s", timedOut[0].Data)
+		}
+		if !advisor && string(timedOut[0].Data) != `{"flag_id":"`+flag+`"}` {
+			t.Fatalf("timeout without an advisor changed: %s", timedOut[0].Data)
+		}
+	}
+}

@@ -48,6 +48,7 @@ type desiredLoop struct {
 	source     *flow.StoredSource
 	publisher  bool
 	stored     *flow.StoredPublisher
+	advisor    *flow.StoredAdvisor
 	revision   int64
 }
 
@@ -183,6 +184,12 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 					desired[api.StoredPublisherLoopName(name, entry.Name)] = desiredLoop{ws: name, spec: entry.SourceSpec, stored: entry, revision: entry.Revision}
 				}
 			}
+			for _, entry := range ws.Advisors {
+				if !entry.Paused {
+					advisor := *entry
+					desired[api.StoredAdvisorLoopName(name, entry.Name)] = desiredLoop{ws: name, spec: entry.SourceSpec, advisor: &advisor, revision: entry.Revision}
+				}
+			}
 		}
 	})
 	replaced := map[string]bool{}
@@ -257,6 +264,9 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 			if entry.stored != nil {
 				loop.Kind = "publish"
 			}
+			if entry.advisor != nil {
+				loop.Kind = "advise"
+			}
 			cmd, err = s.registry.Resolve(entry.ws, spec.Name, loop.Kind, spec.Command, spec.Params)
 			if err == nil && entry.stored != nil && entry.stored.GitHubOwner != "" {
 				err = s.registry.ValidatePublisherOwner(spec.Command, entry.stored.GitHubOwner)
@@ -305,6 +315,11 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 			round = func(ctx context.Context, local *app) error {
 				return local.publishRoute(ctx, path, cmd.GitHubOwner, cmd.GitHubPermissions, 100, cmd.Command, options)
 			}
+		} else if entry.advisor != nil {
+			// The advisor runs off the ask path: it wakes on any change so a newly raised ask is advised promptly,
+			// and nothing on the raise, notify or answer path waits for it.
+			round = advisorRound(entry.ws, *entry.advisor, cmd, env)
+			loop.Wake = eng.Changed
 		} else if entry.stored != nil && entry.stored.Stage == flow.PublisherStageDeploy {
 			ws, publisher := entry.ws, spec.Name
 			round = func(ctx context.Context, local *app) error {

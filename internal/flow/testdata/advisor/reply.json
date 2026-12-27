@@ -1,0 +1,20 @@
+{
+  "recommendations": [
+    {
+      "flag_id": "F1",
+      "token": "v1.a7982b4c1485e696b7f8e431e34894ea",
+      "choice": "approve",
+      "confidence": "high",
+      "reason": "The single slice covers the item and names its repository and approver.",
+      "integrity": "{\"advisor\":\"example-advisor\",\"inputs\":[\"item\",\"proposal\"]}"
+    },
+    {
+      "flag_id": "F2",
+      "token": "v1.aacba84435b6242f7f5b1b3f41b9de71",
+      "abstain": true,
+      "missing_facts": ["expected row count"],
+      "confidence": "low",
+      "reason": "The item does not say how much data it stores."
+    }
+  ]
+}

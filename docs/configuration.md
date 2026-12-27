@@ -466,7 +466,8 @@ for chart checks and image upgrades.
   registered intake command actors and operators. With authentication off, actors are self-asserted;
   use [OIDC](authentication.md) to verify their identities.
 - `commands`: optional registry of executable argument arrays. Each entry has a unique `name`, `kind`
-  (`intake`, `dispatch`, `publish` or `notify`, the last for [watcher notifiers](intake.md#watcher-notifications)), and `command` (argv). Optional `actor` defaults to the instance actor;
+  (`intake`, `dispatch`, `publish`, `notify`, for [watcher notifiers](intake.md#watcher-notifications), or `advise`, for
+  [stored advisors](#stored-advisors)), and `command` (argv). Optional `actor` defaults to the instance actor;
   `github_owner` and `github_permissions` apply only to intake and publish, and behave for a stored
   publisher as they do for a `publish` entry in the file, including `github_owner: repo`; a stored publisher
   cannot choose another owner. In GitHub App discovery mode, a stored
@@ -478,6 +479,9 @@ for chart checks and image upgrades.
   at most 256 bytes, without controls or credentials. Pass them as `METRONOME_PARAM_<UPPERCASE_NAME>`,
   replacing the inherited parameter namespace; never substitute them into argv. Treat values as data
   in your command and don't put secrets in them: they are persisted with the stored definition.
+  An `advise` command must set `actor`, the identity its recommendations are attached as, which must be an owner or
+  active collaborator of the advisor's workstream or an operator when it attaches; it takes no `github_owner`,
+  `github_permissions`, `cancel` or `destination_pattern`, and it is the only kind a stored advisor can name.
   A `notify` command takes no `params`; optional `destination_pattern` is a Go regex matched against the
   entire destination a workstream owner gives a target of that notifier, and is rejected on other kinds.
   Without it, any destination is accepted. A destination never carries a credential: it is refused with the
@@ -1282,6 +1286,15 @@ file-declared publisher or dispatcher in the same workstream is refused, and fil
 and keep their cursors exactly as before. Pausing stops the stored publisher's loop; resuming and changing
 it keep its position in the stream. See [stored publishers](intake.md#stored-publishers).
 
+`metronome advisor add|set|remove|pause|resume|list WS NAME` manages a workstream's
+[stored advisors](#stored-advisors) the same way, through the CLI,
+`POST /v1/workstreams/{name}/advisors[/{advisor}[/remove|/pause|/resume]]`, `GET /v1/workstreams/{name}/advisors` and
+the MCP advisor tools (`list_advisors`, `add_advisor`, `set_advisor`, `remove_advisor`, `pause_advisor`,
+`resume_advisor`). Only workstream owners and instance operators can write, never run tokens, and add and set are
+refused while the workstream's `recommendation.mode` is `off`. A stored advisor names a registered `advise` command.
+Pausing stops its loop; resuming starts it again, and resuming an advisor that is not paused restarts a loop stopped
+after repeated failures. Changing an advisor offers it every open ask again.
+
 SIGINT and SIGTERM stop scheduling rounds, cancel running commands and wait for loops to exit before closing
 the database. Hosted remote execute, planning, and release runs whose submit output includes the JSON
 boolean `"resumable":true` can [stay open across restart](runners.md#run-on-a-remote-execution-platform).
@@ -1759,6 +1772,7 @@ Over HTTP, post the same fields to `POST /v1/flags/{id}/recommendation`:
 | `missing_facts` | with `abstain` only: up to 10 short facts the advisor lacked |
 | `reason` | required: why |
 | `confidence` | optional, from 0 to 1 |
+| `confidence_level` | optional, `high`, `medium` or `low`; a stored advisor's `confidence` lands here |
 | `advisor` | required: the advisor's name |
 | `run_ref` | optional: the advisor's run reference |
 | `integrity` | optional: an opaque document Metronome stores and returns verbatim without reading it |
@@ -1833,6 +1847,101 @@ When an ask with a current recommendation resolves, its `flag_resolved` event al
 
 An ask that times out records `flag_timed_out`, which carries no link: it had no decision. `GET /v1/events` returns
 both events, so an export can join recommendations to decisions by the ask's `flag_id`.
+
+While the ask's workstream has a [stored advisor](#stored-advisors), an ask raised for a person that is decided or
+times out with no current recommendation records, on its `flag_resolved` or `flag_timed_out` event,
+`recommendation_decision` `no_recommendation_in_time`, `recommendation_display`, and `recommendation_missing`: `never_sent`
+(the advisor was never handed the ask), `in_flight` (it was handed the ask and nothing was attached) or `stale` (what
+was attached went stale). It is never counted as `equal` or `differs`. A workstream without an advisor records
+nothing new.
+
+## Stored advisors
+
+A stored advisor runs a command the operator registered with kind `advise` on the open asks of its workstream, and
+attaches the recommendations the command prints, so advice is ready soon after an ask opens without anyone polling.
+It is off until an owner or operator adds one, it needs `recommendation.mode` `record` or `show`, and it never
+delays, hides or closes an ask: the advisor runs in the `serve` loop host, off the path that raises, notifies and
+answers asks, and a slow, failing or paused advisor affects only its loop health.
+
+```json
+{"version": 1, "commands": [
+  {"name": "example-advice", "kind": "advise", "command": ["/opt/acme/advise"], "actor": "advisor@example.com",
+   "params": [{"name": "model", "pattern": "[a-z0-9-]+"}]}
+]}
+```
+
+```sh
+metronome workstream set example --recommendation record
+metronome advisor add example review-advice --command example-advice --param model=small --recheck 6h
+```
+
+**Triggers.** An ask is offered when it is open, raised for a person (it has an owner) and on an item or slice of
+the advisor's workstream. It is offered again when its owner changes (including away and back), its subject's
+criteria are revised, its plan or amend proposal is revised, its allowed choices change or any other part of its
+context changes. An unchanged ask is not offered again unless `recheck` is set and that long has passed since it was
+last handed over. The loop runs a round on every change the server records, a second apart at the most, and at
+least every `every`.
+
+**Bounds.** Defaults and limits:
+
+| Field | Default | Limits | Meaning |
+| --- | --- | --- | --- |
+| `every` | `1m` | positive duration | longest wait between rounds |
+| `batch` | `10` | 1 to 50 | asks handed to one command run |
+| `concurrency` | `1` | 1 to 4 | command runs at once; a round takes up to `batch` times `concurrency` asks |
+| `timeout` | `2m` | `1s` to `30m` | per-run deadline; the run is killed and its asks offered again |
+| `max_failures` | `5` | 1 to 20 | failed rounds in a row before the loop stops |
+| `recheck` | empty | empty or `1m` to `168h` | offer an unchanged ask again after this long |
+
+After `max_failures` failed rounds in a row the loop stops; loop health (and `metronome advisor list`) shows it
+`stopped` with the reason, and `metronome advisor resume WS NAME` starts it again.
+
+**No credential.** The command gets the host's environment without any Metronome token, credentials file, run token,
+server or board URL, or GitHub token, plus `METRONOME_PARAM_<NAME>` for each declared param, `METRONOME_WORKSTREAM` and
+`METRONOME_ADVISOR`. It cannot answer an ask, approve or send back a plan, or write anything, because it has no way to
+call the server. The batch goes to its stdin only, never argv or the environment, because it carries private
+content. Its stderr is discarded.
+
+**Input.** One JSON object on stdin (schema version 1; [example](../internal/flow/testdata/advisor/batch.json)):
+`schema_version`, `workstream`, `advisor`, `as_of`, `as_of_seq`, `limits` (the bounds the host enforces on the
+reply: `max_reply_bytes`, `max_reason_runes`, `max_answer_runes`, `max_missing_facts`, `max_missing_fact_runes`,
+`max_integrity_bytes`, `deadline_seconds`) and `asks`. Each ask has:
+
+- `flag_id`, `kind` (the ask type), `subject`, `item_id`, `slice_id` for a slice ask, and `question`;
+- `token`, an opaque revision token the reply must echo, and `delivery`, which counts how many times this token was
+  handed over (`recheck` is `true` when it was handed over again only because `recheck` elapsed);
+- `choices`, the fixed choices the host would accept for the ask at that moment, each with an `id` and a `label`,
+  and an empty list for a free-text ask; the field is always present, so a missing field means an unknown format;
+- `owner`, an opaque, stable id (`o_` and 24 hex digits of a SHA-256 over the workstream and the owner), never the
+  owner's identity, and `owner_seq`, the sequence of the last event that moved the ask to a different owner;
+- `raised_seq` and `raised_at`, `criteria_revision` and `criteria_revised_at`, and for a plan or amend approval ask
+  `proposal_seq` and `proposal_at`, so advice can be joined to its decision in the event log later;
+- `context`, labelled parts (`item`, `details`, `criteria`, `slice`, `proposal`, `send_backs`, `wait`), each with an
+  `id`, a `label` and `text` or `data`, `missing: true` when the ask has nothing for it, or `truncated: true` when it
+  was larger than 8 KiB; people are never named, only counted (approvers);
+- `related`, the items it depends on, and `refs`: the item reference, each slice's pull request (repository, number,
+  head and merge SHA) and the deploy state.
+
+**Output.** Exactly one JSON object `{"recommendations":[...]}` on stdout, at most 1 MiB
+([example](../internal/flow/testdata/advisor/reply.json)). Each entry has `flag_id`, the echoed `token`, exactly
+one of `choice` (an `id` from the ask's `choices`), `answer` (free text, for an ask with no choices) or
+`abstain: true`, a `reason`, and optionally `missing_facts` (with an abstention), `confidence` (`high`, `medium` or
+`low`, stored as `confidence_level`) and an `integrity` document of at most 16 KiB that the host stores and never parses. The limits are those of
+[attaching a recommendation](#attaching-a-recommendation). Leave out an ask the command cannot handle, including one
+whose choices it cannot express; never turn prose into a choice.
+
+**What the host accepts.** A reply that is not that one object, that exceeds 1 MiB, or from a run that failed or
+timed out is refused whole, and the run's asks are offered again. Inside a valid reply, an entry that is malformed,
+carries a field other than those above, names an ask that was not in that run's batch, echoes a token other than the
+one handed over, or repeats an ask (both entries for that ask) is dropped and counted, without dropping its siblings.
+The host attaches each remaining entry itself, as the registered command's `actor`, through the attach path above,
+after checking that the advisor is current and not paused, that the ask is in the advisor's own workstream and still
+open, and that the echoed token is still the ask's current token. A reply prepared before the owner, criteria,
+proposal, choices or context changed is refused as stale, and one for an ask decided meanwhile is refused; both are
+counted as refused. The host stamps the recommendation's time itself. Each delivery attaches under its own request
+ID, so a retried or duplicated delivery replays the first attach instead of recording a second recommendation. After
+attaching, the host records the asks it handed over (`advisor_advanced`) so an unchanged ask is not offered again.
+Each round's loop health summary counts asks attached, refused, dropped, omitted and timed out.
 
 ## Flow health
 

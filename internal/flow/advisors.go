@@ -1,0 +1,811 @@
+package flow
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	EvAdvisorSet      = "workstream_advisor_set"
+	EvAdvisorRemoved  = "workstream_advisor_removed"
+	EvAdvisorPaused   = "workstream_advisor_paused"
+	EvAdvisorResumed  = "workstream_advisor_resumed"
+	EvAdvisorAdvanced = "advisor_advanced"
+
+	// RecommendationNoneInTime records on a resolution that the workstream had a stored advisor but the ask was
+	// decided, or timed out, with no current recommendation. It is never counted as agreement or disagreement.
+	RecommendationNoneInTime = "no_recommendation_in_time"
+
+	// Why an ask closed with no current recommendation, recorded beside RecommendationNoneInTime.
+	AdvisorMissingNeverSent = "never_sent"
+	AdvisorMissingInFlight  = "in_flight"
+	AdvisorMissingStale     = "stale"
+
+	AdvisorSchemaVersion = 1
+
+	DefaultAdvisorEvery       = "1m"
+	DefaultAdvisorBatch       = 10
+	DefaultAdvisorConcurrency = 1
+	DefaultAdvisorTimeout     = "2m"
+	DefaultAdvisorMaxFailures = 5
+
+	MaxAdvisorBatch        = 50
+	MaxAdvisorConcurrency  = 4
+	MinAdvisorTimeout      = time.Second
+	MaxAdvisorTimeout      = 30 * time.Minute
+	MaxAdvisorMaxFailures  = 20
+	MinAdvisorRecheck      = time.Minute
+	MaxAdvisorRecheck      = 7 * 24 * time.Hour
+	MaxAdvisorReplyBytes   = 1 << 20
+	MaxAdvisorPartBytes    = 8192
+	MaxAdvisorTokenBytes   = 64
+	maxAdvisorAdvanceBatch = MaxAdvisorBatch * MaxAdvisorConcurrency
+)
+
+// AdvisorSpec is a stored advisor: a command the operator registered with kind advise, run off the ask path on
+// open asks raised for a person, whose printed recommendations the host attaches.
+type AdvisorSpec struct {
+	SourceSpec
+	Batch       int    `json:"batch"`
+	Concurrency int    `json:"concurrency"`
+	Timeout     string `json:"timeout"`
+	MaxFailures int    `json:"max_failures"`
+	Recheck     string `json:"recheck,omitempty"`
+}
+
+func DefaultAdvisorSpec() AdvisorSpec {
+	return AdvisorSpec{SourceSpec: SourceSpec{Every: DefaultAdvisorEvery}, Batch: DefaultAdvisorBatch, Concurrency: DefaultAdvisorConcurrency,
+		Timeout: DefaultAdvisorTimeout, MaxFailures: DefaultAdvisorMaxFailures}
+}
+
+// TimeoutDuration is the per-run deadline; a stored spec has already been validated.
+func (s AdvisorSpec) TimeoutDuration() time.Duration {
+	d, _ := time.ParseDuration(s.Timeout)
+	return d
+}
+
+func (s AdvisorSpec) RecheckDuration() time.Duration {
+	d, _ := time.ParseDuration(s.Recheck)
+	return d
+}
+
+type AdvisorPatch struct {
+	SourcePatch
+	Batch       *int    `json:"batch,omitempty"`
+	Concurrency *int    `json:"concurrency,omitempty"`
+	Timeout     *string `json:"timeout,omitempty"`
+	MaxFailures *int    `json:"max_failures,omitempty"`
+	Recheck     *string `json:"recheck,omitempty"`
+}
+
+func (p AdvisorPatch) Apply(spec *AdvisorSpec) {
+	p.SourcePatch.apply(&spec.SourceSpec)
+	assign(&spec.Batch, p.Batch)
+	assign(&spec.Concurrency, p.Concurrency)
+	assign(&spec.Timeout, p.Timeout)
+	assign(&spec.MaxFailures, p.MaxFailures)
+	assign(&spec.Recheck, p.Recheck)
+}
+
+// Validate checks the advisor's bounds; the registered command and its params are checked against the instance file
+// separately.
+func (s AdvisorSpec) Validate() error {
+	if s.Batch < 1 || s.Batch > MaxAdvisorBatch {
+		return fail(CodeInvalid, "batch must be 1 to %d", MaxAdvisorBatch)
+	}
+	if s.Concurrency < 1 || s.Concurrency > MaxAdvisorConcurrency {
+		return fail(CodeInvalid, "concurrency must be 1 to %d", MaxAdvisorConcurrency)
+	}
+	if timeout, err := time.ParseDuration(s.Timeout); err != nil || timeout < MinAdvisorTimeout || timeout > MaxAdvisorTimeout {
+		return fail(CodeInvalid, "timeout must be a duration from %s to %s", MinAdvisorTimeout, MaxAdvisorTimeout)
+	}
+	if s.MaxFailures < 1 || s.MaxFailures > MaxAdvisorMaxFailures {
+		return fail(CodeInvalid, "max_failures must be 1 to %d", MaxAdvisorMaxFailures)
+	}
+	if s.Recheck != "" {
+		if recheck, err := time.ParseDuration(s.Recheck); err != nil || recheck < MinAdvisorRecheck || recheck > MaxAdvisorRecheck {
+			return fail(CodeInvalid, "recheck must be empty or a duration from %s to %s", MinAdvisorRecheck, MaxAdvisorRecheck)
+		}
+	}
+	if s.Watch != nil {
+		return fail(CodeInvalid, "only a source can be a watcher")
+	}
+	return nil
+}
+
+func sameAdvisor(a, b AdvisorSpec) bool {
+	return sameSource(a.SourceSpec, b.SourceSpec) && a.Batch == b.Batch && a.Concurrency == b.Concurrency && a.Timeout == b.Timeout &&
+		a.MaxFailures == b.MaxFailures && a.Recheck == b.Recheck
+}
+
+type StoredAdvisor struct {
+	AdvisorSpec
+	Revision int64 `json:"revision"`
+	Paused   bool  `json:"paused"`
+}
+
+type advisorSet struct {
+	Workstream string `json:"workstream"`
+	AdvisorSpec
+}
+
+// AdvisorDelivered names one ask, at the revision token it was offered with, that an advisor run has been handed.
+type AdvisorDelivered struct {
+	FlagID string `json:"flag_id"`
+	Token  string `json:"token"`
+}
+
+type advisorAdvanced struct {
+	Workstream string             `json:"workstream"`
+	Name       string             `json:"name"`
+	Asks       []AdvisorDelivered `json:"asks"`
+}
+
+// advisorMark is the advisor cursor for one ask: the token last handed to the command, when, and how many times
+// that same token has been handed over.
+type advisorMark struct {
+	token      string
+	at         time.Time
+	deliveries int
+}
+
+func (s *State) applyAdvisor(ev Event, ws *Workstream, ref loopRef) error {
+	switch ev.Type {
+	case EvAdvisorSet:
+		var p advisorSet
+		if err := json.Unmarshal(ev.Data, &p); err != nil {
+			return err
+		}
+		if ws.Advisors == nil {
+			ws.Advisors = map[string]*StoredAdvisor{}
+		}
+		prior := ws.Advisors[p.Name]
+		// A new or changed definition offers every open ask again.
+		delete(ws.advisorSent, p.Name)
+		ws.Advisors[p.Name] = &StoredAdvisor{AdvisorSpec: p.AdvisorSpec, Revision: ev.Seq, Paused: prior != nil && prior.Paused}
+	case EvAdvisorRemoved:
+		delete(ws.Advisors, ref.Name)
+		delete(ws.advisorSent, ref.Name)
+	case EvAdvisorPaused, EvAdvisorResumed:
+		prior := ws.Advisors[ref.Name]
+		if prior == nil {
+			return errUnknown("advisor", ref.Name)
+		}
+		next := *prior
+		next.Paused = ev.Type == EvAdvisorPaused
+		if ev.Type == EvAdvisorResumed {
+			// Resume always restarts the host loop, including one stopped after repeated failures.
+			next.Revision = ev.Seq
+		}
+		ws.Advisors[ref.Name] = &next
+	}
+	return nil
+}
+
+func (s *State) applyAdvisorAdvanced(e Event) error {
+	var p advisorAdvanced
+	if err := json.Unmarshal(e.Data, &p); err != nil {
+		return err
+	}
+	ws := s.Workstreams[p.Workstream]
+	if ws == nil {
+		return errUnknown("workstream", p.Workstream)
+	}
+	if ws.Advisors[p.Name] == nil {
+		return errUnknown("advisor", p.Name)
+	}
+	if ws.advisorSent == nil {
+		ws.advisorSent = map[string]map[string]advisorMark{}
+	}
+	marks := ws.advisorSent[p.Name]
+	if marks == nil {
+		marks = map[string]advisorMark{}
+		ws.advisorSent[p.Name] = marks
+	}
+	for _, ask := range p.Asks {
+		mark := advisorMark{token: ask.Token, at: e.At, deliveries: 1}
+		if prior, ok := marks[ask.FlagID]; ok && prior.token == ask.Token {
+			mark.deliveries = prior.deliveries + 1
+		}
+		marks[ask.FlagID] = mark
+	}
+	// Only open asks can be offered again, so the cursor forgets closed ones.
+	for id := range marks {
+		if f := s.Flags[id]; f == nil || f.Closed {
+			delete(marks, id)
+		}
+	}
+	return nil
+}
+
+func (e *Engine) AddAdvisor(ctx context.Context, actor, requestID, ws string, spec AdvisorSpec) (Result, error) {
+	return e.manage(ctx, actor, requestID, ws, func(d *decider, state *Workstream) error {
+		if storedLoopExists(state, spec.Name) {
+			return fail(CodeConflict, "a stored loop with this name already exists")
+		}
+		if spec.Every == "" {
+			spec.Every = DefaultAdvisorEvery
+		}
+		return d.saveAdvisor(ws, state, spec, nil)
+	})
+}
+
+func (e *Engine) SetAdvisor(ctx context.Context, actor, requestID, ws, name string, patch AdvisorPatch) (Result, error) {
+	return e.manage(ctx, actor, requestID, ws, func(d *decider, state *Workstream) error {
+		old := state.Advisors[name]
+		if old == nil {
+			return errUnknown("advisor", name)
+		}
+		spec := old.AdvisorSpec
+		spec.Params = maps.Clone(spec.Params)
+		patch.Apply(&spec)
+		return d.saveAdvisor(ws, state, spec, old)
+	})
+}
+
+func (d *decider) saveAdvisor(ws string, state *Workstream, spec AdvisorSpec, old *StoredAdvisor) error {
+	if mode := state.RecommendationSettings().Mode; mode == RecommendationOff {
+		return fail(CodeConflict, "workstream %s has recommendation.mode off, so it takes no advisor; an owner or operator can set recommendation.mode to record or show first", ws)
+	}
+	if err := spec.Validate(); err != nil {
+		return err
+	}
+	if err := d.validateLoop(ws, "advise", &spec.SourceSpec); err != nil {
+		return err
+	}
+	if old != nil && sameAdvisor(old.AdvisorSpec, spec) {
+		return nil
+	}
+	d.emit(EvAdvisorSet, advisorSet{Workstream: ws, AdvisorSpec: spec})
+	return nil
+}
+
+func (e *Engine) RemoveAdvisor(ctx context.Context, actor, requestID, ws, name string) (Result, error) {
+	return e.manage(ctx, actor, requestID, ws, func(d *decider, state *Workstream) error {
+		if state.Advisors[name] == nil {
+			return errUnknown("advisor", name)
+		}
+		d.emit(EvAdvisorRemoved, loopRef{Workstream: ws, Name: name})
+		return nil
+	})
+}
+
+func (e *Engine) PauseAdvisor(ctx context.Context, actor, requestID, ws, name string) (Result, error) {
+	return e.manage(ctx, actor, requestID, ws, func(d *decider, state *Workstream) error {
+		stored := state.Advisors[name]
+		if stored == nil {
+			return errUnknown("advisor", name)
+		}
+		if !stored.Paused {
+			d.emit(EvAdvisorPaused, loopRef{Workstream: ws, Name: name})
+		}
+		return nil
+	})
+}
+
+// ResumeAdvisor resumes a paused advisor. On a running advisor it restarts the host loop, which is how a loop
+// stopped after repeated failures is started again.
+func (e *Engine) ResumeAdvisor(ctx context.Context, actor, requestID, ws, name string) (Result, error) {
+	return e.manage(ctx, actor, requestID, ws, func(d *decider, state *Workstream) error {
+		if state.Advisors[name] == nil {
+			return errUnknown("advisor", name)
+		}
+		d.emit(EvAdvisorResumed, loopRef{Workstream: ws, Name: name})
+		return nil
+	})
+}
+
+func (s *State) currentAdvisor(ctx context.Context, workstream, name string) (*StoredAdvisor, error) {
+	ws := s.Workstreams[workstream]
+	if ws == nil {
+		return nil, errUnknown("workstream", workstream)
+	}
+	stored := ws.Advisors[name]
+	if stored == nil {
+		return nil, errUnknown("advisor", name)
+	}
+	if stored.Paused {
+		return nil, fail(CodeConflict, "advisor %s is paused", name)
+	}
+	if rev, ok := ctx.Value(loopRevisionKey{}).(loopRevision); ok && (rev.workstream != workstream || rev.name != name || rev.seq != stored.Revision) {
+		return nil, fail(CodeConflict, "advisor definition is no longer current")
+	}
+	return stored, nil
+}
+
+// AdvisorChoice is one fixed choice an ask offers.
+type AdvisorChoice struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// AdvisorPart is one labelled piece of an ask's context. Missing marks a part the ask has nothing for; Truncated
+// marks one cut to the part limit.
+type AdvisorPart struct {
+	ID        string          `json:"id"`
+	Label     string          `json:"label"`
+	Text      string          `json:"text,omitempty"`
+	Data      json.RawMessage `json:"data,omitempty"`
+	Missing   bool            `json:"missing,omitempty"`
+	Truncated bool            `json:"truncated,omitempty"`
+}
+
+type AdvisorRelated struct {
+	ItemID   string     `json:"item_id"`
+	Title    string     `json:"title,omitempty"`
+	Status   ItemStatus `json:"status,omitempty"`
+	Relation string     `json:"relation"`
+}
+
+type AdvisorRef struct {
+	Kind     string `json:"kind"`
+	Ref      string `json:"ref,omitempty"`
+	Repo     string `json:"repo,omitempty"`
+	Number   int    `json:"number,omitempty"`
+	HeadSHA  string `json:"head_sha,omitempty"`
+	MergeSHA string `json:"merge_sha,omitempty"`
+	State    string `json:"state,omitempty"`
+	Line     string `json:"line,omitempty"`
+}
+
+// AdvisorAsk is one open ask in an advisor batch. Choices is always present: an empty list is a free-text ask.
+type AdvisorAsk struct {
+	FlagID            string           `json:"flag_id"`
+	Token             string           `json:"token"`
+	Delivery          int              `json:"delivery"`
+	Recheck           bool             `json:"recheck,omitempty"`
+	Kind              AskType          `json:"kind"`
+	Subject           Subject          `json:"subject"`
+	ItemID            string           `json:"item_id"`
+	SliceID           string           `json:"slice_id,omitempty"`
+	Question          string           `json:"question"`
+	Choices           []AdvisorChoice  `json:"choices"`
+	Owner             string           `json:"owner"`
+	OwnerSeq          int64            `json:"owner_seq,omitempty"`
+	RaisedSeq         int64            `json:"raised_seq"`
+	RaisedAt          time.Time        `json:"raised_at"`
+	CriteriaRevision  int64            `json:"criteria_revision"`
+	CriteriaRevisedAt time.Time        `json:"criteria_revised_at,omitzero"`
+	ProposalSeq       int64            `json:"proposal_seq,omitempty"`
+	ProposalAt        time.Time        `json:"proposal_at,omitzero"`
+	Context           []AdvisorPart    `json:"context"`
+	Related           []AdvisorRelated `json:"related"`
+	Refs              []AdvisorRef     `json:"refs"`
+}
+
+// AdvisorReplyLimits are the bounds the host enforces on the reply, so a command can fit them instead of being
+// dropped.
+type AdvisorReplyLimits struct {
+	MaxReplyBytes       int `json:"max_reply_bytes"`
+	MaxReasonRunes      int `json:"max_reason_runes"`
+	MaxAnswerRunes      int `json:"max_answer_runes"`
+	MaxMissingFacts     int `json:"max_missing_facts"`
+	MaxMissingFactRunes int `json:"max_missing_fact_runes"`
+	MaxIntegrityBytes   int `json:"max_integrity_bytes"`
+	DeadlineSeconds     int `json:"deadline_seconds"`
+}
+
+// AdvisorBatch is what the host writes to an advisor command's stdin.
+type AdvisorBatch struct {
+	SchemaVersion int                `json:"schema_version"`
+	Workstream    string             `json:"workstream"`
+	Advisor       string             `json:"advisor"`
+	AsOf          time.Time          `json:"as_of"`
+	AsOfSeq       int64              `json:"as_of_seq"`
+	Limits        AdvisorReplyLimits `json:"limits"`
+	Asks          []AdvisorAsk       `json:"asks"`
+}
+
+// AdvisorConfidences are the confidence categories a reply may carry.
+var AdvisorConfidences = []string{"high", "medium", "low"}
+
+// AdvisorOwnerID is the opaque, stable id an advisor batch gives an ask's owner in place of their identity. It is a
+// SHA-256 over a fixed prefix, the workstream and the owner, so it is stable across runs and the host can tell an
+// owner change from the id alone; it is pseudonymous, not secret.
+func AdvisorOwnerID(workstream, owner string) string {
+	sum := sha256.Sum256([]byte("metronome advisor owner\x00" + workstream + "\x00" + owner))
+	return "o_" + hex.EncodeToString(sum[:12])
+}
+
+// advisorEligible reports whether an ask is one a stored advisor in workstream is offered: open, raised for a
+// person, on an item or slice of that workstream.
+func (s *State) advisorEligible(workstream string, f *Flag, now time.Time) bool {
+	if f == nil || f.Closed || f.Owner == "" || f.answerTimedOut(now) {
+		return false
+	}
+	if stream, _ := s.waitSubject(f.Subject); stream != workstream {
+		return false
+	}
+	_, _, err := s.recommendationRevisions(f)
+	return err == nil
+}
+
+var advisorChoiceLabels = map[string]string{
+	RecommendationApprove:  "Approve the plan",
+	RecommendationSendBack: "Send the plan back",
+}
+
+func advisorChoiceLabel(id string) string {
+	if label := advisorChoiceLabels[id]; label != "" {
+		return label
+	}
+	label := strings.NewReplacer("-", " ", "_", " ").Replace(id)
+	if label == "" {
+		return id
+	}
+	return strings.ToUpper(label[:1]) + label[1:]
+}
+
+func advisorTextPart(id, label, text string) AdvisorPart {
+	part := AdvisorPart{ID: id, Label: label}
+	if strings.TrimSpace(text) == "" {
+		part.Missing = true
+		return part
+	}
+	if len(text) > MaxAdvisorPartBytes {
+		cut := MaxAdvisorPartBytes
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text, part.Truncated = text[:cut], true
+	}
+	part.Text = text
+	return part
+}
+
+func advisorDataPart(id, label string, value any, present bool) AdvisorPart {
+	part := AdvisorPart{ID: id, Label: label}
+	if !present {
+		part.Missing = true
+		return part
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		part.Missing = true
+		return part
+	}
+	if len(data) > MaxAdvisorPartBytes {
+		part.Truncated = true
+		return part
+	}
+	part.Data = data
+	return part
+}
+
+type advisorItemPart struct {
+	ID     string     `json:"id"`
+	Ref    string     `json:"ref,omitempty"`
+	Title  string     `json:"title"`
+	Intent string     `json:"intent,omitempty"`
+	Status ItemStatus `json:"status"`
+	Tier   int        `json:"tier"`
+	Labels []string   `json:"labels,omitempty"`
+}
+
+type advisorSlicePart struct {
+	ID        string   `json:"id"`
+	Title     string   `json:"title"`
+	Repo      string   `json:"repo"`
+	Status    string   `json:"status"`
+	Criteria  []string `json:"criteria,omitempty"`
+	Approvers int      `json:"approvers"`
+	Notes     string   `json:"notes,omitempty"`
+}
+
+type advisorSendBack struct {
+	Revision int64     `json:"revision,omitempty"`
+	Kind     string    `json:"kind"`
+	Reason   string    `json:"reason"`
+	At       time.Time `json:"at"`
+}
+
+type advisorProposalSlice struct {
+	Title     string   `json:"title"`
+	Repo      string   `json:"repo"`
+	Criteria  []string `json:"criteria"`
+	Approvers int      `json:"approvers"`
+	Notes     string   `json:"notes,omitempty"`
+	After     []int    `json:"after,omitempty"`
+	Release   bool     `json:"release,omitempty"`
+}
+
+type advisorWait struct {
+	Reason    string    `json:"reason"`
+	Since     time.Time `json:"since"`
+	RevisitAt time.Time `json:"revisit_at,omitzero"`
+}
+
+// advisorAsk builds the batch entry for an eligible ask, with its revision token. The token is a digest of every
+// field the entry carries apart from the delivery bookkeeping, so it changes when the owner (even away and back),
+// the subject's criteria, the proposal revision, the allowed choices or any context part change.
+func (s *State) advisorAsk(workstream string, f *Flag) AdvisorAsk {
+	ask := AdvisorAsk{FlagID: f.ID, Kind: f.Ask, Subject: f.Subject, Question: f.Question, Owner: AdvisorOwnerID(workstream, f.Owner),
+		OwnerSeq: s.flagOwnerSeq[f.ID], RaisedSeq: f.raisedBasis.seq, RaisedAt: f.RaisedAt, Choices: []AdvisorChoice{},
+		Related: []AdvisorRelated{}, Refs: []AdvisorRef{}}
+	for _, choice := range s.askChoices(f) {
+		ask.Choices = append(ask.Choices, AdvisorChoice{ID: choice, Label: advisorChoiceLabel(choice)})
+	}
+	_, criteria, meta, _ := s.criteriaTarget(f.Subject)
+	_, ask.ProposalSeq, _ = s.recommendationRevisions(f)
+	ask.CriteriaRevision, ask.CriteriaRevisedAt = meta.CriteriaRevision, meta.CriteriaRevisedAt
+	_, it := s.waitSubject(f.Subject)
+	var sl *Slice
+	if f.Subject.Kind == SubjectSlice {
+		sl = s.Slices[f.Subject.ID]
+		ask.SliceID = sl.ID
+	}
+	if it != nil {
+		ask.ItemID = it.ID
+		tier := it.ConfirmedTier
+		if tier == 0 {
+			tier = it.PredictedTier
+		}
+		ask.Context = append(ask.Context,
+			advisorDataPart("item", "Item", advisorItemPart{ID: it.ID, Ref: it.Ref, Title: it.Title, Intent: it.Intent, Status: it.Status, Tier: tier, Labels: it.Labels}, true),
+			advisorTextPart("details", "Item details", it.Details))
+	}
+	ask.Context = append(ask.Context, advisorDataPart("criteria", "Acceptance criteria of the subject", *criteria, len(*criteria) > 0))
+	if sl != nil {
+		ask.Context = append(ask.Context, advisorDataPart("slice", "Slice", advisorSlicePart{ID: sl.ID, Title: sl.Title, Repo: sl.Repo, Status: string(sl.Status),
+			Criteria: sl.Criteria, Approvers: len(sl.Approvers), Notes: sl.Notes}, true))
+	}
+	if it != nil && s.approvalAskItem(f) != nil {
+		var planned []advisorProposalSlice
+		for _, spec := range it.Proposal {
+			planned = append(planned, advisorProposalSlice{Title: spec.Title, Repo: spec.Repo, Criteria: spec.Criteria, Approvers: len(spec.Approvers), Notes: spec.Notes, After: spec.After, Release: spec.Release})
+		}
+		ask.Context = append(ask.Context, advisorDataPart("proposal", "Proposed plan", planned, len(planned) > 0))
+	}
+	if it != nil {
+		var backs []advisorSendBack
+		for _, back := range it.SendBacks {
+			backs = append(backs, advisorSendBack{Revision: back.Revision, Kind: back.Kind, Reason: back.Reason, At: back.At})
+		}
+		ask.Context = append(ask.Context, advisorDataPart("send_backs", "Earlier send-backs", backs, len(backs) > 0))
+		wait := it.IntentionalWait
+		if sl != nil && sl.IntentionalWait != nil {
+			wait = sl.IntentionalWait
+		}
+		if wait != nil {
+			ask.Context = append(ask.Context, advisorDataPart("wait", "Recorded wait", advisorWait{Reason: wait.Reason, Since: wait.At, RevisitAt: wait.RevisitAt}, true))
+		} else {
+			ask.Context = append(ask.Context, advisorDataPart("wait", "Recorded wait", nil, false))
+		}
+		for _, dep := range it.Dependencies {
+			related := AdvisorRelated{ItemID: dep.ItemID, Status: dep.Status, Relation: "depends_on"}
+			if other := s.Items[dep.ItemID]; other != nil && other.Workstream == workstream {
+				related.Title = other.Title
+			}
+			ask.Related = append(ask.Related, related)
+		}
+		if it.Ref != "" {
+			ask.Refs = append(ask.Refs, AdvisorRef{Kind: "item", Ref: it.Ref})
+		}
+		for _, id := range it.Slices {
+			if other := s.Slices[id]; other != nil && other.PR != nil {
+				ask.Refs = append(ask.Refs, AdvisorRef{Kind: "pull_request", Repo: other.PR.Repo, Number: other.PR.Number, HeadSHA: other.PR.HeadSHA, MergeSHA: other.PR.MergeCommit})
+			}
+		}
+		if it.DeployStatus != nil {
+			ask.Refs = append(ask.Refs, AdvisorRef{Kind: "deploy", State: it.DeployStatus.State, Line: it.DeployStatus.Line})
+		}
+	}
+	ask.Token = advisorToken(ask)
+	return ask
+}
+
+func advisorToken(ask AdvisorAsk) string {
+	ask.Token, ask.Delivery, ask.Recheck, ask.ProposalAt = "", 0, false, time.Time{}
+	data, _ := json.Marshal(ask)
+	sum := sha256.Sum256(data)
+	return "v1." + hex.EncodeToString(sum[:16])
+}
+
+// AdvisorBatch returns the open asks a stored advisor has not yet been handed at their current revision token, or
+// whose recheck interval has passed, oldest raise first. It writes nothing; AdvanceAdvisor records what was handed.
+func (e *Engine) AdvisorBatch(ctx context.Context, workstream, name string, limit int) (AdvisorBatch, error) {
+	if limit < 1 || limit > maxAdvisorAdvanceBatch {
+		return AdvisorBatch{}, fail(CodeInvalid, "batch limit must be 1 to %d", maxAdvisorAdvanceBatch)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	stored, err := e.state.currentAdvisor(ctx, workstream, name)
+	if err != nil {
+		return AdvisorBatch{}, err
+	}
+	now := e.clock()
+	batch := AdvisorBatch{SchemaVersion: AdvisorSchemaVersion, Workstream: workstream, Advisor: name, AsOf: now.UTC(), Asks: []AdvisorAsk{},
+		Limits: AdvisorReplyLimits{MaxReplyBytes: MaxAdvisorReplyBytes, MaxReasonRunes: MaxRecommendationReasonRunes, MaxAnswerRunes: MaxRecommendationAnswerRunes,
+			MaxMissingFacts: MaxRecommendationMissingFacts, MaxMissingFactRunes: MaxRecommendationMissingFactRunes, MaxIntegrityBytes: MaxRecommendationIntegrityBytes,
+			DeadlineSeconds: int(stored.TimeoutDuration() / time.Second)}}
+	if len(e.events) > 0 {
+		batch.AsOfSeq = e.events[len(e.events)-1].Seq
+	}
+	ws := e.state.Workstreams[workstream]
+	if ws.RecommendationSettings().Mode == RecommendationOff {
+		return batch, nil
+	}
+	var flags []*Flag
+	for _, f := range e.state.Flags {
+		if e.state.advisorEligible(workstream, f, now) {
+			flags = append(flags, f)
+		}
+	}
+	slices.SortFunc(flags, func(a, b *Flag) int {
+		if a.raisedBasis.seq != b.raisedBasis.seq {
+			return int(a.raisedBasis.seq - b.raisedBasis.seq)
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	recheck := stored.RecheckDuration()
+	marks := ws.advisorSent[name]
+	for _, f := range flags {
+		if len(batch.Asks) >= limit {
+			break
+		}
+		ask := e.state.advisorAsk(workstream, f)
+		ask.Delivery = 1
+		if mark, ok := marks[f.ID]; ok && mark.token == ask.Token {
+			if recheck == 0 || now.Sub(mark.at) < recheck {
+				continue
+			}
+			ask.Delivery, ask.Recheck = mark.deliveries+1, true
+		}
+		if ask.ProposalSeq > 0 {
+			ask.ProposalAt = e.eventTime(ask.ProposalSeq)
+		}
+		batch.Asks = append(batch.Asks, ask)
+	}
+	return batch, nil
+}
+
+func (e *Engine) eventTime(seq int64) time.Time {
+	i, found := slices.BinarySearchFunc(e.events, seq, func(ev Event, seq int64) int {
+		switch {
+		case ev.Seq < seq:
+			return -1
+		case ev.Seq > seq:
+			return 1
+		}
+		return 0
+	})
+	if !found {
+		return time.Time{}
+	}
+	return e.events[i].At.UTC()
+}
+
+// AdvanceAdvisor records that an advisor run was handed these asks at these tokens, so an unchanged ask is not
+// offered again until its recheck interval passes.
+func (e *Engine) AdvanceAdvisor(ctx context.Context, actor, workstream, name string, asks []AdvisorDelivered) (Result, error) {
+	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
+		return Result{}, fail(CodeForbidden, "a run token cannot advance an advisor")
+	}
+	return e.execute(ctx, actor, "", func(d *decider) error {
+		if _, err := d.s.currentAdvisor(ctx, workstream, name); err != nil {
+			return err
+		}
+		if actor == "" || !canContribute(d.s, d.cfg, d.s.Workstreams[workstream], actor) {
+			return fail(CodeForbidden, "%s may not advance advisor %s; %s", actor, name, recommenderRoles)
+		}
+		if len(asks) == 0 || len(asks) > maxAdvisorAdvanceBatch {
+			return fail(CodeInvalid, "advance 1 to %d asks", maxAdvisorAdvanceBatch)
+		}
+		seen := map[string]bool{}
+		for _, ask := range asks {
+			f := d.s.Flags[ask.FlagID]
+			if f == nil {
+				return errUnknown("flag", ask.FlagID)
+			}
+			if stream, _ := d.s.waitSubject(f.Subject); stream != workstream {
+				return fail(CodeInvalid, "ask %s is not in workstream %s", f.ID, workstream)
+			}
+			if seen[ask.FlagID] || ask.Token == "" || len(ask.Token) > MaxAdvisorTokenBytes || !validNoteText(ask.Token) {
+				return fail(CodeInvalid, "invalid advisor advance entry for ask %s", f.ID)
+			}
+			seen[ask.FlagID] = true
+		}
+		d.emit(EvAdvisorAdvanced, advisorAdvanced{Workstream: workstream, Name: name, Asks: asks})
+		return nil
+	})
+}
+
+// AdvisorReply is the recommendation an advisor command printed for one ask, after the host has checked that the
+// ask was in the batch it handed that run.
+type AdvisorReply struct {
+	FlagID       string   `json:"flag_id"`
+	Token        string   `json:"token"`
+	Choice       string   `json:"choice,omitempty"`
+	Answer       string   `json:"answer,omitempty"`
+	Abstain      bool     `json:"abstain,omitempty"`
+	MissingFacts []string `json:"missing_facts,omitempty"`
+	Confidence   string   `json:"confidence,omitempty"`
+	Reason       string   `json:"reason"`
+	Integrity    string   `json:"integrity,omitempty"`
+}
+
+// Check validates a reply's own shape, the checks that need no state, so a bad entry can be dropped without
+// dropping its siblings.
+func (r AdvisorReply) Check() error {
+	if r.FlagID == "" || r.Token == "" || len(r.Token) > MaxAdvisorTokenBytes {
+		return fail(CodeInvalid, "an advisor reply names its ask and echoes its token")
+	}
+	if r.Confidence != "" && !slices.Contains(AdvisorConfidences, r.Confidence) {
+		return fail(CodeInvalid, "confidence must be one of %s", strings.Join(AdvisorConfidences, ", "))
+	}
+	return checkRecommendationWith(r.request("advisor"), nil, true)
+}
+
+func (r AdvisorReply) request(advisor string) RecommendationRequest {
+	return RecommendationRequest{Choice: r.Choice, Answer: r.Answer, Abstain: r.Abstain, MissingFacts: slices.Clone(r.MissingFacts), Reason: r.Reason,
+		ConfidenceLevel: r.Confidence, Advisor: advisor, Integrity: r.Integrity}
+}
+
+// AdvisorRequestID is the request ID the host attaches one delivery's reply under, so a retried or duplicated
+// delivery replays the first attach instead of recording a second recommendation.
+func AdvisorRequestID(workstream, name, flagID, token string, delivery int) string {
+	sum := sha256.Sum256([]byte(workstream + "\x00" + name + "\x00" + flagID + "\x00" + token + "\x00" + strings.Repeat("+", max(delivery, 1))))
+	return "advisor-" + hex.EncodeToString(sum[:16])
+}
+
+// AttachAdvisorRecommendation attaches a stored advisor's reply as the advisor's registered actor. The echoed token
+// must still be the ask's current token, so a reply prepared before the owner, criteria, proposal, choices or
+// context changed is refused as stale, and a reply for an ask decided meanwhile is refused.
+func (e *Engine) AttachAdvisorRecommendation(ctx context.Context, actor, requestID, workstream, name string, reply AdvisorReply) (Result, error) {
+	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
+		return Result{}, fail(CodeForbidden, "a run token cannot attach a recommendation; %s", recommenderRoles)
+	}
+	if err := reply.Check(); err != nil {
+		return Result{}, err
+	}
+	var req RecommendationRequest
+	res, err := e.execute(ctx, actor, requestID, func(d *decider) error {
+		if _, err := d.s.currentAdvisor(ctx, workstream, name); err != nil {
+			return err
+		}
+		f := d.s.Flags[reply.FlagID]
+		if f == nil {
+			return errUnknown("flag", reply.FlagID)
+		}
+		if stream, _ := d.s.waitSubject(f.Subject); stream != workstream {
+			return fail(CodeForbidden, "ask %s is not in advisor %s's workstream", f.ID, name)
+		}
+		if f.Closed {
+			return fail(CodeConflict, "ask %s was decided (%s) before the advice arrived", f.ID, f.Outcome)
+		}
+		if !d.s.advisorEligible(workstream, f, d.now) {
+			return fail(CodeConflict, "ask %s is no longer open for advice", f.ID)
+		}
+		if token := d.s.advisorAsk(workstream, f).Token; token != reply.Token {
+			return fail(CodeConflict, "ask %s changed after the advisor was handed it; the reply is stale", f.ID)
+		}
+		req = reply.request(name)
+		req.Owner = f.Owner
+		req.CriteriaRevision, req.ProposalRevision, _ = d.s.recommendationRevisions(f)
+		return d.attachRecommendation(f.ID, req)
+	})
+	return checkConditionReplay(res, err, actor, requestID, []string{EvRecommendationAttached}, func(payload recommendationAttached) bool {
+		return payload.FlagID == reply.FlagID && payload.Advisor == name && payload.Choice == reply.Choice && payload.Answer == reply.Answer &&
+			payload.Abstain == reply.Abstain && payload.Reason == reply.Reason
+	})
+}
+
+// advisorMissing explains why an ask in a workstream with a stored advisor closed with no current recommendation.
+func (s *State) advisorMissing(f *Flag, ws *Workstream) string {
+	if f.recommendation != nil {
+		return AdvisorMissingStale
+	}
+	for _, marks := range ws.advisorSent {
+		if _, sent := marks[f.ID]; sent {
+			return AdvisorMissingInFlight
+		}
+	}
+	return AdvisorMissingNeverSent
+}

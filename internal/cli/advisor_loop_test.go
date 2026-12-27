@@ -1,0 +1,288 @@
+package cli
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/instance"
+	"github.com/jystringfellow/metronome/internal/store"
+	"github.com/jystringfellow/metronome/internal/supervise"
+)
+
+func advisorAsks(ids ...string) []flow.AdvisorAsk {
+	var asks []flow.AdvisorAsk
+	for _, id := range ids {
+		asks = append(asks, flow.AdvisorAsk{FlagID: id, Token: "v1." + id, Delivery: 1})
+	}
+	return asks
+}
+
+func TestParseAdvisorReply(t *testing.T) {
+	asks := advisorAsks("F1", "F2", "F3", "F4")
+	body := `{"recommendations":[
+		{"flag_id":"F1","token":"v1.F1","answer":"postgres","reason":"read the item","confidence":"high"},
+		{"flag_id":"F9","token":"v1.F9","answer":"outside the batch","reason":"r"},
+		{"flag_id":"F2","token":"v1.stale","answer":"wrong token","reason":"r"},
+		{"flag_id":"F3","token":"v1.F3","answer":"first","reason":"r"},
+		{"flag_id":"F3","token":"v1.F3","answer":"second","reason":"r"},
+		{"flag_id":"F4","token":"v1.F4","answer":"x","abstain":true,"reason":"two kinds"},
+		{"flag_id":"F4","token":"v1.F4","answer":"x","reason":"r","approve_plan":true},
+		"not an object"
+	]}`
+	replies, dropped, named, ok := parseAdvisorReply([]byte(body), asks)
+	if !ok || len(replies) != 1 || replies[0].FlagID != "F1" || replies[0].Confidence != "high" {
+		t.Fatalf("replies %+v ok %t", replies, ok)
+	}
+	// F9 and the wrong F2 token are outside the batch; both F3 entries; F4's two-kind entry; the second F4
+	// entry carries a field no recommendation has; the bare string is not a recommendation. F1, F3 and F4 were named.
+	if dropped != 7 || named != 3 {
+		t.Fatalf("dropped %d named %d", dropped, named)
+	}
+	for _, body := range []string{
+		``, `[]`, `{}`, `{"recommendations":null}`, `{"recommendations":[],"answers":[]}`, `{"recommendations":[]} {}`, "{\"recommendations\":[\"\xff\"]}",
+	} {
+		if _, _, _, ok := parseAdvisorReply([]byte(body), asks); ok {
+			t.Errorf("accepted %q", body)
+		}
+	}
+	if replies, dropped, named, ok := parseAdvisorReply([]byte(`{"recommendations":[]}`), asks); !ok || len(replies) != 0 || dropped != 0 || named != 0 {
+		t.Fatal("an empty reply is an omission, not an error")
+	}
+}
+
+func TestAdvisorEnvHoldsNoCredential(t *testing.T) {
+	base := []string{"METRONOME_TOKEN=secret-token", "METRONOME_RUN_TOKEN=run-token", "METRONOME_CREDENTIALS=/home/example/.metronome", "METRONOME_URL=https://metronome.example.com",
+		"METRONOME_BOARD_URL=https://board.example.com", "GH_TOKEN=ambient", "GITHUB_TOKEN=ambient", "METRONOME_PARAM_STALE=x", "METRONOME_NOTICE_STATE=/tmp/x", "KEEP=value"}
+	env := advisorEnv(base, []string{"METRONOME_PARAM_MODEL=small"}, "default", "advice")
+	for _, entry := range env {
+		for _, secret := range []string{"secret-token", "run-token", "/home/example/.metronome", "metronome.example.com", "board.example.com", "ambient", "METRONOME_PARAM_STALE", "METRONOME_NOTICE_STATE"} {
+			if strings.Contains(entry, secret) {
+				t.Errorf("advisor env carries %s", entry)
+			}
+		}
+	}
+	for _, want := range []string{"KEEP=value", "METRONOME_PARAM_MODEL=small", "METRONOME_WORKSTREAM=default", "METRONOME_ADVISOR=advice", "METRONOME_CREDENTIALS=none"} {
+		if !slices.Contains(env, want) {
+			t.Errorf("advisor env lacks %s: %v", want, env)
+		}
+	}
+}
+
+const advisorScript = `#!/bin/sh
+cat > "$ADVISOR_DIR/stdin.json"
+printf '%s\n' "$0" "$@" > "$ADVISOR_DIR/argv.txt"
+env > "$ADVISOR_DIR/env.txt"
+if [ -f "$ADVISOR_DIR/fail" ]; then
+	exit 3
+fi
+flag=$(sed -n 's/.*"flag_id":"\([^"]*\)","token":"\([^"]*\)".*/\1/p' "$ADVISOR_DIR/stdin.json" | head -n 1)
+token=$(sed -n 's/.*"flag_id":"\([^"]*\)","token":"\([^"]*\)".*/\2/p' "$ADVISOR_DIR/stdin.json" | head -n 1)
+printf '{"recommendations":[{"flag_id":"%s","token":"%s","answer":"postgres","reason":"the item stores rows","confidence":"medium"},{"flag_id":"F99","token":"v1.outside","answer":"x","reason":"r"}]}' "$flag" "$token"
+`
+
+type advisorFixture struct {
+	t       *testing.T
+	dir     string
+	engine  *flow.Engine
+	loops   *storedLoops
+	health  *supervise.Health
+	privacy string
+}
+
+func newAdvisorFixture(t *testing.T) *advisorFixture {
+	t.Helper()
+	dir := t.TempDir()
+	script := filepath.Join(dir, "advise.sh")
+	if err := os.WriteFile(script, []byte(advisorScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ADVISOR_DIR", dir)
+	t.Setenv("METRONOME_TOKEN", "host-secret-token")
+	t.Setenv("METRONOME_URL", "https://metronome.example.com")
+	t.Setenv("GITHUB_TOKEN", "host-github-token")
+	config := flow.DefaultConfig()
+	config.Operators = []string{"operator"}
+	registry, err := (instance.Config{Commands: []instance.RegisteredCommand{
+		{Name: "advice", Kind: "advise", Command: []string{script, "--mode", "review"}, Actor: "operator", Params: []instance.Parameter{{Name: "model", Pattern: "[a-z]+"}}},
+	}}).LoopPolicy(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.Loops = registry
+	storage := store.NewMemory()
+	engine, err := flow.NewEngine(t.Context(), config, storage, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	must := func(_ flow.Result, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(engine.SeedOwners(t.Context(), "operator", map[string][]string{"default": {"pat"}}))
+	mode := flow.RecommendationRecord
+	must(engine.SetWorkstreamRecommendation(t.Context(), "pat", "", "default", flow.PartialRecommendationSettings{Mode: &mode}))
+	spec := flow.DefaultAdvisorSpec()
+	spec.Name, spec.Command, spec.Params, spec.MaxFailures, spec.Timeout, spec.Every = "advice", "advice", map[string]string{"model": "small"}, 2, "10s", "1s"
+	must(engine.AddAdvisor(t.Context(), "pat", "", "default", spec))
+	must(engine.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "ACME-1", Title: "Example", Owner: "pat"}}))
+	privacy := "Private: which acme billing key do we rotate first?"
+	must(engine.RaiseFlag(t.Context(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, privacy, "pat"))
+	service := api.NewService()
+	service.Ready(engine, storage)
+	health := supervise.NewHealth(time.Now, nil)
+	a := &app{client: &api.Client{BaseURL: "http://metronome.local", Actor: "operator", HTTP: api.LocalHTTP(service)}, out: io.Discard, errOut: io.Discard,
+		dispatchSecrets: &dispatchSecrets{}, envSecrets: []string{}}
+	super := supervise.New(t.Context(), supervise.Options{Health: health, Wait: func(ctx context.Context, d time.Duration) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+			return nil
+		}
+	}})
+	loops := &storedLoops{app: a, registry: registry, super: super, health: health, current: map[string]int64{}}
+	t.Cleanup(func() {
+		for name := range loops.current {
+			super.Stop(name)
+		}
+	})
+	return &advisorFixture{t: t, dir: dir, engine: engine, loops: loops, health: health, privacy: privacy}
+}
+
+func (f *advisorFixture) status() supervise.LoopStatus {
+	for _, loop := range f.health.Snapshot().Loops {
+		if loop.Name == api.StoredAdvisorLoopName("default", "advice") {
+			return loop
+		}
+	}
+	return supervise.LoopStatus{}
+}
+
+func (f *advisorFixture) waitFor(what string, done func() bool) {
+	f.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for !done() {
+		if time.Now().After(deadline) {
+			f.t.Fatalf("timed out waiting for %s; loop: %+v", what, f.status())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestStoredAdvisorAttachesAndKeepsSecretsOffArgvAndEnv(t *testing.T) {
+	f := newAdvisorFixture(t)
+	f.loops.reconcile(f.engine)
+	f.waitFor("an attached recommendation", func() bool {
+		var rec *flow.Recommendation
+		f.engine.View(func(st *flow.State) { rec = st.CurrentRecommendation("F1") })
+		return rec != nil
+	})
+	var rec flow.Recommendation
+	f.engine.View(func(st *flow.State) { rec = *st.CurrentRecommendation("F1") })
+	if rec.By != "operator" || rec.Advisor != "advice" || rec.Answer != "postgres" || rec.Owner != "pat" || rec.ConfidenceLevel != "medium" {
+		t.Fatalf("attached: %+v", rec)
+	}
+	f.waitFor("the round summary", func() bool { return strings.Contains(f.status().Summary, "1 attached") })
+	if status := f.status(); status.Kind != "advise" || status.Origin != "stored" || !strings.Contains(status.Summary, "1 dropped") || !strings.Contains(status.Summary, "0 refused") {
+		t.Fatalf("loop health: %+v", status)
+	}
+	stdin, _ := os.ReadFile(filepath.Join(f.dir, "stdin.json"))
+	argv, _ := os.ReadFile(filepath.Join(f.dir, "argv.txt"))
+	env, _ := os.ReadFile(filepath.Join(f.dir, "env.txt"))
+	if !strings.Contains(string(stdin), f.privacy) || !strings.Contains(string(stdin), `"schema_version":1`) {
+		t.Fatalf("stdin lacks the batch: %s", stdin)
+	}
+	if !strings.Contains(string(argv), "--mode\nreview") || !strings.Contains(string(env), "METRONOME_PARAM_MODEL=small") {
+		t.Fatalf("argv %q env lacks the declared param", argv)
+	}
+	for name, data := range map[string][]byte{"argv": argv, "env": env} {
+		for _, private := range []string{f.privacy, "billing key", "host-secret-token", "metronome.example.com", "host-github-token", `"token":"v1.`} {
+			if strings.Contains(string(data), private) {
+				t.Errorf("advisor %s carries %q", name, private)
+			}
+		}
+	}
+	// The ask was advanced, so an unchanged ask is not handed over again.
+	batch, err := f.engine.AdvisorBatch(t.Context(), "default", "advice", 10)
+	if err != nil || len(batch.Asks) != 0 {
+		t.Fatalf("batch after a round: %+v, %v", batch.Asks, err)
+	}
+}
+
+func TestStoredAdvisorStopsAfterMaxFailuresAndResumeRestartsIt(t *testing.T) {
+	f := newAdvisorFixture(t)
+	if err := os.WriteFile(filepath.Join(f.dir, "fail"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.loops.reconcile(f.engine)
+	f.waitFor("the loop to stop", func() bool { return f.status().State == "stopped" })
+	status := f.status()
+	if !strings.Contains(status.LastError, "stopped after 2 failed rounds in a row") || !strings.Contains(status.LastError, "advisor command failed") ||
+		!strings.Contains(status.LastError, "resume the advisor") {
+		t.Fatalf("stopped loop: %+v", status)
+	}
+	// The ask stays open and answerable while the advisor is stopped.
+	var open bool
+	f.engine.View(func(st *flow.State) { open = !st.Flags["F1"].Closed && st.CurrentRecommendation("F1") == nil })
+	if !open {
+		t.Fatal("a failing advisor changed the ask")
+	}
+	if err := os.Remove(filepath.Join(f.dir, "fail")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.engine.ResumeAdvisor(t.Context(), "pat", "", "default", "advice"); err != nil {
+		t.Fatal(err)
+	}
+	f.loops.reconcile(f.engine)
+	f.waitFor("the resumed loop to attach", func() bool {
+		var rec *flow.Recommendation
+		f.engine.View(func(st *flow.State) { rec = st.CurrentRecommendation("F1") })
+		return rec != nil
+	})
+	if status := f.status(); status.State == "stopped" {
+		t.Fatalf("resume left the loop stopped: %+v", status)
+	}
+}
+
+func TestStoredAdvisorPausedRunsNothing(t *testing.T) {
+	f := newAdvisorFixture(t)
+	if _, err := f.engine.PauseAdvisor(t.Context(), "pat", "", "default", "advice"); err != nil {
+		t.Fatal(err)
+	}
+	f.loops.reconcile(f.engine)
+	if len(f.loops.current) != 0 {
+		t.Fatalf("a paused advisor started: %v", f.loops.current)
+	}
+	if _, err := f.engine.ResolveFlag(t.Context(), "pat", "", "F1", "rotate the oldest key"); err != nil {
+		t.Fatal("a paused advisor held the ask", err)
+	}
+}
+
+func TestRunAdvisorTimeoutAndFailures(t *testing.T) {
+	batch := flow.AdvisorBatch{SchemaVersion: flow.AdvisorSchemaVersion, Asks: advisorAsks("F1")}
+	for name, tc := range map[string]struct {
+		args []string
+		want error
+	}{
+		"timeout":  {[]string{"sleep", "5"}, errAdvisorTimeout},
+		"exit":     {[]string{"false"}, errAdvisorCommand},
+		"not json": {[]string{"echo", "recommend approve"}, errAdvisorReport},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, _, err := runAdvisor(t.Context(), tc.args, os.Environ(), batch, 200*time.Millisecond)
+			if err != tc.want {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+}

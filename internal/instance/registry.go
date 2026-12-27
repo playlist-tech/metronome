@@ -79,8 +79,8 @@ func (cfg Config) compileCommands(issues *validation.Issues) map[string]register
 				return nil
 			}
 		}
-		if cmd.Kind != "intake" && cmd.Kind != "dispatch" && cmd.Kind != "publish" && cmd.Kind != "notify" {
-			if issues.Add(path+".kind", fmt.Errorf("registered command %s: kind must be intake, dispatch, publish or notify", cmd.Name)) {
+		if cmd.Kind != "intake" && cmd.Kind != "dispatch" && cmd.Kind != "publish" && cmd.Kind != "notify" && cmd.Kind != "advise" {
+			if issues.Add(path+".kind", fmt.Errorf("registered command %s: kind must be intake, dispatch, publish, notify or advise", cmd.Name)) {
 				return nil
 			}
 		}
@@ -100,7 +100,12 @@ func (cfg Config) compileCommands(issues *validation.Issues) map[string]register
 				return nil
 			}
 		}
-		if (cmd.Kind == "dispatch" || cmd.Kind == "notify") && cmd.GitHubOwner != "" {
+		if cmd.Kind == "advise" && cmd.Actor == "" {
+			if issues.Add(path+".actor", fmt.Errorf("registered command %s: an advise command needs the actor its recommendations are attached as, a workstream owner, collaborator or operator", cmd.Name)) {
+				return nil
+			}
+		}
+		if (cmd.Kind == "dispatch" || cmd.Kind == "notify" || cmd.Kind == "advise") && cmd.GitHubOwner != "" {
 			if issues.Add(path+".github_owner", fmt.Errorf("registered command %s: github_owner requires intake or publish", cmd.Name)) {
 				return nil
 			}
@@ -115,7 +120,7 @@ func (cfg Config) compileCommands(issues *validation.Issues) map[string]register
 				return nil
 			}
 		}
-		if (cmd.Kind == "dispatch" || cmd.Kind == "notify") && cmd.GitHubPermissions != "" {
+		if (cmd.Kind == "dispatch" || cmd.Kind == "notify" || cmd.Kind == "advise") && cmd.GitHubPermissions != "" {
 			if issues.Add(path+".github_permissions", fmt.Errorf("registered command %s: github_permissions requires intake or publish", cmd.Name)) {
 				return nil
 			}

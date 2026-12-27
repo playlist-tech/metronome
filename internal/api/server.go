@@ -107,6 +107,11 @@ type FindingReactionRequest struct {
 
 type PublishBatch = flow.PublishBatch
 
+// AdvisorAdvanceRequest records the asks, at their revision tokens, that an advisor run was handed.
+type AdvisorAdvanceRequest struct {
+	Asks []flow.AdvisorDelivered `json:"asks"`
+}
+
 type PublisherAdvanceRequest struct {
 	After int64           `json:"after"`
 	Seq   int64           `json:"seq"`
@@ -656,6 +661,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		}
 		advanceSource(w, r)
 	})
+	registerAdvisorLoop(mux, eng)
 	var service *Service
 	if len(services) > 0 {
 		service = services[0]

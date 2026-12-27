@@ -1,0 +1,155 @@
+{
+  "schema_version": 1,
+  "workstream": "default",
+  "advisor": "advice",
+  "as_of": "2026-11-26T09:00:00Z",
+  "as_of_seq": 8,
+  "limits": {
+    "max_reply_bytes": 1048576,
+    "max_reason_runes": 2000,
+    "max_answer_runes": 2000,
+    "max_missing_facts": 10,
+    "max_missing_fact_runes": 200,
+    "max_integrity_bytes": 16384,
+    "deadline_seconds": 120
+  },
+  "asks": [
+    {
+      "flag_id": "F1",
+      "token": "v1.a7982b4c1485e696b7f8e431e34894ea",
+      "delivery": 1,
+      "kind": "approve",
+      "subject": {
+        "kind": "item",
+        "id": "I1"
+      },
+      "item_id": "I1",
+      "question": "Approve the plan for item 1 (1 slices) and confirm tier 2? test proposed it and cannot approve it. Approve with: metronome plan approve I1. Decline with: metronome plan send-back I1 --reason TEXT.",
+      "choices": [
+        {
+          "id": "approve",
+          "label": "Approve the plan"
+        },
+        {
+          "id": "send-back",
+          "label": "Send the plan back"
+        }
+      ],
+      "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
+      "raised_seq": 7,
+      "raised_at": "2026-11-26T09:00:00Z",
+      "criteria_revision": 0,
+      "proposal_seq": 6,
+      "proposal_at": "2026-11-26T09:00:00Z",
+      "context": [
+        {
+          "id": "item",
+          "label": "Item",
+          "data": {
+            "id": "I1",
+            "ref": "ACME-1",
+            "title": "item 1",
+            "status": "planning",
+            "tier": 2
+          }
+        },
+        {
+          "id": "details",
+          "label": "Item details",
+          "missing": true
+        },
+        {
+          "id": "criteria",
+          "label": "Acceptance criteria of the subject",
+          "missing": true
+        },
+        {
+          "id": "proposal",
+          "label": "Proposed plan",
+          "data": [
+            {
+              "title": "slice 1",
+              "repo": "acme/app",
+              "criteria": null,
+              "approvers": 1
+            }
+          ]
+        },
+        {
+          "id": "send_backs",
+          "label": "Earlier send-backs",
+          "missing": true
+        },
+        {
+          "id": "wait",
+          "label": "Recorded wait",
+          "missing": true
+        }
+      ],
+      "related": [],
+      "refs": [
+        {
+          "kind": "item",
+          "ref": "ACME-1"
+        }
+      ]
+    },
+    {
+      "flag_id": "F2",
+      "token": "v1.aacba84435b6242f7f5b1b3f41b9de71",
+      "delivery": 1,
+      "kind": "answer",
+      "subject": {
+        "kind": "item",
+        "id": "I1"
+      },
+      "item_id": "I1",
+      "question": "Which database?",
+      "choices": [],
+      "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
+      "raised_seq": 8,
+      "raised_at": "2026-11-26T09:00:00Z",
+      "criteria_revision": 0,
+      "context": [
+        {
+          "id": "item",
+          "label": "Item",
+          "data": {
+            "id": "I1",
+            "ref": "ACME-1",
+            "title": "item 1",
+            "status": "planning",
+            "tier": 2
+          }
+        },
+        {
+          "id": "details",
+          "label": "Item details",
+          "missing": true
+        },
+        {
+          "id": "criteria",
+          "label": "Acceptance criteria of the subject",
+          "missing": true
+        },
+        {
+          "id": "send_backs",
+          "label": "Earlier send-backs",
+          "missing": true
+        },
+        {
+          "id": "wait",
+          "label": "Recorded wait",
+          "missing": true
+        }
+      ],
+      "related": [],
+      "refs": [
+        {
+          "kind": "item",
+          "ref": "ACME-1"
+        }
+      ]
+    }
+  ]
+}

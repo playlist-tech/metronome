@@ -25,6 +25,9 @@ type Loop struct {
 	Redact                                        func(string) string
 	// RetryOnSchedule waits for the next scheduled round after failure instead of backing off.
 	RetryOnSchedule bool
+	// Wake, when set, returns a channel that closes when the loop has new work; after a successful round the loop
+	// runs again on it, a second at the earliest, instead of waiting out Every.
+	Wake func() <-chan struct{}
 }
 
 type Options struct {
@@ -122,6 +125,10 @@ func run(ctx context.Context, loop Loop, options Options, mutex *sync.Mutex, gen
 			})
 			roundCtx = context.WithValue(ctx, reporterKey{}, reporter)
 		}
+		var wake <-chan struct{}
+		if loop.Wake != nil {
+			wake = loop.Wake()
+		}
 		err := invoke(roundCtx, loop.Round)
 		now := options.Now()
 		elapsed := now.Sub(start)
@@ -161,9 +168,34 @@ func run(ctx context.Context, loop Loop, options Options, mutex *sync.Mutex, gen
 		if reporter != nil && reporter.finish(now, delay, err) {
 			return
 		}
+		if err == nil && wake != nil {
+			if waitOrWake(ctx, delay, wake, options.Wait) != nil {
+				return
+			}
+			continue
+		}
 		if options.Wait(ctx, delay) != nil {
 			return
 		}
+	}
+}
+
+// waitOrWake waits out delay, or until wake closes and a further second has passed, whichever is first.
+func waitOrWake(ctx context.Context, delay time.Duration, wake <-chan struct{}, wait func(context.Context, time.Duration) error) error {
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- wait(waitCtx, delay) }()
+	select {
+	case err := <-done:
+		return err
+	case <-wake:
+		cancel()
+		<-done
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return wait(ctx, min(time.Second, delay))
 	}
 }
 

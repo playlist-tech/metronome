@@ -58,7 +58,7 @@ type PublisherOwnerPolicy interface {
 }
 
 func storedLoopExists(ws *Workstream, name string) bool {
-	return ws.Sources[name] != nil || ws.Dispatchers[name] != nil || ws.Publishers[name] != nil
+	return ws.Sources[name] != nil || ws.Dispatchers[name] != nil || ws.Publishers[name] != nil || ws.Advisors[name] != nil
 }
 
 func (s *State) applyPublisher(ev Event, ws *Workstream, ref loopRef) error {
