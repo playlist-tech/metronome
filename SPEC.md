@@ -5956,7 +5956,8 @@ exactly as before.
   delivery count (how many times that token was handed over), so a retried or duplicated delivery adds no second
   recommendation and a re-offer after the advisor changes, or after the ask returns to an earlier token, attaches anew.
 - **One failing ask.** When a run of several asks fails, times out or prints a reply refused whole, the host runs
-  each half of its asks on its own, splitting further a half that fails while the other succeeds. When some run of
+  each half of its asks on its own, splitting further every half that fails, so failing asks in both halves are each
+  isolated. When some run of
   the round succeeded, an ask that still fails in a run by itself is run by itself once more; only when that one
   retry fails too is it skipped: recorded as handed over at its token (`advisor_advanced`) and counted as skipped,
   so it is offered again only when it changes or `recheck` passes, and it neither holds back later asks nor fails

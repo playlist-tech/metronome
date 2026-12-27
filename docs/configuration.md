@@ -1952,15 +1952,16 @@ token and the delivery count, so a retried or duplicated delivery replays the fi
 second recommendation, and the re-offer after the advisor changes attaches anew. After attaching, the host records
 the asks it handed over (`advisor_advanced`) so an unchanged ask is not offered again.
 When a run of several asks fails, times out or prints a reply refused whole, the host runs each half of its asks on
-its own, splitting further a half that fails while the other succeeds. If some run of the round succeeded, an ask
-that still fails in a run by itself is run by itself once more, so a one-off failure (a rate limit, a timeout, a
-backend blip) does not cost it its advice. Only when that one retry fails as well is the ask skipped: it is recorded
+its own, splitting further every half that fails, so asks that fail the command are each isolated even when they
+sit in both halves. If some run of the round succeeded, an ask that still fails in a run by itself is run by itself
+once more, so a one-off failure (a rate limit, a timeout, a backend blip) does not cost it its advice. Only when that one retry fails as well is the ask skipped: it is recorded
 as handed over at its token, so it is offered again only when it changes or `recheck` passes, and it neither holds
 back later asks nor fails the round. If no run succeeds the round fails, nothing is retried and every ask is offered
 again, so `max_failures` still stops the loop on an outage. A run cut short because `serve` is shutting down or
 restarting is never treated as its ask's failure: that ask is neither retried nor skipped and is offered again when
-the loop next starts. A split of a failed run of n asks costs two more runs when both halves fail, and at most about
-2·log2(n) plus one retry when it isolates one ask; each run has its own `timeout`.
+the loop next starts. A split of a failed run of n asks costs at most about 2·log2(n) more runs, plus one retry,
+when it isolates one ask, about that many again for each further failing ask, and up to 2·(n-1) when every run
+fails; each run has its own `timeout`.
 Each round's loop health summary counts asks attached, refused, dropped, omitted, timed out and skipped. An empty
 round, including the one the previous round's own writes wake, reports "no asks to advise" with the latest summary
 of a round that had asks, so those counts stay visible.

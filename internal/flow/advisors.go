@@ -150,7 +150,8 @@ type advisorAdvanced struct {
 }
 
 // advisorMark is the advisor cursor for one ask: the token last handed to the command, when, and how many times
-// each token has been handed over, so a token the ask returns to keeps counting.
+// each token has been handed over, so a token the ask returns to keeps counting. A mark with no token is an ask the
+// advisor was handed before its definition last changed: it is offered again, and still counts as handed over.
 type advisorMark struct {
 	token      string
 	at         time.Time
@@ -168,8 +169,12 @@ func (s *State) applyAdvisor(ev Event, ws *Workstream, ref loopRef) error {
 			ws.Advisors = map[string]*StoredAdvisor{}
 		}
 		prior := ws.Advisors[p.Name]
-		// A new or changed definition offers every open ask again.
-		delete(ws.advisorSent, p.Name)
+		// A new or changed definition offers every open ask again: each ask's cursor resets, so its token is offered
+		// as a first delivery, but the ask stays recorded as handed over, so advisorMissing does not report an ask the
+		// advisor was handed as never_sent.
+		for id := range ws.advisorSent[p.Name] {
+			ws.advisorSent[p.Name][id] = advisorMark{}
+		}
 		ws.Advisors[p.Name] = &StoredAdvisor{AdvisorSpec: p.AdvisorSpec, Revision: ev.Seq, Paused: prior != nil && prior.Paused}
 	case EvAdvisorRemoved:
 		delete(ws.Advisors, ref.Name)

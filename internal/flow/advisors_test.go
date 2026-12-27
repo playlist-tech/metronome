@@ -442,6 +442,18 @@ func TestAdvisorNoRecommendationInTime(t *testing.T) {
 	}{
 		{"never sent", flow.AdvisorMissingNeverSent, func(h *harness) {}},
 		{"in flight", flow.AdvisorMissingInFlight, func(h *harness) { h.advanceAdvisor(h.advisorBatch()) }},
+		{"in flight across a set", flow.AdvisorMissingInFlight, func(h *harness) {
+			h.advanceAdvisor(h.advisorBatch())
+			model := map[string]string{"model": "large"}
+			h.ok(h.eng.SetAdvisor(ctx(), "owner", "", "default", "advice", flow.AdvisorPatch{SourcePatch: flow.SourcePatch{Params: &model}}))
+			if again := h.advisorBatch(); len(again.Asks) != 1 || again.Asks[0].Delivery != 1 {
+				h.t.Fatalf("the set did not offer the handed ask again: %+v", again.Asks)
+			}
+		}},
+		{"never sent across a set", flow.AdvisorMissingNeverSent, func(h *harness) {
+			model := map[string]string{"model": "large"}
+			h.ok(h.eng.SetAdvisor(ctx(), "owner", "", "default", "advice", flow.AdvisorPatch{SourcePatch: flow.SourcePatch{Params: &model}}))
+		}},
 		{"stale", flow.AdvisorMissingStale, func(h *harness) {
 			h.ok(h.attachAdvice(h.advisorBatch().Asks[0], nil))
 			h.ok(h.eng.SetOwner(ctx(), "pat", "", "I1", "sam"))

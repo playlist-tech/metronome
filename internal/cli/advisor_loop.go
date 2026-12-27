@@ -211,9 +211,10 @@ func advisorSplittable(err error) bool {
 }
 
 // adviseChunk runs the advisor command over one chunk of a batch. When a run of several asks fails in a way one ask
-// could cause, it runs each half of the chunk on its own and keeps splitting a half that fails while its sibling
-// succeeds, so an ask that reliably fails the command ends up in a run by itself and its siblings are advised. When
-// both halves fail as well, the failure is not one ask's and the chunk is returned as the one failed run.
+// could cause, it runs each half of the chunk on its own and keeps splitting every half that fails, so each ask that
+// reliably fails the command ends up in a run by itself and the asks run with it are advised, even when such asks
+// sit in both halves. Whether a lone failed run is that ask's failure, and so is retried and skipped, or the
+// command's, failing the round, is decided over the whole round by the caller.
 func adviseChunk(ctx context.Context, args, env []string, batch flow.AdvisorBatch, asks []flow.AdvisorAsk, timeout time.Duration) []advisorRun {
 	run := func(asks []flow.AdvisorAsk) advisorRun { return advisorAttempt(ctx, args, env, batch, asks, timeout) }
 	var split func(failed advisorRun) []advisorRun
@@ -223,9 +224,6 @@ func adviseChunk(ctx context.Context, args, env []string, batch flow.AdvisorBatc
 		}
 		mid := len(failed.asks) / 2
 		left, right := run(failed.asks[:mid]), run(failed.asks[mid:])
-		if left.err != nil && right.err != nil {
-			return []advisorRun{failed}
-		}
 		return append(split(left), split(right)...)
 	}
 	return split(run(asks))

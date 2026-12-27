@@ -600,6 +600,46 @@ func TestAdviseOnceSkipsAnAskThatAloneFailsTheCommand(t *testing.T) {
 	}
 }
 
+// Two asks that each reliably fail the command, one in each half of a chunk, are each split down to a run by
+// itself and skipped, so the other asks of the chunk, and an ask raised after them, are still advised and the round
+// does not fail.
+func TestAdviseOnceIsolatesAFailingAskInEachHalf(t *testing.T) {
+	f := newAdvisorFixture(t)
+	// F1 is the fixture's good ask; F2 and F4 fail the command and fall in different halves of [F1 F2 | F3 F4].
+	f.raisePoison()
+	f.raise("Which region?")
+	f.raisePoison()
+	if asks := f.offered(); len(asks) != 4 {
+		t.Fatalf("fixture offers %+v", asks)
+	}
+	if err := f.adviseOnce("operator", f.service); err != nil {
+		t.Fatalf("two failing asks in different halves failed the round: %v", err)
+	}
+	recs := map[string]*flow.Recommendation{}
+	f.engine.View(func(st *flow.State) {
+		for _, id := range []string{"F1", "F2", "F3", "F4"} {
+			recs[id] = st.CurrentRecommendation(id)
+		}
+	})
+	if recs["F1"] == nil || recs["F3"] == nil || recs["F2"] != nil || recs["F4"] != nil {
+		t.Fatalf("recommendations: %+v", recs)
+	}
+	if asks := f.offered(); len(asks) != 0 {
+		t.Fatalf("asks still offered after the round: %+v", asks)
+	}
+	if _, err := f.engine.RaiseFlag(t.Context(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which queue?", "pat"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.adviseOnce("operator", f.service); err != nil {
+		t.Fatal(err)
+	}
+	var later *flow.Recommendation
+	f.engine.View(func(st *flow.State) { later = st.CurrentRecommendation("F5") })
+	if later == nil {
+		t.Fatal("an ask raised after the failing ones was not advised")
+	}
+}
+
 // When the command fails for every ask, nothing is skipped: the round fails and every ask is offered again, so
 // max_failures still stops the loop on a genuine outage.
 func TestAdviseOnceFailsTheRoundWhenEveryRunFails(t *testing.T) {
