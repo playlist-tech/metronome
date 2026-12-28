@@ -422,6 +422,10 @@ func (s *State) routeRefusal(f *Flag) string {
 	if it := s.Items[f.Subject.ID]; f.Subject.Kind == SubjectItem && it != nil && it.ReleaseSignoff == f.ID {
 		return "release sign-offs are never routed"
 	}
+	// A refine decision is accepted against the acting actor, not the router's recorded answerer, so it is never routed.
+	if it := s.Items[f.Subject.ID]; f.Subject.Kind == SubjectItem && it != nil && it.Refinement != nil && it.Refinement.Ask == f.ID {
+		return "refine decisions are accepted by a person and never routed"
+	}
 	return ""
 }
 

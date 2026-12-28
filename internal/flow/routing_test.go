@@ -392,3 +392,35 @@ func TestDuplicateOrStaleHandoffIsANoOp(t *testing.T) {
 		t.Fatalf("stale handoff re-routed the ask: %+v", f)
 	}
 }
+
+func TestRefineDecisionAskIsNeverRouted(t *testing.T) {
+	h := routerHarness(t)
+	h.ok(h.eng.SetWorkstreamStages(ctx(), "operator", "", "default", refineStages, nil))
+	h.ok(h.eng.SetRefineConfirmAbove(ctx(), "operator", "", "default", 0))
+	h.ok(h.eng.SyncBacklog(ctx(), "pat", "", "default", []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "pat"}}))
+	itemID := h.itemByRef("ACME-1")
+	claim, ok := flow.RefineClaimFrom(h.ok(h.eng.ClaimRefine(ctx(), "refiner", "", flow.RefineClaimRequest{Runner: "refine-runner", Workstream: "default", Item: itemID})))
+	if !ok {
+		t.Fatal("no refine claim")
+	}
+	h.ok(h.eng.DecideRefine(ctx(), "refiner", "", claim.RunID, flow.RefineDecision{Outcome: flow.RefineGo, Criteria: []string{"Works"}, Owner: "pat", Tier: intp(0)}, false))
+	ask := h.item(itemID).Refinement.Ask
+	if ask == "" || flagOf(h, ask).Ask != flow.AskVerify {
+		t.Fatalf("no open refine decision ask: %q", ask)
+	}
+	h.ok(h.eng.AddRoute(ctx(), "owner", "", "default", routeSpec(nil)))
+	mode := flow.RoutingOn
+	h.ok(h.eng.SetWorkstreamRouting(ctx(), "owner", "", "default", flow.PartialRoutingSettings{Mode: &mode, Kinds: strs("answer", "verify"), Evidence: strs("criteria"), Answerers: strs("lee")}))
+	batch, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 10)
+	if err != nil || len(batch.Asks) != 0 {
+		t.Fatalf("a refine decision ask was offered to a router: %+v, %v", batch, err)
+	}
+	out, err := h.eng.AnswerRouted(ctx(), "operator", "", "default", "owners", flow.RouteAnswer{FlagID: ask, HandoffID: "rh-x", Answer: flow.RefineAgreed, AnsweredBy: "lee", Kind: "person", Verification: "signed in"})
+	if err != nil || out.Settled || out.Refusal != flow.RouteRefusedExcluded {
+		t.Fatalf("routed refine answer = %+v, %v", out, err)
+	}
+	f := flagOf(h, ask)
+	if f.Closed || f.RouteLog == nil || len(f.RouteLog.Refusals) != 1 {
+		t.Fatalf("refusal not recorded on the open refine ask: %+v", f.RouteLog)
+	}
+}
