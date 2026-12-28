@@ -120,20 +120,23 @@ type recommendationBoard struct {
 	*boardSessionBrowser
 	flag   string
 	frozen *atomic.Bool
-	// lose makes the next accept-recommendation commit and then answer 502, like a proxy that drops the response.
+	// lose makes accept-recommendation answer 502, like a proxy that drops the response: the first attempt still
+	// commits, and the board's automatic retries of that key are answered 502 as well.
 	lose *atomic.Bool
 }
 
 func newRecommendationBoard(t *testing.T, mode string) *recommendationBoard {
 	t.Helper()
-	frozen, lose := new(atomic.Bool), new(atomic.Bool)
+	frozen, lose, committed := new(atomic.Bool), new(atomic.Bool), new(atomic.Bool)
 	freeze := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasSuffix(r.URL.Path, "/accept-recommendation") && lose.CompareAndSwap(true, false) {
-				response := httptest.NewRecorder()
-				next.ServeHTTP(response, r)
-				if response.Code != http.StatusOK {
-					t.Errorf("accept before simulated proxy failure: %d %s", response.Code, response.Body)
+			if strings.HasSuffix(r.URL.Path, "/accept-recommendation") && lose.Load() {
+				if committed.CompareAndSwap(false, true) {
+					response := httptest.NewRecorder()
+					next.ServeHTTP(response, r)
+					if response.Code != http.StatusOK {
+						t.Errorf("accept before simulated proxy failure: %d %s", response.Code, response.Body)
+					}
 				}
 				http.Error(w, "response lost", http.StatusBadGateway)
 				return
@@ -323,7 +326,9 @@ func TestBoardPageDoesNotClaimNothingChangedWhenAcceptOutcomeIsUnknown(t *testin
 	b.frozen.Store(true)
 	b.lose.Store(true)
 	before := b.eng.LastSeq()
-	b.page.allowErrors(browserErrorEntry{"/v1/flags/" + b.flag + "/accept-recommendation", http.StatusBadGateway})
+	// postAction tries a 502 three times (two automatic retries) before it reports the failure.
+	lost := browserErrorEntry{"/v1/flags/" + b.flag + "/accept-recommendation", http.StatusBadGateway}
+	b.page.allowErrors(lost, lost, lost)
 	b.page.click(actionSelector("accept:" + b.flag))
 	b.page.waitFor(fmt.Sprintf(`%s === 'Action failed (502).' && %s?.textContent === 'Retry: Accept recommendation'`,
 		actionStatus, actionButton("accept:"+b.flag)))
