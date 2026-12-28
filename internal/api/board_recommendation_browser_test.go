@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -118,13 +120,24 @@ type recommendationBoard struct {
 	*boardSessionBrowser
 	flag   string
 	frozen *atomic.Bool
+	// lose makes the next accept-recommendation commit and then answer 502, like a proxy that drops the response.
+	lose *atomic.Bool
 }
 
 func newRecommendationBoard(t *testing.T, mode string) *recommendationBoard {
 	t.Helper()
-	frozen := new(atomic.Bool)
+	frozen, lose := new(atomic.Bool), new(atomic.Bool)
 	freeze := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/accept-recommendation") && lose.CompareAndSwap(true, false) {
+				response := httptest.NewRecorder()
+				next.ServeHTTP(response, r)
+				if response.Code != http.StatusOK {
+					t.Errorf("accept before simulated proxy failure: %d %s", response.Code, response.Body)
+				}
+				http.Error(w, "response lost", http.StatusBadGateway)
+				return
+			}
 			if frozen.Load() && r.Method == http.MethodGet && r.URL.Path == "/v1/board" && r.Header.Get("If-None-Match") != "" {
 				w.WriteHeader(http.StatusNotModified)
 				return
@@ -135,7 +148,7 @@ func newRecommendationBoard(t *testing.T, mode string) *recommendationBoard {
 	fixture := newBoardSessionBrowser(t, true, false, freeze)
 	ctx, ok := t.Context(), boardRequireResult(t)
 	ok(fixture.eng.RaiseFlag(ctx, "planner", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which format?", "pat"))
-	board := &recommendationBoard{boardSessionBrowser: fixture, frozen: frozen}
+	board := &recommendationBoard{boardSessionBrowser: fixture, frozen: frozen, lose: lose}
 	fixture.eng.View(func(state *flow.State) {
 		for _, f := range state.Inbox("pat") {
 			if f.Question == "Which format?" {
@@ -301,4 +314,21 @@ func TestBoardPageRefusesOneActionAccept(t *testing.T) {
 			}
 		})
 	})
+}
+
+func TestBoardPageDoesNotClaimNothingChangedWhenAcceptOutcomeIsUnknown(t *testing.T) {
+	boardBrowserPath(t)
+	b := newRecommendationBoard(t, flow.RecommendationShow)
+	b.open(b.flag+".r1", "accept:"+b.flag)
+	b.frozen.Store(true)
+	b.lose.Store(true)
+	before := b.eng.LastSeq()
+	b.page.allowErrors(browserErrorEntry{"/v1/flags/" + b.flag + "/accept-recommendation", http.StatusBadGateway})
+	b.page.click(actionSelector("accept:" + b.flag))
+	b.page.waitFor(fmt.Sprintf(`%s === 'Action failed (502).' && %s?.textContent === 'Retry: Accept recommendation'`,
+		actionStatus, actionButton("accept:"+b.flag)))
+	b.page.check(fmt.Sprintf(`!(%s ?? '').includes('Nothing changed.')`, actionStatus))
+	if got := b.resolution(before); got["recommendation_response"] != flow.RecommendationAcceptedUnchanged {
+		t.Fatalf("resolution %v", got)
+	}
 }

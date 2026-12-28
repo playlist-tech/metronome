@@ -81,7 +81,7 @@ export function ActionScope({ actions, children, workstream, statusAtEnd, scope,
       if (done.length) actions.refresh();
       const message = await responseMessage(response, `Action failed (${response.status}).`);
       if (controller.signal.aborted) return;
-      const text = action.unchanged && !done.length ? `${message.replace(/\.?$/, '.')} Nothing changed.` : message;
+      const text = action.unchanged && !done.length && response.status < 500 ? `${message.replace(/\.?$/, '.')} Nothing changed.` : message;
       setStatus({ text, error: true, retry: response.status >= 500 && !done.length ? attempt : undefined });
       if (response.status === 401) actions.expired();
       if (response.status === 403) await actions.checkSession();
