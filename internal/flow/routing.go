@@ -553,7 +553,7 @@ func (e *Engine) RouteBatch(ctx context.Context, actor, workstream, name string,
 	policy := ws.RoutingSettings()
 	var flags []*Flag
 	for _, f := range e.state.Flags {
-		if f.Routed != nil && f.Routed.Router == name && !f.Closed && now.Sub(f.Routed.Since) > stored.TimeoutDuration() {
+		if stream, _ := e.state.waitSubject(f.Subject); f.Routed != nil && f.Routed.Router == name && stream == workstream && !f.Closed && now.Sub(f.Routed.Since) > stored.TimeoutDuration() {
 			batch.Expired = append(batch.Expired, RouteHandoffRef{FlagID: f.ID, HandoffID: f.Routed.HandoffID, Token: f.Routed.token})
 		}
 		if e.state.routeEligible(e.cfg, workstream, f, now) {
@@ -640,6 +640,9 @@ func (e *Engine) ReturnRoute(ctx context.Context, actor, workstream, name string
 		}
 		f := d.s.Flags[ref.FlagID]
 		if f == nil || f.Closed || f.Routed == nil || f.Routed.HandoffID != ref.HandoffID || f.Routed.Router != name {
+			return nil
+		}
+		if stream, _ := d.s.waitSubject(f.Subject); stream != workstream {
 			return nil
 		}
 		d.emit(EvAskRouteReturned, askRouteReturned{Workstream: workstream, Router: name, FlagID: f.ID, HandoffID: ref.HandoffID, Token: f.Routed.token, Reason: reason})

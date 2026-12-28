@@ -322,3 +322,50 @@ func TestRoutingPolicyInheritsFromWorkstreamDefaults(t *testing.T) {
 		}
 	})
 }
+
+func TestSameNamedRoutersInOtherWorkstreamsDoNotTouchEachOthersAsks(t *testing.T) {
+	h := routerHarness(t)
+	h.ok(h.eng.CreateWorkstream(ctx(), "operator", "", "other", flow.PartialLimits{}))
+	h.ok(h.eng.SeedOwners(ctx(), "operator", map[string][]string{"other": {"owner"}}))
+	h.backlogIn("other", "OTH-1")
+	h.ok(h.eng.AddRoute(ctx(), "owner", "", "other", routeSpec(nil)))
+	mode := flow.RoutingOn
+	h.ok(h.eng.SetWorkstreamRouting(ctx(), "owner", "", "other", flow.PartialRoutingSettings{Mode: &mode, Kinds: strs("answer"), Evidence: strs("criteria"), Answerers: strs("lee")}))
+	h.ok(h.eng.AddRoute(ctx(), "owner", "", "default", routeSpec(nil)))
+	onRouting(h, "lee")
+	var itemID string
+	h.eng.View(func(st *flow.State) {
+		for id, it := range st.Items {
+			if it.Workstream == "other" {
+				itemID = id
+			}
+		}
+	})
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: itemID}, flow.AskAnswer, "Which database?", "outside-team"))
+	id := openAsk(h)
+	batch, err := h.eng.RouteBatch(ctx(), "operator", "other", "owners", 10)
+	if err != nil || len(batch.Asks) != 1 {
+		t.Fatalf("other batch = %+v, %v", batch, err)
+	}
+	if out, err := h.eng.HandOffRoute(ctx(), "operator", "other", "owners", batch.Tokens); err != nil || len(out.Routed) != 1 {
+		t.Fatalf("handoff = %+v, %v", out, err)
+	}
+	ref := batch.Tokens[0]
+	h.clock.advance(10 * time.Minute)
+	mine, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 10)
+	if err != nil || len(mine.Expired) != 0 {
+		t.Fatalf("default router saw the other workstream's ask as expired: %+v, %v", mine, err)
+	}
+	h.ok(h.eng.ReturnRoute(ctx(), "operator", "default", "owners", ref, flow.RouteReturnTimeout))
+	if f := flagOf(h, id); f.Routed == nil || f.RouteLog != nil && len(f.RouteLog.Returns) != 0 {
+		t.Fatalf("default router returned the other workstream's ask: %+v", f)
+	}
+	theirs, err := h.eng.RouteBatch(ctx(), "operator", "other", "owners", 10)
+	if err != nil || len(theirs.Expired) != 1 {
+		t.Fatalf("the owning router lost its expiry: %+v, %v", theirs, err)
+	}
+	h.ok(h.eng.ReturnRoute(ctx(), "operator", "other", "owners", ref, flow.RouteReturnTimeout))
+	if f := flagOf(h, id); f.Routed != nil {
+		t.Fatalf("owning router could not return its ask: %+v", f)
+	}
+}
