@@ -1984,8 +1984,8 @@ changes only when a field is removed or changes meaning. Each ask has:
 - `proposal_kind` for a plan or amend approval ask: `plan` when it decides a proposed plan, `amendment` when it
   decides an amendment to an approved plan. It is a field of the ask, not of a context part, so it is there even when
   the `proposal` or `amendment` part is cut;
-- `context`, labelled parts (`item`, `details`, `criteria`, `slice`, `proposal`, `amendment`, `send_backs`, `wait`,
-  and `slice_wait` for a slice ask),
+- `context`, labelled parts (`item`, `details`, `criteria`, `slice`, `proposal`, `amendment`, `plan`, `send_backs`,
+  `wait`, `slice_wait` for a slice ask, `refinement`, `answered_asks`, `tier_policy` and `rules`),
   each with an `id`, a `label` and `text` or `data`, `missing: true` when the ask has nothing for it, or
   `truncated: true` when it was larger than 8 KiB, in which case it carries its first 8 KiB as `text` (for a data part, the start of its JSON
   encoding, which is not itself valid JSON); the token covers the whole part, so an edit past the cut still offers
@@ -1994,14 +1994,32 @@ changes only when a field is removed or changes meaning. Each ask has:
   positions, changed decision answers as `changes`, replacement slices as `patch`, and the `reason` an earlier round
   was sent back, if any). `wait` is the recorded wait on the item and `slice_wait` the one on the slice itself, each
   present only while it is active (before its revisit time), so an expired wait on one never hides an active wait on
-  the other. People are never named, only counted (approvers);
+  the other. `proposal` slices also carry their cross-item `after_items` and the plan's `assumed_decisions` that
+  apply to each (a decision with no `affects` applies to every slice). `plan`, on an amend approval ask and on a
+  release sign-off or release evidence ask, is the approved plan as it stands: `confirmed_tier`, the active
+  `slices` (id, plan position, title, repository, status, `after_items`) and the recorded `decisions` with their
+  answers. A slice ask's `slice` part carries the slice's plan `position`, its `after_items` and the recorded
+  `decisions` that apply to it. `tier_policy` is the workstream's plan gate (`plan_approval`,
+  `plan_human_from_tier`), `auto_merge_tiers`, `release_claim_tiers`, `refine_confirm_above` and
+  `rank_confirm_above`. `refinement` is the item's recorded refinement decision (outcome, reason, criteria, tier,
+  evidence, `decided_at`, `accepted` and `accepted_at`). `answered_asks` lists the other asks on the item or its
+  slices that were answered (`flag_id`, `kind`, `subject`, `question`, the choice or `answer` given and
+  `answered_at`), oldest first. `rules` lists the workstream's shared rules that apply to the ask and were added at
+  or before its `raised_seq`: each has an `id`, a `text` derived from its trigger (rules have no free text),
+  its `trigger`, a `scope` (`workstream`, or `approver` for an approver-only rule, included only when its owner
+  approves the ask's subject) and `granted_at`; a workstream with no such rule sends the part as `missing`.
+  People are never named, only counted (approvers);
 - `related`, the items it depends on (for a slice ask, its item's dependencies and the slice's own `after_items`),
   each with `relation` `depends_on`, the declared `ref`, and `item_id`, `status` and (for an item of the same
   workstream) `title` when the ref resolves to a Metronome item. A dependency that does not resolve has no `item_id`
   and carries its `ref` and the `reason` (`not in Metronome`); a `reason` on a resolved one says why it does not hold
   the ask's subject back the usual way (`dropped`, `left the source`, `in another workstream`, `claimed in the
-  source`, or a feature flag run it waits for). `refs`: the item reference, each slice's pull request (repository, number,
-  head and merge SHA) and the deploy state.
+  source`, or a feature flag run it waits for). `related` also lists the items of the workstream that depend on the
+  ask's item (`relation` `depended_on_by`), and as `sibling` the item's other active slices for a slice ask (with
+  `slice_id` and `slice_status`) and the workstream's items that share a dependency with the subject and are not
+  otherwise related to it. `refs`: the item reference, each slice's pull request (repository, number, head and
+  merge SHA, `state` `open`, `merged` or `dropped`, and `checks` `success`, `failure` or `pending` as last recorded
+  for the head) and the deploy state.
 
 **Output.** Exactly one JSON object `{"recommendations":[...]}` on stdout, at most 1 MiB
 ([example](../internal/flow/testdata/advisor/reply.json)). Each entry has `flag_id`, the echoed `token`, exactly

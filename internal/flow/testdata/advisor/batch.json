@@ -3,7 +3,7 @@
   "workstream": "default",
   "advisor": "advice",
   "as_of": "2026-11-26T09:00:00Z",
-  "as_of_seq": 59,
+  "as_of_seq": 65,
   "limits": {
     "max_reply_bytes": 1048576,
     "max_reason_runes": 2000,
@@ -16,7 +16,7 @@
   "asks": [
     {
       "flag_id": "F2",
-      "token": "v1.2fe8212244473244d31308dd3c11824f",
+      "token": "v1.17c4069f1abd10efa11651d97e11f4aa",
       "delivery": 1,
       "kind": "answer",
       "subject": {
@@ -61,9 +61,62 @@
           "id": "wait",
           "label": "Recorded wait on the item",
           "missing": true
+        },
+        {
+          "id": "refinement",
+          "label": "Recorded refinement decision",
+          "missing": true
+        },
+        {
+          "id": "answered_asks",
+          "label": "Earlier answered asks on the item",
+          "data": [
+            {
+              "flag_id": "F13",
+              "kind": "answer",
+              "subject": {
+                "kind": "item",
+                "id": "I1"
+              },
+              "question": "Which region first?",
+              "answer": "eu-west",
+              "answered_at": "2026-11-26T09:00:00Z"
+            }
+          ]
+        },
+        {
+          "id": "tier_policy",
+          "label": "Tier policy of the workstream",
+          "data": {
+            "plan_approval": "always",
+            "auto_merge_tiers": [],
+            "release_claim_tiers": "2_and_3",
+            "refine_confirm_above": 1,
+            "rank_confirm_above": 1
+          }
+        },
+        {
+          "id": "rules",
+          "label": "Shared rules that apply to the ask",
+          "missing": true
         }
       ],
-      "related": [],
+      "related": [
+        {
+          "item_id": "I2",
+          "ref": "ACME-2",
+          "title": "item 2",
+          "status": "executing",
+          "relation": "depended_on_by"
+        },
+        {
+          "item_id": "I3",
+          "ref": "ACME-3",
+          "title": "item 3",
+          "status": "executing",
+          "relation": "depended_on_by"
+        }
+      ],
       "refs": [
         {
           "kind": "item",
@@ -73,7 +126,9 @@
           "kind": "pull_request",
           "repo": "acme/app",
           "number": 10,
-          "head_sha": "sha-I1.1"
+          "head_sha": "sha-I1.1",
+          "state": "merged",
+          "checks": "success"
         },
         {
           "kind": "deploy",
@@ -84,7 +139,7 @@
     },
     {
       "flag_id": "F5",
-      "token": "v1.4bc222fea087bde15d6e0d155f8d62ae",
+      "token": "v1.446f37914ddba5815997ddc6db780612",
       "delivery": 1,
       "kind": "answer",
       "subject": {
@@ -146,6 +201,32 @@
             "since": "2026-11-26T09:00:00Z",
             "revisit_at": "2026-11-27T09:00:00Z"
           }
+        },
+        {
+          "id": "refinement",
+          "label": "Recorded refinement decision",
+          "missing": true
+        },
+        {
+          "id": "answered_asks",
+          "label": "Earlier answered asks on the item",
+          "missing": true
+        },
+        {
+          "id": "tier_policy",
+          "label": "Tier policy of the workstream",
+          "data": {
+            "plan_approval": "always",
+            "auto_merge_tiers": [],
+            "release_claim_tiers": "2_and_3",
+            "refine_confirm_above": 1,
+            "rank_confirm_above": 1
+          }
+        },
+        {
+          "id": "rules",
+          "label": "Shared rules that apply to the ask",
+          "missing": true
         }
       ],
       "related": [
@@ -155,6 +236,13 @@
           "title": "item 1",
           "status": "deploying",
           "relation": "depends_on"
+        },
+        {
+          "item_id": "I3",
+          "ref": "ACME-3",
+          "title": "item 3",
+          "status": "executing",
+          "relation": "sibling"
         }
       ],
       "refs": [
@@ -166,7 +254,7 @@
     },
     {
       "flag_id": "F6",
-      "token": "v1.880d429145d00af3412bb89a66e6aaed",
+      "token": "v1.07d7a817934a6940446c4fa4312b97f1",
       "delivery": 1,
       "kind": "answer",
       "subject": {
@@ -214,13 +302,17 @@
           "label": "Slice",
           "data": {
             "id": "I2.2",
+            "position": 2,
             "title": "Guide",
             "repo": "acme/docs",
             "status": "queued",
             "criteria": [
               "usage is documented"
             ],
-            "approvers": 0
+            "approvers": 0,
+            "after_items": [
+              "ACME-3"
+            ]
           }
         },
         {
@@ -252,6 +344,32 @@
             "since": "2026-11-26T09:00:00Z",
             "revisit_at": "2026-11-28T09:00:00Z"
           }
+        },
+        {
+          "id": "refinement",
+          "label": "Recorded refinement decision",
+          "missing": true
+        },
+        {
+          "id": "answered_asks",
+          "label": "Earlier answered asks on the item",
+          "missing": true
+        },
+        {
+          "id": "tier_policy",
+          "label": "Tier policy of the workstream",
+          "data": {
+            "plan_approval": "always",
+            "auto_merge_tiers": [],
+            "release_claim_tiers": "2_and_3",
+            "refine_confirm_above": 1,
+            "rank_confirm_above": 1
+          }
+        },
+        {
+          "id": "rules",
+          "label": "Shared rules that apply to the ask",
+          "missing": true
         }
       ],
       "related": [
@@ -268,6 +386,13 @@
           "title": "item 3",
           "status": "executing",
           "relation": "depends_on"
+        },
+        {
+          "item_id": "I2",
+          "slice_id": "I2.1",
+          "title": "Export",
+          "slice_status": "queued",
+          "relation": "sibling"
         }
       ],
       "refs": [
@@ -279,7 +404,7 @@
     },
     {
       "flag_id": "F8",
-      "token": "v1.1b434ce54771b146a84b632e50b84921",
+      "token": "v1.8eaf2c4e3b91c42da6d3140790ea6261",
       "delivery": 1,
       "kind": "answer",
       "subject": {
@@ -290,7 +415,7 @@
       "question": "Which compression?",
       "choices": [],
       "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
-      "raised_seq": 43,
+      "raised_seq": 47,
       "raised_at": "2026-11-26T09:00:00Z",
       "criteria_revision": 1,
       "criteria_revised_at": "2026-11-26T09:00:00Z",
@@ -326,9 +451,65 @@
           "id": "wait",
           "label": "Recorded wait on the item",
           "missing": true
+        },
+        {
+          "id": "refinement",
+          "label": "Recorded refinement decision",
+          "missing": true
+        },
+        {
+          "id": "answered_asks",
+          "label": "Earlier answered asks on the item",
+          "missing": true
+        },
+        {
+          "id": "tier_policy",
+          "label": "Tier policy of the workstream",
+          "data": {
+            "plan_approval": "always",
+            "auto_merge_tiers": [],
+            "release_claim_tiers": "2_and_3",
+            "refine_confirm_above": 1,
+            "rank_confirm_above": 1
+          }
+        },
+        {
+          "id": "rules",
+          "label": "Shared rules that apply to the ask",
+          "data": [
+            {
+              "id": "N1",
+              "text": "Notifies its owner when an ask is raised",
+              "scope": "workstream",
+              "trigger": "flag_raised",
+              "granted_at": "2026-11-26T09:00:00Z"
+            },
+            {
+              "id": "N2",
+              "text": "Notifies its owner when an item or its release is done, for subjects its owner approves",
+              "scope": "approver",
+              "trigger": "item_done",
+              "granted_at": "2026-11-26T09:00:00Z"
+            }
+          ]
         }
       ],
-      "related": [],
+      "related": [
+        {
+          "item_id": "I1",
+          "ref": "ACME-1",
+          "title": "item 1",
+          "status": "deploying",
+          "relation": "depends_on"
+        },
+        {
+          "item_id": "I2",
+          "ref": "ACME-2",
+          "title": "item 2",
+          "status": "executing",
+          "relation": "depended_on_by"
+        }
+      ],
       "refs": [
         {
           "kind": "item",
@@ -338,7 +519,7 @@
     },
     {
       "flag_id": "F9",
-      "token": "v1.5d548dd974ddd52bc1a2212410141c02",
+      "token": "v1.9ea8cc2658107682b69edbbb1db1182e",
       "delivery": 1,
       "kind": "approve",
       "subject": {
@@ -346,7 +527,7 @@
         "id": "I4"
       },
       "item_id": "I4",
-      "question": "Approve the plan for item 4 (1 slices) and confirm tier 2? planner proposed it and cannot approve it. Approve with: metronome plan approve I4. Decline with: metronome plan send-back I4 --reason TEXT.",
+      "question": "Approve the plan for item 4 (1 slices) and confirm tier 2? planner proposed it and cannot approve it. Approve with: metronome plan approve I4. Decline with: metronome plan send-back I4 --reason TEXT.\nDecisions (assumed answers):\n1. Which label?\n   Assumed: Export\n2. Which format?\n   Assumed: CSV\nFor an override: metronome plan approve I4 --revision N --decide K=TEXT (use the proposal revision from the board or my_inbox).",
       "choices": [
         {
           "id": "approve",
@@ -358,10 +539,10 @@
         }
       ],
       "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
-      "raised_seq": 46,
+      "raised_seq": 50,
       "raised_at": "2026-11-26T09:00:00Z",
       "criteria_revision": 0,
-      "proposal_seq": 45,
+      "proposal_seq": 49,
       "proposal_at": "2026-11-26T09:00:00Z",
       "proposal_kind": "plan",
       "context": [
@@ -394,7 +575,27 @@
               "title": "slice 1",
               "repo": "acme/app",
               "criteria": [],
-              "approvers": 1
+              "approvers": 1,
+              "after_items": [
+                "ACME-1"
+              ],
+              "assumed_decisions": [
+                {
+                  "question": "Which label?",
+                  "options": [
+                    "Export",
+                    "Download"
+                  ],
+                  "assumed": "Export"
+                },
+                {
+                  "question": "Which format?",
+                  "assumed": "CSV",
+                  "affects": [
+                    1
+                  ]
+                }
+              ]
             }
           ]
         },
@@ -407,6 +608,47 @@
           "id": "wait",
           "label": "Recorded wait on the item",
           "missing": true
+        },
+        {
+          "id": "refinement",
+          "label": "Recorded refinement decision",
+          "missing": true
+        },
+        {
+          "id": "answered_asks",
+          "label": "Earlier answered asks on the item",
+          "missing": true
+        },
+        {
+          "id": "tier_policy",
+          "label": "Tier policy of the workstream",
+          "data": {
+            "plan_approval": "always",
+            "auto_merge_tiers": [],
+            "release_claim_tiers": "2_and_3",
+            "refine_confirm_above": 1,
+            "rank_confirm_above": 1
+          }
+        },
+        {
+          "id": "rules",
+          "label": "Shared rules that apply to the ask",
+          "data": [
+            {
+              "id": "N1",
+              "text": "Notifies its owner when an ask is raised",
+              "scope": "workstream",
+              "trigger": "flag_raised",
+              "granted_at": "2026-11-26T09:00:00Z"
+            },
+            {
+              "id": "N2",
+              "text": "Notifies its owner when an item or its release is done, for subjects its owner approves",
+              "scope": "approver",
+              "trigger": "item_done",
+              "granted_at": "2026-11-26T09:00:00Z"
+            }
+          ]
         }
       ],
       "related": [],
@@ -419,7 +661,7 @@
     },
     {
       "flag_id": "F11",
-      "token": "v1.15f2699ab4c988a2a04b2a5b6c5b47b6",
+      "token": "v1.2314cd04c14e55934889f0fec73cb118",
       "delivery": 1,
       "kind": "approve",
       "subject": {
@@ -439,10 +681,10 @@
         }
       ],
       "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
-      "raised_seq": 57,
+      "raised_seq": 61,
       "raised_at": "2026-11-26T09:00:00Z",
       "criteria_revision": 0,
-      "proposal_seq": 56,
+      "proposal_seq": 60,
       "proposal_at": "2026-11-26T09:00:00Z",
       "proposal_kind": "amendment",
       "context": [
@@ -498,6 +740,46 @@
           }
         },
         {
+          "id": "plan",
+          "label": "Approved plan",
+          "data": {
+            "confirmed_tier": 2,
+            "slices": [
+              {
+                "id": "I5.1",
+                "position": 1,
+                "title": "Export",
+                "repo": "acme/app",
+                "status": "queued"
+              },
+              {
+                "id": "I5.2",
+                "position": 2,
+                "title": "Guide",
+                "repo": "acme/docs",
+                "status": "queued"
+              }
+            ],
+            "decisions": [
+              {
+                "question": "Which label?",
+                "assumed": "Export",
+                "answer": "Export",
+                "answered_at": "2026-11-26T09:00:00Z"
+              },
+              {
+                "question": "Which format?",
+                "assumed": "CSV",
+                "answer": "JSON",
+                "answered_at": "2026-11-26T09:00:00Z",
+                "affects": [
+                  1
+                ]
+              }
+            ]
+          }
+        },
+        {
           "id": "send_backs",
           "label": "Earlier send-backs",
           "missing": true
@@ -506,6 +788,47 @@
           "id": "wait",
           "label": "Recorded wait on the item",
           "missing": true
+        },
+        {
+          "id": "refinement",
+          "label": "Recorded refinement decision",
+          "missing": true
+        },
+        {
+          "id": "answered_asks",
+          "label": "Earlier answered asks on the item",
+          "missing": true
+        },
+        {
+          "id": "tier_policy",
+          "label": "Tier policy of the workstream",
+          "data": {
+            "plan_approval": "always",
+            "auto_merge_tiers": [],
+            "release_claim_tiers": "2_and_3",
+            "refine_confirm_above": 1,
+            "rank_confirm_above": 1
+          }
+        },
+        {
+          "id": "rules",
+          "label": "Shared rules that apply to the ask",
+          "data": [
+            {
+              "id": "N1",
+              "text": "Notifies its owner when an ask is raised",
+              "scope": "workstream",
+              "trigger": "flag_raised",
+              "granted_at": "2026-11-26T09:00:00Z"
+            },
+            {
+              "id": "N2",
+              "text": "Notifies its owner when an item or its release is done, for subjects its owner approves",
+              "scope": "approver",
+              "trigger": "item_done",
+              "granted_at": "2026-11-26T09:00:00Z"
+            }
+          ]
         }
       ],
       "related": [],
@@ -518,7 +841,7 @@
     },
     {
       "flag_id": "F12",
-      "token": "v1.e81c05bf154b1a9ee4a45638f9644677",
+      "token": "v1.94e526a535e24416abbb30e8e69be12c",
       "delivery": 1,
       "kind": "answer",
       "subject": {
@@ -529,7 +852,7 @@
       "question": "Which vendor?",
       "choices": [],
       "owner": "o_cb4d11d56e9e3ecf10f2e3e3",
-      "raised_seq": 59,
+      "raised_seq": 63,
       "raised_at": "2026-11-26T09:00:00Z",
       "criteria_revision": 0,
       "context": [
@@ -563,6 +886,47 @@
           "id": "wait",
           "label": "Recorded wait on the item",
           "missing": true
+        },
+        {
+          "id": "refinement",
+          "label": "Recorded refinement decision",
+          "missing": true
+        },
+        {
+          "id": "answered_asks",
+          "label": "Earlier answered asks on the item",
+          "missing": true
+        },
+        {
+          "id": "tier_policy",
+          "label": "Tier policy of the workstream",
+          "data": {
+            "plan_approval": "always",
+            "auto_merge_tiers": [],
+            "release_claim_tiers": "2_and_3",
+            "refine_confirm_above": 1,
+            "rank_confirm_above": 1
+          }
+        },
+        {
+          "id": "rules",
+          "label": "Shared rules that apply to the ask",
+          "data": [
+            {
+              "id": "N1",
+              "text": "Notifies its owner when an ask is raised",
+              "scope": "workstream",
+              "trigger": "flag_raised",
+              "granted_at": "2026-11-26T09:00:00Z"
+            },
+            {
+              "id": "N2",
+              "text": "Notifies its owner when an item or its release is done, for subjects its owner approves",
+              "scope": "approver",
+              "trigger": "item_done",
+              "granted_at": "2026-11-26T09:00:00Z"
+            }
+          ]
         }
       ],
       "related": [
