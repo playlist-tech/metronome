@@ -352,6 +352,7 @@ func renameFieldClassification() map[string]string {
 			State.slackDigests{value}{struct} StoredDispatcher.Pending{struct} PendingDispatcherUpdate.Spec{struct} PendingDispatcherUpdate.SkillPin{struct} PendingDispatcherUpdate.Cancellations[]{struct} Flag.UnconfirmedRemote{struct} UnconfirmedRemoteHold.Dispatcher{struct} StoredDispatcher.DispatcherSpec{struct} StoredSource.SourceSpec{struct}
 			Workstream.Publishers{value}{struct} StoredPublisher.PublisherSpec{struct} PublisherSpec.SourceSpec{struct}
 			Workstream.Advisors{value}{struct} StoredAdvisor.AdvisorSpec{struct} AdvisorSpec.SourceSpec{struct} Workstream.advisorSent{value}{value}{struct}
+			Workstream.Routes{value}{struct} StoredRoute.RouteSpec{struct} RouteSpec.SourceSpec{struct}
 			Workstream.Dispatchers{value}{struct} Workstream.OwnLimits{struct} Workstream.OwnMerge{struct}
 			Workstream.OwnPlanGate{struct} Workstream.OwnRelease{struct} Workstream.OwnReview{struct}
 			Workstream.Sources{value}{struct} Workstream.defaults{struct} Workstream.stored{struct}
@@ -575,6 +576,7 @@ func renameFieldClassification() map[string]string {
 			Workstream.Dispatchers{key} Workstream.Groups[] Workstream.Name Workstream.OwnerOnClaim
 			Workstream.Publishers{key} PublisherSpec.GitHubOwner
 			Workstream.Advisors{key} AdvisorSpec.Recheck AdvisorSpec.Timeout Workstream.advisorSent{key} Workstream.advisorSent{value}{key}
+			Workstream.Routes{key} RouteSpec.Timeout
 			RecommendationRequest.ConfidenceLevel
 			Workstream.Owners[] Workstream.Paused{key} Workstream.RunAs Workstream.RuntimeMembers[]
 			Workstream.Sources{key} keptApproval.By keptApproval.Head keptApproval.Kind

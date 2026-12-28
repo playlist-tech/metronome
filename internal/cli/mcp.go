@@ -437,6 +437,7 @@ func (s *mcpSession) register(server *mcp.Server) {
 	s.registerHandoffReads(server, readOnly)
 	s.registerPublishers(server, readOnly)
 	s.registerAdvisors(server, readOnly)
+	s.registerRouters(server, readOnly)
 	s.registerPlannedReleaseReads(server, readOnly)
 	s.registerRouteReads(server, readOnly)
 	mcp.AddTool(server, &mcp.Tool{Name: "my_inbox", Annotations: readOnly,

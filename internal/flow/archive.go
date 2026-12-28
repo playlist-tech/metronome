@@ -80,6 +80,9 @@ func (e *Engine) changeArchive(ctx context.Context, actor, requestID, name strin
 			if len(ws.Advisors) > 0 {
 				blockers = append(blockers, "stored advisors")
 			}
+			if len(ws.Routes) > 0 {
+				blockers = append(blockers, "stored routers")
+			}
 			for _, it := range d.s.Items {
 				if it.Workstream != name {
 					continue

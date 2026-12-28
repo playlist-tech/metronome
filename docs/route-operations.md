@@ -128,6 +128,12 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `POST /v1/workstreams/{name}/advisors/{advisor}/dispatched` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
 | `POST /v1/workstreams/{name}/advisors/{advisor}/finished` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
 | `POST /v1/workstreams/{name}/advisors/{advisor}/attach` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
+| `GET /v1/workstreams/{name}/routes` | `metronome route` | `list_route` | mapped |  |
+| `POST /v1/workstreams/{name}/routes` | `metronome route` | `add_route` | mapped |  |
+| `POST /v1/workstreams/{name}/routes/{loop}` | `metronome route` | `set_route` | mapped |  |
+| `POST /v1/workstreams/{name}/routes/{loop}/remove` | `metronome route` | `remove_route` | mapped |  |
+| `POST /v1/workstreams/{name}/routes/{loop}/pause` | `metronome route` | `pause_route` | mapped |  |
+| `POST /v1/workstreams/{name}/routes/{loop}/resume` | `metronome route` | `resume_route` | mapped |  |
 | `POST /v1/workstreams/{name}/dispatchers/{loop}/skill-preview` | `metronome dispatcher` | `set_dispatcher` | mapped |  |
 | `GET /v1/workstreams/{name}/dispatchers/{loop}/status` | `metronome dispatcher` | `dispatcher_status` | mapped |  |
 | `POST /v1/workstreams/{name}/rules` | `metronome rule` | `add_rule` | mapped |  |

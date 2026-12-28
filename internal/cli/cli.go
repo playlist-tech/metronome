@@ -213,6 +213,11 @@ Workstreams:
         owner or operator; names only a command registered with kind advise, and needs recommendation.mode
         record or show. The server runs it on open asks with no credential and attaches what it prints;
         resume also restarts an advisor stopped after repeated failures.
+  route add|set WORKSTREAM NAME [--command REG] [--every D] [--batch N] [--concurrency N] [--timeout D]
+             [--max-failures N] [--param KEY=VALUE ... | --no-params]
+  route list WORKSTREAM [--json] | route remove|pause|resume WORKSTREAM NAME
+        owner or operator; names only a command registered with kind route. A stored router is stored
+        and managed only: no ask is handed to it.
   skill list [--json]           print the server's registered skills
   skill add NAME OWNER/REPO//PATH@REF --config FILE [--scripts none|sandboxed] [--print]
         operator-only; the server resolves REF to a full commit, fetches and stores the tree, then the
@@ -725,6 +730,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.manageLoop(ctx, cmd, args)
 	case "advisor":
 		return a.advisor(ctx, args)
+	case "route":
+		return a.route(ctx, args)
 	case "skill":
 		return a.skillCommand(ctx, args)
 	case "plan":

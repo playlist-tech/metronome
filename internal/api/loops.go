@@ -77,6 +77,10 @@ type AdvisorView struct {
 	Notes     []string `json:"notes,omitempty"`
 }
 
+type RouteView struct {
+	flow.StoredRoute
+}
+
 func StoredAdvisorLoopName(workstream, name string) string {
 	return "stored advisor " + workstream + "/" + name
 }
@@ -375,6 +379,22 @@ func (s *server) registerManagement(mux *routeMux) {
 		"pause": eng.PauseAdvisor, "resume": eng.ResumeAdvisor,
 	} {
 		mux.HandleFunc("POST /v1/workstreams/{name}/advisors/{loop}/"+action, managementCommand(func(r *http.Request, c call, _ struct{}) (flow.Result, error) {
+			return fn(r.Context(), c.actor, c.requestID, r.PathValue("name"), r.PathValue("loop"))
+		}))
+	}
+	registerLoopRoutes(mux, "routes", managementRead(eng, func(ws *flow.Workstream) []RouteView {
+		views := make([]RouteView, 0, len(ws.Routes))
+		for _, name := range slices.Sorted(maps.Keys(ws.Routes)) {
+			view := RouteView{StoredRoute: *ws.Routes[name]}
+			view.Params = maps.Clone(view.Params)
+			views = append(views, view)
+		}
+		return views
+	}), eng.AddRoute, eng.SetRoute, eng.RemoveRoute, flow.DefaultRouteSpec)
+	for action, fn := range map[string]func(context.Context, string, string, string, string) (flow.Result, error){
+		"pause": eng.PauseRoute, "resume": eng.ResumeRoute,
+	} {
+		mux.HandleFunc("POST /v1/workstreams/{name}/routes/{loop}/"+action, managementCommand(func(r *http.Request, c call, _ struct{}) (flow.Result, error) {
 			return fn(r.Context(), c.actor, c.requestID, r.PathValue("name"), r.PathValue("loop"))
 		}))
 	}

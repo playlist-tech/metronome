@@ -466,8 +466,8 @@ for chart checks and image upgrades.
   registered intake command actors and operators. With authentication off, actors are self-asserted;
   use [OIDC](authentication.md) to verify their identities.
 - `commands`: optional registry of executable argument arrays. Each entry has a unique `name`, `kind`
-  (`intake`, `dispatch`, `publish`, `notify`, for [watcher notifiers](intake.md#watcher-notifications), or `advise`, for
-  [stored advisors](#stored-advisors)), and `command` (argv). Optional `actor` defaults to the instance actor;
+  (`intake`, `dispatch`, `publish`, `notify`, for [watcher notifiers](intake.md#watcher-notifications), `advise`, for
+  [stored advisors](#stored-advisors), or `route`, for [stored routers](#stored-routers)), and `command` (argv). Optional `actor` defaults to the instance actor;
   `github_owner` and `github_permissions` apply only to intake and publish, and behave for a stored
   publisher as they do for a `publish` entry in the file, including `github_owner: repo`; a stored publisher
   cannot choose another owner. In GitHub App discovery mode, a stored
@@ -484,6 +484,9 @@ for chart checks and image upgrades.
   is neither is refused before the command is handed any ask. A registered command's actor is a reserved service
   identity, which cannot be added as a collaborator, so a collaborator cannot serve as the advise actor. It takes no `github_owner`,
   `github_permissions`, `cancel` or `destination_pattern`, and it is the only kind a stored advisor can name.
+  A `route` command is validated the same way: it must set `actor`, holds no Metronome credential, takes no
+  `github_owner`, `github_permissions`, `github_token`, `cancel`, `credential_env` or `destination_pattern`, and it is
+  the only kind a stored router can name.
   A `notify` command takes no `params`; optional `destination_pattern` is a Go regex matched against the
   entire destination a workstream owner gives a target of that notifier, and is rejected on other kinds.
   Without it, any destination is accepted. A destination never carries a credential: it is refused with the
@@ -1297,6 +1300,12 @@ refused while the workstream's `recommendation.mode` is `off`. A stored advisor 
 Pausing stops its loop; resuming starts it again, and resuming an advisor that is not paused restarts a loop stopped
 after repeated failures. Changing an advisor offers it every open ask again.
 
+`metronome route add|set|remove|pause|resume|list WS NAME` manages a workstream's [stored routers](#stored-routers)
+the same way, through the CLI, `POST /v1/workstreams/{name}/routes[/{loop}[/remove|/pause|/resume]]`,
+`GET /v1/workstreams/{name}/routes` and the MCP router tools (`list_route`, `add_route`, `set_route`, `remove_route`,
+`pause_route`, `resume_route`). Only workstream owners and instance operators can write, never run tokens. A stored
+router names a registered `route` command, and it needs no advisor and no `recommendation.mode`.
+
 SIGINT and SIGTERM stop scheduling rounds, cancel running commands and wait for loops to exit before closing
 the database. Hosted remote execute, planning, and release runs whose submit output includes the JSON
 boolean `"resumable":true` can [stay open across restart](runners.md#run-on-a-remote-execution-platform).
@@ -2043,6 +2052,29 @@ fails; each run has its own `timeout`, and a round spends at most one `timeout` 
 Each round's loop health summary counts asks attached, refused, dropped, omitted, timed out and skipped. An empty
 round, including the one the previous round's own writes wake, reports "no asks to advise" with the latest summary
 of a round that had asks, so those counts stay visible.
+
+## Stored routers
+
+A stored router names a command the operator registered with kind `route`, attached to a workstream as a stored
+loop with declared params and the same bounds as a stored advisor: `every` (default `1m`), `batch` (default 10, at
+most 50), `concurrency` (default 1, at most 4), `timeout` (default `2m`, `1s` to `30m`) and `max_failures` (default
+5, at most 20). Routers are off until an owner or operator adds one, and a workstream with no router behaves exactly
+as before.
+
+A stored router is registered and managed only. Metronome does not run the command and hands it no ask; a
+workstream with a stored router raises, notifies, answers and records its asks the same way as one without.
+
+```json
+{"version": 1, "commands": [
+  {"name": "example-router", "kind": "route", "command": ["/opt/acme/route"], "actor": "router@example.com",
+   "params": [{"name": "team", "pattern": "[a-z-]+"}]}
+]}
+```
+
+```sh
+metronome route add example owners --command example-router --param team=data
+metronome route list example
+```
 
 ## Flow health
 
