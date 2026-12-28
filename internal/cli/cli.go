@@ -2316,7 +2316,7 @@ func (b brief) writeText(w io.Writer) error {
 		}
 	}
 	api.WriteDecisionsText(&text, b.Decisions)
-	api.WriteDecisionOutcomesText(&text, b.DecisionOutcomes)
+	api.WriteBriefDecisionOutcomesText(&text, b.DecisionOutcomes)
 	writeHistoryText(&text, b.History)
 	_, err := io.WriteString(w, text.String())
 	return err

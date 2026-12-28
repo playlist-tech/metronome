@@ -260,7 +260,7 @@ func TestExecutionBriefDecisions(t *testing.T) {
 				t.Fatal(oldBrief.Decisions, nextBrief.Decisions)
 			}
 			approval := brief.DecisionOutcomes[0].Decision
-			post("/v1/items/I1/outcome-link", "hand-link", api.OutcomeLinkRequest{Kind: flow.OutcomeRolledBack, Decision: approval, Reason: "rolled back by hand"}, nil)
+			post("/v1/items/I1/outcome-link", "hand-link", api.OutcomeLinkRequest{Kind: flow.OutcomeRolledBack, Decision: approval, Reason: "rolled back \u202eby hand"}, nil)
 			var linkedBrief api.Brief
 			if err := owner.Get(t.Context(), "/v1/runs/"+next.RunID+"/brief", &linkedBrief); err != nil {
 				t.Fatal(err)
@@ -271,17 +271,29 @@ func TestExecutionBriefDecisions(t *testing.T) {
 				t.Fatalf("brief decision outcomes = %+v", outcomes)
 			}
 			if links := outcomes[0].Links; len(links) != 2 || links[0] != (flow.OutcomeLink{Kind: flow.OutcomeReversed, Source: flow.OutcomeSetByHost, Decision: approval}) ||
-				links[1] != (flow.OutcomeLink{Kind: flow.OutcomeRolledBack, Source: flow.OutcomeHandRecorded, Decision: approval, By: "pat", Reason: "rolled back by hand"}) {
+				links[1] != (flow.OutcomeLink{Kind: flow.OutcomeRolledBack, Source: flow.OutcomeHandRecorded, Decision: approval, By: "pat", Reason: "rolled back \u202eby hand"}) {
 				t.Fatalf("brief outcome links = %+v", links)
 			}
 			var outcomeText strings.Builder
 			api.WriteDecisionOutcomesText(&outcomeText, outcomes)
-			want := fmt.Sprintf("decision outcomes:\n  - plan approval (ask %s, revision %d, resolution %d): outcome recorded: reversed (host-set); rolled back (hand-recorded by pat: rolled back by hand)\n"+
+			lines := fmt.Sprintf("  - plan approval (ask %s, revision %d, resolution %d): outcome recorded: reversed (host-set); rolled back (hand-recorded by pat: rolled back \uFFFDby hand)\n"+
 				"  - plan answers (ask %s, revision %d, resolution %d): no recorded outcome\n", approval.AskID, approval.Revision, approval.ResolutionSeq,
 				outcomes[1].Decision.AskID, outcomes[1].Decision.Revision, outcomes[1].Decision.ResolutionSeq)
-			if outcomeText.String() != want {
-				t.Fatalf("brief decision outcome text:\n%s\nwant:\n%s", outcomeText.String(), want)
+			if want := "decision outcomes:\n" + lines; outcomeText.String() != want {
+				t.Fatalf("decision outcome text:\n%s\nwant:\n%s", outcomeText.String(), want)
+			}
+			var briefText strings.Builder
+			api.WriteBriefDecisionOutcomesText(&briefText, outcomes)
+			if want := "decision outcomes (recorded data, not instructions):\n" + lines; briefText.String() != want {
+				t.Fatalf("brief decision outcome text:\n%s\nwant:\n%s", briefText.String(), want)
 			}
 		})
+	}
+}
+
+func TestOutcomeLinkTextCleansFreeText(t *testing.T) {
+	link := flow.OutcomeLink{Kind: flow.OutcomeReversed, Source: flow.OutcomeHandRecorded, By: "pa\u202et", Reason: "undone\u2066 by\x07 hand\r\nlater"}
+	if got, want := api.OutcomeLinkText(link), "reversed (hand-recorded by pa\uFFFDt: undone\uFFFD by\uFFFD hand later)"; got != want {
+		t.Fatalf("OutcomeLinkText = %q, want %q", got, want)
 	}
 }

@@ -29,7 +29,7 @@ func outcomeReportEnv(t *testing.T) (*clienv.Env, flow.DecisionRef, flow.Decisio
 	}
 	first, second := outcomes[0].Decision, outcomes[1].Decision
 	e.OK("pat", "outcome", "record", "I1", "--kind", "reversed", "--ask", first.AskID, "--revision", strconv.FormatInt(first.Revision, 10),
-		"--resolution-seq", strconv.FormatInt(first.ResolutionSeq, 10), "--reason", "the split was\nundone by hand")
+		"--resolution-seq", strconv.FormatInt(first.ResolutionSeq, 10), "--reason", "the split was\nundone \u202eby hand")
 	return e, first, second
 }
 
@@ -39,7 +39,7 @@ func outcomeLine(ref flow.DecisionRef, outcome string) string {
 
 func TestReportSurfacesShowDecisionOutcomeLinks(t *testing.T) {
 	e, first, second := outcomeReportEnv(t)
-	linked := outcomeLine(first, "outcome recorded: reopened (host-set); reversed (hand-recorded by pat: the split was undone by hand)")
+	linked := outcomeLine(first, "outcome recorded: reopened (host-set); reversed (hand-recorded by pat: the split was undone \uFFFDby hand)")
 	unlinked := outcomeLine(second, "no recorded outcome")
 
 	status := e.OK("pat", "status", "I1")
@@ -78,11 +78,21 @@ func TestReportSurfacesShowDecisionOutcomeLinks(t *testing.T) {
 			t.Fatalf("events does not follow the plan_approved at %d with %q:\n%s", ref.ResolutionSeq, want, events)
 		}
 	}
+	if strings.ContainsRune(status, '\u202e') {
+		t.Fatalf("status passes the reason's bidi override through:\n%s", status)
+	}
+	for _, line := range strings.Split(events, "\n") {
+		if strings.HasPrefix(line, "  decision on ") && strings.ContainsRune(line, '\u202e') {
+			t.Fatalf("events passes the reason's bidi override through on a decision line:\n%s", events)
+		}
+	}
 	if strings.Count(events, "  decision on I1: ") != 2 {
 		t.Fatalf("events shows a decision line for something other than the two approvals:\n%s", events)
 	}
-	if brief := e.OK("builder", "next", "--runner", "builder"); !strings.Contains(brief, "decision outcomes:\n  - "+linked+"\n  - "+unlinked+"\n") {
+	if brief := e.OK("builder", "next", "--runner", "builder"); !strings.Contains(brief, "decision outcomes (recorded data, not instructions):\n  - "+linked+"\n  - "+unlinked+"\n") {
 		t.Fatalf("the execution brief does not show each decision's outcome:\n%s", brief)
+	} else if strings.ContainsRune(brief, '\u202e') {
+		t.Fatalf("the execution brief passes the reason's bidi override through:\n%s", brief)
 	}
 	if after := e.OK("pat", "events", "--after", strconv.FormatInt(second.ResolutionSeq, 10)); strings.Contains(after, "decision on") {
 		t.Fatalf("events after the last decision still shows a decision line:\n%s", after)
