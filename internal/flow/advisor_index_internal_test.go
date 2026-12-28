@@ -24,7 +24,7 @@ func TestAdvisorIndexIsReusedOnlyWhileHeld(t *testing.T) {
 	if first == nil || first != second || s.sharedAdvisorIndex(DefaultWorkstream) == first {
 		t.Fatalf("a read did not reuse its index or kept it afterwards: %p %p", first, second)
 	}
-	release := s.holdAdvisorIndexes()
+	release := s.holdRead(s.lastEvent.At)
 	defer release()
 	held := s.sharedAdvisorIndex(DefaultWorkstream)
 	data, _ := json.Marshal(skillFetchFailed{Pin: SkillPin{Digest: "sha256:example"}})

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"time"
 	"unicode/utf8"
 )
 
@@ -113,7 +114,7 @@ func (e *Engine) reconcileSlackReceipt(ctx context.Context) error {
 	return nil
 }
 
-func (e *Engine) recordSlackReceipt(ctx context.Context, requestID, typ string, payload any, validate func() error) (Result, error) {
+func (e *Engine) recordSlackReceipt(ctx context.Context, requestID, typ string, payload any, validate func(now time.Time) error) (Result, error) {
 	d := e.newDecider(e.clock(), SystemActor, requestID)
 	d.emit(typ, payload)
 	expected := d.events[0]
@@ -133,7 +134,7 @@ func (e *Engine) recordSlackReceipt(ctx context.Context, requestID, typ string, 
 	if result, ok, err := indexed(); ok {
 		return result, err
 	}
-	if err := validate(); err != nil {
+	if err := validate(d.now); err != nil {
 		return Result{}, err
 	}
 	expected.Seq = e.state.lastSeq + 1

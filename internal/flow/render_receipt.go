@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 )
 
 const (
@@ -44,7 +45,8 @@ func (r RenderReceipt) check() error {
 	return nil
 }
 
-func (s *State) validateRenderReceipt(r RenderReceipt) error {
+// validateRenderReceipt checks r against the recommendation ask r.FlagID displays at now.
+func (s *State) validateRenderReceipt(r RenderReceipt, now time.Time) error {
 	if err := r.check(); err != nil {
 		return err
 	}
@@ -52,7 +54,7 @@ func (s *State) validateRenderReceipt(r RenderReceipt) error {
 	if f == nil {
 		return errUnknown("flag", r.FlagID)
 	}
-	shown := s.ShownRecommendation(f)
+	shown := s.shownRecommendation(f, now)
 	if shown == nil {
 		return fail(CodeConflict, "ask %s displays no recommendation, so it takes no render receipt", f.ID)
 	}
@@ -70,7 +72,11 @@ func (s *State) applyRenderReceipt(event Event) error {
 	if event.Actor != SystemActor || event.Auth != nil || event.ID != eventID(r.RequestID(), 0) {
 		return fail(CodeConflict, "invalid render receipt")
 	}
-	if err := s.validateRenderReceipt(r); err != nil {
+	// Replay judges the receipt at the time of the event before it, as receipts recorded before the live check used
+	// the engine's clock were checked then. A receipt the live check accepted at its later clock passes here too: a
+	// recorded wait only expires as time passes, so an ask whose token matched at both the attach and the check
+	// matched at every time between.
+	if err := s.validateRenderReceipt(r, s.lastEvent.At); err != nil {
 		return err
 	}
 	rec := s.Flags[r.FlagID].recommendation
@@ -92,7 +98,7 @@ func (e *Engine) RecordRenderReceipt(ctx context.Context, r RenderReceipt) (Resu
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.recordSlackReceipt(ctx, r.RequestID(), EvRenderReceipt, r, func() error {
-		return e.state.validateRenderReceipt(r)
+	return e.recordSlackReceipt(ctx, r.RequestID(), EvRenderReceipt, r, func(now time.Time) error {
+		return e.state.validateRenderReceipt(r, now)
 	})
 }

@@ -79,7 +79,9 @@ func (h *harness) advisorBatch() flow.AdvisorBatch {
 
 func (h *harness) advanceAdvisor(batch flow.AdvisorBatch) {
 	h.t.Helper()
-	h.recordAdvisor(h.eng.AdvanceAdvisor, batch)
+	h.recordAdvisor(func(ctx context.Context, actor, workstream, name string, asks []flow.AdvisorDelivered) (flow.Result, error) {
+		return h.eng.AdvanceAdvisor(ctx, actor, workstream, name, 0, asks)
+	}, batch)
 }
 
 // recordAdvisor records batch's asks through one of the engine's advisor record calls: DispatchAdvisor,
@@ -601,15 +603,17 @@ func TestAdvisorAdvanceRefusals(t *testing.T) {
 	delivered := []flow.AdvisorDelivered{{FlagID: ask.FlagID, Token: ask.Token}}
 	for name, call := range map[string]func() (flow.Result, error){
 		"stranger": func() (flow.Result, error) {
-			return h.eng.AdvanceAdvisor(ctx(), "stranger", "default", "advice", delivered)
+			return h.eng.AdvanceAdvisor(ctx(), "stranger", "default", "advice", 0, delivered)
 		},
 		"unknown ask": func() (flow.Result, error) {
-			return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", []flow.AdvisorDelivered{{FlagID: "F99", Token: "v1.x"}})
+			return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", 0, []flow.AdvisorDelivered{{FlagID: "F99", Token: "v1.x"}})
 		},
 		"duplicate": func() (flow.Result, error) {
-			return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", append(delivered, delivered...))
+			return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", 0, append(delivered, delivered...))
 		},
-		"empty": func() (flow.Result, error) { return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", nil) },
+		"empty": func() (flow.Result, error) {
+			return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", 0, nil)
+		},
 		"stranger dispatch": func() (flow.Result, error) {
 			return h.eng.DispatchAdvisor(ctx(), "stranger", "default", "advice", delivered)
 		},
@@ -620,13 +624,39 @@ func TestAdvisorAdvanceRefusals(t *testing.T) {
 			return h.eng.FinishAdvisor(ctx(), "operator", "default", "advice", []flow.AdvisorDelivered{{FlagID: "F99", Token: "v1.x"}})
 		},
 		"stale definition": func() (flow.Result, error) {
-			return h.eng.AdvanceAdvisor(flow.WithLoopRevision(ctx(), "default", "advice", 1), "operator", "default", "advice", delivered)
+			return h.eng.AdvanceAdvisor(flow.WithLoopRevision(ctx(), "default", "advice", 1), "operator", "default", "advice", 0, delivered)
 		},
 	} {
 		before := h.eng.LastSeq()
 		if _, err := call(); err == nil || h.eng.LastSeq() != before {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	// An advance from a loop running a replaced definition, or for a batch read before the advisor was
+	// reconfigured, records nothing and names the reason, so the host leaves those asks offered.
+	revision := h.storedAdvisor().CursorRevision
+	model := map[string]string{"model": "large"}
+	h.ok(h.eng.SetAdvisor(ctx(), "owner", "", "default", "advice", flow.AdvisorPatch{SourcePatch: flow.SourcePatch{Params: &model}}))
+	for name, call := range map[string]func() (flow.Result, error){
+		"batch before the reconfigure": func() (flow.Result, error) {
+			return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", revision, delivered)
+		},
+		"loop of the replaced definition": func() (flow.Result, error) {
+			return h.eng.AdvanceAdvisor(flow.WithLoopRevision(ctx(), "default", "advice", revision), "operator", "default", "advice", 0, delivered)
+		},
+	} {
+		before := h.eng.LastSeq()
+		_, err := call()
+		if flow.ReasonOf(err) != flow.ReasonAdvisorReconfigured || h.eng.LastSeq() != before {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if asks := h.advisorBatch().Asks; len(asks) != 1 || asks[0].FlagID != ask.FlagID {
+		t.Fatalf("the reconfigured advisor is not offered the ask: %v", batchFlags(h.advisorBatch()))
+	}
+	h.ok(h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", h.storedAdvisor().CursorRevision, delivered))
+	if asks := h.advisorBatch().Asks; len(asks) != 0 {
+		t.Fatalf("an advance at the current revision left the ask offered: %v", batchFlags(h.advisorBatch()))
 	}
 }
 

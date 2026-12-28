@@ -189,17 +189,26 @@ func (e *Engine) record(ev Event) {
 	e.events = append(e.events, ev)
 }
 
+// readTime is the time a read judges asks at: the engine's clock when the read begins, or, for an engine built
+// without one, the time of the last recorded event.
+func (e *Engine) readTime() time.Time {
+	if e.clock == nil {
+		return e.state.lastEvent.At
+	}
+	return e.clock()
+}
+
 func (e *Engine) View(fn func(s *State)) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	defer e.state.holdAdvisorIndexes()()
+	defer e.state.holdRead(e.readTime())()
 	fn(e.state)
 }
 
 func (e *Engine) ViewSeq(fn func(seq int64, lastEventID string, s *State)) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	defer e.state.holdAdvisorIndexes()()
+	defer e.state.holdRead(e.readTime())()
 	if len(e.events) == 0 {
 		fn(0, "", e.state)
 		return
@@ -656,9 +665,9 @@ func (e *Engine) projectAppend(stored []Event) error {
 	return nil
 }
 
-// decide runs fn, reusing each workstream's advisor index while it runs.
+// decide runs fn, judging every ask at the decider's now and reusing each workstream's advisor index while it runs.
 func (d *decider) decide(fn func(d *decider) error) error {
-	defer d.s.holdAdvisorIndexes()()
+	defer d.s.holdRead(d.now)()
 	return fn(d)
 }
 

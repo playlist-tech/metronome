@@ -52,7 +52,7 @@ func (e *Engine) DueSlackDigests() []SlackDigestKey {
 		if e.uncertainSlackReceipt != nil {
 			return
 		}
-		now := e.clock()
+		now := s.readNow()
 		for person, basis := range s.slackDigests {
 			if basis.due(now) {
 				keys = append(keys, SlackDigestKey{Person: person, BasisSeq: basis.seq})
@@ -66,7 +66,7 @@ func (e *Engine) SlackDigestInbox(key SlackDigestKey) []SlackAsk {
 	var asks []SlackAsk
 	e.View(func(s *State) {
 		basis := s.slackDigests[key.Person]
-		now := e.clock()
+		now := s.readNow()
 		if e.uncertainSlackReceipt != nil || basis.seq != key.BasisSeq || !basis.due(now) {
 			return
 		}
@@ -114,7 +114,7 @@ func (s *State) applySlackDigestSent(event Event) error {
 func (e *Engine) RecordSlackDigestSent(ctx context.Context, receipt SlackDigestSent) (Result, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.recordSlackReceipt(ctx, receipt.RequestID(), EvSlackDigestSent, receipt, func() error {
+	return e.recordSlackReceipt(ctx, receipt.RequestID(), EvSlackDigestSent, receipt, func(time.Time) error {
 		return e.state.validateSlackDigestSent(receipt)
 	})
 }

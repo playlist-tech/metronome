@@ -194,7 +194,7 @@ func (s *State) slackAsk(f *Flag, index int, now time.Time) (SlackAsk, bool) {
 		mode := s.PersonSettings(owner.person).NotifySlack.Mode
 		view.Off, view.Digest = mode == "off", mode == "digest"
 		view.Reminders, view.Since = f.Reminders, f.RaisedAt
-		if rec := s.ShownRecommendation(f); rec != nil {
+		if rec := s.shownRecommendation(f, now); rec != nil {
 			view.Advisory, view.AdvisoryID = rec.Text, rec.ID
 		}
 	}
@@ -220,7 +220,7 @@ func (e *Engine) SlackAsks() []SlackAsk {
 		if e.uncertainSlackReceipt != nil {
 			return
 		}
-		now := e.clock()
+		now := s.readNow()
 		for _, flag := range s.Flags {
 			for index := range s.slackAskOwners[flag.ID] {
 				if view, ok := s.slackAsk(flag, index, now); ok && !view.Digest {
@@ -244,6 +244,7 @@ func (e *Engine) PendingNotificationReceipts() []RenderReceipt {
 		if e.uncertainSlackReceipt != nil {
 			return
 		}
+		now := s.readNow()
 		for _, flag := range s.Flags {
 			for _, owner := range s.slackAskOwners[flag.ID] {
 				if owner.shownRecommendation == "" {
@@ -253,7 +254,7 @@ func (e *Engine) PendingNotificationReceipts() []RenderReceipt {
 				if _, recorded := e.byID[eventID(r.RequestID(), 0)]; recorded {
 					continue
 				}
-				if shown := s.ShownRecommendation(flag); shown != nil && shown.ID == r.Recommendation {
+				if shown := s.shownRecommendation(flag, now); shown != nil && shown.ID == r.Recommendation {
 					out = append(out, r)
 				}
 			}
@@ -272,7 +273,7 @@ func (e *Engine) SlackAsk(span SlackAskSpan) (SlackAsk, bool) {
 		}
 		if flag := s.Flags[span.FlagID]; flag != nil {
 			if index, found := s.slackAskOwner(span); found {
-				now := e.clock()
+				now := s.readNow()
 				view, ok = s.slackAsk(flag, index, now)
 				ok = ok && !view.Digest
 				if ok {
@@ -373,7 +374,7 @@ func (s *State) applySlackAskMessage(event Event) error {
 func (e *Engine) RecordSlackAskMessage(ctx context.Context, m SlackAskMessage) (Result, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.recordSlackReceipt(ctx, m.RequestID(), EvSlackAskMessage, m, func() error {
+	return e.recordSlackReceipt(ctx, m.RequestID(), EvSlackAskMessage, m, func(time.Time) error {
 		_, err := e.state.validateSlackAskMessage(m)
 		return err
 	})

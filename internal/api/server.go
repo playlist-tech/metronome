@@ -108,8 +108,12 @@ type FindingReactionRequest struct {
 type PublishBatch = flow.PublishBatch
 
 // AdvisorAdvanceRequest records the asks, at their revision tokens, that an advisor run was handed.
+// AdvisorAdvanceRequest is the body of an advisor's /advance, /dispatched and /finished routes. AdvisorRevision, read by
+// /advance only, is the advisor's cursor revision when the batch was read; when set and the advisor has been
+// reconfigured since, /advance records nothing and refuses with reason advisor_reconfigured.
 type AdvisorAdvanceRequest struct {
-	Asks []flow.AdvisorDelivered `json:"asks"`
+	Asks            []flow.AdvisorDelivered `json:"asks"`
+	AdvisorRevision int64                   `json:"advisor_revision,omitempty"`
 }
 
 type PublisherAdvanceRequest struct {

@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
 	"github.com/jystringfellow/metronome/internal/githubapp"
 	"github.com/jystringfellow/metronome/internal/instance"
@@ -50,11 +51,18 @@ type advisorRun struct {
 
 type advisorCounts struct {
 	attached, refused, dropped, questionsDropped, omitted, timedOut, skipped int
+	// reoffered counts the asks left unadvanced because the advisor was reconfigured during the round, so its new
+	// definition is offered them.
+	reoffered int
 }
 
 func (c advisorCounts) String() string {
-	return fmt.Sprintf("%d attached, %d refused, %d dropped, %d questions dropped, %d omitted, %d timed out, %d skipped", c.attached, c.refused, c.dropped,
+	summary := fmt.Sprintf("%d attached, %d refused, %d dropped, %d questions dropped, %d omitted, %d timed out, %d skipped", c.attached, c.refused, c.dropped,
 		c.questionsDropped, c.omitted, c.timedOut, c.skipped)
+	if c.reoffered > 0 {
+		summary += fmt.Sprintf(", %d re-offered after a reconfigure", c.reoffered)
+	}
+	return summary
 }
 
 // advisorRound runs one round of a stored advisor and stops the loop, with its reason in loop health, after
@@ -115,7 +123,10 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 	attempt := func(asks []flow.AdvisorAsk) advisorRun {
 		run := advisorAttempt(ctx, args, childEnv, batch, asks, stored.TimeoutDuration())
 		if run.err == nil {
-			run.unfinished = a.recordAdvisorAsks(ctx, path, "/finished", advisorDelivered(run.asks)) != nil
+			// A finish refused because the advisor was reconfigured is no failure: the attach and advance that follow
+			// are refused for the same reason and leave the asks offered to the new definition.
+			err := a.recordAdvisorAsks(ctx, path, "/finished", advisorDelivered(run.asks))
+			run.unfinished = err != nil && flow.ReasonOf(err) != flow.ReasonAdvisorReconfigured
 		}
 		return run
 	}
@@ -188,7 +199,10 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 			case advisorAttachRetryable(err):
 				attachFailed = true
 			case flow.ReasonOf(err) == flow.ReasonAdvisorReconfigured:
+				// The reply was built under a definition the advisor no longer has; its ask is not advanced, so the
+				// new definition is offered it next round, recheck or not.
 				counts.refused++
+				counts.reoffered++
 				reconfigured[reply.FlagID] = true
 			default:
 				// A stale, decided or otherwise refused reply is counted and never retried.
@@ -203,15 +217,22 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 		if len(advance) == 0 {
 			continue
 		}
-		if err := a.advanceAdvisor(ctx, path, advance); err != nil {
+		switch err := a.advanceAdvisor(ctx, path, stored.CursorRevision, advance); {
+		case err == nil:
+		case flow.ReasonOf(err) == flow.ReasonAdvisorReconfigured:
+			counts.reoffered += len(advance)
+		default:
 			failed = cmpError(failed, errAdvisorAdvance)
 		}
 	}
 	if len(skipped) > 0 {
-		if err := a.advanceAdvisor(ctx, path, skipped); err != nil {
-			failed = cmpError(failed, errAdvisorAdvance)
-		} else {
+		switch err := a.advanceAdvisor(ctx, path, stored.CursorRevision, skipped); {
+		case err == nil:
 			counts.skipped += len(skipped)
+		case flow.ReasonOf(err) == flow.ReasonAdvisorReconfigured:
+			counts.reoffered += len(skipped)
+		default:
+			failed = cmpError(failed, errAdvisorAdvance)
 		}
 	}
 	summary := fmt.Sprintf("advised %d ask(s): %s", len(batch.Asks), counts)
@@ -235,8 +256,14 @@ func advisorResend(ask flow.AdvisorAsk, retried bool) string {
 	return ""
 }
 
-func (a *app) advanceAdvisor(ctx context.Context, path string, delivered []flow.AdvisorDelivered) error {
-	return a.recordAdvisorAsks(ctx, path, "/advance", delivered)
+// advanceAdvisor records asks as handed over at their tokens. advisorRevision is the advisor's cursor revision the
+// round's batch was read under: the server refuses the advance with reason advisor_reconfigured, recording nothing,
+// when the advisor was reconfigured since, so a reconfigure during the round never marks its asks handed to a
+// definition that did not see them.
+func (a *app) advanceAdvisor(ctx context.Context, path string, advisorRevision int64, delivered []flow.AdvisorDelivered) error {
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return a.client.Post(recordCtx, path+"/advance", "", api.AdvisorAdvanceRequest{Asks: delivered, AdvisorRevision: advisorRevision}, nil)
 }
 
 // recordAdvisorAsks posts asks at their tokens to one of the advisor's record routes: /dispatched, /finished or

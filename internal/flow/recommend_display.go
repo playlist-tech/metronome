@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -22,8 +23,14 @@ type AdvisoryRecommendation struct {
 }
 
 // ShownRecommendation returns the advisory recommendation to display on an open ask, or nil when the ask's
-// workstream does not set recommendation.mode to show or the ask has no current recommendation.
+// workstream does not set recommendation.mode to show or the ask has no current recommendation. Like
+// CurrentRecommendation, it judges the ask at the read's time (readNow).
 func (s *State) ShownRecommendation(f *Flag) *AdvisoryRecommendation {
+	return s.shownRecommendation(f, s.readNow())
+}
+
+// shownRecommendation is ShownRecommendation judged at now.
+func (s *State) shownRecommendation(f *Flag, now time.Time) *AdvisoryRecommendation {
 	if f == nil || f.Closed {
 		return nil
 	}
@@ -32,7 +39,7 @@ func (s *State) ShownRecommendation(f *Flag) *AdvisoryRecommendation {
 	if ws == nil || ws.RecommendationSettings().Mode != RecommendationShow {
 		return nil
 	}
-	rec := s.currentRecommendation(f, s.lastEvent.At)
+	rec := s.currentRecommendation(f, now)
 	if rec == nil {
 		return nil
 	}

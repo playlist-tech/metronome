@@ -360,7 +360,9 @@ func (s *State) currentAdvisor(ctx context.Context, workstream, name string) (*S
 		return nil, fail(CodeConflict, "advisor %s is paused", name)
 	}
 	if rev, ok := ctx.Value(loopRevisionKey{}).(loopRevision); ok && (rev.workstream != workstream || rev.name != name || rev.seq != stored.Revision) {
-		return nil, fail(CodeConflict, "advisor definition is no longer current")
+		// The loop host reads this reason to leave the round's asks unadvanced, so the advisor's current definition is
+		// offered them.
+		return nil, failReason(CodeConflict, ReasonAdvisorReconfigured, "advisor definition is no longer current")
 	}
 	return stored, nil
 }
@@ -854,6 +856,7 @@ type advisorIndex struct {
 }
 
 func (s *State) advisorIndex(workstream string) *advisorIndex {
+	advisorIndexBuilds.Add(1)
 	idx := &advisorIndex{dependsOn: map[string][]string{}, dependents: map[string][]string{}, answered: map[string][]advisorAnswered{}}
 	var ids []string
 	for _, it := range s.Items {
@@ -1304,9 +1307,12 @@ func (e *Engine) eventTime(seq int64) time.Time {
 }
 
 // AdvanceAdvisor records that an advisor run was handed these asks at these tokens, so an unchanged ask is not
-// offered again until its recheck interval passes.
-func (e *Engine) AdvanceAdvisor(ctx context.Context, actor, workstream, name string, asks []AdvisorDelivered) (Result, error) {
-	return e.recordAdvisorAsks(ctx, actor, workstream, name, asks, EvAdvisorAdvanced)
+// offered again until its recheck interval passes. advisorRevision, when not zero, is the advisor's
+// StoredAdvisor.CursorRevision when the batch was read: if the advisor has been reconfigured since, nothing is recorded
+// and the refusal carries ReasonAdvisorReconfigured, so the asks stay offered to the advisor's current definition
+// instead of being marked handed over to one that never saw them.
+func (e *Engine) AdvanceAdvisor(ctx context.Context, actor, workstream, name string, advisorRevision int64, asks []AdvisorDelivered) (Result, error) {
+	return e.recordAdvisorAsksAt(ctx, actor, workstream, name, advisorRevision, asks, EvAdvisorAdvanced)
 }
 
 // DispatchAdvisor records that the host is handing these asks to a command run that has not finished yet. It does not
@@ -1322,11 +1328,19 @@ func (e *Engine) FinishAdvisor(ctx context.Context, actor, workstream, name stri
 }
 
 func (e *Engine) recordAdvisorAsks(ctx context.Context, actor, workstream, name string, asks []AdvisorDelivered, eventType string) (Result, error) {
+	return e.recordAdvisorAsksAt(ctx, actor, workstream, name, 0, asks, eventType)
+}
+
+func (e *Engine) recordAdvisorAsksAt(ctx context.Context, actor, workstream, name string, advisorRevision int64, asks []AdvisorDelivered, eventType string) (Result, error) {
 	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
 		return Result{}, fail(CodeForbidden, "a run token cannot advance an advisor")
 	}
+	if advisorRevision < 0 {
+		return Result{}, fail(CodeInvalid, "advisor_revision must not be negative")
+	}
 	return e.execute(ctx, actor, "", func(d *decider) error {
-		if _, err := d.s.currentAdvisor(ctx, workstream, name); err != nil {
+		stored, err := d.s.currentAdvisor(ctx, workstream, name)
+		if err != nil {
 			return err
 		}
 		if actor == "" || !canContribute(d.s, d.cfg, d.s.Workstreams[workstream], actor) {
@@ -1348,6 +1362,9 @@ func (e *Engine) recordAdvisorAsks(ctx context.Context, actor, workstream, name 
 				return fail(CodeInvalid, "invalid advisor advance entry for ask %s", f.ID)
 			}
 			seen[ask.FlagID] = true
+		}
+		if advisorRevision != 0 && advisorRevision != stored.CursorRevision {
+			return failReason(CodeConflict, ReasonAdvisorReconfigured, "advisor %s was reconfigured after its batch was read; its asks stay offered to the current definition", name)
 		}
 		d.emit(eventType, advisorAdvanced{Workstream: workstream, Name: name, Asks: asks})
 		return nil

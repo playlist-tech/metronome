@@ -2131,8 +2131,10 @@ open, that the echoed token is still the ask's current token, and that the advis
 was read under. A reply prepared before the owner (even away and back), criteria, proposal, choices, context, shared
 rules or a recorded wait changed, or before the advisor was reconfigured (`metronome advisor set`), is refused as
 stale, and one for an ask decided meanwhile is refused; both are counted as refused. A reply refused because the
-advisor was reconfigured is not advanced, so the reconfigured advisor is offered its ask in a later round; the run's
-other asks are advanced as usual. The host sends the number of questions it dropped from each reply as
+advisor was reconfigured is not advanced, so the reconfigured advisor is offered its ask in a later round, whether or
+not `recheck` is set. The host posts each advance with the advisor revision its batch was read under, and the server
+refuses an advance from before a reconfigure with the same reason and records nothing, so the run's other asks are
+offered to the new definition as well instead of being marked handed over to one that never saw them. The host sends the number of questions it dropped from each reply as
 `questions_dropped` on the attach, so the stored recommendation's `questions_dropped` counts them as well as any the
 server drops. An attach the server fails or cannot take (`internal` or `unavailable`), like one that never
 reaches it, fails the round and leaves the run's asks to be offered again. The host stamps the recommendation's time
@@ -2159,7 +2161,7 @@ the loop next starts. A split of a failed run of n asks costs at most about 2·l
 when it isolates one ask, about that many again for each further failing ask, and up to 2·(n-1) when every run
 fails; each run has its own `timeout`, and a round spends at most one `timeout` per chunk on a hang.
 Each round's loop health summary counts asks attached, refused, dropped, questions dropped, omitted, timed out and
-skipped. An empty
+skipped, and adds "N re-offered after a reconfigure" when the advisor was reconfigured during the round. An empty
 round, including the one the previous round's own writes wake, reports "no asks to advise" with the latest summary
 of a round that had asks, so those counts stay visible.
 

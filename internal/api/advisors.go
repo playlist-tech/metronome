@@ -43,7 +43,7 @@ func registerAdvisorLoop(mux *routeMux, eng *flow.Engine) {
 		writeJSON(w, http.StatusOK, batch)
 	}))
 	mux.HandleFunc("POST "+path+"/advance", local(command(func(r *http.Request, c call, req AdvisorAdvanceRequest) (flow.Result, error) {
-		return eng.AdvanceAdvisor(r.Context(), c.actor, r.PathValue("name"), r.PathValue("advisor"), req.Asks)
+		return eng.AdvanceAdvisor(r.Context(), c.actor, r.PathValue("name"), r.PathValue("advisor"), req.AdvisorRevision, req.Asks)
 	})))
 	mux.HandleFunc("POST "+path+"/dispatched", local(command(func(r *http.Request, c call, req AdvisorAdvanceRequest) (flow.Result, error) {
 		return eng.DispatchAdvisor(r.Context(), c.actor, r.PathValue("name"), r.PathValue("advisor"), req.Asks)

@@ -5983,8 +5983,12 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   change to the allowed choices, the evidence in any context part, the shared rules that apply, or a recorded wait
   (hold) on the item or slice, starting or expiring. This is checked when the current recommendation is read and when
   a resolution is recorded, not only at attach, so recording a wait after the attach leaves the recommendation
-  neither current nor linked by the resolution. A read with no command in progress takes the ask as of the last
-  recorded event; a resolution takes it at the resolution's time. A recommendation attached before `ask_token` was
+  neither current nor linked by the resolution. Every read and command judges the ask at the caller's current
+  time: a display read (board, inbox, MCP inbox, Slack and digest renders, the pending notification receipts) at the
+  server's clock when the read began, and a render receipt, a resolution or a `recommendation_response` at the
+  command's time, the same way a batch judges waits at the batch's time. A wait that expires with no event recorded
+  therefore leaves the recommendation stale on every surface at once. Replaying a recorded render receipt checks it
+  at the time of the event before it. A recommendation attached before `ask_token` was
   recorded is judged by the other checks only. A
   stale or replaced recommendation is displayed nowhere, records no render receipt and remains in the event log.
 - **Resolution link.** `flag_resolved` for an ask with a current recommendation records `recommendation` (its id),
@@ -6153,7 +6157,10 @@ exactly as before.
   revision, sent as `advisor_revision`): a reply for an ask that changed, or from an advisor reconfigured since, is
   refused as stale, and one for an ask decided meanwhile is refused. A reply refused because the advisor was
   reconfigured (the refusal carries `reason: advisor_reconfigured`) leaves its ask unadvanced, so the reconfigured
-  advisor is offered it; the run's other asks advance. The host sends the count of the reply's questions it dropped
+  advisor is offered it, whether or not `recheck` is set. The host posts its advance with the `advisor_revision` the
+  batch was read under, and the server refuses an advance from before a reconfigure the same way, recording nothing,
+  so the round's other asks are offered to the new definition too; an advance, attach or record call from a loop
+  still running a replaced definition is refused with the same reason. The host sends the count of the reply's questions it dropped
   as `questions_dropped`, and the stored recommendation adds any the server drops. An attach the server fails or cannot take leaves the run's asks to be offered again. The host stamps the
   time. A delivery attaches under a request ID derived from the advisor and its revision, the ask, the token and the
   delivery count (how many times that token was handed over), so a retried or duplicated delivery adds no second
@@ -6177,7 +6184,8 @@ exactly as before.
   still stops the loop on an outage. A run cut short because the loop host is stopping is not its ask's failure:
   the ask is neither retried nor skipped, and is offered again when the loop starts again.
 - **Loop health.** Each round with asks summarizes how many were attached, refused, dropped, questions dropped,
-  omitted, timed out and skipped. An empty round, including the one the previous round's own writes wake, reports "no asks to advise" with
+  omitted, timed out and skipped, and, when the advisor was reconfigured during the round, how many asks were
+  re-offered after the reconfigure. An empty round, including the one the previous round's own writes wake, reports "no asks to advise" with
   the latest such summary, so those counts stay visible.
 - **Never delays an ask.** The advisor runs in the `serve` loop host, off the path that raises, notifies and answers
   asks. A slow, failing or paused advisor changes only its loop health.

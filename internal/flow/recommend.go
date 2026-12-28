@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -402,13 +403,14 @@ func checkRecommendationWith(req RecommendationRequest, choices []string, anyCho
 }
 
 // CurrentRecommendation returns the recommendation that is current for an open ask, or nil when it has none or
-// the one it had is stale. It reads the ask as of the last recorded event.
+// the one it had is stale. It judges the ask at the read's time (readNow): the engine's clock when the read or command
+// began, the same time a command's resolution and recommendation_response checks judge it at.
 func (s *State) CurrentRecommendation(flagID string) *Recommendation {
 	f := s.Flags[flagID]
 	if f == nil || f.Closed {
 		return nil
 	}
-	return s.currentRecommendation(f, s.lastEvent.At)
+	return s.currentRecommendation(f, s.readNow())
 }
 
 func (s *State) currentRecommendation(f *Flag, now time.Time) *Recommendation {
@@ -431,39 +433,61 @@ func (s *State) askToken(workstream string, f *Flag, now time.Time) string {
 	return s.advisorAsk(s.sharedAdvisorIndex(workstream), workstream, f, now).Token
 }
 
-// heldAdvisorIndexes maps a *State, while it holds advisor indexes, to the index built for each of its workstreams.
-// It lives outside State so that holding indexes leaves the state itself unchanged.
-var heldAdvisorIndexes sync.Map
+// heldReads maps a *State, while a read or command holds it, to that call's heldRead. It lives outside State so
+// that holding a read leaves the state itself unchanged.
+var heldReads sync.Map
 
-// sharedAdvisorIndex is workstream's advisor index, built once while the state holds advisor indexes and rebuilt on
-// every call otherwise.
+// heldRead is what one read or command shares across every ask it judges: the time it judges them at, and each
+// workstream's advisor index, built at most once.
+type heldRead struct {
+	now     time.Time
+	indexes map[string]*advisorIndex
+}
+
+// advisorIndexBuilds counts advisor index builds, so a test can check that a render builds each index once.
+var advisorIndexBuilds atomic.Int64
+
+// sharedAdvisorIndex is workstream's advisor index, built once while the state holds a read and rebuilt on every
+// call otherwise.
 func (s *State) sharedAdvisorIndex(workstream string) *advisorIndex {
-	held, ok := heldAdvisorIndexes.Load(s)
+	held, ok := heldReads.Load(s)
 	if !ok {
 		return s.advisorIndex(workstream)
 	}
-	indexes := held.(map[string]*advisorIndex)
-	idx := indexes[workstream]
+	read := held.(*heldRead)
+	idx := read.indexes[workstream]
 	if idx == nil {
 		idx = s.advisorIndex(workstream)
-		indexes[workstream] = idx
+		read.indexes[workstream] = idx
 	}
 	return idx
 }
 
-// holdAdvisorIndexes keeps each workstream's advisor index for reuse until the returned release is called. It is
-// held only under the engine's lock, while the state changes only through Apply, which drops every held index.
-func (s *State) holdAdvisorIndexes() (release func()) {
-	if _, held := heldAdvisorIndexes.Load(s); held {
+// holdRead makes now the time every ask is judged at, and keeps each workstream's advisor index for reuse, until the
+// returned release is called. A read holds the engine's clock when it began and a command its decider's now, so a
+// display read and a command at the same moment judge recorded waits alike. It is held only under the engine's
+// lock, while the state changes only through Apply, which drops every held index but keeps the time. A hold taken
+// while one is held keeps the outer one.
+func (s *State) holdRead(now time.Time) (release func()) {
+	if _, held := heldReads.Load(s); held {
 		return func() {}
 	}
-	heldAdvisorIndexes.Store(s, map[string]*advisorIndex{})
-	return func() { heldAdvisorIndexes.Delete(s) }
+	heldReads.Store(s, &heldRead{now: now, indexes: map[string]*advisorIndex{}})
+	return func() { heldReads.Delete(s) }
+}
+
+// readNow is the time the held read or command judges asks at. A state read outside any hold, which only tests and
+// replay do, falls back to the time of the last recorded event.
+func (s *State) readNow() time.Time {
+	if held, ok := heldReads.Load(s); ok {
+		return held.(*heldRead).now
+	}
+	return s.lastEvent.At
 }
 
 func (s *State) dropAdvisorIndexes() {
-	if held, ok := heldAdvisorIndexes.Load(s); ok {
-		clear(held.(map[string]*advisorIndex))
+	if held, ok := heldReads.Load(s); ok {
+		clear(held.(*heldRead).indexes)
 	}
 }
 

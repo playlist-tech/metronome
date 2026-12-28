@@ -487,7 +487,8 @@ re-offered ask `retry`. An older binary replays these events, ignoring the new f
 and provenance, so a recommendation whose `ask_token` no longer matches the ask is current again on the older
 binary until another staleness check applies, and an older binary's batches carry no `retry` marker. It also
 refuses a new attach with `missing_facts` on a choice or an answer, and a host on an older binary posts no
-`advisor_revision`, which an upgraded server refuses as stale; upgrade the server and its loop host together, as
+`advisor_revision`, which an upgraded server refuses as stale (on the advance route `advisor_revision` is optional,
+and an advance without it is recorded unchecked); upgrade the server and its loop host together, as
 `serve` runs both. Rolling back needs no restore for this change alone. Take a backup and upgrade standby readers
 before adding an advisor. To roll back across that event boundary, remove the advisors, stop the upgraded service and
 restore a pre-upgrade backup before starting the older binary, losing subsequent writes. Removing every advisor
