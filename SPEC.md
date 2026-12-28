@@ -6007,6 +6007,25 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   person's decision, or when it does not fit the decision. A resolution without an explicit response records
   neither field and is never counted as accepted, whatever `recommendation_decision` says. The fields add no
   personal data: the person is the ask's owner, already the event's actor.
+- **One-action accept.** The ask's owner may settle an open ask with its current recommendation, unchanged, in a
+  single step: `metronome accept-recommendation [--recommendation ID] FLAG`, `POST /v1/flags/{id}/accept-recommendation`
+  (optional body `{"recommendation": ID}`, the id the owner was shown) or MCP `accept_recommendation`, which confirms
+  the recommendation's choice or answer before writing. It is the owner's own decision and goes through the command
+  that settles the ask by hand, so every gate, permission, default and timeout of that command applies unchanged: a
+  recommended free-text answer is given as the answer; a recommended failed-deploy or failed-release choice takes
+  the same path as `answer --choice`, with the recommendation's reason as the choice's text; and a plan or amend
+  approval's `approve` or `send-back` takes the plan approve or send-back path at the recommendation's plan revision,
+  with the recommendation's reason as the send-back reason. The resulting `flag_resolved` records
+  `recommendation_response` `accepted_unchanged`, `recommendation` (the id), `recommendation_decision` from the
+  same comparison as any decision (`equal` for a matching choice, `not_compared` for a free-text answer) and
+  `recommendation_shown` `true`. It is offered only when the ask's workstream resolves `recommendation.mode` to
+  `show`, and is refused, with the reason, and nothing is settled: under `off` or `record`; when the ask has no
+  current recommendation, or the one it had is stale because its owner, the criteria or plan revision, or its
+  allowed choices changed since it was attached; when a given recommendation id is not the current one; for an
+  abstention; for anyone other than the ask's owner, or a run token; when the recommendation was not shown to the
+  owner; and for an approval the owner could not give by hand, such as a plan or amend they proposed without a run
+  token (the distinct-approver rule). One-action accept adds no authority: it cannot give an approval, choice or
+  answer the owner could not give by hand. It adds no event type. A request-ID retry returns the original result.
 - **Events.** `workstream_recommendation_set`, `recommendation_attached` and `render_receipt` are forward-only; a log
   written before them replays unchanged, and the new `flag_resolved` fields, `recommendation_shown` included, are
   written only when a current recommendation exists or, for `no_recommendation_in_time`, a stored advisor does.
