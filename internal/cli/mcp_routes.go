@@ -466,6 +466,18 @@ func (s *mcpSession) registerWorkstreamWrites(server *mcp.Server) {
 			}
 			return routeWrite{path: path + "/sources/" + escapePathSegment(in.Name) + "/remove", body: struct{}{}, message: fmt.Sprintf("Remove source %q from workstream %q?", in.Name, in.Workstream)}, nil
 		})
+	addRouteWrite(s, server, "retry_slice_creates", "metronome slice retry-creates --source NAME --code CODE --reason TEXT [--workstream W]", "After the person confirms, ask one source's publisher to create again every slice whose ADO create it rejected with the named terminal code. The publisher reports what it re-queued and refused. Requires an operator.",
+		func(ctx context.Context, client api.Client, in slicesCreateRetryInput) (routeWrite, error) {
+			if err := validLoopName(in.Source); err != nil {
+				return routeWrite{}, err
+			}
+			path, err := workstreamWrite(ctx, client, in.Workstream, false)
+			if err != nil {
+				return routeWrite{}, err
+			}
+			return routeWrite{path: path + "/sources/" + escapePathSegment(in.Source) + "/retry-creates", body: api.SliceCreatesRetryRequest{Reason: in.Reason, Code: in.Code},
+				message: fmt.Sprintf("Retry every %s slice create of source %q in workstream %q?", in.Code, in.Source, in.Workstream)}, nil
+		})
 	addRouteWrite(s, server, "adopt_source_items", "metronome source adopt WORKSTREAM NAME REF...", "After the person confirms, adopt named items the stored source reports into the workstream, or with dry_run report what would be adopted."+manage,
 		func(ctx context.Context, client api.Client, in adoptSourceInput) (routeWrite, error) {
 			if err := validLoopName(in.Name); err != nil {
@@ -486,6 +498,19 @@ func (s *mcpSession) registerWorkstreamWrites(server *mcp.Server) {
 type sliceReasonInput struct {
 	SliceID string `json:"slice_id"`
 	Reason  string `json:"reason,omitempty"`
+}
+
+type sliceCreateRetryInput struct {
+	SliceID string `json:"slice_id"`
+	Reason  string `json:"reason,omitempty"`
+	Code    string `json:"code,omitempty" jsonschema:"the terminal code the person expects: create_failed, create_config or retry_exhausted"`
+}
+
+type slicesCreateRetryInput struct {
+	Workstream string `json:"workstream"`
+	Source     string `json:"source" jsonschema:"stored source whose publisher rejected the creates"`
+	Code       string `json:"code" jsonschema:"terminal code to retry: create_failed, create_config or retry_exhausted"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 type sliceRefInput struct {
@@ -592,6 +617,10 @@ func (s *mcpSession) registerItemRouteWrites(server *mcp.Server) {
 	sliceRef := func(in sliceRefInput) string { return in.SliceID }
 	addSliceWrite(s, server, "retry_slice", "metronome slice retry SLICE_ID --reason TEXT", "After the person confirms, lift a timed-out answer ask's hold on a parked slice, with a reason. Requires the item owner or an operator.", "/retry",
 		sliceID, func(in sliceReasonInput) any { return api.SliceRetryRequest{Reason: in.Reason} })
+	addSliceWrite(s, server, "retry_slice_create", "metronome slice retry-create SLICE_ID --reason TEXT [--code CODE]", "After the person confirms, ask the publisher to create a slice's rejected ADO child again, with a reason and optionally the terminal code (create_failed, create_config or retry_exhausted) the person expects. The publisher refuses a slice that is not a terminally rejected create. Requires the item owner or an operator.", "/retry-create",
+		func(in sliceCreateRetryInput) string { return in.SliceID }, func(in sliceCreateRetryInput) any {
+			return api.SliceCreateRetryRequest{Reason: in.Reason, Code: in.Code}
+		})
 	addSliceWrite(s, server, "veto_auto_merge", "metronome merge veto SLICE --reason TEXT", "After the person confirms, stop Metronome from merging a slice's PR automatically, with a reason. The tracker decides who may.", "/auto-merge/veto",
 		sliceID, func(in sliceReasonInput) any { return api.AutoMergeVetoRequest{Reason: in.Reason} })
 	addSliceWrite(s, server, "clear_auto_merge_veto", "metronome merge veto --clear SLICE", "After the person confirms, clear a slice's automatic-merge veto. The tracker decides who may.", "/auto-merge/veto/clear",

@@ -2893,6 +2893,54 @@ Humans are a flag and an inbox, not a stage.
   trigger mapping, retry and rollback contracts. The proposed tier is 3; the repository approver determines
   the effective tier.
 
+### Retrying a terminally rejected create
+
+An operator can ask the publisher to create a slice's child again after it reported a terminal `create_failed`,
+`create_config` or `retry_exhausted` with no child bound: `metronome slice retry-create SLICE_ID --reason TEXT
+[--code CODE]` (`POST /v1/slices/{id}/retry-create`, MCP `retry_slice_create`). It has the authority and reason
+rules of `metronome slice retry` (item owner or operator; run tokens and browser sessions refused; the reason is
+trimmed, single-line, at most 500 bytes, and carries no run token or GitHub credential). A repeated `--request-id`
+with the same slice, `--code` and trimmed reason replays as a duplicate and appends nothing; reusing it with a
+different `--code` (including adding or leaving one out) or reason is a conflict, as it is in the bulk form. The engine appends the forward-only `slice_create_retried` event
+(`slice_ids`, `previous_code`, `reason`, and the actor) and refuses only what it knows: an unknown slice, a dropped
+slice, or a slice of a done or dropped item, naming that state. The terminal code lives only in the publisher's
+mirror state, so the publisher decides: it re-queues the create only when the slice's current issue is a terminal
+rejected create (and, when `--code` names one, that code) with no child bound, pending work or create hold. Only a
+terminal create the slice holds as its own record counts: inline in the publisher's issue table or as the slice's own
+omitted entry. Once the table has overflowed, a rejection folded into the ref-scoped entry for the slice's item is
+shared by every slice of that item and adoption, so it cannot show which slice was rejected; a slice whose only match
+is that folded entry is refused as `folded` by the single and the bulk form alike, the folded record is kept, and no
+child is created, so a sibling that was never rejected is not created and does not spend another slice's record. Any other slice (pending,
+bound, held, `create_ambiguous`, retired, superseded or never rejected) is refused with a note naming its current
+state, and nothing is written for it. When the table overflowed past its scope limit and dropped records it no
+longer attributes, a slice with no record is refused as `unrecorded: its terminal create record was compacted away
+when the issue table overflowed` by the single and the bulk form alike, because with no record the publisher cannot
+tell a rejected create from a slice that was never meant to be created. The note names the way forward: resetting
+the publisher's mirror, which is also the way forward for a `folded` slice; the bulk form still retries slices whose rejection is recorded as their own. This fails closed: with no publisher, no readable
+publisher state, or a state the publisher cannot match, the event changes nothing. `previous_code` is
+only the code the caller asserted with `--code` (empty when omitted), because the engine cannot read publisher
+state when the command runs; the code the publisher actually acted on is recorded by the publisher as the slice's
+`retried_from` in its own state and named in its note.
+
+On acceptance the publisher clears that slice's rejected-create issue and queues a fresh create with failure count
+0 and no create age, through the same path as any `slice_created`: the marker lookup runs before any POST and an
+existing child it finds is bound and updated, the create-route 404 hold, `--create-retry-limit` and
+`--create-min-age` apply, and a retry the tracker rejects again turns terminal again with the new code and is not
+retried automatically. Once the create succeeds or the marker lookup binds an existing child, the publisher applies
+the slice's current title, State and PR link the way an update of a bound child does, not only the `slice_created`
+mapping: the `slice_create_retried` transition carries the slice's `pr` and its `slice_state`, the lifecycle
+transition for its current status (`claimed`, `submitted`, `stalled`, `rework`, `pr_open`, `in_review`, `approved`
+or `merged`; empty while the slice is still queued as created). It touches no other slice and does not discard the publisher's mirroring state (bound
+slices, items, completed transitions, round). The publisher reports re-queued slices in its notes and shows the
+slice as pending in publisher health until its next create outcome.
+
+`metronome slice retry-creates --source NAME --code CODE --reason TEXT [--workstream W]` (operator only) is the
+bulk form for one source's publisher. It is never automatic. The engine fans the request out to the source's live
+slices, and the publisher re-queues those whose own recorded rejection carries the named code (inline or omitted),
+refuses those whose only record is the shared scope-folded entry as `folded` and those whose record the issue table
+compacted away as `unrecorded`, and reports the ones it
+refused with their states in one note.
+
 With OIDC enabled, any verified signed-in actor can propose an answer to an open ask or approval of a
 specific plan revision. Proposing does not answer or approve anything. Only the ask's addressee can confirm,
 using their own verified bearer; the tracker then runs the normal command as that actor and records both
@@ -5571,8 +5619,9 @@ the earlier decision.
 A link has three parts. `kind` is one of `reopened`, `reversed`, `rolled_back`, `reverted` or `fixed_forward`.
 `source` is `host` for a link the host set, or `hand` for a link a person recorded. `decision` names the earlier
 decision: `ask_id`, the ask or flag it answered; `revision`, that ask's revision; and `resolution_seq`, the `seq`
-of the event that recorded the resolution. A link is an additive `outcome_link` field on the event that already
-records the cause, and no event type is added for it.
+of the event that recorded the resolution. A link the host sets is an additive `outcome_link` field on the event
+that already records the cause, and no event type is added for it. A hand-recorded link has no such event, so it is
+recorded by its own `outcome_link_recorded` event.
 
 The host sets these links:
 
@@ -5593,8 +5642,21 @@ the current flow a sign-off finishes the item, so a fix forward or revert finds 
 item's log already holds one before the failure it answers; otherwise those events carry no link.
 
 `rolled_back` has no automatic link: a rollout's rollback, and a reopen, reversal, revert or fix forward whose cause
-the host does not record, are left for a hand-recorded link (`source: hand`), which is not yet recorded by any
-command.
+the host does not record, are left for a hand-recorded link (`source: hand`).
+
+A person records one with `metronome outcome record ITEM --kind KIND --ask ASK --revision N --resolution-seq SEQ
+--reason TEXT`, `POST /v1/items/{id}/outcome-link` with `{"kind", "decision": {"ask_id", "revision",
+"resolution_seq"}, "reason"}`, or the confirmed MCP tool `record_outcome_link`. The reason is required: a blank
+reason is refused, as is a reason over 2000 characters or one holding a run credential. The decision must be one of
+the item's recorded decisions, named exactly as in its `decision_outcomes`, so a link never names a decision the host
+did not record. Only the item owner with an active workstream role or an instance operator may record one; a run
+token, a machine identity and anyone else are refused. The host never checks that the named outcome happened: the
+link records the person's claim, and says who made it and why.
+
+A hand-recorded link is stored with `source: hand`, never `host`, and carries `by`, the person who recorded it, and
+`reason`. Host-set links carry neither field. It is reported exactly like a host-set link: it appears in the item's
+`outcome_links`, and the decision it names reads `outcome recorded` with the link among its `links`. Recording a link
+changes nothing else about the item, and a link cannot be withdrawn.
 
 Items on `/v1/board` carry `outcome_links`, every link recorded on the item's events, and `decision_outcomes`, one
 entry per decision the host recorded for the item (`kind`: `plan_approval`, `amend_approval`, `plan_answers` or

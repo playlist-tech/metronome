@@ -156,6 +156,7 @@ func TestMCPRouteWriteToolsPostTheirOwnRoute(t *testing.T) {
 		{"remove_source", map[string]any{"workstream": "default", "name": "intake"}, ws + "/sources/intake/remove"},
 		{"adopt_source_items", map[string]any{"workstream": "default", "name": "intake", "refs": []string{"ACME-9"}, "dry_run": true}, ws + "/sources/intake/adopt"},
 		{"retry_slice", map[string]any{"slice_id": "I1.1", "reason": "try again"}, "/v1/slices/I1.1/retry"},
+		{"retry_slice_create", map[string]any{"slice_id": "I1.1", "reason": "try again"}, "/v1/slices/I1.1/retry-create"},
 		{"veto_auto_merge", map[string]any{"slice_id": "I1.1", "reason": "wait"}, "/v1/slices/I1.1/auto-merge/veto"},
 		{"clear_auto_merge_veto", map[string]any{"slice_id": "I1.1"}, "/v1/slices/I1.1/auto-merge/veto/clear"},
 		{"release_merge_hold", map[string]any{"slice_id": "I1.1"}, "/v1/slices/I1.1/merge-hold/release"},

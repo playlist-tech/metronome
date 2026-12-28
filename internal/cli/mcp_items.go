@@ -54,6 +54,8 @@ func (s *mcpSession) registerItemWrites(server *mcp.Server) {
 		confirmedTool(s, "record_deploy", prepareRecordDeploy, commitRecordDeploy))
 	mcp.AddTool(server, &mcp.Tool{Name: "fix_forward_release", Description: "Fix forward from a failed release after the person confirms: adds a follow-up slice, through the workstream's plan gate, to the same item whose brief carries the failure reason, the runner's evidence and the given reason.", Annotations: annotations},
 		confirmedTool(s, "fix_forward_release", prepareFixForward, commitFixForward))
+	mcp.AddTool(server, &mcp.Tool{Name: "record_outcome_link", Description: "Record by hand, after the person confirms, that a later step undid one of an item's recorded decisions (its decision_outcomes on the board), with a required reason. The link is stored marked source hand with the person's name and the reason. Item owner or instance operator.", Annotations: annotations},
+		confirmedTool(s, "record_outcome_link", prepareRecordOutcomeLink, commitRecordOutcomeLink))
 	mcp.AddTool(server, &mcp.Tool{Name: "fix_deploy", Description: "On a failed deploy, after the person confirms: adds one follow-up slice, through the workstream's plan gate, to the same item. It fixes forward, or with revert it reverts the item's merged pull requests; its brief carries the deploy result's summary and evidence and the given reason.", Annotations: annotations},
 		confirmedTool(s, "fix_deploy", prepareFixDeploy, commitFixDeploy))
 	mcp.AddTool(server, &mcp.Tool{Name: "assign_runner", Description: "Assign an item to a runner after the person confirms, without changing open runs.", Annotations: annotations},
@@ -224,6 +226,52 @@ func prepareFixForward(ctx context.Context, client api.Client, _ string, input f
 
 func commitFixForward(ctx context.Context, client api.Client, _ string, pin fixForwardPin, _, nonce string) (any, error) {
 	return postInboxAction(ctx, client, "/v1/items/"+url.PathEscape(pin.ItemID)+"/release-fix", nonce, api.FixForwardRequest{Reason: pin.Reason}, "")
+}
+
+type recordOutcomeLinkInput struct {
+	ItemID        string           `json:"item_id"`
+	Kind          flow.OutcomeKind `json:"kind" jsonschema:"how the decision turned out: reopened, reversed, rolled_back, reverted or fixed_forward"`
+	AskID         string           `json:"ask_id" jsonschema:"the decision's ask or flag id, as in the item's decision_outcomes"`
+	Revision      int64            `json:"revision" jsonschema:"the decision's revision, as in the item's decision_outcomes"`
+	ResolutionSeq int64            `json:"resolution_seq" jsonschema:"the seq of the event that recorded the decision, as in the item's decision_outcomes"`
+	Reason        string           `json:"reason" jsonschema:"required: why the decision's outcome is this kind; recorded with the link and your name"`
+}
+
+type recordOutcomeLinkPin struct {
+	ItemID string
+	Kind   flow.OutcomeKind
+	Ref    flow.DecisionRef
+	Reason string
+}
+
+func prepareRecordOutcomeLink(ctx context.Context, client api.Client, _ string, input recordOutcomeLinkInput) (confirmation[recordOutcomeLinkPin], error) {
+	if strings.TrimSpace(input.Reason) == "" {
+		return confirmation[recordOutcomeLinkPin]{}, fmt.Errorf("reason is required")
+	}
+	if !slices.Contains(flow.OutcomeKinds, input.Kind) {
+		return confirmation[recordOutcomeLinkPin]{}, fmt.Errorf("kind must be one of reopened, reversed, rolled_back, reverted or fixed_forward")
+	}
+	_, item, err := itemForConfirmation(ctx, client, input.ItemID)
+	if err != nil {
+		return confirmation[recordOutcomeLinkPin]{}, err
+	}
+	ref := flow.DecisionRef{AskID: input.AskID, Revision: input.Revision, ResolutionSeq: input.ResolutionSeq}
+	var decision *flow.DecisionOutcome
+	for i := range item.DecisionOutcomes {
+		if item.DecisionOutcomes[i].Decision == ref {
+			decision = &item.DecisionOutcomes[i]
+		}
+	}
+	if decision == nil {
+		return confirmation[recordOutcomeLinkPin]{}, &flow.Error{Code: flow.CodeConflict, Message: fmt.Sprintf("item %s has no recorded decision with ask %s, revision %d and resolution %d", item.ID, ref.AskID, ref.Revision, ref.ResolutionSeq)}
+	}
+	message := fmt.Sprintf("Record by hand that the %s decision on %s was %s?\nDecision: ask %s, revision %d, resolution %d (currently: %s)\nReason: %s\nThe link is recorded with your name, marked as hand-recorded, and cannot be undone.",
+		decision.Kind, itemDescription(item), input.Kind, ref.AskID, ref.Revision, ref.ResolutionSeq, decision.Outcome, input.Reason)
+	return confirmation[recordOutcomeLinkPin]{pin: recordOutcomeLinkPin{ItemID: item.ID, Kind: input.Kind, Ref: ref, Reason: input.Reason}, message: message}, nil
+}
+
+func commitRecordOutcomeLink(ctx context.Context, client api.Client, _ string, pin recordOutcomeLinkPin, _, nonce string) (any, error) {
+	return postInboxAction(ctx, client, "/v1/items/"+url.PathEscape(pin.ItemID)+"/outcome-link", nonce, api.OutcomeLinkRequest{Kind: pin.Kind, Decision: pin.Ref, Reason: pin.Reason}, "")
 }
 
 type fixDeployPin struct {

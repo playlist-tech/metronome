@@ -316,6 +316,8 @@ People:
                                 attach an advisory recommendation to an open ask; it never decides the ask; see docs/configuration.md#advisory-recommendations
                                 CHOICE: one the ask offers (the failed-release or failed-deploy choices above); approve or send-back for a plan or amend approval ask
   slice retry SLICE_ID --reason TEXT  lift a timed-out answer ask's hold on a parked slice (item owner or operator)
+  slice retry-create SLICE_ID --reason TEXT [--code CODE]  ask the publisher to create a slice's rejected ADO child again (item owner or operator)
+  slice retry-creates --source NAME --code CODE --reason TEXT [--workstream W]  the same for every slice the source's publisher rejected with CODE (operator)
   proposal answer FLAG TEXT [--note TEXT]
   proposal approve-plan ITEM [--tier N] [--note TEXT]
   proposal list [--all] | show ID | confirm ID [--yes]
@@ -336,6 +338,9 @@ People:
                                   (global --request-id makes a retry safe)
   release fix ITEM --reason TEXT  fix forward from a failed release: add a follow-up slice to the item
                                   (global --request-id makes a retry safe)
+  outcome record ITEM --kind KIND --ask ASK --revision N --resolution-seq SEQ --reason TEXT
+                                  record by hand that a later step undid one of the item's recorded decisions
+                                  (item owner or instance operator; KIND: reopened, reversed, rolled_back, reverted, fixed_forward)
 
 Planned releases (a feature's items with its hypothesis and optional rollout plan; see SPEC.md 2.6):
   release planned list [--workstream W] [--json]   list planned releases with status, rollout step and phase
@@ -782,6 +787,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.slack(ctx, args)
 	case "rule":
 		return a.rule(ctx, args)
+	case "outcome":
+		return a.outcome(ctx, args)
 	case "release-done":
 		return a.itemOnly(ctx, args, "release-done", "/release-done")
 	case "feature-flag":
@@ -3635,8 +3642,34 @@ func (a *app) slice(ctx context.Context, args []string) error {
 		}
 		return a.post(ctx, "/v1/slices/"+url.PathEscape(fs.Arg(0))+"/retry", api.SliceRetryRequest{Reason: *reason})
 	}
+	if len(args) > 0 && args[0] == "retry-create" {
+		fs := newFlags("slice retry-create")
+		reason := fs.String("reason", "", "")
+		code := fs.String("code", "", "")
+		if err := parse(fs, args[1:], 1); err != nil {
+			return err
+		}
+		if strings.TrimSpace(*reason) == "" {
+			return usagef("slice retry-create needs --reason TEXT")
+		}
+		return a.post(ctx, "/v1/slices/"+url.PathEscape(fs.Arg(0))+"/retry-create", api.SliceCreateRetryRequest{Reason: *reason, Code: *code})
+	}
+	if len(args) > 0 && args[0] == "retry-creates" {
+		fs := newFlags("slice retry-creates")
+		reason := fs.String("reason", "", "")
+		code := fs.String("code", "", "")
+		workstream := fs.String("workstream", "default", "")
+		source := fs.String("source", "", "")
+		if err := parse(fs, args[1:], 0); err != nil {
+			return err
+		}
+		if strings.TrimSpace(*reason) == "" || *code == "" || *source == "" {
+			return usagef("slice retry-creates needs --source NAME --code CODE --reason TEXT")
+		}
+		return a.post(ctx, "/v1/workstreams/"+url.PathEscape(*workstream)+"/sources/"+url.PathEscape(*source)+"/retry-creates", api.SliceCreatesRetryRequest{Reason: *reason, Code: *code})
+	}
 	if len(args) == 0 || args[0] != "drop" {
-		return usagef("usage: slice drop SLICE_ID [--reason TEXT] | slice retry SLICE_ID --reason TEXT")
+		return usagef("usage: slice drop SLICE_ID [--reason TEXT] | slice retry SLICE_ID --reason TEXT | slice retry-create SLICE_ID --reason TEXT [--code CODE] | slice retry-creates --source NAME --code CODE --reason TEXT [--workstream W]")
 	}
 	fs := newFlags("slice drop")
 	reason := fs.String("reason", "", "")

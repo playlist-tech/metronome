@@ -40,6 +40,8 @@ type sliceWork struct {
 	After        []string `json:"after,omitempty"`
 	SyncLinks    bool     `json:"sync_links,omitempty"`
 	Source       int      `json:"source,omitempty"`
+	// RetriedFrom is the terminal rejected-create code the publisher found when it accepted a create retry.
+	RetriedFrom string `json:"retried_from,omitempty"`
 }
 
 func (w sliceWork) key() string { return w.Ref + "/" + w.SliceID + "/g" + strconv.Itoa(w.Gen) }

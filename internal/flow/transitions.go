@@ -41,6 +41,9 @@ type Transition struct {
 	SliceCutover    int64            `json:"slice_cutover,omitempty"`
 	Superseded      bool             `json:"superseded,omitempty"`
 	SliceSourceRef  string           `json:"slice_source_ref,omitempty"`
+	RetryCode       string           `json:"retry_code,omitempty"`
+	RetryBulk       bool             `json:"retry_bulk,omitempty"`
+	SliceState      string           `json:"slice_state,omitempty"`
 	takeoverSeq     int64
 	releaseClaim    bool
 }
@@ -63,6 +66,9 @@ func (s *State) ApplyTransitions(e Event) ([]Transition, error) {
 	// Repository renames and archival changes have no lifecycle transitions.
 	if e.Type == EvRepoRenamed || e.Type == EvWorkstreamArchived || e.Type == EvWorkstreamUnarchived {
 		return nil, s.Apply(e)
+	}
+	if e.Type == EvSliceCreateRetried {
+		return s.sliceCreateRetriedTransitions(e)
 	}
 	var p struct {
 		ItemID  string  `json:"item_id"`
@@ -280,7 +286,7 @@ func (s *State) sliceLifecycleTransition(t Transition, sl *Slice, kind string) T
 	t.Transition, t.SliceID = kind, sl.ID
 	t.PlanGen, t.SliceCreatedSeq = sl.planGen, sl.createdSeq
 	t.SliceTitle, t.SliceAfter = sl.Title, slices.Clone(sl.After)
-	if kind == TransitionSliceCreated {
+	if kind == TransitionSliceCreated || kind == TransitionSliceCreateRetried {
 		t.SliceSourceRef = sl.SourceRef
 	}
 	if len(sl.After) > 0 {
@@ -342,11 +348,12 @@ func (e *Engine) transitionsAfter(workstream string, after int64, limit int, fil
 		}
 		if !lifecycle {
 			switch t.Transition {
-			case TransitionSliceCreated, TransitionSliceUpdated, TransitionSliceSuperseded:
+			case TransitionSliceCreated, TransitionSliceUpdated, TransitionSliceSuperseded, TransitionSliceCreateRetried:
 				continue
 			}
 			t.PlanGen, t.SliceCreatedSeq = 0, 0
 			t.SliceTitle, t.SliceAfter, t.SliceAfterSeq = "", nil, nil
+			t.RetryCode, t.RetryBulk, t.SliceState = "", false, ""
 			t.SliceCutover, t.Superseded = 0, false
 		} else {
 			t.SliceAfter = slices.Clone(t.SliceAfter)
