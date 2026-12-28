@@ -819,8 +819,9 @@ func compareItemIDs(a, b string) int {
 
 // advisorRelations lists what relates to the ask's subject beyond its own dependencies: the items of the workstream
 // that depend on its item, for a slice ask the item's other active slices, and the items of the workstream that share
-// a dependency with the subject and are not already related to it. Only items of the ask's own workstream are listed, as the batch carries no other
-// workstream's items beyond the subject's own dependencies.
+// a dependency with the subject and are not already related to it. An item the subject's item depends on, through its
+// after list or the after_items of any of its active slices, is never a sibling. Only items of the ask's own
+// workstream are listed, as the batch carries no other workstream's items beyond the subject's own dependencies.
 func (s *State) advisorRelations(workstream string, it *Item, sl *Slice, deps []ItemDependency) []AdvisorRelated {
 	shared := map[string]bool{}
 	for _, dep := range deps {
