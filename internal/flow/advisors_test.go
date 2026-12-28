@@ -111,7 +111,19 @@ func (h *harness) attachAdvice(ask flow.AdvisorAsk, edit func(*flow.AdvisorReply
 	if edit != nil {
 		edit(&reply)
 	}
-	return h.eng.AttachAdvisorRecommendation(ctx(), "operator", flow.AdvisorRequestID("default", "advice", h.storedAdvisor().CursorRevision, ask.FlagID, ask.Token, ask.Delivery), "default", "advice", reply)
+	revision := h.storedAdvisor().CursorRevision
+	return h.eng.AttachAdvisorRecommendation(ctx(), "operator", flow.AdvisorRequestID("default", "advice", revision, ask.FlagID, ask.Token, ask.Delivery), "default", "advice",
+		flow.AdvisorAttach{AdvisorReply: reply, AdvisorRevision: revision, Delivery: ask.Delivery, Resend: advisorResend(ask)})
+}
+
+func advisorResend(ask flow.AdvisorAsk) string {
+	switch {
+	case ask.Recheck:
+		return flow.RecommendationRecheck
+	case ask.Retry:
+		return flow.RecommendationRetry
+	}
+	return ""
 }
 
 func TestAdvisorManagement(t *testing.T) {
@@ -443,7 +455,7 @@ func TestAdvisorAttach(t *testing.T) {
 		h.questionAsk()
 		ask := h.advisorBatch().Asks[0]
 		h.ok(h.eng.CreateWorkstream(ctx(), "operator", "", "other", flow.PartialLimits{}))
-		_, err := h.eng.AttachAdvisorRecommendation(ctx(), "operator", "", "other", "advice", flow.AdvisorReply{FlagID: ask.FlagID, Token: ask.Token, Answer: "postgres", Reason: "r"})
+		_, err := h.eng.AttachAdvisorRecommendation(ctx(), "operator", "", "other", "advice", flow.AdvisorAttach{AdvisorReply: flow.AdvisorReply{FlagID: ask.FlagID, Token: ask.Token, Answer: "postgres", Reason: "r"}})
 		wantCode(t, err, flow.CodeNotFound)
 		h.ok(h.eng.PauseAdvisor(ctx(), "owner", "", "default", "advice"))
 		_, err = h.attachAdvice(ask, nil)
@@ -455,11 +467,14 @@ func TestAdvisorAttach(t *testing.T) {
 		h.questionAsk()
 		ask := h.advisorBatch().Asks[0]
 		for name, edit := range map[string]func(*flow.AdvisorReply){
-			"two kinds":         func(r *flow.AdvisorReply) { r.Abstain = true },
-			"no reason":         func(r *flow.AdvisorReply) { r.Reason = "" },
-			"bad confidence":    func(r *flow.AdvisorReply) { r.Confidence = "certain" },
-			"large integrity":   func(r *flow.AdvisorReply) { r.Integrity = strings.Repeat("x", flow.MaxRecommendationIntegrityBytes+1) },
-			"facts on a choice": func(r *flow.AdvisorReply) { r.MissingFacts = []string{"latency"} },
+			"two kinds":       func(r *flow.AdvisorReply) { r.Abstain = true },
+			"no reason":       func(r *flow.AdvisorReply) { r.Reason = "" },
+			"bad confidence":  func(r *flow.AdvisorReply) { r.Confidence = "certain" },
+			"large integrity": func(r *flow.AdvisorReply) { r.Integrity = strings.Repeat("x", flow.MaxRecommendationIntegrityBytes+1) },
+			"too many facts":  func(r *flow.AdvisorReply) { r.MissingFacts = make([]string, flow.MaxRecommendationMissingFacts+1) },
+			"long fact": func(r *flow.AdvisorReply) {
+				r.MissingFacts = []string{strings.Repeat("x", flow.MaxRecommendationMissingFactRunes+1)}
+			},
 		} {
 			if _, err := h.attachAdvice(ask, edit); flow.CodeOf(err) != flow.CodeInvalid {
 				t.Errorf("%s: %v", name, err)

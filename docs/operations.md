@@ -478,7 +478,17 @@ recommendation; they are forward-only like the other advisor events. While a wor
 `flag_timed_out` event for an ask raised for a person that a person decided, or that timed out, with no current recommendation carries `recommendation_decision`
 `no_recommendation_in_time`, `recommendation_display` and `recommendation_missing` (`never_sent`, `in_flight`,
 `finished_without_recommendation` or `stale`); an older binary replays those fields without them, with no error or warning. `recommendation_attached`
-gains an optional `confidence_level`, which an older binary also ignores. Take a backup and upgrade standby readers
+gains an optional `confidence_level`, which an older binary also ignores.
+`recommendation_attached` also gains the optional fields `questions` (questions for another owner, each `owner`,
+`question` and optional `blocker`), `questions_dropped`, `ask_token`, `delivery` and `resend` (`retry` or `recheck`),
+and may now carry `missing_facts` with a choice or an answer, not only with an abstention. No event type is added and
+no other event gains a field; `advisor_dispatched` keeps its shape, and the host now reads its tokens to mark a
+re-offered ask `retry`. An older binary replays these events, ignoring the new fields: it drops the stored questions
+and provenance, so a recommendation whose `ask_token` no longer matches the ask is current again on the older
+binary until another staleness check applies, and an older binary's batches carry no `retry` marker. It also
+refuses a new attach with `missing_facts` on a choice or an answer, and a host on an older binary posts no
+`advisor_revision`, which an upgraded server refuses as stale; upgrade the server and its loop host together, as
+`serve` runs both. Rolling back needs no restore for this change alone. Take a backup and upgrade standby readers
 before adding an advisor. To roll back across that event boundary, remove the advisors, stop the upgraded service and
 restore a pre-upgrade backup before starting the older binary, losing subsequent writes. Removing every advisor
 stops new `flag_resolved` records of `no_recommendation_in_time` but does not make the log readable by an older

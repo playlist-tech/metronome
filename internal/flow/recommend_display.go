@@ -32,7 +32,7 @@ func (s *State) ShownRecommendation(f *Flag) *AdvisoryRecommendation {
 	if ws == nil || ws.RecommendationSettings().Mode != RecommendationShow {
 		return nil
 	}
-	rec := s.currentRecommendation(f)
+	rec := s.currentRecommendation(f, s.lastEvent.At)
 	if rec == nil {
 		return nil
 	}

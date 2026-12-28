@@ -35,6 +35,14 @@ const (
 	MaxRecommendationMissingFacts     = 10
 	MaxRecommendationMissingFactRunes = 200
 	MaxRecommendationIntegrityBytes   = 16384
+	MaxRecommendationQuestions        = 10
+	MaxRecommendationQuestionRunes    = 1000
+	MaxRecommendationQuestionKeyRunes = 200
+
+	// RecommendationRetry marks an advisor reply from a run over the same inputs as an earlier run of the same
+	// delivery; RecommendationRecheck marks one from a recheck, a later delivery of an unchanged ask.
+	RecommendationRetry   = "retry"
+	RecommendationRecheck = "recheck"
 )
 
 var RecommendationModes = []string{RecommendationOff, RecommendationRecord, RecommendationShow}
@@ -110,22 +118,61 @@ func (ws *Workstream) setRecommendation(settings PartialRecommendationSettings) 
 	}
 }
 
+// OwnerQuestion is a question a recommendation leaves for another owner. Owner is an opaque hint naming who should
+// answer it, and Blocker optionally names what the question blocks.
+type OwnerQuestion struct {
+	Owner    string `json:"owner"`
+	Question string `json:"question"`
+	Blocker  string `json:"blocker,omitempty"`
+}
+
+func (q OwnerQuestion) check() error {
+	for _, field := range []struct {
+		name, text string
+		limit      int
+		required   bool
+	}{{"question owner", q.Owner, MaxRecommendationQuestionKeyRunes, true}, {"question", q.Question, MaxRecommendationQuestionRunes, true},
+		{"question blocker", q.Blocker, MaxRecommendationQuestionKeyRunes, false}} {
+		if err := checkRecommendationText(field.name, field.text, field.limit, field.required); err != nil {
+			return err
+		}
+	}
+	if strings.ContainsAny(q.Owner, "\n\t") || strings.ContainsAny(q.Blocker, "\n\t") {
+		return fail(CodeInvalid, "a question's owner and blocker must be single lines")
+	}
+	return nil
+}
+
+// KeepOwnerQuestions returns the well-formed questions, at most MaxRecommendationQuestions of them, and how many
+// were dropped.
+func KeepOwnerQuestions(questions []OwnerQuestion) (kept []OwnerQuestion, dropped int) {
+	for _, q := range questions {
+		if len(kept) == MaxRecommendationQuestions || q.check() != nil {
+			dropped++
+			continue
+		}
+		kept = append(kept, q)
+	}
+	return kept, dropped
+}
+
 // RecommendationRequest is an advisory recommendation for one open ask, bound to the subject revision and the
 // owner it was prepared for. It carries exactly one of Choice, Answer or Abstain.
 type RecommendationRequest struct {
-	CriteriaRevision int64    `json:"criteria_revision"`
-	ProposalRevision int64    `json:"proposal_revision,omitempty"`
-	Owner            string   `json:"owner"`
-	Choice           string   `json:"choice,omitempty"`
-	Answer           string   `json:"answer,omitempty"`
-	Abstain          bool     `json:"abstain,omitempty"`
-	MissingFacts     []string `json:"missing_facts,omitempty"`
-	Reason           string   `json:"reason"`
-	Confidence       *float64 `json:"confidence,omitempty"`
-	ConfidenceLevel  string   `json:"confidence_level,omitempty"`
-	Advisor          string   `json:"advisor"`
-	RunRef           string   `json:"run_ref,omitempty"`
-	Integrity        string   `json:"integrity,omitempty"`
+	CriteriaRevision int64           `json:"criteria_revision"`
+	ProposalRevision int64           `json:"proposal_revision,omitempty"`
+	Owner            string          `json:"owner"`
+	Choice           string          `json:"choice,omitempty"`
+	Answer           string          `json:"answer,omitempty"`
+	Abstain          bool            `json:"abstain,omitempty"`
+	MissingFacts     []string        `json:"missing_facts,omitempty"`
+	Questions        []OwnerQuestion `json:"questions,omitempty"`
+	Reason           string          `json:"reason"`
+	Confidence       *float64        `json:"confidence,omitempty"`
+	ConfidenceLevel  string          `json:"confidence_level,omitempty"`
+	Advisor          string          `json:"advisor"`
+	RunRef           string          `json:"run_ref,omitempty"`
+	Integrity        string          `json:"integrity,omitempty"`
 }
 
 type recommendationAttached struct {
@@ -133,6 +180,17 @@ type recommendationAttached struct {
 	FlagID   string `json:"flag_id"`
 	Replaces string `json:"replaces,omitempty"`
 	RecommendationRequest
+	recommendationProvenance
+}
+
+// recommendationProvenance is what the host records about how a recommendation was built: the ask's revision token
+// at attach, the advisor delivery it answers, whether that delivery was a retry or a recheck, and how many of its
+// questions were dropped as malformed.
+type recommendationProvenance struct {
+	AskToken         string `json:"ask_token,omitempty"`
+	Delivery         int    `json:"delivery,omitempty"`
+	Resend           string `json:"resend,omitempty"`
+	QuestionsDropped int    `json:"questions_dropped,omitempty"`
 }
 
 // Recommendation is the advisory recommendation recorded for an ask.
@@ -143,6 +201,7 @@ type Recommendation struct {
 	By       string    `json:"by"`
 	At       time.Time `json:"at"`
 	RecommendationRequest
+	recommendationProvenance
 	basis      askBasis
 	rendered   bool
 	renderedTo []string
@@ -153,7 +212,7 @@ func (e *Engine) AttachRecommendation(ctx context.Context, actor, requestID, fla
 		return Result{}, fail(CodeForbidden, "a run token cannot attach a recommendation; %s", recommenderRoles)
 	}
 	res, err := e.execute(ctx, actor, requestID, func(d *decider) error {
-		return d.attachRecommendation(flagID, req)
+		return d.attachRecommendation(flagID, req, recommendationProvenance{})
 	})
 	return checkConditionReplay(res, err, actor, requestID, []string{EvRecommendationAttached}, func(payload recommendationAttached) bool {
 		return payload.FlagID == flagID && payload.Owner == req.Owner && payload.CriteriaRevision == req.CriteriaRevision &&
@@ -164,7 +223,7 @@ func (e *Engine) AttachRecommendation(ctx context.Context, actor, requestID, fla
 
 const recommenderRoles = "who may attach: an owner or active collaborator of the ask's workstream, or an instance operator"
 
-func (d *decider) attachRecommendation(flagID string, req RecommendationRequest) error {
+func (d *decider) attachRecommendation(flagID string, req RecommendationRequest, prov recommendationProvenance) error {
 	f := d.s.Flags[flagID]
 	if f == nil {
 		return errUnknown("flag", flagID)
@@ -205,8 +264,15 @@ func (d *decider) attachRecommendation(flagID string, req RecommendationRequest)
 	if err := checkRecommendation(req, d.s.askChoices(f)); err != nil {
 		return err
 	}
+	var dropped int
+	req.Questions, dropped = KeepOwnerQuestions(req.Questions)
+	prov.QuestionsDropped += dropped
+	if prov.AskToken == "" {
+		prov.AskToken = d.s.askToken(workstream, f, d.now)
+	}
 	d.emit(EvRecommendationAttached, recommendationAttached{
-		ID: fmt.Sprintf("%s.r%d", f.ID, f.recommendations+1), FlagID: f.ID, Replaces: d.s.currentRecommendationID(f), RecommendationRequest: req,
+		ID: fmt.Sprintf("%s.r%d", f.ID, f.recommendations+1), FlagID: f.ID, Replaces: d.s.currentRecommendationID(f, d.now), RecommendationRequest: req,
+		recommendationProvenance: prov,
 	})
 	return nil
 }
@@ -308,11 +374,8 @@ func checkRecommendationWith(req RecommendationRequest, choices []string, anyCho
 	if err := checkRecommendationText("run_ref", req.RunRef, MaxRecommendationRunRefRunes, false); err != nil {
 		return err
 	}
-	if !req.Abstain && len(req.MissingFacts) > 0 {
-		return fail(CodeInvalid, "missing_facts is taken only with an abstention")
-	}
 	if len(req.MissingFacts) > MaxRecommendationMissingFacts {
-		return fail(CodeInvalid, "an abstention lists at most %d missing facts", MaxRecommendationMissingFacts)
+		return fail(CodeInvalid, "a recommendation lists at most %d missing facts", MaxRecommendationMissingFacts)
 	}
 	for _, fact := range req.MissingFacts {
 		if err := checkRecommendationText("missing fact", fact, MaxRecommendationMissingFactRunes, true); err != nil {
@@ -338,31 +401,36 @@ func checkRecommendationWith(req RecommendationRequest, choices []string, anyCho
 }
 
 // CurrentRecommendation returns the recommendation that is current for an open ask, or nil when it has none or
-// the one it had is stale.
+// the one it had is stale. It reads the ask as of the last recorded event.
 func (s *State) CurrentRecommendation(flagID string) *Recommendation {
 	f := s.Flags[flagID]
 	if f == nil || f.Closed {
 		return nil
 	}
-	return s.currentRecommendation(f)
+	return s.currentRecommendation(f, s.lastEvent.At)
 }
 
-func (s *State) currentRecommendation(f *Flag) *Recommendation {
+func (s *State) currentRecommendation(f *Flag, now time.Time) *Recommendation {
 	rec := f.recommendation
-	if rec == nil || s.recommendationStale(f, rec) {
+	if rec == nil || s.recommendationStale(f, rec, now) {
 		return nil
 	}
 	return rec
 }
 
-func (s *State) currentRecommendationID(f *Flag) string {
-	if rec := s.currentRecommendation(f); rec != nil {
+func (s *State) currentRecommendationID(f *Flag, now time.Time) string {
+	if rec := s.currentRecommendation(f, now); rec != nil {
 		return rec.ID
 	}
 	return ""
 }
 
-func (s *State) recommendationStale(f *Flag, rec *Recommendation) bool {
+// askToken is the ask's revision token, as an advisor batch built at now would carry it.
+func (s *State) askToken(workstream string, f *Flag, now time.Time) string {
+	return s.advisorAsk(s.advisorIndex(workstream), workstream, f, now).Token
+}
+
+func (s *State) recommendationStale(f *Flag, rec *Recommendation, now time.Time) bool {
 	// Any owner change after the recommendation was attached makes it stale for good, even when a later change
 	// hands the ask back to the owner it was attached for.
 	if rec.Owner != f.Owner || s.flagOwnerSeq[f.ID] > rec.basis.seq || s.basisMovedSince(f.Subject, rec.basis) {
@@ -375,6 +443,14 @@ func (s *State) recommendationStale(f *Flag, rec *Recommendation) bool {
 	// backlog-authored slices, would advise a decision the ask refuses.
 	if choices := s.askChoices(f); rec.Choice != "" && len(choices) > 0 && !slices.Contains(choices, rec.Choice) {
 		return true
+	}
+	// The ask's token covers the owner, the allowed choices, the evidence, the rules and the recorded waits the
+	// recommendation was built from, so a change to any of them after the attach leaves the recommendation stale.
+	if rec.AskToken != "" {
+		workstream, _ := s.waitSubject(f.Subject)
+		if s.askToken(workstream, f, now) != rec.AskToken {
+			return true
+		}
 	}
 	return false
 }
@@ -403,8 +479,10 @@ func (s *State) applyRecommendation(e Event) error {
 	if f.Closed {
 		return fmt.Errorf("recommendation %s for closed ask %s", p.ID, f.ID)
 	}
-	rec := &Recommendation{ID: p.ID, FlagID: p.FlagID, Replaces: p.Replaces, By: e.Actor, At: e.At, RecommendationRequest: p.RecommendationRequest}
+	rec := &Recommendation{ID: p.ID, FlagID: p.FlagID, Replaces: p.Replaces, By: e.Actor, At: e.At, RecommendationRequest: p.RecommendationRequest,
+		recommendationProvenance: p.recommendationProvenance}
 	rec.MissingFacts = slices.Clone(p.MissingFacts)
+	rec.Questions = slices.Clone(p.Questions)
 	rec.basis = s.subjectBasis(f.Subject, e.Seq)
 	f.recommendation = rec
 	f.recommendations++
@@ -437,7 +515,7 @@ func (d *decider) linkCurrentRecommendation(p flagResolved) flagResolved {
 	if f == nil || f.Closed {
 		return p
 	}
-	rec := d.s.currentRecommendation(f)
+	rec := d.s.currentRecommendation(f, d.now)
 	if rec == nil {
 		if _, decided := d.personDecision(f, p); !decided {
 			return p
@@ -485,7 +563,7 @@ type flagTimedOut struct {
 // advisor timed out with no current recommendation. Anything else times out with the plain flag reference, as before.
 func (d *decider) linkTimedOutRecommendation(ref flagRef) any {
 	f := d.s.Flags[ref.FlagID]
-	if f == nil || f.Closed || d.s.currentRecommendation(f) != nil {
+	if f == nil || f.Closed || d.s.currentRecommendation(f, d.now) != nil {
 		return ref
 	}
 	link := d.linkMissingRecommendation(f, flagResolved{FlagID: ref.FlagID})

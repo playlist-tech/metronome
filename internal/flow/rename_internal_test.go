@@ -372,6 +372,7 @@ func renameFieldClassification() map[string]string {
 			WorkstreamDefaults.FlowHealth{struct}
 			Slice.BranchMissing{struct} Workstream.OwnBranchCheck{struct} WorkstreamDefaults.BranchCheck{struct}
 			Flag.recommendation{struct} Recommendation.RecommendationRequest{struct} Recommendation.basis{struct}
+			Recommendation.recommendationProvenance{struct} RecommendationRequest.Questions[]{struct}
 			Flag.AdvisoryRecommendation{struct}
 			Workstream.OwnRecommendation{struct} WorkstreamDefaults.Recommendation{struct}
 			PartialFlowHealth.StoppedLoops{struct} PartialFlowHealth.StageAge{struct} PartialFlowHealth.DropStreak{struct} PartialFlowHealth.NoRunner{struct}
@@ -412,7 +413,7 @@ func renameFieldClassification() map[string]string {
 			SourceSpec.Params{value}
 		`,
 		"immutable-or-opaque": `
-			advisorMark.token advisorMark.deliveries{key}
+			advisorMark.token advisorMark.deliveries{key} advisorMark.dispatched recommendationProvenance.AskToken
  Item.ProposalSkill{struct} PlanAmend.Skill{struct} Run.BundleHash State.SkillFailures{key} DispatcherSettings.Skill Run.SkillPin{struct} SkillPin.Commit SkillPin.Digest SkillPin.Kind SkillPin.Name SkillPin.Path SkillPin.Repo SkillPin.Scripts SkillPin.SourceURL State.Skills{key} State.Skills{value}{struct} State.SkillsByReference{key} StoredDispatcher.SkillPin{struct}
 			DispatchTokenFingerprint.SHA256 Run.DispatchTokenFingerprints[]{struct}
 			Event.Actor Event.Data{bytes} Event.ID Event.Type
@@ -424,6 +425,7 @@ func renameFieldClassification() map[string]string {
 		"authored": `
 			AccessRequest.Message AccessRequest.Reason
 			RecommendationRequest.Answer RecommendationRequest.Reason RecommendationRequest.MissingFacts[] RecommendationRequest.Integrity
+			OwnerQuestion.Owner OwnerQuestion.Question OwnerQuestion.Blocker
 			AdvisoryRecommendation.Answer AdvisoryRecommendation.Reason AdvisoryRecommendation.MissingFacts[] AdvisoryRecommendation.Text
 			AutoMergeVeto.Reason SliceHistory.AutoMergeVetoReason
 			IntentionalWait.Reason
@@ -581,7 +583,7 @@ func renameFieldClassification() map[string]string {
 			Workstream.Publishers{key} PublisherSpec.GitHubOwner
 			Workstream.Advisors{key} AdvisorSpec.Recheck AdvisorSpec.Timeout Workstream.advisorSent{key} Workstream.advisorSent{value}{key}
 			Workstream.Routes{key} RouteSpec.Timeout
-			RecommendationRequest.ConfidenceLevel
+			RecommendationRequest.ConfidenceLevel recommendationProvenance.Resend
 			Workstream.Owners[] Workstream.Paused{key} Workstream.RunAs Workstream.RuntimeMembers[]
 			Workstream.Sources{key} keptApproval.By keptApproval.Head keptApproval.Kind
 			ruleIndex.eventType ruleIndex.ws slackAskOwner.action slackAskOwner.person

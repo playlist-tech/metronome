@@ -5959,7 +5959,11 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   be current. It carries exactly one of a choice the ask offers, a free-text answer (for an ask with no fixed
   choices) or an explicit abstention, plus a reason, an optional confidence from 0 to 1, the advisor's name and run
   reference, and an optional opaque integrity document stored and returned verbatim without interpretation. An
-  abstention carries no choice or answer, a reason and up to 10 missing facts. Fixed choices are the failed-deploy and
+  abstention carries no choice or answer and a reason. Any recommendation, a choice or an answer as well as an
+  abstention, may list up to 10 missing facts, and may carry up to 10 questions for another owner, each an opaque
+  `owner` hint (one line, at most 200 characters), the `question` (at most 1000) and an optional `blocker` key (one
+  line, at most 200), stored on the recommendation for a router to read. A malformed question, or one past the tenth,
+  is dropped and counted in the recommendation's `questions_dropped` without refusing the recommendation. Fixed choices are the failed-deploy and
   failed-release choices the ask offers now; a plan or amend approval ask, which lists no choices, offers `approve`
   and `send-back`, except that a plan proposal that has become its item's backlog-authored slices offers only
   `approve`, because such a plan cannot be sent back.
@@ -5973,7 +5977,15 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   that closes parked asks (a criteria revision on the subject or a plan change on its item) also marks the current
   recommendation stale, as does an owner change on the ask or a new plan or amend revision for an approval ask. A
   current recommendation whose named choice the ask no longer offers — such as a `send-back` recommendation on a plan
-  proposal that has become its item's backlog-authored slices and so offers only `approve` — is also marked stale. A
+  proposal that has become its item's backlog-authored slices and so offers only `approve` — is also marked stale.
+  Each recommendation stores, as `ask_token`, the ask's revision token (the stored-advisor token below) at the moment
+  it was attached, and is stale whenever the ask's current token differs: an owner change (even away and back), a
+  change to the allowed choices, the evidence in any context part, the shared rules that apply, or a recorded wait
+  (hold) on the item or slice, starting or expiring. This is checked when the current recommendation is read and when
+  a resolution is recorded, not only at attach, so recording a wait after the attach leaves the recommendation
+  neither current nor linked by the resolution. A read with no command in progress takes the ask as of the last
+  recorded event; a resolution takes it at the resolution's time. A recommendation attached before `ask_token` was
+  recorded is judged by the other checks only. A
   stale or replaced recommendation is displayed nowhere, records no render receipt and remains in the event log.
 - **Resolution link.** `flag_resolved` for an ask with a current recommendation records `recommendation` (its id),
   `recommendation_display` (the setting in effect) and `recommendation_decision`: `equal` or `differs` for fixed
@@ -6017,6 +6029,9 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   so an export can join recommendations to decisions.
 - **Confidence level.** A recommendation may also carry `confidence_level`, one of `high`, `medium` or `low`; it is
   stored and exported like `confidence` and not displayed.
+- **Provenance.** `recommendation_attached` also records `ask_token`, and for a stored advisor's reply `delivery` (the
+  delivery number it answers), `resend` (`retry` or `recheck`, below) and `questions_dropped`; each is optional and
+  omitted when empty.
 
 ### Stored advisors
 
@@ -6105,17 +6120,28 @@ exactly as before.
   data part, the start of its JSON encoding) with `truncated: true`, and the token covers the whole part, so an edit
   past the cut still offers the ask again.
 - **Output.** `{"recommendations":[...]}` of at most 1 MiB; each entry is the flag id, the echoed token, exactly one
-  of a choice, an answer or an abstention, a reason, and optionally missing facts, a confidence category and an
-  integrity document of at most 16 KiB.
+  of a choice, an answer or an abstention, a reason, and optionally missing facts (with any of the three), questions
+  for another owner (`owner`, `question`, optional `blocker`), a confidence category and an integrity document of at
+  most 16 KiB. The batch `limits` carry `max_questions`, `max_question_runes` and `max_question_key_runes`.
 - **What the host accepts.** A reply that is not that object, or from a failed or timed-out run, is refused whole and
   its asks are offered again. A malformed entry, one naming an ask outside the batch the run was handed or a token
-  other than the one handed over, or a repeated ask is dropped and counted without dropping its siblings. The host
-  attaches each remaining entry through the existing attach path, as the command's actor, after checking the echoed
-  token is still current: a reply for an ask that changed is refused as stale, and one for an ask decided meanwhile is
-  refused. An attach the server fails or cannot take leaves the run's asks to be offered again. The host stamps the
+  other than the one handed over, or a repeated ask (both of its entries) is dropped and counted without dropping its
+  siblings, so a second reply for an ask within one output is refused while that output's entries for other asks are
+  kept. A malformed question is dropped and counted (`questions dropped` in loop health) without dropping its entry.
+  The host attaches each remaining entry through the existing attach path, as the command's actor, after checking the
+  echoed token is still current and the advisor's definition is still the one the batch was read under (its cursor
+  revision, sent as `advisor_revision`): a reply for an ask that changed, or from an advisor reconfigured since, is
+  refused as stale, and one for an ask decided meanwhile is refused. An attach the server fails or cannot take leaves the run's asks to be offered again. The host stamps the
   time. A delivery attaches under a request ID derived from the advisor and its revision, the ask, the token and the
   delivery count (how many times that token was handed over), so a retried or duplicated delivery adds no second
   recommendation and a re-offer after the advisor changes, or after the ask returns to an earlier token, attaches anew.
+- **Retry and recheck.** A retry runs the same inputs again for the same delivery: a run split from a failed run, a
+  lone ask's second run, or a re-offer of an ask dispatched at its token and never advanced, which the batch marks
+  `retry: true` with the same `delivery`. A recheck hands an unchanged ask over again after `recheck`, marked
+  `recheck: true` with the next `delivery`. The host records which on the attach as `resend` (`retry`, `recheck`, or
+  omitted for a first run) with the `delivery`, so a reader tells them apart without counting deliveries. A retry
+  attaches under the same request ID as the delivery it repeats, so it replays an attach that already landed; a
+  recheck is a new delivery and its reply replaces the current recommendation.
 - **One failing ask.** When a run of several asks fails or prints a reply refused whole, the host runs
   each half of its asks on its own, splitting further every half that fails, so failing asks in both halves are each
   isolated. A timed-out run is neither split nor retried: a hang would time out every half too, so the round fails
@@ -6127,8 +6153,8 @@ exactly as before.
   the round. When no run of the round succeeds the round fails and every ask is offered again, so `max_failures`
   still stops the loop on an outage. A run cut short because the loop host is stopping is not its ask's failure:
   the ask is neither retried nor skipped, and is offered again when the loop starts again.
-- **Loop health.** Each round with asks summarizes how many were attached, refused, dropped, omitted, timed out and
-  skipped. An empty round, including the one the previous round's own writes wake, reports "no asks to advise" with
+- **Loop health.** Each round with asks summarizes how many were attached, refused, dropped, questions dropped,
+  omitted, timed out and skipped. An empty round, including the one the previous round's own writes wake, reports "no asks to advise" with
   the latest such summary, so those counts stay visible.
 - **Never delays an ask.** The advisor runs in the `serve` loop host, off the path that raises, notifies and answers
   asks. A slow, failing or paused advisor changes only its loop health.

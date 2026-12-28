@@ -119,10 +119,15 @@ func TestAdvisorLoopRoutesAreInProcessOnly(t *testing.T) {
 	var revision int64
 	engine.View(func(st *flow.State) { revision = st.Workstreams["default"].Advisors["advice"].CursorRevision })
 	requestID := flow.AdvisorRequestID("default", "advice", revision, ask.FlagID, ask.Token, ask.Delivery)
-	if err := local.Post(t.Context(), path+"/attach", requestID, reply, nil); err != nil {
+	if err := local.Post(t.Context(), path+"/attach", "", flow.AdvisorAttach{AdvisorReply: reply, AdvisorRevision: revision + 1}, nil); flow.CodeOf(err) != flow.CodeConflict ||
+		!strings.Contains(err.Error(), "reconfigured") {
+		t.Fatal("a reply read under another advisor definition was attached", err)
+	}
+	attach := flow.AdvisorAttach{AdvisorReply: reply, AdvisorRevision: revision, Delivery: ask.Delivery}
+	if err := local.Post(t.Context(), path+"/attach", requestID, attach, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := local.Post(t.Context(), path+"/attach", requestID, reply, nil); err != nil {
+	if err := local.Post(t.Context(), path+"/attach", requestID, attach, nil); err != nil {
 		t.Fatal("a retried attach", err)
 	}
 	var rec *flow.Recommendation
@@ -137,7 +142,7 @@ func TestAdvisorLoopRoutesAreInProcessOnly(t *testing.T) {
 		t.Fatalf("an advanced ask was offered again: %+v %v", batch.Asks, err)
 	}
 	clienv.MustDispatch(t)(engine.SetOwner(t.Context(), "pat", "", "I1", "operator"))
-	stale := reply
+	stale := attach
 	stale.Reason = "a later reason"
 	if err := local.Post(t.Context(), path+"/attach", "", stale, nil); flow.CodeOf(err) != flow.CodeConflict || !strings.Contains(err.Error(), "stale") {
 		t.Fatal("a stale reply was attached", err)

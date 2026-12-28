@@ -260,6 +260,20 @@ func TestAdvisorFixturesPinEveryPresentShape(t *testing.T) {
 	}
 	kinds := map[string]bool{}
 	for _, rec := range reply.Recommendations {
+		if !rec.Abstain && len(rec.MissingFacts) > 0 {
+			kinds["missing_facts on a recommendation"] = true
+		}
+		if len(rec.Questions) > 0 && rec.Abstain {
+			kinds["questions on an abstention"] = true
+		}
+		if len(rec.Questions) > 0 && !rec.Abstain {
+			kinds["questions on a recommendation"] = true
+		}
+		for _, q := range rec.Questions {
+			if q.Blocker != "" {
+				kinds["question blocker"] = true
+			}
+		}
 		switch {
 		case rec.Abstain:
 			kinds["abstain"] = true
@@ -269,7 +283,8 @@ func TestAdvisorFixturesPinEveryPresentShape(t *testing.T) {
 			kinds["choice"] = true
 		}
 	}
-	for _, want := range []string{"answer", "choice", "abstain"} {
+	for _, want := range []string{"answer", "choice", "abstain", "missing_facts on a recommendation", "questions on a recommendation", "questions on an abstention",
+		"question blocker"} {
 		if !kinds[want] {
 			t.Errorf("reply.json has no %s reply", want)
 		}

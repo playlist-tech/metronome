@@ -100,7 +100,7 @@ func (d *decider) checkRecommendationResponse(p flagResolved, r RecommendationRe
 	if d.actor != f.Owner {
 		return fail(CodeConflict, "only %s, the owner of ask %s, can record a recommendation_response; settle it without one", f.Owner, f.ID)
 	}
-	rec := d.s.currentRecommendation(f)
+	rec := d.s.currentRecommendation(f, d.now)
 	if rec == nil || p.Recommendation != rec.ID {
 		return fail(CodeConflict, "ask %s has no current recommendation, so it takes no recommendation_response; settle it without one", f.ID)
 	}

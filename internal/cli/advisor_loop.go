@@ -37,18 +37,23 @@ type advisorRun struct {
 	asks    []flow.AdvisorAsk
 	replies []flow.AdvisorReply
 	dropped int
-	named   int
-	err     error
+	// questionsDropped counts the malformed questions dropped from replies that were kept.
+	questionsDropped int
+	named            int
+	err              error
+	// retried is set for a run over asks an earlier run of this round was already handed.
+	retried bool
 	// unfinished is set when the run succeeded but recording that it finished failed.
 	unfinished bool
 }
 
 type advisorCounts struct {
-	attached, refused, dropped, omitted, timedOut, skipped int
+	attached, refused, dropped, questionsDropped, omitted, timedOut, skipped int
 }
 
 func (c advisorCounts) String() string {
-	return fmt.Sprintf("%d attached, %d refused, %d dropped, %d omitted, %d timed out, %d skipped", c.attached, c.refused, c.dropped, c.omitted, c.timedOut, c.skipped)
+	return fmt.Sprintf("%d attached, %d refused, %d dropped, %d questions dropped, %d omitted, %d timed out, %d skipped", c.attached, c.refused, c.dropped,
+		c.questionsDropped, c.omitted, c.timedOut, c.skipped)
 }
 
 // advisorRound runs one round of a stored advisor and stops the loop, with its reason in loop health, after
@@ -138,6 +143,7 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 	for i, run := range runs {
 		for retry := 0; retry < advisorLoneRetries && succeeded && advisorLoneFailure(ctx, run); retry++ {
 			run = attempt(run.asks)
+			run.retried = true
 		}
 		runs[i] = run
 	}
@@ -160,15 +166,18 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 			failed = cmpError(failed, errAdvisorFinish)
 		}
 		counts.dropped += run.dropped
+		counts.questionsDropped += run.questionsDropped
 		counts.omitted += len(run.asks) - run.named
-		deliveries := make(map[string]int, len(run.asks))
+		byFlag := make(map[string]flow.AdvisorAsk, len(run.asks))
 		for _, ask := range run.asks {
-			deliveries[ask.FlagID] = ask.Delivery
+			byFlag[ask.FlagID] = ask
 		}
 		attachFailed := false
 		for _, reply := range run.replies {
+			ask := byFlag[reply.FlagID]
+			attach := flow.AdvisorAttach{AdvisorReply: reply, AdvisorRevision: stored.CursorRevision, Delivery: ask.Delivery, Resend: advisorResend(ask, run.retried)}
 			attachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			err := a.client.Post(attachCtx, path+"/attach", flow.AdvisorRequestID(ws, stored.Name, stored.CursorRevision, reply.FlagID, reply.Token, deliveries[reply.FlagID]), reply, nil)
+			err := a.client.Post(attachCtx, path+"/attach", flow.AdvisorRequestID(ws, stored.Name, stored.CursorRevision, reply.FlagID, reply.Token, ask.Delivery), attach, nil)
 			cancel()
 			switch {
 			case err == nil:
@@ -201,6 +210,19 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 	}
 	reporter.Summarize(summary)
 	return failed
+}
+
+// advisorResend says how a reply's run relates to earlier runs of its ask: a recheck is a later delivery of an
+// unchanged ask, and a retry runs the same delivery again, whether within the round or in a later round after a
+// run that did not advance it.
+func advisorResend(ask flow.AdvisorAsk, retried bool) string {
+	switch {
+	case ask.Recheck:
+		return flow.RecommendationRecheck
+	case ask.Retry || retried:
+		return flow.RecommendationRetry
+	}
+	return ""
 }
 
 func (a *app) advanceAdvisor(ctx context.Context, path string, delivered []flow.AdvisorDelivered) error {
@@ -256,6 +278,7 @@ func adviseChunk(ctx context.Context, asks []flow.AdvisorAsk, run func([]flow.Ad
 		}
 		mid := len(failed.asks) / 2
 		left, right := run(failed.asks[:mid]), run(failed.asks[mid:])
+		left.retried, right.retried = true, true
 		return append(split(left), split(right)...)
 	}
 	return split(run(asks))
@@ -266,7 +289,7 @@ func advisorAttempt(ctx context.Context, args, env []string, batch flow.AdvisorB
 	part := batch
 	part.Asks = asks
 	out := advisorRun{asks: asks}
-	out.replies, out.dropped, out.named, out.err = runAdvisor(ctx, args, env, part, timeout)
+	out.replies, out.dropped, out.questionsDropped, out.named, out.err = runAdvisor(ctx, args, env, part, timeout)
 	return out
 }
 
@@ -299,10 +322,10 @@ func advisorEnv(base, params []string, ws, name string) []string {
 }
 
 // runAdvisor runs the advisor command once with batch on stdin and parses its reply.
-func runAdvisor(ctx context.Context, args, env []string, batch flow.AdvisorBatch, timeout time.Duration) ([]flow.AdvisorReply, int, int, error) {
+func runAdvisor(ctx context.Context, args, env []string, batch flow.AdvisorBatch, timeout time.Duration) ([]flow.AdvisorReply, int, int, int, error) {
 	data, err := json.Marshal(batch)
 	if err != nil {
-		return nil, 0, 0, errAdvisorInput
+		return nil, 0, 0, 0, errAdvisorInput
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -315,26 +338,35 @@ func runAdvisor(ctx context.Context, args, env []string, batch flow.AdvisorBatch
 	err = cmd.Run()
 	switch {
 	case report.overflow:
-		return nil, 0, 0, errAdvisorReport
+		return nil, 0, 0, 0, errAdvisorReport
 	case ctx.Err() == nil && errors.Is(runCtx.Err(), context.DeadlineExceeded):
-		return nil, 0, 0, errAdvisorTimeout
+		return nil, 0, 0, 0, errAdvisorTimeout
 	case err != nil:
-		return nil, 0, 0, errAdvisorCommand
+		return nil, 0, 0, 0, errAdvisorCommand
 	}
-	replies, dropped, named, ok := parseAdvisorReply(report.buf.Bytes(), batch.Asks)
+	reply, ok := parseAdvisorReply(report.buf.Bytes(), batch.Asks)
 	if !ok {
-		return nil, 0, 0, errAdvisorReport
+		return nil, 0, 0, 0, errAdvisorReport
 	}
-	return replies, dropped, named, nil
+	return reply.replies, reply.dropped, reply.questionsDropped, reply.named, nil
+}
+
+// advisorParsed is a parsed advisor reply: the replies kept, the entries dropped, the malformed questions dropped from
+// the replies kept, and how many asks of the batch some entry named.
+type advisorParsed struct {
+	replies          []flow.AdvisorReply
+	dropped          int
+	questionsDropped int
+	named            int
 }
 
 // parseAdvisorReply reads {"recommendations":[...]}. A reply that is not that one object is refused whole. Inside
 // it, an entry that is not a well-formed recommendation, names an ask outside the batch or a token other than the
 // one handed over, or repeats an ask is dropped and counted without dropping its siblings; both entries for a
-// repeated ask are dropped. named counts the asks of the batch that some entry named.
-func parseAdvisorReply(body []byte, asks []flow.AdvisorAsk) (replies []flow.AdvisorReply, dropped, named int, ok bool) {
+// repeated ask are dropped. A malformed question is dropped and counted without dropping its entry.
+func parseAdvisorReply(body []byte, asks []flow.AdvisorAsk) (parsed advisorParsed, ok bool) {
 	if !utf8.Valid(body) {
-		return nil, 0, 0, false
+		return advisorParsed{}, false
 	}
 	var top struct {
 		Recommendations *[]json.RawMessage `json:"recommendations"`
@@ -342,10 +374,10 @@ func parseAdvisorReply(body []byte, asks []flow.AdvisorAsk) (replies []flow.Advi
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&top) != nil || top.Recommendations == nil {
-		return nil, 0, 0, false
+		return advisorParsed{}, false
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return nil, 0, 0, false
+		return advisorParsed{}, false
 	}
 	issued := make(map[string]string, len(asks))
 	for _, ask := range asks {
@@ -353,14 +385,34 @@ func parseAdvisorReply(body []byte, asks []flow.AdvisorAsk) (replies []flow.Advi
 	}
 	seen := map[string]int{}
 	accepted := map[string]flow.AdvisorReply{}
+	questionsDropped := map[string]int{}
+	dropped := 0
 	for _, raw := range *top.Recommendations {
-		var reply flow.AdvisorReply
+		var shaped struct {
+			flow.AdvisorReply
+			Questions []json.RawMessage `json:"questions"`
+		}
 		entry := json.NewDecoder(bytes.NewReader(raw))
 		entry.DisallowUnknownFields()
-		if entry.Decode(&reply) != nil {
+		if entry.Decode(&shaped) != nil {
 			dropped++
 			continue
 		}
+		reply := shaped.AdvisorReply
+		malformed := 0
+		for _, rawQuestion := range shaped.Questions {
+			var question flow.OwnerQuestion
+			dec := json.NewDecoder(bytes.NewReader(rawQuestion))
+			dec.DisallowUnknownFields()
+			if dec.Decode(&question) != nil {
+				malformed++
+				continue
+			}
+			reply.Questions = append(reply.Questions, question)
+		}
+		var cut int
+		reply.Questions, cut = flow.KeepOwnerQuestions(reply.Questions)
+		malformed += cut
 		token, inBatch := issued[reply.FlagID]
 		if !inBatch || token != reply.Token {
 			dropped++
@@ -380,11 +432,14 @@ func parseAdvisorReply(body []byte, asks []flow.AdvisorAsk) (replies []flow.Advi
 			continue
 		}
 		accepted[reply.FlagID] = reply
+		questionsDropped[reply.FlagID] = malformed
 	}
+	parsed = advisorParsed{dropped: dropped, named: len(seen)}
 	for _, ask := range asks {
 		if reply, ok := accepted[ask.FlagID]; ok {
-			replies = append(replies, reply)
+			parsed.replies = append(parsed.replies, reply)
+			parsed.questionsDropped += questionsDropped[ask.FlagID]
 		}
 	}
-	return replies, dropped, len(seen), true
+	return parsed, true
 }

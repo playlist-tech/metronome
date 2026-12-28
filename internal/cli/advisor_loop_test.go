@@ -42,7 +42,8 @@ func TestParseAdvisorReply(t *testing.T) {
 		{"flag_id":"F4","token":"v1.F4","answer":"x","reason":"r","approve_plan":true},
 		"not an object"
 	]}`
-	replies, dropped, named, ok := parseAdvisorReply([]byte(body), asks)
+	parsed, ok := parseAdvisorReply([]byte(body), asks)
+	replies, dropped, named := parsed.replies, parsed.dropped, parsed.named
 	if !ok || len(replies) != 1 || replies[0].FlagID != "F1" || replies[0].Confidence != "high" {
 		t.Fatalf("replies %+v ok %t", replies, ok)
 	}
@@ -54,11 +55,11 @@ func TestParseAdvisorReply(t *testing.T) {
 	for _, body := range []string{
 		``, `[]`, `{}`, `{"recommendations":null}`, `{"recommendations":[],"answers":[]}`, `{"recommendations":[]} {}`, "{\"recommendations\":[\"\xff\"]}",
 	} {
-		if _, _, _, ok := parseAdvisorReply([]byte(body), asks); ok {
+		if _, ok := parseAdvisorReply([]byte(body), asks); ok {
 			t.Errorf("accepted %q", body)
 		}
 	}
-	if replies, dropped, named, ok := parseAdvisorReply([]byte(`{"recommendations":[]}`), asks); !ok || len(replies) != 0 || dropped != 0 || named != 0 {
+	if parsed, ok := parseAdvisorReply([]byte(`{"recommendations":[]}`), asks); !ok || len(parsed.replies) != 0 || parsed.dropped != 0 || parsed.named != 0 {
 		t.Fatal("an empty reply is an omission, not an error")
 	}
 }
@@ -269,7 +270,8 @@ func TestStoredAdvisorAttachesAndKeepsSecretsOffArgvAndEnv(t *testing.T) {
 		t.Fatalf("attached: %+v", rec)
 	}
 	f.waitFor("the round summary", func() bool { return strings.Contains(f.status().Summary, "1 attached") })
-	if status := f.status(); status.Kind != "advise" || status.Origin != "stored" || !strings.Contains(status.Summary, "1 dropped") || !strings.Contains(status.Summary, "0 refused") {
+	if status := f.status(); status.Kind != "advise" || status.Origin != "stored" || !strings.Contains(status.Summary, "1 dropped") || !strings.Contains(status.Summary, "0 refused") ||
+		!strings.Contains(status.Summary, "0 questions dropped") {
 		t.Fatalf("loop health: %+v", status)
 	}
 	stdin, _ := os.ReadFile(filepath.Join(f.dir, "stdin.json"))
@@ -377,7 +379,7 @@ func TestRunAdvisorTimeoutAndFailures(t *testing.T) {
 		"not json": {[]string{"echo", "recommend approve"}, errAdvisorReport},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, _, err := runAdvisor(t.Context(), tc.args, os.Environ(), batch, 200*time.Millisecond)
+			_, _, _, _, err := runAdvisor(t.Context(), tc.args, os.Environ(), batch, 200*time.Millisecond)
 			if err != tc.want {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
@@ -803,5 +805,91 @@ func TestAdviseOnceRecordsTheFinishBeforeAttaching(t *testing.T) {
 	}
 	if missing := f.missingAdvice("F2"); missing != flow.AdvisorMissingFinished {
 		t.Fatalf("an omitted ask decided during the attach recorded %q, want %q", missing, flow.AdvisorMissingFinished)
+	}
+}
+
+// A malformed question is dropped and counted without dropping the reply that carried it, and a repeated ask drops
+// both of its entries while the replies for the other asks in the same output are kept.
+func TestParseAdvisorReplyDropsMalformedQuestionsAndRepeatedAsksOnly(t *testing.T) {
+	asks := advisorAsks("F1", "F2", "F3")
+	body := `{"recommendations":[
+		{"flag_id":"F1","token":"v1.F1","choice":"approve","missing_facts":["approver availability"],"reason":"r","questions":[
+			{"owner":"data-team","question":"Does the export keep running?","blocker":"export-cutover"},
+			{"owner":"data-team","question":"an unknown field","urgent":true},
+			{"owner":"","question":"no owner"},
+			{"owner":"data-team","question":""},
+			"not a question"
+		]},
+		{"flag_id":"F2","token":"v1.F2","answer":"first","reason":"r"},
+		{"flag_id":"F2","token":"v1.F2","answer":"second","reason":"r"},
+		{"flag_id":"F3","token":"v1.F3","abstain":true,"missing_facts":["row count"],"reason":"r","questions":[{"owner":"ops","question":"How many rows?"}]}
+	]}`
+	parsed, ok := parseAdvisorReply([]byte(body), asks)
+	if !ok || len(parsed.replies) != 2 || parsed.replies[0].FlagID != "F1" || parsed.replies[1].FlagID != "F3" {
+		t.Fatalf("replies %+v ok %t", parsed.replies, ok)
+	}
+	first, third := parsed.replies[0], parsed.replies[1]
+	if len(first.Questions) != 1 || first.Questions[0] != (flow.OwnerQuestion{Owner: "data-team", Question: "Does the export keep running?", Blocker: "export-cutover"}) ||
+		len(first.MissingFacts) != 1 || first.Choice != "approve" {
+		t.Fatalf("F1 reply: %+v", first)
+	}
+	if len(third.Questions) != 1 || !third.Abstain {
+		t.Fatalf("F3 reply: %+v", third)
+	}
+	if parsed.dropped != 2 || parsed.questionsDropped != 4 || parsed.named != 3 {
+		t.Fatalf("dropped %d, questions dropped %d, named %d", parsed.dropped, parsed.questionsDropped, parsed.named)
+	}
+}
+
+func TestAdvisorResendTellsARetryFromARecheck(t *testing.T) {
+	for _, tc := range []struct {
+		ask     flow.AdvisorAsk
+		retried bool
+		want    string
+	}{
+		{flow.AdvisorAsk{Delivery: 1}, false, ""},
+		{flow.AdvisorAsk{Delivery: 1}, true, flow.RecommendationRetry},
+		{flow.AdvisorAsk{Delivery: 1, Retry: true}, false, flow.RecommendationRetry},
+		{flow.AdvisorAsk{Delivery: 2, Recheck: true}, false, flow.RecommendationRecheck},
+		{flow.AdvisorAsk{Delivery: 2, Recheck: true}, true, flow.RecommendationRecheck},
+	} {
+		if got := advisorResend(tc.ask, tc.retried); got != tc.want {
+			t.Errorf("ask %+v retried %t: got %q, want %q", tc.ask, tc.retried, got, tc.want)
+		}
+	}
+}
+
+// The host records a first run of a delivery plainly, and a run of the same delivery after a round that failed as a
+// retry, with the delivery number and the advisor definition it read the batch under.
+func TestAdviseOnceRecordsARetryOfTheSameDelivery(t *testing.T) {
+	f := newAdvisorFixture(t)
+	if err := os.WriteFile(filepath.Join(f.dir, "fail"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.adviseOnce("operator", f.service); err != errAdvisorCommand {
+		t.Fatalf("got %v, want %v", err, errAdvisorCommand)
+	}
+	if asks := f.offered(); len(asks) != 1 || !asks[0].Retry || asks[0].Delivery != 1 {
+		t.Fatalf("the failed delivery is not offered again as a retry: %+v", asks)
+	}
+	if err := os.Remove(filepath.Join(f.dir, "fail")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.adviseOnce("operator", f.service); err != nil {
+		t.Fatal(err)
+	}
+	var rec *flow.Recommendation
+	f.engine.View(func(st *flow.State) { rec = st.CurrentRecommendation("F1") })
+	if rec == nil || rec.Resend != flow.RecommendationRetry || rec.Delivery != 1 || rec.AskToken == "" {
+		t.Fatalf("retried delivery: %+v", rec)
+	}
+
+	fresh := newAdvisorFixture(t)
+	if err := fresh.adviseOnce("operator", fresh.service); err != nil {
+		t.Fatal(err)
+	}
+	fresh.engine.View(func(st *flow.State) { rec = st.CurrentRecommendation("F1") })
+	if rec == nil || rec.Resend != "" || rec.Delivery != 1 {
+		t.Fatalf("first delivery: %+v", rec)
 	}
 }
