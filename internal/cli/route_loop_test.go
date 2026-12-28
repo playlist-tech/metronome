@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -282,7 +283,8 @@ func routeOnceServerWith(settled, answerFails, returnFails bool, reasons *[]stri
 		case strings.HasSuffix(r.URL.Path, "/handoff"):
 			_, _ = w.Write([]byte(`{"routed":["F1"]}`))
 		case strings.HasSuffix(r.URL.Path, "/answer") && answerFails:
-			http.Error(w, `{"error":{"code":"conflict","message":"router definition is no longer current"}}`, http.StatusConflict)
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(flow.Error{Code: "internal", Message: "store unavailable"})
 		case strings.HasSuffix(r.URL.Path, "/answer"):
 			_ = json.NewEncoder(w).Encode(flow.RouteOutcome{Settled: settled, Refusal: map[bool]string{false: flow.RouteRefusedStale}[settled]})
 		case strings.HasSuffix(r.URL.Path, "/release"):
@@ -430,5 +432,31 @@ func TestRunRouterKeepsOneEntryPerAsk(t *testing.T) {
 	reply, err := runRouter(t.Context(), []string{"/bin/sh", "-c", script}, []string{"PATH=/usr/bin:/bin"}, batch, 10*time.Second)
 	if err != nil || len(reply.Answers) != 1 || reply.Answers[0].Answer != "first" || len(reply.Declined) != 1 || reply.Declined[0].FlagID != "F2" {
 		t.Fatalf("reply = %+v, %v; want F1's first answer and one decline for F2", reply, err)
+	}
+}
+
+// A conflict on /answer means the ask moved on mid-round (decided by its owner, or the router paused or redefined):
+// the round does not fail, and the ask is handed back as interrupted, which the server ignores for a decided ask.
+func TestRouteOnceConflictOnAnswerIsNotAFailedRound(t *testing.T) {
+	var reasons []string
+	a := routeOnceServerWith(false, false, false, &reasons)
+	inner := a.client.HTTP.Transport
+	a.client.HTTP = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/answer") {
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Content-Type", "application/json")
+			rec.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(rec).Encode(flow.Error{Code: flow.CodeConflict, Message: "ask F1 was decided (answered) before the routed answer arrived"})
+			return rec.Result(), nil
+		}
+		return inner.RoundTrip(r)
+	})}
+	script := `cat >/dev/null; printf '{"answers":[{"flag_id":"F1","handoff_id":"rh-1","answer":"a","answered_by":"lee","kind":"person","verification":"v"}]}'`
+	ran := false
+	if err := a.routeOnce(t.Context(), "/v1/workstreams/default/routes/owners", "default", oneAskRoute, []string{"/bin/sh", "-c", script}, []string{"PATH=/usr/bin:/bin"}, &ran); err != nil {
+		t.Fatalf("err = %v, want a conflict on /answer not to fail the round", err)
+	}
+	if !slices.Equal(reasons, []string{flow.RouteReturnInterrupted}) {
+		t.Fatalf("returns = %v, want one interrupted hand-back and no refused or unusable return", reasons)
 	}
 }

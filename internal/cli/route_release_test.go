@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -198,4 +200,57 @@ func TestStoppedRouterReturnsTheAsksItHoldsAndResumeRoutesThemAgain(t *testing.T
 		t.Fatalf("held ask not returned once as stopped: routed=%+v log=%+v releases=%d", f.Routed, f.RouteLog, releases)
 	}
 	assertRoutableAgain(t, engine, ref)
+}
+
+// An owner who answers an ask locally while the router runs closes it first, so the router's /answer post is
+// refused as a conflict. That race is no failed round: the loop keeps running and the decided ask records no return.
+func TestRouteOnceAskDecidedLocallyMidRunIsNotAFailedRound(t *testing.T) {
+	engine, ref := heldRouteAsk(t)
+	// Hand the ask back without retiring its revision, so the round below is handed it again.
+	if _, err := engine.ReturnRoute(t.Context(), "operator", "default", "owners", ref, flow.RouteReturnInterrupted); err != nil {
+		t.Fatal(err)
+	}
+	server := api.Handler(engine)
+	var answerErr error
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/answer") {
+			// The owner answers the ask locally before the router's answer reaches the server.
+			_, answerErr = engine.ResolveFlag(t.Context(), "pat", "", ref.FlagID, "MySQL")
+		}
+		server.ServeHTTP(w, r)
+	})
+	a := &app{client: &api.Client{BaseURL: "http://metronome.local", Actor: "operator", HTTP: api.LocalHTTP(handler)}, out: io.Discard, errOut: io.Discard}
+	script := `cat >/dev/null; printf '{"answers":[{"flag_id":"` + ref.FlagID + `","handoff_id":"` + ref.HandoffID + `","answer":"Postgres","answered_by":"lee","kind":"person","verification":"signed in"}]}'`
+	stored := flow.StoredRoute{RouteSpec: flow.RouteSpec{SourceSpec: flow.SourceSpec{Name: "owners"}, Batch: 1, Concurrency: 1, Timeout: "10s", MaxFailures: 1}}
+	ranAny := false
+	// With max_failures 1, a round counted as failed would stop the loop and hold until cancelled.
+	round := routeRoundWith(1, func(ctx context.Context, local *app, ran *bool) error {
+		err := local.routeOnce(ctx, "/v1/workstreams/default/routes/owners", "default", stored, []string{"/bin/sh", "-c", script}, []string{"PATH=/usr/bin:/bin"}, ran)
+		ranAny = ranAny || *ran
+		return err
+	}, func(ctx context.Context, local *app) error {
+		return local.releaseRoute(ctx, "/v1/workstreams/default/routes/owners", flow.RouteReturnStopped)
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := round(ctx, a); err != nil {
+		t.Fatalf("round = %v, want an ask decided locally mid-run not to fail the round", err)
+	}
+	if answerErr != nil {
+		t.Fatalf("local answer: %v", answerErr)
+	}
+	if !ranAny {
+		t.Fatal("the round did not run the router")
+	}
+	f := routeFlag(engine, ref.FlagID)
+	if !f.Closed || f.Routed != nil {
+		t.Fatalf("ask = closed %v routed %+v, want it decided by its owner", f.Closed, f.Routed)
+	}
+	if got := routeReturns(f); !slices.Equal(got, []string{flow.RouteReturnInterrupted}) {
+		t.Fatalf("returns = %v, want only the setup's return and none for the decided ask", got)
+	}
+	// The loop is still running: a later round runs again rather than holding on a stop.
+	if err := round(ctx, a); err != nil {
+		t.Fatalf("next round = %v, want the loop still routing", err)
+	}
 }

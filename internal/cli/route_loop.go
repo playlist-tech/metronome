@@ -141,8 +141,8 @@ func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.Stored
 		chunks = append(chunks, chunk)
 	}
 	type outcome struct {
-		answered, refused, returned int
-		err                         error
+		answered, refused, returned, superseded int
+		err                                     error
 	}
 	*ran = len(chunks) > 0
 	results := make([]outcome, len(chunks))
@@ -168,6 +168,18 @@ func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.Stored
 					cancel()
 					if postErr == nil && settled.Settled {
 						results[i].answered++
+						continue
+					}
+					if flow.CodeOf(postErr) == flow.CodeConflict {
+						// The ask moved on while the router ran: its owner decided it locally, or the router was
+						// paused or redefined. Neither is a host or router failure, so the round does not fail. The
+						// ask is still handed back as interrupted: the server ignores that for an ask already
+						// decided, so a decided ask records no return, while a still-routed one goes back to its
+						// owner without retiring its revision.
+						results[i].superseded++
+						if returnErr := a.returnRoute(ctx, path, refs[ans.FlagID], flow.RouteReturnInterrupted); returnErr != nil {
+							recordErr = errRouteRecord
+						}
 						continue
 					}
 					reason := flow.RouteReturnRefused
@@ -215,12 +227,13 @@ func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.Stored
 		}()
 	}
 	wg.Wait()
-	var answered, refused, returned int
+	var answered, refused, returned, superseded int
 	for _, result := range results {
 		answered, refused, returned = answered+result.answered, refused+result.refused, returned+result.returned
+		superseded += result.superseded
 		failed = cmpError(failed, result.err)
 	}
-	reporter.Summarize(fmt.Sprintf("routed %d ask(s): %d answered, %d refused, %d returned to their owners", len(asks), answered, refused, returned))
+	reporter.Summarize(fmt.Sprintf("routed %d ask(s): %d answered, %d refused, %d returned to their owners, %d decided or changed elsewhere mid-round", len(asks), answered, refused, returned, superseded))
 	return failed
 }
 
