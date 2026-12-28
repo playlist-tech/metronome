@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -270,6 +271,9 @@ func runRouter(ctx context.Context, args, env []string, batch flow.RouteBatch, t
 	dec := json.NewDecoder(bytes.NewReader(report.buf.Bytes()))
 	dec.DisallowUnknownFields()
 	if !utf8.Valid(report.buf.Bytes()) || dec.Decode(&reply) != nil {
+		return routeReply{}, errRouteReport
+	}
+	if _, err := dec.Token(); err != io.EOF {
 		return routeReply{}, errRouteReport
 	}
 	issued := map[string]string{}

@@ -224,6 +224,40 @@ func TestRunRouterRejectsADeclineForAHandoffItNeverIssued(t *testing.T) {
 	}
 }
 
+func TestRunRouterRejectsTrailingDataAfterTheReply(t *testing.T) {
+	batch := flow.RouteBatch{SchemaVersion: 1, Asks: []flow.RouteBrief{{FlagID: "F1", HandoffID: "rh-1", Question: "q"}}}
+	answer := `{"answers":[{"flag_id":"F1","handoff_id":"rh-1","answer":"a","answered_by":"lee","kind":"person","verification":"v"}]}`
+	for name, trailer := range map[string]string{
+		"second object": ` {"answers":[]}`,
+		"garbage":       ` garbage`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			script := `cat >/dev/null; printf '%s' '` + answer + trailer + `'`
+			if _, err := runRouter(t.Context(), []string{"/bin/sh", "-c", script}, []string{"PATH=/usr/bin:/bin"}, batch, 10*time.Second); !errors.Is(err, errRouteReport) {
+				t.Fatalf("err = %v, want a reply with trailing data to be unusable", err)
+			}
+		})
+	}
+	script := `cat >/dev/null; printf '%s\n' '` + answer + `'`
+	if _, err := runRouter(t.Context(), []string{"/bin/sh", "-c", script}, []string{"PATH=/usr/bin:/bin"}, batch, 10*time.Second); err != nil {
+		t.Fatalf("err = %v, want a reply followed only by whitespace accepted", err)
+	}
+}
+
+func TestRouteOnceReplyWithTrailingDataSettlesNothing(t *testing.T) {
+	var reasons []string
+	a := routeOnceServer(true, false, &reasons)
+	script := `cat >/dev/null; printf '%s' '{"answers":[{"flag_id":"F1","handoff_id":"rh-1","answer":"a","answered_by":"lee","kind":"person","verification":"v"}]} {}'`
+	ran := false
+	err := a.routeOnce(t.Context(), "/v1/workstreams/default/routes/owners", "default", oneAskRoute, []string{"/bin/sh", "-c", script}, []string{"PATH=/usr/bin:/bin"}, &ran)
+	if !errors.Is(err, errRouteReport) {
+		t.Fatalf("err = %v, want the reply with trailing data unusable", err)
+	}
+	if !slices.Equal(reasons, []string{flow.RouteReturnUnusable}) {
+		t.Fatalf("returns = %v, want the ask returned as unusable rather than settled", reasons)
+	}
+}
+
 // routeOnceServer serves one routed ask, F1 at rh-1, settling answers as settled, failing every /answer post when
 // answerFails is set and every /return when returnFails is set. It records each return's reason, and each release's
 // as "release:<reason>".
