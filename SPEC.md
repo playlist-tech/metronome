@@ -6021,7 +6021,8 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   `recommendation_shown` `true`. It is offered only when the ask's workstream resolves `recommendation.mode` to
   `show`, and is refused, with the reason, and nothing is settled: under `off` or `record`; when the ask has no
   current recommendation, or the one it had is stale because its owner, the criteria or plan revision, or its
-  allowed choices changed since it was attached; when a given recommendation id is not the current one; for an
+  allowed choices changed since it was attached; when a given recommendation id is not the current one, or, with no
+  id given, when the recommendation current as the accept began is replaced before the ask settles; for an
   abstention; for anyone other than the ask's owner, or a run token; when the recommendation was not shown to the
   owner; and for an approval the owner could not give by hand, such as a plan or amend they proposed without a run
   token (the distinct-approver rule). One-action accept adds no authority: it cannot give an approval, choice or

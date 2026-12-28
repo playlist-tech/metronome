@@ -7,19 +7,24 @@ import (
 
 // AcceptRecommendation settles an open ask with its current recommendation unchanged, as the owner's own
 // decision, through the command that settles the ask by hand. expected, when set, is the recommendation id the
-// owner was shown; a different current recommendation is refused.
+// owner was shown; a different current recommendation is refused. Without it, the accept is pinned to the
+// recommendation current when the ask is first read, so one that replaces it before the ask settles is refused.
 func (e *Engine) AcceptRecommendation(ctx context.Context, actor, requestID, flagID, expected string) (Result, error) {
 	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
 		return Result{}, fail(CodeForbidden, "a run token cannot accept a recommendation; only the ask's owner can")
 	}
 	e.mu.Lock()
-	settle, err := e.acceptance(ctx, actor, requestID, flagID, expected)
+	settle, pinned, err := e.acceptance(ctx, actor, requestID, flagID, expected)
 	e.mu.Unlock()
 	if err != nil {
 		return Result{}, err
 	}
+	return e.settleAcceptance(ctx, actor, requestID, flagID, pinned, settle)
+}
+
+func (e *Engine) settleAcceptance(ctx context.Context, actor, requestID, flagID, pinned string, settle func(context.Context) (Result, error)) (Result, error) {
 	accepted := context.WithValue(ctx, recommendationResponseKey{}, recommendationResponseFor{
-		flagID: flagID, oneAction: true, expected: expected,
+		flagID: flagID, oneAction: true, expected: pinned,
 		RecommendationResponse: RecommendationResponse{Response: RecommendationAcceptedUnchanged},
 	})
 	res, err := settle(accepted)
@@ -28,21 +33,31 @@ func (e *Engine) AcceptRecommendation(ctx context.Context, actor, requestID, fla
 	}
 	if matchesCommandEvent(res.Events, actor, []string{EvFlagResolved}, func(payload flagResolved) bool {
 		return payload.FlagID == flagID && payload.RecommendationResponse == RecommendationAcceptedUnchanged &&
-			(expected == "" || payload.Recommendation == expected)
+			(pinned == "" || payload.Recommendation == pinned)
 	}) {
 		return res, nil
 	}
 	return Result{}, fail(CodeConflict, "request ID %s was used for a different command", requestID)
 }
 
-func (e *Engine) acceptance(ctx context.Context, actor, requestID, flagID, expected string) (func(context.Context) (Result, error), error) {
+// acceptance reads ask flagID and returns the command that settles it with its current recommendation, and the
+// recommendation id that command is pinned to.
+func (e *Engine) acceptance(ctx context.Context, actor, requestID, flagID, expected string) (func(context.Context) (Result, error), string, error) {
 	if _, retry := e.requestStart(requestID); retry {
 		return func(ctx context.Context) (Result, error) {
 			return e.execute(ctx, actor, requestID, func(*decider) error {
 				return fail(CodeConflict, "request ID %s was used for a different command", requestID)
 			})
-		}, nil
+		}, expected, nil
 	}
+	settle, err := e.acceptanceCommand(ctx, actor, requestID, flagID, expected)
+	if err != nil {
+		return nil, "", err
+	}
+	return settle, e.state.Flags[flagID].recommendation.ID, nil
+}
+
+func (e *Engine) acceptanceCommand(ctx context.Context, actor, requestID, flagID, expected string) (func(context.Context) (Result, error), error) {
 	s := e.state
 	f := s.Flags[flagID]
 	if f == nil {

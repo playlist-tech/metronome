@@ -255,3 +255,25 @@ func TestAcceptRecommendationRefusesARunToken(t *testing.T) {
 	_, err := h.eng.AcceptRecommendation(flow.WithRunGrant(ctx(), flow.RunGrant{RunID: "R1", Actor: "pat"}), "pat", "", flag, "")
 	wantCode(t, err, flow.CodeForbidden)
 }
+
+func TestAcceptRecommendationWithoutAnIDIsPinnedToTheRecommendationFirstRead(t *testing.T) {
+	h := newHarness(t, nil)
+	flag := h.failedDeploy()
+	h.shownAsk(flag, choiceOf(flow.DeployChoiceRevert))
+	_, err := flow.AcceptRecommendationAround(ctx(), h.eng, "pat", "accept-1", flag, "", func() {
+		h.ok(h.eng.AttachRecommendation(ctx(), "operator", "", flag, h.recommendation(flag, func(req *flow.RecommendationRequest) {
+			req.Choice, req.Reason = flow.DeployChoiceRevert, "a different reason"
+		})))
+		h.ok(h.renderReceipt(flag, flag+".r2", flow.RenderSurfaceInbox, "pat"))
+	})
+	if flow.CodeOf(err) != flow.CodeConflict || !strings.Contains(err.Error(), "is "+flag+".r2, not "+flag+".r1") {
+		t.Fatalf("err = %v", err)
+	}
+	if !h.flagOpen(flag) {
+		t.Fatal("the ask settled on a recommendation the owner did not accept")
+	}
+	h.ok(h.eng.AcceptRecommendation(ctx(), "pat", "accept-2", flag, ""))
+	if link, _ := h.acceptedLink(flag); link.Recommendation != flag+".r2" || link.RecommendationResponse != flow.RecommendationAcceptedUnchanged {
+		t.Fatalf("%+v", link)
+	}
+}

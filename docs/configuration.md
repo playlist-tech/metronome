@@ -1969,7 +1969,8 @@ answer) and `recommendation_shown` `true`. One-action accept is refused, with th
 - when the workstream's `recommendation.mode` is `off` or `record`;
 - when the ask has no current recommendation, or the one it had is stale: its owner, the criteria or plan revision,
   or its allowed choices changed since it was attached;
-- when the given recommendation id is not the current one;
+- when the given recommendation id is not the current one, or, with no id given, when the recommendation current
+  as the accept began is replaced before the ask settles;
 - for an abstention, which has nothing to accept;
 - for anyone other than the ask's owner, and for a run token;
 - when the recommendation was not shown to the owner (no render receipt for them);
