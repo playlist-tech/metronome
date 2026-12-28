@@ -345,28 +345,77 @@ func TestRetryCreateFindsRejectionOmitFoldsIntoScope(t *testing.T) {
 	if _, ok := s.MetronomeHealth.Omitted[rejectionScope(w, "create_failed")]; !ok {
 		t.Fatal("omit did not fold the rejection under the ref scope", s.MetronomeHealth.Omitted)
 	}
+	// The folded entry is shared with every sibling of the ref and adopted seq, so it alone does not accept a retry.
 	p := &slicePublisher{state: s}
-	if refusal, code := p.retryRefusal(w, retryRecord(9, 1)); refusal != "" || code != "create_failed" {
+	if refusal, code := p.retryRefusal(w, retryRecord(9, 1)); !strings.HasPrefix(refusal, "folded: its only terminal create_failed record") || code != "" {
 		t.Fatal(refusal, code)
 	}
 }
 
-func TestRetryCreateAcceptsScopeFoldedRejection(t *testing.T) {
+func TestRetryCreateRefusesScopeFoldedRejection(t *testing.T) {
 	c, o := rejectedMirror(t, 1, false)
 	w := workFor(mirrorRecord(1, 1, "slice_created"))
 	scopeFoldRejection(t, o, w, false)
 	c.reject = false
 	_, notes, err := publishRound(t, c.az(), o, mirrorInput(retryRecord(2, 1)))
-	if err != nil || !strings.Contains(notes, "create retried after create_failed") {
+	if err != nil || !strings.Contains(notes, "create retry refused: slice is folded: its only terminal create_failed record is the ref-scoped entry") ||
+		!strings.Contains(notes, "reset the publisher's mirror") {
 		t.Fatal(err, notes)
 	}
 	s := mirrorState(t, o)
-	if c.m.posts != 2 || s.Slices[w.key()].ID == 0 || s.Slices[w.key()].RetriedFrom != "create_failed" {
-		t.Fatal(c.m.posts, s)
+	if c.m.posts != 1 || s.Slices[w.key()].ID != 0 || len(s.Pending) != 0 {
+		t.Fatal("a scope-folded record alone re-queued a create", c.m.posts, s)
 	}
-	if _, ok := s.MetronomeHealth.Omitted[rejectionScope(w, "create_failed")]; ok {
-		t.Fatal("scope-folded rejection survived the accepted retry", s.MetronomeHealth)
+	if i, ok := s.MetronomeHealth.Omitted[rejectionScope(w, "create_failed")]; !ok || i.Count != 1 || s.MetronomeHealth.IssuesOverflow != 1 {
+		t.Fatal("refused retry spent the scope-folded rejection", s.MetronomeHealth)
 	}
+}
+
+// One slice's rejection is folded into the ref-scoped entry; its sibling was never rejected and has no record at all.
+// Neither the single nor the bulk form may create a child for the sibling or spend the folded record, and the
+// rejected slice keeps its record and is refused as folded, not as never rejected.
+func TestRetryCreateScopeFoldedRejectionDoesNotAcceptUnrejectedSibling(t *testing.T) {
+	c, o := rejectedMirror(t, 2, false)
+	rejected, sibling := workFor(mirrorRecord(1, 1, "slice_created")), workFor(mirrorRecord(2, 2, "slice_created"))
+	if rejectionScope(rejected, "create_failed") != rejectionScope(sibling, "create_failed") {
+		t.Fatal("fixture slices do not share a rejection scope")
+	}
+	s := mirrorState(t, o)
+	s.clearIssue(sibling.key(), "")
+	if err := savePublishState(o.StateFile, s); err != nil {
+		t.Fatal(err)
+	}
+	scopeFoldRejection(t, o, rejected, false)
+	c.reject = false
+	unchanged := func(t *testing.T) {
+		t.Helper()
+		s := mirrorState(t, o)
+		if c.m.posts != 2 || len(s.Slices) != 0 || len(s.Pending) != 0 {
+			t.Fatal("a scope-folded record re-queued a create", c.m.posts, s.Slices, s.Pending)
+		}
+		if i, ok := s.MetronomeHealth.Omitted[rejectionScope(rejected, "create_failed")]; !ok || i.Count != 1 || s.MetronomeHealth.IssuesOverflow != 1 {
+			t.Fatal("the folded record was spent", s.MetronomeHealth)
+		}
+	}
+	_, notes, err := publishRound(t, c.az(), o, mirrorInput(retryRecord(3, 2)))
+	if err != nil || !strings.Contains(notes, "slice I3.2: create retry refused: slice is folded: its only terminal create_failed record") {
+		t.Fatal("never-rejected sibling was not refused", err, notes)
+	}
+	unchanged(t)
+	_, notes, err = publishRound(t, c.az(), o, mirrorInput(retryRecord(4, 1)))
+	if err != nil || !strings.Contains(notes, "slice I3.1: create retry refused: slice is folded") || strings.Contains(notes, "not rejected") {
+		t.Fatal("rejected slice lost its record or was misreported", err, notes)
+	}
+	unchanged(t)
+	first, second := retryRecord(5, 1), retryRecord(5, 2)
+	first.RetryBulk, first.RetryCode = true, "create_failed"
+	second.RetryBulk, second.RetryCode = true, "create_failed"
+	_, notes, err = publishRound(t, c.az(), o, mirrorInput(first, second))
+	if err != nil || !strings.Contains(notes, "create retry for create_failed: re-queued 0 []; refused 2 [I3.1: folded: its only terminal create_failed record") ||
+		!strings.Contains(notes, "; I3.2: folded: its only terminal create_failed record") {
+		t.Fatal("bulk form accepted a scope-folded record", err, notes)
+	}
+	unchanged(t)
 }
 
 func TestRetryCreateScopeFoldedStillRefusesPendingWork(t *testing.T) {
@@ -444,15 +493,17 @@ func TestRetryCreateOwnRecordLeavesSiblingScopeFoldedRejection(t *testing.T) {
 			if got := s.MetronomeHealth.IssuesOverflow; got != 1 {
 				t.Fatal("A's retry lowered the overflow count for B's record", got)
 			}
-			if _, notes, err := publishRound(t, c.az(), o, mirrorInput(retryRecord(4, 2))); err != nil || !strings.Contains(notes, "slice I3.2: create retried after create_failed") {
-				t.Fatal("B's own retry was refused after A's", err, notes)
+			// B's only record is the shared scope entry, which cannot show it was B's: B is refused as folded,
+			// not as never rejected, and the record stays.
+			if _, notes, err := publishRound(t, c.az(), o, mirrorInput(retryRecord(4, 2))); err != nil || !strings.Contains(notes, "slice I3.2: create retry refused: slice is folded") {
+				t.Fatal("B's scope-folded-only retry was not refused as folded", err, notes)
 			}
 			s = mirrorState(t, o)
-			if s.Slices[b.key()].ID == 0 || s.MetronomeHealth.IssuesOverflow != 0 {
+			if s.Slices[b.key()].ID != 0 || s.MetronomeHealth.IssuesOverflow != 1 {
 				t.Fatal(s.Slices[b.key()], s.MetronomeHealth)
 			}
-			if _, ok := s.MetronomeHealth.Omitted[rejectionScope(b, "create_failed")]; ok {
-				t.Fatal("B's accepted retry left its scope-folded rejection", s.MetronomeHealth)
+			if i, ok := s.MetronomeHealth.Omitted[rejectionScope(b, "create_failed")]; !ok || i.Count != 1 {
+				t.Fatal("B's refused retry spent its scope-folded rejection", s.MetronomeHealth)
 			}
 		})
 	}

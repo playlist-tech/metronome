@@ -15,7 +15,16 @@ var rejectedCreateCodes = []string{"create_failed", "create_config", "retry_exha
 // rejected create from a slice that was never meant to be created, so it does not guess from the operator's --code.
 const compactedRefusal = "unrecorded: its terminal create record was compacted away when the issue table overflowed; " +
 	"reset the publisher's mirror to rebuild it (the bulk form, metronome slice retry-creates --source NAME --code CODE, " +
-	"retries only slices whose rejection is still recorded)"
+	"retries only slices whose rejection is still recorded as their own)"
+
+// foldedRefusal is refused by the single and the bulk form alike for a slice whose only matching record is the
+// ref-scoped entry the overflowing issue table folds rejections into. That entry is keyed by ref, adopted seq and code
+// alone and is shared by every sibling, so it cannot tell this slice's rejected create from a sibling's; accepting it
+// could create a stray child for a slice that was never rejected and spend the record of the one that was.
+const foldedRefusal = "folded: its only terminal %s record is the ref-scoped entry it shares with its siblings since the issue " +
+	"table overflowed, which cannot tell its rejected create from a sibling's; reset the publisher's mirror to rebuild " +
+	"per-slice records (the bulk form, metronome slice retry-creates --source NAME --code CODE, retries only slices " +
+	"whose rejection is recorded as their own)"
 
 // bulkRetryGroup is what one bulk retry, named by the terminal code the operator gave, did in a round.
 type bulkRetryGroup struct {
@@ -38,6 +47,9 @@ func (b *bulkRetryReport) group(code string) *bulkRetryGroup {
 	return g
 }
 
+// rejectedCreateCode returns the terminal create code the slice carries as its own record, inline or as its
+// per-slice omitted entry. A ref-scoped entry is shared with the slice's siblings and is not the slice's own; see
+// foldedRejectionCode.
 func (s publishState) rejectedCreateCode(w sliceWork) string {
 	if s.MetronomeHealth == nil {
 		return ""
@@ -51,6 +63,15 @@ func (s publishState) rejectedCreateCode(w sliceWork) string {
 				return code
 			}
 		}
+	}
+	return ""
+}
+
+// foldedRejectionCode returns the terminal create code of a ref-scoped entry covering the slice's ref and adopted
+// seq, if any. The entry is shared by every sibling, so a match does not show that this slice was rejected.
+func (s publishState) foldedRejectionCode(w sliceWork) string {
+	if s.MetronomeHealth == nil {
+		return ""
 	}
 	for _, code := range rejectedCreateCodes {
 		if issue, ok := s.MetronomeHealth.Omitted[rejectionScope(w, code)]; ok && issue.Code == code && !issue.CreateHold {
@@ -74,39 +95,6 @@ func (s publishState) compactedAway() bool {
 		attributed += max(i.Count, 1)
 	}
 	return h.IssuesOverflow > attributed
-}
-
-// hasOwnRejection reports whether the slice carries an inline or per-slice record of the terminal code, the two
-// records clearRejection removes, as opposed to only a scope-folded one shared with its siblings.
-func (s publishState) hasOwnRejection(key, code string) bool {
-	h := s.MetronomeHealth
-	if h == nil {
-		return false
-	}
-	if slices.ContainsFunc(h.Issues, func(i mirrorIssue) bool { return i.Key == key && i.Code == code && !i.CreateHold }) {
-		return true
-	}
-	i, ok := h.Omitted[issueDigest(key)+"/"+code]
-	return ok && i.Code != "" && !i.CreateHold
-}
-
-func (s *publishState) clearScopedRejection(w sliceWork, code string) {
-	h := s.MetronomeHealth
-	if h == nil {
-		return
-	}
-	scope := rejectionScope(w, code)
-	i, ok := h.Omitted[scope]
-	if !ok || i.Code != code || i.CreateHold {
-		return
-	}
-	h.IssuesOverflow = max(0, h.IssuesOverflow-1)
-	if i.Count <= 1 {
-		delete(h.Omitted, scope)
-	} else {
-		i.Count--
-		h.Omitted[scope] = i
-	}
 }
 
 func (s publishState) createHeld(w sliceWork) bool {
@@ -150,6 +138,8 @@ func (p *slicePublisher) retryRefusal(w sliceWork, r flow.Transition) (string, s
 	switch {
 	case code == "" && p.state.createHeld(w):
 		return "held", ""
+	case code == "" && p.state.foldedRejectionCode(w) != "":
+		return fmt.Sprintf(foldedRefusal, p.state.foldedRejectionCode(w)), ""
 	case code == "" && p.state.compactedAway():
 		return compactedRefusal, ""
 	case code == "":
@@ -178,15 +168,10 @@ func (p *slicePublisher) retryCreate(w sliceWork, r flow.Transition) error {
 		return nil
 	}
 	key := w.key()
-	// The scope-folded record is shared by every sibling of this ref and adopted seq, so it is this slice's to
-	// consume only when the slice had no inline or per-slice record of its own for the accepted code, as in
-	// clearReservation; otherwise a sibling's folded rejection would be spent and its own retry later refused.
-	ownRecord := p.state.hasOwnRejection(key, code)
+	// Only the slice's own records are cleared: a ref-scoped record is shared with its siblings and never accepts a
+	// retry, so it stays for whichever sibling it belongs to.
 	for _, rejected := range rejectedCreateCodes {
 		p.state.clearRejection(key, rejected)
-	}
-	if !ownRecord {
-		p.state.clearScopedRejection(w, code)
 	}
 	created := r
 	created.Transition = flow.TransitionSliceCreated
