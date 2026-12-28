@@ -244,6 +244,7 @@ func (a *app) status(ctx context.Context, args []string) error {
 			writeEvidence(&text, value.CriteriaEvidence, c)
 		}
 		writeHistory(value.CriteriaMetadata)
+		writeDecisionOutcomes(&text, value.DecisionOutcomes)
 		var retired []string
 		for id := range value.RetiredCriteria {
 			retired = append(retired, id)
@@ -264,6 +265,14 @@ func (a *app) status(ctx context.Context, args []string) error {
 	}
 	_, err := fmt.Fprint(a.out, text.String())
 	return err
+}
+
+func writeDecisionOutcomes(text *strings.Builder, outcomes []flow.DecisionOutcome) {
+	if len(outcomes) == 0 {
+		fmt.Fprintln(text, "decision outcomes:\n  none recorded")
+		return
+	}
+	api.WriteDecisionOutcomesText(text, outcomes)
 }
 
 func writeCriterionRef(text *strings.Builder, refs []flow.CriterionRef, criterion string) {

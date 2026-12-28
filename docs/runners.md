@@ -136,6 +136,7 @@ metronome next --runner laptop --json
     "labels": []
   },
   "decisions": [],
+  "decision_outcomes": [],
   "history": {
     "reason": "",
     "rework": false,
@@ -196,6 +197,12 @@ metronome next --runner laptop --json
   or slice ID), to require an item to be done, and check that it appears in the issued brief's `item_dependencies`.
 - `decisions`: the approved question, answer, assumed answer, `answered_by` and `answered_at` for each decision.
   This list is fixed at slice claim; follow the answers like answered asks. Text briefs omit an empty list.
+- `decision_outcomes`: each decision Metronome recorded for the item (its plan approvals, amend approvals, plan
+  answer changes and release sign-off), as on `/v1/board`, with its `outcome` and the outcome `links` that name it.
+  Each link has its `kind` and its `source`, `host` for a link Metronome set and `hand` for one a person recorded
+  (with `by` and `reason`). A decision with no link reads `no recorded outcome`. Unlike `decisions`, it is read when
+  the brief is read. Text briefs print a `decision outcomes:` block, one line per decision, for example
+  `plan approval (ask F2, revision 3, resolution 9): outcome recorded: reopened (host-set)`, and omit an empty list.
 - `history`: a snapshot of why the slice is claimable, its rework status, previous run and recorded branch
   and PR, and answered asks. It is fixed at claim time, including when a claim is repeated with the same request ID.
 
@@ -508,6 +515,26 @@ with `{"kind":"rolled_back","decision":{"ask_id":"F7","revision":12,"resolution_
 confirmed MCP tool `record_outcome_link` (`metronome mcp --write`). A blank reason is refused, and run tokens cannot
 record a link. The link is stored marked `source: hand`, with your name as `by` and your `reason`, so a report can
 tell it from a link Metronome set; the decision then reads `outcome recorded`. A recorded link cannot be withdrawn.
+
+Each decision's outcome links, their kind and whether each was host-set or hand-recorded are shown on:
+
+- the board's item dialog, under **Decision outcomes** on its Plan and decisions tab, and on its Journey tab, under
+  the Plan stage for plan and amend approvals and answer changes and under the Release stage for a release sign-off
+  (see [the board contract](board-stages.md#decision-outcomes));
+- `metronome status ITEM`, as a `decision outcomes:` block with one line per decision, and `metronome status ITEM
+  --json`, as the item's `decision_outcomes`;
+- `metronome events`, as a `  decision on ITEM:` line under the event that recorded each decision;
+- the execution brief's `decision_outcomes` and its `decision outcomes:` text block.
+
+Each text line reads `KIND (ask ASK, revision N, resolution SEQ): OUTCOME`, where OUTCOME is `no recorded outcome`, or
+`outcome recorded:` followed by each link as `reopened (host-set)` or `rolled back (hand-recorded by NAME: REASON)`,
+separated by `; `. A decision with no link reads `no recorded outcome` on every surface, never that it held.
+
+```text
+decision outcomes:
+  - plan approval (ask F1, revision 1, resolution 6): outcome recorded: reopened (host-set); reversed (hand-recorded by pat: undone outside Metronome)
+  - plan approval (ask F2, revision 2, resolution 9): no recorded outcome
+```
 
 Run tokens cannot set the gate or send plans back. Both automatic and human plan approval establish
 `Item.PlanConfirmedTier` for `merge.auto_tiers`; send-back clears it and adoption leaves it false.

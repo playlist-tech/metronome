@@ -22,15 +22,16 @@ const (
 )
 
 type Brief struct {
-	Plan      *PlanningBrief  `json:"-"`
-	Release   *ReleaseBrief   `json:"-"`
-	Deploy    *DeployBrief    `json:"-"`
-	Refine    *RefineBrief    `json:"-"`
-	Claim     BriefClaim      `json:"claim"`
-	Slice     BriefSlice      `json:"slice"`
-	Item      BriefItem       `json:"item"`
-	History   BriefHistory    `json:"history"`
-	Decisions []BriefDecision `json:"decisions"`
+	Plan             *PlanningBrief         `json:"-"`
+	Release          *ReleaseBrief          `json:"-"`
+	Deploy           *DeployBrief           `json:"-"`
+	Refine           *RefineBrief           `json:"-"`
+	Claim            BriefClaim             `json:"claim"`
+	Slice            BriefSlice             `json:"slice"`
+	Item             BriefItem              `json:"item"`
+	History          BriefHistory           `json:"history"`
+	Decisions        []BriefDecision        `json:"decisions"`
+	DecisionOutcomes []flow.DecisionOutcome `json:"decision_outcomes"`
 }
 
 type BriefDecision struct {
@@ -57,6 +58,9 @@ func (b Brief) MarshalJSON() ([]byte, error) {
 	type executeBrief Brief
 	if b.Decisions == nil {
 		b.Decisions = []BriefDecision{}
+	}
+	if b.DecisionOutcomes == nil {
+		b.DecisionOutcomes = []flow.DecisionOutcome{}
 	}
 	return json.Marshal(executeBrief(b))
 }
@@ -281,9 +285,10 @@ func ExecutionBrief(c flow.Claim, sl flow.Slice, slices []flow.Slice, it flow.It
 		Claim: NewBriefClaim(c),
 		Slice: BriefSlice{Status: sl.Status, PushRepo: sl.PushRepo, CriteriaMetadata: sl.CriteriaMetadata.Clone(), PendingCriteriaSync: sl.PendingCriteriaSync, After: slicePrerequisites(sl, slices), Notes: sl.Notes, ID: sl.ID, Repo: sl.Repo, Title: sl.Title, Adopted: sl.Adopted, SourceIssue: SourceIssue(sl, slices, it), ItemDependencies: briefDependencies(sl.ItemDependencies),
 			Criteria: append([]string{}, sl.Criteria...), Approvers: append([]string{}, sl.Approvers...)},
-		Item:      makeBriefItem(it),
-		History:   newBriefHistory(history),
-		Decisions: decisions,
+		Item:             makeBriefItem(it),
+		History:          newBriefHistory(history),
+		Decisions:        decisions,
+		DecisionOutcomes: append([]flow.DecisionOutcome{}, it.DecisionOutcomes...),
 	}
 }
 

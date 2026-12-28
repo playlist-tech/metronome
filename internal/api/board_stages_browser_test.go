@@ -584,3 +584,53 @@ func TestBoardPageStagesFlowCycleTimeMediansEmpty(t *testing.T) {
 			!medians.querySelector('[data-cycle-covered], [data-cycle-median-total], [data-cycle-median-part]');
 	})()`)
 }
+
+func TestBoardPageStagesDecisionOutcomes(t *testing.T) {
+	boardBrowserPath(t)
+	eng, storage := boardEngine(t)
+	ok, ctx := boardRequireResult(t), t.Context()
+	tier := 1
+	slices := []flow.SliceSpec{{Title: "Change", Repo: "acme/app"}}
+	ok(eng.SyncBacklog(ctx, "pat", "", "default", []flow.BacklogItem{{Ref: "EX-1", Title: "Example work", Owner: "pat"}}))
+	ok(eng.StartPlan(ctx, "pat", "", "", "I1"))
+	ok(eng.ProposePlan(ctx, "pat", "", "I1", slices, "merger"))
+	ok(eng.ApprovePlan(ctx, "merger", "", "I1", &tier))
+	ok(eng.SendBackPlan(ctx, "pat", "", "I1", "Split the change"))
+	ok(eng.ProposePlan(ctx, "pat", "", "I1", slices, "merger"))
+	ok(eng.ApprovePlan(ctx, "merger", "", "I1", &tier))
+	var outcomes []flow.DecisionOutcome
+	eng.View(func(st *flow.State) { outcomes = st.ItemView("I1").DecisionOutcomes })
+	if len(outcomes) != 2 {
+		t.Fatalf("decision outcomes = %+v", outcomes)
+	}
+	first, second := outcomes[0].Decision, outcomes[1].Decision
+	ok(eng.RecordOutcomeLink(ctx, "pat", "", "I1", flow.OutcomeReversed, first, "Undone by hand"))
+	key := func(ref flow.DecisionRef) string {
+		return strconv.Quote(ref.AskID + ":" + strconv.FormatInt(ref.Revision, 10) + ":" + strconv.FormatInt(ref.ResolutionSeq, 10))
+	}
+	line := func(ref flow.DecisionRef, outcome string) string {
+		return strconv.Quote("Plan approval · ask " + ref.AskID + " · revision " + strconv.FormatInt(ref.Revision, 10) + " · resolution " + strconv.FormatInt(ref.ResolutionSeq, 10) + ": " + outcome)
+	}
+	shows := func(scope string) string {
+		return `(() => {
+			const linked = document.querySelector('` + scope + ` [data-decision-outcome=' + JSON.stringify(` + key(first) + `) + ']');
+			const unlinked = document.querySelector('` + scope + ` [data-decision-outcome=' + JSON.stringify(` + key(second) + `) + ']');
+			if (!linked || !unlinked) return false;
+			const links = [...linked.querySelectorAll('[data-outcome-link]')].map(node => [node.dataset.outcomeLink, node.dataset.outcomeSource, node.textContent].join('|'));
+			return linked.dataset.outcome === 'recorded' && linked.querySelector('p').textContent === ` + line(first, "outcome recorded") + ` &&
+				links.join() === 'reopened|host|Reopened · host-set,reversed|hand|Reversed · hand-recorded by pat: Undone by hand' &&
+				unlinked.dataset.outcome === 'none' && unlinked.textContent === ` + line(second, "no recorded outcome") + ` &&
+				!unlinked.querySelector('[data-outcome-link]');
+		})()`
+	}
+	svc := api.NewService()
+	svc.Ready(eng, storage)
+	page := openBoardBrowser(t, svc)
+	page.open("/items/I1?workstream=default")
+	page.waitFor(`Boolean(document.querySelector('[data-key="tab:plan"]'))`)
+	page.click(`[data-key="tab:plan"]`)
+	page.waitFor(shows(`[data-tab-panel="plan"]`))
+	page.click(`[data-key="tab:journey"]`)
+	page.waitFor(shows(`[data-journey-phase="plan"] [data-journey-decisions]`))
+	page.check(`document.querySelectorAll('[data-journey-decisions] [data-decision-outcome]').length === 2`)
+}

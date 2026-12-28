@@ -5662,6 +5662,24 @@ entry per decision the host recorded for the item (`kind`: `plan_approval`, `ame
 least one link names that decision, and `no recorded outcome` otherwise. A decision with no link never reads as
 having held. Both fields are omitted when empty.
 
+Every surface that reports decisions shows, for each recorded decision, its outcome links, each link's kind and
+whether it is host-set or hand-recorded, and `no recorded outcome` for a decision with no link:
+
+- the board's item dialog lists them under Decision outcomes on its Plan and decisions tab, and its Journey tab lists
+  them under the Plan stage (plan approvals, amend approvals and answer changes) or the Release stage (a release
+  sign-off), as pinned in [the board contract](docs/board-stages.md#decision-outcomes);
+- `metronome status ITEM` prints a `decision outcomes:` block, with `none recorded` for an item with none, and
+  `--json` carries the item's `decision_outcomes`;
+- `metronome events` prints a `  decision on ITEM:` line under the event whose `seq` is a decision's
+  `resolution_seq`, reading the outcomes from `/v1/board?archived=true`;
+- the execution brief (`next --json`, `run` and `GET /v1/runs/{id}/brief`) carries `decision_outcomes`, always present
+  and `[]` when empty, read when the brief is read, and its text form prints a `decision outcomes:` block.
+
+The text surfaces share one line per decision: `KIND (ask ASK, revision N, resolution SEQ): no recorded outcome`, or
+`... : outcome recorded: ` followed by the links in order, each as `KIND (host-set)` or `KIND (hand-recorded by NAME:
+REASON)`, joined by `; `. Kinds read `plan approval`, `amend approval`, `plan answers` and `release sign-off`, and
+link kinds `reopened`, `reversed`, `rolled back`, `reverted` and `fixed forward`.
+
 Links are recorded forward only. A log written before them replays to the same state with no links, and every
 decision in it reads `no recorded outcome`. The decisions themselves are derived from events already in the log.
 

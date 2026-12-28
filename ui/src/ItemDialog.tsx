@@ -12,6 +12,7 @@ import { eventLimit, eventPlacement, eventSentence, type BoardEvent } from './ev
 import { amendActions, mergeHoldText, nextStep, proposalText, shellArg } from './nextStep';
 import { BoardLink } from './Rail';
 import { Journey } from './Journey';
+import { DecisionOutcomeList } from './outcomes';
 import type { Selection } from './route';
 import { postAction, reportDenied, requestID, type SessionChecks } from './session';
 
@@ -169,7 +170,7 @@ function Details({ item, lookup, events, selection, actions, unavailable }: {
   const [showAllDetails, setShowAllDetails] = useState(false);
   const detailLines = (item.details ?? '').split('\n');
   const detailsCut = detailLines.length > 10 && !showAllDetails;
-  const hasPlan = !!item.proposal?.length || !!item.decisions?.length || !!amend || !!item.auto_approval || !!item.plan_approved_by || !!planRun || !!item.last_plan_run_id;
+  const hasPlan = !!item.proposal?.length || !!item.decisions?.length || !!item.decision_outcomes?.length || !!amend || !!item.auto_approval || !!item.plan_approved_by || !!planRun || !!item.last_plan_run_id;
   const planPending = (item.status === 'planning' && !!item.proposal?.length) || !!amend;
   const [tab, setTab] = useState<'overview' | 'plan' | 'slices' | 'journey' | 'activity'>(() => planPending || (!!item.auto_approval && canWithdraw) ? 'plan' : slices.length ? 'slices' : 'overview');
   const shownTab = tab === 'plan' && !hasPlan ? slices.length ? 'slices' : 'overview' : tab;
@@ -327,6 +328,7 @@ function Details({ item, lookup, events, selection, actions, unavailable }: {
       <Typography>Approved by {item.plan_approved_by}.</Typography>
       {canWithdraw && (actions ? sendBackForm : <pre><code>{sendBack}</code></pre>)}
     </Section>}
+    {!!item.decision_outcomes?.length && <Section title="Decision outcomes"><DecisionOutcomeList outcomes={item.decision_outcomes} /></Section>}
     {(planRun || item.last_plan_run_id) && <Section title="Planning run">{planRun ? <RunView run={planRun} state="planning" now={now} leaseSeconds={lookup.leaseSeconds} full /> :
       <Typography>Last run: {item.last_plan_run_id}</Typography>}</Section>}
 
