@@ -2,6 +2,8 @@ package ado
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -182,10 +184,72 @@ func TestRetryCreateBulkRequeuesNamedCodeOnly(t *testing.T) {
 		t.Fatal(err, notes)
 	}
 	s := mirrorState(t, o)
-	if !strings.Contains(notes, "create retry for create_failed: re-queued 1 [I3.1]; refused 1 [I3.2: terminal create_failed, not the named create_config]") {
-		t.Fatal(notes)
+	for _, want := range []string{
+		"create retry for create_failed: re-queued 1 [I3.1]; refused 0 []",
+		"create retry for create_config: re-queued 0 []; refused 1 [I3.2: terminal create_failed, not the named create_config]",
+	} {
+		if !strings.Contains(notes, want) {
+			t.Fatal("bulk report missing or mislabelled:", want, notes)
+		}
+	}
+	if got := s.Slices[workFor(first).key()].RetriedFrom; got != "create_failed" {
+		t.Fatal("publisher did not record the terminal code it acted on", got)
 	}
 	if s.Slices[workFor(first).key()].ID == 0 || !hasMirrorIssue(s, workFor(second).key(), "create_failed") || c.m.posts != 3 {
 		t.Fatal(c.m.posts, s)
+	}
+}
+
+func TestRetryCreateKeepsCreateRoute404HoldAndRecordsActedCode(t *testing.T) {
+	c, o := rejectedMirror(t, 1, false)
+	key := workFor(mirrorRecord(1, 1, "slice_created")).key()
+	c.reject = false
+	c.m.hold = 404
+	// The record carries no operator hint: the code the publisher acted on must still be recorded.
+	s := runMirror(t, c.m, o, retryRecord(2, 1))
+	if hasMirrorIssue(s, key, "create_failed") || s.rejectedCreate(workFor(retryRecord(2, 1))) {
+		t.Fatal("rejected-create issue survived an accepted retry", s.MetronomeHealth)
+	}
+	if !s.MetronomeHealth.HasPending || len(s.Pending) != 1 || !hasMirrorIssue(s, key, "create_config") {
+		t.Fatal("the re-queued create did not hit the shared create-route hold", s)
+	}
+	if issue, ok := createConfigIssue(s, key); !ok || !issue.CreateHold {
+		t.Fatal("a 404 on the retried create must be a hold, not a terminal rejection", issue, ok)
+	}
+	if got := s.Pending[key].RetriedFrom; got != "create_failed" {
+		t.Fatal("publisher did not record the terminal code it acted on", got)
+	}
+	r := retryRecord(3, 1)
+	r.RetryCode = "create_failed"
+	p := &slicePublisher{state: s}
+	if refusal, _ := p.retryRefusal(workFor(r), r); !strings.Contains(refusal, "held") {
+		t.Fatal("a held create must not accept another retry", refusal)
+	}
+}
+
+func TestRetryCreateBulkReportSurvivesErrorMidBatch(t *testing.T) {
+	c, o := rejectedMirror(t, 2, false)
+	c.reject = false
+	first, second := retryRecord(3, 1), retryRecord(4, 2)
+	first.RetryBulk, first.RetryCode = true, "create_failed"
+	second.RetryBulk, second.RetryCode = true, "create_failed"
+	az := c.az()
+	run := az.Run
+	dir := filepath.Dir(o.StateFile)
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	az.Run = func(ctx context.Context, args ...string) ([]byte, error) {
+		out, err := run(ctx, args...)
+		if slices.Contains(args, "workitems") && slices.Contains(args, "POST") {
+			// The state commit after the first re-queued slice cannot be written, so the round stops with an error.
+			_ = os.Chmod(dir, 0o500)
+		}
+		return out, err
+	}
+	_, notes, err := publishRound(t, az, o, mirrorInput(first, second))
+	if err == nil {
+		t.Fatal("the batch was expected to stop early", notes)
+	}
+	if !strings.Contains(notes, "create retry for create_failed: re-queued") {
+		t.Fatal("bulk report lost when the round stopped early", notes)
 	}
 }

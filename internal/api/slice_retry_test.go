@@ -186,3 +186,54 @@ func TestSliceCreateRetryAuthRefusals(t *testing.T) {
 		t.Fatal("refusal wrote events")
 	}
 }
+
+func TestSliceCreateRetryHTTPSuccessAndReplay(t *testing.T) {
+	storage := store.NewMemory()
+	eng, err := flow.NewEngine(t.Context(), operatedConfig(), storage, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, ctx := boardRequireResult(t), t.Context()
+	ok(eng.SyncBacklog(ctx, "pat", "", "default", []flow.BacklogItem{{Ref: "EX-1", Title: "Example work", Owner: "pat",
+		Slices: []flow.SliceSpec{{Title: "Example slice", Repo: "acme/app"}, {Title: "Docs", Repo: "acme/docs"}}}}))
+	ok(eng.StartPlan(ctx, "pat", "", "default", "I1"))
+	ok(eng.ApprovePlan(ctx, "pat", "", "I1", nil))
+	eng.View(func(s *flow.State) { s.Items["I1"].Source = "ado" })
+
+	service := api.NewService()
+	service.Ready(eng, storage)
+	server := httptest.NewServer(service)
+	defer server.Close()
+	client := api.Client{BaseURL: server.URL, HTTP: server.Client(), Actor: "pat"}
+
+	const path = "/v1/slices/I1.1/retry-create"
+	var original, replay flow.Result
+	if err := client.Post(ctx, path, "retry-create", api.SliceCreateRetryRequest{Reason: "ADO accepts it now", Code: "create_failed"}, &original); err != nil {
+		t.Fatal(err)
+	}
+	if len(original.Events) != 1 || original.Events[0].Type != flow.EvSliceCreateRetried || original.Events[0].Actor != "pat" {
+		t.Fatalf("events = %+v", original.Events)
+	}
+	var payload struct {
+		SliceIDs     []string `json:"slice_ids"`
+		PreviousCode string   `json:"previous_code"`
+		Reason       string   `json:"reason"`
+	}
+	if err := json.Unmarshal(original.Events[0].Data, &payload); err != nil || !reflect.DeepEqual(payload.SliceIDs, []string{"I1.1"}) || payload.PreviousCode != "create_failed" || payload.Reason != "ADO accepts it now" {
+		t.Fatal(payload, err)
+	}
+	seq := eng.LastSeq()
+	if err := client.Post(ctx, path, "retry-create", api.SliceCreateRetryRequest{Reason: "ADO accepts it now", Code: "create_failed"}, &replay); err != nil || !replay.Duplicate || eng.LastSeq() != seq {
+		t.Fatal("repeated request id was not a duplicate", err, replay)
+	}
+
+	client.Actor = "operator"
+	const bulk = "/v1/workstreams/default/sources/ado/retry-creates"
+	var fan flow.Result
+	if err := client.Post(ctx, bulk, "bulk", api.SliceCreatesRetryRequest{Reason: "ADO is back", Code: "create_failed"}, &fan); err != nil {
+		t.Fatal(err)
+	}
+	if len(fan.Events) != 1 || !strings.Contains(string(fan.Events[0].Data), `"slice_ids":["I1.1","I1.2"]`) {
+		t.Fatalf("bulk events = %+v", fan.Events)
+	}
+}

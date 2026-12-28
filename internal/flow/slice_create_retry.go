@@ -156,7 +156,8 @@ func (s *State) applySliceCreateRetried(e Event) error {
 }
 
 func (s *State) sliceCreateRetriedTransitions(e Event) ([]Transition, error) {
-	if err := s.applySliceCreateRetried(e); err != nil {
+	// Apply, not applySliceCreateRetried: Apply records seen, lastEvent and lastSeq, which publisher cursors depend on.
+	if err := s.Apply(e); err != nil {
 		return nil, err
 	}
 	var p sliceCreateRetried

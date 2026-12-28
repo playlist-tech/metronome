@@ -2905,7 +2905,10 @@ mirror state, so the publisher decides: it re-queues the create only when the sl
 rejected create (and, when `--code` names one, that code) with no child bound, pending work or create hold. Any
 other slice (pending, bound, held, `create_ambiguous`, retired, superseded or never rejected) is refused with a
 note naming its current state, and nothing is written for it. This fails closed: with no publisher, no readable
-publisher state, or a state the publisher cannot match, the event changes nothing.
+publisher state, or a state the publisher cannot match, the event changes nothing. `previous_code` is
+only the code the caller asserted with `--code` (empty when omitted), because the engine cannot read publisher
+state when the command runs; the code the publisher actually acted on is recorded by the publisher as the slice's
+`retried_from` in its own state and named in its note.
 
 On acceptance the publisher clears that slice's rejected-create issue and queues a fresh create with failure count
 0 and no create age, through the same path as any `slice_created`: the marker lookup runs before any POST and an

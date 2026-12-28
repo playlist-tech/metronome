@@ -170,6 +170,8 @@ func (az AZ) publishSlices(ctx context.Context, o PublishOptions, state publishS
 		}
 	}
 	p := &slicePublisher{az: az, ctx: ctx, o: o, state: state, durable: clonePublishState(state), types: workItemTypes{}, out: out, notes: notes, counts: map[string]int{}, failed: map[string]bool{}, rejectedLinks: map[string]bool{}, unlinkPaused: map[planScope]bool{}}
+	// Reported on every exit so an error partway through a batch does not drop what was already decided.
+	defer p.reportBulkRetry()
 	run := az.Run
 	if run == nil {
 		run = runAZ
@@ -503,7 +505,6 @@ func (az AZ) publishSlices(ctx context.Context, o PublishOptions, state publishS
 			return err
 		}
 	}
-	p.reportBulkRetry()
 	if err := p.linkReady(completing); err != nil {
 		return err
 	}
