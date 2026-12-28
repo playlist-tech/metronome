@@ -438,3 +438,28 @@ func TestRemovingARouterReturnsItsRoutedAsks(t *testing.T) {
 		t.Fatalf("ask still routed or return not recorded: %+v", f)
 	}
 }
+
+func TestWorkstreamViewReportsEffectiveRoutingAndSource(t *testing.T) {
+	h := routerHarness(t)
+	view := workstreamView(h.eng, "default")
+	if view.Routing.Mode != flow.RoutingOff || view.Sources["routing.mode"] != flow.SettingSourceBuiltIn {
+		t.Fatalf("built-in routing = %+v from %q", view.Routing, view.Sources["routing.mode"])
+	}
+	mode := flow.RoutingOn
+	h.ok(h.eng.SetWorkstreamRouting(ctx(), "owner", "", "default", flow.PartialRoutingSettings{Mode: &mode, Kinds: strs("decide")}))
+	view = workstreamView(h.eng, "default")
+	if view.Routing.Mode != flow.RoutingOn || len(view.Routing.Kinds) != 1 || view.Routing.Kinds[0] != "decide" ||
+		view.Sources["routing.mode"] != flow.SettingSourceWorkstream || view.Sources["routing.kinds"] != flow.SettingSourceWorkstream {
+		t.Fatalf("own routing = %+v from %q/%q", view.Routing, view.Sources["routing.mode"], view.Sources["routing.kinds"])
+	}
+	encoded, err := json.Marshal(view)
+	if err != nil || !strings.Contains(string(encoded), `"routing":{"mode":"on","kinds":["decide"]`) {
+		t.Fatalf("view json = %s, %v", encoded, err)
+	}
+	inherited := newHarness(t, func(cfg *flow.Config) {
+		cfg.WorkstreamDefaults.Routing = flow.PartialRoutingSettings{Mode: &mode}
+	})
+	if view := workstreamView(inherited.eng, "default"); view.Routing.Mode != flow.RoutingOn || view.Sources["routing.mode"] != flow.SettingSourceDefaults {
+		t.Fatalf("inherited routing = %+v from %q", view.Routing, view.Sources["routing.mode"])
+	}
+}
