@@ -248,3 +248,29 @@ func TestAdvisorRefinementPartCarriesTheRecordedDecision(t *testing.T) {
 		t.Fatalf("refinement: %+v", refinement)
 	}
 }
+
+func TestAdvisorPRRefOfADroppedSliceWhosePRMergedIsMerged(t *testing.T) {
+	h := advisorHarness(t)
+	h.addAdvisor(nil)
+	h.backlog(1)
+	h.approvedItem("I1", 2)
+	id := h.claim("laptop").SliceID
+	h.toReview(id)
+	h.ok(h.eng.DropSlice(ctx(), "pat", "", id, "Refile"))
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Refile where?", "pat"))
+	dropped := h.onlyAsk()
+	if ref, ok := refFor(dropped, "pull_request"); !ok || ref.State != flow.AdvisorPRDropped {
+		t.Fatalf("dropped pull request ref: %+v (%v)", ref, ok)
+	}
+
+	// The dropped slice's PR merged on GitHub anyway: the ref reports it merged, not dropped.
+	sl := projected(h, id)
+	observation := flow.DroppedPRObservation{SliceID: id, Repo: sl.PR.Repo, Number: sl.PR.Number}
+	h.ok(h.eng.DroppedPRMerged(ctx(), "github", flow.DroppedPRMergedID(observation), observation))
+	for _, ask := range h.advisorBatch().Asks {
+		ref, ok := refFor(ask, "pull_request")
+		if !ok || ref.State != flow.AdvisorPRMerged || ref.HeadSHA != "sha-"+id {
+			t.Fatalf("ask %s pull request ref after the dropped PR merged: %+v (%v)", ask.FlagID, ref, ok)
+		}
+	}
+}

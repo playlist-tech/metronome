@@ -2017,8 +2017,10 @@ changes only when a field is removed or changes meaning. Each ask has:
   source`, or a feature flag run it waits for). `related` also lists the items of the workstream that depend on the
   ask's item (`relation` `depended_on_by`), and as `sibling` the item's other active slices for a slice ask (with
   `slice_id` and `slice_status`) and the workstream's items that share a dependency with the subject and are not
-  otherwise related to it. `refs`: the item reference, each slice's pull request (repository, number, head and
-  merge SHA, `state` `open`, `merged` or `dropped`, and `checks` `success`, `failure` or `pending` as last recorded
+  otherwise related to it; an item the subject already depends on, through its item's `after` or any active slice's
+  `after_items`, is never a sibling. `refs`: the item reference, each slice's pull request (repository, number, head
+  and merge SHA, `state` `open`, `merged` or `dropped`, where a dropped slice's PR that merged after the drop reads
+  `merged`, and `checks` `success`, `failure` or `pending` as last recorded
   for the head) and the deploy state.
 
 **Output.** Exactly one JSON object `{"recommendations":[...]}` on stdout, at most 1 MiB

@@ -16,7 +16,7 @@
   "asks": [
     {
       "flag_id": "F2",
-      "token": "v1.17c4069f1abd10efa11651d97e11f4aa",
+      "token": "v1.9bb9949e96409ecb195b908cf7f9a5fd",
       "delivery": 1,
       "kind": "answer",
       "subject": {
@@ -115,6 +115,13 @@
           "title": "item 3",
           "status": "executing",
           "relation": "depended_on_by"
+        },
+        {
+          "item_id": "I4",
+          "ref": "ACME-4",
+          "title": "item 4",
+          "status": "planning",
+          "relation": "depended_on_by"
         }
       ],
       "refs": [
@@ -139,7 +146,7 @@
     },
     {
       "flag_id": "F5",
-      "token": "v1.446f37914ddba5815997ddc6db780612",
+      "token": "v1.238cfcb64816fc44a591cd7cdb30e511",
       "delivery": 1,
       "kind": "answer",
       "subject": {
@@ -238,10 +245,10 @@
           "relation": "depends_on"
         },
         {
-          "item_id": "I3",
-          "ref": "ACME-3",
-          "title": "item 3",
-          "status": "executing",
+          "item_id": "I4",
+          "ref": "ACME-4",
+          "title": "item 4",
+          "status": "planning",
           "relation": "sibling"
         }
       ],
@@ -254,7 +261,7 @@
     },
     {
       "flag_id": "F6",
-      "token": "v1.07d7a817934a6940446c4fa4312b97f1",
+      "token": "v1.6aacc29ad58d407f9c1fea3406d2482b",
       "delivery": 1,
       "kind": "answer",
       "subject": {
@@ -393,6 +400,13 @@
           "title": "Export",
           "slice_status": "queued",
           "relation": "sibling"
+        },
+        {
+          "item_id": "I4",
+          "ref": "ACME-4",
+          "title": "item 4",
+          "status": "planning",
+          "relation": "sibling"
         }
       ],
       "refs": [
@@ -404,7 +418,7 @@
     },
     {
       "flag_id": "F8",
-      "token": "v1.8eaf2c4e3b91c42da6d3140790ea6261",
+      "token": "v1.7a0d70ada3792d30b5df4850d30ab24b",
       "delivery": 1,
       "kind": "answer",
       "subject": {
@@ -508,6 +522,13 @@
           "title": "item 2",
           "status": "executing",
           "relation": "depended_on_by"
+        },
+        {
+          "item_id": "I4",
+          "ref": "ACME-4",
+          "title": "item 4",
+          "status": "planning",
+          "relation": "sibling"
         }
       ],
       "refs": [
@@ -519,7 +540,7 @@
     },
     {
       "flag_id": "F9",
-      "token": "v1.9ea8cc2658107682b69edbbb1db1182e",
+      "token": "v1.7dab2d3fcec6610709496f724810add2",
       "delivery": 1,
       "kind": "approve",
       "subject": {
@@ -651,7 +672,29 @@
           ]
         }
       ],
-      "related": [],
+      "related": [
+        {
+          "item_id": "I1",
+          "ref": "ACME-1",
+          "title": "item 1",
+          "status": "deploying",
+          "relation": "depends_on"
+        },
+        {
+          "item_id": "I2",
+          "ref": "ACME-2",
+          "title": "item 2",
+          "status": "executing",
+          "relation": "sibling"
+        },
+        {
+          "item_id": "I3",
+          "ref": "ACME-3",
+          "title": "item 3",
+          "status": "executing",
+          "relation": "sibling"
+        }
+      ],
       "refs": [
         {
           "kind": "item",

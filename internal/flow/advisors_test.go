@@ -635,8 +635,10 @@ func goldenAdvisorHarness(t *testing.T) *harness {
 	for i := 3; i <= 5; i++ {
 		items = append(items, flow.BacklogItem{Ref: "ACME-" + strconv.Itoa(i), Title: "item " + strconv.Itoa(i), Owner: "pat", PredictedTier: intp(2)})
 	}
-	// I3 also depends on I1, so it is a sibling of I2, and I2's guide slice depends on I3.
+	// I3 and I4 also depend on I1. I2's guide slice depends on I3, so I3 is a dependency of I2 and not its sibling;
+	// I4 shares I1 with I2 and depends on nothing else of it, so it is I2's sibling.
 	items[2].After = []string{"ACME-1"}
+	items[3].After = []string{"ACME-1"}
 	h.intake(items...)
 	return h
 }
@@ -762,15 +764,24 @@ func TestAdvisorGoldenSchema(t *testing.T) {
 	if related := byFlag["F12"].Related; len(related) != 1 || related[0].ItemID != "" || related[0].Ref != "ACME-404" || related[0].Reason != "not in Metronome" {
 		t.Fatalf("unresolved related: %+v", related)
 	}
-	// I2 and I3 depend on I1; I3 shares I1 with I2, and the guide slice's sibling is the export slice. I3, which the
-	// guide slice already depends on, is not listed again as its sibling.
-	if related := relatedAs(byFlag["F2"], flow.AdvisorRelationDependedOnBy); len(related) != 2 || related[0].ItemID != "I2" || related[1].ItemID != "I3" {
+	// I2, I3 and I4 depend on I1; I4 shares I1 with I2, and the guide slice's sibling is the export slice. I3, which
+	// I2's guide slice already depends on, is listed as a dependency of the item ask and the slice ask and never also
+	// as a sibling of either.
+	if related := relatedAs(byFlag["F2"], flow.AdvisorRelationDependedOnBy); len(related) != 3 || related[0].ItemID != "I2" || related[1].ItemID != "I3" || related[2].ItemID != "I4" {
 		t.Fatalf("depended on by: %+v", related)
 	}
-	if related := relatedAs(byFlag["F5"], flow.AdvisorRelationSibling); len(related) != 1 || related[0].ItemID != "I3" || related[0].SliceID != "" {
+	if related := relatedAs(byFlag["F5"], flow.AdvisorRelationSibling); len(related) != 1 || related[0].ItemID != "I4" || related[0].SliceID != "" {
 		t.Fatalf("item siblings: %+v", related)
 	}
-	if related := relatedAs(byFlag["F6"], flow.AdvisorRelationSibling); len(related) != 1 || related[0].SliceID != "I2.1" || related[0].SliceStatus != flow.SliceQueued {
+	for _, flag := range []string{"F5", "F6"} {
+		for _, related := range relatedAs(byFlag[flag], flow.AdvisorRelationSibling) {
+			if related.ItemID == "I3" && related.SliceID == "" {
+				t.Fatalf("ask %s lists I3, which its item already depends on, as a sibling: %+v", flag, byFlag[flag].Related)
+			}
+		}
+	}
+	if related := relatedAs(byFlag["F6"], flow.AdvisorRelationSibling); len(related) != 2 || related[0].SliceID != "I2.1" || related[0].SliceStatus != flow.SliceQueued ||
+		related[1].ItemID != "I4" || related[1].SliceID != "" {
 		t.Fatalf("slice siblings: %+v", related)
 	}
 	// The amend ask also carries the plan as approved; the plan ask, which has no approved plan yet, does not.

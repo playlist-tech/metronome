@@ -828,6 +828,15 @@ func (s *State) advisorRelations(workstream string, it *Item, sl *Slice, deps []
 			shared[dep.ItemID] = true
 		}
 	}
+	// An item the subject already depends on, through the item's own after list or the after_items of any of its
+	// active slices, is never also listed as a sibling.
+	dependsOn := map[string]bool{}
+	for id := range shared {
+		dependsOn[id] = true
+	}
+	for _, id := range s.itemDependsOn(it) {
+		dependsOn[id] = true
+	}
 	var others []*Item
 	for _, other := range s.Items {
 		if other.ID != it.ID && other.Workstream == workstream {
@@ -843,7 +852,7 @@ func (s *State) advisorRelations(workstream string, it *Item, sl *Slice, deps []
 		case slices.Contains(on, it.ID):
 			entry.Relation = AdvisorRelationDependedOnBy
 			dependents = append(dependents, entry)
-		case !shared[other.ID] && slices.ContainsFunc(on, func(id string) bool { return shared[id] }):
+		case !dependsOn[other.ID] && slices.ContainsFunc(on, func(id string) bool { return shared[id] }):
 			entry.Relation = AdvisorRelationSibling
 			siblings = append(siblings, entry)
 		}
@@ -860,13 +869,14 @@ func (s *State) advisorRelations(workstream string, it *Item, sl *Slice, deps []
 }
 
 // advisorPRRef is the ref of a slice's pull request with its state and checks as Metronome last recorded them: merged
-// once a merge was recorded, dropped when the slice was dropped without one, otherwise open; checks success or
+// once a merge was recorded (including a merge observed after the slice was dropped), dropped when the slice was
+// dropped without one, otherwise open; checks success or
 // failure once recorded for the head, otherwise pending.
 func advisorPRRef(sl *Slice) AdvisorRef {
 	ref := AdvisorRef{Kind: "pull_request", Repo: sl.PR.Repo, Number: sl.PR.Number, HeadSHA: sl.PR.HeadSHA, MergeSHA: sl.PR.MergeCommit, State: AdvisorPROpen,
 		Checks: AdvisorChecksPending}
 	switch {
-	case sl.PR.MergeCommit != "" || !sl.PR.MergedAt.IsZero() || sl.Status == SliceMerged:
+	case sl.PR.MergeCommit != "" || !sl.PR.MergedAt.IsZero() || sl.Status == SliceMerged || advisorDroppedPRMerged(sl):
 		ref.State = AdvisorPRMerged
 	case sl.Status == SliceDropped:
 		ref.State = AdvisorPRDropped
@@ -878,6 +888,12 @@ func advisorPRRef(sl *Slice) AdvisorRef {
 		}
 	}
 	return ref
+}
+
+// advisorDroppedPRMerged reports whether a merge of the dropped slice's own pull request was recorded after the drop.
+func advisorDroppedPRMerged(sl *Slice) bool {
+	obs := sl.DroppedPRMerged
+	return obs != nil && obs.SliceID == sl.ID && obs.Repo == sl.PR.Repo && obs.Number == sl.PR.Number
 }
 
 // advisorPlanPart is the item's approved plan as it stands; it is missing while the item has no active slice.

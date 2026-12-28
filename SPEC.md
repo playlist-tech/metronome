@@ -6028,8 +6028,9 @@ exactly as before.
   the ask's workstream that depend on its item through their `after` or an active slice's `after_items`
   (`depended_on_by`), and as `sibling` the item's other active slices for a slice ask (with `slice_id` and
   `slice_status`) and the workstream's items that share a dependency with the subject and are not otherwise related
-  to it. A `pull_request` ref carries `state` (`merged` once a merge was recorded, `dropped` when its slice was
-  dropped without one, otherwise `open`) and `checks` (`success` or `failure` as last recorded for the head,
+  to it; an item the subject already depends on, through its item's `after` or any active slice's `after_items`, is
+  never a sibling. A `pull_request` ref carries `state` (`merged` once a merge was recorded, including a merge of a
+  dropped slice's PR observed after the drop, `dropped` when its slice was dropped without one, otherwise `open`) and `checks` (`success` or `failure` as last recorded for the head,
   otherwise `pending`) beside its head and merge SHA. All of these are optional fields within schema version 1, and
   the token covers them like every other field. A part over 8 KiB is cut, not emptied: it carries its first 8 KiB as `text` (for a
   data part, the start of its JSON encoding) with `truncated: true`, and the token covers the whole part, so an edit
