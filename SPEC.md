@@ -5569,8 +5569,9 @@ the earlier decision.
 A link has three parts. `kind` is one of `reopened`, `reversed`, `rolled_back`, `reverted` or `fixed_forward`.
 `source` is `host` for a link the host set, or `hand` for a link a person recorded. `decision` names the earlier
 decision: `ask_id`, the ask or flag it answered; `revision`, that ask's revision; and `resolution_seq`, the `seq`
-of the event that recorded the resolution. A link is an additive `outcome_link` field on the event that already
-records the cause, and no event type is added for it.
+of the event that recorded the resolution. A link the host sets is an additive `outcome_link` field on the event
+that already records the cause, and no event type is added for it. A hand-recorded link has no such event, so it is
+recorded by its own `outcome_link_recorded` event.
 
 The host sets these links:
 
@@ -5591,8 +5592,21 @@ the current flow a sign-off finishes the item, so a fix forward or revert finds 
 item's log already holds one before the failure it answers; otherwise those events carry no link.
 
 `rolled_back` has no automatic link: a rollout's rollback, and a reopen, reversal, revert or fix forward whose cause
-the host does not record, are left for a hand-recorded link (`source: hand`), which is not yet recorded by any
-command.
+the host does not record, are left for a hand-recorded link (`source: hand`).
+
+A person records one with `metronome outcome record ITEM --kind KIND --ask ASK --revision N --resolution-seq SEQ
+--reason TEXT`, `POST /v1/items/{id}/outcome-link` with `{"kind", "decision": {"ask_id", "revision",
+"resolution_seq"}, "reason"}`, or the confirmed MCP tool `record_outcome_link`. The reason is required: a blank
+reason is refused, as is a reason over 2000 characters or one holding a run credential. The decision must be one of
+the item's recorded decisions, named exactly as in its `decision_outcomes`, so a link never names a decision the host
+did not record. Only the item owner with an active workstream role or an instance operator may record one; a run
+token, a machine identity and anyone else are refused. The host never checks that the named outcome happened: the
+link records the person's claim, and says who made it and why.
+
+A hand-recorded link is stored with `source: hand`, never `host`, and carries `by`, the person who recorded it, and
+`reason`. Host-set links carry neither field. It is reported exactly like a host-set link: it appears in the item's
+`outcome_links`, and the decision it names reads `outcome recorded` with the link among its `links`. Recording a link
+changes nothing else about the item, and a link cannot be withdrawn.
 
 Items on `/v1/board` carry `outcome_links`, every link recorded on the item's events, and `decision_outcomes`, one
 entry per decision the host recorded for the item (`kind`: `plan_approval`, `amend_approval`, `plan_answers` or

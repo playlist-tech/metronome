@@ -443,6 +443,7 @@ func renameFieldClassification() map[string]string {
 			ReleaseReport.Ask ReleaseReport.Link ReleaseWait.Link
 			ReviewComment.Text ReviewComment.URL ReviewHold.Reason PromotionFailure.Reason ReviewReply.Note
 			ReviewReply.Reason Slice.Criteria[] Slice.DroppedReason Slice.Notes
+			OutcomeLink.Reason
 			ItemFinish.Reason ItemFinish.SignoffLink Item.FinishSignoffLink PlannedRelease.SignoffLink
 			Slice.Title SliceSpec.Criteria[] SliceSpec.Notes SliceSpec.Title
 			PartialReviewSettings.Command PartialReviewSettings.PRFooter PartialReviewSettings.ReplyFooter ReviewSettings.Command
@@ -467,7 +468,7 @@ func renameFieldClassification() map[string]string {
 			FeatureFlagRecord.Key FeatureFlagRecord.Project FeatureFlagRecord.State FeatureFlagRecord.Link
 		`,
 		"metadata": `
-			DecisionRef.AskID OutcomeLink.Kind OutcomeLink.Source RecordedDecision.Kind DecisionOutcome.Outcome
+			DecisionRef.AskID OutcomeLink.Kind OutcomeLink.Source OutcomeLink.By RecordedDecision.Kind DecisionOutcome.Outcome
 			AccessRequest.Addressees[] AccessRequest.DecidedBy AccessRequest.ID AccessRequest.Requester
 			Recommendation.By Recommendation.FlagID Recommendation.ID Recommendation.Replaces Recommendation.renderedTo[] PartialRecommendationSettings.Mode
 			slackAskOwner.shownRecommendation

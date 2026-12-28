@@ -322,6 +322,12 @@ type FixForwardRequest struct {
 	Reason string `json:"reason"`
 }
 
+type OutcomeLinkRequest struct {
+	Kind     flow.OutcomeKind `json:"kind"`
+	Decision flow.DecisionRef `json:"decision"`
+	Reason   string           `json:"reason"`
+}
+
 type DeployFixRequest struct {
 	Choice string `json:"choice,omitempty"`
 	Reason string `json:"reason"`
@@ -855,6 +861,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	}))
 	mux.HandleFunc("POST /v1/items/{id}/release-fix", command(func(r *http.Request, c call, req FixForwardRequest) (flow.Result, error) {
 		return eng.FixForward(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Reason)
+	}))
+	mux.HandleFunc("POST /v1/items/{id}/outcome-link", command(func(r *http.Request, c call, req OutcomeLinkRequest) (flow.Result, error) {
+		return eng.RecordOutcomeLink(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Kind, req.Decision, req.Reason)
 	}))
 	mux.HandleFunc("POST /v1/items/{id}/deploy-fix", command(func(r *http.Request, c call, req DeployFixRequest) (flow.Result, error) {
 		return eng.FixDeploy(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Choice, req.Reason)
