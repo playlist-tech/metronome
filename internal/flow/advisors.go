@@ -58,6 +58,17 @@ const (
 	maxAdvisorAdvanceBatch = MaxAdvisorBatch * MaxAdvisorConcurrency
 )
 
+const (
+	// MaxAdvisorAnsweredAsks is the most earlier answered asks an ask's answered_asks part carries. The newest
+	// answers are kept; when older ones are left out the part is marked truncated.
+	MaxAdvisorAnsweredAsks = 20
+	// MaxAdvisorRelated is the most depended_on_by entries, and separately the most sibling entries (sibling
+	// slices first, then sibling items), an ask's related list carries. The cap is per relation, so a long list of
+	// dependents never crowds out the siblings. Entries are kept in their stable order and the ask is marked
+	// related_truncated when any were left out. The subject's own dependencies are never capped.
+	MaxAdvisorRelated = 20
+)
+
 // AdvisorSpec is a stored advisor: a command the operator registered with kind advise, run off the ask path on
 // open asks raised for a person, whose printed recommendations the host attaches.
 type AdvisorSpec struct {
@@ -400,8 +411,9 @@ const (
 )
 
 // AdvisorPart is one labelled piece of an ask's context. Missing marks a part the ask has nothing for; Truncated
-// marks one cut to the part limit, which carries the start of its content as Text (for a data part, the start of
-// its JSON encoding).
+// marks one that does not carry all of its content: either it was cut to the part limit, and carries the start of
+// its content as Text (for a data part, the start of its JSON encoding), or it is a list capped to its entry limit,
+// and carries the entries kept as Data.
 type AdvisorPart struct {
 	ID        string          `json:"id"`
 	Label     string          `json:"label"`
@@ -467,7 +479,10 @@ type AdvisorAsk struct {
 	ProposalKind      string           `json:"proposal_kind,omitempty"`
 	Context           []AdvisorPart    `json:"context"`
 	Related           []AdvisorRelated `json:"related"`
-	Refs              []AdvisorRef     `json:"refs"`
+	// RelatedTruncated marks a related list from which depended_on_by or sibling entries were left out to fit
+	// MaxAdvisorRelated.
+	RelatedTruncated bool         `json:"related_truncated,omitempty"`
+	Refs             []AdvisorRef `json:"refs"`
 }
 
 // AdvisorReplyLimits are the bounds the host enforces on the reply, so a command can fit them instead of being
@@ -817,12 +832,82 @@ func compareItemIDs(a, b string) int {
 	return strings.Compare(a, b)
 }
 
+// advisorIndex holds what building an ask derives from the whole workstream: which items each item depends on,
+// which items depend on each item, and the answered asks on each item and its slices. It is built once per batch,
+// and once for the attach check, so building one ask does not walk the workstream or every flag; both build it from
+// the same state, so the batch and the attach check derive the same token for an ask.
+type advisorIndex struct {
+	// dependsOn maps an item of the workstream to the ids of the Metronome items it depends on.
+	dependsOn map[string][]string
+	// dependents maps an item id to the items of the workstream that depend on it, in compareItemIDs order.
+	dependents map[string][]string
+	// answered maps an item of the workstream to the asks on it or its slices that were closed with an answer,
+	// newest answer first.
+	answered map[string][]advisorAnswered
+}
+
+func (s *State) advisorIndex(workstream string) *advisorIndex {
+	idx := &advisorIndex{dependsOn: map[string][]string{}, dependents: map[string][]string{}, answered: map[string][]advisorAnswered{}}
+	var ids []string
+	for _, it := range s.Items {
+		if it.Workstream == workstream {
+			ids = append(ids, it.ID)
+		}
+	}
+	slices.SortFunc(ids, compareItemIDs)
+	for _, id := range ids {
+		on := s.itemDependsOn(s.Items[id])
+		idx.dependsOn[id] = on
+		for _, dep := range on {
+			idx.dependents[dep] = append(idx.dependents[dep], id)
+		}
+	}
+	for _, f := range s.Flags {
+		if !f.Closed || f.resolution != flagAnswered || f.AnsweredAt.IsZero() {
+			continue
+		}
+		var itemID string
+		switch f.Subject.Kind {
+		case SubjectItem:
+			itemID = f.Subject.ID
+		case SubjectSlice:
+			if sl := s.Slices[f.Subject.ID]; sl != nil {
+				itemID = sl.ItemID
+			}
+		}
+		if it := s.Items[itemID]; it == nil || it.Workstream != workstream {
+			continue
+		}
+		idx.answered[itemID] = append(idx.answered[itemID], advisorAnswered{FlagID: f.ID, Kind: f.Ask, Subject: f.Subject, Question: f.Question,
+			Answer: f.Answer, AnsweredAt: f.AnsweredAt})
+	}
+	for _, answered := range idx.answered {
+		slices.SortFunc(answered, func(a, b advisorAnswered) int {
+			if c := b.AnsweredAt.Compare(a.AnsweredAt); c != 0 {
+				return c
+			}
+			return compareItemIDs(b.FlagID, a.FlagID)
+		})
+	}
+	return idx
+}
+
+// itemDependsOn is what the index holds for an item of the workstream; for any other item it is derived.
+func (idx *advisorIndex) itemDependsOn(s *State, it *Item) []string {
+	if on, ok := idx.dependsOn[it.ID]; ok {
+		return on
+	}
+	return s.itemDependsOn(it)
+}
+
 // advisorRelations lists what relates to the ask's subject beyond its own dependencies: the items of the workstream
 // that depend on its item, for a slice ask the item's other active slices, and the items of the workstream that share
 // a dependency with the subject and are not already related to it. An item the subject's item depends on, through its
 // after list or the after_items of any of its active slices, is never a sibling. Only items of the ask's own
 // workstream are listed, as the batch carries no other workstream's items beyond the subject's own dependencies.
-func (s *State) advisorRelations(workstream string, it *Item, sl *Slice, deps []ItemDependency) []AdvisorRelated {
+// Each relation keeps at most MaxAdvisorRelated entries in its stable order (items by compareItemIDs, sibling slices
+// in plan order ahead of sibling items); truncated reports whether any entry was left out.
+func (s *State) advisorRelations(idx *advisorIndex, it *Item, sl *Slice, deps []ItemDependency) (related []AdvisorRelated, truncated bool) {
 	shared := map[string]bool{}
 	for _, dep := range deps {
 		if dep.ItemID != "" {
@@ -835,38 +920,50 @@ func (s *State) advisorRelations(workstream string, it *Item, sl *Slice, deps []
 	for id := range shared {
 		dependsOn[id] = true
 	}
-	for _, id := range s.itemDependsOn(it) {
+	for _, id := range idx.itemDependsOn(s, it) {
 		dependsOn[id] = true
 	}
-	var others []*Item
-	for _, other := range s.Items {
-		if other.ID != it.ID && other.Workstream == workstream {
-			others = append(others, other)
-		}
+	entry := func(id, relation string) AdvisorRelated {
+		other := s.Items[id]
+		return AdvisorRelated{ItemID: other.ID, Ref: other.Ref, Title: other.Title, Status: other.Status, Relation: relation}
 	}
-	slices.SortFunc(others, func(a, b *Item) int { return compareItemIDs(a.ID, b.ID) })
-	var dependents, siblings []AdvisorRelated
-	for _, other := range others {
-		on := s.itemDependsOn(other)
-		entry := AdvisorRelated{ItemID: other.ID, Ref: other.Ref, Title: other.Title, Status: other.Status}
-		switch {
-		case slices.Contains(on, it.ID):
-			entry.Relation = AdvisorRelationDependedOnBy
-			dependents = append(dependents, entry)
-		case !dependsOn[other.ID] && slices.ContainsFunc(on, func(id string) bool { return shared[id] }):
-			entry.Relation = AdvisorRelationSibling
-			siblings = append(siblings, entry)
+	dependent := map[string]bool{}
+	for _, id := range idx.dependents[it.ID] {
+		if id == it.ID {
+			continue
 		}
+		// Every dependent is excluded from the siblings, including one left out of the list by the cap.
+		dependent[id] = true
+		if len(related) == MaxAdvisorRelated {
+			truncated = true
+			continue
+		}
+		related = append(related, entry(id, AdvisorRelationDependedOnBy))
 	}
-	related := dependents
+	var siblings []AdvisorRelated
 	if sl != nil {
 		for _, id := range it.Slices {
 			if other := s.Slices[id]; other != nil && other.ID != sl.ID && other.Status != SliceDropped {
-				related = append(related, AdvisorRelated{ItemID: it.ID, SliceID: other.ID, Title: other.Title, SliceStatus: other.Status, Relation: AdvisorRelationSibling})
+				siblings = append(siblings, AdvisorRelated{ItemID: it.ID, SliceID: other.ID, Title: other.Title, SliceStatus: other.Status, Relation: AdvisorRelationSibling})
 			}
 		}
 	}
-	return append(related, siblings...)
+	sharing := map[string]bool{}
+	for id := range shared {
+		for _, other := range idx.dependents[id] {
+			if other != it.ID && !dependent[other] && !dependsOn[other] {
+				sharing[other] = true
+			}
+		}
+	}
+	ids := slices.SortedFunc(maps.Keys(sharing), compareItemIDs)
+	for _, id := range ids {
+		siblings = append(siblings, entry(id, AdvisorRelationSibling))
+	}
+	if len(siblings) > MaxAdvisorRelated {
+		siblings, truncated = siblings[:MaxAdvisorRelated], true
+	}
+	return append(related, siblings...), truncated
 }
 
 // advisorPRRef is the ref of a slice's pull request with its state and checks as Metronome last recorded them: merged
@@ -938,36 +1035,27 @@ func advisorRefinementPart(it *Item) AdvisorPart {
 		Evidence: r.Evidence, DecidedAt: r.DecidedAt, Accepted: r.AcceptedBy != "", AcceptedAt: r.AcceptedAt}, true)
 }
 
-// advisorAnsweredPart lists the asks on the item or its slices, other than f, that were closed with an answer, oldest
-// answer first.
-func (s *State) advisorAnsweredPart(f *Flag, it *Item) AdvisorPart {
+// advisorAnsweredPart lists the asks on the item or its slices, other than f, that were closed with an answer, newest
+// answer first. It keeps the newest MaxAdvisorAnsweredAsks; when older ones are left out the part is marked truncated
+// and the token digests the whole list, as it does for a part cut to the byte limit.
+func (s *State) advisorAnsweredPart(idx *advisorIndex, f *Flag, it *Item) AdvisorPart {
 	var answered []advisorAnswered
-	for _, other := range s.Flags {
-		if other.ID == f.ID || !other.Closed || other.resolution != flagAnswered || other.AnsweredAt.IsZero() {
-			continue
+	for _, other := range idx.answered[it.ID] {
+		if other.FlagID != f.ID {
+			answered = append(answered, other)
 		}
-		switch other.Subject.Kind {
-		case SubjectItem:
-			if other.Subject.ID != it.ID {
-				continue
-			}
-		case SubjectSlice:
-			if sl := s.Slices[other.Subject.ID]; sl == nil || sl.ItemID != it.ID {
-				continue
-			}
-		default:
-			continue
-		}
-		answered = append(answered, advisorAnswered{FlagID: other.ID, Kind: other.Ask, Subject: other.Subject, Question: other.Question, Answer: other.Answer,
-			AnsweredAt: other.AnsweredAt})
 	}
-	slices.SortFunc(answered, func(a, b advisorAnswered) int {
-		if c := a.AnsweredAt.Compare(b.AnsweredAt); c != 0 {
-			return c
-		}
-		return compareItemIDs(a.FlagID, b.FlagID)
-	})
-	return advisorDataPart(AdvisorPartAnswered, "Earlier answered asks on the item", answered, len(answered) > 0)
+	kept := answered
+	if len(kept) > MaxAdvisorAnsweredAsks {
+		kept = kept[:MaxAdvisorAnsweredAsks]
+	}
+	part := advisorDataPart(AdvisorPartAnswered, "Earlier answered asks on the item", kept, len(kept) > 0)
+	if len(kept) < len(answered) {
+		data, _ := json.Marshal(answered)
+		sum := sha256.Sum256(data)
+		part.full, part.Truncated = hex.EncodeToString(sum[:]), true
+	}
+	return part
 }
 
 // advisorRulesPart lists the workstream's shared rules that apply to the ask and were added at or before the ask was
@@ -1007,7 +1095,7 @@ func (s *State) advisorRulesPart(workstream string, f *Flag, it *Item, sl *Slice
 // recommendation even for a slice ask, so an ask whose advice went stale is always offered again. The recorded waits
 // it carries are those active at now: a wait stops being active at exactly its revisit time, so its expiry, like its
 // start, changes the token. The batch and the attach check both build the ask at their own now.
-func (s *State) advisorAsk(workstream string, f *Flag, now time.Time) AdvisorAsk {
+func (s *State) advisorAsk(idx *advisorIndex, workstream string, f *Flag, now time.Time) AdvisorAsk {
 	ask := AdvisorAsk{FlagID: f.ID, Kind: f.Ask, Subject: f.Subject, Question: f.Question, Owner: AdvisorOwnerID(workstream, f.Owner),
 		OwnerSeq: s.flagOwnerSeq[f.ID], RaisedSeq: f.raisedBasis.seq, RaisedAt: f.RaisedAt, Choices: []AdvisorChoice{},
 		Related: []AdvisorRelated{}, Refs: []AdvisorRef{}}
@@ -1079,11 +1167,12 @@ func (s *State) advisorAsk(workstream string, f *Flag, now time.Time) AdvisorAsk
 		if sl != nil {
 			deps = s.ItemDependencies(sl.ID)
 		}
-		ask.Context = append(ask.Context, advisorRefinementPart(it), s.advisorAnsweredPart(f, it))
+		ask.Context = append(ask.Context, advisorRefinementPart(it), s.advisorAnsweredPart(idx, f, it))
 		for _, dep := range deps {
 			ask.Related = append(ask.Related, s.advisorRelated(workstream, dep))
 		}
-		ask.Related = append(ask.Related, s.advisorRelations(workstream, it, sl, deps)...)
+		related, truncated := s.advisorRelations(idx, it, sl, deps)
+		ask.Related, ask.RelatedTruncated = append(ask.Related, related...), truncated
 		if it.Ref != "" {
 			ask.Refs = append(ask.Refs, AdvisorRef{Kind: "item", Ref: it.Ref})
 		}
@@ -1162,11 +1251,17 @@ func (e *Engine) AdvisorBatch(ctx context.Context, actor, workstream, name strin
 	})
 	recheck := stored.RecheckDuration()
 	marks := ws.advisorSent[name]
+	// The index is built once for the whole batch, so an ask, whether handed or skipped as already sent, costs no
+	// walk of the workstream or of every flag.
+	var idx *advisorIndex
+	if len(flags) > 0 {
+		idx = e.state.advisorIndex(workstream)
+	}
 	for _, f := range flags {
 		if len(batch.Asks) >= limit {
 			break
 		}
-		ask := e.state.advisorAsk(workstream, f, now)
+		ask := e.state.advisorAsk(idx, workstream, f, now)
 		mark, marked := marks[f.ID]
 		ask.Delivery = mark.deliveries[ask.Token] + 1
 		if marked && mark.token == ask.Token {
@@ -1320,7 +1415,7 @@ func (e *Engine) AttachAdvisorRecommendation(ctx context.Context, actor, request
 		if !d.s.advisorEligible(workstream, f, d.now) {
 			return fail(CodeConflict, "ask %s is no longer open for advice", f.ID)
 		}
-		if token := d.s.advisorAsk(workstream, f, d.now).Token; token != reply.Token {
+		if token := d.s.advisorAsk(d.s.advisorIndex(workstream), workstream, f, d.now).Token; token != reply.Token {
 			return fail(CodeConflict, "ask %s changed after the advisor was handed it; the reply is stale", f.ID)
 		}
 		req = reply.request(name)

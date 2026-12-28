@@ -698,8 +698,16 @@ func (h *harness) goldenAsks() {
 	h.ok(h.eng.ProposePlanForRun(amendToken(h, result), "planner", "", claim.RunID, "I5", amendPatch()))
 	// I6 depends on ACME-404, which is not in Metronome. Intake keeps such a ref only while the target is still in
 	// the source, so the item is written as an event, the way a replayed log carries it.
-	if _, err := h.store.Append(ctx(), []flow.Event{{ID: "golden-I6", Type: flow.EvItemAdded, At: h.clock.Now(), Actor: "pat",
-		Data: json.RawMessage(`{"item_id":"I6","ref":"ACME-6","title":"item 6","owner":"pat","predicted_tier":2,"rank":6,"after":["ACME-404"]}`)}}); err != nil {
+	events := []flow.Event{{ID: "golden-I6", Type: flow.EvItemAdded, At: h.clock.Now(), Actor: "pat",
+		Data: json.RawMessage(`{"item_id":"I6","ref":"ACME-6","title":"item 6","owner":"pat","predicted_tier":2,"rank":6,"after":["ACME-404"]}`)}}
+	// More items depend on I5 than an ask's related list carries, so I5's amend ask lists the first of them and is
+	// marked related_truncated. They are written the same way, as the Ready limit holds intake to fewer.
+	for i := 7; i < 7+flow.MaxAdvisorRelated+1; i++ {
+		n := strconv.Itoa(i)
+		events = append(events, flow.Event{ID: "golden-I" + n, Type: flow.EvItemAdded, At: h.clock.Now(), Actor: "pat",
+			Data: json.RawMessage(`{"item_id":"I` + n + `","ref":"ACME-` + n + `","title":"item ` + n + `","owner":"pat","predicted_tier":2,"rank":` + n + `,"after":["ACME-5"]}`)})
+	}
+	if _, err := h.store.Append(ctx(), events); err != nil {
 		h.t.Fatal(err)
 	}
 	h.eng = h.reload()
@@ -707,6 +715,11 @@ func (h *harness) goldenAsks() {
 	// An earlier ask on I1 was answered, so I1's open ask carries it.
 	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", item("I1"), flow.AskAnswer, "Which region first?", "pat"))
 	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", "F13", "eu-west"))
+	// I6 has more answered asks than the part carries, so its open ask carries the newest of them, marked truncated.
+	for i := range flow.MaxAdvisorAnsweredAsks + 1 {
+		h.ok(h.eng.RaiseFlag(ctx(), "pat", "", item("I6"), flow.AskAnswer, "Which vendor region "+strconv.Itoa(i+1)+"?", "pat"))
+		h.ok(h.eng.ResolveFlag(ctx(), "pat", "", "F"+strconv.Itoa(14+i), "region "+strconv.Itoa(i+1)))
+	}
 }
 
 func relatedAs(ask flow.AdvisorAsk, relation string) []flow.AdvisorRelated {

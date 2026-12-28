@@ -1988,7 +1988,8 @@ changes only when a field is removed or changes meaning. Each ask has:
   `wait`, `slice_wait` for a slice ask, `refinement`, `answered_asks`, `tier_policy` and `rules`),
   each with an `id`, a `label` and `text` or `data`, `missing: true` when the ask has nothing for it, or
   `truncated: true` when it was larger than 8 KiB, in which case it carries its first 8 KiB as `text` (for a data part, the start of its JSON
-  encoding, which is not itself valid JSON); the token covers the whole part, so an edit past the cut still offers
+  encoding, which is not itself valid JSON), or, for `answered_asks`, when it had more entries than it carries
+  (see below); the token covers the whole part, so an edit past the cut still offers
   the ask again. For a plan approval ask `proposal` holds the proposed slices; an amend approval ask has an
   `amendment` part instead (a different id, not just a different label), which holds the amendment (`affected` slice
   positions, changed decision answers as `changes`, replacement slices as `patch`, and the `reason` an earlier round
@@ -2004,7 +2005,9 @@ changes only when a field is removed or changes meaning. Each ask has:
   `rank_confirm_above`. `refinement` is the item's recorded refinement decision (outcome, reason, criteria, tier,
   evidence, `decided_at`, `accepted` and `accepted_at`). `answered_asks` lists the other asks on the item or its
   slices that were answered (`flag_id`, `kind`, `subject`, `question`, the choice or `answer` given and
-  `answered_at`), oldest first. `rules` lists the workstream's shared rules that apply to the ask and were added at
+  `answered_at`), newest first. It carries at most the newest 20; when older ones are left out it is marked
+  `truncated: true` and keeps the newest 20 as `data` (valid JSON, unlike a part cut to 8 KiB), and the token covers
+  the whole list. `rules` lists the workstream's shared rules that apply to the ask and were added at
   or before its `raised_seq`: each has an `id`, a `text` derived from its trigger (rules have no free text),
   its `trigger`, a `scope` (`workstream`, or `approver` for an approver-only rule, included only when its owner
   approves the ask's subject) and `granted_at`; a workstream with no such rule sends the part as `missing`.
@@ -2018,7 +2021,12 @@ changes only when a field is removed or changes meaning. Each ask has:
   ask's item (`relation` `depended_on_by`), and as `sibling` the item's other active slices for a slice ask (with
   `slice_id` and `slice_status`) and the workstream's items that share a dependency with the subject and are not
   otherwise related to it; an item the subject already depends on, through its item's `after` or any active slice's
-  `after_items`, is never a sibling. `refs`: the item reference, each slice's pull request (repository, number, head
+  `after_items`, is never a sibling. `depended_on_by` entries are capped at 20 in item-id order, and `sibling`
+  entries separately at 20 (sibling slices in plan order, then sibling items in item-id order); when either cap
+  leaves entries out the ask carries `related_truncated: true`, which the token covers. The `depends_on` entries are
+  never capped;
+- `related_truncated`, present and `true` only when `related` was capped as above;
+- `refs`: the item reference, each slice's pull request (repository, number, head
   and merge SHA, `state` `open`, `merged` or `dropped`, where a dropped slice's PR that merged after the drop reads
   `merged`, and `checks` `success`, `failure` or `pending` as last recorded
   for the head) and the deploy state.

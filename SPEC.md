@@ -6018,7 +6018,8 @@ exactly as before.
   and the refine and rank confirm-above tiers), `refinement` (the item's recorded refinement decision: outcome,
   reason, criteria, tier, evidence, when it was decided and whether it was accepted, naming no one),
   `answered_asks` (the other asks on the item or its slices that were answered: flag, kind, subject, question, the
-  choice or answer given and when, oldest answer first) and `rules`: the workstream's shared rules that apply to
+  choice or answer given and when, newest answer first; at most the newest 20 are carried, and when older ones are
+  left out the part is marked `truncated: true` and keeps the newest as `data`) and `rules`: the workstream's shared rules that apply to
   the ask and were added at or before its `raised_seq`, each with its `id`, a `text` describing it from its
   trigger, its `trigger`, its `scope` (`workstream` for a rule on every subject, `approver` for an approver-only
   rule, included only when its owner approves the ask's subject) and `granted_at` (when it was added). A rule has no
@@ -6029,7 +6030,9 @@ exactly as before.
   (`depended_on_by`), and as `sibling` the item's other active slices for a slice ask (with `slice_id` and
   `slice_status`) and the workstream's items that share a dependency with the subject and are not otherwise related
   to it; an item the subject already depends on, through its item's `after` or any active slice's `after_items`, is
-  never a sibling. A `pull_request` ref carries `state` (`merged` once a merge was recorded, including a merge of a
+  never a sibling. The `depended_on_by` entries and, separately, the `sibling` entries (sibling slices first, then
+  sibling items, each in a stable order) are capped at 20 each; when either cap leaves entries out, the ask carries
+  `related_truncated: true`. The subject's own `depends_on` entries are never capped. A `pull_request` ref carries `state` (`merged` once a merge was recorded, including a merge of a
   dropped slice's PR observed after the drop, `dropped` when its slice was dropped without one, otherwise `open`) and `checks` (`success` or `failure` as last recorded for the head,
   otherwise `pending`) beside its head and merge SHA. All of these are optional fields within schema version 1, and
   the token covers them like every other field. A part over 8 KiB is cut, not emptied: it carries its first 8 KiB as `text` (for a

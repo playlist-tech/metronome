@@ -2,7 +2,11 @@ package flow_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jystringfellow/metronome/internal/flow"
 )
@@ -273,4 +277,115 @@ func TestAdvisorPRRefOfADroppedSliceWhosePRMergedIsMerged(t *testing.T) {
 			t.Fatalf("ask %s pull request ref after the dropped PR merged: %+v (%v)", ask.FlagID, ref, ok)
 		}
 	}
+}
+
+type answeredEntry struct {
+	FlagID string `json:"flag_id"`
+}
+
+// An item with more answered asks than the cap carries the newest ones, newest first, and marks the part truncated;
+// the attach check derives the same token as the batch, so advice on the ask is not refused as stale.
+func TestAdvisorAnsweredAsksKeepTheNewestAndMarkTheCut(t *testing.T) {
+	h := advisorHarness(t)
+	h.addAdvisor(nil)
+	h.backlog(1)
+	item := flow.Subject{Kind: flow.SubjectItem, ID: "I1"}
+	total := flow.MaxAdvisorAnsweredAsks + 5
+	for i := 1; i <= total; i++ {
+		h.ok(h.eng.RaiseFlag(ctx(), "pat", "", item, flow.AskAnswer, fmt.Sprintf("Question %d?", i), "pat"))
+		h.clock.advance(time.Second)
+		h.ok(h.eng.ResolveFlag(ctx(), "pat", "", fmt.Sprintf("F%d", i), "yes"))
+	}
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", item, flow.AskAnswer, "Which database?", "pat"))
+	ask := h.onlyAsk()
+	part := advisorPart(t, ask, flow.AdvisorPartAnswered)
+	if !part.Truncated || part.Missing || part.Text != "" {
+		t.Fatalf("capped answered part: %+v", part)
+	}
+	var entries []answeredEntry
+	if err := json.Unmarshal(part.Data, &entries); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, entry := range entries {
+		ids = append(ids, entry.FlagID)
+	}
+	if len(ids) != flow.MaxAdvisorAnsweredAsks || ids[0] != fmt.Sprintf("F%d", total) || ids[len(ids)-1] != "F6" {
+		t.Fatalf("answered asks kept: %v", ids)
+	}
+	for i := 1; i <= 5; i++ {
+		if slices.Contains(ids, fmt.Sprintf("F%d", i)) {
+			t.Fatalf("an oldest answer F%d survived the cap: %v", i, ids)
+		}
+	}
+	h.ok(h.attachAdvice(ask, nil))
+}
+
+// A list of answered asks under the count cap whose encoding is over the part limit is still cut to the limit.
+func TestAdvisorAnsweredAsksOverThePartLimitAreCut(t *testing.T) {
+	h := advisorHarness(t)
+	h.addAdvisor(nil)
+	h.backlog(1)
+	item := flow.Subject{Kind: flow.SubjectItem, ID: "I1"}
+	for i := 1; i <= 3; i++ {
+		h.ok(h.eng.RaiseFlag(ctx(), "pat", "", item, flow.AskAnswer, strings.Repeat("Which export window applies? ", 120), "pat"))
+		h.ok(h.eng.ResolveFlag(ctx(), "pat", "", fmt.Sprintf("F%d", i), "nightly"))
+	}
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", item, flow.AskAnswer, "Which database?", "pat"))
+	ask := h.onlyAsk()
+	part := advisorPart(t, ask, flow.AdvisorPartAnswered)
+	if !part.Truncated || len(part.Data) != 0 || part.Text == "" || len(part.Text) > flow.MaxAdvisorPartBytes {
+		t.Fatalf("oversized answered part: truncated %v data %d text %d", part.Truncated, len(part.Data), len(part.Text))
+	}
+	h.ok(h.attachAdvice(ask, nil))
+}
+
+// A shared prerequisite with more dependents than the cap: the prerequisite's ask lists the first dependents in
+// stable order and a dependent's ask the first siblings, each marked related_truncated, and the attach check
+// derives the same token as the batch.
+func TestAdvisorRelatedListIsCappedInStableOrder(t *testing.T) {
+	h := advisorHarness(t)
+	h.addAdvisor(nil)
+	total := flow.MaxAdvisorRelated + 6
+	h.ok(h.eng.SetWorkstreamLimits(ctx(), "operator", "", flow.DefaultWorkstream, flow.PartialLimits{Ready: intp(total + 1)}))
+	items := []flow.BacklogItem{{Ref: "ACME-1", Title: "item 1", Owner: "pat", PredictedTier: intp(2)}}
+	for i := 2; i <= total+1; i++ {
+		items = append(items, flow.BacklogItem{Ref: fmt.Sprintf("ACME-%d", i), Title: fmt.Sprintf("item %d", i), Owner: "pat", PredictedTier: intp(2),
+			After: []string{"ACME-1"}})
+	}
+	h.intake(items...)
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which region first?", "pat"))
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I2"}, flow.AskAnswer, "Which format?", "pat"))
+	byFlag := map[string]flow.AdvisorAsk{}
+	for _, ask := range h.advisorBatch().Asks {
+		byFlag[ask.FlagID] = ask
+	}
+	want := func(from int) []string {
+		var ids []string
+		for i := from; len(ids) < flow.MaxAdvisorRelated; i++ {
+			ids = append(ids, fmt.Sprintf("I%d", i))
+		}
+		return ids
+	}
+	ids := func(related []flow.AdvisorRelated) []string {
+		var out []string
+		for _, r := range related {
+			out = append(out, r.ItemID)
+		}
+		return out
+	}
+	prereq := byFlag["F1"]
+	if got := ids(relatedAs(prereq, flow.AdvisorRelationDependedOnBy)); !prereq.RelatedTruncated || !slices.Equal(got, want(2)) || len(prereq.Related) != flow.MaxAdvisorRelated {
+		t.Fatalf("prerequisite related (truncated %v): %v", prereq.RelatedTruncated, got)
+	}
+	dependent := byFlag["F2"]
+	if got := ids(relatedAs(dependent, flow.AdvisorRelationSibling)); !dependent.RelatedTruncated || !slices.Equal(got, want(3)) {
+		t.Fatalf("dependent siblings (truncated %v): %v", dependent.RelatedTruncated, got)
+	}
+	// The subject's own dependency is never capped away.
+	if got := relatedAs(dependent, flow.AdvisorRelationDependsOn); len(got) != 1 || got[0].ItemID != "I1" {
+		t.Fatalf("dependent depends_on: %+v", got)
+	}
+	h.ok(h.attachAdvice(prereq, nil))
+	h.ok(h.attachAdvice(dependent, nil))
 }
