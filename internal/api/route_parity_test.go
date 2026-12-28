@@ -276,6 +276,7 @@ func routeParityTable() []routeParity {
 		mapped("POST /v1/flags", "ask", "ask_question"),
 		mapped("POST /v1/flags/{id}/resolve", "answer", "answer_ask"),
 		mapped("POST /v1/flags/{id}/recommendation", "recommend", "attach_recommendation"),
+		mapped("POST /v1/flags/{id}/accept-recommendation", "accept-recommendation", "accept_recommendation"),
 		notAnOperation("POST /v1/flags/{id}/recommendation/receipt", "the board records that it displayed an ask's advisory recommendation to the signed-in viewer"),
 		mapped("POST /v1/claims", "next", "next_work"),
 		mapped("POST /v1/runs/{id}/heartbeat", "report", "renew"),

@@ -232,6 +232,7 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `POST /v1/flags` | `metronome ask` | `ask_question` | mapped |  |
 | `POST /v1/flags/{id}/resolve` | `metronome answer` | `answer_ask` | mapped |  |
 | `POST /v1/flags/{id}/recommendation` | `metronome recommend` | `attach_recommendation` | mapped |  |
+| `POST /v1/flags/{id}/accept-recommendation` | `metronome accept-recommendation` | `accept_recommendation` | mapped |  |
 | `POST /v1/flags/{id}/recommendation/receipt` | none | none | page | not a person-facing operation: the board records that it displayed an ask's advisory recommendation to the signed-in viewer |
 | `POST /v1/claims` | `metronome next` | `next_work` | mapped |  |
 | `POST /v1/runs/{id}/heartbeat` | `metronome report` | `renew` | mapped |  |

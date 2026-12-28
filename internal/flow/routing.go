@@ -402,8 +402,8 @@ func (d *decider) linkRouting(p flagResolved) flagResolved {
 	return p
 }
 
-func routeToken(s *State, workstream string, f *Flag, now time.Time) string {
-	return s.advisorAsk(workstream, f, now).Token
+func routeToken(s *State, idx *advisorIndex, workstream string, f *Flag, now time.Time) string {
+	return s.advisorAsk(idx, workstream, f, now).Token
 }
 
 // RouteHandoffID is the id a handoff carries, bound to the ask's revision token.
@@ -496,8 +496,8 @@ type RouteBatch struct {
 	Expired        []RouteHandoffRef `json:"-"`
 }
 
-func (s *State) routeBrief(workstream string, f *Flag, policy RoutingSettings, handoff string, now time.Time) RouteBrief {
-	ask := s.advisorAsk(workstream, f, now)
+func (s *State) routeBrief(idx *advisorIndex, workstream string, f *Flag, policy RoutingSettings, handoff string, now time.Time) RouteBrief {
+	ask := s.advisorAsk(idx, workstream, f, now)
 	brief := RouteBrief{FlagID: f.ID, HandoffID: handoff, Kind: f.Ask, Question: f.Question, Options: []RouteOption{}, Evidence: []RouteEvidencePart{}}
 	for _, choice := range ask.Choices {
 		brief.Options = append(brief.Options, RouteOption{ID: choice.ID, Label: choice.Label})
@@ -574,16 +574,21 @@ func (e *Engine) RouteBatch(ctx context.Context, actor, workstream, name string,
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
+	// The index is built once for the whole batch, as the advisor batch does, so no ask walks the workstream again.
+	var idx *advisorIndex
+	if len(flags) > 0 {
+		idx = e.state.advisorIndex(workstream)
+	}
 	for _, f := range flags {
 		if len(batch.Asks) >= limit {
 			break
 		}
-		token := routeToken(e.state, workstream, f, now)
+		token := routeToken(e.state, idx, workstream, f, now)
 		if (f.Routed != nil && f.Routed.token == token) || f.returnedAt(token) {
 			continue
 		}
 		handoff := RouteHandoffID(workstream, name, f.ID, token)
-		batch.Asks = append(batch.Asks, e.state.routeBrief(workstream, f, policy, handoff, now))
+		batch.Asks = append(batch.Asks, e.state.routeBrief(idx, workstream, f, policy, handoff, now))
 		batch.Tokens = append(batch.Tokens, RouteHandoffRef{FlagID: f.ID, HandoffID: handoff, Token: token})
 	}
 	return batch, nil
@@ -613,9 +618,10 @@ func (e *Engine) HandOffRoute(ctx context.Context, actor, workstream, name strin
 		if len(refs) == 0 || len(refs) > MaxRouteBatch*MaxRouteConcurrency {
 			return fail(CodeInvalid, "hand off 1 to %d asks", MaxRouteBatch*MaxRouteConcurrency)
 		}
+		idx := d.s.advisorIndex(workstream)
 		for _, ref := range refs {
 			f := d.s.Flags[ref.FlagID]
-			if f == nil || !d.s.routeEligible(d.cfg, workstream, f, d.now) || routeToken(d.s, workstream, f, d.now) != ref.Token ||
+			if f == nil || !d.s.routeEligible(d.cfg, workstream, f, d.now) || routeToken(d.s, idx, workstream, f, d.now) != ref.Token ||
 				RouteHandoffID(workstream, name, f.ID, ref.Token) != ref.HandoffID {
 				out.Skipped = append(out.Skipped, ref.FlagID)
 				continue
@@ -738,7 +744,7 @@ func (e *Engine) AnswerRouted(ctx context.Context, actor, requestID, workstream,
 			return refuse(RouteRefusedExcluded)
 		case f.Routed == nil || f.Routed.HandoffID != ans.HandoffID || f.Routed.Router != name:
 			return refuse(RouteRefusedNotRouted)
-		case routeToken(d.s, workstream, f, d.now) != f.Routed.token:
+		case routeToken(d.s, d.s.advisorIndex(workstream), workstream, f, d.now) != f.Routed.token:
 			return refuse(RouteRefusedStale)
 		case policy.Mode != RoutingOn || !slices.Contains(policy.Answerers, ans.AnsweredBy) || d.s.effectiveAnswerer(f) != AnswererWorkstreamRole:
 			return refuse(RouteRefusedUnauthorized)

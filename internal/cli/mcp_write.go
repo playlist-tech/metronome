@@ -56,6 +56,11 @@ type answerAskInput struct {
 	RecommendationResponseReason string `json:"recommendation_response_reason,omitempty" jsonschema:"the person's optional reason for their recommendation_response, at most 2000 characters"`
 }
 
+type acceptRecommendationPin struct {
+	Flag           flow.Flag
+	Recommendation flow.AdvisoryRecommendation
+}
+
 type approvePlanInput struct {
 	ItemID    string                  `json:"item_id"`
 	Revision  *int64                  `json:"revision,omitempty"`
@@ -99,6 +104,8 @@ func (s *mcpSession) registerInboxWrites(server *mcp.Server) {
 	annotations := &mcp.ToolAnnotations{DestructiveHint: &destructive}
 	mcp.AddTool(server, &mcp.Tool{Name: "answer_ask", Description: "Answer an open ask in my_inbox after the person confirms. On a failed-deploy ask, choice picks run-again, fix-forward, revert, deploy-done or drop.", Annotations: annotations},
 		confirmedTool(s, "answer_ask", prepareAnswer, commitAnswer))
+	mcp.AddTool(server, &mcp.Tool{Name: "accept_recommendation", Description: "After the person confirms, settle an open ask addressed to them with the recommendation they were shown, unchanged, as their own decision. Offered only when the ask's workstream sets recommendation.mode to show; refused for a stale recommendation, an abstention, or an approval the person could not give by hand.", Annotations: annotations},
+		confirmedTool(s, "accept_recommendation", prepareAcceptRecommendation, commitAcceptRecommendation))
 	mcp.AddTool(server, &mcp.Tool{Name: "attach_recommendation", Description: "After the person confirms, attach an advisory recommendation to an open ask: exactly one of a choice the ask offers, a free-text answer or an abstention, with a reason and the advisor's name, bound to the ask's owner and current criteria (and plan) revision. It never answers the ask; the workstream's recommendation.mode must be record or show.", Annotations: annotations},
 		confirmedTool(s, "attach_recommendation", prepareRecommendation, commitRecommendation))
 	mcp.AddTool(server, &mcp.Tool{Name: "approve_plan", Description: "After the person confirms, approve a proposed plan at the displayed revision and tier or approve a pending patch at its exact amend revision.", Annotations: annotations},
@@ -239,6 +246,49 @@ func prepareAnswer(ctx context.Context, client api.Client, actor string, input a
 		message += fmt.Sprintf("\nAutomatically approved plan for %q (%s), revision %d, tier %d.%s", item.Title, item.ID, revision, item.ConfirmedTier, slices)
 	}
 	return confirmation[askPin]{pin: askPin{Flag: flag, Revision: revision, Choice: choice, Response: response}, message: message, edit: "answer", value: input.Answer}, nil
+}
+
+func prepareAcceptRecommendation(ctx context.Context, client api.Client, actor string, input inboxAskInput) (confirmation[acceptRecommendationPin], error) {
+	board, flag, err := boardAndFlag(ctx, client, actor, input.AskID)
+	if err != nil {
+		return confirmation[acceptRecommendationPin]{}, err
+	}
+	item := boardItem(board, flag.Subject.ID)
+	workstream := ""
+	switch {
+	case flag.Subject.Kind == flow.SubjectItem && item != nil:
+		workstream = item.Workstream
+	case flag.Subject.Kind == flow.SubjectSlice && inboxSlice(board, flag.Subject.ID) != nil:
+		workstream = inboxSlice(board, flag.Subject.ID).Workstream
+	}
+	index := slices.IndexFunc(board.Workstreams, func(stream flow.WorkstreamView) bool { return stream.Name == workstream })
+	if index < 0 {
+		return confirmation[acceptRecommendationPin]{}, &flow.Error{Code: flow.CodeConflict, Message: fmt.Sprintf("ask %s has no workstream, so it offers no one-action accept; answer it yourself", flag.ID)}
+	}
+	if mode := board.Workstreams[index].Recommendation.Mode; mode != flow.RecommendationShow {
+		return confirmation[acceptRecommendationPin]{}, &flow.Error{Code: flow.CodeConflict, Message: fmt.Sprintf("workstream %s has recommendation.mode %s, so ask %s offers no one-action accept; it is offered only when recommendation.mode is show, so answer the ask yourself", workstream, mode, flag.ID)}
+	}
+	rec := flag.AdvisoryRecommendation
+	if rec == nil {
+		return confirmation[acceptRecommendationPin]{}, &flow.Error{Code: flow.CodeConflict, Message: fmt.Sprintf("ask %s has no current recommendation to accept: none was attached, or the one attached is stale because the owner, the criteria or plan revision, or the allowed choices changed since it was attached; answer the ask yourself", flag.ID)}
+	}
+	if rec.Abstain {
+		return confirmation[acceptRecommendationPin]{}, &flow.Error{Code: flow.CodeConflict, Message: fmt.Sprintf("recommendation %s is an abstention, so there is nothing to accept; answer ask %s yourself", rec.ID, flag.ID)}
+	}
+	_, otherTools, _ := inboxTools(board, flag, item)
+	message := fmt.Sprintf("Accept recommendation %s on ask %s unchanged, as your own decision?\nQuestion: %q", rec.ID, flag.ID, inboxQuestion(flag, item, otherTools))
+	if rec.Choice != "" {
+		message += fmt.Sprintf("\nChoice: %s", rec.Choice)
+	} else {
+		message += fmt.Sprintf("\nAnswer: %q", rec.Answer)
+	}
+	message += fmt.Sprintf("\n%s", rec.Text)
+	return confirmation[acceptRecommendationPin]{pin: acceptRecommendationPin{Flag: flag, Recommendation: *rec}, message: message}, nil
+}
+
+func commitAcceptRecommendation(ctx context.Context, client api.Client, _ string, pin acceptRecommendationPin, _, nonce string) (any, error) {
+	return postInboxAction(ctx, client, "/v1/flags/"+url.PathEscape(pin.Flag.ID)+"/accept-recommendation", nonce,
+		api.AcceptRecommendationRequest{Recommendation: pin.Recommendation.ID}, "accepted")
 }
 
 func prepareApproval(ctx context.Context, client api.Client, actor string, input approvePlanInput) (confirmation[approvalPin], error) {

@@ -635,6 +635,10 @@ func goldenAdvisorHarness(t *testing.T) *harness {
 	for i := 3; i <= 5; i++ {
 		items = append(items, flow.BacklogItem{Ref: "ACME-" + strconv.Itoa(i), Title: "item " + strconv.Itoa(i), Owner: "pat", PredictedTier: intp(2)})
 	}
+	// I3 and I4 also depend on I1. I2's guide slice depends on I3, so I3 is a dependency of I2 and not its sibling;
+	// I4 shares I1 with I2 and depends on nothing else of it, so it is I2's sibling.
+	items[2].After = []string{"ACME-1"}
+	items[3].After = []string{"ACME-1"}
 	h.intake(items...)
 	return h
 }
@@ -662,6 +666,12 @@ func (h *harness) goldenAsks() {
 	h.ok(h.eng.SetIntentionalWait(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectSlice, ID: "I2.2"}, "Waiting for the style guide", h.clock.Now().Add(48*time.Hour)))
 	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", item("I2"), flow.AskAnswer, "Which database?", "pat"))
 	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectSlice, ID: "I2.2"}, flow.AskAnswer, "Which format should the guide show?", "pat"))
+	// Asks raised from here on carry the workstream's shared rules: one on every subject, and one limited to the
+	// subjects its owner approves. The asks above were raised before the rules were added and carry none.
+	h.ok(h.eng.AddRule(ruleAuth("owner"), "owner", "", "default", flow.RuleSpec{Trigger: flow.EvFlagRaised}))
+	h.ok(h.eng.ShareRule(ruleAuth("owner"), "owner", "", "default", "N1"))
+	h.ok(h.eng.AddRule(ruleAuth("pat"), "pat", "", "default", flow.RuleSpec{Trigger: flow.EvItemDone, ApproverOnly: true}))
+	h.ok(h.eng.ShareRule(ruleAuth("pat"), "pat", "", "default", "N2"))
 	// I3's criteria are longer than a part may be, so the criteria part is cut.
 	h.approvedItem("I3", 1)
 	var criteria []string
@@ -673,7 +683,8 @@ func (h *harness) goldenAsks() {
 	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", item("I3"), flow.AskAnswer, "Which compression?", "pat"))
 	// I4 has a plan approval ask.
 	h.ok(h.eng.StartPlan(ctx(), "pat", "", "", "I4"))
-	h.ok(h.eng.ProposePlan(ctx(), "planner", "", "I4", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}}}, ""))
+	h.ok(h.eng.ProposePlanWithDecisions(ctx(), "planner", "", "I4", []flow.SliceSpec{{Title: "slice 1", Repo: "acme/app", Approvers: []string{"rev"}, AfterItems: []string{"ACME-1"}}},
+		exampleDecisions(), ""))
 	// I5 has an amend approval ask: its plan was approved and a planner proposed an amendment.
 	h.ok(h.eng.StartPlan(ctx(), "planner", "", "", "I5"))
 	h.ok(h.eng.ProposePlanWithDecisions(ctx(), "planner", "", "I5", amendSpecs, exampleDecisions(), ""))
@@ -687,12 +698,38 @@ func (h *harness) goldenAsks() {
 	h.ok(h.eng.ProposePlanForRun(amendToken(h, result), "planner", "", claim.RunID, "I5", amendPatch()))
 	// I6 depends on ACME-404, which is not in Metronome. Intake keeps such a ref only while the target is still in
 	// the source, so the item is written as an event, the way a replayed log carries it.
-	if _, err := h.store.Append(ctx(), []flow.Event{{ID: "golden-I6", Type: flow.EvItemAdded, At: h.clock.Now(), Actor: "pat",
-		Data: json.RawMessage(`{"item_id":"I6","ref":"ACME-6","title":"item 6","owner":"pat","predicted_tier":2,"rank":6,"after":["ACME-404"]}`)}}); err != nil {
+	events := []flow.Event{{ID: "golden-I6", Type: flow.EvItemAdded, At: h.clock.Now(), Actor: "pat",
+		Data: json.RawMessage(`{"item_id":"I6","ref":"ACME-6","title":"item 6","owner":"pat","predicted_tier":2,"rank":6,"after":["ACME-404"]}`)}}
+	// More items depend on I5 than an ask's related list carries, so I5's amend ask lists the first of them and is
+	// marked related_truncated. They are written the same way, as the Ready limit holds intake to fewer.
+	for i := 7; i < 7+flow.MaxAdvisorRelated+1; i++ {
+		n := strconv.Itoa(i)
+		events = append(events, flow.Event{ID: "golden-I" + n, Type: flow.EvItemAdded, At: h.clock.Now(), Actor: "pat",
+			Data: json.RawMessage(`{"item_id":"I` + n + `","ref":"ACME-` + n + `","title":"item ` + n + `","owner":"pat","predicted_tier":2,"rank":` + n + `,"after":["ACME-5"]}`)})
+	}
+	if _, err := h.store.Append(ctx(), events); err != nil {
 		h.t.Fatal(err)
 	}
 	h.eng = h.reload()
 	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", item("I6"), flow.AskAnswer, "Which vendor?", "pat"))
+	// An earlier ask on I1 was answered, so I1's open ask carries it.
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", item("I1"), flow.AskAnswer, "Which region first?", "pat"))
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", "F13", "eu-west"))
+	// I6 has more answered asks than the part carries, so its open ask carries the newest of them, marked truncated.
+	for i := range flow.MaxAdvisorAnsweredAsks + 1 {
+		h.ok(h.eng.RaiseFlag(ctx(), "pat", "", item("I6"), flow.AskAnswer, "Which vendor region "+strconv.Itoa(i+1)+"?", "pat"))
+		h.ok(h.eng.ResolveFlag(ctx(), "pat", "", "F"+strconv.Itoa(14+i), "region "+strconv.Itoa(i+1)))
+	}
+}
+
+func relatedAs(ask flow.AdvisorAsk, relation string) []flow.AdvisorRelated {
+	var out []flow.AdvisorRelated
+	for _, related := range ask.Related {
+		if related.Relation == relation {
+			out = append(out, related)
+		}
+	}
+	return out
 }
 
 func TestAdvisorGoldenSchema(t *testing.T) {
@@ -731,18 +768,42 @@ func TestAdvisorGoldenSchema(t *testing.T) {
 	}
 	// A slice ask carries its item's dependencies and its slice's own after_items; an unresolved one keeps its ref
 	// and reason.
-	if related := byFlag["F6"].Related; len(related) != 2 || related[0].ItemID != "I1" || related[1].ItemID != "I3" || related[1].Ref != "ACME-3" {
+	if related := relatedAs(byFlag["F6"], flow.AdvisorRelationDependsOn); len(related) != 2 || related[0].ItemID != "I1" || related[1].ItemID != "I3" || related[1].Ref != "ACME-3" {
 		t.Fatalf("slice ask related: %+v", related)
 	}
-	if related := byFlag["F5"].Related; len(related) != 1 || related[0].ItemID != "I1" {
+	if related := relatedAs(byFlag["F5"], flow.AdvisorRelationDependsOn); len(related) != 1 || related[0].ItemID != "I1" {
 		t.Fatalf("item ask related: %+v", related)
 	}
 	if related := byFlag["F12"].Related; len(related) != 1 || related[0].ItemID != "" || related[0].Ref != "ACME-404" || related[0].Reason != "not in Metronome" {
 		t.Fatalf("unresolved related: %+v", related)
 	}
-	for flag, absent := range map[string]string{"F9": flow.AdvisorPartAmendment, "F11": flow.AdvisorPartProposal} {
+	// I2, I3 and I4 depend on I1; I4 shares I1 with I2, and the guide slice's sibling is the export slice. I3, which
+	// I2's guide slice already depends on, is listed as a dependency of the item ask and the slice ask and never also
+	// as a sibling of either.
+	if related := relatedAs(byFlag["F2"], flow.AdvisorRelationDependedOnBy); len(related) != 3 || related[0].ItemID != "I2" || related[1].ItemID != "I3" || related[2].ItemID != "I4" {
+		t.Fatalf("depended on by: %+v", related)
+	}
+	if related := relatedAs(byFlag["F5"], flow.AdvisorRelationSibling); len(related) != 1 || related[0].ItemID != "I4" || related[0].SliceID != "" {
+		t.Fatalf("item siblings: %+v", related)
+	}
+	for _, flag := range []string{"F5", "F6"} {
+		for _, related := range relatedAs(byFlag[flag], flow.AdvisorRelationSibling) {
+			if related.ItemID == "I3" && related.SliceID == "" {
+				t.Fatalf("ask %s lists I3, which its item already depends on, as a sibling: %+v", flag, byFlag[flag].Related)
+			}
+		}
+	}
+	if related := relatedAs(byFlag["F6"], flow.AdvisorRelationSibling); len(related) != 2 || related[0].SliceID != "I2.1" || related[0].SliceStatus != flow.SliceQueued ||
+		related[1].ItemID != "I4" || related[1].SliceID != "" {
+		t.Fatalf("slice siblings: %+v", related)
+	}
+	// The amend ask also carries the plan as approved; the plan ask, which has no approved plan yet, does not.
+	if plan := advisorPart(t, byFlag["F11"], flow.AdvisorPartPlan); plan.Missing || !strings.Contains(string(plan.Data), `"I5.1"`) || !strings.Contains(string(plan.Data), `"answer":"JSON"`) {
+		t.Fatalf("amend ask plan part: %+v", plan)
+	}
+	for flag, absent := range map[string]string{"F9": flow.AdvisorPartAmendment, "F11": flow.AdvisorPartProposal, "F2": flow.AdvisorPartPlan} {
 		for _, part := range byFlag[flag].Context {
-			if part.ID == absent {
+			if part.ID == absent || (flag == "F9" && part.ID == flow.AdvisorPartPlan) {
 				t.Fatalf("ask %s carries a %s part: %+v", flag, absent, part)
 			}
 		}

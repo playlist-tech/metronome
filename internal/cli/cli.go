@@ -309,6 +309,8 @@ People:
                                 revert adds one slice that reverts the item's merged pull requests
                                 --recommendation-response accepted_unchanged|edited|rejected [--response-reason TEXT]
                                 records your response to the recommendation you were shown (flags go before FLAG)
+  accept-recommendation [--recommendation ID] FLAG
+                                settle your ask with its shown recommendation unchanged, as your own decision; only in recommendation.mode show
   recommend FLAG --owner LOGIN --criteria-revision N [--proposal-revision N] (--choice CHOICE | --answer TEXT | --abstain [--missing-fact TEXT ...])
             --reason TEXT --advisor NAME [--run-ref REF] [--confidence 0..1] [--integrity-file PATH]
                                 attach an advisory recommendation to an open ask; it never decides the ask; see docs/configuration.md#advisory-recommendations
@@ -770,6 +772,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.answer(ctx, args)
 	case "recommend":
 		return a.recommend(ctx, args)
+	case "accept-recommendation":
+		return a.acceptRecommendation(ctx, args)
 	case "proposal":
 		return a.proposal(ctx, args)
 	case "settings":
@@ -2516,6 +2520,16 @@ func (a *app) answer(ctx context.Context, args []string) error {
 	return a.post(ctx, "/v1/flags/"+escapePathSegment(rest[0])+"/resolve", api.AnswerRequest{
 		Answer: rest[1], Choice: *choice, RecommendationResponse: *response, RecommendationResponseReason: *reason,
 	})
+}
+
+func (a *app) acceptRecommendation(ctx context.Context, args []string) error {
+	const usage = "usage: accept-recommendation [--recommendation ID] FLAG"
+	fs := newFlags("accept-recommendation")
+	recommendation := fs.String("recommendation", "", "the recommendation id you were shown; refused if the ask's current recommendation differs")
+	if err := parse(fs, args, 1); err != nil {
+		return usagef("%s", usage)
+	}
+	return a.post(ctx, "/v1/flags/"+escapePathSegment(fs.Arg(0))+"/accept-recommendation", api.AcceptRecommendationRequest{Recommendation: *recommendation})
 }
 
 func (a *app) recommend(ctx context.Context, args []string) error {
