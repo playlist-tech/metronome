@@ -9,7 +9,6 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -203,12 +202,7 @@ func (a *app) claimWork(ctx context.Context, stage, runner, slice, ws, item stri
 }
 
 func cleanSourceText(value string) string {
-	return strings.Map(func(r rune) rune {
-		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
-			return '�'
-		}
-		return r
-	}, strings.ReplaceAll(value, "\r\n", "\n"))
+	return api.CleanSourceText(value)
 }
 
 func sourceMetadata(value string) string {

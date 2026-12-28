@@ -3,7 +3,6 @@ package api
 import (
 	"fmt"
 	"strings"
-	"unicode"
 
 	"github.com/jystringfellow/metronome/internal/flow"
 )
@@ -42,24 +41,13 @@ func oneLine(text string) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
-// cleanOutcomeText replaces control and Unicode format characters, such as
-// bidi overrides, the way the brief cleans every other free-text field.
-func cleanOutcomeText(text string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return '\uFFFD'
-		}
-		return r
-	}, text)
-}
-
 func OutcomeLinkText(link flow.OutcomeLink) string {
 	text := OutcomeKindText(link.Kind) + " (" + OutcomeSourceText(link.Source)
 	if link.By != "" {
-		text += " by " + cleanOutcomeText(oneLine(link.By))
+		text += " by " + oneLine(CleanSourceText(link.By))
 	}
 	if link.Reason != "" {
-		text += ": " + cleanOutcomeText(oneLine(link.Reason))
+		text += ": " + oneLine(CleanSourceText(link.Reason))
 	}
 	return text + ")"
 }
