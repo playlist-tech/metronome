@@ -11,8 +11,11 @@ import (
 
 var rejectedCreateCodes = []string{"create_failed", "create_config", "retry_exhausted"}
 
+// compactedRefusal is refused by the single and the bulk form alike: with no record, the publisher cannot tell a
+// rejected create from a slice that was never meant to be created, so it does not guess from the operator's --code.
 const compactedRefusal = "unrecorded: its terminal create record was compacted away when the issue table overflowed; " +
-	"retry it with the bulk form (metronome slice retry-creates --source NAME --code CODE) or reset the publisher's mirror"
+	"reset the publisher's mirror to rebuild it (the bulk form, metronome slice retry-creates --source NAME --code CODE, " +
+	"retries only slices whose rejection is still recorded)"
 
 // bulkRetryGroup is what one bulk retry, named by the terminal code the operator gave, did in a round.
 type bulkRetryGroup struct {
@@ -133,8 +136,6 @@ func (p *slicePublisher) retryRefusal(w sliceWork, r flow.Transition) (string, s
 	switch {
 	case code == "" && p.state.createHeld(w):
 		return "held", ""
-	case code == "" && p.state.compactedAway() && r.RetryBulk && r.RetryCode != "":
-		return "", r.RetryCode
 	case code == "" && p.state.compactedAway():
 		return compactedRefusal, ""
 	case code == "":
@@ -176,7 +177,7 @@ func (p *slicePublisher) retryCreate(w sliceWork, r flow.Transition) error {
 		w = p.coalesce(w, current)
 	}
 	w = p.resetFailures(w)
-	// The publisher's own record of the terminal code it acted on, whatever the operator hinted at.
+	// The publisher's own record of the terminal code rejectedCreateCode found, whatever the operator hinted at.
 	w.RetriedFrom = code
 	p.state.Pending[key] = w
 	if group != nil {

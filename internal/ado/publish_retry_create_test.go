@@ -395,10 +395,14 @@ func TestRetryCreateRefusesCompactedAwayRejection(t *testing.T) {
 	bulk := retryRecord(3, 1)
 	bulk.RetryBulk, bulk.RetryCode = true, "create_failed"
 	_, notes, err = publishRound(t, c.az(), o, mirrorInput(bulk))
-	if err != nil || !strings.Contains(notes, "create retry for create_failed: re-queued 1 [I3.1]") {
-		t.Fatal("bulk form with a named code is the path forward for a compacted-away record", err, notes)
+	if err != nil || !strings.Contains(notes, "create retry for create_failed: re-queued 0 []; refused 1 [I3.1: unrecorded: its terminal create record was compacted away") ||
+		!strings.Contains(notes, "reset the publisher's mirror") {
+		t.Fatal("bulk form must refuse a compacted-away record too", err, notes)
 	}
-	if s := mirrorState(t, o); c.m.posts != 2 || s.Slices[w.key()].ID == 0 || s.Slices[w.key()].RetriedFrom != "create_failed" {
-		t.Fatal(c.m.posts, s)
+	if s := mirrorState(t, o); c.m.posts != 1 || s.Slices[w.key()].ID != 0 {
+		t.Fatal("bulk form created a slice with no recorded rejection", c.m.posts, s)
+	}
+	if _, ok := mirrorState(t, o).Pending[w.key()]; ok {
+		t.Fatal("bulk form queued a slice with no recorded rejection")
 	}
 }

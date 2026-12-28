@@ -1743,9 +1743,9 @@ folded into the ref-scoped entry for the slice's item once the table has overflo
 bound, held, `create_ambiguous`, retired, superseded or never rejected) is refused with a note naming its current
 state, and nothing is written for it. When the table overflowed past its scope limit and dropped records it no
 longer attributes, a slice with no record is refused as `unrecorded: its terminal create record was compacted away
-when the issue table overflowed`, and the note names the way forward: the bulk form, which re-queues such a slice
-under the code the operator names, or resetting the publisher's mirror. The marker lookup before any POST still
-guards against a second child. This fails closed: with no publisher, no readable
+when the issue table overflowed` by the single and the bulk form alike, because with no record the publisher cannot
+tell a rejected create from a slice that was never meant to be created. The note names the way forward: resetting
+the publisher's mirror; the bulk form still retries slices whose rejection is recorded, including scope-folded ones. This fails closed: with no publisher, no readable
 publisher state, or a state the publisher cannot match, the event changes nothing. `previous_code` is
 only the code the caller asserted with `--code` (empty when omitted), because the engine cannot read publisher
 state when the command runs; the code the publisher actually acted on is recorded by the publisher as the slice's
@@ -1765,8 +1765,9 @@ slice as pending in publisher health until its next create outcome.
 
 `metronome slice retry-creates --source NAME --code CODE --reason TEXT [--workstream W]` (operator only) is the
 bulk form for one source's publisher. It is never automatic. The engine fans the request out to the source's live
-slices, and the publisher re-queues those carrying the named code, and those whose record the issue table
-compacted away, and reports the ones it refused with their states in one note.
+slices, and the publisher re-queues those whose recorded rejection carries the named code (inline, omitted or
+scope-folded), refuses those whose record the issue table compacted away as `unrecorded`, and reports the ones it
+refused with their states in one note.
 
 Caps and held work do not increment failures.
 HTTP 401/407
