@@ -56,10 +56,12 @@ function AnswerAsk({ ask, owner }: { ask: Ask; owner: boolean }) {
   const [response, setResponse] = useState('');
   const [reason, setReason] = useState('');
   const path = `/v1/flags/${encodeURIComponent(ask.id)}/resolve`;
-  if (!owner || !ask.advisory_recommendation) return <ActionForm name={`answer:${ask.id}`} path={path} field="answer" label="Answer ask" />;
-  const args = response ? { recommendation_response: response, ...(reason.trim() ? { recommendation_response_reason: reason.trim() } : {}) } : undefined;
-  return <Box data-recommendation-response>
-    <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" mt={1}>
+  const respond = owner && !!ask.advisory_recommendation;
+  const args = respond && response ? { recommendation_response: response, ...(reason.trim() ? { recommendation_response_reason: reason.trim() } : {}) } : undefined;
+  // The wrapper and the ActionForm stay in place whether or not the response row shows, so a board refresh that
+  // adds or drops the recommendation does not remount the form and clear a half-typed answer.
+  return <Box data-answer-ask>
+    {respond && <Stack data-recommendation-response direction="row" gap={1} alignItems="center" flexWrap="wrap" mt={1}>
       <TextField select name="recommendation_response" label="Response to the recommendation" size="small" value={response}
         slotProps={{ select: { native: true }, inputLabel: { shrink: true } }} onChange={event => setResponse(event.target.value)}>
         <option value="">No response</option>
@@ -68,8 +70,8 @@ function AnswerAsk({ ask, owner }: { ask: Ask; owner: boolean }) {
       </TextField>
       {response && <TextField name="recommendation_response_reason" label="Reason (optional)" size="small" multiline value={reason}
         onChange={event => setReason(event.target.value)} />}
-    </Stack>
-    <ActionForm name={`answer:${ask.id}`} path={path} field="answer" label="Answer ask" args={args} unchanged={!!response}
+    </Stack>}
+    <ActionForm name={`answer:${ask.id}`} path={path} field="answer" label="Answer ask" args={args} unchanged={!!args}
       onSaved={() => { setResponse(''); setReason(''); }} />
   </Box>;
 }

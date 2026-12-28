@@ -269,6 +269,25 @@ func TestBoardPageOffersOneActionAcceptOnlyToTheAskOwnerInShowMode(t *testing.T)
 	b.page.check(`document.querySelector('[role="dialog"] select[name="recommendation_response"]')`)
 }
 
+func TestBoardPageKeepsAHalfTypedAnswerWhenTheRecommendationLineChanges(t *testing.T) {
+	boardBrowserPath(t)
+	b := newRecommendationBoard(t, flow.RecommendationShow)
+	b.open(b.flag+".r1", "answer:"+b.flag)
+	form := `form:has([data-action="answer:` + b.flag + `"]) `
+	answer := `document.querySelector('` + form + `input[name="answer"], ` + form + `textarea[name="answer"]:not([aria-hidden])')?.value`
+	response := `document.querySelector('[role="dialog"] [data-recommendation-response]')`
+	fillWorkstreamAction(b.page, "answer:"+b.flag, "answer", "CSV with a hea")
+	b.page.waitFor(answer + ` === 'CSV with a hea'`)
+
+	b.mode(flow.RecommendationRecord)
+	b.page.waitFor(`!` + response + ` && !document.querySelector('[role="dialog"] [data-advisory-recommendation]')`)
+	b.page.check(answer + ` === 'CSV with a hea'`)
+
+	b.mode(flow.RecommendationShow)
+	b.page.waitFor(response + ` && document.querySelector('[role="dialog"] [data-advisory-recommendation]')`)
+	b.page.check(answer + ` === 'CSV with a hea'`)
+}
+
 func TestBoardPageRefusesOneActionAccept(t *testing.T) {
 	boardBrowserPath(t)
 	for name, tc := range map[string]struct {
