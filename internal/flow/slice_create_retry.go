@@ -118,7 +118,7 @@ func (e *Engine) RetrySliceCreates(ctx context.Context, actor, requestID, workst
 	})
 	check.matchRetry = func(events []Event, actor string) bool {
 		return matchesCommandEvent(events, actor, []string{EvSliceCreateRetried}, func(p sliceCreateRetried) bool {
-			return p.Workstream == workstream && p.Source == source && p.Reason == reason
+			return p.Workstream == workstream && p.Source == source && p.PreviousCode == code && p.Reason == reason
 		})
 	}
 	return e.executeChecked(ctx, actor, requestID, check, func(d *decider) error {

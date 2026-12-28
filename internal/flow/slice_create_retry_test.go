@@ -160,6 +160,13 @@ func TestRetrySliceCreateReusedRequestIDWithDifferentCodeConflicts(t *testing.T)
 	if countEvents(h, flow.EvSliceCreateRetried) != 1 {
 		t.Fatal("a conflicting repeat appended an event")
 	}
+	h.eng.View(func(s *flow.State) { s.Items["I1"].Source = "src" })
+	h.ok(h.eng.RetrySliceCreates(ctx(), "operator", "bulk", "default", "src", "create_failed", "ADO is back"))
+	result, err := h.eng.RetrySliceCreates(ctx(), "operator", "bulk", "default", "src", "create_config", "ADO is back")
+	wantCode(t, err, flow.CodeConflict)
+	if result.Duplicate || countEvents(h, flow.EvSliceCreateRetried) != 2 {
+		t.Fatal("bulk repeat with a different code was not a conflict")
+	}
 }
 
 func retryTransition(t *testing.T, h *harness, sliceID string) flow.Transition {
