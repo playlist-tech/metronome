@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -55,6 +56,17 @@ const (
 	MaxAdvisorPartBytes    = 8192
 	MaxAdvisorTokenBytes   = 64
 	maxAdvisorAdvanceBatch = MaxAdvisorBatch * MaxAdvisorConcurrency
+)
+
+const (
+	// MaxAdvisorAnsweredAsks is the most earlier answered asks an ask's answered_asks part carries. The newest
+	// answers are kept; when older ones are left out the part is marked truncated.
+	MaxAdvisorAnsweredAsks = 20
+	// MaxAdvisorRelated is the most depended_on_by entries, and separately the most sibling entries (sibling
+	// slices first, then sibling items), an ask's related list carries. The cap is per relation, so a long list of
+	// dependents never crowds out the siblings. Entries are kept in their stable order and the ask is marked
+	// related_truncated when any were left out. The subject's own dependencies are never capped.
+	MaxAdvisorRelated = 20
 )
 
 // AdvisorSpec is a stored advisor: a command the operator registered with kind advise, run off the ask path on
@@ -363,6 +375,34 @@ const (
 	AdvisorPartAmendment = "amendment"
 )
 
+// The ids of the context parts that carry the item's approved plan, the workstream's tier policy, the item's recorded
+// refinement decision, earlier answered asks on the item and the shared rules that apply to the ask.
+const (
+	AdvisorPartPlan       = "plan"
+	AdvisorPartTierPolicy = "tier_policy"
+	AdvisorPartRefinement = "refinement"
+	AdvisorPartAnswered   = "answered_asks"
+	AdvisorPartRules      = "rules"
+)
+
+// The relation of a related item to the ask's subject.
+const (
+	AdvisorRelationDependsOn    = "depends_on"
+	AdvisorRelationDependedOnBy = "depended_on_by"
+	AdvisorRelationSibling      = "sibling"
+)
+
+// The state and checks of a pull request ref, as Metronome last recorded them.
+const (
+	AdvisorPRMerged  = "merged"
+	AdvisorPRDropped = "dropped"
+	AdvisorPROpen    = "open"
+
+	AdvisorChecksSuccess = "success"
+	AdvisorChecksFailure = "failure"
+	AdvisorChecksPending = "pending"
+)
+
 // The proposal_kind of an approval ask: whether it decides a proposed plan or an amendment to an approved plan. It is
 // a field of the ask itself, so it survives a cut of the proposal or amendment part.
 const (
@@ -371,8 +411,9 @@ const (
 )
 
 // AdvisorPart is one labelled piece of an ask's context. Missing marks a part the ask has nothing for; Truncated
-// marks one cut to the part limit, which carries the start of its content as Text (for a data part, the start of
-// its JSON encoding).
+// marks one that does not carry all of its content: either it was cut to the part limit, and carries the start of
+// its content as Text (for a data part, the start of its JSON encoding), or it is a list capped to its entry limit,
+// and carries the entries kept as Data.
 type AdvisorPart struct {
 	ID        string          `json:"id"`
 	Label     string          `json:"label"`
@@ -384,18 +425,23 @@ type AdvisorPart struct {
 	full string
 }
 
-// AdvisorRelated is one item the ask's subject depends on. Ref is the reference the dependency was declared with.
-// ItemID, Status and, for an item of the same workstream, Title are set when the reference resolves to a Metronome
-// item; an unresolved dependency has no ItemID and carries its Ref and the Reason it is unresolved. Reason also says
-// why a resolved dependency does not hold the subject back the usual way (dropped, left the source, in another
-// workstream, claimed in the source or held by a feature flag run).
+// AdvisorRelated is one item or slice related to the ask's subject, and Relation says how: an item the subject
+// depends on, an item of the workstream that depends on the subject's item, a sibling item that shares a dependency
+// with the subject, or for a slice ask another active slice of the same item. For a dependency, Ref is the reference
+// it was declared with; ItemID, Status and, for an item of the same workstream, Title are set when the reference
+// resolves to a Metronome item; an unresolved dependency has no ItemID and carries its Ref and the Reason it is
+// unresolved. Reason also says why a resolved dependency does not hold the subject back the usual way (dropped, left
+// the source, in another workstream, claimed in the source or held by a feature flag run). A sibling slice carries
+// SliceID and SliceStatus, with ItemID the item both slices belong to.
 type AdvisorRelated struct {
-	ItemID   string     `json:"item_id,omitempty"`
-	Ref      string     `json:"ref,omitempty"`
-	Title    string     `json:"title,omitempty"`
-	Status   ItemStatus `json:"status,omitempty"`
-	Reason   string     `json:"reason,omitempty"`
-	Relation string     `json:"relation"`
+	ItemID      string      `json:"item_id,omitempty"`
+	SliceID     string      `json:"slice_id,omitempty"`
+	Ref         string      `json:"ref,omitempty"`
+	Title       string      `json:"title,omitempty"`
+	Status      ItemStatus  `json:"status,omitempty"`
+	SliceStatus SliceStatus `json:"slice_status,omitempty"`
+	Reason      string      `json:"reason,omitempty"`
+	Relation    string      `json:"relation"`
 }
 
 type AdvisorRef struct {
@@ -406,6 +452,7 @@ type AdvisorRef struct {
 	HeadSHA  string `json:"head_sha,omitempty"`
 	MergeSHA string `json:"merge_sha,omitempty"`
 	State    string `json:"state,omitempty"`
+	Checks   string `json:"checks,omitempty"`
 	Line     string `json:"line,omitempty"`
 }
 
@@ -432,7 +479,10 @@ type AdvisorAsk struct {
 	ProposalKind      string           `json:"proposal_kind,omitempty"`
 	Context           []AdvisorPart    `json:"context"`
 	Related           []AdvisorRelated `json:"related"`
-	Refs              []AdvisorRef     `json:"refs"`
+	// RelatedTruncated marks a related list from which depended_on_by or sibling entries were left out to fit
+	// MaxAdvisorRelated.
+	RelatedTruncated bool         `json:"related_truncated,omitempty"`
+	Refs             []AdvisorRef `json:"refs"`
 }
 
 // AdvisorReplyLimits are the bounds the host enforces on the reply, so a command can fit them instead of being
@@ -554,13 +604,128 @@ type advisorItemPart struct {
 }
 
 type advisorSlicePart struct {
-	ID        string   `json:"id"`
-	Title     string   `json:"title"`
-	Repo      string   `json:"repo"`
-	Status    string   `json:"status"`
-	Criteria  []string `json:"criteria,omitempty"`
-	Approvers int      `json:"approvers"`
-	Notes     string   `json:"notes,omitempty"`
+	ID         string            `json:"id"`
+	Position   int               `json:"position,omitempty"`
+	Title      string            `json:"title"`
+	Repo       string            `json:"repo"`
+	Status     string            `json:"status"`
+	Criteria   []string          `json:"criteria,omitempty"`
+	Approvers  int               `json:"approvers"`
+	Notes      string            `json:"notes,omitempty"`
+	AfterItems []string          `json:"after_items,omitempty"`
+	Decisions  []advisorDecision `json:"decisions,omitempty"`
+}
+
+// advisorDecision is one plan decision: what the planner assumed and, once the plan was approved, the recorded
+// answer and when it was given. Affects lists the plan positions it applies to; an empty list applies to every slice.
+type advisorDecision struct {
+	Question   string    `json:"question"`
+	Options    []string  `json:"options,omitempty"`
+	Assumed    string    `json:"assumed"`
+	Answer     string    `json:"answer,omitempty"`
+	AnsweredAt time.Time `json:"answered_at,omitzero"`
+	Affects    []int     `json:"affects,omitempty"`
+}
+
+func decisionApplies(affects []int, position int) bool {
+	return len(affects) == 0 || slices.Contains(affects, position)
+}
+
+func advisorAnswers(answers []DecisionAnswer, position int) []advisorDecision {
+	var out []advisorDecision
+	for _, answer := range answers {
+		if position == 0 || decisionApplies(answer.Affects, position) {
+			out = append(out, advisorDecision{Question: answer.Question, Assumed: answer.Assumed, Answer: answer.Answer, AnsweredAt: answer.AnsweredAt,
+				Affects: answer.Affects})
+		}
+	}
+	return out
+}
+
+func advisorAssumed(decisions []PlanDecision, position int) []advisorDecision {
+	var out []advisorDecision
+	for _, decision := range decisions {
+		if decisionApplies(decision.Affects, position) {
+			out = append(out, advisorDecision{Question: decision.Question, Options: decision.Options, Assumed: decision.Assumed, Affects: decision.Affects})
+		}
+	}
+	return out
+}
+
+// advisorPlan is the item's approved plan as it stands: its active slices with their status, the confirmed tier and
+// the recorded decision answers.
+type advisorPlan struct {
+	ConfirmedTier int                `json:"confirmed_tier"`
+	Slices        []advisorPlanSlice `json:"slices"`
+	Decisions     []advisorDecision  `json:"decisions,omitempty"`
+}
+
+type advisorPlanSlice struct {
+	ID         string   `json:"id"`
+	Position   int      `json:"position"`
+	Title      string   `json:"title"`
+	Repo       string   `json:"repo"`
+	Status     string   `json:"status"`
+	AfterItems []string `json:"after_items,omitempty"`
+	Release    bool     `json:"release,omitempty"`
+}
+
+// advisorTierPolicy is the workstream's tier policy: when a plan needs a person to approve it, which tiers may
+// auto-merge, which tiers a release claim takes, and above which tier a refinement or a ranking needs confirming.
+type advisorTierPolicy struct {
+	PlanApproval       string `json:"plan_approval"`
+	PlanHumanFromTier  int    `json:"plan_human_from_tier,omitempty"`
+	AutoMergeTiers     []int  `json:"auto_merge_tiers"`
+	ReleaseClaimTiers  string `json:"release_claim_tiers"`
+	RefineConfirmAbove int    `json:"refine_confirm_above"`
+	RankConfirmAbove   int    `json:"rank_confirm_above"`
+}
+
+// advisorRefinement is the item's recorded refinement decision. People are not named; Accepted says whether it was
+// accepted.
+type advisorRefinement struct {
+	Outcome    string    `json:"outcome"`
+	Reason     string    `json:"reason,omitempty"`
+	Criteria   []string  `json:"criteria,omitempty"`
+	Tier       *int      `json:"tier,omitempty"`
+	Evidence   []string  `json:"evidence,omitempty"`
+	DecidedAt  time.Time `json:"decided_at"`
+	Accepted   bool      `json:"accepted"`
+	AcceptedAt time.Time `json:"accepted_at,omitzero"`
+}
+
+// advisorAnswered is an earlier ask on the same item or one of its slices that was answered: its question, the
+// choice or answer given and when.
+type advisorAnswered struct {
+	FlagID     string    `json:"flag_id"`
+	Kind       AskType   `json:"kind"`
+	Subject    Subject   `json:"subject"`
+	Question   string    `json:"question"`
+	Answer     string    `json:"answer"`
+	AnsweredAt time.Time `json:"answered_at"`
+}
+
+// advisorRule is one shared rule of the workstream that applies to the ask. Text describes the rule from its
+// trigger, Scope is workstream for a rule on every subject or approver for one limited to subjects its owner
+// approves, and GrantedAt is when it was added.
+type advisorRule struct {
+	ID        string    `json:"id"`
+	Text      string    `json:"text"`
+	Scope     string    `json:"scope"`
+	Trigger   string    `json:"trigger"`
+	GrantedAt time.Time `json:"granted_at"`
+}
+
+const (
+	AdvisorRuleScopeWorkstream = "workstream"
+	AdvisorRuleScopeApprover   = "approver"
+)
+
+var advisorRuleTexts = map[string]string{
+	EvItemDone:           "Notifies its owner when an item or its release is done",
+	EvPRReadyForReview:   "Notifies its owner when a pull request is ready for review or its rework is fixed",
+	EvPRChangesRequested: "Notifies its owner when a pull request has changes requested",
+	EvFlagRaised:         "Notifies its owner when an ask is raised",
 }
 
 type advisorSendBack struct {
@@ -571,13 +736,15 @@ type advisorSendBack struct {
 }
 
 type advisorProposalSlice struct {
-	Title     string   `json:"title"`
-	Repo      string   `json:"repo"`
-	Criteria  []string `json:"criteria"`
-	Approvers int      `json:"approvers"`
-	Notes     string   `json:"notes,omitempty"`
-	After     []int    `json:"after,omitempty"`
-	Release   bool     `json:"release,omitempty"`
+	Title            string            `json:"title"`
+	Repo             string            `json:"repo"`
+	Criteria         []string          `json:"criteria"`
+	Approvers        int               `json:"approvers"`
+	Notes            string            `json:"notes,omitempty"`
+	After            []int             `json:"after,omitempty"`
+	AfterItems       []string          `json:"after_items,omitempty"`
+	AssumedDecisions []advisorDecision `json:"assumed_decisions,omitempty"`
+	Release          bool              `json:"release,omitempty"`
 }
 
 // advisorAmendment is the amendment part of an amend approval ask: the slice positions the amendment replaces, the
@@ -589,11 +756,14 @@ type advisorAmendment struct {
 	Reason   string                 `json:"reason,omitempty"`
 }
 
-func advisorProposalSlices(specs []SliceSpec) []advisorProposalSlice {
+// advisorProposalSlices lists proposed slices with their cross-item dependencies and, by plan position, the assumed
+// decisions that apply to each.
+func advisorProposalSlices(specs []SliceSpec, decisions []PlanDecision) []advisorProposalSlice {
 	var planned []advisorProposalSlice
-	for _, spec := range specs {
+	for i, spec := range specs {
 		// Criteria is always an array, never null, so an adapter need not tell a missing list from an empty one.
-		planned = append(planned, advisorProposalSlice{Title: spec.Title, Repo: spec.Repo, Criteria: append([]string{}, spec.Criteria...), Approvers: len(spec.Approvers), Notes: spec.Notes, After: spec.After, Release: spec.Release})
+		planned = append(planned, advisorProposalSlice{Title: spec.Title, Repo: spec.Repo, Criteria: append([]string{}, spec.Criteria...), Approvers: len(spec.Approvers), Notes: spec.Notes, After: spec.After,
+			AfterItems: spec.AfterItems, AssumedDecisions: advisorAssumed(decisions, i+1), Release: spec.Release})
 	}
 	return planned
 }
@@ -622,7 +792,7 @@ func advisorWaitPart(id, label string, wait *IntentionalWait, now time.Time) Adv
 // advisorRelated is the batch entry for one dependency. A reason that names a person or another workstream is
 // replaced by a neutral one, as the batch carries no identities and no other workstream's names.
 func (s *State) advisorRelated(workstream string, dep ItemDependency) AdvisorRelated {
-	related := AdvisorRelated{ItemID: dep.ItemID, Ref: dep.Ref, Status: dep.Status, Reason: dep.Reason, Relation: "depends_on"}
+	related := AdvisorRelated{ItemID: dep.ItemID, Ref: dep.Ref, Status: dep.Status, Reason: dep.Reason, Relation: AdvisorRelationDependsOn}
 	other := s.Items[dep.ItemID]
 	switch {
 	case other == nil:
@@ -637,6 +807,287 @@ func (s *State) advisorRelated(workstream string, dep ItemDependency) AdvisorRel
 	return related
 }
 
+// itemDependsOn lists the ids of the Metronome items other depends on, through its own after list or the after_items
+// of any of its active slices.
+func (s *State) itemDependsOn(other *Item) []string {
+	refs := slices.Clone(other.After)
+	for _, id := range other.Slices {
+		if sl := s.Slices[id]; sl != nil && sl.Status != SliceDropped {
+			refs = append(refs, sl.AfterItems...)
+		}
+	}
+	var ids []string
+	for _, dep := range s.resolveItems(other, refs) {
+		if dep.ItemID != "" && dep.ItemID != other.ID && !slices.Contains(ids, dep.ItemID) {
+			ids = append(ids, dep.ItemID)
+		}
+	}
+	return ids
+}
+
+func compareItemIDs(a, b string) int {
+	if len(a) != len(b) {
+		return len(a) - len(b)
+	}
+	return strings.Compare(a, b)
+}
+
+// advisorIndex holds what building an ask derives from the whole workstream: which items each item depends on,
+// which items depend on each item, and the answered asks on each item and its slices. It is built once per batch,
+// and once for the attach check, so building one ask does not walk the workstream or every flag; both build it from
+// the same state, so the batch and the attach check derive the same token for an ask.
+type advisorIndex struct {
+	// dependsOn maps an item of the workstream to the ids of the Metronome items it depends on.
+	dependsOn map[string][]string
+	// dependents maps an item id to the items of the workstream that depend on it, in compareItemIDs order.
+	dependents map[string][]string
+	// answered maps an item of the workstream to the asks on it or its slices that were closed with an answer,
+	// newest answer first.
+	answered map[string][]advisorAnswered
+}
+
+func (s *State) advisorIndex(workstream string) *advisorIndex {
+	idx := &advisorIndex{dependsOn: map[string][]string{}, dependents: map[string][]string{}, answered: map[string][]advisorAnswered{}}
+	var ids []string
+	for _, it := range s.Items {
+		if it.Workstream == workstream {
+			ids = append(ids, it.ID)
+		}
+	}
+	slices.SortFunc(ids, compareItemIDs)
+	for _, id := range ids {
+		on := s.itemDependsOn(s.Items[id])
+		idx.dependsOn[id] = on
+		for _, dep := range on {
+			idx.dependents[dep] = append(idx.dependents[dep], id)
+		}
+	}
+	for _, f := range s.Flags {
+		if !f.Closed || f.resolution != flagAnswered || f.AnsweredAt.IsZero() {
+			continue
+		}
+		var itemID string
+		switch f.Subject.Kind {
+		case SubjectItem:
+			itemID = f.Subject.ID
+		case SubjectSlice:
+			if sl := s.Slices[f.Subject.ID]; sl != nil {
+				itemID = sl.ItemID
+			}
+		}
+		if it := s.Items[itemID]; it == nil || it.Workstream != workstream {
+			continue
+		}
+		idx.answered[itemID] = append(idx.answered[itemID], advisorAnswered{FlagID: f.ID, Kind: f.Ask, Subject: f.Subject, Question: f.Question,
+			Answer: f.Answer, AnsweredAt: f.AnsweredAt})
+	}
+	for _, answered := range idx.answered {
+		slices.SortFunc(answered, func(a, b advisorAnswered) int {
+			if c := b.AnsweredAt.Compare(a.AnsweredAt); c != 0 {
+				return c
+			}
+			return compareItemIDs(b.FlagID, a.FlagID)
+		})
+	}
+	return idx
+}
+
+// itemDependsOn is what the index holds for an item of the workstream; for any other item it is derived.
+func (idx *advisorIndex) itemDependsOn(s *State, it *Item) []string {
+	if on, ok := idx.dependsOn[it.ID]; ok {
+		return on
+	}
+	return s.itemDependsOn(it)
+}
+
+// advisorRelations lists what relates to the ask's subject beyond its own dependencies: the items of the workstream
+// that depend on its item, for a slice ask the item's other active slices, and the items of the workstream that share
+// a dependency with the subject and are not already related to it. An item the subject's item depends on, through its
+// after list or the after_items of any of its active slices, is never a sibling. Only items of the ask's own
+// workstream are listed, as the batch carries no other workstream's items beyond the subject's own dependencies.
+// Each relation keeps at most MaxAdvisorRelated entries in its stable order (items by compareItemIDs, sibling slices
+// in plan order ahead of sibling items); truncated reports whether any entry was left out.
+func (s *State) advisorRelations(idx *advisorIndex, it *Item, sl *Slice, deps []ItemDependency) (related []AdvisorRelated, truncated bool) {
+	shared := map[string]bool{}
+	for _, dep := range deps {
+		if dep.ItemID != "" {
+			shared[dep.ItemID] = true
+		}
+	}
+	// An item the subject already depends on, through the item's own after list or the after_items of any of its
+	// active slices, is never also listed as a sibling.
+	dependsOn := map[string]bool{}
+	for id := range shared {
+		dependsOn[id] = true
+	}
+	for _, id := range idx.itemDependsOn(s, it) {
+		dependsOn[id] = true
+	}
+	entry := func(id, relation string) AdvisorRelated {
+		other := s.Items[id]
+		return AdvisorRelated{ItemID: other.ID, Ref: other.Ref, Title: other.Title, Status: other.Status, Relation: relation}
+	}
+	dependent := map[string]bool{}
+	for _, id := range idx.dependents[it.ID] {
+		if id == it.ID {
+			continue
+		}
+		// Every dependent is excluded from the siblings, including one left out of the list by the cap.
+		dependent[id] = true
+		if len(related) == MaxAdvisorRelated {
+			truncated = true
+			continue
+		}
+		related = append(related, entry(id, AdvisorRelationDependedOnBy))
+	}
+	var siblings []AdvisorRelated
+	if sl != nil {
+		for _, id := range it.Slices {
+			if other := s.Slices[id]; other != nil && other.ID != sl.ID && other.Status != SliceDropped {
+				siblings = append(siblings, AdvisorRelated{ItemID: it.ID, SliceID: other.ID, Title: other.Title, SliceStatus: other.Status, Relation: AdvisorRelationSibling})
+			}
+		}
+	}
+	sharing := map[string]bool{}
+	for id := range shared {
+		for _, other := range idx.dependents[id] {
+			if other != it.ID && !dependent[other] && !dependsOn[other] {
+				sharing[other] = true
+			}
+		}
+	}
+	ids := slices.SortedFunc(maps.Keys(sharing), compareItemIDs)
+	for _, id := range ids {
+		siblings = append(siblings, entry(id, AdvisorRelationSibling))
+	}
+	if len(siblings) > MaxAdvisorRelated {
+		siblings, truncated = siblings[:MaxAdvisorRelated], true
+	}
+	return append(related, siblings...), truncated
+}
+
+// advisorPRRef is the ref of a slice's pull request with its state and checks as Metronome last recorded them: merged
+// once a merge was recorded (including a merge observed after the slice was dropped), dropped when the slice was
+// dropped without one, otherwise open; checks success or
+// failure once recorded for the head, otherwise pending.
+func advisorPRRef(sl *Slice) AdvisorRef {
+	ref := AdvisorRef{Kind: "pull_request", Repo: sl.PR.Repo, Number: sl.PR.Number, HeadSHA: sl.PR.HeadSHA, MergeSHA: sl.PR.MergeCommit, State: AdvisorPROpen,
+		Checks: AdvisorChecksPending}
+	switch {
+	case sl.PR.MergeCommit != "" || !sl.PR.MergedAt.IsZero() || sl.Status == SliceMerged || advisorDroppedPRMerged(sl):
+		ref.State = AdvisorPRMerged
+	case sl.Status == SliceDropped:
+		ref.State = AdvisorPRDropped
+	}
+	if sl.PR.ChecksRecorded {
+		ref.Checks = AdvisorChecksFailure
+		if sl.PR.ChecksGreen {
+			ref.Checks = AdvisorChecksSuccess
+		}
+	}
+	return ref
+}
+
+// advisorDroppedPRMerged reports whether a merge of the dropped slice's own pull request was recorded after the drop.
+func advisorDroppedPRMerged(sl *Slice) bool {
+	obs := sl.DroppedPRMerged
+	return obs != nil && obs.SliceID == sl.ID && obs.Repo == sl.PR.Repo && obs.Number == sl.PR.Number
+}
+
+// advisorPlanPart is the item's approved plan as it stands; it is missing while the item has no active slice.
+func (s *State) advisorPlanPart(it *Item) AdvisorPart {
+	plan := advisorPlan{ConfirmedTier: it.ConfirmedTier, Slices: []advisorPlanSlice{}, Decisions: advisorAnswers(it.Decisions, 0)}
+	for i, id := range it.Slices {
+		if sl := s.Slices[id]; sl != nil && sl.Status != SliceDropped {
+			plan.Slices = append(plan.Slices, advisorPlanSlice{ID: sl.ID, Position: i + 1, Title: sl.Title, Repo: sl.Repo, Status: string(sl.Status),
+				AfterItems: sl.AfterItems, Release: sl.Release})
+		}
+	}
+	return advisorDataPart(AdvisorPartPlan, "Approved plan", plan, len(plan.Slices) > 0)
+}
+
+// advisorPlanAsk reports whether an ask decides something about the item's approved plan: an amendment to it, or
+// the release or sign-off of the work it delivered.
+func advisorPlanAsk(f *Flag, it *Item) bool {
+	if f.Subject.Kind != SubjectItem || f.Subject.ID != it.ID {
+		return false
+	}
+	return (it.Amend != nil && it.Amend.Flag == f.ID) || it.ReleaseSignoff == f.ID || f.Ask == AskReleaseEvidence
+}
+
+func (s *State) advisorTierPolicyPart(workstream string) AdvisorPart {
+	ws := s.Workstreams[workstream]
+	if ws == nil {
+		return advisorDataPart(AdvisorPartTierPolicy, "Tier policy of the workstream", nil, false)
+	}
+	gate := ws.PlanGateSetting()
+	policy := advisorTierPolicy{PlanApproval: gate.Approval, PlanHumanFromTier: gate.HumanFromTier, AutoMergeTiers: append([]int{}, ws.MergeSettings().AutoTiers...),
+		ReleaseClaimTiers: ws.ReleaseSettings().ClaimTiers, RefineConfirmAbove: ws.RefineConfirmAboveTier(), RankConfirmAbove: ws.RankConfirmAboveTier()}
+	return advisorDataPart(AdvisorPartTierPolicy, "Tier policy of the workstream", policy, true)
+}
+
+func advisorRefinementPart(it *Item) AdvisorPart {
+	r := it.Refinement
+	if r == nil {
+		return advisorDataPart(AdvisorPartRefinement, "Recorded refinement decision", nil, false)
+	}
+	return advisorDataPart(AdvisorPartRefinement, "Recorded refinement decision", advisorRefinement{Outcome: r.Outcome, Reason: r.Reason, Criteria: r.Criteria, Tier: r.Tier,
+		Evidence: r.Evidence, DecidedAt: r.DecidedAt, Accepted: r.AcceptedBy != "", AcceptedAt: r.AcceptedAt}, true)
+}
+
+// advisorAnsweredPart lists the asks on the item or its slices, other than f, that were closed with an answer, newest
+// answer first. It keeps the newest MaxAdvisorAnsweredAsks; when older ones are left out the part is marked truncated
+// and the token digests the whole list, as it does for a part cut to the byte limit.
+func (s *State) advisorAnsweredPart(idx *advisorIndex, f *Flag, it *Item) AdvisorPart {
+	var answered []advisorAnswered
+	for _, other := range idx.answered[it.ID] {
+		if other.FlagID != f.ID {
+			answered = append(answered, other)
+		}
+	}
+	kept := answered
+	if len(kept) > MaxAdvisorAnsweredAsks {
+		kept = kept[:MaxAdvisorAnsweredAsks]
+	}
+	part := advisorDataPart(AdvisorPartAnswered, "Earlier answered asks on the item", kept, len(kept) > 0)
+	if len(kept) < len(answered) {
+		data, _ := json.Marshal(answered)
+		sum := sha256.Sum256(data)
+		part.full, part.Truncated = hex.EncodeToString(sum[:]), true
+	}
+	return part
+}
+
+// advisorRulesPart lists the workstream's shared rules that apply to the ask and were added at or before the ask was
+// raised: every rule that is not approver-only, and an approver-only rule whose owner approves the ask's subject.
+func (s *State) advisorRulesPart(workstream string, f *Flag, it *Item, sl *Slice) AdvisorPart {
+	var approvers []string
+	if sl != nil {
+		approvers = sl.Approvers
+	}
+	var rules []*Rule
+	for _, rule := range s.rules {
+		if rule.Workstream != workstream || !rule.Shared || rule.RemovedSeq != 0 || rule.AddedSeq > f.raisedBasis.seq {
+			continue
+		}
+		if rule.ApproverOnly && (it == nil || !isRuleApprover(rule.Owner, it, approvers)) {
+			continue
+		}
+		rules = append(rules, rule)
+	}
+	slices.SortFunc(rules, func(a, b *Rule) int { return cmp.Compare(a.AddedSeq, b.AddedSeq) })
+	var entries []advisorRule
+	for _, rule := range rules {
+		entry := advisorRule{ID: rule.ID, Text: advisorRuleTexts[rule.Trigger], Scope: AdvisorRuleScopeWorkstream, Trigger: rule.Trigger, GrantedAt: rule.AddedAt}
+		if rule.ApproverOnly {
+			entry.Text += ", for subjects its owner approves"
+			entry.Scope = AdvisorRuleScopeApprover
+		}
+		entries = append(entries, entry)
+	}
+	return advisorDataPart(AdvisorPartRules, "Shared rules that apply to the ask", entries, len(entries) > 0)
+}
+
 // advisorAsk builds the batch entry for an eligible ask, with its revision token. The token is a digest of every
 // field the entry carries apart from the delivery bookkeeping, and of the whole content of any truncated part, so it changes when the owner (even away and back),
 // the subject's criteria, the proposal revision, the allowed choices or any context part change. It also covers the
@@ -644,7 +1095,7 @@ func (s *State) advisorRelated(workstream string, dep ItemDependency) AdvisorRel
 // recommendation even for a slice ask, so an ask whose advice went stale is always offered again. The recorded waits
 // it carries are those active at now: a wait stops being active at exactly its revisit time, so its expiry, like its
 // start, changes the token. The batch and the attach check both build the ask at their own now.
-func (s *State) advisorAsk(workstream string, f *Flag, now time.Time) AdvisorAsk {
+func (s *State) advisorAsk(idx *advisorIndex, workstream string, f *Flag, now time.Time) AdvisorAsk {
 	ask := AdvisorAsk{FlagID: f.ID, Kind: f.Ask, Subject: f.Subject, Question: f.Question, Owner: AdvisorOwnerID(workstream, f.Owner),
 		OwnerSeq: s.flagOwnerSeq[f.ID], RaisedSeq: f.raisedBasis.seq, RaisedAt: f.RaisedAt, Choices: []AdvisorChoice{},
 		Related: []AdvisorRelated{}, Refs: []AdvisorRef{}}
@@ -672,22 +1123,31 @@ func (s *State) advisorAsk(workstream string, f *Flag, now time.Time) AdvisorAsk
 	}
 	ask.Context = append(ask.Context, advisorDataPart("criteria", "Acceptance criteria of the subject", *criteria, len(*criteria) > 0))
 	if sl != nil {
-		ask.Context = append(ask.Context, advisorDataPart("slice", "Slice", advisorSlicePart{ID: sl.ID, Title: sl.Title, Repo: sl.Repo, Status: string(sl.Status),
-			Criteria: sl.Criteria, Approvers: len(sl.Approvers), Notes: sl.Notes}, true))
+		part := advisorSlicePart{ID: sl.ID, Title: sl.Title, Repo: sl.Repo, Status: string(sl.Status), Criteria: sl.Criteria, Approvers: len(sl.Approvers), Notes: sl.Notes,
+			AfterItems: sl.AfterItems}
+		if it != nil {
+			if position := slices.Index(it.Slices, sl.ID) + 1; position > 0 {
+				part.Position, part.Decisions = position, advisorAnswers(it.Decisions, position)
+			}
+		}
+		ask.Context = append(ask.Context, advisorDataPart("slice", "Slice", part, true))
 	}
 	if it != nil && s.approvalAskItem(f) != nil {
 		if it.Amend != nil && it.Amend.Flag == f.ID {
 			// An amend approval ask decides the amendment, not the plan: it.Proposal is empty once a plan is approved.
 			// The amendment has its own part id, so a reader tells the two apart by the id and not by the label.
 			ask.ProposalKind = AdvisorProposalAmendment
-			amend := advisorAmendment{Affected: it.Amend.Affected, Changes: it.Amend.Changes, Patch: advisorProposalSlices(it.Amend.Patch), Reason: it.Amend.Reason}
+			amend := advisorAmendment{Affected: it.Amend.Affected, Changes: it.Amend.Changes, Patch: advisorProposalSlices(it.Amend.Patch, nil), Reason: it.Amend.Reason}
 			ask.Context = append(ask.Context, advisorDataPart(AdvisorPartAmendment, "Proposed amendment", amend,
 				len(amend.Affected) > 0 || len(amend.Changes) > 0 || len(amend.Patch) > 0 || amend.Reason != ""))
 		} else {
 			ask.ProposalKind = AdvisorProposalPlan
-			planned := advisorProposalSlices(it.Proposal)
+			planned := advisorProposalSlices(it.Proposal, it.ProposalDecisions)
 			ask.Context = append(ask.Context, advisorDataPart(AdvisorPartProposal, "Proposed plan", planned, len(planned) > 0))
 		}
+	}
+	if it != nil && advisorPlanAsk(f, it) {
+		ask.Context = append(ask.Context, s.advisorPlanPart(it))
 	}
 	if it != nil {
 		var backs []advisorSendBack
@@ -707,21 +1167,25 @@ func (s *State) advisorAsk(workstream string, f *Flag, now time.Time) AdvisorAsk
 		if sl != nil {
 			deps = s.ItemDependencies(sl.ID)
 		}
+		ask.Context = append(ask.Context, advisorRefinementPart(it), s.advisorAnsweredPart(idx, f, it))
 		for _, dep := range deps {
 			ask.Related = append(ask.Related, s.advisorRelated(workstream, dep))
 		}
+		related, truncated := s.advisorRelations(idx, it, sl, deps)
+		ask.Related, ask.RelatedTruncated = append(ask.Related, related...), truncated
 		if it.Ref != "" {
 			ask.Refs = append(ask.Refs, AdvisorRef{Kind: "item", Ref: it.Ref})
 		}
 		for _, id := range it.Slices {
 			if other := s.Slices[id]; other != nil && other.PR != nil {
-				ask.Refs = append(ask.Refs, AdvisorRef{Kind: "pull_request", Repo: other.PR.Repo, Number: other.PR.Number, HeadSHA: other.PR.HeadSHA, MergeSHA: other.PR.MergeCommit})
+				ask.Refs = append(ask.Refs, advisorPRRef(other))
 			}
 		}
 		if deploy := s.DeployStatusOf(it); deploy != nil {
 			ask.Refs = append(ask.Refs, AdvisorRef{Kind: "deploy", State: deploy.State, Line: deploy.Line})
 		}
 	}
+	ask.Context = append(ask.Context, s.advisorTierPolicyPart(workstream), s.advisorRulesPart(workstream, f, it, sl))
 	ask.Token = advisorToken(ask, it)
 	return ask
 }
@@ -787,11 +1251,17 @@ func (e *Engine) AdvisorBatch(ctx context.Context, actor, workstream, name strin
 	})
 	recheck := stored.RecheckDuration()
 	marks := ws.advisorSent[name]
+	// The index is built once for the whole batch, so an ask, whether handed or skipped as already sent, costs no
+	// walk of the workstream or of every flag.
+	var idx *advisorIndex
+	if len(flags) > 0 {
+		idx = e.state.advisorIndex(workstream)
+	}
 	for _, f := range flags {
 		if len(batch.Asks) >= limit {
 			break
 		}
-		ask := e.state.advisorAsk(workstream, f, now)
+		ask := e.state.advisorAsk(idx, workstream, f, now)
 		mark, marked := marks[f.ID]
 		ask.Delivery = mark.deliveries[ask.Token] + 1
 		if marked && mark.token == ask.Token {
@@ -945,7 +1415,7 @@ func (e *Engine) AttachAdvisorRecommendation(ctx context.Context, actor, request
 		if !d.s.advisorEligible(workstream, f, d.now) {
 			return fail(CodeConflict, "ask %s is no longer open for advice", f.ID)
 		}
-		if token := d.s.advisorAsk(workstream, f, d.now).Token; token != reply.Token {
+		if token := d.s.advisorAsk(d.s.advisorIndex(workstream), workstream, f, d.now).Token; token != reply.Token {
 			return fail(CodeConflict, "ask %s changed after the advisor was handed it; the reply is stale", f.ID)
 		}
 		req = reply.request(name)
