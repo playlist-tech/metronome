@@ -509,7 +509,10 @@ Removing every router does not make the log readable by an older binary.
 The [decision routing](configuration.md#decision-routing) events `workstream_routing_set` (a workstream set its
 `routing` policy), `ask_routed` (an open ask was handed to a stored router, carrying the router, the handoff id and
 the ask's revision token), `ask_route_returned` (a routed ask went back to its owner after the router timed out,
-refused or printed unusable output) and `route_answer_refused` (a routed answer was refused because the ask had
+refused or printed unusable output, or, without retiring the ask's revision, because the router was paused,
+removed, disabled (`disabled`) or stopped at `max_failures` (`stopped`), or the host could not record a clean answer
+(`interrupted`); an older binary that knows the event replays those reasons the same way, as returns that do not
+retire the revision) and `route_answer_refused` (a routed answer was refused because the ask had
 moved on, was never routed, could never be routed or the answerer was not authorized) are also forward-only: an
 older binary fails replay with an "unknown event type" error once any of them is recorded, and an older standby
 reader cannot take over a log containing them. Nothing writes them while `routing.mode` is `off`, the default, so a

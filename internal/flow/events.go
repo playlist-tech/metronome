@@ -781,6 +781,7 @@ func (s *State) apply(e Event) error {
 			OwnerFromSource: true,
 		}
 		s.Items[p.ItemID].resetPRCheck()
+		s.indexAfter(p.ItemID, nil, p.After)
 		s.Items[p.ItemID].sourceRank = p.Rank
 		if p.RankReason != "" {
 			s.Items[p.ItemID].Ranking = &Ranking{Rank: p.Rank, Reason: p.RankReason, By: RankBySource, At: e.At}
@@ -911,6 +912,7 @@ func (s *State) apply(e Event) error {
 		}
 		it.PRs = slices.Clone(p.PRs)
 		it.PRsComplete = p.PRsComplete
+		s.indexAfter(it.ID, it.After, p.After)
 		it.After = slices.Clone(p.After)
 		it.Started = p.Started
 		if p.ImportedSlices != nil {

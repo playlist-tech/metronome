@@ -34,6 +34,14 @@ const (
 	// RouteReturnPaused is recorded when the router is paused while it holds the ask. Like removed, a router cannot
 	// report it.
 	RouteReturnPaused = "paused"
+	// RouteReturnInterrupted is recorded when the router answered cleanly but the host could not record the answer,
+	// for example because the router's definition changed mid-round. The router made no failure, so the ask is not
+	// retired at its revision and may be routed again.
+	RouteReturnInterrupted = "interrupted"
+	// RouteReturnDisabled is recorded when the router's loop is disabled because its command no longer resolves.
+	RouteReturnDisabled = "disabled"
+	// RouteReturnStopped is recorded when the router's loop stops after max_failures failed rounds in a row.
+	RouteReturnStopped = "stopped"
 
 	RouteRefusedExcluded     = "excluded_kind"
 	RouteRefusedNotRouted    = "not_routed"
@@ -53,6 +61,11 @@ var (
 	RouteEvidences  = []string{RouteEvidenceCriteria, RouteEvidenceDetails, RouteEvidenceRefs}
 	routableKinds   = []AskType{AskDecide, AskAnswer, AskVerify}
 	routeReturnKind = []string{RouteReturnTimeout, RouteReturnRefused, RouteReturnUnusable}
+	// hostReturnKind are the reasons the host returns one routed ask for without the router having failed it; they
+	// leave the ask routable at its revision.
+	hostReturnKind = []string{RouteReturnInterrupted}
+	// routeReleaseKind are the reasons the host returns every ask a router holds when its loop can no longer run.
+	routeReleaseKind = []string{RouteReturnDisabled, RouteReturnStopped}
 )
 
 type RoutingSettings struct {
@@ -253,8 +266,9 @@ func (s *State) applyRouting(e Event) error {
 		}
 		f.Routed = nil
 		log := f.routeLog()
-		// Only a router-reported failure retires the ask at this token; a paused or removed router hands it back
-		// so it can be routed again once the router is resumed, re-added or replaced.
+		// Only a router-reported failure retires the ask at this token; a paused, removed, disabled or stopped
+		// router, or an answer the host could not record, hands it back so it can be routed again once the router
+		// is resumed, re-added, fixed or replaced.
 		if slices.Contains(routeReturnKind, p.Reason) {
 			log.returned[p.Token] = true
 		}
@@ -322,30 +336,62 @@ func (s *State) applyRoutingResolution(f *Flag, p flagResolved, e Event) {
 	s.decisions[f.ID] = rec
 }
 
-// blockedBy is the subject and every item that waits on it, directly or through another waiting item. A waiting
-// dependency is always on an item of the same workstream, so only the subject's workstream is read.
+// blockedBy is the subject and every item that waits on it, directly or through another waiting item. It walks only
+// the items that name a blocked item in their after list, read from the after-ref index, so its cost follows the
+// subject's dependents and not the number of items.
 func (s *State) blockedBy(subject *Item) []string {
-	dependents := map[string][]string{}
-	for id, it := range s.Items {
-		if it.Workstream != subject.Workstream || len(it.After) == 0 {
-			continue
-		}
-		for _, dep := range s.ItemDependenciesOf(id) {
-			if dep.Waiting && dep.ItemID != "" {
-				dependents[dep.ItemID] = append(dependents[dep.ItemID], id)
-			}
-		}
-	}
 	blocked := map[string]bool{subject.ID: true}
 	for queue := []string{subject.ID}; len(queue) > 0; queue = queue[1:] {
-		for _, id := range dependents[queue[0]] {
-			if !blocked[id] {
-				blocked[id] = true
-				queue = append(queue, id)
+		target := s.Items[queue[0]]
+		if target == nil {
+			continue
+		}
+		for _, id := range slices.Sorted(mapsKeys(s.itemsAfter(target.Ref))) {
+			if blocked[id] {
+				continue
+			}
+			for _, dep := range s.ItemDependenciesOf(id) {
+				if dep.Waiting && dep.ItemID == target.ID {
+					blocked[id] = true
+					queue = append(queue, id)
+					break
+				}
 			}
 		}
 	}
 	return slices.Sorted(mapsKeys(blocked))
+}
+
+// itemsAfter is the ids of the items whose after list names ref. The index is built on first use and kept current as
+// items are created and updated; a repository rename rewrites after lists, so it drops the index to be rebuilt.
+func (s *State) itemsAfter(ref string) map[string]bool {
+	if s.afterRefs == nil {
+		s.afterRefs = map[string]map[string]bool{}
+		for id, it := range s.Items {
+			s.indexAfter(id, nil, it.After)
+		}
+	}
+	return s.afterRefs[s.canonicalRef(ref)]
+}
+
+// indexAfter moves item id in the after-ref index from the refs in old to those in next. It does nothing until the
+// index is first built.
+func (s *State) indexAfter(id string, old, next []string) {
+	if s.afterRefs == nil {
+		return
+	}
+	for _, ref := range old {
+		if ids := s.afterRefs[s.canonicalRef(ref)]; ids != nil {
+			delete(ids, id)
+		}
+	}
+	for _, ref := range next {
+		key := s.canonicalRef(ref)
+		if s.afterRefs[key] == nil {
+			s.afterRefs[key] = map[string]bool{}
+		}
+		s.afterRefs[key][id] = true
+	}
 }
 
 func mapsKeys(m map[string]bool) func(func(string) bool) {
@@ -419,13 +465,26 @@ func (d *decider) linkRouting(p flagResolved) flagResolved {
 	return p
 }
 
-// routeToken is the ask's advisor revision without the earlier answered asks on its item, so settling one routed
-// ask does not make a sibling's handoff stale.
-func routeToken(s *State, idx *advisorIndex, workstream string, f *Flag, now time.Time) string {
-	ask := s.advisorAsk(idx, workstream, f, now)
-	ask.Context = slices.DeleteFunc(ask.Context, func(part AdvisorPart) bool { return part.ID == AdvisorPartAnswered })
-	_, it := s.waitSubject(f.Subject)
-	return advisorToken(ask, it)
+// routeToken is the revision of the ask alone: the brief a router is handed (its question, options and the evidence
+// policy permits) and the ask's own state. Nothing outside the ask moves it, so settling a sibling ask or a change
+// to a related item never makes a handoff stale.
+func routeToken(s *State, idx *advisorIndex, workstream string, f *Flag, policy RoutingSettings, now time.Time) string {
+	brief, full := s.routeBriefParts(idx, workstream, f, policy, "", now)
+	own := struct {
+		Brief     RouteBrief `json:"brief"`
+		Full      []string   `json:"full,omitempty"`
+		Owner     string     `json:"owner"`
+		OwnerSeq  int64      `json:"owner_seq"`
+		Answerer  Answerer   `json:"answerer"`
+		Effective Answerer   `json:"effective_answerer"`
+		RaisedSeq int64      `json:"raised_seq"`
+		TimeoutAt time.Time  `json:"timeout_at"`
+		ParkedAt  time.Time  `json:"parked_at"`
+		PlanHold  bool       `json:"plan_hold"`
+	}{brief, full, f.Owner, s.flagOwnerSeq[f.ID], f.Answerer, s.effectiveAnswerer(f), f.raisedBasis.seq, f.TimeoutAt, f.ParkedAt, f.PlanHold}
+	data, _ := json.Marshal(own)
+	sum := sha256.Sum256(data)
+	return "r1." + hex.EncodeToString(sum[:16])
 }
 
 // RouteHandoffID is the id a handoff carries, bound to the ask's revision token.
@@ -444,7 +503,8 @@ func (s *State) routeRefusal(f *Flag) string {
 	case s.rolloutExposureAskRelease(f.ID) != nil:
 		return "rollout exposure asks are never routed"
 	case len(s.askChoices(f)) > 0:
-		return "failed deploy and release asks take a fixed choice through their own command and are never routed"
+		// A routed answer is free text, so it may never pick a deploy or release action from a fixed choice set.
+		return "asks with a fixed choice set, such as failed deploy and release failure asks, take a choice through their own command and are never routed"
 	}
 	if it := s.Items[f.Subject.ID]; f.Subject.Kind == SubjectItem && it != nil && it.ReleaseSignoff == f.ID {
 		return "release sign-offs are never routed"
@@ -521,6 +581,13 @@ type RouteBatch struct {
 }
 
 func (s *State) routeBrief(idx *advisorIndex, workstream string, f *Flag, policy RoutingSettings, handoff string, now time.Time) RouteBrief {
+	brief, _ := s.routeBriefParts(idx, workstream, f, policy, handoff, now)
+	return brief
+}
+
+// routeBriefParts builds the brief and, for each permitted part that was cut short, a digest of its whole content.
+func (s *State) routeBriefParts(idx *advisorIndex, workstream string, f *Flag, policy RoutingSettings, handoff string, now time.Time) (RouteBrief, []string) {
+	var full []string
 	ask := s.advisorAsk(idx, workstream, f, now)
 	brief := RouteBrief{FlagID: f.ID, HandoffID: handoff, Kind: f.Ask, Question: f.Question, Options: []RouteOption{}, Evidence: []RouteEvidencePart{}}
 	for _, choice := range ask.Choices {
@@ -532,12 +599,17 @@ func (s *State) routeBrief(idx *advisorIndex, workstream string, f *Flag, policy
 			brief.Evidence = append(brief.Evidence, RouteEvidencePart{ID: part.ID, Text: part.Text, Data: part.Data})
 		case part.ID == "details" && slices.Contains(policy.Evidence, RouteEvidenceDetails) && !part.Missing:
 			brief.Evidence = append(brief.Evidence, RouteEvidencePart{ID: part.ID, Text: part.Text})
+		default:
+			continue
+		}
+		if part.full != "" {
+			full = append(full, part.ID+"\x00"+part.full)
 		}
 	}
 	if slices.Contains(policy.Evidence, RouteEvidenceRefs) && len(ask.Refs) > 0 {
 		brief.Evidence = append(brief.Evidence, RouteEvidencePart{ID: RouteEvidenceRefs, Refs: ask.Refs})
 	}
-	return brief
+	return brief, full
 }
 
 func (s *State) currentRoute(ctx context.Context, workstream, name string) (*StoredRoute, error) {
@@ -607,7 +679,7 @@ func (e *Engine) RouteBatch(ctx context.Context, actor, workstream, name string,
 		if len(batch.Asks) >= limit {
 			break
 		}
-		token := routeToken(e.state, idx, workstream, f, now)
+		token := routeToken(e.state, idx, workstream, f, policy, now)
 		if f.Routed != nil || f.returnedAt(token) {
 			continue
 		}
@@ -643,9 +715,10 @@ func (e *Engine) HandOffRoute(ctx context.Context, actor, workstream, name strin
 			return fail(CodeInvalid, "hand off 1 to %d asks", MaxRouteBatch*MaxRouteConcurrency)
 		}
 		idx := d.s.advisorIndex(workstream)
+		policy := d.s.Workstreams[workstream].RoutingSettings()
 		for _, ref := range refs {
 			f := d.s.Flags[ref.FlagID]
-			if f == nil || !d.s.routeEligible(d.cfg, workstream, f, d.now) || routeToken(d.s, idx, workstream, f, d.now) != ref.Token ||
+			if f == nil || !d.s.routeEligible(d.cfg, workstream, f, d.now) || routeToken(d.s, idx, workstream, f, policy, d.now) != ref.Token ||
 				RouteHandoffID(workstream, name, f.ID, ref.Token) != ref.HandoffID {
 				out.Skipped = append(out.Skipped, ref.FlagID)
 				continue
@@ -663,13 +736,14 @@ func (e *Engine) HandOffRoute(ctx context.Context, actor, workstream, name strin
 }
 
 // ReturnRoute returns a routed ask to its original owner: the router timed out, refused or printed unusable
-// output. The ask's raise time, timeout and everything recorded on it are untouched, so its wait keeps counting.
+// output, which retires the ask at its revision, or the host could not record a clean answer (interrupted), which
+// does not. The ask's raise time, timeout and everything recorded on it are untouched, so its wait keeps counting.
 func (e *Engine) ReturnRoute(ctx context.Context, actor, workstream, name string, ref RouteHandoffRef, reason string) (Result, error) {
 	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
 		return Result{}, fail(CodeForbidden, "a run token cannot return a routed ask")
 	}
-	if !slices.Contains(routeReturnKind, reason) {
-		return Result{}, fail(CodeInvalid, "reason must be one of %s", strings.Join(routeReturnKind, ", "))
+	if !slices.Contains(routeReturnKind, reason) && !slices.Contains(hostReturnKind, reason) {
+		return Result{}, fail(CodeInvalid, "reason must be one of %s", strings.Join(slices.Concat(routeReturnKind, hostReturnKind), ", "))
 	}
 	return e.execute(ctx, actor, "", func(d *decider) error {
 		ws := d.s.Workstreams[workstream]
@@ -768,7 +842,7 @@ func (e *Engine) AnswerRouted(ctx context.Context, actor, requestID, workstream,
 			return refuse(RouteRefusedExcluded)
 		case f.Routed == nil || f.Routed.HandoffID != ans.HandoffID || f.Routed.Router != name:
 			return refuse(RouteRefusedNotRouted)
-		case routeToken(d.s, d.s.advisorIndex(workstream), workstream, f, d.now) != f.Routed.token:
+		case routeToken(d.s, d.s.advisorIndex(workstream), workstream, f, policy, d.now) != f.Routed.token:
 			return refuse(RouteRefusedStale)
 		case policy.Mode != RoutingOn || !slices.Contains(policy.Answerers, ans.AnsweredBy) || d.s.effectiveAnswerer(f) != AnswererWorkstreamRole:
 			return refuse(RouteRefusedUnauthorized)

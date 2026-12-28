@@ -1308,8 +1308,11 @@ router names a registered `route` command, and it needs no advisor and no `recom
 removing a router hands every ask it holds back to its owner without retiring the ask's revision, so after resume,
 re-add or replacement the ask can be routed again at the same revision. A router failure (timeout, refusal or
 unusable output) also returns the ask, but retires that revision: the same revision is never handed to a router
-twice. A router stopped after `max_failures`, or whose command no longer resolves, keeps the asks it holds until it
-is resumed, paused or removed. The owner can answer an ask locally at any time.
+twice. A router whose command no longer resolves (its loop is disabled) or that stops after `max_failures` returns
+the asks it holds the same way a pause does, with reason `disabled` or `stopped`, so once it is fixed or resumed it
+can route them again at the same revision. A clean router answer that the host could not record (for example
+because `route set` or `resume` changed the router mid-round) returns the ask as `interrupted`, which does not
+retire the revision either. The owner can answer an ask locally at any time.
 
 SIGINT and SIGTERM stop scheduling rounds, cancel running commands and wait for loops to exit before closing
 the database. Hosted remote execute, planning, and release runs whose submit output includes the JSON
@@ -2200,13 +2203,17 @@ reports the effective `routing` object and its source.
 - **Which asks.** An open ask qualifies when routing is on, its kind is in `routing.kinds`, its owner is outside the
   workstream (not an owner, member or collaborator), it takes the ordinary workstream answerer and a router is
   attached. Plan, merge and release approvals, rollout exposure asks, remote-termination and dropped-PR asks, and
-  asks that close themselves are never routed, and `routing.kinds` refuses them. Failed deploy and release asks
-  take a fixed choice through their own command, so they are never routed either. Refine decisions are never routed
+  asks that close themselves are never routed, and `routing.kinds` refuses them. Every ask with a fixed choice set,
+  such as a failed deploy or release failure `decide` ask (choices like `run-again`, `fix-forward`, `release-done`
+  and `drop`), takes its choice through its own command, so it is never routed either, even with `decide` in
+  `routing.kinds`: a free-text routed answer never picks a deploy or release action, and mapping routed answers onto
+  choices is not supported. Refine decisions are never routed
   either: a person accepts them, and they are accepted against the acting person, not a recorded answerer. An answer
   routed for one is refused and recorded.
 - **One ask.** Routing keeps the one open ask and opens no second. The host marks it with a handoff id bound to the
-  ask's current revision (answers to the item's other asks do not move it, so settling one routed ask leaves a
-  sibling's handoff current); the ask's `routed` field (in the ask and inbox API) names the router, the handoff id and
+  ask's own current revision: the brief the router is handed (question, options and permitted evidence) and the
+  ask's own state. Answers to the item's other asks and changes to related items do not move it, so settling one
+  routed ask leaves a sibling's handoff current; changing `routing.evidence` does move it. The ask's `routed` field (in the ask and inbox API) names the router, the handoff id and
   `since`. No board column changes.
 - **The brief.** The router command reads one JSON object on stdin, never argv or environment. For each ask it
   carries the question, the allowed options and only the evidence parts `routing.evidence` names (`criteria`,
@@ -2224,7 +2231,9 @@ reports the effective `routing` object and its source.
   records who answered and the router's verification text.
 - **Fallback.** If the router times out, refuses, prints unusable output or no answer arrives within the router's
   `timeout`, the ask returns to its original owner (`ask_route_returned`). The ask keeps its first-raised time, so
-  its wait keeps counting, and nothing recorded on it is lost.
+  its wait keeps counting, and nothing recorded on it is lost. Only these router failures retire the ask at its
+  revision. A router answer the host could not record returns the ask as `interrupted`; a disabled or stopped router
+  returns the asks it holds as `disabled` or `stopped`; neither retires the revision.
 - **Resolution markers.** While routing is on, each answered resolution records whether it was `local` or `routed`,
   and separately whether a `person` or a `policy` decided it. A routed answer by a person counts as human work. One
   decision that unblocks several items is counted once, with a time to resume for each blocked item, derived on

@@ -6247,13 +6247,19 @@ exactly as before.
   recommender may suggest a route and a suggestion never routes on its own. `workstream_routing_set` records a change.
 - **Which asks.** An open ask qualifies when its kind is in `routing.kinds`, its owner is outside the workstream, it
   takes the ordinary workstream answerer and its recommendation revisions are readable. Plan, merge and release
-  approvals, release sign-offs, rollout exposure asks, remote-termination and dropped-PR asks, failed deploy and
-  release asks (which take a fixed choice through their own command) and asks that close themselves are never routed and a routed answer can never settle one: the attempt is refused and recorded
-  (`route_answer_refused`), in line with the answerer rule in section 5. Refine decisions are never routed either:
-  they are accepted against the acting person, not a recorded answerer.
+  approvals, release sign-offs, rollout exposure asks, remote-termination and dropped-PR asks, every ask with a
+  fixed choice set (such as failed deploy and release failure `decide` asks, with choices like `run-again`,
+  `fix-forward`, `release-done` and `drop`, which take a choice through their own command) and asks that close
+  themselves are never routed, even with `decide` in `routing.kinds`, and a routed answer can never settle one: the
+  attempt is refused and recorded (`route_answer_refused`, `excluded_kind`), in line with the answerer rule in
+  section 5. A routed answer is free text, so it never picks a deploy or release action; mapping a routed answer
+  onto a fixed choice is not part of routing. Refine decisions are never routed either: they are accepted against
+  the acting person, not a recorded answerer.
 - **One ask.** Routing keeps the one open ask and opens no second. `ask_routed` marks it with a handoff id bound to
-  the ask's current revision token, less the earlier answered asks on its item, so settling one routed ask never
-  makes a sibling's handoff stale; the ask and inbox views carry `routed` (router, handoff id, `since`), as an
+  the ask's own current revision: a digest of the brief the router is handed (its question, its options and the
+  evidence `routing.evidence` permits) and the ask's own state (owner, answerer, raise, timeout and parked state).
+  It is not the advisor token, so settling a sibling ask on the same item, or a change to a related item, never
+  makes a handoff stale; the ask and inbox views carry `routed` (router, handoff id, `since`), as an
   advisory recommendation is carried. No board column changes.
 - **The brief.** The host writes one JSON batch to the router command's stdin, never argv or environment. Each ask
   carries its question, its allowed options and only the evidence parts `routing.evidence` permits. It carries no
@@ -6271,13 +6277,18 @@ exactly as before.
   twice, and the ask is routed again only once its revision changes. Pausing or removing a router that holds asks
   also returns them (`ask_route_returned` with reason `paused` or `removed`), but does not retire the revision:
   after the router is resumed, re-added or replaced, the ask can be routed again at the same revision. A router
-  whose loop stopped after `max_failures` or whose command no longer resolves keeps the asks it holds until it is
-  resumed (its next round returns handoffs past `timeout`), paused or removed. The owner can answer an ask locally
-  at any time, routed or not.
+  whose loop is disabled because its command no longer resolves, or that stops after `max_failures` failed rounds,
+  returns the asks it holds the same way (reason `disabled` or `stopped`), without retiring the revision, so the
+  fixed or resumed router can route them again. Only a router failure retires a revision: when the router answered
+  cleanly but the host could not record the answer (for example the router's definition changed mid-round after an
+  operator's `route set` or `resume`), the ask returns with reason `interrupted` and is not retired, and the round
+  counts as a failed round in loop health. The owner can answer an ask locally at any time, routed or not.
 - **Resolution markers.** While routing is on, `flag_resolved` records `resolved_via` (`local` or `routed`)
   separately from `resolved_by` (`person` or `policy`). A routed answer by a person is human work. One decision that
   unblocks several items counts once, with a per-item time to resume derived on replay from the resolution link, the
-  way `flag_resolved` already carries a recommendation link.
+  way `flag_resolved` already carries a recommendation link. The blocked items are the subject and the items that
+  wait on it, found through an index of each item's `after` refs, so the cost follows the subject's dependents and
+  not the number of items.
 - **Never delays an ask.** The router runs in the `serve` loop host, off the path that raises, notifies and answers
   asks, bounded by `batch`, `concurrency` and `timeout`. After `max_failures` failed rounds in a row the loop
   stops, and loop health shows `stopped` with its reason until `resume`. A slow, failing or paused router never

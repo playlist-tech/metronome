@@ -174,6 +174,7 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `GET /v1/workstreams/{name}/routes/{router}/batch` | none | none | loop | requires an in-process loop (stored router host guarded by localRequest) |
 | `POST /v1/workstreams/{name}/routes/{router}/handoff` | none | none | loop | requires an in-process loop (stored router host guarded by localRequest) |
 | `POST /v1/workstreams/{name}/routes/{router}/return` | none | none | loop | requires an in-process loop (stored router host guarded by localRequest) |
+| `POST /v1/workstreams/{name}/routes/{router}/release` | none | none | loop | requires an in-process loop (stored router host guarded by localRequest) |
 | `POST /v1/workstreams/{name}/routes/{router}/answer` | none | none | loop | requires an in-process loop (stored router host guarded by localRequest) |
 | `POST /v1/workstreams/{name}/routing` | `metronome workstream set` | `set_workstream_routing` | mapped |  |
 | `POST /v1/workstreams/{name}/recommendation` | `metronome workstream set` | `set_workstream_recommendation` | mapped |  |

@@ -400,7 +400,7 @@ func renameFieldClassification() map[string]string {
 		"ref": `
 			Item.After[] Item.Ref ItemDependency.Ref RulePair.Ref ReadinessCase.Ref
 			Slice.AfterItems[] Slice.WaitsOnItems[] SliceSpec.AfterItems[] State.adoptedFrom{value}{key}
-			State.byRef{key} State.remoteTaskRuns{key} State.remoteTaskRuns{value}[] Slice.SourceRef SliceSpec.SourceRef
+			State.byRef{key} State.afterRefs{key} State.remoteTaskRuns{key} State.remoteTaskRuns{value}[] Slice.SourceRef SliceSpec.SourceRef
 		`,
 		"lowercase-ref": `
 			Item.PRs[] PRObservation.Ref PRRouted.PR State.prRegistry{key} Slice.SourcePRs[] SliceSpec.PRs[]
@@ -577,7 +577,7 @@ func renameFieldClassification() map[string]string {
 			SliceHistory.ReworkBy SliceHistory.ReworkReason SliceSpec.Approvers[] SourceSpec.Command
 			SourceSpec.Every SourceSpec.Name SourceSpec.Params{key} State.Flags{key} DispatcherSettings.LinkTemplate
 			State.Handoffs{key} State.Items{key} State.Proposals{key} State.Runs{key}
-			State.Slices{key} State.Workstreams{key} State.byRef{value} State.inReviewAt{key}
+			State.Slices{key} State.Workstreams{key} State.byRef{value} State.afterRefs{value}{key} State.inReviewAt{key}
 			State.inReviewSeq{key} State.liveRules{value}[] State.notified{key} State.personSettings{key}
 			State.proposalEvents{key} State.proposalEvents{value} State.rulePending{key} State.ruleReleased{key}
 			State.ruleReleased{value} State.rules{key} State.slackAskOwners{key} State.slackDigests{key}

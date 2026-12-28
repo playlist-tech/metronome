@@ -80,7 +80,7 @@ func scriptedRounds(maxFailures int, script []string) (round func(context.Contex
 			*ran = true
 		}
 		return nil
-	})
+	}, func(context.Context, *app) error { return nil })
 	return func(ctx context.Context) error { return inner(ctx, nil) }
 }
 
@@ -224,9 +224,14 @@ func TestRunRouterRejectsADeclineForAHandoffItNeverIssued(t *testing.T) {
 	}
 }
 
-// routeOnceServer serves one routed ask, F1 at rh-1, settling answers as settled and failing every /return when
-// returnFails is set. It records each return's reason.
+// routeOnceServer serves one routed ask, F1 at rh-1, settling answers as settled, failing every /answer post when
+// answerFails is set and every /return when returnFails is set. It records each return's reason, and each release's
+// as "release:<reason>".
 func routeOnceServer(settled, returnFails bool, reasons *[]string) *app {
+	return routeOnceServerWith(settled, false, returnFails, reasons)
+}
+
+func routeOnceServerWith(settled, answerFails, returnFails bool, reasons *[]string) *app {
 	var mu sync.Mutex
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -242,8 +247,17 @@ func routeOnceServer(settled, returnFails bool, reasons *[]string) *app {
 			})
 		case strings.HasSuffix(r.URL.Path, "/handoff"):
 			_, _ = w.Write([]byte(`{"routed":["F1"]}`))
+		case strings.HasSuffix(r.URL.Path, "/answer") && answerFails:
+			http.Error(w, `{"error":{"code":"conflict","message":"router definition is no longer current"}}`, http.StatusConflict)
 		case strings.HasSuffix(r.URL.Path, "/answer"):
 			_ = json.NewEncoder(w).Encode(flow.RouteOutcome{Settled: settled, Refusal: map[bool]string{false: flow.RouteRefusedStale}[settled]})
+		case strings.HasSuffix(r.URL.Path, "/release"):
+			var req api.RouteReleaseRequest
+			_ = json.Unmarshal(body, &req)
+			mu.Lock()
+			*reasons = append(*reasons, "release:"+req.Reason)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
 		case strings.HasSuffix(r.URL.Path, "/return"):
 			var req api.RouteReturnRequest
 			_ = json.Unmarshal(body, &req)
@@ -284,6 +298,8 @@ func TestRouteOnceDeclineForAnUnissuedHandoffIsAFailedRound(t *testing.T) {
 	script := `cat >/dev/null; printf '{"declined":[{"flag_id":"F1","handoff_id":"rh-other"}]}'`
 	round := routeRoundWith(1, func(ctx context.Context, local *app, ran *bool) error {
 		return local.routeOnce(ctx, "/v1/workstreams/default/routes/owners", "default", oneAskRoute, []string{"/bin/sh", "-c", script}, []string{"PATH=/usr/bin:/bin"}, ran)
+	}, func(ctx context.Context, local *app) error {
+		return local.releaseRoute(ctx, "/v1/workstreams/default/routes/owners", flow.RouteReturnStopped)
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -297,7 +313,34 @@ func TestRouteOnceDeclineForAnUnissuedHandoffIsAFailedRound(t *testing.T) {
 	if err := <-done; !errors.Is(err, errRouteReport) || !strings.Contains(err.Error(), "stopped after 1 failed rounds") {
 		t.Fatalf("err = %v, want the loop stopped on an unusable reply", err)
 	}
-	if !slices.Equal(reasons, []string{flow.RouteReturnUnusable}) {
-		t.Fatalf("returns = %v, want the ask returned as unusable", reasons)
+	if !slices.Equal(reasons, []string{flow.RouteReturnUnusable, "release:" + flow.RouteReturnStopped}) {
+		t.Fatalf("returns = %v, want the ask returned as unusable and the stopped router's asks released", reasons)
+	}
+}
+
+func TestRouteOnceReturnsAnAnswerTheHostCouldNotPostWithoutRetiringIt(t *testing.T) {
+	var reasons []string
+	a := routeOnceServerWith(false, true, false, &reasons)
+	script := `cat >/dev/null; printf '{"answers":[{"flag_id":"F1","handoff_id":"rh-1","answer":"a","answered_by":"lee","kind":"person","verification":"v"}]}'`
+	ran := false
+	err := a.routeOnce(t.Context(), "/v1/workstreams/default/routes/owners", "default", oneAskRoute, []string{"/bin/sh", "-c", script}, []string{"PATH=/usr/bin:/bin"}, &ran)
+	if !errors.Is(err, errRouteRecord) {
+		t.Fatalf("err = %v, want the failed answer post counted as a record failure", err)
+	}
+	if !slices.Equal(reasons, []string{flow.RouteReturnInterrupted}) {
+		t.Fatalf("returns = %v, want the ask returned as interrupted, not refused", reasons)
+	}
+}
+
+func TestRouteOnceStillReturnsARefusedAnswerAsRefused(t *testing.T) {
+	var reasons []string
+	a := routeOnceServer(false, false, &reasons)
+	script := `cat >/dev/null; printf '{"answers":[{"flag_id":"F1","handoff_id":"rh-1","answer":"a","answered_by":"lee","kind":"person","verification":"v"}]}'`
+	ran := false
+	if err := a.routeOnce(t.Context(), "/v1/workstreams/default/routes/owners", "default", oneAskRoute, []string{"/bin/sh", "-c", script}, []string{"PATH=/usr/bin:/bin"}, &ran); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if !slices.Equal(reasons, []string{flow.RouteReturnRefused}) {
+		t.Fatalf("returns = %v, want the refused answer returned as refused", reasons)
 	}
 }

@@ -121,6 +121,7 @@ func (s *State) applyRepoRenamed(ev Event) error {
 	if err := json.Unmarshal(ev.Data, &p); err != nil {
 		return err
 	}
+	s.afterRefs = nil
 	repo := func(value string) string {
 		if strings.EqualFold(value, p.From) {
 			return p.To

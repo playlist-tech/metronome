@@ -283,7 +283,14 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 			}
 		}
 		if err != nil {
-			s.health.Disable(loop, s.app.loopRedactor(nil, spec.Params, bearer)(err.Error()))
+			reason := s.app.loopRedactor(nil, spec.Params, bearer)(err.Error())
+			if entry.router != nil {
+				// A router that cannot run hands back the asks it holds, as a pause does, so none waits on it.
+				if _, releaseErr := eng.ReleaseRoute(context.Background(), flow.SystemActor, entry.ws, spec.Name, flow.RouteReturnDisabled); releaseErr != nil {
+					reason += "; " + errRouteRelease.Error()
+				}
+			}
+			s.health.Disable(loop, reason)
 			continue
 		}
 		schedule.Actor = cmd.Actor

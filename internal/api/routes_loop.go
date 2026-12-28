@@ -31,10 +31,15 @@ type RouteReturnRequest struct {
 	Reason string               `json:"reason"`
 }
 
+// RouteReleaseRequest asks the host to return every ask a router holds, because its loop can no longer run.
+type RouteReleaseRequest struct {
+	Reason string `json:"reason"`
+}
+
 // registerRouteLoop registers the routes the in-process stored-router host drives: read a batch of asks policy lets
-// the router be handed, mark the handoff, return an ask to its owner and settle an ask with a router's answer. They
-// answer only in-process requests, so neither the router command, which holds no credential, nor any other client
-// can drive them.
+// the router be handed, mark the handoff, return an ask to its owner, return every held ask when the loop can no
+// longer run and settle an ask with a router's answer. They answer only in-process requests, so neither the router
+// command, which holds no credential, nor any other client can drive them.
 func registerRouteLoop(mux *routeMux, eng *flow.Engine) {
 	const path = "/v1/workstreams/{name}/routes/{router}"
 	local := func(next http.HandlerFunc) http.HandlerFunc {
@@ -85,6 +90,9 @@ func registerRouteLoop(mux *routeMux, eng *flow.Engine) {
 	}))
 	mux.HandleFunc("POST "+path+"/return", local(command(func(r *http.Request, c call, req RouteReturnRequest) (flow.Result, error) {
 		return eng.ReturnRoute(r.Context(), c.actor, r.PathValue("name"), r.PathValue("router"), req.Ref, req.Reason)
+	})))
+	mux.HandleFunc("POST "+path+"/release", local(command(func(r *http.Request, c call, req RouteReleaseRequest) (flow.Result, error) {
+		return eng.ReleaseRoute(r.Context(), c.actor, r.PathValue("name"), r.PathValue("router"), req.Reason)
 	})))
 	mux.HandleFunc("POST "+path+"/answer", local(func(w http.ResponseWriter, r *http.Request) {
 		var req flow.RouteAnswer

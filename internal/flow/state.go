@@ -820,6 +820,7 @@ type State struct {
 	repoTargets       map[string]string
 	defaults          *settingDefaults
 	byRef             map[string]string
+	afterRefs         map[string]map[string]bool
 	remoteTaskRuns    map[string][]string
 	adoptedFrom       map[sourceProvenance]map[string]int64
 	Publishers        map[string]PublisherCursor `json:"-"`

@@ -1375,7 +1375,7 @@ func (d *decider) resolveFlagWithLink(f *Flag, answer, owner, link string) error
 		return fail(CodeConflict, "flag %s is already closed (%s)", f.ID, f.Outcome)
 	}
 	if d.routed != nil && d.routed.FlagID == f.ID {
-		if d.s.effectiveAnswerer(f) != AnswererWorkstreamRole || answerRouteRefuses(f) {
+		if d.s.effectiveAnswerer(f) != AnswererWorkstreamRole || answerRouteRefuses(f) || len(d.s.askChoices(f)) > 0 {
 			return fail(CodeForbidden, "ask %s takes its own answerer or command, so a routed answer cannot settle it", f.ID)
 		}
 	} else if err := d.s.checkAnswerer(d.cfg, f, d.actor); err != nil {

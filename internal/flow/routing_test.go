@@ -2,6 +2,7 @@ package flow_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -131,7 +132,7 @@ func TestRoutedAnswerRefusalsAreRecorded(t *testing.T) {
 	if err != nil || out.Settled || out.Refusal != flow.RouteRefusedUnauthorized {
 		t.Fatalf("unauthorized answer = %+v, %v", out, err)
 	}
-	h.ok(h.eng.SetIntentionalWait(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, "waiting for review", h.clock.Now().Add(24*time.Hour)))
+	reviseCriteria(h, 1, "Uses the managed database")
 	out, err = h.eng.AnswerRouted(ctx(), "operator", "", "default", "owners", flow.RouteAnswer{FlagID: id, HandoffID: ref.HandoffID, Answer: "Postgres", AnsweredBy: "lee", Kind: "person", Verification: "signed in"})
 	if err != nil || out.Settled || out.Refusal != flow.RouteRefusedStale {
 		t.Fatalf("stale answer = %+v, %v", out, err)
@@ -566,8 +567,8 @@ func TestRouteBatchSkipsARoutedAskWhoseTokenMoved(t *testing.T) {
 	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which database?", "outside-team"))
 	first := openAsk(h)
 	_, ref := handOff(t, h)
-	// A recorded wait on the item moves the routed ask's revision token while the router still holds it.
-	h.ok(h.eng.SetIntentionalWait(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, "waiting on the vendor", h.clock.Now().Add(24*time.Hour)))
+	// A change to the criteria the brief carries moves the routed ask's revision token while the router still holds it.
+	reviseCriteria(h, 2, "Uses the managed database")
 	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I2"}, flow.AskAnswer, "Which queue?", "outside-team"))
 	if f := flagOf(h, first); f.Routed == nil || f.Routed.HandoffID != ref.HandoffID {
 		t.Fatalf("first ask no longer routed: %+v", f.Routed)
@@ -584,9 +585,19 @@ func TestFixedChoiceAskIsNeverRoutedOrSettledByRoute(t *testing.T) {
 	h.ok(h.eng.AddRoute(ctx(), "owner", "", "default", routeSpec(nil)))
 	mode := flow.RoutingOn
 	h.ok(h.eng.SetWorkstreamRouting(ctx(), "owner", "", "default", flow.PartialRoutingSettings{Mode: &mode, Kinds: strs("decide"), Evidence: strs("criteria"), Answerers: strs("lee")}))
+	// The failed-deploy ask moves to an owner outside the workstream, and a free-text decide ask beside it is
+	// routed, so only its fixed choice set keeps it from the router.
+	h.ok(h.eng.SetOwner(ctx(), "pat", "", "I1", "outside-team"))
+	if f := flagOf(h, flag); f.Owner != "outside-team" || f.Ask != flow.AskDecide {
+		t.Fatalf("failed-deploy ask = %s owned by %s", f.Ask, f.Owner)
+	}
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskDecide, "Which region?", "outside-team"))
 	batch, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 10)
-	if err != nil || len(batch.Asks) != 0 {
+	if err != nil || len(batch.Asks) != 1 || batch.Asks[0].FlagID == flag {
 		t.Fatalf("a failed-deploy ask with fixed choices was offered to a router: %+v, %v", batch, err)
+	}
+	if out, err := h.eng.HandOffRoute(ctx(), "operator", "default", "owners", []flow.RouteHandoffRef{{FlagID: flag, HandoffID: "rh-x", Token: "r1.x"}}); err != nil || len(out.Routed) != 0 {
+		t.Fatalf("a failed-deploy ask was handed off: %+v, %v", out, err)
 	}
 	for _, choice := range []string{flow.DeployChoiceRevert, flow.DeployChoiceDrop} {
 		out, err := h.eng.AnswerRouted(ctx(), "operator", "", "default", "owners", flow.RouteAnswer{FlagID: flag, HandoffID: "rh-x", Answer: choice, AnsweredBy: "lee", Kind: "person", Verification: "signed in"})
@@ -597,11 +608,31 @@ func TestFixedChoiceAskIsNeverRoutedOrSettledByRoute(t *testing.T) {
 	if !h.flagOpen(flag) || h.itemStatus("I1") != flow.ItemDeploying || h.deployFailure("I1") != flag {
 		t.Fatalf("a routed answer acted on the failed-deploy ask: open=%v status=%s", h.flagOpen(flag), h.itemStatus("I1"))
 	}
+	if f := flagOf(h, flag); f.Routed != nil || f.RouteLog == nil || len(f.RouteLog.Refusals) != 2 || f.RouteLog.Refusals[0].Reason != flow.RouteRefusedExcluded {
+		t.Fatalf("the refused routed answers were not recorded on the failed-deploy ask: routed=%+v log=%+v", f.Routed, f.RouteLog)
+	}
+}
+
+// reviseCriteria takes in a backlog of n items again from the source with criteria on I1 (ACME-1), which a routed
+// ask's brief carries.
+func reviseCriteria(h *harness, n int, criteria string) {
+	h.t.Helper()
+	var items []flow.BacklogItem
+	for i := 1; i <= n; i++ {
+		item := flow.BacklogItem{Ref: fmt.Sprintf("ACME-%d", i), Title: fmt.Sprintf("item %d", i), Owner: "pat", PredictedTier: intp(2)}
+		if i == 1 {
+			item.Criteria = []string{criteria}
+		}
+		items = append(items, item)
+	}
+	if res := h.ok(h.eng.IntakeSource(ctx(), "pat", "", "default", "", items)); len(res.Events) == 0 {
+		h.t.Fatal("the criteria change recorded nothing")
+	}
 }
 
 func TestSettlingOneRoutedAskLeavesASiblingHandoffCurrent(t *testing.T) {
 	h := routerHarness(t)
-	h.backlog(1)
+	h.backlog(2)
 	h.ok(h.eng.AddRoute(ctx(), "owner", "", "default", routeSpec(nil)))
 	onRouting(h, "lee")
 	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which database?", "outside-team"))
@@ -613,9 +644,20 @@ func TestSettlingOneRoutedAskLeavesASiblingHandoffCurrent(t *testing.T) {
 	if out, err := h.eng.HandOffRoute(ctx(), "operator", "default", "owners", batch.Tokens); err != nil || len(out.Routed) != 2 {
 		t.Fatalf("handoff = %+v, %v", out, err)
 	}
-	for _, ref := range batch.Tokens {
+	for i, ref := range batch.Tokens {
+		if i == 1 {
+			// Between the two answers the item records a wait and a related item moves; neither is the ask's own
+			// revision, so the second handoff stays current.
+			h.ok(h.eng.SetIntentionalWait(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, "waiting on the vendor", h.clock.Now().Add(24*time.Hour)))
+			if res := h.ok(h.eng.IntakeSource(ctx(), "pat", "", "default", "", []flow.BacklogItem{
+				{Ref: "ACME-1", Title: "item 1", Owner: "pat", PredictedTier: intp(2)},
+				{Ref: "ACME-2", Title: "item 2, renamed", Owner: "pat", PredictedTier: intp(2), After: []string{"ACME-1"}},
+			})); len(res.Events) == 0 {
+				t.Fatal("the related item did not move")
+			}
+		}
 		out, err := h.eng.AnswerRouted(ctx(), "operator", "", "default", "owners", flow.RouteAnswer{FlagID: ref.FlagID, HandoffID: ref.HandoffID, Answer: "Postgres", AnsweredBy: "lee", Kind: "person", Verification: "signed in"})
-		if err != nil || !out.Settled {
+		if err != nil || !out.Settled || out.Refusal == flow.RouteRefusedStale {
 			t.Fatalf("routed answer to %s = %+v, %v", ref.FlagID, out, err)
 		}
 	}
@@ -648,5 +690,70 @@ func TestRoutedDecisionResumesEveryItemOfABlockedChainOnly(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "I1,I2,I3" {
 		t.Fatalf("resumed items = %v, want the blocked chain I1,I2,I3", got)
+	}
+}
+
+func TestReleasedRouterRoutesItsAsksAgainAtTheSameRevision(t *testing.T) {
+	for _, reason := range []string{flow.RouteReturnDisabled, flow.RouteReturnStopped} {
+		t.Run(reason, func(t *testing.T) {
+			h := routerHarness(t)
+			id := routedAsk(t, h, true)
+			_, ref := handOff(t, h)
+			h.ok(h.eng.ReleaseRoute(ctx(), "operator", "default", "owners", reason))
+			if f := flagOf(h, id); f.Routed != nil || len(f.RouteLog.Returns) != 1 || f.RouteLog.Returns[0].Reason != reason || f.Closed {
+				t.Fatalf("held ask not returned to its owner as %s: %+v", reason, f)
+			}
+			// The fixed or resumed router routes the ask again at the same revision.
+			h.ok(h.eng.ResumeRoute(ctx(), "owner", "", "default", "owners"))
+			if _, again := handOff(t, h); again.FlagID != id || again.HandoffID != ref.HandoffID {
+				t.Fatalf("released ask not routed again at the same revision: %+v", again)
+			}
+		})
+	}
+}
+
+func TestReleaseRouteRefusesARouterFailureReasonAndAnOutsider(t *testing.T) {
+	h := routerHarness(t)
+	routedAsk(t, h, true)
+	handOff(t, h)
+	if _, err := h.eng.ReleaseRoute(ctx(), "operator", "default", "owners", flow.RouteReturnRefused); flow.CodeOf(err) != flow.CodeInvalid {
+		t.Fatalf("release as refused = %v, want invalid", err)
+	}
+	if _, err := h.eng.ReleaseRoute(ctx(), "mallory", "default", "owners", flow.RouteReturnStopped); flow.CodeOf(err) != flow.CodeForbidden {
+		t.Fatalf("release by an outsider = %v, want forbidden", err)
+	}
+}
+
+func TestInterruptedReturnLeavesTheAskRoutableAtTheSameRevision(t *testing.T) {
+	h := routerHarness(t)
+	id := routedAsk(t, h, true)
+	_, ref := handOff(t, h)
+	// An operator's resume moves the router's revision mid-round, so the host cannot post the clean answer.
+	stale := flow.WithLoopRevision(ctx(), "default", "owners", h.storedRoute("owners").Revision)
+	h.ok(h.eng.ResumeRoute(ctx(), "owner", "", "default", "owners"))
+	if _, err := h.eng.AnswerRouted(stale, "operator", "", "default", "owners", flow.RouteAnswer{FlagID: id, HandoffID: ref.HandoffID, Answer: "Postgres", AnsweredBy: "lee", Kind: "person", Verification: "signed in"}); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatalf("answer under a stale router revision = %v, want a conflict", err)
+	}
+	h.ok(h.eng.ReturnRoute(stale, "operator", "default", "owners", ref, flow.RouteReturnInterrupted))
+	if f := flagOf(h, id); f.Routed != nil || len(f.RouteLog.Returns) != 1 || f.RouteLog.Returns[0].Reason != flow.RouteReturnInterrupted {
+		t.Fatalf("ask not returned as interrupted: %+v", f)
+	}
+	_, again := handOff(t, h)
+	if again.FlagID != id || again.HandoffID != ref.HandoffID {
+		t.Fatalf("interrupted ask not routed again at the same revision: %+v", again)
+	}
+	out, err := h.eng.AnswerRouted(ctx(), "operator", "", "default", "owners", flow.RouteAnswer{FlagID: id, HandoffID: again.HandoffID, Answer: "Postgres", AnsweredBy: "lee", Kind: "person", Verification: "signed in"})
+	if err != nil || !out.Settled {
+		t.Fatalf("answer after the edit settled = %+v, %v", out, err)
+	}
+}
+
+func TestRefusedReturnRetiresTheAskAtItsRevision(t *testing.T) {
+	h := routerHarness(t)
+	routedAsk(t, h, true)
+	_, ref := handOff(t, h)
+	h.ok(h.eng.ReturnRoute(ctx(), "operator", "default", "owners", ref, flow.RouteReturnRefused))
+	if batch, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 10); err != nil || len(batch.Asks) != 0 {
+		t.Fatalf("a refused ask was offered again at the same revision: %+v, %v", batch, err)
 	}
 }

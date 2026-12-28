@@ -25,6 +25,7 @@ var (
 	errRouteTimeout = errors.New("router command timed out; its asks returned to their owners")
 	errRouteReport  = errors.New("invalid router reply; its asks returned to their owners")
 	errRouteRecord  = errors.New("could not record a routing step; the ask stays with its owner")
+	errRouteRelease = errors.New("could not return the asks the router holds; they return once its timeout passes")
 )
 
 type routeReply struct {
@@ -41,12 +42,15 @@ func routeRound(ws string, stored flow.StoredRoute, cmd instance.RegisteredComma
 	path := workstreamPath(ws) + "/routes/" + escapePathSegment(stored.Name)
 	return routeRoundWith(stored.MaxFailures, func(ctx context.Context, local *app, ran *bool) error {
 		return local.routeOnce(ctx, path, ws, stored, cmd.Command, env, ran)
+	}, func(ctx context.Context, local *app) error {
+		return local.releaseRoute(ctx, path, flow.RouteReturnStopped)
 	})
 }
 
 // routeRoundWith counts consecutive failed rounds. A round that ran the router command and succeeded resets the
-// count, a failed round adds to it, and a round with no asks to route runs nothing and leaves it where it was.
-func routeRoundWith(maxFailures int, once func(ctx context.Context, local *app, ran *bool) error) func(context.Context, *app) error {
+// count, a failed round adds to it, and a round with no asks to route runs nothing and leaves it where it was. When
+// the loop stops, release returns the asks the router still holds to their owners.
+func routeRoundWith(maxFailures int, once func(ctx context.Context, local *app, ran *bool) error, release func(ctx context.Context, local *app) error) func(context.Context, *app) error {
 	failures := 0
 	return func(ctx context.Context, local *app) error {
 		ran := false
@@ -62,6 +66,9 @@ func routeRoundWith(maxFailures int, once func(ctx context.Context, local *app, 
 			return err
 		}
 		stopped := fmt.Errorf("stopped after %d failed rounds in a row: %w; resume the router to restart it", failures, err)
+		if releaseErr := release(ctx, local); releaseErr != nil {
+			stopped = fmt.Errorf("stopped after %d failed rounds in a row: %w; %w; resume the router to restart it", failures, err, errRouteRelease)
+		}
 		reporter := supervise.ReporterFrom(ctx)
 		if reporter == nil {
 			<-ctx.Done()
@@ -76,6 +83,13 @@ func (a *app) returnRoute(ctx context.Context, path string, ref flow.RouteHandof
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	return a.client.Post(recordCtx, path+"/return", "", api.RouteReturnRequest{Ref: ref, Reason: reason}, nil)
+}
+
+// releaseRoute returns every ask the router holds to its owner, without retiring them, when its loop stops.
+func (a *app) releaseRoute(ctx context.Context, path, reason string) error {
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return a.client.Post(recordCtx, path+"/release", "", api.RouteReleaseRequest{Reason: reason}, nil)
 }
 
 // routeOnce runs one router round. Every ask handed over is either settled by a verified answer or returned to its
@@ -150,8 +164,18 @@ func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.Stored
 						results[i].answered++
 						continue
 					}
-					results[i].refused++
-					if returnErr := a.returnRoute(ctx, path, refs[ans.FlagID], flow.RouteReturnRefused); returnErr != nil {
+					reason := flow.RouteReturnRefused
+					if postErr != nil {
+						// The router answered cleanly; the host could not record it (for example the router's
+						// definition changed mid-round). That is no router failure, so the ask is returned without
+						// retiring its revision and is routed again once the edit settles.
+						reason = flow.RouteReturnInterrupted
+						recordErr = errRouteRecord
+						results[i].returned++
+					} else {
+						results[i].refused++
+					}
+					if returnErr := a.returnRoute(ctx, path, refs[ans.FlagID], reason); returnErr != nil {
 						recordErr = errRouteRecord
 					}
 				}
