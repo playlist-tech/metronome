@@ -202,3 +202,123 @@ func TestRecommendationNeverRoutes(t *testing.T) {
 		t.Fatalf("batch = %+v, %v", batch, err)
 	}
 }
+
+func TestSharedDecisionCountsOnceWithPerItemTimeToResume(t *testing.T) {
+	h := routerHarness(t)
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{
+		{Ref: "ACME-1", Title: "one", Owner: "pat", PredictedTier: intp(2)},
+		{Ref: "ACME-2", Title: "two", Owner: "pat", PredictedTier: intp(2), After: []string{"ACME-1"}},
+	}))
+	h.ok(h.eng.AddRoute(ctx(), "owner", "", "default", routeSpec(nil)))
+	onRouting(h, "lee")
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which database?", "outside-team"))
+	id := openAsk(h)
+	_, ref := handOff(t, h)
+	h.clock.advance(90 * time.Minute)
+	out, err := h.eng.AnswerRouted(ctx(), "operator", "", "default", "owners", flow.RouteAnswer{FlagID: id, HandoffID: ref.HandoffID, Answer: "Postgres", AnsweredBy: "policy-bot", Kind: "policy", Verification: "matched the standing rule"})
+	if err == nil && out.Refusal != flow.RouteRefusedUnauthorized {
+		t.Fatalf("answerer outside the policy = %+v, %v", out, err)
+	}
+	out, err = h.eng.AnswerRouted(ctx(), "operator", "", "default", "owners", flow.RouteAnswer{FlagID: id, HandoffID: ref.HandoffID, Answer: "Postgres", AnsweredBy: "lee", Kind: "person", Verification: "signed in"})
+	if err != nil || !out.Settled {
+		t.Fatalf("routed answer = %+v, %v", out, err)
+	}
+	sum := h.eng.DecisionSummary("default")
+	if sum.Decisions != 1 || len(sum.Resumes) != 2 || sum.Resumes[0].ItemID != "I1" || sum.Resumes[1].ItemID != "I2" {
+		t.Fatalf("summary = %+v", sum)
+	}
+	for _, resume := range sum.Resumes {
+		if resume.TimeToResume != 90*time.Minute {
+			t.Fatalf("time to resume = %v", resume.TimeToResume)
+		}
+	}
+}
+
+func TestRoutedPolicyAnswerCountsAsPolicyNotHumanWork(t *testing.T) {
+	h := routerHarness(t)
+	id := routedAsk(t, h, true)
+	_, ref := handOff(t, h)
+	out, err := h.eng.AnswerRouted(ctx(), "operator", "", "default", "owners", flow.RouteAnswer{FlagID: id, HandoffID: ref.HandoffID, Answer: "Postgres", AnsweredBy: "lee", Kind: "policy", Verification: "standing rule 12"})
+	if err != nil || !out.Settled {
+		t.Fatalf("routed answer = %+v, %v", out, err)
+	}
+	sum := h.eng.DecisionSummary("default")
+	if sum.Routed != 1 || sum.Policy != 1 || sum.Person != 0 || sum.HumanWork != 0 {
+		t.Fatalf("summary = %+v", sum)
+	}
+}
+
+func TestRoutingHandsOffTheOneOpenAskOnce(t *testing.T) {
+	h := routerHarness(t)
+	id := routedAsk(t, h, true)
+	handOff(t, h)
+	again, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 10)
+	if err != nil || len(again.Asks) != 0 {
+		t.Fatalf("a routed ask was offered again: %+v, %v", again, err)
+	}
+	open := 0
+	h.eng.View(func(st *flow.State) {
+		for _, f := range st.Flags {
+			if !f.Closed {
+				open++
+			}
+		}
+	})
+	if open != 1 || flagOf(h, id).Routed == nil {
+		t.Fatalf("open asks = %d, routed = %+v", open, flagOf(h, id).Routed)
+	}
+}
+
+func TestRouteBriefCarriesOnlyPermittedEvidence(t *testing.T) {
+	h := routerHarness(t)
+	h.backlog(1)
+	h.ok(h.eng.AddRoute(ctx(), "owner", "", "default", routeSpec(nil)))
+	mode := flow.RoutingOn
+	h.ok(h.eng.SetWorkstreamRouting(ctx(), "owner", "", "default", flow.PartialRoutingSettings{Mode: &mode, Kinds: strs("answer"), Evidence: strs("refs"), Answerers: strs("lee")}))
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which database?", "outside-team"))
+	batch, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 10)
+	if err != nil || len(batch.Asks) != 1 {
+		t.Fatalf("batch = %+v, %v", batch, err)
+	}
+	for _, part := range batch.Asks[0].Evidence {
+		if part.ID != flow.RouteEvidenceRefs {
+			t.Fatalf("evidence %q left the workstream although policy permits only refs", part.ID)
+		}
+	}
+	if batch.Asks[0].Question != "Which database?" {
+		t.Fatalf("question = %q", batch.Asks[0].Question)
+	}
+}
+
+func TestRoutingNeedsNoAdvisorAndRoutesWithoutRecommendation(t *testing.T) {
+	h := routerHarness(t)
+	routedAsk(t, h, true)
+	h.eng.View(func(st *flow.State) {
+		if len(st.Workstreams["default"].Advisors) != 0 || st.Workstreams["default"].RecommendationSettings().Mode != flow.RecommendationOff {
+			t.Fatal("test needs a workstream with no advisor and recommendations off")
+		}
+	})
+	batch, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 10)
+	if err != nil || len(batch.Asks) != 1 {
+		t.Fatalf("batch = %+v, %v", batch, err)
+	}
+}
+
+func TestRoutingPolicyInheritsFromWorkstreamDefaults(t *testing.T) {
+	h := routerHarness(t)
+	h.eng.View(func(st *flow.State) {
+		if mode := st.Workstreams["default"].RoutingSettings().Mode; mode != flow.RoutingOff {
+			t.Fatalf("built-in routing.mode = %q", mode)
+		}
+	})
+	mode := flow.RoutingOn
+	inherited := newHarness(t, func(cfg *flow.Config) {
+		cfg.WorkstreamDefaults.Routing = flow.PartialRoutingSettings{Mode: &mode, Kinds: strs("decide")}
+	})
+	inherited.eng.View(func(st *flow.State) {
+		got := st.Workstreams["default"].RoutingSettings()
+		if got.Mode != flow.RoutingOn || len(got.Kinds) != 1 || got.Kinds[0] != "decide" {
+			t.Fatalf("inherited routing = %+v", got)
+		}
+	})
+}
