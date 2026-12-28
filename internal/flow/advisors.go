@@ -1401,12 +1401,14 @@ func AdvisorRequestID(workstream, name string, cursorRevision int64, flagID, tok
 // AdvisorAttach is what the host posts to attach one reply: the reply the advisor printed, and the host's own record
 // of the run it came from. AdvisorRevision is the advisor's StoredAdvisor.CursorRevision when the batch was read,
 // Delivery the ask's delivery number in that batch, and Resend is RecommendationRetry for a run over the same inputs
-// as an earlier run of that delivery, RecommendationRecheck for a recheck, or empty for a first run.
+// as an earlier run of that delivery, RecommendationRecheck for a recheck, or empty for a first run. QuestionsDropped
+// counts the reply's questions the host dropped before attaching.
 type AdvisorAttach struct {
 	AdvisorReply
-	AdvisorRevision int64  `json:"advisor_revision"`
-	Delivery        int    `json:"delivery,omitempty"`
-	Resend          string `json:"resend,omitempty"`
+	AdvisorRevision  int64  `json:"advisor_revision"`
+	Delivery         int    `json:"delivery,omitempty"`
+	Resend           string `json:"resend,omitempty"`
+	QuestionsDropped int    `json:"questions_dropped,omitempty"`
 }
 
 // AttachAdvisorRecommendation attaches a stored advisor's reply as the advisor's registered actor. The echoed token
@@ -1421,8 +1423,8 @@ func (e *Engine) AttachAdvisorRecommendation(ctx context.Context, actor, request
 	if err := reply.Check(); err != nil {
 		return Result{}, err
 	}
-	if attach.Delivery < 0 || (attach.Resend != "" && attach.Resend != RecommendationRetry && attach.Resend != RecommendationRecheck) {
-		return Result{}, fail(CodeInvalid, "delivery must not be negative and resend must be empty, %s or %s", RecommendationRetry, RecommendationRecheck)
+	if attach.Delivery < 0 || attach.QuestionsDropped < 0 || (attach.Resend != "" && attach.Resend != RecommendationRetry && attach.Resend != RecommendationRecheck) {
+		return Result{}, fail(CodeInvalid, "delivery and questions_dropped must not be negative and resend must be empty, %s or %s", RecommendationRetry, RecommendationRecheck)
 	}
 	var req RecommendationRequest
 	res, err := e.execute(ctx, actor, requestID, func(d *decider) error {
@@ -1448,12 +1450,13 @@ func (e *Engine) AttachAdvisorRecommendation(ctx context.Context, actor, request
 			return fail(CodeConflict, "ask %s changed after the advisor was handed it; the reply is stale", f.ID)
 		}
 		if attach.AdvisorRevision != stored.CursorRevision {
-			return fail(CodeConflict, "advisor %s was reconfigured after it was handed ask %s; the reply is stale", name, f.ID)
+			return failReason(CodeConflict, ReasonAdvisorReconfigured, "advisor %s was reconfigured after it was handed ask %s; the reply is stale", name, f.ID)
 		}
 		req = reply.request(name)
 		req.Owner = f.Owner
 		req.CriteriaRevision, req.ProposalRevision, _ = d.s.recommendationRevisions(f)
-		return d.attachRecommendation(f.ID, req, recommendationProvenance{AskToken: token, Delivery: attach.Delivery, Resend: attach.Resend})
+		return d.attachRecommendation(f.ID, req, recommendationProvenance{AskToken: token, Delivery: attach.Delivery, Resend: attach.Resend,
+			QuestionsDropped: attach.QuestionsDropped})
 	})
 	return checkConditionReplay(res, err, actor, requestID, []string{EvRecommendationAttached}, func(payload recommendationAttached) bool {
 		return payload.FlagID == reply.FlagID && payload.Advisor == name && payload.Choice == reply.Choice && payload.Answer == reply.Answer &&

@@ -83,6 +83,13 @@ func TestAdvisorAttachRefusesAReplyBuiltBeforeAChange(t *testing.T) {
 			if !strings.Contains(err.Error(), "stale") || h.eng.LastSeq() != before {
 				t.Fatalf("a reply built before the change was not refused as stale: %v", err)
 			}
+			wantReason := ""
+			if cause.name == "advisor configuration" {
+				wantReason = flow.ReasonAdvisorReconfigured
+			}
+			if reason := flow.ReasonOf(err); reason != wantReason {
+				t.Fatalf("refusal reason %q, want %q: %v", reason, wantReason, err)
+			}
 			if h.currentRecommendation(ask.FlagID) != nil {
 				t.Fatal("a refused reply became the current recommendation")
 			}
@@ -224,6 +231,36 @@ func TestAdvisorRecommendationCarriesMissingFactsAndOwnerQuestions(t *testing.T)
 			t.Fatalf("questions past the bound: %+v", rec)
 		}
 	})
+}
+
+// The host's count of questions it dropped before attaching is stored with the recommendation, and the engine adds
+// any it drops itself.
+func TestAdvisorRecommendationStoresTheQuestionsTheHostDropped(t *testing.T) {
+	h := advisorHarness(t)
+	h.addAdvisor(nil)
+	flag := h.questionAsk()
+	ask := h.onlyAsk()
+	many := make([]flow.OwnerQuestion, flow.MaxRecommendationQuestions+1)
+	for i := range many {
+		many[i] = flow.OwnerQuestion{Owner: "ops", Question: "question"}
+	}
+	revision := h.storedAdvisor().CursorRevision
+	h.ok(h.eng.AttachAdvisorRecommendation(ctx(), "operator", "", "default", "advice", flow.AdvisorAttach{
+		AdvisorReply:    flow.AdvisorReply{FlagID: ask.FlagID, Token: ask.Token, Answer: "postgres", Reason: "r", Questions: many},
+		AdvisorRevision: revision, Delivery: ask.Delivery, QuestionsDropped: 2,
+	}))
+	if rec := h.currentRecommendation(flag); rec == nil || len(rec.Questions) != flow.MaxRecommendationQuestions || rec.QuestionsDropped != 3 {
+		t.Fatalf("stored questions dropped: %+v", rec)
+	}
+	h.eng = h.reload()
+	if rec := h.currentRecommendation(flag); rec == nil || rec.QuestionsDropped != 3 {
+		t.Fatalf("replayed questions dropped: %+v", rec)
+	}
+	_, err := h.eng.AttachAdvisorRecommendation(ctx(), "operator", "", "default", "advice", flow.AdvisorAttach{
+		AdvisorReply:    flow.AdvisorReply{FlagID: ask.FlagID, Token: ask.Token, Answer: "postgres", Reason: "r"},
+		AdvisorRevision: revision, Delivery: ask.Delivery, QuestionsDropped: -1,
+	})
+	wantCode(t, err, flow.CodeInvalid)
 }
 
 type attachedDelivery struct {

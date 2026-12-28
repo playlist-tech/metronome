@@ -6151,7 +6151,10 @@ exactly as before.
   The host attaches each remaining entry through the existing attach path, as the command's actor, after checking the
   echoed token is still current and the advisor's definition is still the one the batch was read under (its cursor
   revision, sent as `advisor_revision`): a reply for an ask that changed, or from an advisor reconfigured since, is
-  refused as stale, and one for an ask decided meanwhile is refused. An attach the server fails or cannot take leaves the run's asks to be offered again. The host stamps the
+  refused as stale, and one for an ask decided meanwhile is refused. A reply refused because the advisor was
+  reconfigured (the refusal carries `reason: advisor_reconfigured`) leaves its ask unadvanced, so the reconfigured
+  advisor is offered it; the run's other asks advance. The host sends the count of the reply's questions it dropped
+  as `questions_dropped`, and the stored recommendation adds any the server drops. An attach the server fails or cannot take leaves the run's asks to be offered again. The host stamps the
   time. A delivery attaches under a request ID derived from the advisor and its revision, the ask, the token and the
   delivery count (how many times that token was handed over), so a retried or duplicated delivery adds no second
   recommendation and a re-offer after the advisor changes, or after the ask returns to an earlier token, attaches anew.

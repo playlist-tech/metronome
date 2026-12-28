@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -427,7 +428,43 @@ func (s *State) currentRecommendationID(f *Flag, now time.Time) string {
 
 // askToken is the ask's revision token, as an advisor batch built at now would carry it.
 func (s *State) askToken(workstream string, f *Flag, now time.Time) string {
-	return s.advisorAsk(s.advisorIndex(workstream), workstream, f, now).Token
+	return s.advisorAsk(s.sharedAdvisorIndex(workstream), workstream, f, now).Token
+}
+
+// heldAdvisorIndexes maps a *State, while it holds advisor indexes, to the index built for each of its workstreams.
+// It lives outside State so that holding indexes leaves the state itself unchanged.
+var heldAdvisorIndexes sync.Map
+
+// sharedAdvisorIndex is workstream's advisor index, built once while the state holds advisor indexes and rebuilt on
+// every call otherwise.
+func (s *State) sharedAdvisorIndex(workstream string) *advisorIndex {
+	held, ok := heldAdvisorIndexes.Load(s)
+	if !ok {
+		return s.advisorIndex(workstream)
+	}
+	indexes := held.(map[string]*advisorIndex)
+	idx := indexes[workstream]
+	if idx == nil {
+		idx = s.advisorIndex(workstream)
+		indexes[workstream] = idx
+	}
+	return idx
+}
+
+// holdAdvisorIndexes keeps each workstream's advisor index for reuse until the returned release is called. It is
+// held only under the engine's lock, while the state changes only through Apply, which drops every held index.
+func (s *State) holdAdvisorIndexes() (release func()) {
+	if _, held := heldAdvisorIndexes.Load(s); held {
+		return func() {}
+	}
+	heldAdvisorIndexes.Store(s, map[string]*advisorIndex{})
+	return func() { heldAdvisorIndexes.Delete(s) }
+}
+
+func (s *State) dropAdvisorIndexes() {
+	if held, ok := heldAdvisorIndexes.Load(s); ok {
+		clear(held.(map[string]*advisorIndex))
+	}
 }
 
 func (s *State) recommendationStale(f *Flag, rec *Recommendation, now time.Time) bool {

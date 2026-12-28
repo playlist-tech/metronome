@@ -127,6 +127,10 @@ if grep -q HANG "$ADVISOR_DIR/stdin.json"; then
 fi
 flag=$(sed -n 's/.*"flag_id":"\([^"]*\)","token":"\([^"]*\)".*/\1/p' "$ADVISOR_DIR/stdin.json" | head -n 1)
 token=$(sed -n 's/.*"flag_id":"\([^"]*\)","token":"\([^"]*\)".*/\2/p' "$ADVISOR_DIR/stdin.json" | head -n 1)
+if [ -f "$ADVISOR_DIR/questions" ]; then
+	printf '{"recommendations":[{"flag_id":"%s","token":"%s","answer":"postgres","reason":"r","questions":[{"owner":"ops","question":"How many rows?"},{"owner":"ops","question":"q","urgent":true},{"owner":"","question":"no owner"}]}]}' "$flag" "$token"
+	exit 0
+fi
 printf '{"recommendations":[{"flag_id":"%s","token":"%s","answer":"postgres","reason":"the item stores rows","confidence":"medium"},{"flag_id":"F99","token":"v1.outside","answer":"x","reason":"r"}]}' "$flag" "$token"
 `
 
@@ -470,6 +474,59 @@ func TestAdviseOnceAdvancesARefusedReply(t *testing.T) {
 	}
 	if asks := f.offered(); len(asks) != 0 {
 		t.Fatalf("a refused reply left its ask offered: %+v", asks)
+	}
+}
+
+// A reply refused because the advisor was reconfigured while its run was going leaves its ask offered to the
+// reconfigured advisor, while the run's other asks are advanced.
+func TestAdviseOnceOffersAnAskAgainWhenTheAdvisorWasReconfiguredMidRound(t *testing.T) {
+	f := newAdvisorFixture(t)
+	f.raise("Which region?")
+	var reconfigured atomic.Bool
+	reconfiguring := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/attach") && reconfigured.CompareAndSwap(false, true) {
+			model := map[string]string{"model": "large"}
+			if _, err := f.engine.SetAdvisor(t.Context(), "pat", "", "default", "advice", flow.AdvisorPatch{SourcePatch: flow.SourcePatch{Params: &model}}); err != nil {
+				t.Error(err)
+			}
+		}
+		f.service.ServeHTTP(w, r)
+	})
+	if err := f.adviseOnce("operator", reconfiguring); err != nil {
+		t.Fatal(err)
+	}
+	if !reconfigured.Load() {
+		t.Fatal("the round attached nothing")
+	}
+	// The command replies for F2 only, so F1 is the sibling the round advances as omitted.
+	var rec *flow.Recommendation
+	f.engine.View(func(st *flow.State) { rec = st.CurrentRecommendation("F2") })
+	if rec != nil {
+		t.Fatalf("a reply from before the reconfigure was attached: %+v", rec)
+	}
+	if asks := f.offered(); len(asks) != 1 || asks[0].FlagID != "F2" {
+		t.Fatalf("after the reconfigure the offered asks are %+v, want only F2", asks)
+	}
+	if err := f.adviseOnce("operator", f.service); err != nil {
+		t.Fatal(err)
+	}
+	f.engine.View(func(st *flow.State) { rec = st.CurrentRecommendation("F2") })
+	if rec == nil || rec.Answer != "postgres" || len(f.offered()) != 0 {
+		t.Fatalf("the reconfigured advisor did not advise the ask: %+v", rec)
+	}
+}
+
+// The questions the host drops from a reply are stored with the recommendation it attaches.
+func TestAdviseOnceStoresTheQuestionsTheHostDropped(t *testing.T) {
+	f := newAdvisorFixture(t)
+	f.touch("questions")
+	if err := f.adviseOnce("operator", f.service); err != nil {
+		t.Fatal(err)
+	}
+	var rec *flow.Recommendation
+	f.engine.View(func(st *flow.State) { rec = st.CurrentRecommendation("F1") })
+	if rec == nil || len(rec.Questions) != 1 || rec.QuestionsDropped != 2 {
+		t.Fatalf("stored recommendation: %+v", rec)
 	}
 }
 

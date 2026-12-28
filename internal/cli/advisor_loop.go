@@ -34,8 +34,9 @@ var (
 
 // advisorRun is the outcome of one advisor command run over one chunk of a batch.
 type advisorRun struct {
-	asks    []flow.AdvisorAsk
-	replies []flow.AdvisorReply
+	asks []flow.AdvisorAsk
+	// replies are the kept replies, each with the count of its questions the host dropped.
+	replies []flow.AdvisorAttach
 	dropped int
 	// questionsDropped counts the malformed questions dropped from replies that were kept.
 	questionsDropped int
@@ -173,9 +174,11 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 			byFlag[ask.FlagID] = ask
 		}
 		attachFailed := false
-		for _, reply := range run.replies {
+		reconfigured := map[string]bool{}
+		for _, attach := range run.replies {
+			reply := attach.AdvisorReply
 			ask := byFlag[reply.FlagID]
-			attach := flow.AdvisorAttach{AdvisorReply: reply, AdvisorRevision: stored.CursorRevision, Delivery: ask.Delivery, Resend: advisorResend(ask, run.retried)}
+			attach.AdvisorRevision, attach.Delivery, attach.Resend = stored.CursorRevision, ask.Delivery, advisorResend(ask, run.retried)
 			attachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			err := a.client.Post(attachCtx, path+"/attach", flow.AdvisorRequestID(ws, stored.Name, stored.CursorRevision, reply.FlagID, reply.Token, ask.Delivery), attach, nil)
 			cancel()
@@ -184,6 +187,9 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 				counts.attached++
 			case advisorAttachRetryable(err):
 				attachFailed = true
+			case flow.ReasonOf(err) == flow.ReasonAdvisorReconfigured:
+				counts.refused++
+				reconfigured[reply.FlagID] = true
 			default:
 				// A stale, decided or otherwise refused reply is counted and never retried.
 				counts.refused++
@@ -193,7 +199,11 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 			failed = cmpError(failed, errAdvisorAttach)
 			continue
 		}
-		if err := a.advanceAdvisor(ctx, path, advisorDelivered(run.asks)); err != nil {
+		advance := slices.DeleteFunc(advisorDelivered(run.asks), func(ask flow.AdvisorDelivered) bool { return reconfigured[ask.FlagID] })
+		if len(advance) == 0 {
+			continue
+		}
+		if err := a.advanceAdvisor(ctx, path, advance); err != nil {
 			failed = cmpError(failed, errAdvisorAdvance)
 		}
 	}
@@ -322,7 +332,7 @@ func advisorEnv(base, params []string, ws, name string) []string {
 }
 
 // runAdvisor runs the advisor command once with batch on stdin and parses its reply.
-func runAdvisor(ctx context.Context, args, env []string, batch flow.AdvisorBatch, timeout time.Duration) ([]flow.AdvisorReply, int, int, int, error) {
+func runAdvisor(ctx context.Context, args, env []string, batch flow.AdvisorBatch, timeout time.Duration) ([]flow.AdvisorAttach, int, int, int, error) {
 	data, err := json.Marshal(batch)
 	if err != nil {
 		return nil, 0, 0, 0, errAdvisorInput
@@ -354,7 +364,7 @@ func runAdvisor(ctx context.Context, args, env []string, batch flow.AdvisorBatch
 // advisorParsed is a parsed advisor reply: the replies kept, the entries dropped, the malformed questions dropped from
 // the replies kept, and how many asks of the batch some entry named.
 type advisorParsed struct {
-	replies          []flow.AdvisorReply
+	replies          []flow.AdvisorAttach
 	dropped          int
 	questionsDropped int
 	named            int
@@ -437,7 +447,7 @@ func parseAdvisorReply(body []byte, asks []flow.AdvisorAsk) (parsed advisorParse
 	parsed = advisorParsed{dropped: dropped, named: len(seen)}
 	for _, ask := range asks {
 		if reply, ok := accepted[ask.FlagID]; ok {
-			parsed.replies = append(parsed.replies, reply)
+			parsed.replies = append(parsed.replies, flow.AdvisorAttach{AdvisorReply: reply, QuestionsDropped: questionsDropped[ask.FlagID]})
 			parsed.questionsDropped += questionsDropped[ask.FlagID]
 		}
 	}

@@ -2130,7 +2130,11 @@ after checking that the advisor is current and not paused, that the ask is in th
 open, that the echoed token is still the ask's current token, and that the advisor's definition is the one the batch
 was read under. A reply prepared before the owner (even away and back), criteria, proposal, choices, context, shared
 rules or a recorded wait changed, or before the advisor was reconfigured (`metronome advisor set`), is refused as
-stale, and one for an ask decided meanwhile is refused; both are counted as refused. An attach the server fails or cannot take (`internal` or `unavailable`), like one that never
+stale, and one for an ask decided meanwhile is refused; both are counted as refused. A reply refused because the
+advisor was reconfigured is not advanced, so the reconfigured advisor is offered its ask in a later round; the run's
+other asks are advanced as usual. The host sends the number of questions it dropped from each reply as
+`questions_dropped` on the attach, so the stored recommendation's `questions_dropped` counts them as well as any the
+server drops. An attach the server fails or cannot take (`internal` or `unavailable`), like one that never
 reaches it, fails the round and leaves the run's asks to be offered again. The host stamps the recommendation's time
 itself. Each delivery attaches under its own request ID, derived from the advisor and its revision, the ask, the
 token and the delivery count, so a retried or duplicated delivery replays the first attach instead of recording a
