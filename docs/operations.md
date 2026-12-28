@@ -1648,3 +1648,4 @@ in the log, and an older standby reader cannot take over a log containing it. Up
 records a link by hand. To roll back across that event boundary, stop the upgraded service and restore a
 pre-upgrade backup before starting the older binary, losing subsequent writes, including the hand-recorded links;
 upgrading again does not bring back links recorded after the backup.
+Stopping `serve` and restoring the backup is the only supported way across this boundary; removing the hand-recorded link from the stored state is not possible.
