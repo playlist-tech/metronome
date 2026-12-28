@@ -180,7 +180,7 @@ func (d *decider) returnHeldAsks(ws, name, reason string) {
 }
 
 // ReleaseRoute returns every ask a router holds to its owner when the router's loop can no longer run: its command
-// no longer resolves (disabled) or it stopped after max_failures failed rounds (stopped). Like a pause, it does not
+// no longer resolves (unresolved) or it stopped after max_failures failed rounds (stopped). Like a pause, it does not
 // retire the asks at their revision, so the router routes them again once it is fixed or resumed.
 func (e *Engine) ReleaseRoute(ctx context.Context, actor, ws, name, reason string) (Result, error) {
 	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {

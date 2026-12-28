@@ -344,3 +344,57 @@ func TestRouteOnceStillReturnsARefusedAnswerAsRefused(t *testing.T) {
 		t.Fatalf("returns = %v, want the refused answer returned as refused", reasons)
 	}
 }
+
+// A release that fails when the router stops is tried again on the next scheduled round, without running the
+// router, and the stop is recorded only once the release succeeds.
+func TestRouteRoundRetriesAFailedReleaseBeforeStopping(t *testing.T) {
+	runs, releases := 0, 0
+	round := routeRoundWith(1, func(context.Context, *app, *bool) error {
+		runs++
+		return errRouteBatch
+	}, func(context.Context, *app) error {
+		releases++
+		if releases == 1 {
+			return errors.New("down")
+		}
+		return nil
+	})
+	err := round(t.Context(), nil)
+	if !errors.Is(err, errRouteRelease) || !errors.Is(err, errRouteBatch) || strings.Contains(err.Error(), "resume the router") {
+		t.Fatalf("round with a failed release = %v, want the failed release named and no stop recorded", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- round(ctx, nil) }()
+	select {
+	case err := <-done:
+		t.Fatalf("the loop did not stop once the release succeeded: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	cancel()
+	if err := <-done; !strings.Contains(err.Error(), "stopped after 1 failed rounds in a row") || runs != 1 || releases != 2 {
+		t.Fatalf("err = %v, runs = %d, releases = %d; want one router run and the release retried once", err, runs, releases)
+	}
+}
+
+// A reply that answers the same ask twice posts the first answer only, so the repeat is no failed record and returns
+// nothing.
+func TestRouteOnceUsesTheFirstAnswerForARepeatedAsk(t *testing.T) {
+	var reasons []string
+	a := routeOnceServer(true, false, &reasons)
+	script := `cat >/dev/null; printf '{"answers":[{"flag_id":"F1","handoff_id":"rh-1","answer":"a","answered_by":"lee","kind":"person","verification":"v"},{"flag_id":"F1","handoff_id":"rh-1","answer":"b","answered_by":"lee","kind":"person","verification":"v"}],"declined":[{"flag_id":"F1","handoff_id":"rh-1"}]}'`
+	ran := false
+	err := a.routeOnce(t.Context(), "/v1/workstreams/default/routes/owners", "default", oneAskRoute, []string{"/bin/sh", "-c", script}, []string{"PATH=/usr/bin:/bin"}, &ran)
+	if err != nil || len(reasons) != 0 {
+		t.Fatalf("err = %v, returns = %v; want the first answer settled and nothing returned", err, reasons)
+	}
+}
+
+func TestRunRouterKeepsOneEntryPerAsk(t *testing.T) {
+	batch := flow.RouteBatch{SchemaVersion: 1, Asks: []flow.RouteBrief{{FlagID: "F1", HandoffID: "rh-1"}, {FlagID: "F2", HandoffID: "rh-2"}}}
+	script := `cat >/dev/null; printf '{"answers":[{"flag_id":"F1","handoff_id":"rh-1","answer":"first","answered_by":"lee","kind":"person","verification":"v"},{"flag_id":"F1","handoff_id":"rh-1","answer":"second","answered_by":"lee","kind":"person","verification":"v"}],"declined":[{"flag_id":"F1","handoff_id":"rh-1"},{"flag_id":"F2","handoff_id":"rh-2"},{"flag_id":"F2","handoff_id":"rh-2"}]}'`
+	reply, err := runRouter(t.Context(), []string{"/bin/sh", "-c", script}, []string{"PATH=/usr/bin:/bin"}, batch, 10*time.Second)
+	if err != nil || len(reply.Answers) != 1 || reply.Answers[0].Answer != "first" || len(reply.Declined) != 1 || reply.Declined[0].FlagID != "F2" {
+		t.Fatalf("reply = %+v, %v; want F1's first answer and one decline for F2", reply, err)
+	}
+}

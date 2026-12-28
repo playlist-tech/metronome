@@ -1309,8 +1309,10 @@ removing a router hands every ask it holds back to its owner without retiring th
 re-add or replacement the ask can be routed again at the same revision. A router failure (timeout, refusal or
 unusable output) also returns the ask, but retires that revision: the same revision is never handed to a router
 twice. A router whose command no longer resolves (its loop is disabled) or that stops after `max_failures` returns
-the asks it holds the same way a pause does, with reason `disabled` or `stopped`, so once it is fixed or resumed it
-can route them again at the same revision. A clean router answer that the host could not record (for example
+the asks it holds the same way a pause does, with reason `unresolved` or `stopped`, so once it is fixed or resumed it
+can route them again at the same revision. It does so once, when the loop is first disabled or stops; if that
+return fails, loop health says so and the host tries again on later reconciles (disabled) or scheduled rounds
+(stopped, which loop health shows only once the return succeeds). Pausing the router also returns them. A clean router answer that the host could not record (for example
 because `route set` or `resume` changed the router mid-round) returns the ask as `interrupted`, which does not
 retire the revision either. The owner can answer an ask locally at any time.
 
@@ -2208,8 +2210,10 @@ reports the effective `routing` object and its source.
   and `drop`), takes its choice through its own command, so it is never routed either, even with `decide` in
   `routing.kinds`: a free-text routed answer never picks a deploy or release action, and mapping routed answers onto
   choices is not supported. Refine decisions are never routed
-  either: a person accepts them, and they are accepted against the acting person, not a recorded answerer. An answer
-  routed for one is refused and recorded.
+  either: a person accepts them, and they are accepted against the acting person, not a recorded answerer. A review
+  triage ask whose slice has open review threads takes a reply through the review command and is not routed. An
+  answer routed for any of these is refused and recorded, as is a routed answer the ordinary answer path refuses.
+
 - **One ask.** Routing keeps the one open ask and opens no second. The host marks it with a handoff id bound to the
   ask's own current revision: the brief the router is handed (question, options and permitted evidence) and the
   ask's own state. Answers to the item's other asks and changes to related items do not move it, so settling one
@@ -2224,7 +2228,8 @@ reports the effective `routing` object and its source.
   `handoff_id` and sets `answer`, `answered_by` (the actor who answered), `kind` (`person` or `policy`) and
   `verification` (how the router verified the answerer). Each `declined` entry echoes `flag_id` and `handoff_id`.
   Unknown fields, a handoff id the host did not issue (in an answer or a decline), or text that is not valid make
-  the whole reply unusable.
+  the whole reply unusable. When a reply names the same ask more than once, the host uses its first answer for the
+  ask, or its first decline when it gave no answer, and ignores the rest.
 - **Settling.** A routed answer settles the ask only while the ask is still at the handed-off revision and
   `answered_by` is in `routing.answerers` and the ask's kind is still in `routing.kinds`; the settle then takes the
   ordinary answer path. A stale-revision, unauthorized or excluded-kind answer is refused, recorded as `route_answer_refused`, and the ask returns to its owner. The settle
@@ -2233,7 +2238,7 @@ reports the effective `routing` object and its source.
   `timeout`, the ask returns to its original owner (`ask_route_returned`). The ask keeps its first-raised time, so
   its wait keeps counting, and nothing recorded on it is lost. Only these router failures retire the ask at its
   revision. A router answer the host could not record returns the ask as `interrupted`; a disabled or stopped router
-  returns the asks it holds as `disabled` or `stopped`; neither retires the revision.
+  returns the asks it holds as `unresolved` or `stopped`; neither retires the revision.
 - **Resolution markers.** While routing is on, each answered resolution records whether it was `local` or `routed`,
   and separately whether a `person` or a `policy` decided it. A routed answer by a person counts as human work. One
   decision that unblocks several items is counted once, with a time to resume for each blocked item, derived on

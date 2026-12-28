@@ -510,7 +510,7 @@ The [decision routing](configuration.md#decision-routing) events `workstream_rou
 `routing` policy), `ask_routed` (an open ask was handed to a stored router, carrying the router, the handoff id and
 the ask's revision token), `ask_route_returned` (a routed ask went back to its owner after the router timed out,
 refused or printed unusable output, or, without retiring the ask's revision, because the router was paused,
-removed, disabled (`disabled`) or stopped at `max_failures` (`stopped`), or the host could not record a clean answer
+removed, disabled because its command no longer resolves (`unresolved`) or stopped at `max_failures` (`stopped`), or the host could not record a clean answer
 (`interrupted`); an older binary that knows the event replays those reasons the same way, as returns that do not
 retire the revision) and `route_answer_refused` (a routed answer was refused because the ask had
 moved on, was never routed, could never be routed or the answerer was not authorized) are also forward-only: an

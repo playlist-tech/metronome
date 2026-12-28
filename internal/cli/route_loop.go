@@ -25,7 +25,7 @@ var (
 	errRouteTimeout = errors.New("router command timed out; its asks returned to their owners")
 	errRouteReport  = errors.New("invalid router reply; its asks returned to their owners")
 	errRouteRecord  = errors.New("could not record a routing step; the ask stays with its owner")
-	errRouteRelease = errors.New("could not return the asks the router holds; they return once its timeout passes")
+	errRouteRelease = errors.New("could not return the asks the router holds to their owners; retrying, or pause the router to return them")
 )
 
 type routeReply struct {
@@ -48,27 +48,32 @@ func routeRound(ws string, stored flow.StoredRoute, cmd instance.RegisteredComma
 }
 
 // routeRoundWith counts consecutive failed rounds. A round that ran the router command and succeeded resets the
-// count, a failed round adds to it, and a round with no asks to route runs nothing and leaves it where it was. When
-// the loop stops, release returns the asks the router still holds to their owners.
+// count, a failed round adds to it, and a round with no asks to route runs nothing and leaves it where it was. At
+// MaxFailures the router runs no more, and release returns the asks it still holds to their owners; a failed release
+// is tried again each scheduled round, and the loop records its stop once a release succeeds.
 func routeRoundWith(maxFailures int, once func(ctx context.Context, local *app, ran *bool) error, release func(ctx context.Context, local *app) error) func(context.Context, *app) error {
 	failures := 0
+	var last error
 	return func(ctx context.Context, local *app) error {
-		ran := false
-		err := once(ctx, local, &ran)
-		if err == nil {
-			if ran {
-				failures = 0
+		if last == nil {
+			ran := false
+			err := once(ctx, local, &ran)
+			if err == nil {
+				if ran {
+					failures = 0
+				}
+				return nil
 			}
-			return nil
+			failures++
+			if failures < maxFailures || ctx.Err() != nil {
+				return err
+			}
+			last = err
 		}
-		failures++
-		if failures < maxFailures || ctx.Err() != nil {
-			return err
-		}
-		stopped := fmt.Errorf("stopped after %d failed rounds in a row: %w; resume the router to restart it", failures, err)
 		if releaseErr := release(ctx, local); releaseErr != nil {
-			stopped = fmt.Errorf("stopped after %d failed rounds in a row: %w; %w; resume the router to restart it", failures, err, errRouteRelease)
+			return fmt.Errorf("stopped routing after %d failed rounds in a row: %w; %w", failures, last, errRouteRelease)
 		}
+		stopped := fmt.Errorf("stopped after %d failed rounds in a row: %w; resume the router to restart it", failures, last)
 		reporter := supervise.ReporterFrom(ctx)
 		if reporter == nil {
 			<-ctx.Done()
@@ -281,5 +286,28 @@ func runRouter(ctx context.Context, args, env []string, batch flow.RouteBatch, t
 			return routeReply{}, errRouteReport
 		}
 	}
-	return reply, nil
+	return reply.firstPerAsk(), nil
+}
+
+// firstPerAsk keeps one entry per ask: the router's first answer, or its first decline when it gave no answer. A
+// repeated entry would otherwise be posted against an ask the first one already settled or returned.
+func (r routeReply) firstPerAsk() routeReply {
+	seen := map[string]bool{}
+	answers := r.Answers[:0:0]
+	for _, ans := range r.Answers {
+		if !seen[ans.FlagID] {
+			seen[ans.FlagID] = true
+			answers = append(answers, ans)
+		}
+	}
+	r.Answers = answers
+	declined := r.Declined[:0:0]
+	for _, d := range r.Declined {
+		if !seen[d.FlagID] {
+			seen[d.FlagID] = true
+			declined = append(declined, d)
+		}
+	}
+	r.Declined = declined
+	return r
 }

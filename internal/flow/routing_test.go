@@ -694,7 +694,7 @@ func TestRoutedDecisionResumesEveryItemOfABlockedChainOnly(t *testing.T) {
 }
 
 func TestReleasedRouterRoutesItsAsksAgainAtTheSameRevision(t *testing.T) {
-	for _, reason := range []string{flow.RouteReturnDisabled, flow.RouteReturnStopped} {
+	for _, reason := range []string{flow.RouteReturnUnresolved, flow.RouteReturnStopped} {
 		t.Run(reason, func(t *testing.T) {
 			h := routerHarness(t)
 			id := routedAsk(t, h, true)
@@ -755,5 +755,92 @@ func TestRefusedReturnRetiresTheAskAtItsRevision(t *testing.T) {
 	h.ok(h.eng.ReturnRoute(ctx(), "operator", "default", "owners", ref, flow.RouteReturnRefused))
 	if batch, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 10); err != nil || len(batch.Asks) != 0 {
 		t.Fatalf("a refused ask was offered again at the same revision: %+v, %v", batch, err)
+	}
+}
+
+func triageRouting(t *testing.T) (*harness, string, flow.TriageAskRequest) {
+	t.Helper()
+	h := routerHarness(t)
+	h.ok(h.eng.SetReviewSettings(ctx(), "operator", "", "default", flow.PartialReviewSettings{QuietSeconds: new(0)}))
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claimAndApprove()
+	h.ok(h.eng.AddRoute(ctx(), "owner", "", "default", routeSpec(nil)))
+	mode := flow.RoutingOn
+	h.ok(h.eng.SetWorkstreamRouting(ctx(), "owner", "", "default", flow.PartialRoutingSettings{Mode: &mode, Kinds: strs("decide"), Answerers: strs("lee")}))
+	sl := h.slice(id)
+	return h, id, flow.TriageAskRequest{SliceID: id, TriageAsk: flow.TriageAsk{Repo: sl.PR.Repo, Number: sl.PR.Number, HeadSHA: sl.PR.HeadSHA, CommentIDs: []string{"C1"}, LatestCommentID: "C1"}}
+}
+
+// A review triage decide ask with open threads takes a reply through the review command, so a routed answer could
+// never settle it: it is never handed to a router.
+func TestTriageAskWithThreadsIsNeverRouted(t *testing.T) {
+	h, id, req := triageRouting(t)
+	req.HasThreads = true
+	h.ok(h.eng.TriageAskNeeded(ctx(), "github", "", req))
+	if ask := triageView(h, id).TriageAsk; ask == nil || flagOf(h, ask.FlagID).Owner != "pat" {
+		t.Fatalf("triage ask = %+v, want one owned outside the workstream", ask)
+	}
+	batch, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 10)
+	if err != nil || len(batch.Asks) != 0 {
+		t.Fatalf("batch = %+v, %v, want the threaded triage ask left with its owner", batch, err)
+	}
+}
+
+// A triage ask routed before threads appeared is refused, not left routed, once they do: the refusal retires the
+// handoff, so the router is not handed the same ask again every round.
+func TestRoutedTriageAskThatGainsThreadsIsRefused(t *testing.T) {
+	h, id, req := triageRouting(t)
+	h.ok(h.eng.TriageAskNeeded(ctx(), "github", "", req))
+	ask := triageView(h, id).TriageAsk
+	_, ref := handOff(t, h)
+	if ref.FlagID != ask.FlagID {
+		t.Fatalf("handed off %s, want the triage ask %s", ref.FlagID, ask.FlagID)
+	}
+	req.FlagID, req.ExpectedLatestCommentID, req.HasThreads = ask.FlagID, ask.LatestCommentID, true
+	h.ok(h.eng.TriageAskNeeded(ctx(), "github", "", req))
+	out, err := h.eng.AnswerRouted(ctx(), "operator", "", "default", "owners", flow.RouteAnswer{FlagID: ask.FlagID, HandoffID: ref.HandoffID, Answer: "Handled", AnsweredBy: "lee", Kind: "person", Verification: "signed in"})
+	if err != nil || out.Settled || out.Refusal != flow.RouteRefusedExcluded {
+		t.Fatalf("routed answer = %+v, %v, want an excluded refusal", out, err)
+	}
+	h.ok(h.eng.ReturnRoute(ctx(), "operator", "default", "owners", ref, flow.RouteReturnRefused))
+	if batch, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 10); err != nil || len(batch.Asks) != 0 {
+		t.Fatalf("batch = %+v, %v, want the refused triage ask not routed again", batch, err)
+	}
+	if f := flagOf(h, ask.FlagID); f.Closed || f.Routed != nil {
+		t.Fatalf("triage ask = %+v, want it open with its owner", f)
+	}
+}
+
+// FlagView copies the route log, so a view serialised after the engine lock is released never shares the slices a
+// later return or refusal appends to. Run with -race to catch a shared log.
+func TestFlagViewCopiesTheRouteLog(t *testing.T) {
+	h := routerHarness(t)
+	id := routedAsk(t, h, true)
+	handOff(t, h)
+	h.ok(h.eng.PauseRoute(ctx(), "owner", "", "default", "owners"))
+	var view flow.Flag
+	h.eng.View(func(st *flow.State) { view = st.FlagView(st.Flags[id]) })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			if _, err := json.Marshal(view); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	for range 5 {
+		h.ok(h.eng.ResumeRoute(ctx(), "owner", "", "default", "owners"))
+		_, ref := handOff(t, h)
+		if _, err := h.eng.AnswerRouted(ctx(), "operator", "", "default", "owners", flow.RouteAnswer{FlagID: id, HandoffID: ref.HandoffID, Answer: "Postgres", AnsweredBy: "mallory", Kind: "person", Verification: "v"}); err != nil {
+			t.Fatal(err)
+		}
+		h.ok(h.eng.PauseRoute(ctx(), "owner", "", "default", "owners"))
+	}
+	<-done
+	if len(view.RouteLog.Returns) != 1 || len(view.RouteLog.Refusals) != 0 {
+		t.Fatalf("view route log = %+v, want the one return it had when taken", view.RouteLog)
 	}
 }

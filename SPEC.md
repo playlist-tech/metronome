@@ -6254,7 +6254,10 @@ exactly as before.
   attempt is refused and recorded (`route_answer_refused`, `excluded_kind`), in line with the answerer rule in
   section 5. A routed answer is free text, so it never picks a deploy or release action; mapping a routed answer
   onto a fixed choice is not part of routing. Refine decisions are never routed either: they are accepted against
-  the acting person, not a recorded answerer.
+  the acting person, not a recorded answerer. A review triage ask whose slice has open review threads takes a
+  reply through the review command, so it is not routed while those threads are open. If the ordinary answer path
+  still refuses a routed answer that passed these checks, the refusal is recorded as `excluded_kind` and the ask
+  returns to its owner, retired at that revision, rather than being handed to the router again every round.
 - **One ask.** Routing keeps the one open ask and opens no second. `ask_routed` marks it with a handoff id bound to
   the ask's own current revision: a digest of the brief the router is handed (its question, its options and the
   evidence `routing.evidence` permits) and the ask's own state (owner, answerer, raise, timeout and parked state).
@@ -6278,8 +6281,11 @@ exactly as before.
   also returns them (`ask_route_returned` with reason `paused` or `removed`), but does not retire the revision:
   after the router is resumed, re-added or replaced, the ask can be routed again at the same revision. A router
   whose loop is disabled because its command no longer resolves, or that stops after `max_failures` failed rounds,
-  returns the asks it holds the same way (reason `disabled` or `stopped`), without retiring the revision, so the
-  fixed or resumed router can route them again. Only a router failure retires a revision: when the router answered
+  returns the asks it holds the same way (reason `unresolved` or `stopped`), without retiring the revision, so the
+  fixed or resumed router can route them again. That return happens once, when the loop changes state: the stopped
+  state is recorded in loop health only after the return succeeds, and a failed return is tried again on each
+  later scheduled round (stopped) or reconcile (unresolved); a later reconcile of a loop already stopped or
+  disabled whose asks were returned does nothing. Only a router failure retires a revision: when the router answered
   cleanly but the host could not record the answer (for example the router's definition changed mid-round after an
   operator's `route set` or `resume`), the ask returns with reason `interrupted` and is not retired, and the round
   counts as a failed round in loop health. The owner can answer an ask locally at any time, routed or not.

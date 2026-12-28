@@ -38,8 +38,8 @@ const (
 	// for example because the router's definition changed mid-round. The router made no failure, so the ask is not
 	// retired at its revision and may be routed again.
 	RouteReturnInterrupted = "interrupted"
-	// RouteReturnDisabled is recorded when the router's loop is disabled because its command no longer resolves.
-	RouteReturnDisabled = "disabled"
+	// RouteReturnUnresolved is recorded when the router's loop is disabled because its command no longer resolves.
+	RouteReturnUnresolved = "unresolved"
 	// RouteReturnStopped is recorded when the router's loop stops after max_failures failed rounds in a row.
 	RouteReturnStopped = "stopped"
 
@@ -65,7 +65,7 @@ var (
 	// leave the ask routable at its revision.
 	hostReturnKind = []string{RouteReturnInterrupted}
 	// routeReleaseKind are the reasons the host returns every ask a router holds when its loop can no longer run.
-	routeReleaseKind = []string{RouteReturnDisabled, RouteReturnStopped}
+	routeReleaseKind = []string{RouteReturnUnresolved, RouteReturnStopped}
 )
 
 type RoutingSettings struct {
@@ -509,6 +509,9 @@ func (s *State) routeRefusal(f *Flag) string {
 	if it := s.Items[f.Subject.ID]; f.Subject.Kind == SubjectItem && it != nil && it.ReleaseSignoff == f.ID {
 		return "release sign-offs are never routed"
 	}
+	if sl := s.Slices[f.Subject.ID]; f.Subject.Kind == SubjectSlice && sl != nil && sl.TriageAsk != nil && sl.TriageAsk.FlagID == f.ID && sl.TriageAsk.HasThreads {
+		return "review triage asks with open threads take a reply through the review command and are never routed"
+	}
 	// A refine decision is accepted against the acting actor, not the router's recorded answerer, so it is never routed.
 	if it := s.Items[f.Subject.ID]; f.Subject.Kind == SubjectItem && it != nil && it.Refinement != nil && it.Refinement.Ask == f.ID {
 		return "refine decisions are accepted by a person and never routed"
@@ -851,8 +854,14 @@ func (e *Engine) AnswerRouted(ctx context.Context, actor, requestID, workstream,
 			return refuse(RouteRefusedExcluded)
 		}
 		d.routed = &routedAnswerContext{RouteAnswer: ans, FlagID: f.ID}
+		emitted := len(d.events)
 		if err := d.resolveFlagWithLink(f, ans.Answer, "", ""); err != nil {
 			d.routed = nil
+			// The ordinary answer path refused the ask before writing anything. Recording that as a refusal retires
+			// the handoff, so the ask goes back to its owner instead of being handed to the router every round.
+			if code := CodeOf(err); len(d.events) == emitted && (code == CodeConflict || code == CodeForbidden || code == CodeInvalid) {
+				return refuse(RouteRefusedExcluded)
+			}
 			return err
 		}
 		out.Settled = true
