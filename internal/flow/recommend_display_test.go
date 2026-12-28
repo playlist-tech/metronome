@@ -84,6 +84,33 @@ func TestRecommendationShowModeDisplaysTheCurrentRecommendation(t *testing.T) {
 			t.Fatalf("%+v %q", rec, notification)
 		}
 	})
+	t.Run("a choice or an answer shows its missing facts", func(t *testing.T) {
+		h := newHarness(t, nil)
+		flag := h.planApprovalAsk()
+		h.recommendMode(flow.RecommendationShow)
+		h.ok(h.eng.AttachRecommendation(ctx(), "operator", "", flag, h.recommendation(flag, func(r *flow.RecommendationRequest) {
+			r.Choice, r.RunRef, r.MissingFacts = flow.RecommendationApprove, "", []string{"approver availability"}
+		})))
+		const wantChoice = `Advisory recommendation from advisor (not a decision): choose "approve". Reason: the advisor read the evidence. Missing facts: approver availability`
+		if rec, notification := h.shownAdvisory(flag); rec == nil || rec.Choice != flow.RecommendationApprove || rec.Text != wantChoice || notification != wantChoice {
+			t.Fatalf("%+v %q", rec, notification)
+		}
+
+		h = newHarness(t, nil)
+		flag = h.questionAsk()
+		h.recommendMode(flow.RecommendationShow)
+		h.ok(h.eng.AttachRecommendation(ctx(), "operator", "", flag, h.recommendation(flag, func(r *flow.RecommendationRequest) {
+			r.Answer, r.Reason, r.MissingFacts = "postgres", "the service already runs one.", []string{"expected row count", "latency budget"}
+		})))
+		const wantAnswer = `Advisory recommendation from advisor, run run-1 (not a decision): answer "postgres". Reason: the service already runs one. Missing facts: expected row count; latency budget`
+		if rec, notification := h.shownAdvisory(flag); rec == nil || rec.Abstain || rec.Text != wantAnswer || notification != wantAnswer {
+			t.Fatalf("%+v %q", rec, notification)
+		}
+		h.eng = h.reload()
+		if rec, notification := h.shownAdvisory(flag); rec == nil || rec.Text != wantAnswer || notification != wantAnswer {
+			t.Fatalf("answer display did not replay: %+v %q", rec, notification)
+		}
+	})
 	t.Run("an abstention reason that already ends a sentence gains no second period", func(t *testing.T) {
 		for reason, want := range map[string]string{
 			"the advisor read the evidence":  "Reason: the advisor read the evidence. Missing facts: row count",

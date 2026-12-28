@@ -67,7 +67,11 @@ func (r AdvisoryRecommendation) advisoryText() string {
 	if r.Choice == "" {
 		suggestion = fmt.Sprintf("answer %q", r.Answer)
 	}
-	return fmt.Sprintf("Advisory recommendation from %s (not a decision): %s. Reason: %s", source, suggestion, r.Reason)
+	text := fmt.Sprintf("Advisory recommendation from %s (not a decision): %s. Reason: %s", source, suggestion, r.Reason)
+	if len(r.MissingFacts) > 0 {
+		text += sentenceEnd(r.Reason) + " Missing facts: " + strings.Join(r.MissingFacts, "; ")
+	}
+	return text
 }
 
 // sentenceEnd returns the period that closes text before another sentence follows it, or nothing when text,
