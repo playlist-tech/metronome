@@ -508,3 +508,55 @@ func TestRetryCreateOwnRecordLeavesSiblingScopeFoldedRejection(t *testing.T) {
 		})
 	}
 }
+
+func TestRetryCreateAppliesStateOfAContinuouslyMirroredChild(t *testing.T) {
+	inReview := []string{"claimed", "submitted", "pr_open", "in_review"}
+	merged := []string{"claimed", "submitted", "pr_open", "in_review", "approved", "merged"}
+	for _, test := range []struct {
+		name    string
+		mapping map[string]string
+		state   string
+		passed  []string
+		want    string
+	}{
+		{"in review with only claimed mapped", map[string]string{"claimed": "Doing"}, "in_review", inReview, "Doing"},
+		{"no passed transition mapped keeps the creation state", map[string]string{"merged": "Done"}, "in_review", inReview, "New"},
+		{"merged with merged mapped", map[string]string{"claimed": "Doing", "approved": "Review", "merged": "Done"}, "merged", merged, "Done"},
+		{"latest mapped wins", map[string]string{"claimed": "Doing", "in_review": "Review", "merged": "Done"}, "approved", merged[:5], "Review"},
+	} {
+		states := map[string]any{}
+		for _, bind := range []struct {
+			name    string
+			perform bool
+			posts   int
+		}{{"created", false, 2}, {"bound by marker", true, 1}} {
+			t.Run(test.name+"/"+bind.name, func(t *testing.T) {
+				m, o := newMirrorServer(t), mirrorOptions(t)
+				o.TypeMapping["Task"] = test.mapping
+				c := &createRejector{m: m, reject: true, perform: bind.perform}
+				if _, notes, err := publishRound(t, c.az(), o, mirrorInput(mirrorRecord(1, 1, "slice_created"))); err != nil {
+					t.Fatal(err, notes)
+				}
+				c.reject = false
+				retry := retryRecord(2, 1)
+				retry.SliceState, retry.SlicePassed = test.state, test.passed
+				if _, notes, err := publishRound(t, c.az(), o, mirrorInput(retry)); err != nil {
+					t.Fatal(err, notes)
+				}
+				s := mirrorState(t, o)
+				id := s.Slices[workFor(retry).key()].ID
+				if id == 0 || c.m.posts != bind.posts || len(s.Pending) != 0 {
+					t.Fatal("retry did not bind a child", c.m.posts, s)
+				}
+				got := m.items[id]["fields"].(map[string]any)["System.State"]
+				if got != test.want {
+					t.Fatalf("child state = %v, want %v", got, test.want)
+				}
+				states[bind.name] = got
+			})
+		}
+		if states["created"] != states["bound by marker"] {
+			t.Fatalf("%s: created child holds %v, bound child holds %v", test.name, states["created"], states["bound by marker"])
+		}
+	}
+}
