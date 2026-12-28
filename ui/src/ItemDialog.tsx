@@ -1,4 +1,4 @@
-import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chip, Dialog, DialogTitle, Link, Stack, Tab, Tabs, Typography } from '@mui/material';
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chip, Dialog, DialogTitle, Link, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { criteriaAskText, criteriaBodyRevision, criteriaSyncPending } from './criteria';
 import type { Ask, CriteriaMetadata, Item, Slice } from './api';
@@ -51,6 +51,30 @@ function AdvisoryLine({ ask, actor, session }: { ask: Ask; actor?: string; sessi
     };
   }, [actor, ask.id, recommendation.id, key, attempt]);
   return <Typography data-advisory-recommendation variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap', mt: 0.5 }}>{recommendation.text}</Typography>;
+}
+
+function AnswerAsk({ ask, owner }: { ask: Ask; owner: boolean }) {
+  const [response, setResponse] = useState('');
+  const [reason, setReason] = useState('');
+  const path = `/v1/flags/${encodeURIComponent(ask.id)}/resolve`;
+  const respond = owner && !!ask.advisory_recommendation;
+  const args = respond && response ? { recommendation_response: response, ...(reason.trim() ? { recommendation_response_reason: reason.trim() } : {}) } : undefined;
+  // The wrapper and the ActionForm stay in place whether or not the response row shows, so a board refresh that
+  // adds or drops the recommendation does not remount the form and clear a half-typed answer.
+  return <Box data-answer-ask>
+    {respond && <Stack data-recommendation-response direction="row" gap={1} alignItems="center" flexWrap="wrap" mt={1}>
+      <TextField select name="recommendation_response" label="Response to the recommendation" size="small" value={response}
+        slotProps={{ select: { native: true }, inputLabel: { shrink: true } }} onChange={event => setResponse(event.target.value)}>
+        <option value="">No response</option>
+        <option value="edited">Edited the recommended answer</option>
+        <option value="rejected">Rejected the recommendation</option>
+      </TextField>
+      {response && <TextField name="recommendation_response_reason" label="Reason (optional)" size="small" multiline value={reason}
+        onChange={event => setReason(event.target.value)} />}
+    </Stack>}
+    <ActionForm name={`answer:${ask.id}`} path={path} field="answer" label="Answer ask" args={args} unchanged={!!args}
+      onSaved={() => { setResponse(''); setReason(''); }} />
+  </Box>;
 }
 
 function sliceTone(slice: Slice): Tone | undefined {
@@ -373,12 +397,15 @@ function Details({ item, lookup, events, selection, actions, unavailable }: {
             ask.question.replace(` Veto with metronome merge veto ${ask.subject.id} --reason TEXT.`, '') : ask.question}</Typography>
         {whoMayAnswer(ask) && <Typography data-who-may-answer variant="body2" color="text.secondary" mt={0.5}>Who may answer: {whoMayAnswer(ask)}</Typography>}
         {ask.advisory_recommendation && <AdvisoryLine ask={ask} actor={actions?.actor} session={actions} />}
+        {ask.advisory_recommendation && actions?.actor === ask.owner && <ActionForm name={`accept:${ask.id}`}
+          path={`/v1/flags/${encodeURIComponent(ask.id)}/accept-recommendation`} args={{ recommendation: ask.advisory_recommendation.id }}
+          label="Accept recommendation" success="Accepted the recommendation." unchanged />}
         {ask.ask === 'merge' && ask.criteria_out_of_date && <Typography data-criteria-ask sx={{ color: 'var(--warn)' }}>{criteriaAskText(ask)}</Typography>}
         {ask.raised_at && <Typography variant="body2" color="text.secondary" mt={0.5}>Waiting since <RelativeTime at={ask.raised_at} /></Typography>}
         {actions && canAnswerAsk(ask) && (ask.id === item.release_signoff
           ? actions.actor === item.owner && (actions.operator || lookup.workstreams.get(item.workstream)?.owners?.includes(actions.actor) || lookup.workstreams.get(item.workstream)?.collaborators?.includes(actions.actor))
           : actions.actor === ask.owner || actions.operator || lookup.workstreams.get(item.workstream)?.owners?.includes(actions.actor) || lookup.workstreams.get(item.workstream)?.collaborators?.includes(actions.actor)) &&
-          <ActionForm name={`answer:${ask.id}`} path={`/v1/flags/${encodeURIComponent(ask.id)}/resolve`} field="answer" label="Answer ask" />}
+          <AnswerAsk ask={ask} owner={actions.actor === ask.owner} />}
       </Box>;
     })}</Box> : <Typography color="text.secondary">No open asks.</Typography>}</Section>
 

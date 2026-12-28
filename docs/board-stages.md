@@ -325,6 +325,25 @@ Reason: the consumers are unknown. Missing facts: who reads the export; file siz
 when the recommendation is stale or replaced, the line is not shown. `metronome inbox`, MCP `my_inbox` and the ask's
 Slack notification text show the same line under the same rules.
 
+With a board session, the ask's owner sees an **Accept recommendation** button directly under that line, so it is
+offered only while the line is shown, which is only when `recommendation.mode` is `show`. It is
+[one-action accept](configuration.md#one-action-accept): the board posts `POST /v1/flags/{id}/accept-recommendation`
+with the id of the recommendation on the line, the same route and permission checks as `metronome
+accept-recommendation` and MCP `accept_recommendation`, and on success the ask is settled as the owner's own
+decision with the response `accepted_unchanged` and the status reads "Accepted the recommendation." Apart from
+showing the button only to the ask's owner, the board does not decide whether the accept is allowed. When the server refuses it, for example because the mode changed to `off`
+or `record`, the recommendation went stale, it is an abstention, or it is an approval the owner could not give by
+hand, the status shows the server's reason followed by "Nothing changed.", and the ask stays open.
+
+When the owner settles the ask differently, the ask's Answer form under the same line also has a "Response to the
+recommendation" choice: "No response" (the default, which records none), "Edited the recommended answer" (sent as
+`edited`) or "Rejected the recommendation" (sent as `rejected`), and, once one is chosen, an optional "Reason
+(optional)" field. They are sent as `recommendation_response` and `recommendation_response_reason` with the answer on
+`POST /v1/flags/{id}/resolve`, the [explicit response](configuration.md#displaying-a-recommendation) the CLI and MCP
+`answer_ask` take. A response the server refuses, such as `rejected` with the recommended answer word for word,
+shows the server's reason followed by "Nothing changed.", and the ask stays open. Without a recommendation line, or
+for anyone other than the ask's owner, the Answer form is unchanged and has neither field.
+
 Deploy and Release statuses use one vocabulary: in progress, queued, waiting, needs a person, failed and done, with a
 line of text, who acts, and an "Open ↗" link to the pipeline or rollout run when there is one. Waiting is never
 shown as failed:
