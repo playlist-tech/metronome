@@ -138,6 +138,7 @@ func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.Stored
 			// Whether the router itself ran cleanly is fixed here; a later failed return must not change how the
 			// briefs it already answered or declined are treated.
 			ranClean := err == nil
+			var recordErr error
 			if ranClean {
 				for _, ans := range reply.Answers {
 					named[ans.FlagID] = true
@@ -150,7 +151,9 @@ func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.Stored
 						continue
 					}
 					results[i].refused++
-					_ = a.returnRoute(ctx, path, refs[ans.FlagID], flow.RouteReturnRefused)
+					if returnErr := a.returnRoute(ctx, path, refs[ans.FlagID], flow.RouteReturnRefused); returnErr != nil {
+						recordErr = errRouteRecord
+					}
 				}
 				for _, declined := range reply.Declined {
 					named[declined.FlagID] = true
@@ -159,7 +162,7 @@ func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.Stored
 			if err != nil && ctx.Err() != nil {
 				// A cancelled round says nothing about the router. Its asks stay routed and come back through the
 				// expiry path once the router's timeout passes, rather than recording a misleading return.
-				results[i].err = err
+				results[i].err = cmpError(err, recordErr)
 				return
 			}
 			reason := flow.RouteReturnRefused
@@ -178,7 +181,7 @@ func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.Stored
 					err = cmpError(err, errRouteRecord)
 				}
 			}
-			results[i].err = err
+			results[i].err = cmpError(err, recordErr)
 		}()
 	}
 	wg.Wait()
@@ -246,6 +249,11 @@ func runRouter(ctx context.Context, args, env []string, batch flow.RouteBatch, t
 	}
 	for _, ans := range reply.Answers {
 		if issued[ans.FlagID] != ans.HandoffID || ans.Check() != nil {
+			return routeReply{}, errRouteReport
+		}
+	}
+	for _, declined := range reply.Declined {
+		if handoff, ok := issued[declined.FlagID]; !ok || handoff != declined.HandoffID {
 			return routeReply{}, errRouteReport
 		}
 	}

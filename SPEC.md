@@ -6247,12 +6247,13 @@ exactly as before.
   recommender may suggest a route and a suggestion never routes on its own. `workstream_routing_set` records a change.
 - **Which asks.** An open ask qualifies when its kind is in `routing.kinds`, its owner is outside the workstream, it
   takes the ordinary workstream answerer and its recommendation revisions are readable. Plan, merge and release
-  approvals, release sign-offs, rollout exposure asks, remote-termination and dropped-PR asks and asks that close
-  themselves are never routed and a routed answer can never settle one: the attempt is refused and recorded
+  approvals, release sign-offs, rollout exposure asks, remote-termination and dropped-PR asks, failed deploy and
+  release asks (which take a fixed choice through their own command) and asks that close themselves are never routed and a routed answer can never settle one: the attempt is refused and recorded
   (`route_answer_refused`), in line with the answerer rule in section 5. Refine decisions are never routed either:
   they are accepted against the acting person, not a recorded answerer.
 - **One ask.** Routing keeps the one open ask and opens no second. `ask_routed` marks it with a handoff id bound to
-  the ask's current revision token; the ask and inbox views carry `routed` (router, handoff id, `since`), as an
+  the ask's current revision token, less the earlier answered asks on its item, so settling one routed ask never
+  makes a sibling's handoff stale; the ask and inbox views carry `routed` (router, handoff id, `since`), as an
   advisory recommendation is carried. No board column changes.
 - **The brief.** The host writes one JSON batch to the router command's stdin, never argv or environment. Each ask
   carries its question, its allowed options and only the evidence parts `routing.evidence` permits. It carries no

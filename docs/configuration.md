@@ -2200,11 +2200,13 @@ reports the effective `routing` object and its source.
 - **Which asks.** An open ask qualifies when routing is on, its kind is in `routing.kinds`, its owner is outside the
   workstream (not an owner, member or collaborator), it takes the ordinary workstream answerer and a router is
   attached. Plan, merge and release approvals, rollout exposure asks, remote-termination and dropped-PR asks, and
-  asks that close themselves are never routed, and `routing.kinds` refuses them. Refine decisions are never routed
+  asks that close themselves are never routed, and `routing.kinds` refuses them. Failed deploy and release asks
+  take a fixed choice through their own command, so they are never routed either. Refine decisions are never routed
   either: a person accepts them, and they are accepted against the acting person, not a recorded answerer. An answer
   routed for one is refused and recorded.
 - **One ask.** Routing keeps the one open ask and opens no second. The host marks it with a handoff id bound to the
-  ask's current revision; the ask's `routed` field (in the ask and inbox API) names the router, the handoff id and
+  ask's current revision (answers to the item's other asks do not move it, so settling one routed ask leaves a
+  sibling's handoff current); the ask's `routed` field (in the ask and inbox API) names the router, the handoff id and
   `since`. No board column changes.
 - **The brief.** The router command reads one JSON object on stdin, never argv or environment. For each ask it
   carries the question, the allowed options and only the evidence parts `routing.evidence` names (`criteria`,
@@ -2213,8 +2215,9 @@ reports the effective `routing` object and its source.
   Metronome and GitHub credentials and server URLs from its environment.
 - **The reply.** The command prints `{"answers": [...], "declined": [...]}`. Each answer echoes `flag_id` and
   `handoff_id` and sets `answer`, `answered_by` (the actor who answered), `kind` (`person` or `policy`) and
-  `verification` (how the router verified the answerer). Unknown fields, a handoff id the host did not issue, or
-  text that is not valid make the whole reply unusable.
+  `verification` (how the router verified the answerer). Each `declined` entry echoes `flag_id` and `handoff_id`.
+  Unknown fields, a handoff id the host did not issue (in an answer or a decline), or text that is not valid make
+  the whole reply unusable.
 - **Settling.** A routed answer settles the ask only while the ask is still at the handed-off revision and
   `answered_by` is in `routing.answerers` and the ask's kind is still in `routing.kinds`; the settle then takes the
   ordinary answer path. A stale-revision, unauthorized or excluded-kind answer is refused, recorded as `route_answer_refused`, and the ask returns to its owner. The settle

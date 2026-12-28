@@ -208,3 +208,96 @@ func TestInboxAskCarriesTheRoutedMarker(t *testing.T) {
 		t.Fatalf("an unrouted ask carries a routed marker: %s", raw)
 	}
 }
+
+func TestRunRouterRejectsADeclineForAHandoffItNeverIssued(t *testing.T) {
+	batch := flow.RouteBatch{SchemaVersion: 1, Asks: []flow.RouteBrief{{FlagID: "F1", HandoffID: "rh-1", Question: "q"}}}
+	for name, declined := range map[string]string{
+		"unknown handoff": `{"flag_id":"F1","handoff_id":"rh-other"}`,
+		"unknown ask":     `{"flag_id":"F9","handoff_id":""}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			script := `cat >/dev/null; printf '{"declined":[` + declined + `]}'`
+			if _, err := runRouter(t.Context(), []string{"/bin/sh", "-c", script}, []string{"PATH=/usr/bin:/bin"}, batch, 10*time.Second); !errors.Is(err, errRouteReport) {
+				t.Fatalf("err = %v, want the reply to be unusable", err)
+			}
+		})
+	}
+}
+
+// routeOnceServer serves one routed ask, F1 at rh-1, settling answers as settled and failing every /return when
+// returnFails is set. It records each return's reason.
+func routeOnceServer(settled, returnFails bool, reasons *[]string) *app {
+	var mu sync.Mutex
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var body []byte
+		if r.Body != nil {
+			body, _ = io.ReadAll(r.Body)
+		}
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/batch"):
+			_ = json.NewEncoder(w).Encode(api.RouteBatchResponse{
+				Batch:    flow.RouteBatch{SchemaVersion: 1, Workstream: "default", Router: "owners", Asks: []flow.RouteBrief{{FlagID: "F1", HandoffID: "rh-1"}}},
+				Handoffs: []flow.RouteHandoffRef{{FlagID: "F1", HandoffID: "rh-1"}},
+			})
+		case strings.HasSuffix(r.URL.Path, "/handoff"):
+			_, _ = w.Write([]byte(`{"routed":["F1"]}`))
+		case strings.HasSuffix(r.URL.Path, "/answer"):
+			_ = json.NewEncoder(w).Encode(flow.RouteOutcome{Settled: settled, Refusal: map[bool]string{false: flow.RouteRefusedStale}[settled]})
+		case strings.HasSuffix(r.URL.Path, "/return"):
+			var req api.RouteReturnRequest
+			_ = json.Unmarshal(body, &req)
+			mu.Lock()
+			*reasons = append(*reasons, req.Reason)
+			mu.Unlock()
+			if returnFails {
+				http.Error(w, `{"error":"down"}`, http.StatusInternalServerError)
+				return
+			}
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	return &app{client: &api.Client{BaseURL: "http://metronome.local", Actor: "operator", HTTP: api.LocalHTTP(handler)}, out: io.Discard, errOut: io.Discard}
+}
+
+var oneAskRoute = flow.StoredRoute{RouteSpec: flow.RouteSpec{SourceSpec: flow.SourceSpec{Name: "owners"}, Batch: 1, Concurrency: 1, Timeout: "10s", MaxFailures: 3}}
+
+func TestRouteOnceCountsAFailedReturnAfterARefusedAnswer(t *testing.T) {
+	var reasons []string
+	a := routeOnceServer(false, true, &reasons)
+	script := `cat >/dev/null; printf '{"answers":[{"flag_id":"F1","handoff_id":"rh-1","answer":"a","answered_by":"lee","kind":"person","verification":"v"}]}'`
+	ran := false
+	err := a.routeOnce(t.Context(), "/v1/workstreams/default/routes/owners", "default", oneAskRoute, []string{"/bin/sh", "-c", script}, []string{"PATH=/usr/bin:/bin"}, &ran)
+	if !errors.Is(err, errRouteRecord) {
+		t.Fatalf("err = %v, want the failed return of the refused answer counted", err)
+	}
+	if !slices.Equal(reasons, []string{flow.RouteReturnRefused}) {
+		t.Fatalf("returns = %v, want one refused return", reasons)
+	}
+}
+
+func TestRouteOnceDeclineForAnUnissuedHandoffIsAFailedRound(t *testing.T) {
+	var reasons []string
+	a := routeOnceServer(true, false, &reasons)
+	script := `cat >/dev/null; printf '{"declined":[{"flag_id":"F1","handoff_id":"rh-other"}]}'`
+	round := routeRoundWith(1, func(ctx context.Context, local *app, ran *bool) error {
+		return local.routeOnce(ctx, "/v1/workstreams/default/routes/owners", "default", oneAskRoute, []string{"/bin/sh", "-c", script}, []string{"PATH=/usr/bin:/bin"}, ran)
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- round(ctx, a) }()
+	select {
+	case err := <-done:
+		t.Fatalf("a malformed decline did not count as a failed round: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, errRouteReport) || !strings.Contains(err.Error(), "stopped after 1 failed rounds") {
+		t.Fatalf("err = %v, want the loop stopped on an unusable reply", err)
+	}
+	if !slices.Equal(reasons, []string{flow.RouteReturnUnusable}) {
+		t.Fatalf("returns = %v, want the ask returned as unusable", reasons)
+	}
+}

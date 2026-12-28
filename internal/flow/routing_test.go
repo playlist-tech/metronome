@@ -577,3 +577,76 @@ func TestRouteBatchSkipsARoutedAskWhoseTokenMoved(t *testing.T) {
 		t.Fatalf("a routed ask whose token moved filled the batch: %+v, %v", batch.Tokens, err)
 	}
 }
+
+func TestFixedChoiceAskIsNeverRoutedOrSettledByRoute(t *testing.T) {
+	h := routerHarness(t)
+	flag := h.failedDeploy()
+	h.ok(h.eng.AddRoute(ctx(), "owner", "", "default", routeSpec(nil)))
+	mode := flow.RoutingOn
+	h.ok(h.eng.SetWorkstreamRouting(ctx(), "owner", "", "default", flow.PartialRoutingSettings{Mode: &mode, Kinds: strs("decide"), Evidence: strs("criteria"), Answerers: strs("lee")}))
+	batch, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 10)
+	if err != nil || len(batch.Asks) != 0 {
+		t.Fatalf("a failed-deploy ask with fixed choices was offered to a router: %+v, %v", batch, err)
+	}
+	for _, choice := range []string{flow.DeployChoiceRevert, flow.DeployChoiceDrop} {
+		out, err := h.eng.AnswerRouted(ctx(), "operator", "", "default", "owners", flow.RouteAnswer{FlagID: flag, HandoffID: "rh-x", Answer: choice, AnsweredBy: "lee", Kind: "person", Verification: "signed in"})
+		if err != nil || out.Settled || out.Refusal != flow.RouteRefusedExcluded {
+			t.Fatalf("routed %s on a failed-deploy ask = %+v, %v", choice, out, err)
+		}
+	}
+	if !h.flagOpen(flag) || h.itemStatus("I1") != flow.ItemDeploying || h.deployFailure("I1") != flag {
+		t.Fatalf("a routed answer acted on the failed-deploy ask: open=%v status=%s", h.flagOpen(flag), h.itemStatus("I1"))
+	}
+}
+
+func TestSettlingOneRoutedAskLeavesASiblingHandoffCurrent(t *testing.T) {
+	h := routerHarness(t)
+	h.backlog(1)
+	h.ok(h.eng.AddRoute(ctx(), "owner", "", "default", routeSpec(nil)))
+	onRouting(h, "lee")
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which database?", "outside-team"))
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which queue?", "outside-team"))
+	batch, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 10)
+	if err != nil || len(batch.Tokens) != 2 {
+		t.Fatalf("batch = %+v, %v", batch, err)
+	}
+	if out, err := h.eng.HandOffRoute(ctx(), "operator", "default", "owners", batch.Tokens); err != nil || len(out.Routed) != 2 {
+		t.Fatalf("handoff = %+v, %v", out, err)
+	}
+	for _, ref := range batch.Tokens {
+		out, err := h.eng.AnswerRouted(ctx(), "operator", "", "default", "owners", flow.RouteAnswer{FlagID: ref.FlagID, HandoffID: ref.HandoffID, Answer: "Postgres", AnsweredBy: "lee", Kind: "person", Verification: "signed in"})
+		if err != nil || !out.Settled {
+			t.Fatalf("routed answer to %s = %+v, %v", ref.FlagID, out, err)
+		}
+	}
+	if sum := h.eng.DecisionSummary("default"); sum.Routed != 2 {
+		t.Fatalf("summary = %+v", sum)
+	}
+}
+
+func TestRoutedDecisionResumesEveryItemOfABlockedChainOnly(t *testing.T) {
+	h := routerHarness(t)
+	h.ok(h.eng.SyncBacklog(ctx(), "test", "", "", []flow.BacklogItem{
+		{Ref: "ACME-1", Title: "one", Owner: "pat", PredictedTier: intp(2)},
+		{Ref: "ACME-2", Title: "two", Owner: "pat", PredictedTier: intp(2), After: []string{"ACME-1"}},
+		{Ref: "ACME-3", Title: "three", Owner: "pat", PredictedTier: intp(2), After: []string{"ACME-2"}},
+		{Ref: "ACME-4", Title: "four", Owner: "pat", PredictedTier: intp(2)},
+		{Ref: "ACME-5", Title: "five", Owner: "pat", PredictedTier: intp(2), After: []string{"ACME-4"}},
+	}))
+	h.ok(h.eng.AddRoute(ctx(), "owner", "", "default", routeSpec(nil)))
+	onRouting(h, "lee")
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which database?", "outside-team"))
+	id := openAsk(h)
+	_, ref := handOff(t, h)
+	out, err := h.eng.AnswerRouted(ctx(), "operator", "", "default", "owners", flow.RouteAnswer{FlagID: id, HandoffID: ref.HandoffID, Answer: "Postgres", AnsweredBy: "lee", Kind: "person", Verification: "signed in"})
+	if err != nil || !out.Settled {
+		t.Fatalf("routed answer = %+v, %v", out, err)
+	}
+	var got []string
+	for _, resume := range h.eng.DecisionSummary("default").Resumes {
+		got = append(got, resume.ItemID)
+	}
+	if strings.Join(got, ",") != "I1,I2,I3" {
+		t.Fatalf("resumed items = %v, want the blocked chain I1,I2,I3", got)
+	}
+}

@@ -311,31 +311,41 @@ func (s *State) applyRoutingResolution(f *Flag, p flagResolved, e Event) {
 	f.ResolvedVia, f.ResolvedBy, f.RoutedAnswerer, f.RouteVerification = p.ResolvedVia, p.ResolvedBy, p.RoutedAnswerer, p.RouteVerification
 	workstream, subjectItem := s.waitSubject(f.Subject)
 	rec := &DecisionRecord{FlagID: f.ID, Workstream: workstream, Via: p.ResolvedVia, By: p.ResolvedBy, HumanWork: p.ResolvedBy == ResolvedByPerson, At: e.At}
-	blocked := map[string]bool{}
 	if subjectItem != nil {
-		blocked[subjectItem.ID] = true
-		for grew := true; grew; {
-			grew = false
-			for id := range s.Items {
-				if blocked[id] {
-					continue
-				}
-				for _, dep := range s.ItemDependenciesOf(id) {
-					if dep.Waiting && blocked[dep.ItemID] {
-						blocked[id], grew = true, true
-						break
-					}
-				}
-			}
+		for _, id := range s.blockedBy(subjectItem) {
+			rec.Resumes = append(rec.Resumes, ItemResume{ItemID: id, TimeToResume: e.At.Sub(f.RaisedAt)})
 		}
-	}
-	for _, id := range slices.Sorted(mapsKeys(blocked)) {
-		rec.Resumes = append(rec.Resumes, ItemResume{ItemID: id, TimeToResume: e.At.Sub(f.RaisedAt)})
 	}
 	if s.decisions == nil {
 		s.decisions = map[string]*DecisionRecord{}
 	}
 	s.decisions[f.ID] = rec
+}
+
+// blockedBy is the subject and every item that waits on it, directly or through another waiting item. A waiting
+// dependency is always on an item of the same workstream, so only the subject's workstream is read.
+func (s *State) blockedBy(subject *Item) []string {
+	dependents := map[string][]string{}
+	for id, it := range s.Items {
+		if it.Workstream != subject.Workstream || len(it.After) == 0 {
+			continue
+		}
+		for _, dep := range s.ItemDependenciesOf(id) {
+			if dep.Waiting && dep.ItemID != "" {
+				dependents[dep.ItemID] = append(dependents[dep.ItemID], id)
+			}
+		}
+	}
+	blocked := map[string]bool{subject.ID: true}
+	for queue := []string{subject.ID}; len(queue) > 0; queue = queue[1:] {
+		for _, id := range dependents[queue[0]] {
+			if !blocked[id] {
+				blocked[id] = true
+				queue = append(queue, id)
+			}
+		}
+	}
+	return slices.Sorted(mapsKeys(blocked))
 }
 
 func mapsKeys(m map[string]bool) func(func(string) bool) {
@@ -409,8 +419,13 @@ func (d *decider) linkRouting(p flagResolved) flagResolved {
 	return p
 }
 
+// routeToken is the ask's advisor revision without the earlier answered asks on its item, so settling one routed
+// ask does not make a sibling's handoff stale.
 func routeToken(s *State, idx *advisorIndex, workstream string, f *Flag, now time.Time) string {
-	return s.advisorAsk(idx, workstream, f, now).Token
+	ask := s.advisorAsk(idx, workstream, f, now)
+	ask.Context = slices.DeleteFunc(ask.Context, func(part AdvisorPart) bool { return part.ID == AdvisorPartAnswered })
+	_, it := s.waitSubject(f.Subject)
+	return advisorToken(ask, it)
 }
 
 // RouteHandoffID is the id a handoff carries, bound to the ask's revision token.
@@ -428,6 +443,8 @@ func (s *State) routeRefusal(f *Flag) string {
 		return "remote termination and dropped PR asks are never routed"
 	case s.rolloutExposureAskRelease(f.ID) != nil:
 		return "rollout exposure asks are never routed"
+	case len(s.askChoices(f)) > 0:
+		return "failed deploy and release asks take a fixed choice through their own command and are never routed"
 	}
 	if it := s.Items[f.Subject.ID]; f.Subject.Kind == SubjectItem && it != nil && it.ReleaseSignoff == f.ID {
 		return "release sign-offs are never routed"
