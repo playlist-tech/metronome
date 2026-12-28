@@ -163,3 +163,26 @@ func TestSliceRetryAuthRefusals(t *testing.T) {
 		}
 	}
 }
+
+func TestSliceCreateRetryAuthRefusals(t *testing.T) {
+	fixture := newBoardFixture(t, false)
+	session := fixture.signIn("operator", "operator-sub", time.Hour)
+	ok := boardRequireResult(t)
+	ok(fixture.eng.SyncBacklog(t.Context(), "operator", "", "", []flow.BacklogItem{{Ref: "ACME-1", Title: "Export", Owner: "operator"}}))
+	result, err := fixture.eng.ClaimPlan(t.Context(), "operator", "claim", "runner", "", "I1")
+	if err != nil || result.RunToken == "" {
+		t.Fatal("could not mint run token", err)
+	}
+	before := fixture.eng.LastSeq()
+	for _, path := range []string{"/v1/slices/I1.1/retry-create", "/v1/workstreams/default/sources/ado/retry-creates"} {
+		const body = `{"reason":"go","code":"create_failed"}`
+		fixture.request(boardRequest{method: http.MethodPost, path: path, body: body}).check(t, http.StatusUnauthorized)
+		request := fixture.marked(path, session)
+		request.body = body
+		fixture.request(request).check(t, http.StatusForbidden)
+		fixture.request(boardRequest{method: http.MethodPost, path: path, body: body, authorization: "Bearer " + result.RunToken}).check(t, http.StatusForbidden)
+	}
+	if fixture.eng.LastSeq() != before {
+		t.Fatal("refusal wrote events")
+	}
+}

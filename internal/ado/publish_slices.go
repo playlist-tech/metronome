@@ -33,6 +33,7 @@ type slicePublisher struct {
 	rejectedLinks map[string]bool
 	unlinkPaused  map[planScope]bool
 	upcoming      map[string]bool
+	bulkRetry     *bulkRetryReport
 }
 
 type planScope struct {
@@ -46,7 +47,7 @@ const dependencyReverse = "System.LinkTypes.Dependency-Reverse"
 const placeholderChild = int(^uint(0) >> 1)
 
 func lifecycle(t string) bool {
-	return t == flow.TransitionSliceCreated || t == flow.TransitionSliceUpdated || t == flow.TransitionSliceSuperseded
+	return t == flow.TransitionSliceCreated || t == flow.TransitionSliceUpdated || t == flow.TransitionSliceSuperseded || t == flow.TransitionSliceCreateRetried
 }
 func (o PublishOptions) mirrored(r flow.Transition) bool {
 	cutover := o.SliceSince
@@ -424,7 +425,11 @@ func (az AZ) publishSlices(ctx context.Context, o PublishOptions, state publishS
 			_, pending := p.state.Pending[key]
 			_, bound := p.state.Slices[key]
 			_, ambiguous := p.state.Ambiguous[key]
-			if r.Transition == flow.TransitionSliceCreated && r.Superseded {
+			if r.Transition == flow.TransitionSliceCreateRetried {
+				if err := p.retryCreate(w, r); err != nil {
+					return err
+				}
+			} else if r.Transition == flow.TransitionSliceCreated && r.Superseded {
 			} else if r.Transition == flow.TransitionSliceSuperseded {
 				if err := p.supersede(w); err != nil {
 					return err
@@ -498,6 +503,7 @@ func (az AZ) publishSlices(ctx context.Context, o PublishOptions, state publishS
 			return err
 		}
 	}
+	p.reportBulkRetry()
 	if err := p.linkReady(completing); err != nil {
 		return err
 	}
