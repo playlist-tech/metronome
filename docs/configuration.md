@@ -1927,7 +1927,9 @@ The ask's owner, settling it, may also record their explicit response to a recom
 Give them as `metronome answer --recommendation-response accepted_unchanged|edited|rejected [--response-reason TEXT]
 FLAG TEXT` (the flags go before `FLAG`), as `recommendation_response` and `recommendation_response_reason` on
 `POST /v1/flags/{id}/resolve`, with or without a `choice`, or as the same fields on MCP `answer_ask`, whose
-confirmation names them. Both are recorded on the ask's `flag_resolved` event, beside `recommendation` and
+confirmation names them. On the board, the ask's owner records `edited` or `rejected`, with an optional reason, from
+the "Response to the recommendation" choice on the ask's Answer form, shown under the advisory recommendation line
+(see [the board contract](board-stages.md#cards-by-column)). Both are recorded on the ask's `flag_resolved` event, beside `recommendation` and
 `recommendation_decision`, which they never replace. The command is refused, with the reason, and the ask stays
 open when someone other than the ask's owner settles it, when the ask has no current recommendation, when it was
 not shown to the owner (always so under `record`), when it is an abstention, or when the response does not fit the
@@ -1962,7 +1964,9 @@ metronome accept-recommendation [--recommendation F7.r1] F7
 
 Over HTTP, post to `POST /v1/flags/{id}/accept-recommendation`, optionally with `{"recommendation": "F7.r1"}`, the id
 you were shown; over MCP, call `accept_recommendation` with the `ask_id`, which shows the recommendation's choice or
-answer for you to confirm and pins its id. It is your own decision, made through the same command as settling the
+answer for you to confirm and pins its id; on the board, signed in as the ask's owner, press **Accept
+recommendation** under the ask's advisory recommendation line, which posts the same route with the shown id and,
+when the server refuses, shows its reason followed by "Nothing changed." It is your own decision, made through the same command as settling the
 ask by hand, so every gate, permission, default and timeout applies unchanged:
 
 - a recommended free-text answer is given as your answer;

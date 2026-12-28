@@ -305,7 +305,8 @@ and restores local Me wherever anonymous reads are allowed.
 Sessions can read `/v1/whoami`, `/v1/board`, `/v1/board/finished`, `/v1/board/cycle-times`, `/v1/board/refine-runners`, `/v1/events`, `/v1/workstreams` and individual proposals at
 `/v1/proposals/{id}` subject to proposal visibility. Only the addressee can confirm or decline a pending
 proposal using a board session. Sessions can also approve or
-send back plans, assign or unassign items, answer flags, revise criteria as the item owner, sign off a planned
+send back plans, assign or unassign items, answer flags, accept an ask's shown recommendation in one action as its
+owner (`POST /v1/flags/{id}/accept-recommendation`), revise criteria as the item owner, sign off a planned
 release (`POST /v1/releases/{id}/signoff`) and record a manual deploy (`POST /v1/items/{id}/deploy-done`) from
 the full-stage board, subject to existing command permissions. On the full-stage board, choosing who refines an item moved from Backlog to Refine
 assigns it to the chosen runner, or unassigns it for First free refine runner, and starts refining it in one
@@ -704,7 +705,7 @@ or management authority. An unauthorized write returns a role-specific 403 witho
 | Confirm/decline proposals | Addressed person, with current authority for the confirmed action |
 | Answer ordinary asks (`answer`, `flags resolve`, MCP `answer_ask`) | Addressed person or active contributor on that workstream |
 | Attach an advisory recommendation to an open ask (`recommend`, `POST /v1/flags/{id}/recommendation`, MCP `attach_recommendation`) | Active collaborator or owner of the ask's workstream, or operator; never a run token |
-| Accept the shown recommendation of an open ask in one action (`accept-recommendation`, `POST /v1/flags/{id}/accept-recommendation`, MCP `accept_recommendation`) | The ask's owner only, and only with the authority the matching answer, choice, plan approval or send-back needs; never a run token |
+| Accept the shown recommendation of an open ask in one action (`accept-recommendation`, `POST /v1/flags/{id}/accept-recommendation`, MCP `accept_recommendation`, the board's Accept recommendation button) | The ask's owner only, and only with the authority the matching answer, choice, plan approval or send-back needs; never a run token |
 | Raise asks; start/propose/drop plans; assign/unassign; claim/run work; adopt PRs | Active collaborator, workstream owner or operator |
 | Handoff/take-back | Contributor on each affected workstream, preserving creator/item ownership restrictions |
 | Plan approve/send-back/decide, release sign-off | Item owner with an active workstream role; only plan approve/send-back permit a distinct named approver without a role |
@@ -714,6 +715,7 @@ or management authority. An unauthorized write returns a role-specific 403 witho
 | Planned-release sign-off (`POST /v1/releases/{id}/signoff`, board Sign off or drop on Done) | Release owner or operator, with a role on the release's workstream |
 | Record a manual deploy (`POST /v1/items/{id}/deploy-done`, `deploy record`, MCP `record_deploy`, board Mark deployed or drop on Done) | Active item owner, distinct recorded item approver or operator; no run tokens |
 | Planned-release health-check reports (`POST /v1/releases/{id}/steps`) | Release owner, workstream owner, operator or trusted in-process loop; no run tokens |
+| Record an outcome link by hand (`POST /v1/items/{id}/outcome-link`, `outcome record`, MCP `record_outcome_link`) | Active item owner or operator; no run tokens or machine identities |
 | Failed-release `release fix`, `answer --choice fix-forward/release-done/drop`, MCP `fix_forward_release`, and Slack choices | Active item owner, distinct recorded item approver or operator; Slack also requires the delivered ask addressee. No run tokens or local-loop exception |
 | Failed-deploy `answer --choice fix-forward/revert/deploy-done/drop`, the same `choice` on `POST /v1/flags/{id}/resolve` and MCP `answer_ask`, `deploy fix`, `POST /v1/items/{id}/deploy-fix`, MCP `fix_deploy`, and Slack choices | Active item owner, distinct recorded item approver or operator; Slack also requires the delivered ask addressee. No run tokens or local-loop exception |
 | Revise criteria / permanently drop slice | Active item owner; slice drop also permits workstream owner/operator |

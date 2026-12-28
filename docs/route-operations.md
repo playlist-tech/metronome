@@ -50,6 +50,8 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `GET /v1/workstreams/{name}/ready` | `metronome workstream ready` | `get_workstream_readiness` | mapped |  |
 | `POST /v1/slices/{id}/drop` | `metronome slice drop` | `drop_slice` | mapped |  |
 | `POST /v1/slices/{id}/retry` | `metronome slice retry` | `retry_slice` | mapped |  |
+| `POST /v1/slices/{id}/retry-create` | `metronome slice retry-create` | `retry_slice_create` | mapped |  |
+| `POST /v1/workstreams/{name}/sources/{loop}/retry-creates` | `metronome slice retry-creates` | `retry_slice_creates` | mapped |  |
 | `POST /v1/release/claims` | `metronome next --stage release` | `next_work` | mapped |  |
 | `POST /v1/runs/{id}/release-report` | `metronome release report` | none | page | not a person-facing operation: a release runner's callback on a run claimed with next --stage release (the run permission in internal/flow/permissions.go); next_work does not claim release runs, so no MCP session holds one |
 | `POST /v1/deploy/claims` | `metronome deploy` | none | page | not a person-facing operation: the deploy watcher claims and reports deploy runs for its registered watcher command; a person records a deploy with record_deploy |
@@ -223,6 +225,7 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `POST /v1/items/{id}/plan/lift` | `metronome plan lift` | `lift_plan_hold` | mapped |  |
 | `POST /v1/items/{id}/release-done` | `metronome release-done` | `finish_release` | mapped |  |
 | `POST /v1/items/{id}/release-fix` | `metronome release fix` | `fix_forward_release` | mapped |  |
+| `POST /v1/items/{id}/outcome-link` | `metronome outcome record` | `record_outcome_link` | mapped |  |
 | `POST /v1/items/{id}/deploy-fix` | `metronome deploy fix` | `fix_deploy` | mapped |  |
 | `POST /v1/flags` | `metronome ask` | `ask_question` | mapped |  |
 | `POST /v1/flags/{id}/resolve` | `metronome answer` | `answer_ask` | mapped |  |
