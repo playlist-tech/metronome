@@ -1203,6 +1203,25 @@ The same operations are `GET` and `POST /v1/workstreams/{name}/advisors`,
 The triggers, the input and output formats, what the host accepts and the bounds are described under
 [stored advisors](configuration.md#stored-advisors).
 
+### Stored routers
+
+A stored router is a stored loop that hands the open, outside-owned asks of its workstream to a command the operator
+registered with kind `route`, and settles an ask with the verified answer that command prints. It is managed like a
+stored advisor:
+
+```sh
+metronome route add WORKSTREAM NAME --command REGISTERED [--every D] [--batch N] [--concurrency N] [--timeout D] [--max-failures N] [--param KEY=VALUE ...]
+metronome route pause|resume|remove WORKSTREAM NAME
+metronome route list WORKSTREAM [--json]
+```
+
+A router does nothing until the workstream's `routing.mode` is `on`. The command reads a brief on stdin that holds
+only the question, the allowed options and the evidence the workstream's policy permits, holds no Metronome
+credential, and prints one JSON reply of answers and declined asks. Each answer names who answered, whether that was
+a `person` or a `policy`, and how they were verified. If the command times out, refuses or prints something
+unusable, the ask goes back to its owner. See [decision routing](configuration.md#decision-routing) for the policy
+and the exact contract.
+
 ## Transition contract
 
 The stream is additive-only: ignore unknown fields and transition names. Names describe state changes, not

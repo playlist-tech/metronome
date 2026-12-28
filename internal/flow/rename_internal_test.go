@@ -374,6 +374,7 @@ func renameFieldClassification() map[string]string {
 			Flag.recommendation{struct} Recommendation.RecommendationRequest{struct} Recommendation.basis{struct}
 			Flag.AdvisoryRecommendation{struct}
 			Workstream.OwnRecommendation{struct} WorkstreamDefaults.Recommendation{struct}
+			Workstream.OwnRouting{struct} WorkstreamDefaults.Routing{struct} Flag.Routed{struct} Flag.RouteLog{struct} RouteLog.Returns[]{struct} RouteLog.Refusals[]{struct} State.decisions{value}{struct} DecisionRecord.Resumes[]{struct}
 			PartialFlowHealth.StoppedLoops{struct} PartialFlowHealth.StageAge{struct} PartialFlowHealth.DropStreak{struct} PartialFlowHealth.NoRunner{struct}
 			PartialFlowHealth.SubmittedNoPR{struct} PartialSubmittedNoPRCheck.PartialFlowHealthCheck{struct}
 			PartialStageAgeCheck.PartialFlowHealthCheck{struct} PartialStageAgeCheck.Thresholds{struct}
@@ -425,6 +426,7 @@ func renameFieldClassification() map[string]string {
 			AccessRequest.Message AccessRequest.Reason
 			RecommendationRequest.Answer RecommendationRequest.Reason RecommendationRequest.MissingFacts[] RecommendationRequest.Integrity
 			AdvisoryRecommendation.Answer AdvisoryRecommendation.Reason AdvisoryRecommendation.MissingFacts[] AdvisoryRecommendation.Text
+			Flag.RouteVerification
 			AutoMergeVeto.Reason SliceHistory.AutoMergeVetoReason
 			IntentionalWait.Reason
 			CriteriaChange.Criteria[] CriteriaChange.PreviousCriteria[] CriteriaChange.Reason CriteriaMetadata.CriteriaRevisedReason
@@ -473,6 +475,9 @@ func renameFieldClassification() map[string]string {
 			slackAskOwner.shownRecommendation
 			RecommendationRequest.Advisor RecommendationRequest.Choice RecommendationRequest.Owner RecommendationRequest.RunRef
 			AdvisoryRecommendation.Advisor AdvisoryRecommendation.Choice AdvisoryRecommendation.ID AdvisoryRecommendation.RunRef
+			PartialRoutingSettings.Mode PartialRoutingSettings.Kinds[] PartialRoutingSettings.Evidence[] PartialRoutingSettings.Answerers[] RoutedAsk.HandoffID RoutedAsk.Router RoutedAsk.token
+			RouteLog.returned{key} RouteReturn.HandoffID RouteReturn.Router RouteReturn.Reason RouteRefusal.HandoffID RouteRefusal.Reason RouteRefusal.Answerer
+			Flag.ResolvedVia Flag.ResolvedBy Flag.RoutedAnswerer State.decisions{key} DecisionRecord.FlagID DecisionRecord.Workstream DecisionRecord.Via DecisionRecord.By ItemResume.ItemID
 			AccessRequest.Status AccessRequest.Workstream State.accessRequests{key}
 			Finding.ID Finding.Attributes{key} FindingReaction.By FindingReaction.Reaction ItemWatch.Source
 			Ranking.Actor Ranking.By Ranking.ConfirmedBy WatchSpec.DedupeKey WatchSpec.Owner WatchSpec.Window

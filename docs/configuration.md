@@ -2081,8 +2081,10 @@ most 50), `concurrency` (default 1, at most 4), `timeout` (default `2m`, `1s` to
 5, at most 20). Routers are off until an owner or operator adds one, and a workstream with no router behaves exactly
 as before.
 
-A stored router is registered and managed only. Metronome does not run the command and hands it no ask; a
-workstream with a stored router raises, notifies, answers and records its asks the same way as one without.
+A stored router hands nothing to its command until the workstream's [routing policy](#decision-routing) is on. With
+the policy off, a workstream with a stored router raises, notifies, answers and records its asks the same way as one
+without. After `max_failures` failed rounds in a row the loop stops, and loop health shows `stopped` with the reason
+until `metronome route resume WS NAME` starts it again.
 
 ```json
 {"version": 1, "commands": [
@@ -2095,6 +2097,68 @@ workstream with a stored router raises, notifies, answers and records its asks t
 metronome route add example owners --command example-router --param team=data
 metronome route list example
 ```
+
+## Decision routing
+
+A decision owned by someone outside the workstream can be handed to a [stored router](#stored-routers), a command
+that finds the owning team and reports a verified answer. Routing is off by default and is decided only by the
+workstream's `routing` policy. A recommender may suggest a route, but a suggestion never sends an ask anywhere;
+routing needs no advisor and `recommendation.mode`, and an advisor needs no router.
+
+| Setting | Values | Meaning |
+| --- | --- | --- |
+| `routing.mode` | `off` (default), `on` | whether any ask is handed to a router |
+| `routing.kinds` | any of `decide`, `answer`, `verify` | the ask kinds that qualify |
+| `routing.evidence` | any of `criteria`, `details`, `refs` | the evidence allowed to leave the workstream |
+| `routing.answerers` | actor names | who may settle a routed ask |
+
+Each setting resolves from the workstream's own value, then `workstream_defaults.routing`, then the built-in value
+(`off`, no kinds, no evidence, no answerers):
+
+```json
+{"version": 1, "workstream_defaults": {"routing": {"mode": "on", "kinds": ["decide"], "evidence": ["criteria", "refs"], "answerers": ["owner-team@example.com"]}}}
+```
+
+```sh
+metronome workstream set NAME --routing '{"mode":"on","kinds":["decide"],"evidence":["refs"],"answerers":["owner-team@example.com"]}'
+```
+
+Over HTTP, post the same object to `POST /v1/workstreams/{name}/routing`; MCP has `set_workstream_routing`.
+`metronome workstream set NAME --inherit routing.mode` returns a setting to the default, and `workstream list --json`
+reports the effective `routing` object and its source.
+
+- **Which asks.** An open ask qualifies when routing is on, its kind is in `routing.kinds`, its owner is outside the
+  workstream (not an owner, member or collaborator), it takes the ordinary workstream answerer and a router is
+  attached. Plan, merge and release approvals, rollout exposure asks, remote-termination and dropped-PR asks, and
+  asks that close themselves are never routed, and `routing.kinds` refuses them. An answer routed for one is refused
+  and recorded.
+- **One ask.** Routing keeps the one open ask and opens no second. The host marks it with a handoff id bound to the
+  ask's current revision; the ask's `routed` field (in the ask and inbox API) names the router, the handoff id and
+  `since`. No board column changes.
+- **The brief.** The router command reads one JSON object on stdin, never argv or environment. For each ask it
+  carries the question, the allowed options and only the evidence parts `routing.evidence` names (`criteria`,
+  `details`, references). It carries no owner or other identity, no advice and no personal context, so nothing bound
+  to the person first asked leaves the workstream. The command holds no Metronome credential: the host strips
+  Metronome and GitHub credentials and server URLs from its environment.
+- **The reply.** The command prints `{"answers": [...], "declined": [...]}`. Each answer echoes `flag_id` and
+  `handoff_id` and sets `answer`, `answered_by` (the actor who answered), `kind` (`person` or `policy`) and
+  `verification` (how the router verified the answerer). Unknown fields, a handoff id the host did not issue, or
+  text that is not valid make the whole reply unusable.
+- **Settling.** A routed answer settles the ask only while the ask is still at the handed-off revision and
+  `answered_by` is in `routing.answerers`; the settle then takes the ordinary answer path. A stale-revision or
+  unauthorized answer is refused, recorded as `route_answer_refused`, and the ask returns to its owner. The settle
+  records who answered and the router's verification text.
+- **Fallback.** If the router times out, refuses, prints unusable output or no answer arrives within the router's
+  `timeout`, the ask returns to its original owner (`ask_route_returned`). The ask keeps its first-raised time, so
+  its wait keeps counting, and nothing recorded on it is lost.
+- **Resolution markers.** While routing is on, each answered resolution records whether it was `local` or `routed`,
+  and separately whether a `person` or a `policy` decided it. A routed answer by a person counts as human work. One
+  decision that unblocks several items is counted once, with a time to resume for each blocked item, derived on
+  replay from the resolution.
+- **Never delays an ask.** The router loop runs in the `serve` loop host, off the path that raises, notifies and
+  answers asks. A slow, failing or paused router changes only its loop health. Runs are bounded by the router's
+  `batch`, `concurrency` and `timeout`.
+- **Authority.** Router host routes are local to `serve`. Run tokens cannot hand off, return or settle an ask.
 
 ## Flow health
 

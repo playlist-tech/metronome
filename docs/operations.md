@@ -496,6 +496,20 @@ upgrade standby readers before adding a router. To roll back across that event b
 the upgraded service and restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
 Removing every router does not make the log readable by an older binary.
 
+The [decision routing](configuration.md#decision-routing) events `workstream_routing_set` (a workstream set its
+`routing` policy), `ask_routed` (an open ask was handed to a stored router, carrying the router, the handoff id and
+the ask's revision token), `ask_route_returned` (a routed ask went back to its owner after the router timed out,
+refused or printed unusable output) and `route_answer_refused` (a routed answer was refused because the ask had
+moved on, was never routed, could never be routed or the answerer was not authorized) are also forward-only: an
+older binary fails replay with an "unknown event type" error once any of them is recorded, and an older standby
+reader cannot take over a log containing them. Nothing writes them while `routing.mode` is `off`, the default, so a
+log written before them replays unchanged. A `flag_resolved` event gains optional `resolved_via` (`local` or
+`routed`), `resolved_by` (`person` or `policy`), `routed_answerer`, `route_verification` and `route_handoff`; an
+older binary replays those fields without them, with no error or warning, and a workstream with `routing.mode` off
+never writes them. Take a backup and upgrade standby readers before setting `routing.mode` to `on`. To roll back
+across that event boundary, stop the upgraded service and restore a pre-upgrade backup before starting the older
+binary, losing subsequent writes.
+
 `render_receipt` is also forward-only: an older binary fails replay with an "unknown event type" error once a
 surface records that it displayed an [advisory recommendation](configuration.md#displaying-a-recommendation), and an
 older standby reader cannot take over a log containing one. Nothing writes it unless a workstream sets

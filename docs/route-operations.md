@@ -169,6 +169,11 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `POST /v1/workstreams/{name}/notify` | `metronome workstream set` | `set_workstream_notify` | mapped |  |
 | `POST /v1/workstreams/{name}/flow-health` | `metronome workstream set` | `set_workstream_flow_health` | mapped |  |
 | `POST /v1/workstreams/{name}/branch-check` | `metronome workstream set` | `set_workstream_branch_check` | mapped |  |
+| `GET /v1/workstreams/{name}/routes/{router}/batch` | none | none | loop | requires an in-process loop (stored router host guarded by localRequest) |
+| `POST /v1/workstreams/{name}/routes/{router}/handoff` | none | none | loop | requires an in-process loop (stored router host guarded by localRequest) |
+| `POST /v1/workstreams/{name}/routes/{router}/return` | none | none | loop | requires an in-process loop (stored router host guarded by localRequest) |
+| `POST /v1/workstreams/{name}/routes/{router}/answer` | none | none | loop | requires an in-process loop (stored router host guarded by localRequest) |
+| `POST /v1/workstreams/{name}/routing` | `metronome workstream set` | `set_workstream_routing` | mapped |  |
 | `POST /v1/workstreams/{name}/recommendation` | `metronome workstream set` | `set_workstream_recommendation` | mapped |  |
 | `POST /v1/workstreams/{name}/merge` | `metronome workstream set` | `set_workstream_merge` | mapped |  |
 | `POST /v1/workstreams/{name}/plan-gate` | `metronome workstream set` | `set_workstream_plan_gate` | mapped |  |
