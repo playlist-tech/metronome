@@ -260,3 +260,26 @@ func TestResolutionRecordsWhetherTheCurrentRecommendationWasShown(t *testing.T) 
 		}
 	})
 }
+
+// A wait recorded after the attach changes the ask's token only while it is active. Once it lapses the attached
+// recommendation is current again and takes a receipt, though the event before the receipt fell inside the wait;
+// replay judges the receipt at its own time, as the live check did, so the log loads.
+func TestRenderReceiptAfterALapsedWaitReplays(t *testing.T) {
+	h := newHarness(t, nil)
+	flag := h.questionAsk()
+	h.recommendMode(flow.RecommendationShow)
+	h.ok(h.eng.AttachRecommendation(ctx(), "operator", "", flag, h.recommendation(flag, answerOf("postgres"))))
+	h.ok(h.eng.SetIntentionalWait(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, "waiting on the vendor", h.clock.Now().Add(time.Hour)))
+	if _, err := h.renderReceipt(flag, flag+".r1", flow.RenderSurfaceBoard, "pat"); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatalf("a receipt during the wait: %v", err)
+	}
+	h.clock.advance(2 * time.Hour)
+	h.ok(h.renderReceipt(flag, flag+".r1", flow.RenderSurfaceBoard, "pat"))
+	h.eng = h.reload()
+	if got := len(h.loggedEvents(flow.EvRenderReceipt)); got != 1 {
+		t.Fatalf("render receipts = %d", got)
+	}
+	if again := h.ok(h.renderReceipt(flag, flag+".r1", flow.RenderSurfaceBoard, "pat")); !again.Duplicate {
+		t.Fatalf("the replayed receipt was not kept: %+v", again)
+	}
+}

@@ -72,11 +72,10 @@ func (s *State) applyRenderReceipt(event Event) error {
 	if event.Actor != SystemActor || event.Auth != nil || event.ID != eventID(r.RequestID(), 0) {
 		return fail(CodeConflict, "invalid render receipt")
 	}
-	// Replay judges the receipt at the time of the event before it, as receipts recorded before the live check used
-	// the engine's clock were checked then. A receipt the live check accepted at its later clock passes here too: a
-	// recorded wait only expires as time passes, so an ask whose token matched at both the attach and the check
-	// matched at every time between.
-	if err := s.validateRenderReceipt(r, s.lastEvent.At); err != nil {
+	// Replay judges the receipt at the receipt event's own time, which is the time the live check used, so a receipt
+	// the live check accepted replays, and one it would have rejected (for example because a wait is active at that
+	// instant) is rejected the same way.
+	if err := s.validateRenderReceipt(r, event.At); err != nil {
 		return err
 	}
 	rec := s.Flags[r.FlagID].recommendation
