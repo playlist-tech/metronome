@@ -98,10 +98,11 @@ type amendParkedHeld struct {
 
 type amendConfirmation struct {
 	*SlackDecisionAudit `json:",omitempty"`
-	ItemID              string `json:"item_id"`
-	Revision            int64  `json:"revision"`
-	Reason              string `json:"reason,omitempty"`
-	Tier                *int   `json:"tier,omitempty"`
+	ItemID              string       `json:"item_id"`
+	Revision            int64        `json:"revision"`
+	Reason              string       `json:"reason,omitempty"`
+	Tier                *int         `json:"tier,omitempty"`
+	OutcomeLink         *OutcomeLink `json:"outcome_link,omitempty"`
 }
 
 type planDecided struct {
@@ -109,6 +110,8 @@ type planDecided struct {
 	Revision  int64              `json:"revision"`
 	Overrides []DecisionOverride `json:"overrides"`
 	Changes   []DecisionChange   `json:"changes,omitempty"`
+
+	OutcomeLink *OutcomeLink `json:"outcome_link,omitempty"`
 }
 
 func replayHas(res Result, typ string) bool {
@@ -190,7 +193,11 @@ func (e *Engine) DecidePlan(ctx context.Context, actor, requestID, itemID string
 		if edits.affecting && it.Amend != nil {
 			return fail(CodeConflict, "item %s already has an amend", it.ID)
 		}
-		d.emit(EvPlanDecided, planDecided{ItemID: it.ID, Revision: *revision, Overrides: overrides, Changes: edits.changes})
+		decided := planDecided{ItemID: it.ID, Revision: *revision, Overrides: overrides, Changes: edits.changes}
+		if len(edits.changes) != 0 {
+			decided.OutcomeLink = hostLink(OutcomeReversed, it.answersRef)
+		}
+		d.emit(EvPlanDecided, decided)
 		d.queueAmend(it, edits, false)
 		return nil
 	})
@@ -369,7 +376,7 @@ func (d *decider) approveAmend(it *Item, revision *int64, tier *int, overrides [
 			break
 		}
 	}
-	d.emit(EvAmendApproved, amendConfirmation{ItemID: it.ID, Revision: *revision, Tier: tier})
+	d.emit(EvAmendApproved, amendConfirmation{ItemID: it.ID, Revision: *revision, Tier: tier, OutcomeLink: hostLink(OutcomeReversed, it.approvalRef)})
 	return nil
 }
 
@@ -411,6 +418,8 @@ func (s *State) applyAmend(e Event) error {
 				answer.Answer, answer.AnsweredBy, answer.AnsweredAt = change.Answer, e.Actor, e.At
 			}
 			it.DecisionRevision, it.planChangedSeq = e.Seq, e.Seq
+			it.recordOutcomeLink(payload.OutcomeLink)
+			it.answersRef = it.recordDecision(DecisionPlanAnswers, DecisionRef{AskID: it.answersAsk(), Revision: e.Seq, ResolutionSeq: e.Seq})
 		}
 	case EvAmendQueued:
 		var payload amendQueued
@@ -434,6 +443,12 @@ func (s *State) applyAmend(e Event) error {
 		it.Amend.Phase, it.Amend.Revision, it.Amend.Patch = "proposed", e.Seq, payload.Slices
 		it.Amend.ProposedBy, it.Amend.Source, it.Amend.Approver, it.Amend.RunID = e.Actor, payload.Source, payload.Approver, payload.RunID
 	case EvAmendApproved:
+		var payload amendConfirmation
+		if err := json.Unmarshal(e.Data, &payload); err != nil {
+			return err
+		}
+		it.recordOutcomeLink(payload.OutcomeLink)
+		it.approvalRef = it.recordDecision(DecisionAmendApproval, DecisionRef{AskID: it.Amend.Flag, Revision: it.Amend.Revision, ResolutionSeq: e.Seq})
 		it.followUps = append(it.followUps, followUp{from: len(it.Slices), revert: it.pendingRevert})
 		it.pendingRevert = false
 		s.applyAmendPatch(it, e)

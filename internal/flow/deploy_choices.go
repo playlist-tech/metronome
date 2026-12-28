@@ -221,6 +221,8 @@ type deployFixForward struct {
 	Criteria []string  `json:"criteria,omitempty"`
 	Reason   string    `json:"reason"`
 	Reverts  []string  `json:"reverts,omitempty"`
+
+	OutcomeLink *OutcomeLink `json:"outcome_link,omitempty"`
 }
 
 func (d *decider) deployFixForward(it *Item, failure *Flag, text string) error {
@@ -237,6 +239,7 @@ func (d *decider) deployFixForward(it *Item, failure *Flag, text string) error {
 	event := deployFixForward{
 		ItemID: it.ID, By: d.actor, FlagID: failure.ID,
 		Title: spec.Title, Repo: spec.Repo, Notes: spec.Notes, Criteria: spec.Criteria, Reason: text,
+		OutcomeLink: hostLink(OutcomeFixedForward, it.signoffRef),
 	}
 	event.Gate, event.SliceID = d.fixForwardGate(it)
 	d.emit(EvDeployFixForward, event)
@@ -295,6 +298,7 @@ func (d *decider) deployRevert(it *Item, failure *Flag, text string) error {
 	event := deployFixForward{
 		ItemID: it.ID, By: d.actor, FlagID: failure.ID,
 		Title: spec.Title, Repo: spec.Repo, Notes: spec.Notes, Criteria: spec.Criteria, Reason: text, Reverts: reverts,
+		OutcomeLink: hostLink(OutcomeReverted, it.signoffRef),
 	}
 	event.Gate, event.SliceID = d.fixForwardGate(it)
 	d.emit(EvDeployRevert, event)
@@ -352,6 +356,7 @@ func (s *State) applyDeployFixForward(e Event) error {
 	if it == nil || it.Deploy == nil {
 		return errUnknown("item", p.ItemID)
 	}
+	it.recordOutcomeLink(p.OutcomeLink)
 	if p.Gate != nil {
 		it.followUps = append(it.followUps, followUp{from: len(it.Slices), revert: e.Type == EvDeployRevert})
 		s.addFixForwardSlice(it, e, p.SliceID, p.Title, p.Repo, p.Notes, p.Criteria)

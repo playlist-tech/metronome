@@ -43,6 +43,8 @@ type releaseFixForward struct {
 	Notes        string    `json:"notes"`
 	Criteria     []string  `json:"criteria,omitempty"`
 	Reason       string    `json:"reason"`
+
+	OutcomeLink *OutcomeLink `json:"outcome_link,omitempty"`
 }
 
 func (e *Engine) FixForward(ctx context.Context, actor, requestID, itemID, reason string) (Result, error) {
@@ -255,6 +257,7 @@ func (d *decider) fixForward(it *Item, failure *Flag, text string) error {
 	event := releaseFixForward{
 		ItemID: it.ID, By: d.actor, FlagID: failure.ID, ReleaseRunID: runID,
 		Title: spec.Title, Repo: spec.Repo, Notes: spec.Notes, Criteria: spec.Criteria, Reason: text,
+		OutcomeLink: hostLink(OutcomeFixedForward, it.signoffRef),
 	}
 	event.Gate, event.SliceID = d.fixForwardGate(it)
 	d.emit(EvReleaseFixForward, event)
@@ -338,6 +341,7 @@ func (s *State) applyReleaseFixForward(e Event) error {
 	if it == nil {
 		return errUnknown("item", p.ItemID)
 	}
+	it.recordOutcomeLink(p.OutcomeLink)
 	if p.Gate != nil {
 		it.followUps = append(it.followUps, followUp{from: len(it.Slices)})
 		s.addFixForwardSlice(it, e, p.SliceID, p.Title, p.Repo, p.Notes, p.Criteria)

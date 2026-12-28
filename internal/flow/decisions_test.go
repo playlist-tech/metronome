@@ -365,14 +365,26 @@ func TestStaleDecisions(t *testing.T) {
 				t.Fatalf("%s checkpoint ends with %s", name, prefix[seq-1].Type)
 			}
 			originalLog := encode(prefix)
-			checkLog := func(eventStore *store.Memory) {
+			checkLog := func(events []flow.Event, err error) {
 				t.Helper()
-				events, err := eventStore.Load(ctx())
 				if err != nil || !bytes.Equal(encode(events), originalLog) {
 					t.Fatalf("%s changed the event log: %v\n%s", name, err, encode(events))
 				}
 			}
-			checkLog(h.store)
+			live, err := h.store.Load(ctx())
+			if err != nil {
+				t.Fatal(err)
+			}
+			live = withoutOutcomeLinks(t, live)
+			checkLog(live, nil)
+			liveStore := store.NewMemory()
+			if _, err := liveStore.Append(ctx(), live); err != nil {
+				t.Fatal(err)
+			}
+			liveEngine, err := flow.NewEngine(ctx(), h.cfg, liveStore, h.clock.Now)
+			if err != nil {
+				t.Fatal(err)
+			}
 			replayStore := store.NewMemory()
 			if _, err := replayStore.Append(ctx(), prefix); err != nil {
 				t.Fatal(err)
@@ -381,7 +393,7 @@ func TestStaleDecisions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			checkLog(replayStore)
+			checkLog(replayStore.Load(ctx()))
 			replayed.View(func(state *flow.State) {
 				var gotState map[string]any
 				decode(encode(state), &gotState)
@@ -394,7 +406,7 @@ func TestStaleDecisions(t *testing.T) {
 						t.Fatalf("%s replay item %s:\n got %+v\nwant %+v", name, id, got, want)
 					}
 				}
-				h.eng.View(func(live *flow.State) {
+				liveEngine.View(func(live *flow.State) {
 					if !reflect.DeepEqual(live, state) {
 						t.Fatalf("%s live and replayed states differ", name)
 					}

@@ -121,6 +121,8 @@ type Item struct {
 	ReleaseStalls       int                        `json:"release_stalls,omitempty"`
 	LastRelease         *ReleaseOutcome            `json:"last_release,omitempty"`
 	ReleaseSignoff      string                     `json:"release_signoff,omitempty"`
+	OutcomeLinks        []OutcomeLink              `json:"outcome_links,omitempty"`
+	DecisionOutcomes    []DecisionOutcome          `json:"decision_outcomes,omitempty"`
 	ReleaseWait         *ReleaseWait               `json:"release_wait,omitempty"`
 	Readiness           *ReadinessCase             `json:"readiness,omitempty"`
 	ReleaseFailure      string                     `json:"release_failure,omitempty"`
@@ -214,6 +216,11 @@ type Item struct {
 	Amend              *PlanAmend         `json:"amend,omitempty"`
 	ApprovalOverrides  []DecisionOverride `json:"-"`
 	withdrawnDecisions []DecisionAnswer
+
+	recordedDecisions []RecordedDecision
+	approvalRef       *DecisionRef
+	answersRef        *DecisionRef
+	signoffRef        *DecisionRef
 
 	ProposalSource string `json:"-"`
 	ProposalFlag   string `json:"-"`

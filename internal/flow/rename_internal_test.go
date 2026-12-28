@@ -300,6 +300,9 @@ func renameFieldClassification() map[string]string {
 	for class, fields := range map[string]string{
 		"traverse": `
 			State.accessRequests{value}{struct}
+			Item.OutcomeLinks[]{struct} Item.DecisionOutcomes[]{struct} Item.recordedDecisions[]{struct}
+			Item.approvalRef{struct} Item.answersRef{struct} Item.signoffRef{struct}
+			OutcomeLink.Decision{struct} RecordedDecision.Decision{struct} DecisionOutcome.RecordedDecision{struct} DecisionOutcome.Links[]{struct}
 			Item.Finish{struct}
 			Slice.TriageAsk{struct} Slice.withdrawnApproval{struct}
 			Item.SkippedStages[]{struct} StageSkip.Rule{struct} Workstream.StageSkips[]{struct}
@@ -464,6 +467,7 @@ func renameFieldClassification() map[string]string {
 			FeatureFlagRecord.Key FeatureFlagRecord.Project FeatureFlagRecord.State FeatureFlagRecord.Link
 		`,
 		"metadata": `
+			DecisionRef.AskID OutcomeLink.Kind OutcomeLink.Source RecordedDecision.Kind DecisionOutcome.Outcome
 			AccessRequest.Addressees[] AccessRequest.DecidedBy AccessRequest.ID AccessRequest.Requester
 			Recommendation.By Recommendation.FlagID Recommendation.ID Recommendation.Replaces Recommendation.renderedTo[] PartialRecommendationSettings.Mode
 			slackAskOwner.shownRecommendation

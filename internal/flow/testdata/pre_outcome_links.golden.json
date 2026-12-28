@@ -1,0 +1,85 @@
+{
+  "workstreams": {
+    "default": {
+      "name": "default"
+    }
+  },
+  "items": {
+    "I1": {
+      "criteria_revision": 0,
+      "retired_criteria": {
+        "I1.1": {
+          "criteria_revision": 0,
+          "criteria": [
+            "records are exported"
+          ]
+        },
+        "I1.2": {
+          "criteria_revision": 0,
+          "criteria": [
+            "usage is documented"
+          ]
+        }
+      },
+      "plan_confirmed_tier": false,
+      "plan_sent_back": true,
+      "send_back_reason": "More detail",
+      "send_backs": [
+        {
+          "revision": 3,
+          "kind": "withdrawn",
+          "reason": "More detail",
+          "by": "pat",
+          "at": "2026-11-26T09:00:00Z"
+        }
+      ],
+      "plan_resume": "sent_back",
+      "plan_stalled_at": "2026-11-26T09:00:00Z",
+      "pr_check": 1,
+      "workstream": "default",
+      "id": "I1",
+      "ref": "ACME-1",
+      "title": "item 1",
+      "intent": "",
+      "labels": [],
+      "owner": "pat",
+      "source_owner": "pat",
+      "value": 0,
+      "predicted_tier": 2,
+      "confirmed_tier": 0,
+      "rank": 1,
+      "status": "planning",
+      "holds_plan": true,
+      "holds_release": false,
+      "front": false,
+      "approver": "pat",
+      "slices": [],
+      "added_at": "2026-11-26T09:00:00Z",
+      "proposal_revision": 3
+    }
+  },
+  "slices": {},
+  "runs": {},
+  "flags": {
+    "F1": {
+      "criteria_revision": 0,
+      "current_criteria_revision": 0,
+      "id": "F1",
+      "subject": {
+        "kind": "item",
+        "id": "I1"
+      },
+      "ask": "approve",
+      "question": "Approve the plan for item 1 (2 slices) and confirm tier 2? planner proposed it and cannot approve it. Approve with: metronome plan approve I1. Decline with: metronome plan send-back I1 --reason TEXT.\nDecisions (assumed answers):\n1. Which label?\n   Assumed: Export\n2. Which format?\n   Assumed: CSV\nFor an override: metronome plan approve I1 --revision N --decide K=TEXT (use the proposal revision from the board or my_inbox).",
+      "owner": "pat",
+      "raised_at": "2026-11-26T09:00:00Z",
+      "timeout_at": "2026-11-27T09:00:00Z",
+      "closed": true,
+      "outcome": "resolved",
+      "answer": "plan approved",
+      "answered_by": "pat",
+      "answered_at": "2026-11-26T09:00:00Z"
+    }
+  },
+  "handoffs": {}
+}

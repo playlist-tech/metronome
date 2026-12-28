@@ -486,6 +486,14 @@ another open ask.
 An open automatic-approval notice under **Asks** is shown without the withdrawal instruction when the
 plan can no longer be withdrawn. The stored notice is unchanged.
 
+Withdrawing an approved plan, changing a recorded plan answer, approving an amend, and fixing forward or reverting
+an item whose release sign-off is recorded each record an outcome link to the decision they undo: the plan approval,
+the earlier answer, the approval the amend supersedes, or the sign-off. Each link has a kind (`reopened`, `reversed`,
+`rolled_back`, `reverted` or `fixed_forward`) and says whether the host set it. Items on `/v1/board` list them as
+`outcome_links`, and `decision_outcomes` reads `no recorded outcome` for a decision with no link, never that it
+held. Metronome links only these recorded causes, never decisions that are merely close in time or ask the same
+question; see [SPEC.md](../SPEC.md#outcome-links-on-decisions) for where each link is set.
+
 Run tokens cannot set the gate or send plans back. Both automatic and human plan approval establish
 `Item.PlanConfirmedTier` for `merge.auto_tiers`; send-back clears it and adoption leaves it false.
 For example, `human_from_tier: 2` composes with `merge.auto_tiers: [0,1]`. Execution, review and release
