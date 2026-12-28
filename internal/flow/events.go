@@ -1355,6 +1355,7 @@ func (s *State) apply(e Event) error {
 			return errUnknown("flag", p.FlagID)
 		}
 		f.Closed, f.Outcome = true, "timed_out"
+		f.Routed = nil
 		f.closedRevision, f.closedAt = e.Seq, e.At
 		s.refreshRolloutExposureAsk(f.ID)
 		s.liftPlanHold(f, "", false)

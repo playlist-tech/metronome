@@ -506,3 +506,59 @@ func TestWorkstreamViewReportsEffectiveRoutingAndSource(t *testing.T) {
 		t.Fatalf("inherited routing = %+v from %q", view.Routing, view.Sources["routing.mode"])
 	}
 }
+
+func TestResumedRouterRoutesAPausedAskAgainAtTheSameRevision(t *testing.T) {
+	h := routerHarness(t)
+	id := routedAsk(t, h, true)
+	_, ref := handOff(t, h)
+	h.ok(h.eng.PauseRoute(ctx(), "owner", "", "default", "owners"))
+	h.ok(h.eng.ResumeRoute(ctx(), "owner", "", "default", "owners"))
+	batch, again := handOff(t, h)
+	if again.FlagID != id || again.HandoffID != ref.HandoffID || len(batch.Asks) != 1 {
+		t.Fatalf("paused ask not routed again after resume: %+v", batch)
+	}
+	if f := flagOf(h, id); f.Routed == nil || len(f.RouteLog.Returns) != 1 || f.RouteLog.Returns[0].Reason != flow.RouteReturnPaused {
+		t.Fatalf("ask not routed again or pause return lost: %+v", f)
+	}
+}
+
+func TestReaddedRouterRoutesARemovedAskAgainAtTheSameRevision(t *testing.T) {
+	h := routerHarness(t)
+	id := routedAsk(t, h, true)
+	handOff(t, h)
+	h.ok(h.eng.RemoveRoute(ctx(), "owner", "", "default", "owners"))
+	h.ok(h.eng.AddRoute(ctx(), "owner", "", "default", routeSpec(nil)))
+	if _, again := handOff(t, h); again.FlagID != id {
+		t.Fatalf("removed ask not routed again by the re-added router: %+v", again)
+	}
+}
+
+func TestTimedOutRoutedAskNoLongerShowsRouted(t *testing.T) {
+	h := routerHarness(t)
+	id := routedAsk(t, h, true)
+	handOff(t, h)
+	h.tickPastAskTimeout()
+	if f := flagOf(h, id); !f.Closed || f.Outcome != "timed_out" || f.Routed != nil {
+		t.Fatalf("timed-out ask still shows as routed: closed=%v outcome=%q routed=%+v", f.Closed, f.Outcome, f.Routed)
+	}
+}
+
+func TestRouteBatchSkipsARoutedAskWhoseTokenMoved(t *testing.T) {
+	h := routerHarness(t)
+	h.backlog(2)
+	h.ok(h.eng.AddRoute(ctx(), "owner", "", "default", routeSpec(nil)))
+	onRouting(h, "lee")
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which database?", "outside-team"))
+	first := openAsk(h)
+	_, ref := handOff(t, h)
+	// A recorded wait on the item moves the routed ask's revision token while the router still holds it.
+	h.ok(h.eng.SetIntentionalWait(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, "waiting on the vendor", h.clock.Now().Add(24*time.Hour)))
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I2"}, flow.AskAnswer, "Which queue?", "outside-team"))
+	if f := flagOf(h, first); f.Routed == nil || f.Routed.HandoffID != ref.HandoffID {
+		t.Fatalf("first ask no longer routed: %+v", f.Routed)
+	}
+	batch, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 1)
+	if err != nil || len(batch.Tokens) != 1 || batch.Tokens[0].FlagID == first {
+		t.Fatalf("a routed ask whose token moved filled the batch: %+v, %v", batch.Tokens, err)
+	}
+}

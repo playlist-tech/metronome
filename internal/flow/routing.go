@@ -253,7 +253,11 @@ func (s *State) applyRouting(e Event) error {
 		}
 		f.Routed = nil
 		log := f.routeLog()
-		log.returned[p.Token] = true
+		// Only a router-reported failure retires the ask at this token; a paused or removed router hands it back
+		// so it can be routed again once the router is resumed, re-added or replaced.
+		if slices.Contains(routeReturnKind, p.Reason) {
+			log.returned[p.Token] = true
+		}
 		log.Returns = append(log.Returns, RouteReturn{HandoffID: p.HandoffID, Router: p.Router, Reason: p.Reason, At: e.At})
 	case EvRouteAnswerRefused:
 		var p routeAnswerRefused
@@ -587,7 +591,7 @@ func (e *Engine) RouteBatch(ctx context.Context, actor, workstream, name string,
 			break
 		}
 		token := routeToken(e.state, idx, workstream, f, now)
-		if (f.Routed != nil && f.Routed.token == token) || f.returnedAt(token) {
+		if f.Routed != nil || f.returnedAt(token) {
 			continue
 		}
 		handoff := RouteHandoffID(workstream, name, f.ID, token)
