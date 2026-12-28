@@ -6086,7 +6086,7 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   timed-out ask records `flag_timed_out`, which carries no link. While the workstream has a stored advisor (below), an
   ask raised for a person that a person decides, or that times out, with no current recommendation records instead
   `recommendation_decision` `no_recommendation_in_time`, with `recommendation_display` and `recommendation_missing`
-  (`never_sent`, `in_flight`, `finished_without_recommendation` or `stale`), on its `flag_resolved` or
+  (`never_sent`, `in_flight`, `run_failed`, `finished_without_recommendation` or `stale`), on its `flag_resolved` or
   `flag_timed_out` event; it is never counted as agreement or disagreement, and carries no `recommendation_shown`. An
   ask that closes without a person's decision records no link.
 - **Explicit response.** The owner settling an ask whose current recommendation was shown to them (a render
@@ -6166,9 +6166,10 @@ exactly as before.
   `workstream_advisor_resumed` record the definition; `advisor_advanced` records the asks and revision tokens one run
   was handed (the retry cursor). `advisor_dispatched` records a round's asks as the host hands them to a run, before
   it starts, and `advisor_finished` the asks of a run that returned a reply the host accepted, before its
-  recommendations are attached; neither moves the cursor. A resolution with no current recommendation counts an ask
-  `in_flight` while its latest dispatch has not finished (the run is still going, or failed and the ask waits to be
-  offered again), `finished_without_recommendation` once it finished or was advanced, and `never_sent` when it was
+  recommendations are attached; `advisor_failed` the asks of a run that failed outright (its command failed or printed a reply the host refused whole;
+  a timeout is not recorded); none moves the cursor. A resolution with no current recommendation counts an ask
+  `in_flight` while its latest dispatch has not finished (the run is still going, or timed out), `run_failed` while the
+  latest run it was dispatched to failed and the ask waits to be offered again, `finished_without_recommendation` once it finished or was advanced, and `never_sent` when it was
   never dispatched. Resume always writes an event and a new revision, so it also restarts a loop stopped after repeated
   failures. All are forward-only.
 - **Triggers.** The advisor is offered every open ask raised for a person on an item or slice of its workstream. It
@@ -6271,7 +6272,13 @@ exactly as before.
   so it is offered again only when it changes or `recheck` passes, and it neither holds back later asks nor fails
   the round. When no run of the round succeeds the round fails and every ask is offered again, so `max_failures`
   still stops the loop on an outage. A run cut short because the loop host is stopping is not its ask's failure:
-  the ask is neither retried nor skipped, and is offered again when the loop starts again.
+  the ask is neither retried nor skipped, and is offered again when the loop starts again. A run that fails outright
+  and is not skipped records its asks as failed (`advisor_failed`) until the next run is dispatched them. With
+  `concurrency` above 1 the recommendations of each command are attached, and its asks advanced, as soon as that command
+  returns an accepted reply, without waiting for the other commands of the round. The loop wakes early only for a
+  change in its own workstream, not for the advisor's own dispatched, finished, failed and advanced writes or the
+  recommendations it attaches; the batch scan holds the engine lock for one ask at a time, not across the scan, so
+  each ask is judged at the state when its turn came and the attach still refuses a token that has moved on.
 - **Loop health.** Each round with asks summarizes how many were attached, refused, dropped, questions dropped,
   omitted, timed out and skipped, and, when the advisor was reconfigured during the round, how many asks were
   re-offered after the reconfigure. An empty round, including the one the previous round's own writes wake, reports "no asks to advise" with

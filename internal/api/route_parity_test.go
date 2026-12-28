@@ -172,6 +172,7 @@ func routeParityTable() []routeParity {
 		inLoop("POST "+ws+"/advisors/{advisor}/advance", whyAdvise),
 		inLoop("POST "+ws+"/advisors/{advisor}/dispatched", whyAdvise),
 		inLoop("POST "+ws+"/advisors/{advisor}/finished", whyAdvise),
+		inLoop("POST "+ws+"/advisors/{advisor}/failed", whyAdvise),
 		inLoop("POST "+ws+"/advisors/{advisor}/attach", whyAdvise),
 		mapped("GET "+ws+"/routes", "route", "list_route"),
 		mapped("POST "+ws+"/routes", "route", "add_route"),

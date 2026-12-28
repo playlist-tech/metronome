@@ -134,6 +134,23 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 	for chunk := range slices.Chunk(batch.Asks, stored.Batch) {
 		chunks = append(chunks, chunk)
 	}
+	var (
+		mu      sync.Mutex
+		counts  advisorCounts
+		failed  error
+		skipped []flow.AdvisorDelivered
+	)
+	// settle attaches a run that returned an accepted reply and advances its asks, folding the outcome into the
+	// round's counts and failure.
+	settle := func(run advisorRun) {
+		delta, err := a.settleAdvisorRun(ctx, path, ws, stored, run)
+		mu.Lock()
+		defer mu.Unlock()
+		counts.add(delta)
+		failed = cmpError(failed, err)
+	}
+	// Each chunk's runs that return an accepted reply are settled as soon as their chunk's command returns, so a slow
+	// sibling command never holds back the recommendations of a fast one.
 	results := make([][]advisorRun, len(chunks))
 	var wg sync.WaitGroup
 	for i := range chunks {
@@ -141,6 +158,11 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 		go func() {
 			defer wg.Done()
 			results[i] = adviseChunk(ctx, chunks[i], attempt)
+			for _, run := range results[i] {
+				if run.err == nil {
+					settle(run)
+				}
+			}
 		}()
 	}
 	wg.Wait()
@@ -152,77 +174,33 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 	// and its asks are offered again. Nothing is retried or skipped once the loop is stopping: a run cut short by
 	// shutdown is not its ask's failure, so the ask stays offered for the next start.
 	succeeded := slices.ContainsFunc(runs, func(run advisorRun) bool { return run.err == nil })
-	for i, run := range runs {
+	for _, run := range runs {
+		if run.err == nil {
+			continue
+		}
 		for retry := 0; retry < advisorLoneRetries && succeeded && advisorLoneFailure(ctx, run); retry++ {
 			run = attempt(run.asks)
 			run.retried = true
-		}
-		runs[i] = run
-	}
-	var skipped []flow.AdvisorDelivered
-	var counts advisorCounts
-	var failed error
-	for _, run := range runs {
-		if run.err != nil {
-			if errors.Is(run.err, errAdvisorTimeout) {
-				counts.timedOut += len(run.asks)
-			}
-			if succeeded && advisorLoneFailure(ctx, run) {
-				skipped = append(skipped, flow.AdvisorDelivered{FlagID: run.asks[0].FlagID, Token: run.asks[0].Token})
-				continue
-			}
-			failed = cmpError(failed, run.err)
-			continue
-		}
-		if run.unfinished {
-			failed = cmpError(failed, errAdvisorFinish)
-		}
-		counts.dropped += run.dropped
-		counts.questionsDropped += run.questionsDropped
-		counts.omitted += len(run.asks) - run.named
-		byFlag := make(map[string]flow.AdvisorAsk, len(run.asks))
-		for _, ask := range run.asks {
-			byFlag[ask.FlagID] = ask
-		}
-		attachFailed := false
-		reconfigured := map[string]bool{}
-		for _, attach := range run.replies {
-			reply := attach.AdvisorReply
-			ask := byFlag[reply.FlagID]
-			attach.AdvisorRevision, attach.Delivery, attach.Resend = stored.CursorRevision, ask.Delivery, advisorResend(ask, run.retried)
-			attachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			err := a.client.Post(attachCtx, path+"/attach", flow.AdvisorRequestID(ws, stored.Name, stored.CursorRevision, reply.FlagID, reply.Token, ask.Delivery), attach, nil)
-			cancel()
-			switch {
-			case err == nil:
-				counts.attached++
-			case advisorAttachRetryable(err):
-				attachFailed = true
-			case flow.ReasonOf(err) == flow.ReasonAdvisorReconfigured:
-				// The reply was built under a definition the advisor no longer has; its ask is not advanced, so the
-				// new definition is offered it next round, recheck or not.
-				counts.refused++
-				counts.reoffered++
-				reconfigured[reply.FlagID] = true
-			default:
-				// A stale, decided or otherwise refused reply is counted and never retried.
-				counts.refused++
+			if run.err == nil {
+				settle(run)
+				break
 			}
 		}
-		if attachFailed {
-			failed = cmpError(failed, errAdvisorAttach)
+		if run.err == nil {
 			continue
 		}
-		advance := slices.DeleteFunc(advisorDelivered(run.asks), func(ask flow.AdvisorDelivered) bool { return reconfigured[ask.FlagID] })
-		if len(advance) == 0 {
+		if errors.Is(run.err, errAdvisorTimeout) {
+			counts.timedOut += len(run.asks)
+		}
+		if succeeded && advisorLoneFailure(ctx, run) {
+			skipped = append(skipped, flow.AdvisorDelivered{FlagID: run.asks[0].FlagID, Token: run.asks[0].Token})
 			continue
 		}
-		switch err := a.advanceAdvisor(ctx, path, stored.CursorRevision, advance); {
-		case err == nil:
-		case flow.ReasonOf(err) == flow.ReasonAdvisorReconfigured:
-			counts.reoffered += len(advance)
-		default:
-			failed = cmpError(failed, errAdvisorAdvance)
+		failed = cmpError(failed, run.err)
+		// A run that failed outright is recorded, so an ask decided before it is offered again is told apart from one
+		// still in flight. A timeout stays in flight, and a run cut short by shutdown is nobody's failure.
+		if !errors.Is(run.err, errAdvisorTimeout) && ctx.Err() == nil {
+			_ = a.recordAdvisorAsks(ctx, path, "/failed", advisorDelivered(run.asks))
 		}
 	}
 	if len(skipped) > 0 {
@@ -241,6 +219,75 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 	}
 	reporter.Summarize(summary)
 	return failed
+}
+
+// add folds the counts of one settled run into c.
+func (c *advisorCounts) add(o advisorCounts) {
+	c.attached += o.attached
+	c.refused += o.refused
+	c.dropped += o.dropped
+	c.questionsDropped += o.questionsDropped
+	c.omitted += o.omitted
+	c.timedOut += o.timedOut
+	c.skipped += o.skipped
+	c.reoffered += o.reoffered
+}
+
+// settleAdvisorRun attaches the replies of a run that returned an accepted reply and then advances its asks. It
+// returns what the run adds to the round's counts and the failure that should fail the round, if any.
+func (a *app) settleAdvisorRun(ctx context.Context, path, ws string, stored flow.StoredAdvisor, run advisorRun) (advisorCounts, error) {
+	var counts advisorCounts
+	var failed error
+	if run.unfinished {
+		failed = errAdvisorFinish
+	}
+	counts.dropped += run.dropped
+	counts.questionsDropped += run.questionsDropped
+	counts.omitted += len(run.asks) - run.named
+	byFlag := make(map[string]flow.AdvisorAsk, len(run.asks))
+	for _, ask := range run.asks {
+		byFlag[ask.FlagID] = ask
+	}
+	attachFailed := false
+	reconfigured := map[string]bool{}
+	for _, attach := range run.replies {
+		reply := attach.AdvisorReply
+		ask := byFlag[reply.FlagID]
+		attach.AdvisorRevision, attach.Delivery, attach.Resend = stored.CursorRevision, ask.Delivery, advisorResend(ask, run.retried)
+		attachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		err := a.client.Post(attachCtx, path+"/attach", flow.AdvisorRequestID(ws, stored.Name, stored.CursorRevision, reply.FlagID, reply.Token, ask.Delivery), attach, nil)
+		cancel()
+		switch {
+		case err == nil:
+			counts.attached++
+		case advisorAttachRetryable(err):
+			attachFailed = true
+		case flow.ReasonOf(err) == flow.ReasonAdvisorReconfigured:
+			// The reply was built under a definition the advisor no longer has; its ask is not advanced, so the
+			// new definition is offered it next round, recheck or not.
+			counts.refused++
+			counts.reoffered++
+			reconfigured[reply.FlagID] = true
+		default:
+			// A stale, decided or otherwise refused reply is counted and never retried.
+			counts.refused++
+		}
+	}
+	if attachFailed {
+		return counts, cmpError(failed, errAdvisorAttach)
+	}
+	advance := slices.DeleteFunc(advisorDelivered(run.asks), func(ask flow.AdvisorDelivered) bool { return reconfigured[ask.FlagID] })
+	if len(advance) == 0 {
+		return counts, failed
+	}
+	switch err := a.advanceAdvisor(ctx, path, stored.CursorRevision, advance); {
+	case err == nil:
+	case flow.ReasonOf(err) == flow.ReasonAdvisorReconfigured:
+		counts.reoffered += len(advance)
+	default:
+		failed = cmpError(failed, errAdvisorAdvance)
+	}
+	return counts, failed
 }
 
 // advisorResend says how a reply's run relates to earlier runs of its ask: a recheck is a later delivery of an

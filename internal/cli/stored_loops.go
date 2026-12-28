@@ -316,14 +316,15 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 				return local.publishRoute(ctx, path, cmd.GitHubOwner, cmd.GitHubPermissions, 100, cmd.Command, options)
 			}
 		} else if entry.advisor != nil {
-			// The advisor runs off the ask path: it wakes on any change so a newly raised ask is advised promptly,
-			// and nothing on the raise, notify or answer path waits for it. A failed round retries on the advisor's
-			// own schedule rather than the supervisor's backoff, so max_failures counts scheduled rounds.
-			// The wake is instance-wide, including the advisor's own attach and advance writes, so each round rebuilds
-			// and hashes every eligible open ask under the engine lock before the cursor skips unchanged ones; the
-			// supervisor's one-second wait after a wake bounds that to one round a second per stored advisor.
+			// The advisor runs off the ask path: it wakes on a change in its own workstream so a newly raised ask is
+			// advised promptly, and nothing on the raise, notify or answer path waits for it. A change in another
+			// workstream does not wake it, and neither do the advisor's own dispatched, finished, failed and advanced
+			// writes or the recommendations it attaches, so a round does not start the next one. A failed round
+			// retries on the advisor's own schedule rather than the supervisor's backoff, so max_failures counts
+			// scheduled rounds.
 			round = advisorRound(entry.ws, *entry.advisor, cmd, env)
-			loop.Wake = eng.Changed
+			advisorWS, advisorName := entry.ws, entry.advisor.Name
+			loop.Wake = func() <-chan struct{} { return eng.AdvisorChanged(advisorWS, advisorName) }
 			loop.RetryOnSchedule = true
 		} else if entry.stored != nil && entry.stored.Stage == flow.PublisherStageDeploy {
 			ws, publisher := entry.ws, spec.Name

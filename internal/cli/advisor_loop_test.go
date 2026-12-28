@@ -879,8 +879,9 @@ func TestAdviseOnceCountsAnOmittedAskFinishedWithoutARecommendation(t *testing.T
 	}
 }
 
-// A run that fails does not finish its asks: an ask decided before it is offered again is still in flight.
-func TestAdviseOnceLeavesTheAsksOfAFailedRoundInFlight(t *testing.T) {
+// A run that fails outright does not finish its asks: they are recorded as failed and waiting to be offered again, so
+// an ask decided before the next run picks it up is told apart from one whose run is still going.
+func TestAdviseOnceRecordsTheAsksOfAFailedRunAsFailed(t *testing.T) {
 	f := newAdvisorFixture(t)
 	f.touch("fail")
 	if err := f.adviseOnce("operator", f.service); err != errAdvisorCommand {
@@ -889,8 +890,122 @@ func TestAdviseOnceLeavesTheAsksOfAFailedRoundInFlight(t *testing.T) {
 	if _, err := f.engine.ResolveFlag(t.Context(), "pat", "", "F1", "sqlite"); err != nil {
 		t.Fatal(err)
 	}
+	if missing := f.missingAdvice("F1"); missing != flow.AdvisorMissingRunFailed {
+		t.Fatalf("an ask of a failed run recorded %q, want %q", missing, flow.AdvisorMissingRunFailed)
+	}
+}
+
+// A run that times out is not recorded as failed: its asks stay in flight.
+func TestAdviseOnceLeavesTheAsksOfATimedOutRunInFlight(t *testing.T) {
+	f := newAdvisorFixture(t)
+	timeout := "1s"
+	if _, err := f.engine.SetAdvisor(t.Context(), "pat", "", "default", "advice", flow.AdvisorPatch{Timeout: &timeout}); err != nil {
+		t.Fatal(err)
+	}
+	f.touch("slow")
+	if err := f.adviseOnce("operator", f.service); err != errAdvisorTimeout {
+		t.Fatalf("got %v, want %v", err, errAdvisorTimeout)
+	}
+	if _, err := f.engine.ResolveFlag(t.Context(), "pat", "", "F1", "sqlite"); err != nil {
+		t.Fatal(err)
+	}
 	if missing := f.missingAdvice("F1"); missing != flow.AdvisorMissingInFlight {
-		t.Fatalf("an ask of a failed round recorded %q, want %q", missing, flow.AdvisorMissingInFlight)
+		t.Fatalf("an ask of a timed-out run recorded %q, want %q", missing, flow.AdvisorMissingInFlight)
+	}
+}
+
+const advisorConcurrentScript = `#!/bin/sh
+in=$(cat)
+case "$in" in
+*HOLD*)
+	touch "$ADVISOR_DIR/held"
+	i=0
+	while [ ! -f "$ADVISOR_DIR/release" ] && [ "$i" -lt 1000 ]; do
+		sleep 0.02
+		i=$((i + 1))
+	done
+	;;
+esac
+flag=$(printf '%s' "$in" | sed -n 's/.*"flag_id":"\([^"]*\)","token":"\([^"]*\)".*/\1/p' | head -n 1)
+token=$(printf '%s' "$in" | sed -n 's/.*"flag_id":"\([^"]*\)","token":"\([^"]*\)".*/\2/p' | head -n 1)
+printf '{"recommendations":[{"flag_id":"%s","token":"%s","answer":"postgres","reason":"r"}]}' "$flag" "$token"
+`
+
+// With a batch of one and two commands at once, the first command's recommendation is attached while the second is
+// still running, not after both return.
+func TestAdviseOnceAttachesACommandsRepliesWithoutWaitingForItsSiblings(t *testing.T) {
+	f := newAdvisorFixture(t)
+	f.raise("HOLD: an ask whose command is slow")
+	if err := os.WriteFile(filepath.Join(f.dir, "advise.sh"), []byte(advisorConcurrentScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	batch, concurrency := 1, 2
+	if _, err := f.engine.SetAdvisor(t.Context(), "pat", "", "default", "advice", flow.AdvisorPatch{Batch: &batch, Concurrency: &concurrency}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.adviseOnce("operator", f.service) }()
+	attached := func(flag string) bool {
+		var rec *flow.Recommendation
+		f.engine.View(func(st *flow.State) { rec = st.CurrentRecommendation(flag) })
+		return rec != nil
+	}
+	f.waitFor("the first command's recommendation while the second command runs", func() bool {
+		_, err := os.Stat(filepath.Join(f.dir, "held"))
+		return err == nil && attached("F1")
+	})
+	select {
+	case err := <-done:
+		t.Fatalf("the round returned before the slow command was released: %v", err)
+	default:
+	}
+	if attached("F2") {
+		t.Fatal("the held command's recommendation was attached before it returned")
+	}
+	f.touch("release")
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !attached("F2") {
+		t.Fatal("the slow command's recommendation was not attached once it returned")
+	}
+}
+
+// The host's wake for a stored advisor closes for a change in the advisor's own workstream, and not for a change in
+// another workstream or for the writes of the round it just ran.
+func TestStoredAdvisorWakeIgnoresOtherWorkstreamsAndItsOwnRound(t *testing.T) {
+	f := newAdvisorFixture(t)
+	ctx := t.Context()
+	if _, err := f.engine.CreateWorkstream(ctx, "operator", "", "other", flow.PartialLimits{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.engine.SeedOwners(ctx, "operator", map[string][]string{"other": {"pat"}}); err != nil {
+		t.Fatal(err)
+	}
+	woken := func(ch <-chan struct{}) bool {
+		select {
+		case <-ch:
+			return true
+		case <-time.After(20 * time.Millisecond):
+			return false
+		}
+	}
+	wake := f.engine.AdvisorChanged("default", "advice")
+	if _, err := f.engine.SyncBacklog(ctx, "pat", "", "other", []flow.BacklogItem{{Ref: "ACME-2", Title: "Elsewhere", Owner: "pat"}}); err != nil {
+		t.Fatal(err)
+	}
+	if woken(wake) {
+		t.Fatal("the advisor was woken by a change in another workstream")
+	}
+	if err := f.adviseOnce("operator", f.service); err != nil {
+		t.Fatal(err)
+	}
+	if woken(wake) {
+		t.Fatal("the advisor was woken by the dispatch, attach and advance writes of its own round")
+	}
+	f.raise("Which region?")
+	if !woken(wake) {
+		t.Fatal("the advisor was not woken by a new ask in its own workstream")
 	}
 }
 

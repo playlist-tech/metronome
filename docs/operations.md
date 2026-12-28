@@ -482,9 +482,12 @@ standby reader cannot take over a log containing them. Nothing writes them until
 add` (or the HTTP or MCP equivalent), which is refused while `recommendation.mode` is `off`, so a log written before
 them replays unchanged. `advisor_advanced` is the advisor's cursor: the host writes one after each run, naming the
 asks and the revision tokens it handed the command. `advisor_dispatched` (written as a round hands its asks to the
-command, before it runs) and `advisor_finished` (written when a run returns a reply the host accepts) carry the same
-workstream, advisor and asks, move no cursor, and only tell an ask in flight from one finished without a
-recommendation; they are forward-only like the other advisor events. While a workstream has a stored advisor, a `flag_resolved` or
+command, before it runs), `advisor_finished` (written when a run returns a reply the host accepts) and `advisor_failed`
+(written when a run fails outright, not when it times out) carry the same workstream, advisor and asks, move no cursor,
+and only tell an ask in flight from one whose run failed or finished without a recommendation; they are forward-only like
+the other advisor events. `advisor_failed` is new: a binary from before it fails replay of a log containing it with an
+"unknown event type" error, so roll back only before an advisor run has failed on the new binary, or restore a log
+backup from before. `recommendation_missing` gains the value `run_failed`; an older binary never reads it back. While a workstream has a stored advisor, a `flag_resolved` or
 `flag_timed_out` event for an ask raised for a person that a person decided, or that timed out, with no current recommendation carries `recommendation_decision`
 `no_recommendation_in_time`, `recommendation_display` and `recommendation_missing` (`never_sent`, `in_flight`,
 `finished_without_recommendation` or `stale`); an older binary replays those fields without them, with no error or warning. `recommendation_attached`
