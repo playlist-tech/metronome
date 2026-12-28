@@ -39,15 +39,26 @@ type routeReply struct {
 // failed rounds in a row. Resuming the router starts a new loop.
 func routeRound(ws string, stored flow.StoredRoute, cmd instance.RegisteredCommand, env []string) func(context.Context, *app) error {
 	path := workstreamPath(ws) + "/routes/" + escapePathSegment(stored.Name)
+	return routeRoundWith(stored.MaxFailures, func(ctx context.Context, local *app, ran *bool) error {
+		return local.routeOnce(ctx, path, ws, stored, cmd.Command, env, ran)
+	})
+}
+
+// routeRoundWith counts consecutive failed rounds. A round that ran the router command and succeeded resets the
+// count, a failed round adds to it, and a round with no asks to route runs nothing and leaves it where it was.
+func routeRoundWith(maxFailures int, once func(ctx context.Context, local *app, ran *bool) error) func(context.Context, *app) error {
 	failures := 0
 	return func(ctx context.Context, local *app) error {
-		err := local.routeOnce(ctx, path, ws, stored, cmd.Command, env)
+		ran := false
+		err := once(ctx, local, &ran)
 		if err == nil {
-			failures = 0
+			if ran {
+				failures = 0
+			}
 			return nil
 		}
 		failures++
-		if failures < stored.MaxFailures || ctx.Err() != nil {
+		if failures < maxFailures || ctx.Err() != nil {
 			return err
 		}
 		stopped := fmt.Errorf("stopped after %d failed rounds in a row: %w; resume the router to restart it", failures, err)
@@ -69,7 +80,7 @@ func (a *app) returnRoute(ctx context.Context, path string, ref flow.RouteHandof
 
 // routeOnce runs one router round. Every ask handed over is either settled by a verified answer or returned to its
 // owner; a failure here never touches the ask itself.
-func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.StoredRoute, args, env []string) error {
+func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.StoredRoute, args, env []string, ran *bool) error {
 	reporter := supervise.ReporterFrom(ctx)
 	var read api.RouteBatchResponse
 	if err := a.client.Get(ctx, path+"/batch?limit="+strconv.Itoa(stored.Batch*stored.Concurrency), &read); err != nil {
@@ -113,6 +124,7 @@ func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.Stored
 		answered, refused, returned int
 		err                         error
 	}
+	*ran = len(chunks) > 0
 	results := make([]outcome, len(chunks))
 	var wg sync.WaitGroup
 	for i := range chunks {
@@ -123,7 +135,10 @@ func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.Stored
 			part.Asks = chunks[i]
 			reply, err := runRouter(ctx, args, childEnv, part, stored.TimeoutDuration())
 			named := map[string]bool{}
-			if err == nil {
+			// Whether the router itself ran cleanly is fixed here; a later failed return must not change how the
+			// briefs it already answered or declined are treated.
+			ranClean := err == nil
+			if ranClean {
 				for _, ans := range reply.Answers {
 					named[ans.FlagID] = true
 					var settled flow.RouteOutcome
@@ -149,7 +164,7 @@ func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.Stored
 				reason = flow.RouteReturnUnusable
 			}
 			for _, brief := range chunks[i] {
-				if err == nil && named[brief.FlagID] && !declinedOnly(reply, brief.FlagID) {
+				if ranClean && named[brief.FlagID] && !declinedOnly(reply, brief.FlagID) {
 					continue
 				}
 				results[i].returned++
