@@ -111,6 +111,7 @@ func TestCLIRequestPathSegments(t *testing.T) {
 		{"recommend", "/v1/flags/", "/recommendation", "id", false, func(id string) []string {
 			return []string{"recommend", id, "--owner", "pat", "--criteria-revision", "0", "--answer", "Go", "--reason", "x", "--advisor", "x"}
 		}},
+		{"accept-recommendation", "/v1/flags/", "/accept-recommendation", "id", false, func(id string) []string { return []string{"accept-recommendation", id} }},
 		{"ask-run", "/v1/runs/", "/flag", "id", false, func(id string) []string {
 			return []string{"ask", "--run", id, "--type", "decide", "--question", "Proceed?"}
 		}},
