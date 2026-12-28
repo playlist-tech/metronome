@@ -487,6 +487,16 @@ type SliceRetryRequest struct {
 	Reason string `json:"reason"`
 }
 
+type SliceCreateRetryRequest struct {
+	Reason string `json:"reason"`
+	Code   string `json:"code,omitempty"`
+}
+
+type SliceCreatesRetryRequest struct {
+	Reason string `json:"reason"`
+	Code   string `json:"code"`
+}
+
 type server struct {
 	eng           *flow.Engine
 	health        *supervise.Health
@@ -524,6 +534,18 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "retry reason must not contain credentials"}
 		}
 		return eng.RetrySlice(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Reason)
+	}))
+	mux.HandleFunc("POST /v1/slices/{id}/retry-create", command(func(r *http.Request, c call, req SliceCreateRetryRequest) (flow.Result, error) {
+		if flow.HoldsRunToken(req.Reason) || githubapp.Redact(req.Reason) != req.Reason {
+			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "retry reason must not contain credentials"}
+		}
+		return eng.RetrySliceCreate(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Code, req.Reason)
+	}))
+	mux.HandleFunc("POST /v1/workstreams/{name}/sources/{loop}/retry-creates", command(func(r *http.Request, c call, req SliceCreatesRetryRequest) (flow.Result, error) {
+		if flow.HoldsRunToken(req.Reason) || githubapp.Redact(req.Reason) != req.Reason {
+			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "retry reason must not contain credentials"}
+		}
+		return eng.RetrySliceCreates(r.Context(), c.actor, c.requestID, r.PathValue("name"), r.PathValue("loop"), req.Code, req.Reason)
 	}))
 	mux.HandleFunc("POST /v1/release/claims", command(func(r *http.Request, c call, req ReleaseClaimRequest) (flow.Result, error) {
 		return eng.ClaimRelease(r.Context(), c.actor, c.requestID, req)

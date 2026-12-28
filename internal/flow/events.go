@@ -80,6 +80,7 @@ const (
 	EvSliceParked               = "slice_parked"
 	EvSliceParkedHeld           = "slice_parked_held"
 	EvSliceRetried              = "slice_retried"
+	EvSliceCreateRetried        = "slice_create_retried"
 	EvPROpened                  = "pr_opened"
 	EvChecksCompleted           = "checks_completed"
 	EvPRReadyForReview          = "pr_ready_for_review"
@@ -2293,6 +2294,8 @@ func (s *State) apply(e Event) error {
 		sl.Version++
 	case EvSliceRetried:
 		return s.applySliceRetried(e)
+	case EvSliceCreateRetried:
+		return s.applySliceCreateRetried(e)
 	case EvSliceDropped:
 		var p sliceDropped
 		if err := json.Unmarshal(e.Data, &p); err != nil {

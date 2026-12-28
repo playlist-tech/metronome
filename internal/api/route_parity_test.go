@@ -93,6 +93,8 @@ func routeParityTable() []routeParity {
 		mapped("GET "+ws+"/ready", "workstream ready", "get_workstream_readiness"),
 		mapped("POST /v1/slices/{id}/drop", "slice drop", "drop_slice"),
 		mapped("POST /v1/slices/{id}/retry", "slice retry", "retry_slice"),
+		mapped("POST /v1/slices/{id}/retry-create", "slice retry-create", "retry_slice_create"),
+		mapped("POST "+ws+"/sources/{loop}/retry-creates", "slice retry-creates", "retry_slice_creates"),
 		mapped("POST /v1/release/claims", "next --stage release", "next_work"),
 		runnerRoute("POST /v1/runs/{id}/release-report", "release report", whyReleaseRun),
 		runnerRoute("POST /v1/deploy/claims", "deploy", whyDeploy),

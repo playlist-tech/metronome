@@ -246,6 +246,16 @@ reason is trimmed; the actor and time are taken from the event itself. Take a ba
 readers before upgrading the writer. To roll back across that event boundary, stop the upgraded service and
 restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
 
+`slice_create_retried {slice_ids, workstream, source, previous_code, reason}` is also forward-only: an older binary
+fails replay with an "unknown event type" error, and an older standby reader cannot take over a log containing
+it. No setting turns it on: the item owner or an operator writes it with `metronome slice retry-create SLICE_ID
+--reason TEXT [--code CODE]` (`POST /v1/slices/{id}/retry-create`), and an operator writes the bulk form with
+`metronome slice retry-creates --source NAME --code CODE --reason TEXT` (`POST
+/v1/workstreams/{name}/sources/{loop}/retry-creates`). The event only asks the slice-mirroring ADO publisher to
+create the child again; it changes no engine state. Take a backup and upgrade standby readers before upgrading
+the writer. To roll back across that event boundary, stop the upgraded service and restore a pre-upgrade backup
+before starting the older binary, losing subsequent writes.
+
 `item_parked_held {item_id, flag_id}` and `amend_parked_held {item_id, flag_id, reason}` are also forward-only: an
 older binary fails replay with an "unknown event type" error, and an older standby reader cannot take over a log
 containing either. No setting turns them on: the tick writes one whenever an answer ask raised while an item is
