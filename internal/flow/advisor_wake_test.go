@@ -74,3 +74,57 @@ func TestAdvisorBatchDoesNotHoldTheEngineLockAcrossTheScan(t *testing.T) {
 		t.Fatalf("asks %d, scan steps %d, want 2 and 2", len(batch.Asks), steps)
 	}
 }
+
+// A batch scan keeps the workstream index it built while only another workstream is written between its asks, so
+// steady writes elsewhere cost no walk per ask; a write in its own workstream between asks rebuilds the index, and
+// every ask still carries the token the attach check derives.
+func TestAdvisorBatchRebuildsItsIndexOnlyForItsOwnWorkstream(t *testing.T) {
+	h := advisorHarness(t)
+	h.addAdvisor(nil)
+	h.questionAsk()
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which region?", "pat"))
+	h.ok(h.eng.CreateWorkstream(ctx(), "operator", "", "other", flow.PartialLimits{}))
+	h.ok(h.eng.SeedOwners(ctx(), "operator", map[string][]string{"other": {"owner"}}))
+	h.ok(h.eng.SyncBacklog(ctx(), "owner", "", "other", []flow.BacklogItem{{Ref: "ACME-9", Title: "Elsewhere", Owner: "owner"}}))
+	var elsewhere string
+	h.eng.View(func(s *flow.State) {
+		for id, it := range s.Items {
+			if it.Workstream == "other" {
+				elsewhere = id
+			}
+		}
+	})
+	if elsewhere == "" {
+		t.Fatal("no item in the other workstream")
+	}
+
+	scan := func(write func()) (flow.AdvisorBatch, int64) {
+		t.Helper()
+		h.eng.SetAdvisorScanStep(write)
+		defer h.eng.SetAdvisorScanStep(nil)
+		before := flow.AdvisorIndexBuilds()
+		batch := h.advisorBatch()
+		return batch, flow.AdvisorIndexBuilds() - before
+	}
+	batch, builds := scan(func() {
+		h.ok(h.eng.RaiseFlag(ctx(), "owner", "", flow.Subject{Kind: flow.SubjectItem, ID: elsewhere}, flow.AskAnswer, "Which bucket?", "owner"))
+	})
+	if len(batch.Asks) != 2 || builds != 1 {
+		t.Fatalf("asks %d, index builds %d while another workstream was written, want 2 and 1", len(batch.Asks), builds)
+	}
+	for _, ask := range batch.Asks {
+		h.ok(h.attachAdvice(ask, nil))
+	}
+
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which zone?", "pat"))
+	h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which tier?", "pat"))
+	batch, builds = scan(func() {
+		h.ok(h.eng.RaiseFlag(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, flow.AskAnswer, "Which owner?", "pat"))
+	})
+	if len(batch.Asks) < 2 || builds < 2 {
+		t.Fatalf("asks %d, index builds %d while its own workstream was written, want at least 2 and 2", len(batch.Asks), builds)
+	}
+	for _, ask := range batch.Asks {
+		h.ok(h.attachAdvice(ask, nil))
+	}
+}

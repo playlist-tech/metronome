@@ -137,6 +137,9 @@ type Engine struct {
 	changed     chan struct{}
 	// advisorWake holds, per stored advisor that asked, the channel AdvisorChanged returned.
 	advisorWake map[advisorWakeKey]chan struct{}
+	// advisorIndexes says, per workstream, the last recorded event that may have changed its advisor index, so a
+	// batch scan keeps the index it built while only other workstreams change.
+	advisorIndexes advisorIndexWatermarks
 	// advisorScanStep, when set, runs after each ask a batch scan rebuilds, with the engine lock released.
 	advisorScanStep func()
 
@@ -171,6 +174,9 @@ func NewEngine(ctx context.Context, cfg Config, store Store, clock func() time.T
 		}
 		e.transitions = append(e.transitions, transitions...)
 		e.record(ev)
+	}
+	if len(e.events) > 0 {
+		e.advisorIndexes.trackedAfter = e.events[len(e.events)-1].Seq
 	}
 	return e, nil
 }
@@ -655,12 +661,14 @@ func (e *Engine) commit(ctx context.Context, d *decider) (Result, error) {
 
 func (e *Engine) projectAppend(stored []Event) error {
 	for _, ev := range stored {
+		scope := e.state.advisorIndexScopeOf(ev)
 		transitions, err := e.state.ApplyTransitions(ev)
 		if err != nil {
 			return err
 		}
 		e.transitions = append(e.transitions, transitions...)
 		e.record(ev)
+		e.advisorIndexes.note(ev, scope.after(e.state, ev))
 		e.wakeAdvisors(ev)
 	}
 	if len(stored) != 0 {

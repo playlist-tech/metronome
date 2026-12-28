@@ -1325,8 +1325,10 @@ func (e *Engine) advisorScanStart(ctx context.Context, actor, workstream, name s
 
 // advisorScanAsk rebuilds the ask of one flag under the engine lock and says whether the advisor is to be offered it.
 // current is false when the advisor was reconfigured or removed since the scan began. An ask no longer eligible is not
-// offered. The workstream index is kept while no event has been recorded since it was built, so an ask, whether handed
-// or skipped as already sent, costs no walk of the workstream or of every flag.
+// offered. The workstream index is kept while no event recorded since it was built could have changed it (see
+// advisorIndexWatermarks), so an ask, whether handed or skipped as already sent, costs no walk of the workstream or of
+// every flag while only other workstreams are written. The index is still rebuilt before the already-sent check when
+// this workstream changed, as that check compares the ask's token, which the index feeds.
 func (e *Engine) advisorScanAsk(scan *advisorScan, id string) (ask AdvisorAsk, offered, current bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1338,12 +1340,8 @@ func (e *Engine) advisorScanAsk(scan *advisorScan, id string) (ask AdvisorAsk, o
 	if f == nil || !e.state.advisorEligible(scan.workstream, f, scan.now) {
 		return AdvisorAsk{}, false, true
 	}
-	var tip int64
-	if len(e.events) > 0 {
-		tip = e.events[len(e.events)-1].Seq
-	}
-	if scan.idx == nil || scan.idxSeq != tip {
-		scan.idx, scan.idxSeq = e.state.advisorIndex(scan.workstream), tip
+	if scan.idx == nil || !e.advisorIndexes.current(scan.workstream, scan.idxSeq, e.lastSeqLocked()) {
+		scan.idx, scan.idxSeq = e.state.advisorIndex(scan.workstream), e.lastSeqLocked()
 	}
 	ask = e.state.advisorAsk(scan.idx, scan.workstream, f, scan.now)
 	mark, marked := ws.advisorSent[scan.name][f.ID]
