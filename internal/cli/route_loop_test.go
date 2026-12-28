@@ -460,3 +460,35 @@ func TestRouteOnceConflictOnAnswerIsNotAFailedRound(t *testing.T) {
 		t.Fatalf("returns = %v, want one interrupted hand-back and no refused or unusable return", reasons)
 	}
 }
+
+// An ask still routed after the router's timeout was left by a round serve cancelled (a restart or a router edit):
+// the host stops an overrunning router within its own round. It goes back as interrupted, so its revision is not
+// retired and the router can be handed it again.
+func TestRouteOnceReturnsAnExpiredAskWithoutRetiringIt(t *testing.T) {
+	var reasons []string
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/batch"):
+			_ = json.NewEncoder(w).Encode(api.RouteBatchResponse{
+				Batch:   flow.RouteBatch{SchemaVersion: 1, Workstream: "default", Router: "owners", Asks: []flow.RouteBrief{}},
+				Expired: []flow.RouteHandoffRef{{FlagID: "F1", HandoffID: "rh-1"}},
+			})
+		case strings.HasSuffix(r.URL.Path, "/return"):
+			var req api.RouteReturnRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			reasons = append(reasons, req.Reason)
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	a := &app{client: &api.Client{BaseURL: "http://metronome.local", Actor: "operator", HTTP: api.LocalHTTP(handler)}, out: io.Discard, errOut: io.Discard}
+	ran := false
+	if err := a.routeOnce(t.Context(), "/v1/workstreams/default/routes/owners", "default", oneAskRoute, []string{"/bin/false"}, nil, &ran); err != nil || ran {
+		t.Fatalf("err = %v, ran = %v, want a clean round that ran nothing", err, ran)
+	}
+	if !slices.Equal(reasons, []string{flow.RouteReturnInterrupted}) {
+		t.Fatalf("returns = %v, want the expired ask returned as interrupted, not timeout", reasons)
+	}
+}

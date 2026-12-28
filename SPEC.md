@@ -6286,9 +6286,14 @@ exactly as before.
   state is recorded in loop health only after the return succeeds, and a failed return is tried again on each
   later scheduled round (stopped) or reconcile (unresolved); a later reconcile of a loop already stopped or
   disabled whose asks were returned does nothing. Only a router failure retires a revision: when the router answered
-  cleanly but the host could not record the answer (for example the router's definition changed mid-round after an
-  operator's `route set` or `resume`), the ask returns with reason `interrupted` and is not retired, and the round
-  counts as a failed round in loop health. The owner can answer an ask locally at any time, routed or not.
+  cleanly but the host could not record the answer because of a server or transport failure, the ask returns with
+  reason `interrupted` and is not retired, and the round counts as a failed round in loop health. When the answer
+  is refused as a conflict because the ask moved on mid-round (its owner decided it locally, or an operator's
+  `route set`, `pause` or `resume` changed the router's definition), a still-routed ask returns as `interrupted`, an
+  already decided one records no return, and the round does not count as failed. A round that `serve` cancels (a
+  restart or a router edit) leaves its asks routed; once the router's timeout passes they return as `interrupted`,
+  not `timeout`, and are not retired, since the host stops a router that overruns its timeout within its own
+  round. The owner can answer an ask locally at any time, routed or not.
 - **Resolution markers.** While routing is on, `flag_resolved` records `resolved_via` (`local` or `routed`)
   separately from `resolved_by` (`person` or `policy`). A routed answer by a person is human work. One decision that
   unblocks several items counts once, with a per-item time to resume derived on replay from the resolution link, the

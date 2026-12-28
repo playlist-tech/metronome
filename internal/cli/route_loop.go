@@ -107,8 +107,12 @@ func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.Stored
 		return errRouteBatch
 	}
 	var failed error
+	// A router that runs past its timeout is stopped and its asks returned as timeout within its own round, so an ask
+	// still routed after the timeout is one whose round was cancelled (a serve restart or a router edit) or whose
+	// return was never recorded. Neither is a router failure, so it goes back as interrupted, which does not retire
+	// its revision, and the router can be handed it again.
 	for _, ref := range read.Expired {
-		if err := a.returnRoute(ctx, path, ref, flow.RouteReturnTimeout); err != nil {
+		if err := a.returnRoute(ctx, path, ref, flow.RouteReturnInterrupted); err != nil {
 			failed = cmpError(failed, errRouteRecord)
 		}
 	}
@@ -184,9 +188,9 @@ func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.Stored
 					}
 					reason := flow.RouteReturnRefused
 					if postErr != nil {
-						// The router answered cleanly; the host could not record it (for example the router's
-						// definition changed mid-round). That is no router failure, so the ask is returned without
-						// retiring its revision and is routed again once the edit settles.
+						// The router answered cleanly; the host could not record it (a server or transport failure).
+						// That is no router failure, so the ask is returned without retiring its revision, but the
+						// round fails. A changed router definition is a conflict, handled above.
 						reason = flow.RouteReturnInterrupted
 						recordErr = errRouteRecord
 						results[i].returned++
@@ -203,7 +207,8 @@ func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.Stored
 			}
 			if err != nil && ctx.Err() != nil {
 				// A cancelled round says nothing about the router. Its asks stay routed and come back through the
-				// expiry path once the router's timeout passes, rather than recording a misleading return.
+				// expiry path once the router's timeout passes, returned as interrupted so their revision is not
+				// retired.
 				results[i].err = cmpError(err, recordErr)
 				return
 			}

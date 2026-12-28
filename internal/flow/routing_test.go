@@ -488,13 +488,15 @@ func TestExpiredRoutedAskIsReturnedAndLiveOneIsNotReoffered(t *testing.T) {
 	if err != nil || len(late.Expired) != 1 || late.Expired[0].HandoffID != ref.HandoffID || len(late.Asks) != 0 {
 		t.Fatalf("expired ask not reported, or offered as fresh: %+v, %v", late, err)
 	}
-	h.ok(h.eng.ReturnRoute(ctx(), "operator", "default", "owners", late.Expired[0], flow.RouteReturnTimeout))
+	// The host stops an overrunning router within its round, so an expired handoff is one a cancelled round left
+	// behind; the serve loop returns it as interrupted, which leaves the ask routable at the same revision.
+	h.ok(h.eng.ReturnRoute(ctx(), "operator", "default", "owners", late.Expired[0], flow.RouteReturnInterrupted))
 	if f := flagOf(h, id); f.Routed != nil || f.RouteLog == nil || len(f.RouteLog.Returns) != 1 {
 		t.Fatalf("expired ask kept its routed marker: %+v", f)
 	}
 	after, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 10)
-	if err != nil || len(after.Asks) != 0 || len(after.Expired) != 0 {
-		t.Fatalf("returned ask offered again at the same revision: %+v, %v", after, err)
+	if err != nil || len(after.Expired) != 0 || len(after.Asks) != 1 || after.Asks[0].HandoffID != ref.HandoffID {
+		t.Fatalf("expired ask returned as interrupted not offered again at the same revision: %+v, %v", after, err)
 	}
 }
 
