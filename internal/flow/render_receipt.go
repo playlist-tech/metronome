@@ -72,13 +72,23 @@ func (s *State) applyRenderReceipt(event Event) error {
 	if event.Actor != SystemActor || event.Auth != nil || event.ID != eventID(r.RequestID(), 0) {
 		return fail(CodeConflict, "invalid render receipt")
 	}
-	// Replay judges the receipt at the receipt event's own time, which is the time the live check used, so a receipt
-	// the live check accepted replays, and one it would have rejected (for example because a wait is active at that
-	// instant) is rejected the same way.
-	if err := s.validateRenderReceipt(r, event.At); err != nil {
+	// The receipt was validated against the ask's displayed recommendation at the command's clock when it was
+	// recorded. Whether that recommendation is still current depends on the time it is judged at (a wait recorded
+	// after the attach changes the ask's token while it is active and not once it lapses), so apply does not judge it
+	// again: it checks only the receipt's own shape and that the ask still holds the recommendation it names, which
+	// replay reproduces exactly. A wait that starts and lapses between the attach and the receipt cannot make a
+	// recorded receipt fail replay.
+	if err := r.check(); err != nil {
 		return err
 	}
-	rec := s.Flags[r.FlagID].recommendation
+	f := s.Flags[r.FlagID]
+	if f == nil {
+		return errUnknown("flag", r.FlagID)
+	}
+	rec := f.recommendation
+	if f.Closed || rec == nil || rec.ID != r.Recommendation {
+		return fail(CodeConflict, "recommendation %s is not the recommendation ask %s holds, so it takes no render receipt", r.Recommendation, f.ID)
+	}
 	rec.rendered = true
 	if !slices.Contains(rec.renderedTo, r.Recipient) {
 		rec.renderedTo = append(rec.renderedTo, r.Recipient)
