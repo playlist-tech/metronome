@@ -1606,3 +1606,16 @@ raised by this version carry the field. An older binary ignores it when it repla
 no restore: the older binary applies its own rules to those asks again. Under those rules an instance operator
 cannot sign off a release or answer a feature_flag confirmation, and any workstream collaborator can answer a
 feature_flag cleanup ask, though only an answer from the item owner or an operator makes the cleanup item ready.
+## Outcome links and rollback
+
+`plan_sent_back`, `plan_decided`, `amend_approved`, `release_fix_forward`, `deploy_fix_forward` and `deploy_revert`
+have an optional `outcome_link` field that names the earlier decision the event undoes (see
+[SPEC.md](../SPEC.md#outcome-links-on-decisions)). It is additive and omitted when the host has no recorded decision
+to link, and no event type is added. A log written before it replays to the same state, with no links, and every
+decision in it reads `no recorded outcome`.
+
+The field is forward-only. An older binary ignores it when it replays the log, so rolling back needs no restore:
+every other effect of those events is unchanged, and only the links, and the `outcome_links` and
+`decision_outcomes` values on `/v1/board` items, are lost while the older binary runs. The events keep the field, so
+upgrading again shows the links. To keep the links visible through a roll back, stop the upgraded service and
+restore a pre-upgrade backup before starting the older binary, losing subsequent writes.

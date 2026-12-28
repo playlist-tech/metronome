@@ -5558,6 +5558,51 @@ hold and the usual veto and hold rules apply to it. The event is
 forward-only: logs written before it replay unchanged, and old failed-release asks keep working with any answer.
 The board's next-step line for a failed release shows the `answer --choice` command and names the four choices; MCP offers `fix_forward_release`.
 
+### Outcome links on decisions
+
+A recorded decision can later be undone: the plan is sent back, an answer is replaced, a release is fixed forward
+or reverted. An outcome link on the event that records the later step names the decision it follows from, so a
+report can tell a decision that was undone from one that has no recorded outcome. The host never infers a link from
+timing, proximity, equal question text or equal ask type: it sets a link only where the command it runs already names
+the earlier decision.
+
+A link has three parts. `kind` is one of `reopened`, `reversed`, `rolled_back`, `reverted` or `fixed_forward`.
+`source` is `host` for a link the host set, or `hand` for a link a person recorded. `decision` names the earlier
+decision: `ask_id`, the ask or flag it answered; `revision`, that ask's revision; and `resolution_seq`, the `seq`
+of the event that recorded the resolution. A link is an additive `outcome_link` field on the event that already
+records the cause, and no event type is added for it.
+
+The host sets these links:
+
+| Event | Kind | Links to |
+|-------|------|----------|
+| `plan_sent_back` | `reopened` | The plan approval it withdraws: the plan's approval ask, the proposal revision and the `plan_approved` event. A plan the plan gate approved automatically links the same way; its `plan_approved` is the event before `plan_auto_approved`. |
+| `plan_decided` that changes an answer | `reversed` | The answers it replaces: the plan approval for the first change after approval (the approval ask, the proposal revision and `plan_approved`), or the previous answer change (the same ask, that `plan_decided`'s `seq` as both revision and resolution, matching the `decision_revision` it advanced). A `plan_decided` that changes no answer carries no link. |
+| `amend_approved` | `reversed` | The approval it supersedes: the plan approval, or the previous amend approval (that amend's approval ask, the amend revision and its `amend_approved`). |
+| `release_fix_forward` | `fixed_forward` | The item's recorded release sign-off: the sign-off ask, the criteria revision it was raised at, and the `flag_resolved` answering it with `Signed off`. |
+| `deploy_fix_forward` | `fixed_forward` | The item's recorded release sign-off, as for `release_fix_forward`. |
+| `deploy_revert` | `reverted` | The item's recorded release sign-off, as for `release_fix_forward`. |
+
+A replaced answer is linked only when the host recorded the replacement: a plan-decision edit that advances
+`decision_revision`, or an amend approval. An answer to a different ask is never linked to an earlier ask, even when
+both carry the same question. A sign-off is recorded for an item only from the `flag_resolved` that answers that
+item's own sign-off ask with `Signed off`; a planned release's sign-off has no ask and is not a linked decision. In
+the current flow a sign-off finishes the item, so a fix forward or revert finds a recorded sign-off only when the
+item's log already holds one before the failure it answers; otherwise those events carry no link.
+
+`rolled_back` has no automatic link: a rollout's rollback, and a reopen, reversal, revert or fix forward whose cause
+the host does not record, are left for a hand-recorded link (`source: hand`), which is not yet recorded by any
+command.
+
+Items on `/v1/board` carry `outcome_links`, every link recorded on the item's events, and `decision_outcomes`, one
+entry per decision the host recorded for the item (`kind`: `plan_approval`, `amend_approval`, `plan_answers` or
+`release_signoff`, and `decision`). Each entry has `outcome`, which is `outcome recorded` and lists `links` when at
+least one link names that decision, and `no recorded outcome` otherwise. A decision with no link never reads as
+having held. Both fields are omitted when empty.
+
+Links are recorded forward only. A log written before them replays to the same state with no links, and every
+decision in it reads `no recorded outcome`. The decisions themselves are derived from events already in the log.
+
 ### feature_flag provider contract
 
 A feature_flag provider is an adapter for the feature flag system a workstream already uses, in the same style as

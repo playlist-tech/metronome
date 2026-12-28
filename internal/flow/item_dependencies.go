@@ -171,6 +171,8 @@ func (s *State) ItemView(id string) Item {
 	it.CriteriaMetadata = it.CriteriaMetadata.Clone()
 	it.RetiredCriteria = cloneRetiredCriteria(it.RetiredCriteria)
 	it.SendBacks = slices.Clone(it.SendBacks)
+	it.OutcomeLinks = slices.Clone(it.OutcomeLinks)
+	it.DecisionOutcomes = it.decisionOutcomes()
 	if it.IntentionalWait != nil {
 		wait := *it.IntentionalWait
 		it.IntentionalWait = &wait

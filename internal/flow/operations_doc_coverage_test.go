@@ -16,7 +16,6 @@ import (
 // Closed set: known event types that predate this check and that docs/operations.md did not name.
 // Do not add newly introduced event types here; describe them in docs/operations.md instead.
 var eventTypesWithoutOperationsNote = []string{
-	"amend_approved",
 	"amend_cancelled",
 	"amend_declined",
 	"amend_parked",
@@ -42,10 +41,8 @@ var eventTypesWithoutOperationsNote = []string{
 	"checks_rerun_requested",
 	"criteria_pr_synced",
 	"criteria_revised",
-	"deploy_fix_forward",
 	"deploy_recorded",
 	"deploy_reported",
-	"deploy_revert",
 	"deploy_run_again_accepted",
 	"deploy_started",
 	"dispatch_tokens_recorded",
@@ -70,9 +67,7 @@ var eventTypesWithoutOperationsNote = []string{
 	"person_setting_set",
 	"plan_approved",
 	"plan_auto_approved",
-	"plan_decided",
 	"plan_declined",
-	"plan_sent_back",
 	"plan_started",
 	"planned_release_abandoned",
 	"planned_release_created",
@@ -93,7 +88,6 @@ var eventTypesWithoutOperationsNote = []string{
 	"refine_decided",
 	"refine_sent_back",
 	"refine_started",
-	"release_fix_forward",
 	"release_proposed",
 	"release_slot_taken",
 	"review_command_recorded",

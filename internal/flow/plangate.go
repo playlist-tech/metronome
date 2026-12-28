@@ -128,6 +128,8 @@ type planSentBack struct {
 	SliceIDs []string `json:"slice_ids"`
 	Queued   bool     `json:"queued,omitempty"`
 
+	OutcomeLink *OutcomeLink `json:"outcome_link,omitempty"`
+
 	CriteriaRevision int64             `json:"criteria_revision,omitempty"`
 	Criteria         *SendBackCriteria `json:"criteria,omitempty"`
 }
@@ -346,7 +348,7 @@ func (e *Engine) SendBackPlanWithCriteria(ctx context.Context, actor, requestID,
 			d.closeOpenFlags(Subject{Kind: SubjectSlice, ID: id}, "", "closed: the plan was sent back")
 		}
 		full := !it.HoldsPlan && d.s.StageUsage(it.Workstream).Plan >= d.s.Workstreams[it.Workstream].Limits().Plan
-		d.emit(EvPlanSentBack, planSentBack{ItemID: itemID, Reason: reason, SliceIDs: it.Slices, Queued: full, Revision: rev, CriteriaRevision: criteriaRevision, Criteria: criteria})
+		d.emit(EvPlanSentBack, planSentBack{ItemID: itemID, Reason: reason, SliceIDs: it.Slices, Queued: full, Revision: rev, CriteriaRevision: criteriaRevision, Criteria: criteria, OutcomeLink: hostLink(OutcomeReopened, it.approvalRef)})
 		d.emitSendBackCriteria(change)
 		return nil
 	})

@@ -1022,8 +1022,11 @@ func (s *State) apply(e Event) error {
 		it.Decisions = answerDecisions(it.ProposalDecisions, p.Overrides, e.Actor, e.At)
 		it.withdrawnDecisions = nil
 		it.DecisionRevision = 0
+		it.approvalRef = it.recordDecision(DecisionPlanApproval, DecisionRef{AskID: it.ProposalFlag, Revision: it.ApprovedRevision, ResolutionSeq: e.Seq})
+		it.answersRef = nil
 		if len(it.Decisions) > 0 {
 			it.DecisionRevision = it.ApprovedRevision
+			it.answersRef = it.approvalRef
 		}
 		it.PlanResume, it.PlanStalledAt = "", time.Time{}
 		it.ConfirmedTier = p.ConfirmedTier
@@ -1149,6 +1152,8 @@ func (s *State) apply(e Event) error {
 		it.ApprovedRevision, it.DecisionRevision = 0, 0
 		it.ApprovalOverrides = nil
 		it.Decisions = nil
+		it.recordOutcomeLink(p.OutcomeLink)
+		it.approvalRef, it.answersRef = nil, nil
 		it.SendBacks = append(it.SendBacks, SendBack{Revision: it.ProposalRevision, Kind: SendBackWithdrawn, Reason: p.Reason, By: e.Actor, At: e.At, CriteriaRevision: p.CriteriaRevision})
 		it.PlanSentBack, it.SendBackReason = true, p.Reason
 		it.SendBackReasonStale = false
@@ -1283,6 +1288,7 @@ func (s *State) apply(e Event) error {
 		f.closedRevision, f.closedAt = e.Seq, e.At
 		f.AnsweredBy, f.AnsweredAt = e.Actor, e.At
 		f.resolution = p.Resolution
+		s.recordSignoff(f, p, e.Seq)
 		s.refreshRolloutExposureAsk(f.ID)
 		s.liftPlanHold(f, p.Answer, p.Resolution == flagAnswered)
 		if f.Subject.Kind == SubjectSlice {
