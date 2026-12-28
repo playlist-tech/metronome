@@ -219,7 +219,9 @@ func slicePassedTransitions(sl *Slice) []string {
 		case SliceFlagged:
 			passed = append(passed, "claimed", "flagged")
 		case SliceStalled:
-			passed = append(passed, "claimed", "stalled")
+			if !stalledByRework(sl) {
+				passed = append(passed, "claimed", "stalled")
+			}
 		}
 		return passed
 	}
@@ -247,6 +249,13 @@ func slicePassedTransitions(sl *Slice) []string {
 		passed = append(passed, "merged")
 	}
 	return passed
+}
+
+// stalledByRework reports a slice the rework itself stalled (failed checks on an open PR), with no rework run claimed
+// since: only that path sets Resume to the rework reason on a stalled slice, and every run close that stalls a claimed
+// slice overwrites Resume with a close reason. A mirrored child of such a slice last saw "rework", not "stalled".
+func stalledByRework(sl *Slice) bool {
+	return sl.Rework && sl.ReworkReason != "" && sl.Resume == sl.ReworkReason
 }
 
 func passedBeforeRework(sl *Slice, passed []string) []string {

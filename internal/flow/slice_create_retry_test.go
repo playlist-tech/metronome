@@ -260,3 +260,72 @@ func TestRetrySliceCreateTransitionCarriesPassedTransitionsInOrder(t *testing.T)
 	}
 	wantPassed(t, r, "claimed", "submitted", "pr_open", "in_review", "approved", "merged")
 }
+
+func TestRetrySliceCreateStalledReworkCarriesClaimedOnlyOnceReClaimed(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("laptop").SliceID
+	h.toReview(id)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-"+id, false))
+	if sl := h.slice(id); sl.Status != flow.SliceStalled || !sl.Rework {
+		t.Fatalf("failed checks leave slice %s %s rework=%v, want stalled for rework", id, sl.Status, sl.Rework)
+	}
+	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "stalled-rework", id, "", "go"))
+	r := retryTransition(t, h, id)
+	if r.SliceState != "rework" {
+		t.Fatalf("stalled rework slice: %+v", r)
+	}
+	wantPassed(t, r, "claimed", "submitted", "pr_open", "in_review", "rework")
+	wantPassed(t, r, mirrored(t, h, id)...)
+	c := h.claim("laptop")
+	if c.SliceID != id {
+		t.Fatalf("claimed %s, want the rework slice %s", c.SliceID, id)
+	}
+	h.ok(h.eng.ReleaseRun(ctx(), "laptop", "", c.RunID))
+	if sl := h.slice(id); sl.Status != flow.SliceStalled || !sl.Rework {
+		t.Fatalf("released rework run leaves slice %s %s rework=%v, want stalled for rework", id, sl.Status, sl.Rework)
+	}
+	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "re-claimed-stalled", id, "", "go"))
+	r = retryTransition(t, h, id)
+	wantPassed(t, r, "claimed", "submitted", "pr_open", "in_review", "rework", "claimed", "stalled")
+	wantPassed(t, r, mirrored(t, h, id)...)
+}
+
+// mirrored is the slice state transitions a continuously mirrored child of the slice was sent, in order.
+func mirrored(t *testing.T, h *harness, sliceID string) []string {
+	t.Helper()
+	batch, err := h.eng.PublisherBatchWithOptions("default", "example", 1000, flow.BatchOptions{SliceLifecycle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent []string
+	for _, r := range batch.Transitions {
+		if r.SliceID == sliceID && slices.Contains([]string{"claimed", "submitted", "pr_open", "in_review", "approved", "rework", "stalled", "flagged", "merged"}, r.Transition) {
+			sent = append(sent, r.Transition)
+		}
+	}
+	return sent
+}
+
+func TestRetrySliceCreateChecksFailedAfterApprovalCarriesReworkLast(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("laptop").SliceID
+	h.toReview(id)
+	head := h.slice(id).PR.HeadSHA
+	h.ok(h.eng.PRApproved(ctx(), "github", "", id, head, "rev"))
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, head, false))
+	h.ok(h.eng.PRRework(ctx(), "github", "", id, head, flow.ResumeChecksFailedAfterApproval, "red", flow.ReworkOutcome{}))
+	sl := h.slice(id)
+	if !sl.Rework || sl.ReworkReason != flow.ResumeChecksFailedAfterApproval {
+		t.Fatalf("slice %s %s rework=%v reason=%q, want rework for checks failed after approval", id, sl.Status, sl.Rework, sl.ReworkReason)
+	}
+	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "red-after-approval", id, "", "go"))
+	r := retryTransition(t, h, id)
+	if r.SliceState != "rework" {
+		t.Fatalf("checks failed after approval slice: %+v", r)
+	}
+	wantPassed(t, r, "claimed", "submitted", "pr_open", "in_review", "approved", "rework")
+}

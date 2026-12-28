@@ -2930,7 +2930,7 @@ mapping. The State is the one a continuously mirrored child would hold: the `sli
 the slice's `pr`, its `slice_state` (the lifecycle transition for its current status) and `slice_passed`, the lifecycle
 transitions the slice has passed through, oldest first, derived from its current status, PR, adoption and rework (for
 example `claimed`, `submitted`, `pr_open`, `in_review` for a slice in review; empty while the slice is still queued as
-created). The publisher runs them in order through `state_map`, so the latest mapped one wins: a slice in review whose
+created; ending at `rework` for a slice stalled for rework that no rework run has claimed since). The publisher runs them in order through `state_map`, so the latest mapped one wins: a slice in review whose
 only mapped transition is `claimed` gets the `claimed` State. When none of them is mapped, the child keeps its creation
 State. A publisher given a transition without `slice_passed` applies `slice_state` alone. It touches no other slice and does not discard the publisher's mirroring state (bound
 slices, items, completed transitions, round). The publisher reports re-queued slices in its notes and shows the

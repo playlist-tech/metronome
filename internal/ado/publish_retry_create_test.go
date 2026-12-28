@@ -512,6 +512,8 @@ func TestRetryCreateOwnRecordLeavesSiblingScopeFoldedRejection(t *testing.T) {
 func TestRetryCreateAppliesStateOfAContinuouslyMirroredChild(t *testing.T) {
 	inReview := []string{"claimed", "submitted", "pr_open", "in_review"}
 	merged := []string{"claimed", "submitted", "pr_open", "in_review", "approved", "merged"}
+	stalledRework := []string{"claimed", "submitted", "pr_open", "in_review", "rework"}
+	reworkMapping := map[string]string{"claimed": "Doing", "rework": "Rework", "stalled": "Blocked"}
 	for _, test := range []struct {
 		name    string
 		mapping map[string]string
@@ -523,6 +525,8 @@ func TestRetryCreateAppliesStateOfAContinuouslyMirroredChild(t *testing.T) {
 		{"no passed transition mapped keeps the creation state", map[string]string{"merged": "Done"}, "in_review", inReview, "New"},
 		{"merged with merged mapped", map[string]string{"claimed": "Doing", "approved": "Review", "merged": "Done"}, "merged", merged, "Done"},
 		{"latest mapped wins", map[string]string{"claimed": "Doing", "in_review": "Review", "merged": "Done"}, "approved", merged[:5], "Review"},
+		{"stalled for rework never re-claimed", reworkMapping, "rework", stalledRework, "Rework"},
+		{"rework re-claimed then stalled", reworkMapping, "rework", append(slices.Clone(stalledRework), "claimed", "stalled"), "Blocked"},
 	} {
 		states := map[string]any{}
 		for _, bind := range []struct {
