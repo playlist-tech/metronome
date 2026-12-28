@@ -31,6 +31,9 @@ const (
 	// RouteReturnRemoved is recorded when the router is removed while it holds the ask. It is not a reason a router
 	// can report, so it is not in routeReturnKind.
 	RouteReturnRemoved = "removed"
+	// RouteReturnPaused is recorded when the router is paused while it holds the ask. Like removed, a router cannot
+	// report it.
+	RouteReturnPaused = "paused"
 
 	RouteRefusedExcluded     = "excluded_kind"
 	RouteRefusedNotRouted    = "not_routed"

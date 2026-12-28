@@ -21,7 +21,7 @@ const (
 	flowFindingSummaryBudget = 200
 )
 
-var stoppedLoopKinds = []string{"intake", "manager", "notify", "dispatch", "publish", "advise"}
+var stoppedLoopKinds = []string{"intake", "manager", "notify", "dispatch", "publish", "advise", "route"}
 
 type flowHealthDeps struct {
 	eng         *flow.Engine

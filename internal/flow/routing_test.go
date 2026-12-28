@@ -439,6 +439,49 @@ func TestRemovingARouterReturnsItsRoutedAsks(t *testing.T) {
 	}
 }
 
+func TestPausingARouterReturnsItsRoutedAsks(t *testing.T) {
+	h := routerHarness(t)
+	id := routedAsk(t, h, true)
+	_, ref := handOff(t, h)
+	if flagOf(h, id).Routed == nil {
+		t.Fatal("ask not routed")
+	}
+	h.ok(h.eng.PauseRoute(ctx(), "owner", "", "default", "owners"))
+	f := flagOf(h, id)
+	if f.Routed != nil || f.Closed || f.RouteLog == nil || len(f.RouteLog.Returns) != 1 || f.RouteLog.Returns[0].Reason != flow.RouteReturnPaused || f.RouteLog.Returns[0].HandoffID != ref.HandoffID {
+		t.Fatalf("ask still routed under a paused router: %+v", f)
+	}
+	// Pausing again is a no-op: nothing more is returned.
+	h.ok(h.eng.PauseRoute(ctx(), "owner", "", "default", "owners"))
+	if f := flagOf(h, id); len(f.RouteLog.Returns) != 1 {
+		t.Fatalf("second pause recorded another return: %+v", f.RouteLog.Returns)
+	}
+}
+
+func TestExpiredRoutedAskIsReturnedAndLiveOneIsNotReoffered(t *testing.T) {
+	h := routerHarness(t)
+	id := routedAsk(t, h, true)
+	_, ref := handOff(t, h)
+	// Still within the timeout: held, not expired, and not offered a second time.
+	live, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 10)
+	if err != nil || len(live.Asks) != 0 || len(live.Expired) != 0 {
+		t.Fatalf("a live routed ask was offered or expired: %+v, %v", live, err)
+	}
+	h.clock.advance(10 * time.Minute)
+	late, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 1)
+	if err != nil || len(late.Expired) != 1 || late.Expired[0].HandoffID != ref.HandoffID || len(late.Asks) != 0 {
+		t.Fatalf("expired ask not reported, or offered as fresh: %+v, %v", late, err)
+	}
+	h.ok(h.eng.ReturnRoute(ctx(), "operator", "default", "owners", late.Expired[0], flow.RouteReturnTimeout))
+	if f := flagOf(h, id); f.Routed != nil || f.RouteLog == nil || len(f.RouteLog.Returns) != 1 {
+		t.Fatalf("expired ask kept its routed marker: %+v", f)
+	}
+	after, err := h.eng.RouteBatch(ctx(), "operator", "default", "owners", 10)
+	if err != nil || len(after.Asks) != 0 || len(after.Expired) != 0 {
+		t.Fatalf("returned ask offered again at the same revision: %+v, %v", after, err)
+	}
+}
+
 func TestWorkstreamViewReportsEffectiveRoutingAndSource(t *testing.T) {
 	h := routerHarness(t)
 	view := workstreamView(h.eng, "default")

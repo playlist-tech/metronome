@@ -156,6 +156,12 @@ func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.Stored
 					named[declined.FlagID] = true
 				}
 			}
+			if err != nil && ctx.Err() != nil {
+				// A cancelled round says nothing about the router. Its asks stay routed and come back through the
+				// expiry path once the router's timeout passes, rather than recording a misleading return.
+				results[i].err = err
+				return
+			}
 			reason := flow.RouteReturnRefused
 			switch {
 			case errors.Is(err, errRouteTimeout):
@@ -223,6 +229,9 @@ func runRouter(ctx context.Context, args, env []string, batch flow.RouteBatch, t
 		return reply, errRouteReport
 	case ctx.Err() == nil && errors.Is(runCtx.Err(), context.DeadlineExceeded):
 		return reply, errRouteTimeout
+	case ctx.Err() != nil:
+		// The serve loop stopped mid-round: the command was killed by us, not unusable.
+		return reply, ctx.Err()
 	case err != nil:
 		return reply, errRouteCommand
 	}

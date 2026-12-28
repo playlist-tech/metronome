@@ -56,6 +56,16 @@ func TestRunRouterTimesOut(t *testing.T) {
 	}
 }
 
+func TestRunRouterCancelledRoundIsNotUnusable(t *testing.T) {
+	batch := flow.RouteBatch{SchemaVersion: 1, Asks: []flow.RouteBrief{{FlagID: "F1", HandoffID: "rh-1"}}}
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	_, err := runRouter(ctx, []string{"/bin/sh", "-c", "sleep 30"}, []string{"PATH=/usr/bin:/bin"}, batch, 10*time.Second)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, errRouteCommand) || errors.Is(err, errRouteTimeout) {
+		t.Fatalf("err = %v, want the cancellation", err)
+	}
+}
+
 // scriptedRounds runs routeRoundWith over a fixed sequence of round results: "fail", "ok" (ran the router and
 // succeeded) or "empty" (nothing to route).
 func scriptedRounds(maxFailures int, script []string) (round func(context.Context) error) {
