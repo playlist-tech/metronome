@@ -76,6 +76,20 @@ func (s publishState) compactedAway() bool {
 	return h.IssuesOverflow > attributed
 }
 
+// hasOwnRejection reports whether the slice carries an inline or per-slice record of the terminal code, the two
+// records clearRejection removes, as opposed to only a scope-folded one shared with its siblings.
+func (s publishState) hasOwnRejection(key, code string) bool {
+	h := s.MetronomeHealth
+	if h == nil {
+		return false
+	}
+	if slices.ContainsFunc(h.Issues, func(i mirrorIssue) bool { return i.Key == key && i.Code == code && !i.CreateHold }) {
+		return true
+	}
+	i, ok := h.Omitted[issueDigest(key)+"/"+code]
+	return ok && i.Code != "" && !i.CreateHold
+}
+
 func (s *publishState) clearScopedRejection(w sliceWork, code string) {
 	h := s.MetronomeHealth
 	if h == nil {
@@ -164,10 +178,16 @@ func (p *slicePublisher) retryCreate(w sliceWork, r flow.Transition) error {
 		return nil
 	}
 	key := w.key()
+	// The scope-folded record is shared by every sibling of this ref and adopted seq, so it is this slice's to
+	// consume only when the slice had no inline or per-slice record of its own for the accepted code, as in
+	// clearReservation; otherwise a sibling's folded rejection would be spent and its own retry later refused.
+	ownRecord := p.state.hasOwnRejection(key, code)
 	for _, rejected := range rejectedCreateCodes {
 		p.state.clearRejection(key, rejected)
 	}
-	p.state.clearScopedRejection(w, code)
+	if !ownRecord {
+		p.state.clearScopedRejection(w, code)
+	}
 	created := r
 	created.Transition = flow.TransitionSliceCreated
 	w = p.coalesce(w, created)

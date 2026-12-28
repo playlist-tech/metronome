@@ -229,6 +229,9 @@ func TestRetryCreateKeepsCreateRoute404HoldAndRecordsActedCode(t *testing.T) {
 }
 
 func TestRetryCreateBulkReportSurvivesErrorMidBatch(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("chmod-based state write failure is not enforced for root")
+	}
 	c, o := rejectedMirror(t, 2, false)
 	c.reject = false
 	first, second := retryRecord(3, 1), retryRecord(4, 2)
@@ -404,5 +407,53 @@ func TestRetryCreateRefusesCompactedAwayRejection(t *testing.T) {
 	}
 	if _, ok := mirrorState(t, o).Pending[w.key()]; ok {
 		t.Fatal("bulk form queued a slice with no recorded rejection")
+	}
+}
+
+func TestRetryCreateOwnRecordLeavesSiblingScopeFoldedRejection(t *testing.T) {
+	for _, own := range []string{"inline", "per-slice"} {
+		t.Run(own, func(t *testing.T) {
+			c, o := rejectedMirror(t, 2, false)
+			a, b := workFor(mirrorRecord(1, 1, "slice_created")), workFor(mirrorRecord(2, 2, "slice_created"))
+			// B's rejection is folded into the scope it shares with A; A keeps a record of its own.
+			scopeFoldRejection(t, o, b, false)
+			if own == "per-slice" {
+				s := mirrorState(t, o)
+				s.clearIssue(a.key(), "create_failed")
+				s.MetronomeHealth.Omitted[issueDigest(a.key())+"/create_failed"] = omittedIssue{Code: "create_failed", Ref: a.Ref, Adopted: a.Adopted, Count: 1}
+				s.MetronomeHealth.IssuesOverflow++
+				if err := savePublishState(o.StateFile, s); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if rejectionScope(a, "create_failed") != rejectionScope(b, "create_failed") {
+				t.Fatal("fixture slices do not share a rejection scope")
+			}
+			c.reject = false
+			if _, notes, err := publishRound(t, c.az(), o, mirrorInput(retryRecord(3, 1))); err != nil || !strings.Contains(notes, "slice I3.1: create retried after create_failed") {
+				t.Fatal(err, notes)
+			}
+			s := mirrorState(t, o)
+			if s.Slices[a.key()].ID == 0 {
+				t.Fatal("A's retry did not bind a child", s)
+			}
+			if i, ok := s.MetronomeHealth.Omitted[rejectionScope(b, "create_failed")]; !ok || i.Count != 1 {
+				t.Fatal("A's retry consumed B's scope-folded rejection", s.MetronomeHealth)
+			}
+			// Only B's folded record is still counted as overflow: A's per-slice record, if any, went with A's retry.
+			if got := s.MetronomeHealth.IssuesOverflow; got != 1 {
+				t.Fatal("A's retry lowered the overflow count for B's record", got)
+			}
+			if _, notes, err := publishRound(t, c.az(), o, mirrorInput(retryRecord(4, 2))); err != nil || !strings.Contains(notes, "slice I3.2: create retried after create_failed") {
+				t.Fatal("B's own retry was refused after A's", err, notes)
+			}
+			s = mirrorState(t, o)
+			if s.Slices[b.key()].ID == 0 || s.MetronomeHealth.IssuesOverflow != 0 {
+				t.Fatal(s.Slices[b.key()], s.MetronomeHealth)
+			}
+			if _, ok := s.MetronomeHealth.Omitted[rejectionScope(b, "create_failed")]; ok {
+				t.Fatal("B's accepted retry left its scope-folded rejection", s.MetronomeHealth)
+			}
+		})
 	}
 }
