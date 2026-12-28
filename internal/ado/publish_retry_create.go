@@ -176,10 +176,14 @@ func (p *slicePublisher) retryCreate(w sliceWork, r flow.Transition) error {
 	created := r
 	created.Transition = flow.TransitionSliceCreated
 	w = p.coalesce(w, created)
-	if r.SliceState != "" {
-		current := r
-		current.Transition = r.SliceState
-		w = p.coalesce(w, current)
+	passed := r.SlicePassed
+	if passed == nil && r.SliceState != "" {
+		passed = []string{r.SliceState}
+	}
+	for _, transition := range passed {
+		step := r
+		step.Transition = transition
+		w = p.coalesce(w, step)
 	}
 	w = p.resetFailures(w)
 	// The publisher's own record of the terminal code rejectedCreateCode found, whatever the operator hinted at.

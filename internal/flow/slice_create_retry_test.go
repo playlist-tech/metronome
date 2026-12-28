@@ -2,6 +2,7 @@ package flow_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -184,25 +185,147 @@ func retryTransition(t *testing.T, h *harness, sliceID string) flow.Transition {
 	return flow.Transition{}
 }
 
+func wantPassed(t *testing.T, r flow.Transition, want ...string) {
+	t.Helper()
+	if !slices.Equal(r.SlicePassed, want) {
+		t.Fatalf("slice %s carries passed transitions %q, want %q", r.SliceID, r.SlicePassed, want)
+	}
+}
+
 func TestRetrySliceCreateTransitionCarriesCurrentStateAndPR(t *testing.T) {
 	h := newHarness(t, nil)
 	h.backlog(1)
 	h.approvedItem("I1", 1)
 	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "queued", "I1.1", "", "go"))
-	if r := retryTransition(t, h, "I1.1"); r.SliceState != "" || r.PR != nil {
+	r := retryTransition(t, h, "I1.1")
+	if r.SliceState != "" || r.PR != nil {
 		t.Fatalf("a queued slice carries no later state: %+v", r)
 	}
+	wantPassed(t, r)
 	c := h.claim("laptop")
+	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "running", c.SliceID, "", "go"))
+	wantPassed(t, retryTransition(t, h, c.SliceID), "claimed")
 	h.ok(h.eng.Submit(ctx(), "runner", "", c.RunID, "metronome/"+c.SliceID))
 	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "submitted", c.SliceID, "", "go"))
-	if r := retryTransition(t, h, c.SliceID); r.SliceState != "submitted" || r.PR != nil {
+	r = retryTransition(t, h, c.SliceID)
+	if r.SliceState != "submitted" || r.PR != nil {
 		t.Fatalf("submitted slice: %+v", r)
 	}
+	wantPassed(t, r, "claimed", "submitted")
 	h.ok(h.eng.PROpened(ctx(), "github", "", c.SliceID, "acme/app", 10, "sha-1"))
 	status := h.slice(c.SliceID).Status
 	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "pr", c.SliceID, "", "go"))
-	r := retryTransition(t, h, c.SliceID)
+	r = retryTransition(t, h, c.SliceID)
 	if r.SliceState != string(status) || r.PR == nil || r.PR.Repo != "acme/app" || r.PR.Number != 10 || r.PR.Head != "sha-1" {
 		t.Fatalf("slice with a PR (%s): %+v %+v", status, r, r.PR)
 	}
+	wantPassed(t, r, "claimed", "submitted", "pr_open")
+}
+
+func TestRetrySliceCreateTransitionCarriesPassedTransitionsInOrder(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("laptop").SliceID
+	h.toReview(id)
+	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "in-review", id, "", "go"))
+	r := retryTransition(t, h, id)
+	if r.SliceState != "in_review" {
+		t.Fatalf("in_review slice: %+v", r)
+	}
+	wantPassed(t, r, "claimed", "submitted", "pr_open", "in_review")
+	h.ok(h.eng.PRChangesRequested(ctx(), "github", "", id, "rev"))
+	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "rework", id, "", "go"))
+	r = retryTransition(t, h, id)
+	if r.SliceState != "rework" {
+		t.Fatalf("rework slice: %+v", r)
+	}
+	wantPassed(t, r, "claimed", "submitted", "pr_open", "in_review", "rework")
+	sl := h.slice(id)
+	c := h.claim("laptop")
+	if c.SliceID != id {
+		t.Fatalf("claimed %s, want the rework slice %s (%s)", c.SliceID, id, sl.Status)
+	}
+	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "rework-running", id, "", "go"))
+	wantPassed(t, retryTransition(t, h, id), "claimed", "submitted", "pr_open", "in_review", "rework", "claimed")
+	h.toReview(id)
+	h.ok(h.eng.PRApproved(ctx(), "github", "", id, "sha-"+id, "rev"))
+	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "approved", id, "", "go"))
+	wantPassed(t, retryTransition(t, h, id), "claimed", "submitted", "pr_open", "in_review", "approved")
+	h.ok(h.eng.PRMerged(ctx(), "github", "", id, "pat"))
+	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "merged", id, "", "go"))
+	r = retryTransition(t, h, id)
+	if r.SliceState != "merged" {
+		t.Fatalf("merged slice: %+v", r)
+	}
+	wantPassed(t, r, "claimed", "submitted", "pr_open", "in_review", "approved", "merged")
+}
+
+func TestRetrySliceCreateStalledReworkCarriesClaimedOnlyOnceReClaimed(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("laptop").SliceID
+	h.toReview(id)
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, "sha-"+id, false))
+	if sl := h.slice(id); sl.Status != flow.SliceStalled || !sl.Rework {
+		t.Fatalf("failed checks leave slice %s %s rework=%v, want stalled for rework", id, sl.Status, sl.Rework)
+	}
+	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "stalled-rework", id, "", "go"))
+	r := retryTransition(t, h, id)
+	if r.SliceState != "rework" {
+		t.Fatalf("stalled rework slice: %+v", r)
+	}
+	wantPassed(t, r, "claimed", "submitted", "pr_open", "in_review", "rework")
+	wantPassed(t, r, mirrored(t, h, id)...)
+	c := h.claim("laptop")
+	if c.SliceID != id {
+		t.Fatalf("claimed %s, want the rework slice %s", c.SliceID, id)
+	}
+	h.ok(h.eng.ReleaseRun(ctx(), "laptop", "", c.RunID))
+	if sl := h.slice(id); sl.Status != flow.SliceStalled || !sl.Rework {
+		t.Fatalf("released rework run leaves slice %s %s rework=%v, want stalled for rework", id, sl.Status, sl.Rework)
+	}
+	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "re-claimed-stalled", id, "", "go"))
+	r = retryTransition(t, h, id)
+	wantPassed(t, r, "claimed", "submitted", "pr_open", "in_review", "rework", "claimed", "stalled")
+	wantPassed(t, r, mirrored(t, h, id)...)
+}
+
+// mirrored is the slice state transitions a continuously mirrored child of the slice was sent, in order.
+func mirrored(t *testing.T, h *harness, sliceID string) []string {
+	t.Helper()
+	batch, err := h.eng.PublisherBatchWithOptions("default", "example", 1000, flow.BatchOptions{SliceLifecycle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent []string
+	for _, r := range batch.Transitions {
+		if r.SliceID == sliceID && slices.Contains([]string{"claimed", "submitted", "pr_open", "in_review", "approved", "rework", "stalled", "flagged", "merged"}, r.Transition) {
+			sent = append(sent, r.Transition)
+		}
+	}
+	return sent
+}
+
+func TestRetrySliceCreateChecksFailedAfterApprovalCarriesReworkLast(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	id := h.claim("laptop").SliceID
+	h.toReview(id)
+	head := h.slice(id).PR.HeadSHA
+	h.ok(h.eng.PRApproved(ctx(), "github", "", id, head, "rev"))
+	h.ok(h.eng.ChecksCompleted(ctx(), "github", "", id, head, false))
+	h.ok(h.eng.PRRework(ctx(), "github", "", id, head, flow.ResumeChecksFailedAfterApproval, "red", flow.ReworkOutcome{}))
+	sl := h.slice(id)
+	if !sl.Rework || sl.ReworkReason != flow.ResumeChecksFailedAfterApproval {
+		t.Fatalf("slice %s %s rework=%v reason=%q, want rework for checks failed after approval", id, sl.Status, sl.Rework, sl.ReworkReason)
+	}
+	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "red-after-approval", id, "", "go"))
+	r := retryTransition(t, h, id)
+	if r.SliceState != "rework" {
+		t.Fatalf("checks failed after approval slice: %+v", r)
+	}
+	wantPassed(t, r, "claimed", "submitted", "pr_open", "in_review", "approved", "rework")
 }

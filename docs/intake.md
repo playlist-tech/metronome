@@ -1760,9 +1760,13 @@ existing child it finds is bound and updated, the create-route 404 hold, `--crea
 `--create-min-age` apply, and a retry the tracker rejects again turns terminal again with the new code and is not
 retried automatically. Once the create succeeds or the marker lookup binds an existing child, the publisher applies
 the slice's current title, State and PR link the way an update of a bound child does, not only the `slice_created`
-mapping: the `slice_create_retried` transition carries the slice's `pr` and its `slice_state`, the lifecycle
-transition for its current status (`claimed`, `submitted`, `stalled`, `rework`, `pr_open`, `in_review`, `approved`
-or `merged`; empty while the slice is still queued as created). It touches no other slice and does not discard the publisher's mirroring state (bound
+mapping. The State is the one a continuously mirrored child would hold: the `slice_create_retried` transition carries
+the slice's `pr`, its `slice_state` (the lifecycle transition for its current status) and `slice_passed`, the lifecycle
+transitions the slice has passed through, oldest first, derived from its current status, PR, adoption and rework (for
+example `claimed`, `submitted`, `pr_open`, `in_review` for a slice in review; empty while the slice is still queued as
+created; ending at `rework` for a slice stalled for rework that no rework run has claimed since). The publisher runs them in order through `state_map`, so the latest mapped one wins: a slice in review whose
+only mapped transition is `claimed` gets the `claimed` State. When none of them is mapped, the child keeps its creation
+State. A publisher given a transition without `slice_passed` applies `slice_state` alone. It touches no other slice and does not discard the publisher's mirroring state (bound
 slices, items, completed transitions, round). The publisher reports re-queued slices in its notes and shows the
 slice as pending in publisher health until its next create outcome.
 

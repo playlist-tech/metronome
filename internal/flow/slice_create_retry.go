@@ -172,7 +172,7 @@ func (s *State) sliceCreateRetriedTransitions(e Event) ([]Transition, error) {
 		base := Transition{Seq: e.Seq, At: e.At, Workstream: it.Workstream, ItemID: it.ID, Ref: it.Ref, Actor: e.Actor}
 		t := s.sliceLifecycleTransition(base, sl, TransitionSliceCreateRetried)
 		t.RetryCode, t.RetryBulk = p.PreviousCode, p.Source != ""
-		t.SliceState = sliceStateTransition(sl)
+		t.SliceState, t.SlicePassed = sliceStateTransition(sl), slicePassedTransitions(sl)
 		if sl.PR != nil {
 			t.PR = &TransitionPR{Repo: sl.PR.Repo, Number: sl.PR.Number, Head: sl.PR.HeadSHA}
 		}
@@ -199,4 +199,77 @@ func sliceStateTransition(sl *Slice) string {
 		return ""
 	}
 	return string(sl.Status)
+}
+
+func slicePassedTransitions(sl *Slice) []string {
+	var passed []string
+	if sl.Adopted != nil {
+		passed = append(passed, "adopted")
+	}
+	switch sl.Status {
+	case SliceDropped:
+		return nil
+	case SliceQueued, SliceRunning, SliceFlagged, SliceStalled:
+		if sl.Rework {
+			passed = append(passedBeforeRework(sl, passed), "rework")
+		}
+		switch sl.Status {
+		case SliceRunning:
+			passed = append(passed, "claimed")
+		case SliceFlagged:
+			passed = append(passed, "claimed", "flagged")
+		case SliceStalled:
+			if !stalledByRework(sl) {
+				passed = append(passed, "claimed", "stalled")
+			}
+		}
+		return passed
+	}
+	if sl.Adopted == nil || sl.Status == SliceSubmitted {
+		passed = append(passed, "claimed", "submitted")
+	}
+	if sl.Status == SliceSubmitted {
+		return passed
+	}
+	if sl.Adopted == nil {
+		passed = append(passed, "pr_open")
+	}
+	switch sl.Status {
+	case SliceInReview:
+		passed = append(passed, "in_review")
+	case SliceApproved:
+		passed = append(passed, "in_review", "approved")
+	case SliceMerged:
+		if sl.reviewed {
+			passed = append(passed, "in_review")
+		}
+		if sl.PR != nil && sl.PR.ApprovedSHA != "" {
+			passed = append(passed, "approved")
+		}
+		passed = append(passed, "merged")
+	}
+	return passed
+}
+
+// stalledByRework reports a slice the rework itself stalled (failed checks on an open PR), with no rework run claimed
+// since: only that path sets Resume to the rework reason on a stalled slice, and every run close that stalls a claimed
+// slice overwrites Resume with a close reason. A mirrored child of such a slice last saw "rework", not "stalled".
+func stalledByRework(sl *Slice) bool {
+	return sl.Rework && sl.ReworkReason != "" && sl.Resume == sl.ReworkReason
+}
+
+func passedBeforeRework(sl *Slice, passed []string) []string {
+	if sl.PR == nil {
+		return passed
+	}
+	if sl.Adopted == nil {
+		passed = append(passed, "claimed", "submitted", "pr_open")
+	}
+	if sl.reviewed || sl.ReworkReason == ResumeChecksFailedAfterApproval {
+		passed = append(passed, "in_review")
+	}
+	if sl.ReworkReason == ResumeChecksFailedAfterApproval {
+		passed = append(passed, "approved")
+	}
+	return passed
 }

@@ -44,6 +44,7 @@ type Transition struct {
 	RetryCode       string           `json:"retry_code,omitempty"`
 	RetryBulk       bool             `json:"retry_bulk,omitempty"`
 	SliceState      string           `json:"slice_state,omitempty"`
+	SlicePassed     []string         `json:"slice_passed,omitempty"`
 	takeoverSeq     int64
 	releaseClaim    bool
 }
@@ -353,7 +354,7 @@ func (e *Engine) transitionsAfter(workstream string, after int64, limit int, fil
 			}
 			t.PlanGen, t.SliceCreatedSeq = 0, 0
 			t.SliceTitle, t.SliceAfter, t.SliceAfterSeq = "", nil, nil
-			t.RetryCode, t.RetryBulk, t.SliceState = "", false, ""
+			t.RetryCode, t.RetryBulk, t.SliceState, t.SlicePassed = "", false, "", nil
 			t.SliceCutover, t.Superseded = 0, false
 		} else {
 			t.SliceAfter = slices.Clone(t.SliceAfter)
