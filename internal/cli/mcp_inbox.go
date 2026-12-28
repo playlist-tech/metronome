@@ -129,6 +129,7 @@ type inboxAsk struct {
 	Decisions               []inboxDecision              `json:"decisions,omitempty"`
 	Amend                   *flow.PlanAmend              `json:"amend,omitempty"`
 	AdvisoryRecommendation  *flow.AdvisoryRecommendation `json:"advisory_recommendation,omitempty"`
+	Routed                  *flow.RoutedAsk              `json:"routed,omitempty"`
 }
 
 type inboxDecision struct {
@@ -160,7 +161,7 @@ func (s *mcpSession) myInbox(ctx context.Context, _ *mcp.CallToolRequest, _ stru
 			continue
 		}
 		ask := inboxAsk{CriteriaRevision: flag.CriteriaRevision, CurrentCriteriaRevision: flag.CurrentCriteriaRevision, CriteriaOutOfDate: flag.CriteriaOutOfDate, ID: flag.ID, Type: flag.Ask, Answerer: flag.Answerer, WhoMayAnswer: flag.Answerer.Label(), Subject: flag.Subject, Question: flag.Question, RaisedAt: flag.RaisedAt, Reminders: flag.Reminders, EscalatedAt: flag.EscalatedAt,
-			Waited: waitedSince(s.app.now(), flag.RaisedAt), ParkedAt: flag.ParkedAt, AdvisoryRecommendation: flag.AdvisoryRecommendation}
+			Waited: waitedSince(s.app.now(), flag.RaisedAt), ParkedAt: flag.ParkedAt, AdvisoryRecommendation: flag.AdvisoryRecommendation, Routed: flag.Routed}
 		switch flag.Subject.Kind {
 		case flow.SubjectItem:
 			ask.ItemID = flag.Subject.ID

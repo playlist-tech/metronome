@@ -6187,7 +6187,8 @@ exactly as before.
   takes the ordinary workstream answerer and its recommendation revisions are readable. Plan, merge and release
   approvals, release sign-offs, rollout exposure asks, remote-termination and dropped-PR asks and asks that close
   themselves are never routed and a routed answer can never settle one: the attempt is refused and recorded
-  (`route_answer_refused`), in line with the answerer rule in section 5.
+  (`route_answer_refused`), in line with the answerer rule in section 5. Refine decisions are never routed either:
+  they are accepted against the acting person, not a recorded answerer.
 - **One ask.** Routing keeps the one open ask and opens no second. `ask_routed` marks it with a handoff id bound to
   the ask's current revision token; the ask and inbox views carry `routed` (router, handoff id, `since`), as an
   advisory recommendation is carried. No board column changes.

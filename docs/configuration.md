@@ -2195,8 +2195,9 @@ reports the effective `routing` object and its source.
 - **Which asks.** An open ask qualifies when routing is on, its kind is in `routing.kinds`, its owner is outside the
   workstream (not an owner, member or collaborator), it takes the ordinary workstream answerer and a router is
   attached. Plan, merge and release approvals, rollout exposure asks, remote-termination and dropped-PR asks, and
-  asks that close themselves are never routed, and `routing.kinds` refuses them. An answer routed for one is refused
-  and recorded.
+  asks that close themselves are never routed, and `routing.kinds` refuses them. Refine decisions are never routed
+  either: a person accepts them, and they are accepted against the acting person, not a recorded answerer. An answer
+  routed for one is refused and recorded.
 - **One ask.** Routing keeps the one open ask and opens no second. The host marks it with a handoff id bound to the
   ask's current revision; the ask's `routed` field (in the ask and inbox API) names the router, the handoff id and
   `since`. No board column changes.

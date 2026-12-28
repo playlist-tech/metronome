@@ -197,3 +197,14 @@ func TestRouteOnceFailedReturnLeavesAnsweredBriefsAlone(t *testing.T) {
 		t.Fatalf("returned = %v, want only F1; answered briefs were reclassified as returned", returned)
 	}
 }
+
+func TestInboxAskCarriesTheRoutedMarker(t *testing.T) {
+	since := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	raw, err := json.Marshal(inboxAsk{ID: "F1", Routed: &flow.RoutedAsk{HandoffID: "rh-1", Router: "owners", Since: since}})
+	if err != nil || !strings.Contains(string(raw), `"routed":{"handoff_id":"rh-1","router":"owners","since":"2026-01-02T03:04:05Z"}`) {
+		t.Fatalf("inbox ask = %s, %v", raw, err)
+	}
+	if raw, _ := json.Marshal(inboxAsk{ID: "F2"}); strings.Contains(string(raw), "routed") {
+		t.Fatalf("an unrouted ask carries a routed marker: %s", raw)
+	}
+}
