@@ -11,6 +11,9 @@
     "max_missing_facts": 10,
     "max_missing_fact_runes": 200,
     "max_integrity_bytes": 16384,
+    "max_questions": 10,
+    "max_question_runes": 1000,
+    "max_question_key_runes": 200,
     "deadline_seconds": 120
   },
   "asks": [

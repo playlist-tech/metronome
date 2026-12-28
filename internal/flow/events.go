@@ -417,6 +417,7 @@ type approvalWithdrawn struct {
 }
 
 func (s *State) Apply(e Event) error {
+	s.dropAdvisorIndexes()
 	if err := s.apply(e); err != nil {
 		return fmt.Errorf("apply %s %s: %w", e.Type, e.ID, err)
 	}

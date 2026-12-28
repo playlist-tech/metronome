@@ -4,6 +4,14 @@
       "flag_id": "F9",
       "token": "v1.7dab2d3fcec6610709496f724810add2",
       "choice": "approve",
+      "missing_facts": ["release date of the export consumer"],
+      "questions": [
+        {
+          "owner": "data-platform",
+          "question": "Does the nightly export need to keep running while the slice ships?",
+          "blocker": "export-cutover"
+        }
+      ],
       "confidence": "high",
       "reason": "The single slice covers the item and names its repository and approver.",
       "integrity": "{\"advisor\":\"example-advisor\",\"inputs\":[\"item\",\"proposal\"]}"
@@ -20,6 +28,12 @@
       "token": "v1.7a0d70ada3792d30b5df4850d30ab24b",
       "abstain": true,
       "missing_facts": ["expected row count"],
+      "questions": [
+        {
+          "owner": "analytics",
+          "question": "How many rows does the nightly export hold today?"
+        }
+      ],
       "confidence": "low",
       "reason": "The criteria are cut short and do not say how much data the export holds."
     }

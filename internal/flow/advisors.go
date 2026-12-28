@@ -183,6 +183,9 @@ type advisorMark struct {
 	at         time.Time
 	deliveries map[string]int
 	finished   bool
+	// dispatched is the token the ask was last dispatched at and not advanced since: offered again at that token,
+	// the ask is a retry of the same delivery.
+	dispatched string
 }
 
 func (s *State) applyAdvisor(ev Event, ws *Workstream, ref loopRef) error {
@@ -246,7 +249,7 @@ func (s *State) applyAdvisorAdvanced(e Event) error {
 		mark := marks[ask.FlagID]
 		switch e.Type {
 		case EvAdvisorDispatched:
-			mark.finished = false
+			mark.finished, mark.dispatched = false, ask.Token
 		case EvAdvisorFinished:
 			mark.finished = true
 		default:
@@ -254,7 +257,7 @@ func (s *State) applyAdvisorAdvanced(e Event) error {
 				mark.deliveries = map[string]int{}
 			}
 			mark.deliveries[ask.Token]++
-			mark.token, mark.at, mark.finished = ask.Token, e.At, true
+			mark.token, mark.at, mark.finished, mark.dispatched = ask.Token, e.At, true, ""
 		}
 		marks[ask.FlagID] = mark
 	}
@@ -357,7 +360,9 @@ func (s *State) currentAdvisor(ctx context.Context, workstream, name string) (*S
 		return nil, fail(CodeConflict, "advisor %s is paused", name)
 	}
 	if rev, ok := ctx.Value(loopRevisionKey{}).(loopRevision); ok && (rev.workstream != workstream || rev.name != name || rev.seq != stored.Revision) {
-		return nil, fail(CodeConflict, "advisor definition is no longer current")
+		// The loop host reads this reason to leave the round's asks unadvanced, so the advisor's current definition is
+		// offered them.
+		return nil, failReason(CodeConflict, ReasonAdvisorReconfigured, "advisor definition is no longer current")
 	}
 	return stored, nil
 }
@@ -462,6 +467,7 @@ type AdvisorAsk struct {
 	Token             string           `json:"token"`
 	Delivery          int              `json:"delivery"`
 	Recheck           bool             `json:"recheck,omitempty"`
+	Retry             bool             `json:"retry,omitempty"`
 	Kind              AskType          `json:"kind"`
 	Subject           Subject          `json:"subject"`
 	ItemID            string           `json:"item_id"`
@@ -494,6 +500,9 @@ type AdvisorReplyLimits struct {
 	MaxMissingFacts     int `json:"max_missing_facts"`
 	MaxMissingFactRunes int `json:"max_missing_fact_runes"`
 	MaxIntegrityBytes   int `json:"max_integrity_bytes"`
+	MaxQuestions        int `json:"max_questions"`
+	MaxQuestionRunes    int `json:"max_question_runes"`
+	MaxQuestionKeyRunes int `json:"max_question_key_runes"`
 	DeadlineSeconds     int `json:"deadline_seconds"`
 }
 
@@ -847,6 +856,7 @@ type advisorIndex struct {
 }
 
 func (s *State) advisorIndex(workstream string) *advisorIndex {
+	advisorIndexBuilds.Add(1)
 	idx := &advisorIndex{dependsOn: map[string][]string{}, dependents: map[string][]string{}, answered: map[string][]advisorAnswered{}}
 	var ids []string
 	for _, it := range s.Items {
@@ -1194,7 +1204,7 @@ func (s *State) advisorAsk(idx *advisorIndex, workstream string, f *Flag, now ti
 // of the basis basisMovedSince checks that the entry does not carry for a slice ask (its criteria revision is the
 // slice's) or for any ask (the plan-change marker).
 func advisorToken(ask AdvisorAsk, it *Item) string {
-	ask.Token, ask.Delivery, ask.Recheck, ask.ProposalAt = "", 0, false, time.Time{}
+	ask.Token, ask.Delivery, ask.Recheck, ask.Retry, ask.ProposalAt = "", 0, false, false, time.Time{}
 	data, _ := json.Marshal(ask)
 	h := sha256.New()
 	h.Write(data)
@@ -1229,6 +1239,7 @@ func (e *Engine) AdvisorBatch(ctx context.Context, actor, workstream, name strin
 	batch := AdvisorBatch{SchemaVersion: AdvisorSchemaVersion, Workstream: workstream, Advisor: name, AsOf: now.UTC(), Asks: []AdvisorAsk{},
 		Limits: AdvisorReplyLimits{MaxReplyBytes: MaxAdvisorReplyBytes, MaxReasonRunes: MaxRecommendationReasonRunes, MaxAnswerRunes: MaxRecommendationAnswerRunes,
 			MaxMissingFacts: MaxRecommendationMissingFacts, MaxMissingFactRunes: MaxRecommendationMissingFactRunes, MaxIntegrityBytes: MaxRecommendationIntegrityBytes,
+			MaxQuestions: MaxRecommendationQuestions, MaxQuestionRunes: MaxRecommendationQuestionRunes, MaxQuestionKeyRunes: MaxRecommendationQuestionKeyRunes,
 			DeadlineSeconds: int(stored.TimeoutDuration() / time.Second)}}
 	if len(e.events) > 0 {
 		batch.AsOfSeq = e.events[len(e.events)-1].Seq
@@ -1270,6 +1281,7 @@ func (e *Engine) AdvisorBatch(ctx context.Context, actor, workstream, name strin
 			}
 			ask.Recheck = true
 		}
+		ask.Retry = marked && !ask.Recheck && mark.dispatched == ask.Token
 		if ask.ProposalSeq > 0 {
 			ask.ProposalAt = e.eventTime(ask.ProposalSeq)
 		}
@@ -1295,9 +1307,12 @@ func (e *Engine) eventTime(seq int64) time.Time {
 }
 
 // AdvanceAdvisor records that an advisor run was handed these asks at these tokens, so an unchanged ask is not
-// offered again until its recheck interval passes.
-func (e *Engine) AdvanceAdvisor(ctx context.Context, actor, workstream, name string, asks []AdvisorDelivered) (Result, error) {
-	return e.recordAdvisorAsks(ctx, actor, workstream, name, asks, EvAdvisorAdvanced)
+// offered again until its recheck interval passes. advisorRevision, when not zero, is the advisor's
+// StoredAdvisor.CursorRevision when the batch was read: if the advisor has been reconfigured since, nothing is recorded
+// and the refusal carries ReasonAdvisorReconfigured, so the asks stay offered to the advisor's current definition
+// instead of being marked handed over to one that never saw them.
+func (e *Engine) AdvanceAdvisor(ctx context.Context, actor, workstream, name string, advisorRevision int64, asks []AdvisorDelivered) (Result, error) {
+	return e.recordAdvisorAsksAt(ctx, actor, workstream, name, advisorRevision, asks, EvAdvisorAdvanced)
 }
 
 // DispatchAdvisor records that the host is handing these asks to a command run that has not finished yet. It does not
@@ -1313,11 +1328,19 @@ func (e *Engine) FinishAdvisor(ctx context.Context, actor, workstream, name stri
 }
 
 func (e *Engine) recordAdvisorAsks(ctx context.Context, actor, workstream, name string, asks []AdvisorDelivered, eventType string) (Result, error) {
+	return e.recordAdvisorAsksAt(ctx, actor, workstream, name, 0, asks, eventType)
+}
+
+func (e *Engine) recordAdvisorAsksAt(ctx context.Context, actor, workstream, name string, advisorRevision int64, asks []AdvisorDelivered, eventType string) (Result, error) {
 	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
 		return Result{}, fail(CodeForbidden, "a run token cannot advance an advisor")
 	}
+	if advisorRevision < 0 {
+		return Result{}, fail(CodeInvalid, "advisor_revision must not be negative")
+	}
 	return e.execute(ctx, actor, "", func(d *decider) error {
-		if _, err := d.s.currentAdvisor(ctx, workstream, name); err != nil {
+		stored, err := d.s.currentAdvisor(ctx, workstream, name)
+		if err != nil {
 			return err
 		}
 		if actor == "" || !canContribute(d.s, d.cfg, d.s.Workstreams[workstream], actor) {
@@ -1340,6 +1363,9 @@ func (e *Engine) recordAdvisorAsks(ctx context.Context, actor, workstream, name 
 			}
 			seen[ask.FlagID] = true
 		}
+		if advisorRevision != 0 && advisorRevision != stored.CursorRevision {
+			return failReason(CodeConflict, ReasonAdvisorReconfigured, "advisor %s was reconfigured after its batch was read; its asks stay offered to the current definition", name)
+		}
 		d.emit(eventType, advisorAdvanced{Workstream: workstream, Name: name, Asks: asks})
 		return nil
 	})
@@ -1348,19 +1374,20 @@ func (e *Engine) recordAdvisorAsks(ctx context.Context, actor, workstream, name 
 // AdvisorReply is the recommendation an advisor command printed for one ask, after the host has checked that the
 // ask was in the batch it handed that run.
 type AdvisorReply struct {
-	FlagID       string   `json:"flag_id"`
-	Token        string   `json:"token"`
-	Choice       string   `json:"choice,omitempty"`
-	Answer       string   `json:"answer,omitempty"`
-	Abstain      bool     `json:"abstain,omitempty"`
-	MissingFacts []string `json:"missing_facts,omitempty"`
-	Confidence   string   `json:"confidence,omitempty"`
-	Reason       string   `json:"reason"`
-	Integrity    string   `json:"integrity,omitempty"`
+	FlagID       string          `json:"flag_id"`
+	Token        string          `json:"token"`
+	Choice       string          `json:"choice,omitempty"`
+	Answer       string          `json:"answer,omitempty"`
+	Abstain      bool            `json:"abstain,omitempty"`
+	MissingFacts []string        `json:"missing_facts,omitempty"`
+	Questions    []OwnerQuestion `json:"questions,omitempty"`
+	Confidence   string          `json:"confidence,omitempty"`
+	Reason       string          `json:"reason"`
+	Integrity    string          `json:"integrity,omitempty"`
 }
 
 // Check validates a reply's own shape, the checks that need no state, so a bad entry can be dropped without
-// dropping its siblings.
+// dropping its siblings. A malformed question is not checked here: it is dropped on its own, keeping the reply.
 func (r AdvisorReply) Check() error {
 	if r.FlagID == "" || r.Token == "" || len(r.Token) > MaxAdvisorTokenBytes {
 		return fail(CodeInvalid, "an advisor reply names its ask and echoes its token")
@@ -1372,7 +1399,8 @@ func (r AdvisorReply) Check() error {
 }
 
 func (r AdvisorReply) request(advisor string) RecommendationRequest {
-	return RecommendationRequest{Choice: r.Choice, Answer: r.Answer, Abstain: r.Abstain, MissingFacts: slices.Clone(r.MissingFacts), Reason: r.Reason,
+	return RecommendationRequest{Choice: r.Choice, Answer: r.Answer, Abstain: r.Abstain, MissingFacts: slices.Clone(r.MissingFacts),
+		Questions: slices.Clone(r.Questions), Reason: r.Reason,
 		ConfidenceLevel: r.Confidence, Advisor: advisor, Integrity: r.Integrity}
 }
 
@@ -1387,19 +1415,38 @@ func AdvisorRequestID(workstream, name string, cursorRevision int64, flagID, tok
 	return "advisor-" + hex.EncodeToString(sum[:16])
 }
 
+// AdvisorAttach is what the host posts to attach one reply: the reply the advisor printed, and the host's own record
+// of the run it came from. AdvisorRevision is the advisor's StoredAdvisor.CursorRevision when the batch was read,
+// Delivery the ask's delivery number in that batch, and Resend is RecommendationRetry for a run over the same inputs
+// as an earlier run of that delivery, RecommendationRecheck for a recheck, or empty for a first run. QuestionsDropped
+// counts the reply's questions the host dropped before attaching.
+type AdvisorAttach struct {
+	AdvisorReply
+	AdvisorRevision  int64  `json:"advisor_revision"`
+	Delivery         int    `json:"delivery,omitempty"`
+	Resend           string `json:"resend,omitempty"`
+	QuestionsDropped int    `json:"questions_dropped,omitempty"`
+}
+
 // AttachAdvisorRecommendation attaches a stored advisor's reply as the advisor's registered actor. The echoed token
-// must still be the ask's current token, so a reply prepared before the owner, criteria, proposal, choices or
-// context changed is refused as stale, and a reply for an ask decided meanwhile is refused.
-func (e *Engine) AttachAdvisorRecommendation(ctx context.Context, actor, requestID, workstream, name string, reply AdvisorReply) (Result, error) {
+// must still be the ask's current token, and the advisor's definition the one the batch was read under, so a reply
+// prepared before the owner, criteria, proposal, choices, context, rules, recorded waits or the advisor's
+// configuration changed is refused as stale, and a reply for an ask decided meanwhile is refused.
+func (e *Engine) AttachAdvisorRecommendation(ctx context.Context, actor, requestID, workstream, name string, attach AdvisorAttach) (Result, error) {
 	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
 		return Result{}, fail(CodeForbidden, "a run token cannot attach a recommendation; %s", recommenderRoles)
 	}
+	reply := attach.AdvisorReply
 	if err := reply.Check(); err != nil {
 		return Result{}, err
 	}
+	if attach.Delivery < 0 || attach.QuestionsDropped < 0 || (attach.Resend != "" && attach.Resend != RecommendationRetry && attach.Resend != RecommendationRecheck) {
+		return Result{}, fail(CodeInvalid, "delivery and questions_dropped must not be negative and resend must be empty, %s or %s", RecommendationRetry, RecommendationRecheck)
+	}
 	var req RecommendationRequest
 	res, err := e.execute(ctx, actor, requestID, func(d *decider) error {
-		if _, err := d.s.currentAdvisor(ctx, workstream, name); err != nil {
+		stored, err := d.s.currentAdvisor(ctx, workstream, name)
+		if err != nil {
 			return err
 		}
 		f := d.s.Flags[reply.FlagID]
@@ -1415,13 +1462,18 @@ func (e *Engine) AttachAdvisorRecommendation(ctx context.Context, actor, request
 		if !d.s.advisorEligible(workstream, f, d.now) {
 			return fail(CodeConflict, "ask %s is no longer open for advice", f.ID)
 		}
-		if token := d.s.advisorAsk(d.s.advisorIndex(workstream), workstream, f, d.now).Token; token != reply.Token {
+		token := d.s.askToken(workstream, f, d.now)
+		if token != reply.Token {
 			return fail(CodeConflict, "ask %s changed after the advisor was handed it; the reply is stale", f.ID)
+		}
+		if attach.AdvisorRevision != stored.CursorRevision {
+			return failReason(CodeConflict, ReasonAdvisorReconfigured, "advisor %s was reconfigured after it was handed ask %s; the reply is stale", name, f.ID)
 		}
 		req = reply.request(name)
 		req.Owner = f.Owner
 		req.CriteriaRevision, req.ProposalRevision, _ = d.s.recommendationRevisions(f)
-		return d.attachRecommendation(f.ID, req)
+		return d.attachRecommendation(f.ID, req, recommendationProvenance{AskToken: token, Delivery: attach.Delivery, Resend: attach.Resend,
+			QuestionsDropped: attach.QuestionsDropped})
 	})
 	return checkConditionReplay(res, err, actor, requestID, []string{EvRecommendationAttached}, func(payload recommendationAttached) bool {
 		return payload.FlagID == reply.FlagID && payload.Advisor == name && payload.Choice == reply.Choice && payload.Answer == reply.Answer &&

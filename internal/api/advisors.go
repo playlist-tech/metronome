@@ -43,7 +43,7 @@ func registerAdvisorLoop(mux *routeMux, eng *flow.Engine) {
 		writeJSON(w, http.StatusOK, batch)
 	}))
 	mux.HandleFunc("POST "+path+"/advance", local(command(func(r *http.Request, c call, req AdvisorAdvanceRequest) (flow.Result, error) {
-		return eng.AdvanceAdvisor(r.Context(), c.actor, r.PathValue("name"), r.PathValue("advisor"), req.Asks)
+		return eng.AdvanceAdvisor(r.Context(), c.actor, r.PathValue("name"), r.PathValue("advisor"), req.AdvisorRevision, req.Asks)
 	})))
 	mux.HandleFunc("POST "+path+"/dispatched", local(command(func(r *http.Request, c call, req AdvisorAdvanceRequest) (flow.Result, error) {
 		return eng.DispatchAdvisor(r.Context(), c.actor, r.PathValue("name"), r.PathValue("advisor"), req.Asks)
@@ -51,7 +51,7 @@ func registerAdvisorLoop(mux *routeMux, eng *flow.Engine) {
 	mux.HandleFunc("POST "+path+"/finished", local(command(func(r *http.Request, c call, req AdvisorAdvanceRequest) (flow.Result, error) {
 		return eng.FinishAdvisor(r.Context(), c.actor, r.PathValue("name"), r.PathValue("advisor"), req.Asks)
 	})))
-	mux.HandleFunc("POST "+path+"/attach", local(command(func(r *http.Request, c call, req flow.AdvisorReply) (flow.Result, error) {
+	mux.HandleFunc("POST "+path+"/attach", local(command(func(r *http.Request, c call, req flow.AdvisorAttach) (flow.Result, error) {
 		return eng.AttachAdvisorRecommendation(r.Context(), c.actor, c.requestID, r.PathValue("name"), r.PathValue("advisor"), req)
 	})))
 }

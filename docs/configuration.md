@@ -1803,7 +1803,8 @@ Over HTTP, post the same fields to `POST /v1/flags/{id}/recommendation`:
 | `choice` | one of the choices the ask offers |
 | `answer` | a free-text answer, for an ask that offers no fixed choices |
 | `abstain` | `true` to recommend nothing |
-| `missing_facts` | with `abstain` only: up to 10 short facts the advisor lacked |
+| `missing_facts` | optional, with a choice, an answer or an abstention: up to 10 short facts the advisor lacked |
+| `questions` | optional: up to 10 questions for another owner, each `{"owner": HINT, "question": TEXT, "blocker": KEY}` with `blocker` optional; `owner` is an opaque hint Metronome stores and does not resolve |
 | `reason` | required: why |
 | `confidence` | optional, from 0 to 1 |
 | `confidence_level` | optional, `high`, `medium` or `low`; a stored advisor's `confidence` lands here |
@@ -1826,13 +1827,21 @@ the ask's current one, a choice the ask does not offer, an actor without a role 
 that breaks the limits: `reason` and `answer` at most 2000 characters, `advisor` at most 200, `run_ref` at most 500,
 each missing fact at most 200, `integrity` at most 16384 bytes, no control characters other than newline and tab
 (and carriage return in `integrity`), `advisor` and `run_ref` on one line, and nothing that holds a run credential.
+A question is held to the same text rules, with `owner` and `blocker` on one line and at most 200 characters and
+`question` at most 1000; a question that breaks them, and any past the tenth, is dropped and counted in the stored
+recommendation's `questions_dropped`, and the recommendation is attached without it.
 
 ### Current and stale recommendations
 
 An ask has at most one current recommendation. A newer attach replaces it, and the `recommendation_attached` event
 names the one it `replaces`. The current recommendation goes stale, and stays stale, when the ask's owner changes,
 the criteria of its item or slice are revised, the item's plan changes, or a plan or amend approval ask's plan
-revision moves on. A stale or replaced recommendation is displayed nowhere, records no render receipt and stays in
+revision moves on. Each recommendation also stores the ask's revision token at attach (`ask_token`, the token a
+[stored advisor](#stored-advisors) batch carries), and goes stale whenever the ask's current token differs: an owner
+change even away and back, a change to the ask's allowed choices, to any of the evidence in its context, to the
+shared rules that apply to it, or a recorded wait on its item or slice starting or expiring. This is checked when
+the current recommendation is read and when the ask is resolved, so a wait recorded after the attach leaves the
+recommendation out of the display and out of the resolution's link. A stale or replaced recommendation is displayed nowhere, records no render receipt and stays in
 the event log; attach a new one against the current owner and revision.
 
 ### Displaying a recommendation
@@ -2035,14 +2044,17 @@ content. Its stderr is discarded.
 **Input.** One JSON object on stdin (schema version 1; [example](../internal/flow/testdata/advisor/batch.json)):
 `schema_version`, `workstream`, `advisor`, `as_of`, `as_of_seq`, `limits` (the bounds the host enforces on the
 reply: `max_reply_bytes`, `max_reason_runes`, `max_answer_runes`, `max_missing_facts`, `max_missing_fact_runes`,
-`max_integrity_bytes`, `deadline_seconds`) and `asks`. Schema version 1 is the first released format; the
+`max_integrity_bytes`, `max_questions`, `max_question_runes`, `max_question_key_runes`, `deadline_seconds`) and
+`asks`. Schema version 1 is the first released format; the
 `proposal_kind`, `slice_wait`, related `ref` and `reason` fields are part of it, as it was not released without them.
 A later field that an existing reader can ignore is added as optional within the same version; `schema_version`
 changes only when a field is removed or changes meaning. Each ask has:
 
 - `flag_id`, `kind` (the ask type), `subject`, `item_id`, `slice_id` for a slice ask, and `question`;
 - `token`, an opaque revision token the reply must echo, and `delivery`, which counts how many times this token was
-  handed over (`recheck` is `true` when it was handed over again only because `recheck` elapsed);
+  handed over (`recheck` is `true` when it was handed over again only because `recheck` elapsed, and `retry` is
+  `true`, with the same `delivery`, when an earlier run was handed the ask at this token and it was not advanced, so
+  the same inputs are run again);
 - `choices`, the fixed choices the host would accept for the ask at that moment, each with an `id` and a `label`,
   and an empty list for a free-text ask; the field is always present, so a missing field means an unknown format;
 - `owner`, a pseudonymous, stable id (`o_` and 24 hex digits of an unkeyed SHA-256 digest of the workstream and the
@@ -2104,7 +2116,8 @@ changes only when a field is removed or changes meaning. Each ask has:
 **Output.** Exactly one JSON object `{"recommendations":[...]}` on stdout, at most 1 MiB
 ([example](../internal/flow/testdata/advisor/reply.json)). Each entry has `flag_id`, the echoed `token`, exactly
 one of `choice` (an `id` from the ask's `choices`), `answer` (free text, for an ask with no choices) or
-`abstain: true`, a `reason`, and optionally `missing_facts` (with an abstention), `confidence` (`high`, `medium` or
+`abstain: true`, a `reason`, and optionally `missing_facts` (with any of the three), `questions` for another owner
+(each with an opaque `owner` hint, the `question` and an optional `blocker` key), `confidence` (`high`, `medium` or
 `low`, stored as `confidence_level`) and an `integrity` document of at most 16 KiB that the host stores and never parses. The limits are those of
 [attaching a recommendation](#attaching-a-recommendation). Leave out an ask the command cannot handle, including one
 whose choices it cannot express; never turn prose into a choice.
@@ -2112,17 +2125,30 @@ whose choices it cannot express; never turn prose into a choice.
 **What the host accepts.** A reply that is not that one object, that exceeds 1 MiB, or from a run that failed or
 timed out is refused whole, and the run's asks are offered again. Inside a valid reply, an entry that is malformed,
 carries a field other than those above, names an ask that was not in that run's batch, echoes a token other than the
-one handed over, or repeats an ask (both entries for that ask) is dropped and counted, without dropping its siblings.
+one handed over, or repeats an ask (both entries for that ask) is dropped and counted, without dropping its siblings:
+a second reply for an ask is refused, and the output's replies for its other asks are kept. A question that is
+malformed (an unknown field, an empty `owner` or `question`, a multi-line `owner` or `blocker`, text over its limit)
+or past the tenth is dropped and counted as a dropped question, and its entry is kept.
 The host attaches each remaining entry itself, as the registered command's `actor`, through the attach path above,
 after checking that the advisor is current and not paused, that the ask is in the advisor's own workstream and still
-open, and that the echoed token is still the ask's current token. A reply prepared before the owner, criteria,
-proposal, choices or context changed is refused as stale, and one for an ask decided meanwhile is refused; both are
-counted as refused. An attach the server fails or cannot take (`internal` or `unavailable`), like one that never
+open, that the echoed token is still the ask's current token, and that the advisor's definition is the one the batch
+was read under. A reply prepared before the owner (even away and back), criteria, proposal, choices, context, shared
+rules or a recorded wait changed, or before the advisor was reconfigured (`metronome advisor set`), is refused as
+stale, and one for an ask decided meanwhile is refused; both are counted as refused. A reply refused because the
+advisor was reconfigured is not advanced, so the reconfigured advisor is offered its ask in a later round, whether or
+not `recheck` is set. The host posts each advance with the advisor revision its batch was read under, and the server
+refuses an advance from before a reconfigure with the same reason and records nothing, so the run's other asks are
+offered to the new definition as well instead of being marked handed over to one that never saw them. The host sends the number of questions it dropped from each reply as
+`questions_dropped` on the attach, so the stored recommendation's `questions_dropped` counts them as well as any the
+server drops. An attach the server fails or cannot take (`internal` or `unavailable`), like one that never
 reaches it, fails the round and leaves the run's asks to be offered again. The host stamps the recommendation's time
 itself. Each delivery attaches under its own request ID, derived from the advisor and its revision, the ask, the
 token and the delivery count, so a retried or duplicated delivery replays the first attach instead of recording a
-second recommendation, and the re-offer after the advisor changes attaches anew. After attaching, the host records
-the asks it handed over (`advisor_advanced`) so an unchanged ask is not offered again.
+second recommendation, and the re-offer after the advisor changes attaches anew. The host records on each attach the
+`delivery` it answers and, in `resend`, whether its run was a `retry` (the same delivery run again: a split or
+lone-ask rerun within the round, or an ask the batch marks `retry`) or a `recheck` (the next delivery of an unchanged
+ask, whose reply replaces the current recommendation); a first run records no `resend`. After attaching, the host
+records the asks it handed over (`advisor_advanced`) so an unchanged ask is not offered again.
 When a run of several asks fails or prints a reply refused whole, the host runs each half of its asks on
 its own, splitting further every half that fails, so asks that fail the command are each isolated even when they
 sit in both halves. A run that times out is not split or retried: a hung command or backend would time out every
@@ -2138,7 +2164,8 @@ restarting is never treated as its ask's failure: that ask is neither retried no
 the loop next starts. A split of a failed run of n asks costs at most about 2·log2(n) more runs, plus one retry,
 when it isolates one ask, about that many again for each further failing ask, and up to 2·(n-1) when every run
 fails; each run has its own `timeout`, and a round spends at most one `timeout` per chunk on a hang.
-Each round's loop health summary counts asks attached, refused, dropped, omitted, timed out and skipped. An empty
+Each round's loop health summary counts asks attached, refused, dropped, questions dropped, omitted, timed out and
+skipped, and adds "N re-offered after a reconfigure" when the advisor was reconfigured during the round. An empty
 round, including the one the previous round's own writes wake, reports "no asks to advise" with the latest summary
 of a round that had asks, so those counts stay visible.
 

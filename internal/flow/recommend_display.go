@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -22,8 +23,14 @@ type AdvisoryRecommendation struct {
 }
 
 // ShownRecommendation returns the advisory recommendation to display on an open ask, or nil when the ask's
-// workstream does not set recommendation.mode to show or the ask has no current recommendation.
+// workstream does not set recommendation.mode to show or the ask has no current recommendation. Like
+// CurrentRecommendation, it judges the ask at the read's time (readNow).
 func (s *State) ShownRecommendation(f *Flag) *AdvisoryRecommendation {
+	return s.shownRecommendation(f, s.readNow())
+}
+
+// shownRecommendation is ShownRecommendation judged at now.
+func (s *State) shownRecommendation(f *Flag, now time.Time) *AdvisoryRecommendation {
 	if f == nil || f.Closed {
 		return nil
 	}
@@ -32,7 +39,7 @@ func (s *State) ShownRecommendation(f *Flag) *AdvisoryRecommendation {
 	if ws == nil || ws.RecommendationSettings().Mode != RecommendationShow {
 		return nil
 	}
-	rec := s.currentRecommendation(f)
+	rec := s.currentRecommendation(f, now)
 	if rec == nil {
 		return nil
 	}
@@ -60,7 +67,11 @@ func (r AdvisoryRecommendation) advisoryText() string {
 	if r.Choice == "" {
 		suggestion = fmt.Sprintf("answer %q", r.Answer)
 	}
-	return fmt.Sprintf("Advisory recommendation from %s (not a decision): %s. Reason: %s", source, suggestion, r.Reason)
+	text := fmt.Sprintf("Advisory recommendation from %s (not a decision): %s. Reason: %s", source, suggestion, r.Reason)
+	if len(r.MissingFacts) > 0 {
+		text += sentenceEnd(r.Reason) + " Missing facts: " + strings.Join(r.MissingFacts, "; ")
+	}
+	return text
 }
 
 // sentenceEnd returns the period that closes text before another sentence follows it, or nothing when text,

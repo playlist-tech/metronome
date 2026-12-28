@@ -31,10 +31,17 @@ const (
 	CodeNoWork          ErrorCode = "no_work"
 )
 
+// Error is a refused command. Reason, when set, is a stable ReasonXxx value a caller can act on where Code alone does
+// not tell refusals apart.
 type Error struct {
 	Code    ErrorCode `json:"code"`
 	Message string    `json:"message"`
+	Reason  string    `json:"reason,omitempty"`
 }
+
+// ReasonAdvisorReconfigured marks an attach refused because the advisor's definition changed after the batch was
+// read, so the ask is offered to the changed advisor rather than advanced.
+const ReasonAdvisorReconfigured = "advisor_reconfigured"
 
 func (e *Error) Error() string { return string(e.Code) + ": " + e.Message }
 
@@ -42,8 +49,20 @@ func fail(code ErrorCode, format string, args ...any) error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
+func failReason(code ErrorCode, reason, format string, args ...any) error {
+	return &Error{Code: code, Message: fmt.Sprintf(format, args...), Reason: reason}
+}
+
 func errUnknown(kind, id string) error {
 	return fail(CodeNotFound, "unknown %s %q", kind, id)
+}
+
+func ReasonOf(err error) string {
+	var fe *Error
+	if errors.As(err, &fe) {
+		return fe.Reason
+	}
+	return ""
 }
 
 func CodeOf(err error) ErrorCode {
@@ -170,15 +189,26 @@ func (e *Engine) record(ev Event) {
 	e.events = append(e.events, ev)
 }
 
+// readTime is the time a read judges asks at: the engine's clock when the read begins, or, for an engine built
+// without one, the time of the last recorded event.
+func (e *Engine) readTime() time.Time {
+	if e.clock == nil {
+		return e.state.lastEvent.At
+	}
+	return e.clock()
+}
+
 func (e *Engine) View(fn func(s *State)) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	defer e.state.holdRead(e.readTime())()
 	fn(e.state)
 }
 
 func (e *Engine) ViewSeq(fn func(seq int64, lastEventID string, s *State)) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	defer e.state.holdRead(e.readTime())()
 	if len(e.events) == 0 {
 		fn(0, "", e.state)
 		return
@@ -500,7 +530,7 @@ func (e *Engine) executeScoped(ctx context.Context, actor, requestID, management
 	if managementWS != "" {
 		d := e.newDecider(now, actor, requestID)
 		d.holdRelease = ctx.Value(instanceConfigKey{}) == true
-		if err := fn(d); err != nil {
+		if err := d.decide(fn); err != nil {
 			return Result{}, err
 		}
 		return e.commitThenAutoStart(ctx, d)
@@ -516,7 +546,7 @@ func (e *Engine) executeScoped(ctx context.Context, actor, requestID, management
 	d.runGrant = grant
 	d.holdRelease = ctx.Value(instanceConfigKey{}) == true
 	d.response = recommendationResponseFrom(ctx)
-	if err := fn(d); err != nil {
+	if err := d.decide(fn); err != nil {
 		if d.invalidPlan != nil {
 			return e.commitInvalidPlan(ctx, d, err)
 		}
@@ -633,6 +663,12 @@ func (e *Engine) projectAppend(stored []Event) error {
 		e.changed = make(chan struct{})
 	}
 	return nil
+}
+
+// decide runs fn, judging every ask at the decider's now and reusing each workstream's advisor index while it runs.
+func (d *decider) decide(fn func(d *decider) error) error {
+	defer d.s.holdRead(d.now)()
+	return fn(d)
 }
 
 func (e *Engine) newDecider(now time.Time, actor, requestID string) *decider {

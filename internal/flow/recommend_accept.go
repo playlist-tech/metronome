@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // AcceptRecommendation settles an open ask with its current recommendation unchanged, as the owner's own
@@ -76,7 +77,7 @@ func (e *Engine) acceptanceCommand(ctx context.Context, actor, requestID, flagID
 	if err := e.checkPermission(permission, actor); err != nil {
 		return nil, err
 	}
-	if err := s.acceptRefusal(f, actor, expected); err != nil {
+	if err := s.acceptRefusal(f, actor, expected, e.clock()); err != nil {
 		return nil, err
 	}
 	choice, answer, reason, owner := rec.Choice, rec.Answer, rec.Reason, f.Owner
@@ -106,7 +107,7 @@ func (e *Engine) acceptanceCommand(ctx context.Context, actor, requestID, flagID
 }
 
 // acceptRefusal reports why actor cannot settle ask f by accepting its current recommendation in one action.
-func (s *State) acceptRefusal(f *Flag, actor, expected string) error {
+func (s *State) acceptRefusal(f *Flag, actor, expected string, now time.Time) error {
 	if f.Closed {
 		return fail(CodeConflict, "ask %s is already closed (%s); there is no recommendation to accept", f.ID, f.Outcome)
 	}
@@ -125,8 +126,8 @@ func (s *State) acceptRefusal(f *Flag, actor, expected string) error {
 	if expected != "" && rec.ID != expected {
 		return fail(CodeConflict, "the recommendation on ask %s is %s, not %s; review the current recommendation before accepting it", f.ID, rec.ID, expected)
 	}
-	if s.recommendationStale(f, rec) {
-		return fail(CodeConflict, "recommendation %s is stale: the owner, the criteria or plan revision, or the allowed choices of ask %s changed since it was attached; answer the ask yourself or attach a new recommendation", rec.ID, f.ID)
+	if s.recommendationStale(f, rec, now) {
+		return fail(CodeConflict, "recommendation %s is stale: the owner, the criteria or plan revision, the allowed choices or the context of ask %s changed since it was attached; answer the ask yourself or attach a new recommendation", rec.ID, f.ID)
 	}
 	if rec.Abstain {
 		return fail(CodeConflict, "recommendation %s is an abstention, so there is nothing to accept; answer ask %s yourself", rec.ID, f.ID)

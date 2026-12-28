@@ -298,7 +298,7 @@ func TestBoardPageRefusesOneActionAccept(t *testing.T) {
 		"record mode": {func(b *recommendationBoard) { b.mode(flow.RecommendationRecord) }, "has recommendation.mode record, so ask"},
 		"a stale recommendation": {func(b *recommendationBoard) {
 			boardRequireResult(b.t)(b.eng.SetOwner(b.t.Context(), "pat", "", "I1", "sam"))
-		}, "is stale: the owner, the criteria or plan revision, or the allowed choices"},
+		}, "is stale: the owner, the criteria or plan revision, the allowed choices or the context of ask"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newRecommendationBoard(t, flow.RecommendationShow)

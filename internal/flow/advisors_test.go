@@ -79,7 +79,9 @@ func (h *harness) advisorBatch() flow.AdvisorBatch {
 
 func (h *harness) advanceAdvisor(batch flow.AdvisorBatch) {
 	h.t.Helper()
-	h.recordAdvisor(h.eng.AdvanceAdvisor, batch)
+	h.recordAdvisor(func(ctx context.Context, actor, workstream, name string, asks []flow.AdvisorDelivered) (flow.Result, error) {
+		return h.eng.AdvanceAdvisor(ctx, actor, workstream, name, 0, asks)
+	}, batch)
 }
 
 // recordAdvisor records batch's asks through one of the engine's advisor record calls: DispatchAdvisor,
@@ -111,7 +113,19 @@ func (h *harness) attachAdvice(ask flow.AdvisorAsk, edit func(*flow.AdvisorReply
 	if edit != nil {
 		edit(&reply)
 	}
-	return h.eng.AttachAdvisorRecommendation(ctx(), "operator", flow.AdvisorRequestID("default", "advice", h.storedAdvisor().CursorRevision, ask.FlagID, ask.Token, ask.Delivery), "default", "advice", reply)
+	revision := h.storedAdvisor().CursorRevision
+	return h.eng.AttachAdvisorRecommendation(ctx(), "operator", flow.AdvisorRequestID("default", "advice", revision, ask.FlagID, ask.Token, ask.Delivery), "default", "advice",
+		flow.AdvisorAttach{AdvisorReply: reply, AdvisorRevision: revision, Delivery: ask.Delivery, Resend: advisorResend(ask)})
+}
+
+func advisorResend(ask flow.AdvisorAsk) string {
+	switch {
+	case ask.Recheck:
+		return flow.RecommendationRecheck
+	case ask.Retry:
+		return flow.RecommendationRetry
+	}
+	return ""
 }
 
 func TestAdvisorManagement(t *testing.T) {
@@ -443,7 +457,7 @@ func TestAdvisorAttach(t *testing.T) {
 		h.questionAsk()
 		ask := h.advisorBatch().Asks[0]
 		h.ok(h.eng.CreateWorkstream(ctx(), "operator", "", "other", flow.PartialLimits{}))
-		_, err := h.eng.AttachAdvisorRecommendation(ctx(), "operator", "", "other", "advice", flow.AdvisorReply{FlagID: ask.FlagID, Token: ask.Token, Answer: "postgres", Reason: "r"})
+		_, err := h.eng.AttachAdvisorRecommendation(ctx(), "operator", "", "other", "advice", flow.AdvisorAttach{AdvisorReply: flow.AdvisorReply{FlagID: ask.FlagID, Token: ask.Token, Answer: "postgres", Reason: "r"}})
 		wantCode(t, err, flow.CodeNotFound)
 		h.ok(h.eng.PauseAdvisor(ctx(), "owner", "", "default", "advice"))
 		_, err = h.attachAdvice(ask, nil)
@@ -455,11 +469,14 @@ func TestAdvisorAttach(t *testing.T) {
 		h.questionAsk()
 		ask := h.advisorBatch().Asks[0]
 		for name, edit := range map[string]func(*flow.AdvisorReply){
-			"two kinds":         func(r *flow.AdvisorReply) { r.Abstain = true },
-			"no reason":         func(r *flow.AdvisorReply) { r.Reason = "" },
-			"bad confidence":    func(r *flow.AdvisorReply) { r.Confidence = "certain" },
-			"large integrity":   func(r *flow.AdvisorReply) { r.Integrity = strings.Repeat("x", flow.MaxRecommendationIntegrityBytes+1) },
-			"facts on a choice": func(r *flow.AdvisorReply) { r.MissingFacts = []string{"latency"} },
+			"two kinds":       func(r *flow.AdvisorReply) { r.Abstain = true },
+			"no reason":       func(r *flow.AdvisorReply) { r.Reason = "" },
+			"bad confidence":  func(r *flow.AdvisorReply) { r.Confidence = "certain" },
+			"large integrity": func(r *flow.AdvisorReply) { r.Integrity = strings.Repeat("x", flow.MaxRecommendationIntegrityBytes+1) },
+			"too many facts":  func(r *flow.AdvisorReply) { r.MissingFacts = make([]string, flow.MaxRecommendationMissingFacts+1) },
+			"long fact": func(r *flow.AdvisorReply) {
+				r.MissingFacts = []string{strings.Repeat("x", flow.MaxRecommendationMissingFactRunes+1)}
+			},
 		} {
 			if _, err := h.attachAdvice(ask, edit); flow.CodeOf(err) != flow.CodeInvalid {
 				t.Errorf("%s: %v", name, err)
@@ -586,15 +603,17 @@ func TestAdvisorAdvanceRefusals(t *testing.T) {
 	delivered := []flow.AdvisorDelivered{{FlagID: ask.FlagID, Token: ask.Token}}
 	for name, call := range map[string]func() (flow.Result, error){
 		"stranger": func() (flow.Result, error) {
-			return h.eng.AdvanceAdvisor(ctx(), "stranger", "default", "advice", delivered)
+			return h.eng.AdvanceAdvisor(ctx(), "stranger", "default", "advice", 0, delivered)
 		},
 		"unknown ask": func() (flow.Result, error) {
-			return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", []flow.AdvisorDelivered{{FlagID: "F99", Token: "v1.x"}})
+			return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", 0, []flow.AdvisorDelivered{{FlagID: "F99", Token: "v1.x"}})
 		},
 		"duplicate": func() (flow.Result, error) {
-			return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", append(delivered, delivered...))
+			return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", 0, append(delivered, delivered...))
 		},
-		"empty": func() (flow.Result, error) { return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", nil) },
+		"empty": func() (flow.Result, error) {
+			return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", 0, nil)
+		},
 		"stranger dispatch": func() (flow.Result, error) {
 			return h.eng.DispatchAdvisor(ctx(), "stranger", "default", "advice", delivered)
 		},
@@ -605,13 +624,39 @@ func TestAdvisorAdvanceRefusals(t *testing.T) {
 			return h.eng.FinishAdvisor(ctx(), "operator", "default", "advice", []flow.AdvisorDelivered{{FlagID: "F99", Token: "v1.x"}})
 		},
 		"stale definition": func() (flow.Result, error) {
-			return h.eng.AdvanceAdvisor(flow.WithLoopRevision(ctx(), "default", "advice", 1), "operator", "default", "advice", delivered)
+			return h.eng.AdvanceAdvisor(flow.WithLoopRevision(ctx(), "default", "advice", 1), "operator", "default", "advice", 0, delivered)
 		},
 	} {
 		before := h.eng.LastSeq()
 		if _, err := call(); err == nil || h.eng.LastSeq() != before {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	// An advance from a loop running a replaced definition, or for a batch read before the advisor was
+	// reconfigured, records nothing and names the reason, so the host leaves those asks offered.
+	revision := h.storedAdvisor().CursorRevision
+	model := map[string]string{"model": "large"}
+	h.ok(h.eng.SetAdvisor(ctx(), "owner", "", "default", "advice", flow.AdvisorPatch{SourcePatch: flow.SourcePatch{Params: &model}}))
+	for name, call := range map[string]func() (flow.Result, error){
+		"batch before the reconfigure": func() (flow.Result, error) {
+			return h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", revision, delivered)
+		},
+		"loop of the replaced definition": func() (flow.Result, error) {
+			return h.eng.AdvanceAdvisor(flow.WithLoopRevision(ctx(), "default", "advice", revision), "operator", "default", "advice", 0, delivered)
+		},
+	} {
+		before := h.eng.LastSeq()
+		_, err := call()
+		if flow.ReasonOf(err) != flow.ReasonAdvisorReconfigured || h.eng.LastSeq() != before {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if asks := h.advisorBatch().Asks; len(asks) != 1 || asks[0].FlagID != ask.FlagID {
+		t.Fatalf("the reconfigured advisor is not offered the ask: %v", batchFlags(h.advisorBatch()))
+	}
+	h.ok(h.eng.AdvanceAdvisor(ctx(), "operator", "default", "advice", h.storedAdvisor().CursorRevision, delivered))
+	if asks := h.advisorBatch().Asks; len(asks) != 0 {
+		t.Fatalf("an advance at the current revision left the ask offered: %v", batchFlags(h.advisorBatch()))
 	}
 }
 

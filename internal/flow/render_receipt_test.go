@@ -2,6 +2,7 @@ package flow_test
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -259,4 +260,62 @@ func TestResolutionRecordsWhetherTheCurrentRecommendationWasShown(t *testing.T) 
 			}
 		}
 	})
+}
+
+// A wait recorded after the attach changes the ask's token only while it is active. Once it lapses the attached
+// recommendation is current again and takes a receipt, though the event before the receipt fell inside the wait.
+// The live check judges the receipt at the command's clock; replay applies it without judging it again at any clock,
+// so the log loads and the recommendation replays as rendered.
+func TestRenderReceiptAfterALapsedWaitReplays(t *testing.T) {
+	h := newHarness(t, nil)
+	flag := h.questionAsk()
+	h.recommendMode(flow.RecommendationShow)
+	h.ok(h.eng.AttachRecommendation(ctx(), "operator", "", flag, h.recommendation(flag, answerOf("postgres"))))
+	waitSet := h.clock.Now()
+	h.ok(h.eng.SetIntentionalWait(ctx(), "pat", "", flow.Subject{Kind: flow.SubjectItem, ID: "I1"}, "waiting on the vendor", waitSet.Add(time.Hour)))
+	if _, err := h.renderReceipt(flag, flag+".r1", flow.RenderSurfaceBoard, "pat"); flow.CodeOf(err) != flow.CodeConflict {
+		t.Fatalf("a receipt during the wait: %v", err)
+	}
+	h.clock.advance(2 * time.Hour)
+	h.ok(h.renderReceipt(flag, flag+".r1", flow.RenderSurfaceBoard, "pat"))
+
+	events, err := h.store.Load(ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay := func(name string, events []flow.Event) {
+		t.Helper()
+		state := flow.NewState()
+		for _, event := range events {
+			if err := state.Apply(event); err != nil {
+				t.Fatalf("%s: replaying %s (seq %d): %v", name, event.Type, event.Seq, err)
+			}
+		}
+	}
+	replay("the recorded log", events)
+	// The same log with the receipt's time moved back inside the wait, where the live check refuses it, still
+	// replays: apply does not judge the recorded receipt at its event time or at the previous event's time.
+	retimed := slices.Clone(events)
+	found := false
+	for i := range retimed {
+		if retimed[i].Type == flow.EvRenderReceipt {
+			retimed[i].At, found = waitSet.Add(time.Minute), true
+		}
+	}
+	if !found {
+		t.Fatal("no render receipt was recorded")
+	}
+	replay("the log with the receipt inside the wait", retimed)
+
+	h.eng = h.reload()
+	if got := len(h.loggedEvents(flow.EvRenderReceipt)); got != 1 {
+		t.Fatalf("render receipts = %d", got)
+	}
+	if again := h.ok(h.renderReceipt(flag, flag+".r1", flow.RenderSurfaceBoard, "pat")); !again.Duplicate {
+		t.Fatalf("the replayed receipt was not kept: %+v", again)
+	}
+	h.ok(h.eng.ResolveFlag(ctx(), "pat", "", flag, "sqlite"))
+	if link := h.shownLink(flag); link.Recommendation != flag+".r1" || link.RecommendationShown == nil || !*link.RecommendationShown {
+		t.Fatalf("the replayed receipt did not mark the recommendation rendered: %+v", link)
+	}
 }

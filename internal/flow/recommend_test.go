@@ -226,12 +226,14 @@ func TestRecommendationRefusals(t *testing.T) {
 		"large integrity": {question, func(r *flow.RecommendationRequest) {
 			r.Answer, r.Integrity = "x", strings.Repeat("y", flow.MaxRecommendationIntegrityBytes+1)
 		}, flow.CodeInvalid, "larger than 16384 bytes"},
-		"control in integrity":     {question, func(r *flow.RecommendationRequest) { r.Answer, r.Integrity = "x", "\x1b[0m" }, flow.CodeInvalid, "integrity document must be valid UTF-8"},
-		"confidence out of range":  {question, func(r *flow.RecommendationRequest) { r.Answer, r.Confidence = "x", new(1.5) }, flow.CodeInvalid, "between 0 and 1"},
-		"facts without abstention": {question, func(r *flow.RecommendationRequest) { r.Answer, r.MissingFacts = "x", []string{"a"} }, flow.CodeInvalid, "only with an abstention"},
-		"too many facts":           {question, abstaining(strings.Split("a b c d e f g h i j k", " ")...), flow.CodeInvalid, "at most 10 missing facts"},
-		"blank fact":               {question, abstaining(""), flow.CodeInvalid, "needs a missing fact"},
-		"unknown ask":              {"F99", answerOf("x"), flow.CodeNotFound, "F99"},
+		"control in integrity":    {question, func(r *flow.RecommendationRequest) { r.Answer, r.Integrity = "x", "\x1b[0m" }, flow.CodeInvalid, "integrity document must be valid UTF-8"},
+		"confidence out of range": {question, func(r *flow.RecommendationRequest) { r.Answer, r.Confidence = "x", new(1.5) }, flow.CodeInvalid, "between 0 and 1"},
+		"too many facts on answer": {question, func(r *flow.RecommendationRequest) {
+			r.Answer, r.MissingFacts = "x", strings.Split("a b c d e f g h i j k", " ")
+		}, flow.CodeInvalid, "at most 10 missing facts"},
+		"too many facts": {question, abstaining(strings.Split("a b c d e f g h i j k", " ")...), flow.CodeInvalid, "at most 10 missing facts"},
+		"blank fact":     {question, abstaining(""), flow.CodeInvalid, "needs a missing fact"},
+		"unknown ask":    {"F99", answerOf("x"), flow.CodeNotFound, "F99"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			req := flow.RecommendationRequest{}
