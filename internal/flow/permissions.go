@@ -183,7 +183,7 @@ func (e *Engine) requirePermission(ctx context.Context, kind string, subject Sub
 				return nil
 			}
 			return fail(CodeForbidden, "run callbacks require a contributor claimant or workstream owner/operator")
-		case "approve", "send-back", "item-owner", "release-done", "release-choice", "deploy-choice", "set-owner", "evidence", "flag-rolled-out":
+		case "approve", "send-back", "item-owner", "release-done", "release-choice", "deploy-choice", "set-owner", "evidence", "flag-rolled-out", "outcome-link":
 			allowed := canActAsItemOwner(st, e.cfg, it, actor)
 			if kind == "approve" {
 				allowed = canApprovePlan(st, e.cfg, it, actor)
@@ -194,7 +194,7 @@ func (e *Engine) requirePermission(ctx context.Context, kind string, subject Sub
 			if kind == "release-done" || kind == "evidence" {
 				allowed = allowed || recordedDistinctApprover(it, actor) || e.cfg.isOperator(actor)
 			}
-			if kind == "flag-rolled-out" {
+			if kind == "flag-rolled-out" || kind == "outcome-link" {
 				allowed = allowed || e.cfg.isOperator(actor)
 			}
 			if kind == "release-choice" {
@@ -211,6 +211,9 @@ func (e *Engine) requirePermission(ctx context.Context, kind string, subject Sub
 			}
 			if kind == "release-choice" {
 				return fail(CodeForbidden, "failed-release choices require an item owner with an active workstream role, a distinct recorded approver or an instance operator")
+			}
+			if kind == "outcome-link" {
+				return fail(CodeForbidden, "outcome links require an item owner with an active workstream role or an instance operator")
 			}
 			if kind == "deploy-choice" {
 				return fail(CodeForbidden, "failed-deploy choices require an item owner with an active workstream role, a distinct recorded approver or an instance operator")

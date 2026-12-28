@@ -332,6 +332,9 @@ People:
                                   (global --request-id makes a retry safe)
   release fix ITEM --reason TEXT  fix forward from a failed release: add a follow-up slice to the item
                                   (global --request-id makes a retry safe)
+  outcome record ITEM --kind KIND --ask ASK --revision N --resolution-seq SEQ --reason TEXT
+                                  record by hand that a later step undid one of the item's recorded decisions
+                                  (item owner or instance operator; KIND: reopened, reversed, rolled_back, reverted, fixed_forward)
 
 Planned releases (a feature's items with its hypothesis and optional rollout plan; see SPEC.md 2.6):
   release planned list [--workstream W] [--json]   list planned releases with status, rollout step and phase
@@ -776,6 +779,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.slack(ctx, args)
 	case "rule":
 		return a.rule(ctx, args)
+	case "outcome":
+		return a.outcome(ctx, args)
 	case "release-done":
 		return a.itemOnly(ctx, args, "release-done", "/release-done")
 	case "feature-flag":

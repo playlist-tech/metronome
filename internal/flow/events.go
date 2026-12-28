@@ -2353,6 +2353,8 @@ func (s *State) apply(e Event) error {
 		return s.applyPlannedRelease(e)
 	case EvReleaseFixForward:
 		return s.applyReleaseFixForward(e)
+	case EvOutcomeLinkRecorded:
+		return s.applyOutcomeLinkRecorded(e)
 	case EvDeployFixForward, EvDeployRevert:
 		return s.applyDeployFixForward(e)
 	case EvReleaseDone:

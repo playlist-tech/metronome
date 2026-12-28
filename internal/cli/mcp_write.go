@@ -507,7 +507,7 @@ func mcpCommitResult(result flow.Result) map[string]any {
 		flow.EvPlanDeclined: "plan_declined", flow.EvPlanSentBack: "sent_back", flow.EvAmendDeclined: "amend_declined",
 		flow.EvPlanStarted: "planning_started", flow.EvPlanDropped: "dropped",
 		flow.EvItemHandedOff: "handed_off", flow.EvItemHandoffTakenBack: "taken_back",
-		flow.EvItemOwnerChanged: "owner_changed", flow.EvReleaseDone: "released", flow.EvDeployRecorded: "deployed", flow.EvReleaseFixForward: "fix_forwarded", flow.EvDeployFixForward: "fix_forwarded", flow.EvDeployRevert: "revert_added",
+		flow.EvItemOwnerChanged: "owner_changed", flow.EvReleaseDone: "released", flow.EvDeployRecorded: "deployed", flow.EvReleaseFixForward: "fix_forwarded", flow.EvDeployFixForward: "fix_forwarded", flow.EvDeployRevert: "revert_added", flow.EvOutcomeLinkRecorded: "outcome_recorded",
 		flow.EvItemAssigned: "assigned", flow.EvItemUnassigned: "unassigned",
 		flow.EvActionProposed: "proposed", flow.EvActionConfirmed: "confirmed",
 		flow.EvRuleAdded: "added", flow.EvRuleRemoved: "removed", flow.EvRuleShared: "shared", flow.EvRuleUnshared: "unshared",

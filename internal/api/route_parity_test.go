@@ -266,6 +266,7 @@ func routeParityTable() []routeParity {
 		mapped("POST /v1/items/{id}/plan/lift", "plan lift", "lift_plan_hold"),
 		mapped("POST /v1/items/{id}/release-done", "release-done", "finish_release"),
 		mapped("POST /v1/items/{id}/release-fix", "release fix", "fix_forward_release"),
+		mapped("POST /v1/items/{id}/outcome-link", "outcome record", "record_outcome_link"),
 		mapped("POST /v1/items/{id}/deploy-fix", "deploy fix", "fix_deploy"),
 		mapped("POST /v1/flags", "ask", "ask_question"),
 		mapped("POST /v1/flags/{id}/resolve", "answer", "answer_ask"),
