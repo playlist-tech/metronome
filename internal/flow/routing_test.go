@@ -142,6 +142,21 @@ func TestRoutedAnswerRefusalsAreRecorded(t *testing.T) {
 	}
 }
 
+func TestRoutedAnswerRefusedOnceItsKindIsNarrowedOut(t *testing.T) {
+	h := routerHarness(t)
+	id := routedAsk(t, h, true)
+	_, ref := handOff(t, h)
+	h.ok(h.eng.SetWorkstreamRouting(ctx(), "owner", "", "default", flow.PartialRoutingSettings{Kinds: strs("decide")}))
+	out, err := h.eng.AnswerRouted(ctx(), "operator", "", "default", "owners", flow.RouteAnswer{FlagID: id, HandoffID: ref.HandoffID, Answer: "Postgres", AnsweredBy: "lee", Kind: "person", Verification: "signed in"})
+	if err != nil || out.Settled || out.Refusal != flow.RouteRefusedExcluded {
+		t.Fatalf("answer for a narrowed-out kind = %+v, %v", out, err)
+	}
+	f := flagOf(h, id)
+	if f.Closed || f.RouteLog == nil || len(f.RouteLog.Refusals) != 1 || f.RouteLog.Refusals[0].Reason != flow.RouteRefusedExcluded {
+		t.Fatalf("refusal not recorded on the open ask: closed=%v log=%+v", f.Closed, f.RouteLog)
+	}
+}
+
 func TestApprovalAskIsNeverSettledByRoute(t *testing.T) {
 	h := routerHarness(t)
 	routedAsk(t, h, true)

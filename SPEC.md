@@ -6261,11 +6261,18 @@ exactly as before.
 - **Settling.** A routed answer names `flag_id`, the echoed handoff id, `answered_by`, `kind` (`person` or `policy`)
   and `verification`. It settles the ask only if the ask is still at the handed-off revision and `answered_by` is in
   `routing.answerers`; otherwise it is refused and recorded as `stale_revision`, `unauthorized`, `not_routed` or
-  `excluded_kind` and the ask stays open. A settled ask records who answered and the router's verification on
+  `excluded_kind` and the ask stays open. An ask whose kind was taken out of `routing.kinds` after it was handed
+  off is refused as `excluded_kind`. A settled ask records who answered and the router's verification on
   `flag_resolved`.
 - **Fallback.** A router that times out, refuses or prints unusable output returns the ask to its original owner
   (`ask_route_returned`). The ask keeps its first-raised time, so its wait keeps counting, and nothing recorded on
-  it is lost.
+  it is lost. Such a failure return retires the ask at that revision: the same revision is never handed to a router
+  twice, and the ask is routed again only once its revision changes. Pausing or removing a router that holds asks
+  also returns them (`ask_route_returned` with reason `paused` or `removed`), but does not retire the revision:
+  after the router is resumed, re-added or replaced, the ask can be routed again at the same revision. A router
+  whose loop stopped after `max_failures` or whose command no longer resolves keeps the asks it holds until it is
+  resumed (its next round returns handoffs past `timeout`), paused or removed. The owner can answer an ask locally
+  at any time, routed or not.
 - **Resolution markers.** While routing is on, `flag_resolved` records `resolved_via` (`local` or `routed`)
   separately from `resolved_by` (`person` or `policy`). A routed answer by a person is human work. One decision that
   unblocks several items counts once, with a per-item time to resume derived on replay from the resolution link, the

@@ -755,6 +755,9 @@ func (e *Engine) AnswerRouted(ctx context.Context, actor, requestID, workstream,
 			return refuse(RouteRefusedStale)
 		case policy.Mode != RoutingOn || !slices.Contains(policy.Answerers, ans.AnsweredBy) || d.s.effectiveAnswerer(f) != AnswererWorkstreamRole:
 			return refuse(RouteRefusedUnauthorized)
+		case !slices.Contains(policy.Kinds, string(f.Ask)):
+			// routing.kinds was narrowed after the handoff, so a router may no longer settle this kind of ask.
+			return refuse(RouteRefusedExcluded)
 		}
 		d.routed = &routedAnswerContext{RouteAnswer: ans, FlagID: f.ID}
 		if err := d.resolveFlagWithLink(f, ans.Answer, "", ""); err != nil {

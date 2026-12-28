@@ -1304,7 +1304,12 @@ after repeated failures. Changing an advisor offers it every open ask again.
 the same way, through the CLI, `POST /v1/workstreams/{name}/routes[/{loop}[/remove|/pause|/resume]]`,
 `GET /v1/workstreams/{name}/routes` and the MCP router tools (`list_route`, `add_route`, `set_route`, `remove_route`,
 `pause_route`, `resume_route`). Only workstream owners and instance operators can write, never run tokens. A stored
-router names a registered `route` command, and it needs no advisor and no `recommendation.mode`.
+router names a registered `route` command, and it needs no advisor and no `recommendation.mode`. Pausing or
+removing a router hands every ask it holds back to its owner without retiring the ask's revision, so after resume,
+re-add or replacement the ask can be routed again at the same revision. A router failure (timeout, refusal or
+unusable output) also returns the ask, but retires that revision: the same revision is never handed to a router
+twice. A router stopped after `max_failures`, or whose command no longer resolves, keeps the asks it holds until it
+is resumed, paused or removed. The owner can answer an ask locally at any time.
 
 SIGINT and SIGTERM stop scheduling rounds, cancel running commands and wait for loops to exit before closing
 the database. Hosted remote execute, planning, and release runs whose submit output includes the JSON
@@ -2211,8 +2216,8 @@ reports the effective `routing` object and its source.
   `verification` (how the router verified the answerer). Unknown fields, a handoff id the host did not issue, or
   text that is not valid make the whole reply unusable.
 - **Settling.** A routed answer settles the ask only while the ask is still at the handed-off revision and
-  `answered_by` is in `routing.answerers`; the settle then takes the ordinary answer path. A stale-revision or
-  unauthorized answer is refused, recorded as `route_answer_refused`, and the ask returns to its owner. The settle
+  `answered_by` is in `routing.answerers` and the ask's kind is still in `routing.kinds`; the settle then takes the
+  ordinary answer path. A stale-revision, unauthorized or excluded-kind answer is refused, recorded as `route_answer_refused`, and the ask returns to its owner. The settle
   records who answered and the router's verification text.
 - **Fallback.** If the router times out, refuses, prints unusable output or no answer arrives within the router's
   `timeout`, the ask returns to its original owner (`ask_route_returned`). The ask keeps its first-raised time, so
