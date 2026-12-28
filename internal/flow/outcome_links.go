@@ -1,6 +1,16 @@
 package flow
 
-import "strings"
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+const EvOutcomeLinkRecorded = "outcome_link_recorded"
+
+const outcomeReasonLimit = 2000
 
 type OutcomeKind string
 
@@ -43,6 +53,8 @@ type OutcomeLink struct {
 	Kind     OutcomeKind   `json:"kind"`
 	Source   OutcomeSource `json:"source"`
 	Decision DecisionRef   `json:"decision"`
+	By       string        `json:"by,omitempty"`
+	Reason   string        `json:"reason,omitempty"`
 }
 
 type RecordedDecision struct {
@@ -123,4 +135,97 @@ func (it *Item) answersAsk() string {
 		return ""
 	}
 	return it.answersRef.AskID
+}
+
+type outcomeLinkRecorded struct {
+	ItemID      string       `json:"item_id"`
+	By          string       `json:"by"`
+	Reason      string       `json:"reason"`
+	OutcomeLink *OutcomeLink `json:"outcome_link,omitempty"`
+}
+
+func (it *Item) hasRecordedDecision(ref DecisionRef) bool {
+	for _, recorded := range it.recordedDecisions {
+		if recorded.Decision == ref {
+			return true
+		}
+	}
+	return false
+}
+
+func checkOutcomeReason(reason string) error {
+	if strings.TrimSpace(reason) == "" {
+		return fail(CodeInvalid, "a hand-recorded outcome link needs a reason")
+	}
+	if !validNoteText(reason) || utf8.RuneCountInString(reason) > outcomeReasonLimit || HoldsRunToken(reason) {
+		return fail(CodeInvalid, "the reason must be valid, at most %d characters and free of run credentials", outcomeReasonLimit)
+	}
+	return nil
+}
+
+func (e *Engine) RecordOutcomeLink(ctx context.Context, actor, requestID, itemID string, kind OutcomeKind, decision DecisionRef, reason string) (Result, error) {
+	ctx = e.requirePermission(ctx, "outcome-link", Subject{Kind: SubjectItem, ID: itemID}, "")
+	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
+		return Result{}, fail(CodeForbidden, "a run token cannot record an outcome link")
+	}
+	if err := checkOutcomeReason(reason); err != nil {
+		return Result{}, err
+	}
+	if !slices.Contains(OutcomeKinds, kind) {
+		return Result{}, fail(CodeInvalid, "unknown outcome kind %q; use %s", kind, joinOutcomeKinds())
+	}
+	check := commandCheck{
+		precheck: func(s *State, actor string) error {
+			it := s.Items[itemID]
+			if it == nil {
+				return errUnknown("item", itemID)
+			}
+			if e.cfg.isOperator(actor) || canActAsItemOwner(s, e.cfg, it, actor) {
+				return nil
+			}
+			return fail(CodeForbidden, "only the item owner with an active workstream role or an instance operator can record an outcome link on %s", itemID)
+		},
+		matchRetry: func(events []Event, actor string) bool {
+			return matchesCommandEvent(events, actor, []string{EvOutcomeLinkRecorded}, func(p outcomeLinkRecorded) bool {
+				return p.ItemID == itemID && p.Reason == reason && p.OutcomeLink != nil && p.OutcomeLink.Kind == kind && p.OutcomeLink.Decision == decision
+			})
+		},
+	}
+	return e.executeChecked(ctx, actor, requestID, check, func(d *decider) error {
+		it := d.s.Items[itemID]
+		if !it.hasRecordedDecision(decision) {
+			return fail(CodeConflict, "item %s has no recorded decision with ask %s, revision %d and resolution %d", itemID, decision.AskID, decision.Revision, decision.ResolutionSeq)
+		}
+		d.emit(EvOutcomeLinkRecorded, outcomeLinkRecorded{
+			ItemID: it.ID, By: d.actor, Reason: reason,
+			OutcomeLink: &OutcomeLink{Kind: kind, Source: OutcomeHandRecorded, Decision: decision},
+		})
+		return nil
+	})
+}
+
+func joinOutcomeKinds() string {
+	names := make([]string, len(OutcomeKinds))
+	for i, kind := range OutcomeKinds {
+		names[i] = string(kind)
+	}
+	return strings.Join(names, ", ")
+}
+
+func (s *State) applyOutcomeLinkRecorded(e Event) error {
+	var p outcomeLinkRecorded
+	if err := json.Unmarshal(e.Data, &p); err != nil {
+		return err
+	}
+	it := s.Items[p.ItemID]
+	if it == nil {
+		return errUnknown("item", p.ItemID)
+	}
+	if p.OutcomeLink == nil {
+		return nil
+	}
+	link := *p.OutcomeLink
+	link.By, link.Reason = p.By, p.Reason
+	it.recordOutcomeLink(&link)
+	return nil
 }

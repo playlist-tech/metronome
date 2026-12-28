@@ -223,6 +223,7 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `POST /v1/items/{id}/plan/lift` | `metronome plan lift` | `lift_plan_hold` | mapped |  |
 | `POST /v1/items/{id}/release-done` | `metronome release-done` | `finish_release` | mapped |  |
 | `POST /v1/items/{id}/release-fix` | `metronome release fix` | `fix_forward_release` | mapped |  |
+| `POST /v1/items/{id}/outcome-link` | `metronome outcome record` | `record_outcome_link` | mapped |  |
 | `POST /v1/items/{id}/deploy-fix` | `metronome deploy fix` | `fix_deploy` | mapped |  |
 | `POST /v1/flags` | `metronome ask` | `ask_question` | mapped |  |
 | `POST /v1/flags/{id}/resolve` | `metronome answer` | `answer_ask` | mapped |  |

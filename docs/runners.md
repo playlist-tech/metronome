@@ -494,6 +494,21 @@ the earlier answer, the approval the amend supersedes, or the sign-off. Each lin
 held. Metronome links only these recorded causes, never decisions that are merely close in time or ask the same
 question; see [SPEC.md](../SPEC.md#outcome-links-on-decisions) for where each link is set.
 
+Where Metronome does not see the cause, such as a rollout rolled back outside it, the item owner or an instance
+operator records the link by hand with a required reason:
+
+```sh
+metronome outcome record I3 --kind rolled_back --ask F7 --revision 12 --resolution-seq 14 \
+  --reason "rolled back in production after the error rate rose"
+```
+
+Take `--ask`, `--revision` and `--resolution-seq` from the decision's `decision` in the item's `decision_outcomes` on
+`/v1/board`; a decision Metronome did not record is refused. The same action is `POST /v1/items/{id}/outcome-link`
+with `{"kind":"rolled_back","decision":{"ask_id":"F7","revision":12,"resolution_seq":14},"reason":"…"}` and the
+confirmed MCP tool `record_outcome_link` (`metronome mcp --write`). A blank reason is refused, and run tokens cannot
+record a link. The link is stored marked `source: hand`, with your name as `by` and your `reason`, so a report can
+tell it from a link Metronome set; the decision then reads `outcome recorded`. A recorded link cannot be withdrawn.
+
 Run tokens cannot set the gate or send plans back. Both automatic and human plan approval establish
 `Item.PlanConfirmedTier` for `merge.auto_tiers`; send-back clears it and adoption leaves it false.
 For example, `human_from_tier: 2` composes with `merge.auto_tiers: [0,1]`. Execution, review and release
@@ -2021,6 +2036,7 @@ specific item before managing its plan:
 | `merge_pr` | The PR, title, base, full recorded head SHA and allowed merge method. |
 | `change_owner` | The current and new owner, plus board-visible asks that move. Pending proposals on them close as stale. |
 | `fix_forward_release` | Fix forward from a failed release: adds a follow-up slice to the same item through the workstream's plan gate (reason required). Same authority as `finish_release`; a retried confirmation adds no second slice. |
+| `record_outcome_link` | The item, the decision it names (its kind, `ask_id`, `revision` and `resolution_seq`, which must match one of the item's `decision_outcomes`, and its current outcome), the outcome `kind` and the required `reason`. The link is stored marked `source: hand` with your name and the reason. The item owner with an active workstream role or an instance operator; run tokens are refused. |
 | `fix_deploy` | On a failed deploy, adds one follow-up slice to the same item through the workstream's plan gate: a fix forward, or with `revert` a slice that reverts the item's merged pull requests (reason required). Same authority as the failed-deploy choices; a retried confirmation adds no second slice. |
 | `finish_release` | Direct by-hand completion for the shown release wait, including the last report if present. Any open release run closes as superseded. |
 | `assign_runner` | The item, its status, current runner and assigner, and the new runner. |
