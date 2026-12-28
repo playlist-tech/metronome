@@ -613,6 +613,10 @@ func (e *Engine) HandOffRoute(ctx context.Context, actor, workstream, name strin
 				out.Skipped = append(out.Skipped, ref.FlagID)
 				continue
 			}
+			if f.Routed != nil || f.returnedAt(ref.Token) {
+				out.Skipped = append(out.Skipped, ref.FlagID)
+				continue
+			}
 			d.emit(EvAskRouted, askRouted{Workstream: workstream, Router: name, FlagID: f.ID, HandoffID: ref.HandoffID, Token: ref.Token})
 			out.Routed = append(out.Routed, f.ID)
 		}

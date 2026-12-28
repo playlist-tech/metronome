@@ -369,3 +369,26 @@ func TestSameNamedRoutersInOtherWorkstreamsDoNotTouchEachOthersAsks(t *testing.T
 		t.Fatalf("owning router could not return its ask: %+v", f)
 	}
 }
+
+func TestDuplicateOrStaleHandoffIsANoOp(t *testing.T) {
+	h := routerHarness(t)
+	id := routedAsk(t, h, true)
+	_, ref := handOff(t, h)
+	routed := flagOf(h, id).Routed
+	out, err := h.eng.HandOffRoute(ctx(), "operator", "default", "owners", []flow.RouteHandoffRef{ref})
+	if err != nil || len(out.Routed) != 0 || len(out.Skipped) != 1 {
+		t.Fatalf("duplicate handoff = %+v, %v", out, err)
+	}
+	if got := flagOf(h, id).Routed; got == nil || *got != *routed {
+		t.Fatalf("duplicate handoff overwrote the routed marker: %+v vs %+v", got, routed)
+	}
+	h.ok(h.eng.ReturnRoute(ctx(), "operator", "default", "owners", ref, flow.RouteReturnTimeout))
+	out, err = h.eng.HandOffRoute(ctx(), "operator", "default", "owners", []flow.RouteHandoffRef{ref})
+	if err != nil || len(out.Routed) != 0 || len(out.Skipped) != 1 {
+		t.Fatalf("stale handoff after return = %+v, %v", out, err)
+	}
+	f := flagOf(h, id)
+	if f.Routed != nil || f.RouteLog == nil || len(f.RouteLog.Returns) != 1 {
+		t.Fatalf("stale handoff re-routed the ask: %+v", f)
+	}
+}
