@@ -266,10 +266,12 @@ type FlagRequest struct {
 }
 
 type AnswerRequest struct {
-	Answer string `json:"answer"`
-	Choice string `json:"choice,omitempty"`
-	Owner  string `json:"owner,omitempty"`
-	Link   string `json:"link,omitempty"`
+	Answer                       string `json:"answer"`
+	Choice                       string `json:"choice,omitempty"`
+	Owner                        string `json:"owner,omitempty"`
+	Link                         string `json:"link,omitempty"`
+	RecommendationResponse       string `json:"recommendation_response,omitempty"`
+	RecommendationResponseReason string `json:"recommendation_response_reason,omitempty"`
 }
 
 type ClaimRequest struct {
@@ -860,13 +862,18 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		if req.Link != "" && req.Choice != "" {
 			return flow.Result{}, &flow.Error{Code: flow.CodeInvalid, Message: "an evidence link is taken only when signing off a release, not with a choice"}
 		}
+		response := flow.RecommendationResponse{Response: req.RecommendationResponse, Reason: req.RecommendationResponseReason}
+		if err := response.Check(); err != nil {
+			return flow.Result{}, err
+		}
+		ctx := flow.WithRecommendationResponse(r.Context(), r.PathValue("id"), response)
 		if req.Choice != "" && eng.RaisedForFailedDeploy(r.PathValue("id")) {
-			return eng.ResolveDeployFailure(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Choice, req.Answer, req.Owner)
+			return eng.ResolveDeployFailure(ctx, c.actor, c.requestID, r.PathValue("id"), req.Choice, req.Answer, req.Owner)
 		}
 		if req.Choice != "" {
-			return eng.ResolveReleaseFailure(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Choice, req.Answer)
+			return eng.ResolveReleaseFailure(ctx, c.actor, c.requestID, r.PathValue("id"), req.Choice, req.Answer)
 		}
-		return eng.ResolveFlagWithLink(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Answer, req.Owner, req.Link)
+		return eng.ResolveFlagWithLink(ctx, c.actor, c.requestID, r.PathValue("id"), req.Answer, req.Owner, req.Link)
 	}))
 	mux.HandleFunc("POST /v1/flags/{id}/recommendation", command(func(r *http.Request, c call, req flow.RecommendationRequest) (flow.Result, error) {
 		return eng.AttachRecommendation(r.Context(), c.actor, c.requestID, r.PathValue("id"), req)

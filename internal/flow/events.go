@@ -276,16 +276,18 @@ const (
 )
 
 type flagResolved struct {
-	*SlackDecisionAudit    `json:",omitempty"`
-	Owner                  string         `json:"owner,omitempty"`
-	FlagID                 string         `json:"flag_id"`
-	Answer                 string         `json:"answer"`
-	Resolution             flagResolution `json:"resolution,omitempty"`
-	Recommendation         string         `json:"recommendation,omitempty"`
-	RecommendationDisplay  string         `json:"recommendation_display,omitempty"`
-	RecommendationDecision string         `json:"recommendation_decision,omitempty"`
-	RecommendationMissing  string         `json:"recommendation_missing,omitempty"`
-	RecommendationShown    *bool          `json:"recommendation_shown,omitempty"`
+	*SlackDecisionAudit          `json:",omitempty"`
+	Owner                        string         `json:"owner,omitempty"`
+	FlagID                       string         `json:"flag_id"`
+	Answer                       string         `json:"answer"`
+	Resolution                   flagResolution `json:"resolution,omitempty"`
+	Recommendation               string         `json:"recommendation,omitempty"`
+	RecommendationDisplay        string         `json:"recommendation_display,omitempty"`
+	RecommendationDecision       string         `json:"recommendation_decision,omitempty"`
+	RecommendationMissing        string         `json:"recommendation_missing,omitempty"`
+	RecommendationShown          *bool          `json:"recommendation_shown,omitempty"`
+	RecommendationResponse       string         `json:"recommendation_response,omitempty"`
+	RecommendationResponseReason string         `json:"recommendation_response_reason,omitempty"`
 }
 
 type flagRef struct {

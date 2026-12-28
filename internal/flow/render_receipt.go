@@ -73,7 +73,11 @@ func (s *State) applyRenderReceipt(event Event) error {
 	if err := s.validateRenderReceipt(r); err != nil {
 		return err
 	}
-	s.Flags[r.FlagID].recommendation.rendered = true
+	rec := s.Flags[r.FlagID].recommendation
+	rec.rendered = true
+	if !slices.Contains(rec.renderedTo, r.Recipient) {
+		rec.renderedTo = append(rec.renderedTo, r.Recipient)
+	}
 	return nil
 }
 

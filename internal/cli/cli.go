@@ -300,6 +300,8 @@ People:
                                 CHOICE (failed-release asks): run-again, fix-forward, release-done, drop
                                 CHOICE (failed-deploy asks): run-again, fix-forward, revert, deploy-done, drop
                                 revert adds one slice that reverts the item's merged pull requests
+                                --recommendation-response accepted_unchanged|edited|rejected [--response-reason TEXT]
+                                records your response to the recommendation you were shown (flags go before FLAG)
   recommend FLAG --owner LOGIN --criteria-revision N [--proposal-revision N] (--choice CHOICE | --answer TEXT | --abstain [--missing-fact TEXT ...])
             --reason TEXT --advisor NAME [--run-ref REF] [--confidence 0..1] [--integrity-file PATH]
                                 attach an advisory recommendation to an open ask; it never decides the ask; see docs/configuration.md#advisory-recommendations
@@ -2483,9 +2485,12 @@ func (a *app) submit(ctx context.Context, args []string) error {
 
 func (a *app) answer(ctx context.Context, args []string) error {
 	fs := newFlags("answer")
+	const usage = "usage: answer [--choice CHOICE] [--recommendation-response accepted_unchanged|edited|rejected [--response-reason TEXT]] FLAG TEXT"
 	choice := fs.String("choice", "", "failed-release choice: "+strings.Join(flow.ReleaseChoices, ", ")+"; failed-deploy choice: "+strings.Join(flow.DeployChoices, ", "))
+	response := fs.String("recommendation-response", "", "your response to the recommendation you were shown: "+strings.Join(flow.RecommendationResponses, ", "))
+	reason := fs.String("response-reason", "", "why, at most "+strconv.Itoa(flow.MaxRecommendationReasonRunes)+" characters")
 	if err := fs.Parse(args); err != nil {
-		return usagef("usage: answer [--choice CHOICE] FLAG TEXT")
+		return usagef("%s", usage)
 	}
 	rest := fs.Args()
 	if len(rest) > 1 && *choice == "" {
@@ -2494,9 +2499,14 @@ func (a *app) answer(ctx context.Context, args []string) error {
 		}
 	}
 	if len(rest) != 2 {
-		return usagef("usage: answer [--choice CHOICE] FLAG TEXT")
+		return usagef("%s", usage)
 	}
-	return a.post(ctx, "/v1/flags/"+escapePathSegment(rest[0])+"/resolve", api.AnswerRequest{Answer: rest[1], Choice: *choice})
+	if err := (flow.RecommendationResponse{Response: *response, Reason: *reason}).Check(); err != nil {
+		return usagef("%s", err.Error())
+	}
+	return a.post(ctx, "/v1/flags/"+escapePathSegment(rest[0])+"/resolve", api.AnswerRequest{
+		Answer: rest[1], Choice: *choice, RecommendationResponse: *response, RecommendationResponseReason: *reason,
+	})
 }
 
 func (a *app) recommend(ctx context.Context, args []string) error {

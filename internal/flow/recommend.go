@@ -143,8 +143,9 @@ type Recommendation struct {
 	By       string    `json:"by"`
 	At       time.Time `json:"at"`
 	RecommendationRequest
-	basis    askBasis
-	rendered bool
+	basis      askBasis
+	rendered   bool
+	renderedTo []string
 }
 
 func (e *Engine) AttachRecommendation(ctx context.Context, actor, requestID, flagID string, req RecommendationRequest) (Result, error) {
@@ -428,6 +429,10 @@ func (s *State) subjectBasis(subject Subject, seq int64) askBasis {
 // linkRecommendation records on a resolution the recommendation that was current for the ask and how the
 // decision compared with it.
 func (d *decider) linkRecommendation(p flagResolved) flagResolved {
+	return d.linkRecommendationResponse(d.linkCurrentRecommendation(p))
+}
+
+func (d *decider) linkCurrentRecommendation(p flagResolved) flagResolved {
 	f := d.s.Flags[p.FlagID]
 	if f == nil || f.Closed {
 		return p
