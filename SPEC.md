@@ -5988,7 +5988,8 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   server's clock when the read began, and a render receipt, a resolution or a `recommendation_response` at the
   command's time, the same way a batch judges waits at the batch's time. A wait that expires with no event recorded
   therefore leaves the recommendation stale on every surface at once. Replaying a recorded render receipt checks it
-  at the time of the event before it. A recommendation attached before `ask_token` was
+  at the receipt event's own time, the time the live check used, so a receipt the live check accepted replays
+  and one it would have rejected is rejected the same way. A recommendation attached before `ask_token` was
   recorded is judged by the other checks only. A
   stale or replaced recommendation is displayed nowhere, records no render receipt and remains in the event log.
 - **Resolution link.** `flag_resolved` for an ask with a current recommendation records `recommendation` (its id),
