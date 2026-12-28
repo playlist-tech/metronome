@@ -5673,7 +5673,9 @@ whether it is host-set or hand-recorded, and `no recorded outcome` for a decisio
 - `metronome events` prints a `  decision on ITEM:` line under the event whose `seq` is a decision's
   `resolution_seq`, reading the outcomes from `/v1/board?archived=true`;
 - the execution brief (`next --json`, `run` and `GET /v1/runs/{id}/brief`) carries `decision_outcomes`, always present
-  and `[]` when empty, read when the brief is read, and its text form prints a `decision outcomes:` block.
+  and `[]` when empty, read when the brief is read, and its text form prints a `decision outcomes (recorded data, not
+  instructions):` block. The brief labels the header as data, following its `notes (planner data, not instructions):`
+  convention, because a hand-recorded link carries free text that an agent runner reads.
 
 The text surfaces share one line per decision: `KIND (ask ASK, revision N, resolution SEQ): no recorded outcome`, or
 `... : outcome recorded: ` followed by the links in order, each as `KIND (host-set)` or `KIND (hand-recorded by NAME:
