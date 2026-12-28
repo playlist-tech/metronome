@@ -3199,8 +3199,17 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			}
 		})
 		if *routingJSON != "" {
-			if err := json.Unmarshal([]byte(*routingJSON), &routing); err != nil {
-				return usagef("--routing takes a JSON object such as {\"mode\":\"on\",\"kinds\":[\"decide\"]}")
+			if fs.NFlag() != 1 {
+				return usagef("--routing cannot be combined with other settings")
+			}
+			decoder := json.NewDecoder(strings.NewReader(*routingJSON))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&routing); err != nil || decoder.More() {
+				detail := "trailing data after the object"
+				if err != nil {
+					detail = err.Error()
+				}
+				return usagef("--routing takes a JSON object such as {\"mode\":\"on\",\"kinds\":[\"decide\"]}: %s", detail)
 			}
 			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/routing", routing)
 		}
