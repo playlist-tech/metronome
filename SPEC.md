@@ -6021,6 +6021,26 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   person's decision, or when it does not fit the decision. A resolution without an explicit response records
   neither field and is never counted as accepted, whatever `recommendation_decision` says. The fields add no
   personal data: the person is the ask's owner, already the event's actor.
+- **One-action accept.** The ask's owner may settle an open ask with its current recommendation, unchanged, in a
+  single step: `metronome accept-recommendation [--recommendation ID] FLAG`, `POST /v1/flags/{id}/accept-recommendation`
+  (optional body `{"recommendation": ID}`, the id the owner was shown) or MCP `accept_recommendation`, which confirms
+  the recommendation's choice or answer before writing. It is the owner's own decision and goes through the command
+  that settles the ask by hand, so every gate, permission, default and timeout of that command applies unchanged: a
+  recommended free-text answer is given as the answer; a recommended failed-deploy or failed-release choice takes
+  the same path as `answer --choice`, with the recommendation's reason as the choice's text; and a plan or amend
+  approval's `approve` or `send-back` takes the plan approve or send-back path at the recommendation's plan revision,
+  with the recommendation's reason as the send-back reason. The resulting `flag_resolved` records
+  `recommendation_response` `accepted_unchanged`, `recommendation` (the id), `recommendation_decision` from the
+  same comparison as any decision (`equal` for a matching choice, `not_compared` for a free-text answer) and
+  `recommendation_shown` `true`. It is offered only when the ask's workstream resolves `recommendation.mode` to
+  `show`, and is refused, with the reason, and nothing is settled: under `off` or `record`; when the ask has no
+  current recommendation, or the one it had is stale because its owner, the criteria or plan revision, or its
+  allowed choices changed since it was attached; when a given recommendation id is not the current one, or, with no
+  id given, when the recommendation current as the accept began is replaced before the ask settles; for an
+  abstention; for anyone other than the ask's owner, or a run token; when the recommendation was not shown to the
+  owner; and for an approval the owner could not give by hand, such as a plan or amend they proposed without a run
+  token (the distinct-approver rule). One-action accept adds no authority: it cannot give an approval, choice or
+  answer the owner could not give by hand. It adds no event type. A request-ID retry returns the original result.
 - **Events.** `workstream_recommendation_set`, `recommendation_attached` and `render_receipt` are forward-only; a log
   written before them replays unchanged, and the new `flag_resolved` fields, `recommendation_shown` included, are
   written only when a current recommendation exists or, for `no_recommendation_in_time`, a stored advisor does.
@@ -6087,7 +6107,35 @@ exactly as before.
   a plan approval ask the `proposal` part is the proposed plan's slices; an amend approval ask has no `proposal`
   part but an `amendment` part with its own id, never told apart by label text, holding the affected slice
   positions, the changed decision answers, the replacement slices and the reason an earlier round was sent back. An
-  ask has at most one of the two, and the token covers the part id, so a change between them offers the ask again. A part over 8 KiB is cut, not emptied: it carries its first 8 KiB as `text` (for a
+  ask has at most one of the two, and the token covers the part id, so a change between them offers the ask again. The
+  `proposal` slices also carry each slice's cross-item `after_items` and the plan's `assumed_decisions` that apply to
+  it (a decision with no `affects` applies to every slice). An amend approval ask, a release sign-off ask and a
+  release evidence ask also carry the `plan` part: the approved plan as it stands, with the confirmed tier, each
+  active slice's id, plan position, title, repository, status and `after_items`, and the recorded decision answers,
+  so an amend ask shows the plan it changes and not only the change. A slice ask's `slice` part carries the slice's
+  plan `position`, its `after_items` and the recorded decisions that apply to it. Every ask also carries
+  `tier_policy` (the plan gate's approval and `human_from_tier`, the merge `auto_tiers`, the release `claim_tiers`
+  and the refine and rank confirm-above tiers), `refinement` (the item's recorded refinement decision: outcome,
+  reason, criteria, tier, evidence, when it was decided and whether it was accepted, naming no one),
+  `answered_asks` (the other asks on the item or its slices that were answered: flag, kind, subject, question, the
+  choice or answer given and when, newest answer first; at most the newest 20 are carried, and when older ones are
+  left out the part is marked `truncated: true` and keeps the newest as `data`) and `rules`: the workstream's shared rules that apply to
+  the ask and were added at or before its `raised_seq`, each with its `id`, a `text` describing it from its
+  trigger, its `trigger`, its `scope` (`workstream` for a rule on every subject, `approver` for an approver-only
+  rule, included only when its owner approves the ask's subject) and `granted_at` (when it was added). A rule has no
+  free text of its own, so `text` is derived from the trigger and approver-only flag; the rule's owner is never
+  named. A part the ask has nothing for, including `rules` in a workstream with no matching shared rule, is sent
+  as `missing`. `related` also lists, besides what the subject depends on (`relation` `depends_on`), the items of
+  the ask's workstream that depend on its item through their `after` or an active slice's `after_items`
+  (`depended_on_by`), and as `sibling` the item's other active slices for a slice ask (with `slice_id` and
+  `slice_status`) and the workstream's items that share a dependency with the subject and are not otherwise related
+  to it; an item the subject already depends on, through its item's `after` or any active slice's `after_items`, is
+  never a sibling. The `depended_on_by` entries and, separately, the `sibling` entries (sibling slices first, then
+  sibling items, each in a stable order) are capped at 20 each; when either cap leaves entries out, the ask carries
+  `related_truncated: true`. The subject's own `depends_on` entries are never capped. A `pull_request` ref carries `state` (`merged` once a merge was recorded, including a merge of a
+  dropped slice's PR observed after the drop, `dropped` when its slice was dropped without one, otherwise `open`) and `checks` (`success` or `failure` as last recorded for the head,
+  otherwise `pending`) beside its head and merge SHA. All of these are optional fields within schema version 1, and
+  the token covers them like every other field. A part over 8 KiB is cut, not emptied: it carries its first 8 KiB as `text` (for a
   data part, the start of its JSON encoding) with `truncated: true`, and the token covers the whole part, so an edit
   past the cut still offers the ask again.
 - **Output.** `{"recommendations":[...]}` of at most 1 MiB; each entry is the flag id, the echoed token, exactly one

@@ -704,6 +704,7 @@ or management authority. An unauthorized write returns a role-specific 403 witho
 | Confirm/decline proposals | Addressed person, with current authority for the confirmed action |
 | Answer ordinary asks (`answer`, `flags resolve`, MCP `answer_ask`) | Addressed person or active contributor on that workstream |
 | Attach an advisory recommendation to an open ask (`recommend`, `POST /v1/flags/{id}/recommendation`, MCP `attach_recommendation`) | Active collaborator or owner of the ask's workstream, or operator; never a run token |
+| Accept the shown recommendation of an open ask in one action (`accept-recommendation`, `POST /v1/flags/{id}/accept-recommendation`, MCP `accept_recommendation`) | The ask's owner only, and only with the authority the matching answer, choice, plan approval or send-back needs; never a run token |
 | Raise asks; start/propose/drop plans; assign/unassign; claim/run work; adopt PRs | Active collaborator, workstream owner or operator |
 | Handoff/take-back | Contributor on each affected workstream, preserving creator/item ownership restrictions |
 | Plan approve/send-back/decide, release sign-off | Item owner with an active workstream role; only plan approve/send-back permit a distinct named approver without a role |

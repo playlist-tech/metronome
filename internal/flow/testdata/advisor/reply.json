@@ -2,7 +2,7 @@
   "recommendations": [
     {
       "flag_id": "F9",
-      "token": "v1.5d548dd974ddd52bc1a2212410141c02",
+      "token": "v1.7dab2d3fcec6610709496f724810add2",
       "choice": "approve",
       "confidence": "high",
       "reason": "The single slice covers the item and names its repository and approver.",
@@ -10,14 +10,14 @@
     },
     {
       "flag_id": "F5",
-      "token": "v1.4bc222fea087bde15d6e0d155f8d62ae",
+      "token": "v1.238cfcb64816fc44a591cd7cdb30e511",
       "answer": "postgres",
       "confidence": "medium",
       "reason": "The item's details name a nightly export that needs transactional writes."
     },
     {
       "flag_id": "F8",
-      "token": "v1.1b434ce54771b146a84b632e50b84921",
+      "token": "v1.7a0d70ada3792d30b5df4850d30ab24b",
       "abstain": true,
       "missing_facts": ["expected row count"],
       "confidence": "low",

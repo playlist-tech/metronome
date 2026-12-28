@@ -1942,6 +1942,43 @@ where the run was. It is never counted as `equal` or `differs`. An ask that clos
 such as a withdrawal, a superseded plan or a closure by Metronome, records nothing new, and neither does a
 workstream without an advisor.
 
+### One-action accept
+
+When the ask's workstream sets `recommendation.mode` to `show`, the ask's owner can settle it with the
+recommendation they were shown, unchanged, in one step:
+
+```sh
+metronome accept-recommendation [--recommendation F7.r1] F7
+```
+
+Over HTTP, post to `POST /v1/flags/{id}/accept-recommendation`, optionally with `{"recommendation": "F7.r1"}`, the id
+you were shown; over MCP, call `accept_recommendation` with the `ask_id`, which shows the recommendation's choice or
+answer for you to confirm and pins its id. It is your own decision, made through the same command as settling the
+ask by hand, so every gate, permission, default and timeout applies unchanged:
+
+- a recommended free-text answer is given as your answer;
+- a recommended failed-deploy or failed-release choice is taken as with `metronome answer --choice`, with the
+  recommendation's reason as the choice's text;
+- a recommended `approve` or `send-back` on a plan or amend approval ask approves or sends back the plan at the
+  recommendation's plan revision, with the recommendation's reason as the send-back reason.
+
+The ask's `flag_resolved` records `recommendation_response` `accepted_unchanged`, the `recommendation` id,
+`recommendation_decision` from the usual comparison (`equal` for a matching choice, `not_compared` for a free-text
+answer) and `recommendation_shown` `true`. One-action accept is refused, with the reason, and the ask stays open:
+
+- when the workstream's `recommendation.mode` is `off` or `record`;
+- when the ask has no current recommendation, or the one it had is stale: its owner, the criteria or plan revision,
+  or its allowed choices changed since it was attached;
+- when the given recommendation id is not the current one, or, with no id given, when the recommendation current
+  as the accept began is replaced before the ask settles;
+- for an abstention, which has nothing to accept;
+- for anyone other than the ask's owner, and for a run token;
+- when the recommendation was not shown to the owner (no render receipt for them);
+- for an approval you could not give by hand, such as a plan or amend you proposed without a run token, which
+  needs a different approver.
+
+It adds no authority beyond settling the ask by hand. A request-ID retry returns the original result.
+
 ## Stored advisors
 
 A stored advisor runs a command the operator registered with kind `advise` on the open asks of its workstream, and
@@ -2013,24 +2050,52 @@ changes only when a field is removed or changes meaning. Each ask has:
 - `proposal_kind` for a plan or amend approval ask: `plan` when it decides a proposed plan, `amendment` when it
   decides an amendment to an approved plan. It is a field of the ask, not of a context part, so it is there even when
   the `proposal` or `amendment` part is cut;
-- `context`, labelled parts (`item`, `details`, `criteria`, `slice`, `proposal`, `amendment`, `send_backs`, `wait`,
-  and `slice_wait` for a slice ask),
+- `context`, labelled parts (`item`, `details`, `criteria`, `slice`, `proposal`, `amendment`, `plan`, `send_backs`,
+  `wait`, `slice_wait` for a slice ask, `refinement`, `answered_asks`, `tier_policy` and `rules`),
   each with an `id`, a `label` and `text` or `data`, `missing: true` when the ask has nothing for it, or
   `truncated: true` when it was larger than 8 KiB, in which case it carries its first 8 KiB as `text` (for a data part, the start of its JSON
-  encoding, which is not itself valid JSON); the token covers the whole part, so an edit past the cut still offers
+  encoding, which is not itself valid JSON), or, for `answered_asks`, when it had more entries than it carries
+  (see below); the token covers the whole part, so an edit past the cut still offers
   the ask again. For a plan approval ask `proposal` holds the proposed slices; an amend approval ask has an
   `amendment` part instead (a different id, not just a different label), which holds the amendment (`affected` slice
   positions, changed decision answers as `changes`, replacement slices as `patch`, and the `reason` an earlier round
   was sent back, if any). `wait` is the recorded wait on the item and `slice_wait` the one on the slice itself, each
   present only while it is active (before its revisit time), so an expired wait on one never hides an active wait on
-  the other. People are never named, only counted (approvers);
+  the other. `proposal` slices also carry their cross-item `after_items` and the plan's `assumed_decisions` that
+  apply to each (a decision with no `affects` applies to every slice). `plan`, on an amend approval ask and on a
+  release sign-off or release evidence ask, is the approved plan as it stands: `confirmed_tier`, the active
+  `slices` (id, plan position, title, repository, status, `after_items`) and the recorded `decisions` with their
+  answers. A slice ask's `slice` part carries the slice's plan `position`, its `after_items` and the recorded
+  `decisions` that apply to it. `tier_policy` is the workstream's plan gate (`plan_approval`,
+  `plan_human_from_tier`), `auto_merge_tiers`, `release_claim_tiers`, `refine_confirm_above` and
+  `rank_confirm_above`. `refinement` is the item's recorded refinement decision (outcome, reason, criteria, tier,
+  evidence, `decided_at`, `accepted` and `accepted_at`). `answered_asks` lists the other asks on the item or its
+  slices that were answered (`flag_id`, `kind`, `subject`, `question`, the choice or `answer` given and
+  `answered_at`), newest first. It carries at most the newest 20; when older ones are left out it is marked
+  `truncated: true` and keeps the newest 20 as `data` (valid JSON, unlike a part cut to 8 KiB), and the token covers
+  the whole list. `rules` lists the workstream's shared rules that apply to the ask and were added at
+  or before its `raised_seq`: each has an `id`, a `text` derived from its trigger (rules have no free text),
+  its `trigger`, a `scope` (`workstream`, or `approver` for an approver-only rule, included only when its owner
+  approves the ask's subject) and `granted_at`; a workstream with no such rule sends the part as `missing`.
+  People are never named, only counted (approvers);
 - `related`, the items it depends on (for a slice ask, its item's dependencies and the slice's own `after_items`),
   each with `relation` `depends_on`, the declared `ref`, and `item_id`, `status` and (for an item of the same
   workstream) `title` when the ref resolves to a Metronome item. A dependency that does not resolve has no `item_id`
   and carries its `ref` and the `reason` (`not in Metronome`); a `reason` on a resolved one says why it does not hold
   the ask's subject back the usual way (`dropped`, `left the source`, `in another workstream`, `claimed in the
-  source`, or a feature flag run it waits for). `refs`: the item reference, each slice's pull request (repository, number,
-  head and merge SHA) and the deploy state.
+  source`, or a feature flag run it waits for). `related` also lists the items of the workstream that depend on the
+  ask's item (`relation` `depended_on_by`), and as `sibling` the item's other active slices for a slice ask (with
+  `slice_id` and `slice_status`) and the workstream's items that share a dependency with the subject and are not
+  otherwise related to it; an item the subject already depends on, through its item's `after` or any active slice's
+  `after_items`, is never a sibling. `depended_on_by` entries are capped at 20 in item-id order, and `sibling`
+  entries separately at 20 (sibling slices in plan order, then sibling items in item-id order); when either cap
+  leaves entries out the ask carries `related_truncated: true`, which the token covers. The `depends_on` entries are
+  never capped;
+- `related_truncated`, present and `true` only when `related` was capped as above;
+- `refs`: the item reference, each slice's pull request (repository, number, head
+  and merge SHA, `state` `open`, `merged` or `dropped`, where a dropped slice's PR that merged after the drop reads
+  `merged`, and `checks` `success`, `failure` or `pending` as last recorded
+  for the head) and the deploy state.
 
 **Output.** Exactly one JSON object `{"recommendations":[...]}` on stdout, at most 1 MiB
 ([example](../internal/flow/testdata/advisor/reply.json)). Each entry has `flag_id`, the echoed `token`, exactly
