@@ -1,0 +1,229 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/instance"
+	"github.com/jystringfellow/metronome/internal/supervise"
+)
+
+var (
+	errRouteBatch   = errors.New("could not read asks to route")
+	errRouteCommand = errors.New("router command failed; its asks returned to their owners")
+	errRouteTimeout = errors.New("router command timed out; its asks returned to their owners")
+	errRouteReport  = errors.New("invalid router reply; its asks returned to their owners")
+	errRouteRecord  = errors.New("could not record a routing step; the ask stays with its owner")
+)
+
+type routeReply struct {
+	Answers  []flow.RouteAnswer `json:"answers"`
+	Declined []struct {
+		FlagID    string `json:"flag_id"`
+		HandoffID string `json:"handoff_id"`
+	} `json:"declined"`
+}
+
+// routeRound runs one round of a stored router and stops the loop, with its reason in loop health, after MaxFailures
+// failed rounds in a row. Resuming the router starts a new loop.
+func routeRound(ws string, stored flow.StoredRoute, cmd instance.RegisteredCommand, env []string) func(context.Context, *app) error {
+	path := workstreamPath(ws) + "/routes/" + escapePathSegment(stored.Name)
+	failures := 0
+	return func(ctx context.Context, local *app) error {
+		err := local.routeOnce(ctx, path, ws, stored, cmd.Command, env)
+		if err == nil {
+			failures = 0
+			return nil
+		}
+		failures++
+		if failures < stored.MaxFailures || ctx.Err() != nil {
+			return err
+		}
+		stopped := fmt.Errorf("stopped after %d failed rounds in a row: %w; resume the router to restart it", failures, err)
+		reporter := supervise.ReporterFrom(ctx)
+		if reporter == nil {
+			<-ctx.Done()
+			return stopped
+		}
+		reporter.Stopped(stopped)
+		return stopped
+	}
+}
+
+func (a *app) returnRoute(ctx context.Context, path string, ref flow.RouteHandoffRef, reason string) error {
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return a.client.Post(recordCtx, path+"/return", "", api.RouteReturnRequest{Ref: ref, Reason: reason}, nil)
+}
+
+// routeOnce runs one router round. Every ask handed over is either settled by a verified answer or returned to its
+// owner; a failure here never touches the ask itself.
+func (a *app) routeOnce(ctx context.Context, path, ws string, stored flow.StoredRoute, args, env []string) error {
+	reporter := supervise.ReporterFrom(ctx)
+	var read api.RouteBatchResponse
+	if err := a.client.Get(ctx, path+"/batch?limit="+strconv.Itoa(stored.Batch*stored.Concurrency), &read); err != nil {
+		return errRouteBatch
+	}
+	var failed error
+	for _, ref := range read.Expired {
+		if err := a.returnRoute(ctx, path, ref, flow.RouteReturnTimeout); err != nil {
+			failed = cmpError(failed, errRouteRecord)
+		}
+	}
+	if len(read.Batch.Asks) == 0 {
+		reporter.Summarize("no asks to route")
+		return failed
+	}
+	var handoff struct {
+		Routed []string `json:"routed"`
+	}
+	handoffCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	err := a.client.Post(handoffCtx, path+"/handoff", "", api.RouteHandoffRequest{Refs: read.Handoffs}, &handoff)
+	cancel()
+	if err != nil {
+		return errRouteRecord
+	}
+	refs := map[string]flow.RouteHandoffRef{}
+	for _, ref := range read.Handoffs {
+		refs[ref.FlagID] = ref
+	}
+	var asks []flow.RouteBrief
+	for _, brief := range read.Batch.Asks {
+		if slices.Contains(handoff.Routed, brief.FlagID) {
+			asks = append(asks, brief)
+		}
+	}
+	childEnv := routeEnv(a.secretFileEnv(a.inheritedEnviron()), env, ws, stored.Name)
+	var chunks [][]flow.RouteBrief
+	for chunk := range slices.Chunk(asks, stored.Batch) {
+		chunks = append(chunks, chunk)
+	}
+	type outcome struct {
+		answered, refused, returned int
+		err                         error
+	}
+	results := make([]outcome, len(chunks))
+	var wg sync.WaitGroup
+	for i := range chunks {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			part := read.Batch
+			part.Asks = chunks[i]
+			reply, err := runRouter(ctx, args, childEnv, part, stored.TimeoutDuration())
+			named := map[string]bool{}
+			if err == nil {
+				for _, ans := range reply.Answers {
+					named[ans.FlagID] = true
+					var settled flow.RouteOutcome
+					postCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+					postErr := a.client.Post(postCtx, path+"/answer", "", ans, &settled)
+					cancel()
+					if postErr == nil && settled.Settled {
+						results[i].answered++
+						continue
+					}
+					results[i].refused++
+					_ = a.returnRoute(ctx, path, refs[ans.FlagID], flow.RouteReturnRefused)
+				}
+				for _, declined := range reply.Declined {
+					named[declined.FlagID] = true
+				}
+			}
+			reason := flow.RouteReturnRefused
+			switch {
+			case errors.Is(err, errRouteTimeout):
+				reason = flow.RouteReturnTimeout
+			case err != nil:
+				reason = flow.RouteReturnUnusable
+			}
+			for _, brief := range chunks[i] {
+				if err == nil && named[brief.FlagID] && !declinedOnly(reply, brief.FlagID) {
+					continue
+				}
+				results[i].returned++
+				if returnErr := a.returnRoute(ctx, path, refs[brief.FlagID], reason); returnErr != nil {
+					err = cmpError(err, errRouteRecord)
+				}
+			}
+			results[i].err = err
+		}()
+	}
+	wg.Wait()
+	var answered, refused, returned int
+	for _, result := range results {
+		answered, refused, returned = answered+result.answered, refused+result.refused, returned+result.returned
+		failed = cmpError(failed, result.err)
+	}
+	reporter.Summarize(fmt.Sprintf("routed %d ask(s): %d answered, %d refused, %d returned to their owners", len(asks), answered, refused, returned))
+	return failed
+}
+
+func declinedOnly(reply routeReply, flagID string) bool {
+	return slices.ContainsFunc(reply.Declined, func(d struct {
+		FlagID    string `json:"flag_id"`
+		HandoffID string `json:"handoff_id"`
+	}) bool {
+		return d.FlagID == flagID
+	})
+}
+
+// routeEnv is the router child's environment: the host's, without any Metronome or GitHub credential, Metronome
+// server or board URL, plus the router's declared params and names. The brief itself goes only on stdin.
+func routeEnv(base, params []string, ws, name string) []string {
+	env := advisorEnv(base, params, ws, name)
+	env = slices.DeleteFunc(env, func(entry string) bool { return strings.HasPrefix(entry, "METRONOME_ADVISOR=") })
+	return append(env, "METRONOME_ROUTER="+name)
+}
+
+// runRouter runs the router command once with the brief on stdin and parses its reply.
+func runRouter(ctx context.Context, args, env []string, batch flow.RouteBatch, timeout time.Duration) (routeReply, error) {
+	var reply routeReply
+	data, err := json.Marshal(batch)
+	if err != nil {
+		return reply, errRouteReport
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := loopCommand(runCtx, args, "route")
+	cmd.Env = env
+	cmd.Stdin = bytes.NewReader(data)
+	cmd.WaitDelay = 5 * time.Second
+	report := &notifyReport{kill: cmd.Cancel}
+	cmd.Stdout = report
+	err = cmd.Run()
+	switch {
+	case report.overflow:
+		return reply, errRouteReport
+	case ctx.Err() == nil && errors.Is(runCtx.Err(), context.DeadlineExceeded):
+		return reply, errRouteTimeout
+	case err != nil:
+		return reply, errRouteCommand
+	}
+	dec := json.NewDecoder(bytes.NewReader(report.buf.Bytes()))
+	dec.DisallowUnknownFields()
+	if !utf8.Valid(report.buf.Bytes()) || dec.Decode(&reply) != nil {
+		return routeReply{}, errRouteReport
+	}
+	issued := map[string]string{}
+	for _, ask := range batch.Asks {
+		issued[ask.FlagID] = ask.HandoffID
+	}
+	for _, ans := range reply.Answers {
+		if issued[ans.FlagID] != ans.HandoffID || ans.Check() != nil {
+			return routeReply{}, errRouteReport
+		}
+	}
+	return reply, nil
+}

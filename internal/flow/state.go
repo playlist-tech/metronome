@@ -708,6 +708,12 @@ type Flag struct {
 	PlanHold                bool                    `json:"plan_hold,omitempty"`
 	Retry                   *FlagRetry              `json:"retry,omitempty"`
 	AdvisoryRecommendation  *AdvisoryRecommendation `json:"advisory_recommendation,omitempty"`
+	Routed                  *RoutedAsk              `json:"routed,omitempty"`
+	RouteLog                *RouteLog               `json:"route_log,omitempty"`
+	ResolvedVia             string                  `json:"resolved_via,omitempty"`
+	ResolvedBy              string                  `json:"resolved_by,omitempty"`
+	RoutedAnswerer          string                  `json:"routed_answerer,omitempty"`
+	RouteVerification       string                  `json:"route_verification,omitempty"`
 	raisedBasis             askBasis
 	recommendation          *Recommendation
 	recommendations         int
@@ -846,6 +852,7 @@ type State struct {
 	itemOwnerAt     map[string]time.Time
 	flagOwnedAt     map[string]time.Time
 	flagOwnerSeq    map[string]int64 // sequence of the last event that moved an ask to a different owner
+	decisions       map[string]*DecisionRecord
 	rules           map[string]*Rule
 	liveRules       map[ruleIndex][]string
 	rulePending     map[string]RuleMatch
@@ -1513,6 +1520,7 @@ type Workstream struct {
 	OwnFlowHealth       PartialFlowHealth             `json:"-"`
 	OwnBranchCheck      PartialBranchCheck            `json:"-"`
 	OwnRecommendation   PartialRecommendationSettings `json:"-"`
+	OwnRouting          PartialRoutingSettings        `json:"-"`
 	OwnFeatureFlag      PartialFeatureFlagSettings    `json:"-"`
 	OwnStages           []string                      `json:"-"`
 	StageSkips          []StageSkipRule               `json:"-"`

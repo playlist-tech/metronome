@@ -58,6 +58,7 @@ const (
 	whyNotify     = "team-notify loop guarded by localRequest"
 	whyPublish    = "source publisher guarded by localRequest"
 	whyAdvise     = "stored advisor host guarded by localRequest"
+	whyRoute      = "stored router host guarded by localRequest"
 	whyRunPropose = "run-propose-scoped (the run-propose permission in internal/flow/permissions.go allows a scoped run token or the run's claimant) " +
 		"and operates on a planning run, so it is runner-facing like propose_plan"
 	whyReleaseRun = "a release runner's callback on a run claimed with next --stage release (the run permission in internal/flow/permissions.go); " +
@@ -166,6 +167,11 @@ func routeParityTable() []routeParity {
 		mapped("POST "+ws+"/advisors/{loop}/remove", "advisor", "remove_advisor"),
 		mapped("POST "+ws+"/advisors/{loop}/pause", "advisor", "pause_advisor"),
 		mapped("POST "+ws+"/advisors/{loop}/resume", "advisor", "resume_advisor"),
+		inLoop("GET "+ws+"/routes/{router}/batch", whyRoute),
+		inLoop("POST "+ws+"/routes/{router}/handoff", whyRoute),
+		inLoop("POST "+ws+"/routes/{router}/return", whyRoute),
+		inLoop("POST "+ws+"/routes/{router}/answer", whyRoute),
+		mapped("POST "+ws+"/routing", "workstream set", "set_workstream_routing"),
 		inLoop("GET "+ws+"/advisors/{advisor}/batch", whyAdvise),
 		inLoop("POST "+ws+"/advisors/{advisor}/advance", whyAdvise),
 		inLoop("POST "+ws+"/advisors/{advisor}/dispatched", whyAdvise),

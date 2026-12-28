@@ -21,6 +21,7 @@ type WorkstreamDefaults struct {
 	BranchCheck    PartialBranchCheck
 	FeatureFlag    PartialFeatureFlagSettings
 	Recommendation PartialRecommendationSettings
+	Routing        PartialRoutingSettings
 }
 
 func (d WorkstreamDefaults) Canonical() (WorkstreamDefaults, error) {
@@ -62,6 +63,9 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 	if path, err := d.Recommendation.Check(); issues.Add(path, err) {
 		return WorkstreamDefaults{}
 	}
+	if path, err := d.Routing.Check(); issues.Add(path, err) {
+		return WorkstreamDefaults{}
+	}
 	featureFlag := resolveSettings(featureFlagFields, defaultFeatureFlagSettings, d.FeatureFlag)
 	path, err := d.FeatureFlag.Check()
 	if err == nil {
@@ -99,6 +103,7 @@ func (d WorkstreamDefaults) CanonicalWith(issues *validation.Issues) WorkstreamD
 		BranchCheck:    selectSettings(branchCheckFields, d.BranchCheck, resolveSettings(branchCheckFields, defaultBranchCheckSettings, d.BranchCheck)),
 		FeatureFlag:    selectSettings(featureFlagFields, d.FeatureFlag, featureFlag),
 		Recommendation: selectSettings(recommendationFields, d.Recommendation, resolveSettings(recommendationFields, defaultRecommendationSettings, d.Recommendation)),
+		Routing:        selectSettings(routingFields, d.Routing, resolveSettings(routingFields, defaultRoutingSettings, d.Routing)),
 	}
 }
 
@@ -387,6 +392,7 @@ func (ws *Workstream) visitSettings(visit func(string, string, func())) {
 	visitSettingGroup(branchCheckFields, &ws.OwnBranchCheck, defaults.BranchCheck, visit)
 	visitSettingGroup(featureFlagFields, &ws.OwnFeatureFlag, defaults.FeatureFlag, visit)
 	visitSettingGroup(recommendationFields, &ws.OwnRecommendation, defaults.Recommendation, visit)
+	visitSettingGroup(routingFields, &ws.OwnRouting, defaults.Routing, visit)
 	stages := SettingSourceBuiltIn
 	if ws.OwnStages != nil {
 		stages = SettingSourceWorkstream

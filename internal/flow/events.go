@@ -288,6 +288,11 @@ type flagResolved struct {
 	RecommendationShown          *bool          `json:"recommendation_shown,omitempty"`
 	RecommendationResponse       string         `json:"recommendation_response,omitempty"`
 	RecommendationResponseReason string         `json:"recommendation_response_reason,omitempty"`
+	ResolvedVia                  string         `json:"resolved_via,omitempty"`
+	ResolvedBy                   string         `json:"resolved_by,omitempty"`
+	RoutedAnswerer               string         `json:"routed_answerer,omitempty"`
+	RouteVerification            string         `json:"route_verification,omitempty"`
+	RouteHandoff                 string         `json:"route_handoff,omitempty"`
 }
 
 type flagRef struct {
@@ -503,6 +508,8 @@ func (s *State) apply(e Event) error {
 		return s.applyFlowHealth(e)
 	case EvWorkstreamRecommendationSet, EvRecommendationAttached:
 		return s.applyRecommendation(e)
+	case EvWorkstreamRoutingSet, EvAskRouted, EvAskRouteReturned, EvRouteAnswerRefused:
+		return s.applyRouting(e)
 	case EvWorkstreamBranchCheckSet, EvSubmittedBranchMissingSeen, EvSubmittedBranchMissingRaised, EvSubmittedBranchMissingCleared, EvSubmittedBranchMissingSentBack:
 		return s.applySubmittedBranch(e)
 	case EvFlowFindingsHeld:
@@ -1290,6 +1297,7 @@ func (s *State) apply(e Event) error {
 		f.closedRevision, f.closedAt = e.Seq, e.At
 		f.AnsweredBy, f.AnsweredAt = e.Actor, e.At
 		f.resolution = p.Resolution
+		s.applyRoutingResolution(f, p, e)
 		s.recordSignoff(f, p, e.Seq)
 		s.refreshRolloutExposureAsk(f.ID)
 		s.liftPlanHold(f, p.Answer, p.Resolution == flagAnswered)

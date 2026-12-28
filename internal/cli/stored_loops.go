@@ -49,6 +49,7 @@ type desiredLoop struct {
 	publisher  bool
 	stored     *flow.StoredPublisher
 	advisor    *flow.StoredAdvisor
+	router     *flow.StoredRoute
 	revision   int64
 }
 
@@ -184,6 +185,12 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 					desired[api.StoredPublisherLoopName(name, entry.Name)] = desiredLoop{ws: name, spec: entry.SourceSpec, stored: entry, revision: entry.Revision}
 				}
 			}
+			for _, entry := range ws.Routes {
+				if !entry.Paused {
+					router := *entry
+					desired[api.StoredRouteLoopName(name, entry.Name)] = desiredLoop{ws: name, spec: entry.SourceSpec, router: &router, revision: entry.Revision}
+				}
+			}
 			for _, entry := range ws.Advisors {
 				if !entry.Paused {
 					advisor := *entry
@@ -267,6 +274,9 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 			if entry.advisor != nil {
 				loop.Kind = "advise"
 			}
+			if entry.router != nil {
+				loop.Kind = "route"
+			}
 			cmd, err = s.registry.Resolve(entry.ws, spec.Name, loop.Kind, spec.Command, spec.Params)
 			if err == nil && entry.stored != nil && entry.stored.GitHubOwner != "" {
 				err = s.registry.ValidatePublisherOwner(spec.Command, entry.stored.GitHubOwner)
@@ -323,6 +333,10 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 			// and hashes every eligible open ask under the engine lock before the cursor skips unchanged ones; the
 			// supervisor's one-second wait after a wake bounds that to one round a second per stored advisor.
 			round = advisorRound(entry.ws, *entry.advisor, cmd, env)
+			loop.Wake = eng.Changed
+			loop.RetryOnSchedule = true
+		} else if entry.router != nil {
+			round = routeRound(entry.ws, *entry.router, cmd, env)
 			loop.Wake = eng.Changed
 			loop.RetryOnSchedule = true
 		} else if entry.stored != nil && entry.stored.Stage == flow.PublisherStageDeploy {
