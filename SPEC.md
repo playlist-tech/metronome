@@ -6056,7 +6056,9 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   `edited` or `rejected`, with an optional reason of at most 2000 characters (`MaxRecommendationReasonRunes`; valid
   UTF-8, no control characters other than newline and tab, nothing that holds a run credential). It is taken as
   `recommendation_response` and `recommendation_response_reason` on `POST /v1/flags/{id}/resolve` (with or without a
-  `choice`), `metronome answer --recommendation-response R [--response-reason TEXT]` and MCP `answer_ask`, and
+  `choice`), `metronome answer --recommendation-response R [--response-reason TEXT]`, MCP `answer_ask` and the
+  board's Answer form, whose "Response to the recommendation" choice sends `edited` or `rejected` with an optional
+  reason when the ask's owner sees an advisory recommendation line, and
   recorded under the same names on that ask's `flag_resolved`, beside `recommendation` (the id, whose
   `recommendation_attached` event names the ask and the criteria and plan revision it was prepared for) and
   `recommendation_decision`, which it never replaces or changes. The response must fit the decision: for a
@@ -6071,8 +6073,11 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   personal data: the person is the ask's owner, already the event's actor.
 - **One-action accept.** The ask's owner may settle an open ask with its current recommendation, unchanged, in a
   single step: `metronome accept-recommendation [--recommendation ID] FLAG`, `POST /v1/flags/{id}/accept-recommendation`
-  (optional body `{"recommendation": ID}`, the id the owner was shown) or MCP `accept_recommendation`, which confirms
-  the recommendation's choice or answer before writing. It is the owner's own decision and goes through the command
+  (optional body `{"recommendation": ID}`, the id the owner was shown), MCP `accept_recommendation`, which confirms
+  the recommendation's choice or answer before writing, or the board's **Accept recommendation** button, which a
+  board session's ask owner sees under the ask's advisory recommendation line and which posts the same route with
+  the shown id. The board applies no refusal rules of its own: it shows the server's reason followed by "Nothing
+  changed." ([board contract](docs/board-stages.md#cards-by-column)). It is the owner's own decision and goes through the command
   that settles the ask by hand, so every gate, permission, default and timeout of that command applies unchanged: a
   recommended free-text answer is given as the answer; a recommended failed-deploy or failed-release choice takes
   the same path as `answer --choice`, with the recommendation's reason as the choice's text; and a plan or amend

@@ -584,3 +584,58 @@ func TestBoardPageStagesFlowCycleTimeMediansEmpty(t *testing.T) {
 			!medians.querySelector('[data-cycle-covered], [data-cycle-median-total], [data-cycle-median-part]');
 	})()`)
 }
+
+func TestBoardPageStagesAsksRecordTheRecommendationResponse(t *testing.T) {
+	boardBrowserPath(t)
+	respond := func(b *recommendationBoard, response, reason, answer string) int64 {
+		b.t.Helper()
+		b.open(b.flag+".r1", "answer:"+b.flag)
+		b.page.eval(`(() => {
+			const select = document.querySelector('[role="dialog"] select[name="recommendation_response"]');
+			select.value = ` + strconv.Quote(response) + `;
+			select.dispatchEvent(new Event('change', { bubbles: true }));
+		})()`)
+		if reason != "" {
+			b.page.waitFor(`document.querySelector('[role="dialog"] textarea[name="recommendation_response_reason"]')`)
+			fillBoardAction(b.page, "recommendation_response_reason", reason)
+		}
+		fillWorkstreamAction(b.page, "answer:"+b.flag, "answer", answer)
+		before := b.eng.LastSeq()
+		b.page.click(actionSelector("answer:" + b.flag))
+		return before
+	}
+	for _, tc := range []struct{ response, reason, answer string }{
+		{flow.RecommendationEdited, "the consumers need a header row", "CSV with a header row"},
+		{flow.RecommendationRejected, "", "JSON"},
+	} {
+		t.Run(tc.response, func(t *testing.T) {
+			b := newRecommendationBoard(t, flow.RecommendationShow)
+			before := respond(b, tc.response, tc.reason, tc.answer)
+			b.page.waitFor(`!` + actionButton("answer:"+b.flag))
+			got := b.resolution(before)
+			var reason any
+			if tc.reason != "" {
+				reason = tc.reason
+			}
+			if got["answer"] != tc.answer || got["recommendation"] != b.flag+".r1" || got["recommendation_response"] != tc.response ||
+				got["recommendation_response_reason"] != reason {
+				t.Fatalf("resolution %v", got)
+			}
+		})
+	}
+	t.Run("a response that does not fit the answer", func(t *testing.T) {
+		b := newRecommendationBoard(t, flow.RecommendationShow)
+		b.page.allowErrors(browserErrorEntry{"/v1/flags/" + b.flag + "/resolve", 409})
+		before := respond(b, flow.RecommendationRejected, "", "CSV")
+		b.page.waitFor(`(` + actionStatus + ` ?? '').includes('takes recommendation ` + b.flag + `.r1 unchanged, so it is not rejected') && ` +
+			actionStatus + `.endsWith(' Nothing changed.')`)
+		b.noEventsSince(before)
+	})
+	t.Run("an ask without a recommendation", func(t *testing.T) {
+		b := newRecommendationBoard(t, flow.RecommendationRecord)
+		b.page.open("/?workstream=default")
+		b.signIn()
+		b.item("I1", "answer:"+b.flag)
+		b.page.check(`!document.querySelector('[role="dialog"] [data-recommendation-response]') && !` + actionButton("accept:"+b.flag))
+	})
+}
