@@ -5944,11 +5944,32 @@ attach. Agents propose and people decide: a recommendation is data for the perso
   (`never_sent`, `in_flight`, `finished_without_recommendation` or `stale`), on its `flag_resolved` or
   `flag_timed_out` event; it is never counted as agreement or disagreement, and carries no `recommendation_shown`. An
   ask that closes without a person's decision records no link.
+- **Explicit response.** The owner settling an ask whose current recommendation was shown to them (a render
+  receipt exists for the owner and that recommendation id) may record their response to it: `accepted_unchanged`,
+  `edited` or `rejected`, with an optional reason of at most 2000 characters (`MaxRecommendationReasonRunes`; valid
+  UTF-8, no control characters other than newline and tab, nothing that holds a run credential). It is taken as
+  `recommendation_response` and `recommendation_response_reason` on `POST /v1/flags/{id}/resolve` (with or without a
+  `choice`), `metronome answer --recommendation-response R [--response-reason TEXT]` and MCP `answer_ask`, and
+  recorded under the same names on that ask's `flag_resolved`, beside `recommendation` (the id, whose
+  `recommendation_attached` event names the ask and the criteria and plan revision it was prepared for) and
+  `recommendation_decision`, which it never replaces or changes. The response must fit the decision: for a
+  recommended choice, `accepted_unchanged` and `edited` (the choice kept, its text changed) take that choice and
+  `rejected` a different one, a plain failed-deploy or failed-release answer counting as `run-again`; for a
+  recommended free-text answer, `accepted_unchanged` takes it word for word, and `edited` and `rejected` give a
+  different answer. A response is refused, with the reason, and nothing is settled when someone other than the
+  ask's owner settles it, when the ask has no current recommendation, when that recommendation was not shown to
+  the owner (always so under `record`), when it is an abstention, when the command closes the ask without a
+  person's decision, or when it does not fit the decision. A resolution without an explicit response records
+  neither field and is never counted as accepted, whatever `recommendation_decision` says. The fields add no
+  personal data: the person is the ask's owner, already the event's actor.
 - **Events.** `workstream_recommendation_set`, `recommendation_attached` and `render_receipt` are forward-only; a log
   written before them replays unchanged, and the new `flag_resolved` fields, `recommendation_shown` included, are
   written only when a current recommendation exists or, for `no_recommendation_in_time`, a stored advisor does.
-  A request-ID retry of an attach returns the original result, and `GET /v1/events` returns the events so an export
-  can join recommendations to decisions.
+  `recommendation_response` and `recommendation_response_reason` are optional `flag_resolved` fields, forward-only
+  like the others: no new event type, written only with an explicit response, and ignored by an older binary,
+  which replays the log to the same state. A request-ID retry of a settle returns the original result, response
+  included. A request-ID retry of an attach returns the original result, and `GET /v1/events` returns the events
+  so an export can join recommendations to decisions.
 - **Confidence level.** A recommendation may also carry `confidence_level`, one of `high`, `medium` or `low`; it is
   stored and exported like `confidence` and not displayed.
 

@@ -1896,6 +1896,26 @@ When an ask with a current recommendation resolves, its `flag_resolved` event al
 
 None of these fields is written when the ask has no current recommendation.
 
+The ask's owner, settling it, may also record their explicit response to a recommendation they were shown (a
+[render receipt](#displaying-a-recommendation) exists for the owner and the current recommendation's id):
+
+- `recommendation_response`: `accepted_unchanged` (the recommended choice or answer, as is), `edited` (for a
+  recommended choice, that choice with your own text; for a recommended answer, your edited version of it) or
+  `rejected` (a different choice, or a different answer; a plain answer to a failed-deploy or failed-release ask
+  counts as `run-again`);
+- `recommendation_response_reason`: an optional reason of at most 2000 characters, with no control characters other
+  than newline and tab and no run credential.
+
+Give them as `metronome answer --recommendation-response accepted_unchanged|edited|rejected [--response-reason TEXT]
+FLAG TEXT` (the flags go before `FLAG`), as `recommendation_response` and `recommendation_response_reason` on
+`POST /v1/flags/{id}/resolve`, with or without a `choice`, or as the same fields on MCP `answer_ask`, whose
+confirmation names them. Both are recorded on the ask's `flag_resolved` event, beside `recommendation` and
+`recommendation_decision`, which they never replace. The command is refused, with the reason, and the ask stays
+open when someone other than the ask's owner settles it, when the ask has no current recommendation, when it was
+not shown to the owner (always so under `record`), when it is an abstention, or when the response does not fit the
+decision, such as `accepted_unchanged` with a different answer. A resolution with no explicit response records neither field and does not count as accepted, even when
+`recommendation_decision` is `equal`. A request-ID retry of the same settle returns the original result.
+
 An ask that times out records `flag_timed_out`, which carries no link: it had no decision. `GET /v1/events` returns
 both events and the `render_receipt` events, so an export can join recommendations and their receipts to decisions by
 the ask's `flag_id`.

@@ -515,10 +515,14 @@ func (e *Engine) executeScoped(ctx context.Context, actor, requestID, management
 	d := e.newDecider(now, actor, requestID)
 	d.runGrant = grant
 	d.holdRelease = ctx.Value(instanceConfigKey{}) == true
+	d.response = recommendationResponseFrom(ctx)
 	if err := fn(d); err != nil {
 		if d.invalidPlan != nil {
 			return e.commitInvalidPlan(ctx, d, err)
 		}
+		return Result{}, err
+	}
+	if err := d.recommendationResponseOutcome(); err != nil {
 		return Result{}, err
 	}
 	return e.commitThenAutoStart(ctx, d)
@@ -649,6 +653,9 @@ func randomID() string {
 
 type decider struct {
 	askDecision         string
+	response            *recommendationResponseFor
+	responseLinked      bool
+	responseErr         error
 	dispatcherChange    *DispatcherChange
 	boundSkill          *SkillPin
 	promotingDispatcher bool

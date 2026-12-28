@@ -49,9 +49,11 @@ type inboxAskInput struct {
 }
 
 type answerAskInput struct {
-	AskID  string `json:"ask_id"`
-	Answer string `json:"answer"`
-	Choice string `json:"choice,omitempty" jsonschema:"failed-deploy asks only: run-again, fix-forward, revert, deploy-done or drop; omit for a plain answer, which queues the deploy again"`
+	AskID                        string `json:"ask_id"`
+	Answer                       string `json:"answer"`
+	Choice                       string `json:"choice,omitempty" jsonschema:"failed-deploy asks only: run-again, fix-forward, revert, deploy-done or drop; omit for a plain answer, which queues the deploy again"`
+	RecommendationResponse       string `json:"recommendation_response,omitempty" jsonschema:"only when the person says so, on an ask whose current recommendation they were shown: accepted_unchanged, edited or rejected; omit to record no response"`
+	RecommendationResponseReason string `json:"recommendation_response_reason,omitempty" jsonschema:"the person's optional reason for their recommendation_response, at most 2000 characters"`
 }
 
 type approvePlanInput struct {
@@ -70,6 +72,7 @@ type askPin struct {
 	Flag     flow.Flag
 	Revision int64
 	Choice   string
+	Response flow.RecommendationResponse
 }
 
 type planPin struct {
@@ -210,10 +213,20 @@ func prepareAnswer(ctx context.Context, client api.Client, actor string, input a
 	if item != nil && item.DeployFailure == flag.ID && (choice == "" || choice == flow.DeployChoiceRunAgain) && len(item.DeployChoices) > 0 && !slices.Contains(item.DeployChoices, flow.DeployChoiceRunAgain) {
 		return confirmation[askPin]{}, &flow.Error{Code: flow.CodeConflict, Message: fmt.Sprintf("%s is withdrawn from ask %s after repeated identical deploy failures; choose %s", flow.DeployChoiceRunAgain, flag.ID, strings.Join(item.DeployChoices, ", "))}
 	}
+	response := flow.RecommendationResponse{Response: input.RecommendationResponse, Reason: input.RecommendationResponseReason}
+	if err := response.Check(); err != nil {
+		return confirmation[askPin]{}, err
+	}
 	_, otherTools, revision := inboxTools(board, flag, item)
 	message := fmt.Sprintf("Answer ask %s?\nQuestion: %q", flag.ID, inboxQuestion(flag, item, otherTools))
 	if choice != "" {
 		message += fmt.Sprintf("\nChoice: %s", choice)
+	}
+	if response.Response != "" {
+		message += fmt.Sprintf("\nResponse to the recommendation: %s", response.Response)
+		if response.Reason != "" {
+			message += fmt.Sprintf("\nReason: %q", response.Reason)
+		}
 	}
 	if choice == flow.DeployChoiceRunAgain {
 		choice = ""
@@ -225,7 +238,7 @@ func prepareAnswer(ctx context.Context, client api.Client, actor string, input a
 		}
 		message += fmt.Sprintf("\nAutomatically approved plan for %q (%s), revision %d, tier %d.%s", item.Title, item.ID, revision, item.ConfirmedTier, slices)
 	}
-	return confirmation[askPin]{pin: askPin{Flag: flag, Revision: revision, Choice: choice}, message: message, edit: "answer", value: input.Answer}, nil
+	return confirmation[askPin]{pin: askPin{Flag: flag, Revision: revision, Choice: choice, Response: response}, message: message, edit: "answer", value: input.Answer}, nil
 }
 
 func prepareApproval(ctx context.Context, client api.Client, actor string, input approvePlanInput) (confirmation[approvalPin], error) {
@@ -551,7 +564,10 @@ func mcpCommitResult(result flow.Result) map[string]any {
 }
 
 func commitAnswer(ctx context.Context, client api.Client, actor string, pin askPin, answer, nonce string) (any, error) {
-	return postInboxAction(ctx, client, "/v1/flags/"+url.PathEscape(pin.Flag.ID)+"/resolve", nonce, api.AnswerRequest{Answer: answer, Owner: pin.Flag.Owner, Choice: pin.Choice}, "answered")
+	return postInboxAction(ctx, client, "/v1/flags/"+url.PathEscape(pin.Flag.ID)+"/resolve", nonce, api.AnswerRequest{
+		Answer: answer, Owner: pin.Flag.Owner, Choice: pin.Choice,
+		RecommendationResponse: pin.Response.Response, RecommendationResponseReason: pin.Response.Reason,
+	}, "answered")
 }
 
 func commitSignoff(ctx context.Context, client api.Client, actor string, pin askPin, _, nonce string) (any, error) {

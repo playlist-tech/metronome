@@ -490,8 +490,12 @@ older standby reader cannot take over a log containing one. Nothing writes it un
 `recommendation.mode` to `show` and an ask has a current recommendation, so a log written before it replays
 unchanged. The same holds for a Slack ask post or reminder receipt carrying `shown_recommendation`, written only
 when the message displayed a recommendation. A `flag_resolved` event that carries `recommendation_shown` replays on an older binary without it, with no
-error or warning; it is written only alongside `recommendation`. Take a backup and upgrade standby readers before
-setting `recommendation.mode` to `show`. To roll back across that event boundary, stop the upgraded service and
+error or warning; it is written only alongside `recommendation`. The same holds for the forward-only `flag_resolved`
+fields `recommendation_response` and `recommendation_response_reason`, the owner's
+[explicit response](configuration.md#resolution-link) to a shown recommendation: they add no event type, are written
+only when an ask's owner settling it gives a response, and an older binary replays them to the same state, without
+them, with no error or warning. Take a backup and upgrade standby readers before setting `recommendation.mode` to
+`show`. To roll back across that event boundary, stop the upgraded service and
 restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
 
 `checks_incomplete_raised` and `checks_incomplete_cleared` are also forward-only: an older binary fails replay
