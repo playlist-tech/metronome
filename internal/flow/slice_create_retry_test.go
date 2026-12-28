@@ -145,3 +145,57 @@ func TestRetrySliceCreatesBulkFansOutToEligibleSlicesOnly(t *testing.T) {
 	}
 	h.ok(h.eng.AdvancePublisher(ctx(), "pat", "default", "board", 0, result.Events[0].Seq, nil))
 }
+
+func TestRetrySliceCreateReusedRequestIDWithDifferentCodeConflicts(t *testing.T) {
+	h := newHarness(t, nil)
+	c, _ := parkedHeldSlice(t, h)
+	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "retry", c.SliceID, "create_failed", "ADO accepts the title now"))
+	for _, code := range []string{"create_config", ""} {
+		result, err := h.eng.RetrySliceCreate(ctx(), "pat", "retry", c.SliceID, code, "ADO accepts the title now")
+		wantCode(t, err, flow.CodeConflict)
+		if result.Duplicate {
+			t.Fatalf("code %q replayed as a duplicate", code)
+		}
+	}
+	if countEvents(h, flow.EvSliceCreateRetried) != 1 {
+		t.Fatal("a conflicting repeat appended an event")
+	}
+}
+
+func retryTransition(t *testing.T, h *harness, sliceID string) flow.Transition {
+	t.Helper()
+	batch, err := h.eng.PublisherBatchWithOptions("default", "example", 1000, flow.BatchOptions{SliceLifecycle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := len(batch.Transitions) - 1; i >= 0; i-- {
+		if r := batch.Transitions[i]; r.Transition == flow.TransitionSliceCreateRetried && r.SliceID == sliceID {
+			return r
+		}
+	}
+	t.Fatal("no slice_create_retried transition for", sliceID)
+	return flow.Transition{}
+}
+
+func TestRetrySliceCreateTransitionCarriesCurrentStateAndPR(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 1)
+	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "queued", "I1.1", "", "go"))
+	if r := retryTransition(t, h, "I1.1"); r.SliceState != "" || r.PR != nil {
+		t.Fatalf("a queued slice carries no later state: %+v", r)
+	}
+	c := h.claim("laptop")
+	h.ok(h.eng.Submit(ctx(), "runner", "", c.RunID, "metronome/"+c.SliceID))
+	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "submitted", c.SliceID, "", "go"))
+	if r := retryTransition(t, h, c.SliceID); r.SliceState != "submitted" || r.PR != nil {
+		t.Fatalf("submitted slice: %+v", r)
+	}
+	h.ok(h.eng.PROpened(ctx(), "github", "", c.SliceID, "acme/app", 10, "sha-1"))
+	status := h.slice(c.SliceID).Status
+	h.ok(h.eng.RetrySliceCreate(ctx(), "pat", "pr", c.SliceID, "", "go"))
+	r := retryTransition(t, h, c.SliceID)
+	if r.SliceState != string(status) || r.PR == nil || r.PR.Repo != "acme/app" || r.PR.Number != 10 || r.PR.Head != "sha-1" {
+		t.Fatalf("slice with a PR (%s): %+v %+v", status, r, r.PR)
+	}
+}

@@ -93,6 +93,12 @@ func TestSliceRetryCreateCLI(t *testing.T) {
 	if n := countCreateRetried(eng); n != 1 {
 		t.Fatalf("slice_create_retried events = %d, want 1 (the repeated request id is a duplicate)", n)
 	}
+	if out, code := e.Run("pat", "--request-id", "r1", "slice", "retry-create", "I1.1", "--reason", "ADO fixed the field", "--code", "create_config"); code == 0 || !strings.Contains(out, "request ID r1 was used for a different command") {
+		t.Fatalf("reused request id with a different --code exited %d:\n%s", code, out)
+	}
+	if n := countCreateRetried(eng); n != 1 {
+		t.Fatalf("slice_create_retried events = %d, want 1 (a different --code conflicts)", n)
+	}
 	if out, code := e.Run("operator", "slice", "retry-creates", "--source", "ADO", "--code", "create_failed", "--reason", "bulk"); code == 0 || !strings.Contains(out, "no live slices") {
 		t.Fatalf("bulk retry of a source with no slices exited %d:\n%s", code, out)
 	}

@@ -226,6 +226,10 @@ func TestSliceCreateRetryHTTPSuccessAndReplay(t *testing.T) {
 	if err := client.Post(ctx, path, "retry-create", api.SliceCreateRetryRequest{Reason: "ADO accepts it now", Code: "create_failed"}, &replay); err != nil || !replay.Duplicate || eng.LastSeq() != seq {
 		t.Fatal("repeated request id was not a duplicate", err, replay)
 	}
+	var conflict flow.Result
+	if err := client.Post(ctx, path, "retry-create", api.SliceCreateRetryRequest{Reason: "ADO accepts it now", Code: "create_config"}, &conflict); err == nil || !strings.Contains(err.Error(), "different command") || conflict.Duplicate || eng.LastSeq() != seq {
+		t.Fatal("repeated request id with a different code was not a conflict", err, conflict)
+	}
 
 	client.Actor = "operator"
 	const bulk = "/v1/workstreams/default/sources/ado/retry-creates"

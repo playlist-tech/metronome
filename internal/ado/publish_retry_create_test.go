@@ -2,6 +2,7 @@ package ado
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -251,5 +252,153 @@ func TestRetryCreateBulkReportSurvivesErrorMidBatch(t *testing.T) {
 	}
 	if !strings.Contains(notes, "create retry for create_failed: re-queued") {
 		t.Fatal("bulk report lost when the round stopped early", notes)
+	}
+}
+
+func childRelationURLs(m *mirrorServer, id int) []string {
+	var urls []string
+	for _, raw := range m.items[id]["relations"].([]any) {
+		switch rel := raw.(type) {
+		case map[string]any:
+			urls = append(urls, fmt.Sprint(rel["url"]))
+		case map[string]string:
+			urls = append(urls, rel["url"])
+		}
+	}
+	return urls
+}
+
+func TestRetryCreateAppliesCurrentStateAndPRLink(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		perform bool
+		posts   int
+	}{{"created", false, 2}, {"bound by marker", true, 1}} {
+		t.Run(test.name, func(t *testing.T) {
+			m, o := newMirrorServer(t), mirrorOptions(t)
+			o.TypeMapping["Task"]["submitted"] = "Doing"
+			c := &createRejector{m: m, reject: true, perform: test.perform}
+			if _, notes, err := publishRound(t, c.az(), o, mirrorInput(mirrorRecord(1, 1, "slice_created"))); err != nil {
+				t.Fatal(err, notes)
+			}
+			pr := &flow.TransitionPR{Repo: "acme/app", Number: 7, Head: "abc"}
+			submitted := mirrorRecord(2, 1, "submitted")
+			submitted.PR = pr
+			if _, notes, err := publishRound(t, c.az(), o, mirrorInput(submitted)); err != nil {
+				t.Fatal(err, notes)
+			}
+			c.reject = false
+			retry := retryRecord(3, 1)
+			retry.SliceState, retry.PR = "submitted", pr
+			if _, notes, err := publishRound(t, c.az(), o, mirrorInput(retry)); err != nil {
+				t.Fatal(err, notes)
+			}
+			s := mirrorState(t, o)
+			key := workFor(retry).key()
+			id := s.Slices[key].ID
+			if id == 0 || c.m.posts != test.posts || len(s.Pending) != 0 {
+				t.Fatal("retry did not bind a child", c.m.posts, s)
+			}
+			fields := m.items[id]["fields"].(map[string]any)
+			if fields["System.State"] != "Doing" || fields["System.Title"] != "Slice 1" {
+				t.Fatal("child does not carry the slice's current state and title", fields)
+			}
+			if !slices.Contains(childRelationURLs(m, id), "https://github.com/acme/app/pull/7") {
+				t.Fatal("child lacks the slice's PR link", m.items[id]["relations"])
+			}
+		})
+	}
+}
+
+func scopeFoldRejection(t *testing.T, o PublishOptions, w sliceWork, drop bool) {
+	t.Helper()
+	s := mirrorState(t, o)
+	s.clearIssue(w.key(), "create_failed")
+	h := s.MetronomeHealth
+	if !drop {
+		if h.Omitted == nil {
+			h.Omitted = map[string]omittedIssue{}
+		}
+		h.Omitted[rejectionScope(w, "create_failed")] = omittedIssue{Code: "create_failed", Ref: w.Ref, Adopted: w.Adopted, Count: 1}
+	}
+	h.IssuesOverflow++
+	if err := savePublishState(o.StateFile, s); err != nil {
+		t.Fatal(err)
+	}
+	if got := mirrorState(t, o); hasMirrorIssue(got, w.key(), "create_failed") || got.MetronomeHealth.IssuesOverflow != 1 {
+		t.Fatal("fixture did not fold the rejection out of the issue table", got.MetronomeHealth)
+	}
+}
+
+func TestRetryCreateFindsRejectionOmitFoldsIntoScope(t *testing.T) {
+	w := workFor(retryRecord(9, 1))
+	var s publishState
+	s.initMirror(mirrorOptions(t))
+	s.MetronomeHealth.Omitted = map[string]omittedIssue{}
+	for i := 0; i < 256; i++ {
+		s.MetronomeHealth.Omitted[fmt.Sprintf("identity-%d/create_failed", i)] = omittedIssue{Code: "create_failed", Ref: "AB#13"}
+	}
+	s.omit(mirrorIssue{Key: w.key(), Code: "create_failed", Ref: w.Ref, Adopted: w.Adopted})
+	if _, ok := s.MetronomeHealth.Omitted[rejectionScope(w, "create_failed")]; !ok {
+		t.Fatal("omit did not fold the rejection under the ref scope", s.MetronomeHealth.Omitted)
+	}
+	p := &slicePublisher{state: s}
+	if refusal, code := p.retryRefusal(w, retryRecord(9, 1)); refusal != "" || code != "create_failed" {
+		t.Fatal(refusal, code)
+	}
+}
+
+func TestRetryCreateAcceptsScopeFoldedRejection(t *testing.T) {
+	c, o := rejectedMirror(t, 1, false)
+	w := workFor(mirrorRecord(1, 1, "slice_created"))
+	scopeFoldRejection(t, o, w, false)
+	c.reject = false
+	_, notes, err := publishRound(t, c.az(), o, mirrorInput(retryRecord(2, 1)))
+	if err != nil || !strings.Contains(notes, "create retried after create_failed") {
+		t.Fatal(err, notes)
+	}
+	s := mirrorState(t, o)
+	if c.m.posts != 2 || s.Slices[w.key()].ID == 0 || s.Slices[w.key()].RetriedFrom != "create_failed" {
+		t.Fatal(c.m.posts, s)
+	}
+	if _, ok := s.MetronomeHealth.Omitted[rejectionScope(w, "create_failed")]; ok {
+		t.Fatal("scope-folded rejection survived the accepted retry", s.MetronomeHealth)
+	}
+}
+
+func TestRetryCreateScopeFoldedStillRefusesPendingWork(t *testing.T) {
+	_, o := rejectedMirror(t, 1, false)
+	w := workFor(mirrorRecord(1, 1, "slice_created"))
+	scopeFoldRejection(t, o, w, false)
+	s := mirrorState(t, o)
+	s.initMirror(o)
+	s.Pending[w.key()] = w
+	p := &slicePublisher{state: s}
+	if refusal, code := p.retryRefusal(w, retryRecord(2, 1)); refusal != "pending" || code != "" {
+		t.Fatal(refusal, code)
+	}
+}
+
+func TestRetryCreateRefusesCompactedAwayRejection(t *testing.T) {
+	c, o := rejectedMirror(t, 1, false)
+	w := workFor(mirrorRecord(1, 1, "slice_created"))
+	scopeFoldRejection(t, o, w, true)
+	c.reject = false
+	_, notes, err := publishRound(t, c.az(), o, mirrorInput(retryRecord(2, 1)))
+	if err != nil || !strings.Contains(notes, "create retry refused: slice is unrecorded: its terminal create record was compacted away") ||
+		!strings.Contains(notes, "metronome slice retry-creates") || !strings.Contains(notes, "reset the publisher's mirror") {
+		t.Fatal(err, notes)
+	}
+	if strings.Contains(notes, "no terminal create is recorded") || c.m.posts != 1 {
+		t.Fatal("compacted-away refusal misreported or created", notes, c.m.posts)
+	}
+	bulk := retryRecord(3, 1)
+	bulk.RetryBulk, bulk.RetryCode = true, "create_failed"
+	_, notes, err = publishRound(t, c.az(), o, mirrorInput(bulk))
+	if err != nil || !strings.Contains(notes, "create retry for create_failed: re-queued 1 [I3.1]") {
+		t.Fatal("bulk form with a named code is the path forward for a compacted-away record", err, notes)
+	}
+	if s := mirrorState(t, o); c.m.posts != 2 || s.Slices[w.key()].ID == 0 || s.Slices[w.key()].RetriedFrom != "create_failed" {
+		t.Fatal(c.m.posts, s)
 	}
 }

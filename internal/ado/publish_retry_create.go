@@ -3,12 +3,16 @@ package ado
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jystringfellow/metronome/internal/flow"
 )
 
 var rejectedCreateCodes = []string{"create_failed", "create_config", "retry_exhausted"}
+
+const compactedRefusal = "unrecorded: its terminal create record was compacted away when the issue table overflowed; " +
+	"retry it with the bulk form (metronome slice retry-creates --source NAME --code CODE) or reset the publisher's mirror"
 
 // bulkRetryGroup is what one bulk retry, named by the terminal code the operator gave, did in a round.
 type bulkRetryGroup struct {
@@ -45,7 +49,47 @@ func (s publishState) rejectedCreateCode(w sliceWork) string {
 			}
 		}
 	}
+	for _, code := range rejectedCreateCodes {
+		if issue, ok := s.MetronomeHealth.Omitted[rejectionScope(w, code)]; ok && issue.Code == code && !issue.CreateHold {
+			return code
+		}
+	}
 	return ""
+}
+
+func rejectionScope(w sliceWork, code string) string {
+	return "scope:" + issueDigest(w.Ref+"/"+strconv.FormatInt(w.Adopted, 10)) + "/" + code
+}
+
+func (s publishState) compactedAway() bool {
+	h := s.MetronomeHealth
+	if h == nil {
+		return false
+	}
+	attributed := h.UnresolvedOverflow
+	for _, i := range h.Omitted {
+		attributed += max(i.Count, 1)
+	}
+	return h.IssuesOverflow > attributed
+}
+
+func (s *publishState) clearScopedRejection(w sliceWork, code string) {
+	h := s.MetronomeHealth
+	if h == nil {
+		return
+	}
+	scope := rejectionScope(w, code)
+	i, ok := h.Omitted[scope]
+	if !ok || i.Code != code || i.CreateHold {
+		return
+	}
+	h.IssuesOverflow = max(0, h.IssuesOverflow-1)
+	if i.Count <= 1 {
+		delete(h.Omitted, scope)
+	} else {
+		i.Count--
+		h.Omitted[scope] = i
+	}
 }
 
 func (s publishState) createHeld(w sliceWork) bool {
@@ -89,6 +133,10 @@ func (p *slicePublisher) retryRefusal(w sliceWork, r flow.Transition) (string, s
 	switch {
 	case code == "" && p.state.createHeld(w):
 		return "held", ""
+	case code == "" && p.state.compactedAway() && r.RetryBulk && r.RetryCode != "":
+		return "", r.RetryCode
+	case code == "" && p.state.compactedAway():
+		return compactedRefusal, ""
 	case code == "":
 		return "not rejected (no terminal create is recorded for it)", ""
 	case r.RetryCode != "" && r.RetryCode != code:
@@ -118,9 +166,16 @@ func (p *slicePublisher) retryCreate(w sliceWork, r flow.Transition) error {
 	for _, rejected := range rejectedCreateCodes {
 		p.state.clearRejection(key, rejected)
 	}
+	p.state.clearScopedRejection(w, code)
 	created := r
 	created.Transition = flow.TransitionSliceCreated
-	w = p.resetFailures(p.coalesce(w, created))
+	w = p.coalesce(w, created)
+	if r.SliceState != "" {
+		current := r
+		current.Transition = r.SliceState
+		w = p.coalesce(w, current)
+	}
+	w = p.resetFailures(w)
 	// The publisher's own record of the terminal code it acted on, whatever the operator hinted at.
 	w.RetriedFrom = code
 	p.state.Pending[key] = w

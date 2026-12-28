@@ -82,7 +82,7 @@ func (e *Engine) RetrySliceCreate(ctx context.Context, actor, requestID, sliceID
 	})
 	check.matchRetry = func(events []Event, actor string) bool {
 		return matchesCommandEvent(events, actor, []string{EvSliceCreateRetried}, func(p sliceCreateRetried) bool {
-			return p.Source == "" && slices.Equal(p.SliceIDs, []string{sliceID}) && p.Reason == reason
+			return p.Source == "" && slices.Equal(p.SliceIDs, []string{sliceID}) && p.PreviousCode == code && p.Reason == reason
 		})
 	}
 	return e.executeChecked(ctx, actor, requestID, check, func(d *decider) error {
@@ -118,7 +118,7 @@ func (e *Engine) RetrySliceCreates(ctx context.Context, actor, requestID, workst
 	})
 	check.matchRetry = func(events []Event, actor string) bool {
 		return matchesCommandEvent(events, actor, []string{EvSliceCreateRetried}, func(p sliceCreateRetried) bool {
-			return p.Workstream == workstream && p.Source == source && p.PreviousCode == code && p.Reason == reason
+			return p.Workstream == workstream && p.Source == source && p.Reason == reason
 		})
 	}
 	return e.executeChecked(ctx, actor, requestID, check, func(d *decider) error {
@@ -172,7 +172,31 @@ func (s *State) sliceCreateRetriedTransitions(e Event) ([]Transition, error) {
 		base := Transition{Seq: e.Seq, At: e.At, Workstream: it.Workstream, ItemID: it.ID, Ref: it.Ref, Actor: e.Actor}
 		t := s.sliceLifecycleTransition(base, sl, TransitionSliceCreateRetried)
 		t.RetryCode, t.RetryBulk = p.PreviousCode, p.Source != ""
+		t.SliceState = sliceStateTransition(sl)
+		if sl.PR != nil {
+			t.PR = &TransitionPR{Repo: sl.PR.Repo, Number: sl.PR.Number, Head: sl.PR.HeadSHA}
+		}
 		out = append(out, t)
 	}
 	return out, nil
+}
+
+func sliceStateTransition(sl *Slice) string {
+	switch sl.Status {
+	case SliceQueued:
+		if sl.Rework {
+			return "rework"
+		}
+		return ""
+	case SliceRunning:
+		return "claimed"
+	case SliceStalled:
+		if sl.Rework {
+			return "rework"
+		}
+		return "stalled"
+	case SliceDropped:
+		return ""
+	}
+	return string(sl.Status)
 }

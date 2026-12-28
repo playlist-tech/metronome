@@ -2898,13 +2898,20 @@ An operator can ask the publisher to create a slice's child again after it repor
 [--code CODE]` (`POST /v1/slices/{id}/retry-create`, MCP `retry_slice_create`). It has the authority and reason
 rules of `metronome slice retry` (item owner or operator; run tokens and browser sessions refused; the reason is
 trimmed, single-line, at most 500 bytes, and carries no run token or GitHub credential). A repeated `--request-id`
-replays as a duplicate and appends nothing. The engine appends the forward-only `slice_create_retried` event
+with the same slice, `--code` and trimmed reason replays as a duplicate and appends nothing; reusing it with a
+different `--code` (including adding or leaving one out) or reason is a conflict, as it is in the bulk form. The engine appends the forward-only `slice_create_retried` event
 (`slice_ids`, `previous_code`, `reason`, and the actor) and refuses only what it knows: an unknown slice, a dropped
 slice, or a slice of a done or dropped item, naming that state. The terminal code lives only in the publisher's
 mirror state, so the publisher decides: it re-queues the create only when the slice's current issue is a terminal
-rejected create (and, when `--code` names one, that code) with no child bound, pending work or create hold. Any
-other slice (pending, bound, held, `create_ambiguous`, retired, superseded or never rejected) is refused with a
-note naming its current state, and nothing is written for it. This fails closed: with no publisher, no readable
+rejected create (and, when `--code` names one, that code) with no child bound, pending work or create hold. A
+terminal create counts however the publisher's issue table holds it: inline, as the slice's own omitted entry, or
+folded into the ref-scoped entry for the slice's item once the table has overflowed. Any other slice (pending,
+bound, held, `create_ambiguous`, retired, superseded or never rejected) is refused with a note naming its current
+state, and nothing is written for it. When the table overflowed past its scope limit and dropped records it no
+longer attributes, a slice with no record is refused as `unrecorded: its terminal create record was compacted away
+when the issue table overflowed`, and the note names the way forward: the bulk form, which re-queues such a slice
+under the code the operator names, or resetting the publisher's mirror. The marker lookup before any POST still
+guards against a second child. This fails closed: with no publisher, no readable
 publisher state, or a state the publisher cannot match, the event changes nothing. `previous_code` is
 only the code the caller asserted with `--code` (empty when omitted), because the engine cannot read publisher
 state when the command runs; the code the publisher actually acted on is recorded by the publisher as the slice's
@@ -2914,14 +2921,18 @@ On acceptance the publisher clears that slice's rejected-create issue and queues
 0 and no create age, through the same path as any `slice_created`: the marker lookup runs before any POST and an
 existing child it finds is bound and updated, the create-route 404 hold, `--create-retry-limit` and
 `--create-min-age` apply, and a retry the tracker rejects again turns terminal again with the new code and is not
-retried automatically. It touches no other slice and does not discard the publisher's mirroring state (bound
+retried automatically. Once the create succeeds or the marker lookup binds an existing child, the publisher applies
+the slice's current title, State and PR link the way an update of a bound child does, not only the `slice_created`
+mapping: the `slice_create_retried` transition carries the slice's `pr` and its `slice_state`, the lifecycle
+transition for its current status (`claimed`, `submitted`, `stalled`, `rework`, `pr_open`, `in_review`, `approved`
+or `merged`; empty while the slice is still queued as created). It touches no other slice and does not discard the publisher's mirroring state (bound
 slices, items, completed transitions, round). The publisher reports re-queued slices in its notes and shows the
 slice as pending in publisher health until its next create outcome.
 
 `metronome slice retry-creates --source NAME --code CODE --reason TEXT [--workstream W]` (operator only) is the
 bulk form for one source's publisher. It is never automatic. The engine fans the request out to the source's live
-slices, and the publisher re-queues those carrying the named code and reports the ones it refused with their
-states in one note.
+slices, and the publisher re-queues those carrying the named code, and those whose record the issue table
+compacted away, and reports the ones it refused with their states in one note.
 
 With OIDC enabled, any verified signed-in actor can propose an answer to an open ask or approval of a
 specific plan revision. Proposing does not answer or approve anything. Only the ask's addressee can confirm,
