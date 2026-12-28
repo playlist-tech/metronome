@@ -92,6 +92,15 @@ func TestHandRecordedOutcomeLinkRefusals(t *testing.T) {
 			t.Fatalf("blank reason refusal = %v", err)
 		}
 	}
+	for _, reason := range []string{strings.Repeat("x", 2001), "bad\x00text", "token mrt_R1_" + strings.Repeat("a", 43)} {
+		_, err := h.eng.RecordOutcomeLink(ctx(), "pat", "", "I1", flow.OutcomeReverted, approval, reason)
+		wantCode(t, err, flow.CodeInvalid)
+		if !strings.Contains(err.Error(), "at most 2000 characters") {
+			t.Fatalf("reason %.20q refusal = %v", reason, err)
+		}
+	}
+	h.ok(h.eng.RecordOutcomeLink(ctx(), "pat", "", "I1", flow.OutcomeReverted, approval, strings.Repeat("x", 2000)))
+	before = h.eng.LastSeq()
 	_, err := h.eng.RecordOutcomeLink(ctx(), "pat", "", "I1", flow.OutcomeKind("undone"), approval, "why")
 	wantCode(t, err, flow.CodeInvalid)
 	_, err = h.eng.RecordOutcomeLink(ctx(), "pat", "", "I1", flow.OutcomeReverted, flow.DecisionRef{AskID: approval.AskID, Revision: approval.Revision, ResolutionSeq: approval.ResolutionSeq + 1}, "why")
@@ -112,7 +121,7 @@ func TestHandRecordedOutcomeLinkRefusals(t *testing.T) {
 	if !strings.Contains(err.Error(), "run token") {
 		t.Fatalf("run token refusal = %v", err)
 	}
-	if h.eng.LastSeq() != before || len(h.itemView("I1").OutcomeLinks) != 0 {
+	if h.eng.LastSeq() != before || len(h.itemView("I1").OutcomeLinks) != 1 {
 		t.Fatal("a refused outcome link wrote events")
 	}
 }
@@ -148,6 +157,16 @@ func TestHandRecordedOutcomeLinkRetryRecordsOnce(t *testing.T) {
 	again := h.ok(h.eng.RecordOutcomeLink(ctx(), "pat", "req-1", "I1", flow.OutcomeReversed, approval, "why"))
 	if first.Duplicate || !again.Duplicate || len(h.itemView("I1").OutcomeLinks) != 1 {
 		t.Fatalf("first %+v again %+v links %+v", first, again, h.itemView("I1").OutcomeLinks)
+	}
+	for _, changed := range []struct {
+		kind   flow.OutcomeKind
+		reason string
+	}{{flow.OutcomeReopened, "why"}, {flow.OutcomeReversed, "another reason"}} {
+		_, err := h.eng.RecordOutcomeLink(ctx(), "pat", "req-1", "I1", changed.kind, approval, changed.reason)
+		wantCode(t, err, flow.CodeConflict)
+	}
+	if links := h.itemView("I1").OutcomeLinks; len(links) != 1 {
+		t.Fatalf("a reused request ID with other arguments changed the links: %+v", links)
 	}
 }
 

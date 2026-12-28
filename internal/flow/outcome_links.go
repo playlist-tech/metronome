@@ -186,7 +186,9 @@ func (e *Engine) RecordOutcomeLink(ctx context.Context, actor, requestID, itemID
 			return fail(CodeForbidden, "only the item owner with an active workstream role or an instance operator can record an outcome link on %s", itemID)
 		},
 		matchRetry: func(events []Event, actor string) bool {
-			return matchesCommandEvent(events, actor, []string{EvOutcomeLinkRecorded}, func(p outcomeLinkRecorded) bool { return p.ItemID == itemID })
+			return matchesCommandEvent(events, actor, []string{EvOutcomeLinkRecorded}, func(p outcomeLinkRecorded) bool {
+				return p.ItemID == itemID && p.Reason == reason && p.OutcomeLink != nil && p.OutcomeLink.Kind == kind && p.OutcomeLink.Decision == decision
+			})
 		},
 	}
 	return e.executeChecked(ctx, actor, requestID, check, func(d *decider) error {
