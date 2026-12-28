@@ -2530,6 +2530,23 @@ The advisor command itself is not a runner and gets no run token: it reads its b
 and advance routes it is driven through (`GET /v1/workstreams/{name}/advisors/{advisor}/batch`,
 `POST .../attach` and `POST .../advance`) answer only the in-process loop host.
 
+### Managing routers from MCP
+
+The same MCP server manages a workstream's [stored routers](configuration.md#stored-routers).
+
+- `list_route` (`workstream`) is read-only and available on every session. It returns the same JSON as
+  `route list WS --json`: name, registered command, params, `every`, `batch`, `concurrency`, `timeout`,
+  `max_failures`, revision and `paused`.
+- `add_route`, `set_route`, `remove_route`, `pause_route` and `resume_route` exist only under
+  `metronome mcp --write`. Add and set take `workstream`, `name`, `command`, `params`, `every`, `batch`,
+  `concurrency`, `timeout` and `max_failures`, with the CLI's defaults and validation; set changes only the fields
+  given and `params: {}` clears them. `command` names a command the operator registered for route; a raw command
+  line is refused. `every` must be a positive whole-second Go duration.
+- Each write shows the full resulting router and asks the person to confirm through MCP form elicitation, as for
+  advisors; decline or cancel writes nothing, and a client without form elicitation is refused with the equivalent
+  `metronome route` command.
+- Only workstream owners and instance operators can write.
+
 ### Remote task links
 
 Workstream owners and instance operators can set or clear a stored dispatcher's template; non-owners

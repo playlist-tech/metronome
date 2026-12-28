@@ -484,6 +484,18 @@ restore a pre-upgrade backup before starting the older binary, losing subsequent
 stops new `flag_resolved` records of `no_recommendation_in_time` but does not make the log readable by an older
 binary.
 
+The [stored router](configuration.md#stored-routers) events `workstream_route_set` (a router was added or changed,
+carrying its workstream, name, registered `route` command, params and `every`, `batch`, `concurrency`, `timeout` and
+`max_failures` bounds), `workstream_route_removed`, `workstream_route_paused` and `workstream_route_resumed` (each
+carrying the workstream and router name) are also forward-only: an older binary fails replay with an "unknown event
+type" error once an owner or operator adds a router, and an older standby reader cannot take over a log containing
+them. Nothing writes them until someone runs `metronome route add` (or the HTTP or MCP equivalent), so a log
+written before them replays unchanged. A stored router is recorded and managed only: no ask is handed to it, and a
+workstream with or without one raises, notifies, answers and records its asks the same way. Take a backup and
+upgrade standby readers before adding a router. To roll back across that event boundary, remove the routers, stop
+the upgraded service and restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
+Removing every router does not make the log readable by an older binary.
+
 `render_receipt` is also forward-only: an older binary fails replay with an "unknown event type" error once a
 surface records that it displayed an [advisory recommendation](configuration.md#displaying-a-recommendation), and an
 older standby reader cannot take over a log containing one. Nothing writes it unless a workstream sets

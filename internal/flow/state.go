@@ -1516,6 +1516,7 @@ type Workstream struct {
 	Dispatchers         map[string]*StoredDispatcher  `json:"dispatchers,omitempty"`
 	Publishers          map[string]*StoredPublisher   `json:"publishers,omitempty"`
 	Advisors            map[string]*StoredAdvisor     `json:"advisors,omitempty"`
+	Routes              map[string]*StoredRoute       `json:"routes,omitempty"`
 	advisorSent         map[string]map[string]advisorMark
 	Paused              map[string]bool `json:"-"`
 	Repos               []string        `json:"repos,omitempty"`

@@ -6063,3 +6063,28 @@ exactly as before.
   4), `timeout` (per run, default `2m`, `1s` to `30m`), `max_failures` (failed rounds in a row before the loop stops,
   default 5, at most 20) and `recheck` (empty, or `1m` to `168h`). A stopped loop shows `stopped` with its reason in
   loop health until `resume`.
+
+### Stored routers
+
+A decision owned by a team outside the workstream may be handed to a decision router the workstream registers
+(ARCHITECTURE.md). The router is a registered command with its own kind, `route`. An operator registers it in the
+instance file, and a workstream owner or operator attaches it to a workstream as a stored loop, managed like a stored
+advisor (`metronome route add|set|remove|pause|resume|list`, `/v1/workstreams/{name}/routes`, MCP `list_route`,
+`add_route`, `set_route`, `remove_route`, `pause_route`, `resume_route`). A workstream with no stored router behaves
+exactly as before.
+
+- **Registration.** A `route` command is validated like an `advise` command: it must set `actor`, and it takes no
+  GitHub owner, permissions or token, no `cancel`, `credential_env` or `destination_pattern`. It holds no Metronome
+  credential. Add and set validate the command and params against the instance file
+  (`validateLoop(ws, "route", spec)`); a stored router can name only a `route` command. A router needs no advisor and
+  no `recommendation.mode`.
+- **Bounds.** `every` (default `1m`), `batch` (default 10, at most 50), `concurrency` (default 1, at most 4),
+  `timeout` (default `2m`, `1s` to `30m`) and `max_failures` (default 5, at most 20).
+- **Events.** `workstream_route_set`, `workstream_route_removed`, `workstream_route_paused` and
+  `workstream_route_resumed` record the definition. Resume always writes an event and a new revision. All are
+  forward-only.
+- **No routing yet.** A stored router is registered and managed only: Metronome runs no router command, hands it no
+  ask and accepts no routed answer, and asks are raised, notified, answered and recorded the same way with or without
+  one. Which asks qualify, the router's brief, how a routed answer and its verification are recorded, and the
+  fallback to the original owner are specified with the routing behaviour; until then the decision-router hook stays
+  an open question in ARCHITECTURE.md.
