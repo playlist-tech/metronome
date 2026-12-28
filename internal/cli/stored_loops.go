@@ -20,6 +20,11 @@ const loopEnvPrefix = "METRONOME_PARAM_"
 
 var beforeStoredReconcile = func(context.Context) {}
 
+var releaseUnresolvedRoute = func(eng *flow.Engine, ws, name string) error {
+	_, err := eng.ReleaseRoute(context.Background(), flow.SystemActor, ws, name, flow.RouteReturnUnresolved)
+	return err
+}
+
 func withLoopEnv(inherited, params []string) []string {
 	if params == nil {
 		return inherited
@@ -49,6 +54,7 @@ type desiredLoop struct {
 	publisher  bool
 	stored     *flow.StoredPublisher
 	advisor    *flow.StoredAdvisor
+	router     *flow.StoredRoute
 	revision   int64
 }
 
@@ -62,6 +68,7 @@ type storedLoops struct {
 	tunings           map[string]*dispatcherTuning
 	restartAfterDrain map[string]bool
 	tokens            map[string]string
+	unreleased        map[string]disabledRouter
 	boardURL          string
 	ctx               context.Context
 	eng               *flow.Engine
@@ -160,6 +167,7 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 		s.restartAfterDrain = map[string]bool{}
 		s.configs = map[string]int64{}
 		s.tunings = map[string]*dispatcherTuning{}
+		s.unreleased = map[string]disabledRouter{}
 	}
 	desired := map[string]desiredLoop{}
 	var pending [][2]string
@@ -182,6 +190,12 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 			for _, entry := range ws.Publishers {
 				if !entry.Paused {
 					desired[api.StoredPublisherLoopName(name, entry.Name)] = desiredLoop{ws: name, spec: entry.SourceSpec, stored: entry, revision: entry.Revision}
+				}
+			}
+			for _, entry := range ws.Routes {
+				if !entry.Paused {
+					router := *entry
+					desired[api.StoredRouteLoopName(name, entry.Name)] = desiredLoop{ws: name, spec: entry.SourceSpec, router: &router, revision: entry.Revision}
 				}
 			}
 			for _, entry := range ws.Advisors {
@@ -211,6 +225,7 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 			delete(s.configs, name)
 			delete(s.tunings, name)
 			delete(s.restartAfterDrain, name)
+			delete(s.unreleased, name)
 			if ok {
 				replaced[name] = true
 			} else {
@@ -221,6 +236,9 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 	for _, name := range slices.Sorted(maps.Keys(desired)) {
 		entry := desired[name]
 		if _, exists := s.current[name]; exists {
+			if disabled, held := s.unreleased[name]; held {
+				s.disableRouter(eng, entry.ws, disabled.loop, disabled.reason, false)
+			}
 			if entry.dispatcher != nil && s.configs[name] != entry.dispatcher.ConfigRevision {
 				s.configs[name] = entry.dispatcher.ConfigRevision
 				s.tunings[name].update(entry.dispatcher.DispatcherSpec)
@@ -267,13 +285,21 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 			if entry.advisor != nil {
 				loop.Kind = "advise"
 			}
+			if entry.router != nil {
+				loop.Kind = "route"
+			}
 			cmd, err = s.registry.Resolve(entry.ws, spec.Name, loop.Kind, spec.Command, spec.Params)
 			if err == nil && entry.stored != nil && entry.stored.GitHubOwner != "" {
 				err = s.registry.ValidatePublisherOwner(spec.Command, entry.stored.GitHubOwner)
 			}
 		}
 		if err != nil {
-			s.health.Disable(loop, s.app.loopRedactor(nil, spec.Params, bearer)(err.Error()))
+			reason := s.app.loopRedactor(nil, spec.Params, bearer)(err.Error())
+			if entry.router != nil {
+				s.disableRouter(eng, entry.ws, loop, reason, true)
+				continue
+			}
+			s.health.Disable(loop, reason)
 			continue
 		}
 		schedule.Actor = cmd.Actor
@@ -325,6 +351,10 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 			round = advisorRound(entry.ws, *entry.advisor, cmd, env)
 			loop.Wake = eng.Changed
 			loop.RetryOnSchedule = true
+		} else if entry.router != nil {
+			round = routeRound(entry.ws, *entry.router, cmd, env)
+			loop.Wake = eng.Changed
+			loop.RetryOnSchedule = true
 		} else if entry.stored != nil && entry.stored.Stage == flow.PublisherStageDeploy {
 			ws, publisher := entry.ws, spec.Name
 			round = func(ctx context.Context, local *app) error {
@@ -356,6 +386,26 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 		s.startCancels(loop[0], loop[1], 0)
 	}
 	return changed
+}
+
+type disabledRouter struct {
+	loop   supervise.Loop
+	reason string
+}
+
+// disableRouter records a router loop whose command no longer resolves as disabled and hands back the asks it holds,
+// as a pause does, so none waits on it. A failed hand-back is tried again on each later reconcile until it succeeds;
+// once it has, later reconciles of the disabled loop do nothing.
+func (s *storedLoops) disableRouter(eng *flow.Engine, ws string, loop supervise.Loop, reason string, first bool) {
+	if err := releaseUnresolvedRoute(eng, ws, loop.Target); err != nil {
+		s.unreleased[loop.Name] = disabledRouter{loop: loop, reason: reason}
+		if first {
+			s.health.Disable(loop, reason+"; "+errRouteRelease.Error())
+		}
+		return
+	}
+	delete(s.unreleased, loop.Name)
+	s.health.Disable(loop, reason)
 }
 
 func (s *storedLoops) run(ctx context.Context, eng *flow.Engine, changed <-chan struct{}) {

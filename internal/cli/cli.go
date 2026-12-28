@@ -126,6 +126,8 @@ Workstreams:
         set the stage_age check's threshold for one stage (off by default); see docs/configuration.md#flow-health
   workstream set NAME --branch-check on|off --branch-check-grace DURATION
         turn the submitted-branch check on or off (default on) and set how long a submitted branch may be missing from the slice's repository before the item owner is asked (default 15m); see docs/configuration.md#submitted-branch-check
+  workstream set NAME --routing JSON
+        set the routing policy (mode off|on, kinds, evidence, answerers); off by default; see docs/configuration.md#decision-routing
   workstream set NAME --recommendation off|record|show
         choose whether asks take an advisory recommendation: off (default) refuses one, record stores it without showing it, show also displays the current one as advisory; see docs/configuration.md#advisory-recommendations
   workstream set NAME --repos OWNER/NAME,... set or clear planning repositories
@@ -3069,6 +3071,8 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	var flowHealth flow.PartialFlowHealth
 	var branchCheck flow.PartialBranchCheck
 	var recommendation flow.PartialRecommendationSettings
+	var routing flow.PartialRoutingSettings
+	routingJSON := new(string)
 	noNotify := new(bool)
 	var settings flow.PartialReviewSettings
 	var merge flow.PartialMergeSettings
@@ -3140,6 +3144,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			branchCheck.Grace = &value
 			return nil
 		})
+		routingJSON = fs.String("routing", "", "")
 		fs.Func("recommendation", "", func(value string) error {
 			recommendation.Mode = &value
 			return nil
@@ -3227,6 +3232,21 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 				branchCheckFlags++
 			}
 		})
+		if *routingJSON != "" {
+			if fs.NFlag() != 1 {
+				return usagef("--routing cannot be combined with other settings")
+			}
+			decoder := json.NewDecoder(strings.NewReader(*routingJSON))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&routing); err != nil || decoder.More() {
+				detail := "trailing data after the object"
+				if err != nil {
+					detail = err.Error()
+				}
+				return usagef("--routing takes a JSON object such as {\"mode\":\"on\",\"kinds\":[\"decide\"]}: %s", detail)
+			}
+			return a.post(ctx, "/v1/workstreams/"+url.PathEscape(fs.Arg(0))+"/routing", routing)
+		}
 		if recommendation.Mode != nil {
 			if fs.NFlag() != 1 {
 				return usagef("--recommendation cannot be combined with other settings")

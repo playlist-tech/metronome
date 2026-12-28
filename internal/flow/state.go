@@ -708,6 +708,12 @@ type Flag struct {
 	PlanHold                bool                    `json:"plan_hold,omitempty"`
 	Retry                   *FlagRetry              `json:"retry,omitempty"`
 	AdvisoryRecommendation  *AdvisoryRecommendation `json:"advisory_recommendation,omitempty"`
+	Routed                  *RoutedAsk              `json:"routed,omitempty"`
+	RouteLog                *RouteLog               `json:"route_log,omitempty"`
+	ResolvedVia             string                  `json:"resolved_via,omitempty"`
+	ResolvedBy              string                  `json:"resolved_by,omitempty"`
+	RoutedAnswerer          string                  `json:"routed_answerer,omitempty"`
+	RouteVerification       string                  `json:"route_verification,omitempty"`
 	raisedBasis             askBasis
 	recommendation          *Recommendation
 	recommendations         int
@@ -814,6 +820,7 @@ type State struct {
 	repoTargets       map[string]string
 	defaults          *settingDefaults
 	byRef             map[string]string
+	afterRefs         map[string]map[string]bool
 	remoteTaskRuns    map[string][]string
 	adoptedFrom       map[sourceProvenance]map[string]int64
 	Publishers        map[string]PublisherCursor `json:"-"`
@@ -846,6 +853,7 @@ type State struct {
 	itemOwnerAt     map[string]time.Time
 	flagOwnedAt     map[string]time.Time
 	flagOwnerSeq    map[string]int64 // sequence of the last event that moved an ask to a different owner
+	decisions       map[string]*DecisionRecord
 	rules           map[string]*Rule
 	liveRules       map[ruleIndex][]string
 	rulePending     map[string]RuleMatch
@@ -1513,6 +1521,7 @@ type Workstream struct {
 	OwnFlowHealth       PartialFlowHealth             `json:"-"`
 	OwnBranchCheck      PartialBranchCheck            `json:"-"`
 	OwnRecommendation   PartialRecommendationSettings `json:"-"`
+	OwnRouting          PartialRoutingSettings        `json:"-"`
 	OwnFeatureFlag      PartialFeatureFlagSettings    `json:"-"`
 	OwnStages           []string                      `json:"-"`
 	StageSkips          []StageSkipRule               `json:"-"`
@@ -1577,6 +1586,7 @@ type WorkstreamView struct {
 	FlowHealth       FlowHealthSettings     `json:"flow_health"`
 	BranchCheck      BranchCheckSettings    `json:"branch_check"`
 	Recommendation   RecommendationSettings `json:"recommendation"`
+	Routing          RoutingSettings        `json:"routing"`
 	FeatureFlag      FeatureFlagSettings    `json:"feature_flag"`
 	Usage            StageUsage             `json:"usage"`
 	Stages           []string               `json:"stages"`
@@ -1587,7 +1597,7 @@ type WorkstreamView struct {
 func (s *State) WorkstreamViews() []WorkstreamView {
 	out := make([]WorkstreamView, 0, len(s.Workstreams))
 	for name, ws := range s.Workstreams {
-		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), FlowHealth: ws.FlowHealthSettings(), FeatureFlag: ws.FeatureFlagSettings(), BranchCheck: ws.BranchCheckSettings(), Recommendation: ws.RecommendationSettings(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), RefineConfirm: ws.RefineConfirmAboveTier(), Notify: slices.Clone(ws.Notify), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings(), Stages: ws.Stages(), StageSkips: slices.Clone(ws.StageSkips)})
+		out = append(out, WorkstreamView{Archived: ws.Archived, ArchivedAt: ws.ArchivedAt, Owners: ws.Owners, Repos: ws.Repos, Groups: slices.Clone(ws.Groups), Name: name, Limits: ws.Limits(), FlowHealth: ws.FlowHealthSettings(), FeatureFlag: ws.FeatureFlagSettings(), BranchCheck: ws.BranchCheckSettings(), Recommendation: ws.RecommendationSettings(), Routing: ws.RoutingSettings(), Usage: s.StageUsage(name), AdoptLabel: ws.AdoptLabel, RunAs: ws.RunAs, OwnerOnClaim: ws.OwnerOnClaimSetting(), PlanAutoStart: ws.PlanAutoStart, RankConfirmAbove: ws.RankConfirmAboveTier(), RefineConfirm: ws.RefineConfirmAboveTier(), Notify: slices.Clone(ws.Notify), Review: ws.ReviewSettings(), Merge: ws.MergeSettings(), Release: ws.ReleaseSettings(), PlanGate: ws.PlanGateSetting(), Sources: ws.SourcesForSettings(), Stages: ws.Stages(), StageSkips: slices.Clone(ws.StageSkips)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

@@ -643,6 +643,7 @@ func (d *decider) noteReleasedDependencies(ws string) error {
 	projected := *d.s
 	projected.Items = make(map[string]*Item, len(d.s.Items))
 	projected.byRef = maps.Clone(d.s.byRef)
+	projected.afterRefs = nil
 	for id, it := range d.s.Items {
 		copy := *it
 		projected.Items[id] = &copy

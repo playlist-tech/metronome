@@ -224,6 +224,7 @@ func (s *mcpSession) registerWorkstreamSettings(server *mcp.Server) {
 	addWorkstreamSetting[flow.PartialFlowHealth](s, server, "flow-health", "set a workstream's flow-health thresholds.")
 	addWorkstreamSetting[flow.PartialBranchCheck](s, server, "branch-check", "set a workstream's branch-check settings.")
 	addWorkstreamSetting[flow.PartialRecommendationSettings](s, server, "recommendation", "set whether asks in a workstream take advisory recommendations (off, record or show).")
+	addWorkstreamSetting[flow.PartialRoutingSettings](s, server, "routing", "set whether asks in a workstream may be handed to a registered router, which kinds qualify, what evidence may leave the workstream and who may answer (routing.mode off or on).")
 	addWorkstreamSetting[flow.PartialMergeSettings](s, server, "merge", "set a workstream's merge settings.")
 	addWorkstreamSetting[flow.PlanGate](s, server, "plan-gate", "set a workstream's plan gate, which decides which plans a person approves.")
 	addWorkstreamSetting[flow.PartialReleaseSettings](s, server, "release", "set a workstream's release settings.")

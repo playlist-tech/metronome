@@ -289,6 +289,11 @@ type flagResolved struct {
 	RecommendationShown          *bool          `json:"recommendation_shown,omitempty"`
 	RecommendationResponse       string         `json:"recommendation_response,omitempty"`
 	RecommendationResponseReason string         `json:"recommendation_response_reason,omitempty"`
+	ResolvedVia                  string         `json:"resolved_via,omitempty"`
+	ResolvedBy                   string         `json:"resolved_by,omitempty"`
+	RoutedAnswerer               string         `json:"routed_answerer,omitempty"`
+	RouteVerification            string         `json:"route_verification,omitempty"`
+	RouteHandoff                 string         `json:"route_handoff,omitempty"`
 }
 
 type flagRef struct {
@@ -505,6 +510,8 @@ func (s *State) apply(e Event) error {
 		return s.applyFlowHealth(e)
 	case EvWorkstreamRecommendationSet, EvRecommendationAttached:
 		return s.applyRecommendation(e)
+	case EvWorkstreamRoutingSet, EvAskRouted, EvAskRouteReturned, EvRouteAnswerRefused:
+		return s.applyRouting(e)
 	case EvWorkstreamBranchCheckSet, EvSubmittedBranchMissingSeen, EvSubmittedBranchMissingRaised, EvSubmittedBranchMissingCleared, EvSubmittedBranchMissingSentBack:
 		return s.applySubmittedBranch(e)
 	case EvFlowFindingsHeld:
@@ -775,6 +782,7 @@ func (s *State) apply(e Event) error {
 			OwnerFromSource: true,
 		}
 		s.Items[p.ItemID].resetPRCheck()
+		s.indexAfter(p.ItemID, nil, p.After)
 		s.Items[p.ItemID].sourceRank = p.Rank
 		if p.RankReason != "" {
 			s.Items[p.ItemID].Ranking = &Ranking{Rank: p.Rank, Reason: p.RankReason, By: RankBySource, At: e.At}
@@ -905,6 +913,7 @@ func (s *State) apply(e Event) error {
 		}
 		it.PRs = slices.Clone(p.PRs)
 		it.PRsComplete = p.PRsComplete
+		s.indexAfter(it.ID, it.After, p.After)
 		it.After = slices.Clone(p.After)
 		it.Started = p.Started
 		if p.ImportedSlices != nil {
@@ -1292,6 +1301,7 @@ func (s *State) apply(e Event) error {
 		f.closedRevision, f.closedAt = e.Seq, e.At
 		f.AnsweredBy, f.AnsweredAt = e.Actor, e.At
 		f.resolution = p.Resolution
+		s.applyRoutingResolution(f, p, e)
 		s.recordSignoff(f, p, e.Seq)
 		s.refreshRolloutExposureAsk(f.ID)
 		s.liftPlanHold(f, p.Answer, p.Resolution == flagAnswered)
@@ -1348,6 +1358,7 @@ func (s *State) apply(e Event) error {
 			return errUnknown("flag", p.FlagID)
 		}
 		f.Closed, f.Outcome = true, "timed_out"
+		f.Routed = nil
 		f.closedRevision, f.closedAt = e.Seq, e.At
 		s.refreshRolloutExposureAsk(f.ID)
 		s.liftPlanHold(f, "", false)

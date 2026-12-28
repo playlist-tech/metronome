@@ -700,6 +700,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		advanceSource(w, r)
 	})
 	registerAdvisorLoop(mux, eng)
+	registerRouteLoop(mux, eng)
 	var service *Service
 	if len(services) > 0 {
 		service = services[0]
@@ -743,6 +744,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/recommendation", command(func(r *http.Request, c call, req flow.PartialRecommendationSettings) (flow.Result, error) {
 		return eng.SetWorkstreamRecommendation(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
+	}))
+	mux.HandleFunc("POST /v1/workstreams/{name}/routing", command(func(r *http.Request, c call, req flow.PartialRoutingSettings) (flow.Result, error) {
+		return eng.SetWorkstreamRouting(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)
 	}))
 	mux.HandleFunc("POST /v1/workstreams/{name}/branch-check", command(func(r *http.Request, c call, req flow.PartialBranchCheck) (flow.Result, error) {
 		return eng.SetWorkstreamBranchCheck(r.Context(), c.actor, c.requestID, r.PathValue("name"), req)

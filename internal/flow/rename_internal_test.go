@@ -375,6 +375,7 @@ func renameFieldClassification() map[string]string {
 			Recommendation.recommendationProvenance{struct} RecommendationRequest.Questions[]{struct}
 			Flag.AdvisoryRecommendation{struct}
 			Workstream.OwnRecommendation{struct} WorkstreamDefaults.Recommendation{struct}
+			Workstream.OwnRouting{struct} WorkstreamDefaults.Routing{struct} Flag.Routed{struct} Flag.RouteLog{struct} RouteLog.Returns[]{struct} RouteLog.Refusals[]{struct} State.decisions{value}{struct} DecisionRecord.Resumes[]{struct}
 			PartialFlowHealth.StoppedLoops{struct} PartialFlowHealth.StageAge{struct} PartialFlowHealth.DropStreak{struct} PartialFlowHealth.NoRunner{struct}
 			PartialFlowHealth.SubmittedNoPR{struct} PartialSubmittedNoPRCheck.PartialFlowHealthCheck{struct}
 			PartialStageAgeCheck.PartialFlowHealthCheck{struct} PartialStageAgeCheck.Thresholds{struct}
@@ -400,7 +401,7 @@ func renameFieldClassification() map[string]string {
 		"ref": `
 			Item.After[] Item.Ref ItemDependency.Ref RulePair.Ref ReadinessCase.Ref
 			Slice.AfterItems[] Slice.WaitsOnItems[] SliceSpec.AfterItems[] State.adoptedFrom{value}{key}
-			State.byRef{key} State.remoteTaskRuns{key} State.remoteTaskRuns{value}[] Slice.SourceRef SliceSpec.SourceRef
+			State.byRef{key} State.afterRefs{key} State.remoteTaskRuns{key} State.remoteTaskRuns{value}[] Slice.SourceRef SliceSpec.SourceRef
 		`,
 		"lowercase-ref": `
 			Item.PRs[] PRObservation.Ref PRRouted.PR State.prRegistry{key} Slice.SourcePRs[] SliceSpec.PRs[]
@@ -427,6 +428,7 @@ func renameFieldClassification() map[string]string {
 			RecommendationRequest.Answer RecommendationRequest.Reason RecommendationRequest.MissingFacts[] RecommendationRequest.Integrity
 			OwnerQuestion.Owner OwnerQuestion.Question OwnerQuestion.Blocker
 			AdvisoryRecommendation.Answer AdvisoryRecommendation.Reason AdvisoryRecommendation.MissingFacts[] AdvisoryRecommendation.Text
+			Flag.RouteVerification
 			AutoMergeVeto.Reason SliceHistory.AutoMergeVetoReason
 			IntentionalWait.Reason
 			CriteriaChange.Criteria[] CriteriaChange.PreviousCriteria[] CriteriaChange.Reason CriteriaMetadata.CriteriaRevisedReason
@@ -476,6 +478,9 @@ func renameFieldClassification() map[string]string {
 			slackAskOwner.shownRecommendation
 			RecommendationRequest.Advisor RecommendationRequest.Choice RecommendationRequest.Owner RecommendationRequest.RunRef
 			AdvisoryRecommendation.Advisor AdvisoryRecommendation.Choice AdvisoryRecommendation.ID AdvisoryRecommendation.RunRef
+			PartialRoutingSettings.Mode PartialRoutingSettings.Kinds[] PartialRoutingSettings.Evidence[] PartialRoutingSettings.Answerers[] RoutedAsk.HandoffID RoutedAsk.Router RoutedAsk.token
+			RouteLog.returned{key} RouteReturn.HandoffID RouteReturn.Router RouteReturn.Reason RouteRefusal.HandoffID RouteRefusal.Reason RouteRefusal.Answerer
+			Flag.ResolvedVia Flag.ResolvedBy Flag.RoutedAnswerer State.decisions{key} DecisionRecord.FlagID DecisionRecord.Workstream DecisionRecord.Via DecisionRecord.By ItemResume.ItemID
 			AccessRequest.Status AccessRequest.Workstream State.accessRequests{key}
 			Finding.ID Finding.Attributes{key} FindingReaction.By FindingReaction.Reaction ItemWatch.Source
 			Ranking.Actor Ranking.By Ranking.ConfirmedBy WatchSpec.DedupeKey WatchSpec.Owner WatchSpec.Window
@@ -574,7 +579,7 @@ func renameFieldClassification() map[string]string {
 			SliceHistory.ReworkBy SliceHistory.ReworkReason SliceSpec.Approvers[] SourceSpec.Command
 			SourceSpec.Every SourceSpec.Name SourceSpec.Params{key} State.Flags{key} DispatcherSettings.LinkTemplate
 			State.Handoffs{key} State.Items{key} State.Proposals{key} State.Runs{key}
-			State.Slices{key} State.Workstreams{key} State.byRef{value} State.inReviewAt{key}
+			State.Slices{key} State.Workstreams{key} State.byRef{value} State.afterRefs{value}{key} State.inReviewAt{key}
 			State.inReviewSeq{key} State.liveRules{value}[] State.notified{key} State.personSettings{key}
 			State.proposalEvents{key} State.proposalEvents{value} State.rulePending{key} State.ruleReleased{key}
 			State.ruleReleased{value} State.rules{key} State.slackAskOwners{key} State.slackDigests{key}

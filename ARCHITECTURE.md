@@ -85,10 +85,12 @@ The mechanisms the rest of Metronome is built on. A change that weakens one of t
   ([SPEC.md section 3](SPEC.md#3-orchestrator-and-wip-limits)).
 - **Human asks.** Questions, approvals and notices go to a named owner as asks, with the time they have waited
   ([SPEC.md section 5](SPEC.md#5-humans-in-the-loop)). A decision owned by a team outside the workstream may be
-  handed to a decision router the workstream registers. The router finds the owning team and returns a verified
-  answer; Metronome keeps the ask open while it waits, records who decided and how they were verified, and falls
-  back to its own ask when no answer comes. The router itself, with its owner lookup and its channels, lives outside
-  Metronome.
+  handed to a decision router the workstream registers, only when the workstream's off-by-default routing policy says
+  so. The router gets the question, the allowed options and the evidence the policy permits, and returns a verified
+  answer; Metronome keeps the ask open while it waits, settles it only at the revision it was handed off at and only
+  for an answerer the policy authorizes, records who decided and how they were verified, and returns the ask to its
+  owner when no answer comes. The router itself, with its owner lookup and its channels, lives outside Metronome
+  ([SPEC.md section 5](SPEC.md#stored-routers)).
 - **Gate evidence.** Every stage has an exit gate. Review needs evidence for each acceptance criterion before a
   slice can be approved ([review.md](docs/review.md#evidence-for-each-acceptance-criterion)).
 - **The tracker decides.** Agents propose plans, decisions and results; the tracker accepts them against tiers and
@@ -136,5 +138,3 @@ A change fits when the answer to each question is yes, or the maintainer has agr
 
 - Where the ranking goal is configured and how it reaches refine and planning. There is no organisation default or
   workstream goal setting yet.
-- The shape of the decision-router hook: which asks qualify, how a router is registered, and how its answer and
-  the answerer's verification are recorded. Metronome has no such hook yet.

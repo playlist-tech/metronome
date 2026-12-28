@@ -69,6 +69,7 @@ type WorkstreamDefaults struct {
 	FeatureFlag    *flow.PartialFeatureFlagSettings    `json:"feature_flag"`
 	BranchCheck    *flow.PartialBranchCheck            `json:"branch_check"`
 	Recommendation *flow.PartialRecommendationSettings `json:"recommendation"`
+	Routing        *flow.PartialRoutingSettings        `json:"routing"`
 }
 
 func (defaults *WorkstreamDefaults) UnmarshalJSON(data []byte) error {
@@ -104,6 +105,9 @@ func (defaults *WorkstreamDefaults) Flow() (flow.WorkstreamDefaults, error) {
 	if defaults.Recommendation != nil {
 		settings.Recommendation = *defaults.Recommendation
 	}
+	if defaults.Routing != nil {
+		settings.Routing = *defaults.Routing
+	}
 	if defaults.FeatureFlag != nil {
 		settings.FeatureFlag = *defaults.FeatureFlag
 	}
@@ -136,6 +140,9 @@ func (defaults *WorkstreamDefaults) canonical() (*WorkstreamDefaults, error) {
 	}
 	if defaults.Recommendation != nil {
 		result.Recommendation = &settings.Recommendation
+	}
+	if defaults.Routing != nil {
+		result.Routing = &settings.Routing
 	}
 	if defaults.FeatureFlag != nil {
 		result.FeatureFlag = &settings.FeatureFlag
@@ -579,6 +586,9 @@ func (defaults *WorkstreamDefaults) check(issues *validation.Issues) {
 		}
 		if defaults.Recommendation != nil {
 			settings.Recommendation = *defaults.Recommendation
+		}
+		if defaults.Routing != nil {
+			settings.Routing = *defaults.Routing
 		}
 		if defaults.FeatureFlag != nil {
 			settings.FeatureFlag = *defaults.FeatureFlag

@@ -2666,6 +2666,8 @@ Humans are a flag and an inbox, not a stage.
   the people who could advance or resume the ask's waiting rollout directly (its release owner, a workstream owner),
   `workstream_owner` for the owner the ask was addressed to, any workstream owner of its subject or the item owner with an active workstream role, or `operator`. An instance operator can always answer. The answer route checks this in one place,
   before anything is recorded, and refuses anyone else with 403 naming who may answer; the ask stays open.
+  A routed answer (see [Stored routers](#stored-routers)) passes the workstream's routing policy first, then settles
+  through the same single check, and never settles an ask that takes its own answerer or command.
   Without sign-in only the workstream-role default goes unchecked. Release sign-offs, feature_flag confirmations
   and feature_flag cleanup asks record `item_owner`, rollout exposure deadline asks record `release_owner`, and an
   invalid-plan hold ask records `item_owner`, or `workstream_owner` when the item has no owner and the ask is addressed
@@ -6303,11 +6305,72 @@ exactly as before.
   no `recommendation.mode`.
 - **Bounds.** `every` (default `1m`), `batch` (default 10, at most 50), `concurrency` (default 1, at most 4),
   `timeout` (default `2m`, `1s` to `30m`) and `max_failures` (default 5, at most 20).
-- **Events.** `workstream_route_set`, `workstream_route_removed`, `workstream_route_paused` and
+- **Definition events.** `workstream_route_set`, `workstream_route_removed`, `workstream_route_paused` and
   `workstream_route_resumed` record the definition. Resume always writes an event and a new revision. All are
   forward-only.
-- **No routing yet.** A stored router is registered and managed only: Metronome runs no router command, hands it no
-  ask and accepts no routed answer, and asks are raised, notified, answered and recorded the same way with or without
-  one. Which asks qualify, the router's brief, how a routed answer and its verification are recorded, and the
-  fallback to the original owner are specified with the routing behaviour; until then the decision-router hook stays
-  an open question in ARCHITECTURE.md.
+- **Routing policy.** `routing.mode` (`off` or `on`), `routing.kinds` (any of `decide`, `answer`, `verify`),
+  `routing.evidence` (any of `criteria`, `details`, `refs`) and `routing.answerers` (actor names) resolve like
+  `recommendation.mode`: the workstream's own value, then `workstream_defaults.routing`, then the built-in value. The
+  built-in mode is `off`: no ask is routed and behaviour is unchanged. Only policy decides whether an ask is sent; a
+  recommender may suggest a route and a suggestion never routes on its own. `workstream_routing_set` records a change.
+- **Which asks.** An open ask qualifies when its kind is in `routing.kinds`, its owner is outside the workstream, it
+  takes the ordinary workstream answerer and its recommendation revisions are readable. Plan, merge and release
+  approvals, release sign-offs, rollout exposure asks, remote-termination and dropped-PR asks, every ask with a
+  fixed choice set (such as failed deploy and release failure `decide` asks, with choices like `run-again`,
+  `fix-forward`, `release-done` and `drop`, which take a choice through their own command) and asks that close
+  themselves are never routed, even with `decide` in `routing.kinds`, and a routed answer can never settle one: the
+  attempt is refused and recorded (`route_answer_refused`, `excluded_kind`), in line with the answerer rule in
+  section 5. A routed answer is free text, so it never picks a deploy or release action; mapping a routed answer
+  onto a fixed choice is not part of routing. Refine decisions are never routed either: they are accepted against
+  the acting person, not a recorded answerer. A review triage ask whose slice has open review threads takes a
+  reply through the review command, so it is not routed while those threads are open. If the ordinary answer path
+  still refuses a routed answer that passed these checks, the refusal is recorded as `excluded_kind` and the ask
+  returns to its owner, retired at that revision, rather than being handed to the router again every round.
+- **One ask.** Routing keeps the one open ask and opens no second. `ask_routed` marks it with a handoff id bound to
+  the ask's own current revision: a digest of the brief the router is handed (its question, its options and the
+  evidence `routing.evidence` permits) and the ask's own state (owner, answerer, raise, timeout and parked state).
+  It is not the advisor token, so settling a sibling ask on the same item, or a change to a related item, never
+  makes a handoff stale; the ask and inbox views carry `routed` (router, handoff id, `since`), as an
+  advisory recommendation is carried. No board column changes.
+- **The brief.** The host writes one JSON batch to the router command's stdin, never argv or environment. Each ask
+  carries its question, its allowed options and only the evidence parts `routing.evidence` permits. It carries no
+  owner or identity, no advice, no personal context and nothing bound to the person first asked. The command holds
+  no Metronome credential, like an advisor command.
+- **Settling.** A routed answer names `flag_id`, the echoed handoff id, `answered_by`, `kind` (`person` or `policy`)
+  and `verification`. It settles the ask only if the ask is still at the handed-off revision and `answered_by` is in
+  `routing.answerers`; otherwise it is refused and recorded as `stale_revision`, `unauthorized`, `not_routed` or
+  `excluded_kind` and the ask stays open. An ask whose kind was taken out of `routing.kinds` after it was handed
+  off is refused as `excluded_kind`. A settled ask records who answered and the router's verification on
+  `flag_resolved`.
+- **Fallback.** A router that times out, refuses or prints unusable output returns the ask to its original owner
+  (`ask_route_returned`). The ask keeps its first-raised time, so its wait keeps counting, and nothing recorded on
+  it is lost. Such a failure return retires the ask at that revision: the same revision is never handed to a router
+  twice, and the ask is routed again only once its revision changes. Pausing or removing a router that holds asks
+  also returns them (`ask_route_returned` with reason `paused` or `removed`), but does not retire the revision:
+  after the router is resumed, re-added or replaced, the ask can be routed again at the same revision. A router
+  whose loop is disabled because its command no longer resolves, or that stops after `max_failures` failed rounds,
+  returns the asks it holds the same way (reason `unresolved` or `stopped`), without retiring the revision, so the
+  fixed or resumed router can route them again. That return happens once, when the loop changes state: the stopped
+  state is recorded in loop health only after the return succeeds, and a failed return is tried again on each
+  later scheduled round (stopped) or reconcile (unresolved); a later reconcile of a loop already stopped or
+  disabled whose asks were returned does nothing. Only a router failure retires a revision: when the router answered
+  cleanly but the host could not record the answer because of a server or transport failure, the ask returns with
+  reason `interrupted` and is not retired, and the round counts as a failed round in loop health. When the answer
+  is refused as a conflict because the ask moved on mid-round (its owner decided it locally, or an operator's
+  `route set`, `pause` or `resume` changed the router's definition), a still-routed ask returns as `interrupted`, an
+  already decided one records no return, and the round does not count as failed. A round that `serve` cancels (a
+  restart or a router edit) leaves its asks routed; once the router's timeout passes they return as `interrupted`,
+  not `timeout`, and are not retired, since the host stops a router that overruns its timeout within its own
+  round. The owner can answer an ask locally at any time, routed or not.
+- **Resolution markers.** While routing is on, `flag_resolved` records `resolved_via` (`local` or `routed`)
+  separately from `resolved_by` (`person` or `policy`). A routed answer by a person is human work. One decision that
+  unblocks several items counts once, with a per-item time to resume derived on replay from the resolution link, the
+  way `flag_resolved` already carries a recommendation link. The blocked items are the subject and the items that
+  wait on it, found through an index of each item's `after` refs, so the cost follows the subject's dependents and
+  not the number of items.
+- **Never delays an ask.** The router runs in the `serve` loop host, off the path that raises, notifies and answers
+  asks, bounded by `batch`, `concurrency` and `timeout`. After `max_failures` failed rounds in a row the loop
+  stops, and loop health shows `stopped` with its reason until `resume`. A slow, failing or paused router never
+  delays, hides or closes an ask.
+- **Events.** `workstream_routing_set`, `ask_routed`, `ask_route_returned` and `route_answer_refused` are
+  forward-only, as are the optional routing fields on `flag_resolved` (which an older binary ignores).

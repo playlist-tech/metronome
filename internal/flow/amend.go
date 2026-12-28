@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -66,6 +67,13 @@ func (s *State) FlagView(flag *Flag) Flag {
 	if flag.DroppedPR != nil {
 		observation := *flag.DroppedPR
 		view.DroppedPR = &observation
+	}
+	if flag.Routed != nil {
+		routed := *flag.Routed
+		view.Routed = &routed
+	}
+	if flag.RouteLog != nil {
+		view.RouteLog = &RouteLog{Returns: slices.Clone(flag.RouteLog.Returns), Refusals: slices.Clone(flag.RouteLog.Refusals), returned: maps.Clone(flag.RouteLog.returned)}
 	}
 	if flag.Ask == AskMerge || flag.Ask == AskVerify {
 		if _, _, meta, err := s.criteriaTarget(flag.Subject); err == nil {

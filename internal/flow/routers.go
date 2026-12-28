@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -162,11 +164,50 @@ func (d *decider) saveRoute(ws string, spec RouteSpec, old *StoredRoute) error {
 	return nil
 }
 
+// returnHeldAsks sends the asks a router still holds back to their owners, so none stays routed to a router that is
+// gone or paused.
+func (d *decider) returnHeldAsks(ws, name, reason string) {
+	var held []*Flag
+	for _, f := range d.s.Flags {
+		if stream, _ := d.s.waitSubject(f.Subject); f.Routed != nil && !f.Closed && f.Routed.Router == name && stream == ws {
+			held = append(held, f)
+		}
+	}
+	slices.SortFunc(held, func(a, b *Flag) int { return strings.Compare(a.ID, b.ID) })
+	for _, f := range held {
+		d.emit(EvAskRouteReturned, askRouteReturned{Workstream: ws, Router: name, FlagID: f.ID, HandoffID: f.Routed.HandoffID, Token: f.Routed.token, Reason: reason})
+	}
+}
+
+// ReleaseRoute returns every ask a router holds to its owner when the router's loop can no longer run: its command
+// no longer resolves (unresolved) or it stopped after max_failures failed rounds (stopped). Like a pause, it does not
+// retire the asks at their revision, so the router routes them again once it is fixed or resumed.
+func (e *Engine) ReleaseRoute(ctx context.Context, actor, ws, name, reason string) (Result, error) {
+	if _, scoped := ctx.Value(runGrantKey{}).(RunGrant); scoped {
+		return Result{}, fail(CodeForbidden, "a run token cannot release a router's asks")
+	}
+	if !slices.Contains(routeReleaseKind, reason) {
+		return Result{}, fail(CodeInvalid, "reason must be one of %s", strings.Join(routeReleaseKind, ", "))
+	}
+	return e.execute(ctx, actor, "", func(d *decider) error {
+		state := d.s.Workstreams[ws]
+		if state == nil || state.Routes[name] == nil {
+			return errUnknown("router", name)
+		}
+		if actor != SystemActor && (actor == "" || !canContribute(d.s, d.cfg, state, actor)) {
+			return fail(CodeForbidden, "%s may not release the asks of router %s; %s", actor, name, recommenderRoles)
+		}
+		d.returnHeldAsks(ws, name, reason)
+		return nil
+	})
+}
+
 func (e *Engine) RemoveRoute(ctx context.Context, actor, requestID, ws, name string) (Result, error) {
 	return e.manage(ctx, actor, requestID, ws, func(d *decider, state *Workstream) error {
 		if state.Routes[name] == nil {
 			return errUnknown("router", name)
 		}
+		d.returnHeldAsks(ws, name, RouteReturnRemoved)
 		d.emit(EvRouteRemoved, loopRef{Workstream: ws, Name: name})
 		return nil
 	})
@@ -179,6 +220,7 @@ func (e *Engine) PauseRoute(ctx context.Context, actor, requestID, ws, name stri
 			return errUnknown("router", name)
 		}
 		if !stored.Paused {
+			d.returnHeldAsks(ws, name, RouteReturnPaused)
 			d.emit(EvRoutePaused, loopRef{Workstream: ws, Name: name})
 		}
 		return nil

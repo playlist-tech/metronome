@@ -721,6 +721,7 @@ type decider struct {
 	runGrant            RunGrant
 	proposalID          string
 	invalidPlan         *planRefused
+	routed              *routedAnswerContext
 
 	closedFlags    map[string]bool
 	gateEvents     map[int]bool
@@ -733,7 +734,7 @@ func (d *decider) note(format string, args ...any) {
 
 func (d *decider) emit(typ string, payload any) {
 	if resolved, ok := payload.(flagResolved); ok && typ == EvFlagResolved {
-		payload = d.linkRecommendation(resolved)
+		payload = d.linkRouting(d.linkRecommendation(resolved))
 	}
 	if ref, ok := payload.(flagRef); ok && typ == EvFlagTimedOut {
 		payload = d.linkTimedOutRecommendation(ref)

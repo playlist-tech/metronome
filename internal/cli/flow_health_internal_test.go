@@ -584,6 +584,7 @@ func TestStoppedLoopsFiresForAnyStoppedOrFailingLoopOfTheWorkstream(t *testing.T
 	registerLoop(t, a, deps, supervise.Loop{Name: "stored intake default/tracker", Kind: "intake", Workstream: "default", Origin: "stored"}, failingRound("tracker unreachable"))
 	registerLoop(t, a, deps, supervise.Loop{Name: "publish default/board", Kind: "publish", Workstream: "default", Target: "board"}, healthyRound)
 	registerLoop(t, a, deps, supervise.Loop{Name: api.StoredAdvisorLoopName("default", "advice"), Kind: "advise", Workstream: "default", Target: "advice", Origin: "stored"}, stoppedAfterFailuresRound(2, "advisor command failed"))
+	registerLoop(t, a, deps, supervise.Loop{Name: api.StoredRouteLoopName("default", "owners"), Kind: "route", Workstream: "default", Target: "owners", Origin: "stored"}, stoppedAfterFailuresRound(2, "router command failed"))
 	registerLoop(t, a, deps, supervise.Loop{Name: "intake other", Kind: "intake", Workstream: "other"}, failingRound("other workstream"))
 	registerLoop(t, a, deps, supervise.Loop{Name: "github poll", Kind: "github_poll"}, failingRound("poll failed"))
 	deps.health.Disable(supervise.Loop{Name: "publish default/old", Kind: "publish", Workstream: "default", Target: "old"}, "publisher disabled")
@@ -593,12 +594,13 @@ func TestStoppedLoopsFiresForAnyStoppedOrFailingLoopOfTheWorkstream(t *testing.T
 		got[finding.Key] = finding
 	}
 	want := map[string]string{
-		"manager default":               "stopped after 3 failures: stopped after 3 consecutive failed rounds; last: round failed with [redacted]",
-		"notify default":                "failing: notifier command exited 1",
-		"dispatch default/builder":      "failing: runner crashed",
-		"stored intake default/tracker": "failing: tracker unreachable",
-		"publish default/old":           "stopped: publisher disabled",
-		"stored advisor default/advice": "stopped after 2 failures: stopped after 2 consecutive failed rounds; last: advisor command failed",
+		"manager default":                            "stopped after 3 failures: stopped after 3 consecutive failed rounds; last: round failed with [redacted]",
+		"notify default":                             "failing: notifier command exited 1",
+		"dispatch default/builder":                   "failing: runner crashed",
+		"stored intake default/tracker":              "failing: tracker unreachable",
+		"publish default/old":                        "stopped: publisher disabled",
+		"stored advisor default/advice":              "stopped after 2 failures: stopped after 2 consecutive failed rounds; last: advisor command failed",
+		api.StoredRouteLoopName("default", "owners"): "stopped after 2 failures: stopped after 2 consecutive failed rounds; last: router command failed",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("findings = %+v", got)

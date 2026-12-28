@@ -333,7 +333,7 @@ func managementWorkstream(ev Event) string {
 	switch ev.Type {
 	case EvWorkstreamArchived, EvWorkstreamUnarchived, EvOwnerAdded, EvOwnerRemoved, EvOwnersSeeded, EvMemberAdded, EvMemberRemoved, EvCollaboratorAdded, EvCollaboratorRemoved, EvCollaboratorsSeeded, EvSourceSet, EvSourceRemoved, EvDispatcherSet, EvDispatcherTuned, EvDispatcherUpdatePending, EvDispatcherCancelRecorded, EvDispatcherRemoved,
 		EvDispatcherPaused, EvDispatcherResumed, EvPublisherSet, EvPublisherRemoved, EvPublisherPaused, EvPublisherResumed, EvAdvisorSet, EvAdvisorRemoved, EvAdvisorPaused, EvAdvisorResumed, EvRouteSet, EvRouteRemoved, EvRoutePaused, EvRouteResumed, EvWorkstreamPlanGateSet,
-		EvWorkstreamLimitsSet, EvWorkstreamAdoptLabelSet, EvWorkstreamRunAsSet, EvWorkstreamOwnerOnClaimSet, EvWorkstreamPlanAutoStartSet, EvWorkstreamRankConfirmSet, EvWorkstreamNotifySet, EvWorkstreamRefineConfirmSet, EvWorkstreamFlowHealthSet, EvWorkstreamBranchCheckSet, EvWorkstreamRecommendationSet, EvWorkstreamMergeSet, EvWorkstreamReposSet, EvWorkstreamGroupsSet, EvWorkstreamStagesSet,
+		EvWorkstreamLimitsSet, EvWorkstreamAdoptLabelSet, EvWorkstreamRunAsSet, EvWorkstreamOwnerOnClaimSet, EvWorkstreamPlanAutoStartSet, EvWorkstreamRankConfirmSet, EvWorkstreamNotifySet, EvWorkstreamRefineConfirmSet, EvWorkstreamFlowHealthSet, EvWorkstreamBranchCheckSet, EvWorkstreamRecommendationSet, EvWorkstreamRoutingSet, EvWorkstreamMergeSet, EvWorkstreamReposSet, EvWorkstreamGroupsSet, EvWorkstreamStagesSet,
 		EvWorkstreamReleaseSet, EvWorkstreamReviewSet, EvWorkstreamSettingsInherited, EvItemSourceAdopted, EvWorkstreamFeatureFlagSet, EvFeatureFlagRefused:
 		var ref loopRef
 		// Replay has already validated the payload.
