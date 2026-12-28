@@ -1951,6 +1951,43 @@ where the run was. It is never counted as `equal` or `differs`. An ask that clos
 such as a withdrawal, a superseded plan or a closure by Metronome, records nothing new, and neither does a
 workstream without an advisor.
 
+### One-action accept
+
+When the ask's workstream sets `recommendation.mode` to `show`, the ask's owner can settle it with the
+recommendation they were shown, unchanged, in one step:
+
+```sh
+metronome accept-recommendation [--recommendation F7.r1] F7
+```
+
+Over HTTP, post to `POST /v1/flags/{id}/accept-recommendation`, optionally with `{"recommendation": "F7.r1"}`, the id
+you were shown; over MCP, call `accept_recommendation` with the `ask_id`, which shows the recommendation's choice or
+answer for you to confirm and pins its id. It is your own decision, made through the same command as settling the
+ask by hand, so every gate, permission, default and timeout applies unchanged:
+
+- a recommended free-text answer is given as your answer;
+- a recommended failed-deploy or failed-release choice is taken as with `metronome answer --choice`, with the
+  recommendation's reason as the choice's text;
+- a recommended `approve` or `send-back` on a plan or amend approval ask approves or sends back the plan at the
+  recommendation's plan revision, with the recommendation's reason as the send-back reason.
+
+The ask's `flag_resolved` records `recommendation_response` `accepted_unchanged`, the `recommendation` id,
+`recommendation_decision` from the usual comparison (`equal` for a matching choice, `not_compared` for a free-text
+answer) and `recommendation_shown` `true`. One-action accept is refused, with the reason, and the ask stays open:
+
+- when the workstream's `recommendation.mode` is `off` or `record`;
+- when the ask has no current recommendation, or the one it had is stale: its owner, the criteria or plan revision,
+  or its allowed choices changed since it was attached;
+- when the given recommendation id is not the current one, or, with no id given, when the recommendation current
+  as the accept began is replaced before the ask settles;
+- for an abstention, which has nothing to accept;
+- for anyone other than the ask's owner, and for a run token;
+- when the recommendation was not shown to the owner (no render receipt for them);
+- for an approval you could not give by hand, such as a plan or amend you proposed without a run token, which
+  needs a different approver.
+
+It adds no authority beyond settling the ask by hand. A request-ID retry returns the original result.
+
 ## Stored advisors
 
 A stored advisor runs a command the operator registered with kind `advise` on the open asks of its workstream, and

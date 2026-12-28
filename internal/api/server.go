@@ -274,6 +274,10 @@ type AnswerRequest struct {
 	RecommendationResponseReason string `json:"recommendation_response_reason,omitempty"`
 }
 
+type AcceptRecommendationRequest struct {
+	Recommendation string `json:"recommendation,omitempty"`
+}
+
 type ClaimRequest struct {
 	GitHubLogin string `json:"github_login,omitempty"`
 	Assigned    bool   `json:"assigned,omitempty"`
@@ -874,6 +878,9 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 			return eng.ResolveReleaseFailure(ctx, c.actor, c.requestID, r.PathValue("id"), req.Choice, req.Answer)
 		}
 		return eng.ResolveFlagWithLink(ctx, c.actor, c.requestID, r.PathValue("id"), req.Answer, req.Owner, req.Link)
+	}))
+	mux.HandleFunc("POST /v1/flags/{id}/accept-recommendation", command(func(r *http.Request, c call, req AcceptRecommendationRequest) (flow.Result, error) {
+		return eng.AcceptRecommendation(r.Context(), c.actor, c.requestID, r.PathValue("id"), req.Recommendation)
 	}))
 	mux.HandleFunc("POST /v1/flags/{id}/recommendation", command(func(r *http.Request, c call, req flow.RecommendationRequest) (flow.Result, error) {
 		return eng.AttachRecommendation(r.Context(), c.actor, c.requestID, r.PathValue("id"), req)

@@ -516,7 +516,9 @@ error or warning; it is written only alongside `recommendation`. The same holds 
 fields `recommendation_response` and `recommendation_response_reason`, the owner's
 [explicit response](configuration.md#resolution-link) to a shown recommendation: they add no event type, are written
 only when an ask's owner settling it gives a response, and an older binary replays them to the same state, without
-them, with no error or warning. Take a backup and upgrade standby readers before setting `recommendation.mode` to
+them, with no error or warning. [One-action accept](configuration.md#one-action-accept)
+(`POST /v1/flags/{id}/accept-recommendation`) writes the same `flag_resolved` event with `recommendation_response`
+`accepted_unchanged` and adds no event type or field. Take a backup and upgrade standby readers before setting `recommendation.mode` to
 `show`. To roll back across that event boundary, stop the upgraded service and
 restore a pre-upgrade backup before starting the older binary, losing subsequent writes.
 

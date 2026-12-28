@@ -24,7 +24,9 @@ type RecommendationResponse struct {
 }
 
 type recommendationResponseFor struct {
-	flagID string
+	flagID    string
+	oneAction bool
+	expected  string
 	RecommendationResponse
 }
 
@@ -81,6 +83,12 @@ func (d *decider) linkRecommendationResponse(p flagResolved) flagResolved {
 		return p
 	}
 	d.responseLinked = true
+	if f := d.s.Flags[p.FlagID]; r.oneAction && f != nil {
+		if err := d.s.acceptRefusal(f, d.actor, r.expected, d.now); err != nil {
+			d.responseErr = err
+			return p
+		}
+	}
 	if err := d.checkRecommendationResponse(p, r.RecommendationResponse); err != nil {
 		d.responseErr = err
 		return p
