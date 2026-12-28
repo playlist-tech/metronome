@@ -28,6 +28,9 @@ const (
 	RouteReturnTimeout  = "timeout"
 	RouteReturnRefused  = "refused"
 	RouteReturnUnusable = "unusable"
+	// RouteReturnRemoved is recorded when the router is removed while it holds the ask. It is not a reason a router
+	// can report, so it is not in routeReturnKind.
+	RouteReturnRemoved = "removed"
 
 	RouteRefusedExcluded     = "excluded_kind"
 	RouteRefusedNotRouted    = "not_routed"

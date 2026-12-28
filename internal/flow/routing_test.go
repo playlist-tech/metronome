@@ -424,3 +424,17 @@ func TestRefineDecisionAskIsNeverRouted(t *testing.T) {
 		t.Fatalf("refusal not recorded on the open refine ask: %+v", f.RouteLog)
 	}
 }
+
+func TestRemovingARouterReturnsItsRoutedAsks(t *testing.T) {
+	h := routerHarness(t)
+	id := routedAsk(t, h, true)
+	_, ref := handOff(t, h)
+	if flagOf(h, id).Routed == nil {
+		t.Fatal("ask not routed")
+	}
+	h.ok(h.eng.RemoveRoute(ctx(), "owner", "", "default", "owners"))
+	f := flagOf(h, id)
+	if f.Routed != nil || f.Closed || f.RouteLog == nil || len(f.RouteLog.Returns) != 1 || f.RouteLog.Returns[0].Reason != flow.RouteReturnRemoved || f.RouteLog.Returns[0].HandoffID != ref.HandoffID {
+		t.Fatalf("ask still routed or return not recorded: %+v", f)
+	}
+}
