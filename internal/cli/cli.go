@@ -1872,10 +1872,36 @@ func (a *app) events(ctx context.Context, args []string) error {
 	if err := a.client.Get(ctx, fmt.Sprintf("/v1/events?after=%d", *after), &evs); err != nil {
 		return err
 	}
+	var board api.Board
+	if len(evs) > 0 {
+		if err := a.client.Get(ctx, "/v1/board?archived=true", &board); err != nil {
+			return err
+		}
+	}
+	resolved := decisionsByResolution(board.Items)
 	for _, ev := range evs {
 		fmt.Fprintf(a.out, "%d\t%s\t%s\t%s\t%s\n", ev.Seq, ev.At.Format(time.RFC3339), ev.Actor, ev.Type, ev.Data)
+		for _, decision := range resolved[ev.Seq] {
+			fmt.Fprintf(a.out, "  decision on %s: %s\n", decision.itemID, api.DecisionOutcomeText(decision.outcome))
+		}
 	}
 	return nil
+}
+
+type itemDecisionOutcome struct {
+	itemID  string
+	outcome flow.DecisionOutcome
+}
+
+func decisionsByResolution(items []flow.Item) map[int64][]itemDecisionOutcome {
+	resolved := make(map[int64][]itemDecisionOutcome)
+	for _, it := range items {
+		for _, outcome := range it.DecisionOutcomes {
+			seq := outcome.Decision.ResolutionSeq
+			resolved[seq] = append(resolved[seq], itemDecisionOutcome{itemID: it.ID, outcome: outcome})
+		}
+	}
+	return resolved
 }
 
 func (a *app) backlog(ctx context.Context, args []string) error {
@@ -2290,6 +2316,7 @@ func (b brief) writeText(w io.Writer) error {
 		}
 	}
 	api.WriteDecisionsText(&text, b.Decisions)
+	api.WriteBriefDecisionOutcomesText(&text, b.DecisionOutcomes)
 	writeHistoryText(&text, b.History)
 	_, err := io.WriteString(w, text.String())
 	return err

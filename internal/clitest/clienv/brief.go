@@ -31,6 +31,13 @@ func DecodeBrief(t *testing.T, out string) map[string]map[string]any {
 			}
 			continue
 		}
+		if key == "decision_outcomes" {
+			var outcomes []flow.DecisionOutcome
+			if err := json.Unmarshal(raw, &outcomes); err != nil || outcomes == nil {
+				t.Fatalf("expected a decision_outcomes array, got %s (%v)", raw, err)
+			}
+			continue
+		}
 		var section map[string]any
 		if err := json.Unmarshal(raw, &section); err != nil {
 			t.Fatal(err)

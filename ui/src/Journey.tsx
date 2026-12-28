@@ -6,6 +6,7 @@ import { duration, stageDescriptions, type Lookup } from './derive';
 import { eventPlacement, eventSentence } from './events';
 import { useHistory } from './history';
 import { journeySteps } from './journey';
+import { DecisionOutcomeList, decisionStage } from './outcomes';
 
 const dotColor = { done: 'var(--ok)', active: 'var(--focus)', pending: 'var(--border)', skipped: 'var(--muted)' } as const;
 
@@ -17,6 +18,8 @@ export function Journey({ item, lookup, refreshKey }: { item: Item; lookup: Look
   const stream = lookup.workstreams.get(item.workstream);
   const search = new URLSearchParams(window.location.search).get('workstream') === item.workstream ? window.location.search : '';
   const steps = journeySteps(item, mine, lookup.itemSlices.get(item.id) ?? [], stream, search);
+  const outcomeStage = (stage: string) => steps.some(step => step.stage === stage) ? stage : steps.at(-1)?.stage;
+  const stageOutcomes = (stage: string) => (item.decision_outcomes ?? []).filter(outcome => outcomeStage(decisionStage(outcome)) === stage);
   const decision = mine.filter(event => event.type === 'refine_decided' && event.data?.decision?.outcome).at(-1)?.data?.decision?.outcome;
   if (error && !events.length) return <Alert severity="warning">{error}</Alert>;
   const truncatedNote = truncated && <Alert severity="warning" sx={{ mb: 1.5 }}>The event history is longer than this view reads, so recent events may be missing.</Alert>;
@@ -77,6 +80,7 @@ export function Journey({ item, lookup, refreshKey }: { item: Item; lookup: Look
               </Typography>}
             </Box>}
           </>}
+          {stageOutcomes(step.stage).length > 0 && <Box data-journey-decisions sx={{ mt: 0.5 }}><DecisionOutcomeList outcomes={stageOutcomes(step.stage)} /></Box>}
         </Box>
       </Box>;
     })}

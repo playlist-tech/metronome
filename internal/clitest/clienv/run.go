@@ -163,7 +163,7 @@ func RunEvents(e *Env) []RunEvent {
 	e.T.Helper()
 	var events []RunEvent
 	for _, line := range strings.Split(strings.TrimSpace(e.OK("pat", "events")), "\n") {
-		if line == "" {
+		if line == "" || strings.HasPrefix(line, "  decision on ") {
 			continue
 		}
 		parts := strings.SplitN(line, "\t", 5)

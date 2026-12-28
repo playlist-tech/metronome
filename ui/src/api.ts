@@ -63,6 +63,9 @@ export type ItemDependency = { ref: string; status: string; waiting: boolean; re
 export type ReleaseWait = { kind: 'slice' | 'waiting' | 'run' | 'verify' | 'blocked' | 'unclaimed'; run_id?: string; runner?: string; flag_id?: string; owner?: string; wake_at?: string; link?: string; text: string };
 type ProposedSlice = { title: string; repo?: string; notes?: string; criteria?: string[]; approvers?: string[]; after?: number[]; after_items?: string[]; replaces?: number };
 export type PlanDecision = { question: string; options?: string[]; assumed: string; affects?: number[] };
+export type DecisionRef = { ask_id: string; revision: number; resolution_seq: number };
+export type OutcomeLink = { kind: 'reopened' | 'reversed' | 'rolled_back' | 'reverted' | 'fixed_forward'; source: 'host' | 'hand'; decision: DecisionRef; by?: string; reason?: string };
+export type DecisionOutcome = { kind: string; decision: DecisionRef; outcome: string; links?: OutcomeLink[] };
 export type DecisionAnswer = { question: string; assumed: string; answer: string; answered_by: string; answered_at: string; affects?: number[] };
 export type CriteriaChange = {
   target: Subject; previous_criteria: string[] | null; criteria: string[] | null;
@@ -83,6 +86,7 @@ export type Item = CriteriaMetadata & {
   plan_hold?: { flag_id: string; run_id: string; message: string; at: string };
   proposal?: ProposedSlice[]; proposal_skill?: SkillPin; proposed_by?: string; proposal_runner?: string; proposal_revision?: number;
   proposal_decisions?: PlanDecision[]; decisions?: DecisionAnswer[]; decision_revision?: number;
+  outcome_links?: OutcomeLink[]; decision_outcomes?: DecisionOutcome[];
   holds_plan?: boolean; amend?: { affected: number[]; phase: string; revision?: number; patch?: ProposedSlice[]; source?: string; approver?: string; proposed_by?: string; skill_pin?: SkillPin };
   planned_slices?: { title: string }[]; plan_approved_by?: string; started?: string;
   auto_approval?: { notice_id: string; gate: Gate; tier: number }; prs?: string[];

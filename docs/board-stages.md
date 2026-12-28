@@ -133,6 +133,31 @@ A stage after it is "not yet", even if it has earlier events, so an item sent ba
 later stage as done. A stage with no events before the item's stage is "skipped", with the workstream rule named when
 the item's `skipped_stages` records one. Each stage's one-line description uses the board's column wording.
 
+Plan lists the item's plan approvals, amend approvals and plan answer changes, and Release lists its release sign-off,
+each with its outcome as described in [Decision outcomes](#decision-outcomes), whatever the stage's state. A workstream
+that turns Release off lists a release sign-off under its last stage, Done.
+
+## Decision outcomes
+
+Every decision the host recorded for the item, from `decision_outcomes` on the item in `/v1/board`, is listed in
+the order it was recorded, under a **Decision outcomes** section at the end of the Plan and decisions tab, after Plan
+approval, and on the Journey tab as above. An item with a recorded decision always has the Plan and decisions tab
+enabled. The board does not work any outcome out itself.
+
+- Each decision reads "KIND · ask ASK · revision N · resolution SEQ: OUTCOME", where KIND is Plan approval, Amend
+  approval, Plan answers or Release sign-off, and OUTCOME is "outcome recorded" when at least one link names the
+  decision and "no recorded outcome" otherwise. A decision with no link never reads as having held.
+- Under a decision with links, each link is its own line, in the order recorded: its kind (Reopened, Reversed, Rolled
+  back, Reverted or Fixed forward), then "host-set" for a link the host set (`source: host`), or "hand-recorded by
+  NAME: REASON" for a link a person recorded (`source: hand`), for example "Reopened · host-set" and "Reversed ·
+  hand-recorded by pat: Undone by hand".
+- Each decision is marked `data-decision-outcome="ASK:REVISION:RESOLUTION_SEQ"` with `data-outcome` `recorded` or
+  `none`, and each link `data-outcome-link` (its kind) and `data-outcome-source` (`host` or `hand`). The browser test
+  `TestBoardPageStagesDecisionOutcomes` pins this.
+
+The section is read-only: recording a link by hand stays `metronome outcome record`, `POST /v1/items/{id}/outcome-link`
+or MCP `record_outcome_link` (see [runners](runners.md)).
+
 ## Column header
 
 - The first row never wraps. It holds one button made of a chevron, the stage name and the count, with "See all"
@@ -456,4 +481,5 @@ no synthetic data.
 | `CycleTime` | The PR cycle-time line on slice cards and the item's Slices tab | each slice's `cycle_time` on `/v1/board` (real) |
 | `CycleTimeCounts` | Typed for the board; not rendered, since the Flow panel reads each workstream's own `counts` | `cycle_time_counts` on `/v1/board` (real): merged PRs on the board measured and excluded |
 | `CycleTimesReport` | The Flow view's PR cycle time panel | `GET /v1/board/cycle-times` (real): per-workstream `counts` and `medians` |
+| `DecisionOutcome`, `OutcomeLink` | Decision outcomes on the item dialog's Plan and decisions and Journey tabs | each item's `decision_outcomes` on `/v1/board` (real); no synthetic data |
 | `Monitor` | Monitors dialog, toolbar chips and column badges | the workstream's watcher sources and its flow-health loop (`flow_health` on its `/v1/board` loop) |

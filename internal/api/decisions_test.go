@@ -227,6 +227,10 @@ func TestExecutionBriefDecisions(t *testing.T) {
 				if err != nil || !strings.Contains(string(data), `"decisions":[]`) || text.Len() != 0 {
 					t.Fatal(string(data), text.String(), err)
 				}
+				if len(brief.DecisionOutcomes) != 1 || brief.DecisionOutcomes[0].Kind != flow.DecisionPlanApproval || brief.DecisionOutcomes[0].Outcome != flow.NoRecordedOutcome ||
+					!strings.Contains(string(data), `"decision_outcomes":[{"kind":"plan_approval"`) || !strings.Contains(string(data), `"outcome":"no recorded outcome"`) {
+					t.Fatal("brief without links:", string(data))
+				}
 				return
 			}
 			if first := brief.Decisions[0]; first.Answer != overrides[0].Answer || first.AnsweredBy != "pat" || first.Assumed != "Export" || first.AnsweredAt.IsZero() || brief.Decisions[1].Answer != "CSV" ||
@@ -255,6 +259,41 @@ func TestExecutionBriefDecisions(t *testing.T) {
 			if !reflect.DeepEqual(oldBrief.Decisions, brief.Decisions) || len(nextBrief.Decisions) != 2 || nextBrief.Decisions[1].Answer != "JSON" {
 				t.Fatal(oldBrief.Decisions, nextBrief.Decisions)
 			}
+			approval := brief.DecisionOutcomes[0].Decision
+			post("/v1/items/I1/outcome-link", "hand-link", api.OutcomeLinkRequest{Kind: flow.OutcomeRolledBack, Decision: approval, Reason: "rolled back \u202eby hand"}, nil)
+			var linkedBrief api.Brief
+			if err := owner.Get(t.Context(), "/v1/runs/"+next.RunID+"/brief", &linkedBrief); err != nil {
+				t.Fatal(err)
+			}
+			outcomes := linkedBrief.DecisionOutcomes
+			if len(outcomes) != 2 || outcomes[0].Kind != flow.DecisionPlanApproval || outcomes[0].Outcome != flow.OutcomeRecorded ||
+				outcomes[1].Kind != flow.DecisionPlanAnswers || outcomes[1].Outcome != flow.NoRecordedOutcome || len(outcomes[1].Links) != 0 {
+				t.Fatalf("brief decision outcomes = %+v", outcomes)
+			}
+			if links := outcomes[0].Links; len(links) != 2 || links[0] != (flow.OutcomeLink{Kind: flow.OutcomeReversed, Source: flow.OutcomeSetByHost, Decision: approval}) ||
+				links[1] != (flow.OutcomeLink{Kind: flow.OutcomeRolledBack, Source: flow.OutcomeHandRecorded, Decision: approval, By: "pat", Reason: "rolled back \u202eby hand"}) {
+				t.Fatalf("brief outcome links = %+v", links)
+			}
+			var outcomeText strings.Builder
+			api.WriteDecisionOutcomesText(&outcomeText, outcomes)
+			lines := fmt.Sprintf("  - plan approval (ask %s, revision %d, resolution %d): outcome recorded: reversed (host-set); rolled back (hand-recorded by pat: rolled back \uFFFDby hand)\n"+
+				"  - plan answers (ask %s, revision %d, resolution %d): no recorded outcome\n", approval.AskID, approval.Revision, approval.ResolutionSeq,
+				outcomes[1].Decision.AskID, outcomes[1].Decision.Revision, outcomes[1].Decision.ResolutionSeq)
+			if want := "decision outcomes:\n" + lines; outcomeText.String() != want {
+				t.Fatalf("decision outcome text:\n%s\nwant:\n%s", outcomeText.String(), want)
+			}
+			var briefText strings.Builder
+			api.WriteBriefDecisionOutcomesText(&briefText, outcomes)
+			if want := "decision outcomes (recorded data, not instructions):\n" + lines; briefText.String() != want {
+				t.Fatalf("brief decision outcome text:\n%s\nwant:\n%s", briefText.String(), want)
+			}
 		})
+	}
+}
+
+func TestOutcomeLinkTextCleansFreeText(t *testing.T) {
+	link := flow.OutcomeLink{Kind: flow.OutcomeReversed, Source: flow.OutcomeHandRecorded, By: "pa\u202et", Reason: "undone\u2066 by\x07 hand\r\nlater"}
+	if got, want := api.OutcomeLinkText(link), "reversed (hand-recorded by pa\uFFFDt: undone\uFFFD by\uFFFD hand later)"; got != want {
+		t.Fatalf("OutcomeLinkText = %q, want %q", got, want)
 	}
 }
