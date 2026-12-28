@@ -7,7 +7,7 @@ export type BoardActions = {
   actor: string; operator?: boolean; proposal?: Proposal; refresh: () => void; expired: () => void; checkSession: () => Promise<void>;
 };
 export type ActionStep = { path: string; body?: string; undo?: { path: string; body?: string } };
-export type Action = { name: string; path: string; body?: string; onSaved?: () => void; onError?: () => void; steps?: ActionStep[]; success?: string; notes?: boolean };
+export type Action = { name: string; path: string; body?: string; onSaved?: () => void; onError?: () => void; steps?: ActionStep[]; success?: string; notes?: boolean; unchanged?: boolean };
 type Attempt = Action & { id: string };
 type Status = { text: string; error?: boolean; retry?: Attempt };
 type ActionState = { busy: boolean; status: Status; submit: (action: Action, retry?: string) => void; clearRetry: () => void };
@@ -79,8 +79,9 @@ export function ActionScope({ actions, children, workstream, statusAtEnd, scope,
         if (step.undo) await postAction(step.undo.path, step.undo.body, requestID(), controller.signal).catch(() => undefined);
       }
       if (done.length) actions.refresh();
-      const text = await responseMessage(response, `Action failed (${response.status}).`);
+      const message = await responseMessage(response, `Action failed (${response.status}).`);
       if (controller.signal.aborted) return;
+      const text = action.unchanged && !done.length ? `${message.replace(/\.?$/, '.')} Nothing changed.` : message;
       setStatus({ text, error: true, retry: response.status >= 500 && !done.length ? attempt : undefined });
       if (response.status === 401) actions.expired();
       if (response.status === 403) await actions.checkSession();
@@ -113,16 +114,16 @@ export function ActionBusy({ onChange }: { onChange: (busy: boolean) => void }) 
   return null;
 }
 
-export function ActionForm({ name, path, label, field, args, onSaved, optional, accessibleName, fieldLabel, autoFocus, clearOnSave, after, success, notes }: {
+export function ActionForm({ name, path, label, field, args, onSaved, optional, accessibleName, fieldLabel, autoFocus, clearOnSave, after, success, notes, unchanged }: {
   name: string; path: string; label: string; field?: 'reason' | 'runner' | 'answer' | 'name' | 'actor' | 'message'; args?: Record<string, number | string>; onSaved?: (value: string) => void;
-  optional?: boolean; accessibleName?: string; fieldLabel?: string; autoFocus?: boolean; clearOnSave?: boolean; after?: ReactNode; success?: string; notes?: boolean;
+  optional?: boolean; accessibleName?: string; fieldLabel?: string; autoFocus?: boolean; clearOnSave?: boolean; after?: ReactNode; success?: string; notes?: boolean; unchanged?: boolean;
 }) {
   const actions = useContext(ActionContext);
   const [value, setValue] = useState('');
   if (!actions) return null;
   const text = value.trim();
   const action: Action = {
-    name, path, success, notes, body: field || args ? JSON.stringify({ ...args, ...(field ? { [field]: text } : {}) }) : undefined,
+    name, path, success, notes, unchanged, body: field || args ? JSON.stringify({ ...args, ...(field ? { [field]: text } : {}) }) : undefined,
     onSaved: () => { if (clearOnSave) setValue(''); onSaved?.(text); },
   };
   const retry = actions.status.retry;
