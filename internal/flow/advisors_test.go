@@ -206,7 +206,7 @@ func TestAdvisorManagement(t *testing.T) {
 	if h.storedAdvisor() != nil {
 		t.Fatal("advisor not removed")
 	}
-	for _, event := range []string{flow.EvAdvisorSet, flow.EvAdvisorRemoved, flow.EvAdvisorPaused, flow.EvAdvisorResumed, flow.EvAdvisorAdvanced, flow.EvAdvisorDispatched, flow.EvAdvisorFinished} {
+	for _, event := range []string{flow.EvAdvisorSet, flow.EvAdvisorRemoved, flow.EvAdvisorPaused, flow.EvAdvisorResumed, flow.EvAdvisorAdvanced, flow.EvAdvisorDispatched, flow.EvAdvisorFinished, flow.EvAdvisorFailed} {
 		if !flow.KnownEventType(event) {
 			t.Fatal(event)
 		}
@@ -524,6 +524,34 @@ func TestAdvisorNoRecommendationInTime(t *testing.T) {
 			h.recordAdvisor(h.eng.DispatchAdvisor, batch)
 			h.recordAdvisor(h.eng.FinishAdvisor, batch)
 			h.recordAdvisor(h.eng.DispatchAdvisor, batch)
+		}},
+		// The run failed outright: the ask waits to be offered again, which is not the same as a run still going.
+		{"run failed", flow.AdvisorMissingRunFailed, func(h *harness) {
+			batch := h.advisorBatch()
+			h.recordAdvisor(h.eng.DispatchAdvisor, batch)
+			h.recordAdvisor(h.eng.FailAdvisor, batch)
+			if again := h.advisorBatch(); len(again.Asks) != 1 || !again.Asks[0].Retry {
+				h.t.Fatalf("a failed run did not leave the ask offered as a retry: %+v", again.Asks)
+			}
+		}},
+		{"in flight again after a failed run", flow.AdvisorMissingInFlight, func(h *harness) {
+			batch := h.advisorBatch()
+			h.recordAdvisor(h.eng.DispatchAdvisor, batch)
+			h.recordAdvisor(h.eng.FailAdvisor, batch)
+			h.recordAdvisor(h.eng.DispatchAdvisor, batch)
+		}},
+		{"finished after a failed run", flow.AdvisorMissingFinished, func(h *harness) {
+			batch := h.advisorBatch()
+			h.recordAdvisor(h.eng.DispatchAdvisor, batch)
+			h.recordAdvisor(h.eng.FailAdvisor, batch)
+			h.recordAdvisor(h.eng.FinishAdvisor, batch)
+		}},
+		{"run failed across a set", flow.AdvisorMissingRunFailed, func(h *harness) {
+			batch := h.advisorBatch()
+			h.recordAdvisor(h.eng.DispatchAdvisor, batch)
+			h.recordAdvisor(h.eng.FailAdvisor, batch)
+			model := map[string]string{"model": "large"}
+			h.ok(h.eng.SetAdvisor(ctx(), "owner", "", "default", "advice", flow.AdvisorPatch{SourcePatch: flow.SourcePatch{Params: &model}}))
 		}},
 		// The run finished and named no recommendation for the ask; the cursor has not moved yet.
 		{"finished without a recommendation", flow.AdvisorMissingFinished, func(h *harness) {

@@ -135,6 +135,10 @@ type Engine struct {
 	transitions []Transition
 	byID        map[string]int
 	changed     chan struct{}
+	// advisorWake holds, per stored advisor that asked, the channel AdvisorChanged returned.
+	advisorWake map[advisorWakeKey]chan struct{}
+	// advisorScanStep, when set, runs after each ask a batch scan rebuilds, with the engine lock released.
+	advisorScanStep func()
 
 	uncertainSlackReceipt   *Event
 	uncertainSlackApprovals map[string]bool
@@ -657,6 +661,7 @@ func (e *Engine) projectAppend(stored []Event) error {
 		}
 		e.transitions = append(e.transitions, transitions...)
 		e.record(ev)
+		e.wakeAdvisors(ev)
 	}
 	if len(stored) != 0 {
 		close(e.changed)

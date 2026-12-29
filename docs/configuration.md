@@ -1954,10 +1954,11 @@ While the ask's workstream has a [stored advisor](#stored-advisors), an ask rais
 or that times out, with no current recommendation records, on its `flag_resolved` or `flag_timed_out` event,
 `recommendation_decision` `no_recommendation_in_time`, `recommendation_display`, and `recommendation_missing`: `never_sent`
 (the advisor was never handed the ask), `in_flight` (a command run was handed the ask and has not finished: it is
-still running, or it failed and the ask waits to be offered again), `finished_without_recommendation` (every run
+still running, or it timed out), `run_failed` (the latest run handed the ask failed outright, as its command failed or
+printed a reply the host refused whole, and the ask waits to be offered again), `finished_without_recommendation` (every run
 handed the ask finished, and none attached a recommendation for it, for example because the command left it out)
 or `stale` (what was attached went stale). The host records a run's asks as dispatched (`advisor_dispatched`) before
-the run starts and as finished (`advisor_finished`) as soon as it returns a reply the host accepts, apart from the
+the run starts and as finished (`advisor_finished`) as soon as it returns a reply the host accepts, and as failed (`advisor_failed`) when the run fails outright, apart from the
 cursor it advances afterwards, so a decision taken during the run or while its replies are attached is counted by
 where the run was. It is never counted as `equal` or `differs`. An ask that closes without a person's decision,
 such as a withdrawal, a superseded plan or a closure by Metronome, records nothing new, and neither does a
@@ -2044,6 +2045,16 @@ least every `every`.
 
 After `max_failures` failed rounds in a row the loop stops; loop health (and `metronome advisor list`) shows it
 `stopped` with the reason, and `metronome advisor resume WS NAME` starts it again.
+
+With `concurrency` above 1, each command's recommendations are attached and its asks advanced as soon as that command
+returns an accepted reply, without waiting for the other commands of the round. The loop wakes early only for a change
+in its own workstream: another workstream's changes, and the advisor's own dispatched, finished, failed and advanced
+writes and the recommendations it attaches, leave it waiting for its `every` schedule. The exception is a round that
+filled its limit: a successful round that read `batch`·`concurrency` asks may have left more behind, so the next round
+starts a second later instead of after `every`, and a backlog clears at up to one full round a second (with the
+defaults, 25 open asks take three rounds a second apart rather than three minutes). A round that read fewer, or that
+failed, waits as usual. Reading a batch holds the engine
+lock for one ask at a time, not across the whole scan.
 
 **No credential.** The command gets the host's environment without any Metronome token, credentials file, run token,
 server or board URL, or GitHub token, plus `METRONOME_PARAM_<NAME>` for each declared param, `METRONOME_WORKSTREAM` and
@@ -2176,7 +2187,7 @@ when it isolates one ask, about that many again for each further failing ask, an
 fails; each run has its own `timeout`, and a round spends at most one `timeout` per chunk on a hang.
 Each round's loop health summary counts asks attached, refused, dropped, questions dropped, omitted, timed out and
 skipped, and adds "N re-offered after a reconfigure" when the advisor was reconfigured during the round. An empty
-round, including the one the previous round's own writes wake, reports "no asks to advise" with the latest summary
+round, including the one a full round starts when it left no asks behind, reports "no asks to advise" with the latest summary
 of a round that had asks, so those counts stay visible.
 
 ## Stored routers

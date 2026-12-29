@@ -129,6 +129,7 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `POST /v1/workstreams/{name}/advisors/{advisor}/advance` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
 | `POST /v1/workstreams/{name}/advisors/{advisor}/dispatched` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
 | `POST /v1/workstreams/{name}/advisors/{advisor}/finished` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
+| `POST /v1/workstreams/{name}/advisors/{advisor}/failed` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
 | `POST /v1/workstreams/{name}/advisors/{advisor}/attach` | none | none | loop | requires an in-process loop (stored advisor host guarded by localRequest) |
 | `GET /v1/workstreams/{name}/routes` | `metronome route` | `list_route` | mapped |  |
 | `POST /v1/workstreams/{name}/routes` | `metronome route` | `add_route` | mapped |  |

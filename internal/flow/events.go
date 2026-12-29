@@ -558,7 +558,7 @@ func (s *State) apply(e Event) error {
 		EvDispatcherPaused, EvDispatcherResumed, EvPublisherSet, EvPublisherRemoved, EvPublisherPaused, EvPublisherResumed,
 		EvAdvisorSet, EvAdvisorRemoved, EvAdvisorPaused, EvAdvisorResumed, EvRouteSet, EvRouteRemoved, EvRoutePaused, EvRouteResumed:
 		return s.applyManagement(e)
-	case EvAdvisorAdvanced, EvAdvisorDispatched, EvAdvisorFinished:
+	case EvAdvisorAdvanced, EvAdvisorDispatched, EvAdvisorFinished, EvAdvisorFailed:
 		return s.applyAdvisorAdvanced(e)
 	case EvMachineRevoked, EvMachineRestored:
 		return s.applyMachine(e)

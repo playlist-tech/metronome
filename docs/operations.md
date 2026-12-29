@@ -482,28 +482,38 @@ standby reader cannot take over a log containing them. Nothing writes them until
 add` (or the HTTP or MCP equivalent), which is refused while `recommendation.mode` is `off`, so a log written before
 them replays unchanged. `advisor_advanced` is the advisor's cursor: the host writes one after each run, naming the
 asks and the revision tokens it handed the command. `advisor_dispatched` (written as a round hands its asks to the
-command, before it runs) and `advisor_finished` (written when a run returns a reply the host accepts) carry the same
-workstream, advisor and asks, move no cursor, and only tell an ask in flight from one finished without a
-recommendation; they are forward-only like the other advisor events. While a workstream has a stored advisor, a `flag_resolved` or
+command, before it runs), `advisor_finished` (written when a run returns a reply the host accepts) and `advisor_failed`
+(written when a run fails outright, not when it times out) carry the same workstream, advisor and asks, move no cursor,
+and only tell an ask in flight from one whose run failed or finished without a recommendation; they are forward-only like
+the other advisor events. `advisor_failed` is new: a binary from before it fails replay of a log containing it with an
+"unknown event type" error, so roll back only before an advisor run has failed on the new binary, or restore a log
+backup from before. `recommendation_missing` gains the value `run_failed`; an older binary never reads it back. While a workstream has a stored advisor, a `flag_resolved` or
 `flag_timed_out` event for an ask raised for a person that a person decided, or that timed out, with no current recommendation carries `recommendation_decision`
 `no_recommendation_in_time`, `recommendation_display` and `recommendation_missing` (`never_sent`, `in_flight`,
-`finished_without_recommendation` or `stale`); an older binary replays those fields without them, with no error or warning. `recommendation_attached`
+`run_failed`, `finished_without_recommendation` or `stale`); an older binary replays those fields without them, with no error or warning. `recommendation_attached`
 gains an optional `confidence_level`, which an older binary also ignores.
 `recommendation_attached` also gains the optional fields `questions` (questions for another owner, each `owner`,
 `question` and optional `blocker`), `questions_dropped`, `ask_token`, `delivery` and `resend` (`retry` or `recheck`),
-and may now carry `missing_facts` with a choice or an answer, not only with an abstention. No event type is added and
-no other event gains a field; `advisor_dispatched` keeps its shape, and the host now reads its tokens to mark a
+and may now carry `missing_facts` with a choice or an answer, not only with an abstention. These field changes add no event type beyond `advisor_failed`
+and no other event gains a field; `advisor_dispatched` keeps its shape, and the host now reads its tokens to mark a
 re-offered ask `retry`. An older binary replays these events, ignoring the new fields: it drops the stored questions
 and provenance, so a recommendation whose `ask_token` no longer matches the ask is current again on the older
 binary until another staleness check applies, and an older binary's batches carry no `retry` marker. It also
 refuses a new attach with `missing_facts` on a choice or an answer, and a host on an older binary posts no
 `advisor_revision`, which an upgraded server refuses as stale (on the advance route `advisor_revision` is optional,
 and an advance without it is recorded unchecked); upgrade the server and its loop host together, as
-`serve` runs both. Rolling back needs no restore for this change alone. Take a backup and upgrade standby readers
+`serve` runs both. The new fields alone need no restore to roll back; a log that holds an `advisor_failed`
+event does, as above. Take a backup and upgrade standby readers
 before adding an advisor. To roll back across that event boundary, remove the advisors, stop the upgraded service and
 restore a pre-upgrade backup before starting the older binary, losing subsequent writes. Removing every advisor
 stops new `flag_resolved` records of `no_recommendation_in_time` but does not make the log readable by an older
 binary.
+
+A stored advisor wakes early only for changes in its own workstream, not for its own `advisor_dispatched`,
+`advisor_finished`, `advisor_failed` and `advisor_advanced` writes or the recommendations it attaches. A successful
+round that read a full `batch`·`concurrency` asks starts the next round a second later instead of waiting out `every`,
+so a burst of asks clears at up to one full round a second; a round that read fewer, or that failed, waits for its
+schedule. See [stored advisors](configuration.md#stored-advisors).
 
 The [stored router](configuration.md#stored-routers) events `workstream_route_set` (a router was added or changed,
 carrying its workstream, name, registered `route` command, params and `every`, `batch`, `concurrency`, `timeout` and
